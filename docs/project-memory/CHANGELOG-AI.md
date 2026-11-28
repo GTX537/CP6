@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP03-26 工程Case自然槽、准备与新提交](https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md)（DONE），核对时间 `2026-11-28T20:43:00.559311+00:00`。
 - [WP05-14 需求集批准、冲突裁决与后继影响](../development/evidence/WP05-14/DELIVERY.md)（DONE），核对时间 `2026-11-28T22:06:16.402889+00:00`。
 - [WP03-19 活动引用集合与附件字节访问](https://github.com/GTX537/CP6.CRM/blob/29a167fd065b0a6563659606c04bbcc7437f0b61/docs/development/evidence/WP03-19/DELIVERY.md)（拆卡，余项 WP03-19b），核对时间 `2026-11-28T10:29:55.283882+00:00`。
 - [WP05-60 Main工程自然Case NextContext与M02 M03受理门](../development/evidence/WP05-60/DELIVERY.md)（DONE），核对时间 `2026-11-28T06:29:50.920044+00:00`。

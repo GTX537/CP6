@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-14 需求集批准、冲突裁决与后继影响](../development/evidence/WP05-14/DELIVERY.md)（DONE），核对时间 `2026-11-28T22:06:16.402889+00:00`。
+- [WP03-26 工程Case自然槽、准备与新提交](https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md)（DONE），核对时间 `2026-11-28T20:43:00.559311+00:00`。
 
 ### 已关闭目标
 

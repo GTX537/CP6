@@ -5587,10 +5587,17 @@
               "DR-PE-ACT-FILE-COMMIT-MODE::PE-ACT-FILE-COMMIT-MODE-NEG"
             ],
             "gap": "沿 WP02-32 Main 提供者、WP03-19 隔离 CRM Owner 及 WP05-13 的 REQ 草稿坐标证据，核销真实跨 Owner 联验的准确版本、同文件不同成员坐标、守护流当前裁决和失权。真实环境登记与迁移归 WP14-09。"
+          },
+          {
+            "owner_task_id": "WP03-20",
+            "source_cases": [
+              "AC-HO-059"
+            ],
+            "gap": "WP03-26 在隔离环境使用实际 ACT 归属和原 File guard。带真实 ACT 的正向工程提交由 WP03-20 提供准确工程快照原证，按原活动、引用成员和不可变附件坐标核实。Main File ENGINEERING_INTAKE 工程用途 Owner 待总控统一授权立补充卡。具备真实用途 Owner 及 WP03-20 的 ACT 工程快照原证后，联验同一 Case 的允许、撤权及当前 File guard。"
           }
         ],
         "report_url": "https://github.com/GTX537/CP6.CRM/blob/29a167fd065b0a6563659606c04bbcc7437f0b61/docs/development/evidence/WP03-19/DELIVERY.md",
-        "scope": "本轮增加 CRM #268 的卡级采用证据。目标保持开放，原 AC 及必需修订的目标级状态沿用既有登记。WP03-11、WP03-11b 及 WP03-13 的原件仍供目标核对。T48 新增 Activity 修订导出待总控统一授权立补充卡。沿原 Export Owner 按 RecordedThrough 固定修订后按 OccurredAt 筛选，新导出使用新 Artifact 版本，保留旧字节和当前下载裁决。跨源 ActivityId 归属一致性待总控统一授权立补充卡，覆盖 ACT 详情、修订、编辑上下文、账户时间线、Lead 详情内嵌和分页六个既有出口，以及 Lead 图写者与 ACT 提交之间的并发窗口。",
+        "scope": "本轮增加 CRM #268 的卡级采用证据。目标保持开放，原 AC 及必需修订的目标级状态沿用既有登记。WP03-11、WP03-11b 及 WP03-13 的原件仍供目标核对。T48 新增 Activity 修订导出待总控统一授权立补充卡。沿原 Export Owner 按 RecordedThrough 固定修订后按 OccurredAt 筛选，新导出使用新 Artifact 版本，保留旧字节和当前下载裁决。跨源 ActivityId 归属一致性待总控统一授权立补充卡，覆盖 ACT 详情、修订、编辑上下文、账户时间线、Lead 详情内嵌和分页六个既有出口，以及 Lead 图写者与 ACT 提交之间的并发窗口。 WP03-26 对应 ACT 工程快照原证按 AC-HO-059 归 WP03-20，证据见 CRM #269 合并版 DELIVERY。",
         "unassigned_source_cases": [
           "CRM-ACT-01/67dc3667fb852c56/T48"
         ]
@@ -10141,7 +10148,125 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "OPEN_GAPS",
+        "reviewed_at": "2026-11-28T20:59:03.110740+00:00",
+        "report": "docs/development/planning/20261117-card-execution.md",
+        "report_url": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+        "original_cases_reviewed": 64,
+        "required_revision_cases": 12,
+        "coverage_cards": [
+          "WP03-23",
+          "WP03-25",
+          "WP03-26",
+          "WP03-27"
+        ],
+        "gaps": [
+          {
+            "owner_task_id": "WP03-23",
+            "source_cases": [
+              "AC-HO-001",
+              "AC-HO-002",
+              "AC-HO-003",
+              "AC-HO-004",
+              "AC-HO-005",
+              "AC-HO-006",
+              "AC-HO-007",
+              "AC-HO-008",
+              "AC-HO-011",
+              "AC-HO-012",
+              "AC-HO-013",
+              "AC-HO-014",
+              "AC-HO-015",
+              "AC-HO-016",
+              "AC-HO-017",
+              "AC-HO-018",
+              "AC-HO-046"
+            ],
+            "gap": "核商业 INITIAL／SUPPLEMENT、唯一 pending 和商业 Outbox 的共同提交及原键、并发、撤权与商业 H03 最终门。AC-HO-014 与 WP03-25 联验，AC-HO-015 与 WP03-24 联验，AC-HO-046 使用 WP03-26 已验证的工程入口核同一商机的独立商业门。"
+          },
+          {
+            "owner_task_id": "WP03-24",
+            "source_cases": [
+              "AC-HO-015",
+              "AC-HO-019",
+              "AC-HO-020",
+              "AC-HO-021",
+              "AC-HO-022",
+              "AC-HO-023",
+              "AC-HO-024",
+              "AC-HO-025",
+              "AC-HO-026",
+              "AC-HO-027",
+              "AC-HO-028",
+              "AC-HO-029",
+              "AC-HO-030",
+              "AC-HO-031",
+              "AC-HO-032",
+              "AC-HO-033",
+              "AC-HO-034",
+              "AC-HO-035",
+              "AC-HO-040",
+              "AC-HO-041",
+              "AC-HO-042"
+            ],
+            "gap": "按 DELIVERY 联验商业结果流、Quote/Order 原件、责任组份额、确认或取消后的贡献与晚纠错。AC-HO-034、035 联验 WP04-13，商业 Inbox 与恢复路径联验 WP03-25。"
+          },
+          {
+            "owner_task_id": "WP03-25",
+            "source_cases": [
+              "AC-HO-009",
+              "AC-HO-010",
+              "AC-HO-014",
+              "AC-HO-023",
+              "AC-HO-036",
+              "AC-HO-037",
+              "AC-HO-038",
+              "AC-HO-039",
+              "AC-HO-040",
+              "AC-HO-041",
+              "AC-HO-042",
+              "AC-HO-043",
+              "AC-HO-044",
+              "AC-HO-045"
+            ],
+            "gap": "核商业 ACK、原键查询、租约重投、Inbox 恢复和商业历史权限。AC-HO-045 由 WP03-25 与 WP03-27 核各自命名空间，实际开通由 WP14 承接。"
+          },
+          {
+            "owner_task_id": "WP03-27",
+            "source_cases": [
+              "AC-HO-040",
+              "AC-HO-041",
+              "AC-HO-042",
+              "AC-HO-043",
+              "AC-HO-045",
+              "AC-HO-050",
+              "AC-HO-052",
+              "AC-HO-053",
+              "AC-HO-054",
+              "AC-HO-055",
+              "AC-HO-056",
+              "AC-HO-057",
+              "AC-HO-058",
+              "AC-HO-060",
+              "AC-HO-061",
+              "AC-HO-062",
+              "AC-HO-063",
+              "AC-HO-064"
+            ],
+            "gap": "和 WP05-61 联验工程 Intake／Progress 的连续流、前驱、同版冲突、STOP／CORRECT、旧源晚更正、与 H17 的同场竞争及精确冲突集合。AC-HO-055 三用途正式许可联验 WP05-42，AC-HO-064 的商业 M07 与 C02/C02b 接 WP04-13。"
+          },
+          {
+            "owner_task_id": "WP03-20",
+            "source_cases": [
+              "AC-HO-059"
+            ],
+            "gap": "提供准确 ACT 工程快照原证，WP05-61 提供 M05 双源证明。Main File ENGINEERING_INTAKE 工程用途 Owner 待总控统一授权立补充卡。具备真实用途 Owner 及 WP03-20 的 ACT 工程快照原证后，联验同一 Case 的允许、撤权及当前 File guard。"
+          }
+        ],
+        "scope": "CRM #269 的 WP03-26 卡级已验范围已由远端采用。CRM-HO-01 保持开放，64 项原 AC 的全链场景均为 NOT_RUN，12 项必需修订沿用原登记。AC-HO-047 的真实 Product 证据归 WP05-32，AC-HO-049 的实际进展及闭合证明归 WP05-61，AC-HO-048、051 保留分侧证据并按 DELIVERY 与 WP05-60 原 Owner 联验。WP14 承接实际环境部署、真实数据切换及 PrimaryWriter 启用，须独立批准。其余逐项出口见合并版 CRM DELIVERY。"
+      }
     },
     {
       "id": "ERP-BP-01",
@@ -23485,19 +23610,18 @@
         ],
         "original_cases_reviewed": 70,
         "required_revision_cases": 0,
-        "scope": "PLM-REQ-01 共 70 项原 AC，业务全链状态均为 NOT_RUN，必需共享修订运行项 0。WP05-14 已验准确需求集、冲突裁决、Main 迭代与模拟专业交接范围，逐条证据及剩余接续按 DELIVERY。WP05-15 与 WP05-61 两张主体卡未完成。WP05-60 的 CRM 实际源、消费和进展链及 19 项 HO 全链出口继续按其报告核对。此处列五组待办，实际专业范围及逐 AC 主责以两份报告的映射为准。",
+        "scope": "PLM-REQ-01 共 70 项原 AC，业务全链状态均为 NOT_RUN，必需共享修订运行项 0。WP05-14 已验准确需求集、冲突裁决、Main 迭代与模拟专业交接范围，逐条证据及剩余接续按 DELIVERY。WP05-15 与 WP05-61 两张主体卡未完成。WP05-60 的 CRM 实际源、消费和进展链及 19 项 HO 全链出口继续按其报告核对。此处列五组待办，实际专业范围及逐 AC 主责以两份报告的映射为准。 CRM #269 已交付 WP03-26 的 H15–H17 及实际 Main 受理联调。WP03-26 的 67 项原 AC 实际触达和接续按其合并版 CRM DELIVERY。AC-REQ-001 为 NOT_RUN，待总控统一授权立补充卡。CRM 来源 Owner 与 Main PLM 需求 Owner 联验同一版真实规格的三条原文定位、工程解释和独立读取的客户确认，覆盖未确认和已确认。WP14 承接实际环境部署、真实数据切换及 PrimaryWriter 启用，须独立批准。",
         "gaps": [
           {
-            "owner_task_id": "WP03-26",
+            "owner_task_id": "WP03-20",
             "source_cases": [
               "AC-PLM-PG04-A001",
               "AC-PLM-PG04-A002",
-              "AC-REQ-001",
               "AC-PLM-PG03-A001",
               "AC-PLM-PG03-A002",
               "AC-REQ-002"
             ],
-            "gap": "WP03-19 已有本地 CRM Activity Owner 和 ACT-FILE-REFERENCE/1 的采用证据。按真实 OPP Requirement 与商机版本完成 H15–H17，核当前授权、精确附件坐标、守护字节与本地冲突门。工程源原键回读证据见 WP05-60。 原渠道的客户答复与精确工程来源快照由 WP03-20 和相应商业来源 Owner 联验。ACT 附件实际采用保持 UNPROVEN_G03。"
+            "gap": "WP03-19 提供本地 CRM Activity Owner 和 ACT-FILE-REFERENCE/1 的采用证据。WP03-26 已交付按原生商机 Requirement 与版本的 H15–H17，并在隔离环境核当前授权、精确附件坐标、守护字节及本地冲突门。工程源原键回读证据见 WP05-60。同一工程 Case 的正向提交仍需 WP03-20 的 ACT 工程快照原证，接续 AC-HO-059。Main File ENGINEERING_INTAKE 工程用途 Owner 待总控统一授权立补充卡。具备真实用途 Owner 及 WP03-20 的 ACT 工程快照原证后，联验同一 Case 的允许、撤权及当前 File guard。 原渠道的客户答复与精确工程来源快照由 WP03-20 和相应商业来源 Owner 联验。ACT 附件实际采用保持 UNPROVEN_G03。 AC-PLM-PG04-A001 和 AC-PLM-PG04-A002 的 Main 侧原条款回读、同名后继和当前授权沿 WP05-14 已验部分复用。"
           },
           {
             "owner_task_id": "WP05-15",
@@ -23572,22 +23696,25 @@
           },
           {
             "owner_task_id": "WP05-61",
-            "gap": "从 Main 实际工程来源和原终态产生 Intake／Progress，验证三用途 readiness、授权纠错与旧源晚更正。WP03-26 负责真实 H15–H17 发起和本地冲突门，WP03-27 负责原进展、STOP／CORRECT 与冲突消费。AC-HO-046–064 全链按 DELIVERY 的 CRM HO 表逐项核验，涉及 WP03-20、WP04-13、WP05-32、WP05-42 的输入继续按原卡完成。"
+            "gap": "从 Main 实际工程来源和原终态产生 Intake／Progress，验证三用途 readiness、授权纠错与旧源晚更正。WP03-26 已交付 H15–H17 发起及本地冲突门，WP03-27 接续原进展、STOP／CORRECT 与冲突消费。AC-PLM-PG04-A002 依 WP05-13 原证核同名 S@2 候选、内容待核和原件保全。AC-HO-046–064 按 DELIVERY 的 CRM HO 表逐项核验，涉及 WP03-20、WP04-13、WP05-32、WP05-42 的输入继续按原卡完成。 同名来源后继与原条款回读的 Main 已验部分见 WP05-14 DELIVERY。",
+            "source_cases": [
+              "AC-PLM-PG04-A002"
+            ]
           }
         ],
         "latest_gap_evidence": {
-          "task_id": "WP03-19",
-          "report_url": "https://github.com/GTX537/CP6.CRM/blob/29a167fd065b0a6563659606c04bbcc7437f0b61/docs/development/evidence/WP03-19/DELIVERY.md",
-          "source_sha": "d9dc098ca0e7378c95a6dffb1bfb15e454927b26",
-          "pr_url": "https://github.com/GTX537/CP6.CRM/pull/268",
-          "reviewed_at": "2026-11-28T10:29:55.283882+00:00",
+          "task_id": "WP03-26",
+          "report_url": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+          "source_sha": "235ca4c2010c98d576966ea13dd2adc011dbc4b0",
+          "pr_url": "https://github.com/GTX537/CP6.CRM/pull/269",
+          "reviewed_at": "2026-11-28T20:43:00.559311+00:00",
           "original_cases": [
             "AC-PLM-PG04-A001",
             "AC-PLM-PG04-A002",
             "AC-REQ-001"
           ],
-          "covered": "真实 CRM 活动事务、当前动作和精确附件坐标的本地证据，Main FILE 外部路由按同合同模拟。",
-          "remaining_owner_task_id": "WP03-26"
+          "covered": "原生商机完整 Requirement、H15–H17 与实际 Main 受理联调，以及 ACT 当前归属和原 File guard 的隔离证据。真实 ACT 工程快照由 WP03-20 接续，工程 File 用途 Owner 和 AC-REQ-001 的真实规格全链联验待授权。",
+          "remaining_owner_task_id": "WP03-20"
         },
         "prior_report": "docs/development/evidence/WP05-60/DELIVERY.md",
         "resolved_gaps": [
@@ -23622,6 +23749,9 @@
             "source_sha": "a4a7b4301a6305060cf0b6e5515b7da22b59de15",
             "scope": "仅核销原缺口中由 WP05-14 交付并验证的 Main 侧部分。仍待验证的真实源、浏览器操作、专业采用和跨 Owner 场景见开放缺口及 DELIVERY 的逐条映射。"
           }
+        ],
+        "unassigned_source_cases": [
+          "AC-REQ-001"
         ]
       }
     },
@@ -178572,6 +178702,11 @@
       "at": "2026-11-28T22:15:33.677725+00:00",
       "evidence": "docs/development/evidence/WP05-14/DELIVERY.md",
       "change": "WP05-14 以 #1345 登记卡级 DONE，合入受保护 main 并核对产品与台账包含性后生效。累计 28927 秒，超拆分线 7327 秒，总控已授权不拆卡。计划累计 437238.051 秒，缓冲累计 92730.256 秒。跨过 120 小时检查点，候选原号 DONE 104/375、完整 DONE 100/375、登记卡 DONE 121/396、已关闭目标 11/125，新增拆分 0，累计拆分 14。PLM-REQ-01 保持开放，PG04-A014 浏览器联验暂挂 WP05-15，补充卡立卡后改挂。"
+    },
+    {
+      "at": "2026-11-28T22:26:17.920185+00:00",
+      "evidence": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+      "change": "登记 CRM #269 的 WP03-26 工程 Case 自然槽、准备与新提交为卡级 DONE。总控 R2 PASS，CRM 已采用并收尾。执行侧累计 15236 秒，超出 M 预算 836 秒计入缓冲，新增拆分 0。合入 Main #1345 后计划累计 452474.051 秒，缓冲累计 93566.256 秒，计划已登记关闭卡 82 张。ACT 工程快照原证归 WP03-20，File 工程用途 Owner 与 AC-REQ-001 待总控统一授权立补充卡。相关目标保持开放。"
     }
   ],
   "implementation_assessment": {
@@ -209249,21 +209384,136 @@
         "file:CRM:src/CP6.CRM.Api/CrmEndpoints.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP03.md",
       "card_anchor": "wp03-26",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "CRM",
+        "owning_task_repository": "CRM",
+        "branch": "codex/wp03-26",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-11-28T11:15:23.5793890Z",
+        "baseline_sha": "29a167fd065b0a6563659606c04bbcc7437f0b61",
+        "entry_evidence": "docs/development/planning/20261117-card-execution.md",
+        "phase": "CLOSED",
+        "worker_start_received": true,
+        "full_task_completed": true,
+        "delivery_report": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+        "dispatch_scope": "DEV-2 的 CRM 执行租约。H15/M02 核首 Case 自然槽的准确无执行证明，H16 生成只读自含准备，H17 锁内复核完整 Requirement、Account、ACT/File、Case/CurrentES 和 M03 最终门。实际提交时原子形成 EC、ES、SourceSnapshot、Envelope 和 Outbox。新 ES 当前归属为 UNKNOWN，旧 Accepted 保留在 lastProven。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/planning/20261117-card-execution.md",
+          "report_url": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+          "source_repository": "GTX537/CP6.CRM",
+          "source_sha": "235ca4c2010c98d576966ea13dd2adc011dbc4b0",
+          "adopted_main_sha": "42d1cbf31edd6f6ae016d21a50fa07583f9245cc",
+          "command": "执行侧首轮执行 verify.ps1 Final，运行 CRM PostgreSQL、真实 Main/CRM HTTPS 联调、Web 全量、类型检查和 Next 生产构建。R1 执行定向验证与补验，按用例名归并原件。",
+          "observed_at": "2026-11-28T20:17:12.621358+00:00",
+          "result": "PASS",
+          "environment": "Windows、.NET SDK 10.0.404 Release、实际 CRM API、隔离 PostgreSQL 18.6、Node、Next 和 Chrome。隔离真实 Main HTTPS 联调使用合成业务原件，ACT 工程快照及 File 新用途批准在定向正例中按同合同模拟。",
+          "scope": "首轮原件 D:/CP6-test-artifacts/WP03-26/exec-20261128T111523Z/final-verification.json（dd551383c7a4ce6ab611435f05317d558c420cbb、树 5c315a0598ff4a5426fcafcf0323edbb755b3e7c）。CRM PG 184/184，真实联调 CRM 1/1、Main 1/1，Web 219/219，类型检查及生产构建通过。CRM TRX SHA-256 为 e6c380a998eda687e47aca77b53236c8ce3fa51c2771031ec74cbdf3dbb28001。R1 原件 D:/CP6-test-artifacts/WP03-26/exec-20261128T190418Z-r1/verification.json。初跑 173/175，修复 C02 注入方式及浏览器宿主后在受审头补验 3/3，复用生产源码相同的首跑 172 项，共 175 个不同用例有通过原件，含 22 项 40001 注入。首跑和补验 TRX SHA-256 分别为 5e8d9c3747b2abbf5a17406616f3c2c53cc5e3c8d469a2a9aefa0ae5b4bc1a26 与 9eb8306354686ab5489939b6173e71683d214c6bd6297d9d1cea668ab917aa1e。真实联调与 Web 原件按未改动的客户端、测试和 Web 源码复用。"
+        },
+        {
+          "path": "docs/development/planning/20261117-card-execution.md",
+          "report_url": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+          "source_repository": "GTX537/CP6.CRM",
+          "source_sha": "235ca4c2010c98d576966ea13dd2adc011dbc4b0",
+          "adopted_main_sha": "42d1cbf31edd6f6ae016d21a50fa07583f9245cc",
+          "command": "总控 R2 在独立集成席位复核 R1 修正，运行 Release 构建、工程交接、共享调用方与自构 H18 探针。共享调用方补齐证据目录后定向复验。",
+          "observed_at": "2026-11-28T20:43:00.559311+00:00",
+          "result": "PASS",
+          "environment": "Windows、.NET SDK 10.0.404 Release、实际 CRM API、隔离 PostgreSQL 18.6。工程定向使用隔离 HTTPS Main 夹具，真实 Main 联调及 Web 沿用首轮总控的对应原件。",
+          "scope": "首轮总控 FAIL 原件 D:/CP6-test-artifacts/WP03-26/coord-verify-20261128T181011Z/COORD-VERIFY.md。R2 PASS 原件 D:/CP6-test-artifacts/WP03-26/coord-verify-20261128T202213Z-r2/COORD-VERIFY-R2.md。首轮三项阻塞闭合。工程 32/32，含原九项、五个出口的 22 项 40001 注入和拒绝回执约束。共享调用方首跑 72/75、补验 3/3，自构 H18 1/1，合计 108 个不同用例有通过原件。四份 TRX SHA-256 按上述顺序为 b6f3a3edc33763b1565d2c68dd766f39fff52693386354453560772dc2625a56、99f964cdceb767f97e8f2bbe75e1e98adff260a3cac2a99bef7f9474ab9e102a、30c443e23691d28b023736f2cb7300d24aab5f4ffb4b15827968bb3632f0a57d、0f674a8df62bccaf616d634e5a9096e77cff301e64cfa9d572b6e6244ccc6197。受审、受验与 CRM 合并树均为 3e5729ec02627154c4eee736ce0d8c37036ca640。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/planning/20261117-card-execution.md",
+        "report_url": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+        "source_sha": "235ca4c2010c98d576966ea13dd2adc011dbc4b0",
+        "remote_main_sha": "42d1cbf31edd6f6ae016d21a50fa07583f9245cc",
+        "pr_url": "https://github.com/GTX537/CP6.CRM/pull/269",
+        "reviewed_crm_head": "235ca4c2010c98d576966ea13dd2adc011dbc4b0",
+        "scope": "CRM #269 已采用，总控 R2 PASS，CRM 租约已按 merged 收尾并释放 DEV-2。H15–H17 自然槽、准备与提交及 H12/H18 的相应恢复和披露证据按卡核销。EngineeringHandoffSchemaV1.InstallAsync 的前向安装、重复安装及拒绝回执约束已在隔离 PostgreSQL 验证。WP14 承接实际环境部署、真实数据切换及 PrimaryWriter 启用，须独立批准。CRM-HO-01 与 PLM-REQ-01 保持开放，原 AC 的全链场景按固定报告接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：CRM PostgreSQL可信租户路由、当前权限、原生外层事务/共同锁、原结果账与可靠消息实际采用",
         "WP05：PLM M02/M03自然Case/NextContext与最终执行fence",
         "WP02：文件及完整SourceUse当前guard",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "remaining_scope": [
+        "AC-HO-059 的 ACT 工程快照原证归 WP03-20，M05 双源证明归 WP05-61。Main File ENGINEERING_INTAKE 工程用途 Owner 待总控统一授权立补充卡。具备真实用途 Owner 及 WP03-20 的 ACT 工程快照原证后，联验同一 Case 的允许、撤权及当前 File guard。",
+        "AC-REQ-001 为 NOT_RUN，待总控统一授权立补充卡。CRM 来源 Owner 与 Main PLM 需求 Owner 联验同一版真实规格的三条原文定位、工程解释和独立读取的客户确认，覆盖未确认和已确认。",
+        "工程 Intake／Progress、STOP／CORRECT、旧源晚更正及工程进展和人为提交联验归 WP03-27、WP05-61。三用途 readiness 的正式用途许可按 AC-HO-055 联验 WP05-42。",
+        "商业交接及原结果恢复的原 AC 归 WP03-23、WP03-24、WP03-25，相关商业纠错联验归 WP04-13。AC-HO-047 的真实 Product 引用与用途证据归 WP05-32，再使用本卡已交付的工程提交入口联验。AC-HO-048 和 AC-HO-051 分侧证据可复用，准确 r5→r6 的同场联验仍需 WP05-60 原 Owner。",
+        "AC-PLM-PG04-A001 和 AC-PLM-PG04-A002 的 Main 原条款回读、同名后继和当前授权沿 WP05-14 已验证范围复用。真实客户答复与准确工程来源仍由 WP03-20 和相应商业来源 Owner 联验。AC-PLM-PG04-A002 的同名版本候选和保全原件接续 WP05-61，WP05-13 与 WP05-60 既有提供者证据按各项实际覆盖复用。",
+        "WP14 承接实际环境部署、真实数据切换及 PrimaryWriter 启用，须独立批准。其余按合并版 CRM DELIVERY 的 67 项原 AC 表逐项接续，全链状态均为 NOT_RUN。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md",
+        "started_at": "2026-11-28T11:15:23.5793890Z",
+        "official_started_at": "2026-11-28T11:15:23.5793890Z",
+        "technical_verified_at": "2026-11-28T20:17:12.621358+00:00",
+        "verified_at": "2026-11-28T20:43:00.559311+00:00",
+        "ledger_candidate_at": "2026-11-28T20:59:03.110740+00:00",
+        "effective_seconds": 15236,
+        "accounting_evidence": {
+          "path": "D:/CP6-test-artifacts/WP03-26/exec-20261128T190418Z-r1/workspace-readback.json",
+          "scope": "初轮 10759 秒（2 小时 59 分 19 秒），见 D:/CP6-test-artifacts/WP03-26/dispatch-20261128/codex-last.txt 及 exec-20261128T111523Z/workspace-readback.json。R1 4477 秒（1 小时 14 分 37 秒），见 rework-r1-dispatch-20261128/codex-last.txt 及 exec-20261128T190418Z-r1/workspace-readback.json。按逐轮回执整数秒累计 15236 秒（4 小时 13 分 56 秒）。未计入等待、总控复核和 Main 台账工时。M 预算 14400 秒，超出 836 秒计入缓冲，距 21600 秒强制拆分线 6364 秒，本卡新增拆分 0。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-02",
+          "WP05-13",
+          "WP05-60",
+          "WP11-01",
+          "WP11-65"
+        ],
+        "new_product_execution": true,
+        "crm_seat_finished_at": "2026-11-28T20:47:21.798438+00:00"
+      }
     },
     {
       "id": "WP03-27",
@@ -307662,7 +307912,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 437238.051,
+      "effective_seconds": 452474.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -307744,7 +307994,8 @@
         "WP05-08",
         "WP05-60",
         "WP03-19",
-        "WP05-14"
+        "WP05-14",
+        "WP03-26"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -308162,7 +308413,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 92730.256,
+      "buffer_used_seconds": 93566.256,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",
