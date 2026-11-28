@@ -13,7 +13,9 @@ public sealed record RequirementSetReviewPolicyCommandV1(Guid OperationId, strin
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequirementSetReviewSubmitV1(Guid OperationId, EngineeringSourceRefV1 RequirementSet,
     EngineeringSourceRefV1 Policy, string ReviewBasis, string[] DeclaredChangeRelations,
-    Guid ReviewRoundId, Guid? ReplacesSubmissionId, string Reason);
+    Guid ReviewRoundId, Guid? ReplacesSubmissionId, string Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool IncludeOpenItems = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? AdvisoryItems = null);
 public sealed record RequirementSetReviewAuthorityV1(string Resource, string Action, Guid ActorId,
     string PermissionVersion, string OrganizationVersion);
 public sealed record RequirementSetReviewPolicyV1(Guid EnvironmentId, Guid TenantId, Guid RequirementSetId, Guid Id,
@@ -21,7 +23,13 @@ public sealed record RequirementSetReviewPolicyV1(Guid EnvironmentId, Guid Tenan
 public sealed record RequirementSetReviewPolicyViewV1(EngineeringSourceRefV1 Reference, RequirementSetReviewPolicyV1 Fact);
 public sealed record RequirementSetReviewPackageV1(EngineeringSourceRefV1 RequirementSet, EngineeringSourceRefV1? Previous,
     string ChangeDigest, string ReviewBasis, string[] DeclaredChangeRelations,
-    RequirementSetBodyV1 Body);
+    RequirementSetBodyV1 Body,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RequirementSetReviewMemberV1[]? Members = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? OpenItems = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? AdvisoryItems = null);
+public sealed record RequirementSetReviewMemberV1(EngineeringSourceRefV1 Requirement, EngineeringSourceRefV1 Source,
+    string InputDigest, string Necessity, string ApplicableObject, string[] ClauseIds, RequirementCriterionV1[] Criteria,
+    string Availability, string[] Missing);
 public sealed record RequirementSetReviewSnapshotV1(EngineeringSourceRefV1 RequirementSet,EngineeringSourceRefV1? Previous,
     string ChangeDigest,EngineeringSourceRefV1 ReviewPackage);
 public sealed record RequirementSetReviewSubmissionV1(Guid SubmissionId, EngineeringSourceRefV1 RequirementSet,

@@ -6,7 +6,8 @@ using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 
 namespace CP6.Core.Services.Plm;
-public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV1 owner,RequirementEvaluationService evaluations,CP6.Core.Services.Sys.ScopeAuthorizationFenceV1 scope)
+public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV1 owner,RequirementEvaluationService evaluations,CP6.Core.Services.Sys.ScopeAuthorizationFenceV1 scope,
+    IRequirementConflictAuthorityV1? conflictAuthority=null,IEnumerable<IRequirementImpactParticipantV1>? impactParticipants=null)
 {
     internal string EvidenceMode=>evaluations.EvidenceMode;
     internal bool Owns(CP6Context context)=>ReferenceEquals(db,context);
@@ -48,6 +49,13 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
             requirementAccess.AtCommit(t=>requirementAccess.RequireEngineeringRequirement(member.Requirement.Id,t));
             var original=await originals.Read(member.Requirement.Id,Revision(member.Requirement.Version),ct);
             if(original.Reference!=member.Requirement || original.Body.Requirement==null)throw Error("REQUIREMENT_SET_MEMBER_CHANGED",412);
+            if(!original.IsCurrent && await RequiresSourceReview(originals,original,ct))
+                missing.Add("MEMBER_SOURCE_REVIEW_REQUIRED:"+member.Requirement.Id);
+            if(hold)
+                a.AtCommit(async token=>{
+                    if(await RequiresSourceReview(originals,original,token))
+                        throw Error("REQUIREMENT_SET_SOURCE_INCOMPLETE",422);
+                });
             var proof=await evaluations.Source(a,member.Requirement,hold,ct,tolerateInputChange:!hold);
             if(proof.EnvironmentId!=scope.EnvironmentId)throw Error("REQUIREMENT_SET_ENVIRONMENT_CHANGED",503);
             if(proof.Availability!="AVAILABLE")missing.Add("MEMBER_UNAVAILABLE:"+member.Requirement.Id);
@@ -59,10 +67,12 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
             if(source.Reference!=sourceRef || source.Body.Source==null)throw Error("REQUIREMENT_SET_MEMBER_SOURCE_UNAVAILABLE",503);
             members.Add(new(original,proof,source));
         }
-        var exclusions=ObserveExclusions(value,members.ToArray());
-        foreach(var exclusion in exclusions.Where(e=>e.State!="ACCEPTED"))missing.Add("EXCLUSION_SOURCE_DECISION_REQUIRED:"+exclusion.RequirementId);
         var conflicts=ObserveConflicts(value.Body,members.ToArray()).Select(c=>value.Body.Conflicts.Single(x=>x.Id==c.Id).Decision==null?c:
             c with{DecisionVersion=value.Reference,DecisionActor=value.ActorId,DecidedAt=value.RecordedAt}).ToArray();
+        await ObserveProfessionalOutcomes(a,value,members,conflicts,ct);
+        var previous=value.ParentVersion==null?null:await s.Read(value.Reference.Id,Revision(value.ParentVersion),ct);
+        var exclusions=ObserveExclusions(value,previous,members.ToArray(),conflicts);
+        foreach(var exclusion in exclusions.Where(e=>e.State!="ACCEPTED"))missing.Add("EXCLUSION_SOURCE_DECISION_REQUIRED:"+exclusion.RequirementId);
         if(conflicts.Any(x=>x.State!="RESOLVED"))missing.Add("CONFLICT_SOURCE_DECISION_REQUIRED");
         foreach(var member in members)foreach(var link in member.Requirement.Body.Requirement!.Relations.Where(x=>x.Kind=="CONFLICT"))
         {
@@ -72,9 +82,8 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
                 missing.Add("SOURCE_CONFLICT_UNRESOLVED:"+member.Requirement.Reference.Id+":"+link.Target.Id);
         }
         var changes=new List<RequirementSetDifferenceV1>();
-        if(value.ParentVersion!=null)
+        if(previous!=null)
         {
-            var previous=await s.Read(value.Reference.Id,Revision(value.ParentVersion),ct);
             foreach(var old in previous.Body.Members)
             {
                 // Earlier originals remain protected even when a draft proposes an exclusion.
@@ -97,7 +106,7 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
             // Carrying an exact decision preserves the actor/version that actually attested it.
             foreach(var pair in inheritedDecisions.ToArray())
             {
-                if(!prior.Body.Conflicts.Any(c=>c==pair.Value)){inheritedDecisions.Remove(pair.Key);continue;}
+                if(prior.Body.Scope!=value.Body.Scope || !prior.Body.Conflicts.Any(c=>c==pair.Value)){inheritedDecisions.Remove(pair.Key);continue;}
                 var index=Array.FindIndex(conflicts,c=>c.Id==pair.Key);
                 conflicts[index]=conflicts[index] with{DecisionVersion=prior.Reference,DecisionActor=prior.ActorId,DecidedAt=prior.RecordedAt};
             }
@@ -132,6 +141,19 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
         var v=await s.Read(reference.Id,Revision(reference.Version),ct);
         if(v.Reference!=reference)throw Error("REQUIREMENT_SET_REFERENCE_CHANGED",412);
         return await Observe(a,s,v,ct,requireAvailable);
+    }
+
+    internal async Task RequireSignatureScope(EngineeringSourceRefV1 reference,CancellationToken ct)
+    {
+        var store=new RequirementSetStoreV1(db);
+        await store.Fence(false,ct);
+        var current=await store.Read(reference.Id,null,ct);
+        if(current.Reference==reference)return;
+        var frozen=await store.Read(reference.Id,Revision(reference.Version),ct);
+        static byte[] Scope(RequirementSetBodyV1 body)=>EngineeringProductStoreV1.Encode(new
+            {body.Scope,body.CompletenessBasis,body.Members,body.Conflicts});
+        if(!Scope(current.Body).AsSpan().SequenceEqual(Scope(frozen.Body)))
+            throw Error("REQUIREMENT_SET_SIGNED_SCOPE_CHANGED",412);
     }
     public Task<RequirementSetResultV1> CommandAsync(RequirementSetCommandV1 input,CancellationToken ct=default)
     {

@@ -80,3 +80,13 @@ it('does not offer policy or submit actions without their independent permission
   api.denied = ['plm-requirement-set:review-policy', 'plm-requirement-set:review-submit']; await start()
   expect(view!.text()).not.toContain('保存评审规则'); expect(view!.text()).not.toContain('提交需求集评审'); expect(api.roles).not.toHaveBeenCalled()
 })
+
+it('明确勾选时才提交带缺项的原集合', async () => {
+  context.requirementSet.missing = ['MEMBER_APPROVAL_CHANGED:' + reference.id]
+  await start()
+  const label = view!.findAll('label').find(x => x.text().includes('带缺项送审'))!
+  await label.get('input').setValue(true)
+  await field('说明性待办').setValue('图册页码待核对')
+  await submit()
+  expect(api.submit.mock.calls[0]![2]).toMatchObject({ includeOpenItems: true, advisoryItems: ['图册页码待核对'], requirementSet: reference })
+})

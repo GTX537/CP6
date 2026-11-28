@@ -31,6 +31,29 @@ public sealed class OrderSourceReader(CP6Context db, OrderReadOwnerV1 owner)
 
     internal const string RequirementSourceOwner = "Main.Erp.SalesOrderSource.v1";
 
+    // 只证明销售 Owner 已确认的这一行原供给字段。工程解释和专业判据另行签署。
+    internal async Task<bool> ConfirmRequirementClauses(OperationsAccessV1 root, OrderSourceScope scope,
+        long revision, string digest, string confirmationDigest, IEnumerable<string> locators, CancellationToken ct)
+    {
+        if(!owner.Owns(db))throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
+        RequireTransaction(db);
+        var access=await owner.ParticipateDisclosureAsync("erp-order","query",ct);
+        if(access.SubjectId!=root.ActorId || !access.Price || !access.Amount)throw Error("FIELD_READ_FORBIDDEN",403);
+        var (current,original)=await VisibleOriginal(access,scope.OrderId,revision,ct);
+        if(original==null || original.Digest!=digest)return false;
+        var source=new OrderSourceParticipant(db);
+        var confirmed=await source.ConfirmedScope(scope,ct);
+        if(confirmed==null || confirmed.LegacyRevision!=revision || confirmed.ProofSha256!=confirmationDigest)return false;
+        var lines=original.Read().Lines;
+        var index=Array.FindIndex(lines.ToArray(),line=>line.Id==scope.LineId);
+        var line=current.Lines.SingleOrDefault(x=>x.Id==scope.LineId);
+        if(index<0 || line==null || !await source.CurrentRequirementLine(current,line,confirmed,ct))return false;
+        var path="JSON:/Lines/"+index.ToString(System.Globalization.CultureInfo.InvariantCulture)+"/";
+        var allowed=new HashSet<string>(StringComparer.Ordinal)
+            {path+"ProductCode",path+"Quantity",path+"QuantityUnit",path+"DeliveryCode",path+"CustomerDeliveryDate","JSON:/CustomerCode"};
+        return locators.All(allowed.Contains);
+    }
+
     internal async Task<byte[]> ReadRequirementOriginal(OperationsAccessV1 root, Guid orderId, long revision,
         string digest, CancellationToken ct)
     {

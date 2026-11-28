@@ -35,6 +35,12 @@ internal static class RequirementSetValuesV1
                     || decision.Kind is not("CLARIFY" or "SCOPE_SEPARATION" or "ECM" or "DEV") || !decision.PreservesRequirements)
                     throw Error("REQUIREMENT_CONFLICT_DECISION_INVALID",400);
                 Text(decision.Basis,true);
+                if(decision.Outcome is { } outcome)
+                {
+                    if(decision.Kind is not ("ECM" or "DEV") || !ValidDigest(outcome.Digest))
+                        throw Error("REQUIREMENT_CONFLICT_DECISION_INVALID",400);
+                    Text(outcome.Owner,true,256);Text(outcome.Id,true,512);Text(outcome.Version,true,256);
+                }
             }
             Text(c.Id,true,128);Text(c.Intersection);Text(c.Basis);EngineeringRequirementValuesV1.Ref(c.Left);EngineeringRequirementValuesV1.Ref(c.Right);
             if(!b.Members.Any(m=>m.Requirement==c.Left)||!b.Members.Any(m=>m.Requirement==c.Right))throw Error("REQUIREMENT_SET_CONFLICT_MEMBER_REQUIRED",400);

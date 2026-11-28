@@ -330,6 +330,10 @@ internal sealed partial class OrderSourceParticipant(CP6Context db, TimeProvider
         return (order, line);
     }
 
+    internal async Task<bool> CurrentRequirementLine(LegacyOrderSourceSnapshot order, LegacyOrderSourceLine line,
+        Confirmed proof, CancellationToken ct) =>
+        Active(order,line) && await CurrentSupply(order,line,proof,ct);
+
     private async Task<bool> CurrentSupply(LegacyOrderSourceSnapshot order, LegacyOrderSourceLine line,
         Confirmed proof, CancellationToken ct) =>
         SupplyDigest(order, line) == proof.SupplyDigest && !await db.Database.SqlQuery<bool>($"""

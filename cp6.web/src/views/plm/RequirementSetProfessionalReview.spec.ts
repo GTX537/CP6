@@ -93,3 +93,13 @@ it('keeps review and application actions behind their independent current permis
   api.denied = ['plm-requirement-set:review-decide', 'plm-requirement-set:review-apply']; detail.application.decision = 'APPROVED'; await start()
   expect(api.tasks).not.toHaveBeenCalled(); expect(view!.text()).not.toContain('同意本次需求集评审'); expect(view!.text()).not.toContain('应用需求集最终决定')
 })
+
+it('带缺项的准确送审包只可签署退回', async () => {
+  detail.package.openItems = ['MEMBER_APPROVAL_CHANGED:' + id(30)]
+  await start()
+  await vote()
+  expect(button('同意本次需求集评审').attributes('disabled')).toBeDefined()
+  expect(api.decide).not.toHaveBeenCalled()
+  await click('驳回本次需求集评审')
+  expect(api.decide).toHaveBeenCalledWith(taskId, expect.objectContaining({ decision: 'reject' }))
+})

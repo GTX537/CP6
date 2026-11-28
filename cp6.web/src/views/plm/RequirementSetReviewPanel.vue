@@ -36,8 +36,10 @@
       <form v-if="canSubmit" @submit.prevent="submit"><fieldset :disabled="locked || !sameVersion || !activePolicy">
         <h3>提交准确版本</h3><p>批准将绑定本次送审版本。后续修订需要重新评审。</p>
         <label>评审依据<textarea v-model="reviewBasis" aria-label="需求集评审依据" maxlength="4000" required /></label>
+        <label>说明性待办（每行一项）<textarea v-model="advisory" aria-label="说明性待办" /></label>
         <label>相关变更说明（每行一项）<textarea v-model="changeRelations" aria-label="需求集相关变更说明" /></label>
         <label>替代的被拒绝或已撤回评审<select v-model="replaces" aria-label="替代被拒绝或已撤回评审"><option :value="null">首次送审</option><option v-for="item in rejected" :key="item.submissionId" :value="item.submissionId">工作版本 {{ item.requirementSet.version }} · {{ item.frozenAt }}</option></select></label>
+        <label v-if="context.requirementSet.missing?.some(code => code !== 'REQUIREMENT_SET_REVIEW_REQUIRED')"><input v-model="includeOpenItems" type="checkbox" />带缺项送审，供退回补正</label>
         <label>送审原因<textarea v-model="submitReason" aria-label="需求集送审原因" maxlength="4000" required /></label><button>提交需求集评审</button>
       </fieldset></form>
       <h3>送审历史</h3><p v-if="!context.submissions.length">尚未送审。</p>
@@ -74,6 +76,8 @@ const context = ref<ReviewContext | null>(null), roles = ref<{ roleId: number; r
 const busy = ref(false), error = ref(''), notice = ref(''), pending = ref<PendingRequirementSetReview | null>(null)
 const requirements = ref<(Omit<ReviewRequirement, 'roleId'> & { roleId: number | null })[]>([])
 const external = ref(''), separate = ref(true), from = ref(''), to = ref(''), policyReason = ref('')
+const advisory = ref('')
+const includeOpenItems = ref(false)
 const policyState = ref<'ENABLED' | 'REVOKED'>('ENABLED'), reviewBasis = ref(''), changeRelations = ref(''), submitReason = ref(''), replaces = ref<string | null>(null)
 const locked = computed(() => busy.value || props.disabled || !!pending.value)
 const sameVersion = computed(() => context.value?.requirementSet.reference.digest === props.requirementSet.reference.digest)
@@ -88,8 +92,9 @@ function reviewState(value: string) { return ({ SUBMITTED: '已送审，待专�
 function transportState(value: string) { return ({ PENDING: '待投递', ACCEPTED: '已受理', DELIVERED: '已受理', OUTCOME_UNKNOWN: '结果待确认', BLOCKED: '待处理' } as Record<string, string>)[value] ?? value }
 function syncPending() { pending.value = pendingRequirementSetReview(props.scope) }
 function reset() {
+  includeOpenItems.value = false
   generation++; busy.value = false; context.value = null; roles.value = []; pending.value = null; error.value = notice.value = ''
-  requirements.value = []; addRequirement(); external.value = from.value = to.value = policyReason.value = reviewBasis.value = changeRelations.value = submitReason.value = ''
+  requirements.value = []; addRequirement(); external.value = from.value = to.value = policyReason.value = reviewBasis.value = changeRelations.value = advisory.value = submitReason.value = ''
   replaces.value = null; separate.value = true; policyState.value = 'ENABLED'
   selectedSubmission.value = props.initialSubmission ?? ''
 }
@@ -123,10 +128,11 @@ async function savePolicy() {
 async function submit() {
   const c = context.value, policy = activePolicy.value; if (!c || !policy || locked.value || !sameVersion.value || !canSubmit.value) return
   const input = { requirementSet: copy(c.requirementSet.reference), policy: copy(policy.reference), reviewBasis: reviewBasis.value,
-    declaredChangeRelations: lines(changeRelations.value), reviewRoundId: crypto.randomUUID(), replacesSubmissionId: replaces.value, reason: submitReason.value }
+    ...(lines(advisory.value).length ? { advisoryItems: lines(advisory.value) } : {}),
+    ...(includeOpenItems.value ? { includeOpenItems: true } : {}), declaredChangeRelations: lines(changeRelations.value), reviewRoundId: crypto.randomUUID(), replacesSubmissionId: replaces.value, reason: submitReason.value }
   await run(async check => {
     await writeRequirementSetReview(props.scope, c.requirementSetId, 'SUBMIT', () => { check(); if (!canSubmit.value) throw new Error('当前无送审权限。') }, operationId => requirementSetReviewApi.submit(c.requirementSetId, c.etag, { ...input, operationId }))
-    check(); await loadContext(check); reviewBasis.value = changeRelations.value = submitReason.value = ''; replaces.value = null; notice.value = '准确版本已送审，等待专业评审。'
+    check(); await loadContext(check); reviewBasis.value = changeRelations.value = advisory.value = submitReason.value = ''; replaces.value = null; includeOpenItems.value = false; notice.value = '准确版本已送审，等待专业评审。'
   })
 }
 async function recover(close: boolean) { await run(async check => { const value = await resolveRequirementSetReview(props.scope, close, check); check(); await loadContext(check); notice.value = value.state === 'COMMITTED' ? '原评审操作已提交。' : value.state === 'CLOSED' ? '未提交评审操作已结束。' : '原结果仍未知，请继续查询。' }) }

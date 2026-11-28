@@ -15,6 +15,13 @@ internal static class EngineeringRequirementValuesV1
     { if (r == null || r.Owner != Owner || r.Id == Guid.Empty || !ValidDigest(r.Digest)) throw Error("REQUIREMENT_REFERENCE_INVALID",400); Revision(r.Version); }
     internal static void Origin(RequirementOriginV1? origin)
     {
+        if(origin?.SalesConfirmation is { } confirmation)
+        {
+            if(origin.Reference?.Owner!=OrderSourceReader.RequirementSourceOwner || origin.ActFile!=null ||
+                confirmation.LineId==Guid.Empty || !ValidDigest(confirmation.ConfirmationSha256))
+                throw Error("REQUIREMENT_ORIGIN_INVALID",400);
+            OrderSourceParticipant.ValidateScope(new(origin.Reference.Id,confirmation.LineId,confirmation.OrderVersion,confirmation.ScheduleId));
+        }
         if (origin?.ActFile is { } actFile)
         {
             if (origin.Reference is not null || origin.OccurrenceId is not null ||

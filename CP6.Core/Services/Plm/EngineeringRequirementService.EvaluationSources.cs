@@ -40,7 +40,19 @@ public sealed partial class EngineeringRequirementService
             if(v.Reference==reference)
             {
                 missing.AddRange(EngineeringRequirementValuesV1.Missing(source.Body).Select(x=>"ORIGIN:"+x));
-                if(source.Body.Source!.Kind!="INTERNAL_PROPOSAL")missing.Add("ORIGIN_CONFIRMATION_REQUIRED");
+                var body=source.Body.Source!;
+                if(body.Kind!="INTERNAL_PROPOSAL")
+                {
+                    var verified=false;
+                    if(body.Kind=="OWNER_ORIGINAL" && body.Origin is {Reference: { } order, SalesConfirmation: { } proof} &&
+                        order.Owner==OrderSourceReader.RequirementSourceOwner && sales!=null)
+                    {
+                        var locators=body.Clauses.Where(clause=>definition.ClauseIds.Contains(clause.Id)).Select(clause=>clause.Locator);
+                        verified=await sales.ConfirmRequirementClauses(a,new(order.Id,proof.LineId,proof.OrderVersion,proof.ScheduleId),
+                            Revision(order.Version),order.Digest,proof.ConfirmationSha256,locators,ct);
+                    }
+                    if(!verified)missing.Add("ORIGIN_CONFIRMATION_REQUIRED");
+                }
                 if(!source.IsCurrent)missing.Add("ORIGIN_VERSION_CHANGED");
             }
             foreach(var link in definition.Relations)

@@ -70,7 +70,7 @@ internal static class RequirementApplicabilityV1
         return Includes(child.Customers,parent.Customers) && Includes(child.Products,parent.Products)
             && Includes(child.Configurations,parent.Configurations) && includesTime ? "COVERED" : "PARTIAL";
     }
-    internal static (string State,int PairCount,RequirementScopeIntersectionV1[] Examples) Intersections(RequirementSetMemberObservationV1 left,RequirementSetMemberObservationV1 right)
+    internal static (string State,int PairCount,RequirementScopeIntersectionV1[] Examples,bool Complete) Intersections(RequirementSetMemberObservationV1 left,RequirementSetMemberObservationV1 right)
     {
         var result=new List<RequirementScopeIntersectionV1>();var count=0;var overlap=false;var unknown=false;
         var leftClauses=Clauses(left);var rightClauses=Clauses(right);
@@ -84,7 +84,7 @@ internal static class RequirementApplicabilityV1
             var state=Combine([customers,products,configurations,time]);overlap|=state=="OVERLAP";unknown|=state=="UNKNOWN";
             if(result.Count<20)result.Add(new(l.Id,r.Id,state,customers,products,configurations,time));
         }
-        return (overlap?"OVERLAP":unknown?"UNKNOWN":"DISJOINT",count,result.ToArray());
+        return (overlap?"OVERLAP":unknown || count==0?"UNKNOWN":"DISJOINT",count,result.ToArray(),count>0 && !unknown);
     }
     internal static RequirementClauseV1[] Clauses(RequirementSetMemberObservationV1 m)=>m.Requirement.Body.Requirement!.ClauseIds
         .Select(id=>m.Source.Body.Source!.Clauses.Single(c=>c.Id==id)).ToArray();

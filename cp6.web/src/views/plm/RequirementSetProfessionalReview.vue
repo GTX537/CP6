@@ -9,6 +9,17 @@
       <p class="digest">内容摘要：{{ detail.requirementSet.reference.digest }}</p>
       <p>评审依据：{{ detail.package.reviewBasis }}</p>
       <ul><li v-for="(relation, index) in detail.package.declaredChangeRelations" :key="index">{{ relation }}</li></ul>
+      <details v-if="detail.package.members?.length"><summary>送审时的成员依据</summary>
+        <p v-for="member in detail.package.members" :key="member.requirement.id">
+          需求 {{ member.requirement.id }} / {{ member.requirement.version }} · 来源 {{ member.source.id }} / {{ member.source.version }} ·
+          判据 {{ member.criteria.map(item => item.id).join('、') }} · {{ member.availability === 'AVAILABLE' ? '送审时可用' : '送审时有缺项' }}
+          <span v-if="member.missing.length">{{ member.missing.join('、') }}</span>
+        </p>
+      </details>
+      <div v-if="detail.package.advisoryItems?.length"><h4>送审时的说明性待办</h4><ul><li v-for="note in detail.package.advisoryItems" :key="note">{{ note }}</li></ul></div>
+      <div v-if="detail.package.openItems?.length" role="status"><p>本轮带缺项送审，须退回补正后重新送审。</p>
+        <ul><li v-for="code in detail.package.openItems" :key="code">{{ missingText(code) }}</li></ul>
+      </div>
       <h4>固定成员与适用范围</h4><p>{{ detail.package.body.scope }}</p><p>完整性依据：{{ detail.package.body.completenessBasis }}</p>
       <article v-for="member in detail.requirementSet.memberStatus || []" :key="member.requirement.reference.id">
         <p>{{ member.requirement.body.name }} · 需求版本 {{ member.requirement.reference.version }}</p>
@@ -29,7 +40,7 @@
         <h4>我的专业评审任务</h4><label>待办任务<select v-model="taskId" aria-label="需求集专业评审任务"><option v-for="task in tasks" :key="task.task.taskId" :value="task.task.taskId">{{ task.task.taskId }}</option></select></label>
         <label>评审意见<textarea v-model="comment" aria-label="需求集专业评审意见" maxlength="1000" required /></label>
         <p>意见和签署绑定上方准确版本。签署完成后由需求集 Owner 应用最终决定。</p>
-        <button :disabled="!taskId || !comment.trim() || Array.from(comment).length > 500">同意本次需求集评审</button>
+        <button :disabled="!!detail.package.openItems?.length || !taskId || !comment.trim() || Array.from(comment).length > 500">同意本次需求集评审</button>
         <button type="button" :disabled="!taskId || !comment.trim() || Array.from(comment).length > 500" @click="vote('reject')">驳回本次需求集评审</button>
       </fieldset></form>
       <p v-else-if="canDecide">当前没有属于我的本次评审待办。</p>
@@ -98,6 +109,7 @@ async function load(check: () => void) {
 async function reload() { await run(load) }
 async function vote(decision: 'approve' | 'reject') {
   const selected = tasks.value.find(x => x.task.taskId === taskId.value), message = comment.value
+  if (decision === 'approve' && detail.value?.package.openItems?.length) return
   if (locked.value || !canDecide.value || !selected || !message.trim() || Array.from(message).length > 500) return
   await run(async check => {
     const current = await requirementSetReviewApi.task(selected.task.taskId); check()
