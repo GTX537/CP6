@@ -14,6 +14,66 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [CurrentPermissionPostgresFact]
+    public async Task Wp0514_device_resolution_in_method_does_not_supply_missing_source_precision()
+    {
+        await using var h = await Seed();
+        var f = await EvaluationSetup(h);
+        var drafts = EvaluationDrafts(h);
+        var evaluation = Evaluations(h);
+        var unit = await MakeUnit(Units(h), BaseUnit("N", "FORCE", 1));
+        var criterion = new RequirementCriterionV1("force", "QUANTITATIVE", "试件", "室温", "SIMULATED 测力仪显示分辨率 0.1 N",
+            Lower: "11.125", LowerInclusive: true, Upper: "12.875", UpperInclusive: false,
+            ProposedUnit: "N", UnitBasis: "原来源条款", Precision: null,
+            Evaluation: new("requirement-evaluation/1", unit.Reference, false, false));
+        await drafts.CommandAsync(ReviseRequirement(f.Definition, f.Definition.Body with {
+            Requirement = f.Definition.Body.Requirement! with { Criteria = [criterion] }
+        }));
+        var draft = await evaluation.ReadAsync(f.Definition.Reference.Id);
+        await evaluation.CommandAsync(EvaluationCommand(draft, "POLICY") with { Policy = EvaluationPolicy() });
+        var ready = await evaluation.ReadAsync(f.Definition.Reference.Id);
+        Assert.Contains("PRECISION_REQUIRED:force", ready.Missing);
+        var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            evaluation.CommandAsync(EvaluationCommand(ready, "SUBMIT") with { Requirement = ready.Requirement.Reference }));
+        Assert.Equal("REQUIREMENT_REVIEW_SOURCE_INCOMPLETE", failure.Message);
+        var after = await evaluation.ReadAsync(f.Definition.Reference.Id);
+        Assert.Equal(ready.Requirement.OriginalJson, after.Requirement.OriginalJson);
+        Assert.Equal(criterion, Assert.Single(after.Requirement.Body.Requirement!.Criteria));
+        Assert.Null(after.CurrentApproval);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0514_unconfirmed_member_with_borrowed_approval_remains_visible_and_cannot_be_submitted_as_approved()
+    {
+        await using var h = await Seed();
+        var f = await SetSetup(h);
+        var drafts = EvaluationDrafts(h);
+        var unresolved = await CreateRequirement(drafts, SourceBody("UNRESOLVED"));
+        var definition = await CreateRequirement(drafts, DefinitionBody(unresolved.Reference));
+        var approved = Assert.Single(f.Set.Body.Members);
+        var forged = approved with { Requirement = definition.Reference,
+            EvaluationControl = approved.EvaluationControl! with { Id = definition.Reference.Id } };
+        var sets = Sets(h);
+        var id = Guid.NewGuid();
+        await sets.CommandAsync(new RequirementSetCommandV1 {
+            OperationId = Guid.NewGuid(), ObjectId = id, Action = "CREATE", Reason = "SIMULATED 夹带其他需求的批准",
+            ExpectedAuthorityVersion = (await sets.CreationContextAsync()).AuthorityVersion,
+            Body = f.Set.Body with { Members = [forged] }
+        });
+        var observed = await sets.ReadAsync(id);
+        Assert.Equal(forged.Approval, Assert.Single(observed.Body.Members).Approval);
+        var actual = Assert.Single(observed.MemberStatus!);
+        Assert.Equal("UNRESOLVED", actual.Source.Body.Source!.Kind);
+        Assert.Null(actual.Evaluation.Approval);
+        Assert.Contains("MEMBER_APPROVAL_CHANGED:" + definition.Reference.Id, observed.Missing!);
+        var ready = await SetReady(h, id);
+        var reviews = SetReviews(h);
+        var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => reviews.SubmitAsync(id, ready.Etag, SetSubmit(ready)));
+        Assert.Equal((422, "REQUIREMENT_REVIEW_SOURCE_INCOMPLETE"), (failure.Status, failure.Message));
+        Assert.Empty((await reviews.ContextAsync(id)).Submissions);
+        Assert.Equal("DRAFT", (await sets.ReadAsync(id)).State);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0514_frozen_members_criteria_and_signatures_recover_original_without_ENG_or_REL_effect()
     {
         await using var h=await Seed();

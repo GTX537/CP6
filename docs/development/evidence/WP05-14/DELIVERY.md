@@ -9,7 +9,7 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 - 送审与批准。沿用需求集页面、原操作 API、OA 收件、专业任务、签署和 Owner 应用。冻结集合原件、成员与来源准确版本、解释依据、评价输入摘要、判据、必需缺项和独立的说明性待办。经显式选择的缺项包可退回。正签和应用复核必需范围、当前来源、影响评估、权限及原专业规则。
 - 冲突与排除。原来源条款限定客户、产品、配置、期限、必要性和豁免条件。经当前来源确认和冲突裁决授权后，两个互斥客户范围可分别保留双方条款。先前已解决的准确范围分离可支持显式排除全部可选且允许来源决定的成员。ECM／DEV 读取专业 Owner 的准确版本、摘要和所裁决的双方来源，重核当前资格。活动 DEV 始终保留原需求集的冲突义务。
 - 后继与撤销。按条保留判据、澄清、分解、关系和 WP05-60 的原 `REVIEW_REQUIRED` 记录。沿用已有实际 ITER 后继评估及晚到采用。专业采用方在同一事务登记准确意图，回复匹配原采用版、用途、原键和候选版，未接收、阻塞、保留和准备采用分别展示。对已批准的历史版可发起处置申请，ITER 在独立收件表记录原件。旧采用、执行状态和原专业结果继续沿原链回读。
-- 数据与授权。前滚迁移 `20261128100000_RequirementImpactDispatchV1` 增加需求集交接原件和 ITER 撤销申请收件，以租户、准确版本、原操作和摘要约束写入。旧包、原键和摘要保留原规范字节。商业来源沿原销售行与计划确认复核准许的字段。CRM ACT 附件实际采用为 `UNPROVEN_G03`，由 WP03-19 和跨仓验收接续。
+- 数据与授权。前滚迁移 `20261128100000_RequirementImpactDispatchV1` 增加需求集交接原件和 ITER 撤销申请收件，以租户、准确版本、原操作和摘要约束写入。旧包、原键和摘要保留原规范字节。商业来源沿原销售行与计划确认复核准许的字段。CRM ACT 附件实际采用为 `UNPROVEN_G03`，WP03-19 已完成；工程来源快照联验由 WP03-20 接续，真实 Guard 与跨仓链路沿 WP14 验收。
 
 ## 原卡验收与自动化
 
@@ -32,8 +32,8 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 
 | 原 AC | 本候选用例或接续卡 | 覆盖范围与接续理由 |
 | --- | --- | --- |
-| AC-PLM-PG03-A001 | 本候选 `EngineeringRequirement_wp0513_reply_is_fixed_to_an_earlier_question_and_old_source` | 原问题与答复分别保留。真实 CRM 客户答复沿 WP03-19／商业来源 Owner 接续。 |
-| AC-PLM-PG03-A002 | 本候选 `EngineeringRequirement_wp0513_reply_is_fixed_to_an_earlier_question_and_old_source` | 原问题与答复分别保留。真实 CRM 客户答复沿 WP03-19／商业来源 Owner 接续。 |
+| AC-PLM-PG03-A001 | 本候选 `EngineeringRequirement_wp0513_reply_is_fixed_to_an_earlier_question_and_old_source` | 原问题与答复分别保留。真实 CRM 客户答复与工程来源快照由 WP03-20 和相应商业来源 Owner 联验。 |
+| AC-PLM-PG03-A002 | 本候选 `EngineeringRequirement_wp0513_reply_is_fixed_to_an_earlier_question_and_old_source` | 原问题与答复分别保留。真实 CRM 客户答复与工程来源快照由 WP03-20 和相应商业来源 Owner 联验。 |
 | AC-PLM-PG03-A003 | 本候选 `EngineeringRequirement_wp0513_per_clause_coverage_keeps_disjoint_children_and_holes` | 按父条款核对子项与未覆盖范围。 |
 | AC-PLM-PG03-A004 | 本候选 `EngineeringRequirement_wp0513_per_clause_coverage_keeps_disjoint_children_and_holes` | 按父条款核对子项与未覆盖范围。 |
 | AC-PLM-PG03-A005 | 本候选 `Wp0514_frozen_members_criteria_and_signatures_recover_original_without_ENG_or_REL_effect` | 实际 FLOW 两人签署，Owner 应用准确原集合，成员、判据、签署依据可回读。可用于需求定义，另需工程冻结与许可。 |
@@ -55,14 +55,14 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 | AC-PLM-PG04-A004 | 本候选 `EngineeringRequirement_relations_reject_historical_self_proof_and_retain_uncovered_clauses` | 拒绝把循环关系计入覆盖，保留其余有效条款。 |
 | AC-PLM-PG04-A005 | 本候选 `EngineeringRequirement_exact_criteria_keep_unknown_units_and_endpoints_without_guessing` | 逐项保存原方法、条件、定量端点与定性依据。实际验证设计与执行由 WP05-22／24 接续。 |
 | AC-PLM-PG04-A006 | 本候选 `RequirementEvaluation_unknown_boundary_native_unit_precision_and_disabled_base_fail_closed` | 缺单位、未知边界与不可用基准阻止评价。 |
-| AC-PLM-PG04-A007 | 本候选 `EngineeringRequirement_exact_criteria_keep_unknown_units_and_endpoints_without_guessing` | 逐项保存原方法、条件、定量端点与定性依据。实际验证设计与执行由 WP05-22／24 接续。 |
-| AC-PLM-PG04-A008 | 本候选 `RequirementEvaluation_unknown_boundary_native_unit_precision_and_disabled_base_fail_closed` | 缺单位、未知边界与不可用基准阻止评价。 |
-| AC-PLM-PG04-A009 | 本候选 `EngineeringRequirement_exact_criteria_keep_unknown_units_and_endpoints_without_guessing` | 逐项保存原方法、条件、定量端点与定性依据。实际验证设计与执行由 WP05-22／24 接续。 |
-| AC-PLM-PG04-A010 | 本候选 `RequirementEvaluation_unknown_boundary_native_unit_precision_and_disabled_base_fail_closed` | 缺单位、未知边界与不可用基准阻止评价。 |
+| AC-PLM-PG04-A007 | 本候选 `RequirementEvaluation_independent_fixed_approval_original_replay_and_new_draft_preserve_prior_approval`、`RequirementEvaluation_unknown_boundary_native_unit_precision_and_disabled_base_fail_closed` | 两名独立专业人员对准确送审原件投票，回读原包、批准和历史版，用途为 DEFINITION_ONLY。定量判据只有在单位和端点依据齐备后进入批准。 |
+| AC-PLM-PG04-A008 | 本候选部分覆盖 `Wp0514_device_resolution_in_method_does_not_supply_missing_source_precision`；接续 WP05-22、WP05-24 | 模拟测力仪的方法说明含 0.1 N，来源精度留空时须补精度，送审被拒，端点和原件保留。尚未运行操作者将设备默认值手工填作来源精度后对具体仪器证据的追溯，由验证计划和专业评价接续。 |
+| AC-PLM-PG04-A009 | 本候选 `RequirementConflict_overlap_rejects_fake_separation_and_forbidden_deviation_but_retains_ecm_pending`、`Wp0514_two_customer_scopes_preserve_both_originals_and_only_exclude_after_exact_disjoint_decision` | 实际登记的交集为 OVERLAP，伪分离和禁止的偏离均被拒绝，原要求与条款保留。另对准确客户范围分离及其排除边界执行裁决。 |
+| AC-PLM-PG04-A010 | 本候选 `RequirementConflict_unknown_scope_or_distinct_namespaces_never_prove_separation_or_allow_deviation`、`RequirementConflict_disjoint_customers_need_real_source_decision_then_professional_submission_and_keep_originals` | 不同标识体系保留 UNKNOWN，伪分离命令被拒。同一体系的不同客户产生 DISJOINT，经有效的来源裁决后可送审，两方成员和原来源可回读。 |
 | AC-PLM-PG04-A011 | 本候选 `Wp0514_two_customer_scopes_preserve_both_originals_and_only_exclude_after_exact_disjoint_decision` | 两客户各形成可追溯的需求集。先在原版裁决真实交集，再在同一范围保留原成员并批准可选条款排除。 |
 | AC-PLM-PG04-A012 | 本候选 `RequirementConflict_overlap_rejects_fake_separation_and_forbidden_deviation_but_retains_ecm_pending` | 不可豁免条件与双方原文继续可见。已批准的活动 DEV 和当前 ECM 结果另见本卡专业结果用例。 |
 | AC-PLM-PG04-A013 | 本候选 `Wp0514_frozen_members_criteria_and_signatures_recover_original_without_ENG_or_REL_effect` | 实际 FLOW 两人签署，Owner 应用准确原集合，成员、判据、签署依据可回读。可用于需求定义，另需工程冻结与许可。 |
-| AC-PLM-PG04-A014 | 本候选 `Wp0514_frozen_open_items_reach_real_FLOW_for_return_and_cannot_be_signed_as_approved` | 必需单位缺项随原件送审，只允许退回。缺项与原签署不能被筛选或改名消去。 |
+| AC-PLM-PG04-A014 | 本候选部分覆盖 `Wp0514_unconfirmed_member_with_borrowed_approval_remains_visible_and_cannot_be_submitted_as_approved`、`Wp0514_frozen_open_items_reach_real_FLOW_for_return_and_cannot_be_signed_as_approved`；接续 WP14-01 | 模拟客户端把其他需求的真实批准夹带给未确认成员，原输入仍可查，服务端的有效批准为空，缺项可见且正式送审被拒。另由真实 FLOW 证明缺项包只能退回。真实浏览器的人为勾选与跨页面联验由全链验收接续。 |
 | AC-PLM-PG04-A015 | 本候选 `RequirementImpact_actual_FLOW_successor_approval_and_explicit_input_replacement_preserve_old_adoption` | 后继草案、原版批准和实际采用分别可读。明确批准后仍经迭代 Owner 才替换输入。 |
 | AC-PLM-PG04-A016 | 本候选 `Wp0514_successor_and_approved_original_withdrawal_enlist_exact_ITER_VER_and_active_WO_receipts_atomically` | 真实 ITER 及 SIMULATED VER／活动 WO 分开记录采用、请求、回执和处置。后继经实际 FLOW 审批。原库存、工单、专业 FAIL 保留。实际 VER、WO 接线由 WP05-22／23／24 接续。 |
 | AC-PLM-PG04-A017 | 本候选 `Wp0514_successor_and_approved_original_withdrawal_enlist_exact_ITER_VER_and_active_WO_receipts_atomically` | 真实 ITER 及 SIMULATED VER／活动 WO 分开记录采用、请求、回执和处置。后继经实际 FLOW 审批。原库存、工单、专业 FAIL 保留。实际 VER、WO 接线由 WP05-22／23／24 接续。 |
@@ -74,7 +74,7 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 | AC-PLM-PG04-A023 | 接续 WP05-15 | 汇总适用性、证据完整性、专业结果和满足性四维，完整 FAIL 继续显示。 |
 | AC-PLM-PG04-A024 | 接续 WP05-15，适用性事实取 WP05-24 | 后继 Baseline 缺专业适用证据时保持待评，保留原目标证据及已知失败。 |
 | AC-REQ-001 | 本候选 `EngineeringRequirement_wp0513_exact_doc_original_http_and_current_disclosure` | 按正确来源条款回读原件，核对同名后继和当前授权。销售确认行另见本卡商业来源用例。 |
-| AC-REQ-002 | 本候选 `EngineeringRequirement_wp0513_reply_is_fixed_to_an_earlier_question_and_old_source` | 原问题与答复分别保留。真实 CRM 客户答复沿 WP03-19／商业来源 Owner 接续。 |
+| AC-REQ-002 | 本候选 `EngineeringRequirement_wp0513_reply_is_fixed_to_an_earlier_question_and_old_source` | 原问题与答复分别保留。真实 CRM 客户答复与工程来源快照由 WP03-20 和相应商业来源 Owner 联验。 |
 | AC-REQ-003 | 本候选 `EngineeringRequirement_wp0513_per_clause_coverage_keeps_disjoint_children_and_holes` | 按父条款核对子项与未覆盖范围。 |
 | AC-REQ-004 | 本候选 `EngineeringRequirement_wp0513_per_clause_coverage_keeps_disjoint_children_and_holes` | 按父条款核对子项与未覆盖范围。 |
 | AC-REQ-005 | 本候选 `EngineeringRequirement_exact_criteria_keep_unknown_units_and_endpoints_without_guessing` | 逐项保存原方法、条件、定量端点与定性依据。实际验证设计与执行由 WP05-22／24 接续。 |
@@ -103,8 +103,18 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 | AC-PLM-FB02-054 | 接续 WP05-28，设计确认联验 WP05-24 | 关闭水位核对明确要求的真实暴露与现场观察；在当前确认中要求该结果时由 VER 核实。 |
 | AC-PLM-PG05-X009 | 接续 WP05-24，正式用途联验 WP05-42 | 签署前重核 Quality/VER 新事实和原送审快照，关键要求转重评，REL 依据当前准确范围授权。 |
 
+## R1 返工不变量与用例
+
+| 不变量 | 定向验证 |
+| --- | --- |
+| 重评只涉及 WP05-60 原件点名的字段、判据及关系。沿原成员逐版核对内容与条款依据，来源换版核对受理原件。字段移除、重建或人工改绑会中断原采用链。集合读取、最终门共用判定，需求页及评审页显示服务端原结果。 | `Wp0514_historical_member_without_decomposition_and_exact_adopter_receive_distinct_M03_results` 覆盖 A 未采用分解、B 准确采用。另以 `Wp0514_deleted_then_recreated_criterion_does_not_reach_an_earlier_adopter`、`Wp0514_manually_rebound_source_does_not_carry_identical_criterion_bytes`、`Wp0514_set_successor_reuses_exact_M03_clause_review_and_preserves_unaffected_criterion` 验证同名重建、人工改绑、连续保留及自然来源换版。 |
+| 外部交接和迭代差异使用同一组件，逐条呈现原件内的准确前值、后值及成员标识。 | 组件用例「只有外部采用方时按各自交接原件展示判据前后值、新增和移除项」分别核对 VER 的 11.125 → 12.875、无前项的新增、WO 的移除和准确摘要。 |
+| AC 的证据对应实际动作及断言，部分覆盖同时登记剩余场景和接续卡。 | PG04-A007 至 A010 及 A014 见上表。A008、A014 分别保留设备精度溯源和真实浏览器端到端的出口。 |
+
+首轮全量来自 `f1e87b07`。本轮预算结转 17,035 秒，余量 4,565 秒；首轮从锁定还原到前端基线对照实耗约 7,349 秒。按返工卡执行三项定向验证并保留候选，最终候选的九组后端和前端全量待续。TC018 的同轮对照及前端三文件的指定基线均为 `04668d2b`。R1 的候选、定向结果及实际工时见 [返工回执](</D:/CP6-test-artifacts/WP05-14/exec-20261128T181249941Z-r1/RECEIPT.md>)。
+
 ## 候选证据与工作区
 
-证据根目录为 [本次执行原件](</D:/CP6-test-artifacts/WP05-14/exec-20261128T065055287Z/>)。正式目录以 `final-<候选提交前12位>` 标识，`final-verification.json` 记录候选提交、树、程序集摘要、环境变量脱敏快照、每组命令、用例结果和 TRX SHA-256。`web-verification.json` 对照同一候选全量 Vitest 与基线三个指定文件，并记录 vue-tsc、Vite 结果。最终计数、基线对照、有效时间、资源回收和席位核对见 [执行回执](</D:/CP6-test-artifacts/WP05-14/exec-20261128T065055287Z/RECEIPT.md>)。
+首轮证据根目录为 [首轮执行原件](</D:/CP6-test-artifacts/WP05-14/exec-20261128T065055287Z/>)。正式目录以 `final-<候选提交前12位>` 标识，`final-verification.json` 记录候选提交、树、程序集摘要、环境变量脱敏快照、每组命令、用例结果和 TRX SHA-256。`web-verification.json` 对照同一候选全量 Vitest 与基线三个指定文件，并记录 vue-tsc、Vite 结果。最终计数、基线对照、有效时间、资源回收和席位核对见 [执行回执](</D:/CP6-test-artifacts/WP05-14/exec-20261128T065055287Z/RECEIPT.md>)。
 
 本地执行 .NET SDK 10.0.404 Release、隔离 PostgreSQL 18，随后运行前端。构建和隔离库位于本次 C 盘临时目录，D 盘证据目录仅归档命令、日志和结果。有效时间扣除本地 01:53 至 04:31:26 的中断。交付给总控独立复核，席位保留在本地任务分支。

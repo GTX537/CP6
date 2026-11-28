@@ -27,7 +27,7 @@
         <p>{{ impactLabel(entry.intent.action) }} · {{ entry.intent.reason }}</p>
         <p>原采用 {{ entry.intent.adoption.adopted.version }} · 交接版本 {{ entry.intent.candidate.version }}</p>
         <p v-if="entry.receipt">原回执 {{ entry.receipt.original.owner }} / {{ entry.receipt.original.id }} / {{ entry.receipt.original.version }}</p>
-        <p v-for="change in entry.intent.changes" :key="JSON.stringify(change)">{{ area(change.area) }} · {{ field(change.item) }}</p>
+        <RequirementImpactChange v-for="(change, index) in entry.intent.changes" :key="index" :change="change" />
       </details>
       <form v-if="source && canWrite" @submit.prevent="confirmRequest = true">
         <label>影响请求依据<textarea v-model="reason" aria-label="影响请求依据" required maxlength="8000" :disabled="disabled" /></label>
@@ -52,12 +52,13 @@
     <section v-if="difference" aria-label="准确需求前后差异">
       <h4>准确需求差异：{{ difference.before.version }} → {{ difference.after.version }}</h4>
       <p v-if="!difference.changes.length">两版的需求内容与范围没有差异。</p>
-      <article v-for="(change, index) in difference.changes" :key="index"><p>{{ area(change.area) }} · {{ field(change.item) }} <span v-if="change.requirementId">· {{ change.requirementId }}</span></p><div class="comparison"><div><strong>原版</strong><pre>{{ content(change.before) }}</pre></div><div><strong>后继版</strong><pre>{{ content(change.after) }}</pre></div></div></article>
+      <RequirementImpactChange v-for="(change, index) in difference.changes" :key="index" :change="change" />
     </section>
   </section>
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import RequirementImpactChange from './RequirementImpactChange.vue'
 import { impactLabel, type ImpactContext, type IterationImpactContext, type ImpactConsumer, type ImpactDecision, type SuccessorDifference } from '@/api/plm/requirementImpact'
 const props = defineProps<{ source?: ImpactContext | null; iteration?: IterationImpactContext | null; difference?: SuccessorDifference | null; disabled: boolean; canWrite: boolean; candidateVersion?: string }>()
 const emit = defineEmits<{ load: [version?: string]; difference: [row: ImpactConsumer]; request: [action: 'REQUEST' | 'WITHDRAW' | 'PROPOSE_WITHDRAWAL', reason: string]; assess: [row: ImpactConsumer, decision: ImpactDecision, reason: string] }>()
@@ -65,19 +66,6 @@ const selectedVersion = ref(props.candidateVersion || '')
 const rows = computed(() => props.source?.consumers || props.iteration?.cases || [])
 const reason = ref(''), assessmentReason = ref(''), selected = ref<ImpactConsumer | null>(null), decision = ref<ImpactDecision>('BLOCKED')
 const confirmRequest = ref(false), confirmWithdraw = ref(false), confirmAssessment = ref(false)
-const area = (value: string) => ({ SET: '集合范围', MEMBERSHIP: '准确成员', REQUIREMENT: '需求定义', CRITERION: '验收判据', SOURCE_REVIEW: '工程来源重评', SOURCE_CLAUSE: '来源条款及适用条件' } as Record<string, string>)[value] || value
-const field = (value: string) => ({ name: '名称', scope: '适用范围', completenessBasis: '完整性依据', conflicts: '冲突裁决', member: '成员处置', interpretation: '解释', necessity: '必要性', applicableObject: '适用对象', questions: '澄清问题', relations: '关系', source: '准确来源', id: '编号', version: '版本', originalText: '原文', locator: '原文位置', terms: '适用条件', customers: '客户', products: '产品', configurations: '配置', mode: '范围方式', namespace: '标识体系', keys: '对象标识', from: '起始时间', until: '截止时间', fromUnbounded: '起始无限制', untilUnbounded: '截止无限制', waivability: '可放宽性', basis: '依据', kind: '类型', object: '对象', conditions: '条件', methodRequirement: '方法要求', lower: '下限', upper: '上限', lowerInclusive: '包含下限', upperInclusive: '包含上限', proposedUnit: '单位', unitBasis: '单位依据', precision: '精度', qualitativeBasis: '定性依据', requirement: '准确需求', evaluationControl: '评审控制', approval: '批准', disposition: '处置', evaluation: '判定依据', unit: '单位版本', lowerUnbounded: '无下限', upperUnbounded: '无上限' } as Record<string, string>)[value] || value
-function content(raw: string | null): string {
-  if (raw === null) return '无此项'
-  const format = (value: unknown): string => {
-    if (value === null) return '未指定'
-    if (typeof value === 'boolean') return value ? '是' : '否'
-    if (Array.isArray(value)) return value.length ? value.map(format).join('\n') : '无'
-    if (typeof value === 'object') return Object.entries(value).filter(([key]) => !['schema', 'owner', 'digest'].includes(key)).map(([key, item]) => `${field(key)}：${format(item)}`).join('\n')
-    return String(value)
-  }
-  return format(JSON.parse(raw))
-}
 function select(row: ImpactConsumer) { selected.value = row; assessmentReason.value = ''; decision.value = 'BLOCKED'; confirmAssessment.value = false }
 function request() { emit('request', confirmWithdraw.value ? 'WITHDRAW' : 'REQUEST', reason.value); confirmRequest.value = confirmWithdraw.value = false }
 function assess() { if (selected.value) emit('assess', selected.value, decision.value, assessmentReason.value); confirmAssessment.value = false }
@@ -85,5 +73,5 @@ watch(() => [props.source, props.iteration, props.canWrite], () => { selected.va
 watch(selectedVersion, () => { confirmRequest.value = confirmWithdraw.value = false })
 </script>
 <style scoped>
-section,article{padding:16px;border:1px solid var(--el-border-color,#d8dce3);border-radius:8px;margin:16px 0}label{display:flex;flex-direction:column;gap:6px;margin:12px 0}button,select,textarea{font:inherit;padding:8px;margin:4px}textarea{min-height:80px}pre{white-space:pre-wrap;overflow-wrap:anywhere}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:16px}.comparison>div{min-width:0}button:disabled{opacity:.55}@media(max-width:640px){.comparison{grid-template-columns:1fr}}
+section,article{padding:16px;border:1px solid var(--el-border-color,#d8dce3);border-radius:8px;margin:16px 0}label{display:flex;flex-direction:column;gap:6px;margin:12px 0}button,select,textarea{font:inherit;padding:8px;margin:4px}textarea{min-height:80px}button:disabled{opacity:.55}
 </style>

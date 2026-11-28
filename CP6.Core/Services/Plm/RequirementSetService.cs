@@ -143,25 +143,6 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
         return await Observe(a,s,v,ct,requireAvailable);
     }
 
-    private static async Task<bool> RequiresSourceReview(EngineeringRequirementStoreV1 originals,EngineeringRequirementSnapshotV1 original,CancellationToken ct)
-    {
-        var member=original.Reference;
-        var definition=original.Body.Requirement!;
-        var latest=await originals.Read(member.Id,null,ct);
-        foreach(var review in latest.Body.Requirement?.SourceReviews??[])
-        {
-            if(review.Disposition!="REVIEW_REQUIRED" || review.PreviousRequirement.Id!=member.Id ||
-                Revision(review.PreviousRequirement.Version)<Revision(member.Version))continue;
-            if(review.PreviousRequirement==member || review.ChangedSourceFields.Length>0 ||
-                review.ChangedClauseIds.Intersect(definition.ClauseIds,StringComparer.Ordinal).Any())return true;
-            // 原件之间可能夹有只换来源版本的后继，也可能另行选择过条款。使用自然 Case 记录的原范围。
-            var previous=await originals.Read(member.Id,Revision(review.PreviousRequirement.Version),ct);
-            if(previous.Reference!=review.PreviousRequirement)throw Error("REQUIREMENT_SET_MEMBER_SOURCE_UNAVAILABLE",503);
-            if(definition.ClauseIds.ToHashSet(StringComparer.Ordinal).SetEquals(previous.Body.Requirement!.ClauseIds))return true;
-        }
-        return false;
-    }
-
     internal async Task RequireSignatureScope(EngineeringSourceRefV1 reference,CancellationToken ct)
     {
         var store=new RequirementSetStoreV1(db);
