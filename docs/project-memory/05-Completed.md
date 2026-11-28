@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP03-19 活动引用集合与附件字节访问](https://github.com/GTX537/CP6.CRM/blob/29a167fd065b0a6563659606c04bbcc7437f0b61/docs/development/evidence/WP03-19/DELIVERY.md)（拆卡，余项 WP03-19b），核对时间 `2026-11-28T10:29:55.283882+00:00`。
+- [WP05-14 需求集批准、冲突裁决与后继影响](../development/evidence/WP05-14/DELIVERY.md)（DONE），核对时间 `2026-11-28T22:06:16.402889+00:00`。
 
 ### 已关闭目标
 

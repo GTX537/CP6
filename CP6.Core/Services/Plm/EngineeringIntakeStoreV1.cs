@@ -10,6 +10,26 @@ namespace CP6.Core.Services.Plm;
 
 internal sealed class EngineeringIntakeStoreV1(CP6Context db, IDataProtectionProvider protection)
 {
+    // 同一工程对象上相邻的受理原件才证明跨来源版本的承继。工程人自行改绑来源会中断这条链。
+    internal static Task<bool> CarriesRequirementSource(CP6Context context, EngineeringSourceRefV1 successor,
+        EngineeringSourceRefV1 before, EngineeringSourceRefV1 after, CancellationToken ct)
+        => context.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (
+                SELECT FROM cp6_engineering_intake_v1.intake_results incoming
+                CROSS JOIN LATERAL (
+                    SELECT prior.source_package_id, prior.source_package_revision
+                    FROM cp6_engineering_intake_v1.intake_results prior
+                    WHERE prior.tenant_id=incoming.tenant_id AND prior.engineering_id=incoming.engineering_id
+                      AND prior.outcome='ACCEPTED' AND prior.engineering_revision<incoming.engineering_revision
+                    ORDER BY prior.engineering_revision DESC LIMIT 1
+                ) previous
+                WHERE incoming.tenant_id={context.CurrentTenantId} AND incoming.outcome='ACCEPTED'
+                  AND incoming.engineering_id={successor.Id} AND incoming.engineering_revision={CommercialWireV1.Revision(successor.Version)}
+                  AND incoming.source_package_id={after.Id} AND incoming.source_package_revision={CommercialWireV1.Revision(after.Version)}
+                  AND previous.source_package_id={before.Id} AND previous.source_package_revision={CommercialWireV1.Revision(before.Version)}
+            ) AS "Value"
+            """).SingleAsync(ct);
+
     internal sealed record Slot(Guid CaseId, long CaseRevision, long CurrentEs, Guid CurrentRequestKey, Guid ExecutionGeneration);
     internal sealed record Coverage(Guid Generation, string EvidenceKey);
     internal sealed record ProtectedOriginal(byte[] Bytes, EngineeringIntakeTrustV1 Trust);

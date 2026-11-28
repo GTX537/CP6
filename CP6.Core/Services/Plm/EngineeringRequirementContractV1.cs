@@ -12,7 +12,10 @@ public sealed record RequirementSourceV1(string Kind, string OriginDescription, 
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RequirementOriginV1? Origin = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequirementOriginV1(EngineeringSourceRefV1? Reference, Guid? OccurrenceId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RequirementActFileCoordinatesV1? ActFile = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RequirementActFileCoordinatesV1? ActFile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RequirementSalesConfirmationV1? SalesConfirmation = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record RequirementSalesConfirmationV1(Guid LineId,string OrderVersion,string ScheduleId,string ConfirmationSha256);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequirementActFileCoordinatesV1(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ActivityId = null,

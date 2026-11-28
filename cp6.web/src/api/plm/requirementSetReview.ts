@@ -1,5 +1,6 @@
 import http from '../http'
 import type { EngineeringEnvelope, EngineeringReference } from './engineeringProducts'
+import type { RequirementCriterion } from './engineeringRequirements'
 import type { RequirementSetSnapshot } from './requirementSet'
 
 export interface ReviewRequirement { code: string; description: string; roleId: number; minimumApprovals: number }
@@ -15,7 +16,7 @@ export interface ReviewSubmission {
 export interface ReviewContext { tenantId: string; requirementSetId: string; etag: string; requirementSet: RequirementSetSnapshot; policies: ReviewPolicy[]; submissions: ReviewSubmission[] }
 export interface ReviewSubmitCommand {
   operationId: string; requirementSet: EngineeringReference; policy: EngineeringReference; reviewBasis: string
-  declaredChangeRelations: string[]; reviewRoundId: string; replacesSubmissionId: string | null; reason: string
+  declaredChangeRelations: string[]; reviewRoundId: string; replacesSubmissionId: string | null; reason: string; advisoryItems?: string[]; includeOpenItems?: boolean
 }
 export interface ReviewResult { operationId: string; requirementSetId: string; kind: 'POLICY' | 'SUBMIT'; reference: EngineeringReference; submission?: ReviewSubmission | null }
 export interface ReviewOperation { operationId: string; state: 'COMMITTED' | 'CLOSED' | 'UNKNOWN'; result?: ReviewResult | null }
@@ -28,7 +29,7 @@ export interface RequirementSetApproval { id: string; requirementSet: Engineerin
 export interface ApplicationContext { requirementSetId: string; submissionId: string; etag: string; state: string; receiptStreamId: string | null; decisionId: string | null; decision: string | null; receipt: ApplicationReceipt | null; application: RequirementSetApproval | null }
 export interface ReviewDetail {
   submission: ReviewSubmission; policy: ReviewPolicy; requirementSet: RequirementSetSnapshot; previous: RequirementSetSnapshot | null
-  package: { requirementSet: EngineeringReference; previous: EngineeringReference | null; changeDigest: string; reviewBasis: string; declaredChangeRelations: string[]; body: RequirementSetSnapshot['body'] }
+  package: { requirementSet: EngineeringReference; previous: EngineeringReference | null; changeDigest: string; reviewBasis: string; declaredChangeRelations: string[]; body: RequirementSetSnapshot['body']; advisoryItems?: string[] | null; openItems?: string[]; members?: { requirement: EngineeringReference; source: EngineeringReference; inputDigest: string; availability: string; missing: string[]; criteria: RequirementCriterion[] }[] }
   application: ApplicationContext
 }
 export interface ApplicationCommand { operationId: string; submissionId: string; expectedReceiptId: string | null; reason: string }

@@ -7,7 +7,8 @@ export interface RequirementSetScope extends EngineeringScope { environmentId: s
 export interface RequirementSetMember { requirement: EngineeringReference; evaluationControl: EngineeringReference | null; approval: EngineeringReference | null; disposition: 'INCLUDED' | 'EXCLUDED'; basis: string; exclusion?: RequirementExclusionDecision | null }
 export interface RequirementExclusionDecision { schema: 'requirement-member-exclusion/1'; source: EngineeringReference; basis: string }
 export interface RequirementExclusionObservation { requirementId: string; state: string; source: EngineeringReference; decisionVersion?: EngineeringReference | null; decisionActor?: string | null; decidedAt?: string | null }
-export interface RequirementConflictDecision { schema: 'requirement-conflict-decision/1'; kind: 'CLARIFY' | 'SCOPE_SEPARATION' | 'ECM' | 'DEV'; basis: string; preservesRequirements: boolean }
+export interface ProfessionalReference { owner: string; id: string; version: string; digest: string }
+export interface RequirementConflictDecision { schema: 'requirement-conflict-decision/1'; kind: 'CLARIFY' | 'SCOPE_SEPARATION' | 'ECM' | 'DEV'; basis: string; preservesRequirements: boolean; outcome?: ProfessionalReference | null }
 export interface RequirementConflictObservation { decisionVersion?: EngineeringReference | null; decisionActor?: string | null; decidedAt?: string | null; id: string; intersection: 'UNKNOWN' | 'OVERLAP' | 'DISJOINT'; state: string; leftSource: EngineeringReference; rightSource: EngineeringReference; clausePairCount: number; clauseExamples: { leftClause: string; rightClause: string; state: string; customers: string; products: string; configurations: string; time: string }[] }
 export interface RequirementSetConflict { id: string; left: EngineeringReference; right: EngineeringReference; intersection: string; proposal: 'UNRESOLVED' | 'CLARIFY' | 'SCOPE_SEPARATION' | 'ECM' | 'DEV'; basis: string; decision?: RequirementConflictDecision | null }
 export interface RequirementSetBody { kind: 'SET'; name: string; scope: string; completenessBasis: string; members: RequirementSetMember[]; conflicts: RequirementSetConflict[] }
@@ -26,6 +27,6 @@ export const requirementSetApi = {
 }
 export function requirementSetMissingText(value: string) {
   const [code, id] = value.split(':')
-  const labels: Record<string, string> = { SCOPE_REQUIRED: '适用范围未定', COMPLETENESS_BASIS_REQUIRED: '完整性依据未定', MEMBERS_REQUIRED: '尚未编入成员', MEMBER_UNAVAILABLE: '成员批准来源不可用', MEMBER_APPROVAL_CHANGED: '成员批准版本已变化', EXCLUSION_SOURCE_DECISION_REQUIRED: '排除方案尚缺来源有权裁决', SOURCE_CONFLICT_UNRESOLVED: '原需求存在待裁决冲突', CONFLICT_SOURCE_DECISION_REQUIRED: '冲突方案尚缺来源有权裁决', PREVIOUS_CONFLICT_OMITTED: '前版冲突未保留，需补回并明确裁决', PREVIOUS_MEMBER_OMITTED: '前版成员未保留，需补回并明确后继处理', REQUIREMENT_SET_REVIEW_REQUIRED: '集合尚待 FLOW 评审采用' }
+  const labels: Record<string, string> = { SCOPE_REQUIRED: '适用范围未定', COMPLETENESS_BASIS_REQUIRED: '完整性依据未定', MEMBERS_REQUIRED: '尚未编入成员', MEMBER_SOURCE_REVIEW_REQUIRED: '采用的条款已有工程后继，需要重新评审', MEMBER_UNAVAILABLE: '成员批准来源不可用', MEMBER_APPROVAL_CHANGED: '成员批准版本已变化', EXCLUSION_SOURCE_DECISION_REQUIRED: '排除方案尚缺来源有权裁决', SOURCE_CONFLICT_UNRESOLVED: '原需求存在待裁决冲突', CONFLICT_SOURCE_DECISION_REQUIRED: '冲突方案尚缺来源有权裁决', PREVIOUS_CONFLICT_OMITTED: '前版冲突未保留，需补回并明确裁决', PREVIOUS_MEMBER_OMITTED: '前版成员未保留，需补回并明确后继处理', REQUIREMENT_SET_REVIEW_REQUIRED: '集合尚待 FLOW 评审采用' }
   return (labels[code!] || '存在待核对事项') + (id ? `（${id}）` : '')
 }

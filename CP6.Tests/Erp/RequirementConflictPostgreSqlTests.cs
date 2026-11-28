@@ -37,11 +37,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private sealed record ConflictFixture(EvaluationFixture Left,EngineeringRequirementSnapshotV1 RightSource,RequirementSetSnapshotV1 Set);
-    private async Task<ConflictFixture> ConflictSetup(Harness h,string rightCustomer="B",string rightNamespace="sim.customer",bool unknown=false)
+    private async Task<ConflictFixture> ConflictSetup(Harness h,string rightCustomer="B",string rightNamespace="sim.customer",bool unknown=false,bool allowDeviation=false,bool optional=false)
     {
         var f=await EvaluationSetup(h);await EngineeringAction(h,"plm-engineering-requirement","source-confirm");
         foreach(var action in new[]{"query","add","edit","review-policy","review-submit","conflict-decide"})await EngineeringAction(h,"plm-requirement-set",action);
         var drafts=EvaluationDrafts(h);var sourceBody=JsonSerializer.Deserialize<EngineeringRequirementBodyV1>(QualifiedSourceJson)!;
+        if(allowDeviation)
+        {
+            var source=sourceBody.Source!;var original=source.Clauses.Single();
+            sourceBody=sourceBody with{Source=source with{Clauses=[original with{Terms=original.Terms! with{Waivability="SOURCE_DECISION_REQUIRED",Necessity=optional?"OPTIONAL":original.Terms!.Necessity}}]}};
+        }
         await drafts.CommandAsync(ReviseRequirement(f.Source,sourceBody));var leftSource=await drafts.ReadAsync(f.Source.Reference.Id);
         var definition=f.Definition.Body with{Requirement=f.Definition.Body.Requirement! with{Source=leftSource.Reference,ClauseIds=["strength"]}};
         await drafts.CommandAsync(ReviseRequirement(f.Definition,definition));var left=await drafts.ReadAsync(f.Definition.Reference.Id);
