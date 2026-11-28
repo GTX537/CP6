@@ -4129,7 +4129,7 @@
         "file:CRM:src/CP6.CRM.Api/CrmEndpoints.cs",
         "file:CRM:src/CP6.CRM.Infrastructure/Leads/CrmBusinessService.cs"
       ],
-      "notes": "固定CRM源码c778a3052a4416b82facb07b1244fc98fb6ad8a1；采用有效R1组合。继承当前权限、TenantId和原命令未知恢复；只验证本卡实际行为，不据此关闭整目标。新目录为拟新增位置，执行计划需按届时主线定文件。 设计入口：docs/design-handbook/modules/CRM-ACT-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 T49 归本卡联验，按正反向验收核对已有导出和工程受理下的活动撤销。 [CRM 合并版 DELIVERY](https://github.com/GTX537/CP6.CRM/blob/29a167fd065b0a6563659606c04bbcc7437f0b61/docs/development/evidence/WP03-19/DELIVERY.md#验收与原-ac-出口)",
+      "notes": "固定CRM源码c778a3052a4416b82facb07b1244fc98fb6ad8a1；采用有效R1组合。继承当前权限、TenantId和原命令未知恢复；只验证本卡实际行为，不据此关闭整目标。新目录为拟新增位置，执行计划需按届时主线定文件。 设计入口：docs/design-handbook/modules/CRM-ACT-01.md。 本任务负责所改入口的旧writer适配/共同门、schema约束与本地迁移验证；真实数据迁移、环境切换和PrimaryWriter启用由WP14独立任务授权执行。 T49 归本卡联验，按正反向验收核对已有导出和工程受理下的活动撤销。 [CRM 合并版 DELIVERY](https://github.com/GTX537/CP6.CRM/blob/29a167fd065b0a6563659606c04bbcc7437f0b61/docs/development/evidence/WP03-19/DELIVERY.md#验收与原-ac-出口) AC-HO-059 的 ACT 工程快照原证归本卡，核准确活动、引用成员、不可变附件坐标与来源版本。Main File ENGINEERING_INTAKE 工程用途 Owner 待总控统一授权立补充卡，供真实正向提交及撤权联验。 [WP03-26 合并版 DELIVERY](https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md#原-ac-的逐项出口)",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
