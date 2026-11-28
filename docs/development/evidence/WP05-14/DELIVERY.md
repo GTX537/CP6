@@ -62,7 +62,7 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 | AC-PLM-PG04-A011 | 本候选 `Wp0514_two_customer_scopes_preserve_both_originals_and_only_exclude_after_exact_disjoint_decision` | 两客户各形成可追溯的需求集。先在原版裁决真实交集，再在同一范围保留原成员并批准可选条款排除。 |
 | AC-PLM-PG04-A012 | 本候选 `RequirementConflict_overlap_rejects_fake_separation_and_forbidden_deviation_but_retains_ecm_pending` | 不可豁免条件与双方原文继续可见。已批准的活动 DEV 和当前 ECM 结果另见本卡专业结果用例。 |
 | AC-PLM-PG04-A013 | 本候选 `Wp0514_frozen_members_criteria_and_signatures_recover_original_without_ENG_or_REL_effect` | 实际 FLOW 两人签署，Owner 应用准确原集合，成员、判据、签署依据可回读。可用于需求定义，另需工程冻结与许可。 |
-| AC-PLM-PG04-A014 | 本候选部分覆盖 `Wp0514_unconfirmed_member_with_borrowed_approval_remains_visible_and_cannot_be_submitted_as_approved`、`Wp0514_frozen_open_items_reach_real_FLOW_for_return_and_cannot_be_signed_as_approved`；接续 WP14-01 | 模拟客户端把其他需求的真实批准夹带给未确认成员，原输入仍可查，服务端的有效批准为空，缺项可见且正式送审被拒。另由真实 FLOW 证明缺项包只能退回。真实浏览器的人为勾选与跨页面联验由全链验收接续。 |
+| AC-PLM-PG04-A014 | 本候选部分覆盖 `Wp0514_unconfirmed_member_with_borrowed_approval_remains_visible_and_cannot_be_submitted_as_approved`、`Wp0514_frozen_open_items_reach_real_FLOW_for_return_and_cannot_be_signed_as_approved`。浏览器联验建议新补充卡，归属 Main／WP05（PLM-REQ-01），待总控授权。 | 后端已实测借用其他需求的批准被拒，原输入可查，未确认成员与缺项可见，真实 FLOW 可退回。浏览器场景尚未运行。建议在需求集页面人为勾选该成员、夹带另一需求的批准提交 S@1，再到专业评审页面核对缺项、退回及原签署，确认未触发 ENG 冻结或制造许可。WP14-01 已完成设计映射，该行仍为 NOT_RUN，Owner 为 WP05。 |
 | AC-PLM-PG04-A015 | 本候选 `RequirementImpact_actual_FLOW_successor_approval_and_explicit_input_replacement_preserve_old_adoption` | 后继草案、原版批准和实际采用分别可读。明确批准后仍经迭代 Owner 才替换输入。 |
 | AC-PLM-PG04-A016 | 本候选 `Wp0514_successor_and_approved_original_withdrawal_enlist_exact_ITER_VER_and_active_WO_receipts_atomically` | 真实 ITER 及 SIMULATED VER／活动 WO 分开记录采用、请求、回执和处置。后继经实际 FLOW 审批。原库存、工单、专业 FAIL 保留。实际 VER、WO 接线由 WP05-22／23／24 接续。 |
 | AC-PLM-PG04-A017 | 本候选 `Wp0514_successor_and_approved_original_withdrawal_enlist_exact_ITER_VER_and_active_WO_receipts_atomically` | 真实 ITER 及 SIMULATED VER／活动 WO 分开记录采用、请求、回执和处置。后继经实际 FLOW 审批。原库存、工单、专业 FAIL 保留。实际 VER、WO 接线由 WP05-22／23／24 接续。 |
@@ -120,6 +120,12 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 TC018 1/1，C02 1/1，WP05-14 18/18，WP05-60 工程受理 16/16，REQ 需求 118/118，WP05-02 95/95，工程 43/43，工艺 69/69，工作流 72/72。各组 TRX、SHA-256 和程序集摘要见 [本轮全量回执](</D:/CP6-test-artifacts/WP05-14/exec-20261128T184528371Z-final-r1/RECEIPT.md>)。
 
 后端停库后，候选 Vitest 实测 3572/3575，共 404 个文件。指定主线三个已知文件实测 8/11。三个失败断言和一个收集错误在指定主线上逐项复现，均记为 PRE_EXISTING。7 个受影响组件的 50 个用例通过，vue-tsc 与 Vite 生产构建均退出 0。
+
+## R2 重评比较与验证范围
+
+每个重评标记绑定准确成员、前版、来源和 M03 点名的字段、判据或关系。同一版的裁定取并集，各版持续采用的项目取交集。选定条款、显式判据条款、澄清问题、覆盖项及分解子成员按集合比较，换序或重复保留采用关系。覆盖项保留父子条款配对及原因，子成员保留 Owner、ID、版本和摘要。真实增删、换源、改版或标量依据变化仍可区分。规范化仅用于重评，两个版本的原件仍按各自顺序回读。
+
+真实 M03 回归固定第 2、3 版的同一判据 K，第 4 版另改解释。摘要变化后，两份历史集合都收到重评，独立成员继续按自身依据判断。置换用例同时覆盖读取与提交时复核。按 R2 卡仅运行 WP05-14、REQ 需求与 WP05-60 工程受理三个组。全量及前端沿用上节 `88255a333` 的原件。各比较点的正反例、A014 归属核对、当前候选、计数与 TRX 摘要见 [R2 返工回执](</D:/CP6-test-artifacts/WP05-14/exec-20261128T211124143Z-r2/RECEIPT.md>)。
 
 ## 候选证据与工作区
 

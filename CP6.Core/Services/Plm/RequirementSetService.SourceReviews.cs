@@ -5,7 +5,7 @@ namespace CP6.Core.Services.Plm;
 
 public sealed partial class RequirementSetService
 {
-    private static async Task<bool> RequiresSourceReview(EngineeringRequirementStoreV1 originals,
+    internal static async Task<bool> RequiresSourceReview(EngineeringRequirementStoreV1 originals,
         EngineeringRequirementSnapshotV1 member, CancellationToken ct)
     {
         var memberRevision = Revision(member.Reference.Version);
@@ -13,21 +13,19 @@ public sealed partial class RequirementSetService
         var reviews = (latest.Body.Requirement?.SourceReviews ?? [])
             .Where(r => r.Disposition == "REVIEW_REQUIRED" && r.PreviousRequirement.Owner == member.Reference.Owner
                 && r.PreviousRequirement.Id == member.Reference.Id && Revision(r.PreviousRequirement.Version) >= memberRevision)
-            .ToDictionary(r => Revision(r.PreviousRequirement.Version));
+            .ToLookup(r => Revision(r.PreviousRequirement.Version));
         if (reviews.Count == 0) return false;
 
         var current = member;
         var retained = AdoptedParts(member.Body.Requirement!).ToHashSet();
-        var lastRevision = reviews.Keys.Max();
+        var lastRevision = reviews.Max(group => group.Key);
         for (var revision = memberRevision; ; revision++)
         {
             var definition = current.Body.Requirement!;
-            if (reviews.TryGetValue(revision, out var review))
-            {
-                if (review.PreviousRequirement != current.Reference || review.PreviousSource != definition.Source)
-                    throw Error("REQUIREMENT_SET_MEMBER_SOURCE_UNAVAILABLE", 503);
-                if (retained.Any(part => part.IsNamedBy(review))) return true;
-            }
+            var targets = reviews[revision];
+            if (targets.Any(r => r.PreviousRequirement != current.Reference || r.PreviousSource != definition.Source))
+                throw Error("REQUIREMENT_SET_MEMBER_SOURCE_UNAVAILABLE", 503);
+            if (targets.Any(review => retained.Any(part => part.IsNamedBy(review)))) return true;
             if (revision == lastRevision || retained.Count == 0) return false;
 
             var next = await originals.Read(member.Reference.Id, revision + 1, ct);
@@ -56,19 +54,34 @@ public sealed partial class RequirementSetService
 
     private static IEnumerable<AdoptedPart> AdoptedParts(RequirementDefinitionV1 definition)
     {
-        var selected = definition.ClauseIds.Order(StringComparer.Ordinal).ToArray();
+        // 仅规范化内存中的比较依据。准确原件及其摘要保留各版写入时的顺序。
+        static string[] TextSet(string[] items) => items.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var selected = TextSet(definition.ClauseIds);
         static string Evidence(object value, string[]? basis = null) =>
             JsonSerializer.Serialize(new { value, basis }, EngineeringProductStoreV1.Json);
 
         yield return new("FIELD", "interpretation", Evidence(definition.Interpretation, selected));
         yield return new("FIELD", "applicableObject", Evidence(definition.ApplicableObject, selected));
         yield return new("FIELD", "necessity", Evidence(definition.Necessity, selected));
-        yield return new("FIELD", "clarificationQuestions", Evidence(definition.ClarificationQuestions));
+        yield return new("FIELD", "clarificationQuestions", Evidence(TextSet(definition.ClarificationQuestions)));
         if (definition.Decomposition is { } decomposition)
-            yield return new("FIELD", "decomposition", Evidence(decomposition));
+        {
+            var children = decomposition.Children.Distinct().OrderBy(c => c.Owner, StringComparer.Ordinal)
+                .ThenBy(c => c.Id).ThenBy(c => c.Version, StringComparer.Ordinal).ThenBy(c => c.Digest, StringComparer.Ordinal).ToArray();
+            yield return new("FIELD", "decomposition", Evidence(decomposition with { Children = children }));
+        }
         foreach (var criterion in definition.Criteria)
-            yield return new("CRITERION", criterion.Id, Evidence(criterion, criterion.SourceClauseIds is { Length: > 0 } ? null : selected));
+        {
+            var clauses = criterion.SourceClauseIds is { Length: > 0 } ids ? TextSet(ids) : null;
+            yield return new("CRITERION", criterion.Id, Evidence(criterion with { SourceClauseIds = clauses }, clauses is null ? selected : null));
+        }
         foreach (var relation in definition.Relations)
-            yield return new("RELATION", relation.Id, Evidence(relation, relation.Coverage is { Length: > 0 } ? null : selected));
+        {
+            var coverage = relation.Coverage is { Length: > 0 } links
+                ? links.Distinct().OrderBy(l => l.ParentClauseId, StringComparer.Ordinal)
+                    .ThenBy(l => l.ChildClauseId, StringComparer.Ordinal).ThenBy(l => l.Reason, StringComparer.Ordinal).ToArray()
+                : null;
+            yield return new("RELATION", relation.Id, Evidence(relation with { Coverage = coverage }, coverage is null ? selected : null));
+        }
     }
 }
