@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { BomCommand, BomSnapshot } from '@/api/plm/engineeringBom'
-const api = vi.hoisted(() => ({ scope: vi.fn(), list: vi.fn(), read: vi.fn(), diff: vi.fn(), legacy: vi.fn(), save: vi.fn(), operation: vi.fn(), items: vi.fn(), whereUsed: vi.fn(), parents: vi.fn(), sites: vi.fn(), mappings: vi.fn(), routes: vi.fn(), units: vi.fn(), authenticated: true, denied: [] as string[] }))
+const api = vi.hoisted(() => ({ scope: vi.fn(), list: vi.fn(), read: vi.fn(), diff: vi.fn(), legacy: vi.fn(), save: vi.fn(), operation: vi.fn(), items: vi.fn(), whereUsed: vi.fn(), parents: vi.fn(), parent: vi.fn(), sites: vi.fn(), mappings: vi.fn(), routes: vi.fn(), units: vi.fn(), decide: vi.fn(), pinned: vi.fn(), approval: vi.fn(), authenticated: true, denied: [] as string[] }))
 vi.mock('@/api/plm/engineeringBom', () => ({ bomApi: api }))
-vi.mock('@/api/plm/engineeringRevisions', () => ({ revisionApi: { list: api.parents } }))
+vi.mock('@/api/plm/engineeringRevisions', () => ({ revisionApi: { list: api.parents, read: api.parent } }))
 vi.mock('@/api/plm/engineeringRouting', () => ({ routingApi: { list: api.routes } }))
 vi.mock('@/api/plm/engineeringProducts', () => ({ engineeringApi: { siteChoices: api.sites, mappings: api.mappings } }))
 vi.mock('@/api/erp/uomProfiles', () => ({ uomApi: { list: api.units } }))
 vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ loaded: true, has: (key: string) => !api.denied.includes(key), loadMyActions: vi.fn() }) }))
 vi.mock('@/auth/browserAuthentication', () => ({ authenticationCanRead: () => api.authenticated }))
 import View from './EngineeringBomView.vue'
+import BomProvidedMaterials from './BomProvidedMaterials.vue'
+import type { UomVersion } from '@/api/erp/uomProfiles'
 import { pendingBom } from '@/auth/engineeringBomRecovery'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -38,6 +40,62 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_key: string, _options: unknown, action: (lock: object) => unknown) => action({}) } })
 })
 afterEach(() => { view?.unmount(); view = undefined })
+it('固定时显式确认配置，原回执须匹配工单与决定类型', async () => {
+  const rule = reference('Main.Plm.ConfigurationRule.v1', 12)
+  persisted.body.materialScope = { rule, mapping: reference('Main.Plm.EngineeringMapping.v1', 13), businessProduct: reference('Main.Erp.ProductIdentity.v1', 14),
+    workOrderBaseCode: 'S1', customerCode: 'C1', validFrom: '2026-01-01T00:00:00Z', validTo: '2027-01-01T00:00:00Z',
+    options: [{ name: '厚度', type: 'DECIMAL', decimal: '0.000000000000000001' }] }
+  await opened()
+  const section = view!.findAll('section').find(s => s.find('h2').text() === '生产材料引用')!
+  const control = (caption: string) => section.findAll('label').find(l => l.text().includes(caption))!.get('input')
+  await control('工单 UUID').setValue(guid(18))
+  await control('材料决定依据').setValue('SIMULATED 工单采用')
+  expect(button('固定工单材料引用').attributes('disabled')).toBeDefined()
+  await control('已核对工单').setValue(true)
+  api.decide.mockImplementation(async c => ok({ operationId: c.operationId, kind: 'BOM_MATERIAL_PIN', objectId: c.bom.id, version: '1', digest: row.reference.digest, workOrderId: guid(19) }))
+  await click('固定工单材料引用')
+  expect(api.decide.mock.calls[0]![0]).toMatchObject({ bom: row.reference, expectedEtag: row.etag, workOrderId: guid(18),
+    options: persisted.body.materialScope.options })
+  const pending = pendingBom(scope)!
+  expect(pending).toMatchObject({ kind: 'BOM_MATERIAL_PIN', workOrderId: guid(18) })
+  api.operation.mockResolvedValue(ok({ state: 'COMMITTED', operationId: pending.operationId, result: { operationId: pending.operationId,
+    kind: 'BOM_MATERIAL_PIN', objectId: row.reference.id, version: '2', digest: row.reference.digest, workOrderId: guid(18) } }))
+  await click('查询原操作')
+  expect(pendingBom(scope)).toEqual(pending)
+  api.operation.mockResolvedValue(ok({ state: 'COMMITTED', operationId: pending.operationId, result: { operationId: pending.operationId,
+    kind: 'BOM_MATERIAL_PIN', objectId: row.reference.id, version: '1', digest: row.reference.digest, workOrderId: guid(18) } }))
+  await click('查询原操作')
+  expect(pendingBom(scope)).toBeNull()
+})
+it('同一替代材料的不同版本按准确来源选择，套件保留精确数量和依据', async () => {
+  const line = structuredClone(row.body.occurrences[0]!)
+  const earlier = reference('Main.Erp.ProductIdentity.v1', 31), later = { ...earlier, version: '2', digest: 'b'.repeat(64) }
+  const uom = { ...reference('Main.Erp.UomProfile.v1', 32), owner: 'Main.Erp.UomProfile.v1' as const }
+  const unit = { reference: uom, profile: { code: 'G' } } as UomVersion
+  view = mount(BomProvidedMaterials, { props: { line, items: [earlier, later].map(r => ({ reference: r, code: 'MAT', name: '替代材料' })), units: [unit] } })
+  const selects = view.findAll('select'), inputs = view.findAll('input')
+  await selects[0]!.setValue((selects[0]!.element as HTMLSelectElement).options[2]!.value)
+  await selects[1]!.setValue((selects[1]!.element as HTMLSelectElement).options[1]!.value)
+  await inputs[0]!.setValue('2.000000000000000001'); await inputs[1]!.setValue('0.000000000000000001')
+  await inputs[2]!.setValue('净损耗'); await inputs[3]!.setValue('同规格接口安装验证')
+  await click('加入替代套件')
+  expect(line.provided).toEqual([{ item: later, unit: uom, quantity: '2.000000000000000001', loss: '0.000000000000000001',
+    lossBasis: '净损耗', installationEvidence: '同规格接口安装验证' }])
+})
+it('从确认映射与工程修订原件采用范围，保持十进制选项原文', async () => {
+  const rule = reference('Main.Plm.ConfigurationRule.v1', 12), map = reference('Main.Plm.EngineeringMapping.v1', 13)
+  const business = reference('Main.Erp.ProductIdentity.v1', 14), site = reference('Main.Space.PhysicalSite.v1', 15)
+  const options = [{ name: '厚度', type: 'DECIMAL', decimal: '1.00000000000000000001' }]
+  api.mappings.mockResolvedValue(ok([{ reference: map, canAdoptIdentitySite: true, candidate: { engineeringRef: product, businessRef: business, siteRef: site, purpose: '受控映射' } }]))
+  api.parent.mockResolvedValue(ok({ ...parent, draft: { ...parent.draft, configuration: { input: { applicability: 'APPLIES', ruleRef: rule, options } } } }))
+  await opened(); await click('查找确认映射'); await field('BOM导入映射').setValue(key(map))
+  await click('采用已选经营映射和工程配置')
+  const control = (caption: string) => view!.findAll('label').find(l => l.text().includes(caption))!.get('input')
+  await control('工单基地代码').setValue('B1'); await control('适用客户代码').setValue('C1')
+  await control('开始时间').setValue('2026-01-01T00:00:00+08:00'); await control('结束时间').setValue('2027-01-01T00:00:00+08:00')
+  await submit('BOM名称')
+  expect(api.save.mock.calls[0]![0].body).toMatchObject({ siteRef: site, materialScope: { mapping: map, businessProduct: business, rule, options, customerCode: 'C1' } })
+})
 it('creates actual parent-bound structure with distinct repeated materials and an explicit hierarchy', async () => {
   const material = reference('Main.Erp.ProductIdentity.v1', 8); api.items.mockResolvedValue(ok([{ reference: material, code: 'PLATE', name: 'Plate' }]))
   await render(); await click('新建 BOM'); expect(view!.find('[aria-label="BOM名称"]').exists()).toBe(false)

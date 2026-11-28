@@ -34,7 +34,8 @@ public sealed record OperationalCapacityMetricEvidenceV1(Guid WarehouseId, Engin
 /// <summary>在同一 Main Owner 查询事务内读取原单位定义和仓库批准的容量指标。</summary>
 public sealed class OperationalCatalogueEvidenceAdapter(CP6Context db, OperationsOwnerV1 owner, string? configuredSource)
 {
-    private bool NativeSourceConfigured => string.Equals(configuredSource, "MAIN_NATIVE_V1", StringComparison.Ordinal);
+    internal const string NativeSource = "MAIN_NATIVE_V1";
+    private bool NativeSourceConfigured => string.Equals(configuredSource, NativeSource, StringComparison.Ordinal);
     private OperationsOwnerV1 Authority => owner.Owns(db)
         ? owner : throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
 
@@ -45,28 +46,33 @@ public sealed class OperationalCatalogueEvidenceAdapter(CP6Context db, Operation
             throw new OrderPriceCorrectionException("UOM_CONVERSION_INVALID", 400);
         ValidateReference(input.From.Owner, input.From.Id, input.From.Version, input.From.Digest);
         ValidateReference(input.To.Owner, input.To.Id, input.To.Version, input.To.Digest);
-        return Authority.ExecuteAsync(OperationsOwnerV1.UomProfile, "query", false, async (access, token) =>
-        {
-            var unknown = new OperationalCatalogueResolutionV1<OperationalUnitConversionEvidenceV1>(null);
-            if (!NativeSourceConfigured || input.From.Owner != UomProfileValuesV1.Owner || input.To.Owner != UomProfileValuesV1.Owner)
-                return unknown;
-            var store = await OpenUnits(token);
-            if (store is null) return unknown;
-            var from = await ReadUnit(access, store, input.From, token);
-            var to = input.To == input.From ? from : await ReadUnit(access, store, input.To, token);
-            if (from is null || to is null || from.Profile.DimensionKey != to.Profile.DimensionKey || BaseRef(from) != BaseRef(to))
-                return unknown;
+        return Authority.ExecuteAsync(OperationsOwnerV1.UomProfile, "query", false,
+            (access, token) => ReadConversionOwnedAsync(access, input, token), ct);
+    }
 
-            var reference = BaseRef(from);
-            var basis = reference == from.Reference ? from : reference == to.Reference ? to
-                : await ReadUnit(access, store, reference, token);
-            if (basis is null || !IsBase(basis, from.Profile.DimensionKey)) return unknown;
-            var isCurrent = from.IsCurrent && to.IsCurrent && basis.IsCurrent;
-            if (input.RequireCurrent && !isCurrent) return unknown;
+    internal async Task<OperationalCatalogueResolutionV1<OperationalUnitConversionEvidenceV1>> ReadConversionOwnedAsync(
+        OperationsAccessV1 access, OperationalUnitConversionQueryV1 input, CancellationToken token)
+    {
+        access.RequireUomSourceAccess(db);
+        var unknown = new OperationalCatalogueResolutionV1<OperationalUnitConversionEvidenceV1>(null);
+        if (!NativeSourceConfigured || input.From.Owner != UomProfileValuesV1.Owner || input.To.Owner != UomProfileValuesV1.Owner)
+            return unknown;
+        var store = await OpenUnits(token);
+        if (store is null) return unknown;
+        var from = await ReadUnit(access, store, input.From, token);
+        var to = input.To == input.From ? from : await ReadUnit(access, store, input.To, token);
+        if (from is null || to is null || from.Profile.DimensionKey != to.Profile.DimensionKey || BaseRef(from) != BaseRef(to))
+            return unknown;
 
-            var converted = input.Quantity is null ? null : UomProfileValuesV1.ConvertExact(input.Quantity, from.Profile, to.Profile);
-            return new(new(from, to, basis, isCurrent, input.Quantity, converted));
-        }, ct);
+        var reference = BaseRef(from);
+        var basis = reference == from.Reference ? from : reference == to.Reference ? to
+            : await ReadUnit(access, store, reference, token);
+        if (basis is null || !IsBase(basis, from.Profile.DimensionKey)) return unknown;
+        var isCurrent = from.IsCurrent && to.IsCurrent && basis.IsCurrent;
+        if (input.RequireCurrent && !isCurrent) return unknown;
+
+        var converted = input.Quantity is null ? null : UomProfileValuesV1.ConvertExact(input.Quantity, from.Profile, to.Profile);
+        return new(new(from, to, basis, isCurrent, input.Quantity, converted));
     }
 
     public Task<OperationalCatalogueResolutionV1<OperationalCapacityMetricEvidenceV1>> ReadCapacityMetricAsync(
