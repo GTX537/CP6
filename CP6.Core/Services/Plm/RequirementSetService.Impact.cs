@@ -23,7 +23,7 @@ public sealed partial class RequirementSetService
         foreach(var id in ids)
         {
             var v=await iterations.Read(id,null,ct);var adopted=v.Body.Iteration!.Input.Proof.RequirementSet;
-            if(adopted.Id==candidate.Id && Revision(adopted.Version)<Revision(candidate.Version))result.Add(v);
+            if(adopted.Id==candidate.Id && (Revision(adopted.Version)<Revision(candidate.Version) || adopted==candidate))result.Add(v);
         }
         return result.ToArray();
     }
@@ -32,6 +32,7 @@ public sealed partial class RequirementSetService
         var store=new RequirementImpactStoreV1(db);await store.Ready(ct);
         var request=(await store.Requests(ct)).SingleOrDefault(r=>r.Candidate==candidate);var cases=await store.Cases(ct);
         var consumers=new List<RequirementImpactConsumerV1>();OperationsAccessV1? access=null;
+        var currentUses=new List<RequirementUseV1>();
         foreach(var v in await ImpactAdoptions(candidate,ct))
         {
             if(disclose)
@@ -39,13 +40,22 @@ public sealed partial class RequirementSetService
                 access??=await a.SourceAsync(OperationsOwnerV1.EngineeringIteration,ct);
                 await access.RequireEngineeringIteration(v.Reference.Id,ct);access.AtCommit(t=>access.RequireEngineeringIteration(v.Reference.Id,t));
             }
+            if(v.Body.Iteration!.Input.Proof.RequirementSet==candidate)
+            {
+                var reference=v.Reference;
+                currentUses.Add(new(new(reference.Owner,reference.Id.ToString("D"),reference.Version,reference.Digest),candidate,v.Body.Iteration.InputVersion));
+                continue;
+            }
             var c=cases.SingleOrDefault(c=>c.Candidate==candidate && c.CapturedIteration.Id==v.Reference.Id && c.InputVersion==v.Body.Iteration!.InputVersion);
             var row=RequirementImpactStoreV1.Consumer(v,c);
             if(request?.Action=="WITHDRAW")row=row with{State="WITHDRAWN"};
             consumers.Add(row);
         }
-        var rows=consumers.ToArray();var etag=EngineeringProductStoreV1.Digest(EngineeringProductStoreV1.Encode(new{candidate,request,consumers=rows}));
-        return new(candidate,"CURRENT_MAIN_ITERATION_ONLY",etag,request,rows);
+        var rows=consumers.ToArray();
+        var context=await DispatchContext(a,candidate,ct);
+        var etag=EngineeringProductStoreV1.Digest(EngineeringProductStoreV1.Encode(new{candidate,request,consumers=rows,currentUses,context.Uses,context.Handoffs,context.Dispatches}));
+        return new(candidate,participants.Count==0?"CURRENT_MAIN_ITERATION_ONLY":"REGISTERED_OWNERS_AND_MAIN_ITERATION",
+            etag,request,rows,OtherAdoptions:context.Uses,Dispatches:context.Dispatches,Handoffs:context.Handoffs,CurrentIterationUses:currentUses.ToArray());
     }
     // Current consumers are owned facts. Approval checks completeness without disclosing hidden consumer details.
     private async Task RequireImpactAssessed(OperationsAccessV1 a,EngineeringSourceRefV1 candidate,CancellationToken ct)
@@ -55,10 +65,14 @@ public sealed partial class RequirementSetService
             throw Error("REQUIREMENT_SET_IMPACT_REQUEST_REQUIRED",422);
         if(context.Consumers.Any(c=>c.State is not("KEEP_CURRENT" or "READY_TO_ADOPT")))
             throw Error("REQUIREMENT_SET_IMPACT_ASSESSMENT_REQUIRED",422);
+        foreach(var use in context.OtherAdoptions!.Where(x=>x.Adopted!=candidate))
+            if(!context.Handoffs!.Any(h=>h.Intent.OperationId==context.Request?.Id && h.Intent.Adoption==use &&
+                h.Receipt?.State is "KEEP_CURRENT" or "READY_TO_ADOPT"))
+                throw Error("REQUIREMENT_SET_IMPACT_ASSESSMENT_REQUIRED",422);
     }
     public Task<RequirementSetResultV1> RequestImpactAsync(RequirementImpactRequestCommandV1 input,CancellationToken ct=default)
     {
-        if(input==null || input.OperationId==Guid.Empty || input.Action is not("REQUEST" or "WITHDRAW") || !ValidDigest(input.ExpectedEtag))
+        if(input==null || input.OperationId==Guid.Empty || input.Action is not("REQUEST" or "WITHDRAW" or "PROPOSE_WITHDRAWAL") || !ValidDigest(input.ExpectedEtag))
             throw Error("REQUIREMENT_IMPACT_COMMAND_INVALID",400);
         RequirementSetValuesV1.Ref(input.Candidate);RequirementSetValuesV1.Text(input.Reason,true);
         var c=OperationsOwnerV1.Freeze(input);var bytes=MainOwnerOperationJournalV1.Encode(c);
@@ -74,15 +88,18 @@ public sealed partial class RequirementSetService
             if(context.Etag!=c.ExpectedEtag)throw Error("REQUIREMENT_IMPACT_COVERAGE_CHANGED",412);
             if(c.Action=="WITHDRAW" && (context.Request?.Action!="REQUEST" || candidate.State=="APPROVED"))
                 throw Error("REQUIREMENT_IMPACT_WITHDRAWAL_FORBIDDEN",409);
-            var store=new RequirementImpactStoreV1(db);await store.AddRequest(c,a.ActorId,context.Request?.Id,t);
-            var request=(await store.Requests(t)).Single(r=>r.Candidate==c.Candidate);var created=new List<Guid>();
+            var store=new RequirementImpactStoreV1(db);var created=new List<Guid>();
+            if(c.Action=="PROPOSE_WITHDRAWAL" && candidate.State!="APPROVED")throw Error("REQUIREMENT_SET_APPROVAL_REQUIRED",422);
+            if(c.Action!="PROPOSE_WITHDRAWAL")await store.AddRequest(c,a.ActorId,context.Request?.Id,t);
             if(c.Action=="REQUEST")
             {
+                var request=(await store.Requests(t)).Single(r=>r.Candidate==c.Candidate);
                 var iterations=new EngineeringIterationStoreV1(db);await iterations.Fence(false,t);
                 foreach(var row in context.Consumers.Where(r=>r.Case==null))
                     created.Add(await store.AddCase(request,await iterations.Read(row.Iteration.Id,null,t),a.ActorId,c.OperationId,RequirementSetValuesV1.Owner,t));
             }
-            var result=new RequirementSetResultV1(c.OperationId,candidate.Body.Kind,c.Candidate.Id,c.Candidate.Version,c.Candidate.Digest,new(c.OperationId,c.Action,created.ToArray()));
+            var dispatched=await Dispatch(a,c,candidate,context,t);
+            var result=new RequirementSetResultV1(c.OperationId,candidate.Body.Kind,c.Candidate.Id,c.Candidate.Version,c.Candidate.Digest,new(c.OperationId,c.Action,created.ToArray(),dispatched));
             await journal.Store(RequirementSetValuesV1.Owner,RequirementSetValuesV1.Contract,c.OperationId,a.ActorId,bytes,result,[c.Candidate.Id],
                 new{action="REQUIREMENT_IMPACT_"+c.Action,c.Reason,actor=a.ActorId,result},t);return result;
         },ct,actionAtFence:async t=>{original=await journal.Read(RequirementSetValuesV1.Owner,c.OperationId,t);return original==null?"impact-request":"query";});
@@ -95,6 +112,11 @@ public sealed partial class RequirementSetService
         {
             var s=new RequirementSetStoreV1(db);await s.Fence(false,t);
             var old=await Observe(a,s,await s.Read(id,first,t),t);var next=await Observe(a,s,await s.Read(id,last,t),t);
+            return Difference(old,next);
+        },ct);
+    }
+    private static RequirementSuccessorDifferenceV1 Difference(RequirementSetSnapshotV1 old,RequirementSetSnapshotV1 next)
+    {
             var changes=new List<RequirementSuccessorChangeV1>();
             void Add(Guid? member,string area,string key,object? left,object? right)
             {
@@ -114,6 +136,13 @@ public sealed partial class RequirementSetService
                 Add(member,"REQUIREMENT","necessity",ld?.Necessity,rd?.Necessity);
                 Add(member,"REQUIREMENT","applicableObject",ld?.ApplicableObject,rd?.ApplicableObject);
                 Add(member,"REQUIREMENT","questions",ld?.ClarificationQuestions,rd?.ClarificationQuestions);
+                Add(member,"REQUIREMENT","clauseIds",ld?.ClauseIds,rd?.ClauseIds);
+                Add(member,"REQUIREMENT","clarifications",ld?.Clarifications,rd?.Clarifications);
+                Add(member,"REQUIREMENT","decomposition",ld?.Decomposition,rd?.Decomposition);
+                var oldReviews=(ld?.SourceReviews??[]).ToDictionary(x=>x.PreviousRequirement);
+                var newReviews=(rd?.SourceReviews??[]).ToDictionary(x=>x.PreviousRequirement);
+                foreach(var previous in oldReviews.Keys.Union(newReviews.Keys))
+                    Add(member,"SOURCE_REVIEW",previous.Version,oldReviews.GetValueOrDefault(previous),newReviews.GetValueOrDefault(previous));
                 Add(member,"REQUIREMENT","relations",ld?.Relations,rd?.Relations);
                 foreach(var key in (ld?.Criteria??[]).Select(c=>c.Id).Union((rd?.Criteria??[]).Select(c=>c.Id)))
                     Add(member,"CRITERION",key,ld?.Criteria.SingleOrDefault(c=>c.Id==key),rd?.Criteria.SingleOrDefault(c=>c.Id==key));
@@ -122,10 +151,17 @@ public sealed partial class RequirementSetService
                 foreach(var key in lc.Select(c=>c.Id).Union(rc.Select(c=>c.Id)))Add(member,"SOURCE_CLAUSE",key,lc.SingleOrDefault(c=>c.Id==key),rc.SingleOrDefault(c=>c.Id==key));
             }
             return new RequirementSuccessorDifferenceV1(old.Reference,next.Reference,changes.ToArray());
-        },ct);
     }
     private async Task DiscloseImpact(OperationsAccessV1 a,RequirementImpactReceiptV1 receipt,CancellationToken ct)
     {
+        if(receipt.HasDispatch)
+        {
+            var original=await db.Database.SqlQuery<byte[]>($"""
+                SELECT body AS "Value" FROM cp6_requirement_impact_v1.dispatches
+                WHERE tenant_id={db.CurrentTenantId} AND operation_id={receipt.RequestId}
+                """).SingleAsync(ct);
+            await ReadDispatch(a,DecodeDispatch(original),ct);
+        }
         if(receipt.CreatedCases.Length==0)return;
         var access=await a.SourceAsync(OperationsOwnerV1.EngineeringIteration,ct);
         foreach(var item in (await new RequirementImpactStoreV1(db).Cases(ct)).Where(c=>receipt.CreatedCases.Contains(c.Id)))

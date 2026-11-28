@@ -20,9 +20,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await EngineeringAction(h,"plm-requirement-set","impact-request");var requested=await sets.RequestImpactAsync(await ImpactRequest(sets,candidate.Reference));Assert.Empty(requested.Impact!.CreatedCases);
         ready=await reviews.ContextAsync(candidate.Reference.Id);Assert.NotNull((await reviews.SubmitAsync(candidate.Reference.Id,ready.Etag,SetSubmit(ready))).Submission);
     }
-    private async Task ApproveImpactSuccessor(Harness h,IterationFixture f,RequirementSetSnapshotV1 candidate)
+    private async Task ApproveImpactSuccessor(Harness h,IterationFixture f,RequirementSetSnapshotV1 candidate,
+        Func<Harness,RequirementSetReviewOwnerV1>? reviewOwners=null)
     {
-        var reviews=SetReviews(h);var ready=await reviews.ContextAsync(candidate.Reference.Id);
+        reviewOwners??=SetReviews;
+        var reviews=reviewOwners(h);
+        Task<ApprovalTaskDecisionResultV2> Vote(Guid user)
+        {
+            var reviewer=DecisionActor(h,user);
+            return SetVote(reviewer,reviewOwner:reviewOwners(reviewer));
+        }
+        var ready=await reviews.ContextAsync(candidate.Reference.Id);
         var submission=(await reviews.SubmitAsync(candidate.Reference.Id,ready.Etag,SetSubmit(ready))).Submission!.SubmissionId;
         var principal=await h.Db.Database.SqlQuery<Guid>($"SELECT service_principal AS \"Value\" FROM cp6_approval_binding_v2.registrations WHERE tenant_id={h.Tenant} AND owner='Main.Plm.RequirementSet.v1'").SingleAsync();
         var service=new IntakeAuthority(new(ScopeEnvironment,h.Tenant,principal,"fixture-service","CP6.Services","test-registration",true,"DEMO"));
@@ -31,9 +39,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await intake.SubmitAsync(bytes);Assert.Equal("RUNNING",(await Starter(h).RunAsync(h.Tenant)).State);
         var iterations=Iterations(h);var work=await iterations.ReadAsync(f.Iteration.Reference.Id);
         work=await IterationWrite(iterations,IterationChange(work,"EDIT_PLAN") with{Plan=work.Body.Iteration!.Plan with{Goal="Plan changed after source submission"}});
-        Assert.Equal("REQUIREMENT_SET_IMPACT_ASSESSMENT_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>SetVote(DecisionActor(h,f.Set.Set.Source.Member.First)))).Message);
+        Assert.Equal("REQUIREMENT_SET_IMPACT_ASSESSMENT_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Vote(f.Set.Set.Source.Member.First))).Message);
         await iterations.AssessImpactAsync(ImpactAssessment(Assert.Single((await iterations.ImpactAsync(work.Reference.Id)).Cases),"READY_TO_ADOPT"));
-        await SetVote(DecisionActor(h,f.Set.Set.Source.Member.First));await SetVote(DecisionActor(h,f.Set.Set.Source.Member.Second));
+        await Vote(f.Set.Set.Source.Member.First);await Vote(f.Set.Set.Source.Member.Second);
         var decision=await h.Db.Database.SqlQuery<byte[]>($"SELECT payload AS \"Value\" FROM cp6_approval_decision_v2.outbox WHERE tenant_id={h.Tenant} AND submission_id={submission}").SingleAsync();
         var producer=f.Set.Authority.Identity.Principal;
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""

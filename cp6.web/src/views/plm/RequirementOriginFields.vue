@@ -23,6 +23,16 @@
       <label>原件 ID<input v-model.trim="origin.reference.id" :aria-label="label('原件 ID')" maxlength="36" required /></label>
       <label>原件准确版本<input v-model.trim="origin.reference.version" :aria-label="label('原件准确版本')" pattern="[1-9][0-9]*" required /></label>
       <label>原件 SHA-256<input v-model.trim="origin.reference.digest" :aria-label="label('原件 SHA-256')" pattern="[a-f0-9]{64}" required /></label>
+      <template v-if="!pending && !prefix && owner === 'Main.Erp.SalesOrderSource.v1'">
+        <button v-if="!origin.salesConfirmation" type="button" @click="origin.salesConfirmation = { lineId: '', orderVersion: '', scheduleId: '', confirmationSha256: '' }">关联销售行确认原件</button>
+        <fieldset v-else><legend>销售行确认依据</legend>
+          <label>订单行 ID<input v-model.trim="origin.salesConfirmation.lineId" required maxlength="36" /></label>
+          <label>销售确认订单版<input v-model="origin.salesConfirmation.orderVersion" required maxlength="256" /></label>
+          <label>销售计划原键<input v-model="origin.salesConfirmation.scheduleId" required maxlength="256" /></label>
+          <label>销售确认 SHA-256<input v-model.trim="origin.salesConfirmation.confirmationSha256" required pattern="[a-f0-9]{64}" /></label>
+          <button type="button" @click="delete origin.salesConfirmation">移除此版销售确认引用</button>
+        </fieldset>
+      </template>
       <label v-if="origin.reference.owner === 'Main.Plm.ControlledDocument.v1'">
         文档内容位置 ID<input v-model.trim="origin.occurrenceId" :aria-label="label('文档内容位置 ID')" maxlength="36" required />
       </label>

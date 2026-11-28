@@ -59,7 +59,8 @@ public sealed partial class RequirementSetReviewOwnerV1
         var authority=await Current(OperationsOwnerV1.RequirementSet,"review-submit",ct);
         var access=new OperationsAccessV1(db,owner,authority,storedSubjectSource:Current);
         var c=await Prepare(access,row.RequirementSet,false,ct);
-        var view=store.View(row);await requirementSets.ReviewSource(access,view.RequirementSet,true,ct);
+        var view=store.View(row);
+        await requirementSets.ReviewSource(access,view.RequirementSet,ReadPackage(row).OpenItems is not { Length: >0 },ct);
         await RequirePolicy(c,view.Policy,ct);await ValidateParticipant(access,row.Actor,ct);
         return new(row.Id,Json(new{provider=SubmissionOwner,row.Id,row.RequirementSet,row.Actor,row.Digest,
             originalAuthorization=row.Authorization,currentAuthorities=Witnesses(access),policy=view.Policy,original.Subject}));
@@ -67,6 +68,11 @@ public sealed partial class RequirementSetReviewOwnerV1
     private sealed record ReviewDecisionReadV1(string Profile,Guid RequirementSet,EngineeringSourceRefV1 Reference,
         EngineeringSourceRefV1 Policy,Guid Actual,Guid Principal,int[] Roles,RequirementSetReviewAuthorityV1[] ActualAuthority,
         RequirementSetReviewAuthorityV1[] PrincipalAuthority);
+    private static void RequireCompletePackage(SubmissionRow row)
+    {
+        if(ReadPackage(row).OpenItems is {Length: >0})
+            throw Error("REQUIREMENT_SET_FROZEN_ITEMS_OPEN",422);
+    }
     internal async Task<ApprovalBusinessDecisionProofV2> ReadDecisionPolicy(ApprovalSubmitCommandV2 incoming,Guid? principal,
         bool deciding,CancellationToken ct,bool approving=true)
     {
@@ -74,6 +80,12 @@ public sealed partial class RequirementSetReviewOwnerV1
         var action=deciding?"review-decide":"query";
         var authority=await Authority.AuthorityAsync(OperationsOwnerV1.RequirementSet,action,ct);
         var access=new OperationsAccessV1(db,owner,authority);
+        if(deciding && approving)
+        {
+            await access.RequireRequirementSet(row.RequirementSet,ct);
+            RequireCompletePackage(row);
+            await requirementSets.RequireSignatureScope(view.RequirementSet,ct);
+        }
         var requirementSet=await requirementSets.ReviewSource(access,view.RequirementSet,deciding&&approving,ct);
         var policies=await store.Policies(row.RequirementSet,ct);
         var policy=policies.SingleOrDefault(p=>p.Reference==view.Policy)??throw Error("REQUIREMENT_SET_POLICY_UNAVAILABLE",503);
@@ -120,7 +132,9 @@ public sealed partial class RequirementSetReviewOwnerV1
         if(!approved)return Array.Empty<string>();
         var authority=await Authority.AuthorityAsync(OperationsOwnerV1.RequirementSet,"review-decide",ct);
         var access=new OperationsAccessV1(db,owner,authority);
-        await requirementSets.ReviewSource(access,new(original.Subject.BusinessOwner,Guid.Parse(original.Subject.SubjectId),original.Subject.BusinessRevision,original.Subject.ContentDigest.Value),true,ct);
+        var reference=new EngineeringSourceRefV1(original.Subject.BusinessOwner,Guid.Parse(original.Subject.SubjectId),original.Subject.BusinessRevision,original.Subject.ContentDigest.Value);
+        await requirementSets.ReviewSource(access,reference,true,ct);
+        await requirementSets.RequireSignatureScope(reference,ct);
         await ValidateParticipant(access,access.ActorId,ct);
         var requirements=new List<string>();
         foreach(var required in policy.Body.Requirements)

@@ -16,7 +16,7 @@ export interface RequirementActFileCoordinates {
   version?: string | null
   contentSha256?: string | null
 }
-export interface RequirementOrigin { reference: EngineeringReference | null; occurrenceId: string | null; actFile?: RequirementActFileCoordinates | null }
+export interface RequirementOrigin { reference: EngineeringReference | null; occurrenceId: string | null; actFile?: RequirementActFileCoordinates | null; salesConfirmation?: { lineId: string; orderVersion: string; scheduleId: string; confirmationSha256: string } | null }
 export interface RequirementClarification { id: string; source: EngineeringReference; clauseId: string; question: string; reply?: RequirementOrigin | null }
 export interface RequirementSource { kind: 'INTERNAL_PROPOSAL' | 'UNRESOLVED' | 'OWNER_ORIGINAL'; originDescription: string; sourceLabel: string; acquisitionBasis: string; clauses: { id: string; originalText: string; locator: string; terms?: RequirementClauseTerms | null }[]; origin?: RequirementOrigin | null }
 export interface RequirementCriterion { id: string; kind: 'QUANTITATIVE' | 'QUALITATIVE'; object: string; conditions: string; methodRequirement: string; lower: string | null; lowerInclusive: boolean | null; upper: string | null; upperInclusive: boolean | null; proposedUnit: string | null; unitBasis: string | null; precision: string | null; qualitativeBasis: string | null; evaluation?: { schema: 'requirement-evaluation/1'; unit: UomReference; lowerUnbounded: boolean; upperUnbounded: boolean } | null; sourceClauseIds?: string[] | null }

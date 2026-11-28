@@ -32,4 +32,19 @@ describe('actual requirement impact decisions', () => {
     await w.get('form').trigger('submit'); await click(w, '确认评估')
     expect(w.emitted('assess')![0]).toEqual([value, 'READY_TO_ADOPT', '新版批准后采用']); expect(value.adopted.version).toBe('1'); w.unmount()
   })
+  it('按准确历史版登记撤销意图并区分待回执和迭代已接收', async () => {
+    const original = reference('1'), use = { consumer: { owner: 'SIMULATED.WO', id: '工单-A', version: 'W1', digest: 'b'.repeat(64) }, adopted: original, use: '活动工单' }
+    const intent = { operationId: 'original-request', action: 'PROPOSE_WITHDRAWAL' as const, candidate: original, adoption: use, reason: '撤销原版', changes: [] }
+    const w = mount(Panel, { props: { source: { ...source(), candidate: original, candidateState: 'APPROVED', isCurrent: false,
+      coverage: 'REGISTERED_OWNERS_AND_MAIN_ITERATION', handoffs: [{ intent, receipt: null }] }, disabled: false, canWrite: true } })
+    expect(w.text()).toContain('待采用方回执')
+    await w.get('[aria-label="影响请求依据"]').setValue('原工单待处置')
+    await click(w, '登记原版撤销与处置申请')
+    expect(w.emitted('request')![0]).toEqual(['PROPOSE_WITHDRAWAL', '原工单待处置'])
+    await w.setProps({ source: null, iteration: { iteration: row().iteration, cases: [], withdrawalRequests: [{ intent, receipt: { original: use.consumer, state: 'RECEIVED' } }] } })
+    expect(w.text()).toContain('已收到，待评估')
+    expect(w.text()).toContain('原采用 1')
+    w.unmount()
+  })
+
 })

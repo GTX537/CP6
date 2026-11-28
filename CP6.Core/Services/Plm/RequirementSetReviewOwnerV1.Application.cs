@@ -73,7 +73,9 @@ public sealed partial class RequirementSetReviewOwnerV1
         // A rejection preserves the signed refusal and does not confer use of unsafe content.
         if(source.Decision.Decision=="APPROVED")
         {
+            RequireCompletePackage(c.Submission);
             var requirementSet=await requirementSets.ReviewSource(c.Context.Access,view.RequirementSet,true,ct);
+            await requirementSets.RequireSignatureScope(view.RequirementSet,ct);
             if(requirementSet.Missing!.Any(x=>x!="REQUIREMENT_SET_REVIEW_REQUIRED"))
                 throw Error("REQUIREMENT_SET_SOURCE_INCOMPLETE",422);
             var policy=await RequirePolicy(c.Context,view.Policy,ct);
@@ -81,6 +83,7 @@ public sealed partial class RequirementSetReviewOwnerV1
                 if(!source.Decision.SatisfiedRequirementIds.Contains("requirement-set.requirement/"+ApprovalCanonicalV2.Hash(ApprovalCanonicalV2.Bytes(requirement))))
                     throw Error("REQUIREMENT_SET_PROFESSIONAL_REVIEW_INCOMPLETE",422);
             c.Context.Access.AtCommit(async t=>{
+                await requirementSets.RequireSignatureScope(view.RequirementSet,t);
                 var current=c.Context with {Policies=await c.Context.Store.Policies(c.Submission.RequirementSet,t)};
                 await RequirePolicy(current,view.Policy,t);
             });

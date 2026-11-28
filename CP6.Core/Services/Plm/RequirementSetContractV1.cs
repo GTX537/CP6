@@ -15,7 +15,8 @@ public sealed record RequirementSetConflictV1(string Id,EngineeringSourceRefV1 L
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RequirementConflictDecisionV1? Decision=null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RequirementConflictDecisionV1(string Schema,string Kind,string Basis,
-    [property:JsonRequired] bool PreservesRequirements);
+    [property:JsonRequired] bool PreservesRequirements,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RequirementProfessionalRefV1? Outcome=null);
 public sealed record RequirementConflictObservationV1(string Id,string Intersection,string State,
     EngineeringSourceRefV1 LeftSource,EngineeringSourceRefV1 RightSource,int ClausePairCount,RequirementScopeIntersectionV1[] ClauseExamples,
     EngineeringSourceRefV1? DecisionVersion=null,Guid? DecisionActor=null,DateTimeOffset? DecidedAt=null);

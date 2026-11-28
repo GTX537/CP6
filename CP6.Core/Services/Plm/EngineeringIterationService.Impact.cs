@@ -33,7 +33,10 @@ public sealed partial class EngineeringIterationService
             if(v.Body.Iteration==null)throw Error("ITERATION_REQUIRED",422);
             var cases=await ImpactCases(v,t);var source=await a.SourceAsync(OperationsOwnerV1.RequirementSet,t);
             foreach(var candidate in cases.Select(c=>c.Case!.Candidate).Distinct())await sets.ReviewSource(source,candidate,false,t);
-            return new IterationImpactContextV1(v.Reference,cases);
+            var withdrawals=await new IterationWithdrawalInboxV1(db).Read(id,null,t);
+            foreach(var original in withdrawals.Select(x=>x.Intent.Candidate).Distinct())
+                await sets.ReviewSource(source,original,false,t);
+            return new IterationImpactContextV1(v.Reference,cases,withdrawals);
         },ct);
     }
     public Task<EngineeringIterationResultV1> AssessImpactAsync(IterationImpactAssessmentCommandV1 input,CancellationToken ct=default)

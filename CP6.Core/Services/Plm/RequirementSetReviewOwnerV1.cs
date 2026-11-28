@@ -116,10 +116,15 @@ public sealed partial class RequirementSetReviewOwnerV1(CP6Context db, Operation
     }
     private async Task<RequirementSetReviewPackageV1> Package(Context c,RequirementSetReviewSubmitV1 input,CancellationToken ct)
     {
-        var value=await requirementSets.ReviewSource(c.Access,input.RequirementSet,true,ct);
+        var value=await requirementSets.ReviewSource(c.Access,input.RequirementSet,!input.IncludeOpenItems,ct);
         if(!value.IsCurrent)throw Error("REQUIREMENT_SET_SUBMIT_VERSION_CHANGED",412);
-        if(value.Missing!.Any(x=>x!="REQUIREMENT_SET_REVIEW_REQUIRED"))
+        var openItems=value.Missing.Where(x=>x!="REQUIREMENT_SET_REVIEW_REQUIRED").ToArray();
+        if(openItems.Length>0 && (!input.IncludeOpenItems || value.Body.Members.Length==0 ||
+            openItems.Any(x=>x.StartsWith("PREVIOUS_MEMBER_OMITTED:",StringComparison.Ordinal) ||
+                x.StartsWith("PREVIOUS_CONFLICT_OMITTED:",StringComparison.Ordinal))))
             throw Error("REQUIREMENT_SET_SUBMISSION_INCOMPLETE",422);
+        if(input.IncludeOpenItems && openItems.Length==0)
+            value=await requirementSets.ReviewSource(c.Access,input.RequirementSet,true,ct);
         EngineeringSourceRefV1? previous=null;string? priorJson=null;
         if(value.ParentVersion!=null)
         {
@@ -129,7 +134,14 @@ public sealed partial class RequirementSetReviewOwnerV1(CP6Context db, Operation
         }
         // Full immutable originals remain in the requirement-set Owner; the fixed pair and its digest prove which difference was reviewed.
         var changes=ApprovalCanonicalV2.Hash(ApprovalCanonicalV2.Bytes(new{previous=priorJson,current=value.OriginalJson}));
-        return new(value.Reference,previous,changes,input.ReviewBasis,input.DeclaredChangeRelations,value.Body);
+        var members=value.MemberStatus!.Select(member=>{
+            var definition=member.Requirement.Body.Requirement!;
+            return new RequirementSetReviewMemberV1(member.Requirement.Reference,member.Source.Reference,
+                member.Evaluation.InputDigest,definition.Necessity,definition.ApplicableObject,definition.ClauseIds,
+                definition.Criteria,member.Evaluation.Availability,member.Evaluation.Missing);
+        }).ToArray();
+        return new(value.Reference,previous,changes,input.ReviewBasis,input.DeclaredChangeRelations,value.Body,
+            members,openItems.Length==0?null:openItems,input.AdvisoryItems is {Length:>0}?input.AdvisoryItems:null);
     }
     public Task<RequirementSetReviewResultV1> SubmitAsync(Guid id,string? etag,RequirementSetReviewSubmitV1 input,CancellationToken ct=default)
     {
@@ -137,7 +149,8 @@ public sealed partial class RequirementSetReviewOwnerV1(CP6Context db, Operation
         RequirementSetValuesV1.Ref(command.RequirementSet);
         if(command.RequirementSet.Id!=id || command.Policy==null || command.Policy.Owner!=PolicyOwner || command.Policy.Version!="1"
             || command.Policy.Id==Guid.Empty || command.ReviewRoundId==Guid.Empty || command.ReplacesSubmissionId==Guid.Empty
-            || command.DeclaredChangeRelations==null || command.DeclaredChangeRelations.Length>100)throw Error("REQUIREMENT_SET_REVIEW_COMMAND_INVALID",400);
+            || command.DeclaredChangeRelations==null || command.DeclaredChangeRelations.Length>100 || command.AdvisoryItems?.Length>100)throw Error("REQUIREMENT_SET_REVIEW_COMMAND_INVALID",400);
+        foreach(var note in command.AdvisoryItems??[])RequirementSetValuesV1.Text(note,true);
         foreach(var relation in command.DeclaredChangeRelations)RequirementSetValuesV1.Text(relation);
         return Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
             var policy=await RequirePolicy(c,command.Policy,t);var package=await Package(c,command,t);
@@ -158,6 +171,14 @@ public sealed partial class RequirementSetReviewOwnerV1(CP6Context db, Operation
             if(prior!=null)
             {
                 var old=c.Store.Envelope(prior);
+                // 旧版送审包只固定成员引用。原意图重放必须沿用当时的规范字节。
+                var savedPackage=RequirementSetReviewStoreV1.ReadPackage(prior);
+                if(savedPackage.Members==null && !command.IncludeOpenItems)
+                {
+                    var legacy=ApprovalCanonicalV2.Bytes(package with{Members=null});
+                    if(legacy.AsSpan().SequenceEqual(prior.Package))
+                        snapshot=Convert.FromBase64String(old.Snapshot.CanonicalBytesBase64);
+                }
                 if(prior.Actor!=c.Access.ActorId || prior.Authorization!=authorization || old.Snapshot.CanonicalBytesBase64!=Convert.ToBase64String(snapshot)
                     || old.ReplacesSubmissionId!=command.ReplacesSubmissionId)throw Error("INTENT_PAYLOAD_CONFLICT",409);
                 return new(command.OperationId,id,"SUBMIT",new(SubmissionOwner,prior.Id,"1",prior.Digest),c.Store.View(prior));

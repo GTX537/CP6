@@ -75,7 +75,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Empty((await reviews.ContextAsync(value.Reference.Id)).Submissions);
     }
     private sealed record SetDecisionFixture(SetFixture Source,Guid Submission);
-    private async Task<SetDecisionFixture> SetDecisionSetup(Harness h,bool receive=true,bool reuseBinding=false,bool optionalExclusion=false)
+    private async Task<SetDecisionFixture> SetDecisionSetup(Harness h,bool receive=true,bool reuseBinding=false,bool optionalExclusion=false,bool reviewOpenItems=false)
     {
         var prepared=reuseBinding?await ExistingReviewBinding(h):await PrepareBinding(h);
         var(binding,flows,initial)=prepared;var f=optionalExclusion?await ExclusionSetup(h,registerScope:false):await SetSetup(h,false);
@@ -94,16 +94,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               'Main.Plm.RequirementSetReview.snapshot/1','[]',true,{principal},'CP6.Services','/internal/plm/requirement-set-review-results/v1','DEMO')
             """);
         var at=BindingTime();await binding.SaveAsync(null,null,BindingBytes(BindingInput(version,at) with{BizType="PLM_REQUIREMENT_SET_REVIEW",SubjectKind="REQUIREMENT_SET_REVISION",DetailRoute="/plm/requirement-set/{bizId}"}));
-        var ready=await SetReady(h,f.Set.Reference.Id);var submitted=await SetReviews(h).SubmitAsync(f.Set.Reference.Id,ready.Etag,SetSubmit(ready));
+        if(reviewOpenItems)
+        {
+            var original=f.Member.Definition;
+            var definition=original.Body.Requirement!;
+            var unknown=new RequirementCriterionV1("force","QUANTITATIVE","承载部位","原规范温度","拉力试验",Lower:"10",LowerInclusive:true);
+            var drafts=EvaluationDrafts(h);
+            await drafts.CommandAsync(ReviseRequirement(original,original.Body with{Requirement=definition with{Criteria=[..definition.Criteria,unknown]}}));
+            var changed=await drafts.ReadAsync(original.Reference.Id);
+            var member=f.Set.Body.Members.Single() with{Requirement=changed.Reference,EvaluationControl=null,Approval=null};
+            await Sets(h).CommandAsync(SetRevise(f.Set,f.Set.Body with{Members=[member]}));
+            f=f with{Set=await Sets(h).ReadAsync(f.Set.Reference.Id)};
+        }
+        var ready=await SetReady(h,f.Set.Reference.Id);var submitted=await SetReviews(h).SubmitAsync(f.Set.Reference.Id,ready.Etag,SetSubmit(ready) with{IncludeOpenItems=reviewOpenItems,
+            AdvisoryItems=reviewOpenItems?["SIMULATED 核对图册页码"]:null});
         var bytes=await h.Db.Database.SqlQuery<byte[]>($"SELECT payload AS \"Value\" FROM cp6_requirement_set_review_v1.outbox WHERE tenant_id={h.Tenant}").SingleAsync();
         var service=new IntakeAuthority(new(ScopeEnvironment,h.Tenant,principal,"fixture-service","CP6.Services","test-registration",true,"DEMO"));
         var intake=new ApprovalIntakeOwnerV2(h.Db,ScopeFence(h),service,ToolApproval(h),flows,new(ToolApproval(h),null,SetReviews(h))){ReceiveClock=()=>at.AddSeconds(1)};
         if(receive){await intake.SubmitAsync(bytes);Assert.Equal("RUNNING",(await Starter(h).RunAsync(h.Tenant)).State);}h.Db.ChangeTracker.Clear();return new(f,submitted.Submission!.SubmissionId);
     }
-    private static ApprovalTaskDecisionOwnerV2 SetDecisions(Harness h)=>new(h.Db,ScopeFence(h),TaskAuthority(h),ToolApproval(h),new(ToolApproval(h),null,SetReviews(h)));
-    private static async Task<ApprovalTaskDecisionResultV2> SetVote(Harness h,string decision="approve")
+    private static ApprovalTaskDecisionOwnerV2 SetDecisions(Harness h,RequirementSetReviewOwnerV1? reviewOwner=null)=>new(h.Db,ScopeFence(h),TaskAuthority(h),ToolApproval(h),new(ToolApproval(h),null,reviewOwner??SetReviews(h)));
+    private static async Task<ApprovalTaskDecisionResultV2> SetVote(Harness h,string decision="approve",RequirementSetReviewOwnerV1? reviewOwner=null)
     {
-        var task=await h.Db.Wf_FlowTasks.AsNoTracking().SingleAsync(x=>x.AssigneeId==h.User&&x.Status==0);var owner=SetDecisions(h);var v=await owner.ContextAsync(task.Id);
+        var task=await h.Db.Wf_FlowTasks.AsNoTracking().SingleAsync(x=>x.AssigneeId==h.User&&x.Status==0);var owner=SetDecisions(h,reviewOwner);var v=await owner.ContextAsync(task.Id);
         return await owner.DecideAsync(task.Id,new(Guid.NewGuid(),decision,"Reviewed entire fixed set, exact requirement approvals, necessity and scope",v.TaskRowVersion,v.InstanceRowVersion),null,"\""+v.TaskRowVersion+"\"");
     }
     private async Task<(RequirementSetReviewFactReceiverV1 Receiver,byte[] Payload,IntakeAuthority Authority)> SetReceiver(Harness h,SetDecisionFixture f)
