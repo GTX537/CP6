@@ -62,7 +62,7 @@ Main 线 DEV-1，分支 `codex/wp05-14`，起点 `30519cafd23f85737a1b764b42e3e1
 | AC-PLM-PG04-A011 | 本候选 `Wp0514_two_customer_scopes_preserve_both_originals_and_only_exclude_after_exact_disjoint_decision` | 两客户各形成可追溯的需求集。先在原版裁决真实交集，再在同一范围保留原成员并批准可选条款排除。 |
 | AC-PLM-PG04-A012 | 本候选 `RequirementConflict_overlap_rejects_fake_separation_and_forbidden_deviation_but_retains_ecm_pending` | 不可豁免条件与双方原文继续可见。已批准的活动 DEV 和当前 ECM 结果另见本卡专业结果用例。 |
 | AC-PLM-PG04-A013 | 本候选 `Wp0514_frozen_members_criteria_and_signatures_recover_original_without_ENG_or_REL_effect` | 实际 FLOW 两人签署，Owner 应用准确原集合，成员、判据、签署依据可回读。可用于需求定义，另需工程冻结与许可。 |
-| AC-PLM-PG04-A014 | 本候选部分覆盖 `Wp0514_unconfirmed_member_with_borrowed_approval_remains_visible_and_cannot_be_submitted_as_approved`、`Wp0514_frozen_open_items_reach_real_FLOW_for_return_and_cannot_be_signed_as_approved`。浏览器联验建议新补充卡，归属 Main／WP05（PLM-REQ-01），待总控授权。 | 后端已实测借用其他需求的批准被拒，原输入可查，未确认成员与缺项可见，真实 FLOW 可退回。浏览器场景尚未运行。建议在需求集页面人为勾选该成员、夹带另一需求的批准提交 S@1，再到专业评审页面核对缺项、退回及原签署，确认未触发 ENG 冻结或制造许可。WP14-01 已完成设计映射，该行仍为 NOT_RUN，Owner 为 WP05。 |
+| AC-PLM-PG04-A014 | 本候选部分覆盖 `Wp0514_unconfirmed_member_with_borrowed_approval_remains_visible_and_cannot_be_submitted_as_approved`、`Wp0514_frozen_open_items_reach_real_FLOW_for_return_and_cannot_be_signed_as_approved`。浏览器联验建议新补充卡，归属 Main／WP05（PLM-REQ-01），待总控授权。 | 后端已实测借用其他需求的批准被拒，原输入可查，未确认成员与缺项可见，真实 FLOW 可退回。浏览器场景尚未运行。建议在需求集页面人为勾选该成员、夹带另一需求的批准提交 S@1，再到专业评审页面核对缺项、退回及原签署，确认未触发 ENG 冻结或制造许可。WP14-01 已完成设计映射，该行仍为 NOT_RUN，Owner 为 WP05。 台账跟踪暂挂 WP05-15，补充卡立卡后改挂。 |
 | AC-PLM-PG04-A015 | 本候选 `RequirementImpact_actual_FLOW_successor_approval_and_explicit_input_replacement_preserve_old_adoption` | 后继草案、原版批准和实际采用分别可读。明确批准后仍经迭代 Owner 才替换输入。 |
 | AC-PLM-PG04-A016 | 本候选 `Wp0514_successor_and_approved_original_withdrawal_enlist_exact_ITER_VER_and_active_WO_receipts_atomically` | 真实 ITER 及 SIMULATED VER／活动 WO 分开记录采用、请求、回执和处置。后继经实际 FLOW 审批。原库存、工单、专业 FAIL 保留。实际 VER、WO 接线由 WP05-22／23／24 接续。 |
 | AC-PLM-PG04-A017 | 本候选 `Wp0514_successor_and_approved_original_withdrawal_enlist_exact_ITER_VER_and_active_WO_receipts_atomically` | 真实 ITER 及 SIMULATED VER／活动 WO 分开记录采用、请求、回执和处置。后继经实际 FLOW 审批。原库存、工单、专业 FAIL 保留。实际 VER、WO 接线由 WP05-22／23／24 接续。 |
@@ -132,3 +132,39 @@ TC018 1/1，C02 1/1，WP05-14 18/18，WP05-60 工程受理 16/16，REQ 需求 11
 首轮证据根目录为 [首轮执行原件](</D:/CP6-test-artifacts/WP05-14/exec-20261128T065055287Z/>)。正式目录以 `final-<候选提交前12位>` 标识，`final-verification.json` 记录候选提交、树、程序集摘要、环境变量脱敏快照、每组命令、用例结果和 TRX SHA-256。`web-verification.json` 对照同一候选全量 Vitest 与基线三个指定文件，并记录 vue-tsc、Vite 结果。最终计数、基线对照、有效时间、资源回收和席位核对见 [执行回执](</D:/CP6-test-artifacts/WP05-14/exec-20261128T065055287Z/RECEIPT.md>)。
 
 本地执行 .NET SDK 10.0.404 Release、隔离 PostgreSQL 18，随后运行前端。构建和隔离库位于本次 C 盘临时目录，D 盘证据目录仅归档命令、日志和结果。有效时间扣除本地 01:53 至 04:31:26 的中断。交付给总控独立复核，席位保留在本地任务分支。
+
+## 同 PR 台账登记
+
+本卡在 [PR #1345](https://github.com/GTX537/CP6/pull/1345) 登记卡级 DONE，产品候选为 `a4a7b4301a6305060cf0b6e5515b7da22b59de15`，树为 `c02fa54d964ed4288163297c6a06795880c321ff`。台账的 `source_sha` 和 `remote_main_sha` 固定待核包含的产品祖先。卡级 DONE 随 PR 合入受保护 main，且核对远端同时包含该产品提交和本次台账提交后生效。实际合并 SHA 以 PR 回执为准。PLM-REQ-01 保持开放，两个尚未交付的主体卡为 WP05-15、WP05-61。原 70 项 AC 的业务全链状态保持 NOT_RUN。
+
+前滚迁移 `20261128100000_RequirementImpactDispatchV1` 已随产品候选在隔离 PostgreSQL 验证。
+
+## 总控独立复核
+
+| 轮次 | 结论 | 核对内容 |
+| --- | --- | --- |
+| [R1 原件](</D:/CP6-test-artifacts/WP05-14/coord-verify-20261128T141633659Z/COORD-VERIFY.md>) | FAIL | 历史成员重评范围扩大，外部采用方的页面缺少准确前后值，部分 AC 引用缺少对应动作。 |
+| [R2 原件](</D:/CP6-test-artifacts/WP05-14/coord-verify-r2-20261128T205252448Z/COORD-VERIFY.md>) | FAIL | 仅交换判据 K 的来源条款顺序导致旧成员漏标，A014 原接续卡已完成。 |
+| [R3 原件](</D:/CP6-test-artifacts/WP05-14/coord-verify-r3-20261128T215454720Z/COORD-VERIFY.md>) | PASS_WITH_NITS | R2 阻塞已闭合。真实 M03 的两版准确成员都收到重评，原件顺序保留；A014 的后端证据核实，浏览器联验待补充。 |
+
+R3 在同一候选执行两个定向组，共 32 个不同用例通过，失败和跳过均为 0。两条非阻塞意见涉及标量反例逐项隔离和带父版的异常重复成员原件，详见 R3 原件。
+
+| R3 组别 | 通过／实测 | TRX SHA-256 |
+| --- | ---: | --- |
+| [WP05-14 定向组](</D:/CP6-test-artifacts/WP05-14/coord-verify-r3-20261128T215454720Z/target/wp0514/results.trx>) | 31/31 | `8cba38fb9265a88f1bfaba5e6fa309589292d88d59c760c04c6e4427d29f0e52` |
+| [R2 原条款换序用例](</D:/CP6-test-artifacts/WP05-14/coord-verify-r3-20261128T215454720Z/target/criterion-order/results.trx>) | 1/1 | `0def146c05db56f3bbcedcb6861fc33bfabccc2c404a97b2c27822fc8995a849` |
+
+最终全量取 `88255a333cc4e81c117d7873e2be0ede627a990d`，.NET 九组 433/433，Vitest 3572/3575，三个既有失败文件在 `04668d2b` 上逐项同败，类型检查和生产构建通过。后续在 `a4a7b4301a6305060cf0b6e5515b7da22b59de15` 执行 R2 的三个受影响组，165/165。各轮均按实际被测树登记。[最终全量与九组 TRX](</D:/CP6-test-artifacts/WP05-14/exec-20261128T184528371Z-final-r1/RECEIPT.md>) · [R2 定向与三组 TRX](</D:/CP6-test-artifacts/WP05-14/exec-20261128T211124143Z-r2/RECEIPT.md>)。
+
+## 有效时间与预算
+
+| 执行轮次 | 有效秒 | 原件 |
+| --- | ---: | --- |
+| 初轮含中断后的续跑 | 17035 | [4 小时 43 分 55 秒](</D:/CP6-test-artifacts/WP05-14/dispatch-20261128/codex-last.txt>) |
+| R1 返工定向 | 1966 | [32 分 46 秒](</D:/CP6-test-artifacts/WP05-14/rework-r1-dispatch-20261128/codex-last.txt>) |
+| 授权的最终全量 | 7370 | [2 小时 2 分 50 秒](</D:/CP6-test-artifacts/WP05-14/final-r1-dispatch-20261128/codex-last.txt>) |
+| R2 返工定向 | 2556 | [42 分 36 秒](</D:/CP6-test-artifacts/WP05-14/rework-r2-dispatch-20261128/codex-last.txt>) |
+
+执行侧初轮 17035 秒，已扣外部中断 2 小时 38 分 26 秒。R1 返工 1966 秒，最终全量 7370 秒，R2 返工 2556 秒。累计 28927 秒，不含停报等待、总控独立复核和 Main 台账登记。超 M 预算 14527 秒计入缓冲，超 21600 秒拆分线 7327 秒。总控授权越线完成最终验证，当前范围无可拆余项，按派工登记新增拆分 0。返工覆盖历史成员的重评范围、外部交接前后值、AC 引用和判据条款换序。
+
+计划累计由 408,311.051 秒增至 437,238.051 秒，越过 120 小时检查点。预算缓冲已用累计由 78,203.256 秒增至 92,730.256 秒。总控授权见[本次台账派工卡](</D:/CP6-test-artifacts/WP05-14/WP05-14-LEDGER-CARD-20261128.md>)。
