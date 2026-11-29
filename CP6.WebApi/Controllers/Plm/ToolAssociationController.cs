@@ -45,4 +45,10 @@ public sealed class ToolAssociationController(ToolAssociationOwnerV1 owner,
     public async Task<IActionResult> Operation(Guid id, CancellationToken ct) => Result(await owner.OperationAsync(id, false, ct));
     [HttpPost("api/tool-associations/owner-v1/operations/{id:guid}/close")]
     public async Task<IActionResult> Close(Guid id, CancellationToken ct) => Result(await owner.OperationAsync(id, true, ct));
+    [HttpGet("api/tool-associations/owner-v1/{id:guid}/evidence")]
+    public async Task<IActionResult> Evidence(Guid id, [FromQuery] int page = 1, CancellationToken ct = default)
+        => Result(await owner.EvidenceAsync(id, page, ct));
+    [HttpPost("api/tool-associations/owner-v1/{id:guid}/evidence/redeliver"), RequestSizeLimit(4096)]
+    public async Task<IActionResult> Redeliver(Guid id, [FromBody] ToolAssociationRedeliveryV1 command, CancellationToken ct)
+        => Result(await owner.RedeliverAsync(id, command, ct));
 }

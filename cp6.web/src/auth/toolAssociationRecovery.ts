@@ -44,10 +44,23 @@ export function saveToolAssociation(scope: EngineeringScope, objectId: string, p
   return exclusive(scope, guard, async check => {
     if (!uuid.test(objectId) || !uuid.test(proposalId)) throw new Error('请先选择当前实物。')
     if (pendingToolAssociation(scope)) throw new Error('请先查询或结束原操作。')
+    check()
     const original: PendingToolAssociation = { operationId: crypto.randomUUID(), objectId, proposalId }
     localStorage.setItem(key(scope), JSON.stringify(original))
     if (pendingToolAssociation(scope)?.operationId !== original.operationId) throw new Error('无法保存恢复记录。')
-    check(); const result = associationResponse(await write(original.operationId))
+    let response: EngineeringEnvelope<ToolAssociationResult>
+    try { response = await write(original.operationId) }
+    catch (error: any) {
+      const status = error?.response?.status
+      // 确定拒绝没有提交原件；网络中断、限流和可重试响应继续保留原键。
+      if (status >= 400 && status < 500 && ![408, 423, 425, 429].includes(status)) {
+        const current = pendingToolAssociation(scope)
+        if (current?.operationId === original.operationId && current.objectId === original.objectId && current.proposalId === original.proposalId)
+          localStorage.removeItem(key(scope))
+      }
+      throw error
+    }
+    const result = associationResponse(response)
     return accept(scope, original, { operationId: original.operationId, state: 'COMMITTED', result }, check)
   })
 }

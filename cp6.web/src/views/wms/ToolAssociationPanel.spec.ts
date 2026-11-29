@@ -13,9 +13,9 @@ const scope = { tenantId: '10000000-0000-4000-8000-000000000001', actorId: '2000
 const id = '30000000-0000-4000-8000-000000000003', proposalId = '40000000-0000-4000-8000-000000000004', roundId = '50000000-0000-4000-8000-000000000005'
 const reference = { owner: 'Main.Wms.ToolInstance.v1' as const, id, version: '7', digest: 'a'.repeat(64) }
 const technical = { owner: 'Main.Plm.ToolSpecification.v1', id: '60000000-0000-4000-8000-000000000006', version: '9', digest: 'b'.repeat(64) }
-const selected = { tenantId: scope.tenantId, reference, etag: '"original-native"', source: { status: 0 } } as ToolInstanceView
+const selected = { tenantId: scope.tenantId, reference, etag: '"original-native"', source: { status: 0 }, isCurrent: true } as ToolInstanceView
 const candidate = { technical, native: { owner: 'Main.Erp.PlateMoldSource.v1', id: technical.id, version: '4', digest: 'c'.repeat(64) }, baseCode: 'BASE1', number: 'Exact raw e\u0301', businessRevision: 7, requirements: { technicalRequirements: 'Exact technical text', documentRequirements: 'Original DOC pending' }, technicalState: 'DRAFT', approval: 'NOT_REQUESTED' }
-const relation = { subject: { tenantId: scope.tenantId, proposalId, technical, physical: reference, baseCode: 'BASE1', number: candidate.number, businessRevision: 7, scope: { purpose: 'Test private scope', productApplicability: 'A', processApplicability: 'Cut', configurationApplicability: 'A' } }, subjectDigest: 'd'.repeat(64), revision: '2', controlRevision: '1', generation: '1', roundId, state: 'UNKNOWN', lastKnownState: 'UNKNOWN', everConfirmed: false, currentKnowledge: 'UNKNOWN', unresolvedRoles: ['PHYSICAL_INSTANCE_ASSOCIATION'], engineering: { owner: 'Main.Plm.ToolInstanceConformance.v1' }, physical: null, asOf: '2026-10-27T00:00:00Z', notExecutionPermit: true } as ToolAssociationView
+const relation = { subject: { tenantId: scope.tenantId, proposalId, technical, physical: reference, baseCode: 'BASE1', number: candidate.number, businessRevision: 7, scope: { purpose: 'Test private scope', productApplicability: 'A', processApplicability: 'Cut', configurationApplicability: 'A' } }, subjectDigest: 'd'.repeat(64), revision: '2', controlRevision: '1', generation: '1', roundId, state: 'UNKNOWN', lastKnownState: 'UNKNOWN', everConfirmed: false, currentKnowledge: 'UNKNOWN', unresolvedRoles: ['PHYSICAL_INSTANCE_ASSOCIATION'], engineering: { owner: 'Main.Plm.ToolInstanceConformance.v1' }, physical: null, asOf: '2026-10-27T00:00:00Z', notExecutionPermit: true, isCurrent: true } as ToolAssociationView
 const ok = <T>(data: T) => ({ code: 0, data })
 const receipt = (body: ToolAssociationProposal | ToolAssociationDecision) => ({ operationId: body.operationId, objectId: id, proposalId: body.proposalId, kind: 'TOOL_ASSOCIATION', version: '3', digest: 'e'.repeat(64), applied: true, outcome: 'UNKNOWN', roundId, generation: '1', notExecutionPermit: true })
 let view: VueWrapper | undefined
@@ -30,7 +30,7 @@ async function prepare() {
 async function submit() { await view!.get('form').trigger('submit'); await flushPromises() }
 async function readRelation() { await click('读取当前关联'); await click(`BASE1 / ${candidate.number} · Rev 7 · 技术版本 9`) }
 beforeEach(() => {
-  vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'one'); api.allowed = new Set(['wms-plate-mold:engineering-link', 'plm-tool-specification:instance-associate'])
+  vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'one'); api.allowed = new Set(['wms-plate-mold:engineering-link', 'plm-tool-specification:instance-associate', 'wms-plate-mold:query', 'plm-tool-specification:query', 'erp-plate-mold:query', 'plm-engineering-product:query'])
   api.scope.mockResolvedValue(ok(scope)); api.candidates.mockResolvedValue(ok([candidate])); api.list.mockResolvedValue(ok([relation])); api.read.mockResolvedValue(ok(relation))
   api.propose.mockImplementation(async (_id: string, _etag: string, body: ToolAssociationProposal) => ok(receipt(body)))
   api.decide.mockImplementation(async (_engineering: boolean, _etag: string, body: ToolAssociationDecision) => ok(receipt(body)))
@@ -81,10 +81,9 @@ it('clears candidates and continuation on an exact query change even when the qu
 it('does not substitute a newer candidate after a query changes', async () => {
   await prepare(); await view!.get('input[aria-label="业务修订号"]').setValue('8'); await submit(); expect(api.propose).not.toHaveBeenCalled(); expect(view!.find('select').text()).not.toContain('技术版本 9')
 })
-it('keeps input and selected original on 412, stores only recovery IDs, and closes without resending', async () => {
-  api.propose.mockRejectedValue({ response: { status: 412 } }); await prepare(); await submit(); const pending = pendingToolAssociation(scope)!
-  expect(Object.keys(pending).sort()).toEqual(['objectId', 'operationId', 'proposalId']); expect(JSON.stringify(localStorage)).not.toContain('Private'); expect(view!.text()).toContain('输入和原版本已保留')
-  api.operation.mockResolvedValue(ok({ operationId: pending.operationId, state: 'CLOSED' })); await click('结束未提交关联操作')
+it('确定性 412 保留输入和原版本，清除未提交原键且不自动重发', async () => {
+  api.propose.mockRejectedValue({ response: { status: 412 } }); await prepare(); await submit()
+  expect(pendingToolAssociation(scope)).toBeNull(); expect(JSON.stringify(localStorage)).not.toContain('Private'); expect(view!.text()).toContain('输入和原版本已保留')
   expect(api.propose).toHaveBeenCalledTimes(1); expect((view!.get('select[aria-label="技术来源"]').element as HTMLSelectElement).value).toBe(technical.id)
   expect((view!.get('textarea[aria-label="关联理由"]').element as HTMLTextAreaElement).value).toBe('Private 关联理由')
 })
@@ -103,4 +102,52 @@ it('recovery rejects another proposal and retains unknown operations after ident
 it('clears private state on revoked authority and ignores late responses for another instance', async () => {
   await prepare(); api.list.mockRejectedValue({ response: { status: 403 } }); await click('读取当前关联'); expect(view!.emitted('authority-denied')).toHaveLength(1); expect(view!.text()).not.toContain('Exact technical text')
   let resolve!: (value: unknown) => void; api.list.mockReturnValue(new Promise(r => { resolve = r })); await click('读取当前关联'); await view!.setProps({ selected: { ...selected, reference: { ...reference, id: proposalId } } }); resolve(ok([relation])); await flushPromises(); expect(view!.text()).not.toContain('Test private scope')
+})
+
+it.each(['wms-plate-mold:query', 'plm-tool-specification:query', 'erp-plate-mold:query', 'plm-engineering-product:query'])('缺少 %s 时不读取或展示关联数据', async key => {
+  api.allowed.delete(key); await open()
+  expect(view!.find('section').exists()).toBe(false)
+  expect(api.list).not.toHaveBeenCalled(); expect(api.candidates).not.toHaveBeenCalled()
+})
+
+it('权限版本事件清空已读数据并丢弃同对象的迟到响应', async () => {
+  await prepare(); await readRelation(); expect(view!.text()).toContain('Test private scope')
+  let complete!: (result: unknown) => void
+  api.list.mockReturnValue(new Promise(resolve => { complete = resolve }))
+  await click('读取当前关联')
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed')); await flushPromises()
+  complete(ok([relation])); await flushPromises()
+  expect(view!.text()).not.toContain('Test private scope'); expect(view!.text()).not.toContain('Exact technical text')
+  expect((view!.get('textarea[aria-label="关联理由"]').element as HTMLTextAreaElement).value).toBe('')
+})
+
+it('选中历史实例时，在写入恢复键前拒绝提案', async () => {
+  await prepare(); await view!.setProps({ selected: { ...selected, isCurrent: false } }); await submit()
+  expect(api.propose).not.toHaveBeenCalled(); expect(pendingToolAssociation(scope)).toBeNull()
+})
+
+it('等待范围回查期间撤回写权，不发送命令且不留下恢复键', async () => {
+  await prepare(); let complete!: (result: unknown) => void
+  api.scope.mockReturnValue(new Promise(resolve => { complete = resolve }))
+  await submit(); api.allowed.delete('wms-plate-mold:engineering-link'); complete(ok(scope)); await flushPromises()
+  expect(api.propose).not.toHaveBeenCalled(); expect(pendingToolAssociation(scope)).toBeNull()
+})
+
+it.each([400, 401, 403, 404, 409, 412, 422, 428])('确定性 %s 不保留未提交原键', async status => {
+  await prepare(); api.propose.mockRejectedValue({ response: { status } }); await submit()
+  expect(api.propose).toHaveBeenCalledTimes(1); expect(pendingToolAssociation(scope)).toBeNull()
+})
+
+it.each([408, 423, 425, 429, 503])('未知或可重试 %s 保留原键，不重复提交', async status => {
+  await prepare(); api.propose.mockRejectedValue({ response: { status } }); await submit(); await submit()
+  expect(api.propose).toHaveBeenCalledTimes(1); expect(pendingToolAssociation(scope)).not.toBeNull()
+})
+
+it('当前实例停用后仍可明确撤回旧关联，但不能确认对应或提出新关联', async () => {
+  await open(); await view!.setProps({ selected: { ...selected, source: { ...selected.source, status: 2 } } }); await readRelation()
+  await view!.get('textarea[aria-label="关联确认依据"]').setValue('实物停用，明确终结旧关联')
+  expect(view!.findAll('button').find(b => b.text() === '实物确认对应')!.attributes('disabled')).toBeDefined()
+  await click('实物撤回对应')
+  expect(api.decide.mock.calls[0]![2].decision).toBe('WITHDRAW'); expect(pendingToolAssociation(scope)).toBeNull()
+  expect(api.propose).not.toHaveBeenCalled()
 })
