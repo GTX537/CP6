@@ -10,9 +10,9 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringIterationService(CP6Context db,OperationsOwnerV1 owner,RequirementSetService sets,
-    ControlledDocumentOwnerV1 documents,ScopeAuthorizationFenceV1 scope)
+    ControlledDocumentOwnerV1 documents,ScopeAuthorizationFenceV1 scope, IterationVerificationSourceV1? verification = null)
 {
-    private OperationsOwnerV1 Authority=>owner.Owns(db) && sets.Owns(db) && documents.Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
+    private OperationsOwnerV1 Authority=>Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task<EngineeringSiteChoiceV1[]> SitesAsync(string search="",CancellationToken ct=default)
     {
         if(search==null || search.Length>100)throw Error("ITERATION_QUERY_INVALID",400);
@@ -42,15 +42,35 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);var rows=a.EngineeringIterations();
             if(kind!=null)rows=rows.Where(x=>x.Kind==kind);if(projectId!=null)rows=rows.Where(x=>x.ProjectId==projectId);
             if(!string.IsNullOrEmpty(search))rows=rows.Where(x=>x.Name.Contains(search));
-            var ids=await rows.OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip((page-1)*20).Take(20).Select(x=>x.Id).ToArrayAsync(t);
-            var result=new List<EngineeringIterationSnapshotV1>();foreach(var id in ids)result.Add(await Observe(a,s,await s.Read(id,null,t),t));return result.ToArray();
+            var ordered = s.RecentlyUpdated(rows);
+            const int pageSize = 20, batchSize = 40;
+            var skip = (page - 1) * pageSize;
+            var result = new List<EngineeringIterationSnapshotV1>(pageSize);
+            for (var offset = 0; ; offset += batchSize)
+            {
+                var ids = await ordered.Skip(offset).Take(batchSize).ToArrayAsync(t);
+                foreach (var id in ids)
+                {
+                    EngineeringIterationSnapshotV1 value;
+                    try { value = await ReadSnapshot(a, s, id, null, t); }
+                    catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 || e.Message == "ENGINEERING_PARENT_CHANGE_OWNER_REQUIRED")
+                    {
+                        // 来源不可披露的行不占页面名额。未核实的旧改型也不能阻断同项目的其他迭代。
+                        continue;
+                    }
+                    if (skip > 0) { skip--; continue; }
+                    result.Add(value);
+                    if (result.Count == pageSize) return result.ToArray();
+                }
+                if (ids.Length < batchSize) return result.ToArray();
+            }
         },ct);
     }
     public Task<EngineeringIterationSnapshotV1> ReadAsync(Guid id,string? version=null,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("ITERATION_IDENTITY_INVALID",400);var v=version==null?(long?)null:Revision(version);
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>
-        {var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);await a.RequireEngineeringIteration(id,t);return await Observe(a,s,await s.Read(id,v,t),t);},ct);
+        {var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);await a.RequireEngineeringIteration(id,t);return await ReadSnapshot(a,s,id,v,t);},ct);
     }
     private async Task<IterationProjectV1> Project(OperationsAccessV1 a,EngineeringIterationStoreV1 s,Guid id,CancellationToken ct)
     {
@@ -66,6 +86,12 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
     private async Task<string[]> ProjectSources(OperationsAccessV1 a,IterationProjectInputV1 p,bool hold,CancellationToken ct)
     {
         var missing=new List<string>();
+        if (p.OwnerId is not Guid projectOwner)
+        {
+            if (hold) throw Error("OWNER_REQUIRED", 422);
+            missing.Add("OWNER_REQUIRED");
+        }
+        else if (hold) await Staff([projectOwner], ct);
         if(p.Site==null)missing.Add("SITE_REQUIRED");
         else
         {
@@ -129,6 +155,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         {
             drift=await Inputs(a,i.Input,false,ct);if(drift!="UNCHANGED")missing.Add("INPUT_SOURCE_"+drift);
             var captured=await CapturedProject(s,i,ct);
+            await RequireOrigin(a, i.Origin, captured.Product, ct);
             missing.AddRange(await ProjectSources(a,captured,false,ct));
             if(captured.Product!=p.Definition.Product || captured.Site!=p.Definition.Site){if(drift!="UNKNOWN")drift="CHANGED";missing.Add("PROJECT_INPUT_CHANGED");}
             if(drift!="UNKNOWN" && missing.Any(x=>x is "SITE_SOURCE_CHANGED" or "PRODUCT_SOURCE_CHANGED"))drift="CHANGED";
@@ -136,7 +163,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         }
         return v with{Missing=missing.Distinct().ToArray(),SourceDrift=drift,Progress=v.Body.Iteration is {} work?EngineeringIterationValuesV1.Progress(work.Tasks):null};
     }
-    public Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
+    public async Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
     {
         if(input==null || input.OperationId==Guid.Empty || input.ObjectId==Guid.Empty)throw Error("ITERATION_COMMAND_INVALID",400);
         var c=OperationsOwnerV1.Freeze(input);ValidateCommand(c);var bytes=MainOwnerOperationJournalV1.Encode(c);
@@ -144,7 +171,16 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         var create=c.Action is "CREATE_PROJECT" or "CREATE_ITERATION";
         var action=create?"add":c.Action switch{"START"=>"start","HOLD"=>"hold","RESUME"=>"resume","SUBMIT_TASK"=>"task-submit","CONFIRM_TASK" or "RETURN_TASK"=>"task-confirm",_=>"edit"};
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>
+        // 数据库明确回滚的序列化冲突从原操作键重新领取整笔事务。
+        try { return await ExecuteOnce(); }
+        catch (OrderPriceCorrectionException e) when (e.InnerException is not null and not AggregateException
+            && CP6.Core.Persistence.DatabaseFailureClassifier.Classify(e.InnerException).SqlState == "40001")
+        {
+            ct.ThrowIfCancellationRequested();
+            return await ExecuteOnce();
+        }
+
+        Task<EngineeringIterationResultV1> ExecuteOnce() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>
         {
             var lease=await scope.AcquireAsync(t);
             if(!ReferenceEquals(lease.Database,db) || lease.Transaction!=db.Database.CurrentTransaction?.TransactionId)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);

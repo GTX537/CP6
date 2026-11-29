@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-const f = vi.hoisted(() => ({ scope: vi.fn(), list: vi.fn(), creationContext: vi.fn(), read: vi.fn(), save: vi.fn(), operation: vi.fn(), members: vi.fn(), sites: vi.fn(), setList: vi.fn(), setRead: vi.fn(), documentList: vi.fn(), documentRead: vi.fn(), download: vi.fn(), authenticated: true, denied: [] as string[] }))
+const f = vi.hoisted(() => ({ scope: vi.fn(), list: vi.fn(), creationContext: vi.fn(), read: vi.fn(), save: vi.fn(), operation: vi.fn(), members: vi.fn(), sites: vi.fn(), readLegacy: vi.fn(), setList: vi.fn(), setRead: vi.fn(), documentList: vi.fn(), documentRead: vi.fn(), download: vi.fn(), authenticated: true, denied: [] as string[] }))
 vi.mock('@/api/plm/engineeringIteration', async original => ({ ...await original<any>(), engineeringIterationApi: f }))
 vi.mock('@/api/plm/requirementSet', () => ({ requirementSetApi: { list: f.setList, read: f.setRead } }))
 vi.mock('@/api/plm/controlledDocument', () => ({ documentApi: { list: f.documentList, read: f.documentRead, download: f.download } }))
+vi.mock('@/api/plm/engineeringRevisions', () => ({ revisionApi: { readLegacy: f.readLegacy } }))
 vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ loaded: true, has: (key: string) => !f.denied.includes(key) }) }))
 vi.mock('@/auth/browserAuthentication', () => ({ authenticationCanRead: () => f.authenticated }))
 import Page from './EngineeringIterationsView.vue'
@@ -13,9 +14,9 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const scope = { environmentId: id(99), evidenceMode: 'DEMO' as const, tenantId: id(1), actorId: id(2) }
 const ref = (n: number, owner = 'Main.Plm.EngineeringIteration.v1') => ({ owner, id: id(n), version: '1', digest: 'a'.repeat(64) })
 const ok = <T,>(data: T) => ({ code: 0, data })
-const project = () => ({ reference: ref(7), etag: id(70), body: { kind: 'PROJECT', name: 'Exact project', number: 'PRJ0001', project: { state: 'ACTIVE', definition: { name: 'Exact project', ownerId: scope.actorId, members: [scope.actorId, id(3)], site: null, product: null, objective: 'Project goal', startDate: '2026-10-01', endDate: '2026-12-31', milestones: [] } }, iteration: null }, missing: [], originalJson: '{}' })
-const set = () => ({ reference: ref(9, 'Main.Plm.RequirementSet.v1'), state: 'APPROVED', body: { name: 'Approved fixed set' }, missing: [] })
-const iteration = () => ({ reference: ref(8), etag: id(80), body: { kind: 'ITERATION', name: 'Native iteration', number: 'ITER0001', project: null, iteration: { projectId: id(7), projectReference: ref(7), plan: { name: 'Native iteration', ownerId: scope.actorId, goal: 'Accurate design', startDate: '2026-10-28', endDate: '2026-11-30' }, stage: 'IN_DESIGN', holdState: 'NORMAL', planVersion: '3', inputVersion: '2', input: { proof: { requirementSet: set().reference }, adoptedAt: '2026-10-28', requirementSetOriginal: 'Exact original requirement' }, tasks: [] as any[] } }, sourceDrift: 'UNCHANGED', missing: [], progress: { confirmedWeight: '0', plannedWeight: '0', percent: null }, originalJson: '{}' })
+const project = () => ({ requiredReadActions: ['plm-engineering-iteration:query'], reference: ref(7), etag: id(70), body: { kind: 'PROJECT', name: 'Exact project', number: 'PRJ0001', project: { state: 'ACTIVE', definition: { name: 'Exact project', ownerId: scope.actorId, members: [scope.actorId, id(3)], site: null, product: null, objective: 'Project goal', startDate: '2026-10-01', endDate: '2026-12-31', milestones: [] } }, iteration: null }, missing: [], originalJson: '{}' })
+const set = () => ({ requiredReadActions: ['plm-requirement-set:query', 'plm-engineering-requirement:query'], reference: ref(9, 'Main.Plm.RequirementSet.v1'), state: 'APPROVED', body: { name: 'Approved fixed set' }, missing: [] })
+const iteration = () => ({ requiredReadActions: ['plm-engineering-iteration:query', 'plm-requirement-set:query', 'plm-engineering-requirement:query'], reference: ref(8), etag: id(80), body: { kind: 'ITERATION', name: 'Native iteration', number: 'ITER0001', project: null, iteration: { projectId: id(7), projectReference: ref(7), plan: { name: 'Native iteration', ownerId: scope.actorId, goal: 'Accurate design', startDate: '2026-10-28', endDate: '2026-11-30' }, stage: 'IN_DESIGN', holdState: 'NORMAL', planVersion: '3', inputVersion: '2', input: { proof: { requirementSet: set().reference }, adoptedAt: '2026-10-28', requirementSetOriginal: 'Exact original requirement' }, tasks: [] as any[] } }, sourceDrift: 'UNCHANGED', missing: [], progress: { confirmedWeight: '0', plannedWeight: '0', percent: null }, originalJson: '{}' })
 let value = iteration(), view: VueWrapper | undefined
 const button = (text: string) => view!.findAll('button').find(x => x.text() === text)!
 async function click(text: string) { await button(text).trigger('click'); await flushPromises() }
@@ -74,4 +75,94 @@ it('discards a delayed private member response after identity changes', async ()
 })
 it('does not offer create for query-only permission and clears selected data on current authorization failure', async () => {
   f.denied = ['plm-engineering-iteration:add', 'plm-engineering-iteration:edit']; await start(); expect(view!.text()).not.toContain('新建项目'); await click('打开项目'); f.read.mockRejectedValueOnce({ response: { status: 403 } }); await click('打开迭代'); expect(view!.text()).not.toContain('Exact project'); expect(view!.find('[aria-label="项目名称"]').exists()).toBe(false)
+})
+
+it('按固定权重显示工作进度，独立显示技术验证；零分母使用未知标记', async () => {
+  await openIteration()
+  expect(view!.text()).toMatch(/工作进度\s*—/)
+  expect(view!.text()).toMatch(/技术验证\s*未知/)
+  value.progress = { confirmedWeight: '3', plannedWeight: '3', percent: '100.00' } as any
+  Object.assign(value, { verification: { state: 'FAIL', evidence: ref(42, 'VER') } })
+  await click('打开迭代')
+  expect(view!.text()).toMatch(/工作进度\s*100.00%/)
+  expect(view!.text()).toMatch(/技术验证\s*未通过/)
+})
+
+it('权限版本改变时立即清除当前、历史、输入和待返回的原件', async () => {
+  await openIteration()
+  let finish!: (result: unknown) => void
+  f.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await click('读取历史原件')
+  expect(view!.text()).toContain('Exact original requirement')
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+  finish(ok({ ...value, originalJson: '过期私有原件' }))
+  await flushPromises()
+  for (const text of ['Exact original requirement', 'Native iteration', '过期私有原件']) expect(view!.text()).not.toContain(text)
+})
+
+it.each(['space-site:query', 'plm-engineering-requirement:query', 'file-content:query'])(
+  '没有原件要求的 %s 时保留可读项目并隐藏依赖原件的迭代', async key => {
+    f.denied = [key]
+    Object.assign(value, { requiredReadActions: ['plm-engineering-iteration:query', key] })
+    await start()
+    await click('打开项目')
+    expect(view!.text()).toContain('Exact project')
+    expect(view!.text()).not.toContain('Native iteration')
+  },
+)
+
+it('缺少文件读取权限时不能使用文档选择器', async () => {
+  f.denied = ['file-content:query']
+  value.body.iteration.tasks = [{ plan: { id: id(12), title: '交付', ownerId: scope.actorId, confirmerId: id(3), weight: '1' }, state: 'IN_PROGRESS', deliverables: [] }]
+  await openIteration()
+  expect(button('选择交付物')).toBeUndefined()
+  expect(f.documentList).not.toHaveBeenCalled()
+})
+
+it('选取需求集时按该行原来源的读权过滤，并重新核对准确版', async () => {
+  const restricted = { ...set(), body: { name: '受限原件需求集' }, requiredReadActions: [...set().requiredReadActions, 'file-content:query'] }
+  f.denied = ['file-content:query']
+  await openIteration()
+  f.setList.mockResolvedValueOnce(ok([restricted]))
+  await click('查找需求集')
+  expect(view!.text()).not.toContain('受限原件需求集')
+  await click('查找需求集')
+  await view!.get('[aria-label="需求集"]').setValue(id(9))
+  f.setRead.mockResolvedValueOnce(ok(restricted))
+  await click('核对并选取需求集')
+  expect(view!.text()).not.toContain('受限原件需求集')
+  expect(button('显式替换已采用输入').attributes('disabled')).toBeDefined()
+})
+
+it('普通刷新保留项目筛选，撤权时清除筛选值', async () => {
+  await start()
+  await view!.get('[aria-label="项目搜索"]').setValue('工程范围')
+  await click('刷新')
+  expect(f.list).toHaveBeenLastCalledWith('PROJECT', undefined, '工程范围', 1)
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+  await flushPromises()
+  expect((view!.get('[aria-label="项目搜索"]').element as HTMLInputElement).value).toBe('')
+})
+
+it('历史复核只采用已从原 Owner 读回且属于该产品的准确引用', async () => {
+  const product = ref(21, 'Main.Plm.EngineeringProduct.v1'), evidence = ref(22, 'Main.Plm.EngineeringLegacyReference.v1')
+  const selectedProject = project()
+  Object.assign(selectedProject.body.project.definition, { product })
+  f.read.mockResolvedValue(ok(selectedProject))
+  f.readLegacy.mockResolvedValue(ok({ reference: evidence, original: { registration: { product, sourceRecordRef: '原始档案', evidenceGaps: ['旧试验缺件'] } } }))
+  await start()
+  await click('打开项目')
+  await click('新建迭代')
+  await click('查找需求集')
+  await view!.get('[aria-label="需求集"]').setValue(id(9))
+  await click('核对并选取需求集')
+  await view!.get('[aria-label="迭代起源"]').setValue('LEGACY_REVIEW')
+  expect(button('创建迭代').attributes('disabled')).toBeDefined()
+  await view!.get('[aria-label="历史来源编号"]').setValue(evidence.id)
+  await click('核对历史原件')
+  expect(view!.text()).toContain('旧试验缺件')
+  await view!.get('[aria-label="操作原因"]').setValue('开始当前工程复核')
+  await button('创建迭代').trigger('submit')
+  await flushPromises()
+  expect(f.save.mock.calls[0]![0].origin).toEqual({ type: 'LEGACY_REVIEW', legacyRef: evidence })
 })

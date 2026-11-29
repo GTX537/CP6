@@ -85,7 +85,7 @@ public sealed partial class EngineeringRevisionOwnerV1
         }, ct, readOnlyAuthorityFence: !close);
     }
 
-    private async Task VerifyLegacyOrigin(OperationsAccessV1 access, EngineeringSourceRefV1 reference, EngineeringProductRefV1 product, CancellationToken ct)
+    internal async Task VerifyLegacyOrigin(OperationsAccessV1 access, EngineeringSourceRefV1 reference, EngineeringProductRefV1 product, CancellationToken ct)
     {
         var query = await access.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
         var evidence = await ReadLegacy(query, reference.Id, ct);

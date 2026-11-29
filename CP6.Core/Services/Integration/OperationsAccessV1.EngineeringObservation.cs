@@ -26,6 +26,9 @@ internal sealed partial class OperationsAccessV1
         Authorities.AddRange(observation.Authorities);
         return result;
     }
+    internal string[] EngineeringReadActions() => Authorities.Select(a => $"{a.Resource}:{a.Action}")
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
     internal string EngineeringAuthorityWatermark() => CP6.Core.Services.Plm.EngineeringSourceCheckValuesV1.Digest(
         Authorities.Select(x => new { x.Resource, x.Source.SubjectId, x.Source.SourcePermissionVersion,
             x.Source.RegistryVersion, x.Scope, x.OrganizationVersion }).Distinct()
