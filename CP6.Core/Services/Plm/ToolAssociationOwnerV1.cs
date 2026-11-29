@@ -213,9 +213,8 @@ public sealed partial class ToolAssociationOwnerV1(CP6Context db, OperationsOwne
         var eng = await DecisionCurrent(a, subject, p, p.Engineering, EngineeringRole, false, ct);
         var physical = await DecisionCurrent(a, subject, p, p.Physical, PhysicalRole, false, ct);
         var terminal = p.State is "REJECTED" or "REVOKED"; var currentHead = await s.Store.Projection(id, null, ct);
-        var application = await s.Store.Application(p.RoundId, ct);
-        var known = terminal || pair && eng && physical && currentHead.Revision == p.Revision
-            && application?.ProjectionRevision == p.Revision && application.Engineering == p.Engineering && application.Physical == p.Physical;
+        var application = await s.Store.ApplicationAtProjection(p, ct);
+        var known = terminal || pair && eng && physical && currentHead.Revision == p.Revision && application != null;
         var unresolved = new List<string>(); if (!pair) unresolved.Add("SOURCE_CHANGED"); if (!eng) unresolved.Add(EngineeringRole); if (!physical) unresolved.Add(PhysicalRole);
         var now = DateTimeOffset.UtcNow;
         return new(subject, digest, p.Revision, p.ControlRevision, p.Generation, p.RoundId,

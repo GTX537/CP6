@@ -29,4 +29,4 @@ public sealed record ToolAssociationApplicationV1(Guid Id, Guid ProposalId, Guid
     bool RoundApplied, DateTimeOffset AppliedAt);
 
 public sealed record ToolAssociationEvidenceHistoryV1(ToolAssociationInboxReceiptV1[] Items, int Page,
-    ToolAssociationApplicationV1? Application);
+    ToolAssociationApplicationV1? Application, Guid[] HistoricalReceiptIds);

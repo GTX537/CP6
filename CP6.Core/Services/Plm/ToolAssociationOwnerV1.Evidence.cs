@@ -1,6 +1,4 @@
-using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
-using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Plm.EngineeringProductStoreV1;
 using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 using static CP6.Core.Services.Plm.ToolAssociationStoreV1;
@@ -9,36 +7,8 @@ namespace CP6.Core.Services.Plm;
 
 public sealed partial class ToolAssociationOwnerV1
 {
-    private static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            try { return await execute(); }
-            catch (Exception error) when (SerializationFailure(error) is { } conflict)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (attempt == 3) throw new OrderPriceCorrectionException("TOOL_ASSOCIATION_RETRY_REQUIRED", 503, conflict);
-            }
-        }
-    }
-
-    private static Npgsql.PostgresException? SerializationFailure(Exception error)
-    {
-        Exception? cause = error;
-        if (error is OrderPriceCorrectionException ownerError)
-        {
-            if (ownerError.Message is not ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")) return null;
-            cause = ownerError.InnerException;
-            if (cause is AggregateException aggregate)
-            {
-                // 只认原执行／提交收到的 40001；清理错误本身不能证明原提交已经回滚。
-                if (ownerError.Message != "OPERATIONS_OUTCOME_UNKNOWN" || aggregate.InnerExceptions.Count != 2) return null;
-                cause = aggregate.InnerExceptions[0];
-            }
-        }
-        else if (error is not (Npgsql.PostgresException or DbUpdateException or InvalidOperationException)) return null;
-        return cause?.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" } conflict ? conflict : null;
-    }
+    private static Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct)
+        => EngineeringIterationService.RetrySerialization(execute, ct, maxAttempts: 3);
 
     private async Task<ToolAssociationProjectionV1> Quarantine(OperationsAccessV1 access, ToolAssociationStoreV1 store, Guid proposal, CancellationToken ct)
     {
@@ -102,7 +72,11 @@ public sealed partial class ToolAssociationOwnerV1
         {
             var view = await View(access, proposal, null, token);
             var store = new ToolAssociationStoreV1(db); await store.Fence(false, token);
-            return new ToolAssociationEvidenceHistoryV1(await store.Inbox(proposal, page, token), page, view.Application);
+            var items = await store.Inbox(proposal, page, token);
+            var round = await store.Round(view.RoundId, token);
+            var sameGeneration = round?.ControlRevision == view.ControlRevision && round.Generation == view.Generation;
+            var historical = items.Where(item => !sameGeneration || item.RoundId != view.RoundId).Select(item => item.Id).ToArray();
+            return new ToolAssociationEvidenceHistoryV1(items, page, view.Application, historical);
         }, ct);
     }
 }

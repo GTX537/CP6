@@ -92,6 +92,7 @@ async function run(action: (check: () => void) => Promise<void>) {
   const stamp = identityStamp(), g = generation, check = () => { requireIdentity(stamp); if (!live || g !== generation || !readAllowed()) throw new Error('对象、身份或权限已变化。') }
   busy.value = true; error.value = ''
   try { await action(check); check() } catch (e: any) { try { check(); if ([401, 403].includes(e?.response?.status)) { clear(); emit('authority-denied'); error.value = '当前权限已变化，请重新核对。' }
+    else if (e?.response?.data?.message === 'TECHNICAL_RETRY') error.value = '关联操作遇到并发冲突，请先查询原操作。'
     else error.value = e?.response?.status === 412 ? '版本已变化，输入和原版本已保留。请明确重新读取并核对后再提交。' : e?.message || '关联操作未确认，请查询原操作。' } catch { /* 丢弃旧身份或旧权限下的响应。 */ } }
   finally { if (live && g === generation) { busy.value = false; if (props.scope) pending.value = pendingToolAssociation(props.scope) } }
 }

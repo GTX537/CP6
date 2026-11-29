@@ -186,6 +186,15 @@ internal sealed partial class ToolAssociationStoreV1
         return receipt;
     }
 
+    internal async Task<ToolAssociationApplicationV1?> ApplicationAtProjection(ToolAssociationProjectionV1 projection, CancellationToken ct)
+    {
+        if (projection.State != "CONFIRMED") return null;
+        var receipt = await Application(projection.RoundId, ct);
+        return receipt != null && receipt.ProposalId == projection.ProposalId && receipt.ProjectionRevision == projection.Revision
+            && receipt.ControlRevision == projection.ControlRevision && receipt.Generation == projection.Generation
+            && receipt.Engineering == projection.Engineering && receipt.Physical == projection.Physical ? receipt : null;
+    }
+
     internal async Task<ToolAssociationApplicationV1> Apply(ToolAssociationProjectionV1 p, string projectionDigest, CancellationToken ct)
     {
         Require();

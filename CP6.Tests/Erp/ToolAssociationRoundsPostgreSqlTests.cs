@@ -88,7 +88,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var other = command with { OperationId = Guid.NewGuid(), ProposalId = Guid.NewGuid() };
         var exhausted = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.ProposeAsync(other.Physical.Id, etag, other));
         hook.Before = null;
-        Assert.Equal("TOOL_ASSOCIATION_RETRY_REQUIRED", exhausted.Message);
+        Assert.Equal("TECHNICAL_RETRY", exhausted.Message);
         Assert.Equal(503, exhausted.Status);
         Assert.Equal(17, remaining);
         Assert.Equal("UNKNOWN", (await owner.OperationAsync(other.OperationId, false)).State);

@@ -1,6 +1,7 @@
 import { toolAssociationApi, type ToolAssociationOperation, type ToolAssociationResult } from '@/api/wms/toolAssociations'
 import type { EngineeringEnvelope, EngineeringScope } from '@/api/plm/engineeringProducts'
 import { identityStamp, requireIdentity } from './identity'
+import { definitiveRejection } from './definitiveRejection'
 export interface PendingToolAssociation { operationId: string; objectId: string; proposalId: string }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function key(scope: EngineeringScope) {
@@ -50,10 +51,8 @@ export function saveToolAssociation(scope: EngineeringScope, objectId: string, p
     if (pendingToolAssociation(scope)?.operationId !== original.operationId) throw new Error('无法保存恢复记录。')
     let response: EngineeringEnvelope<ToolAssociationResult>
     try { response = await write(original.operationId) }
-    catch (error: any) {
-      const status = error?.response?.status
-      // 确定拒绝没有提交原件；网络中断、限流和可重试响应继续保留原键。
-      if (status >= 400 && status < 500 && ![408, 423, 425, 429].includes(status)) {
+    catch (error) {
+      if (definitiveRejection(error)) {
         const current = pendingToolAssociation(scope)
         if (current?.operationId === original.operationId && current.objectId === original.objectId && current.proposalId === original.proposalId)
           localStorage.removeItem(key(scope))

@@ -171,7 +171,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         }
         return v with{Missing=missing.Distinct().ToArray(),SourceDrift=drift,Progress=v.Body.Iteration is {} work?EngineeringIterationValuesV1.Progress(work.Tasks):null};
     }
-    internal static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct)
+    internal static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct, int maxAttempts = 2)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -179,7 +179,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             catch (Exception error) when (ConfirmedSerialization(error) is { } conflict)
             {
                 ct.ThrowIfCancellationRequested();
-                if (attempt == 2) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, conflict);
+                if (attempt >= maxAttempts) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, conflict);
             }
         }
     }

@@ -99,6 +99,45 @@ it('recovery rejects another proposal and retains unknown operations after ident
   api.operation.mockResolvedValue(ok({ operationId: pending.operationId, state: 'COMMITTED', result: receipt(body) })); await click('查询原关联操作'); expect(pendingToolAssociation(scope)).toBeNull(); expect(api.propose).toHaveBeenCalledTimes(1)
   localStorage.setItem(AUTH_EPOCH, 'two'); window.dispatchEvent(new Event(AUTH_EVENT)); await flushPromises(); expect(view!.text()).not.toContain('Private')
 })
+
+it.each([
+  { scenario: '技术重试', error: { response: { status: 503, data: { message: 'TECHNICAL_RETRY' } } }, notice: '请先查询原操作' },
+  { scenario: '丢失应答', error: new Error('连接中断，提交应答未知'), notice: '提交应答未知' },
+])('$scenario 只保存三个原标识，从面板查询和关闭均不重发关联', async ({ error, notice }) => {
+  await prepare()
+  api.propose.mockRejectedValue(error)
+  await submit()
+  const command = api.propose.mock.calls[0]![2]
+  const key = `cp6_tool_association_operation_v1:${scope.tenantId}:${scope.actorId}`
+  const original = { objectId: id, operationId: command.operationId, proposalId: command.proposalId }
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual(original)
+  expect(pendingToolAssociation(scope)).toEqual(original)
+  expect(JSON.stringify(localStorage)).not.toContain('Private')
+  expect(view!.get('[role=alert]').text()).toContain(notice)
+
+  api.operation.mockResolvedValueOnce(ok({ operationId: command.operationId, state: 'UNKNOWN' }))
+  await click('查询原关联操作')
+  expect(pendingToolAssociation(scope)).toEqual(original)
+  api.operation.mockResolvedValueOnce(ok({ operationId: command.operationId, state: 'CLOSED' }))
+  await click('结束未提交关联操作')
+  expect(api.operation.mock.calls).toEqual([[command.operationId, false], [command.operationId, true]])
+  expect(localStorage.getItem(key)).toBeNull()
+  expect(view!.get('[role=status]').text()).toContain('未提交操作已结束')
+  expect(api.propose).toHaveBeenCalledTimes(1)
+  expect(api.decide).not.toHaveBeenCalled()
+})
+
+it.each([
+  { status: 409, data: { message: 'TECHNICAL_RETRY' } },
+  { status: 409, data: { message: 'OPERATIONS_OUTCOME_UNKNOWN' } },
+  { status: 409, headers: { 'retry-after': '1' } },
+])('共享拒绝判定保留带可重试信号的 4xx 原键', async response => {
+  await prepare()
+  api.propose.mockRejectedValue({ response })
+  await submit()
+  expect(pendingToolAssociation(scope)?.operationId).toBe(api.propose.mock.calls[0]![2].operationId)
+  expect(api.propose).toHaveBeenCalledTimes(1)
+})
 it('clears private state on revoked authority and ignores late responses for another instance', async () => {
   await prepare(); api.list.mockRejectedValue({ response: { status: 403 } }); await click('读取当前关联'); expect(view!.emitted('authority-denied')).toHaveLength(1); expect(view!.text()).not.toContain('Exact technical text')
   let resolve!: (value: unknown) => void; api.list.mockReturnValue(new Promise(r => { resolve = r })); await click('读取当前关联'); await view!.setProps({ selected: { ...selected, reference: { ...reference, id: proposalId } } }); resolve(ok([relation])); await flushPromises(); expect(view!.text()).not.toContain('Test private scope')
