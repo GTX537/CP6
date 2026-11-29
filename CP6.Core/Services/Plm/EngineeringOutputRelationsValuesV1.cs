@@ -26,7 +26,16 @@ internal static class EngineeringOutputRelationsValuesV1
         {
             if (proofs.Length > 1000 || proofs.Any(x => x == null || x.MapId == Guid.Empty)
                 || proofs.DistinctBy(x => x.MapId).Count() != proofs.Length) throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 400);
-            foreach (var proof in proofs) Ref(proof.Document, ControlledDocumentValuesV1.Owner);
+            foreach (var proof in proofs)
+            {
+                Ref(proof.Document, ControlledDocumentValuesV1.Owner);
+                if (proof.ItemMappings is not { } mappings) continue;
+                if (mappings.Length > 1000 || mappings.Any(mapping => mapping == null || mapping.OccurrenceId == Guid.Empty || mapping.ItemMapping == null)
+                    || mappings.DistinctBy(mapping => mapping.OccurrenceId).Count() != mappings.Length)
+                    throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 400);
+                foreach (var mapping in mappings)
+                    Ref(new(mapping.ItemMapping.Owner, mapping.ItemMapping.Id, mapping.ItemMapping.Version, mapping.ItemMapping.Digest), MappingOwner);
+            }
         }
         foreach(var row in value.Outputs)
         {

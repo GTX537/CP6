@@ -92,11 +92,12 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
         foreach (var bom in new[] { e, mb })
             if (bom.Body.MaterialScope != null && !bom.MaterialConfigurationQualified)
                 missing.Add("OUTPUT_RELATIONS_BOM_CONFIGURATION_NOT_QUALIFIED:" + bom.Body.Kind);
-        foreach (var op in r.Body.Operations)
-            if (op.Alternative is { } alternative && (alternative.Rule != configuration.Input.RuleRef
-                || !configuration.Input.Options.Any(value => ConfigurationRuleValuesV1.Same(value, alternative.When))
-                || r.Body.Operations.Any(other => other.OccurrenceId == alternative.ReplacesOccurrenceId && other.Applicability == "APPLIES")))
-                missing.Add("OUTPUT_RELATIONS_OPERATION_SELECTION_UNRESOLVED:" + op.OccurrenceId);
+        var selected = SelectedOperations(r.Body.Operations, configuration, missing);
+        foreach (var id in b.Mappings.SelectMany(map => map.OperationOccurrenceIds)
+            .Concat(b.Outputs.Select(output => output.GeneratingOperationOccurrenceId!.Value))
+            .Concat(r.Body.Operations.Where(op => selected.Contains(op.OccurrenceId)).SelectMany(op => op.DependsOn)).Distinct())
+            if (!selected.Contains(id)) missing.Add("OUTPUT_RELATIONS_OPERATION_NOT_SELECTED:" + id);
+        var selectedRoute = r with { Body = r.Body with { Operations = r.Body.Operations.Where(op => selected.Contains(op.OccurrenceId)).ToArray() } };
         async Task Spec(string path,EngineeringSourceRefV1 reference,EngineeringProductRefV1 product)
         {
             var q=await quality.Source(root,reference,product,held,ct);
@@ -106,12 +107,13 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
             missing.AddRange(f.Select(x=>path+":"+x));
             Pin(path,reference,"cp6_quality_specification_v1",q.OriginalSourceJson,new{q.Control,q.Approval,q.Availability,q.RequirementsDigest},f);
         }
-        async Task Document(string path,EngineeringSourceRefV1 reference)
+        async Task<bool> Document(string path,EngineeringSourceRefV1 reference)
         {
             var v=await documents.ReviewSource(await root.SourceAsync(OperationsOwnerV1.ControlledDocument,ct),reference,held,ct);
             var f=v.Missing!.ToList();if(!v.IsCurrent)f.Add("DOCUMENT_SOURCE_CHANGED");if(v.State!="APPROVED")f.Add("DOCUMENT_APPROVAL_REQUIRED");
             if(v.Body.ProductRef!=b.ProductRef)f.Add("DOCUMENT_PRODUCT_MISMATCH");
             missing.AddRange(f.Select(x=>path+":"+x));Pin(path,reference,"cp6_controlled_document_v1",v.OriginalJson,new{v.IsCurrent,v.State,v.ContentStatus},f);
+            return f.Count == 0;
         }
         var inputItems = new Dictionary<Guid, EngineeringSourceRefV1>();
         var rows = mb.Body.Occurrences.ToDictionary(row => row.OccurrenceId);
@@ -169,20 +171,38 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
         var proofs = (body.MappingProofs ?? []).ToDictionary(proof => proof.MapId);
         if (proofs.Keys.Except(b.Mappings.Select(map => map.MapId)).Any())
             throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 422);
+        var approvedMaps = new HashSet<Guid>();
+        foreach (var proof in proofs.Values)
+            if (await Document("mappingEvidence/" + proof.MapId, proof.Document)) approvedMaps.Add(proof.MapId);
         var engineeringRows = e.Body.Occurrences.ToDictionary(row => row.OccurrenceId);
         var technicalSources = engineeringRows.ToDictionary(pair => pair.Key, pair => pair.Value.ItemRef);
         var inputProofs = body.Inputs.ToDictionary(proof => proof.OccurrenceId);
         var sourceMaps = b.Mappings.SelectMany(map => map.EbomOccurrenceIds.Select(id => (id, map))).ToLookup(pair => pair.id, pair => pair.map);
+        foreach (var map in b.Mappings)
+            if (proofs.TryGetValue(map.MapId, out var proof) && proof.ItemMappings is { } identities
+                && (map.Kind != "EXCLUDE" || identities.Any(identity => !map.EbomOccurrenceIds.Contains(identity.OccurrenceId)
+                    || engineeringRows[identity.OccurrenceId].ItemRef?.Owner != BusinessOwner)))
+                throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 422);
         foreach (var row in e.Body.Occurrences.Where(row => row.ItemRef?.Owner == BusinessOwner))
         {
             // 只沿已登记的映射边采用相同经营原件的唯一工程映射，任何歧义都保留工程位置缺项。
             var matching = sourceMaps[row.OccurrenceId].SelectMany(map => map.MbomOccurrenceIds)
                 .Where(id => rows[id].ItemRef == row.ItemRef && inputProofs[id].ItemMapping != null)
-                .Select(id => inputProofs[id].ItemMapping!).Distinct().ToArray();
+                .Select(id => inputProofs[id].ItemMapping!)
+                .Concat(sourceMaps[row.OccurrenceId].Where(map => map.Kind == "EXCLUDE" && approvedMaps.Contains(map.MapId))
+                    .SelectMany(map => proofs[map.MapId].ItemMappings ?? [])
+                    .Where(identity => identity.OccurrenceId == row.OccurrenceId).Select(identity => identity.ItemMapping))
+                .Distinct().ToArray();
             if (matching.Length != 1 || !e.MaterialConfigurationQualified) continue;
             var reference = matching[0];
-            var mapping = mappings[(reference, row.ItemRef!)];
-            if (!mapping.CanAdoptIdentitySite || mapping.ConfirmedIdentitySite?.SiteRef != b.SiteRef) continue;
+            if (!mappings.TryGetValue((reference, row.ItemRef!), out var mapping))
+            {
+                mapping = await EngineeringProductMappingService.ReadProductMappingAsync(db,
+                    await root.SourceAsync(OperationsOwnerV1.Product, ct), reference, row.ItemRef!, ct);
+                mappings.Add((reference, row.ItemRef!), mapping);
+            }
+            if (!mapping.CanAdoptIdentitySite || b.SiteRef == null || mapping.ConfirmedIdentitySite?.SiteRef != b.SiteRef
+                || mapping.ConfirmedTechnicalScope is { } technical && technical.ConfigurationRef != config) continue;
             var item = mapping.Candidate.EngineeringRef;
             technicalSources[row.OccurrenceId] = new(item.Owner, item.Id, item.Version, item.Digest);
             missing.Remove("EBOM:ITEM_TECHNICAL_REVISION_REQUIRED:" + row.OccurrenceId);
@@ -193,9 +213,7 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
         {
             var sourceItems = map.EbomOccurrenceIds.Select(id => technicalSources[id]).ToHashSet();
             var targetItems = map.MbomOccurrenceIds.Select(id => inputItems[id]).ToHashSet();
-            if (proofs.TryGetValue(map.MapId, out var proof))
-                await Document("mappingEvidence/" + map.MapId, proof.Document);
-            else if (map.Kind != "MAP" || !sourceItems.SetEquals(targetItems))
+            if (!proofs.ContainsKey(map.MapId) && (map.Kind != "MAP" || !sourceItems.SetEquals(targetItems)))
                 missing.Add("OUTPUT_RELATIONS_MAPPING_EVIDENCE_REQUIRED:" + map.MapId);
 
             if (map.Kind == "MAP")
@@ -218,8 +236,26 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
         }
         var fingerprint=Hash(Bytes(pins));
         if(held && missing.Count>0)throw Error("OUTPUT_RELATIONS_SOURCES_INCOMPLETE",422);
-        return new(m,inputItems,r,fingerprint,pins.ToArray(),missing.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),downstream,
+        return new(m,inputItems,selectedRoute,fingerprint,pins.ToArray(),missing.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),downstream,
             new[]{m.ActorId,e.ActorId,mb.ActorId,r.ActorId}.Distinct().ToArray());
+    }
+    private static HashSet<Guid> SelectedOperations(RoutingOperationV1[] operations, EngineeringConfigurationDraftV1 configuration, List<string> missing)
+    {
+        var selected = operations.Where(op => op.AlternativeGroup == null).Select(op => op.OccurrenceId).ToHashSet();
+        foreach (var group in operations.Where(op => op.AlternativeGroup != null).GroupBy(op => op.AlternativeGroup))
+        {
+            var matches = group.Where(op => op.Alternative is { } alternative && alternative.Rule == configuration.Input.RuleRef
+                && configuration.Input.Options.Any(value => ConfigurationRuleValuesV1.Same(value, alternative.When))).ToArray();
+            if (matches.Length != 1 || matches[0].Applicability != "APPLIES")
+            {
+                missing.Add("OUTPUT_RELATIONS_OPERATION_SELECTION_UNRESOLVED:" + group.Key);
+                continue;
+            }
+            selected.Add(matches[0].OccurrenceId);
+            foreach (var op in group.Where(op => op.OccurrenceId != matches[0].OccurrenceId))
+                missing.Remove("ROUTING:APPLICABILITY_OWNER_REQUIRED:" + op.OccurrenceId);
+        }
+        return selected;
     }
     private void FinalSources(OperationsAccessV1 root,EngineeringOutputRelationsBodyV1 body,SourcesV1 observed,bool held)
     {

@@ -10,7 +10,10 @@ public sealed record OutputInputProofV1(Guid OccurrenceId, EngineeringSourceRefV
 public sealed record OutputOccurrenceProofV1(Guid OccurrenceId, EngineeringSourceRefV1 Specification,
     EngineeringSourceRefV1 RelationDocument, EngineeringSourceRefV1? NoInputDocument);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record OutputMappingProofV1(Guid MapId, EngineeringSourceRefV1 Document);
+public sealed record OutputMappingProofV1(Guid MapId, EngineeringSourceRefV1 Document,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputItemMappingProofV1[]? ItemMappings = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OutputItemMappingProofV1(Guid OccurrenceId, EngineeringMappingRefV1 ItemMapping);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EngineeringOutputRelationsBodyV1(string Name, EngineeringSourceRefV1 Manufacturing,
     OutputInputProofV1[] Inputs, OutputOccurrenceProofV1[] Outputs,

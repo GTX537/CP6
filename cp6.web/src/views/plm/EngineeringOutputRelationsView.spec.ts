@@ -11,7 +11,7 @@ vi.mock('@/api/plm/controlledDocument', () => ({ documentApi: { list: api.docume
 vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ loaded: true, has: (key: string) => !api.denied.includes(key), loadMyActions: vi.fn() }) }))
 vi.mock('@/auth/browserAuthentication', () => ({ authenticationCanRead: () => api.authenticated }))
 import View from './EngineeringOutputRelationsView.vue'
-import { pendingOutput } from '@/auth/outputRelationsRecovery'
+import { pendingOutput, saveOutput } from '@/auth/outputRelationsRecovery'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const reference = (owner: string, n: number) => ({ owner, id: id(n), version: '1', digest: 'a'.repeat(64) })
@@ -128,4 +128,75 @@ it('权限版本变化后清除原件与在途差异，即使主体和关系查�
   expect(wrapper!.text()).not.toContain('original closed wire')
   expect(wrapper!.text()).not.toContain('Two distinct outputs')
   expect(wrapper!.text()).not.toContain('只限旧权限的差异')
+})
+it('页面已知换算依据缺失时在登记原键前禁止确认', async () => {
+  persisted.missing.push('OUTPUT_RELATIONS_MAPPING_CONVERSION_REQUIRED:' + id(40))
+  await opened()
+  expect(button('独立确认准确关系').attributes('disabled')).toBeDefined()
+  await click('独立确认准确关系')
+  expect(api.save).not.toHaveBeenCalled()
+  expect(pendingOutput(scope)).toBeNull()
+})
+it.each([
+  [422, 'OUTPUT_RELATIONS_SOURCES_INCOMPLETE', false],
+  [503, 'TECHNICAL_RETRY', true],
+  [503, 'OPERATIONS_OUTCOME_UNKNOWN', true],
+  [429, 'RETRY_LATER', true],
+] as const)('确认响应 %s %s 的原键保留为 %s', async (status, message, retain) => {
+  await opened()
+  api.save.mockRejectedValueOnce({ response: { status, data: { message } } })
+  await click('独立确认准确关系')
+  expect(api.save).toHaveBeenCalledTimes(1)
+  expect(!!pendingOutput(scope)).toBe(retain)
+  if (!retain) {
+    const original = api.save.mock.calls[0]![0].operationId
+    await click('独立确认准确关系')
+    expect(api.save).toHaveBeenCalledTimes(2)
+    expect(api.save.mock.calls[1]![0].operationId).not.toBe(original)
+  }
+})
+it('确定性拒绝仅删除本次匹配的原键，保留被替换的记录', async () => {
+  const replacement = { operationId: id(42), objectId: relation.id, action: 'WITHDRAW' }
+  const storage = `cp6_output_relations_operation_v1:${scope.environmentId}:${scope.tenantId}:${scope.actorId}`
+  await opened()
+  api.save.mockImplementationOnce(async () => {
+    localStorage.setItem(storage, JSON.stringify(replacement))
+    throw { response: { status: 422 } }
+  })
+  await click('独立确认准确关系')
+  expect(pendingOutput(scope)).toEqual(replacement)
+})
+it('写前复核拒绝或服务声明稍后重试时分别不建原键与保留原键', async () => {
+  let writable = true
+  api.scope.mockImplementationOnce(async () => { writable = false; return ok(scope) })
+  const write = vi.fn()
+  await expect(saveOutput(scope, relation.id, 'QUALIFY', () => { if (!writable) throw new Error('当前缺少换算依据') }, write)).rejects.toThrow('当前缺少换算依据')
+  expect(write).not.toHaveBeenCalled()
+  expect(pendingOutput(scope)).toBeNull()
+  await expect(saveOutput(scope, relation.id, 'QUALIFY', () => {}, async () => {
+    throw { response: { status: 422, headers: { 'retry-after': '1' } } }
+  })).rejects.toBeDefined()
+  expect(pendingOutput(scope)?.action).toBe('QUALIFY')
+})
+it('零终点排除位置从 EBOM 选择本厂准确经营映射并随批准文档保存', async () => {
+  const ebom = reference('Main.Plm.EngineeringBom.v1', 44), commercial = reference('Main.Erp.ProductIdentity.v1', 45)
+  const site = reference('Main.Space.PhysicalSite.v1', 46), mapping = reference('Main.Plm.EngineeringProductMapping.v1', 47)
+  const mapId = id(48), occurrenceId = id(49)
+  const native = { ...manufacturing, body: { ...manufacturing.body, ebomRef: ebom, siteRef: site,
+    mappings: [{ mapId, kind: 'EXCLUDE', ebomOccurrenceIds: [occurrenceId], mbomOccurrenceIds: [], operationOccurrenceIds: [], reason: '有据排除' }] } }
+  api.manufacturing.mockResolvedValue(ok(native))
+  persisted.version.original.body.mappingProofs = [{ mapId, document: doc }]
+  api.bom.mockImplementation(async (requested: string) => ok({ reference: requested === ebom.id ? ebom : bom, tenantId: scope.tenantId, body: {
+    occurrences: requested === ebom.id ? [{ occurrenceId, path: '包装', name: '经营物料', itemRef: commercial }]
+      : [{ occurrenceId: id(14), path: 'left', name: 'Raw material', itemRef: input }]
+  } }))
+  const allowed = { productRef: commercial, engineeringRef: input, siteRef: site, mappingRef: mapping, purpose: '本厂准确身份' }
+  api.mappings.mockResolvedValue(ok({ engineeringMappings: [allowed, { ...allowed, siteRef: { ...site, id: id(50) } }] }))
+  await opened()
+  await click('查找排除位置 包装 的本厂工程映射')
+  const select = field(`排除映射 ${occurrenceId}`)
+  expect(select.findAll('option')).toHaveLength(2)
+  await select.setValue(select.findAll('option')[1]!.attributes('value'))
+  await submit('关系保存原因')
+  expect(api.save.mock.calls[0]![0].body.mappingProofs).toEqual([{ mapId, document: doc, itemMappings: [{ occurrenceId, itemMapping: mapping }] }])
 })

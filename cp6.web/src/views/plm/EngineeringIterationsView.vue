@@ -135,6 +135,7 @@ import { revisionApi, type LegacyReference } from '@/api/plm/engineeringRevision
 import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
+import { definitiveRejection } from '@/auth/definitiveRejection'
 import { engineeringApi, type EngineeringCreation, type EngineeringEnvelope, type EngineeringReference, type EngineeringVersion, type SourceChoice } from '@/api/plm/engineeringProducts'
 import { requirementSetApi, type RequirementSetSnapshot } from '@/api/plm/requirementSet'
 import { documentApi, type DocumentSnapshot } from '@/api/plm/controlledDocument'
@@ -225,13 +226,6 @@ async function select(value: EngineeringIterationSnapshot, check: () => void) {
 async function open(id: string) { await run(async check => { resetEditor(); const value = response(await api.read(id)); check(); await select(value, check) }) }
 async function newProject() { await run(async check => { resetEditor(); project.value = null; iterations.value = []; const context = response(await api.creationContext()); check(); if (context.tenantId !== scope.value?.tenantId || context.actorId !== scope.value?.actorId) throw new Error('当前身份已变化。'); creation.value = context; objectId.value = cryptoId(); projectDraft.value = { name: '', ownerId: context.actorId, members: [context.actorId], site: null, product: null, objective: '', startDate: null, endDate: null, milestones: [] } }) }
 function newIteration() { if (!project.value || !scope.value || locked.value || readOnlySnapshot(project.value)) return; resetEditor(); objectId.value = cryptoId(); plan.value = { name: '', ownerId: scope.value.actorId, goal: '', startDate: '', endDate: '' }; origin.value = 'NEW_PRODUCT'; noParentReason.value = '' }
-function definitiveRejection(error: unknown) {
-  const reply = (error as { response?: { status: number; headers?: Record<string, unknown>; data?: { message?: string } } } | null)?.response
-  if (!reply || !Number.isInteger(reply.status) || reply.status < 400 || reply.status >= 500) return false
-  const retryAfter = reply.headers?.['retry-after'] ?? reply.headers?.['Retry-After']
-  return retryAfter == null && ![408, 423, 425, 429].includes(reply.status)
-    && !['TECHNICAL_RETRY', 'OPERATIONS_OUTCOME_UNKNOWN'].includes(reply.data?.message ?? '')
-}
 function saveCurrentRow(activeScope: EngineeringIterationScope, id: string, check: () => void,
   send: (operationId: string) => Promise<EngineeringEnvelope<EngineeringIterationResult>>) {
   function requireWritable() {

@@ -33,6 +33,18 @@
             <p>{{ map.kind === 'EXCLUDE' ? '排除' : map.kind === 'SUPPLEMENT' ? '补充' : '转换' }} · {{ map.mapId }} · {{ map.reason }}</p>
             <DocumentPicker v-if="mayRead(documentActions)" kind="document" :model-value="body.mappingProofs?.find(p => p.mapId === map.mapId)?.document ?? null"
               :label="`映射依据 ${map.mapId}`" :disabled="locked || !canEdit" @update:model-value="value => setMappingProof(map.mapId, value)" />
+            <template v-if="map.kind === 'EXCLUDE' && body.mappingProofs?.some(proof => proof.mapId === map.mapId)">
+              <div v-for="excluded in excludedItems(map.mapId)" :key="excluded.occurrenceId">
+                <button type="button" @click="loadMappings(excluded.occurrenceId, excluded.itemRef)">查找排除位置 {{ excluded.path }} 的本厂工程映射</button>
+                <label>排除位置 {{ excluded.path }} 的工程映射
+                  <select :aria-label="`排除映射 ${excluded.occurrenceId}`" :value="excludedMapping(map.mapId, excluded.occurrenceId)" @change="selectExcludedMapping(map.mapId, excluded.occurrenceId, ($event.target as HTMLSelectElement).value)">
+                    <option value="">请选择</option>
+                    <option v-if="excludedMapping(map.mapId, excluded.occurrenceId)" :value="excludedMapping(map.mapId, excluded.occurrenceId)">保留已选准确映射</option>
+                    <option v-for="mapping in mappingOptions[excluded.occurrenceId]" :key="key(mapping.mappingRef)" :value="key(mapping.mappingRef)">{{ mapping.engineeringRef.id }} · v{{ mapping.engineeringRef.version }}</option>
+                  </select>
+                </label>
+              </div>
+            </template>
           </article>
         </template>
         <label>保存原因<textarea v-model="reason" aria-label="关系保存原因" required /></label><button>保存关系版本</button>
@@ -40,7 +52,7 @@
     </section>
     <section v-if="current"><h2>独立专业确认</h2><p v-if="dirty">存在未保存修改，请先保存或重新打开。</p><p v-if="current.qualification">确认人 {{ current.qualification.body.actorId }} · {{ current.qualification.body.recordedAt }} · {{ current.qualification.body.statement }}</p>
       <label>确认或撤回原因<textarea v-model="actionReason" aria-label="关系确认原因" :disabled="locked" /></label>
-      <button v-if="has('qualify')" :disabled="locked || dirty || !current.policy || current.control.state === 'QUALIFIED' || current.version.original.authorId === scope?.actorId || !actionReason.trim()" @click="action('QUALIFY')">独立确认准确关系</button>
+      <button v-if="has('qualify')" :disabled="locked || !canQualify" @click="action('QUALIFY')">独立确认准确关系</button>
       <button v-if="has('withdraw')" :disabled="locked || current.control.state !== 'QUALIFIED' || !actionReason.trim()" @click="action('WITHDRAW')">撤回当前确认</button>
       <details v-if="has('review-policy')"><summary>专业角色与有效期</summary><button :disabled="busy" @click="loadRoles">读取专业角色</button><form @submit.prevent="savePolicy"><fieldset :disabled="locked"><label>专业角色<select v-model.number="policy.roleId" aria-label="关系专业角色" required><option :value="0">请选择</option><option v-for="role in roles" :key="role.roleId" :value="role.roleId">{{ role.roleName }}</option></select></label><label>生效时间<input v-model="effectiveFrom" aria-label="关系规则生效" type="datetime-local" required /></label><label>到期时间<input v-model="effectiveTo" aria-label="关系规则到期" type="datetime-local" required /></label><label>专业确认依据<textarea v-model="policy.basis" aria-label="关系规则依据" required /></label><label>规则修改原因<textarea v-model="policyReason" aria-label="关系规则原因" required /></label><button>保存专业规则</button></fieldset></form></details>
       <form @submit.prevent="readHistory"><label>历史版本<input v-model="historyVersion" aria-label="关系历史版本" pattern="[1-9][0-9]*" required /></label>
@@ -70,6 +82,7 @@ const permissions = usePermissionStore(), has = (action: string) => permissions.
 const busy = ref(false), error = ref(''), notice = ref(''), scope = ref<OutputScope | null>(null), pending = ref<PendingOutput | null>(null), locked = computed(() => busy.value || !!pending.value)
 const rows = ref<OutputView[]>([]), search = ref(''), page = ref(1), current = ref<OutputView | null>(null), history = ref<OutputView | null>(null), diff = ref<OutputChange[]>([])
 const mappingOptions = ref<Record<string, MappingIdentitySite[]>>({})
+const ebom = ref<BomSnapshot | null>(null)
 const mayRead = useEngineeringSourcePermissions(clear)
 const documentActions = ['plm-controlled-document:query', 'plm-engineering-product:query', 'plm-engineering-revision:query', 'file-content:query']
 const editing = ref(false), body = ref<Editable | null>(null), manufacturing = ref<ManufacturingSnapshot | null>(null), mbom = ref<BomSnapshot | null>(null), objectId = ref(''), reason = ref(''), actionReason = ref('')
@@ -77,6 +90,9 @@ const policy = ref<OutputPolicy>({ roleId: 0, effectiveFrom: '', effectiveTo: ''
 const historyVersion = ref('1'), historyDigest = ref(''), beforeVersion = ref('1'), afterVersion = ref('1'), canEdit = computed(() => has(current.value ? 'edit' : 'add'))
 const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v)), key = (r: EngineeringReference) => `${r.owner}:${r.id}:${r.version}:${r.digest}`
 const dirty = computed(() => !!current.value && JSON.stringify(body.value) !== JSON.stringify(current.value.version.original.body))
+const canQualify = computed(() => !!current.value && !dirty.value && !!current.value.policy
+  && current.value.control.state !== 'QUALIFIED' && current.value.version.original.authorId !== scope.value?.actorId
+  && !!actionReason.value.trim() && current.value.missing.every(gap => gap === 'OUTPUT_RELATIONS_QUALIFICATION_REQUIRED' || gap === 'OUTPUT_RELATIONS_WITHDRAWN'))
 const output = (id: string) => manufacturing.value?.body.outputs.find(x => x.outputOccurrenceId === id)
 const noInput = (id: string) => { const v = output(id); return v && !v.inputOccurrenceIds.length && !v.fromOutputOccurrenceIds.length }
 const inputName = (id: string) => { const v = mbom.value?.body.occurrences.find(x => x.occurrenceId === id); return v ? `${v.path} / ${v.name}` : id }
@@ -87,8 +103,8 @@ function inputProduct(id: string) {
   const selected = body.value?.inputs.find(row => row.occurrenceId === id)?.itemMapping
   return selected && mappingOptions.value[id]?.find(m => key(m.mappingRef) === key(selected))?.engineeringRef.id
 }
-async function loadMappings(id: string) {
-  const item = businessItem(id), site = manufacturing.value?.body.siteRef
+async function loadMappings(id: string, excludedItem?: EngineeringReference | null) {
+  const item = excludedItem ?? businessItem(id), site = manufacturing.value?.body.siteRef
   if (!item || !site || !mayRead(['erp-product:query', 'plm-engineering-product:query', 'space-site:query'])) return
   await run(async check => {
     mappingOptions.value[id] = []
@@ -103,15 +119,33 @@ function selectMapping(row: EditableInput, selected: string) {
 }
 function setMappingProof(mapId: string, document: EngineeringReference | null) {
   if (!body.value) return
+  const previous = body.value.mappingProofs?.find(proof => proof.mapId === mapId)
   const proofs = (body.value.mappingProofs ?? []).filter(proof => proof.mapId !== mapId)
-  if (document) proofs.push({ mapId, document })
+  if (document) proofs.push({ ...previous, mapId, document })
   if (proofs.length) body.value.mappingProofs = proofs
   else delete body.value.mappingProofs
+}
+function excludedItems(mapId: string) {
+  const map = manufacturing.value?.body.mappings.find(value => value.mapId === mapId)
+  return ebom.value?.body.occurrences.filter(row => map?.ebomOccurrenceIds.includes(row.occurrenceId) && row.itemRef?.owner === 'Main.Erp.ProductIdentity.v1') ?? []
+}
+function excludedMapping(mapId: string, occurrenceId: string) {
+  const reference = body.value?.mappingProofs?.find(proof => proof.mapId === mapId)?.itemMappings?.find(row => row.occurrenceId === occurrenceId)?.itemMapping
+  return reference ? key(reference) : ''
+}
+function selectExcludedMapping(mapId: string, occurrenceId: string, value: string) {
+  const proof = body.value?.mappingProofs?.find(proof => proof.mapId === mapId)
+  if (!proof) return
+  const items = (proof.itemMappings ?? []).filter(row => row.occurrenceId !== occurrenceId)
+  const selected = mappingOptions.value[occurrenceId]?.find(mapping => key(mapping.mappingRef) === value)
+  if (selected) items.push({ occurrenceId, itemMapping: selected.mappingRef })
+  if (items.length) proof.itemMappings = items
+  else delete proof.itemMappings
 }
 const state = (v: string) => ({ DRAFT: '草稿', QUALIFIED: '已独立确认', WITHDRAWN: '已撤回' }[v] ?? '状态待核对')
 const finding = (v: string) => v.includes('QUALIFICATION_REQUIRED') ? '尚需独立专业确认。' : v.includes('WITHDRAWN') ? '当前确认已撤回。' : v.includes('SPEC') ? '规格来源、产品或厂区仍需核对。' : v.includes('DOCUMENT') ? '受控文档批准或内容仍需核对。' : v.includes('RESOURCE') || v.includes('TOOL') ? '设备、资源或工装的实际制造资格仍待完成。' : v.includes('CHANGED') || v.includes('AUTHORITY') ? '准确来源或当前授权已变化。' : '当前关系、政策或下游制造依据仍不满足要求。'
 let live = true, epoch = 0
-function clearEditor() { historyDigest.value = ''; historyVersion.value = beforeVersion.value = afterVersion.value = '1'; mappingOptions.value = {}; current.value = history.value = null; body.value = null; manufacturing.value = null; mbom.value = null; editing.value = false; objectId.value = reason.value = actionReason.value = ''; roles.value = []; diff.value = []; policy.value = { roleId: 0, effectiveFrom: '', effectiveTo: '', basis: '' }; effectiveFrom.value = effectiveTo.value = policyReason.value = '' }
+function clearEditor() { historyDigest.value = ''; historyVersion.value = beforeVersion.value = afterVersion.value = '1'; mappingOptions.value = {}; current.value = history.value = null; body.value = null; manufacturing.value = null; mbom.value = null; ebom.value = null; editing.value = false; objectId.value = reason.value = actionReason.value = ''; roles.value = []; diff.value = []; policy.value = { roleId: 0, effectiveFrom: '', effectiveTo: '', basis: '' }; effectiveFrom.value = effectiveTo.value = policyReason.value = '' }
 function clearPrivate() { clearEditor(); rows.value = [] }
 function sync() { pending.value = scope.value ? pendingOutput(scope.value) : null }
 function verify(v: OutputView) { const o = v.version.original; if (!mayRead(v.readActions) || !scope.value || o.tenantId !== scope.value.tenantId || o.environmentId !== scope.value.environmentId || o.evidenceMode !== scope.value.evidenceMode) throw new Error('当前无法读取该关系的完整来源。') }
@@ -134,7 +168,14 @@ async function sources(reference: EngineeringReference, check: () => void) {
   const b = result(await bomApi.read(m.body.mbomRef.id, m.body.mbomRef.version))
   check()
   if (key(b.reference) !== key(m.body.mbomRef) || b.tenantId !== m.tenantId) throw new Error('制造输入来源不一致。')
+  let engineering: BomSnapshot | null = null
+  if (m.body.mappings?.some(map => map.kind === 'EXCLUDE')) {
+    engineering = result(await bomApi.read(m.body.ebomRef.id, m.body.ebomRef.version))
+    check()
+    if (key(engineering.reference) !== key(m.body.ebomRef) || engineering.tenantId !== m.tenantId) throw new Error('工程排除位置来源不一致。')
+  }
   mappingOptions.value = {}
+  ebom.value = engineering
   manufacturing.value = m
   mbom.value = b
 }
@@ -159,7 +200,15 @@ async function adoptManufacturing(reference: EngineeringReference | null) { if (
 const permission = (action: OutputAction) => ({ CREATE: 'add', REVISE: 'edit', POLICY: 'review-policy', QUALIFY: 'qualify', WITHDRAW: 'withdraw' }[action])
 async function commit(action: OutputAction, why: string, extra: { body?: OutputBody; policy?: OutputPolicy } = {}) {
   const s = scope.value, id = objectId.value, etag = current.value?.etag ?? null; if (!s || locked.value || !why.trim() || !has(permission(action))) return
-  await run(async check => { await saveOutput(s, id, action, () => { check(); if (!has(permission(action))) throw new Error('当前操作权限已变化。') }, operationId => outputRelationsApi.save({ operationId, relationId: id, action, expectedEtag: etag, reason: why, ...extra })); check(); const v = result(await outputRelationsApi.read(id)); check(); await adopt(v, check); await list(page.value, check); notice.value = '操作已保存。' })
+  await run(async check => {
+    await saveOutput(s, id, action, () => {
+      check()
+      if (objectId.value !== id || (action === 'QUALIFY' && !canQualify.value)) throw new Error('当前关系缺少确认依据，请补全后重新核对。')
+      if (!has(permission(action))) throw new Error('当前操作权限已变化。')
+    }, operationId => outputRelationsApi.save({ operationId, relationId: id, action, expectedEtag: etag, reason: why, ...extra }))
+    check(); const v = result(await outputRelationsApi.read(id)); check(); await adopt(v, check)
+    await list(page.value, check); notice.value = '操作已保存。'
+  })
 }
 async function saveBody() { const b = body.value; if (!b || b.inputs.some(x => !x.specification || (businessItem(x.occurrenceId) && !x.itemMapping)) || b.outputs.some(x => !x.specification || !x.relationDocument || (noInput(x.occurrenceId) && !x.noInputDocument))) { error.value = '请为每个位置选择准确规格和批准依据。'; return } await commit(current.value ? 'REVISE' : 'CREATE', reason.value, { body: copy(b) as OutputBody }) }
 async function action(a: OutputAction) { if (a !== 'WITHDRAW' && dirty.value) return; await commit(a, actionReason.value) }

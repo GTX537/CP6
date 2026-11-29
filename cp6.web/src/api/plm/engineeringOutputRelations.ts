@@ -3,7 +3,7 @@ import type { EngineeringEnvelope, EngineeringReference } from './engineeringPro
 import type { QualityScope } from '../mes/qualitySpecification'
 export type OutputScope = QualityScope
 export type OutputAction = 'CREATE' | 'REVISE' | 'POLICY' | 'QUALIFY' | 'WITHDRAW'
-export interface OutputBody { name: string; manufacturing: EngineeringReference; inputs: { occurrenceId: string; specification: EngineeringReference; itemMapping?: EngineeringReference }[]; outputs: { occurrenceId: string; specification: EngineeringReference; relationDocument: EngineeringReference; noInputDocument: EngineeringReference | null }[]; mappingProofs?: { mapId: string; document: EngineeringReference }[] }
+export interface OutputBody { name: string; manufacturing: EngineeringReference; inputs: { occurrenceId: string; specification: EngineeringReference; itemMapping?: EngineeringReference }[]; outputs: { occurrenceId: string; specification: EngineeringReference; relationDocument: EngineeringReference; noInputDocument: EngineeringReference | null }[]; mappingProofs?: { mapId: string; document: EngineeringReference; itemMappings?: { occurrenceId: string; itemMapping: EngineeringReference }[] }[] }
 export interface OutputChange { path: string; before: unknown; after: unknown; readActions: string[] }
 export interface OutputPolicy { roleId: number; effectiveFrom: string; effectiveTo: string; basis: string }
 export interface OutputView {
