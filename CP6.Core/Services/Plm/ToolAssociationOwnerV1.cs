@@ -10,7 +10,7 @@ using static CP6.Core.Services.Plm.EngineeringProductStoreV1;
 using static CP6.Core.Services.Plm.ToolAssociationStoreV1;
 
 namespace CP6.Core.Services.Plm;
-public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owner)
+public sealed partial class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owner)
 {
     private const string Contract = "Main.ToolInstanceAssociation.commands.v1";
     private OperationsOwnerV1 Authority => owner.Owns(db) ? owner : throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
@@ -160,6 +160,13 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
         if (reference == null) return false;
         var s = new ToolAssociationStoreV1(db); await s.Fence(false, ct); var d = await s.Decision(reference, ct);
         if (d.ProposalId != p.ProposalId || d.SubjectDigest != p.SubjectDigest || d.Role != role || d.RoundId != p.RoundId || d.Generation != p.Generation || d.Decision != "CONFIRM") return false;
+        if (p.Knowledge == "CONFLICT") return false;
+        try
+        {
+            var (envelope, _) = await s.NativeEvidence(reference, ct);
+            if (envelope.ControlRevision != p.ControlRevision) return false;
+        }
+        catch (OrderPriceCorrectionException e) when (e.Message == "OWNER_PARTICIPANT_UNPROVEN") { return false; }
         var resource = role == EngineeringRole ? OperationsOwnerV1.ToolSpecification : OperationsOwnerV1.ToolInstance;
         try
         {
@@ -169,7 +176,8 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
             foreach (var witness in d.Authorities)
             {
                 var check = await Authority.AssociationReceiptAuthorityAsync(witness.Resource, witness.Action, d.ActorId, ct);
-                if (check.Source.SourcePermissionVersion != witness.PermissionVersion || check.OrganizationVersion != witness.OrganizationVersion) return false;
+                if (check.Source.SourcePermissionVersion != witness.PermissionVersion || check.OrganizationVersion != witness.OrganizationVersion
+                    || check.Source.RegistryVersion != witness.RegistryVersion) return false;
                 if (witness.Resource == resource && witness.Action == (role == EngineeringRole ? "instance-associate" : "engineering-link")) authority = check;
             }
             if (authority == null) throw Error("TOOL_ASSOCIATION_ORIGINAL_UNAVAILABLE", 503);
@@ -182,7 +190,8 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
                 foreach (var witness in d.Authorities)
                 {
                     var final = await Authority.AssociationReceiptAuthorityAsync(witness.Resource, witness.Action, d.ActorId, t);
-                    if (final.Source.SourcePermissionVersion != witness.PermissionVersion || final.OrganizationVersion != witness.OrganizationVersion)
+                    if (final.Source.SourcePermissionVersion != witness.PermissionVersion || final.OrganizationVersion != witness.OrganizationVersion
+                        || final.Source.RegistryVersion != witness.RegistryVersion)
                         throw Error("TOOL_ASSOCIATION_AUTHORITY_CHANGED", 403);
                 }
                 if (role == EngineeringRole)
@@ -204,12 +213,15 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
         var eng = await DecisionCurrent(a, subject, p, p.Engineering, EngineeringRole, false, ct);
         var physical = await DecisionCurrent(a, subject, p, p.Physical, PhysicalRole, false, ct);
         var terminal = p.State is "REJECTED" or "REVOKED"; var currentHead = await s.Store.Projection(id, null, ct);
-        var known = terminal || pair && eng && physical && currentHead.Revision == p.Revision;
+        var application = await s.Store.ApplicationAtProjection(p, ct);
+        var known = terminal || pair && eng && physical && currentHead.Revision == p.Revision && application != null;
         var unresolved = new List<string>(); if (!pair) unresolved.Add("SOURCE_CHANGED"); if (!eng) unresolved.Add(EngineeringRole); if (!physical) unresolved.Add(PhysicalRole);
         var now = DateTimeOffset.UtcNow;
         return new(subject, digest, p.Revision, p.ControlRevision, p.Generation, p.RoundId,
-            terminal ? p.State : known ? p.State : "UNKNOWN", p.State, p.EverConfirmed, known ? "KNOWN" : "UNKNOWN", unresolved.ToArray(), p.Engineering, p.Physical, now,
-            now >= subject.Scope.EffectiveFrom && (subject.Scope.EffectiveTo == null || now < subject.Scope.EffectiveTo));
+            terminal ? p.State : known ? p.State : "UNKNOWN", p.State, p.EverConfirmed,
+            p.Knowledge == "CONFLICT" ? "CONFLICT" : known ? "KNOWN" : "UNKNOWN", unresolved.ToArray(), p.Engineering, p.Physical, now,
+            now >= subject.Scope.EffectiveFrom && (subject.Scope.EffectiveTo == null || now < subject.Scope.EffectiveTo),
+            Application: application, IsCurrent: currentHead.Revision == p.Revision);
     }
     public Task<ToolAssociationResultV1> ProposeAsync(Guid physical, string? etag, ToolAssociationProposalCommandV1 input, CancellationToken ct = default)
     {
@@ -233,6 +245,7 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
                 identity.GetProperty("baseCode").GetString()!, identity.GetProperty("number").GetString()!, identity.GetProperty("businessRevision").GetInt32(),
                 c.Physical, spec.Requirements.ProductRef, c.Scope, c.Reason, c.Supersedes, a.ActorId, DateTimeOffset.UtcNow);
             var digest = await s.Store.Add(subject, t); var p = new ToolAssociationProjectionV1(db.CurrentTenantId, c.ProposalId, digest, "1", "1", "1", Guid.NewGuid(), "PROPOSED", false, null, null, DateTimeOffset.UtcNow);
+            await s.Store.StartRound(subject, p, a, t);
             var hash = await s.Store.Append(p, physical, t); return Result(c.OperationId, subject, p, hash, true, "PROPOSED");
         }, ct);
     }
@@ -267,24 +280,45 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
             if (p.State is "REJECTED" or "REVOKED") throw Error("TOOL_ASSOCIATION_TERMINAL", 409);
             if (c.RoundId != p.RoundId || c.ExpectedControlRevision != p.ControlRevision || c.ExpectedGeneration != p.Generation)
                 return Result(c.OperationId, subject, p, Digest(Encode(p)), false, "STALE_OBSERVATION");
+            if (p.Knowledge == "CONFLICT" && c.Decision == "CONFIRM")
+                return Result(c.OperationId, subject, p, Digest(Encode(p)), false, "EVIDENCE_CONFLICT");
             var pair = await PairCurrent(a, subject, c.Decision is "CONFIRM" or "REFRESH", t);
             var engCurrent = await DecisionCurrent(a, subject, p, p.Engineering, EngineeringRole, c.Decision == "CONFIRM", t);
             var physicalCurrent = await DecisionCurrent(a, subject, p, p.Physical, PhysicalRole, c.Decision == "CONFIRM", t);
-            var expired = !pair || p.Engineering != null && !engCurrent || p.Physical != null && !physicalCurrent;
+            var activeRound = await s.Store.Round(p.RoundId, t);
+            var expired = !pair || activeRound == null || activeRound.Generation != p.Generation || activeRound.ControlRevision != p.ControlRevision
+                || p.Engineering != null && !engCurrent || p.Physical != null && !physicalCurrent;
             if (c.Decision == "REFRESH" || expired && c.Decision == "CONFIRM")
             {
-                p = p with { Revision = Next(p.Revision), Generation = Next(p.Generation), RoundId = Guid.NewGuid(), State = "UNKNOWN", Engineering = null, Physical = null, UpdatedAt = DateTimeOffset.UtcNow };
+                p = p with { Revision = Next(p.Revision), Generation = Next(p.Generation), RoundId = Guid.NewGuid(), State = "UNKNOWN", Engineering = null, Physical = null, Knowledge = null, UpdatedAt = DateTimeOffset.UtcNow };
+                await s.Store.StartRound(subject, p, a, t);
                 var hash = await s.Store.Append(p, subject.Physical.Id, t);
                 return Result(c.OperationId, subject, p, hash, c.Decision == "REFRESH", !pair ? "SOURCE_CHANGED" : c.Decision == "REFRESH" ? "ROUND_STARTED" : "STALE_OBSERVATION");
             }
-            var witnesses = a.Authorities.DistinctBy(x => (x.Resource, x.Action)).OrderBy(x => x.Resource, StringComparer.Ordinal).ThenBy(x => x.Action, StringComparer.Ordinal)
-                .Select(x => new ToolAssociationAuthorityV1(x.Resource, x.Action, x.Source.SourcePermissionVersion, x.OrganizationVersion)).ToArray();
+            if (activeRound == null || activeRound.Generation != p.Generation || activeRound.ControlRevision != p.ControlRevision)
+            {
+                // 迁移前或已失效的轮次仍可被明确终结；为本次控制决定建立原轮次，不重用过期 slot。
+                p = p with { RoundId = Guid.NewGuid(), Engineering = null, Physical = null, Knowledge = null };
+                await s.Store.StartRound(subject, p, a, t);
+            }
+            var witnesses = ToolAssociationStoreV1.Witnesses(a);
             var decision = new ToolAssociationDecisionStoredV1(db.CurrentTenantId, subject.ProposalId, p.RoundId, p.Generation, digest,
                 engineering ? EngineeringRole : PhysicalRole, engineering ? EngineeringOwner : PhysicalOwner, Guid.NewGuid(), c.Decision,
                 c.Evidence, a.ActorId, witnesses, DateTimeOffset.UtcNow);
             var receipt = await s.Store.AddDecision(decision, t);
+            await s.Store.AddNativeEvidence(receipt, p, t);
+            var (envelope, originalEvidence) = await s.Store.NativeEvidence(receipt, t);
+            var applicationBefore = await s.Store.Application(p.RoundId, t);
+            var conflict = c.Decision == "CONFIRM" && applicationBefore != null;
+            var received = await s.Store.Receive(c.OperationId, envelope, originalEvidence, p, t, conflict);
+            if (received.Conflicts.Length > 0)
+            {
+                foreach (var affected in received.Conflicts) await Quarantine(a, s.Store, affected, t);
+                p = await s.Store.Projection(subject.ProposalId, null, t);
+                return Result(c.OperationId, subject, p, Digest(Encode(p)), false, "EVIDENCE_CONFLICT") with { EvidenceReceipt = received.Receipt };
+            }
             p = p with { Revision = Next(p.Revision), Engineering = engineering ? receipt : p.Engineering, Physical = engineering ? p.Physical : receipt, UpdatedAt = DateTimeOffset.UtcNow };
-            if (c.Decision is "REJECT" or "WITHDRAW") p = p with { State = p.EverConfirmed ? "REVOKED" : "REJECTED", ControlRevision = Next(p.ControlRevision) };
+            if (c.Decision is "REJECT" or "WITHDRAW") p = p with { State = p.EverConfirmed ? "REVOKED" : "REJECTED", ControlRevision = Next(p.ControlRevision), Generation = Next(p.Generation), Knowledge = null };
             else
             {
                 var both = (engineering || engCurrent) && (!engineering || physicalCurrent);
@@ -292,7 +326,14 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
                 p = p with { State = both ? "CONFIRMED" : "UNKNOWN", EverConfirmed = p.EverConfirmed || both };
             }
             var saved = await s.Store.Append(p, subject.Physical.Id, t);
-            return Result(c.OperationId, subject, p, saved, true, p.State);
+            ToolAssociationApplicationV1? application = null;
+            if (p.State == "CONFIRMED")
+            {
+                if (!await DecisionCurrent(a, subject, p, p.Engineering, EngineeringRole, true, t)
+                    || !await DecisionCurrent(a, subject, p, p.Physical, PhysicalRole, true, t)) throw Error("OWNER_PARTICIPANT_UNPROVEN", 503);
+                application = await s.Store.Apply(p, saved, t);
+            }
+            return Result(c.OperationId, subject, p, saved, true, p.State) with { EvidenceReceipt = received.Receipt, Application = application };
         }, ct);
     }
     internal static string Etag(ToolAssociationProjectionV1 p) => $"\"tool-association:{p.ProposalId:D}:{p.Revision}\"";
@@ -304,14 +345,14 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
             ToolSpecificationStoreV1 Specs, EngineeringProductStoreV1 Products, ToolAssociationStoreV1 Store), CancellationToken, Task<ToolAssociationResultV1>> execute, CancellationToken ct)
     {
         var journal = new MainOwnerOperationJournalV1(db); MainOwnerOperationJournalV1.Original? original = null;
-        return Authority.ExecuteAsync(resource, action, true, async (a, t) =>
+        return RetrySerialization(() => Authority.ExecuteAsync(resource, action, true, async (a, t) =>
         {
             var s = await Stores(a, true, t);
             if (original != null) return await Disclose(a, original, operation, input, t);
             var result = await execute(a, s, t);
             await journal.Store(ToolAssociationStoreV1.Owner, Contract, operation, a.ActorId, input, result, [result.ObjectId, result.ProposalId],
                 new { action, result, actor = a.ActorId }, t); return result;
-        }, ct, actionAtFence: async t => { original = await journal.Read(ToolAssociationStoreV1.Owner, operation, t); return original == null ? action : "query"; });
+        }, ct, actionAtFence: async t => { original = await journal.Read(ToolAssociationStoreV1.Owner, operation, t); return original == null ? action : "query"; }), ct);
     }
     private async Task<ToolAssociationResultV1> Disclose(OperationsAccessV1 a, MainOwnerOperationJournalV1.Original original, Guid id, byte[]? input, CancellationToken ct)
     {
@@ -327,7 +368,7 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
     public Task<ToolAssociationOperationV1> OperationAsync(Guid id, bool close, CancellationToken ct = default)
     {
         if (id == Guid.Empty) throw Error("ORIGINAL_OPERATION_REQUIRED", 400);
-        return Authority.ExecuteAsync(OperationsOwnerV1.ToolInstance, "query", close, async (a, t) =>
+        Task<ToolAssociationOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.ToolInstance, "query", close, async (a, t) =>
         {
             var journal = new MainOwnerOperationJournalV1(db); var original = await journal.Read(ToolAssociationStoreV1.Owner, id, t);
             if (original != null)
@@ -339,6 +380,7 @@ public sealed class ToolAssociationOwnerV1(CP6Context db, OperationsOwnerV1 owne
             var result = new ToolAssociationOperationV1(id, "CLOSED");
             await journal.Store(ToolAssociationStoreV1.Owner, Contract, id, a.ActorId, null, result, [], new { action = "close-uncommitted-tool-association", actor = a.ActorId }, t); return result;
         }, ct, readOnlyAuthorityFence: !close);
+        return close ? RetrySerialization(Execute, ct) : Execute();
     }
 }
 
