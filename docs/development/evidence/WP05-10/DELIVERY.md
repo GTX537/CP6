@@ -1,5 +1,7 @@
 # WP05-10 配置与逐输出输入工序关系
 
+> 当前交付以文末「R1 返工交付」为准；前文保留首轮轨迹。
+
 ## 开工范围
 
 Main 的 DEV-1 于 2026-11-29T03:03:48Z 登记给 CP6-EXEC。分支 `codex/wp05-10` 起点为 `249b7f295d7184d0fe57137872221a01d4fd7fc3`。远端 main、跟踪引用与本地起点相符，工作区干净，同卡远端分支及各状态 PR 数均为 0。DEV-2 登记 WP05-18，卡定义的互斥资源交集为空。
@@ -358,3 +360,57 @@ WP05-10 READY-FOR-REVIEW
 4. 经营 EBOM 的排除位置可以由该 MapId 上逐位置的本厂工程映射和批准文档提供身份依据。批准与当前配置逐次复核，零个 MBOM 终点合法。无对应身份、无文档或跨厂混用继续列缺项。
 
 本轮限定 WP05-10 组合、Baseline/SourceCheck/OutputRelations、共享 OperationsOwner，以及抽取影响的 WP05-18 组与页面。前端定向、类型检查和 Vite 各一次。全量沿用 421ac344 的已核原件，R1 受影响组合另行登记。
+
+## R1 返工交付
+
+结论：四项复核 FAIL 已闭合，`WP05-10 READY-FOR-REVIEW`。本节为当前交付，前文首轮原件及原 AC 接续矩阵继续保留。
+
+- Main 基线 `c585aa980f08a052593b099436eddf3f31f6f9cf`；无冲突 no-ff 合并提交 `2eaabfd4700516a9e6f7ef7b0116d0af1fb06b5a`，父提交为首轮 `4582c80211d0c5159541c4ed8853d76b118f5a37` 与上述 Main。
+- 产品候选 `4085f761efd4a65939555c081e98517dbb9ed38d`，源码树 `eb041865ba0e88b46cd9ea69747c93f3f393fec4`。组合夹具修正提交 `3c8dcc48428ef0a4a8c8db352beb3685eafa992c`，源码树 `900a608eccc2cb09896c28367573f4f92a591c66`，只改两份 R1 测试文件；产品源码与前端输入保持一致。
+- 相对最新 Main 的实现差异统计：`45 files changed, 1891 insertions(+), 142 deletions(-)`；完整 `git diff --stat` 保存在集中审查原件中。交付报告补记另计，无迁移。
+- R1 开始 `2026-11-29T06:26:20Z`，本次统计至 `2026-11-29T08:21:47.462436+00:00`；本轮有效用时 **1h55m27s**，加前轮 **2h52m07s**，累计 **4h47m34s**（17,254 秒）。
+- [接续入口](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/entry.json>) · [实现前不变量原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/invariants-before-code.md>) · [完整差异集中审查及复用核验](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-scope-review.json>)。
+
+### 不变量、修复位置与组合证据
+
+| 复核项 | 实际修复 | 验证 |
+| --- | --- | --- |
+| 确认回滚的 40001 | [OperationsOwnerV1.cs:176](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L176) 直接调用主线 `EngineeringIterationService.RetrySerialization`，每次从事务起点重取主体、权限、来源和快照；两次耗尽返回 `503 TECHNICAL_RETRY`。未知提交与真实授权错误保留原协议。WMS/ERP 资源不进入新增分支。 | [Wp0510RetryPostgreSqlTests.cs:46](../../../../CP6.Tests/Erp/Wp0510RetryPostgreSqlTests.cs#L46) 在业务写入后的日志点注入 40001，逐入口核业务表回滚、原键 UNKNOWN、同键恢复和重放无副作用；14 类写路径 × 首轮后成功/两次耗尽 = **28 个组合**。 |
+| 已知缺项与确定性拒绝 | [EngineeringOutputRelationsView.vue:93](../../../../cp6.web/src/views/plm/EngineeringOutputRelationsView.vue#L93) 在登记原键前拦截已知不可确认状态；[outputRelationsRecovery.ts:57](../../../../cp6.web/src/auth/outputRelationsRecovery.ts#L57) 只清本次同操作、同对象、同动作原键。[definitiveRejection.ts:1](../../../../cp6.web/src/auth/definitiveRejection.ts#L1) 是 WP05-18 函数的等价搬移；503、未知结果及声明稍后重试的响应保留。 | 页面覆盖换算缺依据 × 确认、422 × 清理、503 × 保留、外部替换原键、写前复核和 Retry-After；WP05-18 页面及其后端 17 例同时通过。 |
+| 互斥替代工序 | [EngineeringOutputRelationsOwnerV1.Sources.cs:95](../../../../CP6.Core/Services/Plm/EngineeringOutputRelationsOwnerV1.Sources.cs#L95) 与 [EngineeringOutputRelationsOwnerV1.Sources.cs:242](../../../../CP6.Core/Services/Plm/EngineeringOutputRelationsOwnerV1.Sources.cs#L242) 按当前准确配置唯一选定，保留路线原件，关系采用选中工序，并核制造映射、生成工序及前置引用。 | [Wp0510ReworkPostgreSqlTests.cs:13](../../../../CP6.Tests/Erp/Wp0510ReworkPostgreSqlTests.cs#L13)：唯一选定、移除未选项均可确认；选中项缺失、多选、未定均失败封闭。 |
+| 有据 EXCLUDE 经营物料 | [EngineeringOutputRelationsContractV1.cs:13](../../../../CP6.Core/Services/Plm/EngineeringOutputRelationsContractV1.cs#L13) 增加可选逐 EBOM 位置映射；[EngineeringOutputRelationsOwnerV1.Sources.cs:174](../../../../CP6.Core/Services/Plm/EngineeringOutputRelationsOwnerV1.Sources.cs#L174) 以同 MapId 的批准文档及本厂准确经营身份映射消除缺项，保存原件及水位，不要求伪造 MBOM 终点。页面支持从实际 EBOM 排除位置选择本厂映射。 | [Wp0510ReworkPostgreSqlTests.cs:73](../../../../CP6.Tests/Erp/Wp0510ReworkPostgreSqlTests.cs#L73)：零终点 + 本厂映射 + 批准文档可确认；无证明、无映射仍拒绝；文档撤回后禁止采用并保持旧原件。页面对应选择与保存用例通过。 |
+
+逐写入口结果见 [28 个组合原件索引](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/retry-entry-matrix.json>)。其中关系 CREATE/REVISE/POLICY/QUALIFY/WITHDRAW/close 六类，检查 commands/close 两类，基线 freeze/cancel/successor/successor-close 四类，修订 commands/close 两类。
+
+合入 Main 后发现双方分别定义了 `EngineeringReadActions`。主线用于实际所需动作，本卡用于当前主体的查询动作，故将本卡助手及其调用点等价命名为 `EngineeringQueryReadActions`；没有改动 WP05-18 的后端实现。唯一改动的 WP05-18 文件为 `EngineeringIterationsView.vue`，仅将上述拒绝函数搬至共享文件。无迁移、账本或 DEV-2 当前 WP05-06 文件变更。
+
+### 定向验证及来源
+
+环境：Windows；.NET SDK 10.0.404 Release，PostgreSQL 18.6，Node v20.19.0。全部为 SIMULATED 数据与明确文件服务夹具。PG 在 C 盘隔离根、回环端口 55440；后端、页面、复验顺序执行。每个编译快照按 Git blob 核对，并含根 `Directory.Build.props`。
+
+| 组 | 通过/执行 | TRX SHA-256 | 原件 |
+| --- | --- | --- | --- |
+| WP05-10 首轮 | 11/15 | `d6d0390cf767b5f903bb21fe87b51346fe44c3d2370be8809c849f5e8e967d6f` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-wp0510/results.trx>) |
+| Baseline / SourceCheck | 23/23 | `be4fa48d8fc22225a31b62e283eefe8a9d25fe1777f7eeb40ff922cdad9829a4` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-source-freeze/results.trx>) |
+| OutputRelations | 13/13 | `2e19f126169cdcf68d966ebd7320403ab22f79955b497fd91c370bcec01f4327` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-output-relations/results.trx>) |
+| OperationsOwner | 20/21 | `3a64c9396d25ed1a82fd0c582e1dab6b6acfc90d05c899e2b7667fe973725751` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-operations/results.trx>) |
+| WP05-18 | 17/17 | `2156ddeccf95070f79dce76510c82b0fdeb08b123a6a66be5375be81d01ddcbc` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-wp0518/results.trx>) |
+| R1 修正后复验（两文件） | 6/6 | `0c107c84b0399f92f94c3fa9433809bd4af90949241df58983370e8a677bbf48` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-wp0510-recheck/results.trx>) |
+
+最终有效覆盖 **89 例：88 通过，1 项已知同败**。WP05-10 首轮 9 个既有用例及关系 40001 两组通过；新增 4 例失败来自夹具：产品短码被截为六字符而查询仍用长码、旧工艺夹具未登记配置读取，以及两例故障注入超过客户端默认 15 秒等待。修正后只对两份 R1 文件的 6 例复验一次，全部通过；产品实现未因此更改。相同输入的 9 个既有 WP05-10 用例及其他已通过组复用首轮结果。
+
+OperationsOwner 唯一失败 `Operations_actual_Program_login_csrf_current_owner_and_transport_contracts`，响应 `LOCATION_CONTROL_UNAVAILABLE`。用例与错误内容同首轮和当时主线对照一致；未记为通过，未扩大本卡去修库存库位问题。[逐项同败对照](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/operations-baseline-reuse.json>)，主线对照 TRX SHA-256 `6e08da6b8a671fa22f43f5fb29bd3a2e44982570ab6dcd8be9bea15010a616e6`。
+
+四个页面 **86/86** 通过，`vue-tsc --build --force` 与 Vite 均 exit 0，各运行一次。Vite 保留既有大分块提示。[页面/类型/构建汇总](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-web/web.json>) · [vitest 原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-web/vitest.json>) · [Vite 源码身份](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-web/release-identity.json>)。前端 JSON SHA-256 `20458e7e05e04b708b3247e257856b93eee5d07fdea153f77148c0da2504e1dc`。
+
+后端与前端首轮来源为产品树 `eb041865ba0e88b46cd9ea69747c93f3f393fec4`；组合复验来源为 `900a608eccc2cb09896c28367573f4f92a591c66`。[Git blob 对照](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/r1-scope-review.json>) 证明其间仅两份测试夹具变化。本轮 **未跑全量**；全量沿用首轮产品 `421ac344` 的已登记原件（.NET 320/323、前端 3593/3596，及已登记集合加载失败），R1 仅运行返工卡要求的影响面。没有将首轮同败、NOT_RUN 或其他卡的出口改写为通过；WP05-39 配置 Owner、WP05-12 多输出实际 Freeze 事务等接续归属仍见上文原 AC 矩阵。
+
+### 审查、工作区与恢复
+
+完整 diff 已相对 `c585aa98` 集中核对规格、质量、敏感信息和范围；`git diff --check`、`node scripts/check-workflows.mjs` 通过。[工作流静态结果](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/workflow-check.log>) · [最终远端核对](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/remote-final.txt>) · [脱敏 API 运行原件索引](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/api-logs.json>)。
+
+C 盘本轮临时根已回收，6 个 PG 夹具均确认停机，端口 55440–55464 无遗留监听，本卡进程 0；共享前端依赖缓存保留。[回收证据](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/cleanup.json>)。
+
+分支 `codex/wp05-10` 保留本地提交。远端 main 为 `c585aa98`，任务远端分支仍为首轮 `4582c802`；本执行未 push、未建 PR、未 finish。DEV-1 保持 `CP6:WP05-10 / active`，未释放席位，等待总控独立复核。[席位记录](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/task-status.json>)。报告提交后的准确提交、完整差异统计及 `git status --porcelain` 见 [最终工作区回执](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/final-receipt.json>)；验证与用时汇总见 [源码树、计数及累计用时](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/delivery-result.json>)。
+
+WP05-10 READY-FOR-REVIEW
