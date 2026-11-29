@@ -79,7 +79,11 @@ internal static class EngineeringBomValuesV1
             if (row.UnitRef != null) CP6.Core.Services.Erp.UomProfileValuesV1.Reference(row.UnitRef);
             else missing.Add("UNIT_REQUIRED:" + row.OccurrenceId);
             if (row.QuantityBasis == "") missing.Add("QUANTITY_BASIS_REQUIRED:" + row.OccurrenceId);
-            if (row.Applicability != "APPLIES" || row.ConfigurationCondition != "") missing.Add("APPLICABILITY_REVIEW_REQUIRED:" + row.OccurrenceId);
+            if (row.RequiredOptions is { } required) ConfigurationRuleValuesV1.Options(required);
+            if (row.Applicability != "APPLIES" || row.ConfigurationCondition != ""
+                || row.RequiredOptions is { Length: > 0 } conditions && (body.MaterialScope == null
+                    || !IncludesOptions(body.MaterialScope.Options, conditions)))
+                missing.Add("APPLICABILITY_REVIEW_REQUIRED:" + row.OccurrenceId);
             if (row.SubstitutionRequirement != "") missing.Add("SUBSTITUTION_APPROVAL_REQUIRED:" + row.OccurrenceId);
             // A unit's existence alone is not an approved item conversion or an approved BOM usage rule.
             missing.Add("QUANTITY_APPLICATION_REVIEW_REQUIRED:" + row.OccurrenceId);
@@ -98,6 +102,12 @@ internal static class EngineeringBomValuesV1
         }
         return missing.Distinct(StringComparer.Ordinal).ToArray();
     }
+
+    private static bool IncludesOptions(EngineeringOptionV1[] options, EngineeringOptionV1[] required) =>
+        required.All(condition => options.Any(value => ConfigurationRuleValuesV1.Same(value, condition)));
+
+    internal static bool SameOptions(EngineeringOptionV1[] left, EngineeringOptionV1[] right) =>
+        left.Length == right.Length && IncludesOptions(left, right);
 
     internal static DateTimeOffset MaterialTime(string value) =>
         CP6.Core.Services.Mes.ResourceCapabilityValuesV1.Time(value, "BOM_MATERIAL_WINDOW_INVALID");

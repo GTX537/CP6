@@ -9,7 +9,8 @@ public sealed record BomOccurrenceV1(Guid OccurrenceId, Guid? ParentOccurrenceId
     string Name, EngineeringSourceRefV1? ItemRef, string? Quantity, UomProfileRefV1? UnitRef, string QuantityBasis,
     string? Loss, string LossBasis, string Applicability, string Reason, string ConfigurationCondition,
     string SubstitutionRequirement, Guid? RoutingOccurrenceId, string Note, Guid? LegacyRowId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BomProvidedMaterialV1[]? Provided = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BomProvidedMaterialV1[]? Provided = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringOptionV1[]? RequiredOptions = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EngineeringBomBodyV1(string Name, string Kind, EngineeringRevisionRefV1 RevisionOrigin,
     EngineeringProductRefV1 ProductRef, EngineeringSourceRefV1? SiteRef, EngineeringSourceRefV1? RoutingRef,
@@ -27,7 +28,12 @@ internal sealed record EngineeringBomStoredV1(Guid TenantId, Guid Id, string Ver
 public sealed record EngineeringBomSnapshotV1(Guid TenantId, EngineeringSourceRefV1 Reference, Guid Etag,
     bool IsCurrent, EngineeringBomBodyV1 Body, string Action, string Reason, string? ParentVersion,
     Guid ActorId, DateTimeOffset RecordedAt, EngineeringBomLegacyV1? Legacy, string OriginalJson,
-    string[]? Missing = null, string State = "DRAFT", string Readiness = "DRAFT_ONLY");
+    string[]? Missing = null, string State = "DRAFT", string Readiness = "DRAFT_ONLY")
+{
+    public bool MaterialConfigurationQualified => Body.MaterialScope != null && Missing != null &&
+        !Missing.Any(f => f == "MATERIAL_CONFIGURATION_MISMATCH" || f == "MATERIAL_SCOPE_SOURCE_CHANGED"
+            || f.StartsWith("APPLICABILITY_REVIEW_REQUIRED:", StringComparison.Ordinal));
+}
 public sealed record EngineeringBomResultV1(Guid OperationId, string Kind, Guid ObjectId, string Version, string Digest,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? WorkOrderId = null);
 public sealed record EngineeringBomOperationV1(Guid OperationId, string State, EngineeringBomResultV1? Result = null);

@@ -28,7 +28,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return source.Reference;
     }
 
-    private static async Task<MaterialFixture> MaterialSetup(Harness h)
+    private static async Task<MaterialFixture> MaterialSetup(Harness h, bool configureParent = true)
     {
         var parent = await BomParent(h);
         await GrantProductUnitEdit(h); await GrantUomProfile(h); await GrantConfiguration(h);
@@ -42,6 +42,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var mapping = await EngineeringMappings(h).CommandAsync(MappingAction(draft, "CONFIRM"));
         var map = await EngineeringMappings(h).ReadAsync(mapping.ObjectId, mapping.Version);
         var rule = await ApprovedConfiguration(h, engineering.Reference);
+        if (configureParent)
+        {
+            var revisions = ConfigurationRevisions(h);
+            await revisions.CommandAsync(PatchRevision(parent, new EngineeringDraftPatchV1 { Op = "SET_CONFIGURATION",
+                Configuration = new(ValidOptions(), "APPLIES", "SIMULATED 材料配置", rule.Reference) }));
+            parent = await revisions.ReadAsync(parent.Reference.Id, null);
+        }
         var unit = await MakeUnit(Units(h), BaseUnit("克", "MASS", 18));
         var pack = await MakeUnit(Units(h), BaseUnit("十克", "MASS", 18) with { Mode = "RATIO", BaseRef = unit.Reference, Numerator = "10" });
         var item = await BoundMaterial(h, unit, "REQ");
@@ -49,8 +56,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var kit = await BoundMaterial(h, unit, "KIT");
         var create = BomCreate(parent);
         var row = create.Body.Occurrences.Single() with { ItemRef = item, Quantity = MaterialQuantity, UnitRef = pack.Reference,
-            Loss = "0.000000000000000001", LossBasis = "SIMULATED 净损耗", ConfigurationCondition = "按批准的表面和厚度选项" };
-        var second = row with { OccurrenceId = Guid.NewGuid(), SemanticOrder = 20, Path = "right", SubstitutionRequirement = "SIMULATED 用整套替代右侧原料",
+            Loss = "0.000000000000000001", LossBasis = "SIMULATED 净损耗", RequiredOptions = [ValidOptions()[0]] };
+        var second = row with { OccurrenceId = Guid.NewGuid(), SemanticOrder = 20, Path = "right", RequiredOptions = [ValidOptions()[1]], SubstitutionRequirement = "SIMULATED 用整套替代右侧原料",
             Provided = [new(other, "2.000000000000000001", pack.Reference, null, "", "SIMULATED 主件安装依据"),
                 new(kit, "1", unit.Reference, null, "", "SIMULATED 配套安装依据")] };
         var scope = new BomMaterialScopeV1(rule.Reference, map.Reference, candidate.BusinessRef!, "B1", "C1",
@@ -74,6 +81,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task Wp0509_occurrences_loss_conversion_directional_kit_and_where_used_round_trip()
     {
         await using var h = await Seed(); var f = await MaterialSetup(h);
+        Assert.True(f.Bom.MaterialConfigurationQualified);
         var command = MaterialDecision(f.Bom);
         var receipt = await f.Owner.DecideMaterialsAsync(command);
         Assert.Equal(receipt, await f.Owner.DecideMaterialsAsync(command));
@@ -109,7 +117,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         lines[1] = lines[1] with { Quantity = "3.000000000000000001" };
         var edit = BomRevise(f.Bom) with { Body = f.Bom.Body with { Occurrences = lines } };
         await owner.CommandAsync(edit); var next = await owner.ReadAsync(f.Bom.Reference.Id);
-        Assert.Equal(lines[0], next.Body.Occurrences[0]);
+        Assert.Equal(JsonSerializer.Serialize(lines[0]), JsonSerializer.Serialize(next.Body.Occurrences[0]));
         Assert.Equal(lines[1].OccurrenceId, next.Body.Occurrences[1].OccurrenceId);
         Assert.Equal("3.000000000000000001", next.Body.Occurrences[1].Quantity);
         Assert.Equal(f.Bom.OriginalJson, (await owner.ReadAsync(f.Bom.Reference.Id, "1")).OriginalJson);
@@ -162,6 +170,124 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             $"DELETE FROM cp6_engineering_bom_v1.work_order_material_refs WHERE tenant_id={h.Tenant} AND work_order_id={order}"));
         await Assert.ThrowsAsync<PostgresException>(() => h.Db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE cp6_engineering_bom_v1.material_approvals SET digest=digest WHERE tenant_id={h.Tenant}"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0509_missing_parent_configuration_blocks_approval_even_with_valid_scope_and_rows()
+    {
+        await using var h = await Seed();
+        var f = await MaterialSetup(h, configureParent: false);
+        Assert.Contains("MATERIAL_CONFIGURATION_MISMATCH", f.Bom.Missing!);
+        Assert.False(f.Bom.MaterialConfigurationQualified);
+        var decision = MaterialDecision(f.Bom);
+        Assert.Equal("BOM_CONFIGURATION_NOT_QUALIFIED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => f.Owner.DecideMaterialsAsync(decision))).Message);
+        Assert.Null(await f.Owner.MaterialApprovalAsync(f.Bom.Reference.Id, f.Bom.Reference.Version));
+        Assert.Equal("UNKNOWN", (await f.Owner.OperationAsync(decision.OperationId, false)).State);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0509_each_occurrence_requires_provable_conditions_and_exact_parent_options()
+    {
+        await using var h = await Seed();
+        var f = await MaterialSetup(h);
+        var original = f.Bom.Body;
+        var left = original.Occurrences[0];
+        var right = original.Occurrences[1];
+        var scope = original.MaterialScope!;
+        var current = f.Bom;
+        async Task Reject(EngineeringBomBodyV1 body, string finding)
+        {
+            await f.Owner.CommandAsync(BomRevise(current) with { Body = body });
+            current = await f.Owner.ReadAsync(current.Reference.Id);
+            Assert.False(current.MaterialConfigurationQualified);
+            Assert.Contains(finding, current.Missing!);
+            Assert.DoesNotContain("APPLICABILITY_REVIEW_REQUIRED:" + left.OccurrenceId, current.Missing!);
+            Assert.Equal("BOM_CONFIGURATION_NOT_QUALIFIED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                () => f.Owner.DecideMaterialsAsync(MaterialDecision(current)))).Message);
+            Assert.Null(await f.Owner.MaterialApprovalAsync(current.Reference.Id, current.Reference.Version));
+        }
+        foreach (var outside in new[] {
+            right with { RequiredOptions = [ValidOptions()[1] with { Decimal = "123456789012345678901234567890.00000000000000101" }] },
+            right with { RequiredOptions = [new("Finish", "BOOLEAN", Boolean: true)] },
+            right with { ConfigurationCondition = "仅白色可用" }, right with { Applicability = "UNKNOWN" } })
+            await Reject(original with { Occurrences = [left, outside] }, "APPLICABILITY_REVIEW_REQUIRED:" + right.OccurrenceId);
+        await Reject(original with { MaterialScope = scope with { Options = [..scope.Options, new("Extra", "BOOLEAN", Boolean: false)] } },
+            "MATERIAL_CONFIGURATION_MISMATCH");
+        var other = await ApprovedConfiguration(h, original.ProductRef);
+        await Reject(original with { MaterialScope = scope with { Rule = other.Reference } }, "MATERIAL_CONFIGURATION_MISMATCH");
+        var exact = right with { RequiredOptions = [ValidOptions()[1] with { Decimal = ValidOptions()[1].Decimal + "0" }] };
+        await f.Owner.CommandAsync(BomRevise(current) with { Body = original with { Occurrences = [left, exact] } });
+        var qualified = await f.Owner.ReadAsync(current.Reference.Id);
+        Assert.True(qualified.MaterialConfigurationQualified);
+        await f.Owner.DecideMaterialsAsync(MaterialDecision(qualified));
+        var order = await MaterialOrder(h, f.ProductCode);
+        await f.Owner.DecideMaterialsAsync(MaterialDecision(qualified, order));
+        var fixedOriginal = (await f.Owner.WorkOrderMaterialsAsync(order))!.Approval;
+        Assert.Equal(qualified.Reference, fixedOriginal.Bom);
+
+        // 模拟返工前已批准的自由文本原件：仍可回读，但新工单必须重新核对该位置资格。
+        await f.Owner.CommandAsync(BomRevise(qualified) with { Body = original with
+            { Occurrences = [left, right with { ConfigurationCondition = "未经结构化核对" }] } });
+        var historical = await f.Owner.ReadAsync(qualified.Reference.Id);
+        await using (var tx = await h.Db.Database.BeginTransactionAsync())
+        {
+            var store = new EngineeringBomMaterialStoreV1(h.Db);
+            await store.AddApproval(fixedOriginal with { Bom = historical.Reference, OperationId = Guid.NewGuid(),
+                Replaces = [qualified.Reference] }, default);
+            await tx.CommitAsync();
+        }
+        Assert.NotNull(await f.Owner.MaterialApprovalAsync(historical.Reference.Id, historical.Reference.Version));
+        var another = await MaterialOrder(h, f.ProductCode);
+        Assert.Equal("BOM_CONFIGURATION_NOT_QUALIFIED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => f.Owner.DecideMaterialsAsync(MaterialDecision(historical, another)))).Message);
+        Assert.Null(await f.Owner.WorkOrderMaterialsAsync(another));
+        Assert.Equal(qualified.Reference, (await f.Owner.WorkOrderMaterialsAsync(order))!.Approval.Bom);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0509_successor_after_1001_approvals_compares_only_effective_window_heads()
+    {
+        await using var h = await Seed();
+        var f = await MaterialSetup(h);
+        await f.Owner.DecideMaterialsAsync(MaterialDecision(f.Bom));
+        var first = (await f.Owner.MaterialApprovalAsync(f.Bom.Reference.Id, "1"))!;
+        var head = f.Bom;
+        // 夹具通过原存储追加同域批准；版本 CAS、摘要、外键和不可变触发器始终启用。
+        await using (var tx = await h.Db.Database.BeginTransactionAsync())
+        {
+            var boms = new EngineeringBomStoreV1(h.Db);
+            var approvals = new EngineeringBomMaterialStoreV1(h.Db);
+            await boms.Fence(true, default);
+            await approvals.Fence(default);
+            for (int i = 2; i <= 1001; i++)
+            {
+                var prior = head.Reference;
+                head = await boms.Append(BomRevise(head), first.ActorId, null, default);
+                await approvals.AddApproval(first with { Bom = head.Reference, OperationId = Guid.NewGuid(), Replaces = [prior] }, default);
+            }
+            await tx.CommitAsync();
+        }
+        var narrow = head.Body.MaterialScope! with { ValidFrom = "2090-01-01T00:00:00Z" };
+        await f.Owner.CommandAsync(BomRevise(head) with { Body = head.Body with { MaterialScope = narrow } });
+        var next = await f.Owner.ReadAsync(head.Reference.Id);
+        Assert.Equal("1002", next.Reference.Version);
+        async Task Conflict(EngineeringBomSnapshotV1 bom, params EngineeringSourceRefV1[] stale)
+        {
+            Assert.Equal("BOM_MATERIAL_SCOPE_CONFLICT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                () => f.Owner.DecideMaterialsAsync(MaterialDecision(bom) with { Replaces = stale }))).Message);
+        }
+        await Conflict(next, first.Bom);
+        await f.Owner.DecideMaterialsAsync(MaterialDecision(next) with { Replaces = [head.Reference] });
+        await f.Owner.CommandAsync(BomRevise(next) with { Body = head.Body });
+        var broad = await f.Owner.ReadAsync(head.Reference.Id);
+        await Conflict(broad, next.Reference);
+        await Conflict(broad, head.Reference);
+        await Conflict(broad, first.Bom, head.Reference, next.Reference);
+        await f.Owner.DecideMaterialsAsync(MaterialDecision(broad) with { Replaces = [head.Reference, next.Reference] });
+        var pinned = await MaterialOrder(h, f.ProductCode);
+        await f.Owner.DecideMaterialsAsync(MaterialDecision(broad, pinned));
+        Assert.Equal("1003", (await f.Owner.WorkOrderMaterialsAsync(pinned))!.Approval.Bom.Version);
     }
 
     [CurrentPermissionPostgresFact]
@@ -222,16 +348,37 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             LegacyMappingRef = mapping.Reference, LegacyDigest = legacy.Digest };
         var receipt = await owner.CommandAsync(command); var before = await owner.ReadAsync(command.BomId);
         var grants = await h.Db.Sys_RoleActions.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync();
+        var functionBefore = await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT to_regprocedure('cp6_engineering_bom_v1.check_material_work_order()') IS NOT NULL AS "Value"
+            """).SingleAsync();
+        Assert.False(functionBefore);
         await h.Db.GetService<IMigrator>().MigrateAsync();
-        Assert.Equal(before.OriginalJson, (await owner.ReadAsync(command.BomId)).OriginalJson);
+        var publicExecute = await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS (SELECT FROM pg_catalog.pg_proc p,
+              LATERAL pg_catalog.aclexplode(coalesce(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+              WHERE p.oid='cp6_engineering_bom_v1.check_material_work_order()'::regprocedure
+                AND a.grantee=0 AND a.privilege_type='EXECUTE') AS "Value"
+            """).SingleAsync();
+        Assert.False(publicExecute);
+        var after = await owner.ReadAsync(command.BomId);
+        Assert.Equal(before.OriginalJson, after.OriginalJson);
         Assert.DoesNotContain("materialScope", before.OriginalJson);
         Assert.Equal(legacy.Digest, before.Legacy!.Digest);
         Assert.Equal(row.Id, Assert.Single(before.Body.Occurrences).OccurrenceId);
         Assert.Equal(1234567890123.12345678m, (await h.Db.ProductMaterials.SingleAsync(x => x.Id == row.Id)).UnitUsage);
         h.Db.ChangeTracker.Clear();
         Assert.Equal(receipt, await owner.CommandAsync(command));
-        Assert.Equal(grants, await h.Db.Sys_RoleActions.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync());
+        var grantsAfter = await h.Db.Sys_RoleActions.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync();
+        Assert.Equal(grants, grantsAfter);
         Assert.Null(await owner.MaterialApprovalAsync(command.BomId, "1"));
+        if (Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT") is { } root)
+        {
+            await File.WriteAllTextAsync(Path.Combine(root, "wp0509-migration-before.json"), JsonSerializer.Serialize(new
+                { before.Reference, before.OriginalJson, before.Legacy, Receipt = receipt, Grants = grants, CheckFunctionExists = functionBefore }));
+            await File.WriteAllTextAsync(Path.Combine(root, "wp0509-migration-after.json"), JsonSerializer.Serialize(new
+                { after.Reference, after.OriginalJson, after.Legacy, Receipt = (await owner.OperationAsync(receipt.OperationId, false)).Result,
+                    Grants = grantsAfter, PublicExecute = publicExecute }));
+        }
         var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == "plm-engineering-bom");
         await h.Db.Sys_RoleActions.Where(x => x.MenuId == menu.MenuId && x.ActionCode == "query").ExecuteDeleteAsync();
         Assert.Equal(403, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.OperationAsync(command.OperationId, false))).Status);

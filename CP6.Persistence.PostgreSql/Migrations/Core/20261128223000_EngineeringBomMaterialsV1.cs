@@ -33,6 +33,7 @@ public sealed class EngineeringBomMaterialsV1 : Migration
           FOR EACH STATEMENT EXECUTE FUNCTION cp6_scope_authorization_v1.immutable();
         CREATE TRIGGER material_ref_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON cp6_engineering_bom_v1.work_order_material_refs
           FOR EACH STATEMENT EXECUTE FUNCTION cp6_scope_authorization_v1.immutable();
+        REVOKE EXECUTE ON FUNCTION cp6_engineering_bom_v1.check_material_work_order() FROM PUBLIC;
         REVOKE ALL ON cp6_engineering_bom_v1.material_approvals,cp6_engineering_bom_v1.work_order_material_refs FROM PUBLIC;
         """);
 

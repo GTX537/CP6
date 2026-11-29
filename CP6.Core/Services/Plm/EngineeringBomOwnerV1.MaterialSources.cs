@@ -43,14 +43,14 @@ public sealed partial class EngineeringBomOwnerV1
         var scope = body.MaterialScope ?? throw Error("BOM_MATERIAL_SCOPE_REQUIRED", 422);
         await EngineeringProductMappingService.HoldLegacyUsageAsync(db, root, scope.Mapping, body.ProductRef,
             body.SiteRef, body.RevisionOrigin, "BOM_MATERIAL_MAPPING_MISMATCH", ct);
-        var rules = await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, body.ProductRef, true, ct);
-        if (ConfigurationRuleValuesV1.Evaluate(rules, scope.Options).Status != "OPTIONS_VALIDATED")
+        await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, body.ProductRef, true, ct);
+        if (!bom.MaterialConfigurationQualified)
             throw Error("BOM_CONFIGURATION_NOT_QUALIFIED", 422);
 
         // 这里只裁决经营材料清单。原工程冻结、制造映射和工艺资格分别由各 Owner 决定。
         var findings = await Sources(root, body, true, ct, requireCurrentParent: false);
         if (findings.Any(f => f.Split(':', 2)[0] is not ("QUANTITY_APPLICATION_REVIEW_REQUIRED" or "ITEM_TECHNICAL_REVISION_REQUIRED"
-            or "APPLICABILITY_REVIEW_REQUIRED" or "SUBSTITUTION_APPROVAL_REQUIRED" or "MANUFACTURING_MAPPING_REVIEW_REQUIRED"
+            or "SUBSTITUTION_APPROVAL_REQUIRED" or "MANUFACTURING_MAPPING_REVIEW_REQUIRED"
             or "ROUTING_REVIEW_AND_FREEZE_REQUIRED"))) throw Error("BOM_MATERIAL_INPUT_INCOMPLETE", 422);
         if (bom.Legacy != null && !bom.Legacy.Rows.Select(row => row.GetProperty("Id").GetGuid()).ToHashSet()
             .SetEquals(body.Occurrences.Where(row => row.LegacyRowId.HasValue).Select(row => row.LegacyRowId!.Value)))
@@ -67,8 +67,8 @@ public sealed partial class EngineeringBomOwnerV1
         }
         foreach (var row in body.Occurrences)
         {
-            if (row.Applicability != "APPLIES" || row.ItemRef == null || row.UnitRef == null || row.Quantity == null
-                || row.ConfigurationCondition != "" && scope.Options.Length == 0 || row.SubstitutionRequirement != "" && row.Provided == null)
+            if (row.ItemRef == null || row.UnitRef == null || row.Quantity == null
+                || row.SubstitutionRequirement != "" && row.Provided == null)
                 throw Error("BOM_MATERIAL_INPUT_INCOMPLETE", 422);
             var ancestors = new HashSet<Guid> { scope.BusinessProduct.Id };
             for (var parent = row.ParentOccurrenceId; parent.HasValue; parent = byId[parent.Value].ParentOccurrenceId)

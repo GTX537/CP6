@@ -50,12 +50,56 @@ internal sealed class EngineeringBomMaterialStoreV1(CP6Context db)
             """, ct);
     }
 
-    internal Task<long[]> OtherApprovals(EngineeringSourceRefV1 bom, bool later, CancellationToken ct) =>
-        db.Database.SqlQuery<long>($"""
-            SELECT revision AS "Value" FROM cp6_engineering_bom_v1.material_approvals
-            WHERE tenant_id={db.CurrentTenantId} AND bom_id={bom.Id}
-              AND (CASE WHEN {later} THEN revision>{Revision(bom.Version)} ELSE revision<{Revision(bom.Version)} END)
+    internal sealed record ApprovalWindow(long Version, DateTimeOffset From, DateTimeOffset To);
+    private sealed record ScopeRow(long Version, string Options, string Starts, string Ends);
+
+    internal async Task<List<ApprovalWindow>> OverlappingWindows(EngineeringSourceRefV1 bom, BomMaterialScopeV1 scope,
+        bool later, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<ScopeRow>($"""
+            WITH scopes AS MATERIALIZED (
+              SELECT a.revision, convert_from(v.body_bytes,'UTF8')::jsonb->'body'->'materialScope' AS scope
+              FROM cp6_engineering_bom_v1.material_approvals a JOIN cp6_engineering_bom_v1.versions v
+                USING(tenant_id,bom_id,revision)
+              WHERE a.tenant_id={db.CurrentTenantId} AND a.bom_id={bom.Id}
+                AND CASE WHEN {later} THEN a.revision>{Revision(bom.Version)} ELSE a.revision<{Revision(bom.Version)} END)
+            SELECT revision AS "Version", scope->>'options' AS "Options", scope->>'validFrom' AS "Starts",
+              scope->>'validTo' AS "Ends" FROM scopes WHERE scope->'businessProduct'->>'id'={scope.BusinessProduct.Id.ToString()}
+                AND scope->>'workOrderBaseCode'={scope.WorkOrderBaseCode} AND scope->>'customerCode'={scope.CustomerCode}
             """).ToArrayAsync(ct);
+        var from = EngineeringBomValuesV1.MaterialTime(scope.ValidFrom);
+        var to = EngineeringBomValuesV1.MaterialTime(scope.ValidTo);
+        var windows = new List<ApprovalWindow>();
+        foreach (var row in rows)
+        {
+            var start = EngineeringBomValuesV1.MaterialTime(row.Starts);
+            var end = EngineeringBomValuesV1.MaterialTime(row.Ends);
+            if (end <= from || start >= to) continue;
+            var options = JsonSerializer.Deserialize<EngineeringOptionV1[]>(row.Options, EngineeringProductStoreV1.Json)
+                ?? throw Error("BOM_MATERIAL_ORIGINAL_UNAVAILABLE", 503);
+            if (EngineeringBomValuesV1.SameOptions(options, scope.Options))
+                windows.Add(new(row.Version, start < from ? from : start, end > to ? to : end));
+        }
+        return windows;
+    }
+
+    // 每两个相邻边界间有效的是覆盖该片段的最高版本。边界同刻统一处理，保持左闭右开。
+    internal static HashSet<long> EffectiveVersions(List<ApprovalWindow> windows)
+    {
+        var boundaries = windows.SelectMany(w => new[] { (At: w.From, w.Version, Starts: true), (At: w.To, w.Version, Starts: false) });
+        var active = new SortedSet<long>();
+        var effective = new HashSet<long>();
+        foreach (var boundary in boundaries.OrderBy(b => b.At).GroupBy(b => b.At))
+        {
+            foreach (var change in boundary)
+            {
+                if (change.Starts) active.Add(change.Version);
+                else active.Remove(change.Version);
+            }
+            if (active.Count != 0) effective.Add(active.Max);
+        }
+        return effective;
+    }
 
     internal sealed record PinRow(Guid BomId, long Revision, Guid OperationId, string WorkOrderNo,
         DateTimeOffset FixedAt, byte[] Options);

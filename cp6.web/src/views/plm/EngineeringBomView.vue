@@ -5,7 +5,7 @@
     <section v-if="pending"><p>上次保存结果尚未确认，请先恢复原操作。</p><button :disabled="busy" @click="recover(false)">查询原操作</button><button :disabled="busy" @click="recover(true)">结束未提交操作</button></section>
     <section><header><h2>结构目录</h2><button v-if="permissions.has('plm-engineering-bom:add')" :disabled="locked || !scope" @click="newBom">新建 BOM</button></header>
       <form class="inline" @submit.prevent="loadPage(1)"><label>名称<input v-model="search" aria-label="BOM搜索" :disabled="busy" maxlength="256" /></label><button :disabled="busy || !canRead">搜索</button></form>
-      <div class="scroll"><table><thead><tr><th>名称</th><th>视图</th><th>版本</th><th>位置数</th><th>操作</th></tr></thead><tbody><tr v-for="row in rows" :key="row.reference.id"><td>{{ row.body.name }}</td><td>{{ row.body.kind }}</td><td>{{ row.reference.version }}</td><td>{{ row.body.occurrences.length }}</td><td><button :disabled="busy" @click="open(row.reference.id)">打开 BOM</button></td></tr></tbody></table></div>
+      <div class="scroll"><table><thead><tr><th>名称</th><th>视图</th><th>版本</th><th>位置数</th><th>操作</th></tr></thead><tbody><tr v-for="row in rows" :key="row.reference.id"><td>{{ row.name }}</td><td>{{ row.kind }}</td><td>{{ row.reference.version }}</td><td>{{ row.count }}</td><td><button :disabled="busy" @click="open(row.reference.id)">打开 BOM</button></td></tr></tbody></table></div>
       <p v-if="!rows.length">当前范围内没有结构。</p><nav><button :disabled="busy || page === 1" @click="loadPage(page - 1)">上一页</button><span>第 {{ page }} 页</span><button :disabled="busy || rows.length < 20" @click="loadPage(page + 1)">下一页</button></nav>
     </section>
     <section v-if="editing"><h2>{{ current ? '修订结构' : '新建结构草稿' }}</h2><p>草稿尚未评审或冻结。材料、单位和替代关系的缺项必须明确处理。</p>
@@ -36,9 +36,18 @@
           <label>单位<select :value="line.unitRef ? key(line.unitRef) : ''" :aria-label="`位置单位 ${index + 1}`" @change="chooseUnit(line, ($event.target as HTMLSelectElement).value)"><option value="">单位待确认</option><option v-if="line.unitRef && !units.some(u => key(u.reference) === key(line.unitRef!))" :value="key(line.unitRef)">已保存单位 · v{{ line.unitRef.version }}</option><option v-for="u in units" :key="key(u.reference)" :value="key(u.reference)">{{ u.profile.code }} / {{ u.profile.dimensionKey }} · v{{ u.reference.version }}</option></select></label>
           <label>用量基准与依据<textarea v-model="line.quantityBasis" :aria-label="`用量依据 ${index + 1}`" maxlength="4000" /></label><label>损耗<input :value="line.loss ?? ''" :aria-label="`损耗 ${index + 1}`" inputmode="decimal" maxlength="2050" @input="line.loss = ($event.target as HTMLInputElement).value || null" /></label><label>损耗基准与依据<textarea v-model="line.lossBasis" maxlength="4000" /></label>
           <label>适用性<select v-model="line.applicability"><option value="UNKNOWN">待确定</option><option value="APPLIES">拟适用</option><option value="NOT_APPLICABLE">拟不适用</option></select></label><label>适用依据<textarea v-model="line.reason" :required="line.applicability === 'NOT_APPLICABLE'" maxlength="8000" /></label>
-          <label>配置条件<textarea v-model="line.configurationCondition" maxlength="4000" /></label><label>替代要求<textarea v-model="line.substitutionRequirement" maxlength="4000" /></label>
+          <label>待评审配置条件（自由文本）<textarea v-model="line.configurationCondition" maxlength="4000" /></label><label>替代要求<textarea v-model="line.substitutionRequirement" maxlength="4000" /></label>
           <label>投入工艺位置<select v-model="line.routingOccurrenceId" :aria-label="`投入工序 ${index + 1}`"><option :value="null">待确认</option><option v-if="line.routingOccurrenceId && !routeSteps.some(s => s.occurrenceId === line.routingOccurrenceId)" :value="line.routingOccurrenceId">原位置待核对</option><option v-for="s in routeSteps" :key="s.occurrenceId" :value="s.occurrenceId">{{ s.semanticOrder }} / {{ s.name }}</option></select></label>
           <label>说明<textarea v-model="line.note" :aria-label="`位置说明 ${index + 1}`" maxlength="8000" /></label></div>
+        <fieldset v-if="body.materialScope"><legend>此位置必须满足的配置选项</legend>
+          <ul><li v-for="(option, i) in line.requiredOptions" :key="option.name">{{ optionSummary([option]) }}
+            <button type="button" @click="line.requiredOptions?.splice(i, 1)">移除位置条件</button></li></ul>
+          <label>添加准确选项<select :aria-label="`位置配置选项 ${index + 1}`" :value="''" @change="addRequiredOption(line, $event)">
+            <option value="">请选择</option>
+            <option v-for="option in body.materialScope.options" :key="option.name" :value="option.name"
+              :disabled="line.requiredOptions?.some(o => o.name === option.name)">{{ optionSummary([option]) }}</option>
+          </select></label>
+        </fieldset>
         <BomProvidedMaterials v-if="body.materialScope" :line="line" :items="items" :units="units" />
       </article><button type="button" @click="addOccurrence">添加结构位置</button><button>保存 BOM 版本</button></fieldset></form>
     </section>
@@ -58,15 +67,15 @@
           <option v-if="history && !history.isCurrent" :value="history.reference.version">已读历史 v{{ history.reference.version }}</option>
         </select></label>
         <p v-if="selectedBom?.body.materialScope">本次所选配置：{{ optionSummary(selectedBom.body.materialScope.options) }}</p>
-        <button :disabled="busy || !selectedBom" @click="readApproval">查看该版材料批准</button>
+        <button :disabled="busy || !selectedBom || !canReadMaterials" @click="readApproval">查看该版材料批准</button>
         <label>材料决定依据<input v-model="decisionReason" maxlength="4000" :disabled="locked" /></label>
-        <label v-if="canApprove">明确替换的重叠批准版本（多个用逗号分隔）<input v-model="replacedVersions" :disabled="locked" /></label>
+        <label v-if="canApprove">窗口内仍有效的批准版本（多个用逗号分隔）<input v-model="replacedVersions" :disabled="locked" /></label>
         <button v-if="canApprove" :disabled="locked || !decisionReason || !canDecideCurrent" @click="decide('APPROVE')">批准该版完整材料和替代套件</button>
         <label>工单 UUID<input v-model.trim="workOrderId" :disabled="locked" @input="clearMaterialResult" /></label>
-        <button :disabled="busy || !workOrderId" @click="readPinned">读取工单固定引用</button>
+        <button :disabled="busy || !workOrderId || !canReadPinned" @click="readPinned">读取工单固定引用</button>
         <label v-if="canPin && selectedBom?.body.materialScope"><input v-model="confirmOptions" type="checkbox" />已核对工单采用所示准确配置</label>
-        <button v-if="canPin" :disabled="locked || !workOrderId || !confirmOptions || !decisionReason || !selectedBom?.body.materialScope" @click="decide('PIN')">固定工单材料引用</button>
-        <p v-if="pinned">工单 {{ pinned.workOrderNo }} · 固定于 {{ pinned.fixedAt }} · BOM {{ pinned.approval.bom.id }} v{{ pinned.approval.bom.version }}</p>
+        <button v-if="canPin" :disabled="locked || !workOrderId || !confirmOptions || !decisionReason || !selectedBom?.materialConfigurationQualified" @click="decide('PIN')">固定工单材料引用</button>
+        <p v-if="canReadPinned && pinned">工单 {{ pinned.workOrderNo }} · 固定于 {{ pinned.fixedAt }} · BOM {{ pinned.approval.bom.id }} v{{ pinned.approval.bom.version }}</p>
         <p v-if="materialResult">批准人 {{ materialResult.actorId }} · {{ materialResult.approvedAt }} · {{ materialResult.reason }}</p>
         <table v-if="materialResult"><thead><tr><th>位置与原需材料</th><th>实际提供材料</th><th>原用量及单位</th><th>换算用量及单位</th><th>换算损耗</th></tr></thead>
           <tbody v-for="row in materialResult.occurrences" :key="row.occurrenceId"><tr v-for="m in row.effectiveMaterials" :key="m.item.id">
@@ -99,7 +108,7 @@ import { usePermissionStore } from '@/stores/permission'
 const permissions = usePermissionStore(), canRead = computed(() => permissions.loaded && permissions.has('plm-engineering-bom:query'))
 const canWrite = computed(() => canRead.value && permissions.has(`plm-engineering-bom:${current.value ? 'edit' : 'add'}`))
 const busy = ref(false), error = ref(''), notice = ref(''), scope = ref<EngineeringScope | null>(null), pending = ref<PendingBom | null>(null), locked = computed(() => busy.value || !!pending.value)
-const rows = ref<BomSnapshot[]>([]), search = ref(''), page = ref(1), current = ref<BomSnapshot | null>(null), body = ref<BomBody | null>(null), editing = ref(false), id = ref(''), reason = ref('')
+const rows = ref<{ reference: EngineeringReference; name: string; kind: string; count: number }[]>([]), search = ref(''), page = ref(1), current = ref<BomSnapshot | null>(null), body = ref<BomBody | null>(null), editing = ref(false), id = ref(''), reason = ref('')
 const parentSearch = ref(''), parents = ref<RevisionSnapshot[]>([]), sites = ref<SourceChoice[]>([]), routes = ref<RoutingSnapshot[]>([]), items = ref<BomItemChoice[]>([]), units = ref<UomVersion[]>([])
 const itemKind = ref('BUSINESS'), itemSearch = ref(''), itemPage = ref(1), moreItems = ref(false), unitSearch = ref(''), unitPage = ref(1), moreUnits = ref(false)
 const usages = ref<BomUsage[]>([]), usageChoice = ref(''), usagePage = ref(1), usageQueried = ref(false)
@@ -107,14 +116,37 @@ const mappings = ref<MappingVersion[]>([]), mappingChoice = ref(''), preview = r
 const history = ref<BomSnapshot | null>(null), historyVersion = ref('1'), beforeVersion = ref('1'), afterVersion = ref('1'), diff = ref<RevisionDiff | null>(null)
 const workOrderId = ref(''), decisionReason = ref(''), decisionVersion = ref(''), replacedVersions = ref(''), confirmOptions = ref(false)
 const approval = ref<MaterialApproval | null>(null), pinned = ref<WorkOrderMaterials | null>(null)
-const materialResult = computed(() => pinned.value?.approval ?? approval.value)
+const materialSourceQueries = ['plm-engineering-revision:query', 'plm-engineering-product:query', 'erp-product:query',
+  'space-site:query', 'plm-configuration-rule:query', 'erp-uom-profile:query']
+const canReadMaterials = computed(() => canRead.value && materialSourceQueries.every(k => permissions.has(k))
+  && (!selectedBom.value?.body.routingRef || permissions.has('plm-engineering-routing:query')))
+const canReadPinned = computed(() => canReadMaterials.value && permissions.has('mes-work-order:query'))
+const materialResult = computed(() => canReadMaterials.value ? (canReadPinned.value ? pinned.value?.approval : null) ?? approval.value : null)
 const selectedBom = computed(() => current.value?.reference.version === decisionVersion.value ? current.value :
   history.value?.reference.version === decisionVersion.value ? history.value : null)
-const canApprove = computed(() => canWrite.value && permissions.has('plm-configuration-rule:approve'))
-const canPin = computed(() => canRead.value && permissions.has('mes-work-order:edit') && permissions.has('mes-work-order:query'))
-const canDecideCurrent = computed(() => !!selectedBom.value?.isCurrent && !!current.value?.body.materialScope &&
+const canApprove = computed(() => canReadMaterials.value && canWrite.value && permissions.has('plm-configuration-rule:approve'))
+const canPin = computed(() => canReadPinned.value && permissions.has('mes-work-order:edit'))
+const canDecideCurrent = computed(() => !!selectedBom.value?.isCurrent && !!current.value?.materialConfigurationQualified &&
   JSON.stringify(body.value) === JSON.stringify(current.value.body))
 function optionSummary(options: RevisionOption[]) { return options.map(o => `${o.name} = ${o.text ?? o.decimal ?? o.boolean}`).join('，') || '空选项集' }
+function addRequiredOption(line: BomOccurrence, event: Event) {
+  const select = event.target as HTMLSelectElement
+  const option = body.value?.materialScope?.options.find(o => o.name === select.value)
+  if (option && !line.requiredOptions?.some(o => o.name === option.name))
+    (line.requiredOptions ??= []).push(copy(option))
+  select.value = ''
+}
+function canSeeSnapshot(value: BomSnapshot) {
+  const { siteRef, routingRef, materialScope, occurrences } = value.body
+  return canRead.value && permissions.has('plm-engineering-revision:query') && permissions.has('plm-engineering-product:query')
+    && (!siteRef || permissions.has('space-site:query')) && (!routingRef || permissions.has('plm-engineering-routing:query'))
+    && (!materialScope || permissions.has('plm-configuration-rule:query'))
+    && (!(value.legacy || materialScope || occurrences.some(r => r.itemRef?.owner === 'Main.Erp.ProductIdentity.v1')) || permissions.has('erp-product:query'))
+    && (!occurrences.some(r => r.unitRef || r.provided?.length) || permissions.has('erp-uom-profile:query'))
+}
+function directory(values: BomSnapshot[]) {
+  return values.filter(canSeeSnapshot).map(({ reference, body }) => ({ reference, name: body.name, kind: body.kind, count: body.occurrences.length }))
+}
 function clearMaterialResult() { approval.value = null; pinned.value = null; confirmOptions.value = false }
 watch(current, value => { clearMaterialResult(); decisionVersion.value = value?.reference.version ?? ''; replacedVersions.value = ''; decisionReason.value = ''; workOrderId.value = '' }, { flush: 'sync' })
 const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T
@@ -126,7 +158,7 @@ function finding(s: string) {
   const code = s.split(':')[0] ?? s; return labels[code] || (code.endsWith('SOURCE_CHANGED') ? '引用来源已变化，请重新核对' : '来源或资格待核准')
 }
 function clearEditor() { current.value = null; body.value = null; editing.value = false; id.value = ''; reason.value = ''; parents.value = []; parentSearch.value = ''; sites.value = []; routes.value = []; items.value = []; units.value = []; usages.value = []; usageChoice.value = ''; usageQueried.value = false; mappings.value = []; mappingChoice.value = ''; preview.value = null; adopted.value = null; history.value = null; diff.value = null; itemSearch.value = ''; unitSearch.value = ''; moreItems.value = moreUnits.value = false }
-function clearPrivate() { clearEditor(); rows.value = []; search.value = ''; page.value = 1 }
+function clearPrivate() { clearMaterialResult(); clearEditor(); rows.value = []; search.value = ''; page.value = 1 }
 function syncPending() { pending.value = scope.value ? pendingBom(scope.value) : null }
 async function run(action: (check: () => void) => Promise<void>) {
   if (busy.value) return
@@ -137,9 +169,9 @@ async function run(action: (check: () => void) => Promise<void>) {
   catch (failure: any) { try { check(); const status = failure?.response?.status; if ([401, 403].includes(status)) clearPrivate(); error.value = [401, 403].includes(status) ? '当前无权读取结构或引用来源。' : status === 412 ? '结构或来源版本已变化，请查询原操作后重新核对。' : /^[A-Z][A-Z0-9_]+$/.test(failure?.response?.data?.message || '') ? '请核对输入、来源和原操作状态。' : failure?.message || '操作结果尚未确认。' } catch { /* Ignore old identity responses. */ } }
   finally { try { check(); syncPending(); busy.value = false } catch { if (live && epoch === generation) busy.value = false } }
 }
-function setCurrent(value: BomSnapshot) { clearEditor(); current.value = value; body.value = copy(value.body); editing.value = true; id.value = value.reference.id; afterVersion.value = value.reference.version }
-async function reload() { await run(async check => { clearPrivate(); scope.value = null; if (!permissions.loaded) await permissions.loadMyActions(); check(); if (!canRead.value) throw new Error('当前没有读取结构的权限。'); const s = result(await bomApi.scope()); check(); scope.value = s; const list = result(await bomApi.list()); check(); rows.value = list }) }
-async function loadPage(target: number) { await run(async check => { rows.value = []; const list = result(await bomApi.list(undefined, search.value, target)); check(); rows.value = list; page.value = target }) }
+function setCurrent(value: BomSnapshot) { clearEditor(); if (!canSeeSnapshot(value)) throw new Error('当前无权读取结构或引用来源。'); current.value = value; body.value = copy(value.body); editing.value = true; id.value = value.reference.id; afterVersion.value = value.reference.version }
+async function reload() { await run(async check => { clearPrivate(); scope.value = null; if (!permissions.loaded) await permissions.loadMyActions(); check(); if (!canRead.value) throw new Error('当前没有读取结构的权限。'); const s = result(await bomApi.scope()); check(); scope.value = s; const list = result(await bomApi.list()); check(); rows.value = directory(list) }) }
+async function loadPage(target: number) { await run(async check => { rows.value = []; const list = result(await bomApi.list(undefined, search.value, target)); check(); rows.value = directory(list); page.value = target }) }
 async function open(value: string) { await run(async check => { clearEditor(); const saved = result(await bomApi.read(value)); check(); if (saved.tenantId !== scope.value?.tenantId) throw new Error('租户已变化。'); setCurrent(saved) }) }
 function newBom() { if (locked.value) return; clearEditor(); editing.value = true; id.value = crypto.randomUUID() }
 async function findParents() { await run(async check => { parents.value = []; const values = result(await revisionApi.list(parentSearch.value)); check(); parents.value = values.filter(p => p.isCurrent && p.state === 'DRAFT' && p.draft.productRef && (!current.value || p.reference.id === current.value.body.revisionOrigin.id)) }) }
@@ -151,7 +183,7 @@ async function findRoutes() { const b = body.value; if (!b) return; await run(as
 function chooseRouting(selected: string) { if (!body.value) return; body.value.routingRef = selected ? copy(routes.value.find(r => key(r.reference) === selected)?.reference ?? body.value.routingRef) : null }
 async function findItems(target: number) { const kind = itemKind.value; await run(async check => { if (target === 1) { items.value = []; usages.value = []; usageChoice.value = ''; usageQueried.value = false } const values = result(await bomApi.items(kind, itemSearch.value, target)); check(); items.value.push(...values); itemPage.value = target; moreItems.value = values.length === 20 }) }
 function chooseItem(line: BomOccurrence, selected: string) { if (!selected) line.itemRef = null; else { const item = items.value.find(i => key(i.reference) === selected); if (item) line.itemRef = copy(item.reference) } }
-async function findUnits(target: number) { await run(async check => { if (target === 1) units.value = []; const values = result(await uomApi.list(unitSearch.value, target)); check(); units.value.push(...values.filter(u => u.isCurrent && u.profile.enabled)); unitPage.value = target; moreUnits.value = values.length === 20 }) }
+async function findUnits(target: number) { if (!canRead.value || !permissions.has('erp-uom-profile:query')) return; await run(async check => { if (target === 1) units.value = []; const values = result(await uomApi.list(unitSearch.value, target)); check(); units.value.push(...values.filter(u => u.isCurrent && u.profile.enabled)); unitPage.value = target; moreUnits.value = values.length === 20 }) }
 function chooseUnit(line: BomOccurrence, selected: string) { if (!selected) line.unitRef = null; else { const unit = units.value.find(u => key(u.reference) === selected); if (unit) line.unitRef = copy(unit.reference) } }
 async function findUsage(target: number) { const reference = items.value.find(i => key(i.reference) === usageChoice.value)?.reference; if (!reference) return; await run(async check => { usages.value = []; usageQueried.value = false; const values = result(await bomApi.whereUsed(reference, target)); check(); usages.value = values; usagePage.value = target; usageQueried.value = true }) }
 async function findMappings() { const product = body.value?.productRef; if (!product) return; await run(async check => { mappings.value = []; mappingChoice.value = ''; preview.value = null; const values = result(await engineeringApi.mappings(product.id)); check(); mappings.value = values.filter(m => m.canAdoptIdentitySite && key(m.candidate.engineeringRef) === key(product)) }) }
@@ -163,7 +195,9 @@ async function adoptMaterialScope() {
   await run(async check => {
     const revision = result(await revisionApi.read(draft.revisionOrigin.id, draft.revisionOrigin.version)); check()
     const configuration = revision.draft.configuration?.input
-    if (!configuration?.ruleRef || configuration.applicability !== 'APPLIES') throw new Error('请先在此工程修订上选择适用的配置规则和选项。')
+    const reviewed = revision.draft.configuration?.optionCheck
+    if (!configuration?.ruleRef || configuration.applicability !== 'APPLIES' || reviewed?.status !== 'OPTIONS_VALIDATED'
+      || key(reviewed.ruleRef) !== key(configuration.ruleRef) || revision.missing.includes('CONFIGURATION_RULE_CHANGED')) throw new Error('请先在此工程修订上选择适用的配置规则和选项。')
     draft.siteRef = copy(siteRef)
     draft.materialScope = { rule: copy(configuration.ruleRef), mapping: copy(mapping.reference), businessProduct: copy(businessRef!),
       workOrderBaseCode: draft.materialScope?.workOrderBaseCode ?? '', customerCode: draft.materialScope?.customerCode ?? '',
@@ -172,7 +206,7 @@ async function adoptMaterialScope() {
 }
 async function readApproval() {
   const bom = selectedBom.value
-  if (!bom) return
+  if (!bom || !canReadMaterials.value) return
   await run(async check => {
     clearMaterialResult()
     const response = await bomApi.approval(bom.reference.id, bom.reference.version); check()
@@ -183,6 +217,7 @@ async function readApproval() {
   })
 }
 async function readPinned() {
+  if (!canReadPinned.value) return
   const order = workOrderId.value.toLowerCase()
   await run(async check => {
     clearMaterialResult()
@@ -201,7 +236,7 @@ async function decide(action: 'APPROVE' | 'PIN') {
   await run(async check => {
     const guard = () => {
       check()
-      if (action === 'PIN' ? !canPin.value || !confirmOptions.value : !canApprove.value || !canDecideCurrent.value)
+      if (action === 'PIN' ? !canPin.value || !confirmOptions.value || !bom.materialConfigurationQualified : !canApprove.value || !canDecideCurrent.value)
         throw new Error('请重新核对当前权限、版本和配置。')
     }
     const replaces: EngineeringReference[] = []
@@ -224,17 +259,21 @@ async function decide(action: 'APPROVE' | 'PIN') {
 function adoptLegacy() { if (!body.value || !preview.value || locked.value || !canWrite.value) return; adopted.value = copy(preview.value); body.value.occurrences = copy(preview.value.suggestedOccurrences); body.value.siteRef = copy(mappings.value.find(m => key(m.reference) === key(preview.value!.mappingRef))?.candidate.siteRef ?? null); notice.value = '原件已放入草稿，请逐位置核对材料、单位和用量依据。' }
 async function save() { const s = scope.value, draft = body.value; if (!s || !draft || !canWrite.value || pending.value) return
   const command: Omit<BomCommand, 'operationId'> = { bomId: id.value, action: current.value ? 'REVISE' : 'CREATE', expectedVersion: current.value?.reference.version ?? null, expectedEtag: current.value?.etag ?? null, body: copy(draft), reason: reason.value, legacyMappingRef: adopted.value?.mappingRef ?? null, legacyDigest: adopted.value?.digest ?? null }
-  await run(async check => { const guard = () => { check(); if (!canWrite.value) throw new Error('当前无权保存结构。') }; await saveBom(s, command.bomId, guard, operationId => bomApi.save({ ...command, operationId })); check(); const saved = result(await bomApi.read(command.bomId)); check(); setCurrent(saved); rows.value = []; const values = result(await bomApi.list()); check(); rows.value = values; page.value = 1; notice.value = '结构版本已保存，评审与冻结仍待完成。' })
+  await run(async check => { const guard = () => { check(); if (!canWrite.value) throw new Error('当前无权保存结构。') }; await saveBom(s, command.bomId, guard, operationId => bomApi.save({ ...command, operationId })); check(); const saved = result(await bomApi.read(command.bomId)); check(); setCurrent(saved); rows.value = []; const values = result(await bomApi.list()); check(); rows.value = directory(values); page.value = 1; notice.value = '结构版本已保存，评审与冻结仍待完成。' })
 }
 async function recover(close: boolean) { const s = scope.value; if (!s) return; await run(async check => { const original = await resolveBom(s, close, check); check(); if (original.state === 'COMMITTED') clearEditor(); notice.value = original.state === 'COMMITTED' ? '原操作已提交，请重新打开结构。' : original.state === 'CLOSED' ? '原操作已结束，可以继续编辑。' : '结果仍未知，请继续查询或结束未提交操作。' }) }
-async function readHistory() { const value = current.value; if (!value) return; await run(async check => { history.value = null; const saved = result(await bomApi.read(value.reference.id, historyVersion.value)); check(); history.value = saved }) }
+async function readHistory() { const value = current.value; if (!value) return; await run(async check => { history.value = null; const saved = result(await bomApi.read(value.reference.id, historyVersion.value)); check(); if (canSeeSnapshot(saved)) history.value = saved }) }
 async function readDiff() { const value = current.value; if (!value) return; await run(async check => { diff.value = null; const saved = result(await bomApi.diff(value.reference.id, beforeVersion.value, afterVersion.value)); check(); diff.value = saved }) }
 function clear() { generation++; busy.value = false; clearPrivate(); scope.value = null; pending.value = null; error.value = ''; notice.value = '' }
 function identityChanged() { clear(); if (authenticationCanRead()) void reload() }
 function storage(e: StorageEvent) { if (e.key?.startsWith('cp6_engineering_bom_operation_v1:')) { try { syncPending() } catch { error.value = '原操作记录异常，请保留记录。' } } }
-watch(canRead, allowed => { if (!allowed) clear() })
-onMounted(() => { window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener('storage', storage); void reload() })
-onBeforeUnmount(() => { live = false; generation++; clearPrivate(); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener('storage', storage) })
+const sourceQueries = [...materialSourceQueries, 'plm-engineering-bom:query', 'mes-work-order:query', 'plm-engineering-routing:query']
+watch(() => sourceQueries.map(k => permissions.loaded && permissions.has(k)), (current, previous) => {
+  if (previous.some((held, i) => held && !current[i])) clear()
+}, { flush: 'sync' })
+const authorityEvent = 'cp6-workspace-authority-changed'
+onMounted(() => { window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener(authorityEvent, identityChanged); window.addEventListener('storage', storage); void reload() })
+onBeforeUnmount(() => { live = false; generation++; clearPrivate(); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener(authorityEvent, identityChanged); window.removeEventListener('storage', storage) })
 </script>
 <style scoped>
 .bom-page{display:grid;gap:18px;padding:24px;color:var(--el-text-color-primary)}header,.inline,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}section,.occurrence{padding:18px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color)}.occurrence{margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}label{display:grid;gap:6px;margin:8px 0}input,select,textarea,button{font:inherit;padding:8px;border:1px solid var(--el-border-color);border-radius:4px;color:inherit;background:var(--el-bg-color);max-width:100%;box-sizing:border-box}button{margin:4px;cursor:pointer}button:disabled{opacity:.5;cursor:default}fieldset{border:0;padding:0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:12px;border-bottom:1px solid var(--el-border-color)}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}[role=alert]{color:var(--el-color-danger)}:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}@media(max-width:600px){.bom-page{padding:12px}section,.occurrence{padding:12px}}

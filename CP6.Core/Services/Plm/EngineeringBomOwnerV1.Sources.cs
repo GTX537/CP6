@@ -88,16 +88,18 @@ public sealed partial class EngineeringBomOwnerV1
         }
         if (body.MaterialScope is { } scope)
         {
-            if (parent.Draft.Configuration is { } configuration && (configuration.Input.Applicability != "APPLIES"
-                || configuration.Input.RuleRef != scope.Rule || !SameOptions(configuration.Input.Options, scope.Options)))
-                findings.Add("MATERIAL_CONFIGURATION_MISMATCH");
             var mapping = await EngineeringProductMappingService.ReadProductMappingAsync(db,
                 await root.SourceAsync(OperationsOwnerV1.Product, ct), scope.Mapping, scope.BusinessProduct, ct);
             if (mapping.Candidate.EngineeringRef != product || mapping.Candidate.SiteRef != body.SiteRef)
                 throw Error("BOM_MATERIAL_MAPPING_MISMATCH", 422);
             var rule = await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, product, false, ct);
             if (rule.Body.ProductRef != product) throw Error("CONFIGURATION_RULE_PRODUCT_MISMATCH", 422);
-            if (!mapping.CanAdoptIdentitySite || !rule.IsActive || rule.State != "APPROVED")
+            if (parent.Draft.Configuration is not { Input: { Applicability: "APPLIES" } configuration,
+                    OptionCheck: { Status: "OPTIONS_VALIDATED" } check }
+                || configuration.RuleRef != scope.Rule || check.RuleRef != scope.Rule
+                || !EngineeringBomValuesV1.SameOptions(configuration.Options, scope.Options))
+                findings.Add("MATERIAL_CONFIGURATION_MISMATCH");
+            if (!mapping.CanAdoptIdentitySite || !rule.IsActive || rule.State != "APPROVED" || rule.Missing?.Length != 0)
                 findings.Add("MATERIAL_SCOPE_SOURCE_CHANGED");
             var provided = body.Occurrences.SelectMany(row => row.Provided ?? []).ToArray();
             foreach (var item in provided.Select(p => p.Item).Distinct())

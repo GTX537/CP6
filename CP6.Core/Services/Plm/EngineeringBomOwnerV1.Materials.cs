@@ -21,7 +21,7 @@ public sealed partial class EngineeringBomOwnerV1
         if (command.Options != null) ConfigurationRuleValuesV1.Options(command.Options);
         if (command.Replaces != null)
         {
-            if (command.Action != "APPROVE" || command.Replaces.Length > 1000 || command.Replaces.Distinct().Count() != command.Replaces.Length)
+            if (command.Action != "APPROVE" || command.Replaces.Distinct().Count() != command.Replaces.Length)
                 throw Error("BOM_MATERIAL_SUPERSESSION_INVALID", 400);
             foreach (var prior in command.Replaces) EngineeringBomValuesV1.Ref(prior);
         }
@@ -42,7 +42,7 @@ public sealed partial class EngineeringBomOwnerV1
             var scope = bom.Body.MaterialScope ?? throw Error("BOM_MATERIAL_SCOPE_REQUIRED", 422);
             var approval = await store.Approval(bom.Reference, token);
             if (command.WorkOrderId is Guid order)
-                await PinMaterials(access, boms, store, bom, scope, approval, command, order, token);
+                await PinMaterials(access, store, bom, scope, approval, command, order, token);
             else
                 await ApproveMaterials(access, boms, store, bom, scope, approval, command, token);
             var result = new EngineeringBomResultV1(command.OperationId, command.WorkOrderId.HasValue ? "BOM_MATERIAL_PIN" : "BOM_MATERIAL_APPROVAL",
@@ -58,7 +58,7 @@ public sealed partial class EngineeringBomOwnerV1
         });
     }
 
-    private async Task PinMaterials(OperationsAccessV1 access, EngineeringBomStoreV1 boms, EngineeringBomMaterialStoreV1 store,
+    private async Task PinMaterials(OperationsAccessV1 access, EngineeringBomMaterialStoreV1 store,
         EngineeringBomSnapshotV1 bom, BomMaterialScopeV1 scope, BomMaterialApprovalV1? approval, BomMaterialDecisionV1 command,
         Guid order, CancellationToken token)
     {
@@ -73,14 +73,11 @@ public sealed partial class EngineeringBomOwnerV1
         var evidence = await MaterialEvidence(access, bom, token);
         if (!EngineeringProductStoreV1.Encode(evidence).AsSpan().SequenceEqual(EngineeringProductStoreV1.Encode(approval.Occurrences)))
             throw Error("BOM_MATERIAL_EVIDENCE_CHANGED", 412);
-        var newerScopes = new List<BomMaterialScopeV1>();
-        foreach (var version in await store.OtherApprovals(bom.Reference, true, token))
-            newerScopes.Add((await boms.Read(bom.Reference.Id, version, token)).Body.MaterialScope
-                ?? throw Error("BOM_MATERIAL_ORIGINAL_UNAVAILABLE", 503));
+        var successors = await store.OverlappingWindows(bom.Reference, scope, true, token);
         void CheckWindow(DateTimeOffset at)
         {
             if (!Matches(scope, work, command.Options!, at)) throw Error("BOM_MATERIAL_OUT_OF_SCOPE", 422);
-            if (newerScopes.Any(next => next.BusinessProduct.Id == scope.BusinessProduct.Id && Matches(next, work, command.Options!, at)))
+            if (successors.Any(window => window.From <= at && at < window.To))
                 throw Error("BOM_MATERIAL_SUCCESSOR_APPLIES", 412);
         }
         var at = DateTimeOffset.UtcNow;
@@ -102,22 +99,14 @@ public sealed partial class EngineeringBomOwnerV1
         if (!bom.IsCurrent) throw Error("BOM_VERSION_CHANGED", 412);
         if (approval != null) throw Error("BOM_MATERIAL_ALREADY_APPROVED", 409);
         var overlapping = new HashSet<EngineeringSourceRefV1>();
-        foreach (var version in await store.OtherApprovals(bom.Reference, false, token))
+        var windows = await store.OverlappingWindows(bom.Reference, scope, false, token);
+        foreach (var version in EngineeringBomMaterialStoreV1.EffectiveVersions(windows))
         {
-            var prior = await boms.Read(bom.Reference.Id, version, token);
-            var priorScope = prior.Body.MaterialScope ?? throw Error("BOM_MATERIAL_ORIGINAL_UNAVAILABLE", 503);
-            if (priorScope.BusinessProduct.Id == scope.BusinessProduct.Id && priorScope.WorkOrderBaseCode == scope.WorkOrderBaseCode
-                && priorScope.CustomerCode == scope.CustomerCode
-                && SameOptions(priorScope.Options, scope.Options)
-                && EngineeringBomValuesV1.MaterialTime(priorScope.ValidFrom) < EngineeringBomValuesV1.MaterialTime(scope.ValidTo)
-                && EngineeringBomValuesV1.MaterialTime(scope.ValidFrom) < EngineeringBomValuesV1.MaterialTime(priorScope.ValidTo))
-            {
-                await Observe(access, prior, token);
-                var priorDecider = await access.ActionAsync(OperationsOwnerV1.ConfigurationRule, "approve", token);
-                await priorDecider.RequireConfigurationRule(priorScope.Rule.Id, token);
-                priorDecider.AtCommit(t => priorDecider.RequireConfigurationRule(priorScope.Rule.Id, t));
-                overlapping.Add(prior.Reference);
-            }
+            var prior = await Observe(access, await boms.Read(bom.Reference.Id, version, token), token);
+            var ruleId = prior.Body.MaterialScope!.Rule.Id;
+            await decider.RequireConfigurationRule(ruleId, token);
+            decider.AtCommit(t => decider.RequireConfigurationRule(ruleId, t));
+            overlapping.Add(prior.Reference);
         }
         if (!overlapping.SetEquals(command.Replaces ?? [])) throw Error("BOM_MATERIAL_SCOPE_CONFLICT", 409);
         var evidence = await MaterialEvidence(access, bom, token);
@@ -128,10 +117,7 @@ public sealed partial class EngineeringBomOwnerV1
     internal static bool Matches(BomMaterialScopeV1 scope, WorkOrder work, EngineeringOptionV1[] options, DateTimeOffset at) =>
         scope.WorkOrderBaseCode == work.BaseCd && scope.CustomerCode == work.CustomerCd &&
         EngineeringBomValuesV1.MaterialTime(scope.ValidFrom) <= at && at < EngineeringBomValuesV1.MaterialTime(scope.ValidTo) &&
-        SameOptions(scope.Options, options);
-
-    private static bool SameOptions(EngineeringOptionV1[] left, EngineeringOptionV1[] right) =>
-        left.Length == right.Length && left.All(required => right.Any(value => ConfigurationRuleValuesV1.Same(value, required)));
+        EngineeringBomValuesV1.SameOptions(scope.Options, options);
 
     private static async Task<WorkOrder> ReadMaterialOrder(OperationsAccessV1 root, Guid id, bool write, CancellationToken ct)
     {
