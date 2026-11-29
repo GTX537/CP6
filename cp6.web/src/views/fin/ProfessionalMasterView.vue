@@ -1,7 +1,7 @@
 <template>
   <main>
     <header><h2>税码与成本中心</h2><router-link to="/fin/account">会计科目</router-link></header>
-    <nav aria-label="资料类型"><button v-for="k in kinds" :key="k" :aria-pressed="kind === k" @click="switchKind(k)">{{ names[k] }}</button></nav>
+    <nav aria-label="资料类型"><router-link v-for="k in kinds" :key="k" :to="paths[k]">{{ names[k] }}</router-link></nav>
     <p v-if="!can('view')">当前没有此类资料的读取权限。</p>
     <template v-else>
       <label>法人及账套<select v-model="context" :disabled="busy" @change="openBook"><option value="">请选择账套</option>
@@ -96,6 +96,7 @@ import ProfessionalMasterContent from './ProfessionalMasterContent.vue'
 
 const permission = usePermissionStore()
 const kinds = ['tax','center'] as const, names = { tax:'税码', center:'成本中心' }
+const paths = { tax: '/fin/master/tax-codes', center: '/fin/master/cost-centers' }
 const props = defineProps<{initialKind?: MasterKind}>()
 const kind = ref<MasterKind>(props.initialKind ?? 'tax'), context = ref(''), choices = ref<GlChoice[]>([]), snapshot = ref<GlSnapshot>()
 const api = computed(() => professionalMaster(kind.value,context.value))
@@ -156,8 +157,8 @@ async function board(live: () => boolean) {
   if (!live()) return
   snapshot.value = data; date.value = data.businessDate
   const saved = data.canReadDetails ? sessionStorage.getItem(slot.value) : null
-  const original = saved ? JSON.parse(saved) as Command | {operationRef:string} : undefined
-  pending.value = original && 'kind' in original ? original : undefined
+  const original = saved ? JSON.parse(saved) as Command | {operationRef:string; kind?:never} : undefined
+  pending.value = original?.kind !== undefined ? original : undefined
   lookup.value = data.canReadHistory ? original?.operationRef ?? '' : ''
   if (pending.value?.rootId && data.canReadDetails) {
     const head = await api.value.detail(pending.value.rootId)
@@ -217,6 +218,7 @@ function saveDraft(code: string, body: Body, activate: boolean, why: string) {
 function confirm() { if (action.value && !locked.value && writable(action.value) && reason.value) void send(make(action.value,reason.value),false) }
 function removePending() { sessionStorage.removeItem(slot.value); pending.value = undefined; unobserved.value = false }
 async function send(cmd: Command, retry: boolean) {
+  if (cmd.rootId && detail.value?.rootId !== cmd.rootId) return
   if (!writable(cmd.kind) || (retry ? pending.value?.operationRef !== cmd.operationRef : !!pending.value)) return
   return run(async live => {
     if (!retry) { sessionStorage.setItem(slot.value,JSON.stringify(cmd)); pending.value = cmd }

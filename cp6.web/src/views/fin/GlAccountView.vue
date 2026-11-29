@@ -208,6 +208,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { usePermissionStore } from '@/stores/permission'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { glWorkflow, type GlChoice, type GlCommand, type GlContent, type GlDetail, type GlHistory, type GlHistoryRevision,
@@ -280,6 +281,7 @@ const templateTo = ref('')
 const legacyRows = ref<GlLegacyRow[]>([])
 const legacySelected = ref<string[]>([])
 
+const permissions = usePermissionStore()
 const slot = 'cp6-fin-gl-operation-pending'
 type Pending = { identity: string; scope: string; command: GlCommand }
 const pending = ref<Pending>()
@@ -318,6 +320,10 @@ function resetDetail() {
 }
 function identityChanged(event: Event) {
   if (event.type !== 'cp6-workspace-authority-changed' && identity === identityStamp()) return
+  refreshAuthority()
+}
+function refreshAuthority() {
+  keepOnlyOriginalKey()
   identity = identityStamp()
   epoch++
   choices.value = []
@@ -332,11 +338,25 @@ function identityChanged(event: Event) {
   if (localStorage.getItem('cp6_authed') === '1') void refreshBooks()
 }
 
-function restorePending() {
+type OriginalLocator = { identity: string; scope: string; operationRef: string }
+function savedOperation(): Pending | OriginalLocator | undefined {
   const stored = sessionStorage.getItem(slot)
-  if (!stored) return
-  const saved = JSON.parse(stored) as Pending
-  if (saved.identity === identity && saved.scope && saved.command?.operationRef) pending.value = saved
+  return stored ? JSON.parse(stored) : undefined
+}
+function keepOnlyOriginalKey() {
+  const saved = savedOperation()
+  if (saved && 'command' in saved) {
+    const locator: OriginalLocator = { identity: saved.identity, scope: saved.scope, operationRef: saved.command.operationRef }
+    sessionStorage.setItem(slot, JSON.stringify(locator))
+  }
+  pending.value = undefined
+}
+watch(() => permissions.loaded ? [...permissions.actionKeys] : [], (current, previous) => {
+  if (previous.some(key => !current.includes(key))) refreshAuthority()
+}, { flush: 'sync' })
+function restorePending() {
+  const saved = savedOperation()
+  pending.value = saved?.identity === identity && saved.scope && 'command' in saved ? saved : undefined
 }
 function clearPending() {
   sessionStorage.removeItem(slot)
@@ -389,7 +409,11 @@ async function loadBoard(active: () => boolean, root?: string | null) {
   const board = await glWorkflow.roots(choice.contextToken)
   if (!active()) return
   snapshot.value = board
-  if (root) {
+  if (!board.canReadDetails || !board.canReadHistory) keepOnlyOriginalKey()
+  const saved = savedOperation()
+  if (board.canReadHistory && saved?.identity === identity && saved.scope === selected.value && 'operationRef' in saved)
+    manualOriginalKey.value = saved.operationRef
+  if (root && board.canReadDetails) {
     const result = await glWorkflow.detail(choice.contextToken, root)
     if (active()) detail.value = result
   }
@@ -416,14 +440,17 @@ async function complete(original: GlReceipt, active: () => boolean) {
 }
 async function readOriginal(active: () => boolean) {
   const saved = pending.value
-  if (!saved || !book.value || saved.scope !== selected.value) return
+  if (!saved || !book.value || !snapshot.value?.canReadHistory || saved.scope !== selected.value) return
   const original = await glWorkflow.original(book.value.contextToken, saved.command.operationRef)
   if (!active()) return
-  if (original.kind === 'NOT_OBSERVED') pendingUnobserved.value = true
-  else await complete(original, active)
+  if (original.kind === 'NOT_OBSERVED') {
+    pendingUnobserved.value = true
+    if (saved.command.rootId) await loadBoard(active, saved.command.rootId)
+  } else await complete(original, active)
 }
 function recover() { return reading(readOriginal) }
 function manualOriginal() {
+  if (!snapshot.value?.canReadHistory || !book.value) return
   return reading(async active => {
     manualOriginalResult.value = ''
     const result = await glWorkflow.original(book.value!.contextToken, manualOriginalKey.value)
@@ -442,8 +469,8 @@ function retry() {
 function perform(command: GlCommand, initial = true) {
   if (!book.value || (initial && pending.value)) return
   const allowed = command.kind === 'create' ? snapshot.value?.canCreate
-    : command.kind === 'import-template' ? snapshot.value?.canImport : detail.value?.allowedActions.includes(command.kind)
-  if (initial && !allowed) return
+    : command.kind === 'import-template' ? snapshot.value?.canImport : detail.value?.rootId === command.rootId && detail.value?.allowedActions.includes(command.kind)
+  if (!allowed) return
   return reading(async active => {
     if (initial) {
       const frozen: Pending = { identity, scope: selected.value, command: JSON.parse(JSON.stringify(command)) }

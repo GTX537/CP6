@@ -62,6 +62,9 @@ public class ArInvoiceService : IArInvoiceService
         var native = _db.Database.IsNpgsql();
         if (native && frozenTaxes is null && await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
             return FinResult.Fail("TAX_VERSION_REQUIRED");
+        if (native && invoice.Lines.Any(line => line.CostCenterId.GetValueOrDefault() != Guid.Empty) &&
+            await FinanceLegacyMasterGateV1.Registered(_db, FinanceMasterRulesV1.Center))
+            return FinResult.Fail("COST_CENTER_VERSION_REQUIRED");
         // 历史 Guid.Empty 是该旧接口约定的可空维度；任何非空未知税码均拒绝。
         if (native && taxIds.Any(id => id != Guid.Empty && (!taxes.TryGetValue(id,out var taxCode) || !taxCode.IsActive)))
             return FinResult.Fail("E-FIN-205");

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import { usePermissionStore } from '@/stores/permission'
 import View from './ProfessionalMasterView.vue'
@@ -22,9 +23,20 @@ const actions = ['fin-account:tax-view','fin-account:tax-add','fin-account:tax-h
 let view: VueWrapper
 const button = (name: string) => view.findAll('button').find(el => el.text() === name)!
 const field = (name: string) => view.findAll('label').find(el => el.text().startsWith(name))!.get('input,select')
-async function click(name: string) { await button(name).trigger('click'); await flushPromises() }
+async function click(name: string) {
+  const target = button(name) ?? view.findAll('nav a').find(link => link.text() === name)!
+  await target.trigger('click')
+  await flushPromises()
+}
 async function start() {
-  view = mount(View, {global:{stubs:{RouterLink:true}}})
+  const router = createRouter({ history:createMemoryHistory(), routes:[
+    {path:'/fin/master/tax-codes', component:View},
+    {path:'/fin/master/cost-centers', component:View, props:{initialKind:'center'}},
+    {path:'/fin/account', redirect:'/fin/master/tax-codes'},
+  ] })
+  await router.push('/fin/master/tax-codes')
+  await router.isReady()
+  view = mount(RouterView, {global:{plugins:[router]}})
   await flushPromises()
 }
 beforeEach(() => {
@@ -95,7 +107,9 @@ it('部门与设备分开选源，提交固定设备身份、版本与摘要', a
   const source = {owner:'Main.Mes.ResourceSource.v1',id:'machine',version:'2',digest:'1'.repeat(64),purpose:'COST_ATTRIBUTION'}
   api.sources.mockResolvedValue([{name:'模拟设备',source,occurrenceId:null}])
   api.execute.mockResolvedValue({kind:'DRAFT_CREATED',operationRef:'key',scopeRevision:9})
-  await start(); await click('成本中心'); await click('新建成本中心')
+  await start(); await click('成本中心')
+  expect(view.get('nav a[aria-current="page"]').attributes('href')).toBe('/fin/master/cost-centers')
+  await click('新建成本中心')
   await field('中心类型').setValue('DEPARTMENT')
   await flushPromises()
   expect(api.sources).not.toHaveBeenCalled()

@@ -131,6 +131,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command = new TaxInvoiceCommandV1(Guid.NewGuid(), head.GetProperty("scopeRevision").GetInt64(),
             "SIM-BP","SIM-INV",date,date,"CNY",1m,[new(root,version,"SIM-J","SIM-C",123.45m,account.Id)]);
         var api = "api/fin/ap/invoice/professional-drafts";
+        await GlReject(maker,api,command with {OperationRef=Guid.NewGuid(),
+            Lines=[command.Lines[0] with {JurisdictionKey="SIM-OTHER"}]},HttpStatusCode.UnprocessableEntity,"TAX_USE_DENIED");
         var saved = await maker.Write(api,command);
         Assert.Equal("135.80",saved.GetProperty("grossAmount").GetString());
         Assert.Equal(version,saved.GetProperty("lines")[0].GetProperty("versionId").GetGuid());
@@ -202,6 +204,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Empty((await maker.Read("api/fin/cost-center?includeInactive=true")).GetProperty("data").EnumerateArray());
         var source=new FinancialSourceRefV1(machine.Reference.Owner,machine.Reference.Id,machine.Reference.Version,
             machine.Reference.Digest,"COST_ATTRIBUTION");
+        var ap=new ApInvoiceService(h.Db,null!,new FinSequenceService(h.Db));
+        var ar=new ArInvoiceService(h.Db,null!,null!,new FinSequenceService(h.Db));
+        var apResult=await ap.CreateAsync(new ApInvoice {SupplierId="SIM-CENTER",Lines=[new() {CostCenterId=legacyCenter.Id,Amount=1m}]},"SIM");
+        var arResult=await ar.CreateAsync(new ArInvoice {CustomerId="SIM-CENTER",Lines=[new() {CostCenterId=legacyCenter.Id,Amount=1m}]},"SIM");
+        Assert.Equal("COST_CENTER_VERSION_REQUIRED",apResult.Code);
+        Assert.Equal("COST_CENTER_VERSION_REQUIRED",arResult.Code);
+        foreach (var table in new[] {"Fin_ApInvoiceLine","Fin_ArInvoiceLine","Fin_BudgetLine","Fin_DepreciationEntry"})
+        {
+            // 私有合成库验证插入门先于未提供的其余业务字段生效。
+            var denied=await Assert.ThrowsAsync<PostgresException>(()=>h.Db.Database.ExecuteSqlRawAsync(
+                "INSERT INTO public.\""+table+"\"(\"TenantId\",\"CostCenterId\") VALUES({0},{1})",h.Tenant,legacyCenter.Id));
+            Assert.Equal("23514",denied.SqlState);
+            Assert.Equal("COST_CENTER_VERSION_REQUIRED",denied.MessageText);
+        }
         var deptChoice=Assert.Single((await maker.Read($"/professional-options?centerType=DEPARTMENT&date={GlBusinessDay:yyyy-MM-dd}")).EnumerateArray());
         var deptSource=deptChoice.GetProperty("source").Deserialize<FinancialSourceRefV1>(JsonSerializerOptions.Web);
         var deptBody=new CostCenterContentV1("模拟部门中心","DEPARTMENT",null,deptSource,null,GlBusinessDay,null);
@@ -212,6 +228,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var absent=await GlCreate(maker,"SIM-UNPROVEN-"+type,deptBody with {CenterType=type,Source=null},true);
             await GlReject(maker,"/commands",GlInput(await maker.Head(absent),"submit",absent),HttpStatusCode.UnprocessableEntity,"CENTER_SOURCE_UNPROVEN");
         }
+        var foreignLedger=Guid.NewGuid();
+        var foreignRoot=Guid.NewGuid();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
+              SELECT tenant_id,{foreignLedger},environment_id,mode,'SIM-OTHER-LEGAL','SIM-OTHER-BOOK',currency,business_date
+              FROM cp6_fin_mfg_v1.ledgers WHERE id={actors.Ledger};
+            INSERT INTO cp6_fin_gl_v1.books(tenant_id,ledger_id,scheme,basis_key,roles,currencies,professional_available,policy_from)
+              SELECT tenant_id,{foreignLedger},scheme,basis_key,roles,currencies,professional_available,policy_from
+              FROM cp6_fin_gl_v1.books WHERE ledger_id={actors.Ledger};
+            INSERT INTO cp6_fin_gl_v1.roots(tenant_id,ledger_id,id,code,master_kind)
+              VALUES({h.Tenant},{foreignLedger},{foreignRoot},'SIM-FOREIGN','COST_CENTER')
+            """);
+        await GlReject(maker,"/commands",GlInput(await maker.Read("/roots"),"create",content:deptBody with {ParentRootId=foreignRoot},
+            code:"SIM-FOREIGN-HIERARCHY",activate:true),HttpStatusCode.NotFound,"NOT_FOUND_OR_NOT_VISIBLE");
+        var firstDraft=await GlCreate(maker,"sim-first-draft",deptBody,true);
+        var childDraft=await GlCreate(maker,"sim-child-draft",deptBody with {ParentRootId=firstDraft},true);
+        foreach (var invalidParent in new[] {firstDraft,childDraft})
+            await GlReject(maker,"/commands",GlInput(await maker.Head(firstDraft),"revise",firstDraft,
+                deptBody with {ParentRootId=invalidParent},activate:true),HttpStatusCode.UnprocessableEntity,"PARENT_CYCLE");
         var department=await GlCreate(maker,"sim-department",deptBody,true);
         await GlReject(maker,"/commands",GlInput(await maker.Head(department),"revise",department,deptBody with {ParentRootId=department},activate:true),
             HttpStatusCode.UnprocessableEntity,"PARENT_CYCLE");
@@ -299,11 +334,36 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             INSERT INTO cp6_fin_gl_v1.tax_policies VALUES({h.Tenant},{actors.Ledger},{id},'OUTPUT',false,'0.000000',
                 'J','EXEMPT',ARRAY['AR_OUTPUT'],daterange({GlBusinessDay},null,'[)'),true)
             """);
-        await GlRelease(maker,checker,root);
+        foreach (var (code,mismatch) in new[] {
+            ("SIM-RATE-MISMATCH",draft with {Rate="0.010000"}),
+            ("SIM-PURPOSE-MISMATCH",draft with {AllowedUses=["AR_OUTPUT","SALES_QUOTE"]}) })
+        {
+            var invalidRoot=await GlCreate(maker,code,mismatch,true);
+            await GlReject(maker,"/commands",GlInput(await maker.Head(invalidRoot),"submit",invalidRoot),
+                HttpStatusCode.UnprocessableEntity,"TAX_POLICY_UNPROVEN");
+        }
+        await GlStep(maker,root,"submit");
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_fin_gl_v1.tax_policies SET enabled=false WHERE id={id}");
+        await GlReject(checker,"/commands",GlInput(await checker.Head(root),"approve",root),
+            HttpStatusCode.UnprocessableEntity,"TAX_POLICY_UNPROVEN");
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_fin_gl_v1.tax_policies SET enabled=true WHERE id={id}");
+        await GlStep(checker,root,"approve");
+        var approved=await checker.Head(root);
+        var preview=await GlPreview(checker,root,approved);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_fin_gl_v1.tax_policies SET enabled=false WHERE id={id}");
+        await GlReject(checker,"/commands",GlInput(approved,"publish",root,previewId:preview.GetProperty("previewId").GetGuid()),
+            HttpStatusCode.UnprocessableEntity,"TAX_POLICY_UNPROVEN");
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_fin_gl_v1.tax_policies SET enabled=true WHERE id={id}");
+        approved=await checker.Head(root);
+        preview=await GlPreview(checker,root,approved);
+        await checker.Write("/commands",GlInput(approved,"publish",root,previewId:preview.GetProperty("previewId").GetGuid()));
         var head=await maker.Head(root);
         var line=new InvoiceTaxLineV1(root,head.GetProperty("version").GetProperty("id").GetGuid(),"J","EXEMPT",1.25m,account.Id);
         var cmd=new TaxInvoiceCommandV1(Guid.NewGuid(),head.GetProperty("scopeRevision").GetInt64(),"SIM-BP",null,
             GlBusinessDay,GlBusinessDay,"CNY",1m,[line]);
+        await GrantLegacyAuthorityAction(h,"fin-ap-invoice","add");
+        await GlReject(maker,"api/fin/ap/invoice/professional-drafts",cmd with {OperationRef=Guid.NewGuid(),SupplierInvoiceNo="SIM-WRONG-DIRECTION"},
+            HttpStatusCode.UnprocessableEntity,"TAX_USE_DENIED");
         const string path="api/fin/ar/invoice/professional-drafts";
         await GlReject(maker,path,cmd,HttpStatusCode.Forbidden,"INVOICE_FORBIDDEN");
         await GrantLegacyAuthorityAction(h,"fin-ar-invoice","add");

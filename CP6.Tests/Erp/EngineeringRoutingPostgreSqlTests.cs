@@ -179,6 +179,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task EngineeringRouting_legacy_preview_uses_actual_rows_keeps_decimal_originals_and_rejects_changed_import()
     {
         await using var h = await Seed(); var parent = await RoutingParent(h); var owner = Routings(h);
+        await EnsureInventoryProductMenu(h);
         await GrantProductIdentity(h); await EngineeringAction(h, "space-site", "query"); await EngineeringAction(h, "erp-product", "confirm-engineering");
         var product = await Engineering(h).ReadAsync(parent.Draft.ProductRef!.Id, null);
         var candidate = await MappingCandidate(h, product, "ROU"); var draft = await MakeMapping(h, candidate);

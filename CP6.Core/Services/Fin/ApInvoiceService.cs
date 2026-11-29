@@ -68,6 +68,9 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
         var native = _db.Database.IsNpgsql();
         if (native && frozenTaxes is null && await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
             return FinResult.Fail("TAX_VERSION_REQUIRED");
+        if (native && invoice.Lines.Any(line => line.CostCenterId.GetValueOrDefault() != Guid.Empty) &&
+            await FinanceLegacyMasterGateV1.Registered(_db, FinanceMasterRulesV1.Center))
+            return FinResult.Fail("COST_CENTER_VERSION_REQUIRED");
         // 历史 Guid.Empty 是该旧接口约定的可空维度；任何非空未知税码均拒绝。
         if (native && taxIds.Any(id => id != Guid.Empty && (!taxes.TryGetValue(id,out var taxCode) || !taxCode.IsActive)))
             return FinResult.Fail("E-FIN-205");
@@ -281,6 +284,10 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
             // 新版账套的不可抵扣历史成本只认当时冻结的行金额；缺原件须由采购 Owner 补证。
             if (await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
             {
+                // 旧采购登录可能只有原发票的读取权。缺冻结原件的披露权时保留历史，不能确认恢复。
+                if (!await _db.Database.SqlQueryRaw<bool>(
+                    "SELECT has_table_privilege('cp6_fin_gl_v1.invoice_tax_freezes','SELECT') AS \"Value\"").SingleAsync())
+                    return duplicate;
                 var proven = await _db.Database.SqlQuery<bool>($"""
                     SELECT EXISTS(SELECT FROM cp6_fin_gl_v1.invoice_tax_freezes WHERE tenant_id={_db.CurrentTenantId}
                       AND invoice_kind='AP' AND invoice_id={existing.Id} AND line_no={index} AND root_id={stored.TaxCodeId}

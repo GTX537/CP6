@@ -57,6 +57,15 @@ public sealed class FinanceMasterProfessionalVersions : Migration
                 OR (k='COST_CENTER' AND EXISTS(SELECT FROM cp6_fin_gl_v1.center_sources WHERE tenant_id=t))
           $reg$;
         REVOKE ALL ON FUNCTION cp6_fin_gl_v1.professional_registered(uuid,text) FROM PUBLIC;
+        -- 普通票行和维度写入在登记提交前后取同一把锁；业务写不推进 IAM 管理修订。
+        CREATE FUNCTION cp6_fin_gl_v1.legacy_writer_fence() RETURNS trigger
+          LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fence$
+        BEGIN
+          PERFORM 1 FROM cp6_platform_admin_guard_v1.root WHERE singleton FOR SHARE;
+          IF NOT FOUND THEN RAISE EXCEPTION 'PLATFORM_ADMIN_GUARD_UNAVAILABLE' USING ERRCODE='P0001'; END IF;
+          RETURN NULL;
+        END $fence$;
+        REVOKE ALL ON FUNCTION cp6_fin_gl_v1.legacy_writer_fence() FROM PUBLIC;
         CREATE FUNCTION cp6_fin_gl_v1.guard_professional_legacy() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
         DECLARE k text:=TG_ARGV[0]; old_tenant uuid; new_tenant uuid;
         BEGIN
@@ -84,6 +93,27 @@ public sealed class FinanceMasterProfessionalVersions : Migration
           END LOOP;
         END $legacy$;
         REVOKE ALL ON FUNCTION cp6_fin_gl_v1.guard_professional_legacy() FROM PUBLIC;
+        -- 只登记中心也须封闭旧裸 ID。旧桶与旧票的未变维度继续保留原值。
+        CREATE FUNCTION cp6_fin_gl_v1.require_legacy_center() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $center$
+        BEGIN
+          IF NEW."CostCenterId" IS NULL OR NEW."CostCenterId"='00000000-0000-0000-0000-000000000000' THEN RETURN NEW; END IF;
+          IF TG_OP='UPDATE' AND (NEW."TenantId",NEW."CostCenterId") IS NOT DISTINCT FROM (OLD."TenantId",OLD."CostCenterId") THEN RETURN NEW; END IF;
+          IF cp6_fin_gl_v1.professional_registered(NEW."TenantId",'COST_CENTER') THEN
+            RAISE EXCEPTION 'COST_CENTER_VERSION_REQUIRED' USING ERRCODE='23514';
+          END IF;
+          RETURN NEW;
+        END $center$;
+        REVOKE ALL ON FUNCTION cp6_fin_gl_v1.require_legacy_center() FROM PUBLIC;
+        DO $dimensions$ DECLARE tab text; BEGIN
+          FOREACH tab IN ARRAY ARRAY['Fin_ApInvoiceLine','Fin_ArInvoiceLine','Fin_BudgetLine','Fin_DepreciationEntry'] LOOP
+            IF tab IN ('Fin_BudgetLine','Fin_DepreciationEntry') THEN
+              EXECUTE format('CREATE TRIGGER center_dimension_fence BEFORE INSERT OR UPDATE OF "TenantId","CostCenterId" ON public.%I
+                FOR EACH STATEMENT EXECUTE FUNCTION cp6_fin_gl_v1.legacy_writer_fence()',tab);
+            END IF;
+            EXECUTE format('CREATE TRIGGER center_dimension_guard BEFORE INSERT OR UPDATE OF "TenantId","CostCenterId" ON public.%I
+              FOR EACH ROW EXECUTE FUNCTION cp6_fin_gl_v1.require_legacy_center()',tab);
+          END LOOP;
+        END $dimensions$;
         CREATE TABLE cp6_fin_gl_v1.invoice_tax_freezes (
           tenant_id uuid NOT NULL,ledger_id uuid NOT NULL,invoice_kind text NOT NULL CHECK(invoice_kind IN ('AP','AR')),
           invoice_id uuid NOT NULL,line_no integer NOT NULL CHECK(line_no>0),root_id uuid NOT NULL,version_id uuid NOT NULL,
@@ -116,7 +146,7 @@ public sealed class FinanceMasterProfessionalVersions : Migration
         DO $lines$ DECLARE r record; BEGIN
           FOR r IN SELECT * FROM (VALUES ('Fin_ApInvoiceLine','AP'),('Fin_ArInvoiceLine','AR')) AS v(tab,kind) LOOP
             EXECUTE format('CREATE TRIGGER invoice_tax_fence BEFORE INSERT OR DELETE OR UPDATE ON public.%I
-              FOR EACH STATEMENT EXECUTE FUNCTION cp6_authentication_v1.before_change()',r.tab);
+              FOR EACH STATEMENT EXECUTE FUNCTION cp6_fin_gl_v1.legacy_writer_fence()',r.tab);
             EXECUTE format('CREATE CONSTRAINT TRIGGER invoice_tax_evidence AFTER INSERT OR DELETE OR UPDATE OF
               "TenantId","InvoiceId","LineNo","Amount","TaxAmount","TaxCodeId" ON public.%I DEFERRABLE INITIALLY DEFERRED
               FOR EACH ROW EXECUTE FUNCTION cp6_fin_gl_v1.require_invoice_freeze(%L)',r.tab,r.kind);

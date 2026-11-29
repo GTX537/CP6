@@ -94,7 +94,11 @@ try {
   steps.push('独立复核者从当前业务头批准；单独批准未启用且没有有效版本')
 
   let publishWrites = 0
-  const publication = Promise.withResolvers()
+  let confirmPublication, failPublication
+  const publication = new Promise((resolve, reject) => {
+    confirmPublication = resolve
+    failPublication = reject
+  })
   await reviewer.route('**' + route + '/commands', async intercepted => {
     publishWrites++
     try {
@@ -102,9 +106,9 @@ try {
       if (result.status() !== 200) throw new Error('真实发布 HTTP ' + result.status())
       const original = await result.json()
       await intercepted.abort('connectionreset')
-      publication.resolve(original)
+      confirmPublication(original)
     } catch {
-      publication.reject(new Error('模拟断连前未取得真实发布确认'))
+      failPublication(new Error('模拟断连前未取得真实发布确认'))
     }
   })
   await button(reviewer, '预览发布').click()
@@ -112,10 +116,11 @@ try {
   const releaseDialog = reviewer.getByRole('dialog')
   await releaseDialog.getByLabel('操作原因').fill('模拟成功发布后丢失 HTTP 确认')
   await button(releaseDialog, '确认发布').click()
-  const original = await publication.promise
+  const original = await publication
   await expect(reviewer.getByText('确认尚未收到，请查询原操作。', { exact: true })).toBeVisible()
   await expect(button(reviewer, '查询原操作')).toBeEnabled()
   expect(original.kind).toBe('RELEASED')
+  const pendingPublication = await reviewer.evaluate(() => sessionStorage.getItem('cp6-fin-gl-operation-pending'))
   const reloadedOriginal = reviewer.waitForResponse(response => response.url().endsWith('/commands/' + original.operationRef))
   await reviewer.reload({ waitUntil: 'domcontentloaded' })
   expect(await (await reloadedOriginal).json()).toEqual(original)
@@ -156,8 +161,16 @@ try {
   expect(errors).toEqual([])
   expect(observed.some(entry => entry.path.endsWith('/parent-options') && entry.status === 200)).toBeTruthy()
   await reviewer.screenshot({ path: path.join(output, 'gl-workflow.png'), fullPage: true })
+  // 重放同一浏览器自身的待恢复缓存，字段权限版本变更后只能保留原键。
+  const locator = await reviewer.evaluate(previous => {
+    sessionStorage.setItem('cp6-fin-gl-operation-pending', previous)
+    window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+    return JSON.parse(sessionStorage.getItem('cp6-fin-gl-operation-pending'))
+  }, pendingPublication)
+  expect(Object.keys(locator).sort()).toEqual(['identity','operationRef','scope'])
+  expect(locator.operationRef).toBe(original.operationRef)
   await writeFile(path.join(output, 'result.json'),
-    JSON.stringify({ result: 'PASS', steps, observed, errors, publishWrites, original, simulation: {
+    JSON.stringify({ result: 'PASS', steps, observed, errors, publishWrites, original, clearedPrivateCommand: true, simulation: {
       users: ['price-owner', 'gl-checker-browser'], actualSessions: true, isolatedPostgreSql: true,
       entityLedger: 'SIM-LEGAL / SIM-BOOK', dataAndProfessionalBasis: '模拟', lostResponse: 'Playwright 确认已提交后断连',
     } }, null, 2))
