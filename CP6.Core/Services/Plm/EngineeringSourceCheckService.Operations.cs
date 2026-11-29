@@ -68,7 +68,7 @@ public sealed partial class EngineeringSourceCheckService
             if (link != null)
             {
                 if (!await Attempt(root, o, toolPath + "/association",
-                    (a, t) => PinAssociation(a, o, toolPath, link, product, t), ct, link.Association))
+                    (a, t) => PinAssociation(a, o, toolPath, link, product, input, revision.Draft.Configuration?.Reference, t), ct, link.Association))
                 {
                     allTools = false;
                     continue;
@@ -107,13 +107,20 @@ public sealed partial class EngineeringSourceCheckService
                 && resolved.TryGetValue(item.Path, out proof))
                 o.Items[i] = new(item.Path, "PASS", "EXACT_OPERATION_TECHNICAL_SOURCE", "已固定工序技术输入；现场资格另行判定。", proof);
         }
-        if (allTools) o.Item(path, "PASS", "EXACT_OPERATION_INPUT", "工序、受控文档和所选工具关联均按准确版本参加检查。", route.Reference);
+        var occurrence = step.OccurrenceId.ToString();
+        var unresolved = o.Items.Any(item => item.State is ("BLOCK" or "UNKNOWN")
+            && (item.Path.StartsWith(path + "/", StringComparison.Ordinal)
+                || item.Path == routePath && item.Code.Split(':', 3).ElementAtOrDefault(1) == occurrence));
+        if (!unresolved)
+            o.Item(path, "PASS", "EXACT_OPERATION_INPUT", "工序、受控文档和所选工具关联均按准确版本参加检查。", route.Reference);
     }
 
     private async Task PinAssociation(OperationsAccessV1 root, Observation o, string toolPath,
-        EngineeringCheckToolBindingV1 link, EngineeringProductRefV1 product, CancellationToken ct)
+        EngineeringCheckToolBindingV1 link, EngineeringProductRefV1 product, EngineeringCheckOperationInputV1 input,
+        EngineeringRevisionRefV1? configuration, CancellationToken ct)
     {
-        var held = await new ToolAssociationOwnerV1(db, owner).HoldForEngineeringCheck(root, link, product, ct);
+        var held = await new ToolAssociationOwnerV1(db, owner).HoldForEngineeringCheck(root, link, product,
+            input.Routing, input.OccurrenceId, configuration, ct);
         o.Pin(toolPath + "/association", link.Association, "cp6_tool_association_v1", Original(new { held.Subject, held.Application }),
             new { held.Application.RoundId, held.Application.Generation, held.Application.BodyDigest }, [], held: true);
         var physical = held.Subject.Physical;

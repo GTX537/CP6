@@ -42,6 +42,10 @@
       <label>技术来源 <select v-model="candidateKey" aria-label="技术来源"><option value="">请选择</option><option v-for="x in candidates" :key="x.technical.id" :value="x.technical.id">{{ x.baseCode }} / {{ x.number }} / Rev {{ x.businessRevision }} / 技术版本 {{ x.technical.version }} · 草稿</option></select></label>
       <p v-if="candidate">技术要求：{{ candidate.requirements.technicalRequirements }}；文件要求：{{ candidate.requirements.documentRequirements }}。技术批准尚未取得。</p>
       <label v-for="field in scopeFields" :key="field.key">{{ field.label }}<textarea v-model="draft[field.key]" :aria-label="field.label" :maxlength="field.key === 'purpose' ? 1000 : 2000" required /></label>
+      <details><summary>用于工程检查的工序和配置范围</summary>
+        <p>在工艺范围填写 JSON 对象，routing 为准确工艺引用，occurrenceIds 为双方确认的工序发生位置 ID 数组。在配置范围填写准确配置引用。两种引用都包含 owner、id、version 和 digest，按来源原值填写。</p>
+        <p>双方面向上述版本和位置确认。仅填写文字说明的提案可保留关联记录，工程检查会标出缺少工序范围。</p>
+      </details>
       <label>生效起日（UTC）<input v-model="from" type="date" aria-label="关联生效起日" required /></label>
       <label>生效止日（UTC，可空）<input v-model="to" type="date" aria-label="关联生效止日" /></label>
       <label>关联理由 <textarea v-model="reason" aria-label="关联理由" maxlength="500" required /></label>

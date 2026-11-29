@@ -1,3 +1,4 @@
+using System.Text.Json;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
 using static CP6.Core.Services.Plm.EngineeringProductStoreV1;
@@ -10,6 +11,30 @@ public sealed partial class ToolAssociationOwnerV1
 {
     internal sealed record HeldAssociation(ToolAssociationSubjectV1 Subject, ToolAssociationApplicationV1 Application, ToolInstanceViewV1 Instance,
         ToolAssociationNativeEvidenceV1 Engineering, ToolAssociationNativeEvidenceV1 Physical);
+
+    private sealed record ProcessScope(EngineeringSourceRefV1 Routing, Guid[] OccurrenceIds);
+    private static readonly JsonSerializerOptions ScopeJson = new(Json) { AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true };
+
+    private static void RequireOperationScope(ToolAssociationScopeV1 scope, EngineeringSourceRefV1 routing,
+        Guid occurrenceId, EngineeringRevisionRefV1? configuration)
+    {
+        // 原回执允许自然语言。仅在当轮签认的原文字段中读取准确引用，不从说明文字猜测适用范围。
+        ProcessScope? process;
+        EngineeringRevisionRefV1? approvedConfiguration;
+        try
+        {
+            process = JsonSerializer.Deserialize<ProcessScope>(scope.ProcessApplicability, ScopeJson);
+            approvedConfiguration = JsonSerializer.Deserialize<EngineeringRevisionRefV1>(scope.ConfigurationApplicability, ScopeJson);
+        }
+        catch (JsonException) { throw Error("TOOL_ASSOCIATION_OPERATION_SCOPE_REQUIRED", 503); }
+        if (process?.Routing == null || process.OccurrenceIds is not { Length: > 0 } occurrences
+            || occurrences.Contains(Guid.Empty) || approvedConfiguration == null || configuration == null)
+            throw Error("TOOL_ASSOCIATION_OPERATION_SCOPE_REQUIRED", 503);
+        if (process.Routing != routing || !occurrences.Contains(occurrenceId))
+            throw Error("TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH", 412);
+        if (approvedConfiguration != configuration)
+            throw Error("TOOL_ASSOCIATION_CONFIGURATION_SCOPE_MISMATCH", 412);
+    }
 
     internal async Task<EngineeringSourceRefV1[]> AuthorizeCheckOriginal(OperationsAccessV1 root,
         EngineeringCheckToolBindingV1 binding, CancellationToken ct)
@@ -31,7 +56,8 @@ public sealed partial class ToolAssociationOwnerV1
     }
 
     internal async Task<HeldAssociation> HoldForEngineeringCheck(OperationsAccessV1 root,
-        EngineeringCheckToolBindingV1 binding, EngineeringProductRefV1 product, CancellationToken ct)
+        EngineeringCheckToolBindingV1 binding, EngineeringProductRefV1 product, EngineeringSourceRefV1 routing,
+        Guid occurrenceId, EngineeringRevisionRefV1? configuration, CancellationToken ct)
     {
         var access = await root.SourceAsync(OperationsOwnerV1.ToolInstance, ct);
         var store = new ToolAssociationStoreV1(db);
@@ -47,6 +73,7 @@ public sealed partial class ToolAssociationOwnerV1
         var head = await store.Projection(reference.Id, null, ct);
         if (head.Revision != projection.Revision || !pairCurrent)
             throw Error("TOOL_ASSOCIATION_SOURCE_CHANGED", 412);
+        RequireOperationScope(subject.Scope, routing, occurrenceId, configuration);
         await Technical(access, binding.Tool, true, ct);
         var instance = await new ToolInstanceStoreV1(db).HoldExactAsync(access, subject.Physical, ct);
         var applied = await store.ApplicationAtProjection(projection, ct);

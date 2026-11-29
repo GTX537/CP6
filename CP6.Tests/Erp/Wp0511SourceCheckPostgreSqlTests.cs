@@ -2,6 +2,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
+using CP6.Core.Services.Wms;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
 
@@ -9,12 +10,9 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    [CurrentPermissionPostgresFact]
-    public async Task Wp0511_internal_candidate_holds_operation_catalogue_document_and_current_tool_roles()
+    private async Task<(EngineeringRevisionOwnerV1, EngineeringRevisionSnapshotV1, EngineeringRoutingSnapshotV1,
+        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1)> PrepareToolOperationCheck(Harness h)
     {
-        var hook = new ToolAssociationSqlHook();
-        await using var h = await Seed(hook);
-        EngineeringCheckToolBindingV1? link = null;
         var f = await OutputSetup(h, async (parent, step) =>
         {
             var (resources, input, unit) = await CapabilitySetup(h);
@@ -40,15 +38,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var draft = await ToolDraft(h, plate);
             await Specifications(h).CommandAsync(draft with { Requirements = draft.Requirements with { ProductRef = parent.Draft.ProductRef! } });
             var spec = await Specifications(h).ReadAsync(plate);
-            var physical = await ToolInstances(h).ReadAsync(await SeedToolInstance(h));
-            var proposal = new ToolAssociationProposalCommandV1(Guid.NewGuid(), Guid.NewGuid(), spec.Specification!.Reference, physical.Reference,
-                new("合成产品", "合成工序", "合成配置", "工程关联", DateTimeOffset.UtcNow.AddHours(-1), null), "按准确版本核对规格与实例");
-            var associations = Associations(h);
-            await associations.ProposeAsync(proposal.Physical.Id, physical.Etag, proposal);
-            await AssociationDecide(associations, true, await associations.ReadAsync(proposal.ProposalId));
-            var both = await AssociationDecide(associations, false, await associations.ReadAsync(proposal.ProposalId));
-            link = new(proposal.Technical, new(ToolAssociationStoreV1.Owner, proposal.ProposalId, both.Version, both.Digest));
-            return step with { Tools = [proposal.Technical], Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
+            return step with { Tools = [spec.Specification!.Reference], Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
         });
         var relationOwner = Outputs(h, f.Quality.Files);
         var relation = await OutputQualified(h, f);
@@ -60,16 +50,64 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         revision = await revisionOwner.ReadAsync(revision.Reference.Id, null);
         var route = await Routings(h).ReadAsync(f.Manufacturing.Body.RoutingRef.Id);
         var operations = route.Body.Operations.Select(step => new EngineeringCheckOperationInputV1(route.Reference, step.OccurrenceId,
-            f.Quality.Document.Reference, [link!])).ToArray();
+            f.Quality.Document.Reference, [])).ToArray();
         var command = new EngineeringSourceCheckCommandV1(Guid.NewGuid(), revision.Reference, revision.CandidateRef, revision.Etag,
             f.Policy.Reference, "合成完整自制技术包", relation.Version.Reference, operations);
         var authority = OutputAuthority(h, toolInstances: true);
         var checks = new EngineeringSourceCheckService(h.Db, authority, Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files), relationOwner);
+        return (revisionOwner, revision, route, checks, authority, command);
+    }
+
+    private static string ScopeJson<T>(T scope) => System.Text.Json.JsonSerializer.Serialize(scope, EngineeringProductStoreV1.Json);
+
+    private static async Task RecordOperationScope(EngineeringCheckViewV1 run, ToolAssociationViewV1 association)
+    {
+        if (Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT") is { } root)
+            await File.WriteAllTextAsync(Path.Combine(root, $"operation-scope-{run.Reference.Id:D}.json"),
+                ScopeJson(new { run.Reference, run.OriginalJson, association }));
+    }
+
+    private static EngineeringSourceCheckCommandV1 SelectOperationTool(EngineeringSourceCheckCommandV1 command, EngineeringCheckToolBindingV1 tool)
+        => command with { OperationId = Guid.NewGuid(), Operations = command.Operations!.Select(op => op with { Associations = [tool] }).ToArray() };
+
+    private static async Task<EngineeringCheckToolBindingV1> ConfirmOperationScope(Harness h, ToolInstanceViewV1 physical,
+        EngineeringSourceRefV1 technical, string process, string configuration)
+    {
+        var association = Associations(h);
+        var proposal = new ToolAssociationProposalCommandV1(Guid.NewGuid(), Guid.NewGuid(), technical, physical.Reference,
+            new("合成产品", process, configuration, "工程关联", DateTimeOffset.UtcNow.AddHours(-1), null), "双方面向准确范围核对");
+        await association.ProposeAsync(physical.Reference.Id, physical.Etag, proposal);
+        await AssociationDecide(association, true, await association.ReadAsync(proposal.ProposalId));
+        var both = await AssociationDecide(association, false, await association.ReadAsync(proposal.ProposalId));
+        Assert.Equal("CONFIRMED", (await association.ReadAsync(proposal.ProposalId)).State);
+        return new(technical, new(ToolAssociationStoreV1.Owner, proposal.ProposalId, both.Version, both.Digest));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0511_internal_candidate_holds_operation_catalogue_document_and_current_tool_roles()
+    {
+        var hook = new ToolAssociationSqlHook();
+        await using var h = await Seed(hook);
+        var (revisionOwner, revision, route, checks, authority, originalCommand) = await PrepareToolOperationCheck(h);
+        var occurrences = route.Body.Operations.Select(step => step.OccurrenceId).ToArray();
+        Assert.Equal(2, occurrences.Distinct().Count());
+        var physical = await ToolInstances(h).ReadAsync(await SeedToolInstance(h));
+        var tool = Assert.Single(route.Body.Operations[0].Tools);
+        var configuration = revision.Draft.Configuration!.Reference;
+        var exactConfiguration = ScopeJson(configuration);
+        var allSteps = ScopeJson(new { routing = route.Reference, occurrenceIds = occurrences });
+        var link = await ConfirmOperationScope(h, physical, tool, allSteps, exactConfiguration);
+        var command = SelectOperationTool(originalCommand, link);
+        var operations = command.Operations!;
+        var association = Associations(h);
         var result = await checks.CheckAsync(command);
         var pass = await checks.ReadAsync(result.CheckRunId);
         Assert.True(pass.Original.State == "PASS", string.Join("\n", pass.Original.Items.Where(x => x.State is "BLOCK" or "UNKNOWN")));
         Assert.Equal("CURRENT", pass.Freshness);
         Assert.Equal("NOT_REQUESTED", pass.Freeze);
+        await RecordOperationScope(pass, await association.ReadAsync(link.Association.Id));
+        foreach (var id in occurrences)
+            Assert.Contains(pass.Original.Items, item => item.Code == "EXACT_OPERATION_INPUT" && item.Path.EndsWith("/operations/" + id));
         Assert.All(pass.Original.Sources, pin =>
         {
             Assert.NotNull(pin.WatermarkJson);
@@ -102,14 +140,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var incomplete = await checks.ReadAsync(interrupted.CheckRunId);
         Assert.Equal("UNKNOWN", incomplete.Original.State);
         foreach (var operation in operations)
-            Assert.Contains(incomplete.Original.Items, item => item.State == "UNKNOWN" && item.Source == link!.Association
+            Assert.Contains(incomplete.Original.Items, item => item.State == "UNKNOWN" && item.Source == link.Association
                 && item.Path.EndsWith("/operations/" + operation.OccurrenceId + "/tools/" + link.Tool.Id + "/association")
                 && item.Code == "SIMULATED_ROLE_UNAVAILABLE");
         Assert.DoesNotContain(incomplete.Original.Sources, pin => pin.Provider == ToolAssociationStoreV1.EngineeringOwner);
         Assert.Equal(pass.OriginalJson, (await checks.ReadAsync(result.CheckRunId)).OriginalJson);
 
-        var association = Associations(h);
-        await AssociationDecide(association, false, await association.ReadAsync(link!.Association.Id), "WITHDRAW");
+        await AssociationDecide(association, false, await association.ReadAsync(link.Association.Id), "WITHDRAW");
         var stale = await checks.ReadAsync(result.CheckRunId);
         Assert.Equal("STALE", stale.Freshness);
         Assert.Equal(pass.OriginalJson, stale.OriginalJson);
@@ -131,6 +168,79 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             && item.Code == "REQUIRED_OCCURRENCES_MISSING");
         Assert.Equal("ENGINEERING_CHECK_NOT_CURRENT_PASS", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
             authority.ExecuteAsync(OperationsOwnerV1.EngineeringRevision, "query", false, (a, t) => checks.HoldExact(a, missing.Reference, t)))).Message);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0511_each_operation_requires_its_current_confirmed_scope_and_own_parameter_evidence()
+    {
+        await using var h = await Seed();
+        var (revisionOwner, revision, route, checks, _, originalCommand) = await PrepareToolOperationCheck(h);
+        var occurrences = route.Body.Operations.Select(step => step.OccurrenceId).ToArray();
+        Assert.Equal(2, occurrences.Distinct().Count());
+        var physical = await ToolInstances(h).ReadAsync(await SeedToolInstance(h));
+        var tool = Assert.Single(route.Body.Operations[0].Tools);
+        var configuration = revision.Draft.Configuration!.Reference;
+        var exactConfiguration = ScopeJson(configuration);
+        var allSteps = ScopeJson(new { routing = route.Reference, occurrenceIds = occurrences });
+        var link = await ConfirmOperationScope(h, physical, tool, allSteps, exactConfiguration);
+        var command = SelectOperationTool(originalCommand, link);
+        var association = Associations(h);
+        async Task CheckScope(string process, string config, string code, params Guid[] covered)
+        {
+            var selected = await ConfirmOperationScope(h, physical, tool, process, config);
+            var run = await checks.CheckAsync(SelectOperationTool(originalCommand, selected));
+            var view = await checks.ReadAsync(run.CheckRunId);
+            await RecordOperationScope(view, await association.ReadAsync(selected.Association.Id));
+            Assert.NotEqual("PASS", view.Original.State);
+            foreach (var id in occurrences)
+            {
+                var suffix = "/operations/" + id;
+                var exact = view.Original.Items.Any(item => item.Code == "EXACT_OPERATION_INPUT" && item.Path.EndsWith(suffix));
+                Assert.Equal(covered.Contains(id), exact);
+                if (!covered.Contains(id))
+                    Assert.Contains(view.Original.Items, item => item.Source == selected.Association && item.Code == code
+                        && item.State is ("BLOCK" or "UNKNOWN") && item.Path.EndsWith(suffix + "/tools/" + selected.Tool.Id + "/association"));
+            }
+        }
+        await CheckScope(ScopeJson(new { routing = route.Reference, occurrenceIds = occurrences.Take(1) }), exactConfiguration,
+            "TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH", occurrences[0]);
+        await CheckScope(ScopeJson(new { routing = route.Reference, occurrenceIds = new[] { Guid.NewGuid() } }), exactConfiguration,
+            "TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH");
+        await CheckScope(ScopeJson(new { routing = route.Reference with { Version = "999" }, occurrenceIds = occurrences }), exactConfiguration,
+            "TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH");
+        await CheckScope(allSteps, ScopeJson(configuration with { Digest = new string('f', 64) }), "TOOL_ASSOCIATION_CONFIGURATION_SCOPE_MISMATCH");
+        await CheckScope("仅适用于工序 " + occurrences[0], "合成配置", "TOOL_ASSOCIATION_OPERATION_SCOPE_REQUIRED");
+
+        var oldRound = await association.ReadAsync(link.Association.Id);
+        var refresh = await AssociationDecide(association, true, oldRound, "REFRESH");
+        Assert.NotEqual(oldRound.RoundId, refresh.RoundId);
+        var previousRound = await checks.CheckAsync(command with { OperationId = Guid.NewGuid() });
+        var previous = await checks.ReadAsync(previousRound.CheckRunId);
+        await RecordOperationScope(previous, oldRound);
+        Assert.NotEqual("PASS", previous.Original.State);
+        Assert.DoesNotContain(previous.Original.Items, item => item.Code == "EXACT_OPERATION_INPUT");
+        foreach (var id in occurrences)
+            Assert.Contains(previous.Original.Items, item => item.Code == "TOOL_ASSOCIATION_SOURCE_CHANGED"
+                && item.Path.EndsWith("/operations/" + id + "/tools/" + link.Tool.Id + "/association"));
+
+        // 只给第二道工序加一个缺少质量依据的参数。第一道仍可成立，第二道不能取得完整工序判定。
+        var second = route.Body.Operations[1] with { Parameters = [new("厚度", "1", null, null, null, "实测")] };
+        var revise = RoutingRevise(route) with { Body = route.Body with { RevisionOrigin = revision.Reference, Operations = [route.Body.Operations[0], second] } };
+        await Routings(h).CommandAsync(revise);
+        var revised = await Routings(h).ReadAsync(route.Reference.Id);
+        var member = revision.Draft.Components.Single(x => x.Kind == "ROUTING");
+        await revisionOwner.CommandAsync(PatchRevision(revision, new EngineeringDraftPatchV1
+            { Op = "UPSERT_COMPONENT", Component = member with { SourceRef = revised.Reference } }));
+        var next = await revisionOwner.ReadAsync(revision.Reference.Id, null);
+        var revisedRun = await checks.CheckAsync(originalCommand with { OperationId = Guid.NewGuid(), Revision = next.Reference,
+            Candidate = next.CandidateRef, ExpectedEtag = next.Etag, OutputRelations = null,
+            Operations = originalCommand.Operations!.Select(op => op with { Routing = revised.Reference }).ToArray() });
+        var revisedView = await checks.ReadAsync(revisedRun.CheckRunId);
+        var path = "components/" + member.OccurrenceId;
+        Assert.NotEqual("PASS", revisedView.Original.State);
+        Assert.Contains(revisedView.Original.Items, item => item.Path == path && item.Code == "PARAMETER_EVIDENCE_REQUIRED:" + second.OccurrenceId + ":厚度");
+        Assert.Contains(revisedView.Original.Items, item => item.Path == path + "/operations/" + occurrences[0] && item.Code == "EXACT_OPERATION_INPUT");
+        Assert.DoesNotContain(revisedView.Original.Items, item => item.Path == path + "/operations/" + second.OccurrenceId && item.Code == "EXACT_OPERATION_INPUT");
     }
 
     [CurrentPermissionPostgresFact]
@@ -318,5 +428,30 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(0, remaining);
             Assert.Equal(faults == 2 ? "UNKNOWN" : write == "check" ? "COMMITTED" : "CLOSED", (await checks.OperationAsync(key, false)).State);
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0511_retry_after_run_insert_preserves_one_original_on_replay()
+    {
+        var hook = new ToolAssociationSqlHook();
+        await using var h = await Seed(hook);
+        var f = await CheckSetup(h);
+        var checks = Checks(h, f.Files);
+        var writes = 0;
+        var journalAttempts = 0;
+        hook.Before = async sql =>
+        {
+            if (sql.CommandText.Contains("INSERT INTO cp6_engineering_check_v1.runs", StringComparison.OrdinalIgnoreCase)) writes++;
+            if (sql.CommandText.Contains("INSERT INTO cp6_main_owner", StringComparison.OrdinalIgnoreCase) && ++journalAttempts == 1)
+                await RaiseToolSerialization(sql);
+        };
+        var saved = await checks.CheckAsync(f.Command);
+        hook.Before = null;
+        Assert.Equal(2, writes);
+        Assert.True(journalAttempts >= 2);
+        Assert.Equal(saved, await checks.CheckAsync(f.Command));
+        var history = await checks.HistoryAsync(f.Command.Revision.Id);
+        Assert.Equal(saved.CheckRunId, Assert.Single(history.Where(r => r.Original.Command.OperationId == f.Command.OperationId)).Reference.Id);
+        Assert.Equal(saved, (await checks.OperationAsync(f.Command.OperationId, false)).Result);
     }
 }
