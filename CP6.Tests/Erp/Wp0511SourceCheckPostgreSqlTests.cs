@@ -185,6 +185,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var link = await ConfirmOperationScope(h, physical, tool, allSteps, exactConfiguration);
         var command = SelectOperationTool(originalCommand, link);
         var association = Associations(h);
+        var oldRound = await association.ReadAsync(link.Association.Id);
+        var refresh = await AssociationDecide(association, true, oldRound, "REFRESH");
+        Assert.NotEqual(oldRound.RoundId, refresh.RoundId);
+        var previousRound = await checks.CheckAsync(command with { OperationId = Guid.NewGuid() });
+        var previous = await checks.ReadAsync(previousRound.CheckRunId);
+        await RecordOperationScope(previous, oldRound);
+        Assert.NotEqual("PASS", previous.Original.State);
+        Assert.DoesNotContain(previous.Original.Items, item => item.Code == "EXACT_OPERATION_INPUT");
+        foreach (var id in occurrences)
+            Assert.Contains(previous.Original.Items, item => item.Code == "TOOL_ASSOCIATION_SOURCE_CHANGED"
+                && item.Path.EndsWith("/operations/" + id + "/tools/" + link.Tool.Id + "/association"));
+
         async Task CheckScope(string process, string config, string code, params Guid[] covered)
         {
             var selected = await ConfirmOperationScope(h, physical, tool, process, config);
@@ -201,6 +213,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     Assert.Contains(view.Original.Items, item => item.Source == selected.Association && item.Code == code
                         && item.State is ("BLOCK" or "UNKNOWN") && item.Path.EndsWith(suffix + "/tools/" + selected.Tool.Id + "/association"));
             }
+            await AssociationDecide(association, false, await association.ReadAsync(selected.Association.Id), "WITHDRAW");
         }
         await CheckScope(ScopeJson(new { routing = route.Reference, occurrenceIds = occurrences.Take(1) }), exactConfiguration,
             "TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH", occurrences[0]);
@@ -210,18 +223,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             "TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH");
         await CheckScope(allSteps, ScopeJson(configuration with { Digest = new string('f', 64) }), "TOOL_ASSOCIATION_CONFIGURATION_SCOPE_MISMATCH");
         await CheckScope("仅适用于工序 " + occurrences[0], "合成配置", "TOOL_ASSOCIATION_OPERATION_SCOPE_REQUIRED");
-
-        var oldRound = await association.ReadAsync(link.Association.Id);
-        var refresh = await AssociationDecide(association, true, oldRound, "REFRESH");
-        Assert.NotEqual(oldRound.RoundId, refresh.RoundId);
-        var previousRound = await checks.CheckAsync(command with { OperationId = Guid.NewGuid() });
-        var previous = await checks.ReadAsync(previousRound.CheckRunId);
-        await RecordOperationScope(previous, oldRound);
-        Assert.NotEqual("PASS", previous.Original.State);
-        Assert.DoesNotContain(previous.Original.Items, item => item.Code == "EXACT_OPERATION_INPUT");
-        foreach (var id in occurrences)
-            Assert.Contains(previous.Original.Items, item => item.Code == "TOOL_ASSOCIATION_SOURCE_CHANGED"
-                && item.Path.EndsWith("/operations/" + id + "/tools/" + link.Tool.Id + "/association"));
 
         // 只给第二道工序加一个缺少质量依据的参数。第一道仍可成立，第二道不能取得完整工序判定。
         var second = route.Body.Operations[1] with { Parameters = [new("厚度", "1", null, null, null, "实测")] };
