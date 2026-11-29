@@ -1,6 +1,6 @@
 # WP05-06 工具规格与实例双 Role 当前关联
 
-状态：R1 返工中。Main 线 DEV-2，Owner `CP6-EXEC`，分支 `codex/wp05-06`。初轮基线为 `c585aa980f08a052593b099436eddf3f31f6f9cf`，起点为 `2026-11-29T06:15:20Z`。下文初轮运行记录保留原候选的结果，R1 结论单独登记。
+状态：**R1 READY-FOR-REVIEW**。Main 线 DEV-2，Owner `CP6-EXEC`，分支 `codex/wp05-06`。初轮基线为 `c585aa980f08a052593b099436eddf3f31f6f9cf`，起点为 `2026-11-29T06:15:20Z`。下文初轮运行记录保留原候选的结果，R1 结论单独登记。
 
 ## R1 实现前不变量
 
@@ -9,6 +9,54 @@
 1. 关联读取只附带准确投影版、控制版、代次、轮次与双 Role 引用都相符的应用。证据页附带当前投影的应用，旧轮接收原件保留历史标记。两种 Role 顺序下均核对 v1／v2／v3 和撤回前后，确认历史仍可回读，撤回后的当前应用为空。
 2. 序列化冲突重试整个写事务，每次重新检查原键和授权。关联写三次均收到 PostgreSQL 40001 时公开返回 HTTP 503 和 `TECHNICAL_RETRY`。应用写入耗尽必须保留原单槽、投影、Inbox 和原键 UNKNOWN。
 3. 页面使用共享 `definitiveRejection` 判断明确拒绝。确定性 412 保留输入且清键。未知提交的持久记录仅含 `objectId`、`operationId`、`proposalId`，用户可以查询及关闭原操作，两个动作都不能重发提交。
+
+## R1 返工结果
+
+三项总控复核失败均已修复并通过定向验证。受验提交为 `dcbf91ea4746f1e2e747550b762af842e32030d5`，完整树为 `ecec074f111b4f76184cbf8be05838cc6575fe3a`。R1 相对合并提交改动 11 个文件。最终报告补记后的 HEAD、完整树、相对新 main 的 diff --stat 和末次席位复核保存在 [FINAL-STATE.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/FINAL-STATE.json)。
+
+| 复核项 | 修复位置与实际结果 |
+| --- | --- |
+| 历史投影与证据 | `ToolAssociationStoreV1.Evidence.cs:189` 将应用原件绑定到已确认的准确投影、控制版、代次、轮次和双引用。`ToolAssociationOwnerV1.cs:216` 的关联详情、历史与列表共用该规则。`ToolAssociationOwnerV1.Evidence.cs:75` 的证据分页沿用当前授权和投影，新增 `historicalReceiptIds` 标识本页过期向量的原接收回执，原件不变。实际 HTTP 在两种 Role 到达顺序下验证 v1/v2 无应用，v3 记录双方应用。撤回后 v1/v2/v3 仍表达当时事实，v3 可读历史应用，当前 v4 和证据页均无正面应用。见 `ToolAssociationReworkPostgreSqlTests.cs:23`。 |
+| 应用写入 40001 耗尽 | `ToolAssociationOwnerV1.Evidence.cs:11` 复用 `EngineeringIterationService.cs:174` 的整笔重试。工程默认两次，关联所有写入口显式三次。实际 HTTP 在应用 INSERT 连续失败三次后返回 503 和 `TECHNICAL_RETRY`，原键仍 UNKNOWN，原单槽、投影版和 Inbox 保持原值，应用表零行。见 `ToolAssociationReworkPostgreSqlTests.cs:101`。既有提案、决定、重投、关闭及对等主体撤权回归一起通过。 |
+| 组件恢复保护 | `toolAssociationRecovery.ts:55` 复用 main 的 `definitiveRejection`，`ToolAssociationPanel.vue:95` 提示技术冲突后查询原操作。组件对 503 技术重试和丢失应答逐项检查原始 localStorage 仅有三个准确 ID，从面板查询 UNKNOWN 后关闭同键，清键且提案仍只提交一次。另测带技术重试码、结果未知码和 Retry-After 的 409，保留确定性 412 清键、输入与版本检查。见 `ToolAssociationPanel.spec.ts:103`、`:130`。 |
+
+| 定向验证 | 结果 | 原件 | SHA-256 |
+| --- | --- | --- | --- |
+| 本卡关联（含 R1 两项实际 HTTP 组合） | 28/28 通过 | [final-association/results.trx](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/final-association/results.trx) | `64257e6de7694e33be63c0778fadb235dc28cf3676a8736c826b7853909066f2` |
+| ERP 版模来源与技术规格 | 25/25 通过 | [final-erp-tool/results.trx](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/final-erp-tool/results.trx) | `da38f1b7f28725ab64684aa35d67bfc3eeb20c45701bdfff04c58ac7eabf0b1b` |
+| WP10-48 实例 | 14/14 通过 | [final-instance/results.trx](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/final-instance/results.trx) | `ddf2754d51f4a44727c441e4dd1ebb0eb3749503d00a45fd770f41015da89e63` |
+| ToolAssociationPanel.spec.ts | 34/34 通过 | [final-panel/vitest.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/final-panel/vitest.json) | `7b34f60659ed71c49cc562bebb37b7762ded38957fa21a74cd60461d0f2b8e0d` |
+| vue-tsc --build --force | 退出 0 | [final-types/output.log](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/final-types/output.log) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite 构建 | 退出 0 | [final-vite/output.log](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/final-vite/output.log) | `3ed5a3a5580f563cb902618cb87e7bcd26602be00c12bca70dfaad889e62ea87` |
+
+每个定向组、组件、类型检查和 Vite 各执行一次。SDK 10.0.404 Release 锁定 restore 和 build 成功，编译 0 错误、252 条警告。后端三个组依次使用全新的 SIMULATED PostgreSQL 18 实例，均绑定 `127.0.0.1:55471`，停机后再启动下一组。前端在后端结束后执行。编译、数据库与前端源码快照位于本轮 C 盘临时目录。快照含根 `Directory.Build.props`，输入按 Git blob 核对。详细过滤器、命令、实际用例和起止时间见 [validation.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/validation.json)。本轮未跑全量或使用修正复验额度，初轮全量结果属于其登记源码树。
+
+8 个直接前置递归 16 项在新基线均为 DONE。原 AC 38/38 与总控复核目录一致，其中 AC-E08 本轮直接覆盖，AC-E03 沿用旧版模回归，其余 36 项仍按下表接续。此次 R1 没有增加或修改迁移。原交付的前滚迁移随分支保留且在本卡组再验一次。对照新主线完整差异检查通过，WP05-10 的合入文件没有返工编辑。
+
+截至本报告补记，R1 用时 1843 秒，初轮已登记 8672 秒，累计 **10515 秒**。本地 `codex/wp05-06` 保留给总控复核。远端在 R1 开工时已有初轮分支 `122a2f0e`，本轮未推送、未创建 PR、未 finish。DEV-2 保持 ACTIVE。隔离库已停机，分配端口无监听，本轮临时目录已回收。最终移交时间与累计有效秒数另见 [最终状态](D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/FINAL-STATE.json)。
+
+R1 交付相对 `origin/main@11a4a4f1` 的完整差异统计如下。
+
+```text
+.../Services/Plm/EngineeringIterationService.cs    |   4 +-
+ CP6.Core/Services/Plm/ToolAssociationContractV1.cs |  13 +-
+ .../Plm/ToolAssociationEvidenceContractV1.cs       |  32 +++
+ .../Plm/ToolAssociationOwnerV1.Evidence.cs         |  82 ++++++
+ CP6.Core/Services/Plm/ToolAssociationOwnerV1.cs    |  72 ++++--
+ .../Plm/ToolAssociationStoreV1.Evidence.cs         | 220 ++++++++++++++++
+ CP6.Core/Services/Plm/ToolAssociationStoreV1.cs    |   3 +-
+ ...0261129070000_ToolAssociationCurrentRoundsV1.cs | 110 ++++++++
+ ...AssociationEvidenceBoundariesPostgreSqlTests.cs | 217 ++++++++++++++++
+ .../Erp/ToolAssociationReworkPostgreSqlTests.cs    | 147 +++++++++++
+ .../Erp/ToolAssociationRoundsPostgreSqlTests.cs    | 279 +++++++++++++++++++++
+ .../Controllers/Plm/ToolAssociationController.cs   |   6 +
+ cp6.web/src/api/wms/toolAssociations.ts            |   3 +-
+ cp6.web/src/auth/toolAssociationRecovery.ts        |  14 +-
+ cp6.web/src/views/wms/ToolAssociationPanel.spec.ts | 100 +++++++-
+ cp6.web/src/views/wms/ToolAssociationPanel.vue     |  44 ++--
+ docs/development/evidence/WP05-06/DELIVERY.md      | 257 +++++++++++++++++++
+ 17 files changed, 1556 insertions(+), 47 deletions(-)
+```
 
 ## 原卡范围及准入
 
@@ -34,7 +82,7 @@
 10. **数据库和恢复**：只用隔离 PostgreSQL；新迁移函数撤销 PUBLIC EXECUTE。所有本卡写入口遇 SQLSTATE 40001 整笔重试（含授权与原键检查），耗尽返回明确可重试码，不映射为业务／授权结论；未知提交不盲重做。
 11. **不扩大事实**：关联 CONFIRMED 不是技术发布、实例维护／校准合格、库存移动或 MES 执行许可；规格与实例原账和已有合同用例语义保持。
 
-## 验证计划
+## 初轮验证计划
 
 先写覆盖不变量的定向失败用例，再实现。组合矩阵为双 Role 顺序 × 同轮／旧轮 × 重投／异体 × 事实漂移／权限撤销 × 40001／未知提交，并验证真实对等 writer、同事务漂移、跨租户、字段和读权、前滚迁移原件不变。
 
@@ -57,7 +105,7 @@
 | GET `/tool-associations/owner-v1/{id}/evidence?page=`（新增） | 全部当前源读权、对象／字段保护；每页 20 个不可变接收原回执及该当前轮应用原件。每页重新授权；不披露原 Owner 自由证据文本和授权 witness。 |
 | POST `/tool-associations/owner-v1/{id}/evidence/redeliver`（新增） | 仅接受 `operationId/deliveryId/receipt(owner,id,version,digest)` 封闭输入；按准确原 Owner 要求对应写动作，并核全部当前源读权。真实原件必须来自本租户、本提案，浏览器不能提交任意 envelope／签名／批准布尔值。无需控制 ETag：只恢复接收／既有应用，发现失效或冲突可持久失效，不能重新确认；原键冲突及关闭行为沿用 journal。 |
 
-所有写出口的 40001 最多执行三次完整事务，包含重取当前授权和原键检查；耗尽 `TOOL_ASSOCIATION_RETRY_REQUIRED`（503）。只识别实际原执行／提交的 PostgreSQL 40001；网络丢失提交应答及清理错误不作为自动重试依据。重投冲突与新决定入口共用 Inbox 判定，对所有可访问受影响提案一起隔离；任何对象授权失败整笔回滚。
+所有写出口的 40001 最多执行三次完整事务，包含重取当前授权和原键检查；耗尽返回 HTTP 503 和 `TECHNICAL_RETRY`（R1 已按总控复核修正）。只识别实际原执行／提交的 PostgreSQL 40001；网络丢失提交应答及清理错误不作为自动重试依据。重投冲突与新决定入口共用 Inbox 判定，对所有可访问受影响提案一起隔离；任何对象授权失败整笔回滚。
 
 保持既有 `Result.Applied` 表示本方命令已保存的含义；它不表示双 Role 已应用。新 `Application.RoundApplied=true` 只随完整双 Role 同事务应用原件产生，当前页面确认还须重新核验当前来源／权限和精确投影。此区分避免改写 WP10-48 的原命令合同。
 
@@ -110,13 +158,13 @@
 | AC-PLM-PG04-A200 | **未完成**技术废止不等于资产处置／空库存／全部完成，接 WP05-07、WP10-36。 |
 | AC-PLM-PG05-X010 | 本卡逐实例 UNKNOWN 和保留历史；**未完成** DC1 有条件放行及 T1 本次许可完整使用链，接 WP05-24、WP05-32／42、WP10-36。 |
 
-## 验证与交付记录
+## 初轮验证与交付记录
 
 开发定向已观察到必要失败并修复：缺持久 Inbox／应用、来源或授权变化的迟到重投未持久失效、前端完整读权与确定性 4xx 恢复键。初版 40001 注入器只拦 Reader，未实际命中 INSERT；已改为同时拦 Reader／NonQuery，并断言实际三次执行次数，不能把原无效注入称为有效覆盖。
 
 两次独立只读审查完成：规格审查发现并修复四项（同 delivery 原回执字段改写、停用实例无法作负向决定、失效向量的负向决定缺匹配轮次、Decide 忽略 Inbox 实际冲突）；修正均已复查并有定向回归。随后质量审查覆盖原件／迁移、权限、共同 HoldExact、原键／40001 和前端，没有新的确定阻断问题。静态通过不替代下面的实际验证结果。
 
-## 不变量与正反验收对照
+## 初轮不变量与正反验收对照
 
 下表方法均位于 `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests`；以最终 `final-scope/results.trx` 中的原结果为准，循环组合在方法内逐项断言，不将循环数充作独立测试数。
 
@@ -136,7 +184,7 @@
 | 9：页面当前性、撤权、先检查再登记原键 | `ToolAssociationPanel.spec.ts` 29 项：四源 query 缺一即不读、权限事件及迟到响应、历史实例禁止写、等待期间撤权、8 类确定性 4xx 清键、5 类未知／可重试失败保留原键、停用当前实例仍可显式撤回。共享恢复调用方 `ToolInstancesView.spec.ts` 10 项一并回归。 | PASS |
 
 
-## 最终候选及执行结果
+## 初轮最终候选及执行结果
 
 最终受验源码候选为 `7b09a258452b518ed211e07849de00a35cc3844c`，完整树 `b20bf5f75462e4cdf777c29e487e5fee1510f6b1`；固定比较基线为 `c585aa980f08a052593b099436eddf3f31f6f9cf`。所有最终 .NET、Vitest、类型检查、Vite 和 Chrome 均使用该已提交候选。C 盘两份测试快照逐 Git blob 校验，均含根 `Directory.Build.props`；两个快照的依赖锁文件相同。验收按源码树登记，没有把跨构建 DLL 摘要作为相等判据。
 
@@ -161,7 +209,7 @@
 
 浏览器夹具未装载完整业务语言包，旧标签显示翻译键；截图保留了故障注入的请求失败提示和之后的原键已提交状态。本次没有据此宣称完整本地化或页面视觉验收。
 
-## 原始证据及源码绑定
+## 初轮原始证据及源码绑定
 
 下列最终候选证据属于 `7b09a258452b518ed211e07849de00a35cc3844c`／树 `b20bf5f75462e4cdf777c29e487e5fee1510f6b1`；名称含 `baseline` 的两项属于 `c585aa980f08a052593b099436eddf3f31f6f9cf`／树 `4e03773c909e397991401cc669388f4017e4589d`。原命令、环境白名单、起止时间及停止状态在各目录 `run.json`，结果汇总见 [validation-summary.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/validation-summary.json)。
 
@@ -177,7 +225,7 @@
 
 [严格前置](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/strict-prerequisites.json) 记录 16 项 DONE 与 Main 采用祖先；[原始来源输入](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/original-source-inputs.json) 记录六份原 AC 来源及四份原工作簿实际散列。浏览器截图和原生请求／数据库计数保存在 `final-browser/`，未归档隔离库运行凭据。
 
-## 分支、工时和工作区
+## 初轮分支、工时和工作区
 
 本轮自 `2026-11-29T06:15:20Z` 开始，报告补记于 `2026-11-29T08:37:15Z`；累计约 **2 小时 21 分钟**，含本地构建、测试和等待，没有跨会话先前工时。未接近 9 小时停报线。最终收尾时间和远端复核见 `FINAL-STATE.json`。
 
