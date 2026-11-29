@@ -161,8 +161,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             request.Content=System.Net.Http.Json.JsonContent.Create(input);
             return await host.Send(request);
         }
-        using var mismatch=await Patch(patch with { ObjectRefs=[] });
+        var unrelated=new EngineeringComponentDraftV1(Guid.NewGuid(),"BOM","/bom",0,"APPLIES","","",null);
+        using var mismatch=await Patch(patch with { ObjectRefs=[.. f.Check.Original.Input.Components,unrelated] });
         Assert.Equal(HttpStatusCode.UnprocessableEntity,mismatch.StatusCode);
+        using var error=JsonDocument.Parse(await mismatch.Content.ReadAsStringAsync());
+        Assert.Equal("ITERATION_CANDIDATE_REFERENCE_MISMATCH",error.RootElement.GetProperty("message").GetString());
         using var revised=await Patch(patch);
         Assert.Equal(HttpStatusCode.OK,revised.StatusCode);
         using var repeated=await Patch(patch);
