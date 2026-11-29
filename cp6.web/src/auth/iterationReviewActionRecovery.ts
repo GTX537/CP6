@@ -1,3 +1,4 @@
+import { sendIterationCommand } from './iterationCommandRecovery'
 import type { EngineeringIterationScope } from '@/api/plm/engineeringIteration'
 import { engineeringIterationApi } from '@/api/plm/engineeringIteration'
 import { iterationReviewActions, type ActionKind, type ActionOperation, type ActionResult, type ApplicationResult, type IssueResult, type WithdrawalResult, type BusinessGrantResult } from '@/api/plm/iterationReviewActions'
@@ -5,7 +6,7 @@ import type { EngineeringEnvelope } from '@/api/plm/engineeringProducts'
 import type { NativeReviewResult, NativeReviewResolution } from '@/api/plm/requirementSetReview'
 import { requirementSetResponse as response } from './requirementSetRecovery'
 import { identityStamp, requireIdentity } from './identity'
-export interface PendingIterationAction { operationId: string; objectId: string; submissionId: string; roundId: string; kind: ActionKind | 'DECISION'; targetId: string | null }
+export interface PendingIterationAction { operationId: string; objectId: string; submissionId: string; roundId: string; oaRoundKey?: string; kind: ActionKind | 'DECISION'; targetId: string | null }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function key(scope: EngineeringIterationScope) {
   if (![scope.environmentId, scope.tenantId, scope.actorId].every(v => uuid.test(v)) || !['REAL', 'DEMO'].includes(scope.evidenceMode)) throw new Error('无法确认当前用户和租户。')
@@ -13,10 +14,12 @@ function key(scope: EngineeringIterationScope) {
 }
 export function pendingIterationAction(scope: EngineeringIterationScope): PendingIterationAction | null {
   const text = localStorage.getItem(key(scope)); if (text === null) return null
-  const v = JSON.parse(text) as PendingIterationAction
-  if (!v || ![v.operationId, v.objectId, v.submissionId, v.roundId].every(x => uuid.test(x)) || !['APPLICATION', 'ISSUE', 'WITHDRAWAL', 'DECISION', 'BUSINESS_GRANT'].includes(v.kind)
+  return checkedPending(JSON.parse(text) as PendingIterationAction)
+}
+function checkedPending(v: PendingIterationAction): PendingIterationAction {
+  if (!v || v.oaRoundKey !== undefined && (typeof v.oaRoundKey !== 'string' || !v.oaRoundKey.trim() || [...v.oaRoundKey].length > 100) || ![v.operationId, v.objectId, v.submissionId, v.roundId].every(x => uuid.test(x)) || !['APPLICATION', 'ISSUE', 'WITHDRAWAL', 'DECISION', 'BUSINESS_GRANT'].includes(v.kind)
     || (v.kind === 'DECISION' || v.kind === 'ISSUE' ? !uuid.test(v.targetId ?? '') : v.kind === 'WITHDRAWAL' || v.kind === 'BUSINESS_GRANT' ? v.targetId !== null && !uuid.test(v.targetId) : v.targetId !== null)) throw new Error('评审处理恢复记录异常，请保留记录。')
-  return { operationId: v.operationId, objectId: v.objectId, submissionId: v.submissionId, roundId: v.roundId, kind: v.kind, targetId: v.targetId }
+  return { operationId: v.operationId, objectId: v.objectId, submissionId: v.submissionId, roundId: v.roundId, ...(v.oaRoundKey ? { oaRoundKey: v.oaRoundKey } : {}), kind: v.kind, targetId: v.targetId }
 }
 async function exclusive<T>(scope: EngineeringIterationScope, guard: () => void, action: (check: () => void) => Promise<T>) {
   if (!navigator.locks?.request) throw new Error('此浏览器无法协调多个页面，暂不能提交。')
@@ -41,7 +44,7 @@ function accept(scope: EngineeringIterationScope, p: PendingIterationAction, op:
     valid = valid && !!r && r.operationId === p.operationId
     if (p.kind === 'APPLICATION') {
       const v = r as ApplicationResult
-      valid = valid && v.objectId === p.objectId && v.receipt?.submissionId === p.submissionId && v.receipt?.subject?.subjectId === p.roundId
+      valid = valid && v.objectId === p.objectId && v.receipt?.submissionId === p.submissionId && v.receipt?.subject?.subjectId === (p.oaRoundKey ?? p.roundId)
         && v.receipt?.producerOwner === 'Main.Plm.EngineeringIteration.v1' && v.receipt?.action === 'PLM_ITER_REVIEW_DECISION'
         && ['APPLIED', 'BLOCKED', 'STALE', 'CONFLICT'].includes(v.receipt?.application) && uuid.test(v.receipt?.receiptId)
     } else if (p.kind === 'BUSINESS_GRANT') {
@@ -56,7 +59,7 @@ function accept(scope: EngineeringIterationScope, p: PendingIterationAction, op:
       const v = r as WithdrawalResult
       valid = valid && v.iterationId === p.objectId && (v.state === 'CONFLICT'
         ? v.fact === null && v.transportCommandId === null && v.appliedReceipt?.submissionId === p.submissionId && v.appliedReceipt?.application === 'APPLIED'
-        : v.state === 'WITHDRAWN' && v.fact?.ownerCommandId === p.operationId && v.fact?.submissionId === p.submissionId && v.fact?.subject?.subjectId === p.roundId
+        : v.state === 'WITHDRAWN' && v.fact?.ownerCommandId === p.operationId && v.fact?.submissionId === p.submissionId && v.fact?.subject?.subjectId === (p.oaRoundKey ?? p.roundId)
           && v.fact?.owner === 'Main.Plm.EngineeringIteration.v1' && v.fact?.actor?.actualHandlerId === scope.actorId
           && v.fact?.scope?.tenantId === scope.tenantId && v.fact?.scope?.environmentId === scope.environmentId && uuid.test(v.transportCommandId ?? '')
           && (v.previousCommandId ?? null) === p.targetId)
@@ -66,18 +69,15 @@ function accept(scope: EngineeringIterationScope, p: PendingIterationAction, op:
   finish(scope, p, op.state, check)
   return op
 }
-function save(scope: EngineeringIterationScope, target: Omit<PendingIterationAction, 'operationId'>) {
-  if (![target.objectId, target.submissionId, target.roundId].every(v => uuid.test(v))) throw new Error('请选择准确评审轮次。')
+function newPendingAction(scope: EngineeringIterationScope, target: Omit<PendingIterationAction, 'operationId'>) {
   if (pendingIterationAction(scope)) throw new Error('请先查询或结束原评审处理操作。')
-  const p: PendingIterationAction = { operationId: crypto.randomUUID(), objectId: target.objectId, submissionId: target.submissionId, roundId: target.roundId, kind: target.kind, targetId: target.targetId }
-  localStorage.setItem(key(scope), JSON.stringify(p)); if (pendingIterationAction(scope)?.operationId !== p.operationId) throw new Error('无法保存恢复记录。')
-  return p
+  return checkedPending({ ...target, operationId: crypto.randomUUID() })
 }
 export function writeIterationAction(scope: EngineeringIterationScope, target: Omit<PendingIterationAction, 'operationId'> & { kind: ActionKind }, guard: () => void,
   write: (id: string) => Promise<EngineeringEnvelope<ActionResult>>) {
   return exclusive(scope, guard, async check => {
-    const pending = save(scope, target)
-    check(); const result = response(await write(pending.operationId))
+    const pending = newPendingAction(scope, target)
+    const result = response(await sendIterationCommand(key(scope), pending, check, write))
     return accept(scope, pending, { operationId: pending.operationId, state: 'COMMITTED', result }, check)
   })
 }
@@ -93,7 +93,7 @@ function acceptDecision(scope: EngineeringIterationScope, p: PendingIterationAct
 export function writeIterationDecision(scope: EngineeringIterationScope, target: Omit<PendingIterationAction, 'operationId'> & { kind: 'DECISION' }, guard: () => void,
   write: (id: string) => Promise<NativeReviewResult>) {
   return exclusive(scope, guard, async check => {
-    const pending = save(scope, target); check(); const result = await write(pending.operationId)
+    const pending = newPendingAction(scope, target); const result = await sendIterationCommand(key(scope), pending, check, write)
     return acceptDecision(scope, pending, { commandId: pending.operationId, state: 'COMPLETED', result }, check)
   })
 }

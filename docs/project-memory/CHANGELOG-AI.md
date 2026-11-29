@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP05-19 迭代方案全集、评审包与OA持久提交](../development/evidence/WP05-19/DELIVERY.md)（DONE），核对时间 `2026-11-29T18:15:50+00:00`。
 - [WP05-06 工具规格与实例双Role当前关联](../development/evidence/WP05-06/DELIVERY.md)（DONE），核对时间 `2026-11-29T12:35:14.717618+00:00`。
 - [WP05-10 配置与逐输出输入工序关系](../development/evidence/WP05-10/DELIVERY.md)（DONE），核对时间 `2026-11-29T09:00:17.665917+00:00`。
 - [WP05-18 工程项目、迭代输入与任务确认](../development/evidence/WP05-18/DELIVERY.md)（DONE），核对时间 `2026-11-29T05:55:54.867832+00:00`。

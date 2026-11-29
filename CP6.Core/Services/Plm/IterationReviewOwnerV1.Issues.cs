@@ -16,7 +16,7 @@ public sealed record IterationReviewIssueV1(Guid Id,Guid IterationId,Guid Submis
     [property:JsonNumberHandling(JsonNumberHandling.AllowReadingFromString|JsonNumberHandling.WriteAsString)] long Revision,IterationReviewIssueTargetV1 Target,
     string Text,Guid AuthorId,Guid ResponsibleId,DateOnly DueDate,string Severity,string State,
     IterationReviewIssueResponseV1[] Responses,Guid? VerifiedBy,DateTimeOffset? VerifiedAt,string LastReason);
-public sealed record IterationReviewIssueContextV1(Guid IterationId,string Etag,IterationReviewIssueV1[] Issues);
+public sealed record IterationReviewIssueContextV1(Guid IterationId,string Etag,IterationReviewIssueV1[] Issues,string[] RequiredReadActions);
 public sealed record IterationReviewIssueResultV1(Guid OperationId,Guid IterationId,IterationReviewIssueV1 Issue);
 public sealed record IterationReviewIssueOperationV1(Guid OperationId,string State,IterationReviewIssueResultV1? Result=null);
 
@@ -26,7 +26,7 @@ public sealed partial class IterationReviewOwnerV1
     private static string IssueEtag(Context c,IterationReviewIssueV1[] issues)=>"\"ii1-"+ApprovalCanonicalV2.Hash(ApprovalCanonicalV2.Bytes(new{c.Etag,issues}))+"\"";
     private async Task<IterationReviewIssueV1[]> ReadIssues(Context c,CancellationToken ct)
     {
-        var items=await new IterationReviewControlStoreV1(db,Environment).Issues(c.Iteration.Reference.Id,ct);
+        var items=c.Issues;
         foreach(var i in items)
         {
             var row=c.Submissions.SingleOrDefault(x=>x.Id==i.SubmissionId)??throw Error("ITERATION_REVIEW_ISSUE_UNAVAILABLE",503);
@@ -37,7 +37,7 @@ public sealed partial class IterationReviewOwnerV1
     }
     public Task<IterationReviewIssueContextV1> IssuesAsync(Guid id,CancellationToken ct=default)
         =>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>{
-            var c=await Prepare(a,id,false,t);var issues=await ReadIssues(c,t);return new IterationReviewIssueContextV1(id,IssueEtag(c,issues),issues);
+            var c=await Prepare(a,id,false,t);var issues=await ReadIssues(c,t);return new IterationReviewIssueContextV1(id,IssueEtag(c,issues),issues,a.EngineeringQueryReadActions());
         },ct);
     private static void Target(IterationReviewPackageV1 package,IterationReviewIssueTargetV1 target)
     {
@@ -63,7 +63,7 @@ public sealed partial class IterationReviewOwnerV1
         var action=command.Action=="VERIFY"?"review-issue-verify":command.Action=="DOWNGRADE"?"review-issue-degrade":"review-issue";
         var bytes=MainOwnerOperationJournalV1.Encode(new{contract=IssueContract,environment=Environment,id,etag,command});
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>{
             var c=await Prepare(a,id,original==null,t);var issues=await ReadIssues(c,t);
             if(original!=null)return await DiscloseIssue(c,command.OperationId,original,bytes,t);
             if(string.IsNullOrEmpty(etag))throw Error("IF_MATCH_REQUIRED",428);
@@ -133,7 +133,7 @@ public sealed partial class IterationReviewOwnerV1
             var result=new IterationReviewIssueResultV1(command.OperationId,id,issue);
             await journal.Store(IssueJournal,IssueContract,command.OperationId,a.ActorId,bytes,result,[id],new{command,issue.Id,issue.Revision,authorities=Witnesses(a)},t);
             return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(IssueJournal,command.OperationId,t);return original==null?action:"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(IssueJournal,command.OperationId,t);return original==null?action:"query";}),ct);
     }
     private async Task<IterationReviewIssueResultV1> DiscloseIssue(Context c,Guid operation,MainOwnerOperationJournalV1.Original original,byte[]? bytes,CancellationToken ct)
     {
@@ -146,7 +146,9 @@ public sealed partial class IterationReviewOwnerV1
         await ReadIssues(c,ct);return r;
     }
     public Task<IterationReviewIssueOperationV1> IssueOperationAsync(Guid operation,bool close,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
+    {
+        return close ? EngineeringIterationService.RetrySerialization(Execute,ct) : Execute();
+        Task<IterationReviewIssueOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
             if(operation==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
             await scope.Root(t);a.RequireEngineeringIterationFields(false);var journal=new MainOwnerOperationJournalV1(db);var original=await journal.Read(IssueJournal,operation,t);
             if(original!=null)
@@ -160,4 +162,5 @@ public sealed partial class IterationReviewOwnerV1
             var result=new IterationReviewIssueOperationV1(operation,"CLOSED");
             await journal.Store(IssueJournal,IssueContract,operation,a.ActorId,null,result,[],new{action="close-uncommitted-iteration-issue",a.ActorId},t);return result;
         },ct,readOnlyAuthorityFence:!close);
+    }
 }

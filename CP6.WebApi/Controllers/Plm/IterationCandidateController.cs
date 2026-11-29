@@ -17,6 +17,13 @@ public sealed class IterationCandidateController(IterationCandidateService owner
     public async Task<IActionResult> Compare(Guid iterationId,[FromBody]Comparison value,CancellationToken ct)=>Result(await owner.CompareAsync(iterationId,value.Before,value.After,ct));
     [HttpPost("commands"),RequestSizeLimit(2097152)]
     public async Task<IActionResult> Command([FromBody]IterationCandidateCommandV1 command,CancellationToken ct)=>Result(await owner.CommandAsync(command,ct));
+    [HttpPatch("~/api/plm/candidates/{id:guid}"),RequestSizeLimit(2097152)]
+    public async Task<IActionResult> Patch(Guid id,[FromBody]IterationCandidateCommandV1 command,CancellationToken ct)
+    {
+        if(id!=command.CandidateId || command.Action!="REVISE" || command.ObjectRefs==null)
+            return BadRequest(new{code=400,message="ITERATION_CANDIDATE_PATCH_INVALID"});
+        return Result(await owner.CommandAsync(command,ct));
+    }
     [HttpGet("operations/{id:guid}")]
     public async Task<IActionResult> Operation(Guid id,CancellationToken ct)=>Result(await owner.OperationAsync(id,false,ct));
     [HttpPost("operations/{id:guid}/close")]

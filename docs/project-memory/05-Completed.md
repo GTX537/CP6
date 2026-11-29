@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-06 工具规格与实例双Role当前关联](../development/evidence/WP05-06/DELIVERY.md)（DONE），核对时间 `2026-11-29T12:35:14.717618+00:00`。
+- [WP05-19 迭代方案全集、评审包与OA持久提交](../development/evidence/WP05-19/DELIVERY.md)（DONE），核对时间 `2026-11-29T18:15:50+00:00`。
 
 ### 已关闭目标
 

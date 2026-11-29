@@ -1,3 +1,4 @@
+import { sendIterationCommand } from './iterationCommandRecovery'
 import type { EngineeringIterationScope } from '@/api/plm/engineeringIteration'
 import { engineeringIterationApi } from '@/api/plm/engineeringIteration'
 import { candidateApi, type CandidateOperation, type CandidateResult } from '@/api/plm/iterationCandidate'
@@ -45,9 +46,7 @@ export function saveCandidate(scope: EngineeringIterationScope, iterationId: str
     if (!uuid.test(iterationId) || !uuid.test(candidateId)) throw new Error('请先选择当前迭代和方案。')
     if (pendingCandidate(scope)) throw new Error('请先查询或结束原操作。')
     const original: PendingCandidate = { operationId: crypto.randomUUID(), iterationId, candidateId }
-    localStorage.setItem(key(scope), JSON.stringify(original))
-    if (pendingCandidate(scope)?.operationId !== original.operationId) throw new Error('无法保存恢复记录。')
-    check(); const result = candidateResponse(await write(original.operationId))
+    const result = candidateResponse(await sendIterationCommand(key(scope), original, check, write))
     return accept(scope, original, { operationId: original.operationId, state: 'COMMITTED', result }, check)
   })
 }

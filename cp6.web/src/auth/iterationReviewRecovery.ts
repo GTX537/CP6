@@ -1,3 +1,4 @@
+import { sendIterationCommand } from './iterationCommandRecovery'
 import type { EngineeringIterationScope } from '@/api/plm/engineeringIteration'
 import { iterationReviewApi, type ReviewOperation, type ReviewResult } from '@/api/plm/iterationReview'
 import { engineeringIterationApi } from '@/api/plm/engineeringIteration'
@@ -49,9 +50,7 @@ export function writeIterationReview(scope: EngineeringIterationScope, objectId:
     if (!uuid.test(objectId)) throw new Error('请先选择当前迭代。')
     if (pendingIterationReview(scope)) throw new Error('请先查询或结束原评审操作。')
     const original: PendingIterationReview = { operationId: crypto.randomUUID(), objectId, kind }
-    localStorage.setItem(key(scope), JSON.stringify(original))
-    if (pendingIterationReview(scope)?.operationId !== original.operationId) throw new Error('无法保存恢复记录。')
-    check(); const result = iterationResponse(await write(original.operationId))
+    const result = iterationResponse(await sendIterationCommand(key(scope), original, check, write))
     return accept(scope, original, { operationId: original.operationId, state: 'COMMITTED', result }, check)
   })
 }

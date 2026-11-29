@@ -61,7 +61,11 @@ public sealed record EngineeringRevisionSnapshotV1(Guid TenantId, EngineeringRev
     string OriginalJson, string Readiness = "DRAFT_ONLY", string[]? Missing = null,
     string Review = "NOT_REQUESTED", string Freeze = "NOT_REQUESTED",
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringRevisionRefV1? CompositionBase = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringRebaseRecordV1? Rebase = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringRebaseRecordV1? Rebase = null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RequiredReadActions { get; init; }
+}
 public sealed record EngineeringRevisionResultV1(Guid OperationId, string Kind, Guid ObjectId, string Version, string Digest);
 public sealed record EngineeringRevisionOperationV1(Guid OperationId, string State, EngineeringRevisionResultV1? Result = null);
 public sealed record EngineeringRevisionConflictHeadV1(EngineeringRevisionRefV1 Revision, EngineeringRevisionRefV1 Candidate, Guid Etag);
