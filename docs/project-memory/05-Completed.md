@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP03-19b 活动时间线填页、来源降级与关系解释余项](https://github.com/GTX537/CP6.CRM/blob/a0668698bc1f5cdf43de4da99252e7680f9b5d57/docs/development/evidence/WP03-19b/DELIVERY.md)（DONE），核对时间 `2026-11-29T01:06:22.6601837Z`。
+- [WP05-09 版本化BOM、材料替代与有效性](../development/evidence/WP05-09/DELIVERY.md)（DONE），核对时间 `2026-11-29T02:45:39.798926+00:00`。
 
 ### 已关闭目标
 

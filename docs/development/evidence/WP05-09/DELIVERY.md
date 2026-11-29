@@ -306,7 +306,7 @@ TC018 在原定时限内通过。
 
 ## R1 返工验证与回执
 
-受测产品 `f9bc1b8420b489ab87f6c3f7daf9b76aa289b1fc`，树 `31dd8fe0e7275f4bdb93a6dc046fcf6a9dd7c47e`。修正夹具后的候选 `2ddc6e21303002147fa463574c30dd46267d8577`，树 `7ff8a5fdd8921323534d0c2ace53c688f60ca915`，只改一个测试方法。页面、服务端、迁移和其余测试源码与受测产品一致。最终交付提交只更新本报告。[两份提交与夹具修正](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-fixture.json>) · [程序集逐一对照](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/fixture-assemblies.json>)
+受测产品 `f9bc1b8420b489ab87f6c3f7daf9b76aa289b1fc`，树 `31dd8fe0e7275f4bdb93a6dc046fcf6a9dd7c47e`。修正夹具后的候选 `2ddc6e21303002147fa463574c30dd46267d8577`，树 `7ff8a5fdd8921323534d0c2ace53c688f60ca915`，只改一个测试方法。按源码树一致和同构建内产品程序集一致核对出处。R1 在同一 Release 输出中仅重编测试夹具，前后 13 个产品程序集的摘要一致。R1b 另行构建，其产品源码与 R1 一致，Git 差异限于测试夹具和本报告。最终交付提交只更新本报告。[两份提交与夹具修正](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-fixture.json>) · [程序集逐一对照](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/fixture-assemblies.json>)
 
 | 复核项 | 实现位置 | 实际验证 |
 | --- | --- | --- |
@@ -357,5 +357,40 @@ R1 首轮定向组为 12/13。新增组合用例在为同一产品创建第二�
 受测候选 `4229f15b401a8d963802c28fee008b04f2b73c25`，树 `a66d1908ef050495aff0072dc46b5191094cd0d1`。该提交已包含 `2ddc6e21` 的夹具修正。使用 .NET SDK 10.0.404 Release 和回环隔离 PostgreSQL 18.6，在该候选上完整执行一次 WP05-09 定向组，13 项全部通过，失败与跳过均为 0。用例名与原登记的 13 项逐一一致。其他组沿用上表 R1 结果。[选择与候选记录](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/selection.json>)
 
 R1 结束时累计用时 3 小时 14 分 46 秒。截至 C 盘临时目录回收，R1b 用时 7 分 10 秒，累计 3 小时 21 分 56 秒。隔离 PG 已停机，55443 端口监听与本轮残留进程均为 0。DEV-1 保持 active。[回收记录](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/cleanup.json>) · [交付提交及最终累计用时](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/delivery.json>)
+
+## 同 PR 台账登记
+
+Main 线 DEV-1 在 PR #1348 登记 WP05-09 卡级 DONE。产品候选为 `792acc115005d33c5764082449280e52732c20ef`，R1b 的受测提交为 `4229f15b401a8d963802c28fee008b04f2b73c25`，树为 `a66d1908ef050495aff0072dc46b5191094cd0d1`。候选在受测树上只更新本报告。已在任务分支本地合入 `origin/main@546c3b22`，合并提交 `bb169b6dd1732412a5d1e6f0adb3d263cf750009` 无冲突，纳入的是既有 WP03 台账与文档。[PR #1348](https://github.com/GTX537/CP6/pull/1348)
+
+台账的 `source_sha` 和 `remote_main_sha` 固定同一待核包含的候选祖先。卡级 DONE 在 PR 合入受保护 `main` 且核对远端同时包含产品候选和本次台账提交后生效。实际合并 SHA 以 PR 回执为准。本轮台账核对复用各轮已经归档的业务验证，远端采用及合并后冒烟待 PR 合入。新增前滚迁移 `20261128223000_EngineeringBomMaterialsV1` 已在隔离 PostgreSQL 18.6 验证，实际环境迁移与部署待独立批准。
+
+ENG-BOM-01 仍为开放目标。`AC-CFG-003`、`AC-PLM-PG03-A015` 的模拟通过原件取 R1b 的双位置精确用量和只改右侧用量用例。113 条原 AC 的完整场景与两条必需修订验收保持 NOT_RUN，按上表的现有未完成卡继续。`AC-CFG-001/002` 与 `AC-PLM-PG04-A067` 至 `A070` 的配置 Owner 验收归 WP05-39，制造视图采用与成员差异核对由 WP05-10 接续。[R1b TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/target/results.trx>)
+
+## 总控独立复核
+
+| 轮次 | 原结论 | 核对内容 |
+| --- | --- | --- |
+| R1 | FAIL | 页面来源撤权后残留、逐位置配置资格、后继批准 CAS 上限和迁移函数 PUBLIC 执行权四项阻塞。六条配置身份 AC 的 Owner 验收与下游采用需分别明确。[R1 原件](<D:/CP6-test-artifacts/WP05-09/coord-verify-20261129T004536Z/COORD-VERIFY.md>) |
+| R2 | FAIL | 四项产品阻塞及六条配置 AC 的责任交接均已闭合。唯一失败项为跨构建产品程序集摘要判据。[R2 原件](<D:/CP6-test-artifacts/WP05-09/coord-verify-r2-20261129T022535Z/COORD-VERIFY.md>) |
+| 总控裁定 | PASS_WITH_NITS | 不同输出目录在未启用 PathMap 时会在程序集内嵌入不同路径。按源码树一致和同构建内产品程序集一致核对出处。R1 至 R1b 的产品源码一致，R1 同构建内 13 个产品 DLL 摘要吻合，R1 与 R1b 共 139 份证据原件的 SHA-256 核对一致。[裁定原件](<D:/CP6-test-artifacts/WP05-09/coord-verify-r2-20261129T022535Z/COMMANDER-RULING.md>) |
+
+R2 在候选 `792acc11` 上独立运行 WP05-09 定向组，另验证逐位置配置、两后继并发与页面撤权。前滚后实查 `PUBLIC EXECUTE=false`，原 BOM 字节、旧材料、原回执及 17 条已有授权一致。[独立验证结果](<D:/CP6-test-artifacts/WP05-09/coord-verify-r2-20261129T022535Z/results.json>)
+
+| R2 验证 | 通过／实测 | 原件与 SHA-256 |
+| --- | ---: | --- |
+| WP05-09 PostgreSQL 定向 | 13/13 | `900fbfcfb6e7950c3783bd4d32ccb14003319990c3fd58ccd54ee21b37e0b3c5` [TRX](<D:/CP6-test-artifacts/WP05-09/coord-verify-r2-20261129T022535Z/target/results.trx>) |
+| 自构逐位置配置与后继并发 | 2/2 | `102940e5d89f8430fe6a22185abf321d31bb1b6ddae29c1b963d1e6bf3011a7b` [TRX](<D:/CP6-test-artifacts/WP05-09/coord-verify-r2-20261129T022535Z/scenarios/results.trx>) |
+| 自构页面撤权 | 1/1 | `2b41b144d56b252a87d34334cbb500d389c21c2d5be2017775e157bea5af6517` [Vitest JSON](<D:/CP6-test-artifacts/WP05-09/coord-verify-r2-20261129T022535Z/page-complete/vitest.json>) |
+
+## 有效时间与预算
+
+| 执行轮次 | 有效时间 | 秒数 | 原件 |
+| --- | --- | ---: | --- |
+| 初轮 | 2 小时 14 分 10 秒 | 8050 | [执行侧回执](<D:/CP6-test-artifacts/WP05-09/dispatch-20261128/codex-last.txt>) |
+| R1 返工 | 1 小时 00 分 36 秒 | 3636 | [执行侧回执](<D:/CP6-test-artifacts/WP05-09/rework-r1-dispatch-20261129/codex-last.txt>) |
+| R1b 复验 | 8 分 03 秒 | 483 | [执行侧回执](<D:/CP6-test-artifacts/WP05-09/rework-r1b-dispatch-20261129/codex-last.txt>) |
+| 合计 | 3 小时 22 分 49 秒 | 12169 | [累计回执](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/delivery.json>) |
+
+本卡用时距 M 预算 14,400 秒还余 2,231 秒，强制拆分线为 21,600 秒，新增拆分 0。计划累计由 458,982.051 秒增至 471,151.051 秒，计划关闭卡由 83 张增至 84 张。DEV-1 交还总控时保留在本地任务分支，登记 active。
 
 WP05-09 READY-FOR-REVIEW
