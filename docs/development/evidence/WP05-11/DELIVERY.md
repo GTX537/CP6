@@ -1,5 +1,54 @@
 # WP05-11 工程源固定证明与完整性检查
 
+## 总控返工 R1 交付
+
+总控原反例在第二道工序留下了肯定项。本轮对每个发生位置单独读取双方确认的不可变提案范围，再按原合同核当轮决定及应用回执。[总控反例 TRX](<D:/CP6-test-artifacts/WP05-11/coord-verify-20261129T181240Z/custom.trx>)。
+
+原分支头 `987ff1a8633eca223e1faedfa5bce0da6838ad66`，合入指定主线 `b5a2c7fbc395dbea53a01d8bf1750df5a34273d9` 的双亲合并提交 `34c55ed64d84a38efb37e47e364034a4535eae23`。产品与首轮定向提交 `07037b849132c60cc8b6ab12ec37196e2c5fcf0d`，源码树 `e9546bacf184d0fa58412c3dcb312402683da637`。夹具修正提交 `bef68ac3787b8a9d28c82241b52e342a57c99308`，源码树 `66a1eebc92b1b64c785dd6ddfe06d7b76afa0da6`。两树仅有组合测试的夹具顺序不同。产品、页面及其他用例相同，两次签出各自核对全部 Git blob 和根 Directory.Build.props。[首轮定向快照](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/before-fixture-r1-source.json>)、[夹具修正快照](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-source.json>)。
+
+| 修正位置 | 判定与影响 |
+| --- | --- |
+| `ToolAssociationOwnerV1.EngineeringCheck.cs:22`、`ToolAssociationOwnerV1.EngineeringCheck.cs:80` | 沿用 WP05-06 原提案的两个适用范围字段。工程检查读取双方原文确认的 JSON。工艺范围包含准确工艺引用 routing 与 occurrenceIds，配置范围为准确配置引用。系统逐项核 Owner、ID、版本、摘要及当前位置。旧自然语言缺少版本证明时给出 UNKNOWN，明确位置、版本或配置不匹配给出 BLOCK。旧原件与回执摘要保持可读。 |
+| `EngineeringSourceCheckService.Operations.cs:122`、`EngineeringSourceCheckService.Operations.cs:111` | 将本次发生位置、工艺和配置交给 Owner 固定。仅当本位置子项及工艺原件中指向该位置的技术缺项全部消解时生成 EXACT_OPERATION_INPUT。缺项携带具体工序路径，未证明的工序阻止整体 PASS。 |
+| `ToolAssociationPanel.vue:45` | 在原提案表单说明两种准确引用的填写方式。沿用原接口、两方确认、CAS、原命令和读写权限。 |
+| `Wp0511SourceCheckPostgreSqlTests.cs:174`、`Wp0511SourceCheckPostgreSqlTests.cs:435` | 使用同一路线两道工序核对范围与工序质量缺项。另在 CheckRun 已插入后于原命令日志处注入 40001，核实整笔重试、同键回读与唯一原件。 |
+
+**其他来源核对。** 工艺 Owner 在 `EngineeringRoutingOwnerV1.Sources.cs:127` 逐道核对质量规格和参数，`EngineeringRoutingOwnerV1.Evidence.cs:52` 核批准引用、要求 ID、适用性、量纲单位、方法及值域。修正前局部完成标记只看工具，可掩盖已有的工序质量缺项。本轮给第二道单独增加缺少质量依据的参数，验证第一道仍取得完整标记、第二道留下该参数的缺项。BOM Owner 对每个物料发生位置核实工艺位置存在性，输出关系在 `EngineeringSourceCheckService.OutputRelations.cs:45` 以组成路径和物料位置核对映射。输出关系对准确路线逐位置收齐完整标记后才消解下游缺项，资源目录也按同一工序加载。
+
+| 双 Role 场景 | 第一道完整 | 第二道完整 | CheckRun | 定位码与模拟原件 |
+| --- | --- | --- | --- | --- |
+| 全部工序 | 是 | 是 | PASS | EXACT_OPERATION_INPUT，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-wp0511/operation-scope-745f2c0c-8287-4d25-abca-1ce0c37caa9d.json>) |
+| 仅第一道 | 是 | 否 | BLOCK | TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/operation-scope-ba02b3d2-1c53-4be6-af41-984de9e06cec.json>) |
+| 错误工序 | 否 | 否 | BLOCK | TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/operation-scope-eac6d7e4-ddab-4137-9b27-be990f403185.json>) |
+| 错误路线版本 | 否 | 否 | BLOCK | TOOL_ASSOCIATION_OPERATION_SCOPE_MISMATCH，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/operation-scope-97b849e8-a2fc-4b17-91ec-82acd42f8494.json>) |
+| 错误配置 | 否 | 否 | BLOCK | TOOL_ASSOCIATION_CONFIGURATION_SCOPE_MISMATCH，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/operation-scope-73dbbaaf-0aca-40f8-9bcf-9beb09f262fc.json>) |
+| 原自然语言 | 否 | 否 | UNKNOWN | TOOL_ASSOCIATION_OPERATION_SCOPE_REQUIRED，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/operation-scope-0c3c10bb-bb33-4627-aafd-b62f4f697e20.json>) |
+| 旧轮 | 否 | 否 | BLOCK | TOOL_ASSOCIATION_SOURCE_CHANGED，[保存的范围、双 Role 与 CheckRun](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/operation-scope-edc17414-3af8-409d-99a2-0fb65184bf5a.json>) |
+
+**定向验证。** .NET SDK 10.0.404、Release、隔离 PostgreSQL 18.6 和模拟数据。开发编译曾因 JSON 选项的同名命名空间失败，明确指定原件序列化器后编译通过。首轮组合夹具尝试同时确认同一实物的第二份关联，原 Owner 按独占约束返回 TOOL_ASSOCIATION_ALREADY_CONFIRMED。夹具改为更换旧轮、逐次撤回上一份确认，产品代码保持同一版本。组合用例复验一次。
+
+WP05-08 工艺参数用例在 CapabilitySetup → GrantMachine 保存菜单时出现 23505 / IX_Sys_Menus_MenuKey，尚未调用本次工序核对。固定主线同方法单独通过，本轮修正后同方法亦通过。首次冲突仅在组合运行时观察到，未登记为稳定的主线失败。[固定主线定向 TRX](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/baseline-menu/results.trx>) `73dd8aa4c70f7976e720336c2a285d2eb006e6dc7ce286a7d6251d78cecf37ae`。
+
+| 定向组 | 源码提交 | 通过／执行 | 端口 | TRX 与 SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| wp0511 | `07037b849` | 8/9 | 55471 | [TRX](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-wp0511/results.trx>) `894455897691e7c9311a2279621b6d532d4eaa0223366ca876afbd011435274e` |
+| check | `07037b849` | 26/27 | 55472 | [TRX](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-check/results.trx>) `3c24dbf337a546292eca4a77bc0ca6c36aa0a0a64c8d3acb588e011c7e9f306f` |
+| relations | `07037b849` | 42/42 | 55473 | [TRX](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-relations/results.trx>) `4ede072692712c4415563c322576d749f3ac3ff7d2a2656655ee14f29c592134` |
+| tools | `07037b849` | 28/28 | 55474 | [TRX](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-tools/results.trx>) `1c13ba1dbcba63dca4a5cafa96fe5c88800b6fb3b561afd05cf9e347fd04ca63` |
+| 修正后定向复验 | `bef68ac37` | 2/2 | 55475 | [TRX](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-fixture-final/results.trx>) `60c8820604869d007f07b3140901f0281439bf3d7e7cb1801852dccbc4e129fd` |
+
+共 98 个方法，参数展开后 106 个不同后端用例通过，共执行 106 个，跳过 0。修正影响的全部场景在组合复验中重新执行，其他用例按各自源码树复用。[方法清单](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/groups.json>)、[结果与场景摘要](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/coverage.json>)。
+
+受影响页面 Vitest 只执行一轮，工程检查页 20 项、工具关联页 34 项均通过。强制类型检查和 Vite 生产构建各一次通过。[页面 Vitest](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-vitest/vitest.json>) `34063fcc7a24a22e4faee2b45192b5d5625d535efbe0b7ea8262807c96ecf174`，[vue-tsc](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-type/run.json>)、[Vite](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/r1-vite/run.json>)。
+
+**第三项 HTTP 超时。** 前轮工具规格用例在登录夹具 OrderPriceCorrectionHttpPostgreSqlTests.cs:19 达到原 15 秒上限，当时尚未进入工程检查。前轮固定主线 `365c214e` 与当时的修正候选 `e455f12b` 均在原时限下通过该用例。归入登录夹具／环境时限观察，现有原件无法定位当次变慢的根因，亦无证据指向本卡产品缺陷。本轮沿用派工指定范围。[前轮错误对照](<D:/CP6-test-artifacts/WP05-11/exec-20261129T125447Z/comparison.json>)。
+
+**接续责任。** AC-ENG-REV-01-004 改挂 WP05-20 与 WP05-12，分别核送审组成的来源迭代与冻结端的准确引用。TC-ENG-REV-01-007 改挂 WP05-20，核 BOM3、Route2、Doc5 三个版本原件。TC-ENG-REV-01-008 改挂 WP05-12，核 latest、标题、文件名被拒绝。其余联合条目已移除 DONE 的 WP05-19。AC-ENG-REV-01-001、TC-ENG-REV-01-001／002 保留建议新补充卡，各行给出 Main 工程修订与产品身份 Owner 的复验范围。114 条原场景中 2 条既有模拟通过，109 条有未完成卡，3 条建议补卡。8 条修订均有未完成接续。[逐条主线状态核对](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/ac-reassignment.json>)。
+
+相对新主线的完整差异及本轮五个文件均已核对。本卡无新增迁移。DEV-2 保留本地分支 codex/wp05-11。接手时远端任务分支已位于 `987ff1a8`。本轮仅在 DEV-2 本地提交，未推送、建 PR 或执行 finish。[代码范围](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/source-review.json>)、[总差异统计](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/final-diff-stat.txt>)、[工作流检查](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/candidate-workflows.json>)。
+
+截至报告定稿，本轮 6284 秒，加前轮 18,869 秒共 25153 秒。本轮超过 5,400 秒目标。完整执行指定的输出关系与双 Role 回归，并对菜单冲突作一次固定主线对照、对修正夹具作一次复验。所有本轮实例均已停机，55471–55479 无监听，C 盘本轮临时目录已回收。最后提交后的累计秒数、工作区与远端核对见原件。[回收记录](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/cleanup.json>)、[最终席位状态](<D:/CP6-test-artifacts/WP05-11/exec-20261129T184420Z-r1/final-state.json>)。
+
 ## 总控返工 R1：实现前的不变量
 
 1. 两个 Role 对同一不可变提案范围的当轮确认，只能用于范围中列明的准确工艺版本、发生位置和配置版本。旧回执中的自然语言范围继续按原字节展示；缺少可核对的版本或位置时，该工序须给出具体缺项。
@@ -271,3 +320,5 @@ ENG-REV-01 共 114 条分配。来源为主册 32 AC、70 TC 及 FB01 原件的 
 | DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-NEG | 未完成。当前工具双 Role 与同事务参加在本卡实测，WP05-12 验收最终冻结竞争。 |
 | DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS | 未完成。完整专业采用及现场资格由 WP05-32／42 联验。 |
 | DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG | 未完成。完整专业采用及现场资格由 WP05-32／42 联验。 |
+
+WP05-11 READY-FOR-REVIEW
