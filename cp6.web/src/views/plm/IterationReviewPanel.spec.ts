@@ -14,7 +14,25 @@ import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const scope = { environmentId: guid(99), evidenceMode: 'DEMO' as const, tenantId: guid(1), actorId: guid(2) }
 const reference = { owner: 'Main.Plm.EngineeringIteration.v1', id: guid(3), version: '3', digest: 'a'.repeat(64) }
-const doc = { tenantId: scope.tenantId, reference, etag: guid(4), isCurrent: true, missing: [], requiredReadActions: ['plm-engineering-iteration:query'], body: { kind: 'ITERATION', name: 'Private engineering iteration', project: null, iteration: { stage: 'IN_DESIGN', holdState: 'NORMAL', inputVersion: '2' } } } as EngineeringIterationSnapshot
+const projectReference = { ...reference, id: guid(70), version: '1' }
+const requirementSet = { ...reference, owner: 'Main.Plm.RequirementSet.v1', id: guid(71), version: '2' }
+const doc: EngineeringIterationSnapshot = {
+  tenantId: scope.tenantId, authorId: scope.actorId, reference, etag: guid(4), isCurrent: true,
+  requiredReadActions: ['plm-engineering-iteration:query'], missing: [], sourceDrift: 'UNCHANGED', progress: null, originalJson: '{}',
+  body: {
+    kind: 'ITERATION', number: 'IT-003', name: '评审面板测试迭代', project: null,
+    iteration: {
+      projectId: projectReference.id, projectReference, planVersion: '1', inputVersion: '2', stage: 'IN_DESIGN', holdState: 'NORMAL',
+      plan: { name: '评审面板测试迭代', ownerId: scope.actorId, goal: '核对全部方案', startDate: '2026-10-27', endDate: '2026-10-30' },
+      origin: { type: 'NEW_PRODUCT', noParentReason: '首次设计' }, tasks: [],
+      input: {
+        proof: { environmentId: scope.environmentId, tenantId: scope.tenantId, evidenceMode: scope.evidenceMode,
+          requirementSet, submissionId: guid(72), decisionId: guid(73), approvalId: guid(74) },
+        requirementSetOriginal: '{}', adoptedAt: '2026-10-27T00:00:00Z', adoptedBy: scope.actorId,
+      },
+    },
+  },
+}
 const policy = { reference: { owner: 'Main.Plm.IterationReviewPolicy.v1', id: guid(7), version: '1', digest: 'b'.repeat(64) }, fact: { recordedAt: '2026-10-28T00:00:00Z', body: { operationId: guid(8), state: 'ENABLED' as const, requirements: [{ code: 'TECHNICAL', description: 'Private independent review requirement', roleId: 73, minimumApprovals: 1 }], rejectDisposition: 'RETURN' as const, separateAuthorAndReviewer: true as const, effectiveFrom: '2026-10-27T00:00:00Z', effectiveTo: '2026-10-30T00:00:00Z', reason: 'Explicit policy' } } }
 const candidates = Array.from({ length: 21 }, (_, i) => ({ reference: { owner: 'Main.Plm.IterationCandidate.v1', id: guid(100 + i), version: `${i + 1}`, digest: 'c'.repeat(64) }, isCurrent: true, original: { definition: { title: `方案 ${i + 1}`, changeSummary: 'Complete source difference', assumptions: 'Explicit limits', technicalSource: { state: 'PASS' }, technicalSourceOriginal: '{"exact":true}' }, previousChanges: [], parentChanges: [] }, findings: [], sourceDrift: 'UNCHANGED' } as unknown as CandidateSnapshot))
 const initial: ReviewContext = { issues: [], requiredReadActions: ['plm-engineering-iteration:query', 'quality-specification:query'], iterationId: reference.id, etag: '"ir1-original"', iteration: doc, candidates, policies: [policy], submissions: [] }
