@@ -1,6 +1,8 @@
 # WP05-09 版本化 BOM、材料替代与有效性
 
-## 开工记录
+首轮产品为 `37ea2b13`。本次返工结果见 [R1 返工验证与回执](#r1-返工验证与回执)。
+
+## 首轮开工记录
 
 基线为 `a09f9e272880963bba7a1e20ce88ff22d93d5273`，远端 main、跟踪引用及 DEV-1 起点一致。同卡远端分支和全部状态 PR 均为空。DEV-1 在 2026-11-28T22:28:06.601911Z 登记为 CP6-EXEC 的 `codex/wp05-09`。工作区起始干净，DEV-2 当前卡 WP03-26 的定义与本卡四项互斥资源交集为空。
 
@@ -163,12 +165,12 @@ TC018 在原定时限内通过。
 
 ## 对应原 AC 的剩余出口
 
-按指定主线的 ENG-BOM-01 目录逐项核对 115 个原场景。2 项有本轮完整合成证据，其余 113 项列明未运行部分及尚未完成的接续卡。下表按完整原场景登记，卡内局部覆盖见上方实测矩阵。[原断言全文、接续归属与理由](<D:/CP6-test-artifacts/WP05-09/exec-20261128T223046Z/original-ac-inventory.json>)
+按指定主线的 ENG-BOM-01 目录逐项核对 115 个原场景。2 项有本轮完整合成证据，其余 113 项列明未运行部分及尚未完成的接续卡。下表按完整原场景登记，卡内局部覆盖见上方实测矩阵。[原断言全文、接续归属与理由](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/original-ac-inventory.json>)
 
 | 原 AC | 原场景 | 本轮执行 | 剩余出口与归属 |
 | --- | --- | --- | --- |
-| `AC-CFG-001` | 工程与经营身份各自可追 | NOT_RUN（完整场景） | WP05-39 接续 WP05-08 的配置 Owner 验收，在配置上下文固定工程与经营双身份。WP05-10 接续制造视图采用和成员差异核对。 |
-| `AC-CFG-002` | 同名对象不能自动合并 | NOT_RUN（完整场景） | WP05-39 接续 WP05-08 的配置 Owner 验收，验证同名对象不能自动合并。WP05-10 接续制造视图采用和成员差异核对。 |
+| `AC-CFG-001` | 工程与经营身份各自可追 | NOT_RUN（完整场景） | WP05-39 承担配置 Owner 验收，在配置上下文固定工程与经营双身份。WP05-10 接续制造视图采用和成员差异核对。 |
+| `AC-CFG-002` | 同名对象不能自动合并 | NOT_RUN（完整场景） | WP05-39 承担配置 Owner 验收，验证同名对象不能自动合并。WP05-10 接续制造视图采用和成员差异核对。 |
 | `AC-CFG-003` | 重复零件不同位置正确保留 | SIMULATED PASS | 对应本卡真实 EBOM 双位置读取及逐位置精确数量用例。 |
 | `AC-CFG-004` | 循环结构不进入有效配置 | NOT_RUN（完整场景） | WP05-11、WP05-12。本卡验证循环形成缺项，完整技术包与冻结决定点仍待运行。 |
 | `AC-CFG-005` | 工厂视图合理不同 | NOT_RUN（完整场景） | WP05-10。接续配置上下文及工厂制造映射，复验准确成员与差异。 |
@@ -219,10 +221,10 @@ TC018 在原定时限内通过。
 | `AC-PLM-FB01-025` | 采购成品的有据例外 | NOT_RUN（完整场景） | WP05-11、WP05-12、WP05-32、WP05-42。本卡有据的采购成品 BOM 不适用已定向检查，接续完整技术包、冻结与用途。 |
 | `AC-PLM-FB01-026` | 自制工艺缺失不是例外 | NOT_RUN（完整场景） | WP05-11、WP05-12。接续自制必需工艺检查和冻结否决。 |
 | `AC-PLM-FB01-027` | 工具规格与实例分开 | NOT_RUN（完整场景） | WP05-06、WP05-32、WP05-42。接续规格和实物工具实例的后验使用。 |
-| `AC-PLM-PG04-A067` | 配置上下文只引用权威产品身份｜正常路径 | NOT_RUN（完整场景） | WP05-39 接续 WP05-08 的配置 Owner 验收，由配置入口固定 E@2 与经营材料 M 的权威引用。WP05-10 接续制造视图采用和成员差异核对。 |
-| `AC-PLM-PG04-A068` | 配置上下文只引用权威产品身份｜指定边界 | NOT_RUN（完整场景） | WP05-39 接续 WP05-08 的配置 Owner 验收，验证未解析工程身份阻止配置固定。WP05-10 接续制造视图采用和成员差异核对。 |
-| `AC-PLM-PG04-A069` | 两侧映射以身份与范围证明而非名称｜正常路径 | NOT_RUN（完整场景） | WP05-39 接续 WP05-08 的配置 Owner 验收，在完整配置中按双 Site 的准确映射和范围采用。WP05-10 接续制造视图采用和成员差异核对。 |
-| `AC-PLM-PG04-A070` | 两侧映射以身份与范围证明而非名称｜指定边界 | NOT_RUN（完整场景） | WP05-39 接续 WP05-08 的配置 Owner 验收，验证同码异规格不能经配置映射合并。WP05-10 接续制造视图采用和成员差异核对。 |
+| `AC-PLM-PG04-A067` | 配置上下文只引用权威产品身份｜正常路径 | NOT_RUN（完整场景） | WP05-39 承担配置 Owner 验收，由配置入口固定 E@2 与经营材料 M 的权威引用。WP05-10 接续制造视图采用和成员差异核对。 |
+| `AC-PLM-PG04-A068` | 配置上下文只引用权威产品身份｜指定边界 | NOT_RUN（完整场景） | WP05-39 承担配置 Owner 验收，验证未解析工程身份阻止配置固定。WP05-10 接续制造视图采用和成员差异核对。 |
+| `AC-PLM-PG04-A069` | 两侧映射以身份与范围证明而非名称｜正常路径 | NOT_RUN（完整场景） | WP05-39 承担配置 Owner 验收，在完整配置中按双 Site 的准确映射和范围采用。WP05-10 接续制造视图采用和成员差异核对。 |
+| `AC-PLM-PG04-A070` | 两侧映射以身份与范围证明而非名称｜指定边界 | NOT_RUN（完整场景） | WP05-39 承担配置 Owner 验收，验证同码异规格不能经配置映射合并。WP05-10 接续制造视图采用和成员差异核对。 |
 | `AC-PLM-PG04-A071` | 结构循环/未知需要显式阻塞｜正常路径 | NOT_RUN（完整场景） | WP05-11、WP05-12。接续全层级结构复核、未知项与冻结门。 |
 | `AC-PLM-PG04-A072` | 结构循环/未知需要显式阻塞｜指定边界 | NOT_RUN（完整场景） | WP05-11、WP05-12。接续全层级结构复核、未知项与冻结门。 |
 | `AC-PLM-PG04-A073` | 视图差异可存在但不能靠删行完成｜正常路径 | NOT_RUN（完整场景） | WP05-10。接续配置上下文、制造视图和来源覆盖。 |
@@ -298,6 +300,56 @@ TC018 在原定时限内通过。
 | 不变量 | 对外出口、授权与原命令 | 组合覆盖 |
 | --- | --- | --- |
 | 材料及其派生数据仅在当前租户、主体和全部来源读权持续有效时展示。权限版本变化立即清空旧数据并作废在途响应。 | BOM 维护、历史、比较、材料批准与工单固定查询。服务端逐源核对象，页面按来源读权显示，写入仍按原命令恢复。 | 保留 BOM 查询，分别撤销工单、单位、配置规则查询，各覆盖静态缓存和在途返回。 |
-| 父修订须采用准确的适用规则和选项，且每个可执行位置的条件均可由这些选项证明。自由文本和待评审位置保留在草稿。 | 页面采用范围、读取版本、材料批准与工单固定使用版本的资格判断；原操作回读和既有固定证据仍按读权限披露。 | 父配置缺失、规则或选项错配、两位置中仅一处不符、待评审，以及条件满足并批准固定。 |
-| 后继批准的 CAS 集合等于指定范围、半开窗口内仍有有效片段的批准头。已固定工单保留原件。 | 原 APPROVE/PIN 命令、原摘要及操作键不变；按当前有效前驱复核可见性和批准动作。原版本和批准行足以计算，无需改批准模型。 | 覆盖千次以上历史、过时与准确 CAS、部分重叠窗口、旧工单与新引用。 |
-| 工单检查函数的有效 PUBLIC EXECUTE 为 false。配置原 AC 由配置 Owner 与采用方分别验收。 | 本卡待发布迁移收回函数执行权；交付表列 WP05-39 和 WP05-10。 | 前滚前后目录与原件、有效 ACL、六项配置接续。 |
+| 父修订须采用准确的适用规则和选项，且每个可执行位置的条件均可由这些选项证明。自由文本和待评审位置保留在草稿。 | 页面采用范围、读取版本、材料批准与工单固定使用版本的资格判断。原操作回读和既有固定证据仍按读权限披露。 | 父配置缺失、规则或选项错配、两位置中仅一处不符、待评审，以及条件满足并批准固定。 |
+| 后继批准的 CAS 集合等于指定范围、半开窗口内仍有有效片段的批准头。已固定工单保留原件。 | 原 APPROVE/PIN 命令、原摘要及操作键不变。按当前有效前驱复核可见性和批准动作。原版本和批准行足以计算，无需改批准模型。 | 覆盖千次以上历史、过时与准确 CAS、部分重叠窗口、旧工单与新引用。 |
+| 工单检查函数的有效 PUBLIC EXECUTE 为 false。配置原 AC 由配置 Owner 与采用方分别验收。 | 本卡待发布迁移收回函数执行权。交付表列 WP05-39 和 WP05-10。 | 前滚前后目录与原件、有效 ACL、六项配置接续。 |
+
+## R1 返工验证与回执
+
+受测产品 `f9bc1b8420b489ab87f6c3f7daf9b76aa289b1fc`，树 `31dd8fe0e7275f4bdb93a6dc046fcf6a9dd7c47e`。修正夹具后的候选 `2ddc6e21303002147fa463574c30dd46267d8577`，树 `7ff8a5fdd8921323534d0c2ace53c688f60ca915`，只改一个测试方法。页面、服务端、迁移和其余测试源码与受测产品一致。最终交付提交只更新本报告。[两份提交与夹具修正](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-fixture.json>) · [程序集逐一对照](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/fixture-assemblies.json>)
+
+| 复核项 | 实现位置 | 实际验证 |
+| --- | --- | --- |
+| 来源撤权 | `EngineeringBomView.vue:119` 绑定材料来源读权，`:139` 筛选目录和版本快照，`:274` 接收工作区权限版本事件。每次变动废弃旧请求代次，清理工作区与明细，重新读取当前目录。 | `EngineeringBomView.spec.ts:86` 覆盖保留 BOM 查询权、分别撤工单／单位／规则查询、静态与在途的十种组合。同动作键下另验对象范围版本更新。 |
+| 配置资格 | `EngineeringBomContractV1.cs:13` 为位置保存可选的准确名、类型和值，`:33` 输出资格。`EngineeringBomValuesV1.cs:82` 逐位置核条件，`EngineeringBomOwnerV1.Sources.cs:97` 核父修订、规则版本及原选项评审。`EngineeringBomOwnerV1.MaterialSources.cs:47` 与页面 `EngineeringBomView.vue:129` 采用同一资格。 | `Wp0509_missing_parent_configuration_blocks_approval_even_with_valid_scope_and_rows`，以及下表逐位置组合用例。已保存自由文本和待评审行可回读。批准与新工单固定要求各行可证。 |
+| 后继批准 | `EngineeringBomMaterialStoreV1.cs:56` 投影同域历史，`:87` 按半开边界求有效版本。`EngineeringBomOwnerV1.Materials.cs:102` 仅比较和重新授权这些前驱，`:76` 在固定与最终提交时核时间。批准表、批准原件结构及历史字节沿用原合同。 | `Wp0509_successor_after_1001_approvals_compares_only_effective_window_heads`。第 1002 版只给 1001。第 1003 版横跨两个有效片段，缺一或多给已遮盖的第 1 版均拒绝，两个前驱准确时可以批准并固定。 |
+| 迁移函数 | `20261128223000_EngineeringBomMaterialsV1.cs:36` 显式收回 PUBLIC 的函数执行权限。 | `Wp0509_forward_migration_preserves_original_bytes_command_grants_and_no_historical_approval`。实查函数从不存在到 PUBLIC EXECUTE=false，原 BOM 字节、操作回执及 17 条授权相同。[迁移前原件](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-target/wp0509-migration-before.json>) · [迁移后原件及有效 ACL](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-target/wp0509-migration-after.json>) |
+| 原 AC 接续 | `DELIVERY.md:172` 与 `:224` 两组共六项，依照 WP05-08 的配置交接，逐项分给 WP05-39 配置 Owner 与 WP05-10 制造采用。 | 在已核实远端主线两卡均为 PLANNED。115 条原 AC 中 2 条已证明，113 条与两项必需修订继续按所列卡接续。[逐条原文与接续](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/original-ac-inventory.json>) |
+
+### 定向执行结果
+
+使用 .NET SDK 10.0.404 Release、PostgreSQL 18.6 与 SIMULATED 合成数据。每个整组各执行一次，三组依次使用独立 C 盘 PG 根和回环端口 55443。工程组沿用 WP05-03 原工程组的 44 个用例。页面只运行 `EngineeringBomView.spec.ts`，其中包括关联的替代套件组件。
+
+| 验证 | 通过／执行 | 原件 SHA-256 |
+| --- | ---: | --- |
+| WP05-09 | 12/13 | [TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-target/results.trx>) `19131627dd5cfcaec888408033dd968ea0811de8a40ba5f0a8533a0d0cde9145` |
+| 原 EngineeringBomPostgreSqlTests | 13/13 | [TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-bom/results.trx>) `d19c879dbc8ccabf84466947207cd1aa13f93b2feb12b4419ecd6f11bfbf97c8` |
+| WP05-03 工程组 | 44/44 | [TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-engineering/results.trx>) `565c70570377ae83adbf3f5b3bf58e282d03d518e82b76134ed4544c22d57e1a` |
+| BOM 页面 Vitest | 24/24 | [Vitest JSON](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-page/vitest.json>) `53c86a07ac1abef680e3c797651442082a1302d5a5aef32c517272ccb09a03c4` |
+| vue-tsc --build --force | 退出 0，一次 | [日志](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-page/vue-tsc.log>) `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite 生产构建 | 退出 0，一次 | [日志](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-page/vite.log>) `5bd1a5cb148f4f72db2ed6265103c15969ceb5a49f1b0008e32c0173a31a8761` |
+
+新增组合用例在第一轮的五个不合格条件断言通过后，夹具试图为同产品创建第二个规则身份，遇到 `CONFIGURATION_RULE_IDENTITY_CONFLICT`。修正后的夹具沿同一规则依次修订、提交、批准，使用准确后继版本检验与父配置不匹配。修正测试已编译。等值十进制条件的正例、历史自由文本批准拦截新工单，以及规则后继与父版本不符这三个观察点尚缺该用例修正后的运行证据。
+
+全量沿用 `37ea2b1308e0da37749eedfcd3ad4290c4650ad6` 的原件，后端 275/277，前端 3575/3578，既有失败沿用首轮对照。本轮影响集中于 BOM 页面、材料合同与批准判定、工程读取和一条迁移授权，验证范围按返工卡收窄。[后端原件](<D:/CP6-test-artifacts/WP05-09/exec-20261128T223046Z/dotnet-summary.json>) · [前端原件](<D:/CP6-test-artifacts/WP05-09/exec-20261128T223046Z/final-web-full/web.json>)
+
+### 修改文件与席位
+
+- `CP6.Core/Services/Plm/EngineeringBomContractV1.cs`
+- `CP6.Core/Services/Plm/EngineeringBomMaterialStoreV1.cs`
+- `CP6.Core/Services/Plm/EngineeringBomOwnerV1.MaterialSources.cs`
+- `CP6.Core/Services/Plm/EngineeringBomOwnerV1.Materials.cs`
+- `CP6.Core/Services/Plm/EngineeringBomOwnerV1.Sources.cs`
+- `CP6.Core/Services/Plm/EngineeringBomValuesV1.cs`
+- `CP6.Persistence.PostgreSql/Migrations/Core/20261128223000_EngineeringBomMaterialsV1.cs`
+- `CP6.Tests/Erp/Wp0509BomMaterialsPostgreSqlTests.cs`
+- `cp6.web/src/api/plm/engineeringBom.ts`
+- `cp6.web/src/views/plm/EngineeringBomView.spec.ts`
+- `cp6.web/src/views/plm/EngineeringBomView.vue`
+- `docs/development/evidence/WP05-09/DELIVERY.md`
+
+开工起点 `a09f9e27`，接续 `3baee89f`。验证期间远端 main 推进至 `546c3b22`，主线变化均为 WP03 文档，与本卡文件交集为空。七个直接前置连同递归前置及拆分余卡共 19 项 DONE。DEV-1 持有 `codex/wp05-09`，状态 active，远端任务分支仍为 `3baee89f`，同卡 PR 数量 0。[资源、路径与前置核对](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/product-gates.json>) · [相对主线完整 diff 统计](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/delivery-stat.txt>) · [最终 porcelain](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/delivery-porcelain.txt>)
+
+截至临时根回收，R1 有效用时 0 小时 59 分 35 秒。加上首轮 8050 秒，累计 3 小时 13 分 45 秒。C 盘临时根已删除，3 个专用 PG 全部停机，监听与残留进程均为 0。交付提交、最终累计用时与证据摘要见外部回执。[回收记录](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/cleanup.json>) · [最终回执](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/delivery.json>)
+
+WP05-09 BLOCKED: 修正后的逐位置配置组合用例缺少通过原件
