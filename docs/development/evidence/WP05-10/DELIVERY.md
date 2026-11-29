@@ -37,9 +37,313 @@ Main 的 DEV-1 于 2026-11-29T03:03:48Z 登记给 CP6-EXEC。分支 `codex/wp05-
 | 输出关系 `GET /{id}/diff` | 两端均按准确版本授权。保留原分组路径。页面以 `occurrencesOnly=true` 取逐位置差异，按输入、生成工序、输出、制造数量和角色、映射及来源列出增删变化。 |
 | 输出关系 `GET /roles` 与 `POST /commands` | 角色表按 review-policy 读取。CREATE、REVISE、POLICY、QUALIFY、WITHDRAW 各核原动作。签署固定同版来源与控制，写入后 40001 用原键从事务起点重新校验一次。 |
 | 输出关系 `GET /operations/{id}`、`POST /operations/{id}/close` | 重放和披露均核原主体、命令合同及准确版本读权。UNKNOWN、CLOSED 和 COMMITTED 沿原协议恢复。同键不同输入及过期 Etag 均有独立错误。 |
-| 制造版本列表和详情、质量规格列表、工程产品经营映射查询 | 输出关系选择器从既有原生读取入口取数。制造和规格列表带各行实际读权。经营物料选择须匹配准确经营身份、版本及厂区，再按工程产品查规格。 |
-| 工程来源检查的执行、详情、历史和原操作 | 记录与复核命令所选准确关系、控制、资格和闭包。只有完整适用的 EBOM、MBOM、ROUTING 与主产品匹配时才能采用。变更使旧检查显示 STALE，保留检查原件和原摘要。 |
-| 工程基线列表、详情、差异与冻结候选预览 | 按冻结时的原关系重新核固定绑定的完整元组。详情 `requireOutputs=true` 在历史单产品原件缺绑定时返回 422 / REQUIRED_OUTPUT_MAPPING。预览按当前检查重算漂移，提交继续使用原 Freeze 命令、评审收据及最终资格门。 |
+| GET /api/engineering-manufacturing/owner-v1 及 /{id}、GET /api/quality-specification/owner-v1、GET /api/products/identity-owner-v1/{id} | 输出关系选择器从既有原生读取入口取数。制造和规格列表带各行实际读权。经营物料选择须匹配准确经营身份、版本及厂区，再按工程产品查规格。 |
+| 工程来源检查 /api/engineering-source-checks/owner-v1 下的 POST /commands、GET /{id}、GET /revisions/{id}、GET /operations/{id} 及其 POST /close | 记录与复核命令所选准确关系、控制、资格和闭包。只有完整适用的 EBOM、MBOM、ROUTING 与主产品匹配时才能采用。变更使旧检查显示 STALE，保留检查原件和原摘要。 |
+| 工程基线 /api/plm-engineering-baselines/owner-v1 下的 GET 列表、/{id}、/diff、/choices/{iteration} 及 POST /freeze | 按冻结时的原关系重新核固定绑定的完整元组。详情 `requireOutputs=true` 在历史单产品原件缺绑定时返回 422 / REQUIRED_OUTPUT_MAPPING。预览按当前检查重算漂移，提交继续使用原 Freeze 命令、评审收据及最终资格门。 |
 | 输出关系、工程检查、基线页面及来源选择器 | 页面按来源读权显示数据。身份或权限版本变化清理详情、历史、差异、选择器与在途请求。准确历史允许输入冻结时的关系摘要。未知操作只持有原键和对象标识。 |
 
 新分支沿现有 Owner、Controller 和 Vue 入口实现。卡定义列出的四个 ERP 产品文件用于互斥与原入口核对。S01/WP02 的基础合同、FILE 提供者、DEV-2 的 WP05-18 文件、原卡和状态台账均未修改。
+
+## 候选与验证环境
+
+产品候选 `421ac344a7e4a01dd0004242fe81bc817c94b936`，源码树 `2d69204959cc9bc8cd0d952556d7ac6b303d5aa6`。派工主线 `249b7f295d7184d0fe57137872221a01d4fd7fc3`，树 `c9e65fa3df5b61b17a3787df112e345deecc95f4`。本地开发只执行定向。以下全量取候选提交一次顺序运行的结果。报告补录的提交与源码树由外部回执列出。[候选、用例选择与精确过滤器](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-plan.json>) · [候选席位、双方互斥与前置采用](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/candidate-gates.json>) · [最终提交与树](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/RECEIPT.md>)。
+
+Windows，.NET SDK 10.0.404 Release，锁定还原、构建与 test 共用 C 盘本轮 artifacts 路径。postgres (PostgreSQL) 18.6 仅监听本机 127.0.0.1:55440，各组单独创建 permission-consumption 夹具。v20.19.0 运行 Vue 验证。.NET、同败基线和前端依次执行。实际 PostgreSQL 承载 SIMULATED 租户、人员、工厂、物料、质量和工程数据，受控文件使用夹具服务。[运行版本](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/tools.json>) · [还原](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-build/restore-result.json>) · [Release 构建](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-build/build-result.json>)。
+
+## 后端分组
+
+| 候选分组 | 运行 | 通过 | 失败 | 跳过 | 结果 | 原件及 SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| wp0510 | 9 | 9 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-wp0510/results.trx>) `ab79d6d1ab26bbffb0b1d045301f62515a3d13d1b0d61f0a30be3062476ce294` |
+| operations | 21 | 20 | 1 | 0 | PRE_EXISTING | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-operations/results.trx>) `e33056889e9a018f254f35e665f279fe714ac74dc735d8d804b78333cb0a9c65` |
+| quality | 13 | 13 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-quality/results.trx>) `3893439aaf1f0ae01e824fed36eadfac9ba85ea0cac9617c43c065bbdafc3946` |
+| bom | 26 | 26 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-bom/results.trx>) `2649f512ab1f3f9f10461da895a76d10d782564254111d72f9e41021ab34a47b` |
+| engineering | 23 | 23 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-engineering/results.trx>) `1b867f22a88422d26feaf21257674e4d80cf3ab21b2698a6e2949d3744a006bd` |
+| tc018 | 1 | 1 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-tc018/results.trx>) `cba6d358f68752355d2c9ecd9edadc031da26a22724c8d816353f139b7154e8f` |
+| source-freeze | 23 | 23 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-source-freeze/results.trx>) `cf1fc4622106882e453ffe07063144e642860534cd09ac5d32b420ecd5e4c2cf` |
+| engineering-consumers | 27 | 27 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-engineering-consumers/results.trx>) `c9ae90de5f35e70909c0751df7fbeb2f316e21a8021afb9b93c17c300b152834` |
+| engineering-package | 9 | 9 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-engineering-package/results.trx>) `6d8caa0a200d21f0e7ffd45cdeda4355f26c40a1528098180aa24d753137d7e9` |
+| routing-resources | 52 | 52 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-routing-resources/results.trx>) `abc7ed8a64b450d0e0b0501887f6b17b873f76423d60fca549558f114ee16dad` |
+| routing | 30 | 29 | 1 | 0 | PRE_EXISTING | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-routing/results.trx>) `b2ac48f9b7f4595df7ee6a92e50d510cae0ea5137d70e49cd39bd9c2c530ac32` |
+| configuration | 41 | 40 | 1 | 0 | PRE_EXISTING | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-configuration/results.trx>) `c3c743292f2291ea7788ee9e9a29be178071c4d3194dfd5d476af673ba18ad39` |
+| erp | 22 | 22 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-erp/results.trx>) `83554ef11f896e0680a08338dd31fd3f79ba5a960d07ce81bfc71e2c5cdca6fb` |
+| catalogue | 26 | 26 | 0 | 0 | PASS | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-catalogue/results.trx>) `1ddbc8e93c15e7355bf36926a23af2d2745918cdceb22681a3a14df82468b023` |
+| 合计 | 323 | 320 | 3 | 0 | 候选首次运行 | [分组与逐例明细](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/dotnet-summary.json>) |
+
+只有失败组在固定主线树上作一次对照。菜单键冲突保留原组夹具顺序。断言名、数据库状态、消息与测试调用位置见对照原件。[逐项失败对照](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/backend-comparison.json>)。
+
+| 组 | 基线通过/总数 | 同轮核对 | 基线原件及 SHA-256 |
+| --- | --- | --- | --- |
+| operations | 0/1 | PRE_EXISTING。`Operations_actual_Program_login_csrf_current_owner_and_transport_contracts` `LOCATION_CONTROL_UNAVAILABLE` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/baseline-operations/results.trx>) `6e08da6b8a671fa22f43f5fb29bd3a2e44982570ab6dcd8be9bea15010a616e6` |
+| routing | 29/30 | PRE_EXISTING。`EngineeringRouting_legacy_preview_uses_actual_rows_keeps_decimal_originals_and_rejects_changed_import` `23505: duplicate key value violates unique constraint "PK_Sys_Menus"` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/baseline-routing/results.trx>) `50a6384adf02b45d782449c387274f314367f30f959949f173854faaf3cc3796` |
+| configuration | 0/1 | PRE_EXISTING。`ConfigurationRule_forward_migration_preserves_legacy_configuration_original_candidate_and_grants` `42703: column "AuditAtUtc" of relation "Sys_FieldAuditLogs" does not exist` | [TRX](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/baseline-configuration/results.trx>) `4ed6aed6c0bd9e41e6784ede3212999946c8c036138e3681f85b13bdec025ab4` |
+
+## 前端
+
+| 范围 | 测试文件 | Vitest 套件通过/总数 | 用例通过/失败/跳过 | 原件及 SHA-256 |
+| --- | --- | --- | --- | --- |
+| final-web-focused | 5 | 5/5 | 47/0/0 | [Vitest JSON](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-web-focused/vitest.json>) `63a1b8e28b552d87324d0aa13a41f1165e4778e44e6992ba91deb48045316b10` |
+| final-web-full | 404 | 786/791 | 3593/3/0 | [Vitest JSON](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-web-full/vitest.json>) `39016220166293440549642cd00eed6d1f4c603ce667725f952f4d3bec9a38f3` |
+| baseline-web | 3 | 1/6 | 8/3/0 | [Vitest JSON](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/baseline-web/vitest.json>) `c8ab9d091709b54c9801bba5b501a80c301f9ee03069f94576b19f5c7d5d4c4f` |
+
+三张业务页覆盖逐位置编辑与专业确认、主体及权限版本变更丢弃迟到响应、禁止读取摘要不符的历史结果、冻结前来源复核与原键恢复。受影响回归另含制造、质量规格页面。全量前端分类 `PRE_EXISTING`。[运行和对照](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/web-summary.json>)。
+
+- `src/main.spec.ts`。`permission preload at application startup does not issue protected requests from login with a stale authenticated marker`、`permission preload at application startup retains preload on an authenticated workspace`
+- `src/views/wms/StockQcOwner.spec.ts`。`(suite)`
+- `src/views/space/__tests__/SpaceHomeView.spec.ts`。`Space 首页语言包刷新 缓存立即显示，初始化仍拉取新增 Space 词条并刷新缓存`
+
+全量 404 个测试文件。3 个失败断言分别为 main.spec.ts 中 2 个、SpaceHomeView.spec.ts 中 1 个。另有 StockQcOwner.spec.ts 在收集阶段因 vue-i18n 模拟缺少 createI18n 导出而失败，该文件没有计入已运行的 3,596 个用例。固定主线在相同文件、用例和诊断处复现，三个测试文件的 Git blob 均相同。[逐条诊断正文](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/comparison.json>)。
+
+`vue-tsc --build --force` 退出码 0。[日志](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-web-full/vue-tsc.log>) `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`。
+
+`Vite build` 退出码 0。[日志](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-web-full/vite.log>) `0f40281156b4251b8df114beb22a8f86801ac5d6ff5d15ded1d7863935e4a4bc`。
+
+## 原件与正反验收
+
+| 正例、反例或不变量 | 实际用例 | 结果 |
+| --- | --- | --- |
+| 同一工程产品的两个产出按发生位置和生成工序独立保存，逐个输入及规格可追 | `OutputRelations_complete_native_graph_repeated_product_exact_wire_and_professional_currentness` | Passed |
+| 同一 EBOM 在两个厂区分别采用准确路线、MBOM、规格和专业确认 | `Wp0510_two_sites_have_independent_qualified_views_for_one_exact_engineering_bom` | Passed |
+| 经确认的经营物料、逐位置选项、工厂与工程规格准确匹配 | `Wp0510_business_occurrences_adopt_exact_site_mapping_and_owner_option_qualification` | Passed |
+| 中间物流具有方向，无输入工序有原专业依据 | `OutputRelations_legitimate_native_no_input_basis_and_intermediate_flow_remain_legal` | Passed |
+| 旧单 PRODUCT 的原生 Manifest 字节、摘要和参考归档黄金向量 | `Wp0510_single_product_native_manifest_preserves_exact_golden_bytes_and_digest` | Passed |
+| 独立关系与绑定域摘要、原 Manifest 与精确配置在绑定投影中相符 | `EngineeringBaseline_output_binding_mapping_preserves_native_manifest_and_complete_relation_without_claiming_internal_freeze` | Passed |
+| 缺投入、错工序、孤立中间输出、无主产品、异配置及遗漏 EBOM 发生位置 | `Wp0510_unmapped_edges_and_orphan_primary_fail_before_any_relation_receipt` | Passed |
+| 无输入依据缺失、非独立角色、来源产品或规格不匹配 | `OutputRelations_independent_role_complete_inputs_spec_product_and_no_input_proof_boundaries` | Passed |
+| 同一修订下父配置混用、存在未核准位置时专业确认失败 | `Wp0510_mixed_parent_configuration_and_unqualified_position_cannot_be_signed` | Passed |
+| 增减项证据、单位准确版本及比率，跨维度缺权威来源时拒签并留原提议 | `Wp0510_missing_factory_mapping_exclusions_and_units_require_their_exact_owners` | Passed |
+| 主产物及副产物规格独立，准确投入至工序映射缺失时拒签，不产生现场事务 | `Wp0510_primary_and_byproduct_definitions_preserve_quality_and_execution_boundaries` | Passed |
+| 只改一个输出数量使旧检查失效，逐位置差异与原分组均可读，历史摘要不符返回 412 | `Wp0510_output_change_invalidates_check_and_identifies_each_occurrence_in_diff` | Passed |
+| 检查采用准确 EBOM、MBOM、路线和主产品，额外组成拒绝，物理资格保持待核 | `OutputRelations_source_check_carries_separate_originals_and_keeps_physical_gates` | Passed |
+| 配置修改和原生规格撤回影响现行可用性，保留签署时原件 | `OutputRelations_current_configuration_and_current_native_specification_withdrawal_invalidate_use` | Passed |
+| 来源撤回使评审候选预览失效，再提交冻结仍受最终门约束 | `EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect` | Passed |
+| 旧单 PRODUCT 基线准确可读，要求多输出时返回 REQUIRED_OUTPUT_MAPPING | `EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery` | Passed |
+| 40001 在关系已插入后中止事务，整笔重试获得一版、一个控制和原键回执 | `Wp0510_serialization_interruption_after_insert_retries_original_command_once` | Passed |
+| 不同连接并发撤回保留单一决定，租户与父对象授权在最终点复核 | `OutputRelations_two_connection_withdrawal_CAS_and_tenant_boundary` | Passed |
+| 撤权后禁止原件与原键回执披露，最终点来源变化使操作回滚 | `OutputRelations_final_source_change_rolls_back_and_revocation_denies_originals` | Passed |
+| 写入最终点异常回滚关系、控制和原结果 | `OutputRelations_write_final_authority_failure_rolls_back_original_control_and_journal` | Passed |
+| 真实本机 HTTP、CSRF、现行专业权限、历史原键与过期 Etag | `OutputRelations_Program_HTTP_CSRF_exact_original_recovery_and_professional_actions` | Passed |
+
+既有单 PRODUCT 参考归档 SHA-256 为 `1bae6ee316c113c92b1ab746a1c4401197727e0a751ace413a1da25034725b5c`。8 个接受向量从规范文本和 UTF-8 十六进制还原，完整 SHA-256 和逐项摘要均相符。V01 为 2,298 字节，摘要 `b491a7df8741882f7a65080186c383de979551debcb0880dbe2855aead551264`。V06、V07 归档给出拒绝结果，无可比字节，未将其计入产品负例通过数。候选与主线的原生 Manifest 编码器为同一 Git blob。[黄金向量逐项原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/golden-candidate/verified.json>)。
+
+从真实测试导出的 ENG-OUTPUT-RELATIONS/1 与 ENG-BASELINE-OUTPUT-BINDING/1 通过独立 Draft 2020-12 Schema 校验。复算 NativeRef 长度与 SHA-256、逐集合闭包、关系域及绑定域摘要，核对同一配置、主 PRODUCT 与原 Manifest。双输出关系域摘要 `6e5d9424e24bde584c287f5ea818935b8cad695c0e7b3d7cc4dd031b6beb1f62`，绑定域摘要 `709fd43ad7f7867a23a0bbc73febf4772997f712ae18feedf8fdb19d2e1ddb49`。绑定投影用例固定的 Manifest 摘要 `98d14dcb6556c00537673886cf637a8a277e60b1e6af825bb557b5cd871ba0fb`。[校验与各文件 SHA-256](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/wire-verification.json>)。
+
+[wire-native.json](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/wire-native.json>) · [binding-native.relations.json](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/binding-native.relations.json>) · [binding-native.manifest.json](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/binding-native.manifest.json>) · [binding-native.json](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/binding-native.json>)。
+
+## 原 AC 与接续
+
+三目标 226 项分配去重后共 135 条原 AC。按本轮完整原场景，17 条 SIMULATED PASS，118 条 NOT_RUN。每条未运行项列有未完成卡及原因。两条必需修订验收另列。原逐条断言、引用用例与核对表保存在原件目录。[原断言、测试及分配](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/original-ac-inventory.json>)。
+
+| 原 AC | 目标 | 原场景 | 本轮完整场景 | 已验证部分或未完成归属及理由 |
+| --- | --- | --- | --- | --- |
+| `AC-SUP-001` | PROD | 同一工程Item不同Site经营映射 | SIMULATED PASS | 沿 WP05-02 双 Owner、经营入口及同码跨厂原例复验。 |
+| `AC-SUP-002` | PROD | 名称一致不证明身份 | SIMULATED PASS | 沿 WP05-02 双 Owner、经营入口及同码跨厂原例复验。 |
+| `AC-PLM-FB01-025` | PROD、BOM、ROU | 采购成品的有据例外 | NOT_RUN | WP05-11、WP05-12、WP05-32、WP05-42。本卡有据的采购成品 BOM 不适用已定向检查，接续完整技术包、冻结与用途。 |
+| `AC-PLM-FB01-026` | PROD、BOM、ROU | 自制工艺缺失不是例外 | NOT_RUN | WP05-11、WP05-12。接续自制必需工艺检查和冻结否决。 |
+| `AC-PLM-FB01-027` | PROD、BOM、ROU | 工具规格与实例分开 | NOT_RUN | WP05-06、WP05-32、WP05-42。接续规格和实物工具实例的后验使用。 |
+| `AC-PLM-PG04-A173` | PROD | 候选身份关系不成为新经营主账｜正常路径 | SIMULATED PASS | 沿 WP05-02 双 Owner、经营入口及同码跨厂原例复验。 |
+| `AC-PLM-PG04-A174` | PROD | 候选身份关系不成为新经营主账｜指定边界 | SIMULATED PASS | 沿 WP05-02 双 Owner、经营入口及同码跨厂原例复验。 |
+| `AC-PLM-PG04-A175` | PROD | 采用映射核验身份而非名称｜正常路径 | SIMULATED PASS | 沿 WP05-02 双 Owner、经营入口及同码跨厂原例复验。 |
+| `AC-PLM-PG04-A176` | PROD | 采用映射核验身份而非名称｜指定边界 | SIMULATED PASS | 沿 WP05-02 双 Owner、经营入口及同码跨厂原例复验。 |
+| `AC-CFG-001` | BOM、ROU | 工程与经营身份各自可追 | NOT_RUN | WP05-39。本卡运行制造下游准确映射、成员及版本差异。完整配置入口须固定工程与经营双方原件。 |
+| `AC-CFG-002` | BOM、ROU | 同名对象不能自动合并 | NOT_RUN | WP05-39。本卡运行制造下游准确映射、成员及版本差异。配置 Owner 须拒绝按两厂同名零件自动合并。 |
+| `AC-CFG-003` | BOM、ROU | 重复零件不同位置正确保留 | SIMULATED PASS | 沿 WP05-09 同一材料两个发生位置与只改右侧的后继用量原例复验。 |
+| `AC-CFG-004` | BOM、ROU | 循环结构不进入有效配置 | NOT_RUN | WP05-11、WP05-12。本卡验证循环形成缺项，完整技术包与冻结决定点仍待运行。 |
+| `AC-CFG-005` | BOM、ROU | 工厂视图合理不同 | SIMULATED PASS | 同一原始 EBOM 支持两厂独立路线、MBOM、逐输出规格与专业确认。 |
+| `AC-CFG-006` | BOM、ROU | 未解释缺行不能转换完成 | SIMULATED PASS | 缺失原工程位置不能建成闭包，标为排除还须有专业依据。 |
+| `AC-CFG-007` | BOM、ROU | 技术工艺与实际工艺分别追踪 | NOT_RUN | WP08-03、WP08-07。接续技术版与真实工单工序、实际报工的关联核对。 |
+| `AC-CFG-008` | BOM、ROU | 新工艺不改旧WO历史 | NOT_RUN | WP08-03、WP08-07。接续技术版与真实工单工序、实际报工的关联核对。 |
+| `AC-CFG-009` | BOM、ROU | 合法选项形成可追配置 | NOT_RUN | WP05-39。接续 CFG 全范围规则选项、匹配与冲突裁决。 |
+| `AC-CFG-010` | BOM、ROU | 缺必选不默认补齐 | NOT_RUN | WP05-39。接续 CFG 全范围规则选项、匹配与冲突裁决。 |
+| `AC-CFG-011` | BOM、ROU | 单向替代受限 | NOT_RUN | WP05-39。接续 CFG 全范围规则选项、匹配与冲突裁决。 |
+| `AC-CFG-012` | BOM、ROU | 临时替代不改永久BOM | NOT_RUN | WP05-29、WP05-26。接续临时偏离与永久工程变更的独立决定。 |
+| `AC-CFG-013` | BOM、ROU | 跨Site明确共存 | NOT_RUN | WP05-39。接续 CFG 全范围规则选项、匹配与冲突裁决。 |
+| `AC-CFG-014` | BOM、ROU | 序列范围无顺序不可猜 | NOT_RUN | WP05-39。接续 CFG 全范围规则选项、匹配与冲突裁决。 |
+| `AC-CFG-015` | BOM、ROU | 技术匹配但无用途许可 | NOT_RUN | WP05-32。接续适用结果与 REL 用途授权。 |
+| `AC-CFG-016` | BOM、ROU | 两个不兼容目标不能选最高版 | NOT_RUN | WP05-39。接续 CFG 全范围规则选项、匹配与冲突裁决。 |
+| `AC-CFG-017` | BOM、ROU | 同物料不同Baseline并存 | NOT_RUN | WP08-08、WP10-17。接续真实产出与批次谱系。 |
+| `AC-CFG-018` | BOM、ROU | 计划不能填实际 | NOT_RUN | WP08-08、WP10-17。接续真实产出与批次谱系。 |
+| `AC-CFG-019` | BOM、ROU | 分Site受控共存 | NOT_RUN | WP05-36、WP05-40。接续分场所实际采用、回退及重新授权。 |
+| `AC-CFG-020` | BOM、ROU | 回退不恢复旧许可 | NOT_RUN | WP05-36、WP05-40。接续分场所实际采用、回退及重新授权。 |
+| `AC-PLM-PG03-M001` | BOM | 同品号两个产出位置分别保存 | SIMULATED PASS | 相同主产品在两道工序保留两条输出，技术关系保存没有产生工单、基线或库存事务。 |
+| `AC-PLM-PG03-M002` | BOM | 已批准组不可被编辑覆盖 | NOT_RUN | WP05-12、WP08-08。本卡核已确认版只读与后继差异。冻结组将副产物 B 改 C 后，旧批次名称须随冻结与真实产出复核。 |
+| `AC-PLM-PG03-M003` | BOM | 副产物并不表示质量不良 | SIMULATED PASS | 主产物与副产物分别采用原规格，专业确认只供技术引用，实际检验、生产和库存无新增。 |
+| `AC-PLM-PG03-M004` | BOM | 必需输出身份缺失 | NOT_RUN | WP05-11、WP08-08。缺身份或准确规格已阻断技术关系。实际发生的 B 异常仍须沿受控技术包与现场记录核验。 |
+| `AC-PLM-PG03-M005` | BOM | 一对多映射保持真实差异 | NOT_RUN | WP08-07、WP08-08。定向验证带方向的中间物流及独立 B 规格。完整原例一笔投入同时产生 A、B 和中间物流及现场投料、产出对照仍待执行。 |
+| `AC-PLM-PG03-M006` | BOM | 缺工厂组合依据 | SIMULATED PASS | 两个独立已批规格不能替代现场的投入与生成工序映射，原规格仍能按版本读取。 |
+| `AC-PLM-PG03-M007` | BOM | 共同Baseline下输出分别可辨 | NOT_RUN | WP05-12、WP08-03。接续共同基线与实际工单的逐产出固定。 |
+| `AC-PLM-PG03-M008` | BOM | 后继B规格不回写旧产物 | NOT_RUN | WP05-12、WP08-03。接续共同基线与实际工单的逐产出固定。 |
+| `AC-PLM-PG03-M009` | BOM | 理论70/20不生成真实产出 | NOT_RUN | WP08-07。本卡保留原技术配比与分母。现场提交计量和良率须由实际报工复核。 |
+| `AC-PLM-PG03-M010` | BOM | 产率无分母不能批准使用 | NOT_RUN | WP08-07。分母来源及计量未知时，实际报工 Owner 仍须拒绝分摊并保留事实。 |
+| `AC-PLM-PG03-M011` | BOM | 100kg边界差额5保持未知 | NOT_RUN | WP08-07、WP08-09。接续真实计量、差额及中间物流守恒。 |
+| `AC-PLM-PG03-M012` | BOM | 中间物不能重复加到最终产出 | NOT_RUN | WP08-07、WP08-09。接续真实计量、差额及中间物流守恒。 |
+| `AC-PLM-PG03-M017` | BOM | 同一B回执重送三次 | NOT_RUN | WP08-08、WP08-09。接续真实产出事件、去重与累计更正。 |
+| `AC-PLM-PG03-M018` | BOM | 未计划输出不能被丢弃 | NOT_RUN | WP08-08、WP08-09。接续真实产出事件、去重与累计更正。 |
+| `AC-PLM-PG03-M019` | BOM | 明确零与尚未回传区分 | NOT_RUN | WP08-08、WP08-09。接续真实产出事件、去重与累计更正。 |
+| `AC-PLM-PG03-M020` | BOM | 累计10后12不是22 | NOT_RUN | WP08-08、WP08-09。接续真实产出事件、去重与累计更正。 |
+| `AC-PLM-PG03-M021` | BOM | 产出70而只入库50 | NOT_RUN | WP10-15。接续真实 WMS 入库数量与原请求恢复。 |
+| `AC-PLM-PG03-M022` | BOM | 入库响应丢失不重建生产 | NOT_RUN | WP10-15。接续真实 WMS 入库数量与原请求恢复。 |
+| `AC-PLM-PG03-M023` | BOM | 合格A不能覆盖B用途缺项 | NOT_RUN | WP08-08、WP05-42。接续逐产出质量状态、谱系与专业用途。 |
+| `AC-PLM-PG03-M024` | BOM | 降级不是多生产一份物料 | NOT_RUN | WP08-08、WP05-42。接续逐产出质量状态、谱系与专业用途。 |
+| `AC-PLM-PG03-A015` | BOM | 两位置同件仍分开修订 | SIMULATED PASS | 沿 WP05-09 同一材料两个发生位置与只改右侧的后继用量原例复验。 |
+| `AC-PLM-PG03-A016` | BOM | 无权直接改Frozen结构 | NOT_RUN | WP05-12。接续已冻结结构的后继与直接改写拒绝。 |
+| `AC-PLM-PG03-A017` | BOM、ROU | 有据的工厂制造差异可批准 | SIMULATED PASS | 制造增减项与单位换算固定原批准文档、精确单位及共同基准，再由独立专业角色确认。 |
+| `AC-PLM-PG03-A018` | BOM、ROU | 无来源系数不可批准 | SIMULATED PASS | 跨维度无权威系数时保留原输入与拟换算依据，确认失败。 |
+| `AC-PLM-PG03-A021` | BOM | 无未解释重叠的规则可批准 | NOT_RUN | WP05-39。本卡覆盖材料范围重叠显式替换，接续完整 CFG 规则域的专业批准。 |
+| `AC-PLM-PG03-A022` | BOM | 重叠规则不能按后保存优先 | NOT_RUN | WP05-39。本卡覆盖材料范围重叠显式替换，接续完整 CFG 规则域的专业批准。 |
+| `AC-PLM-FB01-013` | BOM、ROU | 新规则不改旧Baseline | NOT_RUN | WP05-12、WP05-39。接续已冻结基线、后继规则与新活动解析。 |
+| `AC-PLM-FB01-014` | BOM、ROU | MATCH无REL许可 | NOT_RUN | WP05-32、WP05-42。接续历史采用、当前用途授权及后验条件。 |
+| `AC-PLM-FB01-015` | BOM、ROU | 历史采用与当前受阻并存 | NOT_RUN | WP05-32、WP05-42。接续历史采用、当前用途授权及后验条件。 |
+| `AC-PLM-PG04-A067` | BOM、ROU | 配置上下文只引用权威产品身份｜正常路径 | NOT_RUN | WP05-39。本卡运行制造下游准确映射、成员及版本差异。配置入口须固定 E@2、经营物料与原双边映射。 |
+| `AC-PLM-PG04-A068` | BOM、ROU | 配置上下文只引用权威产品身份｜指定边界 | NOT_RUN | WP05-39。本卡运行制造下游准确映射、成员及版本差异。配置入口须拒绝仅有显示名的临时产品。 |
+| `AC-PLM-PG04-A069` | BOM、ROU | 两侧映射以身份与范围证明而非名称｜正常路径 | NOT_RUN | WP05-39。本卡运行制造下游准确映射、成员及版本差异。配置 Owner 须选择各厂区各自的有效映射和适用范围。 |
+| `AC-PLM-PG04-A070` | BOM、ROU | 两侧映射以身份与范围证明而非名称｜指定边界 | NOT_RUN | WP05-39。本卡运行制造下游准确映射、成员及版本差异。配置 Owner 须对同码异规格的自动合并作出独立决定。 |
+| `AC-PLM-PG04-A071` | BOM、ROU | 结构循环/未知需要显式阻塞｜正常路径 | NOT_RUN | WP05-11、WP05-12。接续全层级结构复核、未知项与冻结门。 |
+| `AC-PLM-PG04-A072` | BOM、ROU | 结构循环/未知需要显式阻塞｜指定边界 | NOT_RUN | WP05-11、WP05-12。接续全层级结构复核、未知项与冻结门。 |
+| `AC-PLM-PG04-A073` | BOM、ROU | 视图差异可存在但不能靠删行完成｜正常路径 | SIMULATED PASS | 制造增项及排除分别核原文档和两端位置，缺项按 MapId 列示。 |
+| `AC-PLM-PG04-A074` | BOM、ROU | 视图差异可存在但不能靠删行完成｜指定边界 | SIMULATED PASS | 未映射原位置仍可从制造草稿追溯，缺权威排除依据的关系不能完成。 |
+| `AC-PLM-PG04-A075` | BOM、ROU | 技术修订不回写旧WO｜正常路径 | NOT_RUN | WP08-03、WP08-07。接续实际工单新旧工艺与执行证据。 |
+| `AC-PLM-PG04-A076` | BOM、ROU | 技术修订不回写旧WO｜指定边界 | NOT_RUN | WP08-03、WP08-07。接续实际工单新旧工艺与执行证据。 |
+| `AC-PLM-PG04-A077` | BOM、ROU | 规则编制不能发明商业选择｜正常路径 | NOT_RUN | WP05-39。接续选项来源、全局配置规则和候选专业批准。 |
+| `AC-PLM-PG04-A078` | BOM、ROU | 规则编制不能发明商业选择｜指定边界 | NOT_RUN | WP05-39。接续选项来源、全局配置规则和候选专业批准。 |
+| `AC-PLM-PG04-A079` | BOM、ROU | 缺选择和互斥冲突分别处理｜正常路径 | NOT_RUN | WP05-39。接续选项来源、全局配置规则和候选专业批准。 |
+| `AC-PLM-PG04-A080` | BOM、ROU | 缺选择和互斥冲突分别处理｜指定边界 | NOT_RUN | WP05-39。接续选项来源、全局配置规则和候选专业批准。 |
+| `AC-PLM-PG04-A081` | BOM、ROU | 替代候选不等获准技术规则｜正常路径 | NOT_RUN | WP05-39。接续选项来源、全局配置规则和候选专业批准。 |
+| `AC-PLM-PG04-A082` | BOM、ROU | 替代候选不等获准技术规则｜指定边界 | NOT_RUN | WP05-39。接续选项来源、全局配置规则和候选专业批准。 |
+| `AC-PLM-PG04-A083` | BOM、ROU | 规则批准不扩大临时差异范围｜正常路径 | NOT_RUN | WP05-39、WP05-29。接续有界替代决定与临时偏离。 |
+| `AC-PLM-PG04-A084` | BOM、ROU | 规则批准不扩大临时差异范围｜指定边界 | NOT_RUN | WP05-39、WP05-29。接续有界替代决定与临时偏离。 |
+| `AC-PLM-PG04-A085` | BOM、ROU | 技术替代不自动传递｜正常路径 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A086` | BOM、ROU | 技术替代不自动传递｜指定边界 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A087` | BOM、ROU | 套件规则要求完整组合｜正常路径 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A088` | BOM、ROU | 套件规则要求完整组合｜指定边界 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A089` | BOM、ROU | 范围空白和字符顺序均非业务规则｜正常路径 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A090` | BOM、ROU | 范围空白和字符顺序均非业务规则｜指定边界 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A091` | BOM、ROU | MATCH需要完整可核范围｜正常路径 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A092` | BOM、ROU | MATCH需要完整可核范围｜指定边界 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A093` | BOM、ROU | 补输入和规则裁决不等随选结果｜正常路径 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A094` | BOM、ROU | 补输入和规则裁决不等随选结果｜指定边界 | NOT_RUN | WP05-39。接续方向、完整套件、业务边界与全部规则的有界解析。 |
+| `AC-PLM-PG04-A095` | BOM、ROU | 实际谱系不能由计划或当前主数据填造｜正常路径 | NOT_RUN | WP08-08、WP10-17。接续真实批次的实际谱系和差异处置。 |
+| `AC-PLM-PG04-A096` | BOM、ROU | 实际谱系不能由计划或当前主数据填造｜指定边界 | NOT_RUN | WP08-08、WP10-17。接续真实批次的实际谱系和差异处置。 |
+| `AC-PLM-PG04-A097` | BOM、ROU | 实际不符必须保留并回原Owner｜正常路径 | NOT_RUN | WP08-08、WP10-17。接续真实批次的实际谱系和差异处置。 |
+| `AC-PLM-PG04-A098` | BOM、ROU | 实际不符必须保留并回原Owner｜指定边界 | NOT_RUN | WP08-08、WP10-17。接续真实批次的实际谱系和差异处置。 |
+| `AC-PLM-PG04-A099` | BOM、ROU | 多个合法备选需明确选择｜正常路径 | NOT_RUN | WP05-39、WP05-32。接续多个合法候选、覆盖不足及用途授权。 |
+| `AC-PLM-PG04-A100` | BOM、ROU | 多个合法备选需明确选择｜指定边界 | NOT_RUN | WP05-39、WP05-32。接续多个合法候选、覆盖不足及用途授权。 |
+| `AC-PLM-PG04-A101` | BOM、ROU | 可见范围不代表完整规则范围｜正常路径 | NOT_RUN | WP05-39、WP05-32。接续多个合法候选、覆盖不足及用途授权。 |
+| `AC-PLM-PG04-A102` | BOM、ROU | 可见范围不代表完整规则范围｜指定边界 | NOT_RUN | WP05-39、WP05-32。接续多个合法候选、覆盖不足及用途授权。 |
+| `AC-PLM-PG04-A103` | BOM、ROU | 切换计划按真实范围而非筛选结果｜正常路径 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A104` | BOM、ROU | 切换计划按真实范围而非筛选结果｜指定边界 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A105` | BOM、ROU | 实际切换与受控回退不由状态强制传播｜正常路径 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A106` | BOM、ROU | 实际切换与受控回退不由状态强制传播｜指定边界 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A107` | BOM、ROU | 规则变化需要显式依赖重评｜正常路径 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A108` | BOM、ROU | 规则变化需要显式依赖重评｜指定边界 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A109` | BOM、ROU | 后继采用需当前条件和旧后果依据｜正常路径 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-PG04-A110` | BOM、ROU | 后继采用需当前条件和旧后果依据｜指定边界 | NOT_RUN | WP05-36、WP05-40。接续全范围切换、采用回执及后继依赖重评。 |
+| `AC-PLM-LR02-033` | BOM、ROU | 方向明确的单向规则 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-034` | BOM、ROU | 无证据的逆向 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-035` | BOM、ROU | 两段不证明传递 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-036` | BOM、ROU | 两件套不得缺一 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-037` | BOM、ROU | 客户乙不能借甲范围 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-038` | BOM、ROU | 备选与冲突分开 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-039` | BOM、ROU | 相邻时间边界 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-040` | BOM、ROU | 输入或来源覆盖不足 | NOT_RUN | WP05-39。本卡只运行 BOM 经营材料位置的有向决定，接续完整 CFG/LCM 原操作及判断。 |
+| `AC-PLM-LR02-041` | BOM、ROU | 受限规则的更窄采用 | NOT_RUN | WP05-40、WP05-36。接续 LCM 有界采用、旧实绩与原 Owner 回执。 |
+| `AC-PLM-LR02-042` | BOM、ROU | LCM不能扩大规则 | NOT_RUN | WP05-40、WP05-36。接续 LCM 有界采用、旧实绩与原 Owner 回执。 |
+| `AC-PLM-LR02-043` | BOM、ROU | 已准选项不强制新基线 | NOT_RUN | WP05-40、WP05-36。接续 LCM 有界采用、旧实绩与原 Owner 回执。 |
+| `AC-PLM-LR02-044` | BOM、ROU | 旧WO不自动替换 | NOT_RUN | WP05-40、WP05-36。接续 LCM 有界采用、旧实绩与原 Owner 回执。 |
+| `AC-PLM-LR02-045` | BOM、ROU | 新版不覆盖旧选择 | NOT_RUN | WP05-40、WP05-36。接续 LCM 有界采用、旧实绩与原 Owner 回执。 |
+| `AC-PLM-LR02-046` | BOM、ROU | 撤回兼容依据后的已用对象 | NOT_RUN | WP05-40、WP05-36。接续 LCM 有界采用、旧实绩与原 Owner 回执。 |
+| `AC-PLM-LR02-047` | BOM、ROU | 临时B替A联合三合同 | NOT_RUN | WP05-29、WP08-18。接续临时偏离和制造使用多合同准入。 |
+| `AC-PLM-LR02-048` | BOM、ROU | 无合格替代也可保留停用问题 | NOT_RUN | WP05-40。接续停用问题和无替代的开放责任。 |
+| `AC-PLM-PG05-X001` | BOM | 技术套件已证而现场C未到：不把两层齐套混为一体 | NOT_RUN | WP05-39、WP08-03。接续技术套件完整性与现场实物齐套的独立决定。 |
+| `AC-PLM-PG05-X002` | BOM | 缺C的必要技术证据：不能批准部分组合为整套 | NOT_RUN | WP05-39、WP08-03。接续技术套件完整性与现场实物齐套的独立决定。 |
+| `AC-PLM-PG05-X012` | BOM | 多产出B缺报：各账按自己的事件，整组不假关闭 | NOT_RUN | WP08-09、WP10-15。接续跨账缺报与全组关闭。 |
+| `AC-PLM-PG03-M013` | ROU | 一个根过程两个输出行 | NOT_RUN | WP05-33、WP08-03。本卡保留两个产出及生成工序。共同根意图、一份输入预约和同一实际工单由后续入口核验。 |
+| `AC-PLM-PG03-M014` | ROU | 不可分运行不能靠分单拼许可 | NOT_RUN | WP05-33、WP08-04。不可分共同过程需同时证明两产出的强制制造前置。 |
+| `AC-PLM-PG03-M015` | ROU | 限定试制与未来销售分别审查 | NOT_RUN | WP05-32、WP05-42。本次限定试制与未来销售的用途条件分别裁决。 |
+| `AC-PLM-PG03-M016` | ROU | 已得输入预约但操作次数未知 | NOT_RUN | WP05-33、WP08-07。必需操作次数未知须阻止建单并保留输入预约及原键。 |
+| `AC-PLM-PG03-M025` | ROU | 停B需求但过程已真实发生 | NOT_RUN | WP08-15。停止需求后由 MES 证明已经发生的共同投入与未知 B 产出。 |
+| `AC-PLM-PG03-M026` | ROU | 部分Owner失联不等无产出 | NOT_RUN | WP08-15、WP05-28。外协后果缺失时原执行及变更责任仍需明确保留。 |
+| `AC-PLM-PG03-M027` | ROU | 120预约100投入20安全终结 | NOT_RUN | WP05-35、WP05-28。按原用量终结证明核 REL 数量余量和 ECM 库存义务。 |
+| `AC-PLM-PG03-M028` | ROU | 关闭后到达新产出更正 | NOT_RUN | WP08-09、WP05-28。迟到真实更正须保留旧关闭和后继差额处置。 |
+| `AC-PLM-PG03-M029` | ROU | 改B工序需核共同过程 | NOT_RUN | WP05-25、WP05-26。B 工序变化需触发对共同过程和 A 既有报告的影响分析。 |
+| `AC-PLM-PG03-M030` | ROU | 明确无影响范围可以有限复用 | NOT_RUN | WP05-24、WP05-26。工程和 VER 分别证明未受影响的可复用要求范围。 |
+| `AC-PLM-PG03-M031` | ROU | A通过B缺证 | NOT_RUN | WP05-24。技术验证须逐产出展示 A 已满足和 B 缺件，组关闭另判。 |
+| `AC-PLM-PG03-M032` | ROU | 换Baseline仍保留旧输出身份 | NOT_RUN | WP05-22、WP08-08。后继验证计划及旧产出批的身份各自沿原基线。 |
+| `AC-PLM-PG03-A019` | ROU | 技术规格齐备可提交受控版本 | NOT_RUN | WP05-11、WP05-12。工序输入和工具规格可固定独立原件，作业文档及完整配置包进入受控版本另验。 |
+| `AC-PLM-PG03-A020` | ROU | 机器在线不能替缺作业规范 | NOT_RUN | WP05-11、WP08-01。本卡保留缺参数证据，机器在线与正式技术包缺规范的联合负例另验。 |
+
+| 必需修订验收 | 本卡已验证部分 | 未完成出口 |
+| --- | --- | --- |
+| PE-ENG-MULTI-OUTPUT-MANIFEST-POS | 同产品两个发生位置、两道生成工序、独立关系和绑定投影摘要，原 Manifest 保持原字节。 | 完整场景 NOT_RUN。WP05-12 在同一内部制造 Freeze 事务固定评审、配置、原 Manifest 与新关系，然后核消费者。 |
+| PE-ENG-MULTI-OUTPUT-MANIFEST-NEG | 缺输入、缺工序、孤立或异配置图被拒，旧单 PRODUCT 基线要求多输出时返回 422，历史原件按原版回读。 | 完整场景 NOT_RUN。WP05-12 验证内部制造 Freeze 的事务拒绝、旧绑定缺项及跨消费者不可后补。 |
+
+## 集中审查与开发定向记录
+
+产品提交与派工主线逐文件审查 40 个路径，核对逐位置闭包、来源资格、历史兼容、租户与主体、权限字段、原键和事务。差异空白检查通过。DEV-2 文件交集为 0，四个 ERP 锁定文件、FILE 提供者、Program.cs、原卡、台账与迁移路径变更数均为 0。两侧工作流事件及实际路径已本地核对。[原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/candidate-scope-review.json>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/candidate-workflows.json>)。
+
+首份不变量草稿已留存。六项直接前置与其递归和拆分余卡均核过 DONE。Main 逐项核实其交付 SHA 在派工基线祖先链，Platform 前置核实至 `a07edc24160d10cb1e3936cc6f495ad4195dd8f0`。DEV-2 登记和互斥资源在开工、候选与交付时分别核对。[原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/invariants-before-code.md>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/development-gates.json>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/candidate-gates.json>)。
+
+开发期一条经营映射用例遇到夹具菜单主键重复，已改走已有菜单授权方法。一次开发编译在接口参数调整期间读取了不一致的源码，随后在稳定源码上重新构建成功。早期结果只用于诊断。提交前最后一轮 PostgreSQL 6/6，通过准确数量差异、完整组成、缺映射、主副产物、单位证据及绑定复核。前端最后一轮 3 个套件 27/27。[原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/dev-new2/results.trx>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/dev-target3/build-result.json>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/dev-target5/results.trx>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/dev-web-2/vitest.json>)。
+
+前端对照逐条去掉临时目录栈信息、保留诊断正文并核定失败测试文件的源码 blob。后端对照保留 SQLSTATE、测试位置与原消息。[原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/comparison.json>) · [原件](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/backend-diagnostic-check.json>)。
+
+黄金字节比对工具首次在 Windows 将 verified.json 也匹配为向量文件。按归档内明列的八个接受向量 ID 重新读取同一批原件，比对、Schema 与独立域摘要均通过。这次只读取既有测试原件。
+
+原范围、上下游合同与原动作断言见 [WP05-10 原卡](../../task-plans/WP05.md#wp05-10)、[任务定义](../../task-definitions.json)、[WP05-08 交付](../WP05-08/DELIVERY.md)、[WP05-09 交付](../WP05-09/DELIVERY.md)、[原 AC 目录](../../assessments/20261011/catalogs/engineering-oa.json)、[共享消费映射](../../../design-handbook/remediation/07-shared-consumer-mappings.md)及 [封闭 Schema](../../../design-handbook/remediation/assets/shared-consumers/sidecar-1.0.0.schema.json)。
+
+候选与固定主线的 Release 构建各有 249 条警告、0 个错误。逐文件带位置的 214 条诊断按文件名、代码和正文比对一致。[构建警告核对](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/build-warning-comparison.json>)。
+
+
+## 交付核对
+
+开工 2026-11-29T03:02:01Z，报告截点 2026-11-29T05:53:13+00:00，连续有效 10272 秒。L 卡 8 小时，停报阈值约 9 小时。登记、准备、候选实测、对照与证据核验均计时。最终提交与临时目录回收核对见外部回执。[交付时刻、分支及工作区](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/RECEIPT.md>)。
+
+DEV-1 继续由 CP6-EXEC 占用，分支 codex/wp05-10 留给总控复核。提交后 status --porcelain 由外部回执逐字保存。远端分支和 PR 数均为 0。隔离夹具 21 个均已停机，55440–55464 残余监听 0，本轮残余进程 0，C 盘本轮临时目录已回收。[回收记录](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/cleanup.json>) · [最终工作区与资源核对](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/delivery-gates.json>) · [双侧工作流及实际变更路径](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/delivery-workflows.json>)。
+
+以下为 `git diff --stat origin/main...HEAD`。[提交后原字节](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/final-diff-stat.txt>)。
+
+~~~text
+ .../OperationsAccessV1.OutputRelations.cs          |   5 +
+ CP6.Core/Services/Integration/OperationsOwnerV1.cs |  13 +-
+ .../Mes/QualitySpecificationAuthorityService.cs    |   6 +-
+ .../Services/Mes/QualitySpecificationContractV1.cs |   3 +-
+ .../Services/Plm/EngineeringBaselineContractV1.cs  |   8 +-
+ .../Services/Plm/EngineeringBaselineOwnerV1.cs     |  53 ++-
+ .../Services/Plm/EngineeringBaselineValuesV1.cs    |   9 +
+ .../Plm/EngineeringManufacturingContractV1.cs      |   3 +-
+ .../Plm/EngineeringManufacturingOwnerV1.cs         |   6 +-
+ .../Plm/EngineeringOutputRelationsContractV1.cs    |  12 +-
+ .../Plm/EngineeringOutputRelationsOwnerV1.Diff.cs  |  51 +++
+ .../EngineeringOutputRelationsOwnerV1.Sources.cs   | 132 ++++++-
+ .../Plm/EngineeringOutputRelationsOwnerV1.cs       |  30 +-
+ .../Plm/EngineeringOutputRelationsStoreV1.cs       |   6 +-
+ .../Plm/EngineeringOutputRelationsValuesV1.cs      |  26 +-
+ .../Plm/EngineeringSourceCheckContractV1.cs        |   2 +-
+ ...ngineeringSourceCheckService.OutputRelations.cs |  27 +-
+ .../Plm/EngineeringSourceCheckService.Sources.cs   |   3 +-
+ .../Services/Plm/EngineeringSourceCheckService.cs  |   5 +-
+ ...EngineeringBaselineBoundariesPostgreSqlTests.cs |   6 +
+ .../Erp/EngineeringBaselineHttpPostgreSqlTests.cs  |  13 +-
+ .../Erp/EngineeringBaselinePostgreSqlTests.cs      |   3 +
+ .../EngineeringOutputRelationsPostgreSqlTests.cs   |  16 +-
+ .../Erp/Wp0510OutputRelationsPostgreSqlTests.cs    | 398 +++++++++++++++++++++
+ .../Plm/EngineeringBaselinesController.cs          |   2 +-
+ .../Plm/EngineeringOutputRelationsController.cs    |   6 +-
+ cp6.web/src/api/mes/qualitySpecification.ts        |   1 +
+ cp6.web/src/api/plm/engineeringBaselines.ts        |   8 +-
+ cp6.web/src/api/plm/engineeringManufacturing.ts    |   2 +-
+ cp6.web/src/api/plm/engineeringOutputRelations.ts  |   9 +-
+ cp6.web/src/api/plm/engineeringSourceCheck.ts      |   2 +-
+ cp6.web/src/auth/engineeringSourcePermissions.ts   |  13 +
+ .../src/views/plm/EngineeringBaselinesView.spec.ts |  21 +-
+ cp6.web/src/views/plm/EngineeringBaselinesView.vue |  40 ++-
+ .../plm/EngineeringOutputRelationsView.spec.ts     |  59 ++-
+ .../views/plm/EngineeringOutputRelationsView.vue   | 129 +++++--
+ .../views/plm/EngineeringOutputSourcePicker.vue    |  14 +-
+ .../views/plm/EngineeringSourceCheckView.spec.ts   |   4 +-
+ .../src/views/plm/EngineeringSourceCheckView.vue   |  21 +-
+ docs/development/evidence/WP05-10/DELIVERY.md      | 349 ++++++++++++++++++
+ 40 files changed, 1393 insertions(+), 123 deletions(-)
+~~~
+
+WP05-10 READY-FOR-REVIEW
