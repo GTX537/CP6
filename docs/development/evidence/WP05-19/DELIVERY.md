@@ -4,6 +4,35 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 
 本卡负责候选分支、准确技术引用及差异、问题独立版本、全候选评审包、ITER-OA-APPLICATION/1 映射和持久送审。正验收覆盖多候选双向相等、分列摘要、同键同轮及启动丢响应后按原 engineStartId 恢复。反验收覆盖首项代全集、同 ID 异版、缺项、超域、封闭 OA 枚举及旧回调隔离。WP05-18 移交的原场景包括 72 项 ITER TC、27 项共享 AC 和批准工作簿 30 项 AC。决定应用与评价关闭分别接续 WP05-20 与 WP05-21。
 
+## R1 返工交付
+
+合入 Main 的提交为 `7bb3815d172a24fdba2d4c5a2721091f9c40d553`。首轮受验提交 `5af5c77c01367dac93130eb41b3f5251b7355c76`、树 `6c7c69020c7e5376978d91eebdd69657236b54ee`。修正受验提交 `60ba6a27f6d642e8b374b5c2a9b59d2a9907dd42`、树 `ec17c04894e2ddd2be67aad2a77fb3a1b431be52`。两次均从完整 Git 树编译，根 Directory.Build.props 随快照核对。SIMULATED，隔离 PostgreSQL 18.6，.NET 10.0.404 Release，Node 20.19.0。[两树输入与复用记录](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/tree-comparison.json>)
+
+| 复核项 | 实现位置 | 实际验证 |
+|---|---|---|
+| 业务角色读取与送审 | `CP6.Core/Services/Plm/IterationReviewStoreV1.cs:20` 与 `CP6.Persistence.PostgreSql/Migrations/Core/20261129114500_IterationReviewNativeIdentities.cs:36`，登记触发器在 `CP6.Persistence.PostgreSql/Migrations/Core/20261129114500_IterationReviewNativeIdentities.cs:140`，就绪检查核对触发器、函数与启用状态。 | `Wp0519_R1_forward_migration_business_login` 从旧 schema 前滚。独立普通登录无超级用户、属主和登记表写权；观察真实事务阻塞，登记提交后采用原 Round；读回及同键复送锁定原字节。 |
+| 当前及旧包的冻结问题 | `cp6.web/src/views/plm/IterationReviewPanel.vue:51`、`cp6.web/src/views/plm/IterationReviewPanel.vue:83`、`cp6.web/src/views/plm/IterationReviewPanel.vue:150` | 页面组合在新增、修订、移除三种变化下各打开当前包→旧包→当前包，另核空包和撤权清理。 |
+| 在审修改与双摘要（TC-020） | `CP6.WebApi/Controllers/Plm/IterationCandidateController.cs:20`、`CP6.Core/Services/Plm/IterationCandidateService.cs:108`、`CP6.Core/Services/Plm/EngineeringIterationService.Candidates.cs:16` | 真实 PATCH 在设计中验证原始引用、CAS 与原键；在审拒绝后版本、候选原字节、包引用及快照原件均相同。 |
+| 缺策略（TC-064）与派发超时（TC-069） | `CP6.Core/Services/Plm/IterationReviewOwnerV1.cs:160`、`CP6.Tests/Erp/IterationReviewSubmissionHttpPostgreSqlTests.cs:127` | 缺策略拒绝并保持零轮次、零 Outbox、原键未知；OA 查询超时后保持在审与派发结果待确认。按原键查询、实际 TLS 接纳、丢响应恢复后只有一条 submission 及一个 FLOW。 |
+| 范围与字段授权（TC-047、工作簿 AC-024） | `CP6.Tests/Erp/Wp0519ReworkPostgreSqlTests.cs:143` | 已授权读包、历史方案、文件下载及回执；跨租户与随机 ID 返回相同拒绝，隐藏字段、撤销 FILE 查询权后重新读取受阻。两个跨 Owner 剩余出口见下文各自原行。 |
+
+承接的 129 项原 AC 中，10 项有覆盖原件，119 项继续开放。TC-020、TC-064、TC-069 在本轮闭合。TC-047 的技术副本授权与发放审计由 PLANNED 的 WP05-17 接续，工作簿 AC-024 的迭代决定/问题写入及回执授权矩阵由 PLANNED 的 WP05-20 接续。TC-013 和工作簿 AC-007 沿袭 WP05-18 缺少免实物批准原件的记录。浏览器的三个 PRE_EXISTING 场景上轮均停在“当前范围没有项目”；本轮未跑浏览器。送审后真实浏览器读取当前/旧包、决定应用及撤回重新授权正例由 WP05-20 联验，需求变更进入在审输入由 WP05-15 联验。[主线台账及完整前置](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/remote-60ba6a27.json>)
+
+| 本轮定向组 | 通过 / 失败 / 跳过 | 原件与 SHA-256 |
+|---|---:|---|
+| 返工组合与完整 ApprovalDispatcherTests | 11 / 1 / 0 | [TRX](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/final-r1-direct/results.trx>) · `6b9395ebacde29ededc1bd3ec5bd4f0c5d301abb0df7bac06aaafcb7f573c6db` |
+| 迭代组其余用例，含 WP05-18 | 71 / 0 / 0 | [TRX](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/final-iter-regression/results.trx>) · `42987655214ea0582bb22618cdefc9e4bbdec3be125e4fd6262894317ee72f6d` |
+| 修正后定向复验 | 1 / 0 / 0 | [TRX](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/fix-directed/results.trx>) · `3665679ac67a7c960f695c2545154e993c984609820ca9fd05fd29235b95b2a7` |
+| 四个受影响页面 Vitest（final-affected-web） | 92 / 0 / 0 | [JSON](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/final-affected-web/vitest.json>) · `91a911e5ceb572ce6c75ece70e454e32a6c7249664c80d3479d2ce29a1ce4c25` |
+| final-type | 退出码 0 | [日志](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/final-type/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| final-vite | 退出码 0 | [日志](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/final-vite/output.log>) · `e1ad9dd09dd6c24ea70046ea027dde11f59729e7d511c0e8d980a740493464f3` |
+
+两个初轮 .NET 筛选组互斥，覆盖原迭代组 75 项和完整派发组 7 项。复验后 83 个不同用例通过。首轮设计中 PATCH 的反例提供了与空原件相同的清单；修正为追加未登记的 BOM 引用，复验同时核对拒绝、有效修订及原键重放。每组使用独立的 C 盘夹具及派工范围内端口。[逐例、源码树和原件索引](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/verification-index.json>)
+
+本轮执行范围由返工卡限定在上述组。全量沿用修正候选 `c5dcd216adfb1b8882f4232d386f368342517cb6` 的 R0 原件：全量 Vitest 3657 通过、3 失败，另有 1 个文件收集失败。历史服务端迭代、共享调用方及当前权限三组合计 281/281。R1 变更的迁移、Store 与页面以本轮定向原件验收。详情及基线同例对照见下文 R0 表。
+
+相对 `origin/main@365c214e` 的交付含一项前滚迁移。本轮改动与 WP05-06 主线文件交集为零。C 盘夹具和编译目录已回收。此前累计 13,779 秒，统计至报告生成累计 19,006 秒（含等待）；交付时刻及最终精确秒数在回执。DEV-1 保留给总控复核。[完整差异统计](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/diff-stat.txt>) · [回收记录](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/cleanup.json>) · [最终回执](<D:/CP6-test-artifacts/WP05-19/exec-20261129T155333Z-r1/RECEIPT.md>)
+
 ## R1 实现前不变量
 
 返工从总控复核的 `b0276cab` 接续。合并提交 `7bb3815d172a24fdba2d4c5a2721091f9c40d553` 的第二父提交为 `365c214ef3c6c9f3c89b343f1496e0f45ed1f03a`。总控角色探针读、写均得到了 42501。
@@ -12,7 +41,7 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 2. 选定轮次的问题只从其不可变包读取，按问题 ID 和独立版本比对当前集合。新增、修订及当前集合缺失分别显示。切换旧包、刷新、撤权均须重新核对两边读权。设计中待送审的问题单独标明。
 3. 在审技术引用修改拒绝且候选和包的摘要不动。未给评审策略时拒绝默认批准。派发超时保持迭代及同键恢复。租户／动作／对象／字段／附件均按当前权限读写。五项原 AC 按真实入口和剩余断言逐项核实，接续卡必须仍未完成。
 
-## 实现前不变量
+## 首轮实现前不变量
 
 1. 服务端在可信环境、租户和当前迭代内锁定完整候选集合。提交与冻结的每个身份、版、内容摘要及准确引用均须双向相等，拒绝遗漏、重复、异版、多项和超限。保存技术发生位置、准确父项、差异、独立问题版本以及输入的原件。
 2. 评审包、技术清单、aggregate、OA snapshot 各按自身合同计算摘要。绑定持久保存原 Round、Package、Policy、技术身份与准确 OA 键。超域只可通过已登记的不可变双向别名映射。原始字节及摘要可回查。拒绝未注册映射和超传输上限的整体命令。
@@ -122,7 +151,7 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `TC-PLM-ITER-01-017` | 开始设计与暂停 / 正常与留证 | WP05-18 交接记录：`EngineeringIteration_exact_approved_input`、`Wp0518_resume_rechecks` 和 `Wp0518_resume_waits` 核启动、暂停、原阶段、当前来源与外部回执。待由试制 Owner 提供恢复时未自动推进外部执行的原事实。 | 未完成 · WP05-23 |
 | `TC-PLM-ITER-01-018` | 暂停时并发提交评审 | `Wp0518_candidate_keeps` 在已暂停时核 409 ITERATION_HELD 与零轮次；`Wp0519_concurrent_hold` 另以两条原生连接同时竞争，同一 CAS 只提交一方。 | 已覆盖 · 同树组合用例 |
 | `TC-PLM-ITER-01-019` | 提交方案评审 / 正常与留证 | 已逐项核候选、技术检查原件、问题版本、评审策略引用、映射及送审后锁定。原业务验证策略与外部 VER 计划的完整逐字段交接尚未联验。 | 未完成 · WP05-22 |
-| `TC-PLM-ITER-01-020` | 送审后修改 BOM 引用 | 真实 PATCH 的 objectRefs 由当前来源检查逐项核对；设计中准确修订和原键重放，在审拒绝 409 IMMUTABLE_REVIEW，核对候选原件和评审包摘要。 | R1 定向 · 冻结技术引用 |
+| `TC-PLM-ITER-01-020` | 送审后修改 BOM 引用 | 真实 PATCH 的 objectRefs 由当前来源检查逐项核对；设计中准确修订和原键重放，在审拒绝 409 IMMUTABLE_REVIEW，核对候选原件和评审包摘要。 | 已覆盖 · R1 定向 冻结技术引用 |
 | `TC-PLM-ITER-01-021` | 评审意见与问题 / 正常与留证 | WP05-18 交接记录：`IterationApplication_open_issue_blocks` 核回复、独立核销和原件；逐发生位置、委托与全部问题级别未逐项运行。 | 未完成 · WP05-20 |
 | `TC-PLM-ITER-01-022` | 问题作者自己关闭 | WP05-18 交接记录：`IterationApplication_open_issue_blocks` 核独立复核路径；未以无权作者 VerifyClose 贯通正式 ADOPT 阻断。 | 未完成 · WP05-20、WP05-21 |
 | `TC-PLM-ITER-01-023` | 评审决定应用 / 正常与留证 | WP05-18 交接记录：`IterationApplication_open_issue_blocks` 与 `IterationWithdrawal_late_approved` 覆盖当前轮次和迟到事实；完整专业决定矩阵待复核。 | 未完成 · WP05-20 |
@@ -166,12 +195,12 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `TC-PLM-ITER-01-061` | 并发新建不同迭代号 | WP05-18 交接记录：`Wp0518_concurrent_iteration` 以两个 PostgreSQL 连接、同项目不同键分别建迭代，核两个 ID、序号和原键。 | 已覆盖 · WP05-18 原件 |
 | `TC-PLM-ITER-01-062` | 幂等记录技术清理后重放 | WP05-18 交接记录：未在技术投递去重日志实际到期后验证创建映射。 | 未完成 · WP05-21 |
 | `TC-PLM-ITER-01-063` | 相同幂等键不同租户 | WP05-18 交接记录：`Wp0518_same_iteration_key_in_two_tenants` 用两个合法租户同一 OperationId 建迭代，各自只取本租户原回执，跨租户对象读取拒绝。 | 已覆盖 · WP05-18 原件 |
-| `TC-PLM-ITER-01-064` | 没有审批配置 | 未指定策略返回 422 POLICY_REQUIRED；同租户零送审、零派发，原键未知；配置独立审批策略后可送审。 | R1 定向 · 缺策略 |
+| `TC-PLM-ITER-01-064` | 没有审批配置 | 未指定策略返回 422 POLICY_REQUIRED；同租户零送审、零派发，原键未知；配置独立审批策略后可送审。 | 已覆盖 · R1 定向 缺策略 |
 | `TC-PLM-ITER-01-065` | CONTINUE无后续负责人 | WP05-18 交接记录：未以空交接责任提交 CONTINUE。 | 未完成 · WP05-21 |
 | `TC-PLM-ITER-01-066` | 源证据撤销或不可达 | WP05-18 交接记录：当前证据不可读时可保持技术未知；专业报告作废、保留时间与实际 ADOPT 阻断待验。 | 未完成 · WP05-24、WP05-21 |
 | `TC-PLM-ITER-01-067` | 导出完成后权限撤销 | WP05-18 交接记录：未建立导出 Job 后撤权并验证重新下载。 | 未完成 · WP05-21 |
 | `TC-PLM-ITER-01-068` | BOM结构同物料不同位置 | 候选与评审包保存 occurrence。两个实际 BOM Item 使用位置及差异的业务核对须采用准确工程源。 | 未完成 · WP05-11 |
-| `TC-PLM-ITER-01-069` | OA 派发失败 | 已创建迭代显式送审；OA 查询超时保留在审迭代、原回执及待派发状态。沿原 commandId 查询再投递，一次接纳，回执丢失后原键找回同一 FLOW。 | R1 定向 · 实际 C02 TLS |
+| `TC-PLM-ITER-01-069` | OA 派发失败 | 已创建迭代显式送审；OA 查询超时保留在审迭代、原回执及待派发状态。沿原 commandId 查询再投递，一次接纳，回执丢失后原键找回同一 FLOW。 | 已覆盖 · R1 定向 实际 C02 TLS |
 | `TC-PLM-ITER-01-070` | 工作权重范围变更 | WP05-18 交接记录：`Wp0518_fixed_plan` 核 3/1 改为 3/2，回读原分母和计划版；工作态变化时技术投影保持 UNKNOWN。待在权重变更前后逐版联合核对历史工作比例与专业状态。 | 未完成 · WP05-24、建议新补充卡（Main ITER 历史比例与专业结果联验） |
 | `TC-PLM-ITER-01-071` | 迭代终止后新回调 | WP05-18 交接记录：未投递取消后的 VER 成功回调并核迟到处置。 | 未完成 · WP05-21、WP05-24 |
 | `TC-PLM-ITER-01-072` | 软删除含子对象项目 | WP05-18 交接记录：已有子对象和审计的项目删除/归档入口及权限原例未运行。须覆盖父项目归档时子对象、权限和审计。 | 未完成 · 尚无已登记接续卡，建议新补充卡（Main ITER 项目归档）；临时归属 WP05-21 |
@@ -240,7 +269,7 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `AC-PLM-ITER-01-029` | 已关闭内容更正（B935 / N937 / N941） | 结案后发现文字/引用错误，以追加更正记录说明原因、原值、新值及影响。 不改冻结技术内容。技术变化派生新迭代/ECO。更正不会抹除原结论。 | WP05-18 交接记录：关闭后追加更正、技术变更派生与旧结论保留待验。 | 未完成 · WP05-21、WP05-26 |
 | `AC-PLM-ITER-01-030` | 输入缺失与历史接续（B968 / N970 / N974） | 旧产品/BOM无工程迭代证据时登记LegacyReference与缺证项，只读回查。 不补造过去的验证、迭代或批准。不将现有工程字段自动作为本册已实现。 | WP05-18 交接记录：已验缺产品旧行保留原件、准确历史来源和未知标记。仅旧 BOM 的证据登记与历史迁入待验。 | 未完成 · 建议新补充卡（Main ITER 与工程 BOM 历史来源接续）；临时归属 WP05-41 |
 
-## 最终验证
+## R0 验证原件
 
 首轮候选 `ccfab09543a7efcca1026c7a6a449e4e84ed7e96`，源码树 `9c2185c28a4c26108f06957aec562f4f34afe219`，对应下表 .NET、浏览器以及首次前端检查。修正候选 `c5dcd216adfb1b8882f4232d386f368342517cb6`、树 `7cb79ab06bfff01a5dd1453009eb60054b2a85f3`，仅补齐评审面板 Vitest 夹具的类型字段。全部 .NET 源码、产品运行时、原生浏览器脚本、迁移和依赖输入经 Git 逐路径核对相同，复用首轮服务端和原生浏览器原件。受修正影响的前端定向、全量、类型与构建均在修正树复验一次。开发期间仅运行定向组。最终 .NET 采用 SDK 10.0.404、Release、PostgreSQL 18.6 和回环 SIMULATED 夹具。锁定 restore、build、test 复用同一 artifacts 目录。浏览器与前端使用按 Git blob 核对的候选快照，包含根 Directory.Build.props。Node 20.19.0，Vitest 4.1.11。[两树输入核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/corrected-product.json>) · [选组与准确筛选器](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/filters.json>) · [工具链](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/toolchain.json>) · [依赖核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/web-dependencies.json>)
 
@@ -272,11 +301,11 @@ Release 编译通过（249 条编译警告、0 错误），修正评审面板测
 
 原卡正反验收表中的测试均按方法在最终原件中核对。WP05-19 具名组合的 9 个测试结果全部通过。 [按树核验索引](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/verification-index.json>) · [逐个失败的同例比对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/verified-outcomes.json>)
 
-## 差异、接续与交接
+## R0 差异、接续与交接
 
 直接前置为 S01-02、S02-00、WP02-10、WP02-13、WP05-03、WP05-18、WP12-06，含递归及拆分余卡共 47 项 DONE。已核本卡两个业务互斥资源与两个文件锁。[前置与席位登记](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/entry.json>) · [逐文件授权范围](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/scope-review.json>)
 
-承接 WP05-18 的 129 条原 AC 中，7 条有覆盖原件，122 条留有逐条接续。未完成出口已对照交付前远端台账，逐项列在上表。PLM-ITER-01 保持开放。[129 条出口与接续卡状态](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/handoff-index.json>)
+R0 交付时，承接 WP05-18 的 129 条原 AC 中，7 条有覆盖原件，122 条留有逐条接续。未完成出口已对照交付前远端台账，逐项列在上表。PLM-ITER-01 保持开放。[129 条出口与接续卡状态](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/handoff-index.json>)
 
 修正候选相对共同基线涉及 36 个文件，新增 1,185 行、删除 145 行。含一项前滚迁移。全差异的规格、权限、敏感信息、共享调用方与文件范围已集中审查。[修正候选逐文件 diff --stat](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/corrected-stat.txt>) · [首次集中审查](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/candidate-review.json>) · [修正及两树输入核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/corrected-product.json>) · [修正后工作流复核](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/workflows-r2.json>)
 
@@ -284,6 +313,6 @@ Release 编译通过（249 条编译警告、0 错误），修正评审面板测
 
 本地仅在 DEV-1 的 `codex/wp05-19` 提交。席位保持 active，留给总控独立复核。没有推送、PR、finish、Actions、部署或真实库迁移。结束已回收 C 盘本轮快照、编译产物及隔离库，55440–55464 无监听，本轮运行进程为零。[回收核验](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/cleanup.json>)
 
-自派工启动 11:24:56 UTC 至完成隔离库和构建目录回收共 3 小时 48 分钟（13722 秒），含运行等待。产品候选提交时 `git status --porcelain` 为空。最终另作一笔仅含本报告的本地证据提交。其 SHA、树、完整 `git diff --stat origin/main...HEAD`、交付时刻、累计用时、席位及提交后 porcelain 见[最终执行回执](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/RECEIPT.md>)。
+R0 自派工启动 11:24:56 UTC 至完成隔离库和构建目录回收共 3 小时 48 分钟（13722 秒），含运行等待。产品候选提交时 `git status --porcelain` 为空。最终另作一笔仅含本报告的本地证据提交。其 SHA、树、完整 `git diff --stat origin/main...HEAD`、交付时刻、累计用时、席位及提交后 porcelain 见[最终执行回执](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/RECEIPT.md>)。
 
 WP05-19 READY-FOR-REVIEW
