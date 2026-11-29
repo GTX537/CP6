@@ -80,9 +80,12 @@ import { requirementSetResponse as response } from '@/auth/requirementSetRecover
 import { pendingIterationAction, resolveIterationAction, writeIterationAction, writeIterationDecision, type PendingIterationAction } from '@/auth/iterationReviewActionRecovery'
 import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
+import { engineeringAuthorityEvent, useEngineeringSourcePermissions } from '@/auth/engineeringSourcePermissions'
 import { usePermissionStore } from '@/stores/permission'
-const props = defineProps<{ iterationId: string; detail: ReviewDetail; submissions: ReviewSubmission[]; currentSubmission: string | null; scope: EngineeringIterationScope; disabled?: boolean }>()
+const props = defineProps<{ iterationId: string; detail: ReviewDetail; submissions: ReviewSubmission[]; currentSubmission: string | null; scope: EngineeringIterationScope; disabled?: boolean; readOnly?: boolean }>()
 const emit = defineEmits<{ changed: [] }>(), permission = usePermissionStore()
+const mayRead = useEngineeringSourcePermissions(clear)
+const documentActions = ['plm-controlled-document:query', 'file-content:query', 'plm-engineering-revision:query', 'plm-engineering-product:query']
 const can = (action: string) => permission.loaded && permission.has('plm-engineering-iteration:query') && permission.has(`plm-engineering-iteration:${action}`)
 const canDecide = computed(() => can('review-decide') && permission.has('oa-inbox:query') && permission.has('oa-inbox:approve'))
 const busy = ref(false), error = ref(''), notice = ref(''), application = ref<IterationApplication | null>(null), issues = ref<IssueContext | null>(null), pending = ref<PendingIterationAction | null>(null)
@@ -90,7 +93,7 @@ const tasks = ref<IterationTask[]>([]), taskId = ref(''), voteValue = ref<'appro
 const members = ref<{ id: string; name: string }[]>([]), issueAction = ref<IssueCommand['action'] | null>(null), selectedIssue = ref<ReviewIssue | null>(null)
 const candidateId = ref(''), targetPath = ref(''), responsible = ref(''), due = ref(''), issueText = ref(''), issueReason = ref('')
 const documents = ref<DocumentSnapshot[]>([]), documentSearch = ref(''), documentPage = ref(1), evidence = ref<{ reference: EngineeringReference; name: string }[]>([])
-const locked = computed(() => busy.value || props.disabled || !!pending.value)
+const locked = computed(() => busy.value || props.disabled || props.readOnly || !!pending.value)
 const grants = ref<BusinessGrant[]>([]), businessPrincipal = ref(''), editingGrant = ref<BusinessGrant | null>(null)
 const grantDelegate = ref(''), grantFrom = ref(''), grantTo = ref(''), grantReason = ref(''), grantWithdraw = ref(true), grantApply = ref(false)
 const grantPrincipals = computed(() => [...new Set(grants.value.filter(g => g.delegateId === props.scope.actorId && g.enabled && Date.parse(g.fromUtc) <= Date.now() && Date.now() < Date.parse(g.toUtc)).map(g => g.grantorId))])
@@ -126,7 +129,7 @@ async function run(action: (check: () => void) => Promise<void>) {
 async function load(check: () => void) {
   const a = response(await api.context(props.iterationId, props.detail.submission.submissionId)); check()
   const i = response(await api.issues(props.iterationId)); check()
-  if (a.iterationId !== props.iterationId || a.submissionId !== props.detail.submission.submissionId || i.iterationId !== props.iterationId) throw new Error('返回内容与当前轮次不一致。')
+  if (!mayRead(a.requiredReadActions) || !mayRead(i.requiredReadActions) || a.iterationId !== props.iterationId || a.submissionId !== props.detail.submission.submissionId || i.iterationId !== props.iterationId) throw new Error('返回内容与当前轮次不一致。')
   const people = response(await iterationReviewApi.reviewers(props.iterationId)); check()
   const t = canDecide.value ? await api.tasks(props.detail.submission.submissionId) : []; check()
   if (t.some(v => v.iterationId !== props.iterationId || v.submissionId !== props.detail.submission.submissionId)) throw new Error('待办与当前轮次不一致。')
@@ -136,13 +139,13 @@ async function reload() { await run(load) }
 async function recover(close: boolean) { await run(async check => { const r = await resolveIterationAction(props.scope, close, check); check(); await load(check); notice.value = r.state === 'UNKNOWN' ? '原结果仍未知，请继续查询。' : r.state === 'CLOSED' ? '未提交处理已结束。' : '已读取原处理结果。'; if (r.state === 'COMMITTED' || r.state === 'COMPLETED') emit('changed') }) }
 async function write(kind: ActionKind, action: string, targetId: string | null, submission: ReviewSubmission, call: (id: string) => Promise<EngineeringEnvelope<ActionResult>>, success: string) {
   if (locked.value || !can(action)) return
-  await run(async check => { const r = await writeIterationAction(props.scope, { kind, objectId: props.iterationId, submissionId: submission.submissionId, roundId: submission.roundId, targetId }, () => { check(); if (!can(action)) throw new Error('当前操作权限已变化。') }, call); check(); issueAction.value = null; await load(check); notice.value = success; if (kind === 'APPLICATION' && r.result && 'receipt' in r.result) notice.value = applicationState(r.result.receipt.application); if (kind === 'WITHDRAWAL' && r.result && 'state' in r.result && r.result.state === 'CONFLICT') notice.value = '本轮已经应用，撤回未执行。'; emit('changed') })
+  await run(async check => { const r = await writeIterationAction(props.scope, { kind, objectId: props.iterationId, submissionId: submission.submissionId, roundId: submission.roundId, oaRoundKey: submission.oaRoundKey, targetId }, () => { check(); if (props.disabled || props.readOnly || !application.value || !issues.value || !mayRead(application.value.requiredReadActions) || !mayRead(issues.value.requiredReadActions) || !can(action)) throw new Error('当前操作权限已变化。') }, call); check(); issueAction.value = null; await load(check); notice.value = success; if (kind === 'APPLICATION' && r.result && 'receipt' in r.result) notice.value = applicationState(r.result.receipt.application); if (kind === 'WITHDRAWAL' && r.result && 'state' in r.result && r.result.state === 'CONFLICT') notice.value = '本轮已经应用，撤回未执行。'; emit('changed') })
 }
 async function vote() {
   if (locked.value || !active.value || !canDecide.value || !comment.value.trim()) return
   const selected = tasks.value.find(t => t.task.taskId === taskId.value); if (!selected) return
   const body = { decision: voteValue.value, comment: comment.value, taskRowVersion: selected.task.taskRowVersion, instanceRowVersion: selected.task.instanceRowVersion }
-  await run(async check => { await writeIterationDecision(props.scope, { kind: 'DECISION', objectId: props.iterationId, submissionId: props.detail.submission.submissionId, roundId: props.detail.submission.roundId, targetId: selected.task.taskId }, () => { check(); if (!canDecide.value) throw new Error('评审权限已变化。') }, commandId => api.decide(selected.task.taskId, { ...body, commandId })); check(); await load(check); comment.value = ''; notice.value = '专业意见已记录，业务应用状态以回执为准。'; emit('changed') })
+  await run(async check => { await writeIterationDecision(props.scope, { kind: 'DECISION', objectId: props.iterationId, submissionId: props.detail.submission.submissionId, roundId: props.detail.submission.roundId, oaRoundKey: props.detail.submission.oaRoundKey, targetId: selected.task.taskId }, () => { check(); if (props.disabled || props.readOnly || !active.value || !canDecide.value) throw new Error('评审权限已变化。') }, commandId => api.decide(selected.task.taskId, { ...body, commandId })); check(); await load(check); comment.value = ''; notice.value = '专业意见已记录，业务应用状态以回执为准。'; emit('changed') })
 }
 async function apply(reauthorize = false) { const a = application.value, principal = businessPrincipal.value; if (!a || terminal.value || !applyReason.value.trim() || reauthorize && a.receipt?.application !== 'BLOCKED') return; await write('APPLICATION', 'review-apply', null, props.detail.submission, operationId => api.apply(props.iterationId, a.etag, { operationId, submissionId: a.submissionId, expectedReceiptId: a.receipt?.receiptId ?? null, reason: applyReason.value }, principal || undefined, reauthorize), '审批决定已处理。') }
 async function withdraw(reauthorize = false) { const a = application.value, principal = businessPrincipal.value, previous = reauthorize ? blockedWithdrawal.value?.commandId : undefined; if (!a?.controlRowVersion || (reauthorize ? !previous : !active.value) || !withdrawReason.value.trim()) return; await write('WITHDRAWAL', 'review-withdraw', previous ?? null, props.detail.submission, commandId => api.withdraw(props.iterationId, a.submissionId, a.controlRowVersion!, { commandId, reason: withdrawReason.value }, principal || undefined, previous), '本轮撤回授权已保存，审批撤回状态等待投递确认。') }
@@ -170,15 +173,15 @@ async function saveIssue() {
   const input = { submissionId: submission.submissionId, issueId, action, expectedRevision: i?.revision ?? null, text: issueText.value, target: action === 'CREATE' ? target : null, responsibleId: action === 'CREATE' ? responsible.value : null, dueDate: action === 'CREATE' ? due.value : null, evidence: action === 'RESPOND' || action === 'NOTE' ? copy(evidence.value.map(v => v.reference)) : null, reason: issueReason.value }
   await write('ISSUE', action === 'VERIFY' ? 'review-issue-verify' : action === 'DOWNGRADE' ? 'review-issue-degrade' : 'review-issue', issueId, submission, operationId => api.issue(props.iterationId, c.etag, { ...input, operationId }), '问题处理已保存。')
 }
-async function findDocuments(page: number) { await run(async check => { const list = response(await documentApi.list(undefined, documentSearch.value, page)); check(); if (list.some(v => v.tenantId !== props.scope.tenantId)) throw new Error('证据与当前租户不一致。'); documents.value = list; documentPage.value = page }) }
-async function addEvidence(d: DocumentSnapshot) { await run(async check => { const exact = response(await documentApi.read(d.reference.id, d.reference.version)); check(); if (exact.tenantId !== props.scope.tenantId || JSON.stringify(exact.reference) !== JSON.stringify(d.reference) || exact.state !== 'APPROVED' || exact.readiness !== 'CONTROLLED') throw new Error('证据已变化，请重新读取。'); if (!evidence.value.some(v => v.reference.id === exact.reference.id)) evidence.value.push({ reference: copy(exact.reference), name: exact.body.name }) }) }
+async function findDocuments(page: number) { await run(async check => { const list = response(await documentApi.list(undefined, documentSearch.value, page)); check(); if (!mayRead(documentActions) || list.some(v => v.tenantId !== props.scope.tenantId)) throw new Error('证据与当前租户不一致。'); documents.value = list; documentPage.value = page }) }
+async function addEvidence(d: DocumentSnapshot) { await run(async check => { const exact = response(await documentApi.read(d.reference.id, d.reference.version)); check(); if (!mayRead(documentActions) || exact.tenantId !== props.scope.tenantId || JSON.stringify(exact.reference) !== JSON.stringify(d.reference) || exact.state !== 'APPROVED' || exact.readiness !== 'CONTROLLED') throw new Error('证据已变化，请重新读取。'); if (!evidence.value.some(v => v.reference.id === exact.reference.id)) evidence.value.push({ reference: copy(exact.reference), name: exact.body.name }) }) }
 function changed() { clear(); if (authenticationCanRead()) void reload() }
 function storage(e: StorageEvent) { if (e.key?.startsWith('cp6_iteration_review_action_v1:')) { try { syncPending() } catch { clear(); error.value = '原操作记录异常，请保留记录。' } } }
 watch(() => [props.iterationId, props.detail.submission.submissionId, JSON.stringify(props.scope)], changed)
 watch(() => can('query'), allowed => { if (!allowed) clear() })
 watch(() => props.disabled, disabled => { if (!disabled && !application.value && !busy.value && !error.value) void reload() })
-onMounted(() => { window.addEventListener(AUTH_EVENT, changed); window.addEventListener('storage', storage); void reload() })
-onBeforeUnmount(() => { live = false; clear(); window.removeEventListener(AUTH_EVENT, changed); window.removeEventListener('storage', storage) })
+onMounted(() => { window.addEventListener(engineeringAuthorityEvent, clear); window.addEventListener(AUTH_EVENT, changed); window.addEventListener('storage', storage); void reload() })
+onBeforeUnmount(() => { live = false; clear(); window.removeEventListener(engineeringAuthorityEvent, clear); window.removeEventListener(AUTH_EVENT, changed); window.removeEventListener('storage', storage) })
 </script>
 <style scoped>
 .review-actions{margin-top:16px;border-top:1px solid var(--el-border-color);padding-top:12px}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}article{border:1px solid var(--el-border-color);padding:12px;margin:12px 0;border-radius:6px}h5{font-size:inherit}fieldset{border:0;padding:0}label{display:grid;gap:6px;margin:10px 0}input,select,textarea,button{font:inherit;padding:8px;border:1px solid var(--el-border-color);border-radius:4px;background:var(--el-bg-color);color:inherit;max-width:100%;box-sizing:border-box}button{margin:4px;cursor:pointer}button:disabled{opacity:.5;cursor:default}[role=alert]{color:var(--el-color-danger)}:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}

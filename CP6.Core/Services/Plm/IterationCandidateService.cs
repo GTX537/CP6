@@ -40,6 +40,12 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
         var drift=changed?"CHANGED":unknown?"UNKNOWN":"UNCHANGED";
         return value with{SourceDrift=drift,Findings=findings.Distinct(StringComparer.Ordinal).ToArray()};
     }
+    private Task<IterationCandidateSnapshotV1> ReadSnapshot(OperationsAccessV1 root,IterationCandidateStoreV1 store,Guid iteration,
+        Guid id,long? revision,CancellationToken ct) => root.EngineeringObservation(async (access,token) =>
+    {
+        var value=await Observe(access,await store.Read(iteration,id,revision,token),token);
+        return value with { RequiredReadActions=access.EngineeringQueryReadActions() };
+    },ct);
     public Task<IterationCandidateSnapshotV1[]> ListAsync(Guid iterationId,string? search=null,int page=1,CancellationToken ct=default)
     {
         if(iterationId==Guid.Empty || search?.Length>256 || page is <1 or >100000)throw Error("ITERATION_CANDIDATE_QUERY_INVALID",400);
@@ -48,7 +54,7 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
             var store=new IterationCandidateStoreV1(db);await store.Fence(false,t);var rows=store.Heads().Where(x=>x.IterationId==iterationId);
             if(!string.IsNullOrEmpty(search))rows=rows.Where(x=>x.Title.Contains(search));
             var ids=await rows.OrderBy(x=>x.Title).ThenBy(x=>x.Id).Skip((page-1)*20).Take(20).Select(x=>x.Id).ToArrayAsync(t);
-            var result=new List<IterationCandidateSnapshotV1>();foreach(var id in ids)result.Add(await Observe(a,await store.Read(iterationId,id,null,t),t));return result.ToArray();
+            var result=new List<IterationCandidateSnapshotV1>();foreach(var id in ids)result.Add(await ReadSnapshot(a,store,iterationId,id,null,t));return result.ToArray();
         },ct);
     }
     public Task<IterationCandidateSnapshotV1> ReadAsync(Guid iterationId,Guid id,string? version=null,CancellationToken ct=default)
@@ -56,7 +62,7 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
         if(iterationId==Guid.Empty || id==Guid.Empty)throw Error("ITERATION_CANDIDATE_QUERY_INVALID",400);var selected=version==null?(long?)null:Revision(version);
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>{
             await scope.Root(t);await iterations.CandidateSource(a,iterationId,false,t);var s=new IterationCandidateStoreV1(db);await s.Fence(false,t);
-            return await Observe(a,await s.Read(iterationId,id,selected,t),t);
+            return await ReadSnapshot(a,s,iterationId,id,selected,t);
         },ct);
     }
     public Task<IterationCandidateDiffV1> CompareAsync(Guid iterationId,EngineeringSourceRefV1 before,EngineeringSourceRefV1 after,CancellationToken ct=default)
@@ -67,7 +73,7 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
             var left=await Observe(a,await s.Read(iterationId,before.Id,Revision(before.Version),t),t);
             var right=await Observe(a,await s.Read(iterationId,after.Id,Revision(after.Version),t),t);
             if(left.Reference!=before || right.Reference!=after)throw Error("ITERATION_CANDIDATE_REFERENCE_CHANGED",412);
-            return new IterationCandidateDiffV1(before,after,Differences(left.Original.Definition,right.Original.Definition));
+            return new IterationCandidateDiffV1(before,after,Differences(left.Original.Definition,right.Original.Definition),a.EngineeringQueryReadActions());
         },ct);
     }
     public Task<IterationCandidateResultV1> CommandAsync(IterationCandidateCommandV1 input,CancellationToken ct=default)

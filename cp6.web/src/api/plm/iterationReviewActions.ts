@@ -7,7 +7,7 @@ export interface IterationReceipt {
   submissionId: string; decisionId: string; producerOwner: string; action: string; application: string; outcomeCode: string
   subject: { businessOwner: string; subjectId: string; businessRevision: string }
 }
-export interface IterationApplication {
+export interface IterationApplication { requiredReadActions?: string[];
   iterationId: string; submissionId: string; etag: string; state: string; controlRowVersion: string | null; businessStage: string
   receiptStreamId: string | null; decisionId: string | null; decision: string | null; receipt: IterationReceipt | null
   application: { id: string; approved: boolean; businessStage: string; appliedIteration: EngineeringReference } | null
@@ -20,7 +20,7 @@ export interface ReviewIssue {
   responsibleId: string; dueDate: string; severity: 'BLOCKING' | 'NON_BLOCKING'; state: string; verifiedBy: string | null
   responses: { id: string; actorId: string; at: string; text: string; evidence: EngineeringReference[]; correctiveNote: boolean }[]
 }
-export interface IssueContext { iterationId: string; etag: string; issues: ReviewIssue[] }
+export interface IssueContext { requiredReadActions?: string[]; iterationId: string; etag: string; issues: ReviewIssue[] }
 export interface IssueCommand {
   operationId: string; submissionId: string; issueId: string; action: 'CREATE' | 'RESPOND' | 'VERIFY' | 'DOWNGRADE' | 'NOTE'
   expectedRevision: string | null; text: string; target: IssueTarget | null; responsibleId: string | null; dueDate: string | null

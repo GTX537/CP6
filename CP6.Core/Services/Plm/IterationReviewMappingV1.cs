@@ -26,13 +26,20 @@ internal static class IterationReviewMappingV1
         Native("Main.Plm.IterationReview.original-digest/1",DigestSchema,new ApprovalDigestV2("sha256","Main.Plm.IterationCandidate.raw-json/1",value.Reference.Digest)));
     internal static IterationReviewAggregateV1 Aggregate(IterationReviewPackageV1 package,Guid aggregateId)
     {
+        foreach (var candidate in package.Candidates)
+        {
+            var manifest = candidate.Original.Definition.TechnicalSource.Manifest;
+            if (manifest == null || manifest.Algorithm != "SHA-256" || manifest.Canonicalization != "CD-ENG-01-Main/1"
+                || Hash(Encoding.UTF8.GetBytes(manifest.OriginalJson)) != manifest.Digest)
+                throw Error("ITERATION_REVIEW_TECHNICAL_DIGEST_UNAVAILABLE",422);
+        }
         var members=package.Candidates.OrderBy(c=>c.Reference.Id.ToString("D"),StringComparer.Ordinal).Select(Member).ToArray();
         if(members.Length==0 || members.Select(m=>m.CandidateId).Distinct(StringComparer.Ordinal).Count()!=members.Length)throw Error("ITERATION_REVIEW_CANDIDATE_DUPLICATE",400);
-        var body=new{schema=AggregateSchema,scope=package.Scope,iterationId=package.Iteration.Id.ToString("D"),roundId=package.RoundId.ToString("D"),aggregateId,aggregateVersion="1",members};
+        var body=new{schema=AggregateSchema,scope=package.Scope,iterationId=package.Iteration.Id.ToString("D"),roundId=package.RoundId,aggregateId,aggregateVersion="1",members};
         return new(AggregateSchema,package.Scope,body.iterationId,body.roundId,aggregateId,"1",members,Domain(AggregateSchema,body));
     }
     internal static IterationReviewSnapshotV1 Snapshot(IterationReviewPackageV1 package,byte[] packageBytes,IterationReviewPolicyViewV1 policy,
-        IterationReviewRegistrationV1 registration,Guid aggregate,Guid binding,Guid submission)
+        IterationReviewRegistrationV1 registration,Guid aggregate,Guid binding,Guid submission,IterationReviewIdentitiesV1 identities,string oaRoundKey)
     {
         var members=Aggregate(package,aggregate);var packageDigest=Digest(PackageSchema,packageBytes);
         var packageRef=new EngineeringSourceRefV1(IterationReviewStoreV1.PackageOwner,submission,"1",packageDigest.Value);
@@ -41,14 +48,14 @@ internal static class IterationReviewMappingV1
         var manifest=package.Candidates.Length==1?package.Candidates[0].Original.Definition.TechnicalSource.Manifest:null;
         var technical=manifest==null?null:new ApprovalDigestV2("sha256",manifest.Canonicalization,manifest.Digest);
         var map=new IterationReviewBindingV1(MappingSchema,"1.0.0",package.Scope,Registration(registration),binding,members.RoundId,members.IterationId,
-            members.AggregateId,members.AggregateVersion,members.AggregateDigest,Reference(packageRef),packageDigest,Reference(policy.Reference),policy.Reference.Version,
-            new("sha256",ApprovalCanonicalV2.Codec,policy.Reference.Digest),technical,policy.Fact.Body.RejectDisposition,submission,"PLM_ITER_REVIEW_DECISION",members.RoundId);
+            members.AggregateId,members.AggregateVersion,members.AggregateDigest,identities.OriginalRef("PACKAGE",packageRef),packageDigest,identities.OriginalRef("POLICY",policy.Reference),policy.Reference.Version,
+            new("sha256",ApprovalCanonicalV2.Codec,policy.Reference.Digest),technical,policy.Fact.Body.RejectDisposition,submission,"PLM_ITER_REVIEW_DECISION",oaRoundKey);
         return new(SnapshotSchema,members,map);
     }
-    internal static JsonElement Engineering(IterationReviewSnapshotV1 snapshot)=>JsonSerializer.SerializeToElement(new{
+    internal static JsonElement Engineering(IterationReviewSnapshotV1 snapshot,ApprovalRefV2 packageRef)=>JsonSerializer.SerializeToElement(new{
         kind="ITER",roundId=snapshot.Binding.OaRoundKey,candidateId=snapshot.Aggregate.AggregateId.ToString("D"),candidateVersion=snapshot.Aggregate.AggregateVersion,
         digest=snapshot.Binding.ReviewPackageDigest,policyVersion=snapshot.Binding.PolicyVersion,
-        reviewPackageRef=new ApprovalRefV2(IterationReviewStoreV1.PackageOwner,snapshot.Binding.SubmissionId.ToString("D"),"1"),
+        reviewPackageRef=packageRef,
         reviewPackageDigest=snapshot.Binding.ReviewPackageDigest,technicalManifestDigest=snapshot.Binding.TechnicalManifestDigest,purpose="DESIGN_REVIEW"},ApprovalBindingOwnerV2.Json);
 }
 public sealed record IterationReviewRegistrationV1(Guid EnvironmentId,Guid TenantId,string Owner,string BizType,string SubjectKind,

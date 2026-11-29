@@ -16,7 +16,8 @@ internal sealed class IterationReviewStoreV1(CP6Context db,Guid environment)
     internal async Task Fence(bool write,CancellationToken ct)
     {
         if(!db.Database.IsNpgsql() || db.Database.CurrentTransaction==null || db.CurrentTenantId==Guid.Empty || environment==Guid.Empty)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_iteration_review_v1.policies,cp6_iteration_review_v1.submissions,cp6_iteration_review_v1.outbox IN "+(write?"SHARE ROW EXCLUSIVE":"SHARE")+" MODE",ct);
+        const string lockTables = "LOCK TABLE cp6_iteration_review_v1.policies,cp6_iteration_review_v1.submissions,cp6_iteration_review_v1.outbox,cp6_iteration_review_v1.native_identities IN ";
+        await db.Database.ExecuteSqlRawAsync(write ? lockTables+"SHARE ROW EXCLUSIVE MODE" : lockTables+"SHARE MODE",ct);
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_iteration_review_v1.ready() AS \"Value\"").SingleAsync(ct))throw Error("ITERATION_REVIEW_STORE_UNAVAILABLE",503);
     }
     private sealed record PolicyRow(string Body,string Digest);
@@ -42,12 +43,12 @@ internal sealed class IterationReviewStoreV1(CP6Context db,Guid environment)
         return (await Policies(p.IterationId,ct)).SingleOrDefault(x=>x.Reference==r)??throw Error("ITERATION_REVIEW_WRITE_UNAVAILABLE",503);
     }
     internal sealed record SubmissionRow(Guid Id,Guid Iteration,long Revision,long FrozenRevision,Guid Policy,Guid Actor,Guid Operation,
-        Guid Round,Guid Aggregate,Guid Binding,string Intent,byte[] Payload,string Digest,string Authorization,byte[] Package,string PackageDigest,string Registration);
+        Guid Round,Guid Aggregate,Guid Binding,string Intent,byte[] Payload,string Digest,string Authorization,byte[] Package,string PackageDigest,string Registration,Guid[] NativeIds);
     private IQueryable<SubmissionRow> Rows()=>db.Database.SqlQuery<SubmissionRow>($"""
         SELECT id AS "Id",iteration_id AS "Iteration",iteration_revision AS "Revision",frozen_revision AS "FrozenRevision",
           policy_id AS "Policy",actor_id AS "Actor",operation_id AS "Operation",round_id AS "Round",aggregate_id AS "Aggregate",binding_id AS "Binding",
           intent_hash AS "Intent",payload AS "Payload",payload_digest AS "Digest",authorization_json AS "Authorization",
-          package_bytes AS "Package",package_digest AS "PackageDigest",registration_json AS "Registration"
+          package_bytes AS "Package",package_digest AS "PackageDigest",registration_json AS "Registration",native_ids AS "NativeIds"
         FROM cp6_iteration_review_v1.submissions WHERE environment_id={environment} AND tenant_id={db.CurrentTenantId}
         """);
     internal Task<SubmissionRow[]> Submissions(Guid id,CancellationToken ct)=>Rows().Where(x=>x.Iteration==id).OrderBy(x=>x.FrozenRevision).ToArrayAsync(ct);
@@ -64,9 +65,9 @@ internal sealed class IterationReviewStoreV1(CP6Context db,Guid environment)
         if(parsed.Full!=row.Digest || !parsed.Canonical.AsSpan().SequenceEqual(row.Payload) || e.SubmissionId!=row.Id || e.CommandId!=row.Operation
             || e.StarterId!=row.Actor || e.Scope!=new ApprovalScopeV2(environment.ToString(),db.CurrentTenantId) || package.Scope!=e.Scope
             || package.Schema!=IterationReviewCanonicalV1.PackageSchema || package.Iteration.Owner!=Owner
-            || package.Iteration.Id!=row.Iteration || Revision(package.Iteration.Version)!=row.Revision || package.RoundId!=row.Round
+            || package.Iteration.Id!=row.Iteration || Revision(package.Iteration.Version)!=row.Revision
             || e.Subject.BusinessOwner!=Owner || e.Subject.BizType!=BizType || e.Subject.SubjectKind!=SubjectKind
-            || e.Subject.SubjectId!=row.Round.ToString("D") || e.RoundId!=e.Subject.SubjectId || e.Subject.BusinessRevision!=row.Binding.ToString("D")
+            || e.RoundId!=e.Subject.SubjectId || e.Subject.BusinessRevision!=row.Binding.ToString("D")
             || e.BusinessSubmittedRowVersion!=ApprovalBindingTimelineBuilderV2.Version(row.FrozenRevision) || e.ReplacesSubmissionId!=null)
             throw Error("ITERATION_REVIEW_SUBMISSION_UNAVAILABLE",503);
         var policy=(await Policies(row.Iteration,ct)).SingleOrDefault(p=>p.Fact.Id==row.Policy)??throw Error("ITERATION_REVIEW_POLICY_UNAVAILABLE",503);
@@ -76,28 +77,39 @@ internal sealed class IterationReviewStoreV1(CP6Context db,Guid environment)
             || registration.SnapshotSchema!=IterationReviewCanonicalV1.SnapshotSchema || registration.Route!="/internal/plm/iteration-review-results/v1"
             || registration.Audience!="CP6.Services" || registration.Principal==Guid.Empty || registration.Revision==Guid.Empty
             || registration.EvidenceMode is not("REAL" or "DEMO") || !registration.Enabled)throw Error("ITERATION_REVIEW_REGISTRATION_UNAVAILABLE",503);
-        var snapshot=IterationReviewMappingV1.Snapshot(package,row.Package,policy,registration,row.Aggregate,row.Binding,row.Id);
+        var identities=await IterationReviewIdentitiesV1.Read(db,registration,package.Iteration,policy.Reference,row.NativeIds,ct);
+        var oaRoundKey=identities.WireRound(row.Round);
+        if(package.RoundId!=identities.NativeRound(row.Round) || e.RoundId!=oaRoundKey)throw Error("ITERATION_REVIEW_MAPPING_UNAVAILABLE",503);
+        var wirePackage=identities.WireRef("PACKAGE",new(PackageOwner,row.Id,"1",row.PackageDigest));
+        var wirePolicy=identities.WireRef("POLICY",policy.Reference);
+        var snapshot=IterationReviewMappingV1.Snapshot(package,row.Package,policy,registration,row.Aggregate,row.Binding,row.Id,identities,oaRoundKey);
         var bytes=IterationReviewCanonicalV1.Bytes(snapshot);var digest=IterationReviewCanonicalV1.Digest(IterationReviewCanonicalV1.SnapshotSchema,bytes);
-        if(package.Policy!=policy.Reference || e.Policy!=new ApprovalPolicyV2(new(PolicyOwner,row.Policy.ToString("D"),"1"),"1",snapshot.Binding.PolicyDigest)
+        if(package.Policy!=policy.Reference || e.Policy!=new ApprovalPolicyV2(wirePolicy,policy.Reference.Version,snapshot.Binding.PolicyDigest)
+            || !e.Snapshot.ImmutableEvidenceRefs.SequenceEqual(new[]{wirePackage,wirePolicy})
             || e.Snapshot.Schema!=IterationReviewCanonicalV1.SnapshotSchema || e.Snapshot.CanonicalBytesBase64!=Convert.ToBase64String(bytes)
             || e.Snapshot.Digest!=digest || e.Subject.ContentDigest!=digest || e.Engineering==null
-            || Json(e.Engineering.Value)!=Json(IterationReviewMappingV1.Engineering(snapshot))
+            || Json(e.Engineering.Value)!=Json(IterationReviewMappingV1.Engineering(snapshot,wirePackage))
             || e.SubmitAuthorizationRef!=new ApprovalRefV2(AuthorizationOwner,row.Id.ToString("D"),"1"))throw Error("ITERATION_REVIEW_MAPPING_UNAVAILABLE",503);
         return e;
     }
     internal async Task<IterationReviewSubmissionV1> View(SubmissionRow row,CancellationToken ct)
     {
         var e=await Envelope(row,ct);var p=ReadPackage(row);
-        return new(row.Id,row.Round,p.Iteration,new(PackageOwner,row.Id,"1",row.PackageDigest),p.Policy,e.Snapshot.Digest.Value,"PENDING");
+        return new(row.Id,row.Round,p.Iteration,new(PackageOwner,row.Id,"1",row.PackageDigest),p.Policy,e.Snapshot.Digest.Value,"PENDING"){OaRoundKey=e.RoundId==row.Round.ToString("D")?null:e.RoundId};
     }
     internal async Task Add(SubmissionRow row,CancellationToken ct)
     {
         var e=await Envelope(row,ct);
+        // 同一受锁租户环境内，原轮次与登记别名共用一个 OA 键域。
+        if (await db.Database.SqlQuery<Guid>($"""
+            SELECT id AS "Value" FROM cp6_iteration_review_v1.submissions WHERE environment_id={environment}
+              AND tenant_id={db.CurrentTenantId} AND coalesce(registered_oa_round_key,round_id::text)={e.RoundId}
+            """).AnyAsync(ct)) throw Error("ITERATION_REVIEW_ROUND_KEY_CONFLICT",409);
         if(await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_iteration_review_v1.submissions(environment_id,tenant_id,id,iteration_id,iteration_revision,frozen_revision,policy_id,actor_id,
-              operation_id,round_id,aggregate_id,binding_id,intent_hash,payload,payload_digest,authorization_json,outbox_id,package_bytes,package_digest,registration_json)
+              operation_id,round_id,aggregate_id,binding_id,intent_hash,payload,payload_digest,authorization_json,outbox_id,package_bytes,package_digest,registration_json,native_ids)
             VALUES({environment},{db.CurrentTenantId},{row.Id},{row.Iteration},{row.Revision},{row.FrozenRevision},{row.Policy},{row.Actor},
-              {row.Operation},{row.Round},{row.Aggregate},{row.Binding},{row.Intent},{row.Payload},{row.Digest},{row.Authorization},{e.OwnerOutboxId},{row.Package},{row.PackageDigest},{row.Registration});
+              {row.Operation},{row.Round},{row.Aggregate},{row.Binding},{row.Intent},{row.Payload},{row.Digest},{row.Authorization},{e.OwnerOutboxId},{row.Package},{row.PackageDigest},{row.Registration},{row.NativeIds});
             INSERT INTO cp6_iteration_review_v1.outbox(environment_id,tenant_id,id,submission_id,payload,payload_digest)
             VALUES({environment},{db.CurrentTenantId},{e.OwnerOutboxId},{row.Id},{row.Payload},{row.Digest})
             """,ct)!=2)throw Error("ITERATION_REVIEW_WRITE_UNAVAILABLE",503);

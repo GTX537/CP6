@@ -135,6 +135,7 @@ import { revisionApi, type LegacyReference } from '@/api/plm/engineeringRevision
 import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
+import { iterationRowWritable } from '@/auth/engineeringSourcePermissions'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { engineeringApi, type EngineeringCreation, type EngineeringEnvelope, type EngineeringReference, type EngineeringVersion, type SourceChoice } from '@/api/plm/engineeringProducts'
 import { requirementSetApi, type RequirementSetSnapshot } from '@/api/plm/requirementSet'
@@ -165,7 +166,7 @@ const legacyId = ref(''), legacy = ref<LegacyReference | null>(null)
 const busy = ref(false), error = ref(''), notice = ref(''), scope = ref<EngineeringIterationScope | null>(null), pending = ref<PendingEngineeringIteration | null>(null)
 const rows = ref<EngineeringIterationSnapshot[]>([]), page = ref(1), search = ref(''), project = ref<EngineeringIterationSnapshot | null>(null), iterations = ref<EngineeringIterationSnapshot[]>([]), childPage = ref(1), current = ref<EngineeringIterationSnapshot | null>(null)
 function readOnlySnapshot(value: EngineeringIterationSnapshot) {
-  return value.isCurrent === false || value.missing.includes('ENGINEERING_PRODUCT_REQUIRED') || !canReadSnapshot(value)
+  return !iterationRowWritable(value) || !canReadSnapshot(value)
 }
 const rowReadOnly = computed(() => !!current.value && readOnlySnapshot(current.value))
 const locked = computed(() => busy.value || !!pending.value || (!rowReadOnly.value && current.value?.body.iteration?.stage === 'IN_REVIEW'))

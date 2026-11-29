@@ -20,7 +20,11 @@ public sealed record IterationCandidateStoredV1(Guid EnvironmentId,string Eviden
     string Reason,DateTimeOffset RecordedAt);
 public sealed record IterationCandidateSnapshotV1(EngineeringSourceRefV1 Reference,bool IsCurrent,
     IterationCandidateStoredV1 Original,string OriginalJson,string SourceDrift,string[] Findings,
-    string Review="NOT_SUBMITTED",string Freeze="NOT_REQUESTED");
+    string Review="NOT_SUBMITTED",string Freeze="NOT_REQUESTED")
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RequiredReadActions { get; init; }
+}
 public sealed record IterationCandidateResultV1(Guid OperationId,Guid IterationId,Guid CandidateId,string Version,string Digest);
 public sealed record IterationCandidateOperationV1(Guid OperationId,string State,IterationCandidateResultV1? Result=null);
-public sealed record IterationCandidateDiffV1(EngineeringSourceRefV1 Before,EngineeringSourceRefV1 After,IterationCandidateChangeV1[] Changes);
+public sealed record IterationCandidateDiffV1(EngineeringSourceRefV1 Before,EngineeringSourceRefV1 After,IterationCandidateChangeV1[] Changes,string[] RequiredReadActions);

@@ -1,3 +1,4 @@
+import type { EngineeringIterationSnapshot } from '@/api/plm/engineeringIteration'
 import { watch } from 'vue'
 import { usePermissionStore } from '@/stores/permission'
 
@@ -10,4 +11,8 @@ export function useEngineeringSourcePermissions(clear: () => void) {
     if (previous.some(key => !current.includes(key))) clear()
   }, { flush: 'sync' })
   return (actions: string[] | undefined) => !!actions?.length && permissions.loaded && actions.every(key => permissions.has(key))
+}
+
+export function iterationRowWritable(value: EngineeringIterationSnapshot) {
+  return value.isCurrent !== false && !value.missing.includes('ENGINEERING_PRODUCT_REQUIRED')
 }

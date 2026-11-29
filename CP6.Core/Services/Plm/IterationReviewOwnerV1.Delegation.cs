@@ -97,7 +97,7 @@ public sealed partial class IterationReviewOwnerV1
         Text(input.Reason,true,1000);var command=OperationsOwnerV1.Freeze(input);var journal=new MainOwnerOperationJournalV1(db);
         MainOwnerOperationJournalV1.Original? original=null;
         var bytes=MainOwnerOperationJournalV1.Encode(new{contract=BusinessGrantContract,environment=Environment,id,behalf,command});
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-delegate",true,async(a,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-delegate",true,async(a,t)=>{
             if(behalf.HasValue&&behalf!=a.ActorId)throw Error("ITERATION_BUSINESS_REDELEGATION_FORBIDDEN",403);
             if(original!=null)
             {
@@ -143,7 +143,7 @@ public sealed partial class IterationReviewOwnerV1
                     throw Error("SCOPE_AUTHORITY_CHANGED",409);
                 await BusinessGrantsReady(token);
             });return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(BusinessGrantJournal,command.OperationId,t);return original==null?"review-delegate":"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(BusinessGrantJournal,command.OperationId,t);return original==null?"review-delegate":"query";}),ct);
     }
     private static IterationBusinessGrantResultV1 DiscloseBusinessGrant(OperationsAccessV1 a,Guid operation,MainOwnerOperationJournalV1.Original original,byte[]? bytes)
     {
@@ -153,7 +153,9 @@ public sealed partial class IterationReviewOwnerV1
         return JsonSerializer.Deserialize<IterationBusinessGrantResultV1>(original.Result)!;
     }
     public Task<IterationBusinessGrantOperationV1> BusinessGrantOperationAsync(Guid operation,bool close,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
+    {
+        return close ? EngineeringIterationService.RetrySerialization(Execute,ct) : Execute();
+        Task<IterationBusinessGrantOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
             if(operation==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
             await scope.Root(t);var journal=new MainOwnerOperationJournalV1(db);var original=await journal.Read(BusinessGrantJournal,operation,t);
             if(original!=null)
@@ -168,4 +170,5 @@ public sealed partial class IterationReviewOwnerV1
             var closed=new IterationBusinessGrantOperationV1(operation,"CLOSED");
             await journal.Store(BusinessGrantJournal,BusinessGrantContract,operation,a.ActorId,null,closed,[],new{action="close-uncommitted-business-grant",a.ActorId},t);return closed;
         },ct,readOnlyAuthorityFence:!close);
+    }
 }

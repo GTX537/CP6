@@ -25,14 +25,14 @@ async function click(s: string) { await button(s).trigger('click'); await flushP
 async function start() { view = mount(Panel, { props: { iterationId: id(3), detail, submissions: [detail.submission], currentSubmission: id(4), scope } }); await flushPromises() }
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'first'); api.authenticated = true; api.denied = []
-  api.scope.mockResolvedValue(ok(scope)); api.context.mockResolvedValue(ok({ iterationId: id(3), submissionId: id(4), etag: '"application-original"', businessStage: 'IN_REVIEW', controlRowVersion: 'AAAAAAAAAAE=', decision: 'APPROVED', receipt: null })); api.issues.mockResolvedValue(ok({ iterationId: id(3), etag: '"issues-original"', issues: [] })); api.tasks.mockResolvedValue([]); api.reviewers.mockResolvedValue(ok([{ id: id(2), name: 'Author' }, { id: id(6), name: 'Independent reviewer' }]))
+  api.scope.mockResolvedValue(ok(scope)); api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), etag: '"application-original"', businessStage: 'IN_REVIEW', controlRowVersion: 'AAAAAAAAAAE=', decision: 'APPROVED', receipt: null })); api.issues.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), etag: '"issues-original"', issues: [] })); api.tasks.mockResolvedValue([]); api.reviewers.mockResolvedValue(ok([{ id: id(2), name: 'Author' }, { id: id(6), name: 'Independent reviewer' }]))
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_a: string, _b: unknown, action: (lock: object) => unknown) => action({}) } })
 })
 afterEach(() => { view?.unmount(); view = undefined })
 it('keeps a committed application result when its changed event makes the parent temporarily busy', async () => {
   const parentBusy = ref(false), applied = { ...receipt, application: 'APPLIED', outcomeCode: 'ITERATION_APPROVED', receiptRevision: '2' }
   api.apply.mockImplementation(async (_id, _etag, command) => {
-    api.context.mockResolvedValue(ok({ iterationId: id(3), submissionId: id(4), businessStage: 'REVIEW_APPROVED', decision: 'APPROVED', receipt: applied }))
+    api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), businessStage: 'REVIEW_APPROVED', decision: 'APPROVED', receipt: applied }))
     return ok({ operationId: command.operationId, objectId: id(3), receipt: applied })
   })
   view = mount(defineComponent({ setup: () => () => h(Panel, { iterationId: id(3), detail, submissions: [detail.submission], currentSubmission: id(4), scope, disabled: parentBusy.value, onChanged: () => { parentBusy.value = true } }) }))
@@ -54,7 +54,7 @@ it('creates exact round business authorization and retains only original recover
   api.operation.mockResolvedValue(ok({ operationId: pending.operationId, state: 'UNKNOWN' })); await click('查询原处理结果'); expect(pendingIterationAction(scope)).toEqual(pending); expect(api.grantBusiness).toHaveBeenCalledTimes(1)
 })
 it('requires explicit withdrawal reauthorization and links its new command to the exact blocked predecessor', async () => {
-  api.context.mockResolvedValue(ok({ iterationId: id(3), submissionId: id(4), etag: '"current"', businessStage: 'IN_DESIGN', controlRowVersion: 'AAAAAAAAAAI=', decision: null, receipt: null,
+  api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), etag: '"current"', businessStage: 'IN_DESIGN', controlRowVersion: 'AAAAAAAAAAI=', decision: null, receipt: null,
     withdrawalAuthorizations: [{ commandId: id(30), previousCommandId: null, state: 'BLOCKED', actualHandlerId: id(6), requesterId: id(2), grantId: id(31), grantRevision: '1' }] }))
   api.businessGrants.mockResolvedValue(ok([{ grantId: id(32), grantorId: id(6), delegateId: scope.actorId, enabled: true, fromUtc: '2000-01-01T00:00:00Z', toUtc: '2100-01-01T00:00:00Z', actions: ['review-withdraw'] }]))
   api.withdraw.mockRejectedValue(new Error('lost new command')); await start(); expect(api.withdraw).not.toHaveBeenCalled(); await click('读取本轮业务委派'); await field('业务委托人').setValue(id(6)); await field('撤回重新授权原因').setValue('Current new authority')
@@ -63,7 +63,7 @@ it('requires explicit withdrawal reauthorization and links its new command to th
   expect(pendingIterationAction(scope)).toMatchObject({ kind: 'WITHDRAWAL', targetId: id(30) }); expect(view!.text()).not.toContain('实际操作人')
 })
 it('uses the separate explicit application authorization endpoint only after the user requests it', async () => {
-  api.context.mockResolvedValue(ok({ iterationId: id(3), submissionId: id(4), etag: '"blocked"', businessStage: 'IN_REVIEW', decision: 'APPROVED', receipt }))
+  api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), etag: '"blocked"', businessStage: 'IN_REVIEW', decision: 'APPROVED', receipt }))
   api.apply.mockRejectedValue(new Error('unknown explicit authorization')); await start(); expect(api.apply).not.toHaveBeenCalled(); await field('迭代批准应用原因').setValue('Take current responsibility'); await click('以当前身份明确重新授权应用')
   expect(api.apply).toHaveBeenCalledTimes(1); expect(api.apply.mock.calls[0]?.[2]).toMatchObject({ expectedReceiptId: id(7), reason: 'Take current responsibility' }); expect(api.apply.mock.calls[0]?.[4]).toBe(true)
 })
@@ -74,7 +74,7 @@ it('creates a blocking issue at the selected exact candidate and assigned projec
 })
 it('retains a lost application result and recovers BLOCKED without resubmission or false approval', async () => {
   api.apply.mockRejectedValueOnce(new Error('Connection lost')); await start(); await field('迭代批准应用原因').setValue('Apply exact round'); await button('应用本轮审批决定').trigger('submit'); await flushPromises(); const p = pendingIterationAction(scope)!
-  api.operation.mockResolvedValueOnce(ok({ operationId: p.operationId, state: 'COMMITTED', result: { operationId: p.operationId, objectId: id(3), receipt } })); api.context.mockResolvedValue(ok({ iterationId: id(3), submissionId: id(4), businessStage: 'IN_REVIEW', decision: 'APPROVED', receipt })); await click('查询原处理结果')
+  api.operation.mockResolvedValueOnce(ok({ operationId: p.operationId, state: 'COMMITTED', result: { operationId: p.operationId, objectId: id(3), receipt } })); api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), businessStage: 'IN_REVIEW', decision: 'APPROVED', receipt })); await click('查询原处理结果')
   expect(api.apply).toHaveBeenCalledTimes(1); expect(pendingIterationAction(scope)).toBeNull(); expect(view!.text()).toContain('待解除阻塞'); expect(view!.text()).not.toContain('业务应用：已应用')
 })
 it('uses the actual control row version and only the human command/reason for withdrawal', async () => {
@@ -83,11 +83,11 @@ it('uses the actual control row version and only the human command/reason for wi
   expect(api.withdraw.mock.calls[0]?.slice(0, 3)).toEqual([id(3), id(4), 'AAAAAAAAAAE=']); expect(Object.keys(api.withdraw.mock.calls[0]?.[3]).sort()).toEqual(['commandId', 'reason']); expect(pendingIterationAction(scope)).toBeNull()
 })
 it('hides independent verification from the author or responder and respects write permissions', async () => {
-  api.issues.mockResolvedValue(ok({ iterationId: id(3), etag: '"i"', issues: [{ id: id(20), submissionId: id(4), text: 'Private issue', severity: 'BLOCKING', state: 'RESPONDED', responsibleId: scope.actorId, authorId: id(6), target: { kind: 'PROCESS' }, responses: [{ id: id(21), actorId: scope.actorId, text: 'Response', evidence: [], correctiveNote: false }] }] })); api.denied = ['plm-engineering-iteration:review-withdraw', 'plm-engineering-iteration:review-apply']; await start()
+  api.issues.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), etag: '"i"', issues: [{ id: id(20), submissionId: id(4), text: 'Private issue', severity: 'BLOCKING', state: 'RESPONDED', responsibleId: scope.actorId, authorId: id(6), target: { kind: 'PROCESS' }, responses: [{ id: id(21), actorId: scope.actorId, text: 'Response', evidence: [], correctiveNote: false }] }] })); api.denied = ['plm-engineering-iteration:review-withdraw', 'plm-engineering-iteration:review-apply']; await start()
   expect(view!.text()).not.toContain('独立验证关闭'); expect(view!.text()).not.toContain('撤回本轮评审'); expect(view!.text()).not.toContain('应用本轮审批决定')
 })
 it('discards late private content after identity changes', async () => {
-  let release!: (v: unknown) => void; api.context.mockReturnValueOnce(new Promise(resolve => { release = resolve })); await start(); api.authenticated = false; localStorage.setItem(AUTH_EPOCH, 'second'); window.dispatchEvent(new Event(AUTH_EVENT)); release(ok({ iterationId: id(3), submissionId: id(4), businessStage: 'IN_REVIEW', decision: 'APPROVED' })); await flushPromises()
+  let release!: (v: unknown) => void; api.context.mockReturnValueOnce(new Promise(resolve => { release = resolve })); await start(); api.authenticated = false; localStorage.setItem(AUTH_EPOCH, 'second'); window.dispatchEvent(new Event(AUTH_EVENT)); release(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), businessStage: 'IN_REVIEW', decision: 'APPROVED' })); await flushPromises()
   expect(view!.text()).not.toContain('当前业务阶段'); expect(api.issues).not.toHaveBeenCalled(); expect(api.apply).not.toHaveBeenCalled()
 })
 it('submits the original native task versions and explicit professional comment', async () => {
@@ -99,7 +99,21 @@ it('submits the original native task versions and explicit professional comment'
 it('re-reads the exact controlled document before attaching it to the original issue response', async () => {
   const issue = { id: id(20), iterationId: id(3), submissionId: id(4), revision: '9007199254740993', text: 'Clarify clearance', severity: 'BLOCKING', state: 'OPEN', responsibleId: scope.actorId, authorId: id(6), target: { kind: 'PROCESS' }, responses: [] }
   const document = { tenantId: scope.tenantId, reference: { owner: 'Main.Plm.ControlledDocument.v1', id: id(28), version: '4', digest: 'b'.repeat(64) }, body: { name: 'Exact source proof' }, state: 'APPROVED', readiness: 'CONTROLLED' }
-  api.issues.mockResolvedValue(ok({ iterationId: id(3), etag: '"issues-original"', issues: [issue] })); api.list.mockResolvedValue(ok([document])); api.read.mockResolvedValue(ok(document)); api.issue.mockImplementation(async (_id, _etag, c) => ok({ operationId: c.operationId, iterationId: id(3), issue: { ...issue, revision: '9007199254740994' } }))
+  api.issues.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), etag: '"issues-original"', issues: [issue] })); api.list.mockResolvedValue(ok([document])); api.read.mockResolvedValue(ok(document)); api.issue.mockImplementation(async (_id, _etag, c) => ok({ operationId: c.operationId, iterationId: id(3), issue: { ...issue, revision: '9007199254740994' } }))
   await start(); await click('答复问题'); await click('查找证据文件'); await click('采用准确版本'); await field('问题处理内容').setValue('See approved evidence'); await field('问题处理原因').setValue('Answer original concern'); await button('保存问题处理').trigger('submit'); await flushPromises()
   expect(api.read).toHaveBeenCalledWith(id(28), '4'); expect(api.issue.mock.calls[0]?.[2]).toMatchObject({ action: 'RESPOND', issueId: id(20), expectedRevision: '9007199254740993', evidence: [document.reference] }); expect(pendingIterationAction(scope)).toBeNull()
+})
+
+it('等待原范围复核时切换为只读，不登记业务应用原键', async () => {
+  await start()
+  let release!: (value: ReturnType<typeof ok<typeof scope>>) => void
+  api.scope.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  await field('迭代批准应用原因').setValue('核对本轮证据')
+  await button('应用本轮审批决定').trigger('submit')
+  await flushPromises()
+  await view!.setProps({ readOnly: true })
+  release(ok(scope))
+  await flushPromises()
+  expect(api.apply).not.toHaveBeenCalled()
+  expect(pendingIterationAction(scope)).toBeNull()
 })

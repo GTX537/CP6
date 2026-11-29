@@ -14,10 +14,10 @@ import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 const guid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const scope = { environmentId: guid(99), evidenceMode: 'DEMO' as const, tenantId: guid(1), actorId: guid(2) }
 const reference = { owner: 'Main.Plm.EngineeringIteration.v1', id: guid(3), version: '3', digest: 'a'.repeat(64) }
-const doc = { tenantId: scope.tenantId, reference, etag: guid(4), isCurrent: true, body: { kind: 'ITERATION', name: 'Private engineering iteration', project: null, iteration: { stage: 'IN_DESIGN', holdState: 'NORMAL', inputVersion: '2' } } } as EngineeringIterationSnapshot
+const doc = { tenantId: scope.tenantId, reference, etag: guid(4), isCurrent: true, missing: [], requiredReadActions: ['plm-engineering-iteration:query'], body: { kind: 'ITERATION', name: 'Private engineering iteration', project: null, iteration: { stage: 'IN_DESIGN', holdState: 'NORMAL', inputVersion: '2' } } } as EngineeringIterationSnapshot
 const policy = { reference: { owner: 'Main.Plm.IterationReviewPolicy.v1', id: guid(7), version: '1', digest: 'b'.repeat(64) }, fact: { recordedAt: '2026-10-28T00:00:00Z', body: { operationId: guid(8), state: 'ENABLED' as const, requirements: [{ code: 'TECHNICAL', description: 'Private independent review requirement', roleId: 73, minimumApprovals: 1 }], rejectDisposition: 'RETURN' as const, separateAuthorAndReviewer: true as const, effectiveFrom: '2026-10-27T00:00:00Z', effectiveTo: '2026-10-30T00:00:00Z', reason: 'Explicit policy' } } }
 const candidates = Array.from({ length: 21 }, (_, i) => ({ reference: { owner: 'Main.Plm.IterationCandidate.v1', id: guid(100 + i), version: `${i + 1}`, digest: 'c'.repeat(64) }, isCurrent: true, original: { definition: { title: `方案 ${i + 1}`, changeSummary: 'Complete source difference', assumptions: 'Explicit limits', technicalSource: { state: 'PASS' }, technicalSourceOriginal: '{"exact":true}' }, previousChanges: [], parentChanges: [] }, findings: [], sourceDrift: 'UNCHANGED' } as unknown as CandidateSnapshot))
-const initial: ReviewContext = { iterationId: reference.id, etag: '"ir1-original"', iteration: doc, candidates, policies: [policy], submissions: [] }
+const initial: ReviewContext = { issues: [], requiredReadActions: ['plm-engineering-iteration:query', 'quality-specification:query'], iterationId: reference.id, etag: '"ir1-original"', iteration: doc, candidates, policies: [policy], submissions: [] }
 const ok = <T,>(data: T) => ({ code: 0, data })
 let view: VueWrapper | undefined, context: ReviewContext, receipt: ReviewResult | undefined
 const field = (name: string) => view!.get(`[aria-label="${name}"]`)
@@ -71,3 +71,43 @@ it('uses explicitly selected professional policy, dates and rejection dispositio
   await button('保存评审规则').trigger('submit'); await flushPromises(); expect(api.policy.mock.calls[0]![2]).toMatchObject({ rejectDisposition: 'REJECT', separateAuthorAndReviewer: true, requirements: [{ code: 'TECH', description: 'Complete native sources', roleId: 73, minimumApprovals: 1 }] }); expect(pendingIterationReview(scope)).toBeNull()
 })
 it('respects independent write permissions', async () => { api.denied = ['plm-engineering-iteration:review-policy', 'plm-engineering-iteration:review-submit']; await start(); expect(view!.text()).not.toContain('保存评审规则'); expect(view!.text()).not.toContain('提交迭代评审') })
+
+it('当前来源读权和权限版本同时约束整个候选集与在途原件', async () => {
+  await start()
+  expect(view!.text()).toContain('Complete source difference')
+  let release!: (v: ReturnType<typeof ok<ReviewContext>>) => void
+  api.context.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  await click('刷新送审状态')
+  api.denied = ['quality-specification:query']
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+  release(ok(initial))
+  await flushPromises()
+  expect(view!.text()).not.toContain('Complete source difference')
+  await click('刷新送审状态')
+  expect(view!.text()).not.toContain('Private independent review requirement')
+  expect(api.submit).not.toHaveBeenCalled()
+})
+it('持锁核对期间记录变为只读时不登记送审原键', async () => {
+  await start()
+  let release!: (v: ReturnType<typeof ok<typeof scope>>) => void
+  api.scope.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  await submit()
+  await view!.setProps({ iteration: { ...doc, isCurrent: false } })
+  release(ok(scope)); await flushPromises()
+  expect(api.submit).not.toHaveBeenCalled()
+  expect(pendingIterationReview(scope)).toBeNull()
+})
+it.each([[422,false],[409,false],[423,true],[503,true]])('送审 HTTP %i 后按确定性处理恢复键', async (status, keep) => {
+  await start()
+  api.submit.mockRejectedValueOnce({ response: { status } })
+  await submit()
+  expect(pendingIterationReview(scope) !== null).toBe(keep)
+})
+
+it('明确显示需求已有后继版本并保留本轮冻结输入', async () => {
+  context.hasRequirementSuccessor = true
+  await start()
+  expect(view!.text()).toContain('需求集已有新版本')
+  expect(view!.text()).toContain('输入版本 2')
+  expect(api.submit).not.toHaveBeenCalled()
+})

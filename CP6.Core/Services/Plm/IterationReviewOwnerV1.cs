@@ -20,10 +20,20 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
     private static void Text(string value,bool required=true,int max=8000)
     {EngineeringIterationValuesV1.Text(value,required,max);IterationReviewCanonicalV1.Text(value);}
     private sealed record Context(OperationsAccessV1 Access,IterationReviewStoreV1 Store,EngineeringIterationSnapshotV1 Iteration,
-        IterationCandidateSnapshotV1[] Candidates,IterationReviewPolicyViewV1[] Policies,SubmissionRow[] Submissions)
+        IterationCandidateSnapshotV1[] Candidates,IterationReviewPolicyViewV1[] Policies,SubmissionRow[] Submissions,IterationReviewIssueV1[] Issues)
     {
-        internal string Etag=>"\"ir1-"+ApprovalCanonicalV2.Hash(ApprovalCanonicalV2.Bytes(new{Iteration.Reference,
-            candidates=Candidates.Select(c=>c.Reference),policies=Policies.Select(p=>p.Reference),submissions=Submissions.Select(s=>s.Digest)}))+"\"";
+        internal string Etag
+        {
+            get
+            {
+                var basis = new { Iteration.Reference, candidates = Candidates.Select(c => c.Reference),
+                    policies = Policies.Select(p => p.Reference), submissions = Submissions.Select(s => s.Digest) };
+                // 无历史问题时沿用旧版 ETag；新问题或独立版本变化须使旧写入上下文失效。
+                var bytes = Issues.Length == 0 ? ApprovalCanonicalV2.Bytes(basis) :
+                    ApprovalCanonicalV2.Bytes(new { basis, issues = Issues.Select(i => new { i.Id, i.Revision }) });
+                return "\"ir1-" + ApprovalCanonicalV2.Hash(bytes) + "\"";
+            }
+        }
     }
     private static IterationReviewAuthorityV1[] Witnesses(OperationsAccessV1 a)=>a.Authorities.DistinctBy(x=>(x.Resource,x.Action,x.Actor.UserId))
         .OrderBy(x=>x.Resource,StringComparer.Ordinal).ThenBy(x=>x.Action,StringComparer.Ordinal)
@@ -41,14 +51,16 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
         var iteration=await iterations.ReviewSource(a,id,false,ct);
         var all=await candidates.ReviewCandidates(a,id,null,false,true,ct);
         var store=new IterationReviewStoreV1(db,Environment);await store.Fence(write,ct);
-        return new(a,store,iteration,all,await store.Policies(id,ct),await store.Submissions(id,ct));
+        return new(a,store,iteration,all,await store.Policies(id,ct),await store.Submissions(id,ct),await new IterationReviewControlStoreV1(db,Environment).Issues(id,ct));
     }
     private static void Match(Context c,string? etag)
     {if(string.IsNullOrEmpty(etag))throw Error("IF_MATCH_REQUIRED",428);if(etag!=c.Etag)throw Error("ITERATION_REVIEW_CONTEXT_CHANGED",412);}
     public Task<IterationReviewContextV1> ContextAsync(Guid id,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>{
         var c=await Prepare(a,id,false,t);var submissions=new List<IterationReviewSubmissionV1>();
         foreach(var row in c.Submissions){await DisclosePackage(a,row,false,t);submissions.Add(await View(c.Store,row,c.Iteration.Body.Iteration!.Stage,t));}
-        return new IterationReviewContextV1(id,c.Etag,c.Iteration,c.Candidates,c.Policies,submissions.ToArray());
+        var issues=await ReadIssues(c,t);
+        var hasSuccessor = await iterations.HasRequirementSuccessor(a,c.Iteration.Body.Iteration!.Input,t);
+        return new IterationReviewContextV1(id,c.Etag,c.Iteration,c.Candidates,c.Policies,submissions.ToArray(),a.EngineeringQueryReadActions(),issues,hasSuccessor);
     },ct);
     public sealed record RoleChoice(int RoleId,string RoleName);
     public Task<RoleChoice[]> RolesAsync(CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-policy",false,async(a,t)=>{
@@ -80,10 +92,10 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
         if(id==Guid.Empty || operation==Guid.Empty)throw Error("ITERATION_REVIEW_COMMAND_INVALID",400);
         var bytes=MainOwnerOperationJournalV1.Encode(new{contract=Contract,environment=Environment,id,etag,action,command});
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>{
             var c=await Prepare(a,id,original==null,t);if(original!=null)return await Disclose(c,operation,original,bytes,t);
-            var result=await change(c,t);await journal.Store(Journal,Contract,operation,a.ActorId,bytes,result,[id],new{action,a.ActorId,command,result.Reference},t);return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(Journal,operation,t);return original==null?action:"query";});
+            a.RequireEngineeringIterationFields(true);var result=await change(c,t);await journal.Store(Journal,Contract,operation,a.ActorId,bytes,result,[id],new{action,a.ActorId,command,result.Reference},t);return result;
+        },ct,actionAtFence:async t=>{original=await journal.Read(Journal,operation,t);return original==null?action:"query";}),ct);
     }
     public Task<IterationReviewResultV1> PolicyAsync(Guid id,string? etag,IterationReviewPolicyCommandV1 input,CancellationToken ct=default)
     {
@@ -140,31 +152,34 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
             || command.Reviewers==null || command.Reviewers.Length is <1 or >1000 || command.Reviewers.Contains(Guid.Empty)
             || command.Reviewers.Distinct().Count()!=command.Reviewers.Length)throw Error("ITERATION_REVIEW_COMMAND_INVALID",400);
         Revision(command.InputVersion);
-        return EngineeringIterationService.RetrySerialization(() => Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
+        return Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
             Match(c,etag);
             if(c.Iteration.Reference!=command.Iteration || c.Iteration.Etag!=command.IterationEtag || c.Iteration.Body.Iteration!.InputVersion!=command.InputVersion)throw Error("ITERATION_VERSION_CHANGED",412);
             if(c.Iteration.Body.Iteration!.Stage!="IN_DESIGN" || c.Iteration.Body.Iteration.CurrentReview!=null)throw Error("ITERATION_REVIEW_ALREADY_SUBMITTED",409);
             var exact=await candidates.ReviewCandidates(c.Access,id,command.Candidates,true,true,t);c=c with{Candidates=exact};
             var policy=await Policy(c,command.Policy,t);var registration=await Registration(t);await Reviewers(c,command.Reviewers,policy,t);
             var round=Guid.NewGuid();var submission=Guid.NewGuid();var aggregate=Guid.NewGuid();var binding=Guid.NewGuid();var outbox=Guid.NewGuid();
-            var package=new IterationReviewPackageV1(IterationReviewCanonicalV1.PackageSchema,new(Environment.ToString(),db.CurrentTenantId),round,
+            var identities=await IterationReviewIdentitiesV1.Read(db,registration,c.Iteration.Reference,policy.Reference,null,t);
+            var oaRoundKey=identities.WireRound(round);
+            var package=new IterationReviewPackageV1(IterationReviewCanonicalV1.PackageSchema,new(Environment.ToString(),db.CurrentTenantId),identities.NativeRound(round),
                 c.Iteration.Reference,c.Iteration.OriginalJson,policy.Reference,command.Reviewers.Order().ToArray(),command.ReviewBasis,exact,(await ReadIssues(c,t)).Select(x=>JsonSerializer.SerializeToElement(x,ApprovalBindingOwnerV2.Json)).ToArray());
             var packageBytes=IterationReviewCanonicalV1.Bytes(package);if(packageBytes.Length>16777216)throw Error("ITERATION_REVIEW_PACKAGE_TOO_LARGE",422);
-            var snapshot=IterationReviewMappingV1.Snapshot(package,packageBytes,policy,registration,aggregate,binding,submission);
+            var snapshot=IterationReviewMappingV1.Snapshot(package,packageBytes,policy,registration,aggregate,binding,submission,identities,oaRoundKey);
             var snapshotBytes=IterationReviewCanonicalV1.Bytes(snapshot);if(snapshotBytes.Length>262144)throw Error("ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE",422);
             var separated=Separation(c);if(separated.Length>1000)throw Error("ITERATION_REVIEW_OA_ID_LIMIT",422);
             var digest=IterationReviewCanonicalV1.Digest(IterationReviewCanonicalV1.SnapshotSchema,snapshotBytes);
-            var subject=new ApprovalSubjectV2(IterationReviewStoreV1.Owner,BizType,SubjectKind,round.ToString("D"),binding.ToString("D"),digest);
-            var selected=new ApprovalPolicyV2(new(PolicyOwner,policy.Reference.Id.ToString("D"),"1"),"1",snapshot.Binding.PolicyDigest);
+            var subject=new ApprovalSubjectV2(IterationReviewStoreV1.Owner,BizType,SubjectKind,oaRoundKey,binding.ToString("D"),digest);
+            var selected=new ApprovalPolicyV2(identities.WireRef("POLICY",policy.Reference),policy.Reference.Version,snapshot.Binding.PolicyDigest);
             var packageRef=new EngineeringSourceRefV1(PackageOwner,submission,"1",snapshot.Binding.ReviewPackageDigest.Value);
+            var wirePackage=identities.WireRef("PACKAGE",packageRef);
             var frozen=await iterations.StartReview(c.Access,c.Iteration,command.OperationId,new(round,binding,submission,packageRef),command.Reason,t);
-            var envelope=new ApprovalSubmitCommandV2("oa.app/2.0",package.Scope,command.OperationId,submission,subject,selected,round.ToString("D"),null,
+            var envelope=new ApprovalSubmitCommandV2("oa.app/2.0",package.Scope,command.OperationId,submission,subject,selected,oaRoundKey,null,
                 ApprovalBindingTimelineBuilderV2.Version(Revision(frozen.Reference.Version)),c.Access.ActorId,new(AuthorizationOwner,submission.ToString("D"),"1"),separated,
-                new(IterationReviewCanonicalV1.SnapshotSchema,Convert.ToBase64String(snapshotBytes),digest,[new(PackageOwner,submission.ToString("D"),"1"),selected.Ref]),
-                IterationReviewMappingV1.Engineering(snapshot),command.Reason,outbox,Now());
+                new(IterationReviewCanonicalV1.SnapshotSchema,Convert.ToBase64String(snapshotBytes),digest,[wirePackage,selected.Ref]),
+                IterationReviewMappingV1.Engineering(snapshot,wirePackage),command.Reason,outbox,Now());
             var parsed=ApprovalSubmissionWireV2.Parse(ApprovalCanonicalV2.Bytes(envelope));
             var row=new SubmissionRow(submission,id,Revision(c.Iteration.Reference.Version),Revision(frozen.Reference.Version),policy.Reference.Id,c.Access.ActorId,
-                command.OperationId,round,aggregate,binding,parsed.Intent,parsed.Canonical,parsed.Full,Json(new{actorId=c.Access.ActorId,authorities=Witnesses(c.Access)}),packageBytes,packageRef.Digest,Json(registration));
+                command.OperationId,round,aggregate,binding,parsed.Intent,parsed.Canonical,parsed.Full,Json(new{actorId=c.Access.ActorId,authorities=Witnesses(c.Access)}),packageBytes,packageRef.Digest,Json(registration),identities.Ids);
             await c.Store.Add(row,t);
             c.Access.AtCommit(async token=>{
                 await c.Access.EngineeringFinalObservation(async(observation,t)=>{
@@ -175,7 +190,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
                 if(await Registration(token)!=registration)throw Error("ITERATION_REVIEW_REGISTRATION_CHANGED",412);
             });
             return new(command.OperationId,id,"SUBMIT",new(SubmissionOwner,submission,"1",row.Digest),await c.Store.View(row,t));
-        },ct),ct);
+        },ct);
     }
     private async Task<IterationReviewSubmissionV1> View(IterationReviewStoreV1 store,SubmissionRow row,string businessStage,CancellationToken ct)
     {
@@ -187,15 +202,38 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
     }
     private async Task DisclosePackage(OperationsAccessV1 a,SubmissionRow row,bool hold,CancellationToken ct)
     {
-        var package=ReadPackage(row);await iterations.CandidateHistory(a,package.Iteration,ct);
-        var values=await candidates.ReviewCandidates(a,row.Iteration,package.Candidates.Select(x=>x.Reference).ToArray(),hold,hold,ct);
-        if(!values.Select(x=>x.OriginalJson).SequenceEqual(package.Candidates.Select(x=>x.OriginalJson)))throw Error("ITERATION_REVIEW_PACKAGE_UNAVAILABLE",503);
+        var store=new IterationReviewStoreV1(db,Environment);
+        var pending=new Queue<SubmissionRow>();pending.Enqueue(row);
+        var visited=new HashSet<Guid>();
+        while(pending.TryDequeue(out var source))
+        {
+            if(!visited.Add(source.Id))continue;
+            var package=ReadPackage(source);
+            await iterations.CandidateHistory(a,package.Iteration,ct);
+            var current=hold && source.Id==row.Id;
+            var values=await candidates.ReviewCandidates(a,row.Iteration,package.Candidates.Select(x=>x.Reference).ToArray(),current,current,ct);
+            if(!values.Select(x=>x.OriginalJson).SequenceEqual(package.Candidates.Select(x=>x.OriginalJson)))
+                throw Error("ITERATION_REVIEW_PACKAGE_UNAVAILABLE",503);
+            foreach(var frozenIssue in package.Issues)
+            {
+                var issue=frozenIssue.Deserialize<IterationReviewIssueV1>(ApprovalBindingOwnerV2.Json)??throw Error("ITERATION_REVIEW_ISSUE_UNAVAILABLE",503);
+                if(issue.IterationId!=row.Iteration)throw Error("ITERATION_REVIEW_ISSUE_UNAVAILABLE",503);
+                var evidence=issue.Responses.SelectMany(response=>response.Evidence).Distinct().ToArray();
+                if(evidence.Length>0)
+                    await iterations.ReviewEvidence(a,await iterations.ReviewSource(a,row.Iteration,false,ct),evidence,false,ct);
+                if(visited.Contains(issue.SubmissionId))continue;
+                var previous=await store.Submission(issue.SubmissionId,ct);
+                if(previous==null || previous.Iteration!=source.Iteration || previous.FrozenRevision>=source.FrozenRevision)
+                    throw Error("ITERATION_REVIEW_ISSUE_UNAVAILABLE",503);
+                pending.Enqueue(previous);
+            }
+        }
     }
     public Task<IterationReviewDetailV1> SubmissionAsync(Guid id,Guid submission,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>{
         var c=await Prepare(a,id,false,t);var row=c.Submissions.SingleOrDefault(s=>s.Id==submission)??throw Error("OBJECT_FORBIDDEN",403);
         await DisclosePackage(a,row,false,t);var e=await c.Store.Envelope(row,t);var bytes=Convert.FromBase64String(e.Snapshot.CanonicalBytesBase64);
         var snapshot=JsonSerializer.Deserialize<IterationReviewSnapshotV1>(bytes,ApprovalBindingOwnerV2.Json)!;
-        return new IterationReviewDetailV1(await View(c.Store,row,c.Iteration.Body.Iteration!.Stage,t),ReadPackage(row),snapshot,Encoding.UTF8.GetString(bytes),Encoding.UTF8.GetString(row.Payload));
+        return new IterationReviewDetailV1(await View(c.Store,row,c.Iteration.Body.Iteration!.Stage,t),ReadPackage(row),snapshot,Encoding.UTF8.GetString(bytes),Encoding.UTF8.GetString(row.Payload),a.EngineeringQueryReadActions());
     },ct);
     private async Task<IterationReviewResultV1> Disclose(Context c,Guid operation,MainOwnerOperationJournalV1.Original original,byte[]? input,CancellationToken ct)
     {
