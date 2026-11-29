@@ -4,7 +4,7 @@ namespace CP6.Core.Services.Fin;
 
 internal sealed class GlAccountGraphV1
 {
-    internal sealed record Piece(Guid Root, GlTimelineSegmentV1 Segment, GlAccountContentV1 Content,
+    internal sealed record Piece(Guid Root, GlTimelineSegmentV1 Segment, IFinanceMasterContentV1 Content,
         string Digest, Guid Maker);
     private readonly Dictionary<Guid, GlRootV1> roots;
     private readonly Piece[] pieces;
@@ -17,7 +17,7 @@ internal sealed class GlAccountGraphV1
             if (!roots.ContainsKey(row.RootId) || Digest(row.Payload) != row.Digest)
                 throw Error("GL_GRAPH_UNPROVEN", 503);
             return new Piece(row.RootId, new(row.From, row.ToExclusive, row.VersionId, row.ReleaseId),
-                Decode<GlAccountContentV1>(row.Payload), row.Digest, row.Maker);
+                Decode<IFinanceMasterContentV1>(row.Payload), row.Digest, row.Maker);
         }).ToArray();
     }
 
@@ -64,12 +64,30 @@ internal sealed class GlAccountGraphV1
         {
             var active = At(retained, day);
             roleConflict |= HasRoleConflict(active);
+            RequireMachineUniqueness(active);
             foreach (var node in active.Values.Where(node => node.Content.ParentRootId.HasValue))
                 Depth(node, active, candidate.VersionId == node.Segment.VersionId && node.Root == root.Id);
         }
 
         return (retained.Where(piece => piece.Root == root.Id).OrderBy(piece => piece.Segment.From)
             .Select(piece => piece.Segment).ToArray(), superseded.ToArray(), roleConflict);
+    }
+
+    internal IEnumerable<(Piece Parent, DateOnly From, DateOnly? Until)> ParentIntervals(IFinanceMasterContentV1 content,
+        DateOnly from, DateOnly? until)
+    {
+        if (content.ParentRootId is not Guid id) yield break;
+        var cuts = Breakpoints(pieces,from).Where(date => After(until,date)).ToArray();
+        for (var i = 0; i < cuts.Length; i++)
+        {
+            var at = cuts[i];
+            var parent = Current(id,at) ?? throw Error("CHILD_INTERVAL_CONFLICT",422);
+            foreach (var ancestor in Ancestors(parent,at))
+            {
+                if (roots[ancestor.Root].ControlState != "ENABLED") throw Error("PARENT_UNAVAILABLE",422);
+                yield return (ancestor,at,i+1 < cuts.Length ? cuts[i+1] : until);
+            }
+        }
     }
 
     internal Piece[] RequireRestore(GlRootV1 root, DateOnly businessDay)
@@ -79,6 +97,7 @@ internal sealed class GlAccountGraphV1
         foreach (var day in Breakpoints(pieces, businessDay))
         {
             var active = At(pieces, day);
+            RequireMachineUniqueness(active);
             if (active.TryGetValue(root.Id, out var piece)) Depth(piece, active, true);
         }
         return relevant;
@@ -100,7 +119,7 @@ internal sealed class GlAccountGraphV1
     internal GlAccountEligibilityV1 Role(string role, DateOnly date)
     {
         var active = At(pieces, date);
-        var matches = active.Values.Where(piece => piece.Content.RoleKey == role).Take(2).ToArray();
+        var matches = active.Values.Where(piece => piece.Content is GlAccountContentV1 gl && gl.RoleKey == role).Take(2).ToArray();
         return matches.Length switch
         {
             0 => new("NOT_CONFIGURED", null, null, null),
@@ -114,7 +133,7 @@ internal sealed class GlAccountGraphV1
         var active = At(pieces, date);
         if (root.ControlState != "ENABLED") return Denied(root.ControlState);
         if (!active.TryGetValue(root.Id, out var piece)) return Denied("NO_EFFECTIVE_VERSION");
-        var body = piece.Content;
+        if (piece.Content is not GlAccountContentV1 body) return Denied("MASTER_KIND_INVALID");
         if (body.PostingClass != "POSTABLE") return Denied("GROUP_NOT_POSTABLE");
         if (body.IsControl)
             return Denied(purpose == "GL_MANUAL" ? "CONTROL_ACCOUNT_MANUAL_DENIED" : "SUBLEDGER_AUTHORITY_UNPROVEN");
@@ -155,8 +174,28 @@ internal sealed class GlAccountGraphV1
     private bool RetiredAt(Guid root, DateOnly date) => roots[root].RetiredOn is DateOnly retired && retired <= date;
 
     private static bool HasRoleConflict(Dictionary<Guid, Piece> active) =>
-        active.Values.Where(piece => piece.Content.RoleKey is not null)
-            .GroupBy(piece => piece.Content.RoleKey, StringComparer.Ordinal).Any(group => group.Count() > 1);
+        active.Values.Select(piece => piece.Content).OfType<GlAccountContentV1>().Where(gl => gl.RoleKey != null)
+            .GroupBy(gl => gl.RoleKey, StringComparer.Ordinal).Any(group => group.Count() > 1);
+
+    private static void RequireMachineUniqueness(Dictionary<Guid, Piece> active)
+    {
+        var machines = active.Values.Select(p => p.Content).OfType<CostCenterContentV1>()
+            .Where(c => c.CenterType == "MACHINE" && c.Source != null);
+        if (machines.GroupBy(c => (c.Source!.Owner, c.Source.Id)).Any(group => group.Count() > 1))
+            throw Error("MACHINE_INTERVAL_CONFLICT", 422);
+    }
+
+    internal IEnumerable<Piece> Ancestors(Piece node, DateOnly at)
+    {
+        var active = AsOf(at);
+        Depth(node, active, true);
+        yield return node;
+        while (node.Content.ParentRootId is Guid parent)
+        {
+            node = active[parent];
+            yield return node;
+        }
+    }
 
     private int Depth(Piece node, Dictionary<Guid, Piece> active, bool requireEnabledParents)
     {
@@ -166,7 +205,7 @@ internal sealed class GlAccountGraphV1
         {
             if (!visited.Add(parent)) throw Error("PARENT_CYCLE", 422);
             if (visited.Count > 32) throw Error("DEPENDENCY_LIMIT", 422);
-            if (!active.TryGetValue(parent, out var next) || next.Content.PostingClass != "GROUP")
+            if (!active.TryGetValue(parent, out var next) || !FinanceMasterRulesV1.CanParent(next.Content, cursor.Content))
                 throw Error("CHILD_INTERVAL_CONFLICT", 422);
             if (requireEnabledParents && roots[parent].ControlState != "ENABLED")
                 throw Error("PARENT_UNAVAILABLE", 422);

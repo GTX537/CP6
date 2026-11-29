@@ -44,8 +44,12 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
         Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct)
         => ExecuteAuthorityAsync(null, currentActor, body, ct);
 
+    internal Task<T> ExecuteIdentityWithKnownAbortAsync<T>(Func<CancellationToken, Task<Guid>> currentActor,
+        Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct)
+        => ExecuteAuthorityAsync(null,currentActor,body,ct,reportSerializationAbort:true);
+
     private async Task<T> ExecuteAuthorityAsync<T>(string? permission, Func<CancellationToken,Task<Guid>> currentActor,
-        Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct)
+        Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct, bool reportSerializationAbort = false)
     {
         if (!IsPostgreSql || db.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null
             || db.ChangeTracker.HasChanges()) throw Error(503,"IAM_AUTHORITY_UNAVAILABLE");
@@ -64,6 +68,12 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
             auditPermissionVersion = AuditEvidenceV1.PermissionDecisionVersion(db.CurrentTenantId, current);
             var result = await body(current,ct); ct.ThrowIfCancellationRequested(); attempted = true;
             await tx.CommitAsync(ct); return result;
+        }
+        catch (Exception error) when (reportSerializationAbort && Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
+        {
+            // PostgreSQL 已明确整笔中止；离开本方法时释放事务，再由调用方重试。
+            db.ChangeTracker.Clear();
+            throw;
         }
         catch
         {

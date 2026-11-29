@@ -45,7 +45,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
         RequireEdit(frame, true);
         var id = Guid.NewGuid();
         var code = Code(command.Code);
-        var content = Normalize(command.Content, frame.Ledger.BusinessDate, frame.Book);
+        if (masterKind == FinanceMasterRulesV1.Tax && code.Length > 20) throw Error("TAX_CODE_INVALID", 422);
+        var content = FinanceMasterRulesV1.Normalize(masterKind, command.Content, frame.Ledger.BusinessDate, frame.Book);
+        await RequireSourceDisclosure(frame,content,ct);
         await RequireDraftParent(frame, id, content.ParentRootId, ct);
         var proposal = await AddDraft(frame, new(id, code, content), command.Activate!.Value, ct);
         return new(command.OperationRef, "DRAFT_CREATED", frame.Book.ScopeRevision, id, proposal.Id, proposal.VersionId,
@@ -58,7 +60,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
         return await OpenProposal(frame, draft.RootId, draft.Content, activate, ct);
     }
 
-    private async Task<GlProposalV1> OpenProposal(Frame frame, Guid root, GlAccountContentV1 content, bool activate,
+    private async Task<GlProposalV1> OpenProposal(Frame frame, Guid root, IFinanceMasterContentV1 content, bool activate,
         CancellationToken ct)
     {
         var version = await store.AppendVersion(frame.Id, root, frame.Actor.UserId, content, ct);
@@ -89,7 +91,8 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (proposed && subject.Root.TimelineRevision.HasValue) throw Error("INITIAL_ENABLE_NOT_FIRST_RELEASE", 422);
         var successor = command.Kind == "successor";
         RequireState(subject.Proposal, successor ? ["RELEASED", "WITHDRAWN", "CLOSED"] : ["DRAFT", "REJECTED"]);
-        var body = Normalize(command.Content, frame.Ledger.BusinessDate, frame.Book);
+        var body = FinanceMasterRulesV1.Normalize(masterKind, command.Content, frame.Ledger.BusinessDate, frame.Book);
+        await RequireSourceDisclosure(frame,body,ct);
         await RequireDraftParent(frame, subject.Root.Id, body.ParentRootId, ct);
         if (successor)
         {
@@ -119,8 +122,8 @@ public sealed partial class GlAccountWorkflowOwnerV1
         {
             case "submit":
                 RequireState(proposal, "DRAFT", "REJECTED");
-                RequireVersionPolicy(frame, subject.Version.Content);
-                _ = Normalize(subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
+                await RequireVersionPolicy(frame, subject.Version.Content, ct);
+                _ = FinanceMasterRulesV1.Normalize(masterKind, subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
                 await RequireDraftParent(frame, subject.Root.Id, subject.Version.Content.ParentRootId, ct);
                 state = "SUBMITTED";
                 basis = frame.Book.PolicyRevision;
@@ -143,9 +146,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         RequireState(subject.Proposal, "SUBMITTED");
         if (subject.Proposal.Makers.Contains(frame.Actor.UserId)) throw Error("MAKER_CANNOT_REVIEW", 403);
-        RequireVersionPolicy(frame, subject.Version.Content);
+        await RequireVersionPolicy(frame, subject.Version.Content, ct);
         if (subject.Proposal.SubmissionBasis != frame.Book.PolicyRevision) throw Error("STALE", 412);
-        _ = Normalize(subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
+        _ = FinanceMasterRulesV1.Normalize(masterKind, subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
         var proof = await RequireQualification(frame, frame.Actor.UserId, "review", ct);
         var approve = command.Kind == "approve";
         var body = subject.Version.Content;
@@ -162,8 +165,8 @@ public sealed partial class GlAccountWorkflowOwnerV1
         Frame frame, Subject subject, Guid release, CancellationToken ct)
     {
         RequireState(subject.Proposal, "APPROVED");
-        RequireVersionPolicy(frame, subject.Version.Content);
-        var body = Normalize(subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
+        await RequireVersionPolicy(frame, subject.Version.Content, ct);
+        var body = FinanceMasterRulesV1.Normalize(masterKind, subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
         var decisionId = subject.Proposal.DecisionId ?? throw Error("DECISION_UNPROVEN", 422);
         var decision = await store.Decision(frame.Id, subject.Root.Id, decisionId, ct);
         if (decision.Kind != "APPROVE" || decision.VersionId != subject.Version.Id || decision.Digest != subject.Version.Digest ||
@@ -177,6 +180,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
         var releaser = await RequireQualification(frame, frame.Actor.UserId, "release", ct);
         var graph = await Graph(frame, ct);
         var (segments, superseded, roleConflict) = graph.Propose(subject.Root, subject.Version, release, frame.Ledger.BusinessDate);
+        if (body is CostCenterContentV1)
+            foreach (var interval in graph.ParentIntervals(body,body.From,body.ToExclusive))
+                await RequireProfessionalSource(frame,interval.Parent.Content,interval.From,interval.Until,ct);
         return (new(subject.Root.Id, subject.Heads, frame.Book.ScopeRevision, frame.Book.PolicyRevision, frame.Ledger.BusinessDate,
             graph.Identity(frame.Ledger.BusinessDate), decision.Id, subject.Version.Id, subject.Version.Digest,
             release, segments, superseded, subject.Proposal.Activate, !roleConflict), releaser);
@@ -233,9 +239,13 @@ public sealed partial class GlAccountWorkflowOwnerV1
         foreach (var piece in graph.RequireRestore(root, frame.Ledger.BusinessDate))
         {
             var body = piece.Content;
-            _ = Normalize(body, body.From, frame.Book);
+            _ = FinanceMasterRulesV1.Normalize(masterKind, body, body.From, frame.Book);
             var start = piece.Segment.From > frame.Ledger.BusinessDate ? piece.Segment.From : frame.Ledger.BusinessDate;
             RequireProfessional(frame.Book, frame.Ledger.Currency, start, piece.Segment.ToExclusive);
+            await RequireProfessionalSource(frame, body, start, piece.Segment.ToExclusive, ct);
+            if (body is CostCenterContentV1)
+                foreach (var interval in graph.ParentIntervals(body,start,piece.Segment.ToExclusive))
+                    await RequireProfessionalSource(frame,interval.Parent.Content,interval.From,interval.Until,ct);
             if (!proofChecked.Add(piece.Segment.ReleaseId)) continue;
             var release = await store.ReleaseDecision(frame.Id, root.Id, piece.Segment.ReleaseId, ct);
             var prior = await store.Decision(frame.Id, root.Id, release, ct);
@@ -331,7 +341,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
             if (candidate.Root.ControlState == "RETIRED") throw Error("PARENT_UNAVAILABLE", 422);
             // 有已发布计划时，由发布预览按整个有效区间验证父。草稿链用于提前发现环和越界。
             if (candidate.Root.TimelineRevision.HasValue) return;
-            if (candidate.Version.Content.PostingClass != "GROUP") throw Error("CHILD_INTERVAL_CONFLICT", 422);
+            if (!FinanceMasterRulesV1.MayHaveChildren(candidate.Version.Content)) throw Error("CHILD_INTERVAL_CONFLICT", 422);
             parent = candidate.Version.Content.ParentRootId;
         }
     }
@@ -342,13 +352,16 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (subject.Root.ControlState == "RETIRED") throw Error("ROOT_RETIRED");
     }
 
-    private static void RequireEdit(Frame frame, bool code)
+    private void RequireEdit(Frame frame, bool code)
     {
         if (!CanEditContent(frame.Actor, code)) throw Error("GL_FIELD_WRITE_DENIED", 403);
     }
 
-    private static void RequireVersionPolicy(Frame frame, GlAccountContentV1 content)
-        => RequireProfessional(frame.Book, frame.Ledger.Currency, content.From, content.ToExclusive);
+    private async Task RequireVersionPolicy(Frame frame, IFinanceMasterContentV1 content, CancellationToken ct)
+    {
+        RequireProfessional(frame.Book, frame.Ledger.Currency, content.From, content.ToExclusive);
+        await RequireProfessionalSource(frame, content, content.From, content.ToExclusive, ct);
+    }
 
     private static void RequireControlWrite(Frame frame)
     {

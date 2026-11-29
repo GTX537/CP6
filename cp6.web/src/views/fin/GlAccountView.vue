@@ -2,6 +2,7 @@
   <main class="gl-account">
     <header>
       <div><h2>会计科目</h2><p>查看账套科目与有效版本，办理送审、发布和控制状态变更。</p></div>
+      <router-link to="/fin/master/tax-codes">税码与成本中心</router-link>
       <el-button :disabled="busy" @click="refreshBooks">刷新账套</el-button>
     </header>
 
@@ -207,6 +208,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { definitiveRejection } from '@/auth/definitiveRejection'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { glWorkflow, type GlChoice, type GlCommand, type GlContent, type GlDetail, type GlHistory, type GlHistoryRevision,
   type GlKind, type GlLegacyRow, type GlPublishPreview, type GlReceipt, type GlSnapshot, type GlTemplatePreview,
@@ -314,8 +316,8 @@ function resetDetail() {
   editorOpen.value = actionOpen.value = templateOpen.value = manualOriginalOpen.value = false
   manualOriginalKey.value = manualOriginalResult.value = ''
 }
-function identityChanged() {
-  if (identity === identityStamp()) return
+function identityChanged(event: Event) {
+  if (event.type !== 'cp6-workspace-authority-changed' && identity === identityStamp()) return
   identity = identityStamp()
   epoch++
   choices.value = []
@@ -439,6 +441,9 @@ function retry() {
 
 function perform(command: GlCommand, initial = true) {
   if (!book.value || (initial && pending.value)) return
+  const allowed = command.kind === 'create' ? snapshot.value?.canCreate
+    : command.kind === 'import-template' ? snapshot.value?.canImport : detail.value?.allowedActions.includes(command.kind)
+  if (initial && !allowed) return
   return reading(async active => {
     if (initial) {
       const frozen: Pending = { identity, scope: selected.value, command: JSON.parse(JSON.stringify(command)) }
@@ -451,9 +456,7 @@ function perform(command: GlCommand, initial = true) {
     try { original = await glWorkflow.execute(book.value!.contextToken, pending.value!.command) }
     catch (e) {
       if (!active()) return
-      const response = fault(e).response
-      if (response?.status && [400, 403, 404, 409, 412, 422].includes(response.status)
-        && !['RECEIPT_WITHHELD', 'LEDGER_CONTEXT_UNPROVEN'].includes(response.data?.message ?? '')) clearPending()
+      if (definitiveRejection(e)) clearPending()
       editorOpen.value = actionOpen.value = templateOpen.value = false
       if (!pending.value) error.value = describe(e)
       return
@@ -583,8 +586,8 @@ function currenciesFor(content: GlContent) {
   return content.currency.mode === 'BASE_ONLY' ? '账套本位币 ' + book.value?.baseCurrency : content.currency.codes.join('、')
 }
 
-onMounted(() => { window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener('storage', identityChanged); void refreshBooks() })
-onBeforeUnmount(() => { live = false; window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener('storage', identityChanged) })
+onMounted(() => { window.addEventListener('cp6-workspace-authority-changed', identityChanged); window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener('storage', identityChanged); void refreshBooks() })
+onBeforeUnmount(() => { live = false; window.removeEventListener('cp6-workspace-authority-changed', identityChanged); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener('storage', identityChanged) })
 </script>
 
 <style scoped>

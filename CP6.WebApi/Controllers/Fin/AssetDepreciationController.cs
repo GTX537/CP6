@@ -27,6 +27,7 @@ public class AssetDepreciationController : ControllerBase
     public sealed class WorkloadReq { public decimal Workload { get; set; } }
     public sealed class ReasonReq { public string Reason { get; set; } = string.Empty; }
 
+    [Erp.OrderOwnerResult]
     [HttpGet("preview")]
     [RequirePermission("fin-asset-deprec", "view")]
     public async Task<IActionResult> Preview([FromQuery] Guid periodId) => Ok2(await _svc.PreviewAsync(periodId));

@@ -20,7 +20,7 @@ internal sealed record GlTimelineV1(long Revision, Guid ReleaseId, Guid VersionI
 internal sealed record GlStoredPreviewV1(string Kind, string Snapshot, bool IsCurrent, bool IsConsumed);
 
 /// <summary>账套事务中的科目原件和投影持久化。</summary>
-internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
+internal sealed class GlAccountWorkflowStoreV1(CP6Context db, string kind = FinanceMasterRulesV1.Gl)
 {
     private const long MaxRevision = 9007199254740991;
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web);
@@ -57,7 +57,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
             JOIN cp6_fin_mfg_v1.qualification_decisions d
               ON (d.tenant_id,d.ledger_id,d.subject_id,d.action,d.id)=
                  (q.tenant_id,q.ledger_id,q.subject_id,q.action,q.qualification_id)
-            WHERE q.tenant_id={Tenant} AND q.ledger_id={ledger} AND q.subject_id={subject} AND q.action={"gl-account-" + action}
+            WHERE q.tenant_id={Tenant} AND q.ledger_id={ledger} AND q.subject_id={subject} AND q.action={FinanceMasterRulesV1.Qualification(kind) + "-" + action}
                 AND q.enabled AND d.enabled AND m.enabled AND q.expires_at>clock_timestamp()
             """).SingleOrDefaultAsync(ct);
 
@@ -73,7 +73,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
             ORDER BY (p.state IN ('DRAFT','SUBMITTED','APPROVED','REJECTED')) DESC,seq.version_no DESC LIMIT 1
         ) p ON true
         JOIN cp6_fin_gl_v1.versions v ON (v.tenant_id,v.ledger_id,v.root_id,v.id)=(r.tenant_id,r.ledger_id,r.id,p.version_id)
-        WHERE (r.tenant_id,r.ledger_id)=({Tenant},{ledger})
+        WHERE r.master_kind={kind} AND (r.tenant_id,r.ledger_id)=({Tenant},{ledger})
         ORDER BY r.code
         """).ToArrayAsync(ct);
 
@@ -89,7 +89,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
     internal IQueryable<GlRootV1> Roots(Guid ledger) => db.Database.SqlQuery<GlRootV1>($"""
         SELECT id AS "Id",code AS "Code",control_state AS "ControlState",control_revision AS "ControlRevision",
             timeline_revision AS "TimelineRevision",retired_on AS "RetiredOn"
-        FROM cp6_fin_gl_v1.roots WHERE tenant_id={Tenant} AND ledger_id={ledger}
+        FROM cp6_fin_gl_v1.roots WHERE master_kind={kind} AND tenant_id={Tenant} AND ledger_id={ledger}
         """);
 
     internal async Task<GlRootV1> Root(Guid ledger, Guid id, CancellationToken ct)
@@ -99,8 +99,8 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
     internal async Task InsertRoot(Guid ledger, Guid root, string code, CancellationToken ct)
     {
         var count = await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_fin_gl_v1.roots(tenant_id,ledger_id,id,code)
-            VALUES ({Tenant},{ledger},{root},{code}) ON CONFLICT(tenant_id,ledger_id,code) DO NOTHING
+            INSERT INTO cp6_fin_gl_v1.roots(tenant_id,ledger_id,id,code,master_kind)
+            VALUES ({Tenant},{ledger},{root},{code},{kind}) ON CONFLICT(tenant_id,ledger_id,master_kind,code) DO NOTHING
             """, ct);
         if (count != 1) throw Error("CODE_CONFLICT");
     }
@@ -159,7 +159,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
             """, ct));
     }
 
-    internal async Task<GlVersionV1> AppendVersion(Guid ledger, Guid root, Guid maker, GlAccountContentV1 content, CancellationToken ct)
+    internal async Task<GlVersionV1> AppendVersion(Guid ledger, Guid root, Guid maker, IFinanceMasterContentV1 content, CancellationToken ct)
     {
         var version = await db.Database.SqlQuery<long>($"""
             SELECT COALESCE(max(version_no),0) AS "Value" FROM cp6_fin_gl_v1.versions
@@ -182,7 +182,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
             FROM cp6_fin_gl_v1.versions WHERE (tenant_id,ledger_id,root_id,id)=({Tenant},{ledger},{root},{id})
             """).SingleOrDefaultAsync(ct);
         return row is not null && Digest(row.Payload) == row.Digest
-            ? new(row.Id, row.Number, row.Digest, row.Maker, Decode<GlAccountContentV1>(row.Payload))
+            ? new(row.Id, row.Number, row.Digest, row.Maker, Decode<IFinanceMasterContentV1>(row.Payload))
             : throw Error("GL_VERSION_UNPROVEN", 503);
     }
 
@@ -263,7 +263,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
         FROM cp6_fin_gl_v1.roots root JOIN cp6_fin_gl_v1.segments s
             ON (s.tenant_id,s.ledger_id,s.root_id,s.revision)=(root.tenant_id,root.ledger_id,root.id,root.timeline_revision)
         JOIN cp6_fin_gl_v1.versions v ON (v.tenant_id,v.ledger_id,v.root_id,v.id)=(s.tenant_id,s.ledger_id,s.root_id,s.version_id)
-        WHERE root.tenant_id={Tenant} AND root.ledger_id={ledger}
+        WHERE root.master_kind={kind} AND root.tenant_id={Tenant} AND root.ledger_id={ledger}
         ORDER BY s.root_id,s.valid_from
         """).ToArrayAsync(ct);
 
@@ -304,13 +304,19 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db)
             VALUES ({Tenant},{ledger},{operation},{kind},{actor},{Encode(value)})
             """, ct));
 
-    internal async Task EnqueueRefresh(FinanceScopeV1 scope, Guid ledger, GlReceiptV1 result, string kind, CancellationToken ct)
+    internal async Task EnqueueRefresh(FinanceScopeV1 scope, Guid ledger, GlReceiptV1 result, string eventKind, CancellationToken ct)
     {
         // 通知只指向待重新读取的账套和对象。接收方仍须向当前 Owner 校验资格。
-        var body = Encode(new { schemaVersion = 1, scope, result.RootId, result.ScopeRevision, kind });
+        var body = Encode(new { schemaVersion = 1, scope, result.RootId, result.ScopeRevision, kind = eventKind });
+        var route = kind switch
+        {
+            FinanceMasterRulesV1.Tax => "finance.tax-code.refresh.v1",
+            FinanceMasterRulesV1.Center => "finance.cost-center.refresh.v1",
+            _ => "finance.gl-account.refresh.v1"
+        };
         Applied(await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_fin_gl_v1.outbox(tenant_id,ledger_id,event_id,scope_revision,root_id,body,body_digest)
-            VALUES ({Tenant},{ledger},{result.OperationRef},{result.ScopeRevision},{result.RootId},{body},{Digest(body)})
+            INSERT INTO cp6_fin_gl_v1.outbox(tenant_id,ledger_id,event_id,scope_revision,root_id,body,body_digest,route_key)
+            VALUES ({Tenant},{ledger},{result.OperationRef},{result.ScopeRevision},{result.RootId},{body},{Digest(body)},{route})
             """, ct));
     }
 
