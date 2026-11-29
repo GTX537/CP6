@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, nextTick, reactive, ref } from 'vue'
 import type { ReviewDetail } from '@/api/plm/iterationReview'
 import type { BusinessGrantCommand, IssueCommand } from '@/api/plm/iterationReviewActions'
 const api = vi.hoisted(() => ({ context: vi.fn(), issues: vi.fn(), issue: vi.fn(), apply: vi.fn(), withdraw: vi.fn(), businessGrants: vi.fn(), grantBusiness: vi.fn(), tasks: vi.fn(), decide: vi.fn(), operation: vi.fn(), decisionOperation: vi.fn(), reviewers: vi.fn(), scope: vi.fn(), list: vi.fn(), read: vi.fn(), authenticated: true, denied: [] as string[] }))
@@ -59,19 +59,21 @@ function verificationRound(listed: boolean): ReviewDetail {
 const grantCheckbox = (label: string) => view!.findAll('label').find(w => w.text() === label)!.get('input')
 async function prepareVerificationGrant() {
   api.businessGrants.mockResolvedValue(ok([]))
-  await start(verificationRound(true))
+  const round = reactive(verificationRound(true))
+  await start(round)
   await grantCheckbox('允许撤回').setValue(false)
   await grantCheckbox('允许独立验证问题').setValue(true)
   await field('业务受托人').setValue(id(6))
   await field('业务委派生效时间').setValue('2026-11-02T10:00')
   await field('业务委派结束时间').setValue('2026-11-03T10:00')
   await field('业务委派原因').setValue('委托核对本轮试验依据')
+  return round
 }
 
 it.each([
   { action: false, listed: true }, { action: true, listed: false }, { action: false, listed: false },
 ])('原键登记前复核授权人资格：动作 $action、冻结名单 $listed', async ({ action, listed }) => {
-  await prepareVerificationGrant()
+  const round = await prepareVerificationGrant()
   let resume!: (value: ReturnType<typeof ok<typeof scope>>) => void
   api.scope.mockReturnValueOnce(new Promise(resolve => { resume = resolve }))
   api.grantBusiness.mockRejectedValue(new Error('拒绝响应丢失'))
@@ -79,8 +81,11 @@ it.each([
   try {
     await button('保存业务授权').trigger('submit')
     await flushPromises()
+    expect(api.scope).toHaveBeenCalledTimes(1)
     if (!action) api.denied.push('plm-engineering-iteration:review-issue-verify')
-    await view!.setProps({ detail: verificationRound(listed) })
+    if (!listed) round.package.reviewers.splice(0)
+    view!.vm.$forceUpdate()
+    await nextTick()
     expect(grantCheckbox('允许独立验证问题').element.disabled).toBe(true)
     expect(button('保存业务授权').element.disabled).toBe(true)
     resume(ok(scope))
