@@ -24,6 +24,22 @@ public sealed class IterationReviewNativeIdentities : Migration
         CREATE TRIGGER native_identity_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON cp6_iteration_review_v1.native_identities
           FOR EACH STATEMENT EXECUTE FUNCTION cp6_scope_authorization_v1.immutable();
         REVOKE ALL ON TABLE cp6_iteration_review_v1.native_identities FROM PUBLIC;
+        -- 登记原件与冻结包使用同一读者。只给旧包的整表读角色授权，组成员继续按原成员关系继承。
+        DO $grant_native_read$
+        DECLARE reader name;
+        BEGIN
+          FOR reader IN
+            SELECT DISTINCT r.rolname
+            FROM pg_catalog.pg_class c
+            CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a
+            JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+            WHERE c.oid='cp6_iteration_review_v1.submissions'::pg_catalog.regclass
+              AND a.privilege_type='SELECT' AND a.grantee<>c.relowner
+          LOOP
+            EXECUTE pg_catalog.format('GRANT SELECT ON TABLE cp6_iteration_review_v1.native_identities TO %I',reader);
+          END LOOP;
+        END;
+        $grant_native_read$;
         ALTER TABLE cp6_iteration_review_v1.submissions ADD COLUMN native_ids uuid[] NOT NULL DEFAULT '{}'
           CHECK(cardinality(native_ids)<=3 AND array_position(native_ids,NULL) IS NULL),
           ADD COLUMN registered_oa_round_key text;

@@ -16,43 +16,61 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    [CurrentPermissionPostgresFact]
-    public async Task Wp0519_R1_forward_migration_business_login_reads_freezes_and_recovers_while_registration_commits()
+    // main@365c214e 已登记的最后一项 Core 迁移。
+    private const string ReviewSchemaBeforeNativeIdentity = "20261129070000_ToolAssociationCurrentRoundsV1";
+    private const string ReviewSchemaWithNativeIdentity = "20261129114500_IterationReviewNativeIdentities";
+
+    private static async Task GrantLegacyReviewLogin(Harness h,string login,string password,string submissionReader)
     {
-        var name = await server.CreateIsolatedDatabaseAsync("20261129070000_ToolAssociationCurrentRoundsV1");
-        await using var h = await SeedForDatabase(name);
-        var login = "iter_review_" + Guid.NewGuid().ToString("N");
-        var password = Guid.NewGuid().ToString("N");
+        using var quotes=new NpgsqlCommandBuilder();
+        var principal=quotes.QuoteIdentifier(login);
+        var reader=quotes.QuoteIdentifier(submissionReader);
         // 部署方为隔离库注册普通登录。旧依赖沿用夹具读写权，评审 schema 单列合同授权。
         await h.Db.Database.ExecuteSqlRawAsync($"""
-            CREATE ROLE {login} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
+            CREATE ROLE {principal} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
             DO $$ DECLARE ns text; BEGIN
               FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' LOOP
-                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {login}',ns);
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {principal}',ns);
                 IF ns <> 'cp6_iteration_review_v1' THEN
-                  EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %I TO {login}',ns);
-                  EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {login}',ns);
+                  EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %I TO {principal}',ns);
+                  EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {principal}',ns);
                 END IF;
-                EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {login}',ns);
+                EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {principal}',ns);
               END LOOP;
             END $$;
-            GRANT SELECT,INSERT ON cp6_iteration_review_v1.policies,cp6_iteration_review_v1.submissions,cp6_iteration_review_v1.outbox TO {login};
-            GRANT SELECT ON cp6_iteration_review_v1.delivery TO {login};
-            GRANT EXECUTE ON FUNCTION cp6_iteration_review_v1.ready() TO {login};
-            ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_iteration_review_v1 GRANT SELECT ON TABLES TO {login};
+            GRANT SELECT,INSERT ON cp6_iteration_review_v1.policies,cp6_iteration_review_v1.outbox TO {principal};
+            GRANT INSERT ON cp6_iteration_review_v1.submissions TO {principal};
+            GRANT SELECT ON cp6_iteration_review_v1.submissions TO {reader};
+            GRANT SELECT ON cp6_iteration_review_v1.delivery TO {principal};
+            GRANT EXECUTE ON FUNCTION cp6_iteration_review_v1.ready() TO {principal};
             """);
-        await h.Db.GetService<IMigrator>().MigrateAsync("20261129114500_IterationReviewNativeIdentities");
-        var f = await IterationReviewSetup(h, 1);
+    }
+
+    private static CP6Context ReviewLoginContext(Harness h,string login,string password)
+    {
         var connection = new NpgsqlConnectionStringBuilder(h.Db.Database.GetConnectionString()) {
             Username = login, Password = password, Pooling = false };
         var options = DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(),
             new DatabaseOptions(DatabaseProvider.PostgreSql), connection.ConnectionString);
-        await using var runtime = new CP6Context(options.Options,new TenantContext { CurrentTenantId=h.Tenant });
+        return new CP6Context(options.Options,new TenantContext { CurrentTenantId=h.Tenant });
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0519_R1_forward_migration_business_login_reads_freezes_and_recovers_while_registration_commits()
+    {
+        var name = await server.CreateIsolatedDatabaseAsync(ReviewSchemaBeforeNativeIdentity);
+        await using var h = await SeedForDatabase(name);
+        var login = "iter_review_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        await GrantLegacyReviewLogin(h,login,password,login);
+        await h.Db.GetService<IMigrator>().MigrateAsync(ReviewSchemaWithNativeIdentity);
+        var f = await IterationReviewSetup(h, 1);
+        await using var runtime=ReviewLoginContext(h,login,password);
         await runtime.Database.OpenConnectionAsync();
         Assert.Equal(login, await runtime.Database.SqlQueryRaw<string>("SELECT session_user::text AS \"Value\"").SingleAsync());
         Assert.True(await runtime.Database.SqlQueryRaw<bool>("""
             SELECT current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls AND c.relowner<>r.oid
-              AND has_table_privilege(c.oid,'SELECT') AND NOT has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,MAINTAIN')
+              AND has_table_privilege(c.oid,'SELECT') AND NOT has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
               AND NOT has_function_privilege('cp6_iteration_review_v1.validate()','EXECUTE') AS "Value"
             FROM pg_roles r,pg_class c WHERE r.rolname=current_user AND c.oid='cp6_iteration_review_v1.native_identities'::regclass
             """).SingleAsync());
@@ -91,6 +109,98 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(original.OriginalSnapshot,reread.OriginalSnapshot);
         Assert.Single((await owner.ContextAsync(id)).Submissions);
         output.WriteLine("迁移后由独立业务登录完成上下文、并发送审、包回读和原键恢复；登记表只读。");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0519_R2_main_role_inherits_only_native_select_after_upgrade_and_recovers_original_submission()
+    {
+        var name=await server.CreateIsolatedDatabaseAsync(ReviewSchemaBeforeNativeIdentity);
+        await using var h=await SeedForDatabase(name);
+        Assert.Equal(ReviewSchemaBeforeNativeIdentity,(await h.Db.Database.GetAppliedMigrationsAsync()).Last());
+
+        var suffix=Guid.NewGuid().ToString("N");
+        var login="iter_submit_"+suffix;
+        var reader="评审读者-"+suffix;
+        var observer="iter_outbox_"+suffix;
+        var password=Guid.NewGuid().ToString("N");
+        using var quotes=new NpgsqlCommandBuilder();
+        var readerSql=quotes.QuoteIdentifier(reader);
+        await h.Db.Database.ExecuteSqlRawAsync($"""
+            CREATE ROLE {readerSql} NOLOGIN;
+            CREATE ROLE {observer} NOLOGIN;
+            GRANT USAGE ON SCHEMA cp6_iteration_review_v1 TO {observer};
+            GRANT SELECT ON cp6_iteration_review_v1.outbox TO {observer};
+            GRANT SELECT (id) ON cp6_iteration_review_v1.submissions TO {observer};
+            """);
+        await GrantLegacyReviewLogin(h,login,password,reader);
+        await h.Db.Database.ExecuteSqlRawAsync($"""
+            GRANT SELECT ON cp6_iteration_review_v1.submissions TO {readerSql} WITH GRANT OPTION;
+            GRANT {readerSql} TO {login};
+            """);
+        Task<string[]> OldGrants() => h.Db.Database.SqlQueryRaw<string>("""
+            SELECT c.relname||':'||coalesce(c.relacl::text,'') AS "Value"
+              FROM pg_class c WHERE c.relnamespace='cp6_iteration_review_v1'::regnamespace
+              AND c.relkind='r' AND c.relname<>'native_identities'
+            UNION ALL SELECT 'ready():'||coalesce(proacl::text,'') FROM pg_proc
+              WHERE oid='cp6_iteration_review_v1.ready()'::regprocedure
+            ORDER BY 1
+            """).ToArrayAsync();
+        var before=await OldGrants();
+        Assert.False(await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS(SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+              WHERE d.defaclrole=current_user::regrole AND d.defaclobjtype='r'
+                AND d.defaclnamespace IN (0,'cp6_iteration_review_v1'::regnamespace)
+                AND a.grantee<>d.defaclrole) AS "Value"
+            """).SingleAsync());
+
+        // 同一个普通登录在前滚前已能读取评审包。前滚后的整个送审链继续走这条连接。
+        await using var runtime=ReviewLoginContext(h,login,password);
+        await runtime.Database.OpenConnectionAsync();
+        Assert.True(await runtime.Database.SqlQuery<bool>($"""
+            SELECT current_user=session_user AND session_user={login} AND NOT r.rolsuper AND NOT r.rolbypassrls
+              AND c.relowner<>r.oid AND has_table_privilege(c.oid,'SELECT')
+              AND has_function_privilege('cp6_iteration_review_v1.ready()','EXECUTE')
+              AND to_regclass('cp6_iteration_review_v1.native_identities') IS NULL AS "Value"
+              FROM pg_roles r,pg_class c WHERE r.rolname=current_user AND c.oid='cp6_iteration_review_v1.submissions'::regclass
+            """).SingleAsync());
+        await h.Db.GetService<IMigrator>().MigrateAsync(ReviewSchemaWithNativeIdentity);
+        Assert.Equal(before,await OldGrants());
+
+        // 枚举新表所有非属主 ACL，包括 PUBLIC。只有原评审读者组的一条 SELECT，无转授权。
+        var acl=await runtime.Database.SqlQueryRaw<string>("""
+            SELECT (CASE WHEN a.grantee=0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END)
+                ||':'||a.privilege_type||':'||a.is_grantable::text AS "Value"
+              FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+              WHERE c.oid='cp6_iteration_review_v1.native_identities'::regclass AND a.grantee<>c.relowner
+              ORDER BY 1
+            """).ToArrayAsync();
+        Assert.Equal(new[]{reader+":SELECT:false"},acl);
+        Assert.True(await runtime.Database.SqlQuery<bool>($"""
+            SELECT c.relowner<>current_user::regrole AND has_table_privilege(c.oid,'SELECT')
+              AND NOT has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN,SELECT WITH GRANT OPTION')
+              AND NOT has_table_privilege({observer},c.oid,'SELECT')
+              AND NOT has_function_privilege('cp6_iteration_review_v1.validate()','EXECUTE') AS "Value"
+              FROM pg_class c WHERE c.oid='cp6_iteration_review_v1.native_identities'::regclass
+            """).SingleAsync());
+
+        var f=await IterationReviewSetup(h,1);
+        await RegisterReviewIdentity(h,f,"ROUND","前滚后登记原件");
+        var owner=IterationReviews(h with { Db=runtime },f.Files);
+        var id=f.Context.IterationId;
+        var context=await owner.ContextAsync(id);
+        Assert.Empty(context.Submissions);
+        var command=IterationSubmit(f);
+        var saved=await owner.SubmitAsync(id,context.Etag,command);
+        var detail=await owner.SubmissionAsync(id,saved.Submission!.SubmissionId);
+        Assert.Equal("前滚后登记原件",detail.Package.RoundId);
+        Assert.Equal(saved,(await owner.OperationAsync(command.OperationId,false)).Result);
+        Assert.Equal(saved,await owner.SubmitAsync(id,context.Etag,command));
+        Assert.Single((await owner.ContextAsync(id)).Submissions);
+        await h.Db.Database.ExecuteSqlRawAsync($"REVOKE {readerSql} FROM {login}");
+        Assert.False(await runtime.Database.SqlQueryRaw<bool>("""
+            SELECT has_table_privilege('cp6_iteration_review_v1.native_identities','SELECT') AS "Value"
+            """).SingleAsync());
+        output.WriteLine("365c214e 旧角色前滚：旧 ACL 相同，新表唯一非属主授权为组 SELECT，PUBLIC 零项。原业务登录送审和原键恢复成功，撤销成员关系后失去登记表读权。");
     }
 
     [CurrentPermissionPostgresFact]
