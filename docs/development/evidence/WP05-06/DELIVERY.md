@@ -1,6 +1,8 @@
 # WP05-06 工具规格与实例双 Role 当前关联
 
-状态：**R1 READY-FOR-REVIEW**。Main 线 DEV-2，Owner `CP6-EXEC`，分支 `codex/wp05-06`。初轮基线为 `c585aa980f08a052593b099436eddf3f31f6f9cf`，起点为 `2026-11-29T06:15:20Z`。下文初轮运行记录保留原候选的结果，R1 结论单独登记。
+> 同一 PR 的卡级 DONE 台账候选。生效条件见文末。[PR #1351](https://github.com/GTX537/CP6/pull/1351)
+
+R1 返工移交时为 **READY-FOR-REVIEW**。Main 线 DEV-2，Owner `CP6-EXEC`，分支 `codex/wp05-06`。初轮基线为 `c585aa980f08a052593b099436eddf3f31f6f9cf`，起点为 `2026-11-29T06:15:20Z`。下文初轮运行记录保留原候选的结果，R1 结论单独登记。
 
 ## R1 实现前不变量
 
@@ -255,3 +257,37 @@ CP6.Core/Services/Plm/ToolAssociationContractV1.cs |  13 +-
 ```
 
 WP05-06 READY-FOR-REVIEW
+
+## 总控独立复核
+
+| 轮次 | 结论 | 核对范围与原件 |
+| --- | --- | --- |
+| R1 | FAIL | 首轮候选 `122a2f0e` 有三项阻塞。历史投影附带后续应用回执，40001 耗尽的公开错误码不符，面板原键字段和关闭原操作缺少回归保护。[R1 复核](<D:/CP6-test-artifacts/WP05-06/coord-verify-20261129T111022Z/COORD-VERIFY.md>) |
+| R2 | PASS | 三项阻塞均闭合。隔离 PostgreSQL 18.6 与实际 HTTP 验证历史应用、撤回后的当前证据及 40001 耗尽回滚。面板验证原键字段、同键查询和关闭及无重发。SDK 10.0.404 Release 构建通过，三组各运行一次，零跳过。[R2 复核](<D:/CP6-test-artifacts/WP05-06/coord-verify-r2-20261129T121150Z/COORD-VERIFY.md>) |
+
+| R2 原件 | 通过／执行 | SHA-256 |
+| --- | ---: | --- |
+| [本卡定向 TRX](<D:/CP6-test-artifacts/WP05-06/coord-verify-r2-20261129T121150Z/target/results.trx>) | 28/28 | `65579d15890537d5fd2dd1e5b7071a71f3e4ad0e548d0a65a5eda741992624f0` |
+| [自构 HTTP TRX](<D:/CP6-test-artifacts/WP05-06/coord-verify-r2-20261129T121150Z/custom/results.trx>) | 2/2 | `92f05744f128a7964b223458de80354fd78f5631882c9181c037c9c1560ee09b` |
+| [面板 Vitest JSON](<D:/CP6-test-artifacts/WP05-06/coord-verify-r2-20261129T121150Z/web/vitest.json>) | 34/34 | `a4e7b7d35654df9b04ff63db9b364b306fa29a13e810f1aca0ed0d47df5c49b3` |
+
+总控核对 `dcbf91ea4746f1e2e747550b762af842e32030d5`／树 `ecec074f111b4f76184cbf8be05838cc6575fe3a` 的 7,690 个源码 Git blob，产品候选 `2df4c9df7f7651279d4a0ebb167a6857eac8e418` 相对受验提交只更新 DELIVERY。唯一一次最终全量沿用首轮 `7b09a258`，R1 和 R2 均按上述范围定向。首轮后端 2 项失败、前端 3 项断言失败和 1 项套件加载错误继续按同基线的 PRE_EXISTING 原样登记。首轮 Chrome 跳过项已在同树补验 1/1。[R2 原件与计数](<D:/CP6-test-artifacts/WP05-06/coord-verify-r2-20261129T121150Z/verified-results.json>)
+
+## 有效时间与预算
+
+| 执行轮次 | 有效秒数 | 依据 |
+| --- | ---: | --- |
+| 初轮 | 8,672 | [最终状态 elapsedSeconds](<D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/FINAL-STATE.json>) |
+| R1 返工 | 1,869 | [最终状态 r1Seconds](<D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/FINAL-STATE.json>) |
+
+执行侧累计 **10,541 秒（2 小时 55 分 41 秒）**，以 R1 最终状态的 `cumulativeSeconds` 为准。早前 R1 报告中的 10,515 秒是报告补记截点。L 预算 28,800 秒，余 18,259 秒，新增拆卡 0。计划累计 510,553.051 秒，登记关闭卡 87 张。
+
+## 卡级台账生效
+
+WP05-06 在 PR #1351 登记卡级 DONE。八个直接前置及递归依赖、拆分余卡共 16 项均为 DONE。登记时核实的 `origin/main@11a4a4f1278fa01cec7636f477b2fd042bd5908e` 已由合并提交 `12e018f46453e087b02cbb74331959ab1bf99fac` 纳入候选。PR 合入受保护 `main` 并核对远端同时包含产品候选 `2df4c9df7f7651279d4a0ebb167a6857eac8e418` 与本次台账提交后生效。实际合并 SHA 以 PR 回执为准。[严格前置原件](<D:/CP6-test-artifacts/WP05-06/exec-20261129T113720Z-r1/strict-prerequisites.json>)
+
+前滚迁移 `20261129070000_ToolAssociationCurrentRoundsV1` 已在隔离 PostgreSQL 验证历史原件和授权保留，旧关联的当前状态需要新轮证据。真实库迁移和部署待各自批准。
+
+ENG-TOOL-01 的 `completion_audit` 为 `OPEN_GAPS`。38 条原 AC 中，AC-E08 由本卡模拟通过，AC-E03 复用 WP05-04 的模拟验收并纳入本卡受影响回归，其余 36 条完整场景保持 `NOT_RUN`。工具 Owner 的两条共享必需修订场景保持 `NOT_RUN`，本卡提供关联端正反例，工程冻结侧按 WP05-11／12 接续。共享原 AC AC-PLM-FB01-027 在 ENG-PROD-01 的主缺口和本目标均由 WP05-32 接续。AC-PLM-PG04-A195／A196 暂挂 VER 提供者 WP05-22，补充卡立卡后改挂。[38 条原 AC 与剩余出口](#38-条原-ac-与剩余出口)
+
+本次台账提交保留在本地 `codex/wp05-06`，DEV-2 仍由 `CP6-EXEC` 持有。
