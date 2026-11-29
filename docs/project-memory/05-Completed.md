@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP03-26 工程Case自然槽、准备与新提交](https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md)（DONE），核对时间 `2026-11-28T20:43:00.559311+00:00`。
+- [WP03-19b 活动时间线填页、来源降级与关系解释余项](https://github.com/GTX537/CP6.CRM/blob/a0668698bc1f5cdf43de4da99252e7680f9b5d57/docs/development/evidence/WP03-19b/DELIVERY.md)（DONE），核对时间 `2026-11-29T01:06:22.6601837Z`。
 
 ### 已关闭目标
 
