@@ -17,7 +17,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static OperationsOwnerV1 BomAuthority(Harness h, CP6Context? db = null)
     {
         var catalog = new AuthorizationCatalogStoreV1();
-        foreach (var key in new[] { "plm-engineering-bom", "plm-engineering-routing", "plm-engineering-revision", "plm-engineering-product", "plm-tool-specification", "erp-plate-mold", "uom-profile", "mes-machine", "mes-work-center", "product", "space-site" })
+        foreach (var key in new[] { "plm-engineering-bom", "plm-engineering-routing", "plm-engineering-revision", "plm-engineering-product", "plm-tool-specification", "erp-plate-mold", "uom-profile", "mes-machine", "mes-work-center", "product", "space-site", "plm-configuration-rule", "mes-work-order" })
         { catalog.RegisterScope(key, key, key == "space-site" ? [5] : [1, 2, 3, 4, 5], 5); catalog.RegisterFields(key, []); }
         catalog.Seal(); return new(db ?? h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
     }

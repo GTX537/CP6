@@ -2,13 +2,14 @@ using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
+using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 
 namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringBomOwnerV1(CP6Context db, OperationsOwnerV1 owner,
-    QualitySpecificationAuthorityService? quality = null)
+    QualitySpecificationAuthorityService? quality = null, OperationalCatalogueEvidenceAdapter? catalogue = null)
 {
     private const string Contract = "Main.Plm.EngineeringBom.commands.v1";
     private OperationsOwnerV1 Authority => owner.Owns(db) ? owner : throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
@@ -58,6 +59,7 @@ public sealed partial class EngineeringBomOwnerV1(CP6Context db, OperationsOwner
             Compare("name", left.Body.Name, right.Body.Name); Compare("revisionOrigin", left.Body.RevisionOrigin, right.Body.RevisionOrigin);
             Compare("productRef", left.Body.ProductRef, right.Body.ProductRef); Compare("siteRef", left.Body.SiteRef, right.Body.SiteRef);
             Compare("kind", left.Body.Kind, right.Body.Kind); Compare("routingRef", left.Body.RoutingRef, right.Body.RoutingRef);
+            Compare("materialScope", left.Body.MaterialScope, right.Body.MaterialScope);
             foreach (var occurrence in left.Body.Occurrences.Select(x => x.OccurrenceId).Union(right.Body.Occurrences.Select(x => x.OccurrenceId)).Order())
                 Compare("occurrences/" + occurrence, left.Body.Occurrences.SingleOrDefault(x => x.OccurrenceId == occurrence), right.Body.Occurrences.SingleOrDefault(x => x.OccurrenceId == occurrence));
             Compare("legacy", left.Legacy, right.Legacy);
@@ -96,6 +98,7 @@ public sealed partial class EngineeringBomOwnerV1(CP6Context db, OperationsOwner
             else
             {
                 await a.RequireEngineeringBom(command.BomId, token); previous = await store.Read(command.BomId, null, token);
+                if (previous.Body.MaterialScope != null) await Observe(a, previous, token);
                 if (previous.Reference.Version != command.ExpectedVersion || previous.Etag != command.ExpectedEtag) throw Error("BOM_VERSION_CHANGED", 412);
             }
             await Sources(a, command.Body, true, token);
@@ -132,11 +135,15 @@ public sealed partial class EngineeringBomOwnerV1(CP6Context db, OperationsOwner
     {
         if (original.Actor != a.ActorId || original.Contract != Contract) throw Error("ORIGINAL_OPERATION_FORBIDDEN", 403);
         if (original.State == "CLOSED") throw Error("ORIGINAL_OPERATION_CLOSED", 409);
-        if (input != null && !MainOwnerOperationJournalV1.Matches(original, input)) throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
         var result = JsonSerializer.Deserialize<EngineeringBomResultV1>(original.Result);
-        if (result == null || result.OperationId != id || result.Kind != "ENGINEERING_BOM" || !original.Objects.SequenceEqual(new[] { result.ObjectId })) throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        if (result == null || result.OperationId != id || result.Kind is not ("ENGINEERING_BOM" or "BOM_MATERIAL_APPROVAL" or "BOM_MATERIAL_PIN")
+            || !original.Objects.SequenceEqual(result.WorkOrderId is Guid work ? [result.ObjectId, work] : new[] { result.ObjectId }))
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
         var saved = await Observe(a, await store.Read(result.ObjectId, Revision(result.Version), ct), ct);
         if (saved.Reference.Digest != result.Digest) throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        if (result.Kind != "ENGINEERING_BOM")
+            await DiscloseMaterialDecision(a, store, saved, result, ct);
+        if (input != null && !MainOwnerOperationJournalV1.Matches(original, input)) throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
         return result;
     }
     public Task<EngineeringBomOperationV1> OperationAsync(Guid id, bool close, CancellationToken ct = default)
