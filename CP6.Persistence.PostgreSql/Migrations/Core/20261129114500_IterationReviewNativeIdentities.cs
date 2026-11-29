@@ -33,6 +33,9 @@ public sealed class IterationReviewNativeIdentities : Migration
         DECLARE b jsonb;d text;p bytea;policy_digest text;package jsonb;previous text;frozen jsonb;snapshot jsonb;snapshot_bytes bytea;member jsonb;
                 identity_record record; native jsonb; native_round text; wire_round text; wire_package jsonb; wire_policy jsonb; mapped_ref jsonb;
                 package_original bytea; policy_original bytea; count_ids integer:=0; BEGIN
+          PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+            'cp6_iteration_review_v1/' || NEW.environment_id::text || '/' || NEW.tenant_id::text, 0));
+          IF TG_TABLE_NAME='native_identities' THEN RETURN NEW; END IF;
           IF TG_TABLE_NAME='policies' THEN
             b:=NEW.body::jsonb;
             IF b->>'environmentId' IS DISTINCT FROM NEW.environment_id::text OR b->>'tenantId' IS DISTINCT FROM NEW.tenant_id::text
@@ -134,18 +137,25 @@ public sealed class IterationReviewNativeIdentities : Migration
             IF p IS NULL OR p<>NEW.payload THEN RAISE EXCEPTION 'ITERATION_REVIEW_OUTBOX_INVALID'; END IF;
           END IF; RETURN NEW;
         END $$;
+        CREATE TRIGGER native_identity_register BEFORE INSERT ON cp6_iteration_review_v1.native_identities
+          FOR EACH ROW EXECUTE FUNCTION cp6_iteration_review_v1.validate();
         CREATE OR REPLACE FUNCTION cp6_iteration_review_v1.ready() RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
-          SELECT NOT EXISTS(SELECT FROM (VALUES ('policies'),('submissions'),('outbox')) r(tbl)
-            CROSS JOIN (VALUES ('iteration_review_immutable','cp6_scope_authorization_v1.immutable()',58),
-              ('iteration_review_validate','cp6_iteration_review_v1.validate()',7),('iteration_review_provenance','cp6_iteration_review_v1.provenance()',5)) a(name,fn,typ)
-            WHERE (r.tbl<>'outbox' OR a.typ<>5) AND NOT EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid=to_regclass('cp6_iteration_review_v1.'||r.tbl)
-              AND t.tgname=a.name AND t.tgfoid=to_regprocedure(a.fn) AND t.tgtype=a.typ AND t.tgenabled IN('O','A') AND t.tgqual IS NULL
-              AND (a.typ<>5 OR t.tgdeferrable AND t.tginitdeferred)))
-            AND EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid='cp6_engineering_iteration_v1.versions'::regclass AND t.tgname='iteration_review_stage_complete'
-              AND t.tgfoid='cp6_iteration_review_v1.stage_complete()'::regprocedure AND t.tgtype=5 AND t.tgenabled IN('O','A') AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred)
-            AND EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid=to_regclass('cp6_iteration_review_v1.native_identities')
-              AND t.tgname='native_identity_immutable' AND t.tgfoid='cp6_scope_authorization_v1.immutable()'::regprocedure
-              AND t.tgtype=58 AND t.tgenabled IN('O','A') AND t.tgqual IS NULL);
+          WITH expected(schema_name,table_name,trigger_name,fn_schema,fn_name,kind) AS (
+            SELECT 'cp6_iteration_review_v1',tbl,trg,ns,fn,typ FROM (VALUES ('policies'),('submissions'),('outbox')) r(tbl)
+            CROSS JOIN (VALUES ('iteration_review_immutable','cp6_scope_authorization_v1','immutable',58),
+              ('iteration_review_validate','cp6_iteration_review_v1','validate',7),
+              ('iteration_review_provenance','cp6_iteration_review_v1','provenance',5)) a(trg,ns,fn,typ)
+            WHERE tbl<>'outbox' OR typ<>5
+            UNION ALL VALUES
+              ('cp6_engineering_iteration_v1','versions','iteration_review_stage_complete','cp6_iteration_review_v1','stage_complete',5),
+              ('cp6_iteration_review_v1','native_identities','native_identity_immutable','cp6_scope_authorization_v1','immutable',58),
+              ('cp6_iteration_review_v1','native_identities','native_identity_register','cp6_iteration_review_v1','validate',7))
+          SELECT NOT EXISTS(SELECT FROM expected e WHERE NOT EXISTS(
+            SELECT FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+            JOIN pg_proc f ON f.oid=t.tgfoid JOIN pg_namespace fn ON fn.oid=f.pronamespace
+            WHERE n.nspname=e.schema_name AND c.relname=e.table_name AND t.tgname=e.trigger_name AND t.tgtype=e.kind
+              AND fn.nspname=e.fn_schema AND f.proname=e.fn_name AND f.pronargs=0
+              AND t.tgenabled IN('O','A') AND t.tgqual IS NULL AND (e.kind<>5 OR t.tgdeferrable AND t.tginitdeferred)));
         $$;
         REVOKE ALL ON FUNCTION cp6_iteration_review_v1.validate(), cp6_iteration_review_v1.ready() FROM PUBLIC;
         """);

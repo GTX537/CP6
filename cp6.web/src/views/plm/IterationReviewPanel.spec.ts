@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { EngineeringIterationSnapshot } from '@/api/plm/engineeringIteration'
 import type { CandidateSnapshot } from '@/api/plm/iterationCandidate'
-import type { ReviewContext, ReviewResult, ReviewSubmitCommand } from '@/api/plm/iterationReview'
+import type { ReviewContext, ReviewDetail, ReviewResult, ReviewSubmitCommand } from '@/api/plm/iterationReview'
 const api = vi.hoisted(() => ({ context: vi.fn(), roles: vi.fn(), reviewers: vi.fn(), policy: vi.fn(), submit: vi.fn(), detail: vi.fn(), operation: vi.fn(), scope: vi.fn(), authenticated: true, denied: [] as string[] }))
 vi.mock('@/api/plm/iterationReview', () => ({ iterationReviewApi: api }))
 vi.mock('@/api/plm/engineeringIteration', () => ({ engineeringIterationApi: { scope: api.scope } }))
@@ -41,7 +41,7 @@ let view: VueWrapper | undefined, context: ReviewContext, receipt: ReviewResult 
 const field = (name: string) => view!.get(`[aria-label="${name}"]`)
 const button = (text: string) => view!.findAll('button').find(x => x.text() === text)!
 async function click(text: string) { await button(text).trigger('click'); await flushPromises() }
-async function start() { view = mount(Panel, { props: { iteration: doc, scope } }); await flushPromises() }
+async function start(stubActions = false) { view = mount(Panel, { props: { iteration: doc, scope }, global: { stubs: { IterationReviewActionsPanel: stubActions } } }); await flushPromises() }
 async function submit() { await click('读取项目评审成员'); await field('独立评审人').setValue([guid(5)]); await field('迭代评审依据').setValue('Check all exact candidate originals'); await field('迭代送审原因').setValue('Ready for independent review'); await button('提交迭代评审').trigger('submit'); await flushPromises() }
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'first'); api.authenticated = true; api.denied = []; context = structuredClone(initial); receipt = undefined
@@ -128,4 +128,65 @@ it('明确显示需求已有后继版本并保留本轮冻结输入', async () =
   expect(view!.text()).toContain('需求集已有新版本')
   expect(view!.text()).toContain('输入版本 2')
   expect(api.submit).not.toHaveBeenCalled()
+})
+
+function round(n: number): ReviewDetail['submission'] {
+  return { submissionId: guid(n), roundId: guid(n + 10), iteration: reference, policy: policy.reference,
+    package: { ...reference, owner: 'Main.Plm.IterationReviewPackage.v1', id: guid(n) },
+    snapshotDigest: reference.digest, dispatchState: 'PENDING', businessStage: 'IN_REVIEW', applicationState: 'NOT_RECEIVED' }
+}
+function issue(n: number, revision: string, text: string): ReviewContext['issues'][number] {
+  return { id: guid(n), iterationId: reference.id, submissionId: guid(20), revision, text,
+    target: { kind: 'PROCESS', candidate: null, path: null }, authorId: guid(6), responsibleId: guid(7),
+    dueDate: '2026-12-01', severity: 'BLOCKING', state: 'OPEN', verifiedBy: null, responses: [] }
+}
+function frozenDetail(submission: ReviewDetail['submission'], issues: ReviewDetail['package']['issues']): ReviewDetail {
+  return { requiredReadActions: initial.requiredReadActions, submission, package: { iteration: reference, issues,
+    candidates: [], reviewers: [], reviewBasis: '原轮依据' }, snapshot: { aggregate: { aggregateDigest: reference.digest },
+    binding: { technicalManifestDigest: null } }, originalSnapshot: '{}', originalSubmission: '{}' }
+}
+it.each(['新增', '修订', '移除'] as const)('送审后%s问题时，当前包和旧包各自保留冻结版本', async action => {
+  const old = round(20), current = round(21)
+  const snapshots = [issue(30, '1', '旧轮原文'), issue(30, '2', '本轮原文')]
+  context.submissions = [old, current]
+  context.iteration.body.iteration!.stage = 'IN_REVIEW'
+  context.iteration.body.iteration!.currentReview = { submissionId: current.submissionId, roundId: current.roundId, bindingId: guid(90), package: current.package }
+  context.issues = [snapshots[1]!]
+  api.detail.mockImplementation(async (_: string, id: string) => {
+    const index = id === old.submissionId ? 0 : 1
+    return ok(frozenDetail(context.submissions[index]!, [snapshots[index]!]))
+  })
+  await start(true)
+  expect(view!.find('[aria-label="本次送审包含的问题"]').exists()).toBe(false)
+  if (action === '新增') context.issues.push(issue(31, '1', '后来新增'))
+  if (action === '修订') context.issues = [issue(30, '3', '后来修改')]
+  if (action === '移除') context.issues = []
+  for (const index of [1, 0, 1]) {
+    const buttons = view!.findAll('button').filter(b => b.text() === '查看冻结评审包')
+    await buttons[index]!.trigger('click')
+    await flushPromises()
+    const frozen = view!.get('[aria-label="本次送审包含的问题"]')
+    const changes = view!.get('[aria-label="送审后变化"]').text()
+    expect(frozen.findAll('p').map(p => p.text())).toEqual([`${snapshots[index]!.text} · 版本 ${snapshots[index]!.revision}`])
+    if (action === '新增') {
+      expect(changes).toContain('新增：后来新增 · 版本 1')
+      expect(changes.includes('修订：本轮原文')).toBe(index === 0)
+    } else if (action === '修订') expect(changes).toContain(`修订：后来修改 · 版本 ${index + 1} → 3`)
+    else expect(changes).toContain(`当前集合已移除：${snapshots[index]!.text} · 冻结版本 ${index + 1}`)
+  }
+})
+it('冻结时无问题的包不采用当前新增问题，撤权后清除两份展示', async () => {
+  const submission = round(20)
+  context.submissions = [submission]
+  context.issues = [issue(40, '1', '冻结后新增')]
+  api.detail.mockResolvedValue(ok(frozenDetail(submission, [])))
+  await start(true)
+  await click('查看冻结评审包')
+  expect(view!.get('[aria-label="本次送审包含的问题"]').text()).toContain('此包冻结时没有问题')
+  expect(view!.get('[aria-label="送审后变化"]').text()).toContain('新增：冻结后新增')
+  api.denied = ['quality-specification:query']
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+  await flushPromises()
+  expect(view!.text()).not.toContain('冻结后新增')
+  expect(view!.find('[aria-label="本次送审包含的问题"]').exists()).toBe(false)
 })

@@ -11,7 +11,7 @@ public sealed record IterationReviewPolicyCommandV1(Guid OperationId,string Stat
     [property:JsonRequired] DateTimeOffset EffectiveFrom,[property:JsonRequired] DateTimeOffset EffectiveTo,string Reason);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record IterationReviewSubmitV1(Guid OperationId,EngineeringSourceRefV1 Iteration,Guid IterationEtag,
-    string InputVersion,EngineeringSourceRefV1[] Candidates,EngineeringSourceRefV1 Policy,Guid[] Reviewers,string ReviewBasis,string Reason);
+    string InputVersion,EngineeringSourceRefV1[] Candidates,EngineeringSourceRefV1? Policy,Guid[] Reviewers,string ReviewBasis,string Reason);
 public sealed record IterationReviewAuthorityV1(string Resource,string Action,Guid ActorId,string PermissionVersion,string OrganizationVersion);
 public sealed record IterationReviewPolicyV1(Guid EnvironmentId,Guid TenantId,Guid IterationId,Guid Id,Guid ActorId,
     DateTimeOffset RecordedAt,IterationReviewAuthorityV1[] Authorities,IterationReviewPolicyCommandV1 Body);

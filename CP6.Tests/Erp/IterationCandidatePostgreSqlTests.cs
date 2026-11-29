@@ -148,6 +148,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var checkRef=new EngineeringSourceRefV1(EngineeringSourceCheckValuesV1.Owner,checkData.GetProperty("checkRunId").GetGuid(),"1",checkData.GetProperty("digest").GetString()!);
         var wire=JsonSerializer.Serialize(f.Command with{SourceCheck=checkRef},new JsonSerializerOptions(JsonSerializerDefaults.Web));using var first=await Save(wire);Assert.Equal(HttpStatusCode.OK,first.StatusCode);Assert.True(first.Headers.CacheControl?.NoStore);
         using var replay=await Save(wire);Assert.Equal(await first.Content.ReadAsStringAsync(),await replay.Content.ReadAsStringAsync());
+        using var read=await host.Send(OperationsRequest(cookies,HttpMethod.Get,$"api/iteration-candidates/owner-v1/{f.Command.IterationId}/{f.Command.CandidateId}"));
+        Assert.Equal(HttpStatusCode.OK,read.StatusCode);
+        using var savedJson=JsonDocument.Parse(await read.Content.ReadAsStringAsync());
+        var saved=savedJson.RootElement.GetProperty("data");
+        var patch=f.Command with { Action="REVISE",SourceCheck=checkRef,OperationId=Guid.NewGuid(),
+            ExpectedVersion=saved.GetProperty("reference").GetProperty("version").GetString(),
+            ExpectedEtag=saved.GetProperty("original").GetProperty("etag").GetGuid(),ObjectRefs=f.Check.Original.Input.Components };
+        async Task<HttpResponseMessage> Patch(IterationCandidateCommandV1 input)
+        {
+            using var request=OperationsRequest(cookies,HttpMethod.Patch,$"api/plm/candidates/{input.CandidateId}");
+            request.Content=System.Net.Http.Json.JsonContent.Create(input);
+            return await host.Send(request);
+        }
+        using var mismatch=await Patch(patch with { ObjectRefs=[] });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,mismatch.StatusCode);
+        using var revised=await Patch(patch);
+        Assert.Equal(HttpStatusCode.OK,revised.StatusCode);
+        using var repeated=await Patch(patch);
+        Assert.Equal(await revised.Content.ReadAsStringAsync(),await repeated.Content.ReadAsStringAsync());
         using var bad=await Save(wire[..^1]+",\"tenantId\":\""+Guid.NewGuid()+"\"}");Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
         var menu=await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey=="plm-engineering-iteration");await h.Db.Sys_RoleActions.Where(x=>x.MenuId==menu.MenuId&&x.ActionCode=="query").ExecuteDeleteAsync();
         using var denied=await host.Send(OperationsRequest(cookies,HttpMethod.Get,$"api/iteration-candidates/owner-v1/operations/{f.Command.OperationId}"));Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);

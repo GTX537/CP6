@@ -86,7 +86,7 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
             if(!ReferenceEquals(lease.Database,db) || lease.Transaction!=db.Database.CurrentTransaction?.TransactionId)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
             a.AtCommit(token=>scope.ValidateAsync(lease,token));
             // All candidate writes take the parent fence first, so stage/input changes cannot race adoption.
-            var iteration=await iterations.CandidateSource(a,c.IterationId,original==null,t);
+            var iteration=await iterations.CandidateSource(a,c.IterationId,original==null,t,revisingCandidate:c.Action=="REVISE");
             var s=new IterationCandidateStoreV1(db);await s.Fence(true,t);
             if(original!=null)return await Disclose(a,s,original,c.OperationId,bytes,t);
             if(iteration.Reference!=c.ExpectedIteration || iteration.Etag!=c.ExpectedIterationEtag)throw Error("ITERATION_VERSION_CHANGED",412);
@@ -105,6 +105,8 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
                 if(parent.Reference!=c.ParentCandidate)throw Error("ITERATION_CANDIDATE_REFERENCE_CHANGED",412);
             }
             var source=await checks.CandidateSource(a,c.SourceCheck,t);
+            if(c.ObjectRefs is {} refs && !refs.SequenceEqual(source.Original.Input.Components))
+                throw Error("ITERATION_CANDIDATE_REFERENCE_MISMATCH",422);
             if(c.SourceDecision=="ADOPT_CURRENT" && source.Freshness!="CURRENT")throw Error("ITERATION_CANDIDATE_SOURCE_CHANGED",412);
             if(source.Original.Input.ProductRef!=p.Product)throw Error("ITERATION_CANDIDATE_PRODUCT_MISMATCH",422);
             var definition=new IterationCandidateDefinitionV1(c.Title,c.ChangeSummary,c.Assumptions,c.ParentCandidate,work.Origin.ParentBaselineRef,

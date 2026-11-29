@@ -11,7 +11,7 @@ export interface ReviewContext { hasRequirementSuccessor?: boolean; issues: Revi
 export interface ReviewSubmitCommand { operationId: string; iteration: EngineeringReference; iterationEtag: string; inputVersion: string; candidates: EngineeringReference[]; policy: EngineeringReference; reviewers: string[]; reviewBasis: string; reason: string }
 export interface ReviewResult { operationId: string; iterationId: string; kind: 'POLICY' | 'SUBMIT'; reference: EngineeringReference; submission?: ReviewSubmission | null }
 export interface ReviewOperation { operationId: string; state: 'COMMITTED' | 'CLOSED' | 'UNKNOWN'; result?: ReviewResult | null }
-export interface ReviewDetail { requiredReadActions?: string[]; submission: ReviewSubmission; package: { iteration: EngineeringReference; candidates: CandidateSnapshot[]; reviewBasis: string; reviewers: string[] }; snapshot: { aggregate: { aggregateDigest: string }; binding: { technicalManifestDigest: { value: string } | null } }; originalSnapshot: string; originalSubmission: string }
+export interface ReviewDetail { requiredReadActions?: string[]; submission: ReviewSubmission; package: { iteration: EngineeringReference; issues: Pick<ReviewIssue, 'id' | 'revision' | 'text'>[]; candidates: CandidateSnapshot[]; reviewBasis: string; reviewers: string[] }; snapshot: { aggregate: { aggregateDigest: string }; binding: { technicalManifestDigest: { value: string } | null } }; originalSnapshot: string; originalSubmission: string }
 const root = '/engineering-iterations/owner-v1'
 export const iterationReviewApi = {
   context: (id: string) => http.get<any, EngineeringEnvelope<ReviewContext>>(`${root}/${encodeURIComponent(id)}/review-context`),

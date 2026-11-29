@@ -16,8 +16,12 @@ internal sealed class IterationReviewStoreV1(CP6Context db,Guid environment)
     internal async Task Fence(bool write,CancellationToken ct)
     {
         if(!db.Database.IsNpgsql() || db.Database.CurrentTransaction==null || db.CurrentTenantId==Guid.Empty || environment==Guid.Empty)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
-        const string lockTables = "LOCK TABLE cp6_iteration_review_v1.policies,cp6_iteration_review_v1.submissions,cp6_iteration_review_v1.outbox,cp6_iteration_review_v1.native_identities IN ";
-        await db.Database.ExecuteSqlRawAsync(write ? lockTables+"SHARE ROW EXCLUSIVE MODE" : lockTables+"SHARE MODE",ct);
+        // 与登记及评审写触发器共用环境／租户事务锁。读取原件只需 SELECT。
+        var key = $"cp6_iteration_review_v1/{environment:D}/{db.CurrentTenantId:D}";
+        if (write)
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({key}, 0))", ct);
+        else
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({key}, 0))", ct);
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_iteration_review_v1.ready() AS \"Value\"").SingleAsync(ct))throw Error("ITERATION_REVIEW_STORE_UNAVAILABLE",503);
     }
     private sealed record PolicyRow(string Body,string Digest);

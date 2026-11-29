@@ -4,7 +4,7 @@ namespace CP6.Core.Services.Plm;
 public sealed partial class EngineeringIterationService
 {
     internal bool Owns(CP6.Core.EFDbContext.CP6Context context)=>ReferenceEquals(db,context) && owner.Owns(db) && sets.Owns(db) && documents.Owns(db) && scope.Owns(db);
-    internal async Task<EngineeringIterationSnapshotV1> CandidateSource(OperationsAccessV1 access,Guid id,bool write,CancellationToken ct)
+    internal async Task<EngineeringIterationSnapshotV1> CandidateSource(OperationsAccessV1 access,Guid id,bool write,CancellationToken ct,bool revisingCandidate=false)
     {
         var store=new EngineeringIterationStoreV1(db);await store.Fence(false,ct);
         access.RequireEngineeringIterationFields(write);await access.RequireEngineeringIteration(id,ct);
@@ -13,6 +13,7 @@ public sealed partial class EngineeringIterationService
         if(write)
         {
             var project=await Project(access,store,work.ProjectId,ct);
+            if(revisingCandidate && work.Stage=="IN_REVIEW")throw Error("IMMUTABLE_REVIEW",409);
             if(work.Stage!="IN_DESIGN" || project.State!="ACTIVE")throw Error("ITERATION_CANDIDATE_STAGE_CHANGED",409);
             if(work.HoldState!="NORMAL")throw Error("ITERATION_HELD",409);
             if(access.ActorId!=project.Definition.OwnerId && access.ActorId!=work.Plan.OwnerId)throw Error("ITERATION_MANAGER_REQUIRED",403);

@@ -147,7 +147,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
         var command=OperationsOwnerV1.Freeze(input);Text(command.Reason,true,1000);Text(command.ReviewBasis);
         if(command.Reason.EnumerateRunes().Count()>500)throw Error("ITERATION_REVIEW_REASON_TOO_LONG",400);
         IterationCandidateValuesV1.Reference(command.Iteration,EngineeringIterationValuesV1.Owner);
-        IterationCandidateValuesV1.Reference(command.Policy,PolicyOwner);
+        if (command.Policy != null) IterationCandidateValuesV1.Reference(command.Policy,PolicyOwner);
         if(command.Iteration.Id!=id || command.IterationEtag==Guid.Empty || command.Candidates==null || command.Candidates.Length==0
             || command.Reviewers==null || command.Reviewers.Length is <1 or >1000 || command.Reviewers.Contains(Guid.Empty)
             || command.Reviewers.Distinct().Count()!=command.Reviewers.Length)throw Error("ITERATION_REVIEW_COMMAND_INVALID",400);
@@ -157,6 +157,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
             if(c.Iteration.Reference!=command.Iteration || c.Iteration.Etag!=command.IterationEtag || c.Iteration.Body.Iteration!.InputVersion!=command.InputVersion)throw Error("ITERATION_VERSION_CHANGED",412);
             if(c.Iteration.Body.Iteration!.Stage!="IN_DESIGN" || c.Iteration.Body.Iteration.CurrentReview!=null)throw Error("ITERATION_REVIEW_ALREADY_SUBMITTED",409);
             var exact=await candidates.ReviewCandidates(c.Access,id,command.Candidates,true,true,t);c=c with{Candidates=exact};
+            if (command.Policy == null) throw Error("POLICY_REQUIRED",422);
             var policy=await Policy(c,command.Policy,t);var registration=await Registration(t);await Reviewers(c,command.Reviewers,policy,t);
             var round=Guid.NewGuid();var submission=Guid.NewGuid();var aggregate=Guid.NewGuid();var binding=Guid.NewGuid();var outbox=Guid.NewGuid();
             var identities=await IterationReviewIdentitiesV1.Read(db,registration,c.Iteration.Reference,policy.Reference,null,t);

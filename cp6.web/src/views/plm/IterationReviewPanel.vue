@@ -17,7 +17,7 @@
         <details><summary>查看准确技术来源与差异</summary><pre>{{ candidate.original.definition.technicalSourceOriginal }}</pre><pre>{{ candidate.original.previousChanges }}</pre><pre>{{ candidate.original.parentChanges }}</pre></details>
       </article>
       <p v-if="!ready" role="alert">候选、来源或迭代阶段尚未满足送审条件。</p>
-      <section v-if="context.issues.length"><h3>本次送审包含的问题</h3>
+      <section v-if="!detail && context.iteration.body.iteration?.stage === 'IN_DESIGN' && context.issues.length"><h3>待送审问题</h3>
         <p v-for="issue in context.issues" :key="issue.id">{{ issue.text }} · 版本 {{ issue.revision }}</p>
       </section>
       <h3>评审规则</h3><p v-if="!policy">尚未登记有效评审规则。</p>
@@ -48,6 +48,14 @@
       <h3>送审记录</h3><p v-if="!context.submissions.length">尚未送审。</p>
       <article v-for="s in context.submissions" :key="s.submissionId"><p>已进入评审 · 投递：{{ delivery(s.dispatchState) }}</p><p>{{ applicationStatus(s.applicationState) }}</p><button :disabled="locked" @click="inspect(s.submissionId)">查看冻结评审包</button></article>
       <article v-if="detail"><h3>冻结评审包</h3><p>{{ detail.package.reviewBasis }}</p><p>完整候选：{{ detail.package.candidates.length }} 项</p>
+        <section aria-label="本次送审包含的问题"><h4>本次送审包含的问题</h4>
+          <p v-if="!detail.package.issues.length">此包冻结时没有问题。</p>
+          <p v-for="issue in detail.package.issues" :key="issue.id">{{ issue.text }} · 版本 {{ issue.revision }}</p>
+        </section>
+        <section aria-label="送审后变化"><h4>送审后变化</h4>
+          <p v-if="!issueChanges.length">当前问题与此包冻结时一致。</p>
+          <p v-for="change in issueChanges" :key="change.id">{{ change.description }}</p>
+        </section>
         <dl><dt>评审包摘要</dt><dd>{{ detail.submission.package.digest }}</dd>
           <dt>候选全集摘要</dt><dd>{{ detail.snapshot.aggregate.aggregateDigest }}</dd>
           <dt>技术清单摘要</dt><dd>{{ detail.snapshot.binding.technicalManifestDigest?.value ?? '按各候选清单核对' }}</dd>
@@ -72,6 +80,23 @@ const emit = defineEmits<{ changed: [] }>(), permission = usePermissionStore()
 const can = (action: string) => permission.loaded && permission.has('plm-engineering-iteration:query') && permission.has(`plm-engineering-iteration:${action}`)
 const mayRead = useEngineeringSourcePermissions(reset)
 const context = ref<ReviewContext | null>(null), detail = ref<ReviewDetail | null>(null), busy = ref(false), error = ref(''), notice = ref(''), pending = ref<PendingIterationReview | null>(null)
+const issueChanges = computed(() => {
+  if (!detail.value || !context.value) return []
+  const frozen = new Map(detail.value.package.issues.map(issue => [issue.id, issue]))
+  const changes: { id: string; description: string }[] = []
+  for (const current of context.value.issues) {
+    const before = frozen.get(current.id)
+    if (!before) changes.push({ id: current.id, description: `新增：${current.text} · 版本 ${current.revision}` })
+    else if (before.revision !== current.revision) {
+      changes.push({ id: current.id, description: `修订：${current.text} · 版本 ${before.revision} → ${current.revision}` })
+    }
+    frozen.delete(current.id)
+  }
+  for (const issue of frozen.values()) {
+    changes.push({ id: issue.id, description: `当前集合已移除：${issue.text} · 冻结版本 ${issue.revision}` })
+  }
+  return changes
+})
 const roles = ref<{ roleId: number; roleName: string }[]>([]), reviewers = ref<{ id: string; name: string }[]>([]), selectedReviewers = ref<string[]>([])
 const requirements = ref<(Omit<ReviewRequirement, 'roleId'> & { roleId: number | null })[]>([]), state = ref<'ENABLED' | 'REVOKED'>('ENABLED'), rejectDisposition = ref<'RETURN' | 'REJECT'>('RETURN')
 const from = ref(''), to = ref(''), policyReason = ref(''), basis = ref(''), reason = ref('')
@@ -122,7 +147,17 @@ async function submit() {
   })
 }
 async function recover(close: boolean) { await run(async check => { const value = await resolveIterationReview(props.scope, close, check); check(); await load(check); notice.value = value.state === 'COMMITTED' ? '原评审操作已提交。' : value.state === 'CLOSED' ? '未提交评审操作已结束。' : '原结果仍未知，请继续查询。'; if (value.state === 'COMMITTED') emit('changed') }) }
-async function inspect(id: string) { await run(async check => { detail.value = null; const value = response(await api.detail(props.iteration.reference.id, id)); check(); if (!mayRead(value.requiredReadActions) || value.submission.submissionId !== id || value.package.iteration.id !== props.iteration.reference.id) throw new Error('评审包与当前迭代不一致。'); detail.value = value }) }
+async function inspect(id: string) {
+  await run(async check => {
+    await load(check)
+    if (!context.value?.submissions.some(round => round.submissionId === id)) throw new Error('当前迭代没有此送审记录。')
+    const value = response(await api.detail(props.iteration.reference.id, id))
+    check()
+    if (!mayRead(context.value.requiredReadActions) || !mayRead(value.requiredReadActions) || value.submission.submissionId !== id
+      || value.package.iteration.id !== props.iteration.reference.id) throw new Error('评审包与当前迭代不一致。')
+    detail.value = value
+  })
+}
 function changed() { reset(); if (authenticationCanRead()) void reload() }
 function storage(e: StorageEvent) { if (e.key?.startsWith('cp6_iteration_review_operation_v1:')) { try { syncPending() } catch { context.value = detail.value = null; error.value = '评审原操作记录异常，请保留记录。' } } }
 watch(() => [props.iteration.reference.id, props.iteration.reference.digest, JSON.stringify(props.scope)], changed)
