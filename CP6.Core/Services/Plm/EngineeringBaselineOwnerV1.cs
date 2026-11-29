@@ -55,7 +55,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         else if (v.OutputBinding != null || v.Original.OutputRelationsOriginal != null || v.Original.OutputApplicability == "APPLIES")
             throw Error("ENGINEERING_BASELINE_OUTPUT_BINDING_MISMATCH", 422);
         return v with{SourceStatus=changes.Count==0?"CURRENT":"CHANGED",Changes=changes.Distinct().ToArray(),
-            ReadActions = a.EngineeringReadActions()};
+            ReadActions = a.EngineeringQueryReadActions()};
     }
     public Task<QualitySpecificationScopeV1> ScopeAsync(CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"query",false,
         async(a,t)=>{_ = await Store(a,false,t);return new QualitySpecificationScopeV1(db.CurrentTenantId,a.ActorId,scope.EnvironmentId,runtime.EvidenceMode);},ct);
@@ -85,7 +85,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
                     var reference = candidate.Original.Definition.SourceCheck;
                     if (!observed.ContainsKey(reference)) observed[reference] = await checks.CandidateSource(a, reference, t);
                 }
-            var actions = a.EngineeringReadActions();
+            var actions = a.EngineeringQueryReadActions();
             return choices.Select(choice => choice with
             {
                 ReadActions = actions,
@@ -195,7 +195,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         void Compare(string path,object? l,object? r){if(Hash(Bytes(l!))!=Hash(Bytes(r!)))result.Add(new(path,JsonSerializer.SerializeToElement(l,EngineeringProductStoreV1.Json),JsonSerializer.SerializeToElement(r,EngineeringProductStoreV1.Json)));}
         Compare("composition",x.Original.Revision.Draft,y.Original.Revision.Draft);Compare("manifest",x.Original.Manifest,y.Original.Manifest);
         Compare("review",x.Original.Review,y.Original.Review);Compare("outputRelations",x.Original.OutputRelationsOriginal,y.Original.OutputRelationsOriginal);
-        return new EngineeringBaselineDiffV1(x.Reference,y.Reference,result.ToArray(),a.EngineeringReadActions());
+        return new EngineeringBaselineDiffV1(x.Reference,y.Reference,result.ToArray(),a.EngineeringQueryReadActions());
     },ct);
     public Task<EngineeringBaselineUsageV1[]> WhereUsedAsync(Guid id,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"query",false,async(a,t)=>{
         var s=await Store(a,false,t);await View(a,s,id,t);return new[]{new EngineeringBaselineUsageV1("Main.Plm.EngineeringRevision.v1","COMPLETE_FOR_NATIVE_SUCCESSORS",await s.Successors(id,t),"Only native successor originals are included"),

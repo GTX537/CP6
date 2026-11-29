@@ -155,7 +155,7 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         if (Digest(current.Observed.Items.Where(x => x.Path != "manifest")) != Digest(saved.Items.Where(x => x.Path != "manifest"))) changes.Add("CHECK_FINDINGS_CHANGED");
         if (saved.ActorId == a.ActorId && current.Authority != saved.AuthorityWatermark) changes.Add("AUTHORITY_CHANGED");
         Final(a, saved.Command, current);
-        return new(reference, saved, json, changes.Count == 0 ? "CURRENT" : "STALE", changes.ToArray(), ReadActions: a.EngineeringReadActions());
+        return new(reference, saved, json, changes.Count == 0 ? "CURRENT" : "STALE", changes.ToArray(), ReadActions: a.EngineeringQueryReadActions());
     }
     public Task<EngineeringCheckViewV1> ReadAsync(Guid id, CancellationToken ct = default)
         => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringRevision, "query", false, async (a, t) =>

@@ -29,7 +29,7 @@ public sealed partial class EngineeringManufacturingOwnerV1(CP6Context db, Opera
             var result = new List<EngineeringManufacturingSnapshotV1>();
             foreach (var id in ids)
                 result.Add(await a.EngineeringObservation(async (row, t) =>
-                    (await Observe(row, await store.Read(id, null, t), t)) with { ReadActions = row.EngineeringReadActions() }, token));
+                    (await Observe(row, await store.Read(id, null, t), t)) with { ReadActions = row.EngineeringQueryReadActions() }, token));
             return result.ToArray();
         }, ct);
     }
@@ -40,7 +40,7 @@ public sealed partial class EngineeringManufacturingOwnerV1(CP6Context db, Opera
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringManufacturing, "query", false, async (a, token) =>
         {
             var store = new EngineeringManufacturingStoreV1(db); await store.Fence(false, token); await a.RequireEngineeringManufacturing(id, token);
-            return (await Observe(a, await store.Read(id, selected, token), token)) with { ReadActions = a.EngineeringReadActions() };
+            return (await Observe(a, await store.Read(id, selected, token), token)) with { ReadActions = a.EngineeringQueryReadActions() };
         }, ct);
     }
     public Task<EngineeringManufacturingDiffV1> DiffAsync(Guid id, string before, string after, CancellationToken ct = default)

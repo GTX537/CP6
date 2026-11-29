@@ -54,7 +54,7 @@ public sealed partial class QualitySpecificationAuthorityService(CP6Context db, 
             var result = new List<QualitySpecificationViewV1>();
             foreach (var id in ids)
                 result.Add(await a.EngineeringObservation(async (row, token) =>
-                    (await View(row, s, id, null, token)) with { ReadActions = row.EngineeringReadActions() }, t));
+                    (await View(row, s, id, null, token)) with { ReadActions = row.EngineeringQueryReadActions() }, t));
             return result.ToArray();
         },ct);
     }

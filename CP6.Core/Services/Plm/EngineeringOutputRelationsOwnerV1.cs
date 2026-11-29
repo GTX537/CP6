@@ -51,7 +51,7 @@ public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,Oper
             catch(OrderPriceCorrectionException ex) when(ex.Status is 403 or 412 or 422){missing.Add(ex.Message);}
         }
         return new(v,control.Reference,c,"\"or1-"+control.Reference.Digest+"\"",p,q,missing.Distinct(StringComparer.Ordinal).ToArray(),sources.Downstream,
-            ReadActions: a.EngineeringReadActions());
+            ReadActions: a.EngineeringQueryReadActions());
     }
     private async Task Role(OutputRelationsPolicyInputV1 p,CancellationToken ct)
     {if(!await db.Sys_Roles.AsNoTracking().AnyAsync(x=>x.Enable && x.RoleId==p.RoleId,ct))throw Error("OUTPUT_RELATIONS_PROFESSIONAL_ROLE_UNAVAILABLE",422);}
@@ -108,7 +108,7 @@ public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,Oper
         var left=Revision(before);var right=Revision(after);
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringOutputRelations,"query",false,async(a,t)=>{
             var s=await Store(a,false,t);var x=await View(a,s,id,left,t);var y=await View(a,s,id,right,t);
-            return Changes(x.Version.Original, y.Version.Original, a.EngineeringReadActions(), occurrencesOnly);
+            return Changes(x.Version.Original, y.Version.Original, a.EngineeringQueryReadActions(), occurrencesOnly);
         },ct);
     }
     public sealed record RoleChoice(int RoleId,string RoleName);
