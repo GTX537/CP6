@@ -13,7 +13,11 @@ public sealed partial class ToolAssociationOwnerV1
         ToolAssociationNativeEvidenceV1 Engineering, ToolAssociationNativeEvidenceV1 Physical);
 
     private sealed record ProcessScope(EngineeringSourceRefV1 Routing, Guid[] OccurrenceIds);
-    private static readonly JsonSerializerOptions ScopeJson = new(Json) { AllowDuplicateProperties = false, RespectRequiredConstructorParameters = true };
+    private static readonly JsonSerializerOptions ScopeJson = new(EngineeringProductStoreV1.Json)
+    {
+        AllowDuplicateProperties = false,
+        RespectRequiredConstructorParameters = true
+    };
 
     private static void RequireOperationScope(ToolAssociationScopeV1 scope, EngineeringSourceRefV1 routing,
         Guid occurrenceId, EngineeringRevisionRefV1? configuration)
