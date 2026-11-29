@@ -14,7 +14,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var f = await OutputSetup(h);
-        var routeOwner = Routings(h);
+        var routeOwner = new EngineeringRoutingOwnerV1(h.Db, OutputAuthority(h));
         var route = await routeOwner.ReadAsync(f.Manufacturing.Body.RoutingRef.Id);
         var first = route.Body.Operations[0] with { AlternativeGroup = "SIMULATED-cut" };
         var option = ValidOptions()[0];
@@ -91,8 +91,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         var bomOwner = Boms(h);
         var eb = await bomOwner.ReadAsync(b.EbomRef.Id);
-        var root = await Confirm(b.ProductRef.Id, "R1-ROOT");
-        var mapping = await Confirm(eb.Body.Occurrences[0].ItemRef!.Id, "R1-EXCLUDE");
+        var root = await Confirm(b.ProductRef.Id, "R1ROOT");
+        var mapping = await Confirm(eb.Body.Occurrences[0].ItemRef!.Id, "R1EXCL");
         var excluded = eb.Body.Occurrences[0] with { OccurrenceId = Guid.NewGuid(), Path = "excluded-package", SemanticOrder = 30,
             ItemRef = mapping.Candidate.BusinessRef, RequiredOptions = [ValidOptions()[0]] };
         var scope = new BomMaterialScopeV1(f.Policy.Reference, root.Reference, root.Candidate.BusinessRef!, "B1", "C1",
@@ -126,5 +126,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var withdrawn = await owner.ReadAsync(command.RelationId);
         Assert.Contains("EBOM:ITEM_TECHNICAL_REVISION_REQUIRED:" + excluded.OccurrenceId, withdrawn.Missing);
         Assert.Equal(confirmed.Version.OriginalJson, withdrawn.Version.OriginalJson);
+        Assert.Equal("OUTPUT_RELATIONS_NOT_CURRENT_QUALIFIED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            OutputAuthority(h).ExecuteAsync("plm-engineering-output-relations", "query", false,
+                (access, token) => owner.HoldExact(access, confirmed.Version.Reference, confirmed.ControlReference, token)))).Message);
     }
 }

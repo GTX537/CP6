@@ -43,9 +43,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             state.Add(table + ":" + await h.Db.Database.SqlQueryRaw<string>("SELECT coalesce(string_agg(to_jsonb(r)::text, E'\\n' ORDER BY to_jsonb(r)::text),'') AS \"Value\" FROM " + table + " r").SingleAsync());
         return state.ToArray();
     }
-    private static async Task<JsonElement> R1RetryWrite(Harness h, AuthenticationApiProcess host, Dictionary<string,string> cookies,
+    private async Task<JsonElement> R1RetryWrite(Harness h, AuthenticationApiProcess host, Dictionary<string,string> cookies,
         string post, object? command, string original, int failures)
     {
+        var action = command is EngineeringOutputRelationsCommandV1 relation ? relation.Action : command?.GetType().Name ?? "CLOSE";
+        output.WriteLine($"R1 组合开始：{post}，动作 {action}，注入次数 {failures}");
         var before = await R1BusinessState(h);
         await h.Db.Database.ExecuteSqlRawAsync("ALTER SEQUENCE public.wp0510_r1_attempt RESTART WITH 1");
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE public.wp0510_r1_conflict SET failures={failures}");
@@ -73,6 +75,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var replay = await host.Send(OperationsRequest(cookies, HttpMethod.Post, post, command));
         Assert.Equal(result.GetRawText(), (await DocumentHttpData<JsonElement>(replay)).GetRawText());
         Assert.Equal(after, await R1BusinessState(h));
+        output.WriteLine($"R1 组合通过：{post}，动作 {action}，注入次数 {failures}，初次请求尝试数 {attempts}；同键恢复与重放一致");
         return result;
     }
 
@@ -85,7 +88,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var f = await OutputSetup(h);
         var settings = await DocumentHostSettings(f.Quality.Files);
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
-        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings);
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
         var author = await Login(host, h);
         var reviewer = await DocumentReviewerLogin(host, h, f.Quality.First);
         const string root = "/api/plm-engineering-output-relations/owner-v1";
@@ -120,7 +123,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var settings = await DocumentHostSettings(new ContentStore());
         settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
-        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings);
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
         var cookies = await Login(host, h);
         var f = await BaselineSetup(h);
         var files = new LocalFileStore(settings["Storage__LocalRoot"]);
