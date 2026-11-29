@@ -7,7 +7,7 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 using static CP6.Core.Services.Plm.EngineeringProductStoreV1;
 
 namespace CP6.Core.Services.Plm;
-internal sealed class ToolAssociationStoreV1(CP6Context db)
+internal sealed partial class ToolAssociationStoreV1(CP6Context db)
 {
     internal const string Owner = "Main.Plm.ToolInstanceAssociation.v1";
     internal const string EngineeringOwner = "Main.Plm.ToolInstanceConformance.v1", PhysicalOwner = "Main.Wms.ToolAssociationAdoption.v1";
@@ -25,6 +25,7 @@ internal sealed class ToolAssociationStoreV1(CP6Context db)
                'cp6_tool_association_v1.versions'::regclass,'cp6_tool_association_v1.decisions'::regclass)
               AND tgname LIKE 'tool_association_%' AND tgenabled IN ('O','A') AND NOT tgisinternal
             """).SingleAsync(ct)) throw Error("TOOL_ASSOCIATION_STORE_UNAVAILABLE", 503);
+        await FenceEvidence(write, ct);
         transaction = db.Database.CurrentTransaction;
     }
     private void Require() { if (transaction == null || !ReferenceEquals(transaction, db.Database.CurrentTransaction)) throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503); }

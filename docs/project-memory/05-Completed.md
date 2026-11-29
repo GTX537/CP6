@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-10 配置与逐输出输入工序关系](../development/evidence/WP05-10/DELIVERY.md)（DONE），核对时间 `2026-11-29T09:00:17.665917+00:00`。
+- [WP05-06 工具规格与实例双Role当前关联](../development/evidence/WP05-06/DELIVERY.md)（DONE），核对时间 `2026-11-29T12:35:14.717618+00:00`。
 
 ### 已关闭目标
 
