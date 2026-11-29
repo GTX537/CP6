@@ -53,9 +53,10 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
                 {
                     EngineeringIterationSnapshotV1 value;
                     try { value = await ReadSnapshot(a, s, id, null, t); }
-                    catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 || e.Message == "ENGINEERING_PARENT_CHANGE_OWNER_REQUIRED")
+                    catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 || e.Message is
+                        "ENGINEERING_PARENT_CHANGE_OWNER_REQUIRED" or "ENGINEERING_LEGACY_PRODUCT_MISMATCH" or "ENGINEERING_LEGACY_REFERENCE_CHANGED")
                     {
-                        // 来源不可披露的行不占页面名额。未核实的旧改型也不能阻断同项目的其他迭代。
+                        // 无权披露或无法核实准确出处的旧行不占页面名额。系统故障继续上报。
                         continue;
                     }
                     if (skip > 0) { skip--; continue; }
@@ -146,7 +147,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             if(hold && (document.Body.Contents.Length==0 || document.ContentStatus?.Any(x=>x.Availability!="AVAILABLE")!=false))throw Error("ITERATION_DELIVERABLE_UNAVAILABLE",422);
         }
     }
-    private async Task<EngineeringIterationSnapshotV1> Observe(OperationsAccessV1 a,EngineeringIterationStoreV1 s,EngineeringIterationSnapshotV1 v,CancellationToken ct)
+    private async Task<EngineeringIterationSnapshotV1> Observe(OperationsAccessV1 a,EngineeringIterationStoreV1 s,EngineeringIterationSnapshotV1 v,CancellationToken ct,bool allowIncompleteLegacy=false)
     {
         await a.RequireEngineeringIteration(v.Reference.Id,ct);a.AtCommit(t=>a.RequireEngineeringIteration(v.Reference.Id,t));
         var p=v.Body.Project??await Project(a,s,v.Body.Iteration!.ProjectId,ct);
@@ -155,7 +156,14 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         {
             drift=await Inputs(a,i.Input,false,ct);if(drift!="UNCHANGED")missing.Add("INPUT_SOURCE_"+drift);
             var captured=await CapturedProject(s,i,ct);
-            await RequireOrigin(a, i.Origin, captured.Product, ct);
+            if (allowIncompleteLegacy && i.Origin.Type == "LEGACY_REVIEW" && captured.Product == null)
+            {
+                // 可读的旧原件保留实际来源，不能从历史登记反填当时未采用的产品。
+                await new EngineeringRevisionOwnerV1(db, owner).VerifyLegacyOrigin(a, i.Origin.LegacyRef!, null, ct);
+                missing.Add("ENGINEERING_PRODUCT_REQUIRED");
+                drift = "UNKNOWN";
+            }
+            else await RequireOrigin(a, i.Origin, captured.Product, ct);
             missing.AddRange(await ProjectSources(a,captured,false,ct));
             if(captured.Product!=p.Definition.Product || captured.Site!=p.Definition.Site){if(drift!="UNKNOWN")drift="CHANGED";missing.Add("PROJECT_INPUT_CHANGED");}
             if(drift!="UNKNOWN" && missing.Any(x=>x is "SITE_SOURCE_CHANGED" or "PRODUCT_SOURCE_CHANGED"))drift="CHANGED";
@@ -163,7 +171,23 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         }
         return v with{Missing=missing.Distinct().ToArray(),SourceDrift=drift,Progress=v.Body.Iteration is {} work?EngineeringIterationValuesV1.Progress(work.Tasks):null};
     }
-    public async Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
+    internal static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await execute(); }
+            catch (OrderPriceCorrectionException error) when (
+                error.Message is ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")
+                && error.InnerException is not null and not AggregateException
+                && error.InnerException.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" } conflict)
+            {
+                // PostgreSQL 明确中止了本次事务。回滚失败的聚合异常和连接断开仍走原键查询。
+                ct.ThrowIfCancellationRequested();
+                if (attempt == 2) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, conflict);
+            }
+        }
+    }
+    public Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
     {
         if(input==null || input.OperationId==Guid.Empty || input.ObjectId==Guid.Empty)throw Error("ITERATION_COMMAND_INVALID",400);
         var c=OperationsOwnerV1.Freeze(input);ValidateCommand(c);var bytes=MainOwnerOperationJournalV1.Encode(c);
@@ -171,16 +195,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         var create=c.Action is "CREATE_PROJECT" or "CREATE_ITERATION";
         var action=create?"add":c.Action switch{"START"=>"start","HOLD"=>"hold","RESUME"=>"resume","SUBMIT_TASK"=>"task-submit","CONFIRM_TASK" or "RETURN_TASK"=>"task-confirm",_=>"edit"};
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        // 数据库明确回滚的序列化冲突从原操作键重新领取整笔事务。
-        try { return await ExecuteOnce(); }
-        catch (OrderPriceCorrectionException e) when (e.InnerException is not null and not AggregateException
-            && CP6.Core.Persistence.DatabaseFailureClassifier.Classify(e.InnerException).SqlState == "40001")
-        {
-            ct.ThrowIfCancellationRequested();
-            return await ExecuteOnce();
-        }
-
-        Task<EngineeringIterationResultV1> ExecuteOnce() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>
+        return RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>
         {
             var lease=await scope.AcquireAsync(t);
             if(!ReferenceEquals(lease.Database,db) || lease.Transaction!=db.Database.CurrentTransaction?.TransactionId)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
@@ -203,7 +218,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             var impactCases=c.Action is "CREATE_ITERATION" or "REPLACE_INPUTS"?await CaptureLateImpacts(saved,c.OperationId,a.ActorId,t):null;
             var result=new EngineeringIterationResultV1(c.OperationId,saved.Body.Kind,c.ObjectId,saved.Reference.Version,saved.Reference.Digest,ImpactCases:impactCases);
             await journal.Store(EngineeringIterationValuesV1.Owner,EngineeringIterationValuesV1.Contract,c.OperationId,a.ActorId,bytes,result,[c.ObjectId],new{c.Action,c.Reason,actor=a.ActorId,result},t);return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(EngineeringIterationValuesV1.Owner,c.OperationId,t);return original==null?action:"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(EngineeringIterationValuesV1.Owner,c.OperationId,t);return original==null?action:"query";}),ct);
     }
     private async Task<EngineeringIterationResultV1> Disclose(OperationsAccessV1 a,EngineeringIterationStoreV1 s,MainOwnerOperationJournalV1.Original o,Guid id,byte[]? bytes,CancellationToken ct)
     {
@@ -212,7 +227,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         if(bytes!=null && !MainOwnerOperationJournalV1.Matches(o,bytes))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
         var result=JsonSerializer.Deserialize<EngineeringIterationResultV1>(o.Result);
         if(o.State!="COMMITTED" || result==null || result.OperationId!=id || !o.Objects.SequenceEqual(new[]{result.ObjectId}))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        var value=await Observe(a,s,await s.Read(result.ObjectId,Revision(result.Version),ct),ct);
+        var value=await Observe(a,s,await s.Read(result.ObjectId,Revision(result.Version),ct),ct,allowIncompleteLegacy:true);
         if(value.Reference.Digest!=result.Digest || value.Body.Kind!=result.Kind)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
         if(result.ImpactAssessmentId!=null)
         {
@@ -224,7 +239,8 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
     public Task<EngineeringIterationOperationV1> OperationAsync(Guid id,bool close,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>
+        return close ? RetrySerialization(Execute, ct) : Execute();
+        Task<EngineeringIterationOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>
         {
             a.RequireEngineeringIterationFields(false);var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);
             var j=new MainOwnerOperationJournalV1(db);var o=await j.Read(EngineeringIterationValuesV1.Owner,id,t);

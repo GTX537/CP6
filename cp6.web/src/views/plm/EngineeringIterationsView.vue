@@ -10,7 +10,7 @@
     </section>
     <section v-if="project"><header><h2>{{ project.body.name }} 的迭代</h2><button v-if="can('add') && project.body.project?.state === 'ACTIVE' && project.body.project.definition.ownerId === scope?.actorId" :disabled="locked" @click="newIteration">新建迭代</button></header>
       <button :disabled="locked" @click="open(project.reference.id)">编辑项目</button><button :disabled="busy" @click="children(1)">刷新迭代</button>
-      <table><thead><tr><th>编号 / 名称</th><th>阶段</th><th>暂停状态</th><th>操作</th></tr></thead><tbody><tr v-for="row in iterations" :key="row.reference.id"><td>{{ row.body.number }} / {{ row.body.name }}</td><td>{{ label(row.body.iteration?.stage || '') }}</td><td>{{ label(row.body.iteration?.holdState || '') }}</td><td><button :disabled="locked" @click="open(row.reference.id)">打开迭代</button></td></tr></tbody></table>
+      <table><thead><tr><th>编号 / 名称</th><th>阶段</th><th>暂停状态</th><th>操作</th></tr></thead><tbody><tr v-for="row in iterations" :key="row.reference.id"><td>{{ row.body.number }} / {{ row.body.name }} <span v-if="row.missing.includes('ENGINEERING_PRODUCT_REQUIRED')">{{ label('ENGINEERING_PRODUCT_REQUIRED') }}</span></td><td>{{ label(row.body.iteration?.stage || '') }}</td><td>{{ label(row.body.iteration?.holdState || '') }}</td><td><button :disabled="locked" @click="open(row.reference.id)">打开迭代</button></td></tr></tbody></table>
       <button :disabled="busy || childPage === 1" @click="children(childPage - 1)">上一页迭代</button><button :disabled="busy || iterations.length < 20" @click="children(childPage + 1)">下一页迭代</button>
     </section>
     <section v-if="current || projectDraft || plan"><h2>{{ current ? `${current.body.number} · 版本 ${current.reference.version}` : projectDraft ? '新项目' : '新迭代' }}</h2>
@@ -86,9 +86,49 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import RequirementImpactPanel from './RequirementImpactPanel.vue'
 import { requirementImpactApi, type IterationImpactContext, type ImpactConsumer, type ImpactDecision, type SuccessorDifference } from '@/api/plm/requirementImpact'
 const impact = ref<IterationImpactContext | null>(null), impactDifference = ref<SuccessorDifference | null>(null)
-async function loadImpact() { await run(async check => { if (!current.value) return; impact.value = null; impactDifference.value = null; const value = response(await requirementImpactApi.iteration(current.value.reference.id)); check(); impact.value = value }, () => reads('sets')) }
-async function showImpactDifference(row: ImpactConsumer) { await run(async check => { if (!row.case) return; impactDifference.value = null; const value = response(await requirementImpactApi.difference(row.case.candidate.id, row.case.adopted.version, row.case.candidate.version)); check(); impactDifference.value = value }, () => reads('sets')) }
-async function assessImpact(row: ImpactConsumer, decision: ImpactDecision, reason: string) { await run(async check => { if (!scope.value || !impact.value || !row.case || pending.value) return; const context = impact.value, selected = row.case; const result = await saveEngineeringIteration(scope.value, context.iteration.id, check, operationId => requirementImpactApi.assess({ operationId, caseId: selected.id, iteration: context.iteration, expectedAssessmentId: selected.assessment?.id ?? null, decision, reason })); check(); if (result.result) { const value = response(await requirementImpactApi.iteration(context.iteration.id)); check(); impact.value = value; notice.value = '已登记影响评估；当前需求输入保持原准确版本。' } }, () => reads('sets')) }
+function requireImpactSources<T extends IterationImpactContext | SuccessorDifference>(value: T, root: string): T {
+  if (reads('sets') && canReadSource(value.requiredReadActions, root)) return value
+  impact.value = null
+  impactDifference.value = null
+  throw new Error('当前无权读取本次影响结果的准确来源。')
+}
+async function refreshImpact(id: string, check: () => void) {
+  impact.value = null
+  impactDifference.value = null
+  const value = response(await requirementImpactApi.iteration(id))
+  check()
+  impact.value = requireImpactSources(value, 'plm-engineering-iteration:query')
+}
+async function loadImpact() {
+  await run(async check => {
+    if (current.value) await refreshImpact(current.value.reference.id, check)
+  }, () => reads('sets'))
+}
+async function showImpactDifference(row: ImpactConsumer) {
+  await run(async check => {
+    if (!row.case || !impact.value) return
+    requireImpactSources(impact.value, 'plm-engineering-iteration:query')
+    impactDifference.value = null
+    const value = response(await requirementImpactApi.difference(row.case.candidate.id, row.case.adopted.version, row.case.candidate.version))
+    check()
+    requireImpactSources(impact.value, 'plm-engineering-iteration:query')
+    impactDifference.value = requireImpactSources(value, 'plm-requirement-set:query')
+  }, () => reads('sets'))
+}
+async function assessImpact(row: ImpactConsumer, decision: ImpactDecision, reason: string) {
+  await run(async check => {
+    if (!scope.value || !impact.value || !row.case || pending.value) return
+    const context = requireImpactSources(impact.value, 'plm-engineering-iteration:query'), selected = row.case
+    const result = await saveEngineeringIteration(scope.value, context.iteration.id, check, operationId =>
+      requirementImpactApi.assess({ operationId, caseId: selected.id, iteration: context.iteration,
+        expectedAssessmentId: selected.assessment?.id ?? null, decision, reason }))
+    check()
+    if (result.result) {
+      await refreshImpact(context.iteration.id, check)
+      notice.value = '已登记影响评估。当前需求输入保持原准确版本。'
+    }
+  }, () => reads('sets') && can('impact-assess'))
+}
 
 import IterationReviewPanel from './IterationReviewPanel.vue'
 import { revisionApi, type LegacyReference } from '@/api/plm/engineeringRevisions'
@@ -203,7 +243,7 @@ async function download(d: DocumentSnapshot, occurrence: string) { await run(asy
 async function readHistory() { await run(async check => { if (!current.value) return; history.value = null; const value = response(await api.read(current.value.reference.id, historyVersion.value)); check(); history.value = requireSnapshot(value) }, () => can('query')) }
 function invalidate() { generation++; busy.value = false; error.value = ''; clearPrivate() }
 watch(() => [permission.loaded, can('query')], () => { if (!can('query')) invalidate() }, { flush: 'sync' })
-watch(() => permission.actionKeys, () => { if (scope.value) invalidate() }, { flush: 'sync' })
+watch(() => permission.actionKeys, () => { if (scope.value) invalidate() }, { flush: 'sync', deep: true })
 onMounted(() => { window.addEventListener(AUTH_EVENT, invalidate); window.addEventListener(authorityEvent, invalidate); void reload() })
 onBeforeUnmount(() => { live = false; generation++; window.removeEventListener(AUTH_EVENT, invalidate); window.removeEventListener(authorityEvent, invalidate) })
 </script>

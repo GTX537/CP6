@@ -23,8 +23,9 @@ public sealed partial class EngineeringIterationService
     private Task<EngineeringIterationSnapshotV1> ReadSnapshot(OperationsAccessV1 root, EngineeringIterationStoreV1 store,
         Guid id, long? version, CancellationToken ct) => root.EngineeringObservation(async (access, token) =>
     {
-        var value = await Observe(access, store, await store.Read(id, version, token), token);
-        var result = value.Body.Iteration is null ? null : await ReadVerification(access, value, token);
+        var value = await Observe(access, store, await store.Read(id, version, token), token, allowIncompleteLegacy: true);
+        var result = value.Body.Iteration is null ? null : value.Missing.Contains("ENGINEERING_PRODUCT_REQUIRED")
+            ? new IterationVerificationV1("UNKNOWN", null) : await ReadVerification(access, value, token);
         // 每行只携带本次实际读取所需的动作键，来源的对象/字段及最终授权仍由原 Owner 核对。
         return value with { Verification = result, RequiredReadActions = access.EngineeringReadActions() };
     }, ct);

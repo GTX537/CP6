@@ -85,11 +85,11 @@ public sealed partial class EngineeringRevisionOwnerV1
         }, ct, readOnlyAuthorityFence: !close);
     }
 
-    internal async Task VerifyLegacyOrigin(OperationsAccessV1 access, EngineeringSourceRefV1 reference, EngineeringProductRefV1 product, CancellationToken ct)
+    internal async Task VerifyLegacyOrigin(OperationsAccessV1 access, EngineeringSourceRefV1 reference, EngineeringProductRefV1? product, CancellationToken ct)
     {
         var query = await access.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
         var evidence = await ReadLegacy(query, reference.Id, ct);
         if (evidence.Reference != reference) throw Error("ENGINEERING_LEGACY_REFERENCE_CHANGED", 412);
-        if (evidence.Original.Registration.Product.Id != product.Id) throw Error("ENGINEERING_LEGACY_PRODUCT_MISMATCH", 422);
+        if (product != null && evidence.Original.Registration.Product.Id != product.Id) throw Error("ENGINEERING_LEGACY_PRODUCT_MISMATCH", 422);
     }
 }

@@ -26,7 +26,10 @@ internal sealed partial class OperationsAccessV1
         Authorities.AddRange(observation.Authorities);
         return result;
     }
-    internal string[] EngineeringReadActions() => Authorities.Select(a => $"{a.Resource}:{a.Action}")
+    // 权限存储使用菜单动作键。ERP 单位、产品、币种和订单的菜单名带 erp- 前缀。
+    internal string[] EngineeringReadActions() => Authorities.Select(a => a.Resource is
+        OperationsOwnerV1.UomProfile or OperationsOwnerV1.Product or OperationsOwnerV1.CurrencyPolicy or "order"
+        ? $"erp-{a.Resource}:{a.Action}" : $"{a.Resource}:{a.Action}")
         .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
     internal string EngineeringAuthorityWatermark() => CP6.Core.Services.Plm.EngineeringSourceCheckValuesV1.Digest(

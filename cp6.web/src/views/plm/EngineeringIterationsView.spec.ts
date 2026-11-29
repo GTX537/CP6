@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 const f = vi.hoisted(() => ({ scope: vi.fn(), list: vi.fn(), creationContext: vi.fn(), read: vi.fn(), save: vi.fn(), operation: vi.fn(), members: vi.fn(), sites: vi.fn(), readLegacy: vi.fn(), setList: vi.fn(), setRead: vi.fn(), documentList: vi.fn(), documentRead: vi.fn(), download: vi.fn(), authenticated: true, denied: [] as string[] }))
+const impacts = vi.hoisted(() => ({ iteration: vi.fn(), difference: vi.fn(), assess: vi.fn() }))
+vi.mock('@/api/plm/requirementImpact', async original => ({ ...await original<any>(), requirementImpactApi: impacts }))
 vi.mock('@/api/plm/engineeringIteration', async original => ({ ...await original<any>(), engineeringIterationApi: f }))
 vi.mock('@/api/plm/requirementSet', () => ({ requirementSetApi: { list: f.setList, read: f.setRead } }))
 vi.mock('@/api/plm/controlledDocument', () => ({ documentApi: { list: f.documentList, read: f.documentRead, download: f.download } }))
@@ -22,6 +24,18 @@ const button = (text: string) => view!.findAll('button').find(x => x.text() === 
 async function click(text: string) { await button(text).trigger('click'); await flushPromises() }
 async function start() { view = mount(Page); await flushPromises() }
 async function openIteration() { await start(); await click('打开项目'); await click('打开迭代') }
+const setActions = ['plm-requirement-set:query', 'plm-engineering-requirement:query']
+function impactResult(extra: string[] = [], name = '已核对的影响') {
+  const adopted = set().reference, candidate = { ...adopted, version: '2' }
+  return { requiredReadActions: ['plm-engineering-iteration:query', ...setActions, ...extra], iteration: value.reference,
+    cases: [{ name, iteration: value.reference, adopted, inputVersion: '2', planVersion: '3', state: 'PENDING',
+      case: { id: id(39), adopted, candidate, recordedAt: '2026-11-29' } }] }
+}
+function differenceResult(extra: string[] = []) {
+  const before = set().reference
+  return { requiredReadActions: [...setActions, ...extra], before, after: { ...before, version: '2' },
+    changes: [{ requirementId: null, area: 'SET', item: 'name', change: 'CHANGED', before: '"原版名称"', after: '"后继独有差异"' }] }
+}
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'first'); f.authenticated = true; f.denied = []; value = iteration()
   f.scope.mockResolvedValue(ok(scope)); f.list.mockImplementation((kind: string) => Promise.resolve(ok(kind === 'PROJECT' ? [project()] : [value])))
@@ -165,4 +179,63 @@ it('历史复核只采用已从原 Owner 读回且属于该产品的准确引用
   await button('创建迭代').trigger('submit')
   await flushPromises()
   expect(f.save.mock.calls[0]![0].origin).toEqual({ type: 'LEGACY_REVIEW', legacyRef: evidence })
+})
+
+for (const stage of ['影响', '差异', '评估后刷新'] as const) {
+  it.each(['erp-uom-profile:query', 'plm-controlled-document:query'])(
+    `${stage}响应返回时逐结果复核后继独有读权 %s`, async key => {
+      await openIteration()
+      let finish!: (result: unknown) => void
+      const delayed = new Promise(resolve => { finish = resolve })
+      if (stage !== '影响') {
+        impacts.iteration.mockResolvedValueOnce(ok(impactResult()))
+        await click('核对后继影响')
+        expect(view!.text()).toContain('已核对的影响')
+      }
+      if (stage === '差异') {
+        impacts.difference.mockReturnValueOnce(delayed)
+        await click('查看准确前后差异')
+        expect(impacts.difference).toHaveBeenCalledOnce()
+      } else {
+        impacts.iteration.mockReturnValueOnce(delayed)
+        if (stage === '影响') await click('核对后继影响')
+        else {
+          impacts.assess.mockImplementation(async c => ok({ operationId: c.operationId, objectId: value.reference.id,
+            kind: 'ITERATION', version: value.reference.version, digest: value.reference.digest }))
+          await click('评估此迭代影响')
+          await view!.get('[aria-label="影响评估依据"]').setValue('已核对原输入')
+          await button('登记影响评估').trigger('submit')
+          await flushPromises()
+          await click('确认评估')
+          expect(impacts.assess).toHaveBeenCalledOnce()
+          expect(impacts.iteration).toHaveBeenCalledTimes(2)
+        }
+      }
+      f.denied = [key]
+      finish(ok(stage === '差异' ? differenceResult([key]) : impactResult([key], '后继独有影响')))
+      await flushPromises()
+      expect(view!.get('[role="alert"]').text()).toContain('无权读取本次影响结果')
+      for (const item of ['后继独有影响', '后继独有差异', '已核对的影响']) expect(view!.text()).not.toContain(item)
+    })
+}
+
+it('权限版本事件清除已显示的影响和差异，重新获权后也丢弃旧请求', async () => {
+  await openIteration()
+  const key = 'erp-uom-profile:query'
+  impacts.iteration.mockResolvedValueOnce(ok(impactResult([key])))
+  await click('核对后继影响')
+  impacts.difference.mockResolvedValueOnce(ok(differenceResult([key])))
+  await click('查看准确前后差异')
+  expect(view!.text()).toContain('后继独有差异')
+  let finish!: (result: unknown) => void
+  impacts.difference.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await click('查看准确前后差异')
+  f.denied = [key]
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+  await flushPromises()
+  expect(view!.text()).not.toContain('已核对的影响')
+  f.denied = []
+  finish(ok(differenceResult([key])))
+  await flushPromises()
+  expect(view!.text()).not.toContain('后继独有差异')
 })

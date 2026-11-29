@@ -75,7 +75,7 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
         Command(input);var c=OperationsOwnerV1.Freeze(input);var bytes=MainOwnerOperationJournalV1.Encode(c);
         if(bytes.Length>2097152)throw Error("ITERATION_CANDIDATE_SIZE_LIMIT",400);
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"candidate-write",true,async(a,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"candidate-write",true,async(a,t)=>{
             var lease=await scope.AcquireAsync(t);
             if(!ReferenceEquals(lease.Database,db) || lease.Transaction!=db.Database.CurrentTransaction?.TransactionId)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
             a.AtCommit(token=>scope.ValidateAsync(lease,token));
@@ -112,7 +112,7 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
             await Observe(a,saved,t);
             var result=new IterationCandidateResultV1(c.OperationId,c.IterationId,c.CandidateId,saved.Reference.Version,saved.Reference.Digest);
             await journal.Store(IterationCandidateValuesV1.Owner,Contract,c.OperationId,a.ActorId,bytes,result,[c.IterationId,c.CandidateId],new{c.Action,c.Reason,a.ActorId,result},t);return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(IterationCandidateValuesV1.Owner,c.OperationId,t);return original==null?"candidate-write":"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(IterationCandidateValuesV1.Owner,c.OperationId,t);return original==null?"candidate-write":"query";}),ct);
     }
     private async Task<IterationCandidateResultV1> Disclose(OperationsAccessV1 a,IterationCandidateStoreV1 s,MainOwnerOperationJournalV1.Original o,Guid id,byte[]? bytes,CancellationToken ct)
     {
@@ -127,7 +127,8 @@ public sealed partial class IterationCandidateService(CP6Context db,OperationsOw
     public Task<IterationCandidateOperationV1> OperationAsync(Guid id,bool close,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
+        return close ? EngineeringIterationService.RetrySerialization(Execute,ct) : Execute();
+        Task<IterationCandidateOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
             await scope.Root(t);a.RequireEngineeringIterationFields(false);var journal=new MainOwnerOperationJournalV1(db);var o=await journal.Read(IterationCandidateValuesV1.Owner,id,t);
             if(o!=null)
             {

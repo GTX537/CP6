@@ -32,11 +32,12 @@ public sealed partial class EngineeringIterationService
             var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);var v=await Observe(a,s,await s.Read(id,null,t),t);
             if(v.Body.Iteration==null)throw Error("ITERATION_REQUIRED",422);
             var cases=await ImpactCases(v,t);var source=await a.SourceAsync(OperationsOwnerV1.RequirementSet,t);
-            foreach(var candidate in cases.Select(c=>c.Case!.Candidate).Distinct())await sets.ReviewSource(source,candidate,false,t);
             var withdrawals=await new IterationWithdrawalInboxV1(db).Read(id,null,t);
-            foreach(var original in withdrawals.Select(x=>x.Intent.Candidate).Distinct())
+            var originals = cases.SelectMany(row => new[] { row.Case!.Candidate, row.Case.Adopted })
+                .Concat(withdrawals.SelectMany(row => new[] { row.Intent.Candidate, row.Intent.Adoption.Adopted }));
+            foreach(var original in originals.Distinct())
                 await sets.ReviewSource(source,original,false,t);
-            return new IterationImpactContextV1(v.Reference,cases,withdrawals);
+            return new IterationImpactContextV1(v.Reference,cases,withdrawals,a.EngineeringReadActions());
         },ct);
     }
     public Task<EngineeringIterationResultV1> AssessImpactAsync(IterationImpactAssessmentCommandV1 input,CancellationToken ct=default)
@@ -49,7 +50,7 @@ public sealed partial class EngineeringIterationService
         Revision(input.Iteration.Version);
         var c=OperationsOwnerV1.Freeze(input);var bytes=MainOwnerOperationJournalV1.Encode(c);
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"impact-assess",true,async(a,t)=>
+        return RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"impact-assess",true,async(a,t)=>
         {
             var lease=await scope.AcquireAsync(t);a.AtCommit(token=>scope.ValidateAsync(lease,token));
             var s=new EngineeringIterationStoreV1(db);await s.Fence(true,t);
@@ -67,6 +68,6 @@ public sealed partial class EngineeringIterationService
             var result=new EngineeringIterationResultV1(c.OperationId,v.Body.Kind,v.Reference.Id,v.Reference.Version,v.Reference.Digest,c.OperationId);
             await journal.Store(EngineeringIterationValuesV1.Owner,EngineeringIterationValuesV1.Contract,c.OperationId,a.ActorId,bytes,result,[v.Reference.Id],
                 new{action="REQUIREMENT_IMPACT_ASSESS",c.CaseId,c.Decision,c.Reason,actor=a.ActorId,result},t);return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(EngineeringIterationValuesV1.Owner,c.OperationId,t);return original==null?"impact-assess":"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(EngineeringIterationValuesV1.Owner,c.OperationId,t);return original==null?"impact-assess":"query";}),ct);
     }
 }
