@@ -4,7 +4,7 @@ namespace CP6.Core.Services.Plm;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record IterationMilestoneV1(Guid Id,string Name,string Criterion,DateOnly DueDate);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record IterationProjectInputV1(string Name,Guid OwnerId,Guid[] Members,EngineeringSourceRefV1? Site,
+public sealed record IterationProjectInputV1(string Name,Guid? OwnerId,Guid[] Members,EngineeringSourceRefV1? Site,
     EngineeringProductRefV1? Product,string Objective,DateOnly? StartDate,DateOnly? EndDate,IterationMilestoneV1[] Milestones);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record IterationPlanV1(string Name,Guid OwnerId,string Goal,DateOnly StartDate,DateOnly EndDate);
@@ -43,7 +43,13 @@ public sealed record EngineeringIterationBodyV1(string Kind,string Name,string N
 public sealed record IterationProgressV1(string ConfirmedWeight,string PlannedWeight,string? Percent);
 public sealed record EngineeringIterationSnapshotV1(Guid TenantId,EngineeringSourceRefV1 Reference,Guid Etag,bool IsCurrent,
     EngineeringIterationBodyV1 Body,Guid AuthorId,Guid ActorId,string? ParentVersion,string Reason,DateTimeOffset RecordedAt,
-    string OriginalJson,string[] Missing,string SourceDrift="NOT_APPLICABLE",IterationProgressV1? Progress=null);
+    string OriginalJson,string[] Missing,string SourceDrift="NOT_APPLICABLE",IterationProgressV1? Progress=null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public IterationVerificationV1? Verification { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RequiredReadActions { get; init; }
+}
 public sealed record EngineeringIterationResultV1(Guid OperationId,string Kind,Guid ObjectId,string Version,string Digest,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? ImpactAssessmentId=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid[]? ImpactCases=null);

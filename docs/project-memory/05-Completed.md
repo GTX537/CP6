@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-09 版本化BOM、材料替代与有效性](../development/evidence/WP05-09/DELIVERY.md)（DONE），核对时间 `2026-11-29T02:45:39.798926+00:00`。
+- [WP05-18 工程项目、迭代输入与任务确认](../development/evidence/WP05-18/DELIVERY.md)（DONE），核对时间 `2026-11-29T05:55:54.867832+00:00`。
 
 ### 已关闭目标
 

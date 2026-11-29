@@ -140,7 +140,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
             || command.Reviewers==null || command.Reviewers.Length is <1 or >1000 || command.Reviewers.Contains(Guid.Empty)
             || command.Reviewers.Distinct().Count()!=command.Reviewers.Length)throw Error("ITERATION_REVIEW_COMMAND_INVALID",400);
         Revision(command.InputVersion);
-        return Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
             Match(c,etag);
             if(c.Iteration.Reference!=command.Iteration || c.Iteration.Etag!=command.IterationEtag || c.Iteration.Body.Iteration!.InputVersion!=command.InputVersion)throw Error("ITERATION_VERSION_CHANGED",412);
             if(c.Iteration.Body.Iteration!.Stage!="IN_DESIGN" || c.Iteration.Body.Iteration.CurrentReview!=null)throw Error("ITERATION_REVIEW_ALREADY_SUBMITTED",409);
@@ -175,7 +175,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
                 if(await Registration(token)!=registration)throw Error("ITERATION_REVIEW_REGISTRATION_CHANGED",412);
             });
             return new(command.OperationId,id,"SUBMIT",new(SubmissionOwner,submission,"1",row.Digest),await c.Store.View(row,t));
-        },ct);
+        },ct),ct);
     }
     private async Task<IterationReviewSubmissionV1> View(IterationReviewStoreV1 store,SubmissionRow row,string businessStage,CancellationToken ct)
     {
@@ -213,7 +213,8 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
     public Task<IterationReviewOperationV1> OperationAsync(Guid id,bool close,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
+        return close ? EngineeringIterationService.RetrySerialization(Execute,ct) : Execute();
+        Task<IterationReviewOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
             await scope.Root(t);a.RequireEngineeringIterationFields(false);var j=new MainOwnerOperationJournalV1(db);var original=await j.Read(Journal,id,t);
             if(original!=null)
             {

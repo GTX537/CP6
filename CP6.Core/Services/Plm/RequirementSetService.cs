@@ -25,15 +25,21 @@ public sealed partial class RequirementSetService(CP6Context db,OperationsOwnerV
             if(kind!=null)rows=rows.Where(x=>x.Kind==kind);if(!string.IsNullOrEmpty(search))rows=rows.Where(x=>x.Name.Contains(search));
             var ids=await rows.OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip((page-1)*20).Take(20).Select(x=>x.Id).ToArrayAsync(t);
             var result=new List<RequirementSetSnapshotV1>();
-            foreach(var id in ids)result.Add(await Observe(a,s,await s.Read(id,null,t),t));return result.ToArray();
+            foreach(var id in ids)result.Add(await ReadSnapshot(a,s,id,null,t));return result.ToArray();
         },ct);
     }
     public Task<RequirementSetSnapshotV1> ReadAsync(Guid id,string? version=null,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("REQUIREMENT_SET_IDENTITY_INVALID",400);var v=version==null?(long?)null:Revision(version);
         return Authority.ExecuteAsync(OperationsOwnerV1.RequirementSet,"query",false,async(a,t)=>
-        {var s=new RequirementSetStoreV1(db);await s.Fence(false,t);await a.RequireRequirementSet(id,t);return await Observe(a,s,await s.Read(id,v,t),t);},ct);
+        {var s=new RequirementSetStoreV1(db);await s.Fence(false,t);await a.RequireRequirementSet(id,t);return await ReadSnapshot(a,s,id,v,t);},ct);
     }
+    private Task<RequirementSetSnapshotV1> ReadSnapshot(OperationsAccessV1 root, RequirementSetStoreV1 store,
+        Guid id, long? revision, CancellationToken ct) => root.EngineeringObservation(async (access, token) =>
+    {
+        var value = await Observe(access, store, await store.Read(id, revision, token), token);
+        return value with { RequiredReadActions = access.EngineeringReadActions() };
+    }, ct);
     private async Task<RequirementSetSnapshotV1> Observe(OperationsAccessV1 a,RequirementSetStoreV1 s,RequirementSetSnapshotV1 value,CancellationToken ct,bool hold=false)
     {
         await a.RequireRequirementSet(value.Reference.Id,ct);a.AtCommit(t=>a.RequireRequirementSet(value.Reference.Id,t));

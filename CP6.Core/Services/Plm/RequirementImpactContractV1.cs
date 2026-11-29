@@ -23,7 +23,9 @@ public sealed record RequirementImpactContextV1(EngineeringSourceRefV1 Candidate
     RequirementUseV1[]? OtherAdoptions=null,RequirementImpactDispatchV1[]? Dispatches=null,RequirementHandoffViewV1[]? Handoffs=null,
     RequirementUseV1[]? CurrentIterationUses=null);
 public sealed record IterationImpactContextV1(EngineeringSourceRefV1 Iteration,RequirementImpactConsumerV1[] Cases,
-    RequirementHandoffViewV1[]? WithdrawalRequests=null);
+    RequirementHandoffViewV1[]? WithdrawalRequests=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? RequiredReadActions=null);
 public sealed record RequirementSuccessorChangeV1(Guid? RequirementId,string Area,string Item,string Change,string? Before,string? After);
 public sealed record RequirementSuccessorDifferenceV1(EngineeringSourceRefV1 Before,EngineeringSourceRefV1 After,
-    RequirementSuccessorChangeV1[] Changes);
+    RequirementSuccessorChangeV1[] Changes,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string[]? RequiredReadActions=null);

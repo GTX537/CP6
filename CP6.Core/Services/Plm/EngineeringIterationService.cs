@@ -10,9 +10,9 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringIterationService(CP6Context db,OperationsOwnerV1 owner,RequirementSetService sets,
-    ControlledDocumentOwnerV1 documents,ScopeAuthorizationFenceV1 scope)
+    ControlledDocumentOwnerV1 documents,ScopeAuthorizationFenceV1 scope, IterationVerificationSourceV1? verification = null)
 {
-    private OperationsOwnerV1 Authority=>owner.Owns(db) && sets.Owns(db) && documents.Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
+    private OperationsOwnerV1 Authority=>Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task<EngineeringSiteChoiceV1[]> SitesAsync(string search="",CancellationToken ct=default)
     {
         if(search==null || search.Length>100)throw Error("ITERATION_QUERY_INVALID",400);
@@ -42,15 +42,36 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);var rows=a.EngineeringIterations();
             if(kind!=null)rows=rows.Where(x=>x.Kind==kind);if(projectId!=null)rows=rows.Where(x=>x.ProjectId==projectId);
             if(!string.IsNullOrEmpty(search))rows=rows.Where(x=>x.Name.Contains(search));
-            var ids=await rows.OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip((page-1)*20).Take(20).Select(x=>x.Id).ToArrayAsync(t);
-            var result=new List<EngineeringIterationSnapshotV1>();foreach(var id in ids)result.Add(await Observe(a,s,await s.Read(id,null,t),t));return result.ToArray();
+            var ordered = s.RecentlyUpdated(rows);
+            const int pageSize = 20, batchSize = 40;
+            var skip = (page - 1) * pageSize;
+            var result = new List<EngineeringIterationSnapshotV1>(pageSize);
+            for (var offset = 0; ; offset += batchSize)
+            {
+                var ids = await ordered.Skip(offset).Take(batchSize).ToArrayAsync(t);
+                foreach (var id in ids)
+                {
+                    EngineeringIterationSnapshotV1 value;
+                    try { value = await ReadSnapshot(a, s, id, null, t); }
+                    catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 || e.Message is
+                        "ENGINEERING_PARENT_CHANGE_OWNER_REQUIRED" or "ENGINEERING_LEGACY_PRODUCT_MISMATCH" or "ENGINEERING_LEGACY_REFERENCE_CHANGED")
+                    {
+                        // 无权披露或无法核实准确出处的旧行不占页面名额。系统故障继续上报。
+                        continue;
+                    }
+                    if (skip > 0) { skip--; continue; }
+                    result.Add(value);
+                    if (result.Count == pageSize) return result.ToArray();
+                }
+                if (ids.Length < batchSize) return result.ToArray();
+            }
         },ct);
     }
     public Task<EngineeringIterationSnapshotV1> ReadAsync(Guid id,string? version=null,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("ITERATION_IDENTITY_INVALID",400);var v=version==null?(long?)null:Revision(version);
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>
-        {var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);await a.RequireEngineeringIteration(id,t);return await Observe(a,s,await s.Read(id,v,t),t);},ct);
+        {var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);await a.RequireEngineeringIteration(id,t);return await ReadSnapshot(a,s,id,v,t);},ct);
     }
     private async Task<IterationProjectV1> Project(OperationsAccessV1 a,EngineeringIterationStoreV1 s,Guid id,CancellationToken ct)
     {
@@ -66,6 +87,12 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
     private async Task<string[]> ProjectSources(OperationsAccessV1 a,IterationProjectInputV1 p,bool hold,CancellationToken ct)
     {
         var missing=new List<string>();
+        if (p.OwnerId is not Guid projectOwner)
+        {
+            if (hold) throw Error("OWNER_REQUIRED", 422);
+            missing.Add("OWNER_REQUIRED");
+        }
+        else if (hold) await Staff([projectOwner], ct);
         if(p.Site==null)missing.Add("SITE_REQUIRED");
         else
         {
@@ -120,7 +147,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             if(hold && (document.Body.Contents.Length==0 || document.ContentStatus?.Any(x=>x.Availability!="AVAILABLE")!=false))throw Error("ITERATION_DELIVERABLE_UNAVAILABLE",422);
         }
     }
-    private async Task<EngineeringIterationSnapshotV1> Observe(OperationsAccessV1 a,EngineeringIterationStoreV1 s,EngineeringIterationSnapshotV1 v,CancellationToken ct)
+    private async Task<EngineeringIterationSnapshotV1> Observe(OperationsAccessV1 a,EngineeringIterationStoreV1 s,EngineeringIterationSnapshotV1 v,CancellationToken ct,bool allowIncompleteLegacy=false)
     {
         await a.RequireEngineeringIteration(v.Reference.Id,ct);a.AtCommit(t=>a.RequireEngineeringIteration(v.Reference.Id,t));
         var p=v.Body.Project??await Project(a,s,v.Body.Iteration!.ProjectId,ct);
@@ -129,12 +156,50 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         {
             drift=await Inputs(a,i.Input,false,ct);if(drift!="UNCHANGED")missing.Add("INPUT_SOURCE_"+drift);
             var captured=await CapturedProject(s,i,ct);
+            if (allowIncompleteLegacy && i.Origin.Type == "LEGACY_REVIEW" && captured.Product == null)
+            {
+                // 可读的旧原件保留实际来源，不能从历史登记反填当时未采用的产品。
+                await new EngineeringRevisionOwnerV1(db, owner).VerifyLegacyOrigin(a, i.Origin.LegacyRef!, null, ct);
+                missing.Add("ENGINEERING_PRODUCT_REQUIRED");
+                drift = "UNKNOWN";
+            }
+            else await RequireOrigin(a, i.Origin, captured.Product, ct);
             missing.AddRange(await ProjectSources(a,captured,false,ct));
             if(captured.Product!=p.Definition.Product || captured.Site!=p.Definition.Site){if(drift!="UNKNOWN")drift="CHANGED";missing.Add("PROJECT_INPUT_CHANGED");}
             if(drift!="UNKNOWN" && missing.Any(x=>x is "SITE_SOURCE_CHANGED" or "PRODUCT_SOURCE_CHANGED"))drift="CHANGED";
             foreach(var task in i.Tasks.Where(x=>x.Deliverables.Length>0))await Deliverables(a,task.Deliverables,captured.Product,false,ct);
         }
         return v with{Missing=missing.Distinct().ToArray(),SourceDrift=drift,Progress=v.Body.Iteration is {} work?EngineeringIterationValuesV1.Progress(work.Tasks):null};
+    }
+    internal static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await execute(); }
+            catch (Exception error) when (ConfirmedSerialization(error) is { } conflict)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (attempt == 2) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, conflict);
+            }
+        }
+    }
+    private static Npgsql.PostgresException? ConfirmedSerialization(Exception error)
+    {
+        Exception? cause = error;
+        if (error is OrderPriceCorrectionException ownerError)
+        {
+            if (ownerError.Message is not ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")) return null;
+            cause = ownerError.InnerException;
+            if (cause is AggregateException combined)
+            {
+                // COMMIT 明确收到 40001 已经中止事务。Owner 按原执行错误、清理错误的顺序保存两者。
+                // 仅清理期间出现的冲突不能证明原提交结果。
+                if (ownerError.Message != "OPERATIONS_OUTCOME_UNKNOWN" || combined.InnerExceptions.Count != 2) return null;
+                cause = combined.InnerExceptions[0];
+            }
+        }
+        else if (error is not (Npgsql.PostgresException or DbUpdateException or InvalidOperationException)) return null;
+        return cause?.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" } conflict ? conflict : null;
     }
     public Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
     {
@@ -144,7 +209,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         var create=c.Action is "CREATE_PROJECT" or "CREATE_ITERATION";
         var action=create?"add":c.Action switch{"START"=>"start","HOLD"=>"hold","RESUME"=>"resume","SUBMIT_TASK"=>"task-submit","CONFIRM_TASK" or "RETURN_TASK"=>"task-confirm",_=>"edit"};
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>
+        return RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>
         {
             var lease=await scope.AcquireAsync(t);
             if(!ReferenceEquals(lease.Database,db) || lease.Transaction!=db.Database.CurrentTransaction?.TransactionId)throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
@@ -167,7 +232,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             var impactCases=c.Action is "CREATE_ITERATION" or "REPLACE_INPUTS"?await CaptureLateImpacts(saved,c.OperationId,a.ActorId,t):null;
             var result=new EngineeringIterationResultV1(c.OperationId,saved.Body.Kind,c.ObjectId,saved.Reference.Version,saved.Reference.Digest,ImpactCases:impactCases);
             await journal.Store(EngineeringIterationValuesV1.Owner,EngineeringIterationValuesV1.Contract,c.OperationId,a.ActorId,bytes,result,[c.ObjectId],new{c.Action,c.Reason,actor=a.ActorId,result},t);return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(EngineeringIterationValuesV1.Owner,c.OperationId,t);return original==null?action:"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(EngineeringIterationValuesV1.Owner,c.OperationId,t);return original==null?action:"query";}),ct);
     }
     private async Task<EngineeringIterationResultV1> Disclose(OperationsAccessV1 a,EngineeringIterationStoreV1 s,MainOwnerOperationJournalV1.Original o,Guid id,byte[]? bytes,CancellationToken ct)
     {
@@ -176,7 +241,7 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         if(bytes!=null && !MainOwnerOperationJournalV1.Matches(o,bytes))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
         var result=JsonSerializer.Deserialize<EngineeringIterationResultV1>(o.Result);
         if(o.State!="COMMITTED" || result==null || result.OperationId!=id || !o.Objects.SequenceEqual(new[]{result.ObjectId}))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        var value=await Observe(a,s,await s.Read(result.ObjectId,Revision(result.Version),ct),ct);
+        var value=await Observe(a,s,await s.Read(result.ObjectId,Revision(result.Version),ct),ct,allowIncompleteLegacy:true);
         if(value.Reference.Digest!=result.Digest || value.Body.Kind!=result.Kind)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
         if(result.ImpactAssessmentId!=null)
         {
@@ -188,7 +253,8 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
     public Task<EngineeringIterationOperationV1> OperationAsync(Guid id,bool close,CancellationToken ct=default)
     {
         if(id==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>
+        return close ? RetrySerialization(Execute, ct) : Execute();
+        Task<EngineeringIterationOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>
         {
             a.RequireEngineeringIterationFields(false);var s=new EngineeringIterationStoreV1(db);await s.Fence(false,t);
             var j=new MainOwnerOperationJournalV1(db);var o=await j.Read(EngineeringIterationValuesV1.Owner,id,t);

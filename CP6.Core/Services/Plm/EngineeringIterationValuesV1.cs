@@ -10,7 +10,7 @@ internal static class EngineeringIterationValuesV1
     internal static void Project(IterationProjectInputV1 p)
     {
         if(p==null || p.OwnerId==Guid.Empty || p.Members==null || p.Members.Length is <1 or >1024
-            || p.Members.Contains(Guid.Empty) || p.Members.Distinct().Count()!=p.Members.Length || !p.Members.Contains(p.OwnerId)
+            || p.Members.Contains(Guid.Empty) || p.Members.Distinct().Count()!=p.Members.Length || p.OwnerId is Guid owner && !p.Members.Contains(owner)
             || p.Milestones==null || p.Milestones.Length>256)throw Error("ITERATION_PROJECT_INVALID",400);
         Text(p.Name,true,512);Text(p.Objective,false);
         if(p.StartDate!=null && p.EndDate!=null && p.EndDate<p.StartDate)throw Error("ITERATION_DATES_INVALID",400);

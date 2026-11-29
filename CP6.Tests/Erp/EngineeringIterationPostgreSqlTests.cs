@@ -104,6 +104,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("IN_DESIGN",v.Body.Iteration!.Stage);Assert.Equal("DONE",v.Body.Iteration.Tasks.Single(x=>x.Plan.Id==task.Id).State);
         Assert.Equal(f.Reviewer,v.Body.Iteration.Tasks.Single(x=>x.Plan.Id==task.Id).ConfirmedBy);Assert.Equal("3",v.Body.Iteration.PlanVersion);Assert.Equal("1",v.Body.Iteration.InputVersion);
         v=await IterationWrite(o,IterationChange(v,"CANCEL_TASK") with{TaskId=other.Id});Assert.Equal("100.00",v.Progress!.Percent);Assert.Equal("4",v.Body.Iteration!.PlanVersion);Assert.Equal("IN_DESIGN",v.Body.Iteration.Stage);
+        var documents = Documents(h, files);
+        var observer = new EngineeringIterationService(h.Db, IterationAuthority(h), Sets(h), documents, ScopeFence(h),
+            new SimulatedIterationVerification(h.Db, documents, v.Reference, v.Body.Iteration.InputVersion, exact.Reference));
+        var observed = await observer.ReadAsync(v.Reference.Id);
+        Assert.Equal("UNKNOWN", (await observer.ReadAsync(v.Reference.Id, "1")).Verification!.State);
+        Assert.Equal("100.00", observed.Progress!.Percent);
+        Assert.Equal(new IterationVerificationV1("FAIL", exact.Reference), observed.Verification);
+        Assert.Contains("file-content:query", observed.RequiredReadActions!);
+        Assert.Equal("UNKNOWN", v.Verification!.State);
+        Assert.Equal(v.OriginalJson, observed.OriginalJson);
         Assert.Equal("ITERATION_CONFIRMED_INPUT_IMPACT_REVIEW_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>o.CommandAsync(IterationChange(v,"REPLACE_INPUTS") with{RequirementSet=f.Set.Set.Source.Set.Reference}))).Message);
         Assert.Equal("ITERATION_TASK_PLAN_LOCKED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>o.CommandAsync(IterationChange(v,"CANCEL_TASK") with{TaskId=task.Id}))).Message);
         await IterationWrite(o,IterationChange(f.Project,"EDIT_PROJECT") with{Project=f.Project.Body.Project!.Definition with{Product=null}});
@@ -150,6 +160,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var wire=JsonSerializer.Serialize(c,new JsonSerializerOptions(JsonSerializerDefaults.Web));using var response=await Save(wire);Assert.Equal(HttpStatusCode.OK,response.StatusCode);Assert.True(response.Headers.CacheControl?.NoStore);
         using var replay=await Save(wire);Assert.Equal(await response.Content.ReadAsStringAsync(),await replay.Content.ReadAsStringAsync());
         using var bad=await Save(wire[..^1]+",\"tenantId\":\""+Guid.NewGuid()+"\"}");Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+        foreach (var field in new[] { "stockQty", "woMaterials", "bom" })
+        {
+            var foreignWrite = System.Text.Json.Nodes.JsonNode.Parse(wire)!;
+            var operationId = Guid.NewGuid();
+            foreignWrite["operationId"] = operationId;
+            foreignWrite["project"]![field] = 1;
+            using var refused = await Save(foreignWrite.ToJsonString());
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Equal("UNKNOWN", (await Iterations(h).OperationAsync(operationId, false)).State);
+        }
         var menu=await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey=="plm-engineering-iteration");await h.Db.Sys_RoleActions.Where(x=>x.MenuId==menu.MenuId&&x.ActionCode=="query").ExecuteDeleteAsync();
         using var denied=await host.Send(OperationsRequest(cookies,HttpMethod.Get,$"api/engineering-iterations/owner-v1/operations/{c.OperationId}"));Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
     }
