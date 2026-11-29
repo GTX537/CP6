@@ -139,7 +139,7 @@ public sealed partial class OperationsOwnerV1
         var actor=await PostgreSqlPermissionReader.ReadAsync(db,subject,ct);
         if(string.IsNullOrWhiteSpace(actor.UserName) || !actor.RoleIds.Order().SequenceEqual(source.Roles.Select(r=>r.RoleId).Order()))
             throw new CurrentPermissionUnavailableException();
-        var menu=resource=="order"?"erp-order":resource==Product?"erp-product":resource==UomProfile?"erp-uom-profile":resource==CurrencyPolicy?"erp-currency-policy":resource;
+        var menu=PermissionMenu(resource);
         var actions=await (from a in db.Sys_MenuActions.AsNoTracking() join m in db.Sys_Menus.AsNoTracking() on a.MenuId equals m.MenuId
             where m.Enable && m.MenuKey==menu select a.ActionCode).ToArrayAsync(ct);
         bool Can(string key) => actor.ActionKeys.Contains(menu + ":" + key) && actions.Contains(key, StringComparer.Ordinal);
@@ -173,6 +173,10 @@ public sealed partial class OperationsOwnerV1
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true)
     {
+        if (retrySerialization && resource is EngineeringBom or EngineeringOutputRelations or EngineeringRevision or EngineeringBaseline)
+            return await CP6.Core.Services.Plm.EngineeringIterationService.RetrySerialization(
+                () => ExecuteAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
+                    scopedActionAtFence, partnerExportSnapshot, retrySerialization: false), ct);
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,http.HttpContext?.RequestAborted??CancellationToken.None);ct=linked.Token;
         if((resource is not (ReturnCorrection or ReturnQuality or LocationRule or EngineeringBaseline or EngineeringIteration or RequirementSet or EngineeringRequirement or QualitySpecification or ControlledDocument or FileContent or EngineeringOutputRelations or EngineeringManufacturing or EngineeringBom or EngineeringRouting or BusinessPartner or ToolInstance or ToolSpecification or PlateMold or ConfigurationRule or EngineeringRevision or EngineeringProduct or PhysicalSite or CurrencyPolicy or UomProfile or InventoryIdentity or TransferEnvironment or TransferSource or TransferRequest or Product or Mes or Outbound or Production or Inbound or Receipt or Stock or StockTake or WmsDashboard or MesDashboard or Defect or StockQc or InboundQc or Quality or Machine or Oee or Planning or Achievement or Rma or Replenish or Mobile or WorkCenter or ProcessCostRate or FinCost or StockDwell or Expiry or MaterialShortage or LotTrace or CrossDock or Slotting or Vmi or Kitting or ReportCenter or Warehouse or Location or Routing or Packaging or Sample) && !CP6.Core.Services.Wms.ReturnDispositionOwnersV2.ContainsResource(resource)) || !db.Database.IsNpgsql() || db.Database.CurrentTransaction!=null
             || System.Transactions.Transaction.Current!=null || db.ChangeTracker.HasChanges()
@@ -222,11 +226,6 @@ public sealed partial class OperationsOwnerV1
             await ValidateFinalAuthorityAsync(access,authority.Source.SubjectId,ct);
             ct.ThrowIfCancellationRequested();committing=true;await tx.CommitAsync(ct);return result;
         }
-        catch(Exception error) when (resource == EngineeringBom && error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" })
-        {
-            // 数据库已经中止本次尝试；释放事务后用原命令重新经过全部授权和业务检查。
-            if (!retrySerialization) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error.GetBaseException());
-        }
         catch(Exception error)
         {
             Exception? rollback=null;
@@ -240,9 +239,15 @@ public sealed partial class OperationsOwnerV1
             foreach(var entry in db.ChangeTracker.Entries().ToArray())if(!original.Contains(entry.Entity))entry.State=EntityState.Detached;
             if(tx!=null)await tx.DisposeAsync();
         }
-        return await ExecuteAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
-            scopedActionAtFence, partnerExportSnapshot, retrySerialization: false);
     }
+    internal static string PermissionMenu(string resource) => resource switch
+    {
+        "order" => "erp-order",
+        Product => "erp-product",
+        UomProfile => "erp-uom-profile",
+        CurrencyPolicy => "erp-currency-policy",
+        _ => resource
+    };
     internal static async Task HoldReadAuthorityFenceAsync(CP6Context context, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null || !await context.Database.SqlQueryRaw<bool>("""

@@ -27,7 +27,8 @@ internal sealed record EngineeringManufacturingStoredV1(Guid TenantId, Guid Id, 
 public sealed record EngineeringManufacturingSnapshotV1(Guid TenantId, EngineeringSourceRefV1 Reference,
     Guid Etag, bool IsCurrent, EngineeringManufacturingBodyV1 Body, string Action, string Reason,
     string? ParentVersion, Guid ActorId, DateTimeOffset RecordedAt, string OriginalJson,
-    string[]? Missing = null, string State = "DRAFT", string Readiness = "DRAFT_ONLY");
+    string[]? Missing = null, string State = "DRAFT", string Readiness = "DRAFT_ONLY",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ReadActions = null);
 public sealed record EngineeringManufacturingResultV1(Guid OperationId, string Kind, Guid ObjectId, string Version, string Digest);
 public sealed record EngineeringManufacturingOperationV1(Guid OperationId, string State, EngineeringManufacturingResultV1? Result = null);
 public sealed record EngineeringManufacturingDiffV1(EngineeringSourceRefV1 Before, EngineeringSourceRefV1 After, EngineeringWorkingChangeV1[] Changes);

@@ -68,8 +68,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect()
     {
         await using var h=await Seed();var f=await BaselineSetup(h);var o=Baselines(h,f.Review.Source.Files);
+        var preview = Assert.Single(Assert.Single(await o.ChoicesAsync(f.Command.IterationId)).Candidates);
+        Assert.Equal("UNCHANGED", preview.SourceDrift);
         var rule=ConfigurationRules(h);var policy=await rule.ReadAsync(f.Review.Source.Check.Original.Command.Policy.Id,null);
         await Step(rule,policy,"WITHDRAW");
+        var choice = Assert.Single(await o.ChoicesAsync(f.Command.IterationId));
+        var changed = Assert.Single(choice.Candidates);
+        Assert.Equal("CHANGED", changed.SourceDrift); Assert.Equal(preview.OriginalJson, changed.OriginalJson);
+        Assert.Contains("plm-configuration-rule:query", choice.ReadActions!);
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>o.FreezeAsync(f.Command));Assert.Equal(0,await BaselineCount(h,"baselines"));
         Assert.Equal("UNKNOWN",(await o.OperationAsync(f.Command.OperationId)).State);
     }

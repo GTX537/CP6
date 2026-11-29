@@ -12,6 +12,7 @@ export interface QualityBody { name: string; product: EngineeringReference; site
 export interface QualityPolicy { state: 'ENABLED' | 'DISABLED'; roles: { code: string; roleId: number; minimumApprovals: number }[]; effectiveFrom: string; effectiveTo: string }
 export interface QualityRecord<T> { reference: EngineeringReference; body: T }
 export interface QualityView {
+  readActions?: string[]
   version: Omit<QualityScope, 'actorId'> & { reference: EngineeringReference; creatorId: string; authorId: string; body: QualityBody; previousVersion: string | null; recordedAt: string; originalJson: string }
   controlReference: EngineeringReference; etag: string
   control: { specificationId: string; revision: number; draftVersion: string; state: string; policyId: string | null; packetId: string | null; approvalId: string | null; actorId: string; reason: string; recordedAt: string }

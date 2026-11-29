@@ -1,6 +1,7 @@
 import { outputRelationsApi, type OutputOperation, type OutputResult, type OutputAction, type OutputScope } from '@/api/plm/engineeringOutputRelations'
 import type { EngineeringEnvelope } from '@/api/plm/engineeringProducts'
 import { identityStamp, requireIdentity } from './identity'
+import { definitiveRejection } from './definitiveRejection'
 export interface PendingOutput { operationId: string; objectId: string; action: OutputAction }
 const actions = ['CREATE', 'REVISE', 'POLICY', 'QUALIFY', 'WITHDRAW']
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -46,10 +47,22 @@ export function saveOutput(scope: OutputScope, objectId: string, action: OutputA
   return exclusive(scope, guard, async check => {
     if (!uuid.test(objectId) || !actions.includes(action)) throw new Error('请先选择当前工程输出关系。')
     if (pendingOutput(scope)) throw new Error('请先查询或结束原操作。')
+    check()
     const original: PendingOutput = { operationId: crypto.randomUUID(), objectId, action }
     localStorage.setItem(key(scope), JSON.stringify(original))
     if (pendingOutput(scope)?.operationId !== original.operationId) throw new Error('无法保存恢复记录。')
-    check(); const result = outputResponse(await write(original.operationId))
+    check()
+    let response: EngineeringEnvelope<OutputResult>
+    try { response = await write(original.operationId) }
+    catch (error) {
+      if (definitiveRejection(error)) {
+        const pending = pendingOutput(scope)
+        if (pending?.operationId === original.operationId && pending.objectId === objectId && pending.action === action)
+          localStorage.removeItem(key(scope))
+      }
+      throw error
+    }
+    const result = outputResponse(response)
     return accept(scope, original, { operationId: original.operationId, state: 'COMMITTED', result }, check)
   })
 }

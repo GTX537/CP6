@@ -22,6 +22,21 @@ internal static class EngineeringOutputRelationsValuesV1
             || value.Inputs.Select(x=>x.OccurrenceId).Distinct().Count()!=value.Inputs.Length
             || value.Outputs.Select(x=>x.OccurrenceId).Distinct().Count()!=value.Outputs.Length)throw Error("OUTPUT_RELATIONS_OCCURRENCES_INVALID",400);
         foreach(var row in value.Inputs)Ref(row.Specification,"Main.Quality.Specification.v1");
+        if (value.MappingProofs is { } proofs)
+        {
+            if (proofs.Length > 1000 || proofs.Any(x => x == null || x.MapId == Guid.Empty)
+                || proofs.DistinctBy(x => x.MapId).Count() != proofs.Length) throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 400);
+            foreach (var proof in proofs)
+            {
+                Ref(proof.Document, ControlledDocumentValuesV1.Owner);
+                if (proof.ItemMappings is not { } mappings) continue;
+                if (mappings.Length > 1000 || mappings.Any(mapping => mapping == null || mapping.OccurrenceId == Guid.Empty || mapping.ItemMapping == null)
+                    || mappings.DistinctBy(mapping => mapping.OccurrenceId).Count() != mappings.Length)
+                    throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 400);
+                foreach (var mapping in mappings)
+                    Ref(new(mapping.ItemMapping.Owner, mapping.ItemMapping.Id, mapping.ItemMapping.Version, mapping.ItemMapping.Digest), MappingOwner);
+            }
+        }
         foreach(var row in value.Outputs)
         {
             Ref(row.Specification,"Main.Quality.Specification.v1"); Ref(row.RelationDocument,ControlledDocumentValuesV1.Owner);
@@ -47,25 +62,31 @@ internal static class EngineeringOutputRelationsValuesV1
     internal static string InputId(Guid id)=>"mbom/"+id.ToString("D");
     internal static string OutputId(Guid id)=>"output/"+id.ToString("D");
     internal static OutputRelationsWireV1 Wire(Guid environment,Guid tenant,Guid id,string version,EngineeringManufacturingSnapshotV1 manufacturing,
-        EngineeringBomSnapshotV1 mbom,EngineeringRoutingSnapshotV1 routing,EngineeringOutputRelationsBodyV1 body)
+        IReadOnlyDictionary<Guid, EngineeringSourceRefV1> inputItems,EngineeringRoutingSnapshotV1 routing,EngineeringOutputRelationsBodyV1 body)
     {
         var b=manufacturing.Body;var config=b.ConfigurationRef??throw Error("OUTPUT_RELATIONS_CONFIGURATION_REQUIRED",422);
         var configurationRef=NativeRef(new(config.Owner,config.Id,config.Version,config.Digest));
         var inputs=body.Inputs.Select(p=>new OutputRelationsInputV1(InputId(p.OccurrenceId),
-            NativeRef(mbom.Body.Occurrences.Single(x=>x.OccurrenceId==p.OccurrenceId).ItemRef!),NativeRef(p.Specification))).ToList();
-        foreach(var output in b.Outputs.Where(x=>b.Outputs.Any(y=>y.FromOutputOccurrenceIds.Contains(x.OutputOccurrenceId))))
+            NativeRef(inputItems[p.OccurrenceId]),NativeRef(p.Specification))).ToList();
+        var proofs = body.Outputs.ToDictionary(proof => proof.OccurrenceId);
+        var intermediates = b.Outputs.SelectMany(output => output.FromOutputOccurrenceIds).ToHashSet();
+        foreach(var output in b.Outputs.Where(x => intermediates.Contains(x.OutputOccurrenceId)))
             inputs.Add(new(OutputId(output.OutputOccurrenceId),NativeRef(new(output.ProductRef!.Owner,output.ProductRef.Id,output.ProductRef.Version,output.ProductRef.Digest)),
-                NativeRef(body.Outputs.Single(x=>x.OccurrenceId==output.OutputOccurrenceId).Specification)));
+                NativeRef(proofs[output.OutputOccurrenceId].Specification)));
         var operations=routing.Body.Operations.Select(x=>new OutputRelationsOperationV1(x.OccurrenceId.ToString("D"),Occurrence(routing.Reference,x.OccurrenceId),configurationRef)).OrderBy(x=>x.OperationOccurrenceId,StringComparer.Ordinal).ToArray();
         var outputs=b.Outputs.Select(x=>{
-            var p=body.Outputs.Single(y=>y.OccurrenceId==x.OutputOccurrenceId);var product=x.ProductRef!;
+            var p=proofs[x.OutputOccurrenceId];var product=x.ProductRef!;
             return new OutputRelationsOutputV1(OutputId(x.OutputOccurrenceId),NativeRef(new(product.Owner,product.Id,product.Version,product.Digest)),
                 NativeRef(new(product.Owner,product.Id,product.Version,product.Digest)),NativeRef(p.Specification),x.GeneratingOperationOccurrenceId!.Value.ToString("D"),configurationRef,
                 x.InputOccurrenceIds.Select(InputId).Concat(x.FromOutputOccurrenceIds.Select(OutputId)).Order(StringComparer.Ordinal).ToArray(),
                 Evidence(manufacturing.Reference,x.OutputOccurrenceId,p.RelationDocument),p.NoInputDocument==null?null:Evidence(manufacturing.Reference,x.OutputOccurrenceId,p.NoInputDocument));
         }).OrderBy(x=>x.OutputOccurrenceId,StringComparer.Ordinal).ToArray();
         var orderedInputs=inputs.OrderBy(x=>x.InputOccurrenceId,StringComparer.Ordinal).ToArray();var scope=new OutputRelationsScopeV1(environment.ToString("D"),tenant);
-        var digest=IterationReviewCanonicalV1.Domain(Schema,new{schema=Schema,scope,relationId=id,version,configurationRef,inputs=orderedInputs,operations,outputs});
-        return new(Schema,scope,id,version,configurationRef,orderedInputs,operations,outputs,digest);
+        var wire = new OutputRelationsWireV1(Schema, scope, id, version, configurationRef, orderedInputs, operations, outputs, "");
+        return wire with { BodyDigest = BodyDigest(wire) };
     }
+
+    internal static string BodyDigest(OutputRelationsWireV1 wire) =>
+        IterationReviewCanonicalV1.Domain(Schema, new { wire.Schema, wire.Scope, wire.RelationId, wire.Version,
+            wire.ConfigurationRef, wire.Inputs, wire.Operations, wire.Outputs });
 }

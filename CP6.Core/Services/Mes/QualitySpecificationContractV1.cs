@@ -43,7 +43,8 @@ public sealed record QualitySpecificationViewV1(QualitySpecificationVersionV1 Ve
     QualitySpecificationRecordV1<QualityReviewPolicyV1>? Policy,
     QualitySpecificationRecordV1<QualityReviewPacketV1>? Packet,
     QualitySpecificationRecordV1<QualityReviewVoteV1>[] Votes,
-    QualitySpecificationRecordV1<QualitySpecificationApprovalV1>? CurrentApproval, string[] Missing);
+    QualitySpecificationRecordV1<QualitySpecificationApprovalV1>? CurrentApproval, string[] Missing,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? ReadActions = null);
 public sealed record QualitySpecificationResultV1(Guid OperationId, Guid ObjectId, string Action,
     EngineeringSourceRefV1 Specification, EngineeringSourceRefV1 Control, string State);
 public sealed record QualitySpecificationOperationV1(Guid OperationId, string State, QualitySpecificationResultV1? Result = null);

@@ -20,7 +20,7 @@ const revision = { reference, candidateRef: candidate, etag: '70000000-0000-4000
 const result = (operationId: string) => ({ operationId, revisionId: id, checkRunId: runId, digest: 'd'.repeat(64) })
 const ok = <T>(data: T) => ({ code: 0, data })
 let wrapper: VueWrapper | undefined
-const saved = (): CheckView => ({ reference: { ...reference, owner: 'Main.Plm.EngineeringSourceCheck.v1', id: runId, version: '1', digest: 'd'.repeat(64) }, originalJson: '{}', freshness: 'CURRENT', changes: [], freeze: 'NOT_REQUESTED',
+const saved = (): CheckView => ({ readActions: ['plm-engineering-revision:query', 'plm-configuration-rule:query'], reference: { ...reference, owner: 'Main.Plm.EngineeringSourceCheck.v1', id: runId, version: '1', digest: 'd'.repeat(64) }, originalJson: '{}', freshness: 'CURRENT', changes: [], freeze: 'NOT_REQUESTED',
   original: { tenantId: scope.tenantId, id: runId, actorId: scope.actorId, checkedAt: '2026-10-28T03:00:00Z', command: { operationId: crypto.randomUUID(), revision: reference, candidate, expectedEtag: revision.etag, policy, reason: 'Exact check' },
     input: revision.draft, policyBody: {} as any, inputDigest: 'e'.repeat(64), manifest: null, sources: [], state: 'UNKNOWN', authorityWatermark: 'f'.repeat(64), purpose: 'TECHNICAL_PRECHECK_ONLY',
     items: [{ path: '/quality', state: 'UNKNOWN', code: 'SOURCE_UNAVAILABLE', reason: 'Original source is temporarily unavailable', source: null }] } })
@@ -42,7 +42,7 @@ it('checks the saved exact candidate and policy and preserves UNKNOWN without cl
 })
 it('selects the exact independently qualified relation for this revision and passes its full reference', async () => {
   const relation = { owner: 'Main.Plm.EngineeringOutputRelations.v1', id: crypto.randomUUID(), version: '9', digest: '8'.repeat(64) }
-  api.relations.mockResolvedValue(ok([{ version: { reference: relation, original: { revisionOrigin: reference, body: { name: 'Qualified complete outputs' } } }, control: { state: 'QUALIFIED' }, missing: [] }]))
+  api.relations.mockResolvedValue(ok([{ readActions: ['plm-engineering-output-relations:query'], version: { reference: relation, original: { tenantId: scope.tenantId, revisionOrigin: reference, body: { name: 'Qualified complete outputs' } } }, control: { state: 'QUALIFIED' }, missing: [] }]))
   await render(); await click('查找准确输出关系'); await wrapper!.get('[aria-label="准确输出关系"]').setValue('0'); await start()
   expect(api.save.mock.calls[0]![0].outputRelations).toEqual(relation)
   await wrapper!.setProps({ revision: { ...structuredClone(revision), reference: { ...reference, digest: '9'.repeat(64) } } }); await flushPromises(); await start()
