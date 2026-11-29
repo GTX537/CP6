@@ -12,6 +12,7 @@ public sealed partial class EngineeringIterationService
         {
             await RequireImpactClear(v,ct);
             var project=await Project(a,s,work.ProjectId,ct);
+            if(work.HoldState=="HELD")throw Error("ITERATION_HELD",409);
             if(project.State!="ACTIVE" || work.Stage is not("IN_DESIGN" or "IN_REVIEW" or "REVIEW_APPROVED") || work.HoldState!="NORMAL")throw Error("ITERATION_REVIEW_STAGE_CHANGED",409);
             await ProjectSources(a,project.Definition,true,ct);await Inputs(a,work.Input,true,ct);
             if(await ProjectDrift(s,work,project,ct))throw Error("ITERATION_PROJECT_INPUT_CHANGED",412);

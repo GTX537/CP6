@@ -40,7 +40,11 @@ public sealed record RequirementSetSnapshotV1(Guid TenantId,EngineeringSourceRef
     bool IsCurrent,RequirementSetBodyV1 Body,Guid AuthorId,Guid ActorId,string? ParentVersion,string Reason,
     DateTimeOffset RecordedAt,string OriginalJson,string[] Missing,string State="DRAFT",
     RequirementSetMemberObservationV1[]? MemberStatus=null,RequirementSetDifferenceV1[]? Differences=null,RequirementConflictObservationV1[]? ConflictStatus=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RequirementExclusionObservationV1[]? ExclusionStatus=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RequirementExclusionObservationV1[]? ExclusionStatus=null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RequiredReadActions { get; init; }
+}
 public sealed record RequirementSetScopeV1(Guid EnvironmentId,Guid TenantId,Guid ActorId,string EvidenceMode);
 public sealed record RequirementSetMemberObservationV1(EngineeringRequirementSnapshotV1 Requirement,
     RequirementEvaluationSourceProofV1 Evaluation,EngineeringRequirementSnapshotV1 Source);

@@ -112,7 +112,7 @@ public sealed partial class RequirementSetService
         {
             var s=new RequirementSetStoreV1(db);await s.Fence(false,t);
             var old=await Observe(a,s,await s.Read(id,first,t),t);var next=await Observe(a,s,await s.Read(id,last,t),t);
-            return Difference(old,next);
+            return Difference(old,next) with { RequiredReadActions = a.EngineeringReadActions() };
         },ct);
     }
     private static RequirementSuccessorDifferenceV1 Difference(RequirementSetSnapshotV1 old,RequirementSetSnapshotV1 next)

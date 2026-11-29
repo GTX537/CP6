@@ -24270,8 +24270,18 @@
             "id": "PLM-ITER-01::TC-PLM-ITER-01-006",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-PLM-ITER-01-006",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+                "source_sha": "eeeabec4f19cab5b500026c5238895392baa3915",
+                "observed_at": "2026-11-29T05:23:51.394464+00:00",
+                "environment": "INTEGRATION-1，.NET Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "command": "总控 R2 WP05-18 定向 dotnet test，TRX 中用例 Wp0518_change_requires_authoritative_ECO_and_legacy_requires_an_exact_readable_original",
+                "result": "PASS",
+                "scope": "同一迭代键和载荷重放返回同一迭代 ID、版本摘要和业务回执，编号只消耗一次。 原件为 coord-verify-r2-20261129T045949Z/wp05-18/results.trx。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/5/cases/32"
@@ -24380,8 +24390,27 @@
             "id": "PLM-ITER-01::TC-PLM-ITER-01-016",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-PLM-ITER-01-016",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+                "source_sha": "eeeabec4f19cab5b500026c5238895392baa3915",
+                "observed_at": "2026-11-29T05:23:51.394464+00:00",
+                "environment": "INTEGRATION-1，.NET Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "command": "总控 R2 WP05-18 定向 dotnet test，TRX 中用例 Wp0518_fixed_plan_after_weight_change_block_and_cancellation_retains_each_original",
+                "result": "PASS",
+                "scope": "任务全部取消后，工作进度为空且阶段仍为 IN_DESIGN。 原件为 coord-verify-r2-20261129T045949Z/wp05-18/results.trx。"
+              },
+              {
+                "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+                "source_sha": "f634ad5d3ad873795c49ab5a33f75e716e96868a",
+                "observed_at": "2026-11-29T05:50:42.315018+00:00",
+                "environment": "Windows、Node.js 20.19.0、模拟页面 API。",
+                "command": "R2 定向 Vitest EngineeringIterationsView.spec.ts",
+                "result": "PASS",
+                "scope": "零分母显示未知标记。原件为 exec-20261129T054226Z-r2/candidate/web/vitest.json。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/5/cases/42"
@@ -24875,8 +24904,18 @@
             "id": "PLM-ITER-01::TC-PLM-ITER-01-061",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-PLM-ITER-01-061",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+                "source_sha": "eeeabec4f19cab5b500026c5238895392baa3915",
+                "observed_at": "2026-11-29T05:23:51.394464+00:00",
+                "environment": "INTEGRATION-1，.NET Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "command": "总控 R2 WP05-18 定向 dotnet test，TRX 中用例 Wp0518_concurrent_iteration_keys_allocate_distinct_numbers_and_input_changes_preserve_the_plan",
+                "result": "PASS",
+                "scope": "两个 PostgreSQL 连接同项目不同键并发创建得到不同迭代 ID 和业务编号。 原件为 coord-verify-r2-20261129T045949Z/wp05-18/results.trx。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/5/cases/87"
@@ -24897,8 +24936,18 @@
             "id": "PLM-ITER-01::TC-PLM-ITER-01-063",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-PLM-ITER-01-063",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+                "source_sha": "eeeabec4f19cab5b500026c5238895392baa3915",
+                "observed_at": "2026-11-29T05:23:51.394464+00:00",
+                "environment": "INTEGRATION-1，.NET Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "command": "总控 R2 WP05-18 定向 dotnet test，TRX 中用例 Wp0518_same_iteration_key_in_two_tenants_keeps_independent_inputs_and_originals",
+                "result": "PASS",
+                "scope": "两个租户使用同一原键，各自回读独立摘要，跨租户对象读取被拒。 原件为 coord-verify-r2-20261129T045949Z/wp05-18/results.trx。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/5/cases/89"
@@ -25009,8 +25058,8 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "OPEN_GAPS",
-        "reviewed_at": "2026-11-27T04:54:42.657108+00:00",
-        "report": "docs/development/evidence/WP05-13/DELIVERY.md",
+        "reviewed_at": "2026-11-29T06:07:02.216207+00:00",
+        "report": "docs/development/evidence/WP05-18/DELIVERY.md",
         "coverage_cards": [
           "WP05-18",
           "WP05-19",
@@ -25020,28 +25069,301 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-18",
+            "owner_task_id": "WP05-11",
             "source_cases": [
-              "AC-PLM-FB01-004"
+              "TC-PLM-ITER-01-007",
+              "TC-PLM-ITER-01-011",
+              "AC-PLM-ITER-01-004",
+              "AC-PLM-ITER-01-006"
             ],
-            "gap": "从工程候选输入回查 WP05-14 的 RBS 准确成员和来源版，给 WP05-19 固定送审输入。"
+            "gap": "核对工程源的准确 Ref、Owner 和原件完整性。新品设计前产品解析为临时关联，补充卡立卡后改挂。"
+          },
+          {
+            "owner_task_id": "WP05-12",
+            "source_cases": [
+              "TC-PLM-ITER-01-040",
+              "TC-PLM-ITER-01-041",
+              "TC-PLM-ITER-01-042",
+              "AC-PLM-FB01-004",
+              "AC-PLM-FB01-006",
+              "AC-PLM-ITER-01-020",
+              "AC-PLM-ITER-01-021",
+              "AC-PLM-ITER-01-028"
+            ],
+            "gap": "接续工程基线冻结、技术清单、双摘要、后继和准确发布委托。工作簿 AC-020 的三方重定基线联验待补充卡授权。"
+          },
+          {
+            "owner_task_id": "WP05-15",
+            "source_cases": [
+              "TC-PLM-ITER-01-003",
+              "AC-PLM-FB01-007",
+              "AC-PLM-FB01-008",
+              "AC-PLM-FB01-009",
+              "AC-PLM-FB02-027",
+              "AC-PLM-FB02-028",
+              "AC-PLM-ITER-01-002"
+            ],
+            "gap": "接续逐项需求分配、工程目标、覆盖及满足性签署，核对工程任务和验证的实际来源。"
           },
           {
             "owner_task_id": "WP05-19",
             "source_cases": [
+              "TC-PLM-ITER-01-004",
+              "TC-PLM-ITER-01-005",
+              "TC-PLM-ITER-01-009",
+              "TC-PLM-ITER-01-010",
+              "TC-PLM-ITER-01-011",
+              "TC-PLM-ITER-01-012",
+              "TC-PLM-ITER-01-013",
+              "TC-PLM-ITER-01-018",
+              "TC-PLM-ITER-01-019",
+              "TC-PLM-ITER-01-020",
+              "TC-PLM-ITER-01-025",
+              "TC-PLM-ITER-01-039",
+              "TC-PLM-ITER-01-040",
+              "TC-PLM-ITER-01-047",
+              "TC-PLM-ITER-01-048",
+              "TC-PLM-ITER-01-064",
+              "TC-PLM-ITER-01-068",
+              "TC-PLM-ITER-01-069",
               "AC-PLM-FB01-004",
-              "AC-PLM-FB01-005"
+              "AC-PLM-FB01-005",
+              "AC-PLM-FB01-006",
+              "AC-PLM-FB01-011",
+              "AC-PLM-FB01-012",
+              "AC-PLM-ITER-01-003",
+              "AC-PLM-ITER-01-005",
+              "AC-PLM-ITER-01-006",
+              "AC-PLM-ITER-01-007",
+              "AC-PLM-ITER-01-010",
+              "AC-PLM-ITER-01-013",
+              "AC-PLM-ITER-01-024",
+              "DR-PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING::PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING-POS",
+              "DR-PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING::PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING-NEG"
             ],
-            "gap": "在审包固定来源和准确输入，来源变化可查，采用后继须生成显式修订。"
+            "gap": "接续候选全集、准确输入、差分、评审包和 OA 持久提交，包含两条必需修订。任务交付豁免与方案关联为临时关联，补充卡立卡后改挂。工作簿 AC-024 的逐出口授权联验待补充卡授权。"
           },
           {
             "owner_task_id": "WP05-20",
             "source_cases": [
-              "AC-PLM-FB01-008"
+              "TC-PLM-ITER-01-010",
+              "TC-PLM-ITER-01-021",
+              "TC-PLM-ITER-01-022",
+              "TC-PLM-ITER-01-023",
+              "TC-PLM-ITER-01-024",
+              "TC-PLM-ITER-01-025",
+              "TC-PLM-ITER-01-026",
+              "TC-PLM-ITER-01-051",
+              "AC-PLM-FB01-010",
+              "AC-PLM-FB01-011",
+              "AC-PLM-FB01-012",
+              "AC-PLM-ITER-01-011",
+              "AC-PLM-ITER-01-012",
+              "AC-PLM-ITER-01-013",
+              "AC-PLM-ITER-01-026",
+              "AC-PLM-ITER-01-028",
+              "DR-PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING::PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING-POS",
+              "DR-PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING::PE-ITER-OA-PERSISTENT-APPLICATION-MAPPING-NEG"
             ],
-            "gap": "迭代采用沿真实 REQ/VER 接收及专业结论，在本 Owner 门复核强制 FAIL 和复测责任。"
+            "gap": "接续当前轮次决定应用、独立问题核销、原回执、撤回竞争及迟到事实，包含两条必需修订。"
+          },
+          {
+            "owner_task_id": "WP05-21",
+            "source_cases": [
+              "TC-PLM-ITER-01-014",
+              "TC-PLM-ITER-01-015",
+              "TC-PLM-ITER-01-022",
+              "TC-PLM-ITER-01-027",
+              "TC-PLM-ITER-01-028",
+              "TC-PLM-ITER-01-030",
+              "TC-PLM-ITER-01-033",
+              "TC-PLM-ITER-01-034",
+              "TC-PLM-ITER-01-035",
+              "TC-PLM-ITER-01-036",
+              "TC-PLM-ITER-01-037",
+              "TC-PLM-ITER-01-038",
+              "TC-PLM-ITER-01-041",
+              "TC-PLM-ITER-01-042",
+              "TC-PLM-ITER-01-048",
+              "TC-PLM-ITER-01-049",
+              "TC-PLM-ITER-01-050",
+              "TC-PLM-ITER-01-051",
+              "TC-PLM-ITER-01-052",
+              "TC-PLM-ITER-01-053",
+              "TC-PLM-ITER-01-054",
+              "TC-PLM-ITER-01-055",
+              "TC-PLM-ITER-01-056",
+              "TC-PLM-ITER-01-057",
+              "TC-PLM-ITER-01-058",
+              "TC-PLM-ITER-01-062",
+              "TC-PLM-ITER-01-065",
+              "TC-PLM-ITER-01-066",
+              "TC-PLM-ITER-01-067",
+              "TC-PLM-ITER-01-071",
+              "TC-PLM-ITER-01-072",
+              "AC-PLM-FB01-008",
+              "AC-PLM-FB01-024",
+              "AC-PLM-ITER-01-003",
+              "AC-PLM-ITER-01-008",
+              "AC-PLM-ITER-01-017",
+              "AC-PLM-ITER-01-018",
+              "AC-PLM-ITER-01-019",
+              "AC-PLM-ITER-01-025",
+              "AC-PLM-ITER-01-026",
+              "AC-PLM-ITER-01-027",
+              "AC-PLM-ITER-01-029"
+            ],
+            "gap": "接续迭代评价、结果型关闭、外部未决、原键恢复、受控导出和追加更正。里程碑独立决定、项目归档和检索导出为临时关联，补充卡立卡后改挂。TC-050 的原幂等错误标识核对待补充卡授权。"
+          },
+          {
+            "owner_task_id": "WP05-22",
+            "source_cases": [
+              "TC-PLM-ITER-01-027",
+              "TC-PLM-ITER-01-028",
+              "TC-PLM-ITER-01-029",
+              "AC-PLM-FB01-001",
+              "AC-PLM-FB02-025",
+              "AC-PLM-FB02-026",
+              "AC-PLM-FB02-029",
+              "AC-PLM-FB02-030",
+              "AC-PLM-FB02-037",
+              "AC-PLM-FB02-038",
+              "AC-PLM-FB02-039",
+              "AC-PLM-FB02-040",
+              "AC-PLM-FB02-041",
+              "AC-PLM-FB02-042",
+              "AC-PLM-ITER-01-014",
+              "AC-PLM-ITER-01-015"
+            ],
+            "gap": "接续实际验证计划、受测对象和原始证据，核对准确 H41 回执、超时恢复及样件与试验原件。"
+          },
+          {
+            "owner_task_id": "WP05-23",
+            "source_cases": [
+              "TC-PLM-ITER-01-001",
+              "TC-PLM-ITER-01-002",
+              "TC-PLM-ITER-01-017",
+              "TC-PLM-ITER-01-036",
+              "TC-PLM-ITER-01-046",
+              "TC-PLM-ITER-01-055",
+              "TC-PLM-ITER-01-056",
+              "AC-PLM-FB01-003",
+              "AC-PLM-ITER-01-001",
+              "AC-PLM-ITER-01-009",
+              "AC-PLM-ITER-01-028"
+            ],
+            "gap": "接续试制申请、执行和取消恢复，核对迭代状态与真实 WO 的边界。建档和越域场景的跨 Owner 零写集为临时关联，补充卡立卡后改挂。"
+          },
+          {
+            "owner_task_id": "WP05-24",
+            "source_cases": [
+              "TC-PLM-ITER-01-014",
+              "TC-PLM-ITER-01-029",
+              "TC-PLM-ITER-01-030",
+              "TC-PLM-ITER-01-031",
+              "TC-PLM-ITER-01-032",
+              "TC-PLM-ITER-01-034",
+              "TC-PLM-ITER-01-066",
+              "TC-PLM-ITER-01-070",
+              "TC-PLM-ITER-01-071",
+              "AC-PLM-FB01-002",
+              "AC-PLM-FB01-003",
+              "AC-PLM-FB01-007",
+              "AC-PLM-FB01-009",
+              "AC-PLM-FB01-024",
+              "AC-PLM-FB02-027",
+              "AC-PLM-FB02-028",
+              "AC-PLM-FB02-040",
+              "AC-PLM-FB02-041",
+              "AC-PLM-FB02-042",
+              "AC-PLM-ITER-01-015",
+              "AC-PLM-ITER-01-016",
+              "AC-PLM-ITER-01-017"
+            ],
+            "gap": "接续真实 VER 原件、跨基线隔离、复测、专业评价与设计确认。TC-070 的历史工作比例与专业结果联验待补充卡授权。"
+          },
+          {
+            "owner_task_id": "WP05-25",
+            "source_cases": [
+              "TC-PLM-ITER-01-045",
+              "AC-PLM-ITER-01-023"
+            ],
+            "gap": "接续 ECR 分域影响，各业务 Owner 核对未授权改型的工单、采购、需求和库存写集。"
+          },
+          {
+            "owner_task_id": "WP05-26",
+            "source_cases": [
+              "TC-PLM-ITER-01-008",
+              "TC-PLM-ITER-01-045",
+              "TC-PLM-ITER-01-057",
+              "TC-PLM-ITER-01-058",
+              "AC-PLM-ITER-01-004",
+              "AC-PLM-ITER-01-023",
+              "AC-PLM-ITER-01-029"
+            ],
+            "gap": "接续真实批准 ECO、父基线、受控义务和工程修订，验证改型正例及错误码。"
+          },
+          {
+            "owner_task_id": "WP05-28",
+            "source_cases": [
+              "AC-PLM-FB01-022",
+              "AC-PLM-FB01-023"
+            ],
+            "gap": "接续工程变更范围关闭、取消与迟到事实，核对审批决定、已发生影响及后续责任。"
+          },
+          {
+            "owner_task_id": "WP05-32",
+            "source_cases": [
+              "AC-PLM-FB01-001",
+              "AC-PLM-FB02-025"
+            ],
+            "gap": "接续准确基线的用途政策和授权门，保留技术证据、设计确认与生产许可的独立结果。"
+          },
+          {
+            "owner_task_id": "WP05-33",
+            "source_cases": [
+              "AC-PLM-FB01-003"
+            ],
+            "gap": "接续试制额度、预约、原意图准入及许可绑定。"
+          },
+          {
+            "owner_task_id": "WP05-34",
+            "source_cases": [
+              "TC-PLM-ITER-01-043",
+              "AC-PLM-ITER-01-022"
+            ],
+            "gap": "接续准确技术发布目标、可靠派发及逐目标接收结果。"
+          },
+          {
+            "owner_task_id": "WP05-36",
+            "source_cases": [
+              "TC-PLM-ITER-01-043",
+              "TC-PLM-ITER-01-044",
+              "AC-PLM-ITER-01-022"
+            ],
+            "gap": "接续逐工厂采用、失败隔离、源链接和实际切换，核对只读回显。"
+          },
+          {
+            "owner_task_id": "WP05-38",
+            "source_cases": [
+              "AC-PLM-FB01-023"
+            ],
+            "gap": "接续反馈改进及复测效果，保留工程变更和原专业结论的证据引用。"
+          },
+          {
+            "owner_task_id": "WP05-41",
+            "source_cases": [
+              "TC-PLM-ITER-01-059",
+              "TC-PLM-ITER-01-060",
+              "AC-PLM-ITER-01-030"
+            ],
+            "gap": "旧产品、BOM 及缺历史评审原件的接续为临时关联，补充卡立卡后改挂。"
           }
-        ]
+        ],
+        "original_cases_reviewed": 129,
+        "required_revision_cases": 2,
+        "scope": "核对 99 条目录原场景及批准工作簿恢复的 30 条原 AC。TC-006、TC-016、TC-061、TC-063 有 SIMULATED PASS 原件。95 条目录和 30 条工作簿原场景为 NOT_RUN，工作簿的完整单元格出处在 DELIVERY。两条持久 OA 必需修订为 NOT_RUN，由 WP05-19、WP05-20 接续。111 条原场景按 17 张具名接续卡登记，14 条仅有补充卡提议，含原先点名的 8 条，按 DELIVERY 临时关联，补充卡立卡后改挂。另 4 条同时含具名卡和补充提议。WP05-61 接续工程 Intake/Progress，目标继续开放。",
+        "prior_report": "docs/development/evidence/WP05-13/DELIVERY.md"
       }
     },
     {
@@ -178839,6 +179161,11 @@
       "at": "2026-11-29T02:54:40.793617+00:00",
       "evidence": "docs/development/evidence/WP05-09/DELIVERY.md",
       "change": "WP05-09 以 #1348 登记卡级 DONE，合入受保护 main 并核对产品与台账包含性后生效。总控裁定 PASS_WITH_NITS。执行侧初轮 8050 秒、R1 3636 秒、R1b 483 秒，累计 12169 秒，在 14400 秒 M 预算内，新增拆分 0。计划累计 471151.051 秒，计划已登记关闭卡 84 张。ENG-BOM-01 保持开放，2 条原 AC 模拟通过，剩余 113 条原 AC 与两条必需修订按 DELIVERY 接续。"
+    },
+    {
+      "at": "2026-11-29T06:07:02.216207+00:00",
+      "evidence": "docs/development/evidence/WP05-18/DELIVERY.md",
+      "change": "WP05-18 以 #1349 登记卡级 DONE，合入受保护 main 并核对产品与台账包含性后生效。总控 R1、R2 FAIL，R3 直接审阅 PASS。执行侧首轮 7270 秒、R1 3473 秒、R2 828 秒，累计 11571 秒，在 28800 秒 L 预算内，新增拆分 0。计划累计 482722.051 秒，计划已登记关闭卡 85 张。PLM-ITER-01 保持开放，129 条原场景中 4 条模拟通过，125 条原场景与两条必需修订按 DELIVERY 接续。"
     }
   ],
   "implementation_assessment": {
@@ -214872,14 +215199,51 @@
         "file:Main:CP6.Core/Services/Wf/ApprovalDispatcher.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-18",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "branch": "codex/wp05-18",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-11-29T01:27:16.398285+00:00",
+        "baseline_sha": "546c3b22ddbe1753509ac14d9498474f48703162",
+        "entry_evidence": "docs/development/evidence/WP05-18/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP05-18/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-2 交付项目、里程碑、工程迭代、准确输入与计划版、任务提交及独立确认。覆盖原键、授权、工期、暂停恢复、固定权重、专业结果独立和送审隔离。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+          "source_sha": "f634ad5d3ad873795c49ab5a33f75e716e96868a",
+          "observed_at": "2026-11-29T05:51:41.816320+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6 及 SIMULATED 业务数据，前端 Node.js 20.19.0。",
+          "command": "首轮唯一最终全量运行受影响 .NET 分组、页面定向、全量 Vitest、vue-tsc 和 Vite。R1 仅复验后端受影响分组及页面、类型与构建。R2 定向运行 EngineeringIterationsView.spec.ts、vue-tsc --build --force 和 Vite。",
+          "result": "PASS",
+          "scope": "首轮 16be7299（树 98dfa104）.NET 153/153、页面 24/24、vue-tsc 和 Vite 通过。全量 Vitest 3581 通过、3 项断言失败及 1 个文件收集失败，基线同败为 PRE_EXISTING。R1 定向 .NET 97/97、eeeabec4 终候选复验 9/9、页面 24/24，类型复验和 Vite 通过。R2 f634ad5d（树 6f8daed4）页面 51/51，含 27 项新增用例，vue-tsc 和 Vite 退出 0。三轮绑定各自源码树及原件。"
+        },
+        {
+          "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+          "source_sha": "f634ad5d3ad873795c49ab5a33f75e716e96868a",
+          "observed_at": "2026-11-29T05:55:54.867832+00:00",
+          "environment": "总控在 INTEGRATION-1 的 Windows、Release 和隔离 PostgreSQL 18.6 上复核 R1、R2。R3 直接审阅 f634ad5d 页面增量，采用执行侧 R2 的 SIMULATED 验证。",
+          "command": "总控按三轮 COORD-VERIFY 原件复核。R1 复现首轮阻塞，R2 对 eeeabec4 独立定向复测，R3 直接审阅 eeeabec4..f634ad5d 的页面及用例并核对执行侧原件。",
+          "result": "PASS",
+          "scope": "R1 FAIL，退回 40001 整笔重试、缺产品旧行隔离、影响和差异读权、30 条原 AC 出处。R2 FAIL，三项闭合，唯一阻塞为缺产品历史行从页面暂停时发出写命令及登记原键。R2 独立定向 WP05-18 43/43、WP05-14 49/49、40001 原例 1/1。R3 在 f634ad5d（树 6f8daed4）核对只读拦截、持锁复核和匹配原键清理，复用 R2 页面 51/51、类型检查及构建后 PASS。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP05-18/DELIVERY.md",
+        "source_sha": "f634ad5d3ad873795c49ab5a33f75e716e96868a",
+        "remote_main_sha": "f634ad5d3ad873795c49ab5a33f75e716e96868a",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1349",
+        "scope": "项目、里程碑、迭代输入、独立计划版、任务确认和固定权重。WP05-18 无数据库迁移。remote_main_sha 固定同 PR 待核包含的产品候选祖先。#1349 合入受保护 main 且核对远端包含产品候选及本次台账提交后生效，实际合并 SHA 以 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：按S02-00采用的PostgreSQL租户存储/迁移与可信上下文；当前动作/读取授权和共同最终授权fence；Main Owner事务、原键结果及审计能力。",
@@ -214967,6 +215331,77 @@
           "handoff_branch_deleted": true,
           "final_proof": "C:\\Users\\tt\\CP6-planning-reports\\20261017-foundation\\wave309-final-verification.json"
         }
+      },
+      "remaining_scope": [
+        "PLM-ITER-01 的 125 条待验原场景和两条持久 OA 必需修订验收按 DELIVERY 的逐条出口接续。现有具名接续卡为 17 张，仅有补充卡建议的 14 条临时关联最接近的 WP05 未完成卡，补充卡立卡后改挂。",
+        "WP05-19、WP05-20、WP05-21 分别接续评审包、决定应用及评价关闭。真实批准 ECO 改型正例归 WP05-26，工程 Intake/Progress 归 WP05-61，VER、REL 等跨域出口使用原 Owner 证据。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP05-18/DELIVERY.md",
+        "started_at": "2026-11-29T01:25:26Z",
+        "official_started_at": "2026-11-29T01:27:16.398285+00:00",
+        "technical_verified_at": "2026-11-29T05:51:41.816320+00:00",
+        "verified_at": "2026-11-29T05:55:54.867832+00:00",
+        "ledger_candidate_at": "2026-11-29T06:07:02.216207+00:00",
+        "effective_seconds": 11571,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP05-18/DELIVERY.md#有效时间与预算",
+          "scope": "首轮 7270 秒，见 exec-20261129T012829977Z/RECEIPT.md。R1 返工 3473 秒，见 exec-20261129T035834Z-r1/RECEIPT.md。R2 返工 828 秒，见 exec-20261129T054226Z-r2/RECEIPT.md。逐轮按回执秒数取整，执行侧累计 11571 秒（3 小时 12 分 51 秒）。L 预算 28800 秒，强制拆分线 43200 秒，预算余量 17229 秒，新增拆分 0。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-13",
+          "WP05-14",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07"
+        ],
+        "new_product_execution": true
       }
     },
     {
@@ -308218,7 +308653,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 471151.051,
+      "effective_seconds": 482722.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -308303,7 +308738,8 @@
         "WP05-14",
         "WP03-26",
         "WP03-19b",
-        "WP05-09"
+        "WP05-09",
+        "WP05-18"
       ],
       "closed_targets": [
         "OA-DEF-01",

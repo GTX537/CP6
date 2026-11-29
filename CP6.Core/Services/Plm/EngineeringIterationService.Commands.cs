@@ -49,16 +49,22 @@ public sealed partial class EngineeringIterationService
         if(c.Action is "EDIT_PROJECT" or "ACTIVATE_PROJECT")
         {
             var p=old?.Body.Project??throw Error("ITERATION_PROJECT_REQUIRED",422);
-            if(p.Definition.OwnerId!=a.ActorId)throw Error("ITERATION_PROJECT_OWNER_REQUIRED",403);
+            var responsible = p.Definition.OwnerId ?? old!.AuthorId;
+            if(responsible!=a.ActorId)throw Error("ITERATION_PROJECT_OWNER_REQUIRED",403);
             var definition=c.Project??p.Definition;await Staff(definition.Members,ct);
+            if (definition.OwnerId == null && !definition.Members.Contains(old!.AuthorId))
+                throw Error("ITERATION_CREATOR_MEMBERSHIP_REQUIRED", 422);
             await ProjectSources(a,definition,c.Action=="ACTIVATE_PROJECT" || p.State=="ACTIVE",ct);
             if(c.Action=="ACTIVATE_PROJECT" && p.State!="DRAFT")throw Error("ITERATION_PROJECT_STATE_CHANGED",409);
+            if (c.Action == "ACTIVATE_PROJECT")
+                a.AtCommit(t => a.EngineeringFinalObservation((access, token) => ProjectSources(access, definition, true, token), t));
             return old!.Body with{Name=definition.Name,Project=new(definition,c.Action=="ACTIVATE_PROJECT"?"ACTIVE":p.State)};
         }
         if(c.Action=="CREATE_ITERATION")
         {
             var p=await Project(a,s,c.ProjectId!.Value,ct);if(p.State!="ACTIVE")throw Error("ITERATION_ACTIVE_PROJECT_REQUIRED",422);
             if(p.Definition.OwnerId!=a.ActorId)throw Error("ITERATION_PROJECT_OWNER_REQUIRED",403);
+            await RequireOrigin(a, c.Origin!, p.Definition.Product, ct);
             PlanMembers(p.Definition,c.Plan!);await Staff([c.Plan!.OwnerId],ct);await ProjectSources(a,p.Definition,true,ct);
             var parent=await s.Read(c.ProjectId.Value,null,ct);var input=await Capture(a,c.RequirementSet!,ct);
             return new("ITERATION",c.Plan.Name,await Number("PLM_ITERATION",ct),null,
@@ -85,21 +91,28 @@ public sealed partial class EngineeringIterationService
             var parent=await s.Read(work.ProjectId,null,ct);
             return old!.Body with{Iteration=work with{Input=capture,ProjectReference=parent.Reference,InputVersion=EngineeringIterationValuesV1.Next(work.InputVersion)}};
         }
-        // This native pre-review stage has no external submissions. Future OA/VER adapters must
-        // add their authoritative pending-request checks before they may advance this Owner's stage.
         if(c.Action is "START" or "START_TASK" or "RESUME" or "SUBMIT_TASK" or "CONFIRM_TASK")
         {
-            await RequireImpactClear(old!,ct);
-            await ProjectSources(a,project.Definition,true,ct);await Inputs(a,work.Input,true,ct);
-            if(await ProjectDrift(s,work,project,ct))throw Error("ITERATION_PROJECT_INPUT_CHANGED",412);
-            PlanMembers(project.Definition,work.Plan);await Staff([work.Plan.OwnerId],ct);
+            await RequireWorkReady(a, s, old!, project, ct);
+            if (c.Action is "START" or "RESUME")
+                a.AtCommit(t => a.EngineeringFinalObservation(async (access, token) =>
+                {
+                    var currentProject = await Project(access, s, work.ProjectId, token);
+                    await RequireWorkReady(access, s, old!, currentProject, token);
+                    return true;
+                }, t));
         }
         if(c.Action=="START")
         {
             if(work.Stage!="PLANNED" || !work.Tasks.Any(x=>x.State!="CANCELLED"))throw Error("ITERATION_PLAN_REQUIRED",422);
             return old!.Body with{Iteration=work with{Stage="IN_DESIGN"}};
         }
-        if(c.Action=="RESUME")return old!.Body with{Iteration=work with{HoldState="NORMAL"}};
+        if(c.Action=="RESUME")
+        {
+            await RequireSettledRequests(c.ObjectId, ct);
+            a.AtCommit(token => RequireSettledRequests(c.ObjectId, token));
+            return old!.Body with{Iteration=work with{HoldState="NORMAL"}};
+        }
         var tasks=work.Tasks.ToList();var target=c.Task?.Id??c.TaskId!.Value;var index=tasks.FindIndex(x=>x.Plan.Id==target);
         if(c.Action=="SAVE_TASK")
         {
@@ -145,6 +158,18 @@ public sealed partial class EngineeringIterationService
     private async Task<bool> ProjectDrift(EngineeringIterationStoreV1 s,IterationWorkV1 work,IterationProjectV1 current,CancellationToken ct)
     {
         var p=await CapturedProject(s,work,ct);return p.Product!=current.Definition.Product || p.Site!=current.Definition.Site;
+    }
+    private async Task RequireWorkReady(OperationsAccessV1 access, EngineeringIterationStoreV1 store,
+        EngineeringIterationSnapshotV1 value, IterationProjectV1 project, CancellationToken ct)
+    {
+        var work = value.Body.Iteration!;
+        if (project.State != "ACTIVE") throw Error("ITERATION_ACTIVE_PROJECT_REQUIRED", 422);
+        await RequireImpactClear(value, ct);
+        await ProjectSources(access, project.Definition, true, ct);
+        await Inputs(access, work.Input, true, ct);
+        if (await ProjectDrift(store, work, project, ct)) throw Error("ITERATION_PROJECT_INPUT_CHANGED", 412);
+        PlanMembers(project.Definition, work.Plan);
+        await Staff([work.Plan.OwnerId], ct);
     }
     private async Task<IterationProjectInputV1> CapturedProject(EngineeringIterationStoreV1 s,IterationWorkV1 work,CancellationToken ct)
     {

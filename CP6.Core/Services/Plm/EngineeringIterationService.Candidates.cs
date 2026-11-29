@@ -3,7 +3,7 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 namespace CP6.Core.Services.Plm;
 public sealed partial class EngineeringIterationService
 {
-    internal bool Owns(CP6.Core.EFDbContext.CP6Context context)=>ReferenceEquals(db,context) && owner.Owns(db) && sets.Owns(db) && documents.Owns(db);
+    internal bool Owns(CP6.Core.EFDbContext.CP6Context context)=>ReferenceEquals(db,context) && owner.Owns(db) && sets.Owns(db) && documents.Owns(db) && scope.Owns(db);
     internal async Task<EngineeringIterationSnapshotV1> CandidateSource(OperationsAccessV1 access,Guid id,bool write,CancellationToken ct)
     {
         var store=new EngineeringIterationStoreV1(db);await store.Fence(false,ct);

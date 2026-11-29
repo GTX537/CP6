@@ -39,6 +39,25 @@ internal sealed class EngineeringIterationStoreV1(CP6Context db)
         SELECT object_id AS "Id",creator_id AS "CreatorId",revision AS "Revision",kind AS "Kind",name AS "Name",project_id AS "ProjectId",member_ids AS "MemberIds"
         FROM cp6_engineering_iteration_v1.heads WHERE tenant_id={context.CurrentTenantId}
         """);
+    private sealed class RevisionTime
+    {
+        public Guid Id { get; init; }
+        public long Revision { get; init; }
+        public DateTimeOffset UpdatedAt { get; init; }
+    }
+    internal IQueryable<Guid> RecentlyUpdated(IQueryable<EngineeringIterationHeadV1> visible)
+    {
+        var receipts = db.Database.SqlQuery<RevisionTime>($"""
+            SELECT v.object_id AS "Id", v.revision AS "Revision", o.committed_at AS "UpdatedAt"
+            FROM cp6_engineering_iteration_v1.versions v
+            JOIN cp6_main_owner_v1.operations o ON (o.tenant_id,o.owner,o.operation_id)=(v.tenant_id,v.journal,v.operation_id)
+            WHERE v.tenant_id={db.CurrentTenantId}
+            """);
+        return from row in visible
+               join receipt in receipts on new { row.Id, row.Revision } equals new { receipt.Id, receipt.Revision }
+               orderby receipt.UpdatedAt descending, row.Id descending
+               select row.Id;
+    }
     private sealed class Original { public byte[] Body {get;init;}=[]; public string Digest {get;init;}=""; }
     internal async Task<EngineeringIterationSnapshotV1> Read(Guid id,long? version,CancellationToken ct)
     {
