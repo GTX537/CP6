@@ -11,6 +11,63 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [CurrentPermissionPostgresFact]
+    public async Task Wp0520_fb01_011_submitter_manager_cannot_approve_while_an_independent_cosigner_has_a_pending_task()
+    {
+        await using var h = await Seed();
+        var cosigner = Guid.NewGuid();
+        h.Db.Sys_Users.Add(new() { Id = cosigner, UserName = "fb01-011-c", RoleId = 72, ManagerId = h.User });
+        await h.Db.SaveChangesAsync();
+        var f = await IterationDecisionSetup(h, additionalProjectMember: cosigner,
+            beforeCheck: async () => {
+                await h.Db.Sys_Users.Where(u => u.Id == cosigner).ExecuteUpdateAsync(u => u.SetProperty(p => p.RoleId, 76));
+                await TaskPermission(h, cosigner);
+            }, selectReviewers: iteration => [iteration.Reviewer, cosigner]);
+        var reviewer = f.Source.Iteration.Reviewer;
+        var iterationId = f.Source.Context.IterationId;
+        var owner = IterationReviews(h, f.Source.Files);
+        var detail = await owner.SubmissionAsync(iterationId, f.Submission);
+        var submission = ApprovalSubmissionWireV2.Parse(System.Text.Encoding.UTF8.GetBytes(detail.OriginalSubmission)).Value;
+        Assert.Equal(h.User, submission.StarterId);
+        Assert.Contains(h.User, submission.SeparationSubjectIds);
+        Assert.Equal(new[] { reviewer, cosigner }.Order(), detail.Package.Reviewers.Order());
+        Assert.Equal(h.User, await h.Db.Sys_Users.Where(u => u.Id == cosigner).Select(u => u.ManagerId).SingleAsync());
+
+        // B 将自己的待办委派给提出人 A；C 在同一实例中保留自己的独立会签任务。
+        await CreateTaskGrant(h, reviewer, h.User, "binding-flow");
+        ApprovalTaskDecisionOwnerV2 DecisionsFor(Guid actorId)
+        {
+            var actor = DecisionActor(h, actorId);
+            var tools = ToolApproval(actor);
+            return new(h.Db, ScopeFence(h), TaskAuthority(actor), tools, new(tools, null, null, IterationReviews(actor, f.Source.Files)));
+        }
+        var b = await h.Db.Wf_FlowTasks.AsNoTracking().SingleAsync(t => t.AssigneeId == reviewer && t.Status == 0);
+        var c = await h.Db.Wf_FlowTasks.AsNoTracking().SingleAsync(t => t.InstanceId == b.InstanceId && t.AssigneeId == cosigner && t.Status == 0);
+        Assert.NotEqual(b.Id, c.Id);
+        var bOwner = DecisionsFor(reviewer);
+        var cOwner = DecisionsFor(cosigner);
+        var bBefore = await bOwner.ContextAsync(b.Id);
+        var cBefore = await cOwner.ContextAsync(c.Id);
+        var attempt = new ApprovalTaskDecisionInputV2(Guid.NewGuid(), "approve", "提出人兼主管尝试批准自己的送审包",
+            bBefore.TaskRowVersion, bBefore.InstanceRowVersion);
+        var denied = await Assert.ThrowsAsync<ScopeAuthorizationExceptionV1>(() =>
+            DecisionsFor(h.User).DecideAsync(b.Id, attempt, reviewer, "\"" + bBefore.TaskRowVersion + "\""));
+        Assert.Equal((403, "SOD_VIOLATION"), (denied.Status, denied.Message));
+        Assert.Equal(bBefore, await bOwner.ContextAsync(b.Id));
+        Assert.Equal(cBefore, await cOwner.ContextAsync(c.Id));
+        Assert.False(await h.Db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM cp6_approval_decision_v2.votes WHERE tenant_id={h.Tenant} AND instance_id={b.InstanceId}").AnyAsync());
+        Assert.False(await h.Db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM cp6_approval_decision_v2.decisions WHERE tenant_id={h.Tenant} AND submission_id={f.Submission}").AnyAsync());
+        Assert.Equal("IN_REVIEW", (await owner.ContextAsync(iterationId)).Iteration.Body.Iteration!.Stage);
+        Assert.Null((await owner.ApplicationAsync(iterationId, f.Submission)).Receipt);
+
+        var signed = await cOwner.DecideAsync(c.Id, new(Guid.NewGuid(), "approve", "C 独立签署",
+            cBefore.TaskRowVersion, cBefore.InstanceRowVersion), null, "\"" + cBefore.TaskRowVersion + "\"");
+        Assert.Equal(c.Id, signed.Result.Task.TaskId);
+        Assert.Equal(1, signed.Result.Task.TaskStatus);
+        Assert.Null(signed.Result.DecisionId);
+        Assert.Equal(0, (await bOwner.ContextAsync(b.Id)).TaskStatus);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0520_submitter_cannot_approve_through_an_independent_cosigners_task_grant()
     {
         await using var h=await Seed();

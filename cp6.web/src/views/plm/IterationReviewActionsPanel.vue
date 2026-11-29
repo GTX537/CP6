@@ -22,9 +22,9 @@
           <h4>{{ editingGrant ? '修订本人的业务授权' : '授予本轮业务权限' }}</h4>
           <label>受托人<select v-model="grantDelegate" aria-label="业务受托人" required><option value="">请选择项目成员</option><option v-for="p in members.filter(p => p.id !== scope.actorId)" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
           <label>生效时间（UTC）<input v-model="grantFrom" aria-label="业务委派生效时间" type="datetime-local" required /></label><label>结束时间（UTC）<input v-model="grantTo" aria-label="业务委派结束时间" type="datetime-local" required /></label>
-          <label><input v-model="grantWithdraw" type="checkbox" />允许撤回</label><label><input v-model="grantApply" type="checkbox" />允许应用审批决定</label><label><input v-model="grantVerify" type="checkbox" />允许独立验证问题</label>
+          <label><input v-model="grantWithdraw" type="checkbox" />允许撤回</label><label><input v-model="grantApply" type="checkbox" />允许应用审批决定</label><label><input v-model="grantVerify" type="checkbox" :disabled="!canGrantVerification()" />允许独立验证问题</label>
           <label>授权或撤销原因<textarea v-model="grantReason" aria-label="业务委派原因" required maxlength="1000" /></label>
-          <button>保存业务授权</button><button type="button" @click="editingGrant = null">新建授权</button>
+          <button :disabled="grantVerify && !canGrantVerification()">保存业务授权</button><button type="button" @click="editingGrant = null; grantVerify = false">新建授权</button>
         </fieldset></form>
       </details>
       <ol v-if="application.withdrawalAuthorizations?.length"><li v-for="a in application.withdrawalAuthorizations" :key="a.commandId">撤回 {{ a.commandId }} · {{ withdrawalState(a.state) }} · 实际操作人 {{ person(a.actualHandlerId) }}<span v-if="a.previousCommandId"> · 接续 {{ a.previousCommandId }}</span></li></ol>
@@ -204,6 +204,9 @@ async function withdraw(reauthorize = false) {
     '本轮撤回授权已保存，审批撤回状态等待投递确认。', writable)
 }
 async function readGrants() { await run(async check => { const value = response(await api.businessGrants(props.iterationId, props.detail.submission.submissionId)); check(); grants.value = value; if (!grantPrincipals.value.includes(businessPrincipal.value)) businessPrincipal.value = '' }) }
+function canGrantVerification() {
+  return can('review-issue-verify') && props.detail.package.reviewers.includes(props.scope.actorId)
+}
 function editGrant(grant: BusinessGrant) { if (locked.value) return; editingGrant.value = copy(grant); grantDelegate.value = grant.delegateId; grantFrom.value = grant.fromUtc.slice(0, 16); grantTo.value = grant.toUtc.slice(0, 16); grantWithdraw.value = grant.actions.includes('review-withdraw'); grantApply.value = grant.actions.includes('review-apply'); grantVerify.value = grant.actions.includes('review-issue-verify'); grantReason.value = '' }
 async function saveGrant(revoke?: BusinessGrant) {
   if (locked.value || !can('review-delegate') || !grantReason.value.trim()) return
@@ -213,7 +216,9 @@ async function saveGrant(revoke?: BusinessGrant) {
     delegateId: revoke?.delegateId ?? grantDelegate.value, fromUtc: revoke?.fromUtc ?? (old && grantFrom.value === old.fromUtc.slice(0, 16) ? old.fromUtc : new Date(grantFrom.value + 'Z').toISOString()), toUtc: revoke?.toUtc ?? (old && grantTo.value === old.toUtc.slice(0, 16) ? old.toUtc : new Date(grantTo.value + 'Z').toISOString()),
     actions: revoke?.actions ?? [...(grantWithdraw.value ? ['review-withdraw'] : []), ...(grantApply.value ? ['review-apply'] : []), ...(grantVerify.value ? ['review-issue-verify'] : [])], enabled: !revoke, reason: grantReason.value }
   if (Date.parse(body.toUtc) < Date.parse(body.fromUtc)) { error.value = '结束时间必须晚于生效时间。'; return }
-  await write('BUSINESS_GRANT', 'review-delegate', old?.grantId ?? null, props.detail.submission, operationId => api.grantBusiness(props.iterationId, { ...body, operationId }), revoke ? '业务授权已撤销。' : '业务授权已保存。')
+  await write('BUSINESS_GRANT', 'review-delegate', old?.grantId ?? null, props.detail.submission,
+    operationId => api.grantBusiness(props.iterationId, { ...body, operationId }), revoke ? '业务授权已撤销。' : '业务授权已保存。',
+    () => !body.enabled || !body.actions.includes('review-issue-verify') || canGrantVerification())
   if (!pending.value && application.value) { editingGrant.value = null; await readGrants() }
 }
 function newIssue() { if (locked.value || !active.value) return; selectedIssue.value = null; issueAction.value = 'CREATE'; issueText.value = issueReason.value = candidateId.value = targetPath.value = responsible.value = due.value = ''; evidence.value = []; documents.value = [] }

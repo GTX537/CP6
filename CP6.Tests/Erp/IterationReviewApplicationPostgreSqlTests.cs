@@ -11,7 +11,7 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record IterationDecisionFixture(IterationReviewFixture Source,Guid Submission,IntakeAuthority Service);
-    private async Task<IterationDecisionFixture> IterationDecisionSetup(Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,Guid? additionalProjectMember=null)
+    private async Task<IterationDecisionFixture> IterationDecisionSetup(Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,Guid? additionalProjectMember=null,Func<IterationFixture,Guid[]>? selectReviewers=null)
     {
         var f=await IterationReviewSetup(h,1,async iteration=>{
             foreach(var action in new[]{"review-apply","review-withdraw","review-issue","review-issue-verify","review-issue-degrade"})await EngineeringAction(h,"plm-engineering-iteration",action);
@@ -34,13 +34,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var published=await flows.PublishAsync("binding-flow",PublicationCommand(await Preview(flows,"binding-flow",edit),"iteration-decision-publish"));
         var at=BindingTime();await binding.SaveAsync(null,null,BindingBytes(BindingInput(published.Result!.Publication!.VersionId,at) with{BizType="PLM_ITER_REVIEW",SubjectKind="PLM_ITER_REVIEW",DetailRoute="/plm/engineering-iteration/{bizId}"}));
         var service=new IntakeAuthority(new(ScopeEnvironment,h.Tenant,f.Principal,"iteration-owner","CP6.Services","test-registration",true,"DEMO"));
-        return await SubmitIterationDecision(h,f,service,flows,at.AddSeconds(1));
+        return await SubmitIterationDecision(h,f,service,flows,at.AddSeconds(1),selectReviewers?.Invoke(f.Iteration));
     }
     private static async Task<IterationDecisionFixture> SubmitIterationDecision(Harness h,IterationReviewFixture f,
-        IntakeAuthority service,FlowAuthoringOwnerV2 flows,DateTimeOffset receiveAt)
+        IntakeAuthority service,FlowAuthoringOwnerV2 flows,DateTimeOffset receiveAt,Guid[]? reviewers=null)
     {
         var owner=IterationReviews(h,f.Files);f=f with{Context=await owner.ContextAsync(f.Context.IterationId)};
-        var result=await owner.SubmitAsync(f.Context.IterationId,f.Context.Etag,IterationSubmit(f));var submission=result.Submission!.SubmissionId;
+        var command=IterationSubmit(f);
+        if(reviewers!=null)command=command with {Reviewers=reviewers};
+        var result=await owner.SubmitAsync(f.Context.IterationId,f.Context.Etag,command);var submission=result.Submission!.SubmissionId;
         var bytes=await h.Db.Database.SqlQuery<byte[]>($"SELECT payload AS \"Value\" FROM cp6_iteration_review_v1.outbox WHERE tenant_id={h.Tenant} AND submission_id={submission}").SingleAsync();
         var intake=new ApprovalIntakeOwnerV2(h.Db,ScopeFence(h),service,ToolApproval(h),flows,new(ToolApproval(h),null,null,owner)){ReceiveClock=()=>receiveAt};
         await intake.SubmitAsync(bytes);Assert.Equal("RUNNING",(await Starter(h).RunAsync(h.Tenant)).State);h.Db.ChangeTracker.Clear();

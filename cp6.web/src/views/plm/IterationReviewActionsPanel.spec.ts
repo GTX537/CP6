@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 import type { ReviewDetail } from '@/api/plm/iterationReview'
-import type { IssueCommand } from '@/api/plm/iterationReviewActions'
+import type { BusinessGrantCommand, IssueCommand } from '@/api/plm/iterationReviewActions'
 const api = vi.hoisted(() => ({ context: vi.fn(), issues: vi.fn(), issue: vi.fn(), apply: vi.fn(), withdraw: vi.fn(), businessGrants: vi.fn(), grantBusiness: vi.fn(), tasks: vi.fn(), decide: vi.fn(), operation: vi.fn(), decisionOperation: vi.fn(), reviewers: vi.fn(), scope: vi.fn(), list: vi.fn(), read: vi.fn(), authenticated: true, denied: [] as string[] }))
 vi.mock('@/api/plm/iterationReviewActions', () => ({ iterationReviewActions: api }))
 vi.mock('@/api/plm/iterationReview', () => ({ iterationReviewApi: api }))
@@ -45,13 +45,94 @@ it('只有有效的本轮验证委托可代评审人核销，写入保留委托�
 const button = (s: string) => view!.findAll('button').find(v => v.text() === s)!
 const field = (s: string) => view!.get(`[aria-label="${s}"]`)
 async function click(s: string) { await button(s).trigger('click'); await flushPromises() }
-async function start() { view = mount(Panel, { props: { iterationId: id(3), detail, submissions: [detail.submission], currentSubmission: id(4), scope } }); await flushPromises() }
+async function start(round = detail) { view = mount(Panel, { props: { iterationId: id(3), detail: round, submissions: [round.submission], currentSubmission: id(4), scope } }); await flushPromises() }
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'first'); api.authenticated = true; api.denied = []
   api.scope.mockResolvedValue(ok(scope)); api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), etag: '"application-original"', businessStage: 'IN_REVIEW', controlRowVersion: 'AAAAAAAAAAE=', decision: 'APPROVED', receipt: null })); api.issues.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), etag: '"issues-original"', issues: [] })); api.tasks.mockResolvedValue([]); api.reviewers.mockResolvedValue(ok([{ id: id(2), name: 'Author' }, { id: id(6), name: 'Independent reviewer' }]))
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_a: string, _b: unknown, action: (lock: object) => unknown) => action({}) } })
 })
 afterEach(() => { view?.unmount(); view = undefined })
+
+function verificationRound(listed: boolean): ReviewDetail {
+  return { ...detail, package: { ...detail.package, reviewers: listed ? [scope.actorId] : [id(6)] } }
+}
+const grantCheckbox = (label: string) => view!.findAll('label').find(w => w.text() === label)!.get('input')
+async function prepareVerificationGrant() {
+  api.businessGrants.mockResolvedValue(ok([]))
+  await start(verificationRound(true))
+  await grantCheckbox('允许撤回').setValue(false)
+  await grantCheckbox('允许独立验证问题').setValue(true)
+  await field('业务受托人').setValue(id(6))
+  await field('业务委派生效时间').setValue('2026-11-02T10:00')
+  await field('业务委派结束时间').setValue('2026-11-03T10:00')
+  await field('业务委派原因').setValue('委托核对本轮试验依据')
+}
+
+it.each([
+  { action: false, listed: true }, { action: true, listed: false }, { action: false, listed: false },
+])('原键登记前复核授权人资格：动作 $action、冻结名单 $listed', async ({ action, listed }) => {
+  await prepareVerificationGrant()
+  let resume!: (value: ReturnType<typeof ok<typeof scope>>) => void
+  api.scope.mockReturnValueOnce(new Promise(resolve => { resume = resolve }))
+  api.grantBusiness.mockRejectedValue(new Error('拒绝响应丢失'))
+  const writes = vi.spyOn(Storage.prototype, 'setItem')
+  try {
+    await button('保存业务授权').trigger('submit')
+    await flushPromises()
+    if (!action) api.denied.push('plm-engineering-iteration:review-issue-verify')
+    await view!.setProps({ detail: verificationRound(listed) })
+    expect(grantCheckbox('允许独立验证问题').element.disabled).toBe(true)
+    expect(button('保存业务授权').element.disabled).toBe(true)
+    resume(ok(scope))
+    await flushPromises()
+    expect(writes).not.toHaveBeenCalled()
+    expect(api.grantBusiness).not.toHaveBeenCalled()
+    expect(pendingIterationAction(scope)).toBeNull()
+  } finally { writes.mockRestore() }
+})
+
+it.each(['成功', '403', '403 时原键已更换', '503', '拒绝响应丢失'])('合格评审人授予核销权限后按原键处理：%s', async outcome => {
+  await prepareVerificationGrant()
+  expect(grantCheckbox('允许独立验证问题').element.disabled).toBe(false)
+  let recorded: ReturnType<typeof pendingIterationAction> = null
+  api.grantBusiness.mockImplementation(async (_iteration: string, command: BusinessGrantCommand) => {
+    recorded = pendingIterationAction(scope)
+    if (outcome === '成功') return ok({ operationId: command.operationId, grant: {
+      iterationId: id(3), submissionId: id(4), grantorId: scope.actorId, grantId: id(40) } })
+    if (outcome === '403 时原键已更换') {
+      const key = Object.keys(localStorage).find(k => localStorage.getItem(k) === JSON.stringify(recorded))!
+      localStorage.setItem(key, JSON.stringify({ ...recorded, operationId: id(41) }))
+    }
+    if (outcome === '拒绝响应丢失') throw new Error(outcome)
+    throw { response: { status: outcome === '503' ? 503 : 403 } }
+  })
+  await button('保存业务授权').trigger('submit')
+  await flushPromises()
+  expect(api.grantBusiness).toHaveBeenCalledExactlyOnceWith(id(3), expect.objectContaining({
+    delegateId: id(6), submissionId: id(4), actions: ['review-issue-verify'], enabled: true,
+  }))
+  expect(recorded).toMatchObject({ operationId: api.grantBusiness.mock.calls[0]![1].operationId, submissionId: id(4), kind: 'BUSINESS_GRANT' })
+  expect(view!.emitted('changed')?.length ?? 0).toBe(outcome === '成功' ? 1 : 0)
+  if (outcome === '成功' || outcome === '403') expect(pendingIterationAction(scope)).toBeNull()
+  else if (outcome === '403 时原键已更换') expect(pendingIterationAction(scope)?.operationId).toBe(id(41))
+  else expect(pendingIterationAction(scope)).toEqual(recorded)
+})
+
+it('不在冻结名单的原授权人仍可按原版本撤销本人的核销委托', async () => {
+  const grant = { grantId: id(40), version: id(41), revision: '1', grantorId: scope.actorId, delegateId: id(6),
+    submissionId: id(4), iterationId: id(3), enabled: true, actions: ['review-issue-verify'],
+    fromUtc: '2026-11-02T10:00:00Z', toUtc: '2026-11-03T10:00:00Z' }
+  api.businessGrants.mockResolvedValue(ok([grant]))
+  api.grantBusiness.mockImplementation(async (_iteration, command) => ok({ operationId: command.operationId, grant: { ...grant, enabled: false } }))
+  await start()
+  await click('读取本轮业务委派')
+  expect(grantCheckbox('允许独立验证问题').element.disabled).toBe(true)
+  await field('业务委派原因').setValue('撤销本人的旧授权')
+  await click('撤销授权')
+  expect(api.grantBusiness).toHaveBeenCalledExactlyOnceWith(id(3), expect.objectContaining({
+    grantId: grant.grantId, expectedVersion: grant.version, actions: grant.actions, enabled: false }))
+  expect(pendingIterationAction(scope)).toBeNull()
+})
 it('keeps a committed application result when its changed event makes the parent temporarily busy', async () => {
   const parentBusy = ref(false), applied = { ...receipt, application: 'APPLIED', outcomeCode: 'ITERATION_APPROVED', receiptRevision: '2' }
   api.apply.mockImplementation(async (_id, _etag, command) => {
