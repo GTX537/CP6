@@ -196,7 +196,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var right = original.Occurrences[1];
         var scope = original.MaterialScope!;
         var current = f.Bom;
-        async Task Reject(EngineeringBomBodyV1 body, string finding)
+        async Task Reject(EngineeringBomBodyV1 body, string finding, EngineeringSourceRefV1[]? replaces = null)
         {
             await f.Owner.CommandAsync(BomRevise(current) with { Body = body });
             current = await f.Owner.ReadAsync(current.Reference.Id);
@@ -204,7 +204,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Contains(finding, current.Missing!);
             Assert.DoesNotContain("APPLICABILITY_REVIEW_REQUIRED:" + left.OccurrenceId, current.Missing!);
             Assert.Equal("BOM_CONFIGURATION_NOT_QUALIFIED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
-                () => f.Owner.DecideMaterialsAsync(MaterialDecision(current)))).Message);
+                () => f.Owner.DecideMaterialsAsync(MaterialDecision(current) with { Replaces = replaces }))).Message);
             Assert.Null(await f.Owner.MaterialApprovalAsync(current.Reference.Id, current.Reference.Version));
         }
         foreach (var outside in new[] {
@@ -214,8 +214,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Reject(original with { Occurrences = [left, outside] }, "APPLICABILITY_REVIEW_REQUIRED:" + right.OccurrenceId);
         await Reject(original with { MaterialScope = scope with { Options = [..scope.Options, new("Extra", "BOOLEAN", Boolean: false)] } },
             "MATERIAL_CONFIGURATION_MISMATCH");
-        var other = await ApprovedConfiguration(h, original.ProductRef);
-        await Reject(original with { MaterialScope = scope with { Rule = other.Reference } }, "MATERIAL_CONFIGURATION_MISMATCH");
         var exact = right with { RequiredOptions = [ValidOptions()[1] with { Decimal = ValidOptions()[1].Decimal + "0" }] };
         await f.Owner.CommandAsync(BomRevise(current) with { Body = original with { Occurrences = [left, exact] } });
         var qualified = await f.Owner.ReadAsync(current.Reference.Id);
@@ -243,6 +241,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             () => f.Owner.DecideMaterialsAsync(MaterialDecision(historical, another)))).Message);
         Assert.Null(await f.Owner.WorkOrderMaterialsAsync(another));
         Assert.Equal(qualified.Reference, (await f.Owner.WorkOrderMaterialsAsync(order))!.Approval.Bom);
+
+        // 每个产品只有一个规则身份。采用同身份的新批准版，与父修订原先固定的版本交叉核对。
+        var rules = ConfigurationRules(h);
+        var previous = await rules.ReadAsync(scope.Rule.Id, null);
+        var successor = await Step(rules, previous, "REVISE", previous.Body with { Name = "SIMULATED 后继材料规则" });
+        successor = await Step(rules, successor, "SUBMIT");
+        successor = await Step(rules, successor, "APPROVE");
+        current = historical;
+        await Reject(original with { MaterialScope = scope with { Rule = successor.Reference } },
+            "MATERIAL_CONFIGURATION_MISMATCH", [historical.Reference]);
     }
 
     [CurrentPermissionPostgresFact]
