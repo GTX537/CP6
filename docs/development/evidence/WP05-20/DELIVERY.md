@@ -110,7 +110,7 @@ CP6.Core/Services/Integration/OperationsOwnerV1.cs |   2 +-
 | 应用 × 撤回 × 新轮次 × 丢回执 | `Wp0520_gap_wire_bytes_retry_and_revocation_preserve_one_decision_across_both_winners`。强制两种胜负顺序，核分支、回执重投和后继摘要。两连接实竞及缺 Outbox 原子回滚由 IterationApplication_and_withdraw_missing_outbox 补足；冲突审计按各自日志 owner 区分。 |
 | 授权验证、问题级别和原键 | `Wp0520_issue_occurrence_delegation_revocation_independent_verification_and_original_receipts`。答复与独立核销为不同主体；观察发生位置、受控文件、撤销并重授的准确代理、当前权失效和按版本读取，单独核非阻塞降级仍未关闭。 |
 | 拒绝和退回 | `IterationApplication_frozen_RETURN_and_REJECT_map_native_stages_without_implicit_closure`。冻结 RETURN 令阶段回设计，冻结 REJECT 令阶段待评价且保留当前送审；缺 reject 映射在策略入口被拒，见 Wp0520_named_cosigner。 |
-| 专业签署分权与无人审批 | `Wp0520_named_cosigner_and_missing_professional_role_never_approve_the_authors_round`。提出人与独立会签人不能规避分权，必需角色缺员时无送审、无批准。实际代签拒绝见 Wp0520_submitter_cannot，独立签署及核销见 IterationApplication_open_issue_blocks。 |
+| 专业签署分权与无人审批 | R0 验证缺员无送审和单待办委托自批拒绝；额外会签人持有独立待办时的自批拒绝由 R1 的 FB01-011 原场景覆盖。 |
 | 租户／主体／站点／动作／字段 | `Wp0520_ac024_site_action_field_actor_and_tenant_gate_issue_decision_and_conflict_receipts`。真实 PostgreSQL 权限变更覆盖决定、问题、撤回及原回执；旧决定签署和证据的读权限随当前授权复核。 |
 | 历史原件、签署理由与证据 | `Wp0519_returned_round_keeps_frozen_issue_original_and_branch_after_requirement_successor`。逐字读否决意见、原证据集、附件与问题版本，分支和需求后继各有独立历史。 |
 | 真实浏览器 | `NativeBrowser_actual_iteration_current_and_returned_round_preserve_original_decision_and_digest`。通过登录和目录依次回读 R2、R1、R2，逐轮对比冻结摘要与各自决定。应用和撤回重新授权另有真实 Chrome、Program、PG 的连续回执断言。 |
@@ -214,7 +214,7 @@ WP05-19 留下的工程迭代空目录会同时挡住需求后继影响入口。
 | `AC-PLM-FB01-008` | 高覆盖率不消硬失败 | WP05-18 交接记录：未构造九通过一强制 FAIL 后申请需求满足或 ADOPT。 | 未完成 · WP05-15、WP05-21 |
 | `AC-PLM-FB01-009` | 有据不适用与缺证不同 | WP05-18 交接记录：未对照 Q1 有据不适用与 Q2 缺报告的满足性。 | 未完成 · WP05-15、WP05-24 |
 | `AC-PLM-FB01-010` | 独立复核正常通过 | `IterationApplication_open_issue_blocks…`。已核 A 答复、独立 B 核销和签署、当前轮次的连续回执、工单与库存写集。外部 VER／REL 的许可授予与拒绝须有对应 Owner 同例观测。 | 未完成 · 建议新补充卡（Main ITER 与 VER／REL 独立许可联验），建议由 WP05-22、WP05-23 接续 |
-| `AC-PLM-FB01-011` | 多一人会签不解除自批 | `Wp0520_submitter_cannot…`。提出人为该专业评审人的直接主管，另有专业评审人且明确委托提出人。实际提出人尝试代签仍被分权拒绝，不产生任何投票；另验配置额外会签人仍不能将提出人列为评审人。 | 已覆盖 · 本卡本地模拟验收 |
+| `AC-PLM-FB01-011` | 多一人会签不解除自批 | `Wp0520_fb01_011_submitter_manager_cannot_approve_while_an_independent_cosigner_has_a_pending_task`。原送审人为 A，C 的直属主管为 A。OA 为冻结名单中的 B、C 生成同一实例下的两个独立待办。B 委托 A 签署后，A 尝试批准得到 403 SOD_VIOLATION；两个待办原版本可回读，零票、零决定，业务仍为评审中。C 随后按原版本签署成功，B 仍待签。 | 已覆盖 · R1 本地 PostgreSQL 模拟验收 |
 | `AC-PLM-FB01-012` | 无人审批不得自动过 | `Wp0520_named_cosigner…`。必需角色启用但无人配员时送审返回具体错误，阶段、原键、送审清单、业务批准记录均逐一核对。 | 已覆盖 · 本卡本地模拟验收 |
 | `AC-PLM-FB01-022` | ECO使用已出具结果 | WP05-18 交接记录：未以 QMS 本次观察已有结论但案件还有长期跟踪的状态关闭 ECO。 | 未完成 · WP05-28 |
 | `AC-PLM-FB01-023` | 无暴露不能证明改善 | WP05-18 交接记录：未以零投诉且无实际暴露核 ECO 观察有效性。 | 未完成 · WP05-28、WP05-38 |
@@ -280,4 +280,32 @@ WP05-19 留下的工程迭代空目录会同时挡住需求后继影响入口。
 1. 授予或续授独立核销时，实际授权人须具备本轮 `review-issue-verify` 且在所选送审包的冻结评审名单中。表单与写锁内按同一条件复核，资格不足时既不生成原键，也不发出请求。本人撤销原有授权仍走原撤销合同。确定性拒绝仅清除匹配原键，结果未知或 503 保留原键。
 2. FB01-011 要求 A 为提出人兼主管，A 发起批准时 C 的独立会签待办仍有效。须观察拒绝发生后 C 的原待办、投票、决定与业务状态，保留单待办委托测试作为独立辅助证据。
 
-R1 待验证。
+## R1 复核修正与验证
+
+上轮总控在交付 `2f52b9223` 指出两项缺口。原单待办代签测试未覆盖额外会签人同时在场，本轮已更正原验收表。[实现前保存的不变量](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/invariants-before-code.md>)。
+
+| 修正位置 | 已验证的可观察结果 |
+| --- | --- |
+| [IterationReviewActionsPanel.vue](../../../../cp6.web/src/views/plm/IterationReviewActionsPanel.vue) 第 25、27、207、221 行 | 选项和保存按钮按实际授权人的核销权限、所选冻结名单控制；写锁内按本次请求的 enabled 与 actions 在生成、保存原键前重查。原授权人可按准确版本撤销旧委托。 |
+| [IterationReviewActionsPanel.spec.ts](../../../../cp6.web/src/views/plm/IterationReviewActionsPanel.spec.ts) 第 75、99、126 行 | 覆盖缺动作、缺名单、两者皆缺及两者皆有，覆盖等待范围校验时资格变化。前三种均断言无原键写入、无业务请求。合格人成功后清键，确定 403 清匹配键，另一命令已替换的键得以保留；503 及拒绝响应丢失保留原键。另验失去资格仍可撤销本人原授权。 |
+| [Wp0520IterationDecisionPostgreSqlTests.cs](../../../../CP6.Tests/Erp/Wp0520IterationDecisionPostgreSqlTests.cs) 第 14、52、56、62 行；[IterationReviewApplicationPostgreSqlTests.cs](../../../../CP6.Tests/Erp/IterationReviewApplicationPostgreSqlTests.cs) 第 37、44 行 | 用真实 Owner 提交 B、C 两个评审人，启动原生 OA 全员会签。核对 A 为提出人兼主管、分权拒绝、不产生票或决定、C 的原待办可继续签署及 B 待签。后端改动仅在测试和夹具。 |
+
+首轮候选 `1bb5262a1df20257670b30a8cd77cc95b167b496`，源码树 `40bd3345a29825e1e6d28856656898a0ad709cf1`。修正后的最终候选 `a4ee6a4703cc8c66728af3111adffd492174d204`，源码树 `2aa490f64c8f1a777a835a10ff975b8d62247ee1`。每次均按 Git 校验 18251 个跟踪条目，包含根 Directory.Build.props。两个候选仅面板测试文件有差异；首轮的后端与最终树逐路径一致。[修正与复用清单](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/correction.json>)。
+
+| 步骤与源码树 | 结果 | 原件及 SHA-256 |
+| --- | --- | --- |
+| 首轮面板，`40bd3345a` | 19/22。三个组合用例替换整个 detail 触发换轮清空，未执行到原键断言。 | [Vitest](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/final-panel/vitest.json>) · `3d131ad6f6aec9be057b312095e9666cf1365d640e893dd2aa3a2d6913c86ff8` |
+| FB01 后端定向组，`40bd3345a` | 3/3 通过，零跳过，执行一次。 | [TRX](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/final-fb01/results.trx>) · `c9f1fca97a6949778a9289846e8463b2eb67052f193e1e7d0312570af4dd8e5b` |
+| 修正面板，`2aa490f64` | 22/22 通过，零跳过。改为在同一送审包内改变资格与名单，整份面板 spec 复验一次。 | [Vitest](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/final-corrected-panel/vitest.json>) · `2d8255cf9b825ecc076270894377fe008e62b656dbad90bef2a0072d43880c4f` |
+| vue-tsc --build --force，`2aa490f64` | 退出 0，执行一次。 | [日志](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/final-corrected-type/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite build，`2aa490f64` | 退出 0，执行一次。 | [日志](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/final-corrected-vite/output.log>) · `6dd4b43ee6ba58a64be04131c809a0d27c7b9edcf33207e30805fbd48057f60c` |
+
+FB01 定向组的另两项为单待办委托后自批拒绝、送审时分权与必需角色缺员拒绝。日志与逐例状态见 [验证索引](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/verification-index.json>)。本轮运行使用 .NET SDK 10.0.404 Release、Node 20.19.0、隔离 PostgreSQL 18 和合成数据。端口 55446。本轮全量运行次数为零。
+
+PLM-ITER-01 共 129 条原验收，20 条有原件，109 条未完成。后者 104 条已有未完成接续卡，5 条仅有具名建议补卡。本轮迁移数为零。
+
+DEV-1 保留，分支 `codex/wp05-20`。R1 接续时远端任务分支已在 `2f52b9223`，本轮只作本地提交。端口 55440–55464 无监听，临时构建与数据库已回收，本轮残留进程为零。[清理原件](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/cleanup.json>)。
+
+自 R1 的 resume 登记至报告生成用时 886 秒，计入上轮 11,604 秒后累计 12490 秒。最终本地交付 SHA、工作区状态、有效秒数及相对最新远端主线的差异见 [R1 本地交付回执](<D:/CP6-test-artifacts/WP05-20/exec-20261129T223757Z-r1/RECEIPT.md>)。
+
+WP05-20 READY-FOR-REVIEW
