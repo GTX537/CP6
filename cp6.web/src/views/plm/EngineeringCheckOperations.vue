@@ -16,7 +16,7 @@
         </label>
         <button v-if="canReadAssociation" type="button" :disabled="!proposals[key(entry.key, tool)]"
           @click="bind(entry.key, tool)">核对当前双 Role 回执</button>
-        <p v-if="bindings[key(entry.key, tool)]">已选关联 {{ bindings[key(entry.key, tool)].id }} · 投影版本 {{ bindings[key(entry.key, tool)].version }}</p>
+        <p v-if="bindings[key(entry.key, tool)]">已选关联 {{ bindings[key(entry.key, tool)]?.id }} · 投影版本 {{ bindings[key(entry.key, tool)]?.version }}</p>
       </div>
       </template>
     </div>

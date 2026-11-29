@@ -21,7 +21,7 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         var store=new EngineeringSourceCheckStoreV1(db);await store.Fence(ct);
         // Compare this provider's authority observation, not the consuming Owner's additional
         // participants. Successful callbacks still join the root's final same-UoW fence.
-        var value=await access.EngineeringObservation((observation,t)=>View(observation,store,reference.Id,t),ct);
+        var value=await access.EngineeringObservation((observation,t)=>View(observation,store,reference.Id,t),ct, mergeCheckAuthorities: true);
         if(value.Reference!=reference)throw Error("ENGINEERING_CHECK_REFERENCE_CHANGED",412);
         return value;
     }
@@ -149,7 +149,7 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         var expected = Fingerprint(observed);
         root.AtCommit(async token =>
         {
-            var current = await root.EngineeringFinalObservation((a, t) => Evaluate(a, command, t), token);
+            var current = await root.EngineeringFinalObservation((a, t) => Evaluate(a, command, t), token, mergeCheckAuthorities: true);
             if (Fingerprint(current) != expected) throw Error("ENGINEERING_CHECK_SOURCE_CHANGED_AT_COMMIT", 412);
         });
     }
@@ -215,7 +215,7 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringRevision, "query", false, async (a, t) =>
         {
             await a.RequireEngineeringRevision(revision, t); var store = new EngineeringSourceCheckStoreV1(db); await store.Fence(t);
-            var result = new List<EngineeringCheckViewV1>(); foreach (var id in await store.History(revision, page, cutoff, t)) result.Add(await a.EngineeringObservation((row, token) => View(row, store, id, token), t)); return result.ToArray();
+            var result = new List<EngineeringCheckViewV1>(); foreach (var id in await store.History(revision, page, cutoff, t)) result.Add(await a.EngineeringObservation((row, token) => View(row, store, id, token), t, mergeCheckAuthorities: true)); return result.ToArray();
         }, ct);
     }
     // Internal participant only. A frozen receipt/HTTP observation is never a reusable final-use token.
@@ -225,7 +225,7 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         var access = await root.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
         var store = new EngineeringSourceCheckStoreV1(db); await store.Fence(ct); var (actual, saved, _) = await store.Read(reference.Id, ct);
         if (actual != reference) throw Error("ENGINEERING_CHECK_REFERENCE_CHANGED", 412);
-        var current = await access.EngineeringObservation((observation, t) => Evaluate(observation, saved.Command, t), ct);
+        var current = await access.EngineeringObservation((observation, t) => Evaluate(observation, saved.Command, t), ct, mergeCheckAuthorities: true);
         if (saved.State != "PASS" || State(current.Observed.Items) != "PASS" || !current.Revision.IsCurrent
             || current.Policy?.ActiveRef != saved.Command.Policy || !SameSources(saved, current.Observed)
             || !SameFindings(saved, current.Observed) || !await CheckAuthor(access, saved, current, ct))

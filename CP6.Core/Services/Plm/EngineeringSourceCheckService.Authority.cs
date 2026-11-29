@@ -18,7 +18,7 @@ public sealed partial class EngineeringSourceCheckService
     private async Task<bool> CheckAuthor(OperationsAccessV1 reader, EngineeringCheckRunV1 saved,
         Evaluation current, CancellationToken ct)
     {
-        async Task<bool> Matches(CancellationToken token)
+        async Task<bool> Matches(CancellationToken token, bool useObserved)
         {
             try
             {
@@ -33,7 +33,11 @@ public sealed partial class EngineeringSourceCheckService
                 }
                 foreach (var witness in saved.Authorities)
                 {
-                    var authority = await owner.CheckAuthorAuthorityAsync(witness.Resource, witness.Action, saved.ActorId, token);
+                    var authority = useObserved && reader.ActorId == saved.ActorId
+                        ? reader.Authorities.LastOrDefault(a => a.Source.SubjectId == saved.ActorId
+                            && a.Resource == witness.Resource && a.Action == witness.Action)
+                        : null;
+                    authority ??= await owner.CheckAuthorAuthorityAsync(witness.Resource, witness.Action, saved.ActorId, token);
                     if (Witness(authority) != witness) return false;
                 }
                 return true;
@@ -41,10 +45,10 @@ public sealed partial class EngineeringSourceCheckService
             catch (OrderPriceCorrectionException e) when (e.Status == 403) { return false; }
             catch (CurrentPermissionUnavailableException) { return false; }
         }
-        var matches = await Matches(ct);
+        var matches = await Matches(ct, useObserved: true);
         if (matches) reader.AtCommit(async token =>
         {
-            if (!await Matches(token)) throw Error("AUTHORITY_CHANGED", 403);
+            if (!await Matches(token, useObserved: false)) throw Error("AUTHORITY_CHANGED", 403);
         });
         return matches;
     }

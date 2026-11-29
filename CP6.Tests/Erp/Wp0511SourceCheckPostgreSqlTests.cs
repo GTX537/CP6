@@ -261,6 +261,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task Wp0511_repeated_authority_joins_once_and_runs_each_source_final_check()
+    {
+        await using var h = await Seed();
+        await CheckSetup(h);
+        var callbacks = 0;
+        var authority = CheckAuthority(h);
+        await authority.ExecuteAsync(OperationsOwnerV1.EngineeringRevision, "query", false, async (access, token) =>
+        {
+            for (var i = 0; i < 2; i++)
+                await access.EngineeringObservation(async (source, t) =>
+                {
+                    var product = await source.SourceAsync(OperationsOwnerV1.EngineeringProduct, t);
+                    product.AtCommit(_ => { callbacks++; return Task.CompletedTask; });
+                    return true;
+                }, token, mergeCheckAuthorities: true);
+            Assert.Single(access.Authorities.Where(a => a.Resource == OperationsOwnerV1.EngineeringProduct && a.Action == "query"));
+            return true;
+        });
+        Assert.Equal(2, callbacks);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0511_serialization_retries_entire_check_and_close_with_the_original_key()
     {
         var hook = new ToolAssociationSqlHook();

@@ -36,7 +36,7 @@ public sealed partial class EngineeringSourceCheckService
         Func<OperationsAccessV1, CancellationToken, Task> read, CancellationToken ct, EngineeringSourceRefV1? reference = null)
     {
         var itemCount = observation.Items.Count; var sourceCount = observation.Sources.Count;
-        try { return await root.EngineeringObservation(async (a, t) => { await read(a, t); return true; }, ct); }
+        try { return await root.EngineeringObservation(async (a, t) => { await read(a, t); return true; }, ct, mergeCheckAuthorities: true); }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 409 or 412 or 422 or 503
             && e.GetBaseException() is not Npgsql.PostgresException { SqlState: "40001" })
         {
@@ -88,7 +88,7 @@ public sealed partial class EngineeringSourceCheckService
         if (v.Body.ProductRef != product) missing.Add("DOCUMENT_PRODUCT_MISMATCH");
         if (!v.IsCurrent) missing.Add("DOCUMENT_SOURCE_CHANGED");
         if (v.State != "APPROVED") missing.Add("DOCUMENT_APPROVAL_REQUIRED");
-        if (missing.Count == 0) await documents.ReviewSource(access, reference, true, ct);
+        if (missing.Count == 0) await documents.HoldObservedContents(access, v, ct);
         o.Pin(path, reference, "cp6_controlled_document_v1", v.OriginalJson, new { v.IsCurrent, v.State, v.ContentStatus }, missing, held: missing.Count == 0);
         // The document original preserves every immutable content ID/hash/occurrence. File state
         // watermarks come from the actual FILE Owner, not a URL or a second document registry.
