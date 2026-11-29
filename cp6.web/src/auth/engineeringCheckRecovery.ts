@@ -1,5 +1,6 @@
 import { sourceCheckApi, type CheckOperation, type CheckResult } from '@/api/plm/engineeringSourceCheck'
 import type { EngineeringEnvelope, EngineeringScope } from '@/api/plm/engineeringProducts'
+import { definitiveRejection } from './definitiveRejection'
 import { identityStamp, requireIdentity } from './identity'
 export interface PendingSourceCheck { operationId: string; objectId: string }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -44,9 +45,16 @@ export function saveSourceCheck(scope: EngineeringScope, objectId: string, guard
     if (!uuid.test(objectId)) throw new Error('请先选择当前工程检查。')
     if (pendingSourceCheck(scope)) throw new Error('请先查询或结束原操作。')
     const original: PendingSourceCheck = { operationId: crypto.randomUUID(), objectId }
+    check()
     localStorage.setItem(key(scope), JSON.stringify(original))
     if (pendingSourceCheck(scope)?.operationId !== original.operationId) throw new Error('无法保存恢复记录。')
-    check(); const result = sourceCheckResponse(await write(original.operationId))
+    let result: CheckResult
+    try { result = sourceCheckResponse(await write(original.operationId)) }
+    catch (error) {
+      if (definitiveRejection(error) && pendingSourceCheck(scope)?.operationId === original.operationId)
+        localStorage.removeItem(key(scope))
+      throw error
+    }
     return accept(scope, original, { operationId: original.operationId, state: 'COMMITTED', result }, check)
   })
 }

@@ -30,7 +30,7 @@ public sealed partial class EngineeringSourceCheckService
             schema="Main.Plm.EngineeringOutputRelationsSource/1",versionReference=view.Version.Reference,versionOriginalJson=view.Version.OriginalJson,
             view.ControlReference,view.Control,view.Policy,view.Qualification}));
         o.Pin("outputRelations",reference,"Main.Plm.EngineeringOutputRelationsSource/1",sourceOriginal,
-            new{view.ControlReference,qualification=view.Qualification?.Reference,view.Missing,view.DownstreamMissing},missing);
+            new{view.ControlReference,qualification=view.Qualification?.Reference,view.Missing,view.DownstreamMissing},missing, held: missing.Count == 0);
         if(missing.Count!=0)return;
         await outputRelations.HoldExact(root,reference,view.ControlReference,ct);
         var refs=expected.Select(x=>x.Item2).ToHashSet();
@@ -56,6 +56,30 @@ public sealed partial class EngineeringSourceCheckService
                     ? "逐位置采用同一现场的准确物料映射与工程规格。"
                     : "Independent professional confirmation covers this exact manufacturing mapping and quantity original",reference);
         }
-        foreach(var gap in view.DownstreamMissing)o.Item("outputRelations/downstream","UNKNOWN",gap,source:reference);
+        // MBOM 引用的路线仍须在后继评审及冻结事务复核。此处只核同一候选的技术输入。
+        var routing = members.Single(x => x.Kind == "ROUTING");
+        var routePath = "components/" + routing.OccurrenceId;
+        var routeRef = routing.SourceRef!;
+        var routePin = o.Sources.SingleOrDefault(x => x.Path == routePath && x.Reference == routeRef);
+        var boundPaths = o.Items.Where(x => x.Code == "EXACT_OPERATION_INPUT" && x.Source == routeRef)
+            .Select(x => x.Path).ToHashSet(StringComparer.Ordinal);
+        var hasBoundRoute = routePin != null && Stored<EngineeringRoutingStoredV1>(routePin).Body.Operations is { Length: > 0 } steps
+            && steps.All(step => boundPaths.Contains(routePath + "/operations/" + step.OccurrenceId));
+        if (hasBoundRoute)
+        {
+            for (var i = 0; i < o.Items.Count; i++)
+                if (o.Items[i] is { Code: "ROUTING_REVIEW_AND_FREEZE_REQUIRED", Source: var source } && source == m.Body.MbomRef)
+                    o.Items[i] = new(o.Items[i].Path, "NOT_APPLICABLE", "FINAL_ROUTING_REVIEW_AT_FREEZE",
+                        "本次只提供准确路线及组成的检查输入，评审和冻结在后继事务执行。", routeRef);
+        }
+        foreach (var gap in view.DownstreamMissing)
+        {
+            var parts = gap.Split(':', 2);
+            var covered = parts.Length == 2 && hasBoundRoute && (parts[0] == "MBOM" && parts[1] == "ROUTING_REVIEW_AND_FREEZE_REQUIRED"
+                || parts[0] == "ROUTING" && routePin!.Findings.Contains(parts[1])
+                    && !o.Items.Any(item => item.Path == routePath && item.Code == parts[1]));
+            o.Item("outputRelations/downstream", covered ? "PASS" : "UNKNOWN", gap,
+                covered ? "准确工艺原件与逐工序技术证明已在本次检查共同复核。" : "", covered ? routeRef : reference);
+        }
     }
 }

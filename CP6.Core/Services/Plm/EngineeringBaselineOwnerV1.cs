@@ -137,7 +137,8 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
                     throw Error("ENGINEERING_FREEZE_CANDIDATE_CHANGED",412);
                 OutputRelationsVersionV1? relation=null;
                 if(actual.Command.OutputRelations is {} r)relation=(await relations.Source(a,r,true,t)).Version;
-                if(actual.PolicyBody.EngineeringChecks!.Manufacturing=="INTERNAL" && relation==null)throw Error("ENGINEERING_FREEZE_OUTPUT_RELATIONS_REQUIRED",422);
+                if(actual.PolicyBody?.EngineeringChecks == null)throw Error("ENGINEERING_CHECK_NOT_CURRENT_PASS",412);
+                if(actual.PolicyBody.EngineeringChecks.Manufacturing=="INTERNAL" && relation==null)throw Error("ENGINEERING_FREEZE_OUTPUT_RELATIONS_REQUIRED",422);
                 var o=new EngineeringBaselineOriginalV1(Schema,scope.EnvironmentId,db.CurrentTenantId,Guid.NewGuid(),"1",a.ActorId,DateTimeOffset.UtcNow,
                     runtime.EvidenceMode,c,revision,actual,check.OriginalJson,review,actual.Manifest,relation?.Reference,relation?.Original.WireOriginal,
                     relation==null?"NOT_APPLICABLE_BY_APPROVED_POLICY":"APPLIES");
