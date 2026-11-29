@@ -1,6 +1,6 @@
 # WP05-19 迭代方案全集、评审包与 OA 持久提交
 
-Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec7636f477b2fd042bd5908e`。已核对 7 项直接前置及全部递归前置与拆分余卡，合计 47 项 DONE。开工时同分支及同卡开放 PR 查询为空。DEV-2 与集成席位正在处理 WP05-06，其登记资源与本卡四项资源无交集。
+Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec7636f477b2fd042bd5908e`。已核对 7 项直接前置及全部递归前置与拆分余卡，合计 47 项 DONE。开工时同分支及同卡开放 PR 查询为空。开工时 DEV-2 与集成席位正在处理 WP05-06，其登记资源与本卡四项资源无交集。
 
 本卡负责候选分支、准确技术引用及差异、问题独立版本、全候选评审包、ITER-OA-APPLICATION/1 映射和持久送审。正验收覆盖多候选双向相等、分列摘要、同键同轮及启动丢响应后按原 engineStartId 恢复。反验收覆盖首项代全集、同 ID 异版、缺项、超域、封闭 OA 枚举及旧回调隔离。WP05-18 移交的原场景包括 72 项 ITER TC、27 项共享 AC 和批准工作簿 30 项 AC。决定应用与评价关闭分别接续 WP05-20 与 WP05-21。
 
@@ -32,6 +32,46 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | 浏览器候选、评审、问题及决定操作 | 动作、全部必要读权、主体与租户变化同步清空页面，废弃在途响应。可写行和当前阶段由页面在取得 Web Lock 及校验 scope 后再次确认。 | 原键按租户与 actor 保存；确定性拒绝仅移除匹配的原记录，丢响应、锁等待、限流、Retry-After 或原件不符保留。 |
 | ITER 专用内部 OA 送审、TxE 和旧同步派发 | OA 使用已注册受众、固定服务身份及不可变包核验授权。直接浏览器参数不能选择 Owner。 | 接受后以 SubmissionId 作为 engineStartId，未知结果查同一原件。旧派发在调用已登记 callback 前拒绝该专用 bizType。 |
 
+
+#### HTTP 路径与验权入口
+
+以下均为现行路由。读请求逐项复核当前主体和原来源。写入与原键查询按上表的服务端动作、版本条件及回执执行。
+
+| 业务入口 | 方法与路径 | 对应的授权、回执或 CAS |
+|---|---|---|
+| 修订选择器 | `GET /api/engineering-revisions/owner-v1` | 工程修订和该行每项来源的 query，只读。 |
+| 候选列表 | `GET /api/iteration-candidates/owner-v1/{iterationId}` | 候选所属迭代、当前页每行及技术来源 query。 |
+| 候选原版 | `GET /api/iteration-candidates/owner-v1/{iterationId}/{id}` | 准确 ID／version、源权限及字段。 |
+| 两版差异 | `POST /api/iteration-candidates/owner-v1/{iterationId}/compare` | 两边准确技术来源及父项均可读。此 POST 只比较。 |
+| 候选创建／修订 | `POST /api/iteration-candidates/owner-v1/commands` | candidate-write、迭代 ETag、修订 CAS 和原键。 |
+| 候选原键查询 | `GET /api/iteration-candidates/owner-v1/operations/{id}` | 原命令主体、对象及当前可读结果。 |
+| 候选未知键关闭 | `POST /api/iteration-candidates/owner-v1/operations/{id}/close` | 原键恢复或关闭既有 journal。 |
+| 评审角色 | `GET /api/engineering-iterations/owner-v1/review-roles` | 已有专业角色目录与当前主体。 |
+| 评审人选 | `GET /api/engineering-iterations/owner-v1/{id}/reviewers` | 当前迭代及候选评审人目录。 |
+| 评审上下文 | `GET /api/engineering-iterations/owner-v1/{id}/review-context` | ITER query、候选／问题／证据读权、组合 ETag。 |
+| 冻结策略 | `POST /api/engineering-iterations/owner-v1/{id}/review-policies` | review-policy、If-Match 和原操作 ID。 |
+| 持久送审 | `POST /api/engineering-iterations/owner-v1/{id}/review-submissions` | review-submit、If-Match、完整候选与策略，同键恢复。 |
+| 评审原键查询 | `GET /api/engineering-iterations/owner-v1/review-operations/{id}` | 核原 journal、actor、contract、对象及历史原件读权。 |
+| 评审未知键关闭 | `POST /api/engineering-iterations/owner-v1/review-operations/{id}/close` | 按原 journal 关闭／取回；写冲突重开事务，耗尽返回可重试 503。 |
+| 冻结原件 | `GET /api/engineering-iterations/owner-v1/{id}/review-submissions/{submission}` | 准确迭代／submission、历史候选、问题和附件原件读权。 |
+| 应用上下文 | `GET /api/engineering-iterations/owner-v1/{id}/review-submissions/{submission}/application` | 当前轮、准确原包、当前主体与来源。 |
+| 应用决定 | `POST /api/engineering-iterations/owner-v1/{id}/review-application` | review-apply、If-Match、原键与最终业务授权。 |
+| 应用重新授权 | `POST /api/engineering-iterations/owner-v1/{id}/review-application/reauthorize` | review-apply、新命令、原回执与当前授权。 |
+| 本轮业务委派 | `GET /api/engineering-iterations/owner-v1/{id}/review-submissions/{submission}/business-grants` | 原轮次、当前专业角色／主体及可读授权。 |
+| 保存委派 | `POST /api/engineering-iterations/owner-v1/{id}/review-business-grants` | review-delegate、expectedVersion、原键与 acting-as。 |
+| 委派原键查询 | `GET /api/engineering-iterations/owner-v1/review-business-grant-operations/{id}` | 核原 journal、actor、contract、对象及历史原件读权。 |
+| 委派未知键关闭 | `POST /api/engineering-iterations/owner-v1/review-business-grant-operations/{id}/close` | 按原 journal 关闭／取回；写冲突重开事务，耗尽返回可重试 503。 |
+| 应用原键查询 | `GET /api/engineering-iterations/owner-v1/review-application-operations/{id}` | 核原 journal、actor、contract、对象及历史原件读权。 |
+| 应用未知键关闭 | `POST /api/engineering-iterations/owner-v1/review-application-operations/{id}/close` | 按原 journal 关闭／取回；写冲突重开事务，耗尽返回可重试 503。 |
+| 问题列表 | `GET /api/engineering-iterations/owner-v1/{id}/review-issues` | 准确轮次、历史问题和各附件原件。 |
+| 改写问题 | `POST /api/engineering-iterations/owner-v1/{id}/review-issues` | 按动作核 review-issue、verify 或 degrade，独立问题版本及 If-Match。 |
+| 问题原键查询 | `GET /api/engineering-iterations/owner-v1/review-issue-operations/{id}` | 核原 journal、actor、contract、对象及历史原件读权。 |
+| 问题未知键关闭 | `POST /api/engineering-iterations/owner-v1/review-issue-operations/{id}/close` | 按原 journal 关闭／取回；写冲突重开事务，耗尽返回可重试 503。 |
+| 申请撤回 | `POST /api/engineering-iterations/owner-v1/{id}/review-submissions/{submission}/withdraw` | review-withdraw、控制 rowversion、原点和原键。 |
+| 撤回重新授权 | `POST /api/engineering-iterations/owner-v1/{id}/review-submissions/{submission}/withdrawals/{previous}/reauthorize` | review-withdraw、blocked 原命令、当前 rowversion 及新键。 |
+| 撤回原键查询 | `GET /api/engineering-iterations/owner-v1/review-withdrawal-operations/{id}` | 核原 journal、actor、contract、对象及历史原件读权。 |
+| 撤回未知键关闭 | `POST /api/engineering-iterations/owner-v1/review-withdrawal-operations/{id}/close` | 按原 journal 关闭／取回；写冲突重开事务，耗尽返回可重试 503。 |
+
 ### 原卡正反验收与组合用例
 
 | 正反验收 | 对应自动化与观察点 |
@@ -58,13 +98,13 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `TC-PLM-ITER-01-001` | 工程项目建档 / 正常与留证 | WP05-18 交接记录：项目、编号及首版原件同事务，缺来源以未选产品呈现；未单独枚举跨域零写集。验收须对照产品、工单、库存三方写集。 | 未完成 · 尚无已登记接续卡，建议新补充卡（Main ITER 建档跨域写集）；临时归属 WP05-23 |
 | `TC-PLM-ITER-01-002` | 空项目未填负责人即激活 | WP05-18 交接记录：`Wp0518_draft_without_owner` 核负责人为空、422 OWNER_REQUIRED、草稿和原键未改。待直接核对拒绝前后的任务与工单零写集。 | 未完成 · 建议新补充卡（Main ITER 建档与 ERP 工单零写集）；临时归属 WP05-23 |
 | `TC-PLM-ITER-01-003` | 输入要求纳入迭代 / 正常与留证 | WP05-18 交接记录：`Wp0518_candidate_keeps` 与 `RequirementImpact_actual_FLOW` 核源、原成员、集、输入和显式后继；逐条工程目标采用与签署仍待联验。 | 未完成 · WP05-15 |
-| `TC-PLM-ITER-01-004` | 客户需求由R1变为R2 | `Wp0519_returned_round` 在第二轮送审后创建同一需求集 R2，重读时明确观察后继，冻结的每个候选、原包和 OA 载荷仍使用 R1。组件用例“明确显示需求已有后继版本”核对提示，采用新版本须显式修订。 | 已覆盖 · 同树组合用例 |
+| `TC-PLM-ITER-01-004` | 客户需求由R1变为R2 | `Wp0519_returned_round` 在第二轮送审后创建同一需求集 R2，重读时明确观察后继，冻结的每个候选、原包和 OA 载荷仍使用 R1。组件用例“明确显示需求已有后继版本”核对提示，采用新版本须显式修订。 需求集的名称和适用范围已实际修订，客户需求原单发布 R2 后推送到在审输入的整条路径待验。 | 未完成 · 建议新补充卡（Main 客户需求原单版本推送至在审输入）；临时归属 WP05-15 |
 | `TC-PLM-ITER-01-005` | 建立一轮工程迭代 / 正常与留证 | 已核迭代创建原键及送审 PENDING。原场景在创建迭代时观察前轮关系与 OA 待派发，两个业务时点的整例未运行。 | 未完成 · WP05-21 |
 | `TC-PLM-ITER-01-006` | 相同请求重复建迭代 | WP05-18 交接记录：`Wp0518_change_requires` 对同一迭代键重放取得同一 ID、版本和摘要，序列未多取；`Wp0518_concurrent_iteration` 以独立连接重查原键。 | 已覆盖 · WP05-18 原件 |
 | `TC-PLM-ITER-01-007` | 新品无父基线 / 正常与留证 | WP05-18 交接记录：`EngineeringIteration_changed_project_site` 与 `Wp0518_change_requires` 覆盖新品解释和改型拒绝；已发布状态及设计前未解析产品的专门判据尚缺。缺项由 ITER 与工程产品共同验设计前解析时点。 | 未完成 · 尚无已登记接续卡，建议新补充卡（Main ITER 新品来源解析）；临时归属 WP05-11 |
 | `TC-PLM-ITER-01-008` | 改型缺父基线 | WP05-18 交接记录：`EngineeringIteration_changed_project_site` 拒缺父基线，完整但无真实 ECO 的请求也拒绝；既有合同返回 503 ENGINEERING_PARENT_CHANGE_OWNER_REQUIRED，原提案指定 422 BASELINE_REQUIRED。 | 未完成 · WP05-26 |
-| `TC-PLM-ITER-01-009` | 方案分支与比较 / 正常与留证 | `Wp0519_returned_round` 核对退回、两个独立 ID、准确父项与差异、旧技术附件和原否决意见。与父技术基线关联的多分支风险及选择判据仍需独立冻结场景。 | 未完成 · WP05-12 |
-| `TC-PLM-ITER-01-010` | 否决方案被新方案覆盖 | `Wp0519_returned_round` 核对 A 原版本及附件、否决回执、补充意见与原因，B 具有独立 ID 并明确引用 A。 | 已覆盖 · 同树组合用例 |
+| `TC-PLM-ITER-01-009` | 方案分支与比较 / 正常与留证 | `Wp0519_returned_round` 核对退回、两个独立 ID、准确父项与差异、旧技术附件、否决决定和问题补充意见。与父技术基线关联的多分支风险及选择判据仍需独立冻结场景。 | 未完成 · WP05-12 |
+| `TC-PLM-ITER-01-010` | 否决方案被新方案覆盖 | 读回 A 的原版、技术附件、REJECTED 决定和问题补充意见，B 具有独立 ID 并引用 A。还需逐字比对原专业签署中的否决理由及其失败证据。 | 未完成 · WP05-20 |
 | `TC-PLM-ITER-01-011` | 技术对象精确引用 / 正常与留证 | 已核准确受控文档、质量和配置原件。四类技术对象含工艺、BOM 的同轮发生位置与原指定动态修订拒绝仍待联合取证。 | 未完成 · WP05-11 |
 | `TC-PLM-ITER-01-012` | 引用latest图纸 | 工程组件入口校验准确文档修订。本卡从服务端检查原件冻结，未以含 latest 的历史候选经原送审入口观察指定 422 EXACT_REVISION_REQUIRED 及零轮次。 | 未完成 · WP05-11 |
 | `TC-PLM-ITER-01-013` | 任务与交付物 / 正常与留证 | 任务与已批准交付物、准确方案引用有原件；免实物批准与替代证据的权威原件未获该场景验证。 | 未完成 · 建议新补充卡（Main ITER 任务免实物批准与替代证据） |
@@ -131,7 +171,7 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `AC-PLM-FB01-002` | 变化通知不是复用决定 | WP05-18 交接记录：未在基线变化后逐要求消费 VER 复用决定。 | 未完成 · WP05-24 |
 | `AC-PLM-FB01-003` | 正常各段独立交接 | WP05-18 交接记录：未贯通 H42/H43/H44/H46 的许可、原 WO、现场及验证各段。 | 未完成 · WP05-23、WP05-33、WP05-24 |
 | `AC-PLM-FB01-004` | 集合不是来源包 | 已核双候选及技术、包、集合、快照独立摘要。从含两条需求的同一原请求到实际 ENG 冻结清单的完整交接待验。 | 未完成 · WP05-12 |
-| `AC-PLM-FB01-005` | 新要求不覆盖在审版 | `Wp0519_returned_round` 在第二轮送审后创建同一需求集 R2，重读时明确观察后继，冻结的每个候选、原包和 OA 载荷仍使用 R1。组件用例“明确显示需求已有后继版本”核对提示，采用新版本须显式修订。 | 已覆盖 · 同树组合用例 |
+| `AC-PLM-FB01-005` | 新要求不覆盖在审版 | `Wp0519_returned_round` 在第二轮送审后创建同一需求集 R2，重读时明确观察后继，冻结的每个候选、原包和 OA 载荷仍使用 R1。组件用例“明确显示需求已有后继版本”核对提示，采用新版本须显式修订。 本轮核实了需求集后继。输入采用 R1 后从客户原单收到 R2 并显式修订的原场景，需跨来源联验。 | 未完成 · 建议新补充卡（Main 客户需求推送与评审输入显式修订）；临时归属 WP05-15 |
 | `AC-PLM-FB01-006` | 泛digest不能补双摘要 | 组合用例拒绝技术清单算法或原文摘要不符。历史库仅有单一无语义 digest 的真实冻结例待验。 | 未完成 · WP05-12 |
 | `AC-PLM-FB01-007` | 报告充分证明FAIL | WP05-18 交接记录：已实际确认交付并用模拟读源投影 FAIL；完整 REQ 归集、证据充分和判不满足仍需专业源。 | 未完成 · WP05-15、WP05-24 |
 | `AC-PLM-FB01-008` | 高覆盖率不消硬失败 | WP05-18 交接记录：未构造九通过一强制 FAIL 后申请需求满足或 ADOPT。 | 未完成 · WP05-15、WP05-21 |
@@ -157,7 +197,7 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 
 ### 批准工作簿
 
-已按 SHA-256 `262f327165510b91753a50598d6e5b5b86972a47bf31aecfcc76fbc0bcc30b38` 核对原工作簿。表内单元格分别指向「受入・テスト」的场景、预期和所需证据。[批准工作簿](</D:/CP6/docs/CP6_完整成果归档_20261009/完整成果/docs/originals/26/262f327165510b91__PLM-ITER-01_工程项目迭代与方案评审_詳細設計書_v0.1_REVIEW.xlsx>)
+已按 SHA-256 `262f327165510b91753a50598d6e5b5b86972a47bf31aecfcc76fbc0bcc30b38` 核对原工作簿。表内单元格分别指向「受入・テスト」的场景、预期和所需证据。[批准工作簿](<D:/CP6/docs/CP6_完整成果归档_20261009/完整成果/docs/originals/26/262f327165510b91__PLM-ITER-01_工程项目迭代与方案评审_詳細設計書_v0.1_REVIEW.xlsx>)
 
 | 原编号 | 场景与单元格 | 原断言 | 验证及缺口 | 结果与出口 |
 |---|---|---|---|---|
@@ -165,7 +205,7 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `AC-PLM-ITER-01-002` | 输入要求纳入迭代（B44 / N46 / N50） | 从PLM-REQ引用明确RequestId/Revision，逐项登记工程目标、验收条件和来源证据。 更高需求修订到达只标待复核。不得静默替换当前要求。 | WP05-18 交接记录：已验准确需求集、原成员和后继影响。逐项工程目标和满足性签署待验。 | 未完成 · WP05-15 |
 | `AC-PLM-ITER-01-003` | 建立一轮工程迭代（B77 / N79 / N83） | 保存本轮目的、责任人、原技术基线、计划范围及前轮关系。编号不是工程修订号。 产生IterationId、输入清单和幂等回执。OA派发未完成时显示待派发。 | 已核独立编号、送审 PENDING 和重放。建迭代时保存前轮关系并同时显示待派发的原例待验。 | 未完成 · WP05-21 |
 | `AC-PLM-ITER-01-004` | 新品无父基线（B110 / N112 / N116） | 初次新品允许ParentBaselineId为空，但OriginType=NEW_PRODUCT且解释原因。改型必须引用父基线。 未知不是已发布。新产品身份可以尚未解析，进入设计前完成相应来源核验。 | WP05-18 交接记录：已验新品原因及改型拒绝。设计前产品核验和获批 ECO 正例待验。 | 未完成 · WP05-11、WP05-26 |
-| `AC-PLM-ITER-01-005` | 方案分支与比较（B143 / N145 / N149） | 同一迭代建立多个候选方案，保留父方案/父基线、差异、风险和选择理由。 各方案独立CandidateVersion，否决方案及附件不可被删除。 | `Wp0519_returned_round` 核对退回、两个独立 ID、准确父项与差异、旧技术附件和原否决意见。与父技术基线关联的多分支风险及选择判据仍需独立冻结场景。 | 未完成 · WP05-12 |
+| `AC-PLM-ITER-01-005` | 方案分支与比较（B143 / N145 / N149） | 同一迭代建立多个候选方案，保留父方案/父基线、差异、风险和选择理由。 各方案独立CandidateVersion，否决方案及附件不可被删除。 | `Wp0519_returned_round` 核对退回、两个独立 ID、准确父项与差异、旧技术附件、否决决定和问题补充意见。与父技术基线关联的多分支风险及选择判据仍需独立冻结场景。 | 未完成 · WP05-12 |
 | `AC-PLM-ITER-01-006` | 技术对象精确引用（B176 / N178 / N182） | 方案引用图纸、BOM、工艺、配置的明确对象ID/修订/摘要及发生位置，不接受latest。 技术内容由ENG/PLM-DOC拥有。本册只维护引用与候选差异。 | 已核准确受控文档、质量和配置原件。四类技术对象含工艺、BOM 的同轮发生位置与原指定动态修订拒绝仍待联合取证。 | 未完成 · WP05-11 |
 | `AC-PLM-ITER-01-007` | 任务与交付物（B209 / N211 / N215） | 任务绑定迭代/方案、负责人、到期日及交付物条件，提交与确认分离。 Done须有交付物引用或经批准的无需实物说明。实验失败报告也可作为已提交交付物。 | 任务与已批准交付物、准确方案引用有原件；免实物批准与替代证据的权威原件未获该场景验证。 | 未完成 · 建议新补充卡（Main ITER 任务免实物批准与替代证据） |
 | `AC-PLM-ITER-01-008` | 里程碑与进度（B242 / N244 / N248） | 按已确认任务权重汇总工作完成率。里程碑另有验收证据及决定。 完成率不改变迭代/验证/发布状态。无有效权重显示不适用，不显示100%。 | WP05-18 交接记录：已验固定权重和独立专业结果。待验里程碑的独立决定与证据。 | 未完成 · 建议新补充卡（Main ITER 里程碑验收，VER/REL 提供状态原件）；临时归属 WP05-21 |
@@ -191,3 +231,51 @@ Main 线 DEV-1，CP6-EXEC，L 卡。开工基线为远端 `11a4a4f1278fa01cec763
 | `AC-PLM-ITER-01-028` | 取消与外部未决（B902 / N904 / N908） | 尚未执行迭代可取消。有关联试制/评审/基线请求时先取消/查询相应Owner状态。 结果不明保持待处置。不能仅设置Cancelled掩盖仍运行的试制或迟到授权。 | WP05-18 交接记录：已验恢复等待 OA 撤回回执。取消时的试制、评审和基线未决全组合待验。 | 未完成 · WP05-12、WP05-20、WP05-23 |
 | `AC-PLM-ITER-01-029` | 已关闭内容更正（B935 / N937 / N941） | 结案后发现文字/引用错误，以追加更正记录说明原因、原值、新值及影响。 不改冻结技术内容。技术变化派生新迭代/ECO。更正不会抹除原结论。 | WP05-18 交接记录：关闭后追加更正、技术变更派生与旧结论保留待验。 | 未完成 · WP05-21、WP05-26 |
 | `AC-PLM-ITER-01-030` | 输入缺失与历史接续（B968 / N970 / N974） | 旧产品/BOM无工程迭代证据时登记LegacyReference与缺证项，只读回查。 不补造过去的验证、迭代或批准。不将现有工程字段自动作为本册已实现。 | WP05-18 交接记录：已验缺产品旧行保留原件、准确历史来源和未知标记。仅旧 BOM 的证据登记与历史迁入待验。 | 未完成 · 建议新补充卡（Main ITER 与工程 BOM 历史来源接续）；临时归属 WP05-41 |
+
+## 最终验证
+
+首轮候选 `ccfab09543a7efcca1026c7a6a449e4e84ed7e96`，源码树 `9c2185c28a4c26108f06957aec562f4f34afe219`，对应下表 .NET、浏览器以及首次前端检查。修正候选 `c5dcd216adfb1b8882f4232d386f368342517cb6`、树 `7cb79ab06bfff01a5dd1453009eb60054b2a85f3`，仅补齐评审面板 Vitest 夹具的类型字段。全部 .NET 源码、产品运行时、原生浏览器脚本、迁移和依赖输入经 Git 逐路径核对相同，复用首轮服务端和原生浏览器原件。受修正影响的前端定向、全量、类型与构建均在修正树复验一次。开发期间仅运行定向组。最终 .NET 采用 SDK 10.0.404、Release、PostgreSQL 18.6 和回环 SIMULATED 夹具。锁定 restore、build、test 复用同一 artifacts 目录。浏览器与前端使用按 Git blob 核对的候选快照，包含根 Directory.Build.props。Node 20.19.0，Vitest 4.1.11。[两树输入核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/corrected-product.json>) · [选组与准确筛选器](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/filters.json>) · [工具链](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/toolchain.json>) · [依赖核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/web-dependencies.json>)
+
+| .NET 验证组 | 通过 / 失败 / 跳过 | PostgreSQL 端口 | TRX 及 SHA-256 |
+|---|---:|---:|---|
+| 迭代及本卡组合 | 75 / 0 / 0 | 55446 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-iter/results.trx>) · `48b88a8c0b3ee2e667889e5661b0eaef9af60bc2684291bd6d9d65d0f097e3d9` |
+| 需求、工程、OA/WF 与共享调用方 | 197 / 0 / 0 | 55447 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-consumers/results.trx>) · `2b5ac8ffd1216cab5822768fc914bef4457b80960c146761a62ddf17757b4728` |
+| 当前权限消费 | 9 / 0 / 0 | 55448 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-permission/results.trx>) · `f138cd6b298e999823747f691516f0300c92345d5d7cbe8693a92e859e45fa39` |
+| 原生浏览器、API、PostgreSQL | 1 / 3 / 0 | 55449 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-browser/results.trx>) · `7a333ae20ac0dd11890aabc350482ae3f3765598fb366c8e6821886052accbb6` |
+| 旧版写入与前滚兼容 | 1 / 0 / 0 | 55451 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/baseline-migration-final-test/results.trx>) · `ed063f0cf03d8160fedb2f82507bc84e80b2a307cb36410fc6c4bb218c19a228` |
+| 旧版持久写入、前滚、新版只读逐字回查 | 1 / 0 / 0 | 55453 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/baseline-migration-checked-test/results.trx>) · `15ca697a284f84c7d2145ce33d08a4ab03d9bb7dcabf1445b9a533ab5064a102` |
+| 派工基线原生浏览器同例对照 | 0 / 3 / 0 | 55452 | [原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/baseline-compare-browser/results.trx>) · `6445795c07d9ff22b89e3c55f4fbb5e9b3592d48462e36c5e461e2c76e968dc0` |
+
+常规四组均在首轮源码树运行。前滚兼容用例以派工基线树 `a813cadd6014b09903cda0f9690eb2d01742036f` 编译旧应用，额外导入本卡迁移和独立测试探针。先在旧 schema 由旧程序送审，前滚后比较原包、OA submission、snapshot、角色授权、原操作恢复和异主体拒绝。新版程序随后以只读事务读取同一条旧记录并校验原字节。首次运行的 TRX 仅留下旧版读取端输出，独立命名目录修正探针装载后，附加 TRX 强制核验新版读取端输出及三份摘要。[两棵树与探针摘要](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/migration-sources.json>) · [独立读取端原件](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/migration-checked-sources.json>) · [夹具原件目录](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/fixture-proofs.json>)
+
+| 前端验证 | 文件数 | 测试通过 / 失败 / 待运行 | 原件及 SHA-256 |
+|---|---:|---:|---|
+| 受影响组件与原键 | 10 | 142 / 0 / 0 | [JSON](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-affected-web/vitest.json>) · `8380def7ff2ab61bd1e9fe7d899476d0cdf22c694744b73420defc21232e662e` |
+| 首轮全量 Vitest | 404 | 3657 / 3 / 0 | [JSON](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-web/vitest.json>) · `31381826eebdab619d866a45c241e44c98d89c28a113370412570d4df371d495` |
+| 派工基线同文件对照 | 3 | 8 / 3 / 0 | [JSON](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/baseline-known-web/vitest.json>) · `ddaf363b622c0dff51aa039f7d79b5991346c0aa762e07f1f276d04818939df6` |
+| 修正树受影响组件与原键 | 10 | 142 / 0 / 0 | [JSON](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-r2-affected-web/vitest.json>) · `184dcf85bf6c23e1cec161e39db716787592d857f3edb19ba23bd773a3d72dff` |
+| 修正树全量 Vitest | 404 | 3657 / 3 / 0 | [JSON](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/final-r2-web/vitest.json>) · `251549633104993eb21dc90ca88daee0334a28e39ce40a5bb5a1f03d737480b7` |
+
+最终候选的迭代、共享调用方和权限三组 281/281 通过。原生浏览器 1/4 通过，需求影响、决定应用重新授权、撤回重新授权三个场景均停在项目列表，未到达其后流程。三个失败在派工基线上各对照一次，失败选择器、页面“当前范围没有项目”和已完成步骤一致，均记 PRE_EXISTING。服务端的决定应用和撤回状态转换另有组合测试原件。
+
+受影响前端 10 个文件、142 项全部通过。全量 404 个文件，3657/3660 项通过。main.spec.ts 两个预载断言、SpaceHomeView.spec.ts 旧词条渲染断言在两树相同，StockQcOwner.spec.ts 在两树均因 vue-i18n mock 缺 createI18n 导出而未收集用例。3 个文件均为 PRE_EXISTING。TC018 通过，指定后端错误码未出现在本次最终失败记录。
+
+Release 编译通过（249 条编译警告、0 错误），修正评审面板测试夹具的完整类型后，vue-tsc --build --force 与 Vite 构建通过。
+
+原卡正反验收表中的测试均按方法在最终原件中核对。WP05-19 具名组合的 9 个测试结果全部通过。 [按树核验索引](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/verification-index.json>) · [逐个失败的同例比对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/verified-outcomes.json>)
+
+## 差异、接续与交接
+
+直接前置为 S01-02、S02-00、WP02-10、WP02-13、WP05-03、WP05-18、WP12-06，含递归及拆分余卡共 47 项 DONE。已核本卡两个业务互斥资源与两个文件锁。[前置与席位登记](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/entry.json>) · [逐文件授权范围](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/scope-review.json>)
+
+承接 WP05-18 的 129 条原 AC 中，7 条有覆盖原件，122 条留有逐条接续。未完成出口已对照交付前远端台账，逐项列在上表。PLM-ITER-01 保持开放。[129 条出口与接续卡状态](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/handoff-index.json>)
+
+修正候选相对共同基线涉及 36 个文件，新增 1,185 行、删除 145 行。含一项前滚迁移。全差异的规格、权限、敏感信息、共享调用方与文件范围已集中审查。[修正候选逐文件 diff --stat](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/corrected-stat.txt>) · [首次集中审查](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/candidate-review.json>) · [修正及两树输入核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/corrected-product.json>) · [修正后工作流复核](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/workflows-r2.json>)
+
+交付前远端 main 为 `365c214ef3c6c9f3c89b343f1496e0f45ed1f03a`，共同祖先为派工基线。远端先行合并 WP05-06，本卡与其变更文件交集为零，静态合并无冲突。共享整笔重试 helper 的新可选参数仍默认为两次。运行证据对应派工基线上的本卡产品树。[远端复核](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/handoff-remote.json>) · [最新主线依赖核对](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/remote-adoption-review.json>)
+
+本地仅在 DEV-1 的 `codex/wp05-19` 提交。席位保持 active，留给总控独立复核。没有推送、PR、finish、Actions、部署或真实库迁移。结束已回收 C 盘本轮快照、编译产物及隔离库，55440–55464 无监听，本轮运行进程为零。[回收核验](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/cleanup.json>)
+
+自派工启动 11:24:56 UTC 至完成隔离库和构建目录回收共 3 小时 48 分钟（13722 秒），含运行等待。产品候选提交时 `git status --porcelain` 为空。最终另作一笔仅含本报告的本地证据提交。其 SHA、树、完整 `git diff --stat origin/main...HEAD`、交付时刻、累计用时、席位及提交后 porcelain 见[最终执行回执](<D:/CP6-test-artifacts/WP05-19/exec-20261129T112827Z/RECEIPT.md>)。
+
+WP05-19 READY-FOR-REVIEW
