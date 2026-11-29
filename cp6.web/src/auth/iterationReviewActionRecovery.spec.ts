@@ -45,3 +45,19 @@ it('recovers a lost professional vote from the original native task without resu
   api.decisionOperation.mockResolvedValueOnce({ commandId: p.operationId, state: 'COMPLETED', result: { commandId: p.operationId, state: 'COMPLETED', result: { voteId: id(23), decisionId: null, task: { taskId: id(22), instanceId: id(24) } }, queryRef: `/api/oa/tasks/decision-commands/${p.operationId}` } })
   await resolveIterationAction(scope, false, () => {}); expect(api.decisionOperation).toHaveBeenCalledWith(p.operationId, id(22), false); expect(write).toHaveBeenCalledTimes(1); expect(pendingIterationAction(scope)).toBeNull()
 })
+
+it('按冻结的 OA 别名核对回执，并兼容既有本地轮次原键', async () => {
+  const oaRoundKey = '已登记的轮次/甲'
+  const result = await writeIterationAction(scope, { ...target, oaRoundKey }, () => {}, async operationId =>
+    ok({ operationId, objectId: target.objectId, receipt: { ...receipt, subject: { ...receipt.subject, subjectId: oaRoundKey } } }))
+  expect(result.state).toBe('COMMITTED')
+  expect(pendingIterationAction(scope)).toBeNull()
+})
+
+it('登记前校验域外 OA 键及问题身份，保留空原键状态', async () => {
+  const write = vi.fn()
+  await expect(writeIterationAction(scope, { ...target, oaRoundKey: '轮'.repeat(101) }, () => {}, write)).rejects.toThrow()
+  await expect(writeIterationAction(scope, { ...target, kind: 'ISSUE', targetId: '无效问题' }, () => {}, write)).rejects.toThrow()
+  expect(write).not.toHaveBeenCalled()
+  expect(pendingIterationAction(scope)).toBeNull()
+})

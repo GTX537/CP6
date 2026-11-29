@@ -96,7 +96,13 @@ public sealed partial class EngineeringRevisionOwnerV1(CP6Context db, Operations
             var store = new EngineeringRevisionStoreV1(db); await store.Fence(false, token);
             var rows = access.EngineeringRevisions(); if (!string.IsNullOrEmpty(search)) rows = rows.Where(row => row.Code.Contains(search));
             var ids = await rows.OrderBy(row => row.Code).ThenBy(row => row.Id).Skip((page - 1) * 20).Take(20).Select(row => row.Id).ToArrayAsync(token);
-            var result = new List<EngineeringRevisionSnapshotV1>(); foreach (var id in ids) result.Add(await Observe(access, await store.Read(id, null, token), token));
+            var result = new List<EngineeringRevisionSnapshotV1>();
+            foreach (var id in ids)
+                result.Add(await access.EngineeringObservation(async (observation,t) =>
+                {
+                    var value=await Observe(observation,await store.Read(id,null,t),t);
+                    return value with { RequiredReadActions=observation.EngineeringQueryReadActions() };
+                },token));
             return result.ToArray();
         }, ct);
     }

@@ -33,11 +33,26 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private sealed class IterationQueryTimeout(IIterationReviewSubmissionTransportV1 transport, Guid originalKey)
+        : IIterationReviewSubmissionTransportV1
+    {
+        public ToolApprovalDeliveryRouteV1? Route(Guid tenant) => transport.Route(tenant);
+        public Task<ToolApprovalDeliveryResponseV1> SendAsync(ToolApprovalDeliveryRouteV1 route, Guid command,
+            byte[] original, bool query, CancellationToken ct)
+        {
+            Assert.True(query);
+            Assert.Equal(originalKey,command);
+            throw new TimeoutException("模拟 OA 查询超时");
+        }
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task IterationReview_actual_C02_TLS_submission_intake_lost_ack_original_recovery_and_native_FLOW_start()
     {
         await using var h=await Seed();var f=await IterationReviewSetup(h,1);await PrepareIterationFlow(h,f);
-        await IterationReviews(h,f.Files).SubmitAsync(f.Context.IterationId,f.Context.Etag,IterationSubmit(f));
+        var reviews=IterationReviews(h,f.Files);
+        var submit=IterationSubmit(f);
+        var submitted=await reviews.SubmitAsync(f.Context.IterationId,f.Context.Etag,submit);
         var payload=await h.Db.Database.SqlQuery<byte[]>($"SELECT payload AS \"Value\" FROM cp6_iteration_review_v1.outbox WHERE tenant_id={h.Tenant}").SingleAsync();
         var e=ApprovalSubmissionWireV2.Parse(payload).Value;
         var principal=await h.Db.Database.SqlQuery<Guid>($"SELECT service_principal AS \"Value\" FROM cp6_approval_binding_v2.registrations WHERE tenant_id={h.Tenant} AND owner={ApprovalBusinessProfileV2.IterationOwner}").SingleAsync();
@@ -109,6 +124,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Assert.ThrowsAsync<HttpRequestException>(()=>strictTransport.SendAsync(deliveryRegistry.Route(h.Tenant)!,e.CommandId,payload,true,default));
         using var transport=new IterationReviewSubmissionTransportV1(deliveryRegistry,new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false,
             ServerCertificateCustomValidationCallback=(request,cert,_,_)=>request.RequestUri?.GetLeftPart(UriPartial.Authority)==origin && cert!=null && cert.RawData.AsSpan().SequenceEqual(certificate.RawData)});
+        var timeout=new IterationReviewDeliveryV1(h.Db,ScopeFence(h),new IterationQueryTimeout(transport,submit.OperationId));
+        Assert.Equal("OUTCOME_UNKNOWN",(await timeout.RunAsync(h.Tenant)).State);
+        var pending=await reviews.ContextAsync(f.Context.IterationId);
+        Assert.Equal("IN_REVIEW",pending.Iteration.Body.Iteration!.Stage);
+        Assert.Equal("OUTCOME_UNKNOWN",Assert.Single(pending.Submissions).DispatchState);
+        Assert.Equal(submitted,(await reviews.OperationAsync(submit.OperationId,false)).Result);
+        Assert.Equal(0,posts);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_iteration_review_v1.delivery SET lease_until=clock_timestamp()-interval '1 second',next_attempt=clock_timestamp()-interval '1 second' WHERE tenant_id={h.Tenant}");
         var worker=new IterationReviewDeliveryV1(h.Db,ScopeFence(h),transport);
         Assert.Equal("OUTCOME_UNKNOWN",(await worker.RunAsync(h.Tenant)).State);Assert.Equal(1,posts);
         Assert.Single(await h.Db.Database.SqlQuery<Guid>($"SELECT id AS \"Value\" FROM cp6_approval_intake_v2.submissions WHERE tenant_id={h.Tenant} AND owner={ApprovalBusinessProfileV2.IterationOwner}").ToArrayAsync());

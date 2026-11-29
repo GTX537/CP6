@@ -14,9 +14,9 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const scope = { environmentId: id(99), evidenceMode: 'DEMO' as const, tenantId: id(1), actorId: id(2) }
 const ref = (n: number, version = '1') => ({ owner: 'NativeOwner', id: id(n), version, digest: 'a'.repeat(64) })
 const ok = <T,>(data: T) => ({ code: 0, data })
-const iteration = () => ({ reference: ref(8), etag: id(80), body: { name: 'Native iteration', iteration: { stage: 'IN_DESIGN', holdState: 'NORMAL', inputVersion: '3' } } })
-const source = () => ({ reference: ref(12), original: { checkedAt: '2026-10-28', command: { revision: ref(11, '4'), candidate: ref(13, '4') }, state: 'PASS', input: { components: [] }, manifest: { digest: 'b'.repeat(64) } }, originalJson: 'Exact technical source', freshness: 'CURRENT', changes: [], freeze: 'NOT_REQUESTED' })
-const candidate = () => ({ reference: ref(9), isCurrent: true, original: { iterationId: id(8), etag: id(90), definition: { title: '方案甲', changeSummary: 'Exact difference', assumptions: 'Pending assumption', parentCandidate: null, engineeringRevision: ref(11, '4'), engineeringCandidate: ref(13, '4'), sourceCheck: ref(12), technicalSource: source().original, technicalSourceOriginal: source().originalJson }, previousChanges: [], parentChanges: [] }, originalJson: 'Private candidate original', sourceDrift: 'UNCHANGED', findings: [], review: 'NOT_SUBMITTED', freeze: 'NOT_REQUESTED' })
+const iteration = () => ({ tenantId: scope.tenantId, isCurrent: true, missing: [] as string[], requiredReadActions: ['plm-engineering-iteration:query'], reference: ref(8), etag: id(80), body: { name: 'Native iteration', iteration: { stage: 'IN_DESIGN', holdState: 'NORMAL', inputVersion: '3' } } })
+const source = () => ({ readActions: ['plm-engineering-revision:query'], reference: ref(12), original: { tenantId: scope.tenantId, checkedAt: '2026-10-28', command: { revision: ref(11, '4'), candidate: ref(13, '4') }, state: 'PASS', input: { components: [] }, manifest: { digest: 'b'.repeat(64) } }, originalJson: 'Exact technical source', freshness: 'CURRENT', changes: [], freeze: 'NOT_REQUESTED' })
+const candidate = () => ({ requiredReadActions: ['plm-engineering-iteration:query','quality-specification:query'], reference: ref(9), isCurrent: true, original: { tenantId: scope.tenantId, iterationId: id(8), etag: id(90), definition: { title: '方案甲', changeSummary: 'Exact difference', assumptions: 'Pending assumption', parentCandidate: null, engineeringRevision: ref(11, '4'), engineeringCandidate: ref(13, '4'), sourceCheck: ref(12), technicalSource: source().original, technicalSourceOriginal: source().originalJson }, previousChanges: [], parentChanges: [] }, originalJson: 'Private candidate original', sourceDrift: 'UNCHANGED', findings: [], review: 'NOT_SUBMITTED', freeze: 'NOT_REQUESTED' })
 let value = iteration(), selected = candidate(), checkValue = source(), view: VueWrapper | undefined
 const button = (name: string) => view!.findAll('button').find(b => b.text() === name)!
 async function click(name: string) { await button(name).trigger('click'); await flushPromises() }
@@ -25,7 +25,7 @@ async function choose() { await click('查找工程修订'); await view!.get('[a
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); localStorage.setItem(AUTH_EPOCH, 'one'); f.authenticated = true; f.denied = []; value = iteration(); selected = candidate(); checkValue = source()
   f.scope.mockResolvedValue(ok(scope)); f.iteration.mockImplementation(() => Promise.resolve(ok(value))); f.list.mockImplementation(() => Promise.resolve(ok([selected]))); f.read.mockImplementation(() => Promise.resolve(ok(selected)))
-  f.revisions.mockResolvedValue(ok([{ reference: ref(11, '4'), revisionCode: 'ENG0001', draft: { goal: 'Native design' } }]))
+  f.revisions.mockResolvedValue(ok([{ tenantId: scope.tenantId, requiredReadActions: ['plm-engineering-revision:query'], reference: ref(11, '4'), revisionCode: 'ENG0001', draft: { goal: 'Native design' } }]))
   f.checks.mockImplementation(() => Promise.resolve(ok([checkValue]))); f.check.mockImplementation(() => Promise.resolve(ok(checkValue))); f.save.mockRejectedValue(new Error('Response lost'))
   Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: (_a: string, _b: unknown, action: (lock: object) => unknown) => action({}) } })
 })
@@ -60,4 +60,37 @@ it('clears private data on current denial and discards delayed sources from an e
   await click('重新核对当前状态'); await click('新建方案'); let resolve!: (x: unknown) => void; f.revisions.mockReturnValueOnce(new Promise(done => { resolve = done })); await click('查找工程修订')
   f.authenticated = false; localStorage.setItem(AUTH_EPOCH, 'two'); window.dispatchEvent(new Event(AUTH_EVENT)); resolve(ok([{ reference: ref(11), revisionCode: 'Private obsolete source', draft: { goal: 'Secret' } }])); await flushPromises()
   expect(view!.text()).not.toContain('Private obsolete source'); expect(view!.find('form').exists()).toBe(false)
+})
+
+it('持锁复核缺产品历史行，拒绝确定性写入后仍可重新编辑', async () => {
+  await start(); await click('新建方案'); await choose()
+  await view!.get('[aria-label="方案名称"]').setValue('修改方案'); await view!.get('[aria-label="操作原因"]').setValue('独立复核')
+  f.save.mockRejectedValueOnce({ response: { status: 422 } })
+  await view!.get('form').trigger('submit'); await flushPromises()
+  expect(f.save).toHaveBeenCalledTimes(1); expect(pendingCandidate(scope)).toBeNull()
+  value.missing=['ENGINEERING_PRODUCT_REQUIRED']
+  await click('重新核对当前状态')
+  expect(button('新建方案').attributes('disabled')).toBeDefined()
+})
+it('工程来源撤权后候选与迟到读取同时失效', async () => {
+  await start(); await click('打开方案')
+  let release!: (value: unknown) => void
+  f.read.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  await click('打开方案'); f.denied=['quality-specification:query']
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed')); release(ok(selected)); await flushPromises()
+  expect(view!.text()).not.toContain('Private candidate original')
+  await click('重新核对当前状态'); expect(view!.text()).not.toContain('方案甲')
+})
+
+it('在列表中只显示本租户、本迭代且全部来源可读的方案', async () => {
+  const foreignTenant = candidate(), foreignIteration = candidate()
+  foreignTenant.original.tenantId = id(901)
+  foreignTenant.original.definition.title = '其他租户的方案'
+  foreignIteration.original.iterationId = id(902)
+  foreignIteration.original.definition.title = '其他迭代的方案'
+  f.list.mockResolvedValue(ok([foreignTenant, selected, foreignIteration]))
+  await start()
+  expect(view!.text()).toContain('方案甲')
+  expect(view!.text()).not.toContain('其他租户的方案')
+  expect(view!.text()).not.toContain('其他迭代的方案')
 })

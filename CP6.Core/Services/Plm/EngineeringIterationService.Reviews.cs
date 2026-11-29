@@ -4,6 +4,12 @@ namespace CP6.Core.Services.Plm;
 public sealed partial class EngineeringIterationService
 {
     internal string EvidenceMode=>sets.EvidenceMode;
+    internal async Task<bool> HasRequirementSuccessor(OperationsAccessV1 root, IterationInputCaptureV1 input, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.RequirementSet, ct);
+        var adopted = await sets.ReviewSource(access, input.Proof.RequirementSet, false, ct);
+        return !adopted.IsCurrent;
+    }
     internal async Task<EngineeringIterationSnapshotV1> ReviewSource(OperationsAccessV1 a,Guid id,bool hold,CancellationToken ct)
     {
         var s=new EngineeringIterationStoreV1(db);await s.Fence(false,ct);a.RequireEngineeringIterationFields(false);

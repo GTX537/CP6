@@ -48,7 +48,7 @@ public sealed partial class IterationReviewOwnerV1
         var command=OperationsOwnerV1.Freeze(input);var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
         var bytes=previous==null&&behalf==null?MainOwnerOperationJournalV1.Encode(new{contract=WithdrawalContract,environment=Environment,id,submission,ifMatch,command})
             :MainOwnerOperationJournalV1.Encode(new{contract=WithdrawalContract,environment=Environment,id,submission,ifMatch,command,previous,behalf});
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-withdraw",true,async(a,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-withdraw",true,async(a,t)=>{
             var c=await ApplicationContextAsync(a,id,submission,original==null,t);
             if(original!=null)return await DiscloseWithdrawal(c.Context,command.CommandId,original,bytes,t);
             var grant=await BusinessAct(a,c.Context,c.Submission,"review-withdraw",behalf,t);
@@ -95,7 +95,7 @@ public sealed partial class IterationReviewOwnerV1
             }
             await journal.Store(WithdrawalJournal,WithdrawalContract,command.CommandId,a.ActorId,bytes,result,[id],new{command,ifMatch,result,authorities=Witnesses(a)},t);
             return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(WithdrawalJournal,command.CommandId,t);return original==null?"review-withdraw":"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(WithdrawalJournal,command.CommandId,t);return original==null?"review-withdraw":"query";}),ct);
     }
     private async Task RequireBlockedWithdrawal(Guid id,Guid submission,Guid previous,ApplicationContext c,CancellationToken ct)
     {
@@ -159,7 +159,9 @@ public sealed partial class IterationReviewOwnerV1
         return r;
     }
     public Task<IterationWithdrawalOperationV1> WithdrawalOperationAsync(Guid operation,bool close,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
+    {
+        return close ? EngineeringIterationService.RetrySerialization(Execute,ct) : Execute();
+        Task<IterationWithdrawalOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
             if(operation==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
             await scope.Root(t);a.RequireEngineeringIterationFields(false);var journal=new MainOwnerOperationJournalV1(db);var original=await journal.Read(WithdrawalJournal,operation,t);
             if(original!=null)
@@ -173,4 +175,5 @@ public sealed partial class IterationReviewOwnerV1
             var closed=new IterationWithdrawalOperationV1(operation,"CLOSED");
             await journal.Store(WithdrawalJournal,WithdrawalContract,operation,a.ActorId,null,closed,[],new{action="close-uncommitted-iteration-withdrawal",a.ActorId},t);return closed;
         },ct,readOnlyAuthorityFence:!close);
+    }
 }

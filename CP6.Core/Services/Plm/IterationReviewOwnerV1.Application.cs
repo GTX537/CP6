@@ -12,7 +12,7 @@ public sealed record IterationApprovalV1(Guid Id,EngineeringSourceRefV1 Iteratio
 public sealed record IterationApplicationCommandV1(Guid OperationId,Guid SubmissionId,[property:JsonRequired] Guid? ExpectedReceiptId,string Reason);
 public sealed record IterationApplicationContextV1(Guid IterationId,Guid SubmissionId,string Etag,string State,string? ControlRowVersion,
     string BusinessStage,Guid? ReceiptStreamId,Guid? DecisionId,string? Decision,ApprovalApplicationReceiptV2? Receipt,IterationApprovalV1? Application,
-    ToolApplicationDeliveryViewV2? WithdrawalDelivery,IterationWithdrawalAuthorizationV1[]? WithdrawalAuthorizations=null);
+    ToolApplicationDeliveryViewV2? WithdrawalDelivery,IterationWithdrawalAuthorizationV1[]? WithdrawalAuthorizations=null,string[]? RequiredReadActions=null);
 public sealed record IterationApplicationResultV1(Guid OperationId,Guid ObjectId,ApprovalApplicationReceiptV2 Receipt);
 public sealed record IterationApplicationOperationV1(Guid OperationId,string State,IterationApplicationResultV1? Result=null);
 
@@ -36,7 +36,7 @@ public sealed partial class IterationReviewOwnerV1
     private async Task<IterationApplicationContextV1> ApplicationView(ApplicationContext c,CancellationToken ct)
         =>new(c.Submission.Iteration,c.Submission.Id,c.Etag,c.Source==null?"NOT_RECEIVED":"RECEIVED",c.Control?.RowVersion,
             c.Context.Iteration.Body.Iteration!.Stage,c.Source?.Stream,c.Source?.Decision.DecisionId,c.Source?.Decision.Decision,c.Receipt,await c.Store.Application(c.Submission.Id,ct),
-            await IterationWithdrawalDeliveryV1.ForSubmission(db,Environment,c.Submission.Id,ct),await WithdrawalAuthorizations(c.Submission.Id,ct));
+            await IterationWithdrawalDeliveryV1.ForSubmission(db,Environment,c.Submission.Id,ct),await WithdrawalAuthorizations(c.Submission.Id,ct),c.Context.Access.EngineeringQueryReadActions());
     public Task<IterationApplicationContextV1> ApplicationAsync(Guid id,Guid submission,CancellationToken ct=default)
         =>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",false,async(a,t)=>await ApplicationView(await ApplicationContextAsync(a,id,submission,false,t),t),ct);
     private async Task<string?> QualifyApplication(ApplicationContext c,CancellationToken ct)
@@ -66,7 +66,7 @@ public sealed partial class IterationReviewOwnerV1
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
         var bytes=!reauthorize&&behalf==null?MainOwnerOperationJournalV1.Encode(new{contract=IterationReviewApplicationStoreV1.Contract,environment=Environment,id,etag,command})
             :MainOwnerOperationJournalV1.Encode(new{contract=IterationReviewApplicationStoreV1.Contract,environment=Environment,id,etag,command,reauthorize,behalf});
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-apply",true,async(a,t)=>{
+        return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"review-apply",true,async(a,t)=>{
             var c=await ApplicationContextAsync(a,id,command.SubmissionId,original==null,t);
             if(original!=null)return await DiscloseApplication(c,command.OperationId,original,bytes,t);
             if(string.IsNullOrEmpty(etag))throw Error("IF_MATCH_REQUIRED",428);
@@ -134,7 +134,7 @@ public sealed partial class IterationReviewOwnerV1
                 }
             });
             return result;
-        },ct,actionAtFence:async t=>{original=await journal.Read(IterationReviewApplicationStoreV1.Journal,command.OperationId,t);return original==null?"review-apply":"query";});
+        },ct,actionAtFence:async t=>{original=await journal.Read(IterationReviewApplicationStoreV1.Journal,command.OperationId,t);return original==null?"review-apply":"query";}),ct);
     }
     private async Task<IterationApplicationResultV1> DiscloseApplication(ApplicationContext c,Guid operation,MainOwnerOperationJournalV1.Original original,byte[]? bytes,CancellationToken ct)
     {
@@ -148,7 +148,9 @@ public sealed partial class IterationReviewOwnerV1
         return r;
     }
     public Task<IterationApplicationOperationV1> ApplicationOperationAsync(Guid operation,bool close,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
+    {
+        return close ? EngineeringIterationService.RetrySerialization(Execute,ct) : Execute();
+        Task<IterationApplicationOperationV1> Execute() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,"query",close,async(a,t)=>{
             if(operation==Guid.Empty)throw Error("ORIGINAL_OPERATION_REQUIRED",400);
             await scope.Root(t);a.RequireEngineeringIterationFields(false);var journal=new MainOwnerOperationJournalV1(db);
             var original=await journal.Read(IterationReviewApplicationStoreV1.Journal,operation,t);
@@ -163,4 +165,5 @@ public sealed partial class IterationReviewOwnerV1
             var closed=new IterationApplicationOperationV1(operation,"CLOSED");
             await journal.Store(IterationReviewApplicationStoreV1.Journal,IterationReviewApplicationStoreV1.Contract,operation,a.ActorId,null,closed,[],new{action="close-uncommitted-iteration-application",a.ActorId},t);return closed;
         },ct,readOnlyAuthorityFence:!close);
+    }
 }

@@ -6,9 +6,9 @@ namespace CP6.Tests.Wf;
 /// <summary>OA 章05 §4 终态分发器（A-1）：按 BizType 路由回调 / 原生表单不回调 / 未注册抛 / 上下文透传。</summary>
 public class ApprovalDispatcherTests
 {
-    private sealed class FakeCb : IApprovalCallback
+    private sealed class FakeCb(string bizType = "PO") : IApprovalCallback
     {
-        public string BizType => "PO";
+        public string BizType => bizType;
         public List<ApprovalCallbackContext> Approved = new();
         public List<ApprovalCallbackContext> Rejected = new();
         public Task OnApprovedAsync(ApprovalCallbackContext ctx) { Approved.Add(ctx); return Task.CompletedTask; }
@@ -83,5 +83,20 @@ public class ApprovalDispatcherTests
         // 回调抛异常须上抛（由引擎让整体事务回滚，绝不"OA 通过、业务没落地"）
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             disp.OnInstanceFinishedAsync(inst, approved: true, decidedBy: null, reason: null));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Wp0519_iteration_persistent_route_excludes_even_a_registered_legacy_callback(bool approved)
+    {
+        var callback = new FakeCb("PLM_ITER_REVIEW");
+        var dispatcher = new ApprovalDispatcher([callback]);
+        var instance = new Wf_FlowInstance { Id=Guid.NewGuid(), BizType=callback.BizType, StarterId=Guid.NewGuid() };
+        var error = await Assert.ThrowsAsync<CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1>(
+            () => dispatcher.OnInstanceFinishedAsync(instance,approved,Guid.NewGuid(),"本轮处理"));
+        Assert.Equal("APP_DECISION_OWNER_REQUIRED",error.Message);
+        Assert.Empty(callback.Approved);
+        Assert.Empty(callback.Rejected);
     }
 }
