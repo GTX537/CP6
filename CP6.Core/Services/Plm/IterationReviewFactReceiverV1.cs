@@ -23,7 +23,7 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
     private sealed record Registration(Guid Revision, bool Enabled, bool Receive, bool Query, string Mode);
     private sealed record Grant(Guid Revision, bool Enabled, bool Receive, bool Query);
     private sealed record Frozen(Guid Iteration, long Revision, byte[] Payload, string Digest);
-    private sealed record Inbox(Guid Submission, string Hash, string Ack);
+    private sealed record Inbox(Guid Submission, string RawHash, string Ack);
     private sealed record Fact(Guid Decision, Guid Instance, Guid Submission, string Core, string Disposition);
     private sealed record Stream(Guid Id, Guid Decision, Guid Submission);
     private void Entry()
@@ -70,7 +70,7 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
         return new(row.Iteration,row.Revision,row.Payload,row.Digest);
     }
     private Task<Inbox?> Received(Guid id, CancellationToken ct) => db.Database.SqlQuery<Inbox>($"""
-        SELECT submission_id AS "Submission",payload_hash AS "Hash",ack_json AS "Ack" FROM cp6_iteration_review_fact_v1.inbox
+        SELECT submission_id AS "Submission",raw_hash AS "RawHash",ack_json AS "Ack" FROM cp6_iteration_review_fact_v1.inbox
         WHERE environment_id={scope.EnvironmentId} AND tenant_id={db.CurrentTenantId} AND event_id={id}
         """).SingleOrDefaultAsync(ct);
     private async Task Final(ScopeAuthorizationLeaseV1 lease, (ApprovalServiceIdentityV2 Service, Registration Registration) initial,
@@ -86,17 +86,31 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
         ApprovalServiceIdentityV2 s, string? originalHash, string code, CancellationToken ct)
     {
         var now = await Now(ct); var id = Guid.NewGuid();
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_iteration_review_fact_v1.conflicts(environment_id,tenant_id,id,event_id,submission_id,principal_id,original_hash,raw,raw_hash,payload_hash,code,recorded_at)
             VALUES({s.Environment},{s.Tenant},{id},{p.Value.EventId},{p.Value.SubmissionId},{s.Principal},{originalHash},{raw},
               {ApprovalCanonicalV2.Hash(raw)},{p.Full},{code},{now}) ON CONFLICT(environment_id,tenant_id,event_id,payload_hash,code) DO NOTHING
             """, ct);
+        if (inserted == 0)
+            id = await db.Database.SqlQuery<Guid>($"""
+                SELECT id AS "Value" FROM cp6_iteration_review_fact_v1.conflicts
+                WHERE environment_id={s.Environment} AND tenant_id={s.Tenant} AND event_id={p.Value.EventId}
+                AND payload_hash={p.Full} AND code={code}
+                """).SingleAsync(ct);
         return new(409, new { code, messageKey = code, correlationId = id, retryable = false,
             fieldErrors = Array.Empty<object>(), currentRowVersion = (string?)null, resultQueryRef = Route + "/" + p.Value.EventId });
     }
-    public async Task<ApprovalFactReceiveResultV2> ReceiveAsync(byte[] raw, CancellationToken ct = default)
+    public Task<ApprovalFactReceiveResultV2> ReceiveAsync(byte[] raw, CancellationToken ct = default)
     {
-        var p = ApprovalDecisionWireV2.Parse(raw); var e = p.Value; Entry();
+        var bytes = raw.ToArray();
+        var parsed = ApprovalDecisionWireV2.Parse(bytes);
+        return EngineeringIterationService.RetrySerialization(() => Receive(bytes, parsed, ct), ct);
+    }
+
+    private async Task<ApprovalFactReceiveResultV2> Receive(byte[] raw, ApprovalDecisionWireV2.Parsed p, CancellationToken ct)
+    {
+        var rawHash = ApprovalCanonicalV2.Hash(raw);
+        var e = p.Value; Entry();
         await using var tx = await db.Database.BeginTransactionAsync(ct); var committing = false;
         try
         {
@@ -108,7 +122,7 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
             var old = await Received(e.EventId, ct);
             if (old != null && old.Submission != e.SubmissionId)
                 await Subject(s, old.Submission, false, auth.Registration, ct);
-            if (old != null && old.Hash == p.Full)
+            if (old != null && old.RawHash == rawHash)
             {
                 if (old.Submission != e.SubmissionId) throw Error("RESOURCE_NOT_FOUND", 404);
                 var ack = Parse<ApprovalFactAckV2>(old.Ack);
@@ -117,11 +131,10 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
             }
             grant = await Subject(s, e.SubmissionId, true, auth.Registration, ct);
             ApprovalFactReceiveResultV2? conflict = null;
-            if (old != null) conflict = await Conflict(raw, p, s, old.Hash, "EVENT_ID_PAYLOAD_CONFLICT", ct);
+            if (old != null) conflict = await Conflict(raw, p, s, old.RawHash, "EVENT_ID_PAYLOAD_CONFLICT", ct);
             var original = ApprovalSubmissionWireV2.Parse(frozen.Payload);
             if (original.Full != frozen.Digest) throw Error("OWNER_EVIDENCE_UNAVAILABLE");
-            if (conflict == null && (e.Subject != original.Value.Subject || e.Policy != original.Value.Policy || e.RoundId != original.Value.RoundId
-                || Json(e.Engineering!) != Json(original.Value.Engineering!)))
+            if (conflict == null && !MatchesSubmission(e, original.Value))
                 conflict = await Conflict(raw, p, s, frozen.Digest, "SUBJECT_PAYLOAD_CONFLICT", ct);
             ApprovalDecisionSourceV2.Proof? proof = null;
             if (conflict == null && e.Sequence == "1")
@@ -182,13 +195,19 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
                         INSERT INTO cp6_iteration_review_fact_v1.inbox(environment_id,tenant_id,event_id,id,submission_id,instance_id,decision_id,principal_id,sequence,
                           raw,raw_hash,payload,payload_hash,core_hash,state,ack_json,audit_json,received_at)
                         VALUES({s.Environment},{s.Tenant},{e.EventId},{inbox},{e.SubmissionId},{e.InstanceId},{e.DecisionId},{s.Principal},{e.Sequence},
-                          {raw},{ApprovalCanonicalV2.Hash(raw)},{p.Canonical},{p.Full},{p.Core},{state},{Json(ack)},{audit},{at})
+                          {raw},{rawHash},{p.Canonical},{p.Full},{p.Core},{state},{Json(ack)},{audit},{at})
                         """, ct);
                     result = new(state == "GAP" ? 202 : 200, duplicate ? ack with { ReceiveState = "DUPLICATE" } : ack);
                 }
             }
             await Final(lease, auth, e.SubmissionId, grant, true, ct);
             committing = true; await tx.CommitAsync(ct); return result;
+        }
+        catch (Npgsql.PostgresException error) when (error.SqlState == "40001")
+        {
+            // PostgreSQL 已明确中止本事务。事务释放后，外层使用相同原件从头执行。
+            db.ChangeTracker.Clear();
+            throw;
         }
         catch (Exception error)
         {
@@ -199,6 +218,12 @@ public sealed partial class IterationReviewFactReceiverV1(CP6Context db, ScopeAu
             throw;
         }
     }
+    internal static bool MatchesSubmission(ApprovalDecisionEnvelopeV2 decision, ApprovalSubmitCommandV2 submission) =>
+        decision.SubmissionId == submission.SubmissionId && decision.Scope == submission.Scope &&
+        decision.ConsumerOwner == Owner && decision.Subject == submission.Subject && decision.Policy == submission.Policy &&
+        decision.RoundId == submission.RoundId && decision.Engineering is { } engineering &&
+        submission.Engineering is { } frozen && Json(engineering) == Json(frozen);
+
     public async Task<ApprovalFactReceiveResultV2> ReceivedAsync(Guid eventId, CancellationToken ct = default)
     {
         Entry(); await using var tx = await db.Database.BeginTransactionAsync(ct);

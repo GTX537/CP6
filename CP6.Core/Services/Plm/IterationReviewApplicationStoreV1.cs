@@ -50,9 +50,8 @@ internal sealed class IterationReviewApplicationStoreV1(CP6Context db, ScopeAuth
             """).SingleOrDefaultAsync(ct);
         if (row == null) return null;
         var decision = ApprovalDecisionWireV2.Parse(row.Payload); var submission = ApprovalSubmissionWireV2.Parse(row.Submission);
-        if (decision.Full != row.Digest || submission.Full != row.SubmissionDigest || decision.Value.Subject != submission.Value.Subject
-            || decision.Value.Policy != submission.Value.Policy || decision.Value.SubmissionId != submission.Value.SubmissionId
-            || row.Unit != Action || decision.Value.ConsumerOwner != IterationReviewStoreV1.Owner)
+        if (decision.Full != row.Digest || submission.Full != row.SubmissionDigest || row.Unit != Action
+            || !IterationReviewFactReceiverV1.MatchesSubmission(decision.Value, submission.Value))
             throw new ScopeAuthorizationExceptionV1("APPLICATION_SOURCE_UNAVAILABLE");
         var proof = await new ApprovalDecisionSourceV2(db, scope).Read(decision, ct);
         return new(row.Stream, row.Iteration, row.Unit, decision.Value, submission.Value, proof.Mode, row.Digest);

@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-11 工程源固定证明与完整性检查](../development/evidence/WP05-11/DELIVERY.md)（DONE），核对时间 `2026-11-29T20:52:45.302852+00:00`。
+- [WP05-20 迭代决定应用、问题关闭与撤回竞争](../development/evidence/WP05-20/DELIVERY.md)（DONE），核对时间 `2026-11-29T22:55:04.060146+00:00`。
 
 ### 已关闭目标
 

@@ -109,7 +109,7 @@ public sealed partial class OperationsOwnerV1
         => action=="query" || resource==RequirementSet && action is "review-policy" or "review-submit" or "review-decide" or "review-withdraw"
             ? AuthorityCoreAsync(resource,action,actor,true,ct) : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
     internal Task<Authority> IterationReviewAuthorityAsync(string resource,string action,Guid actor,CancellationToken ct)
-        => action=="query" || resource==EngineeringIteration && action is "review-policy" or "review-submit" or "review-decide" or "review-withdraw" or "review-apply"
+        => action=="query" || resource==EngineeringIteration && action is "review-policy" or "review-submit" or "review-decide" or "review-withdraw" or "review-apply" or "review-issue-verify"
             ? AuthorityCoreAsync(resource,action,actor,true,ct) : throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
     internal Task<Authority> RequirementPolicyAuthorityAsync(Guid actor,CancellationToken ct)
         =>AuthorityCoreAsync(EngineeringRequirement,"review-policy",actor,true,ct);
