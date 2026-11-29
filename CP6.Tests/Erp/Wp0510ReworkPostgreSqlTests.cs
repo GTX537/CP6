@@ -26,11 +26,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var second = route.Body.Operations[1] with { DependsOn = [selected.OccurrenceId] };
         var native = f.Manufacturing;
         var body = native.Body;
+        var boms = Boms(h);
+        var mbom = await boms.ReadAsync(body.MbomRef.Id);
         async Task<EngineeringOutputRelationsCommandV1> Create(RoutingOperationV1[] operations)
         {
             await routeOwner.CommandAsync(RoutingRevise(route) with { Body = route.Body with { Operations = operations } });
             route = await routeOwner.ReadAsync(route.Reference.Id);
-            native = await ReviseOutputs(h, native, body with { RoutingRef = route.Reference,
+            await boms.CommandAsync(BomRevise(mbom) with { Body = mbom.Body with { RoutingRef = route.Reference } });
+            mbom = await boms.ReadAsync(mbom.Reference.Id);
+            native = await ReviseOutputs(h, native, body with { RoutingRef = route.Reference, MbomRef = mbom.Reference,
                 Mappings = body.Mappings.Select(map => map with { OperationOccurrenceIds = [selected.OccurrenceId, second.OccurrenceId] }).ToArray(),
                 Outputs = body.Outputs.Select(output => output with { GeneratingOperationOccurrenceId =
                     output.GeneratingOperationOccurrenceId == first.OccurrenceId ? selected.OccurrenceId : second.OccurrenceId }).ToArray() });

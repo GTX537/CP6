@@ -153,7 +153,7 @@ async function run(work: (check: () => void) => Promise<void>) {
   if (busy.value) return; const stamp = identityStamp(), generation = epoch
   const check = () => { requireIdentity(stamp); if (!live || generation !== epoch || !authenticationCanRead() || !canRead.value) throw new Error('当前身份或权限已变化。') }
   busy.value = true; error.value = notice.value = ''
-  try { check(); await work(check); check() } catch (e: any) { try { check(); const status = e?.response?.status; if ([401, 403].includes(status)) clearPrivate(); error.value = [401, 403].includes(status) ? '当前权限或专业资格不允许此操作。' : status === 412 ? '关系或来源已变化，请查询原操作并重新核对。' : [409, 422, 503].includes(status) ? '当前关系、来源或专业状态不满足要求。' : e?.message || '结果未确认，请查询原操作。' } catch { /* obsolete identity */ } }
+  try { check(); await work(check); check() } catch (e: any) { try { check(); const status = e?.response?.status; if ([401, 403].includes(status)) clearPrivate(); error.value = [401, 403].includes(status) ? '当前权限或专业资格不允许此操作。' : status === 412 ? '关系或来源已变化，请重新载入并核对。' : status === 503 ? '服务暂时无法完成操作，请保留原键并查询原操作。' : [409, 422].includes(status) ? '当前关系、来源或专业状态不满足要求。' : e?.message || '结果未确认，请查询原操作。' } catch { /* obsolete identity */ } }
   finally { try { check(); sync() } catch { /* retain durable recovery identity */ } if (live && generation === epoch) busy.value = false }
 }
 async function list(target: number, check: () => void) { rows.value = []; const v = result(await outputRelationsApi.list(search.value, target)); check(); v.forEach(verify); rows.value = v; page.value = target }
