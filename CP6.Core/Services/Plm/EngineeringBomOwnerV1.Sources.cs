@@ -8,6 +8,15 @@ namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringBomOwnerV1
 {
+    internal async Task AuthorizeCheckOriginal(OperationsAccessV1 root, EngineeringBomStoredV1 original, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.EngineeringBom, ct);
+        await access.RequireEngineeringBom(original.Id, ct);
+        access.AtCommit(t => access.RequireEngineeringBom(original.Id, t));
+        await Sources(access, original.Body, false, ct);
+        if (original.Legacy != null) await LegacyDisclosure(access, original.Legacy, ct);
+    }
+
     private async Task<EngineeringBomSnapshotV1> Observe(OperationsAccessV1 a, EngineeringBomSnapshotV1 value, CancellationToken ct)
     {
         await a.RequireEngineeringBom(value.Reference.Id, ct); a.AtCommit(t => a.RequireEngineeringBom(value.Reference.Id, t));

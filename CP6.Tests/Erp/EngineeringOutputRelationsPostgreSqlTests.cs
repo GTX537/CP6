@@ -13,7 +13,7 @@ using Npgsql;
 namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private static OperationsOwnerV1 OutputAuthority(Harness h)
+    private static OperationsOwnerV1 OutputAuthority(Harness h, bool toolInstances = false)
     {
         var catalog=new AuthorizationCatalogStoreV1();
         foreach(var key in new[]{"plm-engineering-output-relations","plm-engineering-manufacturing","plm-configuration-rule","quality-specification","plm-controlled-document","file-content","plm-engineering-revision","plm-engineering-product","space-site","uom-profile","plm-engineering-bom","plm-engineering-routing","plm-tool-specification","erp-plate-mold","mes-machine","mes-work-center","product"})
@@ -21,12 +21,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             catalog.RegisterScope(key,key,key=="space-site"?[5]:[1,2,3,4,5],5);
             catalog.RegisterFields(key,key=="quality-specification"?[new("Metadata","Metadata"),new("Requirements","Requirements")]:key=="file-content"?[new("Content","Content"),new("FileName","Name")]:key=="plm-controlled-document"?[new("Content","Content"),new("Metadata","Metadata")]:[]);
         }
+        if (toolInstances)
+        {
+            catalog.RegisterScope("wms-plate-mold", "wms-plate-mold", [1, 2, 3, 4, 5], 5);
+            catalog.RegisterFields("wms-plate-mold", ToolFields.Select(field => new FieldRegistry.Field(field, field)));
+        }
         catalog.Seal();return new(h.Db,new OperationsHttp{HttpContext=h.Http},_=>Task.FromResult(h.User),catalog.Capture);
     }
     private static EngineeringOutputRelationsOwnerV1 Outputs(Harness h,ContentStore files)=>new(h.Db,OutputAuthority(h),ScopeFence(h),new("DEMO"),Documents(h,files),Specifications(h,files),
         new CP6.Core.Services.Wms.OperationalCatalogueEvidenceAdapter(h.Db,OutputAuthority(h),"MAIN_NATIVE_V1"));
     private sealed record OutputFixture(QualityFixture Quality,EngineeringOutputRelationsCommandV1 Create,EngineeringManufacturingSnapshotV1 Manufacturing,ConfigurationRuleSnapshotV1 Policy);
-    private async Task<OutputFixture> OutputSetup(Harness h)
+    private async Task<OutputFixture> OutputSetup(Harness h, Func<EngineeringRevisionSnapshotV1, RoutingOperationV1, Task<RoutingOperationV1>>? configureStep = null)
     {
         var f=await QualitySetup(h);var mainSpec=await QualityApprove(h,f);var inputProduct=await MakeEngineering(h);
         var inputSpec=await QualityApprove(h,f with{Create=f.Create with{OperationId=Guid.NewGuid(),SpecificationId=Guid.NewGuid(),Body=f.Create.Body! with{Product=inputProduct.Reference,Name="Independent input material specification"}}});
@@ -50,7 +55,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new EngineeringDraftPatchV1{Op="UPSERT_COMPONENT",Component=new(Guid.NewGuid(),"DOCUMENT","standard",0,"APPLIES","","",f.Document.Reference)},
             new EngineeringDraftPatchV1{Op="UPSERT_COMPONENT",Component=new(Guid.NewGuid(),"QUALITY_SPEC","quality",1,"APPLIES","","",mainSpec.Version.Reference)}));
         parent=await revisions.ReadAsync(parent.Reference.Id,null);var site=f.Create.Body!.Site;
-        var route=RoutingCreate(parent);var first=route.Body.Operations[0];route=route with{Body=route.Body with{SiteRef=site,Operations=[first,first with{OccurrenceId=Guid.NewGuid(),SemanticOrder=20,DependsOn=[first.OccurrenceId]}]}};
+        var route=RoutingCreate(parent);var first=route.Body.Operations[0];
+        if (configureStep != null) first = await configureStep(parent, first);
+        route=route with{Body=route.Body with{SiteRef=site,Operations=[first,first with{OccurrenceId=Guid.NewGuid(),SemanticOrder=20,DependsOn=[first.OccurrenceId]}]}};
         await Routings(h).CommandAsync(route);var routing=await Routings(h).ReadAsync(route.RoutingId);
         var eb=BomCreate(parent);eb=eb with{Body=eb.Body with{SiteRef=site,Occurrences=[eb.Body.Occurrences[0] with{ItemRef=new(inputProduct.Reference.Owner,inputProduct.Reference.Id,inputProduct.Reference.Version,inputProduct.Reference.Digest),UnitRef=unit.Reference}]}};
         await Boms(h).CommandAsync(eb);var ebom=await Boms(h).ReadAsync(eb.BomId);

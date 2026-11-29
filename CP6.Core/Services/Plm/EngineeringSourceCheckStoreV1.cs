@@ -48,14 +48,18 @@ internal sealed class EngineeringSourceCheckStoreV1(CP6Context db)
         catch (JsonException) { throw Error("ENGINEERING_CHECK_ORIGINAL_UNAVAILABLE", 503); }
         if (value.TenantId != db.CurrentTenantId || value.Id != id || value.Command.Revision.Id != row.Revision || value.ActorId != row.Actor
             || value.Command.OperationId != row.Operation || value.Purpose != "TECHNICAL_PRECHECK_ONLY"
+            || value.State == "PASS" && (value.PolicyBody?.EngineeringChecks == null || value.Manifest == null)
+            || value.Sources.Any(pin => pin.WatermarkJson != null && EngineeringProductStoreV1.Digest(Encoding.UTF8.GetBytes(pin.WatermarkJson)) != pin.Watermark)
             || value.InputDigest != Digest(value.Input) || value.State != State(value.Items)) throw Error("ENGINEERING_CHECK_ORIGINAL_UNAVAILABLE", 503);
         return (new(EngineeringSourceCheckValuesV1.Owner, id, "1", row.Digest), value, Encoding.UTF8.GetString(row.Body));
     }
-    internal Task<Guid[]> History(Guid revision, int page, CancellationToken ct)
+    internal Task<Guid[]> History(Guid revision, int page, long? throughVersion, CancellationToken ct)
     {
         Ready();
         return db.Database.SqlQuery<Guid>($"""
             SELECT id AS "Value" FROM cp6_engineering_check_v1.runs WHERE tenant_id={db.CurrentTenantId} AND revision_id={revision}
+              AND (CAST({throughVersion} AS bigint) IS NULL OR
+                CAST(jsonb_extract_path_text(convert_from(body,'UTF8')::jsonb,'command','revision','version') AS bigint) <= {throughVersion})
             ORDER BY recorded_at DESC,id OFFSET {(page - 1) * 20} LIMIT 20
             """).ToArrayAsync(ct);
     }

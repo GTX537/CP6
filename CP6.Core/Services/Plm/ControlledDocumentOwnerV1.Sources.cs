@@ -5,6 +5,15 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 namespace CP6.Core.Services.Plm;
 public sealed partial class ControlledDocumentOwnerV1
 {
+    internal async Task AuthorizeCheckOriginal(OperationsAccessV1 root, EngineeringSourceRefV1 reference,
+        ControlledDocumentBodyV1 body, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.ControlledDocument, ct);
+        await access.RequireControlledDocument(reference.Id, ct);
+        access.AtCommit(t => access.RequireControlledDocument(reference.Id, t));
+        await Sources(access, body, false, ct);
+    }
+
     internal async Task<ControlledDocumentSnapshotV1> ReviewSource(OperationsAccessV1 access, EngineeringSourceRefV1 reference,
         bool requireAvailable, CancellationToken ct, string? expectedEnvironment = null)
     {
@@ -14,13 +23,15 @@ public sealed partial class ControlledDocumentOwnerV1
         var store=new ControlledDocumentStoreV1(db);await store.Fence(false,ct);
         var value=await Observe(access,await store.Read(reference.Id,Revision(reference.Version),ct),ct);
         if(value.Reference!=reference)throw Error("DOCUMENT_REFERENCE_CHANGED",412);
-        if(requireAvailable)
-        {
-            RequireAvailable(value);
-            foreach(var content in value.Body.Contents)
-                await files.BoundSource(access,content.File,value.Body.RevisionOrigin.Id,true,ct);
-        }
+        if (requireAvailable) await HoldObservedContents(access, value, ct);
         return value;
+    }
+
+    internal async Task HoldObservedContents(OperationsAccessV1 access, ControlledDocumentSnapshotV1 value, CancellationToken ct)
+    {
+        RequireAvailable(value);
+        foreach (var content in value.Body.Contents)
+            await files.BoundSource(access, content.File, value.Body.RevisionOrigin.Id, true, ct);
     }
     private async Task<ControlledDocumentSnapshotV1> Observe(OperationsAccessV1 a,ControlledDocumentSnapshotV1 value,CancellationToken ct)
     {
