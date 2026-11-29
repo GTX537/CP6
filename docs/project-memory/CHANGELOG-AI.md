@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP05-18 工程项目、迭代输入与任务确认](../development/evidence/WP05-18/DELIVERY.md)（DONE），核对时间 `2026-11-29T05:55:54.867832+00:00`。
 - [WP05-09 版本化BOM、材料替代与有效性](../development/evidence/WP05-09/DELIVERY.md)（DONE），核对时间 `2026-11-29T02:45:39.798926+00:00`。
 - [WP03-19b 活动时间线填页、来源降级与关系解释余项](https://github.com/GTX537/CP6.CRM/blob/a0668698bc1f5cdf43de4da99252e7680f9b5d57/docs/development/evidence/WP03-19b/DELIVERY.md)（DONE），核对时间 `2026-11-29T01:06:22.6601837Z`。
 - [WP03-26 工程Case自然槽、准备与新提交](https://github.com/GTX537/CP6.CRM/blob/42d1cbf31edd6f6ae016d21a50fa07583f9245cc/docs/development/evidence/WP03-26/DELIVERY.md)（DONE），核对时间 `2026-11-28T20:43:00.559311+00:00`。
