@@ -68,6 +68,23 @@ public sealed class ToolSpecificationOwnerV1(CP6Context db, OperationsOwnerV1 ow
         // Observe's RequireSpecificationTool already registers the final object check.
         return value;
     }
+    internal async Task<ToolSpecificationViewV1> HoldForEngineeringCheck(OperationsAccessV1 root, EngineeringSourceRefV1 reference,
+        EngineeringProductRefV1 product, CancellationToken ct)
+    {
+        var value = await Source(root, reference, ct);
+        if (!value.IsCurrent || !value.SourceMatches || !value.ProductMatches || value.Specification!.Requirements.ProductRef != product)
+            throw Error("TOOL_SOURCE_CHANGED", 412);
+        var access = await root.SourceAsync(OperationsOwnerV1.ToolSpecification, ct);
+        var (native, source, store) = await Stores(access, false, ct);
+        await source.CurrentExact(native, value.Specification.Source, ct);
+        await Product(access, product, true, ct);
+        access.AtCommit(async token =>
+        {
+            if ((await store.Read(reference.Id, null, token))?.Reference != reference)
+                throw Error("TOOL_SOURCE_CHANGED", 412);
+        });
+        return value;
+    }
     public Task<ToolSpecificationViewV1> ReadAsync(Guid id, string? version = null, CancellationToken ct = default)
     {
         if (id == Guid.Empty) throw Error("TOOL_IDENTITY_REQUIRED", 400);

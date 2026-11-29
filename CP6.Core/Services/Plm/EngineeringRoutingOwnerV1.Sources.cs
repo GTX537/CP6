@@ -8,6 +8,15 @@ namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringRoutingOwnerV1
 {
+    internal async Task AuthorizeCheckOriginal(OperationsAccessV1 root, EngineeringRoutingStoredV1 original, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.EngineeringRouting, ct);
+        await access.RequireEngineeringRouting(original.Id, ct);
+        access.AtCommit(t => access.RequireEngineeringRouting(original.Id, t));
+        await Sources(access, original.Body, false, ct);
+        if (original.Legacy != null) await LegacyDisclosure(access, original.Legacy, ct);
+    }
+
     private async Task<EngineeringRoutingSnapshotV1> Observe(OperationsAccessV1 a, EngineeringRoutingSnapshotV1 value, CancellationToken ct)
     {
         await a.RequireEngineeringRouting(value.Reference.Id, ct); a.AtCommit(t => a.RequireEngineeringRouting(value.Reference.Id, t));

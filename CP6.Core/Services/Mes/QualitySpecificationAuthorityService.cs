@@ -19,6 +19,12 @@ public sealed partial class QualitySpecificationAuthorityService(CP6Context db, 
 {
     internal bool Owns(CP6Context context)=>ReferenceEquals(db,context) && owner.Owns(db) && documents.Owns(db);
     private OperationsOwnerV1 Authority => owner.Owns(db) ? owner : throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
+    internal async Task AuthorizeCheckOriginal(OperationsAccessV1 root, Guid id, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.QualitySpecification, ct);
+        await access.RequireQualitySpecification(Environment, id, ct);
+        access.AtCommit(t => access.RequireQualitySpecification(Environment, id, t));
+    }
     private Guid Environment => scope.EnvironmentId;
     private async Task<QualitySpecificationStoreV1> Store(OperationsAccessV1 access, bool write, CancellationToken ct)
     {
