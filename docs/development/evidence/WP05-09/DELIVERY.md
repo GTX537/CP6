@@ -318,18 +318,18 @@ TC018 在原定时限内通过。
 
 ### 定向执行结果
 
-使用 .NET SDK 10.0.404 Release、PostgreSQL 18.6 与 SIMULATED 合成数据。每个整组各执行一次，三组依次使用独立 C 盘 PG 根和回环端口 55443。工程组沿用 WP05-03 原工程组的 44 个用例。页面只运行 `EngineeringBomView.spec.ts`，其中包括关联的替代套件组件。
+使用 .NET SDK 10.0.404 Release、PostgreSQL 18.6 与 SIMULATED 合成数据。R1 首轮三个后端组各执行一次，依次使用独立 C 盘 PG 根和回环端口 55443。工程组沿用 WP05-03 原工程组的 44 个用例。页面只运行 `EngineeringBomView.spec.ts`，其中包括关联的替代套件组件。
 
 | 验证 | 通过／执行 | 原件 SHA-256 |
 | --- | ---: | --- |
-| WP05-09 | 12/13 | [TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-target/results.trx>) `19131627dd5cfcaec888408033dd968ea0811de8a40ba5f0a8533a0d0cde9145` |
+| WP05-09 | 13/13 | [R1b TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/target/results.trx>) `c83dcfe20894a4a6781c6d55ee40440991b6a9ffacfadcff48b4758da72b2156` |
 | 原 EngineeringBomPostgreSqlTests | 13/13 | [TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-bom/results.trx>) `d19c879dbc8ccabf84466947207cd1aa13f93b2feb12b4419ecd6f11bfbf97c8` |
 | WP05-03 工程组 | 44/44 | [TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-engineering/results.trx>) `565c70570377ae83adbf3f5b3bf58e282d03d518e82b76134ed4544c22d57e1a` |
 | BOM 页面 Vitest | 24/24 | [Vitest JSON](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-page/vitest.json>) `53c86a07ac1abef680e3c797651442082a1302d5a5aef32c517272ccb09a03c4` |
 | vue-tsc --build --force | 退出 0，一次 | [日志](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-page/vue-tsc.log>) `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
 | Vite 生产构建 | 退出 0，一次 | [日志](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-page/vite.log>) `5bd1a5cb148f4f72db2ed6265103c15969ceb5a49f1b0008e32c0173a31a8761` |
 
-新增组合用例在第一轮的五个不合格条件断言通过后，夹具试图为同产品创建第二个规则身份，遇到 `CONFIGURATION_RULE_IDENTITY_CONFLICT`。修正后的夹具沿同一规则依次修订、提交、批准，使用准确后继版本检验与父配置不匹配。修正测试已编译。等值十进制条件的正例、历史自由文本批准拦截新工单，以及规则后继与父版本不符这三个观察点尚缺该用例修正后的运行证据。
+R1 首轮定向组为 12/13。新增组合用例在为同一产品创建第二个规则身份时触发 `CONFIGURATION_RULE_IDENTITY_CONFLICT`。修正后的夹具沿原规则身份修订、提交并批准后继版本。R1b 实测通过等值十进制条件、历史自由文本批准拦截新工单及父配置规则版本错配三个观察点。[R1 首轮 TRX](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/r1-target/results.trx>) · [R1b 逐项结果](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/target/counts.json>)
 
 全量沿用 `37ea2b1308e0da37749eedfcd3ad4290c4650ad6` 的原件，后端 275/277，前端 3575/3578，既有失败沿用首轮对照。本轮影响集中于 BOM 页面、材料合同与批准判定、工程读取和一条迁移授权，验证范围按返工卡收窄。[后端原件](<D:/CP6-test-artifacts/WP05-09/exec-20261128T223046Z/dotnet-summary.json>) · [前端原件](<D:/CP6-test-artifacts/WP05-09/exec-20261128T223046Z/final-web-full/web.json>)
 
@@ -352,4 +352,10 @@ TC018 在原定时限内通过。
 
 截至临时根回收，R1 有效用时 0 小时 59 分 35 秒。加上首轮 8050 秒，累计 3 小时 13 分 45 秒。C 盘临时根已删除，3 个专用 PG 全部停机，监听与残留进程均为 0。交付提交、最终累计用时与证据摘要见外部回执。[回收记录](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/cleanup.json>) · [最终回执](<D:/CP6-test-artifacts/WP05-09/exec-20261129T011238Z-r1/delivery.json>)
 
-WP05-09 BLOCKED: 修正后的逐位置配置组合用例缺少通过原件
+### R1b 总控授权复验
+
+受测候选 `4229f15b401a8d963802c28fee008b04f2b73c25`，树 `a66d1908ef050495aff0072dc46b5191094cd0d1`。该提交已包含 `2ddc6e21` 的夹具修正。使用 .NET SDK 10.0.404 Release 和回环隔离 PostgreSQL 18.6，在该候选上完整执行一次 WP05-09 定向组，13 项全部通过，失败与跳过均为 0。用例名与原登记的 13 项逐一一致。其他组沿用上表 R1 结果。[选择与候选记录](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/selection.json>)
+
+R1 结束时累计用时 3 小时 14 分 46 秒。截至 C 盘临时目录回收，R1b 用时 7 分 10 秒，累计 3 小时 21 分 56 秒。隔离 PG 已停机，55443 端口监听与本轮残留进程均为 0。DEV-1 保持 active。[回收记录](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/cleanup.json>) · [交付提交及最终累计用时](<D:/CP6-test-artifacts/WP05-09/exec-20261129T021444Z-r1b/delivery.json>)
+
+WP05-09 READY-FOR-REVIEW
