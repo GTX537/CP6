@@ -176,16 +176,30 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         for (var attempt = 1; ; attempt++)
         {
             try { return await execute(); }
-            catch (OrderPriceCorrectionException error) when (
-                error.Message is ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")
-                && error.InnerException is not null and not AggregateException
-                && error.InnerException.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" } conflict)
+            catch (Exception error) when (ConfirmedSerialization(error) is { } conflict)
             {
-                // PostgreSQL 明确中止了本次事务。回滚失败的聚合异常和连接断开仍走原键查询。
                 ct.ThrowIfCancellationRequested();
                 if (attempt == 2) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, conflict);
             }
         }
+    }
+    private static Npgsql.PostgresException? ConfirmedSerialization(Exception error)
+    {
+        Exception? cause = error;
+        if (error is OrderPriceCorrectionException ownerError)
+        {
+            if (ownerError.Message is not ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")) return null;
+            cause = ownerError.InnerException;
+            if (cause is AggregateException combined)
+            {
+                // COMMIT 明确收到 40001 已经中止事务。Owner 按原执行错误、清理错误的顺序保存两者。
+                // 仅清理期间出现的冲突不能证明原提交结果。
+                if (ownerError.Message != "OPERATIONS_OUTCOME_UNKNOWN" || combined.InnerExceptions.Count != 2) return null;
+                cause = combined.InnerExceptions[0];
+            }
+        }
+        else if (error is not (Npgsql.PostgresException or DbUpdateException or InvalidOperationException)) return null;
+        return cause?.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" } conflict ? conflict : null;
     }
     public Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
     {

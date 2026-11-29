@@ -3,16 +3,81 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.Persistence;
+using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    [Fact]
+    public async Task Wp0518_R1_unknown_commit_with_a_cleanup_conflict_and_real_authority_failures_keep_their_codes()
+    {
+        var cleanup = new Npgsql.PostgresException("回滚期间发生冲突", "ERROR", "ERROR", "40001");
+        foreach (var original in new[] {
+            new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN",503,new AggregateException(new IOException("提交应答丢失"),cleanup)),
+            new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503),
+            new OrderPriceCorrectionException("ACTION_FORBIDDEN",403) })
+        {
+            var attempts = 0;
+            Task<bool> Execute() { attempts++; return Task.FromException<bool>(original); }
+            var observed = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => EngineeringIterationService.RetrySerialization(Execute,default));
+            Assert.Same(original,observed);
+            Assert.Equal(1,attempts);
+        }
+        var efAttempts = 0;
+        Task<bool> EfRead() => ++efAttempts == 1
+            ? Task.FromException<bool>(new InvalidOperationException("执行策略保留的数据库错误",cleanup))
+            : Task.FromResult(true);
+        Assert.True(await EngineeringIterationService.RetrySerialization(EfRead,default));
+        Assert.Equal(2,efAttempts);
+    }
+
+    private sealed class IterationRollbackHook : DbTransactionInterceptor
+    {
+        internal Func<Task>? After { get; set; }
+        public override async Task TransactionRolledBackAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            var callback = After;
+            After = null;
+            if (callback != null) await callback();
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0518_R1_retry_rechecks_current_permissions_after_an_independent_revocation()
+    {
+        var writer = new StartWriteHook();
+        var rollback = new IterationRollbackHook();
+        await using var h = await Seed(writer,rollback);
+        await RegisterScope(h);
+        await GrantIteration(h);
+        var service = Iterations(h);
+        var command = await NewProject(service,ProjectDraft(h));
+        await using var peer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        var menu = await peer.Sys_Menus.SingleAsync(x => x.MenuKey == "plm-engineering-iteration");
+        var writes = 0;
+        writer.Before = async statement =>
+        {
+            if (!statement.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations")) return;
+            writes++;
+            using var fault = statement.Connection!.CreateCommand();
+            fault.Transaction = statement.Transaction;
+            fault.CommandText = "DO $$ BEGIN RAISE serialization_failure; END $$";
+            await fault.ExecuteNonQueryAsync();
+        };
+        rollback.After = async () => Assert.True(await peer.Sys_RoleActions.Where(x => x.MenuId == menu.MenuId && x.ActionCode == "add").ExecuteDeleteAsync() > 0);
+        var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => service.CommandAsync(command));
+        Assert.Equal((403,"ACTION_FORBIDDEN",1), (denied.Status,denied.Message,writes));
+        Assert.Equal("UNKNOWN",(await service.OperationAsync(command.OperationId,false)).State);
+        Assert.Empty(await service.ListAsync());
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Wp0518_R1_real_HTTP_exposes_retry_after_two_confirmed_rollbacks_then_reuses_the_original_key()
     {
@@ -35,7 +100,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             request.Content = new StringContent(wire,Encoding.UTF8,"application/json");
             return await host.Send(request);
         }
-        // 两次请求经实际 MVC 连接。夹具序列在事务回滚后保留计数，仅让本例的前三笔尝试失败。
+        // 延迟约束在真实 MVC 的 COMMIT 阶段触发。夹具序列跨回滚保留计数，仅让前三笔尝试失败。
         await h.Db.Database.ExecuteSqlRawAsync("""
             CREATE SCHEMA wp0518_r1_test;
             CREATE TABLE wp0518_r1_test.selected (id uuid PRIMARY KEY);
@@ -47,7 +112,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 END IF;
                 RETURN NEW;
             END $$;
-            CREATE TRIGGER wp0518_r1_test BEFORE INSERT ON cp6_main_owner_v1.operations
+            CREATE CONSTRAINT TRIGGER wp0518_r1_test AFTER INSERT ON cp6_main_owner_v1.operations
+            DEFERRABLE INITIALLY DEFERRED
             FOR EACH ROW EXECUTE FUNCTION wp0518_r1_test.fail_attempt();
             """);
         try
