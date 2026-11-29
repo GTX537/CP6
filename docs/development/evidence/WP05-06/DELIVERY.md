@@ -1,6 +1,6 @@
 # WP05-06 工具规格与实例双 Role 当前关联
 
-状态：实施中，尚未交付。Main 线 DEV-2，Owner `CP6-EXEC`，分支 `codex/wp05-06`；基线 `c585aa980f08a052593b099436eddf3f31f6f9cf`。本轮起点 `2026-11-29T06:15:20Z`。派工卡要求不推送、不建 PR、不 finish，累计接近 9 小时仍未收口即停报。
+状态：**READY-FOR-REVIEW，本地交付待总控复核**。Main 线 DEV-2，Owner `CP6-EXEC`，分支 `codex/wp05-06`；基线 `c585aa980f08a052593b099436eddf3f31f6f9cf`。本轮起点 `2026-11-29T06:15:20Z`。派工卡要求不推送、不建 PR、不 finish，累计接近 9 小时仍未收口即停报。
 
 ## 原卡范围及准入
 
@@ -108,4 +108,94 @@
 
 两次独立只读审查完成：规格审查发现并修复四项（同 delivery 原回执字段改写、停用实例无法作负向决定、失效向量的负向决定缺匹配轮次、Decide 忽略 Inbox 实际冲突）；修正均已复查并有定向回归。随后质量审查覆盖原件／迁移、权限、共同 HoldExact、原键／40001 和前端，没有新的确定阻断问题。静态通过不替代下面的实际验证结果。
 
-最终源码 SHA／树、逐条验收、用例计数、TRX 路径和 SHA-256、前端结果、工时、分支及席位状态待最终候选运行后填写。
+## 不变量与正反验收对照
+
+下表方法均位于 `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests`；以最终 `final-scope/results.trx` 中的原结果为准，循环组合在方法内逐项断言，不将循环数充作独立测试数。
+
+| 不变量／原卡验收 | 实际用例及覆盖 | 最终结果 |
+| --- | --- | --- |
+| 1、11：准确来源、独立实例、不扩大资格 | `Tool_association_exact_candidates_and_two_real_owner_decisions_preserve_independent_native_facts`；`Tool_association_same_technical_version_keeps_instances_independent_and_allows_only_one_current_link_per_instance`。规格、实例原事实不被关联改写，同型号实例不借用另一实例资格。 | PASS |
+| 2、3：同当前轮完整双 Role；单 Role 到达不失效另一 slot | `Wp0506_current_round_keeps_two_roles_and_persists_original_inbox_and_application`；`Wp0506_both_arrival_orders_duplicate_deliveries_keep_slots_and_restore_one_application`。两种到达顺序、单 slot UNKNOWN、完整 CONFIRMED、重复接收及原应用恢复。 | PASS |
+| 4：实际共同最终门、真实对等 writer | `Tool_association_same_transaction_physical_change_rolls_back_decision_projection_and_journal`；`Tool_association_actual_peer_writer_waits_for_positive_application_and_lost_ack_keeps_original`。同事务事实漂移全回滚；实际对等 writer 等待持锁事务，丢失 ACK 保留原件。 | PASS |
+| 4：重试必须重新核原决定主体权限 | `Wp0506_both_roles_retry_rechecks_revoked_peer_authority_and_never_applies_old_slots`。两种到达顺序，在第一次应用发生 40001 后独立连接撤销前一 Role 权限，重试为 UNKNOWN，不应用旧 slot。 | PASS |
+| 5、6：原件不可变、同 round 同 body 恢复；异体冲突隔离 | `Wp0506_same_delivery_different_originals_and_same_round_different_application_are_quarantined`；`Wp0506_redelivery_key_collision_with_a_later_role_command_quarantines_before_application`。相同 delivery、相同已应用 round 及先占 delivery 后到真实决定的冲突均不能恢复确认。 | PASS |
+| 5、7：原接收回执不改写，明确负向决定可结束冲突 | `Wp0506_same_delivery_returns_original_receipt_and_explicit_withdrawal_ends_a_quarantined_round`。原回执逐值相等；隔离后显式撤回终结，迟到不能复活。 | PASS |
+| 2、7：A 确认后 B 变化，迟到 A 仅历史；未知不当撤销 | `Wp0506_late_role_after_refresh_source_or_authority_change_is_history_and_cannot_revive`。两种到达顺序 × 新轮／来源变化／权限变化，恢复来源或权限也不能复活；明确负向终态由既有 `Tool_association_technical_revision_never_silently_retargets_and_reject_or_withdraw_never_revives` 回归。 | PASS |
+| 8：全部对外出口、当前授权、租户及对象边界 | `Wp0506_evidence_HTTP_checks_current_reads_write_role_tenant_object_csrf_and_closed_input`；既有 `Tool_association_HTTP_requires_both_current_owner_queries`、`Tool_association_professional_actions_are_independent_and_current_source_scopes_hide_history_and_recovery`、`Tool_association_actual_HTTP_pair_query_confirmation_csrf_and_original_recovery`。实际 Program／HTTP，而非绕过中间件的独立 handler。 | PASS |
+| 3、5、10：缺真实参与者 FENCED；声明不替代实际证明 | `Wp0506_inbox_round_and_application_are_immutable_and_missing_participant_fences_writes`：四表原件不可变、禁用真实触发器时 503 且无部分结果、PUBLIC 函数执行权为零；HTTP 封闭输入拒绝新增声明字段，原生证据必须来自实际已保存 Role 决定。 | PASS |
+| 10：40001 整笔重试及耗尽；未知提交按原协议恢复 | `Wp0506_serialization_retries_the_whole_proposal_and_exhaustion_is_retryable`；`Wp0506_decision_redelivery_and_close_retry_without_partial_inbox_or_application`；`Tool_association_lost_commit_ack_original_result_conflicts_and_close_are_durable`。提案／决定／重投／关闭均实际注入、最多三次，耗尽 503；丢失 ACK 查原键。 | PASS |
+| 10、11：前滚不伪造旧证明，不改原 bytes 与授权 | `Wp0506_forward_migration_preserves_legacy_originals_and_authority_without_inventing_round_evidence`。在前一迁移创建合法旧原件后前滚，逐字节及授权比较；旧历史确认仍在，当前 UNKNOWN，双 Role 重新确认后才有新应用。 | PASS |
+| 9：页面当前性、撤权、先检查再登记原键 | `ToolAssociationPanel.spec.ts` 29 项：四源 query 缺一即不读、权限事件及迟到响应、历史实例禁止写、等待期间撤权、8 类确定性 4xx 清键、5 类未知／可重试失败保留原键、停用当前实例仍可显式撤回。共享恢复调用方 `ToolInstancesView.spec.ts` 10 项一并回归。 | PASS |
+
+
+## 最终候选及执行结果
+
+最终受验源码候选为 `7b09a258452b518ed211e07849de00a35cc3844c`，完整树 `b20bf5f75462e4cdf777c29e487e5fee1510f6b1`；固定比较基线为 `c585aa980f08a052593b099436eddf3f31f6f9cf`。所有最终 .NET、Vitest、类型检查、Vite 和 Chrome 均使用该已提交候选。C 盘两份测试快照逐 Git blob 校验，均含根 `Directory.Build.props`；两个快照的依赖锁文件相同。验收按源码树登记，没有把跨构建 DLL 摘要作为相等判据。
+
+验证后仅补记本报告，14 个产品／测试文件 blob 与五个源码子树保持不变。补记后的本地 HEAD、完整树及源码相等证明写在外部 [FINAL-STATE.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/FINAL-STATE.json)，避免在报告内自引用自身提交号。[candidate.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/candidate.json) 保留受验提交的原始树、路径及审查结论。
+
+| 验证 | 实际结果及范围 |
+| --- | --- |
+| .NET SDK 10.0.404 Release，锁定 restore＋build | PASS，0 错误、251 条编译警告；未将广域警告清理纳入本卡。restore／test 使用同一 `--artifacts-path`。 |
+| 最终受影响范围 .NET 全量，仅一次 | 152 项：149 PASS、2 FAIL、1 SKIP；其中本卡关联 26/26 PASS，新增 12/12 PASS。17 个来源文件中的 131 个测试方法、既有 ERP 权限属性组及理论展开，以 TRX 实际计数为准；filter 内另有 6 个无 Fact/Theory 的 helper 名，不形成测试。 |
+| 全量耗时 | `07:12:54Z` 至 `08:18:15Z`，约 65 分钟；既有 `Tool_association_new_tenant_capability_seed_never_grants_professional_or_physical_confirmation_to_roles` 单项约 46 分 14 秒，最终 PASS。该用例对当时 146 个合成租户逐项播种，未中断或重开全量。 |
+| 后端基线一次对照 | 两个全限定名同败且完整错误消息逐字一致，标记 PRE_EXISTING：ERP `EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption` 的既有 BusinessPartner／CommercialProduct 权限属性清单，以及 `Operations_actual_Program_login_csrf_current_owner_and_transport_contracts` 的 `LOCATION_CONTROL_UNAVAILABLE`。基线过滤器也命中了 Oawf、PlanPub 两个同名静态方法，实际 4 项均 FAIL，原件完整保留；后两项不冒充候选受影响失败或本卡已修复项。 |
+| 原 Chrome SKIP 的单项补验 | 同候选首次执行该浏览器用例，1/1 PASS。实际登录、原两页、准确版本、412 冲突保留输入、删除成功应答丢失后按原键恢复及无重复写均通过。首次全量的 SKIP 原记录保留；补验没有重跑已通过组。 |
+| npm ci、全量 Vitest，仅一次 | 锁定依赖安装 PASS；404 个文件中 401 PASS、3 FAIL；已收集的 3655 个用例中 3652 PASS、3 FAIL、0 跳过。另有 `StockQcOwner.spec.ts` 套件加载错误，未收集的用例不计为通过。 |
+| 前端一次基线对照 | 只跑三个失败文件：11 个已收集用例，8 PASS、3 FAIL，且保留同一 StockQc 加载错误。main 的两个断言、SpaceHome 的一个断言及 StockQc 的 `createI18n` mock 缺导出错误，归一化源码目录后内容全部一致，均 PRE_EXISTING。见 [frontend-comparison.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/frontend-comparison.json)。 |
+| 受影响 Vue 组件 | `ToolAssociationPanel.spec.ts` 29/29、`ToolInstancesView.spec.ts` 10/10，在最终全量中均 PASS。 |
+| vue-tsc／Vite | `vue-tsc --build --force` 和 Vite 构建均退出 0。本次 Chrome 使用该 Vite 产物；Vite 原日志保留体积提示。 |
+| 静态和范围 | 完整 diff 规格／质量审查完成，修正点已复核；`git diff --check` 通过。工作流事件、过滤、实际路径及依赖检查复用 `workflows.json`，相关输入和路径集未变；没有触发 Actions。 |
+
+后端 PRE_EXISTING 原失败涉及的控制器及 `OperationsOwnerV1.cs` 未修改；前端原失败文件与提供者未修改。没有为使全量变绿而跳过断言或扩大修复范围。最终候选无新增失败，未使用“修正后再跑一次全量”的额度。
+
+本次均为 **SIMULATED**，PostgreSQL 18 隔离回环实例，使用分配范围内的 55471／55472；新迁移仅在隔离库验证。新关联面板由组件测试及真实 HTTP 共同验证；本次 Chrome 覆盖原两个版模页面。38 条原 AC 的跨模块完整业务场景仍以逐条未完成出口为准，不据此关闭整个 ENG-TOOL-01 目标。
+
+浏览器夹具未装载完整业务语言包，旧标签显示翻译键；截图保留了故障注入的请求失败提示和之后的原键已提交状态。本次没有据此宣称完整本地化或页面视觉验收。
+
+## 原始证据及源码绑定
+
+下列最终候选证据属于 `7b09a258452b518ed211e07849de00a35cc3844c`／树 `b20bf5f75462e4cdf777c29e487e5fee1510f6b1`；名称含 `baseline` 的两项属于 `c585aa980f08a052593b099436eddf3f31f6f9cf`／树 `4e03773c909e397991401cc669388f4017e4589d`。原命令、环境白名单、起止时间及停止状态在各目录 `run.json`，结果汇总见 [validation-summary.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/validation-summary.json)。
+
+| 原件 | SHA-256 |
+| --- | --- |
+| [final-scope/results.trx](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/final-scope/results.trx) | `c0a8d6b226e30f1e10cca2297c0b574617032bb04b3ebf760d10864a36a95b0d` |
+| [baseline-compare/results.trx](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/baseline-compare/results.trx) | `c8983bc1eff27995c77b2ef86b5ca56bc01d9741bcc8c89f9c9849deeb1bbb58` |
+| [final-browser/results.trx](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/final-browser/results.trx) | `c9d7398031abb39358998f77e2d4beb1052ae39052fb5e595f89b97e1d540f3d` |
+| [final-vitest/vitest.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/final-vitest/vitest.json) | `69098ad9132ef1e29ceaaad00d9fedbfbc9445d472ef9efc59cde778ee263b0c` |
+| [baseline-web/vitest.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/baseline-web/vitest.json) | `ba6edce373c1fecc8557188fd92069276503dc5db7d4a3ace3881eaaff43a1c7` |
+| [final-types/output.log](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/final-types/output.log) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| [final-vite/output.log](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/final-vite/output.log) | `819d24a41bb293a76995bf2047cfa8148c7a1371d8ea957f3ded2febbe6a7003` |
+
+[严格前置](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/strict-prerequisites.json) 记录 16 项 DONE 与 Main 采用祖先；[原始来源输入](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/original-source-inputs.json) 记录六份原 AC 来源及四份原工作簿实际散列。浏览器截图和原生请求／数据库计数保存在 `final-browser/`，未归档隔离库运行凭据。
+
+## 分支、工时和工作区
+
+本轮自 `2026-11-29T06:15:20Z` 开始，报告补记于 `2026-11-29T08:37:15Z`；累计约 **2 小时 21 分钟**，含本地构建、测试和等待，没有跨会话先前工时。未接近 9 小时停报线。最终收尾时间和远端复核见 `FINAL-STATE.json`。
+
+保留本地 `codex/wp05-06` 供总控独立复核；不 push、不建 PR、不合并、不部署、不改台账／原卡，不执行 finish。DEV-2 的 `CP6:WP05-06` 登记保持 ACTIVE，席位未释放；DEV-1 的 WP05-10 文件未修改。报告补记提交后 `git status --porcelain` 为空，最终状态原件另存。
+
+本卡全部隔离 PostgreSQL 已停止，无 PID 文件、无分配端口监听、无本卡残留进程；已经核对绝对路径并回收 C 盘本轮临时目录，D 盘原件保留，见 [cleanup.json](D:/CP6-test-artifacts/WP05-06/exec-20261129T061520Z/cleanup.json)。
+
+相对 origin/main 的最终差异（含本报告补记；没有其他路径）：
+
+```text
+CP6.Core/Services/Plm/ToolAssociationContractV1.cs |  13 +-
+ .../Plm/ToolAssociationEvidenceContractV1.cs       |  32 +++
+ .../Plm/ToolAssociationOwnerV1.Evidence.cs         | 108 ++++++++
+ CP6.Core/Services/Plm/ToolAssociationOwnerV1.cs    |  73 ++++--
+ .../Plm/ToolAssociationStoreV1.Evidence.cs         | 211 ++++++++++++++++
+ CP6.Core/Services/Plm/ToolAssociationStoreV1.cs    |   3 +-
+ ...0261129070000_ToolAssociationCurrentRoundsV1.cs | 110 ++++++++
+ ...AssociationEvidenceBoundariesPostgreSqlTests.cs | 217 ++++++++++++++++
+ .../Erp/ToolAssociationRoundsPostgreSqlTests.cs    | 279 +++++++++++++++++++++
+ .../Controllers/Plm/ToolAssociationController.cs   |   6 +
+ cp6.web/src/api/wms/toolAssociations.ts            |   3 +-
+ cp6.web/src/auth/toolAssociationRecovery.ts        |  15 +-
+ cp6.web/src/views/wms/ToolAssociationPanel.spec.ts |  61 ++++-
+ cp6.web/src/views/wms/ToolAssociationPanel.vue     |  43 ++--
+ docs/development/evidence/WP05-06/DELIVERY.md      | 201 +++++++++++++++
+ 15 files changed, 1330 insertions(+), 45 deletions(-)
+```
+
+WP05-06 READY-FOR-REVIEW
