@@ -8,7 +8,7 @@ using static CP6.Core.Services.Plm.EngineeringOutputRelationsValuesV1;
 namespace CP6.Core.Services.Plm;
 public sealed partial class EngineeringOutputRelationsOwnerV1
 {
-    private sealed record SourcesV1(EngineeringManufacturingSnapshotV1 Manufacturing,EngineeringBomSnapshotV1 Mbom,
+    private sealed record SourcesV1(EngineeringManufacturingSnapshotV1 Manufacturing,Dictionary<Guid, EngineeringSourceRefV1> InputItems,
         EngineeringRoutingSnapshotV1 Routing,string Fingerprint,EngineeringSourcePinV1[] Pins,string[] Missing,string[] Downstream,Guid[] Authors);
     // Only these exact legacy placeholders have relation-level professional coverage here.
     // Physical qualification, applicability/substitution and document process gates remain explicit.
@@ -24,8 +24,8 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
     {
         var code=value.Split(':').First(x=>x is not ("EBOM" or "MBOM" or "ROUTING"));
         return code is "RESOURCE_REQUIRED" or "RESOURCE_QUALIFICATION_REQUIRED" or "TOOL_APPROVAL_AND_PHYSICAL_QUALIFICATION_REQUIRED"
-            or "CONTROLLED_DOCUMENT_OWNER_REQUIRED" or "ROUTING_REVIEW_AND_FREEZE_REQUIRED" or "APPLICABILITY_REVIEW_REQUIRED"
-            or "SUBSTITUTION_APPROVAL_REQUIRED" or "APPLICABILITY_OWNER_REQUIRED";
+            or "CONTROLLED_DOCUMENT_OWNER_REQUIRED" or "ROUTING_REVIEW_AND_FREEZE_REQUIRED"
+            or "SUBSTITUTION_APPROVAL_REQUIRED";
     }
     private async Task<SourcesV1> Sources(OperationsAccessV1 root,EngineeringOutputRelationsBodyV1 body,bool held,CancellationToken ct)
     {
@@ -50,7 +50,6 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
             missing.Add("OUTPUT_RELATIONS_CONFIGURATION_SOURCE_CHANGED");
         if(missing.Count!=0 && (b.ConfigurationRef==null || b.Outputs.Any(x=>x.ProductRef==null || x.GeneratingOperationOccurrenceId==null)))
             throw Error("OUTPUT_RELATIONS_GRAPH_INCOMPLETE",422);
-        if(mb.Body.Occurrences.Any(x=>x.ItemRef?.Owner!=EngineeringProductValuesV1.Owner))throw Error("OUTPUT_RELATIONS_NATIVE_ITEM_REVISION_REQUIRED",422);
         // Closure must be real even for a saved draft. A missing proof may remain draft, but
         // unknown edges/configuration identities cannot produce a closed wire contract.
         if(missing.Any(x=>x.StartsWith("UNMAPPED_",StringComparison.Ordinal) || x.StartsWith("UNUSED_",StringComparison.Ordinal)
@@ -59,6 +58,8 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
             || x.StartsWith("OUTPUT_FLOW_",StringComparison.Ordinal) || x.StartsWith("OUTPUT_CONFIGURATION_",StringComparison.Ordinal)
             || x=="PRIMARY_PRODUCT_OUTPUT_REQUIRED"))throw Error("OUTPUT_RELATIONS_GRAPH_INCOMPLETE",422);
         var pins=new List<EngineeringSourcePinV1>();
+        if (e.Body.SiteRef != null && e.Body.SiteRef != b.SiteRef)
+            missing.Add("OUTPUT_RELATIONS_EBOM_SITE_MISMATCH");
         void Pin(string path,EngineeringSourceRefV1 reference,string schema,string original,object watermark,IEnumerable<string> findings)
         {
             var f=findings.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
@@ -70,10 +71,32 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
         Pin("routing",r.Reference,"cp6_engineering_routing_v1",r.OriginalJson,new{r.Reference,r.IsCurrent},r.Missing!);
         // Composition-only revision changes do not rewrite configuration identity. A real
         // configuration change does invalidate the relation even before a consumer checks it.
-        if(b.ConfigurationRef is { } configuration)
-            Pin("configuration",new(configuration.Owner,configuration.Id,configuration.Version,configuration.Digest),"cp6_engineering_configuration_v1",
-                System.Text.Encoding.UTF8.GetString(Bytes(new{reference=configuration,configuration=candidate.Draft.Configuration})),new{candidate.Draft.Configuration?.Reference,candidate.Draft.ProductRef},
-                missing.Where(x=>x=="OUTPUT_RELATIONS_CONFIGURATION_SOURCE_CHANGED"));
+        var parent = candidate.Reference == b.RevisionOrigin ? candidate : await revisions.Read(b.RevisionOrigin.Id, Revision(b.RevisionOrigin.Version), ct);
+        var configuration = parent.Draft.Configuration;
+        if (configuration == null || configuration.Reference != b.ConfigurationRef)
+            throw Error("OUTPUT_RELATIONS_CONFIGURATION_REQUIRED", 422);
+        var config = configuration.Reference;
+        Pin("configuration", new(config.Owner, config.Id, config.Version, config.Digest), "cp6_engineering_configuration_v1",
+            System.Text.Encoding.UTF8.GetString(Bytes(new { reference = config, configuration })), new { candidate.Draft.Configuration?.Reference, candidate.Draft.ProductRef },
+            missing.Where(x => x == "OUTPUT_RELATIONS_CONFIGURATION_SOURCE_CHANGED"));
+        if (configuration.Input.Applicability != "APPLIES" || configuration.Input.RuleRef == null
+            || configuration.OptionCheck?.Status != "OPTIONS_VALIDATED" || configuration.OptionCheck.RuleRef != configuration.Input.RuleRef)
+            missing.Add("OUTPUT_RELATIONS_CONFIGURATION_NOT_QUALIFIED");
+        // 各组成的编制父版可以不同，但其固定的配置身份必须相同。
+        foreach (var origin in new[] { e.Body.RevisionOrigin, mb.Body.RevisionOrigin, r.Body.RevisionOrigin }.Distinct().Where(origin => origin != parent.Reference))
+        {
+            var member = origin == candidate.Reference ? candidate : await revisions.Read(origin.Id, Revision(origin.Version), ct);
+            if (member.Reference != origin || member.Draft.Configuration?.Reference != config)
+                missing.Add("OUTPUT_RELATIONS_MEMBER_CONFIGURATION_MISMATCH:" + origin.Version);
+        }
+        foreach (var bom in new[] { e, mb })
+            if (bom.Body.MaterialScope != null && !bom.MaterialConfigurationQualified)
+                missing.Add("OUTPUT_RELATIONS_BOM_CONFIGURATION_NOT_QUALIFIED:" + bom.Body.Kind);
+        foreach (var op in r.Body.Operations)
+            if (op.Alternative is { } alternative && (alternative.Rule != configuration.Input.RuleRef
+                || !configuration.Input.Options.Any(value => ConfigurationRuleValuesV1.Same(value, alternative.When))
+                || r.Body.Operations.Any(other => other.OccurrenceId == alternative.ReplacesOccurrenceId && other.Applicability == "APPLIES")))
+                missing.Add("OUTPUT_RELATIONS_OPERATION_SELECTION_UNRESOLVED:" + op.OccurrenceId);
         async Task Spec(string path,EngineeringSourceRefV1 reference,EngineeringProductRefV1 product)
         {
             var q=await quality.Source(root,reference,product,held,ct);
@@ -90,9 +113,48 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
             if(v.Body.ProductRef!=b.ProductRef)f.Add("DOCUMENT_PRODUCT_MISMATCH");
             missing.AddRange(f.Select(x=>path+":"+x));Pin(path,reference,"cp6_controlled_document_v1",v.OriginalJson,new{v.IsCurrent,v.State,v.ContentStatus},f);
         }
+        var inputItems = new Dictionary<Guid, EngineeringSourceRefV1>();
+        var rows = mb.Body.Occurrences.ToDictionary(row => row.OccurrenceId);
+        var operationsByInput = b.Mappings.Select(map => (map.MbomOccurrenceIds, Operations: map.OperationOccurrenceIds.ToHashSet()))
+            .SelectMany(map => map.MbomOccurrenceIds.Select(input => (input, map.Operations))).ToLookup(edge => edge.input, edge => edge.Operations);
+        foreach (var output in b.Outputs)
+        {
+            var operation = output.GeneratingOperationOccurrenceId!.Value;
+            foreach (var input in output.InputOccurrenceIds)
+                if (!operationsByInput[input].Any(allowed => allowed.Contains(operation)) ||
+                    rows[input].RoutingOccurrenceId is { } fixedOperation && fixedOperation != operation)
+                    missing.Add("OUTPUT_RELATIONS_INPUT_OPERATION_MISMATCH:" + output.OutputOccurrenceId + ":" + input);
+        }
+        var mappings = new Dictionary<(EngineeringMappingRefV1, EngineeringSourceRefV1), EngineeringMappingVersionV1>();
         foreach(var p in body.Inputs.OrderBy(x=>x.OccurrenceId))
         {
-            var item=mb.Body.Occurrences.Single(x=>x.OccurrenceId==p.OccurrenceId).ItemRef!;
+            var item = rows[p.OccurrenceId].ItemRef ?? throw Error("OUTPUT_RELATIONS_NATIVE_ITEM_REVISION_REQUIRED", 422);
+            if (item.Owner == BusinessOwner)
+            {
+                var reference = p.ItemMapping ?? throw Error("OUTPUT_RELATIONS_NATIVE_ITEM_REVISION_REQUIRED", 422);
+                if (!mappings.TryGetValue((reference, item), out var mapping))
+                {
+                    var access = await root.SourceAsync(OperationsOwnerV1.Product, ct);
+                    mapping = await EngineeringProductMappingService.ReadProductMappingAsync(db, access, reference, item, ct);
+                    mappings.Add((reference, item), mapping);
+                }
+                var findings = new List<string>();
+                if (!mapping.CanAdoptIdentitySite || mapping.ConfirmedIdentitySite?.SiteRef != b.SiteRef || b.SiteRef == null)
+                    findings.Add("OUTPUT_RELATIONS_ITEM_MAPPING_NOT_QUALIFIED");
+                if (mapping.ConfirmedTechnicalScope is { } technical && technical.ConfigurationRef != config)
+                    findings.Add("OUTPUT_RELATIONS_ITEM_CONFIGURATION_MISMATCH");
+                if (!mb.MaterialConfigurationQualified) findings.Add("OUTPUT_RELATIONS_BOM_CONFIGURATION_NOT_QUALIFIED");
+                var engineering = mapping.Candidate.EngineeringRef;
+                item = new(engineering.Owner, engineering.Id, engineering.Version, engineering.Digest);
+                var path = "inputMappings/" + p.OccurrenceId;
+                missing.AddRange(findings.Select(code => path + ":" + code));
+                Pin(path, new(reference.Owner, reference.Id, reference.Version, reference.Digest), "cp6_engineering_product_v1",
+                    mapping.OriginalJson, new { mapping.Reference, mapping.CanAdoptIdentitySite, mapping.ConfirmedTechnicalScope }, findings);
+                missing.Remove("MBOM:ITEM_TECHNICAL_REVISION_REQUIRED:" + p.OccurrenceId);
+            }
+            else if (item.Owner != EngineeringProductValuesV1.Owner || p.ItemMapping != null)
+                throw Error("OUTPUT_RELATIONS_ITEM_MAPPING_INVALID", 422);
+            inputItems.Add(p.OccurrenceId, item);
             await Spec("inputs/"+p.OccurrenceId,p.Specification,new(item.Owner,item.Id,item.Version,item.Digest));
         }
         foreach(var p in body.Outputs.OrderBy(x=>x.OccurrenceId))
@@ -104,9 +166,59 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
             if(noInput!=(p.NoInputDocument!=null))throw Error("OUTPUT_RELATIONS_NO_INPUT_PROOF_INVALID",422);
             if(p.NoInputDocument!=null)await Document("noInputBasis/"+p.OccurrenceId,p.NoInputDocument);
         }
+        var proofs = (body.MappingProofs ?? []).ToDictionary(proof => proof.MapId);
+        if (proofs.Keys.Except(b.Mappings.Select(map => map.MapId)).Any())
+            throw Error("OUTPUT_RELATIONS_MAPPING_PROOFS_INVALID", 422);
+        var engineeringRows = e.Body.Occurrences.ToDictionary(row => row.OccurrenceId);
+        var technicalSources = engineeringRows.ToDictionary(pair => pair.Key, pair => pair.Value.ItemRef);
+        var inputProofs = body.Inputs.ToDictionary(proof => proof.OccurrenceId);
+        var sourceMaps = b.Mappings.SelectMany(map => map.EbomOccurrenceIds.Select(id => (id, map))).ToLookup(pair => pair.id, pair => pair.map);
+        foreach (var row in e.Body.Occurrences.Where(row => row.ItemRef?.Owner == BusinessOwner))
+        {
+            // 只沿已登记的映射边采用相同经营原件的唯一工程映射，任何歧义都保留工程位置缺项。
+            var matching = sourceMaps[row.OccurrenceId].SelectMany(map => map.MbomOccurrenceIds)
+                .Where(id => rows[id].ItemRef == row.ItemRef && inputProofs[id].ItemMapping != null)
+                .Select(id => inputProofs[id].ItemMapping!).Distinct().ToArray();
+            if (matching.Length != 1 || !e.MaterialConfigurationQualified) continue;
+            var reference = matching[0];
+            var mapping = mappings[(reference, row.ItemRef!)];
+            if (!mapping.CanAdoptIdentitySite || mapping.ConfirmedIdentitySite?.SiteRef != b.SiteRef) continue;
+            var item = mapping.Candidate.EngineeringRef;
+            technicalSources[row.OccurrenceId] = new(item.Owner, item.Id, item.Version, item.Digest);
+            missing.Remove("EBOM:ITEM_TECHNICAL_REVISION_REQUIRED:" + row.OccurrenceId);
+            Pin("ebomItemMappings/" + row.OccurrenceId, new(reference.Owner, reference.Id, reference.Version, reference.Digest),
+                "cp6_engineering_product_v1", mapping.OriginalJson, new { mapping.Reference, mapping.CanAdoptIdentitySite, mapping.ConfirmedTechnicalScope }, []);
+        }
+        foreach (var map in b.Mappings.OrderBy(map => map.MapId))
+        {
+            var sourceItems = map.EbomOccurrenceIds.Select(id => technicalSources[id]).ToHashSet();
+            var targetItems = map.MbomOccurrenceIds.Select(id => inputItems[id]).ToHashSet();
+            if (proofs.TryGetValue(map.MapId, out var proof))
+                await Document("mappingEvidence/" + map.MapId, proof.Document);
+            else if (map.Kind != "MAP" || !sourceItems.SetEquals(targetItems))
+                missing.Add("OUTPUT_RELATIONS_MAPPING_EVIDENCE_REQUIRED:" + map.MapId);
+
+            if (map.Kind == "MAP")
+            {
+                var from = map.EbomOccurrenceIds.Select(id => engineeringRows[id].UnitRef).Distinct().ToArray();
+                var to = map.MbomOccurrenceIds.Select(id => rows[id].UnitRef).Distinct().ToArray();
+                if (from.Length == 1 && to.Length == 1 && from[0] == to[0]) continue;
+                // 多种单位需要逐组列出对应关系，材料与几何间的转换不能靠拟定系数。
+                if (from.Length != 1 || to.Length != 1 || from[0] == null || to[0] == null || catalogue == null)
+                { missing.Add("OUTPUT_RELATIONS_CONVERSION_OWNER_REQUIRED:" + map.MapId); continue; }
+                var units = await root.SourceAsync(OperationsOwnerV1.UomProfile, ct);
+                var conversion = (await catalogue.ReadConversionOwnedAsync(units, new(from[0]!, to[0]!, RequireCurrent: false), ct)).Evidence;
+                if (conversion == null || !conversion.IsCurrent)
+                { missing.Add("OUTPUT_RELATIONS_CONVERSION_OWNER_REQUIRED:" + map.MapId); continue; }
+                var unit = conversion.From.Reference;
+                var evidence = new { from = conversion.From.OriginalJson, to = conversion.To.OriginalJson, basis = conversion.Base.OriginalJson };
+                Pin("mappingUnits/" + map.MapId, new(unit.Owner, unit.Id, unit.Version, unit.Digest), "cp6_uom_profile_v1",
+                    System.Text.Encoding.UTF8.GetString(Bytes(evidence)), new { conversion.From.Reference, target = conversion.To.Reference, basis = conversion.Base.Reference }, []);
+            }
+        }
         var fingerprint=Hash(Bytes(pins));
         if(held && missing.Count>0)throw Error("OUTPUT_RELATIONS_SOURCES_INCOMPLETE",422);
-        return new(m,mb,r,fingerprint,pins.ToArray(),missing.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),downstream,
+        return new(m,inputItems,r,fingerprint,pins.ToArray(),missing.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),downstream,
             new[]{m.ActorId,e.ActorId,mb.ActorId,r.ActorId}.Distinct().ToArray());
     }
     private void FinalSources(OperationsAccessV1 root,EngineeringOutputRelationsBodyV1 body,SourcesV1 observed,bool held)

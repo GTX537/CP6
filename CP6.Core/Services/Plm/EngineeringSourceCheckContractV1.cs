@@ -23,6 +23,6 @@ public sealed record EngineeringCheckRunV1(Guid TenantId, Guid Id, Guid ActorId,
     EngineeringSourcePinV1[] Sources, string State, string AuthorityWatermark,
     string Purpose = "TECHNICAL_PRECHECK_ONLY");
 public sealed record EngineeringCheckViewV1(EngineeringSourceRefV1 Reference, EngineeringCheckRunV1 Original,
-    string OriginalJson, string Freshness, string[] Changes, string Freeze = "NOT_REQUESTED");
+    string OriginalJson, string Freshness, string[] Changes, string Freeze = "NOT_REQUESTED", string[]? ReadActions = null);
 public sealed record EngineeringSourceCheckResultV1(Guid OperationId, Guid CheckRunId, Guid RevisionId, string Digest);
 public sealed record EngineeringSourceCheckOperationV1(Guid OperationId, string State, EngineeringSourceCheckResultV1? Result = null);

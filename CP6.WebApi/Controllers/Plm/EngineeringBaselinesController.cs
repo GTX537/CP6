@@ -10,7 +10,7 @@ public sealed class EngineeringBaselinesController(EngineeringBaselineOwnerV1 ow
     private IActionResult Result<T>(T value){Response.Headers.CacheControl="no-store";return Ok(new{code=0,data=value});}
     [HttpGet("scope")]public async Task<IActionResult> Scope(CancellationToken ct)=>Result(await owner.ScopeAsync(ct));
     [HttpGet]public async Task<IActionResult> List([FromQuery]Guid? revision,[FromQuery]int page=1,CancellationToken ct=default)=>Result(await owner.ListAsync(revision,page,ct));
-    [HttpGet("{id:guid}")]public async Task<IActionResult> Read(Guid id,CancellationToken ct)=>Result(await owner.ReadAsync(id,ct));
+    [HttpGet("{id:guid}")]public async Task<IActionResult> Read(Guid id,CancellationToken ct,[FromQuery] bool requireOutputs=false)=>Result(await owner.ReadAsync(id,ct,requireOutputs));
     [HttpGet("{id:guid}/where-used")]public async Task<IActionResult> Used(Guid id,CancellationToken ct)=>Result(await owner.WhereUsedAsync(id,ct));
     [HttpGet("diff")]public async Task<IActionResult> Diff([FromQuery]Guid before,[FromQuery]Guid after,CancellationToken ct)=>Result(await owner.DiffAsync(before,after,ct));
     [HttpGet("choices/{iteration:guid}")]public async Task<IActionResult> Choices(Guid iteration,CancellationToken ct)=>Result(await owner.ChoicesAsync(iteration,ct));

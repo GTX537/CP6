@@ -139,7 +139,7 @@ public sealed partial class OperationsOwnerV1
         var actor=await PostgreSqlPermissionReader.ReadAsync(db,subject,ct);
         if(string.IsNullOrWhiteSpace(actor.UserName) || !actor.RoleIds.Order().SequenceEqual(source.Roles.Select(r=>r.RoleId).Order()))
             throw new CurrentPermissionUnavailableException();
-        var menu=resource=="order"?"erp-order":resource==Product?"erp-product":resource==UomProfile?"erp-uom-profile":resource==CurrencyPolicy?"erp-currency-policy":resource;
+        var menu=PermissionMenu(resource);
         var actions=await (from a in db.Sys_MenuActions.AsNoTracking() join m in db.Sys_Menus.AsNoTracking() on a.MenuId equals m.MenuId
             where m.Enable && m.MenuKey==menu select a.ActionCode).ToArrayAsync(ct);
         bool Can(string key) => actor.ActionKeys.Contains(menu + ":" + key) && actions.Contains(key, StringComparer.Ordinal);
@@ -222,7 +222,8 @@ public sealed partial class OperationsOwnerV1
             await ValidateFinalAuthorityAsync(access,authority.Source.SubjectId,ct);
             ct.ThrowIfCancellationRequested();committing=true;await tx.CommitAsync(ct);return result;
         }
-        catch(Exception error) when (resource == EngineeringBom && error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" })
+        catch(Exception error) when (resource is EngineeringBom or EngineeringOutputRelations or EngineeringRevision or EngineeringBaseline
+            && error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" })
         {
             // 数据库已经中止本次尝试；释放事务后用原命令重新经过全部授权和业务检查。
             if (!retrySerialization) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error.GetBaseException());
@@ -243,6 +244,14 @@ public sealed partial class OperationsOwnerV1
         return await ExecuteAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
             scopedActionAtFence, partnerExportSnapshot, retrySerialization: false);
     }
+    internal static string PermissionMenu(string resource) => resource switch
+    {
+        "order" => "erp-order",
+        Product => "erp-product",
+        UomProfile => "erp-uom-profile",
+        CurrencyPolicy => "erp-currency-policy",
+        _ => resource
+    };
     internal static async Task HoldReadAuthorityFenceAsync(CP6Context context, CancellationToken ct)
     {
         if (context.Database.CurrentTransaction is null || !await context.Database.SqlQueryRaw<bool>("""

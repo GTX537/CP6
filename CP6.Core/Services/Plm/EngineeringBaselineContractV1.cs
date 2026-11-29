@@ -29,7 +29,8 @@ public sealed record EngineeringBaselineBindingV1(string Schema,OutputRelationsS
     Guid FreezeCommandId,IterationReviewNativeRefV1[] ConfigurationEvidence,string BodyDigest);
 public sealed record EngineeringBaselineViewV1(EngineeringSourceRefV1 Reference,EngineeringBaselineOriginalV1 Original,
     string OriginalJson,EngineeringBaselineBindingV1? OutputBinding,string? OutputBindingOriginal,
-    string SourceStatus,string[] Changes,string State="FROZEN",string Release="NOT_REQUESTED",string Verification="NOT_REQUESTED");
+    string SourceStatus,string[] Changes,string State="FROZEN",string Release="NOT_REQUESTED",string Verification="NOT_REQUESTED",
+    string[]? ReadActions = null);
 public sealed record EngineeringFreezeResultV1(Guid OperationId,EngineeringSourceRefV1 Baseline,Guid OriginalOperationId,
     string State,string TechnicalManifestDigest,string? OutputBindingDigest,Guid ResultIntentId);
 public sealed record EngineeringFreezeOperationV1(Guid OperationId,string State,EngineeringFreezeResultV1? Result=null);
@@ -38,6 +39,7 @@ public sealed record EngineeringBaselineSuccessorResultV1(Guid OperationId,Engin
     EngineeringRevisionRefV1 Revision,EngineeringRevisionRefV1 Candidate,Guid Etag);
 public sealed record EngineeringBaselineSuccessorOperationV1(Guid OperationId,string State,EngineeringBaselineSuccessorResultV1? Result=null);
 public sealed record EngineeringBaselineUsageV1(string Owner,string Status,EngineeringSourceRefV1[] References,string Reason);
-public sealed record EngineeringBaselineDiffV1(EngineeringSourceRefV1 Before,EngineeringSourceRefV1 After,EngineeringWorkingChangeV1[] Changes);
+public sealed record EngineeringBaselineDiffV1(EngineeringSourceRefV1 Before,EngineeringSourceRefV1 After,EngineeringWorkingChangeV1[] Changes,
+    string[]? ReadActions = null);
 public sealed record EngineeringFreezeChoiceV1(Guid IterationId,IterationReviewSubmissionV1 Submission,
-    IterationApplicationContextV1 Application,IterationCandidateSnapshotV1[] Candidates);
+    IterationApplicationContextV1 Application,IterationCandidateSnapshotV1[] Candidates, string[]? ReadActions = null);

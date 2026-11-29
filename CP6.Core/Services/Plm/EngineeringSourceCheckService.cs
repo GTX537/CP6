@@ -145,6 +145,9 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         var (reference, saved, json) = await store.Read(id, ct); await a.RequireEngineeringRevision(saved.Command.Revision.Id, ct);
         var current = await Evaluate(a, saved.Command, ct);
         if (current.Observed.Items.Any(x => x.Code == "SOURCE_ACCESS_DENIED")) throw Error("OBJECT_FORBIDDEN", 403);
+        if (saved.Sources.Any(pin => pin.Path == "outputRelations") &&
+            !current.Observed.Sources.Any(pin => pin.Path == "outputRelations" && pin.Reference == saved.Command.OutputRelations))
+            throw Error("OUTPUT_RELATIONS_ORIGINAL_UNAVAILABLE", 503);
         var changes = new List<string>();
         if (!current.Revision.IsCurrent) changes.Add("CANDIDATE_CHANGED");
         if (current.Policy.ActiveRef != saved.Command.Policy) changes.Add("CHECK_POLICY_CHANGED");
@@ -152,7 +155,7 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         if (Digest(current.Observed.Items.Where(x => x.Path != "manifest")) != Digest(saved.Items.Where(x => x.Path != "manifest"))) changes.Add("CHECK_FINDINGS_CHANGED");
         if (saved.ActorId == a.ActorId && current.Authority != saved.AuthorityWatermark) changes.Add("AUTHORITY_CHANGED");
         Final(a, saved.Command, current);
-        return new(reference, saved, json, changes.Count == 0 ? "CURRENT" : "STALE", changes.ToArray());
+        return new(reference, saved, json, changes.Count == 0 ? "CURRENT" : "STALE", changes.ToArray(), ReadActions: a.EngineeringReadActions());
     }
     public Task<EngineeringCheckViewV1> ReadAsync(Guid id, CancellationToken ct = default)
         => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringRevision, "query", false, async (a, t) =>

@@ -11,8 +11,8 @@ import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, ref = (owner: string, n: number) => ({ owner, id: id(n), version: '1', digest: 'a'.repeat(64) }), ok = <T,>(data: T) => ({ code: 0, data })
 const scope = { environmentId: id(1), tenantId: id(2), actorId: id(3), evidenceMode: 'DEMO' }, revision = ref('Main.Plm.EngineeringRevision.v1', 5), candidate = ref('Main.Plm.EngineeringCandidateDraft.v1', 6), baseline = ref('Main.Plm.EngineeringBaseline.v1', 7)
 const check = { command: { revision, candidate, expectedEtag: id(10) }, input: { configuration: { reference: ref('Main.Plm.EngineeringConfigurationDraft.v1', 11) } }, manifest: { originalJson: 'precise native technical original', digest: 'b'.repeat(64) }, state: 'PASS' }
-const choice = { iterationId: id(4), submission: { submissionId: id(12), roundId: id(13), package: { ...ref('Main.Plm.IterationReviewPackage.v1', 12), digest: 'c'.repeat(64) } }, application: { businessStage: 'REVIEW_APPROVED', decision: 'APPROVED', receipt: { receiptId: id(14), application: 'APPLIED', outcomeCode: 'ITERATION_APPROVED' } }, candidates: [{ reference: ref('Main.Plm.IterationCandidate.v1', 15), original: { definition: { title: '准确方案', engineeringRevision: revision, engineeringCandidate: candidate, technicalSource: check, sourceCheck: ref('Main.Plm.EngineeringSourceCheck.v1', 16) } } }] }
-const view = { reference: baseline, original: { ...scope, frozenAt: '2026-10-28T12:00:00Z', command: { revision, expectedEtag: id(10) }, revision: { revisionCode: 'ENG-42' }, outputApplicability: 'NOT_APPLICABLE_BY_APPROVED_POLICY' }, originalJson: 'exact historical baseline original', outputBinding: null, sourceStatus: 'CHANGED', changes: ['CHECK_POLICY_CHANGED'], state: 'FROZEN', release: 'NOT_REQUESTED', verification: 'NOT_REQUESTED' }
+const choice = { readActions: ['plm-engineering-baseline:query', 'plm-engineering-revision:query'], iterationId: id(4), submission: { submissionId: id(12), roundId: id(13), package: { ...ref('Main.Plm.IterationReviewPackage.v1', 12), digest: 'c'.repeat(64) } }, application: { businessStage: 'REVIEW_APPROVED', decision: 'APPROVED', receipt: { receiptId: id(14), application: 'APPLIED', outcomeCode: 'ITERATION_APPROVED' } }, candidates: [{ sourceDrift: 'UNCHANGED', reference: ref('Main.Plm.IterationCandidate.v1', 15), original: { definition: { title: '准确方案', engineeringRevision: revision, engineeringCandidate: candidate, technicalSource: check, sourceCheck: ref('Main.Plm.EngineeringSourceCheck.v1', 16) } } }] }
+const view = { readActions: ['plm-engineering-baseline:query', 'plm-engineering-revision:query'], reference: baseline, original: { ...scope, frozenAt: '2026-10-28T12:00:00Z', command: { revision, expectedEtag: id(10) }, revision: { revisionCode: 'ENG-42' }, outputApplicability: 'NOT_APPLICABLE_BY_APPROVED_POLICY' }, originalJson: 'exact historical baseline original', outputBinding: null, sourceStatus: 'CHANGED', changes: ['CHECK_POLICY_CHANGED'], state: 'FROZEN', release: 'NOT_REQUESTED', verification: 'NOT_REQUESTED' }
 const receipt = (operationId: string) => ({ operationId, baseline, originalOperationId: operationId, state: 'ACCEPTED', technicalManifestDigest: 'b'.repeat(64), outputBindingDigest: null, resultIntentId: id(17) })
 let wrapper: VueWrapper | undefined
 const button = (name: string) => wrapper!.findAll('button').find(x => x.text() === name)!
@@ -33,6 +33,23 @@ it('submits the actual applied round, both exact candidates and independent tech
 it('does not allow merely received approval to freeze before actual application', async () => {
   api.choices.mockResolvedValue(ok([{ ...choice, application: { ...choice.application, receipt: null } }])); await selectCandidate()
   expect(button('冻结准确候选').attributes('disabled')).toBeDefined(); await click('冻结准确候选'); expect(api.freeze).not.toHaveBeenCalled()
+})
+it('已应用的评审仍展示历史依据，来源漂移后冻结按钮不可用', async () => {
+  api.choices.mockResolvedValue(ok([{ ...choice, candidates: choice.candidates.map(c => ({ ...c, sourceDrift: 'CHANGED' })) }]))
+  await selectCandidate()
+  expect(wrapper!.text()).toContain('来源已变化或待核对')
+  expect(button('冻结准确候选').attributes('disabled')).toBeDefined()
+  await click('冻结准确候选')
+  expect(api.freeze).not.toHaveBeenCalled()
+})
+it('打开后的来源变化在提交前刷新预览并保留原检查', async () => {
+  await selectCandidate()
+  api.choices.mockResolvedValue(ok([{ ...choice, candidates: choice.candidates.map(c => ({ ...c, sourceDrift: 'CHANGED' })) }]))
+  await click('冻结准确候选')
+  expect(api.freeze).not.toHaveBeenCalled()
+  expect(pendingBaseline(scope)).toBeNull()
+  expect(wrapper!.text()).toContain('冻结预览已更新')
+  expect(wrapper!.text()).toContain('precise native technical original')
 })
 it('recovers a lost freeze response by the original key, rejecting wrong owners without resending', async () => {
   await selectCandidate(); api.freeze.mockRejectedValue(new Error('Lost response')); await click('冻结准确候选'); const p = pendingBaseline(scope)!

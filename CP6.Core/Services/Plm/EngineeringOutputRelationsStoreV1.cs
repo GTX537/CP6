@@ -58,18 +58,20 @@ internal sealed class EngineeringOutputRelationsStoreV1(CP6Context db,Guid envir
         var value=Parse<OutputRelationsOriginalV1>(raw);
         if(value.EnvironmentId!=environment || value.TenantId!=db.CurrentTenantId || value.Id!=id || value.Version!=selected.ToString(CultureInfo.InvariantCulture)
             || value.CreatorId!=head.CreatorId || value.Product.Id!=head.ProductId || value.RevisionOrigin.Id!=head.RevisionId
+            || value.Wire.Schema != Schema || value.Wire.Scope != new OutputRelationsScopeV1(environment.ToString("D"), db.CurrentTenantId)
+            || value.Wire.RelationId != id || value.Wire.Version != value.Version || value.Wire.BodyDigest != BodyDigest(value.Wire)
             || value.WireOriginal!=Encoding.UTF8.GetString(Bytes(value.Wire)))throw Error("OUTPUT_RELATIONS_ORIGINAL_UNAVAILABLE",503);
         return new(new(EngineeringOutputRelationsValuesV1.Owner,id,value.Version,raw.Digest),value,Encoding.UTF8.GetString(raw.Body));
     }
     internal async Task<OutputRelationsVersionV1> Version(Guid id,EngineeringOutputRelationsBodyV1 body,EngineeringManufacturingSnapshotV1 manufacturing,
-        EngineeringBomSnapshotV1 mbom,EngineeringRoutingSnapshotV1 routing,string fingerprint,EngineeringSourcePinV1[] sources,Guid actor,string mode,Guid operation,bool create,CancellationToken ct)
+        IReadOnlyDictionary<Guid, EngineeringSourceRefV1> inputItems,EngineeringRoutingSnapshotV1 routing,string fingerprint,EngineeringSourcePinV1[] sources,Guid actor,string mode,Guid operation,bool create,CancellationToken ct)
     {
         Transaction();var head=await Heads(db,environment).SingleOrDefaultAsync(x=>x.Id==id,ct);
         if(create!=(head==null))throw Error("OUTPUT_RELATIONS_IDENTITY_CONFLICT",409);
         var product=manufacturing.Body.ProductRef;var parent=manufacturing.Body.RevisionOrigin;
         if(head!=null && (head.ProductId!=product.Id || head.RevisionId!=parent.Id))throw Error("OUTPUT_RELATIONS_PARENT_IMMUTABLE",409);
         var revision=head==null?1:checked(head.Revision+1);var creator=head?.CreatorId??actor;var version=revision.ToString(CultureInfo.InvariantCulture);
-        var wire=Wire(environment,db.CurrentTenantId,id,version,manufacturing,mbom,routing,body);
+        var wire=Wire(environment,db.CurrentTenantId,id,version,manufacturing,inputItems,routing,body);
         if(head==null)await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_output_relations_v1.heads(environment_id,tenant_id,relation_id,creator_id,product_id,engineering_revision_id,name,draft_revision,control_revision)
             VALUES({environment},{db.CurrentTenantId},{id},{creator},{product.Id},{parent.Id},{body.Name},1,0)

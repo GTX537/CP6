@@ -23,7 +23,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         catalog.Seal();return new(h.Db,new OperationsHttp{HttpContext=h.Http},_=>Task.FromResult(h.User),catalog.Capture);
     }
-    private static EngineeringOutputRelationsOwnerV1 Outputs(Harness h,ContentStore files)=>new(h.Db,OutputAuthority(h),ScopeFence(h),new("DEMO"),Documents(h,files),Specifications(h,files));
+    private static EngineeringOutputRelationsOwnerV1 Outputs(Harness h,ContentStore files)=>new(h.Db,OutputAuthority(h),ScopeFence(h),new("DEMO"),Documents(h,files),Specifications(h,files),
+        new CP6.Core.Services.Wms.OperationalCatalogueEvidenceAdapter(h.Db,OutputAuthority(h),"MAIN_NATIVE_V1"));
     private sealed record OutputFixture(QualityFixture Quality,EngineeringOutputRelationsCommandV1 Create,EngineeringManufacturingSnapshotV1 Manufacturing,ConfigurationRuleSnapshotV1 Policy);
     private async Task<OutputFixture> OutputSetup(Harness h)
     {
@@ -81,6 +82,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Empty(view.Missing);Assert.NotEmpty(view.DownstreamMissing);Assert.Equal("QUALIFIED",view.Control.State);
         var wire=view.Version.Original.Wire;Assert.Equal(2,wire.Inputs.Length);Assert.Equal(2,wire.Operations.Length);Assert.Equal(2,wire.Outputs.Length);
         Assert.Single(wire.Outputs.Select(x=>x.ProductIdentity).Distinct());Assert.Equal(2,wire.Outputs.Select(x=>x.GeneratingOperationOccurrenceId).Distinct().Count());
+        Assert.Empty(await h.Db.WorkOrders.ToListAsync()); Assert.Empty(await h.Db.StockTransactions.ToListAsync());
+        Assert.Equal("OUTPUT_RELATIONS_ONLY", view.Purpose); Assert.Equal(0, await BaselineCount(h, "baselines"));
         Assert.Contains("1.00000000000000001",view.Version.Original.ManufacturingOriginal);
         Assert.Equal(view.Version.Original.WireOriginal,Encoding.UTF8.GetString(EngineeringOutputRelationsValuesV1.Bytes(wire)));
         if(System.Environment.GetEnvironmentVariable("CP6_OUTPUT_RELATIONS_WIRE_EVIDENCE") is {Length:>0} evidence)
@@ -125,6 +128,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Contains(check.Original.Items,x=>x.Code=="EXACT_OUTPUT_RELATIONS_QUALIFICATION");Assert.NotEqual("PASS",check.Original.State);
         Assert.Contains(check.Original.Items,x=>x.Code.Contains("RESOURCE_REQUIRED"));
         Assert.Equal(EngineeringSourceCheckValuesV1.Manifest(revision).Digest,check.Original.Manifest!.Digest);
+        await revisions.CommandAsync(PatchRevision(revision, new EngineeringDraftPatchV1 { Op = "UPSERT_COMPONENT",
+            Component = new(Guid.NewGuid(), "EBOM", "SIMULATED/额外位置", 40, "APPLIES", "", "", f.Manufacturing.Body.EbomRef) }));
+        var extra = await revisions.ReadAsync(revision.Reference.Id, null);
+        var bad = await checks.CheckAsync(command with { OperationId = Guid.NewGuid(), Revision = extra.Reference,
+            Candidate = extra.CandidateRef, ExpectedEtag = extra.Etag });
+        Assert.Contains((await checks.ReadAsync(bad.CheckRunId)).Original.Items, finding => finding.Code == "OUTPUT_RELATIONS_COMPOSITION_MISMATCH");
         await owner.CommandAsync(OutputCommand(await owner.ReadAsync(f.Create.RelationId),"WITHDRAW"));
         var stale=await checks.ReadAsync(saved.CheckRunId);Assert.Equal("STALE",stale.Freshness);Assert.Equal(check.OriginalJson,stale.OriginalJson);
     }
@@ -196,6 +205,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Manufacturing(h).CommandAsync(ManufacturingRevise(f.Manufacturing) with{Body=f.Manufacturing.Body with{EbomRef=e.Reference,MbomRef=m.Reference,Mappings=[],Outputs=[first,second]}});
         var native=await Manufacturing(h).ReadAsync(f.Manufacturing.Reference.Id);
         var body=f.Create.Body! with{Manufacturing=native.Reference,Inputs=[],Outputs=f.Create.Body!.Outputs.Select(x=>x with{NoInputDocument=x.OccurrenceId==first.OutputOccurrenceId?f.Quality.Document.Reference:null}).ToArray()};
+        var withoutBasis = f.Create with { OperationId = Guid.NewGuid(), Body = body with
+            { Outputs = body.Outputs.Select(proof => proof with { NoInputDocument = null }).ToArray() } };
+        var owner = Outputs(h, f.Quality.Files);
+        Assert.Equal("OUTPUT_RELATIONS_NO_INPUT_PROOF_INVALID", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.CommandAsync(withoutBasis))).Message);
+        Assert.Equal("UNKNOWN", (await owner.OperationAsync(withoutBasis.OperationId)).State);
         var fixture=f with{Create=f.Create with{Body=body},Manufacturing=native};var view=await OutputQualified(h,fixture);var wire=view.Version.Original.Wire;
         Assert.Empty(view.Missing);Assert.Single(wire.Inputs);var root=Assert.Single(wire.Outputs,x=>x.OutputOccurrenceId==EngineeringOutputRelationsValuesV1.OutputId(first.OutputOccurrenceId));
         Assert.Empty(root.InputOccurrenceIds);Assert.NotNull(root.GenerationWithoutInputBasis);

@@ -4,13 +4,17 @@ using CP6.Core.Services.Oa;
 namespace CP6.Core.Services.Plm;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record OutputInputProofV1(Guid OccurrenceId, EngineeringSourceRefV1 Specification);
+public sealed record OutputInputProofV1(Guid OccurrenceId, EngineeringSourceRefV1 Specification,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringMappingRefV1? ItemMapping = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record OutputOccurrenceProofV1(Guid OccurrenceId, EngineeringSourceRefV1 Specification,
     EngineeringSourceRefV1 RelationDocument, EngineeringSourceRefV1? NoInputDocument);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record OutputMappingProofV1(Guid MapId, EngineeringSourceRefV1 Document);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EngineeringOutputRelationsBodyV1(string Name, EngineeringSourceRefV1 Manufacturing,
-    OutputInputProofV1[] Inputs, OutputOccurrenceProofV1[] Outputs);
+    OutputInputProofV1[] Inputs, OutputOccurrenceProofV1[] Outputs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OutputMappingProofV1[]? MappingProofs = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record OutputRelationsPolicyInputV1(int RoleId, DateTimeOffset EffectiveFrom, DateTimeOffset EffectiveTo, string Basis);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -40,7 +44,9 @@ public sealed record OutputRelationsRecordV1<T>(EngineeringSourceRefV1 Reference
 public sealed record OutputRelationsViewV1(OutputRelationsVersionV1 Version, EngineeringSourceRefV1 ControlReference,
     OutputRelationsControlV1 Control, string Etag, OutputRelationsRecordV1<OutputRelationsPolicyV1>? Policy,
     OutputRelationsRecordV1<OutputRelationsQualificationV1>? Qualification, string[] Missing, string[] DownstreamMissing,
-    string Purpose = "OUTPUT_RELATIONS_ONLY");
+    string Purpose = "OUTPUT_RELATIONS_ONLY", string[]? ReadActions = null);
+public sealed record OutputRelationsChangeV1(string Path, System.Text.Json.JsonElement? Before,
+    System.Text.Json.JsonElement? After, string[] ReadActions);
 public sealed record OutputRelationsResultV1(Guid OperationId, Guid ObjectId, string Action, EngineeringSourceRefV1 Relation,
     EngineeringSourceRefV1 Control, string State);
 public sealed record OutputRelationsOperationResultV1(Guid OperationId, string State, OutputRelationsResultV1? Result = null);

@@ -47,6 +47,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(v.Original.Review.ApplicationOriginal,await h.Db.Database.SqlQuery<string>($"SELECT convert_from(body,'UTF8') AS \"Value\" FROM cp6_iteration_review_application_v1.applications WHERE tenant_id={h.Tenant} AND submission_id={c.ReviewSubmissionId}").SingleAsync());
         Assert.Equal(v.Original.Review.DecisionOriginal,await h.Db.Database.SqlQuery<string>($"SELECT convert_from(payload,'UTF8') AS \"Value\" FROM cp6_iteration_review_fact_v1.facts WHERE tenant_id={h.Tenant} AND submission_id={c.ReviewSubmissionId}").SingleAsync());
         Assert.Equal("NOT_APPLICABLE_BY_APPROVED_POLICY",v.Original.OutputApplicability);Assert.Null(v.OutputBinding);
+        var missingMapping = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => o.ReadAsync(result.Baseline.Id, requireOutputs: true));
+        Assert.Equal(422, missingMapping.Status); Assert.Equal("REQUIRED_OUTPUT_MAPPING", missingMapping.Message);
+        Assert.Equal(v.OriginalJson, (await o.ReadAsync(result.Baseline.Id)).OriginalJson);
         Assert.Equal(1,await BaselineCount(h,"baselines"));Assert.Equal(v.Original.Revision.Draft.Components.Length,await BaselineCount(h,"members"));Assert.Equal(1,await BaselineCount(h,"intents"));
         Assert.Equal(result,await o.FreezeAsync(c));Assert.Equal(result,(await o.OperationAsync(c.OperationId)).Result);
         var duplicate=await o.FreezeAsync(c with{OperationId=Guid.NewGuid(),Reason="Same native candidate from another retry key"});

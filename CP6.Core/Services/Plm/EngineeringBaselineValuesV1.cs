@@ -39,6 +39,15 @@ internal static class EngineeringBaselineValuesV1
         var config=EngineeringOutputRelationsValuesV1.NativeRef(new(configuration.Owner,configuration.Id,configuration.Version,configuration.Digest));
         var product=original.Revision.Draft.ProductRef;
         if(original.OutputRelations!=relation.Reference || config!=wire.ConfigurationRef || product==null
+            || baseline.Owner != Owner || baseline.Id != original.Id || baseline.Version != original.Version
+            || original.Command.Revision != original.Revision.Reference || original.Command.EngineeringCandidate != original.Revision.CandidateRef
+            || original.Revision.Draft.Configuration?.Reference != configuration
+            || wire.Scope != new OutputRelationsScopeV1(original.EnvironmentId.ToString("D"), original.TenantId)
+            || wire.RelationId != relation.Reference.Id || wire.Version != relation.Reference.Version
+            || original.OutputRelationsOriginal != relation.Original.WireOriginal
+            || original.Manifest != EngineeringSourceCheckValuesV1.Manifest(original.Revision)
+            || original.Manifest.Digest != original.Command.TechnicalManifestDigest
+            || wire.Operations.Any(op => op.ConfigurationRef != config) || wire.Outputs.Any(output => output.ConfigurationRef != config)
             || !wire.Outputs.Any(x=>x.ProductIdentity==EngineeringOutputRelationsValuesV1.NativeRef(new(product.Owner,product.Id,product.Version,product.Digest))))
             throw Error("ENGINEERING_BASELINE_OUTPUT_BINDING_MISMATCH",422);
         var body=new{schema="ENG-BASELINE-OUTPUT-BINDING/1",scope=new OutputRelationsScopeV1(original.EnvironmentId.ToString(),original.TenantId),

@@ -51,7 +51,11 @@ public sealed partial class QualitySpecificationAuthorityService(CP6Context db, 
             var s=await Store(a,false,t);var rows=a.QualitySpecifications(Environment);
             if(!string.IsNullOrEmpty(search))rows=rows.Where(x=>x.Name.Contains(search));
             var ids=await rows.OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip((page-1)*20).Take(20).Select(x=>x.Id).ToArrayAsync(t);
-            var result=new List<QualitySpecificationViewV1>();foreach(var id in ids)result.Add(await View(a,s,id,null,t));return result.ToArray();
+            var result = new List<QualitySpecificationViewV1>();
+            foreach (var id in ids)
+                result.Add(await a.EngineeringObservation(async (row, token) =>
+                    (await View(row, s, id, null, token)) with { ReadActions = row.EngineeringReadActions() }, t));
+            return result.ToArray();
         },ct);
     }
     public Task<QualitySpecificationViewV1> ReadAsync(Guid id,string? version=null,CancellationToken ct=default)
