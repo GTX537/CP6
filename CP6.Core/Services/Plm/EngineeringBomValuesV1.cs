@@ -26,6 +26,17 @@ internal static class EngineeringBomValuesV1
         if (body.SiteRef is { } site)
         { if (site.Owner != SiteOwner || site.Id == Guid.Empty || !ValidDigest(site.Digest)) throw Error("BOM_SITE_INVALID", 400); Revision(site.Version); }
         if (body.RoutingRef != null) EngineeringRoutingValuesV1.Ref(body.RoutingRef);
+        if (body.MaterialScope is { } scope)
+        {
+            ConfigurationRuleValuesV1.Ref(scope.Rule);
+            if (scope.Mapping?.Owner != MappingOwner || scope.Mapping.Id == Guid.Empty || !ValidDigest(scope.Mapping.Digest)
+                || scope.BusinessProduct?.Owner != BusinessOwner || body.SiteRef == null || scope.Options == null)
+                throw Error("BOM_MATERIAL_SCOPE_INVALID", 400);
+            Revision(scope.Mapping.Version); Item(scope.BusinessProduct);
+            Text(scope.WorkOrderBaseCode, 10); Text(scope.CustomerCode, 20);
+            ConfigurationRuleValuesV1.Options(scope.Options);
+            if (MaterialTime(scope.ValidFrom) >= MaterialTime(scope.ValidTo)) throw Error("BOM_MATERIAL_WINDOW_INVALID", 400);
+        }
         var missing = new List<string>(); var rows = new Dictionary<Guid, BomOccurrenceV1>();
         var orders = new HashSet<(Guid?, int)>(); var paths = new HashSet<string>(StringComparer.Ordinal);
         if (body.Occurrences.Length == 0) missing.Add("OCCURRENCES_REQUIRED");
@@ -45,6 +56,22 @@ internal static class EngineeringBomValuesV1
             Text(row.ConfigurationCondition, optional: true); Text(row.SubstitutionRequirement, optional: true); Text(row.Note, 8000, true);
             EngineeringRevisionValuesV1.Applicability(row.Applicability, row.Reason);
             if (row.ItemRef != null) Item(row.ItemRef); else missing.Add("ITEM_REQUIRED:" + row.OccurrenceId);
+            if (row.Provided != null)
+            {
+                if (body.MaterialScope == null || row.ItemRef == null || row.Provided.Length is 0 or > 100
+                    || string.IsNullOrWhiteSpace(row.SubstitutionRequirement))
+                    throw Error("BOM_SUBSTITUTION_INVALID", 400);
+                var provided = new HashSet<(string Owner, Guid Id)>();
+                foreach (var member in row.Provided)
+                {
+                    if (member?.Item?.Owner != BusinessOwner || member.Item.Id == row.ItemRef.Id
+                        || !provided.Add((member.Item.Owner, member.Item.Id))) throw Error("BOM_SUBSTITUTION_INVALID", 400);
+                    Item(member.Item); CP6.Core.Services.Erp.UomProfileValuesV1.Reference(member.Unit);
+                    if (Number(member.Quantity).Value.Sign <= 0 || member.Loss != null && Number(member.Loss).Value.Sign < 0)
+                        throw Error("BOM_SUBSTITUTION_QUANTITY_INVALID", 400);
+                    Text(member.LossBasis, optional: member.Loss == null); Text(member.InstallationEvidence);
+                }
+            }
             if (row.Quantity == null) missing.Add("QUANTITY_REQUIRED:" + row.OccurrenceId);
             else if (Number(row.Quantity).Value.Sign <= 0) missing.Add("QUANTITY_NONPOSITIVE:" + row.OccurrenceId);
             if (row.Loss != null)
@@ -52,7 +79,11 @@ internal static class EngineeringBomValuesV1
             if (row.UnitRef != null) CP6.Core.Services.Erp.UomProfileValuesV1.Reference(row.UnitRef);
             else missing.Add("UNIT_REQUIRED:" + row.OccurrenceId);
             if (row.QuantityBasis == "") missing.Add("QUANTITY_BASIS_REQUIRED:" + row.OccurrenceId);
-            if (row.Applicability != "APPLIES" || row.ConfigurationCondition != "") missing.Add("APPLICABILITY_REVIEW_REQUIRED:" + row.OccurrenceId);
+            if (row.RequiredOptions is { } required) ConfigurationRuleValuesV1.Options(required);
+            if (row.Applicability != "APPLIES" || row.ConfigurationCondition != ""
+                || row.RequiredOptions is { Length: > 0 } conditions && (body.MaterialScope == null
+                    || !IncludesOptions(body.MaterialScope.Options, conditions)))
+                missing.Add("APPLICABILITY_REVIEW_REQUIRED:" + row.OccurrenceId);
             if (row.SubstitutionRequirement != "") missing.Add("SUBSTITUTION_APPROVAL_REQUIRED:" + row.OccurrenceId);
             // A unit's existence alone is not an approved item conversion or an approved BOM usage rule.
             missing.Add("QUANTITY_APPLICATION_REVIEW_REQUIRED:" + row.OccurrenceId);
@@ -71,4 +102,13 @@ internal static class EngineeringBomValuesV1
         }
         return missing.Distinct(StringComparer.Ordinal).ToArray();
     }
+
+    private static bool IncludesOptions(EngineeringOptionV1[] options, EngineeringOptionV1[] required) =>
+        required.All(condition => options.Any(value => ConfigurationRuleValuesV1.Same(value, condition)));
+
+    internal static bool SameOptions(EngineeringOptionV1[] left, EngineeringOptionV1[] right) =>
+        left.Length == right.Length && IncludesOptions(left, right);
+
+    internal static DateTimeOffset MaterialTime(string value) =>
+        CP6.Core.Services.Mes.ResourceCapabilityValuesV1.Time(value, "BOM_MATERIAL_WINDOW_INVALID");
 }

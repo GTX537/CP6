@@ -20292,8 +20292,18 @@
             "id": "ENG-BOM-01::AC-CFG-003",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CFG-003",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-09/DELIVERY.md",
+                "source_sha": "4229f15b401a8d963802c28fee008b04f2b73c25",
+                "observed_at": "2026-11-29T02:22:48.405510+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6 和 SIMULATED 业务数据。",
+                "command": "R1b 用 dotnet test 定向执行 WP05-09。Wp0509_occurrences_loss_conversion_directional_kit_and_where_used_round_trip 通过，TRX 见 DELIVERY。",
+                "result": "PASS",
+                "scope": "同一经营材料的两个 EBOM 发生位置具有不同稳定位置标识，逐位置批准原用量和换算值可读，按该材料反查得到两条位置。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/2/cases/2"
@@ -20710,8 +20720,18 @@
             "id": "ENG-BOM-01::AC-PLM-PG03-A015",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-PLM-PG03-A015",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-09/DELIVERY.md",
+                "source_sha": "4229f15b401a8d963802c28fee008b04f2b73c25",
+                "observed_at": "2026-11-29T02:22:48.405510+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6 和 SIMULATED 业务数据。",
+                "command": "R1b 用 dotnet test 定向执行 WP05-09。Wp0509_only_qualified_new_work_orders_adopt_successor_and_old_pin_remains_exact 通过，TRX 见 DELIVERY。",
+                "result": "PASS",
+                "scope": "同件的左右位置独立保留。修订只改右侧发生位置的用量，左侧序列化原件、右侧标识、v1 BOM 字节和已固定工单原件保持一致。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/2/cases/40"
@@ -21537,51 +21557,157 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "OPEN_GAPS",
-        "reviewed_at": "2026-11-27T18:21:22.496279+00:00",
-        "report": "docs/development/evidence/WP05-08/DELIVERY.md",
+        "reviewed_at": "2026-11-29T02:54:40.793617+00:00",
+        "report": "docs/development/evidence/WP05-09/DELIVERY.md",
         "coverage_cards": [
           "WP05-09",
           "WP05-10"
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-11",
+            "owner_task_id": "WP05-39",
             "source_cases": [
-              "AC-PLM-FB01-025"
+              "AC-CFG-001",
+              "AC-CFG-002",
+              "AC-CFG-009",
+              "AC-CFG-010",
+              "AC-CFG-011",
+              "AC-CFG-013",
+              "AC-CFG-014",
+              "AC-CFG-016",
+              "AC-PLM-PG03-A021",
+              "AC-PLM-PG03-A022",
+              "AC-PLM-FB01-013",
+              "AC-PLM-PG04-A067",
+              "AC-PLM-PG04-A068",
+              "AC-PLM-PG04-A069",
+              "AC-PLM-PG04-A070",
+              "AC-PLM-PG04-A077",
+              "AC-PLM-PG04-A078",
+              "AC-PLM-PG04-A079",
+              "AC-PLM-PG04-A080",
+              "AC-PLM-PG04-A081",
+              "AC-PLM-PG04-A082",
+              "AC-PLM-PG04-A083",
+              "AC-PLM-PG04-A084",
+              "AC-PLM-PG04-A085",
+              "AC-PLM-PG04-A086",
+              "AC-PLM-PG04-A087",
+              "AC-PLM-PG04-A088",
+              "AC-PLM-PG04-A089",
+              "AC-PLM-PG04-A090",
+              "AC-PLM-PG04-A091",
+              "AC-PLM-PG04-A092",
+              "AC-PLM-PG04-A093",
+              "AC-PLM-PG04-A094",
+              "AC-PLM-PG04-A099",
+              "AC-PLM-PG04-A100",
+              "AC-PLM-PG04-A101",
+              "AC-PLM-PG04-A102",
+              "AC-PLM-LR02-033",
+              "AC-PLM-LR02-034",
+              "AC-PLM-LR02-035",
+              "AC-PLM-LR02-036",
+              "AC-PLM-LR02-037",
+              "AC-PLM-LR02-038",
+              "AC-PLM-LR02-039",
+              "AC-PLM-LR02-040",
+              "AC-PLM-PG05-X001",
+              "AC-PLM-PG05-X002"
             ],
-            "gap": "采购成品在技术包检查中保留有据的 BOM 与工艺不适用。采用 WP05-08 已产出的批准工艺不适用依据及 WP05-09 的 BOM 输入。冻结由 WP05-12 承接，后继用途按 WP05-32/42 验证。"
-          },
-          {
-            "owner_task_id": "WP05-12",
-            "source_cases": [
-              "AC-PLM-FB01-026"
-            ],
-            "gap": "缺失必需工艺的自制品冻结须拒绝，列出缺项及责任。在冻结事务中采用 WP05-08 已产出的版本化工艺及缺项输入，联查 WP05-11 的完备性结果。"
-          },
-          {
-            "owner_task_id": "WP05-32",
-            "source_cases": [
-              "AC-PLM-FB01-027"
-            ],
-            "gap": "现场活动按用途核验实际工具实例，实例未知时阻断实际使用。采用 WP05-08 已产出的准确工具规格引用及 WP05-06 的真实工具实例证据，检查和冻结由 WP05-11/12 承接，正式后验用途按 WP05-42 验证。"
+            "gap": "配置 Owner 核验工程与经营身份、同名或同码不合并、场所映射、选项，以及方向性套件与有界替代。六条配置身份原 AC 仍待完整验证，WP05-10 接续制造视图采用和成员差异核对。"
           },
           {
             "owner_task_id": "WP05-10",
             "source_cases": [
+              "AC-CFG-001",
+              "AC-CFG-002",
+              "AC-CFG-005",
+              "AC-CFG-006",
+              "AC-PLM-PG03-M001",
+              "AC-PLM-PG03-M002",
+              "AC-PLM-PG03-M003",
+              "AC-PLM-PG03-M004",
+              "AC-PLM-PG03-M005",
+              "AC-PLM-PG03-M006",
+              "AC-PLM-PG03-M009",
+              "AC-PLM-PG03-M010",
+              "AC-PLM-PG03-A017",
+              "AC-PLM-PG03-A018",
+              "AC-PLM-PG04-A067",
+              "AC-PLM-PG04-A068",
+              "AC-PLM-PG04-A069",
+              "AC-PLM-PG04-A070",
+              "AC-PLM-PG04-A073",
+              "AC-PLM-PG04-A074",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
             ],
-            "gap": "核验配置及逐输出输入和生产工序关系的完整性、主产品对应与变更后的旧预览失效。"
+            "gap": "制造视图采用配置 Owner 的准确身份和映射，复验六条配置身份场景的成员差异。逐产出核对输入、规格、计量和生成工序，两条 Manifest 修订继续验证正反边界。"
           },
           {
             "owner_task_id": "WP05-12",
             "source_cases": [
+              "AC-CFG-004",
+              "AC-PLM-PG03-M007",
+              "AC-PLM-PG03-M008",
+              "AC-PLM-PG03-A016",
+              "AC-PLM-FB01-013",
+              "AC-PLM-FB01-025",
+              "AC-PLM-FB01-026",
+              "AC-PLM-PG04-A071",
+              "AC-PLM-PG04-A072",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
             ],
-            "gap": "在工程冻结事务内绑定准确的逐输出关系集与基线，拒绝错配及陈旧预览。"
+            "gap": "在工程冻结事务内固定配置、完整 Manifest 与双摘要，验证缺项和陈旧预览被拒。采购成品的有据不适用与自制工艺检查接续 WP05-11，后续用途由 WP05-32、WP05-42 验证。"
+          },
+          {
+            "owner_task_id": "WP05-40",
+            "source_cases": [
+              "AC-CFG-019",
+              "AC-CFG-020",
+              "AC-PLM-PG04-A103",
+              "AC-PLM-PG04-A104",
+              "AC-PLM-PG04-A105",
+              "AC-PLM-PG04-A106",
+              "AC-PLM-PG04-A107",
+              "AC-PLM-PG04-A108",
+              "AC-PLM-PG04-A109",
+              "AC-PLM-PG04-A110",
+              "AC-PLM-LR02-041",
+              "AC-PLM-LR02-042",
+              "AC-PLM-LR02-043",
+              "AC-PLM-LR02-044",
+              "AC-PLM-LR02-045",
+              "AC-PLM-LR02-046",
+              "AC-PLM-LR02-048"
+            ],
+            "gap": "核验规则切换和有界采用、回退、停用、依赖重评及原 Owner 回执。WP05-36 接续分场所实际采用，临时偏离和永久变更各按 DELIVERY 对应出口复核。"
+          },
+          {
+            "owner_task_id": "WP08-08",
+            "source_cases": [
+              "AC-CFG-017",
+              "AC-CFG-018",
+              "AC-PLM-PG03-M017",
+              "AC-PLM-PG03-M018",
+              "AC-PLM-PG03-M019",
+              "AC-PLM-PG03-M020",
+              "AC-PLM-PG03-M023",
+              "AC-PLM-PG03-M024",
+              "AC-PLM-PG04-A095",
+              "AC-PLM-PG04-A096",
+              "AC-PLM-PG04-A097",
+              "AC-PLM-PG04-A098"
+            ],
+            "gap": "实际逐产出事件、去重、更正、质量与批次谱系待联验。实物齐套、计量、守恒及 WMS 入库分别由 DELIVERY 所列的现场及库存责任卡接续。"
           }
-        ]
+        ],
+        "original_cases_reviewed": 115,
+        "required_revision_cases": 2,
+        "scope": "115 条原 AC 已逐条核对。AC-CFG-003 和 AC-PLM-PG03-A015 有本卡隔离 PostgreSQL 的 SIMULATED PASS 原件。剩余 113 条原 AC 与两条必需修订验收的完整场景均为 NOT_RUN，逐条出口和 18 张现有未完成接续卡见 DELIVERY。WP05-10 主体卡仍为 PLANNED。六条配置身份原 AC 由 WP05-39 承担配置 Owner 验收，WP05-10 接续下游采用。",
+        "prior_report": "docs/development/evidence/WP05-08/DELIVERY.md"
       }
     },
     {
@@ -178708,6 +178834,11 @@
       "at": "2026-11-29T01:15:43.280845+00:00",
       "evidence": "https://github.com/GTX537/CP6.CRM/blob/a0668698bc1f5cdf43de4da99252e7680f9b5d57/docs/development/evidence/WP03-19b/DELIVERY.md",
       "change": "登记 CRM #270 的 WP03-19b 为卡级 DONE，WP03-19 及其余卡完整 DONE。总控 R2 PASS，CRM 已采用并收尾。执行侧首轮 5359 秒、R1 1149 秒，累计 6508 秒。继承预算与拆分线均为 0 秒，超出 6508 秒全额计入缓冲，新增拆分 0。计划累计 458982.051 秒，缓冲累计 100074.256 秒，计划已登记关闭卡 83 张。CRM-ACT-01 保持开放。真实 Main 联调为 NOT_RUN，T48 待总控统一授权立补充卡，T49 归 WP03-20，生产迁移与部署归 WP14。"
+    },
+    {
+      "at": "2026-11-29T02:54:40.793617+00:00",
+      "evidence": "docs/development/evidence/WP05-09/DELIVERY.md",
+      "change": "WP05-09 以 #1348 登记卡级 DONE，合入受保护 main 并核对产品与台账包含性后生效。总控裁定 PASS_WITH_NITS。执行侧初轮 8050 秒、R1 3636 秒、R1b 483 秒，累计 12169 秒，在 14400 秒 M 预算内，新增拆分 0。计划累计 471151.051 秒，计划已登记关闭卡 84 张。ENG-BOM-01 保持开放，2 条原 AC 模拟通过，剩余 113 条原 AC 与两条必需修订按 DELIVERY 接续。"
     }
   ],
   "implementation_assessment": {
@@ -213382,14 +213513,51 @@
         "file:Main:CP6.Core/Services/Erp/ProductService.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-09",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "branch": "codex/wp05-09",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-11-28T22:28:06.601911+00:00",
+        "baseline_sha": "a09f9e272880963bba7a1e20ce88ff22d93d5273",
+        "entry_evidence": "docs/development/evidence/WP05-09/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP05-09/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-1 交付版本化 BOM、批准单位换算与有向替代、适用有效性及工单原版材料引用。验收覆盖稳定位置、精度、当前授权、原命令与 CAS。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP05-09/DELIVERY.md",
+          "source_sha": "4229f15b401a8d963802c28fee008b04f2b73c25",
+          "observed_at": "2026-11-29T02:22:48.405510+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6 和 SIMULATED 业务数据。前端使用 Node.js 20.19.0。",
+          "command": "首轮唯一最终全量运行受影响的 .NET 分组和 Vitest，并执行 Release、vue-tsc 与 Vite。R1 只执行工程、BOM、WP05-09 与页面定向及其类型检查和构建。R1b 只重跑 WP05-09 十三项。",
+          "result": "PASS",
+          "scope": "首轮全量绑定 37ea2b1308e0da37749eedfcd3ad4290c4650ad6，树 714fad16f769a363399577d27946853cbc4fb9d4。.NET 275/277，两项夹具失败与基线同败。Vitest 3575/3578，三个既有失败文件经基线对照，均为 PRE_EXISTING。Release、vue-tsc、Vite 通过。R1 后端 f9bc1b84，WP05-03 44/44、BOM 13/13、WP05-09 12/13，唯一失败为夹具创建第二个规则身份。页面 2ddc6e21，24/24，vue-tsc 和 Vite 退出 0。R1b 绑定 4229f15b 与树 a66d1908ef050495aff0072dc46b5191094cd0d1，WP05-09 13/13，失败与跳过 0。各轮原件见 DELIVERY。"
+        },
+        {
+          "path": "docs/development/evidence/WP05-09/DELIVERY.md",
+          "source_sha": "792acc115005d33c5764082449280e52732c20ef",
+          "observed_at": "2026-11-29T02:45:39.798926+00:00",
+          "environment": "INTEGRATION-1、Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据及模拟页面 API。",
+          "command": "总控 R2 核对候选 Git blob、证据清单和 R1 阻塞的修复，在 792acc11 独立执行 WP05-09 定向及逐位置配置、后继并发、页面撤权自构场景，随后按 COMMANDER-RULING.md 裁定。",
+          "result": "PASS",
+          "scope": "R2 原报告 FAIL，唯一项为跨构建产品程序集摘要。总控最终裁定 PASS_WITH_NITS。不同输出目录在未启用 PathMap 时可嵌入不同路径。R1 至 R1b 的产品源码树一致，R1 同构建内 13 个产品程序集一致，139 份证据原件摘要吻合。候选独立定向 13/13，自构 PostgreSQL 2/2、页面 1/1。R1 四项产品阻塞和六条配置 AC 的责任交接已闭合。TRX、原报告和裁定见 DELIVERY。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP05-09/DELIVERY.md",
+        "source_sha": "792acc115005d33c5764082449280e52732c20ef",
+        "remote_main_sha": "792acc115005d33c5764082449280e52732c20ef",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1348",
+        "scope": "版本化 BOM、材料批准、适用有效性与工单原版固定。新增 PostgreSQL 前滚迁移 20261128223000_EngineeringBomMaterialsV1，已在隔离库验证原件保留及 PUBLIC EXECUTE=false。remote_main_sha 固定同 PR 待核包含的候选祖先。#1348 合入受保护 main 且核对远端同时包含产品候选和本次台账提交后生效，实际合并 SHA 以 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：按S02-00采用的PostgreSQL租户存储/迁移与可信上下文；当前动作/读取授权和共同最终授权fence；Main Owner事务、原键结果及审计能力。",
@@ -213449,9 +213617,49 @@
         "new_product_validation": false
       },
       "remaining_scope": [
-        "按 WP10-47 出口核验版本化 BOM 对经营料号、原单位与原 Owner 批准换算的正式采用，覆盖工程冻结前的引用。",
-        "承接 AC-PLM-FB01-025 的采购成品 BOM 不适用依据，供技术包检查保留原例外。"
-      ]
+        "ENG-BOM-01 的 113 条原 AC 与两条必需修订验收继续按 DELIVERY 的逐条出口运行。WP05-39 承担六条配置身份的 Owner 验收，WP05-10 接续制造采用。",
+        "WP05-11、WP05-12、WP05-32、WP05-42 按各自正式场景接续技术包检查、冻结和用途，复用本卡已验证的批准换算及采购成品 BOM 不适用依据。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP05-09/DELIVERY.md",
+        "started_at": "2026-11-28T22:28:06.601911+00:00",
+        "official_started_at": "2026-11-28T22:28:06.601911+00:00",
+        "technical_verified_at": "2026-11-29T02:22:48.405510+00:00",
+        "verified_at": "2026-11-29T02:45:39.798926+00:00",
+        "ledger_candidate_at": "2026-11-29T02:54:40.793617+00:00",
+        "effective_seconds": 12169,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP05-09/DELIVERY.md#有效时间与预算",
+          "scope": "初轮 8050 秒，见 dispatch-20261128/codex-last.txt。R1 返工 3636 秒，见 rework-r1-dispatch-20261129/codex-last.txt 和 R1 delivery.json。R1b 复验 483 秒，见 rework-r1b-dispatch-20261129/codex-last.txt 和 R1b delivery.json。执行侧累计 12169 秒（3 小时 22 分 49 秒），计费范围为三轮执行。M 预算 14400 秒、强制拆分线 21600 秒，余 2231 秒，新增拆分 0。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP04-33",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-08",
+          "WP08-16",
+          "WP10-47"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP05-10",
@@ -308010,7 +308218,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 458982.051,
+      "effective_seconds": 471151.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -308094,7 +308302,8 @@
         "WP03-19",
         "WP05-14",
         "WP03-26",
-        "WP03-19b"
+        "WP03-19b",
+        "WP05-09"
       ],
       "closed_targets": [
         "OA-DEF-01",

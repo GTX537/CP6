@@ -29,6 +29,14 @@ public sealed class EngineeringBomController(EngineeringBomOwnerV1 owner) : Cont
     public async Task<IActionResult> Legacy([FromBody] EngineeringMappingRefV1 reference, CancellationToken ct) => Result(await owner.LegacyPreviewAsync(reference, ct));
     [HttpPost("commands"), RequestSizeLimit(8388608)]
     public async Task<IActionResult> Command([FromBody] EngineeringBomCommandV1 command, CancellationToken ct) => Result(await owner.CommandAsync(command, ct));
+    [HttpPost("material-decisions"), RequestSizeLimit(8388608)]
+    public async Task<IActionResult> Decide([FromBody] BomMaterialDecisionV1 command, CancellationToken ct) =>
+        Result(await owner.DecideMaterialsAsync(command, ct));
+    [HttpGet("{id:guid}/material-approval")]
+    public async Task<IActionResult> Approval(Guid id, [FromQuery] string version, CancellationToken ct) =>
+        Result(await owner.MaterialApprovalAsync(id, version, ct));
+    [HttpGet("work-orders/{id:guid}/materials")]
+    public async Task<IActionResult> Materials(Guid id, CancellationToken ct) => Result(await owner.WorkOrderMaterialsAsync(id, ct));
     [HttpGet("operations/{id:guid}")]
     public async Task<IActionResult> Operation(Guid id, CancellationToken ct) => Result(await owner.OperationAsync(id, false, ct));
     [HttpPost("operations/{id:guid}/close")]

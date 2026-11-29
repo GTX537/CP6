@@ -86,6 +86,30 @@ public sealed partial class EngineeringBomOwnerV1
             if (row.RoutingOccurrenceId is { } operation && (routing == null || !routing.Body.Operations.Any(x => x.OccurrenceId == operation)))
                 findings.Add("ROUTING_OCCURRENCE_MISSING:" + row.OccurrenceId);
         }
+        if (body.MaterialScope is { } scope)
+        {
+            var mapping = await EngineeringProductMappingService.ReadProductMappingAsync(db,
+                await root.SourceAsync(OperationsOwnerV1.Product, ct), scope.Mapping, scope.BusinessProduct, ct);
+            if (mapping.Candidate.EngineeringRef != product || mapping.Candidate.SiteRef != body.SiteRef)
+                throw Error("BOM_MATERIAL_MAPPING_MISMATCH", 422);
+            var rule = await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, product, false, ct);
+            if (rule.Body.ProductRef != product) throw Error("CONFIGURATION_RULE_PRODUCT_MISMATCH", 422);
+            if (parent.Draft.Configuration is not { Input: { Applicability: "APPLIES" } configuration,
+                    OptionCheck: { Status: "OPTIONS_VALIDATED" } check }
+                || configuration.RuleRef != scope.Rule || check.RuleRef != scope.Rule
+                || !EngineeringBomValuesV1.SameOptions(configuration.Options, scope.Options))
+                findings.Add("MATERIAL_CONFIGURATION_MISMATCH");
+            if (!mapping.CanAdoptIdentitySite || !rule.IsActive || rule.State != "APPROVED" || rule.Missing?.Length != 0)
+                findings.Add("MATERIAL_SCOPE_SOURCE_CHANGED");
+            var provided = body.Occurrences.SelectMany(row => row.Provided ?? []).ToArray();
+            foreach (var item in provided.Select(p => p.Item).Distinct())
+                if (!await ItemSource(root, item, ct))
+                {
+                    if (current) throw Error("BOM_ITEM_SOURCE_CHANGED", 412);
+                    findings.Add("PROVIDED_ITEM_SOURCE_CHANGED");
+                }
+            foreach (var unit in provided.Select(p => p.Unit).Distinct()) await MaterialUnit(root, unit, ct);
+        }
         return findings.Distinct(StringComparer.Ordinal).ToArray();
     }
     public Task<EngineeringBomItemChoiceV1[]> ItemChoicesAsync(string kind, string search, int page = 1, CancellationToken ct = default)
@@ -131,9 +155,11 @@ public sealed partial class EngineeringBomOwnerV1
                 SELECT DISTINCT h.bom_id AS "BomId" FROM cp6_engineering_bom_v1.heads h
                 JOIN cp6_engineering_bom_v1.versions v USING(tenant_id,bom_id,revision)
                 CROSS JOIN LATERAL jsonb_array_elements(convert_from(v.body_bytes,'UTF8')::jsonb->'body'->'occurrences') item
-                WHERE h.tenant_id={db.CurrentTenantId} AND item->'itemRef'->>'owner'={reference.Owner}
-                  AND item->'itemRef'->>'id'={reference.Id.ToString()} AND item->'itemRef'->>'version'={reference.Version}
-                  AND item->'itemRef'->>'digest'={reference.Digest}
+                WHERE h.tenant_id={db.CurrentTenantId} AND EXISTS (
+                  SELECT FROM (SELECT item->'itemRef' AS ref UNION ALL
+                    SELECT p->'item' FROM jsonb_array_elements(item->'provided') p) refs
+                  WHERE ref->>'owner'={reference.Owner} AND ref->>'id'={reference.Id.ToString()}
+                    AND ref->>'version'={reference.Version} AND ref->>'digest'={reference.Digest})
                 """);
             var visible = a.EngineeringBoms(); var ids = await candidates.Where(x => visible.Any(h => h.Id == x.BomId))
                 .OrderBy(x => x.BomId).Skip((page - 1) * 20).Take(20).Select(x => x.BomId).ToArrayAsync(token);
@@ -141,7 +167,8 @@ public sealed partial class EngineeringBomOwnerV1
             foreach (var id in ids)
             {
                 var value = await Observe(a, await store.Read(id, null, token), token);
-                foreach (var row in value.Body.Occurrences.Where(x => x.ItemRef == reference)) result.Add(new(value.Reference, value.Body.Name, value.Body.Kind, row.OccurrenceId, row.Path));
+                foreach (var row in value.Body.Occurrences.Where(x => x.ItemRef == reference || x.Provided?.Any(p => p.Item == reference) == true))
+                    result.Add(new(value.Reference, value.Body.Name, value.Body.Kind, row.OccurrenceId, row.Path));
             }
             return result.ToArray();
         }, ct);
