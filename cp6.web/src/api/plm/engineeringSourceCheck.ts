@@ -8,7 +8,7 @@ export interface CheckCommand { operationId: string; revision: EngineeringRefere
 export interface CheckItem { path: string; state: 'PASS' | 'BLOCK' | 'UNKNOWN' | 'NOT_APPLICABLE'; code: string; reason: string; source: EngineeringReference | null }
 export interface SourcePin { path: string; reference: EngineeringReference; provider: string; nativeSchema: string; capability: string; watermark: string; originalJson: string; findings: string[] }
 export interface CheckRun { tenantId: string; id: string; actorId: string; checkedAt: string; command: CheckCommand; input: RevisionDraft; policyBody: ConfigurationBody; inputDigest: string; manifest: { schema: string; canonicalization: string; algorithm: string; originalJson: string; digest: string } | null; items: CheckItem[]; sources: SourcePin[]; state: string; authorityWatermark: string; purpose: string }
-export interface CheckView { reference: EngineeringReference; original: CheckRun; originalJson: string; freshness: 'CURRENT' | 'STALE'; changes: string[]; freeze: 'NOT_REQUESTED' }
+export interface CheckView { readActions?: string[]; reference: EngineeringReference; original: CheckRun; originalJson: string; freshness: 'CURRENT' | 'STALE'; changes: string[]; freeze: 'NOT_REQUESTED' }
 export interface CheckResult { operationId: string; checkRunId: string; revisionId: string; digest: string }
 export interface CheckOperation { operationId: string; state: 'UNKNOWN' | 'CLOSED' | 'COMMITTED'; result?: CheckResult | null }
 const root = '/engineering-source-checks/owner-v1'

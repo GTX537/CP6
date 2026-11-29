@@ -56,7 +56,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var binding=EngineeringBaselineValuesV1.Binding(reference,original,relation.Version);
         Assert.Equal(relation.Version.Original.Wire.BodyDigest,binding.RelationBodyDigest);Assert.Equal(manifest.Digest,JsonDocument.Parse(Convert.FromBase64String(binding.OriginalManifestDigest.CanonicalReferenceBase64)).RootElement.GetProperty("value").GetString());
         Assert.Throws<CP6.Core.Services.Erp.OrderPriceCorrectionException>(()=>EngineeringBaselineValuesV1.Binding(reference,original with{Command=command with{Configuration=command.Configuration with{Id=Guid.NewGuid()}}},relation.Version));
-        if(Environment.GetEnvironmentVariable("CP6_BASELINE_BINDING_EVIDENCE") is {} path)await File.WriteAllBytesAsync(path,EngineeringBaselineValuesV1.Bytes(binding));
+        Assert.Throws<CP6.Core.Services.Erp.OrderPriceCorrectionException>(() => EngineeringBaselineValuesV1.Binding(reference,
+            original with { TenantId = Guid.NewGuid() }, relation.Version));
+        Assert.Throws<CP6.Core.Services.Erp.OrderPriceCorrectionException>(() => EngineeringBaselineValuesV1.Binding(reference,
+            original with { OutputRelationsOriginal = original.OutputRelationsOriginal + " " }, relation.Version));
+        Assert.Throws<CP6.Core.Services.Erp.OrderPriceCorrectionException>(() => EngineeringBaselineValuesV1.Binding(reference,
+            original with { Manifest = manifest with { OriginalJson = manifest.OriginalJson + " " } }, relation.Version));
+        if (Environment.GetEnvironmentVariable("CP6_BASELINE_BINDING_EVIDENCE") is { Length: > 0 } path)
+        {
+            await File.WriteAllBytesAsync(path, EngineeringBaselineValuesV1.Bytes(binding));
+            await File.WriteAllTextAsync(Path.ChangeExtension(path, "relations.json"), relation.Version.Original.WireOriginal);
+            await File.WriteAllTextAsync(Path.ChangeExtension(path, "manifest.json"), manifest.OriginalJson);
+        }
         Assert.Equal(0,await BaselineCount(h,"baselines"));
     }
 }

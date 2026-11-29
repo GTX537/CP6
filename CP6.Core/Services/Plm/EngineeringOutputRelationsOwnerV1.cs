@@ -4,6 +4,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Sys;
+using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 using static CP6.Core.Services.Plm.EngineeringOutputRelationsValuesV1;
@@ -11,7 +12,8 @@ using static CP6.Core.Services.Plm.EngineeringOutputRelationsValuesV1;
 namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,OperationsOwnerV1 owner,ScopeAuthorizationFenceV1 scope,
-    QualitySpecificationRuntimeV1 runtime,ControlledDocumentOwnerV1 documents,QualitySpecificationAuthorityService quality)
+    QualitySpecificationRuntimeV1 runtime,ControlledDocumentOwnerV1 documents,QualitySpecificationAuthorityService quality,
+    OperationalCatalogueEvidenceAdapter? catalogue = null)
 {
     internal bool Owns(CP6Context context)=>ReferenceEquals(db,context) && owner.Owns(db) && documents.Owns(db) && quality.Owns(db);
     private OperationsOwnerV1 Authority=>Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
@@ -48,7 +50,8 @@ public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,Oper
             }
             catch(OrderPriceCorrectionException ex) when(ex.Status is 403 or 412 or 422){missing.Add(ex.Message);}
         }
-        return new(v,control.Reference,c,"\"or1-"+control.Reference.Digest+"\"",p,q,missing.Distinct(StringComparer.Ordinal).ToArray(),sources.Downstream);
+        return new(v,control.Reference,c,"\"or1-"+control.Reference.Digest+"\"",p,q,missing.Distinct(StringComparer.Ordinal).ToArray(),sources.Downstream,
+            ReadActions: a.EngineeringQueryReadActions());
     }
     private async Task Role(OutputRelationsPolicyInputV1 p,CancellationToken ct)
     {if(!await db.Sys_Roles.AsNoTracking().AnyAsync(x=>x.Enable && x.RoleId==p.RoleId,ct))throw Error("OUTPUT_RELATIONS_PROFESSIONAL_ROLE_UNAVAILABLE",422);}
@@ -88,21 +91,24 @@ public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,Oper
             var result=new List<OutputRelationsViewV1>();foreach(var id in ids)result.Add(await View(a,s,id,null,t));return result.ToArray();
         },ct);
     }
-    public Task<OutputRelationsViewV1> ReadAsync(Guid id,string? version=null,CancellationToken ct=default)
+    public Task<OutputRelationsViewV1> ReadAsync(Guid id,string? version=null,CancellationToken ct=default,string? digest=null,string? bodyDigest=null)
     {
         if(id==Guid.Empty)throw Error("OUTPUT_RELATIONS_IDENTITY_INVALID",400);var selected=version==null?(long?)null:Revision(version);
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringOutputRelations,"query",false,async(a,t)=>await View(a,await Store(a,false,t),id,selected,t),ct);
+        if (digest != null && (selected == null || !ValidDigest(digest)) || bodyDigest != null && (selected == null || !ValidDigest(bodyDigest)))
+            throw Error("OUTPUT_RELATIONS_REFERENCE_INVALID", 400);
+        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringOutputRelations,"query",false,async(a,t)=>{
+            var view = await View(a,await Store(a,false,t),id,selected,t);
+            if (digest != null && view.Version.Reference.Digest != digest || bodyDigest != null && view.Version.Original.Wire.BodyDigest != bodyDigest)
+                throw Error("OUTPUT_RELATIONS_REFERENCE_CHANGED", 412);
+            return view;
+        },ct);
     }
-    public Task<EngineeringWorkingChangeV1[]> DiffAsync(Guid id,string before,string after,CancellationToken ct=default)
+    public Task<OutputRelationsChangeV1[]> DiffAsync(Guid id,string before,string after,CancellationToken ct=default,bool occurrencesOnly=false)
     {
         var left=Revision(before);var right=Revision(after);
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringOutputRelations,"query",false,async(a,t)=>{
             var s=await Store(a,false,t);var x=await View(a,s,id,left,t);var y=await View(a,s,id,right,t);
-            var result=new List<EngineeringWorkingChangeV1>();
-            void Compare(string path,object first,object last)
-            {if(Hash(Bytes(first))!=Hash(Bytes(last)))result.Add(new(path,JsonSerializer.SerializeToElement(first,EngineeringProductStoreV1.Json),JsonSerializer.SerializeToElement(last,EngineeringProductStoreV1.Json)));}
-            Compare("definition",x.Version.Original.Body,y.Version.Original.Body);Compare("relations",x.Version.Original.Wire,y.Version.Original.Wire);
-            Compare("sourceProofs",x.Version.Original.Sources,y.Version.Original.Sources);return result.ToArray();
+            return Changes(x.Version.Original, y.Version.Original, a.EngineeringQueryReadActions(), occurrencesOnly);
         },ct);
     }
     public sealed record RoleChoice(int RoleId,string RoleName);
@@ -124,7 +130,7 @@ public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,Oper
             {
                 var sources=await Sources(a,command.Body!,false,t);await a.RequireOutputRelationsCreation(sources.Manufacturing.Body.RevisionOrigin.Id,t);
                 FinalSources(a,command.Body!,sources,false);
-                version=await s.Version(id,command.Body!,sources.Manufacturing,sources.Mbom,sources.Routing,sources.Fingerprint,sources.Pins,a.ActorId,runtime.EvidenceMode,command.OperationId,true,t);
+                version=await s.Version(id,command.Body!,sources.Manufacturing,sources.InputItems,sources.Routing,sources.Fingerprint,sources.Pins,a.ActorId,runtime.EvidenceMode,command.OperationId,true,t);
             }
             else
             {
@@ -133,7 +139,7 @@ public sealed partial class EngineeringOutputRelationsOwnerV1(CP6Context db,Oper
                 if(command.Action=="REVISE")
                 {
                     var sources=await Sources(a,command.Body!,false,t);FinalSources(a,command.Body!,sources,false);
-                    version=await s.Version(id,command.Body!,sources.Manufacturing,sources.Mbom,sources.Routing,sources.Fingerprint,sources.Pins,a.ActorId,runtime.EvidenceMode,command.OperationId,false,t);
+                    version=await s.Version(id,command.Body!,sources.Manufacturing,sources.InputItems,sources.Routing,sources.Fingerprint,sources.Pins,a.ActorId,runtime.EvidenceMode,command.OperationId,false,t);
                 }
             }
             var c=new OutputRelationsControlV1(id,checked((before?.Control.Revision??0)+1),version.Reference.Version,before?.Control.State??"DRAFT",

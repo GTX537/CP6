@@ -5,7 +5,7 @@
     <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="!revision.draft.configuration?.input.ruleRef">请先在工作配置中选择并保存已批准的工程检查政策。</p>
     <label>检查原因<textarea v-model="reason" aria-label="工程检查原因" :disabled="locked" /></label>
-    <OutputPicker v-if="permissions.has('plm-engineering-output-relations:query')" v-model="outputReference" kind="relations" label="准确输出关系" :revision-id="revision.reference.id" :disabled="locked" optional />
+    <OutputPicker :tenant-id="scope?.tenantId" v-if="permissions.has('plm-engineering-output-relations:query')" v-model="outputReference" kind="relations" label="准确输出关系" :revision-id="revision.reference.id" :disabled="locked" optional />
     <button :disabled="locked || !canEdit || !revision.draft.configuration?.input.ruleRef" @click="start">检查当前候选</button>
     <button :disabled="busy || !canRead" @click="history(1)">读取检查记录</button>
     <div v-if="pending"><p>有一次检查的提交结果尚未确认。请查询原操作。</p><button :disabled="busy" @click="recover(false)">查询原检查</button><button :disabled="busy" @click="recover(true)">结束未提交检查</button></div>
@@ -33,6 +33,8 @@ import { pendingSourceCheck, resolveSourceCheck, saveSourceCheck, sourceCheckRes
 import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { usePermissionStore } from '@/stores/permission'
+import { engineeringAuthorityEvent, useEngineeringSourcePermissions } from '@/auth/engineeringSourcePermissions'
+const mayRead = useEngineeringSourcePermissions(clear)
 const props = defineProps<{ revision: RevisionSnapshot; blocked?: boolean }>()
 const emit = defineEmits<{ pending: [value: boolean] }>()
 const permissions = usePermissionStore(), canRead = computed(() => permissions.loaded && permissions.has('plm-engineering-revision:query'))
@@ -45,6 +47,11 @@ const locked = computed(() => busy.value || !!props.blocked || !!pending.value)
 let live = true, generation = 0
 const state = (s: string) => ({ PASS: '通过', BLOCK: '阻塞', UNKNOWN: '未知', NOT_APPLICABLE: '不适用' }[s] || s)
 const finding = (code: string) => ({ EXACT_NATIVE_SOURCE: '已读取准确原生来源', EXACT_CANDIDATE: '候选身份一致', SOURCE_ACCESS_DENIED: '当前无权读取来源', REQUIRED_OCCURRENCES_MISSING: '缺少政策要求的组成位置', OPTIONS_VALIDATED: '选项符合政策', CHECK_POLICY_CHANGED: '政策已失效或来源变化' }[code] || '请核对该位置的准确来源与资格。')
+function show(value: CheckView) {
+  if (!mayRead(value.readActions) || value.original.tenantId !== scope.value?.tenantId || value.original.command.revision.id !== props.revision.reference.id)
+    throw new Error('当前无法读取此次检查的完整来源。')
+  selected.value = value
+}
 function message(e: any) { const c = e?.response?.data?.message || e?.message || ''; const known: Record<string, string> = { ENGINEERING_CHECK_POLICY_REQUIRED: '所选政策仅覆盖选项，请先明确工程完整性政策并批准。', ENGINEERING_CHECK_INPUT_CHANGED: '候选已变化，请刷新工程修订。', OBJECT_FORBIDDEN: '当前无权读取检查涉及的来源。', OPERATIONS_OUTCOME_UNKNOWN: '提交结果尚未确认，请查询原检查。' }; return (known[c] || (/^[A-Z][A-Z0-9_]+$/.test(c) ? '检查未完成，请核对当前来源或查询原操作。' : c)) || '暂时无法完成检查。' }
 function sync() { pending.value = scope.value ? pendingSourceCheck(scope.value) : null; emit('pending', !!pending.value) }
 function clear() { generation++; busy.value = false; scope.value = null; rows.value = []; selected.value = null; outputReference.value = null; pending.value = null; error.value = ''; notice.value = ''; reason.value = ''; emit('pending', false) }
@@ -68,18 +75,18 @@ async function start() {
   await run(async check => {
     const s = await loadScope(check)
     const result = await saveSourceCheck(s, revision.id, () => { check(); if (!canEdit.value || props.blocked) throw new Error('当前不能提交检查。') }, operationId => sourceCheckApi.save({ operationId, revision, candidate, expectedEtag, policy: frozenPolicy, reason: why, ...(outputRelations ? { outputRelations } : {}) }))
-    check(); if (result.result) { const value = sourceCheckResponse(await sourceCheckApi.read(result.result.checkRunId)); check(); selected.value = value }
+    check(); if (result.result) { const value = sourceCheckResponse(await sourceCheckApi.read(result.result.checkRunId)); check(); show(value) }
   })
 }
-async function history(target: number) { await run(async check => { await loadScope(check); const values = sourceCheckResponse(await sourceCheckApi.history(props.revision.reference.id, target)); check(); rows.value = values; selected.value = null; page.value = target }) }
-async function open(id: string) { await run(async check => { selected.value = null; const value = sourceCheckResponse(await sourceCheckApi.read(id)); check(); selected.value = value }) }
-async function recover(close: boolean) { await run(async check => { const s = await loadScope(check); const value = await resolveSourceCheck(s, close, check); check(); notice.value = value.state === 'UNKNOWN' ? '仍未确认，请继续查询原操作。' : value.state === 'CLOSED' ? '未提交检查已结束。' : '已找到原检查结果。'; if (value.result) { const v = sourceCheckResponse(await sourceCheckApi.read(value.result.checkRunId)); check(); selected.value = v } }) }
+async function history(target: number) { await run(async check => { await loadScope(check); const values = sourceCheckResponse(await sourceCheckApi.history(props.revision.reference.id, target)); check(); rows.value = values.filter(value => mayRead(value.readActions) && value.original.tenantId === scope.value?.tenantId && value.original.command.revision.id === props.revision.reference.id); selected.value = null; page.value = target }) }
+async function open(id: string) { await run(async check => { selected.value = null; const value = sourceCheckResponse(await sourceCheckApi.read(id)); check(); show(value) }) }
+async function recover(close: boolean) { await run(async check => { const s = await loadScope(check); const value = await resolveSourceCheck(s, close, check); check(); notice.value = value.state === 'UNKNOWN' ? '仍未确认，请继续查询原操作。' : value.state === 'CLOSED' ? '未提交检查已结束。' : '已找到原检查结果。'; if (value.result) { const v = sourceCheckResponse(await sourceCheckApi.read(value.result.checkRunId)); check(); show(v) } }) }
 function identityChanged() { clear(); if (authenticationCanRead() && canRead.value) void init() }
 function storage(e: StorageEvent) { if (e.key?.startsWith('cp6_engineering_check_operation_v1:')) { try { sync() } catch (e) { error.value = message(e) } } }
 watch(() => props.revision.reference.digest, () => { clear(); if (canRead.value) void init() })
 watch(canRead, value => { if (!value) clear() })
-onMounted(() => { window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener('storage', storage); void init() })
-onBeforeUnmount(() => { live = false; clear(); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener('storage', storage) })
+onMounted(() => { window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener(engineeringAuthorityEvent, identityChanged); window.addEventListener('storage', storage); void init() })
+onBeforeUnmount(() => { live = false; clear(); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener(engineeringAuthorityEvent, identityChanged); window.removeEventListener('storage', storage) })
 </script>
 <style scoped>
 section { padding: 18px; border: 1px solid var(--el-border-color); border-radius: 8px; overflow: auto; }

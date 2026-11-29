@@ -35,7 +35,8 @@ public sealed partial class EngineeringSourceCheckService
     {
         var itemCount = observation.Items.Count; var sourceCount = observation.Sources.Count;
         try { await root.EngineeringObservation(async (a, t) => { await read(a, t); return true; }, ct); }
-        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 409 or 412 or 422 or 503)
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 409 or 412 or 422 or 503
+            && e.GetBaseException() is not Npgsql.PostgresException { SqlState: "40001" })
         {
             observation.Items.RemoveRange(itemCount, observation.Items.Count - itemCount);
             observation.Sources.RemoveRange(sourceCount, observation.Sources.Count - sourceCount);

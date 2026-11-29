@@ -6,6 +6,11 @@ namespace CP6.Core.Services.Integration;
 
 internal sealed partial class OperationsAccessV1
 {
+    // 页面按本次读取实际经过的 Owner 绑定原件，字段、对象及原主体仍由各 Owner 在事务中复核。
+    internal string[] EngineeringQueryReadActions() => Authorities
+        .Where(authority => authority.Actor.UserId == ActorId && authority.Action == "query")
+        .Select(authority => OperationsOwnerV1.PermissionMenu(authority.Resource) + ":query")
+        .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
     internal IQueryable<OutputRelationsHeadV1> OutputRelations(Guid environment)
     {
         if (authority.Source.TenantId != db.CurrentTenantId || authority.Resource != OperationsOwnerV1.EngineeringOutputRelations
