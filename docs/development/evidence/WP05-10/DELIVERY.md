@@ -1,6 +1,6 @@
 # WP05-10 配置与逐输出输入工序关系
 
-> 当前交付以文末「R1 返工交付」为准；前文保留首轮轨迹。
+> 按首轮、R1 返工和总控独立复核顺序记录证据。卡级台账登记及生效条件见文末。[PR #1350](https://github.com/GTX537/CP6/pull/1350)
 
 ## 开工范围
 
@@ -414,3 +414,40 @@ C 盘本轮临时根已回收，6 个 PG 夹具均确认停机，端口 55440–
 分支 `codex/wp05-10` 保留本地提交。远端 main 为 `c585aa98`，任务远端分支仍为首轮 `4582c802`；本执行未 push、未建 PR、未 finish。DEV-1 保持 `CP6:WP05-10 / active`，未释放席位，等待总控独立复核。[席位记录](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/task-status.json>)。报告提交后的准确提交、完整差异统计及 `git status --porcelain` 见 [最终工作区回执](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/final-receipt.json>)；验证与用时汇总见 [源码树、计数及累计用时](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/delivery-result.json>)。
 
 WP05-10 READY-FOR-REVIEW
+
+## 总控独立复核
+
+| 轮次 | 结论 | 核验范围与原件 |
+| --- | --- | --- |
+| R1 | FAIL | 首轮产品 `421ac344` 有四项阻塞，分别是 40001 耗尽响应、确定性拒绝留下页面原键、唯一选定替代工序被未选项阻断、有据 EXCLUDE 的经营物料位置缺少身份解析。[复核报告](<D:/CP6-test-artifacts/WP05-10/coord-verify-20261129T055900Z/COORD-VERIFY.md>) |
+| R2 | PASS | 准确候选 `7afbb8832252d4b09b1a6bca2aa7edfde3f44a94` 的四项阻塞均闭合。Release 构建 0 错误，WP05-10 后端 15/15（含 28 个重试组合）、自构 HTTP 2/2、指定页面 69/69，零跳过。[复核报告](<D:/CP6-test-artifacts/WP05-10/coord-verify-r2-20261129T082636Z/COORD-VERIFY.md>) |
+
+| R2 原件 | 通过/执行 | SHA-256 |
+| --- | ---: | --- |
+| [WP05-10 后端 TRX](<D:/CP6-test-artifacts/WP05-10/coord-verify-r2-20261129T082636Z/target/results.trx>) | 15/15 | `5abe0917321c15603efdd19a7e1157004b13e03cbd328539eac0be7088124e08` |
+| [自构 HTTP TRX](<D:/CP6-test-artifacts/WP05-10/coord-verify-r2-20261129T082636Z/custom/results.trx>) | 2/2 | `a5def8be707d76faf6bf8697b1586fbcf3e95d239474f2f937e89d98f3387175` |
+
+总控重新计算 `2eaabfd4` 合并树与原提交一致，并核对准确候选的 7,683 个源码 blob。全量沿用 `421ac344` 唯一一次运行，后续按 R1 影响面和 R2 指定范围定向验证。R1 后端唯一同败 `LOCATION_CONTROL_UNAVAILABLE` 保留为 PRE_EXISTING。[R2 复核原件](<D:/CP6-test-artifacts/WP05-10/coord-verify-r2-20261129T082636Z/execution.json>)
+
+## 有效时间与预算
+
+| 执行轮次 | 有效秒数 | 依据 |
+| --- | ---: | --- |
+| 首轮 | 10,327 | [最终回执 effectiveSeconds](<D:/CP6-test-artifacts/WP05-10/exec-20261129T030201Z/finished.json>) |
+| R1 返工 | 6,963 | [最终回执 r1Seconds](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/final-receipt.json>) |
+
+执行侧累计 **17,290 秒（4 小时 48 分 10 秒）**，以最终回执 `cumulativeSeconds` 为准。`delivery-result.json` 中的 17,254 秒是提交前的中间统计。L 卡预算 28,800 秒，余 11,510 秒，新增拆分 0。[中间统计](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/delivery-result.json>) · [最终回执](<D:/CP6-test-artifacts/WP05-10/exec-20261129T062620Z-r1/final-receipt.json>)
+
+## 卡级台账生效
+
+WP05-10 在同一 PR 登记卡级 DONE。开工复核的六项直接前置、递归依赖与拆分余卡共 20 项均为 DONE。登记时复核的远端 `main` 为 `c585aa980f08a052593b099436eddf3f31f6f9cf`，已包含在产品候选。合入受保护 `main` 后，核对远端同时包含产品候选 `7afbb8832252d4b09b1a6bca2aa7edfde3f44a94` 及本次台账提交，登记才生效。实际合并提交以 PR 回执为准。新增迁移 0。[PR #1350](https://github.com/GTX537/CP6/pull/1350)
+
+| 目标 | 原 AC 分配 | SIMULATED PASS | 原 AC NOT_RUN | 必需修订 NOT_RUN |
+| --- | ---: | ---: | ---: | ---: |
+| ENG-PROD-01 | 9 | 6 | 3 | 2 |
+| ENG-BOM-01 | 115 | 11 | 104 | 2 |
+| ENG-ROU-01 | 102 | 7 | 95 | 2 |
+
+三个目标的 `completion_audit` 均为 `OPEN_GAPS`。原 AC 按唯一编号去重后，17 条有模拟通过证据，118 条按矩阵的 26 张现有未完成卡接续。两条必需修订由 WP05-12 核验同一内部制造冻结事务、原件绑定与下游消费。配置 Owner 全范围解析由 WP05-39 承接。[原 AC 与接续](#原-ac-与接续)
+
+台账提交保存在本地 codex/wp05-10 供总控接续。PR #1350 保持 Draft，远端分支头为已复核的产品候选。DEV-1 由 CP6-EXEC 继续持有，席位登记为 active。提交后的工作区状态随本次本地回执交付。
