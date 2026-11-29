@@ -8,6 +8,39 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [OaNativeBrowserPostgresFact]
+    public async Task NativeBrowser_actual_iteration_current_and_returned_round_preserve_original_decision_and_digest()
+    {
+        await using var h=await Seed();
+        var f=await IterationDecisionSetup(h);
+        var owner=IterationReviews(h,f.Source.Files);
+        var id=f.Source.Context.IterationId;
+        await IterationVote(h,f,"reject");
+        var (receiver,payload,_)=await IterationReceiver(h,f);
+        FactAck(await receiver.ReceiveAsync(payload));
+        var state=await owner.ApplicationAsync(id,f.Submission);
+        await owner.ApplyAsync(id,state.Etag,new(Guid.NewGuid(),f.Submission,null,"按冻结策略退回"));
+        var context=await owner.ContextAsync(id);
+        var submitted=await owner.SubmitAsync(id,context.Etag,IterationSubmit(f.Source with {Context=context}));
+        var old=(await owner.SubmissionAsync(id,f.Submission)).Submission;
+        var current=submitted.Submission!;
+        var rounds=new[]{current,old,current}.Select(s=>new {roundId=s.RoundId,digest=s.Package.Digest,
+            decision=s.SubmissionId==f.Submission?"审批决定：不通过":"审批决定：尚未收到"}).ToArray();
+        await h.Db.Sys_Menus.Where(x=>x.MenuKey=="plm-engineering-iteration").ExecuteUpdateAsync(x=>x.SetProperty(m=>m.RoutePath,"/plm/engineering-iteration"));
+        var menu=await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey=="plm-engineering-iteration");
+        if(!await h.Db.Sys_RoleMenus.AnyAsync(x=>x.MenuId==menu.MenuId && x.RoleId==72))
+            h.Db.Sys_RoleMenus.Add(new(){MenuId=menu.MenuId,RoleId=72});
+        await h.Db.SaveChangesAsync();
+        var settings=await DocumentHostSettings(f.Source.Files);
+        settings["RequirementEvaluation__EvidenceMode"]="DEMO";
+        settings["QualitySpecification__EvidenceMode"]="DEMO";
+        using var browser=await BrowserScenario(h,h.User,"oa-iteration-browser.mjs","iteration-history-browser",settings,new(){
+            ["CP6_OA_BROWSER_MODE"]="history",["CP6_OA_BROWSER_ROUNDS"]=JsonSerializer.Serialize(rounds),
+            ["CP6_OA_BROWSER_PROJECT_NUMBER"]=f.Source.Iteration.Project.Body.Number,
+            ["CP6_OA_BROWSER_ITERATION_NUMBER"]=f.Source.Iteration.Iteration.Body.Number});
+        Assert.Equal(rounds.Select(r=>r.digest),browser.RootElement.GetProperty("accepted").Deserialize<string[]>());
+    }
+
+    [OaNativeBrowserPostgresFact]
     public async Task NativeBrowser_actual_iteration_withdrawal_reauthorization_keeps_old_fact_and_reaches_Workflow()
     {
         await using var h=await Seed();var f=await IterationDecisionSetup(h);await GrantIterationWithdrawRelay(h,f);await EngineeringAction(h,"plm-engineering-iteration","review-delegate");

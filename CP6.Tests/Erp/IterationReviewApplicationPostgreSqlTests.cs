@@ -102,6 +102,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var issues=await o.IssuesAsync(id);var create=new IterationReviewIssueCommandV1(Guid.NewGuid(),f.Submission,Guid.NewGuid(),"CREATE",null,
             "Explain the packaging clearance",new("CANDIDATE",f.Source.Context.Candidates[0].Reference,""),h.User,new(2026,11,1),null,"Blocking safety clarification");
         var issue=await o.IssueAsync(id,issues.Etag,create);Assert.Equal("BLOCKING",issue.Issue.Severity);
+        var outsideBefore=(await h.Db.WorkOrders.CountAsync(),await h.Db.StockTransactions.CountAsync());
+        var reviewer=f.Source.Iteration.Reviewer;
         await IterationVote(h,f);var receiver=await IterationReceiver(h,f);FactAck(await receiver.Receiver.ReceiveAsync(receiver.Payload));
         var c=await o.ApplicationAsync(id,f.Submission);var blocked=await o.ApplyAsync(id,c.Etag,new(Guid.NewGuid(),f.Submission,null,"Check actual application gate"));
         Assert.Equal("BLOCKED",blocked.Receipt.Application);Assert.Equal("IN_REVIEW",(await Iterations(h,f.Source.Files).ReadAsync(id)).Body.Iteration!.Stage);
@@ -117,6 +119,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var applied=await o.ApplyAsync(id,c.Etag,command);Assert.Equal("APPLIED",applied.Receipt.Application);Assert.Equal("2",applied.Receipt.ReceiptRevision);
         Assert.Equal(blocked.Receipt.ReceiptId,applied.Receipt.PreviousReceiptId);Assert.Equal("PLM_ITER_REVIEW_DECISION",applied.Receipt.Action);
         Assert.Equal("REVIEW_APPROVED",(await Iterations(h,f.Source.Files).ReadAsync(id)).Body.Iteration!.Stage);
+        Assert.Equal(h.User,response.Issue.Responses[0].ActorId);
+        Assert.Equal(reviewer,note.Issue.VerifiedBy);
+        Assert.Equal(outsideBefore,(await h.Db.WorkOrders.CountAsync(),await h.Db.StockTransactions.CountAsync()));
         Assert.Equal((await Iterations(h,f.Source.Files).ReadAsync(id)).Reference.Version,applied.Receipt.CurrentSubjectRevision);
         Assert.Equal(applied,await o.ApplyAsync(id,c.Etag,command));Assert.Equal(applied,(await o.ApplicationOperationAsync(command.OperationId,false)).Result);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""

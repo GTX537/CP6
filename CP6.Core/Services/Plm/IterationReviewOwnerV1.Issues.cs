@@ -55,17 +55,53 @@ public sealed partial class IterationReviewOwnerV1
             else throw Error("ITERATION_REVIEW_ISSUE_TARGET_INVALID",422);
         }
     }
-    public Task<IterationReviewIssueResultV1> IssueAsync(Guid id,string? etag,IterationReviewIssueCommandV1 input,CancellationToken ct=default)
+    private static bool IndependentOfIssue(IterationReviewIssueV1 issue, Guid actor) =>
+        actor != issue.AuthorId && actor != issue.ResponsibleId &&
+        issue.Responses.Any(r => !r.CorrectiveNote) &&
+        !issue.Responses.Any(r => !r.CorrectiveNote && r.ActorId == actor);
+
+    private async Task<IterationBusinessGrantV1?> VerifyIssue(OperationsAccessV1 access, Context context,
+        IterationReviewStoreV1.SubmissionRow round, IterationReviewIssueV1 issue, Guid? behalf,
+        IterationBusinessGrantV1? expectedGrant, CancellationToken ct)
+    {
+        var principal = behalf ?? access.ActorId;
+        var package = IterationReviewStoreV1.ReadPackage(round);
+        if (!IndependentOfIssue(issue, access.ActorId) || !IndependentOfIssue(issue, principal) || !package.Reviewers.Contains(principal))
+            throw Error("ITERATION_REVIEW_ISSUE_INDEPENDENT_VERIFIER_REQUIRED",403);
+        var grant = await BusinessAct(access,context,round,"review-issue-verify",behalf,ct,expectedGrant);
+        await RequireVerifierRole(access,context,package,ct);
+        var grantor = grant == null ? null : await BusinessActor(principal,"review-issue-verify",ct);
+        foreach (var response in issue.Responses.Where(r => !r.CorrectiveNote && r.Evidence.Length > 0))
+        {
+            await iterations.ReviewEvidence(access,context.Iteration,response.Evidence,true,ct);
+            if (grantor != null)
+                await iterations.ReviewEvidence(grantor,context.Iteration,response.Evidence,true,ct);
+        }
+        return grant;
+    }
+
+    private async Task RequireVerifierRole(OperationsAccessV1 access, Context context, IterationReviewPackageV1 package, CancellationToken ct)
+    {
+        var policy = await Policy(context with { Access = access },package.Policy,ct);
+        if (!policy.Fact.Body.Requirements.Any(r => access.Authorities.Any(a =>
+                a.Resource == OperationsOwnerV1.EngineeringIteration && a.Actor.UserId == access.ActorId && a.Actor.RoleIds.Contains(r.RoleId))))
+            throw Error("ITERATION_REVIEW_PROFESSIONAL_ROLE_REQUIRED",403);
+    }
+
+    public Task<IterationReviewIssueResultV1> IssueAsync(Guid id,string? etag,IterationReviewIssueCommandV1 input,CancellationToken ct=default,Guid? behalf=null)
     {
         if(input==null || input.OperationId==Guid.Empty || input.IssueId==Guid.Empty || input.SubmissionId==Guid.Empty
             || input.Action is not("CREATE" or "RESPOND" or "VERIFY" or "DOWNGRADE" or "NOTE"))throw Error("ITERATION_REVIEW_ISSUE_COMMAND_INVALID",400);
         Text(input.Text);Text(input.Reason,true,1000);var command=OperationsOwnerV1.Freeze(input);
         var action=command.Action=="VERIFY"?"review-issue-verify":command.Action=="DOWNGRADE"?"review-issue-degrade":"review-issue";
-        var bytes=MainOwnerOperationJournalV1.Encode(new{contract=IssueContract,environment=Environment,id,etag,command});
+        if(behalf.HasValue && command.Action!="VERIFY")throw Error("ACT_AS_INVALID",422);
+        var bytes=behalf==null ? MainOwnerOperationJournalV1.Encode(new{contract=IssueContract,environment=Environment,id,etag,command})
+            : MainOwnerOperationJournalV1.Encode(new{contract=IssueContract,environment=Environment,id,etag,command,behalf});
         var journal=new MainOwnerOperationJournalV1(db);MainOwnerOperationJournalV1.Original? original=null;
         return EngineeringIterationService.RetrySerialization(() => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringIteration,action,true,async(a,t)=>{
-            var c=await Prepare(a,id,original==null,t);var issues=await ReadIssues(c,t);
+            var c=await Prepare(a,id,original==null,t);
             if(original!=null)return await DiscloseIssue(c,command.OperationId,original,bytes,t);
+            var issues=await ReadIssues(c,t);
             if(string.IsNullOrEmpty(etag))throw Error("IF_MATCH_REQUIRED",428);
             if(etag!=IssueEtag(c,issues))throw Error("ITERATION_REVIEW_ISSUE_CONTEXT_CHANGED",412);
             a.RequireEngineeringIterationFields(true);
@@ -77,8 +113,9 @@ public sealed partial class IterationReviewOwnerV1
             var activePackage=activeRow==null?null:IterationReviewStoreV1.ReadPackage(activeRow);
             var carried=issue!=null && activePackage?.Issues.Any(x=>x.GetProperty("id").GetGuid()==issue.Id
                 && x.GetProperty("submissionId").GetGuid()==issue.SubmissionId)==true;
-            var active=head?.State=="IN_REVIEW" && c.Iteration.Body.Iteration!.CurrentReview?.SubmissionId==head.Submission
+            var active=head?.State=="IN_REVIEW" && activeRow!=null && c.Iteration.Body.Iteration!.CurrentReview==activeRow.RoundLink
                 && (head.Submission==row.Id || command.Action!="CREATE" && carried);
+            IterationBusinessGrantV1? verificationGrant=null;
             if(!active && command.Action!="NOTE")throw Error("ITERATION_REVIEW_ISSUES_READ_ONLY",409);
             if(command.Action=="CREATE")
             {
@@ -111,16 +148,11 @@ public sealed partial class IterationReviewOwnerV1
                     if(command.Evidence!=null || issue.State=="VERIFIED_CLOSED")throw Error("ITERATION_REVIEW_ISSUE_COMMAND_INVALID",400);
                     if(command.Action=="VERIFY")
                     {
-                        if(issue.Responses.All(x=>x.CorrectiveNote) || a.ActorId==issue.AuthorId || a.ActorId==issue.ResponsibleId
-                            || issue.Responses.Any(x=>!x.CorrectiveNote && x.ActorId==a.ActorId) || !activePackage!.Reviewers.Contains(a.ActorId))throw Error("ITERATION_REVIEW_ISSUE_INDEPENDENT_VERIFIER_REQUIRED",403);
-                        var policy=await Policy(c,activePackage.Policy,t);
-                        if(!policy.Fact.Body.Requirements.Any(x=>a.Authorities.Any(y=>y.Actor.RoleIds.Contains(x.RoleId))))throw Error("ITERATION_REVIEW_PROFESSIONAL_ROLE_REQUIRED",403);
-                        foreach(var response in issue.Responses.Where(x=>!x.CorrectiveNote))await iterations.ReviewEvidence(a,c.Iteration,response.Evidence,true,t);
                         var verifiedIssue=issue;
+                        verificationGrant=await VerifyIssue(a,c,activeRow!,verifiedIssue,behalf,null,t);
                         a.AtCommit(token=>a.EngineeringFinalObservation(async(observation,finalToken)=>{
-                            await Policy(c with{Access=observation,Policies=await c.Store.Policies(id,finalToken)},activePackage.Policy,finalToken);
-                            foreach(var response in verifiedIssue.Responses.Where(x=>!x.CorrectiveNote))
-                                await iterations.ReviewEvidence(observation,c.Iteration,response.Evidence,true,finalToken);
+                            var current=c with{Access=observation,Policies=await c.Store.Policies(id,finalToken)};
+                            await VerifyIssue(observation,current,activeRow!,verifiedIssue,behalf,verificationGrant,finalToken);
                             return true;
                         },token));
                         issue=issue with{State="VERIFIED_CLOSED",VerifiedBy=a.ActorId,VerifiedAt=Now()};
@@ -129,7 +161,7 @@ public sealed partial class IterationReviewOwnerV1
                 }
                 issue=issue with{Revision=checked(issue.Revision+1),LastReason=command.Reason};
             }
-            await control.Append(issue,command.OperationId,a.ActorId,new{command,authorities=Witnesses(a),head?.RowVersion},t);
+            await control.Append(issue,command.OperationId,a.ActorId,new{command,behalf,verificationGrant,authorities=Witnesses(a),head?.RowVersion},t);
             var result=new IterationReviewIssueResultV1(command.OperationId,id,issue);
             await journal.Store(IssueJournal,IssueContract,command.OperationId,a.ActorId,bytes,result,[id],new{command,issue.Id,issue.Revision,authorities=Witnesses(a)},t);
             return result;
@@ -143,7 +175,11 @@ public sealed partial class IterationReviewOwnerV1
         var r=JsonSerializer.Deserialize<IterationReviewIssueResultV1>(original.Result);
         if(original.State!="COMMITTED" || r==null || r.OperationId!=operation || r.IterationId!=c.Iteration.Reference.Id
             || !original.Objects.SequenceEqual(new[]{r.IterationId}))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        await ReadIssues(c,ct);return r;
+        var row=c.Submissions.SingleOrDefault(x=>x.Id==r.Issue.SubmissionId)??throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
+        await DisclosePackage(c.Access,row,false,ct);
+        foreach(var response in r.Issue.Responses)
+            await iterations.ReviewEvidence(c.Access,c.Iteration,response.Evidence,false,ct);
+        return r;
     }
     public Task<IterationReviewIssueOperationV1> IssueOperationAsync(Guid operation,bool close,CancellationToken ct=default)
     {

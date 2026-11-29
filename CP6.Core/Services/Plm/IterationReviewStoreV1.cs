@@ -47,7 +47,10 @@ internal sealed class IterationReviewStoreV1(CP6Context db,Guid environment)
         return (await Policies(p.IterationId,ct)).SingleOrDefault(x=>x.Reference==r)??throw Error("ITERATION_REVIEW_WRITE_UNAVAILABLE",503);
     }
     internal sealed record SubmissionRow(Guid Id,Guid Iteration,long Revision,long FrozenRevision,Guid Policy,Guid Actor,Guid Operation,
-        Guid Round,Guid Aggregate,Guid Binding,string Intent,byte[] Payload,string Digest,string Authorization,byte[] Package,string PackageDigest,string Registration,Guid[] NativeIds);
+        Guid Round,Guid Aggregate,Guid Binding,string Intent,byte[] Payload,string Digest,string Authorization,byte[] Package,string PackageDigest,string Registration,Guid[] NativeIds)
+    {
+        internal IterationReviewRoundLinkV1 RoundLink => new(Round, Binding, Id, new(PackageOwner, Id, "1", PackageDigest));
+    }
     private IQueryable<SubmissionRow> Rows()=>db.Database.SqlQuery<SubmissionRow>($"""
         SELECT id AS "Id",iteration_id AS "Iteration",iteration_revision AS "Revision",frozen_revision AS "FrozenRevision",
           policy_id AS "Policy",actor_id AS "Actor",operation_id AS "Operation",round_id AS "Round",aggregate_id AS "Aggregate",binding_id AS "Binding",

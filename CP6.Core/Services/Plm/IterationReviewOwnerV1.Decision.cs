@@ -43,7 +43,7 @@ public sealed partial class IterationReviewOwnerV1
         if(deciding)
         {
             var link=c.Iteration.Body.Iteration!.CurrentReview;
-            if(c.Iteration.Body.Iteration.Stage!="IN_REVIEW" || link?.SubmissionId!=row.Id || link.BindingId!=row.Binding || link.RoundId!=row.Round)
+            if(c.Iteration.Body.Iteration.Stage!="IN_REVIEW" || link!=row.RoundLink)
                 throw Error("ITERATION_REVIEW_ROUND_CHANGED",409);
             if(!package.Reviewers.Contains(principalId))throw Error("ITERATION_REVIEW_ASSIGNED_REVIEWER_REQUIRED",403);
             if(original.SeparationSubjectIds.Any(x=>x==access.ActorId || x==principalId))throw Error("ITERATION_REVIEW_SEPARATION_REQUIRED",403);

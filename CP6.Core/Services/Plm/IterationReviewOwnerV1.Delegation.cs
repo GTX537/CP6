@@ -57,7 +57,16 @@ public sealed partial class IterationReviewOwnerV1
     {
         await iterations.ReviewSource(access,row.Iteration,false,ct);access.RequireEngineeringIterationFields(true);
         if(action=="review-withdraw")await WithdrawResponsibility(access,c with{Access=access},row,ct);
-        else await DisclosePackage(access,row,false,ct);
+        else
+        {
+            await DisclosePackage(access,row,false,ct);
+            if(action=="review-issue-verify")
+            {
+                var package=IterationReviewStoreV1.ReadPackage(row);
+                if(!package.Reviewers.Contains(access.ActorId))throw Error("ITERATION_REVIEW_ASSIGNED_REVIEWER_REQUIRED",403);
+                await RequireVerifierRole(access,c,package,ct);
+            }
+        }
     }
     // Business authorization is scoped to this actual Owner's exact submitted iteration. TASK grants
     // are never consulted here, and the principal is obtained only through this Owner's grant.
@@ -90,8 +99,8 @@ public sealed partial class IterationReviewOwnerV1
     {
         if(input==null||id==Guid.Empty||input.OperationId==Guid.Empty||input.SubmissionId==Guid.Empty||input.DelegateId==Guid.Empty
             ||input.FromUtc.Offset!=TimeSpan.Zero||input.ToUtc.Offset!=TimeSpan.Zero||input.ToUtc<=input.FromUtc
-            ||input.Actions is not{Length:>0 and <=2}||input.Actions.Distinct(StringComparer.Ordinal).Count()!=input.Actions.Length
-            ||input.Actions.Any(x=>x is not("review-withdraw" or "review-apply"))||input.GrantId.HasValue!=input.ExpectedVersion.HasValue
+            ||input.Actions is not{Length:>0 and <=3}||input.Actions.Distinct(StringComparer.Ordinal).Count()!=input.Actions.Length
+            ||input.Actions.Any(x=>x is not("review-withdraw" or "review-apply" or "review-issue-verify"))||input.GrantId.HasValue!=input.ExpectedVersion.HasValue
             ||input.GrantId==Guid.Empty||input.ExpectedVersion==Guid.Empty||!input.Enabled&&!input.GrantId.HasValue)
             throw Error("ITERATION_BUSINESS_GRANT_INPUT_INVALID",400);
         Text(input.Reason,true,1000);var command=OperationsOwnerV1.Freeze(input);var journal=new MainOwnerOperationJournalV1(db);

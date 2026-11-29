@@ -11,6 +11,9 @@ export interface IterationApplication { requiredReadActions?: string[];
   iterationId: string; submissionId: string; etag: string; state: string; controlRowVersion: string | null; businessStage: string
   receiptStreamId: string | null; decisionId: string | null; decision: string | null; receipt: IterationReceipt | null
   application: { id: string; approved: boolean; businessStage: string; appliedIteration: EngineeringReference } | null
+  decisionReason?: string | null
+  decisionEvidence?: { owner: string; id: string; version: string } | null
+  decisionEvidenceDigest?: { algorithm: string; canonicalizationVersion: string; value: string } | null
   withdrawalDelivery?: { state: string; attempts: number; error: string | null } | null
   withdrawalAuthorizations?: { commandId: string; previousCommandId: string | null; state: string; actualHandlerId: string; requesterId: string; grantId: string | null; grantRevision: string | null }[]
 }
@@ -42,13 +45,15 @@ export type ActionResult = ApplicationResult | IssueResult | WithdrawalResult | 
 export interface ActionOperation { operationId: string; state: 'COMMITTED' | 'CLOSED' | 'UNKNOWN'; result?: ActionResult | null }
 export interface IterationTask { submissionId: string; iterationId: string; task: NativeReviewTask }
 const root = '/engineering-iterations/owner-v1'
+// 问题核销和应用要在事务内复核冻结来源与所有答复证据。超时后仍按原键恢复。
+const reviewMutationTimeout = 60_000
 const operationPath = { APPLICATION: 'review-application-operations', ISSUE: 'review-issue-operations', WITHDRAWAL: 'review-withdrawal-operations', BUSINESS_GRANT: 'review-business-grant-operations' }
 const acting = (behalf?: string) => behalf ? { 'X-Acting-As': behalf } : {}
 export const iterationReviewActions = {
   context: (id: string, submission: string) => http.get<any, EngineeringEnvelope<IterationApplication>>(`${root}/${encodeURIComponent(id)}/review-submissions/${encodeURIComponent(submission)}/application`),
   issues: (id: string) => http.get<any, EngineeringEnvelope<IssueContext>>(`${root}/${encodeURIComponent(id)}/review-issues`),
-  issue: (id: string, etag: string, body: IssueCommand) => http.post<any, EngineeringEnvelope<IssueResult>>(`${root}/${encodeURIComponent(id)}/review-issues`, body, { headers: { 'If-Match': etag } }),
-  apply: (id: string, etag: string, body: { operationId: string; submissionId: string; expectedReceiptId: string | null; reason: string }, behalf?: string, reauthorize = false) => http.post<any, EngineeringEnvelope<ApplicationResult>>(`${root}/${encodeURIComponent(id)}/review-application${reauthorize ? '/reauthorize' : ''}`, body, { headers: { 'If-Match': etag, ...acting(behalf) } }),
+  issue: (id: string, etag: string, body: IssueCommand, behalf?: string) => http.post<any, EngineeringEnvelope<IssueResult>>(`${root}/${encodeURIComponent(id)}/review-issues`, body, { timeout: reviewMutationTimeout, headers: { 'If-Match': etag, ...acting(behalf) } }),
+  apply: (id: string, etag: string, body: { operationId: string; submissionId: string; expectedReceiptId: string | null; reason: string }, behalf?: string, reauthorize = false) => http.post<any, EngineeringEnvelope<ApplicationResult>>(`${root}/${encodeURIComponent(id)}/review-application${reauthorize ? '/reauthorize' : ''}`, body, { timeout: reviewMutationTimeout, headers: { 'If-Match': etag, ...acting(behalf) } }),
   businessGrants: (id: string, submission: string) => http.get<any, EngineeringEnvelope<BusinessGrant[]>>(`${root}/${encodeURIComponent(id)}/review-submissions/${encodeURIComponent(submission)}/business-grants`),
   grantBusiness: (id: string, body: BusinessGrantCommand) => http.post<any, EngineeringEnvelope<BusinessGrantResult>>(`${root}/${encodeURIComponent(id)}/review-business-grants`, body),
   withdraw: async (id: string, submission: string, version: string, body: { commandId: string; reason: string }, behalf?: string, previous?: string): Promise<EngineeringEnvelope<WithdrawalResult>> => {

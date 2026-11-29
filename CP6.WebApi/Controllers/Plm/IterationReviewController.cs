@@ -54,7 +54,7 @@ public sealed class IterationReviewController(IterationReviewOwnerV1 owner):Cont
     [HttpGet("{id:guid}/review-issues")]
     public async Task<IActionResult> Issues(Guid id,CancellationToken ct)=>Result(await owner.IssuesAsync(id,ct));
     [HttpPost("{id:guid}/review-issues"),RequestSizeLimit(1048576)]
-    public async Task<IActionResult> Issue(Guid id,[FromBody]IterationReviewIssueCommandV1 input,CancellationToken ct)=>Result(await owner.IssueAsync(id,Request.Headers.IfMatch.ToString(),input,ct));
+    public async Task<IActionResult> Issue(Guid id,[FromBody]IterationReviewIssueCommandV1 input,CancellationToken ct)=>Result(await owner.IssueAsync(id,Request.Headers.IfMatch.ToString(),input,ct,ActingAs()));
     [HttpGet("review-issue-operations/{id:guid}")]
     public async Task<IActionResult> IssueOperation(Guid id,CancellationToken ct)=>Result(await owner.IssueOperationAsync(id,false,ct));
     [HttpPost("review-issue-operations/{id:guid}/close")]

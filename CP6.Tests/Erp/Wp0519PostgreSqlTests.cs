@@ -209,7 +209,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal((f.Submission,"补充原否决意见",attachment),
             (oldIssue.SubmissionId,Assert.Single(oldIssue.Responses).Text,Assert.Single(oldIssue.Responses[0].Evidence)));
         Assert.Equal(document.OriginalJson,(await documents.ReadAsync(attachment.Id,attachment.Version)).OriginalJson);
-        Assert.Equal("REJECTED",(await o.ApplicationAsync(id,f.Submission)).Decision);
+        var historicalDecision=await o.ApplicationAsync(id,f.Submission);
+        Assert.Equal("REJECTED",historicalDecision.Decision);
+        var signed=ApprovalDecisionWireV2.Parse(receiver.Payload).Value;
+        Assert.False(string.IsNullOrWhiteSpace(signed.Reason));
+        Assert.NotNull(signed.DecisionEvidenceSetRef);
+        var evidence=await h.Db.Database.SqlQuery<string>($"""
+            SELECT evidence_json AS "Value" FROM cp6_approval_decision_v2.decisions
+            WHERE tenant_id={h.Tenant} AND id={signed.DecisionId} AND submission_id={f.Submission}
+            """).SingleAsync();
+        Assert.Equal(ApprovalCanonicalV2.Digest(System.Text.Encoding.UTF8.GetBytes(evidence)),signed.DecisionEvidenceDigest);
+        using var signature=System.Text.Json.JsonDocument.Parse(evidence);
+        var rejectedVote=Assert.Single(signature.RootElement.GetProperty("votes").EnumerateArray(),vote=>!vote.GetProperty("approved").GetBoolean());
+        Assert.Equal(signed.Reason,rejectedVote.GetProperty("comment").GetString());
+        Assert.Equal((signed.Reason,signed.DecisionEvidenceSetRef,signed.DecisionEvidenceDigest),
+            (historicalDecision.DecisionReason,historicalDecision.DecisionEvidence,historicalDecision.DecisionEvidenceDigest));
         var branch=Assert.Single(frozen.Package.Candidates,x=>x.Reference.Id!=candidate.Reference.Id);
         Assert.Equal(candidate.Reference,branch.Original.Definition.ParentCandidate);
         Assert.NotEmpty(branch.Original.ParentChanges);

@@ -19,6 +19,29 @@ const candidate = { owner: 'Main.Plm.IterationCandidate.v1', id: id(8), version:
 const detail = { submission: { submissionId: id(4), roundId: id(5) }, package: { iteration: { id: id(3) }, reviewers: [id(6)], candidates: [{ reference: candidate, original: { definition: { title: 'Exact native candidate' } } }] } } as unknown as ReviewDetail
 const receipt = { receiptId: id(7), submissionId: id(4), producerOwner: 'Main.Plm.EngineeringIteration.v1', action: 'PLM_ITER_REVIEW_DECISION', application: 'BLOCKED', outcomeCode: 'BLOCKED_OPEN_ISSUES', receiptRevision: '1', subject: { subjectId: id(5) } }
 let view: VueWrapper | undefined
+it('只有有效的本轮验证委托可代评审人核销，写入保留委托人和准确问题版本', async () => {
+  api.issues.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), etag: '"i"',
+    issues: [{ id: id(20), submissionId: id(4), text: '尺寸复核', severity: 'BLOCKING', state: 'RESPONDED',
+      revision: '2', authorId: id(11), responsibleId: id(12), target: { kind: 'PROCESS' },
+      responses: [{ id: id(21), actorId: id(12), text: '提供测量依据', evidence: [], correctiveNote: false }] }] }))
+  const grant = { grantId: id(15), submissionId: detail.submission.submissionId, grantorId: id(6), delegateId: scope.actorId, enabled: true, fromUtc: '2020-01-01Z', toUtc: '2090-01-01Z' }
+  api.businessGrants.mockResolvedValueOnce(ok([{ ...grant, actions: ['review-apply'] }]))
+    .mockResolvedValueOnce(ok([{ ...grant, actions: ['review-issue-verify'] }]))
+  await start()
+  await click('读取本轮业务委派')
+  await field('业务委托人').setValue(id(6))
+  expect(button('独立验证关闭')).toBeUndefined()
+  await click('读取本轮业务委派')
+  await click('独立验证关闭')
+  await field('问题处理内容').setValue('准确位置已核对')
+  await field('问题处理原因').setValue('按本轮授权验证')
+  api.issue.mockImplementation(async (_id, _etag, cmd: IssueCommand) => ok({ operationId: cmd.operationId, iterationId: id(3),
+    issue: { id: cmd.issueId, iterationId: id(3), submissionId: cmd.submissionId, revision: '3' } }))
+  await button('保存问题处理').trigger('submit')
+  await flushPromises()
+  expect(api.issue).toHaveBeenCalledWith(id(3), '"i"', expect.objectContaining({ action: 'VERIFY', expectedRevision: '2', issueId: id(20) }), id(6))
+  expect(pendingIterationAction(scope)).toBeNull()
+})
 const button = (s: string) => view!.findAll('button').find(v => v.text() === s)!
 const field = (s: string) => view!.get(`[aria-label="${s}"]`)
 async function click(s: string) { await button(s).trigger('click'); await flushPromises() }
@@ -56,7 +79,7 @@ it('creates exact round business authorization and retains only original recover
 it('requires explicit withdrawal reauthorization and links its new command to the exact blocked predecessor', async () => {
   api.context.mockResolvedValue(ok({ requiredReadActions: ['plm-engineering-iteration:query'], iterationId: id(3), submissionId: id(4), etag: '"current"', businessStage: 'IN_DESIGN', controlRowVersion: 'AAAAAAAAAAI=', decision: null, receipt: null,
     withdrawalAuthorizations: [{ commandId: id(30), previousCommandId: null, state: 'BLOCKED', actualHandlerId: id(6), requesterId: id(2), grantId: id(31), grantRevision: '1' }] }))
-  api.businessGrants.mockResolvedValue(ok([{ grantId: id(32), grantorId: id(6), delegateId: scope.actorId, enabled: true, fromUtc: '2000-01-01T00:00:00Z', toUtc: '2100-01-01T00:00:00Z', actions: ['review-withdraw'] }]))
+  api.businessGrants.mockResolvedValue(ok([{ grantId: id(32), submissionId: detail.submission.submissionId, grantorId: id(6), delegateId: scope.actorId, enabled: true, fromUtc: '2000-01-01T00:00:00Z', toUtc: '2100-01-01T00:00:00Z', actions: ['review-withdraw'] }]))
   api.withdraw.mockRejectedValue(new Error('lost new command')); await start(); expect(api.withdraw).not.toHaveBeenCalled(); await click('读取本轮业务委派'); await field('业务委托人').setValue(id(6)); await field('撤回重新授权原因').setValue('Current new authority')
   await button('以当前身份明确重新授权撤回').trigger('submit'); await flushPromises()
   expect(api.withdraw).toHaveBeenCalledTimes(1); expect(api.withdraw.mock.calls[0]?.slice(0, 3)).toEqual([id(3), id(4), 'AAAAAAAAAAI=']); expect(api.withdraw.mock.calls[0]?.slice(4)).toEqual([id(6), id(30)])
