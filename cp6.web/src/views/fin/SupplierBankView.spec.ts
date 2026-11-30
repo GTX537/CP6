@@ -85,6 +85,21 @@ it('重开读取持久的待核查询，接管原查询后仍只展示时点观�
   expect(view.text()).toContain('已保存观察时点的付款用途')
 })
 
+it('核验字段隐藏时修订草稿显示受限，并按保留原账户提交',async()=>{
+  usePermissionStore().applyCurrent([...actions,'fin-account:bank-edit'])
+  api.detail.mockResolvedValue({rootId:'root',code:'SUP',controlState:'ENABLED',scopeRevision:2,proposal:{state:'DRAFT'},
+    version:{id:'v',number:1,content:{...bank,verified:null,verificationId:null}},allowedActions:['revise']})
+  await mountBank();await click('查看');await click('修订草稿')
+  expect(view.get('form').text()).toContain('核验原件受限，保存时保留原核验。')
+  expect(view.get('form').text()).not.toContain('待核验')
+  await field('操作原因').setValue('修订显示名')
+  api.seal.mockImplementation(async cmd=>({operationRef:cmd.operationRef,envelope:'模拟密封'}))
+  api.sealed.mockRejectedValue({response:{status:503}})
+  await view.get('form').trigger('submit');await flushPromises()
+  expect(api.seal).toHaveBeenCalledWith(expect.objectContaining({kind:'revise',content:expect.objectContaining({
+    verificationId:null,secret:{mode:'KEEP',accountNumber:null,holderName:null,routing:null}})}))
+})
+
 it('缺少伙伴资料读权时不发出列表或写入请求',async()=>{
   usePermissionStore().applyCurrent(actions.filter(a=>!a.endsWith(':profile-query')))
   await mountBank()

@@ -238,6 +238,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         var proof=await VerifyBank(reviewer,root,file);
         await GlStep(maker,root,"revise",BankDraft(supplier,supplier,null,proof),true);
+        var hiddenDraftProof=new CP6.Entity.DomainModels.Sys.Sys_RoleFieldPerm {
+            RoleId=72,ResourceKey="fin-account",FieldName="BankVerification",Access=3 };
+        h.Db.Sys_RoleFieldPerms.Add(hiddenDraftProof);
+        await h.Db.SaveChangesAsync();
+        var restrictedDraft=(await maker.Head(root)).GetProperty("version").GetProperty("content");
+        Assert.Equal(JsonValueKind.Null,restrictedDraft.GetProperty("verified").ValueKind);
+        var renamed=JsonSerializer.SerializeToNode(BankDraft(supplier,supplier,null))!.AsObject();
+        renamed["name"]="=模拟供应商修订";
+        await GlStep(maker,root,"revise",renamed,true);
+        h.Db.Sys_RoleFieldPerms.Remove(hiddenDraftProof);
+        await h.Db.SaveChangesAsync();
+        var preserved=(await maker.Head(root)).GetProperty("version").GetProperty("content");
+        Assert.Equal("=模拟供应商修订",preserved.GetProperty("name").GetString());
+        Assert.Equal(proof,preserved.GetProperty("verificationId").GetGuid());
         await GlStep(maker,root,"submit");
         var blockedReview=new CP6.Entity.DomainModels.Sys.Sys_RoleFieldPerm {
             RoleId=72,ResourceKey="fin-account",FieldName="BankSecret",Access=3 };
@@ -362,7 +376,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await using var tx=await h.Db.Database.BeginTransactionAsync();
             await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
                 SELECT main_bp.lock_use_scope({h.Tenant},'SIM-LEGAL',true);
-                UPDATE main_bp.base_grants SET can_read={visible},can_write={visible}
+                UPDATE main_bp.base_grants SET can_read={visible},can_manage={visible}
                   WHERE tenant_id={h.Tenant} AND legal_entity_key='SIM-LEGAL' AND base_cd='BPA' AND role_id=72
                 """);
             await tx.CommitAsync();

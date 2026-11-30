@@ -22,7 +22,8 @@
       <label>户名<input v-model="holder" required maxlength="128" /></label>
       <label>银行路由标识<input v-model="routing" :required="identifier === 'BIC'" maxlength="64" /></label>
     </template>
-    <label v-if="mode === 'KEEP'">核验原件<select v-model="proof">
+    <p v-if="mode === 'KEEP' && bank?.verified == null">核验原件受限，保存时保留原核验。</p>
+    <label v-else-if="mode === 'KEEP'">核验原件<select v-model="proof">
       <option value="">待核验</option><option v-for="id in detail?.verificationChoices" :key="id">{{ id }}</option>
     </select></label>
     <label v-if="!detail?.timeline"><input v-model="activate" type="checkbox" />首次发布时启用</label>
