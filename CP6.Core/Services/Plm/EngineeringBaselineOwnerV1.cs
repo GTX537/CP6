@@ -35,16 +35,21 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
     {
         await a.RequireEngineeringBaseline(scope.EnvironmentId,id,ct);a.AtCommit(t=>a.RequireEngineeringBaseline(scope.EnvironmentId,id,t));
         var v=await s.Read(id,ct);if(v.Original.EvidenceMode!=runtime.EvidenceMode)throw Error("ENGINEERING_BASELINE_MODE_MISMATCH",403);
-        // Preserve the fixed original. Current authorization is mandatory, current qualification is a separate status.
+        // 原件始终核当前读权。需要显示现行资格时，同一次完整核验已经包含原件的读取检查。
         var check=await checks.CandidateSource(a,v.Original.Command.SourceCheck,ct);
-        var review=await reviews.FreezeSource(a,v.Original.Command.IterationId,v.Original.Command.ReviewSubmissionId,v.Original.Command.SourceCandidate,false,ct);
+        var command = v.Original.Command;
+        EngineeringFreezeReviewV1? review = null;
         var changes=check.Changes.ToList();
         if(observeQualification)
         {
-            try{await a.EngineeringObservation((observation,t)=>reviews.FreezeSource(observation,v.Original.Command.IterationId,
-                v.Original.Command.ReviewSubmissionId,v.Original.Command.SourceCandidate,true,t),ct);}
+            try
+            {
+                review = await a.EngineeringObservation((observation, token) => reviews.FreezeSource(observation,
+                    command.IterationId, command.ReviewSubmissionId, command.SourceCandidate, true, token), ct, mergeCheckAuthorities: true);
+            }
             catch(OrderPriceCorrectionException ex)when(ex.Status is 403 or 412 or 422){changes.Add(ex.Message);}
         }
+        review ??= await reviews.FreezeSource(a, command.IterationId, command.ReviewSubmissionId, command.SourceCandidate, false, ct);
         if(review.Package!=v.Original.Review.Package || check.OriginalJson!=v.Original.CheckOriginal)throw Error("ENGINEERING_BASELINE_ORIGINAL_UNAVAILABLE",503);
         if (v.Original.OutputRelations is { } r)
         {
@@ -122,7 +127,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
             EngineeringFreezeResultV1 result;
             if(existing!=null)
             {
-                var query=await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline,t);var saved=await View(query,s,existing.Id,t);
+                var query=await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline,t);var saved=await View(query,s,existing.Id,t,false);
                 if(Hash(Bytes(saved.Original.Command with{OperationId=c.OperationId,Reason=c.Reason}))!=Hash(Bytes(c)))throw Error("ENGINEERING_BASELINE_ALREADY_FROZEN",409);
                 result=new(c.OperationId,saved.Reference,existing.OperationId,"ACCEPTED",saved.Original.Manifest.Digest,saved.OutputBinding?.BodyDigest,existing.IntentId);
             }
@@ -170,7 +175,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         if(input!=null && !MainOwnerOperationJournalV1.Matches(o,input))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
         var r=JsonSerializer.Deserialize<EngineeringFreezeResultV1>(o.Result);
         if(r==null || r.OperationId!=id || !o.Objects.SequenceEqual(new[]{r.Baseline.Id}))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        if((await View(a,s,r.Baseline.Id,ct)).Reference!=r.Baseline)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);return r;
+        if((await View(a,s,r.Baseline.Id,ct,false)).Reference!=r.Baseline)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);return r;
     }
     private async Task<EngineeringFreezeOperationV1> Original(OperationsAccessV1 a,EngineeringBaselineStoreV1 s,Guid id,CancellationToken ct)
     {

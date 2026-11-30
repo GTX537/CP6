@@ -84,7 +84,7 @@ public sealed partial class IterationReviewOwnerV1
         {
             var expected=ApprovalCanonicalV2.Hash(IterationReviewCanonicalV1.Bytes(result));
             root.AtCommit(async token=>{
-                var current=await root.EngineeringFinalObservation((a,t)=>FreezeSource(a,iteration,submission,candidate,true,t,false),token);
+                var current=await root.EngineeringFinalObservation((a,t)=>FreezeSource(a,iteration,submission,candidate,true,t,false),token,mergeCheckAuthorities:true);
                 if(ApprovalCanonicalV2.Hash(IterationReviewCanonicalV1.Bytes(current))!=expected)throw Error("ENGINEERING_FREEZE_REVIEW_CHANGED_AT_COMMIT",412);
             });
         }

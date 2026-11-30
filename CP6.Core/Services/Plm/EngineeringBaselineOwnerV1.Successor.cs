@@ -50,7 +50,7 @@ public sealed partial class EngineeringBaselineOwnerV1
             a.AtCommit(token => a.RequireEngineeringBaseline(scope.EnvironmentId, c.Baseline.Id, token));
             // 推进工作版前核对父基线原件，提交点保留独立对象授权。
             var query = await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline, t);
-            var baseline=await query.EngineeringFinalObservation((read,token)=>View(read,s,c.Baseline.Id,token),t);
+            var baseline=await query.EngineeringFinalObservation((read,token)=>View(read,s,c.Baseline.Id,token,false),t,mergeCheckAuthorities:true);
             if(baseline.Reference!=c.Baseline || baseline.Original.Command.Revision!=c.ExpectedRevision || baseline.Original.Command.ExpectedEtag!=c.ExpectedEtag)
                 throw Error("ENGINEERING_SUCCESSOR_BASELINE_CHANGED",412);
             var edit=await a.ActionAsync(OperationsOwnerV1.EngineeringRevision,"edit",t);await edit.RequireEngineeringRevision(c.ExpectedRevision.Id,t);
@@ -69,7 +69,7 @@ public sealed partial class EngineeringBaselineOwnerV1
         if(o.State=="CLOSED")throw Error("ORIGINAL_OPERATION_CLOSED",409);
         if(input!=null && !MainOwnerOperationJournalV1.Matches(o,input))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
         var r=JsonSerializer.Deserialize<EngineeringBaselineSuccessorResultV1>(o.Result)??throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        if(r.OperationId!=id || !o.Objects.SequenceEqual(new[]{r.ParentBaseline.Id,r.Revision.Id}) || (await View(a,s,r.ParentBaseline.Id,ct)).Reference!=r.ParentBaseline)
+        if(r.OperationId!=id || !o.Objects.SequenceEqual(new[]{r.ParentBaseline.Id,r.Revision.Id}) || (await View(a,s,r.ParentBaseline.Id,ct,false)).Reference!=r.ParentBaseline)
             throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
         var access = await a.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
         await access.RequireEngineeringRevision(r.Revision.Id, ct);
