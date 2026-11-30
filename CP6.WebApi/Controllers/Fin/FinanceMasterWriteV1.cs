@@ -16,7 +16,8 @@ internal static class FinanceMasterWriteV1
     internal static T CopyDraft<T>(T draft) where T : class =>
         JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(draft))!;
 
-    internal static async Task<IActionResult> Execute(ControllerBase controller, Func<Task<IActionResult>> write)
+    internal static async Task<IActionResult> Execute(ControllerBase controller, Func<Task<IActionResult>> write,
+        bool rollbackOnFailure = true)
     {
         var http = controller.HttpContext;
         var authority = http.RequestServices.GetRequiredService<IamAdministrationV1>();
@@ -30,7 +31,7 @@ internal static class FinanceMasterWriteV1
             return await authority.ExecuteWithKnownAbortAsync(permission, Actor, async (current, ct) =>
             {
                 var result = await write();
-                if (result is IStatusCodeActionResult { StatusCode: >= 400 }) throw new Rejected(result);
+                if (rollbackOnFailure && result is IStatusCodeActionResult { StatusCode: >= 400 }) throw new Rejected(result);
                 if (await Actor(ct) != current.UserId) throw new IamAdministrationExceptionV1(401, "REAUTH_REQUIRED");
                 return result;
             }, http.RequestAborted);

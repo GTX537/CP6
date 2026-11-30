@@ -45,5 +45,5 @@ public class ApMasterController : ControllerBase
         {
             try { return Ok2(new { id = await _svc.CreateTaxCodeAsync(tax, CurrentUser) }); }
             catch (InvalidOperationException ex) when (ex.Message is "TAX_VERSION_REQUIRED" or "E-FIN-231") { return BadRequest(new { code = 400, message = ex.Message }); }
-        });
+        }, rollbackOnFailure: false);
 }

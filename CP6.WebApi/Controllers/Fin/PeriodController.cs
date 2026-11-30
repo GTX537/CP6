@@ -40,8 +40,7 @@ public class PeriodController : ControllerBase
     /// <summary>结账（锁期）。</summary>
     [HttpPost("{id}/close")]
     [RequirePermission("fin-period", "close")]
-    public Task<IActionResult> Close(Guid id) =>
-        FinanceMasterWriteV1.Execute(this, async () => Fin(await _close.CloseAsync(id, CurrentUser)));
+    public Task<IActionResult> Close(Guid id) => WriteAsync("close", () => _close.CloseAsync(id, CurrentUser));
 
     /// <summary>反结账（危险动作，限高权限）。</summary>
     [HttpPost("{id}/reopen")]

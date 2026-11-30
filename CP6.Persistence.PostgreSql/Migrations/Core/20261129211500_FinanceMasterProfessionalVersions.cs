@@ -191,6 +191,8 @@ public sealed class FinanceMasterProfessionalVersions : Migration
               OR (c.oid='cp6_fin_gl_v1.versions'::regclass AND a.privilege_type IN ('SELECT','INSERT')))
           LOOP
             IF grant_row.relname='books' THEN
+              -- 与专业来源表的读取角色相同，仅补快照查询直接调用的函数。
+              EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_resource_source_v1.payload(text,jsonb), cp6_engineering_routing_v1.ready() TO %I', grant_row.rolname);
               EXECUTE format('GRANT SELECT ON cp6_fin_gl_v1.tax_policies, cp6_fin_gl_v1.center_sources, cp6_fin_gl_v1.legacy_sources TO %I', grant_row.rolname);
             ELSE
               EXECUTE format('GRANT %s ON cp6_fin_gl_v1.invoice_tax_freezes TO %I',grant_row.privilege_type,grant_row.rolname);

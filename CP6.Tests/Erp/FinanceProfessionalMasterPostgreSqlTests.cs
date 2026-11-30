@@ -64,6 +64,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 DO $rights$ DECLARE ns text; BEGIN
                   FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' LOOP
                     EXECUTE format('GRANT USAGE ON SCHEMA %I TO {login}',ns);
+                    IF ns IN ('cp6_resource_source_v1','cp6_engineering_routing_v1','cp6_engineering_revision_v1','cp6_engineering_product_v1') THEN
+                      EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {login}',ns);
+                      CONTINUE;
+                    END IF;
                     EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %I TO {login}',ns);
                     EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {login}',ns);
                     EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {login}',ns);
@@ -72,10 +76,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 REVOKE INSERT,UPDATE,DELETE ON cp6_fin_mfg_v1.ledgers,cp6_fin_mfg_v1.members,
                   public."Sys_Dept",public."M_Machine",public."T_WorkCenter",
                   cp6_operations_owner_v1.department_mappings FROM {login};
-                REVOKE INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA cp6_resource_source_v1,cp6_engineering_routing_v1,
-                  cp6_engineering_revision_v1,cp6_engineering_product_v1 FROM {login};
                 """,setup);
             await registration.ExecuteNonQueryAsync();
+            await using var before = new NpgsqlCommand("""
+                SELECT NOT has_function_privilege(@login,'cp6_resource_source_v1.payload(text,jsonb)','EXECUTE')
+                   AND NOT has_function_privilege(@login,'cp6_engineering_routing_v1.ready()','EXECUTE')
+                """,setup);
+            before.Parameters.AddWithValue("login",login);
+            Assert.Equal(true,await before.ExecuteScalarAsync());
         }
         await h.Db.GetService<IMigrator>().MigrateAsync("20261129211500_FinanceMasterProfessionalVersions");
         var runtime = new NpgsqlConnectionStringBuilder(h.Db.Database.GetConnectionString()) {Username=login,Password=password};
@@ -83,7 +91,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             await nonOwner.OpenAsync();
             await using var rights=new NpgsqlCommand("""
-                SELECT current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls AND bool_and(c.relowner<>r.oid
+                SELECT has_function_privilege('cp6_resource_source_v1.payload(text,jsonb)','EXECUTE')
+                  AND has_function_privilege('cp6_engineering_routing_v1.ready()','EXECUTE')
+                  AND NOT has_function_privilege('cp6_resource_source_v1.capture(text,jsonb,boolean)','EXECUTE')
+                  AND NOT has_function_privilege('cp6_engineering_routing_v1.advance()','EXECUTE')
+                  AND current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls AND bool_and(c.relowner<>r.oid
                   AND has_table_privilege(c.oid,'SELECT')
                   AND has_table_privilege(c.oid,'INSERT')=(c.relname='invoice_tax_freezes')
                   AND NOT has_table_privilege(c.oid,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
@@ -487,6 +499,88 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var duplicate = await caller.Write(path,commit,HttpStatusCode.BadRequest);
         Assert.Equal("E-FIN-231",duplicate.GetProperty("message").GetString());
         await DeviceEvidence("wp11-02-legacy-tax-retry.json",new {completed,exhausted,recovered,duplicate,bodyAttempts=2,commitAttempts=4});
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Professional_legacy_duplicate_tax_rechecks_expiring_actor_before_returning_bad_request()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        await GrantLegacyAuthorityAction(h,"fin-ap-payment","tax");
+        var settings = GlHostSettings();
+        settings["Security__Token__AccessTokenMinutes"] = "1";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,settings);
+        var cookies = await Login(host,h);
+        var caller = new GlClient(host,cookies);
+        const string path = "api/fin/ap/master/tax-code";
+        var body = new { Code="SIM-TX-EXP", Name="模拟重复税码", Rate=0.100000m, Direction=TaxDirection.Input };
+        await caller.Write(path,body);
+        var duplicate = await caller.Write(path,body,HttpStatusCode.BadRequest);
+        Assert.Equal("E-FIN-231",duplicate.GetProperty("message").GetString());
+
+        // 用真实会话的签发时限，使重复检查先进入业务，再于最后一次主体复核前到期。
+        var expiry = new System.IdentityModel.Tokens.Jwt.JwtSecurityTokenHandler().ReadJwtToken(cookies["cp6_at"]).ValidTo;
+        var untilRequest = expiry - DateTime.UtcNow - TimeSpan.FromSeconds(8);
+        Assert.InRange(untilRequest.TotalSeconds,0,60);
+        await Task.Delay(untilRequest);
+        await using var blocker = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+        await using var observer = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+        await blocker.OpenAsync();
+        await observer.OpenAsync();
+        await using var hold = await blocker.BeginTransactionAsync();
+        await using var table = new NpgsqlCommand("""LOCK TABLE public."Fin_TaxCode" IN ACCESS EXCLUSIVE MODE""",blocker,hold);
+        await table.ExecuteNonQueryAsync();
+        var request = caller.Send(HttpMethod.Post,path,body);
+        var wait = await WaitForFence(observer,blocker.ProcessID,"%Fin_TaxCode%",null,request);
+        Assert.True(DateTime.UtcNow < expiry);
+        await Task.Delay(expiry - DateTime.UtcNow + TimeSpan.FromMilliseconds(100));
+        await hold.RollbackAsync();
+        using var response = await request;
+        var result = await GlJson(response,HttpStatusCode.Unauthorized);
+        Assert.Equal("REAUTH_REQUIRED",result.GetProperty("message").GetString());
+        Assert.Equal(1,await h.Db.TaxCodes.CountAsync(x=>x.Code==body.Code));
+        await DeviceEvidence("wp11-02-expired-tax-rejection.json",new { expiry,wait,http=(int)response.StatusCode,priorRejection="E-FIN-231",saved=1 });
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Professional_out_of_scope_rate_review_preserves_existing_decision_response_on_commit_abort()
+    {
+        var name = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(name);
+        var actors = await SeedGlBoard(h, "rate-protocol");
+        await GrantLegacyAuthorityAction(h, "fin-cost", "qualification-admin");
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, GlHostSettings());
+        var login = await Login(host,h);
+        var client = new GlClient(host,login);
+        await client.AuthenticateBook();
+
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE public.sim_rate_attempt;
+            CREATE FUNCTION public.sim_abort_first_rate() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF nextval('public.sim_rate_attempt')=1 THEN
+                RAISE EXCEPTION '模拟费率资格首次提交中止' USING ERRCODE='40001';
+              END IF;
+              RETURN NEW;
+            END $$;
+            CREATE CONSTRAINT TRIGGER sim_rate AFTER INSERT ON cp6_fin_mfg_v1.qualification_decisions
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.action='rate-review')
+              EXECUTE FUNCTION public.sim_abort_first_rate()
+            """);
+        var op = Guid.NewGuid();
+        var data = new ManufacturingQualificationCommandV1(op,actors.Checker,"rate-review",true,null,
+            DateTimeOffset.UtcNow.AddHours(1),"模拟凭据","核对既有费率复核资格协议");
+        using var request=OperationsRequest(login,HttpMethod.Post,"/api/fin/cost/owner-v1/qualifications",data);
+        request.Headers.Add("X-Finance-Context",client.Context.ToString("D"));
+        using var response=await host.Send(request);
+        var body=await response.Content.ReadAsStringAsync();
+        var attempts=await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_rate_attempt").SingleAsync();
+        var saved=await h.Db.Database.SqlQuery<int>($"""SELECT count(*)::int AS "Value" FROM cp6_fin_mfg_v1.qualification_decisions WHERE command_id={op}""").SingleAsync();
+        await DeviceEvidence("wp11-02-rate-protocol.json",new {http=(int)response.StatusCode,body,attempts,saved});
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,response.StatusCode);
+        Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN",JsonDocument.Parse(body).RootElement.GetProperty("message").GetString());
+        Assert.Equal(1L,attempts);
+        Assert.Equal(0,saved);
     }
 
     [CurrentPermissionPostgresFact]

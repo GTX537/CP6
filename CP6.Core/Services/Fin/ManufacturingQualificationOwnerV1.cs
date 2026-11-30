@@ -27,9 +27,8 @@ public sealed class ManufacturingQualificationOwnerV1(CP6Context db, OperationsO
         if (command.Purpose is "tax-code-review" or "tax-code-release" ||
             authority is not null && command.Purpose is ("center-review" or "center-release"))
             return ProfessionalDecision(context, command, ct);
-        return Plm.EngineeringIterationService.RetrySerialization(
-            () => scope.WithContextAsync(owner, context, "qualification-admin", true,
-                (ledger, access, token) => Decide(ledger, access, command, token), ct), ct, maxAttempts: 3);
+        return scope.WithContextAsync(owner, context, "qualification-admin", true,
+            (ledger, access, token) => Decide(ledger, access, command, token), ct);
     }
 
     private async Task<ManufacturingQualificationDecisionV1> ProfessionalDecision(Guid context,

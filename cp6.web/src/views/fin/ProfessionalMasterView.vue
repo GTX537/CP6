@@ -157,8 +157,22 @@ function switchKind(k: MasterKind) { clear(); kind.value = k; void refresh() }
 function refresh() {
   const previous = choices.value.find(b => b.contextToken === context.value)?.scope
   clear()
+  // 账套 token 需要向服务端重新取得。列表暂不可用时，仅用本主体、本类别的原键维持写锁。
+  const prefix = storagePrefix + JSON.stringify([identityStamp(),kind.value]).slice(0,-1) + ','
+  const savedSlot = Object.keys(sessionStorage).find(name => name.startsWith(prefix))
+  const key = savedSlot && readPending(savedSlot)?.operationRef
+  if (key) pending.value = {operationRef:key}
+  return loadBooks(previous)
+}
+function loadBooks(previous: GlChoice['scope'] | undefined): Promise<void> {
   return run(async live => {
-    const result = await api.value.books()
+    let result: Awaited<ReturnType<typeof api.value.books>>
+    try { result = await api.value.books() }
+    catch (err) {
+      if (live() && pending.value && !definitiveRejection(err))
+        recovery.schedule(() => { if (live()) void loadBooks(previous) })
+      throw err
+    }
     if (!live()) return
     choices.value = result.choices
     const previousBook = result.choices.find(b => JSON.stringify(b.scope) === JSON.stringify(previous))
@@ -166,6 +180,7 @@ function refresh() {
     context.value = previousBook?.contextToken ?? unresolved?.contextToken ??
       (result.choices.length === 1 ? result.choices[0]!.contextToken : '')
     if (context.value) await board(live)
+    else pending.value = undefined
   })
 }
 async function board(live: () => boolean) {
