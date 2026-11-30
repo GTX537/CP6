@@ -11,7 +11,7 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record IterationDecisionFixture(IterationReviewFixture Source,Guid Submission,IntakeAuthority Service);
-    private async Task<IterationDecisionFixture> IterationDecisionSetup(Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,Guid? additionalProjectMember=null,Func<IterationFixture,Guid[]>? selectReviewers=null)
+    private async Task<IterationDecisionFixture> IterationDecisionSetup(Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,Guid? additionalProjectMember=null,Func<IterationFixture,Guid[]>? selectReviewers=null, CheckFixture? source=null)
     {
         var f=await IterationReviewSetup(h,1,async iteration=>{
             foreach(var action in new[]{"review-apply","review-withdraw","review-issue","review-issue-verify","review-issue-degrade"})await EngineeringAction(h,"plm-engineering-iteration",action);
@@ -19,7 +19,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await h.Db.Sys_Users.Where(x=>x.Id==iteration.Reviewer).ExecuteUpdateAsync(s=>s.SetProperty(x=>x.RoleId,76));
             await TaskPermission(h,iteration.Reviewer);await EngineeringAction(h,"oa-inbox","query");
             if(beforeCheck!=null)await beforeCheck();
-        },rejectDisposition,additionalProjectMember);
+        },rejectDisposition,additionalProjectMember,source:source);
         var(binding,flows,initial)=await ExistingReviewBinding(h);var head=await flows.ReadHeadAsync("binding-flow");
         var runtimeSchema=StartSchema.Replace("\"approverRoleId\":73","\"approverRoleId\":76");
         if(subflow)

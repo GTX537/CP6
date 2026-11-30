@@ -20,7 +20,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         catalog.Seal(); return new(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
     }
     private static EngineeringSourceCheckService Checks(Harness h, ContentStore files) => new(h.Db, CheckAuthority(h), Documents(h, files), Specifications(h, files));
-    private sealed record CheckFixture(ContentStore Files, EngineeringSourceCheckCommandV1 Command, ConfigurationRuleSnapshotV1 Policy);
+    private sealed record CheckFixture(ContentStore Files, EngineeringSourceCheckCommandV1 Command, ConfigurationRuleSnapshotV1 Policy,
+        Func<Task<EngineeringSourceCheckCommandV1>>? ConfirmAfterGrants = null);
     private async Task<CheckFixture> CheckSetup(Harness h)
     {
         var q = await QualitySetup(h); var quality = await QualityApprove(h, q); await GrantConfiguration(h);

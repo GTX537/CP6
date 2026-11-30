@@ -20,4 +20,28 @@ public sealed class EngineeringBaselinesController(EngineeringBaselineOwnerV1 ow
     [HttpPost("successor"),RequestSizeLimit(65536)]public async Task<IActionResult> Successor([FromBody]EngineeringBaselineSuccessorV1 c,CancellationToken ct)=>Result(await owner.SuccessorAsync(c,ct));
     [HttpGet("successor-operations/{id:guid}")]public async Task<IActionResult> SuccessorOperation(Guid id,CancellationToken ct)=>Result(await owner.SuccessorOperationAsync(id,false,ct));
     [HttpPost("successor-operations/{id:guid}/close")]public async Task<IActionResult> CloseSuccessor(Guid id,CancellationToken ct)=>Result(await owner.SuccessorOperationAsync(id,true,ct));
+
+    [HttpPost("{id:guid}/release-intents"), RequestSizeLimit(65536)]
+    public async Task<IActionResult> RequestRelease(Guid id, EngineeringReleaseCommandV1 command, CancellationToken ct)
+    {
+        if (command.Baseline?.Id != id) return BadRequest(new { code = 400, message = "ENGINEERING_RELEASE_BASELINE_MISMATCH" });
+        var receipt = await owner.RequestReleaseAsync(command, ct);
+        return Accepted(new { code = 0, data = receipt });
+    }
+
+    [HttpGet("{id:guid}/release-intents")]
+    public async Task<IActionResult> ReleaseIntents(Guid id, [FromQuery] int page = 1, CancellationToken ct = default)
+        => Result(await owner.ReleaseIntentsAsync(id, page, ct));
+
+    [HttpGet("release-operations/{id:guid}")]
+    public async Task<IActionResult> ReleaseOperation(Guid id, CancellationToken ct)
+        => Result(await owner.ReleaseOperationAsync(id, false, ct));
+
+    [HttpPost("release-operations/{id:guid}/close")]
+    public async Task<IActionResult> CloseRelease(Guid id, CancellationToken ct)
+        => Result(await owner.ReleaseOperationAsync(id, true, ct));
+
+    [HttpPost("release-operations/{id:guid}/receipt")]
+    public async Task<IActionResult> ReleaseReceipt(Guid id, CancellationToken ct)
+        => Result(await owner.ReconcileReleaseAsync(id, ct));
 }
