@@ -28,12 +28,12 @@
 | GET `scope`、列表、`{id}`、`choices/{iteration}` | 基线 query。列表逐基线核对来源，候选按本轮可披露范围、当前 CheckRun 与双摘要回读。准确 ID 的 `requireOutputs=true` 要求历史确有独立绑定。技术原件保留原冻结时内容，当前来源资格和能否开后继分别报告。 |
 | POST `freeze` | freeze 动作与目标修订范围、源对象和所有专业决定的当前授权。按两候选、配置、ETag、已应用回执、轮次和两种摘要比较。消费 WP05-11 已存原件并重核资格；包含输出的候选将冻结输入所固定的整版关系字节与当前所有者版本逐字比较。最终新写与原键日志同一事务。 |
 | GET `operations/{id}`、POST `cancel` | query 复核原主体与结果基线所有读权。取消有独立 cancel 原键，携带目标准确原键、预期 UNKNOWN 和理由。与冻结串行仲裁，已提交返回原结果。 |
-| GET `diff`、`{id}/where-used` | 两个准确基线分别鉴权；原生后继逐项检查修订读权。已知的 REL 引用须经注册读取者再次校验及授权，下游的完整覆盖单列 UNKNOWN。 |
+| GET `diff`、`{id}/where-used` | 两个准确基线分别鉴权；原生后继逐项检查修订读权。已知的 REL 引用须经注册读取者再次校验及授权，此汇总最多列出 20 条已核实的本地发布关联，更多委托可在分页记录中逐页核对；下游完整覆盖单列 UNKNOWN。 |
 | POST `successor`、GET/POST `successor-operations/{id}[/close]` | 对象级 successor 与父基线 query、修订 edit 及其范围，校验父摘要、修订版本、ETag 和当前冻结头。结果恢复只对原主体，分别授权父基线与后继修订。封闭未知键需 successor。 |
 | POST `{id}/release-intents` | release-request 作用域、基线与来源 query、物理场所完整范围读权。逐目标校验已启用及准确版本，提交时再核。持久化目的、全部目标、原基线与技术摘要，202 返回委托回执。同键异体冲突。 |
 | GET `{id}/release-intents`、`release-operations/{id}`、POST `release-operations/{id}/close` | 逐基线和场所读权、当前可披露的 REL 关联。原键结果仅原主体可取，封闭未知键另需 release-request。已受理的原委托保持可恢复。 |
 | POST `release-operations/{id}/receipt` | release-request、原基线和场所读权。从注册的 REL 原回执读取方取得准确发布与回执引用，再核环境、租户、原请求与委托摘要、所有者和读权。重复核对返回同一已存关联，缺回执保留待处理。 |
-| MES 工单创建及旧写入入口 | `WorkOrderDto.BaselineId` 表达指定工程基线的受控制造用途。当前缺可消费的 REL 用途许可；受控业务请求在分配工单前拒绝。已存在的不含该字段的原命令保留编码。实际许可、额度和创建用快照的责任由 WP05-32、WP08-03 接续。 |
+| MES 工单创建及旧写入入口 | `WorkOrderDto.BaselineId` 表达指定工程基线的受控制造用途。当前缺可消费的 REL 用途许可；受控业务请求在分配工单前拒绝。工单创建命令及 DTO 拒绝未登记字段，旧合同字段与既存原命令保持编码。实际许可、额度和创建用快照的责任由 WP05-32、WP08-03 接续。 |
 | 工程基线页面与原键恢复 | 迭代行、候选、原基线、后继、委托、差异和引用按数据所需读权展示。身份或权限版本事件使缓存和迟到响应过期。登记原键前重验可写性，确定拒绝释放本键；不确定的响应保留原键查询或受控取消。 |
 
 迁移 `20261129232500_EngineeringReleaseIntents` 仅增加 ENG 委托及其核实关联。复用既有 schema、基线和操作日志外键，沿已有 intents 的逐对象 SELECT／INSERT 分配权限。新旧写者在环境与租户咨询锁上协调，关系原件及关联均受追加写约束；读取验证触发器身份和启用状态。历史基线不回填新绑定或新委托。
@@ -45,3 +45,297 @@
 ## 原回执定向修正的不变量
 
 原回执只在核对原主体、基线、评审和技术源的当前读取权限后披露。资格已撤回时，仍有读权的主体可以恢复原事实。详情所需的当前资格可由一次成功的原生完整核验取得；资格异常时另行核准历史原件的读权。冻结提交保留逐源、逐对象及独立专业人员的最终回调。只合并同主体、动作、权限版本和组织水位完全相同的授权复核。真实 HTTP 保持原测试的 15 秒限时。
+
+### 两种自制技术包的实际送审结果
+
+| 工序与工艺来源 | CheckRun 字节 | 登记技术引用字节 | 整个候选成员字节 | OA 允许整份快照字节 |
+| --- | ---: | ---: | ---: | ---: |
+| 双工序、工具技术与实物两方、重复主产品两处生成 | 388,355 | 439,817 | 587,356 | 262,144 |
+| 单工序、双输出、受控无输入依据 | 221,470 | 257,180 | 343,840 | 262,144 |
+
+前节 388,358 字节的完整原件来自第一次双工序运行。上表为修正前的实现树定向组合重新生成的两个独立 CheckRun，各有自己的原键与时点。每项均由原迭代候选、原 CheckRun 与登记的 `technical-reference/1` 生成。真实 ITER 提交在封装后返回 422。双工序负例同时核实 baselines、members、intents 为零。单工序正例保留了预期的后续断言，运行在送审阶段中止。尚无这两个样本的已应用决定、冻结原回执和独立绑定。[大小与完整发生位置原件](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/oa-size-boundary.json>)。首次原 CheckRun 的离线逐字节复核确认，唯一关系 pin 固定了 68,076 字节的原关系版本，SHA-256 等于原引用摘要，wire 原件可恢复两个不同产出位置。[关系 pin 原件复核](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/relation-pin-check.json>)。[共同映射登记](../../../design-handbook/remediation/07-shared-consumer-mappings.md)、[原技术成员](../../../../CP6.Core/Services/Plm/IterationReviewMappingV1.cs)、[送审上限](../../../../CP6.Core/Services/Plm/IterationReviewOwnerV1.cs)。
+
+恢复条件为 ITER/OA 在准确原件或分包映射上登记有版本的消费协议，明确双向原字节、摘要、租户/环境、完整候选集合及现行读权。建议新补充卡由 Main ITER/OA 对接工程基线。登记后用同一双工序工具技术包验证评审、冻结、原键恢复、迟到取消、关系篡改回滚，再按派工卡进行最终全量。
+
+## 源码、环境与验证方式
+
+本地实现提交 `6f82cae587bd82ef1dbc3da7190025f4521824a0`，Git 树 `123c0f08f9cc3ab192c977082507a33c18fd9a34`。修正前提交 `d4b03fbbeea5d12dd997f8f00efdf90f8595fc79`，树 `0f5b5bfa5633a482df6ddb32c0b7180fe64d59ad`。两次隔离源码均逐一核对 18,263 个 Git blob，包含根 Directory.Build.props。最初的开发定向编译时 HEAD 仍是任务起点，运行元信息单独记录当时的修改清单。事后用六份 portable PDB 的源码文档校验值逐文件比对修正前实现树。4,381 份源码匹配，含全部改动的 C#，差异仅为同一 Git 内容的检出换行。本报告提交只追加交付记录。[源码登记](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/source-proof.json>)、[修正前检出证明](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-source.json>)、[修正后逐文件检出证明](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-source.json>)。
+
+开发和定向复核使用 .NET SDK 10.0.404 Release、PostgreSQL 18.6、Node 20.19.0 和 SIMULATED 数据。PG 仅监听回环，本轮实际端口为 55440、55441、55442、55443、55444、55446、55447、55448、55449、55450、55451、55452。`run.json` 留有选择器、编译隔离目录、PG 端口、运行时间与日志摘要；restore 和 test 共用对应构建的 artifacts-path。迁移从主线最后版本 `20261129114500_IterationReviewNativeIdentities` 前滚至本卡新版本。技术验收在本地进行。远端采用、实际生产部署、真实 REL 许可及后继 WO 未执行。
+
+开发时先登记迭代评审角色会改变原专业资格水位，组合夹具改由原专业人按当前授权重新核准同一关系版本，并在角色稳定后生成新的原生 CheckRun。前端用例显式提交实际表单，区分确定拒绝与未知响应的原键处置。
+
+Main 的运行配置尚未注册正式 REL 读取方。用途委托的真实 HTTP 用例采用 90 秒请求上限，验证 ENG 委托、按原键回读及待回执状态；既有冻结 HTTP 用例保留 15 秒原上限。带发布关联的正负例以同一事务内的模拟 REL 权威表为来源，校验准确请求键、委托摘要、Owner、对象及读权；生产许可和使用水位归 WP05-32。
+
+Release 构建成功。新增测试中的 GRANT/REVOKE 按本夹具生成的固定前缀和 GUID 角色名构造标识符，EF1002 对该语句给出警告。角色名来自测试进程，连接凭据不写入日志。[构建输出](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-build/output.log>)。
+
+### 修正影响面与复验
+
+修正只在 ENG 基线及其迭代评审读取适配器内，涉及详情、列表、原键、同候选复用、后继和它们的直接消费者。资格正常时复用同一次原生评审核验，恢复回执时仍核完整历史原件的读权。最终来源与每个专业人的复核仍执行，完全相同的授权水位使用 WP05-11 已有合并方式。送审快照、候选原件、大小限制及确定错误码均沿用原合同。
+
+修正后的原限时 HTTP 单跑见 fix-http；冻结、回滚、取消、两连接、授权隔离、后继、迁移、委托和 TC018 直接消费的定向组见 fix-native。修正前两项内部制造用例在迭代送审阶段返回，执行路径尚未调用本次修正的入口，大小门和零基线原件按原树复用。前端与锁文件的 Git blob 在两棵树相同，复用 checkpoint-web 和 checkpoint-focused-type。
+
+### 对照及前端
+
+E2E 原 HTTP 用例在本卡的 POST freeze 达到原 15 秒限时。主线对照按原测试、原 SDK 和同一端口区间独立执行，计 1 项、0 通过、1 失败。对照结果见 [主线 TRX](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/baseline-http-control/results.trx>)，SHA-256 `e91a5fb88d1aa6ad9a1dfe06fe5509b2de71991c890d73a0fead357bc5459fd9`。修正前主线与开发组合均在 POST freeze（原测试第 33 行）达到 15 秒，修正前实现树单独运行已完成冻结，GET 原回执（第 34 行）超时。修正后相同用例仍失败，第 33 行。固定主线同一入口同一错误，登记 PRE_EXISTING。 修正前实现树单跑 1 项（通过 0／失败 1），[修正前单跑 TRX](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-http-quiet/results.trx>)，SHA-256 `97d053d83272e642431ee1c1ba28dcddd7e38f1e1cfc0ec08300f18bf85374c6`。
+
+受影响组件 EngineeringBaselinesView 定向 Vitest 共 14 项，14 通过，0 失败。[组件结果](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-web/vitest.json>)，SHA-256 `40c5bc3f7c5571c0a475803623c309b450dddab6868816161b87590f92963c0c`。
+
+改动范围的 vue-tsc 类型检查包含页面、组件测试、API、恢复逻辑及其导入的类型依赖，退出码 0。[定向配置与运行元信息](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-focused-type/run.json>)。
+
+完整后端受影响组、全量 Vitest、全项目 vue-tsc、Vite 构建及仅在全量遇到的已知失败对照留至最终候选。按当前实现树，待执行的 8 个后端组共有 445 个去重方法选择器，理论展开后计数以 TRX 为准。[待执行方法范围](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/scope.json>)。此次只执行定向，先前尝试保留各次 run.json，逐次来源、计数、TRX 路径、摘要及诊断状态汇入 [运行索引](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/run-index.json>)。
+
+TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对照 Failed，TRX SHA-256 为 `78bb16679e77f3c27c2a030de532c7e21728be62c44079c8e0a58636c691650d`。 [TC018 主线对照](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/baseline-tc018-control/results.trx>)。
+
+## 定向测试与原验收
+
+| 执行 | 总数 | 通过 | 失败 | 跳过 | TRX 原件及 SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| dev-contract-boundaries（d4b03fbbe） | 6 | 4 | 2 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/dev-contract-boundaries/results.trx>) `15462d98c302d7130285619476cd7ba3719c94d57715e931fbb9ee578a817810` |
+| checkpoint-native（d4b03fbbe） | 7 | 7 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-native/results.trx>) `e33bfcc914c816502f05152d8563285a6ed49fdb4437e56c37df3279629bbbdc` |
+| fix-http（6f82cae58） | 1 | 0 | 1 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-http/results.trx>) `3337be7714c6acba723894d8db879b6bcb7b12cccee78a6d75a7a65ed3da92ce` |
+| fix-native（6f82cae58） | 15 | 14 | 1 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-native/results.trx>) `a7db89bfe4936d5f6dc37ae8925585205224f1b453f06c442e5f3dd5a7d66ca3` |
+
+| 完整用例名 | 结果 | 运行 |
+| --- | --- | --- |
+| `Wp0512_large_two_operation_tool_check_preserves_OA_limit_and_has_no_frozen_effects` | 通过 | dev-contract-boundaries |
+| `Wp0512_release_HTTP_requires_exact_inputs_and_recovers_accepted_dispatch_without_a_permit` | 通过 | fix-native |
+| `EngineeringBaseline_actual_Program_HTTP_freeze_closed_body_CSRF_reads_and_original_cancellation` | 失败，System.Threading.Tasks.TaskCanceledException : The request was canceled due to the configured HttpClient.Timeout of 15 seconds elapsing. ---- System.TimeoutException : Th | fix-http |
+| `Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits` | 通过 | fix-native |
+| `Wp0512_internal_review_freeze_preserves_every_occurrence_and_recovers_original_after_retry` | 失败，CP6.Core.Services.Erp.OrderPriceCorrectionException : ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE | dev-contract-boundaries |
+| `Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set` | 通过 | fix-native |
+| `EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery` | 通过 | fix-native |
+| `EngineeringBaseline_output_binding_mapping_preserves_native_manifest_and_complete_relation_without_claiming_internal_freeze` | 通过 | fix-native |
+| `EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect` | 通过 | fix-native |
+| `EngineeringBaseline_original_disclosure_enforces_actual_actor_tenant_scope_and_every_native_source_read` | 通过 | fix-native |
+| `EngineeringBaseline_unapplied_review_and_wrong_technical_review_bindings_are_rejected_without_partial_baseline` | 通过 | fix-native |
+| `EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect` | 通过 | fix-native |
+| `EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome` | 通过 | fix-native |
+| `Wp0511_repeated_authority_joins_once_and_runs_each_source_final_check` | 通过 | fix-native |
+| `EngineeringBaseline_department_freeze_and_original_recovery_require_current_parent_mapping(type: 2)` | 通过 | fix-native |
+| `EngineeringBaseline_department_freeze_and_original_recovery_require_current_parent_mapping(type: 3)` | 通过 | fix-native |
+| `EngineeringBaseline_department_freeze_and_original_recovery_require_current_parent_mapping(type: 4)` | 通过 | fix-native |
+| `EngineeringRebase_TC018_two_engineers_recover_an_occurrence_conflict_and_adopt_the_newer_frozen_baseline` | 失败，System.Threading.Tasks.TaskCanceledException : The request was canceled due to the configured HttpClient.Timeout of 15 seconds elapsing. ---- System.TimeoutException : Th | fix-native |
+
+### 派工卡正反验收与不变量
+
+| 可观察结果 | 原入口、测试结果及缺口 |
+| --- | --- |
+| 冻结响应丢失可按原键取回同一 Baseline 和原清单 | `Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set`（fix-native，通过）。采购成品在来源撤回后保留已提交原结果。 |
+| 原 manifest 与独立多输出绑定均可逐字复验 | `EngineeringBaseline_output_binding_mapping_preserves_native_manifest_and_complete_relation_without_claiming_internal_freeze`（fix-native，通过）核对封闭映射。`Wp0512_internal_review_freeze_preserves_every_occurrence_and_recovers_original_after_retry`（dev-contract-boundaries，失败）在真实送审时遇大小门，后续真实绑定和故障注入尚未执行。 |
+| 受测基线可在验证前冻结，评审、用途和采用各轴独立 | `EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native，通过）；`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native，通过）。采购成品路径实际冻结、前滚读回及用途委托分域观察。 |
+| 来源漂移、撤权或评审错配时零写入 | `EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect`（fix-native，通过）、`EngineeringBaseline_unapplied_review_and_wrong_technical_review_bindings_are_rejected_without_partial_baseline`（fix-native，通过）、`EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect`（fix-native，通过）。 |
+| 输出发生位置完整性 | `Wp0512_large_two_operation_tool_check_preserves_OA_limit_and_has_no_frozen_effects`（dev-contract-boundaries，通过）观察到原技术检查合格且超限拒绝产生零基线。双输出冻结阶段独立绑定不一致的数据库回滚仍待越过上游送审门。 |
+| 同候选并发、取消竞争及丢响应 | `EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome`（fix-native，通过）及冻结 40001／末端撤权组合，检查原操作、基线、成员与结果意图。 |
+| 无 REL 许可拒绝工单，历史不可补造 | `Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native，通过）。新旧工单创建入口均拒绝，工单与库存写集为空。以非属主业务登录验证旧基线原件、新增权限及原键三类写入口的 40001 重试。 |
+| 每个披露对象和专业来源读权 | `EngineeringBaseline_original_disclosure_enforces_actual_actor_tenant_scope_and_every_native_source_read`（fix-native，通过）。页面测试核对历史迭代、权限变更、确定拒绝和迟到私有响应。 |
+| 正式 HTTP、CSRF、封闭委托及原操作恢复 | `Wp0512_release_HTTP_requires_exact_inputs_and_recovers_accepted_dispatch_without_a_permit`（fix-native，通过）。原冻结 HTTP 用例的单独主线比较见前表。 |
+
+## 原始目录、跨卡交接及必需修订
+
+核对原 ENG 主册、12 项 FB01 和原工作簿全部 38 张表。工作簿 SHA-256 为 `2b437f06188f83b105cd293a8c1c5fb92ffec2c0977529b9b240d8069509ba10`，102 项 ENG AC/TC 保留「受入・テスト」坐标，FB01 逐项核对主册。原编号共 114 项，当轮模拟通过 17 项，沿用以前模拟证据 2 项，本轮未覆盖完整原场景 95 项。下表按完整原场景判定。每一项建议新补充卡只指明实际缺口及建议 Owner，本卡保留原编号和原状态台账。
+
+| 原编号 | 原观察点与工作簿单元格 | 结果、依据及接续 |
+| --- | --- | --- |
+| AC-ENG-REV-01-001 | 统一产品身份与技术修订（B9） | 未完成。尚缺完整原场景记录「建立技术修订R-B，ProductId保持P100，产生独立RevisionId及来源关系，拒绝并显示产品解析责任方；不创建虚拟产品」。建议新补充卡（Main 工程修订与产品身份联验）。 |
+| AC-ENG-REV-01-002 | 新品与改型的来源谱系（B17） | 未完成。尚缺完整原场景记录「建立新品工作稿并说明来源，ParentBaselineId为空且有明确原因；允许继续设计，拒绝派生，不用BASELINE-0补空」。建议新补充卡（Main 工程谱系与父基线）。 |
+| AC-ENG-REV-01-003 | 修订、配置、草稿历史分离（B25） | 未完成。尚缺完整原场景记录「分别保存C1和C2工作快照，配置内容和版本可分别追溯，拒绝越界字段，不改变修订身份」。接续 WP05-39。 |
+| AC-ENG-REV-01-004 | 按职责装配精确组成清单（B33） | 未完成。尚缺完整原场景记录「加入候选组成清单，分别保存准确版本与Owner，保留来源迭代，拒绝不能精确解析的引用」。建议新补充卡（Main 组成来源与工程冻结）。 |
+| AC-ENG-REV-01-005 | 重复物料与发生位置（B41） | 未完成。尚缺完整原场景记录「形成组成清单并比较，保留两个位置，各自数量/关联完整，完整性校验发现丢位置并阻塞冻结」。建议新补充卡（Main 工程发生位置完整性）。 |
+| AC-ENG-REV-01-006 | 配置适用性与例外（B49） | 未完成。尚缺完整原场景记录「按适用策略检查，BOM/Route显示NOT_APPLICABLE并保存规则版本，后端拒绝不合法的适用性绕过」。建议新补充卡（Main 组成适用策略与工程冻结）。 |
+| AC-ENG-REV-01-007 | 不可变文件证据引用（B57） | 未完成。尚缺完整原场景记录「预检并冻结包含D5的基线，保存D5精确身份；URL变化不改变基线，检测哈希不符，拒绝冻结或标记冻结后的证据不可用」。接续 WP05-17。 |
+| AC-ENG-REV-01-008 | 预检与最终检查分离（B65） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect`（fix-native）、`EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect`（fix-native）。 |
+| AC-ENG-REV-01-009 | 三方差异与显式重定基线（B73） | 未完成。尚缺完整原场景记录「审查差异并选择保留A，保存保留理由与适用性核验，CAS拒绝后保存冲突清单，不最后写入者获胜」。建议新补充卡（Main 工程三方重定基线）。 |
+| AC-ENG-REV-01-010 | 送审包绑定技术内容（B81） | 未完成。尚缺完整原场景记录「提交技术评审，固定C7/manifestDigest及本轮评审包，拒绝旧轮次资格，不冻结C8」。建议新补充卡（Main 工程源与评审包双摘要）。 |
+| AC-ENG-REV-01-011 | 评审决定及撤回（B89） | 未完成。尚缺完整原场景记录「应用决定，只应用一次，返回同一结果，记为STALE_DECISION且不得解锁新内容」。接续 WP05-21。 |
+| AC-ENG-REV-01-012 | 验证前允许冻结受测基线（B97） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native）。 |
+| AC-ENG-REV-01-013 | 一致快照与防检查后变化（B105） | 未完成。尚缺完整原场景记录「预留引用并在提交前复核证明，清单来自同一声明视图，可逐项复核，DEPENDENCY_UNPINNABLE，不写成功基线」。建议新补充卡（Main 可固定来源与冻结提交）。 |
+| AC-ENG-REV-01-014 | 持久冻结回执与部分失败（B113） | 未完成。尚缺完整原场景记录「ITER查询原键后重试，返回原BaselineId/摘要，整体回滚或操作仍Pending；不可Accepted且清单残缺」。接续 WP05-21。 |
+| AC-ENG-REV-01-015 | 业务幂等与来源唯一性（B121） | 未完成。尚缺完整原场景记录「并发冻结，最多一份有效冻结身份，其他回原身份或明确冲突，409 KEY_PAYLOAD_CONFLICT，不写第二基线」。建议新补充卡（Main 工程冻结并发唯一性）。 |
+| AC-ENG-REV-01-016 | 内容摘要协议与可验证清单（B129） | 未完成。尚缺完整原场景记录「按CD-ENG-01规范化，技术摘要一致；角色/请求时间不入技术清单，摘要必须变化且旧评审不能复用为新内容通过」。建议新补充卡（Main 技术清单摘要一致性）。 |
+| AC-ENG-REV-01-017 | 冻结后技术内容不可修改（B137） | 未完成。尚缺完整原场景记录「创建修订B候选，BL-A及其引用仍可查看，拒绝；管理员权限不等于可改历史」。接续 WP05-41。 |
+| AC-ENG-REV-01-018 | 真实冻结回执应用到ITER（B145） | 未完成。尚缺完整原场景记录「ITER消费回执，该请求关联正确基线且只应用一次，隔离CONTEXT_MISMATCH，原请求仍待确认」。接续 WP05-21。 |
+| AC-ENG-REV-01-019 | 精确基线解析与反latest（B153） | 未完成。尚缺完整原场景记录「请求技术清单，返回BL-A精确内容而不是新版BL-B，拒绝自动选择；UI提示人工/策略选择入口」。接续 WP05-32。 |
+| AC-ENG-REV-01-020 | 验证证据与受测版本关联（B161） | 未完成。尚缺完整原场景记录「查看两版验证覆盖，B标待影响评估/复测，A保持原证据，拒绝或检测缺少复用评价」。接续 WP05-22、WP05-24。 |
+| AC-ENG-REV-01-021 | 发布委托与唯一Owner（B169） | 未完成。尚缺完整原场景记录「分别交PLM-REL，保留两个发布操作的独立资格/回执，禁止自动发布，库存/WO不变」。接续 WP05-32、WP05-42。 |
+| AC-ENG-REV-01-022 | 用途范围与工程约束相交（B177） | 未完成。尚缺完整原场景记录「解析A的试制执行条件，只读返回相关限制及真实授权引用，由执行Owner拒绝越范围，本册不扩范围补通过」。接续 WP05-32、WP05-33。 |
+| AC-ENG-REV-01-023 | Where-used引用与水位（B185） | 未完成。尚缺完整原场景记录「反查BL-A使用，按Owner列出对象行与水位，显示UNKNOWN/不完整，禁止宣称0引用」。接续 WP05-25。 |
+| AC-ENG-REV-01-024 | 工程变更与并行方案冲突（B193） | 未完成。尚缺完整原场景记录「比较并建立合并候选，保留两来源及合并决定，重新送审，拒绝并提示基线已漂移」。接续 WP05-25、WP05-26。 |
+| AC-ENG-REV-01-025 | 冻结取消与迟到成功（B201） | SIMULATED 通过。`EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome`（fix-native）、`Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set`（fix-native）。 |
+| AC-ENG-REV-01-026 | 来源证据失效与修复（B209） | 未完成。尚缺完整原场景记录「恢复原哈希文件并复核，原基线不重编，修复审计可查，拒绝恢复成功，需新技术版本」。接续 WP05-17。 |
+| AC-ENG-REV-01-027 | 历史工程资料接续（B217） | 未完成。尚缺完整原场景记录「登记LegacyReference设计路径，显示证据不足与已知引用，明确禁止，需要逐类映射与批准」。接续 WP05-41。 |
+| AC-ENG-REV-01-028 | 服务端权限与可见范围（B225） | 未完成。尚缺完整原场景记录「下载授权清单，只含授权内容和水位，404或项目约定不泄露响应，无内容写入」。接续 WP05-17。 |
+| AC-ENG-REV-01-029 | 受控导出与证据留存（B233） | 未完成。尚缺完整原场景记录「导出结构清单，版本/来源/水位完整，敏感列按权限处理，作为字面文本输出，不在Excel执行」。接续 WP05-17。 |
+| AC-ENG-REV-01-030 | 技术停用及历史支持（B241） | 未完成。尚缺完整原场景记录「分别解析新销售与旧支持，返回各自限制和来源决定，禁止，历史可追溯仍成立」。接续 WP05-40、WP05-41。 |
+| AC-ENG-REV-01-031 | 可解释状态与失败恢复（B249） | 未完成。尚缺完整原场景记录「查看工作台及P05，FROZEN与发布待处理分别显示，检查/验收拒绝此呈现」。接续 WP05-32。 |
+| AC-ENG-REV-01-032 | 跨册一致性与留痕（B257） | 未完成。尚缺完整原场景记录「按跨册对照完善合同，明确ReviewPackageDigest/TechnicalManifestDigest，版本化适配，返回合同不明确/待定，不自动放行」。接续 WP05-21。 |
+| TC-ENG-REV-01-001 | 统一产品身份与技术修订，正常/预期路径（B268） | 未完成。尚缺完整原场景记录「建立技术修订R-B，ProductId保持P100，产生独立RevisionId及来源关系」。建议新补充卡（Main 工程修订与产品身份联验）。 |
+| TC-ENG-REV-01-002 | 统一产品身份与技术修订，异常/边界路径（B276） | 未完成。尚缺完整原场景记录「产品尚未解析时直接冻结，拒绝并显示产品解析责任方；不创建虚拟产品」。建议新补充卡（Main 工程修订与产品身份联验）。 |
+| TC-ENG-REV-01-003 | 新品与改型的来源谱系，正常/预期路径（B284） | 未完成。尚缺完整原场景记录「建立新品工作稿并说明来源，ParentBaselineId为空且有明确原因；允许继续设计」。建议新补充卡（Main 工程谱系与父基线）。 |
+| TC-ENG-REV-01-004 | 新品与改型的来源谱系，异常/边界路径（B292） | 未完成。尚缺完整原场景记录「改型不带父基线或提供自身为父，拒绝派生，不用BASELINE-0补空」。建议新补充卡（Main 工程谱系与父基线）。 |
+| TC-ENG-REV-01-005 | 修订、配置、草稿历史分离，正常/预期路径（B300） | 未完成。尚缺完整原场景记录「分别保存C1和C2工作快照，配置内容和版本可分别追溯」。接续 WP05-39。 |
+| TC-ENG-REV-01-006 | 修订、配置、草稿历史分离，异常/边界路径（B308） | 未完成。尚缺完整原场景记录「客户端把数据库ETag写入RevisionCode，拒绝越界字段，不改变修订身份」。接续 WP05-39。 |
+| TC-ENG-REV-01-007 | 按职责装配精确组成清单，正常/预期路径（B316） | 未完成。尚缺完整原场景记录「加入候选组成清单，分别保存准确版本与Owner，保留来源迭代」。建议新补充卡（Main 组成来源与工程冻结）。 |
+| TC-ENG-REV-01-008 | 按职责装配精确组成清单，异常/边界路径（B324） | 未完成。尚缺完整原场景记录「提交latest或只有标题/文件名，拒绝不能精确解析的引用」。建议新补充卡（Main 组成来源与工程冻结）。 |
+| TC-ENG-REV-01-009 | 重复物料与发生位置，正常/预期路径（B332） | 未完成。尚缺完整原场景记录「形成组成清单并比较，保留两个位置，各自数量/关联完整」。建议新补充卡（Main 工程发生位置完整性）。 |
+| TC-ENG-REV-01-010 | 重复物料与发生位置，异常/边界路径（B340） | 未完成。尚缺完整原场景记录「以物料代码分组后只提交一项，完整性校验发现丢位置并阻塞冻结」。建议新补充卡（Main 工程发生位置完整性）。 |
+| TC-ENG-REV-01-011 | 配置适用性与例外，正常/预期路径（B348） | 未完成。尚缺完整原场景记录「按适用策略检查，BOM/Route显示NOT_APPLICABLE并保存规则版本」。建议新补充卡（Main 组成适用策略与工程冻结）。 |
+| TC-ENG-REV-01-012 | 配置适用性与例外，异常/边界路径（B356） | 未完成。尚缺完整原场景记录「自制品无工艺但勾不适用，后端拒绝不合法的适用性绕过」。建议新补充卡（Main 组成适用策略与工程冻结）。 |
+| TC-ENG-REV-01-013 | 不可变文件证据引用，正常/预期路径（B364） | 未完成。尚缺完整原场景记录「预检并冻结包含D5的基线，保存D5精确身份；URL变化不改变基线」。接续 WP05-17。 |
+| TC-ENG-REV-01-014 | 不可变文件证据引用，异常/边界路径（B372） | 未完成。尚缺完整原场景记录「文件地址同名但字节已被替换，检测哈希不符，拒绝冻结或标记冻结后的证据不可用」。接续 WP05-17。 |
+| TC-ENG-REV-01-015 | 预检与最终检查分离，正常/预期路径（B380） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）。 |
+| TC-ENG-REV-01-016 | 预检与最终检查分离，异常/边界路径（B388） | SIMULATED 通过。`EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect`（fix-native）、`EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect`（fix-native）。 |
+| TC-ENG-REV-01-017 | 三方差异与显式重定基线，正常/预期路径（B396） | 未完成。尚缺完整原场景记录「审查差异并选择保留A，保存保留理由与适用性核验」。建议新补充卡（Main 工程三方重定基线）。 |
+| TC-ENG-REV-01-018 | 三方差异与显式重定基线，异常／边界路径（B404） | 沿用 WP05-11 已合并交付的 SIMULATED 原件。双工程人员同位置冲突的既有原件见 WP05-11 的 TC-018。TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对照 Failed，TRX SHA-256 为 `78bb16679e77f3c27c2a030de532c7e21728be62c44079c8e0a58636c691650d`。 |
+| TC-ENG-REV-01-019 | 送审包绑定技术内容，正常/预期路径（B412） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`EngineeringBaseline_unapplied_review_and_wrong_technical_review_bindings_are_rejected_without_partial_baseline`（fix-native）。 |
+| TC-ENG-REV-01-020 | 送审包绑定技术内容，异常/边界路径（B420） | 未完成。尚缺完整原场景记录「候选改成C8仍使用C7通过回执，拒绝旧轮次资格，不冻结C8」。建议新补充卡（Main 工程源与评审包双摘要）。 |
+| TC-ENG-REV-01-021 | 评审决定及撤回，正常/预期路径（B428） | 未完成。尚缺完整原场景记录「应用决定，只应用一次，返回同一结果」。接续 WP05-21。 |
+| TC-ENG-REV-01-022 | 评审决定及撤回，异常/边界路径（B436） | 未完成。尚缺完整原场景记录「已撤回轮次迟到的通过，记为STALE_DECISION且不得解锁新内容」。接续 WP05-21。 |
+| TC-ENG-REV-01-023 | 验证前允许冻结受测基线，正常/预期路径（B444） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native）。 |
+| TC-ENG-REV-01-024 | 验证前允许冻结受测基线，异常/边界路径（B452） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native）。 |
+| TC-ENG-REV-01-025 | 一致快照与防检查后变化，正常/预期路径（B460） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect`（fix-native）。 |
+| TC-ENG-REV-01-026 | 一致快照与防检查后变化，异常/边界路径（B468） | 未完成。尚缺完整原场景记录「源仅返回可变latest且无快照能力，DEPENDENCY_UNPINNABLE，不写成功基线」。建议新补充卡（Main 可固定来源与冻结提交）。 |
+| TC-ENG-REV-01-027 | 持久冻结回执与部分失败，正常/预期路径（B476） | 未完成。尚缺完整原场景记录「ITER查询原键后重试，返回原BaselineId/摘要」。接续 WP05-21。 |
+| TC-ENG-REV-01-028 | 持久冻结回执与部分失败，异常/边界路径（B484） | SIMULATED 通过。`EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect`（fix-native）。 |
+| TC-ENG-REV-01-029 | 业务幂等与来源唯一性，正常/预期路径（B492） | SIMULATED 通过。`EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome`（fix-native）。 |
+| TC-ENG-REV-01-030 | 业务幂等与来源唯一性，异常/边界路径（B500） | 未完成。尚缺完整原场景记录「相同Key改BOM版本，409 KEY_PAYLOAD_CONFLICT，不写第二基线」。建议新补充卡（Main 工程冻结并发唯一性）。 |
+| TC-ENG-REV-01-031 | 内容摘要协议与可验证清单，正常/预期路径（B508） | 未完成。尚缺完整原场景记录「按CD-ENG-01规范化，技术摘要一致；角色/请求时间不入技术清单」。建议新补充卡（Main 技术清单摘要一致性）。 |
+| TC-ENG-REV-01-032 | 内容摘要协议与可验证清单，异常/边界路径（B516） | 未完成。尚缺完整原场景记录「组成修订或发生位置变化，摘要必须变化且旧评审不能复用为新内容通过」。建议新补充卡（Main 技术清单摘要一致性）。 |
+| TC-ENG-REV-01-033 | 冻结后技术内容不可修改，正常/预期路径（B524） | 未完成。尚缺完整原场景记录「创建修订B候选，BL-A及其引用仍可查看」。接续 WP08-03、WP05-41。 |
+| TC-ENG-REV-01-034 | 冻结后技术内容不可修改，异常/边界路径（B532） | 未完成。尚缺完整原场景记录「管理员尝试PATCH BL-A组成，拒绝；管理员权限不等于可改历史」。接续 WP08-03、WP05-41。 |
+| TC-ENG-REV-01-035 | 真实冻结回执应用到ITER，正常/预期路径（B540） | 未完成。尚缺完整原场景记录「ITER消费回执，该请求关联正确基线且只应用一次」。接续 WP05-21。 |
+| TC-ENG-REV-01-036 | 真实冻结回执应用到ITER，异常/边界路径（B548） | 未完成。尚缺完整原场景记录「另一候选的成功回执误投，隔离CONTEXT_MISMATCH，原请求仍待确认」。接续 WP05-21。 |
+| TC-ENG-REV-01-037 | 精确基线解析与反latest，正常/预期路径（B556） | 未完成。尚缺完整原场景记录「请求技术清单，返回BL-A精确内容而不是新版BL-B」。接续 WP05-32。 |
+| TC-ENG-REV-01-038 | 精确基线解析与反latest，异常/边界路径（B564） | 未完成。尚缺完整原场景记录「空BaselineId仅要求latest，拒绝自动选择；UI提示人工/策略选择入口」。接续 WP05-32。 |
+| TC-ENG-REV-01-039 | 验证证据与受测版本关联，正常/预期路径（B572） | 未完成。尚缺完整原场景记录「查看两版验证覆盖，B标待影响评估/复测，A保持原证据」。接续 WP05-22、WP05-24。 |
+| TC-ENG-REV-01-040 | 验证证据与受测版本关联，异常/边界路径（B580） | 未完成。尚缺完整原场景记录「复制A的Passed标志给B，拒绝或检测缺少复用评价」。接续 WP05-22、WP05-24。 |
+| TC-ENG-REV-01-041 | 发布委托与唯一Owner，正常/预期路径（B588） | 未完成。尚缺完整原场景记录「分别交PLM-REL，保留两个发布操作的独立资格/回执」。接续 WP05-32、WP05-42。 |
+| TC-ENG-REV-01-042 | 发布委托与唯一Owner，异常/边界路径（B596） | SIMULATED 通过。`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native）。 |
+| TC-ENG-REV-01-043 | 用途范围与工程约束相交，正常/预期路径（B604） | 未完成。尚缺完整原场景记录「解析A的试制执行条件，只读返回相关限制及真实授权引用」。接续 WP05-32、WP05-33。 |
+| TC-ENG-REV-01-044 | 用途范围与工程约束相交，异常/边界路径（B612） | 未完成。尚缺完整原场景记录「Site B或普通量产引用试制授权，由执行Owner拒绝越范围，本册不扩范围补通过」。接续 WP05-32、WP05-33。 |
+| TC-ENG-REV-01-045 | Where-used引用与水位，正常/预期路径（B620） | 未完成。尚缺完整原场景记录「反查BL-A使用，按Owner列出对象行与水位」。接续 WP05-25。 |
+| TC-ENG-REV-01-046 | Where-used引用与水位，异常/边界路径（B628） | 未完成。尚缺完整原场景记录「某源超时返回空列表，显示UNKNOWN/不完整，禁止宣称0引用」。接续 WP05-25。 |
+| TC-ENG-REV-01-047 | 工程变更与并行方案冲突，正常/预期路径（B636） | 未完成。尚缺完整原场景记录「比较并建立合并候选，保留两来源及合并决定，重新送审」。接续 WP05-25、WP05-26。 |
+| TC-ENG-REV-01-048 | 工程变更与并行方案冲突，异常/边界路径（B644） | 未完成。尚缺完整原场景记录「ECO2后写覆盖ECO1已冻结基线，拒绝并提示基线已漂移」。接续 WP05-25、WP05-26。 |
+| TC-ENG-REV-01-049 | 冻结取消与迟到成功，正常/预期路径（B652） | SIMULATED 通过。`EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome`（fix-native）、`Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set`（fix-native）。 |
+| TC-ENG-REV-01-050 | 冻结取消与迟到成功，异常/边界路径（B660） | SIMULATED 通过。`Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set`（fix-native）。页面定向用例 preserves unknown state and reuses a durable cancellation key when its response is lost 验证用户端仍保留未知原键。 |
+| TC-ENG-REV-01-051 | 来源证据失效与修复，正常/预期路径（B668） | 未完成。尚缺完整原场景记录「恢复原哈希文件并复核，原基线不重编，修复审计可查」。接续 WP05-17。 |
+| TC-ENG-REV-01-052 | 来源证据失效与修复，异常/边界路径（B676） | 未完成。尚缺完整原场景记录「用不同内容文件覆盖旧URL，拒绝恢复成功，需新技术版本」。接续 WP05-17。 |
+| TC-ENG-REV-01-053 | 历史工程资料接续，正常/预期路径（B684） | 未完成。尚缺完整原场景记录「登记LegacyReference设计路径，显示证据不足与已知引用」。接续 WP05-41。 |
+| TC-ENG-REV-01-054 | 历史工程资料接续，异常/边界路径（B692） | 未完成。尚缺完整原场景记录「批量把所有旧资料标FROZEN/RELEASED，明确禁止，需要逐类映射与批准」。接续 WP05-41。 |
+| TC-ENG-REV-01-055 | 服务端权限与可见范围，正常/预期路径（B700） | 未完成。尚缺完整原场景记录「下载授权清单，只含授权内容和水位」。接续 WP05-17。 |
+| TC-ENG-REV-01-056 | 服务端权限与可见范围，异常/边界路径（B708） | 未完成。尚缺完整原场景记录「猜测另租户BaselineId/回执Key，404或项目约定不泄露响应，无内容写入」。建议新补充卡（Main 工程基线跨租户原回执查询）。 |
+| TC-ENG-REV-01-057 | 受控导出与证据留存，正常/预期路径（B716） | 未完成。尚缺完整原场景记录「导出结构清单，版本/来源/水位完整，敏感列按权限处理」。接续 WP05-17。 |
+| TC-ENG-REV-01-058 | 受控导出与证据留存，异常/边界路径（B724） | 未完成。尚缺完整原场景记录「单元值以=HYPERLINK开头，作为字面文本输出，不在Excel执行」。接续 WP05-17。 |
+| TC-ENG-REV-01-059 | 技术停用及历史支持，正常/预期路径（B732） | 未完成。尚缺完整原场景记录「分别解析新销售与旧支持，返回各自限制和来源决定」。接续 WP05-40、WP05-41。 |
+| TC-ENG-REV-01-060 | 技术停用及历史支持，异常/边界路径（B740） | 未完成。尚缺完整原场景记录「把旧基线从查询和引用中删除，禁止，历史可追溯仍成立」。接续 WP05-40、WP05-41。 |
+| TC-ENG-REV-01-061 | 可解释状态与失败恢复，正常/预期路径（B748） | 未完成。尚缺完整原场景记录「查看工作台及P05，FROZEN与发布待处理分别显示」。接续 WP05-32。 |
+| TC-ENG-REV-01-062 | 可解释状态与失败恢复，异常/边界路径（B756） | 未完成。尚缺完整原场景记录「用一个总状态绿色覆盖所有阶段，检查/验收拒绝此呈现」。接续 WP05-32。 |
+| TC-ENG-REV-01-063 | 跨册一致性与留痕，正常/预期路径（B764） | 未完成。尚缺完整原场景记录「按跨册对照完善合同，明确ReviewPackageDigest/TechnicalManifestDigest，版本化适配」。接续 WP05-21。 |
+| TC-ENG-REV-01-064 | 跨册一致性与留痕，异常/边界路径（B772） | 未完成。尚缺完整原场景记录「不标语义就把旧digest与技术hash比较，返回合同不明确/待定，不自动放行」。接续 WP05-21。 |
+| TC-ENG-REV-01-065 | 业务幂等与来源唯一性，并发两笔真实冻结。（B780） | SIMULATED 通过。`EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome`（fix-native）。 |
+| TC-ENG-REV-01-066 | 一致快照与防检查后变化，在最终检查与冻结提交间改变原生来源。（B788） | 未完成。尚缺完整原场景记录「冻结提交与资格撤销竞争，按确定的水位/仲裁协议拒绝或保留已成立基线与后续限制；禁止宣称无条件跨库原子」。建议新补充卡（Main 预检与最终使用点）。 |
+| TC-ENG-REV-01-067 | 持久冻结回执与部分失败，清理技术 Inbox 后重放长期业务回执。（B796） | 未完成。尚缺完整原场景记录「重放同一冻结来源，不产生第二基线；查询原业务身份或明确已归档，不把缺缓存当首次请求」。接续 WP05-21。 |
+| TC-ENG-REV-01-068 | 服务端权限与可见范围，撤权后按冻结原键查询。（B804） | SIMULATED 通过。`EngineeringBaseline_original_disclosure_enforces_actual_actor_tenant_scope_and_every_native_source_read`（fix-native）。 |
+| TC-ENG-REV-01-069 | 内容摘要协议与可验证清单，只更正评审评论并比较两种摘要。（B812） | 未完成。尚缺完整原场景记录「比较技术摘要与包级摘要，TechnicalManifestDigest保持；ReviewPackageDigest可变化但评审上下文明确，不互相替代」。建议新补充卡（Main 工程源与评审包双摘要）。 |
+| TC-ENG-REV-01-070 | 发布委托与唯一Owner，从 MES／REL 对已冻结未发布对象尝试量产。（B820） | SIMULATED 通过。`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`（fix-native）。 |
+| AC-PLM-FB01-001 | 计划已建但无试制许可 | 未完成。尚缺完整原场景记录「VER 已建计划但未获 REL 许可，实际验证制造门」。接续 WP05-22、WP05-32、WP08-03。 |
+| AC-PLM-FB01-002 | 变化通知不是复用决定 | 未完成。尚缺完整原场景记录「变化通知仍待逐要求复用评价」。接续 WP05-24。 |
+| AC-PLM-FB01-003 | 正常各段独立交接 | 未完成。尚缺完整原场景记录「联验 H42／43／44／46 的各段原事实」。接续 WP05-23、WP05-35、WP05-36。 |
+| AC-PLM-FB01-004 | 集合不是来源包 | 未完成。尚缺完整原场景记录「在冻结交接读回原需求包、成员与双候选／双摘要」。接续 WP05-21、建议新补充卡（Main ENG 原需求与完整技术清单交接）。 |
+| AC-PLM-FB01-005 | 新要求不覆盖在审版 | 未完成。尚缺完整原场景记录「新需求到达时保持在审输入的原版本」。接续 WP05-21。 |
+| AC-PLM-FB01-006 | 泛digest不能补双摘要 | 未完成。尚缺完整原场景记录「旧泛摘要经真实评审和冻结合同验其拒绝」。接续 WP05-21、建议新补充卡（Main 历史单摘要映射与冻结拒绝）。 |
+| AC-PLM-FB01-013 | 新规则不改旧Baseline | 未完成。尚缺完整原场景记录「旧基线的固定配置与新活动的现行配置独立解析」。接续 WP05-39。 |
+| AC-PLM-FB01-014 | MATCH无REL许可 | 未完成。尚缺完整原场景记录「配置匹配后仍须经过用途及制造准入」。接续 WP05-32、WP05-42。 |
+| AC-PLM-FB01-015 | 历史采用与当前受阻并存 | 未完成。尚缺完整原场景记录「旧采用回执和新活动限制须在同一工作台可查」。接续 WP05-35、WP05-36。 |
+| AC-PLM-FB01-025 | 采购成品的有据例外 | 沿用 WP05-11 已合并交付的 SIMULATED 原件。此处为采购成品的技术适用性，正式用途接续 WP05-32、WP05-42。 |
+| AC-PLM-FB01-026 | 自制工艺缺失不是例外 | 未完成。尚缺完整原场景记录「自制品缺工艺的检查门已覆盖；通过冻结入口重放才完成原场景」。建议新补充卡（Main 自制必需工艺冻结联验）。 |
+| AC-PLM-FB01-027 | 工具规格与实例分开 | 未完成。尚缺完整原场景记录「本卡区分固定技术规格和所选实物关联；正式冻结、未来实例实际使用及维护资格仍待验」。接续 WP05-32、WP05-42、WP10-36。 |
+
+### 四份交付的额外交接
+
+| 交接编号或段落 | 交出卡 | 本卡边界及未完成出口 |
+| --- | --- | --- |
+| AC-E02、PG04-A191 | WP05-11 | 两道工具工序及双 Role 在准确 CheckRun 通过，跨评审的冻结事务尚缺。建议新补充卡（Main ITER/OA 大原件登记、ENG 工具与冻结）；正式准入接续 WP05-32、WP05-42、WP10-36。 |
+| PG03-A020 | WP05-11 | 工序技术版本已进入准确检查。现场执行须使用已许可的冻结包，接续 WP08-01、WP08-03。 |
+| PG03-M004 | WP05-11 | 交接注明该现场异常由 WP08-08 承接，本次没有生成现场产出原件。 |
+| AC-CFG-004 | WP05-09、WP05-10 | 结构循环与未知项需在多层冻结门复验。建议新补充卡（Main BOM、工艺与工程冻结联合验收）。 |
+| AC-PLM-PG03-M007 | WP05-09、WP05-10 | 共同基线中逐产出的工单固定及后继规格改版后的旧产物回读尚缺真实 WO，接续 WP08-03、WP08-08。 |
+| AC-PLM-PG03-M008 | WP05-09、WP05-10 | 共同基线中逐产出的工单固定及后继规格改版后的旧产物回读尚缺真实 WO，接续 WP08-03、WP08-08。 |
+| AC-PLM-PG03-A016 | WP05-09、WP05-10 | 直接更改冻结物料结构及后继发生位置的完整原场景，建议新补充卡（Main 工程冻结与 BOM 权限）。 |
+| AC-PLM-PG04-A071 | WP05-09、WP05-10 | 结构循环与未知项需在多层冻结门复验。建议新补充卡（Main BOM、工艺与工程冻结联合验收）。 |
+| AC-PLM-PG04-A072 | WP05-09、WP05-10 | 结构循环与未知项需在多层冻结门复验。建议新补充卡（Main BOM、工艺与工程冻结联合验收）。 |
+| AC-PLM-PG03-M002 | WP05-10 | 旧批次名称须与已批准产出组共同复验，接续 WP08-08。 |
+| AC-PLM-PG03-A019 | WP05-10 | 受控工艺版本及工作现场准入仍需复验，接续 WP08-01、WP08-03。 |
+| WP05-06 工具参加 | WP05-11 | 技术输入、输出关系资格和准确工序随候选到达真实评审提交入口，发送前被 OA 大小门拒绝。大型原件跨 OA 的登记与最终冻结待联验，建议新补充卡（Main ITER/OA/工程基线）；现场用途接续 WP05-32、WP05-42。 |
+| WP05-10 制造与输出 | WP05-11 | 技术输入、输出关系资格和准确工序随候选到达真实评审提交入口，发送前被 OA 大小门拒绝。大型原件跨 OA 的登记与最终冻结待联验，建议新补充卡（Main ITER/OA/工程基线）；现场用途接续 WP05-32、WP05-42。 |
+| TC-PLM-ITER-01-007 | WP05-20 | 新品来源和未解析产品在设计前的拦截，建议新补充卡（Main 工程产品与 ITER 来源解析）。 |
+| TC-PLM-ITER-01-009 | WP05-20 | 多方案、风险及选择理由和真实父基线的三方处理未全程验证。接续 WP05-21、WP05-26。 |
+| TC-PLM-ITER-01-011 | WP05-20 | 准确图、物料与工艺在同轮的逐位置原件及动态引用拒绝需联验。建议新补充卡（Main 工程来源、ITER 与基线）；真实 WO 接续 WP08-03。 |
+| TC-PLM-ITER-01-012 | WP05-20 | 准确图、物料与工艺在同轮的逐位置原件及动态引用拒绝需联验。建议新补充卡（Main 工程来源、ITER 与基线）；真实 WO 接续 WP08-03。 |
+| TC-PLM-ITER-01-039 | WP05-20 | 多方案、风险及选择理由和真实父基线的三方处理未全程验证。接续 WP05-21、WP05-26。 |
+| TC-PLM-ITER-01-040 | WP05-20 | 多方案、风险及选择理由和真实父基线的三方处理未全程验证。接续 WP05-21、WP05-26。 |
+| TC-PLM-ITER-01-041 | WP05-20 | 冻结所有者可按原键取回事实，ITER 的 H41 请求、错误回执与迟到结果归并由 WP05-21 接续。 |
+| TC-PLM-ITER-01-042 | WP05-20 | 冻结所有者可按原键取回事实，ITER 的 H41 请求、错误回执与迟到结果归并由 WP05-21 接续。 |
+| TC-PLM-ITER-01-068 | WP05-20 | 准确图、物料与工艺在同轮的逐位置原件及动态引用拒绝需联验。建议新补充卡（Main 工程来源、ITER 与基线）；真实 WO 接续 WP08-03。 |
+| AC-PLM-ITER-01-005 | WP05-20 | 多方案、风险及选择理由和真实父基线的三方处理未全程验证。接续 WP05-21、WP05-26。 |
+| AC-PLM-ITER-01-006 | WP05-20 | 准确图、物料与工艺在同轮的逐位置原件及动态引用拒绝需联验。建议新补充卡（Main 工程来源、ITER 与基线）；真实 WO 接续 WP08-03。 |
+| AC-PLM-ITER-01-020 | WP05-20 | 多方案、风险及选择理由和真实父基线的三方处理未全程验证。接续 WP05-21、WP05-26。 |
+| AC-PLM-ITER-01-021 | WP05-20 | 冻结所有者可按原键取回事实，ITER 的 H41 请求、错误回执与迟到结果归并由 WP05-21 接续。 |
+| AC-PLM-ITER-01-028 | WP05-20 | 冻结所有者可按原键取回事实，ITER 的 H41 请求、错误回执与迟到结果归并由 WP05-21 接续。 |
+
+### ENG-REV-01 必需修订
+
+| 登记与方向 | 此轮观察及未完成出口 |
+| --- | --- |
+| DR-PE-HANDOFF-NAMESPACE::PE-HANDOFF-NAMESPACE-POS | 未完成。ENG 回执查询已在 Owner 出口验证。跨册 H41 的完整源、合同、版本及原键应用接续 WP05-21。 |
+| DR-PE-HANDOFF-NAMESPACE::PE-HANDOFF-NAMESPACE-NEG | 未完成。采购 H31 与 ENG H41 的跨册同号拒绝尚缺联测。建议新补充卡（Main 采购、ITER 及 ENG 交接合同），ITER 归并接续 WP05-21。 |
+| DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS | 未完成。重复主产品的实际生成位置在原 CheckRun 固定。大原件的真实评审回执和事务绑定待联验。建议新补充卡（Main ITER/OA 大原件准确引用、工程基线）。 |
+| DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG | 未完成。旧基线拒绝补造和映射层拒绝不符原件分别核验。带两个生成位置的已应用候选尚缺冻结事务失败的直接证据。建议新补充卡（Main ITER/OA 与工程冻结）。 |
+| DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-POS | 未完成。两道原生工序、工具技术与实物两份专业决定的源检查 PASS。待大原件协议登记后验证冻结提交与撤回竞争。建议新补充卡（Main ITER/OA、ENG 工具与冻结）。 |
+| DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-NEG | 未完成。原检查不合格的拒绝在 WP05-11 已有模拟证据，本卡仍缺已送审自制候选在最终冻结时撤回其中一方的组合。建议新补充卡（Main ENG 工具与冻结，依赖大原件协议）。 |
+| DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS | 未完成。完整角色 15 的实际专业采用及后验资格接续 WP05-32、WP05-42；实际工单快照接续 WP08-03。 |
+| DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG | 未完成。未核现场资格不能从委托/模拟回执升级为正式许可。完整专业角色边界及下游执行拒绝接续 WP05-32、WP05-42、WP08-03。 |
+
+## 交付边界与席位
+
+开工时确认的 6 项直接前置包含在 61 个已去重的直接、递归与拆分依赖中，各项均为 DONE。开工核实 origin 无同名任务分支与同卡 PR。复核的 origin/main 是 `9dab9909ffb71f7036b3092853b65eff2229bfc9`。涉及 1 个前向迁移，实施差异覆盖 29 个文件。DEV-2 的 WP11-02、FILE 提供者、Program.cs、原卡及 roadmap 没有文件差异。未触发 Actions。[本地工作流与路径核对](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-workflows.json>)。
+
+实现提交完成时 `git status --porcelain` 输出为空。实现提交相对任务基线的差异如下。包含本交付报告的最终 `git diff --stat origin/main...HEAD`、报告提交和工作树状态另存 [最终差异统计](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/handoff-stat.txt>)、[最终 Git 核对](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/handoff-git.json>)。
+
+```text
+.../OperationsAccessV1.EngineeringBaseline.cs      |   2 +-
+ .../Services/Mes/WorkOrderCreationOperationsV1.cs  |   2 +
+ CP6.Core/Services/Mes/WorkOrderService.Owner.cs    |  17 +-
+ .../Services/Plm/EngineeringBaselineContractV1.cs  |   4 +-
+ .../Plm/EngineeringBaselineOwnerV1.Release.cs      | 196 +++++++++++
+ .../Plm/EngineeringBaselineOwnerV1.Successor.cs    |  19 +-
+ .../Services/Plm/EngineeringBaselineOwnerV1.cs     |  89 ++++-
+ .../Services/Plm/EngineeringBaselineReleaseV1.cs   |  32 ++
+ .../Services/Plm/EngineeringBaselineStoreV1.cs     |  25 +-
+ .../Services/Plm/EngineeringSourceCheckService.cs  |   8 +-
+ .../Services/Plm/IterationReviewOwnerV1.Freeze.cs  |   2 +-
+ CP6.Entity/DTOs/Mes/WorkOrderDto.cs                |   6 +
+ .../20261129232500_EngineeringReleaseIntents.cs    |  80 +++++
+ .../Erp/EngineeringBaselinePostgreSqlTests.cs      |   8 +-
+ .../EngineeringOutputRelationsPostgreSqlTests.cs   |  15 +-
+ .../Erp/EngineeringSourceCheckPostgreSqlTests.cs   |   3 +-
+ CP6.Tests/Erp/IterationCandidatePostgreSqlTests.cs |   3 +-
+ .../IterationReviewApplicationPostgreSqlTests.cs   |   4 +-
+ CP6.Tests/Erp/IterationReviewPostgreSqlTests.cs    |  19 +-
+ CP6.Tests/Erp/UomProfileOwnerPostgreSqlTests.cs    |   6 +-
+ CP6.Tests/Erp/Wp0511SourceCheckPostgreSqlTests.cs  |  12 +-
+ .../Erp/Wp0512EngineeringFreezePostgreSqlTests.cs  | 361 +++++++++++++++++++++
+ CP6.Tests/Erp/Wp0519ReworkPostgreSqlTests.cs       |   3 +-
+ .../Plm/EngineeringBaselinesController.cs          |  24 ++
+ cp6.web/src/api/plm/engineeringBaselines.ts        |  22 +-
+ cp6.web/src/auth/baselineRecovery.ts               |  25 +-
+ .../src/views/plm/EngineeringBaselinesView.spec.ts |  77 ++++-
+ cp6.web/src/views/plm/EngineeringBaselinesView.vue |  95 +++++-
+ docs/development/evidence/WP05-12/DELIVERY.md      |  47 +++
+ 29 files changed, 1119 insertions(+), 87 deletions(-)
+```
+
+截至 2026-11-30 01:32:20 UTC，从 DEV-1 登记起累计 8,115 秒。席位登记为 CP6:WP05-12 active，本地分支 codex/wp05-12 保留；没有推送、PR 或 finish。所有本轮测试实例已停机，C 盘临时目录已回收。[实例、监听与回收核验](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/cleanup.json>)、[席位登记](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/seat-handoff.json>)。结果原件保存在 [本轮证据目录内的逐项状态](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/assessment-status.json>)。
+
+WP05-12 BLOCKED: 内部制造候选的完整技术引用超过 OA 快照上限，等待登记可验证的大原件协议。
