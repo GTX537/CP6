@@ -121,9 +121,10 @@ internal static partial class EngineeringDeviationRules
     {
         var decision = state.Accepted;
         var p = decision?.Policy.Proposal;
-        var matches = p is { Kind: "DEVIATION" } && p.Scope == scope && !state.Stopped
-            && decision!.EffectiveFrom <= now && now < p.Until && state.Balance is { } balance
+        var effective = !state.Stopped && decision?.EffectiveFrom <= now && now < p?.Until;
+        var matches = effective && p is { Kind: "DEVIATION" } && p.Scope == scope && state.Balance is { } balance
             && decimal.Parse(balance, CultureInfo.InvariantCulture) > 0;
-        return new(matches, "INDEPENDENT_AUTHORIZATION_REQUIRED", false);
+        return new(matches, "INDEPENDENT_AUTHORIZATION_REQUIRED", false,
+            effective ? decision!.Policy.Number : null, effective ? state.Balance : null);
     }
 }

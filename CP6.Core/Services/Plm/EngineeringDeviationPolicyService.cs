@@ -127,7 +127,23 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
             var row = await Scopes().SingleOrDefaultAsync(s => s.Id == id, t);
             RequireObject(q, row);
             await RequireSource(a, row!.Source, t);
-            return Assess(await State(id, null, t), scope, DateTimeOffset.UtcNow);
+            var latest = await State(id, null, t);
+            var now = DateTimeOffset.UtcNow;
+            if (!latest.Stopped && latest.Accepted?.EffectiveFrom > now)
+            {
+                // 后继获批但尚未生效。沿原谱系取最近已生效的决定，遇到停止即止。
+                var previous = await db.Database.SqlQuery<byte[]>($"""
+                    SELECT v.snapshot AS "Value" FROM cp6_main_owner_v1.deviation_versions v
+                    CROSS JOIN LATERAL (SELECT convert_from(v.snapshot,'UTF8')::jsonb AS body) event
+                    WHERE v.tenant_id={db.CurrentTenantId} AND v.scope_id={id} AND v.version<{latest.Version}
+                      AND (body->>'LastEvent'='STOP' OR (body->>'LastEvent'='ACCEPT'
+                        AND (body->'Accepted'->>'EffectiveFrom')::timestamptz<={now}))
+                    ORDER BY v.version DESC LIMIT 1
+                    """).SingleOrDefaultAsync(t);
+                if (previous is not null)
+                    latest = JsonSerializer.Deserialize<DeviationPolicyState>(previous) ?? throw Fail("DEV_ORIGINAL_UNAVAILABLE", 503);
+            }
+            return Assess(latest, scope, now);
         }, ct);
 
     private Task Hold(string key, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -135,7 +151,7 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
         """, ct);
 
     private async Task<DeviationReceipt> Original(OperationsOwnerV1.Authority q, OperationsAccessV1 access, MainOwnerOperationJournalV1.Original o,
-        byte[]? input, CancellationToken ct)
+        Guid operationId, byte[]? input, CancellationToken ct)
     {
         if (o.Actor != q.Actor.UserId || o.Contract != Contract) throw Fail("ORIGINAL_OPERATION_FORBIDDEN", 403);
         if (o.State == "CLOSED") throw Fail("ORIGINAL_OPERATION_CLOSED", 409);
@@ -145,7 +161,13 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
         RequireObject(q, row);
         await RequireSource(access, row!.Source, ct);
         if (input != null && !MainOwnerOperationJournalV1.Matches(o, input)) throw Fail("REQUEST_KEY_CONFLICT", 409);
-        return JsonSerializer.Deserialize<DeviationReceipt>(o.Result) ?? throw Fail("DEV_ORIGINAL_UNAVAILABLE", 503);
+        var result = JsonSerializer.Deserialize<DeviationReceipt>(o.Result);
+        if (o.State != "COMMITTED" || result is null || result.OperationId != operationId || result.ScopeId != id
+            || !await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_main_owner_v1.deviation_versions
+                    WHERE tenant_id={db.CurrentTenantId} AND scope_id={id} AND operation_id={operationId} AND version={result.Version}) AS "Value"
+                """).SingleAsync(ct)) throw Fail("DEV_ORIGINAL_UNAVAILABLE", 503);
+        return result;
     }
 
     public Task<DeviationReceipt> Command(DeviationCommand command, CancellationToken ct)
@@ -157,7 +179,7 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
             await Hold("operation/" + command.OperationId, t);
             var journal = new MainOwnerOperationJournalV1(db);
             var original = await journal.Read(Journal, command.OperationId, t);
-            if (original != null) return await Original(q, access, original, input, t);
+            if (original != null) return await Original(q, access, original, command.OperationId, input, t);
             var writer = await owner.AuthorityAsync(Resource, Permission(command.Action), t);
             FieldsFor(writer, true);
             access.Authorities.Add(writer);
@@ -218,7 +240,7 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
             if (o is not null)
             {
                 if (o.Actor != a.ActorId || o.Contract != Contract) throw Fail("ORIGINAL_OPERATION_FORBIDDEN", 403);
-                if (o.State != "CLOSED") return new DeviationOperation("COMMITTED", await Original(q, a, o, null, t));
+                if (o.State != "CLOSED") return new DeviationOperation("COMMITTED", await Original(q, a, o, id, null, t));
                 if (o.Objects.Length != 2) throw Fail("DEV_ORIGINAL_UNAVAILABLE", 503);
                 var target = o.Objects[0];
                 var existing = await Scopes().SingleOrDefaultAsync(s => s.Id == target, t);

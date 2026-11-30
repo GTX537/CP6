@@ -27,7 +27,7 @@ const proposal = ref(blankProposal()), meter = ref(blankMeter()), measure = ref(
 const verdict = ref('SUPPORTED'), evidence = ref(''), evidenceVersion = ref(''), used = ref(''), held = ref(''), reason = ref('')
 const selected = ref(''), history = ref<number>(), historical = ref(false), compare = ref(blankScope()), applicability = ref('')
 const status = ref(''), pending = ref(false), busy = ref(false)
-let epoch = 0, selection = 0
+let epoch = 0, selection = 0, assessment = 0
 const canRead = computed(() => has('query') && permissions.has('plm-engineering-revision:query'))
 const policy = computed(() => current.value?.pending ?? current.value?.accepted?.policy ?? current.value?.rejected?.policy)
 function eligible(a: Action) {
@@ -147,7 +147,9 @@ async function submit() {
       const p = proposal.value
       const body = { operationId: op, scopeId: id, expectedVersion: original?.version ?? 0, action: a, reason: reason.value,
         proposal: a === 'PROPOSE' ? { ...p, meter: measure.value ? meter.value : null, total: p.total || null,
-          from: instant('from'), until: instant('until'), occurredAt: instant('occurredAt'), discoveredAt: instant('discoveredAt') } : null,
+          nonconformance: p.kind === 'CONCESSION' ? p.nonconformance : null,
+          from: instant('from'), until: instant('until'), occurredAt: p.kind === 'CONCESSION' ? instant('occurredAt') : null,
+          discoveredAt: p.kind === 'CONCESSION' ? instant('discoveredAt') : null } : null,
         opinion: ['CUSTOMER','QUALITY','ENGINEERING'].includes(a) ? { verdict: verdict.value, evidence: evidence.value, evidenceVersion: evidenceVersion.value } : null,
         opening: a === 'OPENING' ? { used: used.value, held: held.value, evidence: evidence.value, evidenceVersion: evidenceVersion.value } : null }
       const originalKey = { operationId: op, scopeId: id, sourceId: a === 'PROPOSE' ? proposal.value.scope.sourceId : policy.value!.proposal.scope.sourceId, version: body.expectedVersion + 1, action: a }
@@ -161,11 +163,18 @@ async function submit() {
   finally { if (e === epoch) { pending.value = !!localStorage.getItem(k); busy.value = false } }
 }
 async function assess() {
-  const e = epoch, n = selection, stamp = identityStamp()
-  try { const r = await deviation.assess(selected.value, compare.value); check(e, stamp)
-    if (selection === n) applicability.value = r.devScopeMatches ? 'DEV 范围相符，仍需独立 REL 用途许可。' : '当前 DEV 范围或效力不满足。'
-  } catch (error) { if (e === epoch) status.value = message(error) }
+  const e = epoch, n = selection, request = ++assessment, stamp = identityStamp()
+  applicability.value = ''
+  try {
+    const r = await deviation.assess(selected.value, { ...compare.value })
+    check(e, stamp)
+    if (n !== selection || request !== assessment) return
+    applicability.value = r.devScopeMatches
+      ? '匹配生效政策 ' + r.effectivePolicyNumber + '，余额 ' + r.effectiveBalance + '，仍需独立 REL 用途许可。'
+      : '当前 DEV 范围或效力不满足。'
+  } catch (error) { if (e === epoch && n === selection && request === assessment) status.value = message(error) }
 }
+watch(compare, () => { ++assessment; applicability.value = '' }, { deep: true, flush: 'sync' })
 function lookup(close: boolean) { const e = epoch; void recover(close).catch(error => { if (e === epoch) status.value = message(error) }) }
 const events = [AUTH_EVENT, 'cp6-workspace-authority-changed']
 function storage(e: StorageEvent) { if (e.key?.startsWith('cp6_deviation_v1:') || e.key?.startsWith('cp6_auth') || !e.key) void refresh() }
@@ -192,7 +201,7 @@ onBeforeUnmount(() => { ++epoch; for (const ev of events) window.removeEventList
         <button :disabled="!history" @click="load(selected, history)">读历史</button> <button @click="load(selected)">读当前</button>
         <p>本版办理　{{ current.lastActor }} · {{ current.recordedAt }} · {{ current.lastReason }}</p>
         <p>已接受政策 {{ current.accepted?.policy.number ?? '无' }} · 待审政策 {{ current.pending?.number ?? '无' }} · 最近拒绝政策 {{ current.rejected?.policy.number ?? '无' }} · {{ current.stopped ? '已停止新用' : '按决定和期限核验' }}</p>
-        <p>已用 U {{ current.exposure?.opening.used ?? '未知' }} · 未结 H {{ current.exposure?.opening.held ?? '未知' }} · 余额 {{ current.balance ?? '未知' }}</p>
+        <p>已用 U {{ current.exposure?.opening.used ?? '未知' }} · 未结 H {{ current.exposure?.opening.held ?? '未知' }} · 已批准版余额 {{ current.balance ?? '未知' }}</p>
         <p v-if="current.accepted">接受决定　{{ current.accepted.decider }} · {{ current.accepted.decidedAt }} · {{ current.accepted.reason }} · 实际生效起点 {{ current.accepted.effectiveFrom }}</p>
         <p v-if="current.rejected">拒绝决定　{{ current.rejected.decider }} · {{ current.rejected.decidedAt }} · {{ current.rejected.reason }}</p>
         <p v-if="current.exposure">原计量依据　{{ current.exposure.opening.evidence }} · {{ current.exposure.opening.evidenceVersion }} · {{ current.exposure.actorId }}</p>
@@ -206,7 +215,7 @@ onBeforeUnmount(() => { ++epoch; for (const ev of events) window.removeEventList
           <p v-for="v in entry!.assessments" :key="v.discipline">{{ disciplines[v.discipline] }} · {{ verdicts[v.opinion.verdict] }} · {{ v.actorId }} · {{ v.opinion.evidence }} · {{ v.opinion.evidenceVersion }}</p>
         </details>
         <details v-if="!historical"><summary>核对当前用途范围</summary>
-          <label v-for="(label, k) in scopeFields" :key="k">{{ label }}<input v-model="compare[k]" @input="applicability = ''"></label>
+          <label v-for="(label, k) in scopeFields" :key="k">{{ label }}<input v-model="compare[k]"></label>
           <button @click="assess">核对 DEV 范围</button> {{ applicability }}
         </details>
       </section>

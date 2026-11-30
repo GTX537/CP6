@@ -34,5 +34,5 @@ export const deviation = {
   read: (id: string, version?: number) => get<DevState>('/' + encodeURIComponent(id) + (version ? '?version=' + version : '')),
   command: (body: unknown) => post<DevReceipt>('/commands', body),
   operation: (id: string, close?: { scopeId: string; sourceId: string; action: string }) => close ? post<DevOperation>('/operations/' + encodeURIComponent(id) + '/close', close) : get<DevOperation>('/operations/' + encodeURIComponent(id)),
-  assess: (id: string, scope: DevScope) => post<{ devScopeMatches: boolean; executionAuthorized: false }>('/' + encodeURIComponent(id) + '/applicability', scope)
+  assess: (id: string, scope: DevScope) => post<{ devScopeMatches: boolean; executionAuthorized: false; effectivePolicyNumber: number | null; effectiveBalance: string | null }>('/' + encodeURIComponent(id) + '/applicability', scope)
 }

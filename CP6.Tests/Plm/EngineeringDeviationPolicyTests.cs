@@ -66,24 +66,33 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         const string login="deviation_policy_business";
         var credential=Guid.NewGuid().ToString("N");
         // 前滚之前登记既有原命令读写角色。业务来源仅给当前 IAM 查询所用的表级读取。
-        await h.Db.Database.ExecuteSqlRawAsync($"""
-            CREATE ROLE {login} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{credential}';
-            GRANT USAGE ON SCHEMA cp6_authentication_v1,cp6_scope_authorization_v1,cp6_platform_admin_guard_v1,cp6_main_owner_v1,cp6_engineering_revision_v1 TO {login};
-            GRANT SELECT ON public."Sys_Tenants",public."Sys_Users",public."Sys_Roles",public."Sys_UserRole",
-              public."Sys_RoleMenus",public."Sys_Menus",public."Sys_MenuAction",public."Sys_RoleAction",public."Sys_RoleDataScope",
-              public."Sys_RoleFieldPerm",public."Sys_Dept",cp6_authentication_v1.identity_admission_revisions,
-              cp6_scope_authorization_v1.environment,cp6_scope_authorization_v1.fences,cp6_platform_admin_guard_v1.root TO {login};
-            GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO {login};
-            GRANT UPDATE(epoch) ON cp6_scope_authorization_v1.fences TO {login};
-            GRANT EXECUTE ON FUNCTION cp6_authentication_v1.acquire(),cp6_platform_admin_guard_v1.acquire(),
-              cp6_scope_authorization_v1.writers_ready() TO {login};
-            GRANT SELECT ON cp6_engineering_revision_v1.heads,cp6_engineering_revision_v1.working_versions TO {login};
-            GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO {login};
-            """);
+        await using (var grant = await h.Db.Database.BeginTransactionAsync())
+        {
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT set_config('cp6_sim.deviation_password',{credential},true);
+                DO $role$
+                BEGIN
+                  EXECUTE format('CREATE ROLE deviation_policy_business LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L',
+                    current_setting('cp6_sim.deviation_password'));
+                END $role$;
+                GRANT USAGE ON SCHEMA cp6_authentication_v1,cp6_scope_authorization_v1,cp6_platform_admin_guard_v1,cp6_main_owner_v1,cp6_engineering_revision_v1 TO deviation_policy_business;
+                GRANT SELECT ON public."Sys_Tenants",public."Sys_Users",public."Sys_Roles",public."Sys_UserRole",
+                  public."Sys_RoleMenus",public."Sys_Menus",public."Sys_MenuAction",public."Sys_RoleAction",public."Sys_RoleDataScope",
+                  public."Sys_RoleFieldPerm",public."Sys_Dept",cp6_authentication_v1.identity_admission_revisions,
+                  cp6_scope_authorization_v1.environment,cp6_scope_authorization_v1.fences,cp6_platform_admin_guard_v1.root TO deviation_policy_business;
+                GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO deviation_policy_business;
+                GRANT UPDATE(epoch) ON cp6_scope_authorization_v1.fences TO deviation_policy_business;
+                GRANT EXECUTE ON FUNCTION cp6_authentication_v1.acquire(),cp6_platform_admin_guard_v1.acquire(),
+                  cp6_scope_authorization_v1.writers_ready() TO deviation_policy_business;
+                GRANT SELECT ON cp6_engineering_revision_v1.heads,cp6_engineering_revision_v1.working_versions TO deviation_policy_business;
+                GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO deviation_policy_business;
+                """);
+            await grant.CommitAsync();
+        }
         await RegisterScope(h);
         var sourceBefore=await DevProposal(h);
         Task<string> OriginalDigest() => h.Db.Database.SqlQuery<string>($"""
-            SELECT body_digest AS "Value" FROM cp6_engineering_revision_v1.working_versions
+            SELECT encode(sha256(body_bytes),'hex') AS "Value" FROM cp6_engineering_revision_v1.working_versions
             WHERE tenant_id={h.Tenant} AND revision_id={sourceBefore.Scope.SourceId} AND revision=1
             """).SingleAsync();
         var before = await OriginalDigest();
@@ -142,7 +151,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.False(result.DevScopeMatches); Assert.False(result.ExecutionAuthorized);
         }
         await DevSend(owner,scope,5,"PROPOSE",p with { Application="申请二",Total="12",Until=p.Until!.Value.AddDays(2) });
-        Assert.Equal("4",(await owner.Read(scope,null,default)).Balance);
+        var draft=await owner.Read(scope,null,default);
+        Assert.Equal("4",draft.Balance); Assert.Equal(opening,draft.Exposure!.Opening);
+        Assert.Equal(p.Until,draft.Accepted!.Policy.Proposal.Until);
+        Assert.Equal(p.Until!.Value.AddDays(2),draft.Pending!.Proposal.Until);
+        // 即使在迁移属主会话，原接受版本的截止也无法原地延后。
+        var mutation=await Assert.ThrowsAsync<Npgsql.PostgresException>(()=>h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.deviation_versions
+            SET snapshot=convert_to(jsonb_set(convert_from(snapshot,'UTF8')::jsonb,
+              ARRAY['Accepted','Policy','Proposal','Until'],to_jsonb(CAST({p.Until.Value.AddDays(2)} AS timestamptz)))::text,'UTF8')
+            WHERE tenant_id={h.Tenant} AND scope_id={scope} AND version=5
+            """));
+        Assert.Equal("23514",mutation.SqlState);
+        Assert.Equal(p.Until,(await owner.Read(scope,5,default)).Accepted!.Policy.Proposal.Until);
         await ReviewAndAccept(6);
         var successor = await owner.Read(scope,9,default);
         Assert.Equal("6",successor.Balance);
@@ -162,6 +183,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await DevSend(eng,scope,15,"REJECT");
         Assert.Equal(3,(await owner.Read(scope,16,default)).Accepted!.Policy.Number);
         Assert.Equal(4,(await owner.Read(scope,16,default)).Rejected!.Policy.Number);
+
+        // 同一永久谱系上同时存在当前有效政策与获批将来窗口，实际新用按有效窗口判断。
+        var now = DateTimeOffset.UtcNow;
+        await DevSend(owner,scope,16,"PROPOSE",p with { Application="恢复",Total="12" });
+        await ReviewAndAccept(17);
+        var future = p with { Application="下一窗口",From=now.AddDays(2),Until=now.AddDays(3),
+            Scope=p.Scope with {Purpose="未来用途"}, Total="20" };
+        await DevSend(owner,scope,20,"PROPOSE",future);
+        await ReviewAndAccept(21);
+        var current = await owner.Applicability(scope,p.Scope,default);
+        Assert.True(current.DevScopeMatches); Assert.Equal(5,current.EffectivePolicyNumber); Assert.Equal("6",current.EffectiveBalance);
+        Assert.False((await owner.Applicability(scope,future.Scope,default)).DevScopeMatches);
+        await DevSend(owner,scope,24,"STOP");
+        await DevSend(owner,scope,25,"PROPOSE",future with { Application="停止后的将来窗口" });
+        await ReviewAndAccept(26);
+        var gap = await owner.Applicability(scope,p.Scope,default);
+        Assert.False(gap.DevScopeMatches); Assert.Null(gap.EffectivePolicyNumber); Assert.Null(gap.EffectiveBalance);
     }
 
     [CurrentPermissionPostgresFact]
@@ -171,7 +209,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var owner=DevOwner(h);var engineering=DevOwner(DecisionActor(h,e));var quality=DevOwner(DecisionActor(h,q));
         var scope=Guid.NewGuid();var when=DateTimeOffset.UtcNow.AddDays(-3);
         var p=(await DevProposal(h)) with { Kind="CONCESSION",Nonconformance="NCR-003",OccurredAt=when,DiscoveredAt=when.AddHours(2) };
-        await DevSend(owner,scope,0,"PROPOSE",p with { Meter=null,Total=null,Until=null });
+        await DevSend(owner,scope,0,"PROPOSE",p with { Meter=null,Total="10" });
         Assert.Equal("DEV_POLICY_BASIS_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>DevSend(quality,scope,1,"ACCEPT"))).Message);
         await DevSend(quality,scope,1,"REJECT");
         var first=await DevSend(owner,scope,2,"PROPOSE",p);
@@ -194,6 +232,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var applicability=await owner.Applicability(scope,p.Scope,default);
         Assert.False(applicability.DevScopeMatches);Assert.False(applicability.ExecutionAuthorized);
         Assert.Empty(await h.Db.Wf_FlowInstances.AsNoTracking().Where(i=>i.BizType=="PLM_DEV_DECISION").ToListAsync());
+        await DevSend(owner,scope,11,"PROPOSE",p with {Application="未定截止",Until=null});
+        await DevSend(quality,scope,12,"QUALITY",opinion:yes);
+        await DevSend(engineering,scope,13,"ENGINEERING",opinion:yes);
+        Assert.Equal("DEV_POLICY_BASIS_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>DevSend(quality,scope,14,"ACCEPT"))).Message);
+        await DevSend(quality,scope,14,"REJECT");
+        await DevSend(owner,scope,15,"PROPOSE",p with { Application="客户条件续期",Until=p.Until!.Value.AddDays(3),RequiresCustomer=true });
+        var draft=await owner.Read(scope,null,default);
+        Assert.Equal(p.Until,draft.Accepted!.Policy.Proposal.Until);
+        Assert.Equal(p.Until.Value.AddDays(3),draft.Pending!.Proposal.Until);
+        Assert.Equal(draft.Accepted.Policy.Number,actual.Policy.Number);
+        await DevSend(quality,scope,16,"QUALITY",opinion:yes);
+        await DevSend(engineering,scope,17,"ENGINEERING",opinion:yes);
+        Assert.Equal("DEV_PROFESSIONAL_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>DevSend(quality,scope,18,"ACCEPT"))).Message);
+        var customer=Guid.NewGuid();
+        h.Db.Sys_Users.Add(new(){Id=customer,UserName="模拟客户确认人",Password="SIMULATED",RoleId=72});
+        await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
+        await DevSend(DevOwner(DecisionActor(h,customer)),scope,18,"CUSTOMER",opinion:new("SUPPORTED","客户确认单","9"));
+        await DevSend(quality,scope,19,"ACCEPT");
+        var renewed=(await owner.Read(scope,null,default)).Accepted!;
+        Assert.Equal(p.Until.Value.AddDays(3),renewed.Policy.Proposal.Until);
+        Assert.Contains(renewed.Policy.Assessments,a=>a.ActorId==customer && a.Opinion.EvidenceVersion=="9");
         var menu=await h.Db.Sys_Menus.SingleAsync(m=>m.MenuKey==DevResource);
         await h.Db.Sys_RoleActions.Where(a=>a.MenuId==menu.MenuId && a.ActionCode=="query").ExecuteDeleteAsync();
         Assert.Equal(403,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.Operation(first.OperationId,null,default))).Status);
@@ -264,6 +323,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Proposal=p with {Scope=p.Scope with {SourceDigest=new string('0',64)}} },default));
         Assert.Empty(await owner.List(1,default));
         var receipt=await owner.Command(cmd,default);
+        // 模拟恢复时只拿到共同日志，缺少专业 Owner 的对应版本。不得返回已提交回执。
+        var incomplete=cmd with { OperationId=Guid.NewGuid() };
+        await using (var tx=await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted))
+        {
+            await new MainOwnerOperationJournalV1(h.Db).Store("Main.Plm.Deviation.v1","Main.Plm.Deviation.commands.v1",
+                incomplete.OperationId,h.User,MainOwnerOperationJournalV1.Encode(incomplete),
+                receipt with {OperationId=incomplete.OperationId},[scope],new { source="SIMULATED" },default);
+            await tx.CommitAsync();
+        }
+        Assert.Equal("DEV_ORIGINAL_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.Operation(incomplete.OperationId,null,default))).Message);
         var peer=DevOwner(DecisionActor(h,reviewer));
         await h.Db.Sys_RoleDataScopes.Where(r=>r.ResourceKey=="plm-engineering-revision")
             .ExecuteUpdateAsync(s=>s.SetProperty(r=>r.ScopeType,1));

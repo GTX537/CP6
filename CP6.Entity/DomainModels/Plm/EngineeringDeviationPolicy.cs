@@ -39,4 +39,4 @@ public sealed record DeviationReceipt(Guid OperationId, Guid ScopeId, int Versio
 public sealed record DeviationClose(Guid ScopeId, Guid SourceId, string Action);
 public sealed record DeviationOperation(string State, DeviationReceipt? Result = null);
 public sealed record DeviationSession(Guid EnvironmentId, Guid TenantId, Guid ActorId, string AuthorityVersion, bool FieldsWritable);
-public sealed record DeviationApplicability(bool DevScopeMatches, string RelStatus, bool ExecutionAuthorized);
+public sealed record DeviationApplicability(bool DevScopeMatches, string RelStatus, bool ExecutionAuthorized, int? EffectivePolicyNumber, string? EffectiveBalance);
