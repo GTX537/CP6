@@ -31,11 +31,15 @@ public sealed partial class GlAccountWorkflowOwnerV1
         RequireAction(frame.Actor,"view");
         RequireDisclosure(frame.Actor);
         await store.Root(frame.Id,use.RootId,ct);
-        var version=await store.Version(frame.Id,use.RootId,use.VersionId,ct);
-        if (version.Content is not SupplierBankVersionV1 bank || use.SupplierBpId!=bank.SupplierBpId ||
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_fin_gl_v1.versions WHERE tenant_id={db.CurrentTenantId}
+              AND ledger_id={frame.Id} AND root_id={use.RootId} AND id={use.VersionId}) AS "Value"
+            """).SingleAsync(ct)) throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        var bank=(SupplierBankVersionV1)(await store.Version(frame.Id,use.RootId,use.VersionId,ct)).Content;
+        await RequireBankObjects(frame,bank,ct);
+        if (use.SupplierBpId!=bank.SupplierBpId ||
             use.BeneficiaryBpId!=bank.BeneficiaryBpId || use.Purpose!=bank.Purpose || use.Currency!=bank.Currency)
             throw Error("BANK_USE_DENIED",422);
-        await RequireBankObjects(frame,bank,ct);
     }
 
     public Task<object> BeginBankQuery(Guid context, Guid operation, BankUseQueryV1 use,

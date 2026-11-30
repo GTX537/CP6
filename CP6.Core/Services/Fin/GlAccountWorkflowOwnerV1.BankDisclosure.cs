@@ -141,9 +141,11 @@ public sealed partial class GlAccountWorkflowOwnerV1
         var root = await store.Root(frame.Id,input.RootId,ct);
         var day = frame.Ledger.BusinessDate;
         var piece = (await Graph(frame,ct)).Current(root.Id,day);
+        var visible=piece?.Content as SupplierBankVersionV1 ??
+            (SupplierBankVersionV1)(await ReadSubject(frame,root.Id,ct)).Version.Content;
+        await RequireBankObjects(frame,visible,ct);
         if (root.ControlState != "ENABLED" || piece?.Content is not SupplierBankVersionV1 bank ||
             piece.Segment.VersionId != input.VersionId) throw Error("BANK_VERSION_NOT_CURRENT",422);
-        await RequireBankObjects(frame,bank,ct);
         if (input.Purpose != bank.Purpose || input.Currency != bank.Currency || input.SupplierBpId != bank.SupplierBpId ||
             input.BeneficiaryBpId != bank.BeneficiaryBpId) throw Error("BANK_USE_DENIED",422);
         var until = day.AddDays(1);

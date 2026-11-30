@@ -166,6 +166,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
                     catch (OrderPriceCorrectionException error) when (error.Status == 404) { continue; }
                     visible.Add(revision);
                 }
+                if (visible.Count==0) throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
                 return visible;
             }
             return revisions;

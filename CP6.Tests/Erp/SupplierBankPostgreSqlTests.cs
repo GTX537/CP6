@@ -357,6 +357,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.False(safe.TryGetProperty("secretId",out _)); Masked(redacted,number);
         h.Db.Sys_RoleFieldPerms.Remove(proofField);
         await h.Db.SaveChangesAsync();
+        async Task BaseVisible(bool visible)
+        {
+            await using var tx=await h.Db.Database.BeginTransactionAsync();
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT main_bp.lock_use_scope({h.Tenant},'SIM-LEGAL',true);
+                UPDATE main_bp.base_grants SET can_read={visible},can_write={visible}
+                  WHERE tenant_id={h.Tenant} AND legal_entity_key='SIM-LEGAL' AND base_cd='BPA' AND role_id=72
+                """);
+            await tx.CommitAsync();
+        }
+        await BaseVisible(false);
+        Assert.Empty((await maker.Read("/roots")).GetProperty("rows").EnumerateArray());
+        foreach (var suffix in new[]{"/commands/"+op,$"/roots/{root}/revisions",$"/queries/{queryTwo}"})
+        {
+            using var rejected=await maker.Send(HttpMethod.Get,suffix);
+            Assert.Equal(HttpStatusCode.NotFound,rejected.StatusCode);
+        }
+        await GlReject(maker,"/selection",Use(version,supplier),HttpStatusCode.NotFound,"NOT_FOUND_OR_NOT_VISIBLE");
+        await GlReject(maker,"/queries",new {operationRef=Guid.NewGuid(),use=Use(version,payee)},HttpStatusCode.NotFound,"NOT_FOUND_OR_NOT_VISIBLE");
+        await GlReject(maker,"/exports/pages",new {ticket,page=0},HttpStatusCode.PreconditionFailed,"EXPORT_STALE");
+        await BaseVisible(true);
         var history=await maker.Read($"/roots/{root}/revisions");
         var last=history.EnumerateArray().First(x=>x.GetProperty("state").GetString()=="RELEASED");
         var historyPath=$"/roots/{root}/history?proposalId={last.GetProperty("proposalId").GetGuid()}&revision={last.GetProperty("revision").GetInt64()}";
