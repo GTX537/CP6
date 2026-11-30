@@ -44,7 +44,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command=IterationSubmit(f with{Context=context});
         Assert.Equal("ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.SubmitAsync(id,context.Etag,command))).Message);
         Assert.Equal(f.Context.Iteration.OriginalJson,(await Iterations(h,f.Files).ReadAsync(id)).OriginalJson);
-        Assert.Equal("UNKNOWN",(await owner.OperationAsync(command.OperationId,false)).State);
+        var original = await owner.OperationAsync(command.OperationId, false);
+        Assert.Equal(command.OperationId, original.OperationId);
+        Assert.Equal("REJECTED", original.State);
+        Assert.Equal("ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE", original.ErrorCode);
+        Assert.Equal(id, original.IterationId);
+        Assert.Null(original.Result);
         Assert.Empty((await owner.ContextAsync(id)).Submissions);
         Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM cp6_iteration_review_v1.outbox WHERE tenant_id={h.Tenant}").SingleAsync());
     }
