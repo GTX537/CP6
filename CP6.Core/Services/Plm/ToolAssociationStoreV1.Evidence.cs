@@ -18,7 +18,7 @@ internal sealed partial class ToolAssociationStoreV1
 
     private async Task FenceEvidence(bool write, CancellationToken ct)
     {
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_tool_association_v1.rounds,cp6_tool_association_v1.native_evidence,"
+        await EngineeringBaselineSourceFenceV1.Lock(db, "tool_association", "LOCK TABLE cp6_tool_association_v1.rounds,cp6_tool_association_v1.native_evidence,"
             + "cp6_tool_association_v1.evidence_inbox,cp6_tool_association_v1.applications "
             + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
         if (!await db.Database.SqlQueryRaw<bool>("""

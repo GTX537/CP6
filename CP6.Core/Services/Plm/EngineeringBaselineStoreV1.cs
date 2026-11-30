@@ -28,7 +28,9 @@ internal sealed class EngineeringBaselineStoreV1(CP6Context db,Guid environment)
         || ready && !ReferenceEquals(fenced,db.Database.CurrentTransaction))throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);}
     internal async Task Fence(bool write,CancellationToken ct)
     {
-        Transaction(false);await new EngineeringRevisionStoreV1(db).Fence(write,ct);
+        Transaction(false);
+        if (!EngineeringBaselineSourceFenceV1.Active(db))
+            await new EngineeringRevisionStoreV1(db).Fence(write, ct);
         // 新旧原件与委托写入触发器使用同一环境／租户锁；读者只需对原表有 SELECT 权限。
         SupportsRelease = await db.Database.SqlQueryRaw<bool>("SELECT to_regclass('cp6_engineering_baseline_v1.release_intents') IS NOT NULL AS \"Value\"").SingleAsync(ct);
         if (SupportsRelease)

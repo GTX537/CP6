@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Plm;
 using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -21,8 +22,8 @@ internal sealed class PlateMoldSourceStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"T_PlateMold\" IN SHARE MODE", ct);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_plate_mold_source_v1.heads,cp6_plate_mold_source_v1.versions IN SHARE MODE", ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "plate", "LOCK TABLE public.\"T_PlateMold\" IN SHARE MODE", ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "plate", "LOCK TABLE cp6_plate_mold_source_v1.heads,cp6_plate_mold_source_v1.versions IN SHARE MODE", ct);
         fencedTransaction = db.Database.CurrentTransaction;
     }
     private sealed class SourceRow

@@ -1,8 +1,9 @@
 <template>
   <main class="baseline-page" :aria-busy="busy">
-    <header><div><h1>工程基线</h1><p>选择已应用专业评审的准确候选，核对技术检查后冻结。冻结事实与当前来源资格分别显示。</p></div><button :disabled="busy" @click="reload">刷新</button></header>
+    <header><div><h1>工程基线</h1><p>选择已应用专业评审的准确候选，核对技术检查后冻结。冻结事实与当前来源资格分别显示。</p></div><button :disabled="busy || recovering" @click="reload">刷新</button></header>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p><p v-if="!canRead">当前没有工程基线读取权限。</p>
-    <section v-if="pending"><h2>原操作结果待确认</h2><p>请保留原操作，查询或结束后再继续。</p><button :disabled="busy" @click="recover(false)">查询原操作</button><button :disabled="busy || !canClose(pending.action)" @click="recover(true)">结束未提交操作</button></section>
+    <p v-if="recoveryMessage" role="status">{{ recoveryMessage }}</p>
+    <section v-if="pending"><h2>原操作结果待确认</h2><p>页面会自动按原键查询，也可手动查询或结束未提交操作。</p><button :disabled="busy || recovering" @click="recover(false)">查询原操作</button><button :disabled="busy || recovering || !canClose(pending.action)" @click="recover(true)">结束未提交操作</button></section>
     <section v-if="canRead"><h2>已冻结基线</h2><nav><button v-for="row in rows" :key="row.reference.id" :disabled="busy" @click="open(row.reference.id)">{{ row.original.revision.revisionCode }} · v{{ row.original.command.revision.version }} · {{ row.original.frozenAt }}</button></nav><button :disabled="busy || page === 1" @click="loadList(page - 1)">上一页</button><button :disabled="busy || rows.length < 20" @click="loadList(page + 1)">下一页</button></section>
     <section v-if="canRead && has('freeze') && permissions.has('plm-engineering-iteration:query')"><h2>冻结已评审候选</h2><form @submit.prevent="findIterations(1)"><label>迭代名称<input v-model="search" aria-label="迭代搜索" /></label><button :disabled="busy">查找迭代</button></form>
       <label>实际迭代<select v-model="iterationId" aria-label="实际迭代" :disabled="locked" @change="loadChoices"><option value="">请选择</option><option v-for="it in iterations" :key="it.reference.id" :value="it.reference.id">{{ it.body.name }} · {{ it.body.number }}</option></select></label>
@@ -40,13 +41,16 @@ import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { baselineApi, type BaselineScope, type BaselineView, type FreezeChoice, type FreezeCommand, type FreezeResult, type BaselineUsage, type ReleaseView } from '@/api/plm/engineeringBaselines'
 import type { EngineeringReference, SourceChoice } from '@/api/plm/engineeringProducts'
 import { engineeringIterationApi, type EngineeringIterationSnapshot } from '@/api/plm/engineeringIteration'
-import { baselineResponse as result, pendingBaseline, saveBaseline, resolveBaseline, type PendingBaseline } from '@/auth/baselineRecovery'
+import { baselineResponse as result, BaselineRejection, baselineStorageKey, pendingBaseline, saveBaseline, resolveBaseline, type PendingBaseline } from '@/auth/baselineRecovery'
+import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { engineeringAuthorityEvent, iterationRowWritable, useEngineeringSourcePermissions } from '@/auth/engineeringSourcePermissions'
 import { usePermissionStore } from '@/stores/permission'
 const permissions = usePermissionStore(), has = (action: string) => permissions.has(`plm-engineering-baseline:${action}`), canRead = computed(() => permissions.loaded && has('query'))
 const scope = ref<BaselineScope | null>(null), pending = ref<PendingBaseline | null>(null), busy = ref(false), error = ref(''), notice = ref('')
+const recovering = ref(false), recoveryBlocked = ref(false), recoveryMessage = ref('')
+const recoveryBackoff = createRecoveryBackoff()
 const rows = ref<BaselineView[]>([]), current = ref<BaselineView | null>(null), page = ref(1), iterations = ref<EngineeringIterationSnapshot[]>([]), iterationPage = ref(1), search = ref(''), iterationId = ref(''), choices = ref<FreezeChoice[]>([]), selected = ref(''), reason = ref(''), successorReason = ref(''), uses = ref<BaselineUsage[]>([]), compareId = ref(''), diff = ref('')
 const purposes: Record<string, string> = { ENGINEERING: '工程', TRIAL: '试制', PILOT: '试产', PRODUCTION: '量产' }
 const siteActions = ['space-site:query', 'plm-engineering-iteration:query']
@@ -58,22 +62,63 @@ const candidates = computed(() => choices.value.flatMap(choice => choice.candida
 const selection = computed(() => selected.value === '' ? null : candidates.value[Number(selected.value)])
 const selectedIteration = computed(() => iterations.value.find(row => row.reference.id === iterationId.value))
 const eligible = computed(() => { const v = selection.value; return !!v && !!selectedIteration.value && iterationRowWritable(selectedIteration.value) && mayRead(selectedIteration.value.requiredReadActions) && v.candidate.isCurrent && mayRead(v.choice.readActions) && v.candidate.sourceDrift === 'UNCHANGED' && v.choice.application.businessStage === 'REVIEW_APPROVED' && v.choice.application.decision === 'APPROVED' && v.choice.application.receipt?.application === 'APPLIED' && v.choice.application.receipt.outcomeCode === 'ITERATION_APPROVED' && v.candidate.original.definition.technicalSource.state === 'PASS' })
-const locked = computed(() => busy.value || !!pending.value || !scope.value), comparable = computed(() => rows.value.filter(x => x.reference.id !== current.value?.reference.id && x.original.command.revision.id === current.value?.original.command.revision.id))
+const locked = computed(() => busy.value || recovering.value || recoveryBlocked.value || !!pending.value || !scope.value), comparable = computed(() => rows.value.filter(x => x.reference.id !== current.value?.reference.id && x.original.command.revision.id === current.value?.original.command.revision.id))
 let live = true, epoch = 0
 function clearReleases() { releases.value = []; releasePage.value = 1; sites.value = []; siteIds.value = []; siteSearch.value = purpose.value = '' }
 function canSucceed(row: BaselineView) { return row.canStartSuccessor && mayRead(row.readActions) && has('successor') && permissions.has('plm-engineering-revision:edit') }
 function sameRef(left: EngineeringReference, right: EngineeringReference) { return left.owner === right.owner && left.id === right.id && left.version === right.version && left.digest === right.digest }
 function clearPrivate() { clearReleases(); rows.value = []; current.value = null; iterations.value = []; choices.value = []; selected.value = iterationId.value = reason.value = successorReason.value = compareId.value = diff.value = ''; uses.value = [] }
 function verify(v: BaselineView) { if (!mayRead(v.readActions) || !scope.value || v.original.environmentId !== scope.value.environmentId || v.original.tenantId !== scope.value.tenantId || v.original.evidenceMode !== scope.value.evidenceMode) throw new Error('原件身份范围不一致。') }
+function pageGuard() {
+  const stamp = identityStamp(), generation = epoch
+  return () => { requireIdentity(stamp); if (!live || generation !== epoch || !authenticationCanRead() || !canRead.value) throw new Error('当前身份或权限已变化。') }
+}
+function restorePending() {
+  try {
+    const saved = scope.value ? pendingBaseline(scope.value) : null
+    if (!saved || JSON.stringify(saved) !== JSON.stringify(pending.value)) recoveryBackoff.stop()
+    pending.value = saved
+    recoveryBlocked.value = false
+  } catch {
+    pending.value = null
+    recoveryBlocked.value = true
+    recoveryBackoff.stop()
+    recoveryMessage.value = '原操作记录异常，请保留记录。'
+  }
+}
+function scheduleRecovery() {
+  const s = scope.value, p = pending.value
+  if (!s || !p || recovering.value) return
+  const check = pageGuard()
+  recoveryBackoff.schedule(() => {
+    try { check() } catch { return }
+    if (scope.value !== s) return
+    restorePending()
+    if (pending.value) void recover(false, false)
+  })
+}
 async function run(body: (check: () => void) => Promise<void>) {
-  if (busy.value) return; const stamp = identityStamp(), generation = epoch
-  const check = () => { requireIdentity(stamp); if (!live || generation !== epoch || !authenticationCanRead() || !canRead.value) throw new Error('当前身份或权限已变化。') }
+  if (busy.value) return
+  const generation = epoch, check = pageGuard()
   busy.value = true; error.value = notice.value = ''
   try { check(); await body(check); check() } catch (e: any) { try { check(); if ([401, 403].includes(e?.response?.status)) clearPrivate(); error.value = e?.response?.status ? '当前来源、评审或权限不满足要求。请查询原操作并重新核对。' : e?.message || '结果未确认。' } catch { /* obsolete identity */ } }
-  finally { try { check(); pending.value = scope.value ? pendingBaseline(scope.value) : null } catch { /* durable recovery retained */ } if (live && epoch === generation) busy.value = false }
+  finally { try { check(); restorePending(); scheduleRecovery() } catch { /* 旧身份的原键留在原范围。 */ } if (live && epoch === generation) busy.value = false }
 }
 async function list(p: number, check: () => void) { const v = result(await baselineApi.list(p)); check(); v.forEach(verify); rows.value = v; page.value = p }
-async function reload() { await run(async check => { check(); clearPrivate(); const s = result(await baselineApi.scope()); check(); scope.value = s; await list(1, check) }) }
+async function reload() {
+  await run(async check => {
+    clearPrivate()
+    scope.value = null
+    recoveryMessage.value = ''
+    recoveryBackoff.stop()
+    const s = result(await baselineApi.scope())
+    check()
+    scope.value = s
+    restorePending()
+    if (pending.value) void recover(false, false)
+    await list(1, check)
+  })
+}
 async function loadList(p: number) { await run(check => list(p, check)) }
 async function open(id: string) { await run(async check => { clearReleases(); current.value = null; uses.value = []; diff.value = compareId.value = ''; const v = result(await baselineApi.read(id)); check(); verify(v); current.value = v }) }
 async function findIterations(p: number) { await run(async check => { const v = result(await engineeringIterationApi.list('ITERATION', undefined, search.value, p)); check(); iterations.value = v.filter(row => row.tenantId === scope.value?.tenantId && mayRead(row.requiredReadActions)); iterationPage.value = p }) }
@@ -144,7 +189,35 @@ async function reconcile(row: ReleaseView) {
     await releaseRows(parent, releasePage.value, check); notice.value = outcome.link ? '已核对 REL 的发布关联。' : 'REL 尚未返回该委托的业务回执。'
   })
 }
-async function recover(close: boolean) { const s = scope.value; if (!s || close && (!pending.value || !canClose(pending.value.action))) return; await run(async check => { const v = await resolveBaseline(s, close, check); check(); clearPrivate(); await list(1, check); notice.value = v.state === 'UNKNOWN' ? '结果仍未知，请继续查询。' : v.state === 'COMMITTED' ? '原操作已提交，请打开原件。' : '未提交操作已结束。' }) }
+async function recover(close: boolean, manual = true) {
+  const s = scope.value, original = pending.value
+  if (!s || !original || recovering.value || close && !canClose(original.action)) return
+  if (manual) recoveryBackoff.stop()
+  const generation = epoch, checkPage = pageGuard()
+  const check = () => {
+    checkPage()
+    if (scope.value !== s || close && !canClose(original.action)) throw new Error('当前范围或操作权限已变化。')
+  }
+  recovering.value = true
+  try {
+    const v = await resolveBaseline(s, original, close, check, verify)
+    check()
+    recoveryMessage.value = v.state === 'UNKNOWN' ? '结果仍未知，将继续按原键查询。' : v.state === 'COMMITTED' ? '原操作已提交，请打开原件。' : '未提交操作已结束。'
+    if (manual && v.state !== 'UNKNOWN') { clearPrivate(); await loadList(1) }
+  } catch (e: any) {
+    try {
+      check()
+      if ([401, 403].includes(e?.response?.status)) clearPrivate()
+      if (e instanceof BaselineRejection) recoveryMessage.value = e.message
+      else if (pendingBaseline(s)) recoveryMessage.value = e?.response ? '原操作仍待确认，将按保留的原键查询。' : e?.message || '结果仍未知，将继续按原键查询。'
+    } catch { /* 丢弃已失效范围的响应。 */ }
+  } finally {
+    if (live && epoch === generation) {
+      recovering.value = false
+      try { checkPage(); restorePending(); scheduleRecovery() } catch { /* 旧身份不能继续查询。 */ }
+    }
+  }
+}
 async function whereUsed() { const id = current.value?.reference.id; if (id) await run(async check => { const v = result(await baselineApi.usage(id)); check(); uses.value = v.filter(row => mayRead(row.readActions)) }) }
 async function compare() {
   const after = current.value?.reference.id, before = compareId.value
@@ -155,12 +228,17 @@ async function compare() {
     if (v.before.id === before && v.after.id === after && mayRead(v.readActions)) diff.value = JSON.stringify(v.changes, null, 2)
   })
 }
-function clear() { epoch++; busy.value = false; search.value = ''; clearPrivate(); scope.value = null; pending.value = null; error.value = notice.value = '' }
+function clear() { epoch++; recoveryBackoff.stop(); busy.value = recovering.value = recoveryBlocked.value = false; search.value = ''; clearPrivate(); scope.value = null; pending.value = null; error.value = notice.value = recoveryMessage.value = '' }
 function changed() { clear(); if (authenticationCanRead()) void reload() }
-function storage(e: StorageEvent) { if (e.key?.startsWith('cp6_engineering_baseline_operation_v1:')) { try { pending.value = scope.value ? pendingBaseline(scope.value) : null } catch { error.value = '原操作记录异常，请保留记录。' } } }
-watch(canRead, v => { if (!v) { epoch++; clearPrivate(); scope.value = null; pending.value = null } })
+function storage(e: StorageEvent) {
+  if (scope.value && (e.key === null || e.key === baselineStorageKey(scope.value))) {
+    restorePending()
+    if (pending.value) void recover(false, false)
+  }
+}
+watch(canRead, v => { if (!v) clear() })
 onMounted(async () => { window.addEventListener(AUTH_EVENT, changed); window.addEventListener(engineeringAuthorityEvent, changed); window.addEventListener('storage', storage); if (!permissions.loaded) await permissions.loadMyActions(); if (live) void reload() })
-onBeforeUnmount(() => { live = false; epoch++; clearPrivate(); window.removeEventListener(AUTH_EVENT, changed); window.removeEventListener(engineeringAuthorityEvent, changed); window.removeEventListener('storage', storage) })
+onBeforeUnmount(() => { live = false; clear(); window.removeEventListener(AUTH_EVENT, changed); window.removeEventListener(engineeringAuthorityEvent, changed); window.removeEventListener('storage', storage) })
 </script>
 <style scoped>
 .baseline-page{display:grid;gap:18px;padding:24px;color:var(--el-text-color-primary)}header,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}section{padding:18px;border:1px solid var(--el-border-color);border-radius:8px;background:var(--el-bg-color)}label{display:grid;gap:6px;margin:8px 0}button,input,select,textarea{font:inherit;padding:8px;max-width:100%;border:1px solid var(--el-border-color);border-radius:4px;background:var(--el-bg-color);color:inherit;box-sizing:border-box}button{cursor:pointer;margin:4px}button:disabled{opacity:.5;cursor:default}p,pre,li{white-space:pre-wrap;overflow-wrap:anywhere}[role=alert]{color:var(--el-color-danger)}:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}@media(max-width:600px){.baseline-page{padding:12px}section{padding:12px}}

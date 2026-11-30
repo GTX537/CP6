@@ -185,6 +185,31 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
     }
     public Task<EngineeringFreezeOperationV1> OperationAsync(Guid id,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"query",false,
         async(a,t)=>await Original(a,await Store(a,false,t),id,t),ct);
+    public Task<EngineeringFreezeCancelOperationV1> CancelOperationAsync(Guid id, CancellationToken ct = default)
+        => Authority.ExecuteAsync<EngineeringFreezeCancelOperationV1>(OperationsOwnerV1.EngineeringBaseline, "query", false, async (a, t) =>
+        {
+            var store = await Store(a, false, t);
+            var entry = await new MainOwnerOperationJournalV1(db).Read(CancelJournal, id, t);
+            return entry == null ? new(id, "UNKNOWN") : new(id, "COMMITTED", await ReadCancellation(a, store, id, entry, null, t));
+        }, ct);
+
+    private async Task<EngineeringFreezeCancellationV1> ReadCancellation(OperationsAccessV1 access, EngineeringBaselineStoreV1 store,
+        Guid id, MainOwnerOperationJournalV1.Original entry, byte[]? replayInput, CancellationToken ct)
+    {
+        if (entry.Actor != access.ActorId || entry.Contract != CancelJournal) throw Error("ORIGINAL_OPERATION_FORBIDDEN", 403);
+        if (replayInput != null && !MainOwnerOperationJournalV1.Matches(entry, replayInput)) throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
+        if (entry.State != "COMMITTED" || entry.Input == null || !MainOwnerOperationJournalV1.Matches(entry, entry.Input))
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        var command = JsonSerializer.Deserialize<EngineeringFreezeCancelV1>(entry.Input);
+        var result = JsonSerializer.Deserialize<EngineeringFreezeCancellationV1>(entry.Result);
+        if (command == null || result == null || command.OperationId != id || result.OperationId != id || command.TargetOperationId != result.TargetOperationId)
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        var target = await Original(access, store, command.TargetOperationId, ct);
+        if (target.State == "UNKNOWN" || result.Outcome != target || !entry.Objects.SequenceEqual(target.Result == null ? Array.Empty<Guid>() : new[] { target.Result.Baseline.Id }))
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        return result;
+    }
+
     public Task<EngineeringFreezeCancellationV1> CancelAsync(EngineeringFreezeCancelV1 input,CancellationToken ct=default)
     {
         if(input==null || input.OperationId==Guid.Empty || input.TargetOperationId==Guid.Empty || input.OperationId==input.TargetOperationId || input.ExpectedState!="UNKNOWN")
@@ -194,12 +219,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"cancel",true,async(a,t)=>{
             var s=await Store(a,true,t);var query=await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline,t);
             if(original!=null)
-            {
-                if(original.Actor!=a.ActorId || original.Contract!=CancelJournal)throw Error("ORIGINAL_OPERATION_FORBIDDEN",403);
-                if(!MainOwnerOperationJournalV1.Matches(original,bytes))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
-                var saved=JsonSerializer.Deserialize<EngineeringFreezeCancellationV1>(original.Result)??throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-                await Original(query,s,saved.TargetOperationId,t);return saved;
-            }
+                return await ReadCancellation(query,s,c.OperationId,original,bytes,t);
             var state=await Original(query,s,c.TargetOperationId,t);
             if(state.State=="UNKNOWN")
             {state=new(c.TargetOperationId,"CLOSED");await journal.Store(Journal,Contract,c.TargetOperationId,a.ActorId,null,state,[],new{c.OperationId,c.Reason},t);}

@@ -203,6 +203,8 @@ public sealed partial class OperationsOwnerV1
             else if(readOnlyAuthorityFence) await HoldReadAuthorityFenceAsync(db,ct);
             else await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
             if (!bpScopeGate) await LockGraph(write,ct,resource);
+            if (resource == EngineeringBaseline)
+                await CP6.Core.Services.Plm.EngineeringBaselineSourceFenceV1.Begin(db, ct);
             if(delegation!=null && (!write || !ReferenceEquals(delegation.Context,db)
                 || delegation.Tenant!=db.CurrentTenantId || !AllowsDelegation(resource,action,delegation)))
                 throw new OrderPriceCorrectionException("DELEGATION_FORBIDDEN",403);

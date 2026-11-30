@@ -17,7 +17,7 @@ internal sealed partial class ToolAssociationStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_tool_association_v1.proposals,cp6_tool_association_v1.heads,cp6_tool_association_v1.versions,cp6_tool_association_v1.decisions "
+        await EngineeringBaselineSourceFenceV1.Lock(db, "tool_association", "LOCK TABLE cp6_tool_association_v1.proposals,cp6_tool_association_v1.heads,cp6_tool_association_v1.versions,cp6_tool_association_v1.decisions "
             + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT count(*)=8 AS "Value" FROM pg_catalog.pg_trigger WHERE tgrelid IN

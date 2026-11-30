@@ -15,8 +15,9 @@ internal sealed class ResourceCapabilityStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty || db.Database.CurrentTransaction == null) throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await new ResourceSourceStoreV1(db).Fence(false, ct);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_resource_capability_v1.heads,cp6_resource_capability_v1.versions"
+        if (!await EngineeringBaselineSourceFenceV1.Hold(db, "resource", ct))
+            await new ResourceSourceStoreV1(db).Fence(false, ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "resource_capability", "LOCK TABLE cp6_resource_capability_v1.heads,cp6_resource_capability_v1.versions"
             + (write ? " IN SHARE ROW EXCLUSIVE MODE" : " IN SHARE MODE"), ct);
         if (!await db.Database.SqlQueryRaw<bool>("SELECT (cp6_resource_capability_v1.ready() AND cp6_resource_capability_v1.approval_ready()) AS \"Value\"").SingleAsync(ct)) throw Error("RESOURCE_CAPABILITY_STORE_UNAVAILABLE", 503);
         fenced = db.Database.CurrentTransaction;

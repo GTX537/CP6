@@ -12,7 +12,7 @@ internal sealed class EngineeringBomMaterialStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty || db.Database.CurrentTransaction == null)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_engineering_bom_v1.material_approvals,cp6_engineering_bom_v1.work_order_material_refs IN ROW SHARE MODE", ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "bom_material", "LOCK TABLE cp6_engineering_bom_v1.material_approvals,cp6_engineering_bom_v1.work_order_material_refs IN ROW SHARE MODE", ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT (count(*)=2 AND EXISTS (
               SELECT FROM pg_catalog.pg_trigger guard WHERE guard.tgrelid='cp6_engineering_bom_v1.work_order_material_refs'::regclass

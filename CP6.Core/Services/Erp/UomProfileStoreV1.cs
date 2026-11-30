@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using static CP6.Core.Services.Erp.UomProfileValuesV1;
@@ -39,7 +40,7 @@ internal sealed partial class UomProfileStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "uom", write
             ? "LOCK TABLE cp6_uom_profile_v1.heads,cp6_uom_profile_v1.versions,cp6_uom_profile_v1.product_heads,cp6_uom_profile_v1.product_versions IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_uom_profile_v1.heads,cp6_uom_profile_v1.versions,cp6_uom_profile_v1.product_heads,cp6_uom_profile_v1.product_versions IN SHARE MODE", ct);
         fencedTransaction = db.Database.CurrentTransaction;

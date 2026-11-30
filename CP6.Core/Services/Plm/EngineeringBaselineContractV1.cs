@@ -35,6 +35,7 @@ public sealed record EngineeringFreezeResultV1(Guid OperationId,EngineeringSourc
     string State,string TechnicalManifestDigest,string? OutputBindingDigest,Guid ResultIntentId);
 public sealed record EngineeringFreezeOperationV1(Guid OperationId,string State,EngineeringFreezeResultV1? Result=null);
 public sealed record EngineeringFreezeCancellationV1(Guid OperationId,Guid TargetOperationId,EngineeringFreezeOperationV1 Outcome);
+public sealed record EngineeringFreezeCancelOperationV1(Guid OperationId, string State, EngineeringFreezeCancellationV1? Result = null);
 public sealed record EngineeringBaselineSuccessorResultV1(Guid OperationId,EngineeringSourceRefV1 ParentBaseline,
     EngineeringRevisionRefV1 Revision,EngineeringRevisionRefV1 Candidate,Guid Etag);
 public sealed record EngineeringBaselineSuccessorOperationV1(Guid OperationId,string State,EngineeringBaselineSuccessorResultV1? Result=null);

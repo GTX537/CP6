@@ -39,7 +39,7 @@ internal sealed class FileContentStoreV1(CP6Context db)
               cp6_file_content_v1.draft_sets,cp6_file_content_v1.draft_items,cp6_file_content_v1.draft_bindings,
               cp6_file_content_v1.dispositions,cp6_file_content_v1.disposition_attempts,cp6_file_content_v1.disposition_completions
             """;
-        await db.Database.ExecuteSqlRawAsync(tables + (write ? " IN SHARE ROW EXCLUSIVE MODE" : " IN SHARE MODE"), ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "file", tables + (write ? " IN SHARE ROW EXCLUSIVE MODE" : " IN SHARE MODE"), ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT cp6_file_content_v1.ready() AND cp6_file_content_v1.workflow_ready() AS "Value"
             """).SingleAsync(ct)) throw Error("FILE_STORE_UNAVAILABLE", 503);

@@ -68,8 +68,8 @@ public sealed partial class EngineeringRoutingOwnerV1(CP6Context db, OperationsO
         Guid parent, EngineeringProductRefV1? product, bool current, CancellationToken ct)
     {
         EngineeringRoutingValuesV1.Ref(reference); var a = await root.SourceAsync(OperationsOwnerV1.EngineeringRouting, ct);
-        var store = new EngineeringRoutingStoreV1(db); await store.Fence(false, ct); await a.RequireEngineeringRouting(reference.Id, ct);
-        var value = await Observe(a, await store.Read(reference.Id, Revision(reference.Version), ct), ct);
+        await a.RequireEngineeringRouting(reference.Id, ct);
+        var value = await Observe(a, await EngineeringBaselineTechnicalSourcesV1.Routing(db, reference.Id, Revision(reference.Version), ct), ct);
         if (value.Reference != reference) throw Error("ROUTING_REFERENCE_CHANGED", 412);
         if (value.Body.RevisionOrigin.Id != parent) throw Error("ROUTING_REVISION_MISMATCH", 422);
         if (current && (!value.IsCurrent || value.Body.ProductRef != product)) throw Error("ROUTING_SOURCE_CHANGED", 412);

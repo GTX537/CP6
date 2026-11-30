@@ -19,6 +19,8 @@ export interface ReleaseView {
   readActions: string[]
 }
 export interface BaselineOperation { operationId: string; state: 'COMMITTED' | 'UNKNOWN' | 'CLOSED'; result?: FreezeResult | SuccessorResult | ReleaseReceipt | null }
+export interface FreezeCancellation { operationId: string; targetOperationId: string; outcome: BaselineOperation }
+export interface CancellationOperation { operationId: string; state: 'UNKNOWN' | 'COMMITTED'; result?: FreezeCancellation | null }
 export interface BaselineUsage { readActions: string[]; owner: string; status: string; references: EngineeringReference[]; reason: string }
 const root = '/plm-engineering-baselines/owner-v1'
 export const baselineApi = {
@@ -27,7 +29,8 @@ export const baselineApi = {
   read: (id: string, requireOutputs = false) => http.get<any, EngineeringEnvelope<BaselineView>>(`${root}/${encodeURIComponent(id)}`, { params: requireOutputs ? { requireOutputs: true } : undefined }),
   choices: (iteration: string) => http.get<any, EngineeringEnvelope<FreezeChoice[]>>(`${root}/choices/${encodeURIComponent(iteration)}`),
   freeze: (c: FreezeCommand) => http.post<any, EngineeringEnvelope<FreezeResult>>(`${root}/freeze`, c),
-  cancel: (operationId: string, targetOperationId: string) => http.post<any, EngineeringEnvelope<{ operationId: string; targetOperationId: string; outcome: BaselineOperation }>>(`${root}/cancel`, { operationId, targetOperationId, expectedState: 'UNKNOWN', reason: '用户显式结束未确认冻结；已提交事实保留' }),
+  cancel: (operationId: string, targetOperationId: string) => http.post<any, EngineeringEnvelope<FreezeCancellation>>(`${root}/cancel`, { operationId, targetOperationId, expectedState: 'UNKNOWN', reason: '用户显式结束未确认冻结；已提交事实保留' }),
+  cancelOperation: (id: string) => http.get<any, EngineeringEnvelope<CancellationOperation>>(`${root}/cancel-operations/${encodeURIComponent(id)}`),
   successor: (operationId: string, v: BaselineView, reason: string) => http.post<any, EngineeringEnvelope<SuccessorResult>>(`${root}/successor`, { operationId, baseline: v.reference, expectedRevision: v.original.command.revision, expectedEtag: v.original.command.expectedEtag, reason }),
   operation: (id: string, action: 'FREEZE' | 'SUCCESSOR' | 'RELEASE', close = false) => action === 'FREEZE'
     ? http.get<any, EngineeringEnvelope<BaselineOperation>>(`${root}/operations/${encodeURIComponent(id)}`)

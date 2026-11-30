@@ -17,11 +17,14 @@ internal sealed class IterationReviewControlStoreV1(CP6Context db,Guid environme
     internal async Task<Head?> Read(Guid iteration,CancellationToken ct)
     {
         await Ready(ct);
-        return await db.Database.SqlQuery<Head>($"""
+        FormattableString query = $"""
             SELECT iteration_id AS "Iteration",submission_id AS "Submission",state AS "State",row_version AS "Version"
             FROM cp6_iteration_review_control_v1.heads WHERE environment_id={environment} AND tenant_id={db.CurrentTenantId} AND iteration_id={iteration}
-            FOR UPDATE
-            """).SingleOrDefaultAsync(ct);
+            """;
+        // 所有控制头写入都先取得 IAM 根。基线持有该根直至提交。
+        return EngineeringBaselineSourceFenceV1.Active(db)
+            ? await db.Database.SqlQuery<Head>(query).SingleOrDefaultAsync(ct)
+            : await db.Database.SqlQueryRaw<Head>(query.Format + " FOR UPDATE", query.GetArguments()!).SingleOrDefaultAsync(ct);
     }
     internal async Task Begin(IterationReviewStoreV1.SubmissionRow row,CancellationToken ct)
     {

@@ -1,4 +1,5 @@
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Sys;
 using CP6.Core.Services.Pub;
@@ -207,6 +208,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if (!csrf) request.Headers.Remove("X-CSRF-Token");
             return await host.Send(request);
         }
+        foreach (var target in new[] { Guid.NewGuid(), f.Command.OperationId })
+        {
+            var cancel = new EngineeringFreezeCancelV1(Guid.NewGuid(), target, "UNKNOWN", "刷新后按取消原键查询");
+            var path = "/cancel-operations/" + cancel.OperationId;
+            Assert.Equal("UNKNOWN", (await Read<EngineeringFreezeCancelOperationV1>(path)).State);
+            using var response = await Post("/cancel", cancel);
+            var receipt = await DocumentHttpData<EngineeringFreezeCancellationV1>(response);
+            var recovered = await Read<EngineeringFreezeCancelOperationV1>(path);
+            Assert.Equal(new EngineeringFreezeCancelOperationV1(cancel.OperationId, "COMMITTED", receipt), recovered);
+            Assert.Equal(target, receipt.TargetOperationId);
+            Assert.Equal(target == f.Command.OperationId ? "COMMITTED" : "CLOSED", receipt.Outcome.State);
+            Assert.Equal("UNKNOWN", (await Read<EngineeringFreezeCancelOperationV1>("/cancel-operations/" + target)).State);
+        }
         var site = (await Iterations(h, f.Review.Source.Files).SitesAsync()).First(row => row.Enabled).Reference;
         var dispatch = new EngineeringReleaseCommandV1(Guid.NewGuid(), accepted.Baseline, accepted.TechnicalManifestDigest, "TRIAL", [site]);
         var route = "/" + accepted.Baseline.Id + "/release-intents";
@@ -300,7 +314,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits()
     {
-        var name = await server.CreateIsolatedDatabaseAsync(ReviewSchemaWithNativeIdentity);
+        const string mainMigration = "20261129211500_FinanceMasterProfessionalVersions";
+        var name = await server.CreateIsolatedDatabaseAsync(mainMigration);
+        await using var history = await SeedForDatabase(name);
+        var old = await BaselineSetup(history);
+        var oldReceipt = await Baselines(history, old.Review.Source.Files).FreezeAsync(old.Command);
+        var oldId = oldReceipt.Baseline.Id;
+        var historicalBytes = await history.Db.Database.SqlQuery<byte[]>($"SELECT body AS \"Value\" FROM cp6_engineering_baseline_v1.baselines WHERE baseline_id={oldId}").SingleAsync();
         await using var h = await SeedForDatabase(name);
         var f = await BaselineSetup(h, beforeCheck: async () =>
         {
@@ -310,17 +330,48 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await h.Db.SaveChangesAsync();
             await PhysicalSite(h, "REL-SECOND");
         });
-        var original = await Baselines(h, f.Review.Source.Files).FreezeAsync(f.Command);
-        var id = original.Baseline.Id;
-        var bytes = await h.Db.Database.SqlQuery<byte[]>($"SELECT body AS \"Value\" FROM cp6_engineering_baseline_v1.baselines WHERE baseline_id={id}").SingleAsync();
         var role = "eng_release_" + Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
-        await GrantLegacyReviewLogin(h, role, password, role);
+        // 业务登录沿用来源读取合同。主线公共图只授 MAINTAIN 以取得已有锁，IAM 围栏只授对应列。
         await h.Db.Database.ExecuteSqlRawAsync($"""
-            GRANT SELECT ON cp6_iteration_review_v1.native_identities TO {role};
-            REVOKE UPDATE,DELETE ON ALL TABLES IN SCHEMA cp6_engineering_baseline_v1 FROM {role};
+            CREATE ROLE {role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
+            DO $$ DECLARE ns text; fn regprocedure; BEGIN
+              FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' LOOP
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {role}',ns);
+                EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {role}',ns);
+              END LOOP;
+              FOR fn IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE left(n.nspname,4)='cp6_' AND (p.proname IN ('ready','writers_ready')
+                  OR (p.proname='acquire' AND n.nspname IN ('cp6_authentication_v1','cp6_platform_admin_guard_v1'))
+                  OR (p.proname='payload' AND n.nspname='cp6_physical_site_identity_v1')
+                  OR (p.proname IN ('activation_ready','publication_ready') AND n.nspname='cp6_workflow_authoring_v2')
+                  OR (p.proname='effects_ready' AND n.nspname='cp6_iteration_review_control_v1')
+                  OR (p.proname='workflow_ready' AND n.nspname='cp6_file_content_v1')) LOOP
+                EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO {role}',fn);
+              END LOOP;
+            END $$;
+            GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO {role};
+            GRANT UPDATE(epoch) ON cp6_scope_authorization_v1.fences TO {role};
+            GRANT INSERT ON cp6_main_owner_v1.operations,cp6_engineering_baseline_v1.baselines,
+              cp6_engineering_baseline_v1.members,cp6_engineering_baseline_v1.intents,cp6_engineering_baseline_v1.successors TO {role};
             """);
+        var graph = OperationsOwnerV1.GraphTableNames(h.Db, OperationsOwnerV1.EngineeringBaseline, true);
+        foreach (var table in graph.Business.Concat(graph.Masters).Distinct())
+            await h.Db.Database.ExecuteSqlRawAsync($"GRANT MAINTAIN ON TABLE {table} TO {role}");
         var conflict = new ToolAssociationSqlHook();
+        var sourceGroups = new SortedSet<string>(StringComparer.Ordinal);
+        var tableLocks = new SortedSet<string>(StringComparer.Ordinal);
+        var observe = new ToolAssociationSqlHook
+        {
+            Before = sql =>
+            {
+                var statement = sql.CommandText.Trim();
+                if (statement.StartsWith("LOCK TABLE ", StringComparison.OrdinalIgnoreCase)) tableLocks.Add(statement);
+                if (statement.StartsWith("SELECT cp6_engineering_baseline_v1.hold_source(", StringComparison.Ordinal)
+                    && sql.Parameters.Count == 1 && sql.Parameters[0].Value is string group) sourceGroups.Add(group);
+                return Task.CompletedTask;
+            }
+        };
         int attempts = 0;
         void Inject(string statement, int failures)
         {
@@ -331,11 +382,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     await RaiseToolSerialization(sql);
             };
         }
-        await using var runtime = ReviewLoginContext(h, role, password, conflict);
+        await using var runtime = ReviewLoginContext(h, role, password, observe, conflict);
         await runtime.Database.OpenConnectionAsync();
         Assert.Equal(role, await runtime.Database.SqlQueryRaw<string>("SELECT session_user::text AS \"Value\"").SingleAsync());
-        Assert.Equal(bytes, await runtime.Database.SqlQuery<byte[]>($"SELECT body AS \"Value\" FROM cp6_engineering_baseline_v1.baselines WHERE baseline_id={id}").SingleAsync());
-        await h.Db.GetService<IMigrator>().MigrateAsync("20261129232500_EngineeringReleaseIntents");
+        Assert.False(await runtime.Database.SqlQueryRaw<bool>("SELECT to_regclass('cp6_engineering_baseline_v1.release_intents') IS NOT NULL AS \"Value\"").SingleAsync());
+        await h.Db.Database.MigrateAsync();
+        Assert.Equal(historicalBytes, await runtime.Database.SqlQuery<byte[]>($"SELECT body AS \"Value\" FROM cp6_engineering_baseline_v1.baselines WHERE baseline_id={oldId}").SingleAsync());
+        async Task AssertSourcesReadOnly()
+        {
+            Assert.True(await runtime.Database.SqlQueryRaw<bool>("""
+                SELECT current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls
+                 AND NOT EXISTS(SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
+                   WHERE left(n.nspname,4)='cp6_' AND n.nspname NOT IN ('cp6_engineering_baseline_v1','cp6_main_owner_v1',
+                     'cp6_platform_admin_guard_v1','cp6_scope_authorization_v1') AND c.relkind IN ('r','p')
+                   AND (c.relowner=r.oid OR has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,MAINTAIN')
+                     OR has_any_column_privilege(c.oid,'INSERT,UPDATE')))
+                 AND has_table_privilege('cp6_engineering_revision_v1.heads','SELECT')
+                 AND NOT has_function_privilege('cp6_engineering_baseline_v1.hold_scope()','EXECUTE')
+                 AND NOT has_function_privilege('cp6_engineering_baseline_v1.source_before_write()','EXECUTE')
+                 AND has_function_privilege('cp6_engineering_baseline_v1.hold_source(text)','EXECUTE') AS "Value"
+                FROM pg_catalog.pg_roles r WHERE r.rolname=current_user
+                """).SingleAsync());
+        }
+        await AssertSourcesReadOnly();
         var grants = await runtime.Database.SqlQueryRaw<string>("""
             SELECT c.relname||':'||coalesce(r.rolname::text,'PUBLIC')||':'||a.privilege_type||':'||a.is_grantable::text AS "Value"
             FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles r ON r.oid=a.grantee
@@ -346,6 +415,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             $"release_links:{role}:INSERT:false", $"release_links:{role}:SELECT:false" }, grants);
         var business = h with { Db = runtime };
         var owner = Baselines(business, f.Review.Source.Files, new SimulatedReleaseReader());
+        Assert.Equal(0, await BaselineCount(business, "baselines"));
+        var original = await owner.FreezeAsync(f.Command);
+        var id = original.Baseline.Id;
+        Assert.Equal(original, (await owner.OperationAsync(f.Command.OperationId)).Result);
+        Assert.Equal(1, await BaselineCount(business, "baselines"));
+        var bytes = await runtime.Database.SqlQuery<byte[]>($"SELECT body AS \"Value\" FROM cp6_engineering_baseline_v1.baselines WHERE baseline_id={id}").SingleAsync();
         await runtime.Database.ExecuteSqlRawAsync("""
             CREATE TEMP TABLE simulated_rel_receipts(tenant_id uuid, reader uuid, request_key uuid, payload bytea, PRIMARY KEY(tenant_id,reader,request_key));
             """);
@@ -422,7 +497,52 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("REL_USE_AUTHORIZATION_REQUIRED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => mes.CreateAsync(request.WorkOrder, null))).Message);
         Assert.Empty(await h.Db.WorkOrders.AsNoTracking().ToArrayAsync());
         Assert.Empty(await h.Db.StockTransactions.AsNoTracking().ToArrayAsync());
+        var closed = await owner.CancelAsync(new(Guid.NewGuid(), Guid.NewGuid(), "UNKNOWN", "封闭尚未发生的冻结"));
+        var late = await owner.CancelAsync(new(Guid.NewGuid(), f.Command.OperationId, "UNKNOWN", "按已冻结的原键取消"));
+        Assert.Equal("CLOSED", closed.Outcome.State);
+        Assert.Equal(original, late.Outcome.Result);
+        foreach (var result in new[] { closed, late })
+            Assert.Equal(result, (await owner.CancelOperationAsync(result.OperationId)).Result);
+        var otherActor = Baselines(DecisionActor(business, f.Review.Source.Iteration.Reviewer), f.Review.Source.Files);
+        Assert.Equal(403, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => otherActor.CancelOperationAsync(closed.OperationId))).Status);
+        await AssertSourcesReadOnly();
+        var successor = new EngineeringBaselineSuccessorV1(Guid.NewGuid(), original.Baseline, f.Command.Revision, f.Command.ExpectedEtag, "创建独立工作版");
+        Assert.Equal("UNKNOWN", (await owner.SuccessorOperationAsync(successor.OperationId)).State);
+        // 仅本次被授权的修订 edit 目标需要写头行和新增工作版。其他来源仍为只读。
+        await h.Db.Database.ExecuteSqlRawAsync($"""
+            GRANT UPDATE(revision,product_id) ON cp6_engineering_revision_v1.heads TO {role};
+            GRANT INSERT(tenant_id,revision_id,revision,body_bytes,body_digest,actor_id) ON cp6_engineering_revision_v1.working_versions TO {role};
+            """);
+        var next = await owner.SuccessorAsync(successor);
+        await h.Db.Database.ExecuteSqlRawAsync($"""
+            REVOKE UPDATE(revision,product_id) ON cp6_engineering_revision_v1.heads FROM {role};
+            REVOKE INSERT(tenant_id,revision_id,revision,body_bytes,body_digest,actor_id) ON cp6_engineering_revision_v1.working_versions FROM {role};
+            """);
+        await AssertSourcesReadOnly();
+        Assert.Equal(next, (await owner.SuccessorOperationAsync(successor.OperationId)).Result);
+        Assert.Equal(next, await owner.SuccessorAsync(successor));
+        Assert.Equal(original.Baseline, next.ParentBaseline);
+        Assert.Equal(bytes, System.Text.Encoding.UTF8.GetBytes((await owner.ReadAsync(id)).OriginalJson));
         await runtime.Database.ExecuteSqlRawAsync("DELETE FROM pg_temp.simulated_rel_receipts");
         Assert.Equal("ENGINEERING_RELEASE_RECEIPT_UNAVAILABLE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.ReleaseIntentsAsync(id, 1))).Message);
+        Assert.Contains("revision", sourceGroups);
+        Assert.NotEmpty(tableLocks);
+        var commonTables = graph.Business.Concat(graph.Masters).ToHashSet(StringComparer.Ordinal);
+        foreach (var statement in tableLocks)
+        {
+            var tables = statement["LOCK TABLE ".Length..statement.IndexOf(" IN ", StringComparison.OrdinalIgnoreCase)];
+            Assert.All(tables.Split(',', StringSplitOptions.TrimEntries), table => Assert.Contains(table, commonTables));
+        }
+        var evidenceRoot = Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT");
+        if (!string.IsNullOrEmpty(evidenceRoot))
+            await File.WriteAllBytesAsync(Path.Combine(evidenceRoot, "migration-r2-readonly.json"), JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                mainMigration, applied = (await h.Db.Database.GetAppliedMigrationsAsync()).Last(),
+                credentials = "NOSUPERUSER NOBYPASSRLS；来源 SELECT；公共图 MAINTAIN；IAM 两列 UPDATE",
+                releaseAcl = grants, sourceGroups, tableLocks, historical = oldReceipt.Baseline, historicalSha256 = MainOwnerOperationJournalV1.Digest(historicalBytes),
+                freeze = original, successor = next, cancellations = new[] { closed, late }, release = accepted,
+                purposes = rows.Select(row => row.Dispatch.Command.Purpose), restoredSourceReadOnly = true,
+                successorTarget = new[] { "heads.UPDATE(revision,product_id)", "working_versions.INSERT(tenant_id,revision_id,revision,body_bytes,body_digest,actor_id)" }
+            }));
     }
 }

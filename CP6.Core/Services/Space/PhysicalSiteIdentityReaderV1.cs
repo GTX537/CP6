@@ -16,7 +16,7 @@ internal static class PhysicalSiteIdentityReaderV1
     internal static async Task<EngineeringSiteChoiceV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 access, Guid id, CancellationToken ct)
     {
         access.RequirePhysicalSiteSourceAccess(db);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN SHARE MODE", ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "site", "LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN SHARE MODE", ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT count(*)=2 AS "Value" FROM pg_catalog.pg_trigger WHERE tgrelid='public."Space_Site"'::regclass
             AND tgname IN ('physical_site_identity_capture','physical_site_identity_no_truncate')

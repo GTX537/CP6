@@ -40,7 +40,7 @@ internal sealed partial class EngineeringProductStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "engineering_product", write
             ? "LOCK TABLE cp6_engineering_product_v1.heads,cp6_engineering_product_v1.versions,cp6_engineering_product_v1.mapping_heads,cp6_engineering_product_v1.mapping_versions IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_engineering_product_v1.heads,cp6_engineering_product_v1.versions,cp6_engineering_product_v1.mapping_heads,cp6_engineering_product_v1.mapping_versions IN SHARE MODE", ct);
         fencedTransaction = db.Database.CurrentTransaction;
