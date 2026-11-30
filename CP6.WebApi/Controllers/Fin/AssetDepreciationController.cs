@@ -27,6 +27,7 @@ public class AssetDepreciationController : ControllerBase
     public sealed class WorkloadReq { public decimal Workload { get; set; } }
     public sealed class ReasonReq { public string Reason { get; set; } = string.Empty; }
 
+    [Erp.OrderOwnerResult]
     [HttpGet("preview")]
     [RequirePermission("fin-asset-deprec", "view")]
     public async Task<IActionResult> Preview([FromQuery] Guid periodId) => Ok2(await _svc.PreviewAsync(periodId));
@@ -45,9 +46,8 @@ public class AssetDepreciationController : ControllerBase
 
     [HttpPost("run")]
     [RequirePermission("fin-asset-deprec", "run")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> Run([FromQuery] Guid periodId)
-        => Fin(await _svc.RunAsync(periodId, CurrentUser, DepreciationRunMode.Manual));
+    public Task<IActionResult> Run([FromQuery] Guid periodId)
+        => FinanceMasterWriteV1.Execute(this, async () => Fin(await _svc.RunAsync(periodId, CurrentUser, DepreciationRunMode.Manual)));
 
     [HttpPut("entry/{entryId}/workload")]
     [RequirePermission("fin-asset-deprec", "run")]

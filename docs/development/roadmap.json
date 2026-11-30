@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-11-29",
+  "as_of": "2026-11-30",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -129759,8 +129759,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-01",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-01",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。专业页 Vitest 原件为 R3 r3-pages/vitest.json。",
+                "scope": "AC-TX-01，页面初始须选择专业政策；无选择不能保存，选择后请求携完整字段。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/18"
@@ -129770,8 +129782,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-02",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-02",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。专业页 Vitest 原件为 R3 r3-pages/vitest.json。",
+                "scope": "AC-TX-02，数据库发布文本为 0.100000，页面显示 10%；AP 按比例计实际税额。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/19"
@@ -129781,8 +129805,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-03",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-03",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-03，负率、指数、千位整数、七位小数和前置空白均收 INVALID_INPUT。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/20"
@@ -129792,8 +129828,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-04",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-04",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-04，字符串 0 拒绝；缺方向的 JSON 也被 HTTP 拒绝。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/21"
@@ -129803,8 +129851,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-05",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-05",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-05，OUTPUT 加可抵扣以及 INPUT 带销项用途均拒绝。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/22"
@@ -129814,8 +129874,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-06",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-06",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-06，先送审再撤销税政策，独立批准失败；批准并生成预览后再撤销，准确预览发布也失败。恢复政策后重新预览成功。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/23"
@@ -129825,8 +129897,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-07",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-07",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-07，真实 AR 用当前有证的 0.000000 建票，原税额为 0.00；无政策时送审失败。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/24"
@@ -129836,8 +129920,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-08",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-08",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-08，AR 提交不存在的准确税根返回 MASTER_NOT_CONFIGURED_NO_ZERO_FALLBACK。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/25"
@@ -129847,8 +129943,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-09",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-09",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-09，对正确 INPUT 提交错法域 AP，以及对已发布 OUTPUT 提交 AP，两者都在发票入口得到 TAX_USE_DENIED。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/26"
@@ -129858,8 +129966,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-10",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-10",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-10，发布 0.200000 的限期后继，断言三段投影、准确原引用并读取中段与后段。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/27"
@@ -129869,8 +129989,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-11",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-11",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-11，替换结束日按半开区间读取 v1，有限后继未覆盖右侧。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/28"
@@ -129891,8 +130023,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-13",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-13",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-13，撤销准确税政策后原查询收 TAX_POLICY_UNPROVEN。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/30"
@@ -129902,8 +130046,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-TX-14",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-TX-14",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-TX-14，暂停后持准确原 ID 再开 AR 被拒；先前票据的原结果仍按当前披露权读取。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/31"
@@ -130133,8 +130289,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-01",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-01",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。专业页 Vitest 原件为 R3 r3-pages/vitest.json。",
+                "scope": "AC-CC-01，独立账套及三类来源选项、父选项、设备来源选择，由 HTTP 与组件组合覆盖。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/52"
@@ -130144,8 +130312,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-02",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-02",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-02，用类型 0 创建专业中心被拒，旧表中 0 与裸设备串可按原值读回。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/53"
@@ -130155,8 +130335,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-03",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-03",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-03，无来源设备可存为草稿，送审收 CENTER_SOURCE_UNPROVEN。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/54"
@@ -130166,8 +130358,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-04",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-04",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-04，部门及工序各缺准确来源时送审拒绝；完整组织、工艺版本与 occurrence 经真实源读取。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/55"
@@ -130177,8 +130381,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-05",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-05",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-05，在另一法人账套建立同类型真实根，当前账套引用被拒；自指和未发布父子构成的间接环均返回 PARENT_CYCLE。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/56"
@@ -130188,8 +130404,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-06",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-06",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-06，设备中心下新增部门的发布预览收 CHILD_INTERVAL_CONFLICT。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/57"
@@ -130199,8 +130427,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-07",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-07",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-07，同设备重叠中心不能发布；左右端相接另一个根可发布。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/58"
@@ -130210,8 +130450,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-08",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-08",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-08，显式中心与按设备推导均执行唯一域；注入两段后两条路同拒。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/59"
@@ -130221,8 +130473,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-09",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-09",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-09，撤销设备来源登记后，显式选择收 CENTER_SOURCE_UNPROVEN；恢复后重新核读。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/60"
@@ -130232,8 +130496,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-10",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-10",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-10，真实 XLSX 导入预览报致命错误、确认拒绝，已存预算桶 ID 和行版本保持。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/61"
@@ -130254,8 +130530,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-12",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-12",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-12，恢复前注入区间冲突；准确独立决定仍被 MACHINE_INTERVAL_CONFLICT 拒绝。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/63"
@@ -130276,8 +130564,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-CC-14",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-CC-14",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。",
+                "scope": "AC-CC-14，旧 LinkMachineId 与旧枚举可按原值读回，只返回 LEGACY_UNPROVEN。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/65"
@@ -131337,8 +131637,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-R1-13",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-R1-13",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+                "tested_main_baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+                "observed_at": "2026-11-30T04:44:28.227343+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、真实 Main HTTP、SIMULATED 专业政策与数据、Vitest 组件测试。",
+                "command": "专业组合 dotnet test，按原受验源码树拼接首轮与修正的 TRX，R3 Fin 定向 r3-fin/results.trx。同版本正文不可变沿用 WP11-01 原证。",
+                "scope": "AC-R1-13，WP11-01 既证同版本正文不可变；本卡发布税后继取得不同 ProposalId，原 AP 仍引用旧版本。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/132"
@@ -135131,10 +135443,10 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "GAPS_ASSIGNED",
-        "reviewed_at": "2026-11-19T17:24:31.753885+00:00",
-        "report": "docs/development/evidence/WP11-65/DELIVERY.md",
+        "reviewed_at": "2026-11-30T05:07:30.701269+00:00",
+        "report": "docs/development/evidence/WP11-02/DELIVERY.md",
         "original_cases_reviewed": 156,
-        "original_cases_passed": 44,
+        "original_cases_passed": 70,
         "supplemental_cases_reviewed": 239,
         "supplemental_cases_passed": 69,
         "required_revision_cases": 0,
@@ -135147,21 +135459,31 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP11-02",
-            "gap": "税码、成本中心和原旧字段工作流。"
-          },
-          {
             "owner_task_id": "WP11-03",
-            "gap": "正式供应商银行发布、预览和核验；FM26/26R/27、原短期键及高位原领域采用。"
+            "gap": "正式供应商银行发布、披露及核验，含 FM26／26R／27、银行资格查询和受控导出。按 DELIVERY 承接 48 项原 AC、75 项附录 C。R2 改挂部分为 10 项原 AC、20 项附录 C。"
           },
           {
             "owner_task_id": "WP11-04",
-            "gap": "真实 BP UseReceipt、FM15 消费、业务提交、红冲和部署采用。"
+            "gap": "真实消费者 FM15 同事务采用、UseReceipt、业务提交与红冲、旧资料绑定及消费准备链。按 DELIVERY 承接 31 项原 AC、40 项附录 C。实际环境的全链采用及部署按 WP14 各卡授权接续。"
+          },
+          {
+            "owner_task_id": "WP11-03",
+            "gap": "AC-LEG-01、AC-LEG-02、AC-R1-24 共 3 项原 AC 由 WP11-03 与 WP11-04 联验。WP11-03 核银行旧原件与 Q09／EX01／EX02 受控读取和导出，WP11-04 核正式绑定、旧字段及 LG01 安全定位。R2 改挂 AC-R1-24，合计已有卡接续 31 项。"
+          },
+          {
+            "owner_task_id": "WP11-04",
+            "gap": "Main FIN-MASTER 专业发布原件验收建议。AC-LEG-12 和 DELIVERY 所列 50 项附录 C 待按原请求、原字段及工作流闭环逐项回放。WP11-04 承接旧入口与同事务采用，暂作跟踪归属，补充卡立卡后改挂。随附旧建税码 400 前置写入的非阻塞建议。"
+          },
+          {
+            "owner_task_id": "WP11-03",
+            "gap": "Main FIN-MASTER 字段披露与安全定位建议。AC-R1-20、AC-R1-21、AC-R1-23 与 PR01、PR02、PR03A、PR03、PR06 待核普通科目和中心读者的准确定位、字段裁剪及嵌套原件。WP11-03 承接披露及受控读取，暂作跟踪归属，补充卡立卡后改挂。"
           }
         ],
         "classification": "BUSINESS",
         "new_product_execution": true,
-        "review_effective_seconds": 16.662
+        "review_effective_seconds": 16.662,
+        "prior_report": "docs/development/evidence/WP11-65/DELIVERY.md",
+        "scope": "FIN-MASTER-01 保持开放。原 AC 累计通过 70/156（原有 44、本卡 SIMULATED 实测 26），附录 C 通过 69/239，单列必需修订运行场景 0。原 AC 86 项与附录 C 170 项维持 NOT_RUN，逐项承接及理由见 DELIVERY。R2 对其中 90 项修订归属，31 项由现有卡承接，其余 59 项分属专业发布原件验收 51 项与字段披露及安全定位 8 项的补卡建议。#1355 的卡级登记在受保护 main 核对产品候选和台账提交包含性后生效。"
       }
     },
     {
@@ -179571,6 +179893,11 @@
       "at": "2026-11-29T23:05:05.134113+00:00",
       "evidence": "docs/development/evidence/WP05-20/DELIVERY.md",
       "change": "WP05-20 以 #1354 登记卡级 DONE，合入受保护 main 并核对产品候选及台账提交包含性后生效。总控 R1 FAIL，R2 PASS。初轮 11604 秒、R1 返工 897 秒，累计 12501 秒，在 L 预算 28800 秒内。计划累计 568668.051 秒，登记关闭卡 90 张。PLM-ITER-01 继续开放，20 条原 AC 有验收原件，109 条按 DELIVERY 接续。"
+    },
+    {
+      "at": "2026-11-30T05:18:52.924615+00:00",
+      "evidence": "docs/development/evidence/WP11-02/DELIVERY.md",
+      "change": "WP11-02 以 #1355 登记卡级 DONE，合入受保护 main 并核对产品候选及台账提交包含性后生效。首轮、R2、R3 总控原回执均为 FAIL，R3 依总控裁定 PASS_WITH_NITS。累计有效时间 19464 秒，超 M 预算 5064 秒计入缓冲，未到 21600 秒拆分线，按授权新增拆分 0。计划累计 588132.051 秒，缓冲累计 105138.256 秒，登记关闭卡 91 张。FIN-MASTER-01 保持开放，原 AC 70/156、附录 C 69/239 通过，86 项原 AC 与 170 项附录 C 按 DELIVERY 接续。"
     }
   ],
   "implementation_assessment": {
@@ -226441,20 +226768,103 @@
         "file:Main:CP6.WebApi/Controllers/Fin/GlAccountController.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-02",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp11-02",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-11-29T21:12:28.520269+00:00",
+        "baseline_sha": "cd1cb8649e03e8c50a6ce3c67c288159808b6d1d",
+        "entry_evidence": "docs/development/evidence/WP11-02/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-02/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-2 沿 WP11-01 发布链交付税码及成本中心专业版本、精确 Owner 来源和发票 TaxFreeze，核税率、父型与区间、当前授权及原键恢复。五项直接前置及递归、拆分余卡共 19 项完整 DONE。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+          "source_sha": "3e55d3a2ae29e23cc82517c6bad202961b2dc1f9",
+          "observed_at": "2026-11-30T04:44:28.227343+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18、Node.js 20.19.0、Vitest、真实 Chrome、SIMULATED 业务数据。",
+          "command": "exec-20261129T211228Z 唯一全量及修正影响复验。exec-20261130T002525Z-r1、exec-20261130T012302Z-r2、exec-20261130T035127Z-r3 依次执行受影响 PostgreSQL、浏览器和页面定向，运行 vue-tsc --build --force 及 Vite 构建。各轮筛选器与原件见 DELIVERY。",
+          "result": "PASS",
+          "scope": "唯一全量在 186982d0（树 a406562d）执行，后端 465/470，三项与派工基线同败，W620 和工艺菜单造数差异由修正复验闭合。Vitest 3707/3710，另 1 套件收集失败，均有基线同败对照。a105cbc9（树 1a1ecd54）按影响复验 321/324，两项基线同败，余下刷新恢复由 R1 闭合。R1 在 ba8b49e0（树 cbd7cf2f）执行 Fin 12/12、真实浏览器 1/1、页面 19/19，类型与构建退出 0。R2 首验树 073471f7 的 Fin 30/31、真实浏览器 1/1、页面 21/21，vue-tsc 与 Vite 退出 0。登录超时原例及受资格签发修正影响的四例在树 1bf33995 复验 5/5，总控代提交 5b91dc3a 与该验证树仅差 DELIVERY。R3 在 3e55d3a2（树 307d7556）定向 .NET 去重 305/305（含真实浏览器 1/1）、专业页 10/10，vue-tsc 与 Vite 退出 0。发布、授权、原键及范围外入口以 R3 影响复验和总控独立复核为准，其余沿各受验源码树复用。"
+        },
+        {
+          "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+          "source_sha": "29990d8cc93b95cfaa1c911c650c60dc81f42676",
+          "observed_at": "2026-11-30T05:07:30.701269+00:00",
+          "environment": "总控独立复核使用固定候选快照、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18、SIMULATED 业务数据及 Vitest 模拟 API。",
+          "command": "coord-verify-20261130T005700Z 与 coord-verify-r2-20261130T022020Z 保留首轮和 R2 独立结果。coord-verify-r3-20261130T044910Z 复跑来源权限、费率和旧税码撤权，执行 400 探针及两项页面恢复，按同目录 COMMANDER-RULING.md 裁定。",
+          "result": "PASS",
+          "scope": "首轮与 R2 原回执为 FAIL，R2 另补跑九个既有组 350/350（17 例与 Fin 重叠）。R3 原回执 FAIL，独立 .NET 3/4、页面 2/2，零跳过。来源函数最小授权、范围外入口和专业页原键恢复闭合。唯一失败为有效身份收到旧建税码业务 400 时，探针先写的测试标记仍提交。候选与主线均沿用 RollbackOnFailure=false，两项常规拒绝早于业务写入，探针无新增税码，身份到期返回 401 REAUTH_REQUIRED 且无新增。总控按 COMMANDER-RULING.md 裁定 PASS_WITH_NITS，判为 PRE_EXISTING。Nit 为未来若在拒绝前新增写入可能发生残留，随专业发布原件验收补卡建议登记。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-02/DELIVERY.md",
+        "source_sha": "29990d8cc93b95cfaa1c911c650c60dc81f42676",
+        "remote_main_sha": "29990d8cc93b95cfaa1c911c650c60dc81f42676",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1355",
+        "scope": "交付税码及成本中心专业发布、发票冻结原税额和原键恢复。新增 PostgreSQL 前滚迁移 20261129211500_FinanceMasterProfessionalVersions，已在隔离库验证旧原件、非属主最小授权及三类来源采用。origin/main@9dab9909ffb71f7036b3092853b65eff2229bfc9 已由 4015bc93260eee147085810e78b8f9ead0618705 纳入候选。remote_main_sha 固定同 PR 待核包含的产品候选祖先。#1355 合入受保护 main 并核对远端同时包含产品候选和本次台账提交后生效，实际合并 SHA 以 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "WP05/WP08：真实工序/设备Owner版本；WP02组织目录",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "remaining_scope": [
+        "FIN-MASTER-01 剩余 86 项原 AC 和 170 项附录 C 场景维持 NOT_RUN，逐条按 DELIVERY 与目标 completion_audit 接续。R2 重分配的 90 项中 31 项归 WP11-03／WP11-04，另 59 项分属两项补卡建议。",
+        "专业发布原件验收暂挂 WP11-04，字段披露与安全定位暂挂 WP11-03，补充卡立卡后改挂。旧建税码 400 前置写入的 nit 随专业发布原件验收建议登记。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-02/DELIVERY.md",
+        "started_at": "2026-11-29T21:11:03Z",
+        "official_started_at": "2026-11-29T21:11:03Z",
+        "technical_verified_at": "2026-11-30T04:44:28.227343+00:00",
+        "verified_at": "2026-11-30T05:07:30.701269+00:00",
+        "ledger_candidate_at": "2026-11-30T05:18:52.924615+00:00",
+        "effective_seconds": 19464,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP11-02/DELIVERY.md#有效时间与预算",
+          "scope": "首轮 11527 秒取 exec-20261129T211228Z/handoff.json 的 11527.15 秒，按 R1 承前整数秒入账。R1 1633 秒取 exec-20261130T002525Z-r1/handoff.json，R2 3158 秒取 exec-20261130T012302Z-r2/handoff-r2.json，R3 3146 秒取 exec-20261130T035127Z-r3/handoff-r3.json。累计 19464 秒（5 小时 24 分 24 秒）。三轮返工覆盖来源表锁与函数授权、专业页原键恢复、范围外写入口行为。按总控授权，超 M 预算 5064 秒计入缓冲，距 21600 秒强制拆分线 2136 秒，新增拆分 0。计时范围为执行侧四轮。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 5064,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP04-33",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-08",
+          "WP08-16",
+          "WP11-01"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP11-03",
@@ -309527,7 +309937,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 568668.051,
+      "effective_seconds": 588132.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -309618,7 +310028,8 @@
         "WP05-06",
         "WP05-19",
         "WP05-11",
-        "WP05-20"
+        "WP05-20",
+        "WP11-02"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -310036,7 +310447,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 100074.256,
+      "buffer_used_seconds": 105138.256,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",

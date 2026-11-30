@@ -45,12 +45,13 @@ public class ApInvoiceController : ControllerBase
     /// <summary>录入草稿（含红字 IsCreditMemo）。返回新 Id。</summary>
     [HttpPost]
     [RequirePermission("fin-ap-invoice", "add")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> Create([FromBody] ApInvoice invoice)
-    {
-        var r = await _svc.CreateAsync(invoice, CurrentUser);
-        return r.Ok ? Ok2(new { id = invoice.Id, no = invoice.No }) : Fin(r);
-    }
+    public Task<IActionResult> Create([FromBody] ApInvoice invoice)
+        => FinanceMasterWriteV1.Execute(this, async () =>
+        {
+            var draft = FinanceMasterWriteV1.CopyDraft(invoice);
+            var r = await _svc.CreateAsync(draft, CurrentUser);
+            return r.Ok ? Ok2(new { id = draft.Id, no = draft.No }) : Fin(r);
+        });
 
     /// <summary>过账（生成凭证）。</summary>
     [HttpPost("{id}/post")]

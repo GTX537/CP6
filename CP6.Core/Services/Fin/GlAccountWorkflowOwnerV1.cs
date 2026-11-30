@@ -11,8 +11,38 @@ using Ledger = CP6.Core.Services.Fin.ManufacturingFinanceScopeV1.LedgerRow;
 namespace CP6.Core.Services.Fin;
 
 /// <summary>总账科目 Owner。账套、主体及字段权均从当前服务端上下文取得。</summary>
-public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministrationV1 iam, ManufacturingFinanceScopeV1 scope)
+public sealed partial class GlAccountWorkflowOwnerV1
 {
+    private readonly CP6Context db;
+    private readonly IamAdministrationV1 iam;
+    private readonly ManufacturingFinanceScopeV1 scope;
+    private readonly OperationsOwnerV1? operations;
+    private readonly string masterKind;
+    private readonly GlAccountWorkflowStoreV1 store;
+    private readonly MainOwnerOperationJournalV1 journal;
+
+    public GlAccountWorkflowOwnerV1(CP6Context db, IamAdministrationV1 iam, ManufacturingFinanceScopeV1 scope, OperationsOwnerV1? operations = null)
+        : this(db, iam, scope, operations, FinanceMasterRulesV1.Gl) { }
+
+    private GlAccountWorkflowOwnerV1(CP6Context db, IamAdministrationV1 iam, ManufacturingFinanceScopeV1 scope,
+        OperationsOwnerV1? operations, string kind)
+    {
+        this.db = db;
+        this.iam = iam;
+        this.scope = scope;
+        this.operations = operations;
+        masterKind = kind;
+        store = new(db, kind);
+        journal = new(db);
+    }
+
+    public GlAccountWorkflowOwnerV1 ForProfessional(string kind) => kind switch
+    {
+        "tax" => new(db, iam, scope, operations, FinanceMasterRulesV1.Tax),
+        "center" => new(db, iam, scope, operations, FinanceMasterRulesV1.Center),
+        _ => throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404)
+    };
+
     public const string Resource = "fin-account";
     public static IReadOnlyList<FieldRegistry.Field> Fields { get; } = Array.AsReadOnly<FieldRegistry.Field>(
     [
@@ -30,9 +60,11 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
         ["approve-restore"] = "review", ["restore"] = "restore", ["retire"] = "retire", ["import-template"] = "import"
     };
 
-    private const string Contract = "FIN-MASTER-01.GL.v1";
-    private readonly GlAccountWorkflowStoreV1 store = new(db);
-    private readonly MainOwnerOperationJournalV1 journal = new(db);
+    private string Contract => masterKind == FinanceMasterRulesV1.Gl ? "FIN-MASTER-01.GL.v1" : "FIN-MASTER-01." + masterKind + ".v1";
+    private string ActionPrefix => Resource + ":" + FinanceMasterRulesV1.ActionPrefix(masterKind);
+    private IReadOnlyList<FieldRegistry.Field> ContentFields => FinanceMasterRulesV1.Fields(masterKind);
+    public static FieldRegistry.Field[] RegisteredFields => Fields.Concat(FinanceMasterRulesV1.TaxFields)
+        .Concat(FinanceMasterRulesV1.CenterFields).DistinctBy(field => field.Name).ToArray();
 
     private sealed record Frame(UserPermissionContext Actor, Ledger Ledger, GlBookV1 Book)
     {
@@ -58,8 +90,8 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
                 choices.Add(new { contextToken, scope = ledger.Scope(db.CurrentTenantId), book.Scheme,
                     baseCurrency = ledger.Currency, ledger.BusinessDate, book.ScopeRevision });
             }
-            var actions = actor.ActionKeys.Where(key => key.StartsWith(Resource + ":", StringComparison.Ordinal)).Order(StringComparer.Ordinal);
-            var fields = Fields.ToDictionary(field => field.Name, field => FieldAccess(actor, field.Name), StringComparer.Ordinal);
+            var actions = CommandActions.Values.Append("view").Append("history").Distinct().Where(action => Can(actor, action)).Select(action => ActionPrefix + action).Order(StringComparer.Ordinal);
+            var fields = ContentFields.ToDictionary(field => field.Name, field => FieldAccess(actor, field.Name), StringComparer.Ordinal);
             return new { choices, actions, fields };
         }, ct);
 
@@ -73,20 +105,20 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
             var list = roots.Select(root =>
             {
                 if (Digest(root.Payload) != root.Digest) throw Error("GL_VERSION_UNPROVEN", 503);
-                var name = Decode<GlAccountContentV1>(root.Payload).Name;
+                var name = Decode<IFinanceMasterContentV1>(root.Payload).Name;
                 return new { root.Id, code = CanReadField(frame.Actor, "Code") ? root.Code : null,
                     controlState = CanReadField(frame.Actor, "ControlState") ? root.ControlState : null,
                     name = CanReadField(frame.Actor, "Name") ? name : null, proposalState = disclose ? root.ProposalState : null,
                     currentVersionId = disclose ? at.GetValueOrDefault(root.Id)?.Segment.VersionId : null };
             }).ToArray();
             var parentChoices = roots.Where(root => disclose && root.ControlState == "ENABLED" &&
-                    at.GetValueOrDefault(root.Id)?.Content.PostingClass == "GROUP")
+                    FinanceMasterRulesV1.MayHaveChildren(at.GetValueOrDefault(root.Id)?.Content))
                 .Select(root => new { root.Id, root.Code, at[root.Id].Content.Name }).ToArray();
             return new { frame.Book.ScopeRevision, frame.Book.Scheme, frame.Ledger.BusinessDate,
-                baseCurrency = frame.Ledger.Currency, roles = CanReadField(frame.Actor, "RoleKey") ? frame.Book.Roles : [],
-                currencies = CanReadField(frame.Actor, "Currency") ? frame.Book.Currencies : [], rows = list, parentChoices,
+                baseCurrency = frame.Ledger.Currency, roles = masterKind == FinanceMasterRulesV1.Gl && CanReadField(frame.Actor, "RoleKey") ? frame.Book.Roles : [],
+                currencies = masterKind == FinanceMasterRulesV1.Gl && CanReadField(frame.Actor, "Currency") ? frame.Book.Currencies : [], rows = list, parentChoices,
                 canCreate = disclose && Can(frame.Actor, "add") && CanEditContent(frame.Actor, true),
-                canImport = disclose && Can(frame.Actor, "import") && CanEditContent(frame.Actor, true),
+                canImport = masterKind == FinanceMasterRulesV1.Gl && disclose && Can(frame.Actor, "import") && CanEditContent(frame.Actor, true),
                 canReadDetails = disclose, canReadHistory = disclose && Can(frame.Actor, "history") };
         }, ct);
 
@@ -99,7 +131,7 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
             var roots = await store.Roots(frame.Id).OrderBy(root => root.Code).ToArrayAsync(token);
             var at = new GlAccountGraphV1(roots, await store.Graph(frame.Id, token)).AsOf(date);
             return roots.Where(root => root.ControlState == "ENABLED" &&
-                    at.GetValueOrDefault(root.Id)?.Content.PostingClass == "GROUP")
+                    FinanceMasterRulesV1.MayHaveChildren(at.GetValueOrDefault(root.Id)?.Content))
                 .Select(root => new { root.Id, root.Code, at[root.Id].Content.Name }).ToArray();
         }, ct);
 
@@ -117,6 +149,7 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
             RequireAction(frame.Actor, "view");
             RequireDisclosure(frame.Actor);
             var account = await ReadSubject(frame, root, token);
+            await RequireSourceDisclosure(frame,account.Version.Content,token);
             var timeline = await store.Timeline(frame.Id, account.Root, token);
             object? currentEffective = null;
             if (timeline is not null)
@@ -124,8 +157,11 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
                 var graph = await Graph(frame, token);
                 var day = frame.Ledger.BusinessDate;
                 if (graph.Current(root, day) is { } piece)
+                {
+                    await RequireSourceDisclosure(frame,piece.Content,token);
                     currentEffective = new { piece.Segment, version = await store.Version(frame.Id, root, piece.Segment.VersionId, token),
                         level = graph.Level(piece, day) };
+                }
             }
             var decision = account.Proposal.DecisionId is Guid decisionId
                 ? await store.Decision(frame.Id, root, decisionId, token) : null;
@@ -150,6 +186,7 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
             var account = await store.Root(frame.Id, root, token);
             var proposal = await store.History(frame.Id, root, proposalId, revision, token);
             var version = await store.Version(frame.Id, root, proposal.VersionId, token);
+            await RequireSourceDisclosure(frame,version.Content,token);
             var decision = proposal.DecisionId is Guid reference ? await store.Decision(frame.Id, root, reference, token) : null;
             return new { kind = "HISTORY_ONLY", rootId = account.Id, account.Code, proposal, version, decision,
                 allowedActions = Array.Empty<string>(), isExecutionPermit = false };
@@ -201,6 +238,8 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
         => With(context, current, async (frame, token) =>
         {
             ValidateCommand(command);
+            if (masterKind != FinanceMasterRulesV1.Gl && command.Kind == "import-template")
+                throw Error("INVALID_INPUT",422);
             var input = MainOwnerOperationJournalV1.Encode(command);
             if (await journal.Read(frame.JournalOwner, command.OperationRef, token) is { } original)
             {
@@ -215,7 +254,7 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
             RequireDisclosure(frame.Actor);
             var result = await Decide(frame, command, token);
             var objects = result.RootIds ?? (result.RootId.HasValue ? [result.RootId.Value] : []);
-            var audit = new AuditEvidenceV1("FIN_GL_OWNER_UTC", "REQUIRED_AUDIT", "USER", frame.Actor.UserId,
+            var audit = new AuditEvidenceV1(masterKind == FinanceMasterRulesV1.Gl ? "FIN_GL_OWNER_UTC" : "FIN_" + masterKind + "_UTC", "REQUIRED_AUDIT", "USER", frame.Actor.UserId,
                 frame.Actor.UserId, PermissionVersion: AuditEvidenceV1.PermissionDecisionVersion(db.CurrentTenantId, frame.Actor),
                 OperationId: command.OperationRef, Outcome: result.Kind, RecordedAtUtc: DateTimeOffset.UtcNow,
                 EntityVersion: result.VersionId?.ToString("D"), Action: command.Kind,
@@ -275,14 +314,14 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
     {
         try
         {
-            return await iam.ExecuteIdentityAsync(current, async (actor, token) =>
+            return await iam.ExecuteWithKnownAbortAsync(null, current, async (actor, token) =>
             {
-                // 账套及成员来源与当前 IAM 根锁采用固定顺序。受信配置变更不能越过决定点。
-                await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_fin_mfg_v1.ledgers, cp6_fin_mfg_v1.members IN SHARE MODE", token);
+                // 账套与成员的变更触发器取得同一身份门；业务读者无需锁表写权限。
                 var result = await body(actor, token);
                 if (await current(token) != actor.UserId) throw Error("REAUTH_REQUIRED", 401);
                 return result;
-            }, ct);
+            }, ct, masterKind == FinanceMasterRulesV1.Center
+                ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted);
         }
         catch (IamAdministrationExceptionV1 error) { throw Error(error.Message, error.Status); }
         catch (CurrentPermissionUnavailableException) { throw Error("GL_AUTHORITY_UNAVAILABLE", 503); }
@@ -326,8 +365,8 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
     private static GlHeadsV1 Head(GlRootV1 root, GlProposalV1 proposal)
         => new(root.ControlRevision, root.TimelineRevision, proposal.Id, proposal.Revision);
 
-    private static bool Can(UserPermissionContext actor, string action) => actor.ActionKeys.Contains(Resource + ":" + action);
-    private static void RequireAction(UserPermissionContext actor, string action)
+    private bool Can(UserPermissionContext actor, string action) => actor.ActionKeys.Contains(ActionPrefix + action);
+    private void RequireAction(UserPermissionContext actor, string action)
     {
         if (!Can(actor, action)) throw Error("GL_FORBIDDEN", 403);
     }
@@ -336,25 +375,26 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
         => actor.FieldPerms.TryGetValue(Resource, out var rules) && rules.TryGetValue(field, out var access) ? access : 1;
 
     private static bool CanReadField(UserPermissionContext actor, string name) => FieldAccess(actor, name) is 1 or 2;
-    private static bool CanReadContent(UserPermissionContext actor) => Fields.All(field => CanReadField(actor, field.Name));
-    private static bool CanEditContent(UserPermissionContext actor, bool includeCode)
-        => Fields.Where(field => field.Name != "ControlState" && (includeCode || field.Name != "Code"))
+    private bool CanReadContent(UserPermissionContext actor) => ContentFields.All(field => CanReadField(actor, field.Name));
+    private bool CanEditContent(UserPermissionContext actor, bool includeCode)
+        => ContentFields.Where(field => field.Name != "ControlState" && (includeCode || field.Name != "Code"))
             .All(field => FieldAccess(actor, field.Name) == 1);
 
-    private static void RequireDisclosure(UserPermissionContext actor)
+    private void RequireDisclosure(UserPermissionContext actor)
     {
         if (!CanReadContent(actor)) throw Error("GL_FIELDS_WITHHELD", 403);
     }
 
-    private static void RequireOriginalRead(UserPermissionContext actor, string error)
+    private void RequireOriginalRead(UserPermissionContext actor, string error)
     {
         if (!Can(actor, "view") || !Can(actor, "history") || !CanReadContent(actor)) throw Error(error, 403);
     }
 
-    private static GlReceiptV1 Receipt(Frame frame, MainOwnerOperationJournalV1.Original original)
+    private GlReceiptV1 Receipt(Frame frame, MainOwnerOperationJournalV1.Original original)
     {
         if (original.Actor != frame.Actor.UserId) throw Error("RECEIPT_WITHHELD", 403);
-        if (original.Contract != Contract || original.State != "COMMITTED")
+        if (original.Contract != Contract) throw Error("RECEIPT_WITHHELD", 403);
+        if (original.State != "COMMITTED")
             throw Error("GL_ORIGINAL_UNPROVEN", 503);
         return JsonSerializer.Deserialize<GlReceiptV1>(original.Result) ?? throw Error("GL_ORIGINAL_UNPROVEN", 503);
     }
@@ -364,8 +404,9 @@ public sealed partial class GlAccountWorkflowOwnerV1(CP6Context db, IamAdministr
         if (frame.Book.ScopeRevision != expected) throw Error("STALE", 412);
     }
 
-    private static void ValidateCommand(GlCommandV1 cmd)
+    private void ValidateCommand(GlCommandV1 cmd)
     {
+        if (masterKind != FinanceMasterRulesV1.Gl && cmd.Kind == "import-template") throw Error("GL_COMMAND_INVALID", 400);
         if (cmd.OperationRef == Guid.Empty || cmd.Kind is null || !CommandActions.ContainsKey(cmd.Kind) ||
             cmd.ExpectedScopeRevision <= 0 || string.IsNullOrWhiteSpace(cmd.Reason) || cmd.Reason.Length > 256 ||
             cmd.Reason.Any(char.IsControl))

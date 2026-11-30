@@ -36,7 +36,16 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
     public Task<FinResult> CreateAsync(ApInvoice invoice, string user) =>
         WriteDraftAsync(invoice, user, validateLinks: true);
 
-    private async Task<FinResult> WriteDraftAsync(ApInvoice invoice, string user, bool validateLinks)
+    internal Task<FinResult> CreateWithFrozenTaxAsync(CP6Context participant, ApInvoice invoice, string user,
+        Dictionary<Guid, TaxCode> taxes)
+    {
+        if (!ReferenceEquals(participant, _db) || _db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("OWNER_PARTICIPANT_UNPROVEN");
+        return WriteDraftAsync(invoice, user, true, taxes);
+    }
+
+    private async Task<FinResult> WriteDraftAsync(ApInvoice invoice, string user, bool validateLinks,
+        Dictionary<Guid, TaxCode>? frozenTaxes = null)
     {
         // 防重：同供应商同发票号（红字/空号不约束，与过滤唯一索引一致）
         if (!string.IsNullOrEmpty(invoice.SupplierInvoiceNo) && !invoice.IsCreditMemo)
@@ -52,11 +61,19 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
 
         // 行级算税：可抵扣→独立进项税；不可抵扣→并入成本，不单列
         var taxIds = invoice.Lines.Where(l => l.TaxCodeId != null).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
-        var taxes = taxIds.Count == 0
+        var taxes = frozenTaxes ?? (taxIds.Count == 0
             ? new Dictionary<Guid, TaxCode>()
-            : await _db.TaxCodes.Where(t => taxIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id);
+            : await _db.TaxCodes.Where(t => taxIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id));
 
         var native = _db.Database.IsNpgsql();
+        if (native && frozenTaxes is null && await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
+            return FinResult.Fail("TAX_VERSION_REQUIRED");
+        if (native && invoice.Lines.Any(line => line.CostCenterId.GetValueOrDefault() != Guid.Empty) &&
+            await FinanceLegacyMasterGateV1.Registered(_db, FinanceMasterRulesV1.Center))
+            return FinResult.Fail("COST_CENTER_VERSION_REQUIRED");
+        // 历史 Guid.Empty 是该旧接口约定的可空维度；任何非空未知税码均拒绝。
+        if (native && taxIds.Any(id => id != Guid.Empty && (!taxes.TryGetValue(id,out var taxCode) || !taxCode.IsActive)))
+            return FinResult.Fail("E-FIN-205");
         if (native && validateLinks)
         {
             var links = await ValidateDraftLinksAsync(invoice, taxes);
@@ -68,7 +85,7 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
         {
             if (line.TaxCodeId is Guid tid && taxes.TryGetValue(tid, out var tc))
             {
-                var t = Math.Round(line.Amount * tc.Rate, 2, MidpointRounding.AwayFromZero);
+                var t = InvoiceTaxCalculationV1.Tax(line.Amount,tc.Rate);
                 if (tc.Recoverable) { line.TaxAmount = t; tax += t; }
                 else { line.Amount += t; line.TaxAmount = 0m; }   // 不可抵扣并入成本行
             }
@@ -79,6 +96,8 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
             net += line.Amount;
         }
 
+        if (frozenTaxes is not null && net + tax >= 10000000000000000m)
+            return FinResult.Fail("INVOICE_AMOUNT_OUT_OF_RANGE");
         invoice.NetAmount = net;
         invoice.TaxAmount = tax;
         invoice.GrossAmount = net + tax;
@@ -262,7 +281,21 @@ public class ApInvoiceService : IApInvoiceService, IFinAp
 
             var baseAmount = Math.Round(line.Qty * line.UnitPrice, 2, MidpointRounding.AwayFromZero);
             if (stored.Amount == baseAmount) continue;
-            // Nonrecoverable input tax was included in the stored cost rather than recorded separately.
+            // 新版账套的不可抵扣历史成本只认当时冻结的行金额；缺原件须由采购 Owner 补证。
+            if (await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
+            {
+                // 旧采购登录可能只有原发票的读取权。缺冻结原件的披露权时保留历史，不能确认恢复。
+                if (!await _db.Database.SqlQueryRaw<bool>(
+                    "SELECT has_table_privilege('cp6_fin_gl_v1.invoice_tax_freezes','SELECT') AS \"Value\"").SingleAsync())
+                    return duplicate;
+                var proven = await _db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_fin_gl_v1.invoice_tax_freezes WHERE tenant_id={_db.CurrentTenantId}
+                      AND invoice_kind='AP' AND invoice_id={existing.Id} AND line_no={index} AND root_id={stored.TaxCodeId}
+                      AND NOT recoverable AND taxable_amount={baseAmount} AND taxable_amount+actual_tax={stored.Amount}) AS "Value"
+                    """).SingleAsync();
+                if (!proven || stored.TaxAmount != 0m) return duplicate;
+                continue;
+            }
             if (stored.TaxCodeId is not Guid taxId || stored.TaxAmount != 0m) return duplicate;
             var tax = await _db.TaxCodes.AsNoTracking().FirstOrDefaultAsync(code => code.Id == taxId);
             if (tax is null || tax.Recoverable

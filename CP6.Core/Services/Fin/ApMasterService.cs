@@ -37,13 +37,15 @@ public class ApMasterService : IApMasterService
 
     public async Task<List<TaxCode>> ListTaxCodesAsync(bool includeInactive = false)
     {
-        var q = _db.TaxCodes.AsQueryable();
+        var q = FinanceLegacyMasterGateV1.TaxChoices(_db);
         if (!includeInactive) q = q.Where(t => t.IsActive);
         return await q.OrderBy(t => t.Code).ToListAsync();
     }
 
     public async Task<Guid> CreateTaxCodeAsync(TaxCode tax, string user)
     {
+        if (_db.Database.IsNpgsql() && await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
+            throw new InvalidOperationException("TAX_VERSION_REQUIRED");
         if (await _db.TaxCodes.AnyAsync(t => t.Code == tax.Code))
             throw new InvalidOperationException("E-FIN-231");   // 税码重复
         if (_db.Database.IsNpgsql())

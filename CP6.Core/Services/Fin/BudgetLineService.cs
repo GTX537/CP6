@@ -34,10 +34,12 @@ public class BudgetLineService : IBudgetLineService
             l.VersionId == dto.VersionId && l.AccountId == dto.AccountId &&
             l.CostCenterKey == ccKey && l.CostObjectTypeKey == coTypeKey && l.CostObjectIdKey == coIdKey);
 
+        if (line == null && _db.Database.IsNpgsql() && ccKey != Guid.Empty &&
+            (await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Center) ||
+             !await _db.CostCenters.AnyAsync(c => c.Id == ccKey && c.IsActive)))
+            return FinResult.Fail("E-A5-LINE-005");
         if (line == null)
         {
-            if (_db.Database.IsNpgsql() && ccKey != Guid.Empty && !await _db.CostCenters.AnyAsync(c => c.Id == ccKey))
-                return FinResult.Fail("E-A5-LINE-005");
             line = new BudgetLine
             {
                 VersionId = dto.VersionId,
@@ -211,8 +213,14 @@ public class BudgetLineService : IBudgetLineService
             foreach (var row in preview.Rows)
             {
                 var acct = await _db.GlAccounts.FirstAsync(a => a.Code == row.AccountCode);
-                Guid? ccId = row.CostCenterCode == null ? null
-                    : (await _db.CostCenters.FirstOrDefaultAsync(c => c.Code == row.CostCenterCode))?.Id;
+                Guid? ccId = null;
+                if (row.CostCenterCode != null)
+                {
+                    var centers = await _db.CostCenters.Where(c => c.Code == row.CostCenterCode && c.IsActive)
+                        .Select(c => c.Id).Take(2).ToArrayAsync();
+                    if (centers.Length != 1) return FinResult.Fail("E-A5-LINE-005");
+                    ccId = centers[0];
+                }
                 var upsert = await UpsertLineAsync(new BudgetLineDto
                 {
                     VersionId = versionId,
@@ -256,7 +264,7 @@ public class BudgetLineService : IBudgetLineService
         var acctCodes = await _db.GlAccounts.AsNoTracking()
             .Where(a => a.IsLeaf && (a.Type == AccountType.Expense || a.Type == AccountType.Revenue))
             .Select(a => a.Code).ToListAsync();
-        var ccCodes = await _db.CostCenters.AsNoTracking().Select(c => c.Code).ToListAsync();
+        var ccCodes = await _db.CostCenters.AsNoTracking().Where(c => c.IsActive).Select(c => c.Code).ToListAsync();
         foreach (var xlRow in ws.RowsUsed().Skip(1))   // skip header
         {
             var row = new BudgetImportRow { RowNo = xlRow.RowNumber(), Ok = true };

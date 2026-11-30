@@ -42,10 +42,24 @@ internal sealed class ResourceSourceStoreV1(CP6Context db)
         public string Json { get; set; } = "";
         public string Digest { get; set; } = "";
     }
-    internal async Task<ResourceSourceVersionV1> Read(OperationsAccessV1 access, string kind, Guid id, long? version, CancellationToken ct)
+    internal Task<ResourceSourceVersionV1> Read(OperationsAccessV1 access, string kind, Guid id, long? version, CancellationToken ct)
     {
         if (fencedTransaction == null || !ReferenceEquals(fencedTransaction, db.Database.CurrentTransaction))
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        return ReadVersion(access, kind, id, version, ct);
+    }
+
+    // 消费方在可序列化事务中只读同一快照；来源写入仍走原门。
+    internal Task<ResourceSourceVersionV1> ReadSnapshot(OperationsAccessV1 access, string kind, Guid id, CancellationToken ct)
+    {
+        if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty ||
+            db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
+            throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        return ReadVersion(access, kind, id, null, ct);
+    }
+
+    private async Task<ResourceSourceVersionV1> ReadVersion(OperationsAccessV1 access, string kind, Guid id, long? version, CancellationToken ct)
+    {
         await access.RequireResourceSource(db, kind, id, ct);
         var table = kind == "MACHINE" ? "public.\"M_Machine\"" : "public.\"T_WorkCenter\"";
         if (!await db.Database.SqlQuery<bool>($"""

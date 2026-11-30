@@ -657,8 +657,7 @@ CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Oa.PersonalFormOw
 CP6.Core.Services.Sys.DataScopeRegistry.Register("product", "製品", new[] { 1, 2, 3, 4, 5 }, 5);
 // Native identity source exposes no price or customer fields. Existing scope semantics are retained.
 CP6.Core.Services.Sys.FieldRegistry.Register("lang", CP6.WebApi.Services.LanguageEntryRulesV1.Fields);
-CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Fin.GlAccountWorkflowOwnerV1.Resource,
-    CP6.Core.Services.Fin.GlAccountWorkflowOwnerV1.Fields.ToArray());
+CP6.Core.Services.Fin.GlAccountWorkflowOwnerV1.RegisterMasterFields();
 CP6.Core.Services.Sys.FieldRegistry.Register("product");
 CP6.Core.Services.Sys.DataScopeRegistry.Register("erp-business-partner", "客户原身份来源", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("erp-business-partner", CP6.Core.Services.Erp.BusinessPartnerWorkspaceV1.PermissionFields.ToArray());

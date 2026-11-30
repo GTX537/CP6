@@ -41,16 +41,33 @@ public class ArInvoiceService : IArInvoiceService
     public Task<FinResult> CreateAsync(ArInvoice invoice, string user) =>
         WriteDraftAsync(invoice, user, validateLinks: true);
 
-    private async Task<FinResult> WriteDraftAsync(ArInvoice invoice, string user, bool validateLinks)
+    internal Task<FinResult> CreateWithFrozenTaxAsync(CP6Context participant, ArInvoice invoice, string user,
+        Dictionary<Guid, TaxCode> taxes)
+    {
+        if (!ReferenceEquals(participant, _db) || _db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("OWNER_PARTICIPANT_UNPROVEN");
+        return WriteDraftAsync(invoice, user, true, taxes);
+    }
+
+    private async Task<FinResult> WriteDraftAsync(ArInvoice invoice, string user, bool validateLinks,
+        Dictionary<Guid, TaxCode>? frozenTaxes = null)
     {
         if (invoice.Lines.Count == 0) return FinResult.Fail("E-FIN-304");
 
         var taxIds = invoice.Lines.Where(l => l.TaxCodeId != null).Select(l => l.TaxCodeId!.Value).Distinct().ToList();
-        var taxes = taxIds.Count == 0
+        var taxes = frozenTaxes ?? (taxIds.Count == 0
             ? new Dictionary<Guid, TaxCode>()
-            : await _db.TaxCodes.Where(t => taxIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id);
+            : await _db.TaxCodes.Where(t => taxIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id));
 
         var native = _db.Database.IsNpgsql();
+        if (native && frozenTaxes is null && await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Tax))
+            return FinResult.Fail("TAX_VERSION_REQUIRED");
+        if (native && invoice.Lines.Any(line => line.CostCenterId.GetValueOrDefault() != Guid.Empty) &&
+            await FinanceLegacyMasterGateV1.Registered(_db, FinanceMasterRulesV1.Center))
+            return FinResult.Fail("COST_CENTER_VERSION_REQUIRED");
+        // 历史 Guid.Empty 是该旧接口约定的可空维度；任何非空未知税码均拒绝。
+        if (native && taxIds.Any(id => id != Guid.Empty && (!taxes.TryGetValue(id,out var taxCode) || !taxCode.IsActive)))
+            return FinResult.Fail("E-FIN-205");
         if (native && validateLinks)
         {
             var links = await ValidateDraftLinksAsync(invoice, taxes);
@@ -62,11 +79,13 @@ public class ArInvoiceService : IArInvoiceService
         foreach (var line in invoice.Lines)
         {
             line.TaxAmount = line.TaxCodeId is Guid tid && taxes.TryGetValue(tid, out var tc)
-                ? Math.Round(line.Amount * tc.Rate, 2, MidpointRounding.AwayFromZero)
+                ? InvoiceTaxCalculationV1.Tax(line.Amount,tc.Rate)
                 : 0m;
             net += line.Amount;
             tax += line.TaxAmount;
         }
+        if (frozenTaxes is not null && net + tax >= 10000000000000000m)
+            return FinResult.Fail("INVOICE_AMOUNT_OUT_OF_RANGE");
         invoice.NetAmount = net;
         invoice.TaxAmount = tax;
         invoice.GrossAmount = net + tax;
