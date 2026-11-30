@@ -15,6 +15,7 @@ public sealed class EngineeringBaselineSourceFences : Migration
           ('configuration','cp6_configuration_rule_v1',ARRAY['heads','versions']),
           ('source_check','cp6_engineering_check_v1',ARRAY['runs']),
           ('iteration','cp6_engineering_iteration_v1',ARRAY['heads','versions']),
+          ('iteration','cp6_requirement_impact_v1',ARRAY['requests','cases','assessments']),
           ('candidate','cp6_iteration_candidate_v1',ARRAY['heads','versions']),
           ('requirement','cp6_engineering_requirement_v1',ARRAY['heads','versions']),
           ('requirement_set','cp6_requirement_set_v1',ARRAY['heads','versions']),

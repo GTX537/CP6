@@ -2,6 +2,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Tests.Platform;
+using System.Text.Json;
 
 namespace CP6.Tests.Erp;
 
@@ -51,7 +52,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         // 仅改变已评审 EBOM 的当前头。原命令仍带原签署、原清单和原配置。
         var refused = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.FreezeAsync(reviewed.Command));
-        Assert.Contains(refused.Status, new[] { 409, 412, 422 });
+        Assert.Equal(("ITERATION_REVIEW_CANDIDATE_NOT_READY", 422), (refused.Message, refused.Status));
         Assert.Equal("UNKNOWN", (await owner.OperationAsync(reviewed.Command.OperationId)).State);
 
         var authority = OutputAuthority(h, toolInstances: true);
@@ -73,6 +74,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             OperationsOwnerV1.EngineeringRevision, "query", false, (access, token) => checks.HoldFreezeInput(access, run.Reference, token)));
         Assert.Equal(("ENGINEERING_CHECK_NOT_CURRENT_PASS", 412), (gate.Message, gate.Status));
         foreach (var table in new[] { "baselines", "members", "intents" }) Assert.Equal(0, await BaselineCount(h, table));
+        var evidence = Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT");
+        if (!string.IsNullOrEmpty(evidence))
+            await File.WriteAllBytesAsync(Path.Combine(evidence, cycle ? "bom-gate-cycle.json" : "bom-gate-unknown.json"),
+                JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    candidate = reviewed.Command.SourceCandidate, reviewedBom = before.Reference, changedBom = changed.Reference,
+                    frozenKey = reviewed.Command.OperationId, refusal = refused.Message, run = run.Reference, findings = pin.Findings,
+                    originalCheckState = run.Original.State, gate = gate.Message, baselines = 0, members = 0, intents = 0
+                }));
     }
 
     [CurrentPermissionPostgresFact]

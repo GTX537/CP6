@@ -21,7 +21,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             CREATE ROLE {writerRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
             GRANT USAGE ON SCHEMA main_bp TO {readerRole},{writerRole};
             GRANT SELECT ON main_bp.scopes TO {readerRole};
-            GRANT INSERT ON main_bp.scopes TO {writerRole};
+            GRANT INSERT(tenant_id,legal_entity_key,label,enabled,revision,norm_version,coverage_complete) ON main_bp.scopes TO {writerRole};
+            GRANT SELECT(tenant_id) ON main_bp.use_writer_scopes TO {writerRole};
             GRANT USAGE ON SCHEMA cp6_engineering_baseline_v1 TO {readerRole};
             GRANT EXECUTE ON FUNCTION cp6_engineering_baseline_v1.hold_source(text) TO {readerRole};
             """);

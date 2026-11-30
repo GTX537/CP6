@@ -335,21 +335,33 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         // 业务登录沿用来源读取合同。主线公共图只授 MAINTAIN 以取得已有锁，IAM 围栏只授对应列。
         await h.Db.Database.ExecuteSqlRawAsync($"""
             CREATE ROLE {role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
-            DO $$ DECLARE ns text; fn regprocedure; BEGIN
+            DO $$ DECLARE ns text; BEGIN
               FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' LOOP
                 EXECUTE format('GRANT USAGE ON SCHEMA %I TO {role}',ns);
                 EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {role}',ns);
               END LOOP;
-              FOR fn IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-                WHERE left(n.nspname,4)='cp6_' AND (p.proname IN ('ready','writers_ready')
-                  OR (p.proname='acquire' AND n.nspname IN ('cp6_authentication_v1','cp6_platform_admin_guard_v1'))
-                  OR (p.proname='payload' AND n.nspname='cp6_physical_site_identity_v1')
-                  OR (p.proname IN ('activation_ready','publication_ready') AND n.nspname='cp6_workflow_authoring_v2')
-                  OR (p.proname='effects_ready' AND n.nspname='cp6_iteration_review_control_v1')
-                  OR (p.proname='workflow_ready' AND n.nspname='cp6_file_content_v1')) LOOP
-                EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO {role}',fn);
-              END LOOP;
             END $$;
+            GRANT EXECUTE ON FUNCTION
+              cp6_approval_binding_v2.ready(), cp6_approval_decision_v2.ready(),
+              cp6_approval_decision_v2.ready_before_recovery(), cp6_approval_intake_v2.ready(),
+              cp6_approval_start_v2.ready(), cp6_approval_start_v2.ready_before_subflows(),
+              cp6_approval_tasks_v2.ready(), cp6_approval_withdraw_v2.ready(),
+              cp6_authentication_v1.acquire(), cp6_controlled_document_v1.availability_ready(),
+              cp6_controlled_document_v1.ready(), cp6_document_review_application_v1.ready(),
+              cp6_document_review_fact_v1.ready(), cp6_document_review_v1.ready(),
+              cp6_engineering_baseline_v1.ready(), cp6_engineering_iteration_v1.ready(),
+              cp6_engineering_requirement_v1.ready(), cp6_file_content_v1.ready(),
+              cp6_file_content_v1.workflow_ready(),
+              cp6_iteration_candidate_v1.ready(), cp6_iteration_review_application_v1.ready(),
+              cp6_iteration_review_control_v1.effects_ready(), cp6_iteration_review_control_v1.ready(),
+              cp6_iteration_review_fact_v1.ready(), cp6_iteration_review_v1.ready(),
+              cp6_physical_site_identity_v1.payload(jsonb),
+              cp6_platform_admin_guard_v1.acquire(), cp6_quality_specification_v1.ready(),
+              cp6_requirement_evaluation_v1.ready(), cp6_requirement_impact_v1.ready(),
+              cp6_requirement_set_review_application_v1.ready(), cp6_requirement_set_review_fact_v1.ready(),
+              cp6_requirement_set_review_v1.ready(), cp6_requirement_set_v1.ready(),
+              cp6_scope_authorization_v1.writers_ready(), cp6_workflow_authoring_v2.activation_ready(),
+              cp6_workflow_authoring_v2.publication_ready(), cp6_workflow_authoring_v2.ready() TO {role};
             GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO {role};
             GRANT UPDATE(epoch) ON cp6_scope_authorization_v1.fences TO {role};
             GRANT INSERT ON cp6_main_owner_v1.operations,cp6_engineering_baseline_v1.baselines,
@@ -416,6 +428,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var business = h with { Db = runtime };
         var owner = Baselines(business, f.Review.Source.Files, new SimulatedReleaseReader());
         Assert.Equal(0, await BaselineCount(business, "baselines"));
+        var activeScope = await owner.ScopeAsync();
+        Assert.Equal((h.Tenant, h.User, ScopeEnvironment), (activeScope.TenantId, activeScope.ActorId, activeScope.EnvironmentId));
+        var choice = Assert.Single((await owner.ChoicesAsync(f.Command.IterationId)).SelectMany(row => row.Candidates));
+        Assert.Equal(f.Command.SourceCandidate, choice.Reference);
         var original = await owner.FreezeAsync(f.Command);
         var id = original.Baseline.Id;
         Assert.Equal(original, (await owner.OperationAsync(f.Command.OperationId)).Result);
@@ -425,6 +441,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             CREATE TEMP TABLE simulated_rel_receipts(tenant_id uuid, reader uuid, request_key uuid, payload bytea, PRIMARY KEY(tenant_id,reader,request_key));
             """);
         var baseline = await owner.ReadAsync(id);
+        Assert.Equal(original.Baseline, Assert.Single(await owner.ListAsync(f.Command.Revision.Id)).Reference);
+        Assert.Empty((await owner.DiffAsync(id, id)).Changes);
         Assert.Equal(bytes, System.Text.Encoding.UTF8.GetBytes(baseline.OriginalJson));
         Assert.Equal("REQUIRED_OUTPUT_MAPPING", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.ReadAsync(id, requireOutputs: true))).Message);
         var sites = await Iterations(h, f.Review.Source.Files).SitesAsync();
@@ -507,6 +525,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(403, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => otherActor.CancelOperationAsync(closed.OperationId))).Status);
         await AssertSourcesReadOnly();
         var successor = new EngineeringBaselineSuccessorV1(Guid.NewGuid(), original.Baseline, f.Command.Revision, f.Command.ExpectedEtag, "创建独立工作版");
+        var closedSuccessor = Guid.NewGuid();
+        Assert.Equal("CLOSED", (await owner.SuccessorOperationAsync(closedSuccessor, true)).State);
+        Assert.Equal("CLOSED", (await owner.SuccessorOperationAsync(closedSuccessor)).State);
         Assert.Equal("UNKNOWN", (await owner.SuccessorOperationAsync(successor.OperationId)).State);
         // 仅本次被授权的修订 edit 目标需要写头行和新增工作版。其他来源仍为只读。
         await h.Db.Database.ExecuteSqlRawAsync($"""
@@ -526,6 +547,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await runtime.Database.ExecuteSqlRawAsync("DELETE FROM pg_temp.simulated_rel_receipts");
         Assert.Equal("ENGINEERING_RELEASE_RECEIPT_UNAVAILABLE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.ReleaseIntentsAsync(id, 1))).Message);
         Assert.Contains("revision", sourceGroups);
+        Assert.Contains("iteration", sourceGroups);
         Assert.NotEmpty(tableLocks);
         var commonTables = graph.Business.Concat(graph.Masters).ToHashSet(StringComparer.Ordinal);
         foreach (var statement in tableLocks)
