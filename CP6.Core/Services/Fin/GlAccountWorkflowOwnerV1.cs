@@ -312,20 +312,16 @@ public sealed partial class GlAccountWorkflowOwnerV1
     private async Task<object> Run(Func<CancellationToken, Task<Guid>> current,
         Func<UserPermissionContext, CancellationToken, Task<object>> body, CancellationToken ct)
     {
-        for (var attempt = 1; ; attempt++)
         try
         {
-            return await iam.ExecuteIdentityWithKnownAbortAsync(current, async (actor, token) =>
+            return await iam.ExecuteWithKnownAbortAsync(null, current, async (actor, token) =>
             {
                 // 账套与成员的变更触发器取得同一身份门；业务读者无需锁表写权限。
                 var result = await body(actor, token);
                 if (await current(token) != actor.UserId) throw Error("REAUTH_REQUIRED", 401);
                 return result;
-            }, ct);
-        }
-        catch (Exception error) when (Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
-        {
-            if (attempt == 3) throw Error("TECHNICAL_RETRY", 503);
+            }, ct, masterKind == FinanceMasterRulesV1.Center
+                ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted);
         }
         catch (IamAdministrationExceptionV1 error) { throw Error(error.Message, error.Status); }
         catch (CurrentPermissionUnavailableException) { throw Error("GL_AUTHORITY_UNAVAILABLE", 503); }

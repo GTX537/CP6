@@ -40,10 +40,10 @@ public class ApMasterController : ControllerBase
 
     [HttpPost("tax-code")]
     [RequirePermission("fin-ap-payment", "tax")]
-    [CurrentWriteAuthority]
-    public async Task<IActionResult> CreateTax([FromBody] TaxCode tax)
-    {
-        try { return Ok2(new { id = await _svc.CreateTaxCodeAsync(tax, CurrentUser) }); }
-        catch (InvalidOperationException ex) { return BadRequest(new { code = 400, message = ex.Message }); }
-    }
+    public Task<IActionResult> CreateTax([FromBody] TaxCode tax)
+        => FinanceMasterWriteV1.Execute(this, async () =>
+        {
+            try { return Ok2(new { id = await _svc.CreateTaxCodeAsync(tax, CurrentUser) }); }
+            catch (InvalidOperationException ex) when (ex.Message is "TAX_VERSION_REQUIRED" or "E-FIN-231") { return BadRequest(new { code = 400, message = ex.Message }); }
+        });
 }

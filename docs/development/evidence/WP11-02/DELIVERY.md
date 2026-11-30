@@ -1,5 +1,64 @@
 # WP11-02 税码与成本中心专业版本发布
 
+## 2026-11-30 返工 R2
+
+已在 Main 线 DEV-2 合入 `9dab9909ffb71f7036b3092853b65eff2229bfc9`。合并提交 `4015bc93260eee147085810e78b8f9ead0618705` 的第一父为 `c0e26c0dac399baada5caea164f2ad30fd3804c2`。派工基线为 `cd1cb864`。首次验证使用暂存树 `073471f7cd375efaa73cdff1d6d4f468b6fbb216`，修正后的产品树为 `1bf33995ad31710a22c4cb6aa753f80883d05137`。两次快照均由 Git blob 导出到 C 盘，含根 `Directory.Build.props`。[首次源码清单](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-source.json>) · [修正源码差异](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/correction-source.json>)
+
+原卡沿 WP11-01 的独立送审、复核、发布和原回执链登记专业税码与成本中心。正验核对后继税率生效后原票的税额及历史回执、设备在有效区间的唯一归属及父型。反验覆盖销项可抵扣、来源缺证与设备重叠。五个直接前置连同递归和拆分余卡共 19 项，均已 DONE。原 AC 仍有 86 项待验，附录 C 仍有 170 项待验。FIN-MASTER-01 保持开放。[实现前不变量](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/invariants.md>) · [完整差异复核](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/review-r2.json>)
+
+### 不变量与组合验证
+
+| 不变量 | 修复位置与可复现证据 |
+|---|---|
+| 财务读取他域来源仅需 SELECT | `CP6.Core/Services/Fin/GlAccountWorkflowOwnerV1.Professional.cs:96` 的设备、工序查询使用所在成本中心可序列化事务的快照，核对精确版本、摘要、状态及工序发生项。原来源写入路径继续使用各 Owner 的原门。税码与中心用例由旧 Core 迁移 `20261129114500` 升级到 `20261129211500`。DDL 由对象属主执行，业务 HTTP 由升级前创建的非属主、非超管角色执行。`CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:54`。 |
+| 仅有操作键也能自动恢复，并锁住写入 | `cp6.web/src/views/fin/ProfessionalMasterView.vue:171` 按当前主体、种类、授权账套选择原槽并 GET。`cp6.web/src/views/fin/ProfessionalMasterView.vue:274` 复查当前槽后才清键。确定性 4xx 仅清本次记录，503、未知与错键保留。两页共享回执键与目标校验及 5、10、20、30 秒封顶退避。仅有定位键时只查询，重送须有原命令和服务端明确允许。Vitest 覆盖刷新、写入尝试、不同账套、迟到 4xx 与换键。 |
+| PostgreSQL 已知中止后整笔重试 | `CP6.Core/Services/Sys/IamAdministrationV1.cs:47` 在新事务中重做授权、业务、保存和提交。`CP6.WebApi/Controllers/Fin/ApMasterController.cs:43` 接入财务委托。执行期 40001 后第二次建成，提交期三次中止返回 503 TECHNICAL_RETRY，数据库零残留，再发成功且仅一行。旧 AP 票按原始金额重算一次不可抵扣成本。 |
+| 资格签发与其他专业写入口采用同一原命令和当前权 | `CP6.Core/Services/Fin/ManufacturingQualificationOwnerV1.cs:35` 保留原主体、权限目录版本、账套、独立签发、期满复核和原命令比对。签发仅访问资格相关表。用例在资格决定的提交处注入三次中止，核原资格有效、同键重发撤销一次、原回执一致及中心资格授予。 |
+| 源码树与实测一致 | 浏览器在真实发布成功后模拟断连。刷新 GET 命中原键并逐字段比对，发布 POST 仅一次，随后实际完成暂停、恢复、历史、退休与模板草稿。[五步回执](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-browser/result.json>) |
+
+### 组合断言定位
+
+| 组合 | 源码位置及结果原件 |
+|---|---|
+| 非属主税码发布、开票、后继变更与旧税额 | `CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:101`，[税码与发票原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-fin/wp11-02-tax.json>)。 |
+| 非属主设备、工序、部门选项与发布，原版本和有效期重叠 | `CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:205`，[成本中心原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-fin/wp11-02-centers.json>)。来源快照入口为 `CP6.Core/Services/Mes/ResourceSourceStoreV1.cs:53` 和 `CP6.Core/Services/Plm/EngineeringRoutingStoreV1.cs:49`。[两组数据库权限日志核对](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/pg-authority-r2.json>) |
+| 仅原键刷新、写锁、503 退避、匹配或迟到的 4xx | `cp6.web/src/views/fin/ProfessionalMasterView.vue:118`、`cp6.web/src/views/fin/ProfessionalMasterView.vue:246`、`cp6.web/src/views/fin/ProfessionalMasterView.vue:308`。组合断言位于 `cp6.web/src/views/fin/ProfessionalMasterView.spec.ts:173`、`:216`。[页面逐例输出](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-pages/vitest.json>) |
+| 旧建税码执行和提交中止、旧 AP 发票重算、资格签发提交中止 | `CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:444`、`CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:493`、`CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:528`。[建税码回执](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-fin/wp11-02-legacy-tax-retry.json>) · [资格回执](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-check-fin/wp11-02-qualification-retry.json>) |
+
+### 来源读取与写入边界
+
+| 来源或出口 | 实际校验和权限 |
+|---|---|
+| 部门 | `public."Sys_Dept"` 与 IAM `identity_admission_revisions` 在同一快照读取。核 pub-dept:query、租户、组织树、可用祖先及准确修订。IAM 登录记录用户修订后，夹具收回共享修订表写权，再发起首个财务请求。 |
+| 设备与工作中心 | `public."M_Machine"`、`cp6_resource_source_v1.heads/versions` 仅读取。核当前对象权、采集触发器、实际行正文、当前版本及 SHA-256。夹具同时收回工作中心写权。 |
+| 工序 | `cp6_engineering_routing_v1.heads/versions` 仅读取。核当前路由对象、不可变版本的产品和修订身份、摘要及 occurrenceId。夹具同时收回工程产品、工程修订与部门映射表写权。 |
+| 登记、账套、资格 | 税政策、中心登记、旧身份、账套成员与专业资格按租户、法人账套、用途和日期读取。变更触发器通过 IAM 根排序。税策略、旧发票税冻结及中心组合原件分别见 [税冻结](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-fin/wp11-02-tax.json>)、[三种中心](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-fin/wp11-02-centers.json>)。 |
+| 历史与前滚授权 | 新旧 Core 迁移之间预先配置普通财务登录。四张新表逐表检查 SELECT、所需 INSERT、属主及 PUBLIC，其他写权按断言排除。业务登录通过真实 HTTP 执行选择、送审、批准、发布、AP 开票和旧税冻结回读。 |
+| 财务写入 | 专业命令、预览、冻结 AP/AR 继续在统一 Owner 下操作。旧建税码、AP/AR 录入、应收红字、预算行与导入、折旧、处置确认和月结走财务入口的整笔重试。既有制造资格入口对调用方业务整笔重试三次。发票使用原请求副本，导入每次打开原工作簿。跨域参与者仍由业务发起方负责外层事务，正式 FM15 采用归 WP11-04。共享 CurrentWriteAuthorityAttribute 的 blob 与主线一致。 |
+
+### 原 AC 承接
+
+对照 R3 原文、395 个来源定位、383 项任务定义、状态台账与阶段前置，逐项更新下方矩阵原有 15 项原 AC 和 75 个附录场景的理由及承接方。WP11-03 承接 10 项原 AC 和 20 个附录场景。Q01/Q02/Q06 与 EX01 的实际输入均为 SUPPLIER_BANK。AC-R1-24 由 WP11-03 与 WP11-04 分别接银行查询导出和 LG01 的旧银行原件。其余 4 项原 AC、55 个场景按两个主题建议补卡：专业发布原件验收 1+50，字段披露与安全定位 3+5。WP14-10 的前置要求原验收已通过。此次仅登记承接，已验计数未增加。[逐项清单及候选卡定义](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/ac-r2.json>)
+
+### 本轮执行结果
+
+.NET 10.0.404 Release、隔离 PostgreSQL 18、Node 20.19.0、Chrome 及 SIMULATED 数据。本轮实测树、每条用例与环境参数见索引。[执行索引](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/validation-r2.json>)
+
+| 验证 | 源码树 | 通过 / 执行或退出码 | 输出 | SHA-256 |
+|---|---|---:|---|---|
+| 真实浏览器 | 073471f7cd | 1/1 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-browser/results.trx>) | `230b56b0aa5eed6cba0ebb2f80c44e7cf1942641b8da65c3ad4ab1f0b32e5eba` |
+| Fin 定向 | 073471f7cd | 30/31 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-fin/results.trx>) | `31bcca27aa4b3d42e18cecf0394d9a410dc8f38554dd55d318cccbc23304cf2e` |
+| 两页 Vitest | 073471f7cd | 21/21 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-pages/vitest.json>) | `50d1801b0d6cc5cab1087f60ca56da2c56cd2bd61cd2a9b4cc3d993e174e6ca0` |
+| vue-tsc --build --force | 073471f7cd | 退出 0 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-types/output.log>) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite 构建 | 073471f7cd | 退出 0 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-vite/output.log>) | `f065fb19313c36fdb4f5d0f230451a49bedde2284d82ed50f1453ff40fb04e50` |
+| Fin 定向复验 | 1bf33995ad | 5/5 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-check-fin/results.trx>) | `d9e1dcefa059c61266b592ad9b70cc29ba5b97fdae385a40654998620f4238bd` |
+
+首次 Fin 唯一失败为 `Gl_owner_freezes_submitted_content_and_only_one_successor_or_new_timeline_can_win`。在 `CP6.Tests/Erp/GlAccountWorkflowRecoveryPostgreSqlTests.cs:121`，第二次制作人登录超过 HTTP 客户端的 15 秒时限。保留首次失败 TRX，同一用例按原超时、原断言复验通过。修正树只更改专业资格签发实现及对应测试文件。复验另外四例为 `Professional_qualification_checks_source_read_only_login_and_retries_whole_decision` 和既有制造资格调用方 W697、W698、W699。首次通过的其余 30 例使用首轮产品树登记。科目浏览器所走的发布与回查路径未受资格签发修正影响。前端源码及依赖相同。浏览器、页面、类型和构建沿用首轮树的结果。科目页面 12 例、专业主数据页面 9 例通过；强制类型构建确认 ProfessionalMasterView.vue 的 TS2322 已消除。两组 PostgreSQL 与业务服务日志核对 SQLSTATE 42501 和来源权限拒绝，命中数在两组的数据库日志和合计 37 份 API 日志中均为零。
+
+实际范围含原卡的一条前滚迁移。合并后相对 `origin/main...HEAD` 的已提交差异为 37 个文件。含 R2 的完整产品差异为 47 个文件。WP05-20 共 29 条路径，与产品差异交集为 0。报告与产品代码按路径暂存于 DEV-2 的 `codex/wp11-02`，供总控复核。[已提交差异](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/main-to-head-stat.txt>) · [含暂存产品的完整差异](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/combined-stat.txt>) · [回收原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/cleanup.json>)
+
+截至 2026-11-30 02:15:40 UTC，本轮 3,158 秒，承前 13,160 秒，累计 16,318 秒。超出 M 预算 1,918 秒，用于总控授权的非属主前滚、失联写恢复和 40001 整笔复验。拆分线为 21,600 秒。席位保持 active，端口监听与本轮临时根均已回收。工作区最终暂存清单见 [交接状态](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/handoff-r2.json>)。
+
 ## 2026-11-30 返工 R1
 
 返工接续 DEV-2 的 8a045d56d084，沿用原卡范围及全部前置。产品候选 ba8b49e09260339809b9d43fca729dca999f0961，源码树 cbd7cf2f9191032b4f2c4fb77b846f41bf3a20fd。本轮接手时的失败是发布响应丢失后刷新，权限版本事件将命令裁成定位器，页面只对带正文的命令自动 GET，故未查询原回执。下列验证均使用同一提交快照。 [验证索引](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/validation.json>) · [真实浏览器原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/r1-browser/result.json>) · [交接记录](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/handoff.json>)
@@ -342,18 +401,18 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | AC-EV-25 | 有历史读权而无release权查原命令。安全回原，不重执新release | 基线已验 | WP11-01。撤销 release 保留历史读权，原操作回执逐字段相等并无第二次发布。 | — |
 | AC-EV-26 | 当前历史披露权也撤销。RECEIPT_WITHHELD，原Receipt未删除 | 基线已验 | WP11-01。撤销历史动作和单独遮罩字段均返回 RECEIPT_WITHHELD，数据库保留原回执。 | — |
 | AC-EV-27 | 查询NOT_OBSERVED。不是永久无效果，只原键/原body恢复 | 基线已验 | WP11-01。查询 NOT_OBSERVED 明确不证明永久零效果；故障解除后按原键原内容重试成功。 | — |
-| AC-EV-28 | Q1旧allow迟于Q2新UNKNOWN。generation/head/frontier拒安装，仅history | 未完整运行 | 缺持久查询 worker、源 cut 与重启次序。 | 建议新补充卡（Main 财务查询投影） |
-| AC-EV-29 | 页面刷新或worker重启。持久QueryHead仍UNKNOWN；旧epoch不写当前 | 未完整运行 | 缺持久查询 worker、源 cut 与重启次序。 | 建议新补充卡（Main 财务查询投影） |
-| AC-EV-30 | 真正新当前源cut恢复。新readKey、完整Owner集合、rev3后ALLOW；不复用旧cut | 未完整运行 | 缺持久查询 worker、源 cut 与重启次序。 | 建议新补充卡（Main 财务查询投影） |
+| AC-EV-28 | Q1旧allow迟于Q2新UNKNOWN。generation/head/frontier拒安装，仅history | 未完整运行 | 缺持久查询 worker、源 cut 与重启次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| AC-EV-29 | 页面刷新或worker重启。持久QueryHead仍UNKNOWN；旧epoch不写当前 | 未完整运行 | 缺持久查询 worker、源 cut 与重启次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| AC-EV-30 | 真正新当前源cut恢复。新readKey、完整Owner集合、rev3后ALLOW；不复用旧cut | 未完整运行 | 缺持久查询 worker、源 cut 与重启次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
 | AC-SEC-01 | 客户端传Tenant/Creator/Id/审批状态。封闭DTO拒，多租户来源可信Context | 未完整运行 | 三类资料使用闭集请求，待银行种类的闭集请求。 | WP11-03 |
 | AC-SEC-02 | 相同Code冲突目标隐藏。安全DUPLICATE_REQUIRES_AUTHORIZED_REVIEW不泄root/name | 未完整运行 | 需隐秘银行根与重复建根者的可见性边界。 | WP11-03 |
 | AC-SEC-03 | 无权银行字段显示。REDACTED不同于EMPTY，不回写clear | 未完整运行 | 需秘密字段无权、空值与清除三种状态。 | WP11-03 |
 | AC-SEC-04 | 历史安全locator读取。当前字段权限仍生效，遮罩响应无原ref/hash | 未完整运行 | 需银行安全定位及撤权后的原字段裁剪。 | WP11-03 |
 | AC-SEC-05 | 原Role/代码索引与新Scope不同。准确LegacyAdapter带Scope，不跨ledger FirstOrDefault | 未完整运行 | 需旧资料适配器核对准确账套、角色与原件。 | WP11-04 |
-| AC-SEC-06 | 导出完整固定有权集合。完整manifest与稳定排序，max10000，不反射实体 | 未完整运行 | 需正式导出会话逐页验权、快照及清单。 | 建议新补充卡（Main 财务安全导出） |
+| AC-SEC-06 | 导出完整固定有权集合。完整manifest与稳定排序，max10000，不反射实体 | 未完整运行 | 需正式导出会话逐页验权、快照及清单。 EX01 以 SUPPLIER_BANK 和 maskedAccount 启动，此银行导出会话贯穿 EX02/EX03。 | WP11-03 |
 | AC-SEC-07 | 导出银行数据。只masked，CSV公式转义不改内部原值 | 未完整运行 | 需银行真实掩码、CSV 与表格公式值。 | WP11-03 |
-| AC-SEC-08 | 导出时当前撤权。后续/重复page拒且无body | 未完整运行 | 需正式导出会话逐页验权、快照及清单。 | 建议新补充卡（Main 财务安全导出） |
-| AC-SEC-09 | 导出snapshot水位变化。STALE，显式新start，不混两个快照 | 未完整运行 | 需正式导出会话逐页验权、快照及清单。 | 建议新补充卡（Main 财务安全导出） |
+| AC-SEC-08 | 导出时当前撤权。后续/重复page拒且无body | 未完整运行 | 需正式导出会话逐页验权、快照及清单。 EX01 以 SUPPLIER_BANK 和 maskedAccount 启动，此银行导出会话贯穿 EX02/EX03。 | WP11-03 |
+| AC-SEC-09 | 导出snapshot水位变化。STALE，显式新start，不混两个快照 | 未完整运行 | 需正式导出会话逐页验权、快照及清单。 原规范第 316 行规定 FM22 的水位和重开行为。在 WP11-03 受控银行导出的同一快照会话验 stale 与显式新 start。 | WP11-03 |
 | AC-SEC-10 | BP一次批量漏项/重复/混Scope。整体UNPROVEN/拒，不虚构guardRevision | 未完整运行 | 重复/缺项被拒绝，其他账套查不到来源，部分批次无 guardRevision。FM27 精确批量请求和完整银行消费归 WP11-03。 | WP11-03 |
 | AC-SEC-11 | REAL收到DEMO Secret或Owner证明。模式/路由拒绝，演示证据不能上生产 | 未完整运行 | 待检银行实际 Secret 及跨模式请求。 | WP11-03 |
 | AC-SEC-12 | 签名/hash存在但源Owner不可解析。UNPROVEN，不把摘要当信任/专业批准 | 未完整运行 | 本卡已核准确来源与撤销；待银行外域不可解析场景。 | WP11-03 |
@@ -368,7 +427,7 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | AC-LEG-09 | 旧报表读当前Type/NormalSide。标历史适配未证，缺版本不跳过异常行 | 未完整运行 | 需旧消费、正式绑定或历史更正入口提供真实所有者证据。 | WP11-04 |
 | AC-LEG-10 | Legacy snapshot检查后原行变化。FM25原row/hash复核拒STALE，零绑定 | 未完整运行 | 需旧消费、正式绑定或历史更正入口提供真实所有者证据。 | WP11-04 |
 | AC-LEG-11 | Legacy绑定无单writer/Scope证明。ADOPTION_GATE_UNPROVEN，不推历史专业批准 | 未完整运行 | 需旧消费、正式绑定或历史更正入口提供真实所有者证据。 | WP11-04 |
-| AC-LEG-12 | 本候选静态检查与分数。业务全部NOT_RUN；作者无自PASS/接受/Main增量 | 未完整运行 | 需独立复核者对原评分、原静态示例及正式采用分别确认。 | 建议新补充卡（Main 财务主数据验收） |
+| AC-LEG-12 | 本候选静态检查与分数。业务全部NOT_RUN；作者无自PASS/接受/Main增量 | 未完整运行 | 需独立复核者对原评分、原静态示例及正式采用分别确认。 独立复核 R3 原候选评分和静态示例的 NOT_RUN，保留作者、接受与远端采用的区别。WP14-10 开工前要求原验收已通过。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | AC-R1-01 | 保存后无Release草稿刷新。FM28返回真实ProposalId/revision/控制头，不从SourceRef猜 | 未完整运行 | 需银行草稿、准确历史或 FM26R、FM27 的完整业务回执。 | WP11-03 |
 | AC-R1-02 | 独立Reviewer新会话。FM03真实RootId→FM28→准确FM08 | 基线已验 | WP11-01。另一个真实浏览器会话按列表读取 RootId，再读真实提案状态，审批准确原提案。 | — |
 | AC-R1-03 | 历史Proposal准确选中与撤权。完整历史revision可选；无权WITHHELD无摘要 | 未完整运行 | 需银行草稿、准确历史或 FM26R、FM27 的完整业务回执。 | WP11-03 |
@@ -382,17 +441,17 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | AC-R1-11 | 专业批准activate=false。首次发布仍SUSPENDED；改true不复用批准 | 基线已验 | WP11-01。旧原件映射后通过独立复核并首次发布，activate=false 保持暂停；恢复走独立决定。 改变启用位推进 ProposalRevision，拿 false 决定预览 true 返回 ACTIVATION_SUBJECT_MISMATCH。 | — |
 | AC-R1-12 | 有历史暂停Root伪首次启用。INITIAL_ENABLE_NOT_FIRST_RELEASE；需要RESTORE | 基线已验 | WP11-01。有发布时间线的暂停根申报首次启用，返回 INITIAL_ENABLE_NOT_FIRST_RELEASE。 | — |
 | AC-R1-13 | 同Owner/id/version两正文。不可变身份唯一拒冲突，TX后继独立ProposalId | 本卡实测 | WP11-01 既证同版本正文不可变；本卡发布税后继取得不同 ProposalId，原 AP 仍引用旧版本。 | — |
-| AC-R1-14 | cut后安装前外域撤销。安装仅时点观察，不宣称当前许可 | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 | 建议新补充卡（Main 财务查询投影） |
-| AC-R1-15 | 安装后返回前外域再次撤销。OBSERVED_AS_OF且currentEligibility=UNPROVEN | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 | 建议新补充卡（Main 财务查询投影） |
-| AC-R1-16 | 来源离线历史重读。只原时点观察，TTL/通知不代当前证明 | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 | 建议新补充卡（Main 财务查询投影） |
-| AC-R1-17 | Query worker与页面Actor不同。持久ownerActor仍准确，worker接管不换槽 | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 | 建议新补充卡（Main 财务查询投影） |
+| AC-R1-14 | cut后安装前外域撤销。安装仅时点观察，不宣称当前许可 | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
+| AC-R1-15 | 安装后返回前外域再次撤销。OBSERVED_AS_OF且currentEligibility=UNPROVEN | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
+| AC-R1-16 | 来源离线历史重读。只原时点观察，TTL/通知不代当前证明 | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
+| AC-R1-17 | Query worker与页面Actor不同。持久ownerActor仍准确，worker接管不换槽 | 未完整运行 | 需跨域变更与查询工作者的持久观察次序。 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
 | AC-R1-18 | 机器中心完整依赖。父Organization与Machine门均保持到外层commit | 未完整运行 | 需真正的外层消费事务、最终权限或原消费者回读。 | WP11-04 |
 | AC-R1-19 | 完整资源计划缺Machine门。实给缺门proof拒，零UseReceipt | 未完整运行 | 需真正的外层消费事务、最终权限或原消费者回读。 | WP11-04 |
-| AC-R1-20 | 普通布尔字段隐藏。无原Version及间接摘要，两候选无法验证 | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 | 建议新补充卡（Main 财务披露与定位） |
-| AC-R1-21 | 嵌套SourceRef值字段隐藏。整字段REDACTED，不留下间接oracle | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 | 建议新补充卡（Main 财务披露与定位） |
+| AC-R1-20 | 普通布尔字段隐藏。无原Version及间接摘要，两候选无法验证 | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 核 GL 布尔字段隐藏后的候选不可区分性。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
+| AC-R1-21 | 嵌套SourceRef值字段隐藏。整字段REDACTED，不留下间接oracle | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 核中心机器 SourceRef 的递归遮罩。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
 | AC-R1-22 | 字段撤权后的命令与历史。原成功保真，公开回WITHHELD/NOT_VISIBLE无原摘要 | 未完整运行 | 需真正的外层消费事务、最终权限或原消费者回读。 | WP11-04 |
-| AC-R1-23 | locator错root/Actor/Scope。统一NOT_FOUND_OR_NOT_VISIBLE不泄存在 | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 | 建议新补充卡（Main 财务披露与定位） |
-| AC-R1-24 | Legacy/Query/Export安全定位。安全随机locator，无原快照/策略摘要 | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 | 建议新补充卡（Main 财务披露与定位） |
+| AC-R1-23 | locator错root/Actor/Scope。统一NOT_FOUND_OR_NOT_VISIBLE不泄存在 | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 核精确版本定位在错根、跨账套和跨主体时的统一响应。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
+| AC-R1-24 | Legacy/Query/Export安全定位。安全随机locator，无原快照/策略摘要 | 未完整运行 | 需对原定位器、权限裁剪、间接摘要或多入口建立独立观察。 原定位列 LG01（Fin_BankAccount 旧原件）及 Q09、EX01、EX02（银行查询和导出）。分别由旧资料绑定与受控银行读取验证随机定位和摘要隐藏。 | WP11-03、WP11-04 |
 | AC-R1-25 | 真实Owner意图同Uow暂存读取。完整subject/ref/registration/uow proof后才采用 | 未完整运行 | 需真正的外层消费事务、最终权限或原消费者回读。 | WP11-04 |
 | AC-R1-26 | 同intent Ref换日/币种/items。逐字subject不匹配拒，不靠Master各自合法 | 未完整运行 | 需真正的外层消费事务、最终权限或原消费者回读。 | WP11-04 |
 | AC-R1-27 | 别的事务或只有同DbContext。UNPROVEN，不假称同MainUow | 未完整运行 | 需真正的外层消费事务、最终权限或原消费者回读。 | WP11-04 |
@@ -432,16 +491,16 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | GL3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 基线已验 | WP11-01 的同号原件。 | — |
 | GL05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 基线已验 | WP11-01 的同号原件。 | — |
 | GL06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 基线已验 | WP11-01 的同号原件。 | — |
-| TX01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
+| TX01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM01 的原输入与完整 OptionsResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM05 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM07 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM03 的原输入与完整 ListResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM08 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM09 的原输入与完整 ReleasePreviewResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM10 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | BK01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
 | BK02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
 | BK02W | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
@@ -454,26 +513,26 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | BK3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
 | BK05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
 | BK06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
-| CD01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CD06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CC06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
+| CD01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM01 的原输入与完整 OptionsResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM05 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM07 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM03 的原输入与完整 ListResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM08 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM09 的原输入与完整 ReleasePreviewResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CD06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对部门中心 FM10 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM01 的原输入与完整 OptionsResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM05 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM07 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM03 的原输入与完整 ListResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM08 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM09 的原输入与完整 ReleasePreviewResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CC06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM10 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | GL07P | REQUIRED_CONSUMER_INTENT_READ。Owner从实际同一MainUow暂存空间读取完整intent；公开请求和STAGED字符串不构成证明。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | GL07 | FM15。Owner intent精确subject/Uow核对→FM同Uow采用→最终结果绑定同subject摘要与Uow→唯一commit。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | GL07C | DEMO_CONSUMER_OUTER_COMMIT。同一Uow、同一intent/subject摘要、同一采用Receipt；外层唯一commit，全部业务NOT_RUN。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
@@ -491,17 +550,17 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | EV02 | FM15。Owner intent精确subject/Uow核对→FM同Uow采用→最终结果绑定同subject摘要与Uow→唯一commit。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | EV03 | FM15。相同原useKey终态重放，原Receipt不改；当前停用不撤销历史，也不允许新effect。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | EV04 | FM18。历史更正引用不要求重新启用GL；更正审批和结果仍FIN-GL。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
-| TX08W | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX08 | FM06。已RELEASED头仅允许OPEN_SUCCESSOR语义，创建新ProposalId而不修改已释放旧Proposal；具体路由分支见补充规则。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX9W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX09 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX9W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX9W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX10 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX9W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX11 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX12 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| TX13 | FM04。有限替换后2026-11-02仍回v1；不按版本号最大取v2，不改TX07原采用。 | 未完整运行 | 已按本地业务日期验证有限期替换后的原版本，原 FM04 指定日期及逐字段输出待核对 | 建议新补充卡（Main 财务主数据验收） |
+| TX08W | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX08 | FM06。已RELEASED头仅允许OPEN_SUCCESSOR语义，创建新ProposalId而不修改已释放旧Proposal；具体路由分支见补充规则。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM06 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX9W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX09 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM07 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX9W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM03 的原输入与完整 ListResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX9W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX10 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM08 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX9W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX11 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM09 的原输入与完整 ReleasePreviewResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX12 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对税码 FM10 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| TX13 | FM04。有限替换后2026-11-02仍回v1；不按版本号最大取v2，不改TX07原采用。 | 未完整运行 | 已按本地业务日期验证有限期替换后的原版本，原 FM04 指定日期及逐字段输出待核对 逐字段核对税码 FM04 的原输入与完整 ReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。TX07 的历史采用由 WP11-04 对账，本行还须核 2026-11-02 的 FM04 读出。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | EV05WL | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 基线已验 | WP11-01 的同号原件。 | — |
 | EV05W | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 基线已验 | WP11-01 的同号原件。 | — |
 | EV05 | FM08。恢复Decision精确绑定timeline和control，不借原首次发布批准。 | 基线已验 | WP11-01 的同号原件。 | — |
@@ -548,21 +607,21 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | BPR64-2 | DOCUMENT_BP_INT64_BOUNDARY。字符串原字节/任意精度整数比较，绝不经过JS number；文书边界，业务NOT_RUN。 | 基线已验 | WP11-65。精确 `9007199254740992` 小于 `9007199254740993`。 | — |
 | BPR64-3 | DOCUMENT_BP_INT64_BOUNDARY。字符串原字节/任意精度整数比较，绝不经过JS number；文书边界，业务NOT_RUN。 | 基线已验 | WP11-65。精确 `9007199254740993` 大于前一版本。 | — |
 | BPR64-4 | DOCUMENT_BP_INT64_BOUNDARY。字符串原字节/任意精度整数比较，绝不经过JS number；文书边界，业务NOT_RUN。 | 基线已验 | WP11-65。精确 `9223372036854775807` 原样相等。 | — |
-| Q01 | FM21A。开始先持久增generation并当前UNKNOWN，不保旧allow作当前。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q01C | REQUIRED_CURRENT_SOURCE_CAPTURE。真正新的readKey捕获完整Owner当前cut；历史原件版本未改，cut单独记录当前读取。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q02 | FM21A。开始先持久增generation并当前UNKNOWN，不保旧allow作当前。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q02C | REQUIRED_CURRENT_SOURCE_CAPTURE。真正新的readKey捕获完整Owner当前cut；历史原件版本未改，cut单独记录当前读取。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q03 | INTERNAL_QUERY_APPLY。来源新撤销已知，但完整源集合重核尚未结束，当前保持UNKNOWN，不补为allow。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q04 | INTERNAL_QUERY_APPLY。Q1旧ALLOW晚到，不能覆盖Q2 UNKNOWN/新frontier；历史原响应保留。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q05 | FM21B。页面重开仍读持久UNKNOWN。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q06 | FM21A。开始先持久增generation并当前UNKNOWN，不保旧allow作当前。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q06R | INTERNAL_QUERY_TAKEOVER。真实持久Job CAS接管原query，epoch1→2且换claim；不靠叙述假定已换代。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q07 | INTERNAL_QUERY_APPLY。重启接管已令epoch2，epoch1即使generation正确也不能当前安装。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q07C | REQUIRED_CURRENT_SOURCE_CAPTURE。真正新的readKey捕获完整Owner当前cut；历史原件版本未改，cut单独记录当前读取。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| QR01 | REQUIRED_SOURCE_REVOCATION_OBSERVATION。外域rev4在真实cut捕获后、安装前提交；FM本地Scope未写，安装只能选择时点观察。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q08 | INTERNAL_QUERY_APPLY。完整新rev3 cut可成为选中时点观察；随后来源rev4不改变这份历史，也不授当前资格。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| QR01B | REQUIRED_SOURCE_REVOCATION_OBSERVATION。另一外域控制revision在安装后/返回前发生，FM本地Scope仍不变。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| Q09 | FM21B。只报告cut捕获时的历史观察，currentEligibility=UNPROVEN；响应时不冒称外域仍允许，FM15另走真实最终门。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
+| Q01 | FM21A。开始先持久增generation并当前UNKNOWN，不保旧allow作当前。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q01C | REQUIRED_CURRENT_SOURCE_CAPTURE。真正新的readKey捕获完整Owner当前cut；历史原件版本未改，cut单独记录当前读取。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q02 | FM21A。开始先持久增generation并当前UNKNOWN，不保旧allow作当前。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q02C | REQUIRED_CURRENT_SOURCE_CAPTURE。真正新的readKey捕获完整Owner当前cut；历史原件版本未改，cut单独记录当前读取。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q03 | INTERNAL_QUERY_APPLY。来源新撤销已知，但完整源集合重核尚未结束，当前保持UNKNOWN，不补为allow。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q04 | INTERNAL_QUERY_APPLY。Q1旧ALLOW晚到，不能覆盖Q2 UNKNOWN/新frontier；历史原响应保留。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q05 | FM21B。页面重开仍读持久UNKNOWN。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q06 | FM21A。开始先持久增generation并当前UNKNOWN，不保旧allow作当前。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q06R | INTERNAL_QUERY_TAKEOVER。真实持久Job CAS接管原query，epoch1→2且换claim；不靠叙述假定已换代。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q07 | INTERNAL_QUERY_APPLY。重启接管已令epoch2，epoch1即使generation正确也不能当前安装。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| Q07C | REQUIRED_CURRENT_SOURCE_CAPTURE。真正新的readKey捕获完整Owner当前cut；历史原件版本未改，cut单独记录当前读取。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| QR01 | REQUIRED_SOURCE_REVOCATION_OBSERVATION。外域rev4在真实cut捕获后、安装前提交；FM本地Scope未写，安装只能选择时点观察。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
+| Q08 | INTERNAL_QUERY_APPLY。完整新rev3 cut可成为选中时点观察；随后来源rev4不改变这份历史，也不授当前资格。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
+| QR01B | REQUIRED_SOURCE_REVOCATION_OBSERVATION。另一外域控制revision在安装后/返回前发生，FM本地Scope仍不变。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
+| Q09 | FM21B。只报告cut捕获时的历史观察，currentEligibility=UNPROVEN；响应时不冒称外域仍允许，FM15另走真实最终门。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。 | WP11-03 |
 | IS01 | FM05。明确拒绝，Master/Timeline/UseReceipt零新业务效果；不以失败样例声称实际运行。 | 基线已验 | WP11-01 的同号原件。 | — |
 | BK08 | FM16。无当前揭示权不返回原账号，原Version继续保存。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
 | GD01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 基线已验 | WP11-01 的同号原件。 | — |
@@ -574,20 +633,20 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | GD04 | FM08。不同真实principal复核；批准尚未生效。 | 基线已验 | WP11-01 的同号原件。 | — |
 | GD3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 基线已验 | WP11-01 的同号原件。 | — |
 | GD05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 基线已验 | WP11-01 的同号原件。 | — |
-| CM01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
-| CM05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 | 建议新补充卡（Main 财务主数据验收） |
+| CM01 | FM01。空白页面独立Options，不借其他页面的预载数据。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM01 的原输入与完整 OptionsResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM02 | FM05。完整草稿持久；Root仍SUSPENDED。银行Secret/核验原件为同准备链已暂存原件，公共Version只含承诺。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM05 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM3W1 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM03 | FM07。静态和当前专业依据完备后才SUBMITTED。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM07 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM3W2L | FM03。另一Reviewer独立FM03查询得到RootId，再读FM28真实当前Proposal；草稿无Release也可列出。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM03 的原输入与完整 ListResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM3W2 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM04 | FM08。不同真实principal复核；批准尚未生效。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM08 的原输入与完整 CommandResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM3W3 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM28 的原输入与完整 WorkflowReadResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
+| CM05 | FM09。预览包含完整before/after；新ReleaseRef尚未生产，以null候选占位，不当原件引用。 | 未完整运行 | 已在本卡 PostgreSQL 发布链执行同类动作，待按原附录逐字段核对完整输出封套 逐字段核对设备中心 FM09 的原输入与完整 ReleasePreviewResult。WP11-03 维护银行，WP11-04 验消费采用。均不负责此专业版本出口。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | NG07 | FM06。明确拒绝，Master/Timeline/UseReceipt零新业务效果；不以失败样例声称实际运行。 | 基线已验 | WP11-01 的同号原件。 | — |
 | BK09 | FM04。历史读取用安全VersionLocator及独立disclosureDecisionId；Secret原件/承诺/核验证据不对普通读者泄露。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
-| EX01 | FM22A。固定有权完整1行集合，不含明文账号；snapshot变化不得继续当新当前。 | 未完整运行 | 完整导出会话 | 建议新补充卡（Main 财务安全导出） |
-| EX02 | FM22B。实际完整CSV页、BOM/CRLF、mask，历史下载不改原值。 | 未完整运行 | 完整导出会话 | 建议新补充卡（Main 财务安全导出） |
-| EX03 | FM22B。重复页也按当前权限；撤权后没有body泄露。 | 未完整运行 | 完整导出会话 | 建议新补充卡（Main 财务安全导出） |
+| EX01 | FM22A。固定有权完整1行集合，不含明文账号；snapshot变化不得继续当新当前。 | 未完整运行 | 完整导出会话 EX01 以 SUPPLIER_BANK 和 maskedAccount 启动，此银行导出会话贯穿 EX02/EX03。 | WP11-03 |
+| EX02 | FM22B。实际完整CSV页、BOM/CRLF、mask，历史下载不改原值。 | 未完整运行 | 完整导出会话 EX01 以 SUPPLIER_BANK 和 maskedAccount 启动，此银行导出会话贯穿 EX02/EX03。 | WP11-03 |
+| EX03 | FM22B。重复页也按当前权限；撤权后没有body泄露。 | 未完整运行 | 完整导出会话 EX01 以 SUPPLIER_BANK 和 maskedAccount 启动，此银行导出会话贯穿 EX02/EX03。 | WP11-03 |
 | LG01 | FM24。源账号原文受限保存，普通检查遮罩/无权字段不以null冒已空；不能把本方账户绑定供应商账户。 | 未完整运行 | 供应商银行、秘密或持久银行引用 | WP11-03 |
 | WR01 | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 基线已验 | WP11-01 的同号原件。 | — |
 | WR02 | FM28。历史列表的真实ProposalId/revision可直接选中；EXACT不回当前另一Proposal，不授旧状态写。 | 基线已验 | WP11-01 的同号原件。 | — |
@@ -606,21 +665,21 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 | KA06 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 基线已验 | WP11-01 的同号原件。 | — |
 | KA07 | FM09。明确拒绝，Master/Timeline/UseReceipt零新业务效果；不以失败样例声称实际运行。 | 基线已验 | WP11-01 的同号原件。 | — |
 | KA08 | FM09。明确拒绝，Master/Timeline/UseReceipt零新业务效果；不以失败样例声称实际运行。 | 基线已验 | WP11-01 的同号原件。 | — |
-| QR02 | FM21B。来源已rev5，只重披露SourceCut时点观察；currentEligibility恒UNPROVEN。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
-| QR03 | FM21B。外域离线也只披露既有历史观察；不得补当前许可。 | 未完整运行 | 持久查询及外域观察 | 建议新补充卡（Main 财务查询投影） |
+| QR02 | FM21B。来源已rev5，只重披露SourceCut时点观察；currentEligibility恒UNPROVEN。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
+| QR03 | FM21B。外域离线也只披露既有历史观察；不得补当前许可。 | 未完整运行 | 持久查询及外域观察 Q01/Q02/Q06 的输入为 SUPPLIER_BANK，本项属于同一银行资格查询的读取、撤销或恢复链。外域实测可向 WP14-08 取证，查询产品归银行 Owner。 | WP11-03 |
 | IR01 | REQUIRED_CONSUMER_INTENT_READ。同一个已暂存Ref改变准确请求值，逐字subject比较拒绝；不能靠各Master本身合法放行。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | IR02 | REQUIRED_CONSUMER_INTENT_READ。同一个已暂存Ref改变准确请求值，逐字subject比较拒绝；不能靠各Master本身合法放行。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | IR03 | REQUIRED_CONSUMER_INTENT_READ。同一个已暂存Ref改变准确请求值，逐字subject比较拒绝；不能靠各Master本身合法放行。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | IR04 | REQUIRED_CONSUMER_INTENT_READ。即使databaseBinding字符串相同，同一DbContext/另一个事务不能读成同Uow暂存证明。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | IR05 | REQUIRED_CONSUMER_INTENT_READ。即使databaseBinding字符串相同，同一DbContext/另一个事务不能读成同Uow暂存证明。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
 | IR06 | REQUIRED_RESOURCE_PROOF_CHECK。完整计划包含Machine和父Organization；故意缺Machine门，不能产生正向UseReceipt。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
-| PR01 | FM04。布尔值遮罩同时不返回原Version/Root/Timeline/Control摘要；locator是独立随机映射，不能确认false/true候选。 | 未完整运行 | 跨入口的精确定位与字段裁剪 | 建议新补充卡（Main 财务披露与定位） |
-| PR02 | DOCUMENT_HASH_ORACLE_CHECK。两个候选摘要都无法与人类响应任何源摘要比较；完整DEMO原件仅给设计审阅，不代表普通HTTP披露。 | 未完整运行 | 跨入口的精确定位与字段裁剪 | 建议新补充卡（Main 财务披露与定位） |
-| PR03A | FM03。普通Reader从安全列表取得精确locator，再读字段投影。 | 未完整运行 | 跨入口的精确定位与字段裁剪 | 建议新补充卡（Main 财务披露与定位） |
-| PR03 | FM04。FieldValue内部SourceRef也受递归原件披露门，不把隐藏机器证据hash透传。 | 未完整运行 | 跨入口的精确定位与字段裁剪 | 建议新补充卡（Main 财务披露与定位） |
+| PR01 | FM04。布尔值遮罩同时不返回原Version/Root/Timeline/Control摘要；locator是独立随机映射，不能确认false/true候选。 | 未完整运行 | 跨入口的精确定位与字段裁剪 核普通 GL 读取同时隐藏布尔值及原版本、根、时间线摘要。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
+| PR02 | DOCUMENT_HASH_ORACLE_CHECK。两个候选摘要都无法与人类响应任何源摘要比较；完整DEMO原件仅给设计审阅，不代表普通HTTP披露。 | 未完整运行 | 跨入口的精确定位与字段裁剪 用原两个 GL 候选逐字段核对普通读者响应。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
+| PR03A | FM03。普通Reader从安全列表取得精确locator，再读字段投影。 | 未完整运行 | 跨入口的精确定位与字段裁剪 从中心列表取得授权的随机定位器。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
+| PR03 | FM04。FieldValue内部SourceRef也受递归原件披露门，不把隐藏机器证据hash透传。 | 未完整运行 | 跨入口的精确定位与字段裁剪 通过中心定位器核对内嵌机器来源字段。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
 | PR04 | FM17。仍有history权但requirePartner被遮罩，整份原CommandReceipt的hash/嵌套Ref也隐去；原持久Receipt不改。 | 基线已验 | WP11-01 的同号原件。 | — |
 | PR05 | FM18。历史回执完整Ref闭包不具备当前披露权即安全整拒，不附原receiptRef。 | 未完整运行 | 原消费者外层意图、采用与结果 | WP11-04 |
-| PR06 | FM04。错root/跨Scope/错Actor/随机token都统一不可见；不能只按VersionId忽略绑定。 | 未完整运行 | 跨入口的精确定位与字段裁剪 | 建议新补充卡（Main 财务披露与定位） |
+| PR06 | FM04。错root/跨Scope/错Actor/随机token都统一不可见；不能只按VersionId忽略绑定。 | 未完整运行 | 跨入口的精确定位与字段裁剪 绑定 GL 的原定位器与请求根，逐一验证错误定位组合。WP11-03 仅覆盖银行披露，WP11-04 的消费回执未覆盖 FM03/FM04 普通读者。 | 建议新补充卡（Main FIN-MASTER 字段披露与安全定位） |
 | RS01 | FM12。新真实暂停；原暂停命令Receipt只保此时旧TimelineRef，后继发布不会改它。 | 基线已验 | WP11-01 的同号原件。 | — |
 | RS02W | FM28。完整公开受权workflow读，返回业务ProposalId/revision及准确头；不依赖fixture私有索引。 | 基线已验 | WP11-01 的同号原件。 | — |
 | RS02 | FM06。实际FM28前驱给全头；后继独立Proposal/Version，activate=false，不借发布恢复。 | 基线已验 | WP11-01 的同号原件。 | — |

@@ -46,9 +46,8 @@ public class AssetDepreciationController : ControllerBase
 
     [HttpPost("run")]
     [RequirePermission("fin-asset-deprec", "run")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> Run([FromQuery] Guid periodId)
-        => Fin(await _svc.RunAsync(periodId, CurrentUser, DepreciationRunMode.Manual));
+    public Task<IActionResult> Run([FromQuery] Guid periodId)
+        => FinanceMasterWriteV1.Execute(this, async () => Fin(await _svc.RunAsync(periodId, CurrentUser, DepreciationRunMode.Manual)));
 
     [HttpPut("entry/{entryId}/workload")]
     [RequirePermission("fin-asset-deprec", "run")]

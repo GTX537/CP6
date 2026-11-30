@@ -212,6 +212,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePermissionStore } from '@/stores/permission'
 import { definitiveRejection } from '@/auth/definitiveRejection'
+import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import { clearGlPending, glOriginalKey, isGlOriginalResult, matchesGlPending, readGlPending, redactGlPending,
   saveGlPending, type GlPending } from '@/auth/glAccountRecovery'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
@@ -287,8 +288,7 @@ const legacySelected = ref<string[]>([])
 
 const permissions = usePermissionStore()
 const pending = ref<GlPending>()
-let recoveryTimer: number | undefined
-let recoveryDelay = 5000
+const recoveryBackoff = createRecoveryBackoff()
 const pendingUnobserved = ref(false)
 const manualOriginalOpen = ref(false)
 const manualOriginalKey = ref('')
@@ -344,9 +344,7 @@ function refreshAuthority() {
 }
 
 function stopRecovery() {
-  window.clearTimeout(recoveryTimer)
-  recoveryTimer = undefined
-  recoveryDelay = 5000
+  recoveryBackoff.stop()
 }
 function restorePending() {
   const saved = readGlPending()
@@ -361,16 +359,14 @@ function refreshChangedPending(record: GlPending) {
   return true
 }
 function scheduleRecovery(record: GlPending) {
-  if (recoveryTimer !== undefined || !matchesGlPending(record)) return
+  if (!matchesGlPending(record)) return
   const guard = capture()
-  recoveryTimer = window.setTimeout(() => {
-    recoveryTimer = undefined
+  recoveryBackoff.schedule(() => {
     if (!current(guard) || refreshChangedPending(record)) return
     if (busy.value) { scheduleRecovery(record); return }
     if (!snapshot.value) void refreshBooks()
     else if (selected.value === record.scope && snapshot.value.canReadHistory) void recover()
-  }, recoveryDelay)
-  recoveryDelay = Math.min(30000, recoveryDelay * 2)
+  })
 }
 function forgetPending(record: GlPending) {
   if (!clearGlPending(record)) { restorePending(); return false }

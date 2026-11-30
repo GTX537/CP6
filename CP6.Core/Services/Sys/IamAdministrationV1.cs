@@ -44,16 +44,27 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
         Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct)
         => ExecuteAuthorityAsync(null, currentActor, body, ct);
 
-    internal Task<T> ExecuteIdentityWithKnownAbortAsync<T>(Func<CancellationToken, Task<Guid>> currentActor,
-        Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct)
-        => ExecuteAuthorityAsync(null,currentActor,body,ct,reportSerializationAbort:true);
+    internal async Task<T> ExecuteWithKnownAbortAsync<T>(string? permission, Func<CancellationToken, Task<Guid>> currentActor,
+        Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct,
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await ExecuteAuthorityAsync(permission, currentActor, body, ct, true, isolation); }
+            catch (Exception error) when (Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
+            {
+                if (attempt == 3) throw Error(503, "TECHNICAL_RETRY");
+            }
+        }
+    }
 
     private async Task<T> ExecuteAuthorityAsync<T>(string? permission, Func<CancellationToken,Task<Guid>> currentActor,
-        Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct, bool reportSerializationAbort = false)
+        Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct, bool reportSerializationAbort = false,
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
     {
         if (!IsPostgreSql || db.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null
             || db.ChangeTracker.HasChanges()) throw Error(503,"IAM_AUTHORITY_UNAVAILABLE");
-        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct); var attempted = false;
+        await using var tx = await db.Database.BeginTransactionAsync(isolation,ct); var attempted = false;
         try
         {
             await AuthenticationCompletionGateV1.AcquireAsync(db,ct);

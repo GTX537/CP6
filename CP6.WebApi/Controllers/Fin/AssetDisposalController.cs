@@ -42,8 +42,8 @@ public class AssetDisposalController : ControllerBase
 
     [HttpPost("{id}/confirm")]
     [RequirePermission("fin-asset-disposal", "confirm")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> Confirm(Guid id) => Fin(await _svc.ConfirmAsync(id, CurrentUser));
+    public Task<IActionResult> Confirm(Guid id)
+        => FinanceMasterWriteV1.Execute(this, async () => Fin(await _svc.ConfirmAsync(id, CurrentUser)));
 
     [HttpPost("{id}/reverse")]
     [RequirePermission("fin-asset-disposal", "reverse")]

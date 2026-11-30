@@ -93,16 +93,14 @@ public sealed partial class GlAccountWorkflowOwnerV1
             case "MACHINE":
                 var access = await SourceAccess(frame,OperationsOwnerV1.Machine,ct);
                 var machines = new ResourceSourceStoreV1(db);
-                await machines.Fence(false,ct);
-                var machine = await machines.Read(access,"MACHINE",id,null,ct);
+                var machine = await machines.ReadSnapshot(access,"MACHINE",id,ct);
                 var reference = machine.Reference;
                 return machine.SourceEnabled ? [new(id.ToString("D"),new(reference.Owner,id,reference.Version,reference.Digest,purpose),null)] : [];
             case "PROCESS":
                 var routingAccess = await SourceAccess(frame,OperationsOwnerV1.EngineeringRouting,ct);
                 await routingAccess.RequireEngineeringRouting(id,ct);
                 var routes = new EngineeringRoutingStoreV1(db);
-                await routes.Fence(false,ct);
-                var route = await routes.Read(id,null,ct);
+                var route = await routes.ReadSnapshot(id,ct);
                 var source = new FinancialSourceRefV1(route.Reference.Owner,id,route.Reference.Version,route.Reference.Digest,purpose);
                 return route.Body.Operations.Select(op => new CenterSourceChoice(op.Name,source,op.OccurrenceId)).ToArray();
             default:

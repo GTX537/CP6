@@ -51,7 +51,7 @@ beforeEach(() => {
   api.detail.mockResolvedValue({ rootId:'root',code:'TX1',canReadHistory:true,allowedActions:[],proposal:{state:'RELEASED'},
     version:{number:2,content:{...policy,policyId:policy.id,name:'模拟当前版本',from:day,toExclusive:null,rate:'0.200000'} } })
 })
-afterEach(() => view?.unmount())
+afterEach(() => { view?.unmount(); vi.useRealTimers() })
 
 async function taxForm() {
   await click('新建税码')
@@ -168,4 +168,72 @@ it('只按当前票种历史权读冻结原税额，保留大额十进制原文'
   await flushPromises()
   expect(view.text()).not.toContain('旧税版本')
   expect(button('读取冻结税额')).toBeUndefined()
+})
+
+it('仅原键刷新后选择原账套，查询期间及 503 退避期间拦住新草稿，匹配的 403 才解锁', async () => {
+  await start(); await taxForm()
+  api.execute.mockRejectedValue(new Error('断连'))
+  await view.get('form').trigger('submit'); await flushPromises()
+  const key = api.execute.mock.calls[0]![0].operationRef
+  const name = sessionStorage.key(0)!
+  api.original.mockRejectedValue({response:{status:503}})
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed')); await flushPromises()
+  expect(JSON.parse(sessionStorage.getItem(name)!)).toEqual({operationRef:key})
+  view.unmount()
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']})
+  const previous = {legalEntityKey:'公司',ledgerKey:'账套'}
+  api.books.mockResolvedValue({choices:[{contextToken:'other',scope:{...previous,ledgerKey:'另一账套'}},
+    {contextToken:'rotated',scope:previous}]})
+  let reject!: (err: unknown) => void
+  api.original.mockClear().mockImplementationOnce(() => new Promise((_, r) => { reject = r }))
+  await start()
+  expect(api.original.mock.calls).toEqual([[key]])
+  expect((field('原操作键').element as HTMLInputElement).value).toBe(key)
+  const create = button('新建税码')
+  expect(create.attributes('disabled')).toBeDefined()
+  await create.trigger('click')
+  expect(button('保存草稿')).toBeUndefined()
+  reject({response:{status:503}}); await flushPromises()
+  expect(create.attributes('disabled')).toBeDefined()
+  expect(sessionStorage.getItem(name)).toBe(JSON.stringify({operationRef:key}))
+  api.original.mockResolvedValueOnce({kind:'NOT_OBSERVED',operationRef:key,mayRetryOriginal:true})
+  await vi.advanceTimersByTimeAsync(4999)
+  expect(api.original).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1); await flushPromises()
+  expect(api.original.mock.calls).toEqual([[key],[key]])
+  expect(button('按原请求重试')).toBeUndefined()
+  expect(create.attributes('disabled')).toBeDefined()
+  api.original.mockRejectedValueOnce({response:{status:403}})
+  await vi.advanceTimersByTimeAsync(9999)
+  expect(api.original).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(1); await flushPromises()
+  expect(api.original.mock.calls).toEqual([[key],[key],[key]])
+  expect(sessionStorage.getItem(name)).toBeNull()
+  expect(create.attributes('disabled')).toBeUndefined()
+  expect(api.execute).toHaveBeenCalledTimes(1)
+})
+
+it('迟到 4xx 与错键回执都不能清除当前槽中的另一原键', async () => {
+  await start(); await taxForm()
+  api.execute.mockRejectedValue(new Error('断连'))
+  await view.get('form').trigger('submit'); await flushPromises()
+  const name = sessionStorage.key(0)!, first = api.execute.mock.calls[0]![0].operationRef
+  let reject!: (err: unknown) => void
+  api.original.mockImplementationOnce(() => new Promise((_, r) => { reject = r }))
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed')); await flushPromises()
+  expect(api.original).toHaveBeenCalledWith(first)
+  const next = crypto.randomUUID()
+  sessionStorage.setItem(name,JSON.stringify({operationRef:next}))
+  reject({response:{status:404}}); await flushPromises()
+  expect((field('原操作键').element as HTMLInputElement).value).toBe(next)
+  api.original.mockResolvedValueOnce({kind:'DRAFT_CREATED',operationRef:first,scopeRevision:9})
+  await button('查询原回执').trigger('submit'); await flushPromises()
+  expect(api.original).toHaveBeenLastCalledWith(next)
+  expect(JSON.parse(sessionStorage.getItem(name)!)).toEqual({operationRef:next})
+  expect(button('新建税码').attributes('disabled')).toBeDefined()
+  api.original.mockResolvedValueOnce({kind:'DRAFT_CREATED',operationRef:next,scopeRevision:10})
+  await button('查询原回执').trigger('submit'); await flushPromises()
+  expect(sessionStorage.getItem(name)).toBeNull()
+  expect(view.text()).toContain('草稿已创建')
+  expect(api.execute).toHaveBeenCalledTimes(1)
 })

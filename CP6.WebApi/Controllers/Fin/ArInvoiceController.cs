@@ -46,12 +46,13 @@ public class ArInvoiceController : ControllerBase
     /// <summary>录入草稿。返回新 Id。</summary>
     [HttpPost]
     [RequirePermission("fin-ar-invoice", "add")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> Create([FromBody] ArInvoice invoice)
-    {
-        var r = await _svc.CreateAsync(invoice, CurrentUser);
-        return r.Ok ? Ok2(new { id = invoice.Id, no = invoice.No }) : Fin(r);
-    }
+    public Task<IActionResult> Create([FromBody] ArInvoice invoice)
+        => FinanceMasterWriteV1.Execute(this, async () =>
+        {
+            var draft = FinanceMasterWriteV1.CopyDraft(invoice);
+            var r = await _svc.CreateAsync(draft, CurrentUser);
+            return r.Ok ? Ok2(new { id = draft.Id, no = draft.No }) : Fin(r);
+        });
 
     /// <summary>过账（生成收入+成本双凭证）。</summary>
     [HttpPost("{id}/post")]
@@ -62,12 +63,12 @@ public class ArInvoiceController : ControllerBase
     /// <summary>销售退货红字（接 CreditNote，幂等 CreditNoteId）。返回红字发票 Id/No。</summary>
     [HttpPost("credit-memo")]
     [RequirePermission("fin-ar-invoice", "credit-memo")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> CreditMemo([FromBody] FinCreditMemoRequest request)
-    {
-        var (r, id, no) = await _svc.CreateCreditMemoAsync(request, CurrentUser);
-        return r.Ok ? Ok2(new { id, no }) : Fin(r);
-    }
+    public Task<IActionResult> CreditMemo([FromBody] FinCreditMemoRequest request)
+        => FinanceMasterWriteV1.Execute(this, async () =>
+        {
+            var (r, id, no) = await _svc.CreateCreditMemoAsync(request, CurrentUser);
+            return r.Ok ? Ok2(new { id, no }) : Fin(r);
+        });
 
     /// <summary>红冲（作废发票，红冲双凭证）。</summary>
     [HttpPost("{id}/reverse")]

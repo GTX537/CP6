@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Sys;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Fin.ManufacturingFinanceScopeV1;
 
@@ -16,10 +18,56 @@ public sealed record ManufacturingQualificationCommandV1(Guid CommandId, Guid Su
 
 public sealed record ManufacturingQualificationDecisionV1(Guid DecisionId, Guid QualificationId, bool Enabled);
 
-public sealed class ManufacturingQualificationOwnerV1(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 scope)
+public sealed class ManufacturingQualificationOwnerV1(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 scope,
+    IamAdministrationV1? authority = null, IHttpContextAccessor? audit = null)
 {
     public Task<ManufacturingQualificationDecisionV1> DecideAsync(Guid context, ManufacturingQualificationCommandV1 command,
-        CancellationToken ct) => scope.WithContextAsync(owner, context, "qualification-admin", true, async (ledger, access, token) =>
+        CancellationToken ct)
+    {
+        if (command.Purpose is "tax-code-review" or "tax-code-release" ||
+            authority is not null && command.Purpose is ("center-review" or "center-release"))
+            return ProfessionalDecision(context, command, ct);
+        return Plm.EngineeringIterationService.RetrySerialization(
+            () => scope.WithContextAsync(owner, context, "qualification-admin", true,
+                (ledger, access, token) => Decide(ledger, access, command, token), ct), ct, maxAttempts: 3);
+    }
+
+    private async Task<ManufacturingQualificationDecisionV1> ProfessionalDecision(Guid context,
+        ManufacturingQualificationCommandV1 command, CancellationToken ct)
+    {
+        if (authority is null || !authority.Owns(db)) throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
+        try
+        {
+            // 账套、成员、资格与决定的变更均经过 IAM 事务门。签发资格只需读取账套和来源。
+            return await authority.ExecuteWithKnownAbortAsync(null, owner.CurrentSubjectAsync, async (actor, token) =>
+            {
+                owner.RequireOriginalFinanceActor();
+                var source = await owner.AuthorityAsync(OperationsOwnerV1.FinCost,"qualification-admin",token);
+                if (source.Actor.UserId != actor.UserId) throw Error("REAUTH_REQUIRED",401);
+                if (audit?.HttpContext is { } http)
+                    http.Items[AuditEvidenceV1.PermissionVersionItem] = source.Source.SourcePermissionVersion;
+                var access = new OperationsAccessV1(db,owner,source);
+                var ledger = await scope.RequireContextAsync(context,actor.UserId,token);
+                var result = await Decide(ledger,access,command,token);
+                await scope.RequireContextAsync(context,actor.UserId,token);
+                await owner.ValidateFinalAuthorityAsync(access,actor.UserId,token);
+                return result;
+            }, ct);
+        }
+        catch (IamAdministrationExceptionV1 error)
+        {
+            throw Error(error.Message switch {
+                "IAM_OPERATION_UNKNOWN" => "OPERATIONS_OUTCOME_UNKNOWN",
+                "IAM_AUTHORITY_UNAVAILABLE" => "AUTHORITY_FENCE_UNAVAILABLE",
+                _ => error.Message
+            },error.Status);
+        }
+        catch (Exception error) when (error is System.Data.Common.DbException or DbUpdateException or CurrentPermissionUnavailableException)
+        { throw Error("AUTHORITY_FENCE_UNAVAILABLE",503); }
+    }
+
+    private async Task<ManufacturingQualificationDecisionV1> Decide(LedgerRow ledger, OperationsAccessV1 access,
+        ManufacturingQualificationCommandV1 command, CancellationToken token)
     {
         if (command.CommandId == Guid.Empty || command.SubjectId == Guid.Empty
             || command.Purpose is not ("rate-review" or "rate-release" or "center-review" or "center-release"
@@ -89,7 +137,7 @@ public sealed class ManufacturingQualificationOwnerV1(CP6Context db, OperationsO
                 {command.Purpose},{qualificationId},{command.Grant},CAST({request} AS jsonb))
             """, token);
         return new ManufacturingQualificationDecisionV1(decisionId, qualificationId, command.Grant);
-    }, ct);
+    }
 
     private static void RequireFuture(DateTimeOffset until)
     {

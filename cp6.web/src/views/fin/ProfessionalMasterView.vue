@@ -9,6 +9,7 @@
       </select></label><button :disabled="busy" @click="refresh">刷新</button>
       <template v-if="snapshot">
         <button v-if="writable('create')" :disabled="locked" @click="begin('create')">新建{{ names[kind] }}</button>
+        <p v-if="pending" role="status">原操作待确认，已锁定写入。</p>
         <table><caption>{{ names[kind] }}版本</caption><thead><tr><th>编码</th><th>名称</th><th>控制状态</th><th>提案状态</th><th>操作</th></tr></thead>
           <tbody><tr v-for="r in snapshot.rows" :key="r.id"><td>{{ r.code }}</td><td>{{ r.name }}</td>
             <td>{{ stateName(r.controlState) }}</td><td>{{ stateName(r.proposalState) }}</td><td><button v-if="snapshot.canReadDetails" :disabled="busy" @click="select(r.id)">查看</button></td></tr></tbody>
@@ -64,7 +65,7 @@
         <form v-if="snapshot.canReadHistory && can('history')" @submit.prevent="recover">
           <label>原操作键<input v-model.trim="lookup" :disabled="busy" required maxlength="36" /></label>
           <button :disabled="busy">查询原回执</button>
-          <button v-if="unobserved && pending && lookup === pending.operationRef" type="button" :disabled="busy || !writable(pending.kind)" @click="send(pending,true)">按原请求重试</button>
+          <button v-if="unobserved && pendingCommand && lookup === pendingCommand.operationRef" type="button" :disabled="busy || !writable(pendingCommand.kind)" @click="send(pendingCommand,true)">按原请求重试</button>
         </form>
         <form v-if="kind === 'tax' && snapshot.canReadHistory && invoiceSides.length" @submit.prevent="readInvoice">
           <h3>发票冻结原件</h3>
@@ -87,6 +88,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import { createRecoveryBackoff, matchesFinanceReceipt } from '@/auth/financeOperationRecovery'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { usePermissionStore } from '@/stores/permission'
 import { actionKey, actionName, professionalMaster, type Body, type Command, type Detail, type FrozenInvoice, type Historical, type InvoiceSide, type Legacy, type MasterKind, type Observation, type Original } from '@/api/fin/professionalMaster'
@@ -108,17 +110,28 @@ const invoiceSide = ref<InvoiceSide | ''>(''), invoiceKey = ref(''), frozenInvoi
 const invoiceSides = computed(() => (['ap','ar'] as const).filter(side =>
   can('history') && permission.has('fin-' + side + '-invoice:tax-history')))
 const legacy = ref<Legacy[]>(), machineId = ref('')
-const busy = ref(false), pending = ref<Command>(), lookup = ref(''), error = ref(''), unobserved = ref(false)
+type Pending = Command | { operationRef: string }
+const pending = ref<Pending>()
+const pendingCommand = computed(() => pending.value && 'kind' in pending.value ? pending.value : undefined)
+const recovery = createRecoveryBackoff()
+const busy = ref(false), lookup = ref(''), error = ref(''), unobserved = ref(false)
 const locked = computed(() => busy.value || !!pending.value)
 const can = (act: string) => permission.loaded && permission.has('fin-account:' + kind.value + '-' + act)
 function writable(k: GlKind) { return can('view') && can(actionKey[k]) && (k === 'create' ? !!snapshot.value?.canCreate : !!detail.value?.allowedActions.includes(k)) }
 const stateNames: Record<string,string> = { DRAFT:'草稿', SUBMITTED:'已送审', APPROVED:'已批准', RELEASED:'已发布', REJECTED:'已驳回', WITHDRAWN:'已撤回', ENABLED:'启用', SUSPENDED:'暂停', RETIRED:'退休', CLOSED:'已关闭', DRAFT_CREATED:'草稿已创建' }
 const stateName = (state: string | null) => state ? stateNames[state] ?? state : '受限'
 const storagePrefix = 'cp6-fin-professional/'
-const slot = computed(() => {
-  const scope = choices.value.find(c => c.contextToken === context.value)?.scope
+function storageSlot(scope: GlChoice['scope'] | undefined) {
   return storagePrefix + JSON.stringify([identityStamp(),kind.value,scope])
-})
+}
+const slot = computed(() => storageSlot(choices.value.find(c => c.contextToken === context.value)?.scope))
+function readPending(name: string): Pending | undefined {
+  const raw = sessionStorage.getItem(name)
+  if (raw === null) return undefined
+  const saved = JSON.parse(raw) as Pending
+  if (!saved?.operationRef) throw new Error('原操作记录异常，请保留原件。')
+  return saved
+}
 let generation = 0
 function resetDetail() {
   frozenInvoice.value = undefined; invoiceKey.value = ''; invoiceSide.value = ''
@@ -127,6 +140,7 @@ function resetDetail() {
   revisions.value = []; machineId.value = ''; reason.value = purpose.value = currency.value = jurisdiction.value = category.value = ''
 }
 function clear() {
+  recovery.stop()
   generation++; busy.value = false; error.value = ''; choices.value = []; context.value = ''; snapshot.value = undefined
   pending.value = undefined; legacy.value = undefined; lookup.value = ''; unobserved.value = false; resetDetail()
 }
@@ -147,25 +161,44 @@ function refresh() {
     const result = await api.value.books()
     if (!live()) return
     choices.value = result.choices
-    context.value = result.choices.find(b => JSON.stringify(b.scope) === JSON.stringify(previous))?.contextToken ??
+    const previousBook = result.choices.find(b => JSON.stringify(b.scope) === JSON.stringify(previous))
+    const unresolved = result.choices.find(b => sessionStorage.getItem(storageSlot(b.scope)) !== null)
+    context.value = previousBook?.contextToken ?? unresolved?.contextToken ??
       (result.choices.length === 1 ? result.choices[0]!.contextToken : '')
     if (context.value) await board(live)
   })
 }
 async function board(live: () => boolean) {
-  const data = await api.value.roots()
+  const name = slot.value
+  pending.value = readPending(name)
+  let data: GlSnapshot
+  try { data = await api.value.roots() }
+  catch (err) {
+    if (live() && pending.value && !definitiveRejection(err)) schedule(name, pending.value.operationRef)
+    throw err
+  }
   if (!live()) return
   snapshot.value = data; date.value = data.businessDate
-  const saved = data.canReadDetails ? sessionStorage.getItem(slot.value) : null
-  const original = saved ? JSON.parse(saved) as Command | {operationRef:string; kind?:never} : undefined
-  pending.value = original?.kind !== undefined ? original : undefined
-  lookup.value = data.canReadHistory ? original?.operationRef ?? '' : ''
-  if (pending.value?.rootId && data.canReadDetails) {
-    const head = await api.value.detail(pending.value.rootId)
-    if (live()) detail.value = head
+  const saved = readPending(name)
+  if (saved && (!data.canReadDetails || !data.canReadHistory || !can('history')))
+    sessionStorage.setItem(name, JSON.stringify({operationRef:saved.operationRef}))
+  pending.value = readPending(name)
+  if (pending.value && data.canReadHistory && can('history')) {
+    lookup.value = pending.value.operationRef
+    await queryOriginal(live, name, pending.value.operationRef)
+    const root = pendingCommand.value?.rootId
+    if (live() && root && data.canReadDetails) {
+      const head = await api.value.detail(root)
+      if (live() && pendingCommand.value?.rootId === root) detail.value = head
+    }
   }
 }
-function openBook() { legacy.value = undefined; resetDetail(); snapshot.value = pending.value = undefined; unobserved.value = false; lookup.value = ''; if (context.value) void run(board) }
+function openBook() {
+  generation++; recovery.stop(); busy.value = false
+  legacy.value = undefined; resetDetail(); snapshot.value = pending.value = undefined
+  unobserved.value = false; lookup.value = ''
+  if (context.value) void run(board)
+}
 function select(root: string) { resetDetail(); return run(async live => { const d = await api.value.detail(root); if (live()) detail.value = d }) }
 function readInvoice() {
   const side = invoiceSide.value
@@ -216,32 +249,92 @@ function saveDraft(code: string, body: Body, activate: boolean, why: string) {
   void send({...cmd,code:cmd.kind === 'create' ? code : null, content:body, activate},false)
 }
 function confirm() { if (action.value && !locked.value && writable(action.value) && reason.value) void send(make(action.value,reason.value),false) }
-function removePending() { sessionStorage.removeItem(slot.value); pending.value = undefined; unobserved.value = false }
-async function send(cmd: Command, retry: boolean) {
-  if (cmd.rootId && detail.value?.rootId !== cmd.rootId) return
-  if (!writable(cmd.kind) || (retry ? pending.value?.operationRef !== cmd.operationRef : !!pending.value)) return
-  return run(async live => {
-    if (!retry) { sessionStorage.setItem(slot.value,JSON.stringify(cmd)); pending.value = cmd }
-    lookup.value = cmd.operationRef
-    try {
-      const result = await api.value.execute(cmd)
-      if (!live()) return
-      if (result.kind === 'OUTCOME_UNKNOWN') { error.value = '提交结果待确认，请按原键查询。'; return }
-      removePending(); resetDetail(); await board(live)
-      if (live()) { lookup.value = cmd.operationRef; receipt.value = result }
-    } catch (err) { if (live() && definitiveRejection(err)) removePending(); throw err }
+function schedule(name: string, key: string) {
+  const guard = generation, identity = identityStamp()
+  recovery.schedule(() => {
+    if (guard !== generation || identity !== identityStamp() || name !== slot.value || !can('view')) return
+    if (!stillPending(name, key)) return
+    if (busy.value) schedule(name, key)
+    else if (!snapshot.value) void run(board)
+    else if (snapshot.value.canReadHistory && can('history')) void run(live => queryOriginal(live, name, key))
   })
 }
-function recover() {
-  if (!can('history')) return
+function stillPending(name: string, key: string) {
+  if (name !== slot.value) return false
+  pending.value = readPending(name)
+  if (pending.value?.operationRef === key) return true
+  recovery.stop()
+  unobserved.value = false
+  if (pending.value && snapshot.value?.canReadHistory && can('history')) {
+    lookup.value = pending.value.operationRef
+    schedule(name, pending.value.operationRef)
+  }
+  return false
+}
+function removePending(name: string, key: string) {
+  if (!stillPending(name, key)) return false
+  sessionStorage.removeItem(name); recovery.stop()
+  pending.value = undefined; unobserved.value = false
+  return true
+}
+async function send(cmd: Command, retry: boolean) {
+  if (cmd.rootId && detail.value?.rootId !== cmd.rootId) return
+  if (!writable(cmd.kind) || busy.value) return
+  const name = slot.value, saved = readPending(name)
+  if (retry ? !unobserved.value || !saved || !('kind' in saved) || saved.operationRef !== cmd.operationRef
+            : !!saved || !!pending.value) return
   return run(async live => {
-    const result = await api.value.original(lookup.value)
-    if (!live() || !can('history')) return
-    if (result.kind === 'NOT_OBSERVED') { unobserved.value = result.mayRetryOriginal === true; error.value = '尚未观察到原回执。'; return }
-    const saved = sessionStorage.getItem(slot.value)
-    if (saved && JSON.parse(saved).operationRef === lookup.value) removePending()
-    receipt.value = result
+    if (!retry) sessionStorage.setItem(name, JSON.stringify(cmd))
+    pending.value = cmd; lookup.value = cmd.operationRef; unobserved.value = false
+    let result: Original
+    try { result = await api.value.execute(cmd) }
+    catch (err) {
+      if (live() && stillPending(name, cmd.operationRef)) {
+        if (definitiveRejection(err)) removePending(name, cmd.operationRef)
+        else schedule(name, cmd.operationRef)
+      }
+      throw err
+    }
+    if (!live() || !stillPending(name, cmd.operationRef)) return
+    if (!matchesFinanceReceipt(cmd.operationRef, cmd.rootId, result)) {
+      error.value = '提交结果待确认，将按原键查询。'
+      schedule(name, cmd.operationRef)
+      return
+    }
+    removePending(name, cmd.operationRef); resetDetail(); receipt.value = result
+    await board(live)
   })
+}
+async function queryOriginal(live: () => boolean, name: string, key: string) {
+  if (!snapshot.value?.canReadHistory || !can('history') || !key) return
+  const saved = readPending(name)
+  const own = saved?.operationRef === key
+  let result: Original
+  try { result = await api.value.original(key) }
+  catch (err) {
+    if (live() && own && stillPending(name,key)) {
+      if (definitiveRejection(err)) removePending(name,key)
+      else schedule(name,key)
+    }
+    throw err
+  }
+  if (!live() || !can('history') || (own && !stillPending(name,key))) return
+  const expectedRoot = own && 'kind' in saved ? saved.rootId : null
+  if (matchesFinanceReceipt(key,expectedRoot,result)) {
+    if (own) {
+      removePending(name,key)
+      resetDetail()
+      receipt.value = result
+      await board(live)
+    } else if (lookup.value === key) receipt.value = result
+    return
+  }
+  unobserved.value = own && result?.operationRef === key && result.kind === 'NOT_OBSERVED' && result.mayRetryOriginal === true
+  error.value = '尚未确认原回执。'
+  if (own) schedule(name,key)
+}
+function recover() {
+  return run(live => queryOriginal(live,slot.value,lookup.value))
 }
 let selectionRevision = 0
 function observe() {

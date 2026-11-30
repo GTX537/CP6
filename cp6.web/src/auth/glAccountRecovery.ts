@@ -1,3 +1,4 @@
+import { matchesFinanceReceipt } from './financeOperationRecovery'
 import type { GlCommand, GlReceipt } from '@/api/fin/glAccountWorkflow'
 
 const slot = 'cp6-fin-gl-operation-pending'
@@ -36,15 +37,6 @@ export function clearGlPending(record: GlPending) {
   return true
 }
 
-const terminalKinds = new Set([
-  'DRAFT_CREATED', 'DRAFTS_CREATED', 'DRAFT_REVISED', 'SUCCESSOR_OPENED', 'NO_CHANGE',
-  'SUBMITTED', 'WITHDRAWN', 'CLOSED', 'APPROVED', 'REJECTED', 'RELEASED', 'RESTORE_APPROVED',
-  'ENABLED', 'SUSPENDED', 'RETIRED',
-])
-
 export function isGlOriginalResult(record: GlPending, result: GlReceipt) {
-  if (result?.operationRef !== glOriginalKey(record) || !terminalKinds.has(result.kind)) return false
-  const expectedRoot = 'command' in record ? record.command.rootId : null
-  // 技术拒绝只带原键和错误码。已登记对象的业务回执还需匹配原科目。
-  return !expectedRoot || result.rootId === expectedRoot || (result.kind === 'REJECTED' && !!result.errorCode && !result.rootId)
+  return matchesFinanceReceipt(glOriginalKey(record), 'command' in record ? record.command.rootId : null, result)
 }

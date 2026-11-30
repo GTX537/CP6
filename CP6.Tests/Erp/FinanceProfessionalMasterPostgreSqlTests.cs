@@ -23,19 +23,36 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var route = $"api/fin/{kind}/owner-v1";
         var maker = new GlClient(host,await Login(host,h),route);
         var checker = new GlClient(host,await Login(host,"gl-checker-"+kind,"Price1!Password",h.Tenant.ToString("N")),route);
+        if (businessConnection != null)
+        {
+            // IAM 的登录成功触发器先记录用户修订。财务请求开始前收回该共享表的写权。
+            var login = new NpgsqlConnectionStringBuilder(businessConnection).Username!;
+            await using var owner = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+            await owner.OpenAsync();
+            await using var tighten = new NpgsqlCommand(
+                $"REVOKE INSERT,UPDATE,DELETE ON cp6_authentication_v1.identity_admission_revisions FROM {new NpgsqlCommandBuilder().QuoteIdentifier(login)}", owner);
+            await tighten.ExecuteNonQueryAsync();
+            await using var runtime = new NpgsqlConnection(businessConnection);
+            await runtime.OpenAsync();
+            await using var rights = new NpgsqlCommand("""
+                SELECT bool_and(c.relowner <> r.oid AND NOT r.rolsuper AND NOT r.rolbypassrls
+                  AND has_table_privilege(c.oid,'SELECT')
+                  AND NOT has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))
+                FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid CROSS JOIN pg_roles r
+                WHERE r.rolname=current_user AND c.relkind='r' AND (
+                  n.nspname IN ('cp6_resource_source_v1','cp6_engineering_routing_v1','cp6_engineering_revision_v1','cp6_engineering_product_v1')
+                  OR c.oid IN ('public."Sys_Dept"'::regclass,'public."M_Machine"'::regclass,'public."T_WorkCenter"'::regclass,
+                      'cp6_operations_owner_v1.department_mappings'::regclass,'cp6_authentication_v1.identity_admission_revisions'::regclass))
+                """, runtime);
+            Assert.Equal(true, await rights.ExecuteScalarAsync());
+        }
         await maker.AuthenticateBook();
         await checker.AuthenticateBook();
         return (actors,maker,checker,host);
     }
 
-    [CurrentPermissionPostgresFact]
-    public async Task Professional_tax_freezes_real_invoice_and_preserves_old_segments_and_receipt()
+    private static async Task<string> ForwardFinanceLogin(Harness h)
     {
-        var name = await server.CreateIsolatedDatabaseAsync("20261129114500_IterationReviewNativeIdentities");
-        await using var h = await SeedForDatabase(name);
-        var old = new TaxCode { Code="SIM-OLD",Name="原进项",Rate=0.112233m,Direction=TaxDirection.Input,Recoverable=false };
-        h.Db.TaxCodes.Add(old);
-        await h.Db.SaveChangesAsync();
         var login = "finance_master_" + Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
         // 在升级前按旧 schema 逐表授权。新表没有默认授权，配置表的业务身份只读。
@@ -52,12 +69,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {login}',ns);
                   END LOOP;
                 END $rights$;
-                REVOKE INSERT,UPDATE,DELETE ON cp6_fin_mfg_v1.ledgers,cp6_fin_mfg_v1.members FROM {login};
+                REVOKE INSERT,UPDATE,DELETE ON cp6_fin_mfg_v1.ledgers,cp6_fin_mfg_v1.members,
+                  public."Sys_Dept",public."M_Machine",public."T_WorkCenter",
+                  cp6_operations_owner_v1.department_mappings FROM {login};
+                REVOKE INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA cp6_resource_source_v1,cp6_engineering_routing_v1,
+                  cp6_engineering_revision_v1,cp6_engineering_product_v1 FROM {login};
                 """,setup);
             await registration.ExecuteNonQueryAsync();
         }
         await h.Db.GetService<IMigrator>().MigrateAsync("20261129211500_FinanceMasterProfessionalVersions");
-        Assert.Equal(old.Rate,(await h.Db.TaxCodes.AsNoTracking().SingleAsync(t=>t.Id==old.Id)).Rate);
         var runtime = new NpgsqlConnectionStringBuilder(h.Db.Database.GetConnectionString()) {Username=login,Password=password};
         await using (var nonOwner = new NpgsqlConnection(runtime.ConnectionString))
         {
@@ -74,12 +94,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 """,nonOwner);
             Assert.Equal(true,await rights.ExecuteScalarAsync());
         }
+        return runtime.ConnectionString;
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Professional_tax_freezes_real_invoice_and_preserves_old_segments_and_receipt()
+    {
+        var name = await server.CreateIsolatedDatabaseAsync("20261129114500_IterationReviewNativeIdentities");
+        await using var h = await SeedForDatabase(name);
+        var old = new TaxCode { Code="SIM-OLD",Name="原进项",Rate=0.112233m,Direction=TaxDirection.Input,Recoverable=false };
+        h.Db.TaxCodes.Add(old);
+        await h.Db.SaveChangesAsync();
+        var runtime = await ForwardFinanceLogin(h);
+        Assert.Equal(old.Rate,(await h.Db.TaxCodes.AsNoTracking().SingleAsync(t=>t.Id==old.Id)).Rate);
         var account = new GlAccount { Code="SIM-FEE",Name="模拟费用科目",StandardScheme="SIM",IsActive=true };
         h.Db.GlAccounts.Add(account);
         await h.Db.SaveChangesAsync();
         await GrantLegacyAuthorityAction(h,"fin-ap-invoice","add");
         await GrantLegacyAuthorityAction(h,"fin-ap-invoice","tax-history");
-        var (actors,maker,checker,host) = await ProfessionalBoard(h,"tax",runtime.ConnectionString);
+        var (actors,maker,checker,host) = await ProfessionalBoard(h,"tax",runtime);
         await using var lifetime = host;
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_gl_v1.legacy_sources VALUES({h.Tenant},{actors.Ledger},'TAX_CODE',{old.Id})
@@ -171,7 +204,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Professional_center_checks_exact_machine_source_parent_type_and_interval_uniqueness()
     {
-        await using var h = await Seed();
+        var name = await server.CreateIsolatedDatabaseAsync("20261129114500_IterationReviewNativeIdentities");
+        await using var h = await SeedForDatabase(name);
+        var runtime = await ForwardFinanceLogin(h);
         var parent = await RoutingParent(h);
         var routeCommand = RoutingCreate(parent);
         await Routings(h).CommandAsync(routeCommand);
@@ -186,7 +221,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var legacyCenter=new CostCenter {Code="SIM-RAW",Name="旧裸串",Type=(CostCenterType)0,LinkMachineId="SIM-BARE"};
         h.Db.CostCenters.Add(legacyCenter);
         await h.Db.SaveChangesAsync();
-        var (actors,maker,checker,host)=await ProfessionalBoard(h,"center");
+        var (actors,maker,checker,host)=await ProfessionalBoard(h,"center",runtime);
         await using var lifetime=host;
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_gl_v1.center_sources VALUES({h.Tenant},{actors.Ledger},{machine.Reference.Owner},
@@ -202,8 +237,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("SIM-BARE",legacy.GetProperty("linkMachineId").GetString());
         Assert.Equal("LEGACY_UNPROVEN",legacy.GetProperty("kind").GetString());
         Assert.Empty((await maker.Read("api/fin/cost-center?includeInactive=true")).GetProperty("data").EnumerateArray());
+        var machineChoice = Assert.Single((await maker.Read($"/professional-options?centerType=MACHINE&date={GlBusinessDay:yyyy-MM-dd}")).EnumerateArray());
         var source=new FinancialSourceRefV1(machine.Reference.Owner,machine.Reference.Id,machine.Reference.Version,
             machine.Reference.Digest,"COST_ATTRIBUTION");
+        Assert.Equal(source,machineChoice.GetProperty("source").Deserialize<FinancialSourceRefV1>(JsonSerializerOptions.Web));
         var ap=new ApInvoiceService(h.Db,null!,new FinSequenceService(h.Db));
         var ar=new ArInvoiceService(h.Db,null!,null!,new FinSequenceService(h.Db));
         var apResult=await ap.CreateAsync(new ApInvoice {SupplierId="SIM-CENTER",Lines=[new() {CostCenterId=legacyCenter.Id,Amount=1m}]},"SIM");
@@ -312,7 +349,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(adjacent,(await maker.Read(query.Replace(GlBusinessDay.ToString("yyyy-MM-dd"),until.ToString("yyyy-MM-dd")))).GetProperty("rootId").GetGuid());
         var prior=await maker.Read($"/roots/{root}/history?proposalId={historical.GetProperty("id").GetGuid()}&revision={historical.GetProperty("revision").GetInt64()}");
         Assert.Equal(source.Id,prior.GetProperty("version").GetProperty("content").GetProperty("source").GetProperty("id").GetGuid());
-        await DeviceEvidence("wp11-02-centers.json",new {legacy,department,process,machine=root,adjacent,source,prior});
+        await DeviceEvidence("wp11-02-centers.json",new {sourceLogin="来源只读非属主",deptChoice,routeChoice,machineChoice,legacy,department,process,machine=root,adjacent,source,prior});
 
     }
 
@@ -401,6 +438,131 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var withheld=await maker.Send(HttpMethod.Get,path+"/commands/"+cmd.OperationRef);
         Assert.Equal("INVOICE_FIELDS_WITHHELD",(await GlJson(withheld,HttpStatusCode.Forbidden)).GetProperty("message").GetString());
         await DeviceEvidence("wp11-02-ar.json",new {receipt,failedCommitAttempts=3,withheld.StatusCode});
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Professional_legacy_tax_retries_aborted_body_and_commit_without_partial_writes()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, GlHostSettings());
+        var caller = new GlClient(host, await Login(host,h));
+        const string path = "api/fin/ap/master/tax-code";
+        var body = new { Code="SIM-TX-BODY", Name="执行期冲突", Rate=0.110000m, Direction=TaxDirection.Input };
+        var commit = new { Code="SIM-TX-COMMIT", Name="提交期冲突", Rate=0.120000m, Direction=TaxDirection.Input };
+        using (var denied = await caller.Send(HttpMethod.Post,path,body))
+            Assert.Equal(HttpStatusCode.Forbidden,denied.StatusCode);
+        await GrantLegacyAuthorityAction(h,"fin-ap-payment","tax");
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE public.sim_tax_body;
+            CREATE SEQUENCE public.sim_tax_commit;
+            CREATE FUNCTION public.sim_legacy_tax_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF TG_WHEN='BEFORE' THEN
+                IF nextval('public.sim_tax_body') > 1 THEN RETURN NEW; END IF;
+              ELSE
+                IF nextval('public.sim_tax_commit') > 3 THEN RETURN NEW; END IF;
+              END IF;
+              RAISE EXCEPTION '模拟财务事务中止' USING ERRCODE='40001';
+            END $$;
+            CREATE TRIGGER sim_legacy_tax_body BEFORE INSERT ON public."Fin_TaxCode" FOR EACH ROW
+              WHEN (NEW."Code"='SIM-TX-BODY') EXECUTE FUNCTION public.sim_legacy_tax_abort();
+            CREATE CONSTRAINT TRIGGER sim_legacy_tax_commit AFTER INSERT ON public."Fin_TaxCode"
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW."Code"='SIM-TX-COMMIT') EXECUTE FUNCTION public.sim_legacy_tax_abort();
+            """);
+        var completed = await caller.Write(path,body);
+        var saved = await h.Db.TaxCodes.AsNoTracking().SingleAsync(x=>x.Code==body.Code);
+        Assert.Equal(saved.Id,completed.GetProperty("data").GetProperty("id").GetGuid());
+        Assert.Equal(body.Rate,saved.Rate);
+        Assert.Equal(2L,await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_tax_body").SingleAsync());
+        var exhausted = await caller.Write(path,commit,HttpStatusCode.ServiceUnavailable);
+        Assert.Equal("TECHNICAL_RETRY",exhausted.GetProperty("message").GetString());
+        Assert.Equal(3L,await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_tax_commit").SingleAsync());
+        Assert.False(await h.Db.TaxCodes.AnyAsync(x=>x.Code==commit.Code));
+        var recovered = await caller.Write(path,commit);
+        var after = await h.Db.TaxCodes.AsNoTracking().SingleAsync(x=>x.Code==commit.Code);
+        Assert.Equal(after.Id,recovered.GetProperty("data").GetProperty("id").GetGuid());
+        Assert.Equal(commit.Rate,after.Rate);
+        Assert.Equal(4L,await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_tax_commit").SingleAsync());
+        var duplicate = await caller.Write(path,commit,HttpStatusCode.BadRequest);
+        Assert.Equal("E-FIN-231",duplicate.GetProperty("message").GetString());
+        await DeviceEvidence("wp11-02-legacy-tax-retry.json",new {completed,exhausted,recovered,duplicate,bodyAttempts=2,commitAttempts=4});
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Professional_legacy_invoice_retry_uses_original_amount_for_nonrecoverable_tax()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        var fixture = await SeedAp(h,"invoice-create");
+        var tax = await h.Db.TaxCodes.SingleAsync(x=>x.Id==fixture.Tax);
+        tax.Recoverable = false;
+        tax.Rate = 0.110000m;
+        await h.Db.SaveChangesAsync();
+        await GrantLegacyAuthorityAction(h,"fin-ap-invoice","add");
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,GlHostSettings());
+        var maker = new GlClient(host,await Login(host,h));
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE public.sim_invoice_commit;
+            CREATE FUNCTION public.sim_invoice_abort_once() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF nextval('public.sim_invoice_commit')=1 THEN
+                RAISE EXCEPTION '模拟建票提交中止' USING ERRCODE='40001';
+              END IF;
+              RETURN NEW;
+            END $$;
+            CREATE CONSTRAINT TRIGGER sim_invoice_commit AFTER INSERT ON public."Fin_ApInvoice"
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sim_invoice_abort_once();
+            """);
+        var draft = ApDraft(fixture);
+        var receipt = await maker.Write("api/fin/ap/invoice",draft);
+        var invoice = await h.Db.ApInvoices.AsNoTracking().Include(i=>i.Lines).SingleAsync(i=>i.Id==fixture.Invoice);
+        Assert.Equal(invoice.Id,receipt.GetProperty("data").GetProperty("id").GetGuid());
+        Assert.Equal(2L,await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_invoice_commit").SingleAsync());
+        Assert.Equal(1370.36m,Assert.Single(invoice.Lines).Amount);
+        Assert.Equal(0m,invoice.TaxAmount);
+        Assert.Equal(1370.36m,invoice.GrossAmount);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Professional_qualification_checks_source_read_only_login_and_retries_whole_decision()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261129114500_IterationReviewNativeIdentities");
+        await using var h = await SeedForDatabase(database);
+        var runtime = await ForwardFinanceLogin(h);
+        await GrantLegacyAuthorityAction(h,"fin-cost","qualification-admin");
+        var (actors,maker,_,host) = await ProfessionalBoard(h,"tax",runtime);
+        await using var lifetime = host;
+        const string path = "api/fin/cost/owner-v1/qualifications";
+        var original = await h.Db.Database.SqlQuery<Guid>($"""
+            SELECT qualification_id AS "Value" FROM cp6_fin_mfg_v1.qualifications
+            WHERE tenant_id={h.Tenant} AND ledger_id={actors.Ledger} AND subject_id={actors.Checker} AND action='tax-code-review'
+            """).SingleAsync();
+        var command = new ManufacturingQualificationCommandV1(Guid.NewGuid(),actors.Checker,"tax-code-review",false,
+            original,null,"模拟资格原件","撤销独立复核资格");
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE public.sim_qualification_attempt;
+            CREATE FUNCTION public.sim_qualification_abort() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+            BEGIN
+              IF nextval('public.sim_qualification_attempt') <= 3 THEN
+                RAISE EXCEPTION '模拟签发提交中止' USING ERRCODE='40001';
+              END IF;
+              RETURN NEW;
+            END $$;
+            CREATE CONSTRAINT TRIGGER sim_qualification AFTER INSERT ON cp6_fin_mfg_v1.qualification_decisions
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sim_qualification_abort()
+            """);
+        await GlReject(maker,path,command,HttpStatusCode.ServiceUnavailable,"TECHNICAL_RETRY");
+        Assert.Equal(3L,await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_qualification_attempt").SingleAsync());
+        var enabled = h.Db.Database.SqlQuery<bool>($"""SELECT enabled AS "Value" FROM cp6_fin_mfg_v1.qualifications WHERE qualification_id={original}""");
+        Assert.True(await enabled.SingleAsync());
+        var receipt = await maker.Write(path,command);
+        Assert.False(await enabled.SingleAsync());
+        Assert.Equal(receipt.GetRawText(),(await maker.Write(path,command)).GetRawText());
+        Assert.Equal(4L,await h.Db.Database.SqlQueryRaw<long>("SELECT last_value AS \"Value\" FROM public.sim_qualification_attempt").SingleAsync());
+        var center = command with {CommandId=Guid.NewGuid(),Purpose="center-release",Grant=true,ExpectedQualificationId=null,ExpiresAt=DateTimeOffset.UtcNow.AddHours(1)};
+        Assert.True((await maker.Write(path,center)).GetProperty("enabled").GetBoolean());
+        await DeviceEvidence("wp11-02-qualification-retry.json",new {receipt,abortedAttempts=3,successfulAttempt=4,sourceReadOnly=true});
     }
 
     [CurrentPermissionPostgresFact]
