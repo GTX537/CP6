@@ -258,7 +258,7 @@ R1 另有 PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS 与 NEG。两项�
 
 逐方法覆盖、归属和执行后停机状态见 [原件](<D:/CP6-test-artifacts/WP05-29/exec-20261130T052857Z/coverage.json>)。原 AC 和工作簿定位见 [原件](<D:/CP6-test-artifacts/WP05-29/exec-20261130T052857Z/original-108.json>)、[原件](<D:/CP6-test-artifacts/WP05-29/exec-20261130T052857Z/workbook-matches.json>)。
 
-## 交付与席位
+## 初轮交付与席位
 
 四项卡级业务验收通过。工程冻结 HTTP 回归门禁仍未通过。测试类型标注修正后的 vue-tsc 尚未验证。卡状态 BLOCKED。PLM-DEV-01 原目录 108 项中 13 项有对应模拟运行结果，95 项未完成。两项 R1 联验亦未完成。上表逐项给出接续卡，找不到在册承接卡的条目标出建议归属。
 
@@ -268,4 +268,38 @@ R1 另有 PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS 与 NEG。两项�
 
 分支 `codex/wp05-29` 留在 DEV-2，Owner 为 CP6-EXEC，保留给总控处理阻塞。恢复入口为工程冻结 HTTP 测试第 33 至 34 行及三棵树上的 TRX。派工允许的一次修正复验已执行。进一步复验需由总控确定，原 HTTP 测试继续使用 15 秒限时。最终测试源码的页面 spec 和 vue-tsc 亦保留为接续验证。交付后工作区 porcelain 输出和工作流双侧静态检查见最终回执。此次仅本地提交，派工要求保留席位，未推送、建 PR、合并、部署或 finish。
 
-WP05-29 BLOCKED: 工程冻结 HTTP 回归复验仍超过 15 秒，测试类型修正待复验
+## R1 冻结 HTTP 对照与最终候选验证
+
+总控返工卡指定的主线 A 为 `8f55afde022f547225af61a8bbbfb482f9be3b8a`（树 `fe5514f453d51917c76c23b9179ae377272799a6`）。候选 B 为 `19ffc3f05f6740c6da2c85a89fea97dc96d92207`（树 `6806762a8afdbdd7d1fb18b1e96a35196268fb16`）。B 包含测试类型修正 1f8597a19。两棵树由 Git 导出并核对全部 blob。[A 源码清单](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/baseline-source.json>) · [B 源码清单](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/candidate-source.json>)。
+
+同机同一回环端口 55473，使用 .NET SDK 10.0.404 Release、新建 PostgreSQL 18.6 隔离实例及 SIMULATED 数据。两棵树的 .NET Release 编译均在四次测量前完成，A1、B1、A2、B2 依次执行同一个冻结 HTTP 测试。测试宿主和数据库逐轮重建，HttpClient 每次仍为 15,000 毫秒。两树的原测试夹具相同，仅在临时测试程序集链接同一个 Stopwatch 计时拷贝，原请求和断言照常执行。准备阶段首次 MSBuild 未替换原文件导致重复类型，按编译项名称选择唯一夹具后构建成功。该次编译未运行用例。[探针差异](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/probe.diff>) · [测试编译配置](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/probe.targets>)。
+
+| 顺序 | 登录（秒） | 有效冻结提交（秒） | 原操作回读（秒） | 整例（时:分:秒） | 结果 | 整机平均 CPU / 最低可用内存 |
+|---|---:|---:|---:|---|---|---|
+| A1 | 6.870（200） | 15.011（超时） | 未到达 | 00:02:16.0913589 | Failed | 36.3% / 0.36 GiB |
+| B1 | 5.625（200） | 15.015（超时） | 未到达 | 00:02:12.0649256 | Failed | 33.4% / 2.12 GiB |
+| A2 | 4.943（200） | 15.008（超时） | 未到达 | 00:02:10.4119570 | Failed | 31.0% / 2.13 GiB |
+| B2 | 6.206（200） | 15.001（超时） | 未到达 | 00:02:13.3274892 | Failed | 34.6% / 1.88 GiB |
+
+括号为 HTTP 状态或超时。有效提交指通过 CSRF 与闭合输入检查的第三次 POST /freeze，随后查询 GET /operations/{原键}。超时值是客户端停止等待的时点。整机 CPU、可用内存、运行队列和磁盘吞吐每秒实测一次。[逐步耗时与负载](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/comparison.json>)。
+
+四份 TRX 均为 Failed。A、B 各两次都在合法 POST /freeze 的同一调用位置达到原有时限。B1 的整例比 A1 快 4.03 秒，B2 比 A2 慢 2.92 秒。四轮测量期间的整机平均 CPU 为 31.0%–36.3%，合法冻结请求窗口内为 25.5%–39.6%。首轮曾在同一基线完整通过，此次基线两次均复现。按返工卡判定为 PRE_EXISTING、负载敏感，没有观察到候选稳定变慢。四次冻结均未收到成功回执，原操作回读的延迟没有实测值。客户端在时限处中止，服务端完成耗时和具体瓶颈仍未知。本轮保留原 15 秒时限及产品实现。
+
+| 轮次 | TRX 原件及 SHA-256 | HTTP 与负载 |
+|---|---|---|
+| base-A1 | [TRX](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/base-A1/results.trx>) `a1f362d0f7a0990c9d538aa12ccc15f075175310b979a9603f910e04f7f6ea10` | [请求](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/base-A1/http.jsonl>) · [整机负载](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/base-A1-load.jsonl>) |
+| product-B1 | [TRX](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-B1/results.trx>) `4fff06be57b0667485f6ac2b5bfe82973b766cb26ffd39053422903ef422cbc0` | [请求](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-B1/http.jsonl>) · [整机负载](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-B1-load.jsonl>) |
+| base-A2 | [TRX](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/base-A2/results.trx>) `4818616123e515c73a9d72ee6411b2812f7e3eeb6a283b3665d0a78d6f7d29e3` | [请求](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/base-A2/http.jsonl>) · [整机负载](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/base-A2-load.jsonl>) |
+| product-B2 | [TRX](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-B2/results.trx>) `fa0e6b1830a88df19368eda47b390727882d7b0fc38eff7f59a4490f85948ed3` | [请求](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-B2/http.jsonl>) · [整机负载](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-B2-load.jsonl>) |
+
+### 最终前端验证与范围
+
+在 B 树的锁文件依赖和 Node 20.19.0 上，`vue-tsc --build --force` 退出码 0，Vite 生产构建退出码 0，各执行一次。[类型检查](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-type/run.json>) · [Vite 构建](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/product-vite/run.json>)。
+
+本轮仓内仅补交付报告。四项卡级业务验收沿用首轮 6 个后端组合和修正树 90 个受影响前端断言。原目录仍为 108 项中 13 项已验、95 项未完成，另有两项跨域联验待接续。首轮报告已逐项列出接续归属。[首轮原件索引](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/prior-evidence.json>)。
+
+WP05-29 在 OperationsOwnerV1.AuthorityCoreAsync 增加偏离字段映射，WP05-12 在 ExecuteAsync 增加工程基线围栏。两处分属不同方法。本轮只在 DEV-2 提交报告。[两线差异](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/overlap.json>)。
+
+报告整理时本轮 2,030 秒，计入首轮 13,048 秒后累计 15,078 秒。临时目录、实例、监听和本轮进程已清理。分支 codex/wp05-29 及 DEV-2 席位保留。最终提交、完整差异、席位和累计秒数见 [R1 本地回执](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/RECEIPT.md>)。[清理核验](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/cleanup.json>)。
+
+WP05-29 READY-FOR-REVIEW
