@@ -28,16 +28,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
     private static ControlledDocumentOwnerV1 Documents(Harness h,IFileStore store,CP6Context? db=null)
         =>new(db??h.Db,DocumentAuthority(h,db),new(db??h.Db,DocumentAuthority(h,db),store,new ContentInspector()),ScopeFence(db==null?h:h with{Db=db}));
-    private static async Task<ControlledDocumentCommandV1> DocumentInput(Harness h,IFileStore store)
+    private static async Task<ControlledDocumentCommandV1> DocumentInput(Harness h,IFileStore store,bool sourceOnly=false)
     {
         byte[] bytes=[1,2,3];var upload=await ContentInput(h,bytes);
         foreach(var action in new[]{"query","add","edit"})await EngineeringAction(h,"plm-controlled-document",action);
         h.Db.Sys_RoleDataScopes.Add(new(){RoleId=72,ResourceKey="plm-controlled-document",ScopeType=5});await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
         var fileOwner=ContentOwner(h,store,new ContentInspector());await fileOwner.UploadAsync(upload,new MemoryStream(bytes));
         var original=await fileOwner.ReadAsync(upload.FileId);
+        var parent=await BomRevisions(h).ReadAsync(upload.Parent.Id,null);var sourceId=Guid.NewGuid();
+        if (sourceOnly)
+            return new(Guid.NewGuid(), Guid.NewGuid(), "CREATE", null, null,
+                new("工作中心作业单", "A", parent.Reference, parent.Draft.ProductRef!,
+                    new("INTERNAL", "工程", "工程", "A", "2026-10-27", "无物料投入的作业", "zh-CN", "工程正本"),
+                    [new(sourceId, "SOURCE", original.ContentRef, null, "zh-CN", "")]), "登记作业单正本");
         byte[] derived=[4,5,6];var preview=upload with{OperationId=Guid.NewGuid(),FileId=Guid.NewGuid(),Digest=FileContentBytesV1.Digest(derived)};
         await fileOwner.UploadAsync(preview,new MemoryStream(derived));var pdf=await fileOwner.ReadAsync(preview.FileId);
-        var parent=await BomRevisions(h).ReadAsync(upload.Parent.Id,null);var sourceId=Guid.NewGuid();
         return new(Guid.NewGuid(),Guid.NewGuid(),"CREATE",null,null,new("Original drawing","A",parent.Reference,parent.Draft.ProductRef!,
             new("EXTERNAL","Supplier drawing Owner","Supplier unit","V2","2026-10-27","Original supplied for review","zh-CN","Pending professional confirmation"),
             [new(sourceId,"SOURCE",original.ContentRef,null,"zh-CN",""),new(Guid.NewGuid(),"PREVIEW",pdf.ContentRef,sourceId,"zh-CN","Converted from exact original V2")]),"Register original and derived content");

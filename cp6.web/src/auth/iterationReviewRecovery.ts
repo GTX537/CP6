@@ -31,7 +31,9 @@ async function exclusive<T>(scope: EngineeringIterationScope, guard: () => void,
 }
 function accept(scope: EngineeringIterationScope, original: PendingIterationReview, value: ReviewOperation, check: () => void) {
   check(); const receipt = value?.result
-  if (value?.operationId !== original.operationId || !['COMMITTED', 'CLOSED', 'UNKNOWN'].includes(value.state)
+  if (value?.operationId !== original.operationId || !['COMMITTED', 'CLOSED', 'UNKNOWN', 'REJECTED'].includes(value.state)
+    || (value.state === 'REJECTED' && (original.kind !== 'SUBMIT' || value.iterationId !== original.objectId
+      || value.errorCode !== 'ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE'))
     || (value.state === 'COMMITTED' ? !receipt || receipt.operationId !== original.operationId || receipt.iterationId !== original.objectId
       || receipt.kind !== original.kind || !uuid.test(receipt.reference?.id) || receipt.reference.version !== '1'
       || !/^[0-9a-f]{64}$/.test(receipt.reference.digest)

@@ -11,9 +11,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record DocumentApplicationFixture(DocumentDecisionFixture Document,DocumentReviewFactReceiverV1 Receiver,
         IntakeAuthority Authority,byte[] Payload,ApprovalDecisionEnvelopeV2 Decision);
-    private async Task<DocumentApplicationFixture> DocumentApplicationSetup(Harness h,bool approved=true)
+    private async Task<DocumentApplicationFixture> DocumentApplicationSetup(Harness h,bool approved=true,bool sourceOnly=false)
     {
-        var f=await DocumentDecisionSetup(h);var first=DecisionActor(h,f.First);
+        var f=await DocumentDecisionSetup(h,sourceOnly:sourceOnly);var first=DecisionActor(h,f.First);
         await DocumentVote(first,f.Files,await DocumentDecisionInput(first,f.Files,approved?"approve":"reject"));
         if(approved){var second=DecisionActor(h,f.Second);await DocumentVote(second,f.Files,await DocumentDecisionInput(second,f.Files));}
         return await DocumentReceiverSetup(h,f);

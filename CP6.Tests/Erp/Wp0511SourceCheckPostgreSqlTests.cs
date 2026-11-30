@@ -11,22 +11,27 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(EngineeringRevisionOwnerV1, EngineeringRevisionSnapshotV1, EngineeringRoutingSnapshotV1,
-        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, ContentStore)> PrepareToolOperationCheck(Harness h, bool toolFreeSingleOperation = false)
+        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, ContentStore)> PrepareToolOperationCheck(Harness h, bool toolFreeSingleOperation = false, bool singleOutput = false)
     {
         var f = await OutputSetup(h, async (parent, step) =>
         {
-            var (resources, input, unit) = await CapabilitySetup(h);
+            var kind = singleOutput ? "WORK_CENTER" : "MACHINE";
+            var (resources, input, unit) = await CapabilitySetup(h, kind);
             var timeUnit = await MakeUnit(Units(h), BaseUnit("SECOND", "TIME", 8));
             var time = new UomTimeBasisOwnerV1(h.Db, RoutingAuthority(h));
             await time.SaveAsync(new(Guid.NewGuid(), "absent", new(timeUnit.Reference, "SECOND", true, "合成工时")));
             var timeBasis = await time.ReadAsync(timeUnit.Reference.Id, null);
             input = input with { Body = input.Body with { TimeUnit = timeUnit.Reference, TimeBasis = timeBasis.Reference,
-                OutputUnit = unit.Reference, Capabilities = [input.Body.Capabilities[0] with { ValidFrom = "2020-01-01T00:00:00Z", ValidTo = null }] } };
-            await resources.SaveAsync("MACHINE", input);
-            await EngineeringAction(h, "mes-machine", "capability-approve");
-            var declaration = await resources.ReadAsync("MACHINE", input.Body.Source.Id);
-            await resources.ApproveAsync("MACHINE", new(Guid.NewGuid(), declaration.Reference, "合成能力批准"));
-            var catalogue = await resources.ReadAsync("MACHINE", input.Body.Source.Id);
+                OutputUnit = singleOutput ? null : unit.Reference,
+                Capabilities = input.Body.Capabilities.Select(item => item with { ValidFrom = "2020-01-01T00:00:00Z", ValidTo = null }).ToArray() } };
+            await resources.SaveAsync(kind, input);
+            if (kind == "MACHINE")
+            {
+                await EngineeringAction(h, "mes-machine", "capability-approve");
+                var declaration = await resources.ReadAsync(kind, input.Body.Source.Id);
+                await resources.ApproveAsync(kind, new(Guid.NewGuid(), declaration.Reference, "合成能力批准"));
+            }
+            var catalogue = await resources.ReadAsync(kind, input.Body.Source.Id);
             if (toolFreeSingleOperation)
                 return step with { Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
             if (!await h.Db.Sys_RoleDataScopes.AnyAsync(x => x.ResourceKey == "plm-tool-specification")) await GrantSpecification(h);
@@ -41,7 +46,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Specifications(h).CommandAsync(draft with { Requirements = draft.Requirements with { ProductRef = parent.Draft.ProductRef! } });
             var spec = await Specifications(h).ReadAsync(plate);
             return step with { Tools = [spec.Specification!.Reference], Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
-        }, singleOperation: toolFreeSingleOperation);
+        }, singleOperation: toolFreeSingleOperation, singleOutput: singleOutput);
         var relationOwner = Outputs(h, f.Quality.Files);
         var relation = await OutputQualified(h, f);
         var revisionOwner = new EngineeringRevisionOwnerV1(h.Db, OutputAuthority(h), Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files));

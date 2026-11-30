@@ -46,4 +46,10 @@ public sealed record IterationReviewContextV1(Guid IterationId,string Etag,Engin
     IterationCandidateSnapshotV1[] Candidates,IterationReviewPolicyViewV1[] Policies,IterationReviewSubmissionV1[] Submissions,string[] RequiredReadActions,IterationReviewIssueV1[] Issues,bool HasRequirementSuccessor);
 public sealed record IterationReviewResultV1(Guid OperationId,Guid IterationId,string Kind,EngineeringSourceRefV1 Reference,
     IterationReviewSubmissionV1? Submission=null);
-public sealed record IterationReviewOperationV1(Guid OperationId,string State,IterationReviewResultV1? Result=null);
+public sealed record IterationReviewOperationV1(Guid OperationId,string State,IterationReviewResultV1? Result=null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ErrorCode { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? IterationId { get; init; }
+}

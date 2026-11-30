@@ -14,9 +14,9 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private async Task<(CheckFixture Source, EngineeringRevisionSnapshotV1 Revision)> InternalFreezeSource(Harness h, bool toolFreeSingleOperation)
+    private async Task<(CheckFixture Source, EngineeringRevisionSnapshotV1 Revision)> InternalFreezeSource(Harness h, bool toolFreeSingleOperation, bool singleOutput = false)
     {
-        var (_, revision, route, _, _, input, files) = await PrepareToolOperationCheck(h, toolFreeSingleOperation);
+        var (_, revision, route, _, _, input, files) = await PrepareToolOperationCheck(h, toolFreeSingleOperation, singleOutput);
 
         var policy = await ConfigurationRules(h).ReadAsync(input.Policy.Id, null);
         var source = new CheckFixture(files, input, policy, async () =>
@@ -37,25 +37,67 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return (source, revision);
     }
 
-    [CurrentPermissionPostgresFact]
-    public async Task Wp0512_large_two_operation_tool_check_preserves_OA_limit_and_has_no_frozen_effects()
+    [TenantManagementPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Wp0512_oversized_submission_is_rejected_on_original_key_without_business_effects(bool singleOperation)
     {
-        await using var h = await Seed();
-        var (source, _) = await InternalFreezeSource(h, false);
-        var rejected = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => BaselineSetup(h, source: source));
-        Assert.Equal(("ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE", 422), (rejected.Message, rejected.Status));
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        var (source, _) = await InternalFreezeSource(h, singleOperation);
+        var settings = await DocumentHostSettings(source.Files);
+        settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
+        settings["QualitySpecification__EvidenceMode"] = "DEMO";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
+        var cookies = await Login(host, h);
+        var f = await IterationReviewSetup(h, 1, source: source);
+        var reviews = IterationReviews(h, f.Files);
+        var command = IterationSubmit(f);
+        Task<IterationReviewResultV1> Submit(IterationReviewSubmitV1 body) =>
+            reviews.SubmitAsync(f.Context.IterationId, f.Context.Etag, body);
+        const string code = "ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE";
+        const string route = "/api/engineering-iterations/owner-v1";
+        using var post = OperationsRequest(cookies, HttpMethod.Post, $"{route}/{command.Iteration.Id}/review-submissions", command);
+        post.Headers.TryAddWithoutValidation("If-Match", f.Context.Etag);
+        using var rejected = await host.Send(post);
+        using var body = JsonDocument.Parse(await rejected.Content.ReadAsStringAsync());
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, code), (rejected.StatusCode, body.RootElement.GetProperty("message").GetString()));
+        using var query = OperationsRequest(cookies, HttpMethod.Get, $"{route}/review-operations/{command.OperationId}");
+        using var reply = await host.Send(query);
+        var original = await DocumentHttpData<IterationReviewOperationV1>(reply);
+        Assert.Equal(("REJECTED", code, command.Iteration.Id), (original.State, original.ErrorCode, original.IterationId));
+        Assert.Null(original.Result);
+        Assert.Equal(original, await reviews.OperationAsync(command.OperationId, true));
+        Assert.Equal(code, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Submit(command))).Message);
+        Assert.Equal("ORIGINAL_OPERATION_INPUT_CONFLICT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => Submit(command with { Reason = "变更送审理由" }))).Message);
         foreach (var table in new[] { "baselines", "members", "intents" }) Assert.Equal(0, await BaselineCount(h, table));
+        var effects = await h.Db.Database.SqlQuery<long>($"""
+            SELECT (SELECT count(*) FROM cp6_iteration_review_v1.submissions WHERE tenant_id={h.Tenant})
+                 + (SELECT count(*) FROM cp6_iteration_review_v1.outbox WHERE tenant_id={h.Tenant})
+                 + (SELECT count(*) FROM cp6_iteration_review_application_v1.receipts WHERE tenant_id={h.Tenant}) AS "Value"
+            """).SingleAsync();
+        Assert.Equal(0, effects);
+        Assert.Empty((await reviews.ContextAsync(f.Context.IterationId)).Submissions);
+        if (Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT") is { } root)
+            await File.WriteAllBytesAsync(Path.Combine(root, $"freeze-preview-rejection-{command.OperationId}.json"),
+                EngineeringBaselineValuesV1.Bytes(new { singleOperation, f.Check.Reference, original, status = (int)rejected.StatusCode, effects,
+                    baselines = await BaselineCount(h, "baselines"), members = await BaselineCount(h, "members"), intents = await BaselineCount(h, "intents") }));
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task Wp0512_internal_review_freeze_preserves_every_occurrence_and_recovers_original_after_retry()
+    public async Task Wp0512_in_limit_review_freezes_exact_output_recovers_original_and_preserves_parent_after_successor()
     {
         var hook = new ToolAssociationSqlHook();
-        await using var h = await Seed(hook);
-        var (source, revision) = await InternalFreezeSource(h, true);
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(), [hook]);
+        var (source, revision) = await InternalFreezeSource(h, true, singleOutput: true);
         var input = source.Command;
         var files = source.Files;
-        var fixture = await BaselineSetup(h, source: source);
+        var fixture = await BaselineSetup(h, source: source, beforeCheck: async () =>
+        {
+            foreach (var action in new[] { "query", "add" }) await EngineeringAction(h, "mes-work-order", action);
+            h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "mes-work-order", ScopeType = 5 });
+            await h.Db.SaveChangesAsync();
+        });
         var check = fixture.Review.Source.Check;
         var owner = Baselines(h, files);
         var command = fixture.Command;
@@ -72,8 +114,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             return Task.CompletedTask;
         };
-        var mismatch = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => owner.FreezeAsync(command));
-        Assert.Equal("ENGINEERING_BASELINE_BINDING_INVALID", mismatch.MessageText);
+        var mismatch = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.FreezeAsync(command));
+        Assert.Equal(("OPERATIONS_OUTCOME_UNKNOWN", 503), (mismatch.Message, mismatch.Status));
+        Assert.Contains(new AggregateException(mismatch.InnerException!).Flatten().InnerExceptions,
+            failure => failure is Npgsql.PostgresException { SqlState: "P0001", MessageText: "ENGINEERING_BASELINE_BINDING_INVALID" });
         hook.Before = null;
         foreach (var table in new[] { "baselines", "members", "intents" }) Assert.Equal(0, await BaselineCount(h, table));
         Assert.Equal("UNKNOWN", (await owner.OperationAsync(command.OperationId)).State);
@@ -83,12 +127,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if (sql.CommandText.Contains("INSERT INTO cp6_engineering_baseline_v1.intents") && ++attempts == 1)
                 await RaiseToolSerialization(sql);
         };
-        var result = await owner.FreezeAsync(command);
+        EngineeringFreezeResultV1? committed = null;
+        await Assert.ThrowsAsync<IOException>(async () =>
+        {
+            committed = await owner.FreezeAsync(command);
+            throw new IOException("模拟冻结已提交后响应丢失");
+        });
         hook.Before = null;
         Assert.Equal(2, attempts);
-        Assert.Equal(result, (await owner.OperationAsync(command.OperationId)).Result);
-        var cancelled = await owner.CancelAsync(new(Guid.NewGuid(), command.OperationId, "UNKNOWN", "冻结回执丢失后查询原操作"));
-        Assert.Equal(result, cancelled.Outcome.Result);
+        var recovered = await owner.OperationAsync(command.OperationId);
+        Assert.Equal("COMMITTED", recovered.State);
+        var result = Assert.IsType<EngineeringFreezeResultV1>(recovered.Result);
+        Assert.Equal(committed, result);
         var baseline = await owner.ReadAsync(result.Baseline.Id, requireOutputs: true);
         Assert.Equal("FROZEN", baseline.State);
         Assert.Equal("NOT_REQUESTED", baseline.Verification);
@@ -99,9 +149,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(relation.Version.Original.WireOriginal, baseline.Original.OutputRelationsOriginal);
         Assert.Equal(relation.Version.Original.Wire.BodyDigest, baseline.OutputBinding!.RelationBodyDigest);
         Assert.Equal(result.OutputBindingDigest, baseline.OutputBinding.BodyDigest);
-        Assert.Equal(2, relation.Version.Original.Wire.Outputs.Select(row => row.OutputOccurrenceId).Distinct().Count());
+        Assert.Single(relation.Version.Original.Wire.Outputs);
+        var detail = await IterationReviews(h, files).SubmissionAsync(command.IterationId, command.ReviewSubmissionId);
+        var snapshotBytes = System.Text.Encoding.UTF8.GetBytes(detail.OriginalSnapshot);
+        Assert.InRange(snapshotBytes.Length, 1, 262144);
+        Assert.Equal(command.ApplicationReceiptId, baseline.Original.Review.Receipt.ReceiptId);
+        var successor = await owner.SuccessorAsync(new(Guid.NewGuid(), result.Baseline, command.Revision, command.ExpectedEtag, "保留原基线并建立后继"));
+        Assert.NotEqual(command.EngineeringCandidate, successor.Candidate);
+        var cancelled = await owner.CancelAsync(new(Guid.NewGuid(), command.OperationId, "UNKNOWN", "后继建立后核对原操作"));
+        Assert.Equal(result, cancelled.Outcome.Result);
+        Assert.Equal(baseline.OriginalJson, (await owner.ReadAsync(result.Baseline.Id, requireOutputs: true)).OriginalJson);
+        var mes = ManufacturingCreation(h);
+        var wo = await ManufacturingCommand(mes);
+        wo.WorkOrder.BaselineId = result.Baseline.Id;
+        var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => mes.CreateCommandAsync(wo));
+        Assert.Equal("REL_USE_AUTHORIZATION_REQUIRED", denied.Message);
         if (Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT") is { } evidence)
         {
+            await File.WriteAllBytesAsync(Path.Combine(evidence, "internal-freeze-snapshot.json"), snapshotBytes);
+            await File.WriteAllBytesAsync(Path.Combine(evidence, "internal-freeze-chain.json"), EngineeringBaselineValuesV1.Bytes(
+                new { command, check.Reference, result, recovered, successor, cancelled, application = baseline.Original.Review.Receipt, denied = denied.Message, snapshotBytes = snapshotBytes.Length }));
             await File.WriteAllTextAsync(Path.Combine(evidence, "internal-freeze-manifest.json"), baseline.Original.Manifest.OriginalJson);
             await File.WriteAllTextAsync(Path.Combine(evidence, "internal-freeze-relations.json"), relation.Version.Original.WireOriginal);
             await File.WriteAllTextAsync(Path.Combine(evidence, "internal-freeze-binding.json"), baseline.OutputBindingOriginal!);
