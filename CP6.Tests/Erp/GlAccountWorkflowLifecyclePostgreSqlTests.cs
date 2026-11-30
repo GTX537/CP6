@@ -15,7 +15,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static Dictionary<string, string> GlHostSettings() =>
         new() { ["FinanceCosting__EnvironmentId"] = ScopeEnvironment.ToString("D") };
 
-    private async Task<GlActors> SeedGlBoard(Harness h, string tag)
+    private async Task<GlActors> SeedGlBoard(Harness h, string tag, string qualification = "gl-account")
     {
         foreach (var action in GlActions) await GrantLegacyAuthorityAction(h, "fin-account", action);
         var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "fin-account");
@@ -41,7 +41,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             WITH grants AS MATERIALIZED (
                 SELECT a.id,a.issuer,p.action,gen_random_uuid() reference
                 FROM (VALUES ({h.User},{checker}),({checker},{h.User})) a(id,issuer)
-                CROSS JOIN (VALUES ('gl-account-review'),('gl-account-release')) p(action)
+                CROSS JOIN (VALUES ({qualification + "-review"}),({qualification + "-release"})) p(action)
             ), accepted AS (
                 INSERT INTO cp6_fin_mfg_v1.qualification_decisions
                     (tenant_id,ledger_id,command_id,id,issuer_id,subject_id,action,qualification_id,enabled,request)
@@ -54,13 +54,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(ledger, checker);
     }
 
-    private sealed class GlClient(AuthenticationApiProcess host, Dictionary<string, string> cookies)
+    private sealed class GlClient(AuthenticationApiProcess host, Dictionary<string, string> cookies, string ownerRoute = GlOwnerRoute)
     {
         internal Guid Context { get; set; }
 
         internal Task<HttpResponseMessage> Send(HttpMethod method, string route, object? data = null)
         {
-            var message = OperationsRequest(cookies, method, GlOwnerRoute + route, data);
+            var message = OperationsRequest(cookies, method, route.StartsWith("api/") ? route : ownerRoute + route, data);
             if (Context != Guid.Empty) message.Headers.Add("X-Finance-Context", Context.ToString("D"));
             return host.Send(message);
         }

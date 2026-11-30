@@ -40,12 +40,21 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     private async Task<Guid?> DeriveCostCenterAsync(AssetCard card)
     {
-        if (card.CostCenterId.HasValue) return card.CostCenterId;
-        if (card.MachineId.HasValue)
+        if (!card.CostCenterId.HasValue && !card.MachineId.HasValue) return null;
+        if (_db.Database.IsNpgsql() && await FinanceLegacyMasterGateV1.Registered(_db,FinanceMasterRulesV1.Center))
+            throw new Erp.OrderPriceCorrectionException("COST_CENTER_VERSION_REQUIRED",422);
+        if (card.CostCenterId is Guid explicitCenter)
         {
-            var mid = card.MachineId.Value.ToString();
-            var cc = await _db.CostCenters.FirstOrDefaultAsync(c => c.LinkMachineId == mid && c.IsActive);
-            if (cc != null) return cc.Id;
+            if (!await _db.CostCenters.AnyAsync(c => c.Id == explicitCenter && c.IsActive))
+                throw new Erp.OrderPriceCorrectionException("CENTER_NOT_AVAILABLE",422);
+            return explicitCenter;
+        }
+        if (card.MachineId is Guid machine)
+        {
+            var matches = await _db.CostCenters.Where(c => c.LinkMachineId == machine.ToString() && c.IsActive)
+                .Select(c => c.Id).Take(2).ToArrayAsync();
+            if (matches.Length > 1) throw new Erp.OrderPriceCorrectionException("MACHINE_INTERVAL_CONFLICT",422);
+            return matches.Length == 1 ? matches[0] : null;
         }
         return null;
     }
@@ -100,15 +109,19 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
             FiscalPeriodId = periodId, PeriodYearMonth = ym, Status = DepreciationRunStatus.Draft, RunMode = mode,
             RunAt = DateTime.Now, RunBy = userId,
         };
+        var entries = new List<DepreciationEntry>();
         decimal total = 0m;
         foreach (var card in cards)
         {
             if (!cats.TryGetValue(card.CategoryId, out var cat)) return FinResult.Fail("FA001");
-            var entry = await BuildEntryAsync(card, cat, periodId, ym);
+            DepreciationEntry entry;
+            try { entry = await BuildEntryAsync(card,cat,periodId,ym); }
+            catch (Erp.OrderPriceCorrectionException error) { return FinResult.Fail(error.Message); }
             entry.RunId = run.Id;
-            _db.DepreciationEntries.Add(entry);
+            entries.Add(entry);
             total += entry.DepreciationAmount;
         }
+        _db.DepreciationEntries.AddRange(entries);
         run.TotalAmount = total;
         run.AssetCount = cards.Count;
         _db.DepreciationRuns.Add(run);
@@ -308,7 +321,9 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
         if (card == null) return new() { Ok = false, Code = "FA006" };
         var cat = await _db.AssetCategories.FindAsync(card.CategoryId);
         if (cat == null) return new() { Ok = false, Code = "FA001" };
-        var entry = await BuildEntryAsync(card, cat, periodId, ym);
+        DepreciationEntry entry;
+        try { entry = await BuildEntryAsync(card,cat,periodId,ym); }
+        catch (Erp.OrderPriceCorrectionException error) { return new() { Ok=false, Code=error.Message }; }
         if (card.Method == DepreciationMethod.UnitsOfProduction)
             entry.DepreciationAmount = 0m;
 

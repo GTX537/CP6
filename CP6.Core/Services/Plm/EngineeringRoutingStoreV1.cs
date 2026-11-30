@@ -40,9 +40,24 @@ internal sealed class EngineeringRoutingStoreV1(CP6Context db)
         FROM cp6_engineering_routing_v1.heads WHERE tenant_id={context.CurrentTenantId}
         """);
     private sealed class Original { public byte[] Body { get; init; } = []; public string Digest { get; init; } = ""; }
-    internal async Task<EngineeringRoutingSnapshotV1> Read(Guid id, long? version, CancellationToken ct)
+    internal Task<EngineeringRoutingSnapshotV1> Read(Guid id, long? version, CancellationToken ct)
     {
-        Transaction(); var head = await Heads(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
+        Transaction();
+        return ReadVersion(id, version, ct);
+    }
+
+    internal async Task<EngineeringRoutingSnapshotV1> ReadSnapshot(Guid id, CancellationToken ct)
+    {
+        Transaction(false);
+        if (db.Database.CurrentTransaction!.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
+            throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_engineering_routing_v1.ready() AS \"Value\"").SingleAsync(ct)) throw Error("ROUTING_STORE_UNAVAILABLE", 503);
+        return await ReadVersion(id, null, ct);
+    }
+
+    private async Task<EngineeringRoutingSnapshotV1> ReadVersion(Guid id, long? version, CancellationToken ct)
+    {
+        var head = await Heads(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
         var selected = version ?? head.Revision;
         var raw = await db.Database.SqlQuery<Original>($"""
             SELECT body_bytes AS "Body",body_digest AS "Digest" FROM cp6_engineering_routing_v1.versions

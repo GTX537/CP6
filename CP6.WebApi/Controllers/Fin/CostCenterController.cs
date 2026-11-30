@@ -1,4 +1,5 @@
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Fin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -20,7 +21,7 @@ public class CostCenterController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] bool includeInactive = false)
     {
-        var q = _db.CostCenters.AsNoTracking().AsQueryable();
+        var q = FinanceLegacyMasterGateV1.CostCenterChoices(_db).AsNoTracking();
         if (!includeInactive) q = q.Where(c => c.IsActive);
         var data = await q.OrderBy(c => c.Code)
             .Select(c => new { c.Id, c.Code, c.Name, c.Type, c.IsActive })

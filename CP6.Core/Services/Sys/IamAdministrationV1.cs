@@ -44,12 +44,27 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
         Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct)
         => ExecuteAuthorityAsync(null, currentActor, body, ct);
 
+    internal async Task<T> ExecuteWithKnownAbortAsync<T>(string? permission, Func<CancellationToken, Task<Guid>> currentActor,
+        Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct,
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await ExecuteAuthorityAsync(permission, currentActor, body, ct, true, isolation); }
+            catch (Exception error) when (Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
+            {
+                if (attempt == 3) throw Error(503, "TECHNICAL_RETRY");
+            }
+        }
+    }
+
     private async Task<T> ExecuteAuthorityAsync<T>(string? permission, Func<CancellationToken,Task<Guid>> currentActor,
-        Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct)
+        Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct, bool reportSerializationAbort = false,
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
     {
         if (!IsPostgreSql || db.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null
             || db.ChangeTracker.HasChanges()) throw Error(503,"IAM_AUTHORITY_UNAVAILABLE");
-        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted,ct); var attempted = false;
+        await using var tx = await db.Database.BeginTransactionAsync(isolation,ct); var attempted = false;
         try
         {
             await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
@@ -64,6 +79,12 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
             auditPermissionVersion = AuditEvidenceV1.PermissionDecisionVersion(db.CurrentTenantId, current);
             var result = await body(current,ct); ct.ThrowIfCancellationRequested(); attempted = true;
             await tx.CommitAsync(ct); return result;
+        }
+        catch (Exception error) when (reportSerializationAbort && Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
+        {
+            // PostgreSQL 已明确整笔中止；离开本方法时释放事务，再由调用方重试。
+            db.ChangeTracker.Clear();
+            throw;
         }
         catch
         {

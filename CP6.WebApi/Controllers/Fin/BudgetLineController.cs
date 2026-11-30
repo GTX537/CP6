@@ -43,13 +43,13 @@ public class BudgetLineController : ControllerBase
 
     [HttpPost]
     [RequirePermission("fin-budget", "edit")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> Upsert([FromBody] BudgetLineDto dto)
-    {
-        if (dto.VersionRowVersion is not { Length: > 0 })
-            return Fin(FinResult.Fail("E-A5-CONCURRENCY-001"));
-        return Fin(await _svc.UpsertLineAsync(dto));
-    }
+    public Task<IActionResult> Upsert([FromBody] BudgetLineDto dto)
+        => FinanceMasterWriteV1.Execute(this, async () =>
+        {
+            if (dto.VersionRowVersion is not { Length: > 0 })
+                return Fin(FinResult.Fail("E-A5-CONCURRENCY-001"));
+            return Fin(await _svc.UpsertLineAsync(dto));
+        });
 
     [HttpDelete("{lineId:guid}")]
     [RequirePermission("fin-budget", "edit")]
@@ -75,15 +75,15 @@ public class BudgetLineController : ControllerBase
 
     [HttpPost("import/confirm")]
     [RequirePermission("fin-budget", "import")]
-    [CurrentWriteAuthority(RollbackOnFailure = true)]
-    public async Task<IActionResult> ImportConfirm(
+    public Task<IActionResult> ImportConfirm(
         [FromQuery] Guid versionId,
         [FromQuery] string? versionRowVersion,
         IFormFile file)
-    {
-        if (!TryDecodeRowVersion(versionRowVersion, out var versionToken))
-            return Fin(FinResult.Fail("E-A5-CONCURRENCY-001"));
-        using var s = file.OpenReadStream();
-        return Fin(await _svc.ConfirmImportAsync(versionId, s, versionToken));
-    }
+        => FinanceMasterWriteV1.Execute(this, async () =>
+        {
+            if (!TryDecodeRowVersion(versionRowVersion, out var versionToken))
+                return Fin(FinResult.Fail("E-A5-CONCURRENCY-001"));
+            using var s = file.OpenReadStream();
+            return Fin(await _svc.ConfirmImportAsync(versionId, s, versionToken));
+        });
 }

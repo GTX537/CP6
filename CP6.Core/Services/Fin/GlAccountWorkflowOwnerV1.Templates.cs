@@ -56,7 +56,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
                     var normalized = Code(parentCode);
                     var nextParent = batch.TryGetValue(normalized, out var prepared) ? prepared.Id
                         : existing.TryGetValue(normalized, out var root) &&
-                            graph.Current(root.Id, line.Content.From)?.Content.PostingClass == "GROUP" ? root.Id
+                            FinanceMasterRulesV1.MayHaveChildren(graph.Current(root.Id, line.Content.From)?.Content) ? root.Id
                         : throw Error("TEMPLATE_PARENT_UNPROVEN", 422);
                     parent = nextParent;
                 }
@@ -122,7 +122,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 if (!seen.Add(parent)) throw Error("PARENT_CYCLE", 422);
                 if (seen.Count > 32) throw Error("DEPENDENCY_LIMIT", 422);
                 if (!byId.TryGetValue(parent, out var next)) break;
-                if (next.Content.PostingClass != "GROUP") throw Error("TEMPLATE_PARENT_UNPROVEN", 422);
+                if (!FinanceMasterRulesV1.MayHaveChildren(next.Content)) throw Error("TEMPLATE_PARENT_UNPROVEN", 422);
                 candidate = next;
             }
         }

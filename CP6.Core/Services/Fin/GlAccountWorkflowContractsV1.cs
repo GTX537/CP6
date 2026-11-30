@@ -8,14 +8,14 @@ public sealed record GlCurrencyV1(string Mode, string[] Codes);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GlAccountContentV1(string Name, int Type, int NormalSide, Guid? ParentRootId, string PostingClass,
     [property: JsonRequired] bool IsControl, string? SubLedgerType, [property: JsonRequired] bool RequirePartner, string? RoleKey, GlCurrencyV1? Currency,
-    DateOnly From, DateOnly? ToExclusive);
+    DateOnly From, DateOnly? ToExclusive) : IFinanceMasterContentV1;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GlHeadsV1(long ControlRevision, long? TimelineRevision, Guid? ProposalId, long? ProposalRevision);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GlCommandV1(Guid OperationRef, string Kind, long ExpectedScopeRevision, Guid? RootId, GlHeadsV1? ExpectedHeads,
-    string? Code, GlAccountContentV1? Content, bool? Activate, Guid? PreviewId, Guid? DecisionId, string Reason, GlTimelineReferenceV1? TimelineSubject = null);
+    string? Code, IFinanceMasterContentV1? Content, bool? Activate, Guid? PreviewId, Guid? DecisionId, string Reason, GlTimelineReferenceV1? TimelineSubject = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record GlPublishPreviewV1(long ExpectedScopeRevision, GlHeadsV1 ExpectedHeads,
@@ -46,7 +46,7 @@ public sealed record GlAccountEligibilityV1(string Status, string? Reason, Guid?
 internal sealed record GlProposalV1(Guid Id, long Revision, string State, Guid VersionId, Guid[] Makers, bool Activate,
     Guid? DecisionId, Guid? SubmissionBasis);
 
-internal sealed record GlVersionV1(Guid Id, long Number, string Digest, Guid Maker, GlAccountContentV1 Content);
+internal sealed record GlVersionV1(Guid Id, long Number, string Digest, Guid Maker, IFinanceMasterContentV1 Content);
 internal sealed record GlQualificationV1(Guid Reference, Guid Issuer);
 internal sealed record GlDecisionV1(Guid Id, string Kind, Guid Reviewer, GlQualificationV1 Qualification, Guid PolicyRevision,
     string BasisKey, GlHeadsV1 Heads, Guid? VersionId, string? Digest, DateOnly? From, DateOnly? ToExclusive,
@@ -54,6 +54,6 @@ internal sealed record GlDecisionV1(Guid Id, string Kind, Guid Reviewer, GlQuali
 internal sealed record GlReleasePlanV1(Guid RootId, GlHeadsV1 Heads, long ScopeRevision, Guid PolicyRevision, DateOnly BusinessDate,
     string GraphIdentity, Guid DecisionId, Guid VersionId, string Digest, Guid ReleaseId,
     GlTimelineSegmentV1[] Segments, GlTimelineSegmentV1[] Superseded, bool Activate, bool CanApply);
-internal sealed record GlPreparedDraftV1(Guid RootId, string Code, GlAccountContentV1 Content);
+internal sealed record GlPreparedDraftV1(Guid RootId, string Code, IFinanceMasterContentV1 Content);
 internal sealed record GlTemplatePlanV1(long ScopeRevision, Guid PolicyRevision, DateOnly BusinessDate,
     GlPreparedDraftV1[] Drafts, Guid[]? LegacyIds, string? LegacyDigest);
