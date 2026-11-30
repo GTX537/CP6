@@ -1,5 +1,77 @@
 # WP11-02 税码与成本中心专业版本发布
 
+## 2026-11-30 返工 R1
+
+返工接续 DEV-2 的 8a045d56d084，沿用原卡范围及全部前置。产品候选 ba8b49e09260339809b9d43fca729dca999f0961，源码树 cbd7cf2f9191032b4f2c4fb77b846f41bf3a20fd。本轮接手时的失败是发布响应丢失后刷新，权限版本事件将命令裁成定位器，页面只对带正文的命令自动 GET，故未查询原回执。下列验证均使用同一提交快照。 [验证索引](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/validation.json>) · [真实浏览器原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/r1-browser/result.json>) · [交接记录](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/handoff.json>)
+
+### 修复与不变量
+
+| 位置 | 行为及验证 |
+|---|---|
+| cp6.web/src/views/fin/GlAccountView.vue:329、397、466 | 权限事件同步清正文；首载、刷新和切换账套时，按当前主体及可信环境、租户、模式、法人和账套，立即用同一原键读取。完整记录和定位器共用恢复分支。查询凭当前历史读权、账套 token、原键及服务端原主体检查定位原对象。 |
+| cp6.web/src/auth/glAccountRecovery.ts:23、29、33、45 | 沿用原 sessionStorage 格式和权限降级操作。终态须匹配原键，有原科目时也校验对象；清理前复查当前登记，过期成功或 4xx 均不能误清新键。 |
+| cp6.web/src/views/fin/GlAccountView.vue:363、466、511、663 | 确定性 4xx 复用 definitiveRejection。503、未观察到及不确定结果保留原键，以 5、10、20、30 秒封顶退避 GET。写操作与查询互斥，仅持定位器时没有重送正文；权限或身份变更、卸载使旧任务失效。 |
+| cp6.web/src/views/fin/ProfessionalMasterView.vue:160 | 核对原 TS2322 的修正仍在：存储联合类型为仅定位器分支声明可选 never 类型的 kind，以 kind 的存在性收窄后才赋给待恢复命令。本轮以 vue-tsc --build --force 的实际结果判定。 |
+
+### 浏览器逐步原件
+
+1. 真实新增 Options 及父项、保存草稿并重开；制作人送审后无复核按钮。
+2. 独立复核者从当前业务头批准；单独批准未启用且没有有效版本。
+3. 拦截真实成功发布后的响应；刷新原键回读逐字段相等，只发送一次写入。
+4. 暂停保留发布时间线；按当前时间线批准恢复、恢复及查看准确原草稿。
+5. 退休终态、标准模板经真实双步预览和提交只生成暂停草稿。
+6. 回放同一浏览器自己的私有命令缓存并触发权限版本事件，同步只留下 identity、scope 和 operationRef。原键仍等于发布回执；发布 POST 共 1 次。刷新观察到原键 GET 返回 200，回执逐字段相等。
+
+原浏览器脚本 Git blob 为 dac1781c5ad40d68784d2db59c0fff3490504f45，与接手提交逐字节相同。模拟制作人与独立复核者使用真实 Chrome、API 及本地 PostgreSQL。浏览器原件 SHA-256 为 ea172cc0aa114b6ff9a2c4f74e1c23923af22ccf9137bdce6a29fc02a46140d3。
+
+### 五项复验
+
+| 验证及覆盖 | 结果 | 原件路径及 SHA-256 |
+|---|---|---|
+| 真实科目发布、断连恢复及后续操作 | 1/1 通过 | r1-browser/results.trx · 65406b2407f726be8bb951fcae9e2392cd91c2d5aac6bf02d657f027f18f207a |
+| Fin 科目发布链、原操作、权限、区间及专业税码和中心 | 12/12 通过 | r1-fin/results.trx · 519692eeab3817c3429448452970b0900955b793ec6df614b1ae3c1dda6ab748 |
+| 科目及专业主数据页面 | 19/19 通过 | r1-pages/vitest.json · 9bb9b4a5634d2b7cff82a0d3a7fdcb45d146e9d0cba38c7d4025c93515b32d32 |
+| vue-tsc --build --force，含 ProfessionalMasterView.vue | 通过 | r1-types/output.log · e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 |
+| Vite 构建 | 通过 | r1-vite/output.log · 7390038dd3d9e74537eaa34fa874f290cd68c590a5c617cbcf685f9d60e821df |
+
+Fin 组逐条结果及两个页面文件的具名断言均收录在本轮验证索引。Fin 的 8 项科目和 4 项专业组合重新验证 API 权限、独立复核、历史投影、并发原键、模板、TaxFreeze 及准确成本中心来源。本轮浏览器只有一条用例，分别记录上述五段业务操作与缓存断言。
+
+| 页面文件 | 实际执行的用例 | 结果 |
+|---|---|---|
+| GlAccountView.spec.ts | 只持定位器时自动选回原账套，查询期间锁写，确定回执按原键清理并显示 | passed |
+| GlAccountView.spec.ts | 遇到 503、未观察到原件及未知结果按退避查询，期间不重复写 | passed |
+| GlAccountView.spec.ts | 确定性 403 仅清理匹配的原键 | passed |
+| GlAccountView.spec.ts | 迟到的拒绝不能误清后来登记的另一原键 | passed |
+| GlAccountView.spec.ts | 迟到的成功不能误清后来登记的另一原键 | passed |
+| GlAccountView.spec.ts | 不查询其他主体的原键 | passed |
+| GlAccountView.spec.ts | 不查询其他租户的原键 | passed |
+| GlAccountView.spec.ts | 不查询其他环境的原键 | passed |
+| GlAccountView.spec.ts | 收到不匹配的原键时保留原请求，仅重查 | passed |
+| GlAccountView.spec.ts | 收到不匹配的对象时保留原请求，仅重查 | passed |
+| GlAccountView.spec.ts | 历史读权被撤回时清除命令正文，直到重新取得读权才查询 | passed |
+| GlAccountView.spec.ts | 旧命令在权限事件后只保留定位器，过期响应丢弃，卸载停止重查 | passed |
+| ProfessionalMasterView.spec.ts | 从空白专业选择取得六位比例，先核可写性；确定性拒绝清除原键 | passed |
+| ProfessionalMasterView.spec.ts | 提交失联保留原请求，按原键查询且不重复写 | passed |
+| ProfessionalMasterView.spec.ts | 字段或对象权限版本变化后清理待恢复正文，保留原键可查 | passed |
+| ProfessionalMasterView.spec.ts | 部门与设备分开选源，提交固定设备身份、版本与摘要 | passed |
+| ProfessionalMasterView.spec.ts | 历史按所选修订读取；权限版本事件清除旧资料并丢弃迟到响应 | passed |
+| ProfessionalMasterView.spec.ts | 按机器推导时点变更后不展示前一次核验 | passed |
+| ProfessionalMasterView.spec.ts | 只按当前票种历史权读冻结原税额，保留大额十进制原文 | passed |
+
+### 环境与交接
+
+指定起点 cd1cb8649e03e8c50a6ce3c67c288159808b6d1d，远端 main 核实为 9dab9909ffb71f7036b3092853b65eff2229bfc9，变更路径互斥。返工产品只改科目页、其原键恢复模块及页面用例，既有迁移及其余产品改动复用前轮证据。使用 .NET SDK 10.0.404 Release、Node 20.19.0、本地 PostgreSQL 18 和 SIMULATED 数据。C 盘快照含根 Directory.Build.props，restore 与 test 同一 artifacts-path；两个后端组先完成，再执行前端三项。浏览器、Fin、Vitest、类型、构建各一次。旧全量结果及逐项 156+239 验收归属见下方原交付记录。
+
+已回收本轮 C 盘快照、编译输出及两个隔离 PG 夹具。浏览器端口 55471，Fin 端口 55472；55471–55479 监听 0，本轮进程 0。cleanup.json 摘要 de56f2da1ef5abd6cf9cf11b18dfc25209e19b617e2163ea8ca011cda86cc978。分支 codex/wp11-02 保留于 DEV-2，产品提交后 git status --porcelain 为空。未推送、建 PR、合并、部署或 finish，席位保持 active。文档提交后实际 SHA、树、工作区和完整 diff 见 handoff.json、handoff-stat.txt。
+
+有效工时从接手前 11,527 秒起算。本轮至证据核对 2026-11-30 00:52:01 UTC 计 1,597 秒，累计 13,124 秒。末次文档提交后的实测累计见交接记录。
+
+产品候选相对 origin/main 分歧点的完整统计为 37 files changed, 3199 insertions(+), 165 deletions(-)。返工产品增量为三个文件，321 行新增、63 行删除。逐文件统计及最终文档提交后的统计均保存在本轮目录。 [产品逐文件统计](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/product-stat.txt>) · [最终逐文件统计](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/handoff-stat.txt>)
+
+---
+
+## 前轮交付原件
+
 ## 开工与验收边界
 
 Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分支及 PR 查询为空；WP05-20 与本卡四项互斥资源交集为空。直接前置 WP02-10、WP02-13（含 WP02-13b）、WP05-08、WP08-16、WP11-01 及递归前置共 19 项完整 DONE。
@@ -161,7 +233,7 @@ Main DEV-2，基线 `cd1cb8649e03e8c50a6ce3c67c288159808b6d1d`。远端同卡分
 
 开发期仅运行定向。dev-professional-fences 首次暴露迁移 SQL，修正后在 dev-professional-nonowner 实测非属主。dev-matrix3、dev-matrix4 两次没有发现测试，不记通过。最终成功证据采用两次已提交候选各自的源码树；首轮全范围、基线一次对照和修正影响一次复验的原始退出码均保留。
 
-### 科目刷新恢复待办
+### 前轮科目刷新恢复待办（历史记录）
 
 真实浏览器已收到服务端发布成功结果，模拟断连后刷新成功。页面重新取得 Options 和 Roots，45 秒内没有按原键查询回执。LayoutView 在刷新导航版本时广播权限事件，GlAccountView 会把待恢复命令裁成定位器。当前自动恢复分支只消费完整 command，因此定位器只填入手工查询栏。浏览器日志、截图及请求序列见 r1-browser/results.trx、r1-browser/failure.png 和 r1-browser/result.json。此次不归为 PRE_EXISTING。
 
@@ -635,4 +707,4 @@ CP6.Core/Services/Fin/ApInvoiceService.cs          |  43 ++-
  35 files changed, 2314 insertions(+), 131 deletions(-)
 ```
 
-WP11-02 BLOCKED: 科目页发布成功后模拟断连，刷新未自动按原键查询回执
+WP11-02 READY-FOR-REVIEW
