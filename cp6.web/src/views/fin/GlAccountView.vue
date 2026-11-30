@@ -45,13 +45,15 @@
     </el-card>
 
     <el-card v-if="pending" shadow="never" aria-label="原操作恢复">
-      <div v-if="pending.scope === selected" class="toolbar">
-        <span role="status">{{ busy ? '正在核对原操作…' : pendingUnobserved ? '当前未观察到原回执，仍可按原请求恢复。' : '确认尚未收到，请查询原操作。' }}</span>
-        <code>{{ pending.command.operationRef }}</code>
+      <div v-if="pending.scope === selected && snapshot?.canReadHistory" class="toolbar">
+        <span v-if="busy" role="status">正在核对原操作…</span>
+        <span v-else-if="pendingUnobserved" role="status">当前未观察到原回执，将继续按原键查询。</span>
+        <span v-else role="status">确认尚未收到，请查询原操作。</span>
+        <code>{{ glOriginalKey(pending) }}</code>
         <el-button :loading="busy" @click="recover">查询原操作</el-button>
-        <el-button v-if="pendingUnobserved" type="primary" :disabled="busy" @click="retry">按原请求重试</el-button>
+        <el-button v-if="pendingUnobserved && 'command' in pending" type="primary" :disabled="busy" @click="retry">按原请求重试</el-button>
       </div>
-      <p v-else>请回到原账套查询尚待确认的操作。</p>
+      <p v-else>请在原账套取得历史读取权限后查询原操作。</p>
     </el-card>
     <section v-if="receipt" aria-label="原操作回执">
       <el-alert type="success" show-icon :closable="false" role="status"
@@ -210,6 +212,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePermissionStore } from '@/stores/permission'
 import { definitiveRejection } from '@/auth/definitiveRejection'
+import { clearGlPending, glOriginalKey, isGlOriginalResult, matchesGlPending, readGlPending, redactGlPending,
+  saveGlPending, type GlPending } from '@/auth/glAccountRecovery'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { glWorkflow, type GlChoice, type GlCommand, type GlContent, type GlDetail, type GlHistory, type GlHistoryRevision,
   type GlKind, type GlLegacyRow, type GlPublishPreview, type GlReceipt, type GlSnapshot, type GlTemplatePreview,
@@ -282,9 +286,9 @@ const legacyRows = ref<GlLegacyRow[]>([])
 const legacySelected = ref<string[]>([])
 
 const permissions = usePermissionStore()
-const slot = 'cp6-fin-gl-operation-pending'
-type Pending = { identity: string; scope: string; command: GlCommand }
-const pending = ref<Pending>()
+const pending = ref<GlPending>()
+let recoveryTimer: number | undefined
+let recoveryDelay = 5000
 const pendingUnobserved = ref(false)
 const manualOriginalOpen = ref(false)
 const manualOriginalKey = ref('')
@@ -323,7 +327,8 @@ function identityChanged(event: Event) {
   refreshAuthority()
 }
 function refreshAuthority() {
-  keepOnlyOriginalKey()
+  stopRecovery()
+  redactGlPending()
   identity = identityStamp()
   epoch++
   choices.value = []
@@ -338,32 +343,46 @@ function refreshAuthority() {
   if (localStorage.getItem('cp6_authed') === '1') void refreshBooks()
 }
 
-type OriginalLocator = { identity: string; scope: string; operationRef: string }
-function savedOperation(): Pending | OriginalLocator | undefined {
-  const stored = sessionStorage.getItem(slot)
-  return stored ? JSON.parse(stored) : undefined
+function stopRecovery() {
+  window.clearTimeout(recoveryTimer)
+  recoveryTimer = undefined
+  recoveryDelay = 5000
 }
-function keepOnlyOriginalKey() {
-  const saved = savedOperation()
-  if (saved && 'command' in saved) {
-    const locator: OriginalLocator = { identity: saved.identity, scope: saved.scope, operationRef: saved.command.operationRef }
-    sessionStorage.setItem(slot, JSON.stringify(locator))
-  }
+function restorePending() {
+  const saved = readGlPending()
+  pending.value = saved?.identity === identity ? saved : undefined
+}
+function refreshChangedPending(record: GlPending) {
+  if (matchesGlPending(record)) return false
+  stopRecovery()
+  pendingUnobserved.value = false
+  restorePending()
+  if (pending.value?.scope === selected.value) scheduleRecovery(pending.value)
+  return true
+}
+function scheduleRecovery(record: GlPending) {
+  if (recoveryTimer !== undefined || !matchesGlPending(record)) return
+  const guard = capture()
+  recoveryTimer = window.setTimeout(() => {
+    recoveryTimer = undefined
+    if (!current(guard) || refreshChangedPending(record)) return
+    if (busy.value) { scheduleRecovery(record); return }
+    if (!snapshot.value) void refreshBooks()
+    else if (selected.value === record.scope && snapshot.value.canReadHistory) void recover()
+  }, recoveryDelay)
+  recoveryDelay = Math.min(30000, recoveryDelay * 2)
+}
+function forgetPending(record: GlPending) {
+  if (!clearGlPending(record)) { restorePending(); return false }
+  stopRecovery()
   pending.value = undefined
+  pendingUnobserved.value = false
+  if (manualOriginalKey.value === glOriginalKey(record)) manualOriginalKey.value = ''
+  return true
 }
 watch(() => permissions.loaded ? [...permissions.actionKeys] : [], (current, previous) => {
   if (previous.some(key => !current.includes(key))) refreshAuthority()
 }, { flush: 'sync' })
-function restorePending() {
-  const saved = savedOperation()
-  pending.value = saved?.identity === identity && saved.scope && 'command' in saved ? saved : undefined
-}
-function clearPending() {
-  sessionStorage.removeItem(slot)
-  pending.value = undefined
-  pendingUnobserved.value = false
-}
-
 async function reading(body: (active: () => boolean) => Promise<void>) {
   if (busy.value) return
   const guard = capture()
@@ -380,19 +399,25 @@ function refreshBooks() {
     const before = selected.value
     resetDetail()
     snapshot.value = undefined
-    const result = await glWorkflow.options()
-    if (!active()) return
-    choices.value = result.choices
     restorePending()
-    const preferred = pending.value?.scope ?? before
-    selected.value = choices.value.some(choice => scopeKey(choice) === preferred) ? preferred
-      : choices.value.length === 1 ? scopeKey(choices.value[0]!) : ''
-    await loadBoard(active)
-    if (pending.value?.scope === selected.value) await readOriginal(active)
+    try {
+      const result = await glWorkflow.options()
+      if (!active()) return
+      choices.value = result.choices
+      const preferred = pending.value?.scope ?? before
+      selected.value = choices.value.some(choice => scopeKey(choice) === preferred) ? preferred
+        : choices.value.length === 1 ? scopeKey(choices.value[0]!) : ''
+      await loadBoard(active)
+      if (active()) await readOriginal(active)
+    } catch (e) {
+      if (active() && pending.value && !definitiveRejection(e)) scheduleRecovery(pending.value)
+      throw e
+    }
   })
 }
 
 function openBook() {
+  stopRecovery()
   epoch++
   resetDetail()
   snapshot.value = undefined
@@ -400,7 +425,7 @@ function openBook() {
   pendingUnobserved.value = false
   return reading(async active => {
     await loadBoard(active)
-    if (pending.value?.scope === selected.value) await readOriginal(active)
+    if (active()) await readOriginal(active)
   })
 }
 async function loadBoard(active: () => boolean, root?: string | null) {
@@ -409,10 +434,10 @@ async function loadBoard(active: () => boolean, root?: string | null) {
   const board = await glWorkflow.roots(choice.contextToken)
   if (!active()) return
   snapshot.value = board
-  if (!board.canReadDetails || !board.canReadHistory) keepOnlyOriginalKey()
-  const saved = savedOperation()
-  if (board.canReadHistory && saved?.identity === identity && saved.scope === selected.value && 'operationRef' in saved)
-    manualOriginalKey.value = saved.operationRef
+  if (!board.canReadDetails || !board.canReadHistory) redactGlPending()
+  restorePending()
+  if (board.canReadHistory && pending.value?.scope === selected.value)
+    manualOriginalKey.value = glOriginalKey(pending.value)
   if (root && board.canReadDetails) {
     const result = await glWorkflow.detail(choice.contextToken, root)
     if (active()) detail.value = result
@@ -431,26 +456,43 @@ function operation(kind: GlKind, root: GlDetail | undefined, why: string, values
     rootId: root?.rootId ?? null, expectedHeads: root?.heads ?? null, code: null, content: null, activate: null,
     previewId: null, decisionId: null, timelineSubject: null, reason: why, ...values }
 }
-async function complete(original: GlReceipt, active: () => boolean) {
-  clearPending()
+async function complete(record: GlPending, original: GlReceipt, active: () => boolean) {
+  if (!forgetPending(record)) return
   editorOpen.value = actionOpen.value = templateOpen.value = false
-  if (original.kind === 'REJECTED') error.value = failureLabels[original.errorCode ?? ''] ?? original.errorCode ?? '原操作已拒绝。'
+  if (original.kind === 'REJECTED' && original.errorCode) error.value = failureLabels[original.errorCode ?? ''] ?? original.errorCode ?? '原操作已拒绝。'
   else receipt.value = original
   await loadBoard(active, original.rootId)
 }
 async function readOriginal(active: () => boolean) {
-  const saved = pending.value
-  if (!saved || !book.value || !snapshot.value?.canReadHistory || saved.scope !== selected.value) return
-  const original = await glWorkflow.original(book.value.contextToken, saved.command.operationRef)
+  const record = pending.value
+  const choice = book.value
+  if (!record || !choice || record.scope !== selected.value || !snapshot.value?.canReadHistory) return
+  const key = glOriginalKey(record)
+  let original: GlReceipt
+  try { original = await glWorkflow.original(choice.contextToken, key) }
+  catch (e) {
+    if (!active()) return
+    if (refreshChangedPending(record)) return
+    if (definitiveRejection(e)) forgetPending(record)
+    else scheduleRecovery(record)
+    error.value = describe(e)
+    return
+  }
   if (!active()) return
-  if (original.kind === 'NOT_OBSERVED') {
-    pendingUnobserved.value = true
-    if (saved.command.rootId) await loadBoard(active, saved.command.rootId)
-  } else await complete(original, active)
+  if (refreshChangedPending(record)) return
+  if (isGlOriginalResult(record, original)) {
+    await complete(record, original, active)
+    return
+  }
+  pendingUnobserved.value = original?.operationRef === key && original.kind === 'NOT_OBSERVED'
+  scheduleRecovery(record)
+  if (pendingUnobserved.value && 'command' in record && record.command.rootId)
+    await loadBoard(active, record.command.rootId)
 }
 function recover() { return reading(readOriginal) }
 function manualOriginal() {
   if (!snapshot.value?.canReadHistory || !book.value) return
+  if (pending.value?.scope === selected.value && glOriginalKey(pending.value) === manualOriginalKey.value) return recover()
   return reading(async active => {
     manualOriginalResult.value = ''
     const result = await glWorkflow.original(book.value!.contextToken, manualOriginalKey.value)
@@ -462,38 +504,42 @@ function manualOriginal() {
   })
 }
 function retry() {
-  if (pendingUnobserved.value && pending.value?.scope === selected.value)
+  if (pendingUnobserved.value && pending.value?.scope === selected.value && 'command' in pending.value && matchesGlPending(pending.value))
     return perform(pending.value.command, false)
 }
 
 function perform(command: GlCommand, initial = true) {
-  if (!book.value || (initial && pending.value)) return
+  if (!book.value || busy.value || (initial && (pending.value || readGlPending()?.identity === identity))) return
   const allowed = command.kind === 'create' ? snapshot.value?.canCreate
     : command.kind === 'import-template' ? snapshot.value?.canImport : detail.value?.rootId === command.rootId && detail.value?.allowedActions.includes(command.kind)
   if (!allowed) return
   return reading(async active => {
+    const record = { identity, scope: selected.value, command: JSON.parse(JSON.stringify(command)) as GlCommand }
     if (initial) {
-      const frozen: Pending = { identity, scope: selected.value, command: JSON.parse(JSON.stringify(command)) }
-      sessionStorage.setItem(slot, JSON.stringify(frozen))
-      pending.value = frozen
-    }
+      saveGlPending(record)
+      restorePending()
+    } else if (!matchesGlPending(record)) return
     pendingUnobserved.value = false
     receipt.value = undefined
     let original: GlReceipt
-    try { original = await glWorkflow.execute(book.value!.contextToken, pending.value!.command) }
+    try { original = await glWorkflow.execute(book.value!.contextToken, record.command) }
     catch (e) {
       if (!active()) return
-      if (definitiveRejection(e)) clearPending()
+      if (refreshChangedPending(record)) return
+      if (definitiveRejection(e)) forgetPending(record)
+      else scheduleRecovery(record)
       editorOpen.value = actionOpen.value = templateOpen.value = false
       if (!pending.value) error.value = describe(e)
       return
     }
     if (!active()) return
-    if (original.kind === 'OUTCOME_UNKNOWN') {
+    if (refreshChangedPending(record)) return
+    if (!isGlOriginalResult(record, original)) {
+      scheduleRecovery(record)
       editorOpen.value = actionOpen.value = templateOpen.value = false
       return
     }
-    await complete(original, active)
+    await complete(record, original, active)
   })
 }
 
@@ -614,7 +660,7 @@ function currenciesFor(content: GlContent) {
 }
 
 onMounted(() => { window.addEventListener('cp6-workspace-authority-changed', identityChanged); window.addEventListener(AUTH_EVENT, identityChanged); window.addEventListener('storage', identityChanged); void refreshBooks() })
-onBeforeUnmount(() => { live = false; window.removeEventListener('cp6-workspace-authority-changed', identityChanged); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener('storage', identityChanged) })
+onBeforeUnmount(() => { live = false; stopRecovery(); window.removeEventListener('cp6-workspace-authority-changed', identityChanged); window.removeEventListener(AUTH_EVENT, identityChanged); window.removeEventListener('storage', identityChanged) })
 </script>
 
 <style scoped>
