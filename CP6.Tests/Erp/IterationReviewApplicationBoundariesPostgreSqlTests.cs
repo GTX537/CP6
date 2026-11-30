@@ -47,6 +47,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var errors=await Task.WhenAll(Record.ExceptionAsync(async()=>{applied=await o.ApplyAsync(id,c.Etag,application);}),
             Record.ExceptionAsync(async()=>{withdrawn=await peer.WithdrawAsync(id,f.Submission,"\""+c.ControlRowVersion+"\"",withdrawal);}));
         Assert.True(applied?.Receipt.Application=="APPLIED" ^ withdrawn?.State=="WITHDRAWN",string.Join("\n",errors.Select(x=>x?.ToString())));
+        var audits=await h.Db.Database.SqlQuery<Guid>($"""
+            SELECT operation_id AS "Value" FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+            AND actor_id={h.User} AND object_ids=ARRAY[{id}]
+            AND ((operation_id={application.OperationId} AND owner IN ('Main.Plm.IterationApplication.operations.v1','Main.Plm.IterationApplication.cas-conflicts.v1'))
+                OR (operation_id={withdrawal.CommandId} AND owner='Main.Plm.IterationWithdrawal.operations.v1'))
+            """).ToArrayAsync();
+        Assert.Equal(new[]{application.OperationId,withdrawal.CommandId}.Order(),audits.Order());
         var after=await o.ApplicationAsync(id,f.Submission);Assert.Equal("IN_DESIGN",after.BusinessStage);Assert.NotEqual(c.ControlRowVersion,after.ControlRowVersion);
         if(applied!=null)Assert.Equal("CONFLICT",withdrawn!.State);
         else

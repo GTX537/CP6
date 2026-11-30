@@ -104,6 +104,19 @@ it('按固定权重显示工作进度，独立显示技术验证；零分母使�
   expect(view!.text()).toMatch(/技术验证\s*未通过/)
 })
 
+it('首次导航权限版到达后按新权限读取项目目录并丢弃旧请求', async () => {
+  let release!: (result: unknown) => void
+  f.scope.mockReturnValueOnce(new Promise(resolve => { release = resolve }))
+  await start()
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed'))
+  await flushPromises()
+  release(ok(scope))
+  await flushPromises()
+  expect(f.scope).toHaveBeenCalledTimes(2)
+  expect(f.list).toHaveBeenCalledTimes(1)
+  expect(button('打开项目')).toBeDefined()
+})
+
 it('权限版本改变时立即清除当前、历史、输入和待返回的原件', async () => {
   await openIteration()
   let finish!: (result: unknown) => void

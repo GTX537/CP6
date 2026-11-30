@@ -46,7 +46,7 @@
         <label>评审依据<textarea v-model="basis" aria-label="迭代评审依据" required maxlength="8000" /></label><label>送审原因<textarea v-model="reason" aria-label="迭代送审原因" required /></label><button>提交迭代评审</button>
       </fieldset></form>
       <h3>送审记录</h3><p v-if="!context.submissions.length">尚未送审。</p>
-      <article v-for="s in context.submissions" :key="s.submissionId"><p>已进入评审 · 投递：{{ delivery(s.dispatchState) }}</p><p>{{ applicationStatus(s.applicationState) }}</p><button :disabled="locked" @click="inspect(s.submissionId)">查看冻结评审包</button></article>
+      <article v-for="s in context.submissions" :key="s.submissionId"><p>已进入评审 · 轮次 {{ s.roundId }} · 投递：{{ delivery(s.dispatchState) }}</p><p>{{ applicationStatus(s.applicationState) }}</p><button :disabled="locked" @click="inspect(s.submissionId)">查看冻结评审包</button></article>
       <article v-if="detail"><h3>冻结评审包</h3><p>{{ detail.package.reviewBasis }}</p><p>完整候选：{{ detail.package.candidates.length }} 项</p>
         <section aria-label="本次送审包含的问题"><h4>本次送审包含的问题</h4>
           <p v-if="!detail.package.issues.length">此包冻结时没有问题。</p>

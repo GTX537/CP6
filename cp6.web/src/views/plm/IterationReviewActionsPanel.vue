@@ -5,14 +5,16 @@
     <div v-if="pending"><p>有评审操作结果待确认，请先恢复。</p><button :disabled="busy || disabled" @click="recover(false)">查询原处理结果</button><button :disabled="busy || disabled" @click="recover(true)">结束未提交处理</button></div>
     <template v-if="application && issues">
       <p>当前业务阶段：{{ stage(application.businessStage) }} · 审批决定：{{ decision(application.decision) }}</p>
+      <p v-if="application.decisionReason">决定理由：{{ application.decisionReason }}</p>
+      <p v-if="application.decisionEvidence">决定证据：{{ application.decisionEvidence.owner }} · {{ application.decisionEvidence.id }} · 版本 {{ application.decisionEvidence.version }} <code>{{ application.decisionEvidenceDigest?.value }}</code></p>
       <p>业务应用：{{ applicationState(application.receipt?.application) }}<span v-if="application.receipt"> · 回执版本 {{ application.receipt.receiptRevision }} · {{ outcome(application.receipt.outcomeCode) }}</span></p>
       <p v-if="application.withdrawalDelivery">审批撤回通知：{{ withdrawalState(application.withdrawalDelivery.state) }}</p>
       <details><summary>本轮业务委派</summary>
-        <p>授权仅用于本轮迭代的撤回或应用。实际操作人和委托人都须保有当前业务权限。</p>
+        <p>可按动作授予本轮撤回、应用或独立验证问题的权限。实际操作人和委托人都须保有当前业务权限。</p>
         <button :disabled="locked" @click="readGrants">读取本轮业务委派</button>
         <label>业务操作身份<select v-model="businessPrincipal" aria-label="业务委托人" :disabled="locked"><option value="">本人</option><option v-for="id in grantPrincipals" :key="id" :value="id">代理 {{ person(id) }}</option></select></label>
         <article v-for="g in grants" :key="g.grantId"><p>{{ person(g.grantorId) }} → {{ person(g.delegateId) }} · 版本 {{ g.revision }} · {{ g.enabled ? '启用' : '已撤销' }} · {{ g.fromUtc }} 至 {{ g.toUtc }}</p>
-          <p>{{ g.actions.map(a => a === 'review-withdraw' ? '撤回' : '应用').join('、') }}</p>
+          <p>{{ g.actions.map(a => a === 'review-withdraw' ? '撤回' : a === 'review-issue-verify' ? '独立验证问题' : '应用').join('、') }}</p>
           <button v-if="g.grantorId === scope.actorId && can('review-delegate')" :disabled="locked" @click="editGrant(g)">修订授权</button>
           <button v-if="g.grantorId === scope.actorId && g.enabled && can('review-delegate')" :disabled="locked || !grantReason.trim()" @click="saveGrant(g)">撤销授权</button>
         </article>
@@ -20,9 +22,9 @@
           <h4>{{ editingGrant ? '修订本人的业务授权' : '授予本轮业务权限' }}</h4>
           <label>受托人<select v-model="grantDelegate" aria-label="业务受托人" required><option value="">请选择项目成员</option><option v-for="p in members.filter(p => p.id !== scope.actorId)" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
           <label>生效时间（UTC）<input v-model="grantFrom" aria-label="业务委派生效时间" type="datetime-local" required /></label><label>结束时间（UTC）<input v-model="grantTo" aria-label="业务委派结束时间" type="datetime-local" required /></label>
-          <label><input v-model="grantWithdraw" type="checkbox" />允许撤回</label><label><input v-model="grantApply" type="checkbox" />允许应用审批决定</label>
+          <label><input v-model="grantWithdraw" type="checkbox" />允许撤回</label><label><input v-model="grantApply" type="checkbox" />允许应用审批决定</label><label><input v-model="grantVerify" type="checkbox" :disabled="!canGrantVerification()" />允许独立验证问题</label>
           <label>授权或撤销原因<textarea v-model="grantReason" aria-label="业务委派原因" required maxlength="1000" /></label>
-          <button>保存业务授权</button><button type="button" @click="editingGrant = null">新建授权</button>
+          <button :disabled="grantVerify && !canGrantVerification()">保存业务授权</button><button type="button" @click="editingGrant = null; grantVerify = false">新建授权</button>
         </fieldset></form>
       </details>
       <ol v-if="application.withdrawalAuthorizations?.length"><li v-for="a in application.withdrawalAuthorizations" :key="a.commandId">撤回 {{ a.commandId }} · {{ withdrawalState(a.state) }} · 实际操作人 {{ person(a.actualHandlerId) }}<span v-if="a.previousCommandId"> · 接续 {{ a.previousCommandId }}</span></li></ol>
@@ -32,7 +34,7 @@
         <label>专业意见<textarea v-model="comment" aria-label="迭代专业意见" required maxlength="8000" /></label><button>提交专业评审</button>
       </fieldset></form>
       <p v-else-if="canDecide">当前没有可处理的本轮评审待办。</p>
-      <h4>问题清单</h4><p v-if="!issues.issues.length">尚无评审问题。</p>
+      <h4>迭代当前问题清单</h4><p v-if="!issues.issues.length">尚无评审问题。</p>
       <article v-for="i in issues.issues" :key="i.id">
         <h5>{{ i.text }}</h5><p>{{ i.severity === 'BLOCKING' ? '阻塞问题' : '非阻塞问题' }} · {{ issueState(i.state) }} · 截止 {{ i.dueDate }}</p>
         <p>责任人：{{ person(i.responsibleId) }} · {{ i.target.kind === 'PROCESS' ? '评审流程问题' : `候选版本 ${i.target.candidate?.version} ${i.target.path || ''}` }}</p>
@@ -95,7 +97,7 @@ const candidateId = ref(''), targetPath = ref(''), responsible = ref(''), due = 
 const documents = ref<DocumentSnapshot[]>([]), documentSearch = ref(''), documentPage = ref(1), evidence = ref<{ reference: EngineeringReference; name: string }[]>([])
 const locked = computed(() => busy.value || props.disabled || props.readOnly || !!pending.value)
 const grants = ref<BusinessGrant[]>([]), businessPrincipal = ref(''), editingGrant = ref<BusinessGrant | null>(null)
-const grantDelegate = ref(''), grantFrom = ref(''), grantTo = ref(''), grantReason = ref(''), grantWithdraw = ref(true), grantApply = ref(false)
+const grantDelegate = ref(''), grantFrom = ref(''), grantTo = ref(''), grantReason = ref(''), grantWithdraw = ref(true), grantApply = ref(false), grantVerify = ref(false)
 const grantPrincipals = computed(() => [...new Set(grants.value.filter(g => g.delegateId === props.scope.actorId && g.enabled && Date.parse(g.fromUtc) <= Date.now() && Date.now() < Date.parse(g.toUtc)).map(g => g.grantorId))])
 const blockedWithdrawal = computed(() => { const latest = application.value?.withdrawalAuthorizations?.at(-1); return latest?.state === 'BLOCKED' && application.value?.businessStage === 'IN_DESIGN' ? latest : null })
 const active = computed(() => props.currentSubmission === props.detail.submission.submissionId && application.value?.businessStage === 'IN_REVIEW')
@@ -110,10 +112,18 @@ const withdrawalState = (v: string) => ({ PENDING: '待投递', OUTCOME_UNKNOWN:
 const taskState = (v: number) => v === 0 ? '待评审' : v === 4 ? '已挂起' : '已处理'
 const person = (id: string) => members.value.find(v => v.id === id)?.name ?? id
 const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v))
-const independent = (i: ReviewIssue) => i.state !== 'VERIFIED_CLOSED' && i.responses.some(r => !r.correctiveNote) && i.authorId !== props.scope.actorId && i.responsibleId !== props.scope.actorId && !i.responses.some(r => !r.correctiveNote && r.actorId === props.scope.actorId) && props.detail.package.reviewers.includes(props.scope.actorId)
+function independent(i: ReviewIssue) {
+  const actor = props.scope.actorId, principal = businessPrincipal.value || actor
+  const participants = [actor, principal]
+  return i.state !== 'VERIFIED_CLOSED' && i.responses.some(r => !r.correctiveNote) &&
+    !participants.includes(i.authorId) && !participants.includes(i.responsibleId) &&
+    !i.responses.some(r => !r.correctiveNote && participants.includes(r.actorId)) &&
+    props.detail.package.reviewers.includes(principal) &&
+    mayActFor(businessPrincipal.value, 'review-issue-verify')
+}
 let generation = 0, live = true
 function syncPending() { pending.value = pendingIterationAction(props.scope) }
-function clearGrants() { grants.value = []; businessPrincipal.value = ''; editingGrant.value = null; grantDelegate.value = grantFrom.value = grantTo.value = grantReason.value = '' }
+function clearGrants() { grantWithdraw.value = true; grantApply.value = grantVerify.value = false; grants.value = []; businessPrincipal.value = ''; editingGrant.value = null; grantDelegate.value = grantFrom.value = grantTo.value = grantReason.value = '' }
 function clear() { generation++; clearGrants(); busy.value = false; application.value = null; issues.value = null; tasks.value = []; members.value = []; pending.value = null; documents.value = []; evidence.value = []; issueAction.value = null; selectedIssue.value = null; taskId.value = comment.value = applyReason.value = withdrawReason.value = candidateId.value = targetPath.value = responsible.value = due.value = issueText.value = issueReason.value = documentSearch.value = error.value = notice.value = '' }
 async function run(action: (check: () => void) => Promise<void>) {
   if (busy.value || props.disabled || !can('query') || !authenticationCanRead()) return
@@ -137,9 +147,27 @@ async function load(check: () => void) {
 }
 async function reload() { await run(load) }
 async function recover(close: boolean) { await run(async check => { const r = await resolveIterationAction(props.scope, close, check); check(); await load(check); notice.value = r.state === 'UNKNOWN' ? '原结果仍未知，请继续查询。' : r.state === 'CLOSED' ? '未提交处理已结束。' : '已读取原处理结果。'; if (r.state === 'COMMITTED' || r.state === 'COMPLETED') emit('changed') }) }
-async function write(kind: ActionKind, action: string, targetId: string | null, submission: ReviewSubmission, call: (id: string) => Promise<EngineeringEnvelope<ActionResult>>, success: string) {
+async function write(kind: ActionKind, action: string, targetId: string | null, submission: ReviewSubmission, call: (id: string) => Promise<EngineeringEnvelope<ActionResult>>, success: string, stillWritable: () => boolean = () => true) {
   if (locked.value || !can(action)) return
-  await run(async check => { const r = await writeIterationAction(props.scope, { kind, objectId: props.iterationId, submissionId: submission.submissionId, roundId: submission.roundId, oaRoundKey: submission.oaRoundKey, targetId }, () => { check(); if (props.disabled || props.readOnly || !application.value || !issues.value || !mayRead(application.value.requiredReadActions) || !mayRead(issues.value.requiredReadActions) || !can(action)) throw new Error('当前操作权限已变化。') }, call); check(); issueAction.value = null; await load(check); notice.value = success; if (kind === 'APPLICATION' && r.result && 'receipt' in r.result) notice.value = applicationState(r.result.receipt.application); if (kind === 'WITHDRAWAL' && r.result && 'state' in r.result && r.result.state === 'CONFLICT') notice.value = '本轮已经应用，撤回未执行。'; emit('changed') })
+  await run(async check => {
+    const target = { kind, objectId: props.iterationId, submissionId: submission.submissionId,
+      roundId: submission.roundId, oaRoundKey: submission.oaRoundKey, targetId }
+    const result = await writeIterationAction(props.scope, target, () => {
+      check()
+      if (props.disabled || props.readOnly || !application.value || !issues.value || !can(action) ||
+          !mayRead(application.value.requiredReadActions) || !mayRead(issues.value.requiredReadActions) || !stillWritable())
+        throw new Error('当前操作权限已变化。')
+    }, call)
+    check()
+    issueAction.value = null
+    await load(check)
+    notice.value = success
+    if (kind === 'APPLICATION' && result.result && 'receipt' in result.result)
+      notice.value = applicationState(result.result.receipt.application)
+    if (kind === 'WITHDRAWAL' && result.result && 'state' in result.result && result.result.state === 'CONFLICT')
+      notice.value = '本轮已经应用，撤回未执行。'
+    emit('changed')
+  })
 }
 async function vote() {
   if (locked.value || !active.value || !canDecide.value || !comment.value.trim()) return
@@ -147,19 +175,50 @@ async function vote() {
   const body = { decision: voteValue.value, comment: comment.value, taskRowVersion: selected.task.taskRowVersion, instanceRowVersion: selected.task.instanceRowVersion }
   await run(async check => { await writeIterationDecision(props.scope, { kind: 'DECISION', objectId: props.iterationId, submissionId: props.detail.submission.submissionId, roundId: props.detail.submission.roundId, oaRoundKey: props.detail.submission.oaRoundKey, targetId: selected.task.taskId }, () => { check(); if (props.disabled || props.readOnly || !active.value || !canDecide.value) throw new Error('评审权限已变化。') }, commandId => api.decide(selected.task.taskId, { ...body, commandId })); check(); await load(check); comment.value = ''; notice.value = '专业意见已记录，业务应用状态以回执为准。'; emit('changed') })
 }
-async function apply(reauthorize = false) { const a = application.value, principal = businessPrincipal.value; if (!a || terminal.value || !applyReason.value.trim() || reauthorize && a.receipt?.application !== 'BLOCKED') return; await write('APPLICATION', 'review-apply', null, props.detail.submission, operationId => api.apply(props.iterationId, a.etag, { operationId, submissionId: a.submissionId, expectedReceiptId: a.receipt?.receiptId ?? null, reason: applyReason.value }, principal || undefined, reauthorize), '审批决定已处理。') }
-async function withdraw(reauthorize = false) { const a = application.value, principal = businessPrincipal.value, previous = reauthorize ? blockedWithdrawal.value?.commandId : undefined; if (!a?.controlRowVersion || (reauthorize ? !previous : !active.value) || !withdrawReason.value.trim()) return; await write('WITHDRAWAL', 'review-withdraw', previous ?? null, props.detail.submission, commandId => api.withdraw(props.iterationId, a.submissionId, a.controlRowVersion!, { commandId, reason: withdrawReason.value }, principal || undefined, previous), '本轮撤回授权已保存，审批撤回状态等待投递确认。') }
+function mayActFor(principal: string, action: string) {
+  if (businessPrincipal.value !== principal) return false
+  if (!principal || principal === props.scope.actorId) return true
+  const now = Date.now()
+  return grants.value.some(g => g.grantorId === principal && g.delegateId === props.scope.actorId &&
+    g.submissionId === props.detail.submission.submissionId && g.enabled && g.actions.includes(action) &&
+    Date.parse(g.fromUtc) <= now && now < Date.parse(g.toUtc))
+}
+async function apply(reauthorize = false) {
+  const a = application.value, principal = businessPrincipal.value, reason = applyReason.value
+  if (!a || terminal.value || !reason.trim() || reauthorize && a.receipt?.application !== 'BLOCKED') return
+  const writable = () => mayActFor(principal, 'review-apply') && application.value?.etag === a.etag &&
+    !!a.decision && !terminal.value && (!reauthorize || a.receipt?.application === 'BLOCKED')
+  await write('APPLICATION', 'review-apply', null, props.detail.submission, operationId =>
+    api.apply(props.iterationId, a.etag, { operationId, submissionId: a.submissionId,
+      expectedReceiptId: a.receipt?.receiptId ?? null, reason }, principal || undefined, reauthorize),
+    '审批决定已处理。', writable)
+}
+async function withdraw(reauthorize = false) {
+  const a = application.value, principal = businessPrincipal.value, reason = withdrawReason.value
+  const previous = reauthorize ? blockedWithdrawal.value?.commandId : undefined
+  if (!a?.controlRowVersion || (reauthorize ? !previous : !active.value) || !reason.trim()) return
+  const writable = () => mayActFor(principal, 'review-withdraw') && application.value?.controlRowVersion === a.controlRowVersion &&
+    (reauthorize ? blockedWithdrawal.value?.commandId === previous : active.value)
+  await write('WITHDRAWAL', 'review-withdraw', previous ?? null, props.detail.submission, commandId =>
+    api.withdraw(props.iterationId, a.submissionId, a.controlRowVersion!, { commandId, reason }, principal || undefined, previous),
+    '本轮撤回授权已保存，审批撤回状态等待投递确认。', writable)
+}
 async function readGrants() { await run(async check => { const value = response(await api.businessGrants(props.iterationId, props.detail.submission.submissionId)); check(); grants.value = value; if (!grantPrincipals.value.includes(businessPrincipal.value)) businessPrincipal.value = '' }) }
-function editGrant(grant: BusinessGrant) { if (locked.value) return; editingGrant.value = copy(grant); grantDelegate.value = grant.delegateId; grantFrom.value = grant.fromUtc.slice(0, 16); grantTo.value = grant.toUtc.slice(0, 16); grantWithdraw.value = grant.actions.includes('review-withdraw'); grantApply.value = grant.actions.includes('review-apply'); grantReason.value = '' }
+function canGrantVerification() {
+  return can('review-issue-verify') && props.detail.package.reviewers.includes(props.scope.actorId)
+}
+function editGrant(grant: BusinessGrant) { if (locked.value) return; editingGrant.value = copy(grant); grantDelegate.value = grant.delegateId; grantFrom.value = grant.fromUtc.slice(0, 16); grantTo.value = grant.toUtc.slice(0, 16); grantWithdraw.value = grant.actions.includes('review-withdraw'); grantApply.value = grant.actions.includes('review-apply'); grantVerify.value = grant.actions.includes('review-issue-verify'); grantReason.value = '' }
 async function saveGrant(revoke?: BusinessGrant) {
   if (locked.value || !can('review-delegate') || !grantReason.value.trim()) return
   const old = revoke ?? editingGrant.value
-  if (!revoke && (!grantDelegate.value || !grantFrom.value || !grantTo.value || !grantWithdraw.value && !grantApply.value)) { error.value = '请选择受托人、UTC 时间范围和授权动作。'; return }
+  if (!revoke && (!grantDelegate.value || !grantFrom.value || !grantTo.value || !grantWithdraw.value && !grantApply.value && !grantVerify.value)) { error.value = '请选择受托人、UTC 时间范围和授权动作。'; return }
   const body: Omit<BusinessGrantCommand, 'operationId'> = { submissionId: props.detail.submission.submissionId, grantId: old?.grantId ?? null, expectedVersion: old?.version ?? null,
     delegateId: revoke?.delegateId ?? grantDelegate.value, fromUtc: revoke?.fromUtc ?? (old && grantFrom.value === old.fromUtc.slice(0, 16) ? old.fromUtc : new Date(grantFrom.value + 'Z').toISOString()), toUtc: revoke?.toUtc ?? (old && grantTo.value === old.toUtc.slice(0, 16) ? old.toUtc : new Date(grantTo.value + 'Z').toISOString()),
-    actions: revoke?.actions ?? [...(grantWithdraw.value ? ['review-withdraw'] : []), ...(grantApply.value ? ['review-apply'] : [])], enabled: !revoke, reason: grantReason.value }
+    actions: revoke?.actions ?? [...(grantWithdraw.value ? ['review-withdraw'] : []), ...(grantApply.value ? ['review-apply'] : []), ...(grantVerify.value ? ['review-issue-verify'] : [])], enabled: !revoke, reason: grantReason.value }
   if (Date.parse(body.toUtc) < Date.parse(body.fromUtc)) { error.value = '结束时间必须晚于生效时间。'; return }
-  await write('BUSINESS_GRANT', 'review-delegate', old?.grantId ?? null, props.detail.submission, operationId => api.grantBusiness(props.iterationId, { ...body, operationId }), revoke ? '业务授权已撤销。' : '业务授权已保存。')
+  await write('BUSINESS_GRANT', 'review-delegate', old?.grantId ?? null, props.detail.submission,
+    operationId => api.grantBusiness(props.iterationId, { ...body, operationId }), revoke ? '业务授权已撤销。' : '业务授权已保存。',
+    () => !body.enabled || !body.actions.includes('review-issue-verify') || canGrantVerification())
   if (!pending.value && application.value) { editingGrant.value = null; await readGrants() }
 }
 function newIssue() { if (locked.value || !active.value) return; selectedIssue.value = null; issueAction.value = 'CREATE'; issueText.value = issueReason.value = candidateId.value = targetPath.value = responsible.value = due.value = ''; evidence.value = []; documents.value = [] }
@@ -171,7 +230,11 @@ async function saveIssue() {
   if (action === 'CREATE' && (!members.value.some(m => m.id === responsible.value) || !due.value || candidateId.value && !candidate)) return
   const issueId = i?.id ?? crypto.randomUUID(), target = candidate ? { kind: 'CANDIDATE' as const, candidate: copy(candidate.reference), path: targetPath.value } : { kind: 'PROCESS' as const, candidate: null, path: null }
   const input = { submissionId: submission.submissionId, issueId, action, expectedRevision: i?.revision ?? null, text: issueText.value, target: action === 'CREATE' ? target : null, responsibleId: action === 'CREATE' ? responsible.value : null, dueDate: action === 'CREATE' ? due.value : null, evidence: action === 'RESPOND' || action === 'NOTE' ? copy(evidence.value.map(v => v.reference)) : null, reason: issueReason.value }
-  await write('ISSUE', action === 'VERIFY' ? 'review-issue-verify' : action === 'DOWNGRADE' ? 'review-issue-degrade' : 'review-issue', issueId, submission, operationId => api.issue(props.iterationId, c.etag, { ...input, operationId }), '问题处理已保存。')
+  const principal = action === 'VERIFY' ? businessPrincipal.value || undefined : undefined
+  if (action === 'VERIFY' && (!i || !active.value || !independent(i))) return
+  await write('ISSUE', action === 'VERIFY' ? 'review-issue-verify' : action === 'DOWNGRADE' ? 'review-issue-degrade' : 'review-issue', issueId, submission, operationId => api.issue(props.iterationId, c.etag, { ...input, operationId }, principal), '问题处理已保存。', () =>
+    issues.value?.etag === c.etag && (action === 'NOTE' || active.value) &&
+    (action !== 'VERIFY' || !!i && (businessPrincipal.value || undefined) === principal && independent(i)))
 }
 async function findDocuments(page: number) { await run(async check => { const list = response(await documentApi.list(undefined, documentSearch.value, page)); check(); if (!mayRead(documentActions) || list.some(v => v.tenantId !== props.scope.tenantId)) throw new Error('证据与当前租户不一致。'); documents.value = list; documentPage.value = page }) }
 async function addEvidence(d: DocumentSnapshot) { await run(async check => { const exact = response(await documentApi.read(d.reference.id, d.reference.version)); check(); if (!mayRead(documentActions) || exact.tenantId !== props.scope.tenantId || JSON.stringify(exact.reference) !== JSON.stringify(d.reference) || exact.state !== 'APPROVED' || exact.readiness !== 'CONTROLLED') throw new Error('证据已变化，请重新读取。'); if (!evidence.value.some(v => v.reference.id === exact.reference.id)) evidence.value.push({ reference: copy(exact.reference), name: exact.body.name }) }) }

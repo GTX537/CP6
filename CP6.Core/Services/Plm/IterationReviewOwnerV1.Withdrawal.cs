@@ -58,7 +58,7 @@ public sealed partial class IterationReviewOwnerV1
             {
                 if(string.IsNullOrEmpty(ifMatch))throw Error("IF_MATCH_REQUIRED",428);
                 if(c.Control==null || ifMatch!="\""+c.Control.RowVersion+"\"")throw Error("ITERATION_REVIEW_CONTROL_CHANGED",412);
-                if(c.Control.Submission!=submission || previous==null&&(c.Control.State!="IN_REVIEW" || c.Context.Iteration.Body.Iteration!.CurrentReview?.SubmissionId!=submission))
+                if(c.Control.Submission!=submission || previous==null&&(c.Control.State!="IN_REVIEW" || c.Context.Iteration.Body.Iteration!.CurrentReview!=c.Submission.RoundLink))
                     throw Error("ITERATION_REVIEW_ROUND_CHANGED",409);
                 if(previous.HasValue)await RequireBlockedWithdrawal(id,submission,previous.Value,c,t);
                 var envelope=await c.Context.Store.Envelope(c.Submission,t);
@@ -89,10 +89,11 @@ public sealed partial class IterationReviewOwnerV1
                     VALUES({Environment},{db.CurrentTenantId},{transport.OwnerOutboxId},{transport.CommandId},{submission},{parsed.Canonical},{parsed.Hash})
                     """,t);
                 result=new(command.CommandId,id,"WITHDRAWN",fact,transport.CommandId,null,previous);
-                a.AtCommit(token=>a.EngineeringFinalObservation(async(observation,finalToken)=>{
-                    await BusinessAct(observation,c.Context with{Access=observation},c.Submission,"review-withdraw",behalf,finalToken,grant);return true;
-                },token));
             }
+            a.AtCommit(token=>a.EngineeringFinalObservation(async(observation,finalToken)=>{
+                await BusinessAct(observation,c.Context with{Access=observation},c.Submission,"review-withdraw",behalf,finalToken,grant);
+                return true;
+            },token));
             await journal.Store(WithdrawalJournal,WithdrawalContract,command.CommandId,a.ActorId,bytes,result,[id],new{command,ifMatch,result,authorities=Witnesses(a)},t);
             return result;
         },ct,actionAtFence:async t=>{original=await journal.Read(WithdrawalJournal,command.CommandId,t);return original==null?"review-withdraw":"query";}),ct);
@@ -152,6 +153,8 @@ public sealed partial class IterationReviewOwnerV1
         }
         else if(r.State=="CONFLICT" && r.AppliedReceipt!=null)
         {
+            var row=c.Submissions.SingleOrDefault(x=>x.Id==r.AppliedReceipt.SubmissionId)??throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
+            await DisclosePackage(c.Access,row,false,ct);
             var store=new IterationReviewApplicationStoreV1(db,scope);await store.Ready(ct);
             if(Json(await store.Exact(r.AppliedReceipt.ReceiptId,ct))!=Json(r.AppliedReceipt))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
         }

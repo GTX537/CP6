@@ -2,13 +2,13 @@
 
 台账日期：2026-11-29。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 129 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 396 项，已交付 130 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 111/375；完整 DONE 108/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 112/375；完整 DONE 109/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -179,7 +179,7 @@
 | [WP05-17 技术包发放、副本替换与影响义务](../../docs/development/task-plans/WP05.md#wp05-17) | Main | 待安排 | S01-02, S02-00, WP02-10, WP02-13, WP05-12, WP05-16, WP08-04, WP10-09, WP10-12 | CODE / M | 未领取 |
 | [WP05-18 工程项目、迭代输入与任务确认](../../docs/development/task-plans/WP05.md#wp05-18) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP02-16, WP05-01, WP05-03, WP05-14 | CODE / L | CP6-EXEC |
 | [WP05-19 迭代方案全集、评审包与OA持久提交](../../docs/development/task-plans/WP05.md#wp05-19) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP05-03, WP05-18, WP12-06 | CODE / L | CP6-EXEC |
-| [WP05-20 迭代决定应用、问题关闭与撤回竞争](../../docs/development/task-plans/WP05.md#wp05-20) | Main | 待安排 | S01-02, S02-00, WP02-10, WP02-13, WP05-19, WP12-07, WP12-19 | CODE / L | 未领取 |
+| [WP05-20 迭代决定应用、问题关闭与撤回竞争](../../docs/development/task-plans/WP05.md#wp05-20) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP05-19, WP12-07, WP12-19 | CODE / L | CP6-EXEC |
 | [WP05-21 迭代评价、结果型关闭与原操作恢复](../../docs/development/task-plans/WP05.md#wp05-21) | Main | 待安排 | S01-02, S02-00, WP02-10, WP02-13, WP05-12, WP05-20, WP05-24, WP08-15 | CODE / L | 未领取 |
 | [WP05-22 验证计划、受测对象与原始证据登记](../../docs/development/task-plans/WP05.md#wp05-22) | Main | 待安排 | 共13项，详见任务卡 | CODE / L | 未领取 |
 | [WP05-23 试制申请、真实执行关联和取消恢复](../../docs/development/task-plans/WP05.md#wp05-23) | Main | 待安排 | S01-02, S02-00, WP02-10, WP02-13, WP05-22, WP05-30, WP05-32, WP05-33, WP06-11, WP08-03, WP08-04, WP08-15 | CODE / L | 未领取 |

@@ -214,7 +214,8 @@ async function run(action: (check: () => void) => Promise<void>, allowed?: () =>
   catch (e: any) { try { check(); if (e?.response?.status === 403) clearPrivate(); const message = e?.response?.data?.message || e?.message || ''; error.value = /^[A-Z][A-Z0-9_]+$/.test(message) ? '无法完成，请核对当前权限、准确来源、状态与版本。' : message || '暂时无法完成。' } catch { /* 已失效的响应不能恢复页面数据。 */ } }
   finally { try { check(); pending.value = scope.value ? pendingEngineeringIteration(scope.value) : null; busy.value = false } catch { if (live && epoch === generation) busy.value = false } }
 }
-async function reload() { await run(async check => { clearPrivate(true); if (!permission.loaded) await permission.loadMyActions(); check(); if (!can('query')) throw new Error('当前无权读取工程项目。'); const s = response(await api.scope()); check(); scope.value = s; const r = response(await api.list('PROJECT', undefined, search.value, page.value)); check(); rows.value = r.filter(canReadSnapshot) }) }
+let initialDirectoryLoaded = false
+async function reload() { await run(async check => { clearPrivate(true); if (!permission.loaded) await permission.loadMyActions(); check(); if (!can('query')) throw new Error('当前无权读取工程项目。'); const s = response(await api.scope()); check(); scope.value = s; const r = response(await api.list('PROJECT', undefined, search.value, page.value)); check(); rows.value = r.filter(canReadSnapshot); initialDirectoryLoaded = true }) }
 async function list(p: number) { await run(async check => { rows.value = []; const r = response(await api.list('PROJECT', undefined, search.value, p)); check(); rows.value = r.filter(canReadSnapshot); page.value = p }, () => can('query')) }
 async function children(p: number) { await run(async check => { if (!project.value) return; iterations.value = []; const r = response(await api.list('ITERATION', project.value.reference.id, '', p)); check(); iterations.value = r.filter(canReadSnapshot); childPage.value = p }, () => can('query')) }
 async function select(value: EngineeringIterationSnapshot, check: () => void) {
@@ -291,9 +292,14 @@ async function download(d: DocumentSnapshot, occurrence: string) { await run(asy
 async function readHistory() { await run(async check => { if (!current.value) return; history.value = null; const value = response(await api.read(current.value.reference.id, historyVersion.value)); check(); history.value = requireSnapshot(value) }, () => can('query')) }
 function invalidate() { generation++; busy.value = false; error.value = ''; clearPrivate() }
 watch(() => [permission.loaded, can('query')], () => { if (!can('query')) invalidate() }, { flush: 'sync' })
+function authorityChanged() {
+  invalidate()
+  // 导航首次发布权限版时，重新用新权限读取被废弃的首屏目录。
+  if (!initialDirectoryLoaded && authenticationCanRead() && can('query')) void reload()
+}
 watch(() => permission.actionKeys, () => { if (scope.value) invalidate() }, { flush: 'sync', deep: true })
-onMounted(() => { window.addEventListener(AUTH_EVENT, invalidate); window.addEventListener(authorityEvent, invalidate); void reload() })
-onBeforeUnmount(() => { live = false; generation++; window.removeEventListener(AUTH_EVENT, invalidate); window.removeEventListener(authorityEvent, invalidate) })
+onMounted(() => { window.addEventListener(AUTH_EVENT, invalidate); window.addEventListener(authorityEvent, authorityChanged); void reload() })
+onBeforeUnmount(() => { live = false; generation++; window.removeEventListener(AUTH_EVENT, invalidate); window.removeEventListener(authorityEvent, authorityChanged) })
 </script>
 <style scoped>
 .iterations{max-width:1200px;margin:auto;padding:24px;color:var(--el-text-color-primary,#253047)}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}section,article{border:1px solid var(--el-border-color,#d8dce3);border-radius:8px;padding:18px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}label{display:flex;flex-direction:column;gap:6px;margin:10px 0}input,textarea,select,button{font:inherit;padding:8px;border:1px solid var(--el-border-color,#c4cbd6);border-radius:5px}textarea{min-height:70px}button{cursor:pointer;margin:5px}button:disabled{cursor:default;opacity:.55}fieldset{border:0;padding:0;min-width:0}table{width:100%;text-align:left;border-collapse:collapse}th,td{border-bottom:1px solid #d8dce3;padding:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}p,li{overflow-wrap:anywhere}[role=alert]{color:#b42318}[role=status]{color:#167044}@media(max-width:640px){.iterations{padding:12px}section,article{padding:12px}.grid{grid-template-columns:1fr}}
