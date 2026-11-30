@@ -263,6 +263,10 @@ public sealed partial class BusinessPartnerWorkspaceV1
                 await TouchRoot(visible.Row, access, ct);
                 head = await SaveRevision(visible.Row, head, scope, head.Registration, proposal.Slots,
                     proposal.Finance, edit.Relations.Length != 0, Now, ct);
+                if (edit.Finance.Any(link=>link.Kind=="PAYMENT_BANK"))
+                    await financeReader.RecordBankProfileChange(access,visible.Row.Id,financeContext,
+                        beforeFinance.SingleOrDefault(link=>link.Kind=="PAYMENT_BANK")?.Reference,
+                        proposal.Finance.SingleOrDefault(link=>link.Kind=="PAYMENT_BANK")?.Reference,ct);
             }
             response = await Record(access, command, fingerprint, operation, visible.Row, head, changed, edit.Reason,
                 edit.Changes.Select(x => x.Field).Concat(edit.Relations.Select(x => x.Slot)).Concat(edit.Finance.Select(x => "finance." + x.Kind)).ToArray(),

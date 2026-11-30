@@ -2,6 +2,7 @@
   <main class="gl-account">
     <header>
       <div><h2>会计科目</h2><p>查看账套科目与有效版本，办理送审、发布和控制状态变更。</p></div>
+      <router-link v-if="permissions.has('fin-account:bank-view')" to="/fin/master/supplier-banks">供应商受益银行</router-link>
       <router-link to="/fin/master/tax-codes">税码与成本中心</router-link>
       <el-button :disabled="busy" @click="refreshBooks">刷新账套</el-button>
     </header>

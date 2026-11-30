@@ -24,7 +24,7 @@ public sealed class ManufacturingQualificationOwnerV1(CP6Context db, OperationsO
     public Task<ManufacturingQualificationDecisionV1> DecideAsync(Guid context, ManufacturingQualificationCommandV1 command,
         CancellationToken ct)
     {
-        if (command.Purpose is "tax-code-review" or "tax-code-release" ||
+        if (command.Purpose is "tax-code-review" or "tax-code-release" or "supplier-bank-review" or "supplier-bank-release" ||
             authority is not null && command.Purpose is ("center-review" or "center-release"))
             return ProfessionalDecision(context, command, ct);
         return scope.WithContextAsync(owner, context, "qualification-admin", true,
@@ -72,7 +72,7 @@ public sealed class ManufacturingQualificationOwnerV1(CP6Context db, OperationsO
             || command.Purpose is not ("rate-review" or "rate-release" or "center-review" or "center-release"
                 or "basis-review" or "basis-release" or "policy-review" or "policy-release" or "rate-basis-review" or "rate-basis-release"
                 or "accounting-policy-review" or "accounting-policy-release" or "source-contract-source-review" or "source-contract-gl-review" or "source-contract-release"
-                or "gl-account-review" or "gl-account-release" or "tax-code-review" or "tax-code-release")
+                or "supplier-bank-review" or "supplier-bank-release" or "gl-account-review" or "gl-account-release" or "tax-code-review" or "tax-code-release")
             || string.IsNullOrWhiteSpace(command.Reason) || command.Reason.Length > 1000
             || string.IsNullOrWhiteSpace(command.EvidenceReference) || command.EvidenceReference.Length > 256
             || command.Grant != command.ExpiresAt.HasValue)
