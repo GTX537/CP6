@@ -1,5 +1,52 @@
 # WP11-02 税码与成本中心专业版本发布
 
+本报告随 PR #1355 登记 WP11-02 卡级 `DONE`。候选 `29990d8cc93b95cfaa1c911c650c60dc81f42676` 的受验产品提交为 `3e55d3a2ae29e23cc82517c6bad202961b2dc1f9`，产品树为 `307d75560efbea11ae6db8a4a13774e54c5e20bd`。两提交间的文件差异仅为本报告。[PR #1355](https://github.com/GTX537/CP6/pull/1355)
+
+## 总控独立复核
+
+| 轮次 | 原回执 | 复核要点 |
+|---|---|---|
+| [首轮](<D:/CP6-test-artifacts/WP11-02/coord-verify-20261130T005700Z/COORD-VERIFY.md>) | `FAIL` | 科目页刷新恢复已闭合。指出来源表锁权限、专业页第二笔覆盖原键、部分原场景接续及旧建税码事务入口四处缺口。 |
+| [R2](<D:/CP6-test-artifacts/WP11-02/coord-verify-r2-20261130T022020Z/COORD-VERIFY.md>) | `FAIL` | 两个首轮失败场景各 1/1。另补跑九个既有组 350/350，其中 17 例与 Fin 定向 35/35 重叠，真实浏览器 1/1。最小来源函数授权、账套列表 503 后查原键及范围外费率资格行为仍待修正。 |
+| [R3](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/COORD-VERIFY.md>) | `FAIL` | 最小来源函数授权、范围外入口及专业页恢复三项闭合。独立 .NET 3/4、页面 2/2，零跳过。唯一失败为旧建税码业务 400 前先写标记的自构探针。 |
+
+| R3 独立原件 | 通过 / 执行 | SHA-256 |
+|---|---:|---|
+| [最小权限前滚、三类来源查询和发布 TRX](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/r3-forward/results.trx>) | 1/1 | `a8215aea7912ad5ec305c348a58219b2cf97c7c4ac0fc799ce12fbe68601b7cf` |
+| [范围外费率资格提交中止 TRX](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/r3-rate/results.trx>) | 1/1 | `ebd7b226feb8e4fd7534147a18e4a10c8c3d72bc50e0be318537dd4041103ba6` |
+| [旧建税码最终身份复核 TRX](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/r3-expiry/results.trx>) | 1/1 | `5ae78aa15876fc5acfed30046810d0f1e6b34b424d10727aae90add4896ae779` |
+| [旧建税码 400 前置写入自构 TRX](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/r3-partial/results.trx>) | 0/1 | `dac832f71e3549f6b4254482e326b5b66e634cf77dc780a209b8151e026d1e22` |
+| [账套列表 503 与多账套原键恢复 Vitest](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/r3-pages/vitest.json>) | 2/2 | `70444a472490f5df40039ced07d1f8d8778636e695496ad2f7cc8a87da584e88` |
+
+总控最终裁定 `PASS_WITH_NITS`。旧建税码在候选和主线均沿用 `RollbackOnFailure=false`，两项常规拒绝均在写入前发生。独立探针在 400 前人为写入一行，留存的是测试标记，新增税码零条。身份到期返回 `401 REAUTH_REQUIRED`，新增税码零条。总控将探针结果定为 `PRE_EXISTING`。若后续在业务拒绝前加入写操作，已有写入可能随 400 提交。该项随专业发布原件验收补卡建议登记。[总控裁定](<D:/CP6-test-artifacts/WP11-02/coord-verify-r3-20261130T044910Z/COMMANDER-RULING.md>)
+
+执行侧按受验源码树拼接。仅首轮在 `186982d0` 执行全量，后端 465/470。Vitest 3707/3710，另有一套件收集失败，前端失败均有基线同败对照。`a105cbc9` 按修正影响复验 321/324，余两项基线同败，科目刷新恢复在 R1 定向闭合。R2 首次 Fin 30/31，登录超时原例与资格改动相关四例在树 `1bf33995` 复跑 5/5。总控代提交 `5b91dc3a`，其树与该验证树仅差本报告。R3 复验 .NET 去重 305/305（含真实浏览器 1/1）、专业页 10/10、vue-tsc 与 Vite 退出 0。各轮源码、覆盖关系和原件见下文。
+
+## 有效时间与预算
+
+| 执行轮次 | 本轮秒数 | 累计秒数 |
+|---|---:|---:|
+| [首轮最终交接](<D:/CP6-test-artifacts/WP11-02/exec-20261129T211228Z/handoff.json>)，原件 11,527.15，按 R1 承前整数计 | 11,527 | 11,527 |
+| [R1 返工](<D:/CP6-test-artifacts/WP11-02/exec-20261130T002525Z-r1/handoff.json>) | 1,633 | 13,160 |
+| [R2 返工](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/handoff-r2.json>) | 3,158 | 16,318 |
+| [R3 返工](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/handoff-r3.json>) | 3,146 | 19,464 |
+
+累计 19,464 秒（5 小时 24 分 24 秒），涵盖来源表锁与函数授权、专业页原键恢复和范围外写入口行为的三轮返工。M 预算 14,400 秒，按总控授权将超出的 5,064 秒计入缓冲。距 21,600 秒强制拆分线 2,136 秒，新增拆分 0。计划累计有效时间 588,132.051 秒，缓冲累计 105,138.256 秒，登记关闭卡 91 张。[超预算派工授权](<D:/CP6-test-artifacts/WP11-02/WP11-02-LEDGER-CARD-20261130.md>)
+
+## 卡级台账生效
+
+登记前 fetch 核实 `origin/main@9dab9909ffb71f7036b3092853b65eff2229bfc9` 已由 `4015bc93260eee147085810e78b8f9ead0618705` 纳入候选。五项直接前置及递归、拆分余卡共 19 项全部 `DONE`。新增前滚迁移 `20261129211500_FinanceMasterProfessionalVersions` 已在隔离 PostgreSQL 验证旧原件、非属主最小授权与三类来源发布。
+
+卡级 `DONE` 在 #1355 经保护分支流程合入 `main` 且核实远端同时包含产品候选和本次台账提交后生效，实际合并提交以 PR 回执为准。本地候选分支 `codex/wp11-02` 保留于 Main 线 DEV-2，Owner `CP6-EXEC`，租约为 `active`。
+
+### FIN-MASTER-01 接续
+
+目标保持开放。156 项原 AC 已通过 70 项，其中 26 项为本卡模拟业务实测。239 项附录 C 已通过 69 项。单列必需修订运行场景为 0。86 项原 AC 和 170 项附录 C 保持 `NOT_RUN`，逐条承接见下文矩阵。
+
+R2 修订了其中 90 项的归属。31 项由 WP11-03 和 WP11-04 承接，含双方联验的 AC-R1-24。59 项分属专业发布原件验收（1 项原 AC、50 项附录 C）和字段披露与安全定位（3 项原 AC、5 项附录 C）两项建议。台账分别暂挂在 WP11-04 与 WP11-03，补充卡立卡后改挂。[R2 逐项归属原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/ac-r2.json>)
+
+---
+
 ## 2026-11-30 返工 R3
 
 DEV-2 / Main / FIN-MASTER-01。接续候选 `5b91dc3aeeab3aa1d8617f192f1f4f5eb015ffe0`，其主线基线为 `9dab9909ffb71f7036b3092853b65eff2229bfc9`。本轮产品提交 `3e55d3a2ae29e23cc82517c6bad202961b2dc1f9`，树 `307d75560efbea11ae6db8a4a13774e54c5e20bd`。含报告的最终本地提交和树单列于交接原件。[本轮源码清单](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/product.json>) · [最终提交](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/handoff-r3.json>)
