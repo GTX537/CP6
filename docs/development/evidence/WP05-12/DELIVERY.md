@@ -1,5 +1,7 @@
 # WP05-12 工程基线冻结、后继与准确发布委托
 
+**R2 已完成本地验证。** WP05-12 受影响后端合并两树共有 15 个不同用例通过，页面 47/47，类型与构建通过。WP05-19/20 为 19/20，唯一失败已同主线和前一候选逐条对照。来源登录、AC 接续、用时和逐组 TRX 见文末 [R2 复核回执](#r2-复核回执)。
+
 ## R2 实现前不变量
 
 - WP05-12 以工程基线为事务所有者。用途委托读取当前源身份、版本和权限，在提交点复核，对工程修订 heads、working_versions 等来源只使用既有读权。基线并发仲裁在本域。冻结、查原键、取消、后继与用途委托从主线前滚、用非属主业务角色核验。后继中由修订 Owner 创建新候选的合法写入须与读取父来源的权限区分。
@@ -467,5 +469,66 @@ AC-E02、PG04-A191、PE-ENG-MULTI-OUTPUT-MANIFEST-POS／NEG、PE-ENG-TOOL-OWNER-
 全量候选相对指定主线改动 40 个文件，新增 1,584 行、删除 114 行。修正后候选改动 41 个文件，新增 1,590 行、删除 115 行。包含上轮 ENG 委托前滚迁移一项，R1 沿用原操作日志。对初轮完整实现差异及本轮实际新增路径已集中核对。[工作流、路径与依赖核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/candidate-workflows.json>)、[候选逐文件差异统计](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/candidate-stat.txt>)。
 
 原轮有效 8,147 秒，计至 R1 报告截点累计 28,074 秒。DEV-1 保留在本地分支 `codex/wp05-12`，交总控复核，未执行 push、PR 或 finish。本地状态与相对交付时 origin/main 的逐路径统计见 [完整 diff --stat](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/handoff-stat.txt>)。[隔离实例、端口及临时根回收](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/cleanup.json>)、[最终本地 HEAD、远端和累计用时](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/handoff.json>)。
+
+## R2 复核回执
+
+本轮处理工程基线来源读取、页面原键恢复和前序 AC 移交。最初任务分支 `c9d98473` 以 `--no-ff` 合入已核实的 `origin/main@8f55afde`，合并提交 `49c739b220b9f5cc56b2e07c0451565103735ffc`。原卡前置和原始 114 个编号见下文。R2 运行范围以本节为准。
+
+### 来源读取和并发
+
+| 入口或来源 | 当前事务的权限、锁与观测 |
+| --- | --- |
+| 主线公共业务图和 IAM | 沿用总控隔离夹具对 public 与 cp6_* 存量表的 SELECT 读取基线。保留主线公共表锁，业务登录对指定公共图另授 `MAINTAIN`，对 IAM 根和租户授权围栏分别授 `UPDATE(revision)`、`UPDATE(epoch)`。环境绑定、租户、当前人员和提交时授权均在该事务复核。 |
+| 基线、成员、冻结意图、后继与用途委托 | 由环境／租户咨询锁仲裁，原键以所有者和租户为界。基线写入和原键回执同事务提交。用途委托另核目标准确现场，正式许可仍由 REL 签发。 |
+| 工程修订、产品、配置、检查、迭代候选、需求和评审 | 在准确来源上使用 SELECT。基线通过自有 guard 表持有 SHARE，来源写者以 ROW EXCLUSIVE 协调。同组读读、写写相容。先写后读遇冲突整笔回滚重试，普通写者等有限时间后继续。需求影响的请求、案例、评估共用迭代 guard。原生审批和 ITER 读权仍走原协议。 |
+| 技术组成 | BOM、物料、制造、输出、工艺、资源、能力、质量、单位、时间、工具规范／实例／关联／处置、工模以及现场各按准确版本读取。来源组按需核查对应写触发器。工艺和资源在独立读取实现中复核摘要与当前头。 |
+| 文件、受控文档、销售归属和法人映射 | 受控文件读原件、当前可用性和实际字节。订单根、明细和部门过滤复用已有公共业务图。法人的来源查询保留租户和版本约束。 |
+| 后继的真实目标写入 | 单独验证工程修订 `edit`、预期版本与 ETag。仅在推进工作版时需要更新修订头两列、插入工作版六列。撤回列权限后仍可读回与重放原键。 |
+
+按组的表名、函数合同和分支适用性见[来源锁逐组检查](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/source-lock-audit-final.md>)和[购入成品登录读取函数](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/read-call-audit.md>)。技术、工具、ACT 等可选来源的静态核查与普通登录实际访问组分别登记。
+
+### 页面与原键
+
+`EngineeringBaselinesView.vue` 在取得当前范围后立即查询已存的冻结、后继、取消或用途委托原键。恢复独立于列表，待决写操作受锁。503、UNKNOWN 和不匹配响应保留登记，定时查询以 5、10、20、30 秒退避。取消另有按自身原键查询的 GET；确定拒绝取消时继续查询原冻结键。后端核对当事人、原命令摘要、目标冻结键、当前读权和结果中的对象。前端按存储记录的完整身份做比较后才处理异步结果。
+
+### AC 接续
+
+前序移交五行已在原矩阵逐行改挂。AC-CFG-004、PG04-A071、PG04-A072 的结构解析接续 WP05-39。PG03-A016 的既有材料行改量接续 WP08-03。TC-PLM-ITER-01-007 的新品首次进入设计接续 WP05-21，批准变更来源接续 WP05-26。29 条原建议中，16 条增加具名未完成卡，13 条仍需补卡，当前没有覆盖其余动作的在册卡。内部制造超 OA 快照上限的完整场景继续为 NOT_RUN，出口为「Main ITER/OA 大原件准确引用／分包协议」。[原行、职责与阶段定义比对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/ac-remap.json>)
+
+### 修复位置与证据边界
+
+| 返工项 | 文件及定位 | 不变量对应的组合验证 |
+| --- | --- | --- |
+| 来源读取与真实工作版推进 | `CP6.Core/Services/Integration/OperationsOwnerV1.cs:207`、`CP6.Core/Services/Plm/EngineeringBaselineSourceFenceV1.cs:17`、`EngineeringBaselineStoreV1.cs:29`、`EngineeringRevisionStoreV1.cs:153`；迁移 `20261130090000_EngineeringBaselineSourceFences.cs:12`、`:49`、`:85` | 非属主业务登录从 `20261129211500_FinanceMasterProfessionalVersions` 前滚，冻结全新候选，核保留的旧基线原字节，逐一调用范围、候选、列表、详情、差异、where-used、原键、后继、取消和用途委托。独立来源写者与两个 SELECT 读者验证先后顺序与重试。 |
+| 页面挂载、刷新与取消原件 | `cp6.web/src/views/plm/EngineeringBaselinesView.vue:89`、`:108`、`:192`；`cp6.web/src/auth/baselineRecovery.ts:58`、`:92`；`CP6.Core/Services/Plm/EngineeringBaselineOwnerV1.cs:188`、`:196`；`CP6.WebApi/Controllers/Plm/EngineeringBaselinesController.cs` 的 `cancel-operations/{id}` | 四种原键 × 列表成功或首次 503 × 提交回执或确定拒绝共 16 格；另核未决写锁、503 退避、迟到结果、同号换对象和换身份。HTTP 实际端点取回先取消和迟到取消两种原结果。 |
+| 前序五行与其余 29 行 | `CP6.Tests/Erp/Wp0512BomFreezeGatesPostgreSqlTests.cs:23`、`:89`；本报告“R2 原 AC 和前序移交的归属核对”与各原行 | 已应用评审后改变 EBOM 当前头，核不同发生位置、逐项发现以及两级拒绝。真实限内冻结 EBOM 拒绝直接修改，合法后继的新增行保留原版。既存材料行改量、超大 OA 原件和真实 WO 的覆盖只以各自接续卡实证认定。 |
+
+### 验证与修正影响
+
+首轮源码 `451c88da1b398c14d2b60fab1ddcc2823f4766ce`，树 `116021938eb25d90226ed39c75cad00962bc4ce6`。修正候选 `b411204a037bba203bcf0d7c9f1b33d878a346c9`，树 `1900b1b30441538176a458ea62848bd9cd717403`。服务器端新增 WP05-12 来源围栏前向迁移。首轮前端验证与 .NET 还原、编译部分重叠，前端三项全部结束后才启动 PostgreSQL 定向测试。Vite 使用独立输出目录。两轮均从 Git blob 校验的 C 盘独立源码构建，包含根 `Directory.Build.props`。本地 SDK 10.0.404，PostgreSQL 18.6。两份测试快照结束后逐一与 Git blob 比较，每树 18,285 个受控文件，变动为零。本轮仅执行卡内定向验证。
+
+| 组别 | 通过／执行 | 源码 | 端口 | TRX SHA-256 |
+| --- | ---: | --- | ---: | --- |
+| [首轮本卡组合](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-native/results.trx>) | 13/14 | `451c88da1b39` | 55444 | `8e847d4a761e1a762fdd5aa6cbf1ccf858d101bd8d7c20ec55267afc3a99721b` |
+| [首轮主线前滚](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-migration/results.trx>) | 0/1 | `451c88da1b39` | 55440 | `bab5c05fb26b199da982daa5f8199289a6ac31db66de88255c431ce180344c47` |
+| [WP05-19/20](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-review/results.trx>) | 19/20 | `451c88da1b39` | 55442 | `3c43772725d0722465d15444d1045d93e7aff762caeb52599c688dd5e820c802` |
+| [修正后前滚与源并发](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-auth/results.trx>) | 2/2 | `b411204a037b` | 55447 | `c3745be4379187c141c463371ef3f3507d597275f9e14e2fdc291e779fdca3a3` |
+| [修正后循环与未知来源](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-bom/results.trx>) | 2/2 | `b411204a037b` | 55451 | `6270b61977534f0009873f93471d85f0a6404fca8a4cd9cbbf9bf3a756b5d5d1` |
+| [修正后限内完整链路](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-inlimit/results.trx>) | 1/1 | `b411204a037b` | 55449 | `cea7895a63e3fa30c924fab8bee2ff0a9d2ca5a125b747155b2f34dcdfd7258c` |
+
+1. 首轮迁移登录缺少受控文档 `availability_ready()` 的 EXECUTE。修正后显式授予 38 项存量函数执行权，新迁移另按基线读 ACL 授予 `hold_source(text)`。首轮竞争用例的来源写者缺少既有触发器查询目录所需的 `SELECT(tenant_id)`。复验中两项均通过。购入成品场景的普通登录实际读取了 13 个来源组，直接表锁共 3 种公共图 SQL。临时工作版目标列权撤回后，仍可查后继原键并重放。[权限、委托及原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-auth/migration-r2-readonly.json>)。
+2. 修正的迁移还将 `cp6_requirement_impact_v1.requests/cases/assessments` 纳入既有 iteration 组。最新清单为 28 组、81 张不同关系，未运行的可选组合在逐组清单中单列。购入成品冻结、内部制造限内正例、两种结构反例分别验证实际迭代读取与最终拒绝。[修正树来源覆盖](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/source-lock-final.json>)、[准确表和函数](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/corrected-audit.json>)。
+3. 限内 OA 快照实测 259,249 字节。从 OA 数据独立复算技术清单、发生位置、关系绑定、原冻结回执、后继、迟到取消和工单拒绝。两个原超限样本均为 422，原键 REJECTED，OA 投递和基线／成员／意图写入为零。[限内链路复算](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-inlimit/chain-verified.json>)。
+4. 循环和未知子项先使已评审的旧候选在 ITER 返回 422，再以新 CheckRun 在 ENG 冻结输入门取得 412。两例基线、成员、意图计数均为零。未知子项的原发现为 UNKNOWN，新 CheckRun 同时有旧输出关系与新组成不匹配，其整份状态为 BLOCK。[循环原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-bom/bom-gate-cycle.json>)、[未知子项原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-r2-bom/bom-gate-unknown.json>)。
+5. 本次修正没有更改前端源树、依赖或构建参数。受影响页面 47/47，新用例 33 个；`vue-tsc --build --force` 和 Vite 各一次退出 0。[页面原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-page/vitest.json>)、[类型检查](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-type/run.json>)、[Vite](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-vite/run.json>)。
+6. WP05-19/20 唯一失败为 `Wp0520_fb01_011_submitter_manager_cannot_approve_while_an_independent_cosigner_has_a_pending_task`，错误 `ITERATION_REVIEW_CANDIDATE_NOT_READY`。R1 主线 9dab9909 对照、总控独立复核 c9d98473 与本轮三份 TRX 的方法、结果和消息一致，登记 PRE_EXISTING。[三树对照](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/known-review.json>)。
+
+逐个用例、每次执行的输入树、成功复用和失败原文见[完整索引](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/final-test-index.json>)。前滚测试的数据、读权、来源保护、真实事务与本地 PostgreSQL 均有实证。外部正式 REL 签发和生产环境仍由既定接续卡验收。
+
+### 用时、分支与资源
+
+原累计 28,617 秒。至本报告截点 10:11:28 UTC，本轮 6,512 秒，累计 35,129 秒。超 L 预算用于三项总控返工及其复验，仍在获准的 37,800 秒停线内。DEV-1 的 `codex/wp05-12` 保留给总控，含本卡实现与报告的本地提交。C 盘本轮构建和隔离库已回收。两处曾临时编辑的 WP11-02 路径在首次验证前即已还原到合入版本，最终相对主线差异与 #1355 的 51 条路径交集为空。[工作流与范围](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/corrected-workflows.json>)、[隔离资源回收](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/cleanup.json>)。
+
+交付报告提交后，由[最终交接核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/handoff-r2.json>)记录提交、树、最终分秒、远端主线和分支、PR、工作树与席位；[最终差异统计](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/handoff-stat.txt>)记录相对主线的完整改动。
 
 WP05-12 READY-FOR-REVIEW
