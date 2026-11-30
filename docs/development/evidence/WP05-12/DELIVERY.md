@@ -1,8 +1,14 @@
 # WP05-12 工程基线冻结、后继与准确发布委托
 
+## 本轮交付
+
+两个超限送审样本均返回 HTTP 422。原键可查询至 REJECTED，基线、成员、冻结意图和评审回执均为零。259,245 字节的完整限内候选通过了评审应用、冻结原键恢复、独立绑定复算、后继、迟到取消和无许可工单拒绝。大原件的多输出及双工具角色跨评审联验登记为 NOT_RUN。
+
+全量候选 4f7e9772c8fd 的后端结果为 567/580，前端为 3,717/3,720。后端 11 项与主线同败，其余两项在修正树定向复验通过。前端 3 个失败断言及 1 个文件收集错误均在主线复现。最终复核候选 2e153a4b1fee 的树为 c5c1841cbcb10d8ae731bad32e3d4726b608f431。逐项对照与 TRX 见[本轮结果](#r1-结果与剩余出口)。
+
 ## R1 续作前不变量
 
-沿用 Main DEV-1 的 `Main:engineering-baseline` 和 ENG-REV-01 范围。超限送审在现行 262,144 字节限制处确定拒绝；原主体可按原键确认拒绝，同键异体冲突，且无 OA 投递、已应用回执、基线、成员或冻结意图。限内正例必须从依法登记的完整候选开始，按同一组标识串起已应用评审、冻结原键、不可变技术原文、独立输出绑定、后继、迟到取消和无许可工单拒绝。对内部制造大原件跨 OA 的各项验收按 `NOT_RUN` 转交 Main ITER/OA 大原件准确引用/分包协议补充卡。验收分别保留原件与准确字节数。
+沿用 Main DEV-1 的 `Main:engineering-baseline` 和 ENG-REV-01 范围。超限送审在现行 262,144 字节限制处确定拒绝；原主体可按原键确认拒绝，同键异体冲突，且无 OA 投递、已应用回执、基线、成员或冻结意图。限内正例必须从按现行协议登记的完整候选开始，按同一组标识串起已应用评审、冻结原键、不可变技术原文、独立输出绑定、后继、迟到取消和无许可工单拒绝。对内部制造大原件跨 OA 的各项验收按 `NOT_RUN` 转交 Main ITER/OA 大原件准确引用/分包协议补充卡。验收分别保留原件与准确字节数。
 
 ## 开工范围与验收
 
@@ -46,11 +52,11 @@
 
 隔离 PostgreSQL 中，原两道工序、两个生成位置、工具技术角色与实物角色的 CheckRun 达到 PASS。原件为 388,358 字节，SHA-256 为 `d718084d261d4f5da0cb8b42a3af79765b5601eee771ea50cf0c930a6b5fdcec`。现行登记把完整技术原文写入聚合成员；Base64 载体的字节数下界已为 517,812。ITER 原入口在 OA 投递前以 `ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE` 拒绝。现行快照上限为 262,144 字节，07 共同映射规定大原件另行登记准确引用或分包协议。Main 已有别名登记限 ROUND、PACKAGE、POLICY。可用容量、原件固定、实际冻结和用途授权分别记录。此场景实际未产生评审回执或冻结绑定。
 
-## 原回执定向修正的不变量
+## 首轮原回执定向修正的不变量
 
 原回执只在核对原主体、基线、评审和技术源的当前读取权限后披露。资格已撤回时，仍有读权的主体可以恢复原事实。详情所需的当前资格可由一次成功的原生完整核验取得；资格异常时另行核准历史原件的读权。冻结提交保留逐源、逐对象及独立专业人员的最终回调。只合并同主体、动作、权限版本和组织水位完全相同的授权复核。真实 HTTP 保持原测试的 15 秒限时。
 
-### 两种自制技术包的实际送审结果
+### 首轮两种自制技术包的实际送审结果
 
 | 工序与工艺来源 | CheckRun 字节 | 登记技术引用字节 | 整个候选成员字节 | OA 允许整份快照字节 |
 | --- | ---: | ---: | ---: | ---: |
@@ -61,7 +67,7 @@
 
 总控 R1 裁定由 Main ITER/OA 牵头，ENG 提供原件与联验，建议新补充卡：Main ITER/OA 大原件准确引用/分包协议。该卡须明确双向原字节、摘要、租户与环境、完整候选集合及现行读权，再用同一双工序工具技术包联验评审、冻结、原键恢复、迟到取消与关系篡改回滚。登记、排程与并入统一补充卡授权由总控负责。
 
-## 源码、环境与验证方式
+## 首轮源码、环境与验证方式
 
 本地实现提交 `6f82cae587bd82ef1dbc3da7190025f4521824a0`，Git 树 `123c0f08f9cc3ab192c977082507a33c18fd9a34`。修正前提交 `d4b03fbbeea5d12dd997f8f00efdf90f8595fc79`，树 `0f5b5bfa5633a482df6ddb32c0b7180fe64d59ad`。两次隔离源码均逐一核对 18,263 个 Git blob，包含根 Directory.Build.props。最初的开发定向编译时 HEAD 仍是任务起点，运行元信息单独记录当时的修改清单。事后用六份 portable PDB 的源码文档校验值逐文件比对修正前实现树。4,381 份源码匹配，含全部改动的 C#，差异仅为同一 Git 内容的检出换行。本报告提交只追加交付记录。[源码登记](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/source-proof.json>)、[修正前检出证明](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-source.json>)、[修正后逐文件检出证明](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-source.json>)。
 
@@ -73,13 +79,13 @@ Main 的运行配置尚未注册正式 REL 读取方。用途委托的真实 HTT
 
 Release 构建成功。新增测试中的 GRANT/REVOKE 按本夹具生成的固定前缀和 GUID 角色名构造标识符，EF1002 对该语句给出警告。角色名来自测试进程，连接凭据不写入日志。[构建输出](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/fix-build/output.log>)。
 
-### 修正影响面与复验
+### 首轮修正影响面与复验
 
 修正只在 ENG 基线及其迭代评审读取适配器内，涉及详情、列表、原键、同候选复用、后继和它们的直接消费者。资格正常时复用同一次原生评审核验，恢复回执时仍核完整历史原件的读权。最终来源与每个专业人的复核仍执行，完全相同的授权水位使用 WP05-11 已有合并方式。送审快照、候选原件、大小限制及确定错误码均沿用原合同。
 
 修正后的原限时 HTTP 单跑见 fix-http；冻结、回滚、取消、两连接、授权隔离、后继、迁移、委托和 TC018 直接消费的定向组见 fix-native。修正前两项内部制造用例在迭代送审阶段返回，执行路径尚未调用本次修正的入口，大小门和零基线原件按原树复用。前端与锁文件的 Git blob 在两棵树相同，复用 checkpoint-web 和 checkpoint-focused-type。
 
-### 对照及前端
+### 首轮对照及前端
 
 E2E 原 HTTP 用例在本卡的 POST freeze 达到原 15 秒限时。主线对照按原测试、原 SDK 和同一端口区间独立执行，计 1 项、0 通过、1 失败。对照结果见 [主线 TRX](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/baseline-http-control/results.trx>)，SHA-256 `e91a5fb88d1aa6ad9a1dfe06fe5509b2de71991c890d73a0fead357bc5459fd9`。修正前主线与开发组合均在 POST freeze（原测试第 33 行）达到 15 秒，修正前实现树单独运行已完成冻结，GET 原回执（第 34 行）超时。修正后相同用例仍失败，第 33 行。固定主线同一入口同一错误，登记 PRE_EXISTING。 修正前实现树单跑 1 项（通过 0／失败 1），[修正前单跑 TRX](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/checkpoint-http-quiet/results.trx>)，SHA-256 `97d053d83272e642431ee1c1ba28dcddd7e38f1e1cfc0ec08300f18bf85374c6`。
 
@@ -89,9 +95,9 @@ E2E 原 HTTP 用例在本卡的 POST freeze 达到原 15 秒限时。主线对�
 
 首轮交付时，完整后端受影响组、全量 Vitest、全项目 vue-tsc、Vite 构建及仅在全量遇到的已知失败对照留至最终候选。按当前实现树，待执行的 8 个后端组共有 445 个去重方法选择器，理论展开后计数以 TRX 为准。[待执行方法范围](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/scope.json>)。首轮只执行定向，先前尝试保留各次 run.json，逐次来源、计数、TRX 路径、摘要及诊断状态汇入 [运行索引](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/run-index.json>)。
 
-TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对照 Failed，TRX SHA-256 为 `78bb16679e77f3c27c2a030de532c7e21728be62c44079c8e0a58636c691650d`。 [TC018 主线对照](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/baseline-tc018-control/results.trx>)。
+TC018 首轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对照 Failed，TRX SHA-256 为 `78bb16679e77f3c27c2a030de532c7e21728be62c44079c8e0a58636c691650d`。 [TC018 主线对照](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/baseline-tc018-control/results.trx>)。
 
-## 定向测试与原验收
+## 首轮定向测试与原验收
 
 | 执行 | 总数 | 通过 | 失败 | 跳过 | TRX 原件及 SHA-256 |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -121,7 +127,7 @@ TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对�
 | `EngineeringBaseline_department_freeze_and_original_recovery_require_current_parent_mapping(type: 4)` | 通过 | fix-native |
 | `EngineeringRebase_TC018_two_engineers_recover_an_occurrence_conflict_and_adopt_the_newer_frozen_baseline` | 失败，System.Threading.Tasks.TaskCanceledException : The request was canceled due to the configured HttpClient.Timeout of 15 seconds elapsing. ---- System.TimeoutException : Th | fix-native |
 
-### 派工卡正反验收与不变量
+### 首轮派工卡正反验收与不变量
 
 | 可观察结果 | 原入口、测试结果及缺口 |
 | --- | --- |
@@ -190,7 +196,7 @@ TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对�
 | TC-ENG-REV-01-015 | 预检与最终检查分离，正常/预期路径（B380） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）。 |
 | TC-ENG-REV-01-016 | 预检与最终检查分离，异常/边界路径（B388） | SIMULATED 通过。`EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect`（fix-native）、`EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect`（fix-native）。 |
 | TC-ENG-REV-01-017 | 三方差异与显式重定基线，正常/预期路径（B396） | 未完成。尚缺完整原场景记录「审查差异并选择保留A，保存保留理由与适用性核验」。建议新补充卡（Main 工程三方重定基线）。 |
-| TC-ENG-REV-01-018 | 三方差异与显式重定基线，异常／边界路径（B404） | 沿用 WP05-11 已合并交付的 SIMULATED 原件。双工程人员同位置冲突的既有原件见 WP05-11 的 TC-018。TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对照 Failed，TRX SHA-256 为 `78bb16679e77f3c27c2a030de532c7e21728be62c44079c8e0a58636c691650d`。 |
+| TC-ENG-REV-01-018 | 三方差异与显式重定基线，异常／边界路径（B404） | 沿用 WP05-11 已合并交付的 SIMULATED 原件。双工程人员同位置冲突的既有原件见 WP05-11 的 TC-018。TC018 首轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对照 Failed，TRX SHA-256 为 `78bb16679e77f3c27c2a030de532c7e21728be62c44079c8e0a58636c691650d`。 |
 | TC-ENG-REV-01-019 | 送审包绑定技术内容，正常/预期路径（B412） | SIMULATED 通过。`EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery`（fix-native）、`EngineeringBaseline_unapplied_review_and_wrong_technical_review_bindings_are_rejected_without_partial_baseline`（fix-native）。 |
 | TC-ENG-REV-01-020 | 送审包绑定技术内容，异常/边界路径（B420） | 未完成。尚缺完整原场景记录「候选改成C8仍使用C7通过回执，拒绝旧轮次资格，不冻结C8」。建议新补充卡（Main 工程源与评审包双摘要）。 |
 | TC-ENG-REV-01-021 | 评审决定及撤回，正常/预期路径（B428） | 未完成。尚缺完整原场景记录「应用决定，只应用一次，返回同一结果」。接续 WP05-21。 |
@@ -343,3 +349,109 @@ TC018 本轮与指定主线同位置同错误，登记 PRE_EXISTING。主线对�
 截至 2026-11-30 01:32:20 UTC，从 DEV-1 登记起累计 8,115 秒。席位登记为 CP6:WP05-12 active，本地分支 codex/wp05-12 保留；没有推送、PR 或 finish。所有本轮测试实例已停机，C 盘临时目录已回收。[实例、监听与回收核验](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/cleanup.json>)、[席位登记](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/seat-handoff.json>)。结果原件保存在 [本轮证据目录内的逐项状态](<D:/CP6-test-artifacts/WP05-12/exec-20261129T231705Z/assessment-status.json>)。
 
 首轮累计有效用时在收尾时为 8,147 秒。R1 继续使用同一席位与分支。
+
+## R1 结果与剩余出口
+
+DEV-1 在指定 Main 基线续作，候选提交 `4f7e9772c8fd119cc0cfed9db4feaccd26b733e6`，树 `be2dffe147c69c60438287d3b0e5df9e1333b914`。此树用于本轮全量。隔离检出逐文件核对 18,263 个 Git blob，含根 Directory.Build.props。使用 .NET SDK 10.0.404 Release、PostgreSQL 18.6、Node 20.19.0 及 SIMULATED 合成数据。[候选检出记录](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-web-source.json>)。
+
+### 超限送审和按原键查询
+
+同一已校验的送审请求在 OA 大小检查处将确定拒绝登记到 ITER 原操作日志，提交后 POST 返回 422。GET 和关闭请求均可回读原拒绝，包含原迭代及错误码，同键异体仍为 409。原键日志按租户、环境、原主体和对象读权披露。面板收到确定拒绝时清除原键；响应丢失时，须以同一操作、迭代及错误码恢复。成功操作沿用原响应结构。
+
+| 真实 HTTP 样本 | CheckRun 字节 | 成员字节 | POST 与原键 GET | 基线／成员／冻结意图 | 送审／投递／应用回执 |
+| --- | ---: | ---: | --- | --- | --- |
+| 1 道工序、双输出 | 221,470 | 343,840 | 422 `REJECTED`，原键 `a943a1aa-95fc-40ff-8519-d39eeaa4a111` | 0／0／0 | 0／0／0 |
+| 2 道工序、双输出 | 388,358 | 587,360 | 422 `REJECTED`，原键 `1abcc93c-07c6-4aba-8639-8a99674f0a4e` | 0／0／0 | 0／0／0 |
+
+用例 `Wp0512_oversized_submission_is_rejected_on_original_key_without_business_effects` 两组均通过。返回 `ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE`，重复送审、关闭与再次查询均保留原拒绝。[两次超限提交及原键查询结果](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-directed-r1/rejection-verified.json>)。
+
+### 限内正例的同一条工程链路
+
+用例 `Wp0512_in_limit_review_freezes_exact_output_recovers_original_and_preserves_parent_after_successor` 使用有目录和工时依据的单工作中心、单道工序、一个发生位置和一份受控作业正本。文档和质量规格均走各自的专业审批。完整 OA 快照 259,245 字节，上限 262,144。[限内正例独立复算及原件索引](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-directed-r1/chain-verified.json>)。
+
+| 验收点 | 实测原件或结果 |
+| --- | --- |
+| 评审应用 | OA 实际投票、接收并应用的回执 `e799d148-5726-4eac-9470-7c6ae19b9dfa`，与冻结命令相同。 |
+| 事务回滚与丢响应恢复 | 存储边界篡改绑定触发 P0001 `ENGINEERING_BASELINE_BINDING_INVALID`。延迟约束报错时 Owner 报 503 `OPERATIONS_OUTCOME_UNKNOWN`，按键查询 UNKNOWN，三表均为零。随后 40001 整笔重试并提交，以 IO 异常模拟丢响应。仅凭原键 `fe837070-d487-42f3-b661-7d89a13d488f` 取回已提交的 Baseline `513cfefb-f612-4145-8afb-0a8a1e0b2c89`。 |
+| 原件与绑定 | 从真实快照解码技术原文、重算原技术清单 SHA-256 `6da09a97b0a2c72d6ac38a3efb99fa3b53b8342c0d4c5cc2774942ea230efcd5`，与冻结回执相同。从 CheckRun 固定的关系版本取出相同 wire 原字节，复算关系摘要 `975f56f5783711b7121bf6fb7637e641309d80e350996e9a9e4834d39c351844` 和独立绑定摘要 `88cc15cbd5555316a7fa342d9fe5aca1a1f64c2f36ccc73ccef8bffdbc156b53`，与各自原登记及回执相同。 |
+| 后继及迟到取消 | 新候选 `86529689-dc3c-44c5-aed9-b7b0d8bd768c` 的父基线等于原 Baseline；迟到取消返回 `COMMITTED` 与同一原结果，后继建立后父清单逐字相同。 |
+| 无许可工单 | 以该 Baseline 发起实际 WO 创建返回 `REL_USE_AUTHORIZATION_REQUIRED`。工单记录为零，基线验证和发布两轴保持 NOT_REQUESTED。 |
+
+### 原 AC 改写
+
+AC-E02、PG04-A191、PE-ENG-MULTI-OUTPUT-MANIFEST-POS／NEG、PE-ENG-TOOL-OWNER-PARTICIPANT-POS／NEG、FB01-026／027、WP05-06 工具及 WP05-10 多输出交接均按 `NOT_RUN` 登记。相关 ENG／PG03／ITER 工作簿编号的接续已写回各自原行。总控负责登记建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」，Main ITER/OA 负责双向原字节、摘要、租户／环境、完整候选集合、当前读权，ENG 用同一双工序含工具技术包联验评审、冻结、恢复、迟到取消和关系篡改回滚；正式用途接续 WP05-32／42，工具现场资格接续 WP10-36，工单快照接续 WP08-03。
+
+### 最终验证
+
+定向与八组全量 TRX 来自上列全量候选树。修正后复验另列源码树。先执行续作定向；后端全量按八组分片，同一方法只进一组。所有后端组完成后执行前端。定向和全量分别计数。
+
+| 运行 | 总数 | 通过 | 失败 | 跳过 | TRX 与 SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| final-directed-r1 | 3 | 3 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-directed-r1/results.trx>) `8492e0bcbfff570e478868b026eb734456acb84775a25dca0d5b3102f0cf5feb` |
+| final-freeze | 38 | 38 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-freeze/results.trx>) `084985b3f02f50136d2bde06a83eea4da96e66059297100503e1a05ae30ca97d` |
+| final-relations | 42 | 42 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-relations/results.trx>) `d562930614aa8eb8864b7768f4477cbe1b974d332a43ec796688039a5e03dcec` |
+| final-materials | 68 | 67 | 1 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-materials/results.trx>) `ca1c0c066199b431339d15a84e6132083f68015df0461e17e1156b0c7eae4f83` |
+| final-tools | 54 | 54 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-tools/results.trx>) `afce27ba017af720310e40af7c8afbe713cb90b6e6f26381ffd807bd1959f6d2` |
+| final-iter | 83 | 76 | 7 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-iter/results.trx>) `5d0d10d5cbac458eb166e8ed4ea069a64efb344ac98ccea00b7eece09a0833e0` |
+| final-browser | 5 | 3 | 2 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-browser/results.trx>) `0afc5c76441c894009dd616a01cbc0145959802703ca54fca3a475e6f60c5978` |
+| final-wo | 61 | 60 | 1 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-wo/results.trx>) `9099f1ef39f130fb0a26d2ac40aa1925010096ecdc4aa28cad097db06f7008c3` |
+| final-callers | 229 | 227 | 2 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-callers/results.trx>) `f871de1bc33e72e97e553681fa4e2be6d1735b2fbc5f638f258c9cb1f38a11e8` |
+
+修正后候选提交 2e153a4b1feefc4fd3134864f41421aff864ac81，树 c5c1841cbcb10d8ae731bad32e3d4726b608f431。完整套件中的超分页用例原本断言 UNKNOWN。按续作合同补验原键、迭代、拒绝码及空结果。校正只修改该测试方法，产品与其余测试的 Git blob 相同。定向复验含超分页、两种制造超限、缺少 outbox 的未知结果以及限内完整冻结链路。浏览器历次评审包另以原脚本和原限时单跑。[修正影响与完整选择器](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/recheck.json>)。
+
+| 修正后运行 | 总数 | 通过 | 失败 | 跳过 | TRX 与 SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| final-r2-boundary | 5 | 5 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-r2-boundary/results.trx>) `e13e0768cb48d25d0522283749751839e47e7aaf093701263529e6022bb6d2bb` |
+| final-r2-browser | 1 | 1 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-r2-browser/results.trx>) `0587f403de7977b361d2e46b8f836bb97560364b5bc2798abe1a55b0e19f08ed` |
+
+全量后端共 580 项，通过 567、失败 13、跳过 0。逐方法与预先登记的范围均已核对。[全量计数及失败明细](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/backend-summary.json>)。
+
+受影响前端通过 62／62，失败 0，跳过 0，全量 Vitest 通过 3,717／3,720，失败 3，跳过 0。文件收集失败另记。[受影响前端](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-affected-web/vitest.json>)、[全量前端](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-web/vitest.json>)。全项目 vue-tsc 强制构建退出码 0，Vite 构建退出码 0。[vue-tsc 日志](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-type/output.log>)、[Vite 日志](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-vite/output.log>)。
+
+#### 主线对照与修正后复验
+
+同轮主线提交 `9dab9909ffb71f7036b3092853b65eff2229bfc9`，树 `312b3ba069e6c53f7fe0472b8c538156ce1a3627`，使用相同 SDK、锁文件与 PostgreSQL 大版本，在新的隔离库执行。冻结 HTTP 在候选树通过原 15 秒限时。菜单 23505 与 AuditAtUtc 42703 在本轮全量中未出现。[主线选择器](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/baseline-selection.json>)、[两树错误与调用位置](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/backend-comparison.json>)。
+
+| 后端失败用例 | 本轮主线结果与处理 |
+| --- | --- |
+| `EngineeringRebase_TC018_two_engineers_recover_an_occurrence_conflict_and_adopt_the_newer_frozen_baseline` | PRE_EXISTING。TC018 的原 HTTP 请求达到 15 秒限时。 |
+| `IterationApplicationAuthority_self_to_delegated_requires_explicit_reauthorization` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `IterationBusinessDelegation_new_actor_requires_explicit_application_authorization_and_keeps_receipt_chain` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `IterationApplicationAuthority_replaced_grant_requires_explicit_reauthorization` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `IterationReview_complete_set_beyond_page_limit_and_oversize_snapshot_never_truncates_or_freezes` | 主线通过旧的 UNKNOWN 断言。R1 全量按新合同返回 REJECTED。已在修正树验证原键、原迭代、拒绝码及空结果。 |
+| `IterationApplicationAuthority_delegated_to_self_requires_explicit_reauthorization` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `Wp0520_fb01_011_submitter_manager_cannot_approve_while_an_independent_cosigner_has_a_pending_task` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `IterationApplicationAuthority_revised_grant_requires_explicit_reauthorization` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `NativeBrowser_actual_iteration_current_and_returned_round_preserve_original_decision_and_digest` | 全量从退回轮切回当前轮时，review-context 请求中止，页面原件显示客户端 10 秒超时，浏览器在原 45 秒窗口内未找到摘要。主线同例通过。修正树保留原脚本与两个时限，独立复验通过，并按当前轮、退回轮、当前轮核对三份准确摘要。记录为未稳定复现的超时。[首跑请求与页面](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-browser/iteration-history-browser/index.json>)、[复验请求与结果](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-r2-browser/iteration-history-browser/index.json>)。 |
+| `NativeBrowser_actual_iteration_application_reauthorization_has_continuous_PostgreSQL_receipts` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `Operations_actual_Program_login_csrf_current_owner_and_transport_contracts` | PRE_EXISTING。HTTP 409 LOCATION_CONTROL_UNAVAILABLE。 |
+| `NativeApp_return_to_starter_preserves_frozen_subject_and_original_owner_can_withdraw` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+| `ReturnedWithdrawal_Iteration_real_sendback_delivers_original_and_recovers_lost_response` | PRE_EXISTING。候选在投票／退回链路被判为未就绪，返回 ITERATION_REVIEW_CANDIDATE_NOT_READY。 |
+
+| 主线定向 | 总数／通过／失败／跳过 | TRX 与 SHA-256 |
+| --- | --- | --- |
+| baseline-control-browser | 2／1／1／0 | [原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/baseline-control-browser/results.trx>) `aea3418e59efb8524357b513d7aad9cac47b06b02f8574b5d7f814693e739e23` |
+| baseline-control-service | 10／1／9／0 | [原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/baseline-control-service/results.trx>) `cecead057c2ec8ae08291a1a6344e56849028747b6123748c3760e3a72195fe2` |
+| baseline-control-tc018 | 1／0／1／0 | [原件](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/baseline-control-tc018/results.trx>) `cbf812fa95fb0934e419b89bcd6a7b3a7bd9821b7787a3a421d61061d759a1bc` |
+
+前端三个失败断言与主线同轮逐条一致。main.spec.ts 的两个权限预载断言均记录零次调用，SpaceHomeView.spec.ts 的缓存语言断言实际得到词条键。StockQcOwner.spec.ts 在收集时缺少 vue-i18n mock 的 createI18n 导出，未进入用例执行。三个文件登记为 PRE_EXISTING。
+
+候选全量 Vitest JSON 的 SHA-256 为 `4d06f283ec0505491eb9d1a9ea7e1af4a292b29eb8cccfc0275184dc10567b88`，主线定向 JSON 为 `10ab17d96fe2f7bc9e6857a5ea5db5ba524e7de3af59748c52ddd16dd3f7196a`。[用例、收集错误及原始输出对照](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/web-comparison.json>)。
+
+在全量冻结组重新生成的独立正例中，完整 OA 原文为 259,245 字节，SHA-256 为 `e90d26325e4b1442774a69fbaf180ed2189eb0345136a44afbbfb0e6995bbfdf`。按原键得到基线 `22b0708e-3d1a-4fa1-898f-3137586d2299`，独立绑定摘要 `233840e0e6d5d6c1f5b1ad517d1084bb99bb966e4cfd57ba28dce76d6857f96c`。[全量原件独立复算](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-freeze/chain-verified.json>)、[全量双超限核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-freeze/rejection-verified.json>)。
+
+候选与修正树的差异仅为超分页用例的原键拒绝断言，其余套件复用全量结果。[复验用例与树](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/recheck.json>)、[复验原件独立复算](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-r2-boundary/chain-verified.json>)。
+
+续作开发定向阶段保留了初次构建和夹具失败。dev-chain 的三例未通过，dev-source-only 两个超限用例已通过，限内篡改用例的异常断言尚未匹配 Owner 的 503 包装。校准断言后，在全量候选定向 3/3 中同时验证 503 和内部触发器错误。开发前端 22/22 通过。[各次运行、树、工作区状态及原件摘要](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/all-runs-r1.json>)。
+
+全量树、对照主线及修正树的运行后 Git blob 逐文件核验见 [全量树](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/final-web-postrun-source.json>)、[主线](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/main-postrun-source.json>)、[修正树](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/corrected-web-postrun-source.json>)。完整补丁和修正前后产品路径核对见 [产品及测试路径核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/corrected-diff-review.json>)。
+
+交付时远端 Main 为 `8f55afde022f547225af61a8bbbfb482f9be3b8a`，相对指定基线追加 8f55afde0 Merge pull request #1355 from GTX537/codex/wp11-02。远端变更 51 个路径，本卡 41 个，交集 0 个。回归对照使用派工指定的共同祖先 `9dab9909ffb71f7036b3092853b65eff2229bfc9`。[远端差异与路径交集](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/remote-delta.json>)、[修正树与新远端的工作流核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/corrected-workflows.json>)。
+
+### 变更及席位交接
+
+全量候选相对指定主线改动 40 个文件，新增 1,584 行、删除 114 行。修正后候选改动 41 个文件，新增 1,590 行、删除 115 行。包含上轮 ENG 委托前滚迁移一项，R1 沿用原操作日志。对初轮完整实现差异及本轮实际新增路径已集中核对。[工作流、路径与依赖核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/candidate-workflows.json>)、[候选逐文件差异统计](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/candidate-stat.txt>)。
+
+原轮有效 8,147 秒，计至 R1 报告截点累计 28,074 秒。DEV-1 保留在本地分支 `codex/wp05-12`，交总控复核，未执行 push、PR 或 finish。本地状态与相对交付时 origin/main 的逐路径统计见 [完整 diff --stat](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/handoff-stat.txt>)。[隔离实例、端口及临时根回收](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/cleanup.json>)、[最终本地 HEAD、远端和累计用时](<D:/CP6-test-artifacts/WP05-12/exec-20261130T013628Z-r1/handoff.json>)。
+
+WP05-12 READY-FOR-REVIEW
