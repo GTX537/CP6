@@ -1,5 +1,42 @@
 # WP05-29 临时偏离范围、限额政策与决定
 
+本报告随 PR #1356 登记 WP05-29 卡级 `DONE`。总控复核的候选为 `117c9ddbe207e2e7a0ca2417feeba6cfd346eb26`，最终源码为 `1f8597a19afc8b1e10aa3006207ba654c85c4c41`，产品树为 `ece319204b72bedb42bcb39119d7deb9d9e5b800`。最终源码到候选的文件差异仅涉及本报告。 [PR #1356](https://github.com/GTX537/CP6/pull/1356)
+
+## 总控独立复核
+
+总控结论为 `PASS_WITH_NITS`，四项卡级正反验收有证据。复核使用固定候选、隔离 PostgreSQL 18.6 和模拟业务数据。执行侧唯一全量后端为 398/409，10 项与主线同例同败。冻结 HTTP 由 R1 在原 15 秒时限下完成 A-B-A-B 同负载对照，判为 `PRE_EXISTING`、负载敏感。四份对照 TRX 均保留失败原结果。首轮受影响前端 88/88，修正后 90/90。R1 的 vue-tsc 和 Vite 各退出 0。 [执行首轮回执](<D:/CP6-test-artifacts/WP05-29/exec-20261130T052857Z/RECEIPT.md>) · [执行 R1 回执](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/RECEIPT.md>) · [总控复核回执](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/COORD-VERIFY.md>)
+
+| 独立复核 | 通过 / 执行 | SHA-256 |
+|---|---:|---|
+| [DEV 后端 TRX](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/dev/result.trx>) | 6/6 | `9d51c7400738cbd59e7cec702e71fa71813d9bc04624efdb57ca81e1e3c578ea` |
+| [审批派发 TRX](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/dispatcher/result.trx>) | 7/7 | `0a06d55cb0e8738cfb03138635a871c718963f387d487f01c288f84a2882e00b` |
+| [自构 PostgreSQL TRX](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/self/result.trx>) | 2/2 | `fa7f490ccd4163f4ef0b13a32d282757c7c77ff779facbcde5379ac6a5cf3f4a` |
+| [DEV 页面 Vitest](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/web/vitest.json>) | 7/7 | `a5ce23c13b4f5e0914513f5158f0f3bcfa2747d04cea965ab8e7249a00ff1a55` |
+
+自构场景实测了批准连续两次遇到 40001 后的原键恢复，以及并发后继仅接受一个待审版本、保留旧政策余额。上表各组零失败、零跳过。 [独立复核结果](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/direct-results.json>)
+
+总控两项建议分别登记在原 AC 矩阵和台账。
+
+1. 12 项建议补充验收在目标关闭前落实卡号。台账暂挂 WP05-24 的专业评审 6 项、WP05-25 的 ECM 受理 3 项、WP05-30 的重复申请展示 1 项，以及 WP05-31 的制造与 NCR 原事实 2 项，补充卡立卡后改挂。
+2. `AC-PLM-LR02-012` 关联 WP05-31，由真实返工事件验证操作次数计量、同一实物按件去重及原操作重报。WP05-30 接续真实 Claim 与不同计量限制下的暴露保护。
+
+PLM-DEV-01 保持开放。108 条原 AC 中 13 条有模拟运行证据，95 条保持 `NOT_RUN`。其中 83 条由 WP05-30、WP05-31 或 WP14-07 接续，12 条待补充卡。两项必需修订仍由 WP14-07 联验。 [总控逐项核对原件](<D:/CP6-test-artifacts/WP05-29/coord-verify-20261130T095032Z/remaining-acceptance.json>)
+
+## 有效时间与预算
+
+| 执行轮次 | 本轮秒数 | 累计秒数 |
+|---|---:|---:|
+| [首轮交付原件](<D:/CP6-test-artifacts/WP05-29/exec-20261130T052857Z/delivery.json>) | 13,048 | 13,048 |
+| [R1 交付原件](<D:/CP6-test-artifacts/WP05-29/exec-20261130T090956Z-r1/delivery.json>) | 2,103 | 15,151 |
+
+累计 15,151 秒（4 小时 12 分 31 秒），L 预算 28,800 秒，余 13,649 秒，新增拆分 0。计划累计 603,283.051 秒，缓冲累计 105,138.256 秒，登记关闭卡 92 张。
+
+## 卡级台账生效
+
+登记前 fetch 核实 `origin/main@8f55afde022f547225af61a8bbbfb482f9be3b8a` 已在候选历史中。七项直接前置及递归、拆分余卡共 19 项均为 `DONE`。前滚迁移 `20261130060000_EngineeringDeviationPolicy` 已在隔离 PostgreSQL 核验工程原件保留、非属主最小授权及七类服务入口。
+
+卡级 `DONE` 在 #1356 合入受保护 `main` 且核实远端包含产品候选和本次台账提交后生效。实际合并 SHA 以 PR 回执为准。分支 `codex/wp05-29` 与 Main 线 DEV-2 席位保留给 `CP6-EXEC`，租约为 `active`。
+
 ## 开工记录与实现前的不变量
 
 2026-11-30 05:28:57 UTC，Main 的 DEV-2 由 CP6-EXEC 领取。远端 main 为 8f55afde022f547225af61a8bbbfb482f9be3b8a，无同卡远端分支或 PR。直接前置 S01-02、S02-00、WP02-10、WP02-13、WP05-03、WP12-06、WP12-07 及递归前置和 WP02-13b 均为 DONE。独占 Main:engineering-deviation 和 ApprovalDispatcher.cs。DEV-1 持有 WP05-12 的工程基线资源。
@@ -81,7 +118,7 @@ commands 共用原键锁、谱系锁、期望版本和同事务原命令日志�
 | AC-PLM-LR02-009 | 6中4已用2未结 | 未完成。WP05-31。计量依据已限定。取得真实使用、去重、更正、原键封闭或释放原件仍待联验。 |
 | AC-PLM-LR02-010 | 一次NOT_FOUND不足释放 | 未完成。WP05-31。计量依据已限定。取得真实使用、去重、更正、原键封闭或释放原件仍待联验。 |
 | AC-PLM-LR02-011 | 拆批与重复不增加使用 | 未完成。WP05-31。计量依据已限定。取得真实使用、去重、更正、原键封闭或释放原件仍待联验。 |
-| AC-PLM-LR02-012 | 返工次数依基准不同 | 未完成。WP05-30。真实意图、最大暴露、分配及不同限制须由 Claim 流程验证。 |
+| AC-PLM-LR02-012 | 返工次数依基准不同 | 未完成。WP05-30、WP05-31。WP05-30 核真实意图、最大暴露、分配及不同限制下的 Claim。WP05-31 核真实返工发生后的操作次数计量、同一实物按件去重及原操作重报。 |
 | AC-DEV-011 | 到期但历史合法 | 未完成。WP05-31。需联验实际合法使用、到期和原事实回读。 |
 | AC-DEV-012 | 撤销不能当已停工 | 未完成。WP05-31。停止只限制新用。MES 未知与现场后果关闭待验。 |
 | AC-DEV-013 | 延期经重评仍有界限 | 本卡已验。续期草案保留旧期，工程与质量均签后仍缺客户意见时拒绝。独立客户签有版本的确认单后可接受新期。 |

@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP05-29 临时偏离范围、限额政策与决定](../development/evidence/WP05-29/DELIVERY.md)（DONE），核对时间 `2026-11-30T10:08:35.676322+00:00`。
 - [WP11-02 税码与成本中心专业版本发布](../development/evidence/WP11-02/DELIVERY.md)（DONE），核对时间 `2026-11-30T05:07:30.701269+00:00`。
 - [WP05-20 迭代决定应用、问题关闭与撤回竞争](../development/evidence/WP05-20/DELIVERY.md)（DONE），核对时间 `2026-11-29T22:55:04.060146+00:00`。
 - [WP05-11 工程源固定证明与完整性检查](../development/evidence/WP05-11/DELIVERY.md)（DONE），核对时间 `2026-11-29T20:52:45.302852+00:00`。

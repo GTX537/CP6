@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-02 税码与成本中心专业版本发布](../development/evidence/WP11-02/DELIVERY.md)（DONE），核对时间 `2026-11-30T05:07:30.701269+00:00`。
+- [WP05-29 临时偏离范围、限额政策与决定](../development/evidence/WP05-29/DELIVERY.md)（DONE），核对时间 `2026-11-30T10:08:35.676322+00:00`。
 
 ### 已关闭目标
 
