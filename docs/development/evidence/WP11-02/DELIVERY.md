@@ -1,5 +1,74 @@
 # WP11-02 税码与成本中心专业版本发布
 
+## 2026-11-30 返工 R3
+
+DEV-2 / Main / FIN-MASTER-01。接续候选 `5b91dc3aeeab3aa1d8617f192f1f4f5eb015ffe0`，其主线基线为 `9dab9909ffb71f7036b3092853b65eff2229bfc9`。本轮产品提交 `3e55d3a2ae29e23cc82517c6bad202961b2dc1f9`，树 `307d75560efbea11ae6db8a4a13774e54c5e20bd`。含报告的最终本地提交和树单列于交接原件。[本轮源码清单](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/product.json>) · [最终提交](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/handoff-r3.json>)
+
+**验收范围。** 沿 WP11-01 两步发布及原回执链，覆盖专业税码、开票税额冻结和成本中心来源。此前已核定 19 项直接、递归及拆分前置均为 DONE，本轮沿主线复查。86 项原 AC 和 170 个附录场景仍待验。沿用 R2 的 90 项承接结论，其中 31 项改挂已有卡，59 项分属两项补卡建议。FIN-MASTER-01 保持开放。[实现前不变量](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/invariants.md>) · [完整差异审查](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/review-r3.json>)
+
+### 四项不变量与实测
+
+| 事项 | 修复和组合断言 |
+|---|---|
+| 财务普通登录对部门、设备、工序的来源访问 | `CP6.Persistence.PostgreSql/Migrations/Core/20261129211500_FinanceMasterProfessionalVersions.cs:195` 复用旧账套 books 的逐对象 SELECT 受权角色，仅补 `payload(text,jsonb)`、`ready()` 的 EXECUTE。来源 schema 的 USAGE 和表 SELECT 由原角色提供。夹具在前滚前以 ACL 断言两项执行权均缺失，前滚后核两项函数可执行、来源写函数仍拒绝、来源表仅可读和新表的最小 ACL。DDL 由属主前滚，业务由升级前创建的非属主、非超管登录完成。`CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:54`、`CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:217`。三类选项及发布均实际返回 200；税码发布、开票与后继采用同时核验。[三类来源与发布](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-fin/wp11-02-centers.json>) · [权限日志计数](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/source-permissions.json>) |
+| 账套目录暂时不可用仍能恢复原键 | `cp6.web/src/views/fin/ProfessionalMasterView.vue:157` 先按当前主体和类别读取本地未决键并锁写。`cp6.web/src/views/fin/ProfessionalMasterView.vue:167` 在列表请求暂时失败时保持该锁，复用共享退避计时器及身份代次保护。取回合法账套后按精确原键查询。组件用例 `cp6.web/src/views/fin/ProfessionalMasterView.spec.ts:241` 核对首次 503、5 秒边界、同键终态回执和全过程仅一笔写。[专业页逐例结果](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-pages/vitest.json>) |
+| 范围外资格保留原事务协议 | `CP6.Core/Services/Fin/ManufacturingQualificationOwnerV1.cs:30` 对非本卡用途恢复主线单次事务。费率资格真实提交首次中止时返回 503 OPERATIONS_OUTCOME_UNKNOWN，尝试 1 次，落库 0。专业税码、中心资格继续使用明确的三次已知中止重试。用例在 `CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:546` 与 `CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:622`。[费率主线协议](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-fin/wp11-02-rate-protocol.json>) · [专业资格重试](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-fin/wp11-02-qualification-retry.json>) |
+| 旧建税码产生 400 后仍复核最终主体 | `CP6.WebApi/Controllers/Fin/ApMasterController.cs:48` 沿用主线默认拒绝策略。`CP6.WebApi/Controllers/Fin/FinanceMasterWriteV1.cs:34` 仅在调用方要求拒绝即回滚时提前返回。已生效的真实登录先建税码并确认重复返回 400，同一登录再次命中重复查询时用隔离 PG 栅栏挂起，待已签发访问令牌到期后释放。最终结果为 401 REAUTH_REQUIRED，业务行仍为 1 条。用例 `CP6.Tests/Erp/FinanceProfessionalMasterPostgreSqlTests.cs:505`。[提交前到期证据](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-fin/wp11-02-expired-tax-rejection.json>) |
+
+### 九个 FinanceMasterWriteV1 调用入口
+
+下表以事务的业务发起入口为单位。专业税码和成本中心原件仍由原财务 Owner 决定。共保留六个直接入口，三个间接消费者恢复主线行为。
+
+| 控制器与入口 | 本轮处置 | 业务依据 |
+|---|---|---|
+| ApMasterController.CreateTax | 保留三次已知中止重试，恢复 400 的末次主体复核 | 旧建税码直接检查专业登记及唯一性。 |
+| ApInvoiceController.Create | 保留 | 直接录入 AP 税与中心；逐次从原始票头和行计算，拒绝回滚。 |
+| ArInvoiceController.Create | 保留 | 直接录入 AR 税与中心；逐次从原始草稿计算，拒绝回滚。 |
+| BudgetLineController.Upsert | 保留 | 预算行直接核对旧成本中心和预算版本。 |
+| BudgetLineController.ImportConfirm | 保留 | 工作簿导入直接核对中心，独立尝试重新打开上传原件。 |
+| AssetDepreciationController.Run | 保留 | 手工计提直接按设备与生效区间推导中心。 |
+| ArInvoiceController.CreditMemo | 恢复 main | 红字按原外层事务处理已有红字与新建分支，整段方法与主线一致。 |
+| AssetDisposalController.Confirm | 恢复 main | 处置仅间接触发计提，整个控制器与主线同一 blob。 |
+| PeriodController.Close | 恢复 main | 结账仅间接触发计提，恢复原 WriteAsync；整个控制器与主线同一 blob。 |
+
+### 定向结果
+
+.NET 10.0.404 Release、隔离 PostgreSQL 18、Node 20.19.0、Chrome 和标记为 SIMULATED 的业务数据。C 盘快照含根 Directory.Build.props。共享 CurrentWriteAuthorityAttribute 与主线同一 blob，既有 IAM 公开执行入口沿用总控同源的 66/66 记录。本轮实际组数和每条实例另见执行索引。[定向执行索引](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/validation-r3.json>)
+
+| 组 | 通过 / 执行 | 实际批次（重叠用例只执行一次） |
+|---|---:|---|
+| Fin 定向 | 37 / 37 | r3-fin |
+| AP 发票 | 35 / 35 | r3-ap、r3-fin |
+| AR 发票与红字 | 45 / 45 | r3-ar、r3-fin |
+| AP 主数据 | 22 / 22 | r3-apmaster、r3-fin |
+| 折旧与处置 | 59 / 59 | r3-assets、r3-fin |
+| 预算行和导入 | 53 / 53 | r3-budget、r3-fin |
+| 会计期间 | 28 / 28 | r3-fin、r3-period |
+| MES 资源来源 | 13 / 13 | r3-mes |
+| PLM 工艺 Store | 30 / 30 | r3-plm |
+| 制造资格（Fin 内） | 5 / 5 | r3-fin |
+
+| 实际批次 | 产品树 | 通过 / 执行或退出码 | 输出 | SHA-256 |
+|---|---|---:|---|---|
+| AP 发票 | 307d75560e | 33 / 33 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-ap/results.trx>) | `322c5dc929f0cc7bedcae9bced77deaeeb8e952addb146d5ffef414272fffef0` |
+| AP 主数据 | 307d75560e | 17 / 17 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-apmaster/results.trx>) | `587bed72bf94ee34dc839c166fd0aee5992666b4459aa2080d0fade1b2845c20` |
+| AR 发票与红字 | 307d75560e | 41 / 41 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-ar/results.trx>) | `b292f07cf74f51d48a4b9dcacab667ec0c03c77520c4b5d72a8e086bbacef5f4` |
+| 折旧与处置 | 307d75560e | 56 / 56 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-assets/results.trx>) | `183943b5711608db298fae4772ee7454c37e6f1209b1c8bad422db0e209905d9` |
+| 科目真实浏览器 | 307d75560e | 1 / 1 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-browser/results.trx>) | `0a9b70208b24e639b8cc8b08243643f2af5ed04495fd1f53dab2f850c3fa2247` |
+| 预算行和导入 | 307d75560e | 51 / 51 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-budget/results.trx>) | `4c27b9290987a1748ae81771208dc3a0d8d47df960381da95bb6d1acd473979b` |
+| Fin 定向 | 307d75560e | 37 / 37 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-fin/results.trx>) | `ca89e92fedd9b3acd0a50ccc8348d7f106e7bded16208b4df1abc5fd5f95153c` |
+| MES 资源来源 | 307d75560e | 13 / 13 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-mes/results.trx>) | `15fac501d034719fa07fb55354bfc4b6f88e31572b758c77a7ea479ae7400fba` |
+| 专业页 Vitest | 307d75560e | 10 / 10 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-pages/vitest.json>) | `4a684bf9bb574331151ab176c0da9b8bbf6b43a0d3423366a9a7e3c6f92107f9` |
+| 会计期间 | 307d75560e | 26 / 26 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-period/results.trx>) | `c450f5b6ba73c2f9b93b511fe1f61396e5756fac7951301ac589a981bb78364f` |
+| PLM 工艺 Store | 307d75560e | 30 / 30 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-plm/results.trx>) | `ba87c7bc279b50f4a2f4abd4a120a63cc58db3a7c7260f5c0070ffe43009b5b0` |
+| vue-tsc --build --force | 307d75560e | 退出 0 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-types/output.log>) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite | 307d75560e | 退出 0 | [原件](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/r3-vite/output.log>) | `3226bc4a12a85fe6ac0b9f3199545cf5de132570a6df7e03771e3a7b4db96e70` |
+
+本轮各受影响组在同一产品树执行一次。去重后 .NET 共 305/305 例，含一条真实浏览器情景。页面 Vitest 10/10，强制类型检查与 Vite 构建退出 0。各批次首轮全部通过。Fin 的 PostgreSQL 日志及 37 份 API 日志中，SQLSTATE 42501 与权限拒绝匹配均为 0。浏览器原发布 POST 共一次，同键 GET 返回 200，暂停、恢复、历史、退休和模板草稿后续断言实际通过。
+
+累计至 2026-11-30 04:43:52 UTC，本轮 3,146 秒，承前 16,318 秒，累计 19,464 秒。M 预算 14,400 秒，超出部分用于总控授权的前滚与协议复核。R3 停报线 21,000 秒。本轮产品增量 10 个文件，产品树相对主线共 45 个文件，与 WP05-20 的 29 条路径交集为零。DEV-2 保持活动，C 盘临时根已回收，55471–55479 监听为零。[清理凭据](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/cleanup.json>) · [相对主线的产品差异](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/main-to-product-stat.txt>) · [最终 origin/main...HEAD 差异统计](<D:/CP6-test-artifacts/WP11-02/exec-20261130T035127Z-r3/main-to-head-stat.txt>)
+
+
 ## 2026-11-30 返工 R2
 
 已在 Main 线 DEV-2 合入 `9dab9909ffb71f7036b3092853b65eff2229bfc9`。合并提交 `4015bc93260eee147085810e78b8f9ead0618705` 的第一父为 `c0e26c0dac399baada5caea164f2ad30fd3804c2`。派工基线为 `cd1cb864`。首次验证使用暂存树 `073471f7cd375efaa73cdff1d6d4f468b6fbb216`，修正后的产品树为 `1bf33995ad31710a22c4cb6aa753f80883d05137`。两次快照均由 Git blob 导出到 C 盘，含根 `Directory.Build.props`。[首次源码清单](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/r2-source.json>) · [修正源码差异](<D:/CP6-test-artifacts/WP11-02/exec-20261130T012302Z-r2/correction-source.json>)
