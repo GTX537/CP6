@@ -175,7 +175,7 @@ R1 另有 PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS 与 NEG。两项�
 
 - `ApprovalDispatcher.OnInstanceFinishedAsync` 在已有专业 Owner 守卫中增加一个准确的 PLM_DEV_DECISION 值。五种原审批来源保持原分支。DEV 的申请、专业意见和决定由本卡专业入口办理。
 - `OperationsOwnerV1.AuthorityCoreAsync` 增加本卡资源的三个准确字段名，原资源继续采用原字段合同。重试仅包围 DEV 的两个写入口，沿用既有已确认 40001 判断。提交未知仍走原键。工程来源不调用共享业务图锁。
-- `Program.cs` 只添加本卡权限及依赖注入。路由注册仅添加偏离页面。前滚迁移新增两张不可变表、一项原命令校验函数、对应权限、菜单和动作。差异检查覆盖完整任务分支。DEV-1 WP05-12 的已登记文件与本次交付交集为空。
+- `Program.cs` 只添加本卡权限及依赖注入。路由注册仅添加偏离页面。前滚迁移新增两张不可变表、一项原命令校验函数、对应权限、菜单和动作。差异检查覆盖完整任务分支。开工时两线的已提交文件无重叠。收尾核对发现一处后来出现的共享路径 OperationsOwnerV1.cs。本卡 06:09 UTC 提交修改 AuthorityCoreAsync 第 128 行的 DEV 字段目录。WP05-12 的 08:53 UTC 提交在 ExecuteAsync 第 205 行之后新增工程基线围栏。两个修改块分属不同方法。DEV-1 工作区及其工程基线、来源检查专属文件均未写入；两线集成时须由总控核对共享文件。[两侧差异与提交时间](<D:/CP6-test-artifacts/WP05-29/exec-20261130T052857Z/lane-overlap.json>)。
 
 ## 首轮结果、基线对照和一次修正复验
 
