@@ -1,0 +1,67 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { usePermissionStore } from '@/stores/permission'
+import View from './EngineeringDeviationPolicyView.vue'
+
+const api = vi.hoisted(() => ({ session: vi.fn(), list: vi.fn(), read: vi.fn(), command: vi.fn(), operation: vi.fn(), assess: vi.fn() }))
+vi.mock('@/api/plm/engineeringDeviation', () => ({ deviation: api }))
+const session = { environmentId: 'env', tenantId: 'tenant', actorId: 'actor', authorityVersion: '1', fieldsWritable: true }
+const grants = ['plm-engineering-deviation:query', 'plm-engineering-deviation:propose', 'plm-engineering-revision:query']
+const key = 'cp6_deviation_v1:env:tenant:actor'
+const original = { operationId: 'op', scopeId: 'scope', sourceId: 'source', action: 'PROPOSE', version: 1 }
+let wrapper: VueWrapper | undefined
+let beforeLock: (() => void) | null
+beforeEach(() => {
+  setActivePinia(createPinia()); usePermissionStore().applyCurrent(grants)
+  vi.resetAllMocks(); localStorage.clear(); beforeLock = null
+  api.session.mockResolvedValue(session); api.list.mockResolvedValue([]); api.operation.mockResolvedValue({ state: 'UNKNOWN' })
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    request: (_: string, __: object, run: (lock: object) => unknown) => { beforeLock?.(); return run({}) }
+  } })
+})
+afterEach(() => { wrapper?.unmount(); localStorage.clear() })
+async function open() { wrapper = mount(View); await flushPromises(); return wrapper }
+async function send() {
+  await wrapper!.get('form > label input').setValue('真实时点及范围已核对')
+  await wrapper!.get('form').trigger('submit')
+  await flushPromises()
+}
+
+it('加载先查原键，回执未知期间保留原键并阻止第二笔', async () => {
+  localStorage.setItem(key, JSON.stringify(original))
+  await open(); expect(api.operation).toHaveBeenCalledWith('op', undefined)
+  await send(); expect(api.command).not.toHaveBeenCalled(); expect(JSON.parse(localStorage.getItem(key)!)).toEqual(original)
+})
+it('写前重新核可写性，字段只读及锁等待中的撤权都不会登记原键', async () => {
+  api.session.mockResolvedValueOnce({ ...session, fieldsWritable: false })
+  await open(); await send(); expect(localStorage.getItem(key)).toBeNull()
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed')); await flushPromises()
+  beforeLock = () => usePermissionStore().applyCurrent(grants.filter(k => !k.endsWith(':propose')))
+  await send(); expect(api.command).not.toHaveBeenCalled(); expect(localStorage.getItem(key)).toBeNull()
+})
+it('确定拒绝清除本次原键，失联保留，重载按原回执确认版本', async () => {
+  await open(); api.command.mockRejectedValueOnce({ response: { status: 422 } })
+  await send(); expect(api.command).toHaveBeenCalledTimes(1); expect(localStorage.getItem(key)).toBeNull()
+  api.command.mockRejectedValueOnce(new Error('失联')); await send()
+  const saved = JSON.parse(localStorage.getItem(key)!)
+  api.operation.mockResolvedValue({ state: 'COMMITTED', result: { ...saved, event: saved.action } })
+  wrapper!.unmount(); await open()
+  expect(api.operation).toHaveBeenCalledWith(saved.operationId,undefined); expect(localStorage.getItem(key)).toBeNull()
+  expect(api.read).toHaveBeenCalledWith(saved.scopeId,undefined)
+})
+it('来源读权撤销立即清展示，迟到的旧列表不会恢复', async () => {
+  let complete!: (ids: string[]) => void
+  api.list.mockImplementationOnce(() => new Promise(r => { complete = r }))
+  await open(); usePermissionStore().applyCurrent(grants.filter(k => !k.startsWith('plm-engineering-revision')))
+  window.dispatchEvent(new Event('cp6-workspace-authority-changed')); complete(['原范围标识']); await flushPromises()
+  expect(wrapper!.text()).not.toContain('原范围标识'); expect(wrapper!.find('form').exists()).toBe(false)
+})
+it('回执版本不符保留原键，关闭后可登记下一笔', async () => {
+  localStorage.setItem(key, JSON.stringify(original))
+  api.operation.mockResolvedValueOnce({ state:'COMMITTED', result: { ...original, version:7, event:'PROPOSE' } })
+  await open(); expect(localStorage.getItem(key)).toBeTruthy()
+  api.operation.mockResolvedValueOnce({ state:'CLOSED' })
+  await wrapper!.findAll('button').find(b => b.text().includes('封闭'))!.trigger('click'); await flushPromises()
+  expect(api.operation).toHaveBeenCalledWith('op',{ scopeId:'scope', sourceId:'source', action:'PROPOSE' }); expect(localStorage.getItem(key)).toBeNull()
+})
