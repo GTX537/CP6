@@ -208,3 +208,148 @@ POST 均受现有 CSRF 防护，页面与接口原件使用禁止缓存策略。
 | WP05-01-REVIEW/R1-08 | RelationSet/Binding/原PRODUCT交叉身份 | 未完成。大候选与多输出原字节、双摘要或失联恢复须同批联验；建议新补充卡「Main ITER/OA 大原件准确引用与分包」，暂挂 WP05-21；消费接续 WP05-34。 |
 | WP05-01-REVIEW/R1-09 | 多输出摘要canonical及原字节 | 未完成。大候选与多输出原字节、双摘要或失联恢复须同批联验；建议新补充卡「Main ITER/OA 大原件准确引用与分包」，暂挂 WP05-21；消费接续 WP05-34。 |
 | WP05-01-REVIEW/R1-10 | 冻结写集/错误/未知及消费者采用 | 未完成。大候选与多输出原字节、双摘要或失联恢复须同批联验；建议新补充卡「Main ITER/OA 大原件准确引用与分包」，暂挂 WP05-21；消费接续 WP05-34。 |
+
+## 正反验收与不变量的用例对应
+
+下表的“通过”以候选 reservation 组和受影响组件的原始执行结果为准。后端四个方法均在 `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests`。
+
+| 组合用例 | 观察与范围 |
+|---|---|
+| `Wp0533_forward_minimal_login_originals_competing_limits_control_unknown_and_whole_retry` | 在有真实签署和四个 MES 原件的 0700 库以前滚后的最小登录运行。比较迁移前后 MES 原请求字节和签署版。两连接竞争同一原键，三条份额原子写入，故障、重放及封闭都再次读回原件。 |
+| `Wp0533_two_output_occurrences_share_one_manufacturing_range_and_independent_meter_bases` | 两个真实输出发生位置对应同一实际工序。此样本在签署与 MES 合同边界提供明确标记的模拟输入，执行真实 REL 计量与持久化，提交后按原根核实三条份额。完整 ITER/OA 双输出送审仍受上游 262144 B 限制。 |
+| `Wp0533_tenants_with_identical_execution_keys_cannot_use_each_others_original` | 同库两个租户在各自工程链上建立 EXEC-001、施行有效签署并实际占额。第一租户的五个真实 Program 接口由既有来源列只读的业务登录承接。互换根／摘要时返回 412。 |
+| `Wp0533_prepare_without_original_intent_never_reserves_and_HTTP_requires_current_read` | 实际 Program 拒绝 PREPARE 及缺 CSRF 的写请求；撤销当前读权后拒绝查询，数据库份额数为零。 |
+| `ReleaseReservationView.spec.ts` | 验证来源读权、写前复核、失联退避、固定请求逐字节恢复、权限变更丢弃在途响应、登记与封闭两条路径的确定拒绝和跨标签恢复。 |
+
+| 卡中验收 | 对应方法与结果 |
+|---|---|
+| 正例 · 同键同体只有一个 Reservation | 前滚组合通过。并发首次固定、首次占额与丢提交回执重叠，恢复和回放取得同一预约引用。 |
+| 正例 · 并发不超过当前合法上限 | 前滚组合通过。两个不同原根竞争最后可用份额，仅一个成功。第三项不足时已写的前两项和预约日志一起回滚；固定请求保留，换小申请被拒。 |
+| 正例 · 多输出同根，按制造计量占一次 | 双输出组合通过。真实账本恢复得到获准／未结份额 6 件、80.125 kg、1 次，各自的已核与已释放均为零。 |
+| 反例 · 同键改量冲突 | 前滚组合通过。尾随空白或调整数量均触发 409；三项中的最后一项超额导致整笔预约回滚后，仍按固定原字节拒绝同键改小。 |
+| 反例 · 缺单位、基准或计量 Owner 不能占额 | 双输出及前滚组合通过。缺单位／边界／发生位置／对象范围、签认人或现场观测，以及离散区间小数起点、混用 profile 均拒绝。 |
+| 反例 · Claim 未知不盲退 REL | 前滚组合通过。提交回执丢失、REL 封闭、暂停、MES 原键关闭后，原预约仍按原授权及各自准确单位保存全部未结。当前样本没有 DEV Claim 结果；其真实 Owner 接续 WP05-30。 |
+| 反例 · CP22 PREPARE 不自产 post-root 预约 | PREPARE HTTP 及前滚组合通过。缺 MES 原身份的输入拒绝，伪根无法固定，预约和 WO／库存效果为零。 |
+| 新准入与控制、到期、封闭竞争 | 前滚组合通过。已持有的实际根事务与真实 SUSPEND 命令互等，控制先成立时拒绝；同事务内后添封闭或越过窗口也由最终检查拒绝。 |
+| 40001、未知提交、主体／字段与版本 | 前滚组合通过。三个本卡写入口沿用根级重试，耗尽为 503 TECHNICAL_RETRY；调用方根事务也重跑全部参加者。普通失联只按原键恢复，最后撤字段权即拒绝历史读取。双租户及页面用例补足主体隔离和权限变化。 |
+
+## 源码与执行环境
+
+实现前已保存初始不变量，固定请求的独立提交和后续额度判断另有写码前补充记录。[初始不变量原件](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/invariants-before-code.md>) · [原键固定补充](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/invariants-binding-before-code.md>)。
+
+验证候选提交 `1b64965e0b34cbb7becce6211dc90f35640035bf`，源码树 `deadd13366368458a24133c2ea2b4b539da70b2d`。派工与失败对照基线 `d62e9c1ee9cceca32d4be3a09c6d04d4160aab4a`，树 `a6a998848236567c861e14a12f1e9da452bec633`。两个快照分别从 Git 对象导出，包含仓根 Directory.Build.props，按文件路径与 blob 核实。[候选清单](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/candidate-source.json>) · [基线清单](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/baseline-source.json>)。
+
+运行工具为 .NET SDK 10.0.404 Release、PostgreSQL 18 和 Node.js 20.19.0。所有数据库位于本轮 C 盘独立目录，只监听回环。后端结束后才启动前端。最终候选按派工范围执行一次，基线仅运行候选失败项和相关前端文件。[选择器与实际用例](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/coverage-results.json>)。
+
+## 候选验证结果
+
+本轮使用 .NET SDK 10.0.404 Release、独立回环 PostgreSQL 18、SIMULATED 数据（业务合同 DEMO）。restore、build、test 的 artifacts-path 一致，源码快照含仓根 Directory.Build.props。每个后端组独用一个新库实例。
+
+| 后端选择组 | 总数 | 通过 | 失败 | 未执行 | TRX 与 SHA-256 |
+|---|---:|---:|---:|---:|---|
+| reservation | 4 | 4 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-reservation/results.trx>) · `1dc884d996429236a76a2831002472064c5d35159f2e580cd074aafadecbcde9` |
+| use | 7 | 7 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-use/results.trx>) · `fd259ddcebb7d484b98ea4a7ec7f151378689988c6749950c3977f8d0586f70d` |
+| intent | 3 | 3 | 0 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-intent/results.trx>) · `c4d9c547b3dc7392c0adae7712e1e64bb914f9d3b7105146d35b23edc3fc4887` |
+| freeze-http | 4 | 3 | 1 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-freeze-http/results.trx>) · `49d858756c1f2743554b34b7ede76f84ecbe01086c9def7de8a235a5bf434345` |
+| freeze | 43 | 42 | 1 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-freeze/results.trx>) · `ba90271a7b33cf438b68bb086d4e1c5c7069c0fbbfa0f762ece1ef35d6672f2a` |
+| mes-owner | 88 | 82 | 6 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-mes-owner/results.trx>) · `1bc12674423f642e2f80257b3a51d3b0eb4c62813adc40853bf20da88f41d7b5` |
+| mes | 97 | 94 | 3 | 0 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-mes/results.trx>) · `939de5745d292d60838c90c70d53caa752b433c455e0ad24c8e598947474365f` |
+
+相同断言的主线独立对照，树 `a6a998848236567c861e14a12f1e9da452bec633`。[主线 TRX](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/base-backend/results.trx>) · `8a20f0611ec358556043de41bf8c209791d14644723e85d4539412e6284824d7`。
+
+| 候选失败的用例 | 候选观察 | 主线同例观察 | 判定 |
+|---|---|---|---|
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.EngineeringRebase_TC018_two_engineers_recover_an_occurrence_conflict_and_adopt_the_newer_frozen_baseline` | Timeout of 15 seconds | Failed Timeout of 15 seconds | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits` | Assert.True() Failure Expected: True Actual: False | Failed Assert.True() Failure Expected: True Actual: False | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.W687_completion_finance_needs_both_finance_actions(missing: "collect")` | ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | Failed ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.W687_completion_finance_third_gl_leg_rolls_back_and_finance_can_recover_manually` | ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | Failed ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.W687_completion_finance_needs_both_finance_actions(missing: "settle")` | ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | Failed ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.Operations_actual_Program_login_csrf_current_owner_and_transport_contracts` | LOCATION_CONTROL_UNAVAILABLE | Failed LOCATION_CONTROL_UNAVAILABLE | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.W687_completion_finance_zero_keeps_the_collected_sheet_without_a_journal` | ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | Failed ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | PRE_EXISTING |
+| `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.W687_completion_finance_actual_HTTP_collects_and_settles_after_backflush` | ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | Failed ---- Npgsql.PostgresException : 23505: duplicate key value violates unique constraint "PK_Sys_Menus" | PRE_EXISTING |
+| `CP6.Tests.MesPermissionAttributeTests.EveryNonGetAction_IsGuarded_WithConventionalKey` | MachineController.CreateOperation requires its own action | Failed MachineController.CreateOperation requires its own action | PRE_EXISTING |
+| `CP6.Tests.MesPermissionAttributeTests.AdoptedOwnerReads_RequireIndependentQuery_WhileLegacyUnadoptedReadsRemainUnchanged` | Assert.Equal() Failure: Values differ Expected: Tuple ("mes-machine", "query") Actual: Tuple ("mes-machine", "add") | Failed Assert.Equal() Failure: Values differ Expected: Tuple ("mes-machine", "query") Actual: Tuple ("mes-machine", "add") | PRE_EXISTING |
+| `CP6.Tests.MesPermissionAttributeTests.MesControllers_AreDiscovered` | Assert.Equal() Failure: Values differ Expected: 11 Actual: 18 | Failed Assert.Equal() Failure: Values differ Expected: 11 Actual: 18 | PRE_EXISTING |
+
+### 前端
+
+| 命令 | 结果 | JSON 或构建日志与 SHA-256 |
+|---|---|---|
+| final-web-affected | 71 项，71 通过，0 失败 | [vitest.json](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-web-affected/vitest.json>) · `a06cd0f94605bde53ddeba8827836f694c54cfb4d73d29cc2a9ebc0c5965a919` |
+| final-web | 3817 项，3814 通过，3 失败，另有 1 个文件收集失败 | [vitest.json](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-web/vitest.json>) · `23097c98dcb0bc60401a76e544cf83c682c877da37f035890ca216ffad9bfb91` |
+| final-type | 成功 | [output.log](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-type/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| final-vite | 成功 | [output.log](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-vite/output.log>) · `b38d799a1989babd4c56b7373dba2271f728935466a35e183258c8410696f28f` |
+| base-web | 11 项，8 通过，3 失败，另有 1 个文件收集失败 | [vitest.json](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/base-web/vitest.json>) · `8551031497555280ff8ed8264b9ad1107c5b905630ecdb6acad7e93d9ce2e870` |
+
+| 前端失败用例或收集项 | 候选观察 | 同一文件在主线的观察 | 判定 |
+|---|---|---|---|
+| `src/main.spec.ts` permission preload at application startup does not issue protected requests from login with a stale authenticated marker | AssertionError: expected "vi.fn()" to be called at least once | AssertionError: expected "vi.fn()" to be called at least once | PRE_EXISTING |
+| `src/main.spec.ts` permission preload at application startup retains preload on an authenticated workspace | AssertionError: expected "vi.fn()" to be called once, but got 0 times | AssertionError: expected "vi.fn()" to be called once, but got 0 times | PRE_EXISTING |
+| `src/views/wms/StockQcOwner.spec.ts` 文件收集 | [vitest] No "createI18n" export is defined on the "vue-i18n" mock. | [vitest] No "createI18n" export is defined on the "vue-i18n" mock. | PRE_EXISTING |
+| `src/views/space/__tests__/SpaceHomeView.spec.ts` Space 首页语言包刷新 缓存立即显示，初始化仍拉取新增 Space 词条并刷新缓存 | AssertionError: expected 'space.home.siteCount' to be '旧サイト数' // Object.is equality | AssertionError: expected 'space.home.siteCount' to be '旧サイト数' // Object.is equality | PRE_EXISTING |
+
+### 失败归因与收尾复验
+
+后端 246 项中 235 项通过、11 项失败、0 项跳过。候选失败的每项在派工基线一次对照中均重现，错误和项目内调用位置逐项相同。TC018 为 15 秒 HTTP 超时，WP05-12 旧升级在同一来源只读断言失败（同文件第 405 行），MES 工单组有 5 个菜单主键 23505 和 1 个 LOCATION_CONTROL_UNAVAILABLE，另有 3 个 MES 权限反射断言。以上 11 项均归为 PRE_EXISTING。
+
+全量 Vitest 的 411 个测试文件有 3817 个已收集断言，3814 个通过。main.spec.ts 的 2 个断言、SpaceHomeView.spec.ts 的 1 个断言及 StockQcOwner.spec.ts 缺少 createI18n 的收集失败，在主线对应文件均以相同错误重现，逐项归为 PRE_EXISTING。受影响四个组件的 71 项、vue-tsc --build --force 和 Vite build 全部通过。 [逐项原始错误与栈位置](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/comparison-observations.json>)。
+
+WP08-17 原组的 3 个断言全部通过，测试进程在夹具等待停库的第 45 秒返回失败。PostgreSQL 日志显示定时检查点同步了 22678 个文件，自快速停库请求起约 74 秒后正常退出。pg_ctl status 返回 3，pg_controldata 确认 shut down。随后独立核实 PID 文件、监听、实例进程均已清理。 [原始停库日志](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-intent/postgresql-lifecycle.log>) · [实例离线核验](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-intent/verified-stop.json>)。
+
+相同三项在派工主线一次同组执行，3/3 通过，进程退出 0。 [同组主线 TRX](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/base-intent-stop/results.trx>) · `496827dd2e74a0aeed81a0797e34ea26767dfb7cee3fd12aeb61b70e2e2c0deb`。
+
+本地运行按每个受影响用例分配一个新实例，以缩小最后一次检查点的文件集。三个用例逐一复验一次。使用同一候选源码和构建产物，每例保留完整前滚或事务步骤，三次均由原夹具正常停机，进程退出 0。
+
+| 受影响用例 | 结果 | 候选复验 TRX 与 SHA-256 |
+|---|---|---|
+| `Wp0817_R1_read_only_work_order_login_registers_replays_holds_and_closes_after_upgrade` | 1/1 通过，正常退出 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/recheck-intent-1/results.trx>) · `7fbf6063e7ce744ab97a39e4b05ba6aba85adcde8ce6f31175898a5d1fa289d5` |
+| `Wp0817_main_upgrade_minimal_source_login_and_HTTP_preserve_original_bytes_and_check_current_access` | 1/1 通过，正常退出 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/recheck-intent-2/results.trx>) · `a8aab6e6ffd20cfae32ef07e8f38fdccab3bd4b098d162d340d75a64aa929e9c` |
+| `Wp0817_original_replay_conflict_unknown_close_and_participant_serialize_with_whole_transaction_retry` | 1/1 通过，正常退出 | [results.trx](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/recheck-intent-3/results.trx>) · `1079c4ed441d9dd9debf12a0463ff82d6cfba1ed86c1d1599e00b6b227afd153` |
+
+[原组、同组对照与定向复验汇总](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/intent-validation.json>)。
+
+### 最小业务登录、持久原件与权限
+
+真实 HTTP 入口 check、bind、reserve、original、close 在仅具所需来源列读权的业务登录下均返回 200。本轮隔离环境依次耗时 104.3、95.4、97.7、36.2、33.5 秒。预约页面只对这五个跨 Owner 请求设 8 分钟时限，服务只在以默认时限取得共同租约时等待最多 5 分钟。前滚前后的签署授权版本、MES 原请求字节一致，读角色和缺少来源列的角色均按所需对象区分授权。[五个 HTTP 回执及耗时](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-reservation/originals/rel-reservation-http.jsonl>) · `c3c03ed4bc4a631b6c593784ab13abaf50df6093bfda158e65f3f64ef63d752e`。
+
+重算固定请求原字节的 SHA-256，与 REL 固定记录和预约引用一致。请求中的 MES 摘要和预留根与 MES 原意图相符。MES 为 CLOSED、许可为 SUSPENDED、REL 已封闭时，两个实际成功根的未结量／上限依序为 4 / 6 件、4.250 / 5.25 kg、3 / 3 次。每项获准量等于未结量，已核消费、已释放均为零。[原预约与封闭链](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-reservation/originals/rel-reservation-chain.json>) · `9f0a2ec469797cecece881dd7743b605a53ca5428a85149be9d8341295fb95cf`。[独立复算](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-reservation-receipt-verification.json>)。
+
+## 本地交接
+
+本卡 3 条正验、4 条反验均在候选执行。原目录与补项共 151 条，双租户同号隔离和冻结失联恢复各有直接证据，其余 149 条的未跑部分已逐条给出原因和接续。各具名接续卡在交付核对时均为 PLANNED。真实 WO 与原回执由 WP08-03 接手，DEV Claim 由 WP05-30 接手，实际计量、结清由 WP05-35 接手，联合准入由 WP08-18 接手。[逐条出口核对](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/ac-exits-verified.json>)。
+
+远端 main 已到 `d94f0a5b47d5ad3dfebd2fd7f40a57cad9e1f31e`。与派工基线之间新增 WP11-09 财务卡，唯一同文件改动在 Program.cs。财务注册在原第 502、660 行附近，REL 在原第 1062 行。两份前滚编号分别为 20261201110000 和 20261201130000。前置仍全部 DONE。交付核对覆盖两侧工作流、过滤、实际变更路径、SQL 写集与敏感信息。[远端变动与共同文件](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/remote-baseline-review.json>) · [集中审查](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/final-code-review.json>) · [交接工作流核对](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/handoff-workflows.json>)。
+
+截至 2026-12-01 18:26:31 UTC 写报告，从 DEV-1 登记起算 19542 秒，从派工起算 19732 秒。席位 CP6:WP05-33 仍为 active，Owner 为 CP6-EXEC，分支为 codex/wp05-33。实际提交后的有效秒数、最终提交及源码树以交接原件为准。[席位快照](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/seat.json>) · [提交后交接原件](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/handoff.json>)。
+
+交付前按席位登记复核了其他在途卡的互斥资源和文件范围。DEV-2 CP6:WP07-01 与本卡无重叠。[互斥资源核对](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/active-resource-review.json>)。
+
+本轮已核对 20 个自有临时实例的停机证据和数据目录。自有监听、相关进程均为零。已回收临时编译输出、源码快照与 PostgreSQL 数据目录，D 盘保存原件。[回收与进程检查](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/cleanup.json>)。
+
+最终报告提交只涉及本文件。相对产品候选的路径差异、`git status --porcelain` 输出（空）、本地分支和远端引用见提交后核对。远端任务分支及 PR 未创建，DEV-1 保留给总控复核。[工作区原始输出](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/status-porcelain.txt>)。
+
+### git diff --stat origin/main...HEAD
+
+```text
+.../Services/Plm/ReleaseReservationContract.cs     |  96 ++++
+ CP6.Core/Services/Plm/ReleaseReservationService.cs | 241 ++++++++++
+ CP6.Core/Services/Plm/ReleaseReservationStore.cs   | 105 +++++
+ .../ReleaseUseAuthorizationService.Reservations.cs |  52 +++
+ .../Services/Plm/ReleaseUseAuthorizationService.cs |  10 +-
+ CP6.Entity/DomainModels/Plm/ReleaseReservation.cs  |  15 +
+ .../Core/20261201130000_ReleaseReservations.cs     |  53 +++
+ CP6.Tests/Mes/ExecutionIntentPostgreSqlTests.cs    |   7 +-
+ CP6.Tests/Plm/ReleaseReservationTests.cs           | 518 +++++++++++++++++++++
+ .../Plm/ReleaseReservationController.cs            |  41 ++
+ CP6.WebApi/Program.cs                              |   2 +
+ cp6.web/src/api/plm/releaseReservations.ts         |  37 ++
+ cp6.web/src/views/plm/EngineeringBaselinesView.vue |   2 +
+ .../src/views/plm/ReleaseReservationView.spec.ts   | 127 +++++
+ cp6.web/src/views/plm/ReleaseReservationView.vue   | 227 +++++++++
+ docs/development/evidence/WP05-33/DELIVERY.md      | 355 ++++++++++++++
+ 16 files changed, 1884 insertions(+), 4 deletions(-)
+```
+
+[提交后完整 diffstat 原件](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/handoff-stat.txt>)。
+
+WP05-33 READY-FOR-REVIEW
