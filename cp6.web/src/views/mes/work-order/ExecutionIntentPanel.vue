@@ -153,6 +153,24 @@ function writable() {
     && selected.value.dispatch.command.targetRefs.some(s => s.id === siteId.value)
     && coordinate.test(from.value) && coordinate.test(to.value) && exact(from.value) < exact(to.value) && !!unit.value
 }
+async function sendWithSavedKey(s: BaselineScope, key: string, check: () => void, send: () => Promise<ExecutionView>) {
+  const storageKey = channel(s)
+  localStorage.setItem(storageKey, key)
+  restore(s)
+  try {
+    const value = await send()
+    check()
+    if (localStorage.getItem(storageKey) === key) accept(value, key)
+  } catch (error) {
+    check()
+    if (definitiveRejection(error) && localStorage.getItem(storageKey) === key) {
+      localStorage.removeItem(storageKey)
+      searchKey.value = ''
+    }
+    restore(s)
+    throw error
+  }
+}
 async function register() {
   const s = scope.value
   if (!s || !writable() || savedKey.value) return
@@ -171,19 +189,11 @@ async function register() {
       if (preview.executionRequestKey !== key || !/^[a-f0-9]{64}$/.test(preview.requestDigest) || !writable()
         || selected.value !== row || siteId.value !== site.id || from.value !== body.scopeFrom || to.value !== body.scopeTo || unit.value !== body.unit)
         throw new Error('请求范围或写权已变化。')
-      localStorage.setItem(channel(s), key); restore(s)
-      try {
+      await sendWithSavedKey(s, key, check, async () => {
         const value = client.response(await client.register(body))
         if (value.original?.identity.requestDigest !== preview.requestDigest) throw new Error('回执的请求摘要不一致。')
-        check(); if (localStorage.getItem(channel(s)) === key) accept(value, key)
-      } catch (error) {
-        check()
-        if (definitiveRejection(error) && localStorage.getItem(channel(s)) === key) {
-          localStorage.removeItem(channel(s)); savedKey.value = searchKey.value = ''
-        }
-        restore(s)
-        throw error
-      }
+        return value
+      })
     })
   })
 }
@@ -195,9 +205,7 @@ async function closeIntent() {
       check(); restore(s)
       const key = original.identity.executionRequestKey
       if (!canWrite.value || visible.value?.original !== original || savedKey.value && savedKey.value !== key) return
-      localStorage.setItem(channel(s), key); restore(s)
-      const value = client.response(await client.close(original.identity)); check()
-      if (localStorage.getItem(channel(s)) === key) accept(value, key)
+      await sendWithSavedKey(s, key, check, async () => client.response(await client.close(original.identity)))
     })
   })
 }

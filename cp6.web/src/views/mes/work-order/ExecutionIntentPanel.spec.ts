@@ -67,6 +67,38 @@ it('保存原键前撤销写权不发送，确定拒绝只清匹配的键', asyn
   await form.trigger('submit'); await flushPromises()
   expect(localStorage.getItem(channel)).toBe(id(10))
 })
+it.each([
+  { scenario: '确定拒绝释放匹配原键', error: { response: { status: 403 } }, replace: false, expected: null },
+  { scenario: '确定拒绝保留另一标签页的新键', error: { response: { status: 403 } }, replace: true, expected: id(10) },
+  { scenario: '断网保留原键', error: new Error('模拟断网'), replace: false, expected: id(9) },
+  { scenario: '服务端 503 保留原键', error: { response: { status: 503 } }, replace: false, expected: id(9) },
+])('手动查到 PENDING 后关闭，$scenario', async ({ error, replace, expected }) => {
+  const key = id(9)
+  const view = pending(key)
+  api.read.mockResolvedValue(view)
+  await open()
+  const form = wrapper.get('form')
+  const input = form.get('input')
+  await input.setValue(key)
+  await form.trigger('submit')
+  await flushPromises()
+  expect(wrapper.text()).toContain('已登记，等待准入')
+  expect(localStorage.getItem(channel)).toBeNull()
+
+  let savedAtClose: string | null = null
+  api.close.mockImplementationOnce(async () => {
+    savedAtClose = localStorage.getItem(channel)
+    if (replace) localStorage.setItem(channel, id(10))
+    throw error
+  })
+  await wrapper.findAll('button').find(b => b.text() === '永久关闭此意图')!.trigger('click')
+  await flushPromises()
+  expect(api.close).toHaveBeenCalledExactlyOnceWith(view.data.original.identity)
+  expect(savedAtClose).toBe(key)
+  expect(localStorage.getItem(channel)).toBe(expected)
+  expect(input.element.value).toBe(expected ?? '')
+  expect(input.element.disabled).toBe(expected !== null)
+})
 it('来源权限版本变化清除缓存；作用域读取失败时退避并按原键恢复', async () => {
   vi.useFakeTimers(); localStorage.setItem(channel, id(9))
   api.scope.mockRejectedValueOnce(new Error('模拟暂不可用')); api.read.mockResolvedValue(pending(id(9)))

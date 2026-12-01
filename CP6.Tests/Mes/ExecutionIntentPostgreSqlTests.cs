@@ -186,16 +186,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(409, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => peer.CloseAsync(binding, default))).Status);
     }
 
-    [CurrentPermissionPostgresFact]
-    public async Task Wp0817_main_upgrade_minimal_source_login_and_HTTP_preserve_original_bytes_and_check_current_access()
+    private static async Task<CP6Context> ExecutionBusinessLogin(Harness h)
     {
-        var name = await server.CreateIsolatedDatabaseAsync("20261130103000_SupplierBeneficiaryBank");
-        await using var h = await SeedForDatabase(name);
-        var settings = await DocumentHostSettings(new ContentStore());
-        settings["QualitySpecification__EvidenceMode"] = "DEMO";
-        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
-        var cookies = await Login(host, h);
-        var c = await ExecutionSource(h);
         var role = "mes_wp0817_" + Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
         await h.Db.Database.ExecuteSqlRawAsync($"""
@@ -207,9 +199,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 AND c.relkind='r' AND c.relname LIKE 'Sys_%'
               LOOP EXECUTE format('GRANT SELECT ON %s TO {role}',t.tbl); END LOOP;
             END $$;
-            GRANT SELECT ON cp6_scope_authorization_v1.environment, cp6_scope_authorization_v1.fences, cp6_platform_admin_guard_v1.root,
-              cp6_authentication_v1.identity_admission_revisions TO {role};
-            GRANT SELECT,INSERT ON public."T_WorkOrder",cp6_main_owner_v1.operations TO {role};
+            GRANT SELECT ON cp6_scope_authorization_v1.environment, cp6_scope_authorization_v1.fences, cp6_platform_admin_guard_v1.root TO {role};
+            GRANT SELECT ON ALL TABLES IN SCHEMA cp6_authentication_v1 TO {role};
+            GRANT SELECT ON public."T_WorkOrder" TO {role};
+            GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO {role};
             GRANT SELECT(environment_id,tenant_id,operation_id,baseline_id,payload,digest) ON cp6_engineering_baseline_v1.release_intents TO {role};
             GRANT SELECT(environment_id,tenant_id,baseline_id,actor_id,revision_id,candidate_id,candidate_version,
               configuration_id,configuration_version,operation_id,intent_id,digest) ON cp6_engineering_baseline_v1.baselines TO {role};
@@ -217,8 +210,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT UPDATE(epoch) ON cp6_scope_authorization_v1.fences TO {role};
             GRANT EXECUTE ON FUNCTION cp6_scope_authorization_v1.writers_ready(),cp6_authentication_v1.acquire(),
               cp6_platform_admin_guard_v1.acquire() TO {role};
+            -- 实际 HTTP 过滤器以同一业务登录写入访问日志。
+            GRANT INSERT ON public."Sys_OperLogs" TO {role};
+            DO $log$ DECLARE seq regclass=pg_get_serial_sequence('public."Sys_OperLogs"','Id'); BEGIN
+              IF seq IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO {role}',seq); END IF;
+            END $log$;
             """);
-        await using var db = ReviewLoginContext(h, role, password);
+        return ReviewLoginContext(h, role, password);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0817_main_upgrade_minimal_source_login_and_HTTP_preserve_original_bytes_and_check_current_access()
+    {
+        var name = await server.CreateIsolatedDatabaseAsync("20261130103000_SupplierBeneficiaryBank");
+        await using var h = await SeedForDatabase(name);
+        var settings = await DocumentHostSettings(new ContentStore());
+        settings["QualitySpecification__EvidenceMode"] = "DEMO";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
+        var cookies = await Login(host, h);
+        var c = await ExecutionSource(h);
+        await using var db = await ExecutionBusinessLogin(h);
         async Task<byte[]> SourceBytes() => await db.Database.SqlQuery<byte[]>($"""
             SELECT payload AS "Value" FROM cp6_engineering_baseline_v1.release_intents WHERE operation_id={c.DispatchId} AND tenant_id={h.Tenant}
             """).SingleAsync();
@@ -262,5 +273,86 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
         Assert.DoesNotContain(c.DispatchDigest, await revoked.Content.ReadAsStringAsync());
         Assert.Equal(0, await h.Db.WorkOrders.CountAsync() + await h.Db.WorkOrderMaterials.CountAsync() + await h.Db.Stocks.CountAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0817_R1_read_only_work_order_login_registers_replays_holds_and_closes_after_upgrade()
+    {
+        const string previous = "20261130103000_SupplierBeneficiaryBank";
+        var name = await server.CreateIsolatedDatabaseAsync(previous);
+        await using var h = await SeedForDatabase(name);
+        var settings = await DocumentHostSettings(new ContentStore());
+        settings["QualitySpecification__EvidenceMode"] = "DEMO";
+        settings["JWT__Secret"] = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        await using var issuer = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
+        var cookies = await Login(issuer, h);
+        var command = await ExecutionSource(h);
+        await using var db = await ExecutionBusinessLogin(h);
+        Task<bool> SourcesAreReadOnly() => db.Database.SqlQueryRaw<bool>("""
+            SELECT current_user=session_user AND NOT r.rolsuper AND NOT r.rolbypassrls
+              AND has_table_privilege('public."T_WorkOrder"','SELECT')
+              AND NOT has_table_privilege('public."T_WorkOrder"','INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+              AND NOT has_any_column_privilege('public."T_WorkOrder"','INSERT,UPDATE,REFERENCES')
+              AND NOT has_table_privilege('cp6_engineering_baseline_v1.release_intents','SELECT,INSERT,UPDATE,DELETE')
+              AND NOT has_table_privilege('cp6_engineering_baseline_v1.baselines','SELECT,INSERT,UPDATE,DELETE')
+              AND has_column_privilege('cp6_engineering_baseline_v1.release_intents','payload','SELECT')
+              AND NOT has_column_privilege('cp6_engineering_baseline_v1.baselines','body','SELECT') AS "Value"
+            FROM pg_catalog.pg_roles r WHERE r.rolname=current_user
+            """).SingleAsync();
+        Assert.True(await SourcesAreReadOnly());
+        Assert.Equal(previous, (await h.Db.Database.GetAppliedMigrationsAsync()).Last());
+        var reader = "mes_reader_" + Guid.NewGuid().ToString("N");
+        var journalWriter = "journal_writer_" + Guid.NewGuid().ToString("N");
+        await h.Db.Database.ExecuteSqlRawAsync($"""
+            CREATE ROLE {reader} NOLOGIN;
+            CREATE ROLE {journalWriter} NOLOGIN;
+            GRANT SELECT ON public."T_WorkOrder",cp6_main_owner_v1.operations TO {reader},{journalWriter};
+            GRANT SELECT ON cp6_engineering_baseline_v1.release_intents,cp6_engineering_baseline_v1.baselines TO {reader};
+            GRANT INSERT ON cp6_main_owner_v1.operations TO {journalWriter};
+            """);
+        await h.Db.Database.MigrateAsync();
+        Assert.Equal("20261201070000_MesExecutionIntent", (await h.Db.Database.GetAppliedMigrationsAsync()).Last());
+        Assert.True(await SourcesAreReadOnly());
+        Assert.True(await db.Database.SqlQuery<bool>($"""
+            SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.rolname IN ({reader},{journalWriter})
+              AND (NOT has_table_privilege(r.oid,'cp6_mes_execution_v1.intents','SELECT')
+                OR has_table_privilege(r.oid,'cp6_mes_execution_v1.intents','INSERT')
+                OR has_table_privilege(r.oid,'cp6_mes_execution_v1.closures','INSERT')
+                OR has_function_privilege(r.oid,'cp6_mes_execution_v1.hold(uuid,uuid,text)','EXECUTE')))
+              AND NOT has_schema_privilege('public','cp6_mes_execution_v1','USAGE')
+              AND NOT has_function_privilege('public','cp6_mes_execution_v1.hold(uuid,uuid,text)','EXECUTE') AS "Value"
+            """).SingleAsync());
+
+        // 签发会话后，登记、回放和关闭的 HTTP 请求全部由只读工单的数据库登录承接。
+        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!, settings, requestTimeout: TimeSpan.FromSeconds(90));
+        async Task<ExecutionIntentView> Post(string suffix, object body)
+        {
+            using var request = OperationsRequest(cookies, HttpMethod.Post, "/api/mes/work-orders/execution-intents" + suffix, body);
+            using var response = await host.Send(request);
+            return await DocumentHttpData<ExecutionIntentView>(response);
+        }
+        var registered = await Post("", command);
+        Assert.Equal("PENDING", registered.State);
+        var original = registered.Original!;
+        Assert.Equal(ExecutionBytes(command), original.RequestBytes);
+        var replay = await Post("", command);
+        Assert.Equal(original.Identity, replay.Original!.Identity);
+        Assert.Equal(original.RequestBytes, replay.Original.RequestBytes);
+        var business = h with { Db = db };
+        var owner = ExecutionOwner(business);
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            var lease = await ScopeFence(business).AcquireAsync();
+            var read = await owner.ReadOriginalAsync(db, lease, original.Identity, default);
+            Assert.Equal(original.RequestBytes, read.Original!.RequestBytes);
+            var held = await owner.HoldPendingAsync(db, lease, original.Identity, default);
+            Assert.Equal(original.Identity, held.Identity);
+            await tx.CommitAsync();
+        }
+        var closed = await Post("/close", original.Identity);
+        Assert.Equal("CLOSED", closed.State);
+        Assert.Equal(original.Identity, closed.Original!.Identity);
+        Assert.Equal("CLOSED", (await owner.ReadAsync(command.ExecutionRequestKey, default)).State);
+        Assert.Equal(0, await db.WorkOrders.CountAsync());
     }
 }

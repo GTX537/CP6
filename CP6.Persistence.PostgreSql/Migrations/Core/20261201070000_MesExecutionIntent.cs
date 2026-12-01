@@ -46,8 +46,14 @@ public sealed class MesExecutionIntent : Migration
           LOOP
             EXECUTE pg_catalog.format('GRANT USAGE ON SCHEMA cp6_mes_execution_v1 TO %I',role_name);
             EXECUTE pg_catalog.format('GRANT SELECT ON cp6_mes_execution_v1.intents, cp6_mes_execution_v1.closures TO %I',role_name);
+            -- 从原操作日志追加权和准确工程来源列的读权识别意图写者。旧工单仅供查询预留根。
             IF pg_catalog.has_table_privilege(role_name,'cp6_main_owner_v1.operations','INSERT')
-               AND pg_catalog.has_table_privilege(role_name,'public."T_WorkOrder"','INSERT') THEN
+               AND NOT EXISTS (
+                 SELECT FROM pg_catalog.unnest(ARRAY['environment_id','tenant_id','operation_id','baseline_id','payload','digest']) AS src(col)
+                 WHERE NOT pg_catalog.has_column_privilege(role_name,'cp6_engineering_baseline_v1.release_intents',src.col,'SELECT'))
+               AND NOT EXISTS (
+                 SELECT FROM pg_catalog.unnest(ARRAY['environment_id','tenant_id','baseline_id','digest']) AS src(col)
+                 WHERE NOT pg_catalog.has_column_privilege(role_name,'cp6_engineering_baseline_v1.baselines',src.col,'SELECT')) THEN
               EXECUTE pg_catalog.format('GRANT INSERT ON cp6_mes_execution_v1.intents, cp6_mes_execution_v1.closures TO %I',role_name);
               EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION cp6_mes_execution_v1.hold(uuid,uuid,text) TO %I',role_name);
             END IF;
