@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-09 汇率资料发布与独立恢复批准](../development/evidence/WP11-09/DELIVERY.md)（DONE），核对时间 `2026-12-01T14:38:58.409385+00:00`。
 - [WP05-32 REL用途政策与准确使用授权](../development/evidence/WP05-32/DELIVERY.md)（DONE），核对时间 `2026-12-01T12:38:06.878671+00:00`。
 - [WP08-17 MES原执行意图、原键查询与最终准入参加者](../development/evidence/WP08-17/DELIVERY.md)（DONE），核对时间 `2026-12-01T10:32:21.310633+00:00`。
 - [WP11-03 供应商受益银行版本与秘密披露](../development/evidence/WP11-03/DELIVERY.md)（DONE），核对时间 `2026-12-01T05:49:15.767017+00:00`。

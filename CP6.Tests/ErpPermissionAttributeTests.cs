@@ -83,6 +83,10 @@ public class ErpPermissionAttributeTests
     {
         "CommercialProductUnitController.Command", "CommercialProductUnitController.Close",
         "CurrencyPolicyController.Command", "CurrencyPolicyController.Close", "CurrencyPolicyController.Quantize",
+        "FxPublicationControllerV1.Creation", "FxPublicationControllerV1.Preview", "FxPublicationControllerV1.Resolve",
+        "FxPublicationControllerV1.Draft", "FxPublicationControllerV1.Revise", "FxPublicationControllerV1.Submit",
+        "FxPublicationControllerV1.Review", "FxPublicationControllerV1.Release", "FxPublicationControllerV1.Control",
+        "FxPublicationControllerV1.RequestRestore", "FxPublicationControllerV1.ReviewRestore",
         "OrderController.ExecutePriceCorrectionCommand", "PlateMoldWriteOwnerController.Close",
         "ToolOrderLinkController.Create", "ToolOrderLinkController.Close",
         "UomProfileController.Command", "UomProfileController.Close", "UomProfileController.Convert",
