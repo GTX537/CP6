@@ -1,5 +1,7 @@
 # WP05-12 工程基线冻结、后继与准确发布委托
 
+**R3 已完成候选 114 项和主线 11 项验证。** 系统目录同名 TEMP 的直接用例记为 NOT_RUN，替代证据待总控裁定。见[本轮复核回执](#r3-复核回执)。
+
 **R2 已完成本地验证。** WP05-12 受影响后端合并两树共有 15 个不同用例通过，页面 47/47，类型与构建通过。WP05-19/20 为 19/20，唯一失败已同主线和前一候选逐条对照。来源登录、AC 接续、用时和逐组 TRX 见文末 [R2 复核回执](#r2-复核回执)。
 
 ## R2 实现前不变量
@@ -532,3 +534,64 @@ AC-E02、PG04-A191、PE-ENG-MULTI-OUTPUT-MANIFEST-POS／NEG、PE-ENG-TOOL-OWNER-
 交付报告提交后，由[最终交接核对](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/handoff-r2.json>)记录提交、树、最终分秒、远端主线和分支、PR、工作树与席位；[最终差异统计](<D:/CP6-test-artifacts/WP05-12/exec-20261130T082256Z-r2/handoff-stat.txt>)记录相对主线的完整改动。
 
 WP05-12 READY-FOR-REVIEW
+
+## R3 复核回执
+
+产品和测试提交 `d73f0942191f2da540f7f511611fc59cf6a1eb03`，树 `a3719dc9301c44c07e708b69b01ec313fd885be0`。实际对照为总控 R2 指定的 `8f55afde022f547225af61a8bbbfb482f9be3b8a`，树 `fe5514f453d51917c76c23b9179ae377272799a6`。开工时远端 main 为 `2e3066cd`。R3 的两次本地代码提交在运行候选业务用例前完成，初次主线编译被总控中断，随后在同一快照上完成。两个快照都带根 Directory.Build.props，SDK 10.0.404、Release、PostgreSQL 18。本轮使用模拟业务数据，仅执行定向测试。
+
+候选 114/114，主线 11/11。9 个复核回归分别为 9/9。原卡 15 个定向用例全部在本轮产品树通过。下表每个分组对应一份 TRX，组之间按测试实例去重。编译输入、逐例结果和旧失败出处分别见原件目录中的 probe-inputs.json、trx-index.json、regression-origin.json。
+
+### 不变量和修复
+
+| 验收 | 文件及行 | 组合与观察 |
+| --- | --- | --- |
+| 特权函数的固定名称解析 | 20261130090000_EngineeringBaselineSourceFences.cs 第 49、72 行 | 两个已安装的 SECURITY DEFINER 函数均为 pg_catalog, pg_temp，读取覆盖清单用 pg_catalog.pg_trigger。普通调用会话创建与私有围栏同名的 TEMP 表，读写两种锁均落到真实围栏 OID。系统目录使用安装定义与真实目录回查取证。 |
+| 写者等待由调用方决定 | 同一迁移第 52、86 行 | 写侧直接取 ROW EXCLUSIVE。读侧 SHARE NOWAIT 遇在途写报 40001。六族组件都检验读先到、写先到与重读。真实 FreezeAsync 与六族业务写全部通过。配置撤回先行时无新基线。 |
+| 路由与资源来源的错误优先级 | EngineeringBaselineTechnicalSourcesV1.cs 第 17、63 行。EngineeringRoutingOwnerV1.cs 第 71 行 | 普通及基线调用均先围栏和就绪，再核对象。缺对象且就绪失败两例同为 503。三个资源调用点保留各自的版本解析器及普通路径的调用顺序。 |
+| 修订 CAS 零行 | EngineeringRevisionStoreV1.cs 第 158 行 | 普通修订继续原写入序列。真实冻结后继必须先推进父头，再登记后继原件。故障注入同时验证普通路径及后继的 412，原有并发 CAS 与前滚后的真实后继另有定向覆盖。 |
+| 部门归属 6 项 | WorkCenterOwnerPostgreSqlTests.cs 第 189 行。ReplenishOwnerPostgreSqlTests.cs 第 243 行 | 旧迁移重放替换全库 mapping_validate()。复核第 3 组中，工作中心旧迁移先于币种三例，补充指示旧迁移先于文件三例。两份旧定义都缺这三个对象分支。在各自库里重放，两租户仍同库。事后从原测试实例只读核实，共享库的三个分支均在、两个旧定义各在独立库。详见 post-run-catalogs.json。 |
+| Plate 与工具关联种子 2 项 | PlateMoldSourcePostgreSqlTests.cs 第 191 行。ToolAssociationPostgreSqlTests.cs 第 454 行 | 原异常终止在 ERP/WMS 全租户权限种子的 SaveChanges，复核用例分别运行了 17 分 33 秒和 57 分 39 秒。两个种子实现、SaveChanges 与主线同 blob。本轮把测试输入固定在单例独立库，保留真实种子与断言。两侧 Plate 均为 1 租户、41 项菜单动作、31 项角色动作。工具关联均为 1、190、127。旧场次的具体 PG 等待事件缺原件。 |
+| 工程产品 HTTP 1 项 | EngineeringProductOwnerPostgreSqlTests.cs 第 27 行。AuthenticationStatePostgreSqlTests.cs 中的 AuthenticationApiProcess | 复核超时发生在登录。用例、请求时限和登录辅助代码与主线相同。本轮两侧各单独启动一个 PG 和一个用例，均为 1 租户、1 用户、5 项菜单动作、4 项角色动作。整个用例主线 00:00:10.3143440，候选 00:00:11.7582832。这次对照未重现 15 秒请求超时。未重放历史大组负载。 |
+
+### 主线与候选写入对照
+
+| 场景 | 主线 | 候选 |
+| --- | --- | --- |
+| UOM 原生写者，调用方 lock_timeout=0 | 11.5 秒持锁窗后提交，12634 ms，独立读回 | 同一持锁窗后提交，11775 ms，独立读回 |
+| Space 同一候选站点写真 | 在 Space_Site 上等待，冻结提交后写入并独立读回 | 在 source_guard_site 上等待，冻结提交后写入并独立读回 |
+
+上述四份 TRX 对应 PG 日志均无锁超时消息。候选的 Space 业务用例同时计入六族组。其他来源 Store 在常规事务继续沿用原表锁，owner-paths.json 登记逐文件的 R2 和 R3 来源与锁语句，两个拼接行分别保留 FOR SHARE 和 FOR UPDATE。R3 产品树的差异审查见 scope-review.json。DEV-2 的 WP11-02 差异交集为空。
+
+### 定向计数与 SHA-256
+
+| 原件组 | 通过/执行 | TRX SHA-256 |
+| --- | ---: | --- |
+| candidate-business | 6/6 | `28d558feaccdba027c841e41a43a33ca0a9c72e70c44ca366e29372066ab4c84` |
+| candidate-dept | 6/6 | `3c12252d5651c17660b7358effcb1cee9e2ce3327423258183e390edca2f56bc` |
+| candidate-engineering-http | 1/1 | `73a3cdb8eaaa69a6c9015668f7b65ed218684dbd567e5c6d1799f48f8362c754` |
+| candidate-families | 7/7 | `a384163836970a166f85a2883414c23b2db49f9877182345574cff4741c5572a` |
+| candidate-freeze | 9/9 | `554d1050b55015949131277939b798efe12272c5900ab85e420166f6ef787220` |
+| candidate-originals | 4/4 | `05f2e9f194dac87bd667621d97949c3364d7aa5a1dba2c261621874b39eaa37d` |
+| candidate-plate | 1/1 | `997274f00819921ad6926fc40eeccd3933f6a1ddb87eae638f7470b6540b673f` |
+| candidate-revision-store | 12/12 | `570ae6a06864360eb48f79ea51eb4bdb25521b6354dadc7644805460f4a6db09` |
+| candidate-routing-store | 14/14 | `71f2d75899c9895a63d20246a44bb6e6e968152061788c3cdbf2f34ce9dd372d` |
+| candidate-site-store | 16/16 | `33d9145a6668751ca62576506e9ed67b3990723d995a494c1b990b101092528b` |
+| candidate-source-order | 7/7 | `9c6de38a0a86cceba6e48dd060078d2d2bd6f3c3b1969738979ddcf57bf82cfd` |
+| candidate-tool-seed | 1/1 | `d945fe0f09f6cfe13bf42ba506fdf161ed3ea7e06c13a5db233aee3ccd5dca76` |
+| candidate-uom-store | 28/28 | `88db164fc372655183be86469277ac15e3f170087d5bb67a13cc0b8a7ef2bbbd` |
+| candidate-uom-wait | 1/1 | `68d6630b6d3a3069dec3be0af3a492c75f61b95ebf990759ab6c3afd17fe23b6` |
+| candidate-upgrade | 1/1 | `b54305029cb7cfe4c71f7a56847e11f821d3c673e5f5e179b6415a5e9aee4ced` |
+| main-dept | 6/6 | `a3f1bf8061418f120cbee6e73cf65824cc40ae5308a7e45ed206a2538480c328` |
+| main-engineering-http | 1/1 | `b5d11753cb2fa9c2dc4509ff1476b4d3e24df455c4a87007bfe464de78c7454f` |
+| main-plate | 1/1 | `00155d01e4489c8bda1e1a733d41234dfd5f5128838f33b68a98e8a19550ca9a` |
+| main-space | 1/1 | `7254e509968bbc67307be25fbbad4689fb7ccb6137820b090f1c8ad776a548aa` |
+| main-tool-seed | 1/1 | `92f61b784e99266a50fa898b683a17b57bac10b50a93cbf6dc608482adcabc95` |
+| main-uom-wait | 1/1 | `7056f73036967572b22a6d360e6ce4915d95bd6408535711d0c9387b645cf378` |
+
+原件目录为 `D:/CP6-test-artifacts/WP05-12/exec-20261201T031723Z-r3`。对照和候选的分组、端口、代码树、命令及起止时间记录在各组 run.json。9 项原断言逐例核对见 original-assertions.json。C 盘快照、编译目录及 21 个隔离 PG 已回收。DEV-1 保留，分支仅本地提交。内部制造大原件跨 OA 上限仍为 NOT_RUN，接续 Main ITER/OA 大原件准确引用/分包协议。原 AC 其余出口沿用本报告前文。
+
+截至汇总原件的保守累计用时 40,839 秒（上轮 35,193 秒、本轮 5,646 秒，自 03:17:23 UTC 起连续计入）。最终提交和远端回读后的秒数见 handoff-r3.json。
+
+**未闭合场景**　系统目录同名 TEMP 表直接调用为 NOT_RUN。已运行的是普通登录下与真实私有围栏同名的 TEMP 表，配合两份已安装函数的目录与查找路径核验。该组合的替代验收待总控裁定。
+
+WP05-12 BLOCKED: 系统目录同名 TEMP 表直接用例未运行，替代证据待总控裁定
