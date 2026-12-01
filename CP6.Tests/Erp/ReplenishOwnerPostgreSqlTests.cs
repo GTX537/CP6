@@ -239,7 +239,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Replenish_owner_catalog_migration_preserves_existing_action_and_never_grants_roles()
     {
-        await using var h = await Seed(); await GrantReplenish(h); await using var other = await Seed();
+        // 补充指示旧迁移会替换整个部门映射函数，两个租户共用本例的独立数据库。
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database); await GrantReplenish(h); await using var other = await SeedForDatabase(database);
         var id = await h.Db.Sys_MenuActions.Where(a => a.MenuId == 423 && a.ActionCode == "query").Select(a => a.Id).SingleAsync();
         var migration = new CP6.Persistence.PostgreSql.Migrations.Core.ReplenishDepartmentOwnerV1();
         foreach (var operation in migration.UpOperations.Cast<Microsoft.EntityFrameworkCore.Migrations.Operations.SqlOperation>())

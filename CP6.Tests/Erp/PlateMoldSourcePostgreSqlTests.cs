@@ -187,7 +187,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Plate_tool_source_HTTP_current_history_no_store_and_catalog_without_automatic_query_grant()
     {
-        await using var h = await Seed(); var authority = await GrantPlateSource(h); var id = await SeedPlate(h);
+        // 权限种子遍历库内全部租户，本例固定其输入，避免带入其他用例积累的租户。
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database); var authority = await GrantPlateSource(h); var id = await SeedPlate(h);
         CP6.WebApi.Seed.ErpPermissionSeed.EnsureSeeded(h.Db); h.Db.ChangeTracker.Clear();
         Assert.False(await h.Db.Sys_RoleActions.AnyAsync(r=>r.RoleId==1 && r.MenuId==215 && r.ActionCode=="query"));
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!); var cookies = await Login(host,h);

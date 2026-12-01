@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
+using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -8,6 +11,109 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0512_source_functions_use_the_installed_catalog_and_guard_with_a_same_named_temp_table()
+    {
+        await using var h = await Seed();
+        var role = "eng_temp_" + Guid.NewGuid().ToString("N");
+        var password = Guid.NewGuid().ToString("N");
+        await h.Db.Database.ExecuteSqlRawAsync($"""
+            CREATE ROLE {role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
+            GRANT USAGE ON SCHEMA cp6_engineering_baseline_v1,main_bp TO {role};
+            GRANT EXECUTE ON FUNCTION cp6_engineering_baseline_v1.hold_source(text) TO {role};
+            GRANT INSERT(tenant_id,legal_entity_key,label,enabled,revision,norm_version,coverage_complete) ON main_bp.scopes TO {role};
+            GRANT SELECT(tenant_id) ON main_bp.use_writer_scopes TO {role};
+            """);
+        await using var caller = ReviewLoginContext(h, role, password);
+        await using var tx = await caller.Database.BeginTransactionAsync();
+        Assert.Equal(2, await caller.Database.SqlQueryRaw<int>("""
+            SELECT count(*)::int AS "Value" FROM pg_catalog.pg_proc
+            WHERE oid IN ('cp6_engineering_baseline_v1.hold_source(text)'::pg_catalog.regprocedure,
+                          'cp6_engineering_baseline_v1.source_before_write()'::pg_catalog.regprocedure)
+              AND prosecdef AND proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+              AND (proname <> 'hold_source' OR prosrc LIKE '%FROM pg_catalog.pg_trigger %')
+            """).SingleAsync());
+        await caller.Database.ExecuteSqlRawAsync("CREATE TEMP TABLE source_guard_legal_scope (marker int) ON COMMIT DROP");
+        await caller.Database.ExecuteSqlRawAsync("SELECT cp6_engineering_baseline_v1.hold_source('legal_scope')");
+        var key = Guid.NewGuid().ToString("N");
+        await caller.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO main_bp.scopes(tenant_id,legal_entity_key,label,enabled,revision,norm_version,coverage_complete)
+            VALUES({h.Tenant},{key},'模拟主体',true,1,'1',true)
+            """);
+        Assert.Equal(2, await caller.Database.SqlQueryRaw<int>("""
+            SELECT count(*)::int AS "Value" FROM pg_catalog.pg_locks
+            WHERE pid=pg_catalog.pg_backend_pid() AND granted AND mode IN ('ShareLock','RowExclusiveLock')
+              AND relation='cp6_engineering_baseline_v1.source_guard_legal_scope'::pg_catalog.regclass
+            """).SingleAsync());
+        await tx.RollbackAsync();
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Wp0512_routing_source_checks_store_before_missing_object(bool baseline)
+    {
+        await using var h = await Seed();
+        var parent = await RoutingParent(h);
+        var reference = new EngineeringSourceRefV1(EngineeringRoutingValuesV1.Owner, Guid.NewGuid(), "1", new string('a', 64));
+        var authority = RoutingAuthority(h);
+        var owner = new EngineeringRoutingOwnerV1(h.Db, authority);
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            authority.ExecuteAsync(OperationsOwnerV1.EngineeringRouting, "query", false, async (access, ct) =>
+            {
+                // 本次事务结束时回滚模拟的就绪故障。
+                await h.Db.Database.ExecuteSqlRawAsync("ALTER TABLE cp6_engineering_routing_v1.versions DISABLE TRIGGER routing_validate", ct);
+                if (baseline) await EngineeringBaselineSourceFenceV1.Begin(h.Db, ct);
+                return await owner.Source(access, reference, parent.Reference.Id, parent.Draft.ProductRef, false, ct);
+            }));
+        Assert.Equal(("ROUTING_STORE_UNAVAILABLE", 503), (error.Message, error.Status));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0512_revision_zero_row_CAS_is_decided_by_the_frozen_successor_only()
+    {
+        var hook = new ToolAssociationSqlHook();
+        await using var h = await Seed(hook);
+        var before = await BomParent(h);
+        foreach (var successor in new[] { false, true })
+        {
+            await using var transaction = await h.Db.Database.BeginTransactionAsync();
+            if (successor) await EngineeringBaselineSourceFenceV1.Begin(h.Db, default);
+            var store = new EngineeringRevisionStoreV1(h.Db);
+            await store.Fence(true, default);
+            var sawUpdate = false;
+            var beforeInsert = new IOException("记录普通修订进入下一步");
+            hook.Before = command =>
+            {
+                if (command.CommandText.StartsWith("UPDATE cp6_engineering_revision_v1.heads", StringComparison.Ordinal))
+                {
+                    command.CommandText += " AND FALSE";
+                    sawUpdate = true;
+                }
+                if (command.CommandText.StartsWith("INSERT INTO cp6_engineering_revision_v1.working_versions", StringComparison.Ordinal))
+                    throw beforeInsert;
+                return Task.CompletedTask;
+            };
+            try
+            {
+                var error = await Record.ExceptionAsync(() => store.Append(before.Reference.Id, h.User, before.Draft, "确认语义",
+                    long.Parse(before.Reference.Version), before.Etag, null, null, null, default, allowFrozenSuccessor: successor));
+                Assert.True(sawUpdate);
+                if (successor)
+                {
+                    var conflict = Assert.IsType<OrderPriceCorrectionException>(error);
+                    Assert.Equal(("ENGINEERING_WORKING_VERSION_CHANGED", 412), (conflict.Message, conflict.Status));
+                }
+                else Assert.Same(beforeInsert, error);
+            }
+            finally
+            {
+                hook.Before = null;
+                await transaction.RollbackAsync();
+            }
+        }
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Wp0512_source_readers_share_and_raw_writers_wait_or_precede_a_full_transaction_retry()
     {

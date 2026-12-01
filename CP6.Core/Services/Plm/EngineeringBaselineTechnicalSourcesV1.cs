@@ -14,18 +14,24 @@ namespace CP6.Core.Services.Plm;
 internal static class EngineeringBaselineTechnicalSourcesV1
 {
     private sealed record RoutingOriginal(byte[] Body, string Digest);
-    internal static async Task<EngineeringRoutingSnapshotV1> Routing(CP6Context db, Guid id, long version, CancellationToken ct)
+    internal static async Task<EngineeringRoutingSnapshotV1> Routing(CP6Context db, OperationsAccessV1 access,
+        EngineeringSourceRefV1 reference, CancellationToken ct)
     {
-        if (!await EngineeringBaselineSourceFenceV1.Hold(db, "routing", ct))
+        var id = reference.Id;
+        if (!EngineeringBaselineSourceFenceV1.Active(db))
         {
             var store = new EngineeringRoutingStoreV1(db);
             await store.Fence(false, ct);
-            return await store.Read(id, version, ct);
+            await access.RequireEngineeringRouting(id, ct);
+            return await store.Read(id, Revision(reference.Version), ct);
         }
+        await new EngineeringRevisionStoreV1(db).Fence(false, ct);
+        await EngineeringBaselineSourceFenceV1.Hold(db, "routing", ct);
         if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_engineering_routing_v1.ready() AS \"Value\"").SingleAsync(ct))
             throw Error("ROUTING_STORE_UNAVAILABLE", 503);
+        await access.RequireEngineeringRouting(id, ct);
+        var selected = Revision(reference.Version);
         var head = await EngineeringRoutingStoreV1.Heads(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
-        var selected = version;
         var raw = await db.Database.SqlQuery<RoutingOriginal>($"""
             SELECT body_bytes AS "Body",body_digest AS "Digest" FROM cp6_engineering_routing_v1.versions
             WHERE tenant_id={db.CurrentTenantId} AND routing_id={id} AND revision={selected}

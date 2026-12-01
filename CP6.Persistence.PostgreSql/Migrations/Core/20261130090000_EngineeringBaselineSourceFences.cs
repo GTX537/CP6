@@ -46,68 +46,56 @@ public sealed class EngineeringBaselineSourceFences : Migration
         """;
 
     protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql($$"""
-        CREATE FUNCTION cp6_engineering_baseline_v1.source_before_write() RETURNS trigger
-        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-        DECLARE target text:=format('cp6_engineering_baseline_v1.%I','source_guard_'||TG_ARGV[0]);
-                previous_timeout text;
+        CREATE FUNCTION cp6_engineering_baseline_v1.source_before_write() RETURNS pg_catalog.trigger
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
         BEGIN
-          -- 写者彼此相容；只有发生竞争时才检查是否正从本事务的读锁升级。
-          BEGIN
-            EXECUTE 'LOCK TABLE '||target||' IN ROW EXCLUSIVE MODE NOWAIT';
-            RETURN NULL;
-          EXCEPTION WHEN lock_not_available THEN
-            IF EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation'
-                AND relation=target::regclass AND mode='ShareLock' AND granted) THEN
-              RAISE EXCEPTION 'ENGINEERING_BASELINE_SOURCE_BUSY' USING ERRCODE='40001';
-            END IF;
-          END;
-          previous_timeout:=current_setting('lock_timeout');
-          IF previous_timeout='0' THEN PERFORM set_config('lock_timeout','10s',true); END IF;
-          EXECUTE 'LOCK TABLE '||target||' IN ROW EXCLUSIVE MODE';
-          IF previous_timeout='0' THEN PERFORM set_config('lock_timeout',previous_timeout,true); END IF;
+          -- 写者彼此相容，遇到冻结读者时沿用调用事务自己的等待策略。
+          EXECUTE pg_catalog.format('LOCK TABLE cp6_engineering_baseline_v1.%I IN ROW EXCLUSIVE MODE',
+              pg_catalog.concat('source_guard_',TG_ARGV[0]));
           RETURN NULL;
         END $fn$;
         REVOKE ALL ON FUNCTION cp6_engineering_baseline_v1.source_before_write() FROM PUBLIC;
 
         DO $install$ DECLARE target record; BEGIN
           FOR target IN SELECT DISTINCT source FROM ({{Sources}}) g(source,ns,tables) LOOP
-            EXECUTE format('CREATE TABLE cp6_engineering_baseline_v1.%I ()','source_guard_'||target.source);
-            EXECUTE format('REVOKE ALL ON cp6_engineering_baseline_v1.%I FROM PUBLIC','source_guard_'||target.source);
+            EXECUTE pg_catalog.format('CREATE TABLE cp6_engineering_baseline_v1.%I ()','source_guard_'||target.source);
+            EXECUTE pg_catalog.format('REVOKE ALL ON cp6_engineering_baseline_v1.%I FROM PUBLIC','source_guard_'||target.source);
           END LOOP;
           FOR target IN SELECT g.source,g.ns,t.tbl FROM ({{Sources}}) g(source,ns,tables)
-            CROSS JOIN LATERAL unnest(g.tables) t(tbl)
+            CROSS JOIN LATERAL pg_catalog.unnest(g.tables) t(tbl)
           LOOP
-            EXECUTE format('CREATE TRIGGER zz_engineering_baseline_source BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON %I.%I
+            EXECUTE pg_catalog.format('CREATE TRIGGER zz_engineering_baseline_source BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON %I.%I
               FOR EACH STATEMENT EXECUTE FUNCTION cp6_engineering_baseline_v1.source_before_write(%L)',target.ns,target.tbl,target.source);
           END LOOP;
         END $install$;
 
-        CREATE FUNCTION cp6_engineering_baseline_v1.hold_source(requested text) RETURNS void
-        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $fn$
-        DECLARE covered boolean;
+        CREATE FUNCTION cp6_engineering_baseline_v1.hold_source(requested pg_catalog.text) RETURNS pg_catalog.void
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+        DECLARE covered pg_catalog.bool;
         BEGIN
-          SELECT bool_and(EXISTS(SELECT FROM pg_trigger t
-              WHERE t.tgrelid=to_regclass(format('%I.%I',g.ns,n.tbl))
+          SELECT pg_catalog.bool_and(EXISTS(SELECT FROM pg_catalog.pg_trigger t
+              WHERE t.tgrelid=pg_catalog.to_regclass(pg_catalog.format('%I.%I',g.ns,n.tbl))
                 AND t.tgname='zz_engineering_baseline_source'
-                AND t.tgfoid='cp6_engineering_baseline_v1.source_before_write()'::regprocedure
+                AND t.tgfoid='cp6_engineering_baseline_v1.source_before_write()'::pg_catalog.regprocedure
                 AND t.tgtype=62 AND t.tgenabled IN ('O','A') AND t.tgqual IS NULL AND t.tgnargs=1
-                AND t.tgargs=(convert_to(requested,'UTF8')||decode('00','hex'))))
-            INTO covered FROM ({{Sources}}) g(source,ns,tables) CROSS JOIN LATERAL unnest(g.tables) n(tbl)
+                AND t.tgargs=pg_catalog.byteacat(pg_catalog.convert_to(requested,'UTF8'),pg_catalog.decode('00','hex'))))
+            INTO covered FROM ({{Sources}}) g(source,ns,tables) CROSS JOIN LATERAL pg_catalog.unnest(g.tables) n(tbl)
             WHERE g.source=requested;
           IF covered IS DISTINCT FROM true THEN RAISE EXCEPTION 'ENGINEERING_BASELINE_SOURCE_FENCE_UNAVAILABLE'; END IF;
           -- 白名单先于标识符引用检查。SHARE 允许并行读；遇到在途写者整笔回滚，按原键重试。
-          EXECUTE format('LOCK TABLE cp6_engineering_baseline_v1.%I IN SHARE MODE NOWAIT','source_guard_'||requested);
+          EXECUTE pg_catalog.format('LOCK TABLE cp6_engineering_baseline_v1.%I IN SHARE MODE NOWAIT',
+              pg_catalog.concat('source_guard_',requested));
         EXCEPTION WHEN lock_not_available THEN
           RAISE EXCEPTION 'ENGINEERING_BASELINE_SOURCE_BUSY' USING ERRCODE='40001';
         END $fn$;
-        REVOKE ALL ON FUNCTION cp6_engineering_baseline_v1.hold_source(text) FROM PUBLIC;
+        REVOKE ALL ON FUNCTION cp6_engineering_baseline_v1.hold_source(pg_catalog.text) FROM PUBLIC;
         -- 仅复制已显式获得基线读许可的角色。函数只锁私有空表；不授来源表和空表的直接权限。
         DO $grant$ DECLARE recipient record; BEGIN
-          FOR recipient IN SELECT DISTINCT r.rolname FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
-            JOIN pg_roles r ON r.oid=a.grantee WHERE c.oid='cp6_engineering_baseline_v1.baselines'::regclass
+          FOR recipient IN SELECT DISTINCT r.rolname FROM pg_catalog.pg_class c CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a
+            JOIN pg_catalog.pg_roles r ON r.oid=a.grantee WHERE c.oid='cp6_engineering_baseline_v1.baselines'::pg_catalog.regclass
               AND a.privilege_type='SELECT' AND a.grantee<>c.relowner
           LOOP
-            EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_engineering_baseline_v1.hold_source(text) TO %I',recipient.rolname);
+            EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION cp6_engineering_baseline_v1.hold_source(pg_catalog.text) TO %I',recipient.rolname);
           END LOOP;
         END $grant$;
         """);

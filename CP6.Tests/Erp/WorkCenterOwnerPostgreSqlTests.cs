@@ -185,8 +185,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Work_center_owner_native_binding_rejects_foreign_uuid_and_forward_catalog_never_grants_roles()
     {
-        await using var h = await Seed(); await GrantCost(h); await SeedCost(h); var admin = await MappingAdmin(h);
-        await using var foreign = await Seed(); await SeedCost(foreign); var id = await foreign.Db.WorkCenters.Select(x => x.Id).SingleAsync();
+        // 重放旧迁移会替换整个部门映射函数，两个租户共用本例的独立数据库。
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database); await GrantCost(h); await SeedCost(h); var admin = await MappingAdmin(h);
+        await using var foreign = await SeedForDatabase(database); await SeedCost(foreign); var id = await foreign.Db.WorkCenters.Select(x => x.Id).SingleAsync();
         var error = await Assert.ThrowsAsync<PostgresException>(() => h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_operations_owner_v1.department_mappings(id,tenant_id,object_kind,object_id,department_id,enabled)
             VALUES({Guid.NewGuid()},{h.Tenant},'work-center',{id},{admin.Child},true)

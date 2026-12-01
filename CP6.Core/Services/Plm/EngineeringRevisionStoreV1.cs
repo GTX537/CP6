@@ -154,7 +154,8 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
                 UPDATE cp6_engineering_revision_v1.heads SET revision={next},product_id={productId}
                 WHERE tenant_id={db.CurrentTenantId} AND revision_id={id} AND revision={expected.Value}
                 """, ct);
-            if (advanced != 1) throw Error("ENGINEERING_WORKING_VERSION_CHANGED", 412);
+            // 后继使用基线来源围栏，必须确认父头已推进才能登记后继原件。
+            if (allowFrozenSuccessor && advanced != 1) throw Error("ENGINEERING_WORKING_VERSION_CHANGED", 412);
         }
         var bytes = Encode(value); var digest = Digest(bytes);
         if (bytes.Length > 8388608) throw Error("ENGINEERING_WORKING_SIZE_LIMIT", 400);
