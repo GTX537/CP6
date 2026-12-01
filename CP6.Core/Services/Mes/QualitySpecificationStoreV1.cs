@@ -42,7 +42,7 @@ internal sealed class QualitySpecificationStoreV1(CP6Context db, Guid environmen
         Transaction(false);
         // All native source readers and controls use the same transaction-held gate. The
         // original Main authorization gate precedes this gate, including engineering callers.
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "quality", write
             ? "LOCK TABLE cp6_quality_specification_v1.heads,cp6_quality_specification_v1.versions,cp6_quality_specification_v1.controls,cp6_quality_specification_v1.records IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_quality_specification_v1.heads,cp6_quality_specification_v1.versions,cp6_quality_specification_v1.controls,cp6_quality_specification_v1.records IN SHARE MODE", ct);
         if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_quality_specification_v1.ready() AS \"Value\"").SingleAsync(ct)) throw Error("QUALITY_SPEC_STORE_UNAVAILABLE", 503);

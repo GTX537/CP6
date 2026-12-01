@@ -17,21 +17,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static IterationReviewOwnerV1 IterationReviews(Harness h,ContentStore files)
     {
         var authority=CandidateAuthority(h);var iterations=Iterations(h,files);
-        var checks=new EngineeringSourceCheckService(h.Db,authority,Documents(h,files),Specifications(h,files));
+        var checks=new EngineeringSourceCheckService(h.Db,authority,Documents(h,files),Specifications(h,files),Outputs(h,files));
         return new(h.Db,authority,ScopeFence(h),iterations,new(h.Db,authority,iterations,checks,ScopeFence(h)));
     }
     private sealed record IterationReviewFixture(ContentStore Files,IterationFixture Iteration,EngineeringCheckViewV1 Check,
         IterationCandidateService Candidates,IterationCandidateCommandV1 Candidate,IterationReviewContextV1 Context,Guid Principal);
-    private async Task<IterationReviewFixture> IterationReviewSetup(Harness h,int count=2,Func<IterationFixture,Task>? beforeCheck=null,string rejectDisposition="RETURN",Guid? additionalProjectMember=null,bool configurePolicy=true)
+    private async Task<IterationReviewFixture> IterationReviewSetup(Harness h,int count=2,Func<IterationFixture,Task>? beforeCheck=null,string rejectDisposition="RETURN",Guid? additionalProjectMember=null,bool configurePolicy=true, CheckFixture? source=null)
     {
-        var f=await CheckSetup(h);var checkAuthority=CandidateAuthority(h);
-        var checks=new EngineeringSourceCheckService(h.Db,checkAuthority,Documents(h,f.Files),Specifications(h,f.Files));
+        var f=source ?? await CheckSetup(h);var checkAuthority=CandidateAuthority(h);
+        var checks=new EngineeringSourceCheckService(h.Db,checkAuthority,Documents(h,f.Files),Specifications(h,f.Files),Outputs(h,f.Files));
         var revision=await new EngineeringRevisionOwnerV1(h.Db,checkAuthority,Documents(h,f.Files),Specifications(h,f.Files)).ReadAsync(f.Command.Revision.Id,null);
         var iteration=await IterationSetup(h,f.Files,revision.Draft.ProductRef,reuseBinding:true,additionalProjectMember:additionalProjectMember);
         foreach(var action in new[]{"candidate-write","review-policy","review-submit","review-decide"})await EngineeringAction(h,"plm-engineering-iteration",action);
         if(beforeCheck!=null)await beforeCheck(iteration);
         // Check only after all native inputs and permission registrations are established.
-        var checkResult=await checks.CheckAsync(f.Command);var check=await checks.ReadAsync(checkResult.CheckRunId);Assert.Equal("PASS",check.Original.State);
+        var input = f.ConfirmAfterGrants == null ? f.Command : await f.ConfirmAfterGrants();
+        var checkResult=await checks.CheckAsync(input);var check=await checks.ReadAsync(checkResult.CheckRunId);Assert.True(check.Original.State == "PASS", string.Join("\n", check.Original.Items.Where(row => row.State is "BLOCK" or "UNKNOWN")));
         var iterations=Iterations(h,f.Files);var work=await IterationWrite(iterations,IterationChange(iteration.Iteration,"SAVE_TASK") with{Task=IterationTask(h,iteration.Reviewer)});
         work=await IterationWrite(iterations,IterationChange(work,"START"));iteration=iteration with{Iteration=work};
         var candidates=new IterationCandidateService(h.Db,checkAuthority,iterations,checks,ScopeFence(h));
@@ -39,6 +40,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             "准确原生方案","完整批准来源和差异","原始限制保持不变",check.Reference,null,"ADOPT_CURRENT","","Create exact review candidate");
         for(var i=0;i<count;i++)await candidates.CommandAsync(c with{OperationId=Guid.NewGuid(),CandidateId=Guid.NewGuid(),Title="方案 "+i});
         var o=IterationReviews(h,f.Files);var context=await o.ContextAsync(work.Reference.Id);
+        if (source?.ConfirmAfterGrants != null && Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT") is { } evidenceRoot)
+        {
+            var member = IterationReviewMappingV1.Member(Assert.Single(context.Candidates));
+            await File.WriteAllBytesAsync(Path.Combine(evidenceRoot, $"freeze-preview-{check.Reference.Id}.json"),
+                IterationReviewCanonicalV1.Bytes(new { sourceCheck = check.Reference, checkBytes = Encoding.UTF8.GetByteCount(check.OriginalJson),
+                    technicalRefBytes = member.TechnicalReference.ByteLength, aggregateMemberBytes = IterationReviewCanonicalV1.Bytes(member).Length,
+                    operationCount = input.Operations!.Length, outputRelations = input.OutputRelations }));
+        }
         var at=DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         if (configurePolicy)
             await o.PolicyAsync(work.Reference.Id,context.Etag,new(Guid.NewGuid(),"ENABLED",[new("TECHNICAL","Review complete candidate set and accurate original inputs",72,1)],rejectDisposition,true,at.AddHours(-1),at.AddDays(1),"Assigned independent project reviewer"));

@@ -14,7 +14,7 @@ internal sealed class EngineeringSourceCheckStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty || db.Database.CurrentTransaction == null)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_engineering_check_v1.runs IN SHARE ROW EXCLUSIVE MODE", ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "source_check", "LOCK TABLE cp6_engineering_check_v1.runs IN SHARE ROW EXCLUSIVE MODE", ct);
         fenced = db.Database.CurrentTransaction;
     }
     private void Ready()

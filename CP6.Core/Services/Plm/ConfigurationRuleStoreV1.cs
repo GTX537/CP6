@@ -25,7 +25,7 @@ internal sealed class ConfigurationRuleStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write ? "LOCK TABLE cp6_configuration_rule_v1.heads,cp6_configuration_rule_v1.versions IN SHARE ROW EXCLUSIVE MODE"
+        await EngineeringBaselineSourceFenceV1.Lock(db, "configuration", write ? "LOCK TABLE cp6_configuration_rule_v1.heads,cp6_configuration_rule_v1.versions IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_configuration_rule_v1.heads,cp6_configuration_rule_v1.versions IN SHARE MODE", ct);
         fenced = db.Database.CurrentTransaction;
     }

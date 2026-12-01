@@ -31,9 +31,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static EngineeringOutputRelationsOwnerV1 Outputs(Harness h,ContentStore files)=>new(h.Db,OutputAuthority(h),ScopeFence(h),new("DEMO"),Documents(h,files),Specifications(h,files),
         new CP6.Core.Services.Wms.OperationalCatalogueEvidenceAdapter(h.Db,OutputAuthority(h),"MAIN_NATIVE_V1"));
     private sealed record OutputFixture(QualityFixture Quality,EngineeringOutputRelationsCommandV1 Create,EngineeringManufacturingSnapshotV1 Manufacturing,ConfigurationRuleSnapshotV1 Policy);
-    private async Task<OutputFixture> OutputSetup(Harness h, Func<EngineeringRevisionSnapshotV1, RoutingOperationV1, Task<RoutingOperationV1>>? configureStep = null)
+    private async Task<OutputFixture> OutputSetup(Harness h, Func<EngineeringRevisionSnapshotV1, RoutingOperationV1, Task<RoutingOperationV1>>? configureStep = null, bool singleOperation = false, bool singleOutput = false)
     {
-        var f=await QualitySetup(h);var mainSpec=await QualityApprove(h,f);var inputProduct=await MakeEngineering(h);
+        var f=await QualitySetup(h,sourceOnly:singleOutput);var mainSpec=await QualityApprove(h,f);var inputProduct=await MakeEngineering(h);
         var inputSpec=await QualityApprove(h,f with{Create=f.Create with{OperationId=Guid.NewGuid(),SpecificationId=Guid.NewGuid(),Body=f.Create.Body! with{Product=inputProduct.Reference,Name="Independent input material specification"}}});
         foreach(var key in new[]{"plm-engineering-output-relations","plm-engineering-manufacturing","plm-engineering-bom","plm-engineering-routing"})
         {
@@ -48,29 +48,38 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var create=await NewConfiguration(rules,product.Reference);create=create with{Body=create.Body! with{Scope=EngineeringSourceCheckValuesV1.PolicyScope,
             EngineeringChecks=new("engineering-check-policy/1",product.Product.Category,"INTERNAL","APPLIES","Internal exact manufacturing",
                 EngineeringSourceCheckValuesV1.Kinds.Select(k=>new EngineeringCompositionPolicyV1(k,"APPLIES",1,"Required native composition")).ToArray())}};
+        var options = ValidOptions();
+        if (singleOutput)
+        {
+            options = [new("Finish", "STRING", Text: "Black")];
+            create = create with { Body = create.Body with { Name = "工作中心单色作业", Definitions = [new("Finish", "STRING", true, false, options)], Constraints = [] } };
+        }
         await rules.CommandAsync(create);var policy=await rules.ReadAsync(create.RuleId,null);policy=await Step(rules,await Step(rules,policy,"SUBMIT"),"APPROVE");
         var revisions=new EngineeringRevisionOwnerV1(h.Db,OutputAuthority(h),Documents(h,f.Files),Specifications(h,f.Files));
         var parent=await revisions.ReadAsync(f.Document.Body.RevisionOrigin.Id,null);
-        await revisions.CommandAsync(PatchRevision(parent,new EngineeringDraftPatchV1{Op="SET_CONFIGURATION",Configuration=new(ValidOptions(),"APPLIES","Approved exact configuration",policy.Reference)},
+        await revisions.CommandAsync(PatchRevision(parent,new EngineeringDraftPatchV1{Op="SET_CONFIGURATION",Configuration=new(options,"APPLIES","Approved exact configuration",policy.Reference)},
             new EngineeringDraftPatchV1{Op="UPSERT_COMPONENT",Component=new(Guid.NewGuid(),"DOCUMENT","standard",0,"APPLIES","","",f.Document.Reference)},
             new EngineeringDraftPatchV1{Op="UPSERT_COMPONENT",Component=new(Guid.NewGuid(),"QUALITY_SPEC","quality",1,"APPLIES","","",mainSpec.Version.Reference)}));
         parent=await revisions.ReadAsync(parent.Reference.Id,null);var site=f.Create.Body!.Site;
         var route=RoutingCreate(parent);var first=route.Body.Operations[0];
         if (configureStep != null) first = await configureStep(parent, first);
-        route=route with{Body=route.Body with{SiteRef=site,Operations=[first,first with{OccurrenceId=Guid.NewGuid(),SemanticOrder=20,DependsOn=[first.OccurrenceId]}]}};
+        route=route with{Body=route.Body with{SiteRef=site,Operations=singleOperation ? [first] : [first,first with{OccurrenceId=Guid.NewGuid(),SemanticOrder=20,DependsOn=[first.OccurrenceId]}]}};
         await Routings(h).CommandAsync(route);var routing=await Routings(h).ReadAsync(route.RoutingId);
         var eb=BomCreate(parent);eb=eb with{Body=eb.Body with{SiteRef=site,Occurrences=[eb.Body.Occurrences[0] with{ItemRef=new(inputProduct.Reference.Owner,inputProduct.Reference.Id,inputProduct.Reference.Version,inputProduct.Reference.Digest),UnitRef=unit.Reference}]}};
+        var row=eb.Body.Occurrences[0];
+        if (singleOperation) eb = eb with { Body = eb.Body with { Occurrences = [] } };
         await Boms(h).CommandAsync(eb);var ebom=await Boms(h).ReadAsync(eb.BomId);
-        var mb=BomCreate(parent);var row=eb.Body.Occurrences[0];mb=mb with{Body=mb.Body with{Kind="MBOM",SiteRef=site,RoutingRef=routing.Reference,Occurrences=[row,row with{OccurrenceId=Guid.NewGuid(),Path="right",SemanticOrder=20}]}};
+        var mb=BomCreate(parent);mb=mb with{Body=mb.Body with{Kind="MBOM",SiteRef=site,RoutingRef=routing.Reference,Occurrences=singleOperation ? [] : [row,row with{OccurrenceId=Guid.NewGuid(),Path="right",SemanticOrder=20}]}};
         await Boms(h).CommandAsync(mb);var mbom=await Boms(h).ReadAsync(mb.BomId);var ids=mbom.Body.Occurrences.Select(x=>x.OccurrenceId).ToArray();
-        var outputs=routing.Body.Operations.Select(op=>new ManufacturingOutputV1(Guid.NewGuid(),"PRIMARY","Repeated product",product.Reference,op.OccurrenceId,ids,[],parent.Draft.Configuration!.Reference,
+        var generatingSteps = singleOperation && !singleOutput ? new[] { first, first } : routing.Body.Operations;
+        var outputs=generatingSteps.Select(op=>new ManufacturingOutputV1(Guid.NewGuid(),"PRIMARY","Repeated product",product.Reference,op.OccurrenceId,ids,[],parent.Draft.Configuration!.Reference,
             "FIXED_RATIO","1.00000000000000001",null,null,unit.Reference,"3",unit.Reference,"Per input batch","Own specification","Approved relationship document","","No production disposition")).ToArray();
         var manufacturing=new EngineeringManufacturingCommandV1(Guid.NewGuid(),Guid.NewGuid(),"CREATE",null,null,
             new("Exact manufacturing",parent.Reference,product.Reference,parent.Draft.Configuration!.Reference,ebom.Reference,mbom.Reference,routing.Reference,site,
-                [new(Guid.NewGuid(),"MAP",ebom.Body.Occurrences.Select(x=>x.OccurrenceId).ToArray(),ids,routing.Body.Operations.Select(x=>x.OccurrenceId).ToArray(),"Split exact input positions","Exact rational quantity basis")],outputs),"Author native complete relationship");
+                singleOperation ? [] : [new(Guid.NewGuid(),"MAP",ebom.Body.Occurrences.Select(x=>x.OccurrenceId).ToArray(),ids,routing.Body.Operations.Select(x=>x.OccurrenceId).ToArray(),"Split exact input positions","Exact rational quantity basis")],outputs),"Author native complete relationship");
         await Manufacturing(h).CommandAsync(manufacturing);var native=await Manufacturing(h).ReadAsync(manufacturing.ManufacturingId);
         var body=new EngineeringOutputRelationsBodyV1("Complete outputs",native.Reference,ids.Select(x=>new OutputInputProofV1(x,inputSpec.Version.Reference)).ToArray(),
-            outputs.Select(x=>new OutputOccurrenceProofV1(x.OutputOccurrenceId,mainSpec.Version.Reference,f.Document.Reference,null)).ToArray());
+            outputs.Select(x=>new OutputOccurrenceProofV1(x.OutputOccurrenceId,mainSpec.Version.Reference,f.Document.Reference,singleOperation ? f.Document.Reference : null)).ToArray());
         return new(f,new(Guid.NewGuid(),Guid.NewGuid(),"CREATE",null,"Bind real specifications and evidence",body),native,policy);
     }
     private static EngineeringOutputRelationsCommandV1 OutputCommand(OutputRelationsViewV1 view,string action)=>new(Guid.NewGuid(),view.Version.Reference.Id,action,view.Etag,"Confirm exact complete relations and quantity basis");

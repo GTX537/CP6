@@ -146,7 +146,21 @@ async function submit() {
     check(); await load(check); notice.value = '完整候选集已送审，等待审批受理。'; emit('changed')
   })
 }
-async function recover(close: boolean) { await run(async check => { const value = await resolveIterationReview(props.scope, close, check); check(); await load(check); notice.value = value.state === 'COMMITTED' ? '原评审操作已提交。' : value.state === 'CLOSED' ? '未提交评审操作已结束。' : '原结果仍未知，请继续查询。'; if (value.state === 'COMMITTED') emit('changed') }) }
+async function recover(close: boolean) {
+  await run(async check => {
+    const value = await resolveIterationReview(props.scope, close, check)
+    check()
+    await load(check)
+    const messages = {
+      COMMITTED: '原评审操作已提交。',
+      CLOSED: '未提交评审操作已结束。',
+      REJECTED: '送审快照超过上限，原操作已拒绝。',
+      UNKNOWN: '原结果仍未知，请继续查询。',
+    }
+    notice.value = messages[value.state]
+    if (value.state === 'COMMITTED') emit('changed')
+  })
+}
 async function inspect(id: string) {
   await run(async check => {
     await load(check)

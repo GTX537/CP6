@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Plm;
 using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -22,10 +23,10 @@ internal sealed class ToolInstanceStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"T_PlateMoldStock\" " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "instance", "LOCK TABLE public.\"T_PlateMoldStock\" " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
         await new ToolDispositionStoreV1(db).Fence(write, ct);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_tool_instance_v1.heads,cp6_tool_instance_v1.versions " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_tool_instance_v1.registration_links " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"),ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "instance", "LOCK TABLE cp6_tool_instance_v1.heads,cp6_tool_instance_v1.versions " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "instance", "LOCK TABLE cp6_tool_instance_v1.registration_links " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"),ct);
         if(!await db.Database.SqlQueryRaw<bool>("""
             SELECT count(*)=2 AS "Value" FROM pg_catalog.pg_trigger WHERE tgrelid='cp6_tool_instance_v1.registration_links'::regclass
               AND tgname IN ('tool_registration_links_immutable','tool_registration_links_no_truncate') AND tgenabled IN ('O','A') AND NOT tgisinternal

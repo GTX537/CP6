@@ -80,7 +80,9 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
     }
     private async Task Staff(Guid[] ids,CancellationToken ct)
     {
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"Sys_Users\" IN SHARE MODE",ct);
+        // 基线已持 IAM 根，成员启停与删除均由同一数据库根保护。
+        if (!EngineeringBaselineSourceFenceV1.Active(db))
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"Sys_Users\" IN SHARE MODE",ct);
         var selected=ids.Distinct().ToArray();
         if(await db.Sys_Users.AsNoTracking().CountAsync(u=>u.Enable && selected.Contains(u.Id),ct)!=selected.Length)throw Error("ITERATION_MEMBER_UNAVAILABLE",422);
     }

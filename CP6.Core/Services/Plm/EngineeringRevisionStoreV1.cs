@@ -31,7 +31,7 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "revision", write
             ? "LOCK TABLE cp6_engineering_revision_v1.heads,cp6_engineering_revision_v1.working_versions IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_engineering_revision_v1.heads,cp6_engineering_revision_v1.working_versions IN SHARE MODE", ct);
         fenced = db.Database.CurrentTransaction;
@@ -52,13 +52,16 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
     internal async Task<(EngineeringRevisionRefV1 Reference, EngineeringWorkingDraftV1 Draft)> HoldCurrentDraft(Guid id, CancellationToken ct)
     {
         Transaction(false);
-        // 映射事务已锁定工程产品。逐行锁复核技术头，沿用修订写者对同一行的更新锁。
-        var head = await db.Database.SqlQuery<EngineeringRevisionHeadV1>($"""
+        // 基线已与修订写者按来源围栏互斥。独立映射事务仍锁定实际头行。
+        var head = await EngineeringBaselineSourceFenceV1.Hold(db, "revision", ct)
+            ? await Heads(db).SingleOrDefaultAsync(row => row.Id == id, ct)
+            : await db.Database.SqlQuery<EngineeringRevisionHeadV1>($"""
             SELECT revision_id AS "Id",creator_id AS "CreatorId",product_id AS "ProductId",
                    candidate_id AS "CandidateId",code AS "Code",revision AS "Revision"
             FROM cp6_engineering_revision_v1.heads
             WHERE tenant_id={db.CurrentTenantId} AND revision_id={id} FOR SHARE
-            """).SingleOrDefaultAsync(ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
+            """).SingleOrDefaultAsync(ct);
+        if (head == null) throw Error("OBJECT_FORBIDDEN", 403);
         var (raw, value) = await ReadOriginal(head, head.Revision, ct);
         return (new(RevisionOwner, head.Id, value.Version, raw.Digest), value.Draft);
     }
@@ -147,10 +150,12 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
             next = head.Revision + 1;
             value = before with { Version = next.ToString(CultureInfo.InvariantCulture), Etag = Guid.NewGuid(), Draft = draft,
                 Reason = reason, ParentVersion = before.Version, RecordedAt = DateTimeOffset.UtcNow };
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
+            var advanced = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE cp6_engineering_revision_v1.heads SET revision={next},product_id={productId}
                 WHERE tenant_id={db.CurrentTenantId} AND revision_id={id} AND revision={expected.Value}
                 """, ct);
+            // 后继使用基线来源围栏，必须确认父头已推进才能登记后继原件。
+            if (allowFrozenSuccessor && advanced != 1) throw Error("ENGINEERING_WORKING_VERSION_CHANGED", 412);
         }
         var bytes = Encode(value); var digest = Digest(bytes);
         if (bytes.Length > 8388608) throw Error("ENGINEERING_WORKING_SIZE_LIMIT", 400);

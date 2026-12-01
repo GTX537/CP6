@@ -24,10 +24,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static QualitySpecificationAuthorityService Specifications(Harness h,ContentStore files,string mode="DEMO")
         =>new(h.Db,QualityAuthority(h),ScopeFence(h),new(mode),Documents(h,files));
     private sealed record QualityFixture(ContentStore Files,Guid First,Guid Second,ControlledDocumentSnapshotV1 Document,QualitySpecificationCommandV1 Create);
-    private async Task<QualityFixture> QualitySetup(Harness h)
+    private async Task<QualityFixture> QualitySetup(Harness h,bool sourceOnly=false)
     {
         // Actual native document policy, FLOW decisions and Owner application; only FILE bytes/scanner are explicit doubles.
-        var f=await DocumentApplicationSetup(h);var d=f.Document;FactAck(await f.Receiver.ReceiveAsync(f.Payload));
+        var f=await DocumentApplicationSetup(h,sourceOnly:sourceOnly);var d=f.Document;FactAck(await f.Receiver.ReceiveAsync(f.Payload));
         var docs=DocumentReviews(h,d.Files);var ready=await docs.SubmissionAsync(d.Document,d.Submission);
         await docs.ApplyAsync(d.Document,ready.Application.Etag,new(Guid.NewGuid(),d.Submission,null,"Apply exact source approval"));
         var document=await Documents(h,d.Files).ReadAsync(d.Document);

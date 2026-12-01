@@ -9,10 +9,10 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record DocumentDecisionFixture(ContentStore Files,Guid Document,Guid Submission,Guid First,Guid Second);
-    private async Task<DocumentDecisionFixture> DocumentDecisionSetup(Harness h,bool receive=true)
+    private async Task<DocumentDecisionFixture> DocumentDecisionSetup(Harness h,bool receive=true,bool sourceOnly=false)
     {
         var (binding,flows,initialVersion)=await PrepareBinding(h);
-        var f=await DocumentReviewSetup(h,false);var first=Guid.NewGuid();var second=Guid.NewGuid();
+        var f=await DocumentReviewSetup(h,false,sourceOnly);var first=Guid.NewGuid();var second=Guid.NewGuid();
         h.Db.Sys_Roles.AddRange(new(){RoleId=73,RoleName="Workflow assignment"},new(){RoleId=74,RoleName="Document professional qualification"});
         h.Db.Sys_Users.AddRange(new(){Id=first,UserName="document-reviewer-one",Password="fixture",RoleId=73},
             new(){Id=second,UserName="document-reviewer-two",Password="fixture",RoleId=73});

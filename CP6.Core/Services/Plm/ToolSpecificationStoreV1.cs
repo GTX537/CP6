@@ -16,7 +16,7 @@ internal sealed class ToolSpecificationStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "tool_specification", write
             ? "LOCK TABLE cp6_tool_specification_v1.heads,cp6_tool_specification_v1.versions IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_tool_specification_v1.heads,cp6_tool_specification_v1.versions IN SHARE MODE", ct);
         transaction = db.Database.CurrentTransaction;

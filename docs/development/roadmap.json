@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-11-30",
+  "as_of": "2026-12-01",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -18831,14 +18831,14 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
               "AC-PLM-FB01-025",
               "AC-PLM-FB01-026",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
             ],
-            "gap": "在实际工程冻结事务中核对自制工艺缺失时的否决，并固定完整配置、原 Manifest 与准确逐输出关系绑定。两条必需修订的完整 Freeze 与消费场景均待运行。 AC-PLM-FB01-025 的采购成品技术检查采用 WP05-11 的模拟通过原件。产品侧完整场景由 WP05-12 接续冻结，WP05-32／42 接续实际用途。"
+            "gap": "独立核对自制缺工艺时的冻结否决、双工序双输出准确 Manifest、关系版本与绑定缺项拒绝。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。 采购成品技术检查沿用 WP05-11 原件，相关完整场景及实际用途由 WP05-32／WP05-42 接续。"
           },
           {
             "owner_task_id": "WP05-32",
@@ -18851,7 +18851,7 @@
         "original_cases_reviewed": 9,
         "original_cases_passed": 6,
         "required_revision_cases": 2,
-        "scope": "核对 9 条原 AC 分配，6 条 SIMULATED PASS，3 条完整原 AC 为 NOT_RUN。两条多输出 Manifest 必需修订的完整场景均为 NOT_RUN，由 WP05-12 接续。主缺口列各责任卡在 DELIVERY 矩阵中的关联场景。逐条原 AC 的全部接续卡及其责任按 DELIVERY「原 AC 与接续」保留。目标继续开放。",
+        "scope": "核对 9 条原 AC 分配，6 条 SIMULATED PASS，3 条完整原 AC 为 NOT_RUN。两条多输出 Manifest 必需修订保持 NOT_RUN。按 WP05-12 DELIVERY 接续内部制造大原件的联验。主缺口列各责任卡在 DELIVERY 矩阵中的关联场景。逐条原 AC 的全部接续卡及其责任按 DELIVERY「原 AC 与接续」保留。目标继续开放。",
         "prior_report": "docs/development/evidence/WP05-08/DELIVERY.md"
       }
     },
@@ -18980,8 +18980,18 @@
             "id": "ENG-REV-01::AC-ENG-REV-01-008",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-ENG-REV-01-008",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery、EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect、EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 AC-ENG-REV-01-008 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/7"
@@ -19024,8 +19034,18 @@
             "id": "ENG-REV-01::AC-ENG-REV-01-012",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-ENG-REV-01-012",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery、Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 AC-ENG-REV-01-012 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/11"
@@ -19167,8 +19187,18 @@
             "id": "ENG-REV-01::AC-ENG-REV-01-025",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-ENG-REV-01-025",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome、Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 AC-ENG-REV-01-025 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/24"
@@ -19409,8 +19439,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-015",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-015",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-015 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/46"
@@ -19420,8 +19460,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-016",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-016",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect、EngineeringBaseline_withdrawn_technical_source_rejects_new_freeze_and_leaves_no_original_effect。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-016 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/47"
@@ -19463,8 +19513,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-019",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-019",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery、EngineeringBaseline_unapplied_review_and_wrong_technical_review_bindings_are_rejected_without_partial_baseline。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-019 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/50"
@@ -19507,8 +19567,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-023",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-023",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery、Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-023 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/54"
@@ -19518,8 +19588,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-024",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-024",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery、Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-024 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/55"
@@ -19529,8 +19609,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-025",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-025",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_native_freeze_preserves_exact_originals_members_manifest_review_and_recovery、EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-025 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/56"
@@ -19562,8 +19652,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-028",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-028",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_missing_member_intent_and_final_professional_revocation_roll_back_every_effect。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-028 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/59"
@@ -19573,8 +19673,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-029",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-029",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-029 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/60"
@@ -19716,8 +19826,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-042",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-042",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-042 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/73"
@@ -19793,8 +19913,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-049",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-049",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome、Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-049 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/80"
@@ -19804,8 +19934,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-050",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-050",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 Wp0512_retry_final_revocation_cancel_and_lost_response_arbitrate_original_write_set。 取消丢响应后的页面原键保留沿用同轮 checkpoint-web/vitest.json 对应用例。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。 页面使用 Vitest 模拟 API。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-050 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/81"
@@ -19969,8 +20109,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-065",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-065",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_two_connections_unique_candidate_and_cancellation_vs_commit_have_one_durable_outcome。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-065 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/96"
@@ -20002,8 +20152,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-068",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-068",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 EngineeringBaseline_original_disclosure_enforces_actual_actor_tenant_scope_and_every_native_source_read。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-068 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/99"
@@ -20024,8 +20184,18 @@
             "id": "ENG-REV-01::TC-ENG-REV-01-070",
             "kind": "ORIGINAL_AC",
             "source_case_id": "TC-ENG-REV-01-070",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+                "source_sha": "6f82cae587bd82ef1dbc3da7190025f4521824a0",
+                "command": "dotnet test 定向组 exec-20261129T231705Z/fix-native/results.trx 中的 Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits。",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。",
+                "observed_at": "2026-11-29T20:27:45.4964523-05:00",
+                "result": "PASS",
+                "scope": "复用执行侧首轮模拟场景 TC-ENG-REV-01-070 的逐例通过原件，观察点与范围见 DELIVERY 原始目录。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/1/cases/101"
@@ -20179,97 +20349,56 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "OPEN_GAPS",
-        "reviewed_at": "2026-11-29T21:02:29.366745+00:00",
-        "report": "docs/development/evidence/WP05-11/DELIVERY.md",
+        "reviewed_at": "2026-12-01T05:19:35.927652+00:00",
+        "report": "docs/development/evidence/WP05-12/DELIVERY.md",
         "coverage_cards": [
           "WP05-03",
           "WP05-11",
           "WP05-12"
         ],
         "original_cases_reviewed": 114,
-        "original_cases_passed": 2,
+        "original_cases_passed": 19,
         "required_revision_cases": 8,
-        "scope": "核对 114 条原场景。TC-ENG-REV-01-018 与 AC-PLM-FB01-025 有 SIMULATED PASS 原件。112 条原场景及 8 条完整必需修订保持 NOT_RUN，16 张未完成卡按 DELIVERY 逐条接续，多 Owner 场景保留并列归属。3 条建议补充卡的场景暂挂 WP05-12，补充卡立卡后改挂。采购品实际用途由 WP05-32／42 接续。ENG-REV-01 保持开放。",
-        "prior_report": "docs/development/evidence/WP05-08/DELIVERY.md",
+        "scope": "ENG-REV-01 保持开放。核对 114 条原场景，17 条采用执行侧首轮模拟通过原件，2 条沿用 WP05-11 原件。95 条原场景与 8 条完整必需修订保持 NOT_RUN，82 条原场景有具名接续、13 条仍需补卡。五组主归属及多方接续按 DELIVERY 原行核对。内部制造大原件联验按总控裁定暂挂 WP05-21，补充卡立卡后改挂。#1357 的卡级登记随受保护 main 回读产品候选和台账提交的包含性后生效。",
         "gaps": [
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
-              "AC-ENG-REV-01-001",
-              "AC-ENG-REV-01-002",
               "AC-ENG-REV-01-004",
               "AC-ENG-REV-01-005",
               "AC-ENG-REV-01-006",
-              "AC-ENG-REV-01-007",
-              "AC-ENG-REV-01-008",
-              "AC-ENG-REV-01-009",
               "AC-ENG-REV-01-010",
-              "AC-ENG-REV-01-012",
+              "AC-ENG-REV-01-011",
               "AC-ENG-REV-01-013",
               "AC-ENG-REV-01-014",
               "AC-ENG-REV-01-015",
               "AC-ENG-REV-01-016",
-              "AC-ENG-REV-01-017",
               "AC-ENG-REV-01-018",
-              "AC-ENG-REV-01-019",
-              "AC-ENG-REV-01-025",
-              "AC-ENG-REV-01-026",
-              "AC-ENG-REV-01-027",
-              "AC-ENG-REV-01-028",
-              "AC-ENG-REV-01-031",
               "AC-ENG-REV-01-032",
-              "TC-ENG-REV-01-001",
-              "TC-ENG-REV-01-002",
-              "TC-ENG-REV-01-003",
-              "TC-ENG-REV-01-004",
-              "TC-ENG-REV-01-008",
+              "TC-ENG-REV-01-007",
               "TC-ENG-REV-01-009",
               "TC-ENG-REV-01-010",
               "TC-ENG-REV-01-011",
               "TC-ENG-REV-01-012",
-              "TC-ENG-REV-01-013",
-              "TC-ENG-REV-01-014",
-              "TC-ENG-REV-01-015",
-              "TC-ENG-REV-01-016",
-              "TC-ENG-REV-01-017",
-              "TC-ENG-REV-01-019",
               "TC-ENG-REV-01-020",
-              "TC-ENG-REV-01-023",
-              "TC-ENG-REV-01-024",
-              "TC-ENG-REV-01-025",
+              "TC-ENG-REV-01-021",
+              "TC-ENG-REV-01-022",
               "TC-ENG-REV-01-026",
               "TC-ENG-REV-01-027",
-              "TC-ENG-REV-01-028",
-              "TC-ENG-REV-01-029",
               "TC-ENG-REV-01-030",
               "TC-ENG-REV-01-031",
               "TC-ENG-REV-01-032",
-              "TC-ENG-REV-01-033",
-              "TC-ENG-REV-01-034",
               "TC-ENG-REV-01-035",
               "TC-ENG-REV-01-036",
-              "TC-ENG-REV-01-037",
-              "TC-ENG-REV-01-038",
-              "TC-ENG-REV-01-049",
-              "TC-ENG-REV-01-050",
-              "TC-ENG-REV-01-051",
-              "TC-ENG-REV-01-052",
-              "TC-ENG-REV-01-053",
-              "TC-ENG-REV-01-054",
-              "TC-ENG-REV-01-055",
               "TC-ENG-REV-01-056",
-              "TC-ENG-REV-01-061",
-              "TC-ENG-REV-01-062",
               "TC-ENG-REV-01-063",
               "TC-ENG-REV-01-064",
-              "TC-ENG-REV-01-065",
               "TC-ENG-REV-01-066",
               "TC-ENG-REV-01-067",
-              "TC-ENG-REV-01-068",
               "TC-ENG-REV-01-069",
               "AC-PLM-FB01-004",
+              "AC-PLM-FB01-005",
               "AC-PLM-FB01-006",
-              "AC-PLM-FB01-013",
               "AC-PLM-FB01-026",
               "AC-PLM-FB01-027",
               "DR-PE-HANDOFF-NAMESPACE::PE-HANDOFF-NAMESPACE-POS",
@@ -20277,84 +20406,79 @@
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG",
               "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-POS",
-              "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-NEG",
-              "AC-ENG-REV-01-011",
-              "TC-ENG-REV-01-007",
-              "TC-ENG-REV-01-021",
-              "TC-ENG-REV-01-022"
+              "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-NEG"
             ],
-            "gap": "接续工程基线冻结、后继谱系、原回执与取消恢复。联验准确来源和清单、工序及工具最终参加、双摘要、历史证据、最终权限与 H41。AC-ENG-REV-01-001、TC-ENG-REV-01-001／002 暂由本卡跟踪 P100／R-B、准确身份、谱系与未解析产品拒绝，由 Main 工程修订 Owner 主责、产品身份 Owner 配合，补充卡立卡后改挂。 接续 WP05-20 的 8 条工程联验，核准确来源组成、重复决定、撤回与真实冻结回执。"
+            "gap": "接续 H41、准确来源、双摘要、评审决定、冻结回执及原键恢复，WP14-08 接续跨域撤权与恢复。源检查和品类政策、源预留、工程清单协议及交接协议建议暂挂 WP05-21。现行 ITER/OA 快照上限 262144 B，双工序含工具大候选完整评审、冻结及多输出联验保持 NOT_RUN。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。"
           },
           {
             "owner_task_id": "WP05-17",
             "source_cases": [
+              "AC-ENG-REV-01-004",
+              "AC-ENG-REV-01-007",
+              "AC-ENG-REV-01-017",
               "AC-ENG-REV-01-026",
+              "AC-ENG-REV-01-027",
               "AC-ENG-REV-01-028",
               "AC-ENG-REV-01-029",
+              "AC-ENG-REV-01-030",
+              "TC-ENG-REV-01-007",
+              "TC-ENG-REV-01-008",
+              "TC-ENG-REV-01-013",
+              "TC-ENG-REV-01-014",
+              "TC-ENG-REV-01-033",
+              "TC-ENG-REV-01-034",
               "TC-ENG-REV-01-051",
               "TC-ENG-REV-01-052",
+              "TC-ENG-REV-01-053",
+              "TC-ENG-REV-01-054",
               "TC-ENG-REV-01-055",
-              "TC-ENG-REV-01-056",
               "TC-ENG-REV-01-057",
               "TC-ENG-REV-01-058",
-              "TC-ENG-REV-01-068"
+              "TC-ENG-REV-01-059",
+              "TC-ENG-REV-01-060"
             ],
-            "gap": "接续技术副本发放、来源修复、受控导出及证据留存，联验当前字段掩码、下载和跨租户反例。"
+            "gap": "接续技术原件、副本发放、当前披露、受控导出与证据留存。WP05-40／WP05-41 按原行接续技术停用、旧版支持、存量档案及历史原件回读。"
           },
           {
-            "owner_task_id": "WP05-15",
+            "owner_task_id": "WP05-26",
             "source_cases": [
-              "AC-PLM-FB01-005"
+              "AC-ENG-REV-01-001",
+              "AC-ENG-REV-01-002",
+              "AC-ENG-REV-01-003",
+              "AC-ENG-REV-01-005",
+              "AC-ENG-REV-01-009",
+              "AC-ENG-REV-01-023",
+              "AC-ENG-REV-01-024",
+              "TC-ENG-REV-01-001",
+              "TC-ENG-REV-01-002",
+              "TC-ENG-REV-01-003",
+              "TC-ENG-REV-01-004",
+              "TC-ENG-REV-01-005",
+              "TC-ENG-REV-01-006",
+              "TC-ENG-REV-01-009",
+              "TC-ENG-REV-01-010",
+              "TC-ENG-REV-01-017",
+              "TC-ENG-REV-01-045",
+              "TC-ENG-REV-01-046",
+              "TC-ENG-REV-01-047",
+              "TC-ENG-REV-01-048",
+              "AC-PLM-FB01-013"
             ],
-            "gap": "接续从客户原单发布 R2 到在审轮次保留 R1 并显式修订的完整原例，补充卡立卡后改挂。"
+            "gap": "接续获准 ECO、准确父基线、并行变更及来源谱系。WP05-25 接续引用反查、分域影响与 Owner 水位，WP05-39 接续完整配置、准确组成及发生位置。产品身份、首次修订、空父基线和三方重定基线建议暂挂 WP05-26，补充卡立卡后改挂。"
           },
           {
             "owner_task_id": "WP05-22",
             "source_cases": [
               "AC-ENG-REV-01-020",
+              "TC-ENG-REV-01-032",
               "TC-ENG-REV-01-039",
               "TC-ENG-REV-01-040",
-              "AC-PLM-FB01-001"
-            ],
-            "gap": "接续真实 VER 计划和受测版本，核对计划已建但缺试制许可的制造门。"
-          },
-          {
-            "owner_task_id": "WP05-23",
-            "source_cases": [
+              "TC-ENG-REV-01-069",
+              "AC-PLM-FB01-001",
+              "AC-PLM-FB01-002",
               "AC-PLM-FB01-003"
             ],
-            "gap": "接续实际试制申请与执行，联验各段准确事实和独立交接。"
-          },
-          {
-            "owner_task_id": "WP05-24",
-            "source_cases": [
-              "AC-ENG-REV-01-020",
-              "TC-ENG-REV-01-039",
-              "TC-ENG-REV-01-040",
-              "AC-PLM-FB01-002"
-            ],
-            "gap": "接续验证证据覆盖和逐要求复用评价，核对变化通知后的独立判断及新旧基线。"
-          },
-          {
-            "owner_task_id": "WP05-25",
-            "source_cases": [
-              "AC-ENG-REV-01-023",
-              "AC-ENG-REV-01-024",
-              "TC-ENG-REV-01-045",
-              "TC-ENG-REV-01-046",
-              "TC-ENG-REV-01-047",
-              "TC-ENG-REV-01-048"
-            ],
-            "gap": "接续准确引用、各 Owner 水位和影响扫描，联验不可达反查与并行工程变更。"
-          },
-          {
-            "owner_task_id": "WP05-26",
-            "source_cases": [
-              "AC-ENG-REV-01-024",
-              "TC-ENG-REV-01-047",
-              "TC-ENG-REV-01-048"
-            ],
-            "gap": "接续 ECO 的正式批准与撤回、并行变更同位置逐项决定、重新送审和基线漂移拒绝。"
+            "gap": "接续实际 VER 计划、准确受测版本、样本和冻结依赖。WP05-23 接续真实试制申请与执行，WP05-24 接续逐要求复用、复测与专业评价。"
           },
           {
             "owner_task_id": "WP05-32",
@@ -20363,94 +20487,32 @@
               "AC-ENG-REV-01-021",
               "AC-ENG-REV-01-022",
               "AC-ENG-REV-01-031",
+              "TC-ENG-REV-01-033",
+              "TC-ENG-REV-01-034",
               "TC-ENG-REV-01-037",
               "TC-ENG-REV-01-038",
               "TC-ENG-REV-01-041",
-              "TC-ENG-REV-01-042",
               "TC-ENG-REV-01-043",
               "TC-ENG-REV-01-044",
               "TC-ENG-REV-01-061",
               "TC-ENG-REV-01-062",
-              "TC-ENG-REV-01-070",
               "AC-PLM-FB01-001",
+              "AC-PLM-FB01-003",
               "AC-PLM-FB01-014",
+              "AC-PLM-FB01-015",
+              "AC-PLM-FB01-026",
               "AC-PLM-FB01-027",
+              "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
+              "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG",
+              "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-POS",
+              "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-NEG",
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS",
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG"
             ],
-            "gap": "接续 REL 用途授权、准确基线决议、工厂与数量条件、冻结后待处理状态及实际工具实例准入。"
-          },
-          {
-            "owner_task_id": "WP05-33",
-            "source_cases": [
-              "AC-ENG-REV-01-022",
-              "TC-ENG-REV-01-043",
-              "TC-ENG-REV-01-044"
-            ],
-            "gap": "接续执行意图及预约额度，联验工厂、用途、工程约束与数量上限。"
-          },
-          {
-            "owner_task_id": "WP05-35",
-            "source_cases": [
-              "AC-PLM-FB01-003",
-              "AC-PLM-FB01-015"
-            ],
-            "gap": "接续真实使用、回执与更正，联验分段交接及旧回执与当前受阻状态。"
-          },
-          {
-            "owner_task_id": "WP05-36",
-            "source_cases": [
-              "AC-PLM-FB01-003",
-              "AC-PLM-FB01-015"
-            ],
-            "gap": "接续逐目标采用和切换，联验独立交接、旧采用可查及现行限制。"
-          },
-          {
-            "owner_task_id": "WP05-39",
-            "source_cases": [
-              "AC-ENG-REV-01-003",
-              "TC-ENG-REV-01-005",
-              "TC-ENG-REV-01-006",
-              "AC-PLM-FB01-013"
-            ],
-            "gap": "接续配置选择、精确配置解析及越界拒绝，验证现行配置规则和旧基线的固定配置。"
-          },
-          {
-            "owner_task_id": "WP05-40",
-            "source_cases": [
-              "AC-ENG-REV-01-030",
-              "TC-ENG-REV-01-059",
-              "TC-ENG-REV-01-060"
-            ],
-            "gap": "接续技术停用及新活动限制，核对继任采用与存量责任。"
-          },
-          {
-            "owner_task_id": "WP05-41",
-            "source_cases": [
-              "AC-ENG-REV-01-017",
-              "AC-ENG-REV-01-030",
-              "TC-ENG-REV-01-033",
-              "TC-ENG-REV-01-034",
-              "TC-ENG-REV-01-059",
-              "TC-ENG-REV-01-060"
-            ],
-            "gap": "接续旧版支持、历史基线可读、旧工单与新修订同时存在时的独立处置。"
-          },
-          {
-            "owner_task_id": "WP05-42",
-            "source_cases": [
-              "AC-ENG-REV-01-021",
-              "TC-ENG-REV-01-041",
-              "TC-ENG-REV-01-042",
-              "TC-ENG-REV-01-070",
-              "AC-PLM-FB01-014",
-              "AC-PLM-FB01-027",
-              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS",
-              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG"
-            ],
-            "gap": "接续完整专业后验、用途放行与拒绝，联验 MES 制造门、工具实例和现场资格。"
+            "gap": "接续 REL 正式用途许可和准确基线解析。WP05-33／WP05-35／WP05-36 接续额度、执行回执和采用，WP05-42 接续专业后验与放行，WP08-03 接续真实工单快照，WP10-36 接续工具实例现场资格。"
           }
-        ]
+        ],
+        "prior_report": "docs/development/evidence/WP05-11/DELIVERY.md"
       }
     },
     {
@@ -21840,7 +21902,7 @@
             "gap": "由配置 Owner 核对工程与经营原件、场所映射、成员与版本差异、选项和受限替代。WP05-10 已复验六条配置身份原 AC 的下游采用部分，完整配置解析由 WP05-39 接续。"
           },
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
               "AC-PLM-FB01-025",
               "AC-PLM-FB01-026",
@@ -21854,7 +21916,7 @@
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
             ],
-            "gap": "在同一内部制造 Freeze 事务固定已批准配置、原 Manifest 字节和摘要、逐输出关系及其独立摘要，核对缺项及陈旧预览拒绝、旧基线原件和消费者。完整技术包检查按原矩阵由 WP05-11 接续。两条必需修订的完整场景均待运行。"
+            "gap": "独立核对自制缺工艺时的冻结否决、双工序双输出准确 Manifest、关系版本与绑定缺项拒绝。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。 WP05-39 接续 AC-CFG-004、A071／A072 的完整结构、发生位置和配置解析。WP08-03 接续 A016 的既有用量改写、原版拒绝与旧工单，WP08-03／WP08-08 接续 M007／M008 的实际 WO 及逐产出回读，WP08-08 接续 M002 原批次。"
           },
           {
             "owner_task_id": "WP05-40",
@@ -21913,7 +21975,7 @@
         "original_cases_reviewed": 115,
         "original_cases_passed": 11,
         "required_revision_cases": 2,
-        "scope": "核对 115 条原 AC 分配，11 条 SIMULATED PASS，104 条完整原 AC 为 NOT_RUN。两条多输出 Manifest 必需修订的完整场景均为 NOT_RUN，由 WP05-12 接续。主缺口列各责任卡在 DELIVERY 矩阵中的关联场景。逐条原 AC 的全部接续卡及其责任按 DELIVERY「原 AC 与接续」保留。目标继续开放。",
+        "scope": "核对 115 条原 AC 分配，11 条 SIMULATED PASS，104 条完整原 AC 为 NOT_RUN。两条多输出 Manifest 必需修订保持 NOT_RUN。按 WP05-12 DELIVERY 接续内部制造大原件的联验。主缺口列各责任卡在 DELIVERY 矩阵中的关联场景。逐条原 AC 的全部接续卡及其责任按 DELIVERY「原 AC 与接续」保留。目标继续开放。",
         "prior_report": "docs/development/evidence/WP05-09/DELIVERY.md"
       }
     },
@@ -23137,7 +23199,7 @@
             "gap": "由配置 Owner 核对工程与经营原件、场所映射、成员与版本差异、选项和受限替代。WP05-10 已复验六条配置身份原 AC 的下游采用部分，完整配置解析由 WP05-39 接续。"
           },
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
               "AC-PLM-FB01-025",
               "AC-PLM-FB01-026",
@@ -23148,7 +23210,7 @@
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
             ],
-            "gap": "在同一内部制造 Freeze 事务固定已批准配置、原 Manifest 字节和摘要、逐输出关系及其独立摘要，核对缺项及陈旧预览拒绝、旧基线原件和消费者。完整技术包检查按原矩阵由 WP05-11 接续。两条必需修订的完整场景均待运行。"
+            "gap": "独立核对自制缺工艺时的冻结否决、双工序双输出准确 Manifest、关系版本与绑定缺项拒绝。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。 WP05-39 接续 AC-CFG-004、A071／A072，A019 的受控工艺版本与现场许可由 WP08-01／WP08-03 接续。"
           },
           {
             "owner_task_id": "WP05-40",
@@ -23199,7 +23261,7 @@
         "original_cases_reviewed": 102,
         "original_cases_passed": 7,
         "required_revision_cases": 2,
-        "scope": "核对 102 条原 AC 分配，7 条 SIMULATED PASS，95 条完整原 AC 为 NOT_RUN。两条多输出 Manifest 必需修订的完整场景均为 NOT_RUN，由 WP05-12 接续。主缺口列各责任卡在 DELIVERY 矩阵中的关联场景。逐条原 AC 的全部接续卡及其责任按 DELIVERY「原 AC 与接续」保留。目标继续开放。",
+        "scope": "核对 102 条原 AC 分配，7 条 SIMULATED PASS，95 条完整原 AC 为 NOT_RUN。两条多输出 Manifest 必需修订保持 NOT_RUN。按 WP05-12 DELIVERY 接续内部制造大原件的联验。主缺口列各责任卡在 DELIVERY 矩阵中的关联场景。逐条原 AC 的全部接续卡及其责任按 DELIVERY「原 AC 与接续」保留。目标继续开放。",
         "prior_report": "docs/development/evidence/WP05-08/DELIVERY.md"
       }
     },
@@ -25402,28 +25464,6 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-12",
-            "source_cases": [
-              "TC-PLM-ITER-01-009",
-              "TC-PLM-ITER-01-039",
-              "TC-PLM-ITER-01-040",
-              "TC-PLM-ITER-01-041",
-              "TC-PLM-ITER-01-042",
-              "AC-PLM-FB01-004",
-              "AC-PLM-FB01-006",
-              "AC-PLM-ITER-01-005",
-              "AC-PLM-ITER-01-020",
-              "AC-PLM-ITER-01-021",
-              "AC-PLM-ITER-01-028",
-              "TC-PLM-ITER-01-007",
-              "TC-PLM-ITER-01-011",
-              "TC-PLM-ITER-01-012",
-              "TC-PLM-ITER-01-068",
-              "AC-PLM-ITER-01-006"
-            ],
-            "gap": "核对与父技术基线关联的多分支选择、过期来源和三方重定基线。接续工程基线冻结、双摘要、冻结原回执和外部取消。 AC-PLM-ITER-01-020 保留 DELIVERY 的补充卡提议。 TC-PLM-ITER-01-007、011、012、068 和 AC-PLM-ITER-01-006 暂挂本卡的当前工程源复核。接续新品来源解析、准确技术版本与发生位置、latest 拒绝及外部技术对象绑定，补充卡立卡后改挂。"
-          },
-          {
             "owner_task_id": "WP05-15",
             "source_cases": [
               "TC-PLM-ITER-01-003",
@@ -25492,9 +25532,23 @@
               "AC-PLM-ITER-01-025",
               "AC-PLM-ITER-01-026",
               "AC-PLM-ITER-01-027",
-              "AC-PLM-ITER-01-029"
+              "AC-PLM-ITER-01-029",
+              "TC-PLM-ITER-01-009",
+              "TC-PLM-ITER-01-039",
+              "TC-PLM-ITER-01-040",
+              "AC-PLM-FB01-004",
+              "AC-PLM-FB01-006",
+              "AC-PLM-ITER-01-005",
+              "AC-PLM-ITER-01-020",
+              "AC-PLM-ITER-01-021",
+              "AC-PLM-ITER-01-028",
+              "TC-PLM-ITER-01-007",
+              "TC-PLM-ITER-01-011",
+              "TC-PLM-ITER-01-012",
+              "TC-PLM-ITER-01-068",
+              "AC-PLM-ITER-01-006"
             ],
-            "gap": "接续迭代评价、关闭证据、外部未决、原键恢复、导出及更正。免实物批准和替代证据缺口先挂本卡的关闭证据矩阵。 TC-PLM-ITER-01-013、TC-PLM-ITER-01-015、TC-PLM-ITER-01-072、AC-PLM-ITER-01-007、AC-PLM-ITER-01-008、AC-PLM-ITER-01-027 临时关联，补充卡立卡后改挂。 TC-PLM-ITER-01-050 保留 DELIVERY 的补充卡提议。"
+            "gap": "接续迭代评价、关闭证据、外部未决、原键恢复、导出及更正。免实物批准和替代证据缺口先挂本卡的关闭证据矩阵。 TC-PLM-ITER-01-013、TC-PLM-ITER-01-015、TC-PLM-ITER-01-072、AC-PLM-ITER-01-007、AC-PLM-ITER-01-008、AC-PLM-ITER-01-027 临时关联，补充卡立卡后改挂。 TC-PLM-ITER-01-050 保留 DELIVERY 的补充卡提议。 接续 H41 的双摘要、准确冻结原回执、外部取消与首次进入设计前的来源核对。TC-PLM-ITER-01-007 由 WP05-21 联验新品来源，由 WP05-26 提供获准改型来源。父基线与三方变更按原行由 WP05-21／WP05-26 接续。AC-PLM-ITER-01-020 的三方联验和 TC-PLM-ITER-01-011、012、068、AC-PLM-ITER-01-006 的固定源与大原件协议仍保留补卡建议。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。 后续真实 WO 接续 WP08-03。"
           },
           {
             "owner_task_id": "WP05-22",
@@ -25650,7 +25704,7 @@
         "original_cases_reviewed": 129,
         "original_cases_passed": 20,
         "required_revision_cases": 2,
-        "scope": "核对 99 条目录原场景和 30 条批准工作簿原 AC。目录 16 条及工作簿 4 条有 SIMULATED 验收原件。目录 83 条及工作簿 26 条仍为 NOT_RUN，按 DELIVERY 的 16 张未完成卡接续。104 条沿用在册归属，5 条工程源补卡提议暂挂 WP05-12，补充卡立卡后改挂。两条持久 OA 必需修订已有 Main ITER 的正反例原件，含真实 VER 的跨消费者联验仍为 NOT_RUN，由 WP05-22 接续。WP05-61 接续工程 Intake／Progress。PLM-ITER-01 继续开放。",
+        "scope": "核对 99 条目录原场景和 30 条批准工作簿原 AC。目录 16 条及工作簿 4 条有 SIMULATED 验收原件。目录 83 条及工作簿 26 条仍为 NOT_RUN，按 15 张未完成卡接续，原逐项责任见 WP05-20 与 WP05-12 DELIVERY。WP05-21 接续 H41、原回执和首次进入设计前的来源核对，四项准确工程来源联验补充卡建议暂挂 WP05-21，补充卡立卡后改挂。两条持久 OA 必需修订已有 Main ITER 的正反例原件，含真实 VER 的跨消费者联验仍为 NOT_RUN，由 WP05-22 接续。WP05-61 接续工程 Intake／Progress。PLM-ITER-01 继续开放。",
         "prior_report": "docs/development/evidence/WP05-19/DELIVERY.md"
       }
     },
@@ -26030,11 +26084,11 @@
             "gap": "采购成品在技术包检查中保留有据的 BOM 与工艺不适用。采用 WP05-08 已产出的批准工艺不适用依据及 WP05-09 的 BOM 输入。冻结由 WP05-12 承接，后继用途按 WP05-32/42 验证。"
           },
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
               "AC-PLM-FB01-026"
             ],
-            "gap": "缺失必需工艺的自制品冻结须拒绝，列出缺项及责任。在冻结事务中采用 WP05-08 已产出的版本化工艺及缺项输入，联查 WP05-11 的完备性结果。"
+            "gap": "缺必需工艺的自制品冻结否决及准确作业正本随内部制造大原件联验，采用 WP05-08 的版本化工艺和 WP05-11 的完备性原件。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。"
           },
           {
             "owner_task_id": "WP05-32",
@@ -31704,13 +31758,13 @@
             "gap": "采购成品在技术包检查中保留有据的 BOM 与工艺不适用。采用 WP05-08 已产出的批准工艺不适用依据及 WP05-09 的 BOM 输入。冻结由 WP05-12 承接，后继用途按 WP05-32/42 验证。"
           },
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
               "AC-PLM-FB01-026",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
             ],
-            "gap": "缺失必需工艺的自制品冻结须拒绝，列出缺项及责任。在冻结事务中采用 WP05-08 已产出的版本化工艺及缺项输入，联查 WP05-11 的完备性结果。在工程冻结事务内绑定准确的逐输出关系集与基线，拒绝错配及陈旧预览。"
+            "gap": "在实际工程冻结中核对缺工艺否决、逐输出关系与基线准确绑定、错配及陈旧预览拒绝。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。 正式用途及发布原件由 WP05-32／WP05-42 接续。"
           },
           {
             "owner_task_id": "WP05-32",
@@ -159848,13 +159902,13 @@
             "gap": "完整技术包核验外购产品 BOM／Route 有据不适用及工具准确来源。后续冻结、未来实例、VER、发布准备及用途按 DELIVERY 接续。"
           },
           {
-            "owner_task_id": "WP05-12",
+            "owner_task_id": "WP05-21",
             "source_cases": [
               "AC-PLM-FB01-026",
               "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-POS",
               "DR-PE-ENG-TOOL-OWNER-PARTICIPANT::PE-ENG-TOOL-OWNER-PARTICIPANT-NEG"
             ],
-            "gap": "在真实技术冻结中拒绝缺必需 Route 的不适用请求，采用 WP05-11 完整性结果。工具 Owner 正反修订的共享场景在冻结侧核对准确来源、共同最终点及缺参与者 FENCED。"
+            "gap": "在双工序含工具的实际工程冻结中核缺 Route 拒绝、不同工具角色的准确版本、最终撤回和缺参加人拒绝。建议新补充卡「Main ITER/OA 大原件准确引用/分包协议」暂挂 WP05-21，补充卡立卡后改挂。 工具实例与现场资格由 WP10-36 接续，实际用途由 WP05-32／WP05-42 接续。"
           },
           {
             "owner_task_id": "WP05-22",
@@ -215543,14 +215597,52 @@
         "Main:engineering-baseline"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-12",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp05-12",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-11-29T23:17:05.397182+00:00",
+        "baseline_sha": "9dab9909ffb71f7036b3092853b65eff2229bfc9",
+        "entry_evidence": "docs/development/evidence/WP05-12/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP05-12/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-1 验收工程基线冻结、后继及准确发布委托，核同一 PostgreSQL 事务的当前来源和授权、准确原件与独立绑定、拒绝零写入、原键恢复及无许可工单门。六项直接前置及递归、拆分余卡共 61 项完整 DONE，直接前置的产品证据均由指定远端主线包含。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+          "source_sha": "d73f0942191f2da540f7f511611fc59cf6a1eb03",
+          "observed_at": "2026-12-01T04:52:15.253243+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。 前端使用 Node.js 20.19.0、Vitest 和真实 Chrome。",
+          "command": "exec-20261129T231705Z 首轮定向，exec-20261130T013628Z-r1 唯一全量及修正定向，exec-20261130T082256Z-r2 与 exec-20261201T031723Z-r3 按影响复验。选择器、对照和 TRX 见 DELIVERY。",
+          "result": "PASS",
+          "scope": "唯一全量在 4f7e9772（树 be2dffe1）执行，后端 567/580，11 项主线同败，余 2 项在 2e153a4b 定向 6/6 中复验。受影响前端 62/62，全量 Vitest 3717/3720，另 1 个收集错误，失败和收集错误均主线同败。vue-tsc 与 Vite 退出 0。R2 修正树 b411204a 复验前滚、来源并发、限内链路及冻结拒绝，页面 47/47。R3 产品树 a3719dc9 定向候选 114/114、指定对照 8f55afde 主线 11/11，九项回归两侧各 9/9。系统目录同名 TEMP 直接用例及内部制造大原件的跨 OA 联验保留 NOT_RUN；裁定见总控复核。"
+        },
+        {
+          "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+          "source_sha": "45f3572a41c71b3ca4c59a2e804de0ff338100c1",
+          "observed_at": "2026-12-01T05:19:35.927652+00:00",
+          "environment": "总控独立快照、Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、SIMULATED 业务数据。 当前主线为 2e3066cd，候选产品和测试树为 a3719dc9。",
+          "command": "复用 coord-verify-20261130T072243Z、coord-verify-r2-20261130T101626Z 的历史 FAIL 原件及 coord-verify-r3-20261201T045525Z 的 PASS 回执。R3 逐份核对 14 份本轮 TRX、复核执行侧 21 份 TRX，并比较并发、权限、迁移、路由与修订回归。",
+          "result": "PASS",
+          "scope": "R1 FAIL（来源只读委托、页面原键恢复、五条移交归属）；R2 FAIL（特权函数名称解析、写者锁超时），后端回归 1355/1415，60 项失败中九项纳入 R3。R3 PASS，候选 19/19、主线 11/11，九项回归两侧各 9/9，零失败、零跳过。总控将内部制造超 262144 B 的完整 ITER/OA 联验保留为剩余出口，建议 Main ITER/OA 大原件准确引用/分包协议。系统目录同名 TEMP 直接用例仍为 NOT_RUN，总控接受已安装函数的限定名称核验与私有围栏同名实测为替代证据，解除卡级阻塞。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP05-12/DELIVERY.md",
+        "source_sha": "45f3572a41c71b3ca4c59a2e804de0ff338100c1",
+        "remote_main_sha": "45f3572a41c71b3ca4c59a2e804de0ff338100c1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1357",
+        "scope": "交付工程基线冻结、后继、准确发布委托与原键恢复。新增 PostgreSQL 前滚迁移 20261129232500_EngineeringReleaseIntents、20261130090000_EngineeringBaselineSourceFences，隔离库已有旧基线、非属主读权与来源并发证据。登记前以 95d05e9b6544e30216c500631e54c09ba2cad3cc 并入已核实的 origin/main@2e3066cd0f0a44510480581a2af5f93644716dff。remote_main_sha 固定同 PR 待核包含的产品候选祖先。#1357 合入受保护 main 并核对远端同时包含产品候选和本次台账提交后生效，实际合并 SHA 以 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：按S02-00采用的PostgreSQL租户存储/迁移与可信上下文；当前动作/读取授权和共同最终授权fence；Main Owner事务、原键结果及审计能力。",
@@ -215613,7 +215705,90 @@
         "承接 AC-PLM-FB01-026 的自制工艺缺失冻结拒绝与 AC-PLM-FB01-027 的工具规格冻结。承接 DR-PE-ENG-MULTI-OUTPUT-MANIFEST POS／NEG 的基线绑定与错配拒绝。",
         "承接 WP05-03 的最终冻结门。重核技术评审与双候选双摘要，在冻结事务中绑定 RelationSet、OutputBinding、原技术清单与原回执。",
         "承接 AC-ENG-REV-01-027 的真实存量档案接续。业务 Owner 核定类别、逐类映射与批准，冻结时核对其与新草稿的准确关联。历史证据不足保留 EVIDENCE_INCOMPLETE，历史原件禁止批量标为 FROZEN 或 RELEASED。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP05-12/DELIVERY.md",
+        "started_at": "2026-11-29T23:17:05Z",
+        "official_started_at": "2026-11-29T23:17:05.397182+00:00",
+        "technical_verified_at": "2026-12-01T04:52:15.253243+00:00",
+        "verified_at": "2026-12-01T05:19:35.927652+00:00",
+        "ledger_candidate_at": "2026-12-01T05:32:40.096663+00:00",
+        "effective_seconds": 40885,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP05-12/DELIVERY.md#有效时间与预算",
+          "scope": "首轮 8147 秒取 exec-20261129T231705Z/handoff-git.json，R1 20470 秒取 exec-20261130T013628Z-r1/handoff.json，R2 6576 秒取 exec-20261130T082256Z-r2/handoff-r2.json，R3 5692 秒取 exec-20261201T031723Z-r3/handoff-r3.json 的 thisRound。以 R3 最终 totalSeconds 为准，累计 40885 秒（11 小时 21 分 25 秒），计执行侧四轮。超 L 预算 12085 秒用于 OA 快照上限范围裁定、跨模块来源围栏与授权、三轮复核返工含九项回归，按总控授权计入缓冲。距 43200 秒拆分线 2315 秒，新增拆分 0。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 12085,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP08-16",
+          "WP09-11",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP05-13",
@@ -310296,7 +310471,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 603283.051,
+      "effective_seconds": 644168.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -310389,7 +310564,8 @@
         "WP05-11",
         "WP05-20",
         "WP11-02",
-        "WP05-29"
+        "WP05-29",
+        "WP05-12"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -310807,7 +310983,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 105138.256,
+      "buffer_used_seconds": 117223.256,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",

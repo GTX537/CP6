@@ -46,8 +46,11 @@ public sealed partial class EngineeringBaselineOwnerV1
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"successor",true,async(a,t)=>{
             var s=await Store(a,true,t);
             if(original!=null)return await DiscloseSuccessor(a,s,original,c.OperationId,bytes,t);
-            // Consume current read checks before the deliberate version advance; only the independent authority fences survive it.
-            var baseline=await a.EngineeringFinalObservation((read,token)=>View(read,s,c.Baseline.Id,token),t);
+            await a.RequireEngineeringBaseline(scope.EnvironmentId, c.Baseline.Id, t);
+            a.AtCommit(token => a.RequireEngineeringBaseline(scope.EnvironmentId, c.Baseline.Id, token));
+            // 推进工作版前核对父基线原件，提交点保留独立对象授权。
+            var query = await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline, t);
+            var baseline=await query.EngineeringFinalObservation((read,token)=>View(read,s,c.Baseline.Id,token,false),t,mergeCheckAuthorities:true);
             if(baseline.Reference!=c.Baseline || baseline.Original.Command.Revision!=c.ExpectedRevision || baseline.Original.Command.ExpectedEtag!=c.ExpectedEtag)
                 throw Error("ENGINEERING_SUCCESSOR_BASELINE_CHANGED",412);
             var edit=await a.ActionAsync(OperationsOwnerV1.EngineeringRevision,"edit",t);await edit.RequireEngineeringRevision(c.ExpectedRevision.Id,t);
@@ -66,8 +69,11 @@ public sealed partial class EngineeringBaselineOwnerV1
         if(o.State=="CLOSED")throw Error("ORIGINAL_OPERATION_CLOSED",409);
         if(input!=null && !MainOwnerOperationJournalV1.Matches(o,input))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
         var r=JsonSerializer.Deserialize<EngineeringBaselineSuccessorResultV1>(o.Result)??throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        if(r.OperationId!=id || !o.Objects.SequenceEqual(new[]{r.ParentBaseline.Id,r.Revision.Id}) || (await View(a,s,r.ParentBaseline.Id,ct)).Reference!=r.ParentBaseline)
+        if(r.OperationId!=id || !o.Objects.SequenceEqual(new[]{r.ParentBaseline.Id,r.Revision.Id}) || (await View(a,s,r.ParentBaseline.Id,ct,false)).Reference!=r.ParentBaseline)
             throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
+        var access = await a.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
+        await access.RequireEngineeringRevision(r.Revision.Id, ct);
+        access.AtCommit(t => access.RequireEngineeringRevision(r.Revision.Id, t));
         var revision=new EngineeringRevisionStoreV1(db);await revision.Fence(false,ct);
         if((await revision.Read(r.Revision.Id,Revision(r.Revision.Version),ct)).Reference!=r.Revision)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);return r;
     }
@@ -77,6 +83,11 @@ public sealed partial class EngineeringBaselineOwnerV1
         {if(o.Actor!=a.ActorId || o.Contract!=SuccessorJournal)throw Error("ORIGINAL_OPERATION_FORBIDDEN",403);
             return o.State=="CLOSED"?new(id,"CLOSED"):new EngineeringBaselineSuccessorOperationV1(id,"COMMITTED",await DiscloseSuccessor(a,s,o,id,null,t));}
         var result=new EngineeringBaselineSuccessorOperationV1(id,close?"CLOSED":"UNKNOWN");
-        if(close)await journal.Store(SuccessorJournal,SuccessorJournal,id,a.ActorId,null,result,[],new{action="close-uncommitted-successor"},t);return result;
+        if(close)
+        {
+            await a.ActionAsync(OperationsOwnerV1.EngineeringBaseline, "successor", t);
+            await journal.Store(SuccessorJournal,SuccessorJournal,id,a.ActorId,null,result,[],new{action="close-uncommitted-successor"},t);
+        }
+        return result;
     },ct);
 }

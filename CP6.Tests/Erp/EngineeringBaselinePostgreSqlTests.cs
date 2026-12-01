@@ -11,17 +11,17 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private static void BaselineTrace(string stage) { var file=Environment.GetEnvironmentVariable("CP6_BASELINE_TRACE"); if(!string.IsNullOrEmpty(file))File.AppendAllText(file,DateTimeOffset.UtcNow.ToString("O")+" "+stage+"\n"); }
-    private static EngineeringBaselineOwnerV1 Baselines(Harness h,ContentStore files)=>new(h.Db,CandidateAuthority(h),ScopeFence(h),new("DEMO"),
-        new(h.Db,CandidateAuthority(h),Documents(h,files),Specifications(h,files),Outputs(h,files)),IterationReviews(h,files),Outputs(h,files));
+    private static EngineeringBaselineOwnerV1 Baselines(Harness h,ContentStore files,IEngineeringReleaseReceiptSourceV1? releases=null)=>new(h.Db,CandidateAuthority(h),ScopeFence(h),new("DEMO"),
+        new(h.Db,CandidateAuthority(h),Documents(h,files),Specifications(h,files),Outputs(h,files)),IterationReviews(h,files),Outputs(h,files),releases);
     private sealed record BaselineFixture(IterationDecisionFixture Review,EngineeringFreezeCommandV1 Command);
-    private async Task<BaselineFixture> BaselineSetup(Harness h,bool apply=true,Func<Task>? beforeCheck=null,Guid? additionalProjectMember=null)
+    private async Task<BaselineFixture> BaselineSetup(Harness h,bool apply=true,Func<Task>? beforeCheck=null,Guid? additionalProjectMember=null, CheckFixture? source=null)
     {
         BaselineTrace("setup-start");var f=await IterationDecisionSetup(h,beforeCheck:async()=>{
             foreach(var action in new[]{"query","freeze","cancel","successor"})await EngineeringAction(h,"plm-engineering-baseline",action);
             h.Db.Sys_RoleDataScopes.Add(new(){RoleId=72,ResourceKey="plm-engineering-baseline",ScopeType=5});
             await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
             if(beforeCheck!=null)await beforeCheck();
-        },additionalProjectMember:additionalProjectMember);
+        },additionalProjectMember:additionalProjectMember,source:source);
         return await CompleteBaselineReview(h,f,apply);
     }
     private async Task<BaselineFixture> CompleteBaselineReview(Harness h,IterationDecisionFixture f,bool apply)

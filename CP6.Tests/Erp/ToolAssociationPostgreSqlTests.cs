@@ -450,7 +450,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Tool_association_new_tenant_capability_seed_never_grants_professional_or_physical_confirmation_to_roles()
     {
-        await using var h = await Seed();
+        // 真实全租户种子只处理本例数据库中的租户。
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
         var menu = await h.Db.Sys_Menus.Where(x => x.MenuKey == "plm-tool-specification").Select(x => x.MenuId).SingleAsync();
         Assert.False(await h.Db.Sys_MenuActions.AnyAsync(x => x.ActionCode == "instance-associate" || x.ActionCode == "engineering-link"));
         CP6.WebApi.Seed.WmsPermissionSeed.EnsureSeeded(h.Db); h.Db.ChangeTracker.Clear();

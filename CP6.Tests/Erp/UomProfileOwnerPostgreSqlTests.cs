@@ -25,9 +25,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             if (!await h.Db.Sys_MenuActions.AnyAsync(a => a.MenuId == menu.MenuId && a.ActionCode == action))
                 h.Db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = action, ActionName = action });
-            h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu.MenuId, ActionCode = action });
+            if (!await h.Db.Sys_RoleActions.AnyAsync(a => a.RoleId == 72 && a.MenuId == menu.MenuId && a.ActionCode == action))
+                h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu.MenuId, ActionCode = action });
         }
-        h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "uom-profile", ScopeType = 5 });
+        if (!await h.Db.Sys_RoleDataScopes.AnyAsync(a => a.RoleId == 72 && a.ResourceKey == "uom-profile"))
+            h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "uom-profile", ScopeType = 5 });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
     }
 

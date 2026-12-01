@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-29 临时偏离范围、限额政策与决定](../development/evidence/WP05-29/DELIVERY.md)（DONE），核对时间 `2026-11-30T10:08:35.676322+00:00`。
+- [WP05-12 工程基线冻结、后继与准确发布委托](../development/evidence/WP05-12/DELIVERY.md)（DONE），核对时间 `2026-12-01T05:19:35.927652+00:00`。
 
 ### 已关闭目标
 

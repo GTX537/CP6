@@ -80,8 +80,7 @@ public sealed partial class EngineeringRoutingOwnerV1
                 if (!resourceCache.TryGetValue(source, out var value))
                 {
                     var a = await root.SourceAsync(ResourceSourceStoreV1.Resource(source.Kind), ct);
-                    var store = new ResourceSourceStoreV1(db); await store.Fence(false, ct);
-                    value = await store.Read(a, source.Kind, source.Id, Revision(source.Version), ct);
+                    value = await EngineeringBaselineTechnicalSourcesV1.Resource(db, a, source, Revision, ct);
                     a.AtCommit(t => a.RequireResourceSource(db, source.Kind, source.Id, t));
                     if (value.Reference != source) throw Error("ROUTING_RESOURCE_SOURCE_CHANGED", 412);
                     resourceCache.Add(source, value);

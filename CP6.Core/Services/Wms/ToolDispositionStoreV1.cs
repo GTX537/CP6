@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Wms.ToolInstanceStoreV1;
 using static CP6.Core.Services.Wms.ToolMaintenanceStoreV1;
@@ -13,7 +14,7 @@ internal sealed class ToolDispositionStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty) throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_tool_disposition_v1.facts " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "disposition", "LOCK TABLE cp6_tool_disposition_v1.facts " + (write ? "IN SHARE ROW EXCLUSIVE MODE" : "IN SHARE MODE"), ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT count(*)=3 AS "Value" FROM pg_catalog.pg_trigger WHERE tgrelid='cp6_tool_disposition_v1.facts'::regclass
               AND tgname IN ('tool_disposition_immutable','tool_disposition_no_truncate','tool_disposition_validate')
