@@ -372,13 +372,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using (var issuer = await AuthenticationApiProcess.Start(first.Db.Database.GetConnectionString()!, settings,
             requestTimeout: TimeSpan.FromSeconds(120)))
             cookies = await Login(issuer, first);
-        async Task<(ReleaseReservationService Owner, ExecutionIntentIdentity Identity, ReleaseReservationReceipt Receipt)> Setup(Harness h, bool http)
+        async Task<(ReleaseReservationService Owner, ExecutionIntentIdentity Identity, ReleaseReservationReceipt Receipt,
+            ReservationFixture Fixture)> Setup(Harness h, ExecutionIntentIdentity? foreign = null)
         {
             var f = await SignedReservationSource(h);
             var identity = (await ExecutionOwner(h).RegisterAsync(ExecutionBytes(f.Request), default)).Original!.Identity;
             var service = Reservations(h, f);
             var command = ReservationCommand(f, identity);
-            if (http)
+            if (foreign != null)
             {
                 settings["Storage__LocalRoot"] = (await DocumentHostSettings(f.Files))["Storage__LocalRoot"];
                 await using var host = await AuthenticationApiProcess.Start(httpLogin.Database.GetConnectionString()!, settings,
@@ -404,26 +405,71 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var result = await Post("reserve");
                 Assert.Equal(preview.InputDigest, result.Receipt!.Reference.InputDigest);
                 const string root = "/api/release-reservations/owner-v1";
-                using var get = OperationsRequest(cookies, HttpMethod.Get, root + "/original?executionRequestKey=" + identity.ExecutionRequestKey
-                    + "&reservedRoot=" + identity.ReservedRoot + "&requestDigest=" + identity.RequestDigest);
+                HttpRequestMessage OriginalRequest(ExecutionIntentIdentity observed) =>
+                    OperationsRequest(cookies, HttpMethod.Get, root + "/original?executionRequestKey=" + observed.ExecutionRequestKey
+                        + "&reservedRoot=" + observed.ReservedRoot + "&requestDigest=" + observed.RequestDigest);
+                using var get = OriginalRequest(identity);
                 using var read = await Send("original", get);
                 var current = await DocumentHttpData<ReleaseReservationView>(read);
                 Assert.Equal(result.Receipt.Reference, current.Receipt!.Reference);
+                var absent = foreign with { ExecutionRequestKey = "EXEC-ABSENT", ReservedRoot = Guid.NewGuid() };
+                var stale = identity with { RequestDigest = new string(identity.RequestDigest[0] == 'a' ? 'b' : 'a', 64) };
+                async Task<(HttpStatusCode Status, JsonElement Body)> ErrorResponse(string action, HttpRequestMessage request)
+                {
+                    using (request)
+                    using (var response = await Send(action, request))
+                    {
+                        Assert.True(response.Headers.CacheControl?.NoStore);
+                        return (response.StatusCode, JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync()));
+                    }
+                }
+                var foreignRead = await ErrorResponse("original-other-tenant", OriginalRequest(foreign));
+                var absentRead = await ErrorResponse("original-absent", OriginalRequest(absent));
+                var staleRead = await ErrorResponse("original-stale", OriginalRequest(stale));
+                var missingWrites = new Dictionary<string, JsonElement>();
+                foreach (var action in new[] { "check", "bind", "reserve", "close" })
+                {
+                    object payload = action == "close" ? new ReleaseReservationExpected(foreign, null) : command with { Intent = foreign };
+                    var missing = await ErrorResponse(action + "-missing", OperationsRequest(cookies, HttpMethod.Post, root + "/" + action, payload));
+                    Assert.Equal(HttpStatusCode.Conflict, missing.Status);
+                    Assert.Equal("EXECUTION_INTENT_NOT_OBSERVED", missing.Body.GetProperty("message").GetString());
+                    missingWrites.Add(action, missing.Body);
+                }
+                var r1Evidence = Path.Combine(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT")!, "r1-read-status.json");
+                await File.WriteAllBytesAsync(r1Evidence, JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    ownStatus = (int)read.StatusCode,
+                    foreignStatus = (int)foreignRead.Status, foreignBody = foreignRead.Body,
+                    absentStatus = (int)absentRead.Status, absentBody = absentRead.Body,
+                    staleStatus = (int)staleRead.Status, staleBody = staleRead.Body,
+                    missingWrites
+                }));
+                Assert.Equal(HttpStatusCode.NotFound, foreignRead.Status);
+                Assert.Equal(HttpStatusCode.NotFound, absentRead.Status);
+                Assert.True(JsonElement.DeepEquals(foreignRead.Body, absentRead.Body));
+                Assert.Equal(404, foreignRead.Body.GetProperty("code").GetInt32());
+                Assert.Equal("EXECUTION_INTENT_NOT_OBSERVED", foreignRead.Body.GetProperty("message").GetString());
+                Assert.Equal(HttpStatusCode.PreconditionFailed, staleRead.Status);
+                Assert.Equal("EXECUTION_INTENT_CHANGED", staleRead.Body.GetProperty("message").GetString());
                 using var close = OperationsRequest(cookies, HttpMethod.Post, root + "/close",
                     new ReleaseReservationExpected(identity, current.Receipt.Reference, current.Binding!.InputDigest));
                 using var closed = await Send("close", close);
                 var history = await DocumentHttpData<ReleaseReservationView>(closed);
                 Assert.True(history.Closed);
                 Assert.All(history.Receipt!.Shares, share => Assert.Equal(share.Granted, share.Pending));
-                return (service, identity, result.Receipt);
+                return (service, identity, result.Receipt, f);
             }
             var bytes = ReservationBytes(command);
             await service.BindAsync(bytes, default);
             var receipt = (await service.ReserveAsync(bytes, default)).Receipt!;
-            return (service, identity, receipt);
+            return (service, identity, receipt, f);
         }
-        var a = await Setup(first, true);
-        var b = await Setup(second, false);
+        var b = await Setup(second);
+        var foreign = (await ExecutionOwner(second).RegisterAsync(ExecutionBytes(b.Fixture.Request with
+        {
+            ExecutionRequestKey = "EXEC-OTHER-TENANT", ScopeFrom = "2", ScopeTo = "4"
+        }), default)).Original!.Identity;
+        var a = await Setup(first, foreign);
         Assert.Equal(a.Identity.ExecutionRequestKey, b.Identity.ExecutionRequestKey);
         Assert.NotEqual(a.Receipt.Reference, b.Receipt.Reference);
         Assert.Equal("EXECUTION_INTENT_CHANGED", await Denied(() => a.Owner.ReadAsync(b.Identity, default), 412));

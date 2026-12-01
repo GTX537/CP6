@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { AxiosError } from 'axios'
 import { reservationApi as api, type ReservationCommand, type ReservationView } from '@/api/plm/releaseReservations'
 import type { ExecutionIdentity, ExecutionView } from '@/api/mes/executionIntents'
 import type { UseSession } from '@/api/plm/releaseUse'
@@ -115,7 +116,20 @@ async function read(s: UseSession, k: string, check: () => void) {
   if (original.identity.executionRequestKey !== k || original.request.executionRequestKey !== k || original.actorId !== s.actorId
     || expected.actorId !== s.actorId || expected.tenantId !== s.tenantId || expected.environmentId !== s.environmentId || expected.evidenceMode !== s.evidenceMode)
     throw new Error('原意图身份已变化。')
-  const v = await api.read(original.identity); check()
+  const recovery = pending.value
+  let v: ReservationView
+  try {
+    v = await api.read(original.identity)
+  } catch (error) {
+    check()
+    if ((error as AxiosError | null)?.response?.status !== 404 || !definitiveRejection(error)) throw error
+    if (recovery?.key === k) forget(s, recovery)
+    clearResult()
+    message.value = '尚未查到原预约。'
+    if (pending.value) schedule(); else backoff.stop()
+    return
+  }
+  check()
   if (!mayRead(m.readActions) || !mayRead(v.readActions) || !same(v.intent, original.identity) || k !== key.value
     || v.receipt && (v.receipt.reservedRoot !== v.intent.reservedRoot || v.receipt.executionDigest !== v.intent.requestDigest
     || v.receipt.executionRequestKey !== k)) throw new Error('预约原件或来源权限已变化。')

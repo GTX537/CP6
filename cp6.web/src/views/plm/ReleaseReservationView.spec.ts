@@ -83,6 +83,25 @@ it('自动恢复在前置意图读取失败后退避，重试后按原三元组�
   await vi.advanceTimersByTimeAsync(6000); await flushPromises()
   expect(api.read).toHaveBeenCalledWith(intent); expect(wrapper.text()).toContain('预约')
 })
+it.each([
+  { scenario: '404 清除匹配的恢复记录', status: 404, newerKey: false, clear: true },
+  { scenario: '迟到的 404 保留另一标签页保存的原键', status: 404, newerKey: true, clear: false },
+  { scenario: '503 保留原键', status: 503, newerKey: false, clear: false },
+  { scenario: '断网保留原键', status: 0, newerKey: false, clear: false },
+])('查询原预约时 $scenario', async ({ status, newerKey, clear }) => {
+  const pending = JSON.stringify({ key: intent.executionRequestKey, action: 'reserve' })
+  const saved = newerKey ? JSON.stringify({ key: '另一原键', action: 'reserve' }) : pending
+  localStorage.setItem(channel, pending)
+  let reject!: (error: unknown) => void
+  api.read.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+  await open()
+  expect(api.read).toHaveBeenCalledExactlyOnceWith(intent)
+  if (newerKey) localStorage.setItem(channel, saved)
+  reject(status ? { response: { status } } : new Error('断网'))
+  await flushPromises()
+  expect(localStorage.getItem(channel)).toBe(clear ? null : saved)
+  expect(wrapper.get('input[aria-label="MES 原执行键"]').element).toHaveProperty('disabled', !clear)
+})
 it.each(['reserve', 'close'])('另一标签页保存的新键不被本次拒绝清除，%s', async action => {
   api.read.mockResolvedValue(action === 'close' ? { ...view, receipt } : view)
   const other = JSON.stringify({ key: '另一原键', action: 'reserve' })

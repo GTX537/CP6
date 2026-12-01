@@ -1,4 +1,5 @@
 using CP6.Core.Auth;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
 using CP6.WebApi.Controllers.Erp;
@@ -16,8 +17,18 @@ public sealed class ReleaseReservationController(ReleaseReservationService owner
 
     [HttpGet("original")]
     public async Task<IActionResult> Original([FromQuery] string executionRequestKey, [FromQuery] Guid reservedRoot,
-        [FromQuery] string requestDigest, CancellationToken ct) =>
-        Data(await owner.ReadAsync(new ExecutionIntentIdentity(executionRequestKey, reservedRoot, requestDigest), ct));
+        [FromQuery] string requestDigest, CancellationToken ct)
+    {
+        try
+        {
+            return Data(await owner.ReadAsync(new ExecutionIntentIdentity(executionRequestKey, reservedRoot, requestDigest), ct));
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status == StatusCodes.Status409Conflict
+            && error.Message == "EXECUTION_INTENT_NOT_OBSERVED")
+        {
+            throw new OrderPriceCorrectionException(error.Message, StatusCodes.Status404NotFound, error);
+        }
+    }
 
     private async Task<byte[]> Input(CancellationToken ct)
     {
