@@ -46,18 +46,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
     private static PurchaseRequestSourceOwner PrOwner(Harness h, CP6Context db, IPrPlanningParticipant? plan,
-        IDataProtectionProvider? protection = null)
+        IDataProtectionProvider? protection = null, TimeProvider? clock = null)
     {
         var http = new HttpContextAccessor { HttpContext=h.Http };
         var catalog = new AuthorizationCatalogStoreV1();
         catalog.RegisterFields("pur-pr",PurchaseRequestSourceOwner.PermissionFields);
         catalog.RegisterScope("pur-pr","采购申请",[1,2,3,4,5],1); catalog.Seal();
         return new(db,new OperationsOwnerV1(db,http,_=>Task.FromResult(h.User),h.Catalog.Capture),
-            protection ?? new EphemeralDataProtectionProvider(),TimeProvider.System,http,plan) { FieldCatalog=catalog.Capture };
+            protection ?? new EphemeralDataProtectionProvider(),clock ?? TimeProvider.System,http,plan) { FieldCatalog=catalog.Capture };
     }
 
     private static async Task<PrFixture> ConfigurePr(Harness h, PrNativeRef? supplier = null, IDataProtectionProvider? protector = null,
-        string environment = "SIMULATED")
+        string environment = "SIMULATED", TimeProvider? clock = null)
     {
         await h.Db.Database.OpenConnectionAsync();
         var policy=Guid.NewGuid(); var option=Guid.NewGuid(); var call=new PrPlanningCaller(h.Tenant,"SIMULATED-PR","plan",Guid.NewGuid(),DateTimeOffset.UtcNow.AddHours(2));
@@ -105,7 +105,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               {Text(cut)},{Text(ns)},clock_timestamp()+interval '2 hours');
             """);
         var participant=new PlanSource{Original=plan};
-        return new(h,PrOwner(h,h.Db,participant,protector),call,manual,plan,participant,option,policy);
+        return new(h,PrOwner(h,h.Db,participant,protector,clock),call,manual,plan,participant,option,policy);
     }
     private static Task<int> PrCount(Harness h,string table) => h.Db.Database.SqlQueryRaw<int>(
         $"SELECT count(*)::integer AS \"Value\" FROM cp6_main_owner_v1.pr_{table} WHERE tenant_id={{0}}", h.Tenant).SingleAsync();

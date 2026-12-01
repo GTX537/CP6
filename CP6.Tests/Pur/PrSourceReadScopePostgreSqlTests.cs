@@ -10,11 +10,16 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private sealed class PrObservationClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP07_01_plan_original_queries_require_current_site_and_department_for_both_keys()
     {
         await using var h = await Seed();
-        var f = await ConfigurePr(h);
+        var f = await ConfigurePr(h, clock: new PrObservationClock(DateTimeOffset.UtcNow));
         await using var machine = new PrMachineHttp(f);
         var bearer = machine.Bearer(h.Tenant.ToString("D"), f.Caller.Token.ToString("D"));
         var department = Department("采购一部");
@@ -34,15 +39,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                    business_date,valid_until,can_read,can_draft,can_claim
             FROM cp6_main_owner_v1.pr_access WHERE tenant_id={h.Tenant} AND subject={h.User} AND site={plan.SiteKey}
             """);
-        var created = await f.Owner.Receive(f.Caller, Element(plan), default);
         var storedId = Guid.Parse(plan.ConvertRequestId);
         var absentId = Guid.NewGuid();
         var storedAllocation = new PrAllocationQuery(plan.SourceAllocationRef, plan.SourceAllocationRootKey, plan.AllocationGeneration);
         var absentAllocation = storedAllocation with { AllocationGeneration = "8" };
         var unregistered = storedAllocation with { SourceAllocationRef = plan.SourceAllocationRef with { Id = "SIMULATED-NEW" } };
-        var receipt = await f.Owner.ByCommand(storedId, f.Caller, default);
-        Assert.Equal(created.GetProperty("prId").GetGuid(), receipt.GetProperty("prId").GetGuid());
-        var before = await PrOriginalBusinessVersions(h);
 
         async Task<IActionResult[]> ReadBoth(string? legal = null, string? site = null) =>
         [
@@ -53,18 +54,49 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await machine.Call(c => c.Allocation(Element(unregistered), default, legal, site), bearer)
         ];
 
-        async Task RequireDenied()
+        async Task SetSiteRead(bool enabled)
         {
-            var responses = (await ReadBoth()).Concat(await ReadBoth(plan.LegalEntityKey, plan.SiteKey));
+            Assert.Equal(1, await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE cp6_main_owner_v1.pr_access SET can_read={enabled}
+                WHERE tenant_id={h.Tenant} AND subject={h.User} AND legal={plan.LegalEntityKey} AND site={plan.SiteKey}
+                """));
+        }
+
+        byte[][] Observations(IActionResult[] responses) =>
+        [
+            PrObservationBytes(responses[0], storedId), PrObservationBytes(responses[1], absentId),
+            PrObservationBytes(responses[2]), PrObservationBytes(responses[3]), PrObservationBytes(responses[4])
+        ];
+
+        // A 尚无原件且已撤权，B 仍可读。保留每一个键的完整响应字节，含固定时钟产生的 observedAt。
+        await SetSiteRead(false);
+        var baseline = Observations(await ReadBoth());
+        await SetSiteRead(true);
+        var created = await f.Owner.Receive(f.Caller, Element(plan), default);
+        var receipt = await f.Owner.ByCommand(storedId, f.Caller, default);
+        Assert.Equal(created.GetProperty("prId").GetGuid(), receipt.GetProperty("prId").GetGuid());
+        var before = await PrOriginalBusinessVersions(h);
+
+        void RequireSameObservations(IActionResult[] responses)
+        {
+            var current = Observations(responses);
+            for (var i = 0; i < current.Length; i++)
+                Assert.Equal(baseline[i], current[i]);
+        }
+
+        async Task RequireHiddenOriginal(bool canReadExplicitScope = false)
+        {
+            RequireSameObservations(await ReadBoth());
+            var responses = await ReadBoth(plan.LegalEntityKey, plan.SiteKey);
+            if (canReadExplicitScope)
+            {
+                RequireSameObservations(responses);
+                return;
+            }
             byte[]? expected = null;
             foreach (var response in responses)
             {
-                var error = Assert.IsType<ObjectResult>(response);
-                Assert.Equal(404, error.StatusCode);
-                var body = JsonSerializer.SerializeToNode(error.Value, WireJson)!.AsObject();
-                Assert.Equal("NOT_FOUND", body["code"]!.GetValue<string>());
-                Assert.True(body.Remove("traceId"));
-                var bytes = JsonSerializer.SerializeToUtf8Bytes(body, WireJson);
+                var bytes = PrRecoveryErrorBytes(response, 404, "NOT_FOUND");
                 expected ??= bytes;
                 Assert.Equal(expected, bytes);
             }
@@ -74,38 +106,34 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             foreach (var group in new[] { await ReadBoth(), await ReadBoth(plan.LegalEntityKey, plan.SiteKey) })
             {
-                var bodies = group.Select(response =>
+                foreach (var response in new[] { group[0], group[2] })
                 {
                     var ok = Assert.IsType<JsonResult>(response);
                     Assert.Equal(200, ok.StatusCode);
-                    return Assert.IsType<JsonElement>(ok.Value);
-                }).ToArray();
-                Assert.True(JsonElement.DeepEquals(receipt, bodies[0]));
-                Assert.True(JsonElement.DeepEquals(receipt, bodies[2]));
-                foreach (var missing in new[] { bodies[1], bodies[3], bodies[4] })
-                {
-                    Assert.Equal("NOT_OBSERVED", missing.GetProperty("outcome").GetString());
-                    Assert.False(missing.GetProperty("provesNoEffect").GetBoolean());
+                    Assert.True(JsonElement.DeepEquals(receipt, Assert.IsType<JsonElement>(ok.Value)));
                 }
-                Assert.Equal(absentId, bodies[1].GetProperty("convertRequestId").GetGuid());
-                Assert.Equal(Guid.Empty, bodies[3].GetProperty("convertRequestId").GetGuid());
-                Assert.Equal(Guid.Empty, bodies[4].GetProperty("convertRequestId").GetGuid());
+                Assert.Equal(baseline[1], PrObservationBytes(group[1], absentId));
+                Assert.Equal(baseline[3], PrObservationBytes(group[3]));
+                Assert.Equal(baseline[4], PrObservationBytes(group[4]));
             }
         }
 
         await RequireReadable();
-        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE cp6_main_owner_v1.pr_access SET can_read=false WHERE tenant_id={h.Tenant} AND site={plan.SiteKey}
-            """);
-        await RequireDenied();
-        // 另一个基地的许可只覆盖它自己的查询范围。
-        var other = Assert.IsType<JsonResult>(await machine.Call(c => c.PlanOriginal(absentId, default, plan.LegalEntityKey, otherSite), bearer));
-        Assert.Equal("NOT_OBSERVED", Assert.IsType<JsonElement>(other.Value).GetProperty("outcome").GetString());
+        await SetSiteRead(false);
+        await RequireHiddenOriginal();
+        RequireSameObservations(await ReadBoth(plan.LegalEntityKey, otherSite));
+        var replay = Assert.IsType<ObjectResult>(await machine.Call(c => c.Receive(Element(plan), default), bearer));
+        Assert.Equal(404, replay.StatusCode);
+        Assert.Equal("NOT_FOUND", Element(replay.Value).GetProperty("code").GetString());
+        var afterReplay = await PrOriginalBusinessVersions(h);
+        Assert.Equal(before, afterReplay);
+        Assert.Equal(1, await PrCount(h, "heads"));
+        Assert.Equal(1, f.Participant.Calls);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cp6_main_owner_v1.pr_access SET can_read=true, valid_until=clock_timestamp()-interval '1 minute'
             WHERE tenant_id={h.Tenant} AND site={plan.SiteKey}
             """);
-        await RequireDenied();
+        await RequireHiddenOriginal();
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cp6_main_owner_v1.pr_access SET valid_until=clock_timestamp()+interval '1 hour'
             WHERE tenant_id={h.Tenant} AND site={plan.SiteKey}
@@ -115,13 +143,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         h.Db.Sys_RoleDataScopes.Add(new() { RoleId=72, ResourceKey="pur-pr", ScopeType=2, CustomDeptIds=department.Id.ToString("D") });
         await h.Db.SaveChangesAsync();
         await h.Db.Sys_Users.Where(u => u.Id == h.User).ExecuteUpdateAsync(s => s.SetProperty(u => u.DeptId, otherDepartment.Id));
-        await RequireDenied();
-        // 当前 grant 的部门已被允许，原件仍属于旧部门。缺失观测也须受历史披露范围约束。
+        await RequireHiddenOriginal();
+        // 显式基地的授权已转到可读部门，原件的旧部门仍不可读。
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cp6_main_owner_v1.pr_access SET department=CAST({Text(otherDeptRef)} AS jsonb)
             WHERE tenant_id={h.Tenant} AND site={plan.SiteKey}
             """);
-        await RequireDenied();
+        await RequireHiddenOriginal(canReadExplicitScope: true);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cp6_main_owner_v1.pr_access SET department=CAST({Text(deptRef)} AS jsonb)
             WHERE tenant_id={h.Tenant} AND site={plan.SiteKey}
@@ -140,6 +168,91 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var id = Guid.NewGuid();
             return new() { Id=id, DeptCode=id.ToString("N"), DeptName=name, Path=$"/{id:D}/", Enable=true };
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_01_plan_recovery_requires_credentials_action_and_fields_even_without_readable_sites()
+    {
+        await using var h = await Seed();
+        var f = await ConfigurePr(h);
+        await using var machine = new PrMachineHttp(f);
+        var bearer = machine.Bearer(h.Tenant.ToString("D"), f.Caller.Token.ToString("D"));
+        await f.Owner.Receive(f.Caller, Element(f.Plan), default);
+        var hit = Guid.Parse(f.Plan.ConvertRequestId);
+        var miss = Guid.NewGuid();
+        var natural = new PrAllocationQuery(f.Plan.SourceAllocationRef, f.Plan.SourceAllocationRootKey, f.Plan.AllocationGeneration);
+        var before = await PrOriginalBusinessVersions(h);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_access SET can_read=false WHERE tenant_id={h.Tenant} AND subject={h.User}
+            """);
+
+        async Task<IActionResult[]> Read(string? credential, string? legal = null, string? site = null) =>
+        [
+            await machine.Call(c => c.PlanOriginal(hit, default, legal, site), credential),
+            await machine.Call(c => c.PlanOriginal(miss, default, legal, site), credential),
+            await machine.Call(c => c.Allocation(Element(natural), default, legal, site), credential),
+            await machine.Call(c => c.Allocation(Element(natural with { AllocationGeneration = "8" }), default, legal, site), credential)
+        ];
+
+        async Task RequireRejection(string? credential, int status, string code)
+        {
+            var responses = (await Read(credential)).Concat(await Read(credential, f.Plan.LegalEntityKey, f.Plan.SiteKey));
+            byte[]? expected = null;
+            foreach (var response in responses)
+            {
+                var bytes = PrRecoveryErrorBytes(response, status, code);
+                expected ??= bytes;
+                Assert.Equal(expected, bytes);
+            }
+        }
+
+        var unqualified = await Read(bearer);
+        PrObservationBytes(unqualified[0], hit);
+        PrObservationBytes(unqualified[1], miss);
+        PrObservationBytes(unqualified[2]);
+        PrObservationBytes(unqualified[3]);
+        await RequireRejection(null, 401, "AUTHENTICATION_REQUIRED");
+
+        var hidden = new Sys_RoleFieldPerm { RoleId = 72, ResourceKey = "pur-pr", FieldName = "Result", Access = 3 };
+        h.Db.Sys_RoleFieldPerms.Add(hidden);
+        await h.Db.SaveChangesAsync();
+        await RequireRejection(bearer, 403, "FIELD_READ_FORBIDDEN");
+        h.Db.Sys_RoleFieldPerms.Remove(hidden);
+        await h.Db.SaveChangesAsync();
+        var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "pur-pr");
+        Assert.Equal(1, await h.Db.Sys_RoleActions.Where(a => a.RoleId == 72 && a.MenuId == menu.MenuId && a.ActionCode == "query")
+            .ExecuteDeleteAsync());
+        await RequireRejection(bearer, 403, "NOT_AUTHORIZED");
+        var after = await PrOriginalBusinessVersions(h);
+        Assert.Equal(before, after);
+        Assert.Equal(1, f.Participant.Calls);
+    }
+
+    private static byte[] PrRecoveryErrorBytes(IActionResult response, int status, string code)
+    {
+        var error = Assert.IsType<ObjectResult>(response);
+        Assert.Equal(status, error.StatusCode);
+        var body = JsonSerializer.SerializeToNode(error.Value, WireJson)!.AsObject();
+        Assert.Equal(code, body["code"]!.GetValue<string>());
+        Assert.True(body.Remove("traceId"));
+        return JsonSerializer.SerializeToUtf8Bytes(body, WireJson);
+    }
+
+    private static byte[] PrObservationBytes(IActionResult response, Guid? requestKey = null)
+    {
+        var ok = Assert.IsType<JsonResult>(response);
+        Assert.Equal(200, ok.StatusCode);
+        var body = Assert.IsType<JsonElement>(ok.Value);
+        Assert.Equal(new[] { "convertRequestId", "observedAt", "outcome", "provesNoEffect", "queryRef", "replayed" },
+            body.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(requestKey ?? Guid.Empty, body.GetProperty("convertRequestId").GetGuid());
+        Assert.Equal(requestKey.HasValue ? $"/internal/pur/pr/v1/plan-intakes/by-request/{requestKey.Value:D}" : ByAllocationRoute,
+            body.GetProperty("queryRef").GetString());
+        Assert.Equal("NOT_OBSERVED", body.GetProperty("outcome").GetString());
+        Assert.False(body.GetProperty("provesNoEffect").GetBoolean());
+        Assert.False(body.GetProperty("replayed").GetBoolean());
+        Assert.Equal(TimeSpan.Zero, body.GetProperty("observedAt").GetDateTimeOffset().Offset);
+        return JsonSerializer.SerializeToUtf8Bytes(body, WireJson);
     }
 
     private static async Task<string[]> PrOriginalBusinessVersions(Harness h)

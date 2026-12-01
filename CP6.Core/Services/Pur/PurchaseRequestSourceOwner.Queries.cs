@@ -156,7 +156,6 @@ public sealed partial class PurchaseRequestSourceOwner
         },ct);
 
     private sealed record PlanLocation(string Legal, string Site);
-    private sealed record OriginalScope(string Legal, string Site, Guid Creator, string? Department);
 
     internal Task<JsonElement> ByAllocation(PrPlanningCaller caller, JsonElement raw, CancellationToken ct,
         string? legalEntityKey = null, string? siteKey = null) => Run(caller, false, (a,t) =>
@@ -165,24 +164,30 @@ public sealed partial class PurchaseRequestSourceOwner
     private async Task<JsonElement> ReadPlanOriginal(Access a, Guid? command, PrAllocationQuery? natural,
         string? legal, string? site, CancellationToken ct)
     {
+        Fields(a, false, "Request", "Source", "Result");
         Need((legal == null) == (site == null), "NOT_FOUND", 404);
         var target = legal == null ? null : new PlanLocation(legal, site!);
-        if (natural != null)
+        var readable = await ReadablePlanLocations(a, target, ct);
+        if (natural != null && readable.Count > 0)
         {
-            // 分配引用独立于 PR 是否已创建。只取其归属，写入时的资格截止不控制历史原件的读取。
+            // 已登记分配只在其所属范围内可见，查询参数本身不授予读权。
             var registered = await db.Database.SqlQuery<PlanLocation>($"""
                 SELECT legal AS "Legal", site AS "Site" FROM cp6_main_owner_v1.pr_registry_for(
                     {Tenant}, CAST({Text(natural.SourceAllocationRef)} AS jsonb))
                 """).SingleOrDefaultAsync(ct);
-            Need(target == null || registered == null || target == registered, "NOT_FOUND", 404);
-            target ??= registered;
+            if (registered != null) readable.IntersectWith([registered]);
         }
 
-        var readable = await ReadablePlanLocations(a, target, ct);
-        var slot = await FindSlot(a.Actor.UserId, "PLAN", command, natural == null ? null : Text(natural), ct, readable);
-        if (slot != null) return await Original(a, slot, null, ct);
+        if (readable.Count > 0 &&
+            await FindSlot(a.Actor.UserId, "PLAN", command, natural == null ? null : Text(natural), ct, readable) is { } slot)
+        {
+            try { return await Original(a, slot, null, ct); }
+            catch (OrderPriceCorrectionException error) when (error is { Status: 404, Message: "NOT_FOUND" })
+            {
+                // 基地在当前授权内，原件的创建人或部门仍可能超出当前对象读权。
+            }
+        }
 
-        await CheckPlanAbsenceScope(a, target, readable, ct);
         return command.HasValue ? Missing(command.Value, true)
             : PlanNotObserved(Guid.Empty, ByAllocationRoute);
     }
@@ -199,28 +204,10 @@ public sealed partial class PurchaseRequestSourceOwner
         foreach (var grant in a.Grants)
         {
             try { await Scope(a, grant.Legal, grant.Site, a.Actor.UserId, false, ct); }
-            catch (OrderPriceCorrectionException error) when (error.Status == 404) { continue; }
+            catch (OrderPriceCorrectionException error) when (error is { Status: 404, Message: "NOT_FOUND" }) { continue; }
             readable.Add(new(grant.Legal, grant.Site));
         }
-        Need(readable.Count > 0, "NOT_FOUND", 404);
         return readable;
-    }
-
-    private async Task CheckPlanAbsenceScope(Access a, PlanLocation? target, HashSet<PlanLocation> readable, CancellationToken ct)
-    {
-        if (target != null && a.Actor.DataScopes.GetValueOrDefault(Resource, 1) == 5) return;
-        // 能读某个原件，不等于能观察整个查询范围的缺失。只核对本主体的历史范围，不按本次请求键选取。
-        var scopes = db.Database.SqlQuery<OriginalScope>($"""
-            SELECT DISTINCT h.legal AS "Legal", h.site AS "Site", h.creator AS "Creator", h.department::text AS "Department"
-            FROM cp6_main_owner_v1.pr_slots s JOIN cp6_main_owner_v1.pr_heads h USING (tenant_id, pr_id)
-            WHERE s.tenant_id={Tenant} AND s.subject={a.Actor.UserId} AND s.source_kind='PLAN'
-            """);
-        if (target != null) scopes = scopes.Where(s => s.Legal == target.Legal && s.Site == target.Site);
-        foreach (var scope in await scopes.ToArrayAsync(ct))
-        {
-            Need(readable.Contains(new(scope.Legal, scope.Site)), "NOT_FOUND", 404);
-            await Scope(a, scope.Legal, scope.Site, scope.Creator, false, ct, true, scope.Department);
-        }
     }
 
     internal Task<JsonElement> ReadDraft(Guid pr, PrPlanningCaller? caller, CancellationToken ct) => Run(caller,false,async (a,t) =>
