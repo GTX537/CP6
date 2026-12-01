@@ -1,5 +1,36 @@
 # WP11-03 供应商受益银行版本与秘密披露
 
+## 卡级登记
+
+WP11-03 在 `codex/wp11-03` 登记卡级 DONE。总控已登记 Draft PR，远端交付候选为 `4b9c11626238a0942208e6d71a20239737e874d7`。本地合并提交 `e94b4838fe64f494aae52efc326ca55513605029` 已纳入核实的 `origin/main@36c8987f33167ac22cbca541b60f6ccca0313d59`，合并无冲突。卡级登记在 PR 合入受保护 `main`、核对远端同时包含产品候选和本次台账提交后生效。实际合并 SHA 和合并后冒烟以总控回执为准。 [PR #1358](https://github.com/GTX537/CP6/pull/1358)
+
+本卡新增 PostgreSQL 前滚迁移 `20261130103000_SupplierBeneficiaryBank`。前滚及非属主写者验收使用隔离 PostgreSQL 18 和模拟业务数据。实际环境迁移、发布及部署须逐次批准。
+
+## 总控独立复核
+
+首轮 `coord-verify-20261201T032455Z` 对 `65c55c817` 判定 FAIL。四项阻塞分别是旧 BP 付款引用回归、撤销核验资格后仍返回核验动作，页面仍可登记原键、非属主 BP 写者前滚后正式绑定缺权，以及正式绑定未覆盖提交期 40001 整笔重试。 [首轮复核原件](<D:/CP6-test-artifacts/WP11-03/coord-verify-20261201T032455Z/COORD-VERIFY.md>)
+
+R2 `coord-verify-r2-20261201T053503Z` 判定 PASS，首轮四项阻塞全部闭合。复核远端交付头 `4b9c1162`，独立测试 `31883b9172b237283187d712478df0eaacb34409`（树 `3596b27a1707f3e4b79402eb1e9e21d930ef0da9`），两者差异为交付回执。与 `2e3066cd` 的旧 BP 对照在两侧各通过 1 项。非属主前滚、撤资格及两类 40001 组合通过 1 项。页面撤资格及原键处理通过 6 项，另 5 项由选择器排除。`36c8987f` 的 92 个增量路径与产品候选的 27 个路径无交集，合并组合仅有静态核对。 [R2 复核原件](<D:/CP6-test-artifacts/WP11-03/coord-verify-r2-20261201T053503Z/COORD-VERIFY.md>)
+
+| R2 实测 | 通过 / 执行 | 原件 SHA-256 |
+|---|---:|---|
+| 主线旧 BP 付款、收款 | 1 / 1 | [ecb4205b6b65882887792171c4fc3feb1952e8561ebf76a4f155ce455692501b](<D:/CP6-test-artifacts/WP11-03/coord-verify-r2-20261201T053503Z/main-legacy/results.trx>) |
+| 候选旧 BP 付款、收款 | 1 / 1 | [e1a76696d14156a6db8bc41e3bdee2c4b1ce9e77f3fad423be53d4fef3c9fc4e](<D:/CP6-test-artifacts/WP11-03/coord-verify-r2-20261201T053503Z/candidate-legacy/results.trx>) |
+| 非属主前滚、撤资格及 40001 | 1 / 1 | [60fe951c7445c10de7ce45fd8143b146df738aa0988b52b4741489afd5bf0099](<D:/CP6-test-artifacts/WP11-03/coord-verify-r2-20261201T053503Z/candidate-bank/results.trx>) |
+| 页面撤资格及原键处理 | 6 / 6 | [0d038376340b392b0189e518668e19e8584500ba3507c34dd1590e1e4dfccbbe](<D:/CP6-test-artifacts/WP11-03/coord-verify-r2-20261201T053503Z/web/vitest.json>) |
+
+FIN-MASTER-01 原 AC 累计通过 94/156，附录 C 累计通过 69/239，必需修订运行场景 0。WP11-04 正式承接 42 项原 AC 和 105 组附录，WP14-08 正式承接 14 项和 40 组。补充卡建议保留 6 项和 25 组。专业发布原件验收（1 项和 22 组）、字段披露与安全定位（3 项和 3 组）暂挂 WP11-04，ERP 与 FIN-MASTER 付款银行映射联验（2 项原 AC）暂挂 WP11-20 的付款准备链，补充卡立卡后改挂。全部剩余项保持 NOT_RUN，逐项原断言及承接理由见原验收表。 [原 AC 承接](#原-ac-承接) · [原验收逐项状态](#原验收逐项状态)
+
+## 有效时间与预算
+
+| 执行轮次 | 有效秒数 | 累计秒数 | 计时原件 |
+|---|---:|---:|---|
+| 首轮全量及受影响复验 | 11,842 | 11,842 | [首轮交接](<D:/CP6-test-artifacts/WP11-03/exec-20261130T103003Z/handoff.json>) |
+| R1 四项阻塞返工及定向复验 | 3,625 | 15,467 | [R1 交接](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/handoff.json>) |
+| R1b 银行正式绑定组合复验 | 1,297 | 16,764 | [R1b 最终交接](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/handoff.json>) |
+
+执行侧累计 16,764 秒（4 小时 39 分 24 秒）。首轮独立复核的四项阻塞返工及银行组合夹具补权产生超支。按总控授权，超 M 预算 14,400 秒的 2,364 秒计入缓冲，距 21,600 秒强制拆分线 4,836 秒，新增拆分 0。执行侧全量运行一次，后续按影响定向复验并复用对应源码树的原件。
+
 ## R1 追加复验 · 主线权限核实
 
 主线可正式写入 BP 资料的非属主角色已具备取行版本所需的序列权限。此次只在夹具中为独立 BP 登录补齐 `USAGE ON SEQUENCE cp6_storage_core.rowversion_v1`（`SupplierBankPostgreSqlTests.cs:82`）。

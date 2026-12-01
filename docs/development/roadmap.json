@@ -130399,8 +130399,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-01",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-01",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-01，原本方账户前滚后保留 GlAccountId，经银行详情明确返回 NOT_THIS_KIND。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/32"
@@ -130410,8 +130422,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-02",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-02",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-02，真实 HTTP 封闭请求拒绝 GlAccountId、租户、创建者、外来 Id 及批准字段。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/33"
@@ -130421,8 +130445,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-03",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-03",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-03，真实 BP 付款链切换前拒绝错误终点，切换后新受益人可核验发布。根供应商变更被拒。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/34"
@@ -130432,8 +130468,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-04",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-04",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-04，真实 BP 付款链切换前拒绝错误终点，切换后新受益人可核验发布。根供应商变更被拒。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/35"
@@ -130443,8 +130491,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-05",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-05",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-05，首次保存核验列表为空，KEEP 附独立 FILE 原件后发布。更换同遮罩的秘密时原核验失效，旧密文逐字保留。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/36"
@@ -130454,8 +130514,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-06",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-06",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-06，首次保存核验列表为空，KEEP 附独立 FILE 原件后发布。更换同遮罩的秘密时原核验失效，旧密文逐字保留。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/37"
@@ -130465,8 +130537,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-07",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-07",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-07，首次保存核验列表为空，KEEP 附独立 FILE 原件后发布。更换同遮罩的秘密时原核验失效，旧密文逐字保留。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/38"
@@ -130476,8 +130560,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-08",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-08",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-08，首次保存核验列表为空，KEEP 附独立 FILE 原件后发布。更换同遮罩的秘密时原核验失效，旧密文逐字保留。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/39"
@@ -130487,8 +130583,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-09",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-09",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-09，审核人撤 BankSecret 读权后无法批准。无权揭示与必需审计故障均不回账号，揭示响应 no-store。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/40"
@@ -130498,8 +130606,31 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-10",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-10",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-10，核验字段撤权使状态呈受限并隐藏原件选择，历史和当前版本均从安全投影读取。",
+                "result": "PASS"
+              },
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "44df3dbb15028b846fc0d2dea1d0f9f6f99bfe4b",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T04:36:25.522222+00:00",
+                "environment": "Windows、Vue 真实组件、Vitest 模拟 API。",
+                "command": "exec-20261201T040857Z-r1/final-vue-targeted/vitest.json，专业页定向回归。",
+                "scope": "AC-BK-10 的受限核验视图和 KEEP 原件回读，HTTP 实证见同项银行组合。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/41"
@@ -130509,8 +130640,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-11",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-11",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-11，审核人撤 BankSecret 读权后无法批准。无权揭示与必需审计故障均不回账号，揭示响应 no-store。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/42"
@@ -130520,8 +130663,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-12",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-12",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-12，审核人撤 BankSecret 读权后无法批准。无权揭示与必需审计故障均不回账号，揭示响应 no-store。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/43"
@@ -130531,8 +130686,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-13",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-13",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-13，首次保存核验列表为空，KEEP 附独立 FILE 原件后发布。更换同遮罩的秘密时原核验失效，旧密文逐字保留。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/44"
@@ -130542,8 +130709,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-14",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-14",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-14，缺 LOCAL 规则、错误 IBAN 校验位及 BIC 国家不符均不能核验。正确格式还须独立人员和准确 FILE 证据。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/45"
@@ -130608,8 +130787,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-BK-20",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-BK-20",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-BK-20，真实 BP 付款链切换前拒绝错误终点，切换后新受益人可核验发布。根供应商变更被拒。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/51"
@@ -131499,8 +131690,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-SEC-01",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-SEC-01",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-SEC-01，真实 HTTP 封闭请求拒绝 GlAccountId、租户、创建者、外来 Id 及批准字段。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/96"
@@ -131521,8 +131724,31 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-SEC-03",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-SEC-03",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-SEC-03，编辑页区分受限与待核验，KEEP 保存后回读原核验身份。",
+                "result": "PASS"
+              },
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "44df3dbb15028b846fc0d2dea1d0f9f6f99bfe4b",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T04:36:25.522222+00:00",
+                "environment": "Windows、Vue 真实组件、Vitest 模拟 API。",
+                "command": "exec-20261201T040857Z-r1/final-vue-targeted/vitest.json，专业页定向回归。",
+                "scope": "AC-SEC-03 的受限核验视图和 KEEP 原件回读，HTTP 实证见同项银行组合。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/98"
@@ -131565,8 +131791,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-SEC-07",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-SEC-07",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-SEC-07，真实导出只含遮罩、单元格公式转义。旧票撤权拒重复页，版本变化拒混用。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/102"
@@ -131576,8 +131814,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-SEC-08",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-SEC-08",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-SEC-08，真实导出只含遮罩、单元格公式转义。旧票撤权拒重复页，版本变化拒混用。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/103"
@@ -131587,8 +131837,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-SEC-09",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-SEC-09",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-SEC-09，真实导出只含遮罩、单元格公式转义。旧票撤权拒重复页，版本变化拒混用。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/104"
@@ -131664,8 +131926,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-LEG-04",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-LEG-04",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-LEG-04，原本方账户前滚后保留 GlAccountId，经银行详情明确返回 NOT_THIS_KIND。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/111"
@@ -131775,8 +132049,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-R1-01",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-R1-01",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-R1-01，新建后从列表和详情读取真实对象头、草稿状态、准确版本及提案修订。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/120"
@@ -131910,8 +132196,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-R1-10",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-R1-10",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-R1-10，从正式 BP 绑定读取旧五字段，受益人后继后历史版本仍准确，enabled 为 false。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/129"
@@ -132269,8 +132567,20 @@
             "id": "FIN-MASTER-01/fe3093133f8fa6ca/AC-R2-05",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-R2-05",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+                "source_repository": "GTX537/CP6",
+                "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+                "tested_main_baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+                "observed_at": "2026-12-01T05:30:57.279799+00:00",
+                "environment": "Windows、隔离 PostgreSQL 18、实际 Main HTTP 及独立数据库角色，SIMULATED 业务数据。",
+                "command": "exec-20261201T051053Z-r1-bank/r3-bank/results.trx，供应商银行前滚与业务组合。",
+                "scope": "AC-R2-05，实际 BP 范围控制 9007199254740993、核验撤销控制 6，以字符串贯穿预览、发布和原键读取。",
+                "result": "PASS"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/15/cases/154"
@@ -135773,10 +136083,10 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "GAPS_ASSIGNED",
-        "reviewed_at": "2026-11-30T05:07:30.701269+00:00",
-        "report": "docs/development/evidence/WP11-02/DELIVERY.md",
+        "reviewed_at": "2026-12-01T05:49:15.767017+00:00",
+        "report": "docs/development/evidence/WP11-03/DELIVERY.md",
         "original_cases_reviewed": 156,
-        "original_cases_passed": 70,
+        "original_cases_passed": 94,
         "supplemental_cases_reviewed": 239,
         "supplemental_cases_passed": 69,
         "required_revision_cases": 0,
@@ -135789,31 +136099,31 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP11-03",
-            "gap": "正式供应商银行发布、披露及核验，含 FM26／26R／27、银行资格查询和受控导出。按 DELIVERY 承接 48 项原 AC、75 项附录 C。R2 改挂部分为 10 项原 AC、20 项附录 C。"
+            "owner_task_id": "WP11-04",
+            "gap": "旧读桥、真实消费者 FM15 同事务采用、UseReceipt、业务提交与红冲、旧资料绑定及历史回执。按 DELIVERY 正式承接 42 项原 AC 与 105 组附录 C，其中 R1 改挂 4 项与 55 组。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "按原信封与真实 Owner 联验会话恢复、跨域撤权、迟到、接管及失源，含 BPR10、Q09、QR03、EX03 各步。按 DELIVERY 正式承接 14 项原 AC 与 40 组附录 C，均为 R1 改挂。"
           },
           {
             "owner_task_id": "WP11-04",
-            "gap": "真实消费者 FM15 同事务采用、UseReceipt、业务提交与红冲、旧资料绑定及消费准备链。按 DELIVERY 承接 31 项原 AC、40 项附录 C。实际环境的全链采用及部署按 WP14 各卡授权接续。"
-          },
-          {
-            "owner_task_id": "WP11-03",
-            "gap": "AC-LEG-01、AC-LEG-02、AC-R1-24 共 3 项原 AC 由 WP11-03 与 WP11-04 联验。WP11-03 核银行旧原件与 Q09／EX01／EX02 受控读取和导出，WP11-04 核正式绑定、旧字段及 LG01 安全定位。R2 改挂 AC-R1-24，合计已有卡接续 31 项。"
+            "gap": "专业发布原件验收建议，AC-LEG-12 及 CM01–CM05、BR01–BR04、BK40–BK43 含各准备子项，共 1 项原 AC 与 22 组附录 C。待验独立评分、设备中心发布预览、高位 BP 控制版本及 FM17 原回执，沿 WP11-02 保留旧建税码 400 前置写入的非阻塞建议。暂挂 WP11-04 的旧入口和同事务采用，补充卡立卡后改挂。"
           },
           {
             "owner_task_id": "WP11-04",
-            "gap": "Main FIN-MASTER 专业发布原件验收建议。AC-LEG-12 和 DELIVERY 所列 50 项附录 C 待按原请求、原字段及工作流闭环逐项回放。WP11-04 承接旧入口与同事务采用，暂作跟踪归属，补充卡立卡后改挂。随附旧建税码 400 前置写入的非阻塞建议。"
+            "gap": "字段披露与安全定位建议，AC-SEC-02、AC-R1-21、AC-R1-23 及 PR03A、PR03、PR06，共 3 项原 AC 与 3 组附录 C。待验隐藏编码冲突、嵌套 SourceRef、错误主体／Scope／定位符同形拒绝。暂挂 WP11-04 的旧字段与安全定位，补充卡立卡后改挂。"
           },
           {
-            "owner_task_id": "WP11-03",
-            "gap": "Main FIN-MASTER 字段披露与安全定位建议。AC-R1-20、AC-R1-21、AC-R1-23 与 PR01、PR02、PR03A、PR03、PR06 待核普通科目和中心读者的准确定位、字段裁剪及嵌套原件。WP11-03 承接披露及受控读取，暂作跟踪归属，补充卡立卡后改挂。"
+            "owner_task_id": "WP11-20",
+            "gap": "ERP 与 FIN-MASTER 付款银行映射联验建议，AC-SEC-10 与 AC-R2-06 两项原 AC。待按 FM27 的批量上限 200 验证响应完整性、唯一性及原 Scope，并联验 BP Int64 字符串上界及非法数字、越界、null。暂挂 WP11-20 的供应商付款准备链，补充卡立卡后改挂。"
           }
         ],
         "classification": "BUSINESS",
         "new_product_execution": true,
         "review_effective_seconds": 16.662,
-        "prior_report": "docs/development/evidence/WP11-65/DELIVERY.md",
-        "scope": "FIN-MASTER-01 保持开放。原 AC 累计通过 70/156（原有 44、本卡 SIMULATED 实测 26），附录 C 通过 69/239，单列必需修订运行场景 0。原 AC 86 项与附录 C 170 项维持 NOT_RUN，逐项承接及理由见 DELIVERY。R2 对其中 90 项修订归属，31 项由现有卡承接，其余 59 项分属专业发布原件验收 51 项与字段披露及安全定位 8 项的补卡建议。#1355 的卡级登记在受保护 main 核对产品候选和台账提交包含性后生效。"
+        "prior_report": "docs/development/evidence/WP11-02/DELIVERY.md",
+        "scope": "FIN-MASTER-01 保持开放。原 AC 通过 94/156（基线已验 70、本卡 SIMULATED 实测 24），附录 C 通过 69/239，必需修订运行场景 0。62 项原 AC 与 170 组附录 C 维持 NOT_RUN，逐项原断言、理由和承接见 DELIVERY。R1 将其中 18 项与 95 组改挂 WP11-04、WP14-08，其余 6 项与 25 组保留三项补充卡建议。PR #1358 合入受保护 main 并核对远端同时包含产品候选和本次台账提交后生效，实际合并 SHA 以 PR 回执为准。"
       }
     },
     {
@@ -180233,6 +180543,11 @@
       "at": "2026-11-30T10:18:32.076341+00:00",
       "evidence": "docs/development/evidence/WP05-29/DELIVERY.md",
       "change": "WP05-29 以 #1356 登记卡级 DONE，合入受保护 main 并核对产品候选及台账提交包含性后生效。总控 PASS_WITH_NITS，初轮 13048 秒、R1 2103 秒，累计 15151 秒，在 L 预算 28800 秒内。计划累计 603283.051 秒，登记关闭卡 92 张。PLM-DEV-01 保持开放，原 AC 13/108 通过，95 条原 AC 和两项必需修订按 DELIVERY 接续。"
+    },
+    {
+      "at": "2026-12-01T06:00:35.780113+00:00",
+      "evidence": "docs/development/evidence/WP11-03/DELIVERY.md",
+      "change": "WP11-03 以 #1358 登记卡级 DONE，合入受保护 main 并核对产品候选及台账提交包含性后生效。首轮总控 FAIL，R2 PASS。累计有效 16764 秒，超 M 预算 2364 秒计入缓冲，按授权新增拆分 0。计划累计 660932.051 秒，缓冲累计 119587.256 秒，登记关闭卡 94 张。FIN-MASTER-01 保持开放，原 AC 94/156、附录 C 69/239 通过，62 项原 AC 和 170 组附录 C 按 DELIVERY 接续。"
     }
   ],
   "implementation_assessment": {
@@ -227425,20 +227740,103 @@
         "file:Main:CP6.WebApi/Controllers/Fin/GlAccountController.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-03",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp11-03",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-11-30T10:30:03.203738+00:00",
+        "baseline_sha": "2e3066cd0f0a44510480581a2af5f93644716dff",
+        "entry_evidence": "docs/development/evidence/WP11-03/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-03/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-2 交付供应商受益银行版本、秘密披露、独立核验与正式 BP 付款绑定。六项直接前置及递归前置、拆分余卡共 19 项完整 DONE，Main 16 项、Platform 3 项。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+          "source_sha": "31883b9172b237283187d712478df0eaacb34409",
+          "observed_at": "2026-12-01T05:32:30.648984+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18、真实 Main HTTP 和 Chrome、Vue/Vitest、SIMULATED 业务数据。",
+          "command": "exec-20261130T103003Z 唯一全量窗口及受影响复验。exec-20261201T040857Z-r1 定向验证旧 BP、专业页及银行组合。exec-20261201T051053Z-r1-bank 仅复验正式绑定和 40001 组合。",
+          "result": "PASS",
+          "scope": "首轮在 653f2194 执行全量，e6771f40 按影响修正复验，后端去重 414/447、33 项与 2e3066cd 同例同错，前端定向 27/27。全量 Vitest 3744/3747，另 1 套件收集失败，均与基线一致。vue-tsc 和 Vite 退出 0。R1 Vue 33/33、BP 定向去重 74/75，唯一失败与主线相同。R1b 在 3d7f873c 初验 0/1，补齐主线 BP 写者的夹具字段审计权限后在 31883b91（树 3596b27a）复验正式绑定与两类 40001，1/1。按各受验源码树复用证据。"
+        },
+        {
+          "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+          "source_sha": "4b9c11626238a0942208e6d71a20239737e874d7",
+          "observed_at": "2026-12-01T05:49:15.767017+00:00",
+          "environment": "总控独立核对固定源码快照，在 Windows、.NET Release、隔离 PostgreSQL 18 和 Vitest 上使用 SIMULATED 业务数据。",
+          "command": "coord-verify-20261201T032455Z 首轮复核，coord-verify-r2-20261201T053503Z 独立复验旧 BP、非属主前滚及绑定重试、页面资格与原键。三份 TRX 和 Vitest JSON 散列见 DELIVERY。",
+          "result": "PASS",
+          "scope": "首轮 65c55c81 FAIL，发现旧 BP 付款引用回归、撤资格后仍返回核验动作且页面可登记原键、非属主前滚正式绑定缺权、正式绑定缺 40001 整笔重试。R2 判定 PASS，四项全部闭合。基线 2e3066cd 与候选 31883b91 的旧 BP 对照各 1/1，候选非属主前滚、撤资格及 40001 组合 1/1，页面 6/6，另 5 例由选择器排除。交付头 4b9c1162 比受验候选仅多回执。合并基线 36c8987f 与候选组合仅作静态核对。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-03/DELIVERY.md",
+        "source_sha": "4b9c11626238a0942208e6d71a20239737e874d7",
+        "remote_main_sha": "4b9c11626238a0942208e6d71a20239737e874d7",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1358",
+        "scope": "交付供应商受益银行后继、秘密披露、独立核验及正式 BP 付款绑定。新增 PostgreSQL 前滚迁移 20261130103000_SupplierBeneficiaryBank，在隔离库验证非属主正式绑定和 40001 整笔恢复。登记前以 e94b4838fe64f494aae52efc326ca55513605029 并入经核实的 origin/main@36c8987f33167ac22cbca541b60f6ccca0313d59。remote_main_sha 固定同 PR 待核包含的产品候选祖先。PR #1358 合入受保护 main 并核对远端同时包含产品候选和本次台账提交后生效，实际合并 SHA 以 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "WP02：SYS-PRIV敏感字段与SYS-FILE核验原件",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "remaining_scope": [
+        "FIN-MASTER-01 的 62 项原 AC、170 组附录 C 维持 NOT_RUN，逐项承接见 DELIVERY 与目标 completion_audit。保留 6 项原 AC 和 25 组附录 C 的补充卡建议，按原断言暂挂，补充卡立卡后改挂。",
+        "前滚仅在隔离 PostgreSQL 18 实证，实际环境迁移与发布采用由 WP14 按独立授权接续。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-03/DELIVERY.md",
+        "started_at": "2026-11-30T10:30:03Z",
+        "official_started_at": "2026-11-30T10:30:03.203738+00:00",
+        "technical_verified_at": "2026-12-01T05:32:30.648984+00:00",
+        "verified_at": "2026-12-01T05:49:15.767017+00:00",
+        "ledger_candidate_at": "2026-12-01T06:00:35.780113+00:00",
+        "effective_seconds": 16764,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP11-03/DELIVERY.md#有效时间与预算",
+          "scope": "首轮 11842 秒取 exec-20261130T103003Z/handoff.json，R1 3625 秒取 exec-20261201T040857Z-r1/handoff.json，R1b 1297 秒取 exec-20261201T051053Z-r1-bank/handoff.json。执行侧累计 16764 秒（4 小时 39 分 24 秒）。首轮独立复核四项阻塞返工和银行绑定组合夹具补权。按总控授权超 M 预算 2364 秒计入缓冲，距 21600 秒强制拆分线 4836 秒，新增拆分 0。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 2364,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP04-01",
+          "WP04-02",
+          "WP11-01",
+          "WP11-65"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP11-04",
@@ -310471,7 +310869,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 644168.051,
+      "effective_seconds": 660932.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -310565,7 +310963,8 @@
         "WP05-20",
         "WP11-02",
         "WP05-29",
-        "WP05-12"
+        "WP05-12",
+        "WP11-03"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -310983,7 +311382,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 117223.256,
+      "buffer_used_seconds": 119587.256,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",
