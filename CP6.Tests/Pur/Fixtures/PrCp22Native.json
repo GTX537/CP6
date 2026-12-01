@@ -1,0 +1,71 @@
+{
+  "source": "CP19_R02_R03_PR_RELEASE_CONTINUOUS_NORMAL_DATA.json",
+  "sourceFileSha256": "606e77f05fcc144d941e9fb9465421b9a5868801726675b901917b4d3abbb767",
+  "requestCanonical": "{\"allocationGeneration\":\"1\",\"convertRequestId\":\"735485d6-cdfc-56fa-a9f1-3ad0edfdff47\",\"departmentRef\":null,\"estimate\":{\"kind\":\"UNKNOWN\",\"reasonCode\":\"NO_ACCEPTED_ESTIMATE\"},\"expectedSourceRowVersion\":\"AAAAAAAADAY=\",\"itemKey\":\"FG-A\",\"legalEntityKey\":\"LE1\",\"pegging\":[{\"mappingEvidenceRef\":{\"id\":\"CP18-MAP-1-1\",\"owner\":\"PLAN-MRP\",\"version\":\"A\"},\"quantity\":\"20.00000000\",\"sourceDemandRef\":{\"id\":\"CP18-DEMAND-1-1\",\"owner\":\"DEMAND\",\"version\":\"A\"},\"sourceLineKey\":\"L1-1\",\"uomCode\":\"EA\"},{\"mappingEvidenceRef\":{\"id\":\"CP18-MAP-1-2\",\"owner\":\"PLAN-MRP\",\"version\":\"A\"},\"quantity\":\"20.00000000\",\"sourceDemandRef\":{\"id\":\"CP18-DEMAND-1-2\",\"owner\":\"DEMAND\",\"version\":\"A\"},\"sourceLineKey\":\"L1-2\",\"uomCode\":\"EA\"}],\"planHeaderAuthorityRef\":{\"id\":\"07926c99-c0f6-587d-ac11-2e36048d9513\",\"owner\":\"PLAN-PO\",\"version\":\"2\"},\"plannedOrderBusinessVersion\":\"2\",\"plannedOrderId\":\"65b5bc66-7c23-58a1-9ef7-b66d7f00479e\",\"purpose\":\"PURCHASE\",\"quantity\":\"40.00000000\",\"requestDate\":\"2026-10-02\",\"requesterRef\":null,\"requiredDate\":\"2026-10-12\",\"requiredDateConstraint\":\"HARD\",\"schema\":\"pur.pr.plan-intake/1.0\",\"siteKey\":\"7124d4f9-0596-596b-ab4f-f04001809f7f\",\"sourceAllocationRef\":{\"id\":\"16d04391-db5a-5df2-bb12-53d2134184bd\",\"owner\":\"PLAN-PO\",\"version\":\"1\"},\"sourceAllocationRootKey\":\"65b5bc66-7c23-58a1-9ef7-b66d7f00479e\",\"sourceAuthorizationRef\":{\"id\":\"CP18-POLICY\",\"owner\":\"PLAN-POL\",\"version\":\"3\"},\"technicalBasis\":{\"evidenceRef\":{\"id\":\"CP18-TECH-PURCHASE\",\"owner\":\"PLM\",\"version\":\"A\"},\"itemKey\":\"FG-A\",\"purpose\":\"PURCHASE\",\"result\":\"APPLICABLE\",\"revisionRef\":{\"id\":\"FG-A\",\"owner\":\"ITEM\",\"version\":\"A\"},\"siteKey\":\"7124d4f9-0596-596b-ab4f-f04001809f7f\"},\"uomCode\":\"EA\"}",
+  "requestDigest": "eda4f59bd38ac3457c1d796f063fed84163c89056bb77ddef3a63344f7d62a91",
+  "namespace": {
+    "capturedAt": "2026-10-03T10:00:00Z",
+    "environmentId": "00000000-0000-4000-8000-000000000001",
+    "mappingMode": "IDENTITY",
+    "nativeOwner": "PUR-PR",
+    "planningItemRef": {
+      "digest": "521531686f32a493c00b38a353d2214b988b085df8e43b78d293da4140847063",
+      "id": "FG-A",
+      "owner": "ITEM",
+      "version": "A"
+    },
+    "planningLegalEntityRef": {
+      "digest": "d6028fa62f9bc63a531837cb3b5ba9b54d371f32b2f74ac1e6ad549ac90a24ad",
+      "id": "LE1",
+      "owner": "LEGAL-ENTITY",
+      "version": "1"
+    },
+    "planningSiteRef": {
+      "digest": "940a2b565a062a73a0dc62ae1e72e2776105ba64f95973c1b85df87192fdff24",
+      "id": "7124d4f9-0596-596b-ab4f-f04001809f7f",
+      "owner": "SITE",
+      "version": "1"
+    },
+    "planningUomRef": {
+      "digest": "a280cc4665f3c755c2857032c1f37fffbf786aa86afbacafa4a2341c9967924c",
+      "id": "EA",
+      "owner": "UOM",
+      "version": "1"
+    },
+    "requiredIssuer": "native authenticated current catalog/source registry; cannot originate in request/profile echo",
+    "schema": "plan.po.owner-namespace-observation/1.0-proposed",
+    "sourceSiteId": "7124d4f9-0596-596b-ab4f-f04001809f7f",
+    "tenantId": "00000000-0000-4000-8000-000000000002"
+  },
+  "registry": {
+    "canonicalizationVersion": "PUR-PR-JCS-1",
+    "capturedAt": "2026-10-03T10:00:00Z",
+    "environmentId": "00000000-0000-4000-8000-000000000001",
+    "namespaceDigest": "dd1c709e3ad8ededd3a478a8cdeee77a6d66b11fc205febca2234352b759ca3e",
+    "nativeOwner": "PUR-PR",
+    "registryState": "CURRENT",
+    "schema": "plan.po.pur-source-registry-cut/1.0-proposed",
+    "scopeComplete": true,
+    "sourceAllocationRef": {
+      "id": "16d04391-db5a-5df2-bb12-53d2134184bd",
+      "owner": "PLAN-PO",
+      "version": "1"
+    },
+    "sourceAuthorizationRef": {
+      "id": "CP18-POLICY",
+      "owner": "PLAN-POL",
+      "version": "3"
+    },
+    "supportedSchema": "pur.pr.plan-intake/1.0",
+    "supportedUomCode": "EA",
+    "technicalBasisRef": {
+      "digest": "0da38ed3bccda33c95dfb52af1b9f69469db08d3e084d033acec3cbba69f537d",
+      "id": "CP18-TECH-PURCHASE",
+      "owner": "PLM",
+      "version": "A"
+    },
+    "tenantId": "00000000-0000-4000-8000-000000000002"
+  },
+  "sourcePortion": "{\n        \"EnvironmentId\": \"00000000-0000-4000-8000-000000000001\",\n        \"TenantId\": \"00000000-0000-4000-8000-000000000002\",\n        \"PlannedOrderId\": \"65b5bc66-7c23-58a1-9ef7-b66d7f00479e\",\n        \"PartitionGeneration\": 1,\n        \"PortionId\": \"16d04391-db5a-5df2-bb12-53d2134184bd\",\n        \"FromQty\": \"0.00000000\",\n        \"ToQty\": \"40.00000000\",\n        \"Quantity\": \"40.00000000\",\n        \"UomOwner\": \"UOM\",\n        \"UomId\": \"EA\",\n        \"UomVersion\": \"1\",\n        \"UomDigest\": \"a280cc4665f3c755c2857032c1f37fffbf786aa86afbacafa4a2341c9967924c\",\n        \"SourceLineageDigest\": \"040f70d39315d912fe871d1b2a01eae9324f4878432dd32b4bfb344f7b665435\",\n        \"ParentPortionId\": null,\n        \"RecordedAt\": \"2026-10-02T10:00:00Z\"\n      }",
+  "sourceLineageDigest": "040f70d39315d912fe871d1b2a01eae9324f4878432dd32b4bfb344f7b665435"
+}

@@ -7,30 +7,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace CP6.Tests;
 
 /// <summary>
-/// 反射守卫（M-PUR 横切接线波 Task 3，fail-closed 防回潮闸）：扫 CP6.WebApi 程序集
-/// Controllers.Pur 命名空间全部 controller，锁死「未来新增 Pur 写端点漏贴权限键即红」。
-/// 与已合并的 <c>MesPermissionAttributeTests</c> / <c>OawfPermissionAttributeTests</c> /
-/// <c>ErpPermissionAttributeTests</c> / <c>WmsPermissionAttributeTests</c> 同型。
-/// 真相源：docs/seeds/pur-permission-keys.md（8 控制器扫描面 / 24 非GET端点 / 24 贴点 / **0 只读 POST 豁免**）。
-///
-/// ① discovery 守卫：断言扫到 8 个 controller（防命名空间/程序集变动导致「空扫空过」假绿）。
-/// ② fail-closed 核心闸：每个变更端点（HttpPost/HttpPut/HttpDelete）**必须**带 [RequirePermission]。
-///    本波**豁免表 = 空**——真相源 §四那条只读 POST（Subcontract.Reconcile 防吞料对账）已按 view **贴点**
-///    （`[RequirePermission("pur-subcontract","view")]`），走核心闸校键，不进旁路豁免。故贴点数精确 == 24、
-///    豁免命中数精确 == 0（24 = 24 + 0 收口）。将来谁新增 Pur 写端点忘贴权限，本用例立刻红。
-/// ③ 键约定校验（防 typo）：读出每个 [RequirePermission] 的 (menu, action)，断言 menu 匹配
-///    ^pur-[a-z0-9-]+$（连字符，禁下划线，全仓约定），action **逐词相等**落在真相源实际使用的 action 集合内。
-/// ④ 键面 oracle 双向相等：24 个 (menu-key, action) 元组与测试内**独立写死**的 oracle 集合双向相等
-///    （测试内字面量誊自真相源 §一/§二，零引用 PurPermissionSeed.Actions/控制器常量），且资源键 ∈ 7 键白名单。
-///
-/// 断言方式：RequirePermissionAttribute 的 menu/action 为 private field，实例反射不可读，
-/// 故用 <see cref="CustomAttributeData"/> 读构造参数 (menu, action)。
-/// 继承说明：8 个 Pur 控制器**全部直接继承 ControllerBase**（无 LocalizedControllerBase 或任何中间抽象
-/// 基类；已逐类自查类头——GoodsReceipt/PurchaseOrder/PurchaseRequest/PurReconcile/Rfq/Subcontract/
-/// SupplierPrice/ThreeWayMatch 均 `: ControllerBase`）。ControllerBase 自身不声明任何 [HttpXxx] action，
-/// 故所有写端点均为各子类手写声明方法，BindingFlags.DeclaredOnly 反射不会漏扫端点。
-/// 若未来引入共享基类（如 LocalizedControllerBase）并在其上声明 [HttpXxx] 方法，DeclaredOnly 会静默
-/// 漏扫该端点——届时须调整扫描策略（如改用非 DeclaredOnly 并按声明类型过滤）。
+/// 扫描采购命名空间的全部控制器。原八个控制器的 24 个写入口继续逐个核对权限种子和特性。
+/// 来源控制器由事务内 Owner 对主体、对象、字段和动作授权，全部读写方法与五个机间入口分别按名单核对。
+/// 新增端点必须同步登记其权限责任。原种子依据为 docs/seeds/pur-permission-keys.md。
 /// </summary>
 public class PurPermissionAttributeTests
 {
@@ -83,6 +62,15 @@ public class PurPermissionAttributeTests
                         && !t.IsAbstract)
             .OrderBy(t => t.Name);
 
+    // 新命令、原件和专业服务读采用同事务 Owner。未登记的新出口仍由反射门拒绝。
+    private static readonly HashSet<string> OwnerGuardedActions = new(StringComparer.Ordinal)
+    {
+        "PrSourceController.Options", "PrSourceController.Lookup", "PrSourceController.Resolve",
+        "PrSourceController.Create", "PrSourceController.Original", "PrSourceController.Draft",
+        "PrSourceController.Receive", "PrSourceController.PlanOriginal", "PrSourceController.Allocation",
+        "PrSourceController.Registry", "PrSourceController.SourceState"
+    };
+
     private static IEnumerable<MethodInfo> ActionMethods(Type t) =>
         t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => !m.IsSpecialName);
@@ -110,15 +98,20 @@ public class PurPermissionAttributeTests
     [Fact]
     public void PurControllers_AreDiscovered()
     {
-        // 守卫：CP6.WebApi.Controllers.Pur 下继承 ControllerBase 的非抽象类共 8
-        //      （含 PurReconcile GET-only 无真写控制器）。防命名空间/程序集变动导致空扫假绿。
-        Assert.Equal(8, PurControllers.Count());
+        // 当前扫描面包含八个原控制器和一个拥有事务内授权的来源控制器。
+        Assert.Equal(9, PurControllers.Count());
+        var source = typeof(PrSourceController);
+        Assert.True(OwnerGuardedActions.SetEquals(ActionMethods(source).Where(m => IsGet(m) || IsMutating(m)).Select(m => Key(source,m))));
+        Assert.NotNull(source.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
+        string[] machines = ["Allocation","PlanOriginal","Receive","Registry","SourceState"];
+        Assert.Equal(machines,ActionMethods(source).Where(m => m.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>() != null)
+            .Select(m => m.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]
     public void EveryMutatingAction_IsGuarded_WithConventionalKey()
     {
-        // 本波豁免表 = 空：每个变更端点必须带 [RequirePermission]（reconcile 已贴 view，不进旁路）。
+        // 事务内 Owner 的入口由精确名单单独核对。旧写者继续逐个核对权限键。
         var offenders = new List<string>();
         var taggedCount = 0;
 
@@ -127,6 +120,7 @@ public class PurPermissionAttributeTests
         {
             var key = Key(c, m);
             var perm = ReadPermission(m);
+            if (OwnerGuardedActions.Contains(key)) continue;
 
             if (perm == null)
             {

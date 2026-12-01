@@ -1,0 +1,119 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using CP6.Core.Services.Common;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Pur;
+using CP6.Core.Services.Sys;
+using CP6.WebApi.Controllers.Internal;
+using CP6.WebApi.Services;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace CP6.WebApi.Controllers.Pur;
+
+[ApiController, Authorize, ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+[RequestSizeLimit(2_097_152)]
+public sealed class PrSourceController : ControllerBase
+{
+    private PurchaseRequestSourceOwner Owner => HttpContext.RequestServices.GetRequiredService<PurchaseRequestSourceOwner>();
+
+    [HttpGet("/api/pur/pr/v1/options")]
+    public Task<IActionResult> Options(CancellationToken ct) => Reply(() => Owner.Choices(ct));
+
+    [HttpGet("/api/pur/pr/v1/lookups/manual-create")]
+    public Task<IActionResult> Lookup(string kind, string legalEntityKey, string siteKey, string? itemKey, string? purpose,
+        string? search, string? cursor, int pageSize, CancellationToken ct) =>
+        Reply(() => Owner.Lookup(new(kind,legalEntityKey,siteKey,itemKey,purpose,search,cursor,pageSize),ct));
+
+    [HttpPost("/api/pur/pr/v1/manual-source-authority/resolve")]
+    public Task<IActionResult> Resolve([FromBody] JsonElement body, CancellationToken ct) => Reply(() => Owner.Resolve(body,ct));
+
+    [HttpPost("/api/pur/pr/v1/requests")]
+    public Task<IActionResult> Create([FromBody] JsonElement body, CancellationToken ct) => Reply(() => Owner.CreateManual(body,ct), true);
+
+    [HttpGet("/api/pur/pr/v1/commands/{commandId:guid}")]
+    public Task<IActionResult> Original(Guid commandId, CancellationToken ct) => Reply(async () =>
+        PrIntakeWire.Element(new { kind = "COMMAND", result = await Owner.ByCommand(commandId,null,ct) }));
+
+    [HttpGet("/api/pur/pr/v1/requests/{prId:guid}")]
+    public Task<IActionResult> Draft(Guid prId, CancellationToken ct) => Reply(() => Owner.ReadDraft(prId,null,ct));
+
+    [AllowAnonymous, HttpPost("/internal/pur/pr/v1/plan-intakes")]
+    public Task<IActionResult> Receive([FromBody] JsonElement body, CancellationToken ct) =>
+        Machine(c => Owner.Receive(c,body,ct), true);
+
+    [AllowAnonymous, HttpGet("/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}")]
+    public Task<IActionResult> PlanOriginal(Guid convertRequestId, CancellationToken ct) =>
+        Machine(c => Owner.ByCommand(convertRequestId,c,ct));
+
+    [AllowAnonymous, HttpPost("/internal/pur/pr/v1/plan-intakes/by-source-allocation")]
+    public Task<IActionResult> Allocation([FromBody] JsonElement body, CancellationToken ct) =>
+        Machine(c => Owner.ByAllocation(c,body,ct));
+
+    [AllowAnonymous, HttpPost("/internal/pur/pr/v1/source-registry")]
+    public Task<IActionResult> Registry([FromBody] JsonElement body, CancellationToken ct) =>
+        Machine(c => Owner.ReadRegistry(c,body,ct));
+
+    [AllowAnonymous, HttpGet("/internal/pur/pr/v1/requests/{prId:guid}/source-state")]
+    public Task<IActionResult> SourceState(Guid prId, CancellationToken ct) => Machine(c => Owner.ReadDraft(prId,c,ct));
+
+    private Task<IActionResult> Machine(Func<PrPlanningCaller,Task<JsonElement>> body, bool created = false) => Reply(async () =>
+    {
+        var services = HttpContext.RequestServices;
+        var config = services.GetRequiredService<CrmOidcOptions>();
+        const string scheme = CrmIdentityController.Scheme;
+        if (!config.Enabled || await services.GetRequiredService<IAuthenticationSchemeProvider>().GetSchemeAsync(scheme) == null)
+            throw PrIntakeWire.Error("NOT_CONFIGURED",503);
+        if (!Request.IsHttps && !(config.AllowInsecureLoopback && HttpContext.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip)))
+            throw PrIntakeWire.Error("TLS_REQUIRED",403);
+        var authentication = await HttpContext.AuthenticateAsync(scheme);
+        if (!authentication.Succeeded || authentication.Principal is not { } principal) throw PrIntakeWire.Error("AUTHENTICATION_REQUIRED",401);
+        string? Claim(string key) => principal.FindAll(key).Take(2).ToArray() is [var claim] ? claim.Value : null;
+        var client = Claim("client_id");
+        var issuer = Claim("iss");
+        if (client == null || issuer == null || issuer != config.Issuer || Claim("sub") != "service:" + client
+            || Claim("scope") != "cp6.services" || Claim("aud") != "CP6.Services"
+            || !Guid.TryParseExact(Claim("tenant_id"),"D",out var tenant) || tenant == Guid.Empty
+            || !Guid.TryParseExact(Claim("jti"),"D",out var jti) || jti == Guid.Empty
+            || !long.TryParse(Claim("exp"),NumberStyles.None,CultureInfo.InvariantCulture,out var expires)
+            || expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() || expires > DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+            || !config.ServiceClients.Any(c => c.Enabled && c.TenantId == tenant && c.ClientId == client && c.AllowedScopes.Contains("cp6.services"))
+            || Request.Headers.TryGetValue("tenantid",out var hint) && (hint.Count != 1 || hint[0] != tenant.ToString("D")))
+            throw PrIntakeWire.Error("NOT_AUTHORIZED",403);
+        services.GetRequiredService<ITenantContext>().CurrentTenantId = tenant;
+        return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
+    },created);
+
+    private async Task<IActionResult> Reply(Func<Task<JsonElement>> work, bool created = false)
+    {
+        try
+        {
+            var result = await work();
+            var status = created && result.GetProperty("outcome").GetString() is "UNKNOWN" or "PENDING" ? 202
+                : created && !result.GetProperty("replayed").GetBoolean() ? 201 : 200;
+            return new JsonResult(result) { StatusCode = status };
+        }
+        catch (OrderPriceCorrectionException e) { return Failure(e.Message,e.Status,(e.InnerException as PrFieldConflicts)?.Paths); }
+        catch (IamAdministrationExceptionV1 e) { return Failure(e.Message,e.Status); }
+        catch (PostgresException e) when (e.SqlState == "23505" && e.ConstraintName is "pr_roots_tenant_id_owner_root_key_generation_key"
+            or "pr_roots_tenant_id_source_ref_key" or "pr_slots_tenant_id_source_kind_natural_key_key")
+        { return Failure("SOURCE_ALLOCATION_IDENTITY_CONFLICT",409); }
+        catch (Exception e) when (e is DbException or DbUpdateException or CurrentPermissionUnavailableException)
+        { return Failure("AUTHORITY_FENCE_UNAVAILABLE",503); }
+    }
+    private ObjectResult Failure(string code, int status, string[]? paths = null)
+    {
+        var title = status switch { 400 or 422 => "请核对采购来源和填写内容", 401 => "请重新验证身份", 403 => "当前权限不足",
+            404 => "当前范围内未找到原件", 409 or 412 => "来源或原命令已变更", _ => "采购来源暂不可用" };
+        return StatusCode(status,new { type = "urn:cp6:pur-pr:" + code, title, status, code, detail = title,
+            commandId = (Guid?)null, traceId = HttpContext.TraceIdentifier,
+            errors = (paths ?? []).Select(field => new { field, code, messageKey = code }),
+            retry = code == "TECHNICAL_RETRY" ? "SAME_KEY" : "NONE", currentRowVersion = (string?)null, queryOriginal = (string?)null });
+    }
+}

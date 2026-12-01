@@ -47,6 +47,7 @@ describe('PUR_PR page approval integration', () => {
         ],
         directives: { permission: {} },
         stubs: {
+          PrSourceForm: true,
           ApprovalPanel: {
             props: ['bizId', 'submitHandler'],
             template: '<button data-test="panel-submit" @click="submitHandler()">submit</button>',
@@ -70,7 +71,7 @@ describe('PUR_PR page approval integration', () => {
           createI18n({ legacy: false, locale: 'zh-CN', missingWarn: false, fallbackWarn: false }),
         ],
         directives: { permission: {} },
-        stubs: { ApprovalPanel: true },
+        stubs: { ApprovalPanel: true, PrSourceForm: true },
       },
     })
     await flushPromises()
