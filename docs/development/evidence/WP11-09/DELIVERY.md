@@ -53,7 +53,7 @@ S2 R1 的 F01–F28 原验收在原始成果 Markdown 第 886–913 行，SHA-25
 | F23 | GL 回包丢失后按原键重建需要 FX 会计应用记录 | WP11-46 · PLANNED |
 | F24 | 镜像履行与错期、普通纠错的区分依赖原期报表与镜像事实 | WP11-47 · PLANNED |
 | F25 | 盗用他人上下文、撤回发布权、伪造 Owner 及隐藏字段均拒绝 | 首建竞争 |
-| F26 | 本次覆盖已登记币种的旧资料守卫。同经济键旧业务 writer 和新 FxUse 的竞争要在业务接入及切换时运行 | WP11-10 · PLANNED，实际切换归 WP14 |
+| F26 | 本次覆盖已登记币种的旧资料守卫。同经济键旧业务 writer 和新 FxUse 的竞争要在业务接入及切换时运行 | WP11-10 · PLANNED，迁移回退与切换演练接 WP14-09 · PLANNED |
 | F27 | 必需银行货币敞口缺来源时阻断全计划需完整 provider 清单 | WP11-46 · PLANNED |
 | F28 | 跨 cycle 防重和禁止混用反转策略需要次期义务 | WP11-47 · PLANNED |
 
@@ -94,3 +94,77 @@ HTTP 入口共用当前登录主体、可信租户与已授权账套。专业资
 | 竞争恢复 | `Fx_publication_competing_restore_and_release_retry_full_commit_and_recover_lost_reply_by_original_key` |
 
 SIMULATED 合成来源与标准会话走真实 HTTP 和 PostgreSQL。竞争恢复在真正的提交点注入 40001，并丢弃并发请求的两份回包，再凭双方原键取证。前滚组在旧库种入原件，核迁移后值与 ACL，以非 Owner 业务登录运行完整决策。在先写根后遇无效汇率时查证回滚，三次提交已知中止后以同键成功。
+
+## 提交、验证与交付
+
+首次全量提交为 <code>376a04f6ef0db3a96a7df8647393afbe1771ae88</code>，树 <code>1bb706c829f37bf5d93e9d4524aeb8431d9da9a9</code>。复验产品提交为 <code>a77e0f92325d831a7453f2181f3ad396408fe8fb</code>，树 <code>064ea897a3ca81306a4e0954e761aa016cb64c04</code>。派工主线对照为 <code>708e01a6e3cec069b1d670bcbb3b522b20c51fc3</code>，树 <code>c73735de338dbde2e4ddc04ce82d205963109ab4</code>。各快照逐个校验 Git blob，均含根 Directory.Build.props，SHA-256 为 <code>646e5649625cfc386fbac2a9cbf6617d05319cb49002c4e152ae639a851bdd6e</code>。报告提交仅补入本页证据。最终提交号、整树和工作区状态登记在交接原件。[全量源码树](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/candidate-source.json>) · [复验源码树](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/corrected-source.json>) · [主线源码树](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/main-source.json>) · [最终交接](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/handoff.json>)
+
+全量在第一个提交上执行一次。Release 使用 .NET SDK 10.0.404 和 PostgreSQL 18.6。本轮数据、资格与专业来源全部为 SIMULATED。各组新建回环实例，restore、build 和 test 共用各自源码的 artifacts-path。前端用 Node 20.19.0，426 个安装包的版本和完整性与锁文件相符。独立 .NET 组执行完毕后才开前端。已有内存型调用方回归沿用其原测试环境。开发中发现的前滚夹具 IAM／会话授权、原键 URL 表达和旧资料测试均在定向阶段修正。[环境与依赖](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/environment.json>) · [回归选择器](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/regression-source.json>) · [开发轮次及原件摘要](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/development-index.json>)
+
+| 源码 | 门禁 | 通过 / 失败 / 跳过 | 运行原件 | SHA-256 |
+| --- | --- | --- | --- | --- |
+| 全量 | FX 专项及前滚 | 5 / 0 / 0 | [final-owner/results.trx](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-owner/results.trx>) | `39caea30965adcce6f501a045d83fb6c7f378101c65e4a2b3f83eed4a36d2b17` |
+| 全量 | 财务与汇率回归 | 106 / 1 / 0 | [final-finance/results.trx](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-finance/results.trx>) | `e55822f717c643c63ae6460aaef66b73416c1c544fd4fb9dcacf6c39fb23f077` |
+| 全量 | 共享直接调用方 | 29 / 0 / 0 | [final-callers/results.trx](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-callers/results.trx>) | `c8bcfb63a0f195cbae3864a1e26fd23b6a1ecd195714f7c91db9a1b0be751a1c` |
+| 全量 | FX 页面及路由定向 | 36 / 0 / 0（2 个文件） | [final-web-target/vitest.json](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-web-target/vitest.json>) | `80766c640252c7dc009db3cdfc24bc1bf7240538d7a5f245251adca89b68b199` |
+| 全量 | 完整 Vitest | 3809 / 3 / 0（410 个文件） | [final-web-full/vitest.json](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-web-full/vitest.json>) | `137741dde289319ec8354cb5ac9396636b11ca559f58d26432a34c7cb1b24e98` |
+| 全量 | vue-tsc --build --force | 退出码 0 | [final-web-types/output.log](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-web-types/output.log>) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| 全量 | Vite 构建 | 退出码 0 | [final-web-build/output.log](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-web-build/output.log>) | `22aebba1da6970aaba4ee98cbc1967d4bed1180154c2c8aaa2c48a9a53a37c33` |
+| 派工主线 | 币种政策失败对照 | 0 / 1 / 0 | [baseline-dotnet/results.trx](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/baseline-dotnet/results.trx>) | `65cb60ee1d9ef184d7f8fe39b2fa17a83400a246626d2018d5eb4e0a059c7fd4` |
+| 派工主线 | 三个失败文件对照 | 8 / 3 / 0（3 个文件） | [baseline-web-failures/vitest.json](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/baseline-web-failures/vitest.json>) | `05c64c60960c20c035784343be01c964695bfea11f67096ba6a85a401e6c58a5` |
+| 修正复验 | 全部 FX 专项及前滚 | 5 / 0 / 0 | [fix-owner/results.trx](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/fix-owner/results.trx>) | `d7d6542bfb86cd6cea40b98b24dbf0c08f53663f5c7528840d8a0899a4f84e2a` |
+| 修正复验 | FX 页面及路由定向 | 36 / 0 / 0（2 个文件） | [fix-web-target/vitest.json](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/fix-web-target/vitest.json>) | `a92ca88620ebe12bdc66b2900514bf3261e09199aaaa7f2c34e445d735dc62d1` |
+
+两个产品树与主线对照的 Release 还原及编译均成功。构建、类型检查、bundle、TRX、Vitest JSON 的日志及哈希统一登记在验证索引。完整 Vitest 有 410 个文件，407 个通过。剩余 3 个文件包括 3 个失败断言与 1 个加载错误。财务组有 1 个失败。主线仅执行一次同方法和同失败文件对照。[验证索引](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/validation-index.json>) · [失败详情对照](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/comparison-details.json>) · [主线对照选择](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/controls.json>)
+
+| 失败出口 | 候选与派工主线的相同实际结果 | 结论 |
+| --- | --- | --- |
+| CurrencyPolicy_forward_migration_preserves_existing_codes_max_menu_ID_and_requires_explicit_grants | 两侧均在 Sys_FieldAuditLogs 写入遇到 PostgreSQL 42703，缺 AuditAtUtc | PRE_EXISTING |
+| main.spec.ts，登录入口保留过时标记 | 初始化监听期望至少一次，实际零次 | PRE_EXISTING |
+| main.spec.ts，已认证工作区启动 | 权限预加载期望一次，实际零次 | PRE_EXISTING |
+| StockQcOwner.spec.ts，文件加载 | vue-i18n 的测试替身缺少 createI18n 导出 | PRE_EXISTING |
+| SpaceHomeView.spec.ts，词条缓存刷新 | 期望旧的日文站点数词条，实际得到 space.home.siteCount | PRE_EXISTING |
+
+集中复核原表发现 F25 的伪 Owner 在首轮被模型绑定拒为 400。修正后服务端拒绝自报 Owner／TenantId 并返回 403，真实第二账套借用第一账套的观察返回 404，同一主体的过期观察保留 412。付诸发布时尝试替换已批准内容返回 412 APPROVAL_STALE，无授权账套的 F01 返回 UNPROVEN。修正有 4 个 FX 产品文件、2 个本卡测试文件。一次复验覆盖全部 5 个 FX 组合用例和 36 个页面／路由用例。其余调用方、前端类型、Vite 与全量结果按未变产品输入复用。[修正范围与复验选择](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/repair-scope.json>) · [修正复验原件](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/repair.json>)
+
+| 原卡正反验收 | 实际证据与结果 |
+| --- | --- |
+| 暂停中发布后继，只有正确根可首次启用 | 恢复、首建竞争通过。首发错误根拒绝，正确根首次启用，暂停中发布后继保持 SUSPENDED。 |
+| 已批准恢复后增加未来段 | 恢复、竞争恢复通过。旧主体投影 STALE 并拒绝执行，重新独立批准包含两段的全集后成功。 |
+| 缺率、逆向与三角 | 选率通过。缺率返回 MISSING_RATE，两类路径返回 UNSUPPORTED_RATE_PATH，同币证据才给精确 1。 |
+| 同级候选歧义 | 选率通过。同日同级有效双源返回 409 AMBIGUOUS_RATE。 |
+
+原表 F01–F07、F25 在本次本地模拟环境通过。其余 20 项按上表留给未完成的业务冻结、重估和镜像卡。数据库迁移在隔离库前滚。环境切换及 PrimaryWriter 采用仍按 WP14 单独授权。
+
+### 远端、范围与席位
+
+验证期间远端 Main 合入 WP05-32（#1360），交付前核实为 <code>d62e9c1ee9cceca32d4be3a09c6d04d4160aab4a</code>。该卡与本卡唯一共同路径为 Program.cs，两处 PLM 注册与 FX 注册分别位于不同代码段。新的 PLM 迁移、OperationsOwner 中的 PLM 专用分支均与 FX 存储独立。Git 树级合并无冲突。本卡测试认领派工基线和上列两个产品树，未在合并树执行测试。两侧工作流共 26 条，事件和路径静态审查通过。实际分支保留派工基线。[远端采用与路径比较](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/latest-main.json>) · [集中范围与敏感信息审查](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/scope-committed.json>) · [两侧工作流](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/latest-workflows.json>)
+
+截至 2026-12-01 13:11:52 UTC，首次开工累计 **8419 秒**，包括中断续跑与验证。DEV-2 登记 CP6:WP11-09 / CP6-EXEC，分支 codex/wp11-09 保留本地，状态 active。交付核对时 DEV-1 为 CP6:WP05-33，互斥资源无交集。远端同卡分支及 PR 为空。10 个本轮隔离实例均有停机原件，55471–55479 监听为 0，本卡残留运行进程为 0。C 盘本轮源码快照、编译输出与隔离库已回收，D 盘保留验证原件。提交后的 git status --porcelain 输出 0 字节。[席位登记](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/seat-delivery.json>) · [实例原件与校验](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/fixtures.json>) · [清理原件](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/cleanup.json>) · [最终状态](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/handoff.json>)
+
+以下为相对 origin/main 的三点差异统计。合并基点为 <code>708e01a6e3cec069b1d670bcbb3b522b20c51fc3</code>。[最终 git diff --stat origin/main...HEAD](<D:/CP6-test-artifacts/WP11-09/exec-20261201T105132Z/final-diff-stat.txt>)
+
+~~~text
+CP6.Core/Services/Fin/FxPublicationContractsV1.cs  |  127 +++
+ .../Services/Fin/FxPublicationOwnerV1.Commands.cs  |  316 ++++++
+ .../Services/Fin/FxPublicationOwnerV1.Legacy.cs    |   31 +
+ .../Fin/FxPublicationOwnerV1.Resolution.cs         |   84 ++
+ CP6.Core/Services/Fin/FxPublicationOwnerV1.cs      |  395 +++++++
+ CP6.Core/Services/Fin/FxPublicationStoreV1.cs      |  132 +++
+ .../Core/20261201110000_FxRatePublicationV1.cs     |  246 ++++
+ CP6.Tests/Erp/FxPublicationPostgreSqlTests.cs      |  276 +++++
+ .../Erp/FxPublicationRecoveryPostgreSqlTests.cs    |  226 ++++
+ CP6.Tests/ErpPermissionSeedTests.cs                |    6 +-
+ .../Controllers/Erp/FxPublicationControllerV1.cs   |   83 ++
+ CP6.WebApi/Controllers/Erp/FxRateController.cs     |   98 +-
+ CP6.WebApi/Program.cs                              |    3 +
+ CP6.WebApi/Seed/ErpPermissionSeed.cs               |    7 +-
+ cp6.web/src/api/fin/fxPublication.ts               |  162 +++
+ cp6.web/src/router/index.ts                        |    6 +-
+ cp6.web/src/views/erp/FxRateView.spec.ts           |  310 ++++++
+ cp6.web/src/views/erp/FxRateView.vue               | 1169 +++++++++++++++++---
+ docs/development/evidence/WP11-09/DELIVERY.md      |  170 +++
+ 19 files changed, 3630 insertions(+), 217 deletions(-)
+~~~
+
+WP11-09 READY-FOR-REVIEW
