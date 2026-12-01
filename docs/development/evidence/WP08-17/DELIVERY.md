@@ -2,6 +2,35 @@
 
 **首轮执行结果。** 后端 216/226，10 项在开工主线逐项同败，错误文本完全相同。本卡 2 项 PostgreSQL 组合用例、WP05-12 的 25 项工程冻结与 REL 用例全部通过。首次全量 Vitest 已收集的断言为 3783/3786，另有两个文件收集失败。三个失败断言与一个收集错误在主线复现。余下一个收集回归及一个类型错误已修正，三个直接调用规格 22/22、全项目类型检查和 Vite 构建通过。完整 MES-WO-01 的 121 项原验收逐条接续见文末。
 
+## 卡级登记
+
+WP08-17 在 Main 线 DEV-2 的 `codex/wp08-17` 登记卡级 DONE。总控已登记 Draft PR，交付候选为 `10c2d83af43c2272d088fbff8238695b0f5831e3`。fetch 后核实 `origin/main` 仍为开工基线 `44ef0b93caad9934ac18b432f4a87a2099dd712d`。PR #1359 合入受保护 main，并核对远端同时包含产品候选和本次台账提交后生效。实际合并 SHA 和合并后冒烟以总控回执为准。[PR #1359](https://github.com/GTX537/CP6/pull/1359)
+
+本卡新增 PostgreSQL 前滚迁移 `20261201070000_MesExecutionIntent`，已用隔离 PostgreSQL 18.6 和模拟业务数据验证。实际环境迁移、发布及部署分别按授权执行。
+
+MES-WO-01 保持 PLANNED。83 项 WO-AC、32 项 WO-R1-AC、6 段必需场景及 8 项必需修订运行场景均为 NOT_RUN。WP08-03 承接真实建单与回绑，WP05-33 承接 REL 预约，WP05-30 承接 DEV Claim，WP08-18 承接联合生产准入。WO-AC-079 导出撤权暂挂 WP08-03，补充卡立卡后改挂。[原 AC 逐条出口](#原-ac-逐条出口)
+
+## 总控独立复核
+
+首轮 `coord-verify-20261201T091313Z` 对 `e64195ee` 判定 FAIL。前滚把意图写权绑定到旧工单 INSERT，旧工单只读的最小业务登录登记和关闭时遇到新增对象的 42501。手动查键后发起关闭，收到确定拒绝时面板仍锁住原键。[首轮复核原件](<D:/CP6-test-artifacts/WP08-17/coord-verify-20261201T091313Z/COORD-VERIFY.md>)
+
+R2 `coord-verify-r2-20261201T102014Z` 判定 PASS，两项阻塞均已闭合。受验产品提交为 `cafe9dcc64cfa6df12e9116ec30aba193702c3b8`，树为 `bde4ebb4525d8ba1e97929b2e90fd93b55a3e958`，交付候选与该提交只差 DELIVERY。总控各复跑一次首轮自构业务和页面场景。最小业务登录在前滚后通过登记、同键回放、关闭和事务内参加者，本卡新增对象的 42501 为 0。确定拒绝解锁匹配键，跨标签的新键和断网时的原键均保留。503 保留原键复用 R1 面板证据。[R2 复核原件](<D:/CP6-test-artifacts/WP08-17/coord-verify-r2-20261201T102014Z/COORD-VERIFY.md>)
+
+| R2 原件 | 通过 / 执行 | SHA-256 |
+|---|---:|---|
+| 复核回执 | PASS | `15109b9d581e2126f06b035098e70262e5334e8a927aa27c254bb17fc091f5b3` |
+| 最小登录前滚、登记及关闭 | 1 / 1 | [TRX](<D:/CP6-test-artifacts/WP08-17/coord-verify-r2-20261201T102014Z/business-pg/results.trx>) · `495933936fd8b70a3434a2b9e5c772a39ec4f3b70b18bbbbc75ac6b3a8ae268f` |
+| 面板关闭及原键恢复 | 1 / 1 | [Vitest JSON](<D:/CP6-test-artifacts/WP08-17/coord-verify-r2-20261201T102014Z/self-page/vitest.json>) · `90e0706df31316e5a225d1dcd4e7bdc610b26c11456d99e7e18c8b71913dcb3e` |
+
+## 有效时间与预算
+
+| 执行轮次 | 有效秒数 | 累计秒数 | 计时原件 |
+|---|---:|---:|---|
+| 首轮全量及修正后定向复验 | 10,508.883 | 10,508.883 | [首轮 FINAL.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/FINAL.json>) |
+| R1 两项返工及定向复验 | 1,500.475 | 12,009.358 | [R1 FINAL.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/FINAL.json>) |
+
+执行侧按 R1 最终回执累计登记 12,009 秒，在 M 预算 14,400 秒之内。执行侧全量运行一次，后续按受影响范围定向复验。总控 R2 复跑两项阻塞并复用同一产品树的 R1 定向原件。
+
 ## R1 返工
 
 起点 `e64195ee`，主线 `44ef0b93`。修前复核已在业务登录与手动查键的实际入口复现两项阻塞。[总控复核原件](<D:/CP6-test-artifacts/WP08-17/coord-verify-20261201T091313Z/COORD-VERIFY.md>)
@@ -190,7 +219,7 @@ CP6.Core/Services/Mes/ExecutionIntentService.cs    | 342 +++++++++++++++++++++
 | WO-AC-005（3146） | 同一订单两行相同品号但源授权份额不同 | 未完成。准确SourcePortion/OutputOccurrence分别识别；不能按WebOrderNo+ProductCd错误合并。 接续 WP08-03。 |
 | WO-AC-006（3147） | Source已变更控制/取消，旧Grant之后提交 | 未完成。最终拒绝或受控清理既得Claim；没有用旧源数据新建Root。 接续 WP08-03。 |
 | WO-AC-007（3148） | 创建已commit，回包丢失后原Command/ExecutionKey查询 | 未完成。返回同Root/Snapshot/原时间；通知恢复不二次建单。 接续 WP08-03。 |
-| WO-AC-008（3149） | REL已预约、必要DEV Claim未知 | 未完成。CreateCase WAITING，已得引用保留；不Created/不单方返额。 接续 WP08-03、WP08-18。 |
+| WO-AC-008（3149） | REL已预约、必要DEV Claim未知 | 未完成。CreateCase WAITING，已得引用保留；不Created/不单方返额。接续 WP08-03、WP08-18，WP05-33 提供真实 REL 预约，WP05-30 联验必要 DEV Claim 未明。 |
 | WO-AC-009（3150） | 没有发生执行且创建需撤回，但原发起已可提交 | 未完成。须永久Fence与原Owner完整未建证明；NOT_FOUND或本地回滚不够。 接续 WP08-03。 |
 | WO-AC-010（3151） | 换SourceVersion尝试重用同根键新建 | 未完成。返回原根或语义冲突；版本不进入根唯一键产生第二Root。 接续 WP08-03。 |
 | WO-AC-011（3152） | 跨Tenant源Ref/他人SourcePortion／隐藏来源查询 | 未完成。404/授权空；不暴露存在/合计/隐藏行数，不产生任何源效果。 接续 WP08-03。 |
@@ -261,7 +290,7 @@ CP6.Core/Services/Mes/ExecutionIntentService.cs    | 342 +++++++++++++++++++++
 | WO-AC-076（3217） | 原Actor在CreateCase恢复前撤权 | 未完成。Stage B重新核原Actor，不借worker服务权；已commit原结果按现读权返回。 接续 WP08-03。 |
 | WO-AC-077（3218） | Intent租约过期后旧worker复活 | 未完成。终态/Lease重核拒旧worker效果，新持有人沿同原业务身份续办。 接续 WP08-04、WP08-18。 |
 | WO-AC-078（3219） | Outbox重试十次仍失败 | 未完成。显式DELIVERY_BLOCKED可见原义务，不删除通知或重复领料/建单。 接续 WP08-09、WP08-15。 |
-| WO-AC-079（3220） | 导出生成后撤对象/Site/字段读取权 | 未完成。WP08-03 提供真实根和快照。现行工单卡未覆盖导出后的首字节鉴权，建议新补充卡，由 Main MES 工单导出 Owner 联合 FILE 验收撤权后的下载。 |
+| WO-AC-079（3220） | 导出生成后撤对象/Site/字段读取权 | 未完成。WP08-03 提供真实根和快照。导出后的首字节鉴权建议新补充卡，由 Main MES 工单导出 Owner 联合 FILE 验收撤权后的下载。暂挂 WP08-03，补充卡立卡后改挂。 |
 | WO-AC-080（3221） | 旧入口仍按WorkOrderNo/品号全表重插子项与新协议双写 | 未完成。实际接线Gate关闭直到单写映射/适配有证；不迁移猜历史。 接续 WP08-03。 |
 | WO-AC-081（3222） | JSON含重复键、未知权限布尔、超scale或无offset | 未完成。文档规定结构拒绝，不能解析后默取最后值/1倍换算/当前时刻。 接续 WP08-03。 |
 | WO-AC-082（3223） | RES后继当前效果UNKNOWN但旧FactRevision/成功未变 | 未完成。依赖当前性的WO门受限；旧历史成功保留，不能沿旧CURRENT开新执行。 接续 WP08-04、WP08-18。 |
@@ -303,4 +332,4 @@ CP6.Core/Services/Mes/ExecutionIntentService.cs    | 342 +++++++++++++++++++++
 | 原文 L2432–2743 | 16.7 可信迟到 10 推翻历史取消 60 的安全结论 | 未完成。准确风险范围、后继通知、REL 安全结清与迟到纠正接续 WP08-15、WP05-35。 |
 | 原文 L2744–2886 | 16.8 产出更正不改变实际投入谱系 | 未完成。40→38 的产出更正、同业务键回放及旧声明失效接续 WP08-08、WP08-09。 |
 | 原文 L2887–3110 | 16.9 旧 40 已发生，余 60 以新技术建立唯一后继根 | 未完成。旧范围保护、源映射和真实新工单回执须跨 Owner 同事务联验，接续 WP08-15、WP08-03。 |
-| 原文 L3113–3135 | 17.1 十六项实施任务及其真实接线 | 未完成。真实建单、下达、制造完成、关闭和生产许可分别接续 WP08-03、WP08-04、WP08-09、WP08-15、WP08-18；导出撤权另见 WO-AC-079 建议补卡。 |
+| 原文 L3113–3135 | 17.1 十六项实施任务及其真实接线 | 未完成。真实建单、下达、制造完成、关闭和生产许可分别接续 WP08-03、WP08-04、WP08-09、WP08-15、WP08-18；导出撤权另见 WO-AC-079，暂挂 WP08-03，补充卡立卡后改挂。 |
