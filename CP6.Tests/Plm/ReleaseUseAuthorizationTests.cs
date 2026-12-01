@@ -168,7 +168,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               EXECUTE format('CREATE ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD %L','{role}',current_setting('cp6_sim.release_login_secret'));
             END $$;
             GRANT USAGE ON SCHEMA
-              cp6_approval_binding_v2, cp6_approval_decision_v2, cp6_approval_intake_v2, cp6_approval_start_v2,
+              cp6_approval_binding_v2, cp6_approval_decision_v2, cp6_approval_intake_v2, cp6_approval_runtime_v2,
+              cp6_approval_start_v2,
               cp6_approval_tasks_v2, cp6_approval_withdraw_v2, cp6_authentication_v1, cp6_configuration_rule_v1,
               cp6_controlled_document_v1, cp6_document_review_application_v1, cp6_document_review_fact_v1,
               cp6_document_review_v1, cp6_engineering_baseline_v1, cp6_engineering_bom_v1, cp6_engineering_check_v1,
