@@ -353,3 +353,30 @@ WP08-17 原组的 3 个断言全部通过，测试进程在夹具等待停库的
 [提交后完整 diffstat 原件](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/handoff-stat.txt>)。
 
 WP05-33 READY-FOR-REVIEW
+
+## R1 总控复核返工
+
+初次交付的 GET original 将未观察到的执行意图返回 409。总控用双租户真实 HTTP 复现后要求在该 GET 边界统一为 404。R1 修改控制器，继续消费 WP08-17 的已交付合同。同租户原件仍返回 200，摘要过期仍返回 412，四个写入口缺意图仍返回 409。 [总控复核回执](<D:/CP6-test-artifacts/WP05-33/coord-verify-20261201T183211Z/RECEIPT.md>)。
+
+| 范围 | 文件与行 | 变动 |
+|---|---|---|
+| GET original | [ReleaseReservationController.cs](<D:/CP6-worktrees/wave17-dispatch-20261018/CP6.WebApi/Controllers/Plm/ReleaseReservationController.cs:18>) | 仅将 409 EXECUTION_INTENT_NOT_OBSERVED 映射为 404，沿用 Owner 的错误响应格式。 |
+| PostgreSQL 定向 | [ReleaseReservationTests.cs](<D:/CP6-worktrees/wave17-dispatch-20261018/CP6.Tests/Plm/ReleaseReservationTests.cs:426>) | 在已有双租户用例中增加 A 查 B 独有键、查不存在键、查自己的原件和以旧摘要查询。两份 404 JSON 逐字段相同。预检、固定、占额、封闭缺意图各保留 409。 |
+| 页面 | [ReleaseReservationView.vue](<D:/CP6-worktrees/wave17-dispatch-20261018/cp6.web/src/views/plm/ReleaseReservationView.vue:119>) | 查询返回确定性 404 时复核当前身份，再凭请求开始时的键和动作清理匹配记录。 |
+| 页面定向 | [ReleaseReservationView.spec.ts](<D:/CP6-worktrees/wave17-dispatch-20261018/cp6.web/src/views/plm/ReleaseReservationView.spec.ts:87>) | 覆盖匹配键清理、迟到 404 保留另一标签页的键、503 保留、断网保留。 |
+
+产品候选提交 `a0ad53372604dea4c2dcfbb5eb65ef445fb24ff4`，源码树 `e62ae87a79fb9288cf9185dafb2c7d3168e8cad3`。验证使用自 Git 导出的候选快照及仓根 Directory.Build.props，.NET SDK 10.0.404 Release、PostgreSQL 18 回环端口 55441 和模拟数据。restore、build、test 共用 artifacts-path。后端停机后运行前端。R1 仅执行约定的定向组。 [候选源码清单与摘要](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/candidate-source.json>)。
+
+| 定向验证 | 结果 | 原件及 SHA-256 |
+|---|---|---|
+| WP05-33 PG | 4/4 | [TRX](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/r1-pg/results.trx>) · `b7474336e01f995feb743c63319b40b957ea828eab381c139ba66b19c58659e6` |
+| 真 HTTP | 200／404／404／412，四个写入口 409 | [HTTP 状态及错误体](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/r1-pg/originals/r1-read-status.json>) · `9b2b97e4f261268eedc8284c54fc4e852b3726ee89ed552129b44a53cdce3b03` |
+| ReleaseReservationView.spec.ts | 14/14 | [Vitest JSON](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/r1-web/vitest.json>) · `e689c54cd401692784d304741202d443d5ccafa2baa402a606a3ea0a76a94760` |
+| vue-tsc --build --force | 退出 0 | [日志](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/r1-type/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite build | 退出 0 | [日志](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/r1-vite/output.log>) · `6161a61a2eb1984d46f5559a8dc2c9563f3f24f6b5f69d1e0a7d24674a5286ab` |
+
+修复前双租户 HTTP 定向用例的两个未观察结果均为 409，按预期在 404 断言失败。页面四个定向用例在修复前有且仅有匹配键清理失败。 [修复前 PG TRX](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/dev-red-pg/results.trx>) · [修复前 Vitest JSON](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/red-web/vitest.json>)。
+
+远端 main 核对为 `d94f0a5b47d5ad3dfebd2fd7f40a57cad9e1f31e`，DEV-1 的 CP6:WP05-33 保持 active。2 套自有 PostgreSQL 实例已停机并回收，本轮端口无监听，临时编译与源码目录已回收。报告提交后的本地 HEAD、源码树、远端引用和空 porcelain 已保存在交接原件。 [回收核对](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/cleanup.json>) · [提交后交接](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/handoff-r1.json>)。
+
+WP05-33 R1 READY-FOR-REVIEW
