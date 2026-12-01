@@ -1,5 +1,14 @@
 # WP11-03 供应商受益银行版本与秘密披露
 
+## R1 追加复验 · 主线权限核实
+
+主线可正式写入 BP 资料的非属主角色已具备取行版本所需的序列权限。此次只在夹具中为独立 BP 登录补齐 `USAGE ON SEQUENCE cp6_storage_core.rowversion_v1`（`SupplierBankPostgreSqlTests.cs:80`）。
+
+- 在已核实的 `origin/main@2e3066cd`，普通资料确认就通过 `BusinessPartnerWorkspaceV1.Commands.cs:263` 调用 `TouchRoot` 更新伙伴行。核心基线迁移安装行版本触发器，清单含 `public."T_WebBusinessPartner"`（`PostgreSqlCoreTokenTablesV1.cs:127`）。`PostgreSqlTokenV1.cs:16–26` 以调用者权限对每次插入或更新执行 `nextval`。上轮缺少这一授权的独立登录只改 BP 名称，已经在同一触发器因序列权限不足报 42501。[上轮 PG 诊断](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-bank-diagnostics.json>)
+- 总控的前滚夹具第 28–33 行在主线状态对包含 `cp6_storage_core` 的 schema 授予序列 USAGE，第 44–45 行让非属主 BP 写者继承该角色，第 59 行才执行本卡迁移。历史实测只补 links/guards 后，该写者用同键确认得到 200。依据来自主线源码、前滚角色配置和隔离 PostgreSQL 记录。本卡迁移继续只负责新增正式绑定所需的授权。[前滚身份与授权](<D:/CP6-test-artifacts/WP11-03/coord-verify-20261201T032455Z/migration-check-r2.cs>) · [确认回执](<D:/CP6-test-artifacts/WP11-03/coord-verify-20261201T032455Z/migration-repeat/bp-bind.json>)
+
+本轮从 15,467 秒接续。验证对象为银行正式绑定组合的唯一完整方法。预期耗尽三次提交期 40001 后返回 503 TECHNICAL_RETRY，头、链接、命令、预览消费与 guard 均回到原值。同键首次语句中止后成功，重放只产生一份资料版本、链接、命令与 guard 增量。
+
 ## R1 返工不变量（2026-12-01 04:08:57 UTC）
 
 从 `65c55c817` 接续 DEV-2。已核对总控 FAIL 回执、逐项剩余 AC、远端主线 `2e3066cd` 及在册席位，初始累计 11,842 秒。
