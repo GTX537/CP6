@@ -76,6 +76,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA main_bp,cp6_business_partner_identity_v1 TO {login}_bp;
             -- 正式 BP 写者在 Scope X 后取伙伴整表 SHARE ROW EXCLUSIVE。
             GRANT UPDATE ON public."T_WebBusinessPartner" TO {login}_bp;
+            -- 主线行版本触发器在更新伙伴时调用该序列的 nextval。
+            GRANT USAGE ON SEQUENCE cp6_storage_core.rowversion_v1 TO {login}_bp;
             GRANT UPDATE ("BaseCd") ON public."M_Base" TO {login}_bp;
             """,cn);
         await setup.ExecuteNonQueryAsync();
