@@ -10,6 +10,9 @@
       <dl>
         <dt>预留根</dt><dd>{{ visible.intent.reservedRoot }}</dd>
         <dt>MES 意图</dt><dd>{{ stateName(visible.intentState) }}</dd>
+        <dt>原制造范围</dt><dd>[{{ source?.request.scopeFrom }}, {{ source?.request.scopeTo }}) {{ source?.request.unit }}</dd>
+        <dt>用途与现场</dt><dd>{{ purposeNames[source?.request.purpose ?? ''] ?? '待核实' }} · {{ source?.request.site.id }} · 版本 {{ source?.request.site.version }}</dd>
+        <dt>冻结基线</dt><dd>{{ source?.request.baseline.id }} · 版本 {{ source?.request.baseline.version }}</dd>
         <dt>当前许可</dt><dd>{{ stateName(visible.authorizationState) }} <span v-if="visible.authorization">· {{ visible.authorization.id }} · 版本 {{ visible.authorization.version }}</span></dd>
         <dt>REL 准入</dt><dd>{{ visible.closed ? '已封闭' : visible.receipt ? '已预约，最终准入时复核' : visible.binding ? '请求已固定，尚未占额' : '尚无预约' }}</dd>
       </dl>
@@ -24,7 +27,6 @@
       </template>
       <fieldset v-if="canStart()" :disabled="busy">
         <legend>各项最大占用量</legend>
-        <p>MES 原范围 [{{ source?.request.scopeFrom }}, {{ source?.request.scopeTo }}) {{ source?.request.unit }}</p>
         <label v-for="(m, i) in visible.limits" :key="i">
           {{ meterName(m.profile) }} · {{ m.objectScope }} · {{ m.boundary }}（{{ m.unit }}，上限 {{ m.maximum }}）
           <input v-model.trim="amounts[i]" :aria-label="'申请量 ' + (i + 1)" inputmode="decimal" />
@@ -55,6 +57,7 @@ import { usePermissionStore } from '@/stores/permission'
 
 type Action = 'reserve' | 'close'
 interface Pending { key: string; action: Action }
+defineProps<{ purposeNames: Record<string, string> }>()
 const permissions = usePermissionStore()
 const canRead = computed(() => permissions.loaded && permissions.has('plm-release-use:query') && permissions.has('mes-work-order:query'))
 const session = ref<UseSession>(), pending = ref<Pending>(), key = ref(''), message = ref(''), busy = ref(false)

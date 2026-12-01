@@ -35,7 +35,7 @@
       <div v-if="canSucceed(current)"><label>后继设计原因<textarea v-model="successorReason" aria-label="后继设计原因" :disabled="locked" /></label><button :disabled="locked || !successorReason.trim()" @click="successor">开始后继设计</button><p>后继工作版本保留父基线，重新取得技术检查和专业评审资格。</p></div>
     </section>
     <ReleaseUseAuthorizationView v-if="permissions.loaded && permissions.has('plm-release-use:query')" :intents="releases" :occurrences="current?.original.check?.command?.operations?.map(o => o.occurrenceId) ?? []" />
-    <ReleaseReservationView v-if="permissions.loaded && permissions.has('plm-release-use:query') && permissions.has('mes-work-order:query')" />
+    <ReleaseReservationView v-if="permissions.loaded && permissions.has('plm-release-use:query') && permissions.has('mes-work-order:query')" :purpose-names="purposes" />
   </main>
 </template>
 <script setup lang="ts">

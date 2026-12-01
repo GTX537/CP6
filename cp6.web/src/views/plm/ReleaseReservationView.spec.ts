@@ -13,7 +13,8 @@ const channel = 'cp6_release_reservation_v1/' + baselineStorageKey(scope) + '/DE
 const limit = { profile: 'REL-UNIT-START-v1', maximum: '6', occurrenceId: 'op', boundary: '首次进入', objectScope: '批次', unit: '件' }
 const authorization = { owner: 'Main.Plm.UseAuthorization.v1', id: '许可', version: '3', digest: 'b'.repeat(64) }
 const mes = { state: 'PENDING', readActions: ['mes-work-order:query','space-site:query'],
-  original: { identity: intent, actorId: scope.actorId, request: { executionRequestKey: 'EXEC-001', expectedScope: scope, scopeFrom: '0', scopeTo: '2', unit: '件' } } }
+  original: { identity: intent, actorId: scope.actorId, request: { executionRequestKey: 'EXEC-001', expectedScope: scope, scopeFrom: '0', scopeTo: '2', unit: '件',
+    purpose: 'TRIAL', site: { id: '试制现场', version: '1' }, baseline: { id: '试制基线', version: '1' } } } }
 const view = { intent, intentState: 'PENDING', closed: false, receipt: null, limits: [limit], meterOwner: '计量人', authorization,
   authorizationState: 'SIGNED', readActions: ['plm-release-use:query','审核来源:query'] }
 const pin = { id: '预约', version: 1, inputDigest: 'c'.repeat(64) }
@@ -22,7 +23,7 @@ const receipt = { reference: pin, executionRequestKey: intent.executionRequestKe
 let wrapper: VueWrapper
 async function open() {
   const { default: View } = await import('./ReleaseReservationView.vue')
-  wrapper = mount(View)
+  wrapper = mount(View, { props: { purposeNames: { TRIAL: '试制' } } })
   await flushPromises()
 }
 beforeEach(() => {
@@ -45,6 +46,7 @@ async function click(label: string) {
 }
 it('按原执行份额登记，现场与技术读权共同约束原件', async () => {
   await lookup()
+  expect(wrapper.text()).toContain('试制现场'); expect(wrapper.text()).toContain('试制基线')
   await wrapper.get('input[aria-label="申请量 1"]').setValue('2')
   await click('登记预约')
   const command = { intent, authorization, meterOwner: '计量人', measures: [{ ...limit, maximum: '2' }] }
@@ -52,6 +54,7 @@ it('按原执行份额登记，现场与技术读权共同约束原件', async (
   expect(api.reserve).toHaveBeenCalledExactlyOnceWith(JSON.stringify(command))
   api.denied.push('审核来源:query'); window.dispatchEvent(new Event(engineeringAuthorityEvent)); await flushPromises()
   expect(wrapper.text()).not.toContain('首次进入')
+  expect(wrapper.text()).not.toContain('试制现场')
 })
 it('写前字段权变化不登记原键', async () => {
   await lookup(); await wrapper.get('input[aria-label="申请量 1"]').setValue('2')
