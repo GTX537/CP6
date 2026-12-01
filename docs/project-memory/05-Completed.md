@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-17 MES原执行意图、原键查询与最终准入参加者](../development/evidence/WP08-17/DELIVERY.md)（DONE），核对时间 `2026-12-01T10:32:21.310633+00:00`。
+- [WP05-32 REL用途政策与准确使用授权](../development/evidence/WP05-32/DELIVERY.md)（DONE），核对时间 `2026-12-01T12:38:06.878671+00:00`。
 
 ### 已关闭目标
 
