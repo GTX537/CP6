@@ -15,6 +15,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
 {
     private OperationsOwnerV1 Authority=>owner.Owns(db) && iterations.Owns(db) && candidates.Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     private Guid Environment=>scope.EnvironmentId;
+    private const string SnapshotTooLarge = "ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE";
     private static DateTimeOffset Now()=>DateTimeOffset.FromUnixTimeMilliseconds(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     private static string Json(object value)=>IterationReviewStoreV1.Json(value);
     private static void Text(string value,bool required=true,int max=8000)
@@ -141,7 +142,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
         }
         foreach(var r in policy.Fact.Body.Requirements)if(roles.Count(x=>x.Value.Contains(r.RoleId))<r.MinimumApprovals)throw Error("ITERATION_REVIEW_REVIEWERS_INCOMPLETE",422);
     }
-    public Task<IterationReviewResultV1> SubmitAsync(Guid id,string? etag,IterationReviewSubmitV1 input,CancellationToken ct=default)
+    public async Task<IterationReviewResultV1> SubmitAsync(Guid id,string? etag,IterationReviewSubmitV1 input,CancellationToken ct=default)
     {
         if(input==null)throw Error("ITERATION_REVIEW_COMMAND_INVALID",400);Text(input.Reason,true,1000);Text(input.ReviewBasis);
         var command=OperationsOwnerV1.Freeze(input);Text(command.Reason,true,1000);Text(command.ReviewBasis);
@@ -152,7 +153,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
             || command.Reviewers==null || command.Reviewers.Length is <1 or >1000 || command.Reviewers.Contains(Guid.Empty)
             || command.Reviewers.Distinct().Count()!=command.Reviewers.Length)throw Error("ITERATION_REVIEW_COMMAND_INVALID",400);
         Revision(command.InputVersion);
-        return Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
+        var outcome = await Write(id,etag,command.OperationId,"review-submit",command,async(c,t)=>{
             Match(c,etag);
             if(c.Iteration.Reference!=command.Iteration || c.Iteration.Etag!=command.IterationEtag || c.Iteration.Body.Iteration!.InputVersion!=command.InputVersion)throw Error("ITERATION_VERSION_CHANGED",412);
             if(c.Iteration.Body.Iteration!.Stage!="IN_DESIGN" || c.Iteration.Body.Iteration.CurrentReview!=null)throw Error("ITERATION_REVIEW_ALREADY_SUBMITTED",409);
@@ -166,7 +167,10 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
                 c.Iteration.Reference,c.Iteration.OriginalJson,policy.Reference,command.Reviewers.Order().ToArray(),command.ReviewBasis,exact,(await ReadIssues(c,t)).Select(x=>JsonSerializer.SerializeToElement(x,ApprovalBindingOwnerV2.Json)).ToArray());
             var packageBytes=IterationReviewCanonicalV1.Bytes(package);if(packageBytes.Length>16777216)throw Error("ITERATION_REVIEW_PACKAGE_TOO_LARGE",422);
             var snapshot=IterationReviewMappingV1.Snapshot(package,packageBytes,policy,registration,aggregate,binding,submission,identities,oaRoundKey);
-            var snapshotBytes=IterationReviewCanonicalV1.Bytes(snapshot);if(snapshotBytes.Length>262144)throw Error("ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE",422);
+            var snapshotBytes=IterationReviewCanonicalV1.Bytes(snapshot);
+            // 原键记录与确定拒绝一起提交，尚未写入评审轮次、投递或批准事实。
+            if (snapshotBytes.Length > 262144)
+                return new(command.OperationId, id, SnapshotTooLarge, c.Iteration.Reference);
             var separated=Separation(c);if(separated.Length>1000)throw Error("ITERATION_REVIEW_OA_ID_LIMIT",422);
             var digest=IterationReviewCanonicalV1.Digest(IterationReviewCanonicalV1.SnapshotSchema,snapshotBytes);
             var subject=new ApprovalSubjectV2(IterationReviewStoreV1.Owner,BizType,SubjectKind,oaRoundKey,binding.ToString("D"),digest);
@@ -192,6 +196,8 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
             });
             return new(command.OperationId,id,"SUBMIT",new(SubmissionOwner,submission,"1",row.Digest),await c.Store.View(row,t));
         },ct);
+        if (outcome.Kind == SnapshotTooLarge) throw Error(SnapshotTooLarge, 422);
+        return outcome;
     }
     private async Task<IterationReviewSubmissionV1> View(IterationReviewStoreV1 store,SubmissionRow row,string businessStage,CancellationToken ct)
     {
@@ -247,6 +253,13 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
         {if(!c.Policies.Any(p=>p.Reference==r.Reference) || r.Submission!=null)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);}
         else if(r.Kind=="SUBMIT")
         {var row=c.Submissions.SingleOrDefault(s=>s.Id==r.Reference.Id);if(row==null || row.Digest!=r.Reference.Digest || Json(await c.Store.View(row,ct))!=Json(r.Submission!))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);await DisclosePackage(c.Access,row,false,ct);}
+        else if (r.Kind == SnapshotTooLarge && r.Submission == null && r.Reference.Owner == EngineeringIterationValuesV1.Owner && r.Reference.Id == r.IterationId)
+        {
+            using var submitted = JsonDocument.Parse(original.Input ?? throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503));
+            if (submitted.RootElement.GetProperty("environment").GetGuid() != Environment)
+                throw Error("ORIGINAL_OPERATION_FORBIDDEN", 403);
+            await iterations.CandidateHistory(c.Access, r.Reference, ct);
+        }
         else throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);return r;
     }
     public Task<IterationReviewOperationV1> OperationAsync(Guid id,bool close,CancellationToken ct=default)
@@ -260,7 +273,10 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
                 if(original.Actor!=a.ActorId || original.Contract!=Contract)throw Error("ORIGINAL_OPERATION_FORBIDDEN",403);
                 if(original.State=="CLOSED")return new IterationReviewOperationV1(id,"CLOSED");
                 if(original.Objects.Length!=1)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-                return new IterationReviewOperationV1(id,"COMMITTED",await Disclose(await Prepare(a,original.Objects[0],false,t),id,original,null,t));
+                var outcome = await Disclose(await Prepare(a,original.Objects[0],false,t),id,original,null,t);
+                return outcome.Kind == SnapshotTooLarge
+                    ? new IterationReviewOperationV1(id, "REJECTED") { ErrorCode = SnapshotTooLarge, IterationId = outcome.IterationId }
+                    : new IterationReviewOperationV1(id,"COMMITTED",outcome);
             }
             if(!close)return new IterationReviewOperationV1(id,"UNKNOWN");var result=new IterationReviewOperationV1(id,"CLOSED");
             await j.Store(Journal,Contract,id,a.ActorId,null,result,[],new{action="close-uncommitted-iteration-review",a.ActorId},t);

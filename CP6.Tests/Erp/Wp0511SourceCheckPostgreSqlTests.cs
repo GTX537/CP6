@@ -11,22 +11,29 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(EngineeringRevisionOwnerV1, EngineeringRevisionSnapshotV1, EngineeringRoutingSnapshotV1,
-        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1)> PrepareToolOperationCheck(Harness h)
+        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, ContentStore)> PrepareToolOperationCheck(Harness h, bool toolFreeSingleOperation = false, bool singleOutput = false)
     {
         var f = await OutputSetup(h, async (parent, step) =>
         {
-            var (resources, input, unit) = await CapabilitySetup(h);
+            var kind = singleOutput ? "WORK_CENTER" : "MACHINE";
+            var (resources, input, unit) = await CapabilitySetup(h, kind);
             var timeUnit = await MakeUnit(Units(h), BaseUnit("SECOND", "TIME", 8));
             var time = new UomTimeBasisOwnerV1(h.Db, RoutingAuthority(h));
             await time.SaveAsync(new(Guid.NewGuid(), "absent", new(timeUnit.Reference, "SECOND", true, "合成工时")));
             var timeBasis = await time.ReadAsync(timeUnit.Reference.Id, null);
             input = input with { Body = input.Body with { TimeUnit = timeUnit.Reference, TimeBasis = timeBasis.Reference,
-                OutputUnit = unit.Reference, Capabilities = [input.Body.Capabilities[0] with { ValidFrom = "2020-01-01T00:00:00Z", ValidTo = null }] } };
-            await resources.SaveAsync("MACHINE", input);
-            await EngineeringAction(h, "mes-machine", "capability-approve");
-            var declaration = await resources.ReadAsync("MACHINE", input.Body.Source.Id);
-            await resources.ApproveAsync("MACHINE", new(Guid.NewGuid(), declaration.Reference, "合成能力批准"));
-            var catalogue = await resources.ReadAsync("MACHINE", input.Body.Source.Id);
+                OutputUnit = singleOutput ? null : unit.Reference,
+                Capabilities = input.Body.Capabilities.Select(item => item with { ValidFrom = "2020-01-01T00:00:00Z", ValidTo = null }).ToArray() } };
+            await resources.SaveAsync(kind, input);
+            if (kind == "MACHINE")
+            {
+                await EngineeringAction(h, "mes-machine", "capability-approve");
+                var declaration = await resources.ReadAsync(kind, input.Body.Source.Id);
+                await resources.ApproveAsync(kind, new(Guid.NewGuid(), declaration.Reference, "合成能力批准"));
+            }
+            var catalogue = await resources.ReadAsync(kind, input.Body.Source.Id);
+            if (toolFreeSingleOperation)
+                return step with { Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
             if (!await h.Db.Sys_RoleDataScopes.AnyAsync(x => x.ResourceKey == "plm-tool-specification")) await GrantSpecification(h);
             await EngineeringAction(h, "plm-tool-specification", "instance-associate");
             foreach (var action in new[] { "query", "engineering-link" }) await EngineeringAction(h, "wms-plate-mold", action);
@@ -39,7 +46,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Specifications(h).CommandAsync(draft with { Requirements = draft.Requirements with { ProductRef = parent.Draft.ProductRef! } });
             var spec = await Specifications(h).ReadAsync(plate);
             return step with { Tools = [spec.Specification!.Reference], Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
-        });
+        }, singleOperation: toolFreeSingleOperation, singleOutput: singleOutput);
         var relationOwner = Outputs(h, f.Quality.Files);
         var relation = await OutputQualified(h, f);
         var revisionOwner = new EngineeringRevisionOwnerV1(h.Db, OutputAuthority(h), Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files));
@@ -55,7 +62,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             f.Policy.Reference, "合成完整自制技术包", relation.Version.Reference, operations);
         var authority = OutputAuthority(h, toolInstances: true);
         var checks = new EngineeringSourceCheckService(h.Db, authority, Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files), relationOwner);
-        return (revisionOwner, revision, route, checks, authority, command);
+        return (revisionOwner, revision, route, checks, authority, command, f.Quality.Files);
     }
 
     private static string ScopeJson<T>(T scope) => System.Text.Json.JsonSerializer.Serialize(scope, EngineeringProductStoreV1.Json);
@@ -88,7 +95,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         var hook = new ToolAssociationSqlHook();
         await using var h = await Seed(hook);
-        var (revisionOwner, revision, route, checks, authority, originalCommand) = await PrepareToolOperationCheck(h);
+        var (revisionOwner, revision, route, checks, authority, originalCommand, _) = await PrepareToolOperationCheck(h);
         var occurrences = route.Body.Operations.Select(step => step.OccurrenceId).ToArray();
         Assert.Equal(2, occurrences.Distinct().Count());
         var physical = await ToolInstances(h).ReadAsync(await SeedToolInstance(h));
@@ -174,7 +181,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task Wp0511_each_operation_requires_its_current_confirmed_scope_and_own_parameter_evidence()
     {
         await using var h = await Seed();
-        var (revisionOwner, revision, route, checks, _, originalCommand) = await PrepareToolOperationCheck(h);
+        var (revisionOwner, revision, route, checks, _, originalCommand, _) = await PrepareToolOperationCheck(h);
         var occurrences = route.Body.Operations.Select(step => step.OccurrenceId).ToArray();
         Assert.Equal(2, occurrences.Distinct().Count());
         var physical = await ToolInstances(h).ReadAsync(await SeedToolInstance(h));

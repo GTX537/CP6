@@ -17,14 +17,37 @@ internal sealed class EngineeringBaselineHeadV1
 internal sealed class EngineeringBaselineStoreV1(CP6Context db,Guid environment)
 {
     private IDbContextTransaction? fenced;
+    internal bool SupportsRelease { get; private set; }
+    internal void RequireRelease()
+    {
+        Transaction();
+        if (!SupportsRelease) throw Error("ENGINEERING_RELEASE_STORE_UNAVAILABLE", 503);
+    }
     private void Transaction(bool ready=true)
     {if(!db.Database.IsNpgsql() || db.CurrentTenantId==Guid.Empty || environment==Guid.Empty || db.Database.CurrentTransaction==null
         || ready && !ReferenceEquals(fenced,db.Database.CurrentTransaction))throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);}
     internal async Task Fence(bool write,CancellationToken ct)
     {
-        Transaction(false);await new EngineeringRevisionStoreV1(db).Fence(write,ct);
-        await db.Database.ExecuteSqlRawAsync(write?"LOCK TABLE cp6_engineering_baseline_v1.baselines,cp6_engineering_baseline_v1.members,cp6_engineering_baseline_v1.intents,cp6_engineering_baseline_v1.successors IN SHARE ROW EXCLUSIVE MODE"
-            :"LOCK TABLE cp6_engineering_baseline_v1.baselines,cp6_engineering_baseline_v1.members,cp6_engineering_baseline_v1.intents,cp6_engineering_baseline_v1.successors IN SHARE MODE",ct);
+        Transaction(false);
+        if (!EngineeringBaselineSourceFenceV1.Active(db))
+            await new EngineeringRevisionStoreV1(db).Fence(write, ct);
+        // 新旧原件与委托写入触发器使用同一环境／租户锁；读者只需对原表有 SELECT 权限。
+        SupportsRelease = await db.Database.SqlQueryRaw<bool>("SELECT to_regclass('cp6_engineering_baseline_v1.release_intents') IS NOT NULL AS \"Value\"").SingleAsync(ct);
+        if (SupportsRelease)
+        {
+            var key = $"cp6_engineering_baseline_v1/{environment:D}/{db.CurrentTenantId:D}";
+            if (write)
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({key}, 0))", ct);
+            else
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({key}, 0))", ct);
+        }
+        else
+        {
+            // 主线前滚前沿用原表锁，和仍在使用旧合同的实例协调。
+            await db.Database.ExecuteSqlRawAsync(write
+                ? "LOCK TABLE cp6_engineering_baseline_v1.baselines,cp6_engineering_baseline_v1.members,cp6_engineering_baseline_v1.intents,cp6_engineering_baseline_v1.successors IN SHARE ROW EXCLUSIVE MODE"
+                : "LOCK TABLE cp6_engineering_baseline_v1.baselines,cp6_engineering_baseline_v1.members,cp6_engineering_baseline_v1.intents,cp6_engineering_baseline_v1.successors IN SHARE MODE", ct);
+        }
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_engineering_baseline_v1.ready() AS \"Value\"").SingleAsync(ct))throw Error("ENGINEERING_BASELINE_STORE_UNAVAILABLE",503);
         fenced=db.Database.CurrentTransaction;
     }

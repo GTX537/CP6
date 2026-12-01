@@ -1,8 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace CP6.Entity.DTOs.Mes;
 
 /// <summary>製造指図 一覧/詳細 DTO（ME020 第1页 + ME030 一覧）</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class WorkOrderDto
 {
+    /// <summary>指定受控工程基线的制造请求须取得 REL 用途许可。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BaselineId { get; set; }
     public Guid Id { get; set; }
     public string WorkOrderNo { get; set; } = string.Empty;
     public int Status { get; set; }

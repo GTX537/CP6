@@ -1,4 +1,5 @@
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Plm;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Erp;
 using Microsoft.EntityFrameworkCore;
@@ -56,7 +57,7 @@ internal static class OrderDepartmentScopeV1
         var from = headers ? $"{Table<Order>()} o" : $"{Table<OrderDetail>()} d JOIN {Table<Order>()} o ON d.\"TenantId\"=o.\"TenantId\" AND d.\"WebOrderNo\"=o.\"WebOrderNo\"";
         var alias = headers ? "o" : "d";
         var deleted = includeDeleted ? "TRUE" : headers ? "NOT o.\"IsDeleted\"" : "NOT d.\"IsDeleted\" AND NOT o.\"IsDeleted\"";
-        var locking = readLocks ? "FOR SHARE OF d,o" : "";
+        var locking = readLocks && !EngineeringBaselineSourceFenceV1.Active(db) ? "FOR SHARE OF d,o" : "";
         return ($$"""
             WITH RECURSIVE {{PostgreSqlOrganizationV1.HealthyCte(PostgreSqlOrganizationV1.Table(db), "@owner_tenant")}}
             SELECT {{alias}}.* FROM {{from}}

@@ -29,7 +29,7 @@ internal sealed class EngineeringIterationStoreV1(CP6Context db)
     internal async Task Fence(bool write,CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "iteration", write
             ? "LOCK TABLE cp6_engineering_iteration_v1.heads,cp6_engineering_iteration_v1.versions IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_engineering_iteration_v1.heads,cp6_engineering_iteration_v1.versions IN SHARE MODE",ct);
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_engineering_iteration_v1.ready() AS \"Value\"").SingleAsync(ct))throw Error("ITERATION_STORE_UNAVAILABLE",503);

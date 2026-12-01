@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using static CP6.Core.Services.Erp.UomProfileValuesV1;
@@ -16,7 +17,7 @@ internal sealed class UomTimeBasisStoreV1(CP6Context db)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
             throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_uom_time_v1.heads,cp6_uom_time_v1.versions"
+        await EngineeringBaselineSourceFenceV1.Lock(db, "uom_time", "LOCK TABLE cp6_uom_time_v1.heads,cp6_uom_time_v1.versions"
             + (write ? " IN SHARE ROW EXCLUSIVE MODE" : " IN SHARE MODE"), ct);
         fenced = db.Database.CurrentTransaction;
     }

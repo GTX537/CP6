@@ -220,17 +220,21 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
     }
     // Internal participant only. A frozen receipt/HTTP observation is never a reusable final-use token.
     internal async Task<EngineeringCheckRunV1> HoldExact(OperationsAccessV1 root, EngineeringSourceRefV1 reference, CancellationToken ct)
+        => (await HoldFreezeInput(root, reference, ct)).Value;
+
+    // 冻结消费同一次最终复核的原件与原字节，保留预检时固定的逐工序结论。
+    internal async Task<(EngineeringCheckRunV1 Value, string Original)> HoldFreezeInput(OperationsAccessV1 root, EngineeringSourceRefV1 reference, CancellationToken ct)
     {
         if (reference.Owner != EngineeringSourceCheckValuesV1.Owner || reference.Version != "1") throw Error("ENGINEERING_CHECK_REFERENCE_INVALID", 400);
         var access = await root.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
-        var store = new EngineeringSourceCheckStoreV1(db); await store.Fence(ct); var (actual, saved, _) = await store.Read(reference.Id, ct);
+        var store = new EngineeringSourceCheckStoreV1(db); await store.Fence(ct); var (actual, saved, original) = await store.Read(reference.Id, ct);
         if (actual != reference) throw Error("ENGINEERING_CHECK_REFERENCE_CHANGED", 412);
         var current = await access.EngineeringObservation((observation, t) => Evaluate(observation, saved.Command, t), ct, mergeCheckAuthorities: true);
         if (saved.State != "PASS" || State(current.Observed.Items) != "PASS" || !current.Revision.IsCurrent
             || current.Policy?.ActiveRef != saved.Command.Policy || !SameSources(saved, current.Observed)
             || !SameFindings(saved, current.Observed) || !await CheckAuthor(access, saved, current, ct))
             throw Error("ENGINEERING_CHECK_NOT_CURRENT_PASS", 412);
-        Final(access, saved.Command, current); return saved;
+        Final(access, saved.Command, current); return (saved, original);
     }
     private async Task<EngineeringSourceCheckResultV1> Disclose(OperationsAccessV1 a, EngineeringSourceCheckStoreV1 store,
         MainOwnerOperationJournalV1.Original original, Guid id, byte[]? input, CancellationToken ct)

@@ -12,10 +12,13 @@ internal static class CommercialEngineeringMappingParticipantV1
     internal static async Task HoldLegalEntity(CP6Context db, EngineeringMappingLegalEntityV1 legal, CancellationToken ct)
     {
         var selected = Revision(legal.Version);
-        var revision = await db.Database.SqlQuery<long>($"""
+        FormattableString query = $"""
             SELECT revision AS "Value" FROM main_bp.scopes
-            WHERE tenant_id={db.CurrentTenantId} AND legal_entity_key={legal.Key} AND enabled FOR SHARE
-            """).SingleOrDefaultAsync(ct);
+            WHERE tenant_id={db.CurrentTenantId} AND legal_entity_key={legal.Key} AND enabled
+            """;
+        var revision = await EngineeringBaselineSourceFenceV1.Hold(db, "legal_scope", ct)
+            ? await db.Database.SqlQuery<long>(query).SingleOrDefaultAsync(ct)
+            : await db.Database.SqlQueryRaw<long>(query.Format + " FOR SHARE", query.GetArguments()!).SingleOrDefaultAsync(ct);
         if (revision == 0) throw Error("ENGINEERING_LEGAL_ENTITY_UNPROVEN");
         if (revision != selected) throw Error("ENGINEERING_LEGAL_ENTITY_CHANGED", 412);
     }

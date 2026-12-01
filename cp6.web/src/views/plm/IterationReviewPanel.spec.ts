@@ -67,6 +67,25 @@ it('retains the exact lost-response key and recovers without resubmitting privat
   api.operation.mockResolvedValueOnce(ok({ operationId: pending.operationId, state: 'UNKNOWN' })); await click('查询原评审操作'); expect(pendingIterationReview(scope)).toEqual(pending)
   api.operation.mockResolvedValueOnce(ok({ operationId: pending.operationId, state: 'COMMITTED', result: receipt })); await click('查询原评审操作'); expect(pendingIterationReview(scope)).toBeNull(); expect(api.submit).toHaveBeenCalledTimes(1)
 })
+it('超限响应丢失后只用同一迭代原键的确定拒绝清理待恢复记录', async () => {
+  api.submit.mockRejectedValueOnce(new Error('响应丢失'))
+  await start(); await submit()
+  const pending = pendingIterationReview(scope)!
+  const rejection = { operationId: pending.operationId, state: 'REJECTED', errorCode: 'ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE', iterationId: reference.id }
+  api.operation.mockResolvedValueOnce(ok({ ...rejection, iterationId: guid(200) }))
+  await click('查询原评审操作'); expect(pendingIterationReview(scope)).toEqual(pending)
+  api.operation.mockResolvedValueOnce(ok(rejection))
+  await click('查询原评审操作'); expect(pendingIterationReview(scope)).toBeNull()
+  expect(view!.text()).toContain('送审快照超过上限，原操作已拒绝')
+  expect(api.submit).toHaveBeenCalledTimes(1)
+})
+it('收到送审超限的 422 后清除原键', async () => {
+  api.submit.mockRejectedValueOnce({ response: { status: 422, data: { message: 'ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE' } } })
+  await start(); await submit()
+  expect(api.submit).toHaveBeenCalledTimes(1)
+  expect(pendingIterationReview(scope)).toBeNull()
+  expect(api.operation).not.toHaveBeenCalled()
+})
 it('rejects an apparent business-approved receipt and retains recovery', async () => {
   const save = api.submit.getMockImplementation()!; api.submit.mockImplementationOnce(async (...args) => { const v = await save(...args); return ok({ ...v.data, submission: { ...v.data.submission, applicationState: 'APPLIED' } }) })
   await start(); await submit(); expect(pendingIterationReview(scope)).not.toBeNull(); expect(view!.text()).toContain('返回结果与原评审操作不一致')

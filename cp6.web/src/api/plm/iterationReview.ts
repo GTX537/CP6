@@ -10,7 +10,7 @@ export interface ReviewSubmission { oaRoundKey?: string; submissionId: string; r
 export interface ReviewContext { hasRequirementSuccessor?: boolean; issues: ReviewIssue[]; requiredReadActions?: string[]; iterationId: string; etag: string; iteration: EngineeringIterationSnapshot; candidates: CandidateSnapshot[]; policies: ReviewPolicy[]; submissions: ReviewSubmission[] }
 export interface ReviewSubmitCommand { operationId: string; iteration: EngineeringReference; iterationEtag: string; inputVersion: string; candidates: EngineeringReference[]; policy: EngineeringReference; reviewers: string[]; reviewBasis: string; reason: string }
 export interface ReviewResult { operationId: string; iterationId: string; kind: 'POLICY' | 'SUBMIT'; reference: EngineeringReference; submission?: ReviewSubmission | null }
-export interface ReviewOperation { operationId: string; state: 'COMMITTED' | 'CLOSED' | 'UNKNOWN'; result?: ReviewResult | null }
+export interface ReviewOperation { operationId: string; state: 'COMMITTED' | 'CLOSED' | 'UNKNOWN' | 'REJECTED'; result?: ReviewResult | null; errorCode?: string; iterationId?: string }
 export interface ReviewDetail { requiredReadActions?: string[]; submission: ReviewSubmission; package: { iteration: EngineeringReference; issues: Pick<ReviewIssue, 'id' | 'revision' | 'text'>[]; candidates: CandidateSnapshot[]; reviewBasis: string; reviewers: string[] }; snapshot: { aggregate: { aggregateDigest: string }; binding: { technicalManifestDigest: { value: string } | null } }; originalSnapshot: string; originalSubmission: string }
 const root = '/engineering-iterations/owner-v1'
 export const iterationReviewApi = {

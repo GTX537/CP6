@@ -11,9 +11,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private static ControlledDocumentReviewOwnerV1 DocumentReviews(Harness h,ContentStore store)
         =>new(h.Db,DocumentAuthority(h),ScopeFence(h),Documents(h,store));
-    private async Task<(ContentStore Files,ControlledDocumentReviewOwnerV1 Owner,Guid Id)> DocumentReviewSetup(Harness h,bool registerScope=true)
+    private async Task<(ContentStore Files,ControlledDocumentReviewOwnerV1 Owner,Guid Id)> DocumentReviewSetup(Harness h,bool registerScope=true,bool sourceOnly=false)
     {
-        var files=new ContentStore();var input=await DocumentInput(h,files);await Documents(h,files).CommandAsync(input);
+        var files=new ContentStore();var input=await DocumentInput(h,files,sourceOnly);await Documents(h,files).CommandAsync(input);
         if(registerScope)await RegisterScope(h);
         foreach(var action in new[]{"review-policy","review-submit","review-decide"})await EngineeringAction(h,"plm-controlled-document",action);
         return(files,DocumentReviews(h,files),input.DocumentId);

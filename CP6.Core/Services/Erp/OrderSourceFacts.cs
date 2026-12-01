@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using CP6.Entity.DomainModels.Erp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -49,6 +50,8 @@ internal static class OrderSourceFacts
     // 先锁原订单根，再锁明细，与旧订单 Owner 的锁顺序一致。
     internal static async Task LockNative(CP6Context db, Guid orderId, CancellationToken ct)
     {
+        // 基线入口的公共业务图已涵盖原订单和明细，读取历史销售原件只使用 SELECT。
+        if (EngineeringBaselineSourceFenceV1.Active(db)) return;
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             SELECT "Id" FROM public."T_Order"
             WHERE "TenantId"={db.CurrentTenantId} AND "Id"={orderId} FOR UPDATE

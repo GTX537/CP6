@@ -30,7 +30,7 @@ internal sealed partial class ControlledDocumentStoreV1(CP6Context db)
         Transaction(false);
         // Parent is first in both root authoring and engineering composition consumption.
         await new EngineeringRevisionStoreV1(db).Fence(false, ct);
-        await db.Database.ExecuteSqlRawAsync(write ? "LOCK TABLE cp6_controlled_document_v1.heads,cp6_controlled_document_v1.versions,cp6_controlled_document_v1.availability IN SHARE ROW EXCLUSIVE MODE"
+        await EngineeringBaselineSourceFenceV1.Lock(db, "document", write ? "LOCK TABLE cp6_controlled_document_v1.heads,cp6_controlled_document_v1.versions,cp6_controlled_document_v1.availability IN SHARE ROW EXCLUSIVE MODE"
             : "LOCK TABLE cp6_controlled_document_v1.heads,cp6_controlled_document_v1.versions,cp6_controlled_document_v1.availability IN SHARE MODE", ct);
         if (!await db.Database.SqlQueryRaw<bool>("SELECT (cp6_controlled_document_v1.ready() AND cp6_controlled_document_v1.availability_ready()) AS \"Value\"").SingleAsync(ct)) throw Error("DOCUMENT_STORE_UNAVAILABLE", 503);
         fenced = db.Database.CurrentTransaction;

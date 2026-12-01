@@ -7,7 +7,7 @@ internal sealed partial class OperationsAccessV1
     internal IQueryable<EngineeringBaselineHeadV1> EngineeringBaselines(Guid environment)
     {
         if(authority.Source.TenantId!=db.CurrentTenantId || authority.Resource!=OperationsOwnerV1.EngineeringBaseline
-            || authority.Action is not("query" or "freeze" or "cancel" or "successor"))throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
+            || authority.Action is not("query" or "freeze" or "cancel" or "successor" or "release-request"))throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
         var rows=EngineeringBaselineStoreV1.Heads(db,environment);
         if(authority.Scope==1)return rows.Where(x=>x.CreatorId==ActorId);if(authority.Scope==5)return rows;
         var allowed=StandaloneDepartmentScopeV1.Objects(db,authority,"plm-engineering-revision");return rows.Where(x=>allowed.Contains(x.RevisionId));

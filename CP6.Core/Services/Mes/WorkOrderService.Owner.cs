@@ -22,7 +22,11 @@ public partial class WorkOrderService
         Owner.ExecuteAsync(OperationsOwnerV1.Mes,"add",true,(_,ct)=>_seq.NextAsync(WorkOrderSeqKey));
     public Task<string> CreateAsync(WorkOrderDto dto,string? userName)
     {
-        if(!_db.Database.IsNpgsql())return CreateCoreAsync(dto,userName);
+        if(!_db.Database.IsNpgsql())
+        {
+            RequireEngineeringUse(dto);
+            return CreateCoreAsync(dto,userName);
+        }
         var frozen=OperationsOwnerV1.Freeze(dto);ValidateNew(frozen);
         return Owner.ExecuteAsync(OperationsOwnerV1.Mes,"add",true,async (a,ct)=>
         {
@@ -33,7 +37,11 @@ public partial class WorkOrderService
     }
     public Task UpdateAsync(string number,WorkOrderDto dto,string? userName)
     {
-        if(!_db.Database.IsNpgsql())return UpdateCoreAsync(number,dto,userName);
+        if(!_db.Database.IsNpgsql())
+        {
+            RequireEngineeringUse(dto);
+            return UpdateCoreAsync(number,dto,userName);
+        }
         var frozen=OperationsOwnerV1.Freeze(dto);ValidateNew(frozen);
         return Owner.ExecuteAsync(OperationsOwnerV1.Mes,"edit",true,async (a,ct)=>
         {
@@ -112,8 +120,13 @@ public partial class WorkOrderService
             foreach(var number in numbers)a.AtCommit(t=>a.RequireGenerated(OperationsOwnerV1.Mes,number,ticket,t));
             return numbers;
         },delegation:ticket);
+    private static void RequireEngineeringUse(WorkOrderDto dto)
+    {
+        if (dto.BaselineId.HasValue) throw new OrderPriceCorrectionException("REL_USE_AUTHORIZATION_REQUIRED", 422);
+    }
     private static void ValidateNew(WorkOrderDto dto)
     {
+        RequireEngineeringUse(dto);
         if(dto.Status is not (0 or 1) || string.IsNullOrWhiteSpace(dto.ProductCd) || dto.ProductionQty<0
             || dto.Processes==null || dto.Materials==null || dto.Processes.Any(p=>p==null || p.ProcessStatus!=0)
             || dto.Materials.Any(m=>m==null || m.SupplyStatus!=0))throw new OrderPriceCorrectionException("WORK_ORDER_WRITE_INVALID",400);

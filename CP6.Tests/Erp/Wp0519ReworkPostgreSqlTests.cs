@@ -46,12 +46,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """);
     }
 
-    private static CP6Context ReviewLoginContext(Harness h,string login,string password)
+    private static CP6Context ReviewLoginContext(Harness h,string login,string password, params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
     {
         var connection = new NpgsqlConnectionStringBuilder(h.Db.Database.GetConnectionString()) {
             Username = login, Password = password, Pooling = false };
         var options = DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(),
             new DatabaseOptions(DatabaseProvider.PostgreSql), connection.ConnectionString);
+        options.AddInterceptors(interceptors);
         return new CP6Context(options.Options,new TenantContext { CurrentTenantId=h.Tenant });
     }
 

@@ -22,7 +22,7 @@ internal sealed class RequirementEvaluationStoreV1(CP6Context db,Guid environmen
     internal async Task Fence(bool write,CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write
+        await EngineeringBaselineSourceFenceV1.Lock(db, "evaluation", write
             ?"LOCK TABLE cp6_requirement_evaluation_v1.heads,cp6_requirement_evaluation_v1.controls,cp6_requirement_evaluation_v1.records IN SHARE ROW EXCLUSIVE MODE"
             :"LOCK TABLE cp6_requirement_evaluation_v1.heads,cp6_requirement_evaluation_v1.controls,cp6_requirement_evaluation_v1.records IN SHARE MODE",ct);
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_requirement_evaluation_v1.ready() AS \"Value\"").SingleAsync(ct))throw Error("REQUIREMENT_REVIEW_STORE_UNAVAILABLE",503);
@@ -105,7 +105,7 @@ internal sealed class RequirementEvaluationStoreV1(CP6Context db,Guid environmen
     }
     internal static async Task GuardRevision(CP6Context db,Guid id,CancellationToken ct)
     {
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_requirement_evaluation_v1.heads,cp6_requirement_evaluation_v1.controls,cp6_requirement_evaluation_v1.records IN SHARE MODE",ct);
+        await EngineeringBaselineSourceFenceV1.Lock(db, "evaluation", "LOCK TABLE cp6_requirement_evaluation_v1.heads,cp6_requirement_evaluation_v1.controls,cp6_requirement_evaluation_v1.records IN SHARE MODE",ct);
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_requirement_evaluation_v1.ready() AS \"Value\"").SingleAsync(ct))throw Error("REQUIREMENT_REVIEW_STORE_UNAVAILABLE",503);
         if(await db.Database.SqlQuery<int>($"""
             SELECT 1 AS "Value" FROM cp6_requirement_evaluation_v1.heads h JOIN cp6_requirement_evaluation_v1.controls c

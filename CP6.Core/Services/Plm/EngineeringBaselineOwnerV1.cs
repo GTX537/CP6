@@ -11,7 +11,8 @@ using static CP6.Core.Services.Plm.EngineeringBaselineValuesV1;
 namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsOwnerV1 owner,ScopeAuthorizationFenceV1 scope,
-    QualitySpecificationRuntimeV1 runtime,EngineeringSourceCheckService checks,IterationReviewOwnerV1 reviews,EngineeringOutputRelationsOwnerV1 relations)
+    QualitySpecificationRuntimeV1 runtime,EngineeringSourceCheckService checks,IterationReviewOwnerV1 reviews,EngineeringOutputRelationsOwnerV1 relations,
+    IEngineeringReleaseReceiptSourceV1? releaseSource = null)
 {
     internal bool Owns(CP6Context context)=>ReferenceEquals(db,context) && owner.Owns(db) && checks.Owns(db) && reviews.Owns(db) && relations.Owns(db);
     internal async Task<EngineeringBaselineViewV1> Source(OperationsAccessV1 root, EngineeringSourceRefV1 reference, bool current, CancellationToken ct)
@@ -34,16 +35,21 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
     {
         await a.RequireEngineeringBaseline(scope.EnvironmentId,id,ct);a.AtCommit(t=>a.RequireEngineeringBaseline(scope.EnvironmentId,id,t));
         var v=await s.Read(id,ct);if(v.Original.EvidenceMode!=runtime.EvidenceMode)throw Error("ENGINEERING_BASELINE_MODE_MISMATCH",403);
-        // Preserve the fixed original. Current authorization is mandatory, current qualification is a separate status.
+        // 原件始终核当前读权。需要显示现行资格时，同一次完整核验已经包含原件的读取检查。
         var check=await checks.CandidateSource(a,v.Original.Command.SourceCheck,ct);
-        var review=await reviews.FreezeSource(a,v.Original.Command.IterationId,v.Original.Command.ReviewSubmissionId,v.Original.Command.SourceCandidate,false,ct);
+        var command = v.Original.Command;
+        EngineeringFreezeReviewV1? review = null;
         var changes=check.Changes.ToList();
         if(observeQualification)
         {
-            try{await a.EngineeringObservation((observation,t)=>reviews.FreezeSource(observation,v.Original.Command.IterationId,
-                v.Original.Command.ReviewSubmissionId,v.Original.Command.SourceCandidate,true,t),ct);}
+            try
+            {
+                review = await a.EngineeringObservation((observation, token) => reviews.FreezeSource(observation,
+                    command.IterationId, command.ReviewSubmissionId, command.SourceCandidate, true, token), ct, mergeCheckAuthorities: true);
+            }
             catch(OrderPriceCorrectionException ex)when(ex.Status is 403 or 412 or 422){changes.Add(ex.Message);}
         }
+        review ??= await reviews.FreezeSource(a, command.IterationId, command.ReviewSubmissionId, command.SourceCandidate, false, ct);
         if(review.Package!=v.Original.Review.Package || check.OriginalJson!=v.Original.CheckOriginal)throw Error("ENGINEERING_BASELINE_ORIGINAL_UNAVAILABLE",503);
         if (v.Original.OutputRelations is { } r)
         {
@@ -54,8 +60,13 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         }
         else if (v.OutputBinding != null || v.Original.OutputRelationsOriginal != null || v.Original.OutputApplicability == "APPLIES")
             throw Error("ENGINEERING_BASELINE_OUTPUT_BINDING_MISMATCH", 422);
-        return v with{SourceStatus=changes.Count==0?"CURRENT":"CHANGED",Changes=changes.Distinct().ToArray(),
-            ReadActions = a.EngineeringQueryReadActions()};
+        var frozenRevision = v.Original.Command.Revision;
+        var frozenVersion = Revision(frozenRevision.Version);
+        var mayStart = await EngineeringRevisionStoreV1.Heads(db).AnyAsync(head => head.Id == frozenRevision.Id && head.Revision == frozenVersion, ct);
+        var requested = s.SupportsRelease && await ReleaseRows().AnyAsync(row => row.BaselineId == id, ct);
+        return v with{Release = requested ? "REQUESTED" : "NOT_REQUESTED", SourceStatus=changes.Count==0?"CURRENT":"CHANGED",Changes=changes.Distinct().ToArray(),
+            ReadActions = a.EngineeringQueryReadActions(),
+            CanStartSuccessor = mayStart};
     }
     public Task<QualitySpecificationScopeV1> ScopeAsync(CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"query",false,
         async(a,t)=>{_ = await Store(a,false,t);return new QualitySpecificationScopeV1(db.CurrentTenantId,a.ActorId,scope.EnvironmentId,runtime.EvidenceMode);},ct);
@@ -116,7 +127,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
             EngineeringFreezeResultV1 result;
             if(existing!=null)
             {
-                var query=await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline,t);var saved=await View(query,s,existing.Id,t);
+                var query=await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline,t);var saved=await View(query,s,existing.Id,t,false);
                 if(Hash(Bytes(saved.Original.Command with{OperationId=c.OperationId,Reason=c.Reason}))!=Hash(Bytes(c)))throw Error("ENGINEERING_BASELINE_ALREADY_FROZEN",409);
                 result=new(c.OperationId,saved.Reference,existing.OperationId,"ACCEPTED",saved.Original.Manifest.Digest,saved.OutputBinding?.BodyDigest,existing.IntentId);
             }
@@ -127,20 +138,29 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
                 if(review.RoundId!=c.ReviewRoundId || review.Receipt.ReceiptId!=c.ApplicationReceiptId || review.Package.Digest!=c.ReviewPackageDigest
                     || definition.EngineeringRevision!=c.Revision || definition.EngineeringCandidate!=c.EngineeringCandidate || definition.SourceCheck!=c.SourceCheck)
                     throw Error("ENGINEERING_FREEZE_REVIEW_BINDING_MISMATCH",422);
-                var actual=await checks.HoldExact(a,c.SourceCheck,t);var check=await checks.CandidateSource(a,c.SourceCheck,t);
-                if(check.Freshness!="CURRENT" || actual.Command.Revision!=c.Revision || actual.Command.Candidate!=c.EngineeringCandidate
+                var (actual, checkOriginal) = await checks.HoldFreezeInput(a, c.SourceCheck, t);
+                if(actual.Command.Revision!=c.Revision || actual.Command.Candidate!=c.EngineeringCandidate
                     || actual.Command.ExpectedEtag!=c.ExpectedEtag || actual.Input.Configuration?.Reference!=c.Configuration
-                    || actual.Manifest==null || actual.Manifest.Digest!=c.TechnicalManifestDigest || definition.TechnicalSourceOriginal!=check.OriginalJson)
+                    || actual.Manifest==null || actual.Manifest.Digest!=c.TechnicalManifestDigest || definition.TechnicalSourceOriginal!=checkOriginal)
                     throw Error("ENGINEERING_FREEZE_TECHNICAL_BINDING_MISMATCH",422);
                 var revisions=new EngineeringRevisionStoreV1(db);await revisions.Fence(true,t);var revision=await revisions.Read(c.Revision.Id,Revision(c.Revision.Version),t);
                 if(!revision.IsCurrent || revision.Reference!=c.Revision || revision.CandidateRef!=c.EngineeringCandidate || revision.Etag!=c.ExpectedEtag)
                     throw Error("ENGINEERING_FREEZE_CANDIDATE_CHANGED",412);
                 OutputRelationsVersionV1? relation=null;
-                if(actual.Command.OutputRelations is {} r)relation=(await relations.Source(a,r,true,t)).Version;
+                if (actual.Command.OutputRelations is { } relationRef)
+                {
+                    relation = (await relations.Source(a, relationRef, true, t)).Version;
+                    var pins = actual.Sources.Where(pin => pin.Path == "outputRelations" && pin.Reference == relationRef).ToArray();
+                    if (pins.Length != 1) throw Error("ENGINEERING_BASELINE_OUTPUT_BINDING_MISMATCH", 422);
+                    using var pinned = JsonDocument.Parse(pins[0].OriginalJson);
+                    if (!pinned.RootElement.TryGetProperty("versionOriginalJson", out var checkedOriginal)
+                        || checkedOriginal.GetString() != relation.OriginalJson)
+                        throw Error("ENGINEERING_BASELINE_OUTPUT_BINDING_MISMATCH", 422);
+                }
                 if(actual.PolicyBody?.EngineeringChecks == null)throw Error("ENGINEERING_CHECK_NOT_CURRENT_PASS",412);
                 if(actual.PolicyBody.EngineeringChecks.Manufacturing=="INTERNAL" && relation==null)throw Error("ENGINEERING_FREEZE_OUTPUT_RELATIONS_REQUIRED",422);
                 var o=new EngineeringBaselineOriginalV1(Schema,scope.EnvironmentId,db.CurrentTenantId,Guid.NewGuid(),"1",a.ActorId,DateTimeOffset.UtcNow,
-                    runtime.EvidenceMode,c,revision,actual,check.OriginalJson,review,actual.Manifest,relation?.Reference,relation?.Original.WireOriginal,
+                    runtime.EvidenceMode,c,revision,actual,checkOriginal,review,actual.Manifest,relation?.Reference,relation?.Original.WireOriginal,
                     relation==null?"NOT_APPLICABLE_BY_APPROVED_POLICY":"APPLIES");
                 result=await s.Save(o,relation,t);
             }
@@ -155,7 +175,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         if(input!=null && !MainOwnerOperationJournalV1.Matches(o,input))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
         var r=JsonSerializer.Deserialize<EngineeringFreezeResultV1>(o.Result);
         if(r==null || r.OperationId!=id || !o.Objects.SequenceEqual(new[]{r.Baseline.Id}))throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-        if((await View(a,s,r.Baseline.Id,ct)).Reference!=r.Baseline)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);return r;
+        if((await View(a,s,r.Baseline.Id,ct,false)).Reference!=r.Baseline)throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);return r;
     }
     private async Task<EngineeringFreezeOperationV1> Original(OperationsAccessV1 a,EngineeringBaselineStoreV1 s,Guid id,CancellationToken ct)
     {
@@ -165,6 +185,31 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
     }
     public Task<EngineeringFreezeOperationV1> OperationAsync(Guid id,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"query",false,
         async(a,t)=>await Original(a,await Store(a,false,t),id,t),ct);
+    public Task<EngineeringFreezeCancelOperationV1> CancelOperationAsync(Guid id, CancellationToken ct = default)
+        => Authority.ExecuteAsync<EngineeringFreezeCancelOperationV1>(OperationsOwnerV1.EngineeringBaseline, "query", false, async (a, t) =>
+        {
+            var store = await Store(a, false, t);
+            var entry = await new MainOwnerOperationJournalV1(db).Read(CancelJournal, id, t);
+            return entry == null ? new(id, "UNKNOWN") : new(id, "COMMITTED", await ReadCancellation(a, store, id, entry, null, t));
+        }, ct);
+
+    private async Task<EngineeringFreezeCancellationV1> ReadCancellation(OperationsAccessV1 access, EngineeringBaselineStoreV1 store,
+        Guid id, MainOwnerOperationJournalV1.Original entry, byte[]? replayInput, CancellationToken ct)
+    {
+        if (entry.Actor != access.ActorId || entry.Contract != CancelJournal) throw Error("ORIGINAL_OPERATION_FORBIDDEN", 403);
+        if (replayInput != null && !MainOwnerOperationJournalV1.Matches(entry, replayInput)) throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
+        if (entry.State != "COMMITTED" || entry.Input == null || !MainOwnerOperationJournalV1.Matches(entry, entry.Input))
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        var command = JsonSerializer.Deserialize<EngineeringFreezeCancelV1>(entry.Input);
+        var result = JsonSerializer.Deserialize<EngineeringFreezeCancellationV1>(entry.Result);
+        if (command == null || result == null || command.OperationId != id || result.OperationId != id || command.TargetOperationId != result.TargetOperationId)
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        var target = await Original(access, store, command.TargetOperationId, ct);
+        if (target.State == "UNKNOWN" || result.Outcome != target || !entry.Objects.SequenceEqual(target.Result == null ? Array.Empty<Guid>() : new[] { target.Result.Baseline.Id }))
+            throw Error("ORIGINAL_OPERATION_UNAVAILABLE", 503);
+        return result;
+    }
+
     public Task<EngineeringFreezeCancellationV1> CancelAsync(EngineeringFreezeCancelV1 input,CancellationToken ct=default)
     {
         if(input==null || input.OperationId==Guid.Empty || input.TargetOperationId==Guid.Empty || input.OperationId==input.TargetOperationId || input.ExpectedState!="UNKNOWN")
@@ -174,12 +219,7 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"cancel",true,async(a,t)=>{
             var s=await Store(a,true,t);var query=await a.SourceAsync(OperationsOwnerV1.EngineeringBaseline,t);
             if(original!=null)
-            {
-                if(original.Actor!=a.ActorId || original.Contract!=CancelJournal)throw Error("ORIGINAL_OPERATION_FORBIDDEN",403);
-                if(!MainOwnerOperationJournalV1.Matches(original,bytes))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);
-                var saved=JsonSerializer.Deserialize<EngineeringFreezeCancellationV1>(original.Result)??throw Error("ORIGINAL_OPERATION_UNAVAILABLE",503);
-                await Original(query,s,saved.TargetOperationId,t);return saved;
-            }
+                return await ReadCancellation(query,s,c.OperationId,original,bytes,t);
             var state=await Original(query,s,c.TargetOperationId,t);
             if(state.State=="UNKNOWN")
             {state=new(c.TargetOperationId,"CLOSED");await journal.Store(Journal,Contract,c.TargetOperationId,a.ActorId,null,state,[],new{c.OperationId,c.Reason},t);}
@@ -199,7 +239,44 @@ public sealed partial class EngineeringBaselineOwnerV1(CP6Context db,OperationsO
         return new EngineeringBaselineDiffV1(x.Reference,y.Reference,result.ToArray(),a.EngineeringQueryReadActions());
     },ct);
     public Task<EngineeringBaselineUsageV1[]> WhereUsedAsync(Guid id,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.EngineeringBaseline,"query",false,async(a,t)=>{
-        var s=await Store(a,false,t);await View(a,s,id,t);return new[]{new EngineeringBaselineUsageV1("Main.Plm.EngineeringRevision.v1","COMPLETE_FOR_NATIVE_SUCCESSORS",await s.Successors(id,t),"Only native successor originals are included"),
-            new EngineeringBaselineUsageV1("REL/VER/WO/SCHED","UNKNOWN",[],"Downstream authoritative reference readers have not been adopted")};
+        var store = await Store(a, false, t);
+        await View(a, store, id, t, false);
+        var successors = await store.Successors(id, t);
+        var revisions = await a.SourceAsync(OperationsOwnerV1.EngineeringRevision, t);
+        foreach (var revision in successors.Select(row => row.Id).Distinct())
+        {
+            await revisions.RequireEngineeringRevision(revision, t);
+            revisions.AtCommit(token => revisions.RequireEngineeringRevision(revision, token));
+        }
+        var actions = a.EngineeringQueryReadActions();
+        var result = new List<EngineeringBaselineUsageV1>
+        {
+            new("Main.Plm.EngineeringRevision.v1", "COMPLETE_FOR_NATIVE_SUCCESSORS", successors, "已核对该基线的原生后继记录。", actions)
+        };
+        if (store.SupportsRelease && releaseSource != null)
+        {
+            var links = await ReleaseRows().Where(row => row.BaselineId == id && row.Link != null)
+                .OrderBy(row => row.OperationId).Take(20).ToArrayAsync(t);
+            foreach (var row in links)
+            {
+                try
+                {
+                    var verified = await a.EngineeringObservation(async (reader, token) =>
+                    {
+                        (await reader.SourceAsync(OperationsOwnerV1.PhysicalSite, token)).RequirePhysicalSiteSourceAccess(db);
+                        return await ReleaseView(reader, row, false, token);
+                    }, t, mergeCheckAuthorities: true);
+                    if (verified.Link is { } link)
+                        result.Add(new(link.Release.Owner, "VERIFIED_RELEASE_LINK", [link.Release],
+                            "REL 已核对该委托的发布关联，逐目标采用仍由消费方记录。", actions.Concat(verified.ReadActions).Distinct().ToArray()));
+                }
+                catch (OrderPriceCorrectionException ex) when (ex.Status is 403 or 503)
+                {
+                    // 此处只列可独立披露的准确关联，缺失来源由下面的覆盖状态表达。
+                }
+            }
+        }
+        result.Add(new("REL/VER/WO/SCHED", "UNKNOWN", [], "最多列出二十条已核对的发布关联。下游权威引用覆盖尚待确认。", actions));
+        return result.ToArray();
     },ct);
 }
