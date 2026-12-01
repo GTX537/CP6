@@ -76,7 +76,7 @@ HTTP 入口共用当前登录主体、可信租户与已授权账套。专业资
 | F20 `GET /restore-requests`、`GET /restore-requests/{id}/review-context`、`POST /restore-requests/{id}/decisions` | 恢复队列与公开详情核 restore-review 或执行专权，纯执行人只取得已批准申请。决定只凭独立复核专权和资格形成，requestRef 与 subjectRef 完全一致。 |
 | F08 `POST /resolutions` | resolve。查政策、用途、业务日、方向、日期规则、优先级与 maxAge。返回同币或唯一直接率及原件标识，观察不产生业务 Use。 |
 | F15 `GET /commands/{id}`、`GET /rates/{id}/versions` | history。同一租户、主体、账套、原路由及键恢复终态或 NOT_OBSERVED，版本历史按准确根读。 |
-| `/api/erp/fx-rate` 的 GET、GET resolve、POST、PUT、DELETE | 旧列表/查询和 add/edit/del 分别校验当前权及字段。登记过的币种由 Owner 守卫阻断。数据库覆盖旧／新两端币种和 TRUNCATE。未登记的历史查询标记 legacy，仅返回真实历史值。沿用旧 CRUD 合同。未知结果按原入口核对。 |
+| `/api/erp/fx-rate` 的 GET、GET resolve、POST、PUT、DELETE | R1 按本租户登记范围分流。未登记币种沿用原登录、add/edit/del 权限、旧服务和响应。已登记币种及包含它的全币种清单由专业 Owner 守卫阻断。数据库覆盖旧／新两端币种和 TRUNCATE。未知结果按原入口核对。 |
 | Vue `/erp/fx-rate`、`/fin/fx/rates`、`/fin/fx/restore` | 公共列表与专业操作共享当前权限快照。页面只在主体、权限、字段、观察期限和前驱状态均成立时登记键。身份／权限版本变更撤回缓存，迟到结果失效。恢复按原路由和键退避查询，业务正文仅在内存中保存。 |
 
 所有新业务写命令用账套、主体、原路由和 commandId 查重，同体取原件、异体 409。业务 400/409/412/422 回滚保存点，再写拒绝原件。权限拒绝由当前授权边界终止。采用 WP02 现有原生 UoW 实现 PostgreSQL 40001 整笔重试，含提交阶段，三次耗尽返回 503 TECHNICAL_RETRY。提交结果未知由原键读取。原结果和审计与业务同事务，发布及控制变动另附相同事务的通知 Outbox。
@@ -167,4 +167,15 @@ CP6.Core/Services/Fin/FxPublicationContractsV1.cs  |  127 +++
  19 files changed, 3630 insertions(+), 217 deletions(-)
 ~~~
 
-WP11-09 READY-FOR-REVIEW
+原轮提交 `a224b64fc` 已交总控复核，结论与修正见下节。
+
+## R1 总控退回复验
+
+总控在原提交 `a224b64fc` 复现两项阻塞。原权限对未登记 EUR 的四个动作均返回 403，旧 JPY 的 HTTP 原值从 `1` 变为 `null`。ERP 写入口反射断言也从基线 19 项增至 30 项。R1 接续同一席位和分支，沿用原轮累计 8,471 秒。[总控复核原件](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/RECEIPT.md>)
+
+### 返工前登记的不变量
+
+- 旧入口在当前租户的汇率锁内判定登记范围。按币种查询用请求币种，按 ID 删除用库内币种，更新同时检查库内和目标币种。全币种清单覆盖任一已登记 Series。判定与未登记币种的历史读写共用事务，登记竞争须保留同一先后顺序。
+- 未登记币种沿用原登录和 `add`、`edit`、`del` 权限、历史服务取值与原 HTTP 正反响应。旧 JPY 查值为数值 `1`。旧写入业务拒绝返回原完整消息并回滚。已登记币种按原卡 F26 交给版本 Owner，旧资料入口继续拒绝绕行，权限不足时拒绝披露。
+- 专业控制器的 11 个 POST 逐项登记到既有 Owner 清单。原反射断言以及基线列出的 19 项均保留，复验逐名比较。专业行为继续由 FX 的 HTTP 与 PostgreSQL 用例验证。
+- 本轮定向覆盖本卡 FX PostgreSQL、总控旧入口正反例、ERP 权限反射全组与旧汇率调用方。复验原件按源码树登记，沿用原轮已执行的全量。
