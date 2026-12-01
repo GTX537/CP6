@@ -9,17 +9,23 @@ namespace CP6.Core.Services.Mes;
 /// <summary>
 /// MSBBME020 / 030 — 製造指図 業務サービス実装
 /// </summary>
-public partial class WorkOrderService : IWorkOrderService
+public partial class WorkOrderService : IWorkOrderService, IMesExecutionIntentOwner
 {
     private readonly CP6Context _db;
     private readonly IMesSequenceService _seq;
     private readonly IWmsBridgeHook _wmsBridge;
     private readonly OperationsOwnerV1? _owner;
+    private readonly ExecutionIntentService? _executionIntents;
+    public ExecutionIntentService ExecutionIntents => _executionIntents
+        ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
     private const string WorkOrderSeqKey = "WO";
 
-    public WorkOrderService(CP6Context db, IMesSequenceService seq, IWmsBridgeHook wmsBridge, OperationsOwnerV1? owner = null)
+    public WorkOrderService(CP6Context db, IMesSequenceService seq, IWmsBridgeHook wmsBridge, OperationsOwnerV1? owner = null,
+        Sys.ScopeAuthorizationFenceV1? fence = null, QualitySpecificationRuntimeV1? runtime = null)
     {
         _owner = owner;
+        if (owner != null && fence != null && runtime != null)
+            _executionIntents = new ExecutionIntentService(db, owner, fence, runtime);
         _db = db;
         _seq = seq;
         _wmsBridge = wmsBridge;

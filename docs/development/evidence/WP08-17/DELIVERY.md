@@ -1,0 +1,163 @@
+# WP08-17　MES 原执行意图
+
+## 入口与验收边界
+
+Main DEV-2，基线 `44ef0b93caad9934ac18b432f4a87a2099dd712d`。原卡目标 MES-WO-01。开工前核对远端 main、同名分支及 PR、互斥文件和两个开发席位。S01-02、S01-07、S02-00、WP02-03、WP02-10、WP02-13、WP05-12 连同递归前置和拆分余卡共 62 项 DONE。DEV-1 在途 WP05-32，负责 REL 用途许可。
+
+WP05-12 提供冻结的工程基线及用途委托原件。以工程发起的准备请求为本卡可用来源，保存 MES 原请求、准确来源与快照引用、现场、请求范围、原主体及预留根身份。正验覆盖无预约 PENDING、零业务效果、REL/DEV 读取同一份意图。负验覆盖同键异体、提交未知、关闭与准入竞争。真实创建、源及各专业 Owner 的最终联合授权、创建回执回绑分别接续 WP08-03、WP05-33、WP05-30、WP08-18。现有工单创建入口继续执行 WP05-12 无用途许可拒绝合同。
+
+## 实现前固定的不变量
+
+1. 租户、部署环境和主体由服务端确定。执行键与发起 Owner 定位唯一意图。同键同字节返回原登记回执；异体 409。禁止换键绕开同一准确来源份额。数量按十进制文本验证。
+2. 工程来源取自 WP05-12 准确委托，基线版本、摘要、现场、用途取自其固定内容。请求份额只表达所需范围。登记与原回执、审计原子提交，预留身份永久固定，WO、库存、材料、额度效果均为零。
+3. 原登记回执与当前状态分别读取。未观察到原键、数据库提交结果未知、已有 WO 缺少原回执时，只允许继续按原键核查。只在持有同一意图的事务锁并确认未建时永久关闭。关闭和最终准入共用同一行；迟到参加者不能重新开放。
+4. REL/DEV 读取原意图及最终参加者在调用方的真实 PostgreSQL 事务中核对原键、完整内容身份、预留根与当前状态。真实 WO 和创建回执的写者是 WP08-03。不得将读到意图或获得参加者响应作为投产许可。
+5. 每个出口检查当前主体、租户、环境、动作、对象与实际披露字段。对外只返回请求所需技术引用，原工程内容遵循其 Owner 读取协议。最终授权采用 WP02-10 已交付的同连接检查。运行时的业务锁限于意图表或具体行。
+6. 所有本卡写入口在 40001 时从授权及数据读取开始重跑整笔事务，耗尽返回 503 TECHNICAL_RETRY。其他提交不明保持原键。参加者的整笔重试归事务根。
+7. 页面按每份响应的全部读权展示，权限版本变化立即清空旧响应。登记原键前检查可写性。页面恢复独立查询原键；确定拒绝只清匹配原键，网络失败保留原键。
+8. 前滚只新增本卡对象，收回 PUBLIC，按原业务读写能力逐对象授权。用仅具有来源读取能力的业务角色验证前滚前后、原件一致性、历史回读、同键同体与异体、未知、关闭竞争及 40001 组合。
+
+## 实现与对外出口
+
+新增前滚迁移 `20261201070000_MesExecutionIntent`。原执行键以租户、发起来源和 execution key 唯一。当前接入的来源是 WP05-12 工程用途委托。它提供稳定的委托、基线、技术摘要、用途和现场版本。数量区间及单位表示 MES 申请的份额。数据库保留登记时间、原主体、请求原始 UTF-8 字节及摘要、环境、证据模式和唯一预留根。关闭追加单独的永久记录。登记、关闭分别与原操作日志及审计原子写入。
+
+| 出口 | 权限、原命令与决定点 |
+|---|---|
+| GET `/api/mes/work-orders/execution-intents/scope` | 当前 MES query；从会话返回主体、租户、部署环境和证据模式。读写共用同一原生授权围栏。 |
+| POST `execution-intents/check` | MES query、add，工程基线和现场 query。核对预期身份、当前对象范围、准确委托与基线引用和可登记的半开区间，返回请求摘要。无意图、预约或工单写入。 |
+| POST `execution-intents` | 新登记重复全部服务端检查。同键回放由当前原主体、MES query、工程基线及现场读权控制。按原字节比较，异体返回 409。允许接收意图时仍未承诺准入。 |
+| GET `execution-intents?executionRequestKey=…` | 当前原主体、环境和租户下按原键定位。披露时核对 MES、基线和现场读权，部门范围使用对应工程修订的部门绑定。未观察到原件返回 NOT_OBSERVED。原结果与当前状态一并返回。 |
+| POST `execution-intents/close` | 准确原键、预留根、请求摘要三项 CAS。在同一行锁下核查工单及原回执；新关闭需要 MES add 及上述读权，重读关闭结果需要当前读权。关闭不释放专业 Owner 的额度。 |
+| `ReadOriginalAsync` | REL 预约（WP05-33）、DEV Claim（WP05-30）可用当前 MES 查询身份在同一 CP6Context 与实际事务租约中读取同一不可变请求及当前头。本人、部门或全部数据范围按现行授权检查。 |
+| `HoldPendingAsync` | 最终事务以原主体、同一物理连接与租约进入，读取并锁定准确意图。核原三项 CAS、当前 PENDING、MES add/query、基线与现场权。参加者保留锁至根事务结束，40001 由根重跑全部参加者。 |
+| 工单录入页的工程执行意图面板 | 按实际来源及返回的全部 readActions 展示。权限版本事件和身份切换清空响应；按原身份范围恢复键。写前在浏览器锁内重复当前作用域与可写性核对，预检后才保存键。预检和登记发送同一请求；仅清匹配键的确定拒绝。 |
+
+WP08-03 应在自己的真实 WO 创建事务中使用最终参加者，复查源、REL 和全部必需 DEV 的最终准入，以固定的 reservedRoot 创建工单，再把实际创建回执与请求回绑。查询约定为 `Main.Mes.ExecutionIntent.Created.v1` 日志按预留根定位，输入为 MES 原字节，原主体及 object_ids 对应同一根，结果带真实创建操作号、工单 ID 和单号。缺任一事实或有矛盾时，当前头为 CREATION_OUTCOME_UNKNOWN。PLAN 转换、真实 Reservation、Claim、生产许可与工单创建 / 下达均需后续 Owner 接入。
+
+## 原 AC 逐条出口
+
+原目录 operations.json 的 MES-WO-01 共 115 个具名 AC 和 6 段必需连续场景。归档目标页及 CURRENT 指定的验收表载体为 v1.1 原正文，SHA-256 为 `a2acf9ec58f2e1726c2c1a0799c4cfc5dbd37dde29406443b2c4fb384a93462a`。逐条读取原表 L3142 起的具名行和 6 段原场景，核对 121 个目录锚点。这里只验原意图提供方。以下各行记录完整业务断言的剩余验证，均为未完成。各接续卡在开工基线均未 DONE。
+
+| 原编号（原文行） | 待联验的实际场景 | 未完成的断言与接续卡 |
+|---|---|---|
+| WO-AC-001（3142） | 来源只是MRP建议/原Sales订单，尝试直接创建 | 未完成。拒SOURCE_NOT_AUTHORIZED；可保存合法准备但无Root/源Converted/REL消费。 接续 WP08-03。 |
+| WO-AC-002（3143） | 同根键、同完整请求，两个不同CommandId并行建单 | 未完成。一个RootIdentity/RootWO/SourceBinding；另一原结果或同CreateCase；不新编号第二工单。 接续 WP08-03。 |
+| WO-AC-003（3144） | 原ExecutionKey改数量/品号/Purpose或快照重发 | 未完成。ROOT_REQUEST_CONTENT_CONFLICT；保原Root，异文不覆盖。 接续 WP08-03。 |
+| WO-AC-004（3145） | 不同ExecutionKey争同SourcePortion | 未完成。源最终Guard/唯一保护只允许合法一次；不能因为不同UUID双消费。 接续 WP08-03。 |
+| WO-AC-005（3146） | 同一订单两行相同品号但源授权份额不同 | 未完成。准确SourcePortion/OutputOccurrence分别识别；不能按WebOrderNo+ProductCd错误合并。 接续 WP08-03。 |
+| WO-AC-006（3147） | Source已变更控制/取消，旧Grant之后提交 | 未完成。最终拒绝或受控清理既得Claim；没有用旧源数据新建Root。 接续 WP08-03。 |
+| WO-AC-007（3148） | 创建已commit，回包丢失后原Command/ExecutionKey查询 | 未完成。返回同Root/Snapshot/原时间；通知恢复不二次建单。 接续 WP08-03。 |
+| WO-AC-008（3149） | REL已预约、必要DEV Claim未知 | 未完成。CreateCase WAITING，已得引用保留；不Created/不单方返额。 接续 WP08-03、WP08-18。 |
+| WO-AC-009（3150） | 没有发生执行且创建需撤回，但原发起已可提交 | 未完成。须永久Fence与原Owner完整未建证明；NOT_FOUND或本地回滚不够。 接续 WP08-03。 |
+| WO-AC-010（3151） | 换SourceVersion尝试重用同根键新建 | 未完成。返回原根或语义冲突；版本不进入根唯一键产生第二Root。 接续 WP08-03。 |
+| WO-AC-011（3152） | 跨Tenant源Ref/他人SourcePortion／隐藏来源查询 | 未完成。404/授权空；不暴露存在/合计/隐藏行数，不产生任何源效果。 接续 WP08-03。 |
+| WO-AC-012（3153） | 实际GuardMode不同库或旧写路径未参与 | 未完成。GUARD_MODE_UNSUPPORTED；相关新效果受阻，合法普通准备/历史不被全局封禁。 接续 WP08-03。 |
+| WO-AC-013（3154） | 缺经营品号与工程对象精确映射 | 未完成。工程检查UNKNOWN且阻建真实Root；不以同Code/名称匹配。 接续 WP08-03。 |
+| WO-AC-014（3155） | PRODUCTION缺制造必要确认；TRIAL最终试验结论尚待样件 | 未完成。前者阻；后者仅按TRIAL实际先决条件，不要求未来结果循环先PASS。 接续 WP08-03、WP08-18。 |
+| WO-AC-015（3156） | CFG有多个未裁决候选/图缺页 | 未完成。CONFIGURATION_NOT_UNIQUE/INCOMPLETE；不选第一条/删问题成员。 接续 WP08-03。 |
+| WO-AC-016（3157） | 原明确Fail后依赖服务暂不可达 | 未完成。保原Fail与新查询不可用，不重置为无失败/自动通过。 接续 WP08-03。 |
+| WO-AC-017（3158） | 检查后工程停止/Purpose到期，最后创建或释放竞争 | 未完成。最终Guard按生效/原键条件拒新效果；旧Check不永久放行。 接续 WP08-03、WP08-18。 |
+| WO-AC-018（3159） | Site/Schedule改变跨资源或技术生效切点 | 未完成。旧Check/ReleasePlan变STALE，新明确重评；不把时间字符串当无限许可。 接续 WP08-04、WP08-11。 |
+| WO-AC-019（3160） | 相同物料两个MBOM Occurrence、不同消耗位置 | 未完成。保两行义务/来源位置；不按MaterialCd合并。 接续 WP08-03、WP08-05。 |
+| WO-AC-020（3161） | EBOM一到多/多到一与辅助材料映射 | 未完成。按准确MappingRef与用途/损耗派生；无证明不假1:1。 接续 WP08-03、WP08-05。 |
+| WO-AC-021（3162） | 100良品、良率0.8、每投入2；另已按每良品2.5 | 未完成。两正确基准均250；不再除0.8得312.5。 接续 WP08-03、WP08-05。 |
+| WO-AC-022（3163） | 80分两批且每批固定损耗2 | 未完成。材料84；重分批使依赖需重评，不能总量相同就当快照等价。 接续 WP08-03、WP08-05。 |
+| WO-AC-023（3164） | 制造快照A已用后工程发布B | 未完成。旧Root/Actual仍A；不latest覆写；新用变化走7.4明确后继。 接续 WP08-03。 |
+| WO-AC-024（3165） | 构造快照中断/超上限/部分子表插入失败 | 未完成。整个Root创建回滚或候选受阻；无半套Created，无静默截断。 接续 WP08-03。 |
+| WO-AC-025（3166） | Template导出/附图改变但技术摘要是否变化各不同 | 未完成。Manifest与TechnicalDigest按各原算法校验；不把两digest互换。 接续 WP08-03。 |
+| WO-AC-026（3167） | 多产出A/B且B缺Spec/生成位置 | 未完成。只不能忽略B的必要技术门；不复制A技术通过或另造一根全量Root。 接续 WP08-03。 |
+| WO-AC-027（3168） | RES ReferenceCheck MATCH但未有NEW_ADOPTION预检/Claim | 未完成。不Released，不把描述匹配当可制造或预留库存。 接续 WP08-04、WP08-18。 |
+| WO-AC-028（3169） | ACTIVE机器普通采用不改资料 | 未完成。正确调用NEW_ADOPTION，不能造ACTIVATE/ASSIGN伪动作取得预检。 接续 WP08-04、WP08-18。 |
+| WO-AC-029（3170） | 计划A后提交绑定B/日期B/用途B | 未完成。完整候选摘要/Expected检查拒绝，无新采用关系。 接续 WP08-04、WP08-18。 |
+| WO-AC-030（3171） | 三个操作Claim只得两个，第三未知 | 未完成。ReleaseIntent保持未决；Root不Released，已有Claim未知不TTL归零。 接续 WP08-04、WP08-18。 |
+| WO-AC-031（3172） | Release已commit，OwnerOutcome投递失败 | 未完成。真实WO绑定可查，重投同载荷/原Claim；不重建Root/第二采用。 接续 WP08-04、WP08-18。 |
+| WO-AC-032（3173） | Root已Released但未见任何实际进入 | 未完成。REL消费仍0，库存/产出0仅在真实完整证据允许时确认；不把全部100当已投产。 接续 WP08-04、WP08-18。 |
+| WO-AC-033（3174） | 同一机器版未变但WC已停用/归属切点变化 | 未完成。最终RES条件拒绝相关新采用/新工作；不只核机器单行版本。 接续 WP08-04、WP08-18。 |
+| WO-AC-034（3175） | 外协Vendor绑定 | 未完成。用EXTERNAL_PROCESS的原Owner合同，不建假Machine；缺实际外协准入阻该操作。 接续 WP08-04、WP08-18。 |
+| WO-AC-035（3176） | 在局部取消范围上执行全根Resume | 未完成。取消Fence优先，SAFE份额不重新开放；其他可恢复暂停范围单独检查。 接续 WP08-04、WP08-18。 |
+| WO-AC-036（3177） | 暂停请求时已有MAY_EXECUTE子作业 | 未完成。新请求立刻Fence，原子项仍未知/待安全结果；不宣称物理立即停止。 接续 WP08-04、WP08-18。 |
+| WO-AC-037（3178） | 恢复期间REL停止或DEV Scope额度变化 | 未完成。新Resume最终Guard失败，旧Token不复活；原已发生历史保留。 接续 WP08-04、WP08-18。 |
+| WO-AC-038（3179） | 计划日期变但Snapshot技术组成不变 | 未完成。追加Schedule与资格检查；不生成假Actual或改旧Snapshot。 接续 WP08-04、WP08-11。 |
+| WO-AC-039（3180） | 新技术/Purpose或数量请求想普通PATCH旧Root | 未完成。拒绝；源新授权+原未执行范围有据处理后才可后继，不换键逃逸份额保护。 接续 WP08-15。 |
+| WO-AC-040（3181） | 源停止后晚到之前实际执行事实 | 未完成。保真实际及发生/控制先后证据；不得拒收历史使量变0。 接续 WP08-07、WP08-18。 |
+| WO-AC-041（3182） | 同一子执行key换Message/Command反复派发 | 未完成。一Binding一个原工作身份；运输重试不新操作Occurrence。 接续 WP08-04、WP08-18。 |
+| WO-AC-042（3183） | 拆两个子批覆盖同一根部分范围且试图总量超根 | 未完成。拒Scope冲突/超界；一个Root的子数增加不增加权利或消费。 接续 WP08-04、WP08-18。 |
+| WO-AC-043（3184） | 一个单位经过多Route操作及同单位有据返工 | 未完成。UNIT-START只计首次；另有限操作/DEV暴露仍独立，不能自动获返工权。 接续 WP08-07、WP08-18。 |
+| WO-AC-044（3185） | 新报废补做改名为旧单位返工 | 未完成。原实际谱系检查拒规避；真新单位需新准入份额。 接续 WP08-07、WP08-18。 |
+| WO-AC-045（3186） | 源设备计数器复位、累计下降无更正依据 | 未完成。隔离计量异常；不自动返额或把下降当NET新数量。 接续 WP08-07、WP08-18。 |
+| WO-AC-046（3187） | 同Owner事实版本换运输键等价重传/异文重传 | 未完成。前者别名一次效果，后者冲突保双方；另以新eventId重复相同物理Occurrence仍不得再计；不最后到覆盖。 接续 WP08-07、WP08-18。 |
+| WO-AC-047（3188） | 可信后继版本缺前驱/冲突 | 未完成。保旧已确认投影＋待核后继/未知限制，不能最新待核抹旧实际。 接续 WP08-07、WP08-18。 |
+| WO-AC-048（3189） | 注册Binding成功后进程退出且未见Delivered | 未完成。MAY_EXECUTE责任保留；恢复同原Binding，不当未发生返额。 接续 WP08-04、WP08-18。 |
+| WO-AC-049（3190） | 100已投产40，取消60先Fence，新增10后请求 | 未完成。10拒CONTROL_FENCED；在完整安全Proof后才取消60/请求对应返额。 接续 WP08-15。 |
+| WO-AC-050（3191） | 新增10 Binding先成立，后取消60但未回实际 | 未完成。PENDING/保护上界10；不得返60或删除原绑定。 接续 WP08-15。 |
+| WO-AC-051（3192） | 上述10后来真实投产，原Cancel60准备 | 未完成。原Scope不满足，REPLAN_REQUIRED；新有权申请50，不静默改量。 接续 WP08-15。 |
+| WO-AC-052（3193） | NoFurtherProof漏一个子作业或CoverCut有洞 | 未完成。Finalize阻断明确缺成员/事实，不以最大seq或Root标签通过。 接续 WP08-15。 |
+| WO-AC-053（3194） | 取消60同时别的订单在共享根/来源有执行 | 未完成。按SourceAllocation/Scope保留其他受益份额，不总量扣别订单。 接续 WP08-15。 |
+| WO-AC-054（3195） | 不同Profile映射未知却按60比例释放DEV/REL | 未完成。拒未证映射；每Meter独立保未知，不以同数字当等价。 接续 WP08-15。 |
+| WO-AC-055（3196） | 4单位已投产、3良1废、余2有据未执行 | 未完成。REL是C4/R2/P0；报废1不返，WO最终产出与消费不同。 接续 WP08-18、WP05-35。 |
+| WO-AC-056（3197） | 实际8超有效预约6 | 未完成。保真实8及UncoveredExposure2，不改Q8或只报6。 接续 WP08-18、WP05-35。 |
+| WO-AC-057（3198） | 消费4有据更正3但无额外安全结清证明 | 未完成。少的1为待核未结/受影响证明，不自动R增加。 接续 WP08-18、WP05-35。 |
+| WO-AC-058（3199） | 产出40、QC通过20、入库30 | 未完成。分阶段同源事实显示；不能加90或借入库当全部合格。 接续 WP08-08。 |
+| WO-AC-059（3200） | 工序合计GoodQty60但最终输出仅40 | 未完成。最终产出按OutputOccurrence40；不拿各工序累计做FG供给。 接续 WP08-08。 |
+| WO-AC-060（3201） | 制造完成按钮时仍有MAY_EXECUTE/未知子 | 未完成。CompletionCheck阻断，不能转人工任务绕过。 接续 WP08-09、WP08-15。 |
+| WO-AC-061（3202） | 计划100完成40＋有据取消60、输出闭包完整 | 未完成。可按短产/取消原因完成；不补目标100实际、不自动QCPASS。 接续 WP08-09、WP08-15。 |
+| WO-AC-062（3203） | RootCompleted但REL/DEV/源结清未知 | 未完成。Close按对应必需义务阻断，不能用COMPLETED清所有Owner。 接续 WP08-09、WP08-15。 |
+| WO-AC-063（3204） | 与未执行份额无关的质量/库存义务未结且独立性可证 | 未完成。只允许其准确安全份额结清；不据此全部WO或财务关闭。 接续 WP08-09、WP08-15。 |
+| WO-AC-064（3205） | 财务OPEN但已接受独立责任且其他ClosePolicy满足 | 未完成。WO可非财务关闭并保Finance OPEN及Ref；不填0或伪成本已结。 接续 WP08-09、WP08-15。 |
+| WO-AC-065（3206） | 关闭后真实修订/迟到暴露与旧Proof矛盾 | 未完成。原ClosureRecord保留，新增PostCloseReconciliation和当前风险，不重写历史时点。 接续 WP08-09、WP08-15。 |
+| WO-AC-066（3207） | Firm派生80，其中50转换至WO材料行 | 未完成。TransitionManifest显示WO50＋旧30；不保旧80再加新50，未知不再爆料。 接续 WP08-03、WP08-05。 |
+| WO-AC-067（3208） | WO供给100后最终Output40再Stock30 | 未完成。同源代表阶段转移，不能100＋40＋30；准确份额/质量资格不重复。 接续 WP08-08。 |
+| WO-AC-068（3209） | TRIAL创建需要未来最终验证PASS才有样件 | 未完成。不得设置因果循环；验证计划/实际启动前置必须满足，最终结论后产生。 接续 WP08-03、WP08-18。 |
+| WO-AC-069（3210） | 已通过TRIAL样件拟给客户使用 | 未完成。保TRIAL历史，走当前用途/QC/实物重评；不改Root Purpose、不重复制造计量。 接续 WP08-03、WP08-18。 |
+| WO-AC-070（3211） | TRIAL6后另有真正量产100 | 未完成。新PRODUCTION源/许可/ExecutionKey/Root，不能借试制额度或根键。 接续 WP08-03、WP08-18。 |
+| WO-AC-071（3212） | 实际样件Baseline不同计划Baseline | 未完成。SampleTrace保真实并给VER差异，拒手改成计划基线。 接续 WP08-03、WP08-18。 |
+| WO-AC-072（3213） | 2次操作分别A2+B1，两个Profile同时限次/件 | 未完成。次数2、产出各自行、单位独立量义；失败已开始操作仍计次。 接续 WP08-07、WP08-18。 |
+| WO-AC-073（3214） | 联产B质量未知且A已合格 | 未完成。B义务保留，不复制A通过；Root技术/Scope和实际产物关系可追。 接续 WP08-08。 |
+| WO-AC-074（3215） | 中间产物再次进入Root定义边界内下一操作 | 未完成。按原Profile边界判断，不将同一单位再次首次投产或重复FG供给。 接续 WP08-07、WP08-18。 |
+| WO-AC-075（3216） | 外部需要多个独立Root | 未完成。源明确不同ExecutionKey和不重复份额；首版一个键不能一键多根全量。 接续 WP08-03。 |
+| WO-AC-076（3217） | 原Actor在CreateCase恢复前撤权 | 未完成。Stage B重新核原Actor，不借worker服务权；已commit原结果按现读权返回。 接续 WP08-03。 |
+| WO-AC-077（3218） | Intent租约过期后旧worker复活 | 未完成。终态/Lease重核拒旧worker效果，新持有人沿同原业务身份续办。 接续 WP08-04、WP08-18。 |
+| WO-AC-078（3219） | Outbox重试十次仍失败 | 未完成。显式DELIVERY_BLOCKED可见原义务，不删除通知或重复领料/建单。 接续 WP08-09、WP08-15。 |
+| WO-AC-079（3220） | 导出生成后撤对象/Site/字段读取权 | 未完成。WP08-03 提供真实根和快照。现行工单卡未覆盖导出后的首字节鉴权，建议新补充卡，由 Main MES 工单导出 Owner 联合 FILE 验收撤权后的下载。 |
+| WO-AC-080（3221） | 旧入口仍按WorkOrderNo/品号全表重插子项与新协议双写 | 未完成。实际接线Gate关闭直到单写映射/适配有证；不迁移猜历史。 接续 WP08-03。 |
+| WO-AC-081（3222） | JSON含重复键、未知权限布尔、超scale或无offset | 未完成。文档规定结构拒绝，不能解析后默取最后值/1倍换算/当前时刻。 接续 WP08-03。 |
+| WO-AC-082（3223） | RES后继当前效果UNKNOWN但旧FactRevision/成功未变 | 未完成。依赖当前性的WO门受限；旧历史成功保留，不能沿旧CURRENT开新执行。 接续 WP08-04、WP08-18。 |
+| WO-AC-083（3224） | 一条义务Received但尚无Owner应用结果 | 未完成。未达到SATISFIED，关闭显示准确原键回查；不以ACK数量给完成度。 接续 WP08-09、WP08-15。 |
+| WO-R1-AC-001（3245） | RootRevision4/Control2/Evidence2/Registry2准备Cancel；新Binding登记仅Registry3 | 未完成。旧Cancel409 BINDING_REGISTRY_CHANGED，无Case/SAFE；不能用资料版未变放行。 接续 WP08-15、WP08-09。 |
+| WO-R1-AC-002（3246） | Completion/ClosureCheck后，一个子Binding以准确Proof关闭并推进Registry | 未完成。旧Check不可用于Complete/Close；重新GET/Check后才能提交，不把更安全变化默忽略。 接续 WP08-15、WP08-09。 |
+| WO-R1-AC-003（3247） | Cancel/Finalize/Complete/Close及SuccessorCreate分别漏expectedBindingRegistryRevision | 未完成。400 REQUIRED；不填服务器当前值；四域旧客户端不被静默兼容。 接续 WP08-15、WP08-09。 |
+| WO-R1-AC-004（3248） | ClosureProof带期望Registry5，被采纳后关闭Binding使Registry6 | 未完成。原Proof仍保存期望5；ValidationRecord记录6；汇总Proof/Finalize用当前6，不要求原文自改导致循环。 接续 WP08-15、WP08-09。 |
+| WO-R1-AC-005（3249） | Proof到达前Registry已变；或同一Proof/Binding注册等价重传 | 未完成。前者留STALE不能关闭/SAFE；后者只原结果，不再次推进Registry或新造Binding。 接续 WP08-15、WP08-09。 |
+| WO-R1-AC-006（3250） | Plan/Check中只修改Registry依赖而其他候选相同；伪带旧digest | 未完成。完整ExpectedJson/digest及最终比较拒绝；原同键成功回查不被现在版本改成失败。 接续 WP08-15、WP08-09。 |
+| WO-R1-AC-007（3251） | Cancel60已SAFE_FINALIZED/尚未Close，P60后可信B2 Actual10被采纳 | 未完成。旧Case/P60/Receipt不改；当前P60全域安全撤销，[40,50)Actual、余50UNKNOWN；Reconciliation与Guard/通知同事务，无SAFE/Actual重叠。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-008（3252） | 无新Actual，但原Owner撤销或更正P60的安全范围 | 未完成。受影响不可分Proof当前覆盖转UNKNOWN；不虚写已发生50，不保原SAFE继续结清。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-009（3253） | REL已回历史C40/R60/P0，且R60部分已被其他意图使用，随后反证10 | 未完成。旧R60只留历史；当前UNKNOWN/Guard阻相关新用；保他方真实关系，REL/Source/DEV各自后继，不WO强写余额或删别人占用。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-010（3254） | Root已COMPLETED未CLOSED，旧Completion依赖P60，后到Actual10 | 未完成。Lifecycle里程碑可保COMPLETED，但completionValidity待复核，Close阻；不创建PostClose；新Check/CompletionRecord才能恢复。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-011（3255） | Root已CLOSED后同样反证 | 未完成。保ClosureRecord/CLOSED，生成关联PostCloseReconciliation和当前风险；不重写历史或自动重开/第二Close。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-012（3256） | 仅未验证或Scope不符的Output/Actual载荷，随后完成真实核验 | 未完成。先持久待核和可信风险阻断，不伪实际数量；确证后采纳Actual与撤SAFE原子发生，失败无半投影。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-013（3257） | SAFETY_REVOKED通知2后收到旧SAFE通知1/旧成功回执；运输别名重复 | 未完成。原结清键版本链阻旧当前复活；重复无新结清；缺前驱/同版异文保持UNKNOWN/冲突，非max号。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-014（3258） | 明确新裁决实际50/安全50，P50与Source/REL/DEV最新结果齐；另只有ACK/UNKNOWN | 未完成。前者追加REVALIDATED/RESOLVED及新有效Scope而原60历史不变；后者不能resolve，任何独立剩余冲突不被连带清掉。 接续 WP08-15、WP08-18、WP05-35。 |
+| WO-R1-AC-015（3259） | 同一真实输出v1换MessageId及合规businessId重传 | 未完成。一个OutputIdentity/OutputRevision，一次40；只别名增加，运输序列不是产出计数。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-016（3260） | 同actualOutputRef或StableKey被另Root/Binding报入 | 未完成。保存OutputIdentityConflict，原Canonical不改，第二Root不取得40；跨Tenant不泄露另一身份。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-017（3261） | 一个Binding在同Scope产生A/B，分别有独立真实输出键/OutputOccurrence | 未完成。两产出合法按各Item/UOM/技术映射显示；同制造范围不重复REL首次投入。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-018（3262） | 两个Binding各产A，或只有跨Binding汇总40但无准确分解 | 未完成。有真实独立键/Scope则同计划OutputLine合法归集；无分解则LINEAGE_PENDING，不猜20/20或重复汇总+子项。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-019（3263） | 同输出有权CORRECTION40→38，绑定实际投入Scope仍40 | 未完成。只替代同谱系当前量38，保旧40；不加78、退REL2或生报废；引用v1的声明闭包失效。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-020（3264） | 缺producingExecutionFactRefs、引用未采纳/另Binding事实、映射不覆盖 | 未完成。结构400或持久待核/冲突，无有效产出增量；旧已确认事实保留并标当前性受限。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-021（3265） | 真实Output谱系映射与当前SAFE取消范围相交 | 未完成。在同一采纳事务触发F02，不接受Output同时保持SAFE；Output量不直接当REL计量。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-022（3266） | DECLARATION_CLOSED空集合含完整零Proof；另一请求夹带Quantity或缺闭包 | 未完成。前者有据零声明不造0值OutputIdentity；后者拒绝/待核；声明本身不增加数量。 接续 WP08-08、WP08-09。 |
+| WO-R1-AC-023（3267） | 旧40已发生，旧60变技术B，完整源映射/Proof/新许可已齐 | 未完成。一后继Intent和唯一新RootB60；旧快照/40不改；旧60当前TRANSFERRED_NO_EXECUTION，Source与新Root最终同事务。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-024（3268） | 相同余量改Purpose；仅把旧TRIAL枚举改PRODUCTION无新授权 | 未完成。有准确新Source/Purpose许可才后继；缺证拒绝，原试制历史/许可不复用为量产。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-025（3269） | 后继换Site，新Source/旧Site与新Site权限及许可分别变化 | 未完成。双范围/currentGuard成立才创建新根；旧Actual Site不改，无权整体拒绝、不暴露隐藏范围。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-026（3270） | 同后继键换Command重复；另一后继键/不同新份额争同旧Scope | 未完成。前者原Intent/Root，异文冲突；后者Hold/Source保护拒双承接，不因不同UUID通过。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-027（3271） | 最终事务源facade或新Snapshot写失败；另在commit成功后回包丢失 | 未完成。前者无Applied转移/无新Root而前期Hold/预约仍可查；后者按原Key返回唯一Root/Transfer，不二次建根。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-028（3272） | 后继CreateCase已发外部预约结果未知，调用方换HTTP键或一次NOT_FOUND | 未完成。原业务键/Case/Hold保护，返回同工作/UNKNOWN；不换ExecutionKey或释放旧Source重试。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-029（3273） | 旧60改新100；或跨量纲，或新数量小于旧范围 | 未完成。新增40须独立additionalSourcePortions；非1:1要显式scope/quantity mapping；不足/未分配旧余量阻，不能凭60担保100或静默丢量。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-030（3274） | 新SourceDescriptor含successorContext，尝试普通POST work-orders绕旧Proof | 未完成。SUCCESSOR_PATH_REQUIRED，无新Root；登记不要求未来WOId，正常准备能提供Create后所需准确候选/Scope。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-031（3275） | 转移前Proof失效；或已经新RootCreated后旧范围出现可信Actual10 | 未完成。前者阻Create；后者保两Root/Transfer历史，SuccessorSafetyReconciliation与相关Guard阻受影响新执行、各源结果UNKNOWN，不删新Root。 接续 WP08-15、WP08-03。 |
+| WO-R1-AC-032（3276） | 未创建后继请求withdraw，旧worker随后到达；另已Created时withdraw | 未完成。有完整无迟到创建/清理证明才能WITHDRAWN_SAFE且永久封新根键；旧worker不新建，旧Fence不自动开放；已Created拒撤回，走新根正常控制。 接续 WP08-15、WP08-03。 |
+| 原文 L2348–2355 | 16.4 试制与量产来源分离 | 未完成。TRIAL 6 EA 的实际投产、样品追溯和另起量产来源接续 WP08-03、WP08-18。 |
+| 原文 L2362–2431 | 16.6 资料版本未变，子闭包已变 | 未完成。Registry 2→3 后拒绝旧取消计划及完整证明重算接续 WP08-15。 |
+| 原文 L2432–2743 | 16.7 可信迟到 10 推翻历史取消 60 的安全结论 | 未完成。准确风险范围、后继通知、REL 安全结清与迟到纠正接续 WP08-15、WP05-35。 |
+| 原文 L2744–2886 | 16.8 产出更正不改变实际投入谱系 | 未完成。40→38 的产出更正、同业务键回放及旧声明失效接续 WP08-08、WP08-09。 |
+| 原文 L2887–3110 | 16.9 旧 40 已发生，余 60 以新技术建立唯一后继根 | 未完成。旧范围保护、源映射和真实新工单回执须跨 Owner 同事务联验，接续 WP08-15、WP08-03。 |
+| 原文 L3113–3135 | 17.1 十六项实施任务及其真实接线 | 未完成。真实建单、下达、制造完成、关闭和生产许可分别接续 WP08-03、WP08-04、WP08-09、WP08-15、WP08-18；导出撤权另见 WO-AC-079 建议补卡。 |

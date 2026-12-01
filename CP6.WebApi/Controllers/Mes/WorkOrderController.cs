@@ -22,6 +22,48 @@ public class WorkOrderController : ControllerBase
 
     private string? CurrentUser => User?.Identity?.Name;
 
+    private ExecutionIntentService Intents => (_service as IMesExecutionIntentOwner)?.ExecutionIntents
+        ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
+
+    [HttpGet("execution-intents/scope")]
+    [RequirePermission("mes-work-order", "query")]
+    public async Task<IActionResult> ExecutionScope(CancellationToken ct) =>
+        Ok(new { code = 0, data = await Intents.ScopeAsync(ct) });
+
+    [HttpGet("execution-intents")]
+    [RequirePermission("mes-work-order", "query")]
+    public async Task<IActionResult> ReadExecutionIntent([FromQuery] string executionRequestKey, CancellationToken ct) =>
+        Ok(new { code = 0, data = await Intents.ReadAsync(executionRequestKey, ct) });
+
+    private async Task<byte[]> ExecutionRequestBytes(CancellationToken ct)
+    {
+        using var bytes = new MemoryStream();
+        await Request.Body.CopyToAsync(bytes, ct);
+        return bytes.ToArray();
+    }
+
+    [HttpPost("execution-intents/check")]
+    [Consumes("application/json")]
+    [RequestSizeLimit(16384)]
+    [RequirePermission("mes-work-order", "add")]
+    public async Task<IActionResult> CheckExecutionIntent(CancellationToken ct) =>
+        Ok(new { code = 0, data = await Intents.CheckAsync(await ExecutionRequestBytes(ct), ct) });
+
+    [HttpPost("execution-intents")]
+    [Consumes("application/json")]
+    [RequestSizeLimit(16384)]
+    [RequirePermission("mes-work-order", "query")]
+    public async Task<IActionResult> RegisterExecutionIntent(CancellationToken ct)
+    {
+        // 保存包括空白在内的原始 UTF-8。原键重放只需读权，新登记由 Owner 再查写权。
+        return Ok(new { code = 0, data = await Intents.RegisterAsync(await ExecutionRequestBytes(ct), ct) });
+    }
+
+    [HttpPost("execution-intents/close")]
+    [RequirePermission("mes-work-order", "query")]
+    public async Task<IActionResult> CloseExecutionIntent(ExecutionIntentIdentity expected, CancellationToken ct) =>
+        Ok(new { code = 0, data = await Intents.CloseAsync(expected, ct) });
+
     private IWorkOrderCreationOperationsV1 Creations => _service as IWorkOrderCreationOperationsV1
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
 
