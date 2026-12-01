@@ -1,5 +1,7 @@
 # WP08-17　MES 原执行意图
 
+**本卡提供者已在本地完成验证，待总控复核。** 后端 216/226，10 项在开工主线逐项同败，错误文本完全相同。本卡 2 项 PostgreSQL 组合用例、WP05-12 的 25 项工程冻结与 REL 用例全部通过。首次全量 Vitest 已收集的断言为 3783/3786，另有两个文件收集失败。三个失败断言与一个收集错误在主线复现。余下一个收集回归及一个类型错误已修正，三个直接调用规格 22/22、全项目类型检查和 Vite 构建通过。完整 MES-WO-01 的 121 项原验收逐条接续见文末。
+
 ## 入口与验收边界
 
 Main DEV-2，基线 `44ef0b93caad9934ac18b432f4a87a2099dd712d`。原卡目标 MES-WO-01。开工前核对远端 main、同名分支及 PR、互斥文件和两个开发席位。S01-02、S01-07、S02-00、WP02-03、WP02-10、WP02-13、WP05-12 连同递归前置和拆分余卡共 62 项 DONE。DEV-1 在途 WP05-32，负责 REL 用途许可。
@@ -33,6 +35,102 @@ WP05-12 提供冻结的工程基线及用途委托原件。以工程发起的准
 | 工单录入页的工程执行意图面板 | 按实际来源及返回的全部 readActions 展示。权限版本事件和身份切换清空响应；按原身份范围恢复键。写前在浏览器锁内重复当前作用域与可写性核对，预检后才保存键。预检和登记发送同一请求；仅清匹配键的确定拒绝。 |
 
 WP08-03 应在自己的真实 WO 创建事务中使用最终参加者，复查源、REL 和全部必需 DEV 的最终准入，以固定的 reservedRoot 创建工单，再把实际创建回执与请求回绑。查询约定为 `Main.Mes.ExecutionIntent.Created.v1` 日志按预留根定位，输入为 MES 原字节，原主体及 object_ids 对应同一根，结果带真实创建操作号、工单 ID 和单号。缺任一事实或有矛盾时，当前头为 CREATION_OUTCOME_UNKNOWN。PLAN 转换、真实 Reservation、Claim、生产许可与工单创建 / 下达均需后续 Owner 接入。
+
+## 正反验收及不变量对应
+
+两项在最终候选上均通过。以下两个 PostgreSQL 方法均属于 `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests`，使用独立回环 PostgreSQL 18、合成工程冻结和用途委托。组合用例为 `Wp0817_original_replay_conflict_unknown_close_and_participant_serialize_with_whole_transaction_retry`。前滚及 HTTP 用例为 `Wp0817_main_upgrade_minimal_source_login_and_HTTP_preserve_original_bytes_and_check_current_access`。前端用例均位于 `ExecutionIntentPanel.spec.ts`。
+
+| 派工验收与不变量 | 验证入口及可观察结果 |
+|---|---|
+| 正例一。不依赖 REL 预约登记原意图（1、2） | 组合及前滚用例直接冻结 WP05-12 来源，登记后首态 PENDING，无创建回执，工单、库存、材料计数均为零。同键同体双连接竞争只返回一个根，回读字节及登记时间一致。 |
+| 正例二。REL、DEV 准确引用和最终回绑（3、4） | 组合用例在同一事务、同一模拟主体下分别按 REL 和 DEV 的调用方式读取原件，根身份、摘要与原主体固定。另用合成消费事务在持锁期间写一条模拟 WO 与一份创建回执，原键查询及重放均得到同一根和回执。真实 REL/DEV 调用方分别由 WP05-33、WP05-30 采用，真实 WO 创建及原事务回绑由 WP08-03 验收。 |
+| 反例一。准备意图不构成准入或生产许可；同键异体 409（1、2、5） | 组合用例对同键仅追加一个空格即拒绝。前滚及 HTTP 用例提交带首尾空白的字节，同键变更序列化返回 409；撤现场读权后原键返回 403，响应无原摘要。保留 WP05-12 无用途许可的原创建门。 |
+| 反例二。未明不能关闭成无效果或换根（3、4、6） | 组合用例覆盖提交成功、回执丢失后由另一连接按原键找回；出现 WO 而无创建回执时返回 CREATION_OUTCOME_UNKNOWN，拒绝关闭及同源份额换键。关闭与最终参加者竞争，阻塞证据取自 PostgreSQL；关闭后到达的参加者拒绝，原登记回放仍为同一根。 |
+| 权限、精度和持久化（1、5、8） | 组合用例核对作用域 CAS、精确数量、来源摘要和过精度输入，错摘要或错连接不能参加。前滚用例自基线最后一项迁移建库，对原委托按字节比较；非属主业务登录只读必要来源列，能登记、回放并关闭，PUBLIC 无 hold 执行权。HTTP 检查原包、禁缓存、防伪请求和撤权。 |
+| 事务重试（6） | 在操作日志写入处注入实际 SQLSTATE 40001。登记的失败/重试和提交回执丢失组合到同一调用；两次冲突返回 503 TECHNICAL_RETRY，无意图残留。关闭耗尽后仍为 PENDING。 |
+| 页面恢复、权限版本、确定性拒绝（7） | “登记前再查可写性，并保留十进制原文、预留根与关闭条件”；“保存原键前撤销写权不发送，确定拒绝只清匹配的键”；“来源权限版本变化清除缓存；作用域读取失败时退避并按原键恢复”；“用途委托全部来源读权和未知提交恢复独立核验”。旧工单页面的七项行为由 WorkOrderCreationOwner.spec.ts 复验。 |
+
+## 源码树、验证与交接
+
+首次完整候选 `6bdfcaa79c8b2c2d9ab4c55b5a85969275f675f1`，树 `81ffa9c7a8ddf539cbfe25edf6973dbd1b8c3924`。前端定向修正 `04245bf5d0d2f354c2b44a76a7d86bc41c0deaed`，树 `007547583cc429e87079646d5f2f2aa7dcbea54a`。对照主线 `44ef0b93caad9934ac18b432f4a87a2099dd712d`，树 `3587b1bbaf860849f738f49230c318da60bb6040`。各测试从提交逐 blob 校验导出，含同一根 Directory.Build.props。每项 run.json 的 source 指向实际测试树。
+
+候选和主线各自锁定还原及 Release 编译退出 0。使用 .NET SDK 10.0.404、Release、同一树独立的 --artifacts-path，锁定还原、编译和测试。PostgreSQL 18、回环端口 55471–55479，模拟来源、模拟业务数据和 DEMO 证据模式。前端与后端顺序执行。修正只涉及 MES 前端，两个提交的全部后端路径无差异。
+
+开发阶段仅作定向验证，两个未提交的工作树快照各 2/2。其 TRX 分别为 [首次组合](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/targeted/results.trx>)，SHA-256 `a3b74472b179d2ab1a425c7bddf8e14a95a9dff4f5a78cb1dc6a3650cdd1842c`；[补充检查](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/dev-candidate-target/results.trx>)，SHA-256 `b987216782390d99cace3e855b2b106bf9d1d1e0427c9025d70676949984b6f0`。最终判定采用下列提交树的实跑原件。
+
+### PostgreSQL 与后端调用方
+
+| 组 | 树 | 通过 / 总数 | 失败 | TRX 原件与 SHA-256 |
+|---|---|---:|---:|---|
+| final-adjacent | `81ffa9c7a8dd` | 17 / 18 | 1 | [results.trx](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-adjacent/results.trx>) · `58a8c48830e2b128cf332732f06e8b88dea57e4a6100b37e10665b772b9fa5f9` |
+| final-engineering | `81ffa9c7a8dd` | 25 / 25 | 0 | [results.trx](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-engineering/results.trx>) · `850cefe340c19d1b8a3fd64dcd923269dfbfce4d6593a211d75dc99c692dce01` |
+| final-intent | `81ffa9c7a8dd` | 2 / 2 | 0 | [results.trx](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-intent/results.trx>) · `f10114ccb7fa25ef20118c820399fde4466d4d25cc6457dcf773d4da73f958c3` |
+| final-mes | `81ffa9c7a8dd` | 94 / 97 | 3 | [results.trx](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-mes/results.trx>) · `a8f8b9ffac23033b78b300580e0845ed85ce3e3b53db28f4487eabd31b4b7c60` |
+| final-mes-owner | `81ffa9c7a8dd` | 78 / 84 | 6 | [results.trx](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-mes-owner/results.trx>) · `4f80ddffe219f60caa850fc0ae5e30d9af0fac7e0a38894e030eb662fc4d84e8` |
+| main-native-control | `3587b1bbaf86` | 0 / 10 | 10 | [results.trx](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/main-native-control/results.trx>) · `c554931e66f8ef4f28b7346e4e2fdec4319e113e896febc8d521c9794f9299a1` |
+
+首次完整后端包含 226 个不同的已发现用例，包含按 Theory 参数展开的各行。文件与方法选择器见 [regression-source.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/regression-source.json>) 和 [supplement-selectors.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/supplement-selectors.json>)，实际发现映射见 [coverage.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/coverage.json>)。
+
+### 浏览器、类型与构建
+
+| 组 | 树 | 结果 | 原件与 SHA-256 |
+|---|---|---|---|
+| final-web-build | `81ffa9c7a8dd` | 退出码 0 | [output.log](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-web-build/output.log>) · `7afea4c514650a80a01166fde04879351ac2abb34ebb7411942993affadfa124` |
+| final-web-full | `81ffa9c7a8dd` | 文件 409，失败 4；用例 3783/3786，失败 3 | [vitest.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-web-full/vitest.json>) · `0a9ab166adb828febd5f5889fdd913eb046338219ac8577deb03e5df550709b5` |
+| final-web-target | `81ffa9c7a8dd` | 文件 2，失败 0；用例 11/11，失败 0 | [vitest.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-web-target/vitest.json>) · `cb15393a1772e4e7a99d0edec2b25d9af747d1ffa589494844c182b7949321af` |
+| final-web-types | `81ffa9c7a8dd` | 退出码 2 | [output.log](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-web-types/output.log>) · `3dc47046351e14f270dc8bd30725197f21bbd666003b646636df59f715a600ab` |
+| fix-web-build | `007547583cc4` | 退出码 0 | [output.log](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/fix-web-build/output.log>) · `1fe7da082286ad5baa53ab105cd6110b2ebfe51b64bfb3a91bb94ee3491b9b24` |
+| fix-web-target | `007547583cc4` | 文件 3，失败 0；用例 22/22，失败 0 | [vitest.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/fix-web-target/vitest.json>) · `2020169e107c44daee872962a5bb5859ea9922fd6cd8eaabea03fde22fe2f172` |
+| fix-web-types | `007547583cc4` | 退出码 0 | [output.log](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/fix-web-types/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| main-web-control | `3587b1bbaf86` | 文件 4，失败 3；用例 19/22，失败 3 | [vitest.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/main-web-control/vitest.json>) · `7524010a2fdc654b53afab5c8bde0e355b44caa6bfc1e222db22d5ede3a44643` |
+| main-web-types | `3587b1bbaf86` | 退出码 0 | [output.log](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/main-web-types/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+
+### 全量失败逐项对照
+
+主线严格使用开工提交。前端首次全量中未收集的文件单列，Vitest 的用例计数只包含已经收集的断言。
+
+| 用例或文件 | 候选与主线 | 处置 |
+|---|---|---|
+| `W687_completion_finance_actual_HTTP_collects_and_settles_after_backflush` | Failed / Failed | PRE_EXISTING。相同财务夹具写入 Sys_Menus，违反主键 PK_Sys_Menus，SQLSTATE 23505。 |
+| `W687_completion_finance_zero_keeps_the_collected_sheet_without_a_journal` | Failed / Failed | PRE_EXISTING。相同财务夹具写入 Sys_Menus，违反主键 PK_Sys_Menus，SQLSTATE 23505。 |
+| `W687_completion_finance_needs_both_finance_actions(missing: "collect")` | Failed / Failed | PRE_EXISTING。相同财务夹具写入 Sys_Menus，违反主键 PK_Sys_Menus，SQLSTATE 23505。 |
+| `Operations_actual_Program_login_csrf_current_owner_and_transport_contracts` | Failed / Failed | PRE_EXISTING。同一 Operations HTTP 路径返回 409 LOCATION_CONTROL_UNAVAILABLE。 |
+| `W687_completion_finance_third_gl_leg_rolls_back_and_finance_can_recover_manually` | Failed / Failed | PRE_EXISTING。相同财务夹具写入 Sys_Menus，违反主键 PK_Sys_Menus，SQLSTATE 23505。 |
+| `W687_completion_finance_needs_both_finance_actions(missing: "settle")` | Failed / Failed | PRE_EXISTING。相同财务夹具写入 Sys_Menus，违反主键 PK_Sys_Menus，SQLSTATE 23505。 |
+| `CP6.Tests.MesPermissionAttributeTests.MesControllers_AreDiscovered` | Failed / Failed | PRE_EXISTING。相同反射权限断言。Expected: 11 Actual:   18 |
+| `CP6.Tests.MesPermissionAttributeTests.AdoptedOwnerReads_RequireIndependentQuery_WhileLegacyUnadoptedReadsRemainUnchanged` | Failed / Failed | PRE_EXISTING。相同反射权限断言。Expected: Tuple ("mes-machine", "query") Actual:   Tuple ("mes-machine", "add") |
+| `CP6.Tests.MesPermissionAttributeTests.EveryNonGetAction_IsGuarded_WithConventionalKey` | Failed / Failed | PRE_EXISTING。相同反射权限断言。MachineController.CreateOperation requires its own action |
+| `EngineeringRebase_TC018_two_engineers_recover_an_occurrence_conflict_and_adopt_the_newer_frozen_baseline` | Failed / Failed | PRE_EXISTING。两树的冻结 HTTP 用例均触发相同 15 秒 HttpClient 限时。 |
+| main.spec.ts · permission preload at application startup does not issue protected requests from login with a stale authenticated marker | 双方失败 | PRE_EXISTING。同一启动断言。 |
+| main.spec.ts · permission preload at application startup retains preload on an authenticated workspace | 双方失败 | PRE_EXISTING。同一启动断言。 |
+| OperationsOwner.spec.ts · (文件收集) | 候选收集失败；主线 11/11 | 页面模块提前初始化路由。修正将客户端加载推迟到面板挂载，既有 WMS 规格未改。详见 fix-web-target。 |
+| StockQcOwner.spec.ts · (文件收集) | 双方失败 | PRE_EXISTING。同一 vue-i18n 模拟模块缺少 createI18n 导出。 |
+| SpaceHomeView.spec.ts · Space 首页语言包刷新 缓存立即显示，初始化仍拉取新增 Space 词条并刷新缓存 | 双方失败 | PRE_EXISTING。同一工作区入口断言。 |
+| vue-tsc · ExecutionIntentPanel 数量范围 | 候选 TS18048；主线通过 | 拆分十进制文本时提供默认整数段。修正树执行全项目 vue-tsc、Vite 和三个直接调用规格。 |
+
+### 互斥范围及席位
+
+集中复核工作树与开工主线完整差异，覆盖权限、恢复、精度、迁移、现有调用方及敏感信息。仅新增执行意图、前滚迁移、用例、工单入口及本报告。DEV-1 的 WP05-32、REL Owner、FILE、CRM、工作流和状态台账均无差异。DEV-2 的 codex/wp08-17 保留本地提交供总控复核。
+
+修正后产品候选相对开工主线的文件差异（含当时的交付报告草稿）如下。
+
+```text
+CP6.Core/Services/Mes/ExecutionIntentService.cs    | 342 +++++++++++++++++++++
+ CP6.Core/Services/Mes/WorkOrderService.cs          |  10 +-
+ .../Core/20261201070000_MesExecutionIntent.cs      |  60 ++++
+ CP6.Tests/Mes/ExecutionIntentPostgreSqlTests.cs    | 266 ++++++++++++++++
+ CP6.WebApi/Controllers/Mes/WorkOrderController.cs  |  42 +++
+ cp6.web/src/api/mes/executionIntents.ts            |  38 +++
+ cp6.web/src/views/mes/WorkOrderEntryView.vue       |   2 +
+ .../mes/work-order/ExecutionIntentPanel.spec.ts    |  92 ++++++
+ .../views/mes/work-order/ExecutionIntentPanel.vue  | 226 ++++++++++++++
+ docs/development/evidence/WP08-17/DELIVERY.md      | 163 ++++++++++
+ 10 files changed, 1239 insertions(+), 2 deletions(-)
+```
+
+逐项对照原件为 [后端](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/native-ab.json>) 和 [前端](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/frontend-ab.json>)。证据总索引 [final-index.json](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/final-index.json>)。
+
+截止本报告落盘，从派工 2026-12-01T06:09:37.5604915Z 到 2026-12-01T09:04:17.6295419Z 累计 10480.069 秒，含构建、测试及清理等待。登记席位为 Main DEV-2，任务 CP6:WP08-17，Owner CP6-EXEC。已停止 7 个本轮 PostgreSQL 18.6 隔离实例，55471–55479 无监听，本轮进程已退出，C 盘临时源码、编译产物与隔离库已回收。最终提交后的 HEAD、树、完整 diff --stat、工时及 status --porcelain 另存交接原件。[清理记录](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/cleanup.json>) · [提交后交接记录](<D:/CP6-test-artifacts/WP08-17/exec-20261201T061133Z/FINAL.json>)
 
 ## 原 AC 逐条出口
 
