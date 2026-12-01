@@ -47,9 +47,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { baselineApi, type BaselineScope, type ReleaseView } from '@/api/plm/engineeringBaselines'
-import { executionIntents, type ExecutionView } from '@/api/mes/executionIntents'
-import { baselineResponse, baselineStorageKey } from '@/auth/baselineRecovery'
+import type { BaselineScope, ReleaseView } from '@/api/plm/engineeringBaselines'
+import { loadExecutionIntentClient, type ExecutionView } from '@/api/mes/executionIntents'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { engineeringAuthorityEvent, useEngineeringSourcePermissions } from '@/auth/engineeringSourcePermissions'
@@ -71,8 +70,9 @@ const visible = computed(() => result.value && mayRead(result.value.readActions)
 const labels = { PENDING: '已登记，等待准入', NOT_OBSERVED: '尚未查到，请继续查询原键', CLOSED: '已永久关闭',
   CREATED: '工单已创建', CREATION_OUTCOME_UNKNOWN: '创建结果待核实，请保留原键' }
 const backoff = createRecoveryBackoff()
+let client: Awaited<ReturnType<typeof loadExecutionIntentClient>>
 let generation = 0, mounted = false
-function channel(s: BaselineScope) { return 'cp6_mes_execution_v1/' + baselineStorageKey(s) + '/' + s.evidenceMode }
+function channel(s: BaselineScope) { return 'cp6_mes_execution_v1/' + client.storageKey(s) + '/' + s.evidenceMode }
 function resetSources() { sourceRows.value = []; dispatchId.value = siteId.value = ''; sourcePage.value = 1; moreSources.value = false }
 function changed() {
   generation++; backoff.stop(); scope.value = undefined; result.value = undefined; busy.value = false
@@ -96,7 +96,9 @@ function schedule() { backoff.schedule(() => { if (mounted && canRead.value) voi
 async function initialize() {
   const check = guard(), epoch = generation
   try {
-    const s = baselineResponse(await executionIntents.scope()); check(); restore(s); scope.value = s
+    client ??= await loadExecutionIntentClient()
+    check()
+    const s = client.response(await client.scope()); check(); restore(s); scope.value = s
     if (savedKey.value) await lookup()
   } catch { if (epoch === generation) { message.value = '读取身份范围失败，将重查原键。'; schedule() } }
 }
@@ -126,7 +128,7 @@ async function lookup() {
   const s = scope.value, key = savedKey.value || searchKey.value.trim()
   if (!s || !key) return
   await run(async check => {
-    const value = baselineResponse(await executionIntents.read(key)); check()
+    const value = client.response(await client.read(key)); check()
     if (key !== (savedKey.value || searchKey.value.trim())) return
     accept(value, key)
   }, true)
@@ -136,7 +138,7 @@ async function loadSources(page: number) {
   if (!s || !canWrite.value || !id) return
   resetSources()
   await run(async check => {
-    const rows = baselineResponse(await baselineApi.releases(id, page)); check()
+    const rows = client.response(await client.releases(id, page)); check()
     if (baselineId.value !== id) return
     sourceRows.value = rows.filter(r => mayRead(r.readActions) && r.dispatch.tenantId === s.tenantId
       && r.dispatch.environmentId === s.environmentId && r.dispatch.evidenceMode === s.evidenceMode && r.dispatch.command.baseline.id === id)
@@ -146,7 +148,7 @@ async function loadSources(page: number) {
 }
 function writable() {
   const coordinate = /^(0|[1-9]\d{0,12})(\.\d{1,8})?$/
-  const exact = (v: string) => { const [whole, part = ''] = v.split('.'); return whole.padStart(13, '0') + part.padEnd(8, '0') }
+  const exact = (v: string) => { const [whole = '', part = ''] = v.split('.'); return whole.padStart(13, '0') + part.padEnd(8, '0') }
   return canWrite.value && permissions.has('mes-work-order:add') && !!selected.value && mayRead(selected.value.readActions)
     && selected.value.dispatch.command.targetRefs.some(s => s.id === siteId.value)
     && coordinate.test(from.value) && coordinate.test(to.value) && exact(from.value) < exact(to.value) && !!unit.value
@@ -158,20 +160,20 @@ async function register() {
     await navigator.locks.request(channel(s), { mode: 'exclusive' }, async () => {
       check(); restore(s)
       if (savedKey.value) { schedule(); return }
-      const fresh = baselineResponse(await executionIntents.scope()); check()
+      const fresh = client.response(await client.scope()); check()
       if (channel(fresh) !== channel(s) || !writable()) throw new Error('当前对象不可写。')
       const row = selected.value!, c = row.dispatch.command, site = c.targetRefs.find(x => x.id === siteId.value)!
       const key = crypto.randomUUID()
       const body = { executionRequestKey: key, expectedScope: fresh, dispatchId: c.operationId, dispatchDigest: row.dispatchDigest,
         baseline: c.baseline, technicalManifestDigest: c.technicalManifestDigest, site, purpose: c.purpose,
         scopeFrom: from.value, scopeTo: to.value, unit: unit.value }
-      const preview = baselineResponse(await executionIntents.check(body)); check()
+      const preview = client.response(await client.check(body)); check()
       if (preview.executionRequestKey !== key || !/^[a-f0-9]{64}$/.test(preview.requestDigest) || !writable()
         || selected.value !== row || siteId.value !== site.id || from.value !== body.scopeFrom || to.value !== body.scopeTo || unit.value !== body.unit)
         throw new Error('请求范围或写权已变化。')
       localStorage.setItem(channel(s), key); restore(s)
       try {
-        const value = baselineResponse(await executionIntents.register(body))
+        const value = client.response(await client.register(body))
         if (value.original?.identity.requestDigest !== preview.requestDigest) throw new Error('回执的请求摘要不一致。')
         check(); if (localStorage.getItem(channel(s)) === key) accept(value, key)
       } catch (error) {
@@ -194,7 +196,7 @@ async function closeIntent() {
       const key = original.identity.executionRequestKey
       if (!canWrite.value || visible.value?.original !== original || savedKey.value && savedKey.value !== key) return
       localStorage.setItem(channel(s), key); restore(s)
-      const value = baselineResponse(await executionIntents.close(original.identity)); check()
+      const value = client.response(await client.close(original.identity)); check()
       if (localStorage.getItem(channel(s)) === key) accept(value, key)
     })
   })

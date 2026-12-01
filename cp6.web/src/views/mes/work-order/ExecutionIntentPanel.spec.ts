@@ -5,7 +5,10 @@ import { baselineStorageKey } from '@/auth/baselineRecovery'
 import type { ExecutionRequest } from '@/api/mes/executionIntents'
 
 const api = vi.hoisted(() => ({ scope: vi.fn(), read: vi.fn(), check: vi.fn(), register: vi.fn(), close: vi.fn(), releases: vi.fn(), denied: [] as string[] }))
-vi.mock('@/api/mes/executionIntents', () => ({ executionIntents: api }))
+vi.mock('@/api/mes/executionIntents', async () => {
+  const { baselineResponse, baselineStorageKey } = await import('@/auth/baselineRecovery')
+  return { loadExecutionIntentClient: async () => ({ ...api, response: baselineResponse, storageKey: baselineStorageKey }) }
+})
 vi.mock('@/api/plm/engineeringBaselines', () => ({ baselineApi: { releases: api.releases } }))
 vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ loaded: true, has: (key: string) => !api.denied.includes(key) }) }))
 vi.mock('@/auth/browserAuthentication', () => ({ authenticationCanRead: () => true }))

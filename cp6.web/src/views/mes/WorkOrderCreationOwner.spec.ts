@@ -5,8 +5,6 @@ const api = vi.hoisted(() => ({ get: vi.fn(), create: vi.fn(), update: vi.fn(), 
 const ui = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), confirm: vi.fn() }))
 const permissions = vi.hoisted(() => ({ loaded: true, has: vi.fn((_key: string) => true) }))
 vi.mock('@/api/mes/mes', () => ({ workOrderApi: api }))
-// 本组只加载原工单表单。工程意图面板及其独立 HTTP 客户端由面板用例实际挂载。
-vi.mock('./work-order/ExecutionIntentPanel.vue', () => ({ default: { name: 'ExecutionIntentPanel', render: () => null } }))
 vi.mock('element-plus', () => ({ ElMessage: ui, ElMessageBox: { confirm: ui.confirm } }))
 vi.mock('@/stores/permission', () => ({ usePermissionStore: () => permissions }))
 vi.mock('vue-i18n', async original => ({ ...await original<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key }) }))
