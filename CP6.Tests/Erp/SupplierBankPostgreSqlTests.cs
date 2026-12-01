@@ -55,6 +55,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT UPDATE (revision) ON cp6_platform_admin_guard_v1.root TO {login}_bp;
             GRANT EXECUTE ON FUNCTION cp6_authentication_v1.acquire(),cp6_platform_admin_guard_v1.acquire() TO {login}_bp;
             GRANT INSERT ON public."Sys_OperLogs" TO {login}_bp;
+            -- 主线普通 BP 资料改名与字段审计在同一事务中写入。
+            GRANT INSERT ON public."Sys_FieldAuditLogs" TO {login}_bp;
             DO $audit$ DECLARE seq text=pg_get_serial_sequence('public."Sys_OperLogs"','Id'); BEGIN
               IF seq IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO {login}_bp',seq); END IF;
             END $audit$;
@@ -91,6 +93,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               AND NOT has_any_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','UPDATE')
               AND NOT has_table_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','DELETE,TRUNCATE')
               AND NOT has_any_column_privilege(@login || '_bp','public."Sys_Users"','INSERT,UPDATE')
+              AND NOT has_table_privilege(@login || '_bp','public."Sys_FieldAuditLogs"','UPDATE,DELETE,TRUNCATE')
               AND NOT has_table_privilege(@login || '_bp','cp6_fin_gl_v1.bank_secrets','INSERT,UPDATE,DELETE')
               AND NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 WHERE c.oid IN ('cp6_bp_finance_ref_v1.guards'::regclass,'cp6_bp_finance_ref_v1.links'::regclass) AND a.grantee=0)
