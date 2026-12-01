@@ -311,6 +311,36 @@ R2 窄复核指出自然键查询在查键前缺少当前范围授权。本轮�
 本轮在 DEV-2 接续 WP07-01，只改计划原件的请求键和自然键恢复查询。R2 的“其他范围有不可读历史就拒绝缺失观测”已由总控 R3 规则取代。审批及转 PO 仍由 WP07-02 承接，规划侧真实转换由 WP06-11 承接。
 
 - 机间凭据、查询动作和字段读权先于查键。调用方显式指定法人、基地时，先验证该范围的当前读权。无权时，命中与未命中均返回同体 404。通过后只在指定范围内找原件。
-- 对两种恢复查询，只有当前范围及原件对象复核均通过才能披露原件。缺失与不可读命中共同返回六字段 200 `NOT_OBSERVED`。请求键查询回显本次请求键，自然键查询使用全零 GUID。其他基地曾否产生过原件，不影响本次观测。
-- `NOT_OBSERVED` 只表示调用方当前不可观察，`provesNoEffect=false` 保留已提交事实。PUR-PR-01 R3 第 523、534 行要求保护现行对象读权和跨范围存在性。显式无权的范围请求继续统一 404；恢复查询采用 CP22 已交付的 200 观测合同，隐藏不可读原件，并允许既有只携带请求键的 GET 继续恢复。该观测不给予换键或重新创建的权限。
+- 对两种恢复查询，只有当前范围及原件对象复核均通过才能披露原件。缺失与不可读命中共同返回六字段 200 `NOT_OBSERVED`。请求键查询回显本次请求键，自然键查询使用全零 GUID。其他基地是否有历史原件，不影响本次观测。
+- `NOT_OBSERVED` 只表示调用方当前不可观察，`provesNoEffect=false` 保留已提交事实。PUR-PR-01 R3 第 523、534 行要求按当前对象读权披露，防止跨范围暴露原件是否存在。显式无权的范围请求统一返回 404。恢复查询采用 CP22 已交付的 200 观测合同，隐藏不可读原件，并允许既有只携带请求键的 GET 继续恢复。该观测不给予换键或重新创建的权限。
 - 已提交命令以同键再次 Receive 时，写入口仍须通过原件权限检查。组合验收逐字节比较两种键的隐藏命中与真实缺失，核对恢复读权后读到同一原件，并核对查询及同键写拒绝前后的业务行版本和计划消费次数。
+
+### R3 改动与验收
+
+产品改动限于 `PurchaseRequestSourceOwner.Queries.cs:164` 的计划恢复查询。在请求键或自然键查找前统一检查字段读权，第 195 行沿用现有当前范围判定。显式范围无权直接返回 404。自然键的登记归属进一步限定可读基地，查找只读取本租户、本主体、可读范围内的 slot。只有原件对象复核产生的 `404 NOT_FOUND` 汇入缺失观测。两种情况使用同一份已有响应实现。已删除其他历史原件参与本次缺失判断的查询。[R3 对象读权](<D:/CP6-archives/consolidation-20261010/commercial-cache/pr/R3/PUR-PR-01_采购申请与审批_前后端开发Spec_v1.0_R3_DRAFT.md:523>) · [R3 跨范围错误](<D:/CP6-archives/consolidation-20261010/commercial-cache/pr/R3/PUR-PR-01_采购申请与审批_前后端开发Spec_v1.0_R3_DRAFT.md:534>) · [CP22 请求键调用与 HTTP 200 校验](<D:/CP6-archives/consolidation-20261010/root-planning-cache/plan-po-cp22/members/PLAN_PO_R3_CP18_OWNER_QUERY_HTTP_DESIGN.cs:8>) · [六字段观测合同](<D:/CP6-archives/consolidation-20261010/root-planning-cache/plan-po-cp22/members/ACCEPTED_OWNER_WIRE_SCHEMAS.json:655>)
+
+| 验收情形 | 对应用例与结果 |
+|---|---|
+| B 有权，A 从未创建过原件，或 A 创建后已撤权 | 总控 `Coord_readable_site_missing_request_survives_revoked_site_history` 在两次状态下用同一主体、同一 B 请求键访问既有 GET，均为 200。B 的显式请求键及已登记自然键查询也均为 200。业务行版本相同，计划消费只有 1 次。 |
+| 两种键的真实缺失与不可读命中 | `PrSourceReadScopePostgreSqlTests.cs:19` 的组合用例保留入库前的响应，在 A 撤权、授权到期、原部门失权及授权部门与原部门分离时用同一键再查。固定时钟下比较完整六字段 UTF-8 字节，包括 `observedAt`、`queryRef` 和 `convertRequestId`，均一致。请求键回显本次键，自然键用全零 GUID。 |
+| 显式范围与原件恢复 | 同一用例第 87 行比较显式 A 无权时命中与缺失的 404 正文，仅移除 `traceId`。如果显式范围可读但原件部门不可读，两种键得到同一未观察合同。A 恢复读权后两种查法均读回同一持久原件，覆盖数据范围 1–5。 |
+| 不可读命中后同键 Receive | 同一用例第 125 行使用原键和原正文重放，得到 404 `NOT_FOUND`。重放前后 10 张采购业务表、命令记录及计划消费凭证的行版本相同。PR 数和消费次数均为 1。 |
+| 当前可读基地为零 | `PrSourceReadScopePostgreSqlTests.cs:174` 的新用例验证，具有凭据、查询动作和字段读权的裸请求仍可得到 200 观测。无凭据为 401，缺字段读权或查询动作为 403。各自的命中、缺失以及显式与裸查询均满足同体断言。 |
+
+`PrSourceOwnerPostgreSqlTests.cs:48` 的测试夹具支持注入固定观测时钟。正常调用继续使用系统时钟。与 R2 对比，写路径文件、原件读取与响应生成、机间控制器、wire 及 Pur 反射测试的 Git blob 均一致。Release 构建中的 EF1002 仍在 R2 已复核的固定表名测试辅助方法（本轮第 266 行）。
+
+### R3 验证原件与交接
+
+受测产品提交 `ef4bb69a85fbc71ba6ce8726d39dab7305b1a80c`，源码树 `0d04ab95a23ebfa511ee06432935d8f81ae7d15e`。原件位于 `D:/CP6-test-artifacts/WP07-01/exec-20261201T224802Z-r3/`。
+
+| 验证与原件 | 通过／执行 | SHA-256 |
+|---|---:|---|
+| .NET 10.0.404 Release，PostgreSQL 18.6，卡内 14 项、Pur 反射 5 项、总控 C# 探针 2 项。[TRX](<D:/CP6-test-artifacts/WP07-01/exec-20261201T224802Z-r3/r3-pg/results.trx>) | 21／21 | `117e966d6b2e6abf2bc31ef6f7eda6c98ab2ae9ad1ad5089a3c43cb55d44fb48` |
+| 总控 Vue 断线恢复探针，重新挂载后按同一请求键读单，创建 POST 共 1 次。[Vitest JSON](<D:/CP6-test-artifacts/WP07-01/exec-20261201T224802Z-r3/r3-self-web/vitest.json>) | 1／1 | `ae387899f12c2977d1e4586e9a6a9a3363b061cb512086c20f198719ed65a2e1` |
+| 跨基地探针在两次查询之间创建 A 原件并撤权，保留控制器返回的正文。[跨基地响应](<D:/CP6-test-artifacts/WP07-01/exec-20261201T224802Z-r3/mixed-site-result.json>) | 1／1（计入 .NET 合计） | `ed433d5738094529bf30b53f9bab63666a74bea2af131ab1bc17605581ef0b05` |
+
+三份探针与复核原件逐字节一致，来源及摘要见 `candidate-source.json`。本轮仅运行表中定向用例，跳过 0 项。PostgreSQL 使用回环端口 `55475` 和 `permission-consumption-r3-pg` 夹具，锁定依赖、构建与测试共用同一份候选快照。逐个回读 18356 个 Git blob，差异为零。隔离实例已停，临时目录已回收，端口监听、所属进程和 `postmaster.pid` 均为零。
+
+最终交付提交仅补本报告。DEV-2 由 CP6-EXEC 保持 active，交接提交、树及空的 `git status --porcelain` 见 `handoff.json`。远端基线与席位回读见 `workspace-verified.json`。
+
+WP07-01 R3 READY-FOR-REVIEW
