@@ -90,6 +90,7 @@ const viewModules: Record<string, () => Promise<any>> = {
   '/wf/flow-designer': () => import('@/views/wf/designer/FlowDesigner.vue'), // OA 章09 流程设计器
   // ───── 财务 (Fin) 总账内核 ─────
   '/fin/account': () => import('@/views/fin/GlAccountView.vue'),          // 章01 会计科目
+  '/fin/master/supplier-banks': () => import('@/views/fin/ProfessionalMasterView.vue'),
   '/fin/master/tax-codes': () => import('@/views/fin/ProfessionalMasterView.vue'),
   '/fin/master/cost-centers': () => import('@/views/fin/ProfessionalMasterView.vue'),
   '/fin/master/accounts': () => import('@/views/fin/GlAccountView.vue'),   // 账套科目版本维护
@@ -450,6 +451,7 @@ const internalSubRoutePaths = [
   '/oa/form-initiate',
   '/space/location-publish',
   '/fin/master/accounts',
+  '/fin/master/supplier-banks',
   '/fin/master/tax-codes',
   '/fin/master/cost-centers',
   '/business-partner/workspace'
@@ -459,7 +461,7 @@ function internalSubChildren(): RouteRecordRaw[] {
     path: p.replace(/^\//, ''),
     name: p.replace(/^\//, ''),
     component: viewModules[p],
-    props: p === '/fin/master/cost-centers' ? { initialKind:'center' } : undefined,
+    props: p === '/fin/master/cost-centers' ? { initialKind:'center' } : p === '/fin/master/supplier-banks' ? { initialKind:'bank' } : undefined,
     meta: p === '/business-partner/workspace' ? { permission: 'erp-business-partner:profile-query' } : undefined
   })) as RouteRecordRaw[]
 }

@@ -26,11 +26,14 @@ public sealed partial class GlAccountWorkflowOwnerV1
             var created = await store.AddPreview(frame.Id, frame.Actor.UserId, "PUBLISH", plan, token);
             var currentTimeline = await store.Timeline(frame.Id, subject.Root, token);
             var before = currentTimeline?.Segments ?? [];
+            if (masterKind == FinanceMasterRulesV1.Bank)
+                foreach (var id in before.Select(s=>s.VersionId).Distinct())
+                    await RequireBankObjects(frame,(SupplierBankVersionV1)(await store.Version(frame.Id,root,id,token)).Content,token);
             var segments = plan.Segments.Select(part => new
             {
                 part.From, part.ToExclusive, part.VersionId, releaseId = part.ReleaseId == plan.ReleaseId ? (Guid?)null : part.ReleaseId
             }).ToArray();
-            return new
+            var projection = new
             {
                 previewId = created.Id, created.ExpiresAt, plan.ScopeRevision, plan.Heads, plan.DecisionId, plan.VersionId,
                 scope = frame.Ledger.Scope(db.CurrentTenantId), rootId = subject.Root.Id,
@@ -38,6 +41,10 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 plan.Activate, plan.CanApply, issues = plan.CanApply ? Array.Empty<string>() : ["ROLE_INTERVAL_CONFLICT"],
                 isExecutionPermit = false
             };
+            if (plan.BankSourceWitness == null) return projection;
+            var bankPreview=System.Text.Json.JsonSerializer.SerializeToNode(projection,System.Text.Json.JsonSerializerOptions.Web)!.AsObject();
+            bankPreview["bankControls"]=System.Text.Json.JsonSerializer.SerializeToNode(plan.BankSourceWitness.Controls,System.Text.Json.JsonSerializerOptions.Web);
+            return bankPreview;
         }, ct);
 
     private async Task<GlReceiptV1> Create(Frame frame, GlCommandV1 command, CancellationToken ct)
@@ -45,8 +52,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
         RequireEdit(frame, true);
         var id = Guid.NewGuid();
         var code = Code(command.Code);
+        if (masterKind == FinanceMasterRulesV1.Bank && code.Length > 20) throw Error("BANK_CODE_INVALID",422);
         if (masterKind == FinanceMasterRulesV1.Tax && code.Length > 20) throw Error("TAX_CODE_INVALID", 422);
-        var content = FinanceMasterRulesV1.Normalize(masterKind, command.Content, frame.Ledger.BusinessDate, frame.Book);
+        var content = await DraftContent(frame, command, id, null, ct);
         await RequireSourceDisclosure(frame,content,ct);
         await RequireDraftParent(frame, id, content.ParentRootId, ct);
         var proposal = await AddDraft(frame, new(id, code, content), command.Activate!.Value, ct);
@@ -73,6 +81,11 @@ public sealed partial class GlAccountWorkflowOwnerV1
         GlStoredPreviewV1? preview, CancellationToken ct)
     {
         RequireOpenHead(subject, command.ExpectedHeads);
+        if (masterKind == FinanceMasterRulesV1.Bank)
+        {
+            await RequireBankObjects(frame,(SupplierBankVersionV1)subject.Version.Content,ct);
+            if (BankProofAction(command.Kind)) return await BankProof(frame,command,subject,ct);
+        }
         return command.Kind switch
         {
             "revise" or "successor" => await Edit(frame, command, subject, ct),
@@ -91,7 +104,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (proposed && subject.Root.TimelineRevision.HasValue) throw Error("INITIAL_ENABLE_NOT_FIRST_RELEASE", 422);
         var successor = command.Kind == "successor";
         RequireState(subject.Proposal, successor ? ["RELEASED", "WITHDRAWN", "CLOSED"] : ["DRAFT", "REJECTED"]);
-        var body = FinanceMasterRulesV1.Normalize(masterKind, command.Content, frame.Ledger.BusinessDate, frame.Book);
+        var body = await DraftContent(frame, command, subject.Root.Id, subject, ct);
         await RequireSourceDisclosure(frame,body,ct);
         await RequireDraftParent(frame, subject.Root.Id, body.ParentRootId, ct);
         if (successor)
@@ -145,6 +158,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
     private async Task<GlReceiptV1> Review(Frame frame, GlCommandV1 command, Subject subject, CancellationToken ct)
     {
         RequireState(subject.Proposal, "SUBMITTED");
+        RequireBankReview(frame.Actor);
         if (subject.Proposal.Makers.Contains(frame.Actor.UserId)) throw Error("MAKER_CANNOT_REVIEW", 403);
         await RequireVersionPolicy(frame, subject.Version.Content, ct);
         if (subject.Proposal.SubmissionBasis != frame.Book.PolicyRevision) throw Error("STALE", 412);
@@ -165,7 +179,13 @@ public sealed partial class GlAccountWorkflowOwnerV1
         Frame frame, Subject subject, Guid release, CancellationToken ct)
     {
         RequireState(subject.Proposal, "APPROVED");
-        await RequireVersionPolicy(frame, subject.Version.Content, ct);
+        BankSourceWitnessV1? bankWitness = null;
+        if (subject.Version.Content is SupplierBankVersionV1 bank)
+        {
+            RequireProfessional(frame.Book,frame.Ledger.Currency,bank.From,bank.ToExclusive);
+            bankWitness=await RequireBankBasis(frame,bank,bank.From,bank.ToExclusive,ct);
+        }
+        else await RequireVersionPolicy(frame,subject.Version.Content,ct);
         var body = FinanceMasterRulesV1.Normalize(masterKind, subject.Version.Content, frame.Ledger.BusinessDate, frame.Book);
         var decisionId = subject.Proposal.DecisionId ?? throw Error("DECISION_UNPROVEN", 422);
         var decision = await store.Decision(frame.Id, subject.Root.Id, decisionId, ct);
@@ -183,9 +203,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (body is CostCenterContentV1)
             foreach (var interval in graph.ParentIntervals(body,body.From,body.ToExclusive))
                 await RequireProfessionalSource(frame,interval.Parent.Content,interval.From,interval.Until,ct);
-        return (new(subject.Root.Id, subject.Heads, frame.Book.ScopeRevision, frame.Book.PolicyRevision, frame.Ledger.BusinessDate,
+        return (new GlReleasePlanV1(subject.Root.Id, subject.Heads, frame.Book.ScopeRevision, frame.Book.PolicyRevision, frame.Ledger.BusinessDate,
             graph.Identity(frame.Ledger.BusinessDate), decision.Id, subject.Version.Id, subject.Version.Digest,
-            release, segments, superseded, subject.Proposal.Activate, !roleConflict), releaser);
+            release, segments, superseded, subject.Proposal.Activate, !roleConflict) { BankSourceWitness = bankWitness }, releaser);
     }
 
     private async Task<GlReceiptV1> Publish(Frame frame, GlCommandV1 command, Subject subject, GlStoredPreviewV1 preview,
@@ -215,11 +235,13 @@ public sealed partial class GlAccountWorkflowOwnerV1
         await store.WriteRoot(frame.Id, subject.Root, root, ct);
         var released = Bump(subject.Proposal, "RELEASED");
         await store.WriteProposal(frame.Id, subject.Root.Id, subject.Proposal, released, ct);
-        return Result(frame, command, subject with { Root = root, Proposal = released }, "RELEASED", release: actual.ReleaseId);
+        return Result(frame, command, subject with { Root = root, Proposal = released }, "RELEASED", release: actual.ReleaseId)
+            with { BankControls = actual.BankSourceWitness?.Controls };
     }
 
     private async Task<GlReceiptV1> ReviewRestore(Frame frame, GlCommandV1 command, Subject subject, CancellationToken ct)
     {
+        RequireBankReview(frame.Actor);
         var root = subject.Root;
         var timelineRef = await RequireTimelineSubject(frame, root, command.TimelineSubject!, ct);
         var identity = await RestoreIdentity(frame, root, frame.Actor.UserId, ct);
@@ -235,6 +257,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         if (root.ControlState != "SUSPENDED" || root.TimelineRevision is null) throw Error("RESTORE_REQUIRES_SUSPENDED_TIMELINE");
         var graph = await Graph(frame, ct);
+        var bankWitnesses = new List<BankSourceWitnessV1>();
         var proofChecked = new HashSet<Guid>();
         foreach (var piece in graph.RequireRestore(root, frame.Ledger.BusinessDate))
         {
@@ -242,7 +265,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
             _ = FinanceMasterRulesV1.Normalize(masterKind, body, body.From, frame.Book);
             var start = piece.Segment.From > frame.Ledger.BusinessDate ? piece.Segment.From : frame.Ledger.BusinessDate;
             RequireProfessional(frame.Book, frame.Ledger.Currency, start, piece.Segment.ToExclusive);
-            await RequireProfessionalSource(frame, body, start, piece.Segment.ToExclusive, ct);
+            if (body is SupplierBankVersionV1 bank)
+                bankWitnesses.Add(await RequireBankBasis(frame,bank,start,piece.Segment.ToExclusive,ct));
+            else await RequireProfessionalSource(frame, body, start, piece.Segment.ToExclusive, ct);
             if (body is CostCenterContentV1)
                 foreach (var interval in graph.ParentIntervals(body,start,piece.Segment.ToExclusive))
                     await RequireProfessionalSource(frame,interval.Parent.Content,interval.From,interval.Until,ct);
@@ -255,7 +280,8 @@ public sealed partial class GlAccountWorkflowOwnerV1
             var original = await store.History(frame.Id, root.Id, proposalId, rev, ct);
             if (original.Makers.Contains(reviewer)) throw Error("MAKER_CANNOT_REVIEW", 403);
         }
-        return graph.Identity(frame.Ledger.BusinessDate);
+        var identity = graph.Identity(frame.Ledger.BusinessDate);
+        return bankWitnesses.Count == 0 ? identity : Digest(Encode(new { identity, bankWitnesses }));
     }
 
     private async Task<GlReceiptV1> ChangeControl(Frame frame, GlCommandV1 command, Subject subject, CancellationToken ct)
@@ -311,16 +337,19 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (!enabled || !await scope.CanUseLedgerAsync(frame.Id, decision.Reviewer, ct))
             throw Error("DECISION_AUTHORITY_STALE", 412);
         var reviewer = await PostgreSqlPermissionReader.ReadAsync(db, decision.Reviewer, ct);
-        if (!Can(reviewer, "review") || !CanReadContent(reviewer))
+        if (!Can(reviewer, "review") || !CanReadContent(reviewer) || (masterKind == FinanceMasterRulesV1.Bank && !CanReviewBank(reviewer)))
             throw Error("DECISION_AUTHORITY_STALE", 412);
         if (await RequireQualification(frame, decision.Reviewer, "review", ct) != decision.Qualification)
             throw Error("DECISION_AUTHORITY_STALE", 412);
     }
 
+    private static bool ValidQualification(GlQualificationV1? proof,Guid actor)
+        => proof != null && proof.Reference != Guid.Empty && proof.Issuer != Guid.Empty && proof.Issuer != actor;
+
     private async Task<GlQualificationV1> RequireQualification(Frame frame, Guid actor, string action, CancellationToken ct)
     {
         var proof = await store.Qualification(frame.Id, actor, action, ct);
-        if (proof is null || proof.Reference == Guid.Empty || proof.Issuer == Guid.Empty || proof.Issuer == actor)
+        if (proof is null || !ValidQualification(proof,actor))
             throw Error("PROFESSIONAL_QUALIFICATION_REQUIRED", 403);
         frame.FinalChecks.Add(async final =>
         {

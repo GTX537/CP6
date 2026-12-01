@@ -15,6 +15,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (body is not GlAccountContentV1 && (from < body.From ||
             body.ToExclusive.HasValue && (!until.HasValue || until > body.ToExclusive)))
             throw Error("MASTER_VERSION_INTERVAL_UNPROVEN",503);
+        if (body is SupplierBankVersionV1 bank) await RequireBankBasis(frame,bank,from,until,ct);
         if (body is TaxCodeContentV1 tax)
         {
             var allowed = await db.Database.SqlQuery<bool>($"""

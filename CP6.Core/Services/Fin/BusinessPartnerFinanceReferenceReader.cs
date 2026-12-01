@@ -29,7 +29,8 @@ internal sealed record BusinessPartnerFinanceCurrentV1(string Decision, bool Hel
     string? Reason = null, IReadOnlyList<BusinessPartnerFinanceReferenceViewV1>? Observations = null, string? GuardRevision = null);
 
 /// <summary>读取持久伙伴引用与准确原件。当前资格只能在使用方的 Main PostgreSQL 事务内复核。</summary>
-public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 finance)
+public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 finance,
+    GlAccountWorkflowOwnerV1? masters = null)
 {
     public const string ReceiptBank = "finance.RECEIPT_BANK";
     public const string PaymentBank = "finance.PAYMENT_BANK";
@@ -53,6 +54,8 @@ public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, Operati
             owner.RequireOriginalFinanceActor();
             var fields = await access.ActionAsync(OperationsOwnerV1.BusinessPartner, ReadAction, token);
             if (!fields.CanReadBusinessPartnerFinance(field)) return new("NOT_AUTHORIZED");
+            if (field == PaymentBank && await ReadNativePayment(access,bp,context.Value,revision,null,token) is { } native)
+                return native;
             if (!await FenceAsync(token)) return Unproven();
             var ledger = await finance.RequireContextAsync(context.Value, access.ActorId, token);
             var partner = await PartnerAsync(access, bp, revision, token);
@@ -95,6 +98,44 @@ public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, Operati
         var fields = await consumer.ActionAsync(OperationsOwnerV1.BusinessPartner, ReadAction, ct);
         if (requested.Any(r => !fields.CanReadBusinessPartnerFinance(r.Field)))
             return new("DENIED", false, "NOT_AUTHORIZED");
+        var payment = requested.FirstOrDefault(r=>r.Field==PaymentBank);
+        if (payment != null && await IsNativeBank(payment.Reference,ct))
+        {
+            var currentLink = await NativeLink(bp,null,ct);
+            if (profileLegal == null && currentLink?.Reference != payment.Reference)
+                return new("UNPROVEN",false,"ORIGINAL_UNPROVEN");
+            var actual = await finance.RequireContextAsync(context,consumer.ActorId,ct);
+            if (profileLegal != null && actual.LegalEntityKey != profileLegal) return new("UNPROVEN",false,"SOURCE_SCOPE_UNPROVEN");
+            var head = await IdentityRevision(bp,ct);
+            if (head!=revision) return new("DENIED",false,"PARTNER_CHANGED");
+            var selectedBank = await NativeView(consumer,bp,actual,revision,payment.Reference,ct);
+            if (selectedBank is not {Availability:"FOUND",Enabled:true})
+                return new(selectedBank.Availability=="UNPROVEN" ? "UNPROVEN" : "DENIED",false,selectedBank.Reason??selectedBank.Availability);
+            consumer.AtCommit(async final =>
+            {
+                RequireTransaction(transaction);
+                var latest = await finance.RequireContextAsync(context,consumer.ActorId,final);
+                if (await NativeView(consumer,bp,latest,revision,payment.Reference,final)!=selectedBank ||
+                    profileLegal == null && (await IdentityRevision(bp,final)!=revision || await NativeLink(bp,null,final)!=currentLink))
+                    throw Failure("BP_FINANCE_SOURCE_CHANGED",412);
+            });
+            var remaining = requested.Where(r=>r!=payment).ToArray();
+            var others = remaining.Length == 0 ? null : await ValidateLegacyCurrent(consumer,access,transaction,bp,context,
+                revision,remaining,profileLegal,ct);
+            if (others != null && others.Decision != "VALID") return others;
+            var scopeRevision = await new GlAccountWorkflowStoreV1(db).Book(actual.Id,ct);
+            if (scopeRevision==null) return new("UNPROVEN",false,"SOURCE_SCOPE_UNPROVEN");
+            var observations = requested.Select(r=>r==payment ? selectedBank :
+                others!.Observations!.Single(v=>v.Reference==r.Reference)).ToArray();
+            return new("VALID",true,Observations:observations,GuardRevision:Text(scopeRevision.ScopeRevision));
+        }
+        return await ValidateLegacyCurrent(consumer,access,transaction,bp,context,revision,requested,profileLegal,ct);
+    }
+
+    private async Task<BusinessPartnerFinanceCurrentV1> ValidateLegacyCurrent(OperationsAccessV1 consumer,
+        OperationsAccessV1 access, DbTransaction transaction, Guid bp, Guid context, long revision,
+        BusinessPartnerFinanceUseV1[] requested,string? profileLegal,CancellationToken ct)
+    {
         if (!await FenceAsync(ct)) return new("UNPROVEN", false, "SOURCE_UNAVAILABLE");
         var ledger = await finance.RequireContextAsync(context, access.ActorId, ct);
         if (profileLegal is not null && ledger.LegalEntityKey != profileLegal)
@@ -137,6 +178,8 @@ public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, Operati
         await access.RequireBusinessPartner(db, bp, ct);
         var fields = await consumer.ActionAsync(OperationsOwnerV1.BusinessPartner, ReadAction, ct);
         if (!fields.CanReadBusinessPartnerFinance(field)) return new("NOT_AUTHORIZED");
+        if (field == PaymentBank && await ReadNativePayment(consumer,bp,context,null,legal,ct) is { } native)
+            return native;
         if (!await FenceAsync(ct)) return Unproven();
         var ledger = await finance.RequireContextAsync(context, access.ActorId, ct);
         if (ledger.LegalEntityKey != legal) return Unproven();
@@ -164,6 +207,15 @@ public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, Operati
         await access.RequireBusinessPartner(db, bp, ct);
         if (!fields.CanReadBusinessPartnerFinance(field))
             throw Failure("FIELD_READ_FORBIDDEN", 403);
+        if (field == PaymentBank && await NativeLink(bp,null,ct) is { } native)
+        {
+            var book = await finance.RequireContextAsync(context,consumer.ActorId,ct);
+            if (book.LegalEntityKey != legalEntityKey) throw Failure("WRONG_SUBJECT",404);
+            var view = await ReadNative(consumer,bp,context,native,null,ct);
+            if (view.Availability == "NOT_AUTHORIZED") throw Failure("FIELD_READ_FORBIDDEN",403);
+            if (view.Reference == null || view.BpRevision == null) throw Failure("BP_FINANCE_LINK_UNPROVEN",412);
+            return new(bp,legalEntityKey,field["finance.".Length..],view.Reference,view.BpRevision,DateTime.UtcNow,"REAL");
+        }
         if (!await FenceAsync(ct, linksOnly: true)) throw Failure("BP_FINANCE_LINK_UNPROVEN", 503);
         var ledger = await finance.RequireContextAsync(context, access.ActorId, ct);
         if (ledger.LegalEntityKey != legalEntityKey) throw Failure("WRONG_SUBJECT", 404);
@@ -180,6 +232,106 @@ public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, Operati
                 throw Failure("BP_FINANCE_SOURCE_CHANGED", 412);
         });
         return new(bp, ledger.LegalEntityKey, field["finance.".Length..], reference, Text(partner.Revision), DateTime.UtcNow, "REAL");
+    }
+
+    private async Task<bool> IsNativeBank(BusinessPartnerFinanceSourceRefV1 reference,CancellationToken ct)
+    {
+        if (!MatchesField(PaymentBank,reference,Guid.Empty) || !await db.Database.SqlQueryRaw<bool>(
+            """SELECT to_regclass('cp6_fin_gl_v1.bank_secrets') IS NOT NULL AS "Value" """).SingleAsync(ct)) return false;
+        var root=Guid.Parse(reference.Id);
+        return await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_fin_gl_v1.roots WHERE tenant_id={db.CurrentTenantId}
+              AND id={root} AND master_kind='SUPPLIER_BANK') AS "Value"
+            """).SingleAsync(ct);
+    }
+
+    internal async Task<bool> ChangesBankBinding(BusinessPartnerFinanceSourceRefV1? before,
+        BusinessPartnerFinanceSourceRefV1? after,CancellationToken ct)
+        => before != after && (before != null && await IsNativeBank(before,ct) || after != null && await IsNativeBank(after,ct));
+
+    // 仅在 BP 正式资料确认事务中建立版本索引。预览、用途观察及普通读取均不建立绑定。
+    internal async Task RecordBankProfileChange(OperationsAccessV1 access,Guid bp,Guid? context,
+        BusinessPartnerFinanceSourceRefV1? before,BusinessPartnerFinanceSourceRefV1? after,CancellationToken ct)
+    {
+        if (!await ChangesBankBinding(before,after,ct)) return;
+        var tx=db.Database.CurrentTransaction?.GetDbTransaction() ?? throw Failure("AUTHORITY_FENCE_UNAVAILABLE",503);
+        RequireTransaction(tx);
+        var prior=await FindLinkAsync(bp,PaymentBank,await IdentityRevision(bp,ct),ct);
+        var ledger=context is Guid token ? (await finance.RequireContextAsync(token,access.ActorId,ct)).Id :
+            prior?.Ledger ?? throw Failure("BP_FINANCE_LINK_UNPROVEN",412);
+        var revision=await IdentityRevision(bp,ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_bp_finance_ref_v1.links(tenant_id,partner_id,bp_revision,field,ledger_id,owner,source_id,version,digest,purpose)
+            VALUES({db.CurrentTenantId},{bp},{revision},{PaymentBank},{ledger},{after?.Owner},
+              {after?.Id},{after?.Version},{after?.Digest},
+              {after?.Purpose})
+            """,ct);
+    }
+
+    private Task<long> IdentityRevision(Guid bp,CancellationToken ct) => db.Database.SqlQuery<long>($"""
+        SELECT revision AS "Value" FROM cp6_business_partner_identity_v1.heads
+        WHERE tenant_id={db.CurrentTenantId} AND partner_id={bp}
+        """).SingleOrDefaultAsync(ct);
+
+    private async Task<LinkRow?> NativeLink(Guid bp,long? revision,CancellationToken ct)
+    {
+        var link = await FindLinkAsync(bp,PaymentBank,revision ?? await IdentityRevision(bp,ct),ct);
+        return link?.Reference is { } reference && await IsNativeBank(reference,ct) ? link : null;
+    }
+
+    private Task<BusinessPartnerFinanceReferenceViewV1> NativeView(OperationsAccessV1 access,Guid bp,Ledger ledger,
+        long revision,BusinessPartnerFinanceSourceRefV1 reference,CancellationToken ct)
+        => masters?.ForProfessional("bank").BankMapping(access,bp,ledger,Text(revision),reference,ct)
+            ?? Task.FromResult(Unproven());
+
+    // 来源缺失会使 PostgreSQL 事务进入失败状态。只撤回可选付款字段的探测，BP 其余投影仍可完成。
+    private async Task<BusinessPartnerFinanceReferenceViewV1?> ReadNativePayment(OperationsAccessV1 access,
+        Guid bp,Guid context,long? revision,string? legal,CancellationToken ct)
+    {
+        const string savepoint = "cp6_optional_supplier_bank";
+        var tx = db.Database.CurrentTransaction!;
+        await tx.CreateSavepointAsync(savepoint,ct);
+        BusinessPartnerFinanceReferenceViewV1? view = null;
+        try
+        {
+            if (await NativeLink(bp,revision,ct) is { } link)
+                view = await ReadNative(access,bp,context,link,revision,ct,legal);
+        }
+        catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.UndefinedTable or
+            PostgresErrorCodes.InvalidSchemaName or PostgresErrorCodes.UndefinedColumn or
+            PostgresErrorCodes.UndefinedFunction or PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.InsufficientPrivilege)
+        {
+            await tx.RollbackToSavepointAsync(savepoint,ct);
+            view = Unproven();
+        }
+        await tx.ReleaseSavepointAsync(savepoint,ct);
+        return view;
+    }
+
+    private async Task<BusinessPartnerFinanceReferenceViewV1> ReadNative(OperationsAccessV1 access,Guid bp,Guid context,
+        LinkRow link,long? exact,CancellationToken ct,string? legal=null)
+    {
+        var ledger=await finance.RequireContextAsync(context,access.ActorId,ct);
+        if (link.Ledger!=ledger.Id || legal!=null && legal!=ledger.LegalEntityKey) return Unproven();
+        var revision=exact ?? await IdentityRevision(bp,ct);
+        if (revision<1 || exact.HasValue && !await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_business_partner_identity_v1.versions
+              WHERE tenant_id={db.CurrentTenantId} AND partner_id={bp} AND revision={revision}) AS "Value"
+            """).SingleAsync(ct)) return Unproven();
+        BusinessPartnerFinanceReferenceViewV1 selected;
+        try { selected=await NativeView(access,bp,ledger,revision,link.Reference!,ct); }
+        catch (OrderPriceCorrectionException error) when (error.Message is "TECHNICAL_RETRY" or "LEDGER_CONTEXT_UNPROVEN")
+        {
+            // 账套当前来源被占用或尚未建册，只影响这项可选观察。
+            return Unproven();
+        }
+        access.AtCommit(async final=>
+        {
+            var again=await finance.RequireContextAsync(context,access.ActorId,final);
+            if (await NativeLink(bp,exact,final)!=link || again.Id!=ledger.Id ||
+                await NativeView(access,bp,again,revision,link.Reference!,final)!=selected) throw Failure("BP_FINANCE_SOURCE_CHANGED",412);
+        });
+        return selected;
     }
 
     private async Task<Partner> PartnerAsync(OperationsAccessV1 access, Guid bp, long? exact, CancellationToken ct,

@@ -8,6 +8,12 @@
       <dt>允许用途</dt><dd>{{ content.allowedUses.join('、') }}</dd>
       <dt>专业政策</dt><dd>{{ content.policyId }}</dd>
     </template>
+    <template v-else-if="'supplierBpId' in content">
+      <dt>供应商</dt><dd>{{ content.supplierBpId }}</dd><dt>受益人</dt><dd>{{ content.beneficiaryBpId }}</dd>
+      <dt>付款用途</dt><dd>供应商付款 · {{ content.currency }} · {{ content.country }}</dd>
+      <dt>银行账户</dt><dd>{{ content.maskedAccount }} · {{ content.identifierType }}</dd>
+      <dt>版本核验</dt><dd>{{ content.verified == null ? '受限' : content.verified ? '已附核验原件' : '待核验' }}</dd>
+    </template>
     <template v-else>
       <dt>中心类型</dt><dd>{{ centerTypes[content.centerType] }}</dd>
       <dt>上级中心</dt><dd>{{ content.parentRootId ?? '无上级' }}</dd>

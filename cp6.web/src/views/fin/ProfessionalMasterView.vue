@@ -1,8 +1,8 @@
 <template>
   <main>
-    <header><h2>税码与成本中心</h2><router-link to="/fin/account">会计科目</router-link></header>
-    <nav aria-label="资料类型"><router-link v-for="k in kinds" :key="k" :to="paths[k]">{{ names[k] }}</router-link></nav>
-    <p v-if="!can('view')">当前没有此类资料的读取权限。</p>
+    <header><h2>{{ names[kind] }}</h2><router-link to="/fin/account">会计科目</router-link></header>
+    <nav aria-label="资料类型"><router-link v-for="k in kinds.filter(k => k !== 'bank' || permission.has('fin-account:bank-view'))" :key="k" :to="paths[k]">{{ names[k] }}</router-link></nav>
+    <p v-if="!can('view') || (kind === 'bank' && !bankRead())">当前没有此类资料的读取权限。</p>
     <template v-else>
       <label>法人及账套<select v-model="context" :disabled="busy" @change="openBook"><option value="">请选择账套</option>
         <option v-for="b in choices" :key="b.contextToken" :value="b.contextToken">{{ b.scope.legalEntityKey }} / {{ b.scope.ledgerKey }}</option>
@@ -10,11 +10,11 @@
       <template v-if="snapshot">
         <button v-if="writable('create')" :disabled="locked" @click="begin('create')">新建{{ names[kind] }}</button>
         <p v-if="pending" role="status">原操作待确认，已锁定写入。</p>
-        <table><caption>{{ names[kind] }}版本</caption><thead><tr><th>编码</th><th>名称</th><th>控制状态</th><th>提案状态</th><th>操作</th></tr></thead>
-          <tbody><tr v-for="r in snapshot.rows" :key="r.id"><td>{{ r.code }}</td><td>{{ r.name }}</td>
+        <table><caption>{{ names[kind] }}版本</caption><thead><tr><th>编码</th><th>名称</th><th v-if="kind === 'bank'">账号</th><th>控制状态</th><th>提案状态</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="r in snapshot.rows" :key="r.id"><td>{{ r.code }}</td><td>{{ r.name }}</td><td v-if="kind === 'bank'">****</td>
             <td>{{ stateName(r.controlState) }}</td><td>{{ stateName(r.proposalState) }}</td><td><button v-if="snapshot.canReadDetails" :disabled="busy" @click="select(r.id)">查看</button></td></tr></tbody>
         </table>
-        <section v-if="snapshot.canReadHistory && can('history')">
+        <section v-if="kind !== 'bank' && snapshot.canReadHistory && can('history')">
           <button :disabled="busy" @click="loadLegacy">查看已登记的旧资料</button>
           <p v-if="legacy?.length === 0">本账套没有已登记的旧资料。</p>
           <dl v-for="row in legacy" :key="row.id">
@@ -43,16 +43,29 @@
             <p v-if="history.decision">当次复核人 {{ history.decision.reviewer }} · {{ history.decision.reason }}</p>
           </div>
         </section>
-        <professional-draft-editor v-if="editing" :key="editing" :kind="kind" :context="context" :day="snapshot.businessDate"
+        <bank-draft-editor v-if="editing && kind === 'bank'" :key="editing" :context="context" :day="snapshot.businessDate"
+          :detail="editing === 'create' ? undefined : detail" :can-write="writable(editing) && !locked"
+          :can-replace="!!snapshot.canReplace && can('secret-write')" @save="saveDraft" @cancel="editing = undefined" />
+        <professional-draft-editor v-else-if="editing" :key="editing" :kind="kind" :context="context" :day="snapshot.businessDate"
           :detail="editing === 'create' ? undefined : detail" :can-write="writable(editing) && !pending" :busy="busy" @save="saveDraft" @cancel="editing = undefined" />
         <form v-if="action && detail" @submit.prevent="confirm">
           <h3>{{ actionName[action] }}</h3>
           <ul v-if="plan"><li v-for="s in plan.segments" :key="s.from">{{ s.from }} 至 {{ s.toExclusive ?? '无期限' }} · {{ s.versionId }}</li></ul>
+          <template v-if="action === 'verify'">
+            <label>核验文件标识<input v-model.trim="fileId" required /></label>
+            <label>文件状态版本<input v-model.number="fileRevision" type="number" min="1" required /></label>
+            <label>文件 SHA-256<input v-model.trim="fileDigest" pattern="[a-f0-9]{64}" required /></label>
+          </template>
+          <label v-if="action === 'revoke-verification'">原核验<select v-model="revokeId" required>
+            <option value="">请选择</option><option v-for="id in detail.verificationChoices" :key="id">{{ id }}</option>
+          </select></label>
           <label>操作原因<input v-model.trim="reason" required maxlength="256" /></label>
           <button :disabled="locked || !reason || !writable(action) || (action === 'publish' && !plan?.canApply)">确认{{ actionName[action] }}</button>
           <button type="button" @click="action = undefined">取消</button>
         </form>
-        <form v-if="snapshot.canReadDetails && (detail || kind === 'center')" @submit.prevent="observe">
+        <bank-disclosure v-if="kind === 'bank' && snapshot.canReadDetails" :context="context" :detail="detail"
+          :can-reveal="!!snapshot.canReveal && can('reveal')" :can-export="!!snapshot.canExport && can('export')" />
+        <form v-if="kind !== 'bank' && snapshot.canReadDetails && (detail || kind === 'center')" @submit.prevent="observe">
           <h3>消费资格查询</h3><label>业务日期<input v-model="date" type="date" required /></label>
           <label v-if="kind === 'center'">设备身份（可按设备推导）<input v-model.trim="machineId" /></label>
           <label>用途<select v-model="purpose" required><option value="">请选择</option><option v-for="p in purposes" :key="p">{{ p }}</option></select></label>
@@ -91,33 +104,40 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { createRecoveryBackoff, matchesFinanceReceipt } from '@/auth/financeOperationRecovery'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { usePermissionStore } from '@/stores/permission'
-import { actionKey, actionName, professionalMaster, type Body, type Command, type Detail, type FrozenInvoice, type Historical, type InvoiceSide, type Legacy, type MasterKind, type Observation, type Original } from '@/api/fin/professionalMaster'
-import type { GlChoice, GlHistoryRevision, GlKind, GlPublishPreview, GlSnapshot } from '@/api/fin/glAccountWorkflow'
+import { actionKey, actionName, professionalMaster, type Body, type Command, type Detail, type FrozenInvoice, type Historical, type InvoiceSide, type Legacy, type MasterKind, type MasterAction, type BankFlags, type Sealed, type Observation, type Original } from '@/api/fin/professionalMaster'
+import type { GlChoice, GlHistoryRevision, GlPublishPreview, GlSnapshot } from '@/api/fin/glAccountWorkflow'
+import BankDraftEditor from './SupplierBankDraftEditor.vue'
+import BankDisclosure from './SupplierBankDisclosure.vue'
 import ProfessionalDraftEditor from './ProfessionalDraftEditor.vue'
 import ProfessionalMasterContent from './ProfessionalMasterContent.vue'
 
 const permission = usePermissionStore()
-const kinds = ['tax','center'] as const, names = { tax:'税码', center:'成本中心' }
-const paths = { tax: '/fin/master/tax-codes', center: '/fin/master/cost-centers' }
+const kinds = ['tax','center','bank'] as const, names = { tax:'税码', center:'成本中心', bank:'供应商受益银行' }
+const paths = { tax: '/fin/master/tax-codes', center: '/fin/master/cost-centers', bank:'/fin/master/supplier-banks' }
 const props = defineProps<{initialKind?: MasterKind}>()
-const kind = ref<MasterKind>(props.initialKind ?? 'tax'), context = ref(''), choices = ref<GlChoice[]>([]), snapshot = ref<GlSnapshot>()
+const kind = ref<MasterKind>(props.initialKind ?? 'tax'), context = ref(''), choices = ref<GlChoice[]>([]), snapshot = ref<GlSnapshot & BankFlags>()
 const api = computed(() => professionalMaster(kind.value,context.value))
 const detail = ref<Detail>(), revisions = ref<GlHistoryRevision[]>([]), history = ref<Historical>(), receipt = ref<Original>()
-const editing = ref<'create'|'revise'|'successor'>(), action = ref<GlKind>(), plan = ref<GlPublishPreview>(), reason = ref('')
+const editing = ref<'create'|'revise'|'successor'>(), action = ref<MasterAction>(), plan = ref<GlPublishPreview>(), reason = ref('')
 const date = ref(''), purpose = ref(''), currency = ref(''), jurisdiction = ref(''), category = ref(''), observation = ref<Observation>()
 const purposes = computed(() => kind.value === 'tax' ? ['AP_INPUT','AR_OUTPUT','PURCHASE_QUOTE','SALES_QUOTE'] : ['BUDGET_DIMENSION','EXPENSE_DIMENSION','COST_ATTRIBUTION'])
 const invoiceSide = ref<InvoiceSide | ''>(''), invoiceKey = ref(''), frozenInvoice = ref<FrozenInvoice>()
 const invoiceSides = computed(() => (['ap','ar'] as const).filter(side =>
   can('history') && permission.has('fin-' + side + '-invoice:tax-history')))
 const legacy = ref<Legacy[]>(), machineId = ref('')
-type Pending = Command | { operationRef: string }
+const fileId=ref(''), fileRevision=ref(1), fileDigest=ref(''), revokeId=ref('')
+type SealedPending = Sealed & Pick<Command,'kind'|'rootId'>
+type Pending = Command | SealedPending | { operationRef: string }
 const pending = ref<Pending>()
 const pendingCommand = computed(() => pending.value && 'kind' in pending.value ? pending.value : undefined)
 const recovery = createRecoveryBackoff()
 const busy = ref(false), lookup = ref(''), error = ref(''), unobserved = ref(false)
 const locked = computed(() => busy.value || !!pending.value)
 const can = (act: string) => permission.loaded && permission.has('fin-account:' + kind.value + '-' + act)
-function writable(k: GlKind) { return can('view') && can(actionKey[k]) && (k === 'create' ? !!snapshot.value?.canCreate : !!detail.value?.allowedActions.includes(k)) }
+const bankRead = () => permission.has('erp-business-partner:profile-query')
+function writable(k: MasterAction) { return can('view') && can(actionKey[k]) &&
+  (kind.value !== 'bank' || bankRead() && (!['verify','revoke-verification','approve','approve-restore'].includes(k) || can('reveal')) &&
+    (k !== 'verify' || permission.has('file-content:query')) && (k !== 'create' || can('secret-write'))) && (k === 'create' ? !!snapshot.value?.canCreate : !!detail.value?.allowedActions.includes(k)) }
 const stateNames: Record<string,string> = { DRAFT:'草稿', SUBMITTED:'已送审', APPROVED:'已批准', RELEASED:'已发布', REJECTED:'已驳回', WITHDRAWN:'已撤回', ENABLED:'启用', SUSPENDED:'暂停', RETIRED:'退休', CLOSED:'已关闭', DRAFT_CREATED:'草稿已创建' }
 const stateName = (state: string | null) => state ? stateNames[state] ?? state : '受限'
 const storagePrefix = 'cp6-fin-professional/'
@@ -134,6 +154,7 @@ function readPending(name: string): Pending | undefined {
 }
 let generation = 0
 function resetDetail() {
+  fileId.value=fileDigest.value=revokeId.value=''; fileRevision.value=1
   frozenInvoice.value = undefined; invoiceKey.value = ''; invoiceSide.value = ''
   detail.value = history.value = receipt.value = plan.value = observation.value = undefined
   action.value = editing.value = undefined
@@ -145,9 +166,9 @@ function clear() {
   pending.value = undefined; legacy.value = undefined; lookup.value = ''; unobserved.value = false; resetDetail()
 }
 async function run(work: (live: () => boolean) => Promise<void>) {
-  if (busy.value || !can('view')) return
+  if (busy.value || !can('view') || kind.value === 'bank' && !bankRead()) return
   const g = generation, identity = identityStamp()
-  const live = () => g === generation && identity === identityStamp() && can('view')
+  const live = () => g === generation && identity === identityStamp() && can('view') && (kind.value !== 'bank' || bankRead())
   busy.value = true; error.value = ''
   try { await work(live) }
   catch (err) { if (live()) error.value = '操作未完成。' + ((err as {response?: {data?: {message?: string}}}).response?.data?.message ?? '请重新查询当前状态。') }
@@ -240,7 +261,7 @@ function readHistory(e: Event) {
   if (!index || !can('history')) return
   return run(async live => { const h = await api.value.history(detail.value!.rootId,revisions.value[Number(index)]!); if (live() && can('history')) history.value = h })
 }
-function begin(k: GlKind) {
+function begin(k: MasterAction) {
   if (locked.value || !writable(k)) return
   editing.value = action.value = undefined; plan.value = undefined; reason.value = ''
   if (k === 'create' || k === 'revise' || k === 'successor') { editing.value = k; return }
@@ -251,7 +272,7 @@ function begin(k: GlKind) {
   })
   action.value = k
 }
-function make(k: GlKind, why: string): Command {
+function make(k: MasterAction, why: string): Command {
   const d = k === 'create' ? undefined : detail.value
   return { kind:k, operationRef:crypto.randomUUID(), expectedScopeRevision:d?.scopeRevision ?? snapshot.value!.scopeRevision,
     rootId:d?.rootId ?? null, expectedHeads:d?.heads ?? null, content:null, code:null, activate:null,
@@ -263,7 +284,14 @@ function saveDraft(code: string, body: Body, activate: boolean, why: string) {
   const cmd = make(editing.value,why)
   void send({...cmd,code:cmd.kind === 'create' ? code : null, content:body, activate},false)
 }
-function confirm() { if (action.value && !locked.value && writable(action.value) && reason.value) void send(make(action.value,reason.value),false) }
+function confirm() {
+  const k=action.value
+  if (!k || locked.value || !writable(k) || !reason.value) return
+  const cmd=make(k,reason.value)
+  if (k==='verify') cmd.evidence={fileId:fileId.value,revision:fileRevision.value,digest:fileDigest.value}
+  if (k==='revoke-verification') cmd.verificationId=revokeId.value
+  void send(cmd,false)
+}
 function schedule(name: string, key: string) {
   const guard = generation, identity = identityStamp()
   recovery.schedule(() => {
@@ -292,17 +320,34 @@ function removePending(name: string, key: string) {
   pending.value = undefined; unobserved.value = false
   return true
 }
-async function send(cmd: Command, retry: boolean) {
+async function send(cmd: Command | SealedPending, retry: boolean) {
   if (cmd.rootId && detail.value?.rootId !== cmd.rootId) return
   if (!writable(cmd.kind) || busy.value) return
   const name = slot.value, saved = readPending(name)
   if (retry ? !unobserved.value || !saved || !('kind' in saved) || saved.operationRef !== cmd.operationRef
             : !!saved || !!pending.value) return
   return run(async live => {
-    if (!retry) sessionStorage.setItem(name, JSON.stringify(cmd))
-    pending.value = cmd; lookup.value = cmd.operationRef; unobserved.value = false
+    if (kind.value === 'bank' && cmd.kind === 'verify' && cmd.rootId) {
+      const current = await api.value.detail(cmd.rootId)
+      if (!live() || detail.value?.rootId !== cmd.rootId) return
+      detail.value = current
+      if (!writable(cmd.kind)) {
+        action.value = undefined
+        error.value = '当前已无独立核验资格或权限，请重新核对。'
+        return
+      }
+    }
+    let submitted = cmd
+    if (kind.value === 'bank' && !('envelope' in cmd)) {
+      const sealed=await api.value.seal(cmd)
+      if (!live() || !writable(cmd.kind) || sealed.operationRef!==cmd.operationRef || readPending(name)) return
+      submitted={...sealed,kind:cmd.kind,rootId:cmd.rootId}
+      editing.value=undefined
+    }
+    if (!retry) sessionStorage.setItem(name, JSON.stringify(submitted))
+    pending.value = submitted; lookup.value = cmd.operationRef; unobserved.value = false
     let result: Original
-    try { result = await api.value.execute(cmd) }
+    try { result = 'envelope' in submitted ? await api.value.sealed(submitted) : await api.value.execute(submitted) }
     catch (err) {
       if (live() && stillPending(name, cmd.operationRef)) {
         if (definitiveRejection(err)) removePending(name, cmd.operationRef)
@@ -311,7 +356,7 @@ async function send(cmd: Command, retry: boolean) {
       throw err
     }
     if (!live() || !stillPending(name, cmd.operationRef)) return
-    if (!matchesFinanceReceipt(cmd.operationRef, cmd.rootId, result)) {
+    if (!terminal(cmd.operationRef, cmd.rootId, result)) {
       error.value = '提交结果待确认，将按原键查询。'
       schedule(name, cmd.operationRef)
       return
@@ -335,7 +380,7 @@ async function queryOriginal(live: () => boolean, name: string, key: string) {
   }
   if (!live() || !can('history') || (own && !stillPending(name,key))) return
   const expectedRoot = own && 'kind' in saved ? saved.rootId : null
-  if (matchesFinanceReceipt(key,expectedRoot,result)) {
+  if (terminal(key,expectedRoot,result)) {
     if (own) {
       removePending(name,key)
       resetDetail()
@@ -347,6 +392,11 @@ async function queryOriginal(live: () => boolean, name: string, key: string) {
   unobserved.value = own && result?.operationRef === key && result.kind === 'NOT_OBSERVED' && result.mayRetryOriginal === true
   error.value = '尚未确认原回执。'
   if (own) schedule(name,key)
+}
+function terminal(key:string,root:string|null|undefined,result:Original) {
+  return matchesFinanceReceipt(key,root,result) || kind.value==='bank' && result.operationRef===key &&
+    ((result.kind==='BANK_VERIFIED' || result.kind==='VERIFICATION_REVOKED') && (!root || result.rootId===root) ||
+      result.kind==='REJECTED' && !!result.errorCode && !result.rootId)
 }
 function recover() {
   return run(live => queryOriginal(live,slot.value,lookup.value))

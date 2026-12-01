@@ -3,6 +3,8 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP08-17 MES原执行意图、原键查询与最终准入参加者](../development/evidence/WP08-17/DELIVERY.md)（DONE），核对时间 `2026-12-01T10:32:21.310633+00:00`。
+- [WP11-03 供应商受益银行版本与秘密披露](../development/evidence/WP11-03/DELIVERY.md)（DONE），核对时间 `2026-12-01T05:49:15.767017+00:00`。
 - [WP05-12 工程基线冻结、后继与准确发布委托](../development/evidence/WP05-12/DELIVERY.md)（DONE），核对时间 `2026-12-01T05:19:35.927652+00:00`。
 - [WP05-29 临时偏离范围、限额政策与决定](../development/evidence/WP05-29/DELIVERY.md)（DONE），核对时间 `2026-11-30T10:08:35.676322+00:00`。
 - [WP11-02 税码与成本中心专业版本发布](../development/evidence/WP11-02/DELIVERY.md)（DONE），核对时间 `2026-11-30T05:07:30.701269+00:00`。
