@@ -6,7 +6,7 @@ Main 的 DEV-2 以 `CP6-EXEC` 领取 `codex/wp07-01`，起点为 `d94f0a5b47d5ad
 
 原 scope 要求人工权威解析后的真实 Draft 头、修订、行、Root、Share、Assignment、Command 同事务落库，CP22 接收保留原 SourcePortion、原摘要及逐份映射，并提供原 slot、当前源状态和 claim 参与者。正例为两种来源各自建单、同键同体恢复同一真实 PR。反例为拒绝数量差无来源建单、同料不同义务误合、跨租户、当前无权和未知提交换键重做。已提交原件可按当前披露权读取。
 
-原 AC 来自 R3 `AC-REGISTER.json`（57 条）及 20 个具名分支和 10 个连续场景。审批、来源重组及转 PO 接续 WP07-02，规划侧真实转换接续 WP06-11，应付用途接续 WP07-08，旧库切换接续 WP14。WP04-02 的 AC039 在本卡承接采购建单时的 Supplier 用途，采用 I02 外层事务原件。
+原 AC 来自 R3 `AC-REGISTER.json`（57 条）及 20 个具名分支和 10 个连续场景。审批、来源重组及转 PO 接续 WP07-02，规划侧真实转换接续 WP06-11，应付用途接续 WP07-08，旧库切换接续 WP14-09。WP04-02 的 AC039 在本卡承接采购建单时的 Supplier 用途，采用 I02 外层事务原件。
 
 ## 写代码前固定的不变量
 
@@ -31,9 +31,9 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 | 出口 | 当前权限与原件处理 |
 |---|---|
 | `GET /api/pur/pr/v1/options` | 已登录主体、有效租户、`pur-pr:query`、字段与对象作用域。仅返回该主体当前有效的法人、基地、业务日、写能力和计划依赖。 |
-| `GET /api/pur/pr/v1/lookups/manual-create` | 检查主体、法人、基地、Draft 权和字段；返回当前政策版本的物料、单位、申请人、部门、技术、估价及供应商选项。受限选项遮盖值。 |
+| `GET /api/pur/pr/v1/lookups/manual-create` | 检查主体、法人、基地、Draft 权和字段。返回当前政策版本的物料、单位、申请人、部门、技术、估价及供应商选项。受限选项遮盖值。 |
 | `POST /api/pur/pr/v1/manual-source-authority/resolve` | 纯读。核对准确的 header、行选项 Ref 及目的，返回输入摘要、版本和截止时间。 |
-| `POST /api/pur/pr/v1/requests` | 当前 `pur-pr:add`、读写字段、政策及对象授权。原主体、commandId 和 manualSubmissionKey 锚定事务；同体恢复，异体 409。 |
+| `POST /api/pur/pr/v1/requests` | 当前 `pur-pr:add`、读写字段、政策及对象授权。原主体、commandId 和 manualSubmissionKey 锚定事务。同体恢复，异体 409。 |
 | `GET /api/pur/pr/v1/commands/{commandId}` | 原主体、当前读动作、原对象和字段。未观察到的原键只报告观测结果。 |
 | `GET /api/pur/pr/v1/requests/{prId}` | 按当前租户与原对象部门、数据范围、字段读取真实业务号和不可变修订。页面支持 `?sourcePrId=` 精确打开。 |
 | `POST /internal/pur/pr/v1/plan-intakes` | 指定 C02 服务 Bearer、issuer/audience、登记 client、租户、活动 jti 和采购主体。登记的原生 registry 与同事务 Firm/原份额/header 共同证明新效果。 |
@@ -43,15 +43,15 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 | `GET /internal/pur/pr/v1/requests/{prId}/source-state` | 仅同一计划主体的来源 PR，另读当下叶状态、版本、数量和原份额。已提交 slot 独立保留。 |
 | 同库 `HoldClaim` 参与者 | 要求同一原生 Serializable 事务、准确租户/主体/PR/叶、当前 `pur-pr:convert`、可写来源字段及已应用审批。整叶 FREE → PROTECTED 与 claim 凭证同语句 CAS，提交时检查授权截止时间。 |
 
-来源页面每次新意图分别登记人工提交键与传输命令键。原键保存在当前身份的本地存储中。进入页面先查原命令，确认真实单据后才清匹配键；网络失败、可重试状态及 202 保留原键。撤权事件会清除已投影的资料。对外 11 个 HTTP 方法进入 Pur 权限反射 Owner 名单，五个服务入口使用指定认证方案。共同服务、FILE 提供者及 CRM 仓未修改。
+来源页面每次新意图分别登记人工提交键与传输命令键。原键保存在当前身份的本地存储中。进入页面先查原命令，确认真实单据后才清匹配键。网络失败、可重试状态及 202 保留原键。撤权事件会清除已投影的资料。对外 11 个 HTTP 方法进入 Pur 权限反射 Owner 名单，五个服务入口使用指定认证方案。共同服务、FILE 提供者及 CRM 仓未修改。
 
 | 既有写者与查询 | 采用边界 |
 |---|---|
-| `PurchaseRequestController.List/Get/Submit/Convert`、`PurchaseRequestService` 和原审批页 | 继续处理旧 `Pur_PurchaseRequest`、原审批绑定与原转 PO 调用；按既有业务号读取。此次新建页面使用有来源的 v1 入口，旧 API 调用保持基线行为。 |
+| `PurchaseRequestController.List/Get/Submit/Convert`、`PurchaseRequestService` 和原审批页 | 继续处理旧 `Pur_PurchaseRequest`、原审批绑定与原转 PO 调用。按既有业务号读取。此次新建页面使用有来源的 v1 入口，旧 API 调用保持基线行为。 |
 | `PrGenerationService.GenerateFromShortageAsync` | PostgreSQL 原有 `PURCHASE_REQUEST_OWNER_REQUIRED` 栅栏继续有效，数量差本身无法创建新来源。 |
 | `PrGenerationService.GenerateFromWorkOrderAsync` 与旧接口 `Create` | 继续在旧存储和原协议范围工作。旧 SourceRefNo、同料汇总或旧行均不能写入本卡 Root、Share 或 Claim。 |
 | 计划 `IPlanToPrService` 的既有 Stub | 原调用方行为保留。新接收端只使用已登记的同事务计划参与者。实际 Firm→Converted 及替换旧 Stub 由 WP06-11 采用。 |
-| 本卡 PostgreSQL 迁移 | 在 `cp6_main_owner_v1` 增量建表、唯一键、不可变原件和具体行锁函数。使用已有 Main journal 的 SELECT/INSERT 身份逐对象授予权限。技术授权栅栏复用既有根；业务登录只读来源，不能改政策、伙伴、旧 PR 或权限表。 |
+| 本卡 PostgreSQL 迁移 | 在 `cp6_main_owner_v1` 增量建表、唯一键、不可变原件和具体行锁函数。使用已有 Main journal 的 SELECT/INSERT 身份逐对象授予权限。技术授权栅栏复用既有根。业务登录只读来源，不能改政策、伙伴、旧 PR 或权限表。 |
 
 计划原样采用 CP22 的 `PLAN_PO_CP18_OWNER_CURRENT_WIRE` / `1.0-proposed`。测试夹具取自归档包的 `CP19_R02_R03_PR_RELEASE_CONTINUOUS_NORMAL_DATA.json`，保留首个明确 PR 意图的原请求、registry、namespace、份额行原始 JSON 和上游 lineage 摘要。其原请求 SHA-256 为 `eda4f59bd38ac3457c1d796f063fed84163c89056bb77ddef3a63344f7d62a91`。原始传输摘要、材料义务集合的幂等比较、PR 修订内容摘要分别按各自合同计算。人工同料异义务分别生成根。计划各个 peg 独立留存需求 Ref、原行、映射证据、原量/原单位和准确有理换算。
 
@@ -63,12 +63,12 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 |---|---|---|
 | 001 | 人工授权建 Draft，真实 201、可见业务号、同键恢复和异体冲突 | 本卡验证 |
 | 002 | 部分。原生计划请求建真实 PR、两个 peg、原键恢复 | WP06-11 负责计划端真实链接和以 SUCCEEDED 驱动 Converted |
-| 003 | 未配置与无同事务证明分别拒绝，零 PR、零消费；页面显示缺失参与者 | 本卡验证 |
+| 003 | 未配置与无同事务证明分别拒绝，零 PR、零消费。页面显示缺失参与者 | 本卡验证 |
 | 004 | 部分。相同分配换命令得到 409，原命令和自然键读回原 PR | WP06-11 负责计划 UI 展示同一链接及消费方未观察时的恢复 |
-| 005 | 旧缺料差量入口已有栅栏，旧 PR 原件可读 | WP07-02 负责拆分、claim、转换完整闭环；WP14-09 负责实际旧资料分类 |
+| 005 | 旧缺料差量入口已有栅栏，旧 PR 原件可读 | WP07-02 负责拆分、claim、转换完整闭环。WP14-09 负责实际旧资料分类 |
 | 006 | 部分。技术依据约束已用于计划来源准入 | WP07-02 负责送审、转单阻断及技术事项页 |
 | 007 | 业务修订 2 及原修订保留 | WP07-02 实现修订与并发更新 |
-| 008 | 部分。建单保留份额、单位和估计；无业务修订 | WP07-02 验证修订时的份额与估价规则 |
+| 008 | 部分。建单保留份额、单位和估计。无业务修订 | WP07-02 验证修订时的份额与估价规则 |
 | 009 | 估算、混合币种、单位和小计披露 | WP07-02 负责列表和估价汇总展示 |
 | 010 | 部分。注册写入以同一事务回滚 | WP07-02 验证普通修订含受限字段的整笔拒绝 |
 | 011 | 竞争修订 CAS 和当前行版本 | WP07-02 负责真实修订写者及冲突页 |
@@ -87,11 +87,11 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 | 024 | 重组后不承袭旧批准 | WP07-02 负责审批失效 |
 | 025 | 按兼容身份分组并冻结 PO 请求 | WP07-02 负责转单预览与商业依据 |
 | 026 | 缺商业依据时预览不可执行、启动零写 | WP07-02 负责转 PO 前置校验 |
-| 027 | claim 消费和真正建 PO 同事务 | WP07-02 负责 PO 参与者与消耗 |
+| 027 | claim 消费和真正建 PO 同事务 | WP07-02、WP07-04 负责 PR 参与、PO 创建及消耗 |
 | 028 | A 组成功、B 组 UNKNOWN 和全批待定 | WP07-02 负责转换分组恢复 |
 | 029 | 批次恢复沿原键复用 A 组 PO | WP07-02 负责 PO 原结果与批重启 |
 | 030 | 部分。准确叶在同库事务按版本保护 | WP07-02 与 WP07-03 负责 PR/RFQ 两个真实写者竞争 |
-| 031 | 按已接受的 PO SourceDisposition 处理处置 | WP07-02 负责执行后处置和拒绝软释放 |
+| 031 | 按已接受的 PO SourceDisposition 处理处置 | WP07-02、WP07-04 负责执行后处置和拒绝软释放 |
 | 032 | 商业不兼容须分开形成 PO 组 | WP07-02 负责分组与预览 |
 | 033 | 转换时依据应有的 QC 证据 | WP07-02 负责转单的质量政策 |
 | 034 | 计划、工单、真实 PR、两个 PO 分组恢复的连续场景 | WP06-11、WP07-02 与 WP14-03 负责跨域供给与恢复 |
@@ -105,12 +105,12 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 | 042 | 补齐缺失 revision 后重放并推进连续链 | WP07-02 负责审批收件箱和回执链 |
 | 043 | 释放保护和未知子份额后重组、保留旧 manifest | WP07-02 负责处置及重新分组 |
 | 044 | 旧 PR 有证据前滚、关闭旧写者并保留历史 | WP14-09 负责真实切换，WP07-02 负责协议消费 |
-| 045 | PO 响应重送仅记一次并推进原组 | WP07-02 负责 PO 结果收件箱 |
-| 046 | 冷启动经六种版本选择器、服务端解析再建单；受限和过期选项有独立展示，过期权威零写 | 本卡验证 |
+| 045 | PO 响应重送仅记一次并推进原组 | WP07-02、WP07-04 负责 PO 正式结果及 PR 收件箱 |
+| 046 | 冷启动经六种版本选择器、服务端解析再建单。受限和过期选项有独立展示，过期权威零写 | 本卡验证 |
 | 047 | OA 双 CAS 办理与服务端 policyLocator | WP07-02 与 WP12-12 负责审批界面和真实路由 |
 | 048 | 只提交商业选择 Ref 并在服务器冻结映射 | WP07-02 负责商业解析与 PO payload |
 | 049 | 准确重建预览输入输出并复查摘要、授权和 heads | WP07-02 负责重组/转换快照 |
-| 050 | 未绑定分组、一次绑定 CAS 和创建键恢复 | WP07-02 负责真实 PO 创建键 |
+| 050 | 未绑定分组、一次绑定 CAS 和创建键恢复 | WP07-02、WP07-04 负责真实 PO 创建键 |
 | 051 | 确认拆合生成唯一 PR-C 并返回所有结果头 | WP07-02 负责跨头重组 |
 | 052 | 部分。相同日期的 REQUESTED 和 HARD、合法头及估计均按原件保存，错头零写 | WP06-11 负责计划页面投影，WP07-02 负责 UNKNOWN 送审阻断 |
 | 053 | 部分。人工/计划新输入报告相互冲突的字段路径，零修订 | WP07-02 负责 EDIT_METADATA 替换用途及修订页面双字段提示 |
@@ -134,4 +134,103 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 | N09 重复字段不变量 | 本卡覆盖建单时字段配对。WP07-02 负责修订时的成对约束。 |
 | N10 对象/字段读取与恢复 | 本卡覆盖原命令和 Draft。WP07-02 负责转换批及各组。 |
 
-R1 的 `DR-COM-PR-CP22-NATIVE-OWNER-ADOPTION` 正反分支在本卡验证接收方，WP06-11 接续真实调用方。 `DR-COM-PR-N01-AUTHORITY-VERSION` 的正、反、恢复在本卡验证请求定位及当前权威，审批至 PO 的连续链交 WP07-02。`DR-COM-PR-N08-PREVIEW-TIMELINE` 的正、反、恢复交 WP07-02 的多头预览；`DR-COM-RFQ-PR-SOURCE-STATE-ADAPTER` 的正反例交 WP07-02、WP07-03 的真实 RFQ/PO 处置。
+R1 的 `DR-COM-PR-CP22-NATIVE-OWNER-ADOPTION` 正反分支在本卡验证接收方，WP06-11 接续真实调用方。 `DR-COM-PR-N01-AUTHORITY-VERSION` 的正、反、恢复在本卡验证请求定位及当前权威，审批至 PO 的连续链交 WP07-02。`DR-COM-PR-N08-PREVIEW-TIMELINE` 的正、反、恢复交 WP07-02 的多头预览。`DR-COM-RFQ-PR-SOURCE-STATE-ADAPTER` 的正反例交 WP07-02、WP07-03 的真实 RFQ/PO 处置。
+
+## 最终验证与交接
+
+产品候选为 `7b3693c1e4e44d45b1693c45a386116806efb9fd`，源码树为 `f73094428f67964653c744c6285202970dc6b2ff`。main 对照为 `d94f0a5b47d5ad3dfebd2fd7f40a57cad9e1f31e`，树为 `f65f8158ccb155fb081f6cbf3120c04aac5c33ea`。快照逐个校验 Git blob，包含根目录 `Directory.Build.props`，其 SHA-256 为 `646e5649625cfc386fbac2a9cbf6617d05319cb49002c4e152ae639a851bdd6e`。本卡包含一份 PostgreSQL 前向迁移。
+
+全量在已提交候选运行一次。使用 .NET SDK 10.0.404、Release、锁定还原、同一 artifacts-path 和 PostgreSQL 18 回环隔离实例。前端在 .NET 后执行。所有业务数据和计划参与者均为 SIMULATED，真实计划侧接入、投产政策数据和部署由所属卡接续。
+
+| 运行或对照 | 源码 | 结果 | 原件与 SHA-256 |
+|---|---|---|---|
+| final-dotnet | 候选 | 总数 172，通过 171，失败 1，未执行 0 | `final-dotnet/results.trx` · `6239ce14bf8c21495856977875db606c07709b7fbcef355cc07c27a4db4da8d5` |
+| final-relational | 候选 | 总数 7，通过 6，失败 1，未执行 0 | `final-relational/results.trx` · `5f7ce6ee8796eaeae1db99c29376fbd08a706f0938f78cb8111e125dba6291f1` |
+| final-vitest | 候选 | 总数 3827，通过 3824，失败 3，待执行 0 | `final-vitest/vitest.json` · `a6e2544c3da48c00034a873f1e64a7fb54777ce0e93ccb838d788a2ee89a9ed0` |
+| final-type | 候选 | 退出码 0 | `final-type/output.log` · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| final-vite | 候选 | 退出码 0 | `final-vite/output.log` · `c3ecdf8933e39c4906f5b168a99fb998547cf95bf1d4cf02b32d1642d701832b` |
+| base-dotnet | main | 总数 1，通过 0，失败 1，未执行 0 | `base-dotnet/results.trx` · `24e987faf52214932cd834c0483134d909819477230ec801a437be3d991728ad` |
+| base-relational | main | 总数 1，通过 0，失败 1，未执行 0 | `base-relational/results.trx` · `40265cb17f3740750d3e3469a71c5dbfc83b92e23bde0a9109694d3a7174ad1a` |
+| base-vitest | main | 总数 11，通过 8，失败 3，待执行 0 | `base-vitest/vitest.json` · `f907917809a8d2b821792035b1300a50c9e4c6595693eec7f558f19f5fdc9f22` |
+
+`full.py` 保存完整筛选式。普通回归覆盖 Pur 申请、审批 P0、生成、旧缺料拒绝、MRP/计划调用方、RFQ、伙伴 WP04-02 及 ERP/Pur 种子与反射。旧关系库审批、锁和数据范围在单独初始化的 PostgreSQL 18 实例执行。SQL Server 专用用例未运行。候选本卡用例如下。
+
+| 不变量与正反验收 | 最终候选用例（共同前缀 WP07_01_） | 结果 |
+|---|---|---|
+| 人工完整事务、同料异义务、原键冲突和撤权后披露 | `Manual_authority_creates_one_draft_with_all_obligations_and_rechecks_disclosure` | Passed |
+| CP22 原份额、原摘要、原 slot、批准后的整叶 CAS、回滚及最终截止 | `CP22_preserves_portion_digest_pegs_original_slot_and_transactional_claim` | Passed |
+| 无来源、跨租户、缺参与者、错绑定及后段业务回滚 | `incomplete_sources_cross_tenant_and_late_rejection_leave_no_effect` | Passed |
+| 两种来源的 40001 整笔重试、耗尽 503 及零残留 | `both_sources_retry_the_whole_transaction_on_40001_and_exhaust_without_partial_rows` | Passed |
+| WP04-02 I02 真正入账，后段拒绝时回滚，重放不增凭证 | `purchasing_enlists_I02_supplier_receipt_and_rolls_back_later_line_rejection` | Passed |
+| 真实提交后丢 ACK，202、原键恢复、换键 409、人工 HTTP 201/200 | `after_commit_loss_returns_unknown_and_recovers_only_the_original_for_both_sources` | Passed |
+| main 前滚、原 PR 与原命令、原授权、最小业务登录的全部出口 | `forward_from_main_preserves_old_facts_and_allows_minimum_source_reader_login` | Passed |
+| 归档原生请求、registry 与 namespace、原份额及 lineage 摘要 | `CP22_archived_native_request_namespace_portion_and_original_lineage_digest_round_trip` | Passed |
+| 两个独立连接并发同体创建，每类只提交一个 slot | `parallel_identical_manual_and_plan_requests_return_a_single_committed_slot_each` | Passed |
+| 同日期不同约束及准确头权威，字段对冲突零写 | `header_authority_preserves_requested_and_hard_dates_and_identifies_mismatched_fields` | Passed |
+| 跨租户查询、受限来源与过期授权零写 | `cross_tenant_originals_stay_private_and_expired_or_redacted_manual_authority_cannot_write` | Passed |
+| 命名 Bearer、租户与当前令牌，原生接收及撤销后拒绝 | `machine_endpoints_require_the_named_bearer_trusted_tenant_and_current_token` | Passed |
+
+两组 .NET 回归合计 179 项，177 项通过。本卡 PostgreSQL 用例 12/12 和 Pur 权限反射 4/4 均在最终候选通过。全量前端中本卡来源页面 9/9、既有审批页面 2/2 通过。
+
+页面定向 `dev-web-projection/vitest.json` 检查原键冷启动、查询先于列表、退避、版本事件清缓存、确定性拒绝只清自己的键、临时失败保留、六种选择器和读写字段。最终候选全量报告可按 `PrSourceForm.spec.ts` 和 `PrApproval.spec.ts` 检索对应断言。
+
+### 失败对照
+
+| 运行 | 用例 | 对照结果 |
+|---|---|---|
+| final-dotnet | `CP6.Tests.ErpPermissionAttributeTests.EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption` | PRE_EXISTING |
+| final-relational | `CP6.Tests.DatabaseCompatibility.PermissionsRelationalTests.Production_data_scope_filters_real_purchase_requests_and_preserves_tenant_boundary` | PRE_EXISTING |
+| final-vitest | `main.spec.ts / permission preload at application startup does not issue protected requests from login with a stale authenticated marker` | PRE_EXISTING |
+| final-vitest | `main.spec.ts / permission preload at application startup retains preload on an authenticated workspace` | PRE_EXISTING |
+| final-vitest | `StockQcOwner.spec.ts / [测试文件加载]` | PRE_EXISTING |
+| final-vitest | `SpaceHomeView.spec.ts / Space 首页语言包刷新 缓存立即显示，初始化仍拉取新增 Space 词条并刷新缓存` | PRE_EXISTING |
+
+逐项结果与两个源码树的原始错误见 `comparison.json`、对应 TRX 及 Vitest JSON。同一主线用例仅对照一次。
+
+前端两树的诊断原文相同。`main.spec.ts` 的两个启动断言都未收到预期的调用，`SpaceHomeView.spec.ts` 读到词条键，`StockQcOwner.spec.ts` 因测试替身缺少 `createI18n` 在加载阶段失败。逐条原文在 `web-failure-details.json`。加载失败另外登记，未计作一个断言。
+
+ERP 反射所列 19 个方法与 main 名单逐项相同。针对旧 PR 的原生部门范围断言在两树均期望一个当前部门对象并实际返回空集。两树的堆栈均定位到 PermissionsRelationalTests 第 56、61 行。
+
+### 工作区与原件
+
+本地交付相对 `origin/main` 的完整统计包含产品实现、测试和本报告。
+
+```text
+CP6.Core/Services/Pur/PrIntakeWire.cs              | 207 +++++++++++++++++
+ .../Pur/PurchaseRequestSourceOwner.Commands.cs     | 246 +++++++++++++++++++++
+ .../Pur/PurchaseRequestSourceOwner.Queries.cs      | 245 ++++++++++++++++++++
+ .../Services/Pur/PurchaseRequestSourceOwner.cs     | 209 +++++++++++++++++
+ .../Core/20261201163500_PurchaseRequestSources.cs  | 147 ++++++++++++
+ CP6.Tests/Pur/Fixtures/PrCp22Native.json           |  71 ++++++
+ CP6.Tests/Pur/PrSourceMigrationPostgreSqlTests.cs  | 102 +++++++++
+ CP6.Tests/Pur/PrSourceNativePostgreSqlTests.cs     | 144 ++++++++++++
+ CP6.Tests/Pur/PrSourceOwnerPostgreSqlTests.cs      | 227 +++++++++++++++++++
+ CP6.Tests/Pur/PrSourceRecoveryPostgreSqlTests.cs   | 192 ++++++++++++++++
+ CP6.Tests/PurPermissionAttributeTests.cs           |  50 ++---
+ CP6.WebApi/Controllers/Pur/PrSourceController.cs   | 119 ++++++++++
+ CP6.WebApi/Program.cs                              |   2 +
+ cp6.web/src/api/pur/prSources.ts                   |  39 ++++
+ cp6.web/src/views/pur/PrApproval.spec.ts           |   3 +-
+ cp6.web/src/views/pur/PrSourceForm.spec.ts         | 136 ++++++++++++
+ cp6.web/src/views/pur/PrSourceForm.vue             | 211 ++++++++++++++++++
+ cp6.web/src/views/pur/PrView.vue                   |  85 +------
+ docs/development/evidence/WP07-01/DELIVERY.md      | 236 ++++++++++++++++++++
+ 19 files changed, 2561 insertions(+), 110 deletions(-)
+```
+
+登记的工作分支为 `codex/wp07-01`，Owner 为 `CP6-EXEC`，DEV-2 保留 active 供总控复核。远端与席位复核见 `candidate-workspace.json`、`delivery-workspace.json`。本地交付报告另作一次证据提交，其余文件按 Git blob 与上述候选相同。最终提交及其 `git diff --stat origin/main...HEAD` 由 `delivery-workspace.json` 记录。发布、Actions 和真实库迁移均未执行。
+
+本地脚本 `scripts/check-workflows.mjs` 的交付提交记录为 `workflow-audit.json`，包含两侧工作流的事件、路径和依赖。新功能与交付证据均走本地验证。
+
+收尾时按 Git blob 逐个复核候选的 18355 个源码对象和基线的 18340 个源码对象，两份快照相对各自 Git 树均为零差异。见 `verified-source-trees.json`。
+
+隔离库已停止后，从其新建只读副本提取人工与归档 CP22 各一份实际提交记录，包含传输请求原字节、journal 结果、修订摘要、份额、原来源、审计和出站计数。提取只执行 SELECT。原件为 `native-receipts.json`，SHA-256 为 `b177e643e6119f5c334bbbbbef935deac104204010e4c81c9271a295bd07ec2b`。
+
+- MANUAL `PR3-20261201-0001` 为 DRAFT，有 2 个叶份额、0 条本域出站记录，持久命令结果为 SUCCEEDED。
+- PLAN `PR3-20261002-0001` 为 DRAFT，有 2 个叶份额、1 条本域出站记录，持久命令结果为 SUCCEEDED。
+
+旧关系库回归首次启动时，Windows 子进程持有 pg_ctl 输出管道。测试尚未启动即停止该隔离实例，改用独立日志文件和新夹具目录后执行选中用例一次。原始记录为 `relational-bootstrap-recovery.json`。
+
+从席位登记至证据封存的有效历时为 6842 秒，含编译和等待验证。封存时间 2026-12-01T18:26:35.008521+00:00。C 盘本轮临时目录已回收，55471–55479 无监听，本轮相关残留进程为 0。见 `cleanup.json`。提交前的产品候选和提交后的交付分支均用 `git status --porcelain` 核对，空输出保存在工作区记录。
+
+WP07-01 READY-FOR-REVIEW
