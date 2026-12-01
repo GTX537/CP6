@@ -27,7 +27,14 @@ public sealed record FxCreationQuery(FxSeriesIdentity SeriesIdentity, Guid Polic
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FxCommand(Guid CommandId, Guid ObservationId, FxHead[] ExpectedHeads, string Reason,
     FxRateDraft? Draft = null, FxSeriesIdentity? SeriesIdentity = null, Guid? DecisionId = null,
-    string? Decision = null, Guid[]? BasisIds = null, string? Action = null);
+    string? Decision = null, Guid[]? BasisIds = null, string? Action = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement Owner = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] JsonElement TenantId = default)
+{
+    // 识别越权声明以返回专用拒绝码。实际主体和租户始终取自当前会话。
+    internal void RequireServerIdentity() => FxPublicationRules.Require(
+        Owner.ValueKind == JsonValueKind.Undefined && TenantId.ValueKind == JsonValueKind.Undefined, "FX_FORBIDDEN", 403);
+}
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record FxResolutionQuery(string BaseCurrency, string QuoteCurrency, DateOnly BusinessDate,

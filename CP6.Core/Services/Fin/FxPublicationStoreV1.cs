@@ -108,13 +108,16 @@ internal sealed class FxPublicationStoreV1(CP6Context db, Guid ledger)
         return until;
     }
 
+    private sealed record StoredObservation(string Body, bool Current);
+
     internal async Task<FxObservation> Observation(Guid id, Guid context, Guid actor, CancellationToken ct)
     {
-        var text = await db.Database.SqlQuery<string>($"""
-            SELECT body::text AS "Value" FROM cp6_fin_fx_v1.observations WHERE tenant_id={Tenant} AND ledger_id={ledger}
-              AND id={id} AND actor_id={actor} AND context_id={context} AND expires_at>clock_timestamp()
-            """).SingleOrDefaultAsync(ct) ?? throw Error("FX_CONTEXT_STALE", 412);
-        return JsonSerializer.Deserialize<FxObservation>(text, WireFormat)!;
+        var row = await db.Database.SqlQuery<StoredObservation>($"""
+            SELECT body::text AS "Body", context_id={context} AND expires_at>clock_timestamp() AS "Current"
+            FROM cp6_fin_fx_v1.observations WHERE tenant_id={Tenant} AND ledger_id={ledger} AND id={id} AND actor_id={actor}
+            """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
+        Require(row.Current, "FX_CONTEXT_STALE", 412);
+        return JsonSerializer.Deserialize<FxObservation>(row.Body, WireFormat)!;
     }
 
     internal Task Notify(FinanceScopeV1 scope, FxReceipt receipt, CancellationToken ct)

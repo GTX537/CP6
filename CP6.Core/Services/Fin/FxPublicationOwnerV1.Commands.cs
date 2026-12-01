@@ -18,6 +18,7 @@ public sealed partial class FxPublicationOwnerV1
     {
         Require(c.CommandId != Guid.Empty && c.ObservationId != Guid.Empty && c.ExpectedHeads is { Length: > 0 and <= 8 }
             && !string.IsNullOrWhiteSpace(c.Reason) && c.Reason.Length <= 500, "INVALID_COMMAND", 400);
+        Require(c.Draft == null || route is not ("release" or "preview"), "APPROVAL_STALE", 412);
         Require((c.Draft != null) == (route is "create" or "revise") && (c.SeriesIdentity != null) == (route == "create")
             && (c.DecisionId != null) == (route is "release" or "preview" or "restore-execute")
             && (c.BasisIds != null) == (route is "review" or "restore-request" or "restore-review")
@@ -78,6 +79,7 @@ public sealed partial class FxPublicationOwnerV1
         Func<CancellationToken, Task<Guid>> actor, CancellationToken ct) =>
         With(context, actor, async (f, t) =>
         {
+            command.RequireServerIdentity();
             Require(CommandRoutes.Contains(route) && command.CommandId != Guid.Empty, "INVALID_COMMAND", 400);
             var owner = CommandOwner(f, route);
             var input = MainOwnerOperationJournalV1.Encode(new { route, target, command });

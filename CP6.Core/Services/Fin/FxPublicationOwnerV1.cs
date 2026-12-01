@@ -105,7 +105,8 @@ public sealed partial class FxPublicationOwnerV1(CP6Context db, IamAdministratio
                     policyStatus = policies.Length == 0 ? "POLICY_UNPROVEN" : "OBSERVED"
                 });
             }
-            return new { choices, actions = Actions.Where(a => Can(current, a)), fields = Fields.ToDictionary(x => x.Name, x => Access(current, x.Name)) };
+            return new { kind = choices.Count == 0 ? "UNPROVEN" : "OBSERVED", choices,
+                actions = Actions.Where(a => Can(current, a)), fields = Fields.ToDictionary(x => x.Name, x => Access(current, x.Name)) };
         }, ct);
 
     private static async Task<FxPolicyRow> Policy(Frame f, Guid id, DateOnly date, CancellationToken ct)
@@ -378,6 +379,7 @@ public sealed partial class FxPublicationOwnerV1(CP6Context db, IamAdministratio
         With(context, actor, async (f, t) =>
         {
             Allow(f.Actor, "release");
+            command.RequireServerIdentity();
             var w = await WorkflowFor(f, root, t);
             var o = await f.Store.Observation(command.ObservationId, context, f.Actor.UserId, t);
             Require(o.Purpose == "CONTENT" && o.SeriesId == root && command.DecisionId == w.Proposal.DecisionId, "APPROVAL_STALE", 412);

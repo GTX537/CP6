@@ -185,7 +185,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await GlReject(reviewer, $"/rates/{root}/release", FxInput(preview, new { decisionId = Guid.NewGuid() }),
             HttpStatusCode.PreconditionFailed, "APPROVAL_STALE");
         await GlReject(reviewer, $"/rates/{root}/release", FxInput(preview, new { decisionId = did, draft = FxContent(GlBusinessDay, true, "0.000000000001") }),
-            HttpStatusCode.BadRequest, "INVALID_COMMAND_FIELDS");
+            HttpStatusCode.PreconditionFailed, "APPROVAL_STALE");
         var other = Guid.NewGuid();
         await GlReject(reviewer, $"/rates/{other}/release", FxInput(preview, new { decisionId = did }), HttpStatusCode.PreconditionFailed, "OBJECT_CONTEXT_MISMATCH");
         var tenantMenu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "erp-fx-rate");
@@ -193,8 +193,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         reviewer.Context = maker.Context;
         using (var denied = await reviewer.Send(HttpMethod.Get, "/rates")) Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
         reviewer.Context = stolen;
-        var spoof = FxInput(preview, new { decisionId = did }); spoof["owner"] = h.User;
-        using (var denied = await reviewer.Send(HttpMethod.Post, $"/rates/{root}/release", spoof)) Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
+        var otherLedger = Guid.NewGuid();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
+            SELECT tenant_id,{otherLedger},environment_id,mode,legal_entity_key,'SIM-OTHER-BOOK',currency,business_date
+              FROM cp6_fin_mfg_v1.ledgers WHERE tenant_id={h.Tenant} AND id={b.Ledger};
+            INSERT INTO cp6_fin_mfg_v1.members(tenant_id,ledger_id,subject_id)
+            SELECT tenant_id,{otherLedger},subject_id FROM cp6_fin_mfg_v1.members WHERE tenant_id={h.Tenant} AND ledger_id={b.Ledger}
+            """);
+        var book = (await reviewer.Read("/options")).GetProperty("choices").EnumerateArray()
+            .Single(c => c.GetProperty("scope").GetProperty("ledgerKey").GetString() == "SIM-OTHER-BOOK");
+        Assert.Equal("POLICY_UNPROVEN", book.GetProperty("policyStatus").GetString());
+        reviewer.Context = book.GetProperty("contextToken").GetGuid();
+        await GlReject(reviewer, $"/rates/{root}/release", FxInput(preview, new { decisionId = did }),
+            HttpStatusCode.NotFound, "NOT_FOUND_OR_NOT_VISIBLE");
+        reviewer.Context = stolen;
+        foreach (var field in new[] { "owner", "tenantId" })
+        {
+            var spoof = FxInput(preview, new { decisionId = did });
+            spoof[field] = h.User;
+            await GlReject(reviewer, $"/rates/{root}/release", spoof, HttpStatusCode.Forbidden, "FX_FORBIDDEN");
+        }
         await h.Db.Sys_RoleActions.Where(r => r.RoleId == 72 && r.MenuId == tenantMenu.MenuId && r.ActionCode == "release").ExecuteDeleteAsync();
         await GlReject(reviewer, $"/rates/{root}/release", FxInput(preview, new { decisionId = did }), HttpStatusCode.Forbidden, "FX_FORBIDDEN");
         var current = await FxHead(maker, root);

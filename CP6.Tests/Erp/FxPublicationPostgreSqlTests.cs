@@ -201,7 +201,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.False(detail.TryGetProperty("observationId", out _));
         var staleRate = FxInput(await FxHead(b.Maker, root), new { action = "SUSPEND" });
         staleRate["observationId"] = exact.GetProperty("resolutionId").GetGuid();
-        await GlReject(b.Maker, $"/rates/{root}/control", staleRate, HttpStatusCode.PreconditionFailed, "FX_CONTEXT_STALE");
+        await GlReject(b.Maker, $"/rates/{root}/control", staleRate, HttpStatusCode.NotFound, "NOT_FOUND_OR_NOT_VISIBLE");
+        var observed = await FxHead(b.Maker, root);
+        var originalObservation = observed.GetProperty("observationId").GetGuid();
+        var expired = Guid.NewGuid();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_fx_v1.observations(tenant_id,ledger_id,id,context_id,actor_id,kind,body,expires_at)
+            SELECT tenant_id,ledger_id,{expired},context_id,actor_id,kind,body,clock_timestamp()-interval '1 second'
+            FROM cp6_fin_fx_v1.observations WHERE tenant_id={h.Tenant} AND ledger_id={b.Ledger} AND id={originalObservation}
+            """);
+        var staleCommand = FxInput(observed, new { action = "SUSPEND" });
+        staleCommand["observationId"] = expired;
+        await GlReject(b.Maker, $"/rates/{root}/control", staleCommand, HttpStatusCode.PreconditionFailed, "FX_CONTEXT_STALE");
         await GlReject(b.Maker, "/resolutions", Query("USD", day.AddDays(8)), HttpStatusCode.UnprocessableEntity, "STALE_RATE");
         await GlReject(b.Maker, "/resolutions", Query("USD", day.AddDays(-1)), HttpStatusCode.UnprocessableEntity, "MISSING_RATE");
         await GlReject(b.Maker, "/resolutions", Query("USD", day, "PERIOD_REVALUATION"), HttpStatusCode.UnprocessableEntity, "PURPOSE_UNSUPPORTED");
@@ -210,6 +221,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await GlReject(b.Maker, "/resolutions", Query("USD", day), HttpStatusCode.Conflict, "AMBIGUOUS_RATE");
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_fin_fx_v1.policies SET available=false WHERE id={b.Policy}");
         await GlReject(b.Maker, "/resolutions", Query("USD", day), HttpStatusCode.ServiceUnavailable, "SOURCE_UNPROVEN");
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_fin_mfg_v1.members SET enabled=false WHERE tenant_id={h.Tenant} AND ledger_id={b.Ledger} AND subject_id={h.User}
+            """);
+        var unavailable = await b.Maker.Read("/options");
+        Assert.Equal("UNPROVEN", unavailable.GetProperty("kind").GetString());
+        Assert.Empty(unavailable.GetProperty("choices").EnumerateArray());
     }
 
     [CurrentPermissionPostgresFact]
