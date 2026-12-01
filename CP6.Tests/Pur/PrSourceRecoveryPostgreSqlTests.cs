@@ -23,32 +23,40 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    [CurrentPermissionPostgresFact]
-    public async Task WP07_01_machine_endpoints_require_the_named_bearer_trusted_tenant_and_current_token()
+    private sealed class PrMachineHttp : IAsyncDisposable
     {
-        await using var h=await Seed();
-        var f=await ConfigurePr(h);
-        var signing=new SymmetricSecurityKey(RandomNumberGenerator.GetBytes(32));
-        var services=new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton(f.Owner);
-        services.AddScoped<ITenantContext,TenantContext>();
-        services.AddSingleton(new CrmOidcOptions { Enabled=true,Issuer=f.Caller.Issuer,
-            ServiceClients=[new() {Enabled=true,ClientId=f.Caller.Client,TenantId=h.Tenant,AllowedScopes=["cp6.services"]}] });
-        services.AddAuthentication().AddJwtBearer(CrmIdentityController.Scheme,o=>{
-            o.MapInboundClaims=false;
-            o.TokenValidationParameters=new() {ValidIssuer=f.Caller.Issuer,ValidAudience="CP6.Services",IssuerSigningKey=signing,ClockSkew=TimeSpan.Zero};
-        });
-        await using var provider=services.BuildServiceProvider();
-        string Bearer(string tenantClaim,string tokenClaim)
+        private readonly PrPlanningCaller caller;
+        private readonly ServiceProvider provider;
+        private readonly SymmetricSecurityKey signing = new(RandomNumberGenerator.GetBytes(32));
+
+        internal PrMachineHttp(PrFixture fixture)
         {
-            var jwt = new JwtSecurityToken(f.Caller.Issuer,"CP6.Services",[
-                new Claim("sub","service:"+f.Caller.Client),new Claim("client_id",f.Caller.Client),new Claim("scope","cp6.services"),
+            caller = fixture.Caller;
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(fixture.Owner);
+            services.AddScoped<ITenantContext,TenantContext>();
+            services.AddSingleton(new CrmOidcOptions { Enabled=true, Issuer=caller.Issuer,
+                ServiceClients=[new() {Enabled=true,ClientId=caller.Client,TenantId=caller.Tenant,AllowedScopes=["cp6.services"]}] });
+            services.AddAuthentication().AddJwtBearer(CrmIdentityController.Scheme, options =>
+            {
+                options.MapInboundClaims = false;
+                options.TokenValidationParameters = new() { ValidIssuer=caller.Issuer, ValidAudience="CP6.Services",
+                    IssuerSigningKey=signing, ClockSkew=TimeSpan.Zero };
+            });
+            provider = services.BuildServiceProvider();
+        }
+
+        internal string Bearer(string tenantClaim,string tokenClaim)
+        {
+            var jwt = new JwtSecurityToken(caller.Issuer,"CP6.Services",[
+                new Claim("sub","service:"+caller.Client),new Claim("client_id",caller.Client),new Claim("scope","cp6.services"),
                 new Claim("tenant_id",tenantClaim),new Claim("jti",tokenClaim)],
-                DateTime.UtcNow.AddMinutes(-1),f.Caller.Expires.UtcDateTime,new SigningCredentials(signing,SecurityAlgorithms.HmacSha256));
+                DateTime.UtcNow.AddMinutes(-1),caller.Expires.UtcDateTime,new SigningCredentials(signing,SecurityAlgorithms.HmacSha256));
             return "Bearer "+new JwtSecurityTokenHandler().WriteToken(jwt);
         }
-        async Task<IActionResult> Call(Func<PrSourceController,Task<IActionResult>> action,string? credential=null,Guid? hint=null)
+
+        internal async Task<IActionResult> Call(Func<PrSourceController,Task<IActionResult>> action,string? credential=null,Guid? hint=null)
         {
             await using var scope=provider.CreateAsyncScope();
             var context=new DefaultHttpContext {RequestServices=scope.ServiceProvider};
@@ -57,6 +65,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if(hint!=null)context.Request.Headers["tenantid"]=hint.Value.ToString("D");
             return await action(new PrSourceController {ControllerContext=new(){HttpContext=context}});
         }
+        public ValueTask DisposeAsync() => provider.DisposeAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_01_machine_endpoints_require_the_named_bearer_trusted_tenant_and_current_token()
+    {
+        await using var h=await Seed();
+        var f=await ConfigurePr(h);
+        await using var machine = new PrMachineHttp(f);
+        string Bearer(string tenantClaim, string tokenClaim) => machine.Bearer(tenantClaim, tokenClaim);
+        Task<IActionResult> Call(Func<PrSourceController,Task<IActionResult>> action,string? credential=null,Guid? hint=null) =>
+            machine.Call(action,credential,hint);
         var tenant = h.Tenant.ToString("D");
         var token = f.Caller.Token.ToString("D");
         var bearer = Bearer(tenant,token);

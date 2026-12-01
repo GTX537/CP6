@@ -171,15 +171,25 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
           FROM cp6_main_owner_v1.pr_options_for({Tenant},{scope.Policy},{scope.Revision})
         """).ToArrayAsync(ct);
 
-    private async Task<Slot?> FindSlot(Guid actor, string kind, Guid? command, string? natural, CancellationToken ct)
+    private async Task<Slot?> FindSlot(Guid actor, string kind, Guid? command, string? natural, CancellationToken ct,
+        HashSet<PlanLocation>? readableLocations = null)
     {
-        return await db.Database.SqlQuery<Slot>($"""
+        var slots = db.Database.SqlQuery<Slot>($"""
             SELECT s.command_id AS "Command",s.pr_id AS "Pr",h.creator AS "Creator",h.legal AS "Legal",h.site AS "Site",
               h.department::text AS "Department",s.source_kind AS "Kind",s.natural_key::text AS "Natural" FROM cp6_main_owner_v1.pr_slots s
             JOIN cp6_main_owner_v1.pr_heads h USING(tenant_id,pr_id)
             WHERE s.tenant_id={Tenant} AND s.subject={actor} AND s.source_kind={kind}
               AND (s.command_id={command} OR s.natural_key=CAST({natural} AS jsonb))
-            """).SingleOrDefaultAsync(ct);
+            """);
+        if (readableLocations != null)
+        {
+            var locations = db.Database.SqlQuery<PlanLocation>($"""
+                SELECT legal AS "Legal", site AS "Site"
+                FROM jsonb_to_recordset(CAST({Text(readableLocations)} AS jsonb)) AS g(legal text, site text)
+                """);
+            slots = slots.Where(s => locations.Any(g => g.Legal == s.Legal && g.Site == s.Site));
+        }
+        return await slots.SingleOrDefaultAsync(ct);
     }
 
     private async Task<JsonElement> Original(Access a, Slot slot, byte[]? candidate, CancellationToken ct)
@@ -202,11 +212,12 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         : Element(new { commandId = key, outcome = "NOT_OBSERVED", replayed = false, effect = "NONE_OBSERVED", resource = (object?)null,
             errorCode = "NOT_OBSERVED", recordedAt = Now(clock.GetUtcNow()), queryRef = Query(key, false), provesNoEffect = false });
 
-    internal Task<JsonElement> ByCommand(Guid key, PrPlanningCaller? caller, CancellationToken ct) => Run(caller, false, async (a, t) =>
+    internal Task<JsonElement> ByCommand(Guid key, PrPlanningCaller? caller, CancellationToken ct,
+        string? legalEntityKey = null, string? siteKey = null) => Run(caller, false, async (a, t) =>
     {
+        if (caller != null) return await ReadPlanOriginal(a, key, null, legalEntityKey, siteKey, t);
         Fields(a, false, "Result", "Source", "Request");
-        var plan = caller != null;
-        var slot = await FindSlot(a.Actor.UserId, plan ? "PLAN" : "MANUAL", key, null, t);
-        return slot == null ? Missing(key, plan) : await Original(a, slot, null, t);
+        var slot = await FindSlot(a.Actor.UserId, "MANUAL", key, null, t);
+        return slot == null ? Missing(key, false) : await Original(a, slot, null, t);
     }, ct);
 }

@@ -49,12 +49,14 @@ public sealed class PrSourceController : ControllerBase
         Machine(c => Owner.Receive(c,body,ct), true);
 
     [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet("/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}")]
-    public Task<IActionResult> PlanOriginal(Guid convertRequestId, CancellationToken ct) =>
-        Machine(c => Owner.ByCommand(convertRequestId,c,ct));
+    public Task<IActionResult> PlanOriginal(Guid convertRequestId, CancellationToken ct,
+        [FromQuery] string? legalEntityKey = null, [FromQuery] string? siteKey = null) =>
+        Machine(c => Owner.ByCommand(convertRequestId,c,ct,legalEntityKey,siteKey));
 
     [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost(PrIntakeWire.ByAllocationRoute)]
-    public Task<IActionResult> Allocation([FromBody] JsonElement body, CancellationToken ct) =>
-        Machine(c => Owner.ByAllocation(c,body,ct));
+    public Task<IActionResult> Allocation([FromBody] JsonElement body, CancellationToken ct,
+        [FromQuery] string? legalEntityKey = null, [FromQuery] string? siteKey = null) =>
+        Machine(c => Owner.ByAllocation(c,body,ct,legalEntityKey,siteKey));
 
     [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost("/internal/pur/pr/v1/source-registry")]
     public Task<IActionResult> Registry([FromBody] JsonElement body, CancellationToken ct) =>
