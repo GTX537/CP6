@@ -1,6 +1,6 @@
 # WP08-17　MES 原执行意图
 
-**本卡提供者已在本地完成验证，待总控复核。** 后端 216/226，10 项在开工主线逐项同败，错误文本完全相同。本卡 2 项 PostgreSQL 组合用例、WP05-12 的 25 项工程冻结与 REL 用例全部通过。首次全量 Vitest 已收集的断言为 3783/3786，另有两个文件收集失败。三个失败断言与一个收集错误在主线复现。余下一个收集回归及一个类型错误已修正，三个直接调用规格 22/22、全项目类型检查和 Vite 构建通过。完整 MES-WO-01 的 121 项原验收逐条接续见文末。
+**首轮执行结果。** 后端 216/226，10 项在开工主线逐项同败，错误文本完全相同。本卡 2 项 PostgreSQL 组合用例、WP05-12 的 25 项工程冻结与 REL 用例全部通过。首次全量 Vitest 已收集的断言为 3783/3786，另有两个文件收集失败。三个失败断言与一个收集错误在主线复现。余下一个收集回归及一个类型错误已修正，三个直接调用规格 22/22、全项目类型检查和 Vite 构建通过。完整 MES-WO-01 的 121 项原验收逐条接续见文末。
 
 ## R1 返工
 
@@ -8,6 +8,44 @@
 
 1. 工单是意图的只读来源。业务登录持有原操作日志追加权和准确工程来源列的读权时，前滚应赋予本卡两张表的登记、回读和锁函数的执行权。仅有读取能力的角色保持只读，PUBLIC 无新增权限。
 2. 手动查到 PENDING 后，关闭仍先保存本次原键。确定拒绝只释放当前作用域内与本次相符的原键。其他标签页写入的新键、断网及结果未知时的原键继续用于恢复。
+
+### R1 修正与覆盖
+
+产品提交 `cafe9dcc64cfa6df12e9116ec30aba193702c3b8`，验证树 `bde4ebb4525d8ba1e97929b2e90fd93b55a3e958`。锁定还原与 Release 编译退出 0。测试从该提交逐 Git blob 校验导出，包含根 Directory.Build.props，使用 .NET SDK 10.0.404、Node 20.19.0 和 PostgreSQL 18.6。本轮只运行派工指定的定向验证。
+
+| 改动文件与决定点 | R1 实际覆盖 |
+|---|---|
+| `CP6.Persistence.PostgreSql/Migrations/Core/20261201070000_MesExecutionIntent.cs:49` | 旧工单 SELECT 和原操作日志 SELECT 维持读取入口，以日志 INSERT 和工程委托、基线所需列的 SELECT 识别意图写者。只为该写者授予两张意图表的 INSERT 和 hold 的 EXECUTE。新增前滚用例还验证只有日志追加或只有工程读取的对照角色均无这些写权限，PUBLIC 无 schema USAGE 或 hold EXECUTE。 |
+| `CP6.Tests/Mes/ExecutionIntentPostgreSqlTests.cs:189`、`:279` | 两个前滚用例共用非属主登录夹具。旧工单只授 SELECT，工程来源只授指定列。新增 `Wp0817_R1_read_only_work_order_login_registers_replays_holds_and_closes_after_upgrade` 从 main 最后一项迁移前滚，前后均检查旧工单的表级、列级写权。实际业务登录承接登记、回放和关闭 HTTP，核对相同预留根、原字节、终态，并在自身同一事务调用 ReadOriginalAsync 和 HoldPendingAsync。工单计数为零。 |
+| `cp6.web/src/views/mes/work-order/ExecutionIntentPanel.vue:156` | 登记和关闭均在浏览器锁内调用 sendWithSavedKey。写前保存原键，确定拒绝后核对身份及当前保存键，再释放匹配键并刷新输入。未明结果继续按原键恢复。 |
+| `cp6.web/src/views/mes/work-order/ExecutionIntentPanel.spec.ts:70` | 从空保存区手动查询 PENDING 原件。分别验证匹配 403 后输入解锁、另一标签写入的新键在 403 后保留、断网与 HTTP 503 后原键保留。每项均断言提交的是原 CAS 身份，发送时键已落盘，并核对最终输入值及可编辑性。原 4 项面板断言全部保留。 |
+| `docs/development/evidence/WP08-17/DELIVERY.md` | 记录修前复核、提交树、定向结果、原件和工时。原 AC 的 121 个剩余出口沿用首轮逐条记录。 |
+
+### R1 定向复验
+
+| 测试与构建 | 结果 | 原件及 SHA-256 |
+|---|---:|---|
+| PostgreSQL，原 `Wp0817_original_replay_conflict_unknown_close_and_participant_serialize_with_whole_transaction_retry`、原 `Wp0817_main_upgrade_minimal_source_login_and_HTTP_preserve_original_bytes_and_check_current_access`，以及新增的 R1 业务登录用例 | 3/3 | [TRX](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/r1-pg/results.trx>) · `7d05a543195bad53d8ff775592d7337577350f8d30db1a6b210d180914146a49` |
+| Vitest，ExecutionIntentPanel 8/8、WorkOrderCreationOwner 7/7、OperationsOwner 11/11 | 26/26 | [Vitest JSON](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/r1-web/vitest.json>) · `6c814aa7d96b813e22ab0cb938c3e09908a44c7a771c07cf67be79c5ccfc35b5` |
+| 全项目 `vue-tsc --build --force` | 退出 0 | [类型检查](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/r1-types/output.log>) · `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
+| Vite build | 退出 0 | [构建日志](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/r1-vite/output.log>) · `0825df3910b4db50a671eafe04e959f261d58a485b6e3b7d28c099647da17d74` |
+
+前滚、原字节回放、参加者、关闭竞争和 40001 由三个 PostgreSQL 用例覆盖。登记和关闭共用恢复逻辑，因此重验面板全部用例及两个直接调用规格。其余 Owner、控制器、路由、原创建入口和底层交易协议在 R1 均无差异，按返工卡复用首轮完整回归及总控的十项主线同败对照。隔离实例日志中权限拒绝诊断为 0，回环端口 55471 已释放，55471–55479 均无监听。本轮 C 盘临时树、构建输出及隔离库已回收。[PostgreSQL 原始日志](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/r1-pg/postgres.log>) · [验证索引](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/verification.json>) · [回收核对](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/cleanup.json>)
+
+DEV-2 保留 `CP6:WP08-17`，分支 `codex/wp08-17`。本轮只作本地提交。交付 HEAD 与树、相对 `04245bf5d` 的完整 diff --stat、计时及空的 status --porcelain 见提交后记录。[最终交接记录](<D:/CP6-test-artifacts/WP08-17/exec-20261201T094750Z-r1/FINAL.json>)
+
+### R1 差异
+
+`git diff --stat 04245bf5d..HEAD`
+
+```text
+.../Core/20261201070000_MesExecutionIntent.cs      |   8 +-
+ CP6.Tests/Mes/ExecutionIntentPostgreSqlTests.cs    | 118 +++++++++++++++--
+ .../mes/work-order/ExecutionIntentPanel.spec.ts    |  32 +++++
+ .../views/mes/work-order/ExecutionIntentPanel.vue  |  36 ++++--
+ docs/development/evidence/WP08-17/DELIVERY.md      | 143 +++++++++++++++++++++
+ 5 files changed, 309 insertions(+), 28 deletions(-)
+```
 
 ## 入口与验收边界
 
