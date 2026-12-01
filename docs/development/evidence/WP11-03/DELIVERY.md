@@ -2,12 +2,25 @@
 
 ## R1 追加复验 · 主线权限核实
 
-主线可正式写入 BP 资料的非属主角色已具备取行版本所需的序列权限。此次只在夹具中为独立 BP 登录补齐 `USAGE ON SEQUENCE cp6_storage_core.rowversion_v1`（`SupplierBankPostgreSqlTests.cs:80`）。
+主线可正式写入 BP 资料的非属主角色已具备取行版本所需的序列权限。此次只在夹具中为独立 BP 登录补齐 `USAGE ON SEQUENCE cp6_storage_core.rowversion_v1`（`SupplierBankPostgreSqlTests.cs:82`）。
 
 - 在已核实的 `origin/main@2e3066cd`，普通资料确认就通过 `BusinessPartnerWorkspaceV1.Commands.cs:263` 调用 `TouchRoot` 更新伙伴行。核心基线迁移安装行版本触发器，清单含 `public."T_WebBusinessPartner"`（`PostgreSqlCoreTokenTablesV1.cs:127`）。`PostgreSqlTokenV1.cs:16–26` 以调用者权限对每次插入或更新执行 `nextval`。上轮缺少这一授权的独立登录只改 BP 名称，已经在同一触发器因序列权限不足报 42501。[上轮 PG 诊断](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-bank-diagnostics.json>)
 - 总控的前滚夹具第 28–33 行在主线状态对包含 `cp6_storage_core` 的 schema 授予序列 USAGE，第 44–45 行让非属主 BP 写者继承该角色，第 59 行才执行本卡迁移。历史实测只补 links/guards 后，该写者用同键确认得到 200。依据来自主线源码、前滚角色配置和隔离 PostgreSQL 记录。本卡迁移继续只负责新增正式绑定所需的授权。[前滚身份与授权](<D:/CP6-test-artifacts/WP11-03/coord-verify-20261201T032455Z/migration-check-r2.cs>) · [确认回执](<D:/CP6-test-artifacts/WP11-03/coord-verify-20261201T032455Z/migration-repeat/bp-bind.json>)
 
-本轮从 15,467 秒接续。验证对象为银行正式绑定组合的唯一完整方法。预期耗尽三次提交期 40001 后返回 503 TECHNICAL_RETRY，头、链接、命令、预览消费与 guard 均回到原值。同键首次语句中止后成功，重放只产生一份资料版本、链接、命令与 guard 增量。
+本轮从 15,467 秒接续。验证对象为 `Supplier_bank_forward_minimum_login_proof_successor_revocation_exports_originals_and_known_abort`。预期耗尽三次提交期 40001 后返回 503 TECHNICAL_RETRY，头、链接、命令、预览消费与 guard 均回到原值。同键首次语句中止后成功，首次成功只产生一份资料版本、链接、命令与 guard 增量，原键重放复用回执。
+
+### 银行正式绑定组合实测
+
+非属主 BP 写者预览与正式确认均为 200。连续三次提交期 40001 返回 503 TECHNICAL_RETRY，头、链接、命令、预览消费及 guard 均保留原值。同一预览和原键接着在语句期中止一次，第二次成功。重放返回同一回执，资料版本只增一，链接与命令各一条，guard 增一。普通改名对照提交期中止一次，保持 503 OPERATIONS_OUTCOME_UNKNOWN。来源版本表缺失及账套锁忙时，付款引用均返回 UNPROVEN。修正库日志记录了四次绑定注入中止、一次普通资料注入中止和零次权限拒绝。
+
+| 运行 | 实测提交 / 树 | 通过 / 执行 / 跳过 | TRX SHA-256 |
+|---|---|---:|---|
+| [追加复验](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/r4-bank/results.trx>) | `3d7f873c595c96c431a1307bda22ab5aeb432c52` / `c58d5e9a95576e35af8c58abe25c6af8fae54130` | 0 / 1 / 0 | `d182e921fc3c8e65b69eb1509fa4c8332d68e08efbc3e3b0205982e8d96e1b7e` |
+| [夹具修正后复验](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/r3-bank/results.trx>) | `31883b9172b237283187d712478df0eaacb34409` / `3596b27a1707f3e4b79402eb1e9e21d930ef0da9` | 1 / 1 / 0 | `364d66049ae98fb0c34520315afb3773d8d001c74f55c6d8cb047f6a3291b963` |
+
+首次在普通 BP 改名的字段审计写入处被 PostgreSQL 拒绝。主线 `CP6Context.cs:2821` 把该记录与资料写入放在同一事务，总控前滚角色已经继承 public 审计表写权。修正在 `SupplierBankPostgreSqlTests.cs:59` 只为独立 BP 登录补 `public."Sys_FieldAuditLogs"` 的 INSERT，第 96 行验证它仍无 UPDATE、DELETE、TRUNCATE。两棵候选间只有此夹具差异。[字段审计失败位置与 PG 日志指纹](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/field-audit-diagnostic.json>)。
+
+本轮只选中一个测试方法，共执行两次。隔离端口依次为 55479、55478。累计到编写本回执为 16,706 秒，提交后精确用时见交接凭据。本轮校验范围为模拟 PostgreSQL，之前的 BP、页面、基线对照及 AC 承接仍按下方记录复用。[TRX 与 PostgreSQL 实测摘要](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/verification.json>) · [清理及端口](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/cleanup.json>) · [敏感信息扫描](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/disclosure-scan.json>) · [变更范围](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/candidate-scope.json>) · [最终提交、树与用时](<D:/CP6-test-artifacts/WP11-03/exec-20261201T051053Z-r1-bank/handoff.json>)。
 
 ## R1 返工不变量（2026-12-01 04:08:57 UTC）
 
@@ -73,7 +86,7 @@
 
 首次银行复验在独立数据库身份下通过付款银行预览与普通资料预览。普通确认在主线伙伴表的行版本触发器内返回 42501，先于注入的提交中止。该次结果为 503 AUTHORITY_FENCE_UNAVAILABLE。最新提交在前滚前单独授予 cp6_storage_core.rowversion_v1 的 USAGE，Release 编译通过。迁移对 links/guards 的授权与上一棵源码树相同。
 
-[两次失败的 SQL 权限及源树](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-bank-diagnostics.json>)。卡内银行组合首测和一次复验已用完。最后一处夹具修正已提交及编译。绑定确认 200、两类 40001、成功后的版本读降级和原键单次效果仍缺最新源码树的运行证据。总控授权追加一个该用例后，可按 r4-bank 选择器接续。
+[两次失败的 SQL 权限及源树](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-bank-diagnostics.json>)。卡内银行组合首测和一次复验已用完。最后一处夹具修正已提交及编译。当次交接时，绑定确认、两类 40001、来源降级和同键重放待复验。随后总控追加授权，实测数据见本报告首节。
 
 BP 工作区浏览器首测在登录响应的 30 秒等待处超时，代理记录登录为 200。修正验证仅重跑该失败方法，使用同一页面产物、脚本和等待时限，独占浏览器及私有 PG。另有一条映射租约用例在 Login 阶段达到 HttpClient 原有的 15 秒时限。只重跑该方法并保留同一超时和断言。两项修正验证依次运行。身份前滚的断言多出既有权限 command-result.audit.read，方法、差异与主线原件逐一对应。[基线同败对照](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/bp-pre-existing.json>)。
 
@@ -681,4 +694,4 @@ Release 构建 0 错误。全量和修正树各 259 个编译警告，基线 258
 | BK43 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完成 | 由 Main 财务专业发布 Owner 联合 ERP 身份源验证准确高位控制版本、核验原件及发布回执。BR04 是 FM17 发布结果，WP11-04 的 FM18 消费回执和 WP11-20 的出款均不包含该结果。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | BR04 | FM17。原成功发布回执仍精确指含高位BP控制版本的预览。没有转换、截断或省为null。 | 未完成 | 由 Main 财务专业发布 Owner 联合 ERP 身份源验证准确高位控制版本、核验原件及发布回执。BR04 是 FM17 发布结果，WP11-04 的 FM18 消费回执和 WP11-20 的出款均不包含该结果。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 
-WP11-03 BLOCKED: 银行正式绑定及 40001 组合尚缺修复后通过的复验
+WP11-03 READY-FOR-REVIEW
