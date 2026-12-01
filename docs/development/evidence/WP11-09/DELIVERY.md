@@ -201,3 +201,33 @@ CP6.Core/Services/Fin/FxPublicationContractsV1.cs  |  127 +++
 R1 从 2026-12-01 13:49:23 UTC 派工接续，叠加原轮已记 8,471 秒。DEV-2 保留给 CP6:WP11-09 / CP6-EXEC，本地分支为 `codex/wp11-09`。DEV-1 的 WP05-33 使用工程发布资源。实测提交之后仅补交本报告，最终提交、树、累计秒数及空工作区由提交后回读登记。[接续登记](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/resume.json>) · [隔离实例停机原件](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/fixtures.json>) · [临时目录回收](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/cleanup.json>) · [最终差异统计](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/final-diff-stat.txt>) · [最终回执](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/handoff.json>)
 
 WP11-09 READY-FOR-REVIEW
+
+## 总控独立复核
+
+`coord-verify-20261201T131808Z` 首轮对 `a224b64fc2fd08093fb9a8e7dd6066483bd18cd0` 判定 FAIL。使用旧权限访问未登记 EUR 的四项动作均返回 403，原 JPY 响应从数值 `1` 变为 `null`。ERP 权限反射断言的失败清单从基线 19 项增至 30 项，新增 11 项为本卡的专业 POST。执行侧仅在 `376a04f6e` 做过一次全量。与开工主线逐项比对后，.NET 140/141、Vitest 3809/3812 及另 1 个文件加载错误的 5 个失败点均归为 PRE_EXISTING。修正后只定向复验，FX PostgreSQL 5/5，前端页面和路由 36/36。vue-tsc 和 Vite 的退出码均为 0，按相同前端输入复用。[首轮回执](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/RECEIPT.md>) · [五项基线对照](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/evidence-audit.json>)
+
+`coord-verify-r2-20261201T142218Z` 对 `2ae482a2186eb3ab0288c4ab29c305749f8fbfe0` 判定 PASS。原旧入口探针复跑 1/1，未登记 EUR 的 GET、POST、PUT、DELETE 均返回 200，旧 JPY 响应恢复为数值 `1` 及原字段。R2 共通过 9/10，R1 执行侧定向共通过 28/29。两次各有同一项既有反射断言失败，完整清单与基线原 19 项逐行一致。总控核对了 11 个 POST 在服务内的动作授权、R1 原件及产品树 `28f6ec6ade0252e4cfd75c5c72ea37320bc05603`。复核环境为隔离 PostgreSQL 18.6 和模拟业务数据。[R2 回执](<D:/CP6-test-artifacts/WP11-09/coord-verify-r2-20261201T142218Z/RECEIPT.md>) · [R2 逐项复核](<D:/CP6-test-artifacts/WP11-09/coord-verify-r2-20261201T142218Z/verification-index.json>)
+
+总控在首轮合体树 `e799cc7ec1135646266b090192ed06af458c2d3e` 跑通 6/6 项 PostgreSQL 定向，其中前滚见证 1/1。已含 0600 REL 与 0700 MES 的隔离库前滚 1100 FX 后，最小业务登录走完 19 个专业路由，核实三项迁移共存、PUBLIC 撤权、业务回滚及原键恢复。当前本地合并树 `eab01fa32d6b4f317d9aafc1c02365e681243fcc` 与首轮实测合体树的 Git blob 差异逐项等于 R1 的四处产品或测试变更及 DELIVERY 更新。三项迁移和 `Program.cs` 的 blob 一致，合体迁移证据据此复用，R1 变更采用上列定向复验证据。[首轮合体源码](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/combined-source.json>) · [首轮合体运行](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/combined-pg/results.trx>)
+
+| 原件 | 结论或用途 | SHA-256 |
+| --- | --- | --- |
+| [总控首轮回执](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/RECEIPT.md>) | FAIL | `5bae2b9135da31580464e5c566711226c9ea2b63e19b01b9aedc9f602e245c20` |
+| [首轮候选 PostgreSQL TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/candidate-pg/results.trx>) | 原用例 5/5，旧入口探针 0/1 | `309d1351b2316d91ca5e9e44130df40f6b5925c7b89a2ebb233982928735c629` |
+| [首轮候选权限反射 TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/candidate-erp-guard/results.trx>) | 8/9，唯一失败列 30 项 | `ccdae62c90a1da89d24c1f8d0e99f01c2edf3e024f5b345476de71f6dbf69034` |
+| [基线对照 TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/baseline-control/results.trx>) | 1/2，反射失败列原 19 项 | `458f0fd27b3849811ec97ac56e11243f17422c520a3e4560a4e8acb3b98e9ee7` |
+| [首轮合体 PostgreSQL TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/combined-pg/results.trx>) | 6/6，含前滚见证 | `d92296e3a3b11faa92643ca6bcdced84359e502e3ce6ffc9f7b0abffcfccc6d2` |
+| [原 AC 对表](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/acceptance-audit.json>) | 28 项，核实 20 项接续归属 | `52e36b5c1d27fd73bb82610b223b9ff0e7700a06cb1fe006b48c4d020e7e1303` |
+| [R1 定向 TRX](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/targeted-pg/results.trx>) | 28/29，原 19 项逐行一致 | `ad9aea315664d23bb8bbadb7122ab8f76d89a07e4ac9628b2812268a4a349074` |
+| [总控 R2 回执](<D:/CP6-test-artifacts/WP11-09/coord-verify-r2-20261201T142218Z/RECEIPT.md>) | PASS | `89dbca973cfdf18120be74e9a674b0975482c91daa3b01fa53cc1f319a2fff6f` |
+| [R2 独立复跑 TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-r2-20261201T142218Z/targeted/results.trx>) | 9/10，旧入口探针 1/1 | `ca00c8605e479500d19b60e086824bad6a79f9192334db4095db61c190b35fbc` |
+
+## 卡级登记
+
+Main 线 DEV-2 由 CP6-EXEC 在同一 PR 登记 WP11-09 卡级 `DONE`，交付候选为 `2ae482a2186eb3ab0288c4ab29c305749f8fbfe0`。fetch 后核实 `origin/main` 为 `d62e9c1ee9cceca32d4be3a09c6d04d4160aab4a`，在任务分支无冲突合入该基线，合并提交为 `fe856fac3febe90536772bbf3be0958b7afeb97a`。新增 PostgreSQL 前滚迁移 `20261201110000_FxRatePublicationV1`。登记在 PR #1361 合入受保护 `main` 且核实远端同时包含产品候选与台账提交后生效。实际远端合并 SHA 以总控回执为准。[PR #1361](https://github.com/GTX537/CP6/pull/1361)
+
+FIN-FX-01 目标为 `PLANNED`。原 AC 共 28 项，F01–F07、F25 的 8 项按 R1 实测登记 `PASS`，其余 20 项为 `NOT_RUN`。WP11-10 接 F08–F12、F26 共 6 项，WP11-46 接 F13–F18、F21–F23、F27 共 10 项，WP11-47 接 F19–F20、F24、F28 共 4 项。4 项必需修订场景为 `NOT_RUN`。真实库迁移与环境采用由 WP14 接续。[原验收出口](#原验收出口) · [状态台账](../../roadmap.json)
+
+## 有效时间与预算
+
+按 R1 交接原件 `totalEffectiveSeconds` 登记 **10,177 秒**。首轮 8,471 秒含开头约 9 分钟的 default 运行及同线程 Fast 续跑，R1 另计 1,706 秒。M 预算 14,400 秒，结余 4,223 秒，新增拆分 0。计划累计 703,755.051 秒，登记关闭卡 97 张。计时原件的 SHA-256 为 `eb4986735b5600c857af0ef529f0cef21c70ed062de2fc79f4225437dca51980`。[计时原件](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/handoff.json>)
