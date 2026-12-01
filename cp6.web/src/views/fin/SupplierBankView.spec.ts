@@ -108,3 +108,63 @@ it('缺少伙伴资料读权时不发出列表或写入请求',async()=>{
   expect(api.seal).not.toHaveBeenCalled()
   expect(sessionStorage.length).toBe(0)
 })
+
+const verifyDetail=(qualified:boolean)=>({rootId:'root',code:'SUP',controlState:'ENABLED',scopeRevision:2,
+  proposal:{state:'DRAFT'},version:{id:'v',number:1,content:bank},allowedActions:qualified?['verify']:[]})
+async function openVerification(qualified:boolean) {
+  usePermissionStore().applyCurrent([...actions,'fin-account:bank-verify','file-content:query'])
+  api.detail.mockResolvedValue(verifyDetail(qualified))
+  await mountBank();await click('查看')
+  if (!qualified) return
+  await click('独立核验')
+  await field('核验文件标识').setValue(crypto.randomUUID())
+  await field('文件 SHA-256').setValue('a'.repeat(64))
+  await field('操作原因').setValue('模拟核验')
+}
+async function submitVerification() {
+  await view.findAll('form').find(form=>form.text().includes('确认独立核验'))!.trigger('submit')
+  await flushPromises()
+}
+
+it('缺核验资格隐藏入口，已打开表单在资格撤销后重新读取并拦住原键登记',async()=>{
+  await openVerification(false)
+  expect(button('独立核验')).toBeUndefined()
+  expect(sessionStorage.length).toBe(0)
+  view.unmount()
+  await openVerification(true)
+  api.detail.mockResolvedValue(verifyDetail(false))
+  await submitVerification()
+  expect(view.text()).toContain('当前已无独立核验资格或权限')
+  expect(button('独立核验')).toBeUndefined()
+  expect(api.seal).not.toHaveBeenCalled()
+  expect(api.sealed).not.toHaveBeenCalled()
+  expect(sessionStorage.length).toBe(0)
+})
+
+it.each([403,undefined])('密封前资格变更且拒绝或丢响应时无原键（%s）',async status=>{
+  await openVerification(true)
+  api.seal.mockRejectedValue(status?{response:{status}}:new Error('模拟拒绝响应丢失'))
+  await submitVerification()
+  expect(api.seal).toHaveBeenCalledOnce()
+  expect(api.sealed).not.toHaveBeenCalled()
+  expect(sessionStorage.length).toBe(0)
+})
+
+it.each(['确定拒绝','拒绝丢响应','其他原键'])('核验密封后按响应及匹配原键恢复（%s）',async mode=>{
+  vi.useFakeTimers()
+  await openVerification(true)
+  let original='', slot=''
+  api.seal.mockImplementation(async cmd=>({operationRef:cmd.operationRef,envelope:'模拟核验密封'}))
+  api.sealed.mockImplementation(async cmd=>{
+    original=cmd.operationRef;slot=Object.keys(sessionStorage)[0]!
+    expect(JSON.parse(sessionStorage.getItem(slot)!).operationRef).toBe(original)
+    if (mode==='其他原键') sessionStorage.setItem(slot,JSON.stringify({operationRef:'并发原件'}))
+    if (mode==='拒绝丢响应') throw new Error('模拟拒绝响应丢失')
+    throw {response:{status:403}}
+  })
+  await submitVerification()
+  expect(api.sealed).toHaveBeenCalledOnce()
+  const saved=sessionStorage.getItem(slot)
+  if (mode==='确定拒绝') expect(saved).toBeNull()
+  else expect(JSON.parse(saved!).operationRef).toBe(mode==='其他原键'?'并发原件':original)
+})

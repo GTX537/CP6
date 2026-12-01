@@ -343,10 +343,13 @@ public sealed partial class GlAccountWorkflowOwnerV1
             throw Error("DECISION_AUTHORITY_STALE", 412);
     }
 
+    private static bool ValidQualification(GlQualificationV1? proof,Guid actor)
+        => proof != null && proof.Reference != Guid.Empty && proof.Issuer != Guid.Empty && proof.Issuer != actor;
+
     private async Task<GlQualificationV1> RequireQualification(Frame frame, Guid actor, string action, CancellationToken ct)
     {
         var proof = await store.Qualification(frame.Id, actor, action, ct);
-        if (proof is null || proof.Reference == Guid.Empty || proof.Issuer == Guid.Empty || proof.Issuer == actor)
+        if (proof is null || !ValidQualification(proof,actor))
             throw Error("PROFESSIONAL_QUALIFICATION_REQUIRED", 403);
         frame.FinalChecks.Add(async final =>
         {

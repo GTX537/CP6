@@ -327,6 +327,16 @@ async function send(cmd: Command | SealedPending, retry: boolean) {
   if (retry ? !unobserved.value || !saved || !('kind' in saved) || saved.operationRef !== cmd.operationRef
             : !!saved || !!pending.value) return
   return run(async live => {
+    if (kind.value === 'bank' && cmd.kind === 'verify' && cmd.rootId) {
+      const current = await api.value.detail(cmd.rootId)
+      if (!live() || detail.value?.rootId !== cmd.rootId) return
+      detail.value = current
+      if (!writable(cmd.kind)) {
+        action.value = undefined
+        error.value = '当前已无独立核验资格或权限，请重新核对。'
+        return
+      }
+    }
     let submitted = cmd
     if (kind.value === 'bank' && !('envelope' in cmd)) {
       const sealed=await api.value.seal(cmd)

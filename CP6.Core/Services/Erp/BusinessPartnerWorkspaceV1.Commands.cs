@@ -31,7 +31,9 @@ public sealed partial class BusinessPartnerWorkspaceV1
                 (access, token) => Preview(access, operation, body, financeContext, token), ct);
         }
         var command = ParseId(commandKey);
-        return owner.ExecuteAsync(Resource, View, true, async (access, token) =>
+        return operation == "PROFILE_APPLY" ? ApplyWithBankRetry(body,ExecuteCommand,ct) : ExecuteCommand();
+
+        Task<HttpResult> ExecuteCommand() => owner.ExecuteAsync(Resource, View, true, async (access, token) =>
         {
             var fingerprint = Sha(Canonical(new
             {
@@ -68,6 +70,63 @@ public sealed partial class BusinessPartnerWorkspaceV1
             }
             return prior?.Actor == subject ? CommandRead : View;
         });
+    }
+
+    private async Task<HttpResult> ApplyWithBankRetry(JsonElement body,Func<Task<HttpResult>> execute,CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await execute(); }
+            catch (OrderPriceCorrectionException error) when (BindingSerializationAbort(error))
+            {
+                ct.ThrowIfCancellationRequested();
+                // 首次已知中止后按本人的持久预览分派，锁前冲突也能从完整 BP 事务重做。
+                if (attempt == 1 && !await IsBankBindingPreview(body,ct)) throw;
+                if (attempt == 3) throw new OrderPriceCorrectionException("TECHNICAL_RETRY",503,error);
+            }
+        }
+    }
+
+    private static bool BindingSerializationAbort(OrderPriceCorrectionException error)
+    {
+        var cause = error.InnerException;
+        if (error.Message is not ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")) return false;
+        // BP Owner 将原执行失败放在首位。单独的回滚错误不能证明原提交已中止。
+        if (cause is AggregateException failures)
+        {
+            if (error.Message != "OPERATIONS_OUTCOME_UNKNOWN" || failures.InnerExceptions.Count != 2) return false;
+            cause = failures.InnerExceptions[0];
+        }
+        return cause?.GetBaseException() is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure };
+    }
+
+    private async Task<bool> IsBankBindingPreview(JsonElement body,CancellationToken ct)
+    {
+        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("preview",out var reference)
+            || reference.ValueKind != JsonValueKind.Object || !reference.TryGetProperty("previewId",out var key)
+            || key.ValueKind != JsonValueKind.String || !key.TryGetGuid(out var id)) return false;
+        var saved = await FindPreview(id,ct);
+        if (saved is not {Operation:"PROFILE_APPLY",CanApply:true,Target:Guid bp} ||
+            saved.Actor != await owner.CurrentSubjectAsync(ct)) return false;
+        var original = Protect("preview",id).Unprotect(saved.Body);
+        try
+        {
+            using var doc = JsonDocument.Parse(original);
+            var edit = ParseEdit(doc.RootElement);
+            var change = edit.Finance.SingleOrDefault(link=>link.Kind=="PAYMENT_BANK");
+            if (change == null || edit.Id != bp) return false;
+            // 使用预览所指的历史资料。并发推进当前版本仍应由重试事务按原 ETag 作出决定。
+            var head = await db.Database.SqlQuery<Head>($"""
+                SELECT p.bp_id AS "Id",p.legal_entity_key AS "Legal",h.registration AS "Registration",p.revision AS "Revision",
+                       p.row_version AS "RowVersion",p.content_hash AS "Hash",p.protected_body AS "Body"
+                FROM main_bp.profile_revisions p JOIN main_bp.heads h USING(tenant_id,legal_entity_key,bp_id)
+                WHERE p.tenant_id={Tenant} AND p.legal_entity_key={saved.Legal} AND p.bp_id={bp} AND p.revision={edit.Revision}
+                """).SingleOrDefaultAsync(ct);
+            if (head is null) return false;
+            var before = PriorFinance(head).SingleOrDefault(link=>link.Kind=="PAYMENT_BANK")?.Reference;
+            return await financeReader.ChangesBankBinding(before,change.Reference,ct);
+        }
+        finally { CryptographicOperations.ZeroMemory(original); }
     }
 
     private async Task<string?> PlanCommandScope(string operation, JsonElement body, Guid subject, CancellationToken ct)

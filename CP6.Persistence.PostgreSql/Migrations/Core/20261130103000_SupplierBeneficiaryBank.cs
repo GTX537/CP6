@@ -107,6 +107,22 @@ public sealed class SupplierBeneficiaryBank : Migration
               AND a.grantee<>c.relowner AND a.privilege_type='SELECT'
           LOOP EXECUTE format('GRANT EXECUTE ON FUNCTION main_bp.lock_use_scope(uuid,text,boolean),
             main_bp.use_scope_held(uuid,text,boolean),main_bp.use_scope_key(uuid,text),cp6_fin_gl_v1.lock_bank_file(uuid,uuid) TO %I',r.rolname); END LOOP;
+          -- 只有能够追加正式 BP 资料版本的角色才能绑定。来源只读者不继承绑定写权。
+          REVOKE ALL ON cp6_bp_finance_ref_v1.links,cp6_bp_finance_ref_v1.guards FROM PUBLIC;
+          FOR r IN SELECT roles.rolname FROM pg_roles roles
+            WHERE NOT roles.rolsuper AND roles.rolname !~ '^pg_' AND
+              has_column_privilege(roles.oid,'main_bp.heads','revision','UPDATE') AND NOT EXISTS (
+                SELECT FROM unnest(ARRAY['tenant_id','legal_entity_key','bp_id','revision','row_version',
+                  'content_hash','protected_body','recorded_at']) AS required(col)
+                WHERE NOT has_column_privilege(roles.oid,'main_bp.profile_revisions',required.col,'INSERT'))
+          LOOP
+            EXECUTE format('GRANT USAGE ON SCHEMA cp6_bp_finance_ref_v1 TO %I',r.rolname);
+            EXECUTE format('GRANT SELECT (tenant_id,partner_id,bp_revision,field,ledger_id,owner,source_id,version,digest,purpose),
+              INSERT (tenant_id,partner_id,bp_revision,field,ledger_id,owner,source_id,version,digest,purpose)
+              ON cp6_bp_finance_ref_v1.links TO %I',r.rolname);
+            EXECUTE format('GRANT INSERT (tenant_id,ledger_id,revision), SELECT (tenant_id,ledger_id,revision), UPDATE (revision)
+              ON cp6_bp_finance_ref_v1.guards TO %I',r.rolname);
+          END LOOP;
         END $bank$;
         DO $qualification$ DECLARE rel regclass; cname text; condition text; BEGIN
           FOREACH rel IN ARRAY ARRAY['cp6_fin_mfg_v1.qualifications'::regclass,'cp6_fin_mfg_v1.qualification_decisions'::regclass] LOOP

@@ -470,14 +470,19 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         var allowed = new List<string>();
         void Add(string kind) { if (Can(frame.Actor, CommandActions[kind])) allowed.Add(kind); }
-        var mayReview = (masterKind != FinanceMasterRulesV1.Bank || CanReviewBank(frame.Actor)) && frame.Book.ProfessionalAvailable && Can(frame.Actor, "review") &&
-            await store.Qualification(frame.Id, frame.Actor.UserId, "review", ct) is not null;
+        var bank = masterKind == FinanceMasterRulesV1.Bank;
+        var review = Can(frame.Actor,"review");
+        var verify = bank && Can(frame.Actor,"verify");
+        var qualification = frame.Book.ProfessionalAvailable && (!bank || CanReviewBank(frame.Actor)) && (review || verify)
+            ? await store.Qualification(frame.Id,frame.Actor.UserId,"review",ct) : null;
+        var qualified = ValidQualification(qualification,frame.Actor.UserId);
+        var mayReview = review && (bank ? qualified : qualification != null);
         var mayRelease = frame.Book.ProfessionalAvailable && Can(frame.Actor, "release") &&
             await store.Qualification(frame.Id, frame.Actor.UserId, "release", ct) is not null;
         if (subject.Root.ControlState == "RETIRED") return [];
         if (masterKind == FinanceMasterRulesV1.Bank && CanReviewBank(frame.Actor) && FieldAccess(frame.Actor,"BankVerification")==1)
         {
-            if (subject.Proposal.State == "DRAFT" && Can(frame.Actor,"verify") &&
+            if (subject.Proposal.State == "DRAFT" && verify && qualified &&
                 !subject.Proposal.Makers.Contains(frame.Actor.UserId)) allowed.Add("verify");
             if (Can(frame.Actor,"revoke-verification")) allowed.Add("revoke-verification");
         }

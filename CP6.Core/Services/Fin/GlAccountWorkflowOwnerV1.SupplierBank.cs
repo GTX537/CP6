@@ -55,6 +55,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 RequireOpenHead(subject,command.ExpectedHeads);
                 if (!(await Allowed(frame,subject,command.Kind=="restore" && command.DecisionId.HasValue,token)).Contains(command.Kind))
                     throw Error("BANK_ACTION_UNAVAILABLE",403);
+                if (command.Kind=="verify") await RequireQualification(frame,frame.Actor.UserId,"review",token);
             }
             RequireScopeRevision(frame,command.ExpectedScopeRevision);
             if (command.Content is { } d)
@@ -165,6 +166,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
         }
         RequireState(subject.Proposal,"DRAFT");
         if (subject.Proposal.Makers.Contains(frame.Actor.UserId)) throw Error("MAKER_CANNOT_VERIFY",403);
+        if (!frame.Book.ProfessionalAvailable) throw Error("PROFESSIONAL_QUALIFICATION_REQUIRED",403);
         await RequireQualification(frame,frame.Actor.UserId,"review",ct);
         await BankChain(frame,body,ct);
         await RequireBankFormat(frame,body,ct);

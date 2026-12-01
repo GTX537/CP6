@@ -41,11 +41,62 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               main_bp.relations,main_bp.use_writer_scopes,cp6_business_partner_identity_v1.heads,cp6_business_partner_identity_v1.versions,cp6_bp_finance_ref_v1.links,
               cp6_file_content_v1.contents,cp6_file_content_v1.heads,cp6_file_content_v1.events,
               cp6_file_content_v1.dispositions,cp6_file_content_v1.disposition_completions TO {login};
+
+            REVOKE INSERT,UPDATE,DELETE ON cp6_fin_mfg_v1.qualifications,cp6_fin_mfg_v1.qualification_decisions FROM {login};
+            CREATE ROLE {login}_bp LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
+            -- BP 确认主机使用原登录/审计设施，独立持有 BP 写权，财务和文件来源只读。
+            DO $bp$ DECLARE ns text; tbl text; BEGIN
+              FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' OR nspname='main_bp' LOOP
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {login}_bp',ns);
+                IF ns='cp6_bp_finance_ref_v1' THEN CONTINUE; END IF;
+                EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {login}_bp',ns);
+                IF ns IN ('cp6_authentication_v1','cp6_audit_v1') THEN
+                  EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {login}_bp',ns);
+                  EXECUTE format('GRANT INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %I TO {login}_bp',ns);
+                  EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {login}_bp',ns);
+                END IF;
+              END LOOP;
+              FOR tbl IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND left(tablename,4)='Sys_' LOOP
+                EXECUTE format('GRANT INSERT,UPDATE,DELETE ON public.%I TO {login}_bp',tbl);
+              END LOOP;
+            END $bp$;
+            GRANT UPDATE (revision) ON cp6_platform_admin_guard_v1.root TO {login}_bp;
+            GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA cp6_platform_admin_guard_v1 TO {login}_bp;
+            CREATE ROLE {login}_qual LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
+            GRANT {login} TO {login}_qual;
+            GRANT INSERT,UPDATE ON cp6_fin_mfg_v1.qualifications TO {login}_qual;
+            GRANT INSERT ON cp6_fin_mfg_v1.qualification_decisions TO {login}_qual;
+            GRANT INSERT ON main_bp.previews,main_bp.normalized_identity,main_bp.relations,main_bp.audit,main_bp.state_history,
+              main_bp.commands,cp6_business_partner_identity_v1.heads,cp6_business_partner_identity_v1.versions TO {login}_bp;
+            GRANT UPDATE ON main_bp.normalized_identity, main_bp.relations,cp6_business_partner_identity_v1.heads TO {login}_bp;
+            GRANT INSERT (tenant_id,legal_entity_key,bp_id,revision,row_version,content_hash,protected_body,recorded_at)
+              ON main_bp.profile_revisions TO {login}_bp;
+            GRANT UPDATE (revision,registration) ON main_bp.heads TO {login}_bp;
+            GRANT UPDATE (revision) ON main_bp.scopes TO {login}_bp;
+            GRANT UPDATE (base_cd) ON main_bp.bases,main_bp.base_grants TO {login}_bp;
+            GRANT UPDATE (code) ON main_bp.option_values TO {login}_bp;
+            GRANT UPDATE (used_command) ON main_bp.previews TO {login}_bp;
+            GRANT USAGE ON ALL SEQUENCES IN SCHEMA main_bp,cp6_business_partner_identity_v1 TO {login}_bp;
+            GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA main_bp,cp6_business_partner_identity_v1 TO {login}_bp;
+            GRANT UPDATE ON public."T_WebBusinessPartner" TO {login}_bp;
+            GRANT UPDATE ("BaseCd") ON public."M_Base" TO {login}_bp;
             """,cn);
         await setup.ExecuteNonQueryAsync();
         await h.Db.GetService<IMigrator>().MigrateAsync("20261130103000_SupplierBeneficiaryBank");
         await using var check = new NpgsqlCommand("""
-            SELECT has_function_privilege(@login,'main_bp.lock_use_scope(uuid,text,boolean)','EXECUTE')
+            SELECT NOT EXISTS(SELECT FROM pg_roles WHERE rolname=@login || '_bp' AND (rolsuper OR rolbypassrls))
+              AND NOT has_column_privilege(@login,'cp6_bp_finance_ref_v1.links','bp_revision','INSERT')
+              AND has_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','bp_revision','INSERT')
+              AND has_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.guards','revision','UPDATE')
+              AND NOT has_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.guards','ledger_id','UPDATE')
+              AND NOT has_any_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','UPDATE')
+              AND NOT has_table_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','DELETE,TRUNCATE')
+              AND NOT has_table_privilege(@login || '_bp','cp6_fin_gl_v1.bank_secrets','INSERT,UPDATE,DELETE')
+              AND NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                WHERE c.oid IN ('cp6_bp_finance_ref_v1.guards'::regclass,'cp6_bp_finance_ref_v1.links'::regclass) AND a.grantee=0)
+              AND NOT has_table_privilege(@login,'cp6_fin_mfg_v1.qualifications','INSERT,UPDATE,DELETE')
+              AND NOT has_table_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','INSERT')
+              AND has_function_privilege(@login,'main_bp.lock_use_scope(uuid,text,boolean)','EXECUTE')
               AND has_function_privilege(@login,'main_bp.use_scope_held(uuid,text,boolean)','EXECUTE')
               AND has_function_privilege(@login,'main_bp.use_scope_key(uuid,text)','EXECUTE')
               AND has_function_privilege(@login,'cp6_fin_gl_v1.lock_bank_file(uuid,uuid)','EXECUTE')
@@ -60,6 +111,47 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         check.Parameters.AddWithValue("login",login);
         Assert.Equal(true,await check.ExecuteScalarAsync());
         return new NpgsqlConnectionStringBuilder(cn.ConnectionString){Username=login,Password=password}.ConnectionString;
+    }
+
+    private static async Task CheckBindingRetry(Harness h, AuthenticationApiProcess writer, Dictionary<string,string> editor,
+        WorkspaceResponse preview,string login,Guid supplier,Guid ledger,Guid context)
+    {
+        var key=Guid.NewGuid();
+        var reference=preview.Body.GetProperty("reference");
+        var previewId=reference.GetProperty("previewId").GetGuid();
+        Task<WorkspaceResponse> Confirm(int status) => WorkspaceCall(writer,editor,"/profile-apply",HttpMethod.Post,
+            new { preview=reference },preview.ETag,key,status,financeContext:context);
+        Task<long> Guard() => h.Db.Database.SqlQuery<long>($"""
+            SELECT COALESCE((SELECT revision FROM cp6_bp_finance_ref_v1.guards WHERE tenant_id={h.Tenant} AND ledger_id={ledger}),0) AS "Value"
+            """).SingleAsync();
+        Task<bool> Matches(int added) => h.Db.Database.SqlQuery<bool>($"""
+            SELECT (SELECT revision FROM main_bp.heads WHERE tenant_id={h.Tenant} AND bp_id={supplier})=1+{added}
+              AND (SELECT count(*) FROM cp6_bp_finance_ref_v1.links WHERE tenant_id={h.Tenant} AND partner_id={supplier})={added}
+              AND (SELECT count(*) FROM main_bp.commands WHERE tenant_id={h.Tenant} AND command_id={key})={added}
+              AND (SELECT used_command IS NOT DISTINCT FROM CASE WHEN {added}=1 THEN {key} ELSE NULL END
+                FROM main_bp.previews WHERE tenant_id={h.Tenant} AND preview_id={previewId}) AS "Value"
+            """).SingleAsync();
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE public.sim_binding_attempt;
+            CREATE FUNCTION public.sim_binding_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN IF nextval('public.sim_binding_attempt')<=4 THEN
+                RAISE EXCEPTION '模拟绑定提交序列化中止' USING ERRCODE='40001'; END IF; RETURN NEW; END $$;
+            CREATE CONSTRAINT TRIGGER sim_binding_abort AFTER INSERT ON cp6_bp_finance_ref_v1.links
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sim_binding_abort()
+            """);
+        await h.Db.Database.ExecuteSqlRawAsync("GRANT USAGE ON SEQUENCE public.sim_binding_attempt TO "+new NpgsqlCommandBuilder().QuoteIdentifier(login));
+        var before=await Guard();
+        var exhausted=await Confirm(503);
+        Assert.Contains("TECHNICAL_RETRY",exhausted.Body.GetRawText());
+        Assert.True(await Matches(0));
+        Assert.Equal(before,await Guard());
+        var success=await Confirm(200);
+        var replay=await Confirm(200);
+        Assert.True(replay.Body.GetProperty("replayed").GetBoolean());
+        Assert.Equal(success.Body.GetProperty("receipt").GetRawText(),replay.Body.GetProperty("receipt").GetRawText());
+        Assert.True(await Matches(1));
+        Assert.Equal(before+1,await Guard());
+        Assert.Equal(5,await h.Db.Database.SqlQueryRaw<long>("""SELECT last_value AS "Value" FROM public.sim_binding_attempt""").SingleAsync());
     }
 
     private static object BankDraft(Guid supplier,Guid payee,string? account,Guid? verification=null,DateOnly? from=null,DateOnly? until=null)
@@ -120,6 +212,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await files.UploadAsync(upload,new MemoryStream(bytes));
         var file=new BankFileEvidenceV1(upload.FileId,1,upload.Digest);
         var runtime=await UpgradeBank(h);
+        await GrantLegacyAuthorityAction(h,"fin-cost","qualification-admin");
         Assert.Equal(own.GlAccountId,(await h.Db.BankAccounts.AsNoTracking().SingleAsync(b=>b.Id==own.Id)).GlAccountId);
         var downloaded = await files.DownloadAsync(upload.FileId,"1",upload.Digest);
         Assert.True(bytes.SequenceEqual(downloaded.Bytes));
@@ -159,10 +252,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             payee=await Partner("SIM-BANK-P",["Payment"],[]);
         }
         await EnablePartnerUse(h.Db,h.Tenant,"SIM-LEGAL");
+        var checkerPassword=Guid.NewGuid().ToString("N")+"aA1!";
+        var checkerHash=new CP6.Core.Services.Sys.BCryptPasswordHasher(4).Hash(checkerPassword);
+        await h.Db.Sys_Users.Where(user=>user.Id==actors.Checker).ExecuteUpdateAsync(s=>s.SetProperty(user=>user.Password,checkerHash));
         await using var host=await AuthenticationApiProcess.Start(runtime,GlHostSettings());
         var cookiesMaker=await Login(host,h);
         var maker=new GlClient(host,cookiesMaker,BankRoute);
-        var reviewer=new GlClient(host,await Login(host,"gl-checker-bank","Price1!Password",h.Tenant.ToString("N")),BankRoute);
+        var reviewer=new GlClient(host,await Login(host,"gl-checker-bank",checkerPassword,h.Tenant.ToString("N")),BankRoute);
         await maker.AuthenticateBook();
         await reviewer.AuthenticateBook();
         Assert.True((await maker.Read("/partners")).GetProperty("partners").GetArrayLength()>=2);
@@ -203,6 +299,36 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var created=await maker.Write("/commands/sealed",sealedCommand);
         var root=created.GetProperty("rootId").GetGuid();
         Masked(created,number);
+        var qualificationConnection = new NpgsqlConnectionStringBuilder(runtime);
+        qualificationConnection.Username += "_qual";
+        await using (var qualHost = await AuthenticationApiProcess.Start(qualificationConnection.ConnectionString,GlHostSettings()))
+        {
+            var administrator = new GlClient(qualHost, await Login(qualHost,h), BankRoute);
+            await administrator.AuthenticateBook();
+            const string route = "api/fin/cost/owner-v1/qualifications";
+            foreach (var purpose in new[]{"supplier-bank-review","supplier-bank-release"})
+            {
+                var original=await h.Db.Database.SqlQuery<Guid>($"""
+                    SELECT qualification_id AS "Value" FROM cp6_fin_mfg_v1.qualifications
+                    WHERE tenant_id={h.Tenant} AND ledger_id={actors.Ledger} AND subject_id={actors.Checker} AND action={purpose}
+                    """).SingleAsync();
+                var qualRevoke=new ManufacturingQualificationCommandV1(Guid.NewGuid(),actors.Checker,purpose,false,original,null,
+                    "模拟资格依据","前滚后撤销");
+                await administrator.Write(route,qualRevoke);
+                if (purpose=="supplier-bank-review")
+                {
+                    var actions=(await reviewer.Head(root)).GetProperty("allowedActions").EnumerateArray();
+                    Assert.DoesNotContain(actions,x=>x.GetString()=="verify");
+                    var denied=JsonSerializer.SerializeToNode(GlInput(await reviewer.Head(root),"verify",root))!.AsObject();
+                    denied["evidence"]=JsonSerializer.SerializeToNode(file,BpFinanceJson);
+                    await GlReject(reviewer,"/commands/seal",denied,HttpStatusCode.Forbidden,"BANK_ACTION_UNAVAILABLE");
+                    await GlReject(reviewer,"/commands",denied,HttpStatusCode.Forbidden,"PROFESSIONAL_QUALIFICATION_REQUIRED");
+                }
+                await administrator.Write(route,new ManufacturingQualificationCommandV1(Guid.NewGuid(),actors.Checker,purpose,
+                    true,original,DateTimeOffset.UtcNow.AddHours(1),"模拟资格依据","前滚后重授"));
+            }
+        }
+
         Assert.Equal(2,await h.Db.Database.SqlQueryRaw<long>("""SELECT last_value AS "Value" FROM public.sim_bank_attempt""").SingleAsync());
         Assert.Equal(1,await h.Db.Database.SqlQuery<long>($"""SELECT count(*) AS "Value" FROM cp6_fin_gl_v1.bank_secrets WHERE tenant_id={h.Tenant}""").SingleAsync());
         var originalCipher=await h.Db.Database.SqlQuery<byte[]>($"""
@@ -294,20 +420,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(doc.RootElement.GetProperty("accountNumber").GetString()==number,"原版秘密不符");
         }
         var reference=observed.GetProperty("reference").Deserialize<BusinessPartnerFinanceSourceRefV1>(BpFinanceJson)!;
-        await using (var bpWriter=await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,GlHostSettings()))
+        var bpConnection=new NpgsqlConnectionStringBuilder(runtime);
+        bpConnection.Username += "_bp";
+        await using (var bpWriter=await AuthenticationApiProcess.Start(bpConnection.ConnectionString,GlHostSettings()))
         {
             var editor=await Login(bpWriter,h);
             var change=new {bpId=supplier,expectedRevision="1",changes=Array.Empty<object>(),relationChanges=Array.Empty<object>(),
                 financeLinkChanges=new[] {new {kind="PAYMENT_BANK",reference}},reason="模拟绑定准确付款银行原件"};
             var preview=await WorkspaceCall(bpWriter,editor,"/profile-previews",HttpMethod.Post,change,financeContext:maker.Context);
             Assert.True(preview.Body.GetProperty("canApply").GetBoolean(),"正式 BP 预览拒绝本版付款银行");
-            await ApplyWorkspace(bpWriter,editor,preview,Guid.NewGuid(),path:"/profile-apply",financeContext:maker.Context);
+            await CheckBindingRetry(h,bpWriter,editor,preview,bpConnection.Username!,supplier,actors.Ledger,maker.Context);
         }
         var mapped=await FinanceReference(host,cookiesMaker,supplier,BusinessPartnerFinanceReferenceReader.PaymentBank,maker.Context);
         Assert.Equal(reference,mapped.Reference);
         Assert.True(mapped.Enabled);
         Assert.Equal("****",mapped.MaskedAccount);
         Assert.False(mapped.IsExecutionPermit);
+        await h.Db.Database.ExecuteSqlRawAsync("ALTER TABLE cp6_fin_gl_v1.timelines RENAME TO sim_unavailable_timelines");
+        var unavailable=await FinanceReference(host,cookiesMaker,supplier,BusinessPartnerFinanceReferenceReader.PaymentBank,maker.Context);
+        Assert.Equal("UNPROVEN",unavailable.Availability);
+        Assert.Null(unavailable.Reference);
+        Assert.Null(unavailable.MaskedAccount);
+        await h.Db.Database.ExecuteSqlRawAsync("ALTER TABLE cp6_fin_gl_v1.sim_unavailable_timelines RENAME TO timelines");
         var finMenu=await h.Db.Sys_Menus.SingleAsync(m=>m.MenuKey=="fin-account");
         await h.Db.Sys_RoleActions.Where(a=>a.RoleId==72 && a.MenuId==finMenu.MenuId && a.ActionCode=="bank-view").ExecuteDeleteAsync();
         var deniedMap=await FinanceReference(host,cookiesMaker,supplier,BusinessPartnerFinanceReferenceReader.PaymentBank,maker.Context);
