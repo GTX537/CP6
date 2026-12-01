@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-12 工程基线冻结、后继与准确发布委托](../development/evidence/WP05-12/DELIVERY.md)（DONE），核对时间 `2026-12-01T05:19:35.927652+00:00`。
+- [WP11-03 供应商受益银行版本与秘密披露](../development/evidence/WP11-03/DELIVERY.md)（DONE），核对时间 `2026-12-01T05:49:15.767017+00:00`。
 
 ### 已关闭目标
 

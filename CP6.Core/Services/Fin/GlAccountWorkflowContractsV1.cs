@@ -30,7 +30,13 @@ public sealed record GlTemplatePreviewInputV1(long ExpectedScopeRevision, bool S
 
 public sealed record GlReceiptV1(Guid OperationRef, string Kind, long ScopeRevision, Guid? RootId, Guid? ProposalId,
     Guid? VersionId, Guid? DecisionId, Guid? ReleaseId, string? ControlState, Guid[]? RootIds = null, GlDraftReferenceV1[]? Drafts = null, string? ErrorCode = null, int? ErrorStatus = null,
-    GlHeadsV1? Heads = null, GlTimelineReferenceV1? TimelineReference = null);
+    GlHeadsV1? Heads = null, GlTimelineReferenceV1? TimelineReference = null)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BankVerificationId { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public BankDependencyControlsV1? BankControls { get; init; }
+}
 public sealed record GlDraftReferenceV1(Guid RootId, Guid ProposalId, Guid VersionId);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -53,7 +59,11 @@ internal sealed record GlDecisionV1(Guid Id, string Kind, Guid Reviewer, GlQuali
     bool? Activate, string Reason, DateTimeOffset AppliedAt, GlTimelineReferenceV1? TimelineSubject = null);
 internal sealed record GlReleasePlanV1(Guid RootId, GlHeadsV1 Heads, long ScopeRevision, Guid PolicyRevision, DateOnly BusinessDate,
     string GraphIdentity, Guid DecisionId, Guid VersionId, string Digest, Guid ReleaseId,
-    GlTimelineSegmentV1[] Segments, GlTimelineSegmentV1[] Superseded, bool Activate, bool CanApply);
+    GlTimelineSegmentV1[] Segments, GlTimelineSegmentV1[] Superseded, bool Activate, bool CanApply)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public BankSourceWitnessV1? BankSourceWitness { get; init; }
+}
 internal sealed record GlPreparedDraftV1(Guid RootId, string Code, IFinanceMasterContentV1 Content);
 internal sealed record GlTemplatePlanV1(long ScopeRevision, Guid PolicyRevision, DateOnly BusinessDate,
     GlPreparedDraftV1[] Drafts, Guid[]? LegacyIds, string? LegacyDigest);

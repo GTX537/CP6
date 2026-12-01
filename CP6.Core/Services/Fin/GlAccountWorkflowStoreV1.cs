@@ -102,7 +102,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db, string kind = Fina
             INSERT INTO cp6_fin_gl_v1.roots(tenant_id,ledger_id,id,code,master_kind)
             VALUES ({Tenant},{ledger},{root},{code},{kind}) ON CONFLICT(tenant_id,ledger_id,master_kind,code) DO NOTHING
             """, ct);
-        if (count != 1) throw Error("CODE_CONFLICT");
+        if (count != 1) throw Error(kind == FinanceMasterRulesV1.Bank ? "DUPLICATE_REQUIRES_AUTHORIZED_REVIEW" : "CODE_CONFLICT");
     }
 
     internal async Task WriteRoot(Guid ledger, GlRootV1 previous, GlRootV1 next, CancellationToken ct)
@@ -312,6 +312,7 @@ internal sealed class GlAccountWorkflowStoreV1(CP6Context db, string kind = Fina
         {
             FinanceMasterRulesV1.Tax => "finance.tax-code.refresh.v1",
             FinanceMasterRulesV1.Center => "finance.cost-center.refresh.v1",
+            FinanceMasterRulesV1.Bank => "finance.supplier-bank.refresh.v1",
             _ => "finance.gl-account.refresh.v1"
         };
         Applied(await db.Database.ExecuteSqlInterpolatedAsync($"""

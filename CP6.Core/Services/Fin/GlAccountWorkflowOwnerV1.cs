@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Microsoft.AspNetCore.DataProtection;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
@@ -17,16 +18,18 @@ public sealed partial class GlAccountWorkflowOwnerV1
     private readonly IamAdministrationV1 iam;
     private readonly ManufacturingFinanceScopeV1 scope;
     private readonly OperationsOwnerV1? operations;
+    private readonly IDataProtectionProvider? bankProtection;
     private readonly string masterKind;
     private readonly GlAccountWorkflowStoreV1 store;
     private readonly MainOwnerOperationJournalV1 journal;
 
-    public GlAccountWorkflowOwnerV1(CP6Context db, IamAdministrationV1 iam, ManufacturingFinanceScopeV1 scope, OperationsOwnerV1? operations = null)
-        : this(db, iam, scope, operations, FinanceMasterRulesV1.Gl) { }
+    public GlAccountWorkflowOwnerV1(CP6Context db, IamAdministrationV1 iam, ManufacturingFinanceScopeV1 scope, OperationsOwnerV1? operations = null, IDataProtectionProvider? protection = null)
+        : this(db, iam, scope, operations, FinanceMasterRulesV1.Gl, protection) { }
 
     private GlAccountWorkflowOwnerV1(CP6Context db, IamAdministrationV1 iam, ManufacturingFinanceScopeV1 scope,
-        OperationsOwnerV1? operations, string kind)
+        OperationsOwnerV1? operations, string kind, IDataProtectionProvider? protection = null)
     {
+        bankProtection = protection;
         this.db = db;
         this.iam = iam;
         this.scope = scope;
@@ -38,6 +41,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
 
     public GlAccountWorkflowOwnerV1 ForProfessional(string kind) => kind switch
     {
+        "bank" => new(db, iam, scope, operations, FinanceMasterRulesV1.Bank, bankProtection),
         "tax" => new(db, iam, scope, operations, FinanceMasterRulesV1.Tax),
         "center" => new(db, iam, scope, operations, FinanceMasterRulesV1.Center),
         _ => throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404)
@@ -64,10 +68,13 @@ public sealed partial class GlAccountWorkflowOwnerV1
     private string ActionPrefix => Resource + ":" + FinanceMasterRulesV1.ActionPrefix(masterKind);
     private IReadOnlyList<FieldRegistry.Field> ContentFields => FinanceMasterRulesV1.Fields(masterKind);
     public static FieldRegistry.Field[] RegisteredFields => Fields.Concat(FinanceMasterRulesV1.TaxFields)
-        .Concat(FinanceMasterRulesV1.CenterFields).DistinctBy(field => field.Name).ToArray();
+        .Concat(FinanceMasterRulesV1.CenterFields).Concat(FinanceMasterRulesV1.BankFields)
+        .Append(new FieldRegistry.Field("BankSecret","银行秘密")).Append(new FieldRegistry.Field("BankVerification","银行核验原件")).DistinctBy(field => field.Name).ToArray();
 
     private sealed record Frame(UserPermissionContext Actor, Ledger Ledger, GlBookV1 Book)
     {
+        internal OperationsAccessV1? BankPartnerAccess { get; set; }
+        internal SupplierBankCommandV1? BankCommand { get; set; }
         internal Guid Id => Ledger.Id;
         internal string JournalOwner => "Main.Fin.GlAccount.v1/" + Id.ToString("N");
         internal List<Func<CancellationToken, Task>> FinalChecks { get; } = [];
@@ -82,6 +89,12 @@ public sealed partial class GlAccountWorkflowOwnerV1
         => Run(current, async (actor, token) =>
         {
             RequireAction(actor, "view");
+            OperationsAccessV1? bankAccess=null;
+            if (masterKind==FinanceMasterRulesV1.Bank)
+            {
+                RequireDisclosure(actor);
+                bankAccess=await BankDirectoryAccess(actor.UserId,token);
+            }
             var choices = new List<object>();
             foreach (var ledger in await scope.ListAsync(actor.UserId, token))
             {
@@ -92,6 +105,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
             }
             var actions = CommandActions.Values.Append("view").Append("history").Distinct().Where(action => Can(actor, action)).Select(action => ActionPrefix + action).Order(StringComparer.Ordinal);
             var fields = ContentFields.ToDictionary(field => field.Name, field => FieldAccess(actor, field.Name), StringComparer.Ordinal);
+            if (bankAccess!=null) await operations!.ValidateFinalAuthorityAsync(bankAccess,actor.UserId,token);
             return new { choices, actions, fields };
         }, ct);
 
@@ -140,7 +154,22 @@ public sealed partial class GlAccountWorkflowOwnerV1
         {
             RequireOriginalRead(frame.Actor, "WITHHELD");
             _ = await store.Root(frame.Id, root, token);
-            return await store.Revisions(frame.Id, root, token);
+            var revisions = await store.Revisions(frame.Id, root, token);
+            if (masterKind == FinanceMasterRulesV1.Bank)
+            {
+                var visible = new List<GlAccountWorkflowStoreV1.RevisionRow>();
+                foreach (var revision in revisions)
+                {
+                    var prior = await store.History(frame.Id,root,revision.ProposalId,revision.Revision,token);
+                    var version = await store.Version(frame.Id,root,prior.VersionId,token);
+                    try { await RequireBankObjects(frame,(SupplierBankVersionV1)version.Content,token); }
+                    catch (OrderPriceCorrectionException error) when (error.Status == 404) { continue; }
+                    visible.Add(revision);
+                }
+                if (visible.Count==0) throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+                return visible;
+            }
+            return revisions;
         }, ct);
 
     public Task<object> Detail(Guid context, Guid root, Func<CancellationToken, Task<Guid>> current, CancellationToken ct)
@@ -201,7 +230,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
             if (entry is null)
                 return new { kind = "NOT_OBSERVED", operationRef = operation, asOf = DateTimeOffset.UtcNow,
                     mayRetryOriginal = true, provesPermanentNoEffect = false };
-            return Receipt(frame, entry);
+            var receipt = Receipt(frame, entry);
+            await RequireBankReceiptAccess(frame,receipt,token);
+            return receipt;
         }, ct);
 
     public Task<object> Role(Guid context, string role, DateOnly? date, Func<CancellationToken, Task<Guid>> current, CancellationToken ct)
@@ -235,23 +266,33 @@ public sealed partial class GlAccountWorkflowOwnerV1
         }, ct);
 
     public Task<object> Execute(Guid context, GlCommandV1 command, Func<CancellationToken, Task<Guid>> current, CancellationToken ct)
+        => ExecuteCore(context, command, null, current, ct);
+
+    private Task<object> ExecuteCore(Guid context, GlCommandV1 command, SupplierBankCommandV1? bank,
+        Func<CancellationToken, Task<Guid>> current, CancellationToken ct)
         => With(context, current, async (frame, token) =>
         {
+            frame.BankCommand = bank;
             ValidateCommand(command);
             if (masterKind != FinanceMasterRulesV1.Gl && command.Kind == "import-template")
                 throw Error("INVALID_INPUT",422);
-            var input = MainOwnerOperationJournalV1.Encode(command);
+            var input = bank is null ? MainOwnerOperationJournalV1.Encode(command) : MainOwnerOperationJournalV1.Encode(bank);
+            var protector = bank is null ? null : BankProtector(frame, "command", command.OperationRef);
             if (await journal.Read(frame.JournalOwner, command.OperationRef, token) is { } original)
             {
                 RequireOriginalRead(frame.Actor, "RECEIPT_WITHHELD");
                 var receipt = Receipt(frame, original);
-                if (!MainOwnerOperationJournalV1.Matches(original, input)) throw Error("OPERATION_INPUT_CONFLICT");
+                await RequireBankReceiptAccess(frame,receipt,token);
+                var matches = protector is null ? MainOwnerOperationJournalV1.Matches(original, input)
+                    : original.Input != null && protector.Unprotect(original.Input).AsSpan().SequenceEqual(input);
+                if (!matches) throw Error("OPERATION_INPUT_CONFLICT");
                 return receipt;
             }
 
             RequireAction(frame.Actor, "view");
-            RequireAction(frame.Actor, CommandActions[command.Kind]);
+            RequireAction(frame.Actor, BankProofAction(command.Kind) ? command.Kind : CommandActions[command.Kind]);
             RequireDisclosure(frame.Actor);
+            if (protector != null) input = protector.Protect(input);
             var result = await Decide(frame, command, token);
             var objects = result.RootIds ?? (result.RootId.HasValue ? [result.RootId.Value] : []);
             var audit = new AuditEvidenceV1(masterKind == FinanceMasterRulesV1.Gl ? "FIN_GL_OWNER_UTC" : "FIN_" + masterKind + "_UTC", "REQUIRED_AUDIT", "USER", frame.Actor.UserId,
@@ -320,7 +361,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 var result = await body(actor, token);
                 if (await current(token) != actor.UserId) throw Error("REAUTH_REQUIRED", 401);
                 return result;
-            }, ct, masterKind == FinanceMasterRulesV1.Center
+            }, ct, masterKind is FinanceMasterRulesV1.Center or FinanceMasterRulesV1.Bank
                 ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted);
         }
         catch (IamAdministrationExceptionV1 error) { throw Error(error.Message, error.Status); }
@@ -404,10 +445,12 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (frame.Book.ScopeRevision != expected) throw Error("STALE", 412);
     }
 
+    private bool BankProofAction(string kind) => masterKind == FinanceMasterRulesV1.Bank && kind is "verify" or "revoke-verification";
+
     private void ValidateCommand(GlCommandV1 cmd)
     {
         if (masterKind != FinanceMasterRulesV1.Gl && cmd.Kind == "import-template") throw Error("GL_COMMAND_INVALID", 400);
-        if (cmd.OperationRef == Guid.Empty || cmd.Kind is null || !CommandActions.ContainsKey(cmd.Kind) ||
+        if (cmd.OperationRef == Guid.Empty || cmd.Kind is null || (!CommandActions.ContainsKey(cmd.Kind) && !BankProofAction(cmd.Kind)) ||
             cmd.ExpectedScopeRevision <= 0 || string.IsNullOrWhiteSpace(cmd.Reason) || cmd.Reason.Length > 256 ||
             cmd.Reason.Any(char.IsControl))
             throw Error("GL_COMMAND_INVALID", 400);
@@ -427,11 +470,22 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         var allowed = new List<string>();
         void Add(string kind) { if (Can(frame.Actor, CommandActions[kind])) allowed.Add(kind); }
-        var mayReview = frame.Book.ProfessionalAvailable && Can(frame.Actor, "review") &&
-            await store.Qualification(frame.Id, frame.Actor.UserId, "review", ct) is not null;
+        var bank = masterKind == FinanceMasterRulesV1.Bank;
+        var review = Can(frame.Actor,"review");
+        var verify = bank && Can(frame.Actor,"verify");
+        var qualification = frame.Book.ProfessionalAvailable && (!bank || CanReviewBank(frame.Actor)) && (review || verify)
+            ? await store.Qualification(frame.Id,frame.Actor.UserId,"review",ct) : null;
+        var qualified = ValidQualification(qualification,frame.Actor.UserId);
+        var mayReview = review && (bank ? qualified : qualification != null);
         var mayRelease = frame.Book.ProfessionalAvailable && Can(frame.Actor, "release") &&
             await store.Qualification(frame.Id, frame.Actor.UserId, "release", ct) is not null;
         if (subject.Root.ControlState == "RETIRED") return [];
+        if (masterKind == FinanceMasterRulesV1.Bank && CanReviewBank(frame.Actor) && FieldAccess(frame.Actor,"BankVerification")==1)
+        {
+            if (subject.Proposal.State == "DRAFT" && verify && qualified &&
+                !subject.Proposal.Makers.Contains(frame.Actor.UserId)) allowed.Add("verify");
+            if (Can(frame.Actor,"revoke-verification")) allowed.Add("revoke-verification");
+        }
         switch (subject.Proposal.State)
         {
             case "DRAFT": case "REJECTED":
