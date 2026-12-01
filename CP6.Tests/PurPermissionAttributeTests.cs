@@ -2,7 +2,15 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using CP6.Core.Auth;
 using CP6.WebApi.Controllers.Pur;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ActionConstraints;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using HttpIdentity = (string Verb, string Template);
 
 namespace CP6.Tests;
 
@@ -63,13 +71,72 @@ public class PurPermissionAttributeTests
             .OrderBy(t => t.Name);
 
     // 新命令、原件和专业服务读采用同事务 Owner。未登记的新出口仍由反射门拒绝。
-    private static readonly HashSet<string> OwnerGuardedActions = new(StringComparer.Ordinal)
+    private static readonly HashSet<HttpIdentity> OwnerGuardedEndpoints = new()
     {
-        "PrSourceController.Options", "PrSourceController.Lookup", "PrSourceController.Resolve",
-        "PrSourceController.Create", "PrSourceController.Original", "PrSourceController.Draft",
-        "PrSourceController.Receive", "PrSourceController.PlanOriginal", "PrSourceController.Allocation",
-        "PrSourceController.Registry", "PrSourceController.SourceState"
+        ("GET", "/api/pur/pr/v1/options"),
+        ("GET", "/api/pur/pr/v1/lookups/manual-create"),
+        ("POST", "/api/pur/pr/v1/manual-source-authority/resolve"),
+        ("POST", "/api/pur/pr/v1/requests"),
+        ("GET", "/api/pur/pr/v1/commands/{commandId:guid}"),
+        ("GET", "/api/pur/pr/v1/requests/{prId:guid}"),
+        ("POST", "/internal/pur/pr/v1/plan-intakes"),
+        ("GET", "/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}"),
+        ("POST", "/internal/pur/pr/v1/plan-intakes/by-source-allocation"),
+        ("POST", "/internal/pur/pr/v1/source-registry"),
+        ("GET", "/internal/pur/pr/v1/requests/{prId:guid}/source-state")
     };
+
+    private static readonly HashSet<HttpIdentity> AnonymousMachineEndpoints = new()
+    {
+        ("POST", "/internal/pur/pr/v1/plan-intakes"),
+        ("GET", "/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}"),
+        ("POST", "/internal/pur/pr/v1/plan-intakes/by-source-allocation"),
+        ("POST", "/internal/pur/pr/v1/source-registry"),
+        ("GET", "/internal/pur/pr/v1/requests/{prId:guid}/source-state")
+    };
+
+    private sealed record HttpEndpoint(MethodInfo Method, HttpIdentity Identity, bool AllowsAnonymous, bool InApiExplorer);
+
+    private sealed class OnlyController(Type controller) : IApplicationFeatureProvider<ControllerFeature>
+    {
+        public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature) =>
+            feature.Controllers.Add(controller.GetTypeInfo());
+    }
+
+    private static HttpEndpoint[] HttpEndpoints(Type controller)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddControllers().ConfigureApplicationPartManager(manager =>
+        {
+            manager.ApplicationParts.Clear();
+            manager.FeatureProviders.Add(new OnlyController(controller));
+        });
+        using var provider = services.BuildServiceProvider();
+        var visibleActions = provider.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items
+            .SelectMany(group => group.Items)
+            .Select(description => description.ActionDescriptor.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var actions = provider.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items;
+
+        // 由 MVC 合并控制器与动作路由、展开令牌，并为同一方法的每个 HTTP 选择器生成动作描述。
+        return actions.OfType<ControllerActionDescriptor>().SelectMany(action =>
+        {
+            var template = "/" + (action.AttributeRouteInfo?.Template ?? "<未声明属性路由>");
+            var verbs = action.ActionConstraints?.OfType<HttpMethodActionConstraint>()
+                .SelectMany(constraint => constraint.HttpMethods).Distinct(StringComparer.OrdinalIgnoreCase) ?? [];
+            var anonymous = action.EndpointMetadata.OfType<IAllowAnonymous>().Any();
+            return verbs.DefaultIfEmpty("*").Select(verb =>
+                new HttpEndpoint(action.MethodInfo, (verb.ToUpperInvariant(), template), anonymous, visibleActions.Contains(action.Id)));
+        }).ToArray();
+    }
+
+    private static void AssertHttpEndpoints(HashSet<HttpIdentity> expected, IEnumerable<HttpIdentity> identities)
+    {
+        var actual = identities.ToArray();
+        Assert.True(expected.SetEquals(actual),
+            $"缺少端点 {string.Join(", ", expected.Except(actual))}。未登记端点 {string.Join(", ", actual.Except(expected))}。");
+        Assert.Equal(expected.Count, actual.Length);
+    }
 
     private static IEnumerable<MethodInfo> ActionMethods(Type t) =>
         t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
@@ -101,11 +168,41 @@ public class PurPermissionAttributeTests
         // 当前扫描面包含八个原控制器和一个拥有事务内授权的来源控制器。
         Assert.Equal(9, PurControllers.Count());
         var source = typeof(PrSourceController);
-        Assert.True(OwnerGuardedActions.SetEquals(ActionMethods(source).Where(m => IsGet(m) || IsMutating(m)).Select(m => Key(source,m))));
-        Assert.NotNull(source.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>());
-        string[] machines = ["Allocation","PlanOriginal","Receive","Registry","SourceState"];
-        Assert.Equal(machines,ActionMethods(source).Where(m => m.GetCustomAttribute<Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute>() != null)
-            .Select(m => m.Name).Order(StringComparer.Ordinal));
+        var endpoints = HttpEndpoints(source);
+        AssertHttpEndpoints(OwnerGuardedEndpoints, endpoints.Select(endpoint => endpoint.Identity));
+        Assert.NotNull(source.GetCustomAttribute<AuthorizeAttribute>());
+        AssertHttpEndpoints(AnonymousMachineEndpoints, endpoints.Where(endpoint => endpoint.AllowsAnonymous).Select(endpoint => endpoint.Identity));
+        AssertHttpEndpoints(OwnerGuardedEndpoints.Except(AnonymousMachineEndpoints).ToHashSet(),
+            endpoints.Where(endpoint => endpoint.InApiExplorer).Select(endpoint => endpoint.Identity));
+    }
+
+    [Route("owner-test/[controller]")]
+    private sealed class RouteAliasProbeController : ControllerBase
+    {
+        [HttpPost("requests/{id:guid}")]
+        [HttpPatch("requests/alias")]
+        [AcceptVerbs("DELETE", "OPTIONS", Route = "requests/{id:guid}")]
+        public void Receive() { }
+    }
+
+    [Fact]
+    public void OwnerHttpIdentity_RejectsUnregisteredEndpointsOnSameMethod()
+    {
+        var endpoints = HttpEndpoints(typeof(RouteAliasProbeController));
+        Assert.All(endpoints, endpoint => Assert.Equal(nameof(RouteAliasProbeController.Receive), endpoint.Method.Name));
+
+        HttpIdentity original = ("POST", "/owner-test/RouteAliasProbe/requests/{id:guid}");
+        HashSet<HttpIdentity> added =
+        [
+            ("PATCH", "/owner-test/RouteAliasProbe/requests/alias"),
+            ("DELETE", "/owner-test/RouteAliasProbe/requests/{id:guid}"),
+            ("OPTIONS", "/owner-test/RouteAliasProbe/requests/{id:guid}")
+        ];
+        var actual = endpoints.Select(endpoint => endpoint.Identity).ToArray();
+        AssertHttpEndpoints([original, .. added], actual);
+        var failure = Assert.Throws<Xunit.Sdk.TrueException>(() => AssertHttpEndpoints([original], actual));
+        foreach (var identity in added)
+            Assert.Contains(identity.ToString(), failure.Message);
     }
 
     [Fact]
@@ -114,13 +211,15 @@ public class PurPermissionAttributeTests
         // 事务内 Owner 的入口由精确名单单独核对。旧写者继续逐个核对权限键。
         var offenders = new List<string>();
         var taggedCount = 0;
+        var ownerEndpoints = HttpEndpoints(typeof(PrSourceController)).ToLookup(endpoint => endpoint.Method, endpoint => endpoint.Identity);
 
         foreach (var c in PurControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
         {
             var key = Key(c, m);
             var perm = ReadPermission(m);
-            if (OwnerGuardedActions.Contains(key)) continue;
+            if (c == typeof(PrSourceController) && ownerEndpoints.Contains(m) && ownerEndpoints[m].All(OwnerGuardedEndpoints.Contains))
+                continue;
 
             if (perm == null)
             {

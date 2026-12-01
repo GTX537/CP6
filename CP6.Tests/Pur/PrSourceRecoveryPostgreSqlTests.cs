@@ -40,11 +40,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             o.TokenValidationParameters=new() {ValidIssuer=f.Caller.Issuer,ValidAudience="CP6.Services",IssuerSigningKey=signing,ClockSkew=TimeSpan.Zero};
         });
         await using var provider=services.BuildServiceProvider();
-        var jwt=new JwtSecurityToken(f.Caller.Issuer,"CP6.Services",[
-            new Claim("sub","service:"+f.Caller.Client),new Claim("client_id",f.Caller.Client),new Claim("scope","cp6.services"),
-            new Claim("tenant_id",h.Tenant.ToString("D")),new Claim("jti",f.Caller.Token.ToString("D"))],
-            DateTime.UtcNow.AddMinutes(-1),f.Caller.Expires.UtcDateTime,new SigningCredentials(signing,SecurityAlgorithms.HmacSha256));
-        var bearer="Bearer "+new JwtSecurityTokenHandler().WriteToken(jwt);
+        string Bearer(string tenantClaim,string tokenClaim)
+        {
+            var jwt = new JwtSecurityToken(f.Caller.Issuer,"CP6.Services",[
+                new Claim("sub","service:"+f.Caller.Client),new Claim("client_id",f.Caller.Client),new Claim("scope","cp6.services"),
+                new Claim("tenant_id",tenantClaim),new Claim("jti",tokenClaim)],
+                DateTime.UtcNow.AddMinutes(-1),f.Caller.Expires.UtcDateTime,new SigningCredentials(signing,SecurityAlgorithms.HmacSha256));
+            return "Bearer "+new JwtSecurityTokenHandler().WriteToken(jwt);
+        }
         async Task<IActionResult> Call(Func<PrSourceController,Task<IActionResult>> action,string? credential=null,Guid? hint=null)
         {
             await using var scope=provider.CreateAsyncScope();
@@ -54,17 +57,76 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if(hint!=null)context.Request.Headers["tenantid"]=hint.Value.ToString("D");
             return await action(new PrSourceController {ControllerContext=new(){HttpContext=context}});
         }
+        var tenant = h.Tenant.ToString("D");
+        var token = f.Caller.Token.ToString("D");
+        var bearer = Bearer(tenant,token);
+        var command = Guid.Parse(f.Plan.ConvertRequestId);
+        var allocation = Element(new { f.Plan.SourceAllocationRef, f.Plan.SourceAllocationRootKey, f.Plan.AllocationGeneration });
         Task<IActionResult> Receive(PrSourceController c)=>c.Receive(Element(f.Plan),default);
+        Task<IActionResult> ByRequest(PrSourceController c) => c.PlanOriginal(command,default);
+        Task<IActionResult> ByAllocation(PrSourceController c) => c.Allocation(allocation,default);
         Assert.Equal(401,Assert.IsType<ObjectResult>(await Call(Receive)).StatusCode);
         Assert.Equal(403,Assert.IsType<ObjectResult>(await Call(Receive,bearer,Guid.NewGuid())).StatusCode);
+        foreach (var (tenantClaim,tokenClaim) in new[]
+        {
+            (NonCanonical(tenant),token), (h.Tenant.ToString("B"),token), (h.Tenant.ToString("N"),token),
+            (tenant,NonCanonical(token)), (tenant,f.Caller.Token.ToString("B")), (tenant,f.Caller.Token.ToString("N"))
+        })
+        {
+            var rejected = Assert.IsType<ObjectResult>(await Call(Receive,Bearer(tenantClaim,tokenClaim)));
+            Assert.Equal(403,rejected.StatusCode);
+            Assert.Equal("NOT_AUTHORIZED",Element(rejected.Value).GetProperty("code").GetString());
+        }
+
+        const string allocationRoute = "/internal/pur/pr/v1/plan-intakes/by-source-allocation";
+        AssertUnobserved(await Call(ByRequest,bearer),command,$"/internal/pur/pr/v1/plan-intakes/by-request/{command:D}");
+        AssertUnobserved(await Call(ByAllocation,bearer),Guid.Empty,allocationRoute);
+        Assert.Equal(0,f.Participant.Calls);
+        foreach (var table in new[] { "numbers", "heads", "revisions", "lines", "roots", "shares", "assignments", "slots", "claims", "outbox" })
+            Assert.Equal(0,await PrCount(h,table));
+        Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::integer AS "Value" FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+        Assert.Equal(0,await h.Db.Database.SqlQueryRaw<int>("SELECT count(*)::integer AS \"Value\" FROM pg_temp.plan_use").SingleAsync());
+
         Assert.Equal(201,Assert.IsType<JsonResult>(await Call(Receive,bearer)).StatusCode);
         Assert.Equal(200,Assert.IsType<JsonResult>(await Call(Receive,bearer)).StatusCode);
-        var received=Assert.IsType<JsonResult>(await Call(c=>c.PlanOriginal(Guid.Parse(f.Plan.ConvertRequestId),default),bearer));
-        var pr=Assert.IsType<JsonElement>(received.Value).GetProperty("prId").GetGuid();
+        var received = Assert.IsType<JsonResult>(await Call(ByRequest,bearer));
+        var receipt = Assert.IsType<JsonElement>(received.Value);
+        var derived = Assert.IsType<JsonResult>(await Call(ByAllocation,bearer));
+        Assert.Equal(200,derived.StatusCode);
+        Assert.True(JsonElement.DeepEquals(receipt,Assert.IsType<JsonElement>(derived.Value)));
+        Assert.Equal(command,receipt.GetProperty("convertRequestId").GetGuid());
+        Assert.Equal("SUCCEEDED",receipt.GetProperty("outcome").GetString());
+        Assert.True(receipt.GetProperty("replayed").GetBoolean());
+        var pr = receipt.GetProperty("prId").GetGuid();
         Assert.Equal(200,Assert.IsType<JsonResult>(await Call(c=>c.SourceState(pr,default),bearer)).StatusCode);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE crm_identity.\"ServiceToken\" SET \"RevokedAtUtc\"=clock_timestamp() WHERE \"Jti\"={f.Caller.Token.ToString("D")}");
         Assert.Equal(403,Assert.IsType<ObjectResult>(await Call(c=>c.SourceState(pr,default),bearer)).StatusCode);
+        Assert.Equal(403,Assert.IsType<ObjectResult>(await Call(ByAllocation,bearer)).StatusCode);
         Assert.Equal(1,await PrCount(h,"heads"));
+
+        static string NonCanonical(string value)
+        {
+            var upper = value.ToUpperInvariant();
+            // 全数字的 Guid 不区分大小写，用空格构造同一个非规范原值。
+            return upper == value ? $" {value} " : upper;
+        }
+
+        static void AssertUnobserved(IActionResult action,Guid expectedCommand,string queryRef)
+        {
+            var result = Assert.IsType<JsonResult>(action);
+            Assert.Equal(200,result.StatusCode);
+            var body = Assert.IsType<JsonElement>(result.Value);
+            Assert.Equal(new[] { "convertRequestId", "observedAt", "outcome", "provesNoEffect", "queryRef", "replayed" },
+                body.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
+            Assert.Equal(expectedCommand,body.GetProperty("convertRequestId").GetGuid());
+            Assert.Equal("NOT_OBSERVED",body.GetProperty("outcome").GetString());
+            Assert.False(body.GetProperty("replayed").GetBoolean());
+            Assert.False(body.GetProperty("provesNoEffect").GetBoolean());
+            Assert.Equal(queryRef,body.GetProperty("queryRef").GetString());
+            Assert.Equal(TimeSpan.Zero,body.GetProperty("observedAt").GetDateTimeOffset().Offset);
+        }
     }
 
     private sealed class PrLostAcknowledgment : DbTransactionInterceptor

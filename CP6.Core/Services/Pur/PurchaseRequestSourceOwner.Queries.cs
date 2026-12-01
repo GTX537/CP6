@@ -160,7 +160,8 @@ public sealed partial class PurchaseRequestSourceOwner
         var q = Parse<PrAllocationQuery>(raw);
         Fields(a,false,"Request","Source","Result");
         var slot = await FindSlot(a.Actor.UserId,"PLAN",null,Text(q),t);
-        if (slot == null) throw Error("NOT_OBSERVED",404);
+        // 自然键查询未携带请求 ID。未观察到 slot 时用空 GUID 保留观测结果的 Id 形状。
+        if (slot == null) return PlanNotObserved(Guid.Empty, ByAllocationRoute);
         return await Original(a,slot,null,t);
     }, ct);
 

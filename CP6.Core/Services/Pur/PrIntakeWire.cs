@@ -32,6 +32,7 @@ internal sealed class PrFieldConflicts(string[] paths) : Exception("FIELD_INVALI
 internal static class PrIntakeWire
 {
     internal const string Manual = "pur.pr/1.0", PlanSchema = "pur.pr.plan-intake/1.0", Jcs = "PUR-PR-JCS-1", Owner = "Main Procurement";
+    internal const string ByAllocationRoute = "/internal/pur/pr/v1/plan-intakes/by-source-allocation";
     internal static readonly JsonSerializerOptions WireJson = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,

@@ -193,9 +193,12 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         return Element(body);
     }
     private static string Query(Guid key, bool plan) => plan ? $"/internal/pur/pr/v1/plan-intakes/by-request/{key:D}" : $"/api/pur/pr/v1/commands/{key:D}";
+    private JsonElement PlanNotObserved(Guid key, string queryRef) =>
+        Element(new { convertRequestId = key, outcome = "NOT_OBSERVED", replayed = false, queryRef,
+            observedAt = Now(clock.GetUtcNow()), provesNoEffect = false });
+
     private JsonElement Missing(Guid key, bool plan) => plan
-        ? Element(new { convertRequestId = key, outcome = "NOT_OBSERVED", replayed = false, queryRef = Query(key, true),
-            observedAt = Now(clock.GetUtcNow()), provesNoEffect = false })
+        ? PlanNotObserved(key, Query(key, true))
         : Element(new { commandId = key, outcome = "NOT_OBSERVED", replayed = false, effect = "NONE_OBSERVED", resource = (object?)null,
             errorCode = "NOT_OBSERVED", recordedAt = Now(clock.GetUtcNow()), queryRef = Query(key, false), provesNoEffect = false });
 

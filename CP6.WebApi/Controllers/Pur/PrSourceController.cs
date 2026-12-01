@@ -44,23 +44,23 @@ public sealed class PrSourceController : ControllerBase
     [HttpGet("/api/pur/pr/v1/requests/{prId:guid}")]
     public Task<IActionResult> Draft(Guid prId, CancellationToken ct) => Reply(() => Owner.ReadDraft(prId,null,ct));
 
-    [AllowAnonymous, HttpPost("/internal/pur/pr/v1/plan-intakes")]
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost("/internal/pur/pr/v1/plan-intakes")]
     public Task<IActionResult> Receive([FromBody] JsonElement body, CancellationToken ct) =>
         Machine(c => Owner.Receive(c,body,ct), true);
 
-    [AllowAnonymous, HttpGet("/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}")]
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet("/internal/pur/pr/v1/plan-intakes/by-request/{convertRequestId:guid}")]
     public Task<IActionResult> PlanOriginal(Guid convertRequestId, CancellationToken ct) =>
         Machine(c => Owner.ByCommand(convertRequestId,c,ct));
 
-    [AllowAnonymous, HttpPost("/internal/pur/pr/v1/plan-intakes/by-source-allocation")]
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost(PrIntakeWire.ByAllocationRoute)]
     public Task<IActionResult> Allocation([FromBody] JsonElement body, CancellationToken ct) =>
         Machine(c => Owner.ByAllocation(c,body,ct));
 
-    [AllowAnonymous, HttpPost("/internal/pur/pr/v1/source-registry")]
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpPost("/internal/pur/pr/v1/source-registry")]
     public Task<IActionResult> Registry([FromBody] JsonElement body, CancellationToken ct) =>
         Machine(c => Owner.ReadRegistry(c,body,ct));
 
-    [AllowAnonymous, HttpGet("/internal/pur/pr/v1/requests/{prId:guid}/source-state")]
+    [AllowAnonymous, ApiExplorerSettings(IgnoreApi = true), HttpGet("/internal/pur/pr/v1/requests/{prId:guid}/source-state")]
     public Task<IActionResult> SourceState(Guid prId, CancellationToken ct) => Machine(c => Owner.ReadDraft(prId,c,ct));
 
     private Task<IActionResult> Machine(Func<PrPlanningCaller,Task<JsonElement>> body, bool created = false) => Reply(async () =>
@@ -77,14 +77,16 @@ public sealed class PrSourceController : ControllerBase
         string? Claim(string key) => principal.FindAll(key).Take(2).ToArray() is [var claim] ? claim.Value : null;
         var client = Claim("client_id");
         var issuer = Claim("iss");
+        var tenantClaim = Claim("tenant_id");
+        var tokenClaim = Claim("jti");
         if (client == null || issuer == null || issuer != config.Issuer || Claim("sub") != "service:" + client
             || Claim("scope") != "cp6.services" || Claim("aud") != "CP6.Services"
-            || !Guid.TryParseExact(Claim("tenant_id"),"D",out var tenant) || tenant == Guid.Empty
-            || !Guid.TryParseExact(Claim("jti"),"D",out var jti) || jti == Guid.Empty
+            || !Guid.TryParseExact(tenantClaim,"D",out var tenant) || tenant == Guid.Empty || tenantClaim != tenant.ToString("D")
+            || !Guid.TryParseExact(tokenClaim,"D",out var jti) || jti == Guid.Empty || tokenClaim != jti.ToString("D")
             || !long.TryParse(Claim("exp"),NumberStyles.None,CultureInfo.InvariantCulture,out var expires)
             || expires <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() || expires > DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             || !config.ServiceClients.Any(c => c.Enabled && c.TenantId == tenant && c.ClientId == client && c.AllowedScopes.Contains("cp6.services"))
-            || Request.Headers.TryGetValue("tenantid",out var hint) && (hint.Count != 1 || hint[0] != tenant.ToString("D")))
+            || Request.Headers.TryGetValue("tenantid",out var hint) && (hint.Count != 1 || hint[0] != tenantClaim))
             throw PrIntakeWire.Error("NOT_AUTHORIZED",403);
         services.GetRequiredService<ITenantContext>().CurrentTenantId = tenant;
         return await body(new(tenant,issuer,client,jti,DateTimeOffset.FromUnixTimeSeconds(expires)));
