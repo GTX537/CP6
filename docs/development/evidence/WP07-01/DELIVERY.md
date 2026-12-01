@@ -233,4 +233,35 @@ CP6.Core/Services/Pur/PrIntakeWire.cs              | 207 +++++++++++++++++
 
 从席位登记至证据封存的有效历时为 6842 秒，含编译和等待验证。封存时间 2026-12-01T18:26:35.008521+00:00。C 盘本轮临时目录已回收，55471–55479 无监听，本轮相关残留进程为 0。见 `cleanup.json`。提交前的产品候选和提交后的交付分支均用 `git status --porcelain` 核对，空输出保存在工作区记录。
 
-WP07-01 READY-FOR-REVIEW
+## R1 复核返工
+
+总控复核原交付为 FAIL，三项阻塞在本节处理。DEV-2 以原 Owner 和分支接续，旧交付和全量记录保留为历史证据。
+
+R1 产品候选为 `01f05ff1047f7a75c78a383406e86b3e78cf1c88`，源码树为 `ccac5ab063681620868311045ec47b17b4e896b5`。R1 原件目录为 `D:/CP6-test-artifacts/WP07-01/exec-20261201T211951Z-r1/`。最终交付提交只补此报告，提交号和工作区状态由同目录的 `handoff.json` 记录。
+
+### 三项改动与验收
+
+| 复核项 | 改动与用例结果 |
+|---|---|
+| 机间声明与 Swagger | PrSourceController.cs 第 47–64 行将五个机间动作移出 ApiExplorer，第 80–89 行逐字核对 tenant_id 和 jti 与各自的小写 D 形 GUID。逻辑对齐 EngineeringIntakeControllerV1.cs 第 65–75 行。工程入口未抽取或改动。签名 Bearer 定向验证两类声明的大写、带花括号与 N 形均返回 403，PR、journal、计划消费均为零。规范声明通过，创建 201、重放 200，撤销令牌后为 403。 |
+| Pur Owner 豁免 | PurPermissionAttributeTests.cs 第 74–138、168–222 行使用 MVC 动作描述校验完整路由及动词。11 个 Owner 动作、5 个匿名机间动作和 6 个 ApiExplorer 可见动作分别精确比对。旧 24 个写入口保留原贴点、oracle、计数及重复检查。负向自测 OwnerHttpIdentity_RejectsUnregisteredEndpointsOnSameMethod 使用同方法新增 HttpPatch 与接受 DELETE、OPTIONS 的 AcceptVerbs，断言遗漏这些身份时登记检查抛错。 |
+| 计划自然键观测 | PurchaseRequestSourceOwner.Queries.cs 第 158–165 行先按当前可信租户及调用主体定位 slot，再返回原件或观测。PurchaseRequestSourceOwner.cs 第 195–207 行供两种查法共用六字段响应。用例确认自然键未命中返回 200、NOT_OBSERVED、provesNoEffect=false。命中后与请求键查询的持久结果逐字段相同，撤权后保持拒绝。 |
+
+自然键采用 PUR-PR-01 R3 第 132、140、259–260、386–387 行及 CP22 ACCEPTED_OWNER_WIRE_EXTRACTS.md 第 19–26 行。CP22 ACCEPTED_OWNER_WIRE_SCHEMAS.json 第 111–113、655–685 行要求包括 convertRequestId 字符串在内的六字段闭合响应。自然键请求未携带 convertRequestId，因此在未观察结果中用全零 D 形 GUID 表示无可返回的命令 ID，queryRef 为自然键查询路由。这个值不参与原命令定位，创建仍拒绝空 GUID。请求键未命中继续回显请求键，命中分支返回实际原命令。两条查询使用当前披露授权，观测结果不证明无效果，也不授权换键写入。
+
+机间及自然键组合用例为 `WP07_01_machine_endpoints_require_the_named_bearer_trusted_tenant_and_current_token`。负向自测与原反射用例在同一份 TRX。原合同、工程参考实现的行号和摘要见 `contract-receipts.json`。
+
+### 定向复验与原件
+
+| 运行 | 通过／执行 | 原件及 SHA-256 |
+|---|---:|---|
+| .NET 10.0.404 Release，隔离 PostgreSQL 18。本卡 12 项、Pur 权限反射 5 项、总控 C# 探针 1 项 | 18／18 | `r1-pg/results.trx` · `f35d0092cba223498370be853f64383c924958995595bdf266736080216c751c` |
+| 总控 Vue 断线恢复探针 | 1／1 | `r1-self-web/vitest.json` · `852741bd23725ae40144dc7a3d2009913fc1850e79990033a85074262623117e` |
+
+总控脚本 `CoordIndependent.cs` 和 `CoordRecovery.spec.ts` 按原字节放入同一候选源码快照。C# 用例 `Coord_independent_allocations_for_same_item_commit_separate_prs_and_originals` 再次验证同物料两项独立计划分配各得一个真实 PR，四个原键或自然键查询各回其原件。Vue 探针再次验证第一次读单断线后重进按原键恢复，创建 POST 总数为 1。两个探针的原路径、摘要和零字节差异见 `candidate-source.json`。
+
+本轮按返工卡仅执行上述定向验证。编译与测试复用同一 artifacts-path，模拟业务数据使用回环隔离库。验证结束逐个复核 18355 个 Git blob，差异为零。C 盘临时目录已回收，端口和进程清理由 `cleanup.json` 记录。
+
+证据封存于 2026-12-01T21:34:04.913167+00:00。DEV-2 保持 active 并移交总控复核。
+
+WP07-01 R1 READY-FOR-REVIEW
