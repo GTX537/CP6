@@ -179,3 +179,25 @@ CP6.Core/Services/Fin/FxPublicationContractsV1.cs  |  127 +++
 - 未登记币种沿用原登录和 `add`、`edit`、`del` 权限、历史服务取值与原 HTTP 正反响应。旧 JPY 查值为数值 `1`。旧写入业务拒绝返回原完整消息并回滚。已登记币种按原卡 F26 交给版本 Owner，旧资料入口继续拒绝绕行，权限不足时拒绝披露。
 - 专业控制器的 11 个 POST 逐项登记到既有 Owner 清单。原反射断言以及基线列出的 19 项均保留，复验逐名比较。专业行为继续由 FX 的 HTTP 与 PostgreSQL 用例验证。
 - 本轮定向覆盖本卡 FX PostgreSQL、总控旧入口正反例、ERP 权限反射全组与旧汇率调用方。复验原件按源码树登记，沿用原轮已执行的全量。
+
+### 修正和逐文件复验
+
+| 变更文件与决定点 | 对应复验和结果 |
+| --- | --- |
+| [FxPublicationOwnerV1.Legacy.cs 第 17 行](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Legacy.cs#L17) | 第 23 行按当前租户、请求币种和库内币种判断 Series。未登记时持有同一把汇率锁执行原服务并提交。第 50 行仅对已登记范围取专业权限。新增旧入口 PG 用例覆盖 USD 原行改 EUR、删除原 USD 行、EUR 改 USD 和提交时 40001。原首建竞争用例继续覆盖全币种清单及 SQL 写入守卫。两例均通过。 |
+| [FxRateController.cs 第 17 行](../../../../CP6.WebApi/Controllers/Erp/FxRateController.cs#L17) | 第 37、42、49、56、64 行的五个历史 HTTP 入口沿用原登录、写动作属性及 `IFxRateService`。Resolve 走 `ResolveRateAsync`，创建接受原实体，业务 400 返回原完整消息。新用例验证返回字段和值、原权限撤回和跨租户新增拒绝。历史取率与订单冻结 5/5、重估 8/8、汇率变更审计 1/1 通过。 |
+| [FxPublicationLegacyPostgreSqlTests.cs 第 10 行](../../../../CP6.Tests/Erp/FxPublicationLegacyPostgreSqlTests.cs#L10) | 固化总控 CoordLegacy 与 BaselineLegacy 的同一 HTTP 场景。登记 USD 后，具备专业权限的主体查询 JPY 得到数值 1，未登记的无历史行 CAD 得到 null。仅保留原 add/edit/del 后，EUR 的 GET、POST、PUT、DELETE 均返回 200。用例还验证旧响应字段、零值和找不到记录的完整错误、撤回 add 后的 403。模拟提交连续中止三次返回 503、资料零残留，按同一资料键再次提交并经历一次已知中止后成功。该用例通过。 |
+| [ErpPermissionAttributeTests.cs 第 86 行](../../../../CP6.Tests/ErpPermissionAttributeTests.cs#L86) | 逐个登记 Creation、Preview、Resolve、Draft、Revise、Submit、Review、Release、Control、RequestRestore、ReviewRestore。在候选源码中移除这 11 个登记项后，整个文件与派工基线相同。第 129 行原断言照常执行，反射组 8/9，唯一失败的 19 个入口、原因和顺序与基线相同。专业 Owner 的权限、字段和拒绝行为由本卡 6/6 PG 用例验证。 |
+| DELIVERY 本节 | 原出口表同步更正旧 HTTP 合同。复算基线和候选原件的 SHA-256，检查本轮五个路径、代码行及候选差异，`git diff --check` 通过。 |
+
+原卡 F26 要求已登记 Series 经版本 Owner 维护。具备相应专业权限时，旧入口返回 409 `FX_OWNER_REQUIRED`，缺专业读权时返回 403。查询全部币种会覆盖受管资料，更新则会同时触及原币种和目标币种。旧入口按这两种实际范围判断，数据库触发器继续保护历史资料。FIN-FX-01 的专业选率、业务消费者冻结和环境切换沿用本报告前文的验收分工。[原卡 F26 映射](#原验收出口) · [总控两份旧入口探针与源码核对](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/source-audit.json>)
+
+### 复验原件与交接
+
+实测候选为 `8accc54177a533e8176f119e7a6dda5ec87a41bc`，树 `28f6ec6ade0252e4cfd75c5c72ea37320bc05603`。按 Git blob 还原 18,329 个文件，包含根 Directory.Build.props。锁定还原与 Release 构建成功，使用 .NET SDK 10.0.404 和同一 artifacts-path。全部 29 项只执行一次，其中 28 项通过，1 项为 PRE_EXISTING，跳过 0。FX 的 6 项使用 SIMULATED 数据和回环 PostgreSQL 18.6。TRX 的 SHA-256 为 `ad9aea315664d23bb8bbadb7122ab8f76d89a07e4ac9628b2812268a4a349074`。[候选源码](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/candidate-source.json>) · [定向 TRX](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/targeted-pg/results.trx>) · [逐例结果及 19 项明细](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/verification-index.json>)
+
+基线树 `c73735de338dbde2e4ddc04ce82d205963109ab4` 的总控对照 TRX 摘要为 `458f0fd27b3849811ec97ac56e11243f17422c520a3e4560a4e8acb3b98e9ee7`。同一断言从基线 19 项、返工前 30 项回到 19 项，完整失败消息逐行相等。前轮全量及总控复核已覆盖既有财务、迁移和页面。R1 的差异集中在旧 HTTP 分流及反射登记，两处均由此次定向覆盖。前端、迁移和共享汇率服务的源码与返工前相同。前端沿用总控树 `065d5c4d2dc6b234718eb8e9dbd0a6ace05bc8a7` 的 37/37 定向结果，Vitest 原件摘要为 `0b443aeb58051412279dcc11bf4cb5b7cc8958c1ea08d89612c836d56802eb17`。[基线 TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/baseline-control/results.trx>) · [返工前反射 TRX](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/candidate-erp-guard/results.trx>) · [既有 Vitest 原件](<D:/CP6-test-artifacts/WP11-09/coord-verify-20261201T131808Z/candidate-web/vitest.json>)
+
+R1 从 2026-12-01 13:49:23 UTC 派工接续，叠加原轮已记 8,471 秒。DEV-2 保留给 CP6:WP11-09 / CP6-EXEC，本地分支为 `codex/wp11-09`。DEV-1 的 WP05-33 使用工程发布资源。实测提交之后仅补交本报告，最终提交、树、累计秒数及空工作区由提交后回读登记。[接续登记](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/resume.json>) · [隔离实例停机原件](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/fixtures.json>) · [临时目录回收](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/cleanup.json>) · [最终差异统计](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/final-diff-stat.txt>) · [最终回执](<D:/CP6-test-artifacts/WP11-09/exec-20261201T134923Z-r1/handoff.json>)
+
+WP11-09 READY-FOR-REVIEW
