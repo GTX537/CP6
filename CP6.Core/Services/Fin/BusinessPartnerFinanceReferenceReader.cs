@@ -318,7 +318,13 @@ public sealed class BusinessPartnerFinanceReferenceReader(CP6Context db, Operati
             SELECT EXISTS(SELECT FROM cp6_business_partner_identity_v1.versions
               WHERE tenant_id={db.CurrentTenantId} AND partner_id={bp} AND revision={revision}) AS "Value"
             """).SingleAsync(ct)) return Unproven();
-        var selected=await NativeView(access,bp,ledger,revision,link.Reference!,ct);
+        BusinessPartnerFinanceReferenceViewV1 selected;
+        try { selected=await NativeView(access,bp,ledger,revision,link.Reference!,ct); }
+        catch (OrderPriceCorrectionException error) when (error.Message is "TECHNICAL_RETRY" or "LEDGER_CONTEXT_UNPROVEN")
+        {
+            // 账套当前来源被占用或尚未建册，只影响这项可选观察。
+            return Unproven();
+        }
         access.AtCommit(async final=>
         {
             var again=await finance.RequireContextAsync(context,access.ActorId,final);

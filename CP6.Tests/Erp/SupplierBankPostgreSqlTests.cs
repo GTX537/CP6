@@ -44,31 +44,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
             REVOKE INSERT,UPDATE,DELETE ON cp6_fin_mfg_v1.qualifications,cp6_fin_mfg_v1.qualification_decisions FROM {login};
             CREATE ROLE {login}_bp LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
-            -- BP 确认主机使用原登录/审计设施，独立持有 BP 写权，财务和文件来源只读。
-            DO $bp$ DECLARE ns text; tbl text; BEGIN
+            -- BP 副本复用正式登录签发的会话。只给基线查询、IAM 共享锁和 BP 拥有的写入。
+            DO $bp$ DECLARE ns text; BEGIN
               FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' OR nspname='main_bp' LOOP
-                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {login}_bp',ns);
                 IF ns='cp6_bp_finance_ref_v1' THEN CONTINUE; END IF;
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {login}_bp',ns);
                 EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {login}_bp',ns);
-                IF ns IN ('cp6_authentication_v1','cp6_audit_v1') THEN
-                  EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO {login}_bp',ns);
-                  EXECUTE format('GRANT INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %I TO {login}_bp',ns);
-                  EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {login}_bp',ns);
-                END IF;
-              END LOOP;
-              FOR tbl IN SELECT tablename FROM pg_tables WHERE schemaname='public' AND left(tablename,4)='Sys_' LOOP
-                EXECUTE format('GRANT INSERT,UPDATE,DELETE ON public.%I TO {login}_bp',tbl);
               END LOOP;
             END $bp$;
             GRANT UPDATE (revision) ON cp6_platform_admin_guard_v1.root TO {login}_bp;
-            GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA cp6_platform_admin_guard_v1 TO {login}_bp;
+            GRANT EXECUTE ON FUNCTION cp6_authentication_v1.acquire(),cp6_platform_admin_guard_v1.acquire() TO {login}_bp;
+            GRANT INSERT ON public."Sys_OperLogs" TO {login}_bp;
+            DO $audit$ DECLARE seq text=pg_get_serial_sequence('public."Sys_OperLogs"','Id'); BEGIN
+              IF seq IS NOT NULL THEN EXECUTE format('GRANT USAGE ON SEQUENCE %s TO {login}_bp',seq); END IF;
+            END $audit$;
             CREATE ROLE {login}_qual LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '{password}';
             GRANT {login} TO {login}_qual;
             GRANT INSERT,UPDATE ON cp6_fin_mfg_v1.qualifications TO {login}_qual;
             GRANT INSERT ON cp6_fin_mfg_v1.qualification_decisions TO {login}_qual;
-            GRANT INSERT ON main_bp.previews,main_bp.normalized_identity,main_bp.relations,main_bp.audit,main_bp.state_history,
+            GRANT INSERT ON main_bp.previews,main_bp.normalized_identity,main_bp.audit,
               main_bp.commands,cp6_business_partner_identity_v1.heads,cp6_business_partner_identity_v1.versions TO {login}_bp;
-            GRANT UPDATE ON main_bp.normalized_identity, main_bp.relations,cp6_business_partner_identity_v1.heads TO {login}_bp;
+            GRANT UPDATE ON main_bp.normalized_identity TO {login}_bp;
+            GRANT UPDATE (revision) ON cp6_business_partner_identity_v1.heads TO {login}_bp;
             GRANT INSERT (tenant_id,legal_entity_key,bp_id,revision,row_version,content_hash,protected_body,recorded_at)
               ON main_bp.profile_revisions TO {login}_bp;
             GRANT UPDATE (revision,registration) ON main_bp.heads TO {login}_bp;
@@ -76,8 +73,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT UPDATE (base_cd) ON main_bp.bases,main_bp.base_grants TO {login}_bp;
             GRANT UPDATE (code) ON main_bp.option_values TO {login}_bp;
             GRANT UPDATE (used_command) ON main_bp.previews TO {login}_bp;
-            GRANT USAGE ON ALL SEQUENCES IN SCHEMA main_bp,cp6_business_partner_identity_v1 TO {login}_bp;
             GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA main_bp,cp6_business_partner_identity_v1 TO {login}_bp;
+            -- 正式 BP 写者在 Scope X 后取伙伴整表 SHARE ROW EXCLUSIVE。
             GRANT UPDATE ON public."T_WebBusinessPartner" TO {login}_bp;
             GRANT UPDATE ("BaseCd") ON public."M_Base" TO {login}_bp;
             """,cn);
@@ -91,6 +88,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               AND NOT has_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.guards','ledger_id','UPDATE')
               AND NOT has_any_column_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','UPDATE')
               AND NOT has_table_privilege(@login || '_bp','cp6_bp_finance_ref_v1.links','DELETE,TRUNCATE')
+              AND NOT has_any_column_privilege(@login || '_bp','public."Sys_Users"','INSERT,UPDATE')
               AND NOT has_table_privilege(@login || '_bp','cp6_fin_gl_v1.bank_secrets','INSERT,UPDATE,DELETE')
               AND NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
                 WHERE c.oid IN ('cp6_bp_finance_ref_v1.guards'::regclass,'cp6_bp_finance_ref_v1.links'::regclass) AND a.grantee=0)
@@ -140,11 +138,34 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sim_binding_abort()
             """);
         await h.Db.Database.ExecuteSqlRawAsync("GRANT USAGE ON SEQUENCE public.sim_binding_attempt TO "+new NpgsqlCommandBuilder().QuoteIdentifier(login));
+        var plain=await WorkspaceCall(writer,editor,"/profile-previews",HttpMethod.Post,new {
+            bpId=supplier,expectedRevision="1",changes=new[]{new {field="bpName",value="模拟仅改名称"}},
+            relationChanges=Array.Empty<object>(),financeLinkChanges=Array.Empty<object>(),reason="普通 BP 对照"});
+        Assert.True(plain.Body.GetProperty("canApply").GetBoolean());
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE public.sim_plain_attempt;
+            CREATE FUNCTION public.sim_plain_abort() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN PERFORM nextval('public.sim_plain_attempt'); RAISE EXCEPTION '模拟普通资料已知中止' USING ERRCODE='40001'; END $$;
+            CREATE CONSTRAINT TRIGGER sim_plain_abort AFTER INSERT ON main_bp.commands
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.sim_plain_abort()
+            """);
+        await h.Db.Database.ExecuteSqlRawAsync("GRANT USAGE ON SEQUENCE public.sim_plain_attempt TO "+new NpgsqlCommandBuilder().QuoteIdentifier(login));
+        var ordinary=await WorkspaceCall(writer,editor,"/profile-apply",HttpMethod.Post,new {preview=plain.Body.GetProperty("reference")},
+            plain.ETag,Guid.NewGuid(),503);
+        Assert.Contains("OPERATIONS_OUTCOME_UNKNOWN",ordinary.Body.GetRawText());
+        Assert.Equal(1,await h.Db.Database.SqlQueryRaw<long>("""SELECT last_value AS "Value" FROM public.sim_plain_attempt""").SingleAsync());
+        await h.Db.Database.ExecuteSqlRawAsync("DROP TRIGGER sim_plain_abort ON main_bp.commands");
         var before=await Guard();
         var exhausted=await Confirm(503);
         Assert.Contains("TECHNICAL_RETRY",exhausted.Body.GetRawText());
         Assert.True(await Matches(0));
         Assert.Equal(before,await Guard());
+        // 下一次相同请求在语句内中止一次，验证两种已知中止都从同一 BP 事务入口恢复。
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            DROP TRIGGER sim_binding_abort ON cp6_bp_finance_ref_v1.links;
+            CREATE TRIGGER sim_binding_abort BEFORE INSERT ON cp6_bp_finance_ref_v1.links
+              FOR EACH ROW EXECUTE FUNCTION public.sim_binding_abort()
+            """);
         var success=await Confirm(200);
         var replay=await Confirm(200);
         Assert.True(replay.Body.GetProperty("replayed").GetBoolean());
@@ -255,7 +276,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var checkerPassword=Guid.NewGuid().ToString("N")+"aA1!";
         var checkerHash=new CP6.Core.Services.Sys.BCryptPasswordHasher(4).Hash(checkerPassword);
         await h.Db.Sys_Users.Where(user=>user.Id==actors.Checker).ExecuteUpdateAsync(s=>s.SetProperty(user=>user.Password,checkerHash));
-        await using var host=await AuthenticationApiProcess.Start(runtime,GlHostSettings());
+        var replicaSettings=GlHostSettings();
+        replicaSettings["JWT__Secret"]=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        await using var host=await AuthenticationApiProcess.Start(runtime,replicaSettings);
         var cookiesMaker=await Login(host,h);
         var maker=new GlClient(host,cookiesMaker,BankRoute);
         var reviewer=new GlClient(host,await Login(host,"gl-checker-bank",checkerPassword,h.Tenant.ToString("N")),BankRoute);
@@ -422,9 +445,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var reference=observed.GetProperty("reference").Deserialize<BusinessPartnerFinanceSourceRefV1>(BpFinanceJson)!;
         var bpConnection=new NpgsqlConnectionStringBuilder(runtime);
         bpConnection.Username += "_bp";
-        await using (var bpWriter=await AuthenticationApiProcess.Start(bpConnection.ConnectionString,GlHostSettings()))
+        await using (var bpWriter=await AuthenticationApiProcess.Start(bpConnection.ConnectionString,replicaSettings))
         {
-            var editor=await Login(bpWriter,h);
+            var editor=cookiesMaker;
             var change=new {bpId=supplier,expectedRevision="1",changes=Array.Empty<object>(),relationChanges=Array.Empty<object>(),
                 financeLinkChanges=new[] {new {kind="PAYMENT_BANK",reference}},reason="模拟绑定准确付款银行原件"};
             var preview=await WorkspaceCall(bpWriter,editor,"/profile-previews",HttpMethod.Post,change,financeContext:maker.Context);
@@ -442,6 +465,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Null(unavailable.Reference);
         Assert.Null(unavailable.MaskedAccount);
         await h.Db.Database.ExecuteSqlRawAsync("ALTER TABLE cp6_fin_gl_v1.sim_unavailable_timelines RENAME TO timelines");
+        await using (var busy=new NpgsqlConnection(h.Db.Database.GetConnectionString()))
+        {
+            await busy.OpenAsync();
+            await using var tx=await busy.BeginTransactionAsync();
+            await using var hold=new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended(@key,0))",busy,tx);
+            hold.Parameters.AddWithValue("key",$"cp6-fin-gl/v1/{h.Tenant:N}/{actors.Ledger:N}");
+            await hold.ExecuteNonQueryAsync();
+            var locked=await FinanceReference(host,cookiesMaker,supplier,BusinessPartnerFinanceReferenceReader.PaymentBank,maker.Context);
+            Assert.Equal("UNPROVEN",locked.Availability);
+            Assert.Null(locked.Reference);
+            await tx.RollbackAsync();
+        }
         var finMenu=await h.Db.Sys_Menus.SingleAsync(m=>m.MenuKey=="fin-account");
         await h.Db.Sys_RoleActions.Where(a=>a.RoleId==72 && a.MenuId==finMenu.MenuId && a.ActionCode=="bank-view").ExecuteDeleteAsync();
         var deniedMap=await FinanceReference(host,cookiesMaker,supplier,BusinessPartnerFinanceReferenceReader.PaymentBank,maker.Context);
