@@ -1,5 +1,6 @@
 <template>
   <div class="work-order-entry">
+    <ExecutionIntentPanel v-if="!isEdit" />
     <el-alert v-if="intent.error.value" :title="intent.error.value" type="warning" :closable="false" />
     <el-alert v-if="creationError" :title="creationError" type="warning" :closable="false" />
     <el-card v-if="!isEdit || creationPending || creationResult" shadow="never" style="margin-bottom: 16px">
@@ -96,6 +97,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { workOrderApi } from '@/api/mes/mes'
 import { WORK_ORDER_STATUS_OPTIONS, type WorkOrderDto } from '@/types/mes/mes'
 import WoStep1BasicInfo from './work-order/steps/WoStep1BasicInfo.vue'
+import ExecutionIntentPanel from './work-order/ExecutionIntentPanel.vue'
 import WoStep2ProcessPlan from './work-order/steps/WoStep2ProcessPlan.vue'
 import WoStep3MaterialConfirm from './work-order/steps/WoStep3MaterialConfirm.vue'
 

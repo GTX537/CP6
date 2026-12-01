@@ -77473,7 +77473,49 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "GAPS_ASSIGNED",
+        "reviewed_at": "2026-12-01T10:32:21.310633+00:00",
+        "report": "docs/development/evidence/WP08-17/DELIVERY.md",
+        "original_cases_reviewed": 115,
+        "original_cases_passed": 0,
+        "supplemental_cases_reviewed": 6,
+        "supplemental_cases_passed": 0,
+        "required_revision_cases": 8,
+        "coverage_cards": [
+          "WP08-03",
+          "WP08-04",
+          "WP08-15",
+          "WP08-17",
+          "WP08-18"
+        ],
+        "gaps": [
+          {
+            "owner_task_id": "WP08-03",
+            "gap": "真实建单、工程快照、源份额及原创建回执回绑，与 WP08-05 联验材料义务。WO-AC-079 的对象、Site 或字段读权撤销后的下载首字节鉴权，暂挂提供真实根和快照的 WP08-03，补充卡立卡后改挂，由 Main MES 工单导出 Owner 联合 FILE 验收。17.1 同步跟踪。"
+          },
+          {
+            "owner_task_id": "WP05-33",
+            "gap": "按同一不可变原意图建立真实 REL 预约并核对额度。WO-AC-008 的已预约、DEV Claim 未明场景与 WP08-03、WP05-30、WP08-18 联验，保留既得引用及原键恢复责任。"
+          },
+          {
+            "owner_task_id": "WP05-30",
+            "gap": "按同一原意图取得并回查真实 DEV Claim，核对并发最大暴露。WO-AC-008 与 WP08-03、WP05-33、WP08-18 联验，必要 Claim 未明确前保持 CreateCase WAITING。"
+          },
+          {
+            "owner_task_id": "WP08-18",
+            "gap": "联合生产准入、试制转量产及 DEV 多限制实际采用。与 WP08-04 联验下达与恢复、WP08-11 联验排程、WP08-07 联验工序绑定与真实投产计量、WP05-35 联验真实 REL 消费。"
+          },
+          {
+            "owner_task_id": "WP08-15",
+            "gap": "取消保护、制造完成、完整关闭和后继建单。按 DELIVERY 联验 WP08-03 的新根、WP08-08 的产出谱系、WP08-09 的制造完成和 WP05-35 的安全结清，包含可信迟到、产出更正和关闭后风险。"
+          }
+        ],
+        "classification": "BUSINESS",
+        "new_product_execution": true,
+        "scope": "MES-WO-01 保持 PLANNED。逐项核对 115 项具名原 AC（83 项 WO-AC、32 项 WO-R1-AC）和 6 段必需连续场景，共 121 项均为 NOT_RUN。8 项必需修订运行场景亦为 NOT_RUN。各原断言及 12 张未完成接续卡见 DELIVERY 的原 AC 逐条出口。单独记录 WP08-17 的隔离环境卡级验收。 PR #1359 合入受保护 main，并核对远端同时包含产品候选和本次台账提交后生效。实际合并 SHA 以总控 PR 回执为准。"
+      }
     },
     {
       "id": "MES-MAT-01",
@@ -221558,19 +221600,145 @@
         "file:Main:CP6.Tests/Mes/ProductionResultStateMachineTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP08.md",
       "card_anchor": "wp08-17",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp08-17",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-01T06:11:33.860651+00:00",
+        "baseline_sha": "44ef0b93caad9934ac18b432f4a87a2099dd712d",
+        "entry_evidence": "docs/development/evidence/WP08-17/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP08-17/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-2 交付 MES 原执行意图、原键查询、永久关闭及最终准入参加者。七项直接前置及递归前置、拆分余卡共 62 项完整 DONE，七项直接前置交付均已核对由开工远端 main 包含。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP08-17/DELIVERY.md",
+          "source_sha": "cafe9dcc64cfa6df12e9116ec30aba193702c3b8",
+          "observed_at": "2026-12-01T10:11:41.2622959Z",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP、Node.js 20.19.0 和 Vitest，业务数据为 SIMULATED。",
+          "command": "exec-20261201T061133Z 执行唯一一次全量及修正后定向复验。exec-20261201T094750Z-r1 定向验证前滚权限、原键恢复和受影响调用方。",
+          "result": "PASS",
+          "scope": "首轮在 6bdfcaa79 执行全量，后端 216/226，10 项与 44ef0b93 同例同错。Vitest 3783/3786，另 2 个文件收集失败。三个失败断言和一项收集错误与主线相同，候选独有的一项收集错误及类型错误已修正。修正产品 04245bf5d 定向 22/22，vue-tsc 和 Vite 退出 0。R1 产品 cafe9dcc6（树 bde4ebb4525d）定向 PostgreSQL 3/3、Vitest 26/26，vue-tsc 和 Vite 退出 0。全量只执行一次，后续按影响定向复验。"
+        },
+        {
+          "path": "docs/development/evidence/WP08-17/DELIVERY.md",
+          "source_sha": "10c2d83af43c2272d088fbff8238695b0f5831e3",
+          "observed_at": "2026-12-01T10:32:21.310633+00:00",
+          "environment": "总控独立核对固定源码快照，在 Windows、隔离 PostgreSQL 18.6、实际 Main HTTP 和 Vitest 上使用 SIMULATED 业务数据。",
+          "command": "coord-verify-20261201T091313Z 首轮复核，coord-verify-r2-20261201T102014Z 对两项阻塞各独立复验一次，并核对 R1 源码树和原件 SHA-256。",
+          "result": "PASS",
+          "scope": "首轮 e64195ee 判定 FAIL。前滚把意图写权绑定到旧工单 INSERT，最小业务登录命中 42501。关闭遇确定拒绝后面板仍锁住原键。R2 判定 PASS。旧工单只读业务登录在前滚后登记、同键回放、关闭及参加者通过，本卡对象 42501 为 0。匹配 403 后输入解锁，跨标签新键及断网后的原键保留。独立业务 TRX 和页面 Vitest 各 1/1，复用同一产品树上的 R1 定向证据，原件散列见 DELIVERY。交付头 10c2d83a 与受验产品 cafe9dcc6 只差 DELIVERY。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP08-17/DELIVERY.md",
+        "source_sha": "10c2d83af43c2272d088fbff8238695b0f5831e3",
+        "remote_main_sha": "10c2d83af43c2272d088fbff8238695b0f5831e3",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1359",
+        "scope": "交付 MES 原执行意图、原键恢复、永久关闭及最终准入参加者。新增 PostgreSQL 前滚迁移 20261201070000_MesExecutionIntent，在隔离库验证最小登录权限、原意图回放与关闭。经 fetch 核实 origin/main@44ef0b93caad9934ac18b432f4a87a2099dd712d 与产品候选基线一致。remote_main_sha 固定同 PR 待核包含的产品候选祖先。PR #1359 合入受保护 main，并核对远端同时包含产品候选和本次台账提交后生效。实际合并 SHA 以总控 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02-10公共Main原生PostgreSQL事务/最终授权fence由根统一加入；精确值/身份保原Owner协议。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "remaining_scope": [
+        "MES-WO-01 的 83 项 WO-AC、32 项 WO-R1-AC、6 段必需场景及 8 项必需修订运行场景维持 NOT_RUN。真实建单与回绑、REL 预约、DEV Claim 和联合准入分别由 WP08-03、WP05-33、WP05-30、WP08-18 接续。其余逐项接续见 DELIVERY 和目标 completion_audit。",
+        "WO-AC-079 导出生成后撤权的下载首字节鉴权，暂挂 WP08-03 的真实根和快照，补充卡立卡后改挂，由 Main MES 工单导出 Owner 联合 FILE 验收。",
+        "前滚证据来自隔离 PostgreSQL 18.6。实际环境迁移、发布及部署按各自授权接续。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP08-17/DELIVERY.md",
+        "started_at": "2026-12-01T06:09:37.5604915Z",
+        "official_started_at": "2026-12-01T06:11:33.860651+00:00",
+        "technical_verified_at": "2026-12-01T10:11:41.2622959Z",
+        "verified_at": "2026-12-01T10:32:21.310633+00:00",
+        "ledger_candidate_at": "2026-12-01T10:42:23.146649+00:00",
+        "effective_seconds": 12009,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP08-17/DELIVERY.md#有效时间与预算",
+          "scope": "首轮 10508.883 秒取 exec-20261201T061133Z/FINAL.json。R1 1500.475 秒，取 exec-20261201T094750Z-r1/FINAL.json 的 elapsedSeconds，累计取同一原件 cumulativeSeconds 为 12009.358 秒，按派工整数秒登记为 12009 秒。M 预算 14400 秒，剩余 2391 秒，新增拆分 0。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP08-16",
+          "WP09-11",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP08-18",
@@ -310869,7 +311037,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 660932.051,
+      "effective_seconds": 672941.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -310964,7 +311132,8 @@
         "WP11-02",
         "WP05-29",
         "WP05-12",
-        "WP11-03"
+        "WP11-03",
+        "WP08-17"
       ],
       "closed_targets": [
         "OA-DEF-01",
