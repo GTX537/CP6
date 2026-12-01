@@ -60,15 +60,18 @@ internal static class EngineeringBaselineTechnicalSourcesV1
         public string Digest { get; set; } = "";
     }
 
-    internal static async Task<ResourceSourceVersionV1> Resource(CP6Context db, OperationsAccessV1 access, string kind,
-        Guid id, long version, CancellationToken ct)
+    internal static async Task<ResourceSourceVersionV1> Resource(CP6Context db, OperationsAccessV1 access,
+        ResourceSourceRefV1 reference, Func<string, long> parseVersion, CancellationToken ct)
     {
+        var kind = reference.Kind;
+        var id = reference.Id;
         if (!await EngineeringBaselineSourceFenceV1.Hold(db, "resource", ct))
         {
             var store = new ResourceSourceStoreV1(db);
             await store.Fence(false, ct);
-            return await store.Read(access, kind, id, version, ct);
+            return await store.Read(access, kind, id, parseVersion(reference.Version), ct);
         }
+        var version = parseVersion(reference.Version);
         await access.RequireResourceSource(db, kind, id, ct);
         var table = kind == "MACHINE" ? "public.\"M_Machine\"" : "public.\"T_WorkCenter\"";
         if (!await db.Database.SqlQuery<bool>($"""

@@ -167,7 +167,7 @@ public sealed partial class EngineeringSourceCheckService
                     foreach (var r in step.Resources)
                     {
                         var a = await root.SourceAsync(ResourceSourceStoreV1.Resource(r.Kind), ct);
-                        var resource = await EngineeringBaselineTechnicalSourcesV1.Resource(db, a, r.Kind, r.Id, Revision(r.Version), ct);
+                        var resource = await EngineeringBaselineTechnicalSourcesV1.Resource(db, a, r, Revision, ct);
                         if (resource.Reference != r) throw Error("RESOURCE_REFERENCE_CHANGED", 412);
                         o.Pin(stepPath + "/resources/" + r.Id, new(r.Owner, r.Id, r.Version, r.Digest), "cp6_resource_source_v1", resource.OriginalJson,
                             new { resource.IsCurrent, resource.Axes, resource.SourceEnabled, resource.Qualification },

@@ -20,7 +20,7 @@ public sealed class ResourceCapabilityOwnerV1(CP6Context db, OperationsOwnerV1 o
         OperationsAccessV1 root, ResourceCapabilityBodyV1 body, bool current, CancellationToken ct)
     {
         var access = await root.SourceAsync(Resource(body.Source.Kind), ct);
-        var resource = await EngineeringBaselineTechnicalSourcesV1.Resource(db, access, body.Source.Kind, body.Source.Id, Revision(body.Source.Version), ct);
+        var resource = await EngineeringBaselineTechnicalSourcesV1.Resource(db, access, body.Source, Revision, ct);
         if (resource.Reference != body.Source) throw Error("RESOURCE_CAPABILITY_SOURCE_CHANGED", 412);
         access.AtCommit(t => access.RequireResourceSource(db, body.Source.Kind, body.Source.Id, t));
         var missing = new List<string>();
