@@ -10,7 +10,94 @@
 4. 正式采用或解除新付款银行绑定时，已知 40001 在整个 BP 事务边界重试，包含最后的提交。重试沿用原键、权限、版本、原件与审计，第三次已知中止返回 503 TECHNICAL_RETRY。其他 BP 入口及提交结果不明沿原协议。
 5. 逐条将 24 项原 AC 和 120 组附录建议与正式未完成卡定义比对。能承接即登记卡号和理由，其余注明建议归属、范围与缺口。
 
-## 实现前不变量（2026-11-30 10:30 UTC）
+## R1 返工交付
+
+本轮从总控复核的 `65c55c817fd194d02f30b29afcb9c76393e8fb0f` 接续。首测提交为 `44df3dbb15028b846fc0d2dea1d0f9f6f99bfe4b`，树 `e8fb33290bec33abd7fea81dbaa05d1c3370b90d`。首个修正产品为 `d79ae44ac7f076e0d5dc01487384cac61896efbe`，树 `6b13c42e5ad339a3b369c04e923c4c9352dcb074`。最新候选为 `1f6d98a823ac8d8ce294dccbbb585f934ab647b7`，树 `8a5979e9a7037d5da22d065e9039c6ba05d4a447`，相对前一候选只在模拟 BP 角色建立时补给主线行版本序列的 USAGE。下方 2026-11-30 全量和对照记录属于首轮交付。本轮使用三棵候选源码快照和一棵主线对照快照，各含根 Directory.Build.props。主线仅叠加同一旧 BP 对照方法，每棵树分别编译。[首轮复核](<D:/CP6-test-artifacts/WP11-03/coord-verify-20261201T032455Z/COORD-VERIFY.md>) · [本轮验证索引](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-verification.json>)
+
+### 不变量与组合用例
+
+| 出口 | 修复位置与用例断言 |
+|---|---|
+| BP 当前/资料页付款引用 | `CP6.Core/Services/Fin/BusinessPartnerFinanceReferenceReader.cs:57`、`:181`、`:288` 在原事务设保存点，单项来源缺失时回滚该项。已绑定银行单独校验账套来源繁忙及版本缺表（`:323`）。持久资料采用和写入仍经过原授权和最终来源核对。旧 BP 的付款、收款对照见下表。 |
+| 核验、密封及原键 | `GlAccountWorkflowOwnerV1.cs:476` 的 Allowed 按核验动作独立访问当前专业资格。`GlAccountWorkflowOwnerV1.Commands.cs:346` 校验签发人、原件和终态。银行密封与执行分别见 `GlAccountWorkflowOwnerV1.SupplierBank.cs:58` 和第 169 行的 BankProof。`ProfessionalMasterView.vue:331` 在登记前刷新详情，`:347` 登记密封原键，`:353` 只清匹配的确定拒绝。实际资格管理员撤销/重授与 maker、checker 分开。Vue 同时覆盖初始缺权、表单打开后撤权、密封拒绝丢失、已提交响应丢失、另一原件占槽。 |
+| 正式绑定与中止 | `BusinessPartnerWorkspaceV1.Commands.cs:34` 保留原 Owner 工作单元。第 75、90、103 行只对本人已保存且实际变更原生银行绑定的 PROFILE_APPLY 及已知 PostgreSQL 40001 进行整笔重试，重查同一原键、权限、预览和原资料版本。非绑定入口、无款项链接的资料修改及提交结果未知保留原分派。普通资料对照的断言为提交期 40001 只执行一次并得到原有 OPERATIONS_OUTCOME_UNKNOWN，实际执行结果见下表。 |
+| 原子性、重放和来源 | `SupplierBankPostgreSqlTests.cs:114` 的同一模拟数据库查实际 BP 头、预览消费、命令、链接及 guard。绑定第三次中止应返回 503 TECHNICAL_RETRY，全部计数留在前值。重用同一预览和键后首次语句中止、下一次成功。原键重放只读既有回执、只增一版和一个 guard。该方法在同一权限配置上定义这些断言。后续另核已绑定的版本表失源和账套锁忙都只影响读字段。 |
+
+### 前滚授权与实际语句
+
+从主线最后的 `20261130060000_EngineeringDeviationPolicy` 前滚至本卡 `20261130103000_SupplierBeneficiaryBank`。迁移第 111–124 行收回 PUBLIC 对两表的授权，按已有 BP 资料能力找到非超级角色，包括继承和列级授权。识别条件为 heads.revision 可更新，profile_revisions 的八个正式写入列均可插入。修正版主机使用真实已登录会话和独立的非属主 BP 数据库登录。它与签发登录会话的主机共享临时签名配置，财务核验、银行维护及 BP 写者使用不同数据库权限。
+
+| 对象 | 语句及所需权限 |
+|---|---|
+| `cp6_bp_finance_ref_v1` | USAGE 解析两张表及现有触发器引用。 |
+| `links` | 精确原引用读取与新链接插入均用 tenant_id、partner_id、bp_revision、field、ledger_id、owner、source_id、version、digest、purpose。按列授 SELECT、INSERT。无 UPDATE、DELETE、TRUNCATE 或额外显式行锁。 |
+| `guards` | 既有行触发器按 tenant_id、ledger_id 进行 INSERT … ON CONFLICT。INSERT、SELECT 涵盖这两键及 revision，仅 revision 可 UPDATE，既有唯一索引行锁维持递增。 |
+| BP 与来源门 | BP 持有已部署的法人 Scope X、原键锁、伙伴表 SHARE ROW EXCLUSIVE 及 IAM 共享锁。主线 rowversion 触发器用 cp6_storage_core.rowversion_v1 的 USAGE，最新夹具在前滚前授予。会计、文件、资格来源沿既有读取门。新增绑定无权改写来源历史。注入器的 nextval 权限仅限模拟计数器。 |
+
+### 旧 BP 引用对照
+
+| 相同模拟输入 | 主线 `2e3066cd` | 候选 `44df3dbb1` |
+|---|---|---|
+| 从未绑定新银行的 BP，原 links 来源表离线，查付款 | 200 / UNPROVEN，空 Reference | 200 / UNPROVEN，空 Reference |
+| 同一 BP 及账套查收款 | 200 / UNPROVEN | 200 / UNPROVEN |
+
+对照使用同一测试文件，叠加摘要见[主线对照补件](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/baseline-probe.json>)。修正只新增已识别原生付款链接的账套来源忙处理，旧 BP 不经过该分支。绑定复验的覆盖与实际进度见本轮定向结果。
+
+### 原 AC 承接
+
+定向业务验收与 R3 原附录逐字段验收分别计数。原来仅建议补卡的 24 项 AC、120 组附录均比对了 383 个正式定义、396 个台账条目及原附录前驱。下表只计这 144 条。其余 38 项及 50 组仍归 WP11-04。
+
+| 承接 | 原 AC | 附录 | 理由 |
+|---|---:|---:|---|
+| WP11-04，PLANNED | 4 | 55 | 旧读桥、真实采用与历史回执。TX07、BK07、CC07 指定的公开准备链，PR05 的遮罩前驱，以及税码替换后 TX07 原回执与 TX13 指定日期一并核对。 |
+| WP14-08，PLANNED | 14 | 40 | 该专项以 WP11-03/04 为前置。以双方真实 Owner 验会话恢复、跨域撤权/迟到/接管和失源，含 BPR10、Q09、QR03、EX03 的逐步原信封。登记的是联验出口，各步仍须在原环境执行。 |
+| 建议 Main FIN-MASTER 专业发布验收 | 1 | 22 | 原候选独立评分、设备中心专业发布预览、高位 BP 控制版本贯穿银行专业发布与 FM17 回执。WP11-39 的费率维护及 WP11-04 的消费回执各有独立合同。 |
+| 建议 Main FIN-MASTER 字段披露与安全定位 | 3 | 3 | 隐藏目标编码冲突、嵌套 SourceRef 和错误主体/Scope/定位符的同形拒绝。 |
+| 建议 Main ERP 与 FIN-MASTER 财务引用读桥联验 | 2 | 0 | FM27 批量完整性与控制版本表示，分别见 AC-SEC-10、AC-R2-06。既有 WP11-65 已 DONE，FM15 的 64+1 批与这里的 200 读桥输入有各自的原断言。 |
+
+累计 62 项原 AC 与 170 组附录仍未完成。其中 WP11-04 承接 42 项 / 105 组，WP14-08 承接 14 项 / 40 组，保留补卡建议 6 项 / 25 组。逐行原文、去向、理由和前驱路径已登记。只调整了本报告的承接关系。[144 条改挂与保留清单](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-ac-routing.json>) · [395 条完整状态](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-ac-status.json>)
+
+
+### 本轮定向、修正与复验记录
+
+主线对照的临时测试文件首次编译缺少夹具命名空间，补齐后执行一次旧 BP 测试。首测的银行组合在独立 BP 主机登录时，既有身份触发器尝试锁住 cp6_scope_authorization_v1.fences，返回 42501。修正版改用同一真实登录会话跨副本认证，验证 BP 数据库写者时仅使用预览、确认及其必需事务权限。
+
+首次银行复验在独立数据库身份下通过付款银行预览与普通资料预览。普通确认在主线伙伴表的行版本触发器内返回 42501，先于注入的提交中止。该次结果为 503 AUTHORITY_FENCE_UNAVAILABLE。最新提交在前滚前单独授予 cp6_storage_core.rowversion_v1 的 USAGE，Release 编译通过。迁移对 links/guards 的授权与上一棵源码树相同。
+
+[两次失败的 SQL 权限及源树](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r1-bank-diagnostics.json>)。卡内银行组合首测和一次复验已用完。最后一处夹具修正已提交及编译。绑定确认 200、两类 40001、成功后的版本读降级和原键单次效果仍缺最新源码树的运行证据。总控授权追加一个该用例后，可按 r4-bank 选择器接续。
+
+BP 工作区浏览器首测在登录响应的 30 秒等待处超时，代理记录登录为 200。修正验证仅重跑该失败方法，使用同一页面产物、脚本和等待时限，独占浏览器及私有 PG。另有一条映射租约用例在 Login 阶段达到 HttpClient 原有的 15 秒时限。只重跑该方法并保留同一超时和断言。两项修正验证依次运行。身份前滚的断言多出既有权限 command-result.audit.read，方法、差异与主线原件逐一对应。[基线同败对照](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/bp-pre-existing.json>)。
+
+| 源码 / 组 | 通过 / 执行 | TRX SHA-256 |
+|---|---:|---|
+| `2e3066cd0` [baseline-legacy](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/baseline-legacy/results.trx>) | 1 / 1 | `a42e7dba99c6e3e276443b6457aeb13714083416ac47220919cf37724fc0f31a` |
+| `44df3dbb1` [final-legacy](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-legacy/results.trx>) | 1 / 1 | `f9ead3e31f039b9bf5d91e491d9f760cf95ee5df3b4b8a12ededc6b79dd247de` |
+| `44df3dbb1` [final-bank](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bank/results.trx>) | 0 / 1 | `4ad965218d65b20d1ef7a901c3ba81f91db3afdffda972cf7f642f4f74a11d67` |
+| `d79ae44ac` [r3-bank](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r3-bank/results.trx>) | 0 / 1 | `742215bb0070af476c4a2e6969c11c10d3cb7db9af47bd180c0b42c8b792d5ee` |
+| `44df3dbb1` [final-bp](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bp/results.trx>) | 43 / 44 | `b2f37abc21e1f5456f1dbdd2973f1da7a7351a9ac2b23aeb89b52eb323c62038` |
+| `44df3dbb1` [final-bp-original](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bp-original/results.trx>) | 1 / 1 | `0122e6e094d78dc86cba262858588b9d234e72545b69008f87c76df454e121c4` |
+| `44df3dbb1` [final-bp-use](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bp-use/results.trx>) | 18 / 18 | `ca748893eee34b4d2abef8e225b0024cde7a3d7108f64d73333e5ce1f5b0aa8b` |
+| `44df3dbb1` [final-bp-mapping](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bp-mapping/results.trx>) | 8 / 9 | `a6d3638c8b2b85869fd8ce8dd5b090390215f8a6567f32c2bb3fbd9e8da29b2d` |
+| `44df3dbb1` [final-bp-browser](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bp-browser/results.trx>) | 1 / 2 | `f61294277dd8525bdf896c50aada0b30690a2740cb40ae5540b8c95a27c28c6f` |
+| `44df3dbb1` [final-bp-export-browser](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-bp-export-browser/results.trx>) | 1 / 1 | `c647f89db432b8d5c556e491cc5eb235e9cf9e825ae31cb67a93a4b28dfc80db` |
+| `1f6d98a82` [r4-bp-browser](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r4-bp-browser/results.trx>) | 1 / 1 | `816ba292627ae135408de7f68cc637430dcb8e9e794bb0e82d7e602e8e8958a7` |
+| `1f6d98a82` [r4-bp-mapping](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/r4-bp-mapping/results.trx>) | 1 / 1 | `65ccbcb81849177430d6b764370b51e53bd2d4e2339fed68948e89cacfb5aeea` |
+
+BP 首次定向选中 69 个不同方法，展开参数为 75 条。浏览器及映射复验只计受影响方法，不增加覆盖条数。Vue 三个受影响文件 33/33，类型构建及 Vite 发布构建各一次通过。[Vue 逐例结果](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-vue-targeted/vitest.json>) · [vue-tsc](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-type/run.json>) · [Vite](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/final-vite/run.json>)。
+
+修正对页面和 BP 旧参考探针的输入没有影响。最新前端对应 44df3dbb1 产物（构建嵌入当时 SHA），其后整个 cp6.web 的 Git 源码相同。旧付款探针没有原生银行链接，修正的账套锁处理位于确认存在原生链接的分支。BP 其余方法没有创建本卡银行版本。同树功能、页面或主线底稿按上表复用。此前全量的 33 条同败已有总控对照，本轮未执行全量。
+
+### 交接与工作区
+
+本报告生成于 2026-12-01 05:08:48 UTC。上轮 11,842 秒，本轮至此 3,591 秒，累计 15,433 秒。M 卡目标 14,400 秒，本轮授权上限为累计 20,000 秒。最终提交、树及交接秒数由提交后凭据记录。原件使用本地 PostgreSQL 18 及模拟租户，私有快照、构建和数据库均已回收。DEV-2 继续登记 Main / WP11-03。远端任务分支仍在上轮交付 SHA，本轮只有本地提交。[清理及端口](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/cleanup.json>) · [敏感信息扫描](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/disclosure-scan.json>) · [逐文件范围](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/product-review.json>) · [完整差异统计](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/product-stat.txt>) · [席位](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/seat-status.json>) · [最终提交与工时](<D:/CP6-test-artifacts/WP11-03/exec-20261201T040857Z-r1/handoff.json>)。
+
+独立检查 Main 前置 16 项、Platform 3 项均已 DONE。相对 origin/main 完整改动与 DEV-1 的 WP05-12 无交集。两侧工作流静态检查覆盖实际变更及依赖，未触发 Actions。
+
+---
+
+## 2026-11-30 首轮交付原记录
+
+### 实现前不变量（2026-11-30 10:30 UTC）
 
 基线 `2e3066cd0f0a44510480581a2af5f93644716dff`。DEV-2，Main，M 卡，FIN-MASTER-01。
 
@@ -585,4 +672,4 @@ Release 构建 0 错误。全量和修正树各 259 个编译警告，基线 258
 | BK43 | FM10。Source/Decision→Release→Timeline→Command同Uow，单一commit。原版本/时间线保留。 | 未完成 | 由 Main 财务专业发布 Owner 联合 ERP 身份源验证准确高位控制版本、核验原件及发布回执。BR04 是 FM17 发布结果，WP11-04 的 FM18 消费回执和 WP11-20 的出款均不包含该结果。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 | BR04 | FM17。原成功发布回执仍精确指含高位BP控制版本的预览。没有转换、截断或省为null。 | 未完成 | 由 Main 财务专业发布 Owner 联合 ERP 身份源验证准确高位控制版本、核验原件及发布回执。BR04 是 FM17 发布结果，WP11-04 的 FM18 消费回执和 WP11-20 的出款均不包含该结果。 | 建议新补充卡（Main FIN-MASTER 专业发布原件验收） |
 
-WP11-03 READY-FOR-REVIEW
+WP11-03 BLOCKED: 银行正式绑定及 40001 组合尚缺修复后通过的复验
