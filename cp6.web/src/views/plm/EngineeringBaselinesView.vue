@@ -34,10 +34,12 @@
       </section>
       <div v-if="canSucceed(current)"><label>后继设计原因<textarea v-model="successorReason" aria-label="后继设计原因" :disabled="locked" /></label><button :disabled="locked || !successorReason.trim()" @click="successor">开始后继设计</button><p>后继工作版本保留父基线，重新取得技术检查和专业评审资格。</p></div>
     </section>
+    <ReleaseUseAuthorizationView v-if="permissions.loaded && permissions.has('plm-release-use:query')" :intents="releases" :occurrences="current?.original.check?.command?.operations?.map(o => o.occurrenceId) ?? []" />
   </main>
 </template>
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import ReleaseUseAuthorizationView from './ReleaseUseAuthorizationView.vue'
 import { baselineApi, type BaselineScope, type BaselineView, type FreezeChoice, type FreezeCommand, type FreezeResult, type BaselineUsage, type ReleaseView } from '@/api/plm/engineeringBaselines'
 import type { EngineeringReference, SourceChoice } from '@/api/plm/engineeringProducts'
 import { engineeringIterationApi, type EngineeringIterationSnapshot } from '@/api/plm/engineeringIteration'
