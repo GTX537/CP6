@@ -29,7 +29,7 @@ public class ApprovalDispatcher
         FlowEngine.RequireLegacyRuntime(inst);
         if (string.IsNullOrEmpty(inst.BizType)) return;   // OA 原生表单，无业务回调
 
-        if (inst.BizType == CP6.Core.Services.Plm.IterationReviewStoreV1.BizType)
+        if (inst.BizType is CP6.Core.Services.Plm.IterationReviewStoreV1.BizType or CP6.Core.Services.Plm.EngineeringDeviationRules.BizType)
             throw new CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1("APP_DECISION_OWNER_REQUIRED", 409);
 
         var cb = _callbacks.FirstOrDefault(c => c.BizType == inst.BizType)

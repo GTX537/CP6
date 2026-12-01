@@ -31,6 +31,7 @@ const viewModules: Record<string, () => Promise<any>> = {
   '/erp/integration-ops': () => import('@/views/erp/IntegrationOpsView.vue'),
   '/plm/configuration-rules': () => import('@/views/plm/ConfigurationRulesView.vue'),
   '/plm/tool-specifications': () => import('@/views/plm/ToolSpecificationsView.vue'),
+  '/plm/engineering-deviation': () => import('@/views/plm/EngineeringDeviationPolicyView.vue'),
   '/plm/engineering-iteration': () => import('@/views/plm/EngineeringIterationsView.vue'),
   '/plm/requirement-set': () => import('@/views/plm/RequirementSetsView.vue'),
   '/plm/engineering-requirement': () => import('@/views/plm/EngineeringRequirementsView.vue'),
