@@ -44,13 +44,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 {registeredSubledger},1,true)
             ON CONFLICT(tenant_id,ledger_id,service_type,purpose) DO NOTHING
             """);
-        var head = await client.Head(root);
-        var version = await new GlAccountWorkflowStoreV1(h.Db,kind).Version(ledger,root,head.GetProperty("version").GetProperty("id").GetGuid(),default);
+        var store = new GlAccountWorkflowStoreV1(h.Db,kind);
+        var graph = new GlAccountGraphV1(await store.Roots(ledger).ToArrayAsync(),await store.Graph(ledger,default));
+        var piece = Assert.IsType<GlAccountGraphV1.Piece>(graph.Current(root,GlBusinessDay));
         await using var tx = await h.Db.Database.BeginTransactionAsync();
         var participant = await NativeMaster(h,operations).JoinConsumerAsync(consumer,purpose,client.Context,
             _ => Task.FromResult(h.User),(_,_) => Task.CompletedTask,default);
         var subject = new FinMasterUseSubjectV1(participant.Scope,"SIM-PROBE-"+root,"SIM-EFFECT-"+root,GlBusinessDay,"CNY",purpose,[
-            new("line-1",root,new("FIN-MASTER",root,version.Id.ToString("D"),version.Digest,"FIN_MASTER_VERSION"),purpose,SubLedgerType:subledger)]);
+            new("line-1",root,new("FIN-MASTER",root,piece.Segment.VersionId.ToString("D"),piece.Digest,"FIN_MASTER_VERSION"),purpose,SubLedgerType:subledger)]);
         var intent = await participant.StageIntentAsync(subject,default);
         if (denial != null)
             Assert.Equal(denial,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => participant.EnlistAsync(intent,subject,default))).Message);
