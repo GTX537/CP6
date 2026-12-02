@@ -149,7 +149,7 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
             await Writer(access, ct);
             var source = rel.Original;
             var limits = await Limits(access, source, true, ct);
-            if (!c.Limits.SequenceEqual(limits.Select(l => l.Policy))) throw Fail("DEV_CLAIM_LIMIT_SET_CHANGED",412);
+            if (!c.Limits.ToHashSet().SetEquals(limits.Select(l => l.Policy))) throw Fail("DEV_CLAIM_LIMIT_SET_CHANGED",412);
             var from = Number(source.ScopeFrom);
             var to = Number(source.ScopeTo);
             var rangeBasis = DeviationClaimStore.RangeBasis(source);
@@ -198,7 +198,7 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
         var limits = await Limits(a, rel.Original, true, ct);
         var row = await store.Row(expected.Intent.ReservedRoot, ct) ?? throw Fail("DEV_CLAIM_NOT_CONFIRMED",409);
         var receipt = await store.Receipt(row, expected.Intent, rel.Original, a.ActorId, ct);
-        if (receipt.State != "HELD" || seals == null || !seals.SequenceEqual(receipt.Seals)
+        if (receipt.State != "HELD" || seals == null || seals.Length != receipt.Seals.Length || !receipt.Seals.ToHashSet().SetEquals(seals)
             || !limits.Select(l => l.Policy).SequenceEqual(receipt.Limits.Select(l => l.Policy)))
             throw Fail("DEV_CLAIM_NOT_CONFIRMED",409);
         async Task<DeviationClaimReceipt> Confirm(CancellationToken token)

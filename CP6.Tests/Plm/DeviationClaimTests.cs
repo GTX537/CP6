@@ -175,7 +175,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Task<int> Count() => h.Db.Database.SqlQueryRaw<int>(
             """SELECT count(*)::int AS "Value" FROM cp6_main_owner_v1.deviation_claim_shares""").SingleAsync();
         Assert.Equal(0,await Count());
-        var bytesA=ClaimBytes(pa.Command); var bytesB=ClaimBytes(pb.Command);
+        var bytesA=ClaimBytes(pa.Command);
+        var bytesB=ClaimBytes(pb.Command with { Limits=pb.Command.Limits.Reverse().ToArray() });
         Assert.Equal("DEV_CLAIM_LIMIT_SET_CHANGED",await Denied(() =>
             one.ClaimAsync(ClaimBytes(pa.Command with { Limits=pa.Command.Limits[..2] }),default),412));
         await using (var tx = await business.Database.BeginTransactionAsync())
@@ -265,7 +266,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using (var tx=await business.Database.BeginTransactionAsync())
         {
             var lease=await ScopeFence(a).AcquireAsync();
-            var gate=await one.HoldForAdmissionAsync(business,lease,expected,recovered.Seals,default);
+            var gate=await one.HoldForAdmissionAsync(business,lease,expected,recovered.Seals.Reverse().ToArray(),default);
             Assert.Equal(winner.Receipt.Seals,(await gate.ConfirmAsync(default)).Seals);
             f.Clock.Current=f.Scope.Until;
             Assert.Equal("REL_OUTSIDE_WINDOW",await Denied(() => gate.ConfirmAsync(default),409));

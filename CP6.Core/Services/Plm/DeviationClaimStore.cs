@@ -68,7 +68,7 @@ internal sealed class DeviationClaimStore(CP6Context db, ScopeAuthorizationFence
             || r.ScopeTo != rel.ScopeTo || r.Limits.Length == 0 || !row.Objects.SequenceEqual(r.Limits.Select(l => l.Policy.ScopeId)))
             throw Fail("DEV_CLAIM_ORIGINAL_UNAVAILABLE",503);
         var command = Decode(row.Input);
-        if (command.Intent != intent || command.Reservation != r.Reservation || !command.Limits.SequenceEqual(r.Limits.Select(l => l.Policy))
+        if (command.Intent != intent || command.Reservation != r.Reservation || !command.Limits.ToHashSet().SetEquals(r.Limits.Select(l => l.Policy))
             || await Observed(intent.ExecutionRequestKey, actor, ct) != intent)
             throw Fail("DEV_CLAIM_ORIGINAL_UNAVAILABLE",503);
         var shares = await db.Database.SqlQuery<Share>($"""
