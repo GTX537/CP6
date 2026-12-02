@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Fin;
@@ -16,12 +17,20 @@ public sealed record InvoiceTaxLineV1(Guid RootId, Guid ExpectedVersionId, strin
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record TaxInvoiceCommandV1(Guid OperationRef, long ExpectedScopeRevision, string PartnerCode,
     string? SupplierInvoiceNo, DateOnly InvoiceDate, DateOnly DueDate, string Currency,
-    [property:JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal FxRate, InvoiceTaxLineV1[] Lines);
+    [property:JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)] decimal FxRate, InvoiceTaxLineV1[] Lines)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BusinessEffectKey { get; init; }
+}
 
 public sealed record InvoiceTaxFreezeV1(int Line, Guid RootId, Guid VersionId, Guid PolicyId, string Rate, bool Recoverable,
     string CalculationPolicy, string TaxableAmount, string ActualTax);
 public sealed record FrozenTaxInvoiceV1(Guid OperationRef, Guid InvoiceId, string InvoiceNo, string InvoiceKind,
-    DateOnly InvoiceDate, string Currency, string GrossAmount, InvoiceTaxFreezeV1[] Lines);
+    DateOnly InvoiceDate, string Currency, string GrossAmount, InvoiceTaxFreezeV1[] Lines)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public FinancialSourceRefV1[]? MasterUseReceipts { get; init; }
+}
 
 public sealed partial class GlAccountWorkflowOwnerV1
 {
@@ -57,11 +66,18 @@ public sealed partial class GlAccountWorkflowOwnerV1
     public Task<object> InvoiceOriginal(Guid context, string invoiceKind, Guid operation, Func<CancellationToken,Task<Guid>> current,
         CancellationToken ct) => With(context,current,async (frame,token) =>
     {
+        if (frame.UseRegistration != null)
+        {
+            try { return await VisibleInvoice(frame,invoiceKind,operation,token,keepLegacyRead:true); }
+            catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+            { throw Error("NOT_FOUND_OR_NOT_VISIBLE",404); }
+        }
         RequireInvoiceRead(frame,invoiceKind);
         var entry = await journal.Read(InvoiceJournal(frame,invoiceKind),operation,token);
         if (entry == null) return new { kind="NOT_OBSERVED", operationRef=operation, mayRetryOriginal=true, provesPermanentNoEffect=false };
         return ReadInvoiceOriginal(frame,entry);
-    },ct);
+    },ct,consumerRegistration:(ledger,token) => Registration(ledger,
+        invoiceKind == "ap" ? typeof(ApInvoiceService) : typeof(ArInvoiceService),invoiceKind == "ap" ? "AP_INPUT" : "AR_OUTPUT",token));
 
     private static string InvoiceJournal(Frame frame,string invoiceKind) => $"Main.Fin.InvoiceTax.v1/{invoiceKind}/{frame.Id:N}";
 
@@ -81,15 +97,28 @@ public sealed partial class GlAccountWorkflowOwnerV1
 
     public Task<object> CreateTaxInvoice(Guid context, string invoiceKind, TaxInvoiceCommandV1 request, IApInvoiceService ap,
         IArInvoiceService ar, Func<CancellationToken,Task<Guid>> current, CancellationToken ct)
-        => With(context,current,async (frame,token) =>
+        => CreateTaxInvoice(context, invoiceKind, _ => request, ap, ar, current, ct);
+
+    public Task<object> CreateTaxInvoice(Guid context, string invoiceKind, Func<bool, TaxInvoiceCommandV1> bindRequest,
+        IApInvoiceService ap, IArInvoiceService ar, Func<CancellationToken,Task<Guid>> current, CancellationToken ct)
+    {
+        TaxInvoiceCommandV1 request = null!;
+        return With(context,current,async (frame,token) =>
         {
             if (request.OperationRef == Guid.Empty || invoiceKind is not ("ap" or "ar")) throw Error("INVALID_INPUT",422);
             var owner = InvoiceJournal(frame,invoiceKind);
             var input = MainOwnerOperationJournalV1.Encode(request);
+            if (frame.UseRegistration != null)
+            {
+                var key = $"{db.CurrentTenantId:N}/{owner}/{request.OperationRef:N}";
+                if (!await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock(hashtextextended({key},0)) AS \"Value\"").SingleAsync(token))
+                    throw Error("TECHNICAL_RETRY",503);
+            }
             if (await journal.Read(owner,request.OperationRef,token) is { } original)
             {
                 RequireInvoiceRead(frame,invoiceKind);
                 var saved=ReadInvoiceOriginal(frame,original);
+                if (saved.MasterUseReceipts != null) saved = await VisibleInvoice(frame,invoiceKind,request.OperationRef,token);
                 if (!MainOwnerOperationJournalV1.Matches(original,input)) throw Error("OPERATION_INPUT_CONFLICT");
                 return saved;
             }
@@ -103,16 +132,17 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 decimal.Round(request.FxRate,6) != request.FxRate || string.IsNullOrWhiteSpace(request.PartnerCode) ||
                 request.PartnerCode.Length>20 || request.SupplierInvoiceNo?.Length>50 || invoiceKind=="ar" && request.SupplierInvoiceNo!=null)
                 throw Error("INVALID_INPUT",422);
-            var graph=await Graph(frame,token);
+            var payable=invoiceKind=="ap";
+            var uses = await PrepareInvoiceUses(context,frame,invoiceKind,request,payable ? (object)ap : ar,current,token);
+            var graph=uses is null ? await Graph(frame,token) : null;
             var taxes=new Dictionary<Guid,TaxCode>();
             var versions=new List<(Guid VersionId, TaxCodeContentV1 Content)>();
-            var payable=invoiceKind=="ap";
             foreach (var line in request.Lines)
             {
                 if (line is null || line.AccountId == Guid.Empty || line.Amount <= 0 || line.Amount >= 10000000000000000m ||
                     decimal.Round(line.Amount,2)!=line.Amount) throw Error("INVOICE_LINE_INVALID",422);
-                var tax=await ObserveTax(frame,graph,line.RootId,request.InvoiceDate,payable?"AP_INPUT":"AR_OUTPUT",
-                    line.JurisdictionKey,line.TaxCategoryKey,request.Currency,token);
+                var tax=uses is null ? await ObserveTax(frame,graph!,line.RootId,request.InvoiceDate,payable?"AP_INPUT":"AR_OUTPUT",
+                    line.JurisdictionKey,line.TaxCategoryKey,request.Currency,token) : uses.Taxes[versions.Count];
                 if (tax.VersionId != line.ExpectedVersionId) throw Error("STALE",412);
                 var rate=decimal.Parse(tax.Content.Rate,CultureInfo.InvariantCulture);
                 taxes[line.RootId]=new TaxCode {Id=line.RootId,Rate=rate,Recoverable=tax.Content.Recoverable};
@@ -158,13 +188,25 @@ public sealed partial class GlAccountWorkflowOwnerV1
                         {line.PolicyId},{taxes[line.RootId].Rate},{line.Recoverable},{request.InvoiceDate},{request.Currency},
                         {line.CalculationPolicy},{request.Lines[line.Line-1].Amount},{actualTaxes[line.Line-1]})
                     """,token);
-            var result=new FrozenTaxInvoiceV1(request.OperationRef,id,number,invoiceKind,request.InvoiceDate,request.Currency,Money(actualGross),frozen);
+            var result=new FrozenTaxInvoiceV1(request.OperationRef,id,number,invoiceKind,request.InvoiceDate,request.Currency,Money(actualGross),frozen)
+                { MasterUseReceipts = uses?.Batches.Select(batch => batch.Receipt).ToArray() };
             var audit=new AuditEvidenceV1("FIN_INVOICE_TAX_UTC","REQUIRED_AUDIT","USER",frame.Actor.UserId,frame.Actor.UserId,
                 PermissionVersion:AuditEvidenceV1.PermissionDecisionVersion(db.CurrentTenantId,frame.Actor),OperationId:request.OperationRef,
                 Outcome:"COMMITTED",RecordedAtUtc:DateTimeOffset.UtcNow,Action:"create",OriginalOperationDigest:MainOwnerOperationJournalV1.Digest(input));
             await journal.Store(owner,InvoiceContract,request.OperationRef,frame.Actor.UserId,input,result,[id],audit,token);
+            if (uses != null)
+                foreach (var batch in uses.Batches)
+                    await uses.Participant.FinalizeAsync(batch.Intent,batch.Subject,batch.Receipt,request.OperationRef,id,token);
             return result;
-        },ct,exclusive:true);
+        },ct,exclusive:true,consumerRegistration:async (ledger,token) =>
+        {
+            var registration = await Registration(ledger, invoiceKind == "ap" ? ap.GetType() : ar.GetType(),
+                invoiceKind == "ap" ? "AP_INPUT" : "AR_OUTPUT", token);
+            // 用同一事务中当前票种的登记决定正文合同。坏请求在进入 FM_SCOPE 门前结束。
+            request = bindRequest(registration is not null);
+            return registration;
+        });
+    }
     private static string Money(decimal amount) => amount.ToString("F2",CultureInfo.InvariantCulture);
 
 }

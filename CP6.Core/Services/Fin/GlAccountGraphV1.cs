@@ -128,16 +128,17 @@ internal sealed class GlAccountGraphV1
         };
     }
 
-    internal GlAccountEligibilityV1 Screen(GlRootV1 root, DateOnly date, string purpose, string currency, string baseCurrency)
+    internal GlAccountEligibilityV1 Screen(GlRootV1 root, DateOnly date, string purpose, string currency, string baseCurrency,
+        string? registeredSubledger = null, bool partnerQualified = false)
     {
         var active = At(pieces, date);
         if (root.ControlState != "ENABLED") return Denied(root.ControlState);
         if (!active.TryGetValue(root.Id, out var piece)) return Denied("NO_EFFECTIVE_VERSION");
         if (piece.Content is not GlAccountContentV1 body) return Denied("MASTER_KIND_INVALID");
         if (body.PostingClass != "POSTABLE") return Denied("GROUP_NOT_POSTABLE");
-        if (body.IsControl)
+        if (body.IsControl && (purpose != "GL_AUTO" || registeredSubledger is null || registeredSubledger != body.SubLedgerType))
             return Denied(purpose == "GL_MANUAL" ? "CONTROL_ACCOUNT_MANUAL_DENIED" : "SUBLEDGER_AUTHORITY_UNPROVEN");
-        if (body.RequirePartner) return Denied("PARTNER_AUTHORITY_UNPROVEN");
+        if (body.RequirePartner && !partnerQualified) return Denied("PARTNER_AUTHORITY_UNPROVEN");
         if (body.Currency is not { } rule ||
             (rule.Mode == "BASE_ONLY" ? currency != baseCurrency : !rule.Codes.Contains(currency, StringComparer.Ordinal)))
             return Denied("CURRENCY_MISMATCH");

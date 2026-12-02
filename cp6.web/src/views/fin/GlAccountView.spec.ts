@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { identityStamp } from '@/auth/identity'
+import { effectScope, ref } from 'vue'
+import { glDraftSubmission } from '@/auth/glAccountRecovery'
 import View from './GlAccountView.vue'
 
 const api = vi.hoisted(() => ({
@@ -78,6 +80,15 @@ it('遇到 503、未观察到原件及未知结果按退避查询，期间不重
   expect(api.execute).not.toHaveBeenCalled()
 })
 
+it('发布确认丢失后刷新空白页面，从原回执恢复准确科目详情', async () => {
+  const rootId = '5f45387f-0d0d-428d-adaa-ff3641496e12'
+  cache(locator())
+  api.original.mockResolvedValue({operationRef,rootId,kind:'RELEASED'})
+  await open()
+  expect(api.detail).toHaveBeenCalledWith('二',rootId)
+  expect(api.execute).not.toHaveBeenCalled()
+})
+
 it('确定性 403 仅清理匹配的原键', async () => {
   cache(locator())
   api.original.mockRejectedValue({ response: { status: 403, data: { message: 'RECEIPT_WITHHELD' } } })
@@ -110,7 +121,47 @@ it.each(['主体', '租户', '环境'])('不查询其他%s的原键', async mism
   cache(foreign)
   await open()
   expect(api.original).not.toHaveBeenCalled()
-  expect(saved()).toEqual(foreign)
+  expect(saved()).toEqual(mismatch === '主体' ? null : foreign)
+})
+
+it('冷启动丢弃其他身份留存的原正文', async () => {
+  cache({ identity:'上一身份',scope:JSON.stringify(second),command:{operationRef,kind:'import-template',reason:'原私有原因'} })
+  await open()
+  expect(saved()).toBeNull()
+  expect(api.original).not.toHaveBeenCalled()
+})
+
+it('已知回滚用原键原体重试，再次结果未知时只能恢复原记录', async () => {
+  const command = { kind:'create', operationRef, rootId:null, reason:'核对旧科目' }
+  cache({ identity:identityStamp(),scope:JSON.stringify(second),command,knownRollback:true })
+  api.original.mockResolvedValue({kind:'NOT_OBSERVED',operationRef})
+  api.execute.mockRejectedValueOnce({response:{status:503,data:{message:'TECHNICAL_RETRY'}}})
+    .mockResolvedValueOnce({kind:'OUTCOME_UNKNOWN',operationRef})
+  await open()
+  const retry = () => view!.findAll('button').find(b=>b.text()==='按原请求重试')!.trigger('click')
+  await retry(); await flushPromises()
+  expect(saved()).toMatchObject({knownRollback:true,command})
+  expect(view!.text()).toContain('本次操作已回滚')
+  await retry(); await flushPromises()
+  expect(api.execute.mock.calls).toEqual([['二',command],['二',command]])
+  expect(saved().knownRollback).toBeUndefined()
+  expect(view!.text()).not.toContain('修改后重新提交')
+})
+
+it('清空或替换草稿后同内容重录仍使旧提交失效', () => {
+  const scope = effectScope()
+  scope.run(() => {
+    const draft = ref({code:'原科目',reason:'核对'})
+    const marker = glDraftSubmission(() => draft.value)
+    marker.bind(operationRef)
+    draft.value.reason = ''
+    draft.value.reason = '核对'
+    expect(marker.matches(operationRef)).toBe(false)
+    marker.bind(operationRef)
+    draft.value = {...draft.value}
+    expect(marker.matches(operationRef)).toBe(false)
+  })
+  scope.stop()
 })
 
 it.each(['原键', '对象'])('收到不匹配的%s时保留原请求，仅重查', async mismatch => {

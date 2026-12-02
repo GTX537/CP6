@@ -9,9 +9,10 @@ namespace CP6.Core.Services.Fin;
 /// 错误码：302 发票不存在 / 303 仅草稿可过账 / 304 无明细行。
 /// 收入凭证 Source=AR；成本结转凭证 Source=Cost（与收入分开幂等，同 No 不冲突）。
 /// </summary>
-public class ArInvoiceService : IArInvoiceService
+public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
 {
     private readonly CP6Context _db;
+    FinMasterConsumerIntentsV1 IFinMasterUseConsumerV1.UseIntents => new(_db);
     private readonly IAutoVoucherEngine _engine;
     private readonly IJournalEntryService _journal;
     private readonly IFinSequenceService _seq;

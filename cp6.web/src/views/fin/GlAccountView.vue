@@ -48,11 +48,13 @@
     <el-card v-if="pending" shadow="never" aria-label="原操作恢复">
       <div v-if="pending.scope === selected && snapshot?.canReadHistory" class="toolbar">
         <span v-if="busy" role="status">正在核对原操作…</span>
+        <span v-else-if="pending.knownRollback" role="status">数据库已确认回滚。</span>
         <span v-else-if="pendingUnobserved" role="status">当前未观察到原回执，将继续按原键查询。</span>
         <span v-else role="status">确认尚未收到，请查询原操作。</span>
         <code>{{ glOriginalKey(pending) }}</code>
         <el-button :loading="busy" @click="recover">查询原操作</el-button>
-        <el-button v-if="pendingUnobserved && 'command' in pending" type="primary" :disabled="busy" @click="retry">按原请求重试</el-button>
+        <el-button v-if="(pendingUnobserved || pending.knownRollback) && 'command' in pending" type="primary" :disabled="busy" @click="retry">按原请求重试</el-button>
+        <el-button v-if="pending.knownRollback && 'command' in pending" :disabled="busy" @click="forgetPending(pending)">修改后重新提交</el-button>
       </div>
       <p v-else>请在原账套取得历史读取权限后查询原操作。</p>
     </el-card>
@@ -197,6 +199,11 @@
             <template #default="{ row }">{{ currenciesFor(row.content) }}</template>
           </el-table-column>
         </el-table>
+        <ul v-if="templatePlan.legacyCandidates?.length" aria-label="旧科目绑定依据">
+          <li v-for="source in templatePlan.legacyCandidates" :key="source.sourceId">
+            {{ source.code }} · {{ source.scopeProven ? '已有原行范围决定，绑定至暂停草稿' : '原账套范围待证，仅保存暂停候选' }}
+          </li>
+        </ul>
         <label>操作原因<input v-model.trim="reason" maxlength="256" /></label>
       </section>
       <template #footer>
@@ -213,8 +220,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePermissionStore } from '@/stores/permission'
 import { definitiveRejection } from '@/auth/definitiveRejection'
+import i18n from '@/i18n'
+import { tOr } from '@/i18n/tOr'
 import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
-import { clearGlPending, glOriginalKey, isGlOriginalResult, matchesGlPending, readGlPending, redactGlPending,
+import { clearGlPending, glDraftSubmission, glOriginalKey, isGlOriginalResult, matchesGlPending, pendingForIdentity, readGlPending, redactGlPending,
   saveGlPending, type GlPending } from '@/auth/glAccountRecovery'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { glWorkflow, type GlChoice, type GlCommand, type GlContent, type GlDetail, type GlHistory, type GlHistoryRevision,
@@ -253,6 +262,8 @@ const failureLabels: Record<string, string> = {
   PARENT_CYCLE: '上级科目关系形成闭环。',
   DEPENDENCY_LIMIT: '科目层级或依赖范围超过上限。',
   CODE_CONFLICT: '科目编码在当前账套中已存在。',
+  TECHNICAL_RETRY: '本次操作已回滚，可以按原请求重试。',
+  LEGACY_ORIGINAL_PROTECTION_UNAVAILABLE: '暂时无法保护旧科目原件，请稍后重试。',
 }
 const typeNames = ['', '资产', '负债', '权益', '收入', '费用']
 const label = (value: string | null) => value === null ? '受限' : labels[value] ?? value
@@ -294,6 +305,9 @@ const pendingUnobserved = ref(false)
 const manualOriginalOpen = ref(false)
 const manualOriginalKey = ref('')
 const manualOriginalResult = ref('')
+const draftSubmission = glDraftSubmission(() => [selected.value, detail.value?.rootId, editorOpen.value, editor.value,
+  editorMode.value, actionOpen.value, activeAction.value, publishPlan.value, reason.value, templateOpen.value,
+  templateMode.value, templatePlan.value, templateFrom.value, templateTo.value, legacySelected.value])
 const locked = computed(() => busy.value || !!pending.value)
 let epoch = 0
 let parentRequest = 0
@@ -310,7 +324,7 @@ function fault(value: unknown) {
 }
 function describe(value: unknown) {
   const code = fault(value)?.response?.data?.message
-  return (code && (failureLabels[code] ?? code)) || '暂时无法完成请求，请刷新或查询原操作。'
+  return code ? tOr(i18n.global, code, failureLabels[code] ?? code) : '暂时无法完成请求，请刷新或查询原操作。'
 }
 
 function resetDetail() {
@@ -329,7 +343,8 @@ function identityChanged(event: Event) {
 }
 function refreshAuthority() {
   stopRecovery()
-  redactGlPending()
+  if (identity === identityStamp()) redactGlPending()
+  else pendingForIdentity(identityStamp())
   identity = identityStamp()
   epoch++
   choices.value = []
@@ -348,8 +363,7 @@ function stopRecovery() {
   recoveryBackoff.stop()
 }
 function restorePending() {
-  const saved = readGlPending()
-  pending.value = saved?.identity === identity ? saved : undefined
+  pending.value = pendingForIdentity(identity)
 }
 function refreshChangedPending(record: GlPending) {
   if (matchesGlPending(record)) return false
@@ -425,7 +439,7 @@ function openBook() {
     if (active()) await readOriginal(active)
   })
 }
-async function loadBoard(active: () => boolean, root?: string | null) {
+async function loadBoard(active: () => boolean, root?: string | null, formRevision = draftSubmission.revision()) {
   const choice = book.value
   if (!choice) return
   const board = await glWorkflow.roots(choice.contextToken)
@@ -435,9 +449,9 @@ async function loadBoard(active: () => boolean, root?: string | null) {
   restorePending()
   if (board.canReadHistory && pending.value?.scope === selected.value)
     manualOriginalKey.value = glOriginalKey(pending.value)
-  if (root && board.canReadDetails) {
+  if (root && board.canReadDetails && formRevision === draftSubmission.revision()) {
     const result = await glWorkflow.detail(choice.contextToken, root)
-    if (active()) detail.value = result
+    if (active() && formRevision === draftSubmission.revision()) detail.value = result
   }
 }
 function openRoot(root: string) {
@@ -455,10 +469,13 @@ function operation(kind: GlKind, root: GlDetail | undefined, why: string, values
 }
 async function complete(record: GlPending, original: GlReceipt, active: () => boolean) {
   if (!forgetPending(record)) return
-  editorOpen.value = actionOpen.value = templateOpen.value = false
-  if (original.kind === 'REJECTED' && original.errorCode) error.value = failureLabels[original.errorCode ?? ''] ?? original.errorCode ?? '原操作已拒绝。'
+  const ownsForm = draftSubmission.matches(glOriginalKey(record))
+  const canOpenOriginal = !editorOpen.value && !actionOpen.value && !templateOpen.value &&
+    (!detail.value || detail.value.rootId === original.rootId)
+  if (ownsForm) editorOpen.value = actionOpen.value = templateOpen.value = false
+  if (original.kind === 'REJECTED' && original.errorCode) error.value = tOr(i18n.global, original.errorCode, failureLabels[original.errorCode] ?? original.errorCode)
   else receipt.value = original
-  await loadBoard(active, original.rootId)
+  await loadBoard(active, ownsForm || canOpenOriginal ? original.rootId : undefined)
 }
 async function readOriginal(active: () => boolean) {
   const record = pending.value
@@ -501,7 +518,7 @@ function manualOriginal() {
   })
 }
 function retry() {
-  if (pendingUnobserved.value && pending.value?.scope === selected.value && 'command' in pending.value && matchesGlPending(pending.value))
+  if (pending.value?.scope === selected.value && (pendingUnobserved.value || pending.value.knownRollback) && 'command' in pending.value && matchesGlPending(pending.value))
     return perform(pending.value.command, false)
 }
 
@@ -514,26 +531,41 @@ function perform(command: GlCommand, initial = true) {
     const record = { identity, scope: selected.value, command: JSON.parse(JSON.stringify(command)) as GlCommand }
     if (initial) {
       saveGlPending(record)
+      draftSubmission.bind(command.operationRef)
       restorePending()
-    } else if (!matchesGlPending(record)) return
+    } else {
+      if (!matchesGlPending(record)) return
+      saveGlPending(record)
+      restorePending()
+    }
     pendingUnobserved.value = false
     receipt.value = undefined
     let original: GlReceipt
     try { original = await glWorkflow.execute(book.value!.contextToken, record.command) }
     catch (e) {
-      if (!active()) return
+      if (!active()) {
+        if (definitiveRejection(e)) clearGlPending(record)
+        return
+      }
       if (refreshChangedPending(record)) return
+      if (fault(e).response?.status === 503 && fault(e).response?.data?.message === 'TECHNICAL_RETRY') {
+        saveGlPending({ ...record, knownRollback: true }); restorePending(); error.value = describe(e)
+        return
+      }
       if (definitiveRejection(e)) forgetPending(record)
       else scheduleRecovery(record)
-      editorOpen.value = actionOpen.value = templateOpen.value = false
-      if (!pending.value) error.value = describe(e)
+      if (draftSubmission.matches(command.operationRef)) editorOpen.value = actionOpen.value = templateOpen.value = false
+      error.value = describe(e)
       return
     }
-    if (!active()) return
+    if (!active()) {
+      if (isGlOriginalResult(record,original)) clearGlPending(record)
+      return
+    }
     if (refreshChangedPending(record)) return
     if (!isGlOriginalResult(record, original)) {
       scheduleRecovery(record)
-      editorOpen.value = actionOpen.value = templateOpen.value = false
+      if (draftSubmission.matches(command.operationRef)) editorOpen.value = actionOpen.value = templateOpen.value = false
       return
     }
     await complete(record, original, active)

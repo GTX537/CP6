@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Fin.GlAccountContentRulesV1;
 using static CP6.Core.Services.Fin.GlAccountWorkflowStoreV1;
@@ -67,9 +68,14 @@ public sealed partial class GlAccountWorkflowOwnerV1
             RequireTemplateTree(drafts);
 
             var plan = new GlTemplatePlanV1(frame.Book.ScopeRevision, frame.Book.PolicyRevision, frame.Ledger.BusinessDate,
-                drafts.ToArray(), ids, legacy is null ? null : Digest(Encode(legacy)));
+                drafts.ToArray(), ids, legacy is null ? null : Digest(Encode(legacy)))
+            {
+                Sources = ids is not null && await HasUseSchema(token)
+                    ? (await LegacyOriginals(frame,ids,token)).Select(row => row.Source).ToArray() : null
+            };
             var created = await store.AddPreview(frame.Id, frame.Actor.UserId, "TEMPLATE", plan, token);
             return new { previewId = created.Id, created.ExpiresAt, frame.Book.ScopeRevision, frame.Book.Scheme, plan.Drafts, legacy,
+                legacyCandidates = plan.Sources?.Select(row => new { row.SourceId, row.Code, scopeProven = row.DecisionId.HasValue }),
                 willCreate = "DRAFT", controlState = "SUSPENDED" };
         }, ct);
 
@@ -77,6 +83,14 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         var query = db.GlAccounts.AsNoTracking().Where(row => row.TenantId == db.CurrentTenantId &&
             row.StandardScheme == frame.Book.Scheme);
+        if (await HasUseSchema(ct))
+        {
+            var assignedElsewhere = db.Database.SqlQuery<Guid>($"""
+                SELECT source_id AS "Value" FROM cp6_fin_gl_v1.legacy_gl_decisions
+                WHERE tenant_id={db.CurrentTenantId} AND ledger_id<>{frame.Id}
+                """);
+            query = query.Where(row => !assignedElsewhere.Contains(row.Id));
+        }
         if (ids is not null) query = query.Where(row => ids.Contains(row.Id));
         var rows = await query.OrderBy(row => row.Id).Take(ids is null ? 100 : 101)
             .Select(row => new LegacyRow(row.Id, row.Code, row.Name, (int)row.Type, (int)row.NormalSide, row.ParentId,
@@ -101,6 +115,25 @@ public sealed partial class GlAccountWorkflowOwnerV1
                     row.SubLedgerType, row.RequirePartner, row.Role, currency, request.From, request.ToExclusive));
         }).ToArray();
     }
+
+    private sealed record LegacyOriginalRow(Guid SourceId, string Code, string Original, string RowDigest, Guid? DecisionId)
+    {
+        [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+        public GlLegacySourceV1 Source => new(SourceId,Code,RowDigest,DecisionId);
+    }
+
+    private Task<LegacyOriginalRow[]> LegacyOriginals(Frame frame, Guid[] ids, CancellationToken ct) =>
+        db.Database.SqlQuery<LegacyOriginalRow>($"""
+            SELECT a."Id" AS "SourceId", a."Code", s.body AS "Original", h.digest AS "RowDigest", d.decision_id AS "DecisionId"
+            FROM public."Fin_GlAccount" a
+            CROSS JOIN LATERAL (SELECT jsonb_build_object('table','Fin_GlAccount','row',to_jsonb(a),
+                'sourceRevision',a.xmin::text)::text AS body) s
+            CROSS JOIN LATERAL (SELECT encode(sha256(convert_to(s.body,'UTF8')),'hex') AS digest) h
+            LEFT JOIN cp6_fin_gl_v1.legacy_gl_decisions d ON d.tenant_id=a."TenantId" AND d.source_id=a."Id"
+                AND d.ledger_id={frame.Id} AND d.row_digest=h.digest
+            WHERE a."TenantId"={db.CurrentTenantId} AND a."StandardScheme"={frame.Book.Scheme} AND a."Id"=ANY({ids})
+            ORDER BY a."Id"
+            """).ToArrayAsync(ct);
 
     private static GlTemplateLineV1[] Standard(Frame frame, GlTemplatePreviewInputV1 request)
     {
@@ -138,11 +171,32 @@ public sealed partial class GlAccountWorkflowOwnerV1
             throw Error("STALE", 412);
         if (plan.LegacyIds is not null && Digest(Encode(await LegacyRows(frame, plan.LegacyIds, ct))) != plan.LegacyDigest)
             throw Error("STALE", 412);
+        if (plan.LegacyIds is not null && plan.Sources is null && await HasUseSchema(ct))
+            throw Error("STALE",412);
 
+        var originals = new Dictionary<string,LegacyOriginalRow>(StringComparer.Ordinal);
+        if (plan.Sources != null && plan.LegacyIds != null)
+        {
+            var rows = await LegacyOriginals(frame,plan.LegacyIds,ct);
+            if (!rows.Select(row => row.Source).SequenceEqual(plan.Sources)) throw Error("STALE",412);
+            originals = rows.ToDictionary(row => Code(row.Code),StringComparer.Ordinal);
+        }
         var references = new List<GlDraftReferenceV1>(plan.Drafts.Length);
         foreach (var row in plan.Drafts)
         {
             var proposal = await AddDraft(frame, row, false, ct);
+            if (originals.TryGetValue(row.Code,out var source))
+            {
+                var protection = bankProtection ?? throw Error("LEGACY_ORIGINAL_PROTECTION_UNAVAILABLE",503);
+                var cipher = protection.CreateProtector("Fin.Master.LegacyGl.v1",db.CurrentTenantId.ToString("N"),
+                    frame.Id.ToString("N"),source.SourceId.ToString("N")).Protect(System.Text.Encoding.UTF8.GetBytes(source.Original));
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO cp6_fin_gl_v1.legacy_gl_candidates(tenant_id,ledger_id,source_id,root_id,initial_version_id,
+                        row_digest,original_cipher,decision_id,operation_id)
+                    VALUES ({db.CurrentTenantId},{frame.Id},{source.SourceId},{row.RootId},{proposal.VersionId},
+                        {source.RowDigest},{cipher},{source.DecisionId},{command.OperationRef})
+                    """,ct);
+            }
             references.Add(new(row.RootId, proposal.Id, proposal.VersionId));
         }
         return new(command.OperationRef, "DRAFTS_CREATED", frame.Book.ScopeRevision, null, null, null,
