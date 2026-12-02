@@ -154,7 +154,7 @@ POST 均受现有 CSRF 防护，页面与接口原件使用禁止缓存策略。
 | AC-PLM-LR03-040 | 效果观察不能等总Closed（1013） | 未完成。缺原场景的目标切换、执行、DEV 暴露或效果观察原件。接续 WP05-37、WP05-38。 |
 | AC-PLM-PG05-X003 | 安全释放20kg与库存未完：两层独立成立（70） | 未完成。缺余量安全终结和独立库存后果。接续 WP05-35、WP05-40。 |
 | AC-PLM-PG05-X004 | 根单Closed但子执行未知：未结20不得释放（103） | 未完成。缺根单与全部子执行的终结证明。接续 WP05-35。 |
-| AC-PLM-PG05-X008 | 两个租户同号ExecutionKey：不能用他租户回执恢复本租户（229） | 按原 EXEC-001 比较两租户的不同预留根／原件及未结份额，结果见本卡双租户用例。 |
+| AC-PLM-PG05-X008 | 两个租户同号ExecutionKey：不能用他租户回执恢复本租户（229） | 本卡按原 EXEC-001 验证各租户的 REL 预约／MES 原意图、未结份额及他租户原件不可见。用误带的他租户真实 WO 回执走完整恢复链的原场景仍为 NOT_RUN，由 WP08-03 接续。 |
 | AC-PLM-PG05-X009 | 确认送审后有关键新事实：不能凭旧Readiness签字（259） | 未完成。缺 VER 送审后新事实与最终专业决定。接续 WP05-24、WP05-42。 |
 | AC-PLM-PG05-X011 | 新版Release不继承旧ACK和旧目标全覆盖（322） | 未完成。缺两个发布版及逐目标真实回执。接续 WP05-34、WP05-36。 |
 | AC-PLM-PG05-X012 | 多产出B缺报：各账按自己的事件，整组不假关闭（353） | 未完成。缺多输出实际报告、REL 与 DEV 两账及质量后果。接续 WP05-31、WP05-35、WP05-36。 |
@@ -326,7 +326,7 @@ WP08-17 原组的 3 个断言全部通过，测试进程在夹具等待停库的
 
 本轮已核对 20 个自有临时实例的停机证据和数据目录。自有监听、相关进程均为零。已回收临时编译输出、源码快照与 PostgreSQL 数据目录，D 盘保存原件。[回收与进程检查](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/cleanup.json>)。
 
-最终报告提交只涉及本文件。相对产品候选的路径差异、`git status --porcelain` 输出（空）、本地分支和远端引用见提交后核对。远端任务分支及 PR 未创建，DEV-1 保留给总控复核。[工作区原始输出](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/status-porcelain.txt>)。
+初次交接的报告提交只涉及本文件。相对产品候选的路径差异、`git status --porcelain` 输出（空）、本地分支和远端引用见提交后核对。初次交接时尚未创建远端任务分支及 PR，DEV-1 保留给总控复核。[工作区原始输出](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/status-porcelain.txt>)。
 
 ### git diff --stat origin/main...HEAD
 
@@ -380,3 +380,23 @@ WP05-33 READY-FOR-REVIEW
 远端 main 核对为 `d94f0a5b47d5ad3dfebd2fd7f40a57cad9e1f31e`，DEV-1 的 CP6:WP05-33 保持 active。2 套自有 PostgreSQL 实例已停机并回收，本轮端口无监听，临时编译与源码目录已回收。报告提交后的本地 HEAD、源码树、远端引用和空 porcelain 已保存在交接原件。 [回收核对](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/cleanup.json>) · [提交后交接](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/handoff-r1.json>)。
 
 WP05-33 R1 READY-FOR-REVIEW
+
+## 总控首轮独立复核
+
+`coord-verify-20261201T183211Z` 结论为 **FAIL**。候选 `68c1b5575477d05602bbd13adf8ac13b29625b31` 的树为 `fd462e5bae8e830b28eebc58e1121c53681af28e`。租户 A 查询租户 B 独有且已有预约的执行键，GET original 返回 409，验收要求为 404。响应未披露 B 的数据。候选定向 PostgreSQL 4/4、预约页 10/10，业务拒绝回滚单例复验 1/1。实跑合体树 `e912739bcc046b23f53c42693a8372316dd9e448` 上定向和四迁移 5/5，依次验证 0600、0700、1100、1300，最小业务登录和份额独立复算通过。[首轮回执](<D:/CP6-test-artifacts/WP05-33/coord-verify-20261201T183211Z/RECEIPT.md>) · SHA-256 `0383b9475d26f7278676c0e4de9ba61265da273abed9b8ebebb1bf23eafaab81`。
+
+## 总控 R2 窄复核
+
+`coord-verify-r2-20261201T225549Z` 结论为 **PASS**。实跑候选为 `4d0f98eb7c99eab3e562bd4ecfa391ed9006f709`，树为 `241129e64c99b719dd23a0bf0989e1ca6cf25fdd`。R1 产品为 `a0ad53372604dea4c2dcfbb5eb65ef445fb24ff4`，树为 `e62ae87a79fb9288cf9185dafb2c7d3168e8cad3`。定向 PostgreSQL 4/4、同构读状态探针 1/1、预约页 14/14，各组一次，退出 0、跳过 0。不存在的键与他租户独有键均返回同体 404，本租户原件 200、旧观察 412、四个写入口缺意图 409。预约页只清理匹配键和动作，保留结果未知时的恢复记录。WP08-17 原合同继续适用。[窄复核回执](<D:/CP6-test-artifacts/WP05-33/coord-verify-r2-20261201T225549Z/RECEIPT.md>) · SHA-256 `6c31bc4791d16addc8377a1d7cf49607750a0ac1d5b475ffa8c11bca624d2c17`。
+
+本地先用 `85586d8272869401d7087cfe37e0a06630bbe55a` 无冲突合入 `origin/main@d94f0a5b47d5ad3dfebd2fd7f40a57cad9e1f31e`，树 `52b34c0d530d9fe5140ff27ace4023b3592c8e83` 与窄复核的静态合并树一致。相对首轮实跑合体树，差异仅为 R1 复验覆盖的四个源码／测试文件和 DELIVERY。唯一一次全量仍以初版记录为准，本次登记只运行台账与工作流静态检查。[窄复核合并树](<D:/CP6-test-artifacts/WP05-33/coord-verify-r2-20261201T225549Z/merge-tree.json>)。
+
+## 有效时间与预算
+
+初版取 `handoff.json` 的 `elapsedSeconds` 19,623 秒。R1 从席位 `resume` 原始回执的 `updated_at` `2026-12-01T20:52:57.866103+00:00` 起，至 `handoff-r1.json` 的 `time` `2026-12-01T22:52:28.882430+00:00` 止，共 7,171.016327 秒，沿用初版按整秒记为 7,171 秒。卡级累计 26,794 秒，L 预算 28,800 秒，余 2,006 秒，新增拆卡 0。[初版交接](<D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/handoff.json>) · [R1 席位接续原件第 20 行](<D:/CP6-test-artifacts/WP05-33/rework-r1-dispatch-20261201/codex-run.jsonl#L20>) · [R1 交接](<D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/handoff-r1.json>)。
+
+## 同 PR 台账生效
+
+总控已推送候选 `4d0f98eb7c99eab3e562bd4ecfa391ed9006f709`，已登记 Draft [PR #1362](https://github.com/GTX537/CP6/pull/1362)。台账的卡级 DONE 在同一 PR 合入受保护 main，并核对远端同时包含交付候选与台账提交后生效。实际远端合并 SHA 以总控 PR 回执为准。PLM-REL-01 保持 PLANNED，122 项原 AC 和 6 项必需修订仍待完整联验。旧 REL 原册 48 项维持 NOT_INVENTORIED。
+
+PLM-REL-01 的 20 组缺口保留原 AC、必需修订和 22 项开放补项的接续关系，旧原册仍暂挂 WP05-41，补充卡立卡后改挂。ENG-REV-01、ENG-BOM-01、ENG-ROU-01 原挂 WP05-33 的缺口由 WP08-03 接续实际建单和原回执回绑。PLM-ITER-01 的真实试制接续 WP05-23，MES-WO-01 的真实工单联验接续 WP08-03、WP05-30、WP08-18。[台账](../../roadmap.json)。

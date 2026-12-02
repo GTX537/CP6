@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-09 汇率资料发布与独立恢复批准](../development/evidence/WP11-09/DELIVERY.md)（DONE），核对时间 `2026-12-01T14:38:58.409385+00:00`。
+- [WP05-33 REL预约额度与原执行意图准入](../development/evidence/WP05-33/DELIVERY.md)（DONE），核对时间 `2026-12-02T00:08:10.185692+00:00`。
 
 ### 已关闭目标
 

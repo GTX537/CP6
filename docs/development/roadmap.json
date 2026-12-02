@@ -20481,7 +20481,7 @@
             "gap": "接续实际 VER 计划、准确受测版本、样本和冻结依赖。WP05-23 接续真实试制申请与执行，WP05-24 接续逐要求复用、复测与专业评价。"
           },
           {
-            "owner_task_id": "WP05-33",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-ENG-REV-01-019",
               "AC-ENG-REV-01-021",
@@ -20509,7 +20509,7 @@
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS",
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG"
             ],
-            "gap": "接续实际预约、准确执行用途和原键回执，WP05-35 接续计量，WP08-03 接续真实建单与工单快照。历史双基线与 REL 联验暂挂 WP05-34，工程工作台与 P05 联验暂挂 WP05-36，补充卡立卡后改挂。两份真实发布及逐目标采用接续 WP05-34／WP05-36，冻结历史回读仍与 WP05-41 联验。VER 计划及 H42 交接接续 WP05-22／WP05-23，缺工艺、双工序大原件及多输出暂挂 WP05-21，补充卡立卡后改挂。实物工具资格接续 WP10-36，正式用途后验及 CP22 接续 WP05-42／WP08-03／WP08-18。"
+            "gap": "WP05-33 已验准确执行用途、REL 预约及原键查询。接续真实建单、原工单回执回绑和工程快照，WP05-35 接续计量。历史双基线与 REL 联验暂挂 WP05-34，工程工作台与 P05 联验暂挂 WP05-36，补充卡立卡后改挂。两份真实发布及逐目标采用接续 WP05-34／WP05-36，冻结历史回读仍与 WP05-41 联验。VER 计划及 H42 交接接续 WP05-22／WP05-23，缺工艺、双工序大原件及多输出暂挂 WP05-21，补充卡立卡后改挂。实物工具资格接续 WP10-36，正式用途后验及 CP22 接续 WP05-42／WP08-03／WP08-18。"
           }
         ],
         "prior_report": "docs/development/evidence/WP05-11/DELIVERY.md"
@@ -21942,14 +21942,14 @@
             "gap": "核对适用规则切换、停用、回退及旧许可处置。分场所采用由 WP05-36 接续，临时偏离、永久变更和实际消费沿原矩阵归各责任卡。"
           },
           {
-            "owner_task_id": "WP05-33",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-PLM-FB01-027",
               "AC-CFG-015",
               "AC-PLM-FB01-014",
               "AC-PLM-FB01-015"
             ],
-            "gap": "联验技术匹配下的准确许可、控制水位与真实执行准入，WP08-03 接续缺许可时的实际建单拒绝，WP05-36 接续历史采用与当前受阻并列。双工序大原件暂挂 WP05-21，补充卡立卡后改挂。WP10-36 接续工具实例资格，WP05-42 接续正式后验。"
+            "gap": "WP05-33 已验准确预约与当前许可控制。接续技术匹配下缺许可的实际建单拒绝及真实执行准入，WP05-36 接续历史采用与当前受阻并列。双工序大原件暂挂 WP05-21，补充卡立卡后改挂。WP10-36 接续工具实例资格，WP05-42 接续正式后验。"
           },
           {
             "owner_task_id": "WP08-08",
@@ -23236,7 +23236,7 @@
             "gap": "核对适用规则切换、停用、回退及旧许可处置。分场所采用由 WP05-36 接续，临时偏离、永久变更和实际消费沿原矩阵归各责任卡。"
           },
           {
-            "owner_task_id": "WP05-33",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-PLM-FB01-027",
               "AC-CFG-015",
@@ -23244,7 +23244,7 @@
               "AC-PLM-FB01-015",
               "AC-PLM-PG03-M015"
             ],
-            "gap": "联验技术匹配下的准确许可、控制水位与真实执行准入，WP08-03 接续缺许可时的实际建单拒绝，WP05-36 接续历史采用与当前受阻并列。双工序大原件暂挂 WP05-21，补充卡立卡后改挂。WP10-36 接续工具实例资格，WP05-42 接续本次试制与后续销售的分别裁决。"
+            "gap": "WP05-33 已验准确预约与当前许可控制。接续技术匹配下缺许可的实际建单拒绝及真实执行准入，WP05-36 接续历史采用与当前受阻并列。双工序大原件暂挂 WP05-21，补充卡立卡后改挂。WP10-36 接续工具实例资格，WP05-42 接续本次试制与后续销售的分别裁决。"
           },
           {
             "owner_task_id": "WP08-07",
@@ -25593,7 +25593,7 @@
               "AC-PLM-ITER-01-028",
               "AC-PLM-FB01-010"
             ],
-            "gap": "接续试制申请、执行和取消恢复，核对迭代与真实 WO 边界，以及跨 Owner 零写集。 TC-PLM-ITER-01-001、TC-PLM-ITER-01-002、TC-PLM-ITER-01-046、AC-PLM-ITER-01-001 临时关联，补充卡立卡后改挂。 接续 AC-PLM-FB01-010 在真实试制准入中消费 REL 许可授予与拒绝的联验。"
+            "gap": "接续试制申请、执行和取消恢复，核对迭代与真实 WO 边界，以及跨 Owner 零写集。 TC-PLM-ITER-01-001、TC-PLM-ITER-01-002、TC-PLM-ITER-01-046、AC-PLM-ITER-01-001 临时关联，补充卡立卡后改挂。 接续 AC-PLM-FB01-010 在真实试制准入中消费 REL 许可授予与拒绝的联验。 接续 AC-PLM-FB01-003，以 WP05-33 预约原件联验真实试制执行及 H42／43／44／46，真实建单及原回执回绑由 WP08-03 接续。"
           },
           {
             "owner_task_id": "WP05-24",
@@ -25651,13 +25651,6 @@
               "AC-PLM-FB01-023"
             ],
             "gap": "接续工程变更范围关闭、取消与迟到事实。"
-          },
-          {
-            "owner_task_id": "WP05-33",
-            "source_cases": [
-              "AC-PLM-FB01-003"
-            ],
-            "gap": "接续试制额度、预约、原意图准入及许可绑定。"
           },
           {
             "owner_task_id": "WP05-34",
@@ -31730,8 +31723,8 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "OPEN_GAPS",
-        "reviewed_at": "2026-12-01T12:38:06.878671+00:00",
-        "report": "docs/development/evidence/WP05-32/DELIVERY.md",
+        "reviewed_at": "2026-12-02T00:08:10.185692+00:00",
+        "report": "docs/development/evidence/WP05-33/DELIVERY.md",
         "coverage_cards": [
           "WP05-32",
           "WP05-33",
@@ -31744,8 +31737,8 @@
         "original_cases_reviewed": 122,
         "original_cases_passed": 0,
         "required_revision_cases": 6,
-        "scope": "PLM-REL-01 保持 PLANNED。122 条已定位原场景及 6 条必需修订均为 NOT_RUN，按 DELIVERY 原行登记各接续卡。原 REL 48 项原册缺件仍为 NOT_INVENTORIED，定位建议暂挂 WP05-41。首次工程／试制许可及迁移、权限定向证据记入 WP05-32 卡级登记。PR #1360 合入受保护 main 并核对远端同时包含产品候选和本次台账提交后生效。实际合并 SHA 以总控 PR 回执为准。",
-        "prior_report": "docs/development/evidence/WP05-08/DELIVERY.md",
+        "scope": "PLM-REL-01 保持 PLANNED。122 项原 AC 和 6 项必需修订均为 NOT_RUN，另有 22 项开放补项，按 DELIVERY 原行接续。双租户同键的 REL 预约／MES 原意图隔离已有卡级证据，AC-PLM-PG05-X008 的真实 WO 回执恢复由 WP08-03 接续。旧 REL 原册 48 项仍为 NOT_INVENTORIED，归档定位建议暂挂 WP05-41。PR #1362 合入受保护 main 并核对远端同时包含交付候选和本次台账提交后生效。实际远端合并 SHA 以总控 PR 回执为准。",
+        "prior_report": "docs/development/evidence/WP05-32/DELIVERY.md",
         "gaps": [
           {
             "owner_task_id": "WP05-21",
@@ -31754,7 +31747,14 @@
               "AC-PLM-FB01-026",
               "AC-PLM-FB01-027",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
-              "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
+              "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG",
+              "ENG-MULTI",
+              "ENG-ORPHAN",
+              "ENG-OLD-BASELINE",
+              "WP05-01-REVIEW/R1-07",
+              "WP05-01-REVIEW/R1-08",
+              "WP05-01-REVIEW/R1-09",
+              "WP05-01-REVIEW/R1-10"
             ],
             "gap": "接续迭代失败分支、原操作结论与外部义务终结。ITER/OA 大原件准确引用与分包暂挂本卡，核对超过 262144 字节的双工序、带工具冻结及准确多输出绑定。自制缺工艺的实际冻结拒绝和零新增另行跟踪。两项建议补充卡立卡后改挂。"
           },
@@ -31833,9 +31833,11 @@
               "AC-PLM-FB02-058",
               "AC-PLM-FB02-059",
               "AC-PLM-FB02-060",
-              "AC-PLM-LR03-013"
+              "AC-PLM-LR03-011",
+              "AC-PLM-LR03-013",
+              "WP05-01-REVIEW/CP22-11"
             ],
-            "gap": "接续真实 DEV Claim、原意图重放、有界决定及正式采用前的执行复核。"
+            "gap": "接续真实 DEV Claim、原意图重放、有界决定及正式采用前的执行复核。保留 Claim 未知的原键、已获份额和 WAITING，核对实际解除时机。"
           },
           {
             "owner_task_id": "WP05-31",
@@ -31848,52 +31850,6 @@
               "AC-PLM-PG05-X012"
             ],
             "gap": "接续真实 DEV 暴露、事后让步、原实物风险和质量处置，与 REL 实际计量及供给联验。"
-          },
-          {
-            "owner_task_id": "WP05-33",
-            "source_cases": [
-              "AC-PLM-FB01-014",
-              "AC-PLM-FB01-017",
-              "AC-PLM-FB02-011",
-              "AC-PLM-FB02-012",
-              "AC-PLM-FB02-017",
-              "AC-PLM-FB02-021",
-              "AC-PLM-FB02-022",
-              "AC-PLM-FB02-023",
-              "AC-PLM-LR03-001",
-              "AC-PLM-LR03-002",
-              "AC-PLM-LR03-003",
-              "AC-PLM-LR03-004",
-              "AC-PLM-LR03-005",
-              "AC-PLM-LR03-011",
-              "AC-PLM-LR03-012",
-              "AC-PLM-LR03-013",
-              "AC-PLM-LR03-014",
-              "AC-PLM-LR03-015",
-              "AC-PLM-LR03-016",
-              "AC-PLM-LR03-017",
-              "AC-PLM-LR03-018",
-              "AC-PLM-LR03-019",
-              "AC-PLM-LR03-020",
-              "AC-PLM-LR03-021",
-              "AC-PLM-LR03-022",
-              "AC-PLM-LR03-023",
-              "AC-PLM-LR03-024",
-              "AC-PLM-LR03-025",
-              "AC-PLM-LR03-026",
-              "AC-PLM-LR03-027",
-              "AC-PLM-LR03-028",
-              "AC-PLM-LR03-029",
-              "AC-PLM-LR03-030",
-              "AC-PLM-LR03-031",
-              "AC-PLM-LR03-032",
-              "AC-PLM-LR03-033",
-              "AC-PLM-LR03-034",
-              "AC-PLM-LR03-035",
-              "AC-PLM-LR03-037",
-              "AC-PLM-PG05-X008"
-            ],
-            "gap": "依原执行意图建立实际预约、额度与控制竞争，核对跨租户同号、Claim 未明、原键恢复及执行前最终准入。"
           },
           {
             "owner_task_id": "WP05-34",
@@ -31915,7 +31871,16 @@
               "AC-PLM-LR02-030",
               "AC-PLM-LR02-031",
               "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-POS",
-              "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG"
+              "DR-PE-ENG-MULTI-OUTPUT-MANIFEST::PE-ENG-MULTI-OUTPUT-MANIFEST-NEG",
+              "ENG-MULTI",
+              "ENG-ORPHAN",
+              "ENG-OLD-BASELINE",
+              "WP05-01-REVIEW/CP22-07",
+              "WP05-01-REVIEW/CP22-09",
+              "WP05-01-REVIEW/R1-07",
+              "WP05-01-REVIEW/R1-08",
+              "WP05-01-REVIEW/R1-09",
+              "WP05-01-REVIEW/R1-10"
             ],
             "gap": "接续准确技术发布版、逐输出关系、用途绑定、旧自由文本映射及逐目标交付义务。"
           },
@@ -31948,9 +31913,6 @@
               "AC-PLM-LR03-008",
               "AC-PLM-LR03-009",
               "AC-PLM-LR03-010",
-              "AC-PLM-LR03-011",
-              "AC-PLM-LR03-012",
-              "AC-PLM-LR03-014",
               "AC-PLM-LR03-015",
               "AC-PLM-LR03-016",
               "AC-PLM-LR03-017",
@@ -31979,7 +31941,7 @@
               "AC-PLM-PG05-X004",
               "AC-PLM-PG05-X012"
             ],
-            "gap": "接续真实计量、额度占用与释放、实际发生与更正、根子执行终结和安全结清。"
+            "gap": "接续真实计量、额度占用与释放、实际发生与更正、根子执行终结和安全结清。沿 WP05-33 预约谱系逐限制核对实耗、未结及可释放量。"
           },
           {
             "owner_task_id": "WP05-36",
@@ -32036,7 +31998,8 @@
           {
             "owner_task_id": "WP05-39",
             "source_cases": [
-              "AC-PLM-FB01-013"
+              "AC-PLM-FB01-013",
+              "WP05-01-REVIEW/CP22-06"
             ],
             "gap": "在 CFG C2 发布后联验新活动独立解析与冻结历史原件。"
           },
@@ -32088,7 +32051,9 @@
               "AC-PLM-FB02-060",
               "AC-PLM-PG05-X009",
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS",
-              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG"
+              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG",
+              "WP05-01-REVIEW/CP22-05",
+              "WP05-01-REVIEW/CP22-12"
             ],
             "gap": "接续 VER／QA／客户等真实专业后验事实、准确边界和正式用途许可，联验 DEV 及 CP22 事实。采购成品后续非制造活动的独立用途联验暂挂本卡，补充卡立卡后改挂。"
           },
@@ -32098,17 +32063,45 @@
               "AC-PLM-FB01-001",
               "AC-PLM-FB01-003",
               "AC-PLM-FB01-014",
+              "AC-PLM-FB02-021",
               "AC-PLM-LR03-001",
               "AC-PLM-LR03-002",
               "AC-PLM-LR03-003",
               "AC-PLM-LR03-004",
               "AC-PLM-LR03-005",
+              "AC-PLM-LR03-011",
+              "AC-PLM-LR03-012",
+              "AC-PLM-LR03-014",
+              "AC-PLM-LR03-015",
+              "AC-PLM-LR03-016",
+              "AC-PLM-LR03-017",
+              "AC-PLM-LR03-018",
+              "AC-PLM-LR03-019",
+              "AC-PLM-LR03-020",
+              "AC-PLM-LR03-026",
+              "AC-PLM-LR03-027",
+              "AC-PLM-LR03-029",
+              "AC-PLM-LR03-030",
+              "AC-PLM-LR03-032",
+              "AC-PLM-PG05-X008",
               "DR-PE-HANDOFF-NAMESPACE::PE-HANDOFF-NAMESPACE-POS",
               "DR-PE-HANDOFF-NAMESPACE::PE-HANDOFF-NAMESPACE-NEG",
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS",
-              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG"
+              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG",
+              "WP05-01-REVIEW/CP22-01",
+              "WP05-01-REVIEW/CP22-02",
+              "WP05-01-REVIEW/CP22-03",
+              "WP05-01-REVIEW/CP22-04",
+              "WP05-01-REVIEW/CP22-06",
+              "WP05-01-REVIEW/CP22-07",
+              "WP05-01-REVIEW/CP22-08",
+              "WP05-01-REVIEW/CP22-09",
+              "WP05-01-REVIEW/CP22-10",
+              "WP05-01-REVIEW/CP22-13",
+              "WP05-01-REVIEW/CP22-14",
+              "WP05-01-REVIEW/CP22-15"
             ],
-            "gap": "接续真实建单、回绑和工程快照，核对原执行键、实际拒绝及 CP22 PREPARE／CHECK／SNAPSHOT／CREATE。Main 跨域 H31／H41 命名空间联验暂挂本卡，补充卡立卡后改挂。"
+            "gap": "接续真实建单、回绑和工程快照，核对原执行键、实际拒绝及 CP22 PREPARE／CHECK／SNAPSHOT／CREATE。AC-PLM-PG05-X008 使用误带的他租户真实 WO 回执走原恢复链，核对本租户份额仍未结及外租户原结果保持。Main 跨域 H31／H41 命名空间联验暂挂本卡，补充卡立卡后改挂。"
           },
           {
             "owner_task_id": "WP08-18",
@@ -32118,8 +32111,29 @@
               "AC-PLM-FB02-058",
               "AC-PLM-FB02-059",
               "AC-PLM-FB02-060",
+              "AC-PLM-LR03-011",
+              "AC-PLM-LR03-012",
+              "AC-PLM-LR03-013",
+              "AC-PLM-LR03-014",
+              "AC-PLM-LR03-016",
+              "AC-PLM-LR03-017",
+              "AC-PLM-LR03-018",
+              "AC-PLM-LR03-019",
+              "AC-PLM-LR03-020",
               "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-POS",
-              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG"
+              "DR-PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME::PE-CP22-EXACT-PROFESSIONAL-ADOPTION-NOT-RUNTIME-NEG",
+              "WP05-01-REVIEW/CP22-01",
+              "WP05-01-REVIEW/CP22-02",
+              "WP05-01-REVIEW/CP22-03",
+              "WP05-01-REVIEW/CP22-04",
+              "WP05-01-REVIEW/CP22-05",
+              "WP05-01-REVIEW/CP22-08",
+              "WP05-01-REVIEW/CP22-10",
+              "WP05-01-REVIEW/CP22-11",
+              "WP05-01-REVIEW/CP22-12",
+              "WP05-01-REVIEW/CP22-13",
+              "WP05-01-REVIEW/CP22-14",
+              "WP05-01-REVIEW/CP22-15"
             ],
             "gap": "接续正式生产联合准入、实际执行与 DEV 多限制复核，联验 CP22 五方真实采用。"
           },
@@ -77831,15 +77845,11 @@
         "gaps": [
           {
             "owner_task_id": "WP08-03",
-            "gap": "真实建单、工程快照、源份额及原创建回执回绑，与 WP08-05 联验材料义务。WO-AC-079 的对象、Site 或字段读权撤销后的下载首字节鉴权，暂挂提供真实根和快照的 WP08-03，补充卡立卡后改挂，由 Main MES 工单导出 Owner 联合 FILE 验收。17.1 同步跟踪。"
-          },
-          {
-            "owner_task_id": "WP05-33",
-            "gap": "按同一不可变原意图建立真实 REL 预约并核对额度。WO-AC-008 的已预约、DEV Claim 未明场景与 WP08-03、WP05-30、WP08-18 联验，保留既得引用及原键恢复责任。"
+            "gap": "真实建单、工程快照、源份额及原创建回执回绑，与 WP08-05 联验材料义务。WO-AC-079 的对象、Site 或字段读权撤销后的下载首字节鉴权，暂挂提供真实根和快照的 WP08-03，补充卡立卡后改挂，由 Main MES 工单导出 Owner 联合 FILE 验收。17.1 同步跟踪。 WO-AC-008 使用 WP05-33 已交付的原预约，联合 WP05-30、WP08-18 核对已预约时 Claim 未明的 WAITING、既得引用及原键恢复。"
           },
           {
             "owner_task_id": "WP05-30",
-            "gap": "按同一原意图取得并回查真实 DEV Claim，核对并发最大暴露。WO-AC-008 与 WP08-03、WP05-33、WP08-18 联验，必要 Claim 未明确前保持 CreateCase WAITING。"
+            "gap": "按同一原意图取得并回查真实 DEV Claim，核对并发最大暴露。WO-AC-008 使用 WP05-33 原预约，与 WP08-03、WP08-18 联验，必要 Claim 未明确前保持 CreateCase WAITING。"
           },
           {
             "owner_task_id": "WP08-18",
@@ -181070,6 +181080,11 @@
       "at": "2026-12-01T14:50:25.422667+00:00",
       "evidence": "docs/development/evidence/WP11-09/DELIVERY.md",
       "change": "WP11-09 在 #1361 登记卡级 DONE。PR #1361 合入受保护 main 并核实远端同时包含交付候选和台账提交后生效。实际远端合并 SHA 以总控回执为准。总控首轮 FAIL，R2 PASS。累计有效 10177 秒，在 M 预算 14400 秒内。计划累计 703755.051 秒，登记关闭卡 97 张。FIN-FX-01 核对原 AC 28 项，8 项 PASS、20 项 NOT_RUN 按 6／10／4 项接续，4 项必需修订为 NOT_RUN。"
+    },
+    {
+      "at": "2026-12-02T00:17:08.688944+00:00",
+      "evidence": "docs/development/evidence/WP05-33/DELIVERY.md",
+      "change": "WP05-33 在 #1362 登记卡级 DONE。PR #1362 合入受保护 main 并核对远端同时包含交付候选和本次台账提交后生效。实际远端合并 SHA 以总控 PR 回执为准。总控首轮 FAIL，R1 定向及 R2 窄复核 PASS。累计有效 26794 秒，在 L 预算 28800 秒内。计划累计 730549.051 秒，登记关闭卡 98 张。PLM-REL-01 保持开放，122 项原 AC 和 6 项必需修订按 DELIVERY 接续。"
     }
   ],
   "implementation_assessment": {
@@ -218857,20 +218872,172 @@
         "Main:engineering-release"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-33",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp05-33",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-01T13:00:49.210183+00:00",
+        "baseline_sha": "d62e9c1ee9cceca32d4be3a09c6d04d4160aab4a",
+        "entry_evidence": "docs/development/evidence/WP05-33/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP05-33/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-1，互斥资源 Main:engineering-release。交付三类独立计量的 REL 额度预约、原键及封闭查询和同事务最终准入参加。核对同体唯一、并发上限和多输出同制造根，拒绝异体、缺计量依据及 CP22 PREPARE 占额，保留 Claim 未知的未结份额。六项直接前置和含拆分余卡的 64 项递归前置完整 DONE，直接前置交付均由开工远端 main 包含。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP05-33/DELIVERY.md",
+          "source_sha": "1b64965e0b34cbb7becce6211dc90f35640035bf",
+          "observed_at": "2026-12-01T18:27:51.871878+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18、实际 Main HTTP、Node.js 20.19.0 和 Vitest，业务数据为 SIMULATED。",
+          "command": "exec-20261201T130313Z 执行唯一一次全量、原范围定向验证和同例基线对照。",
+          "result": "PASS",
+          "scope": "卡级定向预约 PG 4/4、REL 用途 7/7、MES 意图断言 3/3，意图组原进程因夹具停库超时非零，三例独立复验各 1/1 且退出 0。受影响前端 71/71，vue-tsc、Vite 退出 0。全量 .NET 235/246，11 项失败。Vitest 3814/3817，3 项用例失败，另 1 个文件收集失败。失败项逐一与 d62e9c1e 同例同错，均为 PRE_EXISTING。",
+          "original": "D:/CP6-test-artifacts/WP05-33/exec-20261201T130313Z/test-summary.json",
+          "sha256": "adb214c0c0b31a6078409206b4218a58ec57b7f93b29e97ddc3af13d8d182e06"
+        },
+        {
+          "path": "docs/development/evidence/WP05-33/DELIVERY.md",
+          "source_sha": "a0ad53372604dea4c2dcfbb5eb65ef445fb24ff4",
+          "observed_at": "2026-12-01T22:52:28.882430+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18、实际 Main HTTP 和 Vitest，业务数据为 SIMULATED。",
+          "command": "exec-20261201T205328Z-r1 在总控首轮 FAIL 后按原失败出口执行 R1 定向验收。",
+          "result": "PASS",
+          "scope": "PG 4/4、预约页 14/14，vue-tsc 和 Vite 退出 0。GET 本人原件 200、不存在和他租户独有键同体 404、旧观察 412，四个写入口缺意图 409。页面只清匹配键，迟到响应和未知结果保留相应恢复记录。",
+          "original": "D:/CP6-test-artifacts/WP05-33/exec-20261201T205328Z-r1/verified-r1.json",
+          "sha256": "6619118f44cccf7a2359f561f78ee3c9a2fc6c8f6ce9830eb61e668741f9281d",
+          "prior_review": {
+            "result": "FAIL",
+            "source_sha": "68c1b5575477d05602bbd13adf8ac13b29625b31",
+            "source_tree": "fd462e5bae8e830b28eebc58e1121c53681af28e",
+            "observed_at": "2026-12-01T20:49:09.926608+00:00",
+            "scope": "coord-verify-20261201T183211Z 复现 GET original 查询他租户独有且已有预约的键返回 409，验收要求为 404，未披露数据。候选定向 4/4，预约页 10/10，业务拒绝回滚单例复验 1/1。实跑合体树 e912739bcc046b23f53c42693a8372316dd9e448 上定向和四迁移 5/5，最小业务登录、原字节与份额独立复算通过。",
+            "original": "D:/CP6-test-artifacts/WP05-33/coord-verify-20261201T183211Z/RECEIPT.md",
+            "sha256": "0383b9475d26f7278676c0e4de9ba61265da273abed9b8ebebb1bf23eafaab81"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP05-33/DELIVERY.md",
+          "source_sha": "4d0f98eb7c99eab3e562bd4ecfa391ed9006f709",
+          "observed_at": "2026-12-02T00:08:10.185692+00:00",
+          "environment": "总控独立核对固定候选，Windows、隔离 PostgreSQL 18.6、实际 Main HTTP 和 Vitest，业务数据为 SIMULATED。",
+          "command": "coord-verify-r2-20261201T225549Z 对 R1 修正执行窄复核。",
+          "result": "PASS",
+          "scope": "定向 PG 4/4、同构读状态探针 1/1、预约页 14/14，各组一次、退出 0、跳过 0。两个不可见场景返回同体 404，既有 200/412 读结果及写入口 409 保持。WP08-17 合同保留。复核匹配键清理与未知结果恢复。静态合并树 52b34c0d530d9fe5140ff27ace4023b3592c8e83 与本地合并一致。",
+          "original": "D:/CP6-test-artifacts/WP05-33/coord-verify-r2-20261201T225549Z/RECEIPT.md",
+          "sha256": "6c31bc4791d16addc8377a1d7cf49607750a0ac1d5b475ffa8c11bca624d2c17"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP05-33/DELIVERY.md",
+        "source_sha": "4d0f98eb7c99eab3e562bd4ecfa391ed9006f709",
+        "remote_main_sha": "4d0f98eb7c99eab3e562bd4ecfa391ed9006f709",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1362",
+        "scope": "交付 REL 三类独立计量预约、不可变原请求与回执、原键封闭及最终准入参加。新增 PostgreSQL 前滚迁移 20261201130000_ReleaseReservations。登记前以 85586d8272869401d7087cfe37e0a06630bbe55a 无冲突合入已核实的 origin/main@d94f0a5b47d5ad3dfebd2fd7f40a57cad9e1f31e。remote_main_sha 固定同 PR 待核包含的交付候选祖先。PR #1362 合入受保护 main 并核对远端同时包含交付候选和本次台账提交后生效。实际远端合并 SHA 以总控 PR 回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：按S02-00采用的PostgreSQL租户存储/迁移与可信上下文；当前动作/读取授权和共同最终授权fence；Main Owner事务、原键结果及审计能力。",
         "WP08：MES原执行意图及共同最终准入合同；WP02事务/原键能力，消费事实不作为预约底座前置。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "remaining_scope": [
+        "WP08-03 接续真实 WO 建单、原回执回绑和跨租户真实 WO 回执恢复，WP05-30 接续真实 DEV Claim 及未知结果。",
+        "WP05-35 接续实际计量和安全结清，WP08-18 接续联合准入及 CP22 正式采用，WP05-42 接续正式用途专业后验。",
+        "原 AC、必需修订及补项按 DELIVERY 各原行接续。旧 REL 原册 48 项的归档定位暂挂 WP05-41，补充卡立卡后改挂。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP05-33/DELIVERY.md",
+        "started_at": "2026-12-01T12:57:39Z",
+        "official_started_at": "2026-12-01T13:00:49.210183+00:00",
+        "technical_verified_at": "2026-12-01T22:52:28.882430+00:00",
+        "verified_at": "2026-12-02T00:08:10.185692+00:00",
+        "ledger_candidate_at": "2026-12-02T00:17:08.688944+00:00",
+        "effective_seconds": 26794,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP05-33/DELIVERY.md#有效时间与预算",
+          "scope": "初版 19623 秒取 exec-20261201T130313Z/handoff.json 的 elapsedSeconds。R1 从 rework-r1-dispatch-20261201/codex-run.jsonl 第 20 行 resume 回执的 updated_at 算至 exec-20261201T205328Z-r1/handoff-r1.json 的 time，共 7171.016327 秒，按初版口径记 7171 秒。累计 26794 秒，L 预算 28800 秒，余额 2006 秒，新增拆卡 0。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP05-32",
+          "WP08-16",
+          "WP08-17",
+          "WP09-11",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP05-34",
@@ -311715,7 +311882,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 703755.051,
+      "effective_seconds": 730549.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -311813,7 +311980,8 @@
         "WP11-03",
         "WP08-17",
         "WP05-32",
-        "WP11-09"
+        "WP11-09",
+        "WP05-33"
       ],
       "closed_targets": [
         "OA-DEF-01",
