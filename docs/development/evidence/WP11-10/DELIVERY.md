@@ -15,8 +15,7 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 
 ## 原验收和后继
 
-原卡交付同事务实际消费者适配、API 与持久化、Vue 交互和原结果查询，以及隔离 PostgreSQL 精确金额和竞争恢复。正向为回滚零 Use、旧订单原率、纯引用无金额。反向为选择过期拒换率、未知或结果缺失拒标 USED。原 AC F08–F12 及 F26 的新旧写者验证属于本卡。F26 的真实切换与迁移回退属于 WP14-09。原 FIN-FX-01 28 行验收原件使用 S2 R1 Markdown。相关订单工作簿的八个 R04 场景逐项核对。
-
+按总控 R1 裁决，本卡交付 `FIN-FX-USE/1` 提供者合同及手工 ERP 订单的端到端采用，覆盖选择原件、同事务四事实、过期及用途拒绝、纯引用、原键恢复和旧记录 raw 兼容。正向验收为回滚零 Use、旧订单原率、纯引用无金额。反向验收为过期拒换率、结果未知或缺少绑定时仅按原键恢复。原 AC F08–F12、F26 的各真实消费者验收按下文依赖边接续。原 FIN-FX-01 的 28 条验收使用 S2 R1 Markdown，相关订单工作簿的八个 R04 场景已逐项核对。
 
 ## 实现范围与消费边界
 
@@ -30,27 +29,53 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 | POST /api/orders | 保留 erp-order:add、当前订单对象与字段写权。受管新订单另查汇率权限、选率、锁门和部门路由登记。通过 X-Fx-Original-Key 回传真实原键。 |
 | GET /api/fin/fx/v1/order-uses/{id:guid} | 汇率 read、source-read、history 与 erp-order:query。未发现、跨 Scope、不可读统一 404。 |
 
-## 未完成消费路径
+## 消费者事务接入
 
-| 路径 | 当前基线中的合同缺口及接续 |
+1. 用当前认证主体的 `X-Finance-Context` 调 `POST /api/fin/fx/v1/use-selections`。传 `BaseCurrency`、`QuoteCurrency`、`BusinessDate`、`Purpose`、`RateType`、`PolicyId`，路径为 `DIRECT`（默认）。保留 `resolutionId` 及应用该选择的业务意图。提供者按租户、账套、主体和上下文保存查询、政策、Rate、Timeline、Control、发布及来源引用和精确率文本，观察有效期为十分钟，`isExecutionPermit=false`。 [FxPublicationControllerV1.cs:42](../../../../CP6.WebApi/Controllers/Erp/FxPublicationControllerV1.cs#L42) · [FxPublicationContractsV1.cs:40](../../../../CP6.Core/Services/Fin/FxPublicationContractsV1.cs#L40) · [FxPublicationOwnerV1.Resolution.cs:10](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Resolution.cs#L10) · [FxPublicationStoreV1.cs:102](../../../../CP6.Core/Services/Fin/FxPublicationStoreV1.cs#L102)
+2. 消费者 Owner 完成当前业务授权并打开原生 PostgreSQL `Serializable` 外层事务，使用同一 `CP6Context` 和连接调用 `BeginUse`。传 `FxUseCommandV1(ContextToken, SelectionId, CommandId, EffectKey)`、受信的 `FxConsumerRouteV1(Owner, Route, Purpose)`、当前 `actor`、真实业务 `subjectKey`、目标 `currency`、交易业务日 `date`、稳定序列化的 `businessIntent` 和取消令牌。消费者路由、主体、政策和用途须在该租户账套中已启用登记。手工订单以部门为主体键、客户主数据为币种来源，外部四个头为 `X-Finance-Context`、`X-Fx-Selection`、`X-Operation-Key`、`X-Fx-Effect-Key`。 [FxPublicationOwnerV1.Use.cs:14](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L14) · [FxPublicationOwnerV1.Use.cs:72](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L72) · [OrderService.WriteOwner.cs:15](../../../../CP6.Core/Services/Erp/OrderService.WriteOwner.cs#L15) · [OrderWriteOwnerV1.cs:152](../../../../CP6.Core/Services/Erp/OrderWriteOwnerV1.cs#L152) · [OrderController.cs:325](../../../../CP6.WebApi/Controllers/Erp/OrderController.cs#L325)
+3. `BeginUse` 返回 `Pending` 时，已在该事务内写入 `ConsumerIntent` 和 `FxUse`。用 `Pending.ResultId` 保存真实业务结果，保持 `Pending.Rate` 的十进制原值。`REFERENCE_ONLY` 记录用途和汇率，无换算金额。成功持久化后调用 `BindUse(pending, new FxConsumerResultV1(Id, BusinessKey, Version), ct)`，填真实预分配 ID、持久化业务键和版本。`BindUse` 复核原事务及上下文，写入 `ConsumerResult` 和 `Binding`。消费者在自己的最终授权检查后统一提交，数据库的延迟外键要求四项闭合。任何业务或技术回滚会撤销四项。 [FxPublicationOwnerV1.Use.cs:126](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L126) · [FxPublicationOwnerV1.Use.cs:155](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L155) · [OrderService.cs:291](../../../../CP6.Core/Services/Erp/OrderService.cs#L291) · [OrderWriteOwnerV1.cs:168](../../../../CP6.Core/Services/Erp/OrderWriteOwnerV1.cs#L168) · [20261202030000_FxBusinessUseV1.cs:80](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261202030000_FxBusinessUseV1.cs#L80)
+4. `BeginUse` 返回 `Original` 时直接使用保存的 `OriginalCommandId`、`Result`、`UseRef`、`AmountUsage` 和 `Rate`，跳过本次业务创建和 `BindUse`。结果未知时保留原命令、效果键、选择和请求正文。先按原键查询，重试用同键同体，账套、主体、路由和业务意图一致时恢复原结果。原件检查早于选择版本复核，既有结果保持冻结率。手工订单返回 `X-Fx-Original-Key`，原件查询仅返回当前授权可见且校验完整的绑定。其他 Owner 应用自己的结果可见性规则。暂未查到原件时保留未知状态。 [FxPublicationOwnerV1.Use.cs:35](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L35) · [FxPublicationOwnerV1.Use.cs:94](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L94) · [FxPublicationOwnerV1.Use.cs:179](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L179) · [OrderService.cs:148](../../../../CP6.Core/Services/Erp/OrderService.cs#L148) · [OrderController.cs:339](../../../../CP6.WebApi/Controllers/Erp/OrderController.cs#L339)
+
+| 信号 | 消费者处置 |
 |---|---|
-| 报价及 C03 报价转订单 | ErpOrderRequested 只有原币金额及报价版本。ErpQuotationOrderFactory 在事务中按执行日查旧汇率，两者之间缺受商业 Owner 认可的选择原件。WP04-10、WP04-11、WP04-12 尚需为批准报价及消费意图明确复用原报价率或按交易业务日观察新率的证据。 |
-| 采购及 MATCH→AP | PurchaseOrder、ApInvoice 以 decimal(18,6) 承载汇率，ThreeWayMatchService 和 FinApServiceAdapter 把原裸率传给 AP。WP07-04、WP11-18、WP11-19 尚需确认实际 PO 与收票结果采用同一个精确冻结原件的路径及兼容规则。 |
-| FIN 独立收付、核销及 GL | PaymentService、ReceiptService 接收裸率，核销读取原发票和收付两份裸率，JournalLine 仍用六位小数裸率。按 WP11-14、WP11-16、WP11-20、WP11-22、WP11-26、WP11-27、WP11-28 对应的真实交易主体、结算政策及 GL 证明接续。 |
-| 工程审批回调 | WP05-30 活动席位占有 Main:engineering-deviation 和 ApprovalDispatcher.cs。对应入口留待总控协调。 |
-| 实际环境采用 | WP14-09 负责隔离演练及实际切换边界。真实环境另按 WP14 授权。 |
+| `RATE_SELECTION_STALE`（412），`FX_SCOPE_STALE`（412） | 新效果提交失败。重新观察当前选择或账套范围，由交易 Owner 明确确认后再发起。 |
+| `USE_PURPOSE_DENIED`、`CURRENCY_SCOPE_MISMATCH`（422） | 按真实业务用途、币种及交易日纠正输入。 |
+| `FX_USE_INTENT_REQUIRED`（400，受管订单缺交易意图时 409），`ADOPTION_UNPROVEN`（缺路由登记 422，事务或真实结果不符 503） | 补齐命令、路由登记和真实结果绑定。 |
+| `OPERATION_INPUT_CONFLICT`、`FX_EFFECT_CONFLICT`（409） | 保留已使用的键和原件。异体或占用的经济效果拒绝新的写入。 |
+| `ORDER_WRITE_OUTCOME_UNKNOWN`、`FX_HISTORY_UNPROVEN`（503），`NOT_FOUND_OR_NOT_VISIBLE`（404） | 未知提交按原键恢复。历史完整性校验失败、缺失或不可见时无 `USED` 回执。 |
+| PostgreSQL `40001`，订单重试耗尽 `TECHNICAL_RETRY`（503） | 已确认事务中止时整笔使用原命令重试。 |
+
+错误码和恢复实现见 [FxPublicationOwnerV1.Use.cs:80](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L80) · [FxPublicationOwnerV1.Use.cs:193](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L193) · [OrderService.WriteOwner.cs:28](../../../../CP6.Core/Services/Erp/OrderService.WriteOwner.cs#L28) · [OrderWriteOwnerV1.cs:81](../../../../CP6.Core/Services/Erp/OrderWriteOwnerV1.cs#L81) · [OrderWriteOwnerV1.cs:195](../../../../CP6.Core/Services/Erp/OrderWriteOwnerV1.cs#L195) · [EngineeringIterationService.cs:176](../../../../CP6.Core/Services/Plm/EngineeringIterationService.cs#L176)。
+
+## 下游采用与剩余出口
+
+箭头从采用方指向其前置。依赖边出处均为 `task-definitions.json` 的 `dependencies`，采用方在各自业务入口固定所用的提供者版本及原件。
+
+| 路径 | 各下游卡的实际采用及依赖边 |
+|---|---|
+| 正式报价及 C03 报价转订单 | 将**商业 Owner 认可的选率原件**登记为 WP04-10／11／12 的输入。WP04-10 在正式报价版本保全依据，WP04-11 以接受版本固定依据，WP04-12 在 C03 同事务销售草稿明确沿用报价率或按交易业务日采用新选择，并绑定真实结果。WP04-14 承接实际销售草稿入口。 [WP04-10 → WP11-10](../../task-definitions.json#L5647) · [WP04-11 → WP04-10](../../task-definitions.json#L5743) · [WP04-12 → WP04-11、WP04-14](../../task-definitions.json#L5828-L5829) · [WP04-14 → WP11-10](../../task-definitions.json#L6023) |
+| RFQ 及 PO | WP07-03 保留供应报价及选择依据，WP07-04 在 PO 最终门冻结精确原件并绑定真实订单。WP07-04 对「真实供应商资格与币种税费/FX资料最终采用」的 `TASK_DELIVERY` 条款为「提供者先交付，消费者固定已交付准确版本」。 [WP07-03 → WP11-10](../../task-definitions.json#L13470) · [WP07-04 → WP07-03、WP11-10](../../task-definitions.json#L13551-L13553) · [WP07-04 TASK_DELIVERY](../../task-definitions.json#L13604-L13611) |
+| PO → MATCH → AP | WP07-14 提供完整 MATCH 原件和 Admission。WP11-18 在 AP 同事务采用实际 PO／GR／MATCH 来源及准确率，WP11-19 以完整 Manifest 向 GL 应用。 [WP07-14 → WP07-07](../../task-definitions.json#L14398) · [WP07-07 → WP07-06](../../task-definitions.json#L13804) · [WP07-06 → WP07-04](../../task-definitions.json#L13728) · [WP11-18 → WP07-14、WP11-10](../../task-definitions.json#L22804-L22806) · [WP11-19 → WP11-16、WP11-18](../../task-definitions.json#L22885-L22886) |
+| 独立付款及 AP 核销 | WP11-20／21 采用出款及方式证据和实际业务率，WP11-22 保留发票与付款各自的原件、五组成金额和原键恢复。 [WP11-20 → WP11-19](../../task-definitions.json#L22959) · [WP11-21 → WP11-20](../../task-definitions.json#L23059) · [WP11-22 → WP11-16、WP11-21](../../task-definitions.json#L23140-L23141) |
+| AR 义务、收款及核销 | WP11-26 保全计费义务切片及汇率谱系，WP11-27 保全收入应用，WP11-28／29 固定真实收款及清算原件，WP11-30 采用各款票率完成整批核销，WP11-34 用真实历史对账。 [WP11-26 → WP11-10](../../task-definitions.json#L23460) · [WP11-27 → WP11-16、WP11-26](../../task-definitions.json#L23560-L23561) · [WP11-28 → WP11-27](../../task-definitions.json#L23640) · [WP11-29 → WP11-16、WP11-28](../../task-definitions.json#L23745-L23746) · [WP11-30 → WP11-29](../../task-definitions.json#L23833) · [WP11-34 → WP11-27、WP11-30](../../task-definitions.json#L24178-L24179) |
+| GL | WP11-14 采用准确 FX 来源及手工草稿，WP11-15 固定审批应用，WP11-16 保全实际入账与 Completion。 [WP11-14 → WP11-10](../../task-definitions.json#L22491) · [WP11-15 → WP11-14](../../task-definitions.json#L22562) · [WP11-16 → WP11-15](../../task-definitions.json#L22644) |
+| 制造成本 | WP11-39 固定成本费率、标准 Basis 和币种来源版本。 [WP11-39 → WP11-10](../../task-definitions.json#L24605) |
+| 重估及次期镜像 | WP11-46 采用真实历史敞口、批准的 closing rate 和真实 GL 原结果，WP11-47 依据准确原期结果形成次期镜像。 [WP11-46 → WP11-10、WP11-16、WP11-34](../../task-definitions.json#L25179-L25182) · [WP11-47 → WP11-46](../../task-definitions.json#L25272) |
+| 旧写者与应用回退 | WP14-09 在独占副本验证旧写者兼容、切换与回退。真实环境迁移、切换和 PrimaryWriter 采用按 WP14 单独授权。 [WP14-09 → WP11-10](../../task-definitions.json#L32149) |
+
+工程审批回调的剩余出口由总控按席位协调。`Main:engineering-deviation` 和 `ApprovalDispatcher.cs` 由 DEV-1 的 WP05-30 独占。
 
 ## 原验收逐项映射
 
-原始目录 FIN-FX-01 的 28 项与 S2 R1 主文 886–913 行对应。F01–F07、F25 的原验收历史采用见 WP11-09 DELIVERY，本轮候选的验证结果在下方登记。
+原始目录 FIN-FX-01 的 28 项与 S2 R1 主文 886–913 行对应。F01–F07、F25 的原验收历史采用见 WP11-09 DELIVERY。下表的消费者依赖链用上节对应行的出处，重估与镜像分别用 [WP11-46 → WP11-10](../../task-definitions.json#L25179) 和 [WP11-47 → WP11-46](../../task-definitions.json#L25272)。
 
 | 原 AC | 本卡证据或剩余出口 |
 |---|---|
 | F08 | 手工订单拒报价用途选率。正式报价、转订单实际规则仍需 WP04-10、WP04-11、WP04-12。 |
-| F09 | 手工订单四事实同事务。采购/财务真实结果接续 WP07-04、WP11-18、WP11-19、WP11-27。 |
-| F10 | Order 入口使用实际事务对象和准确注册用途。未接入消费者见上表。 |
-| F11 | 手工订单原键和经济键验证。跨消费者路径的联合验收待上述 Owner 接入。 |
-| F12 | 手工订单原率回读。C03、PO、AP、AR 的原件谱系分别接续 WP04-12、WP07-04、WP11-18、WP11-26。 |
+| F09 | 手工订单四事实同事务。采购、应付和应收结果按 PO、MATCH→AP 和 AR 行的依赖链接续。 |
+| F10 | 订单入口使用真实事务对象和登记用途。其余真实注册和范围复核按各下游采用行完成。 |
+| F11 | 手工订单已验证同效果复用精确结果、另键换率冲突及未知提交恢复。C03／销售草稿由 WP04-12／14，PO 由 WP07-04，AP／付款核销由 WP11-18／19／22，AR／收款核销由 WP11-26／27／29／30，GL 与重估由 WP11-14／16／46 按各自依赖链接续同效果重试、另键换率拒绝和原键核对。跨域恢复专项由 [WP14-08 → WP11-10](../../task-definitions.json#L31739) 承接。 |
+| F12 | 手工订单保全原率与历史 raw。C03／销售草稿由 WP04-12／14，PO→MATCH→AP 由 WP07-04／14 和 WP11-18／19，应收由 WP11-26／27，收付核销由 WP11-22／29／30，GL／重估由 WP11-14／16／46 沿上表依赖链接续率改版或停用后历史 `UseRef` 与金额的保全，新业务按当前专业门复核。旧写者兼容按 [WP14-09 → WP11-10](../../task-definitions.json#L32149) 验收。 |
 | F13 | WP11-46，历史 as-of 实际敞口。 |
 | F14 | WP11-46，应付有符号估值与分录。 |
 | F15 | WP11-46，应收及贷项符号。 |
@@ -78,7 +103,8 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 |---|---|
 | 业务回滚、历史原率、纯引用 | `Fx_use_order_keeps_frozen_original_replays_and_rejects_stale_selection` 通过。实际订单保存失败及三次 40001 耗尽均保留原件计数。发布后继后原结果和 12 位小数汇率可精确回读，AmountUsage 为 REFERENCE_ONLY。 |
 | 过期选率与用途隔离 | 同一用例通过。报价选择用于订单返回 USE_PURPOSE_DENIED，旧选择用于新效果返回 RATE_SELECTION_STALE。同键异体、异键同效果换率冲突，精确原效果重放返回原命令键。 |
-| 结果不完整或未发现 | 同一用例通过。持久化未完整绑定不能提交，未命中与不可读同体 404，模拟丢弃响应后原键读回。实际网络断连导致的首次 COMMIT 不确定未独立注入。 |
+| 结果不完整或未发现 | 同一用例通过。持久化未完整绑定不能提交，未命中与不可读同体 404。 |
+| COMMIT 已落库且回包丢失 | R1 新增用例在真实 PostgreSQL COMMIT 后用 EF `TransactionCommittedAsync` 注入异常，首次调用返回 `ORDER_WRITE_OUTCOME_UNKNOWN`。重试前由独立连接确认 Use 与订单已提交。同原键的 HTTP 重试回传原键与原订单，Use 原件、订单 ID 和 12 位小数冻结率一致，订单及 Use 数量保持原提交后的值。 [FxUsePostgreSqlTests.cs:186](../../../../CP6.Tests/Erp/FxUsePostgreSqlTests.cs#L186) · [OrderPriceCorrectionRacesPostgreSqlTests.cs:141](../../../../CP6.Tests/Erp/OrderPriceCorrectionRacesPostgreSqlTests.cs#L141) |
 | 选择观察与最小授权 | `Fx_use_selection_preserves_exact_rate_without_creating_a_use` 和 `Fx_use_forward_preserves_raw_orders_and_grants_only_use_operations_to_business_login` 通过。观察零 Use。前滚保持旧字段文本，非 Owner 登录执行专用门并核对原件 INSERT 权限，专业来源保持只读。 |
 
 | 轮次与源码树 | 通过／失败／跳过 | 原件 | SHA-256 |
@@ -89,6 +115,9 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 | 价格恢复独立库修正 · `4bc73a4ef686aa342330817716f930caddf1fd77` | 1／0／0 | [verify-price.trx](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/verify-price.trx>) | `bfa29587e0afd5cdcceceb4d84dfd791de313ef9fabb9f00b59304590a113203` |
 | GL 浏览器补跑 · `ae4a58db49dcf746621c5774e53c1535fd0a055a` | 1／0／0，补足范围回归中唯一跳过项 | [gl-browser.trx](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/gl-browser.trx>) | `355ed67acb66aa7b3926780d5c70d6bb771563d1d4e8659dfcbc5bc36d441ddb` |
 | 前端定向 · `a417980e9d1bbeb2a21b0a8c45076219d51c96df` | 31／0／0 | [target-web.json](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/target-web.json>) | `e6f369ca801f0216a012e707bde449680400799294273f2017c7a42ef18ea77e` |
+| R1 PostgreSQL 定向一次 · `d73c81948d246495bf0d2ed1a83377ade58dc056` | 4／0／0，新增恢复用例 1／0／0 | [wp11-10-r1.trx](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/wp11-10-r1.trx>) | `7927899d9a8d66e3325d361c6ba8268995ca8c3a1b19abd6ee0d9f95484025db` |
+
+R1 只更新恢复测试和本报告，验证沿用既有全量及基线对照原件。R1 定向测试的源码树与交付树仅相差本报告。
 
 后端范围回归覆盖汇率发布和旧入口、重估、专业财务主数据、订单写入及直接调用方。两次针对性修正只更动测试，后端产品输入与范围回归相同。三项失败的实际处置如下。
 
@@ -109,4 +138,4 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 
 ## 本地交接
 
-本地分支 `codex/wp11-10` 保留手工 ERP 订单及 F09 的已验证实现，含前滚迁移 `20261202030000_FxBusinessUseV1`。本卡的完整消费者范围仍开放，缺口见未完成消费路径。正式报价转单的选率责任、采购到应付的精确率证明以及财务 Owner 的实际结果合同确定后，从本地提交按 DEV-2 登记恢复。测试源码树、最终提交、完整差异统计、花费与席位核对见交接原件。[交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>)
+本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>)

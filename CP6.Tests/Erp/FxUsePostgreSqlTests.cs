@@ -1,9 +1,20 @@
 using System.Net;
+using System.Text.Json;
+using CP6.Core.Services.Common;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Fin;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Erp;
 using CP6.Tests.Platform;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace CP6.Tests.Erp;
@@ -169,6 +180,90 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         await Reject(board.Maker.Send(HttpMethod.Get, $"/order-uses/{incomplete:D}"), HttpStatusCode.NotFound, "NOT_FOUND_OR_NOT_VISIBLE");
         Assert.Equal(2L, await UseCount(harness));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Fx_use_recovers_same_order_and_rate_after_committed_acknowledgement_is_lost()
+    {
+        var fault = new CommitFault();
+        await using var harness = await Seed(fault);
+        await GrantOrderWrites(harness);
+        var board = await FxSetup(harness, "fx-use-lost-commit", transactionPurpose: true);
+        await using var host = board.Host;
+        const string department = "SIM-SALES";
+        const string purpose = "TRANSACTION_FREEZE";
+        const string rate = "1234567890123456.123456789012";
+        harness.Db.BusinessPartners.Add(new BusinessPartner { BpCd = "C", BpName = "模拟客户", CurrencyCd = "USD", BaseCd = department });
+        await harness.Db.SaveChangesAsync();
+        await harness.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_fx_v1.consumer_registrations VALUES ({harness.Tenant},{board.Ledger},{Guid.NewGuid()},
+              'order-create',{department},{board.Policy},{purpose},1,true)
+            """);
+        await FxPublish(board, await FxCreate(board, "SIM-A", purpose: purpose));
+        var selection = await board.Maker.Write("/use-selections", new
+        {
+            policyId = board.Policy, baseCurrency = "CNY", quoteCurrency = "USD", purpose,
+            rateType = "SIM-RATE", businessDate = GlBusinessDay, path = "DIRECT"
+        });
+        var command = new FxUseCommandV1(board.Maker.Context, selection.GetProperty("resolutionId").GetGuid(),
+            Guid.NewGuid(), Guid.NewGuid());
+        var body = NewOrder(department);
+        body.OrderDate = GlBusinessDay.ToDateTime(TimeOnly.MinValue);
+        var cookies = await Login(host, harness);
+
+        harness.Db.ChangeTracker.Clear();
+        var http = new HttpContextAccessor { HttpContext = harness.Http };
+        var permissions = new CurrentPermissionContext(http, new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            harness.Db, new PermissionAggregator(harness.Db));
+        var iam = new IamAdministrationV1(harness.Db, permissions, new EphemeralDataProtectionProvider());
+        var fx = new FxPublicationOwnerV1(harness.Db, iam, new ManufacturingFinanceScopeV1(harness.Db, ScopeEnvironment.ToString("D")));
+        var writeOwner = new OrderWriteOwnerV1(harness.Db, http, _ => Task.FromResult(harness.User), harness.Catalog.Capture);
+        var orders = new OrderService(harness.Db, harness.Workflow, new NoOpWmsBridgeHook(), writeOwner: writeOwner, fxUse: fx);
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = harness.Tenant });
+        var before = await observer.Orders.CountAsync();
+        Assert.Equal(0L, await UseCount(harness));
+
+        // PostgreSQL 完成提交后，在 EF 回包抵达订单写入 Owner 前抛出异常。
+        fault.Armed = true;
+        var unknown = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => orders.CreateWithFxAsync(body, command, default));
+        Assert.Equal(503, unknown.Status);
+        Assert.Equal("ORDER_WRITE_OUTCOME_UNKNOWN", unknown.Message);
+        Assert.False(fault.Armed);
+
+        // 在重试前，由另一连接读回已提交的完整 Use 和真实订单。
+        var path = $"/order-uses/{command.CommandId:D}";
+        var original = await board.Maker.Read(path);
+        Assert.Equal("USED", original.GetProperty("kind").GetString());
+        var receipt = original.GetProperty("receipt");
+        Assert.Equal(command.CommandId, receipt.GetProperty("originalCommandId").GetGuid());
+        Assert.Equal("REFERENCE_ONLY", receipt.GetProperty("amountUsage").GetString());
+        Assert.Equal(rate, receipt.GetProperty("rate").GetString());
+        var useId = receipt.GetProperty("useRef").GetProperty("id").GetGuid();
+        Assert.NotEqual(Guid.Empty, useId);
+        var result = receipt.GetProperty("result");
+        var orderId = result.GetProperty("id").GetGuid();
+        var orderNo = result.GetProperty("businessKey").GetString();
+        var frozen = await observer.Orders.AsNoTracking().SingleAsync(row => row.Id == orderId);
+        Assert.Equal(orderNo, frozen.WebOrderNo);
+        Assert.Equal(1234567890123456.123456789012m, frozen.FxRate);
+        Assert.Equal(before + 1, await observer.Orders.CountAsync());
+        Assert.Equal(1L, await UseCount(harness));
+
+        using var retry = OperationsRequest(cookies, HttpMethod.Post, "api/orders", body);
+        retry.Headers.Add("X-Finance-Context", command.ContextToken.ToString("D"));
+        retry.Headers.Add("X-Fx-Selection", command.SelectionId.ToString("D"));
+        retry.Headers.Add("X-Operation-Key", command.CommandId.ToString("D"));
+        retry.Headers.Add("X-Fx-Effect-Key", command.EffectKey.ToString("D"));
+        using var response = await host.Send(retry);
+        var responseBody = await response.Content.ReadAsStringAsync();
+        Assert.True(response.IsSuccessStatusCode, responseBody);
+        Assert.Equal(command.CommandId.ToString("D"), Assert.Single(response.Headers.GetValues("X-Fx-Original-Key")));
+        using var completed = JsonDocument.Parse(responseBody);
+        Assert.Equal(orderNo, completed.RootElement.GetProperty("webOrderNo").GetString());
+        Assert.Equal(original.GetRawText(), (await board.Maker.Read(path)).GetRawText());
+        Assert.Equal(frozen.FxRate, await observer.Orders.Where(row => row.Id == orderId).Select(row => row.FxRate).SingleAsync());
+        Assert.Equal(before + 1, await observer.Orders.CountAsync());
+        Assert.Equal(1L, await UseCount(harness));
     }
 
     private static Task<long> UseCount(Harness harness) => harness.Db.Database.SqlQuery<long>($"""
