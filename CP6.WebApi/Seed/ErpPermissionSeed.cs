@@ -74,7 +74,12 @@ public static class ErpPermissionSeed
         (207, "query", "查询订单列表"), (207, "export", "导出订单列表"),
         (207, "download", "下载订单报表"), (208, "query", "读取完整订单"), (209, "query", "读取单价订正原操作"), (215, "query", "读取版型工具原来源"),
         (212, "query", "读取客户原身份来源"), (212, "profile-query", "查询业务伙伴档案"), (212, "export", "导出业务伙伴列表"),
-        (212, "finance-reference-read", "读取伙伴财务原引用") ];
+        (212, "finance-reference-read", "读取伙伴财务原引用"),
+        (220,"read","读取汇率资料"), (220,"source-read","读取汇率专业依据"), (220,"history","查询汇率原件"),
+        (220,"draft","制作汇率版本"), (220,"submit","送审汇率版本"), (220,"review","复核汇率内容"),
+        (220,"release","发布汇率版本"), (220,"suspend","暂停汇率"), (220,"retire","退休汇率"),
+        (220,"restore-request","申请恢复汇率"), (220,"restore-review","独立复核汇率恢复"),
+        (220,"restore-execute","执行汇率恢复"), (220,"resolve","查询适用汇率") ];
 
     /// <summary>
     /// 逐租户登记 ERP 权限点；仅历史写Actions授管理员（RoleId=1），ReadActions只登记目录。

@@ -145607,8 +145607,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F01",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F01",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的选率、前滚用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "缺真实账套或政策返回 UNPROVEN。有效政策和自然键 ABSENT 在无期间时支持真实首建。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/0"
@@ -145618,8 +145628,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F02",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F02",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的选率用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "同币按有效政策给出精确 1，空币拒绝。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/1"
@@ -145629,8 +145649,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F03",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F03",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的首建竞争、恢复用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "制作者自审、改变已批准内容及用途、将内容发布批准用于恢复均拒绝，恢复需独立决定并绑定完整主体。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/2"
@@ -145640,8 +145670,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F04",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F04",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的选率用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "同日、同级且同时有效的两个直接来源返回 AMBIGUOUS_RATE。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/3"
@@ -145651,8 +145691,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F05",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F05",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的选率用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "复核 maxAge 边界、陈旧率和未来值日拒绝。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/4"
@@ -145662,8 +145712,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F06",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F06",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的选率、前滚用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "缺率、来源失证、零率、逆向和三角路径分别得到明确拒绝。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/5"
@@ -145673,8 +145733,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F07",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F07",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的选率、恢复、竞争恢复用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "旧选率观察无写权。暂停中发布后继保持暂停，增加未来段后旧批准 STALE，重新独立批准完整集合后恢复。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/6"
@@ -145871,8 +145941,18 @@
             "id": "FIN-FX-01/cde1c179336198ea/F25",
             "kind": "ORIGINAL_AC",
             "source_case_id": "F25",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+                "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+                "observed_at": "2026-12-01T14:14:43.6983452+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。",
+                "command": "exec-20261201T134923Z-r1/targeted-pg/results.trx 中通过的首建竞争用例，完整用例名见 DELIVERY 的定向用例索引。",
+                "result": "PASS",
+                "scope": "跨账套观察、权限撤回、伪造 Owner 及隐藏字段被拒，且无越权发布或披露。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/commercial-finance.json",
               "json_pointer": "/targets/22/cases/24"
@@ -145914,7 +145994,65 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "GAPS_ASSIGNED",
+        "reviewed_at": "2026-12-01T14:38:58.409385+00:00",
+        "report": "docs/development/evidence/WP11-09/DELIVERY.md",
+        "coverage_cards": [
+          "WP11-09",
+          "WP11-10",
+          "WP11-46",
+          "WP11-47",
+          "WP11-64"
+        ],
+        "original_cases_reviewed": 28,
+        "original_cases_passed": 8,
+        "required_revision_cases": 4,
+        "gaps": [
+          {
+            "owner_task_id": "WP11-10",
+            "source_cases": [
+              "F08",
+              "F09",
+              "F10",
+              "F11",
+              "F12",
+              "F26"
+            ],
+            "gap": "接真实消费者的报价和交易用途、原子 Use 与 Binding、同经济键重试、冻结历史及旧 writer 竞争。F26 的迁移与切换演练接 WP14-09。"
+          },
+          {
+            "owner_task_id": "WP11-46",
+            "source_cases": [
+              "F13",
+              "F14",
+              "F15",
+              "F16",
+              "F17",
+              "F18",
+              "F21",
+              "F22",
+              "F23",
+              "F27"
+            ],
+            "gap": "接按 cut 重建历史敞口、带符号金额和 carrying、完整重估计划及缺项屏障、原键恢复和 GL 会计应用。"
+          },
+          {
+            "owner_task_id": "WP11-47",
+            "source_cases": [
+              "F19",
+              "F20",
+              "F24",
+              "F28"
+            ],
+            "gap": "接次期镜像与原期履行证明、跨期更正和 cycle 防重，保持独立义务及策略判定。"
+          }
+        ],
+        "classification": "BUSINESS",
+        "new_product_execution": true,
+        "scope": "FIN-FX-01 为 PLANNED。28 项原 AC 中，F01–F07、F25 按隔离 PostgreSQL 实测登记 PASS，其余 20 项为 NOT_RUN，按 DELIVERY 分配给 WP11-10、WP11-46、WP11-47。DR-OPS-IF-021 与 DR-OPS-IF-022 的 4 项必需修订均为 NOT_RUN，覆盖卡尚有后续交付。真实库迁移、环境切换及 PrimaryWriter 由 WP14 接续。PR #1361 合入受保护 main 并核实远端同时包含交付候选和台账提交后生效。实际远端合并 SHA 以总控回执为准。"
+      }
     },
     {
       "id": "OA-DEF-01",
@@ -180927,6 +181065,11 @@
       "at": "2026-12-01T12:48:07.550534+00:00",
       "evidence": "docs/development/evidence/WP05-32/DELIVERY.md",
       "change": "WP05-32 以 #1360 登记卡级 DONE，合入受保护 main 并核对产品候选及台账提交包含性后生效。总控首轮 PASS。累计有效 20637 秒，在 L 预算 28800 秒内。计划累计 693578.051 秒，登记关闭卡 96 张。PLM-REL-01 继续开放，122 条已定位原场景和 6 条必需修订按 DELIVERY 接续，旧 REL 原册 48 项的定位建议暂挂 WP05-41。"
+    },
+    {
+      "at": "2026-12-01T14:50:25.422667+00:00",
+      "evidence": "docs/development/evidence/WP11-09/DELIVERY.md",
+      "change": "WP11-09 在 #1361 登记卡级 DONE。PR #1361 合入受保护 main 并核实远端同时包含交付候选和台账提交后生效。实际远端合并 SHA 以总控回执为准。总控首轮 FAIL，R2 PASS。累计有效 10177 秒，在 M 预算 14400 秒内。计划累计 703755.051 秒，登记关闭卡 97 张。FIN-FX-01 核对原 AC 28 项，8 项 PASS、20 项 NOT_RUN 按 6／10／4 项接续，4 项必需修订为 NOT_RUN。"
     }
   ],
   "implementation_assessment": {
@@ -228699,19 +228842,96 @@
         "file:Main:CP6.WebApi/Controllers/Erp/FxRateController.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-09",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp11-09",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-01T10:51:32.539593+00:00",
+        "baseline_sha": "708e01a6e3cec069b1d670bcbb3b522b20c51fc3",
+        "entry_evidence": "docs/development/evidence/WP11-09/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-09/DELIVERY.md",
+        "dispatch_scope": "Main 线 DEV-2，互斥资源 Main:fin-fx-owner 及卡定义列出的三个路径。交付 Series 自然键首建、不可变版本、专业送审发布、独立 FX_RESTORE 和直接选率。验收暂停后继、准确首发启用、恢复批准失效、缺率及不支持方向和同级歧义。3 项直接前置及含拆分余卡的 12 项递归前置均完整 DONE，3 项直接前置的交付已核实由开工主线包含。",
+        "worker_start_received": true
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+          "source_sha": "8accc54177a533e8176f119e7a6dda5ec87a41bc",
+          "observed_at": "2026-12-01T14:17:49.548237+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、实际 Main HTTP，业务数据为 SIMULATED。 前端用 Node.js 20.19.0 和 Vitest。",
+          "command": "exec-20261201T105132Z 执行唯一一次全量并核对同例基线失败，修正后只做受影响定向复验。exec-20261201T134923Z-r1 对旧入口、FX PostgreSQL、ERP 权限反射和原调用方做一次定向。",
+          "result": "PASS",
+          "scope": "全量源码 376a04f6e 上 .NET 140/141，Vitest 3809/3812，另 1 个文件加载错误。五项失败均在 708e01a6 同例同错。修正产品 a77e0f923 的 FX PostgreSQL 5/5、前端 36/36，vue-tsc 和 Vite 复用相同前端输入的退出码 0。R1 产品 8accc5417（树 28f6ec6ade0252e4cfd75c5c72ea37320bc05603）定向 28/29，含 FX PostgreSQL 6/6、历史调用方 14/14、ERP 权限反射 8/9。唯一失败为同一基线反射断言，完整 19 项逐行相同。后续只执行定向。"
+        },
+        {
+          "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+          "source_sha": "2ae482a2186eb3ab0288c4ab29c305749f8fbfe0",
+          "observed_at": "2026-12-01T14:38:58.409385+00:00",
+          "environment": "总控独立核对固定候选和首轮合体树，实际 Main HTTP、隔离 PostgreSQL 18.6、Vitest 与 SIMULATED 业务数据。",
+          "command": "coord-verify-20261201T131808Z 首轮独立复核候选、基线对照及合体迁移。coord-verify-r2-20261201T142218Z 按原探针和反射组定向复验，并校验 R1 源码树与原件 SHA-256。",
+          "result": "PASS",
+          "scope": "首轮 a224b64fc 判定 FAIL。未登记 EUR 的四项旧动作返回 403，旧 JPY 响应从数值 1 变为 null，ERP 权限反射失败清单从基线 19 项增为 30 项。R2 判定 PASS，原旧入口探针 1/1，四项旧动作均为 200 且 JPY 响应恢复。定向合计 9/10，唯一反射失败与基线 19 项逐行一致。首轮合体树 e799cc7ec1135646266b090192ed06af458c2d3e 前滚和业务回归共 6/6，核对 0600、0700、1100 三项迁移共存、最小业务权限与回滚。当前合并树与该实测树的 Git blob 差异逐项等同 R1 已复验路径及 DELIVERY，迁移与启动注册相同。原件 SHA-256 见 DELIVERY。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-09/DELIVERY.md",
+        "source_sha": "2ae482a2186eb3ab0288c4ab29c305749f8fbfe0",
+        "remote_main_sha": "2ae482a2186eb3ab0288c4ab29c305749f8fbfe0",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1361",
+        "scope": "交付汇率资料发布、独立恢复、直接选率和旧入口兼容。新增 PostgreSQL 前滚迁移 20261201110000_FxRatePublicationV1，隔离库核验。登记前以 fe856fac3febe90536772bbf3be0958b7afeb97a 无冲突合入已核实的 origin/main@d62e9c1ee9cceca32d4be3a09c6d04d4160aab4a。remote_main_sha 固定同 PR 待核包含的交付候选祖先。PR #1361 合入受保护 main 并核实远端同时包含交付候选和台账提交后生效。实际远端合并 SHA 以总控回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "remaining_scope": [
+        "FIN-FX-01 原 AC F08–F12、F26 共 6 项为 NOT_RUN，接 WP11-10 的真实交易冻结与原生事务。F26 迁移及切换演练由 WP14-09 接续。",
+        "F13–F18、F21–F23、F27 共 10 项为 NOT_RUN，接 WP11-46 的历史敞口、完整重估计划和会计应用。",
+        "F19–F20、F24、F28 共 4 项为 NOT_RUN，接 WP11-47 的次期镜像和原期履行。4 项必需修订场景为 NOT_RUN。",
+        "真实库迁移、环境切换和 PrimaryWriter 采用由 WP14 接续。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-09/DELIVERY.md",
+        "started_at": "2026-12-01T10:51:32.539593+00:00",
+        "official_started_at": "2026-12-01T10:51:32.539593+00:00",
+        "technical_verified_at": "2026-12-01T14:17:49.548237+00:00",
+        "verified_at": "2026-12-01T14:38:58.409385+00:00",
+        "ledger_candidate_at": "2026-12-01T14:50:25.422667+00:00",
+        "effective_seconds": 10177,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP11-09/DELIVERY.md#有效时间与预算",
+          "scope": "累计 10177 秒取 exec-20261201T134923Z-r1/handoff.json 的 totalEffectiveSeconds。原轮 8471 秒含开头约 9 分钟 default 运行及同线程 Fast 续跑，R1 1706 秒。M 预算 14400 秒，剩余 4223 秒，新增拆分 0。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP11-01"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP11-10",
@@ -311495,7 +311715,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 693578.051,
+      "effective_seconds": 703755.051,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -311592,7 +311812,8 @@
         "WP05-12",
         "WP11-03",
         "WP08-17",
-        "WP05-32"
+        "WP05-32",
+        "WP11-09"
       ],
       "closed_targets": [
         "OA-DEF-01",

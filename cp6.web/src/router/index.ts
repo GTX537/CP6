@@ -142,6 +142,8 @@ const viewModules: Record<string, () => Promise<any>> = {
   '/erp/backorder': () => import('@/views/erp/BackorderListView.vue'),
   '/erp/otd-report': () => import('@/views/erp/OtdReportView.vue'),
   '/erp/fx-rate': () => import('@/views/erp/FxRateView.vue'),
+  '/fin/fx/rates': () => import('@/views/erp/FxRateView.vue'),
+  '/fin/fx/restore': () => import('@/views/erp/FxRateView.vue'),
   '/business-partner': () => import('@/views/erp/BusinessPartnerView.vue'),
   '/business-partner-list': () => import('@/views/erp/BusinessPartnerListView.vue'),
   '/business-partner/workspace': () => import('@/views/erp/BusinessPartnerWorkspaceView.vue'),
@@ -451,6 +453,8 @@ const internalSubRoutePaths = [
   '/oa/form-initiate',
   '/space/location-publish',
   '/fin/master/accounts',
+  '/fin/fx/rates',
+  '/fin/fx/restore',
   '/fin/master/supplier-banks',
   '/fin/master/tax-codes',
   '/fin/master/cost-centers',
@@ -461,7 +465,7 @@ function internalSubChildren(): RouteRecordRaw[] {
     path: p.replace(/^\//, ''),
     name: p.replace(/^\//, ''),
     component: viewModules[p],
-    props: p === '/fin/master/cost-centers' ? { initialKind:'center' } : p === '/fin/master/supplier-banks' ? { initialKind:'bank' } : undefined,
+    props: p === '/fin/fx/restore' ? { restorePage:true } : p === '/fin/master/cost-centers' ? { initialKind:'center' } : p === '/fin/master/supplier-banks' ? { initialKind:'bank' } : undefined,
     meta: p === '/business-partner/workspace' ? { permission: 'erp-business-partner:profile-query' } : undefined
   })) as RouteRecordRaw[]
 }

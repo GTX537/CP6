@@ -500,6 +500,7 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.IArReconcileService, CP6.Core.S
 builder.Services.AddScoped(sp => new CP6.Core.Services.Fin.ManufacturingFinanceScopeV1(sp.GetRequiredService<CP6Context>(),
     builder.Configuration["FinanceCosting:EnvironmentId"]));
 builder.Services.AddScoped<CP6.Core.Services.Fin.GlAccountWorkflowOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.FxPublicationOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ManufacturingRateOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ManufacturingQualificationOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ManufacturingCostCenterOwnerV1>();
@@ -658,6 +659,8 @@ CP6.Core.Services.Sys.DataScopeRegistry.Register("product", "製品", new[] { 1,
 // Native identity source exposes no price or customer fields. Existing scope semantics are retained.
 CP6.Core.Services.Sys.FieldRegistry.Register("lang", CP6.WebApi.Services.LanguageEntryRulesV1.Fields);
 CP6.Core.Services.Fin.GlAccountWorkflowOwnerV1.RegisterMasterFields();
+CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Fin.FxPublicationOwnerV1.Resource,
+    CP6.Core.Services.Fin.FxPublicationOwnerV1.Fields);
 CP6.Core.Services.Sys.FieldRegistry.Register("product");
 CP6.Core.Services.Sys.DataScopeRegistry.Register("erp-business-partner", "客户原身份来源", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("erp-business-partner", CP6.Core.Services.Erp.BusinessPartnerWorkspaceV1.PermissionFields.ToArray());
