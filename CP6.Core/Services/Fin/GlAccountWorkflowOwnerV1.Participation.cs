@@ -49,6 +49,9 @@ public sealed partial class GlAccountWorkflowOwnerV1
         var registration = await Registration(ledger.Id, consumer.GetType(), purpose, ct);
         if (registration is null) throw Error("CONSUMER_REGISTRATION_UNPROVEN", 422);
         var kind = UseKind(purpose);
+        if (kind is FinanceMasterRulesV1.Center or FinanceMasterRulesV1.Bank
+            && transaction.IsolationLevel != System.Data.IsolationLevel.Serializable)
+            throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
         var owner = kind == masterKind ? this : new GlAccountWorkflowOwnerV1(db, iam, scope, operations, kind, bankProtection);
         await GlAccountScopeGateV1.Enter(db, ledger.Id, false, ct);
         if (!await db.Database.SqlQuery<bool>($"""

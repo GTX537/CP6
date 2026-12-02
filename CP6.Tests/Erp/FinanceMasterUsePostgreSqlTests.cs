@@ -47,7 +47,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var store = new GlAccountWorkflowStoreV1(h.Db,kind);
         var graph = new GlAccountGraphV1(await store.Roots(ledger).ToArrayAsync(),await store.Graph(ledger,default));
         var piece = Assert.IsType<GlAccountGraphV1.Piece>(graph.Current(root,GlBusinessDay));
-        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        var isolation = kind is FinanceMasterRulesV1.Center or FinanceMasterRulesV1.Bank
+            ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted;
+        await using var tx = await h.Db.Database.BeginTransactionAsync(isolation);
         var participant = await NativeMaster(h,operations).JoinConsumerAsync(consumer,purpose,client.Context,
             _ => Task.FromResult(h.User),(_,_) => Task.CompletedTask,default);
         var subject = new FinMasterUseSubjectV1(participant.Scope,"SIM-PROBE-"+root,"SIM-EFFECT-"+root,GlBusinessDay,"CNY",purpose,[
