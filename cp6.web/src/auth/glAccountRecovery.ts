@@ -32,10 +32,12 @@ export function pendingForIdentity(identity: string) {
 // 所有编辑、清空和替换均通过同一组响应式草稿来源使旧提交失效。
 export function glDraftSubmission(fields: WatchSource) {
   let submitted: string | undefined
-  watch(fields, () => { submitted = undefined }, { deep: true, flush: 'sync' })
+  let revision = 0
+  watch(fields, () => { submitted = undefined; revision++ }, { deep: true, flush: 'sync' })
   return {
     bind(key: string) { submitted = key },
     matches(key: string) { return submitted === key },
+    revision() { return revision },
   }
 }
 

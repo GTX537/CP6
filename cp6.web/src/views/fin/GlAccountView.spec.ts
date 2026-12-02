@@ -80,6 +80,15 @@ it('遇到 503、未观察到原件及未知结果按退避查询，期间不重
   expect(api.execute).not.toHaveBeenCalled()
 })
 
+it('发布确认丢失后刷新空白页面，从原回执恢复准确科目详情', async () => {
+  const rootId = '5f45387f-0d0d-428d-adaa-ff3641496e12'
+  cache(locator())
+  api.original.mockResolvedValue({operationRef,rootId,kind:'RELEASED'})
+  await open()
+  expect(api.detail).toHaveBeenCalledWith('二',rootId)
+  expect(api.execute).not.toHaveBeenCalled()
+})
+
 it('确定性 403 仅清理匹配的原键', async () => {
   cache(locator())
   api.original.mockRejectedValue({ response: { status: 403, data: { message: 'RECEIPT_WITHHELD' } } })

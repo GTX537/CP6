@@ -439,7 +439,7 @@ function openBook() {
     if (active()) await readOriginal(active)
   })
 }
-async function loadBoard(active: () => boolean, root?: string | null) {
+async function loadBoard(active: () => boolean, root?: string | null, formRevision = draftSubmission.revision()) {
   const choice = book.value
   if (!choice) return
   const board = await glWorkflow.roots(choice.contextToken)
@@ -449,9 +449,9 @@ async function loadBoard(active: () => boolean, root?: string | null) {
   restorePending()
   if (board.canReadHistory && pending.value?.scope === selected.value)
     manualOriginalKey.value = glOriginalKey(pending.value)
-  if (root && board.canReadDetails) {
+  if (root && board.canReadDetails && formRevision === draftSubmission.revision()) {
     const result = await glWorkflow.detail(choice.contextToken, root)
-    if (active()) detail.value = result
+    if (active() && formRevision === draftSubmission.revision()) detail.value = result
   }
 }
 function openRoot(root: string) {
@@ -470,10 +470,12 @@ function operation(kind: GlKind, root: GlDetail | undefined, why: string, values
 async function complete(record: GlPending, original: GlReceipt, active: () => boolean) {
   if (!forgetPending(record)) return
   const ownsForm = draftSubmission.matches(glOriginalKey(record))
+  const canOpenOriginal = !editorOpen.value && !actionOpen.value && !templateOpen.value &&
+    (!detail.value || detail.value.rootId === original.rootId)
   if (ownsForm) editorOpen.value = actionOpen.value = templateOpen.value = false
   if (original.kind === 'REJECTED' && original.errorCode) error.value = tOr(i18n.global, original.errorCode, failureLabels[original.errorCode] ?? original.errorCode)
   else receipt.value = original
-  await loadBoard(active, ownsForm ? original.rootId : undefined)
+  await loadBoard(active, ownsForm || canOpenOriginal ? original.rootId : undefined)
 }
 async function readOriginal(active: () => boolean) {
   const record = pending.value
