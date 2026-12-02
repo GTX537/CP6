@@ -13,7 +13,7 @@ vi.mock('vue-i18n', async importOriginal => ({ ...await importOriginal<typeof im
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 import OrderListView from './OrderListView.vue'
 import OrderEntryView from './OrderEntryView.vue'
-import { AUTH_EVENT, AUTH_EPOCH, identityStamp } from '@/auth/identity'
+import { AUTH_EVENT, AUTH_EPOCH, identityStamp, newEpoch } from '@/auth/identity'
 import { permission } from '@/directives/permission'
 import { usePermissionStore } from '@/stores/permission'
 import { OrderOperationType } from '@/types/erp/order'
@@ -38,11 +38,203 @@ function changeIdentity() { localStorage.setItem(AUTH_EPOCH, crypto.randomUUID()
 const query = { page: 1, size: 20, filters: {} }
 const row = { webOrderNo: 'ORDER-1', webOrderDetailNo: 1, individualUnitPrice: 17, amount: 34 }
 const document = { webOrderNo: 'ORDER-1', customerCd: 'C', orderType: '1', details: [{ ...row, productCd: 'P', processes: [], processNotes: [], materials: [] }] }
+const fxScope = { environmentId: 'SIM', tenantId: 'T', legalEntityKey: 'L', ledgerKey: 'B', mode: 'REAL' }
+const fxPermissions = ['erp-order:add', 'erp-order:query', 'erp-fx-rate:read', 'erp-fx-rate:source-read',
+  'erp-fx-rate:history', 'erp-fx-rate:resolve']
+const fxStorageKey = () => 'cp6-order-fx-original:' + identityStamp()
+const rejected = (status: number, message: string) => ({ response: { status, data: { code: status, message } } })
+function prepareFxOrder() {
+  const vm = render(true)
+  usePermissionStore(pinia).applyCurrent(fxPermissions)
+  vm.store.loadFromDto(structuredClone(document))
+  vm.fxSelection = JSON.stringify([crypto.randomUUID(), crypto.randomUUID(), JSON.stringify(Object.values(fxScope))])
+  return vm
+}
+const retryButton = () => view!.findAll('button').find(button => button.text() === '按原键重试')
+
 beforeEach(() => {
   localStorage.clear(); sessionStorage.clear(); vi.clearAllMocks()
   Object.values(api).forEach(mock => mock.mockReset())
+  Object.values(fx).forEach(mock => mock.mockReset())
   messages.confirm.mockReset().mockResolvedValue('confirm')
   api.creditCheck.mockResolvedValue({ code: 0, data: { isOver: false } })
+})
+
+describe('订单汇率提交与恢复', () => {
+  it('服务确认回滚后，刷新页面仍可按原键发送完全相同的正文', async () => {
+    const vm = prepareFxOrder()
+    const key = fxStorageKey()
+    let storedAtFirstRequest: string | null = null
+    api.create.mockImplementationOnce(() => {
+      storedAtFirstRequest = sessionStorage.getItem(key)
+      return Promise.reject(rejected(503, 'TECHNICAL_RETRY'))
+    })
+    await vm.onSave()
+    await flushPromises()
+    const [body, command] = api.create.mock.calls[0]!
+    expect(storedAtFirstRequest).toContain(command.command)
+    expect(storedAtFirstRequest).toContain('"body":')
+    expect(api.create).toHaveBeenCalledTimes(1)
+    expect(fx.read).not.toHaveBeenCalled()
+
+    view!.unmount()
+    disposePinia(pinia)
+    render(true)
+    usePermissionStore(pinia).applyCurrent(fxPermissions)
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(1)
+    expect(retryButton()).toBeDefined()
+
+    let complete!: (response: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    await retryButton()!.trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(2)
+    expect(JSON.stringify(api.create.mock.calls[1]![0])).toBe(JSON.stringify(body))
+    expect(api.create.mock.calls[1]![1]).toEqual(command)
+    expect(sessionStorage.getItem(key)).toContain(command.command)
+    complete({ code: 0, data: { ...document, webOrderNo: 'ORDER-FX' } })
+    await flushPromises()
+    expect(sessionStorage.getItem(key)).toBeNull()
+  })
+
+  it('提交期间返回订单页，旧页面收到确认回滚后新页面可按原键重试', async () => {
+    const vm = prepareFxOrder()
+    fx.options.mockResolvedValue({ actions: [], choices: [] })
+    let fail!: (error: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }))
+    const saving = vm.onSave()
+    await flushPromises()
+    view!.unmount()
+    disposePinia(pinia)
+    render(true)
+    usePermissionStore(pinia).applyCurrent(fxPermissions)
+    await flushPromises()
+    expect(retryButton()).toBeUndefined()
+
+    fail(rejected(503, 'TECHNICAL_RETRY'))
+    await saving
+    await flushPromises()
+    expect(retryButton()).toBeDefined()
+    api.create.mockResolvedValueOnce({ code: 0, data: { ...document, webOrderNo: 'ORDER-FX' } })
+    await retryButton()!.trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(2)
+    expect(api.create.mock.calls[1]).toEqual(api.create.mock.calls[0])
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+  })
+
+  it.each(['订单正文', '汇率选择'])('修改%s以后保存使用新命令键和新效果键', async field => {
+    const vm = prepareFxOrder()
+    api.create.mockRejectedValueOnce(rejected(503, 'TECHNICAL_RETRY'))
+    await vm.onSave()
+    const [body, command] = api.create.mock.calls[0]!
+    if (field === '订单正文') vm.store.order.details[0].amount = 77
+    else vm.fxSelection = JSON.stringify([command.context, crypto.randomUUID(), command.scope])
+    await flushPromises()
+    expect(retryButton()).toBeUndefined()
+
+    api.create.mockRejectedValueOnce(rejected(412, 'RATE_SELECTION_STALE'))
+    await vm.onSave()
+    expect(api.create).toHaveBeenCalledTimes(2)
+    const [changedBody, changedCommand] = api.create.mock.calls[1]!
+    expect(changedCommand.command).not.toBe(command.command)
+    expect(changedCommand.effect).not.toBe(command.effect)
+    if (field === '订单正文') {
+      expect(body.details[0].amount).toBe(34)
+      expect(changedBody.details[0].amount).toBe(77)
+    } else {
+      expect(changedCommand.selection).not.toBe(command.selection)
+    }
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+  })
+
+  it.each([
+    ['断网', new Error('连接中断')],
+    ['普通 500', rejected(500, 'INTERNAL_ERROR')],
+    ['提交结果未知的 503', rejected(503, 'OPERATIONS_OUTCOME_UNKNOWN')],
+  ])('%s和原件查询统一 404 都保留恢复记录并禁止重发', async (_label, error) => {
+    const vm = prepareFxOrder()
+    fx.options.mockResolvedValue({ actions: ['read', 'source-read', 'history'],
+      choices: [{ scope: fxScope, contextToken: 'recovery-context' }] })
+    fx.read.mockRejectedValueOnce(rejected(404, 'NOT_FOUND_OR_NOT_VISIBLE'))
+    api.create.mockRejectedValueOnce(error)
+    await vm.onSave()
+    await flushPromises()
+    const [, command] = api.create.mock.calls[0]!
+    const key = fxStorageKey()
+    expect(fx.read).toHaveBeenCalledWith('recovery-context', '/order-uses/' + command.command)
+    const pending = sessionStorage.getItem(key)
+    expect(pending).toContain(command.command)
+    expect(retryButton()).toBeUndefined()
+    await vm.onSave()
+    expect(api.create).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem(key)).toBe(pending)
+
+    fx.read.mockResolvedValueOnce({ kind: 'USED', commandId: command.command, receipt: { result: { businessKey: 'ORDER-FX' } } })
+    await vm.recoverFx()
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(api.create).toHaveBeenCalledTimes(1)
+  })
+
+  it('按原键重试后回包丢失，要重新查询且保留同一记录', async () => {
+    const vm = prepareFxOrder()
+    fx.options.mockResolvedValue({ actions: [], choices: [] })
+    api.create.mockRejectedValueOnce(rejected(503, 'TECHNICAL_RETRY'))
+    await vm.onSave()
+    await flushPromises()
+    const [, command] = api.create.mock.calls[0]!
+
+    api.create.mockRejectedValueOnce(new Error('连接中断'))
+    await retryButton()!.trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(2)
+    expect(retryButton()).toBeUndefined()
+    expect(sessionStorage.getItem(fxStorageKey())).toContain(command.command)
+    expect(fx.options).toHaveBeenCalledTimes(1)
+  })
+
+  it('订单页卸载后切换身份也会移除旧身份的提交正文', async () => {
+    const vm = prepareFxOrder()
+    const key = fxStorageKey()
+    api.create.mockRejectedValueOnce(rejected(503, 'TECHNICAL_RETRY'))
+    await vm.onSave()
+    expect(sessionStorage.getItem(key)).toContain('"body":')
+    sessionStorage.setItem('unrelated', 'keep')
+    view!.unmount()
+    view = undefined
+
+    newEpoch()
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(sessionStorage.getItem('unrelated')).toBe('keep')
+  })
+
+  it.each([
+    ['FX_USE_INTENT_REQUIRED', '请选择订单汇率后再保存。'],
+    ['FX_EFFECT_CONFLICT', '该订单效果已绑定汇率，请核对原订单。'],
+    ['OPERATION_INPUT_CONFLICT', '原命令键已绑定不同内容，请核对原订单。'],
+  ])('订单页显示 409 %s 的拒绝原因', async (code, notice) => {
+    const vm = code === 'FX_USE_INTENT_REQUIRED' ? render(true) : prepareFxOrder()
+    vm.store.loadFromDto(structuredClone(document))
+    api.create.mockRejectedValueOnce(rejected(409, code))
+    await vm.onSave()
+    expect(api.create).toHaveBeenCalledTimes(1)
+    expect(messages.error).toHaveBeenCalledExactlyOnceWith(notice)
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+  })
+
+  it.each([
+    [412, 'RATE_SELECTION_STALE', '所选订单汇率已失效，请重新选择汇率。'],
+    [422, 'USE_PURPOSE_DENIED', '所选汇率不适用于订单登记，请按订单用途重新选择。'],
+  ])('订单页显示 %s %s 的拒绝原因', async (status, code, notice) => {
+    const vm = prepareFxOrder()
+    api.create.mockRejectedValueOnce(rejected(status, code))
+    await vm.onSave()
+    await flushPromises()
+    expect(view!.get('[role="alert"]').text()).toBe(notice)
+    expect(messages.error).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+  })
 })
 afterEach(() => { view?.unmount(); view = undefined; if (pinia) disposePinia(pinia) })
 

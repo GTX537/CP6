@@ -42,7 +42,8 @@ public sealed class FxPublicationControllerV1(FxPublicationOwnerV1 owner) : Cont
     [HttpPost("use-selections"), RequirePermission(FxPublicationOwnerV1.Resource, "resolve")]
     public Task<object> SelectForUse(FxResolutionQuery query, CancellationToken ct) => owner.SelectForUse(ContextToken, query, Actor, ct);
     [HttpGet("order-uses/{id:guid}")]
-    public Task<object> OriginalOrderUse(Guid id, CancellationToken ct) => owner.OriginalOrderUse(ContextToken, id, Actor, ct);
+    public Task<object> OriginalOrderUse(Guid id, [FromServices] OrderReadOwnerV1 orderRead, CancellationToken ct) =>
+        owner.OriginalOrderUse(ContextToken, id, orderRead, Actor, ct);
     [HttpGet("commands/{id:guid}")]
     public Task<object> Original(Guid id, string originalRouteKey, CancellationToken ct) =>
         owner.Original(ContextToken, id, originalRouteKey, Actor, ct);

@@ -266,6 +266,101 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(1L, await UseCount(harness));
     }
 
+    [CurrentPermissionPostgresFact]
+    public async Task Fx_use_retries_original_command_after_three_confirmed_serialization_aborts()
+    {
+        await using var harness = await Seed();
+        await GrantOrderWrites(harness);
+        var board = await FxSetup(harness, "fx-use-confirmed-retry", transactionPurpose: true);
+        await using var host = board.Host;
+        const string department = "SIM-SALES";
+        const string purpose = "TRANSACTION_FREEZE";
+        harness.Db.BusinessPartners.Add(new BusinessPartner
+        {
+            BpCd = "C", BpName = "模拟客户", CurrencyCd = "USD", BaseCd = department
+        });
+        await harness.Db.SaveChangesAsync();
+        await harness.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_fx_v1.consumer_registrations VALUES ({harness.Tenant},{board.Ledger},{Guid.NewGuid()},
+              'order-create',{department},{board.Policy},{purpose},1,true)
+            """);
+        await FxPublish(board, await FxCreate(board, "SIM-A", purpose: purpose));
+        var selection = await board.Maker.Write("/use-selections", new
+        {
+            policyId = board.Policy, baseCurrency = "CNY", quoteCurrency = "USD", purpose,
+            rateType = "SIM-RATE", businessDate = GlBusinessDay, path = "DIRECT"
+        });
+        var command = new FxUseCommandV1(board.Maker.Context, selection.GetProperty("resolutionId").GetGuid(),
+            Guid.NewGuid(), Guid.NewGuid());
+        var body = NewOrder(department);
+        body.OrderDate = GlBusinessDay.ToDateTime(TimeOnly.MinValue);
+        body.Memo1 = "SIM-R2-CONFIRMED-RETRY";
+        var cookies = await Login(host, harness);
+        var baseline = await harness.Db.Orders.CountAsync();
+
+        // 序列跨实际事务回滚计数，只使该用例的前三次订单写入触发 PostgreSQL 40001。
+        await harness.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SEQUENCE cp6_fin_fx_v1.sim_r2_retry_attempts;
+            CREATE FUNCTION cp6_fin_fx_v1.sim_r2_retry_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+              IF pg_catalog.nextval('cp6_fin_fx_v1.sim_r2_retry_attempts') <= 3 THEN RAISE serialization_failure; END IF;
+              RETURN NEW;
+            END $$;
+            CREATE TRIGGER sim_r2_retry_fault BEFORE INSERT ON public."T_Order" FOR EACH ROW
+              WHEN (NEW."Memo1" = 'SIM-R2-CONFIRMED-RETRY') EXECUTE FUNCTION cp6_fin_fx_v1.sim_r2_retry_fault();
+            """);
+        try
+        {
+            async Task<HttpResponseMessage> Save()
+            {
+                using var request = OperationsRequest(cookies, HttpMethod.Post, "api/orders", body);
+                request.Headers.Add("X-Finance-Context", command.ContextToken.ToString("D"));
+                request.Headers.Add("X-Fx-Selection", command.SelectionId.ToString("D"));
+                request.Headers.Add("X-Operation-Key", command.CommandId.ToString("D"));
+                request.Headers.Add("X-Fx-Effect-Key", command.EffectKey.ToString("D"));
+                return await host.Send(request);
+            }
+
+            using (var aborted = await Save())
+            {
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, aborted.StatusCode);
+                Assert.Contains("TECHNICAL_RETRY", await aborted.Content.ReadAsStringAsync());
+            }
+            var attempts = await harness.Db.Database.SqlQueryRaw<long>("""
+                SELECT last_value AS "Value" FROM cp6_fin_fx_v1.sim_r2_retry_attempts
+                """).SingleAsync();
+            Assert.Equal(3L, attempts);
+            var originalPath = $"/order-uses/{command.CommandId:D}";
+            using (var missing = await board.Maker.Send(HttpMethod.Get, originalPath))
+                Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+            Assert.Equal(0L, await UseCount(harness));
+            Assert.Equal(baseline, await harness.Db.Orders.CountAsync());
+
+            using var retry = await Save();
+            Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+            Assert.Equal(command.CommandId.ToString("D"), Assert.Single(retry.Headers.GetValues("X-Fx-Original-Key")));
+            using var completed = JsonDocument.Parse(await retry.Content.ReadAsStringAsync());
+            var original = await board.Maker.Read(originalPath);
+            Assert.Equal("USED", original.GetProperty("kind").GetString());
+            var receipt = original.GetProperty("receipt");
+            Assert.Equal(command.CommandId, receipt.GetProperty("originalCommandId").GetGuid());
+            var result = receipt.GetProperty("result");
+            var saved = await harness.Db.Orders.AsNoTracking().SingleAsync(row => row.Id == result.GetProperty("id").GetGuid());
+            Assert.Equal(completed.RootElement.GetProperty("webOrderNo").GetString(), saved.WebOrderNo);
+            Assert.Equal(body.Memo1, saved.Memo1);
+            Assert.Equal(baseline + 1, await harness.Db.Orders.CountAsync());
+            Assert.Equal(1L, await UseCount(harness));
+        }
+        finally
+        {
+            await harness.Db.Database.ExecuteSqlRawAsync("""
+                DROP TRIGGER sim_r2_retry_fault ON public."T_Order";
+                DROP FUNCTION cp6_fin_fx_v1.sim_r2_retry_fault();
+                DROP SEQUENCE cp6_fin_fx_v1.sim_r2_retry_attempts;
+                """);
+        }
+    }
+
     private static Task<long> UseCount(Harness harness) => harness.Db.Database.SqlQuery<long>($"""
         SELECT count(*) AS "Value" FROM cp6_fin_fx_v1.business_uses WHERE tenant_id={harness.Tenant}
         """).SingleAsync();

@@ -12,6 +12,8 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 - 发布、控制、旧与新写入在相关 FX 资源上用共同门裁决。最终 fence 持至外层提交。40001 整笔重试，已知重试耗尽为 TECHNICAL_RETRY，业务拒绝回滚。
 - 新迁移按对象最小授权，PUBLIC 无权。专用函数限定对象 schema 和搜索路径。真实库迁移、切换、PrimaryWriter 属于 WP14，隔离测试按 SIMULATED 证据记录。
 - 页面依据当前动作、对象和字段权限；权限版本变化清缓存。写前复核可写性，原键自动查询，确定性拒绝精确清除匹配键。
+- 原件 GET 采用订单查询 Owner 的读判定。资料缺失、订单不可见或查询权限撤销时对外返回同体 404，恢复授权后读取原绑定。
+- 页面在发出受管订单命令前持久化原键和请求正文。明确回滚后允许原键原文重试，用户提交修改时分配新键。未知结果继续查原件，404 仍保留未知状态，成功和确定性拒绝才清除对应恢复记录。
 
 ## 原验收和后继
 
@@ -53,6 +55,7 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 
 | 路径 | 各下游卡的实际采用及依赖边 |
 |---|---|
+| 估算 | WP04-07 在估算草稿中固定专业只读汇率来源及准确版本，明确标记本地假设。本卡参加者支持 `REFERENCE_ONLY`。后续实际换算采用需先交付 `CONVERT` 提供者合同和精确换算金额原件。 [WP04-07 → WP11-10](../../task-definitions.json#L5389) · [WP04-07 TASK_DELIVERY](../../task-definitions.json#L5446) |
 | 正式报价及 C03 报价转订单 | 将**商业 Owner 认可的选率原件**登记为 WP04-10／11／12 的输入。WP04-10 在正式报价版本保全依据，WP04-11 以接受版本固定依据，WP04-12 在 C03 同事务销售草稿明确沿用报价率或按交易业务日采用新选择，并绑定真实结果。WP04-14 承接实际销售草稿入口。 [WP04-10 → WP11-10](../../task-definitions.json#L5647) · [WP04-11 → WP04-10](../../task-definitions.json#L5743) · [WP04-12 → WP04-11、WP04-14](../../task-definitions.json#L5828-L5829) · [WP04-14 → WP11-10](../../task-definitions.json#L6023) |
 | RFQ 及 PO | WP07-03 保留供应报价及选择依据，WP07-04 在 PO 最终门冻结精确原件并绑定真实订单。WP07-04 对「真实供应商资格与币种税费/FX资料最终采用」的 `TASK_DELIVERY` 条款为「提供者先交付，消费者固定已交付准确版本」。 [WP07-03 → WP11-10](../../task-definitions.json#L13470) · [WP07-04 → WP07-03、WP11-10](../../task-definitions.json#L13551-L13553) · [WP07-04 TASK_DELIVERY](../../task-definitions.json#L13604-L13611) |
 | PO → MATCH → AP | WP07-14 提供完整 MATCH 原件和 Admission。WP11-18 在 AP 同事务采用实际 PO／GR／MATCH 来源及准确率，WP11-19 以完整 Manifest 向 GL 应用。 [WP07-14 → WP07-07](../../task-definitions.json#L14398) · [WP07-07 → WP07-06](../../task-definitions.json#L13804) · [WP07-06 → WP07-04](../../task-definitions.json#L13728) · [WP11-18 → WP07-14、WP11-10](../../task-definitions.json#L22804-L22806) · [WP11-19 → WP11-16、WP11-18](../../task-definitions.json#L22885-L22886) |
@@ -127,6 +130,21 @@ R1 只更新恢复测试和本报告，验证沿用既有全量及基线对照�
 
 后端与前端验证顺序执行。验证差异按源码树核对。[汇总及对照](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/validation-summary.json>)
 
+## R2 复核修正
+
+| 修正 | 验收证据 |
+|---|---|
+| 原件查询参加既有账套事务，调用普通订单详情的当前动作、字段、订单头和明细读判定，并沿用其最终复核。订单不可见与原件缺失仍为同体 404。 | PG 用例在有角色查询授权时停用菜单、撤销查询动作定义。两种情况下的原件存在与缺失共四个回应，与缺失原件的 404 响应正文逐字节比较，并在恢复后读回同一原件。 [OrderReadOwnerV1.cs:103](../../../../CP6.Core/Services/Erp/OrderReadOwnerV1.cs#L103) · [FxPublicationOwnerV1.Use.cs:35](../../../../CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs#L35) · [FxUseOrderReadPostgreSqlTests.cs:12](../../../../CP6.Tests/Erp/FxUseOrderReadPostgreSqlTests.cs#L12) |
+| 页面在发送前保存命令键、效果键和完整请求正文，仅在收到明确的 `503 TECHNICAL_RETRY` 后提供按原键重试。提交已修改的正文或选率用新键。网络失败、其他 5xx 或统一 404 保留恢复记录，明确成功或确定性拒绝才清除对应记录。身份切换按会话规则清理原身份数据。 | PG 用例在同一请求的三次事务中触发真实 `40001`，检查零新增订单及 Use，按原键原文重试后各增加一条。页面用例覆盖刷新、在途请求期间重新进入、修改、重试与结果未知。 [FxUsePostgreSqlTests.cs:270](../../../../CP6.Tests/Erp/FxUsePostgreSqlTests.cs#L270) · [OrderEntryView.vue:144](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L144) · [OrderEntryView.vue:363](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L363) · [OrderReadOwner.spec.ts:63](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L63) |
+| 订单页通过现有 i18n 显示错误码所对应的原因。409 由页面提示，过期选率、用途拒绝等显示在订单表单。 | 页面用例覆盖受管币种缺少选择的 409、其他 FX 409、412 和 422，另复跑总控原版 409 探针。 [OrderEntryView.vue:345](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L345) · [OrderEntryView.vue:431](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L431) · [OrderReadOwner.spec.ts:212](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L212) |
+
+| R2 验证组与测试源码树 | 通过／失败／跳过 | 证据 |
+|---|---|---|
+| PostgreSQL 定向、ERP 反射、总控 PG 探针 · `823c1b5af1bebf6c147311d260fdc5a2f0777138` | 定向 6／0／0，含新增 2 例。反射 8／1／0。原版探针 2／0／0。 | SHA-256 `29310798933d95d7a9db58f534fa740b2edf89fbb4414b77bccf20427ab27eca`。[r2-pg.trx](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/r2-pg.trx>) |
+| 订单页及相关组件、总控 409 探针 · `57c336d90c210c57726418903ed22ef46f085cfd` | 46／0／0，含 14 个新增组件用例和 1 个原版探针。 | SHA-256 `5e6f246f7d41d9f5df464c7bd77d9dc4c18c7e94ac884629eb56a013d07a6f80`。[r2-web.json](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/r2-web.json>) |
+
+反射组的唯一失败是主线已有的 19 条动作命名差异，异常正文逐字符一致，记为 `PRE_EXISTING`。两份总控探针按原件字节临时加入验证。PG 探针覆盖并发同效果去重和跨主体、账套、租户的同体 404，页面探针核对 409 提示。恢复重试沿用服务端原有的已确认回滚语义。R2 各组执行一次，沿用既有全量和基线原件。后端测试树到交付树只相差前端和本报告，前端测试树到交付树只相差本报告。 [分组证据](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/r2-results.json>)
+
 ## 前端范围回归与复验
 
 唯一全量 Vitest 在 `a417980e9d1bbeb2a21b0a8c45076219d51c96df` 上执行，3837 通过、6 断言失败、0 跳过，另有 StockQcOwner 文件加载错误。SHA-256 为 `0254371c78f2f5c7a5ffaa629fdd6b0d608d3fd3f6dc5adb7d8986716f482bb8`。[全量原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/final-web.json>)
@@ -138,4 +156,4 @@ R1 只更新恢复测试和本报告，验证沿用既有全量及基线对照�
 
 ## 本地交接
 
-本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>)
+本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地 R2 候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>)

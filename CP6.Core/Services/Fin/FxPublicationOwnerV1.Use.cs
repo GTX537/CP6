@@ -32,29 +32,27 @@ public sealed partial class FxPublicationOwnerV1
 
     internal bool Owns(CP6Context context) => ReferenceEquals(context, db);
 
-    public async Task<object> OriginalOrderUse(Guid context, Guid command, Func<CancellationToken, Task<Guid>> actor, CancellationToken ct)
+    public async Task<object> OriginalOrderUse(Guid context, Guid command, OrderReadOwnerV1 orderRead,
+        Func<CancellationToken, Task<Guid>> actor, CancellationToken ct)
     {
+        Require(orderRead.Owns(db), "AUTHORITY_FENCE_UNAVAILABLE", 503);
         try
         {
             return await With(context, actor, async (frame, token) =>
             {
-                Require(Can(frame.Actor, "history") && frame.Actor.ActionKeys.Contains("erp-order:query"),
-                    "NOT_FOUND_OR_NOT_VISIBLE", 404);
-                var catalog = AuthorizationCatalogV1.Capture();
-                if (!catalog.IsSealed || !catalog.Scopes.TryGetValue("order", out var orderScope))
-                    throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
-                var access = frame.Actor.DataScopes.GetValueOrDefault("order", orderScope.Default);
-                Require(orderScope.Supports.Contains(access) && access is >= 1 and <= 5 &&
-                    (access is not (2 or 3) || frame.Actor.DeptId.HasValue), "NOT_FOUND_OR_NOT_VISIBLE", 404);
-                var original = await ReadUseOriginal(frame.Ledger.Id, frame.Actor.UserId, OrderService.OrderCreateFxRoute, command, token)
-                    ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
-                var saved = DecodeUse(original, frame.Scope);
-                Require(await OrderDepartmentScopeV1.Headers(db, frame.Actor, access, false).AsNoTracking()
-                    .AnyAsync(order => order.Id == saved.Result.Id, token), "NOT_FOUND_OR_NOT_VISIBLE", 404);
-                return new { kind = "USED", commandId = command, receipt = saved };
+                Require(Can(frame.Actor, "history"), "NOT_FOUND_OR_NOT_VISIBLE", 404);
+                return await orderRead.ParticipateOrderReadAsync<object>(async (access, readToken) =>
+                {
+                    OrderReadOwnerV1.RequireFullFields(access);
+                    var original = await ReadUseOriginal(frame.Ledger.Id, frame.Actor.UserId, OrderService.OrderCreateFxRoute, command, readToken)
+                        ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
+                    var saved = DecodeUse(original, frame.Scope);
+                    await orderRead.RequireWholeOrderAsync(access, saved.Result.BusinessKey, false, readToken, saved.Result.Id);
+                    return new { kind = "USED", commandId = command, receipt = saved };
+                }, token);
             }, ct);
         }
-        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404 || error.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE")
         { throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404); }
     }
 

@@ -3,6 +3,7 @@ export const AUTH_RECORD = 'cp6_browser_auth_v1'
 export const AUTH_EPOCH = 'cp6_auth_epoch'
 export const AUTH_EVENT = 'cp6-auth-changed'
 export const IMPERSONATION = 'cp6_shared_impersonation_v1'
+export const ORDER_FX_RECOVERY_PREFIX = 'cp6-order-fx-original:'
 const profileKeys = ['cp6_authed', 'cp6_mustChangePwd', 'cp6_isPlatformAdmin', 'userName', 'nickName', 'menus']
 
 export function identityStamp(): string {
@@ -34,6 +35,10 @@ export function clearTabIdentity(): void {
   sessionStorage.removeItem('cp6-fin-gl-operation-pending')
   sessionStorage.removeItem('cp6-business-partner-workspace-pending')
   sessionStorage.removeItem('cp6-integration-ops-pending')
+  for (let index = sessionStorage.length - 1; index >= 0; index--) {
+    const key = sessionStorage.key(index)
+    if (key?.startsWith(ORDER_FX_RECOVERY_PREFIX)) sessionStorage.removeItem(key)
+  }
   for (const key of ['cp6_impersonating', 'cp6_oa_acting_as', 'cp6-login-transition']) sessionStorage.removeItem(key)
 }
 
