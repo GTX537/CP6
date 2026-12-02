@@ -14,6 +14,7 @@ namespace CP6.Core.Services.Plm;
 public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsOwnerV1 owner, ScopeAuthorizationFenceV1 fence)
 {
     private const string Journal = "Main.Plm.Deviation.v1", Contract = "Main.Plm.Deviation.commands.v1";
+    internal bool Owns(CP6Context context) => ReferenceEquals(db, context) && owner.Owns(db) && fence.Owns(db);
 
     public static void RegisterPermissions()
     {
@@ -21,7 +22,7 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
         FieldRegistry.Register(Resource, new("Decision", "专业意见与决定"), new("Exposure", "计量与暴露"), new("Scope", "原差异与范围"));
     }
 
-    private static void FieldsFor(OperationsOwnerV1.Authority a, bool write)
+    internal static void FieldsFor(OperationsOwnerV1.Authority a, bool write)
     {
         foreach (var name in Fields)
             if (!a.Fields.Fields.TryGetValue(name, out var f) || !f.CanRead || write && !f.CanWrite)
@@ -61,18 +62,18 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
         }
     }
 
-    private sealed record ScopeRow(Guid Id, Guid Creator, Guid Source, string Position);
-    private IQueryable<ScopeRow> Scopes() => db.Database.SqlQuery<ScopeRow>($"""
+    internal sealed record ScopeRow(Guid Id, Guid Creator, Guid Source, string Position);
+    internal IQueryable<ScopeRow> Scopes() => db.Database.SqlQuery<ScopeRow>($"""
         SELECT scope_id AS "Id", creator_id AS "Creator", source_id AS "Source", position_key AS "Position"
         FROM cp6_main_owner_v1.deviation_scopes WHERE tenant_id={db.CurrentTenantId}
         """);
-    private static void RequireObject(OperationsOwnerV1.Authority a, ScopeRow? row)
+    internal static void RequireObject(OperationsOwnerV1.Authority a, ScopeRow? row)
     {
         if (row == null || a.Scope != 5 && (a.Scope != 1 || row.Creator != a.Actor.UserId))
             throw Fail("OBJECT_FORBIDDEN", 403);
     }
 
-    private static async Task RequireSource(OperationsAccessV1 access, Guid sourceId, CancellationToken ct)
+    internal static async Task RequireSource(OperationsAccessV1 access, Guid sourceId, CancellationToken ct)
     {
         var source = await access.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
         await source.RequireEngineeringRevision(sourceId, ct);
@@ -127,28 +128,54 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
             var row = await Scopes().SingleOrDefaultAsync(s => s.Id == id, t);
             RequireObject(q, row);
             await RequireSource(a, row!.Source, t);
-            var latest = await State(id, null, t);
             var now = DateTimeOffset.UtcNow;
-            if (!latest.Stopped && latest.Accepted?.EffectiveFrom > now)
+            var latest = await EffectiveState(id, now, t);
+            var assessment = Assess(latest, scope, now);
+            if (assessment.EffectiveBalance is not { } balance) return assessment;
+            // 按前滚部署：原政策可在尚未安装 Claim 的旧架构上读取。
+            if (await db.Database.SqlQueryRaw<bool>("""
+                SELECT to_regclass('cp6_main_owner_v1.deviation_claim_shares') IS NULL AS "Value"
+                """).SingleAsync(t))
             {
-                // 后继获批但尚未生效。沿原谱系取最近已生效的决定，遇到停止即止。
-                var previous = await db.Database.SqlQuery<byte[]>($"""
-                    SELECT v.snapshot AS "Value" FROM cp6_main_owner_v1.deviation_versions v
-                    CROSS JOIN LATERAL (SELECT convert_from(v.snapshot,'UTF8')::jsonb AS body) event
-                    WHERE v.tenant_id={db.CurrentTenantId} AND v.scope_id={id} AND v.version<{latest.Version}
-                      AND (body->>'LastEvent'='STOP' OR (body->>'LastEvent'='ACCEPT'
-                        AND (body->'Accepted'->>'EffectiveFrom')::timestamptz<={now}))
-                    ORDER BY v.version DESC LIMIT 1
-                    """).SingleOrDefaultAsync(t);
-                if (previous is not null)
-                    latest = JsonSerializer.Deserialize<DeviationPolicyState>(previous) ?? throw Fail("DEV_ORIGINAL_UNAVAILABLE", 503);
+                if (await db.Sys_MenuActions.AnyAsync(m => m.ActionCode == "claim" &&
+                    db.Sys_Menus.Any(menu => menu.MenuId == m.MenuId && menu.MenuKey == Resource), t))
+                    throw Fail("DEV_CLAIM_ORIGINAL_UNAVAILABLE",503);
+                return assessment;
             }
-            return Assess(latest, scope, now);
+            var remaining = decimal.Parse(balance, System.Globalization.CultureInfo.InvariantCulture)
+                - await DeviationClaimStore.Held(db, fence.EnvironmentId, id, t);
+            return assessment with { EffectiveBalance = remaining.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                DevScopeMatches = assessment.DevScopeMatches && remaining > 0 };
         }, ct);
+
+    internal async Task<DeviationPolicyState> EffectiveState(Guid id, DateTimeOffset now, CancellationToken t,
+        Action<DateTimeOffset>? limitWindow = null)
+    {
+        var latest = await State(id, null, t);
+        if (!latest.Stopped && latest.Accepted?.EffectiveFrom is { } future && future > now)
+        {
+            limitWindow?.Invoke(future);
+            // 后继获批但尚未生效。沿原谱系取最近已生效的决定，遇到停止即止。
+            var previous = await db.Database.SqlQuery<byte[]>($"""
+                SELECT v.snapshot AS "Value" FROM cp6_main_owner_v1.deviation_versions v
+                CROSS JOIN LATERAL (SELECT convert_from(v.snapshot,'UTF8')::jsonb AS body) event
+                WHERE v.tenant_id={db.CurrentTenantId} AND v.scope_id={id} AND v.version<{latest.Version}
+                  AND (body->>'LastEvent'='STOP' OR (body->>'LastEvent'='ACCEPT'
+                    AND (body->'Accepted'->>'EffectiveFrom')::timestamptz<={now}))
+                ORDER BY v.version DESC LIMIT 1
+                """).SingleOrDefaultAsync(t);
+            if (previous is not null)
+                latest = JsonSerializer.Deserialize<DeviationPolicyState>(previous) ?? throw Fail("DEV_ORIGINAL_UNAVAILABLE", 503);
+        }
+        return latest;
+    }
 
     private Task Hold(string key, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
         SELECT pg_advisory_xact_lock(hashtextextended({Journal + "/" + db.CurrentTenantId + "/" + key},0))
         """, ct);
+
+    internal Task HoldClaimSource(Guid id, CancellationToken ct) => Hold("claim-source/" + id, ct);
+    internal Task HoldScope(Guid id, CancellationToken ct) => Hold("scope/" + id, ct);
 
     private async Task<DeviationReceipt> Original(OperationsOwnerV1.Authority q, OperationsAccessV1 access, MainOwnerOperationJournalV1.Original o,
         Guid operationId, byte[]? input, CancellationToken ct)
@@ -184,7 +211,8 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
             FieldsFor(writer, true);
             access.Authorities.Add(writer);
             var id = command.ScopeId;
-            await Hold("scope/" + id, t);
+            if (command is { ExpectedVersion: 0, Proposal: { } first }) await HoldClaimSource(first.Scope.SourceId, t);
+            await HoldScope(id, t);
             var row = await Scopes().SingleOrDefaultAsync(s => s.Id == id, t);
             var proposed = command.Proposal?.Scope;
             DeviationPolicyState? previous = null;

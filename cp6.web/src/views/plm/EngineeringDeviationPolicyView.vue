@@ -4,6 +4,7 @@ import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { sendIterationCommand } from '@/auth/iterationCommandRecovery'
 import { deviation, type DevProposal, type DevScope, type DevSession, type DevState } from '@/api/plm/engineeringDeviation'
+import DeviationClaimView from './DeviationClaimView.vue'
 
 const permissions = usePermissionStore()
 const has = (key: string) => permissions.loaded && permissions.has('plm-engineering-deviation:' + key)
@@ -24,6 +25,8 @@ function blankProposal(): DevProposal {
 function blankMeter() { return { profile: 'AFFECTED_UNIT', event: '', unit: '', precision: 0, deduplicationScope: '', mode: 'INCREMENTAL', observationOwnerId: '' } }
 const session = ref<DevSession>(), rows = ref<string[]>([]), current = ref<DevState>(), page = ref(1)
 const proposal = ref(blankProposal()), meter = ref(blankMeter()), measure = ref(false), action = ref<Action>('PROPOSE')
+const reservationProfiles: Record<string, string> = { AFFECTED_UNIT: 'REL-UNIT-START-v1',
+  DEVIATING_MATERIAL_INPUT: 'REL-QUANTITY-ENTRY-v1', DEVIATION_OPERATION_COUNT: 'REL-OPERATION-OCCURRENCE-v1' }
 const verdict = ref('SUPPORTED'), evidence = ref(''), evidenceVersion = ref(''), used = ref(''), held = ref(''), reason = ref('')
 const selected = ref(''), history = ref<number>(), historical = ref(false), compare = ref(blankScope()), applicability = ref('')
 const status = ref(''), pending = ref(false), busy = ref(false)
@@ -147,6 +150,8 @@ async function submit() {
       const p = proposal.value
       const body = { operationId: op, scopeId: id, expectedVersion: original?.version ?? 0, action: a, reason: reason.value,
         proposal: a === 'PROPOSE' ? { ...p, meter: measure.value ? meter.value : null, total: p.total || null,
+          claimBasis: measure.value && p.kind === 'DEVIATION' && p.claimBasis
+            ? { ...p.claimBasis, profile: reservationProfiles[meter.value.profile] } : undefined,
           nonconformance: p.kind === 'CONCESSION' ? p.nonconformance : null,
           from: instant('from'), until: instant('until'), occurredAt: p.kind === 'CONCESSION' ? instant('occurredAt') : null,
           discoveredAt: p.kind === 'CONCESSION' ? instant('discoveredAt') : null } : null,
@@ -171,7 +176,7 @@ async function assess() {
     if (n !== selection || request !== assessment) return
     applicability.value = r.devScopeMatches
       ? '匹配生效政策 ' + r.effectivePolicyNumber + '，余额 ' + r.effectiveBalance + '，仍需独立 REL 用途许可。'
-      : '当前 DEV 范围或效力不满足。'
+      : '当前 DEV 范围或效力不满足。' + (r.effectiveBalance == null ? '' : '该政策扣除全部未结占额后的余额为 ' + r.effectiveBalance + '。')
   } catch (error) { if (e === epoch && n === selection && request === assessment) status.value = message(error) }
 }
 watch(compare, () => { ++assessment; applicability.value = '' }, { deep: true, flush: 'sync' })
@@ -201,7 +206,7 @@ onBeforeUnmount(() => { ++epoch; for (const ev of events) window.removeEventList
         <button :disabled="!history" @click="load(selected, history)">读历史</button> <button @click="load(selected)">读当前</button>
         <p>本版办理　{{ current.lastActor }} · {{ current.recordedAt }} · {{ current.lastReason }}</p>
         <p>已接受政策 {{ current.accepted?.policy.number ?? '无' }} · 待审政策 {{ current.pending?.number ?? '无' }} · 最近拒绝政策 {{ current.rejected?.policy.number ?? '无' }} · {{ current.stopped ? '已停止新用' : '按决定和期限核验' }}</p>
-        <p>已用 U {{ current.exposure?.opening.used ?? '未知' }} · 未结 H {{ current.exposure?.opening.held ?? '未知' }} · 已批准版余额 {{ current.balance ?? '未知' }}</p>
+        <p>期初已用 U {{ current.exposure?.opening.used ?? '未知' }} · 期初未结 H {{ current.exposure?.opening.held ?? '未知' }} · 批准时的期初余额 {{ current.balance ?? '未知' }}</p>
         <p v-if="current.accepted">接受决定　{{ current.accepted.decider }} · {{ current.accepted.decidedAt }} · {{ current.accepted.reason }} · 实际生效起点 {{ current.accepted.effectiveFrom }}</p>
         <p v-if="current.rejected">拒绝决定　{{ current.rejected.decider }} · {{ current.rejected.decidedAt }} · {{ current.rejected.reason }}</p>
         <p v-if="current.exposure">原计量依据　{{ current.exposure.opening.evidence }} · {{ current.exposure.opening.evidenceVersion }} · {{ current.exposure.actorId }}</p>
@@ -210,6 +215,7 @@ onBeforeUnmount(() => { ++epoch; for (const ev of events) window.removeEventList
           <p>{{ entry!.proposal.kind === 'CONCESSION' ? '事后让步' : '事前偏离' }} · {{ entry!.proposal.difference }} · {{ entry!.proposal.conditions }}</p>
           <p v-for="(label, k) in scopeFields" :key="k">{{ label }}　{{ entry!.proposal.scope[k] }}</p>
           <p v-if="entry!.proposal.meter">原发生事件 {{ entry!.proposal.meter.event }} · 去重范围 {{ entry!.proposal.meter.deduplicationScope }} · 精度 {{ entry!.proposal.meter.precision }} · 原观察人 {{ entry!.proposal.meter.observationOwnerId }}</p>
+          <p v-if="entry!.proposal.claimBasis">最大暴露依据　{{ entry!.proposal.claimBasis.boundary }} · 工序实例 {{ entry!.proposal.claimBasis.occurrenceId }}</p>
           <p>有效期 {{ entry!.proposal.from }} — {{ entry!.proposal.until }} · 上限 {{ entry!.proposal.total }} {{ entry!.proposal.meter?.unit }}</p>
           <p>原不符合 {{ entry!.proposal.nonconformance }} · 发生 {{ entry!.proposal.occurredAt }} · 发现 {{ entry!.proposal.discoveredAt }} · 提交 {{ entry!.submittedAt }}</p>
           <p v-for="v in entry!.assessments" :key="v.discipline">{{ disciplines[v.discipline] }} · {{ verdicts[v.opinion.verdict] }} · {{ v.actorId }} · {{ v.opinion.evidence }} · {{ v.opinion.evidenceVersion }}</p>
@@ -238,6 +244,15 @@ onBeforeUnmount(() => { ++epoch; for (const ev of events) window.removeEventList
             <label>方式<select v-model="meter.mode"><option value="INCREMENTAL">增量</option><option value="CUMULATIVE">累计</option></select></label>
             <label>原观察人 UUID<input v-model="meter.observationOwnerId" required></label><label>新总上限<input v-model="proposal.total" inputmode="decimal"></label></template>
         </fieldset>
+        <fieldset v-if="action === 'PROPOSE' && measure && proposal.kind === 'DEVIATION'">
+          <legend>预约与偏离暴露</legend>
+          <label><input type="checkbox" :checked="!!proposal.claimBasis" @change="proposal.claimBasis = proposal.claimBasis ? null : { profile: '', occurrenceId: '', boundary: '' }">以指定 REL 预约份额全量为最大暴露</label>
+          <template v-if="proposal.claimBasis">
+            <p>基线、站点和配置须填写原件的 UUID@版本#摘要。对象或批次、用途及计量边界须与原预约一致。</p>
+            <label>原预约工序实例 UUID<input v-model.trim="proposal.claimBasis.occurrenceId" required></label>
+            <label>原预约计量边界<input v-model.trim="proposal.claimBasis.boundary" required></label>
+          </template>
+        </fieldset>
         <fieldset v-if="['QUALITY','ENGINEERING','CUSTOMER','OPENING'].includes(action)"><legend>原依据</legend>
           <template v-if="action === 'OPENING'"><label>已用量<input v-model="used" required></label><label>尚未结清的最大暴露<input v-model="held" required></label></template>
           <label v-else>意见<select v-model="verdict"><option value="SUPPORTED">有据支持</option><option value="OPPOSED">反对</option><option value="UNKNOWN">待核</option><option value="NON_WAIVABLE">不可豁免</option></select></label>
@@ -246,6 +261,7 @@ onBeforeUnmount(() => { ++epoch; for (const ev of events) window.removeEventList
         <label>办理理由<input v-model="reason" required></label><button :disabled="busy || !writable">{{ actions[action][1] }}</button>
       </form>
     </template>
+    <DeviationClaimView v-if="canRead" />
   </main>
 </template>
 

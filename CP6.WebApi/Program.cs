@@ -1062,6 +1062,7 @@ builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringIntakeContextService
 builder.Services.AddScoped<CP6.Core.Services.Plm.RequirementSetService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringIterationService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringDeviationPolicyService>();
+builder.Services.AddScoped<CP6.Core.Services.Plm.DeviationClaimService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.ReleaseUseAuthorizationService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.ExecutionIntentService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.ReleaseReservationService>();

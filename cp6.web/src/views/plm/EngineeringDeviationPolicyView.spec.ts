@@ -85,6 +85,9 @@ it('核对过程中改变站点，迟到结果不能使新组合显示匹配', a
   api.assess.mockResolvedValueOnce({ devScopeMatches: false })
   await panel.get('button').trigger('click'); await flushPromises()
   expect(panel.text()).toContain('当前 DEV 范围或效力不满足')
+  api.assess.mockResolvedValueOnce({ devScopeMatches: false, effectivePolicyNumber: 3, effectiveBalance: '-3' })
+  await panel.get('button').trigger('click'); await flushPromises()
+  expect(panel.text()).toContain('扣除全部未结占额后的余额为 -3')
 })
 it('事后草案改为事前申请时，发送的正文清除已隐藏的实际时点', async () => {
   await open()

@@ -29,7 +29,7 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
         return new(db, owner, query);
     }
 
-    private async Task<ScopeAuthorizationLeaseV1> Acquire(CancellationToken ct)
+    internal async Task<ScopeAuthorizationLeaseV1> Acquire(CancellationToken ct)
     {
         // 同时发起的预约可能排在完整技术核验之后。只扩大本入口等共同租约的默认时限。
         var configured = db.Database.GetCommandTimeout();
@@ -114,12 +114,26 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
     }
 
     public Task<ReleaseReservationView> ReadAsync(ExecutionIntentIdentity identity, CancellationToken ct) =>
-        Transaction(false, async (lease, a) =>
-        {
-            var mes = await intents.ReadOriginalAsync(db, lease, identity, ct);
-            var use = await permits.ReservationSource(db, a, mes.Original!.Request.DispatchId, false, ct);
-            return await View(a, mes, use, ct);
-        }, ct);
+        Transaction(false, (lease, a) => ReadView(lease, a, identity, ct), ct);
+
+    private async Task<ReleaseReservationView> ReadView(ScopeAuthorizationLeaseV1 lease, OperationsAccessV1 a,
+        ExecutionIntentIdentity identity, CancellationToken ct)
+    {
+        var mes = await intents.ReadOriginalAsync(db, lease, identity, ct);
+        var use = await permits.ReservationSource(db, a, mes.Original!.Request.DispatchId, false, ct);
+        return await View(a, mes, use, ct);
+    }
+
+    // DEV 历史恢复沿用原件的当前可读性，已封闭的预约仍可在调用方的原事务内读取。
+    internal async Task<ReleaseReservationView> ReadOriginalAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ExecutionIntentIdentity identity, CancellationToken ct)
+    {
+        if (!ReferenceEquals(db, transaction)) throw Fail("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        var a = await Access(ct);
+        var view = await ReadView(lease, a, identity, ct);
+        await owner.ValidateFinalAuthorityAsync(a, a.ActorId, ct);
+        return view;
+    }
 
     public Task<ReleaseReservationDecision> BindAsync(byte[] input, CancellationToken ct) => Execute(input, Operation.Bind, ct);
 
@@ -236,6 +250,6 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
             permits.RequireReservationWindow(use.Snapshot.Scope);
             return receipt;
         }
-        return new(Confirm);
+        return new(receipt, a.EngineeringQueryReadActions(), () => permits.RequireReservationWindow(use.Snapshot.Scope), Confirm);
     }
 }
