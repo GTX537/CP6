@@ -348,3 +348,32 @@ R2 窄复核指出自然键查询在查键前缺少当前范围授权。本轮�
 按 PUR-PR-01 R3 第 523、534 行，机间凭据、查询动作和字段读权通过后，若主体当前可读的法人／基地集合为空，请求键和自然键均在查键及自然键归属取交集之前返回同体 404 `NOT_FOUND`，结果与键是否存在无关。
 
 此条取代 R3 记录中的零范围 200 预期。主体仍有任一可读范围时，沿用 R3 的原件披露和缺失观测合同。原 AC 002／004 中的计划侧结果消费接续 WP06-11，审批及转 PO 接续 WP07-02。
+
+### R4 合并与修复
+
+DEV-2 从 R3 交付 `460522f523e8c9a034f77d3ea93b44a7437a3afd` 执行 `git fetch origin`，再用 `--no-ff` 合入 `origin/main@24a6d213d1b33fc0f14bd3b5e2d2a415fda186e3`（WP05-33，#1362）。独立合并提交为 `820c958109512e7468049a592479a9c229b2d092`，实际合并树与 `git merge-tree` 预检一致，无冲突。`CP6.WebApi/Program.cs` 自动保留双方的服务注册。父提交及树见 `merge.json`。
+
+产品修复提交为 `54b46003f5f6feffd7fcfa1b9d0dc9d8319c53de`，受测源码树为 `f03a8189970bfdd15b0ad382d09cb259ffc5751e`。两种查询在 `PurchaseRequestSourceOwner.Queries.cs:171` 先判断初始可读范围集合，再处理自然键登记归属。这是相对合并提交的唯一产品代码改动。初始集合非空且与登记归属的交集为空时，仍走原有 200 观测分支。
+
+| 验收条件 | 定向结果 |
+|---|---|
+| 凭据、查询动作和字段读权有效，初始可读范围为零 | `PrSourceReadScopePostgreSqlTests.cs:209`、`:224` 分别覆盖全部基地撤权，以及基地授权有效但未获部门范围。请求键和自然键分别查命中、缺失，裸查询与显式查询均返回同体 404。缺凭据、缺字段读权或缺查询动作各自的拒绝断言通过。 |
+| 零范围，原件创建前后使用同一组键 | `CoordNoReadableScope.cs:16` 在创建前、创建后、显式撤权范围各保留 4 个响应。12 份响应均为 404 `NOT_FOUND`，剔除 `traceId` 后字节一致。查询前后业务行版本相同，唯一一次计划消费来自合法创建。 |
+| B 仍可读，A 有不可读历史原件 | R3 跨基地探针中，同一 B 请求键在 A 有无历史时均返回 200 `NOT_OBSERVED`、`provesNoEffect=false`。卡内第 19 行的组合用例继续验证两种键的不可读命中与真实缺失同体、恢复后读回原件，以及同键写重放拒绝且没有新增 PR。 |
+
+### R4 定向验证与交接
+
+原件目录为 `D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/`。使用 .NET 10.0.404 Release、回环 PostgreSQL 18.6、端口 `55475` 及独立 `permission-consumption-r4-pg` 夹具。四份复核探针逐字节复制到合并后产品快照，各执行一次。
+
+| 验证或原件 | 结果 | SHA-256 |
+|---|---:|---|
+| 卡内 PostgreSQL 14 项、Pur 反射 5 项、总控 C# 独立分配、跨基地、零范围探针各 1 项。[TRX](<D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/r4-pg/results.trx>) | 22／22 | `e7a048f4e09a30c16a72c569bf4501461d371224955aa0c21e8e6be72ca90e4c` |
+| Vue 原探针验证首次读单离线后按同一键恢复，创建 POST 一次。[Vitest JSON](<D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/r4-self-web/vitest.json>) | 1／1 | `65e8cf6c261ab731b28da49cd0ce0343c82f21486d3e1b28d0a891d369ddc65e` |
+| [零可读范围控制器响应](<D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/zero-readable-result.json>) | 12 份同体 404 | `b46158d1f317fff386f5ec05647b232cf53107a2ad3337a1f9b02ae9d7ddb962` |
+| [跨基地控制器响应](<D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/mixed-site-result.json>) | B 同键前后均为 200 | `8b66a64bf544d35ab9168af3074761c28512005a3b9372adb5ac62316416f419` |
+
+本轮仅执行上述定向验证，跳过 0 项。验证后逐个回读 18368 个 Git blob，差异为零。隔离库已停止，C 盘临时目录已回收。端口监听、所属进程和 `postmaster.pid` 均为零，见 `cleanup.json`。
+
+最终交付提交只补本报告。DEV-2 由 CP6-EXEC 保持 active，等待总控复核。交付 HEAD、源码树及空的 `git status --porcelain` 见 `handoff.json`，远端与席位回读见 `workspace-verified.json`。
+
+WP07-01 R4 READY-FOR-REVIEW
