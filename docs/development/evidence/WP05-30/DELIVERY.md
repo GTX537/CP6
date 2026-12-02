@@ -182,7 +182,9 @@ Program 只增加本服务注册。ApprovalDispatcher 对 PLM_DEV_CLAIM 沿用�
 
 ## 候选与本地验证
 
-执行期间远端主线更新到 `386839e971ff0de0b04af7dd7f5158503147310f`。派工起点与交还分支的共同祖先仍为 `24a6d213d1b33fc0f14bd3b5e2d2a415fda186e3`。WP07-01（#1363）增加采购接收、独立迁移和前端入口，共用的 Program.cs 注册在不同位置。使用最新主线建临时索引，本卡完整补丁已通过 git apply --cached --check。候选验证与失败归因以派工时指定的主线为可复现基准。[最新主线差异与完整补丁检查](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/handoff-remote-delta.json>)。
+执行期间远端先后合入 WP07-01（#1363）和 WP11-10（#1364），主线为 `2edd93341bfacbf9b8fb9d2e87d31873b68cf9f2`。派工起点与交还分支的共同祖先仍为 `24a6d213d1b33fc0f14bd3b5e2d2a415fda186e3`。两条分支的共同文件为 Program.cs，采购与 DEV 的注册在不同位置。使用最新主线建临时索引，本卡完整补丁通过 git apply --cached --check。三张卡的前向迁移编号独立。候选后端实跑与失败归因对应派工时指定的主线。[最新主线差异与完整补丁检查](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/handoff-remote-delta.json>)。
+
+WP11-10 增加了订单汇率的身份清理。核对两个版本的 AUTH_EVENT 和 identityStamp 实现后，在独立目录组合最新主线与本卡前端，在 Claim、偏离政策、应用启动三个文件实际执行 41 项，全部通过。组合前端树 `ae1cbb3b6f47180aa749d7a4e5e9c42cde1c3e21`。首次类型检查的临时目录缺少仓库根 SDK 及合同文件，补入经 Git blob 核对的完整仓库依赖后，vue-tsc --build --force 退出 0。WP11-10 合并报告另已核对其 ERP 路由反射仍为固定主线相同的 19 项。[上游身份与权限合同](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/latest-contracts.json>) · [组合源码与命令](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/latest-frontend/run.json>) · [41 项原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/latest-frontend/vitest.json>) · [前端临时目录回收](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/latest-frontend/cleanup.json>)。
 
 派工主线 `24a6d213d1b33fc0f14bd3b5e2d2a415fda186e3`，树 `33d27f1b91d711322c1780d4935e8ee941332db8`。最终全量候选 `9bfc4fc2af19ba194ef063dd6b1f3a02c28db8f5`，树 `6b3666821f908d5a74c5c1fa60a7305c81780d5a`。快照从 Git blob 逐项核验并保留根 Directory.Build.props。[候选源码核验](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/candidate-source.json>) · [主线源码核验](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/baseline-source.json>)。
 
@@ -273,11 +275,11 @@ Program 只增加本服务注册。ApprovalDispatcher 对 PLM_DEV_CLAIM 沿用�
  cp6.web/src/views/plm/DeviationClaimView.vue       | 168 ++++++++
  .../plm/EngineeringDeviationPolicyView.spec.ts     |   3 +
  .../views/plm/EngineeringDeviationPolicyView.vue   |  20 +-
- docs/development/evidence/WP05-30/DELIVERY.md      | 286 ++++++++++++++
- 23 files changed, 1679 insertions(+), 37 deletions(-)
+ docs/development/evidence/WP05-30/DELIVERY.md      | 288 ++++++++++++++
+ 23 files changed, 1681 insertions(+), 37 deletions(-)
 ```
 
-自 DEV-1 登记到报告汇总已用 24092 秒，最终交还秒数见回执。DEV-1 保留在 CP6-EXEC 的 codex/wp05-30，临时库、编译输出及验证快照均已回收。[停库与回收](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/cleanup.json>) · [席位状态](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/seat.json>)。
+自 DEV-1 登记到报告汇总已用 24832 秒，最终交还秒数见回执。DEV-1 保留在 CP6-EXEC 的 codex/wp05-30，临时库、编译输出及验证快照均已回收。[停库与回收](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/cleanup.json>) · [席位状态](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/seat.json>)。
 
 交还前再次核对两个独占资源。[当前各席位资源](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/active-resource-review.json>)。导出原件检查见 [凭据脱敏核验](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/output-audit-final.json>)。
 
