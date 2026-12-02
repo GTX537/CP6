@@ -115,13 +115,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var operations = await ClaimPolicy(h,f,f.Scope.AdditionalMeters[1],"DEVIATION_OPERATION_COUNT","2");
         var before = await DevOwner(h).Read(units.Id,5,default);
         var mesBefore = (await ExecutionOwner(h).ReadAsync(first.Intent.ExecutionRequestKey,default)).Original!;
+        Task<string> OriginalDigests(CP6.Core.EFDbContext.CP6Context context) =>
+            context.Database.SqlQuery<string>($"""
+                SELECT encode(sha256(v.snapshot),'hex') || '/' || encode(sha256(o.input_bytes),'hex') || '/' ||
+                       encode(sha256(o.result_bytes),'hex') AS "Value"
+                FROM cp6_main_owner_v1.deviation_versions v JOIN cp6_main_owner_v1.operations o
+                  ON o.tenant_id=v.tenant_id AND o.owner='Main.Plm.ReleaseReservation.v1' AND o.operation_id={first.Intent.ReservedRoot}
+                WHERE v.tenant_id={h.Tenant} AND v.scope_id={units.Id} AND v.version=5
+                """).SingleAsync();
+        var beforeDigests = await OriginalDigests(h.Db);
         var role = "dev_claim_" + Guid.NewGuid().ToString("N");
         var password = Guid.NewGuid().ToString("N");
         await GrantReservationLogin(h,role,password);
         var reader = "dev_claim_reader_" + Guid.NewGuid().ToString("N");
+        var legacyReader = "dev_policy_reader_" + Guid.NewGuid().ToString("N");
         await h.Db.Database.ExecuteSqlRawAsync($"""
             CREATE ROLE {reader} NOLOGIN;
-            GRANT SELECT ON cp6_main_owner_v1.operations TO {reader};
+            CREATE ROLE {legacyReader} NOLOGIN;
+            GRANT SELECT ON cp6_main_owner_v1.operations TO {reader},{legacyReader};
+            GRANT SELECT(tenant_id,scope_id,creator_id,source_id,position_key) ON cp6_main_owner_v1.deviation_scopes TO {legacyReader};
+            GRANT SELECT(tenant_id,scope_id,version,snapshot) ON cp6_main_owner_v1.deviation_versions TO {legacyReader};
             """);
         await GrantClaimSources(h,role);
         await GrantClaimSources(h,reader);
@@ -137,9 +150,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.True(await h.Db.Database.SqlQuery<bool>($"""
             SELECT has_table_privilege({reader},'cp6_main_owner_v1.deviation_claim_shares','SELECT')
               AND NOT has_table_privilege({reader},'cp6_main_owner_v1.deviation_claim_shares','INSERT')
+              AND has_column_privilege({legacyReader},'cp6_main_owner_v1.deviation_claim_shares','exposure','SELECT')
+              AND NOT has_column_privilege({legacyReader},'cp6_main_owner_v1.deviation_claim_shares','claim_id','SELECT')
+              AND NOT has_table_privilege({legacyReader},'cp6_main_owner_v1.deviation_claim_originals','SELECT,INSERT')
               AND NOT has_table_privilege({role},'cp6_main_owner_v1.deviation_versions','INSERT')
               AND NOT has_table_privilege('public','cp6_main_owner_v1.deviation_claim_shares','SELECT,INSERT') AS "Value"
             """).SingleAsync());
+        var afterDigests = await OriginalDigests(business);
+        Assert.Equal(beforeDigests,afterDigests);
         Assert.Equal(JsonSerializer.Serialize(before),JsonSerializer.Serialize(await DevOwner(a).Read(units.Id,5,default)));
         Assert.Equal(mesBefore.RequestBytes,(await ExecutionOwner(a).ReadAsync(first.Intent.ExecutionRequestKey,default)).Original!.RequestBytes);
         Assert.Equal(first.Rel.Reference,(await Reservations(a,f).ReadAsync(first.Intent,default)).Receipt!.Reference);
@@ -273,7 +291,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(6,await Count());
         var artifact=Path.Combine(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT")!,"dev-claim-chain.json");
         await File.WriteAllBytesAsync(artifact,JsonSerializer.SerializeToUtf8Bytes(new { data="SIMULATED",first.Rel,secondPermit=second.Rel,
-            winner,refused,additional,material=material.Id,operations=operations.Id,units=units.Id,heldRows=await Count() }));
+            winner,refused,additional,material=material.Id,operations=operations.Id,units=units.Id,
+            beforeDigests,afterDigests,heldRows=await Count() }));
     }
 
     [CurrentPermissionPostgresFact]
