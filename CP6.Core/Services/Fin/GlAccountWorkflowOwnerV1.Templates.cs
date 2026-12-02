@@ -83,6 +83,14 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         var query = db.GlAccounts.AsNoTracking().Where(row => row.TenantId == db.CurrentTenantId &&
             row.StandardScheme == frame.Book.Scheme);
+        if (await HasUseSchema(ct))
+        {
+            var assignedElsewhere = db.Database.SqlQuery<Guid>($"""
+                SELECT source_id AS "Value" FROM cp6_fin_gl_v1.legacy_gl_decisions
+                WHERE tenant_id={db.CurrentTenantId} AND ledger_id<>{frame.Id}
+                """);
+            query = query.Where(row => !assignedElsewhere.Contains(row.Id));
+        }
         if (ids is not null) query = query.Where(row => ids.Contains(row.Id));
         var rows = await query.OrderBy(row => row.Id).Take(ids is null ? 100 : 101)
             .Select(row => new LegacyRow(row.Id, row.Code, row.Name, (int)row.Type, (int)row.NormalSide, row.ParentId,

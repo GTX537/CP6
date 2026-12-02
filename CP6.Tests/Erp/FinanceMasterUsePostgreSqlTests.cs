@@ -162,15 +162,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var (parent,child) = await SeedLegacyGl(h);
+        var foreign = new GlAccount { Code="SIM-OTHER-BOOK",Name="模拟其他账套",StandardScheme="CN-GAAP",IsActive=true };
+        h.Db.GlAccounts.Add(foreign);
+        await h.Db.SaveChangesAsync();
         var raw = await h.Db.Database.SqlQuery<string>($"""
             SELECT jsonb_agg(to_jsonb(a) ORDER BY a."Id")::text AS "Value" FROM public."Fin_GlAccount" a
             WHERE a."TenantId"={h.Tenant} AND a."Id"=ANY({new[] {parent,child}})
             """).SingleAsync();
         var board = await SeedGlBoard(h,"legacy-fm15");
+        var otherLedger = Guid.NewGuid();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
+            SELECT tenant_id,{otherLedger},environment_id,mode,legal_entity_key,'SIM-OTHER',currency,business_date
+              FROM cp6_fin_mfg_v1.ledgers WHERE tenant_id={h.Tenant} AND id={board.Ledger};
+            INSERT INTO cp6_fin_gl_v1.books(tenant_id,ledger_id,scheme,basis_key,roles,currencies,professional_available,policy_from)
+            SELECT tenant_id,{otherLedger},scheme,basis_key,roles,currencies,professional_available,policy_from
+              FROM cp6_fin_gl_v1.books WHERE tenant_id={h.Tenant} AND ledger_id={board.Ledger};
+            INSERT INTO cp6_fin_gl_v1.legacy_gl_decisions(tenant_id,ledger_id,source_id,decision_id,row_digest)
+            SELECT {h.Tenant},{otherLedger},{foreign.Id},{Guid.NewGuid()},encode(sha256(convert_to(
+                jsonb_build_object('table','Fin_GlAccount','row',to_jsonb(a),'sourceRevision',a.xmin::text)::text,'UTF8')),'hex')
+              FROM public."Fin_GlAccount" a WHERE a."Id"={foreign.Id} AND a."TenantId"={h.Tenant}
+            """);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,GlHostSettings());
         var maker = new GlClient(host,await Login(host,h));
         await maker.AuthenticateBook();
         var head = await maker.Read("/roots");
+        Assert.DoesNotContain((await maker.Read("/templates/legacy")).GetProperty("rows").EnumerateArray(),
+            row => row.GetProperty("id").GetGuid()==foreign.Id);
+        await GlReject(maker,"/templates/preview",new { expectedScopeRevision=head.GetProperty("scopeRevision").GetInt64(),
+            from=GlBusinessDay,legacyIds=new[]{foreign.Id} },HttpStatusCode.NotFound,"NOT_FOUND_OR_NOT_VISIBLE");
         var preview = new { expectedScopeRevision=head.GetProperty("scopeRevision").GetInt64(),from=GlBusinessDay,
             legacyIds=new[] {parent,child} };
         var first = await maker.Write("/templates/preview",preview);
