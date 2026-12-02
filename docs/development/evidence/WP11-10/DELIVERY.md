@@ -14,6 +14,7 @@ Main · DEV-2 · CP6-EXEC · FIN-FX-01 · M。开工基线为 `386839e971ff0de0b
 - 页面依据当前动作、对象和字段权限；权限版本变化清缓存。写前复核可写性，原键自动查询，确定性拒绝精确清除匹配键。
 - 原件 GET 采用订单查询 Owner 的读判定。资料缺失、订单不可见或查询权限撤销时对外返回同体 404，恢复授权后读取原绑定。
 - 页面在发出受管订单命令前持久化原键和请求正文。明确回滚后允许原键原文重试，用户提交修改时分配新键。未知结果继续查原件，404 仍保留未知状态，成功和确定性拒绝才清除对应恢复记录。
+- 应用冷启动和订单页读取恢复记录时，先核对身份戳，再使用正文。只有当前命令键、订单正文和选率仍与原提交一致，成功回执才可重置表单或切换订单。后来录入的草稿及其恢复键须保留。
 
 ## 原验收和后继
 
@@ -145,6 +146,17 @@ R1 只更新恢复测试和本报告，验证沿用既有全量及基线对照�
 
 反射组的唯一失败是主线已有的 19 条动作命名差异，异常正文逐字符一致，记为 `PRE_EXISTING`。两份总控探针按原件字节临时加入验证。PG 探针覆盖并发同效果去重和跨主体、账套、租户的同体 404，页面探针核对 409 提示。恢复重试沿用服务端原有的已确认回滚语义。R2 各组执行一次，沿用既有全量和基线原件。后端测试树到交付树只相差前端和本报告，前端测试树到交付树只相差本报告。 [分组证据](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/r2-results.json>)
 
+## R3 订单汇率恢复记录
+
+| 修正 | 组件验收 |
+|---|---|
+| 首次进入应用和订单页时核对当前身份，删除属于其他身份的订单汇率记录。提交及确认回滚时同时保存身份戳。R1 定位器和 R2 正文的旧键已含完整身份戳，只有键与当前身份相同时才补记。[身份校验](../../../../cp6.web/src/auth/identity.ts#L25) · [冷启动入口](../../../../cp6.web/src/auth/AuthenticationBoundary.vue#L28) · [写入身份戳](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L210) | 模拟应用关闭期间另一标签换身份，核对旧键和错放在当前键下的旧正文均已清除。相同身份冷启动保留原键原文重试，其他业务会话记录保留。[跨身份冷启动](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L213) · [旧版同身份重试](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L241) |
+| 当前草稿保有自己的提交键。POST 回执和原件查询回执均按原键清理，表单更新还要求正文和选率与提交时一致。重新录入的草稿只收到成功提示，回执带有可读单号时显示原单号。[草稿所属提交](../../../../cp6.web/src/stores/order.ts#L66) · [表单匹配](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L197) · [原键清理](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L216) | 挂起旧 POST，清空并重进订单页。分别核对有无详情、同键内容修改、同内容另起草稿，以及新草稿已获得新恢复键时的迟到回包。原草稿仍匹配时沿用原成功流程。[新旧键并存的回包顺序](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L289) · [原草稿成功](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L335) · [编辑与另起草稿](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L359) |
+
+Vitest 4.1.11、Node 20.19.0、jsdom，身份、权限、订单和 API 回包使用模拟数据。测试源码树为 `dc4c2ba964f4e81c305efcf26caa9ddc09f3417d`，前端子树为 `fcac235e6d31386c78f074edefa75adf320a3f21`。五组各执行一次，订单页 39、订单取消 4、汇率组件 12、认证启动 25、同构探针 2，共 82 通过、0 失败、0 跳过。交付树相对测试树仅更新本报告。后端与全量验证沿用前轮原件。[Vitest 原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/r3-web.json>)（SHA-256 `a79ceee224504d7cef6371ca3916832471449929e9a8b28d97a35707eb5ef21a`） · [分组与用例](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/r3-results.json>)
+
+总控 R2 回执第 2 项登记了身份与草稿的静态复现步骤。该目录内的 Vitest 源文件覆盖 409 提示。本轮据回执独立重建两例，将探针加入隔离快照，分别从仪表盘冷启动和订单页清空、重进、迟到回包的路径验证。[总控 R2 回执](<D:/CP6-test-artifacts/WP11-10/coord-verify-r2-20261202T053235Z/RECEIPT.md>) · [同构探针源码](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/CoordR2Recovery.spec.ts>)（SHA-256 `e04ebf4d12a1c489c29de4aa79dee98d21cdb08357eee5e27d9a1e1c90dab344`）
+
 ## 前端范围回归与复验
 
 唯一全量 Vitest 在 `a417980e9d1bbeb2a21b0a8c45076219d51c96df` 上执行，3837 通过、6 断言失败、0 跳过，另有 StockQcOwner 文件加载错误。SHA-256 为 `0254371c78f2f5c7a5ffaa629fdd6b0d608d3fd3f6dc5adb7d8986716f482bb8`。[全量原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/final-web.json>)
@@ -156,4 +168,4 @@ R1 只更新恢复测试和本报告，验证沿用既有全量及基线对照�
 
 ## 本地交接
 
-本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地 R2 候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>)
+本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地 R3 候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>) · [R3 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/handoff.json>)

@@ -13,6 +13,41 @@ export function identityStamp(): string {
     localStorage.getItem('userName'), localStorage.getItem(IMPERSONATION)])
 }
 
+function orderFxRecordKeys(): string[] {
+  const keys: string[] = []
+  for (let index = 0; index < sessionStorage.length; index++) {
+    const key = sessionStorage.key(index)
+    if (key?.startsWith(ORDER_FX_RECOVERY_PREFIX)) keys.push(key)
+  }
+  return keys
+}
+
+export function readCurrentOrderFxRecord(expectedStamp?: string): unknown {
+  const keys = orderFxRecordKeys()
+  if (!keys.length) return
+  const stamp = identityStamp()
+  if (expectedStamp !== undefined) requireIdentity(expectedStamp)
+  const key = ORDER_FX_RECOVERY_PREFIX + stamp
+  for (const other of keys) {
+    if (other !== key) sessionStorage.removeItem(other)
+  }
+  const raw = sessionStorage.getItem(key)
+  if (raw === null) return
+  let record: unknown
+  try { record = JSON.parse(raw) } catch { /* 无法核实身份的记录随即清除。 */ }
+  if (!record || typeof record !== 'object' || Array.isArray(record) ||
+      ('stamp' in record && record.stamp !== stamp)) {
+    sessionStorage.removeItem(key)
+    return
+  }
+  // R1 定位器和 R2 正文已按完整身份戳分键，仅迁移当前身份的旧记录。
+  if (!('stamp' in record)) {
+    record = { ...record, stamp }
+    sessionStorage.setItem(key, JSON.stringify(record))
+  }
+  return record
+}
+
 export function clearTabIdentity(): void {
   sessionStorage.removeItem('cp6-workflow-authoring-pending')
   sessionStorage.removeItem('cp6-form-authoring-pending')
@@ -35,10 +70,7 @@ export function clearTabIdentity(): void {
   sessionStorage.removeItem('cp6-fin-gl-operation-pending')
   sessionStorage.removeItem('cp6-business-partner-workspace-pending')
   sessionStorage.removeItem('cp6-integration-ops-pending')
-  for (let index = sessionStorage.length - 1; index >= 0; index--) {
-    const key = sessionStorage.key(index)
-    if (key?.startsWith(ORDER_FX_RECOVERY_PREFIX)) sessionStorage.removeItem(key)
-  }
+  for (const key of orderFxRecordKeys()) sessionStorage.removeItem(key)
   for (const key of ['cp6_impersonating', 'cp6_oa_acting_as', 'cp6-login-transition']) sessionStorage.removeItem(key)
 }
 

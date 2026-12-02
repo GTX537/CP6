@@ -20,8 +20,8 @@ import { OrderOperationType } from '@/types/erp/order'
 
 let pinia: Pinia
 let view: ReturnType<typeof mount> | undefined
-function render(entry = false, realPermissions = false): any {
-  pinia = createPinia()
+function render(entry = false, realPermissions = false, appPinia = createPinia()): any {
+  pinia = appPinia
   if (realPermissions) { const p = usePermissionStore(pinia); p.actionKeys = new Set(['erp-order:edit']); p.loaded = true }
   view = mount(entry ? OrderEntryView : OrderListView, { global: { plugins: [pinia],
     directives: { loading: {}, permission: realPermissions ? permission : {} }, stubs: {
@@ -74,6 +74,7 @@ describe('订单汇率提交与恢复', () => {
     const [body, command] = api.create.mock.calls[0]!
     expect(storedAtFirstRequest).toContain(command.command)
     expect(storedAtFirstRequest).toContain('"body":')
+    expect(JSON.parse(storedAtFirstRequest!).stamp).toBe(identityStamp())
     expect(api.create).toHaveBeenCalledTimes(1)
     expect(fx.read).not.toHaveBeenCalled()
 
@@ -207,6 +208,178 @@ describe('订单汇率提交与恢复', () => {
     newEpoch()
     expect(sessionStorage.getItem(key)).toBeNull()
     expect(sessionStorage.getItem('unrelated')).toBe('keep')
+  })
+
+  it('另一标签在应用关闭时换身份，订单页冷启动清除旧记录且不回填或重发', async () => {
+    const first = prepareFxOrder(), oldKey = fxStorageKey()
+    api.create.mockRejectedValueOnce(rejected(503, 'TECHNICAL_RETRY'))
+    await first.onSave()
+    const oldRecord = sessionStorage.getItem(oldKey)!
+    expect(JSON.parse(oldRecord).body).toContain(document.customerCd)
+    view!.unmount()
+    disposePinia(pinia)
+
+    localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
+    const currentKey = fxStorageKey()
+    // 即使外层键属于当前身份，正文内的旧身份也必须被拒绝。
+    sessionStorage.setItem(currentKey, oldRecord)
+    sessionStorage.setItem('unrelated', 'keep')
+    const current = render(true)
+    usePermissionStore(pinia).applyCurrent(fxPermissions)
+    await flushPromises()
+    expect(sessionStorage.getItem(oldKey)).toBeNull()
+    expect(sessionStorage.getItem(currentKey)).toBeNull()
+    expect(sessionStorage.getItem('unrelated')).toBe('keep')
+    expect(current.store.order.customerCd).toBe('')
+    expect(current.store.order.details).toEqual([])
+    expect(current.fxSelection).toBe('')
+    expect(retryButton()).toBeUndefined()
+    expect(api.create).toHaveBeenCalledTimes(1)
+    expect(fx.options).not.toHaveBeenCalled()
+  })
+
+  it('旧版完整记录的存储键含当前身份时补记身份戳，仍可按原键原文重试', async () => {
+    const first = prepareFxOrder()
+    api.create.mockRejectedValueOnce(rejected(503, 'TECHNICAL_RETRY'))
+    await first.onSave()
+    const key = fxStorageKey(), legacy = JSON.parse(sessionStorage.getItem(key)!)
+    delete legacy.stamp
+    sessionStorage.setItem(key, JSON.stringify(legacy))
+    view!.unmount()
+    disposePinia(pinia)
+    render(true)
+    usePermissionStore(pinia).applyCurrent(fxPermissions)
+    await flushPromises()
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ ...legacy, stamp: identityStamp() })
+    api.create.mockResolvedValueOnce({ code: 0, data: null })
+    await retryButton()!.trigger('click')
+    await flushPromises()
+    expect(api.create.mock.calls[1]).toEqual(api.create.mock.calls[0])
+    expect(sessionStorage.getItem(key)).toBeNull()
+  })
+
+  it.each([false, true])('旧提交成功时保留重新进入后录入的草稿及选率，详情可读=%s', async readable => {
+    const first = prepareFxOrder()
+    fx.options.mockResolvedValue({ actions: [], choices: [] })
+    let complete!: (response: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const saving = first.onSave()
+    await flushPromises()
+    const [, original] = api.create.mock.calls[0]!
+    await first.onReset()
+    view!.unmount()
+    const current = render(true, false, pinia)
+    current.store.loadFromDto({ ...structuredClone(document), webOrderNo: undefined, customerCd: '新草稿' })
+    current.store.markDirty()
+    const selection = JSON.stringify([original.context, crypto.randomUUID(), original.scope])
+    current.fxSelection = selection
+    const draft = JSON.stringify(current.store.buildDto())
+    complete({ code: 0, data: readable ? { ...document, webOrderNo: 'OLD-ORDER' } : null })
+    await saving
+    await flushPromises()
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+    expect(JSON.stringify(current.store.buildDto())).toBe(draft)
+    expect(current.store.isNew).toBe(true)
+    expect(current.store.isDirty).toBe(true)
+    expect(current.fxSelection).toBe(selection)
+    expect(messages.success).toHaveBeenCalledTimes(1)
+    if (readable) expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('OLD-ORDER'))
+  })
+
+  it('原件查询已确认旧提交，新草稿取得新键后，迟到的不可读成功回执保留新记录原文', async () => {
+    const first = prepareFxOrder()
+    let complete!: (response: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const saving = first.onSave()
+    await flushPromises()
+    const [, original] = api.create.mock.calls[0]!
+    expect(sessionStorage.getItem(fxStorageKey())).toContain(original.command)
+    await first.onReset()
+    view!.unmount()
+    fx.options.mockResolvedValue({ actions: ['read', 'source-read', 'history'],
+      choices: [{ scope: fxScope, contextToken: 'current-book' }] })
+    let found!: (response: unknown) => void
+    fx.read.mockImplementationOnce(() => new Promise(resolve => { found = resolve }))
+    const current = render(true, false, pinia)
+    current.store.loadFromDto({ ...structuredClone(document), webOrderNo: undefined, customerCd: '新客户' })
+    current.store.markDirty()
+    const draft = JSON.stringify(current.store.buildDto())
+    await flushPromises()
+    expect(fx.read).toHaveBeenCalledWith('current-book', '/order-uses/' + original.command)
+    found({ kind: 'USED', commandId: original.command, receipt: { result: { businessKey: '旧单' } } })
+    await flushPromises()
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+    expect(JSON.stringify(current.store.buildDto())).toBe(draft)
+    expect(current.store.isNew).toBe(true)
+    current.fxSelection = JSON.stringify([original.context, crypto.randomUUID(), original.scope])
+    api.create.mockRejectedValueOnce(rejected(503, 'TECHNICAL_RETRY'))
+    await current.onSave()
+    const newRecord = sessionStorage.getItem(fxStorageKey())!
+    const [, next] = api.create.mock.calls[1]!
+    expect(next.command).not.toBe(original.command)
+    expect(next.effect).not.toBe(original.effect)
+    expect(JSON.parse(newRecord).command).toBe(next.command)
+    expect(JSON.parse(newRecord).body).toBe(draft)
+    complete({ code: 0, data: null, webOrderNo: '旧单', readbackUnavailable: true })
+    await saving
+    await flushPromises()
+    expect(sessionStorage.getItem(fxStorageKey())).toBe(newRecord)
+    expect(JSON.stringify(current.store.buildDto())).toBe(draft)
+    expect(current.store.isNew).toBe(true)
+    expect(current.store.isDirty).toBe(true)
+    expect(retryButton()).toBeDefined()
+    expect(api.create).toHaveBeenCalledTimes(2)
+    expect(messages.success).toHaveBeenLastCalledWith(expect.stringContaining('旧单'))
+  })
+
+  it.each([false, true])('同键未修改的表单在重进后接收原提交成功，详情可读=%s', async readable => {
+    const first = prepareFxOrder()
+    fx.options.mockResolvedValue({ actions: [], choices: [] })
+    let complete!: (response: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const saving = first.onSave()
+    await flushPromises()
+    view!.unmount()
+    const current = render(true, false, pinia)
+    complete({ code: 0, data: readable ? { ...document, webOrderNo: 'OLD-ORDER', rowVersion: 'V2' } : null })
+    await saving
+    await flushPromises()
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+    if (readable) {
+      expect(current.store.order.webOrderNo).toBe('OLD-ORDER')
+      expect(current.store.order.rowVersion).toBe('V2')
+      expect(current.store.isView).toBe(true)
+    } else {
+      expect(current.store.order.details).toEqual([])
+      expect(current.store.isNew).toBe(true)
+    }
+    expect(messages.success).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['原键改正文', '原键改选率', '新草稿录入相同内容'])('成功回执只更新原提交，保留%s', async scenario => {
+    const vm = prepareFxOrder()
+    let complete!: (response: unknown) => void
+    api.create.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const saving = vm.onSave()
+    await flushPromises()
+    const [originalBody, original] = api.create.mock.calls[0]!
+    if (scenario === '原键改正文') vm.store.order.customerCd = '已编辑'
+    if (scenario === '原键改选率') vm.fxSelection = JSON.stringify([original.context, crypto.randomUUID(), original.scope])
+    if (scenario === '新草稿录入相同内容') {
+      await vm.onReset()
+      vm.store.loadFromDto(structuredClone(originalBody))
+      vm.fxSelection = JSON.stringify([original.context, original.selection, original.scope])
+    }
+    vm.store.markDirty()
+    const draft = JSON.stringify(vm.store.buildDto()), selection = vm.fxSelection
+    complete({ code: 0, data: { ...document, webOrderNo: '原单' } })
+    await saving
+    expect(sessionStorage.getItem(fxStorageKey())).toBeNull()
+    expect(JSON.stringify(vm.store.buildDto())).toBe(draft)
+    expect(vm.fxSelection).toBe(selection)
+    expect(vm.store.isNew).toBe(true)
+    expect(vm.store.isDirty).toBe(true)
+    expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('原单'))
   })
 
   it.each([
