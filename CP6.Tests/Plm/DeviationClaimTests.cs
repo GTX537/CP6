@@ -191,7 +191,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if (sql.CommandText.Contains(insert)) f.Clock.Current=f.Scope.Until;
             return Task.CompletedTask;
         };
-        Assert.Equal("REL_OUTSIDE_WINDOW",await Denied(() => two.ClaimAsync(bytesB,default),409));
+        // REL 的最终授权回调先裁决已过期的许可，沿用其 422 原合同。
+        Assert.Equal("REL_OUTSIDE_WINDOW",await Denied(() => two.ClaimAsync(bytesB,default),422));
         f.Clock.Current=DateTimeOffset.UtcNow;
         Assert.Equal(0,await Count());
         var faults=0;
@@ -269,7 +270,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var gate=await one.HoldForAdmissionAsync(business,lease,expected,recovered.Seals.Reverse().ToArray(),default);
             Assert.Equal(winner.Receipt.Seals,(await gate.ConfirmAsync(default)).Seals);
             f.Clock.Current=f.Scope.Until;
-            Assert.Equal("REL_OUTSIDE_WINDOW",await Denied(() => gate.ConfirmAsync(default),409));
+            Assert.Equal("REL_OUTSIDE_WINDOW",await Denied(() => gate.ConfirmAsync(default),422));
             f.Clock.Current=DateTimeOffset.UtcNow;
             var stopped=DevSend(DevOwner(h),material.Id,5,"STOP");
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(40));
