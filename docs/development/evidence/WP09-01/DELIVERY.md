@@ -1,6 +1,6 @@
 # WP09-01 质量计划、策略与豁免依据
 
-**交付状态为 BLOCKED。** AC-QAP-028、AC-QAP-105 所需的 MASTER／ENG 整项技术不适用原件及当前控制头尚无已采用的签发和读取合同。真实 MES 质检已采用质量合同，五项直接下游各有接续出口。
+**交付状态为 READY-FOR-REVIEW。** AC-QAP-028、AC-QAP-105 维持部分覆盖，剩余出口暂挂 WP09-02、WP14-04。MASTER／ENG 整项技术 NA 签发及当前头补充卡立卡后改挂。[总控裁决](<D:/CP6-test-artifacts/WP09-01/WP09-01-BLOCKED-RULING-20261202.md>)
 
 ## 验收边界
 
@@ -52,7 +52,7 @@ WP09-11 的完整独立规格是计划和逐要求豁免的输入。质量 Owner
 | WP14-08 · PLANNED | 跨 Owner 未知、撤权、晚到、重复与恢复。按原键查询，保留历史并重新核现行权限与专业义务。 |
 | WP14-09 · PLANNED | 旧 writer 全量盘点、基线重放、受控切换／epoch 演练。现场切换与真实库迁移另案授权。 |
 
-前置硬事实另行记录。WP05-02 的修订／配置对应及 WP05-11 的 PURCHASED_FINISHED 组成项不适用都没有签发整项技术 NA。检索基线四个产品项目的技术 NA 类型、Schema 及绑定字段为零命中，随后逐项检查了原映射、专业组成约束、冻结及独立规格。归档第 14.5 节明订该事实属于 MASTER／ENG。当前未核到可对整项原件签发并查询当前头的上游合同，建议总控登记 Main MASTER／ENG 补充卡或指出已采用合同。此项只影响真实签发链，模拟正例保留其原证据性质。[authority-audit.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/authority-audit.json>)
+技术 NA 提供者合同的基线核查如下。WP05-02 的修订／配置对应及 WP05-11 的 PURCHASED_FINISHED 组成项不适用都没有签发整项技术 NA。检索基线四个产品项目的技术 NA 类型、Schema 及绑定字段为零命中，随后逐项检查了原映射、专业组成约束、冻结及独立规格。归档第 14.5 节明订该事实属于 MASTER／ENG。当前未核到可对整项原件签发并查询当前头的上游合同，总控已将此合同归入补充卡待办。此项只影响真实签发链，模拟正例保留其原证据性质。[authority-audit.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/authority-audit.json>)
 
 [逐条原 AC 及连续步骤](AC-MAPPING.md) 对 116 条 AC 和 97 条原步骤逐行列原号、原件行、实际覆盖及责任。R1 的 OPS-IF-013／014／016／045 使用设计夹具作核对，包括后继计划、独立批准和准确总体。COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION 的 GR 逐叶范围与最终物理采用交 WP09-02／WP14-04。设计夹具没有计为本次运行结果。原任务定义及状态台账保持基线。
 
@@ -206,8 +206,8 @@ ERP 反射失败中的端点数为候选 19、主线 19，两侧明细集合完�
 
 本地分支 `codex/wp09-01` 的产品与测试候选为 `c43623cbd319d57c70eccc1af6493dd136ef481d`，树为 `4167b812d89f79a43ac8d6c533a29f4de6e85319`。相对开工主线的源码候选统计为 `30 files changed, 3330 insertions(+), 5 deletions(-)`，包含前滚迁移 `20261202162000_QualityPolicyLifecycleV1`。随后的提交仅补充本报告。完整最终差异与报告提交 SHA、树及累计有效秒数分别载于 [diff-stat.txt](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/diff-stat.txt>)、[final-receipt.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-receipt.json>)。
 
-DEV-2 保留 ACTIVE，供总控处理硬前置和复核。执行方只在本地提交。最终席位、远端主线、同卡分支／PR 和双侧工作流核查见 [final-seats.txt](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-seats.txt>)、[final-remote-heads.txt](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-remote-heads.txt>)、[final-pr-list.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-pr-list.json>)、[workflow-handoff.log](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/workflow-handoff.log>)。C 盘本轮编译、前端快照及回环库的回收原件见 [cleanup.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/cleanup.json>)。
+DEV-2 保留 ACTIVE，供总控复核。执行方只在本地提交。最终席位、远端主线、同卡分支／PR 和双侧工作流核查见 [final-seats.txt](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-seats.txt>)、[final-remote-heads.txt](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-remote-heads.txt>)、[final-pr-list.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-pr-list.json>)、[workflow-handoff.log](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/workflow-handoff.log>)。C 盘本轮编译、前端快照及回环库的回收原件见 [cleanup.json](<D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/cleanup.json>)。
 
-阻塞于 AC-QAP-028／105 的上游专业事实。恢复验收需总控指出已采用的 MASTER／ENG 整项技术 NA 签发与当前头读取合同。若需新建，由总控登记相应 Owner 的补充卡，在其合入后复验真实签发、撤回和按原键读取。五张直接下游的接入工作独立列于剩余出口。
+总控确认技术 NA 仍执行不可豁免检查、互斥后继同次提交替换原 Active 的模拟 MASTER 正例已通过。整项技术 NA 签发及当前头读取属于 MASTER／ENG 提供者合同，归入补充卡待办。AC-QAP-028、AC-QAP-105 维持部分覆盖，剩余出口暂挂 WP09-02、WP14-04，补充卡立卡后改挂。[总控裁决](<D:/CP6-test-artifacts/WP09-01/WP09-01-BLOCKED-RULING-20261202.md>)
 
-WP09-01 BLOCKED: AC-QAP-028／105 缺少 MASTER／ENG 整项技术不适用原件及当前控制头的已采用合同
+WP09-01 READY-FOR-REVIEW

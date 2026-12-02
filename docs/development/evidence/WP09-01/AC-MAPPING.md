@@ -35,7 +35,7 @@
 | AC-QAP-025 · 45154 | Q30准确BaselineB1，系统另有B2最新；Q31绑定B1；保存B1/memberrefs与双摘要，不自动替换B2 | 部分 · 冻结。准确 Frozen、原生规格成员和摘要；原 Q31 完整包装仍待制造联验 | WP09-02、WP14-05。实际技术／用途／总体及制造族的采用。 |
 | AC-QAP-026 · 45155 | Baseline完整清单含R1/R2，输入只映射R1且无R2不适用依据；Q31；422不完整，不能通过policy.rule删除R2 | 部分 · 冻结、版本。固定成员与独立要求并集；未覆盖要求阻止送审。原双成员 R1/R2 待联验 | WP09-02、WP14-05。实际技术／用途／总体及制造族的采用。 |
 | AC-QAP-027 · 45156 | 字段technicalRef=null但SourceContext技术UNKNOWN；Q28；UNKNOWN，不能把null解释NOT_APPLICABLE | 部分 · 规则。无基线且无权威 NA 时无法取得资格；原 GR 仍待联验 | WP09-02、WP14-04。采购来源、准确允许范围与真实物理效果。 |
-| AC-QAP-028 · 45157 | 合法技术NA原件存在但Quality阶段另有必检规则；Q26；仍REQUIRED，技术NA不推出检验NONE | 部分 · 版本、质检。仅 SIMULATED MASTER。真实 MES 仍保留强制标签任务要求 | 建议新补充卡（Main MASTER／ENG 整项技术 NA 签发及当前头）；WP09-02、WP14-04。真实签发与当前头；采购实际 source 的采用。 |
+| AC-QAP-028 · 45157 | 合法技术NA原件存在但Quality阶段另有必检规则；Q26；仍REQUIRED，技术NA不推出检验NONE | 部分 · 版本、质检。仅 SIMULATED MASTER。真实 MES 仍保留强制标签任务要求 | 暂挂 WP09-02、WP14-04；MASTER／ENG 整项技术 NA 签发及当前头补充卡立卡后改挂 |
 | AC-QAP-029 · 45158 | 技术内容Frozen但REL用途资格未知；REAL新用FinalGuard；UNKNOWN/PURPOSE_UNPROVEN，不把Frozen或历史功能100当用途允许 | 部分 · 冻结、用途。实际有用途引用时核 REL 原预留；独立专业编制不消费许可。原 REAL FinalGuard 待联验 | WP09-02、WP14-05。实际技术／用途／总体及制造族的采用。 |
 | AC-QAP-030 · 45159 | 技术后继同名不同digest冒同Baseline版；Q30适配；CONFLICT并保持原snapshot，不改Policy原技术引用 | 部分 · 冻结。同 ID／版使用异摘要无法代入。原 Q30 CONFLICT 包待复演 | WP09-02、WP14-05。实际技术／用途／总体及制造族的采用。 |
 | AC-QAP-031 · 45160 | 同Policy包含A/B两个Site，但专业批准只A；Q23；422 SITE_AUTHORITY_MISSING，不能用多Site数组扩权 | 部分 · 并发。第二绑定失败整笔回滚；原多 Site 专业批准待复演 | 建议新补充卡（Main 质量 Owner 原合同联验）。逐原请求、权限时间窗和规定响应的专项复演。 |
@@ -112,7 +112,7 @@
 | AC-QAP-102 · 45233 | 旧Disposition绑定head3，专业更正至head4/撤回；F01给旧证据；STALE_FAMILY_PROOF或OPEN阻断，current:true不存在授予路径 | 未跑该跨域原场景 | WP09-02、WP14-08。原 Effect 锁序、专业目录／族当前 cut、原键与外层物理决定。 |
 | AC-QAP-103 · 45234 | H02专业Hook提交答丢；H05 Q67查原requestKey；回同目录6/head4/receipt不重复义务，NOT_OBSERVED不能推未执行 | 未跑该跨域原场景 | WP09-02、WP14-08。原 Effect 锁序、专业目录／族当前 cut、原键与外层物理决定。 |
 | AC-QAP-104 · 45235 | REQUIRED已解析但Task还没创建；N14F；族已OPEN REQUIRED_INSPECTION，随后新EXEMPT不能因Task空表跳过原义务 | 未跑该跨域原场景 | WP09-02、WP14-08。原 Effect 锁序、专业目录／族当前 cut、原键与外层物理决定。 |
-| AC-QAP-105 · 45236 | 合法MASTER NA物品且R-LABEL强制不可豁免；N01→N14；无baseline/manifest字段但完整read/binding/plan/review/active/GR REQUIRED均可达 | 部分 · 版本、质检。模拟已签整项 NA 时无假 Baseline；真正采购 N01–N14 仍待源端与 GR 采用 | 建议新补充卡（Main MASTER／ENG 整项技术 NA 签发及当前头）；WP09-02、WP14-04。真实签发与当前头；采购实际 source 的采用。 |
+| AC-QAP-105 · 45236 | 合法MASTER NA物品且R-LABEL强制不可豁免；N01→N14；无baseline/manifest字段但完整read/binding/plan/review/active/GR REQUIRED均可达 | 部分 · 版本、质检。模拟已签整项 NA 时无假 Baseline；真正采购 N01–N14 仍待源端与 GR 采用 | 暂挂 WP09-02、WP14-04；MASTER／ENG 整项技术 NA 签发及当前头补充卡立卡后改挂 |
 | AC-QAP-106 · 45237 | NA证明不可读取或当前被撤销；N15/16；UNKNOWN/null grants，不创建占位Baseline、不默认NONE | 部分 · 竞争。不可读或撤销的 NA 不给新资格；采购 UNKNOWN/null 返回仍待联验 | 建议新补充卡（Main MASTER／ENG 整项技术 NA 签发及当前头）；WP09-02、WP14-04。真实签发与当前头；采购实际 source 的采用。 |
 | AC-QAP-107 · 45238 | 已获准NA策略后独立Quality要求新增R2且head变更；F01与QualityRequirement writer共享34/40；拒旧不完整计划资格并要求后继，不拿旧NA空工程清单忽略新要求 | 部分 · 规格。独立要求当前头与固定绑定校验；原 F01、专业 writer 的共同锁待接入 | WP09-02、WP14-05。实际技术／用途／总体及制造族的采用。 |
 | AC-QAP-108 · 45239 | 用户把NA快照的R-LABEL适用手改false但无有权NA适用证据；Q31；不建立遗漏mandatory的Binding，原主数据技术NA仍保留 | 部分 · 版本。作者不能省略独立必检项；原 Q31 明示 false 的 HTTP 请求待复演 | 建议新补充卡（Main 质量 Owner 原合同联验）。逐原请求、权限时间窗和规定响应的专项复演。 |
