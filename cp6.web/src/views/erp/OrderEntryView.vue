@@ -83,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOrderStore } from '@/stores/order'
@@ -109,7 +109,7 @@ const searchNo = ref('')
 const searchHaibaiNo1 = ref('')
 const loading = ref(false)
 const saving = ref(false)
-const fxSelection = ref(''), checkingFx = ref(false)
+const fxSelection = toRef(store, 'fxSelection'), checkingFx = ref(false)
 const fxNoticeCode = ref('')
 const fxBackoff = createRecoveryBackoff()
 let generation = 0, pageIdentity = identityStamp()
@@ -247,7 +247,7 @@ watch([canSelectFx, pendingFx], ([allowed, p]) => {
     if (JSON.stringify(store.buildDto()) !== p.body) return
   } else {
     const current = store.buildDto()
-    if (!p.retryConfirmed || store.fxDraftCommand || store.isDirty || current.customerCd || current.orderType || current.details.length) return
+    if (!p.retryConfirmed || store.draftRevision !== 0 || store.fxDraftCommand || store.isDirty || current.customerCd || current.orderType || current.details.length) return
     store.loadFromDto(JSON.parse(p.body) as OrderDto)
     store.fxDraftCommand = p.command
   }
@@ -369,7 +369,7 @@ async function onSave(retry?: PendingOrderFx) {
   if (retry ? !canRetryFx.value || retry.command !== pendingFx.value?.command : fxBlocksSave.value) return
   if (!validateAll()) return
   fxNoticeCode.value = ''
-  const stamp = identityStamp(), id = generation
+  const stamp = identityStamp(), id = generation, revision = store.draftRevision
   const body = retry?.body ?? JSON.stringify(store.buildDto())
   const dto = JSON.parse(body) as OrderDto
   const creating = store.isNew, editing = store.isEdit, number = store.order.webOrderNo
@@ -380,7 +380,7 @@ async function onSave(retry?: PendingOrderFx) {
     try {
       const total = dto.details.reduce((sum, detail) => sum + (detail.amount ?? 0), 0)
       const credit = await orderApi.creditCheck(dto.customerCd, total)
-      if (id !== generation || stamp !== identityStamp()) return
+      if (id !== generation || stamp !== identityStamp() || revision !== store.draftRevision) return
       if (credit.code === 0 && credit.data?.isOver) {
         try {
           await ElMessageBox.confirm(credit.data.message ?? t('与信限度額を超えています。受注継続しますか？'), t('確認'), {
@@ -389,7 +389,7 @@ async function onSave(retry?: PendingOrderFx) {
         } catch { return }
       }
     } catch { /* Existing advisory credit check; server write authorization remains mandatory. */ }
-    if (id !== generation || stamp !== identityStamp()) return
+    if (id !== generation || stamp !== identityStamp() || revision !== store.draftRevision) return
     if (JSON.stringify(store.buildDto()) !== body) {
       ElMessage.warning(t('内容が変更されたため保存を中止しました。変更内容を確認して保存してください。'))
       return

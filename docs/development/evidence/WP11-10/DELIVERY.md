@@ -157,6 +157,37 @@ Vitest 4.1.11、Node 20.19.0、jsdom，身份、权限、订单和 API 回包使
 
 总控 R2 回执第 2 项登记了身份与草稿的静态复现步骤。该目录内的 Vitest 源文件覆盖 409 提示。本轮据回执独立重建两例，将探针加入隔离快照，分别从仪表盘冷启动和订单页清空、重进、迟到回包的路径验证。[总控 R2 回执](<D:/CP6-test-artifacts/WP11-10/coord-verify-r2-20261202T053235Z/RECEIPT.md>) · [同构探针源码](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/CoordR2Recovery.spec.ts>)（SHA-256 `e04ebf4d12a1c489c29de4aa79dee98d21cdb08357eee5e27d9a1e1c90dab344`）
 
+## R4 清空和替换草稿的入口
+
+实施前确认三个不变量。
+
+- 整单清空、重置或载入后，提交键和所选汇率随旧草稿一同失效。即使重新录入逐字节相同的正文，旧成功回执也只能提示原单已保存。
+- 清空草稿与处置待确认的请求是两个动作。未取得确定结果前保留原恢复记录，新记录一旦写入，旧回执只能按自己的命令键清理。
+- 原草稿未经替换且仍与冻结正文、选率和命令键匹配时，沿用已有成功流程。确认框取消和同身份切换步骤都保留原草稿。
+
+订单 store 持有选率和草稿提交键。清空或替换时同步解除绑定并递增草稿版本。保存前的信用检查按开始时的版本复核，自动回填只用于首次打开的空草稿或仍属于原命令的草稿。恢复记录继续由页面按身份和原命令键处置。[统一失效](../../../../cp6.web/src/stores/order.ts#L71) · [页面选率绑定](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L112) · [自动回填](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L243) · [发送前复核](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L392)
+
+| 入口 | 提交键、选率与迟到回执 | 验收依据 |
+|---|---|---|
+| 第一步明细工具栏清空 | 确认后调用 `clearForm()`，在重建正文前解除绑定。取消确认时原表单仍可接收回执。 | [实际按钮及确认](../../../../cp6.web/src/views/erp/order/Step1HeaderAndDetails.vue#L84) · [清空实现](../../../../cp6.web/src/stores/order.ts#L216) · [同正文两种回包](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L108) · [新记录逐字节保留](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L127) · [取消清空](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L159) |
+| 页脚清空、搜索区新建 | 页脚确认后、新建按钮点击后递增页面代次，均经 `reset() → clearForm()` 解除绑定。取消页脚确认会直接返回。 | [页脚清空](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L483) · [新建](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L309) · [重置](../../../../cp6.web/src/stores/order.ts#L147) · [页脚清空重进用例](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L261) |
+| 按订单号或手配号载入 | 两种查法共享 `onLoad`。确认替换后先重置，读回成功再用 `loadFromDto` 替换。取消确认保留当前正文，过期响应经过代次和身份复核。 | [载入入口](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L285) · [载入 DTO](../../../../cp6.web/src/stores/order.ts#L127) · [拒读、新建和取消](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L475) |
+| 新建／编辑／删除／查看的模式切换 | 实际改变操作模式时解除绑定，切回新建也不能重新取得原键。重复选择当前模式保留原草稿。 | [模式控件](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L16) · [模式设置](../../../../cp6.web/src/stores/order.ts#L117) · [真实控件往返](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L172) |
+| 第一步整批引入部材 | 用 store 的明细集合 setter 替换全部明细，即使引入后正文完全相同也会解除绑定。无匹配行或查询失败时没有替换。 | [整批引入](../../../../cp6.web/src/views/erp/order/Step1HeaderAndDetails.vue#L283) · [集合替换](../../../../cp6.web/src/stores/order.ts#L79) · [相同明细重引入](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L189) |
+| 行复制、增删、移动及各步骤字段编辑 | 复制仅追加一个新行号。增删、排序和字段编辑作用于当前订单。正文有差异时回执只能提示。第二步编辑当前明细，第三步引入工程或材料也只改选中行。若局部编辑恢复到完全相同的正文，仍是同一份未替换草稿。 | [工具栏行操作](../../../../cp6.web/src/views/erp/order/Step1HeaderAndDetails.vue#L79) · [行复制](../../../../cp6.web/src/stores/order.ts#L201) · [明细编辑](../../../../cp6.web/src/views/erp/order/Step2BasicInfo.vue#L145) · [工程和材料引入](../../../../cp6.web/src/views/erp/order/Step3ProcessInfo.vue#L219) · [真实复制按钮](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L204) |
+| 提交、原件查询与已知回滚恢复 | 保存或查询成功时先按原键清记录，只有匹配原草稿才会载入结果、转查看或重置。信用检查期间发生替换会终止旧保存。收到确认回滚时，已主动清空的草稿也不会被自动回填。 | [原件事件](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L163) · [成功分支](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L415) · [保存前清空](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L217) · [迟到回滚](../../../../cp6.web/src/views/erp/OrderDraftReplacement.spec.ts#L232) |
+| 删除、取消订单与放弃确认 | 删除成功走 `reset()`，取消删除或信用确认直接返回。列表的业务取消只处理已选单号并刷新列表，不持有录入页 store。 | [删除确认与重置](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L464) · [信用确认](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L384) · [业务取消](../../../../cp6.web/src/views/erp/OrderCancelDialog.vue#L197) · [列表刷新](../../../../cp6.web/src/views/erp/OrderListView.vue#L122) · [删除迟到用例](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L523) |
+| 步骤切换、路由离开及身份切换 | 上下步只改步骤。普通订单页和独立窗使用同一组件，卸载递增页面代次并移除监听。同身份重进保留同一草稿，新草稿必须重新取得提交键。跨身份由 store 重置。 | [步骤切换](../../../../cp6.web/src/stores/order.ts#L122) · [普通路由](../../../../cp6.web/src/router/index.ts#L137) · [独立窗](../../../../cp6.web/src/router/index.ts#L312) · [卸载](../../../../cp6.web/src/views/erp/OrderEntryView.vue#L126) · [身份切换](../../../../cp6.web/src/stores/order.ts#L48) · [未替换草稿重进](../../../../cp6.web/src/views/erp/OrderReadOwner.spec.ts#L335) |
+
+R4 使用 Node 20.19.0、Vitest 4.1.11、Element Plus 2.13.6 和 jsdom。九个新用例挂载订单录入页及真实第一步组件，从表单输入、明细按钮和确认框驱动流程，模拟身份、权限及 API 回包。迟到成功用例比较完整的序列化正文。新草稿已提交时还比较恢复记录全文、命令键和效果键。
+
+| 轮次 | 通过／失败／跳过 | 测试源码树与原件 |
+|---|---|---|
+| 指定组件组与两份总控探针 | 92／0／0。订单读取与恢复 39、订单取消 4、真实草稿入口 9、认证启动 25、汇率组件 12、R3 探针 2、R2 探针 1。 | 源码树 `23d0e8369e813a9aa31dfa00c5003a4d9ba992b2`。SHA-256 `1d7eca4284021bb8c1c3b839113b1b0da255e92a75a6fcace2dee3f147cc8916`。[Vitest 原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/r4-web.json>) |
+| 差异审查后的一次定向复验 | 50／0／0。订单读取与恢复 39、真实草稿入口 9、R3 探针 2。 | 源码树 `388ffd28f6732fb90dce4a4761d8d50ac38075a9`，与交付树仅相差本报告。SHA-256 `a7e9b34cc9f1a459690600631306e06466142c4d5bc65c249712893d4a5a2daa`。[复验原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/r4-recheck.json>) |
+
+复验前将身份切换、新建和页脚清空三个入口原有的显式清理语句恢复为 R3 原文。其余首轮组件结果沿用，独立用例共 92 项。前端探针与总控 R3、R2 目录的原件分别逐字节核对，SHA-256 为 `e04ebf4d12a1c489c29de4aa79dee98d21cdb08357eee5e27d9a1e1c90dab344` 和 `f908fc5fdb9ef667dd25a41f57e7c2186315c37c7c4de16ab365cef6f448997d`。服务端沿用 R2 的 PostgreSQL 原件，R4 仅执行上述 Vitest。[R3 身份与草稿探针](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/CoordR2Recovery.spec.ts>) · [R2 拒绝提示探针](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/CoordFxFeedback.spec.ts>) · [分组与用例](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/r4-results.json>)
+
 ## 前端范围回归与复验
 
 唯一全量 Vitest 在 `a417980e9d1bbeb2a21b0a8c45076219d51c96df` 上执行，3837 通过、6 断言失败、0 跳过，另有 StockQcOwner 文件加载错误。SHA-256 为 `0254371c78f2f5c7a5ffaa629fdd6b0d608d3fd3f6dc5adb7d8986716f482bb8`。[全量原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/final-web.json>)
@@ -168,4 +199,4 @@ Vitest 4.1.11、Node 20.19.0、jsdom，身份、权限、订单和 API 回包使
 
 ## 本地交接
 
-本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地 R3 候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>) · [R3 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/handoff.json>)
+本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地 R4 候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>) · [R3 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/handoff.json>) · [R4 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/handoff.json>)
