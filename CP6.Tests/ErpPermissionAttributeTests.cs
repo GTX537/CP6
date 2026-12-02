@@ -4,6 +4,7 @@ using CP6.Core.Auth;
 using CP6.WebApi.Controllers.Erp;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Routing;
 
 namespace CP6.Tests;
 
@@ -107,6 +108,12 @@ public class ErpPermissionAttributeTests
 
     private static string Key(Type c, MethodInfo m) => $"{c.Name}.{m.Name}";
 
+    private static bool IsFxUseResolution(Type controller, MethodInfo method) =>
+        controller.GetCustomAttributes<RouteAttribute>().Select(route => route.Template).SequenceEqual(["api/fin/fx/v1"])
+        && method.GetCustomAttributes<HttpMethodAttribute>()
+            .SelectMany(route => route.HttpMethods.Select(verb => (verb, route.Template)))
+            .SequenceEqual([("POST", "use-selections")]);
+
     /// <summary>经 CustomAttributeData 读构造参数 (menu, action)；无特性返回 null。</summary>
     private static (string menu, string action)? ReadPermission(MethodInfo m)
     {
@@ -166,6 +173,7 @@ public class ErpPermissionAttributeTests
             if (!MenuPattern.IsMatch(perm.Value.menu) && !(key == "OrderController.ExportReport" && perm.Value.menu == "order-list" && perm.Value.action == "download"))
                 offenders.Add($"{key}：menu '{perm.Value.menu}' 不符约定 ^erp-[a-z0-9-]+$");
             if (!ActionVocabulary.Contains(perm.Value.action) && !(key == "OrderController.ExportReport" && perm.Value.action == "download")
+                && !(perm.Value == ("erp-fx-rate", "resolve") && IsFxUseResolution(c, m))
                 && !(key == "OrderController.ClosePriceCorrectionOperation" && perm.Value.menu == "erp-order-price-correction" && perm.Value.action == "query"))
                 offenders.Add($"{key}：action '{perm.Value.action}' 不在真相源 action 集（疑似 typo，须显式加入）");
         }

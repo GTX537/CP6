@@ -60,10 +60,17 @@
 
     <!-- 底部 -->
     <el-card shadow="never" class="footer-card">
+      <div v-if="store.isNew && canSelectFx">
+        <label>订单汇率选择 <input v-model.trim="fxSelection" :disabled="saving || !!pendingFx" /></label>
+      </div>
+      <div v-if="pendingFx" role="status">
+        订单结果待确认。原命令键 {{ pendingFx.command }}
+        <button v-if="canReadFx" :disabled="checkingFx" @click="recoverFx">查询原结果</button>
+      </div>
       <div class="btn-row">
         <el-button v-if="store.currentStep > 1" @click="onPrev">{{ t('sales.btn.prev') }}</el-button>
         <el-button v-if="store.currentStep < 3" type="primary" @click="onNext">{{ t('sales.btn.next') }}</el-button>
-        <el-button v-if="canSave" :key="store.isNew ? 'create' : 'edit'" type="success" :loading="saving" @click="onSave">{{ t('sales.btn.save') }}</el-button>
+        <el-button v-if="canSave" :key="store.isNew ? 'create' : 'edit'" type="success" :loading="saving" :disabled="store.isNew && !!pendingFx" @click="onSave">{{ t('sales.btn.save') }}</el-button>
         <el-button v-if="store.isDelete" v-permission="'erp-order:del'" type="danger" :loading="saving" @click="onDelete">{{ t('sales.btn.delete') }}</el-button>
         <el-button @click="onReset">{{ t('sales.btn.clear') }}</el-button>
       </div>
@@ -74,13 +81,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onBeforeUnmount } from 'vue'
+import { ref, computed, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useOrderStore } from '@/stores/order'
 import { usePermissionStore } from '@/stores/permission'
 import { OrderOperationType } from '@/types/erp/order'
-import { orderApi } from '@/api/erp/order'
+import { orderApi, type OrderFxCommand } from '@/api/erp/order'
+import { fxBookKey, fxPublication, type OrderFxUseReceipt } from '@/api/fin/fxPublication'
+import { definitiveRejection } from '@/auth/definitiveRejection'
+import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import Step1HeaderAndDetails from './order/Step1HeaderAndDetails.vue'
 import Step2BasicInfo from './order/Step2BasicInfo.vue'
 import Step3ProcessInfo from './order/Step3ProcessInfo.vue'
@@ -97,16 +107,21 @@ const searchNo = ref('')
 const searchHaibaiNo1 = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const fxSelection = ref(''), checkingFx = ref(false)
+const fxBackoff = createRecoveryBackoff()
 let generation = 0, pageIdentity = identityStamp()
 function identityChanged() {
   if (pageIdentity === identityStamp()) return
+  sessionStorage.removeItem(fxStorageKey(pageIdentity))
   pageIdentity = identityStamp(); generation++
+  fxBackoff.stop(); fxSelection.value = ''; pendingFx.value = readPendingFx(); checkingFx.value = false
   store.reset(); searchNo.value = ''; searchHaibaiNo1.value = ''; loading.value = false
 }
 window.addEventListener(AUTH_EVENT, identityChanged)
 window.addEventListener('storage', identityChanged)
 onBeforeUnmount(() => {
   generation++
+  fxBackoff.stop()
   window.removeEventListener(AUTH_EVENT, identityChanged)
   window.removeEventListener('storage', identityChanged)
 })
@@ -115,6 +130,53 @@ const hasNoOrder = computed(() => !store.order.webOrderNo)
 const permissions = usePermissionStore()
 // Vue must own this conditional node: a directive that removes it cannot restore it when New changes to Edit.
 const canSave = computed(() => store.canEdit && (!permissions.loaded || permissions.has(store.isNew ? 'erp-order:add' : 'erp-order:edit')))
+const fxReadable = computed(() => permissions.loaded && permissions.has('erp-fx-rate:read') && permissions.has('erp-fx-rate:source-read'))
+const canSelectFx = computed(() => fxReadable.value && permissions.has('erp-fx-rate:resolve') && permissions.has('erp-order:add'))
+const canReadFx = computed(() => fxReadable.value && permissions.has('erp-fx-rate:history') && permissions.has('erp-order:query'))
+const fxStorageKey = (stamp: string) => 'cp6-order-fx-original:' + stamp
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+function readPendingFx(): OrderFxCommand | undefined {
+  try {
+    const p = JSON.parse(sessionStorage.getItem(fxStorageKey(pageIdentity)) || 'null') as OrderFxCommand | null
+    if (p && typeof p.scope === 'string' && [p.context, p.selection, p.command, p.effect].every(v => typeof v === 'string' && uuid.test(v))) return p
+  } catch { /* 忽略无效的本地定位器。 */ }
+}
+const pendingFx = ref<OrderFxCommand | undefined>(readPendingFx())
+function clearFx(p: OrderFxCommand) {
+  if (pendingFx.value?.command !== p.command) return
+  sessionStorage.removeItem(fxStorageKey(pageIdentity))
+  fxBackoff.stop()
+  pendingFx.value = undefined
+  fxSelection.value = ''
+}
+async function recoverFx() {
+  const p = pendingFx.value, stamp = pageIdentity, id = generation
+  if (!p || !canReadFx.value || checkingFx.value) return
+  checkingFx.value = true
+  try {
+    const options = await fxPublication.options()
+    const book = options.choices.find(b => fxBookKey(b) === p.scope)
+    if (id !== generation || stamp !== identityStamp() || !canReadFx.value || pendingFx.value?.command !== p.command ||
+      !book || !['read', 'source-read', 'history'].every(action => options.actions.includes(action))) return
+    const value = await fxPublication.read<OrderFxUseReceipt>(book.contextToken, '/order-uses/' + p.command)
+    if (id !== generation || stamp !== identityStamp() || !canReadFx.value || value.kind !== 'USED' || value.commandId !== p.command) return
+    clearFx(p)
+    if (store.isNew) {
+      store.order.webOrderNo = value.receipt.result.businessKey
+      store.setOperationType(OrderOperationType.View)
+    }
+    ElMessage.success('已查到原订单 ' + value.receipt.result.businessKey)
+  } catch {
+    if (id === generation && stamp === identityStamp() && canReadFx.value && pendingFx.value?.command === p.command)
+      fxBackoff.schedule(() => void recoverFx())
+  }
+  finally { if (id === generation && stamp === identityStamp()) checkingFx.value = false }
+}
+watch(canSelectFx, allowed => { if (!allowed) fxSelection.value = '' })
+watch([canReadFx, pendingFx], ([canRead, pending], previous) => {
+  if (!canRead || !pending) fxBackoff.stop()
+  if (canRead && pending && (!previous?.[0] || previous[1]?.command !== pending.command) && !saving.value) void recoverFx()
+}, { immediate: true })
 
 const opModel = computed({
   get: () => store.operationType,
@@ -203,10 +265,11 @@ function validateAll(): boolean {
 }
 
 async function onSave() {
-  if (saving.value || loading.value || !validateAll()) return
+  if (saving.value || loading.value || (store.isNew && pendingFx.value) || !validateAll()) return
   const stamp = identityStamp(), id = generation
   const dto = JSON.parse(JSON.stringify(store.buildDto())) as ReturnType<typeof store.buildDto>
   const creating = store.isNew, editing = store.isEdit, number = store.order.webOrderNo
+  let fx: OrderFxCommand | undefined
   saving.value = true
   try {
     // Hold the single write slot across credit checks and confirmation too.
@@ -227,9 +290,25 @@ async function onSave() {
       ElMessage.warning(t('内容が変更されたため保存を中止しました。変更内容を確認して保存してください。'))
       return
     }
-    const result = creating ? await orderApi.create(dto) : editing && number ? await orderApi.update(number, dto) : null
+    if (creating && fxSelection.value) {
+      let parsed: unknown
+      try { parsed = JSON.parse(fxSelection.value) } catch { parsed = null }
+      const [context, selection, scope] = Array.isArray(parsed) ? parsed : []
+      if (!canSave.value || !canSelectFx.value || !Array.isArray(parsed) || parsed.length !== 3 ||
+        typeof context !== 'string' || typeof selection !== 'string' || typeof scope !== 'string' ||
+        !uuid.test(context) || !uuid.test(selection)) {
+        ElMessage.error('请重新获取订单汇率选择。')
+        return
+      }
+      fx = { context, selection, scope, command: crypto.randomUUID(), effect: crypto.randomUUID() }
+      sessionStorage.setItem(fxStorageKey(stamp), JSON.stringify(fx))
+      pendingFx.value = fx
+    }
+    const result = creating ? (fx ? await orderApi.create(dto, fx) : await orderApi.create(dto))
+      : editing && number ? await orderApi.update(number, dto) : null
     requireIdentity(stamp)
     if (id !== generation || !result || result.code !== 0) return
+    if (fx) clearFx(fx)
     if (!result.data) {
       store.reset()
       ElMessage.success(t('保存しました。詳細は現在読み取れません。再送信せず、権限を確認してください。'))
@@ -247,9 +326,12 @@ async function onSave() {
     store.loadFromDto(result.data)
     if (creating) store.setOperationType(OrderOperationType.Edit)
     ElMessage.success(t('sales.msg.saveSuccess'))
-  } catch {
-    /* HTTP interceptor reports the error; never automatically replay a write. */
-  } finally { saving.value = false }
+  } catch (error) {
+    if (id === generation && stamp === identityStamp() && fx && definitiveRejection(error)) clearFx(fx)
+  } finally {
+    saving.value = false
+    if (fx && pendingFx.value?.command === fx.command) void recoverFx()
+  }
 }
 
 async function onDelete() {

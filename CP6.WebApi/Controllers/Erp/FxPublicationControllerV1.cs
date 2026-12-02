@@ -1,5 +1,6 @@
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
+using CP6.Core.Auth;
 using CP6.WebApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -38,6 +39,10 @@ public sealed class FxPublicationControllerV1(FxPublicationOwnerV1 owner) : Cont
         owner.RequestContext(ContextToken, id, execute, Actor, ct);
     [HttpPost("resolutions")]
     public Task<object> Resolve(FxResolutionQuery query, CancellationToken ct) => owner.Resolve(ContextToken, query, Actor, ct);
+    [HttpPost("use-selections"), RequirePermission(FxPublicationOwnerV1.Resource, "resolve")]
+    public Task<object> SelectForUse(FxResolutionQuery query, CancellationToken ct) => owner.SelectForUse(ContextToken, query, Actor, ct);
+    [HttpGet("order-uses/{id:guid}")]
+    public Task<object> OriginalOrderUse(Guid id, CancellationToken ct) => owner.OriginalOrderUse(ContextToken, id, Actor, ct);
     [HttpGet("commands/{id:guid}")]
     public Task<object> Original(Guid id, string originalRouteKey, CancellationToken ct) =>
         owner.Original(ContextToken, id, originalRouteKey, Actor, ct);

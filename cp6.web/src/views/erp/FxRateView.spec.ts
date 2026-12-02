@@ -153,6 +153,28 @@ it('从同一账套展示准确版本与十进制文本', async () => {
   expect(view!.text()).toContain('1 USD = 1234567890123456.123456789012 CNY')
   expect(view!.text()).toContain('原始记录')
 })
+it('订单原件查询绑定当前订单读权，撤权后丢弃延迟返回', async () => {
+  const key = 'a13b6983-e5b0-4da2-8172-4f241cb82b8f'
+  const originalRead = api.read.getMockImplementation()!
+  let complete: (value: unknown) => void = () => undefined
+  api.read.mockImplementation((context, path) => {
+    if (path === '/order-uses/' + key) return new Promise(resolve => { complete = resolve })
+    return originalRead(context, path)
+  })
+  usePermissionStore().applyCurrent([...all.map(a => 'erp-fx-rate:' + a), 'erp-order:query'])
+  await open()
+  const panel = view!.findAll('details').find(details => details.text().startsWith('查询订单汇率使用原件'))!
+  await panel.get('input').setValue(key)
+  await panel.get('button').trigger('click')
+  expect(api.read).toHaveBeenCalledWith('context', '/order-uses/' + key)
+  grant(all)
+  complete({ kind: 'USED', commandId: key, receipt: {
+    result: { businessKey: 'SIM-ORDER' }, amountUsage: 'REFERENCE_ONLY', rate: '1234567890123456.123456789012'
+  } })
+  await flushPromises()
+  expect(view!.text()).not.toContain('SIM-ORDER')
+  expect(button('查询订单回执')).toBeUndefined()
+})
 it('恢复执行人从公开申请核对未来全集并以恢复专权执行', async () => {
   grant(['read', 'source-read', 'history', 'restore-execute'])
   await open(true)

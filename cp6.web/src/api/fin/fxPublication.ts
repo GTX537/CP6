@@ -127,7 +127,22 @@ export interface Resolution {
   baseCurrency: string
   quoteCurrency: string
   selectedVersionId?: string
+  resolutionId?: string
 }
+
+export interface OrderFxUseReceipt {
+  kind: 'USED'
+  commandId: string
+  receipt: {
+    result: { id: string; businessKey: string; version: string }
+    rate: string
+    amountUsage: 'REFERENCE_ONLY'
+  }
+}
+
+export const fxBookKey = (book: Book) => JSON.stringify([
+  book.scope.environmentId, book.scope.tenantId, book.scope.legalEntityKey, book.scope.ledgerKey, book.scope.mode
+])
 
 export const fxPublication = {
   options: () => http.get<never, Options>(endpoint + '/options'),

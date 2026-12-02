@@ -4,14 +4,16 @@ import { createPinia, disposePinia, type Pinia } from 'pinia'
 const api = vi.hoisted(() => ({ searchList: vi.fn(), exportListCsv: vi.fn(), getByWebOrderNo: vi.fn(),
   lookupByHaibaiNo: vi.fn(), creditCheck: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }))
 const messages = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), confirm: vi.fn() }))
+const fx = vi.hoisted(() => ({ options: vi.fn(), read: vi.fn() }))
 vi.mock('@/api/http', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
 vi.mock('@/api/erp/order', () => ({ orderApi: api }))
+vi.mock('@/api/fin/fxPublication', async (original) => ({ ...(await original<object>()), fxPublication: fx }))
 vi.mock('element-plus', () => ({ ElMessage: messages, ElMessageBox: { confirm: messages.confirm } }))
 vi.mock('vue-i18n', async importOriginal => ({ ...await importOriginal<typeof import('vue-i18n')>(), useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 import OrderListView from './OrderListView.vue'
 import OrderEntryView from './OrderEntryView.vue'
-import { AUTH_EVENT, AUTH_EPOCH } from '@/auth/identity'
+import { AUTH_EVENT, AUTH_EPOCH, identityStamp } from '@/auth/identity'
 import { permission } from '@/directives/permission'
 import { usePermissionStore } from '@/stores/permission'
 import { OrderOperationType } from '@/types/erp/order'
@@ -37,7 +39,7 @@ const query = { page: 1, size: 20, filters: {} }
 const row = { webOrderNo: 'ORDER-1', webOrderDetailNo: 1, individualUnitPrice: 17, amount: 34 }
 const document = { webOrderNo: 'ORDER-1', customerCd: 'C', orderType: '1', details: [{ ...row, productCd: 'P', processes: [], processNotes: [], materials: [] }] }
 beforeEach(() => {
-  localStorage.clear(); vi.clearAllMocks()
+  localStorage.clear(); sessionStorage.clear(); vi.clearAllMocks()
   Object.values(api).forEach(mock => mock.mockReset())
   messages.confirm.mockReset().mockResolvedValue('confirm')
   api.creditCheck.mockResolvedValue({ code: 0, data: { isOver: false } })
@@ -45,6 +47,25 @@ beforeEach(() => {
 afterEach(() => { view?.unmount(); view = undefined; if (pinia) disposePinia(pinia) })
 
 describe('ordinary Order protected reads', () => {
+  it('按相同账套刷新上下文并恢复原订单，刷新页面不会重发写入', async () => {
+    const scope = { environmentId: 'SIM', tenantId: 'T', legalEntityKey: 'L', ledgerKey: 'B', mode: 'REAL' }
+    const p = { context: crypto.randomUUID(), selection: crypto.randomUUID(), command: crypto.randomUUID(),
+      effect: crypto.randomUUID(), scope: JSON.stringify(Object.values(scope)) }
+    const key = 'cp6-order-fx-original:' + identityStamp()
+    sessionStorage.setItem(key, JSON.stringify(p))
+    fx.options.mockResolvedValue({ actions: ['read', 'source-read', 'history'],
+      choices: [{ scope: { ...scope, ledgerKey: 'other' }, contextToken: 'foreign-context' }, { scope, contextToken: 'new-context' }] })
+    fx.read.mockResolvedValue({ kind: 'USED', commandId: p.command, receipt: { result: { businessKey: 'ORDER-FX' } } })
+
+    render(true)
+    usePermissionStore(pinia).applyCurrent(['erp-fx-rate:read', 'erp-fx-rate:source-read', 'erp-fx-rate:history', 'erp-order:query'])
+    await flushPromises()
+
+    expect(fx.read).toHaveBeenCalledWith('new-context', '/order-uses/' + p.command)
+    expect(api.create).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(messages.success).toHaveBeenCalledWith('已查到原订单 ORDER-FX')
+  })
   it('keeps same-identity draft after leaving the page but clears it on identity change while unmounted', async () => {
     const vm = render(true), store = vm.store
     store.loadFromDto(document); store.markDirty()
