@@ -10,9 +10,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Price_recovery_catalog_registration_requires_explicit_current_grant_before_HTTP_read_and_close()
     {
-        // Install the real anchored menu before the existing business fixture selects it.
-        await using (var setup = server.Context(new TenantContext())) ErpMenuSeed.EnsureSeeded(setup);
-        await using var h = await Seed();
+        // 共享夹具可能已用临时菜单键。独立库从真实锚点 209 开始验证播种。
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using (var setup = server.ContextForDatabase(database, new TenantContext())) ErpMenuSeed.EnsureSeeded(setup);
+        await using var h = await SeedForDatabase(database);
         ErpPermissionSeed.EnsureSeeded(h.Db); h.Db.ChangeTracker.Clear();
         Assert.Equal(1, await h.Db.Sys_MenuActions.CountAsync(a => a.MenuId == 209 && a.ActionCode == "query"));
         Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == 209 && a.ActionCode == "query"));

@@ -98,23 +98,41 @@ internal sealed class FxPublicationStoreV1(CP6Context db, Guid ledger)
         return rows.Select(row => JsonSerializer.Deserialize<T>(row, WireFormat)!).ToArray();
     }
 
-    internal async Task<DateTimeOffset> Observe(Guid id, Guid context, Guid actor, FxObservation data, CancellationToken ct)
+    internal Task<DateTimeOffset> Observe(Guid id, Guid context, Guid actor, FxObservation data, CancellationToken ct) =>
+        Observe(id, context, actor, data.Purpose, data, ct);
+
+    internal Task<DateTimeOffset> ObserveUseSelection<T>(Guid id, Guid context, Guid actor, T data, CancellationToken ct) =>
+        Observe(id, context, actor, "USE_SELECTION", data, ct);
+
+    private async Task<DateTimeOffset> Observe<T>(Guid id, Guid context, Guid actor, string kind, T data, CancellationToken ct)
     {
         var until = DateTimeOffset.UtcNow.AddMinutes(10);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_fx_v1.observations(tenant_id,ledger_id,id,context_id,actor_id,kind,body,expires_at)
-            VALUES({Tenant},{ledger},{id},{context},{actor},{data.Purpose},CAST({JsonSerializer.Serialize(data, WireFormat)} AS jsonb),{until})
+            VALUES({Tenant},{ledger},{id},{context},{actor},{kind},CAST({JsonSerializer.Serialize(data, WireFormat)} AS jsonb),{until})
             """, ct);
         return until;
     }
 
     private sealed record StoredObservation(string Body, bool Current);
 
+    internal async Task<T> ReadUseSelection<T>(Guid id, Guid context, Guid actor, CancellationToken ct)
+    {
+        var row = await db.Database.SqlQuery<StoredObservation>($"""
+            SELECT body::text AS "Body", expires_at>clock_timestamp() AS "Current"
+            FROM cp6_fin_fx_v1.observations WHERE tenant_id={Tenant} AND ledger_id={ledger} AND id={id}
+              AND actor_id={actor} AND context_id={context} AND kind='USE_SELECTION'
+            """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
+        Require(row.Current, "RATE_SELECTION_STALE", 412);
+        return JsonSerializer.Deserialize<T>(row.Body, WireFormat) ?? throw Error("FX_HISTORY_UNPROVEN", 503);
+    }
+
     internal async Task<FxObservation> Observation(Guid id, Guid context, Guid actor, CancellationToken ct)
     {
         var row = await db.Database.SqlQuery<StoredObservation>($"""
             SELECT body::text AS "Body", context_id={context} AND expires_at>clock_timestamp() AS "Current"
             FROM cp6_fin_fx_v1.observations WHERE tenant_id={Tenant} AND ledger_id={ledger} AND id={id} AND actor_id={actor}
+              AND kind<>'USE_SELECTION'
             """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
         Require(row.Current, "FX_CONTEXT_STALE", 412);
         return JsonSerializer.Deserialize<FxObservation>(row.Body, WireFormat)!;

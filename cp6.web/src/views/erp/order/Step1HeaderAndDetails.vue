@@ -291,7 +291,7 @@ async function onLookupMembers() {
         return
       }
       // 既存明細をクリアして引入結果を入れる
-      store.order.details = rows.map((r, i) => ({
+      store.details = rows.map((r, i) => ({
         ...r,
         webOrderDetailNo: i + 1,
         status: 0,

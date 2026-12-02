@@ -326,7 +326,24 @@ public class OrderController : LocalizedControllerBase
     {
         try
         {
-            var no = await _service.CreateAsync(dto, CurrentUser);
+            string no;
+            if (HttpContext?.Request.Headers.ContainsKey("X-Fx-Selection") == true)
+            {
+                if (!Guid.TryParse(Request.Headers["X-Finance-Context"], out var context) ||
+                    !Guid.TryParse(Request.Headers["X-Fx-Selection"], out var selection) ||
+                    !Guid.TryParse(Request.Headers["X-Operation-Key"], out var operation) ||
+                    !Guid.TryParse(Request.Headers["X-Fx-Effect-Key"], out var effect))
+                    throw new OrderPriceCorrectionException("FX_USE_INTENT_REQUIRED", 400);
+                if (_service is not OrderService orders)
+                    throw new OrderPriceCorrectionException("ADOPTION_UNPROVEN", 503);
+                var result = await orders.CreateWithFxAsync(dto, new(context, selection, operation, effect), HttpContext.RequestAborted);
+                no = result.OrderNo;
+                Response.Headers["X-Fx-Original-Key"] = result.OriginalCommandId.ToString("D");
+            }
+            else
+            {
+                no = await _service.CreateAsync(dto, CurrentUser);
+            }
             return await CompletedWrite(no);
         }
         catch (InvalidOperationException ex) when (ex is not OrderPriceCorrectionException)

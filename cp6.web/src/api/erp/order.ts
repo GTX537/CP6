@@ -21,6 +21,14 @@ import type {
   PagedResult,
 } from '@/types/erp/order'
 
+export interface OrderFxCommand {
+  context: string
+  selection: string
+  command: string
+  effect: string
+  scope: string
+}
+
 // MSBBPA070 / 080 / 090 Web 受注 API
 // 对应后端 CP6.WebApi/Controllers/OrderController.cs
 export const orderApi = {
@@ -37,8 +45,14 @@ export const orderApi = {
     )
   },
 
-  create(data: OrderDto) {
-    return http.post<any, ApiResult<OrderDto>>('/orders', data)
+  create(data: OrderDto, fx?: OrderFxCommand) {
+    if (!fx) return http.post<any, ApiResult<OrderDto>>('/orders', data)
+    return http.post<any, ApiResult<OrderDto>>('/orders', data, { headers: {
+      'X-Finance-Context': fx.context,
+      'X-Fx-Selection': fx.selection,
+      'X-Operation-Key': fx.command,
+      'X-Fx-Effect-Key': fx.effect,
+    } })
   },
 
   update(no: string, data: OrderDto) {
