@@ -108,8 +108,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h = await SeedForDatabase(dbName);
         var f = await SignedReservationSource(h, () => EnableClaims(h), TimeSpan.FromHours(8));
         var otherPermit = await AnotherPermit(h,f);
-        var first = await ReserveForClaim(h,f,"CLAIM-A",0,6,"2.125");
-        var second = await ReserveForClaim(h,otherPermit,"CLAIM-B",6,6,"2.125");
+        var first = await ReserveForClaim(h,otherPermit,"CLAIM-A",0,6,"2.125");
+        var second = await ReserveForClaim(h,f,"CLAIM-B",6,6,"2.125");
         var units = await ClaimPolicy(h,f,f.Scope.Meter,"AFFECTED_UNIT","10",legacy:true);
         var material = await ClaimPolicy(h,f,f.Scope.AdditionalMeters![0],"DEVIATING_MATERIAL_INPUT","4.5");
         var operations = await ClaimPolicy(h,f,f.Scope.AdditionalMeters[1],"DEVIATION_OPERATION_COUNT","2");
@@ -228,10 +228,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("ORIGINAL_OPERATION_INPUT_CONFLICT",await Denied(() => two.ClaimAsync([..bytesA,32],default),409));
         Assert.Equal("ORIGINAL_OPERATION_INPUT_CONFLICT",await Denied(() =>
             two.ClaimAsync(ClaimBytes(pa.Command with { Reservation=second.Rel.Reference }),default),409));
-        var small=await ReserveForClaim(h,otherPermit,"CLAIM-C",12,2,"3");
+        var small=await ReserveForClaim(h,otherPermit,"CLAIM-C",16,2,"3");
         var smallCommand=(await one.PreviewAsync(small.Intent,default)).Command;
         Assert.Equal("DEV_CLAIM_LIMIT_EXCEEDED",(await one.ClaimAsync(ClaimBytes(smallCommand),default)).Receipt.Reason);
-        var insufficientOps=await ReserveForClaim(h,otherPermit,"CLAIM-OP",14,1,"0.125","2");
+        var insufficientOps=await ReserveForClaim(h,otherPermit,"CLAIM-OP",18,1,"0.125","2");
         var opCommand=(await one.PreviewAsync(insufficientOps.Intent,default)).Command;
         Assert.Equal("DEV_CLAIM_LIMIT_EXCEEDED",(await one.ClaimAsync(ClaimBytes(opCommand),default)).Receipt.Reason);
         await using (var tx=await business.Database.BeginTransactionAsync())
@@ -242,6 +242,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         var waiting=await Reservations(a,otherPermit).ReadAsync(insufficientOps.Intent,default);
         Assert.Equal(("PENDING","1","0"),(waiting.IntentState,waiting.Receipt!.Shares[0].Pending,waiting.Receipt.Shares[0].Released));
+        // 同一派工的重叠先由 MES 拒绝。另一份许可可登记同段意图，但仍受同一 DEV 限制。
+        var sameDispatch=f.Request with { ExecutionRequestKey="CLAIM-MES-OVERLAP", ScopeFrom="7", ScopeTo="8" };
+        Assert.Equal("EXECUTION_SOURCE_SCOPE_HELD",await Denied(() => ExecutionOwner(h).RegisterAsync(ExecutionBytes(sameDispatch),default),409));
         var overlap=await ReserveForClaim(h,otherPermit,"CLAIM-D",7,1,"0.5");
         var overlapping=(await one.PreviewAsync(overlap.Intent,default)).Command;
         Assert.Equal("DEV_CLAIM_SHARE_OVERLAPS",(await one.ClaimAsync(ClaimBytes(overlapping),default)).Receipt.Reason);
