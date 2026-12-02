@@ -57,7 +57,7 @@ WP04-02 的伙伴 AC039 交给 PR 的采购部分已接入。真实 `BpUsePartic
 
 ## 原 AC 的逐条出口
 
-状态按原工作簿整条验收判定。“部分”列出本卡实测的边界，下一列为剩余步骤的未完成任务。状态页和原卡均未变更。
+状态按原工作簿整条验收判定。“部分”列出本卡实测的边界，下一列为剩余步骤的未完成任务。台账的卡级登记和目标验收读数见文末。
 
 | AC-PUR-PR | 原验收及本卡覆盖 | 未完成接续与原因 |
 |---|---|---|
@@ -377,3 +377,40 @@ DEV-2 从 R3 交付 `460522f523e8c9a034f77d3ea93b44a7437a3afd` 执行 `git fetch
 最终交付提交只补本报告。DEV-2 由 CP6-EXEC 保持 active，等待总控复核。交付 HEAD、源码树及空的 `git status --porcelain` 见 `handoff.json`，远端与席位回读见 `workspace-verified.json`。
 
 WP07-01 R4 READY-FOR-REVIEW
+
+## 总控独立复核
+
+交付候选为 `eb19c58d101a6d4c6ea5958c6b1e16e836141398`，候选树为 `544260ef51290cb57f570ffb3afec75e7d1651aa`。产品提交 `54b46003f5f6feffd7fcfa1b9d0dc9d8319c53de`，产品树 `f03a8189970bfdd15b0ad382d09cb259ffc5751e`。发起台账登记时，远端主线仍为 `24a6d213d1b33fc0f14bd3b5e2d2a415fda186e3`，已在 R4 以 `820c958109512e7468049a592479a9c229b2d092` 合入。
+
+| 轮次 | 结论与后续 | 回执原件 | SHA-256 |
+|---|---|---|---|
+| 1 | **FAIL**。机间凭据声明规范化及隐藏路由 IgnoreApi 不足。Pur 权限反射按方法名豁免。计划自然键未命中缺少 NOT_OBSERVED。由 R1 返工。 | [coord-verify-20261201T205322Z](<D:/CP6-test-artifacts/WP07-01/coord-verify-20261201T205322Z/RECEIPT.md>) | `e96fab2d307d20a45ad5f89b50b37ccd72958b032637e10c6223824968edafeb` |
+| 2 | **FAIL**。机间声明和 Pur 反射已修正。撤回原对象读权后，自然键命中返回 404，未命中返回 200，响应可区分原件是否存在。由 R2 返工。 | [coord-verify-r2-20261201T213818Z](<D:/CP6-test-artifacts/WP07-01/coord-verify-r2-20261201T213818Z/RECEIPT.md>) | `7a1ae61e088313652eb7009f52c3b5ab11754fd1f558f2604d6197bcf92b727c` |
+| 3 | **FAIL**。R2 的统一 404 误挡 mixed-site 恢复。B 基地仍可读时，A 基地不可读的历史原件会把同一 B 缺失请求由 200 变成 404。由 R3 返工。 | [coord-verify-r3-20261201T222403Z](<D:/CP6-test-artifacts/WP07-01/coord-verify-r3-20261201T222403Z/RECEIPT.md>) | `c7b8d54afd03ae52330b9acfd21baa3a0a9cf12714243f1b71195525cdaa93ed` |
+| 4 | **FAIL**。主体零可读法人／基地时，裸请求键和自然键仍返回 200 NOT_OBSERVED。总控定向 .NET 21/22，Vue 1/1，零范围探针失败。由 R4 返工。 | [coord-verify-r4-20261202T001118Z](<D:/CP6-test-artifacts/WP07-01/coord-verify-r4-20261202T001118Z/RECEIPT.md>) | `219ae4d3f66037d622c9741d498a5d57d2e3d80e8146dfb61fb867fa03a6f9ad` |
+| 5 | **PASS_WITH_NITS**。零可读范围探针的 12 份响应同体 404。B 仍可读时，A 不可见历史不影响 B 的 200 NOT_OBSERVED。恢复读权后读回同一原件，撤权期间同键写重放被拒。合体 .NET 26/26（含 WP05-33 预约 4/4），Vue 1/1，跳过 0。合并树及 Program.cs 双方服务注册一致。测试编排先用系统 Python 3.8，启动测试前修正哈希接口，结果核对用 UV Python 3.14，各组实际测试一次。 | [coord-verify-r5-20261202T004328Z](<D:/CP6-test-artifacts/WP07-01/coord-verify-r5-20261202T004328Z/RECEIPT.md>) | `7edbf9a2a566c6ebe2e83d41a568fb7ffef1cd8aff3385acdbaed94c91ef6789` |
+
+执行侧初版唯一全量及其逐项主线失败对照见「最终验证与交接」。R1–R4 本地返工分别通过 .NET 18/18、19/19、21/21、22/22，Vue 各 1/1，原件见各轮定向验证。总控 R5 源码回读及隔离结果见回执中的 TRX 和 Vitest JSON。
+
+## 有效时间与预算
+
+初版采用 [handoff-verified.json](<D:/CP6-test-artifacts/WP07-01/exec-20261201T163232Z/handoff-verified.json>) 的 `elapsedSeconds`，计 6842 秒。返工以每轮恢复登记到交付原件封存为有效区间，含执行侧编译和验证等待，轮间总控复核与等待未计。
+
+| 返工 | `resume.json` 的 `updated_at`（UTC） | `handoff.json` 封存（UTC） | 实际秒数／入账秒数 | 原件 |
+|---|---|---|---:|---|
+| R1 | `2026-12-01T21:19:57.214292+00:00` | `stamped` = `2026-12-01T21:34:38.170633+00:00` | 880.956341／881 | [恢复](<D:/CP6-test-artifacts/WP07-01/exec-20261201T211951Z-r1/resume.json>)、[交接](<D:/CP6-test-artifacts/WP07-01/exec-20261201T211951Z-r1/handoff.json>) |
+| R2 | `2026-12-01T21:53:57.701151+00:00` | `utc` = `2026-12-01T22:20:46.114076+00:00` | 1608.412925／1608 | [恢复](<D:/CP6-test-artifacts/WP07-01/exec-20261201T215352Z-r2/resume.json>)、[交接](<D:/CP6-test-artifacts/WP07-01/exec-20261201T215352Z-r2/handoff.json>) |
+| R3 | `2026-12-01T22:48:15.285555+00:00` | `utc` = `2026-12-01T23:07:10.145059+00:00` | 1134.859504／1135 | [恢复](<D:/CP6-test-artifacts/WP07-01/exec-20261201T224802Z-r3/resume.json>)、[交接](<D:/CP6-test-artifacts/WP07-01/exec-20261201T224802Z-r3/handoff.json>) |
+| R4 | `2026-12-02T00:29:28.415675+00:00` | `utc` = `2026-12-02T00:40:34.890744+00:00` | 666.475069／666 | [恢复](<D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/resume.json>)、[交接](<D:/CP6-test-artifacts/WP07-01/exec-20261202T002910Z-r4/handoff.json>) |
+
+本卡累计 11132 秒，L 预算 28800 秒，余额 17668 秒。计划累计 741681.051 秒，登记关闭卡 99 张。
+
+## 台账登记与生效
+
+WP07-01 在 [PR #1363](https://github.com/GTX537/CP6/pull/1363) 登记卡级 `DONE`。PR #1363 合入受保护 main 并核对远端同时包含交付候选和本次台账提交后生效。实际远端合并 SHA 以总控 PR 回执为准。DEV-2 仍由 CP6-EXEC 持有，状态为 active。
+
+PostgreSQL 前滚迁移 `20261201163500_PurchaseRequestSources` 已在隔离环境验证，历史 PR 原件和最小登录已核对。生产采用与实际迁移仍待正式批准。[合体迁移原件](<D:/CP6-test-artifacts/WP07-01/coord-verify-20261201T205322Z/migration-history.json>)
+
+PUR-PR-01 保持 `PLANNED`。原 AC 001、003、046 按隔离 PostgreSQL 与前端模拟验证登记 `PASS`，其余 54 项为 `NOT_RUN`。20 个具名分支中的 046 复用同一已验证证据，另外 19 个分支、10 个连续场景及 6 项完整必需修订均为 `NOT_RUN`。
+
+`completion_audit` 将未执行项按五个主责任卡登记。WP06-11 负责计划接入，WP07-02 负责修订、审批、重组与转单，WP07-03 负责 RFQ 联验，WP07-04 负责 PO 联验，WP14-09 负责旧资料和切换。每条 AC 的联合责任见「原 AC 的逐条出口」。
