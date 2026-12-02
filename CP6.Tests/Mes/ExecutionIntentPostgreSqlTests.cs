@@ -11,6 +11,8 @@ using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Mes;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace CP6.Tests.Erp;
 
@@ -310,8 +312,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT SELECT ON cp6_engineering_baseline_v1.release_intents,cp6_engineering_baseline_v1.baselines TO {reader};
             GRANT INSERT ON cp6_main_owner_v1.operations TO {journalWriter};
             """);
-        await h.Db.Database.MigrateAsync();
-        Assert.Equal("20261201070000_MesExecutionIntent", (await h.Db.Database.GetAppliedMigrationsAsync()).Last());
+        const string intentMigration = "20261201070000_MesExecutionIntent";
+        await h.Db.GetService<IMigrator>().MigrateAsync(intentMigration);
+        Assert.Equal(intentMigration, (await h.Db.Database.GetAppliedMigrationsAsync()).Last());
         Assert.True(await SourcesAreReadOnly());
         Assert.True(await db.Database.SqlQuery<bool>($"""
             SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.rolname IN ({reader},{journalWriter})
