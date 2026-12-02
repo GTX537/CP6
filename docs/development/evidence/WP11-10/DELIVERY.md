@@ -199,4 +199,27 @@ R4 使用 Node 20.19.0、Vitest 4.1.11、Element Plus 2.13.6 和 jsdom。九个�
 
 ## 本地交接
 
-本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估的各真实入口按上表固定已交付的提供者合同并完成本域采用。DEV-2 保留本地 R4 候选供总控复核。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>) · [R3 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/handoff.json>) · [R4 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/handoff.json>)
+本地分支 `codex/wp11-10` 交付 FxUse 提供者合同及手工 ERP 订单的真实采用，含前滚迁移 `20261202030000_FxBusinessUseV1`。估算、报价、采购、财务和重估由各下游卡按上表在真实入口固定提供者合同并完成本域采用。总控已复核 R4 候选，DEV-2 保留原任务分支办理同 PR 台账。 [首次执行交接](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>) · [R3 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/handoff.json>) · [R4 交接原件](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/handoff.json>)
+
+## 总控裁决与独立复核
+
+首轮执行报 BLOCKED。总控按 WP07-04 TASK_DELIVERY 的提供者先交付条款改判为可复核，卡级验收为 FIN-FX-USE/1 提供者和手工 ERP 订单的端到端采用。估算、报价／C03、PO→MATCH→AP、FIN 收付／GL、制造成本与重估由下游采用，包括 WP04-07／10／14、WP07-03／04、WP11-14／18／26／39／46。 [WP07-04 TASK_DELIVERY](../../task-definitions.json#L13604-L13611) · [总控 R1 裁决原件](<D:/CP6-test-artifacts/WP11-10/WP11-10-DECISION-R1-CARD-20261202.md>)
+
+| 总控复核轮次 | 结论 | 原件 |
+|---|---|---|
+| 第 1 轮 · c1ad0f72 | **FAIL**。原件 GET 的当前订单读权裁决过宽。503 确认回滚后无法按原键原文重试，409 缺提示，剩余出口遗漏 WP04-07。 | [coord-verify-20261202T044613Z](<D:/CP6-test-artifacts/WP11-10/coord-verify-20261202T044613Z/RECEIPT.md>) |
+| 第 2 轮 · 5bdf5afd | **FAIL**。原件读权、503 原键原文重试与拒绝提示通过。冷启动仍保留旧身份的恢复正文，迟到成功可清空重新进入后录入的新草稿。 | [coord-verify-r2-20261202T053235Z](<D:/CP6-test-artifacts/WP11-10/coord-verify-r2-20261202T053235Z/RECEIPT.md>) |
+| 第 3 轮 · 06c3e909 | **FAIL**。身份绑定及原键精确清理通过。第一步工具栏清空未使原提交键失效，重录相同正文后迟到成功可覆盖新草稿。 | [coord-verify-r3-20261202T061738Z](<D:/CP6-test-artifacts/WP11-10/coord-verify-r3-20261202T061738Z/RECEIPT.md>) |
+| 第 4 轮 · 35498f81 | **PASS**。Vitest 92／0／0，含 R3、R2 原探针。独立检索草稿入口无遗漏，第一步清空解除原键与选率绑定，迟到成功保留新草稿。后端零差异，复用总控 R2 PostgreSQL 原件。 | [coord-verify-r4-20261202T065118Z](<D:/CP6-test-artifacts/WP11-10/coord-verify-r4-20261202T065118Z/RECEIPT.md>) |
+
+全量只执行一次。按上文原件判定 PRE_EXISTING 的范围为币种迁移缺列、反射修正后剩余的 19 条差异、前端 3 个断言及 StockQcOwner 加载错误。价格恢复和 3 个启动用例的主线隔离对照通过，候选修正测试隔离或超时夹具后分别定向通过 1／0／0 和 25／0／0。 [后端对照](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/validation-summary.json>) · [前端对照](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/frontend-comparison.json>)
+
+## 有效时间与预算
+
+首轮 handoff.json effectiveSeconds 6,728 秒。R1 的 handoff 缺工时字段，取同轮派发 codex-run.jsonl 的 CreationTimeUtc 2026-12-02T04:24:03.1891104Z，至 handoff.json completedAtUtc 2026-12-02T04:41:46.9906252Z，四舍五入估算 1,064 秒。R2、R3、R4 分别取各轮 handoff.json 的 elapsedSeconds、secondsSinceDispatch、elapsedSeconds，为 1,270、1,557、1,382 秒。计执行区间及本地验证，轮间等待、总控独立复核及台账登记用时未计。合计 12,001 秒，M 预算 14,400 秒，余额 2,399 秒，拆卡线 21,600 秒，新增拆卡 0。 [首轮](<D:/CP6-test-artifacts/WP11-10/exec-20261202T022851Z/handoff.json>) · [R1](<D:/CP6-test-artifacts/WP11-10/exec-20261202T042928Z-r1/handoff.json>) · [R2](<D:/CP6-test-artifacts/WP11-10/exec-20261202T051008Z-r2/handoff.json>) · [R3](<D:/CP6-test-artifacts/WP11-10/exec-20261202T060138Z-r3/handoff.json>) · [R4](<D:/CP6-test-artifacts/WP11-10/exec-20261202T062933Z-r4/handoff.json>) · [R1 派发日志](<D:/CP6-test-artifacts/WP11-10/rework-r1-dispatch-20261202/codex-run.jsonl>)
+
+R1 派发日志创建时间采用与 R3、R4 相同的派发时间口径。两轮同名日志的创建时间分别与各自 handoff 的 dispatchedUtc 和 dispatchUtc 一致。
+
+## 同 PR 台账与生效
+
+交付候选为 35498f81f0020907d722fa08ea270cb0e843227b。FIN-FX-01 的原 AC 已有 8／28 项 PASS，20 项原 AC 及 4 项必需修订待下游完成。PR #1364 合入受保护的 main 并核实远端同时包含交付候选与台账提交后生效。实际远端合并 SHA 以总控回执为准。 [Draft PR #1364](https://github.com/GTX537/CP6/pull/1364)
