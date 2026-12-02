@@ -206,11 +206,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
         }
 
-        var unqualified = await Read(bearer);
-        PrObservationBytes(unqualified[0], hit);
-        PrObservationBytes(unqualified[1], miss);
-        PrObservationBytes(unqualified[2]);
-        PrObservationBytes(unqualified[3]);
+        await RequireRejection(bearer, 404, "NOT_FOUND");
         await RequireRejection(null, 401, "AUTHENTICATION_REQUIRED");
 
         var hidden = new Sys_RoleFieldPerm { RoleId = 72, ResourceKey = "pur-pr", FieldName = "Result", Access = 3 };
@@ -218,7 +214,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.SaveChangesAsync();
         await RequireRejection(bearer, 403, "FIELD_READ_FORBIDDEN");
         h.Db.Sys_RoleFieldPerms.Remove(hidden);
+        // 基地授权有效，但其部门不在当前组织读权内，可读范围仍为空。
+        h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "pur-pr", ScopeType = 2 });
         await h.Db.SaveChangesAsync();
+        Assert.Equal(1, await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_main_owner_v1.pr_access SET can_read=true
+            WHERE tenant_id={h.Tenant} AND subject={h.User} AND department IS NULL AND valid_until>clock_timestamp()
+            """));
+        await RequireRejection(bearer, 404, "NOT_FOUND");
         var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "pur-pr");
         Assert.Equal(1, await h.Db.Sys_RoleActions.Where(a => a.RoleId == 72 && a.MenuId == menu.MenuId && a.ActionCode == "query")
             .ExecuteDeleteAsync());

@@ -168,7 +168,8 @@ public sealed partial class PurchaseRequestSourceOwner
         Need((legal == null) == (site == null), "NOT_FOUND", 404);
         var target = legal == null ? null : new PlanLocation(legal, site!);
         var readable = await ReadablePlanLocations(a, target, ct);
-        if (natural != null && readable.Count > 0)
+        Need(readable.Count > 0, "NOT_FOUND", 404);
+        if (natural != null)
         {
             // 已登记分配只在其所属范围内可见，查询参数本身不授予读权。
             var registered = await db.Database.SqlQuery<PlanLocation>($"""
