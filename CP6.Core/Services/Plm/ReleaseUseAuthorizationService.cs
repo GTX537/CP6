@@ -13,7 +13,7 @@ using static CP6.Core.Services.Plm.ReleaseUsePolicy;
 
 namespace CP6.Core.Services.Plm;
 
-public sealed class ReleaseUseAuthorizationService(CP6Context db, OperationsOwnerV1 owner, ScopeAuthorizationFenceV1 fence,
+public sealed partial class ReleaseUseAuthorizationService(CP6Context db, OperationsOwnerV1 owner, ScopeAuthorizationFenceV1 fence,
     EngineeringBaselineOwnerV1 baselines, QualitySpecificationRuntimeV1 runtime, TimeProvider? time = null)
 {
     internal const string Journal = "Main.Plm.ReleaseUse.v1";
@@ -397,6 +397,12 @@ public sealed class ReleaseUseAuthorizationService(CP6Context db, OperationsOwne
         if (check == null || check.AuthorizationId == Guid.Empty) throw Fail("REL_CHECK_INVALID",400);
         await Hold("dispatch",id,ct);
         var s = await Snapshot(id,null,ct) ?? throw Fail("OBJECT_FORBIDDEN",403);
+        return await CheckCurrent(q,a,s,check,ct);
+    },ct);
+
+    private async Task<ReleaseUseGate> CheckCurrent(OperationsOwnerV1.Authority q, OperationsAccessV1 a,
+        ReleaseUseSnapshot s, ReleaseUseCheck check, CancellationToken ct)
+    {
         Require(q,s.Applicant);
         var reason = Gate(s,check,clock.GetUtcNow());
         var view = await Source(a,s.Scope,reason == "ALLOWED",ct);
@@ -408,5 +414,5 @@ public sealed class ReleaseUseAuthorizationService(CP6Context db, OperationsOwne
             a.AtCommit(_ => Gate(s,check,clock.GetUtcNow()) == "ALLOWED" ? Task.CompletedTask : throw Fail("REL_OUTSIDE_WINDOW"));
         }
         return new ReleaseUseGate(reason == "ALLOWED",reason,s.Version,a.EngineeringQueryReadActions());
-    },ct);
+    }
 }
