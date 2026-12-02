@@ -1,4 +1,5 @@
 using System.Net;
+using CP6.Core.Services.Fin;
 using System.Text.Json;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
@@ -112,6 +113,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var partnerCheck = await maker.Read($"/roots/{partner:D}/eligibility?purpose=GL_MANUAL&currency=CNY&partnerId=simulated-partner");
         Assert.Equal("PARTNER_AUTHORITY_UNPROVEN", GlMessage(partnerCheck));
         Assert.False(partnerCheck.GetProperty("isExecutionPermit").GetBoolean());
+        await ProbeMasterItem(h,maker,actual.Ledger,FinanceMasterRulesV1.Gl,"GL_MANUAL",group,"GROUP_NOT_POSTABLE");
+        await ProbeMasterItem(h,maker,actual.Ledger,FinanceMasterRulesV1.Gl,"GL_MANUAL",definition,"CONTROL_ACCOUNT_MANUAL_DENIED");
+        await ProbeMasterItem(h,maker,actual.Ledger,FinanceMasterRulesV1.Gl,"GL_AUTO",definition,"SUBLEDGER_AUTHORITY_UNPROVEN");
+        await ProbeMasterItem(h,maker,actual.Ledger,FinanceMasterRulesV1.Gl,"GL_MANUAL",partner,"PARTNER_AUTHORITY_UNPROVEN");
+        var automatic = await GlCreate(maker,"sim-subledger",GlContent("模拟自动科目",day,subLedgerType:"AR"),true);
+        await GlRelease(maker,checker,automatic);
+        await ProbeMasterItem(h,maker,actual.Ledger,FinanceMasterRulesV1.Gl,"GL_AUTO",automatic,null,subledger:"AR");
         var single = await GlCreate(maker, "graph-currency", GlContent("模拟外币专户", day, currencyMode: "SINGLE", currencies: ["USD"]), true);
         await GlRelease(maker, checker, single);
         Assert.Equal("CURRENCY_MISMATCH", GlMessage(await maker.Read($"/roots/{single:D}/eligibility?purpose=GL_MANUAL&currency=CNY")));

@@ -1,8 +1,9 @@
 import { matchesFinanceReceipt } from './financeOperationRecovery'
+import { watch, type WatchSource } from 'vue'
 import type { GlCommand, GlReceipt } from '@/api/fin/glAccountWorkflow'
 
 const slot = 'cp6-fin-gl-operation-pending'
-type Scope = { identity: string; scope: string }
+type Scope = { identity: string; scope: string; knownRollback?: true }
 export type GlPending = Scope & ({ command: GlCommand } | { operationRef: string })
 
 export function glOriginalKey(record: GlPending) {
@@ -19,6 +20,23 @@ export function readGlPending(): GlPending | undefined {
 
 export function saveGlPending(record: GlPending) {
   sessionStorage.setItem(slot, JSON.stringify(record))
+}
+
+export function pendingForIdentity(identity: string) {
+  const record = readGlPending()
+  if (record?.identity === identity) return record
+  if (record) clearGlPending(record)
+  return undefined
+}
+
+// 所有编辑、清空和替换均通过同一组响应式草稿来源使旧提交失效。
+export function glDraftSubmission(fields: WatchSource) {
+  let submitted: string | undefined
+  watch(fields, () => { submitted = undefined }, { deep: true, flush: 'sync' })
+  return {
+    bind(key: string) { submitted = key },
+    matches(key: string) { return submitted === key },
+  }
 }
 
 export function redactGlPending() {

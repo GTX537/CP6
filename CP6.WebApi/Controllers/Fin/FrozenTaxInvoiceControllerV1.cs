@@ -30,5 +30,9 @@ public sealed class FrozenTaxInvoiceControllerV1(GlAccountWorkflowOwnerV1 master
     public Task<object> Original(string invoiceKind, [FromHeader(Name="X-Finance-Context")] Guid context,
         Guid operation, CancellationToken ct) => master.ForProfessional("tax").InvoiceOriginal(context,invoiceKind,operation,Current,ct);
 
+    [HttpGet("commands/{operation:guid}/master-uses")]
+    public Task<object> UseHistory(string invoiceKind, [FromHeader(Name="X-Finance-Context")] Guid context,
+        Guid operation, CancellationToken ct) => master.ForProfessional("tax").InvoiceUseHistory(context,invoiceKind,operation,Current,ct);
+
     private Task<Guid> Current(CancellationToken ct) => IamAdministrationHttpV1.CurrentActor(HttpContext,ct);
 }

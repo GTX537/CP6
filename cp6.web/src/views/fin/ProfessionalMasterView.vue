@@ -82,14 +82,21 @@
         </form>
         <form v-if="kind === 'tax' && snapshot.canReadHistory && invoiceSides.length" @submit.prevent="readInvoice">
           <h3>发票冻结原件</h3>
-          <label>发票类型<select v-model="invoiceSide" required :disabled="busy">
+          <label>发票类型<select v-model="invoiceSide" required>
             <option value="">请选择</option><option v-for="side in invoiceSides" :key="side" :value="side">{{ side === 'ap' ? '应付' : '应收' }}</option>
           </select></label>
-          <label>发票原操作键<input v-model.trim="invoiceKey" required maxlength="36" :disabled="busy" /></label>
+          <label>发票原操作键<input v-model.trim="invoiceKey" required maxlength="36" /></label>
           <button :disabled="busy || !invoiceSide || !invoiceKey">读取冻结税额</button>
           <template v-if="frozenInvoice">
             <p>{{ frozenInvoice.invoiceNo }} · {{ frozenInvoice.invoiceDate }} · 价税合计 {{ frozenInvoice.currency }} {{ frozenInvoice.grossAmount }}</p>
             <ul><li v-for="line in frozenInvoice.lines" :key="line.line">行 {{ line.line }} · 税版本 {{ line.versionId }} · 原比例 {{ line.rate }} · 原税额 {{ line.actualTax }} · {{ line.calculationPolicy }}</li></ul>
+            <button v-if="frozenInvoice.masterUseReceipts?.length" type="button" :disabled="busy" @click="readInvoiceUses">查看资料采用回执</button>
+            <ul v-if="invoiceUses" aria-label="历史采用回执">
+              <li v-for="batch in invoiceUses.batches" :key="batch.receiptId">
+                {{ batch.businessDate }} · 回执 {{ batch.receiptId }}
+                <ul><li v-for="item in batch.items" :key="item.itemKey">{{ item.itemKey }} · 原版本 {{ item.versionRef.version }} · 控制修订 {{ item.controlRevision }}</li></ul>
+              </li>
+            </ul>
           </template>
         </form>
         <p v-if="receipt">原回执 {{ receipt.operationRef }} · {{ stateName(receipt.kind) }} · r{{ receipt.scopeRevision }}</p>
@@ -100,6 +107,8 @@
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import i18n from '@/i18n'
+import { tOr } from '@/i18n/tOr'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { createRecoveryBackoff, matchesFinanceReceipt } from '@/auth/financeOperationRecovery'
 import { definitiveRejection } from '@/auth/definitiveRejection'
@@ -122,6 +131,7 @@ const editing = ref<'create'|'revise'|'successor'>(), action = ref<MasterAction>
 const date = ref(''), purpose = ref(''), currency = ref(''), jurisdiction = ref(''), category = ref(''), observation = ref<Observation>()
 const purposes = computed(() => kind.value === 'tax' ? ['AP_INPUT','AR_OUTPUT','PURCHASE_QUOTE','SALES_QUOTE'] : ['BUDGET_DIMENSION','EXPENSE_DIMENSION','COST_ATTRIBUTION'])
 const invoiceSide = ref<InvoiceSide | ''>(''), invoiceKey = ref(''), frozenInvoice = ref<FrozenInvoice>()
+const invoiceUses = ref<import('@/api/fin/professionalMaster').InvoiceUseHistory>()
 const invoiceSides = computed(() => (['ap','ar'] as const).filter(side =>
   can('history') && permission.has('fin-' + side + '-invoice:tax-history')))
 const legacy = ref<Legacy[]>(), machineId = ref('')
@@ -155,7 +165,7 @@ function readPending(name: string): Pending | undefined {
 let generation = 0
 function resetDetail() {
   fileId.value=fileDigest.value=revokeId.value=''; fileRevision.value=1
-  frozenInvoice.value = undefined; invoiceKey.value = ''; invoiceSide.value = ''
+  frozenInvoice.value = undefined; invoiceUses.value = undefined; invoiceKey.value = ''; invoiceSide.value = ''
   detail.value = history.value = receipt.value = plan.value = observation.value = undefined
   action.value = editing.value = undefined
   revisions.value = []; machineId.value = ''; reason.value = purpose.value = currency.value = jurisdiction.value = category.value = ''
@@ -171,7 +181,11 @@ async function run(work: (live: () => boolean) => Promise<void>) {
   const live = () => g === generation && identity === identityStamp() && can('view') && (kind.value !== 'bank' || bankRead())
   busy.value = true; error.value = ''
   try { await work(live) }
-  catch (err) { if (live()) error.value = '操作未完成。' + ((err as {response?: {data?: {message?: string}}}).response?.data?.message ?? '请重新查询当前状态。') }
+  catch (err) {
+    const reason = (err as {response?: {data?: {message?: string}}}).response?.data?.message
+    if (live()) error.value = '操作未完成。' + (reason ? tOr(i18n.global,reason,
+      reason === 'NOT_FOUND_OR_NOT_VISIBLE' ? '未找到可读取的原件。' : reason) : '请重新查询当前状态。')
+  }
   finally { if (live()) busy.value = false }
 }
 function switchKind(k: MasterKind) { clear(); kind.value = k; void refresh() }
@@ -238,15 +252,25 @@ function openBook() {
 function select(root: string) { resetDetail(); return run(async live => { const d = await api.value.detail(root); if (live()) detail.value = d }) }
 function readInvoice() {
   const side = invoiceSide.value
+  const key = invoiceKey.value
   if (!snapshot.value?.canReadHistory || !side || !invoiceSides.value.includes(side)) return
   return run(async live => {
-    const result = await api.value.invoiceOriginal(side,invoiceKey.value)
-    if (!live() || !invoiceSides.value.includes(side)) return
+    const result = await api.value.invoiceOriginal(side,key)
+    if (!live() || side !== invoiceSide.value || key !== invoiceKey.value || !invoiceSides.value.includes(side)) return
     if ('kind' in result) { error.value = '未观察到发票原回执。'; return }
     frozenInvoice.value = result
   })
 }
-watch([invoiceKey,invoiceSide],() => { frozenInvoice.value = undefined }, {flush:'sync'})
+function readInvoiceUses() {
+  const side = invoiceSide.value, key = invoiceKey.value, invoice = frozenInvoice.value
+  if (!snapshot.value?.canReadHistory || !side || !invoiceSides.value.includes(side) || !invoice?.masterUseReceipts?.length) return
+  return run(async live => {
+    const value = await api.value.invoiceUseHistory(side,key)
+    if (live() && side === invoiceSide.value && key === invoiceKey.value && invoice === frozenInvoice.value &&
+        invoiceSides.value.includes(side) && value.operationRef === key) invoiceUses.value = value
+  })
+}
+watch([invoiceKey,invoiceSide],() => { frozenInvoice.value = undefined; invoiceUses.value = undefined }, {flush:'sync'})
 function loadLegacy() {
   if (!snapshot.value?.canReadHistory || !can('history')) return
   return run(async live => {

@@ -7,7 +7,7 @@ import View from './ProfessionalMasterView.vue'
 
 const api = vi.hoisted(() => ({
   books: vi.fn(), roots: vi.fn(), detail: vi.fn(), policies: vi.fn(), sources: vi.fn(), parents: vi.fn(),
-  invoiceOriginal:vi.fn(), execute: vi.fn(), legacy: vi.fn(), revisions: vi.fn(), history: vi.fn(), original: vi.fn(), selection: vi.fn(),
+  invoiceOriginal:vi.fn(), invoiceUseHistory:vi.fn(), execute: vi.fn(), legacy: vi.fn(), revisions: vi.fn(), history: vi.fn(), original: vi.fn(), selection: vi.fn(),
 }))
 vi.mock('@/api/fin/professionalMaster', async original => ({
   ...await original<typeof import('@/api/fin/professionalMaster')>(), professionalMaster: () => api,
@@ -168,6 +168,27 @@ it('只按当前票种历史权读冻结原税额，保留大额十进制原文'
   await flushPromises()
   expect(view.text()).not.toContain('旧税版本')
   expect(button('读取冻结税额')).toBeUndefined()
+})
+
+it('按发票原键读退休版本回执，切换原键丢弃迟到的回执', async () => {
+  api.invoiceOriginal.mockResolvedValue({ invoiceNo:'模拟票', invoiceDate:day, currency:'CNY', grossAmount:'10.00',
+    lines:[], masterUseReceipts:[{id:'回执一'}] })
+  const historical = { kind:'HISTORY_ONLY',operationRef:'original',isNewUsePermit:false,
+    batches:[{receiptId:'回执一',businessDate:day,items:[{itemKey:'line-1',versionRef:{version:'已退休原版本'},controlRevision:2}]}] }
+  api.invoiceUseHistory.mockResolvedValueOnce(historical)
+  await start()
+  await field('发票类型').setValue('ap')
+  await field('发票原操作键').setValue('original')
+  await button('读取冻结税额').trigger('submit'); await flushPromises()
+  await click('查看资料采用回执')
+  expect(api.invoiceUseHistory).toHaveBeenCalledWith('ap','original')
+  expect(view.text()).toContain('已退休原版本')
+  let finish!: (value:typeof historical)=>void
+  api.invoiceUseHistory.mockImplementationOnce(()=>new Promise(resolve=>{ finish=resolve }))
+  await button('查看资料采用回执').trigger('click')
+  await field('发票原操作键').setValue('another')
+  finish(historical); await flushPromises()
+  expect(view.text()).not.toContain('已退休原版本')
 })
 
 it('仅原键刷新后选择原账套，查询期间及 503 退避期间拦住新草稿，匹配的 403 才解锁', async () => {

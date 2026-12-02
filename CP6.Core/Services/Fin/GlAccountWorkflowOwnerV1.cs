@@ -75,6 +75,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
     {
         internal OperationsAccessV1? BankPartnerAccess { get; set; }
         internal SupplierBankCommandV1? BankCommand { get; set; }
+        internal FinMasterRegistrationV1? UseRegistration { get; set; }
         internal Guid Id => Ledger.Id;
         internal string JournalOwner => "Main.Fin.GlAccount.v1/" + Id.ToString("N");
         internal List<Func<CancellationToken, Task>> FinalChecks { get; } = [];
@@ -370,14 +371,18 @@ public sealed partial class GlAccountWorkflowOwnerV1
     }
 
     private Task<object> With(Guid context, Func<CancellationToken, Task<Guid>> current,
-        Func<Frame, CancellationToken, Task<object>> body, CancellationToken ct, bool exclusive = false)
+        Func<Frame, CancellationToken, Task<object>> body, CancellationToken ct, bool exclusive = false,
+        Func<Guid,CancellationToken,Task<FinMasterRegistrationV1?>>? consumerRegistration = null)
         => Run(current, async (actor, token) =>
         {
             if (context == Guid.Empty) throw Error("LEDGER_CONTEXT_UNPROVEN", 404);
             var ledger = await RequireContext(context, actor.UserId, token);
             var book = await store.Book(ledger.Id, token) ?? throw Error("LEDGER_CONTEXT_UNPROVEN", 404);
-            await GlAccountScopeGateV1.Enter(db, ledger.Id, exclusive, token);
-            var frame = new Frame(actor, ledger, book);
+            var registration = consumerRegistration is null ? null : await consumerRegistration(ledger.Id,token);
+            await GlAccountScopeGateV1.Enter(db, ledger.Id, exclusive && registration is null, token);
+            if (registration is not null)
+                book = await store.Book(ledger.Id,token) ?? throw Error("LEDGER_CONTEXT_UNPROVEN",404);
+            var frame = new Frame(actor, ledger, book) { UseRegistration = registration };
             var result = await body(frame, token);
             var final = await RequireContext(context, actor.UserId, token);
             if (final.Id != ledger.Id || final.BusinessDate != ledger.BusinessDate || final.Currency != ledger.Currency)

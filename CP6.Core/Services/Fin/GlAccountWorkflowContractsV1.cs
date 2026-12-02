@@ -66,4 +66,8 @@ internal sealed record GlReleasePlanV1(Guid RootId, GlHeadsV1 Heads, long ScopeR
 }
 internal sealed record GlPreparedDraftV1(Guid RootId, string Code, IFinanceMasterContentV1 Content);
 internal sealed record GlTemplatePlanV1(long ScopeRevision, Guid PolicyRevision, DateOnly BusinessDate,
-    GlPreparedDraftV1[] Drafts, Guid[]? LegacyIds, string? LegacyDigest);
+    GlPreparedDraftV1[] Drafts, Guid[]? LegacyIds, string? LegacyDigest)
+{
+    public GlLegacySourceV1[]? Sources { get; init; }
+}
+internal sealed record GlLegacySourceV1(Guid SourceId, string Code, string RowDigest, Guid? DecisionId);

@@ -314,6 +314,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await GlRelease(maker,checker,root);
         var query=$"/selection?machineId={source.Id}&purpose=COST_ATTRIBUTION&date={GlBusinessDay:yyyy-MM-dd}";
         Assert.Equal(root,(await maker.Read(query)).GetProperty("rootId").GetGuid());
+        await ProbeMasterItem(h,maker,actors.Ledger,FinanceMasterRulesV1.Center,"COST_ATTRIBUTION",root,null,
+            authority,() => CheckCenterRowLocks(h,source.Id,route.Reference.Id,departmentId));
         var conflict=await GlCreate(maker,"sim-other-machine",content,true);
         var approved=await GlApproved(maker,checker,conflict);
         await GlReject(checker,$"/roots/{conflict}/publish-preview",GlPreviewInput(approved),
