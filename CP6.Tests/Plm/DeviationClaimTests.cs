@@ -301,6 +301,38 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task Wp0530_equivalent_policy_baseline_uuid_keeps_material_limit_and_rejects_without_seals()
+    {
+        await using var h = await Seed();
+        var f = await SignedReservationSource(h, () => EnableClaims(h), TimeSpan.FromHours(8));
+        var request = await ReserveForClaim(h, f, "CLAIM-PIN", 0, 2, "1");
+        var units = await ClaimPolicy(h, f, f.Scope.Meter, "AFFECTED_UNIT", "10");
+        var material = await ClaimPolicy(h, f, f.Scope.AdditionalMeters![0], "DEVIATING_MATERIAL_INPUT", "0.5");
+        var scope = material.Proposal.Scope;
+        var baseline = Guid.Parse(scope.BaselineVersion[..36]);
+        var upperPin = baseline.ToString("D").ToUpperInvariant() + scope.BaselineVersion[36..];
+        if (upperPin == scope.BaselineVersion)
+            upperPin = baseline.ToString("B").ToUpperInvariant() + scope.BaselineVersion[36..];
+        var successor = material.Proposal with { Scope = scope with { BaselineVersion = upperPin } };
+        await DevSend(DevOwner(h), material.Id, 5, "PROPOSE", successor);
+        await AcceptClaimPolicy(h, f, material.Id, 6);
+        f.Clock.Current = DateTimeOffset.UtcNow;
+
+        var service = Claims(h, f);
+        var preview = await service.PreviewAsync(request.Intent, default);
+        Assert.Equal(2, preview.Limits.Length);
+        var unitLimit = Assert.Single(preview.Limits, l => l.Policy.ScopeId == units.Id);
+        var materialLimit = Assert.Single(preview.Limits, l => l.Policy.ScopeId == material.Id);
+        Assert.Equal(("2", "10"), (unitLimit.MaximumExposure, unitLimit.Total));
+        Assert.Equal((2, "1", "0.5"), (materialLimit.Policy.PolicyNumber, materialLimit.MaximumExposure, materialLimit.Total));
+
+        var original = await service.ClaimAsync(ClaimBytes(preview.Command), default);
+        Assert.Equal(("REJECTED", "DEV_CLAIM_LIMIT_EXCEEDED"), (original.Receipt.State, original.Receipt.Reason));
+        Assert.Empty(original.Receipt.Seals);
+        Assert.Empty(original.Receipt.Allocations);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0530_HTTP_minimal_login_reads_and_cross_tenant_absent_or_unreadable_have_identical_observation()
     {
         var dbName=await server.CreateIsolatedDatabaseAsync(BeforeDeviationClaim);

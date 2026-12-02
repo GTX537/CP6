@@ -53,13 +53,26 @@ internal static class DeviationClaimRules
     };
 
     internal static string Pin(ReleaseUseRef r) => $"{r.Id:D}@{r.Version}#{r.Digest}";
-    internal static bool Pinned(string value)
+    internal static bool Pinned(string value) => TryParsePin(value, out _);
+
+    private static bool TryParsePin(string value, out (Guid Id, string Version, string Digest) pin)
     {
+        pin = default;
         var at = value.IndexOf('@');
         var hash = value.IndexOf('#');
-        return at == 36 && hash > at + 1 && hash == value.LastIndexOf('#') && Guid.TryParseExact(value[..at], "D", out _)
-            && EngineeringProductValuesV1.ValidDigest(value[(hash + 1)..]);
+        if (at <= 0 || hash <= at + 1 || hash != value.LastIndexOf('#')
+            || !Guid.TryParse(value.AsSpan(0, at), out var id))
+            return false;
+        var digest = value[(hash + 1)..];
+        if (!EngineeringProductValuesV1.ValidDigest(digest)) return false;
+        pin = (id, value[(at + 1)..hash], digest);
+        return true;
     }
+
+    private static bool MatchesPin(string value, ReleaseUseRef reference) =>
+        TryParsePin(value, out var pin) && pin.Id == reference.Id
+        && pin.Version == reference.Version && pin.Digest == reference.Digest;
+
     internal static decimal Number(string value) => decimal.Parse(value, CultureInfo.InvariantCulture);
     internal static string Amount(decimal value) => value.ToString(CultureInfo.InvariantCulture);
 
@@ -69,8 +82,8 @@ internal static class DeviationClaimRules
         if (p == null) return false;
         var s = p.Scope;
         return p.Kind == "CONCESSION" || s.SourceVersion != revision.Version || s.SourceDigest != revision.Digest
-            || p.ClaimBasis != null && (s.BaselineVersion != Pin(reservation.Baseline) || s.Configuration != Pin(reservation.Configuration)
-                || s.Site != Pin(reservation.Site) || s.Purpose != reservation.Purpose
+            || p.ClaimBasis != null && (!MatchesPin(s.BaselineVersion, reservation.Baseline)
+                || !MatchesPin(s.Configuration, reservation.Configuration) || !MatchesPin(s.Site, reservation.Site) || s.Purpose != reservation.Purpose
                 || !reservation.Shares.Any(x => x.Limit.ObjectScope == s.ObjectScope));
     }
 

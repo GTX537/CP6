@@ -9,13 +9,49 @@ import { definitiveRejection } from '@/auth/definitiveRejection'
 import { engineeringAuthorityEvent, useEngineeringSourcePermissions } from '@/auth/engineeringSourcePermissions'
 import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import i18n from '@/i18n'
+import { tOr } from '@/i18n/tOr'
 import { usePermissionStore } from '@/stores/permission'
 
 interface Pending { key: string; digest: string }
+const rollbackReasons = new Map<string, string>([
+  ['DEV_CLAIM_POLICY_INACTIVE', '偏离政策已停用或当前未生效。请确认政策有效期和状态。'],
+  ['DEV_CLAIM_SCOPE_UNKNOWN', '适用的偏离范围或计量依据未确认。'],
+  ['DEV_CLAIM_SHARE_UNKNOWN', '偏离限制对应的原预约份额未确认。'],
+  ['DEV_CLAIM_SOURCE_INACTIVE', '原意图或用途许可已不能用于占额。'],
+  ['DEV_CLAIM_LIMIT_SET_CHANGED', '适用的偏离限制已变化。'],
+  ['DEV_CLAIM_LIMIT_EXCEEDED', '决定前复核发现剩余限额已不足。'],
+  ['DEV_SOURCE_VERSION_CHANGED', '偏离政策所依据的工程版本已变化。'],
+  ['REL_RESERVATION_REQUIRED', '当前执行意图缺少有效的原预约。'],
+  ['REL_RESERVATION_CLOSED', '原预约已封闭。'],
+  ['REL_RESERVATION_CHANGED', '原预约或许可版本已变化。'],
+  ['REL_USE_AUTHORIZATION_REQUIRED', '原预约缺少已签署的用途许可。'],
+  ['REL_AUTHORIZATION_MISMATCH', '用途许可尚未签署或已不匹配。'],
+  ['REL_REQUIRED_FENCED', '用途许可仍有必须满足的条件。'],
+  ['REL_OUTSIDE_WINDOW', '当前时间不在用途许可的有效期内。'],
+  ['REL_EXPIRED', '用途许可已到期。'],
+  ['REL_SUSPENDED', '用途许可已暂停。'],
+  ['REL_REVOKED', '用途许可已撤销。'],
+  ['REL_SCOPE_MISMATCH', '用途许可的范围与当前意图不匹配。'],
+  ['REL_DISPATCH_MISMATCH', '工程派工与当前用途许可的来源不匹配。'],
+  ['REL_SITE_CHANGED', '用途许可的现场版本已变化。'],
+  ['REL_TECHNICAL_BASIS_MISSING', '用途许可缺少经批准的技术依据。'],
+  ['REL_MANUFACTURING_BASIS_REQUIRED', '用途许可缺少可核对的制造依据。'],
+  ['REL_ENGINEERING_SITE_MISMATCH', '用途许可现场与工程依据不一致。'],
+  ['REL_METER_BOUNDARY_UNPROVEN', '用途许可的计量边界尚未确认。'],
+  ['EXECUTION_INTENT_NOT_OBSERVED', '当前范围内无法读到 MES 原意图。'],
+  ['EXECUTION_INTENT_NOT_PENDING', 'MES 原意图已离开待执行状态。'],
+  ['EXECUTION_INTENT_CHANGED', 'MES 原意图的版本或内容已变化。'],
+  ['EXECUTION_SOURCE_CHANGED', 'MES 原意图的工程派工或现场依据已变化。'],
+  ['SCOPE_AUTHORITY_CHANGED', '当前操作权限范围已变化。'],
+  ['OBJECT_FORBIDDEN', '当前权限范围无法确认登记所需的对象。'],
+])
 const permissions = usePermissionStore()
 const readKeys = ['plm-engineering-deviation:query', 'plm-engineering-revision:query', 'mes-work-order:query', 'plm-release-use:query']
 const canRead = computed(() => permissions.loaded && readKeys.every(k => permissions.has(k)))
 const key = ref(''), message = ref(''), busy = ref(false), dev = ref<DevSession>(), rel = ref<UseSession>()
+const repreview = ref(false)
+const repreviewLabel = computed(() => tOr(i18n.global, '重新预览当前限制'))
 const pending = ref<Pending>(), original = ref<ClaimOriginal>(), preview = ref<ClaimPreview>()
 const mayRead = useEngineeringSourcePermissions(refresh)
 const rows = computed(() => original.value && original.value.receipt.executionRequestKey === key.value && mayRead(original.value.readActions)
@@ -45,7 +81,7 @@ function guard() {
       throw new Error('当前身份或权限已变化。')
   }
 }
-function clear() { original.value = undefined; preview.value = undefined; message.value = '' }
+function clear() { original.value = undefined; preview.value = undefined; message.value = ''; repreview.value = false }
 function later() { backoff.schedule(() => { if (mounted && canRead.value) void (dev.value ? lookup() : initialize()) }) }
 async function initialize() {
   const check = guard(), n = epoch
@@ -133,7 +169,22 @@ async function send() {
       catch (error) { check(); if (definitiveRejection(error)) forget(p); throw error }
     })
   } catch (error) {
-    if (epoch === n) { clear(); message.value = definitiveRejection(error) ? '此请求已被拒绝，请按原键查看决定。' : '结果待核实，将按原键查询。'; if (pending.value) later() }
+    if (epoch === n) {
+      clear()
+      const rejected = definitiveRejection(error)
+      const response = (error as { response?: { status?: number; data?: { message?: string } } } | null)?.response
+      const code = response?.data?.message ?? ''
+      if (rejected && response?.status === 409 && code === 'ORIGINAL_OPERATION_INPUT_CONFLICT') {
+        message.value = tOr(i18n.global, '此请求已被拒绝，请按原键查看决定。')
+      } else if (rejected) {
+        repreview.value = true
+        const reason = tOr(i18n.global, code, rollbackReasons.get(code) ?? '本次登记已被拒绝。')
+        message.value = reason + tOr(i18n.global, '请重新预览当前限制。')
+      } else {
+        message.value = '结果待核实，将按原键查询。'
+      }
+      if (pending.value) later()
+    }
   } finally { if (epoch === n) busy.value = false }
 }
 function storage(e: StorageEvent) { if (!e.key || dev.value && rel.value && e.key === channel()) refresh() }
@@ -153,7 +204,7 @@ onBeforeUnmount(() => {
     <h2>偏离执行占额</h2>
     <form @submit.prevent="lookup">
       <label>MES 原执行键 <input v-model.trim="key" maxlength="128" :disabled="busy || !!pending" @input="clear"></label>
-      <button :disabled="busy || !dev || !key">查询占额与原决定</button>
+      <button :disabled="busy || !dev || !key">{{ repreview ? repreviewLabel : '查询占额与原决定' }}</button>
     </form>
     <p role="status">{{ message }}</p>
     <template v-if="rows.length">
