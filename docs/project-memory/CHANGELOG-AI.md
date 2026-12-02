@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-04 FM15同事务采用与旧资料绑定](../development/evidence/WP11-04/DELIVERY.md)（DONE），核对时间 `2026-12-02T15:26:38.578645+00:00`。
 - [WP11-10 业务汇率冻结与F09同事务用途](../development/evidence/WP11-10/DELIVERY.md)（DONE），核对时间 `2026-12-02T06:54:48.546903+00:00`。
 - [WP07-01 PR人工与CP22来源接收Owner](../development/evidence/WP07-01/DELIVERY.md)（DONE），核对时间 `2026-12-02T02:08:51.180102+00:00`。
 - [WP05-33 REL预约额度与原执行意图准入](../development/evidence/WP05-33/DELIVERY.md)（DONE），核对时间 `2026-12-02T00:08:10.185692+00:00`。

@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-10 业务汇率冻结与F09同事务用途](../development/evidence/WP11-10/DELIVERY.md)（DONE），核对时间 `2026-12-02T06:54:48.546903+00:00`。
+- [WP11-04 FM15同事务采用与旧资料绑定](../development/evidence/WP11-04/DELIVERY.md)（DONE），核对时间 `2026-12-02T15:26:38.578645+00:00`。
 
 ### 已关闭目标
 

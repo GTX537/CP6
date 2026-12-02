@@ -135,6 +135,39 @@ Main，L 卡，FIN-MASTER-01。派工卡指定的基线为 `2edd93341bfacbf9b8fb
 
 从席位登记到报告封存为 12,803 秒，含隔离环境准备与等待。C 盘本轮临时快照、编译输出、前端产物和隔离数据库已回收，检查时无本轮存活进程或端口监听。原始测试记录保存在 D:/CP6-test-artifacts/WP11-04/exec-20261202T073721Z。DEV-2 保留给 CP6-EXEC 和 `codex/wp11-04`，待总控独立复核。本地提交后核对工作区 clean，报告提交的完整 SHA／树、远端核对及最终时间另存 handoff.json。没有推送、创建 PR、合并、Actions、部署、真实库迁移或 finish。[cleanup.json](<D:/CP6-test-artifacts/WP11-04/exec-20261202T073721Z/cleanup.json>)
 
+## 同 PR 台账与远端生效
+
+总控已将产品候选 `ed8e1d30b1798b42fee4b314dd70d673f1372906` 推送至 `codex/wp11-04`，创建 [Draft PR #1365](https://github.com/GTX537/CP6/pull/1365) 并登记 DEV-2。执行侧 R2 复验树为 `089a178f1803610ff815ee1846eab0b454c179bf`，候选树为 `bd1ad0f484893c4e7998574ae8aa055535026b7b`，差异只有本交付报告。开工基线及本轮核对的远端 main 均为 `2edd93341bfacbf9b8fb9d2e87d31873b68cf9f2`。PR #1365 合入受保护的 main 后，须核实远端同时包含产品候选与本次台账提交，届时本登记生效。实际远端合并 SHA 以总控回执为准。
+
+按总控裁决由各直接下游卡采用本卡进程内 FM15 提供者合同，并按各卡职责接入或联验真实消费者的外层事务、采用与业务效果。适用卡为 WP04-10、WP04-14、WP07-03、WP07-04、WP11-11、WP11-12、WP11-14、WP11-18、WP11-26、WP11-35、WP11-39、WP11-52、WP11-60、WP11-62、WP11-66、WP14-06、WP14-08、WP14-09。
+
+### 总控三轮复核
+
+| 轮次 | 结论 | 复核结果 | 原件 |
+|---|---|---|---|
+| 初轮 | FAIL | 未登记 AP 接纳扩展字段并落票。仅有版本读权的角色取得新表 SELECT。专业资料页迟到 404 覆盖新键结果，大写 UUID 丢回执。 | [总控回执](<D:/CP6-test-artifacts/WP11-04/coord-verify-20261202T110338Z/RECEIPT.md>)、[结果原件](<D:/CP6-test-artifacts/WP11-04/coord-verify-20261202T110338Z/results.json>) |
+| R1 | FAIL | 迁移展开继承的有效权限并直接授给成员，撤销业务读组成员资格后仍能读四张新表。未登记 AP 和专业资料页回归通过。 | [总控回执](<D:/CP6-test-artifacts/WP11-04/coord-verify-r1-20261202T123941Z/RECEIPT.md>)、[结果原件](<D:/CP6-test-artifacts/WP11-04/coord-verify-r1-20261202T123941Z/results.json>) |
+| R2 | PASS | 隔离 PostgreSQL 84/84，零失败、零跳过。迁移前后旧请求、业务原结果和冻结税行摘要 3/3 相同。撤组后九张新表残余可读 0。 | [总控回执](<D:/CP6-test-artifacts/WP11-04/coord-verify-r2-20261202T145604Z/RECEIPT.md>)、[结果原件](<D:/CP6-test-artifacts/WP11-04/coord-verify-r2-20261202T145604Z/results.json>) |
+
+执行侧后端受影响范围和 Vitest 全量各执行一次，R1、R2 返工均使用定向验证。各轮原件与复用边界见上文。
+
+### 有效时间与预算
+
+初版 12,831 秒取 handoff.json 的 elapsedSeconds。R1 以 resume.json 的 updated_at 2026-12-02T11:48:26.666006Z 至 handoff-r1.json 的 checkedUtc 2026-12-02T12:33:36.666080Z，按整秒为 2,710 秒。R2 取 handoff-r2.json 的 elapsedSecondsFromR2Resume，为 4,113 秒。累计 19,654 秒，含执行侧本地验证，轮间等待、总控独立复核和台账登记用时未计。L 卡预算 28,800 秒，余 9,146 秒，强制拆分线 43,200 秒，新增拆分 0。 [初版交接](<D:/CP6-test-artifacts/WP11-04/exec-20261202T073721Z/handoff.json>) · [R1 恢复登记](<D:/CP6-test-artifacts/WP11-04/exec-20261202T114812Z-r1/resume.json>) · [R1 交接](<D:/CP6-test-artifacts/WP11-04/exec-20261202T114812Z-r1/handoff-r1.json>) · [R2 交接](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/handoff-r2.json>)
+
+### FIN-MASTER-01 剩余缺口归属
+
+本卡登记 DONE 后，目标继续开放。原 AC 通过 110/156，附录 C 通过 77/239，必需修订运行场景 0。按总控 R1 裁决登记以下五行。四类建议补充卡由总控记入治理待办，补充卡立卡后改挂。 [总控 R1 裁决原件](<D:/CP6-test-artifacts/WP11-04/WP11-04-LEDGER-R1-DECISION-CARD-20261202.md>)
+
+| 主归属 | 原 AC | 附录 C | 逐项承接与暂挂范围 |
+|---|---:|---:|---|
+| WP14-08 | 22 | 49 | 合计 22 条原 AC／49 个附录 C。跨域撤权、Unknown、迟到、接管与恢复专项。19 条原 AC／46 个附录 C（原 AC AC-EV-28、AC-EV-29、AC-EV-30、AC-SEC-04、AC-SEC-06、AC-SEC-11、AC-SEC-12、AC-R1-03、AC-R1-06、AC-R1-07、AC-R1-08、AC-R1-09、AC-R1-14、AC-R1-15、AC-R1-16、AC-R1-17、AC-R1-20、AC-R1-22、AC-R1-24，附录 C RC01、RC02、RC03、BPR02、BPR03、BPR04、BPR05、BPR06、BPR07、BPR08W、BPR08、BK20W1、BK20、BK20W2L、BK20W2、BK21、BK20W3、BK22、BK23、BPR09、BPR10、Q01、Q01C、Q02、Q02C、Q03、Q04、Q05、Q06、Q06R、Q07、Q07C、QR01、Q08、QR01B、Q09、BK08、BK09、EX01、EX02、EX03、QR02、QR03、PR01、PR02、PR05）。建议新补充卡「Main FIN-MASTER 字段披露与安全定位」暂挂 WP14-08，3 条原 AC／3 个附录 C（原 AC AC-SEC-02、AC-R1-21、AC-R1-23，附录 C PR03A、PR03、PR06）。补充卡立卡后改挂。 |
+| WP11-39 | 4 | 35 | 合计 4 条原 AC／35 个附录 C。制造成本费率与标准 Basis 的 FM15 同事务采用。3 条原 AC／26 个附录 C（原 AC AC-CC-11、AC-CC-13、AC-R1-19，附录 C CD01、CD02、CD3W1、CD03、CD3W2L、CD3W2、CD04、CD3W3、CD05、CD06、CC01、CC02、CC3W1、CC03、CC3W2L、CC3W2、CC04、CC3W3、CC05、CC06、CC07P、CC07、CC07C、NG04P、NG04、IR06）。建议新补充卡「Main FIN-MASTER 专业发布原件验收」的设备成本中心部分与 AC-LEG-12 暂挂 WP11-39，1 条原 AC／9 个附录 C（原 AC AC-LEG-12，附录 C CM01、CM02、CM3W1、CM03、CM3W2L、CM3W2、CM04、CM3W3、CM05）。补充卡立卡后改挂。AC-LEG-12 是 WP14-10 的开工前置。保留 WP11-02 的旧建税码 400 前置写入非阻塞建议。 |
+| WP11-20 | 6 | 33 | 合计 6 条原 AC／33 个附录 C。应付转账准备、批准与真实出款的 FM15 同事务采用。WP11-66 提供应付参加底座，由 WP11-20 接续业务验收，2 条原 AC／17 个附录 C（原 AC AC-BK-18、AC-BK-19，附录 C BK01、BK02、BK02W、BK02R、BK3W1、BK03、BK3W2L、BK3W2、BK04、BK3W3、BK05、BK06、BK07P、BK07、BK07C、NG03P、NG03）。建议新补充卡「Main ERP 与 FIN-MASTER 付款银行映射联验」暂挂 WP11-20，2 条原 AC／0 个附录 C（原 AC AC-SEC-10、AC-R2-06）。补充卡立卡后改挂。建议新补充卡「Main MAIN-BP 与财务银行引用联验」暂挂 WP11-20，2 条原 AC／3 个附录 C（原 AC AC-BK-16、AC-BK-17，附录 C BP01、BP02、BP03）。补充卡立卡后改挂。建议新补充卡「Main FIN-MASTER 专业发布原件验收」的银行部分暂挂 WP11-20，0 条原 AC／13 个附录 C（附录 C BR01、BR02、BR03W、BR03、BK40W1、BK40、BK40W2L、BK40W2、BK41、BK40W3、BK42、BK43、BR04）。补充卡立卡后改挂。 |
+| WP11-18 | 9 | 44 | 合计 9 条原 AC／44 个附录 C。其余下游消费者的 FM15 同事务采用由 WP11-18 负责本行归属，按 DELIVERY 由各卡接续。WP11-18 2 条原 AC／23 个附录 C（原 AC AC-LEG-06、AC-R1-30，附录 C TX01、TX02、TX3W1、TX03、TX3W2L、TX3W2、TX04、TX3W3、TX05、TX06、TX08W、TX08、TX9W1、TX09、TX9W2L、TX9W2、TX10、TX9W3、TX11、TX12、TX13、NG02P、NG02）。WP11-14 3 条原 AC／21 个附录 C（原 AC AC-GL-17、AC-GL-18、AC-LEG-08，附录 C GP01、GP02、GP3W1、GP03、GP3W2L、GP3W2、GP04、GP3W3、GP05、GP06、GL07P、GL07、GL07C、EV01、EV02P、EV02、EV03、EV04、EV07P、EV07、EV07C）。WP11-66 1 条原 AC／0 个附录 C（原 AC AC-LEG-07）。WP11-11 1 条原 AC／0 个附录 C（原 AC AC-BK-15）。WP11-60 1 条原 AC／0 个附录 C（原 AC AC-LEG-09）。WP07-04 1 条原 AC／0 个附录 C（原 AC AC-TX-12）。AC-LEG-06 计入 WP11-18，WP11-26 联验应收侧。AC-R1-30 计入 WP11-18，WP11-66、WP11-39 分别联验应付参加底座及制造成本侧。两项联合出口均只计一次。 |
+| WP14-09 | 5 | 1 | 合计 5 条原 AC／1 个附录 C。PostgreSQL 旧写者兼容、迁移与回退演练，并接续真实数据迁移、环境切换、PrimaryWriter 启用。5 条原 AC／1 个附录 C（原 AC AC-SEC-05、AC-LEG-01、AC-LEG-02、AC-LEG-10、AC-LEG-11，附录 C LG01）。WP14-10 接续发布候选交接，交接单列，原验收编号无独立条目，计数为 0。 |
+| 合计 | 46 | 162 | 上述原编号均维持 NOT_RUN。 |
+
 ## 原 AC 和附录 C 逐项出口
 
 156 条原 AC 中，前卡已验 94 条，本轮实测 16 条，待接续 46 条。239 个附录 C 案例中，前卡已验 69 个，本轮实测 8 个，待接续 162 个。正式卡号已对照基线台账，所有待接续卡均未完成。[dependencies.json](<D:/CP6-test-artifacts/WP11-04/exec-20261202T073721Z/dependencies.json>) · [original-reread.json](<D:/CP6-test-artifacts/WP11-04/exec-20261202T073721Z/original-reread.json>) · [original-status.json](<D:/CP6-test-artifacts/WP11-04/exec-20261202T073721Z/original-status.json>)
