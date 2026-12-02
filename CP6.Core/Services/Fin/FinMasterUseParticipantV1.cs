@@ -193,6 +193,12 @@ public sealed class FinMasterUseParticipantV1
     public async Task<FinMasterReceiptV1?> ReadOriginalAsync(FinMasterUseSubjectV1 subject, CancellationToken ct)
         => (await Original(subject,SubjectBody(subject),ct))?.Receipt;
 
+    internal Task RequireOriginalAccess(Guid operation,FinMasterUsedItemV1[] items,CancellationToken ct)
+    {
+        RequireNative();
+        return originalRead(operation,items,ct);
+    }
+
     private async Task<OriginalUse?> Original(FinMasterUseSubjectV1 subject, string canonical, CancellationToken ct)
     {
         var saved = await db.Database.SqlQuery<OriginalRow>($"""
@@ -205,7 +211,7 @@ public sealed class FinMasterUseParticipantV1
         if (saved is null) return null;
         using var document = System.Text.Json.JsonDocument.Parse(saved.Receipt);
         var items = Decode<FinMasterUsedItemV1[]>(document.RootElement.GetProperty("items").GetRawText());
-        try { await originalRead(saved.Operation, items, ct); }
+        try { await RequireOriginalAccess(saved.Operation, items, ct); }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { return null; }
         if (canonical != saved.Subject) throw Error("OPERATION_INPUT_CONFLICT");
         return new(Reference(registration.ConsumerOwner,saved.Id,"ConsumerIntentBody",saved.Intent),

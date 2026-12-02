@@ -32,7 +32,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     // 合成登记只用于检查提供者的专业门；业务单据的实际提交由 AP/AR 两个独立用例覆盖。
-    private static async Task ProbeMasterItem(Harness h,GlClient client, Guid ledger, string kind, string purpose,
+    private static async Task<FinMasterUsedItemV1?> ProbeMasterItem(Harness h,GlClient client, Guid ledger, string kind, string purpose,
         Guid root, string? denial, OperationsOwnerV1? operations=null, Func<Task>? whileHeld=null, string? subledger=null)
     {
         var consumer = new ApInvoiceService(h.Db,null!,new FinSequenceService(h.Db));
@@ -55,16 +55,39 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var subject = new FinMasterUseSubjectV1(participant.Scope,"SIM-PROBE-"+root,"SIM-EFFECT-"+root,GlBusinessDay,"CNY",purpose,[
             new("line-1",root,new("FIN-MASTER",root,piece.Segment.VersionId.ToString("D"),piece.Digest,"FIN_MASTER_VERSION"),purpose,SubLedgerType:subledger)]);
         var intent = await participant.StageIntentAsync(subject,default);
+        FinMasterUsedItemV1? used = null;
         if (denial != null)
             Assert.Equal(denial,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => participant.EnlistAsync(intent,subject,default))).Message);
         else
         {
-            var used = Assert.Single((await participant.EnlistAsync(intent,subject,default)).Items);
+            used = Assert.Single((await participant.EnlistAsync(intent,subject,default)).Items);
             Assert.Equal(root,used.RootId);
             if (whileHeld != null) await whileHeld();
         }
         await tx.RollbackAsync();
         Assert.Equal(new long[4],await UseCounts(h));
+        return used;
+    }
+
+    private static async Task CheckHistoricalCenterSourceAccess(Harness h,GlClient client,OperationsOwnerV1 authority,
+        FinMasterUsedItemV1 item)
+    {
+        async Task Check()
+        {
+            await using var tx = await h.Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var consumer = new ApInvoiceService(h.Db,null!,new FinSequenceService(h.Db));
+            var participant = await NativeMaster(h,authority).JoinConsumerAsync(consumer,"COST_ATTRIBUTION",client.Context,
+                _ => Task.FromResult(h.User),(_,_) => Task.CompletedTask,default);
+            await participant.RequireOriginalAccess(Guid.NewGuid(),[item],default);
+            await tx.RollbackAsync();
+        }
+        await Check();
+        var department = await h.Db.Sys_Menus.SingleAsync(menu => menu.MenuKey=="pub-dept");
+        Assert.True(await h.Db.Sys_RoleActions.Where(grant => grant.MenuId==department.MenuId && grant.ActionCode=="query")
+            .ExecuteDeleteAsync() > 0);
+        var hidden = await Assert.ThrowsAsync<OrderPriceCorrectionException>(Check);
+        Assert.Equal(403,hidden.Status);
+        Assert.Equal("OBJECT_FORBIDDEN",hidden.Message);
     }
 
     private static async Task CheckCenterRowLocks(Harness h,Guid machine,Guid routing,Guid department)

@@ -322,8 +322,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (checkUse)
         {
             await h.Db.Database.MigrateAsync();
-            await ProbeMasterItem(h,maker,actors.Ledger,FinanceMasterRulesV1.Center,"COST_ATTRIBUTION",root,null,
-                authority,() => CheckCenterRowLocks(h,source.Id,route.Reference.Id,departmentId));
+            var sourceAuthority = RoutingAuthority(h);
+            var used = await ProbeMasterItem(h,maker,actors.Ledger,FinanceMasterRulesV1.Center,"COST_ATTRIBUTION",root,null,
+                sourceAuthority,() => CheckCenterRowLocks(h,source.Id,route.Reference.Id,departmentId));
+            await CheckHistoricalCenterSourceAccess(h,maker,sourceAuthority,Assert.IsType<FinMasterUsedItemV1>(used));
             return;
         }
         var conflict=await GlCreate(maker,"sim-other-machine",content,true);

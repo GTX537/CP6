@@ -75,18 +75,38 @@ public sealed partial class GlAccountWorkflowOwnerV1
             await RequireDeclared(frame.Actor,Resource,FinanceMasterRulesV1.ActionPrefix(kind)+"history",token);
             await requireConsumerOriginalRead(operation,token);
             foreach (var item in items)
-            {
-                await owner.RequireSourceDisclosure(frame,item.Version,token);
-                if (item.Version is SupplierBankVersionV1 bank)
-                {
-                    if (!owner.CanReviewBank(actor)) throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
-                    await owner.RequireBankObjects(frame,bank,token);
-                }
-            }
+                await owner.RequireUseSourceDisclosure(frame,item,token);
             await Final(token);
         }
         return new(db, transaction, consumerIntents, registration, ledger.Id, actorId, financeScope, transaction.Connection!.Database, xid,
             (subject,token) => owner.ResolveUse(frame, registration, subject, token), Final, Read);
+    }
+
+    private async Task RequireUseSourceDisclosure(Frame frame, FinMasterUsedItemV1 item, CancellationToken ct)
+    {
+        await RequireSourceDisclosure(frame,item.Version,ct);
+        if (item.Version is SupplierBankVersionV1 bank)
+        {
+            var access = await BankPartnerAccess(frame,ct);
+            if (!CanReviewBank(frame.Actor) || !access.CanReadPartnerField("Relations"))
+                throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+            await RequireBankObjects(frame,bank,ct);
+            var basis = Decode<BankSourceWitnessV1>(item.DependencyProof.GetProperty("witness").GetRawText());
+            var parties = basis.Chain.Select(stamp => Guid.Parse(stamp.Split('/')[0])).Distinct().ToArray();
+            if (await BankPartners(frame,access).CountAsync(p => parties.Contains(p.Id),ct) != parties.Length)
+                throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        }
+        if (item.Version is not CostCenterContentV1) return;
+        // 回执含父链的根、准确版本和摘要。按原版本逐一核当前对象读权，退休与后继版本不影响历史选择。
+        foreach (var part in item.DependencyProof.GetProperty("ancestors").EnumerateArray())
+        {
+            var root = part.GetProperty("root").GetGuid();
+            if (root == item.RootId) continue;
+            var versionId = part.GetProperty("segment").GetProperty("versionId").GetGuid();
+            var version = await store.Version(frame.Id,root,versionId,ct);
+            if (version.Digest != part.GetProperty("digest").GetString()) throw Error("USE_HISTORY_UNPROVEN",503);
+            await RequireSourceDisclosure(frame,version.Content,ct);
+        }
     }
 
     private async Task<FinMasterUsedItemV1[]> ResolveUse(Frame frame, FinMasterRegistrationV1 registration,
