@@ -286,3 +286,57 @@ WP11-10 增加了订单汇率的身份清理。核对两个版本的 AUTH_EVENT 
 交还时 git status --porcelain 输出为空。[原始输出](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/status-porcelain.txt>)。
 
 WP05-30 READY-FOR-REVIEW
+
+## WP05-30 R1 复核返工
+
+本轮根据总控对 `788016435` 的两项复核发现修正。按 DEV-1 原登记恢复 `codex/wp05-30`，开工核对与 DEV-2 WP11-04 的独占资源无交集。[恢复登记与远端基线](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/preflight.json>)。
+
+1. 政策的基线、配置与现场引用在同一处解析 UUID。发现限制、登记和最终 seal 复核共用该比较，以 UUID 值匹配并保留版本和摘要的精确字符串比较。已批准的历史文本可直接读取。新 PostgreSQL 用例 `Wp0530_equivalent_policy_baseline_uuid_keeps_material_limit_and_rejects_without_seals` 验证批准基线 UUID 大写的材料政策后继后，预览仍含件数和材料两项。本次材料暴露 1 kg，政策上限 0.5 kg，记录 `REJECTED / DEV_CLAIM_LIMIT_EXCEEDED`，seal 与份额均为空。[DeviationClaimRules.cs:58](<D:/CP6-worktrees/wave17-dispatch-20261018/CP6.Core/Services/Plm/DeviationClaimRules.cs:58>) · [DeviationClaimTests.cs:304](<D:/CP6-worktrees/wave17-dispatch-20261018/CP6.Tests/Plm/DeviationClaimTests.cs:304>)。
+2. 停用、限制集变化、预约封闭及 MES 原意图变化等已确认回滚的响应，按业务错误码显示原因，并提供“重新预览当前限制”入口。清理仅与本次键及载荷摘要相同的恢复记录。已存在原决定的 `409 ORIGINAL_OPERATION_INPUT_CONFLICT` 仍按原键读取。503 或失联继续保留原键恢复。组件覆盖停用、限制版本变化、预约封闭、MES 状态变化及已存在的原决定。[DeviationClaimView.vue:17](<D:/CP6-worktrees/wave17-dispatch-20261018/cp6.web/src/views/plm/DeviationClaimView.vue:17>) · [DeviationClaimView.vue:177](<D:/CP6-worktrees/wave17-dispatch-20261018/cp6.web/src/views/plm/DeviationClaimView.vue:177>) · [DeviationClaimView.spec.ts:75](<D:/CP6-worktrees/wave17-dispatch-20261018/cp6.web/src/views/plm/DeviationClaimView.spec.ts:75>) · [DeviationClaimView.spec.ts:93](<D:/CP6-worktrees/wave17-dispatch-20261018/cp6.web/src/views/plm/DeviationClaimView.spec.ts:93>)。
+
+R1 验证候选 `1f7d2344df59290d865773edc22506108b2e473c`，源码树 `9981aa4cf076b842500792e934712233fe1c5559`。使用 .NET SDK 10.0.404 Release、独立回环 PostgreSQL 18 与模拟数据。总控探针以原文件字节加入测试构建，SHA-256 `b8e6d3bd8d655d76ea55a851a35021f5c305e8802be3f88f384fc263e9a6c113`。研发组与探针使用独立实例，前端在 PostgreSQL 组后运行。
+
+模型流中断后回读三组原件，核对全部已执行完成、测试结果与 SHA-256 一致，本次接续直接复用。交还时最新主线为 `e702d852290274c74e0d264b048624e8ab6db407`，WP11-04 新合入路径与 R1 四个代码文件无交集，Git 组合树核验通过。[接续回读与远端核对](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/resume-readback.json>)。
+
+| 定向组 | 通过 / 总数 | 失败 | 跳过 | 源码树 | 原件与 SHA-256 |
+|---|---:|---:|---:|---|---|
+| DEV Claim PostgreSQL | 5 / 5 | 0 | 0 | `9981aa4cf076b842500792e934712233fe1c5559` | [results.trx](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-claim/results.trx>) · `3c2ce1a5ed37c7fd5724d67145a2d31fb7cb89953ff51c74675a629fd3c1c0ab` |
+| 总控原件探针 | 2 / 2 | 0 | 0 | `9981aa4cf076b842500792e934712233fe1c5559` | [results.trx](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-probes/results.trx>) · `2eaad9fe292633eae8d0e8d4bdfdfdba5f3cf6d194a7f9e226bf4590103bf39b` |
+| Claim 页及相关组件 | 49 / 49 | 0 | 0 | `9981aa4cf076b842500792e934712233fe1c5559` | [vitest.json](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-web/vitest.json>) · `842434816be0489f57db6dbeafb40cb2ef21fe5c445386ceadb95c6995d8e23e` |
+
+总控的等价 UUID 探针显示批准后继前后的限制集合相同。拒绝答复遗失探针按原键恢复到同一拒绝摘要，seal 为零，余额为 1。[限制集合原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-probes/coord-equivalent-pin.json>) · [失联恢复原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-probes/coord-rejected-ack.json>)。
+
+本轮代码变更集中在 Claim 规则、页面和各自的定向用例。原 AC 归类及后续卡沿用上文。临时源码、构建输出和 2 个 PostgreSQL 隔离实例已回收，交还登记和最终 HEAD 见回执。[停机与回收](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/cleanup.json>) · [R1 交还状态](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/handoff.json>)。
+
+### 执行方逐条自查
+
+本表按总控 2026-12-02 清单核对。通用草稿条款及旧链路、迁移条款按本次返工范围判定。已有证据注明原件，新增实跑来自 R1 固定候选。
+
+| 项 | 证据或 N/A 理由 |
+|---|---|
+| A1 | 原键入口在 DeviationClaimController.cs:18 统一输出未观察正文。DeviationClaimTests.cs:404 的 R1 HTTP 用例验证跨租户、对象范围收紧、字段撤权与缺键。总控上轮原件对六次 404 做了逐字节比较。OperationsOwnerV1.cs:143 的菜单和动作判定返回拒绝，再由 DeviationClaimService.cs:128 归并。菜单停用、动作撤权及零范围的独立探针 N/A，本轮未改访问路径。 [总控逐字节证据](<D:/CP6-test-artifacts/WP05-30/coord-verify-20261202T072522Z/RECEIPT.md:17>) |
+| A2 | DeviationClaimService.cs:38 在查键前取当前菜单、动作及字段授权。DeviationClaimStore.cs:20 按环境、租户和主体限定查键。逐对象范围在 DeviationClaimService.cs:103 复核，查询出口收敛不可读结果。R1 HTTP 用例覆盖不存在与不可读的相同状态和 JSON。恒定耗时实验与独立零范围预查 N/A，本轮按原卡的未观察合同验收。 [R1 HTTP 原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-claim/dev-claim-http.json>) |
+| A3 | N/A。本轮没有新增或改写读入口，原键、预览和登记沿用 DeviationClaimService.cs:21 的 DEV 读取授权，R1 HTTP 用例回归已有路径。 |
+| A4 | DeviationClaimTests.cs:447 中 `Wp0530_permissions_bind_each_verb_and_route_to_current_owner_checks` 通过。以 HTTP 动词和完整路由模板核对三条端点。ERP 反射基线 19 条沿用本卡全量证据。 [原反射对照](<D:/CP6-worktrees/wave17-dispatch-20261018/docs/development/evidence/WP05-30/DELIVERY.md:227>) |
+| B1 | N/A。没有动旧入口或登记边界，变更位于 Claim 限制解析及其组件。 |
+| B2 | N/A。没有给旧入口增加字段，也没有改写 DTO 或写入入口。 |
+| B3 | N/A。没有改变旧入口行为。返工两项列在本节，产品差异保存在交还原件。 |
+| C1 | DeviationClaimRules.cs:58 统一解析，:72 比较 UUID 值及精确版本和摘要。DeviationClaimService.cs:58 的适用限制发现由预览、登记和最终 seal 复核共用。新 PG 用例与等价 UUID 总控探针均通过。前端仅传原件引用及验证预览回执，无政策字符串匹配。 [总控探针原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-probes/coord-equivalent-pin.json>) |
+| C2 | 原卡结构、版本与摘要校验继续生效。R1 对政策引用的 UUID 子段明确按值兼容不同形式，通用清单的“小写 D”示例在该字段 N/A。API 中的独立意图键、原引用 DTO 及正文合同沿用原校验。 [校验入口](<D:/CP6-worktrees/wave17-dispatch-20261018/CP6.Core/Services/Plm/DeviationClaimRules.cs:27>) |
+| C3 | DeviationClaimTests.cs:304 的 `Wp0530_equivalent_policy_baseline_uuid_keeps_material_limit_and_rejects_without_seals` 及原样总控探针 `Coord_wp0530_equivalent_baseline_uuid_preserves_both_limits` 均覆盖大写 UUID。 |
+| D1 | N/A。本轮没有新增或修改迁移、表函数或授权。 |
+| D2 | N/A。本轮没有新增或重分配消费方授权。 |
+| D3 | N/A。本轮没有修改角色关系、PUBLIC 或业务角色授权，复用原审查的权限结论。 |
+| D4 | DeviationClaimTests.cs:126 及 :160 在 R1 并发用例中逐份比对迁移前后三份原件摘要，本轮沿用既有前向迁移。 [迁移与并发原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-claim/dev-claim-chain.json>) |
+| E1 | DeviationClaimView.vue:62 按环境、租户、主体和证据模式分区，:77 以 identityStamp 和响应代次约束应用。Vitest `完整份额和原键只登记一次，权限版本变化清除原件`、`迟到的确定拒绝保留另一标签页原键` 通过。通用保存正文 N/A，原 Claim 合同只持久化原键与摘要。 |
+| E2 | DeviationClaimView.vue:124、:151 仅按同键同摘要重试，:169 清理仅匹配的确定结果。组件用例 `按同一份载荷区分确定拒绝和待恢复结果` 覆盖 503、断网和确定拒绝。原 PG 组合用例实跑 `TECHNICAL_RETRY` 和提交答复失联。改稿换键 N/A，执行键属于 MES 原意图。 |
+| E3 | DeviationClaimView.vue:73 按键与摘要清理，:77 校验身份代次，:103 校验响应与当前执行键及预览，:206 在提交或待恢复时锁定输入，换键清预览。组件 `迟到的确定拒绝保留另一标签页原键` 通过，换键清预览沿用总控已核路径。 |
+| E4 | N/A。本组件没有可编辑 Claim 草稿或草稿 store，只有 MES 原键入口。DeviationClaimView.vue:84、:95、:124、:172、:206 的清空点分别用于身份权限变化、查询、回滚和切换键，组件实跑覆盖权限变化、重新预览和原键恢复。 |
+| E5 | DeviationClaimView.vue:17、:174 用业务错误码及 i18n 显示回滚原因与重新预览入口。Vitest `写入原决定前的拒绝`、`原键已有决定的 409 保留原键查询入口` 及已提交限额拒绝用例通过。 [49 项组件原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-web/vitest.json>) |
+| F1 | DeviationClaimService.cs:191 的参加者持有调用方的事务，生产提交点位于根事务 :46。DeviationClaimTests.cs:185、:273 的真实 PG 用例覆盖拒绝时无占额与持锁确认，写后过期沿用 REL 错误并回滚。 |
+| F2 | DeviationClaimService.cs:137 复用整笔重试，:115 读原回执。DeviationClaimTests.cs:195 实跑 40001、重试耗尽及 COMMIT 回包遗失。总控 `Coord_wp0530_lost_ack_of_rejection_recovers_without_seals` 实跑拒绝后同摘要恢复。 [失联恢复原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-probes/coord-rejected-ack.json>) |
+| F3 | DeviationClaimService.cs:148 裁决完整限制集。DeviationClaimTests.cs:219、:235 验证第二笔竞争及材料或次数单独不足均零 seal。任一限制不足留下确定拒绝原件且零占额。多批同一命令 N/A，本卡命令绑定单个 MES 原意图。 |
+| G1 | 上文 108 项原验收原文保留，87 项剩余出口逐行核对到最新主线任务定义、依赖边及未完成状态，12 项建议补充卡保留原暂挂归属。 [逐项依赖和原 AC](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-ac-dependency-crosscheck.json>) |
+| G2 | WP05-30 定义以 WP05-29 政策、WP05-33 预约和 WP08-17 原意图为直接前置。R1 组合用例经真实 REL 与 MES 参加者完成事务锁与回执复核。WP08-03、WP08-18 延续消费方向，保留上文已登记出口。 [任务定义](<D:/CP6-worktrees/wave17-dispatch-20261018/docs/development/task-definitions.json:10843>) |
+
+WP05-30 READY-FOR-REVIEW
