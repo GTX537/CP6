@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
@@ -10,6 +11,9 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private async Task<Harness> SeedPolicy(params IInterceptor[] interceptors) =>
+        await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(),interceptors);
+
     private static OperationsOwnerV1 PolicyAuthority(Harness h)
     {
         var catalog = new AuthorizationCatalogStoreV1();
@@ -26,6 +30,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 OperationsOwnerV1.QualitySpecification => [new("Metadata","规格资料"),new("Requirements","完整质量要求")],
                 OperationsOwnerV1.ControlledDocument => [new("Metadata","文档资料"),new("Content","文档内容")],
                 OperationsOwnerV1.FileContent => [new("Content","文件内容"),new("FileName","文件名称")],
+                ReleaseUsePolicy.Resource => [new("Decision","政策与签署依据"),new("Meter","计量上限"),new("Scope","技术与使用范围")],
                 "plm-engineering-iteration" => [new("Metadata","项目计划"),new("Inputs","准确输入"),new("Tasks","任务交付")],
                 "plm-requirement-set" => [new("Scope","适用范围"),new("Members","准确成员")],
                 "plm-engineering-requirement" => [new("Definition","需求定义"),new("Source","需求来源")],
@@ -142,7 +147,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task QualityPolicy_technical_NA_requires_original_label_successor_replaces_active_and_recovery_reads_original()
     {
         var fault=new CommitFault();
-        await using var h=await Seed(fault);var f=await QualityPolicySetup(h);
+        await using var h=await SeedPolicy(fault);var f=await QualityPolicySetup(h);
         var first=await PolicyOpen(f,"PLAN",f.Plan);
         // 模拟签发原件仍在库内，移除签发方合同后不得采用其哈希。
         var noIssuer=Policies(h,f.Professional.Files,registeredMaster:false);
@@ -183,7 +188,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_real_inspection_adopts_in_one_transaction_registered_legacy_writers_and_original_key()
     {
-        var failure=new CommitFault();await using var h=await Seed(failure);var f=await QualityPolicySetup(h);
+        var failure=new CommitFault();await using var h=await SeedPolicy(failure);var f=await QualityPolicySetup(h);
         var scope=f.Plan.Bindings.Single().Scope;
         await EngineeringAction(h,"erp-product","query");
         await EngineeringAction(h,"erp-product","confirm-engineering");
@@ -285,7 +290,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_empty_catalog_has_no_authored_policy_or_adoption()
     {
-        await using var h = await Seed();
+        await using var h = await SeedPolicy();
         var f=await QualityPolicySetup(h);
         var context=await f.Author.ContextAsync(default);
         Assert.Equal(1,context.Catalog);

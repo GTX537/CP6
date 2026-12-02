@@ -13,9 +13,74 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [CurrentPermissionPostgresFact]
+    public async Task QualityPolicy_signed_REL_permit_qualifies_exact_trial_and_suspension_blocks_new_review()
+    {
+        await using var h=await SeedPolicy();
+        CP6.WebApi.Seed.MesMenuSeed.EnsureSeeded(h.Db);
+        await EngineeringAction(h,OperationsOwnerV1.Quality,"query");
+        await EngineeringAction(h,OperationsOwnerV1.Quality,"policy-draft");
+        await GrantUomProfile(h);
+        var unit=(await MakeUnit(Units(h),BaseUnit("QA-TRIAL-EA","COUNT",0))).Reference;
+        var permit=await SignedReservationSource(h);
+        var frozen=await Baselines(h,permit.Files).ReadAsync(permit.Scope.Baseline.Id);
+        var specs=Specifications(h,permit.Files);
+        QualitySpecificationViewV1? pinned=null;
+        foreach(var pin in frozen.Original.Check.Sources.Where(p=>p.NativeSchema=="cp6_quality_specification_v1").DistinctBy(p=>p.Reference))
+        {
+            var member=await specs.ReadAsync(pin.Reference.Id);
+            if(member.Version.Body.Product==frozen.Original.Check.Input.ProductRef) { pinned=member;break; }
+        }
+        Assert.NotNull(pinned);
+        var site=permit.Scope.Site;
+        var body=pinned.Version.Body with {Name="受许可试制的独立检查",Site=new(site.Owner,site.Id,site.Version,site.Digest),
+            Stage="TRIAL_INSPECTION",Purposes=[permit.Scope.Purpose]};
+        var specCommand=new QualitySpecificationCommandV1(Guid.NewGuid(),Guid.NewGuid(),"CREATE",null,"编制试制用途独立规格",body);
+        await QualityReady(specs,specCommand);
+        foreach(var actor in pinned.Votes.Select(v=>v.Body.ActorId).Distinct())
+        {
+            var reviewer=Specifications(DecisionActor(h,actor),permit.Files);
+            await reviewer.CommandAsync(QualityCommand(await reviewer.ReadAsync(specCommand.SpecificationId),"APPROVE"));
+        }
+        var approved=await specs.ReadAsync(specCommand.SpecificationId);
+        Assert.NotNull(approved.CurrentApproval);
+        var now=DateTimeOffset.UtcNow;
+        var scope=new QualityPolicyScopeV1(body.Product,body.Site,body.Stage,"TRIAL_OUTPUT",permit.Scope.Purpose,unit,
+            "1","10",now.AddMinutes(-1),now.AddMinutes(15),null,body.CompletenessDocument,null,permit.Scope.Meter.OccurrenceId,null);
+        var rules=body.Requirements.Select(r=>new QualityCharacteristicV1(r.Id,"FULL_COUNT",r.StandardDocument,"ALL",[],null)).ToArray();
+        var evidence=rules.Select(r=>r.StandardDocument).Append(body.CompletenessDocument).Distinct().ToArray();
+        var terms=await PublishedQualitySource(h,"QUALITY","QAP-STANDARD-1",new(body.Product,body.Site,body.Stage,scope.SourceKind,
+            scope.Purpose,now.AddHours(-1),now.AddHours(1),evidence,body.CompletenessDocument,body.CompletenessDocument,"NONCONSUMPTIVE",rules,null,scope));
+        var binding=new QualityTechnicalBindingV1(scope,approved.Version.Reference,approved.ControlReference,frozen.Reference,null,
+            permit.Scope.DispatchId,permit.Signed.Authorization);
+        var plan=new QualityPolicyInputV1("试制受限用途计划","REQUIRED",[binding],terms,rules,null,null,null);
+        var qap=Policies(h,permit.Files,false);
+        var context=await qap.ContextAsync(default);
+        var create=new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,"PLAN","CREATE",new(0,0,context.Catalog),
+            null,null,plan,"选择原签署许可");
+        await qap.CommandAsync(create,default);
+        var draft=await qap.ReadAsync(create.ObjectId,1,null,default);
+        var submit=PolicyChange(draft,"SUBMIT");
+        var receipt=await qap.CommandAsync(submit,default);
+        Assert.Equal("IN_REVIEW",receipt.State);
+        var different=binding with {UseAuthorization=permit.Signed.Authorization! with {Digest=new string('0',64)}};
+        var wrong=create with {ObjectId=Guid.NewGuid(),OperationId=Guid.NewGuid(),Input=plan with {Bindings=[different]}};
+        await qap.CommandAsync(wrong,default);
+        var mismatched=await qap.ValidateAsync(wrong.ObjectId,1,default);
+        Assert.False(mismatched.Complete);
+        Assert.Equal("PURPOSE_UNPROVEN",mismatched.Reason);
+        await PermitOwner(h,permit.Files,permit.Clock).Command(new(Guid.NewGuid(),permit.Scope.DispatchId,3,"SUSPEND","暂停试制许可"),default);
+        var invalid=await qap.ValidateAsync(create.ObjectId,1,default);
+        Assert.False(invalid.Complete);
+        Assert.Equal("PURPOSE_UNPROVEN",invalid.Reason);
+        Assert.Equal(receipt,await qap.OperationAsync(create.ObjectId,1,submit.OperationId,default));
+        Assert.Equal(0,await h.Db.Database.SqlQueryRaw<int>(
+            """SELECT count(*)::int AS "Value" FROM cp6_main_owner_v1.release_reservation_shares""").SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_Frozen_origin_pins_actual_engineering_member_and_independent_quality_document()
     {
-        await using var h=await Seed();
+        await using var h=await SeedPolicy();
         UomProfileRefV1? populationUnit=null;
         var fixture=await BaselineSetup(h,beforeCheck:async()=>
         {
@@ -51,7 +116,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_draft_prepares_without_plan_and_old_packet_cannot_approve_successive_content()
     {
-        await using var h=await Seed();var f=await QualityPolicySetup(h);
+        await using var h=await SeedPolicy();var f=await QualityPolicySetup(h);
         var partial=f.Plan with {Name="待补检验计划",Characteristics=null,ProfessionalTerms=null};
         var policy=await PolicyOpen(f,"POLICY",partial);
         var validation=await f.Author.ValidateAsync(policy.Reference.Id,1,default);
@@ -71,7 +136,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             f.Reviewer.CommandAsync(PolicyChange(review,"APPROVE") with {ReviewPacketId=submitted.Original.Packet!.Id},default))).Message);
         var old=await f.Author.ReadAsync(first.Reference.Id,1,first.Reference.Revision,default);
         Assert.Equal(f.Plan.Name,old.Original.Input.Name);
-        await using var foreign=await Seed();
+        await using var foreign=await SeedForDatabase(h.Db.Database.GetDbConnection().Database);
         var other=(await QualityPolicySetup(foreign)).Author;
         Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
             other.OperationAsync(first.Reference.Id,1,first.Original.OperationId,default))).Status);
@@ -82,7 +147,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [InlineData("EXEMPT")]
     public async Task QualityPolicy_ground_creation_replay_independent_approval_stale_expectation_and_revocation(string mode)
     {
-        await using var h=await Seed();var f=await QualityPolicySetup(h,mode);var doc=f.Professional.Document.Reference;
+        await using var h=await SeedPolicy();var f=await QualityPolicySetup(h,mode);var doc=f.Professional.Document.Reference;
         var decision=new QualityGroundDecisionV1("label-original",mode=="NONE"?"NOT_APPLICABLE":"WAIVED",doc,mode=="EXEMPT"?doc:null);
         var terms=await PublishedQualitySource(h,"QUALITY","QAP-GROUND-BASIS-1",f.Source with {Decisions=[decision],Characteristics=null});
         var input=f.Plan with {Name="专业依据",Mode=mode,ProfessionalTerms=terms,Characteristics=null,Decisions=[decision]};
@@ -106,12 +171,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_competing_activations_leave_one_active_and_revoked_NA_blocks_new_effect()
     {
-        await using var h=await Seed();var f=await QualityPolicySetup(h);
+        await using var h=await SeedPolicy();var f=await QualityPolicySetup(h);
         var plan=await PolicyStep(f.Author,await PolicyApproved(f,"PLAN",f.Plan),"FREEZE");
         var input=f.Plan with {ProfessionalTerms=null,Characteristics=null,Plan=plan.Reference};
         var a=await PolicyApproved(f,"POLICY",input);
         var b=await PolicyApproved(f,"POLICY",input);
-        await using var independent=server.Context(new TenantContext { CurrentTenantId=h.Tenant });
+        await using var independent=server.ContextForDatabase(h.Db.Database.GetDbConnection().Database,new TenantContext { CurrentTenantId=h.Tenant });
         var other=Policies(h with {Db=independent},f.Professional.Files);
         async Task<string> Activate(QualityPolicyOwnerV1 o,QualityPolicyViewV1 row)
         {
@@ -130,7 +195,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_second_binding_rolls_back_and_confirmed_40001_retries_whole_command()
     {
-        var hook=new CommandHook();await using var h=await Seed(hook);var f=await QualityPolicySetup(h);
+        var hook=new CommandHook();await using var h=await SeedPolicy(hook);var f=await QualityPolicySetup(h);
         var first=f.Plan.Bindings.Single();
         var second=first with { TechnicalNaControl=first.TechnicalNaControl! with { Version="2" } };
         var draft=await PolicyOpen(f,"PLAN",f.Plan with {Bindings=[first,second]});
@@ -155,7 +220,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_authorized_HTTP_hidden_objects_and_original_keys_share_identical_bytes()
     {
-        await using var h=await Seed();var f=await QualityPolicySetup(h);
+        await using var h=await SeedPolicy();var f=await QualityPolicySetup(h);
         var binding=f.Plan.Bindings.Single() with { TechnicalNa=null,TechnicalNaControl=null };
         var draft=await PolicyOpen(f,"PLAN",f.Plan with {Bindings=[binding]});
         var settings=await DocumentHostSettings(f.Professional.Files);
@@ -174,11 +239,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var absent=await Get(root+Guid.NewGuid()+"/1");
         var missingKey=await Get(url+"/operations/"+Guid.NewGuid());
         Assert.Equal(HttpStatusCode.NotFound,absent.Status);Assert.Equal(absent.Bytes,missingKey.Bytes);
+        var recoveryTimings=new List<object>();
         async Task BothHidden(string boundary)
         {
-            foreach (var path in new[]{url,url+"/operations/"+draft.Original.OperationId,root+Guid.NewGuid()+"/1"})
+            var unknown=Guid.NewGuid();
+            foreach (var (kind,path) in new[]{("现有对象",url),("现有原键",url+"/operations/"+draft.Original.OperationId),
+                ("缺失原键",url+"/operations/"+unknown),("缺失对象",root+unknown+"/1")})
             {
+                var started=System.Diagnostics.Stopwatch.GetTimestamp();
                 var actual=await Get(path);
+                recoveryTimings.Add(new {boundary,kind,elapsedMilliseconds=System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds});
                 var body=Encoding.UTF8.GetString(actual.Bytes);
                 Assert.True(absent.Status==actual.Status,$"{boundary}，HTTP {(int)actual.Status}，{body[..Math.Min(220,body.Length)]}");
                 Assert.Equal(absent.Bytes,actual.Bytes);
@@ -193,6 +263,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             using var response=await host.Send(request);Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
         }
         var menu=await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey==OperationsOwnerV1.Quality);
+        var enabledMenu=h.Db.Sys_Menus.Where(x=>x.MenuId==menu.MenuId);
+        await enabledMenu.ExecuteUpdateAsync(s=>s.SetProperty(m=>m.Enable,false));
+        try { await BothHidden("质检菜单停用"); }
+        finally { await enabledMenu.ExecuteUpdateAsync(s=>s.SetProperty(m=>m.Enable,menu.Enable)); }
         await h.Db.Sys_RoleActions.Where(x=>x.RoleId==72 && x.MenuId==menu.MenuId && x.ActionCode=="query").ExecuteDeleteAsync();
         await BothHidden("菜单动作撤权");
         await EngineeringAction(h,OperationsOwnerV1.Quality,"query");
@@ -212,6 +286,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();await BothHidden("专业字段撤权");
         await DeviceEvidence("wp09-01-http-hidden.json",new { code=(int)absent.Status,body=Encoding.UTF8.GetString(absent.Bytes),
             absent=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(absent.Bytes)),uppercaseAccepted=true,
-            roleRevoked=true,scopeEmpty=true,sourceActionRevoked=true,fieldRevoked=true });
+            menuDisabled=true,roleRevoked=true,scopeEmpty=true,sourceActionRevoked=true,fieldRevoked=true,recoveryTimings });
     }
 }

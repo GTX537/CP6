@@ -31,6 +31,11 @@ const saved=()=>JSON.parse(sessionStorage.getItem('cp6-quality-policy-originals-
 async function open(){view=mount(View,{props:{inspection}});await flushPromises();await field('独立质量规格').find('select').setValue('0');await flushPromises()}
 async function fill(label='本轮计划'){await field('名称').find('input').setValue(label);await field('专业批准原件').find('select').setValue(0);await field('操作原因').find('input').setValue('核对专业原件')}
 const success=(c:PolicyCommand)=>ok({operationId:c.operationId.toUpperCase(),action:c.action,reference:{...parent.reference,id:c.objectId.toUpperCase(),version:c.version},state:'DRAFT',catalog:3})
+function savedCommand(index: number): PolicyCommand {
+  const command = api.save.mock.calls[index]?.[0]
+  if (!command) throw Error(`缺少第 ${index + 1} 次策略提交`)
+  return command as PolicyCommand
+}
 const failure=(status:number,message:string)=>({response:{status,data:{message}}})
 beforeEach(()=>{
   vi.resetAllMocks();localStorage.clear();sessionStorage.clear();localStorage.setItem(AUTH_EPOCH,'身份一')
@@ -52,15 +57,15 @@ it('已保存版本预检显示准确原因，保留原草稿且不提交命令'
 it('实际新建、关闭、选中旧版和后继按钮使旧提交键失效，确认回滚仍能原键同体重试',async()=>{
   await open();await click('新建检验计划');await fill()
   api.save.mockRejectedValueOnce(failure(503,'TECHNICAL_RETRY'))
-  await click('保存新版本');const first=api.save.mock.calls[0][0]
+  await click('保存新版本');const first=savedCommand(0)
   expect(saved()[0].intent.command).toEqual(first);expect(view.text()).toContain('事务已回滚')
-  await click('按原键及原正文重试');expect(api.save.mock.calls[1][0]).toEqual(first);expect(saved()).toEqual([])
+  await click('按原键及原正文重试');expect(savedCommand(1)).toEqual(first);expect(saved()).toEqual([])
   await field('独立质量规格').find('select').setValue('0');await flushPromises()
   await click('新建检验计划');await fill();api.save.mockRejectedValueOnce(failure(422,'MANDATORY_NOT_WAIVABLE'))
-  await click('保存新版本');expect(api.save.mock.calls[2][0].operationId).not.toBe(first.operationId)
+  await click('保存新版本');expect(savedCommand(2).operationId).not.toBe(first.operationId)
   expect(view.text()).toContain('不可豁免');expect(saved()).toEqual([])
   await click('关闭编辑');await click('已批准的旧计划');await click('新建后继版本');await fill('后继')
-  await click('保存新版本');const last=api.save.mock.calls[3][0];expect(last.version).toBe(2);expect(last.previous).toEqual(parent.reference)
+  await click('保存新版本');const last=savedCommand(3);expect(last.version).toBe(2);expect(last.previous).toEqual(parent.reference)
   expect(last.operationId).not.toBe(first.operationId)
 })
 
@@ -78,12 +83,47 @@ it('迟到失败不能覆盖切换后的编辑器，换身份会清除原正文'
 
 it('未知提交只查原键、回执须匹配对象，成功支持大写 UUID',async()=>{
   await open();await click('新建检验计划');await fill();api.save.mockRejectedValueOnce(failure(503,'OPERATIONS_OUTCOME_UNKNOWN'))
-  await click('保存新版本');const c=api.save.mock.calls[0][0]
+  await click('保存新版本');const c=savedCommand(0)
   api.operation.mockResolvedValueOnce(ok({...success(c).data,reference:{...parent.reference,id:crypto.randomUUID()}}))
   await click('查询原操作');expect(saved()).toHaveLength(1);expect(view.text()).toContain('与本次提交不符')
   api.operation.mockResolvedValueOnce(success(c));await click('查询原操作')
-  expect(saved()).toEqual([]);expect(api.save).toHaveBeenCalledTimes(1);expect(api.operation.mock.calls[1][0]).toEqual(c)
+  expect(saved()).toEqual([]);expect(api.save).toHaveBeenCalledTimes(1);expect(api.operation).toHaveBeenNthCalledWith(2,c)
   expect(policyUuid('{'+id.toUpperCase()+'}')).toBe(policyUuid(id));expect(policyUuid(id.replace('-','--'))).toBe('')
+})
+
+it('编制后继时保留多项准确绑定、原冻结和已签用途许可', async () => {
+  const signed = { owner: 'REL', id, version: '3', digest: hash }
+  const first = { ...binding, baseline: { ...ref, owner: 'ENG' }, dispatchId: id, useAuthorization: signed }
+  const bindings = [first, { ...first, scope: { ...scope, minimum: '21', maximum: '30' } }]
+  api.catalog.mockResolvedValue(ok([{ ...parent, original: { ...parent.original,
+    input: { ...parent.original.input, bindings } } }]))
+  await open()
+  await click('已批准的旧计划')
+  await click('新建后继版本')
+  await field('名称').find('input').setValue('沿用准确用途的后继')
+  await field('操作原因').find('input').setValue('仅变更名称')
+  await click('保存新版本')
+  expect(savedCommand(0).input?.bindings).toEqual(bindings)
+})
+
+it('原键查询已确认时，原提交迟到的回滚错误不会重建恢复记录', async () => {
+  await open()
+  await click('新建检验计划')
+  await fill()
+  let rejectOriginal!: (e: unknown) => void
+  api.save.mockImplementationOnce(() => new Promise((_, reject) => { rejectOriginal = reject }))
+  await click('保存新版本')
+  const original = savedCommand(0)
+  expect(saved()).toHaveLength(1)
+  await click('新建豁免依据')
+  api.operation.mockResolvedValueOnce(success(original))
+  await click('查询原操作')
+  expect(saved()).toEqual([])
+  rejectOriginal(failure(503, 'TECHNICAL_RETRY'))
+  await flushPromises()
+  expect(saved()).toEqual([])
+  expect(view.text()).not.toContain('事务已回滚')
+  expect(api.save).toHaveBeenCalledTimes(1)
 })
 
 it('第二次工单读取先返回时拒收旧工单的迟到成功',async()=>{

@@ -4,7 +4,7 @@ import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyConte
 
 const storageKey = 'cp6-quality-policy-originals-v1'
 type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string }
-type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent }
+type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent; attempt?: string }
 export const policyUuid = (value: string) => {
   const raw = String(value ?? '').trim()
   const plain = raw.match(/^\{([^{}]+)\}$|^\(([^()]+)\)$/)
@@ -23,9 +23,12 @@ function records(): Saved[] {
   sessionStorage.setItem(storageKey, JSON.stringify(current))
   return current
 }
+function sameOriginal(a: Saved, b: Saved) {
+  return a.stamp === b.stamp && a.scope === b.scope && equalId(a.intent.command.operationId, b.intent.command.operationId)
+}
 function persist(s: Saved, remove = false) {
   if (s.stamp !== identityStamp()) return
-  const others = records().filter(v => v.scope !== s.scope || !equalId(v.intent.command.operationId, s.intent.command.operationId))
+  const others = records().filter(v => !sameOriginal(v, s))
   sessionStorage.setItem(storageKey, JSON.stringify(remove ? others : [...others, s]))
 }
 export function policyError(e: unknown): string {
@@ -52,8 +55,11 @@ export function useQualityPolicyRecovery() {
   async function execute(s: Saved, lookup: boolean) {
     if (!context || s.stamp !== identityStamp() || s.scope !== scopeId(context) || busy.value) return
     const token = capture(), intent = s.intent
+    const active: Saved = { ...s, retry: lookup && s.retry, attempt: crypto.randomUUID() }
+    persist(active)
+    const ownsAttempt = () => active.stamp === identityStamp() &&
+      records().some(row => sameOriginal(row, active) && row.attempt === active.attempt)
     busy.value = true; error.value = ''
-    if (!lookup) { s.retry = false; persist(s) }
     let receipt: PolicyReceipt | InspectionReceipt
     try {
       if (intent.type === 'policy') {
@@ -70,15 +76,17 @@ export function useQualityPolicyRecovery() {
             !r.resolution?.policy || !equalRef(r.resolution.policy, c.policy)) throw Error('QAP_RESPONSE_MISMATCH')
         receipt = r
       }
-      persist(s, true)
+      if (!ownsAttempt()) return
+      persist(active, true)
       if (!current(token)) return
       draftKey = ''; draftBody = ''
       return receipt
     } catch (e) {
+      if (!ownsAttempt()) return
       const code = policyError(e)
       const status = (e as { response?: { status?: number } })?.response?.status
-      if (!lookup && code === 'TECHNICAL_RETRY') { s.retry = true; persist(s) }
-      else if (!lookup && code !== 'SAME_KEY_DIFFERENT_PAYLOAD' && status && [400,403,404,409,410,412,422].includes(status)) persist(s, true)
+      if (!lookup && code === 'TECHNICAL_RETRY') persist({ ...active, retry: true })
+      else if (!lookup && code !== 'SAME_KEY_DIFFERENT_PAYLOAD' && status && [400,403,404,409,410,412,422].includes(status)) persist(active, true)
       if (current(token)) error.value = lookup && status === 404 ? 'QAP_ORIGINAL_UNCONFIRMED' : code
     } finally { if (current(token)) { busy.value = false; refresh() } }
   }
@@ -91,9 +99,11 @@ export function useQualityPolicyRecovery() {
     return execute(s, false)
   }
   function recover(s: Saved, retry: boolean) {
-    if (retry && !s.retry) return
-    replaceDraft('original/' + policyUuid(s.intent.command.operationId))
-    return execute(s, !retry)
+    if (!context || s.stamp !== identityStamp() || s.scope !== scopeId(context)) return
+    const original = records().find(row => sameOriginal(row, s))
+    if (!original || JSON.stringify(original.intent) !== JSON.stringify(s.intent) || retry && !original.retry) return
+    replaceDraft('original/' + policyUuid(original.intent.command.operationId))
+    return execute(original, !retry)
   }
   return { error, busy, pending, capture, current, configure, clearContext, replaceDraft, operation, submit, recover, refresh }
 }

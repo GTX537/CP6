@@ -144,7 +144,7 @@ public sealed class QualityPolicyLifecycleV1 : Migration
         INSERT INTO public."Sys_MenuAction"("Id","MenuId","ActionCode","ActionName","Sort","TenantId","CreateDate")
         SELECT gen_random_uuid(),m."MenuId",a.code,a.name,a.sort,t."Id",LOCALTIMESTAMP
         FROM public."Sys_Menus" m CROSS JOIN public."Sys_Tenants" t
-        CROSS JOIN (VALUES ('policy-draft','编制检验计划与策略',20),('plan-approve','批准检验计划',21),
+        CROSS JOIN (VALUES ('query','读取质检单与策略',19),('policy-draft','编制检验计划与策略',20),('plan-approve','批准检验计划',21),
             ('ground-approve','批准质量豁免依据',22),('policy-approve','批准检验策略',23),('policy-control','控制检验策略版本',24)) a(code,name,sort)
         WHERE m."MenuKey"='mes-quality-inspection' AND NOT EXISTS (SELECT FROM public."Sys_MenuAction" x
             WHERE x."TenantId"=t."Id" AND x."MenuId"=m."MenuId" AND x."ActionCode"=a.code);

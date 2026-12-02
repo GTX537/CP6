@@ -92,7 +92,7 @@ import { useTOr } from '@/i18n/tOr'
 import { qualityApi, type QualityView } from '@/api/mes/qualitySpecification'
 import { baselineApi, type BaselineView } from '@/api/plm/engineeringBaselines'
 import { uomApi, type UomVersion } from '@/api/erp/uomProfiles'
-import { policyApi, type PolicyContext, type PolicyKind, type PolicyMode, type PolicyView, type PolicyInput, type PolicyRef, type PolicyCommand, type SourceOption, type Preview, type Binding } from '@/api/mes/qualityPolicy'
+import { policyApi, type PolicyContext, type PolicyKind, type PolicyMode, type PolicyView, type PolicyInput, type PolicyCommand, type SourceOption, type Preview, type Binding } from '@/api/mes/qualityPolicy'
 import { policyError, policyUuid, useQualityPolicyRecovery } from '@/auth/qualityPolicyRecovery'
 import type { QualityInspectionDto } from '@/types/mes/mes'
 const props=defineProps<{ inspection: QualityInspectionDto }>()
@@ -123,18 +123,18 @@ const messages: Record<string,string> = {
 const explain=(code:string) => tr('quality.policy.'+code,messages[code] || tr('请按返回原因核对输入与当前权限。')+' '+code)
 const kinds:PolicyKind[]=['PLAN','GROUND','POLICY']
 const labels={ PLAN:'新建检验计划',GROUND:'新建豁免依据',POLICY:'新建检验策略' },names={ PLAN:'计划',GROUND:'依据',POLICY:'策略' }
-const actionNames:Record<string,string>={ CREATE:'保存新版本',REVISE:'保存修订',SUBMIT:'送审',APPROVE:'独立批准',RETURN:'退回',FREEZE:'冻结',ACTIVATE:'启用',SUSPEND:'暂停',RESUME:'恢复',WITHDRAW:'撤回' }
+const actionNames={ CREATE:'保存新版本',REVISE:'保存修订',SUBMIT:'送审',APPROVE:'独立批准',RETURN:'退回',FREEZE:'冻结',ACTIVATE:'启用',SUSPEND:'暂停',RESUME:'恢复',WITHDRAW:'撤回' }
 const states:Record<string,string>={ DRAFT:'草稿',IN_REVIEW:'评审中',RETURNED:'已退回',APPROVED:'已批准',FROZEN:'已冻结',ACTIVE:'已启用',SUSPENDED:'已暂停',WITHDRAWN:'已撤回' }
 const stateLabel=(s:string)=>tr(states[s] || s)
 const context=ref<PolicyContext>(),specs=ref<QualityView[]>([]),specIndex=ref(-1),options=ref<SourceOption[]>([]),rows=ref<PolicyView[]>([]),baselines=ref<BaselineView[]>([])
-const selectedSpec=computed(()=>specs.value[specIndex.value]),selected=ref<PolicyView>(),previous=ref<PolicyRef>(),preview=ref<Preview>(),issue=ref('')
+const selectedSpec=computed(()=>specs.value[specIndex.value]),selected=ref<PolicyView>(),previous=ref<PolicyView>(),preview=ref<Preview>(),issue=ref('')
 const units=ref<UomVersion[]>([]),unitIndex=ref(-1),purpose=ref(''),from=ref(''),until=ref('')
 const kind=ref<PolicyKind>('PLAN'),mode=ref<PolicyMode>('REQUIRED'),name=ref(''),reason=ref(''),technicalKey=ref(''),termIndex=ref(-1),linkIndex=ref(-1),editor=ref(false),objectId=ref('')
 const editable=computed(()=>!selected.value || ['DRAFT','RETURNED'].includes(selected.value.original.state))
 const technical=computed(()=>options.value.filter(o=>o.schema==='QAP-REQ-TECHNICAL-NA-1'))
 const terms=computed(()=>options.value.filter(o=>o.schema===(kind.value==='PLAN'?'QAP-STANDARD-1':'QAP-GROUND-BASIS-1')))
 const linkable=computed(()=>rows.value.filter(r=>r.original.input.mode===mode.value && r.original.state===(mode.value==='REQUIRED'?'FROZEN':'APPROVED') && r.original.kind===(mode.value==='REQUIRED'?'PLAN':'GROUND')))
-const actions=computed(()=>{
+const actions=computed<(keyof typeof actionNames)[]>(()=>{
   const s=selected.value?.original.state,k=kind.value
   if(!s)return ['CREATE']
   if(s==='DRAFT'||s==='RETURNED')return k==='GROUND'?['REVISE','APPROVE']:['REVISE','SUBMIT']
@@ -154,7 +154,7 @@ function selectRow(row:PolicyView){
   const link=input.plan || input.ground;linkIndex.value=rows.value.findIndex(r=>link && r.reference.version===link.version && r.reference.digest===link.digest && policyUuid(r.reference.id)===policyUuid(link.id))
   invalidate(row.original.kind+'/'+policyUuid(row.reference.id)+'/'+row.reference.version)
 }
-function successor(){const old=selected.value;if(!old)return;selectRow(old);selected.value=undefined;previous.value=old.reference;invalidate('successor/'+policyUuid(old.reference.id))}
+function successor(){const old=selected.value;if(!old)return;selectRow(old);selected.value=undefined;previous.value=old;invalidate('successor/'+policyUuid(old.reference.id))}
 watch([mode,name,reason,technicalKey,termIndex,linkIndex,unitIndex,purpose,from,until],()=>invalidate(kind.value+'/'+policyUuid(objectId.value)),{flush:'sync'})
 watch(()=>props.inspection,()=>{preview.value=undefined;invalidate('inspection/'+props.inspection.workOrderNo)},{deep:true,flush:'sync'})
 async function read<T>(request:()=>Promise<{data:T}>,apply:(v:T)=>void){
@@ -172,24 +172,36 @@ async function loadBaselines(){invalidate('baselines/'+policyUuid(objectId.value
 async function loadUnits(){invalidate('units/'+policyUuid(objectId.value));await read(()=>uomApi.list(),v=>{units.value=v.filter(u=>u.isCurrent && u.profile.enabled)})}
 function buildInput():PolicyInput {
   const spec=selectedSpec.value!,term=options.value[termIndex.value],link=rows.value[linkIndex.value]
+  const origin = (selected.value ?? previous.value)?.original.input
+  const first = origin?.bindings[0]
+  const priorTechnical = first?.technicalNa ?? first?.baseline
+  const keepTechnical = !technicalKey.value ? !priorTechnical : !!priorTechnical && policyUuid(priorTechnical.id) === policyUuid(technicalKey.value)
+  const base = baselines.value.find(b => policyUuid(b.reference.id) === policyUuid(technicalKey.value))
+  const na = technical.value.find(o => policyUuid(o.reference.id) === policyUuid(technicalKey.value))
+  const evidence = first && keepTechnical
+    ? { baseline: first.baseline, technicalNa: first.technicalNa, technicalNaControl: first.technicalNaControl,
+        dispatchId: first.dispatchId, useAuthorization: first.useAuthorization }
+    : { baseline: base?.reference ?? null, technicalNa: na?.reference ?? null, technicalNaControl: na?.control ?? null,
+        dispatchId: null, useAuthorization: null }
+  const oldTerms = origin?.professionalTerms
+  const keepTerms = !term || oldTerms && oldTerms.owner === term.reference.owner && oldTerms.version === term.reference.version &&
+    oldTerms.digest === term.reference.digest && policyUuid(oldTerms.id) === policyUuid(term.reference.id)
   let bindings:Binding[]
   if(kind.value==='POLICY' && link){if(!linkable.value.includes(link))throw Error(mode.value==='REQUIRED'?'PLAN_MISSING':'GROUND_MISSING');bindings=link.original.input.bindings}
-  else if(term){
-    const base=baselines.value.find(b=>policyUuid(b.reference.id)===policyUuid(technicalKey.value))
-    const na=technical.value.find(o=>policyUuid(o.reference.id)===policyUuid(technicalKey.value))
-    bindings=[{scope:term.original.authorizedScope,specification:spec.version.reference,specificationControl:spec.controlReference,
-      baseline:base?.reference || null,technicalNa:na?.reference || null,technicalNaControl:na?.control || null,dispatchId:null,useAuthorization:null}]
-  }else if(selected.value){bindings=selected.value.original.input.bindings}
-  else {
+  else if (origin && first && keepTechnical && keepTerms) bindings = origin.bindings
+  else if (term) {
+    bindings = [{ scope: term.original.authorizedScope, specification: spec.version.reference, specificationControl: spec.controlReference,
+      ...evidence }, ...(origin?.bindings.slice(1) ?? [])]
+  } else if (origin && first) {
+    bindings = [{ ...first, ...evidence }, ...origin.bindings.slice(1)]
+  } else {
     const u=units.value[unitIndex.value],s=spec.version.body
     const sourceKinds:Record<string,string>={IQC:'PURCHASE_RECEIPT',IPQC:'OPERATION',FQC:'OUTPUT',TRIAL_INSPECTION:'TRIAL_OUTPUT'}
-    if(!u || !purpose.value || !from.value || !until.value)throw Error('QAP_INPUT_INVALID')
-    const na=technical.value.find(o=>policyUuid(o.reference.id)===policyUuid(technicalKey.value))
-    const base=baselines.value.find(b=>policyUuid(b.reference.id)===policyUuid(technicalKey.value))
-    bindings=[{scope:{product:s.product,site:s.site,stage:s.stage,sourceKind:sourceKinds[s.stage],purpose:purpose.value,populationUnit:u.reference,
+    const sourceKind=sourceKinds[s.stage]
+    if(!sourceKind || !u || !purpose.value || !from.value || !until.value)throw Error('QAP_INPUT_INVALID')
+    bindings=[{scope:{product:s.product,site:s.site,stage:s.stage,sourceKind,purpose:purpose.value,populationUnit:u.reference,
       minimum:'0',maximum:null,from:new Date(from.value).toISOString(),until:new Date(until.value).toISOString(),supplier:null,supplierNotApplicable:null},
-      specification:spec.version.reference,specificationControl:spec.controlReference,baseline:base?.reference || null,technicalNa:na?.reference || null,
-      technicalNaControl:na?.control || null,dispatchId:null,useAuthorization:null}]
+      specification:spec.version.reference,specificationControl:spec.controlReference,...evidence}]
   }
   if(!name.value.trim())throw Error('QAP_INPUT_INVALID')
   return {name:name.value,mode:mode.value,bindings,professionalTerms:kind.value==='POLICY'?null:term?.reference || null,
@@ -199,7 +211,7 @@ function buildInput():PolicyInput {
 async function submit(action:string){
   issue.value='';if(!context.value||!reason.value.trim()){issue.value='QAP_INPUT_INVALID';return}
   try{
-    const r=selected.value,p=previous.value
+    const r=selected.value,p=previous.value?.reference
     const body:Omit<PolicyCommand,'operationId'>={kind:kind.value,objectId:objectId.value,version:r?.reference.version || (p?.version || 0)+1,action,
       expected:r?.expected || {draft:0,control:0,catalog:context.value.catalog},previous:p || null,
       reviewPacketId:action==='RETURN'||action==='APPROVE'?r?.original.packet?.id || null:null,
