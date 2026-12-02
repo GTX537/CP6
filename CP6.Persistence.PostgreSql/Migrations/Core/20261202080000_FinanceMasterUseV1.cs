@@ -175,15 +175,38 @@ public sealed class FinanceMasterUseV1 : Migration
                 AND p.oid<>current_user::regrole LOOP
                 EXECUTE format('REVOKE ALL ON FUNCTION cp6_fin_gl_v1.pin_center_source(uuid,uuid,text,uuid),cp6_fin_gl_v1.pin_use_scope(uuid,uuid) FROM %I',r.rolname);
             END LOOP;
-            FOR r IN SELECT oid,rolname,
-                has_schema_privilege(oid,'cp6_main_owner_v1','USAGE')
-                    AND has_table_privilege(oid,'cp6_main_owner_v1.operations','SELECT') AS original_reader,
-                has_table_privilege(oid,'cp6_main_owner_v1.operations','INSERT') AS original_writer,
-                has_schema_privilege(oid,'public','USAGE')
-                    AND has_table_privilege(oid,'public."Fin_GlAccount"','SELECT') AS legacy_reader
-                FROM pg_catalog.pg_roles WHERE NOT rolsuper AND oid<>current_user::regrole
-                AND rolname NOT LIKE 'pg\_%' AND has_schema_privilege(oid,'cp6_fin_gl_v1','USAGE')
-                AND has_table_privilege(oid,'cp6_fin_gl_v1.versions','SELECT') LOOP
+            -- 模式和来源表须直接授权给同一角色。新授权留在该角色上，成员资格由 PostgreSQL 维护。
+            FOR r IN
+                WITH table_acl AS (
+                    SELECT a.grantee,
+                        array_agg(c.oid) FILTER (WHERE a.privilege_type='SELECT') AS readable,
+                        array_agg(c.oid) FILTER (WHERE a.privilege_type='INSERT') AS writable
+                    FROM pg_catalog.pg_class c
+                    CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(c.relacl,pg_catalog.acldefault('r',c.relowner))) a
+                    WHERE c.oid IN ('cp6_fin_gl_v1.versions'::regclass,'cp6_main_owner_v1.operations'::regclass,
+                                    'cp6_fin_gl_v1.center_sources'::regclass,'public."Fin_GlAccount"'::regclass)
+                      AND a.privilege_type IN ('SELECT','INSERT')
+                    GROUP BY a.grantee
+                ), schema_acl AS (
+                    SELECT a.grantee,array_agg(n.oid) AS usable
+                    FROM pg_catalog.pg_namespace n
+                    CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(n.nspacl,pg_catalog.acldefault('n',n.nspowner))) a
+                    WHERE n.nspname IN ('cp6_fin_gl_v1','cp6_main_owner_v1','public') AND a.privilege_type='USAGE'
+                    GROUP BY a.grantee
+                )
+                SELECT p.rolname,
+                    'cp6_main_owner_v1'::regnamespace=ANY(s.usable)
+                        AND 'cp6_main_owner_v1.operations'::regclass=ANY(t.readable) AS original_reader,
+                    'cp6_main_owner_v1.operations'::regclass=ANY(t.writable) AS original_writer,
+                    'public'::regnamespace=ANY(s.usable)
+                        AND 'public."Fin_GlAccount"'::regclass=ANY(t.readable) AS legacy_reader,
+                    'cp6_fin_gl_v1.versions'::regclass=ANY(t.writable) AS version_writer,
+                    'cp6_fin_gl_v1.center_sources'::regclass=ANY(t.readable) AS center_reader
+                FROM table_acl t JOIN schema_acl s USING (grantee)
+                JOIN pg_catalog.pg_roles p ON p.oid=t.grantee
+                WHERE NOT p.rolsuper AND p.oid<>current_user::regrole AND p.rolname NOT LIKE 'pg\_%'
+                  AND 'cp6_fin_gl_v1'::regnamespace=ANY(s.usable) AND 'cp6_fin_gl_v1.versions'::regclass=ANY(t.readable)
+            LOOP
                 -- 采用历史与原键重放沿用业务 journal 的原件读权，证据证明及版本明细只由参加者写入。
                 IF r.original_reader THEN
                     EXECUTE format('GRANT SELECT ON cp6_fin_gl_v1.use_registrations,cp6_fin_gl_v1.use_intents,
@@ -192,7 +215,7 @@ public sealed class FinanceMasterUseV1 : Migration
                     IF r.original_writer THEN
                         EXECUTE format('GRANT INSERT ON cp6_fin_gl_v1.use_intents,cp6_fin_gl_v1.use_proofs,
                             cp6_fin_gl_v1.use_receipts,cp6_fin_gl_v1.use_versions,cp6_fin_gl_v1.use_results TO %I',r.rolname);
-                        IF has_table_privilege(r.oid,'cp6_fin_gl_v1.center_sources','SELECT') THEN
+                        IF r.center_reader THEN
                             EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_fin_gl_v1.pin_center_source(uuid,uuid,text,uuid) TO %I',r.rolname);
                         END IF;
                     END IF;
@@ -200,7 +223,7 @@ public sealed class FinanceMasterUseV1 : Migration
                 -- 旧科目选择只读范围决定。模板导入者可写加密原件，运行登录无需读出快照。
                 IF r.legacy_reader THEN
                     EXECUTE format('GRANT SELECT ON cp6_fin_gl_v1.legacy_gl_decisions TO %I',r.rolname);
-                    IF r.original_reader AND r.original_writer AND has_table_privilege(r.oid,'cp6_fin_gl_v1.versions','INSERT') THEN
+                    IF r.original_reader AND r.original_writer AND r.version_writer THEN
                         EXECUTE format('GRANT INSERT ON cp6_fin_gl_v1.legacy_gl_candidates TO %I',r.rolname);
                     END IF;
                 END IF;

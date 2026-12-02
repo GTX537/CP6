@@ -1,5 +1,25 @@
 # WP11-04　FM15 同事务采用与旧资料绑定
 
+## R2 迁移授权与角色组
+
+DEV-2 从 R1 候选 `0522c4327b6a5f6e884a149785d22c8294b32588` 接续。总控发现，从不同角色组分别取得版本和业务原件读权的成员，在退出业务读组后仍能读取四张采用历史表。R2 要求由同一 ACL 受授角色直接持有一项授权所需的全部前提，组成员通过 PostgreSQL 成员资格取得和失去权限。[总控 R1 窄复核](<D:/CP6-test-artifacts/WP11-04/coord-verify-r1-20261202T123941Z/RECEIPT.md>)
+
+| 迁移授权 | 同一角色须直接持有的权限 |
+|---|---|
+| 四张历史表 SELECT、`pin_use_scope` EXECUTE | 财务模式 USAGE、`versions` SELECT、业务原件模式 USAGE 及 `operations` SELECT。 |
+| 五张采用表 INSERT、`pin_center_source` EXECUTE | 五表 INSERT 在历史读取条件上另需 `operations` INSERT。固定中心来源的函数另需 `center_sources` SELECT。 |
+| 旧科目决定 SELECT、候选快照 INSERT | 读决定需财务模式 USAGE、`versions` SELECT、public 模式 USAGE 及 `Fin_GlAccount` SELECT。写候选同时满足读决定、五表写入及 `versions` INSERT。 |
+
+迁移分别展开四张来源表与三个模式的 ACL，按受授角色 OID 匹配。新增 PG 用例以两个独立登录核验写组采用和读组退休历史，另覆盖表权与模式权来自不同组、写入前提部分继承及撤回两种合格组的成员资格。[授权来源与授予分支](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261202080000_FinanceMasterUseV1.cs) · [角色继承回归](../../../../CP6.Tests/Erp/FinanceMasterUseGrantPostgreSqlTests.cs)
+
+总控权限矩阵探针与窄复核原件逐字节一致，SHA-256 为 `01240f7566f847fbba94584ac3537a270bb9e03b20b3c387746201946dbb8039`。分组成员在迁移后仍能使用两份原有读权，九张新表的 SELECT 均为 false。撤去业务读组后，版本读权为 true，业务原件读权为 false，九表仍全部拒读。模拟默认授权组和 PUBLIC 在新表上的残留均为零。旧请求、业务原结果、冻结税行的三份 SHA-256 前后逐一相等，独立探针另外比对了原结果、冻结税行及撤回写权前后的历史响应。[权限矩阵](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/migration-role-catalog.json>) · [三份原件摘要](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/r2-backend-wp11-04-r1-migration-grants.json>) · [独立原件比对](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/probe-legacy.json>)
+
+首轮源码树 `62a74b2a5a4494b9d40b038b93796ba3e5a1876c` 执行 85 项，84 通过，1 失败，0 跳过。新增用例在登录后的 IAM 只读断言处中断。旧夹具从登录撤回登录触发器的临时写权，模拟角色把该写权配在组上。复验树 `089a178f1803610ff815ee1846eab0b454c179bf` 仅在该用例增加三行，把该项临时写权配给登录，沿用原来的撤权与只读断言。两次使用同一份产品迁移。[首轮 TRX](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/r2-backend.trx>) · SHA-256 `dee3e812c82e8a192e0deb18b72f7242917131e81385543baa8d4980442134dd`。
+
+受影响用例单独复验 1/1 通过，0 跳过。写组成员经 AP 专业草稿入口提交 65 行，原键记录的批长为 64、1。税码退休后，独立读组登录按原业务键、发票及主体重算的两份摘要与发票回执逐一相等。撤回合格组成员资格后，读写成员再次实际读取九表均获 42501。九表及五个函数上 PUBLIC 和三个纯成员的直接 ACL 合计为零。主线前滚的最小财务登录、直接持权组的读写成员都保有用例所需权限。[单项复验 TRX](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/r2-recheck.trx>) · SHA-256 `bdeef551f2e08d31481060eefd3a2683a36f2a16e782fb646638a1562a21e0f6` · [成员登录及回执摘要](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/r2-recheck-wp11-04-r2-role-inheritance.json>)
+
+去重共 85 项通过。本卡定向 PG 16 项（含迁移前后三摘要），总控原样授权矩阵及独立摘要探针各 1 项，AP 28 项，AR 39 项。84 项沿用首轮结果，其产品代码及对应测试源码均与复验树相同。两轮均在本地 PostgreSQL 18.6 用模拟数据前滚，端口分别为 55476、55477。两个实例均已停机，已核查监听和进程并回收本轮 C 盘临时目录。前端沿用 R1 定向 Vitest 的 30/30，本轮按卡免跑。原 AC 与附录的 395 行映射逐行一致，46 条 AC 和 162 个附录案例待接续。[分组与源码树核对](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/checks-r2.json>) · [前置、范围及出口核对](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/source-review-r2.json>) · [资源回收](<D:/CP6-test-artifacts/WP11-04/exec-20261202T134243Z-r2/cleanup.json>)
+
 ## R1 总控复核返工及复验
 
 在本地 `codex/wp11-04@e5ee488cf387c9a0a23aa474ce36e77d61de8f0f` 上恢复 DEV-2，由 CP6-EXEC 执行。R1 产品验证源码树为 `d6c9e7ee3ee6456efe32dfc34a072eb9d0ab3fb7`，主线对照为 `2edd93341bfacbf9b8fb9d2e87d31873b68cf9f2`，树 `03eab8d93363d8d916b3706a38ccaccf6ea5f44e`。原 AC 剩余出口沿用本报告逐项台账。总控初轮结论和初轮执行方原件继续保留。[总控初轮复核](<D:/CP6-test-artifacts/WP11-04/coord-verify-20261202T110338Z/RECEIPT.md>)
@@ -60,7 +80,7 @@ Main，L 卡，FIN-MASTER-01。派工卡指定的基线为 `2edd93341bfacbf9b8fb
 6. [HTTP 控制器](../../../../CP6.WebApi/Controllers/Fin/FrozenTaxInvoiceControllerV1.cs) 第 18、42、46 行。既有 `POST /api/fin/{ap|ar}/invoice/professional-drafts` 仅在当前账套登记对应 AP 或 AR 消费者后接收 `businessEffectKey`。未登记时出现该字段会返回原封闭 DTO 的 400，旧请求沿用原响应。既有 `GET …/commands/{operation}` 读取冻结税额。新增 `GET …/commands/{operation}/master-uses` 只回本税票的 HISTORY_ONLY、原准确版本和两个 false 许可标记。两种票共用 `VisibleInvoice` 和 `RequireInvoiceRead`，校验租户、当前账套、主体、菜单／动作、原件字段及实际业务对象。新读路由的不可读与缺失为同体 404。没有新增权限反射豁免。注册前原路由沿用旧取数、权限和响应，旧原件保持原字节且不会生成 Use 历史。
 7. 科目原有 `POST …/templates/preview` 和 `POST …/commands` 的 import-template，沿用独立模板写权、scope revision、原 previewId 和原操作键。新预览记录原 SQL 行（含 xmin、空值及审计字段）的摘要与账套决定。已明确分配给同方案其他账套的旧科目从列表隐藏，按身份指定的预览返回 404。导入在 X 事务内复读。升级前不含完整来源的未执行旧预览须刷新，已提交的命令仍按原键读取。旧来源原件按租户／账套／来源分别保护。候选草稿有本次新建的技术标识。原行中的未知生效版本、专业批准、采用及账套决定均保持未知。独立发布后才会产生新的专业事实。[旧行与应用](../../../../CP6.Core/Services/Fin/GlAccountWorkflowOwnerV1.Templates.cs) 第 125、164 行。
 8. 科目页面的草稿失效入口为切换账套／身份／权限、刷新、转到其他根、打开／关闭新建／修订／后继编辑器、修改科目及父级或币种、切换动作及原因／发布预览、打开／关闭模板、切换模板来源／日期／旧行选择和替换预览。一个同步深度监听在 store 统一使这些旧提交失效。只有原表单匹配才关闭。空白页按原成功回执重新打开准确的根，读取期间发生的后续编辑会保留。已知回滚可重用原键原体或解除后编辑换键。同一身份其他范围的记录不可查询，身份不同会移除旧恢复记录。拒绝原因经 i18n 展示。[恢复状态](../../../../cp6.web/src/auth/glAccountRecovery.ts) 第 25、33 行。专业资料页增加的入口是税票历史读取。更新票种或原键同步作废旧请求。当前请求、票种、会话读权和规范化 UUID 一致才接收结果或拒因。
-9. 核对全部科目旧 writer。GlAccountController 的新增、修改、停用、模板导入经 [服务](../../../../CP6.Core/Services/Fin/GlAccountService.cs) 第 37、60、91、100 行已有的登记门。A3AccountSeed、FinCoaBackfillSeed 保留未登记科目方案的原种子逻辑。已登记方案的直接 INSERT／UPDATE／DELETE 和 TRUNCATE 均已有数据库保护。[已有迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261119144500_GlAccountVersionWorkflowV1.cs) 第 227、241 行。新 [PostgreSQL 迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261202080000_FinanceMasterUseV1.cs) 增加账套写水位、实际 xid 图和业务原件外键。采用方运行登录按既有业务 journal 的原件读权获得历史所需表的 SELECT。业务 journal 有 INSERT 权时才授予五张采用表 INSERT。运行登录对来源只读，精确来源固定函数采用限定模式和固定 search_path，PUBLIC 无调用权。
+9. 核对全部科目旧 writer。GlAccountController 的新增、修改、停用、模板导入经 [服务](../../../../CP6.Core/Services/Fin/GlAccountService.cs) 第 37、60、91、100 行已有的登记门。A3AccountSeed、FinCoaBackfillSeed 保留未登记科目方案的原种子逻辑。已登记方案的直接 INSERT／UPDATE／DELETE 和 TRUNCATE 均已有数据库保护。[已有迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261119144500_GlAccountVersionWorkflowV1.cs) 第 227、241 行。新 [PostgreSQL 迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261202080000_FinanceMasterUseV1.cs) 增加账套写水位、实际 xid 图和业务原件外键。直接持有版本与业务 journal 的 SELECT 及对应模式 USAGE 的角色取得历史表 SELECT。同一角色另有 journal INSERT 时才取得五张采用表 INSERT。采用方登录可继承该角色，退出后随之失权。运行登录对来源只读，精确来源固定函数采用限定模式和固定 search_path，PUBLIC 无调用权。
 
 ## 原始验收、证据来源与依赖方向
 
