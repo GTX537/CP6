@@ -191,6 +191,50 @@ it('按发票原键读退休版本回执，切换原键丢弃迟到的回执', a
   expect(view.text()).not.toContain('已退休原版本')
 })
 
+it('切换税票原键即时作废在途查询，旧键迟到的 404 不覆盖新键回执', async () => {
+  const previous = '9468e55d-f624-438b-a251-45e10ed2266f'
+  const current = 'a17df07c-1bc2-4aef-896a-33fca95c2e64'
+  api.invoiceOriginal.mockResolvedValue({ invoiceNo:'模拟票', invoiceDate:day, currency:'CNY', grossAmount:'135.80',
+    lines:[], masterUseReceipts:[{id:'模拟回执'}] })
+  let rejectPrevious!: (reason: unknown) => void
+  api.invoiceUseHistory.mockImplementationOnce(() => new Promise((_, reject) => { rejectPrevious = reject }))
+  api.invoiceUseHistory.mockResolvedValue({ kind:'HISTORY_ONLY', operationRef:current, isNewUsePermit:false,
+    batches:[{receiptId:'新键回执',businessDate:day,items:[{itemKey:'line-1',versionRef:{version:'新键原版本'},controlRevision:1}]}] })
+  await start()
+  await field('发票类型').setValue('ap')
+  await field('发票原操作键').setValue(previous)
+  await button('读取冻结税额').trigger('submit'); await flushPromises()
+  await button('查看资料采用回执').trigger('click')
+  await field('发票原操作键').setValue(current)
+  expect(button('读取冻结税额').attributes('disabled')).toBeUndefined()
+  await button('读取冻结税额').trigger('submit'); await flushPromises()
+  await click('查看资料采用回执')
+  rejectPrevious({response:{status:404,data:{message:'NOT_FOUND_OR_NOT_VISIBLE'}}})
+  await flushPromises()
+  expect(api.invoiceUseHistory.mock.calls).toEqual([['ap',previous],['ap',current]])
+  expect(view.text()).toContain('新键回执')
+  expect(view.text()).toContain('新键原版本')
+  expect(view.find('[role="alert"]').exists()).toBe(false)
+})
+
+it('按大写 UUID 查询税票，匹配服务端规范小写的原版本和回执', async () => {
+  const original = 'a17df07c-1bc2-4aef-896a-33fca95c2e64'
+  const entered = original.toUpperCase()
+  api.invoiceOriginal.mockResolvedValue({ invoiceNo:'模拟票', invoiceDate:day, currency:'CNY', grossAmount:'135.80',
+    lines:[], masterUseReceipts:[{id:'规范回执'}] })
+  api.invoiceUseHistory.mockResolvedValue({ kind:'HISTORY_ONLY', operationRef:original, isNewUsePermit:false,
+    batches:[{receiptId:'规范回执',businessDate:day,items:[{itemKey:'line-1',versionRef:{version:'准确版本'},controlRevision:1}]}] })
+  await start()
+  await field('发票类型').setValue('ap')
+  await field('发票原操作键').setValue(entered)
+  await button('读取冻结税额').trigger('submit'); await flushPromises()
+  await click('查看资料采用回执')
+  expect(api.invoiceOriginal).toHaveBeenCalledWith('ap',entered)
+  expect(api.invoiceUseHistory).toHaveBeenCalledWith('ap',entered)
+  expect(view.text()).toContain('规范回执')
+  expect(view.text()).toContain('准确版本')
+})
+
 it('仅原键刷新后选择原账套，查询期间及 503 退避期间拦住新草稿，匹配的 403 才解锁', async () => {
   await start(); await taxForm()
   api.execute.mockRejectedValue(new Error('断连'))

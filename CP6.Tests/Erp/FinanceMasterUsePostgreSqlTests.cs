@@ -226,6 +226,32 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """).SingleAsync());
     }
 
+    private static readonly string[] FinanceUseHistoryTables =
+        ["use_registrations", "use_intents", "use_receipts", "use_results"];
+    private static readonly string[] FinanceUseWriteTables =
+        ["use_intents", "use_proofs", "use_receipts", "use_versions", "use_results"];
+
+    private static async Task AssertFinanceUseGrants(NpgsqlConnection connection, string[] readable, string[] insertable)
+    {
+        foreach (var table in FinanceUseHistoryTables.Concat(FinanceUseWriteTables)
+            .Concat(["legacy_gl_candidates", "legacy_gl_decisions", "use_scope_fences"]).Distinct())
+        {
+            var relation = "cp6_fin_gl_v1." + table;
+            await using var rights = new NpgsqlCommand("""
+                SELECT has_table_privilege(@relation,'SELECT')=@readable
+                    AND has_table_privilege(@relation,'INSERT')=@insertable
+                    AND NOT has_table_privilege(@relation,'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+                """,connection);
+            rights.Parameters.AddWithValue("relation",relation);
+            rights.Parameters.AddWithValue("readable",readable.Contains(table));
+            rights.Parameters.AddWithValue("insertable",insertable.Contains(table));
+            Assert.True(await rights.ExecuteScalarAsync() is true,$"{table} 的授权超出预期或缺失");
+            await using var select = new NpgsqlCommand($"SELECT * FROM {relation} LIMIT 1",connection);
+            if (readable.Contains(table)) await select.ExecuteScalarAsync();
+            else Assert.Equal("42501",(await Assert.ThrowsAsync<PostgresException>(() => select.ExecuteScalarAsync())).SqlState);
+        }
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Fm15_second_batch_rollback_original_key_and_retired_history_use_minimum_login()
     {
@@ -239,11 +265,45 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var old = await maker.Write(InvoiceDrafts,baseCommand with { BusinessEffectKey=null });
         Assert.False(old.TryGetProperty("masterUseReceipts",out _));
         var oldKey = $"{InvoiceDrafts}/commands/{baseCommand.OperationRef:D}";
+        var oldId = old.GetProperty("invoiceId").GetGuid();
+        async Task<string[]> OriginalDigests() => await h.Db.Database.SqlQuery<string>($"""
+            SELECT '1/' || encode(sha256(input_bytes),'hex') AS "Value" FROM cp6_main_owner_v1.operations
+              WHERE tenant_id={h.Tenant} AND operation_id={baseCommand.OperationRef}
+            UNION ALL SELECT '2/' || encode(sha256(result_bytes),'hex') FROM cp6_main_owner_v1.operations
+              WHERE tenant_id={h.Tenant} AND operation_id={baseCommand.OperationRef}
+            UNION ALL SELECT '3/' || encode(sha256(convert_to(to_jsonb(f)::text,'UTF8')),'hex')
+              FROM cp6_fin_gl_v1.invoice_tax_freezes f WHERE f.tenant_id={h.Tenant} AND f.invoice_id={oldId}
+            ORDER BY 1
+            """).ToArrayAsync();
+        var oldDigests = await OriginalDigests();
+        Assert.Equal(3,oldDigests.Length);
+
+        var versionRole = "fm15_versions_" + Guid.NewGuid().ToString("N");
+        var originalRole = "fm15_original_" + Guid.NewGuid().ToString("N");
+        await using var access = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+        await access.OpenAsync();
+        await using (var grant = new NpgsqlCommand($"""
+            CREATE ROLE {versionRole} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA cp6_fin_gl_v1 TO {versionRole};
+            GRANT SELECT ON cp6_fin_gl_v1.versions TO {versionRole};
+            CREATE ROLE {originalRole} NOLOGIN NOSUPERUSER NOBYPASSRLS;
+            GRANT USAGE ON SCHEMA cp6_fin_gl_v1,cp6_main_owner_v1 TO {originalRole};
+            GRANT SELECT ON cp6_fin_gl_v1.versions,cp6_main_owner_v1.operations TO {originalRole};
+            """,access)) await grant.ExecuteNonQueryAsync();
+
         await migrator.MigrateAsync();
         Assert.Equal(old.GetRawText(),(await maker.Read(oldKey)).GetRawText());
+        var forwardedDigests = await OriginalDigests();
+        Assert.Equal(oldDigests,forwardedDigests);
+        await using (var act = new NpgsqlCommand($"SET ROLE {versionRole}",access)) await act.ExecuteNonQueryAsync();
+        await AssertFinanceUseGrants(access,[],[]);
+        await using (var act = new NpgsqlCommand($"RESET ROLE; SET ROLE {originalRole}",access)) await act.ExecuteNonQueryAsync();
+        await AssertFinanceUseGrants(access,FinanceUseHistoryTables,[]);
         await using (var minimal = new NpgsqlConnection(runtime))
         {
             await minimal.OpenAsync();
+            await AssertFinanceUseGrants(minimal,[..FinanceUseHistoryTables,"legacy_gl_decisions"],
+                [..FinanceUseWriteTables,"legacy_gl_candidates"]);
             await using var check = new NpgsqlCommand("""
                 SELECT NOT r.rolsuper AND NOT r.rolbypassrls AND
                     has_table_privilege('cp6_fin_gl_v1.use_results','INSERT') AND
@@ -297,6 +357,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var retiredHead = await maker.Head(line.RootId);
         await GlReject(maker,InvoiceDrafts,command with { OperationRef=Guid.NewGuid(), BusinessEffectKey=Guid.NewGuid(),
             ExpectedScopeRevision=retiredHead.GetProperty("scopeRevision").GetInt64() },HttpStatusCode.UnprocessableEntity,"MASTER_RETIRED");
+        var retiredDigests = new List<string>();
+        await using (var read = new NpgsqlCommand("""
+            SELECT encode(sha256(convert_to('UseReceiptBody' || chr(10) || r.body,'UTF8')),'hex')
+            FROM cp6_fin_gl_v1.use_results f
+            JOIN cp6_fin_gl_v1.use_receipts r USING(tenant_id,ledger_id,id,uow)
+            JOIN cp6_fin_gl_v1.use_intents i USING(tenant_id,ledger_id,id,uow)
+            JOIN cp6_main_owner_v1.operations j ON (f.tenant_id,f.journal_owner,f.operation_id)=(j.tenant_id,j.owner,j.operation_id)
+            WHERE j.tenant_id=@tenant AND j.operation_id=@operation AND j.actor_id=@actor AND i.actor_id=@actor
+              AND f.object_id=@invoice AND f.object_id=ANY(j.object_ids)
+            """,access))
+        {
+            read.Parameters.AddWithValue("tenant",h.Tenant);
+            read.Parameters.AddWithValue("operation",command.OperationRef);
+            read.Parameters.AddWithValue("actor",h.User);
+            read.Parameters.AddWithValue("invoice",saved.GetProperty("invoiceId").GetGuid());
+            await using var receipts = await read.ExecuteReaderAsync();
+            while (await receipts.ReadAsync()) retiredDigests.Add(receipts.GetString(0));
+        }
+        var originalReceipts = saved.GetProperty("masterUseReceipts").EnumerateArray()
+            .Select(r => Assert.IsType<string>(r.GetProperty("digest").GetString()));
+        Assert.Equal(originalReceipts.Order(StringComparer.Ordinal),retiredDigests.Order(StringComparer.Ordinal));
+        await DeviceEvidence("wp11-04-r1-migration-grants.json",new { originalBefore=oldDigests,originalAfter=forwardedDigests,retiredDigests,
+            versionOnly="逐表拒绝",businessReader="原件读权可查退休历史",businessWriter="仅写入采用图和旧行快照" });
         using var hidden = await checker.Send(HttpMethod.Get,history);
         Assert.Equal(missing,(await GlJson(hidden,HttpStatusCode.NotFound)).GetRawText());
         var originalContext = maker.Context;

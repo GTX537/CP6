@@ -97,7 +97,13 @@ public sealed partial class GlAccountWorkflowOwnerV1
 
     public Task<object> CreateTaxInvoice(Guid context, string invoiceKind, TaxInvoiceCommandV1 request, IApInvoiceService ap,
         IArInvoiceService ar, Func<CancellationToken,Task<Guid>> current, CancellationToken ct)
-        => With(context,current,async (frame,token) =>
+        => CreateTaxInvoice(context, invoiceKind, _ => request, ap, ar, current, ct);
+
+    public Task<object> CreateTaxInvoice(Guid context, string invoiceKind, Func<bool, TaxInvoiceCommandV1> bindRequest,
+        IApInvoiceService ap, IArInvoiceService ar, Func<CancellationToken,Task<Guid>> current, CancellationToken ct)
+    {
+        TaxInvoiceCommandV1 request = null!;
+        return With(context,current,async (frame,token) =>
         {
             if (request.OperationRef == Guid.Empty || invoiceKind is not ("ap" or "ar")) throw Error("INVALID_INPUT",422);
             var owner = InvoiceJournal(frame,invoiceKind);
@@ -192,8 +198,15 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 foreach (var batch in uses.Batches)
                     await uses.Participant.FinalizeAsync(batch.Intent,batch.Subject,batch.Receipt,request.OperationRef,id,token);
             return result;
-        },ct,exclusive:true,consumerRegistration:(ledger,token) => Registration(ledger,
-            invoiceKind == "ap" ? ap.GetType() : ar.GetType(),invoiceKind == "ap" ? "AP_INPUT" : "AR_OUTPUT",token));
+        },ct,exclusive:true,consumerRegistration:async (ledger,token) =>
+        {
+            var registration = await Registration(ledger, invoiceKind == "ap" ? ap.GetType() : ar.GetType(),
+                invoiceKind == "ap" ? "AP_INPUT" : "AR_OUTPUT", token);
+            // 用同一事务中当前票种的登记决定正文合同。坏请求在进入 FM_SCOPE 门前结束。
+            request = bindRequest(registration is not null);
+            return registration;
+        });
+    }
     private static string Money(decimal amount) => amount.ToString("F2",CultureInfo.InvariantCulture);
 
 }

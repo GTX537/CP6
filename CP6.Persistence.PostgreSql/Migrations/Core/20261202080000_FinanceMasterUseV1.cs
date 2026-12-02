@@ -136,7 +136,7 @@ public sealed class FinanceMasterUseV1 : Migration
             RETURN NEW;
         END $f$;
         DO $setup$
-        DECLARE n text; r record; writable boolean;
+        DECLARE n text; r record;
         BEGIN
             FOREACH n IN ARRAY ARRAY['books','roots','versions','proposals','timelines','segments','decisions','tax_policies',
                                      'center_sources','use_registrations','bank_proofs','bank_revocations'] LOOP
@@ -159,14 +159,6 @@ public sealed class FinanceMasterUseV1 : Migration
                     AND c.relname=n AND p.oid<>current_user::regrole LOOP
                     EXECUTE format('REVOKE ALL ON cp6_fin_gl_v1.%I FROM %I',n,r.rolname);
                 END LOOP;
-                IF n='use_scope_fences' THEN CONTINUE; END IF;
-                FOR r IN SELECT oid,rolname FROM pg_catalog.pg_roles WHERE NOT rolsuper AND oid<>current_user::regrole
-                    AND rolname NOT LIKE 'pg\_%' AND has_table_privilege(oid,'cp6_fin_gl_v1.versions','SELECT') LOOP
-                    writable=has_table_privilege(r.oid,'cp6_main_owner_v1.operations','INSERT')
-                        AND n NOT IN ('use_registrations','legacy_gl_decisions');
-                    EXECUTE format('GRANT %s ON cp6_fin_gl_v1.%I TO %I',CASE WHEN writable THEN 'SELECT,INSERT'
-                        ELSE 'SELECT' END,n,r.rolname);
-                END LOOP;
             END LOOP;
             FOREACH n IN ARRAY ARRAY['require_use_transaction','guard_use_registration','master_scope_writer'] LOOP
                 EXECUTE format('REVOKE ALL ON FUNCTION cp6_fin_gl_v1.%I() FROM PUBLIC',n);
@@ -183,10 +175,35 @@ public sealed class FinanceMasterUseV1 : Migration
                 AND p.oid<>current_user::regrole LOOP
                 EXECUTE format('REVOKE ALL ON FUNCTION cp6_fin_gl_v1.pin_center_source(uuid,uuid,text,uuid),cp6_fin_gl_v1.pin_use_scope(uuid,uuid) FROM %I',r.rolname);
             END LOOP;
-            FOR r IN SELECT oid,rolname FROM pg_catalog.pg_roles WHERE NOT rolsuper AND oid<>current_user::regrole
-                AND rolname NOT LIKE 'pg\_%' AND has_table_privilege(oid,'cp6_fin_gl_v1.center_sources','SELECT')
-                AND has_table_privilege(oid,'cp6_main_owner_v1.operations','INSERT') LOOP
-                EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_fin_gl_v1.pin_center_source(uuid,uuid,text,uuid),cp6_fin_gl_v1.pin_use_scope(uuid,uuid) TO %I',r.rolname);
+            FOR r IN SELECT oid,rolname,
+                has_schema_privilege(oid,'cp6_main_owner_v1','USAGE')
+                    AND has_table_privilege(oid,'cp6_main_owner_v1.operations','SELECT') AS original_reader,
+                has_table_privilege(oid,'cp6_main_owner_v1.operations','INSERT') AS original_writer,
+                has_schema_privilege(oid,'public','USAGE')
+                    AND has_table_privilege(oid,'public."Fin_GlAccount"','SELECT') AS legacy_reader
+                FROM pg_catalog.pg_roles WHERE NOT rolsuper AND oid<>current_user::regrole
+                AND rolname NOT LIKE 'pg\_%' AND has_schema_privilege(oid,'cp6_fin_gl_v1','USAGE')
+                AND has_table_privilege(oid,'cp6_fin_gl_v1.versions','SELECT') LOOP
+                -- 采用历史与原键重放沿用业务 journal 的原件读权，证据证明及版本明细只由参加者写入。
+                IF r.original_reader THEN
+                    EXECUTE format('GRANT SELECT ON cp6_fin_gl_v1.use_registrations,cp6_fin_gl_v1.use_intents,
+                        cp6_fin_gl_v1.use_receipts,cp6_fin_gl_v1.use_results TO %I',r.rolname);
+                    EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_fin_gl_v1.pin_use_scope(uuid,uuid) TO %I',r.rolname);
+                    IF r.original_writer THEN
+                        EXECUTE format('GRANT INSERT ON cp6_fin_gl_v1.use_intents,cp6_fin_gl_v1.use_proofs,
+                            cp6_fin_gl_v1.use_receipts,cp6_fin_gl_v1.use_versions,cp6_fin_gl_v1.use_results TO %I',r.rolname);
+                        IF has_table_privilege(r.oid,'cp6_fin_gl_v1.center_sources','SELECT') THEN
+                            EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_fin_gl_v1.pin_center_source(uuid,uuid,text,uuid) TO %I',r.rolname);
+                        END IF;
+                    END IF;
+                END IF;
+                -- 旧科目选择只读范围决定。模板导入者可写加密原件，运行登录无需读出快照。
+                IF r.legacy_reader THEN
+                    EXECUTE format('GRANT SELECT ON cp6_fin_gl_v1.legacy_gl_decisions TO %I',r.rolname);
+                    IF r.original_reader AND r.original_writer AND has_table_privilege(r.oid,'cp6_fin_gl_v1.versions','INSERT') THEN
+                        EXECUTE format('GRANT INSERT ON cp6_fin_gl_v1.legacy_gl_candidates TO %I',r.rolname);
+                    END IF;
+                END IF;
             END LOOP;
         END $setup$;
         """);
