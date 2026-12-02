@@ -200,11 +200,15 @@
         </div>
       </el-form>
     </el-card>
+    <details @toggle="policyOpen = ($event.currentTarget as HTMLDetailsElement).open">
+      <summary>{{ t('检验计划与策略') }}</summary>
+      <QualityPolicyPanel v-if="policyOpen" :inspection="form" @adopted="acceptPolicyInspection" />
+    </details>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
 import { useI18n } from 'vue-i18n'
@@ -222,6 +226,8 @@ import {
 } from '@/types/mes/mes'
 
 const route = useRoute()
+const QualityPolicyPanel = defineAsyncComponent(() => import('./QualityPolicyPanel.vue'))
+const policyOpen = ref(false)
 const { t } = useI18n()
 const readError = ref(''), lastSavedNo = ref('')
 let detailReads = 0, workReads = 0, templateReads = 0, revision = 0
@@ -373,6 +379,11 @@ function computeStats() {
     : 0
 }
 
+function acceptPolicyInspection(no:string,workOrder:string,previousNo:string|null) {
+  if (form.workOrderNo !== workOrder || (form.inspectionNo || '') !== (previousNo || '') && form.inspectionNo !== no) return
+  lastSavedNo.value = no
+  form.inspectionNo = no
+}
 async function onSave() {
   if (!form.workOrderNo) { ElMessage.error(t('ME-MSG-020: 指図NOが未入力です')); return }
   if (!form.inspectorCd) { ElMessage.error(t('ME-MSG-021: 検査者が未入力です')); return }

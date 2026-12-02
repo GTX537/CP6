@@ -33,6 +33,8 @@ public partial class QualityInspectionService
             var source=await a.SourceAsync(OperationsOwnerV1.Mes,ct);
             await a.RequireDefectLinks(frozen.WorkOrderNo,frozen.ProcessCd,null,source,ct);
             await a.RequireActiveAssociations(null,frozen.WorkOrderNo,ct);
+            if (await QualityPolicyOwnerV1.Registered(_db,_policy,frozen.WorkOrderNo,null,ct))
+                throw new OrderPriceCorrectionException("QAP_ORIGINAL_COMMAND_REQUIRED",409);
             var no=await CreateCoreAsync(frozen,a.Actor,owned:true);
             if(frozen.OverallResult==2)
             {
@@ -52,6 +54,9 @@ public partial class QualityInspectionService
             var old=await _db.QualityInspections.AsNoTracking().SingleAsync(q=>q.InspectionNo==number,ct);
             await a.RequireDefectLinks(frozen.WorkOrderNo,frozen.ProcessCd,null,source,ct);
             await a.RequireActiveAssociations(null,frozen.WorkOrderNo,ct);
+            if (await QualityPolicyOwnerV1.Registered(_db,_policy,old.WorkOrderNo,number,ct) ||
+                old.WorkOrderNo != frozen.WorkOrderNo && await QualityPolicyOwnerV1.Registered(_db,_policy,frozen.WorkOrderNo,null,ct))
+                throw new OrderPriceCorrectionException("QAP_ORIGINAL_COMMAND_REQUIRED",409);
             await UpdateCoreAsync(number,frozen,a.Actor,owned:true);
             a.AtCommit(t=>a.RequireDefectLinks(old.WorkOrderNo,old.ProcessCd,null,source,t));
             a.AtCommit(t=>a.RequireQualityInspection(number,source,t));return true;

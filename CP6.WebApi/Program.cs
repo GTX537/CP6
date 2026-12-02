@@ -1088,6 +1088,7 @@ builder.Services.AddScoped<CP6.Core.Services.Plm.ControlledDocumentOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.ControlledDocumentReviewOwnerV1>();
 builder.Services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1(builder.Configuration["QualitySpecification:EvidenceMode"] ?? ""));
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualitySpecificationAuthorityService>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.QualityPolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalBusinessEvidenceV2>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.NativeInboxOwnerV2>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.TaskDelegationOwnerV2>();
@@ -1172,7 +1173,8 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.IMesSequenceService, CP6.Core.S
 builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Services.Mes.WorkOrderService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IBackflushService, CP6.Core.Services.Mes.BackflushService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionResultService, CP6.Core.Services.Mes.ProductionResultService>();
-builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityInspectionService, CP6.Core.Services.Mes.QualityInspectionService>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.QualityInspectionService>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityInspectionService>(sp => sp.GetRequiredService<CP6.Core.Services.Mes.QualityInspectionService>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.IDefectRecordService, CP6.Core.Services.Mes.DefectRecordService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IPlanningBoardService, CP6.Core.Services.Mes.PlanningBoardService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.MesDashboardService>();

@@ -14,7 +14,7 @@ namespace CP6.WebApi.Controllers.Mes;
 [Authorize]
 [CP6.WebApi.Controllers.Erp.OrderOwnerResult]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class QualityInspectionController : ControllerBase
+public partial class QualityInspectionController : ControllerBase
 {
     private readonly IQualityInspectionService _service;
 
