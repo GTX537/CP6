@@ -93,10 +93,12 @@ const errors: Record<string,string> = {
   RFQ_COMMAND_FENCED:'原命令已封闭，请查询原键确认。',
   RFQ_STATE_CONFLICT:'当前状态不允许此动作，请刷新原件。', RFQ_JSON_INVALID:'结构化字段格式有误，请核对后提交。',
 }
-function failure(e:unknown) {
-  const {code,status}=rfqFailure(e)
-  return errors[code] || (status===422 || status===409 ? t('业务校验未通过，请核对原件与输入。')+' '+code :
-    status===404 ? errors.RFQ_NOT_FOUND : t('操作暂不可用。')+' '+code)
+function failure(error: unknown): string {
+  const { code, status } = rfqFailure(error)
+  const message = errors[code] ?? (status === 404 ? errors.RFQ_NOT_FOUND : undefined)
+  if (message) return t(message)
+  const fallback = status === 422 || status === 409 ? '业务校验未通过，请核对原件与输入。' : '操作暂不可用。'
+  return t(fallback) + ' ' + code
 }
 function reset() { ++seq; submitting.value=false; editing.value=undefined; fields.value=[]; invalidateRfqDraft() }
 function active(generation:number,stamp:string) { return open.value && generation===seq && stamp===syncRfqIdentity() }
