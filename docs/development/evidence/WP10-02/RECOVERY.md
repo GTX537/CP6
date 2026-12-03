@@ -1,20 +1,35 @@
-# 原键恢复读门对照表
+# 原键恢复与普通读门
 
-本次接收身份只写入 Stock 内部原件。下表分别追到现有对外入口、命中后的判定和首次返回冲突的位置。判定以派工基线和本分支源码为准。路径相对仓库根。
+登记范围由原 Order/Transfer、环境、原库存 operation 与 WMS-IN 新生根确定。相同 UUID 出现在不同 Owner 的原始日志中时，各自按原合同恢复。原键未观察到不能证明原意图没有效果。
 
-| 原键路径 | 回执中的对象 | 普通读与恢复源码 | 未命中、撤权、冲突 |
+| 入口与分支 | 回执中的准确对象 | 普通读及恢复共用的判定 | 冲突与实测 |
 | --- | --- | --- | --- |
-| Stock GET operations/v1/{id}，v1/v2 共用 | 单笔或两腿的准确 StockId，含部门与租户 | 普通 `StockOperationsService.cs:38,55`；恢复 `StockMovementService.OriginalOperations.cs:125,137,169` 进入同一 `OperationsAccessV1.Inventory.cs:33` | 已提交时核每个库存行，缺一则 403。未命中返回 UNKNOWN。两侧正文有差异。 |
-| 同一 GET | 全部准确 StockTransactionId | 普通库存历史与流水 `StockOperationsService.cs:58,68`；恢复按 `OperationsAccessV1.Inventory.cs:40` 计数并登记最终复核 | 已提交原件仍然保留。已封闭键返回 CLOSED，只校 actor 和合同。 |
-| Stock v1/v2 同键同体 Apply/Move | 全部库存行 | `StockController.cs:43,50,59,66`；`StockMovementService.Creation.cs:28,46`；`StockMovementService.OriginalOperations.cs:86,94,125` | 使用原 actor 和当前 query，已提交时复用库存读权限。 |
-| 同一重放 | 全部库存流水和两腿 | `StockMovementService.OriginalOperations.cs:132,137`；普通 `StockOperationsService.cs:58,68` | 两腿均可读才给保存的结果。主线失权与未命中形状不同。 |
-| Stock 同键异体、异合同或封闭键；主动 close | StockId / TransactionId、原 actor、原合同 | `StockMovementService.OriginalOperations.cs:92,125,151,169` | 409 分支早于库存和流水复核。空键 close 可写 CLOSED 墓碑。现有客户端依赖该旧协议。 |
-| 正式 RMA 物理回执原 command 查询 | 原 application、work、authorization 和 share 引用 | 普通 `RmaFormalOwnerV1.PhysicalStore.cs:130`；查询与重放 `RmaFormalOwnerV1.PhysicalRegister.cs:99,107` | 命中时复核当前 application。未观察到的键通过当前 application 门后返回 NOT_OBSERVED。 |
-| 同一查询及同键同体重放 | IN receipt、原准确 movement、对应 Stock root/slice、pool 版本 | 普通 `RmaFormalOwnerV1.PhysicalStore.cs:138`，恢复同一 `RmaInboundAdapterV1.cs:184`，按原 IN receipt 查 `RequireReceipt`。库存和流水普通门见上。 | 复用了 IN 收据读门，未证明所有 Stock/来源对象各自的当前读门。新增内部出生身份没有加入 HTTP DTO。 |
-| RMA 同键异体或已终结 work 再请求 | application、IN receipt 与下挂 Stock 引用 | `RmaFormalOwnerV1.PhysicalRegister.cs:99` 的 actor/参数比较在 Current、ReadPhysicalResults 之前 | 存在先 409 后核读门的旧路径。CONFIRM 响应丢失按原 command 恢复。 |
-| REP 原 command GET | 原 order/snapshot、source/target location、Stock receipt ref | 普通 `ReplenishPlanningOwnerV1.cs:43,67`、`ReplenishPlanningOwnerV1.Execution.cs:167`；恢复 `ReplenishPlanningOwnerV1.cs:251` | 读取命中的 resultId 后按原 doc 重核 Visible。未命中返回 UNKNOWN。库存根、额度、Claim、来源叶的逐件准入未获证实。 |
-| REP 同键同体、同键异体或已停执行 | 同一组 order/location/Stock 引用 | `ReplenishPlanningOwnerV1.cs:95,103`；`TransferRootMoveV1.cs:101,120` 先核 Transfer 可见性；Stock 内部 `StockDirectMoveV1.Original` 只在已进入外层后取保存结果 | 终结键沿用原决定。父层 digest 冲突早于 Visible。内部参加者的 Original 不提供独立 HTTP 披露权。 |
+| GET /api/wms/replenish/v1/orders/{id}/stock-operations/{key}，GET /api/wms/replenish/v1/operations/{key} 命中登记终态 | 原 actor、order、版本、部门、原 source 与 target、Remarks | ReplenishPlanningOwnerV1.Orders.cs:72 普通订单及历史，ReplenishPlanningOwnerV1.cs:43 的 Visible。恢复从保存的 resultId 读原版本并核对原 Ref、revision、当前备注字段门。ReplenishPlanningOwnerV1.StockProfile.cs:63。 | 不能完整披露时统一 STOCK_ORIGINAL_NOT_FOUND。带 order 的入口先查当前 order 范围。通用 GET 在已激活 Stock 的租户/环境也将缺键映射到相同 404。StockProfile_HTTP_hidden_original_replay_and_conflict_match_missing_then_restore_all_bytes。 |
+| REP complete/stop 同键同体、异体，已封闭命令 | 上述对象及 Transfer request、stage、准确范围、根、Claim、双端和移动后的当前库位 | 原 order 的 Visible → TransferRootMoveV1.cs:80 的 RequireOriginalRead，复用 Transfer 的 Visible 和 Stock 普通读取的部门/库位范围。按原 request/range 与同一个 Stock decision 校验两腿和 Claim，不从请求体选新对象。OperationsAccessV1.Inventory.cs:12 的 SourceAsync 将普通 query 权与最终复核传回外层。 | 全部读门通过后才比较 action/digest，异体 409。同键同体给原 order 原文。封闭键不改变原 Stock 决定。StockProfile_empty_writer_binding_insert_recollects_the_same_seal_and_preserves_the_closed_receipt、RepExecution_lost_commit_ack_recovers_original_after_execute_revocation。 |
+| GET /api/wms/stock/profile/v1/orders/{orderId}/operations/{operation} | 已登记 Stock 原 operation、回执、canonical、sourceDemand、stage、根/半开份额、原两腿和 Claim | StockController.cs:34；ReplenishPlanningOwnerV1.StockProfile.cs:89 通过同一 Visible 复核 REP、Transfer 和独立 wms-stock/query。TransferRootMoveV1.cs:80 对根的当前库位、来源、回执和 Claim 校验；StockDirectMoveV1.Original 在同一原生读事务内取原决定。 | 只有匹配该 order 原 operation 才返回整份 StockMoveReceiptV1。StockProfile_HTTP_hidden_original_replay_and_conflict_match_missing_then_restore_all_bytes 同时检查独立撤销库存 query 和恢复后的字节。 |
+| 正式 RMA POST physical/commands/query、同键物理命令重放、异体 | 原 actor、application、work、授权、发货单、部门与字段、action、IN Receipt 与逐行实收 | RmaFormalOwnerV1.cs:71 的 Current/Access，RmaFormalOwnerV1.PhysicalStore.cs:130 的普通工作读取、:138 的 ReadPhysicalResults，RmaInboundAdapterV1.cs:184 的原收货单和 RequireReceipt。恢复走 RmaFormalOwnerV1.PhysicalRegister.cs 的 DisclosePhysical，再判定冲突。 | 登记接收的命中不可读与缺键均为 404；恢复后得到原命令完整结果。有效读取时异体仍为 409。StockProfile_registered_IN_birth_queries_replays_and_conflicts_share_receipt_and_stock_read_gates。 |
+| 同一 RMA 路径的库存部分 | 逐行 MovementId、出生根与半开份额、池、当前原库位、原来源清单及物理行 | StockBirthDisclosureV1.cs:11 从真实 work、plan、root_receipts 识别出生登记。Require 按保存的 movement 集合逐一核对原根、逐行半开份额总量及 StockMovementSequenceV1 的原流水序列。按 PoolVersions 与 LedgerEntries 的准确池 ID 查询 InventoryStocks，并用收货与 Stock 各自的普通 query 复核原流水及当前库位。普通工作读取与原件恢复共用这些检查，库存出生身份保持内部 wire。 | 状态丢失沿原 physical command 查回。RmaPhysical_new_root_keeps_original_leaf_received_dimension_pool_and_exact_native_slice、RmaPhysical_actual_HTTP_runs_native_receipt_and_recovers_with_current_read_rights。R1 的 StockProfile_registered_IN_birth_queries 还逐一隐藏准确库存池、撤销独立库存和收货读权，核对与缺键同体，恢复后取得完整原结果。 |
+| 原 Stock v1/v2 Apply/Move、operations/v1/{operation} GET/close；无 profile 登记 | Main.Wms.StockMovement 的原 StockId、TransactionId、原 actor、两腿与原创建合同 | StockMovementService.OriginalOperations.cs:86、125、169，普通 StockOperationsService.cs:38、58 及 OperationsAccessV1.Inventory.cs:33、40。模拟开账会拒绝已存在的普通库存；REP 的专用 decisions 与 WMS-IN 继承数量参加者均不写这个独立命令日志。 | 原合同继续返回 UNKNOWN/CLOSED、原 403/409；已有关闭墓碑仍阻止晚到的旧命令。Stock_original_recovery_requires_each_current_effect_id_actor_and_tenant、Stock_original_concurrent_same_key_applies_once_unknown_close_prevents_late_application。 |
+| 无 Stock opening 的原 REP；原 RETURN 工作且无新根 | 未登记的 REP 或原根退回对象 | ReplenishPlanningOwnerV1.cs 的 OperationAsync 和 RmaFormalOwnerV1.PhysicalRegister.cs 的 QueryPhysicalCommandAsync 经原 Owner 准入。 | 原 UNKNOWN、NOT_OBSERVED 和既有对象门保留。RepDraft_prepare_lost_ack_recovers_after_revoke_and_current_source_scope_protects_history、RmaPhysical_original_root_partial_receipt_updates_actual_stock_inbound_claims_and_preserves_original_recovery。 |
 
-新组合 profile 的 GET、同键同体、异体、封闭键都需要普通对象读门先于披露或 409，并在无权、空范围、跨租户时与未命中逐字节同体 404。尚未建立各来源逐份权威映射，也没有这一 profile 的“缩窄 404 → 恢复完整回执”真机证据。这项仍在 WP10-02；WP10-03 接手后续通用数量入口，WP14-08 做跨域验收。
+库存、补货和 RMA 的登记错误均有稳定正文。同一入口的未命中、当前权限不足或零范围按原始 HTTP 响应字节比较。RMA 的请求关联号在该 404 上随响应头返回，以免请求追踪值改变错误正文。恢复保留原表中的命令、回执和已提交效果。
 
-前端原键作废对照表不适用。本次没有修改恢复 store、草稿或共享存储。StockQueryView.vue:205、218、244 是原有库存查询、历史和 QC 操作。
+本卡没有改动浏览器的原键保存、删除、覆盖及跨页签协调。前端作废对照不适用。
+
+## 源码定位
+
+| 对象与分支 | 共用门或调用点 |
+| --- | --- |
+| REP 普通订单、历史 | [ReplenishPlanningOwnerV1.Orders.cs:72](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.Orders.cs#L72) |
+| REP 普通范围门 | [ReplenishPlanningOwnerV1.cs:43](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.cs#L43) |
+| REP 精确原件及字段 | [ReplenishPlanningOwnerV1.StockProfile.cs:63](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.StockProfile.cs#L63) |
+| REP 原 command GET | [ReplenishPlanningOwnerV1.StockProfile.cs:73](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.StockProfile.cs#L73) |
+| 登记 Stock GET | [ReplenishPlanningOwnerV1.StockProfile.cs:89](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.StockProfile.cs#L89) |
+| REP 重放与异体 | [ReplenishPlanningOwnerV1.StockProfile.cs:129](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.StockProfile.cs#L129) |
+| Transfer 与 Stock逐对象验证 | [TransferRootMoveV1.cs:80](../../../../CP6.Core/Services/Wms/Transfer/TransferRootMoveV1.cs#L80) |
+| RMA 普通 work | [RmaFormalOwnerV1.PhysicalStore.cs:130](../../../../CP6.Core/Services/Wms/RmaFormalOwnerV1.PhysicalStore.cs#L130) |
+| RMA 精确原件与冲突 | [RmaFormalOwnerV1.PhysicalRegister.cs:113](../../../../CP6.Core/Services/Wms/RmaFormalOwnerV1.PhysicalRegister.cs#L113) |
+| 接收出生根、池、原流水、库位 | [StockBirthDisclosureV1.cs:24](../../../../CP6.Core/Services/Wms/StockKernel/StockBirthDisclosureV1.cs#L24) |
+| RMA 登记新生根的 HTTP 404 | [RmaFormalController.cs:35](../../../../CP6.WebApi/Controllers/Wms/RmaFormalController.cs#L35) |
+| 普通库存对象 | [OperationsAccessV1.Inventory.cs:33](../../../../CP6.Core/Services/Integration/OperationsAccessV1.Inventory.cs#L33) |
+| 普通库存流水 | [OperationsAccessV1.Inventory.cs:40](../../../../CP6.Core/Services/Integration/OperationsAccessV1.Inventory.cs#L40) |

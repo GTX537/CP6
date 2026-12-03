@@ -1,6 +1,57 @@
 # WP10-02 库存身份、来源根及组合资源注册内核
 
-**BLOCKED。** WMS-IN 新生库存根和 REP 经 Transfer 的直接移库已接入。WP02 的组合执行器及跨 Owner 写者登记尚缺可核验的运行原件，完整资源锁与原键披露仍由本卡负责。
+R1 交付范围是已登记的 WMS-STOCK-01 profile、原生资源计划执行器、WMS-IN 出生身份及 REP → Transfer → Stock。其他 Owner 列入未纳管登记；计划一旦涉及其写者，即拒绝新效果。
+
+## R1 最终验收
+
+**修正后待处理新增失败为 0。** 初始候选定向 45/45 通过。该候选唯一一次受影响全量共 406 项，通过 / 失败 / 跳过为 **393 / 13 / 0**。8 项错误指纹与主线一致，5 项首次失败均出现在安装可选库存 V2 建账写者后。修正产品登记后只运行一次受影响定向，**102/102 通过**，逐项覆盖这 5 个用例。首轮 398 项全部纳入全量，另含首轮修正的收货菜单回归 1 项和 R1 的 7 项。
+
+串行 Release 验证使用 .NET SDK 10.0.404、PostgreSQL 18.6 和 DEV-2 专用端口。全量产品提交为 `880e897fdcfe2684b38449f93ec579dff587a7b0`，树为 `600ef10058337bcf6af57d4f0cf2739ea42fefcf`。gates 和 full 使用同一源码树及 C 盘隔离构建。修正产品提交为 `6cfb4fb62e27011f310315c30c2006be3476d1c4`，树为 `f31e7d5c0f5699e80ca6398c30212088193f784f`。两棵产品树之间只改写者登记、原生目录验证和同一项回归测试。原始 TRX、筛选、耗时、摘要、逐项错误对照和计划/回执保存在 `D:/CP6-test-artifacts/WP10-02/exec-r1-20261203T132900Z/`。
+
+| 验证 | 通过 / 失败 / 跳过 | TRX SHA-256 |
+| --- | --- | --- |
+| 读门与恢复定向（recovery.trx） | 18 / 0 / 0 | `fe79a573f5309adc5356790cc5d855b7fce949485aa89f27dc80bdd9a02fc70e` |
+| 全量前定向（gates.trx） | 45 / 0 / 0 | `bdcce67d9d1e62558b22ba5ebfc6f2f612e90c5ddee7976cb22bcc53986d5c02` |
+| 修正前受影响全量（full.trx） | 393 / 13 / 0 | `759a25d5ee4b5f365271e78e6278df3c8f540b1ffb249262c19b95bde7387912` |
+| 修正后受影响定向（repaired.trx） | 102 / 0 / 0 | `7a09e7b058e49d8968bdb7593a7a6ef4f2b5d8efe2a35bacadb266b27aa3bd2e` |
+
+| 全量范围 | 通过 / 失败 / 跳过 |
+| --- | --- |
+| 库存内核、退回实收、REP/Transfer | 77 / 5 / 0 |
+| 库存旧入口、流水、部门、库位控制 | 98 / 0 / 0 |
+| WP10-01 库位与既有消费者 | 41 / 1 / 0 |
+| 物料身份、工程、单位、容量与意图提供者 | 34 / 0 / 0 |
+| ERP/MES/WMS 权限反射 | 9 / 7 / 0 |
+| Bridge、库存铁律与其他既有业务 | 134 / 0 / 0 |
+
+| 全量失败用例 | 主线失败指纹（SHA-256 前 12 位） | 归属 |
+| --- | --- | --- |
+| `OrderPriceCorrectionPostgreSqlTests.LocationInitialization_forward_migration_preserves_each_original_direct_acl_and_group_membership` | `fab769d3f8e1` | MAIN-HEALTH-01 |
+| `ErpPermissionAttributeTests.EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption` | `729194f2ae64` | MAIN-HEALTH-01 |
+| `MesPermissionAttributeTests.AdoptedOwnerReads_RequireIndependentQuery_WhileLegacyUnadoptedReadsRemainUnchanged` | `068154991efc` | MAIN-HEALTH-01 |
+| `MesPermissionAttributeTests.EveryNonGetAction_IsGuarded_WithConventionalKey` | `8cbe9315a9bd` | MAIN-HEALTH-01 |
+| `MesPermissionAttributeTests.MesControllers_AreDiscovered` | `c3f16ab1f2f2` | MAIN-HEALTH-01 |
+| `WmsPermissionAttributeTests.EveryMutatingAction_HasRequirePermission_WithConventionalKey` | `d4337d8ade6d` | MAIN-HEALTH-01 |
+| `WmsPermissionAttributeTests.ReadOnlyGetAction_UsesAReadOrManagementPermissionWhenPresent` | `c7382e388d1a` | MAIN-HEALTH-01 |
+| `WmsPermissionAttributeTests.WmsControllers_AreDiscovered` | `7d0bb0d1b8c0` | MAIN-HEALTH-01 |
+
+| 本轮全量新增失败 | 全量观测 | 修正后同例 |
+| --- | --- | --- |
+| `StockMove_native_deadlock_restarts_real_rep_completion_with_original_key_and_one_receipt` | 首次锁前即失败，死锁观测窗口超时 | Passed |
+| `StockProfile_empty_writer_binding_insert_recollects_the_same_seal_and_preserves_the_closed_receipt` | 完整写者名单核验返回 LOCK_PLAN_UNPROVEN | Passed |
+| `RepExecution_real_transfer_stock_claim_and_same_cut_arrival_use_simulated_business_inputs` | 完整写者名单核验返回 LOCK_PLAN_UNPROVEN | Passed |
+| `StockProfile_unregistered_native_trigger_and_withdrawn_stock_read_leave_no_new_effect` | 先得到 422，未到当前读权复核 | Passed |
+| `RepExecution_unknown_physical_stop_preserves_source_and_target_protection` | 完整写者名单核验返回 LOCK_PLAN_UNPROVEN | Passed |
+
+StockCreationWriterStorageV2.cs:82、133 在原数据库安装 AFTER INSERT 的 cp6_stock_creation_note_insert_v2。全量中，5 项新增失败均在正式安装用例通过后发生。在本轮回环夹具的测试数据库中，26 个有开账的模拟租户均能匹配全部容量引用。目录显示 4 个必需触发器加这个合法的第 5 个。修正按安装标记核对精确触发器、函数身份、正文摘要、执行角色、时机及 search_path。缺少 V2 触发器、未知触发器和额外列写权均保持拒绝。增强的 StockProfile_unregistered_native_trigger 用真实 V2 安装器或已安装布局验证正常读取，事务内移除准确触发器后验证拒绝，再回滚。目录探针见 catalog-shared.txt、capacity-discovery.txt，逐例修正对照见 correction-comparison.json。
+
+失败对照复用指定主线的 main-control.trx（SHA-256 `0d41f5aa9f9696529239995e95e7a6a846135511c98f89bc5c04925f37679645`）。数据库临时名规范化后按完整错误正文逐项比较，双方指纹见 comparison.json。权限反射及库位迁移归 MAIN-HEALTH-01。首轮发生收货菜单冲突的两个用例均通过，工程基线的 15 秒 HTTP 超时本轮未复现。R1 未修改收货菜单或工程 HTTP 夹具。
+
+独立校验器以设计库 contracts.schema.json 及语义规则核验从真实外层事务导出的 ResourcePlan / LockReceipt。分别校验全量和修正定向两份原件，以下为修正定向的结果。六阶段共有 79 个唯一物理资源、98 个别名、86 条依赖。原计划、按序取得的物理资源/模式及 PostgreSQL XID 逐项一致。Stock profile 的配套正向、拒绝与恢复场景见下文的七条用例。
+
+开发定向曾暴露原生触发器证明缺少原 warehouse_draft_use 参数。按现存迁移和数据库目录补上准确参数、触发范围和实现摘要后，继续验证额外触发器与列级写权限均会拒绝新效果。早期开发轮次的失败与最终候选分别计数，详见 validation.json。
+
+本地交接保留 DEV-2 的 codex/wp10-02。报告整理时已累计 19,784 秒，含续作前 9,673 秒。最终交接提交、树、准确累计秒数及工作区状态见 handoff.json。此次仅本地提交，待总控复核。两侧工作流检查、受限改动、席位独占及临时数据库停止记录分别见 workflows.json、handoff-source.json、seat-final.json 及 cleanup.json。
 
 ## 范围与验收
 
@@ -27,60 +78,101 @@
 
 | 原件 | 本卡责任 | 整体验收 |
 | --- | --- | --- |
-| WP10-01 DELIVERY 第 63 行 | WMS-IN 在当前 application 的 Site、Warehouse 和 Location 上验收到货，保存准确来源，模拟接收资料须匹配同一 Site。移库再查两个原生库位的准确编码和当前隔离状态。 | 接收、测试库存移库已覆盖。正式跨 Owner 库存准入仍需本卡上游登记；全数量入口接 WP10-03。 |
+| WP10-01 DELIVERY 第 63 行 | WMS-IN 在当前 application 的 Site、Warehouse 和 Location 上验收到货，保存准确来源，模拟接收资料须匹配同一 Site。移库再查两个原生库位的准确编码和当前隔离状态。 | 接收、测试库存移库已覆盖。其他 Owner 的跨域准入见下表；全数量入口接 WP10-03。 |
 | MASTER `TC-027`，第 338 行 | F032 的生产保留量 10 保留原 Owner、来源根和准确份额。 | 接收固定货主、库位与来源，移库保留原 claim。原工单 10 的完整消费/释放接 WP10-02 → WP10-03 → WP10-04 → WP10-07；WP14-05 做制造整链。 |
 | MASTER `TC-029`，第 340 行 | 可拣库位中的库存仍受原用途和质量资格约束。 | 保存原用途；当前质量、控制并集和安全释放接 WP10-02 → WP10-03 → WP10-04。停用和恢复再沿 WP10-04 → WP10-06。 |
 
 依据见 [WP10-01 交付](../WP10-01/DELIVERY.md)。
 
-## 实际消费者与接入合同
+## 本卡先建的 Stock profile
 
-| 入口 | 原权威、必需输入与效果 | 本卡边界 |
-| --- | --- | --- |
-| WMS-IN → Stock 新生根 | `RmaInboundAdapterV1.cs:40,48,80` 从实际 application、物理行、原出货和当前库位构造清单。库存参加者 `StockRmaPostingV1.cs:69` 取原 execution manifest、数量/UOM、准确来源快照、货主、收到时技术身份、原用途、Site/仓/库位。核对每个 WMS-IN 物理行 UUID 及 RECEIVE 叶，随原 movement 和半开份额一起写 root_receipts。 | `StockReceivedIdentityV1.cs:29` 的完整成员摘要按来源行排序，保留原清单、原回执次序和原摘要。数量不符或成员重复拒绝 STOCK_RECEIPT_MANIFEST_MISMATCH。已有根 RETURN 保留原移动与范围。旧原件按原字节读取。外部业务来源在夹具中显式标记 SIMULATED。 |
-| REP → Transfer → Stock 直接移库 | `TransferRootMoveV1.cs:101,112` 在原命令、当前独立批准、设备和双端权限核对后调用 `StockDirectMoveV1.Move`。原始输入包含租户所在上下文、环境、canonical、OperationId、准确 source demand/stage、两个 LocationRef、完整根和范围。已登记容量原键为 (tenant, environment, 原 DomainRef 的 owner/id 散列)。 | 对同一地点和指标只许一个容量头。按原两端库位的容量成员收集，按物理键去重后在外层连接上取最强行锁。已登记根判定包括完整数量、双腿、claim 和当前容量。申请超过剩余容量返回 STOCK_CAPACITY_INSUFFICIENT。 |
-| 登记与异常 | `StockResourceRegistrationV1.cs:15` 检查所需别名、唯一物理身份、阶段、原局部边及最强强度。直接移库查原 PostgreSQL 五表锁、原写入触发器、原 opening 与精确 writer_bindings。缺失、冲突与 S→X 升级拒绝 LOCK_PLAN_UNPROVEN。 | 无事务或异连接拒绝 STOCK_QUANTITY_TRANSACTION_REQUIRED。REP complete 的已知 40001/40P01 从原键重进整笔 Owner 事务和授权，两次仍失败返回 TECHNICAL_RETRY。提交确认不明仍为 OPERATIONS_OUTCOME_UNKNOWN；只按原 command 恢复。 |
+原派工基线的 WP02-10/13、WP10-47、WP05-02 及其拆分余卡已经 DONE。组合执行器是技术合同，task-definitions 没有将该交付绑定到另一前置卡。按 R1 裁定，本卡提供真实 PostgreSQL 实现。将来 WP02 若交付平台版，可用相同封闭合同改接调用方。其他 Owner 扩大写入范围时，须先证明自己的原生写者和原局部顺序。
 
-### 尚缺的上游事实
-
-原卡 [WP10.md 第 161 行](../../task-plans/WP10.md#wp10-02) 明列 WP02 负责 CP6-COMPOSED-RESOURCE-PLAN/1 的 PostgreSQL 执行器与 all-writer 登记。roadmap 对本卡规定未交付的真实提供者不可用 stub 绕过。统一 [事务与恢复规范 §1.1–1.2](../../../design-handbook/remediation/03-transactions-and-recovery.md) 要求真实 databaseBinding、主体、原生资源/空行谓词、全写者版本、必要局部边，及同一 Serializable transaction 持锁后的成员重核。
-
-* Main 的 WP02-10 提供原结果、原审计、同连接授权和 outbox。WP02-13/13b 负责审计及留存。三个交付及递归前置均已入远端。Main 的 OperationsOwnerV1.cs:199 对库存和 REP 开 READ COMMITTED；本地已存在的 ExecutionIntentStoreV1.cs:60 和 CapacityOccupancyStoreV1.cs:50 分别只覆盖意图和容量域。
-* 以 Main `66f423229`、Platform `a07edc241` 和 Main 锁定的 Platform 0.11.0 核验，代码及已交付包未定位到该合同的执行入口和相应全写者登记。现行 [资源登记](../../../design-handbook/remediation/assets/finance-recovery/resource-registry.json) 第 3 行状态为 DESIGN_ONLY_RUNTIME_UNPROVEN。检索范围、命中及原有 Owner 的能力见原件 provider-lookup.json。
-* Stock 的成员检查和真实行锁覆盖已登记移库子集。DEL/OUT 的 F−1/F0、原 movement epoch、RMA/IN 和 QA 原成员变更、跨库主体、空 site / alias / entitlement 谓词及完整 writer generation 均无来自各原 Owner 的运行登记。已交付子集不会生成全域 LockReceipt。全域拒绝、从零锁重收及逐件披露保留在本卡。
-
-建议总控登记 WP02 补充交付，或提供已采用版本的源码、原生 UoW 入口和各 Owner 已登记写者清单。恢复后由本卡固定版本并验全图的资源增删、反向边、未知写者、提交确认、统一 404。当前依赖图的七条下游均消费本卡，现有任务没有负责补齐这个上游出口的未完成前置。
-
-现有 WMS-IN 在准备时生成原 executionKey，并和该物理工作的计划一起保存（RmaInboundAdapterV1.cs:49,51）。Stock 记录来源实际交付的父键与叶。同一工作重放已有原件；其他来源适配器重包装或拆包时的全组等价，必须向原 Owner 取得证明。本卡没有把两个碰巧数量相等的清单登记为同一个 canonical。
-
-## 下游逐边出口
-
-| task-definitions 中的直接依赖 | 接入动作与剩余原 AC |
+| 实现 | 真实输入、决定点和证据 |
 | --- | --- |
-| WP10-02 → WP10-03 | 采用收到时维度、Site 池、父键/叶、精确范围和当前容量。补齐通用数量过账、拒绝、别名、封闭及原结果。 |
-| WP10-02 → WP14-04 | 按真实收货/检验/入库来源和原份额核对库存与供给。 |
-| WP10-02 → WP14-05 | 核对材料、报工和追加料各次真实消耗，验证原库存收据/来源叶和质量许可。 |
-| WP10-02 → WP14-06 | 原退回、原义务与更正逐份关联，保留原根、回执与财务精度。 |
-| WP10-02 → WP14-07 | 工程收到时版本、原用途、正式 SPACE 决定与准确库位/当前准入联合验收。 |
-| WP10-02 → WP14-08 | 跨域撤权、迟到、空成员改变、原键未知与旧 worker 并发下，不产生第二自然键。 |
-| WP10-02 → WP14-09 | 对真实部署的角色、旧写者与迁移/切换组验证完整封锁、回退和原件。 |
+| StockProfileSourceV1.cs 的 Capture；ReplenishPlanningOwnerV1.StockProfile.cs 的 StockIntent | 从真实租户/环境、原 order 和 prepare-registration、原 Transfer request/head、来源叶、根/份额、Claim、原 operation、两端库位/指标、writer_bindings、源目录和空终端开始无锁收集。保存 PostgreSQL 后端、数据库及关系 OID、主体、实际 writer 及成员摘要。一次分配终端 UUID，整个原键重试复用它们。 |
+| StockProfileRegistryV1.cs；StockResourceRegistrationV1.cs:15 | 逐表登记 F−1、F0、Canonical、Scope、DETAIL、LOCAL_TERMINAL 和原局部边，记录准确键和空谓词。按物理关系/行键合并别名，选用最强模式。私有关系的实际 FK、唯一索引、约束、规则及 T_Stock 的原生触发器和写权限进入 writer 证明。 |
+| StockProfileExecutorV1.cs 的 Begin、Acquire、Validate、Commit；OperationsOwnerV1.StockProfile.cs:13 | 同一 CP6Context、NpgsqlConnection、后端 PID、数据库、主体与 Serializable outer transaction。先取得预收的关系门再建立首个可见性快照，随后按序取原权限行、容量、root head 及终端。含空集的关系门覆盖并发插入。锁后重读 generation、来源、准入、成员与原 CAS；同一物理资源无需重复取锁。提交前检查 pg_locks；只有原生提交确认后才构造 COMMITTED LockReceipt。 |
+| StockPlanContractV1.cs；封闭 ResourcePlan / LockReceipt | 摘要按域名、NUL、UTF-8 规范正文计算。JSON 拒绝缺少的必需成员、非法 null 和额外属性。计划及回执属于内部参加者。原 Stock、REP 和 RMA 成功 DTO 保持原合同。plan/receipt 原件用设计库同一 schema 和 ResourcePlan 语义验证器独立核对。 |
+| ReplenishPlanningOwnerV1.Execution.cs；TransferRootMoveV1.cs；StockDirectMoveV1.cs | REP complete/stop 由真实 Transfer、独立批准人、设备和源闭合决定。Move 与 Seal 应用原 Stock canonical/operation，写入或封闭唯一决定，保留根与两腿、当前容量、原回执。原键、当前披露权和 digest 在返回原件或指示占键前检查。 |
+| WMS-IN 原出生事实与 RMA 回执 | 保留 StockReceivedIdentityV1 与 StockRmaPostingV1 的原父键、逐行叶、收到时维度、Site 池、准确份额。旧 RETURN 原件按原合同。已登记新根的工作读取、命令查询和重放共用原收货、库存流水及库位读门。 |
 
-核对材料包括[157 条原 AC 与 21 条 R1 对照](AC.md)、[旧写者、13 个控制器入口和页面操作](WRITERS.md)、[原键恢复读门对照](RECOVERY.md)及 [A–G 自查](SELFCHECK.md)。
+来源采用本模块显式 SIMULATED 开账和本地 WMS_TRANSFER 来源。表门覆盖完整的本地刷新闭包，包含多个租户共用的 PostgreSQL 关系，可能使不同租户的登记移库等待同一张表。该实现保证原子性和隔离，吞吐量尚未作性能验收。不同业务 Owner、不同 native storage 或跨库的写入在此版本被拒。
 
-## 正反验收与不变量
+### 实现定位
 
-下列用例使用完整名称的唯一前缀定位。最终结果见后面的验证表。
-
-| 要求 | 实测或尚缺 |
+| 决定点 | 源码 |
 | --- | --- |
-| 收到时身份、源叶、Site 池、根/份额、原件不漂移 | RmaPhysical_new_root_keeps_original_leaf、RmaPhysical_original_root_partial_receipt、RmaPhysical_multiple_lines_share_one_stock_pool。最后一项检查相同来源成员换序摘要相同，改真实数量摘要变化。 |
-| 一处容量、多产品与最强别名锁 | StockMove_two_products_in_different_pools、StockMove_two_location_aliases、StockMove_one_location_cannot_register。两连接、两产品池、各 10、上限 10。观察真实 FOR UPDATE 的次数和所附 DbTransaction。 |
-| 逆边、循环、漏别名、强度升级、异连接 | StockMove_registry_preserves_stage（图编译）、StockMove_two_location_aliases（PostgreSQL 原事务、S→X 拒绝及回滚）、StockMove_incomplete_registered_writer_set（旧原件仍存在）。全链原边、跨库原主体与新 owner 登记待证。 |
-| 闭包在读和取锁之间改变 | StockMove_changed_location_membership 由第二连接在两次读取之间恢复准确开账成员。REP 整笔从原键重收，两个实际 EF 事务、最终一条 Stock 决定。空 canonical 受既有 decisions 表门保护；跨域空成员谓词待证。 |
-| 跨租户与当前无权 | StockMove_legacy_raw_writer_is_fenced、RmaPhysical_current_location_capacity_rights、RepExecution_current_independent_approver_revocation。检验已采用路径的新效果。完整 all-writer 准入和不可区分 404 缺口见恢复表。 |
-| 已确认失败、未知提交和回滚 | StockMove_serialization_victim、StockMove_native_deadlock、RepExecution_lost_commit_ack、RmaPhysical_lost_commit_ack、RepExecution_final_parent_write_failure、Stock_original_second_leg_failure。死锁和序列化冲突使用数据库产生的 SQLSTATE。 |
+| 源集合、writer 和空谓词 | [StockProfileSourceV1.cs:66](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileSourceV1.cs#L66) |
+| 写者登记和拒绝名单 | [StockProfileRegistryV1.cs:18](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileRegistryV1.cs#L18) |
+| 冻结顺序及 native outer UoW | [StockProfileExecutorV1.cs:40](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L40) |
+| 获取并绑定原事务 | [StockProfileExecutorV1.cs:210](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L210) |
+| 锁后重核和原句柄提交 | [StockProfileExecutorV1.cs:278](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L278) |
+| 回执出具 | [StockProfileExecutorV1.cs:301](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L301) |
+| 外层权限与事务编排 | [OperationsOwnerV1.StockProfile.cs:13](../../../../CP6.Core/Services/Wms/StockKernel/OperationsOwnerV1.StockProfile.cs#L13) |
+| 正式 REP 消费 | [ReplenishPlanningOwnerV1.Execution.cs:94](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.Execution.cs#L94) |
+| Transfer 调用库存参加者 | [TransferRootMoveV1.cs:142](../../../../CP6.Core/Services/Wms/Transfer/TransferRootMoveV1.cs#L142) |
+| 出生身份保存 | [StockRmaPostingV1.cs:73](../../../../CP6.Core/Services/Wms/StockRmaPostingV1.cs#L73) |
+| 封闭 DTO 及规范摘要 | [StockPlanContractV1.cs:25](../../../../CP6.Core/Services/Wms/StockKernel/StockPlanContractV1.cs#L25) |
 
-## 验证环境与开发定向记录
+### 接入与拒绝
+
+父 Owner 提交原 tenant/environment、actor、order、command、sourceDemand/stage、两端库位、原 operation 和准确根区间。首次 discovery、原生 UoW、取锁与锁后再发现由 ExecuteStockProfileAsync 串接。写者未登记、反向边、循环、漏别名或要求升级时返回 LOCK_PLAN_UNPROVEN；外层事务、连接或证明不符返回 NATIVE_UOW_UNPROVEN。原成员/修订改变使本次事务完整回滚。已确认的序列化/死锁冲突仅重进原意图，连续失败沿用 TECHNICAL_RETRY。确认丢失返回 OPERATIONS_OUTCOME_UNKNOWN，以原 REP command 或 Stock operation 查询，保留原件。稳定 404 与所有披露分支见 [原键读门表](RECOVERY.md)。
+
+## 剩余出口
+
+| 直接依赖 | 使用本卡交付的原件及验收 |
+| --- | --- |
+| WP10-02 → WP10-03 | 库存十二种 WriteKind 的通用数量入口、完整正式来源和跨包装别名、Claim 与持有/消费的逐笔合同。 |
+| WP10-02 → WP14-04 | 正式采购、GR、IQC、入库份额与原收货回执。 |
+| WP10-02 → WP14-05 | 正式制造材料、报工、追加料、退料、工单保留与库存收据。 |
+| WP10-02 → WP14-06 | 真实退货义务、RMA、IN、原 movement/份额与财务精度。 |
+| WP10-02 → WP14-07 | 工程版本、SPACE、品项用途与当前主数据准入。 |
+| WP10-02 → WP14-08 | 跨域权限/迟到交错、出库、更正、原键与 worker。 |
+| WP10-02 → WP14-09 | 部署环境的角色、迁移、旧写者及切换一致性。 |
+
+| 在 registry 拒绝的来源或写者 | 正式采用及剩余验收归属 |
+| --- | --- |
+| FUL | WP14-08，原履约目录 F−1 与源 head。 |
+| DEL | WP14-08，原 F0 movement epoch 及 K1→S2→S3→E4→D5→L6→O7。 |
+| OUT | WP14-08，原出库 permit、更正及迟到写。 |
+| RSV | WP10-03 → WP10-04 → WP10-07，原 reservation/claim 与容量去重。 |
+| RMA | WP14-06，真实授权、E/A/P、H30 和所有历史写者。 |
+| IN 的其余 source adapter | WP14-04、WP14-06，正式收货、返还与原 manifest。 |
+| QA | WP10-03 → WP10-04、WP14-04，当前质量准入、控制和原放行。 |
+| MASTER | WP10-03、WP14-07，真实 Site/仓/库位与所有目录写者。 |
+| PLM | WP14-07，收到时技术版本与工程变更。 |
+| MAT | WP14-05，材料原消耗与退料。 |
+| EXEC | WP14-05，正式制造执行的原自然键。 |
+| OUTPUT | WP14-05，报工来源及 E→source→Stock fine 顺序。 |
+| IMPORT | WP14-09，导入/回填的角色和原件核对。 |
+| MANUAL | WP10-03、WP14-09，正式人工数量变更与生产角色。 |
+| WORKER | WP14-08、WP14-09，迟到 worker 及实际运行身份。 |
+| MIGRATION | WP14-09，真实迁移窗口的 ACL、历史摘要和版本。 |
+| CUTOVER | WP14-09，实际切换、旧程序集与回退验证。 |
+| REPAIR | WP14-09，维修工具和实际写身份。 |
+| 未知名称、未登记原生写者或未来跨库来源 | 待立补充卡（相关 Owner 全写者登记），由总控分派后再启用。 |
+| 通用平台版执行器 | 待立补充卡（WP02 组合资源计划平台执行器），平台采用按原合同对照本卡原件。 |
+
+逐原编号的 157 项与 21 项修订见 [AC](AC.md)。[旧写者与 14 个 Stock HTTP 入口](WRITERS.md)逐项记录准确物理范围。[A–G 自查表](SELFCHECK.md)列出 24 项证据或不适用原因。
+
+## R1 拒绝路径及用例清单
+
+新增七个真实 PostgreSQL 用例。每行列出真实测试方法和决定点，原始输出可按方法名在 TRX 中定位。
+
+| 用例 | 决定点及核对 |
+| --- | --- |
+| [StockProfile_real_parent_commits_one_closed_plan_and_receipt_for_the_original_intent](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L24) | 合法 REP 命令只提交一次。六阶段计划、最强锁、唯一物理键与原生回执一致。闭合 wire 的额外/缺少字段均拒绝，规范正文覆盖中文、非 BMP 字符与控制符。原键重放不给第二份提交证明。 |
+| [StockProfile_rejects_reverse_cycle_upgrade_missing_alias_wrong_connection_and_stale_handle_before_effect](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L59) | 在真实数据库分别呈现逆序、反向边、自环、遗漏 alias，拒绝带 S 的原事务、跨连接/外层事务、漏端点、未复核的 commit、用第二连接的句柄 commit、原事务结束后的重入及跨租户。核对零决定。 |
+| [StockProfile_external_and_unknown_writers_cannot_create_a_decision](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L131) | 从实际 REP 入口送入 DEL 原来源，拒绝新效果；对 18 个未纳管 Owner/入口标识及 1 个未知名称分别断言拒绝。 |
+| [StockProfile_unregistered_native_trigger_and_withdrawn_stock_read_leave_no_new_effect](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L153) | 真实库存 V2 建账写者安装后按原定义通过；安装标记下缺少其原触发器、存在额外原生触发器或未登记列级写权，均在写前拒绝。撤销独立库存读权时，父命令、库存决定随事务回滚；恢复权限后同键可执行。 |
+| [StockProfile_empty_writer_binding_insert_recollects_the_same_seal_and_preserves_the_closed_receipt](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L217) | 原空 writer_binding 在两次读取间由第二连接填入。核对两个不同外层事务、同一意图及唯一封闭决定；已封闭键同体、异体、撤权和恢复均由原读门决定。 |
+| [StockProfile_registered_IN_birth_queries_replays_and_conflicts_share_receipt_and_stock_read_gates](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L253) | 逐一撤销库存、收货 query，另使准确库存池不可见。对照缺键、读原件、重放、异体及恢复，用真实 RMA HTTP 核对完整字节，保留一份收货原件。 |
+| [StockProfile_HTTP_hidden_original_replay_and_conflict_match_missing_then_restore_all_bytes](../../../../CP6.Tests/Erp/StockProfilePostgreSqlTests.cs#L310) | 从真实 REP/Stock HTTP 对照原键、异体、异租户、零仓库范围、独立查询撤权、字段不可读；户内权限恢复后逐字节返回原结果。 |
+
+复用的真实并发与回滚用例包括 StockMove_two_products_in_different_pools、StockMove_two_location_aliases、StockMove_changed_location_membership、StockMove_native_deadlock、StockMove_serialization_victim、RepExecution_current_independent_approver_revocation、RepExecution_lost_commit_ack、RepExecution_final_parent_write_failure、RmaPhysical_failure_after_stock_rolls_back_every_participant。固定筛选由 suite-filter.txt 保存。
+
+## 首轮验证记录（R1 前）
 
 原件目录为 `D:/CP6-test-artifacts/WP10-02/exec-20261203T104029Z/`。SDK 10.0.404、Release、PostgreSQL 18.6、Python 3.14.4。backend.ps1 固定精简 PATH、两逻辑核、MSBuild 单节点和串行测试集合。每轮在 C 盘新建回环夹具，同一构建中的 restore、build、test 共用 artifacts-path。数据库业务输入使用 SIMULATED 资料。原有内存单测只作旧调用方回归。
 
@@ -88,7 +180,7 @@
 
 前端源文件和依赖锁没有改动。已安装 426 个包与锁文件的版本、完整性相符，必需包缺失为 0。Vitest、vue-tsc 及 Vite 构建不适用。没有生产迁移、制品、部署或真实库操作。源码取证时，工具输出曾带出仓内隔离测试夹具的口令常量，交付正文未复述该值。
 
-## 候选、主线与修正后验证
+## 首轮全量、主线与修正后验证（R1 前）
 
 受影响全量在产品提交 `00a8adec2bbdca100881be1ad077160e750a79fd`、树 `b2d4e99e4ac1f3bc2b71dd6d39feca31a93193a8` 上运行一次。集中复核补强了参加者的事务身份。REP 和 Transfer 传入原 Owner，Stock 登记创建时的 EF 事务，写入和原键读取同时验证实际 Npgsql 连接。事务绑定提交为 `bb5c46158cb22827d0627f6f7c077af14bd5b2c3`。随后修正两个 Owner 共用的测试夹具对收货菜单的编号，最终定向源码提交为 `4e5c4aaf570cd2f79908def28e2c5ae1d399e6fc`，树为 `c6a64d1c44296e9bf5d0ce872ba0b60bb171a561`。
 
@@ -128,9 +220,3 @@
 每条失败的两侧错误指纹见 comparison.json。B2 的 Stock、REP 和未登记库位三个旧 HTTP 探针在全量与主线对照的实际结果见对应 TRX。未登记库位原始响应的 JSON 差异字段为 traceId；逐字段对照见 comparison.json，基线及候选的请求、原始正文和稳定字段另保存在两个 legacy-contract.json。WP10-01 的 404 原始探针只说明库位读门，未作为库存组合原件披露的证据。
 
 全量选取由 suite-filter.txt 固定。ownership-filter.txt 记录修正后唯一定向重验，包括直接移库、REP 起草/计划/执行与 Transfer、RMA、旧库存继承和工程 HTTP 超时用例。异连接测试检查两个真实事务、原事务已结束后旧参加者失效、第二连接无法读取或写入以及独立提交后的回执状态。RmaPhysical_receipt_grants_keep_the_shared_menu_for_the_production_inbound_owner 串起两套原夹具及相同收货菜单。原 PostgreSQL 日志提取的两次 23505 冲突键见 fixture-menus.json。十轮测试各自的精确时间、TRX 指纹及计数见 validation.json。
-
-## 本地交接与恢复
-
-本地代码差异为 9 个文件，新增 759 行、删除 20 行，其中 6 个产品文件和 3 个测试文件。另有本目录 5 个交付文档。最终本地提交、源码树、逐文件 diff、活动席位、工作区状态及准确用时见原件 handoff.json。未修改迁移、质检、台账和工作流。静态审查核对了 origin/main 与候选的工作流事件、过滤和依赖，结果见 workflows.json。
-
-现状为 **BLOCKED**。DEV-2 保留在 `codex/wp10-02`，供总控复核或接续。取得原 WP02 执行器和各原 Owner 写者登记后，继续验证完整闭包、原件读门和拒绝路径。仅经总控独立复核后进入后续登记流程。

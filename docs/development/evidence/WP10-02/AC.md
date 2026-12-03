@@ -50,9 +50,9 @@
 | STK-TC-044 · 7169 | 字符串不能豁免 | 整项待验。原控制、限制或纠正的完整决定点。 | WP10-02 → WP10-03 → WP10-04 |
 | STK-TC-045 · 7170 | 新根命中位置控制 | RMA 实际检查当前接收库位；新根命中位置上所有现存控制仍需完整控制源。 | WP10-02 → WP10-03 → WP10-04 |
 | STK-TC-046 · 7171 | 失效时点 | 整项待验。原控制、限制或纠正的完整决定点。 | WP10-02 → WP10-03 → WP10-04 |
-| STK-TC-047 · 7172 | 两层唯一 | WMS-IN 原父键和逐叶出生事实有实际证据；跨包装别名、十二种 WriteKind 的全局唯一性仍为本卡未收出口。 | WP10-02 → WP10-03 |
-| STK-TC-048 · 7173 | 同请求异内容 | 直接移库的原键原体复用；正式输入异体占键前的完整披露门仍为本卡未收出口。 | WP10-02 → WP10-03 |
-| STK-TC-049 · 7174 | 同业务异内容 | REP/Transfer 原件复用原来源和决定；另一正式业务键的全闭包、局部重叠拒绝仍为本卡未收出口。 | WP10-02 → WP10-03 |
+| STK-TC-047 · 7172 | 两层唯一 | WMS-IN 原父键和逐叶出生事实有实际证据；跨包装别名及十二种 WriteKind 的正式采用由 WP10-03 负责。 | WP10-02 → WP10-03 |
+| STK-TC-048 · 7173 | 同请求异内容 | 直接移库的原键原体复用；登记输入的异体占键先复核当前完整披露权；其他数量合同交 WP10-03。 | WP10-02 → WP10-03 |
+| STK-TC-049 · 7174 | 同业务异内容 | REP/Transfer 原件复用原来源和决定；其他正式来源的业务键与局部重叠由 WP10-03 采用。 | WP10-02 → WP10-03 |
 | STK-TC-050 · 7175 | 累计源额度 | 整项待验。正式来源与过账/移库原件的完整业务场景。 | WP10-02 → WP10-03 |
 | STK-TC-051 · 7176 | 根ID后分配 | RmaPhysical_new_root_keeps_original_leaf_received_dimension_pool_and_exact_native_slice 检查过账前无根及重放；两操作者同一原 Receipt 双预检、完整冻结和正式生成仍待验。 | WP10-02 → WP10-03 |
 | STK-TC-052 · 7177 | 跨行重复跨度 | RMA 同根不相交范围与重复退回有局部证据；跨入口、全部行与既有 root 的整组判定待验。 | WP10-02 → WP10-03 |
@@ -111,8 +111,8 @@
 | STK-TC-105 · 7230 | 容量义务去重 | 整项待验。正式来源与过账/移库原件的完整业务场景。 | WP10-02 → WP10-03 |
 | STK-TC-106 · 7231 | 同源不同流同号 | 整项待验。原控制、限制或纠正的完整决定点。 | WP10-02 → WP10-03 → WP10-04 |
 | STK-TC-107 · 7232 | 完整快照跨缺口 | 整项待验。原控制、限制或纠正的完整决定点。 | WP10-02 → WP10-03 → WP10-04 |
-| STK-TC-108 · 7233 | 真实Writer隔离 | 登记库存键的旧 T_Stock 触发器和缺少 writer_binding 会阻止新 MOVE。全写者、库绑定和变更登记仍为本卡未收出口。 | WP10-02 → WP14-09 |
-| STK-TC-109 · 7234 | 库存事务与来源权限 | 实际授权和两腿普通读门已核，完整权限矩阵及不可区分 404 尚为本卡未收出口。 | WP10-02 → WP14-08 |
+| STK-TC-108 · 7233 | 真实Writer隔离 | 登记库存键的旧 T_Stock 触发器和缺少 writer_binding 会阻止新 MOVE。Stock profile 已在同库同主体原生事务核实登记；部署角色与其他 writer 接 WP14-09。 | WP10-02 → WP14-09 |
+| STK-TC-109 · 7234 | 库存事务与来源权限 | 登记原件的两腿、来源与当前库存/调拨/补货读门经真实 PostgreSQL 检验；正式跨系统权限矩阵交 WP14-08。 | WP10-02 → WP14-08 |
 | STK-TC-110 · 7235 | 合法机器与用户撤权 | 整项待验。跨域当前授权、迟到或未知提交。 | WP10-02 → WP14-08 |
 | STK-TC-111 · 7236 | 消费者只收到 | 整项待验。正式来源与过账/移库原件的完整业务场景。 | WP10-02 → WP10-03 |
 | STK-TC-112 · 7237 | 确定拒绝后来条件好 | 整项待验。正式来源与过账/移库原件的完整业务场景。 | WP10-02 → WP10-03 |
@@ -120,7 +120,7 @@
 | STK-TC-114 · 7239 | 传输重投不重复业务 | 整项待验。跨域当前授权、迟到或未知提交。 | WP10-02 → WP14-08 |
 | STK-REV1-TC-001 · 7249 | 父子来源不符 | 真实 WMS-IN 新生根检查父键一致；原 E1/E2 外部负例的状态、拒绝码和收据仍待验。 | WP10-02 → WP10-03 |
 | STK-REV1-TC-002 · 7250 | 执行种类与动作错配 | 新根只接受 RECEIPT/RECEIVE 配对；其它 WriteKind 与动作错配情况待验。 | WP10-02 → WP10-03 |
-| STK-REV1-TC-003 · 7251 | 叶重复包装 | 本地按物理行逐叶、整组关联出生；跨来源别名或拆包须依赖完整登记，仍为本卡未收出口。 | WP10-02 → WP10-03 |
+| STK-REV1-TC-003 · 7251 | 叶重复包装 | 本地按物理行逐叶、整组关联出生；跨来源别名或拆包的原 Owner 等价证明由 WP10-03 接入。 | WP10-02 → WP10-03 |
 | STK-REV1-TC-004 · 7252 | 真正分批有效 | 整项待验。正式 source/action、唯一叶、封闭竞争与接续状态。 | WP10-02 → WP10-03 |
 | STK-REV1-TC-005 · 7253 | 同Action异内容 | 整项待验。正式 source/action、唯一叶、封闭竞争与接续状态。 | WP10-02 → WP10-03 |
 | STK-REV1-TC-006 · 7254 | 动作重试不消费后继 | 整项待验。正式 source/action、唯一叶、封闭竞争与接续状态。 | WP10-02 → WP10-03 |
@@ -167,8 +167,8 @@
 | 原编号 | 当前覆盖与剩余 | 后续依赖 |
 | --- | --- | --- |
 | DR-COM-RETURN-CHILD-ALLOWANCE-QUANTITY::AC-W5-COM-03-R | 退货原义务、实际 lineage 与财务更正整链待验。 | WP10-02 → WP14-06 |
-| DR-OPS-IF-003::OPS-IF-003-POS | 本卡仍缺 WP02 可验证的原物理登记。库存容量子集的 DAG 和行锁只覆盖部分条件。 | WP10-02 → WP10-03 |
-| DR-OPS-IF-003::OPS-IF-003-NEG | 本卡仍缺 WP02 可验证的原物理登记。库存容量子集的 DAG 和行锁只覆盖部分条件。 | WP10-02 → WP10-03 |
+| DR-OPS-IF-003::OPS-IF-003-POS | 本卡的库存 profile 已获取 PostgreSQL 六阶段计划与同一事务的回执。涉及其他 Owner 的写者被拒绝；其全域采用见 DELIVERY 的剩余出口。 | WP10-02 → WP10-03 |
+| DR-OPS-IF-003::OPS-IF-003-NEG | 本卡的库存 profile 已获取 PostgreSQL 六阶段计划与同一事务的回执。涉及其他 Owner 的写者被拒绝；其全域采用见 DELIVERY 的剩余出口。 | WP10-02 → WP10-03 |
 | DR-OPS-IF-005::OPS-IF-005-POS | DEL 原 F0 epoch、完整原 K1 至 O7 顺序及迟到写者待同域采用。 | WP10-02 → WP14-08 |
 | DR-OPS-IF-005::OPS-IF-005-NEG | DEL 原 F0 epoch、完整原 K1 至 O7 顺序及迟到写者待同域采用。 | WP10-02 → WP14-08 |
 | DR-OPS-IF-010::OPS-IF-010-POS | 制造来源、额度、原 MAT/OUTPUT 执行及 Stock 原件共同验收。 | WP10-02 → WP14-05 |
@@ -177,8 +177,8 @@
 | DR-OPS-IF-011::OPS-IF-011-NEG | 制造来源、额度、原 MAT/OUTPUT 执行及 Stock 原件共同验收。 | WP10-02 → WP14-05 |
 | DR-COM-RETURN-CURRENT-KNOWLEDGE-CUT::COM-RETURN-CURRENT-KNOWLEDGE-CUT-POS | 退货原义务、实际 lineage 与财务更正整链待验。 | WP10-02 → WP14-06 |
 | DR-COM-RETURN-CURRENT-KNOWLEDGE-CUT::COM-RETURN-CURRENT-KNOWLEDGE-CUT-NEG | 退货原义务、实际 lineage 与财务更正整链待验。 | WP10-02 → WP14-06 |
-| DR-COM-RETURN-H31-COMPOSITE-RESOURCES::COM-RETURN-H31-COMPOSITE-RESOURCES-POS | 本卡仍缺 WP02 可验证的原物理登记。库存容量子集的 DAG 和行锁只覆盖部分条件。 | WP10-02 → WP10-03 |
-| DR-COM-RETURN-H31-COMPOSITE-RESOURCES::COM-RETURN-H31-COMPOSITE-RESOURCES-NEG | 本卡仍缺 WP02 可验证的原物理登记。库存容量子集的 DAG 和行锁只覆盖部分条件。 | WP10-02 → WP10-03 |
+| DR-COM-RETURN-H31-COMPOSITE-RESOURCES::COM-RETURN-H31-COMPOSITE-RESOURCES-POS | 本卡的库存 profile 已获取 PostgreSQL 六阶段计划与同一事务的回执。涉及其他 Owner 的写者被拒绝；其全域采用见 DELIVERY 的剩余出口。 | WP10-02 → WP10-03 |
+| DR-COM-RETURN-H31-COMPOSITE-RESOURCES::COM-RETURN-H31-COMPOSITE-RESOURCES-NEG | 本卡的库存 profile 已获取 PostgreSQL 六阶段计划与同一事务的回执。涉及其他 Owner 的写者被拒绝；其全域采用见 DELIVERY 的剩余出口。 | WP10-02 → WP10-03 |
 | DR-OPS-IF-043::OPS-IF-043-POS | 制造来源、额度、原 MAT/OUTPUT 执行及 Stock 原件共同验收。 | WP10-02 → WP14-05 |
 | DR-OPS-IF-043::OPS-IF-043-NEG | 制造来源、额度、原 MAT/OUTPUT 执行及 Stock 原件共同验收。 | WP10-02 → WP14-05 |
 | DR-OPS-IF-044::OPS-IF-044-POS | 制造来源、额度、原 MAT/OUTPUT 执行及 Stock 原件共同验收。 | WP10-02 → WP14-05 |
