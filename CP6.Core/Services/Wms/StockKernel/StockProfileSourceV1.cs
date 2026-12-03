@@ -63,6 +63,68 @@ internal static class StockProfileSourceV1
         "cp6_replenish_v1.documents"=>new {ids=new[]{i.Order,i.CurrentSnapshot,i.RegistrationId,i.Terminals.Snapshot}.Distinct().Order().ToArray()},
         _=>throw Unproven()
     };
+    internal static async Task VerifyLockedBindings(CP6Context db,StockProfileCut cut,CancellationToken ct)
+    {
+        // 关系门已封住目录变更。先拒绝未登记的触发器，再进入会更新认证门原行的取得阶段。
+        var current=await ReadBindings(db,cut.Tables,ct);
+        if(!current.SequenceEqual(cut.Bindings))throw Changed();
+    }
+
+    private static async Task<StockTableBinding[]> ReadBindings(CP6Context db,StockRelation[] tables,CancellationToken ct)
+    {
+        var names=tables.Select(t=>t.Name).ToArray();
+        var immutable=tables.Where(t=>t.Immutable).Select(t=>t.Name).ToArray();
+        var governed=tables.Where(t=>t.EnvironmentRows).Select(t=>t.Name).ToArray();
+        var readOnly=tables.Where(t=>t.Mode==StockResourceMode.Shared).Select(t=>t.Name).ToArray();
+        var fences=tables.Where(t=>t.Mode==StockResourceMode.Exclusive && !t.EnvironmentRows && t.Name!="public.\"T_Stock\"")
+            .Select(t=>(t.Name,Definition:FenceTriggers(t.Name)??throw Unproven())).ToArray();
+        var fenceNames=fences.Select(t=>t.Name).ToArray();
+        var fenceDefinitions=fences.Select(t=>t.Definition).ToArray();
+        // 原库存 V2 安装后会增加 AFTER INSERT 记账触发器。登记坐标先受原 BEFORE 写门保护。
+        var bindings=await db.Database.SqlQuery<StockTableBinding>($"""
+            WITH triggers AS (
+              SELECT t.*, p.prosecdef, p.proconfig, p.proowner,
+                encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex') AS implementation,
+                (t.tgenabled='A' OR t.tgenabled='O' AND current_setting('session_replication_role') IN ('origin','local'))
+                  AND t.tgattr=''::int2vector AND t.tgqual IS NULL AND
+                  (CASE WHEN t.tgname='warehouse_draft_use' THEN t.tgnargs=1 AND t.tgargs=convert_to('WarehouseCd','UTF8')||decode('00','hex')
+                    ELSE t.tgnargs=0 AND t.tgargs=''::bytea END) AS effective
+              FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE NOT t.tgisinternal
+            ), signatures AS (
+              SELECT t.*,t.tgname::text || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid) || ':' || t.implementation AS signature
+              FROM triggers t
+            )
+            SELECT n AS "Name", to_regclass(n)::oid::bigint AS "Oid",
+              coalesce(string_agg(t.signature,',' ORDER BY t.tgname::text COLLATE "C"),'') AS "Triggers",
+              CASE WHEN n=ANY({governed}) THEN
+                count(t.oid)=CASE WHEN n=ANY({immutable}) THEN 1 ELSE 0 END AND
+                coalesce(bool_and(t.effective AND t.tgname='immutable' AND t.tgfoid=to_regprocedure('cp6_rma_formal_v1.immutable()')
+                  AND t.tgtype=58 AND t.implementation='6201da9a9bb2695ceb4b481c7958d449b3558a5fa5e26ee899d59f2748a07927'),true)
+              WHEN to_regclass(n)='public."T_Stock"'::regclass THEN
+                count(t.oid) FILTER (WHERE t.tgname<>'cp6_stock_creation_note_insert_v2')=4 AND
+                count(t.oid) FILTER (WHERE t.tgname='cp6_stock_creation_note_insert_v2')=
+                  CASE WHEN to_regnamespace('cp6_stock_creation_writer_v2') IS NULL THEN 0 ELSE 1 END AND
+                bool_and((t.effective AND (t.tgname<>'cp6_stock_creation_note_insert_v2' OR
+                  (t.prosecdef AND t.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']::text[]
+                    AND pg_get_userbyid(t.proowner)='cp6_stock_creation_executor_v2' AND NOT t.tgdeferrable AND t.tgconstraint=0)) AND
+                (t.tgname::text,t.tgfoid,t.tgtype,t.implementation) IN (
+                 ('cp6_stock_creation_note_insert_v2',to_regprocedure('cp6_stock_creation_writer_v2.note_insert()'),5,'1dae646add88895577bcb68d55c36eb3a47ea6f914798c6bae1798c72664c8db'),
+                 ('stock_root_writer',to_regprocedure('cp6_stock_move_v1.reject_legacy_writer()'),31,'4955ec054b69ac5aa6463df0dfdbb49a4cdaef637a3702e0aaaa76dce3b2a77b'),
+                 ('stock_ordinary_authority_v1',to_regprocedure('cp6_stock_ordinary_authority_v1.before_write()'),22,'cd3064b1454b57456fd0242ea439bb55a14314b3370ce950baaf100d5fbab8d8'),
+                 ('cp6_rowversion_v1',to_regprocedure('cp6_storage_core.set_rowversion_v1()'),23,'c6ba0e8a90a8804307da82bc71a81518ace35cf33148d6be6fc8a88843f4bd36'),
+                 ('warehouse_draft_use',to_regprocedure('cp6_warehouse_draft_v1.use_guard()'),23,'18aacd2c6a9bbd1f64df78e1d4b4fd40c81e1487915dcedd011d0236ecf9fe6f'))) IS TRUE)
+              WHEN n=ANY({readOnly}) THEN true
+              ELSE (coalesce(string_agg(t.signature,',' ORDER BY t.tgname::text COLLATE "C"),'') COLLATE "C" =
+                (SELECT signature FROM unnest({fenceNames},{fenceDefinitions}) AS registered(name,signature) WHERE name=n)) IS TRUE
+              END AS "Expected"
+            FROM unnest({names}) n LEFT JOIN signatures t ON t.tgrelid=to_regclass(n)
+            GROUP BY n ORDER BY n COLLATE "C"
+            """).ToArrayAsync(ct);
+        if (bindings.Length!=tables.Length || bindings.Any(b=>!b.Expected) || bindings.Select(b=>b.Oid).Distinct().Count()!=bindings.Length)
+            throw Unproven();
+        return bindings;
+    }
+
     internal static async Task<StockProfileCut> Capture(CP6Context db, StockProfileIntent intent, CancellationToken ct)
     {
         if (intent.Tenant == Guid.Empty || intent.Tenant != db.CurrentTenantId || intent.Environment == Guid.Empty)
@@ -81,43 +143,8 @@ internal static class StockProfileSourceV1
             .Concat(masters.Select((s,i) => new StockRelation(s, StockResourceStage.Catalogue, -500+i, StockResourceMode.Shared, false)))
             .Prepend(new StockRelation(StockProfileExecutorV1.Auth,StockResourceStage.Catalogue,-10000,StockResourceMode.Exclusive,false))
             .Concat(Relations).ToArray();
-        var names=tables.Select(t=>t.Name).ToArray();
-        var immutable=tables.Where(t=>t.Immutable).Select(t=>t.Name).ToArray();
         var governed=Relations.Where(t=>t.EnvironmentRows).Select(t=>t.Name).ToArray();
-        // 原库存 V2 安装后会增加 AFTER INSERT 记账触发器。登记坐标先受原 BEFORE 写门保护。
-        var bindings=await db.Database.SqlQuery<StockTableBinding>($"""
-            WITH triggers AS (
-              SELECT t.*, p.prosecdef, p.proconfig, p.proowner,
-                encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex') AS implementation,
-                (t.tgenabled='A' OR t.tgenabled='O' AND current_setting('session_replication_role') IN ('origin','local'))
-                  AND t.tgattr=''::int2vector AND t.tgqual IS NULL AND
-                  (CASE WHEN t.tgname='warehouse_draft_use' THEN t.tgnargs=1 AND t.tgargs=convert_to('WarehouseCd','UTF8')||decode('00','hex')
-                    ELSE t.tgnargs=0 AND t.tgargs=''::bytea END) AS effective
-              FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE NOT t.tgisinternal
-            )
-            SELECT n AS "Name", to_regclass(n)::oid::bigint AS "Oid",
-              coalesce(string_agg(t.tgname::text || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid) || ':' || t.implementation,',' ORDER BY t.tgname),'') AS "Triggers",
-              CASE WHEN n=ANY({governed}) THEN
-                count(t.oid)=CASE WHEN n=ANY({immutable}) THEN 1 ELSE 0 END AND
-                coalesce(bool_and(t.effective AND t.tgname='immutable' AND t.tgfoid=to_regprocedure('cp6_rma_formal_v1.immutable()')
-                  AND t.tgtype=58 AND t.implementation='6201da9a9bb2695ceb4b481c7958d449b3558a5fa5e26ee899d59f2748a07927'),true)
-              WHEN to_regclass(n)='public."T_Stock"'::regclass THEN
-                count(t.oid) FILTER (WHERE t.tgname<>'cp6_stock_creation_note_insert_v2')=4 AND
-                count(t.oid) FILTER (WHERE t.tgname='cp6_stock_creation_note_insert_v2')=
-                  CASE WHEN to_regnamespace('cp6_stock_creation_writer_v2') IS NULL THEN 0 ELSE 1 END AND
-                bool_and((t.effective AND (t.tgname<>'cp6_stock_creation_note_insert_v2' OR
-                  (t.prosecdef AND t.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']::text[]
-                    AND pg_get_userbyid(t.proowner)='cp6_stock_creation_executor_v2' AND NOT t.tgdeferrable AND t.tgconstraint=0)) AND
-                (t.tgname::text,t.tgfoid,t.tgtype,t.implementation) IN (
-                 ('cp6_stock_creation_note_insert_v2',to_regprocedure('cp6_stock_creation_writer_v2.note_insert()'),5,'1dae646add88895577bcb68d55c36eb3a47ea6f914798c6bae1798c72664c8db'),
-                 ('stock_root_writer',to_regprocedure('cp6_stock_move_v1.reject_legacy_writer()'),31,'4955ec054b69ac5aa6463df0dfdbb49a4cdaef637a3702e0aaaa76dce3b2a77b'),
-                 ('stock_ordinary_authority_v1',to_regprocedure('cp6_stock_ordinary_authority_v1.before_write()'),22,'cd3064b1454b57456fd0242ea439bb55a14314b3370ce950baaf100d5fbab8d8'),
-                 ('cp6_rowversion_v1',to_regprocedure('cp6_storage_core.set_rowversion_v1()'),23,'c6ba0e8a90a8804307da82bc71a81518ace35cf33148d6be6fc8a88843f4bd36'),
-                 ('warehouse_draft_use',to_regprocedure('cp6_warehouse_draft_v1.use_guard()'),23,'18aacd2c6a9bbd1f64df78e1d4b4fd40c81e1487915dcedd011d0236ecf9fe6f'))) IS TRUE)
-              ELSE true END AS "Expected"
-            FROM unnest({names}) n LEFT JOIN triggers t ON t.tgrelid=to_regclass(n)
-            GROUP BY n ORDER BY n COLLATE "C"
-            """).ToArrayAsync(ct);
+        var bindings=await ReadBindings(db,tables,ct);
         var schema=await db.Database.SqlQueryRaw<string>(StockProfileRegistryV1.StorageDefinitions,
             new NpgsqlParameter("governed",governed)).SingleAsync(ct);
         if(schema!=StockProfileRegistryV1.ExpectedStorage)throw Unproven();
@@ -132,8 +159,6 @@ internal static class StockProfileSourceV1
             ORDER BY name COLLATE "C",g.col COLLATE "C",a.grantee,a.privilege_type COLLATE "C"
             """).ToArrayAsync(ct);
         if(grants.Any(g=>g.Holder!=g.Owner))throw Unproven();
-        if (bindings.Length!=tables.Length || bindings.Any(b=>!b.Expected) || bindings.Select(b=>b.Oid).Distinct().Count()!=bindings.Length)
-            throw Unproven();
         var capacities=intent.Locations.SelectMany(l=>l.CapacityDomainRefs).Select(Key).Distinct().ToArray();
         var heads=await db.Database.SqlQuery<StockProfileHead>($"""
             SELECT id AS "Id",revision AS "Revision" FROM cp6_stock_move_v1.capacities WHERE tenant_id={intent.Tenant}

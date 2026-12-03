@@ -130,7 +130,8 @@ public sealed partial class RmaFormalOwnerV1
         {
             registered=await StockKernel.StockBirthDisclosureV1.OpaqueAddress(db,query.ApplicationId,t);
             var original = await new MainOwnerOperationJournalV1(db).Read(PhysicalJournal,query.CommandId,t);
-            if (original == null || !original.Objects.Contains(query.ApplicationId))
+            // 原未登记申请的命中按原绑定检查。只有库存披露范围把错配与缺键合并。
+            if (original == null || (registered && !original.Objects.Contains(query.ApplicationId)))
             {
                 await Current(store,a,query.ApplicationId,t);
                 if(registered)throw StockKernel.StockBirthDisclosureV1.Hidden();

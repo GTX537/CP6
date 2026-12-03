@@ -60,13 +60,22 @@ public sealed partial class ReplenishPlanningOwnerV1
             transfer.OccurrenceKey,terminals??StockProfileTerminals.Allocate());
     }
 
+    private async Task<RepOrderV1?> ReadOccupiedResult(Store s,OperationsAccessV1 access,Store.Document doc,
+        Store.SavedCommand command,CancellationToken ct)
+    {
+        await Visible(access,s,doc,ct);
+        if(doc.Kind is not ("order" or "order-revision"))return null;
+        if(!doc.Body.AsSpan().SequenceEqual(command.Body))throw Hidden();
+        var order=Store.Decode<RepOrderV1>(command.Body);
+        if(access.ProjectReplenishResult(order).Input.Remarks!=order.Input.Remarks)throw Hidden();
+        return order;
+    }
+
     private async Task<RepOrderV1> DiscloseStockCommand(Store s,OperationsAccessV1 access,Store.SavedCommand command,CancellationToken ct)
     {
         var doc=await s.Read(command.ResultId,null,ct);
-        await Visible(access,s,doc,ct);
-        if(!StockTerminal(doc) || !doc.Body.AsSpan().SequenceEqual(command.Body))throw Hidden();
-        var order=Store.Decode<RepOrderV1>(command.Body);
-        if(access.ProjectReplenishResult(order).Input.Remarks!=order.Input.Remarks)throw Hidden();
+        var order=await ReadOccupiedResult(s,access,doc,command,ct);
+        if(order==null || !StockTerminal(doc))throw Hidden();
         return order;
     }
 
@@ -132,9 +141,11 @@ public sealed partial class ReplenishPlanningOwnerV1
             var s=Persistence;await s.Fence(false,t);
             await Visible(access,s,await s.CurrentOrder(orderId,t),t);
             var saved=await s.Command(access.ActorId,meta.CommandKey,t)??throw Hidden();
-            var order=await DiscloseStockCommand(s,access,saved,t);
-            if(Id(order.Ref)!=orderId)throw Hidden();
+            var original=await s.Read(saved.ResultId,null,t);
+            // 先按已占键的原件类型复核读权。dispatch 等非终态原件也可以占用命令键。
+            var order=await ReadOccupiedResult(s,access,original,saved,t);
             if(saved.Action!=action || saved.InputDigest!=digest)throw Error("REP_COMMAND_CONFLICT",409);
+            if(order==null || !StockTerminal(original) || Id(order.Ref)!=orderId)throw Hidden();
             Replayed=true;return order;
         },ct));
     }

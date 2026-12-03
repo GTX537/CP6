@@ -213,6 +213,7 @@ internal sealed class StockProfileExecutorV1
         if (presented.Digest!=Plan.Digest || presented.Digest!=Digest(Contract,presented.Body)) throw Unproven();
         if (acquired) return;
         if (Active.TryGetValue(outer,out _)) throw Unproven();
+        await StockProfileSourceV1.VerifyLockedBindings(db,cut,ct);
         for(var i=0;i<Plan.Body.Resources.Length;i++)
         {
             var node=Plan.Body.Resources[i];
