@@ -2,7 +2,7 @@
   <main class="location-drafts">
     <h1>库位草稿</h1><p>保存仓库内的库位身份和父子关系。新建草稿的容量与预占数量尚未核定，启用前不能用于库存或作业。</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="notice" role="status">{{ notice }}</p>
-    <button :disabled="busy" @click="reload">重新载入</button>
+    <button :disabled="busy" @click="reload(true)">重新载入</button>
     <section v-if="pending && !retryable"><p>有一笔创建结果待确认。</p><button :disabled="busy" @click="recover(false)">查询原操作</button><button :disabled="busy || !canClose" @click="recover(true)">关闭未提交原操作</button></section>
     <form v-if="context" @submit.prevent="save" @input="edited" @change="edited">
       <fieldset :disabled="busy || (!!pending && !retryable) || !canAdd"><legend>新建库位草稿</legend>
@@ -26,11 +26,11 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { locationDraftApi as api, type LocationDraftContext, type LocationDraftScope, type LocationDraftView } from '@/api/wms/locationDraft'
-import { clearOtherLocationDraftIdentities, createLocationDraft, recoverLocationDraft, pendingLocationDraft, locationDraftKey, retryableLocationDraft, replaceLocationDraft, locationId, StaleLocationDraftResponse } from '@/auth/locationDraftRecovery'
+import { createLocationDraft, recoverLocationDraft, pendingLocationDraft, locationDraftKey, retryableLocationDraft, replaceLocationDraft, locationId, StaleLocationDraftResponse } from '@/auth/locationDraftRecovery'
 import i18n from '@/i18n'
 import { tOr } from '@/i18n/tOr'
 import { transferResponse as value } from '@/auth/transferEnvironmentRecovery'
-import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
+import { AUTH_EVENT, clearOtherLocationDraftIdentities, identityStamp, requireIdentity } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { usePermissionStore } from '@/stores/permission'
 const route = useRoute(), warehouse = computed(() => locationId(String(route.params.id || '')) || String(route.params.id || ''))
@@ -101,8 +101,15 @@ async function readPage(s: LocationDraftScope, check: () => void) {
     throw new Error('库位列表与当前仓库不一致。')
   rows.value = list
 }
-async function load(check: () => void) {
-  const s = value(await api.scope(warehouse.value)); check(); locationDraftKey(s); if (locationId(s.warehouseId) !== warehouse.value) throw new Error('返回仓库不一致。'); scope.value = s; syncPending()
+async function load(check: () => void, manualReload = false) {
+  const s = value(await api.scope(warehouse.value))
+  check()
+  locationDraftKey(s)
+  if (locationId(s.warehouseId) !== warehouse.value) throw new Error('返回仓库不一致。')
+  // 范围预检拒绝会清空页面范围。手动重载取得可读范围后，先作废已回滚的键再恢复表单。
+  if (manualReload) replaceLocationDraft(s)
+  scope.value = s
+  syncPending()
   await readPage(s, check); context.value = null
   if (canAdd.value && (!pending.value || retryable.value)) { const c = value(await whileViewing(api.context(s.warehouseId), s, check)); check(); if (locationDraftKey(c.scope) !== locationDraftKey(s) || locationId(c.creation.tenantId) !== locationId(s.tenantId) || locationId(c.creation.actorId) !== locationId(s.actorId)) throw new Error('当前身份已变化。'); context.value = c
     const previous = retryableLocationDraft(s)
@@ -112,12 +119,20 @@ async function load(check: () => void) {
     }
   }
 }
-async function reload() { await run(async check => { if (scope.value) replaceLocationDraft(scope.value); clear(); if (!permissions.loaded) await permissions.loadMyActions(); check(); await load(check)
-  if (scope.value && pending.value && !retryable.value) {
-    const r = await recoverLocationDraft(scope.value, false, check); check()
-    if (r.state !== 'UNKNOWN') { syncPending(); await load(check) }
-  }
-}) }
+async function reload(manual = false) {
+  await run(async check => {
+    if (manual && scope.value) replaceLocationDraft(scope.value)
+    clear()
+    if (!permissions.loaded) await permissions.loadMyActions()
+    check()
+    await load(check, manual)
+    if (scope.value && pending.value && !retryable.value) {
+      const r = await recoverLocationDraft(scope.value, false, check)
+      check()
+      if (r.state !== 'UNKNOWN') { syncPending(); await load(check) }
+    }
+  })
+}
 async function save() { await run(async check => {
   if (!context.value || !canAdd.value || !code.value.trim() || !level.value || parent.value === 'unset' || (parent.value === 'root' ? !rootAllowed.value : !parents.value.some(x => locationId(x.id) === locationId(parent.value)))) throw new Error('请选择编码、层级及符合策略的父节点。')
   await createLocationDraft(context.value, draft(), check)

@@ -24,19 +24,6 @@ function discard(key: string) {
   localStorage.removeItem(key + ':identity')
   sessionStorage.removeItem(key)
 }
-export function clearOtherLocationDraftIdentities() {
-  const stamp = identityStamp()
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX) && key.endsWith(':identity') && localStorage.getItem(key) !== stamp)
-      discard(key.slice(0, -':identity'.length))
-  }
-  for (const key of Object.keys(sessionStorage).filter(k => k.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX))) {
-    const raw = sessionStorage.getItem(key)
-    if (!raw) continue
-    try { if (JSON.parse(raw).stamp !== stamp) sessionStorage.removeItem(key) }
-    catch { sessionStorage.removeItem(key) }
-  }
-}
 export function pendingLocationDraft(s: LocationDraftScope): string | null {
   const key = locationDraftKey(s), id = localStorage.getItem(key), stamp = localStorage.getItem(key + ':identity')
   if (stamp !== null && stamp !== identityStamp()) { discard(key); return null }

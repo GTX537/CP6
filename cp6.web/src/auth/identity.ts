@@ -5,6 +5,7 @@ export const AUTH_EVENT = 'cp6-auth-changed'
 export const IMPERSONATION = 'cp6_shared_impersonation_v1'
 export const ORDER_FX_RECOVERY_PREFIX = 'cp6-order-fx-original:'
 export const LOCATION_DRAFT_RECOVERY_PREFIX = 'cp6_location_draft_v1:'
+export const QUALITY_POLICY_RECOVERY_KEY = 'cp6-quality-policy-originals-v1'
 const profileKeys = ['cp6_authed', 'cp6_mustChangePwd', 'cp6_isPlatformAdmin', 'userName', 'nickName', 'menus']
 
 export function identityStamp(): string {
@@ -49,8 +50,44 @@ export function readCurrentOrderFxRecord(expectedStamp?: string): unknown {
   return record
 }
 
+function readRecoveryRecord(key: string): unknown {
+  try { return JSON.parse(sessionStorage.getItem(key) ?? 'null') }
+  catch { return null }
+}
+
+function belongsToIdentity(record: unknown, stamp: string): boolean {
+  return !!record && typeof record === 'object' && 'stamp' in record && record.stamp === stamp
+}
+
+export function clearOtherLocationDraftIdentities(stamp = identityStamp(), identityChanged = false): void {
+  const suffix = ':identity'
+  for (const entry of Object.keys(localStorage)) {
+    if (!entry.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX)) continue
+    const key = entry.endsWith(suffix) ? entry.slice(0, -suffix.length) : entry
+    const owner = localStorage.getItem(key + suffix)
+    // 仍在本次登录中时保留旧版只有 UUID 的定位器，身份切换时清除无法归属的旧记录。
+    if (owner === stamp || owner === null && !identityChanged) continue
+    localStorage.removeItem(key)
+    localStorage.removeItem(key + suffix)
+  }
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX) && !belongsToIdentity(readRecoveryRecord(key), stamp))
+      sessionStorage.removeItem(key)
+  }
+}
+
+function clearOtherQualityPolicyIdentities(stamp: string): void {
+  const records = readRecoveryRecord(QUALITY_POLICY_RECOVERY_KEY)
+  const current = Array.isArray(records) ? records.filter(record => belongsToIdentity(record, stamp)) : []
+  if (!current.length) sessionStorage.removeItem(QUALITY_POLICY_RECOVERY_KEY)
+  else if (Array.isArray(records) && current.length !== records.length)
+    sessionStorage.setItem(QUALITY_POLICY_RECOVERY_KEY, JSON.stringify(current))
+}
+
 export function clearTabIdentity(): void {
-  sessionStorage.removeItem('cp6-quality-policy-originals-v1')
+  const stamp = identityStamp()
+  clearOtherLocationDraftIdentities(stamp, true)
+  clearOtherQualityPolicyIdentities(stamp)
   sessionStorage.removeItem('cp6-workflow-authoring-pending')
   sessionStorage.removeItem('cp6-form-authoring-pending')
   sessionStorage.removeItem('cp6-form-publication-pending')
@@ -73,11 +110,6 @@ export function clearTabIdentity(): void {
   sessionStorage.removeItem('cp6-business-partner-workspace-pending')
   sessionStorage.removeItem('cp6-integration-ops-pending')
   for (const key of orderFxRecordKeys()) sessionStorage.removeItem(key)
-  for (const storage of [sessionStorage, localStorage]) {
-    for (const key of Object.keys(storage)) {
-      if (key.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX)) storage.removeItem(key)
-    }
-  }
   for (const key of ['cp6_impersonating', 'cp6_oa_acting_as', 'cp6-login-transition']) sessionStorage.removeItem(key)
 }
 

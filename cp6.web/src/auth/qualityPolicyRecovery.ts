@@ -1,8 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
-import { identityStamp } from './identity'
+import { identityStamp, QUALITY_POLICY_RECOVERY_KEY as storageKey } from './identity'
 import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyReceipt, type InspectionReceipt } from '@/api/mes/qualityPolicy'
 
-const storageKey = 'cp6-quality-policy-originals-v1'
 type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string }
 type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent; attempt?: string }
 export const policyUuid = (value: string) => {

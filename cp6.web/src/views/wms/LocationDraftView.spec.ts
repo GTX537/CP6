@@ -98,6 +98,50 @@ describe('quarantined location drafts', () => {
     expect(mock.create.mock.calls[1]![1]).toEqual(original)
     expect(sessionStorage.getItem(locationDraftKey(scope))).toBeNull()
   })
+  it.each([403, 404])('同体重试的范围预检返回 %s 后，手动重新载入再保存使用新键', async status => {
+    mock.create.mockRejectedValueOnce(rollback)
+    await render(); await save()
+    const original = mock.create.mock.calls[0]![1] as LocationDraftCommand
+    expect(pendingLocationDraft(scope)).toBe(original.operationId)
+    expect(view!.get('[role="alert"]').text()).toContain('事务已回滚')
+
+    mock.scope.mockRejectedValueOnce({ response: { status } })
+    await view!.get('form').trigger('submit'); await flushPromises()
+    expect(view!.find('form').exists()).toBe(false)
+    expect(mock.create).toHaveBeenCalledTimes(1)
+
+    await click('重新载入')
+    expect(view!.get('[aria-label="库位编码"]').element).toHaveProperty('value', '')
+    expect(pendingLocationDraft(scope)).toBeNull()
+    expect(sessionStorage.getItem(locationDraftKey(scope))).toBeNull()
+    await save()
+    expect(mock.create).toHaveBeenCalledTimes(2)
+    const next = mock.create.mock.calls[1]![1] as LocationDraftCommand
+    expect(next.operationId).not.toBe(original.operationId)
+    expect(next).toEqual({ ...original, operationId: next.operationId })
+  })
+  it('手动重新载入时按原键查询 UNKNOWN，并保留原正文直到找回回执', async () => {
+    mock.create.mockRejectedValueOnce(new Error('模拟提交确认丢失'))
+    await render(); await save()
+    const key = locationDraftKey(scope), operationId = pendingLocationDraft(scope)!
+    const body = sessionStorage.getItem(key)
+    expect(operationId).toBe(mock.create.mock.calls[0]![1].operationId)
+    expect(body).toBeTruthy()
+    mock.operation.mockRejectedValueOnce({ response: { status: 404 } })
+
+    await click('重新载入')
+    expect(mock.operation).toHaveBeenCalledExactlyOnceWith(scope.warehouseId, operationId, false)
+    expect(pendingLocationDraft(scope)).toBe(operationId)
+    expect(sessionStorage.getItem(key)).toBe(body)
+    expect(view!.find('form').exists()).toBe(false)
+
+    mock.operation.mockResolvedValueOnce(ok({ operationId, warehouseId: scope.warehouseId, state: 'COMMITTED', result: result(operationId) }))
+    await click('查询原操作')
+    expect(mock.operation).toHaveBeenNthCalledWith(2, scope.warehouseId, operationId, false)
+    expect(pendingLocationDraft(scope)).toBeNull()
+    expect(sessionStorage.getItem(key)).toBeNull()
+    expect(mock.create).toHaveBeenCalledTimes(1)
+  })
   it.each(['修改', '重载', '下一页', '上一页', '切仓', '换身份'])('%s 由实际组件入口作废已回滚草稿的键', async path => {
     mock.list.mockResolvedValue(ok(Array.from({ length: 50 }, (_, i) => ({
       id: id(i + 9), warehouseId: scope.warehouseId, code: String(i), level: 1, businessRevision: '1'

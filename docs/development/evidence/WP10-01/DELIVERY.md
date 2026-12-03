@@ -40,7 +40,7 @@ W206 至 W218 已经交付受保护草稿仓库、Site、层级、库位、规�
 | 手工读取和关闭 | 原有 scope、creation-context、列表、详情、operations/{id} 和 operations/{id}/close 保留。详情与原键读取以普通 Warehouse、Location、Site 判定为入口。查键前执行当前仓域/部门/Site 门，命中但不可读和未命中都返回 `{"code":404,"message":"LOCATION_ORIGINAL_NOT_FOUND"}`。内部 UNKNOWN 映射到该 HTTP 回复。未提交键经 abandon 权限可终结为 CLOSED。 |
 | 界面与当前规则 | 库位草稿页实际提交与原键恢复通过同一 store。当前规则页由原 Owner 返回真实初始化状态。两页都区分“容量依据已核定”和“正式启用”。普通旧查询继续过滤隔离行，业务预占未有完整来源时显示 UNKNOWN/null。 |
 
-恢复时按值比较 UUID。在浏览器共享存储保留 UUID，在当前页签存储原正文和 identityStamp，新登录清除旧记录。已确认 `503 TECHNICAL_RETRY` 允许同键同体重试。修改任一输入、手动重新载入、前后翻页、切仓或切换身份均通过 store 作废已回滚草稿键。整页重开可以恢复已确认回滚的原正文。提交确认、查询命中、关闭命中按匹配原键清理。跨页签改键会使在途读取失效。网络结果未知及暂失披露权时保留定位器；取得确定的写前业务拒绝后由 i18n 错误码引导改稿。已记录 CLOSED 指向原件的终态。
+恢复时按值比较 UUID。浏览器共享存储保留 UUID 和归属的 identityStamp，当前页签保存原正文及其 identityStamp。旧页签唤醒时按当前登录身份清除旧记录，当前身份的 UNKNOWN 原键与原正文可继续恢复。已确认 `503 TECHNICAL_RETRY` 允许同键同体重试。修改任一输入、手动重新载入、前后翻页、切仓或切换身份均通过 store 作废已回滚草稿键。范围预检以 403 或 404 清空页面范围后，手动重新载入会在重新取得可读范围时作废已确认回滚的键。整页重开可以恢复已确认回滚的原正文。提交确认、查询命中、关闭命中按匹配原键清理。跨页签改键会使在途读取失效。网络结果未知及暂失披露权时保留定位器；取得确定的写前业务拒绝后由 i18n 错误码引导改稿。已记录 CLOSED 指向原件的终态。
 
 新效果的能力缺失返回 `422 INITIALIZATION_FENCE_UNSUPPORTED`；前驱变化返回 412；REUSE 缺版本为 428；异键使用原决定为 409；typed 缺证、字典不可核、占用单位不符或超量为 422。只有支持初始化隔离且已有可信 Site/层级的仓库能创建新 L。旧仓的 REUSE 依据是批准映射、准确原生身份与版本。
 
@@ -220,11 +220,11 @@ W206 至 W218 已经交付受保护草稿仓库、Site、层级、库位、规�
 | D2 | [LocationInitializationMigrationPostgreSqlTests.cs:147](../../../../CP6.Tests/Erp/LocationInitializationMigrationPostgreSqlTests.cs#L147) · [LocationInitializationMigrationPostgreSqlTests.cs:15](../../../../CP6.Tests/Erp/LocationInitializationMigrationPostgreSqlTests.cs#L15) | 仅主数据读角色可读库位表，无法读取 operations 或执行新消费函数。 |
 | D3 | [LocationInitializationMigrationPostgreSqlTests.cs:158](../../../../CP6.Tests/Erp/LocationInitializationMigrationPostgreSqlTests.cs#L158) · [LocationInitializationMigrationPostgreSqlTests.cs:15](../../../../CP6.Tests/Erp/LocationInitializationMigrationPostgreSqlTests.cs#L15) | 组成员可真实写、读原件。撤组后失权，PUBLIC 与纯成员的直接授予为零。 |
 | D4 | [20261203010000_LocationInitializationV1.cs:110](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261203010000_LocationInitializationV1.cs#L110) · [LocationInitializationMigrationPostgreSqlTests.cs:15](../../../../CP6.Tests/Erp/LocationInitializationMigrationPostgreSqlTests.cs#L15) | 前一版建七类业务原件，按行比较 SHA-256 及旧 ACL，隔离库只前滚。 |
-| E1 | [locationDraftRecovery.ts:20](../../../../cp6.web/src/auth/locationDraftRecovery.ts#L20) · [LocationDraftView.spec.ts:152](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L152) | 原键/正文/Site 与 identityStamp 绑定；退出或换身份时清除。 |
-| E2 | [locationDraftRecovery.ts:130](../../../../cp6.web/src/auth/locationDraftRecovery.ts#L130) · [LocationDraftView.spec.ts:89](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L89) | 同键同体重试、改稿换键、UNKNOWN 查询、暂失权保留原记录。 |
-| E3 | [locationDraftRecovery.ts:64](../../../../cp6.web/src/auth/locationDraftRecovery.ts#L64) · [LocationDraftView.spec.ts:160](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L160) | 成功/失败均复核世代、当前页面、仓库、原键与响应标识。错误仓库的整页结果被丢弃。 |
-| E4 | [locationDraftRecovery.ts:71](../../../../cp6.web/src/auth/locationDraftRecovery.ts#L71) · [LocationDraftView.spec.ts:101](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L101) | 覆盖输入、重新载入、上一页、下一页、切仓与换身份。 |
-| E5 | [LocationDraftView.vue:60](../../../../cp6.web/src/views/wms/LocationDraftView.vue#L60) · [LocationDraftView.spec.ts:122](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L122) | 按错误码译出原因，已知的写前拒绝引导改稿，已记录关闭显示终态。 |
+| E1 | [identity.ts:87](../../../../cp6.web/src/auth/identity.ts#L87) · [AuthenticationBoundary.spec.ts:129](../../../../cp6.web/src/auth/AuthenticationBoundary.spec.ts#L129) · [AuthenticationBoundary.spec.ts:159](../../../../cp6.web/src/auth/AuthenticationBoundary.spec.ts#L159) | 库位共享定位器、库位正文及质检策略原件按各自的身份戳清理，保留当前身份记录。 |
+| E2 | [LocationDraftView.vue:110](../../../../cp6.web/src/views/wms/LocationDraftView.vue#L110) · [LocationDraftView.spec.ts:101](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L101) · [LocationDraftView.spec.ts:123](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L123) | 范围预检 403/404 后重载作废已回滚原键。UNKNOWN 继续按原键查，取得确定回执才清理。 |
+| E3 | [locationDraftRecovery.ts:54](../../../../cp6.web/src/auth/locationDraftRecovery.ts#L54) · [LocationDraftView.spec.ts:204](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L204) · [AuthenticationBoundary.spec.ts:102](../../../../cp6.web/src/auth/AuthenticationBoundary.spec.ts#L102) | 跨页签身份同步保留当前身份的 UNKNOWN 键。每次响应核对当前身份、仓库、页面与原键，迟到响应丢弃。 |
+| E4 | [locationDraftRecovery.ts:58](../../../../cp6.web/src/auth/locationDraftRecovery.ts#L58) · [LocationDraftView.spec.ts:145](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L145) · [LocationDraftView.spec.ts:101](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L101) | 改稿、手动重载、翻页、切仓与身份切换分别经过作废或身份清理入口。范围预检拒绝清空后，手动重载先作废已回滚键，再恢复表单。 |
+| E5 | [LocationDraftView.vue:60](../../../../cp6.web/src/views/wms/LocationDraftView.vue#L60) · [LocationDraftView.spec.ts:166](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L166) | 按错误码译出原因，已知写前拒绝引导改稿，已记录关闭显示终态。 |
 | F1 | [LocationDraftOwnerV1.Space.cs:32](../../../../CP6.Core/Services/Wms/LocationDraftOwnerV1.Space.cs#L32) · [LocationInitializationPostgreSqlTests.cs:52](../../../../CP6.Tests/Erp/LocationInitializationPostgreSqlTests.cs#L52) | 参加者验证同连接外层写事务，父子一起回滚；读事务调用被拒。 |
 | F2 | [LocationDraftOwnerV1.cs:131](../../../../CP6.Core/Services/Wms/LocationDraftOwnerV1.cs#L131) · [LocationInitializationPostgreSqlTests.cs:276](../../../../CP6.Tests/Erp/LocationInitializationPostgreSqlTests.cs#L276) | 真实 SQLSTATE 40001 整笔重试，COMMIT 后注入回包丢失，按原键仅找回一份结果。 |
 | F3 | [LocationDraftOwnerV1.cs:149](../../../../CP6.Core/Services/Wms/LocationDraftOwnerV1.cs#L149) · [LocationInitializationPostgreSqlTests.cs:52](../../../../CP6.Tests/Erp/LocationInitializationPostgreSqlTests.cs#L52) | 第二项编码冲突及外层拒绝都没有父节点孤儿、层级变化或原件。 |
@@ -481,3 +481,22 @@ W206 至 W218 已经交付受保护草稿仓库、Site、层级、库位、规�
 原件保存在 D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/。cleanup.json 确认本轮 11 个隔离实例均无 PID，端口无监听，相关进程为零，专属 C 盘临时目录已回收。fixture-manifest.json 登记留存的服务器版本、停机标志和业务探针摘要。
 
 CP6-EXEC 保留 DEV-1 的 codex/wp10-01 分支与活动席位，供总控独立复核。候选提交 SHA、最终树、实际工时秒数、远端主线与空的 status --porcelain 由外部 delivery-identity.json 登记，以避免报告自引用。git-diff-stat.txt 保存 git diff --stat origin/main...HEAD，workflow-check.json 保存两侧工作流事件与实际路径核对。远端任务分支与同卡 PR 均交由总控处理。业务台账状态为 PLANNED，本地结果未记作远端采用。
+
+## WP10-01 R1 返工
+
+本轮以原候选 `bd304b1584c39c59a94b5012c99e70350895ab91` 恢复 DEV-1。从已核远端主线 `925669c5b49456efe96e53360211f95a846ad008` 合入 WP09-01 #1367，合并提交为 `bd3a2dd235abef4564123970891787b54271b5fa`。两卡的 identity.ts 三方合并无冲突。
+
+| 复核项 | 修正与验证 |
+| --- | --- |
+| 旧页签唤醒时丢失当前 UNKNOWN 原键 | pageshow 同步权限时按登录身份戳清理。当前库位原键及正文保留，旧身份原件清除。WP09-01 质检策略数组逐条核对身份戳。组件用例覆盖 UNKNOWN 同键查询、旧记录清除、质检策略混存清理。 [identity.ts:62](../../../../cp6.web/src/auth/identity.ts#L62) · [identity.ts:79](../../../../cp6.web/src/auth/identity.ts#L79) · [AuthenticationBoundary.spec.ts:102](../../../../cp6.web/src/auth/AuthenticationBoundary.spec.ts#L102) · [AuthenticationBoundary.spec.ts:129](../../../../cp6.web/src/auth/AuthenticationBoundary.spec.ts#L129) · [AuthenticationBoundary.spec.ts:159](../../../../cp6.web/src/auth/AuthenticationBoundary.spec.ts#L159) |
+| 403/404 后手动重载复用已回滚原键 | 手动重载先作废已知范围中的回滚键。范围已清空时，取得可读范围后、回填或查询前作废。UNKNOWN 继续按原键查询。实际组件检验 403 与 404 后下一次请求使用新键，并查询 UNKNOWN 直到取回首次回执。 [LocationDraftView.vue:104](../../../../cp6.web/src/views/wms/LocationDraftView.vue#L104) · [LocationDraftView.vue:122](../../../../cp6.web/src/views/wms/LocationDraftView.vue#L122) · [LocationDraftView.spec.ts:101](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L101) · [LocationDraftView.spec.ts:123](../../../../cp6.web/src/views/wms/LocationDraftView.spec.ts#L123) |
+
+验证树 `d7b8f51548f3a9a9e94395b64781a64a3862073b`。前端定向 9 个文件，共 118/118 通过。总控原始 CoordLocationUnknown.spec.ts 作为独立测试文件放在临时快照，原件摘要另记。复跑只提交一次，旧页签唤醒前后原键一致，当前页签保存的原正文仍在。主线改动涉及库位初始化直接调用的 Site 读取器，因此在 PostgreSQL 18.6 隔离实例上复跑 LocationInitializationPostgreSqlTests.cs 的六个用例，全部通过。迁移和独立旧入口组沿用原交付证据。
+
+| 原件 | SHA-256 |
+| --- | --- |
+| frontend.json | 536801a443cc3ec7b9e2d874c5e2711870319ab3ffe278a580690dfd5c098088 |
+| coord-unknown-r1.json | 170308ca18786028a8ac802dbcc3a552d998acd6a29ccf2c9bc742774f8d9170 |
+| backend.trx | 3bd9b8c9484d92c19e53bf50913ae9fead42028af962bac0b0e346b0955dd472 |
+
+原件目录为 `D:/CP6-test-artifacts/WP10-01/exec-20261203T054357Z-r1/`。执行方自查表 E1–E5 已随修正更新，C1/C3 的 UUID 组件回归及 G1/G2 的既有接续证据仍适用。最终提交、工作区及经核的远端状态随本轮回执登记。
