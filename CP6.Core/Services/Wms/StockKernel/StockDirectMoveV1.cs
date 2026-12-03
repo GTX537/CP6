@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
@@ -9,15 +10,21 @@ namespace CP6.Core.Services.Wms.StockKernel;
 
 // Assembly-internal participant: the authenticated parent owns this same connection/transaction.
 // Opening data is explicitly simulated. MOVE, capacity, original result and the parent's links are real writes.
-internal sealed class StockDirectMoveV1(CP6Context db,Guid environment)
+internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,OperationsOwnerV1 owner)
 {
+    private readonly IDbContextTransaction? outer = owner.Owns(db) ? db.Database.CurrentTransaction : null;
     private Guid Tenant=>db.CurrentTenantId;
     private sealed record FenceState(int Held, bool NeedsUpgrade);
-    internal async Task Fence(bool write,CancellationToken ct)
+    private void RequireNativeTransaction()
     {
-        if(db.Database.CurrentTransaction?.GetDbTransaction() is not NpgsqlTransaction transaction ||
+        if(outer == null || !ReferenceEquals(outer, db.Database.CurrentTransaction) ||
+            outer.GetDbTransaction() is not NpgsqlTransaction transaction ||
             !ReferenceEquals(transaction.Connection, db.Database.GetDbConnection()))
             throw Error("STOCK_QUANTITY_TRANSACTION_REQUIRED",503);
+    }
+    internal async Task Fence(bool write,CancellationToken ct)
+    {
+        RequireNativeTransaction();
         // 从当前后端取实际模式。回滚至保存点也会释放锁，不能把托管对象缓存当作持锁凭据。
         var state = await db.Database.SqlQuery<FenceState>($"""
             SELECT count(*) FILTER (WHERE strong OR (weak AND NOT {write}))::int AS "Held",
@@ -319,6 +326,7 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment)
     private sealed record Decision(string Digest,byte[] Body);
     internal async Task<StockMoveReceiptV1?> Original(StockMoveInputV1 input,CancellationToken ct)
     {
+        RequireNativeTransaction();
         var row=await db.Database.SqlQuery<Decision>($"SELECT input_digest AS \"Digest\",body AS \"Body\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={Tenant} AND environment_id={environment} AND canonical={input.CanonicalKey}").SingleOrDefaultAsync(ct);
         if(row==null)return null;if(row.Digest!=Hash(input))throw Error("STOCK_CANONICAL_CONFLICT");return Decode<StockMoveReceiptV1>(row.Body);
     }

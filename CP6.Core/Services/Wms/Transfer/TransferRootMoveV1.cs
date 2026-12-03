@@ -18,7 +18,7 @@ public sealed record TransferRootStateV1(TransferRootRequestV1 Request,string St
 internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,OperationsOwnerV1 authority)
 {
     private Guid Tenant=>db.CurrentTenantId;
-    private StockDirectMoveV1 Stock=>new(db,environment);
+    private StockDirectMoveV1 Stock=>new(db,environment,authority);
     private static StockRefV1 Ref(string kind,object body)=>new("WMS_TRANSFER",Guid.NewGuid().ToString("D"),"1","TRANSFER-ROOT/"+kind,"1",Hash(body));
     internal async Task Fence(CancellationToken ct)
     {

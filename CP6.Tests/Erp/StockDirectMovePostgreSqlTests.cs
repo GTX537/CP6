@@ -31,7 +31,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static StockMoveInputV1 StockMove(StockOpeningV1 o,string from="0",string to="2")
         =>new(Guid.NewGuid().ToString("D"),Guid.NewGuid(),StockRef("WMS_TRANSFER","demand"),StockRef("WMS_TRANSFER","stage"),o.Locations[0].Ref,o.Locations[2].Ref,[new(o.Roots[0].Ref,from,to)]);
     private static Task<T> StockTransaction<T>(RepFixture f,Harness h,Func<StockDirectMoveV1,CancellationToken,Task<T>> body)
-        =>f.Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"prepare",true,(a,t)=>body(new(h.Db,ScopeFence(h).EnvironmentId),t),default);
+        =>f.Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"prepare",true,(a,t)=>body(new(h.Db,ScopeFence(h).EnvironmentId,f.Authority),t),default);
     private static async Task OpenStock(RepFixture f,Harness h,StockOpeningV1 opening)
         =>await StockTransaction(f,h,async(k,t)=>{await k.OpenSimulation(opening,t);return true;});
 
@@ -90,7 +90,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var other=await Seed();var of=await RepSetup(other);await DraftActions(other);
         Assert.Equal("STOCK_ROOT_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>StockTransaction(of,other,(k,t)=>k.Root(opening.Roots[0].Ref,t)))).Message);
         await using var transaction=await h.Db.Database.BeginTransactionAsync();
-        Assert.Equal("STOCK_ROOT_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>new StockDirectMoveV1(h.Db,Guid.NewGuid()).Root(opening.Roots[0].Ref,default))).Message);
+        Assert.Equal("STOCK_ROOT_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>new StockDirectMoveV1(h.Db,Guid.NewGuid(),f.Authority).Root(opening.Roots[0].Ref,default))).Message);
     }
     [CurrentPermissionPostgresFact]
     public async Task StockMove_maximum_root_coordinates_preserve_one_eighth_decimal_unit()
@@ -335,9 +335,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             opening.Locations[2] with { CapacityDomainRefs = [shared] }] };
         await OpenStock(fixture, h, opening);
         var input = StockMove(opening);
-        var stock = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId);
+        StockDirectMoveV1 firstParticipant;
         await using (var outer = await h.Db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
         {
+            var stock = firstParticipant = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId, fixture.Authority);
             Assert.Equal("POSTED", (await stock.Move(input, default)).State);
             Assert.Same(outer.GetDbTransaction(), Assert.Single(probe.Locks));
             Assert.Equal("POSTED", (await stock.Move(input, default)).State);
@@ -348,13 +349,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(1, (await StockTransaction(fixture, h, (k, t) => k.Root(input.Spans[0].RootRef, t))).Revision);
         await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
         await using var owner = await h.Db.Database.BeginTransactionAsync();
-        await stock.Fence(false, default);
-        var upgrade = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => stock.Move(input, default));
+        var stale = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => firstParticipant.Move(input, default));
+        Assert.Equal("STOCK_QUANTITY_TRANSACTION_REQUIRED", stale.Message);
+        var participant = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId, fixture.Authority);
+        await participant.Fence(false, default);
+        var upgrade = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => participant.Move(input, default));
         Assert.Equal("LOCK_PLAN_UNPROVEN", upgrade.Message);
-        Assert.Null(await stock.Original(input, default));
+        Assert.Null(await participant.Original(input, default));
+        await using var independent = await peer.Database.BeginTransactionAsync();
+        var unrelated = new StockDirectMoveV1(peer, ScopeFence(h).EnvironmentId, fixture.Authority);
         var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(
-            () => new StockDirectMoveV1(peer, ScopeFence(h).EnvironmentId).Move(input, default));
+            () => unrelated.Move(input, default));
         Assert.Equal("STOCK_QUANTITY_TRANSACTION_REQUIRED", failure.Message);
+        var readFailure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => unrelated.Original(input, default));
+        Assert.Equal("STOCK_QUANTITY_TRANSACTION_REQUIRED", readFailure.Message);
+        await independent.CommitAsync();
+        Assert.Null(await participant.Original(input, default));
     }
 
     [Fact]
@@ -429,9 +439,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var peerDb = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
         var peer = h with { Db = peerDb };
         var peerFixture = fixture with { Authority = RepAuthority(peer) };
-        var stock = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId);
         await using (var outer = await h.Db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
         {
+            var stock = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId, fixture.Authority);
             await stock.CapacitySnapshot(opening.Capacities[2].DomainRef, default);
             await StockTransaction(peerFixture, peer, (k, t) => k.Move(concurrent, t));
             var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => stock.Move(input, default));

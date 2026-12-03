@@ -17,7 +17,7 @@ public sealed record RepTransferLinkV1(string Owner,string OriginalBusinessKey,R
 
 public sealed partial class ReplenishPlanningOwnerV1
 {
-    private StockDirectMoveV1 Stock=>new(db,scope.EnvironmentId);
+    private StockDirectMoveV1 Stock=>new(db,scope.EnvironmentId,Authority);
     private TransferRootMoveV1 Transfer=>new(db,scope.EnvironmentId,owner);
     private static StockRefV1 ToStock(RepRefV1 r)=>new(r.Owner,r.Id,r.Version,r.DigestDomain,r.CodecVersion,r.Digest);
     private static RepRefV1 FromStock(StockRefV1 r)=>new(r.Owner,r.Id,r.Version,r.DigestDomain,r.CodecVersion,r.Digest);
