@@ -1,3 +1,4 @@
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
 using CP6.Core.Services.Sys;
@@ -22,6 +23,20 @@ internal sealed partial class OperationsAccessV1
         internal Guid? Department {get;}=department;
         internal bool Consumed {get;set;}
     }
+    internal async Task<bool> HasWholeLocationReadRange(CP6.Entity.DomainModels.Wms.Warehouse warehouse,CancellationToken ct)
+        => authority.Scope==5 && (authority.Actor.RoleIds.Contains(1) || await db.WmsRoleScopes.AnyAsync(g=>
+            g.TenantId==db.CurrentTenantId && authority.Actor.RoleIds.Contains(g.RoleId) && (g.WarehouseCd=="*" || g.WarehouseCd==warehouse.WarehouseCd)
+            && (g.AreaCd==null || g.AreaCd=="" || g.AreaCd=="*"),ct));
+
+    private readonly IDbContextTransaction? locationTransaction=db.Database.CurrentTransaction;
+    internal bool HoldsWriteFence { get; init; }
+    internal void RequireLocationTransaction(CP6Context context,bool write=false)
+    {
+        if(!ReferenceEquals(context,db) || locationTransaction==null || !ReferenceEquals(locationTransaction,db.Database.CurrentTransaction)
+            || authority.Source.TenantId!=db.CurrentTenantId || authority.Source.SubjectId!=ActorId || write && !HoldsWriteFence)
+            throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
+    }
+
     internal async Task<WarehouseDraftCreationV1> LocationDraftCreationContext(CancellationToken ct)
     {
         if(authority.Resource!=OperationsOwnerV1.Location || authority.Action!="add")
@@ -48,13 +63,13 @@ internal sealed partial class OperationsAccessV1
             new NpgsqlParameter("creation_custom",authority.Actor.CustomDeptIds.GetValueOrDefault(authority.Resource,[]).ToArray())).ToArrayAsync(ct);
         return new(db.CurrentTenantId,ActorId,CreationVersion(),authority.Scope is 1 or 5,departments);
     }
-    internal async Task<NewLocationDraftBinding> BeginLocationDraftCreation(string version,Guid? department,CancellationToken ct)
+    internal async Task<NewLocationDraftBinding> BeginLocationDraftCreation(string version,Guid? department,CancellationToken ct,Guid id)
     {
         var context=await LocationDraftCreationContext(ct);
         if(context.AuthorityVersion!=version)throw new OrderPriceCorrectionException("CREATION_AUTHORITY_CHANGED",412);
         if(department==null?!context.AllowsUnbound:!context.Departments.Any(d=>d.Id==department))
             throw new OrderPriceCorrectionException("CREATION_DEPARTMENT_FORBIDDEN",403);
-        var id=Guid.NewGuid();
+        if(id==Guid.Empty)throw new OrderPriceCorrectionException("CREATION_ID_UNAVAILABLE",422);
         if(await db.Locations.IgnoreQueryFilters().AnyAsync(m=>m.Id==id,ct))
             throw new OrderPriceCorrectionException("CREATION_ID_UNAVAILABLE",503);
         return new(this,db.Database.CurrentTransaction??throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503),

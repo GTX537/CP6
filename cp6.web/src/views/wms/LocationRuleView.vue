@@ -6,7 +6,7 @@
     <button :disabled="busy" @click="reload">重新载入</button>
     <section v-if="pending"><p>有一笔结果待确认，请先查询原操作。</p><button :disabled="busy" @click="recover(false)">查询原操作</button><button :disabled="busy || !permissions.has('wms-location-rule:abandon')" @click="recover(true)">关闭未提交原操作</button></section>
     <section v-if="context">
-      <h2>当前来源与规则</h2><p>库位 {{ context.locationCode }} · {{ context.initializationState === 'QUARANTINED' ? '隔离草稿，尚未启用' : '旧记录，初始化来源未核定' }}</p>
+      <h2>当前来源与规则</h2><p>库位 {{ context.locationCode }} · {{ context.initializationState === 'READY_TYPED' ? '容量依据已核定，待独立启用' : context.initializationState === 'QUARANTINED' ? '隔离草稿，尚未启用' : '旧记录，初始化来源未核定' }}</p>
       <p>{{ context.referenceAuthorities === 'CONFIGURED' ? '已配置规则字典；候选须单独绑定当前准确来源。' : context.referenceAuthorities === 'DISABLED' ? '规则字典已停用，不能建立新绑定。' : '规则字典尚未配置，候选引用待核定。' }} 来源完整后可进入规则审批，最终生效须另外核定。</p>
       <RouterLink v-if="context.warehouseId" :to="`/wms/warehouse/${context.warehouseId}/rule-references`">查看仓库规则字典</RouterLink>
       <details v-if="context.referenceCatalog"><summary>查看当前字典的准确代码与版本</summary><p>指标、适用域及精度引用版本：{{ context.referencePolicy?.version }}。单位使用各自原生版本。</p>

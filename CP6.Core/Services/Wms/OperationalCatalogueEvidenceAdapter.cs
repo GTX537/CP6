@@ -82,60 +82,65 @@ public sealed class OperationalCatalogueEvidenceAdapter(CP6Context db, Operation
             throw new OrderPriceCorrectionException("RULE_DICTIONARY_KEY_INVALID", 400);
         if (input!.Policy is { } reference)
             ValidateReference(reference.Owner, reference.Id, reference.Version, reference.Digest);
-        return Authority.ExecuteAsync(OperationsOwnerV1.Warehouse, "query", false, async (access, token) =>
+        return Authority.ExecuteAsync(OperationsOwnerV1.Warehouse, "query", false,
+            (access, token) => ReadCapacityMetricOwnedAsync(access, warehouse, input, token), ct);
+    }
+
+    internal async Task<OperationalCatalogueResolutionV1<OperationalCapacityMetricEvidenceV1>> ReadCapacityMetricOwnedAsync(
+        OperationsAccessV1 access, Guid warehouse, OperationalCapacityMetricQueryV1 input, CancellationToken token)
+    {
+        access.RequireLocationTransaction(db);
+        var unknown = new OperationalCatalogueResolutionV1<OperationalCapacityMetricEvidenceV1>(null);
+        await access.RequireMaster("warehouses", warehouse, token);
+        access.AtCommit(last => access.RequireMaster("warehouses", warehouse, last));
+        if (!NativeSourceConfigured || input.Policy is { Owner: not LocationRuleReferencesValuesV1.Owner })
+            return unknown;
+
+        // 固定锁序与审批字典一致，先仓库原件，后 ERP 单位原件。
+        var policies = await OpenPolicies(token);
+        if (policies is null) return unknown;
+        var current = await ReadPolicy(policies, warehouse, null, token);
+        var original = current;
+        if (input.Policy is { } exact && exact != current?.Reference)
         {
-            var unknown = new OperationalCatalogueResolutionV1<OperationalCapacityMetricEvidenceV1>(null);
-            await access.RequireMaster("warehouses", warehouse, token);
-            access.AtCommit(last => access.RequireMaster("warehouses", warehouse, last));
-            if (!NativeSourceConfigured || input.Policy is { Owner: not LocationRuleReferencesValuesV1.Owner })
+            if (input.RequireCurrent) return unknown;
+            original = await ReadPolicy(policies, warehouse, EngineeringProductValuesV1.Revision(exact.Version), token);
+            if (original?.Reference != exact) return unknown;
+        }
+        if (original is null || !original.Original.Definition.Enabled) return unknown;
+        var definition = original.Original.Definition;
+        var metric = definition.Metrics.SingleOrDefault(candidate => candidate.Id == input.MetricId);
+        if (metric is null) return unknown;
+
+        var units = await OpenUnits(token);
+        if (units is null) return unknown;
+        var unitAccess = await access.SourceAsync(OperationsOwnerV1.UomProfile, token);
+        var bindings = original.Original.Units.Where(unit => unit is not null && metric.Units.Contains(unit.Reference)).ToArray();
+        if (bindings.Length != metric.Units.Length || bindings.Select(unit => unit.Reference).Distinct().Count() != metric.Units.Length)
+            return unknown;
+        var baseReference = bindings[0].BaseReference;
+        if (bindings.Any(unit => unit.BaseReference != baseReference || unit.DimensionKey != metric.DimensionKey))
+            return unknown;
+
+        var profiles = new List<UomProfileVersionV1>(bindings.Length);
+        foreach (var binding in bindings)
+        {
+            var profile = await ReadUnit(unitAccess, units, binding.Reference, token);
+            if (profile is null || profile.Profile.Code != binding.Code || profile.Profile.DimensionKey != binding.DimensionKey
+                || BaseRef(profile) != binding.BaseReference)
                 return unknown;
+            profiles.Add(profile);
+        }
+        var basis = profiles.SingleOrDefault(profile => profile.Reference == baseReference)
+            ?? await ReadUnit(unitAccess, units, baseReference, token);
+        if (basis is null || !IsBase(basis, metric.DimensionKey)) return unknown;
 
-            // 固定锁序与审批字典一致，先仓库原件，后 ERP 单位原件。
-            var policies = await OpenPolicies(token);
-            if (policies is null) return unknown;
-            var current = await ReadPolicy(policies, warehouse, null, token);
-            var original = current;
-            if (input.Policy is { } exact && exact != current?.Reference)
-            {
-                if (input.RequireCurrent) return unknown;
-                original = await ReadPolicy(policies, warehouse, EngineeringProductValuesV1.Revision(exact.Version), token);
-                if (original?.Reference != exact) return unknown;
-            }
-            if (original is null || !original.Original.Definition.Enabled) return unknown;
-            var definition = original.Original.Definition;
-            var metric = definition.Metrics.SingleOrDefault(candidate => candidate.Id == input.MetricId);
-            if (metric is null) return unknown;
-
-            var units = await OpenUnits(token);
-            if (units is null) return unknown;
-            var unitAccess = await access.SourceAsync(OperationsOwnerV1.UomProfile, token);
-            var bindings = original.Original.Units.Where(unit => unit is not null && metric.Units.Contains(unit.Reference)).ToArray();
-            if (bindings.Length != metric.Units.Length || bindings.Select(unit => unit.Reference).Distinct().Count() != metric.Units.Length)
-                return unknown;
-            var baseReference = bindings[0].BaseReference;
-            if (bindings.Any(unit => unit.BaseReference != baseReference || unit.DimensionKey != metric.DimensionKey))
-                return unknown;
-
-            var profiles = new List<UomProfileVersionV1>(bindings.Length);
-            foreach (var binding in bindings)
-            {
-                var profile = await ReadUnit(unitAccess, units, binding.Reference, token);
-                if (profile is null || profile.Profile.Code != binding.Code || profile.Profile.DimensionKey != binding.DimensionKey
-                    || BaseRef(profile) != binding.BaseReference)
-                    return unknown;
-                profiles.Add(profile);
-            }
-            var basis = profiles.SingleOrDefault(profile => profile.Reference == baseReference)
-                ?? await ReadUnit(unitAccess, units, baseReference, token);
-            if (basis is null || !IsBase(basis, metric.DimensionKey)) return unknown;
-
-            var isCurrent = original.Reference == current?.Reference && basis.IsCurrent && profiles.All(profile => profile.IsCurrent);
-            if ((input.RequireCurrent || input.Policy is null) && !isCurrent) return unknown;
-            var domains = definition.Domains.Where(domain => domain.MetricIds.Contains(metric.Id, StringComparer.Ordinal)).ToArray();
-            var precisionIds = domains.SelectMany(domain => domain.PrecisionIds).ToHashSet(StringComparer.Ordinal);
-            var precisions = definition.Precisions.Where(precision => precisionIds.Contains(precision.Id)).ToArray();
-            return new(new(warehouse, original.Reference, metric, profiles.ToArray(), basis, precisions, domains, isCurrent));
-        }, ct);
+        var isCurrent = original.Reference == current?.Reference && basis.IsCurrent && profiles.All(profile => profile.IsCurrent);
+        if ((input.RequireCurrent || input.Policy is null) && !isCurrent) return unknown;
+        var domains = definition.Domains.Where(domain => domain.MetricIds.Contains(metric.Id, StringComparer.Ordinal)).ToArray();
+        var precisionIds = domains.SelectMany(domain => domain.PrecisionIds).ToHashSet(StringComparer.Ordinal);
+        var precisions = definition.Precisions.Where(precision => precisionIds.Contains(precision.Id)).ToArray();
+        return new(new(warehouse, original.Reference, metric, profiles.ToArray(), basis, precisions, domains, isCurrent));
     }
 
     private static void ValidateReference(string referencedOwner, Guid id, string version, string digest)

@@ -14,6 +14,12 @@ internal static class LocationRuleValuesV1
     {for(var i=0;i<v.Length;i++)if(char.IsSurrogate(v[i])&&(!char.IsHighSurrogate(v[i])||++i>=v.Length||!char.IsLowSurrogate(v[i])))return false;return true;}
     internal static void Reference(LocationRuleCodeRefV1? r)
     {if(r==null||!Text(r.Id,100)||!Text(r.Version,64))throw Error("RULE_REFERENCE_INVALID");}
+    internal static decimal Quantity(string? value)
+    {
+        if(value==null || !Regex.IsMatch(value,@"\A[0-9]{1,13}(?:\.[0-9]{1,8})?\z",RegexOptions.CultureInvariant|RegexOptions.NonBacktracking))
+            throw Error("RULE_CAPACITY_INVALID");
+        return decimal.Parse(value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture);
+    }
     internal static LocationRuleCapacityV1 Capacity(LocationRuleCapacityV1? c)
     {
         if(c==null)throw Error("RULE_CAPACITY_REQUIRED");
@@ -21,8 +27,8 @@ internal static class LocationRuleValuesV1
         {
             case "LIMITED":
                 Reference(c.MetricRef);Reference(c.UomRef);Reference(c.PrecisionPolicyRef);
-                if(c.Reason!=null||c.Value==null||!Regex.IsMatch(c.Value,@"\A[0-9]{1,13}(?:\.[0-9]{1,8})?\z",RegexOptions.CultureInvariant|RegexOptions.NonBacktracking))throw Error("RULE_CAPACITY_INVALID");
-                return c with{Value=decimal.Parse(c.Value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture).ToString("0.00000000",CultureInfo.InvariantCulture)};
+                if(c.Reason!=null)throw Error("RULE_CAPACITY_INVALID");
+                return c with{Value=Quantity(c.Value).ToString("0.00000000",CultureInfo.InvariantCulture)};
             case "UNLIMITED":
                 if(c.Value!=null||c.MetricRef!=null||c.UomRef!=null||c.PrecisionPolicyRef!=null||c.Reason!=null)throw Error("RULE_CAPACITY_INVALID");return c;
             case "UNKNOWN":

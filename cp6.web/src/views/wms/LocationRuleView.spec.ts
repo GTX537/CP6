@@ -42,6 +42,11 @@ beforeEach(() => {
 })
 afterEach(() => { view?.unmount(); view = undefined })
 describe('typed location rule proposals', () => {
+  it('规则页区分 READY_TYPED 与正式启用', async () => {
+    mock.context.mockResolvedValue(ok({ ...structuredClone(context), initializationState: 'READY_TYPED' }))
+    await render()
+    expect(view!.text()).toContain('容量依据已核定，待独立启用')
+  })
   const policy = { owner: 'Main.Wms.LocationRuleReferences.v1', id: id(90), version: '9007199254740993', digest: 'b'.repeat(64) }
   async function prepared() { mock.context.mockResolvedValue(ok({ ...structuredClone(context), referenceAuthorities: 'CONFIGURED', referencePolicy: policy })); mock.list.mockResolvedValue(ok([structuredClone(row)])); await render(); await click('查看候选') }
   it('binds the saved candidate and exact current policy without submitting unsaved edits or claiming approval', async () => {

@@ -111,6 +111,11 @@ public class WmsBinConsumer : IWmsLocationConsumer
         var codeSet = batch.Items.Select(i => i.LocationCode).ToHashSet();
         var whSet = batch.Items.Where(i => !string.IsNullOrEmpty(i.WarehouseCd))
             .Select(i => i.WarehouseCd!).ToHashSet();
+        var isolated = _db.Database.IsNpgsql() ? await LocationDraftOwnerV1.Quarantined(_db)
+            .Where(row => idSet.Contains(row.Id) || whSet.Contains(row.WarehouseCd) && codeSet.Contains(row.LocationCd))
+            .Select(row => new { row.Id, row.WarehouseCd, row.LocationCd }).ToArrayAsync(ct) : [];
+        var isolatedIds = isolated.Select(row => row.Id).ToHashSet();
+        var isolatedAnchors = isolated.Select(row => (row.WarehouseCd, row.LocationCd)).ToHashSet();
         await _db.WmsBins
             .Where(b => idSet.Contains(b.Id) || (whSet.Contains(b.WarehouseCd) && codeSet.Contains(b.LocationCode)))
             .LoadAsync(ct);
@@ -161,6 +166,13 @@ public class WmsBinConsumer : IWmsLocationConsumer
 
         foreach (var item in batch.Items)
         {
+            if (isolatedIds.Contains(item.LocationId) ||
+                item.WarehouseCd is { } warehouse && isolatedAnchors.Contains((warehouse, item.LocationCode)))
+            {
+                result.Items.Add(Item(item, "REJECTED", "LOCATION_NOT_INITIALIZED"));
+                result.Success = false;
+                continue;
+            }
             // 波5：旧「Local + DB 双查」→ 预载字典命中（新插入的 bin 在循环内已回填 binsById，等价 Local-first）。
             binsById.TryGetValue(item.LocationId, out var bin);
 

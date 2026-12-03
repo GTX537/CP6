@@ -97764,8 +97764,21 @@
             "id": "WMS-MASTER-01::MD-TC-019",
             "kind": "ORIGINAL_AC",
             "source_case_id": "MD-TC-019",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+                "source_sha": "bd304b1584c39c59a94b5012c99e70350895ab91",
+                "source_tree": "12b1b65b168813c426e66c4ac0cea8655a970e7e",
+                "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/affected.trx",
+                "sha256": "cdfa5039efd81f19fa9b9fbcd5390c473158dd53e1ed481b7ac5f10e6453c26f",
+                "observed_at": "2026-12-03T04:11:35.755048+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、Node 20.19.0/Vitest 与 Chrome。本地业务数据与指定外部提供者为 SIMULATED。",
+                "command": "隔离 PostgreSQL 中运行 LocationInitializationPostgreSqlTests 的手工／SPACE 共享初始化及缺 Fence／REUSE 用例。",
+                "result": "PASS",
+                "scope": "MD-TC-019。SIMULATED。手工和源 CREATE 均写入隔离草稿，初始容量为 typed UNKNOWN，业务预占输出 UNKNOWN/null。缺隔离能力时正式创建零提交。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/25/cases/18"
@@ -97775,8 +97788,21 @@
             "id": "WMS-MASTER-01::MD-TC-020",
             "kind": "ORIGINAL_AC",
             "source_case_id": "MD-TC-020",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+                "source_sha": "bd304b1584c39c59a94b5012c99e70350895ab91",
+                "source_tree": "12b1b65b168813c426e66c4ac0cea8655a970e7e",
+                "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/affected.trx",
+                "sha256": "cdfa5039efd81f19fa9b9fbcd5390c473158dd53e1ed481b7ac5f10e6453c26f",
+                "observed_at": "2026-12-03T04:11:35.755048+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、Node 20.19.0/Vitest 与 Chrome。本地业务数据与指定外部提供者为 SIMULATED。",
+                "command": "隔离 PostgreSQL 中运行 LocationInitializationPostgreSqlTests 的手工／SPACE 共享初始化及缺 Fence／REUSE 用例。",
+                "result": "PASS",
+                "scope": "MD-TC-020。SIMULATED。批准的 REUSE_EXISTING 保留准确原生 ID、旧容量、生产预占和本域 Block/Selector，复用路径未再次创建库位。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/25/cases/19"
@@ -100161,7 +100187,29 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "OPEN_GAPS",
+        "reviewed_at": "2026-12-03T06:43:23.742271+00:00",
+        "report": "docs/development/evidence/WP10-01/DELIVERY.md",
+        "original_cases_reviewed": 235,
+        "original_cases_passed": 2,
+        "original_cases_partial": 0,
+        "original_cases_not_run": 233,
+        "supplemental_cases_reviewed": 1,
+        "supplemental_cases_passed": 0,
+        "required_revision_cases": 0,
+        "required_revision_cases_passed": 0,
+        "coverage_cards": [
+          "WP10-01",
+          "WP10-06",
+          "WP10-47",
+          "WP10-49",
+          "WP10-50",
+          "WP10-51"
+        ],
+        "scope": "WMS-MASTER-01 保持 PLANNED。235 条原 AC/TC 中，仅 MD-TC-019、MD-TC-020 依据隔离 PostgreSQL 模拟正反例实测登记 PASS。余 233 条及第 2128 行必需连续场景保持 NOT_RUN，必需修订运行场景为 0。剩余出口按 DELIVERY 逐项对照，含 WP10-49 的完整 Canonical 映射、WP10-50 的整组 Publication 及连续场景、WP10-06/WP10-51 的全 Owner 生命周期与真实源停止恢复、WP14-09 的旧入口迁移回退及相关 WP13/WP14 联验。库位规则、WMS 投影、主数据导出三类建议补充出口继续保留在原验收逐项表。目标覆盖卡 WP10-06、WP10-49、WP10-50、WP10-51 仍开放。PR #1368 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+      }
     },
     {
       "id": "WMS-STOCK-01",
@@ -182283,6 +182331,11 @@
       "at": "2026-12-03T05:27:31.867799+00:00",
       "evidence": "docs/development/evidence/WP09-01/DELIVERY.md",
       "change": "在 #1367 登记 WP09-01 卡级 DONE。总控首轮与 R1 为 FAIL，R2 为 PASS_WITH_NITS，两个文档行锚点已校正。有效时间 26,305.948 秒，缓冲 0 秒。计划累计 832,526.999 秒，登记关闭卡 103 张。QA-POL-01 保持开放，20/116 条原 AC 已验，剩余 96 条原 AC、97 个原步骤和 10 个必需修订案例按 DELIVERY 暂挂。PR #1367 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+    },
+    {
+      "at": "2026-12-03T06:43:23.742271+00:00",
+      "evidence": "docs/development/evidence/WP10-01/DELIVERY.md",
+      "change": "在 #1368 登记 WP10-01 卡级 DONE。总控首轮与 R1 为 FAIL，R2 为 PASS。本卡有效时间 8,987.328 秒，缓冲 0 秒。计划累计 841,514.327 秒，登记关闭卡 104 张。WMS-MASTER-01 保持开放。2/235 条原 AC/TC 通过，余 233 条与 1 个必需连续场景按 DELIVERY 接续。PR #1368 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
     }
   ],
   "implementation_assessment": {
@@ -224960,14 +225013,124 @@
         "file:Main:CP6.Tests/WmsBinConsumerRetryFenceTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-01",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp10-01",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-03T02:21:37.559285+00:00",
+        "baseline_sha": "0a8d7e29841c89a3955a18bb25c8a7502b48e800",
+        "entry_evidence": "docs/development/evidence/WP10-01/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-01/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 线 DEV-1。6 项直接前置及递归依赖、拆分余卡共 14 项完整 DONE，逐项核对所属仓远端采用与锁定的 Platform 0.11.0。交付稳定 Location/Site/层级、手工与 SPACE 新建共用初始化、旧读写者 Fence 和类型化容量隔离，保留独立启用门。缺 Fence 零创建，REUSE 保留旧量和控制，当前无权拒绝新效果，UNKNOWN 按原键恢复。原 AC 未完成项按 DELIVERY 接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+          "source_sha": "bd304b1584c39c59a94b5012c99e70350895ab91",
+          "source_tree": "9cb08586e2423246cb18f2dd8b23a8f28ff6972a",
+          "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/complete.trx",
+          "sha256": "0568fd3ce5f712fbaa23512cec5b2f86adca7a13b763523052f1e002da964be9",
+          "observed_at": "2026-12-03T03:55:32.960209+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、Node 20.19.0/Vitest 与 Chrome。本地业务数据与指定外部提供者为 SIMULATED。",
+          "command": "按 scope-filter.txt 执行一次后端全量，逐项对照主线反射与受影响组复验。",
+          "result": "PASS",
+          "scope": "原始 TRX 为 359 总计、348 通过、10 失败、1 跳过。7 项权限与控制器反射失败与主线错误逐字相同，记为 PRE_EXISTING。3 项合成夹具菜单主键碰撞已修正，受影响组复验 108/108，原跳过的 Chrome 场景已显式运行通过。按原 359 个用例身份汇总为 352 通过、7 项 PRE_EXISTING、0 仍跳过。"
+        },
+        {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+          "source_sha": "bd304b1584c39c59a94b5012c99e70350895ab91",
+          "source_tree": "12b1b65b168813c426e66c4ac0cea8655a970e7e",
+          "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/affected.trx",
+          "sha256": "cdfa5039efd81f19fa9b9fbcd5390c473158dd53e1ed481b7ac5f10e6453c26f",
+          "observed_at": "2026-12-03T04:11:35.755048+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、Node 20.19.0/Vitest 与 Chrome。本地业务数据与指定外部提供者为 SIMULATED。",
+          "command": "修正后复验受影响后端、隔离库前滚与旧写者边界，并复跑原跳过的浏览器场景。",
+          "result": "PASS",
+          "scope": "受影响组 108/108。实测同事务初始化与 REUSE 保真、原键披露、旧写者 Fence。PostgreSQL 前滚 20261203010000_LocationInitializationV1 保留七类旧原件和 26 条旧 ACL，新函数所有权及最小授权按 DELIVERY 核验。"
+        },
+        {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+          "source_sha": "bd304b1584c39c59a94b5012c99e70350895ab91",
+          "source_tree": "12b1b65b168813c426e66c4ac0cea8655a970e7e",
+          "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/vitest-all.json",
+          "sha256": "d2aa329d5fb63eb114d8c966cd818c2fc1f0c679126c48fb22510393ee81ba93",
+          "observed_at": "2026-12-03T04:19:32.181795+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6、Node 20.19.0/Vitest 与 Chrome。本地业务数据与指定外部提供者为 SIMULATED。",
+          "command": "执行一次 Vitest 全量，逐项对照主线 reference-vitest.json，并核对组件、类型检查与构建。",
+          "result": "PASS",
+          "scope": "全量 3909/3912，3 项断言失败和另 1 个套件加载失败在主线复现。组件 71/71，vue-tsc 与 Vite 退出 0。原件记录保留原始失败。"
+        },
+        {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+          "source_sha": "31cb449b415cda8d3d1b8176a647db9ec27a4b03",
+          "source_tree": "d7b8f51548f3a9a9e94395b64781a64a3862073b",
+          "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T054357Z-r1/delivery-r1-identity.json",
+          "sha256": "a4f93cce2ed93e34a569634798c563095a149f459d4a395cd493baf711f174b7",
+          "observed_at": "2026-12-03T05:56:12.625297+00:00",
+          "environment": "Windows、隔离 PostgreSQL 18.6 与 Vitest 定向快照。",
+          "command": "执行方 R1 定向 Vitest、首轮原探针及 LocationInitializationPostgreSqlTests.cs 回归。",
+          "result": "PASS",
+          "scope": "Vitest 118/118，PostgreSQL 6/6，首轮原探针 1/1。精确验证树及 frontend.json、backend.trx、coord-unknown-r1.json 摘要见本条原件。",
+          "prior_review": {
+            "result": "FAIL",
+            "source_sha": "bd304b1584c39c59a94b5012c99e70350895ab91",
+            "source_tree": "d9633d1f683fde7adb48373fc959f92fd9e18c70",
+            "original": "D:/CP6-test-artifacts/WP10-01/coord-verify-20261203T052135Z/RECEIPT.md",
+            "sha256": "87660b99e7f21260e5cd2a445a0a2c7a48dbc9d0128900bded8d4124642b967b",
+            "observed_at": "2026-12-03T05:40:20.792016+00:00",
+            "scope": "旧页签唤醒删除当前身份的 UNKNOWN 原键。范围预检被拒后，手动重载仍复用已回滚的旧键。"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+          "source_sha": "d36fb4a940ee1b6e4ced1f9875be5247f748b3bc",
+          "source_tree": "180a34f0223c6338d1696156975c55427d59c8d8",
+          "original": "D:/CP6-test-artifacts/WP10-01/exec-20261203T061052Z-r2/delivery-identity.json",
+          "sha256": "652f70eb91597c4e5a407357640c734f03a8bc3f4eeb2691a8170ae70fa4f3fa",
+          "observed_at": "2026-12-03T06:20:19.7879662Z",
+          "environment": "Windows、本地 Git 快照与 Vitest 定向运行。",
+          "command": "执行方 R2 定向 Vitest，覆盖共享尝试代次与质检策略写回。",
+          "result": "PASS",
+          "scope": "Vitest 53/53，失败及跳过均为 0。R1/R2 收紧 WP09-01 已合并的 qualityPolicyRecovery.ts 原键恢复规则，WP09-01 质检策略组件回归 12/12。",
+          "prior_review": {
+            "result": "FAIL",
+            "source_sha": "31cb449b415cda8d3d1b8176a647db9ec27a4b03",
+            "source_tree": "25ed23b5b7ee1319250cc9fbbdec7854be036307",
+            "original": "D:/CP6-test-artifacts/WP10-01/coord-verify-r1-20261203T055930Z/RECEIPT.md",
+            "sha256": "ede1ba7861e49403e6a14e02815241dcd87927e8c801b8b4d7fb17fb08a41c03",
+            "observed_at": "2026-12-03T06:07:01.076905+00:00",
+            "scope": "复制页签交错时，手动重载按本地旧回滚标记删除其他页签当前待确认的共享原键。"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+          "source_sha": "d36fb4a940ee1b6e4ced1f9875be5247f748b3bc",
+          "source_tree": "7c7b6cbd9423ab3d82b36d7e0a681eef60c349b9",
+          "original": "D:/CP6-test-artifacts/WP10-01/coord-verify-r2-20261203T062440Z/RECEIPT.md",
+          "sha256": "fc801d8457737f243d6135040571df5f4dc61096b34ed09d9f25000e35f29342",
+          "observed_at": "2026-12-03T06:33:21.280434+00:00",
+          "environment": "Windows、总控独立 Git 快照与 Vitest。",
+          "command": "总控 R2 定向 Vitest、双页签探针及原键作废路径的逐行核对。",
+          "result": "PASS",
+          "scope": "Vitest 5 个套件 59/59，失败及跳过均为 0。双页签锁排队探针 1/1。作废路径对照表逐行核对，未发现表外路径。WP09-01 质检策略与录入回归通过。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-01/DELIVERY.md",
+        "source_sha": "d36fb4a940ee1b6e4ced1f9875be5247f748b3bc",
+        "remote_main_sha": "d36fb4a940ee1b6e4ced1f9875be5247f748b3bc",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1368",
+        "scope": "交付手工与 SPACE 的同事务库位初始化、旧写者隔离、REUSE 保真、类型化容量规则及当前权限下的原键恢复。新增 PostgreSQL 前滚迁移 20261203010000_LocationInitializationV1，隔离库核对原件与直接 ACL。R1/R2 收紧 WP09-01 已合并的 cp6.web/src/auth/qualityPolicyRecovery.ts 原键恢复规则，WP09-01 质检组件回归通过。台账以已纳入候选的远端 main 925669c5 为基线。remote_main_sha 指同 PR 合并后应包含的产品候选祖先。PR #1368 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -225484,7 +225647,43 @@
       },
       "remaining_scope": [
         "按 WP10-47 出口核验 MASTER 正式启用类型化容量规则时采用原仓库字典的容量指标和当前控制。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-01/DELIVERY.md",
+        "started_at": "2026-12-03T02:21:37.559285+00:00",
+        "official_started_at": "2026-12-03T02:21:37.559285+00:00",
+        "technical_verified_at": "2026-12-03T06:20:19.7879662Z",
+        "verified_at": "2026-12-03T06:32:48.398623+00:00",
+        "ledger_candidate_at": "2026-12-03T06:43:23.742271+00:00",
+        "effective_seconds": 8987.328,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP10-01/DELIVERY.md#有效时间与预算",
+          "scope": "初版取 exec-20261203T022137Z/delivery-identity.json 的 elapsedSeconds 7,619 秒。R1 取 exec-20261203T054357Z-r1/delivery-r1-identity.json 的 elapsedSeconds 735 秒，由 R1 派工 JSONL 窗口校对。R2 从 rework-r2-dispatch-20261203/codex-run.jsonl 中 DEV-1 的 resume 时间 2026-12-03T06:09:46.459686+00:00 起，至 exec-20261203T061052Z-r2/delivery-identity.json 的 observedUtc 2026-12-03T06:20:19.7879662Z，计 633.328 秒。合计 8,987.328 秒，含执行和本地验证。轮间等待、总控独立复核、台账登记及已复用的历史验证均排除在本卡工时外。L 卡预算 28,800 秒，剩余 19,812.672 秒，缓冲使用 0 秒。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP10-47"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP10-02",
@@ -313913,7 +314112,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 832526.999,
+      "effective_seconds": 841514.327,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -314017,7 +314216,8 @@
         "WP11-10",
         "WP11-04",
         "WP05-30",
-        "WP09-01"
+        "WP09-01",
+        "WP10-01"
       ],
       "closed_targets": [
         "OA-DEF-01",

@@ -1,8 +1,7 @@
 import { computed, ref, shallowRef } from 'vue'
-import { identityStamp } from './identity'
+import { identityStamp, QUALITY_POLICY_RECOVERY_KEY as storageKey } from './identity'
 import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyReceipt, type InspectionReceipt } from '@/api/mes/qualityPolicy'
 
-const storageKey = 'cp6-quality-policy-originals-v1'
 type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string }
 type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent; attempt?: string }
 export const policyUuid = (value: string) => {
@@ -30,12 +29,18 @@ window.addEventListener('storage', event => {
 function sameOriginal(a: Saved, b: Saved) {
   return a.stamp === b.stamp && a.scope === b.scope && equalId(a.intent.command.operationId, b.intent.command.operationId)
 }
-function persist(s: Saved, remove = false) {
-  if (s.stamp !== identityStamp()) return
+function persist(s: Saved, expected: Saved | null, remove = false) {
+  if (s.stamp !== identityStamp()) return false
+  refresh()
+  const current = savedRecords.value.find(v => sameOriginal(v, s))
+  if (expected) {
+    if (!current || current.attempt !== expected.attempt || current.retry !== expected.retry) return false
+  } else if (current) return false
   const others = savedRecords.value.filter(v => !sameOriginal(v, s))
   const next = remove ? others : [...others, s]
   sessionStorage.setItem(storageKey, JSON.stringify(next))
   savedRecords.value = next
+  return true
 }
 export function policyError(e: unknown): string {
   const err = e as { message?: string; response?: { data?: { message?: string } } }
@@ -57,13 +62,11 @@ export function useQualityPolicyRecovery() {
     if (!draftKey || exact !== draftBody) { draftKey = crypto.randomUUID(); draftBody = exact }
     return draftKey
   }
-  async function execute(s: Saved, lookup: boolean) {
+  async function execute(s: Saved, lookup: boolean, expected: Saved | null) {
     if (s.stamp !== identityStamp() || s.scope !== scope.value || busy.value) return
     const token = capture(), intent = s.intent
     const active: Saved = { ...s, retry: lookup && s.retry, attempt: crypto.randomUUID() }
-    persist(active)
-    const ownsAttempt = () => active.stamp === identityStamp() &&
-      savedRecords.value.some(row => sameOriginal(row, active) && row.attempt === active.attempt)
+    if (!persist(active, expected)) return
     busy.value = true; error.value = ''
     let receipt: PolicyReceipt | InspectionReceipt
     try {
@@ -81,17 +84,21 @@ export function useQualityPolicyRecovery() {
             !r.resolution?.policy || !equalRef(r.resolution.policy, c.policy)) throw Error('QAP_RESPONSE_MISMATCH')
         receipt = r
       }
-      if (!ownsAttempt()) return
-      persist(active, true)
+      if (!persist(active, active, true)) return
       if (!current(token)) return
       draftKey = ''; draftBody = ''
       return receipt
     } catch (e) {
-      if (!ownsAttempt()) return
       const code = policyError(e)
       const status = (e as { response?: { status?: number } })?.response?.status
-      if (!lookup && code === 'TECHNICAL_RETRY') persist({ ...active, retry: true })
-      else if (!lookup && code !== 'SAME_KEY_DIFFERENT_PAYLOAD' && status && [400,403,404,409,410,412,422].includes(status)) persist(active, true)
+      if (!lookup && code === 'TECHNICAL_RETRY') {
+        if (!persist({ ...active, retry: true }, active)) return
+      } else if (!lookup && code !== 'SAME_KEY_DIFFERENT_PAYLOAD' && status && [400,403,404,409,410,412,422].includes(status)) {
+        if (!persist(active, active, true)) return
+      } else {
+        refresh()
+        if (!savedRecords.value.some(row => sameOriginal(row, active) && row.attempt === active.attempt)) return
+      }
       if (current(token)) error.value = lookup && status === 404 ? 'QAP_ORIGINAL_UNCONFIRMED' : code
     } finally {
       if (current(token)) busy.value = false
@@ -99,16 +106,20 @@ export function useQualityPolicyRecovery() {
   }
   async function submit(intent: Intent) {
     if (!scope.value || busy.value) return
+    refresh()
     if (pending.value.some(v => !v.retry)) { error.value = 'QAP_CHECK_ORIGINAL'; return }
     const s: Saved = { stamp: identityStamp(), scope: scope.value, retry: false, intent: JSON.parse(JSON.stringify(intent)) }
-    return execute(s, false)
+    const previous = pending.value.find(row => sameOriginal(row, s))
+    if (previous && JSON.stringify(previous.intent) !== JSON.stringify(intent)) return
+    return execute(s, false, previous ?? null)
   }
   function recover(s: Saved, retry: boolean) {
     if (s.stamp !== identityStamp() || s.scope !== scope.value) return
+    refresh()
     const original = pending.value.find(row => sameOriginal(row, s))
-    if (!original || JSON.stringify(original.intent) !== JSON.stringify(s.intent) || retry && !original.retry) return
+    if (!original || original.attempt !== s.attempt || JSON.stringify(original.intent) !== JSON.stringify(s.intent) || retry && !original.retry) return
     replaceDraft('original/' + policyUuid(original.intent.command.operationId))
-    return execute(original, !retry)
+    return execute(original, !retry, original)
   }
   return { error, busy, pending, capture, current, configure, clearContext, replaceDraft, operation, submit, recover, refresh }
 }

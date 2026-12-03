@@ -1130,14 +1130,16 @@ public class LocationPublishServiceTests
         public CP6Context CreateDbContext() => new(_options, _tenant);
     }
 
-    private sealed class RejectingDeactivator : IWmsBinDeactivator
+    private sealed class RejectingDeactivator(string reason) : IWmsBinDeactivator
     {
         public Task<WmsDeactivateResult> DeactivateAsync(WmsDeactivateRequest req, CancellationToken ct = default)
-            => Task.FromResult(new WmsDeactivateResult { Success = false, Reason = "W-SPACE-404 库存非0" });
+            => Task.FromResult(new WmsDeactivateResult { Success = false, Reason = reason });
     }
 
-    [Fact]
-    public async Task Deactivate_WmsRejects_StatusStays1_NoEvent()
+    [Theory]
+    [InlineData("W-SPACE-404 库存非0", "W-SPACE-404")]
+    [InlineData("LOCATION_NOT_INITIALIZED", "LOCATION_NOT_INITIALIZED")]
+    public async Task Deactivate_WmsRejects_StatusStays1_NoEvent(string reason, string code)
     {
         using var db = Db();
         var locId = Guid.NewGuid();
@@ -1150,9 +1152,9 @@ public class LocationPublishServiceTests
         await db.SaveChangesAsync();
 
         var ex = await Assert.ThrowsAsync<BizException>(
-            () => MakePublishSvc(db, deact: new RejectingDeactivator()).DeactivateAsync(locId, "u"));
+            () => MakePublishSvc(db, deact: new RejectingDeactivator(reason)).DeactivateAsync(locId, "u"));
 
-        Assert.Equal("W-SPACE-404", ex.Code);
+        Assert.Equal(code, ex.Code);
         var loc = await db.Space_Locations.SingleAsync();
         Assert.Equal(1, loc.Status);            // §6.3：不前进、无翻转回滚
         Assert.Equal(1, loc.Version);           // 版本不动
