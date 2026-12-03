@@ -455,7 +455,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await PolicyReadScope(h,resource,5);
                 var mappedRestored = await Get(OperationUrl(command.OperationId));
                 Assert.Equal(HttpStatusCode.OK,mappedRestored.Status);Assert.Equal(before.Body,mappedRestored.Body);
-                observations.Add(new {resource,hidden=404,restored=200,sameBytes=true});
+                observations.Add(new {resource,hidden=404,restored=200,sameBytes=true,
+                    absentMilliseconds=absent.Milliseconds,hiddenMilliseconds=mappedHidden.Milliseconds});
             }
             using var same = OperationsRequest(cookies,HttpMethod.Post,root+"mapped-entries",mappedCommand!);
             using var response = await host.Send(same);
