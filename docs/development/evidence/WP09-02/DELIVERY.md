@@ -113,6 +113,7 @@ R1 重跑前端匹配、原键和身份回归。A、B、D、F、G 的原件沿�
 | E3 | 先验证两侧必需字段再匹配原策略、工单、UUID、来源、目录和坐标。迟到响应须按当前存储比较身份与尝试代次后才可处理。 | [qualityPolicyRecovery.ts:30](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L30)、[qualityPolicyRecovery.ts:85](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L85)、[QualityPolicyPanel.spec.ts:133](../../../../cp6.web/src/views/mes/QualityPolicyPanel.spec.ts#L133)、[QualityPolicyPanel.spec.ts:284](../../../../cp6.web/src/views/mes/QualityPolicyPanel.spec.ts#L284) | `意图与回执均缺来源版本时，直接回执和原键查询均保留 UNKNOWN`、`同键的较新尝试写入存储后，迟到的成功不能改写它或旁边的原件` |
 | E4 | 编辑、替换、清空及折叠入口汇合到 replaceDraft，各入口及缺字段处理见原键作废路径对照。 | [QualityPolicyPanel.vue:167](../../../../cp6.web/src/views/mes/QualityPolicyPanel.vue#L167)、[QualityPolicyPanel.spec.ts:456](../../../../cp6.web/src/views/mes/QualityPolicyPanel.spec.ts#L456) | `质检录入折叠并重开面板后，旧回执清除新面板的原键并保留新输入` |
 | E5 | 错误码走现有 i18n。缺字段回执经 QAP_RESPONSE_MISMATCH 提示保留原键，确认回滚和业务拒绝使用各自原因。 | [QualityPolicyPanel.vue:143](../../../../cp6.web/src/views/mes/QualityPolicyPanel.vue#L143)、[qualityPolicyRecovery.ts:169](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L169)、[QualityPolicyPanel.spec.ts:366](../../../../cp6.web/src/views/mes/QualityPolicyPanel.spec.ts#L366) | `已存版本与预检回包均缺引用字段时，不显示核验通过` |
+| E6 | 映射意图和回执均要求自有且非空的必需字段，数字须有限。双缺、单缺和空作用域的原键保留见回执比较盘点及原键作废路径对照。 | [qualityPolicyRecovery.ts:10](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L10)、[QualityPolicyPanel.spec.ts:271](../../../../cp6.web/src/views/mes/QualityPolicyPanel.spec.ts#L271) | `意图与回执均缺来源版本时，直接回执和原键查询均保留 UNKNOWN`、`仅回执缺来源版本时，直接回执和原键查询均保留 UNKNOWN` |
 | F1 | F01/F02、目录写和真实 MES 业务同一原生事务；注入拒绝 Use 的数据库约束后检查业务与目录一并回滚。 | [QualityCurrentStoreV1.cs:34](../../../../CP6.Core/Services/Mes/QualityCurrentStoreV1.cs#L34)、[QualityPolicyBoundariesPostgreSqlTests.cs:386](../../../../CP6.Tests/Erp/QualityPolicyBoundariesPostgreSqlTests.cs#L386) | `QualityFinal_mapped_MES_original_HTTP_scope_restore_lost_commit_and_legacy_QC_fence` |
 | F2 | 复用 40001 整事务重试；在真实 MES COMMIT 成功后注入丢回包，用原操作读取并重放。 | [EngineeringIterationService.cs:176](../../../../CP6.Core/Services/Plm/EngineeringIterationService.cs#L176)、[QualityPolicyBoundariesPostgreSqlTests.cs:391](../../../../CP6.Tests/Erp/QualityPolicyBoundariesPostgreSqlTests.cs#L391) | `QualityFinal_mapped_MES_original_HTTP_scope_restore_lost_commit_and_legacy_QC_fence` |
 | F3 | 预收集两批来源和全部目录。第二批等量错位时，第一批已经写的真实数据库效果和 Use 同时回滚。 | [QualityPolicyOwnerV1.Final.cs:182](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.Final.cs#L182)、[QualityFinalGatePostgreSqlTests.cs:363](../../../../CP6.Tests/Erp/QualityFinalGatePostgreSqlTests.cs#L363) | `QualityFinal_population_original_leaf_or_full_population_exact_effect_and_native_rollback` |
@@ -272,15 +273,48 @@ WP14 的采购贯通、制造贯通、故障回放和环境迁移由对应消费
 
 总控在 `db4ff252a` 上复现了映射预览和原键回执同时缺来源版本时，待恢复记录由 1 条变为 0 条。R1 修正前端映射和同类回执接受条件，验收要求直接提交和原键查询都保留不完整回执对应的 UNKNOWN、原 UUID 及正文。先前已核验的原 AC 后续出口见 [原验收映射](AC-MAPPING.md)。[总控回执](<D:/CP6-test-artifacts/WP09-02/coord-verify-20261203T155404Z/RECEIPT.md>) · [独立探针](<D:/CP6-test-artifacts/WP09-02/coord-verify-20261203T155404Z/CoordVerifyQualityReceipt.spec.ts>)
 
-| 比较位置 | R1 核对及接受条件 |
-| --- | --- |
-| 映射依据及目录 | 先查 TaskContext 的自有字段。来源六字段、阶段、域四字段、part、总体数量、任务族、目录摘要使用非空字符串，映射与目录修订须为有限数字。三组范围均为数组且每段含非空的 from／to。无完整依据时保留原键。完整依据沿用旧序列化格式，旧存档只在其依据等于完整回执时通过。前后目录修订须分别存在且有限，摘要须分别存在且非空，同修订比较摘要，单步推进沿用 64 个小写十六进制字符的摘要规则。[构造与匹配](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L30) |
-| UUID、作用域 | 回执与意图的 UUID 只有成功规范化才可相等。环境、租户、主体 UUID 和证据模式各段齐全才构造作用域。空段使提交与查询暂停，并保留现有存档。[标识与作用域](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L55) |
-| 版本引用、预检 | 两侧 id、version、revision、digest 均齐备才比较；版本预检复用同一函数。选择器查找及提交成功后的定位使用返回的非空规范 UUID 和已验证版本。[引用比较](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L72) · [版本预检](../../../../cp6.web/src/views/mes/QualityPolicyPanel.vue#L245) |
-| 策略与质检结果 | 策略回执匹配操作 UUID、对象、版本和动作，要求实际引用、状态与目录版本。质检回执匹配操作 UUID、工单、来源修订、REQUIRED 策略和目录版本，并要求实际质检号。两个 DTO 用这些字段表达结果。旧质检协议可省略 submittedContext 和 taskContext，映射回执须同时提供两者。预览只剩映射摘要时仍按映射匹配，旧协议回执无法解除原键。表单渲染和原意图共用已验证的映射依据。[结果匹配](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L79) · [组装原意图](../../../../cp6.web/src/views/mes/QualityPolicyPanel.vue#L254) |
+| 比较位置 | R1 核对及接受条件 | 缺字段处理 |
+| --- | --- | --- |
+| 映射依据及目录 | 先查 TaskContext 的自有字段。来源六字段、阶段、域四字段、part、总体数量、任务族、目录摘要使用非空字符串，映射与目录修订须为有限数字。三组范围均为数组且每段含非空的 from／to。完整依据沿用旧序列化格式，旧存档只在其依据等于完整回执时通过。前后目录修订须分别存在且有限，摘要须分别存在且非空，同修订比较摘要，单步推进沿用 64 个小写十六进制字符的摘要规则。[构造与匹配](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L30) | 任一侧缺少完整依据或目录字段，回执待确认，保留原键。 |
+| UUID、作用域 | 回执与意图的 UUID 只有成功规范化才可相等。环境、租户、主体 UUID 和证据模式各段齐全才构造作用域。[标识与作用域](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L55) | 空 UUID 无法匹配。作用域有空段时暂停提交与查询，保留现有存档。 |
+| 版本引用、预检 | 两侧 id、version、revision、digest 均齐备才比较。版本预检复用同一函数。选择器查找及提交成功后的定位使用返回的非空规范 UUID 和已验证版本。[引用比较](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L72) · [版本预检](../../../../cp6.web/src/views/mes/QualityPolicyPanel.vue#L245) | 任一侧引用不完整，按回执不匹配处理。预检不会显示核验通过。 |
+| 策略与质检结果 | 策略回执匹配操作 UUID、对象、版本和动作，要求实际引用、状态与目录版本。质检回执匹配操作 UUID、工单、来源修订、REQUIRED 策略和目录版本，并要求实际质检号。表单渲染和原意图共用已验证的映射依据。[结果匹配](../../../../cp6.web/src/auth/qualityPolicyRecovery.ts#L79) · [组装原意图](../../../../cp6.web/src/views/mes/QualityPolicyPanel.vue#L254) | 必需结果字段缺失时保留原键。旧质检协议允许省略 submittedContext 和 taskContext。预览只剩映射摘要时仍按映射匹配，旧协议回执无法解除原键。 |
 
 新增 18 项。参数化的“直接回执和原键查询均保留 UNKNOWN”覆盖来源版本双缺及单缺、目录摘要双缺及回执单缺、继承字段、空坐标端点、空任务族及无穷修订。单列用例覆盖总控原步骤、两侧引用三字段全缺、来源修订双缺、预览仅有映射摘要、两侧不完整的版本预检、旧存档空位、策略结果缺字段、旧协议解除及空作用域。此前的合法映射回执解除、复制页签、迟到回包和折叠重开仍通过。[新增组件用例](../../../../cp6.web/src/views/mes/QualityPolicyPanel.spec.ts#L271)
 
 修正前的仓内组件首轮复现 7 项预期失败。预检和只有映射摘要的场景另各复现 1 项预期失败。修正后定向 Vitest 共 39/39，QualityPolicyPanel 31/31、QualityInspectionOwner 5/5、AuthenticationBoundary 3/3。vue-tsc --build --force 退出码 0。最终 Vitest JSON 的 SHA-256 为 `c9463264c8aa4adb808988b8a5a964d9650de43965db7c94efc1b39c12cb0b7a`。[首轮修正前](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/red.json>) · [预检修正前](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/preflight-red.json>) · [映射摘要修正前](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/mapped-marker-red.json>) · [修正后](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/vitest.json>) · [类型检查](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/vue-tsc.exit>) · [验证输入摘要](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/validation-inputs.json>)
 
 独立复核记录了技术故障面。MES、F02、F04 的普通读取遇到 503 时，匹配键会传播异常，其它候选继续扫描。此前普通授权 404 的实测范围与此不同，503 路径需要故障场景验证。R1 复用总控的后端、迁移和下游复核原件，本轮自动化范围为前端。[MES](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.Inspection.cs#L400) · [F02](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.Final.cs#L54) · [F04](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.Families.cs#L93)
+
+## 同 PR 台账登记
+
+WP09-02 在 Main 线 DEV-1 由 CP6-EXEC 执行。9 项直接前置及递归依赖和拆分余卡共 69 项，均已完整 DONE。产品候选为 `562e90e48a8fa7308f9785ef0cc7c75629f7f70e`，树为 `1e8636407f39bffea34ad1ded8fc748cee1e1d01`。本地合并提交 `12d69297e2a7f7bae8a03a3b50c7308574eaece6` 纳入远端主线 `66f423229d81b0dbbb120e1bf93e76b8f51c9bf7`。[PR #1370](https://github.com/GTX537/CP6/pull/1370)
+
+台账登记 WP09-02 卡级 DONE。按同 PR 登记口径，`delivery_evidence.remote_main_sha` 填受保护主线须包含的产品候选祖先。PR #1370 合入受保护的 `main`，且总控核对远端同时包含产品候选和本次台账提交后，登记生效。实际远端合并 SHA 由总控合并后记录。
+
+### 总控两轮复核
+
+| 轮次 | 结论 | 复核事实与原件 |
+| --- | --- | --- |
+| 首轮 | FAIL | 映射预览和原键回执同时缺 `sourceVersion` 时删除 UNKNOWN 原键。最终质量门、旧入口与权限、原键读门、夹具、迁移和下游边通过。组合树后端 28/28 验证 RFQ 前滚迁移 `20261203055000_RfqRevisionOwner` 早于 QA 前滚迁移 `20261203070000_QualityFinalGateV1`。[首轮回执](<D:/CP6-test-artifacts/WP09-02/coord-verify-20261203T155404Z/RECEIPT.md>) · [组合树 TRX](<D:/CP6-test-artifacts/WP09-02/coord-verify-20261203T155404Z/combined.trx>) |
+| R1 | PASS | 定向 Vitest 39/39，首轮原探针和旧格式会话探针分别 1/1，`vue-tsc --build --force` 退出 0。范围与当前合并树的后端差异为空，沿用首轮后端复核。[R1 回执](<D:/CP6-test-artifacts/WP09-02/coord-verify-r1-20261203T191524Z/RECEIPT.md>) · [计数与原件摘要](<D:/CP6-test-artifacts/WP09-02/coord-verify-r1-20261203T191524Z/validation.json>) |
+
+执行侧唯一全量候选树为 `42a4c3244806df54f6c04f398e985756e1c1a245`。后端 191/209，8 项在派工主线以相同诊断复现，10 项夹具差异在 `a43aa1897` 的 53/53 中逐项通过。全量 Vitest 3,935/3,938，另有 1 个收集错误，均在主线复现。执行 R1 定向 39/39，类型检查退出 0。前滚迁移在隔离 PostgreSQL 中核对直接授权、撤组和旧原件摘要。[执行侧首轮](<D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/repair-verification.json>) · [执行侧 R1](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/final-audit.json>)
+
+### QA-POL-01 目标原验收及下游归属
+
+目标保持 `PLANNED`，`completion_audit.result` 为 `OPEN_GAPS`。116 条原 AC 中 20 条完整通过，51 条部分验证，45 条未运行。AC-QAP-110 至 114 已有本卡机制验证，真实跨域场景各有接续责任。目录中的 96 条未完整通过的原 AC 仍为 `NOT_RUN`。97 个必需连续步骤及 10 个必需修订均待整链验收，其中 8 个修订由 WP09-01 移交本卡，另有 COM-GR 正反两个修订沿用既有归属。[原验收映射](AC-MAPPING.md) · [逐项台账归属](<D:/CP6-test-artifacts/WP09-02/ledger-20261203T192855Z/case-audit.json>)
+
+| 现有跟踪卡 | 原 AC／步骤／修订 | 接续范围 |
+| --- | ---: | --- |
+| WP14-04 | 25／53／6 | 采购、来料和库存实际贯通。AC-QAP-059 由 WP09-03 接续 IQC 成员证明。AC-QAP-028、105 保持部分覆盖，与 AC-QAP-093 一并暂挂真实 MASTER／ENG 技术 NA 签发和当前头补充卡。OPS-IF-013 与 WP14-05 联验。 |
+| WP14-05 | 29／22／2 | 制造实际来源、出入库及 P100／P90。AC-QAP-068 及 OPS-IF-016 保留 WP09-05 专业采用。 |
+| WP14-08 | 32／18／2 | 原请求、权限窗口、撤权、UNKNOWN、迟到、重复和原键恢复。与 WP09-03、WP10-03 联验 OPS-IF-014。 |
+| WP14-09 | 9／4／0 | 旧写者、部署角色及前滚与回退演练。 |
+| WP10-03 | 1／0／0 | AC-QAP-114 真实库存回执、等量错坐标及同事务回滚。 |
+
+五个跟踪卡均为 WP09-02 的现有直接下游且仍未完成。逐项原例保留专业采用边，具名建议补充卡正式立卡后再改挂。
+
+### 有效时间与预算
+
+执行累计 33,113 秒，首轮 32,247 秒为 DEV-1 领取至交付核验，R1 866 秒为返工恢复至交付核验。两段均含本地验证。轮间等待、总控独立复核和台账登记工时单列。L 卡预算为 28,800 秒，超出 4,313 秒计入缓冲，累计在 10 小时停止线内。登记后计划累计有效时间 886,400.327 秒，缓冲累计 127,985.256 秒，`closed_cards` 共 106 张。[首轮计时](<D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/handoff-audit.json>) · [R1 计时](<D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/final-audit.json>)

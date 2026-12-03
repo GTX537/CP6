@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP07-03 RFQ修订、供应报价与选定依据](../development/evidence/WP07-03/DELIVERY.md)（DONE），核对时间 `2026-12-03T10:18:23.044478+00:00`。
+- [WP09-02 QA任务族、源映射与同事务最终质量门](../development/evidence/WP09-02/DELIVERY.md)（DONE），核对时间 `2026-12-03T19:24:55.313677+00:00`。
 
 ### 已关闭目标
 
