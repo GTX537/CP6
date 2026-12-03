@@ -65,6 +65,7 @@ internal static class StockProfileRegistryV1
     internal static readonly Writer[] Writers =
     [
         new("StockMovementService.Apply/Move/v1/v2/WithinOwner","public.T_Stock","tenant/warehouse/location/product","stock_root_writer"),
+        new("StockCreationWriterStorageV2.note_insert","public.T_Stock","AFTER INSERT on original tenant/stock id","stock_root_writer before optional V2 creation audit"),
         new("QC/Bridge/worker/standalone/raw DML","public.T_Stock","OLD or NEW tenant/warehouse/location/product","stock_root_writer"),
         new("StockDirectMove.OpenSimulation","cp6_stock_move_v1.openings","tenant/environment/opening","immutable+writer_bindings"),
         new("Transfer.Complete/Stop","cp6_stock_move_v1.decisions","tenant/environment/canonical or operation","native+head/capacity CAS"),

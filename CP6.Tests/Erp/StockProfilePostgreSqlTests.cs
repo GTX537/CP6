@@ -2,6 +2,7 @@ using System.Data;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Wms;
@@ -9,6 +10,8 @@ using CP6.Core.Services.Wms.Replenish;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using static CP6.Core.Services.Wms.Replenish.ReplenishPlanningValuesV1;
 
 namespace CP6.Tests.Erp;
@@ -152,6 +155,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h=await Seed();
         var f=await RepExecutionSetup(h);var order=await IssueExecution(f);
         var id=Guid.Parse(order.Ref.Id);var cmd=Exec(order);
+        await VerifyCreationWriter(h,await f.Owner.StockIntent(id,cmd.Command.CommandKey,h.User,default));
         // 新触发器只存在于该验证事务内，回滚后再验证原命令。
         await using(var tx=await h.Db.Database.BeginTransactionAsync())
         {
@@ -178,6 +182,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync());
         await EngineeringAction(h,"wms-stock","query");
         Assert.Equal("MOVED",(await f.Owner.ExecutionAsync(id,"complete",cmd)).Lifecycle);
+    }
+
+    private static async Task VerifyCreationWriter(Harness h, StockProfileIntent intent)
+    {
+        await using var tx=await h.Db.Database.BeginTransactionAsync();
+        var native=(NpgsqlTransaction)tx.GetDbTransaction();
+        var db=native.Connection!;
+        bool installed=await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT to_regnamespace('cp6_stock_creation_writer_v2') IS NOT NULL AS "Value"
+            """).SingleAsync();
+        if(!installed)
+        {
+            // 在本次验证事务中安装原 V2 写者，角色及所有目录变更随回滚一起撤销。
+            await h.Db.Database.ExecuteSqlRawAsync("CREATE ROLE wp1002_profile_probe LOGIN NOINHERIT");
+            TenantLoginV1[] logins=[new(h.Tenant,"wp1002_profile_probe")];
+            var read=await StockReadStorageV1.InstallAsync(db,native,logins);
+            await StockWriteAuthorityFenceV1.InstallAsync(db,native,read,logins);
+            await StockOriginalJournalStorageV1.InstallAsync(db,native,read,logins);
+            await StockOutboxWriterStorageV1.InstallAsync(db,native,read,logins);
+            await StockMovementWriterStorageV1.InstallAsync(db,native,read,logins);
+            await StockCreationWriterStorageV2.InstallAsync(db,native,read,logins);
+            await h.Db.Database.ExecuteSqlRawAsync("SET LOCAL search_path TO DEFAULT");
+        }
+        var valid=await StockProfileSourceV1.Capture(h.Db,intent,default);
+        Assert.Contains(valid.Bindings,b=>b.Triggers.Contains("cp6_stock_creation_note_insert_v2",StringComparison.Ordinal) && b.Expected);
+        await h.Db.Database.ExecuteSqlRawAsync("""DROP TRIGGER cp6_stock_creation_note_insert_v2 ON public."T_Stock" """);
+        var missing=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>StockProfileSourceV1.Capture(h.Db,intent,default));
+        Assert.Equal("LOCK_PLAN_UNPROVEN",missing.Message);
+        await tx.RollbackAsync();
     }
 
     [CurrentPermissionPostgresFact]

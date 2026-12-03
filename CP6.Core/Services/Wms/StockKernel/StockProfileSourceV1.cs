@@ -84,9 +84,11 @@ internal static class StockProfileSourceV1
         var names=tables.Select(t=>t.Name).ToArray();
         var immutable=tables.Where(t=>t.Immutable).Select(t=>t.Name).ToArray();
         var governed=Relations.Where(t=>t.EnvironmentRows).Select(t=>t.Name).ToArray();
+        // 原库存 V2 安装后会增加 AFTER INSERT 记账触发器。登记坐标先受原 BEFORE 写门保护。
         var bindings=await db.Database.SqlQuery<StockTableBinding>($"""
             WITH triggers AS (
-              SELECT t.*, encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex') AS implementation,
+              SELECT t.*, p.prosecdef, p.proconfig, p.proowner,
+                encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex') AS implementation,
                 (t.tgenabled='A' OR t.tgenabled='O' AND current_setting('session_replication_role') IN ('origin','local'))
                   AND t.tgattr=''::int2vector AND t.tgqual IS NULL AND
                   (CASE WHEN t.tgname='warehouse_draft_use' THEN t.tgnargs=1 AND t.tgargs=convert_to('WarehouseCd','UTF8')||decode('00','hex')
@@ -99,12 +101,19 @@ internal static class StockProfileSourceV1
                 count(t.oid)=CASE WHEN n=ANY({immutable}) THEN 1 ELSE 0 END AND
                 coalesce(bool_and(t.effective AND t.tgname='immutable' AND t.tgfoid=to_regprocedure('cp6_rma_formal_v1.immutable()')
                   AND t.tgtype=58 AND t.implementation='6201da9a9bb2695ceb4b481c7958d449b3558a5fa5e26ee899d59f2748a07927'),true)
-              WHEN to_regclass(n)='public."T_Stock"'::regclass THEN count(t.oid)=4 AND bool_and(t.effective AND
+              WHEN to_regclass(n)='public."T_Stock"'::regclass THEN
+                count(t.oid) FILTER (WHERE t.tgname<>'cp6_stock_creation_note_insert_v2')=4 AND
+                count(t.oid) FILTER (WHERE t.tgname='cp6_stock_creation_note_insert_v2')=
+                  CASE WHEN to_regnamespace('cp6_stock_creation_writer_v2') IS NULL THEN 0 ELSE 1 END AND
+                bool_and((t.effective AND (t.tgname<>'cp6_stock_creation_note_insert_v2' OR
+                  (t.prosecdef AND t.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']::text[]
+                    AND pg_get_userbyid(t.proowner)='cp6_stock_creation_executor_v2' AND NOT t.tgdeferrable AND t.tgconstraint=0)) AND
                 (t.tgname::text,t.tgfoid,t.tgtype,t.implementation) IN (
+                 ('cp6_stock_creation_note_insert_v2',to_regprocedure('cp6_stock_creation_writer_v2.note_insert()'),5,'1dae646add88895577bcb68d55c36eb3a47ea6f914798c6bae1798c72664c8db'),
                  ('stock_root_writer',to_regprocedure('cp6_stock_move_v1.reject_legacy_writer()'),31,'4955ec054b69ac5aa6463df0dfdbb49a4cdaef637a3702e0aaaa76dce3b2a77b'),
                  ('stock_ordinary_authority_v1',to_regprocedure('cp6_stock_ordinary_authority_v1.before_write()'),22,'cd3064b1454b57456fd0242ea439bb55a14314b3370ce950baaf100d5fbab8d8'),
                  ('cp6_rowversion_v1',to_regprocedure('cp6_storage_core.set_rowversion_v1()'),23,'c6ba0e8a90a8804307da82bc71a81518ace35cf33148d6be6fc8a88843f4bd36'),
-                 ('warehouse_draft_use',to_regprocedure('cp6_warehouse_draft_v1.use_guard()'),23,'18aacd2c6a9bbd1f64df78e1d4b4fd40c81e1487915dcedd011d0236ecf9fe6f')))
+                 ('warehouse_draft_use',to_regprocedure('cp6_warehouse_draft_v1.use_guard()'),23,'18aacd2c6a9bbd1f64df78e1d4b4fd40c81e1487915dcedd011d0236ecf9fe6f'))) IS TRUE)
               ELSE true END AS "Expected"
             FROM unnest({names}) n LEFT JOIN triggers t ON t.tgrelid=to_regclass(n)
             GROUP BY n ORDER BY n COLLATE "C"
