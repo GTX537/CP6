@@ -107,7 +107,6 @@ const formatRanges = (ranges: { from: string; to: string }[]) => ranges.map(r =>
 const messages: Record<string,string> = {
   FAMILY_CURRENT_UNAVAILABLE:'缺少完整任务族目录，请取得专业任务来源后重新解析。',
   FAMILY_OBLIGATION_OPEN:'该范围仍有待检义务，请查看专业任务的当前处置。',
-  QAP_MAPPED_COMMAND_REQUIRED:'该工单已登记来源映射，请重新解析工单后提交。',
   COORDINATE_NOT_AUTHORIZED:'拟用坐标超出获准范围，请核对来源分段。',
   SCOPE_NOT_COVERED:'当前有效范围未覆盖全部拟用坐标，请重新核对来源。',
   EFFECT_MAPPING_UNAVAILABLE:'缺少来源或效果映射原件，请核对分段及当前版本。',
