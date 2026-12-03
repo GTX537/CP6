@@ -9,6 +9,76 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [CurrentPermissionPostgresFact]
+    public async Task QualityFinal_migration_preserves_prior_policy_records_and_group_revocation_and_mapping_history()
+    {
+        var database=await server.CreateIsolatedDatabaseAsync("20261203010000_LocationInitializationV1");
+        await using var h=await SeedForDatabase(database);
+        var fixture=await QualityPolicySetup(h);
+        var plan=await PolicyOpen(fixture,"PLAN",fixture.Plan);
+        await using var cn=new NpgsqlConnection(h.Db.Database.GetConnectionString());await cn.OpenAsync();
+        async Task Exec(string sql){await using var command=new NpgsqlCommand(sql,cn);await command.ExecuteNonQueryAsync();}
+        async Task<string> Value(string sql){await using var command=new NpgsqlCommand(sql,cn);return (await command.ExecuteScalarAsync())!.ToString()!;}
+        var order=Guid.NewGuid();
+        async Task Source(int revision,string body,bool active=true)
+        {
+            await using var q=new NpgsqlCommand("""
+                INSERT INTO cp6_quality_policy_v1.inspection_sources VALUES(@t,@env,'DEMO',@id,@rev,@active,convert_to(@body,'UTF8'),
+                  encode(sha256(convert_to(@body,'UTF8')),'hex'))
+                """,cn);
+            q.Parameters.AddWithValue("t",h.Tenant);q.Parameters.AddWithValue("env",ScopeEnvironment);
+            q.Parameters.AddWithValue("id",order);q.Parameters.AddWithValue("rev",revision);
+            q.Parameters.AddWithValue("active",active);q.Parameters.AddWithValue("body",body);await q.ExecuteNonQueryAsync();
+        }
+        await Source(1,"{}");
+        async Task<string[]> Originals()
+        {
+            var all=new List<string>();
+            foreach(var table in new[]{"revisions","source_originals","inspection_sources","inspection_adoptions"})
+            {
+                await using var command=new NpgsqlCommand($"SELECT digest FROM cp6_quality_policy_v1.{table} ORDER BY digest",cn);
+                await using var r=await command.ExecuteReaderAsync();
+                while(await r.ReadAsync())all.Add(table+"/"+r.GetString(0));
+            }
+            return all.ToArray();
+        }
+        var before=await Originals();Assert.Contains("revisions/"+plan.Reference.Digest,before);
+        var tag=Guid.NewGuid().ToString("N");
+        var group="qap_write_"+tag;var member="qap_login_"+tag;var versions="qap_versions_"+tag;var extra="qap_defaults_"+tag;
+        await Exec($"""
+            CREATE ROLE {group}; CREATE ROLE {member} LOGIN INHERIT; CREATE ROLE {versions}; CREATE ROLE {extra};
+            GRANT USAGE ON SCHEMA cp6_quality_policy_v1 TO {group},{versions};
+            GRANT SELECT,INSERT ON cp6_quality_policy_v1.inspection_adoptions TO {group}; GRANT {group} TO {member};
+            GRANT SELECT ON cp6_quality_policy_v1.revisions TO {versions};
+            ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO {extra}; ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO {extra};
+            """);
+        await h.Db.GetService<IMigrator>().MigrateAsync();var after=await Originals();Assert.Equal(before,after);
+        string[] tables=["family_cuts","family_outbox","task_contexts","effect_uses"];
+        foreach(var table in tables)
+        {
+            var full="cp6_quality_policy_v1."+table;
+            Assert.Equal("True",await Value($"SELECT has_table_privilege('{member}','{full}','SELECT') AND has_table_privilege('{member}','{full}','INSERT')"));
+            Assert.Equal("False",await Value($"SELECT has_table_privilege('{versions}','{full}','SELECT') OR has_table_privilege('{extra}','{full}','SELECT')"));
+            Assert.Equal("0",await Value($"SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE c.oid='{full}'::regclass AND (a.grantee=0 OR a.grantee='{member}'::regrole)"));
+        }
+        await Exec($"SET ROLE {member}");
+        await Exec($"""
+            INSERT INTO cp6_quality_policy_v1.family_cuts(tenant_id,environment_id,mode,domain_owner,domain_id,stage,revision,actor_id,
+                signer,request_key,input_digest,authority_body,body,digest)
+              VALUES('{h.Tenant}','{ScopeEnvironment}','DEMO','模拟','{order}','IQC',1,'{h.User}','QA-IQC','注册','原件','a','b',encode(sha256('b'::bytea),'hex'))
+            """);
+        Assert.Equal("1",await Value("SELECT count(*) FROM cp6_quality_policy_v1.family_cuts"));
+        await Exec($"RESET ROLE; REVOKE {group} FROM {member}");
+        foreach(var table in tables) Assert.Equal("False",await Value($"SELECT has_table_privilege('{member}','cp6_quality_policy_v1.{table}','SELECT,INSERT')"));
+        await Source(2,"{\"effectMapping\":{\"revision\":1,\"partKey\":\"A\"}}");
+        Assert.Equal("23514",(await Assert.ThrowsAsync<PostgresException>(()=>Source(3,"{}"))).SqlState);
+        Assert.Equal("23514",(await Assert.ThrowsAsync<PostgresException>(()=>Source(3,"{\"effectMapping\":{\"revision\":1,\"partKey\":\"B\"}}"))).SqlState);
+        await Source(3,"{}",false);
+        await Source(4,"{\"effectMapping\":{\"revision\":2,\"partKey\":\"B\"}}");
+        await DeviceEvidence("wp09-02-migration.json",new{baseline="20261203010000_LocationInitializationV1",before,after,
+            groupTables=tables,memberRevoked=true,defaultResidual=0,sourceRevisions=new[]{1,2,3,4}});
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task QualityPolicy_migration_preserves_every_original_and_grants_only_direct_holders()
     {
         var database=await server.CreateIsolatedDatabaseAsync("20261202080000_FinanceMasterUseV1");

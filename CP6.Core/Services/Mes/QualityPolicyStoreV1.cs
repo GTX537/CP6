@@ -29,6 +29,7 @@ internal sealed class QualityPolicyStoreV1(CP6Context db, Guid environment, stri
             || environment == Guid.Empty || mode is not ("DEMO" or "REAL"))
             throw QualityPolicyRules.Error("QUALITY_POLICY_CONTEXT_UNAVAILABLE", 503);
         var key = $"QAP-DECISION/{db.CurrentTenantId:D}/{environment:D}";
+        QualityCurrentStoreV1.EnterDecision(db.Database.CurrentTransaction);
         return write
             ? db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({key},0))", ct)
             : db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({key},0))", ct);
@@ -110,6 +111,17 @@ internal sealed class QualityPolicyStoreV1(CP6Context db, Guid environment, stri
             FROM cp6_quality_policy_v1.inspection_sources WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment}
                 AND mode={mode} AND work_order_id={workOrder} AND revision={revision}
             """).SingleOrDefaultAsync(ct);
+
+    internal Task<List<Guid>> InspectionOperationKeys(Guid workOrder,string journal,Guid actor,CancellationToken ct) =>
+        db.Database.SqlQuery<Guid>($"""
+            SELECT a.adoption_id AS "Value"
+              FROM cp6_quality_policy_v1.inspection_adoptions a
+              JOIN cp6_main_owner_v1.operations j
+                ON (j.tenant_id,j.owner,j.operation_id)=(a.tenant_id,{journal},a.adoption_id)
+             WHERE a.tenant_id={db.CurrentTenantId} AND a.environment_id={environment} AND a.mode={mode}
+               AND a.work_order_id={workOrder} AND j.actor_id={actor}
+             ORDER BY a.adoption_id
+            """).ToListAsync(ct);
 
     internal async Task Adopt(Guid operation,Guid inspection, string number, Guid workOrder, long sourceRevision,
         QualityPolicyResolutionV1 result, Guid actor, CancellationToken ct)

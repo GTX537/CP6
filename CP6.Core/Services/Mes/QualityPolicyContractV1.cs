@@ -83,7 +83,8 @@ public interface IQualityTechnicalNaSourceV1
 public sealed record QualityInspectionSourceV1(EngineeringMappingRefV1 Mapping, QualityTechnicalBindingV1 Binding,
     string WorkOrderNo, string? ProcessCd, int InspectionType, DateTimeOffset OccurredAt, string PopulationQuantity,
     EngineeringSourceRefV1 Domain, QualityRangeV1[] Ranges, string UnitKind, EngineeringSourceRefV1 MemberSet,
-    QualityMemberV1[] Members, EngineeringSourceRefV1? Lot, bool? RequiresReleaseUse = null,QualityMembershipV1? Membership = null);
+    QualityMemberV1[] Members, EngineeringSourceRefV1? Lot, bool? RequiresReleaseUse = null,QualityMembershipV1? Membership = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QualityEffectMappingV1? EffectMapping = null);
 public sealed record QualityPopulationV1(QualityTechnicalBindingV1 Binding,DateTimeOffset OccurredAt,string PopulationQuantity,
     EngineeringSourceRefV1 Domain,QualityRangeV1[] Ranges,string UnitKind,EngineeringSourceRefV1 MemberSet,
     QualityMemberV1[] Members,EngineeringSourceRefV1? Lot,bool? RequiresReleaseUse = null,QualityMembershipV1? Membership = null);
@@ -107,5 +108,15 @@ public interface IQualityPolicyEvidenceSourceV1
 public sealed record QualityPolicyInspectionCommandV1(Guid OperationId, string? InspectionNo, long ExpectedSource,
     long ExpectedCatalog, QualityPolicyRefV1 Policy, CP6.Entity.DTOs.Mes.QualityInspectionDto Inspection);
 public sealed record QualityPolicyInspectionReceiptV1(Guid OperationId, string InspectionNo, Guid WorkOrderId,
-    long SourceRevision, QualityPolicyResolutionV1 Resolution);
-public sealed record QualityPolicyInspectionPreviewV1(Guid WorkOrderId, long SourceRevision, QualityPolicyResolutionV1 Resolution);
+    long SourceRevision, QualityPolicyResolutionV1 Resolution,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QualityTaskContextV1? TaskContext = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmittedContext = null);
+public sealed record QualityPolicyInspectionPreviewV1(Guid WorkOrderId, long SourceRevision, QualityPolicyResolutionV1 Resolution,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QualityTaskContextV1? TaskContext = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContextStamp => TaskContext == null ? null : QualityPolicyRules.Digest(TaskContext);
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record QualityMappedInspectionCommandV1(QualityPolicyInspectionCommandV1 Entry, string ExpectedTaskContext);

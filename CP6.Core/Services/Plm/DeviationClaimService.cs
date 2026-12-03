@@ -128,6 +128,20 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return null; }
     }
 
+    // 质量回执引用的历史 Claim 仍由 DEV 原读门判定，在外层事务完成前复核读取者。
+    internal async Task<DeviationClaimOriginal?> ReadForQualityAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        OperationsAccessV1 caller, ExecutionIntentIdentity expected, CancellationToken ct)
+    {
+        if (!ReferenceEquals(db,transaction) || db.Database.CurrentTransaction == null) throw Fail("AUTHORITY_FENCE_UNAVAILABLE",503);
+        var access = await Access(ct);
+        var observed = await store.Observed(expected.ExecutionRequestKey,access.ActorId,ct);
+        if (access.ActorId != caller.ActorId || observed != expected) return null;
+        var row = await store.Row(observed.ReservedRoot,ct) ?? throw Fail("DEV_CLAIM_ORIGINAL_UNAVAILABLE",503);
+        var original = await Original(lease,access,observed,row,ct);
+        caller.AtCommit(t => owner.ValidateFinalAuthorityAsync(access,caller.ActorId,t));
+        return original;
+    }
+
     public Task<DeviationClaimOriginal> ClaimAsync(byte[] input, CancellationToken ct)
     {
         var bytes = input.ToArray();

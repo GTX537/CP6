@@ -59,6 +59,7 @@ internal sealed partial class OperationsAccessV1(CP6Context db,OperationsOwnerV1
         if(!valid)throw new OrderPriceCorrectionException("DELEGATION_FORBIDDEN",403);
     }
     internal string Actor=>authority.Actor.UserName!;
+    internal bool OwnsContext(CP6Context context) => ReferenceEquals(db, context);
     internal Guid ActorId=>authority.Actor.UserId;
     internal string ReadScopeVersion => authority.Source.SourcePermissionVersion + "/" + authority.OrganizationVersion;
     internal bool PriceReadable=>authority.Fields.Fields.TryGetValue("UnitPrice",out var field) && field.CanRead;

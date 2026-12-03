@@ -7,6 +7,9 @@ namespace CP6.Core.Services.Mes;
 
 public sealed partial class QualityPolicyOwnerV1
 {
+    private static bool OriginalNotVisible(OrderPriceCorrectionException e) =>
+        e.Status is 403 or 404 or 412 || e.Message=="PHYSICAL_SITE_UNAVAILABLE";
+
     private static IEnumerable<EngineeringSourceRefV1?> RuleEvidence(QualityCharacteristicV1[]? rules,
         QualityGroundDecisionV1[]? decisions) =>
         (rules ?? []).SelectMany(r => new[] { r.StandardDocument,r.PointTemplate,r.SamplingTable,r.Homogeneity,r.Method })
