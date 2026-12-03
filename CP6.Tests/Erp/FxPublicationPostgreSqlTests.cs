@@ -17,9 +17,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         "retire","restore-request","restore-review","restore-execute","history","resolve","add","edit","del"];
 
     private sealed record FxBoard(GlClient Maker, GlClient Reviewer, Guid Ledger, Guid Policy, Guid Basis, AuthenticationApiProcess Host);
-    private async Task<FxBoard> FxSetup(Harness h, string tag, string? connection = null, bool transactionPurpose = false)
+    private async Task<FxBoard> FxSetup(Harness h, string tag, string? connection = null, bool transactionPurpose = false, string legal = "SIM-LEGAL")
     {
-        var actors = await SeedGlBoard(h, tag);
+        var actors = await SeedGlBoard(h, tag,legal:legal);
         foreach (var action in FxActions) await GrantLegacyAuthorityAction(h, "erp-fx-rate", action);
         var policy = Guid.NewGuid();
         var basis = Guid.NewGuid();

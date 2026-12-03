@@ -6,10 +6,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Pur;
 
-/// <summary>询价服务实现（RFQ，采购 章06 §2/§3）。从 PR 发起 + 邀供应商 + 收报价；比价/选定/转 PO 见后续任务。</summary>
+/// <summary>历史询价、选定、价表回写和转单。已登记的询价或 PR 由对应的修订与来源服务处理。</summary>
 public partial class RfqService : IRfqService
 {
     private const string SeqKey = "RFQ";
+
+    private async Task<bool> HasRevisionRegistry(CancellationToken ct = default) =>
+        _db.Database.IsNpgsql() && await _db.Database.SqlQuery<bool>($"""
+            SELECT (to_regnamespace('cp6_rfq_v1') IS NOT NULL) AS "Value"
+            """).SingleAsync(ct);
+
+    private async Task<bool> RevisionManaged(string key, bool fromPr = false, CancellationToken ct = default) =>
+        await HasRevisionRegistry(ct) && await _db.Database.SqlQuery<bool>($"""
+            SELECT cp6_rfq_v1.managed({_db.CurrentTenantId},{key},{fromPr}) AS "Value"
+            """).SingleAsync(ct);
+
+    private async Task RequireLegacy(string rfqNo, CancellationToken ct = default)
+    {
+        if (await RevisionManaged(rfqNo, ct: ct)) throw new InvalidOperationException("E-PUR-061");
+    }
 
     private readonly CP6Context _db;
     private readonly ISeqService _seq;
@@ -30,6 +45,7 @@ public partial class RfqService : IRfqService
     /// <inheritdoc />
     public async Task<Rfq?> GetAsync(string rfqNo)
     {
+        if (await RevisionManaged(rfqNo)) return null;
         var rfq = await _db.Rfqs.FirstOrDefaultAsync(r => r.RfqNo == rfqNo && !r.IsDeleted);
         if (rfq == null) return null;
 
@@ -51,6 +67,14 @@ public partial class RfqService : IRfqService
         var q = _db.Rfqs.Where(r => !r.IsDeleted);
         if (status.HasValue) q = q.Where(r => r.Status == status.Value);
         var list = await q.OrderByDescending(r => r.RfqDate).ThenByDescending(r => r.RfqNo).ToListAsync();
+        if (list.Count > 0 && await HasRevisionRegistry())
+        {
+            var numbers = list.Select(r => r.RfqNo).ToArray();
+            var managed = await _db.Database.SqlQuery<string>($"""
+                SELECT n AS "Value" FROM unnest({numbers}) n WHERE cp6_rfq_v1.managed({_db.CurrentTenantId},n,false)
+                """).ToHashSetAsync();
+            list.RemoveAll(r => managed.Contains(r.RfqNo));
+        }
         if (list.Count == 0) return list;
 
         // 批量载入行/被邀供应商（3 次查询，避免 N+1），列表行展示「行数/供应商数」
@@ -71,6 +95,7 @@ public partial class RfqService : IRfqService
     /// <inheritdoc />
     public async Task<Rfq> CreateFromPrAsync(string prNo, string? userName)
     {
+        if (await RevisionManaged(prNo, true)) throw new InvalidOperationException("E-PUR-067");
         var pr = await _db.PurchaseRequests.FirstOrDefaultAsync(p => p.PrNo == prNo && !p.IsDeleted)
                  ?? throw new InvalidOperationException("E-PUR-067"); // PR 不存在
 
@@ -122,6 +147,7 @@ public partial class RfqService : IRfqService
     /// <inheritdoc />
     public async Task<Rfq> AddSuppliersAsync(string rfqNo, IEnumerable<string> supplierIds, string? userName)
     {
+        await RequireLegacy(rfqNo);
         var rfq = await _db.Rfqs.FirstOrDefaultAsync(r => r.RfqNo == rfqNo && !r.IsDeleted)
                   ?? throw new InvalidOperationException("E-PUR-061"); // RFQ 不存在
 
@@ -169,6 +195,7 @@ public partial class RfqService : IRfqService
     public async Task<Rfq> RecordQuoteAsync(string rfqNo, string supplierId,
         IEnumerable<RfqQuoteLineDto> quoteLines, string? userName)
     {
+        await RequireLegacy(rfqNo);
         var rfq = await _db.Rfqs.FirstOrDefaultAsync(r => r.RfqNo == rfqNo && !r.IsDeleted)
                   ?? throw new InvalidOperationException("E-PUR-061"); // RFQ 不存在
 
@@ -235,6 +262,7 @@ public partial class RfqService : IRfqService
     /// <inheritdoc />
     public async Task<Rfq> RankQuotesAsync(string rfqNo, DateTime? asOf, string? userName)
     {
+        await RequireLegacy(rfqNo);
         var rfq = await _db.Rfqs.FirstOrDefaultAsync(r => r.RfqNo == rfqNo && !r.IsDeleted)
                   ?? throw new InvalidOperationException("E-PUR-061"); // RFQ 不存在
 
@@ -271,6 +299,7 @@ public partial class RfqService : IRfqService
     /// <inheritdoc />
     public async Task<Rfq> SelectAsync(string rfqNo, IEnumerable<RfqSelectionDto> selections, string? userName)
     {
+        await RequireLegacy(rfqNo);
         var rfq = await _db.Rfqs.FirstOrDefaultAsync(r => r.RfqNo == rfqNo && !r.IsDeleted)
                   ?? throw new InvalidOperationException("E-PUR-061"); // RFQ 不存在
 
@@ -318,6 +347,7 @@ public partial class RfqService : IRfqService
     public async Task<Rfq> WriteBackPricesAsync(string rfqNo, string? userName,
         Func<CancellationToken, Task<Guid>>? currentActor = null, CancellationToken ct = default)
     {
+        await RequireLegacy(rfqNo, ct);
         if (_db.Database.IsNpgsql())
             return await WriteBackPostgreSqlAsync(rfqNo, userName, currentActor, ct);
 
@@ -366,6 +396,7 @@ public partial class RfqService : IRfqService
     public async Task<List<string>> ConvertToPoAsync(string rfqNo, string? userName,
         Func<CancellationToken, Task<Guid>>? currentActor = null, CancellationToken ct = default)
     {
+        await RequireLegacy(rfqNo, ct);
         if (_db.Database.IsNpgsql())
             return await ConvertToPoPostgreSqlAsync(rfqNo, userName, currentActor, ct);
 

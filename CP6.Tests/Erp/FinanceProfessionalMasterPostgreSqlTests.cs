@@ -14,9 +14,9 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(GlActors Actors, GlClient Maker, GlClient Reviewer, AuthenticationApiProcess Host)> ProfessionalBoard(
-        Harness h, string kind, string? businessConnection = null)
+        Harness h, string kind, string? businessConnection = null, string legal = "SIM-LEGAL")
     {
-        var actors = await SeedGlBoard(h,kind,kind == "tax" ? "tax-code" : "center");
+        var actors = await SeedGlBoard(h,kind,kind == "tax" ? "tax-code" : "center",legal);
         foreach (var action in GlActions.Where(action => action != "import"))
             await GrantLegacyAuthorityAction(h,"fin-account",kind + "-" + action);
         var host = await AuthenticationApiProcess.Start(businessConnection ?? h.Db.Database.GetConnectionString()!,GlHostSettings());

@@ -1,0 +1,295 @@
+using System.Text;
+using System.Text.Json;
+using System.Net;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Fin;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Pur;
+using CP6.Core.Services.Sys;
+using CP6.Tests.Platform;
+using CP6.WebApi.Controllers.Pur;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
+
+namespace CP6.Tests.Erp;
+
+public sealed partial class OrderPriceCorrectionPostgreSqlTests
+{
+    private const string RfqUri = "/api/pur/rfq/v1/";
+    private static readonly string[] RfqActions = ["create", "revision.create", "draft.edit", "issue", "quote.edit", "quote.record", "quote.withdraw", "compare", "decision.edit", "approval.submit", "price.edit", "price.publish", "price.stop", "basis.prepare", "basis.freeze", "basis.release", "conversion.submit", "conversion.read", "command.read", "command.fence", "query"];
+
+    private static async Task<RfqRevisionOwner> RfqSetup(Harness h, IDataProtectionProvider? protection = null,
+        string evidenceMode = "SIMULATED", Guid? finance = null)
+    {
+        var menu = await h.Db.Sys_Menus.SingleOrDefaultAsync(m => m.MenuKey == "pur-rfq");
+        if (menu == null)
+        {
+            menu = new() { MenuId = await h.Db.Sys_Menus.MaxAsync(m => m.MenuId) + 1, MenuKey = "pur-rfq", MenuName = "询价比价", Enable = true };
+            h.Db.Sys_Menus.Add(menu);
+        }
+        foreach (var action in RfqActions)
+        {
+            if (!await h.Db.Sys_MenuActions.AnyAsync(x => x.MenuId == menu.MenuId && x.ActionCode == action))
+                h.Db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = action, ActionName = action });
+            h.Db.Sys_RoleActions.Add(new() { MenuId = menu.MenuId, RoleId = 72, ActionCode = action });
+        }
+        h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = "pur-rfq", ScopeType = 5 });
+        h.Db.Pub_DocSequences.Add(new() { BizKey = "RFQ", Prefix = "RFQ-", SeqLength = 12, ResetCycle = 0 });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_rfq_v1.site_access(tenant_id,subject,legal,site,evidence_mode,valid_until,finance_context)
+            VALUES ({h.Tenant},{h.User},{UseLegal},'BPA',{evidenceMode},clock_timestamp()+interval '2 hours',{finance})
+            """);
+        return RfqOwner(h, protection ?? new EphemeralDataProtectionProvider());
+    }
+
+    private static RfqRevisionOwner RfqOwner(Harness h, IDataProtectionProvider protection)
+    {
+        var catalog = new AuthorizationCatalogStoreV1();
+        catalog.RegisterFields("pur-rfq", RfqRevisionOwner.PermissionFields);
+        catalog.RegisterScope("pur-rfq", "询价比价", [1, 2, 3, 4, 5], 1);
+        foreach (var domain in new[] { "product", "currency-policy" })
+        {
+            catalog.RegisterScope(domain, domain, [1, 2, 3, 4, 5], 5);
+            catalog.RegisterFields(domain, []);
+        }
+        catalog.RegisterScope("erp-business-partner", "业务伙伴", [1, 2, 3, 4, 5], 5);
+        catalog.RegisterFields("erp-business-partner", BusinessPartnerWorkspaceV1.PermissionFields);
+        catalog.Seal();
+        var http = new HttpContextAccessor { HttpContext = h.Http };
+        var ops = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
+        var finance = new ManufacturingFinanceScopeV1(h.Db, ScopeEnvironment.ToString("D"));
+        var authorities = new CurrentPermissionContext(http, new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            h.Db, new PermissionAggregator(h.Db));
+        var iam = new IamAdministrationV1(h.Db, authorities, protection);
+        var masters = NativeMaster(h, ops);
+        var financeReader = new BusinessPartnerFinanceReferenceReader(h.Db, ops, finance, masters);
+        return new(h.Db, ops, http, PrOwner(h, h.Db, null, protection), UseWorkspace(h, h.Db, protection), protection, TimeProvider.System,
+            financeReader, masters, new FxPublicationOwnerV1(h.Db, iam, finance))
+        { Catalog = catalog.Capture };
+    }
+
+    private static byte[] RfqInput<T>(T body) => JsonSerializer.SerializeToUtf8Bytes(body, RfqCommercialWire.Json);
+    private static RfqDraft Market(Harness h, params RfqRef[] attachments) =>
+        new("MARKET", "BPA", h.User.ToString("D"), "模拟市场调查", null, null, [], [], attachments);
+    private static JsonElement RfqJson(byte[] bytes) => JsonSerializer.Deserialize<JsonElement>(bytes);
+    private static Task<RfqReply> RfqPost(RfqRevisionOwner o, string action, string path, Guid? id, object body, Guid? key = null) =>
+        o.Command(action, id, RfqUri + path, "POST", key ?? Guid.NewGuid(), RfqInput(body), default);
+
+    private static async Task RfqSource<T>(Harness h, string kind, string key, string version, string provider, T body, int generation = 1)
+    {
+        var bytes = RfqInput(body);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_rfq_v1.source_versions SELECT tenant_id,legal,site,{kind},{key},{version},{generation},{bytes},{provider},evidence_mode
+              FROM cp6_rfq_v1.site_access WHERE tenant_id={h.Tenant} AND subject={h.User} AND site='BPA';
+            INSERT INTO cp6_rfq_v1.source_readers VALUES({h.Tenant},{UseLegal},'BPA',{kind},{key},{h.User},clock_timestamp()+interval '2 hours')
+              ON CONFLICT DO NOTHING
+            """);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_current_source_read_controls_detail_and_exact_command_recovery()
+    {
+        await using var h = await Seed();
+        var owner = await RfqSetup(h);
+        var doc = new RfqRef("FILE", "模拟商业凭据", "01");
+        await RfqSource(h, doc.Owner, doc.Id, doc.Version, "EVIDENCE", new { purpose = "询价" });
+        var key = Guid.NewGuid();
+        var raw = RfqInput(Market(h, doc));
+        var stored = await owner.Command("create", null, RfqUri + "rfqs", "POST", key, raw, default);
+        var id = RfqJson(stored.Body).GetProperty("resource").GetProperty("id").GetGuid();
+        var controller = new RfqRevisionController(owner);
+        async Task<ContentResult> Original(Guid k) => Assert.IsType<ContentResult>(await controller.Original(k.ToString("D"), default));
+        var missing = await Original(Guid.NewGuid());
+        Assert.Equal(404, missing.StatusCode);
+        Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        var conflict = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.Command("create", null, RfqUri + "rfqs", "POST",
+            key, [32, .. raw], default));
+        Assert.Equal("RFQ_COMMAND_CONTENT_CONFLICT", conflict.Message);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.source_readers SET valid_until=clock_timestamp()-interval '1 second'
+            WHERE tenant_id={h.Tenant} AND kind={doc.Owner} AND source_key={doc.Id}
+            """);
+        var denied = await Original(key);
+        Assert.Equal((missing.StatusCode, missing.Content), (denied.StatusCode, denied.Content));
+        foreach (var probe in new[] { ("不可读", key), ("未命中", Guid.NewGuid()) })
+        {
+            var start = System.Diagnostics.Stopwatch.StartNew();
+            var reply = await Original(probe.Item2);
+            Assert.Equal((missing.StatusCode, missing.Content), (reply.StatusCode, reply.Content));
+            Console.WriteLine($"404 {probe.Item1} {start.ElapsedMilliseconds} 毫秒");
+            Assert.True(start.ElapsedMilliseconds >= 230);
+        }
+        Assert.Equal(missing.Content, Assert.IsType<ContentResult>(await controller.Revision(id.ToString("D"), default)).Content);
+        Assert.Equal(missing.Content, Assert.IsType<ContentResult>(await controller.Source("BPA", doc.Owner, doc.Id, doc.Version, default)).Content);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.source_readers SET valid_until=clock_timestamp()+interval '1 hour'
+            WHERE tenant_id={h.Tenant} AND kind={doc.Owner} AND source_key={doc.Id}
+            """);
+        Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        var field = new CP6.Entity.DomainModels.Sys.Sys_RoleFieldPerm { RoleId = 72, ResourceKey = "pur-rfq", FieldName = "Result", Access = 3 };
+        h.Db.Sys_RoleFieldPerms.Add(field);
+        await h.Db.SaveChangesAsync();
+        Assert.Equal(missing.Content, (await Original(key)).Content);
+        Assert.Equal(missing.Content, (await Original(Guid.NewGuid())).Content);
+        h.Db.Sys_RoleFieldPerms.Remove(field);
+        await h.Db.SaveChangesAsync();
+        Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.site_access SET valid_until=clock_timestamp()-interval '1 second'
+              WHERE tenant_id={h.Tenant} AND subject={h.User}
+            """);
+        Assert.Equal(missing.Content, (await Original(key)).Content);
+        Assert.Equal(missing.Content, (await Original(Guid.NewGuid())).Content);
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => RfqPost(owner, "create", "rfqs", null, Market(h)))).Status);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.site_access SET valid_until=clock_timestamp()+interval '1 hour'
+              WHERE tenant_id={h.Tenant} AND subject={h.User}
+            """);
+        Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "pur-rfq");
+        await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == menu.MenuId && x.ActionCode == "create").ExecuteDeleteAsync();
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => RfqPost(owner, "create", "rfqs", null, Market(h)))).Status);
+        Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == menu.MenuId && x.ActionCode == "command.read").ExecuteDeleteAsync();
+        Assert.Equal(missing.Content, (await Original(key)).Content);
+        Assert.Equal(missing.Content, (await Original(Guid.NewGuid())).Content);
+        h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu.MenuId, ActionCode = "command.read" });
+        await h.Db.SaveChangesAsync();
+        Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        await using var foreign = await Seed();
+        var other = await RfqSetup(foreign);
+        var hidden = await new RfqRevisionController(other).Original(key.ToString("D"), default);
+        Assert.Equal(missing.Content, Assert.IsType<ContentResult>(hidden).Content);
+        Assert.Equal("RFQ_NOT_FOUND", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => RfqPost(other, "revision.create",
+            "rfqs/" + id + "/revisions", id, new RfqNewRevision(id.ToString("D"), "invalid", "模拟跨租户")))).Message);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_fence_contends_with_the_original_command_and_permanently_closes_only_a_local_no_effect()
+    {
+        await using var h = await Seed();
+        var owner = await RfqSetup(h);
+        var original = Guid.NewGuid(); var fence = Guid.NewGuid();
+        var raw = RfqInput(Market(h));
+        byte[] Request(string path) => RfqInput(new
+        {
+            originalMethod = "POST",
+            originalPath = path,
+            originalRequestHash = RfqCommercialWire.Hash(RfqCommercialWire.CommandInput("POST", path, raw))
+        });
+        var request = Request(RfqUri + "rfqs");
+        await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        await using (var tx = await peer.Database.BeginTransactionAsync())
+        {
+            await peer.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({$"cp6-rfq/{h.Tenant:D}/command/{original:D}"},0))");
+            Assert.Equal("RFQ_COMMAND_BUSY", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.Fence(original, fence, request, default))).Message);
+            await tx.RollbackAsync();
+        }
+        var receipt = await owner.Fence(original, fence, request, default);
+        Assert.Equal("CANCELLED_NO_EFFECT", RfqJson(receipt.Body).GetProperty("outcome").GetString());
+        Assert.Equal(receipt.Body, (await owner.Fence(original, fence, request, default)).Body);
+        Assert.Equal(receipt.Body, (await owner.Original(original, default)).Body);
+        Assert.Equal(410, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.Command("create", null, RfqUri + "rfqs",
+            "POST", original, raw, default))).Status);
+        var saved = Guid.NewGuid();
+        await owner.Command("create", null, RfqUri + "rfqs", "POST", saved, raw, default);
+        Assert.Equal("RFQ_COMMAND_ALREADY_OBSERVED", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.Fence(saved,
+            Guid.NewGuid(), request, default))).Message);
+        Assert.Equal("RFQ_FENCE_LOCAL_ONLY", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.Fence(Guid.NewGuid(),
+            Guid.NewGuid(), Request(RfqUri + "groups/" + Guid.NewGuid().ToString("D") + "/submit"), default))).Message);
+        Assert.Equal(1, await h.Db.Pub_DocSequences.Where(s => s.BizKey == "RFQ").Select(s => s.CurrentValue).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_actual_HTTP_uses_current_login_shared_numbering_and_preserves_the_original_bytes()
+    {
+        await using var h = await Seed();
+        await RfqSetup(h);
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!);
+        var cookies = await Login(host, h);
+        var key = Guid.NewGuid();
+        var raw = " " + Encoding.UTF8.GetString(RfqInput(Market(h))) + "\n";
+        async Task<(HttpStatusCode Status, byte[] Body)> Send(HttpMethod method, string route, string? data = null)
+        {
+            using var request = OperationsRequest(cookies, method, "api/pur/rfq/v1/" + route);
+            if (data != null)
+            {
+                request.Headers.TryAddWithoutValidation("Idempotency-Key", key.ToString("D"));
+                request.Content = new StringContent(data, Encoding.UTF8, "application/json");
+            }
+            using var reply = await host.Send(request);
+            return (reply.StatusCode, await reply.Content.ReadAsByteArrayAsync());
+        }
+        var saved = await Send(HttpMethod.Post, "rfqs", raw);
+        Assert.True(saved.Status == HttpStatusCode.Created, Encoding.UTF8.GetString(saved.Body));
+        var id = RfqJson(saved.Body).GetProperty("resource").GetProperty("id").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Get, "rfq-revisions/" + id)).Status);
+        Assert.Equal(saved.Body, (await Send(HttpMethod.Get, "commands/" + key.ToString("D"))).Body);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Post, "rfqs", raw.Trim())).Status);
+        Assert.Equal(1, await h.Db.Pub_DocSequences.Where(s => s.BizKey == "RFQ").Select(s => s.CurrentValue).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_parallel_same_command_creates_one_revision_and_returns_the_same_bytes()
+    {
+        await using var h = await Seed();
+        var protection = new EphemeralDataProtectionProvider();
+        var owner = await RfqSetup(h, protection);
+        await using var other = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        var peer = RfqOwner(h with { Db = other }, protection);
+        var key = Guid.NewGuid();
+        var input = Market(h);
+        var results = await Task.WhenAll(RfqPost(owner, "create", "rfqs", null, input, key), RfqPost(peer, "create", "rfqs", null, input, key));
+        Assert.Equal(results[0].Body, results[1].Body);
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_rfq_v1.records WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_serialization_retry_uses_original_key_and_draft_revision_allocates_once()
+    {
+        var conflict = new PrCommitConflict();
+        await using var h = await Seed(conflict);
+        var owner = await RfqSetup(h);
+        var key = Guid.NewGuid();
+        conflict.Remaining = 1;
+        var result = await RfqPost(owner, "create", "rfqs", null, Market(h), key);
+        Assert.Equal(1, conflict.Hits);
+        Assert.Equal(result.Body, (await owner.Original(key, default)).Body);
+        Assert.Equal(1, await h.Db.Pub_DocSequences.Where(s => s.BizKey == "RFQ").Select(s => s.CurrentValue).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_raw_http_bytes_and_lost_commit_acknowledgement_recover_one_result()
+    {
+        var fault = new PrLostAcknowledgment();
+        await using var h = await Seed(fault);
+        var owner = await RfqSetup(h);
+        var controller = new RfqRevisionController(owner) { ControllerContext = new() { HttpContext = h.Http } };
+        var key = Guid.NewGuid();
+        h.Http.Request.Headers["Idempotency-Key"] = key.ToString("D");
+        var raw = RfqInput(Market(h));
+        h.Http.Request.Body = new MemoryStream([32, .. raw, 10]);
+        fault.Armed = true;
+        var unknown = Assert.IsType<JsonResult>(await controller.Create(default));
+        Assert.Equal(503, unknown.StatusCode);
+        Assert.Contains("RFQ_OUTCOME_UNKNOWN", JsonSerializer.Serialize(unknown.Value));
+        var original = Assert.IsType<ContentResult>(await controller.Original(key.ToString("D"), default));
+        Assert.Equal(201, original.StatusCode);
+        h.Http.Request.Body = new MemoryStream([32, .. raw, 10]);
+        Assert.Equal(original.Content, Assert.IsType<ContentResult>(await controller.Create(default)).Content);
+        h.Http.Request.Body = new MemoryStream(raw);
+        Assert.Equal(409, Assert.IsType<JsonResult>(await controller.Create(default)).StatusCode);
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::integer AS "Value" FROM cp6_rfq_v1.rfqs WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+    }
+}

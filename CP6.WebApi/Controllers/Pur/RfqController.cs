@@ -11,7 +11,7 @@ namespace CP6.WebApi.Controllers.Pur;
 
 /// <summary>
 /// 询价 RFQ REST —— 采购章06。/api/pur/rfq。
-/// 价格发现全流程：从 PR 发起 → 邀供应商 → 收报价 → 比价排名 → 按行选定 → 回写价表(Source=rfq) → 选中转 PO。
+/// 历史询价沿原服务完成报价、选定、价表回写和转单。修订登记范围由服务核对，新修订和来源保护走 /api/pur/rfq/v1。
 /// </summary>
 [ApiController]
 [Route("api/pur/rfq")]

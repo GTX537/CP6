@@ -59,15 +59,8 @@ public sealed partial class FxPublicationOwnerV1(CP6Context db, IamAdministratio
         Func<Frame, CancellationToken, Task<object>> body, CancellationToken ct) =>
         Run(actor, async (current, token) =>
         {
-            Allow(current, "read", "source-read");
-            var ledger = await scope.RequireContextAsync(context, current.UserId, token);
-            var store = new FxPublicationStoreV1(db, ledger.Id);
-            await store.Gate(token);
-            var pinned = await db.Database.SqlQuery<bool>($"""
-                SELECT cp6_fin_fx_v1.pin_context({db.CurrentTenantId},{ledger.Id},{current.UserId},{context}) IS TRUE AS "Value"
-                """).SingleAsync(token);
-            Require(pinned, "FX_SCOPE_STALE", 412);
-            var frame = new Frame(context, current, ledger, store, ledger.Scope(db.CurrentTenantId));
+            var frame = await OpenFrame(context,current,token);
+            var ledger = frame.Ledger;
             var result = await body(frame, token);
             var final = await scope.RequireContextAsync(context, current.UserId, token);
             Require(final.Id == ledger.Id && final.Scope(db.CurrentTenantId) == ledger.Scope(db.CurrentTenantId)
