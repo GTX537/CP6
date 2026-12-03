@@ -19,6 +19,7 @@ internal sealed record StockProfileIntent(Guid Tenant, Guid Environment, Guid Ac
 internal sealed record StockTableStamp(string Name, long Members, string Digest);
 internal sealed record StockProfileHead(string Id,long Revision);
 internal sealed record StockTableBinding(string Name, long Oid, string Triggers, bool Expected);
+internal sealed record StockWriterGrant(string Relation,string Column,long Holder,long Owner,string Privilege);
 internal sealed record StockServer(string DatabaseName, long DatabaseOid, string Principal, string Login, string Endpoint, int Backend);
 internal sealed record StockProfileCut(CP6Context Context, StockProfileIntent Intent, StockServer Server, StockRelation[] Tables,
     StockTableBinding[] Bindings, StockTableStamp[] Stamps, StockProfileHead[] CapacityHeads, string SourceDigest, string WriterDigest);
@@ -87,7 +88,9 @@ internal static class StockProfileSourceV1
             WITH triggers AS (
               SELECT t.*, encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex') AS implementation,
                 (t.tgenabled='A' OR t.tgenabled='O' AND current_setting('session_replication_role') IN ('origin','local'))
-                  AND t.tgattr=''::int2vector AND t.tgqual IS NULL AND t.tgnargs=0 AS effective
+                  AND t.tgattr=''::int2vector AND t.tgqual IS NULL AND
+                  (CASE WHEN t.tgname='warehouse_draft_use' THEN t.tgnargs=1 AND t.tgargs=convert_to('WarehouseCd','UTF8')||decode('00','hex')
+                    ELSE t.tgnargs=0 AND t.tgargs=''::bytea END) AS effective
               FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE NOT t.tgisinternal
             )
             SELECT n AS "Name", to_regclass(n)::oid::bigint AS "Oid",
@@ -109,6 +112,17 @@ internal static class StockProfileSourceV1
         var schema=await db.Database.SqlQueryRaw<string>(StockProfileRegistryV1.StorageDefinitions,
             new NpgsqlParameter("governed",governed)).SingleAsync(ct);
         if(schema!=StockProfileRegistryV1.ExpectedStorage)throw Unproven();
+        var grants=await db.Database.SqlQuery<StockWriterGrant>($"""
+            SELECT name AS "Relation",g.col AS "Column",a.grantee::bigint AS "Holder",c.relowner::bigint AS "Owner",
+              a.privilege_type AS "Privilege" FROM unnest({governed}) name JOIN pg_class c ON c.oid=to_regclass(name)
+              CROSS JOIN LATERAL (
+                SELECT ''::text AS col,coalesce(c.relacl,acldefault('r',c.relowner)) AS acl
+                UNION ALL SELECT attname::text,attacl FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped AND attacl IS NOT NULL
+              ) g CROSS JOIN LATERAL aclexplode(g.acl) a
+            WHERE a.privilege_type IN ('INSERT','UPDATE','DELETE','TRUNCATE','TRIGGER','MAINTAIN')
+            ORDER BY name COLLATE "C",g.col COLLATE "C",a.grantee,a.privilege_type COLLATE "C"
+            """).ToArrayAsync(ct);
+        if(grants.Any(g=>g.Holder!=g.Owner))throw Unproven();
         if (bindings.Length!=tables.Length || bindings.Any(b=>!b.Expected) || bindings.Select(b=>b.Oid).Distinct().Count()!=bindings.Length)
             throw Unproven();
         var capacities=intent.Locations.SelectMany(l=>l.CapacityDomainRefs).Select(Key).Distinct().ToArray();
@@ -128,10 +142,21 @@ internal static class StockProfileSourceV1
             """);
         var stamps = await db.Database.SqlQueryRaw<StockTableStamp>(string.Join(" UNION ALL ", queries),
             Parameters(intent)).ToArrayAsync(ct);
-        var writer = StockPlanContractV1.Digest("STOCK-WRITER-REGISTRY/1", new { StockProfileRegistryV1.Version, schema, bindings, tables, Writers, Unmanaged });
+        var ids=intent.Locations.Select(l=>l.NativeLocationId).Distinct().ToArray();
+        var warehouses=intent.Locations.Select(l=>l.WarehouseCode).Distinct().ToArray();
+        var nativeLocations=await db.Locations.AsNoTracking().Where(l=>ids.Contains(l.Id)).OrderBy(l=>l.Id)
+            .Select(l=>new{l.Id,l.WarehouseCd,l.LocationCd,l.AreaCd,l.IsDeleted,l.IsBlocked,l.IsInitializationQuarantined,l.RowVersion}).ToArrayAsync(ct);
+        var nativeWarehouses=await db.Warehouses.AsNoTracking().Where(w=>warehouses.Contains(w.WarehouseCd)).OrderBy(w=>w.Id)
+            .Select(w=>new{w.Id,w.WarehouseCd,w.IsDeleted,w.RowVersion}).ToArrayAsync(ct);
+        var scope=await db.Database.SqlQuery<string>($"""
+            SELECT coalesce((SELECT to_jsonb(f)::text FROM cp6_scope_authorization_v1.fences f
+              WHERE tenant_id={intent.Tenant} AND environment_id={intent.Environment} AND logical_domain='WF_AUTH'),'null')
+              || '/' || coalesce((SELECT environment_id::text FROM cp6_scope_authorization_v1.environment WHERE singleton),'null') AS "Value"
+            """).SingleAsync(ct);
+        var writer = StockPlanContractV1.Digest("STOCK-WRITER-REGISTRY/1", new { StockProfileRegistryV1.Version, schema, grants, bindings, tables, Writers, Unmanaged });
         var source = StockPlanContractV1.Digest("STOCK-SOURCE-CLOSURE/1", new
         {
-            intent, heads,stamps=stamps.OrderBy(s=>s.Name,StringComparer.Ordinal).ToArray()
+            intent,heads,nativeLocations,nativeWarehouses,scope,stamps=stamps.OrderBy(s=>s.Name,StringComparer.Ordinal).ToArray()
         });
         return new(db,intent,server,tables,bindings,stamps,heads,source,writer);
     }

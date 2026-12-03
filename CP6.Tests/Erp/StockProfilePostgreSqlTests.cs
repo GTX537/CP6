@@ -155,12 +155,56 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 ()=>StockProfileSourceV1.Capture(h.Db,intent,default))).Message);
             await tx.RollbackAsync();
         }
+        await using(var tx=await h.Db.Database.BeginTransactionAsync())
+        {
+            await h.Db.Database.ExecuteSqlRawAsync("GRANT UPDATE(revision) ON cp6_stock_move_v1.root_heads TO PUBLIC");
+            var intent=await f.Owner.StockIntent(id,cmd.Command.CommandKey,h.User,default);
+            Assert.Equal("LOCK_PLAN_UNPROVEN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                ()=>StockProfileSourceV1.Capture(h.Db,intent,default))).Message);
+            await tx.RollbackAsync();
+        }
         await RevokePhysicalGrant(h,"wms-stock","query");
         var denied=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ExecutionAsync(id,"complete",cmd));
         Assert.Contains(denied.Status,new[]{403,404});
         Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync());
         await EngineeringAction(h,"wms-stock","query");
         Assert.Equal("MOVED",(await f.Owner.ExecutionAsync(id,"complete",cmd)).Lifecycle);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockProfile_empty_writer_binding_insert_recollects_the_same_seal_and_preserves_the_closed_receipt()
+    {
+        var probe=new CapacityLockProbe();
+        await using var h=await Seed(probe);var f=await RepExecutionSetup(h);
+        var order=await RegisterExecution(f);var id=Guid.Parse(order.Ref.Id);var cmd=Exec(order);
+        var location=f.Opening.Locations[2];var product=location.ProductCodes[0];
+        var env=ScopeFence(h).EnvironmentId;var key=StockDirectMoveValuesV1.Key(location.Ref);
+        await using var peer=server.Context(new TenantContext{CurrentTenantId=h.Tenant});
+        Assert.Equal(1,await peer.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM cp6_stock_move_v1.writer_bindings WHERE tenant_id={h.Tenant} AND environment_id={env}
+              AND location_id={key} AND product_code={product}
+            """));
+        probe.BeforeMembership=async ()=>
+        {
+            if(probe.MembershipTransactions.Count==1)
+                Assert.Equal(1,await peer.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO cp6_stock_move_v1.writer_bindings VALUES({h.Tenant},{env},{key},{location.WarehouseCode},{location.LocationCode},{product})
+                    """));
+        };
+        Assert.Equal("CANCELLED_NO_EFFECT",(await f.Owner.ExecutionAsync(id,"stop",cmd)).Lifecycle);
+        Assert.Equal(2,probe.MembershipTransactions.Distinct().Count());
+        var original=await f.Owner.StockOperationAsync(id,cmd.Command.CommandKey);
+        var changed=cmd with{Command=cmd.Command with{Reason="封闭键异体"}};
+        Assert.Equal(409,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ExecutionAsync(id,"stop",changed))).Status);
+        await RevokePhysicalGrant(h,"wms-transfer-request","query");
+        foreach(var input in new[]{cmd,changed})
+        {
+            var denied=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ExecutionAsync(id,"stop",input));
+            Assert.Equal(404,denied.Status);Assert.Equal("STOCK_ORIGINAL_NOT_FOUND",denied.Message);
+        }
+        await EngineeringAction(h,"wms-transfer-request","query");
+        Assert.Equal(Hash(original),Hash(await f.Owner.StockOperationAsync(id,cmd.Command.CommandKey)));
+        Assert.Equal(1,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync());
     }
 
     [CurrentPermissionPostgresFact]
@@ -180,13 +224,34 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Hidden(()=>f.Owner.QueryPhysicalCommandAsync(new(Guid.NewGuid(),key)));
         Assert.Equal(409,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
             ()=>f.Owner.CommitPhysicalReturnAsync(app,prepared.Work.WorkId,key,different))).Status);
+        var coordinates=Assert.Single(FormalCoordinates(h).WarehouseSites);
+        var settings=new Dictionary<string,string>{
+            ["ScopeAuthorization__EnvironmentId"]=ScopeEnvironment.ToString(),["QualitySpecification__EvidenceMode"]="DEMO",
+            ["RmaApplication__WarehouseSites__0__TenantId"]=h.Tenant.ToString(),
+            ["RmaApplication__WarehouseSites__0__WarehouseId"]=coordinates.WarehouseId.ToString(),
+            ["RmaApplication__WarehouseSites__0__SiteId"]=coordinates.SiteId.ToString()
+        };
+        await using var host=await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,settings);
+        var session=await DocumentReviewerLogin(host,h,h.User);
+        var queryRoute="api/wms/rma/v1/physical/commands/query";
+        var writeRoute="api/wms/rma/v1/applications/"+app+"/physical/works/"+prepared.Work.WorkId+"/commit";
+        async Task<byte[]> Send(string route,object body,Guid? command,HttpStatusCode expected)
+        {
+            using var response=await host.Send(FormalRequest(session,HttpMethod.Post,route,body,command));
+            Assert.Equal(expected,response.StatusCode);return await response.Content.ReadAsByteArrayAsync();
+        }
+        var missing=await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,Guid.NewGuid()),null,HttpStatusCode.NotFound);
+        var savedBytes=await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.OK);
         foreach(var resource in new[]{"wms-stock","wms-inbound-receipt"})
         {
             await RevokePhysicalGrant(h,resource,"query");
             await Hidden(()=>f.Owner.QueryPhysicalCommandAsync(new(app,key)));
             await Hidden(()=>f.Owner.CommitPhysicalReturnAsync(app,prepared.Work.WorkId,key,input));
             await Hidden(()=>f.Owner.CommitPhysicalReturnAsync(app,prepared.Work.WorkId,key,different));
+            Assert.Equal(missing,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.NotFound));
+            Assert.Equal(missing,await Send(writeRoute,different,key,HttpStatusCode.NotFound));
             await EngineeringAction(h,resource,"query");
+            Assert.Equal(savedBytes,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.OK));
             Assert.Equal(FormalJson(original),FormalJson((await f.Owner.QueryPhysicalCommandAsync(new(app,key))).Value!));
         }
         Assert.Equal(FormalJson(original),FormalJson(await f.Owner.CommitPhysicalReturnAsync(app,prepared.Work.WorkId,key,input)));
@@ -197,8 +262,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task StockProfile_HTTP_hidden_original_replay_and_conflict_match_missing_then_restore_all_bytes()
     {
         await using var h=await Seed();
-        var f=await RepExecutionSetup(h);var order=await IssueExecution(f);
-        var cmd=Exec(order);var id=Guid.Parse(order.Ref.Id);
+        var f=await RepExecutionSetup(h);var request=Manual(f.Observation,amount:"2");
+        var order=await f.Owner.CreateDraftAsync(request with{Input=request.Input with{Remarks="库存原键披露验收"}});
+        var id=Guid.Parse(order.Ref.Id);
+        await f.Owner.PrepareAsync(id,CurrentCommand(order));order=await f.Owner.OrderAsync(id);
+        order=await f.Owner.PrepareTransferAsync(id,CurrentCommand(order));
+        order=await f.Reviewer.ExecutionAsync(id,"approve",Exec(order));
+        order=await f.Owner.ExecutionAsync(id,"dispatch",Exec(order));
+        var cmd=Exec(order);
         var moved=await f.Owner.ExecutionAsync(id,"complete",cmd);
         var settings=await DocumentHostSettings(new());
         await using var host=await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,settings);
@@ -227,6 +298,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(absent,await Request(HttpMethod.Get,generic,null,HttpStatusCode.NotFound));
         Assert.Equal(absent,await Request(HttpMethod.Post,path+"/complete",conflict,HttpStatusCode.NotFound));
         await EngineeringAction(h,"wms-stock","query");
+        h.Db.Sys_RoleFieldPerms.Add(new(){RoleId=72,ResourceKey="wms-replenish",FieldName="Remarks",Access=3});
+        await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
+        Assert.Equal(absent,await Request(HttpMethod.Get,read,null,HttpStatusCode.NotFound));
+        Assert.Equal(absent,await Request(HttpMethod.Post,path+"/complete",conflict,HttpStatusCode.NotFound));
+        await h.Db.Sys_RoleFieldPerms.Where(x=>x.RoleId==72 && x.ResourceKey=="wms-replenish" && x.FieldName=="Remarks").ExecuteDeleteAsync();
         var grants=await h.Db.WmsRoleScopes.AsNoTracking().Where(s=>s.RoleId==72).ToArrayAsync();
         Assert.NotEmpty(grants);
         Assert.Equal(grants.Length,await h.Db.WmsRoleScopes.Where(s=>s.RoleId==72).ExecuteDeleteAsync());
@@ -238,5 +314,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(stockOriginal,await Request(HttpMethod.Get,stockRead,null,HttpStatusCode.OK));
         await Request(HttpMethod.Post,path+"/complete",cmd,HttpStatusCode.OK);
         Assert.Equal("MOVED",moved.Lifecycle);
+
+        await using var foreign=await Seed();await RepExecutionSetup(foreign);
+        var foreignSession=await Login(host,foreign);
+        async Task<byte[]> Foreign(string route)
+        {
+            using var response=await host.Send(OperationsRequest(foreignSession,HttpMethod.Get,route));
+            Assert.Equal(HttpStatusCode.NotFound,response.StatusCode);return await response.Content.ReadAsByteArrayAsync();
+        }
+        Assert.Equal(absent,await Foreign(read));
+        Assert.Equal(absent,await Foreign(stockRead));
     }
 }

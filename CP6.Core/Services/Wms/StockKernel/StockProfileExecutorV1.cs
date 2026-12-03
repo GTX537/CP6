@@ -106,6 +106,11 @@ internal sealed class StockProfileExecutorV1
             var gate=declarations[relation];
             uses.Add(gate with {Alias=relation+"/"+key});
         }
+        Cover("cp6_scope_authorization_v1.environment","environment/"+cut.Intent.Environment.ToString("D"));
+        Cover("cp6_scope_authorization_v1.fences","site/"+StockDirectMoveValuesV1.Hash(cut.Intent.Scope.SiteRef));
+        Cover("cp6_stock_move_v1.locations","warehouse/"+StockDirectMoveValuesV1.Hash(cut.Intent.Scope.WarehouseRef));
+        Cover("cp6_replenish_v1.observations","cut/"+cut.Intent.Terminals.Cut.ToString("D"));
+        Cover("cp6_stock_move_v1.decisions","receipt/"+cut.Intent.Terminals.StockReceipt.ToString("D"));
         Cover("cp6_stock_move_v1.decisions","canonical/"+StockDirectMoveValuesV1.Hash(input.CanonicalKey));
         Cover("cp6_stock_move_v1.decisions","operation/"+input.OperationId.ToString("D"));
         Cover("cp6_replenish_v1.commands","actor-command/"+StockDirectMoveValuesV1.Hash(new {cut.Intent.Actor,cut.Intent.Command}));
