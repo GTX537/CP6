@@ -246,7 +246,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             h.Db.ChangeTracker.Clear();
             await GrantUomProfile(h);
             unit = (await MakeUnit(Units(h),BaseUnit("QA-RECEIPT-EA","COUNT",0))).Reference;
-        });
+        },additionalProjectMember:plannerId);
         var files = fixture.Review.Source.Files;
         var storage = new CP6.Core.Services.Pub.LocalFileStore(settings["Storage__LocalRoot"]);
         foreach (var entry in files.Bytes) await storage.SaveAsync(new MemoryStream(entry.Value),entry.Key);
