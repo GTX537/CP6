@@ -83,6 +83,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 ()=>StockProfileExecutorV1.Begin(h.Db,cut,default))).Message);
             await weak.RollbackAsync();
         }
+        var incomplete=cut with{Intent=intent with{Locations=intent.Locations.Take(1).ToArray()}};
+        Assert.Equal("LOCK_PLAN_UNPROVEN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            ()=>StockProfileExecutorV1.Begin(h.Db,incomplete,default))).Message);
         var participant=await StockProfileExecutorV1.Begin(h.Db,cut,default);
         await using(var tx=participant.Outer)
         {
@@ -102,8 +105,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             await participant.Acquire(plan,default);
             Assert.Equal("NATIVE_UOW_UNPROVEN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
-                ()=>participant.Commit(default))).Message);
-            await tx.RollbackAsync();
+                ()=>participant.Commit(h.Db,tx,default))).Message);
+            await participant.Validate(await StockProfileSourceV1.Capture(h.Db,intent,default),
+                new StockDirectMoveV1(h.Db,intent.Environment,RepExecutionAuthority(h)),default);
+            await using var independent=await other.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+            Assert.Equal("NATIVE_UOW_UNPROVEN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                ()=>participant.Commit(other,independent,default))).Message);
+            Assert.False(participant.CommitSent);
+            await independent.CommitAsync();await tx.RollbackAsync();
         }
         await using(var replacement=await h.Db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
         {
@@ -254,6 +263,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(savedBytes,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.OK));
             Assert.Equal(FormalJson(original),FormalJson((await f.Owner.QueryPhysicalCommandAsync(new(app,key))).Value!));
         }
+        var pool=Assert.Single(original.Results[0].StockResult.Result!.PoolVersions).PoolId;
+        var poolRows=h.Db.Stocks.IgnoreQueryFilters().Where(s=>s.TenantId==h.Tenant && s.Id==pool);
+        Assert.Equal(1,await poolRows.ExecuteUpdateAsync(set=>set.SetProperty(s=>s.IsDeleted,true)));
+        Assert.Equal(missing,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.NotFound));
+        Assert.Equal(1,await poolRows.ExecuteUpdateAsync(set=>set.SetProperty(s=>s.IsDeleted,false)));
+        Assert.Equal(savedBytes,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.OK));
         Assert.Equal(FormalJson(original),FormalJson(await f.Owner.CommitPhysicalReturnAsync(app,prepared.Work.WorkId,key,input)));
         Assert.Single(await h.Db.InboundReceipts.AsNoTracking().ToArrayAsync());
     }

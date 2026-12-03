@@ -258,15 +258,28 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
     }
     public async Task<RepOperationV1> OperationAsync(string key,CancellationToken ct=default)
     {
-        Key(key);var registered=await StockDomain(ct);
+        Key(key);var registered=false;
         Task<RepOperationV1> Read()=>Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
-        {await Lease(a,t);var s=Persistence;await s.Fence(false,t);var command=await s.Command(a.ActorId,key,t);
+        {await Lease(a,t);var s=Persistence;await s.Fence(false,t);
+         registered=await StockDomain(t);
+         if(registered && !await a.ReplenishPlanningLocations().AnyAsync(t))throw Hidden();
+         var command=await s.Command(a.ActorId,key,t);
          if(command==null)return registered?throw Hidden():new RepOperationV1(key,"UNKNOWN",null);
          var doc=await s.Read(command.ResultId,null,t);
          if(StockTerminal(doc))return new RepOperationV1(key,"COMMITTED",await DiscloseStockCommand(s,a,command,t));
          await Visible(a,s,doc,t);
          object result=doc.Kind is "order" or "order-revision"?a.ProjectReplenishResult(Store.Decode<RepOrderV1>(command.Body)):JsonSerializer.Deserialize<JsonElement>(command.Body);
          return new RepOperationV1(key,"COMMITTED",result);},ct);
-        return registered?await Opaque(Read):await Read();
+        try{return await Read();}
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException error) when(Invisible(error))
+        {
+            if(registered || await StockDomain(ct))throw Hidden();
+            throw;
+        }
+        catch(CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 error) when(error.Message is "SCOPE_MAPPING_DISABLED" or "SCOPE_MAPPING_REQUIRED")
+        {
+            if(registered || await StockDomain(ct))throw Hidden();
+            throw;
+        }
     }
 }

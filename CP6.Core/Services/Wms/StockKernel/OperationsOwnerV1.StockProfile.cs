@@ -43,7 +43,7 @@ public sealed partial class OperationsOwnerV1
             if(http.HttpContext is {} request)request.Items[AuditEvidenceV1.PermissionVersionItem]=authority.Source.SourcePermissionVersion;
             var result=await effect(access,ct);
             await ValidateFinalAuthorityAsync(access,subject,ct);
-            var receipt=await executor.Commit(ct);
+            var receipt=await executor.Commit(db,tx,ct);
             return(result,executor.Plan,receipt);
         }
         catch(Exception error)

@@ -22,6 +22,11 @@ public sealed partial class ReplenishPlanningOwnerV1
         var order=Store.Decode<RepOrderV1>(doc.Body);
         return order.ExecutionLink!=null && order.Lifecycle is "MOVED" or "CANCELLED_NO_EFFECT" or "RECONCILIATION";
     }
+    private Task<bool> RegisteredStockOrder(Guid id,CancellationToken ct)=>db.Database.SqlQuery<bool>($"""
+        SELECT EXISTS(SELECT FROM cp6_transfer_root_v1.requests WHERE tenant_id={db.CurrentTenantId}
+            AND environment_id={scope.EnvironmentId} AND order_owner={Owner} AND replace(lower(order_id),'-','')={id.ToString("N")}) AS "Value"
+        """).SingleAsync(ct);
+
     private Task<bool> StockDomain(CancellationToken ct)=>db.Database.SqlQuery<bool>($"""
         SELECT EXISTS (SELECT 1 FROM cp6_stock_move_v1.openings WHERE tenant_id={db.CurrentTenantId}
             AND environment_id={scope.EnvironmentId}) AS "Value"
@@ -59,12 +64,9 @@ public sealed partial class ReplenishPlanningOwnerV1
     {
         var doc=await s.Read(command.ResultId,null,ct);
         await Visible(access,s,doc,ct);
-        if(doc.Kind is not ("order" or "order-revision"))throw Hidden();
+        if(!StockTerminal(doc) || !doc.Body.AsSpan().SequenceEqual(command.Body))throw Hidden();
         var order=Store.Decode<RepOrderV1>(command.Body);
-        var ordinary=Store.Decode<RepOrderV1>(doc.Body);
-        if(order.Ref!=ordinary.Ref || order.Revision!=ordinary.Revision || order.ExecutionLink==null ||
-            access.ProjectReplenishResult(order).Input.Remarks!=order.Input.Remarks)throw Hidden();
-
+        if(access.ProjectReplenishResult(order).Input.Remarks!=order.Input.Remarks)throw Hidden();
         return order;
     }
 
@@ -90,11 +92,8 @@ public sealed partial class ReplenishPlanningOwnerV1
             await Lease(access,t);
             var s=Persistence;await s.Fence(false,t);
             var doc=await s.CurrentOrder(orderId,t);await Visible(access,s,doc,t);
-
-            var order=Store.Decode<RepOrderV1>(doc.Body);
             if(!StockTerminal(doc))throw Hidden();
             var registration=await Registration(s,orderId,t);
-
             var transfer=await Transfer.Find(registration.DispatchKey,t);
             if(transfer?.Receipt==null || transfer.Receipt.OperationId!=operation)throw Hidden();
             return transfer.Receipt;
@@ -131,6 +130,7 @@ public sealed partial class ReplenishPlanningOwnerV1
         {
             await Lease(access,t);
             var s=Persistence;await s.Fence(false,t);
+            await Visible(access,s,await s.CurrentOrder(orderId,t),t);
             var saved=await s.Command(access.ActorId,meta.CommandKey,t)??throw Hidden();
             var order=await DiscloseStockCommand(s,access,saved,t);
             if(Id(order.Ref)!=orderId)throw Hidden();

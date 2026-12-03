@@ -100,6 +100,8 @@ public sealed partial class ReplenishPlanningOwnerV1
         async Task<(Guid,RepOrderV1)> Change(OperationsAccessV1 a,Store s,CancellationToken t)
         {
             var doc=await s.CurrentOrder(id,t);await Visible(a,s,doc,t);var order=Store.Decode<RepOrderV1>(doc.Body);Revision(order,c.Command);
+            if(order.ExecutionLink!=null && action is ("stop" or "complete") && !StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.decisions"))
+                throw StockProfileRegistryV1.Changed();
             if(action=="stop"&&order.ExecutionLink==null&&order.Lifecycle is "DRAFT" or "REGISTERED")
             {
                 // Registration and this source gate share the REP transaction. With no Transfer
@@ -132,7 +134,7 @@ public sealed partial class ReplenishPlanningOwnerV1
         var terminals=StockProfileTerminals.Allocate();
         async Task<RepOrderV1> ExecuteOnce()
         {
-            if(action=="stop" && (Store.Decode<RepOrderV1>((await Persistence.CurrentOrder(id,ct)).Body).ExecutionLink==null))
+            if(!await RegisteredStockOrder(id,ct))
                 return await Legacy();
             return await ExecuteStockCommand(id,required,c.Command,input,Change,terminals,ct);
         }

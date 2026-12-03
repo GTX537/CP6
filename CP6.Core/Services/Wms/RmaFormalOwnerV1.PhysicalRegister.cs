@@ -125,15 +125,25 @@ public sealed partial class RmaFormalOwnerV1
     public async Task<RmaPhysicalCommandResultV1> QueryPhysicalCommandAsync(RmaPhysicalCommandQueryV1 query, CancellationToken ct = default)
     {
         if (query.ApplicationId == Guid.Empty || query.CommandId == Guid.Empty) throw Error("VALIDATION_FAILED",400);
-        var registered=await StockKernel.StockBirthDisclosureV1.OpaqueAddress(db,query.ApplicationId,ct);
+        var registered=false;
         Task<RmaPhysicalCommandResultV1> Read()=>Run("query",false,async (store,a,t) =>
         {
+            registered=await StockKernel.StockBirthDisclosureV1.OpaqueAddress(db,query.ApplicationId,t);
             var original = await new MainOwnerOperationJournalV1(db).Read(PhysicalJournal,query.CommandId,t);
-            if (original == null) { await Current(store,a,query.ApplicationId,t); if(registered)throw StockKernel.StockBirthDisclosureV1.Hidden(); return new RmaPhysicalCommandResultV1("NOT_OBSERVED",null); }
+            if (original == null || !original.Objects.Contains(query.ApplicationId))
+            {
+                await Current(store,a,query.ApplicationId,t);
+                if(registered)throw StockKernel.StockBirthDisclosureV1.Hidden();
+                return new RmaPhysicalCommandResultV1("NOT_OBSERVED",null);
+            }
             return new RmaPhysicalCommandResultV1("FOUND",await DisclosePhysical(store,a,query.ApplicationId,original,null,t));
         },ct);
         try{return await Read();}
-        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException error) when(registered && error.Status is 403 or 404)
-        {throw StockKernel.StockBirthDisclosureV1.Hidden();}
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException error) when(error.Status is 403 or 404)
+        {
+            if(registered || await StockKernel.StockBirthDisclosureV1.OpaqueAddress(db,query.ApplicationId,ct))
+                throw StockKernel.StockBirthDisclosureV1.Hidden();
+            throw;
+        }
     }
 }

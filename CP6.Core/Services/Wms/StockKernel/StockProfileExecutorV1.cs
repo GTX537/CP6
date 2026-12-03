@@ -84,6 +84,10 @@ internal sealed class StockProfileExecutorV1
     private static Layout Collect(StockProfileCut cut)
     {
         var input=cut.Intent.Input;
+        var roots=input.Spans.Select(s=>s.RootRef).ToHashSet();
+        var ends=new[]{input.SourceLocationRef,input.TargetLocationRef}.ToHashSet();
+        if(ends.Count!=2 || !ends.SetEquals(cut.Intent.Locations.Select(l=>l.Ref)) ||
+            !roots.SetEquals(cut.Intent.Roots.Select(r=>r.Root.Ref)))throw Unproven();
         var uses=new List<StockResourceUse>();
         var declarations=new Dictionary<string,StockResourceUse>(StringComparer.Ordinal);
         void Use(string alias,StockPhysicalResource physical,StockResourcePosition position,StockResourceMode mode)
@@ -148,7 +152,18 @@ internal sealed class StockProfileExecutorV1
         Edge("cp6_transfer_root_v1.events","cp6_replenish_v1.documents");
         Edge("cp6_replenish_v1.documents","cp6_replenish_v1.order_versions");
         Edge("cp6_replenish_v1.order_versions","cp6_replenish_v1.commands");
-        var registered=StockResourceRegistrationV1.Collect(uses.Select(u=>u.Alias).Distinct().ToArray(),uses,edges);
+        // 用请求的原份额和锁前真实容量头独立核对动态行，防止收集器遗漏一个端点、根或指标别名。
+        var requested=uses.Select(u=>u.Alias).ToHashSet(StringComparer.Ordinal);
+        foreach(var root in roots)requested.Add("head/"+StockDirectMoveValuesV1.Key(root));
+        foreach(var location in cut.Intent.Locations)
+        {
+            var locationKey=StockDirectMoveValuesV1.Key(location.Ref);
+            foreach(var domain in location.CapacityDomainRefs)
+                requested.Add("metric/"+locationKey+"/"+StockDirectMoveValuesV1.Key(domain));
+        }
+        var capacityRows=uses.Where(u=>u.Physical.Relation==Capacities && u.Physical.RowKey!="relation").Select(u=>u.Physical.RowKey).ToHashSet();
+        if(!capacityRows.SetEquals(cut.CapacityHeads.Select(h=>h.Id)))throw Unproven();
+        var registered=StockResourceRegistrationV1.Collect(requested,uses,edges);
         return new(registered,edges.ToArray());
     }
 
@@ -283,9 +298,10 @@ internal sealed class StockProfileExecutorV1
         }
     }
     private sealed record Held(long Oid,string Mode);
-    internal async Task<StockLockReceipt> Commit(CancellationToken ct)
+    internal async Task<StockLockReceipt> Commit(CP6Context decidingContext,IDbContextTransaction decidingHandle,CancellationToken ct)
     {
-        if(!acquired || !revalidated)throw NativeRequired();
+        if(!ReferenceEquals(decidingContext,db) || !ReferenceEquals(decidingHandle,outer) || !acquired || !revalidated)
+            throw NativeRequired();
         if(Digest(Contract,Plan.Body)!=Plan.Digest)throw Unproven();
         await HoldThroughCommit(ct);
         ct.ThrowIfCancellationRequested();
