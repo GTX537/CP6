@@ -2,7 +2,67 @@
 
 R1 交付范围是已登记的 WMS-STOCK-01 profile、原生资源计划执行器、WMS-IN 出生身份及 REP → Transfer → Stock。其他 Owner 列入未纳管登记；计划一旦涉及其写者，即拒绝新效果。
 
-## R1 最终验收
+## 总控首轮复核返工
+
+返工以 b863907a176dfb17d282efde3634d58ff2763627 为起点。总控复核记录在 D:/CP6-test-artifacts/WP10-02/coord-verify-20261203T181635Z/RECEIPT.md。独立复核中的同键双连接、第五触发器、依赖边、组合树 133/133 按原记录复用。
+
+| 阻塞 | 修正与证据 |
+| --- | --- |
+| 认证门及其他 X 关系上的原生触发器 | [原生触发器登记](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileRegistryV1.cs#L49) 逐表列出已登记集合。认证根登记空集合。Scope 围栏和 31 个非 T_Stock 的公开 X 关系分别验证原迁移触发器的集合、启用状态、DDL 和函数摘要。取齐关系锁后在首次会更新认证根的取锁操作前重核目录。 |
+| REP 把可读的已占键报成缺键 | [读取占用原件](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.StockProfile.cs#L63) 按原保存文档的类型复用普通读门再比较动作和摘要。可读 dispatch 键占用返回原 409 REP_COMMAND_CONFLICT，范围收窄后与缺键 404 的正文同体。 |
+| 未登记 RMA 的错配报成缺键 | [原物理命令查询](../../../../CP6.Core/Services/Wms/RmaFormalOwnerV1.PhysicalRegister.cs#L125) 对已存在的未登记申请重新检查原绑定。A 有可读命令而以 B 查询，HTTP 返回原 403 OBJECT_FORBIDDEN。真实缺键保持原 NOT_OBSERVED。[旧入口逐项盘点](WRITERS.md#返工的旧入口逐项盘点) |
+
+### 目录校验分支盘点
+
+| 目录分支 | 关系与判定 |
+| --- | --- |
+| 库存、Transfer、REP 的 24 个租户/环境关系 | 仍核对原定的 immutable 或空触发器集合，以及原外键、约束、唯一索引、规则和 ACL。S 模式的租户/环境关系也经过这个分支。 |
+| T_Stock | 仍按原证明核对四个必需触发器和合法库存 V2 的第五个触发器。 |
+| 其他 33 个 X 关系 | 认证根、Scope 围栏、31 个旧公开关系均按逐表白名单核对。认证根和 MES 序号是显式空集合。任何未知、额外、缺失、停用或定义不符的业务触发器都拒绝。数据库自动生成的外键内部触发器属于原生约束，目录白名单核对的是独立触发器写者。 |
+| 剩余 11 个 S 关系 | 旧主数据只读围栏和 Scope environment。这些表在本 profile 仅用于查准入事实和持锁；它们的签名仍进入目录快照。只读 S 分支是唯一直接接受的分支。 |
+| 成员查询的默认 true | Predicate 的默认值覆盖整租户/环境集合，用于刷新所需的完整根、份额等母目录。它决定预读行集，触发器仍按关系校验。 |
+
+隔离 PostgreSQL 目录原件 catalogue-red.txt 包含 34 个 X 关系（含 T_Stock）的实际目录，用于把已知触发器逐项对回对应迁移。首轮复核标记的允许分支缩至只读 S。计划阶段、关系锁取得次序、容量与终端写入沿用原实现。
+
+### 回执比较盘点
+
+| 回执位置 | 比较依据 | 缺字段处理 |
+| --- | --- | --- |
+| REP 登记终态和原占用键 | 原 actor 与键定位命令，原 resultId 定位保存版本，订单原件经 Visible 和备注投影，正文逐字节比较。 | 缺键、原版本不存在或原正文不可完整披露走稳定 404。匹配终态才可按该原键重放库存结果。 |
+| Stock 原 operation | 通过有权限的原 order 根据原登记的调拨请求找准确原 operation 和 Receipt，再核对两腿、根份额及 Claim。 | 缺少原回执、原 operation 不符或任一被引用对象不可披露时返回稳定 404。 |
+| RMA 原 physical command | 按非空申请 UUID 和原 command UUID 查询，校验原操作者、申请及原实收、流水与池读权。 | 缺少供匹配的原结果不能作为一次成功查回；登记与旧对象按 [原键恢复表](RECOVERY.md) 各自处理。 |
+
+E6 的浏览器回执匹配与 Vitest 不适用。返工在 PostgreSQL、服务 Owner 和 HTTP 边界验收，未增加前端回执比对。
+
+### 定向验证
+
+修正产品提交 `2a931c0b4e936c6eb7845e7104597ffe74ff8030`，定向源码树 `96af23324408c643ab166f5a6a814c3742aece27`。隔离回环 PostgreSQL 18.6，Release SDK 10.0.404，先验证原候选的 3 项失败，再运行返工定向。测试固定串行。
+
+| 纳入仓内的复核用例 | 原候选 | 修正后 |
+| --- | --- | --- |
+| [StockProfile_review_rejects_an_unknown_authentication_gate_trigger_before_effects](../../../../CP6.Tests/Erp/StockProfileReviewPostgreSqlTests.cs#L17) | Failed | Passed |
+| [StockProfile_review_visible_dispatch_key_conflicts_and_hidden_key_matches_missing](../../../../CP6.Tests/Erp/StockProfileReviewPostgreSqlTests.cs#L49) | Failed | Passed |
+| [RmaPhysical_review_unregistered_queries_keep_the_wrong_application_HTTP_response](../../../../CP6.Tests/Erp/StockProfileReviewPostgreSqlTests.cs#L103) | Failed | Passed |
+
+| 定向组 | 通过 | 失败 | 跳过 |
+| --- | ---: | ---: | ---: |
+| RmaPhysicalReturn | 13 | 0 | 0 |
+| 三个复核用例 | 3 | 0 | 0 |
+| StockDirectMove | 16 | 0 | 0 |
+| ReplenishExecution | 9 | 0 | 0 |
+| 四组权限反射 | 14 | 7 | 0 |
+| StockProfile | 7 | 0 | 0 |
+| RmaFormal 和入口 | 13 | 0 | 0 |
+
+合计 82 项，75 通过，7 失败，0 跳过。7 项反射失败与总控在主线实测的错误指纹逐项一致，归 MAIN-HEALTH-01。反射新增失败 0，其他定向均通过。
+
+证据目录为 `D:/CP6-test-artifacts/WP10-02/exec-r2-20261203T191444Z/`。red.trx 的 SHA-256 为 `61a6da04dc94e1331f89baaf596d67d12ba0fa3f52162e19135901ccff2c72cb`，directed.trx 为 `2b0b38e1e229a304fd818f8d57ccae5428550bfb6311f826ba467cd1038e2469`。逐例结果、主线错误与相同指纹见 comparison.json。
+
+同一真事务的计划与回执独立校验通过，79 个唯一物理资源、98 个别名、86 条边，见 directed-contract.json。V2 写者和并发恢复仍在定向内。此前 PASS 的组合树是总控独立复核的原始结果。
+
+本轮仅执行指定定向。C 盘隔离目录关停和回收见 cleanup.json。最终提交、工作区状态和含上轮的有效秒数见 handoff.json。
+
+## 续执行 R1 验收记录（独立复核前）
 
 **修正后待处理新增失败为 0。** 初始候选定向 45/45 通过。该候选唯一一次受影响全量共 406 项，通过 / 失败 / 跳过为 **393 / 13 / 0**。8 项错误指纹与主线一致，5 项首次失败均出现在安装可选库存 V2 建账写者后。修正产品登记后只运行一次受影响定向，**102/102 通过**，逐项覆盖这 5 个用例。首轮 398 项全部纳入全量，另含首轮修正的收货菜单回归 1 项和 R1 的 7 项。
 
@@ -103,12 +163,12 @@ StockCreationWriterStorageV2.cs:82、133 在原数据库安装 AFTER INSERT 的 
 
 | 决定点 | 源码 |
 | --- | --- |
-| 源集合、writer 和空谓词 | [StockProfileSourceV1.cs:66](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileSourceV1.cs#L66) |
+| 源集合、writer 和空谓词 | [StockProfileSourceV1.cs:128](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileSourceV1.cs#L128) |
 | 写者登记和拒绝名单 | [StockProfileRegistryV1.cs:18](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileRegistryV1.cs#L18) |
 | 冻结顺序及 native outer UoW | [StockProfileExecutorV1.cs:40](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L40) |
 | 获取并绑定原事务 | [StockProfileExecutorV1.cs:210](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L210) |
-| 锁后重核和原句柄提交 | [StockProfileExecutorV1.cs:278](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L278) |
-| 回执出具 | [StockProfileExecutorV1.cs:301](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L301) |
+| 锁后重核和原句柄提交 | [StockProfileExecutorV1.cs:279](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L279) |
+| 回执出具 | [StockProfileExecutorV1.cs:302](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs#L302) |
 | 外层权限与事务编排 | [OperationsOwnerV1.StockProfile.cs:13](../../../../CP6.Core/Services/Wms/StockKernel/OperationsOwnerV1.StockProfile.cs#L13) |
 | 正式 REP 消费 | [ReplenishPlanningOwnerV1.Execution.cs:94](../../../../CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.Execution.cs#L94) |
 | Transfer 调用库存参加者 | [TransferRootMoveV1.cs:142](../../../../CP6.Core/Services/Wms/Transfer/TransferRootMoveV1.cs#L142) |
@@ -154,7 +214,7 @@ StockCreationWriterStorageV2.cs:82、133 在原数据库安装 AFTER INSERT 的 
 | 未知名称、未登记原生写者或未来跨库来源 | 待立补充卡（相关 Owner 全写者登记），由总控分派后再启用。 |
 | 通用平台版执行器 | 待立补充卡（WP02 组合资源计划平台执行器），平台采用按原合同对照本卡原件。 |
 
-逐原编号的 157 项与 21 项修订见 [AC](AC.md)。[旧写者与 14 个 Stock HTTP 入口](WRITERS.md)逐项记录准确物理范围。[A–G 自查表](SELFCHECK.md)列出 24 项证据或不适用原因。
+逐原编号的 157 项与 21 项修订见 [AC](AC.md)。[旧写者与 14 个 Stock HTTP 入口](WRITERS.md)逐项记录准确物理范围。[A–G 自查表](SELFCHECK.md)列出含 E6 的 25 项证据或不适用原因。
 
 ## R1 拒绝路径及用例清单
 

@@ -96,3 +96,16 @@ Stock 的 POSTING、CLAIM_CREATE/BACKING/ALLOCATE/PICK/RELEASE/REBIND、HOLD_PLA
 | PostgreSQL 目录 | T_Stock 的 stock_root_writer、stock_ordinary_authority_v1、cp6_rowversion_v1、warehouse_draft_use 四项必需，均须匹配原函数、实现摘要、有效启用状态和触发范围。安装库存 V2 建账写者后，还须匹配原 AFTER INSERT 的 cp6_stock_creation_note_insert_v2、函数执行身份及 search_path。此后置钩子仅为当前租户原 Stock ID 记账，登记业务坐标已受原 BEFORE 写门约束。24 个租户/环境关系的原约束、唯一索引及规则指纹纳入版本。私有关系上的表级 DML 权限及列级写权限一同核验。未登记的授权、额外触发器或未知实现均拒绝新效果。 |
 | WMS-IN 新生来源 | 已有 WMS-IN execution manifest → 原库存 movement / root / pool / slice，仍由同一父 Owner 写入。其他 IN、RMA 等来源的组合计划请求按未登记处理。 |
 | 未登记写者 | FUL、DEL、OUT、RSV、RMA、IN、QA、MASTER、PLM、MAT、EXEC、OUTPUT、IMPORT、MANUAL、WORKER、MIGRATION、CUTOVER、REPAIR，以及任意未知名称；请求依赖其写者或本地存储定义不匹配时拒绝 LOCK_PLAN_UNPROVEN。各 Owner 的正式采用见 [剩余出口](DELIVERY.md#剩余出口)。 |
+
+
+## 返工的旧入口逐项盘点
+
+以远端主线 66f423229d81b0dbbb120e1bf93e76b8f51c9bf7 对照控制器、Owner 和已有 writer 的实际差异。
+
+| 入口 | 旧对象的处理与依据 |
+| --- | --- |
+| StockController.cs:34 | 另设登记 profile 原键 GET。旧数量、查流水、v1/v2 命令及 close 路由仍从原服务处理。原普通库存不参加模拟开账。 |
+| RmaFormalController.cs:35 与 RmaFormalOwnerV1.PhysicalRegister.cs | 已存在的未登记申请命中命令键时走原 actor/application 绑定；错配使用原 Problem 信封和 403 OBJECT_FORBIDDEN。真实缺键保持原 NOT_OBSERVED。仅库存披露使用稳定 404 分支。 |
+| ReplenishPlanningController.cs:37、38 | 通用原键入口仍在原路由，未开账的环境保留原 UNKNOWN 和普通对象读门。登记 profile 有按 order 的原键入口，通用 GET 在激活的 Stock 租户/环境按续执行 R1 规则处理缺键。complete 与 stop 仍先以原 Transfer 登记决定使用哪个 Owner 路径。已占键的原件先经普通读门，可读冲突使用主线 HTTP 409 信封。 |
+| TransferRootMoveV1.cs:23、80、142、159 | 原调拨登记、批准与派发由原方法处理。本卡的直接库存参加者只用于已登记 Transfer 原请求。所有该参加者的入口均可回溯到 REP 的 Transfer 登记。原根、保留及关停已有测试复验。 |
+| StockRmaPostingV1.cs:73、98 与 RmaInboundAdapterV1.cs:187 | 收货按原 movement 分 plan。RETURN 分支沿用旧源字段、原两腿和原回执，原生旧读取仍使用现有收货对象门。只有 RECEIPT 新生根保存收到时来源及空间身份并进入登记读取。 |
