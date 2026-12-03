@@ -87145,8 +87145,21 @@
             "id": "QA-POL-01::AC-QAP-001",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-001",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-001，已验 · 目录。无策略查当前目录与候选、保持零业务行。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/0"
@@ -87189,8 +87202,21 @@
             "id": "QA-POL-01::AC-QAP-005",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-005",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-005，已验 · 版本。同键异体、原件保留。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/4"
@@ -87200,8 +87226,21 @@
             "id": "QA-POL-01::AC-QAP-006",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-006",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-006，已验 · 评审。缺 Plan 的策略可建稿，已保存版本的预检返回 PLAN_MISSING，送审保持原 DRAFT。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/5"
@@ -87222,8 +87261,21 @@
             "id": "QA-POL-01::AC-QAP-008",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-008",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-008，已验 · 评审。原评审包不能批准退回后的新稿。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/7"
@@ -87233,8 +87285,21 @@
             "id": "QA-POL-01::AC-QAP-009",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-009",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-009，已验 · 版本。作者与独立批准者分离。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/8"
@@ -87299,8 +87364,21 @@
             "id": "QA-POL-01::AC-QAP-015",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-015",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-015，已验 · 版本。同一提交停旧启新、同目录和答丢恢复。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/14"
@@ -87321,8 +87399,21 @@
             "id": "QA-POL-01::AC-QAP-017",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-017",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-017，已验 · 质检。隐藏可能匹配规则，不能选可见者。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/16"
@@ -87332,8 +87423,21 @@
             "id": "QA-POL-01::AC-QAP-018",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-018",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-018，已验 · 质检。两规则与不同 hint 均为 CONFLICT。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/17"
@@ -87574,8 +87678,21 @@
             "id": "QA-POL-01::AC-QAP-040",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-040",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-040，已验 · 规则。技术 NA 物料必检且不可豁免；逐项检查拒绝。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/39"
@@ -87596,8 +87713,21 @@
             "id": "QA-POL-01::AC-QAP-042",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-042",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-042，已验 · 依据。不支持累计额度，报告 UNSUPPORTED_BUDGET，未创设余额。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/41"
@@ -87739,8 +87869,21 @@
             "id": "QA-POL-01::AC-QAP-055",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-055",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-055，已验 · 抽样。批准表的完整覆盖；缺一档不能采用。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/54"
@@ -87750,8 +87893,21 @@
             "id": "QA-POL-01::AC-QAP-056",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-056",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-056，已验 · 抽样。样本数不得超过档位最小总体。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/55"
@@ -87761,8 +87917,21 @@
             "id": "QA-POL-01::AC-QAP-057",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-057",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-057，已验 · 抽样。百件真实测试成员取十，不依赖分页／输入顺序，没有实测结论。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/56"
@@ -87772,8 +87941,21 @@
             "id": "QA-POL-01::AC-QAP-058",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-058",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-058，已验 · 抽样。缺完整成员不得抽取。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/57"
@@ -87794,8 +87976,21 @@
             "id": "QA-POL-01::AC-QAP-060",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-060",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-060，已验 · 抽样。离散总体拒绝非整数坐标。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/59"
@@ -87816,8 +88011,21 @@
             "id": "QA-POL-01::AC-QAP-062",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-062",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-062，已验 · 抽样。仅保留测点模板，未推断人口覆盖或合格。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/61"
@@ -87893,8 +88101,21 @@
             "id": "QA-POL-01::AC-QAP-069",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-069",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-069，已验 · 版本。冻结同版不准改正文，可创建后继并独立审批。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/68"
@@ -88135,8 +88356,21 @@
             "id": "QA-POL-01::AC-QAP-091",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-091",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-091，已验 · 读权。新策略入口的重复或额外字段为 400；历史未登记 DTO 从基线重放。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/90"
@@ -88179,8 +88413,21 @@
             "id": "QA-POL-01::AC-QAP-095",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-095",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-095，已验 · 版本、读权。重放原读服务重新授权，单独撤写、仍可披露的原键可读。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/94"
@@ -88410,8 +88657,21 @@
             "id": "QA-POL-01::AC-QAP-116",
             "kind": "ORIGINAL_AC",
             "source_case_id": "AC-QAP-116",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+                "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+                "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+                "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+                "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+                "observed_at": "2026-12-02T21:06:48.092621+00:00",
+                "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+                "command": "本卡 PostgreSQL 与 MES 的原卡正反验收及适用回归，具体运行和逐原 AC 证据见交付报告及 AC-MAPPING.md。",
+                "result": "PASS",
+                "scope": "AC-QAP-116，已验 · 依据。已批后 CREATE 重放仍 DRAFT；新键旧期望被拒。PASS 仅计本次已运行的原业务断言。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/operations.json",
               "json_pointer": "/targets/21/cases/115"
@@ -89487,7 +89747,275 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "GAPS_ASSIGNED",
+        "reviewed_at": "2026-12-03T05:27:31.867799+00:00",
+        "report": "docs/development/evidence/WP09-01/DELIVERY.md",
+        "original_cases_reviewed": 116,
+        "original_cases_passed": 20,
+        "original_cases_partial": 46,
+        "original_cases_not_run": 50,
+        "supplemental_cases_reviewed": 97,
+        "supplemental_cases_passed": 0,
+        "required_revision_cases": 10,
+        "required_revision_cases_passed": 0,
+        "coverage_cards": [
+          "WP09-01",
+          "WP09-02",
+          "WP09-11"
+        ],
+        "gaps": [
+          {
+            "owner_task_id": "WP09-02",
+            "source_cases": [
+              "AC-QAP-002",
+              "AC-QAP-003",
+              "AC-QAP-004",
+              "AC-QAP-007",
+              "AC-QAP-010",
+              "AC-QAP-011",
+              "AC-QAP-012",
+              "AC-QAP-013",
+              "AC-QAP-014",
+              "AC-QAP-016",
+              "AC-QAP-031",
+              "AC-QAP-032",
+              "AC-QAP-041",
+              "AC-QAP-044",
+              "AC-QAP-059",
+              "AC-QAP-068",
+              "AC-QAP-108",
+              "AC-QAP-110",
+              "AC-QAP-111",
+              "AC-QAP-112",
+              "AC-QAP-113",
+              "AC-QAP-114",
+              "AC-QAP-115"
+            ],
+            "source_steps": [
+              "A01",
+              "A02",
+              "A03",
+              "A04",
+              "A05",
+              "A06",
+              "A07",
+              "A08",
+              "A09",
+              "A10",
+              "A11",
+              "A12",
+              "A13",
+              "B01a",
+              "B01a-read",
+              "B01b",
+              "B01c",
+              "B02a",
+              "B02a-read",
+              "B02b",
+              "B02c",
+              "B01-REPLAY",
+              "B01-STALE",
+              "B02-REPLAY",
+              "B02-STALE",
+              "I00",
+              "I01",
+              "I02",
+              "I03",
+              "I04",
+              "I05",
+              "I06"
+            ],
+            "revision_cases": [
+              "DR-OPS-IF-045::OPS-IF-045-POS",
+              "DR-OPS-IF-045::OPS-IF-045-NEG",
+              "DR-OPS-IF-013::OPS-IF-013-POS",
+              "DR-OPS-IF-013::OPS-IF-013-NEG",
+              "DR-OPS-IF-014::OPS-IF-014-POS",
+              "DR-OPS-IF-014::OPS-IF-014-NEG",
+              "DR-OPS-IF-016::OPS-IF-016-POS",
+              "DR-OPS-IF-016::OPS-IF-016-NEG"
+            ],
+            "gap": "23 条原 AC、32 个原步骤和 8 个必需修订运行案例。接实际来源身份、Alias／EffectMap、任务族、F01–F04 最终门、36／40 锁序及 Stock 原业务键。AC-QAP-110 至 114 与 WP14-04、WP14-05 联验下游。与 WP14-04 暂挂 AC-QAP-028、AC-QAP-105 的真实技术 NA 接口。建议补充卡「Main 质量 Owner 原合同联验」暂挂本卡，复演原 Q 接口、权限窗口、确定响应与精确原件，立卡后改挂。OPS-IF-013／014／016／045 正反各一项，现有设计夹具核对不计运行。"
+          },
+          {
+            "owner_task_id": "WP14-04",
+            "source_cases": [
+              "AC-QAP-019",
+              "AC-QAP-020",
+              "AC-QAP-021",
+              "AC-QAP-022",
+              "AC-QAP-023",
+              "AC-QAP-024",
+              "AC-QAP-027",
+              "AC-QAP-028",
+              "AC-QAP-038",
+              "AC-QAP-039",
+              "AC-QAP-043",
+              "AC-QAP-045",
+              "AC-QAP-093",
+              "AC-QAP-094",
+              "AC-QAP-105",
+              "AC-QAP-106",
+              "AC-QAP-109"
+            ],
+            "source_steps": [
+              "A14",
+              "A15",
+              "A16",
+              "A17",
+              "B01d",
+              "B02d",
+              "B03",
+              "B04",
+              "B05",
+              "B06",
+              "N01",
+              "N02",
+              "N03",
+              "N04",
+              "N05",
+              "N06",
+              "N07",
+              "N08",
+              "N09",
+              "N10",
+              "N10R",
+              "N11",
+              "N12",
+              "N13",
+              "N14",
+              "N15",
+              "N16",
+              "N14F"
+            ],
+            "revision_cases": [
+              "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-POS",
+              "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-NEG"
+            ],
+            "gap": "17 条原 AC、28 个原步骤和 2 个必需修订运行案例。与 WP09-02 联验真实 GR 的逐叶来源、估价、成员总体、待检／豁免、收货及 Stock 原回执。AC-QAP-028、AC-QAP-105 仅部分覆盖，与 WP09-02 联接。建议补充卡「Main MASTER／ENG 整项技术 NA 签发及当前头」暂挂本卡，立卡后改挂。COM-GR 正反两项沿实际 GR 与最终物理采用待验。"
+          },
+          {
+            "owner_task_id": "WP14-05",
+            "source_cases": [
+              "AC-QAP-025",
+              "AC-QAP-026",
+              "AC-QAP-029",
+              "AC-QAP-030",
+              "AC-QAP-033",
+              "AC-QAP-034",
+              "AC-QAP-035",
+              "AC-QAP-036",
+              "AC-QAP-037",
+              "AC-QAP-061",
+              "AC-QAP-063",
+              "AC-QAP-064",
+              "AC-QAP-065",
+              "AC-QAP-066",
+              "AC-QAP-067",
+              "AC-QAP-076",
+              "AC-QAP-077",
+              "AC-QAP-078",
+              "AC-QAP-079",
+              "AC-QAP-080",
+              "AC-QAP-081",
+              "AC-QAP-082",
+              "AC-QAP-083",
+              "AC-QAP-107"
+            ],
+            "source_steps": [
+              "D01",
+              "D01C",
+              "D01D",
+              "D02",
+              "D03",
+              "D04",
+              "D05",
+              "D06",
+              "E01",
+              "E02",
+              "E03",
+              "E04",
+              "E05",
+              "E06",
+              "E07"
+            ],
+            "gap": "24 条原 AC、15 个原步骤。联验制造工序／输出、真实 Frozen 与 REL 用途、Output 更正、TRIAL、坐标和采用原件。建议补充卡「Main 质量发布目标四轴与专业影响事实」的制造采用和专业影响事实暂挂本卡，立卡后改挂。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "source_cases": [
+              "AC-QAP-046",
+              "AC-QAP-047",
+              "AC-QAP-048",
+              "AC-QAP-049",
+              "AC-QAP-050",
+              "AC-QAP-051",
+              "AC-QAP-052",
+              "AC-QAP-053",
+              "AC-QAP-054",
+              "AC-QAP-070",
+              "AC-QAP-071",
+              "AC-QAP-072",
+              "AC-QAP-073",
+              "AC-QAP-074",
+              "AC-QAP-075",
+              "AC-QAP-097",
+              "AC-QAP-098",
+              "AC-QAP-099",
+              "AC-QAP-100",
+              "AC-QAP-101",
+              "AC-QAP-102",
+              "AC-QAP-103",
+              "AC-QAP-104"
+            ],
+            "source_steps": [
+              "C00",
+              "C01",
+              "C02",
+              "C03",
+              "C04",
+              "C05",
+              "C06",
+              "C07",
+              "F01",
+              "F02",
+              "F03",
+              "F04",
+              "H01",
+              "H02",
+              "H03",
+              "H04",
+              "H05",
+              "H06"
+            ],
+            "gap": "23 条原 AC、18 个原步骤。联验跨 Owner 撤权、UNKNOWN、晚到、重复及恢复，按原键读回并保留历史及专业义务。建议补充卡「Main 质量发布目标四轴与专业影响事实」的跨域披露及恢复部分暂挂本卡，立卡后改挂。"
+          },
+          {
+            "owner_task_id": "WP14-09",
+            "source_cases": [
+              "AC-QAP-084",
+              "AC-QAP-085",
+              "AC-QAP-086",
+              "AC-QAP-087",
+              "AC-QAP-088",
+              "AC-QAP-089",
+              "AC-QAP-090",
+              "AC-QAP-092",
+              "AC-QAP-096"
+            ],
+            "source_steps": [
+              "G01",
+              "G02",
+              "G03",
+              "G04"
+            ],
+            "gap": "9 条原 AC、4 个原步骤。验证旧写者盘点、基线重放、兼容、迁移与回退，受控切换及 epoch 失效。与 WP14-08 联验迁移和原键恢复交叉场景。现场切换与真实库迁移待单独授权。"
+          }
+        ],
+        "scope": "QA-POL-01 保持 PLANNED。已核 116 条原 AC 中 20 条本卡断言通过、46 条部分覆盖、50 条原跨域场景未运行。97 个必需连续步骤均已按 AC-MAPPING 对齐原件与接续责任，按完整原序验收仍待运行。10 个必需修订运行案例均为 NOT_RUN。已关闭覆盖卡 WP09-11 与本登记的 WP09-01，WP09-02 仍 PLANNED。PR #1367 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+      }
     },
     {
       "id": "QA-IQC-01",
@@ -181750,6 +182278,11 @@
       "at": "2026-12-03T02:12:26.044736+00:00",
       "evidence": "docs/development/evidence/WP05-30/DELIVERY.md",
       "change": "WP05-30 在 #1366 登记卡级 DONE。总控首轮 FAIL，R1 为 PASS_WITH_NITS，保留工程基线变化通用提示小项。本卡累计有效 32,885 秒，超出 L 卡预算 4,085 秒。计划累计 806,221.051 秒，缓冲累计 123,672.256 秒，登记关闭卡 102 张。PLM-DEV-01 保持开放，原 AC 21/108 通过，87 项原 AC 及两项必需修订继续按 DELIVERY 接续。PR #1366 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+    },
+    {
+      "at": "2026-12-03T05:27:31.867799+00:00",
+      "evidence": "docs/development/evidence/WP09-01/DELIVERY.md",
+      "change": "在 #1367 登记 WP09-01 卡级 DONE。总控首轮与 R1 为 FAIL，R2 为 PASS_WITH_NITS，两个文档行锚点已校正。有效时间 26,305.948 秒，缓冲 0 秒。计划累计 832,526.999 秒，登记关闭卡 103 张。QA-POL-01 保持开放，20/116 条原 AC 已验，剩余 96 条原 AC、97 个原步骤和 10 个必需修订案例按 DELIVERY 暂挂。PR #1367 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
     }
   ],
   "implementation_assessment": {
@@ -223579,20 +224112,212 @@
         "file:Main:CP6.Tests/QualityInspection_AutoQcLinkTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP09.md",
       "card_anchor": "wp09-01",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp09-01",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-02T16:01:24.867559+00:00",
+        "baseline_sha": "e702d852290274c74e0d264b048624e8ab6db407",
+        "entry_evidence": "docs/development/evidence/WP09-01/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP09-01/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 线借用 DEV-2。12 项直接前置及递归依赖、拆分余卡共 64 项完整 DONE。交付独立质量规格接入、Plan／Ground／Policy 版本、冻结送审、独立批准、Catalog 唯一规则、原键恢复及当前披露权。技术 NA 真实签发与下游最终采用按 DELIVERY 接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+          "source_sha": "d65cd252c023775c0bdd7624cb188b2a5c651b9c",
+          "source_tree": "fca56bf94308e48cca1da771a4d56c575d86a398",
+          "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-backend.trx",
+          "sha256": "09b9459f79943249da36cbd91e414d49dd5c1e8bf14d0700250e65527aff0771",
+          "observed_at": "2026-12-02T21:06:48.092621+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+          "command": "受影响后端与 Vitest 全量各一次，失败逐项对照派工主线。",
+          "result": "PASS",
+          "scope": "全量后端 151/172，主线对照 27/31。21 项失败中 17 项候选回归在修正树通过，遗留 4 项在主线同错为 PRE_EXISTING。前端同树补齐输入后去重 3886/3889，3 个断言及 1 个套件收集异常与主线同错。初跑 vue-tsc 的诊断在修正树及完整输入下归零。"
+        },
+        {
+          "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+          "source_sha": "c43623cbd319d57c70eccc1af6493dd136ef481d",
+          "source_tree": "4167b812d89f79a43ac8d6c533a29f4de6e85319",
+          "original": "D:/CP6-test-artifacts/WP09-01/exec-20261202T160124Z/final-assessment.json",
+          "sha256": "3d52740bafcf2be1ed8e9c7521eb869dfc770cd1a95aee1aeae0ad52edfba9ec",
+          "observed_at": "2026-12-02T21:06:48.092621+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+          "command": "初版原卡正反验收、失败逐项对照及修正后的受影响后端、组件和迁移复验。",
+          "result": "PASS",
+          "scope": "修正树后端 70/74，遗留 4 项为 PRE_EXISTING。组件 12/12，vue-tsc 和 Vite 退出 0。隔离库前滚前后 22 份旧原件摘要一致，PUBLIC 和纯成员直授残留 0，撤组后失权。",
+          "prior_blocked": {
+            "result": "BLOCKED",
+            "ruling_result": "OVERRULED",
+            "scope": "首轮执行因缺真实 MASTER／ENG 整项技术 NA 签发与当前头合同报 BLOCKED。总控裁决驳回，模拟正例可用于本卡，AC-QAP-028、AC-QAP-105 仍部分覆盖，暂挂 WP09-02、WP14-04，补充卡立卡后改挂。",
+            "original": "D:/CP6-test-artifacts/WP09-01/WP09-01-BLOCKED-RULING-20261202.md",
+            "sha256": "fbbc46750deb7b377ac348d6bbe7750707c2d214485f0779fcaad12585ac7d02"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+          "source_sha": "7e744fd1f8acb29a42df081f659e44b19a212b60",
+          "source_tree": "2cc0c3ed45367f01febdc733481cf147498d299a",
+          "original": "D:/CP6-test-artifacts/WP09-01/exec-20261203T002843Z-r1/r1-final.json",
+          "sha256": "448bd76246946ddd74c0a2326a5c20025ef1891e4908636e977bf8a47570b71a",
+          "observed_at": "2026-12-03T01:16:14.1286426+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+          "command": "总控首轮复核后定向验证冻结计划原回执、同键写入、范围恢复及面板迟到回执。",
+          "result": "PASS",
+          "scope": "后端按用例计 13/13、组件 8/8。后端初跑 12/13，补齐测试夹具项目成员后单项复验 1/1。冻结计划撤权时原键与缺失键逐字节同体 404，恢复后回执逐字节相同。",
+          "prior_review": {
+            "result": "FAIL",
+            "source_sha": "55ec7c755ee7939a2bfea4faf0eb7ef052d7d748",
+            "source_tree": "8138ac3df0865653bb66a7623260c43d3f37758d",
+            "original": "D:/CP6-test-artifacts/WP09-01/coord-verify-20261202T211504Z/RECEIPT.md",
+            "sha256": "d8a75213131e87357da2e7edffdd32fa9d32570f4a444a022a7746c3509a794f",
+            "observed_at": "2026-12-03T00:23:41.924908+00:00",
+            "scope": "首轮原结果披露未重核冻结计划读权，返回当前主体不可读的计划引用、指令和抽样明细。"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+          "source_sha": "5cef64c9aca72e8773c58e230319ca41e352af22",
+          "source_tree": "f422a9dbe912452ff419fde92e34b69b4e640674",
+          "original": "D:/CP6-test-artifacts/WP09-01/exec-20261203T030312Z-r2/r2-final.json",
+          "sha256": "9c26b9a077b69c4cd238bf0efbd9b3ef4c280372ce3ea19ce688b207ef073796",
+          "observed_at": "2026-12-03T04:27:01.3314069+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL、Vitest。采用原 MES 实际入口，业务数据与指定外部签发样本为 SIMULATED。",
+          "command": "总控 R1 复核后，运行读门、准确历史引用、原键恢复与跨实例回包的 PostgreSQL 和组件定向组。",
+          "result": "PASS",
+          "scope": "执行侧 PostgreSQL 16/16、组件 14/14，零跳过。PG 首轮已通过且输入相同的 10 项复用，修正夹具后复验 6/6。十类读门的缺失键、隐藏键、预览及同键 POST 同体 404，恢复后取得原回执。重开面板收到旧确定回包后清除按钮并保留新输入。",
+          "prior_review": {
+            "result": "FAIL",
+            "source_sha": "79ed87d0e00311f44e7b5894950e69bbaf8b33ae",
+            "source_tree": "4029a696acf09a63fb156656d4802ec631d16a57",
+            "original": "D:/CP6-test-artifacts/WP09-01/coord-verify-r1-20261203T020901Z/RECEIPT.md",
+            "sha256": "91cca8db0dca010e5e0cb17f54414c22843807ba701ce01558c12eae7bd84305",
+            "observed_at": "2026-12-03T02:55:48.034669+00:00",
+            "scope": "原键恢复仍漏核登记映射的商业物料普通读权，面板折叠重开后旧「查询原操作」按钮仍残留。冻结计划读权问题已修正。"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+          "source_sha": "1af63ab772efb3473f37a1975cf098baef8ef455",
+          "source_tree": "76d4aa25976c716e7bb42016ee52e0533fb3d506",
+          "original": "D:/CP6-test-artifacts/WP09-01/coord-verify-r2-20261203T043252Z/RECEIPT.md",
+          "sha256": "89b2b039dd18d8812af9ccdf8cf4b4afaec0fe5a747653bc1bf88ec5dc8e31ed",
+          "observed_at": "2026-12-03T05:18:47.169883+00:00",
+          "environment": "Windows、隔离 PostgreSQL 18.6、Vitest、模拟数据，COORD 在 INTEGRATION-1 独立验证。",
+          "command": "总控 R2 独立运行后端与组件定向组，逐行核对十类恢复读门。",
+          "result": "PASS",
+          "scope": "PostgreSQL 16/16、组件 14/14，零跳过。十行对照与实现一致。文档小项为第 247、250 行的锚点，已分别改指 Inspection.cs 第 342 行及 Disclosure.cs 第 40 行。",
+          "review_result": "PASS_WITH_NITS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP09-01/DELIVERY.md",
+        "source_sha": "1af63ab772efb3473f37a1975cf098baef8ef455",
+        "remote_main_sha": "1af63ab772efb3473f37a1975cf098baef8ef455",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1367",
+        "scope": "交付计划、策略与豁免依据生命周期、当前规则解析、质检同事务采用及原键恢复时的当前披露权核验。新增 PostgreSQL 前滚迁移 20261202162000_QualityPolicyLifecycleV1，隔离库核对 22 份历史原件摘要一致及最小授权。台账本地合入远端 main 0a8d7e298。remote_main_sha 固定为同 PR 待核包含的产品候选祖先。PR #1367 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "WP05：技术原件/真实技术NA及独立QualityRequirements；WP12：独立审批证据",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP09-01/DELIVERY.md",
+        "started_at": "2026-12-02T16:01:24.867559+00:00",
+        "official_started_at": "2026-12-02T16:01:24.867559+00:00",
+        "technical_verified_at": "2026-12-03T04:27:01.3314069+00:00",
+        "verified_at": "2026-12-03T05:18:47.169883+00:00",
+        "ledger_candidate_at": "2026-12-03T05:27:31.867799+00:00",
+        "effective_seconds": 26305.948,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP09-01/DELIVERY.md#有效时间与预算",
+          "scope": "初版取 final-receipt.json 登记值 18,323 秒。裁决续作按 dispatch JSONL 对应 Codex 会话的 task_complete.duration_ms 为 102.488 秒。R1 与 R2 采用最终 JSON 回执的起止并对照 dispatch 日志窗口，分别为 2,851.129 和 5,029.331 秒。累计 26,305.948 秒，含执行与本地验证，轮间等待、总控独立复核及台账登记不计入，复用证据不重复计时。L 卡预算余 2,494.052 秒，缓冲使用 0。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP05-32",
+          "WP08-16",
+          "WP09-11",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP09-02",
@@ -313188,7 +313913,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 806221.051,
+      "effective_seconds": 832526.999,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -313291,7 +314016,8 @@
         "WP07-01",
         "WP11-10",
         "WP11-04",
-        "WP05-30"
+        "WP05-30",
+        "WP09-01"
       ],
       "closed_targets": [
         "OA-DEF-01",
