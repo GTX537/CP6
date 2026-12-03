@@ -69,7 +69,7 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 
 两种原键入口分别是原 POST/PATCH 携同键同体重放和 `GET commands/{id}`。两者在 `CP6.Core/Services/Pur/RfqRevisionOwner.cs:152` 汇入 Replay，再对每个引用调用普通读门。历史状态、来源及链接递归覆盖。一次读取以租户、法人、站点和准确版去重，允许审批、价格和组证明反向引用原件。失败整体返回固定 404，所有读判断在当前事务执行。
 
-下表的类型名对应 `CP6.Core/Services/Pur/`。普通读门的来源细分在第二张表中。第一张表每行同时适用于 GET 原键和同键同体重放，末行另外列出封闭。表内行号对应复验源码。
+下表的类型名对应 `CP6.Core/Services/Pur/`。普通读门的来源细分在第二张表中。第一张表每行同时适用于 GET 原键和同键同体重放，封闭的重放和两键占用冲突分别列出。表内行号对应 R1 源码。
 
 | 原命令路径 | 回执引用的对象及须递归读取的原件 | 普通入口与实际共用读门 | 恢复复用 |
 | --- | --- | --- | --- |
@@ -82,19 +82,20 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 | price.edit、price.successor、price.publish、price.stop，含已写拒绝 | 价格版本、前驱、源 Selection、准确报价行、审批、替代清单、停用的旧价及接续价 | prices 详情／prices/search → Readable，已发布和已停用状态中的价格 ID 与准确范围清单也回到 Readable | 是，T06 |
 | basis.prepare、basis.freeze、basis.release | 依据、已应用 Selection、版本化物料／供应商／币种、Grant、Adapter、冻结组与商业／交付清单 | bases 详情 → Readable → Selection 和可信适配版本。组自身读取另查 conversion.read | 是，T06–T11 |
 | conversion.submit（含同组别名原结果） | 原组／Claim、Basis、Selection、PR 份额、当前组覆盖凭据和贡献引用 | groups 详情 → Readable、`RfqRevisionOwner.Handoff.cs:114` ReadCoverage，还须 conversion.read 和 Commercial 字段。任一覆盖事实不可读则普通组及组回执同时隐藏 | 是，T06 |
-| command.fence，同键重放及两键 GET | 原发起者、原可见法人／站点、原命令和封闭键。带资源的命令还复核原资源及全部来源 | `RfqRevisionOwner.Fence.cs:20` ReadFence，必要时调用 Readable，已有提交走 Replay | 是，T04、T15 |
+| command.fence，同键重放及两键 GET | 原发起者、原可见法人／站点、原命令和封闭键。带资源的命令还复核原资源及全部来源 | `RfqRevisionOwner.Fence.cs:20` ReadFence，必要时调用 Readable。已有提交走 Replay。已保存封闭的 POST 同体重放与 GET 两键共用当前读权。 | 是，T04、T15、R1 封闭回归 |
+| command.fence，占用键冲突 | 任一键指向的原封闭回执、普通命令、原资源及当前可披露来源 | `RfqRevisionOwner.Fence.cs:80`。任一已有记录不可读，走 `ReadFence → Readable` 或 `Replay` 并经控制器返回同体 404。记录可读后才分流为原 200、同键异体 409 或原命令已观察 409。两个键均空且具备写权才新增封闭。 | 是，`RfqRevisionOwnerPostgreSqlTests.cs:258` 的 R1 封闭回归 |
 
 | 来源或对象 | 普通读取与恢复的共用位置 | 适用检查 |
 | --- | --- | --- |
 | 主体、菜单、动作、字段、站点、数据范围 | `RfqRevisionOwner.cs:47` AccessNow、`:78` Visible、`:152` Replay | 读之前核对主体、租户、当前菜单、角色、字段、真选站点。结果需原主体及 command.read 和 Result。当前动作撤权控制新效果，原读取按当前读权。 |
-| 版本、前驱、状态、关联原件 | `RfqRevisionOwner.Store.cs:128` Readable、`:243` SourceDetail | 按准确 ID 取原件。读取每个历史状态的来源，追到所有已登记链接及前驱。询价、报价、Selection、比价、Basis、供应价各自的详情共用。 |
+| 版本、前驱、状态、关联原件 | `RfqRevisionOwner.Store.cs:128` Readable、`:242` SourceDetail | 按准确 ID 取原件。读取每个历史状态的来源，追到所有已登记链接及前驱。询价、报价、Selection、比价、Basis、供应价各自的详情共用。 |
 | 物料、币种 | `CP6.Core/Services/Erp/CommercialProductIdentityReader.cs:136`、`CP6.Core/Services/Erp/CurrencyPolicyOwnerV1.cs:48` | Source 同时验证映射读权、Owner、原 ID、版本、摘要与业务代码，进入提供者当前读取。 |
 | 供应商 | `CP6.Core/Services/Erp/BusinessPartnerWorkspaceV1.Query.cs:12` ReadSupplierReference | 按法人、历史准确版本、主体的当前档案范围与字段，核对供应商身份和原摘要。实际供应商用途另核当前准入。 |
 | PR 准确观察、授权份额、原责任行 | `CP6.Core/Services/Pur/PurchaseRequestSourceOwner.Queries.cs:276` RfqLeaf | 原生同连接、真实 PR 读权／范围、单据版本、行和 Grant。使用与历史可读分别核对。 |
 | 财务税版本、FM15 采购税用途回执 | `CP6.Core/Services/Fin/GlAccountWorkflowOwnerV1.Participation.cs:12`、`RfqRevisionOwner.Basis.cs:19`、`CP6.Core/Services/Fin/FinMasterUseParticipantV1.cs:196` | 专业 Owner 重核主体、上下文、准确税原件、绑定消费者及原结果。撤销后原命令与 Selection 详情同时隐藏，恢复后逐字节输出原回执。 |
 | F09 Rate、选率、已采用的 Use | `CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs:45`、`:58`、`:68` | 读取源率、历史选择、按原消费者命令取 Use，核对原 ID 与摘要。新用途另查选率当前有效性。 |
 | 买方、目的地、收件人、附件、策略、审批、技术、费用、纯来源原件 | `RfqRevisionOwner.Store.cs:26` Source、`:112` SourceDocuments | 按站点、证据模式、主体和准确版本检查来源读权，递归凭据中的版本引用。审批的 subject、撤回证明的报价、范围清单的价格、覆盖回执的组均进入普通业务读门。 |
-| 来源覆盖、组处置 | `RfqRevisionOwner.Store.cs:250` Group、`RfqRevisionOwner.Handoff.cs:114` ReadCoverage | 当前组、当次准确清单和全部覆盖事实共同可读，部分／重复贡献或错误摘要不构成来源确认。 |
+| 来源覆盖、组处置 | `RfqRevisionOwner.Store.cs:249` Group、`RfqRevisionOwner.Handoff.cs:114` ReadCoverage | 当前组、当次准确清单和全部覆盖事实共同可读，部分／重复贡献或错误摘要不构成来源确认。 |
 
 ## 验收用例索引
 
@@ -113,38 +114,38 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 | T09 | 同文件 `Quantity_policy_zero_price_and_delivery_capability_are_checked_without_default_values`、`Group_fee_cannot_cross_currency_or_change_its_origin_and_grants_cannot_repeat`、`Command_includes_outer_whitespace_while_business_digest_normalizes_sets_and_decimals` | 数量／单位、零价、交期、费用来源与分组、字节和 RFQ-CANON-1 两类摘要。 |
 | T10 | `RfqCommercialFlowPostgreSqlTests.cs:113` 的 `WP07_03_F09_real_selected_rate_is_bound_to_the_applied_selection_as_reference_only` | RFQ 真实消费选率，回读实际 Use。分别撤销来源映射和 erp-fx-rate:history，核对普通详情与原结果，再恢复。 |
 | T11 | 同文件 `:116` 的 `WP07_03_FM15_real_purchase_tax_receipt_finalizes_with_the_selection_and_source_history` | 真实购进税用途、意图及原结果与 RFQ 应用同事务。分别撤销来源映射和 fin-account:tax-history，重核普通详情与原回执后恢复。 |
-| T12 | `RfqRevisionMigrationPostgreSqlTests.cs:13` 的 `WP07_03_forward_keeps_original_rows_and_grants_follow_direct_business_roles` | 前滚前后四份旧资料、直接 grantee、纯成员撤组、业务写通、旧入口登记。 |
+| T12 | `RfqRevisionMigrationPostgreSqlTests.cs:13` 的 `WP07_03_forward_keeps_original_rows_and_grants_follow_direct_business_roles` | 前滚前后四份旧资料、直接 grantee、纯成员撤组、业务写通、旧入口登记。R1 在第 55 行起增加 journal schema 缺权、新 schema ACL 和本地默认 ACL。 |
 | T13 | `RfqLegacyHttpPostgreSqlTests.cs:12` 的 `WP07_03_legacy_HTTP_unregistered_quote_uses_the_original_DTO_and_exact_business_error` | 同一旧 HTTP 请求在两棵树重放，分别记录响应摘要和实际数据库变化。 |
 | T14 | `PurPermissionAttributeTests.cs:89` 的 `RfqRevisionEndpoints` 和 API Explorer 枚举，另含 `ErpPermissionAttributeTests`、`MesPermissionAttributeTests`、`WmsPermissionAttributeTests` | 比较 HTTP 动词与完整模板。已存在的反射基线差异按下面的逐项对照登记。 |
-| T15 | `cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:29` 起的 11 个组件用例 | 使用真实组件按钮。折叠／重开、换身份、迟到回包、按规范 UUID 匹配、确认回滚和已记录拒绝、本地封闭的双键校验。 |
+| T15 | `cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:29` 起的 14 个组件用例 | 使用真实组件按钮。折叠／重开、换身份、迟到回包、按规范 UUID 匹配、确认回滚和已记录拒绝、本地封闭的双键校验。R1 在该文件第 72 行加同组回执的直接提交与按原键查询，以及首次提交 202。 |
 
-## 交付前自查
+## 交付前自查（R1）
 
 | 项目 | 检查结果与证据 |
 | --- | --- |
-| A1 | `CP6.Core/Services/Pur/RfqRevisionOwner.cs:47`、`:78` 与 `CP6.WebApi/Controllers/Pur/RfqRevisionController.cs:204` 的 Failure。T05 比较无记录、跨租户、无站点、无字段／动作、存在但附件不可读及更深层原件不可读的固定 404。两个租户由 `CP6.Tests/Erp/OrderPriceCorrectionPostgreSqlTests.cs:44` 在同一数据库分别用新 TenantId 建立。T06 核对当前组覆盖读门。 |
-| A2 | `RfqRevisionOwner.cs:98` 的 Run 先过当前主体和站点范围门，再查原键。原查询与命中不可见共用 `CP6.WebApi/Controllers/Pur/RfqRevisionController.cs:186` 的 Denied，采用相同正文及 250 毫秒响应下限。T05 留存两类探针的毫秒样本和逐字节断言。隔离机器的计时样本不作为所有负载的恒时证明。 |
-| A3 | `RfqRevisionOwner.Store.cs:26`、`:112`、`:128`、`RfqRevisionOwner.Handoff.cs:114` 为来源、被引用原件和组的同一读门。T05、T06、T10、T11 验证嵌套附件、组覆盖、财务及主数据读权改变。 |
-| A4 | `CP6.Tests/PurPermissionAttributeTests.cs:89`、`:212`、`:268` 按 HTTP 动词与完整模板核对 API Explorer 路由。T14。ERP/MES/WMS 的主线反射断言及名单未修改，差异逐项见运行表。 |
+| A1 | `CP6.Core/Services/Pur/RfqRevisionOwner.cs:47`、`:78`，控制器 `RfqRevisionController.cs:204`。T05 对照同库跨租户、无站点、字段／动作撤权、深层不可读与未命中。T06 对照组覆盖。R1 `CP6.Tests/Pur/RfqRevisionOwnerPostgreSqlTests.cs:258` 复验封闭键、墓碑原键和普通命令键的同体 404。 |
+| A2 | `RfqRevisionOwner.cs:98` 先过当前主体及站点范围门。GET 与封闭冲突的 404 共用 `RfqRevisionController.cs:186` Denied 和 250 毫秒响应下限。T05 对照计时与正文字节，R1 `RfqRevisionOwnerPostgreSqlTests.cs:258` 验证同路由未命中与不可读。 |
+| A3 | `RfqRevisionOwner.Store.cs:26`、`:112`、`:128` 和 `RfqRevisionOwner.Handoff.cs:114` 为共享读图。R1 `RfqRevisionOwner.Fence.cs:67`、`:80` 复用 `ReadFence` 与 `Replay`。T05、T06、T10、T11 和 R1 封闭回归核对当前读权。 |
+| A4 | `CP6.Tests/PurPermissionAttributeTests.cs:89`、`:212`、`:268` 按 HTTP 动词与完整模板核对 API Explorer 路由。T14 与 R1 定向均覆盖采购及 ERP/MES/WMS 反射，主线的 19 条诊断和名单原件列在运行表。 |
 | B1 | `CP6.Core/Services/Pur/RfqService.cs:14`、`:19`、`:24`。先发现并判定登记，未登记继续旧逻辑。T12、T13 及 RfqServiceTests。 |
-| B2 | `CP6.Tests/Pur/RfqLegacyHttpPostgreSqlTests.cs:12`。T13 在基线及候选运行同一 HTTP 探针。旧 DTO 开放附加字段，从未邀请供应商引出的原 400 与正文、受邀供应商 200 和落库均核对。基线额外覆盖文件仅此测试，见 baseline-test-overlay.json。 |
+| B2 | `CP6.Tests/Pur/RfqLegacyHttpPostgreSqlTests.cs:12` 的 T13 在首轮候选、派工基线和 R1 上均重放原请求。旧 DTO 接受附加字段，未邀请供应商请求得原 400 正文，受邀供应商请求得 200 并落库。首轮基线只叠加该测试文件，见 baseline-test-overlay.json。 |
 | B3 | `RfqService.cs:96`、`:148`、`:195`、`:263`、`:300`、`:347`、`:396`。登记对象按原卡不可变修订、商业依据和原键 scope 切至新 Owner，旧无权限写者不能旁路。T06、T12 及旧写者台账。 |
 | C1 | `CP6.Core/Services/Pur/RfqCommercialWire.cs:27`、`CP6.Core/Services/Pur/RfqRevisionContracts.cs:67` 的 RfqSourceObservation.Read、`cp6.web/src/auth/rfqRecovery.ts:6`。库内 UUID 值和旧文本统一规范后核对 Grant、责任行和业务回执。T06、T09、T15。外部业务代码保持逐字比较。 |
 | C2 | `RfqCommercialWire.cs:60`、`:99`，新公开 GUID 要求小写非空 D 形，旧公开 DTO 仍走原模型绑定。T09、T13。 |
-| C3 | `CP6.Tests/Pur/RfqCommercialBasisTests.cs:118` 外部大写花括号获拒，T06 读取存量表示，`cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:61` 的恢复按 UUID 值匹配。 |
-| D1 | `CP6.Persistence.PostgreSql/Migrations/Core/20261203055000_RfqRevisionOwner.cs:158`、`:169` 读取 aclexplode 的直接持有角色，逐表匹配。T12。 |
-| D2 | 同迁移 `:175`、`:179`。持旧询价头读权可读新单头并调用登记函数。读取或写入命令、保护组、请求及结果，须同时持有对应业务原件和 journal 权限。T12 比较仅有旧单头／行读权的目录角色与完整业务组。 |
-| D3 | 同迁移 `:156` 及 `CP6.Tests/Pur/RfqRevisionMigrationPostgreSqlTests.cs:13`。T12 人为设置默认授权，枚举 PUBLIC 和纯成员的直接 ACL 为零，再 SET ROLE 实写、撤组并验证失权。 |
-| D4 | 同迁移 `:10`、`:195`。T12 在迁移前创建原询价头、行、供应商、报价，逐份比较迁移前后 SHA-256，再经旧入口读取。Down 明确拒绝。 |
-| E1 | `cp6.web/src/auth/rfqRecovery.ts:23`、`:28`、`:93`。原键、方法、路径、原正文和 identityStamp 放在共享 shallowRef 与会话存储。T15 覆盖身份更换、重复实例和折叠重开。 |
-| E2 | `rfqRecovery.ts:68`、`:93`、retryRfq。T15 点击重试校验原键同正文，收到 UNKNOWN 后只查原键，一次 404 保留恢复记录。已确认回滚可更改草稿并使原提交键失效。 |
-| E3 | `rfqRecovery.ts:46`、`:58`、`cp6.web/src/views/pur/RfqRevisionPanel.vue:103`、`:118`。按身份、请求序号、操作路径、UUID、种类及预期效果匹配。本地封闭还核两个键。T15 验证迟到成功、拒绝与错误对象不会替换当前视图。 |
-| E4 | `RfqRevisionPanel.vue:103` 的 reset 及 `rfqRecovery.ts:49`。实际入口共六个，为编辑字段、取消编辑、新建询价、刷新列表、切换对象、折叠面板。另有换身份清除及成功接收原件的统一路径。T15 以 `cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:72` 的六个参数行分别从按钮或输入框操作。 |
-| E5 | `RfqRevisionPanel.vue:96`、`:141`、`rfqRecovery.ts:68`。T15 以保存的拒绝回执显示原决定，对写前拒绝显示错误码对应的简体中文及可执行下一步。 |
+| C3 | `CP6.Tests/Pur/RfqCommercialBasisTests.cs:118` 外部大写花括号获拒，T06 读取存量表示。`cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:61`、`:72` 覆盖恢复键、采购组 UUID 大写后按值匹配。 |
+| D1 | `CP6.Persistence.PostgreSql/Migrations/Core/20261203055000_RfqRevisionOwner.cs:171`、`:176`、`:190` 从旧业务表和原 schema 的 ACL 枚举直接持有者。T12 验证只有 journal 表 ACL 与业务表 ACL 的角色只承接单头权限。 |
+| D2 | 同迁移 `:187`、`:190`、`:198`。完整业务组且持有原 journal schema USAGE 才继承记录、命令、请求及保护组权限。T12 核对目录角色、缺 schema 权限的角色与完整业务组。 |
+| D3 | 同迁移 `:156`、`:159`，`CP6.Tests/Pur/RfqRevisionMigrationPostgreSqlTests.cs:67` 的 T12 枚举 PUBLIC 和纯成员的 schema、默认、表、函数直接 ACL。实际 SET ROLE 读写、撤组失权。 |
+| D4 | 同迁移 `:10`、`:210`。T12 对迁移前后的旧询价头、行、供应商、报价逐份比 SHA-256，再由旧入口读取。Down 拒绝退迁。 |
+| E1 | `cp6.web/src/auth/rfqRecovery.ts:23`、`:28`、`:103`。原键、方法、路径、原正文和 identityStamp 进入同一共享会话记录。T15 覆盖身份更换、重复实例和折叠重开。 |
+| E2 | `rfqRecovery.ts:78`、`:103`、`:116`、`:138`。T15 实点重试，确认原键同体。UNKNOWN 只查原键，404 保留，取得合法别名结果清记录。已证实回滚时改稿使旧键失效。 |
+| E3 | `rfqRecovery.ts:46`、`:63`、`cp6.web/src/views/pur/RfqRevisionPanel.vue:103`。T15 对迟到响应按身份、请求序号、键和当前原件处理。R1 通过 `RfqRevisionPanel.spec.ts:72` 验证别组回执保留 UNKNOWN，合法组 UUID 及两种 outcome 清除待核。 |
+| E4 | `RfqRevisionPanel.vue:103` 的 reset、`:137` 的 change 和 `rfqRecovery.ts:49`。编辑字段、取消编辑、新建询价、刷新列表、切换对象、折叠面板均走统一失效路径。 `RfqRevisionPanel.spec.ts:115` 逐个实际点击验收。 |
+| E5 | `RfqRevisionPanel.vue:96`、`:141` 和 `rfqRecovery.ts:69`、`:86`。T15 明示已记录的拒绝决定，写入前拒绝按错误码和 i18n 显示业务原因与下一步。 |
 | F1 | `RfqRevisionOwner.cs:98`、`RfqRevisionOwner.Basis.cs:163`、`:336`、`RfqRevisionOwner.Handoff.cs:51`。PR、供应商、税、选率及 PO 参加者共用调用者的原生事务，参加者不提交。T06、T10、T11。 |
-| F2 | `RfqRevisionOwner.cs:98` 的 RetrySerialization 与 CommitAsync 结果未知分支。T02、T03 在双连接、40001 和已提交回包丢失情况下核对唯一原件及回执。 |
+| F2 | `RfqRevisionOwner.cs:98` 的 RetrySerialization 与 COMMIT 未知分支，`RfqRevisionOwner.Fence.cs:94` 新封闭事务内按双键加锁。T02、T03、T04 通过 40001、已提交回包丢失及锁竞争核对唯一原件、原回执及迟到 410。 |
 | F3 | `RfqRevisionOwner.Basis.cs:336`、`CP6.Tests/Pur/RfqCommercialFlowPostgreSqlTests.cs:366` 的第二份 PR Grant 故障注入。T06 逐表核对 0 Claim、0 组请求，同键正确重做后为 2 Claim、1 请求。 |
-| G1 | `docs/development/task-definitions.json:13452` 及直接下游定义 L13533、L30610、L30990、L31474、L31886 反查得到五条直接下游边，原件见 intake.json 的 edges。下表逐一列出出口。`AC-MAPPING.md` 逐行对应全部原编号及补充场景。 |
+| G1 | `docs/development/task-definitions.json:13452` 及下游定义 L13533、L30610、L30990、L31474、L31886 反查五条直接依赖边。原 AC 表逐条列出已有责任边和建议卡，返工卡明确由总控登记建议卡。 |
 | G2 | `RfqRevisionOwner.Selection.cs:27`、`RfqRevisionOwner.Basis.cs:40`、`:163`、`:336`。T06、T10、T11 实际通过 RFQ 业务服务采用供应商、PR、F09、FM15 原生合同，T01 另外贯通实际登录入口。PO 及 WP14 接续的独立效果按依赖边登记。 |
 
 ## 原 AC 剩余出口与责任边
@@ -161,7 +162,7 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 
 归档逐行原件为证据目录中的 `original-ac.json`、`workbook-rows.json`。原设计 SHA-256 为 `1787bb4e78ef25872d90f5897307f1259208449b9948010e274c45b21cb3a586`，R04 工作簿为 `c40f8da3f565cff61beb8bcb64e8d6cf62f7a0fe3b84a6b1dc215c526411e501`。原文历史字段保持原样，本地执行结果单独记录。
 
-## 最终运行原件与结果
+## 首轮运行原件与结果
 
 所有结果按下列 Git 源码树登记。基线比较只叠加相同的旧 HTTP 测试探针，产品文件来自主线原 blob。构建包含根 Directory.Build.props，使用 .NET SDK 10.0.404 Release 和锁定依赖，PostgreSQL 18 只监听回环。每个阶段单独 restore/build，后端与前端依次运行。
 
@@ -220,10 +221,114 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 
 三次业务贯通的清单均为 2 行货款 36.0000、36.0000，一笔费用 30.0000，合计 102.0000，保护 2 份来源。来源状态为 CONFIRMED，PO 执行为 PENDING。迁移前后的 4 份旧原件 SHA-256 逐份相等。不可见／未命中的 404 在修正树实测分别用时 251／254 毫秒，正文逐字节相同。
 
-交付时 DEV-1 已从 WP10-01 转为 WP09-02，其锁定的质量策略、最终质量门及四个质量入口与本卡 44 个改动路径、Main:PUR-RFQ-01 均无交集。DEV-2 仍由 CP6-EXEC 持有，核验原件为 resource-final.json。
+首轮交付时 DEV-1 已从 WP10-01 转为 WP09-02，其锁定的质量策略、最终质量门及四个质量入口与本卡 44 个改动路径、Main:PUR-RFQ-01 均无交集。DEV-2 仍由 CP6-EXEC 持有，核验原件为 resource-final.json。
 
 ### 分支、工作区与重复核对
 
-起点为派工基线 925669c5（#1367）。复核时远端已采用 WP10-01（#1368）。两次基线之间变更的 39 个路径与本卡改动无交集。共享身份入口保留 identityStamp 和 AUTH_EVENT，权限 Owner 的差异限于其包装写入时记录 HoldsWriteFence。本卡只在固定 DEV-2 修改 Main:PUR-RFQ-01 范围，开发、基线及修正运行均未合入另线提交。原件为 remote-advance-paths.txt、review-paths.json 和 workflow-review.json。
+起点为派工基线 925669c5（#1367）。首轮交付时远端已采用 WP10-01（#1368）。两次基线之间变更的 39 个路径与本卡改动无交集。共享身份入口保留 identityStamp 和 AUTH_EVENT，权限 Owner 的差异限于其包装写入时记录 HoldsWriteFence。本卡只在固定 DEV-2 修改 Main:PUR-RFQ-01 范围，开发、基线及修正运行均未合入另线提交。原件为 remote-advance-paths.txt、review-paths.json 和 workflow-review.json。
 
-从席位登记到交付检查为 9570 秒（UTC 2026-12-03 05:35:21Z 至 2026-12-03 08:14:51Z）。固定席位保持 ACTIVE，分支 `codex/wp07-03` 由总控接续。本地提交后工作区与端口状态分别见 final-status.txt、seat-final.txt、cleanup.json。当前报告为复验后的文档登记，受验源码与其 tree 已列于运行表。实际远端采用、PR、合并、部署和释放席位由总控流程另行记录。
+从席位登记到首轮交付检查为 9570 秒（UTC 2026-12-03 05:35:21Z 至 2026-12-03 08:14:51Z）。固定席位保持 ACTIVE，分支 `codex/wp07-03` 由总控接续。本地提交后工作区与端口状态分别见 final-status.txt、seat-final.txt、cleanup.json。当前报告为复验后的文档登记，受验源码与其 tree 已列于运行表。实际远端采用、PR、合并、部署和释放席位由总控流程另行记录。
+
+## R1 返工
+
+在 DEV-2 从 `de722e194` 合入派工主线 `1b51212c`（#1368）。实际合并提交 `5fb79f853c91b87f55a92357efc86e77167f6d1b`，树 `9895b454e337619048cd377253a220016b399375`，与独立复核预检树一致。
+
+1. 询价、报价、选择和采购依据的保存、编辑、状态记录共用 `CanonicalContent`。来源按 Kind／Key／Version 排序，供应商按供应商／收件人／渠道排序，各引用按准确身份排序。等价编辑保留审批摘要，真实内容变化更新摘要。原始命令字节另行保留。见 `CP6.Core/Services/Pur/RfqCommercialWire.cs:130`、`:181` 和下面的集合盘点。
+2. 封闭的两个键均通过普通读取检查已有记录。可读的同一对键、同一请求返回原 200 和原正文，同键异体返回 409。不可读的占用键与未命中共用 404。只有创建封闭才查 `command.fence` 及原写动作，并按键序加锁。见 `RfqRevisionOwner.Fence.cs:59`、`:80`、`:89` 和前文原键恢复读门对照表。
+3. 页面按同一原键、资源种类、规范化组 UUID、结果种类和 outcome 接受两种组回执。直接提交与查询原键复用匹配，已保存在会话里的旧待核记录也走该分支。见 `cp6.web/src/auth/rfqRecovery.ts:58`、`:63`、`:78` 和页面回执盘点。
+4. 迁移以原业务表直接 ACL 和原 schema 的 USAGE 为准。完整旧表权限但缺少原 journal schema USAGE 的角色只获得询价单头权限。迁移撤下默认权限在新 schema 及其表／函数留下的直接授权。测试枚举 `pg_namespace.nspacl`、新 schema 的 `pg_default_acl`、表及函数 ACL，另核安装角色的全局默认配置，合法成员继承读写，撤组后失权。见 `CP6.Persistence.PostgreSql/Migrations/Core/20261203055000_RfqRevisionOwner.cs:158`、`:176`、`:190` 及 `CP6.Tests/Pur/RfqRevisionMigrationPostgreSqlTests.cs:55`。
+
+独立复核第 5 项按照返工卡裁决处理。133 条未运行原例继续保留逐条建议归属，供总控登记治理积压。已登记的五条直接下游边及各自验收出口见原 AC 剩余出口。
+
+### RFQ-CANON-1 写入路径与集合盘点
+
+`CanonicalContent` 按准确三元组去除重复来源。`CanonicalItems` 将集合按下表字段以 Ordinal 比较，同身份时按完整规范正文排序。Ref 统一使用 Owner／ID／Version，Grant 取其中的 `grantRef`。`tiers`、`appliedTiers` 及计算步骤按业务顺序写入。所有写入此摘要的正文仍独立保留原始命令字节。
+
+| 路径 | 参与摘要的集合 | 共同排序函数与身份 |
+| --- | --- | --- |
+| `create`、`revision.create`、`draft.edit`（`RfqRevisionOwner.Inquiry.cs:96`、`:115`、`:241`） | 来源、附件、受邀供应商及收件人、询价行、来源链接、行内引用 | `CanonicalContent → CanonicalItems`。来源 Kind／Key／Version、附件 Ref、供应商／收件人／渠道、linkId。询价录入顺序保留。 |
+| `issue`（`RfqRevisionOwner.Selection.cs:64`） | 审批凭据、范围替代及附件披露的来源、受邀供应商和收件人 | `SaveState → CanonicalContent → CanonicalItems`。来源按三元组，邀请按供应商／收件人／渠道。发行范围投影在 `RfqRevisionOwner.Controls.cs:39` 按 Atom／Epoch、每份 Grant 按 Ordinal 固定。 |
+| `quote.create`、`quote.edit`、`quote.successor`（`RfqRevisionOwner.Inquiry.cs:162`、`:200`、`:251`） | 来源、报价证据、按原询价行绑定的报价行、费用发生项、费用及技术引用 | `CanonicalContent → CanonicalItems`。来源、报价凭据 Ref、occurrenceKey／economicTermKey／chargeId。报价录入行与阶梯的顺序保留。 |
+| `quote.record`、`quote.withdraw`（`RfqRevisionOwner.Inquiry.cs:196`、`RfqRevisionOwner.Controls.cs:137`） | 正式收录固定现有报价内容及凭据，撤回固定受影响报价行 ID 和供应商撤回凭据 | `SaveState → CanonicalContent → CanonicalItems`。来源三元组及 quoteLineIds。 |
+| `compare`、只读比价预览的输入摘要（`RfqRevisionOwner.Selection.cs:333`、`:347`） | 询价行、报价版本、候选、组件、原因、换算和金额政策凭据 | `CanonicalItems` 统一排序，保存时另用 `CanonicalContent`。quoteVersionIds、候选行／报价版本／报价行、原因码及 Ref。比价行顺序和先货款后费用的计算顺序保留。 |
+| `decision.edit`、`approval.submit`（`RfqRevisionOwner.Selection.cs:354`、`RfqRevisionOwner.Basis.cs:204`） | 分配、准确授权份额及其引用、范围绑定及旧到新映射、审批与范围来源、选率用途 | `CanonicalContent → CanonicalItems`。allocationId，待分配时用询价行／报价版本／报价行／供应商，Grant Ref、Atom／Epoch／Revision、旧行／新行、来源三元组、fxUses ID。 |
+| `price.edit`、`price.successor`、`price.publish`、`price.stop`（`RfqRevisionOwner.Basis.cs:239`、`RfqRevisionOwner.Prices.cs:22`、`:34`、`:82`） | 沿用选择分配中的份额、条件和费用。发布另固定审批来源及被替代的价格版本。停用限定当前单站点 | `CanonicalContent → CanonicalItems`。Grant Ref、费用发生身份、来源三元组、superseded ID。 |
+| `basis.prepare`、`basis.freeze`、`basis.release`（`RfqRevisionOwner.Basis.cs:253`、`:268`、`:323`） | 选定分配 ID、商业组身份、组内行／阶梯／费用、适配和其他来源。放行引用已冻结摘要 | `CanonicalItems` 按 allocationIds、allocationId、groupId、manifestRowId、准确费用发生身份、Grant Ref 排序，阶梯与计算顺序保留。冻结状态另走 `CanonicalContent`。 |
+| `conversion.submit`、同组别名（`RfqRevisionOwner.Basis.cs:336`、`:381`） | 来源保护的份额、PO 清单的组内行、每份 Claim。别名沿用已提交的准确清单和原资源 | `CanonicalContent` 保存保护原件，`CanonicalItems` 按 Grant Ref、manifestRowId、nativeGrant 排序，Handoff 以同一函数核对持久清单的字节。 |
+| 内部 F09／FM15 参加者及命令存档（`RfqRevisionOwner.Basis.cs:40`、`RfqRevisionOwner.cs:228`） | F09 附版本来源，FM15 由专业合同固定用途项顺序。命令附对应业务原件的准确来源集 | `CanonicalContent` 保存 F09 原件。FM15 专业合同顺序保留。命令沿用已规范的来源集，指纹仍使用原始请求字节。 |
+| `command.fence`（`RfqRevisionOwner.Fence.cs:104`） | 无目标资源时，可见法人／站点元组 | Legal／Site 以 Ordinal 排序后交给 `Canonical`。两个锁分别按 GUID 值排序，封闭指纹使用原字节。 |
+
+### 页面命令与合法回执盘点
+
+`rfqRevisionForms.ts:34` 的表单声明资源种类和成功效果。`rfqRecovery.ts:63` 的共享匹配同时用于直接回复、重放及按原键查询。已记录的拒绝也有明确回执，列于相应操作。
+
+| 后端命令 | 后端合法回执 | 页面接受入口 |
+| --- | --- | --- |
+| `create` | 201 SUCCEEDED · RFQ_DRAFT_CREATED | 新建询价，`rfqRevisionForms.ts:41` |
+| `draft.edit` | 200 SUCCEEDED · RFQ_DRAFT_SAVED | 保存询价草稿，`:48` |
+| `revision.create` | 201 SUCCEEDED · RFQ_REVISION_CREATED | 建立后继修订，`:53` |
+| `issue` | 200 SUCCEEDED · RFQ_REVISION_ISSUED，422 REJECTED · ISSUE_REJECTED | 发行询价，`:50`，已记录拒绝走 `rfqRecovery.ts:69` |
+| `quote.create` | 201 SUCCEEDED · QUOTE_DRAFT_CREATED | 录入供应报价，`:56`，权限动作 quote.edit |
+| `quote.edit` | 200 SUCCEEDED · QUOTE_DRAFT_SAVED | 保存报价草稿，`:67` |
+| `quote.record` | 200 SUCCEEDED · QUOTE_RECORDED | 收录供应报价，`:70` |
+| `quote.successor` | 201 SUCCEEDED · QUOTE_SUCCESSOR_CREATED | 建立报价后继，`:72`，权限动作 quote.edit |
+| `quote.withdraw` | 200 SUCCEEDED · QUOTE_WITHDRAWAL_RECORDED | 登记供应商撤回，`:74` |
+| `compare` | 201 SUCCEEDED · COMPARISON_SAVED | 保存比价记录，`:60` |
+| `decision.edit` | 201 SUCCEEDED · DECISION_DRAFT_CREATED | 建立采购选择，`:80` |
+| `approval.submit` | 200 SUCCEEDED · DECISION_APPLIED，422 REJECTED · DECISION_REJECTED | 应用采购选择，`:86`，已记录拒绝走 `rfqRecovery.ts:69` |
+| `price.edit` | 201 SUCCEEDED · PRICE_DRAFT_CREATED | 建立供应价格来源，`:89` |
+| `price.successor` | 201 SUCCEEDED · PRICE_SUCCESSOR_CREATED | 建立价格后继，`:97`，权限动作 price.edit |
+| `price.publish` | 200 SUCCEEDED · PRICE_PUBLISHED，422 REJECTED · PRICE_REJECTED | 发布供应价格，`:94`，已记录拒绝走 `rfqRecovery.ts:69` |
+| `price.stop` | 200 SUCCEEDED · PRICE_FUTURE_USE_STOPPED | 停止供应价格，`:98` |
+| `basis.prepare` | 201 SUCCEEDED · BASIS_DRAFT_CREATED | 准备采购依据，`:90` |
+| `basis.freeze` | 200 SUCCEEDED · BASIS_CONTENT_FROZEN | 冻结采购依据，`:104` |
+| `basis.release` | 200 SUCCEEDED · BASIS_RELEASED | 发布冻结依据，`:106` |
+| `conversion.submit` | 202 ACCEPTED · GROUP_INTENT_RECORDED，200 SUCCEEDED · ORIGINAL_RESULT_RETURNED | 提交采购组，`:109`。两个结果均要求原键及路径组 UUID 匹配，走 `rfqRecovery.ts:72`。 |
+| `command.fence` | 200 CANCELLED_NO_EFFECT · LOCAL_COMMAND_FENCED | `rfqRecovery.ts:64` 匹配本地路径、原键、封闭键和空资源。直接封闭与按原键查回均用该分支。 |
+
+### R1 新增和扩展的用例
+
+- `WP07_03_R1_draft_reference_order_preserves_the_approval_digest_but_content_change_does_not` 验证附件换序、真实删减、后继摘要和同体原回执。`WP07_03_R1_canonical_business_sets_are_order_independent_and_lines_and_tiers_keep_their_order` 验证来源、供应商／收件人及费用换序，阶梯和录入行换序改变摘要。
+- `WP07_03_R1_fence_checks_readability_before_conflict_and_replays_without_write_actions` 从 HTTP action 比较不可读的封闭键、墓碑原键、普通命令键与未命中 404。恢复读取、撤掉两个写动作后仍可回放原 200，并核对可读异体 409 和创建拒绝。
+- `WP07_03_selected_quotes_freeze_exact_basis_successor_preserves_selection_and_submission_protects_all_grants` 及其真实 F09／FM15 变体增补同组别名 200、ORIGINAL_RESULT_RETURNED、原键逐字节读回，原组仍仅有两份 Claim。组件从实际组表单覆盖提交回复、按原键查询及首次提交三种情况。跨组回执保留 UNKNOWN，合法回执解除 UNKNOWN。
+- `WP07_03_forward_keeps_original_rows_and_grants_follow_direct_business_roles` 扩展原 schema 缺权、PUBLIC 与纯成员的 schema 和默认 ACL 枚举，保留迁移前后 4 份原件摘要及继承、撤组证明。
+
+### R1 定向验证与证据
+
+原件目录为 `D:/CP6-test-artifacts/WP07-03/exec-r1-20261203T090850Z/`。.NET 10.0.404 Release 与 PostgreSQL 18.6 回环，MaxCpuCount 和 xUnit 线程均为 1。先运行修复前探针，再运行合并后定向。首轮全量证据沿用上节的原提交树与 TRX。R1 改动限于摘要、封闭、页面、迁移及对应四份后端测试、一份组件测试与本交付报告。
+
+| 运行 | 源码提交／树 | 计数 | 原件及 SHA-256 |
+| --- | --- | --- | --- |
+| 修复前 4 个定向探针（叠加测试文件） | `5fb79f853c91b87f55a92357efc86e77167f6d1b` ／ `9895b454e337619048cd377253a220016b399375` | 4 条，0 通过，4 失败，0 跳过 | `red.trx`，`cc310034cf15392026b83986d107337078303fda6bc1a6438ec76207ba8f788b` |
+| R1 首个修复候选 | `1f2f69113d90d1845fc2f9b2285b38bec8a1bc2c` ／ `eaad5ba1dd018ad7d6ee09218235f305c3f312f5` | 83 条，73 通过，10 失败，0 跳过 | `final.trx`，`1f2499974abb4f379e063a8b570e91406c18f71e20f7a448bd066bdc79571d45` |
+| R1 最终组合定向 | `807abf674b7312d807d08bbe14e345403817def5` ／ `b3976a52e1d036bbd8be4fbb2b6d5dd69b703603` | 83 条，75 通过，8 失败，0 跳过 | `verified.trx`，`43276daf14a551382c05b0b08e67fa79565bce6dd8a9cc245ae8848672090a76` |
+
+修复前仅叠加测试，不变更产品文件。四条失败复现来源和供应商等集合的换序、PG 审批摘要、封闭键的冲突响应及 schema 直接授权，测试文件摘要见 red-test-overlay.json。修复前组件 11/13，新增的两个同组原回执场景均失败。
+
+| R1 后端分组 | 结果 |
+| --- | --- |
+| 五个 RFQ 组 | 21 条，21 通过，0 失败，0 跳过 |
+| 旧 RfqServiceTests | 33 条，33 通过，0 失败，0 跳过 |
+| 采购权限反射 | 5 条，5 通过，0 失败，0 跳过 |
+| ERP、MES、WMS 权限反射 | 16 条，9 通过，7 失败，0 跳过 |
+| WP10-01 LocationInitialization | 8 条，7 通过，1 失败，0 跳过 |
+
+首个修复候选的 F09、FM15 贯通用例因明细按生成 ID 换序而拒绝来源份额。最终复验保留询价、报价、比价的录入顺序和金额组件的计算顺序。两个候选树的前端输入逐一相同，复用首个修复候选的组件和类型检查，核对原件为 frontend-reuse.json。
+
+所有所选方法均出现在 TRX。以下失败沿用已留存的原件逐条核对，权限反射全文比较，LocationInitialization 只归一随机隔离库名。
+
+| 失败用例 | 结论 | 主线原件 |
+| --- | --- | --- |
+| `LocationInitialization_forward_migration_preserves_each_original_direct_acl_and_group_membership` | PRE_EXISTING，主线 1b51212c 同一 42501 | `coord-verify-20261203T082300Z/current-main.trx`，`a70a794cbdc3051dfafee79008c928adc7670bcf557040e4694c8f99fb8968c6` |
+| `MesPermissionAttributeTests.EveryNonGetAction_IsGuarded_WithConventionalKey` | PRE_EXISTING | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+| `ErpPermissionAttributeTests.EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption` | PRE_EXISTING，19 条诊断全文一致 | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+| `Wms.WmsPermissionAttributeTests.EveryMutatingAction_HasRequirePermission_WithConventionalKey` | PRE_EXISTING | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+| `MesPermissionAttributeTests.AdoptedOwnerReads_RequireIndependentQuery_WhileLegacyUnadoptedReadsRemainUnchanged` | PRE_EXISTING | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+| `Wms.WmsPermissionAttributeTests.WmsControllers_AreDiscovered` | PRE_EXISTING | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+| `Wms.WmsPermissionAttributeTests.ReadOnlyGetAction_UsesAReadOrManagementPermissionWhenPresent` | PRE_EXISTING | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+| `MesPermissionAttributeTests.MesControllers_AreDiscovered` | PRE_EXISTING | `exec-20261203T053537Z/baseline-backend.trx`，`7c1604162ed0f75114fc027d136bbf4d1d8030e1c7ac5f68e46d2c989170f8d2` |
+
+组件用例 14/14，覆盖组提交和封闭等实际页面路径。命令及效果盘点覆盖 21 个命令、25 种合法回执，原件为 receipt-kinds-audit.json。`final-vitest.json` SHA-256 为 `723b7f504bf62e3ff09556538cfaae42d77fa4439c833b01acce6268198e525f`。`vue-tsc --build --force` 退出 0，日志 `final-vue-tsc.log`。
+三条 RFQ 商业链仍得到 102.0000 和两份 Claim，每次以各自原键读取同组别名。RFQ 前滚迁移后四份历史数据 SHA-256 逐份相等。旧 HTTP 同一请求的 400 正文沿用原摘要，合法请求仍为 200。
+
+交付检查时 DEV-2 由 CP6-EXEC 持有并处于 ACTIVE。回环夹具已全部停机，临时目录已回收。首轮 9652 秒，本轮截至交付检查 1572 秒，累计 11224 秒。最终提交和工作区状态以同目录 final-receipt.json 与 final-status.txt 为准。
