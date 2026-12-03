@@ -130,6 +130,28 @@ it('原键查询已确认时，原提交迟到的回滚错误不会重建恢复�
   expect(api.save).toHaveBeenCalledTimes(1)
 })
 
+it.each(['成功', '回滚', '业务拒绝'])('同键的较新尝试写入存储后，迟到的%s不能改写它或旁边的原件', async outcome => {
+  await open(); await click('新建检验计划'); await fill()
+  let complete!: () => void
+  api.save.mockImplementationOnce((command: PolicyCommand) => new Promise((resolve, reject) => {
+    complete = () => outcome === '成功' ? resolve(success(command)) : reject(outcome === '回滚'
+      ? failure(503, 'TECHNICAL_RETRY') : failure(422, 'MANDATORY_NOT_WAIVABLE'))
+  }))
+  await click('保存新版本')
+  const [first] = saved()
+  const current = { ...first, attempt: crypto.randomUUID(), retry: false }
+  const other = structuredClone(first)
+  other.intent.command.operationId = crypto.randomUUID()
+  // 在 storage 事件送达前结束旧请求，检验实际写回使用的依据。
+  sessionStorage.setItem('cp6-quality-policy-originals-v1', JSON.stringify([current, other]))
+  complete(); await flushPromises()
+  expect(saved()).toEqual([current, other])
+  expect(view.text()).toContain(current.intent.command.operationId)
+  expect(view.text()).toContain(other.intent.command.operationId)
+  expect(view.text()).not.toContain('事务已回滚')
+  expect(api.save).toHaveBeenCalledTimes(1)
+})
+
 it('刷新质量目录后，迟到的确定回执清除原键及查询按钮', async () => {
   await open()
   await click('新建检验计划')

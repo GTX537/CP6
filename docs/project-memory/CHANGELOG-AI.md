@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-01 仓库库位身份、typed capacity与初始化隔离](../development/evidence/WP10-01/DELIVERY.md)（DONE），核对时间 `2026-12-03T06:32:48.398623+00:00`。
 - [WP09-01 质量Plan、Policy与豁免Ground生命周期](../development/evidence/WP09-01/DELIVERY.md)（DONE），核对时间 `2026-12-03T05:18:47.169883+00:00`。
 - [WP05-30 DEV真实Claim与并发最大暴露保护](../development/evidence/WP05-30/DELIVERY.md)（DONE），核对时间 `2026-12-03T02:05:11.256062+00:00`。
 - [WP11-04 FM15同事务采用与旧资料绑定](../development/evidence/WP11-04/DELIVERY.md)（DONE），核对时间 `2026-12-02T15:26:38.578645+00:00`。

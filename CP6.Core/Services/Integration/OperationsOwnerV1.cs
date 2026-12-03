@@ -214,7 +214,7 @@ public sealed partial class OperationsOwnerV1
             var subject=await currentActor(ct);
             if(scopedActionAtFence!=null)selectedAction=await scopedActionAtFence(subject,ct);
             var authority=await AuthorityCoreAsync(delegation?.Resource??resource,delegation?.Action??selectedAction,subject,false,ct);
-            var access=new OperationsAccessV1(db,this,authority);
+            var access=new OperationsAccessV1(db,this,authority){HoldsWriteFence=write};
             if(delegation!=null)
             {
                 if(authority.Source.SubjectId!=delegation.Subject || authority.Source.SourcePermissionVersion!=delegation.PermissionVersion)

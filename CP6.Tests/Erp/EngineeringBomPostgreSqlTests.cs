@@ -70,7 +70,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task EngineeringBom_business_material_versions_and_units_are_actual_sources()
     {
-        await using var h = await Seed(); var parent = await BomParent(h); var owner = Boms(h); await GrantProductIdentity(h);
+        await using var h = await Seed(); var parent = await BomParent(h); var owner = Boms(h);
+        await EnsureInventoryProductMenu(h);
+        await GrantProductIdentity(h);
         var id = await SeedIdentityProduct(h, "BOM-ITEM"); var code = await h.Db.ProductMasters.Where(x => x.Id == id).Select(x => x.ProductCd).SingleAsync();
         var choice = Assert.Single(await owner.ItemChoicesAsync("BUSINESS", code)); Assert.Equal(id, choice.Reference.Id);
         await GrantUomProfile(h); var unit = await MakeUnit(Units(h)); var input = BomCreate(parent);
@@ -104,6 +106,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task EngineeringBom_legacy_import_preserves_rows_and_never_resolves_material_aliases()
     {
         await using var h = await Seed(); var parent = await BomParent(h); var owner = Boms(h);
+        await EnsureInventoryProductMenu(h);
         await GrantProductIdentity(h); await EngineeringAction(h, "space-site", "query"); await EngineeringAction(h, "erp-product", "confirm-engineering");
         var candidate = await MappingCandidate(h, await Engineering(h).ReadAsync(parent.Draft.ProductRef!.Id, null), "BOM"); var draft = await MakeMapping(h, candidate);
         await EngineeringMappings(h).CommandAsync(MappingAction(draft, "CONFIRM")); var mapping = await EngineeringMappings(h).ReadAsync(draft.Reference.Id, null);

@@ -231,7 +231,7 @@ public class LocationPublishService : ILocationPublishService
 
             // ③ 据同步返回决定本地 Status——被拒不前进，无翻转回滚（ch04 §6.3）
             if (!resp.Success)
-                throw new BizException("W-SPACE-404");
+                throw new BizException(resp.Reason == "LOCATION_NOT_INITIALIZED" ? resp.Reason : "W-SPACE-404");
 
             l.Status = 2;
             l.Version = newVersion;

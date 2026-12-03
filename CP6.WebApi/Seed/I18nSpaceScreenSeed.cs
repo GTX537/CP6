@@ -111,6 +111,8 @@ public static class I18nSpaceScreenSeed
         // ── 警告类：WMS 同步停用未生效（04 章 §11，v1.1）──
         new Sys_Lang { LangKey = "W-SPACE-404", ZhCN = "停用未生效：WMS 侧仍有库存", ZhTW = "停用未生效：WMS 側仍有庫存", En = "Deactivation not applied: WMS still has stock", Ja = "無効化は未反映：WMS 側に在庫が残っています", Ko = "비활성화 미적용: WMS에 재고가 남아 있습니다" },
 
+        new Sys_Lang { LangKey = "LOCATION_NOT_INITIALIZED", ZhCN = "库位仍处于初始化隔离，核对正式启用状态后再操作。", ZhTW = "庫位仍處於初始化隔離，請核對正式啟用狀態後再操作。", En = "This location is quarantined. Check its activation status before continuing.", Ja = "ロケーションは初期化隔離中です。有効化の状態を確認してください。", Ko = "위치가 초기화 격리 상태입니다. 계속하기 전에 활성화 상태를 확인하세요." },
+
         // ── 货场分析 / 控制塔（P2.5）──
         new Sys_Lang { LangKey = "W-SPACE-701", ZhCN = "WMS 实时数据暂不可用，页面已降级显示", ZhTW = "WMS 即時資料暫不可用，頁面已降級顯示", En = "Live WMS data is temporarily unavailable; the view is degraded", Ja = "WMS リアルタイムデータを取得できないため縮退表示しています", Ko = "WMS 실시간 데이터를 사용할 수 없어 축소 표시 중입니다" },
         new Sys_Lang { LangKey = "W-SPACE-702", ZhCN = "实时连接已断开，重连后将自动校准", ZhTW = "即時連線已中斷，重新連線後將自動校準", En = "The live connection is offline and will reconcile after reconnecting", Ja = "リアルタイム接続が切断されました。再接続後に自動補正します", Ko = "실시간 연결이 끊겼으며 재연결 후 자동 보정됩니다" },

@@ -15,15 +15,15 @@ public sealed record LocationDraftViewV1(Guid Id,Guid WarehouseId,string Warehou
     int Level,Guid? ParentId,string ParentState,string Etag,string BusinessRevision,EngineeringSourceRefV1 SiteRef,bool CanReadName,bool CanWriteName)
 {
     public string Lifecycle=>"DRAFT";
-    public string SourceKind=>"MANUAL";
+    public string SourceKind=>InitializationProvenance=="SPACE_ADOPTION"?"SPACE_PLAN":"MANUAL";
     public string ControlRevision{get;init;}="1";
-    public string InitializationState=>"QUARANTINED";
-    public string InitializationProvenance=>"MANUAL_CREATE";
+    public string InitializationState{get;init;}="QUARANTINED";
+    public string InitializationProvenance{get;init;}="MANUAL_CREATE";
     public string LegacyCapacityKind=>"TECHNICAL_PLACEHOLDER";
-    public string CapacityKnowledge=>"UNKNOWN";
+    public string CapacityKnowledge=>InitializationState=="READY_TYPED"?"KNOWN":"UNKNOWN";
     public string ReservationKnowledge=>"UNKNOWN";
     public string? ReservedCapacityQty=>null;
-    public string SelectorRevision=>"0";
+    public string? SelectorRevision=>InitializationState=="READY_TYPED"?null:"0";
     public string? CurrentRule=>null;
     public bool AdmissionGrant=>false;
     public string Eligibility=>"NOT_ACTIVATED";

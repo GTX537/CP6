@@ -48,6 +48,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var parent = await BomParent(h);
+        await EnsureInventoryProductMenu(h);
         await GrantProductUnitEdit(h);
         await GrantUomProfile(h);
         var unitOwner = Units(h);
