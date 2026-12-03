@@ -461,7 +461,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     }
                     var miss = await DenialReads(Guid.NewGuid());
                     var hidden = await DenialReads(command.OperationId);
-                    Assert.Contains(miss,q=>q.Contains("inspection_sources",StringComparison.Ordinal));
+                    Assert.Contains(miss,q=>q.Contains("inspection_adoptions",StringComparison.Ordinal));
+                    Assert.Contains(miss,q=>q.Contains("result_bytes",StringComparison.Ordinal));
                     Assert.Equal(miss,hidden);
                     sameReadCount=miss.Length;
                 }
