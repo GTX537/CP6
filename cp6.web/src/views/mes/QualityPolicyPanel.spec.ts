@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
-import { policyUuid } from '@/auth/qualityPolicyRecovery'
-import type { PolicyCommand } from '@/api/mes/qualityPolicy'
+import { policyUuid, useQualityPolicyRecovery } from '@/auth/qualityPolicyRecovery'
+import type { InspectionCommand, PolicyCommand, TaskContext } from '@/api/mes/qualityPolicy'
 import View from './QualityPolicyPanel.vue'
 import Entry from './QualityInspectionEntryView.vue'
 
@@ -222,6 +222,235 @@ it('登记分段保留局部和永久坐标，未知提交只取原键，错目�
   api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash,taskContext:{...taskContext,directoryRevision:6,directoryDigest:'c'.repeat(64)}}))
   await click('查询原操作')
   expect(saved()).toEqual([]);expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
+const mappedResolution = { mode: 'REQUIRED', reason: null, catalog: 3, policy: parent.reference, sampling: [] }
+function mappedTask(): TaskContext {
+  return {
+    mapping: {
+      source: { producer: 'MES', sourceKind: 'OUTPUT', documentId: 'WO-A', lineId: '1', executionKey: 'CONFIRM-1', sourceVersion: '1' },
+      stage: 'FQC', domain: { ...ref, owner: 'MES' }, partKey: '分段D', revision: 2,
+    },
+    populationQuantity: '100', populationRanges: [{ from: '0', to: '100' }],
+    localRanges: [{ from: '0', to: '60' }], canonicalRanges: [{ from: '40', to: '100' }],
+    familyId: '族D', directoryRevision: 5, directoryDigest: hash,
+  }
+}
+function omit<T extends object, K extends keyof T>(value: T, field: K) {
+  const copy = { ...value }
+  delete copy[field]
+  return copy as Omit<T, K>
+}
+const completeTask = (task: TaskContext) => task
+const withoutSourceVersion = (task: TaskContext) => ({
+  ...task, mapping: { ...task.mapping, source: omit(task.mapping.source, 'sourceVersion') },
+})
+const withoutDirectoryDigest = (task: TaskContext) => omit(task, 'directoryDigest')
+const emptyPolicyRef = { id }
+const inspectionReceipt = (command: InspectionCommand, taskContext?: object, resolution: object = mappedResolution) => ok({
+  operationId: command.operationId.toUpperCase(), workOrderId: id.toUpperCase(), inspectionNo: 'QC-D',
+  sourceRevision: 4, resolution,
+  ...(taskContext ? { taskContext, submittedContext: hash } : {}),
+})
+async function previewInspection(taskContext?: object, resolution: object = mappedResolution) {
+  api.preview.mockResolvedValueOnce(ok({
+    workOrderId: id, sourceRevision: 4, resolution,
+    ...(taskContext ? { taskContext, contextStamp: hash } : {}),
+  }))
+  await click('解析本工单的当前策略')
+}
+function expectUnknown(command: { operationId: string }) {
+  expect(saved()).toEqual([expect.objectContaining({ retry: false, intent: expect.objectContaining({ command }) })])
+  expect(view.text()).toContain(command.operationId)
+  expect(buttons().some(b => b.text() === '查询原操作')).toBe(true)
+  expect(buttons().some(b => b.text() === '按原键及原正文重试')).toBe(false)
+  expect(view.emitted('adopted')).toBeUndefined()
+}
+
+it.each<[string, (task: TaskContext) => object, (task: TaskContext) => object]>([
+  ['意图与回执均缺来源版本', withoutSourceVersion, withoutSourceVersion],
+  ['仅意图缺来源版本', withoutSourceVersion, completeTask],
+  ['仅回执缺来源版本', completeTask, withoutSourceVersion],
+  ['意图与回执均缺目录摘要', withoutDirectoryDigest, withoutDirectoryDigest],
+  ['仅回执缺目录摘要', completeTask, withoutDirectoryDigest],
+  ['意图的来源版本为继承属性', task => ({
+    ...task, mapping: { ...task.mapping, source: Object.assign(
+      Object.create({ sourceVersion: task.mapping.source.sourceVersion }), omit(task.mapping.source, 'sourceVersion'),
+    ) },
+  }), completeTask],
+  ['回执的范围端点为空', completeTask, task => ({ ...task, localRanges: [{ from: ' ', to: '60' }] })],
+  ['回执的任务族为空', completeTask, task => ({ ...task, familyId: null })],
+  ['回执的映射修订为无穷数', completeTask, task => ({ ...task, mapping: { ...task.mapping, revision: Infinity } })],
+])('%s时，直接回执和原键查询均保留 UNKNOWN', async (_case, previewTask, receiptTask) => {
+  await open()
+  await previewInspection(previewTask(mappedTask()))
+  api.entry.mockImplementationOnce(async (command: InspectionCommand) => inspectionReceipt(command, receiptTask(mappedTask())))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  expect(command.expectedTaskContext).toBe(hash)
+  expectUnknown(command)
+  expect(view.text()).toContain('与本次提交不符')
+
+  api.entryOperation.mockResolvedValueOnce(inspectionReceipt(command, receiptTask(mappedTask())))
+  await click('查询原操作')
+  expectUnknown(command)
+  expect(api.entryOperation).toHaveBeenCalledExactlyOnceWith(command)
+  expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
+it('复核原步骤：提交 UNKNOWN 后以原 UUID 查询，两侧缺来源版本仍保留原键', async () => {
+  await open()
+  const task = withoutSourceVersion(mappedTask())
+  await previewInspection(task)
+  api.entry.mockRejectedValueOnce(failure(503, 'OPERATIONS_OUTCOME_UNKNOWN'))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  expectUnknown(command)
+  api.entryOperation.mockResolvedValueOnce(inspectionReceipt(command, task))
+  await click('查询原操作')
+  expectUnknown(command)
+  expect(api.entryOperation).toHaveBeenCalledExactlyOnceWith(command)
+  expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
+it('两侧策略引用均缺 version、revision 和 digest 时，直接回执和原键查询均保留 UNKNOWN', async () => {
+  await open()
+  const resolution = { ...mappedResolution, policy: emptyPolicyRef }
+  await previewInspection(mappedTask(), resolution)
+  api.entry.mockImplementationOnce(async (command: InspectionCommand) => inspectionReceipt(command, mappedTask(), resolution))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  expectUnknown(command)
+  api.entryOperation.mockResolvedValueOnce(inspectionReceipt(command, mappedTask(), resolution))
+  await click('查询原操作')
+  expectUnknown(command)
+  expect(api.entryOperation).toHaveBeenCalledExactlyOnceWith(command)
+  expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
+it('预览与质检回执均缺来源修订时，直接回执和原键查询均保留 UNKNOWN', async () => {
+  await open()
+  api.preview.mockResolvedValueOnce(ok({
+    workOrderId: id, resolution: mappedResolution, contextStamp: hash, taskContext: mappedTask(),
+  }))
+  await click('解析本工单的当前策略')
+  const incomplete = (command: InspectionCommand) => ok(omit(inspectionReceipt(command, mappedTask()).data, 'sourceRevision'))
+  api.entry.mockImplementationOnce(async (command: InspectionCommand) => incomplete(command))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  const original = omit(command, 'expectedSource')
+  expectUnknown(original)
+  api.entryOperation.mockResolvedValueOnce(incomplete(command))
+  await click('查询原操作')
+  expectUnknown(original)
+  expect(api.entryOperation).toHaveBeenCalledExactlyOnceWith(original)
+  expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
+it('预览只有映射摘要时，直接回执与原键查询不能按旧质检协议解除原键', async () => {
+  await open()
+  api.preview.mockResolvedValueOnce(ok({ workOrderId: id, sourceRevision: 4, resolution: mappedResolution, contextStamp: hash }))
+  await click('解析本工单的当前策略')
+  api.entry.mockImplementationOnce(async (command: InspectionCommand) => inspectionReceipt(command))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  expectUnknown(command)
+  expect(command.expectedTaskContext).toBe(hash)
+  api.entryOperation.mockResolvedValueOnce(inspectionReceipt(command))
+  await click('查询原操作')
+  expectUnknown(command)
+  expect(api.entryOperation).toHaveBeenCalledExactlyOnceWith(command)
+  expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
+it('已存版本与预检回包均缺引用字段时，不显示核验通过', async () => {
+  api.catalog.mockResolvedValueOnce(ok([{ ...parent, reference: emptyPolicyRef }]))
+  await open()
+  await click('已批准的旧计划')
+  api.validate.mockResolvedValueOnce(ok({ reference: emptyPolicyRef, complete: true, reason: null }))
+  await click('核验已保存版本')
+  expect(view.text()).toContain('与本次提交不符')
+  expect(view.text()).not.toContain('通过当前核验')
+})
+
+it('旧存档的来源版本空位不能与不完整回执匹配', async () => {
+  await open()
+  await previewInspection(mappedTask())
+  api.entry.mockRejectedValueOnce(failure(503, 'OPERATIONS_OUTCOME_UNKNOWN'))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  const [old] = saved()
+  const fields = JSON.parse(old.intent.taskBasis)
+  fields[5] = null
+  old.intent.taskBasis = JSON.stringify(fields)
+  sessionStorage.setItem('cp6-quality-policy-originals-v1', JSON.stringify([old]))
+  await click('刷新质量目录')
+  api.entryOperation.mockResolvedValueOnce(inspectionReceipt(command, withoutSourceVersion(mappedTask())))
+  await click('查询原操作')
+  expectUnknown(command)
+  expect(api.entryOperation).toHaveBeenCalledExactlyOnceWith(command)
+})
+
+it('策略回执缺修订、结果状态或目录版本时，直接回执和原键查询均保留 UNKNOWN', async () => {
+  await open()
+  await click('新建检验计划'); await fill()
+  api.save.mockImplementationOnce(async (command: PolicyCommand) => {
+    const receipt = success(command).data
+    return ok({ ...receipt, reference: omit(receipt.reference, 'revision') })
+  })
+  await click('保存新版本')
+  const command = savedCommand(0)
+  expectUnknown(command)
+  for (const field of ['state', 'catalog'] as const) {
+    api.operation.mockResolvedValueOnce(ok(omit(success(command).data, field)))
+    await click('查询原操作')
+    expectUnknown(command)
+  }
+  api.operation.mockResolvedValueOnce(success(command))
+  await click('查询原操作')
+  expect(saved()).toEqual([])
+  expect(api.save).toHaveBeenCalledTimes(1)
+})
+
+it('质检回执的旧协议可省略映射上下文，两侧齐备的原键仍能解除', async () => {
+  await open()
+  await previewInspection()
+  api.entry.mockRejectedValueOnce(failure(503, 'OPERATIONS_OUTCOME_UNKNOWN'))
+  await click('采用计划并保存待检记录')
+  const command = api.entry.mock.calls[0]?.[0] as InspectionCommand
+  expect(command).not.toHaveProperty('expectedTaskContext')
+  expectUnknown(command)
+  api.entryOperation.mockResolvedValueOnce(inspectionReceipt(command))
+  await click('查询原操作')
+  expect(saved()).toEqual([])
+  expect(view.emitted('adopted')).toEqual([['QC-D', 'WO-A', null]])
+})
+
+it('作用域各段为空时，提交和查询均保留待确认原件', async () => {
+  await open()
+  await previewInspection(mappedTask())
+  api.entry.mockRejectedValueOnce(failure(503, 'OPERATIONS_OUTCOME_UNKNOWN'))
+  await click('采用计划并保存待检记录')
+  const [original] = saved()
+  const context = { environmentId: '', tenantId: '', actorId: '', evidenceMode: '', catalog: 3 }
+  api.context.mockResolvedValueOnce(ok(context))
+  await click('刷新质量目录')
+  await previewInspection(mappedTask())
+  await click('采用计划并保存待检记录')
+  expect(api.entry).toHaveBeenCalledTimes(1)
+  expect(saved()).toEqual([original])
+
+  // 模拟旧客户端已按空段拼接保存的待确认记录，再从页面刷新上下文。
+  const old = { ...original, scope: '///' }
+  sessionStorage.setItem('cp6-quality-policy-originals-v1', JSON.stringify([old]))
+  const recovery = useQualityPolicyRecovery()
+  recovery.configure(context)
+  await recovery.recover(old, false)
+  api.context.mockResolvedValueOnce(ok(context))
+  await click('刷新质量目录')
+  expect(buttons().some(b => b.text() === '查询原操作')).toBe(false)
+  expect(api.entryOperation).not.toHaveBeenCalled()
+  expect(saved()).toEqual([old])
 })
 
 it('质检录入折叠并重开面板后，旧回执清除新面板的原键并保留新输入', async () => {

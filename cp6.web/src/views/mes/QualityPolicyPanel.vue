@@ -82,7 +82,7 @@
       <span v-if="preview">{{ preview.resolution.reason ? explain(preview.resolution.reason) : tr(preview.resolution.mode) }}</span>
       <button v-if="preview?.resolution.mode==='REQUIRED'" :disabled="recovery.busy.value" @click="adopt">{{ tr('采用计划并保存待检记录') }}</button>
     </div>
-    <table v-if="preview?.taskContext">
+    <table v-if="previewTaskBasis && preview?.taskContext">
       <caption>{{ tr('检验总体') }} {{ preview.taskContext.populationQuantity }} · {{ tr('来源分段') }} {{ preview.taskContext.mapping.partKey }} · {{ tr('任务族目录版本') }} {{ preview.taskContext.directoryRevision }}</caption>
       <thead><tr><th>{{ tr('叶内拟用范围') }}</th><th>{{ tr('永久坐标范围') }}</th></tr></thead>
       <tbody><tr><td>{{ formatRanges(preview.taskContext.localRanges) }}</td><td>{{ formatRanges(preview.taskContext.canonicalRanges) }}</td></tr></tbody>
@@ -98,7 +98,7 @@ import { qualityApi, type QualityView } from '@/api/mes/qualitySpecification'
 import { baselineApi, type BaselineView } from '@/api/plm/engineeringBaselines'
 import { uomApi, type UomVersion } from '@/api/erp/uomProfiles'
 import { policyApi, type PolicyContext, type PolicyKind, type PolicyMode, type PolicyView, type PolicyInput, type PolicyCommand, type SourceOption, type Preview, type Binding } from '@/api/mes/qualityPolicy'
-import { policyError, policyUuid, taskBasis, useQualityPolicyRecovery } from '@/auth/qualityPolicyRecovery'
+import { equalRef, policyError, policyUuid, taskBasis, useQualityPolicyRecovery } from '@/auth/qualityPolicyRecovery'
 import type { QualityInspectionDto } from '@/types/mes/mes'
 const props=defineProps<{ inspection: QualityInspectionDto }>()
 const emit=defineEmits<{ adopted:[inspectionNo:string,workOrderNo:string,previousNo:string|null] }>()
@@ -148,6 +148,7 @@ const states:Record<string,string>={ DRAFT:'草稿',IN_REVIEW:'评审中',RETURN
 const stateLabel=(s:string)=>tr(states[s] || s)
 const context=ref<PolicyContext>(),specs=ref<QualityView[]>([]),specIndex=ref(-1),options=ref<SourceOption[]>([]),rows=ref<PolicyView[]>([]),baselines=ref<BaselineView[]>([])
 const selectedSpec=computed(()=>specs.value[specIndex.value]),selected=ref<PolicyView>(),previous=ref<PolicyView>(),preview=ref<Preview>(),issue=ref('')
+const previewTaskBasis = computed(() => taskBasis(preview.value?.taskContext))
 const units=ref<UomVersion[]>([]),unitIndex=ref(-1),purpose=ref(''),from=ref(''),until=ref('')
 const kind=ref<PolicyKind>('PLAN'),mode=ref<PolicyMode>('REQUIRED'),name=ref(''),reason=ref(''),technicalKey=ref(''),termIndex=ref(-1),linkIndex=ref(-1),editor=ref(false),objectId=ref('')
 const editable=computed(()=>!selected.value || ['DRAFT','RETURNED'].includes(selected.value.original.state))
@@ -246,18 +247,18 @@ async function validateSaved(){
   if(!selectedRef)return
   invalidate('validate/'+policyUuid(selectedRef.id))
   await read(()=>policyApi.validate(selectedRef.id,selectedRef.version),v=>{
-    if(!v?.reference || policyUuid(v.reference.id)!==policyUuid(selectedRef.id) || v.reference.version!==selectedRef.version ||
-      v.reference.revision!==selectedRef.revision || v.reference.digest!==selectedRef.digest)throw Error('QAP_RESPONSE_MISMATCH')
+    if(!equalRef(v?.reference,selectedRef))throw Error('QAP_RESPONSE_MISMATCH')
     issue.value=v.complete?'QAP_SAVED_VALID':v.reason || 'QAP_INPUT_INVALID'
   })
 }
 async function adopt(){
   const p=preview.value;if(!p?.resolution.policy)return
+  const mapped = p.taskContext != null || p.contextStamp !== undefined
+  if(mapped && !p.contextStamp){issue.value='EFFECT_MAPPING_UNAVAILABLE';return}
   const body={ inspection:JSON.parse(JSON.stringify(props.inspection)) as QualityInspectionDto, inspectionNo:props.inspection.inspectionNo || null,
     expectedSource:p.sourceRevision,expectedCatalog:p.resolution.catalog,policy:p.resolution.policy,
-    ...(p.taskContext ? { expectedTaskContext:p.contextStamp } : {}) }
-  if(p.taskContext && !p.contextStamp){issue.value='EFFECT_MAPPING_UNAVAILABLE';return}
-  const result=await recovery.submit({type:'inspection',workOrderId:p.workOrderId,taskBasis:p.taskContext ? taskBasis(p.taskContext) : undefined,
+    ...(mapped ? { expectedTaskContext:p.contextStamp } : {}) }
+  const result=await recovery.submit({type:'inspection',workOrderId:p.workOrderId,taskBasis:previewTaskBasis.value,
     directory:p.taskContext ? {revision:p.taskContext.directoryRevision,digest:p.taskContext.directoryDigest} : undefined,
     command:{...body,operationId:recovery.operation(body)}})
   if(result && 'inspectionNo' in result)emit('adopted',result.inspectionNo,body.inspection.workOrderNo,body.inspectionNo)

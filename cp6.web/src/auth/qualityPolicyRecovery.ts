@@ -1,34 +1,100 @@
 import { computed, ref, shallowRef } from 'vue'
 import { identityStamp, QUALITY_POLICY_RECOVERY_KEY as storageKey } from './identity'
-import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyReceipt, type InspectionReceipt, type TaskContext } from '@/api/mes/qualityPolicy'
+import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyRef, type PolicyReceipt,
+  type InspectionReceipt, type TaskContext, type TaskRange } from '@/api/mes/qualityPolicy'
 
 type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string; taskBasis?: string;
   directory?: { revision: number; digest: string } }
-export function taskBasis(t: TaskContext) {
-  const { source, domain, stage } = t.mapping
-  return JSON.stringify([source.producer,source.sourceKind,source.documentId,source.lineId,source.executionKey,source.sourceVersion,
-    stage,domain.owner,policyUuid(domain.id) || domain.id,domain.version,domain.digest,t.mapping.partKey,t.mapping.revision,t.populationQuantity,t.populationRanges.map(r=>[r.from,r.to]),
-    t.localRanges.map(r=>[r.from,r.to]),t.canonicalRanges.map(r=>[r.from,r.to]),t.familyId])
+type InspectionIntent = Extract<Intent, { type: 'inspection' }>
+
+function own<T extends object, K extends keyof T>(value: T | null | undefined, key: K): T[K] | undefined {
+  return value != null && Object.hasOwn(value, key) ? value[key] : undefined
 }
-function matchesTask(intent: Extract<Intent,{ type: 'inspection' }>, result?: TaskContext) {
-  const before = intent.directory
-  if (!before || !result || taskBasis(result) !== intent.taskBasis) return false
+const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const isDigest = (value: unknown) => nonEmpty(value) && /^[a-f0-9]{64}$/.test(value)
+function hasStrings<T extends object>(value: T | null | undefined, ...keys: (keyof T)[]): value is T {
+  return keys.every(key => nonEmpty(own(value, key)))
+}
+
+function rangeBasis(ranges: TaskRange[] | undefined) {
+  if (!Array.isArray(ranges)) return
+  const pairs: [string, string][] = []
+  for (const [index, range] of ranges.entries()) {
+    if (!Object.hasOwn(ranges, index) || !hasStrings(range, 'from', 'to')) return
+    pairs.push([range.from, range.to])
+  }
+  return pairs
+}
+
+export function taskBasis(t?: TaskContext | null) {
+  const mapping = own(t, 'mapping')
+  const source = own(mapping, 'source'), domain = own(mapping, 'domain')
+  if (!hasStrings(t, 'populationQuantity', 'familyId', 'directoryDigest') || !finite(own(t, 'directoryRevision')) ||
+      !hasStrings(mapping, 'partKey', 'stage') || !finite(own(mapping, 'revision')) ||
+      !hasStrings(source, 'producer', 'sourceKind', 'documentId', 'lineId', 'executionKey', 'sourceVersion') ||
+      !hasStrings(domain, 'owner', 'id', 'version', 'digest')) return
+  const population = rangeBasis(own(t, 'populationRanges'))
+  const local = rangeBasis(own(t, 'localRanges')), canonical = rangeBasis(own(t, 'canonicalRanges'))
+  if (!population || !local || !canonical) return
+  // 保持完整原件的序列化格式，旧记录只有与已核对的完整原件逐值相同才可恢复。
+  const { stage, partKey, revision } = mapping
+  return JSON.stringify([source.producer,source.sourceKind,source.documentId,source.lineId,source.executionKey,source.sourceVersion,
+    stage,domain.owner,policyUuid(domain.id) || domain.id,domain.version,domain.digest,partKey,revision,t.populationQuantity,
+    population,local,canonical,t.familyId])
+}
+function matchesTask(intent: InspectionIntent, result?: TaskContext) {
+  const before = own(intent, 'directory'), received = taskBasis(result)
+  if (!result || !received || received !== own(intent, 'taskBasis') ||
+      !hasStrings(before, 'digest') || !finite(own(before, 'revision'))) return false
   // 本命令只可能登记一个逻辑族。同修订必须是同原件，新登记只能推进一个修订。
   if (result.directoryRevision === before.revision) return result.directoryDigest === before.digest
-  return result.directoryRevision === before.revision + 1 && /^[a-f0-9]{64}$/.test(result.directoryDigest)
+  return result.directoryRevision === before.revision + 1 && isDigest(result.directoryDigest)
 }
 type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent; attempt?: string }
-export const policyUuid = (value: string) => {
-  const raw = String(value ?? '').trim()
+export const policyUuid = (value: unknown) => {
+  if (typeof value !== 'string') return ''
+  const raw = value.trim()
   const plain = raw.match(/^\{([^{}]+)\}$|^\(([^()]+)\)$/)
   const id = (plain?.[1] || plain?.[2] || raw).toLowerCase()
   if (/^[0-9a-f]{32}$/.test(id)) return id
   return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id.replaceAll('-', '') : ''
 }
-const equalId = (a: string, b: string) => !!policyUuid(a) && policyUuid(a) === policyUuid(b)
-const scopeId = (s: PolicyContext) => [s.environmentId, s.tenantId, s.actorId].map(policyUuid).join('/') + '/' + s.evidenceMode
-const equalRef = (a: { id: string; version: number; revision: number; digest: string }, b: typeof a) =>
-  !!a && !!b && equalId(a.id, b.id) && a.version === b.version && a.revision === b.revision && a.digest === b.digest
+function equalId(a: unknown, b: unknown) {
+  const id = policyUuid(a)
+  return id !== '' && id === policyUuid(b)
+}
+function scopeId(s: PolicyContext) {
+  const ids = [own(s, 'environmentId'), own(s, 'tenantId'), own(s, 'actorId')].map(policyUuid)
+  const mode = own(s, 'evidenceMode')
+  return ids.every(Boolean) && nonEmpty(mode) ? [...ids, mode].join('/') : ''
+}
+function completeRef(r?: PolicyRef | null): r is PolicyRef {
+  return hasStrings(r, 'id', 'digest') && finite(own(r, 'version')) && finite(own(r, 'revision'))
+}
+export function equalRef(a?: PolicyRef | null, b?: PolicyRef | null) {
+  return completeRef(a) && completeRef(b) && equalId(a.id, b.id) &&
+    a.version === b.version && a.revision === b.revision && a.digest === b.digest
+}
+function matchesPolicy(c: PolicyCommand, r?: PolicyReceipt) {
+  const reference = own(r, 'reference'), action = own(c, 'action')
+  return equalId(own(r, 'operationId'), own(c, 'operationId')) && completeRef(reference) &&
+    equalId(reference.id, own(c, 'objectId')) && reference.version === own(c, 'version') && isDigest(reference.digest) &&
+    nonEmpty(action) && action === own(r, 'action') && hasStrings(r, 'state') && finite(own(r, 'catalog'))
+}
+function matchesInspection(intent: InspectionIntent, r?: InspectionReceipt) {
+  const c = intent.command, resolution = own(r, 'resolution')
+  const number = own(r, 'inspectionNo'), sourceRevision = own(r, 'sourceRevision'), catalog = own(resolution, 'catalog')
+  if (!equalId(own(r, 'operationId'), own(c, 'operationId')) || !equalId(own(r, 'workOrderId'), own(intent, 'workOrderId')) ||
+      !nonEmpty(number) || (c.inspectionNo && number !== c.inspectionNo) ||
+      !finite(sourceRevision) || sourceRevision !== own(c, 'expectedSource') ||
+      own(resolution, 'mode') !== 'REQUIRED' || !finite(catalog) || catalog !== own(c, 'expectedCatalog') ||
+      !equalRef(own(resolution, 'policy'), own(c, 'policy'))) return false
+  if (c.expectedTaskContext === undefined && intent.directory === undefined && intent.taskBasis === undefined)
+    return r?.submittedContext === undefined && r?.taskContext === undefined
+  const expected = own(c, 'expectedTaskContext')
+  return nonEmpty(expected) && own(r, 'submittedContext') === expected && matchesTask(intent, own(r, 'taskContext'))
+}
 const savedRecords = shallowRef<Saved[]>([])
 function refresh() {
   let values: Saved[] = []
@@ -62,7 +128,7 @@ export function policyError(e: unknown): string {
 }
 export function useQualityPolicyRecovery() {
   const error = ref(''), busy = ref(false), scope = ref('')
-  const pending = computed(() => savedRecords.value.filter(v => v.scope === scope.value && v.stamp === identityStamp()))
+  const pending = computed(() => scope.value ? savedRecords.value.filter(v => v.scope === scope.value && v.stamp === identityStamp()) : [])
   let epoch = 0, channel = '', draftBody = '', draftKey = ''
   function replaceDraft(next: string) {
     channel = next; epoch++; draftBody = ''; draftKey = ''; error.value = ''; busy.value = false
@@ -77,7 +143,7 @@ export function useQualityPolicyRecovery() {
     return draftKey
   }
   async function execute(s: Saved, lookup: boolean, expected: Saved | null) {
-    if (s.stamp !== identityStamp() || s.scope !== scope.value || busy.value) return
+    if (!scope.value || s.stamp !== identityStamp() || s.scope !== scope.value || busy.value) return
     const token = capture(), intent = s.intent
     const active: Saved = { ...s, retry: lookup && s.retry, attempt: crypto.randomUUID() }
     if (!persist(active, expected)) return
@@ -87,16 +153,12 @@ export function useQualityPolicyRecovery() {
       if (intent.type === 'policy') {
         const c = intent.command
         const r = (await (lookup ? policyApi.operation(c) : policyApi.save(c))).data
-        if (!equalId(r?.operationId, c.operationId) || !equalId(r?.reference?.id, c.objectId) || r.reference.version !== c.version ||
-            r.action !== c.action || !/^[a-f0-9]{64}$/.test(r.reference.digest)) throw Error('QAP_RESPONSE_MISMATCH')
+        if (!matchesPolicy(c, r)) throw Error('QAP_RESPONSE_MISMATCH')
         receipt = r
       } else {
         const c = intent.command
         const r = (await (lookup ? policyApi.entryOperation(c) : policyApi.entry(c))).data
-        if (!equalId(r?.operationId, c.operationId) || !equalId(r?.workOrderId, intent.workOrderId) || !r.inspectionNo ||
-            c.inspectionNo && r.inspectionNo !== c.inspectionNo || r.sourceRevision !== c.expectedSource ||
-            r.submittedContext !== c.expectedTaskContext || c.expectedTaskContext && !matchesTask(intent,r.taskContext) ||
-            !r.resolution?.policy || !equalRef(r.resolution.policy, c.policy)) throw Error('QAP_RESPONSE_MISMATCH')
+        if (!matchesInspection(intent, r)) throw Error('QAP_RESPONSE_MISMATCH')
         receipt = r
       }
       if (!persist(active, active, true)) return
