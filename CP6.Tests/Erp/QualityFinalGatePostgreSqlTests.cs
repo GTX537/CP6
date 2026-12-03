@@ -94,6 +94,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static QualityFamilyHeadV1 Reinspection(string id,QualityRangeV1[] ranges,EngineeringSourceRefV1 cause) =>
         new(id,1,null,"OPEN",ranges,cause,null,[new(id,"REINSPECTION","OPEN",ranges,cause,null,[])]);
 
+    [CurrentPermissionPostgresFact]
+    public async Task QualityFinal_prerequisite_product_menu_preserves_prior_Owner_at_preferred_id()
+    {
+        await using var h=await SeedPolicy();
+        await EngineeringAction(h,"pub-role-perm","edit");
+        var occupied=await h.Db.Sys_Menus.AsNoTracking().SingleAsync(m=>m.MenuId==9144);
+        Assert.Equal("pub-role-perm",occupied.MenuKey);
+        await GrantProductIdentity(h);
+        var product=await h.Db.Sys_Menus.AsNoTracking().SingleAsync(m=>m.MenuKey=="erp-product");
+        Assert.NotEqual(occupied.MenuId,product.MenuId);
+        Assert.Equal(occupied.MenuKey,await h.Db.Sys_Menus.Where(m=>m.MenuId==occupied.MenuId)
+            .Select(m=>m.MenuKey).SingleAsync());
+        Assert.True(await h.Db.Sys_RoleActions.AnyAsync(a=>a.RoleId==72 && a.MenuId==product.MenuId && a.ActionCode=="query"));
+    }
+
     [Fact]
     public void QualityFinal_transfer_keeps_original_obligation_and_covers_every_coordinate()
     {

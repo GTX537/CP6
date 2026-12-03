@@ -25,7 +25,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static async Task GrantProductIdentity(Harness h)
     {
         var menu = await h.Db.Sys_Menus.SingleOrDefaultAsync(x => x.MenuKey == "erp-product");
-        if (menu == null) { menu = new() { MenuId = 9144, MenuKey = "erp-product", MenuName = "Product" }; h.Db.Sys_Menus.Add(menu); }
+        if (menu == null)
+        {
+            // 其它 Owner 可先占用惯用测试编号，按实际业务菜单键授予权限。
+            const int preferred = 9144;
+            var id = await h.Db.Sys_Menus.AnyAsync(m => m.MenuId == preferred)
+                ? checked(await h.Db.Sys_Menus.MaxAsync(m => m.MenuId) + 1) : preferred;
+            menu = new() { MenuId = id, MenuKey = "erp-product", MenuName = "Product" };
+            h.Db.Sys_Menus.Add(menu);
+        }
         if (!await h.Db.Sys_MenuActions.AnyAsync(x => x.MenuId == menu.MenuId && x.ActionCode == "query"))
             h.Db.Sys_MenuActions.Add(new() { MenuId = menu.MenuId, ActionCode = "query", ActionName = "Query" });
         h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu.MenuId, ActionCode = "query" });

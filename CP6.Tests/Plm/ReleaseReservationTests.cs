@@ -17,7 +17,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Wp0533_prepare_without_original_intent_never_reserves_and_HTTP_requires_current_read()
     {
-        await using var h = await Seed();
+        // 本用例对整库断言零预留，独立库保留这条断言并隔开其它场景的真实预留。
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
         await RegisterScope(h);
         await EngineeringAction(h, ReleaseUsePolicy.Resource, "query");
         var settings = await DocumentHostSettings(new ContentStore());
