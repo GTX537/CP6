@@ -43,7 +43,16 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
     private async Task Visible(OperationsAccessV1 a,Store s,Store.Document d,CancellationToken ct)
     {
         if(d.Kind is "order" or "order-revision")
-        {await Visible(a,await s.Observation(d.ScopeKey,ct),d.CreatorId,d.DepartmentId,ct,selectedLocations:OrderLocations(Store.Decode<RepOrderV1>(d.Body).Input));return;}
+        {
+            var order=Store.Decode<RepOrderV1>(d.Body);
+            await Visible(a,await s.Observation(d.ScopeKey,ct),d.CreatorId,d.DepartmentId,ct,selectedLocations:OrderLocations(order.Input));
+            if(StockTerminal(d))
+            {
+                var registration=await Registration(s,Id(order.Ref),ct);
+                await Transfer.RequireOriginalRead(a,registration.DispatchKey,order.StockReceiptRefs.Select(ToStock).ToArray(),ct);
+            }
+            return;
+        }
         if(d.Kind is "prepare" or "prepare-registration")
         {
             var order=d.Kind=="prepare"?Store.Decode<RepPrepareV1>(d.Body).OrderRef:Store.Decode<RepPrepareRegistrationV1>(d.Body).OrderRef;
@@ -99,8 +108,10 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
         {
             await Lease(a,t);var s=Persistence;
             if(original!=null)
-            {Replayed=true;if(original.Action!=action||original.InputDigest!=digest)throw Error("REP_COMMAND_CONFLICT",409);
-             var saved=await s.Read(original.ResultId,null,t);await Visible(a,s,saved,t);return a.ProjectReplenishResult(Store.Decode<T>(original.Body));}
+            {Replayed=true;var saved=await s.Read(original.ResultId,null,t);
+             if(StockTerminal(saved))await Opaque(()=>DiscloseStockCommand(s,a,original,t));
+             if(original.Action!=action||original.InputDigest!=digest)throw Error("REP_COMMAND_CONFLICT",409);
+             await Visible(a,s,saved,t);return a.ProjectReplenishResult(Store.Decode<T>(original.Body));}
             var (id,result)=await body(a,s,t);await s.SaveCommand(a.ActorId,meta.CommandKey,action,digest,id,result!,t);return a.ProjectReplenishResult(result);
         },ct,actionAtFence:async t=>
         {var s=Persistence;await s.Fence(true,t);var actor=await owner.CurrentSubjectAsync(t);
@@ -245,12 +256,30 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
                 """,t);return(batchId,result);
         },ct);
     }
-    public Task<RepOperationV1> OperationAsync(string key,CancellationToken ct=default)
+    public async Task<RepOperationV1> OperationAsync(string key,CancellationToken ct=default)
     {
-        Key(key);return Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
-        {await Lease(a,t);var s=Persistence;await s.Fence(false,t);var command=await s.Command(a.ActorId,key,t);
-         if(command==null)return new RepOperationV1(key,"UNKNOWN",null);var doc=await s.Read(command.ResultId,null,t);await Visible(a,s,doc,t);
+        Key(key);var registered=false;
+        Task<RepOperationV1> Read()=>Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
+        {await Lease(a,t);var s=Persistence;await s.Fence(false,t);
+         registered=await StockDomain(t);
+         if(registered && !await a.ReplenishPlanningLocations().AnyAsync(t))throw Hidden();
+         var command=await s.Command(a.ActorId,key,t);
+         if(command==null)return registered?throw Hidden():new RepOperationV1(key,"UNKNOWN",null);
+         var doc=await s.Read(command.ResultId,null,t);
+         if(StockTerminal(doc))return new RepOperationV1(key,"COMMITTED",await DiscloseStockCommand(s,a,command,t));
+         await Visible(a,s,doc,t);
          object result=doc.Kind is "order" or "order-revision"?a.ProjectReplenishResult(Store.Decode<RepOrderV1>(command.Body)):JsonSerializer.Deserialize<JsonElement>(command.Body);
          return new RepOperationV1(key,"COMMITTED",result);},ct);
+        try{return await Read();}
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException error) when(Invisible(error))
+        {
+            if(registered || await StockDomain(ct))throw Hidden();
+            throw;
+        }
+        catch(CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 error) when(error.Message is "SCOPE_MAPPING_DISABLED" or "SCOPE_MAPPING_REQUIRED")
+        {
+            if(registered || await StockDomain(ct))throw Hidden();
+            throw;
+        }
     }
 }

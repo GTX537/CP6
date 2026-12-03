@@ -39,6 +39,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         catalog.RegisterFields("wms-rma", [new("CustomerName","CustomerName"),new("OperatorCd","OperatorCd"),new("Remarks","Remarks"),new("ReturnReason","ReturnReason")]);
         catalog.RegisterScope("erp-business-partner", "Partner", [1,2,3,4,5], 1);
         catalog.RegisterFields("erp-business-partner", [new("BpName","Name")]);
+        catalog.RegisterScope("wms-stock","库存",[1,2,3,4,5],1); catalog.RegisterFields("wms-stock",[new("UnitPrice","单价")]);
         catalog.RegisterScope("wms-inbound-receipt","Receipt",[1,2,3,4,5],5);
         catalog.RegisterFields("wms-inbound-receipt",[new("UnitPrice","UnitPrice")]);
         foreach (var key in new[] { "file-content", "plm-engineering-product", "plm-engineering-revision" })

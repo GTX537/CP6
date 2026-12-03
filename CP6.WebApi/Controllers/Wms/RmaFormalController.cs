@@ -31,7 +31,15 @@ public sealed class RmaFormalResultAttribute : ActionFilterAttribute
         { context.Result = Problem(400, "VALIDATION_FAILED", correlation, http.TraceIdentifier, queryPath, existingCommercial); return; }
         var result = await next();
         if (result.Exception is OrderPriceCorrectionException error)
-        { result.Result = Problem(error.Status, error.Message, correlation, http.TraceIdentifier, queryPath, existingCommercial); result.ExceptionHandled = true; }
+        {
+            if(error.Status==404 && error.Message=="STOCK_ORIGINAL_NOT_FOUND")
+            {
+                http.Response.Headers["X-Correlation-Id"]=correlation;
+                result.Result=new ObjectResult(new {status=404,code=error.Message,title=error.Message,detail=error.Message}) {StatusCode=404};
+            }
+            else result.Result = Problem(error.Status, error.Message, correlation, http.TraceIdentifier, queryPath, existingCommercial);
+            result.ExceptionHandled = true;
+        }
         else if (result.Exception is ScopeAuthorizationExceptionV1 scope)
         { result.Result = Problem(scope.Status, scope.Message, correlation, http.TraceIdentifier, queryPath, existingCommercial); result.ExceptionHandled = true; }
     }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Wms.RmaFormalStoreV1;
@@ -69,6 +70,11 @@ internal sealed class StockRmaPostingV1(CP6Context db, StockMovementService stoc
     {
         var previous = await Query(plan.Id,ct);
         if (previous != null) throw Error("STOCK_EXECUTION_ALREADY_TERMINAL",409);
+        var received = plan.Lines.Any(item => item.Source.RootMap.Length == 0)
+            ? StockReceivedIdentitiesV1.FromReceipt(db.CurrentTenantId, plan)
+            : null;
+        if (received == null && plan.Preparation.ExecutionManifest.PostingKind != "RETURN")
+            throw Error("STOCK_RECEIPT_MANIFEST_MISMATCH");
         using var inheritance = stock.InheritTransactions(access);
         var movements = new List<Guid>(); var roots = new List<ReturnStockRootV1>();
         foreach (var item in plan.Lines)
@@ -83,11 +89,19 @@ internal sealed class StockRmaPostingV1(CP6Context db, StockMovementService stoc
             var spans = source.RootMap.Length == 0 ? new[] { new ReturnStockSpanV1(Guid.NewGuid(),"0",line.Input.Quantity.Value) } : item.Spans;
             foreach (var group in spans.GroupBy(x => x.RootId)) roots.Add(new(line.Input.LineId.ToString(),group.Key,Ranges.Text(group.Sum(x => Number(x.To)-Number(x.From)))));
             for (var i = 0; i < spans.Length; i++)
+            {
+                var span = spans[i];
+                // 原根退回只记录本次移动；新来源根同时固定出生时的原清单、货主、用途和位置。
+                var body = received == null
+                    ? Encode(new { Span = span, source.Dimensions, source.Reference, source.OriginalMovementRef, PhysicalLine = line.Reference, NativeMovementId = txn.Id })
+                    : Encode(new { Span = span, source.Dimensions, source.Reference, source.OriginalMovementRef, PhysicalLine = line.Reference, NativeMovementId = txn.Id,
+                        ReceivedIdentity = received[line.Input.LineId] });
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO cp6_stock_return_v1.root_receipts(tenant_id,root_id,plan_id,line_key,ordinal,range_from,range_to,movement_id,body)
                     VALUES({db.CurrentTenantId},{spans[i].RootId},{plan.Id},{line.Input.LineId.ToString()},{i},{Number(spans[i].From)},{Number(spans[i].To)},{txn.Id},
-                      {Encode(new { Span = spans[i],source.Dimensions,source.Reference,source.OriginalMovementRef,PhysicalLine = line.Reference,NativeMovementId = txn.Id })})
+                      {body})
                     """,ct);
+            }
         }
         var ledger = await StockMovementSequenceV1.Entries(db,movements.ToArray(),ct);
         var pools = await Pools(plan.Lines,ct); var id = Guid.NewGuid();

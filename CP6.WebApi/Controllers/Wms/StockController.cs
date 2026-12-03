@@ -31,6 +31,11 @@ public class StockController : ControllerBase
     private StockOperationsService Reads=>_reads??throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     private string? CurrentUser => User?.Identity?.Name;
 
+    [HttpGet("profile/v1/orders/{orderId:guid}/operations/{operation:guid}")]
+    public Task<CP6.Core.Services.Wms.StockKernel.StockMoveReceiptV1> ProfileOriginal(Guid orderId,Guid operation,
+        [FromServices] CP6.Core.Services.Wms.Replenish.ReplenishPlanningOwnerV1 planning,CancellationToken ct)=>
+        planning.StockReceiptAsync(orderId,operation,ct);
+
     private IStockOriginalOperationsV1 Original=>_mover as IStockOriginalOperationsV1
         ??throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
 

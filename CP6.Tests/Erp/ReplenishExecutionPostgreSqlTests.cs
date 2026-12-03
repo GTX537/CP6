@@ -20,18 +20,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var catalog=new AuthorizationCatalogStoreV1();
         catalog.RegisterScope("wms-replenish","Replenishment",[1,2,3,4,5],1);
         catalog.RegisterFields("wms-replenish",[new("OperatorCd","OperatorCd"),new("Remarks","Remarks")]);
+        catalog.RegisterScope("wms-stock","库存",[1,2,3,4,5],1);catalog.RegisterFields("wms-stock",[new("UnitPrice","单价")]);
         catalog.RegisterScope("wms-transfer-request","调拨请求",[1,2,3,4,5],5);catalog.RegisterFields("wms-transfer-request",[]);catalog.Seal();
         return new(h.Db,new OperationsHttp{HttpContext=h.Http},_=>Task.FromResult(h.User),catalog.Capture);
     }
     private sealed record RepExecutionFixture(ReplenishPlanningOwnerV1 Owner,ReplenishPlanningOwnerV1 Reviewer,Harness ReviewerHarness,RepObservationV1 Observation,StockOpeningV1 Opening);
-    private async Task<RepExecutionFixture> RepExecutionSetup(Harness h)
+    private async Task<RepExecutionFixture> RepExecutionSetup(Harness h,Func<StockOpeningV1,StockOpeningV1>? configure=null)
     {
         var planning=await RepSetup(h);await DraftActions(h);
+        await GrantAllocationStockQuery(h);
         foreach(var action in new[]{"query","approve","prepare","execute","close-stage"})await EngineeringAction(h,"wms-transfer-request",action);
         h.Db.Sys_RoleDataScopes.Add(new(){RoleId=72,ResourceKey="wms-transfer-request",ScopeType=5});
         var user=new Sys_User{UserName="rep-reviewer",Password=new BCryptPasswordHasher(4).Hash("Price1!Password"),RoleId=72};h.Db.Sys_Users.Add(user);await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
         var reviewer=h with{User=user.Id,Http=new DefaultHttpContext{User=CurrentPermissionContextTests.Principal(user.Id,h.Tenant)}};
         var owner=RepOwner(h,RepExecutionAuthority(h));var opening=StockOpening(planning.Observation);
+        if(configure!=null)opening=configure(opening);
         await owner.OpenSimulatedStockAsync(new(planning.Observation.Scope,opening,"SIM-DEVICE"));
         await using var tx=await h.Db.Database.BeginTransactionAsync();var current=await new ReplenishPlanningStoreV1(h.Db,ScopeFence(h).EnvironmentId).Observation(Hash(planning.Observation.Scope),default);await tx.CommitAsync();
         return new(owner,RepOwner(reviewer,RepExecutionAuthority(reviewer)),reviewer,current,opening);

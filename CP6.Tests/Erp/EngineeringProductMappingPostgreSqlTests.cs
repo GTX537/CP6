@@ -32,7 +32,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var menu = await h.Db.Sys_Menus.SingleOrDefaultAsync(row => row.MenuKey == menuKey);
         if (menu == null)
         {
-            var id = menuKey == "space-site" ? 9151 : 9144;
+            var id = menuKey switch
+            {
+                "space-site" => 9151,
+                "wms-inbound-receipt" => 406,
+                _ => 9144
+            };
             // Related Owner suites share the fixture database. A different menu already using
             // the preferred fixture id must not prevent genuine cross-feature verification.
             if (await h.Db.Sys_Menus.AnyAsync(m => m.MenuId == id)) id = checked(await h.Db.Sys_Menus.MaxAsync(m => m.MenuId) + 1);
