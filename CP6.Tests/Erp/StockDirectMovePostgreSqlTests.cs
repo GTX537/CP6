@@ -4,6 +4,10 @@ using CP6.Core.Services.Wms.Replenish;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
+using System.Data;
+using System.Data.Common;
 using K=CP6.Core.Services.Wms.StockKernel.StockDirectMoveValuesV1;
 namespace CP6.Tests.Erp;
 
@@ -118,5 +122,327 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {try{await StockTransaction(fixture,actor,(k,t)=>k.Move(command,t));return true;}catch(OrderPriceCorrectionException e)when(e.Message=="STOCK_CAPACITY_INSUFFICIENT"){return false;}}
         Assert.Single(await Task.WhenAll(Move(f,h,first),Move(pf,peer,second)),x=>x);
         Assert.Equal("2.00000000",await h.Db.Database.SqlQuery<string>($"SELECT occupied::text AS \"Value\" FROM cp6_stock_move_v1.capacities WHERE tenant_id={h.Tenant} AND id={K.Key(opening.Capacities[2].DomainRef)}").SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_two_products_in_different_pools_compete_for_one_location_metric()
+    {
+        await using var h = await Seed();
+        var fixture = await RepSetup(h);
+        await DraftActions(h);
+        var opening = StockOpening(fixture.Observation, limit: "10", claim: false);
+        var otherProduct = new StockProductMapV1(StockRef("SIMULATED-PRODUCT", "second-product"), "SIM-Q");
+        var otherRoot = opening.Roots[1];
+        opening = opening with
+        {
+            Products = [.. opening.Products, otherProduct],
+            Locations = opening.Locations.Select(l => l with { ProductCodes = ["SIM-P", "SIM-Q"] }).ToArray(),
+            Roots =
+            [
+                opening.Roots[0] with { Quantity = "10", Slices = [new("0", "10", opening.Locations[0].Ref)] },
+                otherRoot with { Dimension = otherRoot.Dimension with { ProductRef = otherProduct.Ref },
+                    Quantity = "10", Slices = [new("0", "10", opening.Locations[1].Ref)] }
+            ]
+        };
+        await OpenStock(fixture, h, opening);
+        var first = StockMove(opening, to: "10");
+        var second = StockMove(opening) with
+        {
+            SourceLocationRef = opening.Locations[1].Ref,
+            Spans = [new(otherRoot.Ref, "0", "10")]
+        };
+        await using var peerDb = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        var peer = h with { Db = peerDb };
+        var peerFixture = fixture with { Authority = RepAuthority(peer) };
+        async Task<bool> TryMove(RepFixture f, Harness actor, StockMoveInputV1 command)
+        {
+            try
+            {
+                await StockTransaction(f, actor, (k, ct) => k.Move(command, ct));
+                return true;
+            }
+            catch (OrderPriceCorrectionException error) when (error.Message == "STOCK_CAPACITY_INSUFFICIENT")
+            {
+                return false;
+            }
+        }
+        var results = await Task.WhenAll(TryMove(fixture, h, first), TryMove(peerFixture, peer, second));
+        Assert.Single(results, posted => posted);
+        var winner = results[0] ? first : second;
+        var loser = results[0] ? second : first;
+        Assert.Equal("POSTED", (await StockTransaction(fixture, h, (k, ct) => k.Original(winner, ct)))?.State);
+        Assert.Null(await StockTransaction(fixture, h, (k, ct) => k.Original(loser, ct)));
+        var shared = await StockTransaction(fixture, h, (k, ct) => k.CapacitySnapshot(opening.Capacities[2].DomainRef, ct));
+        Assert.Equal("10.00000000", shared.Occupied);
+        var unchanged = await StockTransaction(fixture, h, (k, ct) => k.Root(loser.Spans[0].RootRef, ct));
+        Assert.Equal(loser.SourceLocationRef, Assert.Single(unchanged.Slices).LocationRef);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_one_location_cannot_register_independent_heads_for_the_same_metric_uuid()
+    {
+        await using var h = await Seed();
+        var fixture = await RepSetup(h);
+        await DraftActions(h);
+        var opening = StockOpening(fixture.Observation);
+        var uuid = Guid.NewGuid();
+        var metric = StockRef("SIMULATED-METRIC", uuid.ToString("D"));
+        var first = opening.Capacities[2] with { MetricRef = metric };
+        var second = first with
+        {
+            DomainRef = StockRef("SIMULATED-CAPACITY", "second-head"),
+            MetricRef = metric with { Id = uuid.ToString("N").ToUpperInvariant(), Version = "2" }
+        };
+        var target = opening.Locations[2] with { CapacityDomainRefs = [first.DomainRef, second.DomainRef] };
+        opening = opening with
+        {
+            Capacities = [opening.Capacities[0], opening.Capacities[1], first, second],
+            Locations = [opening.Locations[0], opening.Locations[1], target]
+        };
+        var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => OpenStock(fixture, h, opening));
+        Assert.Equal("STOCK_CAPACITY_DOMAIN_AMBIGUOUS", failure.Message);
+        Assert.False(await h.Db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM cp6_stock_move_v1.openings WHERE tenant_id={h.Tenant}) AS "Value"
+            """).SingleAsync());
+        var equivalent = metric with { Id = uuid.ToString("N").ToUpperInvariant() };
+        opening = opening with
+        {
+            Capacities = [opening.Capacities[0], opening.Capacities[1], first],
+            Locations = [opening.Locations[0], opening.Locations[1], target with { CapacityDomainRefs = [first.DomainRef] }],
+            Roots = opening.Roots.Select(root => root with
+                { Rates = [.. root.Rates, root.Rates[0] with { MetricRef = equivalent }] }).ToArray()
+        };
+        await OpenStock(fixture, h, opening);
+        Assert.Equal("POSTED", (await StockTransaction(fixture, h, (k, t) => k.Move(StockMove(opening), t))).State);
+    }
+
+    private sealed class CapacityLockProbe : DbCommandInterceptor
+    {
+        internal List<DbTransaction?> Locks { get; } = [];
+        internal List<string> Failures { get; } = [];
+        internal List<Guid> MembershipTransactions { get; } = [];
+        internal Func<Task>? BeforeMembership { get; set; }
+        public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData data,
+            CancellationToken ct = default)
+        {
+            if (data.Exception.GetBaseException() is Npgsql.PostgresException failure) Failures.Add(failure.SqlState);
+            return Task.CompletedTask;
+        }
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
+        {
+            if (command.CommandText.Contains("FROM cp6_stock_move_v1.capacities", StringComparison.Ordinal) &&
+                command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal))
+                Locks.Add(command.Transaction);
+            if (BeforeMembership != null && command.CommandText.Contains("FOR SHARE OF l", StringComparison.Ordinal))
+            {
+                MembershipTransactions.Add(data.Context!.Database.CurrentTransaction!.TransactionId);
+                await BeforeMembership();
+            }
+            return result;
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_changed_location_membership_rolls_back_and_recollects_same_rep_command()
+    {
+        var probe = new CapacityLockProbe();
+        await using var h = await Seed(probe);
+        var fixture = await RepExecutionSetup(h);
+        var order = await IssueExecution(fixture);
+        var command = Exec(order);
+        var target = fixture.Opening.Locations[2];
+        var env = ScopeFence(h).EnvironmentId;
+        await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        Task<int> SetMembership(StockLocationV1 value) => peer.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_stock_move_v1.locations SET body={K.Bytes(value)} WHERE tenant_id={h.Tenant}
+                AND environment_id={env} AND id={K.Key(target.Ref)}
+            """);
+        Assert.Equal(1, await SetMembership(target with { ProductCodes = [.. target.ProductCodes, "SIM-RETIRED"] }));
+        probe.BeforeMembership = async () =>
+        {
+            if (probe.MembershipTransactions.Count == 1) Assert.Equal(1, await SetMembership(target));
+        };
+        var result = await fixture.Owner.ExecutionAsync(Guid.Parse(order.Ref.Id), "complete", command);
+        Assert.Equal("MOVED", result.Lifecycle);
+        Assert.Equal(2, probe.MembershipTransactions.Count);
+        Assert.Equal(2, probe.MembershipTransactions.Distinct().Count());
+        Assert.Equal("COMMITTED", (await fixture.Owner.OperationAsync(command.Command.CommandKey)).State);
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_native_deadlock_restarts_real_rep_completion_with_original_key_and_one_receipt()
+    {
+        var probe = new CapacityLockProbe();
+        var hook = new StartWriteHook();
+        await using var h = await Seed(probe, hook);
+        var fixture = await RepExecutionSetup(h);
+        var order = await IssueExecution(fixture);
+        var command = Exec(order);
+        var id = Guid.Parse(order.Ref.Id);
+        using var time = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var updateReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        hook.Before = sql =>
+        {
+            if (sql.CommandText.Contains("UPDATE cp6_stock_move_v1.root_heads", StringComparison.Ordinal))
+                updateReached.TrySetResult();
+            return Task.CompletedTask;
+        };
+        await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        async Task HoldRootThenWait()
+        {
+            await updateReached.Task.WaitAsync(time.Token);
+            await peer.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_stock_move_v1.decisions IN SHARE MODE", time.Token);
+            await peer.Database.CurrentTransaction!.CommitAsync(time.Token);
+        }
+        await using var transaction = await peer.Database.BeginTransactionAsync(time.Token);
+        await peer.Database.ExecuteSqlRawAsync("SET LOCAL deadlock_timeout='10s'", time.Token);
+        await peer.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT root_id FROM cp6_stock_move_v1.root_heads WHERE tenant_id={h.Tenant}
+                AND environment_id={ScopeFence(h).EnvironmentId} AND root_id={K.Key(fixture.Opening.Roots[0].Ref)} FOR UPDATE
+            """, time.Token);
+        var waiting = HoldRootThenWait();
+        try
+        {
+            var committed = await fixture.Owner.ExecutionAsync(id, "complete", command, time.Token);
+            Assert.Equal("MOVED", committed.Lifecycle);
+        }
+        finally
+        {
+            if (!updateReached.Task.IsCompleted) time.Cancel();
+            await waiting;
+        }
+        Assert.Contains("40P01", probe.Failures);
+        Assert.Equal("COMMITTED", (await fixture.Owner.OperationAsync(command.Command.CommandKey)).State);
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_two_location_aliases_acquire_one_capacity_row_in_the_outer_transaction()
+    {
+        var probe = new CapacityLockProbe();
+        await using var h = await Seed(probe);
+        var fixture = await RepSetup(h);
+        await DraftActions(h);
+        var opening = StockOpening(fixture.Observation);
+        var shared = opening.Capacities[0].DomainRef;
+        opening = opening with { Locations = [opening.Locations[0], opening.Locations[1],
+            opening.Locations[2] with { CapacityDomainRefs = [shared] }] };
+        await OpenStock(fixture, h, opening);
+        var input = StockMove(opening);
+        var stock = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId);
+        await using (var outer = await h.Db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
+        {
+            Assert.Equal("POSTED", (await stock.Move(input, default)).State);
+            Assert.Same(outer.GetDbTransaction(), Assert.Single(probe.Locks));
+            Assert.Equal("POSTED", (await stock.Move(input, default)).State);
+            Assert.Single(probe.Locks);
+            await outer.RollbackAsync();
+        }
+        Assert.Null(await StockTransaction(fixture, h, (k, t) => k.Original(input, t)));
+        Assert.Equal(1, (await StockTransaction(fixture, h, (k, t) => k.Root(input.Spans[0].RootRef, t))).Revision);
+        await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        await using var owner = await h.Db.Database.BeginTransactionAsync();
+        await stock.Fence(false, default);
+        var upgrade = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => stock.Move(input, default));
+        Assert.Equal("LOCK_PLAN_UNPROVEN", upgrade.Message);
+        Assert.Null(await stock.Original(input, default));
+        var failure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => new StockDirectMoveV1(peer, ScopeFence(h).EnvironmentId).Move(input, default));
+        Assert.Equal("STOCK_QUANTITY_TRANSACTION_REQUIRED", failure.Message);
+    }
+
+    [Fact]
+    public void StockMove_registry_preserves_stage_and_local_order_and_rejects_missing_alias_reverse_or_cycle()
+    {
+        StockResourceUse Use(string alias, StockResourceStage stage, int depth = 0) =>
+            new(alias, new("原关系", alias), new(stage, depth, "原登记所有者", alias), StockResourceMode.Shared);
+        var catalogue = Use("目录", StockResourceStage.Catalogue);
+        var movement = Use("原移动", StockResourceStage.Movement);
+        var canonical = Use("原来源", StockResourceStage.Canonical);
+        var warehouse = Use("仓", StockResourceStage.Scope);
+        var location = Use("库位", StockResourceStage.Scope, 1);
+        var metric = Use("容量", StockResourceStage.Detail);
+        var second = metric with { Alias = "另一端的容量", Mode = StockResourceMode.Exclusive };
+        var receipt = Use("回执", StockResourceStage.LocalTerminal);
+        var audit = Use("审计", StockResourceStage.LocalTerminal);
+        StockResourceUse[] all = [audit, receipt, second, metric, location, warehouse, canonical, movement, catalogue];
+        var aliases = all.Select(member => member.Alias).ToArray();
+        StockResourceEdge[] edges = [new(movement.Alias, canonical.Alias), new(receipt.Alias, audit.Alias)];
+        var result = StockResourceRegistrationV1.Collect(aliases, all, edges);
+        Assert.Equal(new[] { catalogue, movement, canonical, warehouse, location, metric, receipt, audit }
+            .Select(member => member.Physical), result.Select(row => row.Physical));
+        var folded = Assert.Single(result, row => row.Physical == metric.Physical);
+        Assert.Equal(2, folded.Aliases.Length);
+        Assert.Equal(StockResourceMode.Exclusive, folded.Mode);
+        void Reject(StockResourceUse[] uses, StockResourceEdge[] relations) =>
+            Assert.Equal("LOCK_PLAN_UNPROVEN", Assert.Throws<OrderPriceCorrectionException>(
+                () => StockResourceRegistrationV1.Collect(aliases, uses, relations)).Message);
+        Reject(all.Where(use => use != second).ToArray(), edges);
+        Reject(all, [new(movement.Alias, catalogue.Alias)]);
+        Reject(all, [.. edges, new(audit.Alias, receipt.Alias)]);
+        Reject(all, [new("未登记的叶", receipt.Alias)]);
+        Reject([.. all, second with { Physical = new("另一个关系", second.Physical.RowKey) }], edges);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_incomplete_registered_writer_set_blocks_new_effect_and_keeps_prior_original()
+    {
+        await using var h = await Seed();
+        var fixture = await RepSetup(h);
+        await DraftActions(h);
+        var opening = StockOpening(fixture.Observation, claim: false);
+        await OpenStock(fixture, h, opening);
+        var posted = StockMove(opening, to: "1");
+        var receipt = await StockTransaction(fixture, h, (k, ct) => k.Move(posted, ct));
+        var pending = StockMove(opening, from: "1", to: "2");
+        var target = opening.Locations[2];
+        var environment = ScopeFence(h).EnvironmentId;
+        Assert.Equal(1, await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM cp6_stock_move_v1.writer_bindings WHERE tenant_id={h.Tenant} AND environment_id={environment}
+                AND location_id={K.Key(target.Ref)} AND product_code={opening.Products[0].NativeProductCode}
+            """));
+        var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            StockTransaction(fixture, h, (k, ct) => k.Move(pending, ct)));
+        Assert.Equal("LOCK_PLAN_UNPROVEN", denied.Message);
+        Assert.Null(await StockTransaction(fixture, h, (k, ct) => k.Original(pending, ct)));
+        Assert.Equal(K.Hash(receipt), K.Hash(await StockTransaction(fixture, h, (k, ct) => k.Move(posted, ct))));
+        var capacity = await StockTransaction(fixture, h, (k, ct) => k.CapacitySnapshot(opening.Capacities[2].DomainRef, ct));
+        Assert.Equal("1.00000000", capacity.Occupied);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockMove_serialization_victim_recovers_original_then_retries_the_same_intent()
+    {
+        await using var h = await Seed();
+        var fixture = await RepSetup(h);
+        await DraftActions(h);
+        var opening = StockOpening(fixture.Observation, claim: false);
+        await OpenStock(fixture, h, opening);
+        var input = StockMove(opening, to: "1");
+        var concurrent = StockMove(opening, from: "1", to: "2");
+        await using var peerDb = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
+        var peer = h with { Db = peerDb };
+        var peerFixture = fixture with { Authority = RepAuthority(peer) };
+        var stock = new StockDirectMoveV1(h.Db, ScopeFence(h).EnvironmentId);
+        await using (var outer = await h.Db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
+        {
+            await stock.CapacitySnapshot(opening.Capacities[2].DomainRef, default);
+            await StockTransaction(peerFixture, peer, (k, t) => k.Move(concurrent, t));
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => stock.Move(input, default));
+            Assert.Equal(Npgsql.PostgresErrorCodes.SerializationFailure,
+                Assert.IsType<Npgsql.PostgresException>(failure.InnerException).SqlState);
+            await outer.RollbackAsync();
+        }
+        Assert.Null(await StockTransaction(fixture, h, (k, t) => k.Original(input, t)));
+        var receipt = await StockTransaction(fixture, h, (k, t) => k.Move(input, t));
+        var original = await StockTransaction(fixture, h, (k, t) => k.Original(input, t));
+        Assert.Equal(input.CanonicalKey, receipt.CanonicalKey);
+        Assert.Equal(K.Hash(receipt), K.Hash(original!));
     }
 }

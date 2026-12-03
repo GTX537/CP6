@@ -5,6 +5,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Tests.Platform;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Caching.Distributed;
@@ -20,6 +21,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record PhysicalReturnFixture(ReturnApprovalFixture Approval, RmaFormalOwnerV1 Owner, RmaInboundSimulationCaseV1 Case);
     private async Task<PhysicalReturnFixture> PhysicalReturnSetup(Harness h, bool originalRoot = true)
     {
+        await EnsureInventoryProductMenu(h);
         var approval = await ReturnApprovalSetup(h); var app = approval.Application.ApplicationId;
         foreach (var action in new[] { "physical-register","physical-prepare","physical-post","physical-seal" }) await EngineeringAction(h,"wms-rma",action);
         foreach (var action in new[] { "query","post" }) await EngineeringAction(h,"wms-inbound-receipt",action);
@@ -96,6 +98,51 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var replacement = await PreparePhysical(f); var applied = await f.Owner.CommitPhysicalReturnAsync(app,replacement.Work.WorkId,Guid.NewGuid(),PhysicalAction(replacement));
         Assert.Single(applied.Results[0].StockResult.Result!.Roots); Assert.Equal("0.5",applied.Results[0].StockResult.Result!.Roots[0].Quantity);
         Assert.Equal(0.5m,await h.Db.Stocks.Where(x => x.LocationCd == "RMA-Q").Select(x => x.PhysicalQty).SingleAsync());
+    }
+    [CurrentPermissionPostgresFact]
+    public async Task RmaPhysical_new_root_keeps_original_leaf_received_dimension_pool_and_exact_native_slice()
+    {
+        await using var h = await Seed();
+        var fixture = await PhysicalReturnSetup(h, originalRoot: false);
+        var work = await PreparePhysical(fixture);
+        var prepared = Assert.Single(work.Preparations);
+        var part = Assert.Single(prepared.ExecutionManifest.Parts);
+        var location = Assert.Single(work.Lines).Location;
+        var plan = prepared.StockPostingPlanRef.Id;
+        var originals = h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_stock_return_v1.root_receipts
+            WHERE tenant_id={h.Tenant} AND plan_id={plan}
+            """);
+        Assert.Empty(await originals.ToArrayAsync());
+        var input = PhysicalAction(work);
+        var operation = Guid.NewGuid();
+        var application = fixture.Approval.Application.ApplicationId;
+        var result = await fixture.Owner.CommitPhysicalReturnAsync(application, work.Work.WorkId, operation, input);
+        var root = Assert.Single(Assert.Single(result.Results).StockResult.Result!.Roots);
+        var bytes = await originals.SingleAsync();
+        using var row = JsonDocument.Parse(bytes);
+        var value = row.RootElement.GetProperty("receivedIdentity");
+        var dimension = value.GetProperty("originPool").GetProperty("dimension");
+        Assert.Equal(h.Tenant, value.GetProperty("tenantId").GetGuid());
+        Assert.Equal(part.Occurrence, value.GetProperty("occurrence").Deserialize<ReturnStockOccurrenceV1>(RmaFormalStoreV1.Json));
+        Assert.Equal(part.ClientLineKey, value.GetProperty("sourceLineKey").GetString());
+        Assert.Equal(StockReceivedIdentitiesV1.SourceSetDigest(prepared.ExecutionManifest), value.GetProperty("sourceSetDigest").GetString());
+        Assert.Equal(prepared.ExecutionManifest.Parent.Producer, value.GetProperty("canonical").GetProperty("producer").GetString());
+        Assert.Equal(prepared.ExecutionManifest.Parent.ExecutionKey, value.GetProperty("canonical").GetProperty("executionKey").GetString());
+        Assert.Equal(fixture.Case.Dimensions.SiteId, value.GetProperty("originPool").GetProperty("siteId").GetGuid());
+        Assert.Equal(location.WarehouseId, value.GetProperty("warehouseId").GetGuid());
+        Assert.Equal(location.LocationId, value.GetProperty("locationId").GetGuid());
+        Assert.Equal(fixture.Case.Dimensions.ProductRef, dimension.GetProperty("product").Deserialize<FulfilmentRefV1>(RmaFormalStoreV1.Json));
+        Assert.Equal(fixture.Case.Dimensions.Owner, dimension.GetProperty("owner").Deserialize<ReturnStockOwnerV1>(RmaFormalStoreV1.Json));
+        Assert.Equal(fixture.Case.Dimensions.TechnicalIdentity, dimension.GetProperty("technical").Deserialize<ReturnStockTechnicalV1>(RmaFormalStoreV1.Json));
+        Assert.Equal(fixture.Case.Dimensions.BaseUomRef, dimension.GetProperty("baseUnit").Deserialize<ReturnStockCodeV1>(RmaFormalStoreV1.Json));
+        Assert.Equal(fixture.Case.Dimensions.OriginPurposeRef, dimension.GetProperty("originPurpose").Deserialize<ReturnStockCodeV1>(RmaFormalStoreV1.Json));
+        var span = row.RootElement.GetProperty("span").Deserialize<ReturnStockSpanV1>(RmaFormalStoreV1.Json)!;
+        Assert.Equal(root.RootId, span.RootId);
+        Assert.Equal(0m, StockRmaPostingV1.Number(span.From));
+        Assert.Equal(StockRmaPostingV1.Number(root.Quantity), StockRmaPostingV1.Number(span.To));
+        Assert.Equal(FormalJson(result), FormalJson(await fixture.Owner.CommitPhysicalReturnAsync(application, work.Work.WorkId, operation, input)));
+        Assert.Equal(bytes, await originals.SingleAsync());
     }
     [CurrentPermissionPostgresFact]
     public async Task RmaPhysical_receiving_preserves_full_authenticated_account_name()
@@ -254,6 +301,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var second = PhysicalInput(context,"0.5","1").ReceiptLines[0];
         var registered = await f.Owner.RegisterPhysicalReturnAsync(app,Guid.NewGuid(),first with { ReceiptLines = [first.ReceiptLines[0],second] });
         var prepared = await f.Owner.PreparePhysicalReturnAsync(app,registered.Work.WorkId,Guid.NewGuid(),PhysicalAction(registered));
+        var manifest = Assert.Single(prepared.Preparations).ExecutionManifest;
+        var digest = StockReceivedIdentitiesV1.SourceSetDigest(manifest);
+        Assert.Equal(digest, StockReceivedIdentitiesV1.SourceSetDigest(manifest with { Parts = manifest.Parts.Reverse().ToArray() }));
+        Assert.NotEqual(digest, StockReceivedIdentitiesV1.SourceSetDigest(manifest with
+        {
+            Parts = [manifest.Parts[0], manifest.Parts[1] with { BaseQuantity = "0.00000001" }]
+        }));
         var result = await f.Owner.CommitPhysicalReturnAsync(app,registered.Work.WorkId,Guid.NewGuid(),PhysicalAction(prepared));
         Assert.Equal(2,result.Results[0].PhysicalReceipts.Length); Assert.Equal(2,result.Results[0].StockResult.Result!.RelatedMovementIds.Length);
         Assert.Equal(0.62345678m,await h.Db.Stocks.Where(x => x.LocationCd == "RMA-Q").Select(x => x.PhysicalQty).SingleAsync());

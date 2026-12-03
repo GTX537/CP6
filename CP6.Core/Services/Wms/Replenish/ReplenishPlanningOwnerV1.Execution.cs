@@ -96,7 +96,7 @@ public sealed partial class ReplenishPlanningOwnerV1
         if(c?.Command==null)throw Error("REP_INPUT_REQUIRED");
         if(action=="dispatch"){Key(c.Device);Key(c.OccurrenceKey);}
         var required=action switch{"approve"=>"prepare","dispatch" or "complete"=>"execute","stop"=>"cancel",_=>throw Error("REP_ACTION_INVALID")};
-        return Command(c.Command,required,new{kind="transfer-"+action,id,input=c},async(a,s,t)=>
+        Task<RepOrderV1> ExecuteOnce() => Command(c.Command,required,new{kind="transfer-"+action,id,input=c},async(a,s,t)=>
         {
             var doc=await s.CurrentOrder(id,t);await Visible(a,s,doc,t);var order=Store.Decode<RepOrderV1>(doc.Body);Revision(order,c.Command);
             if(action=="stop"&&order.ExecutionLink==null&&order.Lifecycle is "DRAFT" or "REGISTERED")
@@ -126,6 +126,28 @@ public sealed partial class ReplenishPlanningOwnerV1
             };
             var updated=await SaveExecution(s,doc,order,state,t);return(updated.Snapshot,updated.Order);
         },ct,create:false);
+        return action == "complete" ? RetryStockCompletion(ExecuteOnce, ct) : ExecuteOnce();
+    }
+    private static async Task<RepOrderV1> RetryStockCompletion(Func<Task<RepOrderV1>> execute, CancellationToken ct)
+    {
+        // 每次从原 command 查询重新进入完整授权及原生事务。提交或回滚确认丢失由原查询协议处理。
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await execute(); }
+            catch (Exception error) when (IsConfirmedStockConflict(error))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (attempt == 2)
+                    throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("TECHNICAL_RETRY", 503, error);
+            }
+        }
+    }
+
+    private static bool IsConfirmedStockConflict(Exception error)
+    {
+        if (error is CP6.Core.Services.Erp.OrderPriceCorrectionException owner && owner.Message != "AUTHORITY_FENCE_UNAVAILABLE")
+            return owner.Message == "LOCK_PLAN_CHANGED";
+        return error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" };
     }
     private async Task<(Guid Snapshot,RepOrderV1 Order)> SaveExecution(Store s,Store.Document doc,RepOrderV1 order,TransferRootStateV1 state,CancellationToken ct)
     {
