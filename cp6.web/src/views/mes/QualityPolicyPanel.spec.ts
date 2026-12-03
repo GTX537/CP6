@@ -192,7 +192,9 @@ it('第二次工单读取先返回时拒收旧工单的迟到成功',async()=>{
 it('登记分段保留局部和永久坐标，未知提交只取原键，错目录回执不清原件',async()=>{
   await open()
   const resolution={mode:'REQUIRED',reason:null,catalog:3,policy:parent.reference,sampling:[]}
-  const taskContext={populationQuantity:'100',populationRanges:[{from:'0',to:'100'}],mapping:{partKey:'分段D',revision:2},directoryRevision:5,
+  const source={producer:'MES',sourceKind:'OUTPUT',documentId:'WO-A',lineId:'1',executionKey:'CONFIRM-1',sourceVersion:'1'}
+  const taskContext={populationQuantity:'100',populationRanges:[{from:'0',to:'100'}],mapping:{partKey:'分段D',revision:2,stage:'FQC',
+    source,domain:{owner:'MES',id,version:'1',digest:hash}},directoryRevision:5,directoryDigest:hash,
     familyId:'族D',localRanges:[{from:'0',to:'60'}],canonicalRanges:[{from:'40',to:'100'}]}
   api.preview.mockResolvedValueOnce(ok({workOrderId:id,sourceRevision:4,resolution,contextStamp:hash,taskContext}))
   await click('解析本工单的当前策略')
@@ -211,7 +213,13 @@ it('登记分段保留局部和永久坐标，未知提交只取原键，错目�
   api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash,taskContext:{...taskContext,canonicalRanges:taskContext.localRanges}}))
   await click('查询原操作')
   expect(saved()[0].intent.command).toEqual(command)
-  api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash}))
+  for(const changed of [{...taskContext,mapping:{...taskContext.mapping,source:{...source,documentId:'WO-B'}}},
+    {...taskContext,directoryRevision:7},{...taskContext,directoryDigest:'c'.repeat(64)}]){
+    api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash,taskContext:changed}))
+    await click('查询原操作')
+    expect(saved()[0].intent.command).toEqual(command)
+  }
+  api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash,taskContext:{...taskContext,directoryRevision:6,directoryDigest:'c'.repeat(64)}}))
   await click('查询原操作')
   expect(saved()).toEqual([]);expect(api.entry).toHaveBeenCalledTimes(1)
 })

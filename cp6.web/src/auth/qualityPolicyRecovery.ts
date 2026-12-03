@@ -2,10 +2,20 @@ import { computed, ref, shallowRef } from 'vue'
 import { identityStamp, QUALITY_POLICY_RECOVERY_KEY as storageKey } from './identity'
 import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyReceipt, type InspectionReceipt, type TaskContext } from '@/api/mes/qualityPolicy'
 
-type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string; taskBasis?: string }
+type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string; taskBasis?: string;
+  directory?: { revision: number; digest: string } }
 export function taskBasis(t: TaskContext) {
-  return JSON.stringify([t.mapping.partKey,t.mapping.revision,t.populationQuantity,t.populationRanges.map(r=>[r.from,r.to]),
+  const { source, domain, stage } = t.mapping
+  return JSON.stringify([source.producer,source.sourceKind,source.documentId,source.lineId,source.executionKey,source.sourceVersion,
+    stage,domain.owner,policyUuid(domain.id) || domain.id,domain.version,domain.digest,t.mapping.partKey,t.mapping.revision,t.populationQuantity,t.populationRanges.map(r=>[r.from,r.to]),
     t.localRanges.map(r=>[r.from,r.to]),t.canonicalRanges.map(r=>[r.from,r.to]),t.familyId])
+}
+function matchesTask(intent: Extract<Intent,{ type: 'inspection' }>, result?: TaskContext) {
+  const before = intent.directory
+  if (!before || !result || taskBasis(result) !== intent.taskBasis) return false
+  // 本命令只可能登记一个逻辑族。同修订必须是同原件，新登记只能推进一个修订。
+  if (result.directoryRevision === before.revision) return result.directoryDigest === before.digest
+  return result.directoryRevision === before.revision + 1 && /^[a-f0-9]{64}$/.test(result.directoryDigest)
 }
 type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent; attempt?: string }
 export const policyUuid = (value: string) => {
@@ -85,7 +95,7 @@ export function useQualityPolicyRecovery() {
         const r = (await (lookup ? policyApi.entryOperation(c) : policyApi.entry(c))).data
         if (!equalId(r?.operationId, c.operationId) || !equalId(r?.workOrderId, intent.workOrderId) || !r.inspectionNo ||
             c.inspectionNo && r.inspectionNo !== c.inspectionNo || r.sourceRevision !== c.expectedSource ||
-            r.submittedContext !== c.expectedTaskContext || c.expectedTaskContext && (!r.taskContext || taskBasis(r.taskContext)!==intent.taskBasis) ||
+            r.submittedContext !== c.expectedTaskContext || c.expectedTaskContext && !matchesTask(intent,r.taskContext) ||
             !r.resolution?.policy || !equalRef(r.resolution.policy, c.policy)) throw Error('QAP_RESPONSE_MISMATCH')
         receipt = r
       }

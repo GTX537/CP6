@@ -29,7 +29,9 @@ export interface PolicyReceipt { operationId: string; action: string; reference:
 export interface Resolution { mode: string; reason: string | null; catalog: number; policy: PolicyRef | null;
   sampling: { requirementId: string; kind: string; requiredCount: number | null }[] | null }
 export interface TaskRange { from: string; to: string }
-export interface TaskContext { mapping: { partKey: string; revision: number }; populationQuantity: string; populationRanges: TaskRange[];
+export interface TaskContext { mapping: { partKey: string; revision: number; stage: string; domain: EngineeringReference;
+  source: { producer: string; sourceKind: string; documentId: string; lineId: string; executionKey: string; sourceVersion: string } };
+  populationQuantity: string; populationRanges: TaskRange[];
   localRanges: TaskRange[]; canonicalRanges: TaskRange[]; directoryRevision: number; directoryDigest: string; familyId: string | null }
 export interface Preview { workOrderId: string; sourceRevision: number; resolution: Resolution; taskContext?: TaskContext; contextStamp?: string }
 export interface InspectionCommand { operationId: string; inspectionNo: string | null; expectedSource: number; expectedCatalog: number; policy: PolicyRef; inspection: QualityInspectionDto; expectedTaskContext?: string }

@@ -259,6 +259,7 @@ async function adopt(){
     ...(p.taskContext ? { expectedTaskContext:p.contextStamp } : {}) }
   if(p.taskContext && !p.contextStamp){issue.value='EFFECT_MAPPING_UNAVAILABLE';return}
   const result=await recovery.submit({type:'inspection',workOrderId:p.workOrderId,taskBasis:p.taskContext ? taskBasis(p.taskContext) : undefined,
+    directory:p.taskContext ? {revision:p.taskContext.directoryRevision,digest:p.taskContext.directoryDigest} : undefined,
     command:{...body,operationId:recovery.operation(body)}})
   if(result && 'inspectionNo' in result)emit('adopted',result.inspectionNo,body.inspection.workOrderNo,body.inspectionNo)
 }
