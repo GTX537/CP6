@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-30 DEV真实Claim与并发最大暴露保护](../development/evidence/WP05-30/DELIVERY.md)（DONE），核对时间 `2026-12-03T02:05:11.256062+00:00`。
+- [WP09-01 质量Plan、Policy与豁免Ground生命周期](../development/evidence/WP09-01/DELIVERY.md)（DONE），核对时间 `2026-12-03T05:18:47.169883+00:00`。
 
 ### 已关闭目标
 

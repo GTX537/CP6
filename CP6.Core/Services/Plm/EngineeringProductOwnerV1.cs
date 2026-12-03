@@ -42,12 +42,18 @@ public sealed class EngineeringProductOwnerV1(CP6Context db, OperationsOwnerV1 o
     {
         if (id == Guid.Empty) throw Error("ENGINEERING_PRODUCT_IDENTITY_INVALID", 400);
         var selected = version == null ? (long?)null : Revision(version);
-        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringProduct, "query", false, async (access, token) =>
-        {
-            var store = new EngineeringProductStoreV1(db); await store.Fence(false, token);
-            await access.RequireEngineeringProduct(id, token); access.AtCommit(last => access.RequireEngineeringProduct(id, last));
-            return await store.Read(id, selected, token);
-        }, ct);
+        return Authority.ExecuteAsync(OperationsOwnerV1.EngineeringProduct, "query", false,
+            (access, token) => ReadOwnedAsync(db, access, id, selected, token), ct);
+    }
+
+    internal static async Task<EngineeringProductVersionV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 access,
+        Guid id, long? revision, CancellationToken ct)
+    {
+        var store = new EngineeringProductStoreV1(db);
+        await store.Fence(false, ct);
+        await access.RequireEngineeringProduct(id, ct);
+        access.AtCommit(t => access.RequireEngineeringProduct(id, t));
+        return await store.Read(id, revision, ct);
     }
 
     // Caller must already hold the actual engineering-store fence in its own Main Owner transaction.

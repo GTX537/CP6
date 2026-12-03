@@ -163,6 +163,20 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
         return Revision(reference.Version);
     }
 
+    internal static async Task<EngineeringMappingVersionV1> ReadUsageAsync(CP6Context db, OperationsAccessV1 root,
+        EngineeringMappingRefV1 reference, bool current, CancellationToken ct)
+    {
+        var engineering = await root.SourceAsync(OperationsOwnerV1.EngineeringProduct, ct);
+        var store = new EngineeringProductStoreV1(db);
+        await store.Fence(false, ct);
+        if (current) return await CurrentExact(engineering, store, reference, ct);
+
+        var original = await store.ReadMapping(reference.Id, MappingRevision(reference), ct);
+        await RequireRead(db, engineering, original, ct);
+        if (original.Reference != reference) throw Error("ENGINEERING_MAPPING_CHANGED", 412);
+        return original;
+    }
+
     internal static async Task<EngineeringMappingVersionV1> CurrentExact(OperationsAccessV1 access, EngineeringProductStoreV1 store,
         EngineeringMappingRefV1 reference, CancellationToken ct)
     {
