@@ -280,3 +280,38 @@ StockCreationWriterStorageV2.cs:82、133 在原数据库安装 AFTER INSERT 的 
 每条失败的两侧错误指纹见 comparison.json。B2 的 Stock、REP 和未登记库位三个旧 HTTP 探针在全量与主线对照的实际结果见对应 TRX。未登记库位原始响应的 JSON 差异字段为 traceId；逐字段对照见 comparison.json，基线及候选的请求、原始正文和稳定字段另保存在两个 legacy-contract.json。WP10-01 的 404 原始探针只说明库位读门，未作为库存组合原件披露的证据。
 
 全量选取由 suite-filter.txt 固定。ownership-filter.txt 记录修正后唯一定向重验，包括直接移库、REP 起草/计划/执行与 Transfer、RMA、旧库存继承和工程 HTTP 超时用例。异连接测试检查两个真实事务、原事务已结束后旧参加者失效、第二连接无法读取或写入以及独立提交后的回执状态。RmaPhysical_receipt_grants_keep_the_shared_menu_for_the_production_inbound_owner 串起两套原夹具及相同收货菜单。原 PostgreSQL 日志提取的两次 23505 冲突键见 fixture-menus.json。十轮测试各自的精确时间、TRX 指纹及计数见 validation.json。
+
+## 同 PR 台账登记
+
+WP10-02 由 Main 线 DEV-2 的 CP6-EXEC 执行。八项直接前置及递归前置、拆分余卡共 17 项完整 DONE。产品候选 `ba4ff5e7dfa8921f04d0d54a36c483267857db31`，树 `5bf6451689b0a85dcf2700cb7c5072cbaef76bc2`。本地合并提交 `55d5e4e0e6640a780ade07015e3d81e08be3c5bc` 纳入主线 `f9038ed867b660fc54c685b74e722f39f0276fc1`，无冲突。在合并树按 Release 单节点编译一次，退出 0，278 个警告、0 个错误。编译记录只支持合并树的编译检查。 [PR #1371](https://github.com/GTX537/CP6/pull/1371) · [合并记录](<D:/CP6-test-artifacts/WP10-02/exec-ledger-20261203T201756Z/merge.json>) · [构建原件](<D:/CP6-test-artifacts/WP10-02/exec-ledger-20261203T201756Z/build.log>)
+
+台账登记卡级 DONE。PR #1371 合入受保护的 main 后，由总控核对远端同时包含产品候选和本次台账提交，登记方生效。remote_main_sha 记远端须包含的产品候选祖先，实际远端合并 SHA 由总控在合并后记录。
+
+### 总控裁定
+
+原卡把通用组合执行器列为外部技术前置，未绑定未交付的前置卡。总控撤销首轮 BLOCKED，允许本卡先建 WMS-STOCK-01 的 Stock profile 并用真实 PostgreSQL 验证。该 profile 的消费路径为 REP → Transfer → Stock。其他 Owner 写者按未纳管登记，计划一旦涉及即拒绝新效果。通用 WP02 平台执行器及未知 Owner 的全写者登记进入总控治理积压，已有下游保留对原场景的接续责任。 [R1 裁定原件](<D:/CP6-test-artifacts/WP10-02/WP10-02-RULING-R1-CARD-20261203.md>)
+
+### 总控两轮复核
+
+| 轮次 | 结论 | 复核事实与原件 |
+| --- | --- | --- |
+| 首轮 | FAIL | 认证门漏验触发器，REP 可读占用键返回 404，未登记 RMA 错配由 403 变成 200。执行器、并发与组合树 133/133 通过。 [首轮回执](<D:/CP6-test-artifacts/WP10-02/coord-verify-20261203T181635Z/RECEIPT.md>) · [组合树 TRX](<D:/CP6-test-artifacts/WP10-02/coord-verify-20261203T181635Z/combined.trx>) |
+| R1 | PASS | 候选 79/86，7 项反射失败与主线同指纹。业务定向 61/61，原探针 3/3，候选与主线 RMA 缺键各 1/1，新增失败为 0。 [R1 回执](<D:/CP6-test-artifacts/WP10-02/coord-verify-r1-20261203T194108Z/RECEIPT.md>) · [复核计数](<D:/CP6-test-artifacts/WP10-02/coord-verify-r1-20261203T194108Z/results.json>) |
+
+执行侧受影响全量 393/406，8 项失败与主线一致，余 5 项在修正定向 102/102 中逐项通过。返工定向 75/82，7 项均为主线反射既有失败，新增失败 0。本卡无新增迁移。 [全量与主线比较](<D:/CP6-test-artifacts/WP10-02/exec-r1-20261203T132900Z/comparison.json>) · [修正定向](<D:/CP6-test-artifacts/WP10-02/exec-r1-20261203T132900Z/correction-comparison.json>) · [返工定向](<D:/CP6-test-artifacts/WP10-02/exec-r2-20261203T191444Z/comparison.json>)
+
+### WMS-STOCK-01 原验收与跟踪
+
+目标保持 PLANNED，completion_audit 为 OPEN_GAPS。主体卡 WP10-03、WP10-04、WP10-05、WP10-46 尚未完成。157 条原 AC 中 1 条完整通过、30 条部分验证、126 条未运行。STK-TC-104 对照原输入，两种产品各拟移入 10，两个库存池竞争同一库位和指标的容量 10，实测只有一条库存决定成功，未成功的原份额留在原位。其余 156 条原 AC 和 21 条必需修订在验收目录保留 NOT_RUN。专业采用路径逐条保留，下面五行用于跟踪。 [原 AC 对照](AC.md) · [逐例审计](<D:/CP6-test-artifacts/WP10-02/exec-ledger-20261203T201756Z/case-audit.json>) · [STK-TC-104 定向 TRX](<D:/CP6-test-artifacts/WP10-02/exec-r2-20261203T191444Z/directed.trx>)
+
+| 现有跟踪卡 | 原 AC／必需修订 | 跟踪范围 |
+| --- | ---: | --- |
+| WP10-03 | 141／4 | 真实库存数量、全 WriteKind、来源等价、空集保护与原键恢复。由 WP10-04/05/06/07 沿逐原 AC 依赖承接控制、读模型、停止恢复与 Claim。通用 WP02 组合资源计划平台执行器和缺口 Owner 全写者登记为待立补充卡，暂挂本卡下游跟踪，由总控管理积压，立卡后改挂。 |
+| WP14-04 | 0／7 | 采购 GR、IQC 和正式 WMS-IN 采用。退货原义务、RMA/IN 原份额、财务更正的 3 条修订由 WP14-06 正式验收，此行一并跟踪接收入库闭环。 |
+| WP14-05 | 4／8 | 制造 MAT、EXEC、OUTPUT、退料与工单保留沿实际原料、报工、入出库及库存回执联验。 |
+| WP14-08 | 10／2 | 原履约、DEL/OUT F−1/F0、跨域权限、迟到、原键恢复与 worker 的实际采用。6 条工程版本、空间及技术准入原 AC 由 WP14-07 正式验收，在此跟踪跨域接续。 |
+| WP14-09 | 1／0 | 部署角色、导入、维修和旧 writer、迁移与切换窗口核对。 |
+
+### 有效时间与预算
+
+首轮 9,673 秒取 exec-20261203T104029Z/handoff.json 的 elapsedSeconds。裁定续做 10,205 秒取 exec-r1-20261203T132900Z/handoff.json 的累计值减首轮。返工 1,409 秒取 exec-r2-20261203T191444Z/handoff.json 的 reworkEffectiveSeconds。各段从领取或恢复至执行侧交付核验，包含本地验证。轮间等待、总控独立复核与台账登记另计。L 卡预算 28,800 秒，执行累计 21,287 秒，余额 7,513 秒。计划累计 907,687.327 秒，缓冲累计 127,985.256 秒，closed_cards 共 107 张。 [首轮](<D:/CP6-test-artifacts/WP10-02/exec-20261203T104029Z/handoff.json>) · [裁定续做](<D:/CP6-test-artifacts/WP10-02/exec-r1-20261203T132900Z/handoff.json>) · [返工](<D:/CP6-test-artifacts/WP10-02/exec-r2-20261203T191444Z/handoff.json>)
