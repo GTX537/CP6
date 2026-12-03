@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP09-01 质量Plan、Policy与豁免Ground生命周期](../development/evidence/WP09-01/DELIVERY.md)（DONE），核对时间 `2026-12-03T05:18:47.169883+00:00`。
+- [WP10-01 仓库库位身份、typed capacity与初始化隔离](../development/evidence/WP10-01/DELIVERY.md)（DONE），核对时间 `2026-12-03T06:32:48.398623+00:00`。
 
 ### 已关闭目标
 

@@ -480,7 +480,7 @@ W206 至 W218 已经交付受保护草稿仓库、Site、层级、库位、规�
 
 原件保存在 D:/CP6-test-artifacts/WP10-01/exec-20261203T022137Z/。cleanup.json 确认本轮 11 个隔离实例均无 PID，端口无监听，相关进程为零，专属 C 盘临时目录已回收。fixture-manifest.json 登记留存的服务器版本、停机标志和业务探针摘要。
 
-CP6-EXEC 保留 DEV-1 的 codex/wp10-01 分支与活动席位，供总控独立复核。候选提交 SHA、最终树、实际工时秒数、远端主线与空的 status --porcelain 由外部 delivery-identity.json 登记，以避免报告自引用。git-diff-stat.txt 保存 git diff --stat origin/main...HEAD，workflow-check.json 保存两侧工作流事件与实际路径核对。远端任务分支与同卡 PR 均交由总控处理。业务台账状态为 PLANNED，本地结果未记作远端采用。
+CP6-EXEC 保留 DEV-1 的 codex/wp10-01 分支与活动席位，供总控独立复核。候选提交 SHA、最终树、实际工时秒数、远端主线与空的 status --porcelain 由外部 delivery-identity.json 登记，以避免报告自引用。git-diff-stat.txt 保存 git diff --stat origin/main...HEAD，workflow-check.json 保存两侧工作流事件与实际路径核对。初版回执时，远端任务分支与同卡 PR 交由总控处理，业务台账为 PLANNED。后续登记见[同 PR 台账登记](#同-pr-台账登记)。
 
 ## WP10-01 R1 返工
 
@@ -527,3 +527,25 @@ CP6-EXEC 保留 DEV-1 的 codex/wp10-01 分支与活动席位，供总控独立�
 一次 Vitest 运行，库位草稿 38/38、身份边界 3/3、质检策略面板 12/12，合计 53/53，失败与跳过均为 0。质检折叠重开用例出现四条 Vue 组件属性枚举提示，与 R1 总控同一用例的日志一致。R2 差异限于前端及 DELIVERY，后端、迁移和全量套件按卡 N/A。
 
 验证输入树为 `180a34f0223c6338d1696156975c55427d59c8d8`，按 Git 原始对象校验 1,719 个快照文件。原件位于 `D:/CP6-test-artifacts/WP10-01/exec-20261203T061052Z-r2/`，`frontend.json` SHA-256 为 `366b224645f0b37f0003f8db128b22b0d043a419a8ba7e91ccad8f7ada148fe5`。提交身份和工作区状态另见同目录 `delivery-identity.json` 及 `status-porcelain.txt`。本轮 E1–E5 逐条证据见[交付自查](#交付自查)。
+
+## 总控独立复核
+
+| 轮次及候选 | 结论 | 复核记录 | 原件 |
+| --- | --- | --- | --- |
+| 首轮 bd304b158 | FAIL | 旧页签唤醒删除当前身份的 UNKNOWN 原键。范围预检被拒后，手动重载仍复用已回滚的旧键。 | `D:/CP6-test-artifacts/WP10-01/coord-verify-20261203T052135Z/RECEIPT.md` |
+| R1 31cb449b4 | FAIL | 首轮两个问题的定向复验通过。复制页签交错时，手动重载按本地旧回滚标记删除其他页签当前待确认的共享原键。 | `D:/CP6-test-artifacts/WP10-01/coord-verify-r1-20261203T055930Z/RECEIPT.md` |
+| R2 d36fb4a94 | PASS | Vitest 5 个套件 59/59，失败及跳过均为 0。双页签锁排队探针 1/1。作废路径对照表逐行核对，未发现表外路径。WP09-01 质检策略与录入回归通过。 | `D:/CP6-test-artifacts/WP10-01/coord-verify-r2-20261203T062440Z/RECEIPT.md` |
+
+R1/R2 收紧 WP09-01 已合并的 `cp6.web/src/auth/qualityPolicyRecovery.ts` 原键恢复规则。写回时重核当前原件，保留同页其他待查原件。执行侧质检策略组件 12/12，总控独立复核中的质检策略 12/12、质检录入 5/5。
+
+## 有效时间与预算
+
+初版取 exec-20261203T022137Z/delivery-identity.json 的 elapsedSeconds 7,619 秒。R1 取 exec-20261203T054357Z-r1/delivery-r1-identity.json 的 elapsedSeconds 735 秒，由 R1 派工 JSONL 窗口校对。R2 从 rework-r2-dispatch-20261203/codex-run.jsonl 中 DEV-1 的 resume 时间 2026-12-03T06:09:46.459686+00:00 起，至 exec-20261203T061052Z-r2/delivery-identity.json 的 observedUtc 2026-12-03T06:20:19.7879662Z，计 633.328 秒。合计 8,987.328 秒，含执行和本地验证。轮间等待、总控独立复核、台账登记及已复用的历史验证均排除在本卡工时外。L 卡预算 28,800 秒，剩余 19,812.672 秒，缓冲使用 0 秒。
+
+计划累计有效时间 841,514.327 秒，`closed_cards` 增至 104 张。
+
+## 同 PR 台账登记
+
+产品候选为 `d36fb4a940ee1b6e4ced1f9875be5247f748b3bc`，树为 `7c7b6cbd9423ab3d82b36d7e0a681eef60c349b9`，已包含经核对的主线 `925669c5b49456efe96e53360211f95a846ad008`。总控已登记草稿 PR，合入并回读远端前为卡级 DONE 候选。PR #1368 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。 [PR #1368](https://github.com/GTX537/CP6/pull/1368)
+
+WMS-MASTER-01 保持 PLANNED。235 条原 AC/TC 中，仅 MD-TC-019、MD-TC-020 依据隔离 PostgreSQL 模拟正反例实测登记 PASS。余 233 条及第 2128 行必需连续场景保持 NOT_RUN，必需修订运行场景为 0。剩余出口按 DELIVERY 逐项对照，含 WP10-49 的完整 Canonical 映射、WP10-50 的整组 Publication 及连续场景、WP10-06/WP10-51 的全 Owner 生命周期与真实源停止恢复、WP14-09 的旧入口迁移回退及相关 WP13/WP14 联验。库位规则、WMS 投影、主数据导出三类建议补充出口继续保留在原验收逐项表。目标覆盖卡 WP10-06、WP10-49、WP10-50、WP10-51 仍开放。逐项证据和后继归属见[原验收逐项出口](#原验收逐项出口)与[下一张卡怎样接入](#下一张卡怎样接入)。
