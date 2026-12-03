@@ -256,7 +256,9 @@ public sealed partial class RfqRevisionOwner
         {
             var reads = new OriginalReads();
             var doc = await Readable(a, id, "GROUP_CLAIM", t, reads);
-            return GroupProjection(a.Site(doc.Site), doc, reads.Coverage[id]);
+            var execution=purchaseOrder==null?null:await purchaseOrder().ReadRfqExecution(db.Database.CurrentTransaction!.GetDbTransaction(),
+                group,Data<RfqProtectedBody>(doc).ManifestHash,t);
+            return GroupProjection(a.Site(doc.Site), doc, reads.Coverage[id],execution);
         }
         var basis = await db.Database.SqlQuery<Guid?>($"""
             SELECT basis_id AS "Value" FROM cp6_rfq_v1.basis_groups WHERE tenant_id={Tenant} AND group_key={group}
