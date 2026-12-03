@@ -340,3 +340,36 @@ R1 验证候选 `1f7d2344df59290d865773edc22506108b2e473c`，源码树 `9981aa4c
 | G2 | WP05-30 定义以 WP05-29 政策、WP05-33 预约和 WP08-17 原意图为直接前置。R1 组合用例经真实 REL 与 MES 参加者完成事务锁与回执复核。WP08-03、WP08-18 延续消费方向，保留上文已登记出口。 [任务定义](<D:/CP6-worktrees/wave17-dispatch-20261018/docs/development/task-definitions.json:10843>) |
 
 WP05-30 READY-FOR-REVIEW
+
+## 同 PR 台账登记
+
+经过登记的 [Draft PR #1366](https://github.com/GTX537/CP6/pull/1366) 以产品候选 `f27ac83bc64c5dc7c3db95e69288726e119fc0ff` 为交付来源，候选树为 `4fb330f2baaaabb456272493e2c031b14b7aee8e`。本地任务分支已合入经核实的 `origin/main@e702d852290274c74e0d264b048624e8ab6db407`。新增 PostgreSQL 前滚迁移 `20261202003000_DeviationClaims` 已在隔离库验证最小授权与三份历史原件摘要的前后等值。
+
+PR #1366 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。
+
+### 两轮总控独立复核
+
+| 总控轮次 | 结论与观察 | 原件 |
+|---|---|---|
+| 首轮 | **FAIL**。批准后继所引用的政策基线 UUID 按文本匹配，大写 UUID 导致漏掉 0.5 kg 材料限额。政策 STOP 后已回滚的 409 DEV_CLAIM_POLICY_INACTIVE 页面未显示停用原因。 | [首轮复核回执](<D:/CP6-test-artifacts/WP05-30/coord-verify-20261202T072522Z/RECEIPT.md>) |
+| R1 | **PASS_WITH_NITS**。PostgreSQL 5/5、同构探针 2/2、Vitest 49/49，两项返工通过。412 ENGINEERING_BASELINE_SOURCES_CHANGED 仍显示通用原因，重新预览入口可用。此项来自静态路径核对，为非阻塞已知小项。 | [R1 复核回执](<D:/CP6-test-artifacts/WP05-30/coord-verify-r1-20261203T002738Z/RECEIPT.md>) |
+
+执行侧唯一一次全量固定在 `9bfc4fc2af19ba194ef063dd6b1f3a02c28db8f5`、树 `6b3666821f908d5a74c5c1fa60a7305c81780d5a`。后端 323/335，Vitest 3,838/3,841，另有一个文件收集错误，失败项均在派工基线 `24a6d213` 复现并登记为 PRE_EXISTING。执行侧 R1 在树 `9981aa4cf076b842500792e934712233fe1c5559` 跑定向组，PostgreSQL 5/5、探针 2/2、Vitest 49/49。总控 R1 针对返工范围独立复跑，既有全量及上轮独立回归沿用原件。[初版执行回执](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/handoff.json>) · [R1 执行回执](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/handoff.json>)
+
+### 有效时间与预算
+
+初版 handoff.json 的 elapsedSeconds 为 24,945 秒，R1 handoff.json 的 effectiveSeconds 为 7,940 秒。R1 扣除该轮定向验证原件完成至恢复之间约 11 小时 15 分钟的模型停滞，派工卡约记为 12 小时。有效时间含执行及本地验证，轮间等待、总控独立复核和台账登记不计入，接续复用的验证不重复计时。累计 32,885 秒，超出 L 卡预算 4,085 秒并计入缓冲，低于 43,200 秒强制拆分线。总控已授权按原卡登记。 本次登记后计划累计 806,221.051 秒，累计已用缓冲 123,672.256 秒，已关闭卡登记 102 张。[初版计时原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T002451Z/handoff.json>) · [R1 计时原件](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/handoff.json>)
+
+### PLM-DEV-01 剩余验收归属
+
+原 AC 21/108 项通过，其中 13 项来自上游及政策回归，8 项为本卡实跑。剩余 87 项原 AC 与两项必需修订均为 NOT_RUN，目标保持 PLANNED。下表按主归属计数，联合验证职责保留在台账各行。
+
+| 归属 | 原 AC | 必需修订 | 接续事项 |
+|---|---:|---:|---|
+| WP05-31 | 48 | 0 | 实际使用、计量、更正及安全结清，WP05-35 接续旧在制的 REL 计量。建议补充的倒填和重复申请页面 3 项暂挂本卡。 |
+| WP14-07 | 28 | 2 | 跨 Owner 联验，WP05-42、WP08-18 接试制及正式用途，WP05-31 接实际暴露与多产出。接续两项 role15 必需修订。 |
+| WP05-24 | 6 | 0 | 暂挂专业评审、法规依据及专业分流补充验收。 |
+| WP05-25 | 3 | 0 | 暂挂重复偏离的 ECM 真实分流、ECR 受理与处置回执补充验收。 |
+| WP08-18 | 2 | 0 | 联验完整回执准入、缺项时 WAITING 和保留原份额，WP08-03 接真实工单原键回读及回绑。 |
+
+12 项建议补充验收保留暂挂归属，补充卡立卡后改挂。[87 项逐项出口和实际依赖](<D:/CP6-test-artifacts/WP05-30/exec-20261202T102904Z-r1/r1-ac-dependency-crosscheck.json>)
