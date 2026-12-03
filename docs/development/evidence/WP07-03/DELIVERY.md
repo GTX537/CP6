@@ -111,8 +111,8 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 | T07 | `RfqCommercialBasisTests.cs:32` 的 `Real_allocation_uses_ordered_tiers_and_one_group_fee` | 同一 120 件样本的整量 1200 和累进 1400，各保存实际阶梯与一次组费用。 |
 | T08 | 同文件 `Foreign_fee_requires_a_direct_conversion_policy_and_retains_its_source_amount`、`Quote_goods_and_fee_convert_separately_and_target_capability_is_required` | 原币、逐项有效换算与舍入，120×2+30=270，目标承载拒绝。 |
 | T09 | 同文件 `Quantity_policy_zero_price_and_delivery_capability_are_checked_without_default_values`、`Group_fee_cannot_cross_currency_or_change_its_origin_and_grants_cannot_repeat`、`Command_includes_outer_whitespace_while_business_digest_normalizes_sets_and_decimals` | 数量／单位、零价、交期、费用来源与分组、字节和 RFQ-CANON-1 两类摘要。 |
-| T10 | `RfqCommercialFlowPostgreSqlTests.cs:113` 的 `WP07_03_F09_real_selected_rate_is_bound_to_the_applied_selection_as_reference_only` | RFQ 真实消费选率，回读实际 Use，当前专业资料撤权与恢复。 |
-| T11 | 同文件 `:116` 的 `WP07_03_FM15_real_purchase_tax_receipt_finalizes_with_the_selection_and_source_history` | 真实购进税用途、意图及原结果与 RFQ 应用同事务，当前读权约束实际原回执。 |
+| T10 | `RfqCommercialFlowPostgreSqlTests.cs:113` 的 `WP07_03_F09_real_selected_rate_is_bound_to_the_applied_selection_as_reference_only` | RFQ 真实消费选率，回读实际 Use。分别撤销来源映射和 erp-fx-rate:history，核对普通详情与原结果，再恢复。 |
+| T11 | 同文件 `:116` 的 `WP07_03_FM15_real_purchase_tax_receipt_finalizes_with_the_selection_and_source_history` | 真实购进税用途、意图及原结果与 RFQ 应用同事务。分别撤销来源映射和 fin-account:tax-history，重核普通详情与原回执后恢复。 |
 | T12 | `RfqRevisionMigrationPostgreSqlTests.cs:13` 的 `WP07_03_forward_keeps_original_rows_and_grants_follow_direct_business_roles` | 前滚前后四份旧资料、直接 grantee、纯成员撤组、业务写通、旧入口登记。 |
 | T13 | `RfqLegacyHttpPostgreSqlTests.cs:12` 的 `WP07_03_legacy_HTTP_unregistered_quote_uses_the_original_DTO_and_exact_business_error` | 同一旧 HTTP 请求在两棵树重放，分别记录响应摘要和实际数据库变化。 |
 | T14 | `PurPermissionAttributeTests.cs:89` 的 `RfqRevisionEndpoints` 和 API Explorer 枚举，另含 `ErpPermissionAttributeTests`、`MesPermissionAttributeTests`、`WmsPermissionAttributeTests` | 比较 HTTP 动词与完整模板。已存在的反射基线差异按下面的逐项对照登记。 |
@@ -143,7 +143,7 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 | E5 | `RfqRevisionPanel.vue:96`、`:139`、`rfqRecovery.ts:68`。T15 以保存的拒绝回执显示原决定，对写前拒绝显示错误码对应的简体中文及可执行下一步。 |
 | F1 | `RfqRevisionOwner.cs:98`、`RfqRevisionOwner.Basis.cs:163`、`:336`、`RfqRevisionOwner.Handoff.cs:51`。PR、供应商、税、选率及 PO 参加者共用调用者的原生事务，参加者不提交。T06、T10、T11。 |
 | F2 | `RfqRevisionOwner.cs:98` 的 RetrySerialization 与 CommitAsync 结果未知分支。T02、T03 在双连接、40001 和已提交回包丢失情况下核对唯一原件及回执。 |
-| F3 | `RfqRevisionOwner.Basis.cs:336`、`CP6.Tests/Pur/RfqCommercialFlowPostgreSqlTests.cs:350` 的第二份 PR Grant 故障注入。T06 逐表核对 0 Claim、0 组请求，同键正确重做后为 2 Claim、1 请求。 |
+| F3 | `RfqRevisionOwner.Basis.cs:336`、`CP6.Tests/Pur/RfqCommercialFlowPostgreSqlTests.cs:366` 的第二份 PR Grant 故障注入。T06 逐表核对 0 Claim、0 组请求，同键正确重做后为 2 Claim、1 请求。 |
 | G1 | `docs/development/task-definitions.json` 反查得到五条直接下游边，原件见 intake.json 的 edges。下表逐一列出出口。`AC-MAPPING.md` 逐行对应全部原编号及补充场景。 |
 | G2 | `RfqRevisionOwner.Selection.cs:27`、`RfqRevisionOwner.Basis.cs:40`、`:163`、`:336`。T06、T10、T11 实际通过 RFQ 业务服务采用供应商、PR、F09、FM15 原生合同，T01 另外贯通实际登录入口。PO 及 WP14 接续的独立效果按依赖边登记。 |
 

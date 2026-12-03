@@ -286,6 +286,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 """);
             Assert.Equal(application.Body, (await owner.Original(applicationKey, default)).Body);
         }
+        if (financeKind != null)
+        {
+            var (resource, action, reference) = financeKind == "FX"
+                ? ("erp-fx-rate", "history", fxRef!)
+                : ("fin-account", "tax-history", taxRef!);
+            var menuId = await h.Db.Sys_Menus.Where(m => m.MenuKey == resource).Select(m => m.MenuId).SingleAsync();
+            Assert.Equal(1, await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == menuId && x.ActionCode == action).ExecuteDeleteAsync());
+            var sourceDenied = Assert.IsType<Microsoft.AspNetCore.Mvc.ContentResult>(
+                await api.Source("BPA", reference.Owner, reference.Id, reference.Version, default));
+            Assert.Equal(missing, sourceDenied.Content);
+            Assert.Equal(missing, await Original(applicationKey));
+            Assert.Equal(missing, Assert.IsType<Microsoft.AspNetCore.Mvc.ContentResult>(await api.Decision(selection.ToString("D"), default)).Content);
+            await GrantLegacyAuthorityAction(h, resource, action);
+            _ = await owner.SourceDetail("BPA", reference.Owner, reference.Id, reference.Version, default);
+            Assert.Equal(application.Body, (await owner.Original(applicationKey, default)).Body);
+        }
         if (professional.FxSelection != null) Assert.Equal(1, await UseCount(h));
         if (professional.Tax != null) Assert.Equal(new long[] { 1, 1, 1, 1 }, await UseCounts(h));
         var successor = RfqResource(await RfqPost(owner, "quote.successor", $"quote-versions/{quote:D}/successors", quote,
