@@ -73,15 +73,16 @@ public sealed partial class QualityPolicyOwnerV1
         CheckKey(key);
         var lease=await fence.AcquireAsync(ct);
         caller.AtCommit(t=>fence.ValidateAsync(lease,t));
-        await ReadEvidence(caller, Store(), [key.Domain], ct);
+        var reader=await caller.SourceAsync(OperationsOwnerV1.Quality,ct);
+        await ReadEvidence(reader, Store(), [key.Domain], ct);
         var row = await CurrentStore().Change(signer, requestKey.ToString("D"), ct);
         if (row == null || row.Actor != caller.ActorId) return null;
         var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body, row.Digest);
         if (cut.Key != key) return null;
         var authority = System.Text.Json.JsonSerializer.Deserialize<EngineeringSourceRefV1>(row.Authority)
             ?? throw Error("QAP_ORIGINAL_UNAVAILABLE", 503);
-        await ReadEvidence(caller, Store(), [authority], ct);
-        await ReadCutEvidence(caller, Store(), cut, ct);
+        await ReadEvidence(reader, Store(), [authority], ct);
+        await ReadCutEvidence(reader, Store(), cut, ct);
         return cut;
     }
 
@@ -96,6 +97,7 @@ public sealed partial class QualityPolicyOwnerV1
             throw Error("FAMILY_PROOF_INCOMPLETE");
         var expectedSigner = input.Key.Stage == "IQC" ? "QA-IQC" : "QA-IPQC";
         if (signer != expectedSigner || input.RequestKey == Guid.Empty) throw Error("FAMILY_AUTHORITY_REQUIRED", 403);
+        var reader=await caller.SourceAsync(OperationsOwnerV1.Quality,ct);
         var original = await OriginalFamilyChangeAsync(transaction, caller, signer, input.RequestKey, input.Key, ct);
         var store = CurrentStore();
         var request = input.RequestKey.ToString("D");
@@ -117,7 +119,7 @@ public sealed partial class QualityPolicyOwnerV1
             proof.Environment!=fence.EnvironmentId || proof.Mode!=runtime.EvidenceMode || Digest(proof.Change) != digest ||
             !Evidence(input.Authority) || !Evidence(input.MembershipProof))
             throw Error("FAMILY_AUTHORITY_REQUIRED", 403);
-        await ReadEvidence(caller, Store(), [input.Authority, input.MembershipProof], ct);
+        await ReadEvidence(reader, Store(), [input.Authority, input.MembershipProof], ct);
         await store.HoldDirectory(input.Key, true, ct);
         await Store().Lock(false, ct);
         if (await store.Change(signer, request, ct) is { } winner)
@@ -132,7 +134,7 @@ public sealed partial class QualityPolicyOwnerV1
             throw Error("EXPECTED_MISMATCH", 409);
         if (previous == null && input.Kind != "REGISTER") throw Error("FAMILY_CURRENT_UNAVAILABLE");
         var next = ApplyFamilyChange(previous, input);
-        await ReadCutEvidence(caller, Store(), next, ct);
+        await ReadCutEvidence(reader, Store(), next, ct);
         await store.Append(next, caller.ActorId, signer, request, digest, MainOwnerOperationJournalV1.Encode(input.Authority), ct);
         return next;
     }
