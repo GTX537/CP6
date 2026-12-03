@@ -47,10 +47,12 @@ public sealed class FinMasterUseParticipantV1
     private readonly Func<CancellationToken, Task> finalAuthority;
     private readonly Func<Guid, FinMasterUsedItemV1[], CancellationToken, Task> originalRead;
     public FinanceScopeV1 Scope { get; }
+    internal Guid LedgerId => ledger;
+    internal DateOnly BusinessDate { get; }
 
     internal FinMasterUseParticipantV1(CP6Context db, NpgsqlTransaction transaction, FinMasterConsumerIntentsV1 consumerIntents,
         FinMasterRegistrationV1 registration,
-        Guid ledger, Guid actor, FinanceScopeV1 scope, string database, string xid,
+        Guid ledger, Guid actor, FinanceScopeV1 scope, DateOnly businessDate, string database, string xid,
         Func<FinMasterUseSubjectV1,CancellationToken,Task<FinMasterUsedItemV1[]>> resolve,
         Func<CancellationToken,Task> finalAuthority, Func<Guid,FinMasterUsedItemV1[],CancellationToken,Task> originalRead)
     {
@@ -61,6 +63,7 @@ public sealed class FinMasterUseParticipantV1
         this.ledger = ledger;
         this.actor = actor;
         Scope = scope;
+        BusinessDate = businessDate;
         this.database = database;
         this.xid = xid;
         this.resolve = resolve;

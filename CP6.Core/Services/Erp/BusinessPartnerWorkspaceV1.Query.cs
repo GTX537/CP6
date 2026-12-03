@@ -8,6 +8,20 @@ namespace CP6.Core.Services.Erp;
 
 public sealed partial class BusinessPartnerWorkspaceV1
 {
+    // 商业凭证在消费者事务中沿资料详情的对象、基地及字段读门读取准确版本。
+    internal async Task<string> ReadSupplierReference(OperationsAccessV1 access, string legal, Guid id, long revision, string digest,
+        CancellationToken ct)
+    {
+        var reader = await access.ActionAsync(Resource, View, ct);
+        var (row, head) = await VisibleAsync(reader, id, false, ct);
+        if (Adopted(head).Legal != legal || !(await Readable(reader, ct)).IsComplete) throw Missing();
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM main_bp.profile_revisions WHERE tenant_id={Tenant} AND legal_entity_key={legal}
+                AND bp_id={id} AND revision={revision} AND content_hash={digest}) AS "Value"
+            """).SingleAsync(ct)) throw Missing();
+        return Code(row);
+    }
+
     private async Task<object> List(OperationsAccessV1 access, JsonElement body, CancellationToken ct)
     {
         var result = await FindWorkspaceRows(access, body, null, ct);

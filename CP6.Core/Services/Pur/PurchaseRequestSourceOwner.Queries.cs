@@ -269,6 +269,59 @@ public sealed partial class PurchaseRequestSourceOwner
         var a = await ReadAccess(caller,ct);
         var h = await ReadHead(pr,ct);
         await RequirePlanSlot(a,pr,ct);
+        await ProtectLeaf(a,h,pr,grant,expectedVersion,claim,ct);
+    }
+
+    // RFQ 人员沿普通 PR 读取路径核对当前对象与字段。来源行、单位、原份额和责任均由 PR 解析。
+    internal async Task<(RfqShare Share,string Item,string Site,string Legal,string Environment,DateTimeOffset Expires)> RfqLeaf(
+        DbTransaction transaction, Guid pr, Guid grant, long revision, bool current, Guid? claim, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction, serializable:true);
+        var a = await ReadAccess(null,ct);
+        var h = await ReadHead(pr,ct);
+        await Scope(a,h.Legal,h.Site,h.Creator,false,ct,true,h.Department);
+        var leaf = await db.Database.SqlQuery<RfqLeafRow>($"""
+            SELECT x.line_id AS "Line",l.item AS "Item",s.quantity AS "Quantity",s.uom AS "Uom",s.version AS "Version",
+                   s.state AS "State",r.root_id AS "Root" FROM cp6_main_owner_v1.pr_assignments x
+            JOIN cp6_main_owner_v1.pr_lines l USING(tenant_id,pr_id,revision,line_id)
+            JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
+            JOIN cp6_main_owner_v1.pr_roots r USING(tenant_id,root_id)
+            WHERE x.tenant_id={Tenant} AND x.pr_id={pr} AND x.revision={revision} AND x.grant_id={grant}
+            """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND",404);
+        if (current)
+            Need(revision == h.Revision && h.State == "APPROVED" && h.Approval == "APPLIED" && leaf.State=="FREE",
+                "RFQ_SOURCE_INVALID",422);
+        // PR 为八位数量，RFQ 为六位。无法精确表示时保留原件并拒绝采用。
+        Need(decimal.Round(leaf.Quantity,6) == leaf.Quantity, "RFQ_SOURCE_QUANTITY_UNREPRESENTABLE",422);
+        var share = new RfqShare(new(Owner,grant.ToString("D"),revision.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            pr,leaf.Line,leaf.Version,leaf.Quantity.ToString("F6",System.Globalization.CultureInfo.InvariantCulture),
+            leaf.Uom,leaf.Root.ToString("D"));
+        if (claim.HasValue) await ProtectLeaf(a,h,pr,grant,leaf.Version,claim.Value,ct);
+        Need(a.Expires>clock.GetUtcNow() && await authority.CurrentSubjectAsync(ct)==a.Actor.UserId,"NOT_FOUND",404);
+        return (share,leaf.Item,h.Site,h.Legal,a.Environment,a.Expires);
+    }
+
+    private sealed record RfqLeafRow(Guid Line,string Item,decimal Quantity,string Uom,long Version,string State,Guid Root);
+
+    internal async Task<DateTimeOffset> RfqProtected(DbTransaction transaction,RfqShare expected,Guid claim,CancellationToken ct)
+    {
+        var leaf=await RfqLeaf(transaction,expected.PrId,expected.NativeGrant,expected.PrRevision,false,null,ct);
+        Need(leaf.Share.LineId==expected.LineId && leaf.Share.Quantity==expected.Quantity &&
+            leaf.Share.UomCode==expected.UomCode,"SOURCE_VERSION_CONFLICT",409);
+        var valid=await db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT c.valid_until AS "Value" FROM cp6_main_owner_v1.pr_claims c JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
+            JOIN cp6_main_owner_v1.pr_heads h ON h.tenant_id=c.tenant_id AND h.pr_id={expected.PrId}
+            WHERE c.tenant_id={Tenant} AND c.grant_id={expected.NativeGrant} AND c.claim_id={claim}
+              AND c.expected_version={expected.ExpectedVersion} AND c.valid_until>clock_timestamp() AND s.version=c.expected_version+1 AND s.state='PROTECTED'
+              AND h.business_revision={expected.PrRevision} AND h.approval='APPLIED' AND h.document_state='APPROVED'
+            FOR SHARE OF c,s,h
+            """).ToArrayAsync(ct);
+        Need(valid.Length==1,"SOURCE_VERSION_CONFLICT",409);
+        return valid[0]<leaf.Expires?valid[0]:leaf.Expires;
+    }
+
+    private async Task ProtectLeaf(Access a, Head h, Guid pr, Guid grant, long expectedVersion, Guid claim,CancellationToken ct)
+    {
         var scope = await Scope(a,h.Legal,h.Site,h.Creator,false,ct,true,h.Department);
         Need(scope.Claim && a.Actor.ActionKeys.Contains("pur-pr:convert"),"NOT_AUTHORIZED",403);
         Fields(a,true,"Source");

@@ -57,7 +57,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<PrFixture> ConfigurePr(Harness h, PrNativeRef? supplier = null, IDataProtectionProvider? protector = null,
-        string environment = "SIMULATED", TimeProvider? clock = null)
+        string environment = "SIMULATED", TimeProvider? clock = null, string item = "轴承")
     {
         await h.Db.Database.OpenConnectionAsync();
         var policy=Guid.NewGuid(); var option=Guid.NewGuid(); var call=new PrPlanningCaller(h.Tenant,"SIMULATED-PR","plan",Guid.NewGuid(),DateTimeOffset.UtcNow.AddHours(2));
@@ -74,20 +74,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         h.Db.CrmServiceTokenRecords.Add(new(){Issuer=call.Issuer,ClientId=call.Client,Jti=call.Token.ToString("D"),TenantId=h.Tenant,ExpiresAtUtc=call.Expires});
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
-        var tech=new PrTechnicalBasis("轴承",new("ITEM","轴承","A"),"PURCHASE","BPA","APPLICABLE",new("PLM","专业依据","v3"));
+        var tech=new PrTechnicalBasis(item,new("ITEM",item,"A"),"PURCHASE","BPA","APPLICABLE",new("PLM","专业依据","v3"));
         var estimate=Element(new{kind="UNKNOWN",reasonCode="PLAN_ESTIMATE_NOT_PROVIDED"});
-        var line=new PrDraftLine("人工材料义务-1","轴承","3.00000000","EA","2026-12-15","REQUESTED",tech,estimate,supplier,"PURCHASE");
+        var line=new PrDraftLine("人工材料义务-1",item,"3.00000000","EA","2026-12-15","REQUESTED",tech,estimate,supplier,"PURCHASE");
         var manual=new PrManualCommand(PrIntakeWire.Manual,Guid.NewGuid().ToString("D"),"人工提交键",UseLegal,"BPA",null,null,
             "2026-12-01",null,[line,line with{ClientLineKey="人工材料义务-2"}]);
         PrPeg Peg(string id,string qty)=>new(new("PLAN-PO",id,"opaque-v9"),id,qty,"EA",new("PLAN-PO","map-"+id,"1"));
         var plan=new PrPlanIntakeCommand(PlanSchema,Guid.NewGuid().ToString("D"),Guid.NewGuid().ToString("D"),"version-A",
-            "AAAAAAAAAAI=",new("PLAN-PO","allocation-A","v7"),"root-A","7",UseLegal,"BPA",null,null,"2026-12-01","轴承","PURCHASE",
+            "AAAAAAAAAAI=",new("PLAN-PO","allocation-A","v7"),"root-A","7",UseLegal,"BPA",null,null,"2026-12-01",item,"PURCHASE",
             "3.00000000","EA","2026-12-15","HARD",[Peg("material-A","1.00000000"),Peg("material-B","2.00000000")],tech,estimate,
             new("PLAN-POL","权威","p3"),new("PLAN-PO","Firm","f2"));
         object Evidence(string owner,string id,string version)=>new{owner,id,version,digest=new string('a',64)};
         var ns=Element(new{schema="plan.po.owner-namespace-observation/1.0-proposed",environmentId="SIMULATED",tenantId=h.Tenant,
             nativeOwner="PUR-PR",planningSiteRef=Evidence("SITE","BPA","1"),planningLegalEntityRef=Evidence("LE",UseLegal,"1"),
-            planningItemRef=Evidence("ITEM","轴承","A"),planningUomRef=Evidence("UOM","EA","1"),mappingMode="IDENTITY",sourceSiteId="BPA",
+            planningItemRef=Evidence("ITEM",item,"A"),planningUomRef=Evidence("UOM","EA","1"),mappingMode="IDENTITY",sourceSiteId="BPA",
             requiredIssuer="PUR-PR",capturedAt="2026-12-01T10:00:00.000Z"});
         var cut=Element(new{schema="plan.po.pur-source-registry-cut/1.0-proposed",environmentId="SIMULATED",tenantId=h.Tenant,
             nativeOwner="PUR-PR",supportedSchema=PlanSchema,canonicalizationVersion=Jcs,plan.SourceAllocationRef,plan.SourceAuthorizationRef,
@@ -98,7 +98,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             INSERT INTO cp6_main_owner_v1.pr_installations VALUES({h.Tenant},{environment});
             INSERT INTO cp6_main_owner_v1.pr_access VALUES({h.Tenant},{h.User},{UseLegal},'BPA',{policy},'v1',NULL,NULL,
               DATE '2026-12-01',clock_timestamp()+interval '2 hours',true,true,true);
-            INSERT INTO cp6_main_owner_v1.pr_manual_options VALUES({h.Tenant},{policy},'v1',{option},'轴承','EA','PURCHASE',
+            INSERT INTO cp6_main_owner_v1.pr_manual_options VALUES({h.Tenant},{policy},'v1',{option},{item},'EA','PURCHASE',
               CAST({Text(tech)} AS jsonb),CAST({Text(estimate)} AS jsonb),CAST({(supplier==null?null:Text(supplier))} AS jsonb),NULL);
             INSERT INTO cp6_main_owner_v1.pr_planning_routes VALUES({h.Tenant},{call.Issuer},{call.Client},{h.User},true);
             INSERT INTO cp6_main_owner_v1.pr_source_registry VALUES({h.Tenant},CAST({Text(plan.SourceAllocationRef)} AS jsonb),{UseLegal},'BPA',

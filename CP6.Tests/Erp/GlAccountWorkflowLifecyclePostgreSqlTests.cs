@@ -15,7 +15,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static Dictionary<string, string> GlHostSettings() =>
         new() { ["FinanceCosting__EnvironmentId"] = ScopeEnvironment.ToString("D") };
 
-    private async Task<GlActors> SeedGlBoard(Harness h, string tag, string qualification = "gl-account")
+    private async Task<GlActors> SeedGlBoard(Harness h, string tag, string qualification = "gl-account", string legal = "SIM-LEGAL")
     {
         foreach (var action in GlActions) await GrantLegacyAuthorityAction(h, "fin-account", action);
         var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "fin-account");
@@ -33,7 +33,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var env = ScopeEnvironment.ToString("D");
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
-            VALUES ({h.Tenant},{ledger},{env},'REAL','SIM-LEGAL','SIM-BOOK','CNY',{GlBusinessDay});
+            VALUES ({h.Tenant},{ledger},{env},'REAL',{legal},'SIM-BOOK','CNY',{GlBusinessDay});
             INSERT INTO cp6_fin_mfg_v1.members(tenant_id,ledger_id,subject_id)
             VALUES ({h.Tenant},{ledger},{h.User}),({h.Tenant},{ledger},{checker});
             INSERT INTO cp6_fin_gl_v1.books(tenant_id,ledger_id,scheme,basis_key,roles,currencies,professional_available,policy_from)

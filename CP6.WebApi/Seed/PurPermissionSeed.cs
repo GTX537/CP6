@@ -57,6 +57,45 @@ public static class PurPermissionSeed
         (707, "cost", "成品成本核算"), (707, "view", "对账查看"),
     };
 
+    // 修订合同的动作在权限配置页显式分配；新增目录行不授予角色。
+    public static void EnsureRfqRevisionActions(CP6Context db)
+    {
+        (string Code, string Name)[] definitions = [
+            ("create", "新建询价"),
+            ("revision.create", "新建询价修订"),
+            ("draft.edit", "编辑询价草稿"),
+            ("issue", "发行询价修订"),
+            ("quote.edit", "编辑供应商报价"),
+            ("quote.record", "收录供应商报价"),
+            ("quote.withdraw", "登记供应商撤回"),
+            ("compare", "比较商业条件"),
+            ("decision.edit", "编辑采购选择"),
+            ("approval.submit", "提交审批依据"),
+            ("price.edit", "维护供应价格来源"),
+            ("price.publish", "发布供应价格"),
+            ("price.stop", "停止供应价格"),
+            ("basis.prepare", "准备采购依据"),
+            ("basis.freeze", "冻结采购依据"),
+            ("basis.release", "发布采购依据"),
+            ("conversion.submit", "提交采购组"),
+            ("conversion.read", "查看采购组结果"),
+            ("command.read", "查询原命令"),
+            ("command.fence", "封闭未提交的本地命令"),
+            ("query", "查看询价修订")
+        ];
+        var menus = db.Sys_Menus.IgnoreQueryFilters().AsNoTracking().Where(m=>m.MenuKey=="pur-rfq").ToArray();
+        foreach (var tid in db.Sys_Tenants.Select(t=>t.Id).ToArray())
+        foreach (var menu in menus.Select(m=>m.MenuId).Distinct())
+        {
+            var existing = db.Sys_MenuActions.IgnoreQueryFilters().Where(x=>x.TenantId==tid && x.MenuId==menu)
+                .Select(x=>x.ActionCode).ToHashSet();
+            foreach (var (code,name) in definitions)
+                if (!existing.Contains(code))
+                    db.Sys_MenuActions.Add(new() {TenantId=tid,MenuId=menu,ActionCode=code,ActionName=name});
+        }
+        if (db.ChangeTracker.HasChanges()) db.SaveChanges();
+    }
+
     /// <summary>
     /// 逐租户幂等播种 Pur 全部权限点 + 授管理员（RoleId=1）。
     /// 须在 Pur 菜单插入 + 705/706/707 MenuKey 显式赋值之后调用（锚定菜单行须先在）。

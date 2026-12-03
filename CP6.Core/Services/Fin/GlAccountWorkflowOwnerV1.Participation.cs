@@ -8,6 +8,24 @@ namespace CP6.Core.Services.Fin;
 
 public sealed partial class GlAccountWorkflowOwnerV1
 {
+    // 外层商业原件读取准确税码版本时，保留专业资料历史页的账套、内容字段和源对象判定。
+    internal async Task RequirePurchaseTaxHistory(Guid context,Guid actorId,FinancialSourceRefV1 reference,CancellationToken ct)
+    {
+        _=FinMasterUseParticipantV1.Native(db);
+        var tax=ForProfessional("tax");
+        var actor=await PostgreSqlPermissionReader.ReadAsync(db,actorId,ct);
+        var ledger=await tax.RequireContext(context,actorId,ct);
+        tax.RequireOriginalRead(actor,"NOT_FOUND_OR_NOT_VISIBLE");
+        await RequireDeclared(actor,Resource,"tax-view",ct);
+        await RequireDeclared(actor,Resource,"tax-history",ct);
+        var book=await tax.store.Book(ledger.Id,ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        if (reference.Owner!="FIN-MASTER" || reference.Purpose!="FIN_MASTER_VERSION" || !Guid.TryParse(reference.Version,out var versionId))
+            throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        var version=await tax.store.Version(ledger.Id,reference.Id,versionId,ct);
+        if(version.Digest!=reference.Digest) throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        await tax.RequireSourceDisclosure(new Frame(actor,ledger,book),version.Content,ct);
+    }
+
     private Task<bool> HasUseSchema(CancellationToken ct) => db.Database.SqlQueryRaw<bool>(
         """SELECT pg_catalog.to_regclass('cp6_fin_gl_v1.use_registrations') IS NOT NULL AS "Value" """).SingleAsync(ct);
 
@@ -78,7 +96,7 @@ public sealed partial class GlAccountWorkflowOwnerV1
                 await owner.RequireUseSourceDisclosure(frame,item,token);
             await Final(token);
         }
-        return new(db, transaction, consumerIntents, registration, ledger.Id, actorId, financeScope, transaction.Connection!.Database, xid,
+        return new(db, transaction, consumerIntents, registration, ledger.Id, actorId, financeScope, ledger.BusinessDate, transaction.Connection!.Database, xid,
             (subject,token) => owner.ResolveUse(frame, registration, subject, token), Final, Read);
     }
 

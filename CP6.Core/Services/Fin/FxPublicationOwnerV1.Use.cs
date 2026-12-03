@@ -32,6 +32,55 @@ public sealed partial class FxPublicationOwnerV1
 
     internal bool Owns(CP6Context context) => ReferenceEquals(context, db);
 
+    private async Task<Frame> OpenFrame(Guid context,UserPermissionContext current,CancellationToken ct)
+    {
+        Allow(current,"read","source-read");
+        var ledger=await scope.RequireContextAsync(context,current.UserId,ct);
+        var store=new FxPublicationStoreV1(db,ledger.Id);
+        await store.Gate(ct);
+        await PinUseContext(ledger.Id,current.UserId,context,ct);
+        return new(context,current,ledger,store,ledger.Scope(db.CurrentTenantId));
+    }
+
+    internal async Task<string> ReadRateInConsumer(Guid context,Guid actor,Guid root,FxExactRef expected,
+        string legal,string mode,CancellationToken ct)
+    {
+        _=NativeTransaction();
+        var frame=await OpenFrame(context,await PostgreSqlPermissionReader.ReadAsync(db,actor,ct),ct);
+        Allow(frame.Actor,"history");
+        Require(frame.Scope.LegalEntityKey==legal && frame.Scope.Mode==mode,"NOT_FOUND_OR_NOT_VISIBLE",404);
+        _=await WorkflowFor(frame,root,ct);
+        var version=await frame.Store.Latest<FxVersion>(root,"RATE",expected.Id,ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        Require(Reference(version.Id,version.Sequence,"RATE_VERSION",version)==expected,"NOT_FOUND_OR_NOT_VISIBLE",404);
+        return version.Content.Rate;
+    }
+
+    internal async Task<Used> ReadBoundInConsumer(Guid context,Guid actor,FxConsumerRouteV1 consumer,Guid command,
+        CancellationToken ct)
+    {
+        _=NativeTransaction();
+        var frame=await OpenFrame(context,await PostgreSqlPermissionReader.ReadAsync(db,actor,ct),ct);
+        Allow(frame.Actor,"history");
+        var original=await ReadUseOriginal(frame.Ledger.Id,actor,consumer,command,ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        return DecodeUse(original,frame.Scope);
+    }
+
+    internal async Task RequireChosenHistory(Guid context,Guid actor,Guid selection,FxExactRef version,CancellationToken ct)
+    {
+        _=NativeTransaction();
+        var frame=await OpenFrame(context,await PostgreSqlPermissionReader.ReadAsync(db,actor,ct),ct);
+        Allow(frame.Actor,"history");
+        var observed=await frame.Store.ReadUseSelection<UseSelection>(selection,context,actor,ct,requireCurrent:false);
+        Require(observed?.Rate==version,"NOT_FOUND_OR_NOT_VISIBLE",404);
+    }
+
+    internal async Task RequireChosenVersion(PendingUse use,Guid selection,FxExactRef expected,CancellationToken ct)
+    {
+        Require(ReferenceEquals(NativeTransaction(),use.Transaction),"ADOPTION_UNPROVEN",503);
+        var original=await new FxPublicationStoreV1(db,use.Ledger).ReadUseSelection<UseSelection>(selection,use.Context,use.Subject,ct);
+        Require(original.Rate==expected,"RATE_SELECTION_STALE",412);
+    }
+
     public async Task<object> OriginalOrderUse(Guid context, Guid command, OrderReadOwnerV1 orderRead,
         Func<CancellationToken, Task<Guid>> actor, CancellationToken ct)
     {

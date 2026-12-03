@@ -542,6 +542,7 @@ builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IFinApService, CP6.Co
 builder.Services.AddScoped<CP6.Core.Services.Pur.IThreeWayMatchService, CP6.Core.Services.Pur.ThreeWayMatchService>(); // 章04 ★三单匹配→自动建应付/挂起
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPrGenerationService, CP6.Core.Services.Pur.PrGenerationService>(); // 章05 采购申请 PR 需求驱动生成（缺料反流/工单 BOM 缺料）
 builder.Services.AddScoped<CP6.Core.Services.Pur.PurchaseRequestSourceOwner>();
+builder.Services.AddScoped<CP6.Core.Services.Pur.RfqRevisionOwner>();
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPurchaseRequestService, CP6.Core.Services.Pur.PurchaseRequestService>(); // 章05 §4/§5 PR 手工建单 + 送审 + PR→PO 按建议供应商分组转单
 builder.Services.AddScoped<CP6.Core.Services.Pur.IRfqService, CP6.Core.Services.Pur.RfqService>(); // 章06 §2/§3 询价 RFQ 从 PR 发起 + 邀供应商 + 收报价
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsIssueService, CP6.Core.Services.Pur.Contracts.WmsIssueServiceAdapter>(); // P2-D3 WMS 出库适配器（真实；外注支給材委托 IStockMovementService OUT 扣减，RelatedType=SUBCONTRACT，库存不足→E-PUR-080）
@@ -721,6 +722,8 @@ CP6.Core.Services.Sys.DataScopeRegistry.Register("space-site", "物理站点准�
 CP6.Core.Services.Sys.FieldRegistry.Register("space-site");
 CP6.Core.Services.Sys.DataScopeRegistry.Register("pur-pr", "采购申请", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("pur-pr", CP6.Core.Services.Pur.PurchaseRequestSourceOwner.PermissionFields);
+CP6.Core.Services.Sys.DataScopeRegistry.Register("pur-rfq", "询价比价", new[] { 1, 2, 3, 4, 5 }, 1);
+CP6.Core.Services.Sys.FieldRegistry.Register("pur-rfq", CP6.Core.Services.Pur.RfqRevisionOwner.PermissionFields);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-privacy", "CRM 隐私", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-lead", "CRM 线索", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-account", "CRM 企业与联系人", new[] { 1, 2, 3, 4, 5 }, 1);
@@ -2624,6 +2627,7 @@ using (var scope = app.Services.CreateScope())
     // 逐租户播 Pur 全 24 权限键（既有 10 + 新 14，含 subcontract:view）+ 授 admin(RoleId=1)。
     // 取代原仅默认租户的内联块（真相源 docs/seeds/pur-permission-keys.md §六 硬前置②）；须置于 Pur 菜单 + 705/706/707 MenuKey 之后（RoleAction 挂锚定 MenuId 701–707）。
     CP6.WebApi.Seed.PurPermissionSeed.EnsureSeeded(db);
+    CP6.WebApi.Seed.PurPermissionSeed.EnsureRfqRevisionActions(db);
 
     // 逐租户播 Plan/Pub 全 11 权限键（plan-mrp ×4 / plan-item-policy ×2 / pub-codegen ×2[含 view] / pub-seq ×3）+ 授 admin(RoleId=1)。
     // 真相源 docs/seeds/planpub-permission-keys.md §六 次硬前置②；须置于 Plan 菜单 + 731/732 MenuKey 之后（RoleAction 挂锚定 MenuId 731/732/113/112，Pub 112/113 :1008 全局回填已就位）。Attachment 三端点组件豁免不入种子。

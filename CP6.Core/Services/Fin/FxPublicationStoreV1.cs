@@ -116,14 +116,14 @@ internal sealed class FxPublicationStoreV1(CP6Context db, Guid ledger)
 
     private sealed record StoredObservation(string Body, bool Current);
 
-    internal async Task<T> ReadUseSelection<T>(Guid id, Guid context, Guid actor, CancellationToken ct)
+    internal async Task<T> ReadUseSelection<T>(Guid id, Guid context, Guid actor, CancellationToken ct,bool requireCurrent=true)
     {
         var row = await db.Database.SqlQuery<StoredObservation>($"""
             SELECT body::text AS "Body", expires_at>clock_timestamp() AS "Current"
             FROM cp6_fin_fx_v1.observations WHERE tenant_id={Tenant} AND ledger_id={ledger} AND id={id}
               AND actor_id={actor} AND context_id={context} AND kind='USE_SELECTION'
             """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
-        Require(row.Current, "RATE_SELECTION_STALE", 412);
+        if(requireCurrent) Require(row.Current, "RATE_SELECTION_STALE", 412);
         return JsonSerializer.Deserialize<T>(row.Body, WireFormat) ?? throw Error("FX_HISTORY_UNPROVEN", 503);
     }
 
