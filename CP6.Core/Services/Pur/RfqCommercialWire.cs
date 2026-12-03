@@ -180,7 +180,7 @@ internal static class RfqCommercialWire
 
     private static IEnumerable<JsonElement> CanonicalItems(JsonElement array, string? field)
     {
-        // 只给业务集合指定身份。阶梯及计算步骤的原顺序参与摘要。
+        // 只给业务集合指定身份。录入行、阶梯及金额组件的原顺序参与摘要。
         Func<JsonElement, string>? identity = field switch
         {
             "sources" => item => Fields(item, "kind", "key", "version"),
@@ -188,13 +188,11 @@ internal static class RfqCommercialWire
                 or "sourceShares" or "sourceShareRefs" or "sourceShareGrantRefs" or "grantRefs" => ReferenceIdentity,
             "suppliers" => item => Fields(item, "supplierKey", "recipientKey", "channel"),
             "sourceLinks" => item => Fields(item, "linkId"),
-            "lines" => item => Fields(item, item.TryGetProperty("rfqLineId", out _) ? "rfqLineId" : "lineId"),
             "candidates" => item => Fields(item, "rfqLineId", "quoteVersionId", "quoteLineId"),
             "allocations" => AllocationIdentity,
             "expectedBindings" => item => Fields(item, "scopeAtomKey", "epoch", "revision"),
             "oldToNew" => item => Fields(item, "oldLineId", "newLineId"),
             "charges" => item => Fields(item, "occurrenceKey", "economicTermKey", "chargeId"),
-            "components" => item => Fields(item, "componentKey"),
             "groups" => item => Fields(item, "groupId"),
             "rows" => item => Fields(item, "manifestRowId"),
             "claims" => item => Fields(item, "nativeGrant"),

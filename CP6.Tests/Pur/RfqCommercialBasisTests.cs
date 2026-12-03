@@ -129,7 +129,7 @@ public class RfqCommercialBasisTests
     }
 
     [Fact]
-    public void WP07_03_R1_canonical_business_sets_are_order_independent_and_tiers_keep_their_order()
+    public void WP07_03_R1_canonical_business_sets_are_order_independent_and_lines_and_tiers_keep_their_order()
     {
         var row = Line("10");
         var secondCharge = row.Terms.Charges[0] with { EconomicTermKey = "另一费用", OccurrenceKey = "OTHER" };
@@ -144,5 +144,9 @@ public class RfqCommercialBasisTests
         Assert.Equal(expected, Canonical(terms with { Charges = [.. terms.Charges.Reverse()] },
             [.. suppliers.Reverse()], [.. pins.Reverse()]));
         Assert.NotEqual(expected, Canonical(terms with { Tiers = [.. tiers.Reverse()] }, suppliers, pins));
+        var firstLine = new RfqComparisonLine("A", "12", "EA", []);
+        var secondLine = new RfqComparisonLine("Z", "15", "EA", []);
+        Assert.NotEqual(RfqCommercialWire.Canonical(new { lines = new[] { firstLine, secondLine } }),
+            RfqCommercialWire.Canonical(new { lines = new[] { secondLine, firstLine } }));
     }
 }

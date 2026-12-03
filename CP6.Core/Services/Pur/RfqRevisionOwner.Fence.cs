@@ -91,16 +91,16 @@ public sealed partial class RfqRevisionOwner
         var input = Parse<LocalFenceRequest>(raw);
         var route = FenceRoute(input);
         if (!a.Can(route.Action)) throw Missing();
+        foreach (var id in new[] { original, key }.Order())
+            Require(await db.Database.SqlQuery<bool>($"""
+                SELECT pg_try_advisory_xact_lock(hashtextextended({$"cp6-rfq/{Tenant:D}/command/{id:D}"},0)) AS "Value"
+                """).SingleAsync(t), "RFQ_COMMAND_BUSY", 409);
         var sites = a.Sites;
         if (route.Resource is { } rid)
         {
             var doc = await Readable(a, rid, route.Kind, t);
             sites = [a.Site(doc.Site)];
         }
-        foreach (var id in new[] { original, key }.Order())
-            Require(await db.Database.SqlQuery<bool>($"""
-                SELECT pg_try_advisory_xact_lock(hashtextextended({$"cp6-rfq/{Tenant:D}/command/{id:D}"},0)) AS "Value"
-                """).SingleAsync(t), "RFQ_COMMAND_BUSY", 409);
         var scope = Canonical(sites.OrderBy(s => s.Legal, StringComparer.Ordinal).ThenBy(s => s.Site, StringComparer.Ordinal)
             .Select(s => new FenceSite(s.Legal, s.Site)).ToArray());
         var result = JsonSerializer.SerializeToUtf8Bytes(new
