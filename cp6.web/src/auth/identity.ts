@@ -50,6 +50,7 @@ export function readCurrentOrderFxRecord(expectedStamp?: string): unknown {
 }
 
 export function clearTabIdentity(): void {
+  sessionStorage.removeItem('cp6-quality-policy-originals-v1')
   sessionStorage.removeItem('cp6-workflow-authoring-pending')
   sessionStorage.removeItem('cp6-form-authoring-pending')
   sessionStorage.removeItem('cp6-form-publication-pending')

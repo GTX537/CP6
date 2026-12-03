@@ -29,16 +29,18 @@ public partial class QualityInspectionService : IQualityInspectionService
     private readonly IStockQcService? _stockQc;
     private readonly ILogger<QualityInspectionService> _logger;
     private readonly OperationsOwnerV1? _owner;
+    private readonly QualityPolicyOwnerV1? _policy;
     private const string QcSeqKey = "QC";
 
     public QualityInspectionService(
         CP6Context db,
         IMesSequenceService seq,
         IStockQcService? stockQc = null,
-        ILogger<QualityInspectionService>? logger = null, OperationsOwnerV1? owner=null)
+        ILogger<QualityInspectionService>? logger = null, OperationsOwnerV1? owner=null, QualityPolicyOwnerV1? policy=null)
     {
         _db = db;
         _owner = owner;
+        _policy = policy;
         _seq = seq;
         _stockQc = stockQc;
         _logger = logger ?? NullLogger<QualityInspectionService>.Instance;

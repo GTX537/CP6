@@ -26,6 +26,18 @@ beforeEach(() => {
 })
 afterEach(() => { view?.unmount(); view = undefined })
 describe('quality inspection Owner pages', () => {
+  it('已采用的质检单号只绑定原工单与原表单，订正保留同一业务身份',async()=>{
+    const vm=render();await flushPromises()
+    Object.assign(vm.form,draft)
+    vm.acceptPolicyInspection('其他质检单','WO2',null)
+    expect(vm.form.inspectionNo).toBe('')
+    vm.acceptPolicyInspection('QI-CURRENT','WO1',null)
+    expect(vm.form.inspectionNo).toBe('QI-CURRENT')
+    vm.acceptPolicyInspection('另一张迟到的质检单','WO1',null)
+    expect(vm.lastSavedNo).toBe('QI-CURRENT')
+    vm.acceptPolicyInspection('QI-CURRENT','WO1','QI-CURRENT')
+    expect(vm.form.remarks).toBe('original')
+  })
   it('freezes a write, deduplicates it, and binds the confirmed number without erasing pending edits', async () => {
     const vm = render(); await flushPromises(); Object.assign(vm.form, draft)
     const request = pending(); api.create.mockReturnValueOnce(request.promise)
