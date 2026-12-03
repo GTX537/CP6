@@ -31,12 +31,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal QualityConsumerProofV1? Result;
         internal bool OwnerEnabled = true;
         internal bool EvidenceReadable = true;
+        internal readonly List<EngineeringSourceRefV1> EvidenceReads=[];
+        internal readonly List<QualityEffectIdentityV1> ResultReads=[];
         private bool Caller(CP6Context db,Guid actor,Guid env,string mode) => db.Database.CurrentTransaction!=null &&
             ReferenceEquals(db,h.Db) && db.CurrentTenantId==h.Tenant && actor==h.User && env==ScopeEnvironment && mode=="DEMO";
         private bool Available(CP6Context db,Guid actor,Guid environment,string mode) =>
             OwnerEnabled && Caller(db,actor,environment,mode);
-        public Task<bool> CanReadOriginalAsync(CP6Context db,Guid actor,Guid env,string mode,EngineeringSourceRefV1 reference,CancellationToken ct) =>
-            Task.FromResult(EvidenceReadable && Caller(db,actor,env,mode) && Source?.SourceCut.Source==reference);
+        public Task<bool> CanReadOriginalAsync(CP6Context db,Guid actor,Guid env,string mode,EngineeringSourceRefV1 reference,CancellationToken ct)
+        {
+            EvidenceReads.Add(reference);
+            return Task.FromResult(EvidenceReadable && Caller(db,actor,env,mode) && Source?.SourceCut.Source==reference);
+        }
         public Task<QualityPolicySourceCutV1?> ReadAuthorizedCurrentAsync(CP6Context db,Guid actor,Guid env,string mode,
             EngineeringSourceRefV1 source,CancellationToken ct) => Task.FromResult(Available(db,actor,env,mode) && Source?.SourceCut.Source == source ? Source.SourceCut : null);
         public Task<QualityMappedSourceCutV1?> HoldMappingAsync(CP6Context db,Guid actor,Guid env,string mode,
@@ -54,9 +59,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Purchase?.Original.ReceiptSource==source && Purchase.Original.PartKey==partKey
                 ? Purchase with {Transaction=db.Database.CurrentTransaction!} : null);
         public Task<QualityConsumerResultCutV1?> ReadAuthorizedResultAsync(CP6Context db,Guid actor,Guid env,string mode,
-            QualityEffectIdentityV1 effect,CancellationToken ct) =>
-            Task.FromResult(Caller(db,actor,env,mode) && Result?.Effect == effect
+            QualityEffectIdentityV1 effect,CancellationToken ct)
+        {
+            ResultReads.Add(effect);
+            return Task.FromResult(Caller(db,actor,env,mode) && Result?.Effect == effect
                 ? new QualityConsumerResultCutV1(Result,db.Database.CurrentTransaction!,h.Tenant,env,mode) : null);
+        }
         public Task<bool> HoldEffectWriterAsync(CP6Context db,Guid actor,Guid env,string mode,QualityEffectIdentityV1 effect,CancellationToken ct) =>
             Task.FromResult(EffectWriterEnabled && ReferenceEquals(db,h.Db) && db.Database.CurrentTransaction!=null &&
                 actor==h.User && db.CurrentTenantId==h.Tenant && env==ScopeEnvironment && mode=="DEMO" && effect.Consumer==Consumer);
@@ -269,7 +277,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Task<QualityPolicyOwnerV1.Mapped> Resolve(bool register=false) => QualityNative(h,(a,t) =>
             policy.ResolveMappedSourceAsync(h.Db,a,source,doc,map.PartKey,[new("0",map.LocalExtent)],null,register,t));
         Assert.Equal("FAMILY_CURRENT_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Resolve())).Message);
-        writer.Change=RegisterEmpty(map,doc);
+        writer.Change=RegisterEmpty(map,doc) with {Authority=source};
         Task<QualityFamilyCutV1> Change() => QualityNative(h,(a,t)=>policy.CommitFamilyControlAsync(h.Db,a,writer.Owner,writer.Change,t));
         var directory=await Change();
         Assert.Equal(1,directory.Revision);
@@ -366,9 +374,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         writer.OwnerEnabled=false;
         Assert.NotNull(await QualityNative(h,(a,t)=>policy.OriginalUseAsync(h.Db,a,effect,t)));
         writer.EvidenceReadable=false;
+        writer.ResultReads.Clear();
         Assert.Null(await QualityNative(h,(a,t)=>policy.OriginalUseAsync(h.Db,a,effect,t)));
+        Assert.Equal(effect,Assert.Single(writer.ResultReads));
+        writer.ResultReads.Clear();
         Assert.Null(await QualityNative(h,(a,t)=>policy.OriginalUseAsync(h.Db,a,effect with {OwnerIntentKey="没有原件"},t)));
+        Assert.Equal(effect,Assert.Single(writer.ResultReads));
+        Task<QualityFamilyCutV1?> FamilyOriginal(Guid id) => QualityNative(h,(a,t)=>
+            policy.OriginalFamilyChangeAsync(h.Db,a,writer.Owner,id,writer.Change!.Key,t));
+        writer.EvidenceReads.Clear();
+        Assert.Null(await FamilyOriginal(writer.Change!.RequestKey));
+        var hiddenReads=writer.EvidenceReads.ToArray();
+        Assert.Contains(source,hiddenReads);
+        writer.EvidenceReads.Clear();
+        Assert.Null(await FamilyOriginal(Guid.NewGuid()));
+        Assert.Equal(hiddenReads,writer.EvidenceReads.ToArray());
         writer.EvidenceReadable=true;writer.OwnerEnabled=true;
+        Assert.Equal(QualityPolicyRules.Digest(directory),QualityPolicyRules.Digest(await FamilyOriginal(writer.Change!.RequestKey)));
         writer.Change=writer.Change with {RequestKey=Guid.NewGuid(),ExpectedDirectory=ctx.DirectoryRevision,
             Replacements=[Reinspection("复检",[new("0","100")],doc)]};
         await Change();
@@ -386,7 +408,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await DeviceEvidence($"wp09-02-{stage}.json",new {stage,source=source.Id,
             cPopulation=c.Context.PopulationQuantity,dPopulation=ctx.PopulationQuantity,
             cFamily=c.Context.FamilyId,dFamily=ctx.FamilyId,local=ctx.LocalRanges,canonical=ctx.CanonicalRanges,
-            useKey=QualityCurrentStoreV1.UseKey(effect),effects=await CountEffects(),uses=await CountUses()});
+            useKey=QualityCurrentStoreV1.UseKey(effect),effects=await CountEffects(),uses=await CountUses(),
+            invisibleAndMissingUseReadSameResult=true,invisibleAndMissingFamilyEvidenceCount=hiddenReads.Length});
         if (stage=="IQC")
         {
             writer.Source=foreign;

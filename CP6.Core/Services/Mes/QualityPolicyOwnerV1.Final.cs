@@ -39,13 +39,31 @@ public sealed partial class QualityPolicyOwnerV1
         var qa = await caller.SourceAsync(OperationsOwnerV1.Quality, ct);
         var lease=await fence.AcquireAsync(ct);
         caller.AtCommit(t=>fence.ValidateAsync(lease,t));
-        var proof=effect.Consumer==InspectionConsumer ? null : await RegisteredResult(caller,effect,ct);
-        if (effect.Consumer!=InspectionConsumer && proof==null) return null;
-        var row = await CurrentStore().Use(effect, ct);
-        if (row == null) return null;
-        var fact = QualityPolicyStoreV1.Decode<QualityUseFactV1>(row.Body, row.Digest);
-        if (Digest(fact.Guard)!=fact.GuardDigest || fact.Guard.UseKey!=QualityCurrentStoreV1.UseKey(effect))
-            throw Error("QAP_ORIGINAL_UNAVAILABLE", 503);
+        var reader=effect.Consumer==InspectionConsumer ? null : ResultReader(effect.Consumer);
+        var key=QualityCurrentStoreV1.UseKey(effect);
+        // 一个消费者、同一来源和 part 先逐份走普通业务结果读门，再取原意图键。
+        foreach (var row in await CurrentStore().UsesForSource(effect,ct))
+        {
+            var fact=QualityPolicyStoreV1.Decode<QualityUseFactV1>(row.Body,row.Digest);
+            if (fact.Effect.Consumer!=effect.Consumer || fact.Effect.Source!=effect.Source || fact.Effect.PartKey!=effect.PartKey ||
+                Digest(fact.Guard)!=fact.GuardDigest || fact.Guard.UseKey!=QualityCurrentStoreV1.UseKey(fact.Effect))
+                throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+            try { await ReadUseEvidence(caller,qa,reader,fact,ct); }
+            catch (OrderPriceCorrectionException e) when (OriginalNotVisible(e)) { continue; }
+            catch (CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { continue; }
+            catch (OrderPriceCorrectionException e) when (fact.Guard.UseKey!=key && e.Status==503) { continue; }
+            if (fact.Guard.UseKey!=key) continue;
+            if (effect!=fact.Effect) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
+            return fact;
+        }
+        return null;
+    }
+
+    private async Task ReadUseEvidence(OperationsAccessV1 caller,OperationsAccessV1 qa,IQualityConsumerResultSourceV1? reader,
+        QualityUseFactV1 fact,CancellationToken ct)
+    {
+        var effect=fact.Effect;
+        var proof=reader==null ? null : await RegisteredResult(caller,effect,ct,reader) ?? throw Hidden();
         await ReadTaskEvidence(qa, fact.TaskContext, ct);
         if (fact.StockOriginals != null) await ReadEvidence(qa,Store(),fact.StockOriginals,ct);
         foreach (var r in new[] { fact.Resolution.Policy, fact.Resolution.Plan, fact.Resolution.Ground }.OfType<QualityPolicyRefV1>())
@@ -63,8 +81,6 @@ public sealed partial class QualityPolicyOwnerV1
             if (Digest(proof) != Digest(fact.Result)) throw Hidden();
             await ReadEvidence(qa,Store(),proof!.OriginalResults.Where(r=>r.Owner!=effect.Consumer),ct);
         }
-        if (effect!=fact.Effect) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
-        return fact;
     }
 
     private async Task<FinalGuard> BeginGuard(OperationsAccessV1 access, Mapped selected, QualityEffectIdentityV1 effect,
@@ -228,12 +244,18 @@ public sealed partial class QualityPolicyOwnerV1
     private static string InspectionBusiness(Guid workOrderId,QualityPolicyInspectionCommandV1 command) =>
         Digest(new{workOrderId,command.InspectionNo,command.Inspection});
 
-    private async Task<QualityConsumerProofV1?> RegisteredResult(OperationsAccessV1 caller,
-        QualityEffectIdentityV1 effect, CancellationToken ct)
+    private IQualityConsumerResultSourceV1 ResultReader(string consumer)
     {
-        var readers = resultReaders.Where(r => r.Consumer == effect.Consumer).Take(2).ToArray();
+        var readers = resultReaders.Where(r => r.Consumer == consumer).Take(2).ToArray();
         if (readers.Length != 1) throw Error("OWNER_PROTOCOL_NOT_READY");
-        var cut=await readers[0].ReadAuthorizedResultAsync(db,caller.ActorId,fence.EnvironmentId,runtime.EvidenceMode,effect,ct);
+        return readers[0];
+    }
+
+    private async Task<QualityConsumerProofV1?> RegisteredResult(OperationsAccessV1 caller,
+        QualityEffectIdentityV1 effect, CancellationToken ct,IQualityConsumerResultSourceV1? reader=null)
+    {
+        reader??=ResultReader(effect.Consumer);
+        var cut=await reader.ReadAuthorizedResultAsync(db,caller.ActorId,fence.EnvironmentId,runtime.EvidenceMode,effect,ct);
         return cut!=null && ReferenceEquals(db.Database.CurrentTransaction,cut.Transaction) && cut.Tenant==db.CurrentTenantId &&
             cut.Environment==fence.EnvironmentId && cut.Mode==runtime.EvidenceMode ? cut.Proof : null;
     }

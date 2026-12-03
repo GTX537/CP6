@@ -29,12 +29,14 @@ public sealed class QualityFinalGateV1 : Migration
               REFERENCES cp6_quality_policy_v1.family_cuts(tenant_id,environment_id,mode,domain_owner,domain_id,stage,revision,digest));
         CREATE TABLE cp6_quality_policy_v1.effect_uses (
             tenant_id uuid NOT NULL, environment_id uuid NOT NULL, mode text NOT NULL,
-            use_key text NOT NULL, actor_id uuid NOT NULL, domain_owner text NOT NULL, domain_id uuid NOT NULL, stage text NOT NULL,
+            use_key text NOT NULL, source_scope text NOT NULL, actor_id uuid NOT NULL, domain_owner text NOT NULL, domain_id uuid NOT NULL, stage text NOT NULL,
             directory_revision bigint NOT NULL, resolution_digest text NOT NULL, guard_digest text NOT NULL,
             body bytea NOT NULL, digest text NOT NULL CHECK(digest=encode(sha256(body),'hex')),
             PRIMARY KEY(tenant_id,environment_id,mode,use_key),
             FOREIGN KEY(tenant_id,environment_id,mode,domain_owner,domain_id,stage,directory_revision)
               REFERENCES cp6_quality_policy_v1.family_cuts);
+        CREATE INDEX qap_use_source_recovery ON cp6_quality_policy_v1.effect_uses
+            (tenant_id,environment_id,mode,source_scope,use_key);
         CREATE TABLE cp6_quality_policy_v1.task_contexts (
             tenant_id uuid NOT NULL, environment_id uuid NOT NULL, mode text NOT NULL, digest text NOT NULL,
             domain_owner text NOT NULL, domain_id uuid NOT NULL, stage text NOT NULL, directory_revision bigint NOT NULL,

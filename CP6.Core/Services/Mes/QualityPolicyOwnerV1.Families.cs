@@ -74,16 +74,26 @@ public sealed partial class QualityPolicyOwnerV1
         var lease=await fence.AcquireAsync(ct);
         caller.AtCommit(t=>fence.ValidateAsync(lease,t));
         var reader=await caller.SourceAsync(OperationsOwnerV1.Quality,ct);
-        await ReadEvidence(reader, Store(), [key.Domain], ct);
-        var row = await CurrentStore().Change(signer, requestKey.ToString("D"), ct);
-        if (row == null || row.Actor != caller.ActorId) return null;
-        var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body, row.Digest);
-        if (cut.Key != key) return null;
-        var authority = System.Text.Json.JsonSerializer.Deserialize<EngineeringSourceRefV1>(row.Authority)
-            ?? throw Error("QAP_ORIGINAL_UNAVAILABLE", 503);
-        await ReadEvidence(reader, Store(), [authority], ct);
-        await ReadCutEvidence(reader, Store(), cut, ct);
-        return cut;
+        var store=Store();
+        await ReadEvidence(reader,store,[key.Domain],ct);
+        var request=requestKey.ToString("D");
+        foreach (var row in await CurrentStore().FamilyHistory(key,signer,caller.ActorId,ct))
+        {
+            var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body,row.Digest);
+            if (cut.Key!=key) continue;
+            var authority=System.Text.Json.JsonSerializer.Deserialize<EngineeringSourceRefV1>(row.Authority)
+                ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+            try
+            {
+                await ReadEvidence(reader,store,[authority],ct);
+                await ReadCutEvidence(reader,store,cut,ct);
+            }
+            catch (CP6.Core.Services.Erp.OrderPriceCorrectionException e) when (OriginalNotVisible(e)) { continue; }
+            catch (CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { continue; }
+            catch (CP6.Core.Services.Erp.OrderPriceCorrectionException e) when (row.RequestKey!=request && e.Status==503) { continue; }
+            if (row.RequestKey==request) return cut;
+        }
+        return null;
     }
 
     internal async Task<QualityFamilyCutV1> CommitFamilyControlAsync(CP6Context transaction, OperationsAccessV1 caller,

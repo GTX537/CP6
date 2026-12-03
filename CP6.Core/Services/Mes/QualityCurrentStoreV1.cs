@@ -10,9 +10,11 @@ namespace CP6.Core.Services.Mes;
 internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, string mode)
 {
     internal sealed record Original(byte[] Body, string Digest);
-    internal sealed record FamilyRow(byte[] Body, string Digest, byte[] Authority, Guid Actor, string InputDigest);
+    internal sealed record FamilyRow(string RequestKey,byte[] Body, string Digest, byte[] Authority, Guid Actor, string InputDigest);
     internal static string UseKey(QualityEffectIdentityV1 effect) => QualityPolicyRules.Digest(new {schema="QAP-USE-KEY-1",
         effect.Consumer,effect.OwnerIntentKey,effectKind=effect.Kind,effect.Source,effect.PartKey});
+    private static string UseScope(QualityEffectIdentityV1 effect) =>
+        QualityPolicyRules.Digest(new {effect.Consumer,effect.Source,effect.PartKey});
     private sealed class LockPlan
     {
         internal readonly Dictionary<string,bool> Directories = [];
@@ -61,9 +63,18 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
             ORDER BY revision DESC LIMIT 1
             """).SingleOrDefaultAsync(ct);
 
+    internal Task<List<FamilyRow>> FamilyHistory(QualityFamilyKeyV1 key,string signer,Guid actor,CancellationToken ct) =>
+        db.Database.SqlQuery<FamilyRow>($"""
+            SELECT request_key AS "RequestKey",body AS "Body",digest AS "Digest",authority_body AS "Authority",actor_id AS "Actor",input_digest AS "InputDigest"
+              FROM cp6_quality_policy_v1.family_cuts
+             WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode={mode}
+               AND domain_owner={key.Domain.Owner} AND domain_id={key.Domain.Id} AND stage={key.Stage}
+               AND signer={signer} AND actor_id={actor} ORDER BY revision
+            """).ToListAsync(ct);
+
     internal Task<FamilyRow?> Change(string signer, string request, CancellationToken ct) =>
         db.Database.SqlQuery<FamilyRow>($"""
-            SELECT body AS "Body",digest AS "Digest",authority_body AS "Authority",actor_id AS "Actor",input_digest AS "InputDigest"
+            SELECT request_key AS "RequestKey",body AS "Body",digest AS "Digest",authority_body AS "Authority",actor_id AS "Actor",input_digest AS "InputDigest"
             FROM cp6_quality_policy_v1.family_cuts WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment}
               AND mode={mode} AND signer={signer} AND request_key={request}
             """).SingleOrDefaultAsync(ct);
@@ -89,6 +100,13 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
             WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode={mode} AND use_key={UseKey(effect)}
             """).SingleOrDefaultAsync(ct);
 
+    internal Task<List<Original>> UsesForSource(QualityEffectIdentityV1 effect,CancellationToken ct) =>
+        db.Database.SqlQuery<Original>($"""
+            SELECT body AS "Body",digest AS "Digest" FROM cp6_quality_policy_v1.effect_uses
+             WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode={mode}
+               AND source_scope={UseScope(effect)} ORDER BY use_key
+            """).ToListAsync(ct);
+
     internal async Task<string> SaveContext(QualityTaskContextV1 context, QualityPolicyResolutionV1 resolution, CancellationToken ct)
     {
         var bytes = QualityPolicyEvidenceV1.Encode(new {context,resolution});
@@ -111,9 +129,9 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
         var body = QualityPolicyEvidenceV1.Encode(fact);
         var context = fact.TaskContext;
         return db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_quality_policy_v1.effect_uses(tenant_id,environment_id,mode,use_key,actor_id,domain_owner,domain_id,
+            INSERT INTO cp6_quality_policy_v1.effect_uses(tenant_id,environment_id,mode,use_key,source_scope,actor_id,domain_owner,domain_id,
                 stage,directory_revision,resolution_digest,guard_digest,body,digest)
-            VALUES({db.CurrentTenantId},{environment},{mode},{UseKey(fact.Effect)},{actor},{context.Mapping.Domain.Owner},
+            VALUES({db.CurrentTenantId},{environment},{mode},{UseKey(fact.Effect)},{UseScope(fact.Effect)},{actor},{context.Mapping.Domain.Owner},
                 {context.Mapping.Domain.Id},{context.Mapping.Stage},{context.DirectoryRevision},{fact.Guard.ResolutionDigest},{fact.GuardDigest},
                 {body},{MainOwnerOperationJournalV1.Digest(body)})
             """, ct);
