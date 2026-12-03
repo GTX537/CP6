@@ -35,4 +35,5 @@ public sealed class ReplenishPlanningController(ReplenishPlanningOwnerV1 owner):
     [HttpGet("orders/{id:guid}/execution-link")]public Task<RepTransferLinkV1?> ExecutionLink(Guid id,CancellationToken ct)=>owner.ExecutionLinkAsync(id,ct);
     [HttpGet("active-intents/{id:guid}")]public Task<RepIntentV1> Intent(Guid id,CancellationToken ct)=>owner.IntentAsync(id,ct);
     [HttpGet("operations/{key}")]public Task<RepOperationV1> Operation(string key,CancellationToken ct)=>owner.OperationAsync(key,ct);
+    [HttpGet("orders/{id:guid}/stock-operations/{key}")]public Task<RepOperationV1> StockOperation(Guid id,string key,CancellationToken ct)=>owner.StockOperationAsync(id,key,ct);
 }

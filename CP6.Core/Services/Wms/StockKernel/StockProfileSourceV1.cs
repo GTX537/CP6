@@ -1,0 +1,138 @@
+using CP6.Core.EFDbContext;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.Replenish;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using static CP6.Core.Services.Wms.StockKernel.StockDirectMoveValuesV1;
+using static CP6.Core.Services.Wms.StockKernel.StockProfileRegistryV1;
+
+namespace CP6.Core.Services.Wms.StockKernel;
+
+internal sealed record StockProfileTerminals(Guid Snapshot,Guid TransferEvent,Guid StockReceipt,Guid Cut)
+{
+    internal static StockProfileTerminals Allocate()=>new(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+}
+internal sealed record StockProfileIntent(Guid Tenant, Guid Environment, Guid Actor, Guid Order, string Command,
+    RepScopeV1 Scope, StockMoveInputV1 Input, StockLocationV1[] Locations, StockRootCurrentV1[] Roots,
+    StockClaimBindingV1[] Claims, string ParentDigest,Guid CurrentSnapshot,Guid RegistrationId,string? Device,
+    string? Occurrence,StockProfileTerminals Terminals);
+internal sealed record StockTableStamp(string Name, long Members, string Digest);
+internal sealed record StockProfileHead(string Id,long Revision);
+internal sealed record StockTableBinding(string Name, long Oid, string Triggers, bool Expected);
+internal sealed record StockServer(string DatabaseName, long DatabaseOid, string Principal, string Login, string Endpoint, int Backend);
+internal sealed record StockProfileCut(CP6Context Context, StockProfileIntent Intent, StockServer Server, StockRelation[] Tables,
+    StockTableBinding[] Bindings, StockTableStamp[] Stamps, StockProfileHead[] CapacityHeads, string SourceDigest, string WriterDigest);
+
+internal static class StockProfileSourceV1
+{
+    // 固定本地 SQL 条件，精确到原命令、原范围和两种唯一键。仅库存刷新会使用该环境完整根 / 份额集。
+    internal static string Predicate(string relation)=>relation switch
+    {
+        "cp6_stock_move_v1.decisions"=>"(canonical=@canonical OR operation_id=@operation)",
+        "cp6_stock_move_v1.events"=>"canonical=@canonical",
+        "cp6_transfer_root_v1.requests" or "cp6_transfer_root_v1.source_ranges" or "cp6_transfer_root_v1.heads"=>"canonical=@canonical",
+        "cp6_transfer_root_v1.events"=>"(canonical=@canonical OR id=@event)",
+        "cp6_transfer_root_v1.devices"=>"device=@device AND performer_id=@actor",
+        "cp6_transfer_root_v1.occurrences"=>"(canonical=@canonical OR (device=@device AND occurrence_key=@occurrence))",
+        "cp6_replenish_v1.prepare_registrations" or "cp6_replenish_v1.order_heads"=>"order_id=@order",
+        "cp6_replenish_v1.order_versions"=>"(order_id=@order OR snapshot_id=@snapshot)",
+        "cp6_replenish_v1.observations" or "cp6_replenish_v1.current_observations"=>"scope_key=@scope",
+        "cp6_replenish_v1.commands"=>"actor_id=@actor AND command_key=@command",
+        "cp6_replenish_v1.documents"=>"id=ANY(@documents)",
+        "cp6_replenish_v1.events"=>"id=@snapshot",
+        _=>"true"
+    };
+    internal static object[] Parameters(StockProfileIntent i)=>
+    [
+        new NpgsqlParameter("tenant",i.Tenant),new NpgsqlParameter("environment",i.Environment),
+        new NpgsqlParameter("canonical",i.Input.CanonicalKey),new NpgsqlParameter("operation",i.Input.OperationId),
+        new NpgsqlParameter("event",i.Terminals.TransferEvent),new NpgsqlParameter("actor",i.Actor),
+        new NpgsqlParameter("device",i.Device??""),new NpgsqlParameter("occurrence",i.Occurrence??""),
+        new NpgsqlParameter("order",i.Order),new NpgsqlParameter("snapshot",i.Terminals.Snapshot),
+        new NpgsqlParameter("scope",ReplenishPlanningValuesV1.Hash(i.Scope)),new NpgsqlParameter("command",i.Command),
+        new NpgsqlParameter("documents",new[]{i.Order,i.CurrentSnapshot,i.RegistrationId,i.Terminals.Snapshot})
+    ];
+    internal static object TerminalIdentity(string relation,StockProfileIntent i)=>relation switch
+    {
+        "cp6_stock_move_v1.events"=>new {i.Input.CanonicalKey},
+        "cp6_transfer_root_v1.events"=>new {i.Input.CanonicalKey,id=i.Terminals.TransferEvent},
+        "cp6_replenish_v1.events"=>new {id=i.Terminals.Snapshot},
+        "cp6_replenish_v1.commands"=>new {i.Actor,i.Command},
+        "cp6_replenish_v1.order_versions"=>new {i.Order,i.Terminals.Snapshot},
+        "cp6_replenish_v1.documents"=>new {ids=new[]{i.Order,i.CurrentSnapshot,i.RegistrationId,i.Terminals.Snapshot}.Distinct().Order().ToArray()},
+        _=>throw Unproven()
+    };
+    internal static async Task<StockProfileCut> Capture(CP6Context db, StockProfileIntent intent, CancellationToken ct)
+    {
+        if (intent.Tenant == Guid.Empty || intent.Tenant != db.CurrentTenantId || intent.Environment == Guid.Empty)
+            throw NativeRequired();
+        RequireAdapter(intent.Input, intent.Roots.Select(x => x.Root));
+        var server = await db.Database.SqlQueryRaw<StockServer>("""
+            SELECT current_database()::text AS "DatabaseName", d.oid::bigint AS "DatabaseOid",
+              current_user::text AS "Principal", session_user::text AS "Login",
+              coalesce(inet_server_addr()::text,'local') || '/' || coalesce(inet_server_port()::text,'socket') AS "Endpoint",
+              pg_backend_pid() AS "Backend"
+            FROM pg_database d WHERE datname=current_database()
+            """).SingleAsync(ct);
+        var (business, masters) = OperationsOwnerV1.GraphTableNames(db, OperationsOwnerV1.Replenish, true);
+        // 外层沿用同一个 Owner 的旧写门，保留该门对原生和裸 SQL 库存写者的覆盖。
+        var tables = business.Select((s,i) => new StockRelation(s, StockResourceStage.Catalogue, -1000+i, StockResourceMode.Exclusive, false))
+            .Concat(masters.Select((s,i) => new StockRelation(s, StockResourceStage.Catalogue, -500+i, StockResourceMode.Shared, false)))
+            .Prepend(new StockRelation(StockProfileExecutorV1.Auth,StockResourceStage.Catalogue,-10000,StockResourceMode.Exclusive,false))
+            .Concat(Relations).ToArray();
+        var names=tables.Select(t=>t.Name).ToArray();
+        var immutable=tables.Where(t=>t.Immutable).Select(t=>t.Name).ToArray();
+        var governed=Relations.Where(t=>t.EnvironmentRows).Select(t=>t.Name).ToArray();
+        var bindings=await db.Database.SqlQuery<StockTableBinding>($"""
+            WITH triggers AS (
+              SELECT t.*, encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex') AS implementation,
+                (t.tgenabled='A' OR t.tgenabled='O' AND current_setting('session_replication_role') IN ('origin','local'))
+                  AND t.tgattr=''::int2vector AND t.tgqual IS NULL AND t.tgnargs=0 AS effective
+              FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid WHERE NOT t.tgisinternal
+            )
+            SELECT n AS "Name", to_regclass(n)::oid::bigint AS "Oid",
+              coalesce(string_agg(t.tgname::text || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid) || ':' || t.implementation,',' ORDER BY t.tgname),'') AS "Triggers",
+              CASE WHEN n=ANY({governed}) THEN
+                count(t.oid)=CASE WHEN n=ANY({immutable}) THEN 1 ELSE 0 END AND
+                coalesce(bool_and(t.effective AND t.tgname='immutable' AND t.tgfoid=to_regprocedure('cp6_rma_formal_v1.immutable()')
+                  AND t.tgtype=58 AND t.implementation='6201da9a9bb2695ceb4b481c7958d449b3558a5fa5e26ee899d59f2748a07927'),true)
+              WHEN to_regclass(n)='public."T_Stock"'::regclass THEN count(t.oid)=4 AND bool_and(t.effective AND
+                (t.tgname::text,t.tgfoid,t.tgtype,t.implementation) IN (
+                 ('stock_root_writer',to_regprocedure('cp6_stock_move_v1.reject_legacy_writer()'),31,'4955ec054b69ac5aa6463df0dfdbb49a4cdaef637a3702e0aaaa76dce3b2a77b'),
+                 ('stock_ordinary_authority_v1',to_regprocedure('cp6_stock_ordinary_authority_v1.before_write()'),22,'cd3064b1454b57456fd0242ea439bb55a14314b3370ce950baaf100d5fbab8d8'),
+                 ('cp6_rowversion_v1',to_regprocedure('cp6_storage_core.set_rowversion_v1()'),23,'c6ba0e8a90a8804307da82bc71a81518ace35cf33148d6be6fc8a88843f4bd36'),
+                 ('warehouse_draft_use',to_regprocedure('cp6_warehouse_draft_v1.use_guard()'),23,'18aacd2c6a9bbd1f64df78e1d4b4fd40c81e1487915dcedd011d0236ecf9fe6f')))
+              ELSE true END AS "Expected"
+            FROM unnest({names}) n LEFT JOIN triggers t ON t.tgrelid=to_regclass(n)
+            GROUP BY n ORDER BY n COLLATE "C"
+            """).ToArrayAsync(ct);
+        var schema=await db.Database.SqlQueryRaw<string>(StockProfileRegistryV1.StorageDefinitions,
+            new NpgsqlParameter("governed",governed)).SingleAsync(ct);
+        if(schema!=StockProfileRegistryV1.ExpectedStorage)throw Unproven();
+        if (bindings.Length!=tables.Length || bindings.Any(b=>!b.Expected) || bindings.Select(b=>b.Oid).Distinct().Count()!=bindings.Length)
+            throw Unproven();
+        var capacities=intent.Locations.SelectMany(l=>l.CapacityDomainRefs).Select(Key).Distinct().ToArray();
+        var heads=await db.Database.SqlQuery<StockProfileHead>($"""
+            SELECT id AS "Id",revision AS "Revision" FROM cp6_stock_move_v1.capacities WHERE tenant_id={intent.Tenant}
+              AND environment_id={intent.Environment} AND id=ANY({capacities}) ORDER BY id COLLATE "C"
+            """).ToArrayAsync(ct);
+        if(heads.Length!=capacities.Length)throw Unproven();
+        // RefreshStock 使用本环境完整库存快照，故其根、份额和观察目录的空集也在保护范围。
+        // 只用固定注册表拼接标识符；业务值全走参数，每个数据行在 PG 中先摘要再聚合。
+        var queries = Relations.Where(t=>t.EnvironmentRows).Select(t=>
+            $"""
+            SELECT '{t.Name}'::text AS "Name", count(*)::bigint AS "Members",
+              encode(sha256(convert_to(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''),'UTF8')),'hex') AS "Digest"
+            FROM (SELECT encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') h
+              FROM {t.Name} r WHERE r.tenant_id=@tenant AND r.environment_id=@environment AND {Predicate(t.Name)}) rows
+            """);
+        var stamps = await db.Database.SqlQueryRaw<StockTableStamp>(string.Join(" UNION ALL ", queries),
+            Parameters(intent)).ToArrayAsync(ct);
+        var writer = StockPlanContractV1.Digest("STOCK-WRITER-REGISTRY/1", new { StockProfileRegistryV1.Version, schema, bindings, tables, Writers, Unmanaged });
+        var source = StockPlanContractV1.Digest("STOCK-SOURCE-CLOSURE/1", new
+        {
+            intent, heads,stamps=stamps.OrderBy(s=>s.Name,StringComparer.Ordinal).ToArray()
+        });
+        return new(db,intent,server,tables,bindings,stamps,heads,source,writer);
+    }
+}

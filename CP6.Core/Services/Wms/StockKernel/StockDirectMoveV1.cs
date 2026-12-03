@@ -170,6 +170,12 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
             """).SingleAsync(ct);
         if (!active) throw Error("LOCK_PLAN_UNPROVEN", 422);
     }
+    internal async Task VerifyRegisteredLocations(StockLocationV1[] locations,CancellationToken ct)
+    {
+        RequireNativeTransaction();
+        await RequireLegacyWriterFence(ct);
+        await RegisteredCapacities(locations,ct);
+    }
     private sealed record WriterBinding(string Location, string Warehouse, string Code, string Product);
     private sealed record LocationMember(string Id, byte[] Body, byte[] Opening);
     private async Task<Dictionary<StockRefV1, StockCapacityV1>> RegisteredCapacities(StockLocationV1[] locations, CancellationToken ct)
@@ -177,12 +183,14 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
         var expected = locations.SelectMany(location => location.ProductCodes.Select(product =>
             new WriterBinding(Key(location.Ref), location.WarehouseCode, location.LocationCode, product))).ToHashSet();
         var ids = locations.Select(location => Key(location.Ref)).ToArray();
-        var members = await db.Database.SqlQuery<LocationMember>($"""
+        var covered=StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.locations");
+        var memberSql="""
             SELECT l.id AS "Id",l.body AS "Body",o.body AS "Opening" FROM cp6_stock_move_v1.locations l
             JOIN cp6_stock_move_v1.openings o ON (o.tenant_id,o.environment_id,o.id)=(l.tenant_id,l.environment_id,l.opening_id)
-            WHERE l.tenant_id={Tenant} AND l.environment_id={environment} AND l.id=ANY({ids})
-            ORDER BY l.id FOR SHARE OF l
-            """).ToArrayAsync(ct);
+            WHERE l.tenant_id=@tenant AND l.environment_id=@environment AND l.id=ANY(@ids) ORDER BY l.id
+            """;
+        object[] Parameters()=>[new NpgsqlParameter("tenant",Tenant),new NpgsqlParameter("environment",environment),new NpgsqlParameter("ids",ids)];
+        var members=await db.Database.SqlQueryRaw<LocationMember>(covered?memberSql:memberSql+" FOR SHARE OF l",Parameters()).ToArrayAsync(ct);
         if (members.Length != locations.Length) throw Error("LOCK_PLAN_UNPROVEN", 422);
         var capacities = new Dictionary<StockRefV1, StockCapacityV1>();
         foreach (var member in members)
@@ -200,12 +208,13 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
                     throw Error("LOCK_PLAN_UNPROVEN", 422);
             }
         }
-        var actual = await db.Database.SqlQuery<WriterBinding>($"""
+        var writersSql="""
             SELECT location_id AS "Location",warehouse_code AS "Warehouse",location_code AS "Code",product_code AS "Product"
             FROM cp6_stock_move_v1.writer_bindings
-            WHERE tenant_id={Tenant} AND environment_id={environment} AND location_id=ANY({ids})
-            ORDER BY warehouse_code,location_code,product_code FOR SHARE
-            """).ToArrayAsync(ct);
+            WHERE tenant_id=@tenant AND environment_id=@environment AND location_id=ANY(@ids)
+            ORDER BY warehouse_code,location_code,product_code
+            """;
+        var actual=await db.Database.SqlQueryRaw<WriterBinding>(covered?writersSql:writersSql+" FOR SHARE",Parameters()).ToArrayAsync(ct);
         if (!expected.SetEquals(actual)) throw Error("LOCK_PLAN_UNPROVEN", 422);
         return capacities;
     }
@@ -250,6 +259,7 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
         foreach(var group in input.Spans.GroupBy(x=>Key(x.RootRef)))
         {
             var current=await Root(group.First().RootRef,ct);var root=current.Root;roots.Add(current);
+            if(forEffect)StockProfileRegistryV1.RequireAdapter(input,[root]);
             if(!root.Movable)throw Error("STOCK_ROOT_USE_FORBIDDEN",422);
             var openingBody=await db.Database.SqlQuery<byte[]>($"""
                 SELECT o.body AS "Value" FROM cp6_stock_move_v1.openings o JOIN cp6_stock_move_v1.roots r
@@ -301,7 +311,7 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
         foreach (var resource in plan)
         {
             var key = resource.Position.OrderKey;
-            var row = registered != null
+            var row = registered != null && !StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.capacities",key)
                 ? await db.Database.SqlQuery<CapacityRow>($"""
                     SELECT body AS "Body", occupied::text AS "Occupied" FROM cp6_stock_move_v1.capacities
                     WHERE tenant_id={Tenant} AND environment_id={environment} AND id={key} FOR UPDATE
@@ -352,23 +362,26 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
             }
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cp6_stock_move_v1.slices WHERE tenant_id={Tenant} AND environment_id={environment} AND root_id={Key(current.Root.Ref)}",ct);
             foreach(var slice in slices)await InsertSlice(current.Root.Ref,slice,ct);
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_stock_move_v1.root_heads SET revision=revision+1 WHERE tenant_id={Tenant} AND environment_id={environment} AND root_id={Key(current.Root.Ref)}",ct);
+            if(await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_stock_move_v1.root_heads SET revision=revision+1 WHERE tenant_id={Tenant} AND environment_id={environment} AND root_id={Key(current.Root.Ref)} AND revision={current.Revision}",ct)!=1)
+                throw StockProfileRegistryV1.Changed();
         }
         foreach(var (key,delta) in check.CapacityDeltas)
         {
             // Format signed values explicitly: Text is intentionally for nonnegative quantities only.
             var signed=delta<0?"-"+Text(-delta):Text(delta);
-            await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_stock_move_v1.capacities SET occupied=occupied+{signed}::numeric,revision=revision+1 WHERE tenant_id={Tenant} AND environment_id={environment} AND id={key}",ct);
+            var expected=StockProfileExecutorV1.CapacityRevision(db,key);
+            if(await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_stock_move_v1.capacities SET occupied=occupied+{signed}::numeric,revision=revision+1 WHERE tenant_id={Tenant} AND environment_id={environment} AND id={key} AND ({expected}::bigint IS NULL OR revision={expected})",ct)!=1)
+                throw StockProfileRegistryV1.Changed();
         }
         var legs=input.Spans.SelectMany(x=>new[]{new StockMoveLegV1(x,input.SourceLocationRef,"OUT",Text(Amount(x))),new StockMoveLegV1(x,input.TargetLocationRef,"IN",Text(Amount(x)))}).ToArray();
-        var receipt=new StockMoveReceiptV1(Reference("DIRECT-MOVE-RECEIPT",Guid.NewGuid(),new{input,legs}),input.CanonicalKey,input.OperationId,"POSTED",input.SourceDemandRef,input.StageRef,legs,check.Claims);
+        var receipt=new StockMoveReceiptV1(Reference("DIRECT-MOVE-RECEIPT",StockProfileExecutorV1.Terminals(db)?.StockReceipt??Guid.NewGuid(),new{input,legs}),input.CanonicalKey,input.OperationId,"POSTED",input.SourceDemandRef,input.StageRef,legs,check.Claims);
         await Save(input,receipt,ct);return receipt;
     }
     // Called only after the Transfer Owner closes this exact source execution under its same transaction.
     internal async Task<StockMoveReceiptV1> Seal(StockMoveInputV1 input,CancellationToken ct)
     {
         await Fence(true,ct);var prior=await Original(input,ct);if(prior!=null)return prior;
-        var receipt=new StockMoveReceiptV1(Reference("NO-EFFECT",Guid.NewGuid(),input),input.CanonicalKey,input.OperationId,"SEALED_NO_EFFECT",input.SourceDemandRef,input.StageRef,[],[]);
+        var receipt=new StockMoveReceiptV1(Reference("NO-EFFECT",StockProfileExecutorV1.Terminals(db)?.StockReceipt??Guid.NewGuid(),input),input.CanonicalKey,input.OperationId,"SEALED_NO_EFFECT",input.SourceDemandRef,input.StageRef,[],[]);
         await Save(input,receipt,ct);return receipt;
     }
     private async Task Save(StockMoveInputV1 input,StockMoveReceiptV1 receipt,CancellationToken ct)

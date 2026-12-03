@@ -62,7 +62,7 @@ public sealed partial class ReplenishPlanningOwnerV1
             {var (c,occupied)=await Stock.CapacitySnapshot(domain,ct);capacities.Add(new(FromStock(c.DomainRef),FromStock(c.MetricRef),FromStock(c.UomRef),c.Mode,c.Mode=="LIMITED"?Text(K.Number(c.Limit,total:true)-K.Number(occupied,total:true)):null));}
             targets.Add(target with{OnHand=Q(quantity,target.BaseUomRef),Initialized=true,Coverage="COMPLETE",CapacityKnown=capacities.All(x=>x.Mode!="UNKNOWN"),CapacityDomains=capacities.ToArray()});
         }
-        var cut=FromStock(K.Reference("REP-CUT",Guid.NewGuid(),new{roots,targets}));
+        var cut=FromStock(K.Reference("REP-CUT",StockProfileExecutorV1.Terminals(db)?.Cut??Guid.NewGuid(),new{roots,targets}));
         await s.Publish(o with{CutRef=cut,ObservedAt=DateTimeOffset.UtcNow,Roots=roots.ToArray(),Targets=targets.ToArray()},ct);return cut;
     }
     private async Task<RepPrepareRegistrationV1> Registration(Store s,Guid id,CancellationToken ct)
@@ -96,7 +96,8 @@ public sealed partial class ReplenishPlanningOwnerV1
         if(c?.Command==null)throw Error("REP_INPUT_REQUIRED");
         if(action=="dispatch"){Key(c.Device);Key(c.OccurrenceKey);}
         var required=action switch{"approve"=>"prepare","dispatch" or "complete"=>"execute","stop"=>"cancel",_=>throw Error("REP_ACTION_INVALID")};
-        Task<RepOrderV1> ExecuteOnce() => Command(c.Command,required,new{kind="transfer-"+action,id,input=c},async(a,s,t)=>
+        var input=new{kind="transfer-"+action,id,input=c};
+        async Task<(Guid,RepOrderV1)> Change(OperationsAccessV1 a,Store s,CancellationToken t)
         {
             var doc=await s.CurrentOrder(id,t);await Visible(a,s,doc,t);var order=Store.Decode<RepOrderV1>(doc.Body);Revision(order,c.Command);
             if(action=="stop"&&order.ExecutionLink==null&&order.Lifecycle is "DRAFT" or "REGISTERED")
@@ -125,8 +126,17 @@ public sealed partial class ReplenishPlanningOwnerV1
                 _=>throw Error("REP_ACTION_INVALID")
             };
             var updated=await SaveExecution(s,doc,order,state,t);return(updated.Snapshot,updated.Order);
-        },ct,create:false);
-        return action == "complete" ? RetryStockCompletion(ExecuteOnce, ct) : ExecuteOnce();
+        }
+        Task<RepOrderV1> Legacy()=>Command(c.Command,required,input,Change,ct,create:false);
+        if(action is not ("complete" or "stop"))return Legacy();
+        var terminals=StockProfileTerminals.Allocate();
+        async Task<RepOrderV1> ExecuteOnce()
+        {
+            if(action=="stop" && (Store.Decode<RepOrderV1>((await Persistence.CurrentOrder(id,ct)).Body).ExecutionLink==null))
+                return await Legacy();
+            return await ExecuteStockCommand(id,required,c.Command,input,Change,terminals,ct);
+        }
+        return RetryStockCompletion(ExecuteOnce,ct);
     }
     private static async Task<RepOrderV1> RetryStockCompletion(Func<Task<RepOrderV1>> execute, CancellationToken ct)
     {
@@ -160,7 +170,7 @@ public sealed partial class ReplenishPlanningOwnerV1
             Moved=unknown?null:Q(lifecycle=="MOVED"?Number(order.Planned.Value):0,order.Input.BaseUomRef),Remaining=unknown?null:Q(lifecycle is "MOVED" or "CANCELLED_NO_EFFECT"?0:Number(order.Planned.Value),order.Input.BaseUomRef),
             StockReceiptRefs=receipt?.State=="POSTED"?refs:[],Capabilities=state.State switch{"APPROVAL_PENDING"=>["READ","APPROVE_TRANSFER","STOP"],"PREPARED"=>["READ","DISPATCH","STOP"],"TASK_ISSUED"=>["READ","COMPLETE","STOP"],_=>["READ"]}};
         if(receipt!=null)updated=updated with{CurrentCutRef=await RefreshStock(s,await s.Observation(doc.ScopeKey,ct),ct)};
-        var snapshot=Guid.NewGuid();await s.SaveOrderVersion(Id(order.Ref),snapshot,updated,doc.CreatorId,doc.DepartmentId,ct);
+        var snapshot=StockProfileExecutorV1.Terminals(db)?.Snapshot??Guid.NewGuid();await s.SaveOrderVersion(Id(order.Ref),snapshot,updated,doc.CreatorId,doc.DepartmentId,ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cp6_replenish_v1.events VALUES({db.CurrentTenantId},{scope.EnvironmentId},{snapshot},'TRANSFER_RESULT',{Bytes(new{updated.Ref,state})})",ct);
         return(snapshot,updated);
     }

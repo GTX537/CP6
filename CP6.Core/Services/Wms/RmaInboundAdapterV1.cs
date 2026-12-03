@@ -188,8 +188,10 @@ public sealed class RmaInboundAdapterV1(CP6Context db, IStockMovementService sto
         foreach (var result in results)
         {
             var id = Guid.Parse(result.ReceiptOperationRef.Id);
-            var receipt = await db.InboundReceipts.AsNoTracking().SingleAsync(x => x.Id == id,ct);
+            var receipt = await db.InboundReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id,ct)
+                ??throw StockKernel.StockBirthDisclosureV1.Hidden();
             await access.RequireReceipt(receipt.ReceiptNo,ct);
+            await StockKernel.StockBirthDisclosureV1.Require(db,access,result,ct);
         }
     }
 }

@@ -23,6 +23,8 @@ internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,Operatio
     internal async Task Fence(CancellationToken ct)
     {
         if(db.Database.CurrentTransaction==null)throw Error("TRANSFER_TRANSACTION_REQUIRED",503);
+        if(StockProfileExecutorV1.Covers(db,"cp6_transfer_root_v1.requests") &&
+            StockProfileExecutorV1.Covers(db,"cp6_transfer_root_v1.heads"))return;
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_transfer_root_v1.requests,cp6_transfer_root_v1.heads IN SHARE ROW EXCLUSIVE MODE",ct);
         await Stock.Fence(true,ct);
     }
@@ -75,6 +77,43 @@ internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,Operatio
         var current=await authority.TransferApprovalAuthorityAsync(v.ApproverId.Value,ct);
         await Visible(new OperationsAccessV1(db,authority,current),v.Request,ct);
     }
+    internal async Task RequireOriginalRead(OperationsAccessV1 parent,string key,StockRefV1[] receipts,CancellationToken ct)
+    {
+        var state=await Find(key,ct)??throw Error("STOCK_ORIGINAL_NOT_FOUND",404);
+        var reader=await parent.SourceAsync(OperationsOwnerV1.TransferRequest,ct);
+        var stockReader=await parent.SourceAsync(OperationsOwnerV1.Stock,ct);
+        async Task Check(CancellationToken t)
+        {
+            await Visible(reader,state.Request,t);
+            await Visible(stockReader,state.Request,t);
+            var input=MoveInput(state.Request);
+            var ranges=input.Spans.ToHashSet();
+            var locations=new HashSet<Guid>();
+            foreach(var group in ranges.GroupBy(s=>s.RootRef))
+            {
+                var root=await Stock.Root(group.Key,t);
+                foreach(var slice in root.Slices.Where(slice=>group.Any(span=>Number(span.From)<Number(slice.To) && Number(slice.From)<Number(span.To))))
+                    locations.Add((await Stock.Location(slice.LocationRef,t)).NativeLocationId);
+            }
+            if(locations.Count==0 || await reader.TransferLocations().CountAsync(l=>locations.Contains(l.Id),t)!=locations.Count ||
+                await parent.ReplenishPlanningLocations().CountAsync(l=>locations.Contains(l.Id),t)!=locations.Count ||
+                await stockReader.TransferLocations().CountAsync(l=>locations.Contains(l.Id),t)!=locations.Count)
+                throw Error("STOCK_ORIGINAL_NOT_FOUND",404);
+            if(state.Receipt==null && receipts.Length==0)return;
+            var receipt=await Stock.Original(input,t);
+            if(receipt==null || receipt.Ref!=state.Receipt?.Ref ||
+                (receipt.State=="POSTED" ? receipts.Length!=1 || receipt.Ref!=receipts[0] : receipts.Length!=0) ||
+                receipt.SourceDemandRef!=state.Request.SourceDemandRef || receipt.StageRef!=state.Request.StageRef)
+                throw Error("STOCK_ORIGINAL_NOT_FOUND",404);
+            if(receipt.Movements.Any(m=>!ranges.Contains(m.Span) ||
+                m.LocationRef!=input.SourceLocationRef && m.LocationRef!=input.TargetLocationRef))
+                throw Error("STOCK_ORIGINAL_NOT_FOUND",404);
+            foreach(var claim in receipt.Claims)
+                if(!(await Stock.Claims(claim.Span,t)).Any(x=>x.BindingRef==claim.BindingRef && x.ClaimRef==claim.ClaimRef))
+                    throw Error("STOCK_ORIGINAL_NOT_FOUND",404);
+        }
+        await Check(ct);parent.AtCommit(Check);
+    }
     internal async Task<TransferRootStateV1> Approve(string key,OperationsAccessV1 parent,CancellationToken ct)
     {
         await Fence(ct);var v=await Find(key,ct)??throw Error("TRANSFER_REQUEST_NOT_FOUND",404);
@@ -109,6 +148,7 @@ internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,Operatio
         if(v.PerformerId!=parent.ActorId)throw Error("TRANSFER_PERFORMER_REQUIRED",403);
         await CurrentApproval(v,ct);parent.AtCommit(t=>CurrentApproval(v,t));
         if(!await db.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT 1 FROM cp6_transfer_root_v1.devices WHERE tenant_id={Tenant} AND environment_id={environment} AND device={v.Device} AND performer_id={parent.ActorId} AND enabled) AS \"Value\"").SingleAsync(ct))throw Error("TRANSFER_DEVICE_NOT_REGISTERED",403);
+        if(!StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.decisions"))throw StockProfileRegistryV1.NativeRequired();
         var receipt=await Stock.Move(MoveInput(v.Request),ct);
         var state=receipt.State=="POSTED"?"POSTED":"CLOSED_NO_EFFECT";
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_transfer_root_v1.heads SET state={state},receipt={Bytes(receipt)} WHERE tenant_id={Tenant} AND environment_id={environment} AND canonical={key}",ct);
@@ -126,9 +166,10 @@ internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,Operatio
         }
         if(v.State=="RECONCILIATION")throw Error("TRANSFER_ACTUAL_DISPOSITION_REQUIRED");
         // Source closure and Stock's permanent no-effect decision commit together. No new execution survives this fence.
+        if(!StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.decisions"))throw StockProfileRegistryV1.Changed();
         var receipt=await Stock.Seal(MoveInput(v.Request),ct);var state=receipt.State=="POSTED"?"POSTED":"CLOSED_NO_EFFECT";
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_transfer_root_v1.heads SET state={state},receipt={Bytes(receipt)} WHERE tenant_id={Tenant} AND environment_id={environment} AND canonical={key}",ct);
         await Event(key,state,receipt,ct);return v with{State=state,Receipt=receipt};
     }
-    private Task<int> Event(string key,string action,object body,CancellationToken ct)=>db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cp6_transfer_root_v1.events VALUES({Tenant},{environment},{Guid.NewGuid()},{key},{action},{Bytes(body)})",ct);
+    private Task<int> Event(string key,string action,object body,CancellationToken ct)=>db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cp6_transfer_root_v1.events VALUES({Tenant},{environment},{StockProfileExecutorV1.Terminals(db)?.TransferEvent??Guid.NewGuid()},{key},{action},{Bytes(body)})",ct);
 }

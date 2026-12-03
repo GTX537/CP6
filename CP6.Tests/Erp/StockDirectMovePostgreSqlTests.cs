@@ -222,19 +222,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal List<string> Failures { get; } = [];
         internal List<Guid> MembershipTransactions { get; } = [];
         internal Func<Task>? BeforeMembership { get; set; }
+        internal Action? BeforeRootLock { get; set; }
         public override Task CommandFailedAsync(DbCommand command, CommandErrorEventData data,
             CancellationToken ct = default)
         {
             if (data.Exception.GetBaseException() is Npgsql.PostgresException failure) Failures.Add(failure.SqlState);
             return Task.CompletedTask;
         }
-        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData data, InterceptionResult<DbDataReader> result, CancellationToken ct = default)
         {
             if (command.CommandText.Contains("FROM cp6_stock_move_v1.capacities", StringComparison.Ordinal) &&
                 command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal))
                 Locks.Add(command.Transaction);
-            if (BeforeMembership != null && command.CommandText.Contains("FOR SHARE OF l", StringComparison.Ordinal))
+            if(command.CommandText.Contains("FROM cp6_stock_move_v1.root_heads",StringComparison.Ordinal) &&
+                command.CommandText.Contains("FOR UPDATE",StringComparison.Ordinal))BeforeRootLock?.Invoke();
+            return ValueTask.FromResult(result);
+        }
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData data, InterceptionResult<int> result,CancellationToken ct=default)
+        {
+            if (BeforeMembership != null && command.CommandText.StartsWith("LOCK TABLE cp6_platform_admin_guard_v1.root ",StringComparison.Ordinal))
             {
                 MembershipTransactions.Add(data.Context!.Database.CurrentTransaction!.TransactionId);
                 await BeforeMembership();
@@ -277,20 +285,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task StockMove_native_deadlock_restarts_real_rep_completion_with_original_key_and_one_receipt()
     {
         var probe = new CapacityLockProbe();
-        var hook = new StartWriteHook();
-        await using var h = await Seed(probe, hook);
+        await using var h = await Seed(probe);
         var fixture = await RepExecutionSetup(h);
         var order = await IssueExecution(fixture);
         var command = Exec(order);
         var id = Guid.Parse(order.Ref.Id);
         using var time = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var updateReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        hook.Before = sql =>
-        {
-            if (sql.CommandText.Contains("UPDATE cp6_stock_move_v1.root_heads", StringComparison.Ordinal))
-                updateReached.TrySetResult();
-            return Task.CompletedTask;
-        };
+        probe.BeforeRootLock=()=>updateReached.TrySetResult();
         await using var peer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
         async Task HoldRootThenWait()
         {

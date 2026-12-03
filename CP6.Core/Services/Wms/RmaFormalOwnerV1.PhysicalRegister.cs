@@ -82,36 +82,58 @@ public sealed partial class RmaFormalOwnerV1
             return await AppendPhysicalView(row,t);
         },ct);
     }
-    private Task<RmaPhysicalWorkViewV1> PhysicalCommand<T>(Guid application, Guid command, string action, string operation, T input,
+    private async Task<RmaPhysicalWorkViewV1> PhysicalCommand<T>(Guid application, Guid command, string action, string operation, T input,
         Func<RmaFormalStoreV1,OperationsAccessV1,CancellationToken,Task<RmaPhysicalWorkViewV1>> apply, CancellationToken ct)
     {
         if (application == Guid.Empty || command == Guid.Empty) throw Error("VALIDATION_FAILED",400);
         var bytes = Encode(new { application,operation,input }); var journal = new MainOwnerOperationJournalV1(db);
         MainOwnerOperationJournalV1.Original? original = null;
-        return Run(action,true,async (store,a,t) =>
+        Task<RmaPhysicalWorkViewV1> Execute()=>Run(action,true,async (store,a,t) =>
         {
             if (original != null) return await DisclosePhysical(store,a,application,original,bytes,t);
             var result = await apply(store,a,t);
+            if(result.Results.Length!=0 && await StockKernel.StockBirthDisclosureV1.Registered(db,application,t))
+                await ReadPhysicalResults(a,result,t);
             await journal.Store(PhysicalJournal,"WMS-RMA.PHYSICAL/1",command,a.ActorId,bytes,result,[application],new { operation,result.WorkRef,result.RmaHeadRef },t);
             return result;
         },ct,async t => { original = await journal.Read(PhysicalJournal,command,t); return original == null ? action : "query"; });
+        try
+        {
+            var view=await Execute();
+            if (original!=null || view.Results.Length==0 || !await StockKernel.StockBirthDisclosureV1.Registered(db,application,ct))
+                return view;
+            return (await QueryPhysicalCommandAsync(new(application,command),ct)).Value!;
+        }
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException error) when(original!=null && error.Status is 403 or 404)
+        {
+            if(await StockKernel.StockBirthDisclosureV1.OpaqueAddress(db,application,ct))throw StockKernel.StockBirthDisclosureV1.Hidden();
+            throw;
+        }
     }
     private async Task<RmaPhysicalWorkViewV1> DisclosePhysical(RmaFormalStoreV1 store, OperationsAccessV1 a, Guid application,
         MainOwnerOperationJournalV1.Original original, byte[]? input, CancellationToken ct)
     {
         if (original.Actor != a.ActorId || !original.Objects.Contains(application)) throw Error("OBJECT_FORBIDDEN",403);
-        if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("COMMAND_BINDING_CONFLICT",409);
+        var registered=await StockKernel.StockBirthDisclosureV1.Registered(db,application,ct);
+        var conflict=input!=null && !MainOwnerOperationJournalV1.Matches(original,input);
+        if(!registered && conflict)throw Error("COMMAND_BINDING_CONFLICT",409);
         await Current(store,a,application,ct); var view = JsonSerializer.Deserialize<RmaPhysicalWorkViewV1>(original.Result)!;
-        await ReadPhysicalResults(a,view,ct); return view;
+        await ReadPhysicalResults(a,view,ct);
+        if(conflict)throw Error("COMMAND_BINDING_CONFLICT",409);
+        return view;
     }
-    public Task<RmaPhysicalCommandResultV1> QueryPhysicalCommandAsync(RmaPhysicalCommandQueryV1 query, CancellationToken ct = default)
+    public async Task<RmaPhysicalCommandResultV1> QueryPhysicalCommandAsync(RmaPhysicalCommandQueryV1 query, CancellationToken ct = default)
     {
         if (query.ApplicationId == Guid.Empty || query.CommandId == Guid.Empty) throw Error("VALIDATION_FAILED",400);
-        return Run("query",false,async (store,a,t) =>
+        var registered=await StockKernel.StockBirthDisclosureV1.OpaqueAddress(db,query.ApplicationId,ct);
+        Task<RmaPhysicalCommandResultV1> Read()=>Run("query",false,async (store,a,t) =>
         {
             var original = await new MainOwnerOperationJournalV1(db).Read(PhysicalJournal,query.CommandId,t);
-            if (original == null) { await Current(store,a,query.ApplicationId,t); return new RmaPhysicalCommandResultV1("NOT_OBSERVED",null); }
+            if (original == null) { await Current(store,a,query.ApplicationId,t); if(registered)throw StockKernel.StockBirthDisclosureV1.Hidden(); return new RmaPhysicalCommandResultV1("NOT_OBSERVED",null); }
             return new RmaPhysicalCommandResultV1("FOUND",await DisclosePhysical(store,a,query.ApplicationId,original,null,t));
         },ct);
+        try{return await Read();}
+        catch(CP6.Core.Services.Erp.OrderPriceCorrectionException error) when(registered && error.Status is 403 or 404)
+        {throw StockKernel.StockBirthDisclosureV1.Hidden();}
     }
 }
