@@ -15,7 +15,8 @@ public sealed record DeviationMeter(string Profile, string Event, string Unit, i
 public sealed record DeviationProposal(string Application, string Kind, DeviationScope Scope, string Difference,
     string? Nonconformance, DateTimeOffset? OccurredAt, DateTimeOffset? DiscoveredAt,
     DateTimeOffset? From, DateTimeOffset? Until, DeviationMeter? Meter, string? Total,
-    string Conditions, bool RequiresCustomer);
+    string Conditions, bool RequiresCustomer,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeviationReservationBasis? ClaimBasis = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record DeviationOpinion(string Verdict, string Evidence, string EvidenceVersion);

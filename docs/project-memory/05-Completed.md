@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-04 FM15同事务采用与旧资料绑定](../development/evidence/WP11-04/DELIVERY.md)（DONE），核对时间 `2026-12-02T15:26:38.578645+00:00`。
+- [WP05-30 DEV真实Claim与并发最大暴露保护](../development/evidence/WP05-30/DELIVERY.md)（DONE），核对时间 `2026-12-03T02:05:11.256062+00:00`。
 
 ### 已关闭目标
 

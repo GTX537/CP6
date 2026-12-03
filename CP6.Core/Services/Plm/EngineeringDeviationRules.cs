@@ -59,6 +59,11 @@ internal static partial class EngineeringDeviationRules
             || m.Precision is < 0 or > 9 || m.Mode is not ("INCREMENTAL" or "CUMULATIVE")))
             throw Fail("DEV_METER_BASIS_REQUIRED");
         if (p.Total is not null) _ = Quantity(p.Total, p.Meter?.Precision ?? 9);
+        if (p.ClaimBasis is { } basis && (p.Kind != "DEVIATION" || p.Meter is null
+            || basis.Profile != DeviationClaimRules.RelProfile(p.Meter.Profile) || basis.OccurrenceId == Guid.Empty
+            || !Text(basis.Boundary) || !DeviationClaimRules.Pinned(s.BaselineVersion)
+            || !DeviationClaimRules.Pinned(s.Configuration) || !DeviationClaimRules.Pinned(s.Site)))
+            throw Fail("DEV_CLAIM_BASIS_INVALID");
     }
 
     internal static DeviationPolicyState Apply(DeviationPolicyState? prior, DeviationCommand c, Guid actor, DateTimeOffset now)
