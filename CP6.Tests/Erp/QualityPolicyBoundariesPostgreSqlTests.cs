@@ -333,7 +333,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var before = await Get(OperationUrl(command.OperationId));
         Assert.True(before.Status == HttpStatusCode.OK,Encoding.UTF8.GetString(before.Body));
         using var complete = JsonDocument.Parse(before.Body);
-        var payload = complete.RootElement.GetProperty("data").Deserialize<QualityPolicyInspectionReceiptV1>(new(JsonSerializerDefaults.Web));
+        var payload = complete.RootElement.GetProperty("data").Deserialize<QualityPolicyInspectionReceiptV1>(
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.NotNull(payload);
         Assert.Equal(MainOwnerOperationJournalV1.Encode(saved),MainOwnerOperationJournalV1.Encode(payload));
 
