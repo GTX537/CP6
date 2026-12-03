@@ -133,29 +133,34 @@ public sealed partial class QualityPolicyOwnerV1(CP6Context db, OperationsOwnerV
     },ct);
 
     private async Task<QualityPolicyReceiptV1> Disclose(OperationsAccessV1 a,QualityPolicyStoreV1 store,
-        Guid id,int version,Guid operation,MainOwnerOperationJournalV1.Original? original,byte[]? input,CancellationToken ct)
+        Guid id,int version,Guid operation,MainOwnerOperationJournalV1.Original? original,byte[]? input,CancellationToken ct,
+        QualityPolicyViewV1? current=null)
     {
         if (original?.Actor != a.ActorId || original.Contract != Contract || original.State != "COMMITTED")
             throw Hidden();
         var receipt = JsonSerializer.Deserialize<QualityPolicyReceiptV1>(original.Result) ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
         var reference = receipt.Reference;
         if (receipt.OperationId != operation || !original.Objects.SequenceEqual([reference.Id])) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+        if (reference.Id != id || reference.Version != version) throw Hidden();
         QualityPolicyViewV1 view;
-        try { view = await Read(a,store,reference.Id,reference.Version,reference.Revision,ct); }
+        try
+        {
+            current ??= await Read(a,store,id,version,null,ct);
+            view = current.Reference.Revision == reference.Revision ? current : await Read(a,store,id,version,reference.Revision,ct);
+        }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 412) { throw Hidden(); }
         catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
         if (view.Reference != reference || view.Original.OperationId != operation) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
         if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
-        if (reference.Id != id || reference.Version != version) throw Hidden();
         return receipt;
     }
 
     public Task<QualityPolicyReceiptV1> OperationAsync(Guid id,int version,Guid operation,CancellationToken ct) => Run(false,async (a,s,t) =>
     {
         // 先走普通对象读权，再取该主体的原操作。空范围及无记录均返回相同的隐藏响应。
-        await Read(a,s,id,version,null,t);
+        var current = await Read(a,s,id,version,null,t);
         var original = await new MainOwnerOperationJournalV1(db).Read(Journal(a.ActorId),operation,t);
-        return await Disclose(a,s,id,version,operation,original,null,t);
+        return await Disclose(a,s,id,version,operation,original,null,t,current);
     },ct);
 
     private static string Permission(string action,string kind) => action switch

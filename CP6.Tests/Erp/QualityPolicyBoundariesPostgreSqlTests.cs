@@ -594,10 +594,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(before.Status==HttpStatusCode.OK,field);
             rows.Add((field,path,before.Body,create));
         }
+        var first = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,"PLAN","CREATE",new(0,0,0),null,null,plain,"准确旧版");
+        var originalReceipt = await f.Author.CommandAsync(first,default);
+        var firstView = await f.Author.ReadAsync(first.ObjectId,1,null,default);
+        await f.Author.CommandAsync(PolicyChange(firstView,"REVISE") with { Input=plain with {Characteristics=[rule with {Method=business}]} },default);
+        var firstPath = $"versions/{first.ObjectId:D}/1/operations/{first.OperationId:D}";
+        var beforeRevision = await Get(firstPath);
+        Assert.Equal(HttpStatusCode.OK,beforeRevision.Status);
         var alternatives = await Get(options);
         Assert.Equal(HttpStatusCode.OK,alternatives.Status);
         Assert.Contains(cases.Last().Input.ProfessionalTerms!.Id.ToString("D"),Encoding.UTF8.GetString(alternatives.Body));
         await PolicyReadScope(h,OperationsOwnerV1.Product,1);
+        var deniedOld = await Get(firstPath);
+        Assert.Equal(HttpStatusCode.NotFound,deniedOld.Status);
+        Assert.Equal(missing.Body,deniedOld.Body);
+        Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Author.CommandAsync(first,default))).Status);
         var deniedOptions = await Get(options);
         Assert.Equal(HttpStatusCode.NotFound,deniedOptions.Status);
         Assert.Equal(missing.Body,deniedOptions.Body);
@@ -613,6 +624,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(404,replay.Status);
         }
         await PolicyReadScope(h,OperationsOwnerV1.Product,5);
+        Assert.Equal(beforeRevision.Body,(await Get(firstPath)).Body);
+        Assert.Equal(originalReceipt,await f.Author.CommandAsync(first,default));
         foreach (var row in rows)
         {
             var restored = await Get(row.Path);
@@ -621,7 +634,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         Assert.Equal(alternatives.Body,(await Get(options)).Body);
         await DeviceEvidence("wp09-01-r2-policy-gates.json",new {fields=rows.Select(r=>r.Field),hidden=404,restored=200,
-            identicalHiddenBodies=true,identicalOriginalReceipts=true,optionsRestored=true});
+            identicalHiddenBodies=true,identicalOriginalReceipts=true,optionsRestored=true,currentRevisionGatesOlderReplay=true});
     }
 
     [CurrentPermissionPostgresFact]
