@@ -90136,13 +90136,13 @@
       "implementation_evidence": [],
       "delivery_evidence": null,
       "completion_audit": {
-        "result": "GAPS_ASSIGNED",
-        "reviewed_at": "2026-12-03T05:27:31.867799+00:00",
-        "report": "docs/development/evidence/WP09-01/DELIVERY.md",
+        "result": "OPEN_GAPS",
+        "reviewed_at": "2026-12-03T19:35:00.808995+00:00",
+        "report": "docs/development/evidence/WP09-02/DELIVERY.md",
         "original_cases_reviewed": 116,
         "original_cases_passed": 20,
-        "original_cases_partial": 46,
-        "original_cases_not_run": 50,
+        "original_cases_partial": 51,
+        "original_cases_not_run": 45,
         "supplemental_cases_reviewed": 97,
         "supplemental_cases_passed": 0,
         "required_revision_cases": 10,
@@ -90154,30 +90154,32 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP09-02",
+            "owner_task_id": "WP14-04",
             "source_cases": [
-              "AC-QAP-002",
-              "AC-QAP-003",
-              "AC-QAP-004",
               "AC-QAP-007",
-              "AC-QAP-010",
-              "AC-QAP-011",
-              "AC-QAP-012",
               "AC-QAP-013",
               "AC-QAP-014",
-              "AC-QAP-016",
+              "AC-QAP-019",
+              "AC-QAP-020",
+              "AC-QAP-021",
+              "AC-QAP-022",
+              "AC-QAP-023",
+              "AC-QAP-024",
+              "AC-QAP-027",
+              "AC-QAP-028",
               "AC-QAP-031",
-              "AC-QAP-032",
-              "AC-QAP-041",
+              "AC-QAP-038",
+              "AC-QAP-039",
+              "AC-QAP-043",
               "AC-QAP-044",
+              "AC-QAP-045",
               "AC-QAP-059",
-              "AC-QAP-068",
+              "AC-QAP-093",
+              "AC-QAP-094",
+              "AC-QAP-105",
+              "AC-QAP-106",
               "AC-QAP-108",
-              "AC-QAP-110",
-              "AC-QAP-111",
-              "AC-QAP-112",
-              "AC-QAP-113",
-              "AC-QAP-114",
+              "AC-QAP-109",
               "AC-QAP-115"
             ],
             "source_steps": [
@@ -90194,70 +90196,28 @@
               "A11",
               "A12",
               "A13",
-              "B01a",
-              "B01a-read",
-              "B01b",
-              "B01c",
-              "B02a",
-              "B02a-read",
-              "B02b",
-              "B02c",
-              "B01-REPLAY",
-              "B01-STALE",
-              "B02-REPLAY",
-              "B02-STALE",
-              "I00",
-              "I01",
-              "I02",
-              "I03",
-              "I04",
-              "I05",
-              "I06"
-            ],
-            "revision_cases": [
-              "DR-OPS-IF-045::OPS-IF-045-POS",
-              "DR-OPS-IF-045::OPS-IF-045-NEG",
-              "DR-OPS-IF-013::OPS-IF-013-POS",
-              "DR-OPS-IF-013::OPS-IF-013-NEG",
-              "DR-OPS-IF-014::OPS-IF-014-POS",
-              "DR-OPS-IF-014::OPS-IF-014-NEG",
-              "DR-OPS-IF-016::OPS-IF-016-POS",
-              "DR-OPS-IF-016::OPS-IF-016-NEG"
-            ],
-            "gap": "23 条原 AC、32 个原步骤和 8 个必需修订运行案例。接实际来源身份、Alias／EffectMap、任务族、F01–F04 最终门、36／40 锁序及 Stock 原业务键。AC-QAP-110 至 114 与 WP14-04、WP14-05 联验下游。与 WP14-04 暂挂 AC-QAP-028、AC-QAP-105 的真实技术 NA 接口。建议补充卡「Main 质量 Owner 原合同联验」暂挂本卡，复演原 Q 接口、权限窗口、确定响应与精确原件，立卡后改挂。OPS-IF-013／014／016／045 正反各一项，现有设计夹具核对不计运行。"
-          },
-          {
-            "owner_task_id": "WP14-04",
-            "source_cases": [
-              "AC-QAP-019",
-              "AC-QAP-020",
-              "AC-QAP-021",
-              "AC-QAP-022",
-              "AC-QAP-023",
-              "AC-QAP-024",
-              "AC-QAP-027",
-              "AC-QAP-028",
-              "AC-QAP-038",
-              "AC-QAP-039",
-              "AC-QAP-043",
-              "AC-QAP-045",
-              "AC-QAP-093",
-              "AC-QAP-094",
-              "AC-QAP-105",
-              "AC-QAP-106",
-              "AC-QAP-109"
-            ],
-            "source_steps": [
               "A14",
               "A15",
               "A16",
               "A17",
+              "B01a",
+              "B01a-read",
+              "B01b",
+              "B01c",
               "B01d",
+              "B02a",
+              "B02a-read",
+              "B02b",
+              "B02c",
               "B02d",
               "B03",
               "B04",
               "B05",
               "B06",
+              "B01-REPLAY",
+              "B01-STALE",
+              "B02-REPLAY",
+              "B02-STALE",
               "N01",
               "N02",
               "N03",
@@ -90278,10 +90238,14 @@
               "N14F"
             ],
             "revision_cases": [
+              "DR-OPS-IF-045::OPS-IF-045-POS",
+              "DR-OPS-IF-045::OPS-IF-045-NEG",
+              "DR-OPS-IF-013::OPS-IF-013-POS",
+              "DR-OPS-IF-013::OPS-IF-013-NEG",
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-POS",
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-NEG"
             ],
-            "gap": "17 条原 AC、28 个原步骤和 2 个必需修订运行案例。与 WP09-02 联验真实 GR 的逐叶来源、估价、成员总体、待检／豁免、收货及 Stock 原回执。AC-QAP-028、AC-QAP-105 仅部分覆盖，与 WP09-02 联接。建议补充卡「Main MASTER／ENG 整项技术 NA 签发及当前头」暂挂本卡，立卡后改挂。COM-GR 正反两项沿实际 GR 与最终物理采用待验。"
+            "gap": "沿真实 GR 商业源、完整叶、来料处置和收货／库存采用复演。AC-QAP-059 的 IQC 成员与冲突由 WP09-03 顺依赖实施。AC-QAP-028、105 技术 NA 保持部分覆盖，AC-QAP-093 的真实签发及当前头一并暂挂，MASTER／ENG 补充卡立卡后改挂。OPS-IF-013 同 WP14-05 对照制造完整总体。采购源和物理采用由 WP07-06、WP10-14 接续。"
           },
           {
             "owner_task_id": "WP14-05",
@@ -90290,6 +90254,7 @@
               "AC-QAP-026",
               "AC-QAP-029",
               "AC-QAP-030",
+              "AC-QAP-032",
               "AC-QAP-033",
               "AC-QAP-034",
               "AC-QAP-035",
@@ -90301,6 +90266,7 @@
               "AC-QAP-065",
               "AC-QAP-066",
               "AC-QAP-067",
+              "AC-QAP-068",
               "AC-QAP-076",
               "AC-QAP-077",
               "AC-QAP-078",
@@ -90309,7 +90275,10 @@
               "AC-QAP-081",
               "AC-QAP-082",
               "AC-QAP-083",
-              "AC-QAP-107"
+              "AC-QAP-107",
+              "AC-QAP-110",
+              "AC-QAP-111",
+              "AC-QAP-112"
             ],
             "source_steps": [
               "D01",
@@ -90326,13 +90295,32 @@
               "E04",
               "E05",
               "E06",
-              "E07"
+              "E07",
+              "I00",
+              "I01",
+              "I02",
+              "I03",
+              "I04",
+              "I05",
+              "I06"
             ],
-            "gap": "24 条原 AC、15 个原步骤。联验制造工序／输出、真实 Frozen 与 REL 用途、Output 更正、TRIAL、坐标和采用原件。建议补充卡「Main 质量发布目标四轴与专业影响事实」的制造采用和专业影响事实暂挂本卡，立卡后改挂。"
+            "revision_cases": [
+              "DR-OPS-IF-016::OPS-IF-016-POS",
+              "DR-OPS-IF-016::OPS-IF-016-NEG"
+            ],
+            "gap": "沿真实 WO、制造输出及纠正、入库／领料联验准确冻结、REL／DEV、P100／P90、映射及源原件。AC-QAP-068 与 OPS-IF-016 的专业算法、IPQC／NCR 原结果由 WP09-05 接续。WP10-15 负责实际 OUTPUT，配合 WP14-04 复演 OPS-IF-013。"
           },
           {
             "owner_task_id": "WP14-08",
             "source_cases": [
+              "AC-QAP-002",
+              "AC-QAP-003",
+              "AC-QAP-004",
+              "AC-QAP-010",
+              "AC-QAP-011",
+              "AC-QAP-012",
+              "AC-QAP-016",
+              "AC-QAP-041",
               "AC-QAP-046",
               "AC-QAP-047",
               "AC-QAP-048",
@@ -90355,7 +90343,8 @@
               "AC-QAP-101",
               "AC-QAP-102",
               "AC-QAP-103",
-              "AC-QAP-104"
+              "AC-QAP-104",
+              "AC-QAP-113"
             ],
             "source_steps": [
               "C00",
@@ -90377,7 +90366,11 @@
               "H05",
               "H06"
             ],
-            "gap": "23 条原 AC、18 个原步骤。联验跨 Owner 撤权、UNKNOWN、晚到、重复及恢复，按原键读回并保留历史及专业义务。建议补充卡「Main 质量发布目标四轴与专业影响事实」的跨域披露及恢复部分暂挂本卡，立卡后改挂。"
+            "revision_cases": [
+              "DR-OPS-IF-014::OPS-IF-014-POS",
+              "DR-OPS-IF-014::OPS-IF-014-NEG"
+            ],
+            "gap": "按原 Q 接口时窗、状态和正文复演跨 Owner 撤权、乱序、UNKNOWN、迟到、重复及恢复。IQC 的真实 R5 处置和库存结果由 WP09-03 与 WP10-03 接续，联验 OPS-IF-014。原 Q 合同联验补充卡立卡后按该范围改挂。"
           },
           {
             "owner_task_id": "WP14-09",
@@ -90398,10 +90391,20 @@
               "G03",
               "G04"
             ],
-            "gap": "9 条原 AC、4 个原步骤。验证旧写者盘点、基线重放、兼容、迁移与回退，受控切换及 epoch 失效。与 WP14-08 联验迁移和原键恢复交叉场景。现场切换与真实库迁移待单独授权。"
+            "revision_cases": [],
+            "gap": "复演真实部署角色、旧 writer 兼容、前滚及回退，核对原件摘要、切换和 epoch。原库迁移另行验收。"
+          },
+          {
+            "owner_task_id": "WP10-03",
+            "source_cases": [
+              "AC-QAP-114"
+            ],
+            "source_steps": [],
+            "revision_cases": [],
+            "gap": "AC-QAP-114 使用实际库存业务原回执复演等量错坐标或错 part 的最终 F02 整笔回滚。配合 WP14-08 完成 R5 需求的 Stock 采用。"
           }
         ],
-        "scope": "QA-POL-01 保持 PLANNED。已核 116 条原 AC 中 20 条本卡断言通过、46 条部分覆盖、50 条原跨域场景未运行。97 个必需连续步骤均已按 AC-MAPPING 对齐原件与接续责任，按完整原序验收仍待运行。10 个必需修订运行案例均为 NOT_RUN。已关闭覆盖卡 WP09-11 与本登记的 WP09-01，WP09-02 仍 PLANNED。PR #1367 合入受保护的 main 并核对远端同时包含产品候选及本次台账提交后，本登记生效。实际远端合并 SHA 以总控回执为准。"
+        "scope": "QA-POL-01 为 PLANNED。覆盖卡 WP09-01、WP09-02、WP09-11 均登记 DONE。116 条原 AC 中 20 条完整通过、51 条部分验证、45 条未运行。新增部分验证为 AC-QAP-110 至 114 的质量机制，仍待真实跨域复演。97 个必需连续步骤和 10 个必需修订整场景待验，含本卡接续 8 个及 COM-GR 正反两个。逐项证据见 AC-MAPPING 与 DELIVERY。建议的补充卡按对应真实直接下游暂挂，正式立卡后改挂。PR #1370 合入受保护的 main 后，由总控核对远端同时包含产品候选与本次台账提交，本登记方生效。remote_main_sha 记远端须包含的产品候选祖先。实际远端合并 SHA 由总控在合并后记录。"
       }
     },
     {
@@ -182728,6 +182731,11 @@
       "at": "2026-12-03T10:27:44.378725+00:00",
       "evidence": "docs/development/evidence/WP07-03/DELIVERY.md",
       "change": "在 #1369 登记 WP07-03 卡级 DONE。总控首轮 FAIL、R1 FAIL、R2 PASS。本卡累计有效时间 11,773 秒，缓冲 0 秒。计划累计 853,287.327 秒，关闭卡登记 105 张。PUR-RFQ-01 为 PLANNED，14/248 条原 AC 已验，原验收、必需补充与修订余项按 DELIVERY 及五条责任边接续。PR #1369 合入受保护的 main 并核对远端同时包含产品候选与本次台账提交后，本登记生效。实际远端合并 SHA 由总控在合并后记录。"
+    },
+    {
+      "at": "2026-12-03T19:35:00.808995+00:00",
+      "evidence": "docs/development/evidence/WP09-02/DELIVERY.md",
+      "change": "在 #1370 登记 WP09-02 卡级 DONE。总控首轮 FAIL、R1 PASS。执行累计 33,113 秒，超 L 卡预算 4,313 秒计缓冲。计划累计 886,400.327 秒，缓冲累计 127,985.256 秒，登记关闭卡 106 张。QA-POL-01 为 PLANNED／OPEN_GAPS。原 AC 20/116 完整通过，51 部分验证、45 未运行。97 个连续步骤和 10 个必需修订由五个未完成下游接续。PR #1370 合入受保护的 main 后，由总控核对远端同时包含产品候选与本次台账提交，本登记方生效。remote_main_sha 记远端须包含的产品候选祖先。实际远端合并 SHA 由总控在合并后记录。"
     }
   ],
   "implementation_assessment": {
@@ -224971,20 +224979,230 @@
         "file:Main:CP6.Tests/QualityInspection_AutoQcLinkTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP09.md",
       "card_anchor": "wp09-02",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp09-02",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-03T06:52:01.206894+00:00",
+        "baseline_sha": "1b51212cecfce5e828166e241a5ea6c3b9216184",
+        "entry_evidence": "docs/development/evidence/WP09-02/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP09-02/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 线 DEV-1，核对 9 项直接前置及递归依赖和拆分余卡共 69 项完整 DONE。采购按来源与 part 的完整叶、制造按完整总体解析 TaskContext。FamilyDirectory、Source／EffectMap 与 F01–F04 在同一 UoW，按 36→40→41 顺序保护当前决定。验收覆盖采购 40／60、制造总体 100 消费 60、效果和 Use 同提交，以及错坐标、缺证据、撤权和 UNKNOWN 原键恢复。真实下游、原接口复演及 MASTER／ENG 技术 NA 依据按 DELIVERY 分派。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP09-02/DELIVERY.md",
+          "source_sha": "a43aa18978c7b661b102da9e89077ba03b7f7abc",
+          "source_tree": "838898b5ffc3ee08dbf1aef1bd2f8c51805ce812",
+          "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/recheck-backend.trx",
+          "sha256": "217debaf92e501d441121fc8760ebdc262a5004ed3d351aab0dacd82f5c1900e",
+          "observed_at": "2026-12-03T15:42:15.7854676+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、回环隔离 PostgreSQL 18，业务数据与指定上游事实使用模拟夹具，MES、DEV 和 REL 使用实际入口。",
+          "command": "单线程 Release 按 recheck-filter.txt 定向复验受影响后端、夹具与前滚迁移。",
+          "result": "PASS",
+          "scope": "修正树 53/53，零跳过，含完整候选失败且派工主线通过的 10 项。迁移 20261203070000_QualityFinalGateV1 在隔离库核对直接角色授权、撤组和历史原件摘要。",
+          "prior_execution": {
+            "result": "FAIL",
+            "exit_code": 1,
+            "source_sha": "a993f837dc913de9a61e10868eb682f94f2bb10d",
+            "source_tree": "42a4c3244806df54f6c04f398e985756e1c1a245",
+            "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/final-backend.trx",
+            "sha256": "749f3aa036e50abede4d52af6a26b06501175ed39a0b0d201b227624320355c8",
+            "observed_at": "2026-12-03T14:52:27.2720245+00:00",
+            "scope": "唯一全量 209 项，191 通过、18 失败、0 跳过。8 项在派工基线同名且错误原文逐字相同。10 项夹具差异纳入修正树。",
+            "baseline_comparison": {
+              "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/failure-detail-comparison.json",
+              "sha256": "48fc620655ce1edd435e4c98ad0bc66892e7ed017d487f9d901fedfd5b83871c"
+            }
+          },
+          "migration_original": {
+            "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/recheck-backend-originals/wp09-02-migration.json",
+            "sha256": "3f4e6c543b7c410cb9fa011de24d439d41f78c13478d0335396f3152ca778689"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP09-02/DELIVERY.md",
+          "source_sha": "aa293bd243b6e57e11562d8ac08625410b029b76",
+          "source_tree": "97dd8a9980ec893ef43cb00238ccec8f9b7ad993",
+          "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/recheck-components.json",
+          "sha256": "fcc74a58f6f67af36a05c71261a19d711e3eb687e6e1a31215dd570f35586fad",
+          "observed_at": "2026-12-03T15:44:15.281683+00:00",
+          "environment": "Windows、Node 20.19.0、锁定前端依赖，Vitest 在组件中使用模拟 HTTP 回执。",
+          "command": "质量组件定向 Vitest、vue-tsc --build --force、Vite。",
+          "result": "PASS",
+          "scope": "修正重复提示键后组件 18/18，类型检查和 Vite 均退出 0。",
+          "prior_execution": {
+            "result": "FAIL",
+            "exit_code": 1,
+            "source_sha": "a993f837dc913de9a61e10868eb682f94f2bb10d",
+            "source_tree": "42a4c3244806df54f6c04f398e985756e1c1a245",
+            "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/vitest-all.json",
+            "sha256": "a6221cc9de01aa15f11228cbd7f691368cb92b57ee1328679fdec3648c462418",
+            "observed_at": "2026-12-03T15:07:07.428828+00:00",
+            "scope": "417 个文件，3,935/3,938 项断言通过。3 个断言失败及 1 个收集错误均在派工主线同诊断复现。首轮 vue-tsc 退出 2，重复提示键定向修正。",
+            "baseline_comparison": {
+              "original": "D:/CP6-test-artifacts/WP09-02/exec-20261203T065535Z/frontend-failure-details.json",
+              "sha256": "eafa8127492d2e198bead2ef054a5d28ee53a973c528b700aa574360f6a17a9d"
+            }
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP09-02/DELIVERY.md",
+          "source_sha": "562e90e48a8fa7308f9785ef0cc7c75629f7f70e",
+          "source_tree": "1e8636407f39bffea34ad1ded8fc748cee1e1d01",
+          "original": "D:/CP6-test-artifacts/WP09-02/exec-r1-20261203T181646Z/vitest.json",
+          "sha256": "c9463264c8aa4adb808988b8a5a964d9650de43965db7c94efc1b39c12cb0b7a",
+          "observed_at": "2026-12-03T18:30:30.073753+00:00",
+          "environment": "Windows、Node 20.19.0、锁定前端依赖，Vitest 在组件中使用模拟 HTTP 回执。",
+          "command": "运行 QualityPolicyPanel、QualityInspectionOwner、AuthenticationBoundary 和 vue-tsc --build --force。",
+          "result": "PASS",
+          "scope": "执行 R1 定向 Vitest 39/39，vue-tsc 退出 0。缺字段回执保留 UNKNOWN、原 UUID 和正文，历史会话原件仍可恢复。"
+        },
+        {
+          "path": "docs/development/evidence/WP09-02/DELIVERY.md",
+          "source_sha": "562e90e48a8fa7308f9785ef0cc7c75629f7f70e",
+          "source_tree": "1e8636407f39bffea34ad1ded8fc748cee1e1d01",
+          "original": "D:/CP6-test-artifacts/WP09-02/coord-verify-r1-20261203T191524Z/RECEIPT.md",
+          "sha256": "3e9e926819b66a8800f6759e18ca4e7cbf1a7987a97bc0b21c74076ad9fb1929",
+          "observed_at": "2026-12-03T19:24:55.313677+00:00",
+          "environment": "Windows、Node 20.19.0、锁定前端依赖，Vitest 在组件中使用模拟 HTTP 回执。 独立候选快照，复核原探针另行载入。",
+          "command": "总控独立复核 R1，运行组件、类型检查、首轮原探针和旧会话探针。",
+          "result": "PASS",
+          "scope": "第 2 轮 PASS，Vitest 39/39，首轮探针 1/1，旧会话探针 1/1，vue-tsc 退出 0。沿用首轮已通过的事务、旧入口与权限、原键读门、夹具、迁移和下游边。",
+          "prior_review": {
+            "result": "FAIL",
+            "source_sha": "db4ff252aa62235cbae9eb95af969beb53b0ca22",
+            "source_tree": "2f75e1654681fe4227197346b885c88e4841a4ac",
+            "original": "D:/CP6-test-artifacts/WP09-02/coord-verify-20261203T155404Z/RECEIPT.md",
+            "sha256": "2d73c99e9c0a24059b73c76a3a6dd53d9f8366081d4bf7298b9e94ad8a442084",
+            "observed_at": "2026-12-03T18:13:03.287527+00:00",
+            "scope": "第 1 轮 FAIL，映射预览与原键回执同缺 sourceVersion 时误清 UNKNOWN。后端组合树 28/28，验证 RFQ 前滚早于 QA。其它已核项按原回执登记。",
+            "combined_validation": {
+              "result": "PASS",
+              "source_tree": "151f4daf3c4ac2c29016710d2536a1bd3a779968",
+              "base_main_sha": "66f423229d81b0dbbb120e1bf93e76b8f51c9bf7",
+              "original": "D:/CP6-test-artifacts/WP09-02/coord-verify-20261203T155404Z/combined.trx",
+              "sha256": "9e1abb14f2e184e4da95ef303fb1e3c2c104da3f8ea39b851b95b8c7cd7f0965",
+              "passed": 28,
+              "total": 28,
+              "scope": "验证 20261203055000_RfqRevisionOwner → 20261203070000_QualityFinalGateV1。R1 到本地合并树的差异限前端恢复和 DELIVERY，迁移组合证据适用。"
+            }
+          }
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP09-02/DELIVERY.md",
+        "source_sha": "562e90e48a8fa7308f9785ef0cc7c75629f7f70e",
+        "remote_main_sha": "562e90e48a8fa7308f9785ef0cc7c75629f7f70e",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1370",
+        "scope": "交付 QA 任务族、来源与效果映射、原生同事务质量门、真实 MES 采用和原键恢复。新增 PostgreSQL 前滚迁移 20261203070000_QualityFinalGateV1，隔离库核对直接角色授权及历史摘要。台账基线为合并的远端 main 66f423229。PR #1370 合入受保护的 main 后，由总控核对远端同时包含产品候选与本次台账提交，本登记方生效。remote_main_sha 记远端须包含的产品候选祖先。实际远端合并 SHA 由总控在合并后记录。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "WP05：技术用途/current参与者和完整映射；WP02：共同资源计划与真实native transaction handle",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP09-02/DELIVERY.md",
+        "started_at": "2026-12-03T06:52:01.206894+00:00",
+        "official_started_at": "2026-12-03T06:52:01.206894+00:00",
+        "technical_verified_at": "2026-12-03T18:30:30.073753+00:00",
+        "verified_at": "2026-12-03T19:24:55.313677+00:00",
+        "ledger_candidate_at": "2026-12-03T19:35:00.808995+00:00",
+        "effective_seconds": 33113,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP09-02/DELIVERY.md#有效时间与预算",
+          "scope": "首轮 32,247 秒取 exec-20261203T065535Z/handoff-audit.json 的 elapsedSeconds，R1 866 秒取 exec-r1-20261203T181646Z/final-audit.json 的 elapsedR1Seconds。按本轮领取或恢复到执行侧交付核验累计，含本地验证。轮间等待、总控独立复核和台账登记单列。L 卡预算 28,800 秒，超出 4,313 秒计缓冲，累计在 10 小时停止线内。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 4313,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP05-29",
+          "WP05-30",
+          "WP05-32",
+          "WP05-33",
+          "WP08-16",
+          "WP08-17",
+          "WP09-01",
+          "WP09-11",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP09-03",
@@ -314681,7 +314899,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 853287.327,
+      "effective_seconds": 886400.327,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -314787,7 +315005,8 @@
         "WP05-30",
         "WP09-01",
         "WP10-01",
-        "WP07-03"
+        "WP07-03",
+        "WP09-02"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -315205,7 +315424,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 123672.256,
+      "buffer_used_seconds": 127985.256,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",

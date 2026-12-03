@@ -15,12 +15,17 @@ public sealed partial class QualityPolicyOwnerV1(CP6Context db, OperationsOwnerV
     QualitySpecificationRuntimeV1 runtime, QualitySpecificationAuthorityService specifications,
     EngineeringBaselineOwnerV1 baselines, ReleaseUseAuthorizationService releases, ControlledDocumentOwnerV1 documents, TimeProvider? time = null,
     IEnumerable<IQualityTechnicalNaSourceV1>? technicalAuthorities = null,IEnumerable<IQualityPolicyPopulationSourceV1>? populationSources = null,
-    IEnumerable<IQualityPolicyEvidenceSourceV1>? evidenceSources = null)
+    IEnumerable<IQualityPolicyEvidenceSourceV1>? evidenceSources = null,
+    IEnumerable<IQualityFamilyChangeSourceV1>? familySources = null,
+    IEnumerable<IQualityConsumerResultSourceV1>? consumerResults = null, DeviationClaimService? deviationClaims = null)
 {
     private readonly TimeProvider clock = time ?? TimeProvider.System;
     private readonly IQualityTechnicalNaSourceV1[] naReaders = technicalAuthorities?.ToArray() ?? [];
     private readonly IQualityPolicyPopulationSourceV1[] populations = populationSources?.ToArray() ?? [];
     private readonly IQualityPolicyEvidenceSourceV1[] evidenceReaders = evidenceSources?.ToArray() ?? [];
+    private readonly IQualityFamilyChangeSourceV1[] familyWriters = familySources?.ToArray() ?? [];
+    private readonly IQualityConsumerResultSourceV1[] resultReaders = consumerResults?.ToArray() ?? [];
+    private QualityCurrentStoreV1 CurrentStore() => new(db,fence.EnvironmentId,runtime.EvidenceMode);
     private const string Contract = "Main.Quality.Policy.commands.v1";
     private static OrderPriceCorrectionException Hidden() => Error("NOT_FOUND_OR_NOT_VISIBLE",404);
     private QualityPolicyStoreV1 Store() => new(db,fence.EnvironmentId,runtime.EvidenceMode);
