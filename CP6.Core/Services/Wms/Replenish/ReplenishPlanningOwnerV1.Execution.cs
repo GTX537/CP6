@@ -17,7 +17,7 @@ public sealed record RepTransferLinkV1(string Owner,string OriginalBusinessKey,R
 
 public sealed partial class ReplenishPlanningOwnerV1
 {
-    private StockDirectMoveV1 Stock=>new(db,scope.EnvironmentId);
+    private StockDirectMoveV1 Stock=>new(db,scope.EnvironmentId,Authority);
     private TransferRootMoveV1 Transfer=>new(db,scope.EnvironmentId,owner);
     private static StockRefV1 ToStock(RepRefV1 r)=>new(r.Owner,r.Id,r.Version,r.DigestDomain,r.CodecVersion,r.Digest);
     private static RepRefV1 FromStock(StockRefV1 r)=>new(r.Owner,r.Id,r.Version,r.DigestDomain,r.CodecVersion,r.Digest);
@@ -62,7 +62,7 @@ public sealed partial class ReplenishPlanningOwnerV1
             {var (c,occupied)=await Stock.CapacitySnapshot(domain,ct);capacities.Add(new(FromStock(c.DomainRef),FromStock(c.MetricRef),FromStock(c.UomRef),c.Mode,c.Mode=="LIMITED"?Text(K.Number(c.Limit,total:true)-K.Number(occupied,total:true)):null));}
             targets.Add(target with{OnHand=Q(quantity,target.BaseUomRef),Initialized=true,Coverage="COMPLETE",CapacityKnown=capacities.All(x=>x.Mode!="UNKNOWN"),CapacityDomains=capacities.ToArray()});
         }
-        var cut=FromStock(K.Reference("REP-CUT",Guid.NewGuid(),new{roots,targets}));
+        var cut=FromStock(K.Reference("REP-CUT",StockProfileExecutorV1.Terminals(db)?.Cut??Guid.NewGuid(),new{roots,targets}));
         await s.Publish(o with{CutRef=cut,ObservedAt=DateTimeOffset.UtcNow,Roots=roots.ToArray(),Targets=targets.ToArray()},ct);return cut;
     }
     private async Task<RepPrepareRegistrationV1> Registration(Store s,Guid id,CancellationToken ct)
@@ -96,9 +96,12 @@ public sealed partial class ReplenishPlanningOwnerV1
         if(c?.Command==null)throw Error("REP_INPUT_REQUIRED");
         if(action=="dispatch"){Key(c.Device);Key(c.OccurrenceKey);}
         var required=action switch{"approve"=>"prepare","dispatch" or "complete"=>"execute","stop"=>"cancel",_=>throw Error("REP_ACTION_INVALID")};
-        return Command(c.Command,required,new{kind="transfer-"+action,id,input=c},async(a,s,t)=>
+        var input=new{kind="transfer-"+action,id,input=c};
+        async Task<(Guid,RepOrderV1)> Change(OperationsAccessV1 a,Store s,CancellationToken t)
         {
             var doc=await s.CurrentOrder(id,t);await Visible(a,s,doc,t);var order=Store.Decode<RepOrderV1>(doc.Body);Revision(order,c.Command);
+            if(order.ExecutionLink!=null && action is ("stop" or "complete") && !StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.decisions"))
+                throw StockProfileRegistryV1.Changed();
             if(action=="stop"&&order.ExecutionLink==null&&order.Lifecycle is "DRAFT" or "REGISTERED")
             {
                 // Registration and this source gate share the REP transaction. With no Transfer
@@ -125,7 +128,38 @@ public sealed partial class ReplenishPlanningOwnerV1
                 _=>throw Error("REP_ACTION_INVALID")
             };
             var updated=await SaveExecution(s,doc,order,state,t);return(updated.Snapshot,updated.Order);
-        },ct,create:false);
+        }
+        Task<RepOrderV1> Legacy()=>Command(c.Command,required,input,Change,ct,create:false);
+        if(action is not ("complete" or "stop"))return Legacy();
+        var terminals=StockProfileTerminals.Allocate();
+        async Task<RepOrderV1> ExecuteOnce()
+        {
+            if(!await RegisteredStockOrder(id,ct))
+                return await Legacy();
+            return await ExecuteStockCommand(id,required,c.Command,input,Change,terminals,ct);
+        }
+        return RetryStockCompletion(ExecuteOnce,ct);
+    }
+    private static async Task<RepOrderV1> RetryStockCompletion(Func<Task<RepOrderV1>> execute, CancellationToken ct)
+    {
+        // 每次从原 command 查询重新进入完整授权及原生事务。提交或回滚确认丢失由原查询协议处理。
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return await execute(); }
+            catch (Exception error) when (IsConfirmedStockConflict(error))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (attempt == 2)
+                    throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("TECHNICAL_RETRY", 503, error);
+            }
+        }
+    }
+
+    private static bool IsConfirmedStockConflict(Exception error)
+    {
+        if (error is CP6.Core.Services.Erp.OrderPriceCorrectionException owner && owner.Message != "AUTHORITY_FENCE_UNAVAILABLE")
+            return owner.Message == "LOCK_PLAN_CHANGED";
+        return error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" };
     }
     private async Task<(Guid Snapshot,RepOrderV1 Order)> SaveExecution(Store s,Store.Document doc,RepOrderV1 order,TransferRootStateV1 state,CancellationToken ct)
     {
@@ -138,7 +172,7 @@ public sealed partial class ReplenishPlanningOwnerV1
             Moved=unknown?null:Q(lifecycle=="MOVED"?Number(order.Planned.Value):0,order.Input.BaseUomRef),Remaining=unknown?null:Q(lifecycle is "MOVED" or "CANCELLED_NO_EFFECT"?0:Number(order.Planned.Value),order.Input.BaseUomRef),
             StockReceiptRefs=receipt?.State=="POSTED"?refs:[],Capabilities=state.State switch{"APPROVAL_PENDING"=>["READ","APPROVE_TRANSFER","STOP"],"PREPARED"=>["READ","DISPATCH","STOP"],"TASK_ISSUED"=>["READ","COMPLETE","STOP"],_=>["READ"]}};
         if(receipt!=null)updated=updated with{CurrentCutRef=await RefreshStock(s,await s.Observation(doc.ScopeKey,ct),ct)};
-        var snapshot=Guid.NewGuid();await s.SaveOrderVersion(Id(order.Ref),snapshot,updated,doc.CreatorId,doc.DepartmentId,ct);
+        var snapshot=StockProfileExecutorV1.Terminals(db)?.Snapshot??Guid.NewGuid();await s.SaveOrderVersion(Id(order.Ref),snapshot,updated,doc.CreatorId,doc.DepartmentId,ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cp6_replenish_v1.events VALUES({db.CurrentTenantId},{scope.EnvironmentId},{snapshot},'TRANSFER_RESULT',{Bytes(new{updated.Ref,state})})",ct);
         return(snapshot,updated);
     }

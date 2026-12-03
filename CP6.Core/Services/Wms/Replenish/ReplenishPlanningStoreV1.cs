@@ -8,8 +8,11 @@ internal sealed class ReplenishPlanningStoreV1(CP6Context db,Guid environment)
 {
     internal sealed record Document(Guid Id,string Kind,Guid CreatorId,Guid? DepartmentId,string ScopeKey,byte[] Body);
     internal sealed record SavedCommand(string Action,string InputDigest,Guid ResultId,byte[] Body);
-    internal Task Fence(bool write,CancellationToken ct)=>db.Database.ExecuteSqlRawAsync(
-        "LOCK TABLE cp6_replenish_v1.current_observations,cp6_replenish_v1.documents IN "+(write?"SHARE ROW EXCLUSIVE":"SHARE")+" MODE",ct);
+    internal Task Fence(bool write,CancellationToken ct)=>
+        StockKernel.StockProfileExecutorV1.Covers(db,"cp6_replenish_v1.current_observations") &&
+        StockKernel.StockProfileExecutorV1.Covers(db,"cp6_replenish_v1.documents") ? Task.CompletedTask :
+        db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_replenish_v1.current_observations,cp6_replenish_v1.documents IN "+
+            (write?"SHARE ROW EXCLUSIVE":"SHARE")+" MODE",ct);
     internal static T Decode<T>(byte[] body)=>JsonSerializer.Deserialize<T>(body,RepJson)!;
     internal IQueryable<Document> Documents()=>db.Database.SqlQuery<Document>($"""
         SELECT id AS "Id",kind AS "Kind",creator_id AS "CreatorId",department_id AS "DepartmentId",scope_key AS "ScopeKey",body AS "Body"
