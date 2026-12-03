@@ -1,4 +1,5 @@
 using System.Reflection;
+using static CP6.Tests.PermissionHttpEndpoints;
 using System.Text.RegularExpressions;
 using CP6.Core.Auth;
 using CP6.WebApi.Controllers.Mes;
@@ -7,8 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace CP6.Tests;
 
-/// <summary>MES endpoint authorization guard. Adopted read Owners require independent query/export actions;
-/// non-GET routes have no read-only permission exemption. Existing unadopted GET contracts remain unchanged.</summary>
+/// <summary>检查 MES 写权限、事务内 Owner 判权、创建准入和独立的查询与导出权限。</summary>
 public class MesPermissionAttributeTests
 {
     /// <summary>menu 键约定：mes- 前缀 + 小写字母数字连字符。</summary>
@@ -31,14 +31,6 @@ public class MesPermissionAttributeTests
         t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => !m.IsSpecialName);
 
-    private static bool IsMutating(MethodInfo m) =>
-        m.GetCustomAttributes<HttpPostAttribute>().Any()
-        || m.GetCustomAttributes<HttpPutAttribute>().Any()
-        || m.GetCustomAttributes<HttpPatchAttribute>().Any()   // X-SWEEP T1：补 PATCH，杜绝未来 [HttpPatch] 写端点静默逃出扫描面
-        || m.GetCustomAttributes<HttpDeleteAttribute>().Any();
-
-    private static bool IsGet(MethodInfo m) => m.GetCustomAttributes<HttpGetAttribute>().Any();
-
     private static string Key(Type c, MethodInfo m) => $"{c.Name}.{m.Name}";
 
     /// <summary>经 CustomAttributeData 读构造参数 (menu, action)；无特性返回 null。</summary>
@@ -54,17 +46,28 @@ public class MesPermissionAttributeTests
     [Fact]
     public void MesControllers_AreDiscovered()
     {
-        // Prevent a namespace/assembly change from silently producing an empty scan.
-        Assert.Equal(11, MesControllers.Count());
+        // 按控制器类型核对发现集合，保证已审查的入口仍在扫描范围内。
+        string[] expected =
+        [
+            nameof(DefectRecordController), nameof(MachineController), nameof(MesDashboardController),
+            nameof(OeeController), nameof(PlanAchievementController), nameof(PlanningBoardController),
+            nameof(ProcessCostRateController), nameof(ProductionResultController), nameof(QualityInspectionController),
+            nameof(QualitySpecificationController), nameof(ResourceAssignmentController), nameof(ResourceCapabilityController),
+            nameof(ResourceSourceController), nameof(ResourceTimeController), nameof(ReturnQualityController),
+            nameof(SchedulingController), nameof(WorkCenterController), nameof(WorkOrderController),
+        ];
+        Assert.Equal(expected.Order(StringComparer.Ordinal), MesControllers.Select(type => type.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]
     public void EveryNonGetAction_IsGuarded_WithConventionalKey()
     {
+        var ownerMethods = OwnerPermissionRoutes.CheckedMethods(MesControllers, OwnerPermissionRoutes.Mes);
         var methods=MesControllers.SelectMany(c=>ActionMethods(c).Where(IsMutating).Select(m=>(c,m))).ToArray();
         Assert.NotEmpty(methods);
         foreach(var (c,m) in methods)
         {
+            if (ownerMethods.Contains(m)) continue;
             var permission=ReadPermission(m);
             Assert.True(permission!=null,$"{Key(c,m)} requires its own action");
             Assert.Matches(MenuPattern,permission!.Value.menu);
@@ -82,12 +85,28 @@ public class MesPermissionAttributeTests
     [Fact]
     public void AdoptedOwnerReads_RequireIndependentQuery_WhileLegacyUnadoptedReadsRemainUnchanged()
     {
+        var creationContexts = OwnerPermissionRoutes.ReadActions(MesControllers, new()
+        {
+            ["/api/mes/machines/creation-context"] = ("mes-machine", "add"),
+            ["/api/mes/work-orders/creation-context"] = ("mes-work-order", "add"),
+        });
         // Adopted service Owners require explicit query; untouched legacy endpoints retain their historical contract.
         var offenders = new List<string>();
         foreach (var c in MesControllers)
         foreach (var m in ActionMethods(c))
         {
             var readOnly = IsGet(m) && !IsMutating(m);
+            if (readOnly && creationContexts.TryGetValue(m, out var creationPermission))
+            {
+                Assert.Equal(creationPermission, ReadPermission(m));
+                continue;
+            }
+            if (readOnly && (c == typeof(WorkCenterController) || c == typeof(ProcessCostRateController)))
+            {
+                var menu = c == typeof(WorkCenterController) ? "mes-work-center" : "mes-process-cost-rate";
+                Assert.Equal((menu, "query"), ReadPermission(m));
+                continue;
+            }
             if(c==typeof(WorkOrderController) && readOnly)
             {
                 Assert.Equal(("mes-work-order","query"),ReadPermission(m));

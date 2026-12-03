@@ -1,4 +1,5 @@
 using System.Reflection;
+using static CP6.Tests.PermissionHttpEndpoints;
 using System.Text.RegularExpressions;
 using CP6.Core.Auth;
 using CP6.WebApi.Controllers.Erp;
@@ -9,41 +10,15 @@ using Microsoft.AspNetCore.Mvc.Routing;
 namespace CP6.Tests;
 
 /// <summary>
-/// 反射守卫（M-ERP 横切接线波 Task 4，fail-closed 防回潮闸）：扫 CP6.WebApi 程序集
-/// Controllers.Erp 命名空间全部 controller，锁死「未来新增 ERP 写端点漏贴权限键即红」。
-/// 与已合并的 <c>WmsPermissionAttributeTests</c>（commit 0efb717）同型三件套 + ERP 特有两处扩展。
-/// 真相源：docs/seeds/erp-permission-keys.md（16 控制器扫描面 / 50 写端点 / 39 贴点 / 11 只读 POST 豁免）。
-///
-/// ① discovery 守卫：断言扫到 16 个 controller（防命名空间/程序集变动导致「空扫空过」假绿）。
-/// ② fail-closed 核心闸：每个变更端点（HttpPost/HttpPut/HttpDelete）**要么**带 [RequirePermission]、
-///    **要么**在显式只读 POST 豁免清单内；两者皆非即 offender 断言失败。且贴点数精确 == 39、
-///    豁免命中数精确 == 11（50 = 39 + 11 收口）。将来谁新增 ERP 写端点忘贴权限，本用例立刻红。
-/// ③ 键约定校验（防 typo）：读出每个 [RequirePermission] 的 (menu, action)，断言 menu 匹配
-///    ^erp-[a-z0-9-]+$（连字符，禁下划线），action **逐词相等**落在真相源实际使用的 action 集合内。
-/// ④ 豁免防腐：每条豁免必须确为「变更端点 且 未贴权限」——防豁免清单变陈旧（端点改名/被贴/被删）
-///    却仍白名单遮蔽某个真·写端点丢键。
-/// ⑤ AllowAnonymous 锁：EstimateCalcController.Calculate 现挂 [AllowAnonymous]（主控裁决保留，
-///    已记终审票待用户裁处）。断言其确实挂着——防有人删了 AllowAnonymous 却忘贴权限：Calculate 在
-///    豁免清单内，核心闸不会拦，唯本断言把这条路锁死。
-///
-/// 断言方式：RequirePermissionAttribute 的 menu/action 为 private field，实例反射不可读，
-/// 故用 <see cref="CustomAttributeData"/> 读构造参数 (menu, action)。
-/// 继承说明：16 个 ERP 控制器中 7 个直接继承 ControllerBase，9 个经 LocalizedControllerBase
-/// （抽象基类，仅暴露 Localizer 属性，零 [HttpXxx] action 声明）继承 ControllerBase；因各级基类
-/// 均无端点声明，写端点均为子类手写声明方法，故 BindingFlags.DeclaredOnly 反射不会漏扫端点。
-/// 若未来在共享基类（LocalizedControllerBase 或 ControllerBase 派生链上）新增 [HttpXxx] 方法，
-/// DeclaredOnly 会静默漏扫该端点——届时须调整扫描策略（如改用非 DeclaredOnly 并按声明类型过滤）。
+/// 扫描 ERP 控制器的变更动作，校验权限键、只读 POST 和服务内判权的 HTTP 入口。
+/// 每个已登记动作的所有 MVC 路由和动词都须匹配，同时验证登录要求和权限特性。
 /// </summary>
 public class ErpPermissionAttributeTests
 {
     /// <summary>menu 键约定：erp- 前缀 + 小写字母数字连字符。</summary>
     private static readonly Regex MenuPattern = new("^erp-[a-z0-9-]+$", RegexOptions.Compiled);
 
-    /// <summary>
-    /// 真相源实际使用的 action 集合（从已贴的 39 个 [RequirePermission] grep 出的真实 action，非凭空造）。
-    /// 只读 POST 豁免归 view 但**不贴键**（未打属性），故本集合**不含 view**——逐词相等，多一词/少一词即红。
-    /// 新 action 词若出现须显式加入本集合，否则视为疑似 typo 报错。
-    /// </summary>
+    /// <summary>ERP 已采用的写动作。独立例外另行核对权限菜单、动作和路由。</summary>
     private static readonly HashSet<string> ActionVocabulary = new()
     {
         "add", "edit", "del",          // 四基粒度写（view 未贴，不入集）
@@ -53,23 +28,20 @@ public class ErpPermissionAttributeTests
         "close", "split",              // 状态键：欠品残数 关闭 / 拆分新受注
     };
 
-    /// <summary>
-    /// 只读 POST 豁免清单（真相源 §四，共 11 条 —— 均逐条读 Service 实现证得无写副作用；归 view，不贴权限键）。
-    /// 键 = "ControllerName.MethodName"。每条带真相源编号 + 豁免依据。
-    /// </summary>
-    private static readonly HashSet<string> ReadOnlyPostExemptions = new()
-    {
-        "OrderController.CalcLeadTime",         // §四#1 纯营业日逆算，Task.FromResult，无 _db 触碰
-        "OrderController.CalcProductCategory",  // §四#2 仅 ProductMasters.AsNoTracking 读，无 SaveChanges
-        "OrderController.CalcMaterials",        // §四#3 BOM 展开纯读投影 DTO
-        "EstimateCalcController.Calculate",     // §四#5 计算引擎仅写内存 DTO List，无 _db.Add/SaveChanges；2026-07-12 已撤销 [AllowAnonymous]，需登录但不贴权限键（见 Calculate_AllowAnonymousRevoked_RequiresAuth）
-        "PlateMoldController.Label",            // §四#6 ラベル CSV 生成，AsNoTracking 读
-        "CreditNoteController.Search",          // §四#7 CreditNoteService 全类无写，纯分页查询
-        "OtdReportController.Summary",          // §四#8 OtdReportService 全类无写，纯汇总读
-        "OtdReportController.ExportCsv",        // §四#9 同上，纯读导出
-        "UnshippedOrderController.Search",      // §四#10 UnshippedOrderService 全类无写，纯分页查询
-        "UnshippedOrderController.ExportCsv",   // §四#11 同上，纯读导出
-    };
+    // 原有十个无副作用的 POST 按 MVC 实际 HTTP 身份登记。
+    private static readonly HashSet<(string Verb, string Template)> ReadOnlyPostExemptions =
+    [
+        ("POST", "/api/credit-note/search"),
+        ("POST", "/api/estimate-calcs/calculate"),
+        ("POST", "/api/orders/lead-time"),
+        ("POST", "/api/orders/calc-product-category"),
+        ("POST", "/api/orders/calc-materials"),
+        ("POST", "/api/otd-report/summary"),
+        ("POST", "/api/otd-report/export-csv"),
+        ("POST", "/api/plate-molds/label"),
+        ("POST", "/api/orders/unshipped/search"),
+        ("POST", "/api/orders/unshipped/export-csv"),
+    ];
 
     private static IEnumerable<Type> ErpControllers =>
         typeof(OrderController).Assembly.GetTypes()
@@ -78,33 +50,9 @@ public class ErpPermissionAttributeTests
                         && !t.IsAbstract)
             .OrderBy(t => t.Name);
 
-    // 这些已采用入口由服务 Owner 区分新命令与原结果读取，不能用 HTTP 动词替代其决定。
-    // 本表只维护属性扫描的适用边界；实际授权由各 Owner 的行为测试验证。
-    private static readonly HashSet<string> OwnerGuardedActions = new()
-    {
-        "CommercialProductUnitController.Command", "CommercialProductUnitController.Close",
-        "CurrencyPolicyController.Command", "CurrencyPolicyController.Close", "CurrencyPolicyController.Quantize",
-        "FxPublicationControllerV1.Creation", "FxPublicationControllerV1.Preview", "FxPublicationControllerV1.Resolve",
-        "FxPublicationControllerV1.Draft", "FxPublicationControllerV1.Revise", "FxPublicationControllerV1.Submit",
-        "FxPublicationControllerV1.Review", "FxPublicationControllerV1.Release", "FxPublicationControllerV1.Control",
-        "FxPublicationControllerV1.RequestRestore", "FxPublicationControllerV1.ReviewRestore",
-        "OrderController.ExecutePriceCorrectionCommand", "PlateMoldWriteOwnerController.Close",
-        "ToolOrderLinkController.Create", "ToolOrderLinkController.Close",
-        "UomProfileController.Command", "UomProfileController.Close", "UomProfileController.Convert",
-        "UomTimeBasisController.Command", "UomTimeBasisController.Close"
-    };
-
     private static IEnumerable<MethodInfo> ActionMethods(Type t) =>
         t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => !m.IsSpecialName);
-
-    private static bool IsMutating(MethodInfo m) =>
-        m.GetCustomAttributes<HttpPostAttribute>().Any()
-        || m.GetCustomAttributes<HttpPutAttribute>().Any()
-        || m.GetCustomAttributes<HttpPatchAttribute>().Any()   // X-SWEEP T1：补 PATCH，杜绝未来 [HttpPatch] 写端点静默逃出扫描面
-        || m.GetCustomAttributes<HttpDeleteAttribute>().Any();
-
-    private static bool IsGet(MethodInfo m) => m.GetCustomAttributes<HttpGetAttribute>().Any();
 
     private static string Key(Type c, MethodInfo m) => $"{c.Name}.{m.Name}";
 
@@ -137,8 +85,8 @@ public class ErpPermissionAttributeTests
     {
         var offenders = new List<string>();
         var taggedCount = 0;
-        var exemptHit = new HashSet<string>();
-        var ownerHit = new HashSet<string>();
+        var readOnly = OwnerPermissionRoutes.CheckedMethods(ErpControllers, ReadOnlyPostExemptions);
+        var owners = OwnerPermissionRoutes.CheckedMethods(ErpControllers, OwnerPermissionRoutes.Erp);
 
         foreach (var c in ErpControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
@@ -146,27 +94,23 @@ public class ErpPermissionAttributeTests
             var key = Key(c, m);
             var perm = ReadPermission(m);
 
-            if (OwnerGuardedActions.Contains(key))
+            if (owners.Contains(m))
             {
-                Assert.True(c.GetCustomAttributes<AuthorizeAttribute>().Any());
-                Assert.Null(perm);
-                Assert.DoesNotContain(key, ReadOnlyPostExemptions);
-                ownerHit.Add(key);
+                Assert.NotEmpty(c.GetCustomAttributes<AuthorizeAttribute>());
+                Assert.DoesNotContain(m, readOnly);
                 continue;
             }
 
             if (perm == null)
             {
                 // 未贴权限：唯有在显式只读 POST 豁免清单内才放行。
-                if (ReadOnlyPostExemptions.Contains(key))
-                    exemptHit.Add(key);
-                else
+                if (!readOnly.Contains(m))
                     offenders.Add($"{key}：变更端点缺 [RequirePermission] 且不在只读 POST 豁免清单");
                 continue;
             }
 
             // 已贴权限却又列入豁免 = 语义冲突（豁免应无键）。
-            if (ReadOnlyPostExemptions.Contains(key))
+            if (readOnly.Contains(m))
                 offenders.Add($"{key}：既贴 [RequirePermission] 又在豁免清单，二者互斥");
 
             taggedCount++;
@@ -182,8 +126,7 @@ public class ErpPermissionAttributeTests
             "变更端点权限点缺失/键不合约定/豁免冲突:\n" + string.Join("\n", offenders));
 
         Assert.True(taggedCount > 0);
-        Assert.Equal(ReadOnlyPostExemptions.Order(), exemptHit.Order());
-        Assert.Equal(OwnerGuardedActions.Order(), ownerHit.Order());
+        Assert.Equal(10, readOnly.Count);
     }
 
     [Theory]
@@ -202,10 +145,10 @@ public class ErpPermissionAttributeTests
         Assert.NotNull(method);
         Assert.True(IsMutating(method));
         Assert.Empty(method.GetCustomAttributes<AllowAnonymousAttribute>());
-        Assert.DoesNotContain(Key(controller, method), ReadOnlyPostExemptions);
         var endpoint = Assert.Single(method.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>());
         Assert.Equal(httpMethod, Assert.Single(endpoint.HttpMethods));
         Assert.Equal(route, endpoint.Template);
+        Assert.DoesNotContain((httpMethod, route), ReadOnlyPostExemptions);
         var permission = ReadPermission(method);
         Assert.True(permission.HasValue, Key(controller, method) + ": missing RequirePermission");
         Assert.Equal(menu, permission.Value.menu);
@@ -215,27 +158,9 @@ public class ErpPermissionAttributeTests
     [Fact]
     public void ReadOnlyPostExemptions_AreAllStillUntaggedMutatingEndpoints()
     {
-        // 豁免防腐：清单每一条都必须实存、确为变更端点、且当前未贴权限键。
-        // 防清单变陈旧（端点被改名/删除/后来贴了键）却仍白名单遮蔽某真·写端点丢键。
-        var byKey = ErpControllers
-            .SelectMany(c => ActionMethods(c).Select(m => (key: Key(c, m), method: m)))
-            .ToDictionary(x => x.key, x => x.method);
-
-        var stale = new List<string>();
-        foreach (var ex in ReadOnlyPostExemptions)
-        {
-            if (!byKey.TryGetValue(ex, out var m))
-            {
-                stale.Add($"{ex}：豁免清单条目在源码中已不存在（须清理豁免清单）");
-                continue;
-            }
-            if (!IsMutating(m))
-                stale.Add($"{ex}：豁免条目已非变更端点（须从豁免清单移除）");
-            if (ReadPermission(m) != null)
-                stale.Add($"{ex}：豁免条目现已贴 [RequirePermission]（须从豁免清单移除，交核心闸校验键）");
-        }
-
-        Assert.True(stale.Count == 0, "只读 POST 豁免清单已陈旧:\n" + string.Join("\n", stale));
+        var methods = OwnerPermissionRoutes.CheckedMethods(ErpControllers, ReadOnlyPostExemptions);
+        Assert.All(methods, method => Assert.NotEmpty(method.GetCustomAttributes<HttpPostAttribute>()));
+        Assert.Equal(10, methods.Count);
         Assert.Equal(10, ReadOnlyPostExemptions.Count);
     }
 
@@ -252,7 +177,7 @@ public class ErpPermissionAttributeTests
             "EstimateCalcController.Calculate 不应再挂 [AllowAnonymous]（2026-07-12 用户裁决已撤销匿名访问，防回潮）。");
         Assert.False(m.GetCustomAttributes<RequirePermissionAttribute>().Any(),
             "Calculate 仍是只读计算，不应贴 [RequirePermission]（登录即可用）。");
-        Assert.Contains("EstimateCalcController.Calculate", ReadOnlyPostExemptions);
+        Assert.Contains(("POST", "/api/estimate-calcs/calculate"), ReadOnlyPostExemptions);
     }
 
     [Fact]

@@ -173,9 +173,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             policy.MigrationsAssembly, policy.HistoryTable, policy.HistorySchema);
         await using var db = new CP6Context(options.Options, new TenantContext());
         await db.GetService<IMigrator>().MigrateAsync("20261026153000_UomProfileOwnerV1");
-        db.Sys_Menus.Add(new() { MenuId = int.MaxValue, MenuKey = "historical-max-id", MenuName = "Original menu" });
-        db.MasterGenericCodes.Add(new() { Code = "JPY", GroupCode = "Currency", Name = "Original unit code" });
-        await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+        // 旧库尚无当前应用使用的字段审计列，按当时的表结构写入前滚样本。
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public."Sys_Menus" ("MenuId","MenuKey","MenuName","OrderNo","Enable","CreateDate")
+            VALUES ({int.MaxValue},'historical-max-id','Original menu',0,true,LOCALTIMESTAMP);
+            INSERT INTO public."M_GenericCode" ("Id","TenantId","GroupCode","Code","Name","SortOrder","CreateDate","IsDeleted")
+            VALUES (gen_random_uuid(),{TenantContext.DefaultTenant},'Currency','JPY','Original unit code',0,LOCALTIMESTAMP,false);
+            """);
         await db.Database.MigrateAsync();
         Assert.Equal("Original menu", await db.Sys_Menus.Where(row => row.MenuId == int.MaxValue).Select(row => row.MenuName).SingleAsync());
         Assert.Equal("Original unit code", await db.MasterGenericCodes.Where(row => row.GroupCode == "Currency" && row.Code == "JPY").Select(row => row.Name).SingleAsync());

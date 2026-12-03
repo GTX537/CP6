@@ -1,0 +1,341 @@
+using System.Reflection;
+using CP6.Core.Auth;
+using HttpIdentity = (string Verb, string Template);
+using static CP6.Tests.PermissionHttpEndpoints;
+
+namespace CP6.Tests;
+
+/// <summary>只登记由服务 Owner 在事务中判权的入口。MVC 展开别名后逐条核对动词、路由和登录要求。</summary>
+internal static class OwnerPermissionRoutes
+{
+    // 创建准备和报表导出有独立动作，额外的 HTTP 别名也必须逐条登记。
+    internal static Dictionary<MethodInfo, (string Menu, string Action)> ReadActions(
+        IEnumerable<Type> controllers, Dictionary<string, (string Menu, string Action)> expected)
+    {
+        var result = new Dictionary<MethodInfo, (string, string)>();
+        var seen = new List<HttpIdentity>();
+        foreach (var group in HttpEndpoints(controllers.ToArray()).GroupBy(endpoint => endpoint.Method))
+        {
+            if (!group.Any(endpoint => expected.ContainsKey(endpoint.Identity.Template))) continue;
+            foreach (var endpoint in group)
+            {
+                Assert.Equal("GET", endpoint.Identity.Verb);
+                Assert.True(endpoint.RequiresAuthorization && !endpoint.AllowsAnonymous);
+                var permission = expected[endpoint.Identity.Template];
+                if (result.TryGetValue(group.Key, out var prior)) Assert.Equal(prior, permission);
+                result[group.Key] = permission;
+                seen.Add(endpoint.Identity);
+            }
+        }
+        AssertHttpEndpoints(expected.Keys.Select(template => ("GET", template)).ToHashSet(), seen);
+        return result;
+    }
+
+    internal static HashSet<MethodInfo> CheckedMethods(IEnumerable<Type> controllers, HashSet<HttpIdentity> expected)
+    {
+        var routes = HttpEndpoints(controllers.ToArray()).GroupBy(endpoint => endpoint.Method);
+        var methods = new HashSet<MethodInfo>();
+        var observed = new List<HttpIdentity>();
+        foreach (var aliases in routes)
+        {
+            if (!aliases.Any(endpoint => expected.Contains(endpoint.Identity))) continue;
+            foreach (var endpoint in aliases)
+            {
+                Assert.Contains(endpoint.Identity, expected);
+                Assert.True(endpoint.RequiresAuthorization && !endpoint.AllowsAnonymous, endpoint.Identity.ToString());
+                observed.Add(endpoint.Identity);
+            }
+            Assert.Empty(aliases.Key.GetCustomAttributes<RequirePermissionAttribute>());
+            Assert.Empty(aliases.Key.DeclaringType!.GetCustomAttributes<RequirePermissionAttribute>());
+            methods.Add(aliases.Key);
+        }
+        AssertHttpEndpoints(expected, observed);
+        return methods;
+    }
+
+    internal static readonly HashSet<HttpIdentity> Erp =
+    [
+        // BusinessPartnerWorkspaceController
+        ("POST", "/api/main/v1/bp/account-probes"),
+        ("POST", "/api/main/v1/bp/create"),
+        ("POST", "/api/main/v1/bp/create-previews"),
+        ("POST", "/api/main/v1/bp/export"),
+        ("POST", "/api/main/v1/bp/history"),
+        ("POST", "/api/main/v1/bp/hold"),
+        ("POST", "/api/main/v1/bp/mapping-apply"),
+        ("POST", "/api/main/v1/bp/mapping-contexts"),
+        ("POST", "/api/main/v1/bp/mapping-correction-contexts"),
+        ("POST", "/api/main/v1/bp/mapping-decision-bindings"),
+        ("POST", "/api/main/v1/bp/mapping-previews"),
+        ("POST", "/api/main/v1/bp/mapping-reconcile"),
+        ("POST", "/api/main/v1/bp/profile-apply"),
+        ("POST", "/api/main/v1/bp/profile-previews"),
+        ("POST", "/api/main/v1/bp/query"),
+        ("POST", "/api/main/v1/bp/register"),
+        ("POST", "/api/main/v1/bp/restore"),
+        ("POST", "/api/main/v1/bp/retire"),
+        // CommercialProductIdentityController
+        ("POST", "/api/products/identity-owner-v1/qualification"),
+        // CommercialProductUnitController
+        ("POST", "/api/products/identity-owner-v1/unit-bindings/commands"),
+        ("POST", "/api/products/identity-owner-v1/unit-bindings/operations/{id:guid}/close"),
+        // CurrencyPolicyController
+        ("POST", "/api/currency-policies/owner-v1/commands"),
+        ("POST", "/api/currency-policies/owner-v1/operations/{id:guid}/close"),
+        ("POST", "/api/currency-policies/owner-v1/quantizations"),
+        // FxPublicationControllerV1
+        ("POST", "/api/fin/fx/v1/proposals/{id:guid}/decisions"),
+        ("POST", "/api/fin/fx/v1/proposals/{id:guid}/submit"),
+        ("POST", "/api/fin/fx/v1/rate-creation-contexts"),
+        ("POST", "/api/fin/fx/v1/rates/drafts"),
+        ("POST", "/api/fin/fx/v1/rates/{id:guid}/control"),
+        ("POST", "/api/fin/fx/v1/rates/{id:guid}/release"),
+        ("POST", "/api/fin/fx/v1/rates/{id:guid}/release-preview"),
+        ("POST", "/api/fin/fx/v1/rates/{id:guid}/restore-requests"),
+        ("POST", "/api/fin/fx/v1/rates/{id:guid}/revisions"),
+        ("POST", "/api/fin/fx/v1/resolutions"),
+        ("POST", "/api/fin/fx/v1/restore-requests/{id:guid}/decisions"),
+        // OrderController
+        ("PUT", "/api/orders/price-correction/commands/v1"),
+        // PlateMoldWriteOwnerController
+        ("POST", "/api/plate-molds/write-owner-v1/operations/{id:guid}/close"),
+        // ToolOrderLinkController
+        ("POST", "/api/plate-molds/order-link-owner-v1/commands"),
+        ("POST", "/api/plate-molds/order-link-owner-v1/operations/{id:guid}/close"),
+        // UomProfileController
+        ("POST", "/api/uom-profiles/owner-v1/commands"),
+        ("POST", "/api/uom-profiles/owner-v1/conversions"),
+        ("POST", "/api/uom-profiles/owner-v1/operations/{id:guid}/close"),
+        // UomTimeBasisController
+        ("POST", "/api/uom-profiles/owner-v1/time-bases/commands"),
+        ("POST", "/api/uom-profiles/owner-v1/time-bases/operations/{id:guid}/close"),
+    ];
+
+    internal static readonly HashSet<HttpIdentity> Mes =
+    [
+        // MachineController
+        ("POST", "/api/mes/machines/operations"),
+        // QualitySpecificationController
+        ("POST", "/api/quality-specification/owner-v1/commands"),
+        ("POST", "/api/quality-specification/owner-v1/operations/{id:guid}/close"),
+        ("POST", "/api/quality-specification/owner-v1/source"),
+        // ResourceAssignmentController
+        ("POST", "/api/mes/resource-assignments/owner-v1/commands"),
+        ("POST", "/api/mes/resource-assignments/owner-v1/operations/{id:guid}/close"),
+        // ResourceCapabilityController
+        ("POST", "/api/mes/resource-capabilities/owner-v1/{kind}/approvals"),
+        ("POST", "/api/mes/resource-capabilities/owner-v1/{kind}/commands"),
+        ("POST", "/api/mes/resource-capabilities/owner-v1/{kind}/operations/{id:guid}/close"),
+        // ResourceSourceController
+        ("POST", "/api/mes/resource-sources/owner-v1/{kind}/commands"),
+        ("POST", "/api/mes/resource-sources/owner-v1/{kind}/operations/{id:guid}/close"),
+        // ResourceTimeController
+        ("POST", "/api/mes/resource-sources/owner-v1/{kind}/{id:guid}/time-values"),
+        // ReturnQualityController
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/quality/inspections"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/quality/inspections/{inspectionId:guid}/decisions"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/quality/inspections/{inspectionId:guid}/observations"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/quality/inspections/{inspectionId:guid}/withdrawals"),
+        ("POST", "/api/wms/rma/v1/quality/commands/query"),
+        // SchedulingController
+        ("POST", "/api/mes/scheduling/arrangement-batches/{id:guid}/continue"),
+        ("POST", "/api/mes/scheduling/arrangement-batches/{id:guid}/stop"),
+        ("POST", "/api/mes/scheduling/arrangement-previews"),
+        ("POST", "/api/mes/scheduling/arrangement-previews/{id:guid}/apply"),
+        ("POST", "/api/mes/scheduling/change-plans"),
+        ("POST", "/api/mes/scheduling/change-plans/{id:guid}/apply"),
+        ("POST", "/api/mes/scheduling/queue-plans/{id:guid}/apply"),
+        ("POST", "/api/mes/scheduling/rebind-works/{id:guid}/continue"),
+        ("POST", "/api/mes/scheduling/rebind-works/{id:guid}/migrate-queue"),
+        ("POST", "/api/mes/scheduling/rebind-works/{id:guid}/reconcile"),
+        ("POST", "/api/mes/scheduling/rebind-works/{id:guid}/stop"),
+        ("POST", "/api/mes/scheduling/resources/{resource:guid}/queue-plans"),
+        ("POST", "/api/mes/scheduling/simulation/board-sources"),
+        ("POST", "/api/mes/scheduling/simulation/observations"),
+        ("POST", "/api/mes/scheduling/simulation/planning-inputs"),
+        ("POST", "/api/mes/scheduling/simulation/queue-execution-events"),
+        ("POST", "/api/mes/scheduling/simulation/queues/{resource:guid}"),
+        ("POST", "/api/mes/scheduling/simulation/rebind-sources"),
+        ("POST", "/api/mes/scheduling/simulation/rebind-works/{id:guid}/conserve"),
+        ("POST", "/api/mes/scheduling/simulation/rebind-works/{id:guid}/deliver"),
+        ("POST", "/api/mes/scheduling/simulation/rebind-works/{id:guid}/execution-resolution"),
+        ("POST", "/api/mes/scheduling/simulation/roots"),
+        ("POST", "/api/mes/scheduling/works/{id:guid}/reconcile"),
+        // WorkOrderController
+        ("POST", "/api/mes/work-orders/operations"),
+    ];
+
+    internal static readonly HashSet<HttpIdentity> Wms =
+    [
+        // InventoryIdentityController
+        ("POST", "/api/inventory-identities/owner-v1/catalogue"),
+        ("POST", "/api/inventory-identities/owner-v1/commands"),
+        ("POST", "/api/inventory-identities/owner-v1/operations/{id:guid}/close"),
+        // LocationControlController
+        ("POST", "/api/wms/locations/{location:guid}/local-controls-v1/blocks"),
+        ("POST", "/api/wms/locations/{location:guid}/local-controls-v1/operations/{id:guid}/close"),
+        ("POST", "/api/wms/locations/{location:guid}/local-controls-v1/release-decisions"),
+        ("POST", "/api/wms/locations/{location:guid}/local-controls-v1/releases"),
+        // LocationDraftController
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/location-drafts-v1"),
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/location-drafts-v1/operations/{id:guid}/close"),
+        // LocationHierarchyController
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/hierarchy-v1/commands"),
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/hierarchy-v1/operations/{id:guid}/close"),
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/hierarchy-v1/precheck"),
+        // LocationRuleController
+        ("POST", "/api/wms/locations/{location:guid}/rules-v1"),
+        ("POST", "/api/wms/locations/{location:guid}/rules-v1/operations/{id:guid}/close"),
+        ("PATCH", "/api/wms/locations/{location:guid}/rules-v1/{id:guid}"),
+        ("POST", "/api/wms/locations/{location:guid}/rules-v1/{id:guid}/resolve"),
+        ("POST", "/api/wms/locations/{location:guid}/rules-v1/{id:guid}/stock-assessment"),
+        ("POST", "/api/wms/locations/{location:guid}/rules-v1/{id:guid}/withdraw"),
+        // LocationRuleReferencesController
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/rule-references-v1/commands"),
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/rule-references-v1/operations/{id:guid}/close"),
+        // LocationRuleReviewController
+        ("POST", "/api/location-rule/owner-v1/review-binding-operations/{id:guid}/close"),
+        ("POST", "/api/location-rule/owner-v1/review-business-grant-operations/{id:guid}/close"),
+        ("POST", "/api/location-rule/owner-v1/review-operations/{id:guid}/close"),
+        ("POST", "/api/location-rule/owner-v1/review-withdrawal-operations/{id:guid}/close"),
+        ("POST", "/api/location-rule/owner-v1/{id:guid}/review-binding"),
+        ("POST", "/api/location-rule/owner-v1/{id:guid}/review-business-grants"),
+        ("POST", "/api/location-rule/owner-v1/{id:guid}/review-policies"),
+        ("POST", "/api/location-rule/owner-v1/{id:guid}/review-submissions"),
+        ("POST", "/api/location-rule/owner-v1/{id:guid}/review-submissions/{submission:guid}/withdraw"),
+        ("POST", "/api/location-rule/owner-v1/{id:guid}/review-submissions/{submission:guid}/withdrawals/{previous:guid}/reauthorize"),
+        // LocationRuleTimeController
+        ("POST", "/api/location-rule/owner-v1/locations/{location:guid}/proposals/{id:guid}/time-evaluation"),
+        // OperationalCatalogueController
+        ("POST", "/api/operational-catalogue/v1/unit-conversion"),
+        ("POST", "/api/operational-catalogue/v1/warehouses/{warehouse:guid}/capacity-metric"),
+        // ReplenishPlanningController
+        ("POST", "/api/wms/replenish/v1/batches"),
+        ("POST", "/api/wms/replenish/v1/orders"),
+        ("PATCH", "/api/wms/replenish/v1/orders/{id:guid}"),
+        ("POST", "/api/wms/replenish/v1/orders/{id:guid}/complete"),
+        ("POST", "/api/wms/replenish/v1/orders/{id:guid}/dispatch"),
+        ("POST", "/api/wms/replenish/v1/orders/{id:guid}/prepare"),
+        ("POST", "/api/wms/replenish/v1/orders/{id:guid}/stop"),
+        ("POST", "/api/wms/replenish/v1/orders/{id:guid}/transfer-approve"),
+        ("POST", "/api/wms/replenish/v1/orders/{id:guid}/transfer-prepare"),
+        ("POST", "/api/wms/replenish/v1/simulation/observations"),
+        ("POST", "/api/wms/replenish/v1/simulation/stock-opening"),
+        ("POST", "/api/wms/replenish/v1/suggestions"),
+        // ReturnCorrectionController
+        ("POST", "/api/wms/rma/v1/corrections/applications/{application:guid}/proposals"),
+        ("POST", "/api/wms/rma/v1/corrections/applications/{application:guid}/proposals/{proposal:guid}/edit"),
+        ("POST", "/api/wms/rma/v1/corrections/applications/{application:guid}/proposals/{proposal:guid}/{operation}"),
+        ("POST", "/api/wms/rma/v1/corrections/commands/query"),
+        // ReturnDispositionController
+        ("POST", "/api/wms/rma/v2/dispositions/{kind}/applications/{application:guid}/works"),
+        ("POST", "/api/wms/rma/v2/dispositions/{kind}/applications/{application:guid}/works/{work:guid}/commit"),
+        ("POST", "/api/wms/rma/v2/dispositions/{kind}/applications/{application:guid}/works/{work:guid}/seal"),
+        ("POST", "/api/wms/rma/v2/dispositions/{kind}/commands/query"),
+        // RmaApplicationController
+        ("POST", "/api/wms/rma/native-applications-v1"),
+        ("POST", "/api/wms/rma/native-applications-v1/operations/{id:guid}/close"),
+        ("POST", "/api/wms/rma/native-applications-v1/{id:guid}/submit"),
+        // RmaCommercialController
+        ("POST", "/api/wms/rma/v1/commercial/applications/{application:guid}/requests"),
+        ("POST", "/api/wms/rma/v1/commercial/applications/{application:guid}/requests/{request:guid}/dispatch"),
+        ("POST", "/api/wms/rma/v1/commercial/applications/{application:guid}/requests/{request:guid}/refresh"),
+        ("POST", "/api/wms/rma/v1/commercial/commands/query"),
+        // RmaFormalController
+        ("POST", "/api/wms/rma/v1/applications"),
+        ("PUT", "/api/wms/rma/v1/applications/{applicationId:guid}"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/authorization/decide"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/authorization/revoke"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/physical/registrations"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/physical/works/{workId:guid}/commit"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/physical/works/{workId:guid}/prepare"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/physical/works/{workId:guid}/seal"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/submit"),
+        ("POST", "/api/wms/rma/v1/applications/{applicationId:guid}/withdrawals"),
+        ("POST", "/api/wms/rma/v1/authorization/commands/query"),
+        ("POST", "/api/wms/rma/v1/commands/query"),
+        ("POST", "/api/wms/rma/v1/delivery-evidence/commands/query"),
+        ("POST", "/api/wms/rma/v1/delivery-evidence/files/search"),
+        ("POST", "/api/wms/rma/v1/delivery-evidence/record"),
+        ("POST", "/api/wms/rma/v1/delivery-evidence/search"),
+        ("POST", "/api/wms/rma/v1/delivery-evidence/withdrawals"),
+        ("POST", "/api/wms/rma/v1/original-fulfilment-options/search"),
+        ("POST", "/api/wms/rma/v1/physical/commands/query"),
+        ("POST", "/api/wms/rma/v1/policies/commands/query"),
+        ("POST", "/api/wms/rma/v1/policies/publish"),
+        ("POST", "/api/wms/rma/v1/policies/read"),
+        // StockController
+        ("POST", "/api/wms/stock/commands/v1/apply"),
+        ("POST", "/api/wms/stock/commands/v1/move"),
+        ("POST", "/api/wms/stock/commands/v2/apply"),
+        ("POST", "/api/wms/stock/commands/v2/move"),
+        ("GET", "/api/wms/stock/creation-context/{operation}"),
+        // StockTakeController
+        ("POST", "/api/wms/stock-take/operations"),
+        // ToolActualUsageController
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/actual-evidence"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/actual-recognition-policies"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance-occurrences/register"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance-recognition-policies"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/observations"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/observations/{observation:guid}/apply"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/observations/{observation:guid}/recognition-decisions"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/use-occurrences/register"),
+        ("POST", "/api/wms/tool-actual-usage/v1/operations/{id:guid}/close"),
+        // ToolApplicationControllerV2
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/approval-applications"),
+        ("POST", "/api/wms/tool-application/v2/operations/{id:guid}/close"),
+        // ToolDispositionApprovalController
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/approval-business-grants"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/approval-submissions"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/approval-submissions/{submission:guid}/withdraw"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/approval-submissions/{submission:guid}/withdrawals/{previous:guid}/reauthorize"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/disposition-policies"),
+        ("POST", "/api/wms/tool-approval/v1/business-grant-operations/{id:guid}/close"),
+        ("POST", "/api/wms/tool-approval/v1/operations/{id:guid}/close"),
+        ("POST", "/api/wms/tool-approval/v1/withdrawal-operations/{id:guid}/close"),
+        // ToolDispositionController
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/disposition-requests"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/new-use-blocks"),
+        ("POST", "/api/wms/tool-disposition/v1/operations/{id:guid}/close"),
+        // ToolInstanceController
+        ("POST", "/api/wms/specials/v1/tools/operations/{id:guid}/close"),
+        ("PUT", "/api/wms/specials/v1/tools/{id:guid}/profile"),
+        // ToolMaintenanceController
+        ("POST", "/api/master/tool-maintenance/v1/{id:guid}/{maintenance:guid}/assessments"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance-policies"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance/{maintenance:guid}/complete"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance/{maintenance:guid}/reports"),
+        ("POST", "/api/wms/specials/v1/tools/{id:guid}/maintenance/{maintenance:guid}/reset-applications"),
+        ("POST", "/api/wms/tool-maintenance/v1/operations/{id:guid}/close"),
+        // ToolRegistrationController
+        ("POST", "/api/wms/specials/v1/tools"),
+        ("POST", "/api/wms/specials/v1/tools/linked-registration"),
+        ("POST", "/api/wms/specials/v1/tools/registration-operations/{id:guid}/close"),
+        ("PUT", "/api/wms/specials/v1/tools/{id:guid}/linked-registration"),
+        ("PUT", "/api/wms/specials/v1/tools/{id:guid}/registration"),
+        // TransferEnvironmentController
+        ("POST", "/api/wms/transfer/environment-v1/commands"),
+        ("POST", "/api/wms/transfer/environment-v1/operations/{id:guid}/close"),
+        // TransferRequestController
+        ("POST", "/api/wms/transfer/native-requests-v1"),
+        ("POST", "/api/wms/transfer/native-requests-v1/operations/{id:guid}/close"),
+        ("POST", "/api/wms/transfer/native-requests-v1/{id:guid}/decisions/{operation}"),
+        ("POST", "/api/wms/transfer/native-requests-v1/{id:guid}/edit"),
+        ("POST", "/api/wms/transfer/native-requests-v1/{id:guid}/stages"),
+        ("POST", "/api/wms/transfer/native-requests-v1/{id:guid}/stages/{stage:guid}/close"),
+        ("POST", "/api/wms/transfer/native-requests-v1/{id:guid}/stages/{stage:guid}/execute"),
+        // TransferSourcesController
+        ("POST", "/api/wms/transfer/sources-v1/product"),
+        // WarehouseClockController
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/clock-policy-v1/commands"),
+        ("POST", "/api/wms/warehouses/{warehouse:guid}/clock-policy-v1/operations/{id:guid}/close"),
+        // WarehouseController
+        ("PATCH", "/api/wms/warehouse/owner-v1/{kind}/{id:guid}/name"),
+        ("POST", "/api/wms/warehouse/owner-v1/{kind}/{id:guid}/operations/{operation:guid}/close"),
+        // WarehouseDraftController
+        ("POST", "/api/wms/master/drafts-v1/operations/{id:guid}/close"),
+        ("POST", "/api/wms/master/drafts-v1/warehouses"),
+    ];
+}
