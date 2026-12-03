@@ -330,4 +330,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(0.5m,await h.Db.Stocks.Where(x => x.LocationCd == "RMA-Q").Select(x => x.PhysicalQty).SingleAsync());
         Assert.Equal(1,await h.Db.InboundReceipts.CountAsync());
     }
+
+    [CurrentPermissionPostgresFact]
+    public async Task RmaPhysical_receipt_grants_keep_the_shared_menu_for_the_production_inbound_owner()
+    {
+        await using var returns = await Seed();
+        await EngineeringAction(returns, "wms-inbound-receipt", "query");
+        await using var production = await Seed();
+        await GrantProductionInbound(production);
+        var menu = await production.Db.Sys_Menus.SingleAsync(row => row.MenuKey == "wms-inbound-receipt");
+        Assert.Equal(406, menu.MenuId);
+        Assert.True(await production.Db.Sys_RoleActions.AnyAsync(row =>
+            row.RoleId == 72 && row.MenuId == menu.MenuId && row.ActionCode == "post"));
+    }
 }
