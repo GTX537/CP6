@@ -265,7 +265,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private async Task CheckInspectionReceipt(bool checkSources,bool mapped=false)
     {
         var commitFault = new CommitFault();
-        await using var h = mapped ? await SeedPolicy(commitFault) : await SeedPolicy();
+        var disclosureQueries = new CommandHook();
+        await using var h = mapped ? await SeedPolicy(commitFault,disclosureQueries) : await SeedPolicy();
         var settings = await DocumentHostSettings(new ContentStore());
         settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
@@ -443,6 +444,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 OperationsOwnerV1.EngineeringProduct,OperationsOwnerV1.ConfigurationRule})
             {
                 await PolicyReadScope(h,resource,1);
+                int? sameReadCount = null;
+                if (resource==OperationsOwnerV1.BusinessPartner)
+                {
+                    async Task<string[]> DenialReads(Guid operation)
+                    {
+                        var reads = new List<string>();
+                        disclosureQueries.Before = q => { reads.Add(q.CommandText); return Task.CompletedTask; };
+                        try
+                        {
+                            Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                                author.InspectionOperationAsync(workOrder.WorkOrderNo,operation,default))).Status);
+                        }
+                        finally { disclosureQueries.Before=null; }
+                        return reads.ToArray();
+                    }
+                    var miss = await DenialReads(Guid.NewGuid());
+                    var hidden = await DenialReads(command.OperationId);
+                    Assert.Contains(miss,q=>q.Contains("inspection_sources",StringComparison.Ordinal));
+                    Assert.Equal(miss,hidden);
+                    sameReadCount=miss.Length;
+                }
                 var absent = await Get(OperationUrl(Guid.NewGuid()));
                 var mappedHidden = await Get(OperationUrl(command.OperationId));
                 var preview = await Get(root+"preview?workOrder="+workOrder.WorkOrderNo);
@@ -455,7 +477,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await PolicyReadScope(h,resource,5);
                 var mappedRestored = await Get(OperationUrl(command.OperationId));
                 Assert.Equal(HttpStatusCode.OK,mappedRestored.Status);Assert.Equal(before.Body,mappedRestored.Body);
-                observations.Add(new {resource,hidden=404,restored=200,sameBytes=true,
+                observations.Add(new {resource,hidden=404,restored=200,sameBytes=true,sameReadCount,
                     absentMilliseconds=absent.Milliseconds,hiddenMilliseconds=mappedHidden.Milliseconds});
             }
             using var same = OperationsRequest(cookies,HttpMethod.Post,root+"mapped-entries",mappedCommand!);

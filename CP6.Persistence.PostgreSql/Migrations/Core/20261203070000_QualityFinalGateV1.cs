@@ -8,6 +8,8 @@ namespace CP6.Persistence.PostgreSql.Migrations.Core;
 public sealed class QualityFinalGateV1 : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
+        CREATE INDEX qap_order_recovery ON cp6_quality_policy_v1.inspection_adoptions
+            (tenant_id,environment_id,mode,work_order_id,adoption_id);
         CREATE TABLE cp6_quality_policy_v1.family_cuts (
             tenant_id uuid NOT NULL, environment_id uuid NOT NULL, mode text NOT NULL CHECK(mode IN ('DEMO','REAL')),
             domain_owner text NOT NULL, domain_id uuid NOT NULL, stage text NOT NULL,

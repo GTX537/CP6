@@ -379,22 +379,33 @@ public sealed partial class QualityPolicyOwnerV1
         a.AtCommit(t => fence.ValidateAsync(lease,t));
         await EngineeringBaselineSourceFenceV1.Begin(db,ct);
         var (qa,mes,order) = await ReadInspectionOrder(a,workOrder,ct);
-        var original = await new MainOwnerOperationJournalV1(db).Read(InspectionJournal(a.ActorId),operation,ct);
-        if (original == null) return null;
-        if (original.Actor != a.ActorId || original.Contract != InspectionContract || original.State != "COMMITTED") throw Hidden();
-        var receipt = System.Text.Json.JsonSerializer.Deserialize<QualityPolicyInspectionReceiptV1>(original.Result) ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
-        if (receipt.OperationId != operation || !original.Objects.SequenceEqual([receipt.WorkOrderId])) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
-        try
+        var store = Store();
+        var journal = new MainOwnerOperationJournalV1(db);
+        var subject = InspectionJournal(a.ActorId);
+        // 只遍历当前主体在可读工单上的采用原件。先过普通读门再选键，两个否定查询经过相同的历史范围。
+        foreach (var key in await store.InspectionOperationKeys(order.Id,subject,a.ActorId,ct))
         {
-            await qa.RequireQualityInspection(receipt.InspectionNo,mes,ct);
-            if (order.Id != receipt.WorkOrderId) throw Hidden();
-            await RequireInspectionReceiptSources(qa, Store(), receipt, ct);
+            var original = await journal.Read(subject,key,ct);
+            if (original == null || original.Actor != a.ActorId || original.Contract != InspectionContract || original.State != "COMMITTED") continue;
+            var receipt = System.Text.Json.JsonSerializer.Deserialize<QualityPolicyInspectionReceiptV1>(original.Result) ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+            if (receipt.OperationId != key || receipt.WorkOrderId != order.Id || !original.Objects.SequenceEqual([order.Id]))
+                throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+            try
+            {
+                await qa.RequireQualityInspection(receipt.InspectionNo,mes,ct);
+                await RequireInspectionReceiptSources(qa,store,receipt,ct);
+            }
+            catch (OrderPriceCorrectionException e) when (OriginalNotVisible(e)) { continue; }
+            catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { continue; }
+            catch (OrderPriceCorrectionException e) when (key!=operation && e.Status==503)
+            { continue; } // 其它历史回执的专业提供者暂时不可用，不阻断本次原件。
+            if (key!=operation) continue;
+            if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
+            return receipt;
         }
-        catch (OrderPriceCorrectionException e) when (OriginalNotVisible(e))
-        { throw Hidden(); }
-        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
-        if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
-        return receipt;
+        // 写入口须保留已占用的原键，包括被隐藏的原件和其它工单上的同键。
+        if (input != null && await journal.Read(subject,operation,ct) != null) throw Hidden();
+        return null;
     }
 
     private async Task RequireInspectionReceiptSources(OperationsAccessV1 reader, QualityPolicyStoreV1 store,
