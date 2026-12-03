@@ -17,8 +17,12 @@ public sealed partial class LocationRuleOwnerV1(CP6Context db,OperationsOwnerV1 
         {
             await Target(a,location,t);var native=await a.RequireLocationRuleTarget(location,t);var s=new LocationRuleStoreV1(db);await s.Fence(false,t);
             var fields=a.LocationRuleFields();var (warehouse,policy)=await LocationRuleReferenceResolverV1.Policy(db,a,location,t);
+            var state=native.IsInitializationQuarantined ? await db.Database.SqlQuery<string>($"""
+                SELECT initialization_state AS "Value" FROM cp6_location_draft_v1.locations
+                WHERE tenant_id={db.CurrentTenantId} AND id={location}
+                """).SingleAsync(t) : "LEGACY_UNVERIFIED";
             return new LocationRuleContextV1(new(db.CurrentTenantId,a.ActorId,location),native.LocationCd,
-                native.IsInitializationQuarantined?"QUARANTINED":"LEGACY_UNVERIFIED",fields,fields.Single(x=>x.Field=="Selector").CanRead?await s.Selectors(location,t):[])
+                state,fields,fields.Single(x=>x.Field=="Selector").CanRead?await s.Selectors(location,t):[])
             {WarehouseId=warehouse,ReferencePolicy=policy?.Reference,ReferenceCatalog=policy,
                 ReferenceAuthorities=policy==null?"UNAVAILABLE":policy.Original.Definition.Enabled?"CONFIGURED":"DISABLED",
                 ReferenceAuthorityBindings=LocationRuleReferenceResolverV1.Authorities(policy)};
@@ -42,8 +46,16 @@ public sealed partial class LocationRuleOwnerV1(CP6Context db,OperationsOwnerV1 
     public Task<LocationRuleViewV1> ReadAsync(Guid location,Guid id,string? version=null,CancellationToken ct=default)
     {
         long? v=version==null?null:EngineeringProductValuesV1.Revision(version);
-        return Authority.ExecuteAsync(OperationsOwnerV1.LocationRule,"query",false,async(a,t)=>
-        {await Target(a,location,t);var s=new LocationRuleStoreV1(db);await s.Fence(false,t);return await View(a,s,await s.HeadFor(location,id,t),v,t);},ct);
+        return Authority.ExecuteAsync(OperationsOwnerV1.LocationRule,"query",false,
+            (a,t)=>ReadOwnedAsync(a,new LocationRuleStoreV1(db),location,id,v,t),ct);
+    }
+    internal static async Task<LocationRuleViewV1> ReadOwnedAsync(OperationsAccessV1 a,LocationRuleStoreV1 store,
+        Guid location,Guid id,long? version,CancellationToken ct)
+    {
+        await a.RequireLocationRuleTarget(location,ct);
+        a.AtCommit(t=>a.RequireLocationRuleTarget(location,t));
+        await store.Fence(false,ct);
+        return await View(a,store,await store.HeadFor(location,id,ct),version,ct);
     }
     public Task<IReadOnlyList<LocationRuleViewV1>> ListAsync(Guid location,int page=1,CancellationToken ct=default)
     {
