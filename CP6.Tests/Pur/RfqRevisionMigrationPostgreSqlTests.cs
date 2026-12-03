@@ -46,7 +46,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO {member};
             """);
         await h.Db.GetService<IMigrator>().MigrateAsync();
-        Assert.Equal(before, await Originals());
+        var after = await Originals();
+        Assert.Equal(before, after);
+        Console.WriteLine("迁移旧原件摘要 " + System.Text.Json.JsonSerializer.Serialize(new { before, after }));
         Assert.True(await Check($"""
             SELECT NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x
               WHERE c.relnamespace='cp6_rfq_v1'::regnamespace AND x.grantee IN (0,'{member}'::regrole))

@@ -422,6 +422,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """);
         Assert.Equal(complete.Body, (await owner.Original(submitKey, default)).Body);
         Assert.Equal(observed.GetRawText(), UseElement(await owner.Group(gid, default)).GetRawText());
+        Console.WriteLine("隔离采购依据 " + JsonSerializer.Serialize(new
+        {
+            evidenceMode = professional.Mode, finance = financeKind, selection, basis, group = gid,
+            submit.ExpectedManifestHash, rows = manifest.GetProperty("rows").GetArrayLength(),
+            goods = manifest.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("goodsAmount").GetString()).ToArray(),
+            fees = manifest.GetProperty("charges").EnumerateArray().Select(c => c.GetProperty("amount").GetString()).ToArray(),
+            total = manifest.GetProperty("commercialTotal").GetString(), claims = await PrCount(h, "claims"),
+            source = observed.GetProperty("sourceDisposition").GetString(), execution = observed.GetProperty("execution").GetString()
+        }));
         if (financeKind != null) return;
 
         var archived = selected.GetProperty("data").GetRawText();
