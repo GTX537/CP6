@@ -210,6 +210,7 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/operational-catalogue/v1/unit-conversion"),
         ("POST", "/api/operational-catalogue/v1/warehouses/{warehouse:guid}/capacity-metric"),
         // ReplenishPlanningController
+        ("GET", "/api/wms/replenish/v1/orders/{id:guid}/stock-operations/{key}"),
         ("POST", "/api/wms/replenish/v1/batches"),
         ("POST", "/api/wms/replenish/v1/orders"),
         ("PATCH", "/api/wms/replenish/v1/orders/{id:guid}"),
@@ -270,6 +271,8 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/stock/commands/v2/apply"),
         ("POST", "/api/wms/stock/commands/v2/move"),
         ("GET", "/api/wms/stock/creation-context/{operation}"),
+        // 补货订单上的库存回执由服务重新核对补货、调拨和库存原件的读权。
+        ("GET", "/api/wms/stock/profile/v1/orders/{orderId:guid}/operations/{operation:guid}"),
         // StockTakeController
         ("POST", "/api/wms/stock-take/operations"),
         // ToolActualUsageController
