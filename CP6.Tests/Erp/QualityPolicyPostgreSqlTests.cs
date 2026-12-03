@@ -43,11 +43,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(h.Db,new OperationsHttp { HttpContext=h.Http },_ => Task.FromResult(h.User),catalog.Capture);
     }
 
-    private static QualityPolicyOwnerV1 Policies(Harness h,ContentStore files,bool registeredMaster = true)
+    private static QualityPolicyOwnerV1 Policies(Harness h,ContentStore files,bool registeredMaster = true,
+        IQualityMappedSourceV1? mappedSource=null,IQualityFamilyChangeSourceV1? familySource=null,IQualityConsumerResultSourceV1? results=null,
+        DeviationClaimService? claims=null)
     {
         var owner = PolicyAuthority(h); var fence = ScopeFence(h); var baseline = Baselines(h,files);
         return new(h.Db,owner,fence,new("DEMO"),Specifications(h,files),baseline,new(h.Db,owner,fence,baseline,new("DEMO")),
-            Documents(h,files),technicalAuthorities:registeredMaster ? [new SimulatedMasterNa()] : []);
+            Documents(h,files),technicalAuthorities:registeredMaster ? [new SimulatedMasterNa()] : [],
+            populationSources:mappedSource == null ? [] : [mappedSource],familySources:familySource == null ? [] : [familySource],
+            consumerResults:results == null ? [] : [results],evidenceSources:mappedSource is IQualityPolicyEvidenceSourceV1 evidence ? [evidence] : [],
+            deviationClaims:claims);
     }
 
     private sealed class SimulatedMasterNa : IQualityTechnicalNaSourceV1
@@ -87,9 +92,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private sealed record PolicyFixture(QualityFixture Professional,QualityPolicyInputV1 Plan,QualitySourceOriginalV1 Source,QualityPolicyOwnerV1 Author,QualityPolicyOwnerV1 Reviewer);
-    private async Task<PolicyFixture> QualityPolicySetup(Harness h,string? groundMode=null)
+    private async Task<PolicyFixture> QualityPolicySetup(Harness h,string? groundMode=null,string stage="IQC",string minimum="1",string maximum="10")
     {
         var f = await QualitySetup(h);
+        if (stage != "IQC") f=f with {Create=f.Create with {Body=f.Create.Body! with {Stage=stage,Purposes=["PRODUCTION"]}}};
         if (groundMode != null)
         {
             var initial=f.Create.Body!;
@@ -106,8 +112,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var unit = await MakeUnit(Units(h),BaseUnit("QA-EA","COUNT",0));
         var body = spec.Version.Body; var document = f.Document.Reference;
         var now = DateTimeOffset.UtcNow;
-        var scope = new QualityPolicyScopeV1(body.Product,body.Site,body.Stage,"PURCHASE_RECEIPT",body.Purposes.Single(),unit.Reference,
-            "1","10",now.AddHours(-1),now.AddHours(3),null,document,null,null,null);
+        var scope = new QualityPolicyScopeV1(body.Product,body.Site,body.Stage,stage=="IQC"?"PURCHASE_RECEIPT":"OUTPUT",body.Purposes.Single(),unit.Reference,
+            minimum,maximum,now.AddHours(-1),now.AddHours(3),null,document,null,null,null);
         var term = new QualityCharacteristicV1(body.Requirements.Single().Id,"FULL_COUNT",document,"ALL",[],null);
         var original = new QualitySourceOriginalV1(scope.Product,scope.Site,scope.Stage,scope.SourceKind,scope.Purpose,
             now.AddDays(-1),now.AddDays(1),[document],document,document,"NONCONSUMPTIVE",[term],null,scope);

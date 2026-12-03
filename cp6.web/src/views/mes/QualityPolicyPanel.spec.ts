@@ -189,6 +189,33 @@ it('第二次工单读取先返回时拒收旧工单的迟到成功',async()=>{
   expect(view.text()).toContain('没有覆盖该工单的启用策略');expect(buttons().some(b=>b.text()==='采用计划并保存待检记录')).toBe(false)
 })
 
+it('登记分段保留局部和永久坐标，未知提交只取原键，错目录回执不清原件',async()=>{
+  await open()
+  const resolution={mode:'REQUIRED',reason:null,catalog:3,policy:parent.reference,sampling:[]}
+  const taskContext={populationQuantity:'100',populationRanges:[{from:'0',to:'100'}],mapping:{partKey:'分段D',revision:2},directoryRevision:5,
+    familyId:'族D',localRanges:[{from:'0',to:'60'}],canonicalRanges:[{from:'40',to:'100'}]}
+  api.preview.mockResolvedValueOnce(ok({workOrderId:id,sourceRevision:4,resolution,contextStamp:hash,taskContext}))
+  await click('解析本工单的当前策略')
+  expect(view.text()).toContain('分段D');expect(view.text()).toContain('检验总体 100')
+  api.entry.mockRejectedValueOnce(failure(503,'OPERATIONS_OUTCOME_UNKNOWN'))
+  await click('采用计划并保存待检记录')
+  const command=api.entry.mock.calls[0]?.[0]
+  if (!command) throw Error('缺少登记分段的质检命令')
+  expect(command.expectedTaskContext).toBe(hash)
+  expect(saved()[0].intent.command).toEqual(command)
+  const receipt={operationId:command.operationId.toUpperCase(),workOrderId:id.toUpperCase(),inspectionNo:'QC-D',
+    sourceRevision:4,resolution,taskContext,submittedContext:'b'.repeat(64)}
+  api.entryOperation.mockResolvedValueOnce(ok(receipt))
+  await click('查询原操作')
+  expect(saved()[0].intent.command).toEqual(command)
+  api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash,taskContext:{...taskContext,canonicalRanges:taskContext.localRanges}}))
+  await click('查询原操作')
+  expect(saved()[0].intent.command).toEqual(command)
+  api.entryOperation.mockResolvedValueOnce(ok({...receipt,submittedContext:hash}))
+  await click('查询原操作')
+  expect(saved()).toEqual([]);expect(api.entry).toHaveBeenCalledTimes(1)
+})
+
 it('质检录入折叠并重开面板后，旧回执清除新面板的原键并保留新输入', async () => {
   view = mount(Entry, { global: { stubs: { ElCard: true }, directives: { permission: {} }, config: { warnHandler: () => {} } } })
   const details = view.get('details')

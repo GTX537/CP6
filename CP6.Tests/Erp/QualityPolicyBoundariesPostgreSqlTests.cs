@@ -258,9 +258,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(partner.Owner,partner.Id,partner.Version,partner.Digest));
     }
 
-    private async Task CheckInspectionReceipt(bool checkSources)
+    [CurrentPermissionPostgresFact]
+    public async Task QualityFinal_mapped_MES_original_HTTP_scope_restore_lost_commit_and_legacy_QC_fence()
+        => await CheckInspectionReceipt(false,true);
+
+    private async Task CheckInspectionReceipt(bool checkSources,bool mapped=false)
     {
-        await using var h = await SeedPolicy();
+        var commitFault = new CommitFault();
+        await using var h = mapped ? await SeedPolicy(commitFault) : await SeedPolicy();
         var settings = await DocumentHostSettings(new ContentStore());
         settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
@@ -286,7 +291,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             h.Db.ChangeTracker.Clear();
             await GrantUomProfile(h);
             unit = (await MakeUnit(Units(h),BaseUnit("QA-RECEIPT-EA","COUNT",0))).Reference;
-            if (checkSources) population = await SeedInspectionPopulationEvidence(h,plannerId);
+            if (checkSources || mapped) population = await SeedInspectionPopulationEvidence(h,plannerId);
         },additionalProjectMember:plannerId);
         var files = fixture.Review.Source.Files;
         var storage = new CP6.Core.Services.Pub.LocalFileStore(settings["Storage__LocalRoot"]);
@@ -345,10 +350,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var source = new QualityInspectionSourceV1(confirmed.Reference,binding,workOrder.WorkOrderNo,null,1,
             DateTimeOffset.UtcNow,"1",document,[new("0","1")],"DISCRETE",document,[new("A",new("0","1"),document)],document,
             RequiresReleaseUse:false);
-        if (population is { } refs)
+        if (checkSources && population is { } refs)
             source = source with { Domain=refs.Domain,Lot=refs.Lot,MemberSet=refs.MemberSet,
                 Members=[new("A",new("0","1"),refs.Member)] };
         source = source with { Membership=QualityPolicyOwnerV1.Membership(source.Members) };
+        if (mapped)
+        {
+            var proof = population!.Value;
+            var map = Leaf(binding,document,document,"PART-1","0","1") with {SourceMapping=proof.Member,
+                EffectMapping=proof.MemberSet,AliasHead=proof.Lot};
+            source = source with {EffectMapping=map};
+            var professional = new FinalSources(h,binding.Scope.Stage) {Change=RegisterEmpty(map,proof.Domain)};
+            var registrar = Policies(h,files,registeredMaster:false,familySource:professional);
+            await QualityNative(h,(a,t)=>registrar.CommitFamilyControlAsync(h.Db,a,professional.Owner,professional.Change,t));
+        }
         var sourceOriginal = EngineeringProductStoreV1.Encode(source);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_quality_policy_v1.inspection_sources(tenant_id,environment_id,mode,work_order_id,revision,active,body,digest)
@@ -358,7 +373,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var inspection = new CP6.Entity.DTOs.Mes.QualityInspectionDto { WorkOrderNo=workOrder.WorkOrderNo,InspectorCd="QC",
             InspectionType=1,InspectionQty=1,InspectionDate=DateTime.Today,Items=[] };
         var command = new QualityPolicyInspectionCommandV1(Guid.NewGuid(),null,1,policy.Expected.Catalog,policy.Reference,inspection);
-        var saved = await service.RecordPolicyAsync(command,default);
+        QualityPolicyInspectionReceiptV1 saved;
+        QualityMappedInspectionCommandV1? mappedCommand = null;
+        if (mapped)
+        {
+            var preview = await author.PreviewAsync(workOrder.WorkOrderNo,null,default);
+            Assert.NotNull(preview.ContextStamp);
+            mappedCommand = new(command,preview.ContextStamp);
+            var deniedLegacy = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>service.RecordPolicyAsync(command,default));
+            Assert.Equal("QAP_MAPPED_COMMAND_REQUIRED",deniedLegacy.Message);
+            await h.Db.Database.ExecuteSqlRawAsync("ALTER TABLE cp6_quality_policy_v1.effect_uses ADD CONSTRAINT wp0902_reject_use CHECK (false) NOT VALID");
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>service.RecordMappedPolicyAsync(mappedCommand,default));
+            Assert.False(await h.Db.QualityInspections.AnyAsync(i=>i.WorkOrderNo==workOrder.WorkOrderNo));
+            Assert.Equal(1L,await h.Db.Database.SqlQueryRaw<long>("SELECT max(revision) AS \"Value\" FROM cp6_quality_policy_v1.family_cuts").SingleAsync());
+            await h.Db.Database.ExecuteSqlRawAsync("ALTER TABLE cp6_quality_policy_v1.effect_uses DROP CONSTRAINT wp0902_reject_use");
+            commitFault.Armed = true;
+            var unknown = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>service.RecordMappedPolicyAsync(mappedCommand,default));
+            Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN",unknown.Message);
+            saved = await author.InspectionOperationAsync(workOrder.WorkOrderNo,command.OperationId,default);
+            Assert.Equal(mappedCommand.ExpectedTaskContext,saved.SubmittedContext);
+            Assert.Equal(2,saved.TaskContext!.DirectoryRevision);
+        }
+        else saved = await service.RecordPolicyAsync(command,default);
         Assert.Equal(plan.Reference,saved.Resolution.Plan);
         Assert.Single(saved.Resolution.Instructions);
         Assert.Single(Assert.Single(saved.Resolution.Sampling!).Members);
@@ -387,6 +423,67 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             WHERE tenant_id={h.Tenant} AND operation_id={command.OperationId}
             """).SingleAsync();
         var journalBefore = await OriginalJournal();
+        if (mapped)
+        {
+            var observations = new List<object>();
+            var purchase=new PurchaseInspectionPolicyRequestV1("GR1","L1","PO1","R1","ITEM",null,"SITE","SUPPLIER","1",
+                new("EA","1"),source.EffectMapping!.Source,"PART-1",source.OccurredAt,null);
+            using var gr=OperationsRequest(cookies,HttpMethod.Post,"purchase-inspection-policies/resolve",purchase);
+            using var grResponse=await host.Send(gr);
+            Assert.Equal(HttpStatusCode.OK,grResponse.StatusCode);
+            using var grBody=JsonDocument.Parse(await grResponse.Content.ReadAsByteArrayAsync());
+            Assert.Equal("UNKNOWN",grBody.RootElement.GetProperty("mode").GetString());
+            Assert.Equal(JsonValueKind.Null,grBody.RootElement.GetProperty("policyRef").ValueKind);
+            var current = await author.PreviewAsync(workOrder.WorkOrderNo,null,default);
+            Assert.True(current.ContextStamp!=null,current.Resolution.Reason);
+            var duplicate = mappedCommand! with {ExpectedTaskContext=current.ContextStamp!,Entry=command with {OperationId=Guid.NewGuid()}};
+            Assert.Equal("QAP_ORIGINAL_COMMAND_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+                service.RecordMappedPolicyAsync(duplicate,default))).Message);
+            foreach (var resource in new[] {OperationsOwnerV1.BusinessPartner,OperationsOwnerV1.UomProfile,
+                OperationsOwnerV1.EngineeringProduct,OperationsOwnerV1.ConfigurationRule})
+            {
+                await PolicyReadScope(h,resource,1);
+                var absent = await Get(OperationUrl(Guid.NewGuid()));
+                var mappedHidden = await Get(OperationUrl(command.OperationId));
+                var preview = await Get(root+"preview?workOrder="+workOrder.WorkOrderNo);
+                using var post = OperationsRequest(cookies,HttpMethod.Post,root+"mapped-entries",mappedCommand!);
+                using var replay = await host.Send(post);
+                Assert.Equal(HttpStatusCode.NotFound,absent.Status);
+                Assert.Equal(absent.Status,mappedHidden.Status);Assert.Equal(absent.Body,mappedHidden.Body);
+                Assert.True(absent.Status==preview.Status,$"{resource} 预览 {(int)preview.Status}");Assert.Equal(absent.Body,preview.Body);
+                Assert.Equal(absent.Status,replay.StatusCode);Assert.Equal(absent.Body,await replay.Content.ReadAsByteArrayAsync());
+                await PolicyReadScope(h,resource,5);
+                var mappedRestored = await Get(OperationUrl(command.OperationId));
+                Assert.Equal(HttpStatusCode.OK,mappedRestored.Status);Assert.Equal(before.Body,mappedRestored.Body);
+                observations.Add(new {resource,hidden=404,restored=200,sameBytes=true});
+            }
+            using var same = OperationsRequest(cookies,HttpMethod.Post,root+"mapped-entries",mappedCommand!);
+            using var response = await host.Send(same);
+            Assert.Equal(HttpStatusCode.OK,response.StatusCode);
+            Assert.Equal(before.Body,await response.Content.ReadAsByteArrayAsync());
+            Assert.Equal(1,await h.Db.QualityInspections.CountAsync(i=>i.WorkOrderNo==workOrder.WorkOrderNo));
+            Assert.Equal(1L,await h.Db.Database.SqlQueryRaw<long>("SELECT count(*) AS \"Value\" FROM cp6_quality_policy_v1.effect_uses").SingleAsync());
+            Assert.Equal(journalBefore,await OriginalJournal());
+            var upstream=new FinalSources(h,binding.Scope.Stage,document.Owner);
+            var origin=new QualityMapOriginV1(document,document);
+            var currentPopulation=new QualityPopulationV1(source.Binding,source.OccurredAt,source.PopulationQuantity,source.Domain,
+                source.Ranges,source.UnitKind,source.MemberSet,source.Members,source.Lot,source.RequiresReleaseUse,source.Membership);
+            upstream.Source=new(new(h.Tenant,ScopeEnvironment,"DEMO",document,document,currentPopulation),
+                source.EffectMapping! with {Revision=2},null!);
+            var registrar=Policies(h,files,registeredMaster:false,mappedSource:upstream);
+            Task<long> Register() => QualityNative(h,(a,t)=>registrar.RegisterInspectionMappingAsync(h.Db,a,workOrder.WorkOrderNo,1,
+                origin,upstream.Source.Mapping.PartKey,t));
+            Assert.Equal(2L,await Register());Assert.Equal(2L,await Register());
+            Assert.Equal(2L,(await registrar.PreviewAsync(workOrder.WorkOrderNo,null,default)).SourceRevision);
+            upstream.OwnerEnabled=false;
+            Assert.Equal("QAP_SOURCE_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+                registrar.PreviewAsync(workOrder.WorkOrderNo,null,default))).Message);
+            var historic=await Get(OperationUrl(command.OperationId));
+            Assert.Equal(before.Body,historic.Body);
+            await DeviceEvidence("wp09-02-mes.json",new {observations,useCount=1,inspectionCount=1,
+                receiptSha256=MainOwnerOperationJournalV1.Digest(before.Body),lostCommit=true,oldWriterRefused=true});
+            return;
+        }
         if (checkSources)
         {
             var results = new List<object>();

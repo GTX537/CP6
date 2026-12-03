@@ -56,6 +56,12 @@ internal sealed class QualityPolicyBodyAttribute(Type contract) : Attribute,IAsy
 
 public partial class QualityInspectionController
 {
+    [HttpPost("~/purchase-inspection-policies/resolve"),RequirePermission("mes-quality-inspection","query"),
+     QualityPolicyReadResult,QualityPolicyBody(typeof(PurchaseInspectionPolicyRequestV1))]
+    public async Task<IActionResult> ResolvePurchaseInspection([FromServices] QualityPolicyOwnerV1 policies,
+        [FromBody] PurchaseInspectionPolicyRequestV1 request,CancellationToken ct) =>
+        Ok(await policies.ResolvePurchaseAsync(request,ct));
+
     [HttpGet("policy/context"),RequirePermission("mes-quality-inspection","query"),QualityPolicyReadResult]
     public async Task<IActionResult> PolicyContext([FromServices] QualityPolicyOwnerV1 policies,CancellationToken ct) =>
         Ok(new { code=0,data=await policies.ContextAsync(ct) });
@@ -91,6 +97,11 @@ public partial class QualityInspectionController
     [HttpPost("policy/entries"),RequirePermission("mes-quality-inspection","query"),QualityPolicyBody(typeof(QualityPolicyInspectionCommandV1))]
     public async Task<IActionResult> PolicyEntry([FromServices] QualityInspectionService inspections,[FromBody] QualityPolicyInspectionCommandV1 command,CancellationToken ct) =>
         Ok(new { code=0,data=await inspections.RecordPolicyAsync(command,ct) });
+
+    [HttpPost("policy/mapped-entries"),RequirePermission("mes-quality-inspection","query"),QualityPolicyReadResult,QualityPolicyBody(typeof(QualityMappedInspectionCommandV1))]
+    public async Task<IActionResult> MappedPolicyEntry([FromServices] QualityInspectionService inspections,
+        [FromBody] QualityMappedInspectionCommandV1 command,CancellationToken ct) =>
+        Ok(new { code=0,data=await inspections.RecordMappedPolicyAsync(command,ct) });
 
     [HttpGet("policy/entries/operations/{operation:guid}"),RequirePermission("mes-quality-inspection","query"),QualityPolicyReadResult]
     public async Task<IActionResult> PolicyEntryOperation([FromServices] QualityPolicyOwnerV1 policies,string workOrder,Guid operation,CancellationToken ct) =>

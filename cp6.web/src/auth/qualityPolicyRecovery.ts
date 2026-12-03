@@ -1,8 +1,12 @@
 import { computed, ref, shallowRef } from 'vue'
 import { identityStamp, QUALITY_POLICY_RECOVERY_KEY as storageKey } from './identity'
-import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyReceipt, type InspectionReceipt } from '@/api/mes/qualityPolicy'
+import { policyApi, type PolicyCommand, type InspectionCommand, type PolicyContext, type PolicyReceipt, type InspectionReceipt, type TaskContext } from '@/api/mes/qualityPolicy'
 
-type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string }
+type Intent = { type: 'policy'; command: PolicyCommand } | { type: 'inspection'; command: InspectionCommand; workOrderId: string; taskBasis?: string }
+export function taskBasis(t: TaskContext) {
+  return JSON.stringify([t.mapping.partKey,t.mapping.revision,t.populationQuantity,t.populationRanges.map(r=>[r.from,r.to]),
+    t.localRanges.map(r=>[r.from,r.to]),t.canonicalRanges.map(r=>[r.from,r.to]),t.familyId])
+}
 type Saved = { stamp: string; scope: string; retry: boolean; intent: Intent; attempt?: string }
 export const policyUuid = (value: string) => {
   const raw = String(value ?? '').trim()
@@ -81,6 +85,7 @@ export function useQualityPolicyRecovery() {
         const r = (await (lookup ? policyApi.entryOperation(c) : policyApi.entry(c))).data
         if (!equalId(r?.operationId, c.operationId) || !equalId(r?.workOrderId, intent.workOrderId) || !r.inspectionNo ||
             c.inspectionNo && r.inspectionNo !== c.inspectionNo || r.sourceRevision !== c.expectedSource ||
+            r.submittedContext !== c.expectedTaskContext || c.expectedTaskContext && (!r.taskContext || taskBasis(r.taskContext)!==intent.taskBasis) ||
             !r.resolution?.policy || !equalRef(r.resolution.policy, c.policy)) throw Error('QAP_RESPONSE_MISMATCH')
         receipt = r
       }

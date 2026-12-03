@@ -82,6 +82,11 @@
       <span v-if="preview">{{ preview.resolution.reason ? explain(preview.resolution.reason) : tr(preview.resolution.mode) }}</span>
       <button v-if="preview?.resolution.mode==='REQUIRED'" :disabled="recovery.busy.value" @click="adopt">{{ tr('采用计划并保存待检记录') }}</button>
     </div>
+    <table v-if="preview?.taskContext">
+      <caption>{{ tr('检验总体') }} {{ preview.taskContext.populationQuantity }} · {{ tr('来源分段') }} {{ preview.taskContext.mapping.partKey }} · {{ tr('任务族目录版本') }} {{ preview.taskContext.directoryRevision }}</caption>
+      <thead><tr><th>{{ tr('叶内拟用范围') }}</th><th>{{ tr('永久坐标范围') }}</th></tr></thead>
+      <tbody><tr><td>{{ formatRanges(preview.taskContext.localRanges) }}</td><td>{{ formatRanges(preview.taskContext.canonicalRanges) }}</td></tr></tbody>
+    </table>
     <p v-for="r in preview?.resolution.sampling || []" :key="r.requirementId">{{ r.requirementId }} · {{ tr(r.kind) }} · {{ r.requiredCount ?? tr('仅指定测点') }}</p>
   </section>
 </template>
@@ -93,12 +98,28 @@ import { qualityApi, type QualityView } from '@/api/mes/qualitySpecification'
 import { baselineApi, type BaselineView } from '@/api/plm/engineeringBaselines'
 import { uomApi, type UomVersion } from '@/api/erp/uomProfiles'
 import { policyApi, type PolicyContext, type PolicyKind, type PolicyMode, type PolicyView, type PolicyInput, type PolicyCommand, type SourceOption, type Preview, type Binding } from '@/api/mes/qualityPolicy'
-import { policyError, policyUuid, useQualityPolicyRecovery } from '@/auth/qualityPolicyRecovery'
+import { policyError, policyUuid, taskBasis, useQualityPolicyRecovery } from '@/auth/qualityPolicyRecovery'
 import type { QualityInspectionDto } from '@/types/mes/mes'
 const props=defineProps<{ inspection: QualityInspectionDto }>()
 const emit=defineEmits<{ adopted:[inspectionNo:string,workOrderNo:string,previousNo:string|null] }>()
 const tr=useTOr(), recovery=useQualityPolicyRecovery()
+const formatRanges = (ranges: { from: string; to: string }[]) => ranges.map(r => `[${r.from}, ${r.to})`).join(' ∪ ')
 const messages: Record<string,string> = {
+  FAMILY_CURRENT_UNAVAILABLE:'缺少完整任务族目录，请取得专业任务来源后重新解析。',
+  FAMILY_OBLIGATION_OPEN:'该范围仍有待检义务，请查看专业任务的当前处置。',
+  QAP_MAPPED_COMMAND_REQUIRED:'该工单已登记来源映射，请重新解析工单后提交。',
+  COORDINATE_NOT_AUTHORIZED:'拟用坐标超出获准范围，请核对来源分段。',
+  SCOPE_NOT_COVERED:'当前有效范围未覆盖全部拟用坐标，请重新核对来源。',
+  EFFECT_MAPPING_UNAVAILABLE:'缺少来源或效果映射原件，请核对分段及当前版本。',
+  EFFECT_MAPPING_INCOMPLETE:'登记映射没有完整覆盖来源分段，请核对当前映射。',
+  QAP_LOCK_PLAN_REQUIRED:'同笔业务的资源集合已变化，请重新解析全部分段。',
+  QAP_EFFECT_NOT_AUTHORIZED:'当前证据不能授权这项业务，请核对处置及允许的用途。',
+  CONSUMER_RESULT_REQUIRED:'缺少本次业务的原回执，事务已回滚。',
+  FAMILY_PROOF_INCOMPLETE:'任务族成员或义务证据不完整，请联系任务负责人。',
+  DEV_CLAIM_SCOPE_MISMATCH:'实际使用的坐标超出偏离份额，请核对准入范围。',
+  DEV_CLAIM_NOT_CONFIRMED:'偏离份额尚未确认，请核对原预约及全部签章。',
+  QAP_MAPPED_COMMAND_REQUIRED:'此工单已登记分段，请重新解析并按当前分段保存。',
+  CONSUMER_RESULT_MISMATCH:'业务结果与拟用范围不一致，本次保存已回滚。',
   NO_RULE:'没有覆盖该工单的启用策略，请检查适用范围。',CONFLICT:'多条策略同时适用，请由质量负责人处理冲突。',
   RULE_OVERLAP:'该范围与已启用策略相交，请核对后继关系。',INCOMPLETE_RULE_SET:'当前无法核实全部可能适用的规则。',
   TECHNICAL_NA_UNPROVEN:'请取得产品主数据或工程签发的技术不适用原件。',QUALITY_REQUIREMENTS_INCOMPLETE:'请核对独立规格的完整要求和当前控制版本。',
@@ -234,8 +255,11 @@ async function validateSaved(){
 async function adopt(){
   const p=preview.value;if(!p?.resolution.policy)return
   const body={ inspection:JSON.parse(JSON.stringify(props.inspection)) as QualityInspectionDto, inspectionNo:props.inspection.inspectionNo || null,
-    expectedSource:p.sourceRevision,expectedCatalog:p.resolution.catalog,policy:p.resolution.policy }
-  const result=await recovery.submit({type:'inspection',workOrderId:p.workOrderId,command:{...body,operationId:recovery.operation(body)}})
+    expectedSource:p.sourceRevision,expectedCatalog:p.resolution.catalog,policy:p.resolution.policy,
+    ...(p.taskContext ? { expectedTaskContext:p.contextStamp } : {}) }
+  if(p.taskContext && !p.contextStamp){issue.value='EFFECT_MAPPING_UNAVAILABLE';return}
+  const result=await recovery.submit({type:'inspection',workOrderId:p.workOrderId,taskBasis:p.taskContext ? taskBasis(p.taskContext) : undefined,
+    command:{...body,operationId:recovery.operation(body)}})
   if(result && 'inspectionNo' in result)emit('adopted',result.inspectionNo,body.inspection.workOrderNo,body.inspectionNo)
 }
 async function recover(row:(typeof recovery.pending.value)[number],retry:boolean){

@@ -28,9 +28,12 @@ export interface PolicyCommand { operationId: string; objectId: string; version:
 export interface PolicyReceipt { operationId: string; action: string; reference: PolicyRef; state: string; catalog: number }
 export interface Resolution { mode: string; reason: string | null; catalog: number; policy: PolicyRef | null;
   sampling: { requirementId: string; kind: string; requiredCount: number | null }[] | null }
-export interface Preview { workOrderId: string; sourceRevision: number; resolution: Resolution }
-export interface InspectionCommand { operationId: string; inspectionNo: string | null; expectedSource: number; expectedCatalog: number; policy: PolicyRef; inspection: QualityInspectionDto }
-export interface InspectionReceipt { operationId: string; inspectionNo: string; workOrderId: string; sourceRevision: number; resolution: Resolution }
+export interface TaskRange { from: string; to: string }
+export interface TaskContext { mapping: { partKey: string; revision: number }; populationQuantity: string; populationRanges: TaskRange[];
+  localRanges: TaskRange[]; canonicalRanges: TaskRange[]; directoryRevision: number; directoryDigest: string; familyId: string | null }
+export interface Preview { workOrderId: string; sourceRevision: number; resolution: Resolution; taskContext?: TaskContext; contextStamp?: string }
+export interface InspectionCommand { operationId: string; inspectionNo: string | null; expectedSource: number; expectedCatalog: number; policy: PolicyRef; inspection: QualityInspectionDto; expectedTaskContext?: string }
+export interface InspectionReceipt { operationId: string; inspectionNo: string; workOrderId: string; sourceRevision: number; resolution: Resolution; submittedContext?: string; taskContext?: TaskContext }
 const root = '/mes/inspections/policy'
 const read = <T>(path: string, params?: object) => http.get<unknown, EngineeringEnvelope<T>>(root + path, { params })
 const write = <T>(path: string, body: unknown) => http.post<unknown, EngineeringEnvelope<T>>(root + path, body)
@@ -43,6 +46,11 @@ export const policyApi = {
   save: (command: PolicyCommand) => write<PolicyReceipt>('/commands', command),
   operation: (c: PolicyCommand) => read<PolicyReceipt>(`/versions/${c.objectId}/${c.version}/operations/${c.operationId}`),
   preview: (workOrder: string) => read<Preview>('/preview', { workOrder }),
-  entry: (c: InspectionCommand) => write<InspectionReceipt>('/entries', c),
+  entry: (c: InspectionCommand) => {
+    const { expectedTaskContext, ...entry } = c
+    return expectedTaskContext
+      ? write<InspectionReceipt>('/mapped-entries', { entry, expectedTaskContext })
+      : write<InspectionReceipt>('/entries', entry)
+  },
   entryOperation: (c: InspectionCommand) => read<InspectionReceipt>(`/entries/operations/${c.operationId}`, { workOrder: c.inspection.workOrderNo }),
 }

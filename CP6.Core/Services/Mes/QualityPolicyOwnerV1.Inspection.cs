@@ -33,7 +33,8 @@ public sealed partial class QualityPolicyOwnerV1
     private (Guid Environment,string Mode)? InspectionRealm() =>
         fence.HasDeploymentEnvironment && runtime.EvidenceMode is "REAL" or "DEMO" ? (fence.EnvironmentId,runtime.EvidenceMode) : null;
 
-    internal sealed record Enlisted(Guid WorkOrderId,long Revision,QualityInspectionSourceV1 Source,QualityPolicyResolutionV1 Resolution);
+    internal sealed record Enlisted(Guid WorkOrderId,long Revision,QualityInspectionSourceV1 Source,QualityPolicyResolutionV1 Resolution,
+        QualityTaskContextV1? TaskContext);
 
     private static async Task<(OperationsAccessV1 Quality,OperationsAccessV1 Mes,WorkOrder Order)> ReadInspectionOrder(
         OperationsAccessV1 access, string number, CancellationToken ct)
@@ -50,7 +51,48 @@ public sealed partial class QualityPolicyOwnerV1
         catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
     }
 
-    internal async Task<Enlisted> Enlist(CP6Context context,OperationsAccessV1 access,string workOrder,CancellationToken ct)
+    // 已登记工单的来源 Owner 在自己的事务中绑定原映射，数据库沿用原签发方的 INSERT 权限。
+    internal async Task<long> RegisterInspectionMappingAsync(CP6Context transaction, OperationsAccessV1 caller,
+        string workOrder, long expectedSource, QualityMapOriginV1 origin, string partKey, CancellationToken ct)
+    {
+        RequireParticipant(transaction,caller);
+        var lease = await fence.AcquireAsync(ct);
+        caller.AtCommit(t => fence.ValidateAsync(lease,t));
+        await EngineeringBaselineSourceFenceV1.Begin(db,ct);
+        var (reader,_,order) = await ReadInspectionOrder(caller,workOrder,ct);
+        var held = await HoldSourceMapping(reader,origin.Source,origin.Control,partKey,ct);
+        var store = Store();
+        var row = await store.InspectionSource(order.Id,ct);
+        if (row?.Active != true) throw Error("QAP_SOURCE_UNAVAILABLE");
+        var previous = QualityPolicyStoreV1.Decode<QualityInspectionSourceV1>(row.Body,row.Digest);
+        var map = held.Mapping with { Origin=origin };
+        if (previous.WorkOrderNo != workOrder || previous.Domain.Owner != map.Domain.Owner || previous.Domain.Id != map.Domain.Id ||
+            !SameAxes(previous.Binding,held.SourceCut.Population.Binding)) throw Error("QAP_SOURCE_MISMATCH");
+        await ReadInspectionIdentity(reader,previous,true,ct);
+        await ReadMapEvidence(reader,map,ct);
+        var population = held.SourceCut.Population;
+        _ = QualityEffectCoordinatesV1.Population(population,map,await Converter(reader,map,ct));
+        await ReadPopulationEvidence(reader,store,population.Domain,population.Lot,population.MemberSet,population.Members,ct);
+        var next = previous with {EffectMapping=map,Binding=population.Binding,OccurredAt=population.OccurredAt,
+            Domain=population.Domain,Ranges=population.Ranges,PopulationQuantity=population.PopulationQuantity,UnitKind=population.UnitKind,
+            MemberSet=population.MemberSet,Members=population.Members,Membership=population.Membership,Lot=population.Lot,
+            RequiresReleaseUse=population.RequiresReleaseUse};
+        var body = EngineeringProductStoreV1.Encode(next);
+        var digest = MainOwnerOperationJournalV1.Digest(body);
+        await store.Lock(true,ct);
+        var current = await store.InspectionSource(order.Id,ct) ?? throw Error("QAP_SOURCE_UNAVAILABLE");
+        if (current.Active && current.Digest == digest) return current.Revision;
+        if (!current.Active || current.Revision != expectedSource || current.Digest != row.Digest) throw Error("EXPECTED_MISMATCH",409);
+        var revision = checked(expectedSource+1);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_quality_policy_v1.inspection_sources(tenant_id,environment_id,mode,work_order_id,revision,active,body,digest)
+            VALUES({db.CurrentTenantId},{fence.EnvironmentId},{runtime.EvidenceMode},{order.Id},{revision},true,{body},{digest})
+            """,ct);
+        return revision;
+    }
+
+    internal async Task<Enlisted> Enlist(CP6Context context,OperationsAccessV1 access,string workOrder,CancellationToken ct,
+        string? expectedTaskContext = null)
     {
         if (!ReferenceEquals(db,context) || !owner.Owns(db) || !fence.Owns(db) || !specifications.Owns(db) || !baselines.Owns(db) ||
             db.Database.CurrentTransaction == null) throw Error("QUALITY_POLICY_CONTEXT_UNAVAILABLE",503);
@@ -77,7 +119,26 @@ public sealed partial class QualityPolicyOwnerV1
             throw Error("QAP_SOURCE_MISMATCH");
         var population = new QualityPopulationV1(binding,source.OccurredAt,source.PopulationQuantity,source.Domain,source.Ranges,
             source.UnitKind,source.MemberSet,source.Members,source.Lot,source.RequiresReleaseUse,source.Membership);
-        var result = await ResolveCurrent(reader,store,population,ct);
+        QualityTaskContextV1? taskContext = null;
+        QualityPolicyResolutionV1 result;
+        if (source.EffectMapping is { } map)
+        {
+            if (map.Origin is { } origin)
+            {
+                var held = await HoldSourceMapping(reader,origin.Source,origin.Control,map.PartKey,ct);
+                if (Digest(held.Mapping with {Origin=origin}) != Digest(map) || Digest(held.SourceCut.Population) != Digest(population))
+                    throw Error("EXPECTED_MISMATCH",409);
+            }
+            var mapped = await MappedResolution(reader,population,map,[new("0",map.LocalExtent)],expectedTaskContext,
+                expectedTaskContext != null,ct);
+            result = mapped.Resolution;
+            taskContext = mapped.Context;
+        }
+        else
+        {
+            if (expectedTaskContext != null) throw Error("EXPECTED_MISMATCH",409);
+            result = await ResolveCurrent(reader,store,population,ct);
+        }
         if (await store.InspectionSource(order.Id,ct) is not { } head ||
             head.Revision != row.Revision || head.Digest != row.Digest) throw Error("EXPECTED_MISMATCH",409);
         access.AtCommit(async t =>
@@ -86,7 +147,7 @@ public sealed partial class QualityPolicyOwnerV1
             if (current?.Active != true || current.Revision != row.Revision || current.Digest != row.Digest)
                 throw Error("EXPECTED_MISMATCH",409);
         });
-        return new(order.Id,row.Revision,source,result);
+        return new(order.Id,row.Revision,source,result,taskContext);
     }
 
     private async Task<(CommercialProductIdentityV1 Product,EngineeringSiteChoiceV1 Site)> ReadInspectionIdentity(
@@ -132,7 +193,7 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     private async Task<QualityPolicyResolutionV1> ResolveCurrent(OperationsAccessV1 reader,QualityPolicyStoreV1 store,
-        QualityPopulationV1 source,CancellationToken ct)
+        QualityPopulationV1 source,CancellationToken ct, bool planned = false)
     {
         var catalog = await store.Catalog(ct);
         QualityPolicyResolutionV1 Unknown(string reason) => new("UNKNOWN",reason,catalog,null,null,null,[]);
@@ -159,13 +220,18 @@ public sealed partial class QualityPolicyOwnerV1
         }
         var result = uncertainUnit ? Unknown("INCOMPLETE_RULE_SET") : await ResolvePolicies(reader,store,candidates,catalog,ct);
         await ReadSamplingEvidence(reader,store,result,ct);
+        if (!planned) await HoldCatalog(reader,store,catalog,ct);
+        return result;
+    }
+
+    private static async Task HoldCatalog(OperationsAccessV1 reader,QualityPolicyStoreV1 store,long catalog,CancellationToken ct)
+    {
         await store.Lock(false,ct);
         if (await store.Catalog(ct) != catalog) throw Error("EXPECTED_MISMATCH",409);
         reader.AtCommit(async t =>
         {
             if (await store.Catalog(t)!=catalog) throw Error("EXPECTED_MISMATCH",409);
         });
-        return result;
     }
 
     private async Task<QualityPopulationV1> InUnit(OperationsAccessV1 access,QualityPopulationV1 p,UomProfileRefV1 target,CancellationToken ct)
@@ -242,7 +308,7 @@ public sealed partial class QualityPolicyOwnerV1
         return SampleConfirmed(source,plan,rules);
     }
 
-    private static QualitySamplingInstructionV1[] SampleConfirmed(QualityPopulationV1 source,QualityPolicyRefV1 plan,QualityCharacteristicV1[] rules)
+    private static QualityMemberV1[] PopulationMembers(QualityPopulationV1 source)
     {
         var extent = Ranges(source.Ranges);
         var members = source.Members;
@@ -265,6 +331,13 @@ public sealed partial class QualityPolicyOwnerV1
             if (members.Length != Quantity(source.PopulationQuantity) || !Ranges(members.Select(m => m.Range).ToArray()).SequenceEqual(extent))
                 throw Error("MEMBER_SET_INCOMPLETE");
         }
+        return members;
+    }
+
+    private static QualitySamplingInstructionV1[] SampleConfirmed(QualityPopulationV1 source,QualityPolicyRefV1 plan,QualityCharacteristicV1[] rules)
+    {
+        var members=PopulationMembers(source);
+        var extent=Ranges(source.Ranges);
         var result = new List<QualitySamplingInstructionV1>();
         foreach (var rule in rules)
         {
@@ -294,7 +367,7 @@ public sealed partial class QualityPolicyOwnerV1
         {
             var ticket = await Enlist(db,a,workOrder,t);
             // hint 仅是客户端原先看到的候选，不能改变全目录判定。
-            return new QualityPolicyInspectionPreviewV1(ticket.WorkOrderId,ticket.Revision,ticket.Resolution);
+            return new QualityPolicyInspectionPreviewV1(ticket.WorkOrderId,ticket.Revision,ticket.Resolution,ticket.TaskContext);
         },ct);
 
     private const string InspectionContract = "Main.Mes.QualityInspection.Policy.v1";
@@ -317,7 +390,7 @@ public sealed partial class QualityPolicyOwnerV1
             if (order.Id != receipt.WorkOrderId) throw Hidden();
             await RequireInspectionReceiptSources(qa, Store(), receipt, ct);
         }
-        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 412 || e.Message == "PHYSICAL_SITE_UNAVAILABLE")
+        catch (OrderPriceCorrectionException e) when (OriginalNotVisible(e))
         { throw Hidden(); }
         catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
         if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
@@ -341,16 +414,17 @@ public sealed partial class QualityPolicyOwnerV1
 
         await Requirements(reader, store, source.Binding, false, ct);
         await ReadSamplingEvidence(reader,store,result,ct);
+        if (receipt.TaskContext is { } task) await ReadTaskEvidence(reader, task, ct);
     }
 
     public Task<QualityPolicyInspectionReceiptV1> InspectionOperationAsync(string workOrder,Guid operation,CancellationToken ct) =>
         Run(false,async(a,s,t) => await OriginalInspection(a,workOrder,operation,null,t) ?? throw Hidden(),ct);
 
     internal async Task<QualityPolicyInspectionReceiptV1> Record(OperationsAccessV1 access,Enlisted ticket,Guid operation,
-        string number,byte[] input,CancellationToken ct)
+        string number,byte[] input,CancellationToken ct,string? submittedContext = null)
     {
         var id = await db.QualityInspections.AsNoTracking().Where(i => i.InspectionNo == number && !i.IsDeleted).Select(i => i.Id).SingleAsync(ct);
-        var receipt = new QualityPolicyInspectionReceiptV1(operation,number,ticket.WorkOrderId,ticket.Revision,ticket.Resolution);
+        var receipt = new QualityPolicyInspectionReceiptV1(operation,number,ticket.WorkOrderId,ticket.Revision,ticket.Resolution,ticket.TaskContext,submittedContext);
         await Store().Adopt(operation,id,number,ticket.WorkOrderId,ticket.Revision,ticket.Resolution,access.ActorId,ct);
         await new MainOwnerOperationJournalV1(db).Store(InspectionJournal(access.ActorId),InspectionContract,operation,access.ActorId,input,
             receipt,[ticket.WorkOrderId],new { number,ticket.WorkOrderId,ticket.Revision,ticket.Resolution.Policy },ct);
