@@ -5,6 +5,7 @@
       <span class="subtitle">{{ t('价格发现：从PR发起→邀供应商→收报价→按行比价→选定→回写价表→转PO') }}</span>
     </div>
 
+    <RfqRevisionPanel />
     <el-card shadow="never">
       <div class="table-toolbar">
         <el-select v-model="status" size="small" style="width: 130px" clearable :placeholder="t('全部状态')" @change="reload">
@@ -146,6 +147,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { rfqApi } from '@/api/pur/pur'
+import RfqRevisionPanel from './RfqRevisionPanel.vue'
 import {
   RFQ_STATUS_LABEL, RFQ_STATUS_TAG, RFQ_INVITE_LABEL,
   type Rfq, type RfqQuote, type RfqQuoteLineForm,

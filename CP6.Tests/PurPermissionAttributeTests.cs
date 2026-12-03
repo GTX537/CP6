@@ -86,6 +86,46 @@ public class PurPermissionAttributeTests
         ("GET", "/internal/pur/pr/v1/requests/{prId:guid}/source-state")
     };
 
+    private static readonly HashSet<HttpIdentity> RfqRevisionEndpoints =
+    [
+        ("GET", "/api/pur/rfq/v1/options"),
+        ("GET", "/api/pur/rfq/v1/records"),
+        ("POST", "/api/pur/rfq/v1/rfqs/search"),
+        ("GET", "/api/pur/rfq/v1/rfqs/{id}"),
+        ("GET", "/api/pur/rfq/v1/sources"),
+        ("GET", "/api/pur/rfq/v1/commands/{id}"),
+        ("POST", "/api/pur/rfq/v1/commands/{id}/fence-unobserved"),
+        ("GET", "/api/pur/rfq/v1/groups/{id}"),
+        ("GET", "/api/pur/rfq/v1/rfq-revisions/{id}"),
+        ("GET", "/api/pur/rfq/v1/quote-versions/{id}"),
+        ("GET", "/api/pur/rfq/v1/comparisons/{id}"),
+        ("GET", "/api/pur/rfq/v1/decisions/{id}"),
+        ("GET", "/api/pur/rfq/v1/bases/{id}"),
+        ("GET", "/api/pur/rfq/v1/prices/{id}"),
+        ("POST", "/api/pur/rfq/v1/prices/search"),
+        ("POST", "/api/pur/rfq/v1/prices/{id}/successors"),
+        ("POST", "/api/pur/rfq/v1/prices/{id}/publish"),
+        ("POST", "/api/pur/rfq/v1/prices/{id}/stop"),
+        ("POST", "/api/pur/rfq/v1/rfqs"),
+        ("POST", "/api/pur/rfq/v1/rfqs/{id}/revisions"),
+        ("PATCH", "/api/pur/rfq/v1/rfq-revisions/{id}"),
+        ("POST", "/api/pur/rfq/v1/rfq-revisions/{id}/issue"),
+        ("POST", "/api/pur/rfq/v1/rfqs/{id}/quotes"),
+        ("PATCH", "/api/pur/rfq/v1/quote-versions/{id}"),
+        ("POST", "/api/pur/rfq/v1/quote-versions/{id}/record"),
+        ("POST", "/api/pur/rfq/v1/quote-versions/{id}/withdraw"),
+        ("POST", "/api/pur/rfq/v1/quote-versions/{id}/successors"),
+        ("POST", "/api/pur/rfq/v1/comparisons"),
+        ("POST", "/api/pur/rfq/v1/comparisons/preview"),
+        ("POST", "/api/pur/rfq/v1/decisions"),
+        ("POST", "/api/pur/rfq/v1/approval-intents"),
+        ("POST", "/api/pur/rfq/v1/prices/from-decisions/{id}"),
+        ("POST", "/api/pur/rfq/v1/bases"),
+        ("POST", "/api/pur/rfq/v1/bases/{id}/freeze"),
+        ("POST", "/api/pur/rfq/v1/bases/{id}/release"),
+        ("POST", "/api/pur/rfq/v1/groups/{id}/submit")
+    ];
+
     private static readonly HashSet<HttpIdentity> AnonymousMachineEndpoints = new()
     {
         ("POST", "/internal/pur/pr/v1/plan-intakes"),
@@ -165,8 +205,12 @@ public class PurPermissionAttributeTests
     [Fact]
     public void PurControllers_AreDiscovered()
     {
-        // 当前扫描面包含八个原控制器和一个拥有事务内授权的来源控制器。
-        Assert.Equal(9, PurControllers.Count());
+        Assert.Equal(10, PurControllers.Count());
+        var rfq = typeof(RfqRevisionController);
+        var revisions = HttpEndpoints(rfq);
+        Assert.NotNull(rfq.GetCustomAttribute<AuthorizeAttribute>());
+        AssertHttpEndpoints(RfqRevisionEndpoints, revisions.Select(x=>x.Identity));
+        Assert.All(revisions, x=> { Assert.False(x.AllowsAnonymous); Assert.True(x.InApiExplorer); });
         var source = typeof(PrSourceController);
         var endpoints = HttpEndpoints(source);
         AssertHttpEndpoints(OwnerGuardedEndpoints, endpoints.Select(endpoint => endpoint.Identity));
@@ -212,6 +256,7 @@ public class PurPermissionAttributeTests
         var offenders = new List<string>();
         var taggedCount = 0;
         var ownerEndpoints = HttpEndpoints(typeof(PrSourceController)).ToLookup(endpoint => endpoint.Method, endpoint => endpoint.Identity);
+        var rfqEndpoints = HttpEndpoints(typeof(RfqRevisionController)).ToLookup(endpoint=>endpoint.Method,endpoint=>endpoint.Identity);
 
         foreach (var c in PurControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
@@ -219,6 +264,8 @@ public class PurPermissionAttributeTests
             var key = Key(c, m);
             var perm = ReadPermission(m);
             if (c == typeof(PrSourceController) && ownerEndpoints.Contains(m) && ownerEndpoints[m].All(OwnerGuardedEndpoints.Contains))
+                continue;
+            if (c == typeof(RfqRevisionController) && rfqEndpoints.Contains(m) && rfqEndpoints[m].All(RfqRevisionEndpoints.Contains))
                 continue;
 
             if (perm == null)
