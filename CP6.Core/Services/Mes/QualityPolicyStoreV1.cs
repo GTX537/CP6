@@ -101,6 +101,13 @@ internal sealed class QualityPolicyStoreV1(CP6Context db, Guid environment, stri
             AND mode={mode} AND work_order_id={workOrder} ORDER BY revision DESC LIMIT 1
         """).SingleOrDefaultAsync(ct);
 
+    internal Task<InspectionRow?> InspectionSource(Guid workOrder, long revision, CancellationToken ct) =>
+        db.Database.SqlQuery<InspectionRow>($"""
+            SELECT revision AS "Revision",active AS "Active",body AS "Body",digest AS "Digest"
+            FROM cp6_quality_policy_v1.inspection_sources WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment}
+                AND mode={mode} AND work_order_id={workOrder} AND revision={revision}
+            """).SingleOrDefaultAsync(ct);
+
     internal async Task Adopt(Guid operation,Guid inspection, string number, Guid workOrder, long sourceRevision,
         QualityPolicyResolutionV1 result, Guid actor, CancellationToken ct)
     {

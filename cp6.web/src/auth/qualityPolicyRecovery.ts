@@ -88,7 +88,10 @@ export function useQualityPolicyRecovery() {
       if (!lookup && code === 'TECHNICAL_RETRY') persist({ ...active, retry: true })
       else if (!lookup && code !== 'SAME_KEY_DIFFERENT_PAYLOAD' && status && [400,403,404,409,410,412,422].includes(status)) persist(active, true)
       if (current(token)) error.value = lookup && status === 404 ? 'QAP_ORIGINAL_UNCONFIRMED' : code
-    } finally { if (current(token)) { busy.value = false; refresh() } }
+    } finally {
+      if (current(token)) busy.value = false
+      if (active.stamp === identityStamp()) refresh()
+    }
   }
   async function submit(intent: Intent) {
     if (!context || busy.value) return

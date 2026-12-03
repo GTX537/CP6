@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
@@ -215,6 +216,182 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var result=await f.Author.CommandAsync(good,default);hook.Before=null;
         Assert.True(attempts>=2);Assert.Equal(retained.Original.Draft+1,result.Draft);
         Assert.Equal(result,await f.Author.OperationAsync(good.ObjectId,1,good.OperationId,default));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task QualityPolicy_inspection_original_checks_frozen_plan_scope_and_recovers_exact_HTTP_receipt_after_restore()
+    {
+        await using var h = await SeedPolicy();
+        var settings = await DocumentHostSettings(new ContentStore());
+        settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
+        settings["QualitySpecification__EvidenceMode"] = "DEMO";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,settings,
+            requestTimeout:TimeSpan.FromSeconds(60));
+        var cookies = await Login(host,h);
+        var plannerId = await GrantDelegate(h,"r1-inspection-plan-owner");
+        UomProfileRefV1? unit = null;
+        var fixture = await BaselineSetup(h,beforeCheck:async () =>
+        {
+            foreach (var action in new[] { "query","add","policy-draft","plan-approve","policy-approve","policy-control" })
+                await EngineeringAction(h,OperationsOwnerV1.Quality,action);
+            await EngineeringAction(h,OperationsOwnerV1.Mes,"query");
+            foreach (var (resource,action) in new[] { ("erp-product","query"),("erp-product","confirm-engineering"),
+                ("plm-engineering-product","edit"),("plm-engineering-product","confirm") })
+                await EngineeringAction(h,resource,action);
+            var scopeRow = await h.Db.Sys_RoleDataScopes.SingleOrDefaultAsync(s => s.RoleId == 72 && s.ResourceKey == OperationsOwnerV1.Quality);
+            if (scopeRow == null)
+                h.Db.Sys_RoleDataScopes.Add(new() { RoleId=72,ResourceKey=OperationsOwnerV1.Quality,ScopeType=5 });
+            else scopeRow.ScopeType = 5;
+            await h.Db.SaveChangesAsync();
+            h.Db.ChangeTracker.Clear();
+            await GrantUomProfile(h);
+            unit = (await MakeUnit(Units(h),BaseUnit("QA-RECEIPT-EA","COUNT",0))).Reference;
+        });
+        var files = fixture.Review.Source.Files;
+        var storage = new CP6.Core.Services.Pub.LocalFileStore(settings["Storage__LocalRoot"]);
+        foreach (var entry in files.Bytes) await storage.SaveAsync(new MemoryStream(entry.Value),entry.Key);
+        var baselines = Baselines(h,files);
+        var frozen = await baselines.FreezeAsync(fixture.Command);
+        var baseline = await baselines.ReadAsync(frozen.Baseline.Id);
+        var pin = baseline.Original.Check.Sources.First(s => s.NativeSchema == "cp6_quality_specification_v1");
+        var specification = await Specifications(h,files).ReadAsync(pin.Reference.Id);
+        var body = specification.Version.Body;
+        var requirement = Assert.Single(body.Requirements);
+        var document = requirement.StandardDocument;
+        var now = DateTimeOffset.UtcNow;
+        var scope = new QualityPolicyScopeV1(body.Product,body.Site,body.Stage,"PURCHASE_RECEIPT",Assert.Single(body.Purposes),unit!,
+            "1","10",now.AddMinutes(-1),now.AddHours(1),null,document,null,null,null);
+        var rules = new QualityCharacteristicV1[] { new(requirement.Id,"FULL_COUNT",document,"ALL",[],null) };
+        var evidence = new QualitySourceOriginalV1(scope.Product,scope.Site,scope.Stage,scope.SourceKind,scope.Purpose,
+            now.AddHours(-2),now.AddHours(2),[document],document,document,"NONCONSUMPTIVE",rules,null,scope);
+        var terms = await PublishedQualitySource(h,"QUALITY","QAP-STANDARD-1",evidence);
+        var binding = new QualityTechnicalBindingV1(scope,specification.Version.Reference,specification.ControlReference,
+            frozen.Baseline,null,null,null);
+        var author = Policies(h,files,registeredMaster:false);
+        var planner = Policies(DecisionActor(h,plannerId),files,registeredMaster:false);
+
+        async Task<QualityPolicyViewV1> Approve(QualityPolicyOwnerV1 creator,QualityPolicyOwnerV1 approver,
+            string kind,QualityPolicyInputV1 input)
+        {
+            var context = await creator.ContextAsync(default);
+            var command = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,kind,"CREATE",new(0,0,context.Catalog),
+                null,null,input,"编制有完整原件的检验规则");
+            var created = await creator.CommandAsync(command,default);
+            var draft = await creator.ReadAsync(created.Reference.Id,created.Reference.Version,created.Reference.Revision,default);
+            return await PolicyStep(approver,await PolicyStep(creator,draft,"SUBMIT"),"APPROVE");
+        }
+        var planInput = new QualityPolicyInputV1("独立持有的冻结计划","REQUIRED",[binding],terms,rules,null,null,null);
+        var plan = await PolicyStep(planner,await Approve(planner,author,"PLAN",planInput),"FREEZE");
+        var policyInput = planInput with { Name="检验执行人拥有的策略",ProfessionalTerms=null,Characteristics=null,Plan=plan.Reference };
+        var policy = await PolicyStep(author,await Approve(author,planner,"POLICY",policyInput),"ACTIVATE");
+        Assert.Equal(plannerId,plan.Original.Creator);
+        Assert.Equal(h.User,policy.Original.Creator);
+
+        var product = await SeedIdentityProduct(h,"QAP");
+        var productCode = await h.Db.ProductMasters.Where(p => p.Id == product).Select(p => p.ProductCd).SingleAsync();
+        var mappings = EngineeringMappings(h);
+        var business = Assert.Single(await mappings.BusinessChoicesAsync(productCode));
+        var mapping = await MakeMapping(h,new() { EngineeringRef=scope.Product,BusinessRef=business.Reference,SiteRef=scope.Site,
+            Purpose="质检工单的物料与厂区",Evidence="模拟资料中的两个 Owner 对应原件",ConflictsResolved=true });
+        await mappings.CommandAsync(MappingAction(mapping,"CONFIRM"));
+        var confirmed = await mappings.ReadAsync(mapping.Reference.Id,null);
+        var workOrder = new CP6.Entity.DomainModels.Mes.WorkOrder { WorkOrderNo="QAP-R1-RECEIPT",ProductCd=productCode,
+            BaseCd="QUALITY",ProductionQty=1,Status=4,Creator="price-owner" };
+        h.Db.WorkOrders.Add(workOrder);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+
+        var source = new QualityInspectionSourceV1(confirmed.Reference,binding,workOrder.WorkOrderNo,null,1,
+            DateTimeOffset.UtcNow,"1",document,[new("0","1")],"DISCRETE",document,[new("A",new("0","1"),document)],document,
+            RequiresReleaseUse:false);
+        source = source with { Membership=QualityPolicyOwnerV1.Membership(source.Members) };
+        var sourceOriginal = EngineeringProductStoreV1.Encode(source);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_quality_policy_v1.inspection_sources(tenant_id,environment_id,mode,work_order_id,revision,active,body,digest)
+            VALUES({h.Tenant},{ScopeEnvironment},'DEMO',{workOrder.Id},1,true,{sourceOriginal},{EngineeringProductStoreV1.Digest(sourceOriginal)})
+            """);
+        var service = new QualityInspectionService(h.Db,new MesSequenceService(h.Db),owner:PolicyAuthority(h),policy:author);
+        var inspection = new CP6.Entity.DTOs.Mes.QualityInspectionDto { WorkOrderNo=workOrder.WorkOrderNo,InspectorCd="QC",
+            InspectionType=1,InspectionQty=1,InspectionDate=DateTime.Today,Items=[] };
+        var command = new QualityPolicyInspectionCommandV1(Guid.NewGuid(),null,1,policy.Expected.Catalog,policy.Reference,inspection);
+        var saved = await service.RecordPolicyAsync(command,default);
+        Assert.Equal(plan.Reference,saved.Resolution.Plan);
+        Assert.Single(saved.Resolution.Instructions);
+        Assert.Single(Assert.Single(saved.Resolution.Sampling!).Members);
+
+        async Task<(HttpStatusCode Status,byte[] Body,double Milliseconds)> Get(string path)
+        {
+            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+            using var request = OperationsRequest(cookies,HttpMethod.Get,path);
+            using var response = await host.Send(request);
+            return (response.StatusCode,await response.Content.ReadAsByteArrayAsync(),
+                System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+        const string root = "api/mes/inspections/policy/";
+        string VersionUrl(QualityPolicyRefV1 r) => $"{root}versions/{r.Id:D}/{r.Version}?revision={r.Revision}";
+        string OperationUrl(Guid key) => $"{root}entries/operations/{key:D}?workOrder={workOrder.WorkOrderNo}";
+        var before = await Get(OperationUrl(command.OperationId));
+        Assert.True(before.Status == HttpStatusCode.OK,Encoding.UTF8.GetString(before.Body));
+        using var complete = JsonDocument.Parse(before.Body);
+        var payload = complete.RootElement.GetProperty("data").Deserialize<QualityPolicyInspectionReceiptV1>(new(JsonSerializerDefaults.Web));
+        Assert.NotNull(payload);
+        Assert.Equal(MainOwnerOperationJournalV1.Encode(saved),MainOwnerOperationJournalV1.Encode(payload));
+
+        Task<byte[]> OriginalJournal() => h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT result_bytes AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={h.Tenant} AND operation_id={command.OperationId}
+            """).SingleAsync();
+        var journalBefore = await OriginalJournal();
+        var scopes = h.Db.Sys_RoleDataScopes.Where(s => s.RoleId == 72 && s.ResourceKey == OperationsOwnerV1.Quality);
+        Assert.Equal(1,await scopes.ExecuteUpdateAsync(s => s.SetProperty(row => row.ScopeType,1)));
+
+        var policyAfter = await Get(VersionUrl(policy.Reference));
+        var planAfter = await Get(VersionUrl(plan.Reference));
+        var inspectionStillVisible = (await service.GetByNoAsync(saved.InspectionNo)) != null;
+        var missing = await Get(OperationUrl(Guid.NewGuid()));
+        var hidden = await Get(OperationUrl(command.OperationId));
+        int replayStatus;
+        try
+        {
+            await service.RecordPolicyAsync(command,default);
+            replayStatus = 200;
+        }
+        catch (OrderPriceCorrectionException ex)
+        {
+            replayStatus = ex.Status;
+        }
+        var journalWhileHidden = await OriginalJournal();
+
+        Assert.Equal(1,await scopes.ExecuteUpdateAsync(s => s.SetProperty(row => row.ScopeType,5)));
+        var restored = await Get(OperationUrl(command.OperationId));
+        var journalAfter = await OriginalJournal();
+        var adoptionCount = await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_quality_policy_v1.inspection_adoptions
+            WHERE tenant_id={h.Tenant} AND adoption_id={command.OperationId}
+            """).SingleAsync();
+        await DeviceEvidence("wp09-01-r1-inspection-receipt.json",new {
+            policyStatus=(int)policyAfter.Status,planStatus=(int)planAfter.Status,inspectionStillVisible,
+            missingStatus=(int)missing.Status,hiddenStatus=(int)hidden.Status,replayStatus,restoredStatus=(int)restored.Status,
+            missingBody=Encoding.UTF8.GetString(missing.Body),hiddenBody=hidden.Status==HttpStatusCode.NotFound ? Encoding.UTF8.GetString(hidden.Body) : null,
+            sameDeniedBody=missing.Body.AsSpan().SequenceEqual(hidden.Body),sameCompleteReceipt=before.Body.AsSpan().SequenceEqual(restored.Body),
+            completeReceiptSha256=MainOwnerOperationJournalV1.Digest(before.Body),
+            journalBeforeSha256=MainOwnerOperationJournalV1.Digest(journalBefore),journalWhileHiddenSha256=MainOwnerOperationJournalV1.Digest(journalWhileHidden),
+            journalAfterSha256=MainOwnerOperationJournalV1.Digest(journalAfter),adoptionCount,
+            instructions=saved.Resolution.Instructions.Length,sampling=saved.Resolution.Sampling!.Length,
+            observedAt=DateTimeOffset.UtcNow,missingMilliseconds=missing.Milliseconds,hiddenMilliseconds=hidden.Milliseconds
+        });
+        Assert.Equal(HttpStatusCode.OK,policyAfter.Status);
+        Assert.True(inspectionStillVisible);
+        Assert.Equal(HttpStatusCode.NotFound,planAfter.Status);
+        Assert.Equal(HttpStatusCode.NotFound,missing.Status);
+        Assert.Equal(HttpStatusCode.NotFound,hidden.Status);
+        Assert.Equal(missing.Body,hidden.Body);
+        Assert.Equal(404,replayStatus);
+        Assert.Equal(HttpStatusCode.OK,restored.Status);
+        Assert.Equal(before.Body,restored.Body);
+        Assert.Equal(journalBefore,journalWhileHidden);
+        Assert.Equal(journalBefore,journalAfter);
+        Assert.Equal(1,adoptionCount);
     }
 
     [CurrentPermissionPostgresFact]

@@ -3,6 +3,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Space;
+using CP6.Core.Services.Sys;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Mes.QualityPolicyRules;
 
@@ -286,12 +287,53 @@ public sealed partial class QualityPolicyOwnerV1
         if (original.Actor != a.ActorId || original.Contract != InspectionContract || original.State != "COMMITTED") throw Hidden();
         var receipt = System.Text.Json.JsonSerializer.Deserialize<QualityPolicyInspectionReceiptV1>(original.Result) ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
         if (receipt.OperationId != operation || !original.Objects.SequenceEqual([receipt.WorkOrderId])) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
-        await qa.RequireQualityInspection(receipt.InspectionNo,mes,ct);
-        if (!await mes.WorkOrders().AnyAsync(w => w.Id == receipt.WorkOrderId && w.WorkOrderNo == workOrder,ct)) throw Hidden();
-        var r = receipt.Resolution.Policy ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
-        if ((await Read(qa,Store(),r.Id,r.Version,r.Revision,ct)).Reference != r) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+        try
+        {
+            await qa.RequireQualityInspection(receipt.InspectionNo,mes,ct);
+            if (!await mes.WorkOrders().AnyAsync(w => w.Id == receipt.WorkOrderId && w.WorkOrderNo == workOrder,ct)) throw Hidden();
+            await RequireInspectionReceiptSources(qa, Store(), receipt, ct);
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 412) { throw Hidden(); }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
         if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
         return receipt;
+    }
+
+    private async Task RequireInspectionReceiptSources(OperationsAccessV1 reader, QualityPolicyStoreV1 store,
+        QualityPolicyInspectionReceiptV1 receipt, CancellationToken ct)
+    {
+        var result = receipt.Resolution;
+        var policy = result.Policy ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+        foreach (var reference in new[] { result.Plan, result.Ground, policy }.OfType<QualityPolicyRefV1>())
+        {
+            var view = await Read(reader, store, reference.Id, reference.Version, reference.Revision, ct);
+            if (view.Reference != reference) throw Hidden();
+        }
+
+        // 工单和质检单的读权保护登记来源及其物理成员，历史回执按采用时的来源版次读取。
+        var row = await store.InspectionSource(receipt.WorkOrderId, receipt.SourceRevision, ct) ?? throw Hidden();
+        var source = QualityPolicyStoreV1.Decode<QualityInspectionSourceV1>(row.Body, row.Digest);
+        await Requirements(reader, store, source.Binding, false, ct);
+
+        // 有独立读取合同的抽样证据与专业引用仍走其 Owner 的普通读权。
+        var evidence = result.Instructions.SelectMany(rule =>
+                new[] { rule.StandardDocument, rule.PointTemplate, rule.SamplingTable, rule.Homogeneity, rule.Method })
+            .Concat((result.Sampling ?? []).SelectMany(sample =>
+                sample.Members.Select(member => member.Evidence).Append(sample.MemberSet).Append(sample.PointTemplate)))
+            .OfType<EngineeringSourceRefV1>().Distinct();
+        foreach (var reference in evidence)
+        {
+            if (reference.Owner == ControlledDocumentValuesV1.Owner)
+            {
+                var documentAccess = await reader.SourceAsync(OperationsOwnerV1.ControlledDocument, ct);
+                await documents.ReviewSource(documentAccess, reference, false, ct, fence.EnvironmentId.ToString("D"));
+            }
+            else if (reference.Owner == QualitySpecificationValuesV1.Owner)
+            {
+                await specifications.Source(reader, reference, null, false, ct, fence.EnvironmentId.ToString("D"),
+                    runtime.EvidenceMode);
+            }
+        }
     }
 
     public Task<QualityPolicyInspectionReceiptV1> InspectionOperationAsync(string workOrder,Guid operation,CancellationToken ct) =>

@@ -126,6 +126,33 @@ it('原键查询已确认时，原提交迟到的回滚错误不会重建恢复�
   expect(api.save).toHaveBeenCalledTimes(1)
 })
 
+it('刷新质量目录后，迟到的确定回执清除原键及查询按钮', async () => {
+  await open()
+  await click('新建检验计划')
+  await fill()
+  let completeOriginal!: (result: ReturnType<typeof success>) => void
+  api.save.mockImplementationOnce(() => new Promise<ReturnType<typeof success>>(resolve => { completeOriginal = resolve }))
+  await click('保存新版本')
+  const original = savedCommand(0)
+
+  await click('刷新质量目录')
+  await field('独立质量规格').find('select').setValue('0')
+  await flushPromises()
+  await click('新建豁免依据')
+  await field('名称').find('input').setValue('刷新后的豁免依据')
+  expect(saved().map((row: { intent: { command: PolicyCommand } }) => row.intent.command.operationId)).toEqual([original.operationId])
+  expect(view.text()).toContain(original.operationId)
+  expect(buttons().some(button => button.text() === '查询原操作')).toBe(true)
+
+  completeOriginal(success(original))
+  await flushPromises()
+  expect(saved()).toEqual([])
+  expect(view.text()).not.toContain(original.operationId)
+  expect(buttons().some(button => button.text() === '查询原操作')).toBe(false)
+  expect((field('名称').find('input').element as HTMLInputElement).value).toBe('刷新后的豁免依据')
+  expect(api.context).toHaveBeenCalledTimes(2)
+})
+
 it('第二次工单读取先返回时拒收旧工单的迟到成功',async()=>{
   await open();let finish!:(v:unknown)=>void
   api.preview.mockImplementationOnce(()=>new Promise(yes=>{finish=yes}))
