@@ -94,6 +94,42 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP07_03_R1_draft_reference_order_preserves_the_approval_digest_but_content_change_does_not()
+    {
+        await using var h = await Seed();
+        var owner = await RfqSetup(h);
+        var a = new RfqRef("ATTACHMENT", "A", "1");
+        var z = new RfqRef("ATTACHMENT", "Z", "1");
+        foreach (var attachment in new[] { a, z })
+            await RfqSource(h, attachment.Owner, attachment.Id, attachment.Version, "EVIDENCE", new { name = attachment.Id });
+        var resource = RfqResource(await RfqPost(owner, "create", "rfqs", null, Market(h, a, z)));
+        var before = UseElement(await owner.Detail(resource.Id, "RFQ_REVISION", default));
+        var path = RfqUri + $"rfq-revisions/{resource.Id:D}";
+
+        async Task<JsonElement> Edit(JsonElement previous, params RfqRef[] attachments)
+        {
+            var key = Guid.NewGuid();
+            var raw = RfqInput(new { expectedVersion = previous.GetProperty("version").GetString(), attachmentRefs = attachments });
+            var reply = await owner.Command("draft.edit", resource.Id, path, "PATCH", key, raw, default);
+            Assert.Equal(reply.Body, (await owner.Original(key, default)).Body);
+            return UseElement(await owner.Detail(resource.Id, "RFQ_REVISION", default));
+        }
+
+        var reordered = await Edit(before, z, a);
+        Assert.Equal(before.GetProperty("data").GetRawText(), reordered.GetProperty("data").GetRawText());
+        Assert.Equal(before.GetProperty("contentHash").GetString(), reordered.GetProperty("contentHash").GetString());
+        Assert.NotEqual(before.GetProperty("version").GetString(), reordered.GetProperty("version").GetString());
+        var changed = await Edit(reordered, z);
+        Assert.NotEqual(before.GetProperty("contentHash").GetString(), changed.GetProperty("contentHash").GetString());
+
+        var successor = RfqResource(await RfqPost(owner, "revision.create", $"rfqs/{before.GetProperty("rfqId").GetGuid():D}/revisions",
+            before.GetProperty("rfqId").GetGuid(),
+            new RfqNewRevision(resource.Id.ToString("D"), changed.GetProperty("version").GetString()!, "验证后继保留原件")));
+        var inherited = UseElement(await owner.Detail(successor.Id, "RFQ_REVISION", default));
+        Assert.Equal(changed.GetProperty("contentHash").GetString(), inherited.GetProperty("contentHash").GetString());
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP07_03_current_source_read_controls_detail_and_exact_command_recovery()
     {
         await using var h = await Seed();
@@ -216,6 +252,79 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("RFQ_FENCE_LOCAL_ONLY", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.Fence(Guid.NewGuid(),
             Guid.NewGuid(), Request(RfqUri + "groups/" + Guid.NewGuid().ToString("D") + "/submit"), default))).Message);
         Assert.Equal(1, await h.Db.Pub_DocSequences.Where(s => s.BizKey == "RFQ").Select(s => s.CurrentValue).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_03_R1_fence_checks_readability_before_conflict_and_replays_without_write_actions()
+    {
+        await using var h = await Seed();
+        var owner = await RfqSetup(h);
+        var source = new RfqRef("ATTACHMENT", "封闭原件", "1");
+        await RfqSource(h, source.Owner, source.Id, source.Version, "EVIDENCE", new { purpose = "模拟封闭读权" });
+        var createKey = Guid.NewGuid();
+        var draft = RfqResource(await RfqPost(owner, "create", "rfqs", null, Market(h, source), createKey));
+        var original = Guid.NewGuid();
+        var fenceKey = Guid.NewGuid();
+        var originalPath = RfqUri + $"rfq-revisions/{draft.Id:D}";
+        var originalRaw = RfqInput(new { expectedVersion = draft.Version, title = "模拟迟到补充" });
+        var body = RfqInput(new
+        {
+            originalMethod = "PATCH",
+            originalPath,
+            originalRequestHash = RfqCommercialWire.Hash(RfqCommercialWire.CommandInput("PATCH", originalPath, originalRaw))
+        });
+        var receipt = await owner.Fence(original, fenceKey, body, default);
+
+        async Task<IActionResult> SendFence(Guid target, Guid key, byte[] payload)
+        {
+            var http = new DefaultHttpContext();
+            http.Request.Headers["Idempotency-Key"] = key.ToString("D");
+            await using var stream = new MemoryStream(payload);
+            http.Request.Body = stream;
+            return await new RfqRevisionController(owner) { ControllerContext = new() { HttpContext = http } }
+                .Fence(target.ToString("D"), default);
+        }
+
+        Task<int> ChangeSourceRead(bool readable) => h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.source_readers SET valid_until=clock_timestamp()+{(readable ? 3600 : -1)}*interval '1 second'
+            WHERE tenant_id={h.Tenant} AND kind={source.Owner} AND source_key={source.Id}
+            """);
+        static (int?, string?, byte[]) AsBytes(IActionResult response)
+        {
+            var result = Assert.IsType<ContentResult>(response);
+            return (result.StatusCode, result.ContentType, Encoding.UTF8.GetBytes(result.Content!));
+        }
+
+        await ChangeSourceRead(false);
+        var absent = AsBytes(await SendFence(Guid.NewGuid(), Guid.NewGuid(), body));
+        Assert.Equal(404, absent.Item1);
+        foreach (var (target, key) in new[] { (Guid.NewGuid(), fenceKey), (Guid.NewGuid(), original), (Guid.NewGuid(), createKey), (original, fenceKey) })
+        {
+            var hidden = AsBytes(await SendFence(target, key, body));
+            Assert.Equal((absent.Item1, absent.Item2), (hidden.Item1, hidden.Item2));
+            Assert.Equal(absent.Item3, hidden.Item3);
+        }
+
+        await ChangeSourceRead(true);
+        var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == "pur-rfq");
+        await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == menu.MenuId &&
+            (x.ActionCode == "command.fence" || x.ActionCode == "draft.edit")).ExecuteDeleteAsync();
+        Assert.Equal(receipt.Body, (await owner.Original(original, default)).Body);
+        Assert.Equal(receipt.Body, (await owner.Original(fenceKey, default)).Body);
+        Assert.Equal(receipt.Body, AsBytes(await SendFence(original, fenceKey, body)).Item3);
+        foreach (var (target, key, bytes) in new[]
+        {
+            (original, fenceKey, new byte[] { 32 }.Concat(body).ToArray()),
+            (Guid.NewGuid(), fenceKey, body), (Guid.NewGuid(), createKey, body)
+        })
+        {
+            var conflict = Assert.IsType<JsonResult>(await SendFence(target, key, bytes));
+            Assert.Equal(409, conflict.StatusCode);
+            Assert.Equal("RFQ_COMMAND_CONTENT_CONFLICT", UseElement(conflict.Value!).GetProperty("code").GetString());
+        }
+        var denied = AsBytes(await SendFence(Guid.NewGuid(), Guid.NewGuid(), body));
+        Assert.Equal(404, denied.Item1);
+        Assert.Equal(absent.Item3, denied.Item3);
     }
 
     [CurrentPermissionPostgresFact]

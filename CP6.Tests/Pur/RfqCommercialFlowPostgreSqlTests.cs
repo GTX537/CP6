@@ -374,9 +374,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(2, await UseReceiptCount(h));
         Assert.Equal("CLAIMS_PROTECTED", UseElement(await owner.Group(gid, default)).GetProperty("state").GetString());
         Assert.Equal(complete.Body, (await Submit()).Body);
-        var sameGroup = await RfqPost(owner, "conversion.submit", $"groups/{gid:D}/submit", gid, submit);
+        var aliasKey = Guid.NewGuid();
+        var sameGroup = await RfqPost(owner, "conversion.submit", $"groups/{gid:D}/submit", gid, submit, aliasKey);
+        Assert.Equal(200, sameGroup.Status);
+        Assert.Equal("ORIGINAL_RESULT_RETURNED", RfqJson(sameGroup.Body).GetProperty("effect").GetString());
         Assert.False(RfqJson(sameGroup.Body).GetProperty("changed").GetBoolean());
         Assert.Equal(gid, RfqResource(sameGroup).Id);
+        Assert.Equal(sameGroup.Body, (await owner.Original(aliasKey, default)).Body);
         if (competing != null)
         {
             Assert.Equal("RFQ_SOURCE_INVALID", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => RfqPost(owner, "conversion.submit",

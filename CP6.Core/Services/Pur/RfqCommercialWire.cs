@@ -127,6 +127,9 @@ internal static class RfqCommercialWire
 
     internal static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
+    internal static byte[] CanonicalContent<T>(T data, IEnumerable<RfqSourceOriginal> sources) =>
+        Canonical(new RfqContent<T>(data, sources.Distinct().ToArray()));
+
     // 输入是有类型的业务正文。集合在此以业务身份排序，tier 和金额计算步骤保持原顺序。
     internal static byte[] Canonical<T>(T value)
     {
@@ -152,13 +155,7 @@ internal static class RfqCommercialWire
                 break;
             case JsonValueKind.Array:
                 writer.WriteStartArray();
-                IEnumerable<JsonElement> items = value.EnumerateArray();
-                if (field is "sourceShares" or "sourceShareRefs" or "sourceShareGrantRefs" or "grantRefs" or "roundingEvidenceRefs"
-                    or "attachmentRefs" or "requirementEvidenceRefs" or "scopeAtomKeys" or "quoteVersionIds" or "allocationIds"
-                    or "newEvidenceRefs" or "evidenceRefs" or "sourceShareGrantIds" or "quoteLineIds" or "supersedePriceVersionIds" or "siteKeys")
-                    items = items.OrderBy(Identity, StringComparer.Ordinal)
-                        .ThenBy(item => Encoding.UTF8.GetString(Canonical(item)), StringComparer.Ordinal);
-                foreach (var item in items) Write(writer, item, null);
+                foreach (var item in CanonicalItems(value, field)) Write(writer, item, null);
                 writer.WriteEndArray();
                 break;
             case JsonValueKind.String:
@@ -181,11 +178,48 @@ internal static class RfqCommercialWire
         }
     }
 
-    private static string Identity(JsonElement value)
+    private static IEnumerable<JsonElement> CanonicalItems(JsonElement array, string? field)
+    {
+        // 只给业务集合指定身份。阶梯及计算步骤的原顺序参与摘要。
+        Func<JsonElement, string>? identity = field switch
+        {
+            "sources" => item => Fields(item, "kind", "key", "version"),
+            "attachmentRefs" or "evidenceRefs" or "newEvidenceRefs" or "requirementEvidenceRefs" or "roundingEvidenceRefs"
+                or "sourceShares" or "sourceShareRefs" or "sourceShareGrantRefs" or "grantRefs" => ReferenceIdentity,
+            "suppliers" => item => Fields(item, "supplierKey", "recipientKey", "channel"),
+            "sourceLinks" => item => Fields(item, "linkId"),
+            "lines" => item => Fields(item, item.TryGetProperty("rfqLineId", out _) ? "rfqLineId" : "lineId"),
+            "candidates" => item => Fields(item, "rfqLineId", "quoteVersionId", "quoteLineId"),
+            "allocations" => AllocationIdentity,
+            "expectedBindings" => item => Fields(item, "scopeAtomKey", "epoch", "revision"),
+            "oldToNew" => item => Fields(item, "oldLineId", "newLineId"),
+            "charges" => item => Fields(item, "occurrenceKey", "economicTermKey", "chargeId"),
+            "components" => item => Fields(item, "componentKey"),
+            "groups" => item => Fields(item, "groupId"),
+            "rows" => item => Fields(item, "manifestRowId"),
+            "claims" => item => Fields(item, "nativeGrant"),
+            "scopeAtomKeys" or "quoteVersionIds" or "allocationIds" or "sourceShareGrantIds" or "quoteLineIds"
+                or "supersedePriceVersionIds" or "superseded" or "siteKeys" or "fxUses" or "reasons" =>
+                item => item.GetString()!.Normalize(),
+            _ => null
+        };
+        var entries = array.EnumerateArray();
+        return identity == null ? entries : entries.OrderBy(identity, StringComparer.Ordinal)
+            .ThenBy(item => Encoding.UTF8.GetString(Canonical(item)), StringComparer.Ordinal);
+    }
+
+    private static string AllocationIdentity(JsonElement value) =>
+        value.GetProperty("allocationId").ValueKind == JsonValueKind.Null
+            ? Fields(value, "rfqLineId", "quoteVersionId", "quoteLineId", "supplierKey")
+            : Fields(value, "allocationId");
+
+    private static string ReferenceIdentity(JsonElement value)
     {
         if (value.ValueKind == JsonValueKind.String) return value.GetString()!.Normalize();
         var reference = value.TryGetProperty("grantRef", out var grant) ? grant : value;
-        return string.Join('\0', new[] { "owner", "id", "version" }
-            .Select(k => reference.GetProperty(k).GetString()!.Normalize()));
+        return Fields(reference, "owner", "id", "version");
     }
+
+    private static string Fields(JsonElement value, params string[] fields) =>
+        string.Join('\0', fields.Select(field => value.GetProperty(field).GetString()?.Normalize()));
 }

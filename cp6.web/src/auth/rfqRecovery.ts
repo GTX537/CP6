@@ -55,15 +55,25 @@ export function rfqFailure(error: unknown) {
   return {status:response?.status, code:response?.data?.code || (error instanceof Error ? error.message : 'RFQ_OUTCOME_UNKNOWN')}
 }
 const busy = new Set<string>()
+export const rfqGroupReceiptOutcomes: Readonly<Record<string, RfqReceipt['outcome']>> = {
+  GROUP_INTENT_RECORDED: 'ACCEPTED',
+  ORIGINAL_RESULT_RETURNED: 'SUCCEEDED',
+}
+
 function matchesReceipt(p:RfqPending,r:RfqReceipt) {
-  if(r.outcome==='CANCELLED_NO_EFFECT') return rfqId(r.commandId)===p.key && r.effect==='LOCAL_COMMAND_FENCED' &&
+  if(r.outcome==='CANCELLED_NO_EFFECT') return canFenceRfq(p) && rfqId(r.commandId)===p.key && r.effect==='LOCAL_COMMAND_FENCED' &&
     !!rfqId(r.fenceCommandId) && (!p.fenceKey || rfqId(r.fenceCommandId)===p.fenceKey) && r.resource===null
   if (rfqId(r.commandId)!==p.key || r.resource?.kind!==p.kind || !rfqId(r.resource.id) ||
       (p.existingId && rfqId(p.existingId)!==rfqId(r.resource.id))) return false
   if (r.outcome==='REJECTED') return r.errorCode==='RFQ_APPROVAL_REJECTED' &&
     ((p.action==='issue' && r.effect==='ISSUE_REJECTED') || (p.action==='approval.submit' && r.effect==='DECISION_REJECTED') ||
      (p.action==='price.publish' && r.effect==='PRICE_REJECTED'))
-  return ['ACCEPTED','SUCCEEDED'].includes(r.outcome) && p.effects.includes(r.effect)
+  if (p.action === 'conversion.submit') {
+    // 会话里已有的原命令也按当前组回执合同核验。
+    const group = /^groups\/([^/]+)\/submit$/.exec(p.path)?.[1]
+    return rfqId(group) === rfqId(r.resource.id) && rfqGroupReceiptOutcomes[r.effect] === r.outcome
+  }
+  return r.outcome === 'SUCCEEDED' && p.effects.includes(r.effect)
 }
 async function perform(p: RfqPending, original: boolean) {
   if (!current(p) || busy.has(p.key)) return

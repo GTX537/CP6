@@ -127,4 +127,22 @@ public class RfqCommercialBasisTests
         Assert.Equal(id, RfqCommercialWire.Id(id.ToString("D")));
         Assert.Throws<OrderPriceCorrectionException>(() => RfqCommercialWire.Id(id.ToString("B").ToUpperInvariant()));
     }
+
+    [Fact]
+    public void WP07_03_R1_canonical_business_sets_are_order_independent_and_tiers_keep_their_order()
+    {
+        var row = Line("10");
+        var secondCharge = row.Terms.Charges[0] with { EconomicTermKey = "另一费用", OccurrenceKey = "OTHER" };
+        var tiers = new RfqTier[] { new(null, "0", "10", "12"), new(null, "10", null, "10") };
+        var terms = row.Terms with { Tiers = tiers, Charges = [row.Terms.Charges[0], secondCharge] };
+        var suppliers = new RfqInvited[] { new("V1", "R2", "MANUAL"), new("V2", "R1", "ADAPTER") };
+        var pins = new RfqSourceOriginal[] { new("RECIPIENT", "R2", "1"), new("RECIPIENT", "R1", "1") };
+        byte[] Canonical(RfqTerms commercial, RfqInvited[] invited, RfqSourceOriginal[] sources) =>
+            RfqCommercialWire.Canonical(new { terms = commercial, suppliers = invited, sources });
+
+        var expected = Canonical(terms, suppliers, pins);
+        Assert.Equal(expected, Canonical(terms with { Charges = [.. terms.Charges.Reverse()] },
+            [.. suppliers.Reverse()], [.. pins.Reverse()]));
+        Assert.NotEqual(expected, Canonical(terms with { Tiers = [.. tiers.Reverse()] }, suppliers, pins));
+    }
 }

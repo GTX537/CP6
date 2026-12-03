@@ -1,5 +1,5 @@
 import type { RfqDetail, RfqOptions } from '@/api/pur/rfqRevisions'
-import type { RfqEdit } from '@/auth/rfqRecovery'
+import { rfqGroupReceiptOutcomes, type RfqEdit } from '@/auth/rfqRecovery'
 
 export const rfqKinds: Record<string, [string,string]> = {
   RFQ_REVISION:['询价修订','rfq-revisions'], QUOTE_VERSION:['供应报价','quote-versions'],
@@ -31,10 +31,10 @@ type Row = Record<string,unknown>
 const asRows = (v: unknown): Row[] => Array.isArray(v) ? v : []
 export function rfqForms(options: RfqOptions, doc?: RfqDetail): RfqForm[] {
   const forms: RfqForm[] = []
-  function add(label:string,access:string,kind:string,effect:string,path:string,data:Row, method:RfqEdit['method']='POST',same=false) {
+  function add(label:string,access:string,kind:string,effect:string | string[],path:string,data:Row, method:RfqEdit['method']='POST',same=false) {
     const inquiry = ['create','draft.edit','revision.create','issue'].includes(access)
     if (!options.capabilities.includes('pur-rfq:'+access) || !(inquiry ? options.canWriteInquiry : options.canWriteCommercial)) return
-    forms.push({label,access,kind,effects:[effect],path,data,method,existingId:same ? doc?.id : undefined})
+    forms.push({label,access,kind,effects:typeof effect === 'string' ? [effect] : effect,path,data,method,existingId:same ? doc?.id : undefined})
   }
   const now = new Date().toISOString()
   if (!doc) {
@@ -106,7 +106,7 @@ export function rfqForms(options: RfqOptions, doc?: RfqDetail): RfqForm[] {
     else if (!has('RELEASED')) add('发布冻结依据','basis.release',doc.kind,'BASIS_RELEASED','bases/'+id+'/release',
       {expectedVersion:version,expectedContentHash:frozen.contentHash},'POST',true)
     else for (const group of asRows((frozen.basis as Row)?.groups)) {
-      add('提交采购组 '+String(group.groupId),'conversion.submit','GROUP_CLAIM','GROUP_INTENT_RECORDED','groups/'+String(group.groupId)+'/submit',
+      add('提交采购组 '+String(group.groupId),'conversion.submit','GROUP_CLAIM',Object.keys(rfqGroupReceiptOutcomes),'groups/'+String(group.groupId)+'/submit',
         {basisId:id,expectedVersion:group.version,expectedBasisVersion:version,expectedManifestHash:group.manifestHash})
     }
   }

@@ -238,7 +238,7 @@ public sealed partial class RfqRevisionOwner
         if (doc.Kind == "RFQ_REVISION")
         {
             var updated = await InspectDraft(a, site, Parse<RfqDraft>(next), Data<RfqDraft>(doc), ct);
-            content = Canonical(new RfqContent<RfqDraft>(updated.Draft, updated.Sources.Distinct().ToArray()));
+            content = CanonicalContent(updated.Draft, updated.Sources);
         }
         else
         {
@@ -248,7 +248,7 @@ public sealed partial class RfqRevisionOwner
             if (doc.Predecessor.HasValue) Require(updated.SupplierQuoteNo == original.SupplierQuoteNo &&
                 (updated.SupplierQuoteNo != null || (updated.ReplacementVoucherRef?.Owner, updated.ReplacementVoucherRef?.Id) ==
                 (original.ReplacementVoucherRef?.Owner, original.ReplacementVoucherRef?.Id)), "RFQ_QUOTE_IDENTITY_IMMUTABLE", 409);
-            content = Canonical(new RfqContent<RfqQuoteInput>(updated, sources.Distinct().ToArray()));
+            content = CanonicalContent(updated, sources);
         }
         var token = Token();
         await db.Database.ExecuteSqlInterpolatedAsync($"""

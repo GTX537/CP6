@@ -69,6 +69,49 @@ it('丢失回包只查原键，未命中仍保留；恢复返回的 UUID 按值�
   await button(p,'recover').trigger('click');await flushPromises();expect(rfqPending.value).toHaveLength(0)
   expect(api.send).toHaveBeenCalledTimes(1);expect(rfqId('{'+id.toUpperCase()+'}')).toBe(id)
 })
+it.each(['提交回复','按原键查询','首次提交'])('采购组在%s接收合法回执后清除未知状态',async (delivery)=>{
+  const groupId = crypto.randomUUID()
+  const basis = {...row,kind:'BASIS'}
+  api.options.mockResolvedValue({actorKey:id,sites:[{siteKey:'S1',legalEntityKey:'LE',evidenceMode:'SIMULATED'}],
+    capabilities:['pur-rfq:conversion.submit','pur-rfq:create'],canWriteInquiry:true,canWriteCommercial:true,canReadCommercial:true})
+  api.records.mockResolvedValue({items:[basis]})
+  api.detail.mockResolvedValue({...basis,data:{},states:[
+    {state:'FROZEN',data:{contentHash:'冻结摘要',basis:{groups:[{groupId,version:'组版本',manifestHash:'组摘要'}]}}},
+    {state:'RELEASED',data:{}},
+  ]})
+  const p = panel()
+  await show(p)
+  await p.get('tbody button').trigger('click')
+  await flushPromises()
+  await p.findAll('button').find(b=>b.text()==='提交采购组 '+groupId)!.trigger('click')
+  const response = deferred<RfqReceipt>()
+  api.send.mockReturnValue(response.promise)
+  await p.get('form').trigger('submit')
+  await flushPromises()
+  const pending = rfqPending.value[0]!
+  expect(pending.state).toBe('UNKNOWN')
+  expect(api.send).toHaveBeenCalledWith('POST','groups/'+groupId+'/submit',pending.key,pending.raw)
+  const alias: RfqReceipt = {...result(pending.key),effect:'ORIGINAL_RESULT_RETURNED',
+    resource:{...result(pending.key).resource!,kind:'GROUP_CLAIM',id:groupId.toUpperCase()}}
+
+  if (delivery === '按原键查询') {
+    response.reject(new Error('RFQ_OUTCOME_UNKNOWN'))
+    await flushPromises()
+    api.original.mockResolvedValueOnce({...alias,resource:{...alias.resource!,id:crypto.randomUUID()}}).mockResolvedValueOnce(alias)
+    await button(p,'recover').trigger('click')
+    await flushPromises()
+    expect(rfqPending.value[0]).toEqual(pending)
+    await button(p,'recover').trigger('click')
+    expect(api.original.mock.calls).toEqual([[pending.key],[pending.key]])
+  } else if (delivery === '首次提交') response.resolve({...alias,outcome:'ACCEPTED',effect:'GROUP_INTENT_RECORDED'})
+  else response.resolve(alias)
+
+  await flushPromises()
+  expect(rfqPending.value).toHaveLength(0)
+  expect(api.send).toHaveBeenCalledTimes(1)
+  await draft(p)
+  expect(button(p,'submit').attributes('disabled')).toBeUndefined()
+})
 it.each(['编辑字段','取消编辑','新建询价','刷新列表','切换对象','折叠面板'])('已确认回滚后，%s 通过统一草稿入口使旧提交键失效',async(action)=>{
   const p=panel();await show(p);await draft(p)
   api.send.mockRejectedValue({response:{status:503,data:{code:'TECHNICAL_RETRY'}}})

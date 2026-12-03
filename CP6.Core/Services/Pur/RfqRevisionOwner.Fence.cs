@@ -58,40 +58,51 @@ public sealed partial class RfqRevisionOwner
 
     internal Task<RfqReply> Fence(Guid original, Guid key, byte[] raw, CancellationToken ct) => Run(true, async (a, t) =>
     {
-        if (!a.Can("command.fence") || !a.Can("command.read") || !a.Fields.Fields["Result"].CanRead) throw Missing();
+        if (!a.Can("command.read") || !a.Fields.Fields["Result"].CanRead) throw Missing();
+        Require(key != original, "RFQ_INVALID_INPUT", 400);
+        var path = $"/api/pur/rfq/v1/commands/{original:D}/fence-unobserved";
+        var bytes = CommandInput("POST", path, raw);
+        var journal = new MainOwnerOperationJournalV1(db);
+        var saved = await FindFence(original, t);
+        if (saved != null)
+        {
+            await ReadFence(a, saved, t);
+            if (saved.Original == original && saved.Fence == key)
+            {
+                var entry = await journal.Read(JournalPrefix + "fence", key, t);
+                Require(entry != null && entry.Actor == saved.Actor && entry.Contract == Contract, "RFQ_HISTORY_UNPROVEN", 503);
+                Require(MainOwnerOperationJournalV1.Matches(entry!, bytes), "RFQ_COMMAND_CONTENT_CONFLICT", 409);
+                return new RfqReply(200, saved.Response);
+            }
+        }
+
+        // 任一键占用时，先核该记录的普通读权，再返回原命令已存在或键冲突。
+        var occupiedFence = await FindFence(key, t);
+        if (occupiedFence != null && occupiedFence.Fence != saved?.Fence) await ReadFence(a, occupiedFence, t);
+        var occupiedCommand = await FindCommand(key, t);
+        if (occupiedCommand != null) await Replay(a, key, occupiedCommand, null, t);
+        var committed = await FindCommand(original, t);
+        if (committed != null) await Replay(a, original, committed, null, t);
+        if (saved != null || occupiedFence != null || occupiedCommand != null) throw Error("RFQ_COMMAND_CONTENT_CONFLICT", 409);
+        if (committed != null) throw Error("RFQ_COMMAND_ALREADY_OBSERVED", 409);
+
+        if (!a.Can("command.fence")) throw Missing();
         ValidateCommand(raw);
         var input = Parse<LocalFenceRequest>(raw);
         var route = FenceRoute(input);
         if (!a.Can(route.Action)) throw Missing();
-        Require(key != original, "RFQ_INVALID_INPUT", 400);
-        foreach (var id in new[] { original, key }.Order())
-            Require(await db.Database.SqlQuery<bool>($"""
-                SELECT pg_try_advisory_xact_lock(hashtextextended({$"cp6-rfq/{Tenant:D}/command/{id:D}"},0)) AS "Value"
-                """).SingleAsync(t), "RFQ_COMMAND_BUSY", 409);
-        var path = $"/api/pur/rfq/v1/commands/{original:D}/fence-unobserved";
-        var bytes = CommandInput("POST", path, raw);
-        var journal = new MainOwnerOperationJournalV1(db);
-        if (await FindFence(original, t) is { } saved)
-        {
-            await ReadFence(a, saved, t);
-            var entry = await journal.Read(JournalPrefix + "fence", key, t);
-            Require(saved.Original == original && saved.Fence == key && entry != null && MainOwnerOperationJournalV1.Matches(entry, bytes),
-                "RFQ_COMMAND_CONTENT_CONFLICT", 409);
-            return new RfqReply(200, saved.Response);
-        }
-        if (await FindCommand(original, t) is { } committed)
-        {
-            await Replay(a, original, committed, null, t);
-            throw Error("RFQ_COMMAND_ALREADY_OBSERVED", 409);
-        }
-        if (await FindCommand(key, t) != null || await FindFence(key, t) != null) throw Error("RFQ_COMMAND_CONTENT_CONFLICT", 409);
         var sites = a.Sites;
         if (route.Resource is { } rid)
         {
             var doc = await Readable(a, rid, route.Kind, t);
             sites = [a.Site(doc.Site)];
         }
-        var scope = Canonical(sites.Select(s => new FenceSite(s.Legal, s.Site)).ToArray());
+        foreach (var id in new[] { original, key }.Order())
+            Require(await db.Database.SqlQuery<bool>($"""
+                SELECT pg_try_advisory_xact_lock(hashtextextended({$"cp6-rfq/{Tenant:D}/command/{id:D}"},0)) AS "Value"
+                """).SingleAsync(t), "RFQ_COMMAND_BUSY", 409);
+        var scope = Canonical(sites.OrderBy(s => s.Legal, StringComparer.Ordinal).ThenBy(s => s.Site, StringComparer.Ordinal)
+            .Select(s => new FenceSite(s.Legal, s.Site)).ToArray());
         var result = JsonSerializer.SerializeToUtf8Bytes(new
         {
             commandId = original,

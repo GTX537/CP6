@@ -186,7 +186,7 @@ public sealed partial class RfqRevisionOwner
         var prior = await States(doc.Id, ct);
         Require(prior.All(p => p.State != state), "RFQ_STATE_CONFLICT", 409);
         var token = Token();
-        var bytes = Canonical(new RfqContent<object>(body, sources));
+        var bytes = CanonicalContent(body, sources);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_rfq_v1.states(tenant_id,record_id,state,token,position,body)
             VALUES({Tenant},{doc.Id},{state},{token},{prior.Length + 1},{bytes})
@@ -206,8 +206,7 @@ public sealed partial class RfqRevisionOwner
             Require(prior.Kind == kind && prior.Root == root && prior.Family == family &&
                 !await Docs().AnyAsync(x => x.Predecessor == prior.Id, ct), "RFQ_VERSION_CONFLICT", 409);
         var token = Token();
-        var content = Canonical(new RfqContent<T>(data, sources.Distinct().OrderBy(s => s.Kind, StringComparer.Ordinal)
-            .ThenBy(s => s.Key, StringComparer.Ordinal).ThenBy(s => s.Version, StringComparer.Ordinal).ToArray()));
+        var content = CanonicalContent(data, sources);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_rfq_v1.records(tenant_id,id,rfq_id,kind,family,revision,predecessor,token,creator,raw_body,content)
               VALUES({Tenant},{id},{root},{kind},{family},{next},{prior?.Id},{token},{a.Actor.UserId},{raw},{content})

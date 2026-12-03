@@ -155,6 +155,11 @@ public sealed class RfqRevisionOwner : Migration
           END LOOP;
           REVOKE ALL ON ALL TABLES IN SCHEMA cp6_rfq_v1 FROM PUBLIC;
           REVOKE ALL ON FUNCTION cp6_rfq_v1.managed(uuid,text,boolean) FROM PUBLIC;
+          -- 清理安装角色的默认授权已经复制到本次新建 schema 的直接 ACL。
+          FOR grant_entry IN SELECT DISTINCT p.rolname FROM pg_namespace s CROSS JOIN LATERAL aclexplode(s.nspacl) x
+                 JOIN pg_roles p ON p.oid=x.grantee WHERE s.oid='cp6_rfq_v1'::regnamespace AND x.grantee<>s.nspowner LOOP
+            EXECUTE format('REVOKE ALL ON SCHEMA cp6_rfq_v1 FROM %I',grant_entry.rolname);
+          END LOOP;
           FOR grant_entry IN SELECT DISTINCT c.relname,p.rolname FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x
                  JOIN pg_roles p ON p.oid=x.grantee WHERE c.relnamespace='cp6_rfq_v1'::regnamespace AND x.grantee<>c.relowner LOOP
             EXECUTE format('REVOKE ALL ON cp6_rfq_v1.%I FROM %I',grant_entry.relname,grant_entry.rolname);
@@ -166,14 +171,24 @@ public sealed class RfqRevisionOwner : Migration
           FOR direct_role IN WITH direct_acl AS (
             SELECT x.grantee,array_agg(c.oid) FILTER(WHERE x.privilege_type='SELECT') AS reads,
               array_agg(c.oid) FILTER(WHERE x.privilege_type='INSERT') AS writes
-            FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x WHERE x.grantee<>0 GROUP BY x.grantee)
-            SELECT role.rolname, a.reads, a.writes FROM direct_acl a JOIN pg_roles role ON role.oid=a.grantee
+            FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x WHERE x.grantee<>0 GROUP BY x.grantee
+          ), namespace_usage AS (
+            SELECT s.oid AS namespace_id,x.grantee FROM pg_namespace s
+            CROSS JOIN LATERAL aclexplode(coalesce(s.nspacl,acldefault('n',s.nspowner))) x
+            WHERE s.oid IN ('public'::regnamespace,'cp6_main_owner_v1'::regnamespace) AND x.privilege_type='USAGE'
+          )
+            SELECT role.rolname, a.reads, a.writes,
+              EXISTS(SELECT FROM namespace_usage n WHERE n.namespace_id='cp6_main_owner_v1'::regnamespace
+                AND n.grantee=role.oid) AS journal_usage
+            FROM direct_acl a JOIN pg_roles role ON role.oid=a.grantee
             WHERE 'public."Pur_Rfq"'::regclass=ANY(a.reads) AND role.oid<>current_user::regrole
+              AND EXISTS(SELECT FROM namespace_usage n WHERE n.namespace_id='public'::regnamespace AND n.grantee IN (0,role.oid))
           LOOP
             EXECUTE format('GRANT USAGE ON SCHEMA cp6_rfq_v1 TO %I',direct_role.rolname);
             EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_rfq_v1.managed(uuid,text,boolean) TO %I',direct_role.rolname);
             EXECUTE format('GRANT SELECT ON cp6_rfq_v1.rfqs TO %I',direct_role.rolname);
-            IF ARRAY['public."Pur_RfqLine"'::regclass,'public."Pur_RfqQuote"'::regclass,'public."Pur_RfqSupplier"'::regclass,
+            IF direct_role.journal_usage AND
+               ARRAY['public."Pur_RfqLine"'::regclass,'public."Pur_RfqQuote"'::regclass,'public."Pur_RfqSupplier"'::regclass,
                      'cp6_main_owner_v1.operations'::regclass]::oid[] <@ direct_role.reads THEN
               -- 这些表包含跨原件快照、采购选择、当前授权或原命令事实，必须同时持有完整业务与命令原件。
               EXECUTE format('GRANT SELECT ON cp6_rfq_v1.site_access,cp6_rfq_v1.source_versions,cp6_rfq_v1.source_readers,

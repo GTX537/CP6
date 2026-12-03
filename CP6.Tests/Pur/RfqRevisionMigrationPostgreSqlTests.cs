@@ -31,24 +31,51 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var before = await Originals();
         Assert.Equal(4, before.Length);
         var suffix = Guid.NewGuid().ToString("N")[..10];
-        var business = "rfq_b_" + suffix; var member = "rfq_m_" + suffix; var catalog = "rfq_c_" + suffix;
+        var business = "rfq_b_" + suffix;
+        var member = "rfq_m_" + suffix;
+        var catalog = "rfq_c_" + suffix;
+        var journalWithoutUsage = "rfq_j_" + suffix;
         await using var con = await server.LocalCluster.OpenOwnerAsync(database);
         async Task Sql(string text) { await using var cfg = new NpgsqlCommand(text, con); await cfg.ExecuteNonQueryAsync(); }
         async Task<bool> Check(string text) { await using var q = new NpgsqlCommand(text, con); return (bool)(await q.ExecuteScalarAsync())!; }
         await Sql($"""
             CREATE ROLE {business} NOLOGIN; CREATE ROLE {member} LOGIN; CREATE ROLE {catalog} NOLOGIN;
+            CREATE ROLE {journalWithoutUsage} NOLOGIN;
             GRANT {business} TO {member};
             GRANT USAGE ON SCHEMA cp6_main_owner_v1 TO {business};
             GRANT SELECT,INSERT ON public."Pur_Rfq",public."Pur_RfqLine",public."Pur_RfqQuote",public."Pur_RfqSupplier",
-                cp6_main_owner_v1.operations TO {business};
+                cp6_main_owner_v1.operations TO {business},{journalWithoutUsage};
             GRANT SELECT ON public."Pur_Rfq",public."Pur_RfqLine" TO {catalog};
             ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO {member};
             ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO {member};
+            ALTER DEFAULT PRIVILEGES GRANT USAGE,CREATE ON SCHEMAS TO PUBLIC,{member};
             """);
+        Assert.True(await Check($"""
+            SELECT has_table_privilege('{journalWithoutUsage}','cp6_main_owner_v1.operations','SELECT')
+              AND NOT has_schema_privilege('{journalWithoutUsage}','cp6_main_owner_v1','USAGE')
+            """));
+        const string globalDefaults = """
+            SELECT coalesce(string_agg(defaclobjtype::text||':'||defaclacl::text, ',' ORDER BY defaclobjtype), '') AS "Value"
+            FROM pg_default_acl WHERE defaclnamespace=0 AND defaclrole=current_user::regrole
+            """;
+        var beforeDefaults = await h.Db.Database.SqlQueryRaw<string>(globalDefaults).SingleAsync();
         await h.Db.GetService<IMigrator>().MigrateAsync();
         var after = await Originals();
         Assert.Equal(before, after);
         Console.WriteLine("迁移旧原件摘要 " + System.Text.Json.JsonSerializer.Serialize(new { before, after }));
+        Assert.Equal(beforeDefaults, await h.Db.Database.SqlQueryRaw<string>(globalDefaults).SingleAsync());
+        Assert.True(await Check($"""
+            SELECT NOT EXISTS(SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) x
+              WHERE n.oid='cp6_rfq_v1'::regnamespace AND x.grantee IN (0,'{member}'::regrole))
+              AND NOT EXISTS(SELECT FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) x
+              WHERE d.defaclnamespace='cp6_rfq_v1'::regnamespace AND x.grantee IN (0,'{member}'::regrole))
+            """), "RFQ schema 和本地默认 ACL 不应直接授权给 PUBLIC 或纯成员");
+        Assert.True(await Check($"""
+            SELECT has_table_privilege('{journalWithoutUsage}','cp6_rfq_v1.rfqs','SELECT')
+              AND NOT has_table_privilege('{journalWithoutUsage}','cp6_rfq_v1.commands','SELECT')
+              AND NOT has_table_privilege('{journalWithoutUsage}','cp6_rfq_v1.local_fences','SELECT')
+              AND NOT has_table_privilege('{journalWithoutUsage}','cp6_rfq_v1.po_requests','INSERT')
+            """), "原 journal 只有表 ACL 的角色只承接询价单头权限");
         Assert.True(await Check($"""
             SELECT NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x
               WHERE c.relnamespace='cp6_rfq_v1'::regnamespace AND x.grantee IN (0,'{member}'::regrole))
@@ -59,11 +86,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
               AND NOT has_table_privilege('{member}','cp6_rfq_v1.source_versions','INSERT')
             """));
         await Sql($"SET ROLE {member}");
-        Assert.True(await Check("""SELECT has_table_privilege('cp6_rfq_v1.commands','SELECT') AND has_table_privilege('cp6_rfq_v1.commands','INSERT') AND NOT cp6_rfq_v1.managed(gen_random_uuid(),'旧号',false)"""));
+        Assert.True(await Check("""SELECT has_schema_privilege('cp6_rfq_v1','USAGE') AND has_table_privilege('cp6_rfq_v1.commands','SELECT') AND has_table_privilege('cp6_rfq_v1.commands','INSERT') AND NOT cp6_rfq_v1.managed(gen_random_uuid(),'旧号',false)"""));
         await Sql("INSERT INTO cp6_rfq_v1.rfqs(tenant_id,id,number,creator,legal,site,purpose) VALUES(gen_random_uuid(),gen_random_uuid(),'ROLE-PROBE',gen_random_uuid(),'TEST','TEST','MARKET')");
         await Sql($"RESET ROLE; REVOKE {business} FROM {member}");
         Assert.True(await Check($"""
-            SELECT NOT has_table_privilege('{member}','cp6_rfq_v1.commands','SELECT')
+            SELECT NOT has_schema_privilege('{member}','cp6_rfq_v1','USAGE')
+              AND NOT has_table_privilege('{member}','cp6_rfq_v1.commands','SELECT')
               AND NOT has_table_privilege('{member}','cp6_rfq_v1.po_requests','INSERT')
               AND NOT has_function_privilege('{member}','cp6_rfq_v1.managed(uuid,text,boolean)','EXECUTE')
             """));
