@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-01 仓库库位身份、typed capacity与初始化隔离](../development/evidence/WP10-01/DELIVERY.md)（DONE），核对时间 `2026-12-03T06:32:48.398623+00:00`。
+- [WP07-03 RFQ修订、供应报价与选定依据](../development/evidence/WP07-03/DELIVERY.md)（DONE），核对时间 `2026-12-03T10:18:23.044478+00:00`。
 
 ### 已关闭目标
 
