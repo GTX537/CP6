@@ -22,6 +22,24 @@ async function save() {
   for (const [label, value] of [['库位编码', 'ZONE'], ['库位名称', 'Private name'], ['层级', '1'], ['父节点', 'root']]) await view!.get(`[aria-label="${label}"]`).setValue(value)
   await view!.get('form').trigger('submit'); await flushPromises()
 }
+// 两个组件同时挂载，localStorage 始终共享；复制页签时仅复制一次 sessionStorage。
+async function duplicateTab() {
+  const a = view!, native = sessionStorage
+  const bStorage: Storage = Object.create({
+    getItem(this: Storage, key: string) { return Object.hasOwn(this, key) ? this[key] : null },
+    setItem(this: Storage, key: string, value: string) { this[key] = String(value) },
+    removeItem(this: Storage, key: string) { delete this[key] },
+  })
+  for (const key of Object.keys(native)) bStorage.setItem(key, native.getItem(key)!)
+  vi.stubGlobal('sessionStorage', bStorage)
+  await render()
+  const b = view!
+  return {
+    a() { vi.stubGlobal('sessionStorage', native); view = a },
+    b() { vi.stubGlobal('sessionStorage', bStorage); view = b },
+    close() { b.unmount(); vi.unstubAllGlobals(); view = a },
+  }
+}
 const result = (operationId: string) => ({ operationId, warehouseId: scope.warehouseId, locationId: id(6), siteId: id(4), businessRevision: '1', hierarchyRevision: '8', etag: '"AAAAAAAAAAE="', effect: 'CREATED_QUARANTINED_DRAFT' })
 beforeEach(() => {
   vi.resetAllMocks(); localStorage.clear(); sessionStorage.clear(); mock.authenticated = true; localStorage.setItem(AUTH_EPOCH, 'session'); mock.route = reactive({ params: { id: scope.warehouseId } })
@@ -119,6 +137,120 @@ describe('quarantined location drafts', () => {
     const next = mock.create.mock.calls[1]![1] as LocationDraftCommand
     expect(next.operationId).not.toBe(original.operationId)
     expect(next).toEqual({ ...original, operationId: next.operationId })
+  })
+  it.each([403, 404])('A 预检 %s 后重新载入并用新键保存，B 确认丢失的原键仍可查询', async status => {
+    mock.create.mockRejectedValueOnce(rollback)
+    await render(); await save()
+    const original = mock.create.mock.calls[0]![1] as LocationDraftCommand, key = locationDraftKey(scope)
+    const tabs = await duplicateTab()
+    try {
+      tabs.a()
+      mock.scope.mockRejectedValueOnce({ response: { status } })
+      await view!.get('form').trigger('submit'); await flushPromises()
+      expect(view!.find('form').exists()).toBe(false)
+      expect(mock.create).toHaveBeenCalledTimes(1)
+
+      tabs.b()
+      mock.create.mockRejectedValueOnce(new Error('B 提交确认丢失'))
+      await view!.get('form').trigger('submit'); await flushPromises()
+      expect(mock.create.mock.calls[1]![1]).toEqual(original)
+      const bBody = sessionStorage.getItem(key)
+      expect(JSON.parse(bBody!)).toMatchObject({ command: original, retryable: false })
+
+      tabs.a()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ command: original, retryable: true })
+      await click('重新载入')
+      expect(localStorage.getItem(key)).toBe(original.operationId)
+      expect(sessionStorage.getItem(key)).toBeNull()
+      expect(view!.get('[aria-label="库位编码"]').element).toHaveProperty('value', '')
+      mock.create.mockRejectedValueOnce(new Error('A 新稿提交确认丢失'))
+      await save()
+      const fresh = mock.create.mock.calls[2]![1] as LocationDraftCommand
+      expect(fresh.operationId).not.toBe(original.operationId)
+      expect(pendingLocationDraft(scope)).toBe(fresh.operationId)
+
+      tabs.b()
+      expect(sessionStorage.getItem(key)).toBe(bBody)
+      mock.operation.mockResolvedValueOnce(ok({ operationId: original.operationId, warehouseId: scope.warehouseId, state: 'UNKNOWN' }))
+      await click('查询原操作')
+      expect(mock.operation).toHaveBeenCalledExactlyOnceWith(scope.warehouseId, original.operationId, false)
+      expect(pendingLocationDraft(scope)).toBe(original.operationId)
+      mock.operation.mockResolvedValueOnce(ok({ operationId: original.operationId, warehouseId: scope.warehouseId,
+        state: 'COMMITTED', result: result(original.operationId) }))
+      await click('查询原操作')
+      expect(localStorage.getItem(key)).toBeNull()
+
+      tabs.a()
+      expect(pendingLocationDraft(scope)).toBe(fresh.operationId)
+      mock.operation.mockResolvedValueOnce(ok({ operationId: fresh.operationId, warehouseId: scope.warehouseId, state: 'CLOSED' }))
+      await click('关闭未提交原操作')
+      expect(mock.operation).toHaveBeenLastCalledWith(scope.warehouseId, fresh.operationId, true)
+      expect(pendingLocationDraft(scope)).toBeNull()
+      expect(mock.create).toHaveBeenCalledTimes(3)
+    } finally { tabs.close() }
+  })
+  it.each([false, true])('复制后 B 是否再次确认回滚（%s），A 重载只作废自己那一代', async retryInB => {
+    mock.create.mockRejectedValueOnce(rollback)
+    await render(); await save()
+    const original = mock.create.mock.calls[0]![1] as LocationDraftCommand, key = locationDraftKey(scope)
+    const tabs = await duplicateTab()
+    try {
+      if (retryInB) {
+        mock.create.mockRejectedValueOnce(rollback)
+        await view!.get('form').trigger('submit'); await flushPromises()
+        expect(mock.create.mock.calls[1]![1]).toEqual(original)
+      }
+      tabs.a()
+      await click('重新载入')
+      expect(sessionStorage.getItem(key)).toBeNull()
+      expect(localStorage.getItem(key)).toBe(retryInB ? original.operationId : null)
+      await save()
+      expect(mock.create.mock.lastCall![1].operationId).not.toBe(original.operationId)
+      tabs.b()
+      expect(pendingLocationDraft(scope)).toBe(retryInB ? original.operationId : null)
+      if (retryInB) {
+        await view!.get('form').trigger('submit'); await flushPromises()
+        expect(mock.create.mock.lastCall![1]).toEqual(original)
+      }
+    } finally { tabs.close() }
+  })
+  it('旧页签只有回滚正文且共享定位器无代次时保留原键并只查询', async () => {
+    mock.create.mockRejectedValueOnce(rollback)
+    await render(); await save()
+    const key = locationDraftKey(scope), original = mock.create.mock.calls[0]![1] as LocationDraftCommand
+    const saved = JSON.parse(sessionStorage.getItem(key)!)
+    delete saved.attempt
+    sessionStorage.setItem(key, JSON.stringify(saved))
+    localStorage.removeItem(key + ':attempt')
+    mock.operation.mockRejectedValueOnce({ response: { status: 404 } })
+    await click('重新载入')
+    expect(mock.operation).toHaveBeenCalledExactlyOnceWith(scope.warehouseId, original.operationId, false)
+    expect(pendingLocationDraft(scope)).toBe(original.operationId)
+    expect(view!.find('form').exists()).toBe(false)
+    expect(mock.create).toHaveBeenCalledTimes(1)
+  })
+  it('其他页签关闭原操作后确认丢失，创建时的回滚代次不能清除待查原键', async () => {
+    mock.create.mockRejectedValueOnce(rollback)
+    await render(); await save()
+    const original = mock.create.mock.calls[0]![1] as LocationDraftCommand, key = locationDraftKey(scope)
+    const tabs = await duplicateTab()
+    try {
+      sessionStorage.removeItem(key)
+      mock.operation.mockRejectedValueOnce({ response: { status: 404 } })
+      await click('重新载入')
+      mock.operation.mockRejectedValueOnce(new Error('关闭确认丢失'))
+      await click('关闭未提交原操作')
+      expect(mock.operation).toHaveBeenLastCalledWith(scope.warehouseId, original.operationId, true)
+      tabs.a()
+      await click('重新载入')
+      expect(localStorage.getItem(key)).toBe(original.operationId)
+      tabs.b()
+      mock.operation.mockResolvedValueOnce(ok({ operationId: original.operationId, warehouseId: scope.warehouseId, state: 'CLOSED' }))
+      await click('查询原操作')
+      expect(mock.operation).toHaveBeenLastCalledWith(scope.warehouseId, original.operationId, false)
+      expect(pendingLocationDraft(scope)).toBeNull()
+      expect(mock.create).toHaveBeenCalledTimes(1)
+    } finally { tabs.close() }
   })
   it('手动重新载入时按原键查询 UNKNOWN，并保留原正文直到找回回执', async () => {
     mock.create.mockRejectedValueOnce(new Error('模拟提交确认丢失'))

@@ -59,16 +59,25 @@ function belongsToIdentity(record: unknown, stamp: string): boolean {
   return !!record && typeof record === 'object' && 'stamp' in record && record.stamp === stamp
 }
 
+// 调用方在仓库锁中清理，旧页签排队后必须重新读取当前登录。
+export function pruneLocationDraftOwner(key: string, identityChanged = false): void {
+  const owner = localStorage.getItem(key + ':identity')
+  if (owner === identityStamp() || owner === null && !identityChanged) return
+  localStorage.removeItem(key)
+  localStorage.removeItem(key + ':attempt')
+  localStorage.removeItem(key + ':identity')
+}
+
 export function clearOtherLocationDraftIdentities(stamp = identityStamp(), identityChanged = false): void {
-  const suffix = ':identity'
-  for (const entry of Object.keys(localStorage)) {
-    if (!entry.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX)) continue
-    const key = entry.endsWith(suffix) ? entry.slice(0, -suffix.length) : entry
-    const owner = localStorage.getItem(key + suffix)
-    // 仍在本次登录中时保留旧版只有 UUID 的定位器，身份切换时清除无法归属的旧记录。
+  const keys = new Set(Object.keys(localStorage).filter(key => key.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX))
+    .map(key => key.replace(/:(identity|attempt)$/, '')))
+  for (const key of keys) {
+    const owner = localStorage.getItem(key + ':identity')
     if (owner === stamp || owner === null && !identityChanged) continue
-    localStorage.removeItem(key)
-    localStorage.removeItem(key + suffix)
+    const prune = () => pruneLocationDraftOwner(key, identityChanged)
+    const warehouseKey = key.split(':draft:')[0]!
+    if (navigator.locks?.request) void navigator.locks.request(warehouseKey, { mode: 'exclusive' }, prune)
+    else prune()
   }
   for (const key of Object.keys(sessionStorage)) {
     if (key.startsWith(LOCATION_DRAFT_RECOVERY_PREFIX) && !belongsToIdentity(readRecoveryRecord(key), stamp))

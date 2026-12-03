@@ -26,7 +26,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { locationDraftApi as api, type LocationDraftContext, type LocationDraftScope, type LocationDraftView } from '@/api/wms/locationDraft'
-import { createLocationDraft, recoverLocationDraft, pendingLocationDraft, locationDraftKey, retryableLocationDraft, replaceLocationDraft, locationId, StaleLocationDraftResponse } from '@/auth/locationDraftRecovery'
+import { createLocationDraft, recoverLocationDraft, locationDraftIntent, requireLocationDraftIntent, locationDraftKey, retryableLocationDraft, replaceLocationDraft, locationId, StaleLocationDraftResponse } from '@/auth/locationDraftRecovery'
 import i18n from '@/i18n'
 import { tOr } from '@/i18n/tOr'
 import { transferResponse as value } from '@/auth/transferEnvironmentRecovery'
@@ -41,19 +41,21 @@ const department = ref(''), code = ref(''), name = ref(''), level = ref(''), par
 const rootAllowed = computed(() => context.value?.policy.original.rootLevels.includes(Number(level.value)) ?? false)
 const parents = computed(() => rows.value.filter(r => context.value?.policy.original.edges.some(e => e.parentLevel === r.level && e.childLevel === Number(level.value))))
 watch(level, () => { parent.value = 'unset' }, { flush: 'sync' })
-let live = true, generation = 0
+let live = true, generation = 0, recoveryKey = ''
 function draft() {
   return { locationCode: code.value, locationName: name.value || null, departmentId: department.value || null,
     parentLocationId: parent.value === 'root' || parent.value === 'unset' ? null : parent.value, locationLevel: Number(level.value) }
 }
-function edited() {
+async function edited() {
   if (!scope.value || !retryable.value) return
-  replaceLocationDraft(scope.value, draft())
+  await replaceLocationDraft(scope.value, draft())
   syncPending()
 }
 function syncPending() {
-  if (!scope.value) { pending.value = null; retryable.value = false; return }
-  pending.value = pendingLocationDraft(scope.value)
+  if (!scope.value) { recoveryKey = ''; pending.value = null; retryable.value = false; return }
+  const current = locationDraftIntent(scope.value)
+  recoveryKey = current.key
+  pending.value = current.id
   retryable.value = !!retryableLocationDraft(scope.value)
 }
 function fields() { department.value = ''; code.value = ''; name.value = ''; level.value = ''; parent.value = 'unset' }
@@ -87,12 +89,13 @@ async function run(action: (check: () => void) => Promise<void>) {
   finally { if (live && epoch === generation && wh === warehouse.value && stamp === identityStamp()) { busy.value = false; if (scope.value) { try { syncPending() } catch (e: any) { error.value = e.message; pending.value = 'invalid' } } } }
 }
 async function whileViewing<T>(request: Promise<T>, s: LocationDraftScope, check: () => void) {
-  const id = pendingLocationDraft(s), currentPage = page.value
+  const original = locationDraftIntent(s), currentPage = page.value
   try { return await request }
   finally {
     check()
-    if (page.value !== currentPage || !scope.value || locationDraftKey(scope.value) !== locationDraftKey(s)
-      || pendingLocationDraft(s) !== id) throw new StaleLocationDraftResponse()
+    if (page.value !== currentPage || !scope.value || locationDraftKey(scope.value) !== locationDraftKey(s))
+      throw new StaleLocationDraftResponse()
+    requireLocationDraftIntent(s, original)
   }
 }
 async function readPage(s: LocationDraftScope, check: () => void) {
@@ -107,7 +110,7 @@ async function load(check: () => void, manualReload = false) {
   locationDraftKey(s)
   if (locationId(s.warehouseId) !== warehouse.value) throw new Error('返回仓库不一致。')
   // 范围预检拒绝会清空页面范围。手动重载取得可读范围后，先作废已回滚的键再恢复表单。
-  if (manualReload) replaceLocationDraft(s)
+  if (manualReload) { await replaceLocationDraft(s); check() }
   scope.value = s
   syncPending()
   await readPage(s, check); context.value = null
@@ -121,7 +124,7 @@ async function load(check: () => void, manualReload = false) {
 }
 async function reload(manual = false) {
   await run(async check => {
-    if (manual && scope.value) replaceLocationDraft(scope.value)
+    if (manual && scope.value) { await replaceLocationDraft(scope.value); check() }
     clear()
     if (!permissions.loaded) await permissions.loadMyActions()
     check()
@@ -145,13 +148,17 @@ async function recover(close: boolean) { await run(async check => {
 }) }
 async function move(delta: number) { await run(async check => {
   if (!scope.value) return
-  replaceLocationDraft(scope.value); syncPending(); page.value += delta; parent.value = 'unset'; rows.value = []
+  await replaceLocationDraft(scope.value); check(); syncPending(); page.value += delta; parent.value = 'unset'; rows.value = []
   await readPage(scope.value, check)
 }) }
-function reset() { generation++; busy.value = false; page.value = 1; if (scope.value) replaceLocationDraft(scope.value); clearOtherLocationDraftIdentities(); clear(); error.value = ''; notice.value = ''; if (authenticationCanRead()) void reload() }
+function reset() {
+  const epoch = ++generation, replacing = scope.value && replaceLocationDraft(scope.value)
+  busy.value = false; page.value = 1; clearOtherLocationDraftIdentities(); clear(); error.value = ''; notice.value = ''
+  void Promise.resolve(replacing).then(() => { if (live && epoch === generation && authenticationCanRead()) void reload() })
+}
 watch(warehouse, reset, { flush: 'sync' })
 function keyChanged(event: StorageEvent) {
-  if (scope.value && (event.key === null || event.key === locationDraftKey(scope.value))) {
+  if (scope.value && (event.key === null || event.key === recoveryKey)) {
     generation++; busy.value = false; clear(); void reload()
   }
 }
