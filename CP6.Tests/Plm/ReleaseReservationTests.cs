@@ -53,7 +53,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static ReleaseReservationService Reservations(Harness h, ReservationFixture f) =>
         new(h.Db, ReleaseAuthority(h), ScopeFence(h), ExecutionOwner(h), PermitOwner(h, f.Files, f.Clock));
 
-    private async Task<ReservationFixture> SignedReservationSource(Harness h)
+    private async Task<ReservationFixture> SignedReservationSource(Harness h, Func<Task>? beforeFreeze = null, TimeSpan? validity = null)
     {
         var meterOwner = Guid.NewGuid();
         h.Db.Sys_Users.Add(new() { Id = meterOwner, UserName = "预约计量签认人", Password = "SIMULATED", RoleId = 72 });
@@ -70,6 +70,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = resource, ScopeType = 5 });
             await h.Db.SaveChangesAsync();
             h.Db.ChangeTracker.Clear();
+            if (beforeFreeze != null) await beforeFreeze();
         });
         var files = f.Review.Source.Files;
         var baseline = Baselines(h, files);
@@ -81,6 +82,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var dispatch = await baseline.RequestReleaseAsync(trial);
         var clock = new ReleaseTestClock(DateTimeOffset.UtcNow);
         var primary = UseScope(trial, dispatch.DispatchDigest, clock.Current, operation.OccurrenceId);
+        if (validity.HasValue) primary = primary with { Until = clock.Current + validity.Value };
         var scope = primary with { AdditionalMeters = [
             primary.Meter with { Profile = "REL-QUANTITY-ENTRY-v1", Unit = "kg", Maximum = "5.25", Boundary = "指定物料净进入" },
             primary.Meter with { Profile = "REL-OPERATION-OCCURRENCE-v1", Unit = "次", Maximum = "3", Boundary = "指定操作首次开始" }

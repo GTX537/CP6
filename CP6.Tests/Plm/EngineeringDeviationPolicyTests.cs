@@ -19,7 +19,9 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private const string DevResource = "plm-engineering-deviation";
-    private static EngineeringDeviationPolicyService DevOwner(Harness h)
+    private static EngineeringDeviationPolicyService DevOwner(Harness h) => new(h.Db, DevAuthority(h), ScopeFence(h));
+
+    private static OperationsOwnerV1 DevAuthority(Harness h)
     {
         var catalog = new AuthorizationCatalogStoreV1();
         catalog.RegisterScope(DevResource, "临时偏离", [1,5], 1);
@@ -27,8 +29,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         catalog.RegisterScope("plm-engineering-revision","工程修订",[1,2,3,4,5],5);
         catalog.RegisterFields("plm-engineering-revision",[]);
         catalog.Seal();
-        var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
-        return new(h.Db, authority, ScopeFence(h));
+        return new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
     }
 
     private static async Task<(Guid Eng, Guid Quality)> PrepareDeviation(Harness h)

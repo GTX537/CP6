@@ -24,7 +24,12 @@ public sealed record ReleaseReservationDecision(string InputDigest, ReleaseReser
 public sealed class ReleaseReservationAdmission
 {
     private readonly Func<CancellationToken, Task<ReleaseReservationReceipt>> confirm;
-    internal ReleaseReservationAdmission(Func<CancellationToken, Task<ReleaseReservationReceipt>> confirm) => this.confirm = confirm;
+    internal ReleaseReservationReceipt Original { get; }
+    internal string[] ReadActions { get; }
+    internal Action CheckWindow { get; }
+    internal ReleaseReservationAdmission(ReleaseReservationReceipt original, string[] readActions,
+        Action checkWindow, Func<CancellationToken, Task<ReleaseReservationReceipt>> confirm) =>
+        (Original, ReadActions, CheckWindow, this.confirm) = (original, readActions, checkWindow, confirm);
 
     // 调用方在同一根事务的最终决定点复核时间窗口和全部读写授权。
     public Task<ReleaseReservationReceipt> ConfirmAsync(CancellationToken ct) => confirm(ct);

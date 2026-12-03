@@ -7,6 +7,7 @@ export interface DevProposal {
   application: string; kind: string; scope: DevScope; difference: string; nonconformance: string | null
   occurredAt: string | null; discoveredAt: string | null; from: string | null; until: string | null
   meter: DevMeter | null; total: string | null; conditions: string; requiresCustomer: boolean
+  claimBasis?: { profile: string; occurrenceId: string; boundary: string } | null
 }
 export interface DevPolicy {
   number: number; applicant: string; submittedAt: string; proposal: DevProposal
