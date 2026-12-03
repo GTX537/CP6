@@ -31,11 +31,13 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     private Task ReadPopulationEvidence(OperationsAccessV1 reader, QualityPolicyStoreV1 store, EngineeringSourceRefV1 domain,
-        EngineeringSourceRefV1? lot, EngineeringSourceRefV1 memberSet, QualityMemberV1[] members,
+        EngineeringSourceRefV1? lot, EngineeringSourceRefV1 memberSet, QualityMemberV1[] members, CancellationToken ct) =>
+        ReadEvidence(reader,store,new[] { domain,lot,memberSet }.Concat(members.Select(m => m.Evidence)),ct);
+
+    private Task ReadSamplingEvidence(OperationsAccessV1 reader, QualityPolicyStoreV1 store,
         QualityPolicyResolutionV1 result, CancellationToken ct)
     {
-        var evidence = RuleEvidence(result.Instructions,null).Append(domain).Append(lot).Append(memberSet)
-            .Concat(members.Select(m => m.Evidence))
+        var evidence = RuleEvidence(result.Instructions,null)
             .Concat((result.Sampling ?? []).SelectMany(sample => sample.Members.Select(m => m.Evidence)
                 .Append(sample.MemberSet).Append(sample.PointTemplate)));
         return ReadEvidence(reader,store,evidence,ct);

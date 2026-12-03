@@ -235,6 +235,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         h.Db.ChangeTracker.Clear();
     }
 
+    private static async Task<(EngineeringSourceRefV1 Domain, EngineeringSourceRefV1 Lot,
+        EngineeringSourceRefV1 MemberSet, EngineeringSourceRefV1 Member)> SeedInspectionPopulationEvidence(Harness h,Guid otherId)
+    {
+        await PolicyReadScope(h,OperationsOwnerV1.Product,5);
+        await EngineeringAction(h,OperationsOwnerV1.BusinessPartner,"query");
+        await PolicyReadScope(h,OperationsOwnerV1.BusinessPartner,5);
+        var partner = (await Partners(h).ReadAsync(await SeedIdentityPartner(h,"其他成员证据负责人"))).Reference;
+        var other = DecisionActor(h,otherId);
+        await EngineeringAction(h,OperationsOwnerV1.EngineeringProduct,"add");
+        var lot = (await MakeEngineering(other,EngineeringInput() with {Code="R2-LOT"})).Reference;
+        var memberSet = (await MakeUnit(Units(other),BaseUnit("R2-SET","R2-SET",0))).Reference;
+        await EngineeringAction(h,OperationsOwnerV1.ConfigurationRule,"add");
+        await EngineeringAction(h,OperationsOwnerV1.ConfigurationRule,"query");
+        await PolicyReadScope(h,OperationsOwnerV1.ConfigurationRule,5);
+        var domainBasis = (await MakeEngineering(h,EngineeringInput() with {Code="R2-DOMAIN"})).Reference;
+        var domainOwner = ConfigurationRules(other);
+        var createDomain = await NewConfiguration(domainOwner,domainBasis);
+        await domainOwner.CommandAsync(createDomain);
+        var domain = (await domainOwner.ReadAsync(createDomain.RuleId,null)).Reference;
+        return (domain,new(lot.Owner,lot.Id,lot.Version,lot.Digest),new(memberSet.Owner,memberSet.Id,memberSet.Version,memberSet.Digest),
+            new(partner.Owner,partner.Id,partner.Version,partner.Digest));
+    }
+
     private async Task CheckInspectionReceipt(bool checkSources)
     {
         await using var h = await SeedPolicy();
@@ -246,6 +269,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var cookies = await Login(host,h);
         var plannerId = await GrantDelegate(h,"r1-inspection-plan-owner");
         UomProfileRefV1? unit = null;
+        (EngineeringSourceRefV1 Domain,EngineeringSourceRefV1 Lot,EngineeringSourceRefV1 MemberSet,EngineeringSourceRefV1 Member)? population = null;
         var fixture = await BaselineSetup(h,beforeCheck:async () =>
         {
             foreach (var action in new[] { "query","add","policy-draft","plan-approve","policy-approve","policy-control" })
@@ -262,6 +286,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             h.Db.ChangeTracker.Clear();
             await GrantUomProfile(h);
             unit = (await MakeUnit(Units(h),BaseUnit("QA-RECEIPT-EA","COUNT",0))).Reference;
+            if (checkSources) population = await SeedInspectionPopulationEvidence(h,plannerId);
         },additionalProjectMember:plannerId);
         var files = fixture.Review.Source.Files;
         var storage = new CP6.Core.Services.Pub.LocalFileStore(settings["Storage__LocalRoot"]);
@@ -320,21 +345,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var source = new QualityInspectionSourceV1(confirmed.Reference,binding,workOrder.WorkOrderNo,null,1,
             DateTimeOffset.UtcNow,"1",document,[new("0","1")],"DISCRETE",document,[new("A",new("0","1"),document)],document,
             RequiresReleaseUse:false);
-        if (checkSources)
-        {
-            await EngineeringAction(h,OperationsOwnerV1.BusinessPartner,"query");
-            await PolicyReadScope(h,OperationsOwnerV1.BusinessPartner,5);
-            var partner = (await Partners(h).ReadAsync(await SeedIdentityPartner(h,"其他成员证据负责人"))).Reference;
-            var other = DecisionActor(h,plannerId);
-            await EngineeringAction(h,OperationsOwnerV1.EngineeringProduct,"add");
-            var lot = (await MakeEngineering(other,EngineeringInput() with {Code="R2-LOT"})).Reference;
-            var memberSet = (await MakeUnit(Units(other),BaseUnit("R2-SET","R2-SET",0))).Reference;
-            source = source with {
-                Members=[new("A",new("0","1"),new(partner.Owner,partner.Id,partner.Version,partner.Digest))],
-                MemberSet=new(memberSet.Owner,memberSet.Id,memberSet.Version,memberSet.Digest),
-                Lot=new(lot.Owner,lot.Id,lot.Version,lot.Digest)
-            };
-        }
+        if (population is { } refs)
+            source = source with { Domain=refs.Domain,Lot=refs.Lot,MemberSet=refs.MemberSet,
+                Members=[new("A",new("0","1"),refs.Member)] };
         source = source with { Membership=QualityPolicyOwnerV1.Membership(source.Members) };
         var sourceOriginal = EngineeringProductStoreV1.Encode(source);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -379,6 +392,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var results = new List<object>();
             foreach (var (field,resource,menu) in new[] {
                 ("登记映射的商业物料",OperationsOwnerV1.Product,(string?)null),("独立成员证据",OperationsOwnerV1.BusinessPartner,null),
+                ("总体物理域",OperationsOwnerV1.ConfigurationRule,null),
                 ("成员集单位",OperationsOwnerV1.UomProfile,null),("批次指向的工程对象",OperationsOwnerV1.EngineeringProduct,null),
                 ("登记厂区",OperationsOwnerV1.PhysicalSite,"space-site"),
                 ("工程修订",OperationsOwnerV1.EngineeringRevision,OperationsOwnerV1.EngineeringRevision),
@@ -401,10 +415,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal(HttpStatusCode.NotFound,absent.Status);
                 Assert.True(denied.Status==HttpStatusCode.NotFound,field);
                 Assert.Equal(absent.Body,denied.Body);
-                Assert.Equal(HttpStatusCode.NotFound,preview.Status);
+                Assert.True(preview.Status==HttpStatusCode.NotFound,$"{field}，预览 {(int)preview.Status}");
                 Assert.Equal(absent.Body,preview.Body);
-                var repeat = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>service.RecordPolicyAsync(command,default));
-                Assert.Equal(404,repeat.Status);
+                using var replayRequest = OperationsRequest(cookies,HttpMethod.Post,root+"entries",command);
+                using var repeat = await host.Send(replayRequest);
+                Assert.Equal(HttpStatusCode.NotFound,repeat.StatusCode);
+                Assert.Equal(absent.Body,await repeat.Content.ReadAsByteArrayAsync());
                 if (resource == OperationsOwnerV1.Product || resource == OperationsOwnerV1.BusinessPartner)
                     Assert.Equal(HttpStatusCode.OK,(await Get(VersionUrl(policy.Reference))).Status);
                 await SetRead(true);
@@ -412,7 +428,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal(HttpStatusCode.OK,recovered.Status);
                 Assert.Equal(before.Body,recovered.Body);
                 results.Add(new {field,resource,missing=(int)absent.Status,hidden=(int)denied.Status,preview=(int)preview.Status,
-                    replay=repeat.Status,restored=(int)recovered.Status,sameDeniedBody=true,sameReceipt=true,
+                    replay=(int)repeat.StatusCode,restored=(int)recovered.Status,sameDeniedBody=true,sameReceipt=true,
                     missingMs=absent.Milliseconds,hiddenMs=denied.Milliseconds});
             }
             // 当前来源、物料身份和映射都前移，仍须按采用时的准确三个版本恢复。
@@ -423,6 +439,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 """);
             await mappings.CommandAsync(MappingAction(confirmed,"DISABLE"));
             await h.Db.ProductMasters.Where(p=>p.Id==product).ExecuteUpdateAsync(p=>p.SetProperty(v=>v.QtyUnit,"R2"));
+            Assert.NotEqual(business.Reference.Version,(await ProductIdentity(h).ReadAsync(product)).Version);
             var historical = await Get(OperationUrl(command.OperationId));
             Assert.Equal(HttpStatusCode.OK,historical.Status);
             Assert.Equal(before.Body,historical.Body);
@@ -506,7 +523,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var reference = new EngineeringSourceRefV1("DEMO.质量证据签发方",Guid.NewGuid(),"1",new string('a',64));
         var source = new SimulatedPolicyEvidence(h.User,reference);
         var input = f.Plan with {Characteristics=[f.Plan.Characteristics![0] with {Method=reference}]};
-        var command = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,"PLAN","CREATE",new(0,0,0),null,null,input,"模拟独立签发方");
+        var catalog = (await f.Author.ContextAsync(default)).Catalog;
+        var command = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,"PLAN","CREATE",new(0,0,catalog),null,null,input,"模拟独立签发方");
         QualityPolicyOwnerV1 Reader(params IQualityPolicyEvidenceSourceV1[] adapters)
         {
             var files = f.Professional.Files;
@@ -557,6 +575,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Rule("方法",rule with {Method=business});
         Scope("供应商",binding.Scope with {Supplier=business,SupplierNotApplicable=null});
         Scope("供应商不适用依据",binding.Scope with {SupplierNotApplicable=business});
+        Scope("配置依据",binding.Scope with {Configuration=business});
         Scope("物理域",binding.Scope with {Domains=[new(business,[new("0","1")])]});
         cases.Add(("Ground 依据","GROUND",ground with {Decisions=[basis with {Basis=business}]}));
         cases.Add(("Ground 豁免授权","GROUND",ground with {Decisions=[basis with {WaiverAuthority=business}]}));
@@ -571,7 +590,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var settings = await DocumentHostSettings(f.Professional.Files);
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
-        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,settings);
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,settings,
+            requestTimeout:TimeSpan.FromSeconds(60));
         var cookies = await Login(host,h);
         const string api = "api/mes/inspections/policy/";
         async Task<(HttpStatusCode Status,byte[] Body)> Get(string path)
@@ -584,17 +604,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var options = $"options?owner={spec.Owner}&id={spec.Id:D}&version={spec.Version}&digest={spec.Digest}";
         var missing = await Get($"versions/{Guid.NewGuid():D}/1/operations/{Guid.NewGuid():D}");
         Assert.Equal(HttpStatusCode.NotFound,missing.Status);
+        var catalog = (await f.Author.ContextAsync(default)).Catalog;
         var rows = new List<(string Field,string Path,byte[] Body,QualityPolicyCommandV1 Command)>();
         foreach (var (field,kind,input) in cases)
         {
-            var create = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,kind,"CREATE",new(0,0,0),null,null,input,field);
+            var create = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,kind,"CREATE",new(0,0,catalog),null,null,input,field);
             var receipt = await f.Author.CommandAsync(create,default);
             var path = $"versions/{receipt.Reference.Id:D}/1/operations/{create.OperationId:D}";
             var before = await Get(path);
             Assert.True(before.Status==HttpStatusCode.OK,field);
             rows.Add((field,path,before.Body,create));
         }
-        var first = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,"PLAN","CREATE",new(0,0,0),null,null,plain,"准确旧版");
+        var first = new QualityPolicyCommandV1(Guid.NewGuid(),Guid.NewGuid(),1,"PLAN","CREATE",new(0,0,catalog),null,null,plain,"准确旧版");
         var originalReceipt = await f.Author.CommandAsync(first,default);
         var firstView = await f.Author.ReadAsync(first.ObjectId,1,null,default);
         await f.Author.CommandAsync(PolicyChange(firstView,"REVISE") with { Input=plain with {Characteristics=[rule with {Method=business}]} },default);
@@ -620,8 +641,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var version = await Get($"versions/{row.Command.ObjectId:D}/1?revision=1");
             Assert.Equal(HttpStatusCode.NotFound,version.Status);
             Assert.Equal(missing.Body,version.Body);
-            var replay = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Author.CommandAsync(row.Command,default));
-            Assert.Equal(404,replay.Status);
+            using var replayRequest = OperationsRequest(cookies,HttpMethod.Post,api+"commands",row.Command);
+            using var replay = await host.Send(replayRequest);
+            Assert.Equal(HttpStatusCode.NotFound,replay.StatusCode);
+            Assert.Equal(missing.Body,await replay.Content.ReadAsByteArrayAsync());
         }
         await PolicyReadScope(h,OperationsOwnerV1.Product,5);
         Assert.Equal(beforeRevision.Body,(await Get(firstPath)).Body);

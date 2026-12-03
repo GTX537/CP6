@@ -140,6 +140,7 @@ public sealed partial class QualityPolicyOwnerV1
             source.Binding.Baseline != null && source.RequiresReleaseUse == null))
             return Unknown("PURPOSE_UNPROVEN");
         if (source.UnitKind=="DISCRETE" && !CompleteMembers(source)) return Unknown("INCOMPLETE_POPULATION");
+        await ReadPopulationEvidence(reader,store,source.Domain,source.Lot,source.MemberSet,source.Members,ct);
         try { await Requirements(reader,store,source.Binding,true,ct); }
         catch (OrderPriceCorrectionException e) when (e.Status is 412 or 422) { return Unknown(e.Message); }
         var candidates = new List<(QualityPolicyViewV1 View,QualityPopulationV1 Population)>();
@@ -157,7 +158,7 @@ public sealed partial class QualityPolicyOwnerV1
             }
         }
         var result = uncertainUnit ? Unknown("INCOMPLETE_RULE_SET") : await ResolvePolicies(reader,store,candidates,catalog,ct);
-        await ReadPopulationEvidence(reader,store,source.Domain,source.Lot,source.MemberSet,source.Members,result,ct);
+        await ReadSamplingEvidence(reader,store,result,ct);
         await store.Lock(false,ct);
         if (await store.Catalog(ct) != catalog) throw Error("EXPECTED_MISMATCH",409);
         reader.AtCommit(async t =>
@@ -331,6 +332,7 @@ public sealed partial class QualityPolicyOwnerV1
         var row = await store.InspectionSource(receipt.WorkOrderId, receipt.SourceRevision, ct) ?? throw Hidden();
         var source = QualityPolicyStoreV1.Decode<QualityInspectionSourceV1>(row.Body, row.Digest);
         await ReadInspectionIdentity(reader,source,false,ct);
+        await ReadPopulationEvidence(reader,store,source.Domain,source.Lot,source.MemberSet,source.Members,ct);
         foreach (var reference in new[] { result.Plan, result.Ground, policy }.OfType<QualityPolicyRefV1>())
         {
             var view = await Read(reader, store, reference.Id, reference.Version, reference.Revision, ct);
@@ -338,7 +340,7 @@ public sealed partial class QualityPolicyOwnerV1
         }
 
         await Requirements(reader, store, source.Binding, false, ct);
-        await ReadPopulationEvidence(reader,store,source.Domain,source.Lot,source.MemberSet,source.Members,result,ct);
+        await ReadSamplingEvidence(reader,store,result,ct);
     }
 
     public Task<QualityPolicyInspectionReceiptV1> InspectionOperationAsync(string workOrder,Guid operation,CancellationToken ct) =>
