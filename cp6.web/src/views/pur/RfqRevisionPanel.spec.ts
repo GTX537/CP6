@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
+import { AUTH_EPOCH, AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { rfqId, rfqPending } from '@/auth/rfqRecovery'
 import type { RfqReceipt } from '@/api/pur/rfqRevisions'
 import Panel from './RfqRevisionPanel.vue'
@@ -69,7 +69,7 @@ it('丢失回包只查原键，未命中仍保留；恢复返回的 UUID 按值�
   await button(p,'recover').trigger('click');await flushPromises();expect(rfqPending.value).toHaveLength(0)
   expect(api.send).toHaveBeenCalledTimes(1);expect(rfqId('{'+id.toUpperCase()+'}')).toBe(id)
 })
-it.each(['提交回复','按原键查询','首次提交'])('采购组在%s接收合法回执后清除未知状态',async (delivery)=>{
+async function submitGroup() {
   const groupId = crypto.randomUUID()
   const basis = {...row,kind:'BASIS'}
   api.options.mockResolvedValue({actorKey:id,sites:[{siteKey:'S1',legalEntityKey:'LE',evidenceMode:'SIMULATED'}],
@@ -84,13 +84,17 @@ it.each(['提交回复','按原键查询','首次提交'])('采购组在%s接收
   await p.get('tbody button').trigger('click')
   await flushPromises()
   await p.findAll('button').find(b=>b.text()==='提交采购组 '+groupId)!.trigger('click')
-  const response = deferred<RfqReceipt>()
+  const response = deferred<unknown>()
   api.send.mockReturnValue(response.promise)
   await p.get('form').trigger('submit')
   await flushPromises()
   const pending = rfqPending.value[0]!
   expect(pending.state).toBe('UNKNOWN')
   expect(api.send).toHaveBeenCalledWith('POST','groups/'+groupId+'/submit',pending.key,pending.raw)
+  return {p,groupId,response,pending}
+}
+it.each(['提交回复','按原键查询','首次提交'])('采购组在%s接收合法回执后清除未知状态',async (delivery)=>{
+  const {p,groupId,response,pending} = await submitGroup()
   const alias: RfqReceipt = {...result(pending.key),effect:'ORIGINAL_RESULT_RETURNED',
     resource:{...result(pending.key).resource!,kind:'GROUP_CLAIM',id:groupId.toUpperCase()}}
 
@@ -151,4 +155,50 @@ it('切换对象后只接收当前请求和当前原件，晚到旧对象不能�
   await p.findAll('tbody button')[0]!.trigger('click');await p.findAll('tbody button')[1]!.trigger('click');await flushPromises()
   old.resolve({...row,data:{},states:[]});await flushPromises()
   expect(p.get('h3').text()).toContain(other.rfqNo)
+})
+
+describe.each(['直接提交','原键查询'])('采购组%s', (entry) => {
+  it.each([
+    ['同时缺少效果与状态', {}],
+    ['未知效果且未给状态', {effect:'UNRECOGNIZED_EFFECT'}],
+    ['未知效果配成功状态', {effect:'UNRECOGNIZED_EFFECT',outcome:'SUCCEEDED'}],
+    ['原型键 constructor', {effect:'constructor',outcome:'SUCCEEDED'}],
+    ['原型键 toString', {effect:'toString',outcome:'ACCEPTED'}],
+    ['已知效果配空状态', {effect:'ORIGINAL_RESULT_RETURNED',outcome:''}],
+    ['已知效果配另一状态', {effect:'ORIGINAL_RESULT_RETURNED',outcome:'ACCEPTED'}],
+  ] as const)('%s时保留原键和 UNKNOWN', async (_name, fields) => {
+    const {p,groupId,response,pending} = await submitGroup()
+    const receipt = {commandId:pending.key,resource:{kind:'GROUP_CLAIM',id:groupId},...fields}
+    if (entry === '直接提交') {
+      response.resolve(receipt)
+      expect(api.original).not.toHaveBeenCalled()
+    } else {
+      response.reject(new Error('RFQ_OUTCOME_UNKNOWN'))
+      await flushPromises()
+      api.original.mockResolvedValueOnce(receipt)
+      await button(p,'recover').trigger('click')
+      expect(api.original.mock.calls).toEqual([[pending.key]])
+    }
+    await flushPromises()
+    expect(rfqPending.value).toEqual([pending])
+    expect(p.get('[role="status"]').text()).toContain('返回结果与原命令不符')
+    expect(button(p,'submit').attributes('disabled')).toBeDefined()
+    expect(api.send).toHaveBeenCalledTimes(1)
+  })
+})
+
+it('恢复会话时只载入有原键的记录，双方均缺资源种类时保留待核', async () => {
+  const stamp = identityStamp()
+  const key = crypto.randomUUID()
+  const saved = {stamp,state:'UNKNOWN',raw:'{}',method:'POST',path:'rfqs',action:'create',effects:['RFQ_DRAFT_CREATED']}
+  sessionStorage.setItem('cp6-pur-rfq-commands-v1',JSON.stringify({stamp,rows:[saved,{...saved,key}]}))
+  const p = panel()
+  await show(p)
+  expect(rfqPending.value).toEqual([{...saved,key}])
+  api.original.mockResolvedValueOnce({...result(key),resource:{id}})
+  await button(p,'recover').trigger('click')
+  await flushPromises()
+  expect(api.original.mock.calls).toEqual([[key]])
+  expect(rfqPending.value).toEqual([{...saved,key}])
+  expect(p.get('[role="status"]').text()).toContain('返回结果与原命令不符')
 })

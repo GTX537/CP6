@@ -33,7 +33,7 @@ export function syncRfqIdentity() {
     let previous
     try { previous = JSON.parse(sessionStorage.getItem(storage) || 'null') } catch { /* 本标签原记录无法解析。 */ }
     if (previous?.stamp === stamp && Array.isArray(previous.rows))
-      rfqPending.value = previous.rows.filter((r: RfqPending) => r.stamp === stamp && rfqId(r.key) === r.key &&
+      rfqPending.value = previous.rows.filter((r: RfqPending) => r?.stamp === stamp && typeof r.key === 'string' && rfqId(r.key) === r.key &&
         typeof r.raw === 'string' && ['POST','PATCH'].includes(r.method) && typeof r.path==='string')
     else sessionStorage.removeItem(storage)
   }
@@ -61,19 +61,26 @@ export const rfqGroupReceiptOutcomes: Readonly<Record<string, RfqReceipt['outcom
 }
 
 function matchesReceipt(p:RfqPending,r:RfqReceipt) {
-  if(r.outcome==='CANCELLED_NO_EFFECT') return canFenceRfq(p) && rfqId(r.commandId)===p.key && r.effect==='LOCAL_COMMAND_FENCED' &&
-    !!rfqId(r.fenceCommandId) && (!p.fenceKey || rfqId(r.fenceCommandId)===p.fenceKey) && r.resource===null
-  if (rfqId(r.commandId)!==p.key || r.resource?.kind!==p.kind || !rfqId(r.resource.id) ||
-      (p.existingId && rfqId(p.existingId)!==rfqId(r.resource.id))) return false
+  const commandId = rfqId(r?.commandId)
+  if (!commandId || commandId !== p.key || typeof r.effect !== 'string' || !r.effect || !r.outcome) return false
+  if (r.outcome === 'CANCELLED_NO_EFFECT') {
+    const fenceKey = rfqId(r.fenceCommandId)
+    return canFenceRfq(p) && r.effect === 'LOCAL_COMMAND_FENCED' && !!fenceKey &&
+      (p.fenceKey === undefined || fenceKey === p.fenceKey) && r.resource === null
+  }
+  const resourceId = rfqId(r.resource?.id)
+  if (!resourceId || !r.resource?.kind || r.resource.kind !== p.kind ||
+      (p.existingId !== undefined && rfqId(p.existingId) !== resourceId)) return false
   if (r.outcome==='REJECTED') return r.errorCode==='RFQ_APPROVAL_REJECTED' &&
     ((p.action==='issue' && r.effect==='ISSUE_REJECTED') || (p.action==='approval.submit' && r.effect==='DECISION_REJECTED') ||
      (p.action==='price.publish' && r.effect==='PRICE_REJECTED'))
   if (p.action === 'conversion.submit') {
     // 会话里已有的原命令也按当前组回执合同核验。
     const group = /^groups\/([^/]+)\/submit$/.exec(p.path)?.[1]
-    return rfqId(group) === rfqId(r.resource.id) && rfqGroupReceiptOutcomes[r.effect] === r.outcome
+    return rfqId(group) === resourceId && Object.hasOwn(rfqGroupReceiptOutcomes, r.effect) &&
+      rfqGroupReceiptOutcomes[r.effect] === r.outcome
   }
-  return r.outcome === 'SUCCEEDED' && p.effects.includes(r.effect)
+  return r.outcome === 'SUCCEEDED' && Array.isArray(p.effects) && p.effects.includes(r.effect)
 }
 async function perform(p: RfqPending, original: boolean) {
   if (!current(p) || busy.has(p.key)) return

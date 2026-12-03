@@ -117,9 +117,12 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 | T12 | `RfqRevisionMigrationPostgreSqlTests.cs:13` 的 `WP07_03_forward_keeps_original_rows_and_grants_follow_direct_business_roles` | 前滚前后四份旧资料、直接 grantee、纯成员撤组、业务写通、旧入口登记。R1 在第 55 行起增加 journal schema 缺权、新 schema ACL 和本地默认 ACL。 |
 | T13 | `RfqLegacyHttpPostgreSqlTests.cs:12` 的 `WP07_03_legacy_HTTP_unregistered_quote_uses_the_original_DTO_and_exact_business_error` | 同一旧 HTTP 请求在两棵树重放，分别记录响应摘要和实际数据库变化。 |
 | T14 | `PurPermissionAttributeTests.cs:89` 的 `RfqRevisionEndpoints` 和 API Explorer 枚举，另含 `ErpPermissionAttributeTests`、`MesPermissionAttributeTests`、`WmsPermissionAttributeTests` | 比较 HTTP 动词与完整模板。已存在的反射基线差异按下面的逐项对照登记。 |
-| T15 | `cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:29` 起的 14 个组件用例 | 使用真实组件按钮。折叠／重开、换身份、迟到回包、按规范 UUID 匹配、确认回滚和已记录拒绝、本地封闭的双键校验。R1 在该文件第 72 行加同组回执的直接提交与按原键查询，以及首次提交 202。 |
+| T15 | `cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:29` 起的 14 个既有组件用例 | 使用真实组件按钮。折叠／重开、换身份、迟到回包、按规范 UUID 匹配、确认回滚和已记录拒绝、本地封闭的双键校验。第 96 行验证同组合法别名的直接提交与按原键查询，以及首次提交 202。 |
+| T16 | `RfqRevisionPanel.spec.ts:160` 的“采购组直接提交／原键查询……时保留原键和 UNKNOWN”，`:190` 的“恢复会话时只载入有原键的记录，双方均缺资源种类时保留待核” | 7 种无效回执各走两个页面入口，另有 1 条会话恢复回归。核对原命令键、原正文、UNKNOWN 和页面提示。 |
 
-## 交付前自查（R1）
+## 交付前自查（R2）
+
+按 `EXEC-SELFCHECK-20261202.md` 逐项复核。R2 实跑 T15、T16 及前端类型检查。A、B、D、F 的后端证据复用同一源码，窄复核原件为 `D:/CP6-test-artifacts/WP07-03/coord-verify-r1-20261203T094124Z/RECEIPT.md` 和 `candidate.trx`。C、E 的页面证据来自本轮。G 按原任务定义核对。
 
 | 项目 | 检查结果与证据 |
 | --- | --- |
@@ -130,18 +133,18 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 | B1 | `CP6.Core/Services/Pur/RfqService.cs:14`、`:19`、`:24`。先发现并判定登记，未登记继续旧逻辑。T12、T13 及 RfqServiceTests。 |
 | B2 | `CP6.Tests/Pur/RfqLegacyHttpPostgreSqlTests.cs:12` 的 T13 在首轮候选、派工基线和 R1 上均重放原请求。旧 DTO 接受附加字段，未邀请供应商请求得原 400 正文，受邀供应商请求得 200 并落库。首轮基线只叠加该测试文件，见 baseline-test-overlay.json。 |
 | B3 | `RfqService.cs:96`、`:148`、`:195`、`:263`、`:300`、`:347`、`:396`。登记对象按原卡不可变修订、商业依据和原键 scope 切至新 Owner，旧无权限写者不能旁路。T06、T12 及旧写者台账。 |
-| C1 | `CP6.Core/Services/Pur/RfqCommercialWire.cs:27`、`CP6.Core/Services/Pur/RfqRevisionContracts.cs:67` 的 RfqSourceObservation.Read、`cp6.web/src/auth/rfqRecovery.ts:6`。库内 UUID 值和旧文本统一规范后核对 Grant、责任行和业务回执。T06、T09、T15。外部业务代码保持逐字比较。 |
+| C1 | `CP6.Core/Services/Pur/RfqCommercialWire.cs:27`、`CP6.Core/Services/Pur/RfqRevisionContracts.cs:67` 的 RfqSourceObservation.Read 和 `cp6.web/src/auth/rfqRecovery.ts:6`。库内 UUID 值和旧文本统一规范后核对 Grant、责任行和业务回执。页面在第 64、71 行先验证命令和资源 UUID，再按值匹配。T06、T09、T15、T16。外部业务代码保持逐字比较。 |
 | C2 | `RfqCommercialWire.cs:60`、`:99`，新公开 GUID 要求小写非空 D 形，旧公开 DTO 仍走原模型绑定。T09、T13。 |
-| C3 | `CP6.Tests/Pur/RfqCommercialBasisTests.cs:118` 外部大写花括号获拒，T06 读取存量表示。`cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:61`、`:72` 覆盖恢复键、采购组 UUID 大写后按值匹配。 |
+| C3 | `CP6.Tests/Pur/RfqCommercialBasisTests.cs:118` 外部大写花括号获拒，T06 读取存量表示。`cp6.web/src/views/pur/RfqRevisionPanel.spec.ts:61`、`:96` 覆盖恢复键、采购组 UUID 大写后按值匹配。 |
 | D1 | `CP6.Persistence.PostgreSql/Migrations/Core/20261203055000_RfqRevisionOwner.cs:171`、`:176`、`:190` 从旧业务表和原 schema 的 ACL 枚举直接持有者。T12 验证只有 journal 表 ACL 与业务表 ACL 的角色只承接单头权限。 |
 | D2 | 同迁移 `:187`、`:190`、`:198`。完整业务组且持有原 journal schema USAGE 才继承记录、命令、请求及保护组权限。T12 核对目录角色、缺 schema 权限的角色与完整业务组。 |
 | D3 | 同迁移 `:156`、`:159`，`CP6.Tests/Pur/RfqRevisionMigrationPostgreSqlTests.cs:67` 的 T12 枚举 PUBLIC 和纯成员的 schema、默认、表、函数直接 ACL。实际 SET ROLE 读写、撤组失权。 |
 | D4 | 同迁移 `:10`、`:210`。T12 对迁移前后的旧询价头、行、供应商、报价逐份比 SHA-256，再由旧入口读取。Down 拒绝退迁。 |
-| E1 | `cp6.web/src/auth/rfqRecovery.ts:23`、`:28`、`:103`。原键、方法、路径、原正文和 identityStamp 进入同一共享会话记录。T15 覆盖身份更换、重复实例和折叠重开。 |
-| E2 | `rfqRecovery.ts:78`、`:103`、`:116`、`:138`。T15 实点重试，确认原键同体。UNKNOWN 只查原键，404 保留，取得合法别名结果清记录。已证实回滚时改稿使旧键失效。 |
-| E3 | `rfqRecovery.ts:46`、`:63`、`cp6.web/src/views/pur/RfqRevisionPanel.vue:103`。T15 对迟到响应按身份、请求序号、键和当前原件处理。R1 通过 `RfqRevisionPanel.spec.ts:72` 验证别组回执保留 UNKNOWN，合法组 UUID 及两种 outcome 清除待核。 |
-| E4 | `RfqRevisionPanel.vue:103` 的 reset、`:137` 的 change 和 `rfqRecovery.ts:49`。编辑字段、取消编辑、新建询价、刷新列表、切换对象、折叠面板均走统一失效路径。 `RfqRevisionPanel.spec.ts:115` 逐个实际点击验收。 |
-| E5 | `RfqRevisionPanel.vue:96`、`:141` 和 `rfqRecovery.ts:69`、`:86`。T15 明示已记录的拒绝决定，写入前拒绝按错误码和 i18n 显示业务原因与下一步。 |
+| E1 | `cp6.web/src/auth/rfqRecovery.ts:23`、`:36`、`:119`。原键、方法、路径、原正文和 identityStamp 同存。T15 核对换身份和折叠重开。T16 模拟恢复缺原键的会话行，并核对同身份有原键行仍可查询。 |
+| E2 | `rfqRecovery.ts:65`、`:80`、`:91`、`:105`、`:145`。T15 核对回滚后同键同体重试、首次组回执和两入口的合法别名。T16 逐次核对不确定回执保留 UNKNOWN、原键、原正文，页面仍禁止新提交。 |
+| E3 | `rfqRecovery.ts:46`、`:71` 和 `cp6.web/src/views/pur/RfqRevisionPanel.vue:103`。T15 核对身份、在途请求、跨组和大写 UUID。T16 核对同组同键但回执字段不全，以及恢复行和回执同时缺资源种类。 |
+| E4 | `RfqRevisionPanel.vue:103` 的 reset、`:137` 的 change 和 `rfqRecovery.ts:49`。编辑字段、取消编辑、新建询价、刷新列表、切换对象、折叠面板均走统一失效路径。`RfqRevisionPanel.spec.ts:119` 的 6 条按钮用例逐个验收。 |
+| E5 | `RfqRevisionPanel.vue:96`、`:141` 和 `rfqRecovery.ts:74`、`:98`。T15 在 `RfqRevisionPanel.spec.ts:135` 核对已记录拒绝与写入前拒绝的中文原因和后续操作。T16 核对不匹配回执的原键查询提示。 |
 | F1 | `RfqRevisionOwner.cs:98`、`RfqRevisionOwner.Basis.cs:163`、`:336`、`RfqRevisionOwner.Handoff.cs:51`。PR、供应商、税、选率及 PO 参加者共用调用者的原生事务，参加者不提交。T06、T10、T11。 |
 | F2 | `RfqRevisionOwner.cs:98` 的 RetrySerialization 与 COMMIT 未知分支，`RfqRevisionOwner.Fence.cs:94` 新封闭事务内按双键加锁。T02、T03、T04 通过 40001、已提交回包丢失及锁竞争核对唯一原件、原回执及迟到 410。 |
 | F3 | `RfqRevisionOwner.Basis.cs:336`、`CP6.Tests/Pur/RfqCommercialFlowPostgreSqlTests.cs:366` 的第二份 PR Grant 故障注入。T06 逐表核对 0 Claim、0 组请求，同键正确重做后为 2 Claim、1 请求。 |
@@ -260,31 +263,31 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 
 ### 页面命令与合法回执盘点
 
-`rfqRevisionForms.ts:34` 的表单声明资源种类和成功效果。`rfqRecovery.ts:63` 的共享匹配同时用于直接回复、重放及按原键查询。已记录的拒绝也有明确回执，列于相应操作。
+`rfqRevisionForms.ts:34` 为普通命令声明成功效果，第 109 行用 `Object.keys` 声明采购组的两个自有效果。表单仅生成请求，直接回复、重放、按原键查询和已记录的拒绝均在 `rfqRecovery.ts:63` 匹配。通用检查要求有效且匹配的原键、非空效果与状态，业务结果还要求非空资源种类和有效资源 UUID。缺少其中任何一项，原键继续待核。新建结果允许没有预期对象 ID，更新已有对象时按 UUID 值核对。普通成功须匹配表单效果列表，采购组须匹配自有键及对应状态。本地封闭另验封闭键及显式空资源。
 
-| 后端命令 | 后端合法回执 | 页面接受入口 |
-| --- | --- | --- |
-| `create` | 201 SUCCEEDED · RFQ_DRAFT_CREATED | 新建询价，`rfqRevisionForms.ts:41` |
-| `draft.edit` | 200 SUCCEEDED · RFQ_DRAFT_SAVED | 保存询价草稿，`:48` |
-| `revision.create` | 201 SUCCEEDED · RFQ_REVISION_CREATED | 建立后继修订，`:53` |
-| `issue` | 200 SUCCEEDED · RFQ_REVISION_ISSUED，422 REJECTED · ISSUE_REJECTED | 发行询价，`:50`，已记录拒绝走 `rfqRecovery.ts:69` |
-| `quote.create` | 201 SUCCEEDED · QUOTE_DRAFT_CREATED | 录入供应报价，`:56`，权限动作 quote.edit |
-| `quote.edit` | 200 SUCCEEDED · QUOTE_DRAFT_SAVED | 保存报价草稿，`:67` |
-| `quote.record` | 200 SUCCEEDED · QUOTE_RECORDED | 收录供应报价，`:70` |
-| `quote.successor` | 201 SUCCEEDED · QUOTE_SUCCESSOR_CREATED | 建立报价后继，`:72`，权限动作 quote.edit |
-| `quote.withdraw` | 200 SUCCEEDED · QUOTE_WITHDRAWAL_RECORDED | 登记供应商撤回，`:74` |
-| `compare` | 201 SUCCEEDED · COMPARISON_SAVED | 保存比价记录，`:60` |
-| `decision.edit` | 201 SUCCEEDED · DECISION_DRAFT_CREATED | 建立采购选择，`:80` |
-| `approval.submit` | 200 SUCCEEDED · DECISION_APPLIED，422 REJECTED · DECISION_REJECTED | 应用采购选择，`:86`，已记录拒绝走 `rfqRecovery.ts:69` |
-| `price.edit` | 201 SUCCEEDED · PRICE_DRAFT_CREATED | 建立供应价格来源，`:89` |
-| `price.successor` | 201 SUCCEEDED · PRICE_SUCCESSOR_CREATED | 建立价格后继，`:97`，权限动作 price.edit |
-| `price.publish` | 200 SUCCEEDED · PRICE_PUBLISHED，422 REJECTED · PRICE_REJECTED | 发布供应价格，`:94`，已记录拒绝走 `rfqRecovery.ts:69` |
-| `price.stop` | 200 SUCCEEDED · PRICE_FUTURE_USE_STOPPED | 停止供应价格，`:98` |
-| `basis.prepare` | 201 SUCCEEDED · BASIS_DRAFT_CREATED | 准备采购依据，`:90` |
-| `basis.freeze` | 200 SUCCEEDED · BASIS_CONTENT_FROZEN | 冻结采购依据，`:104` |
-| `basis.release` | 200 SUCCEEDED · BASIS_RELEASED | 发布冻结依据，`:106` |
-| `conversion.submit` | 202 ACCEPTED · GROUP_INTENT_RECORDED，200 SUCCEEDED · ORIGINAL_RESULT_RETURNED | 提交采购组，`:109`。两个结果均要求原键及路径组 UUID 匹配，走 `rfqRecovery.ts:72`。 |
-| `command.fence` | 200 CANCELLED_NO_EFFECT · LOCAL_COMMAND_FENCED | `rfqRecovery.ts:64` 匹配本地路径、原键、封闭键和空资源。直接封闭与按原键查回均用该分支。 |
+| 后端命令 | 后端合法回执 | 页面接受入口 | 缺字段处理 |
+| --- | --- | --- | --- |
+| `create` | 201 SUCCEEDED · RFQ_DRAFT_CREATED | 新建询价，`rfqRevisionForms.ts:41` | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `draft.edit` | 200 SUCCEEDED · RFQ_DRAFT_SAVED | 保存询价草稿，`:48` | 通用检查，另核对回执 ID 与原对象。 |
+| `revision.create` | 201 SUCCEEDED · RFQ_REVISION_CREATED | 建立后继修订，`:53` | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `issue` | 200 SUCCEEDED · RFQ_REVISION_ISSUED，422 REJECTED · ISSUE_REJECTED | 发行询价，`:50`，已记录拒绝走 `rfqRecovery.ts:74` | 通用检查及原对象 ID。拒绝还须有 RFQ_APPROVAL_REJECTED 和本动作的拒绝效果。 |
+| `quote.create` | 201 SUCCEEDED · QUOTE_DRAFT_CREATED | 录入供应报价，`:56`，权限动作 quote.edit | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `quote.edit` | 200 SUCCEEDED · QUOTE_DRAFT_SAVED | 保存报价草稿，`:67` | 通用检查，另核对回执 ID 与原对象。 |
+| `quote.record` | 200 SUCCEEDED · QUOTE_RECORDED | 收录供应报价，`:70` | 通用检查，另核对回执 ID 与原对象。 |
+| `quote.successor` | 201 SUCCEEDED · QUOTE_SUCCESSOR_CREATED | 建立报价后继，`:72`，权限动作 quote.edit | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `quote.withdraw` | 200 SUCCEEDED · QUOTE_WITHDRAWAL_RECORDED | 登记供应商撤回，`:74` | 通用检查，另核对回执 ID 与原对象。 |
+| `compare` | 201 SUCCEEDED · COMPARISON_SAVED | 保存比价记录，`:60` | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `decision.edit` | 201 SUCCEEDED · DECISION_DRAFT_CREATED | 建立采购选择，`:80` | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `approval.submit` | 200 SUCCEEDED · DECISION_APPLIED，422 REJECTED · DECISION_REJECTED | 应用采购选择，`:86`，已记录拒绝走 `rfqRecovery.ts:74` | 通用检查及原对象 ID。拒绝还须有 RFQ_APPROVAL_REJECTED 和本动作的拒绝效果。 |
+| `price.edit` | 201 SUCCEEDED · PRICE_DRAFT_CREATED | 建立供应价格来源，`:89` | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `price.successor` | 201 SUCCEEDED · PRICE_SUCCESSOR_CREATED | 建立价格后继，`:97`，权限动作 price.edit | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `price.publish` | 200 SUCCEEDED · PRICE_PUBLISHED，422 REJECTED · PRICE_REJECTED | 发布供应价格，`:94`，已记录拒绝走 `rfqRecovery.ts:74` | 通用检查及原对象 ID。拒绝还须有 RFQ_APPROVAL_REJECTED 和本动作的拒绝效果。 |
+| `price.stop` | 200 SUCCEEDED · PRICE_FUTURE_USE_STOPPED | 停止供应价格，`:98` | 通用检查，另核对回执 ID 与原对象。 |
+| `basis.prepare` | 201 SUCCEEDED · BASIS_DRAFT_CREATED | 准备采购依据，`:90` | 缺原键、效果、状态或资源种类／ID，保留待核。 |
+| `basis.freeze` | 200 SUCCEEDED · BASIS_CONTENT_FROZEN | 冻结采购依据，`:104` | 通用检查，另核对回执 ID 与原对象。 |
+| `basis.release` | 200 SUCCEEDED · BASIS_RELEASED | 发布冻结依据，`:106` | 通用检查，另核对回执 ID 与原对象。 |
+| `conversion.submit` | 202 ACCEPTED · GROUP_INTENT_RECORDED，200 SUCCEEDED · ORIGINAL_RESULT_RETURNED | 提交采购组，`:109`。两个结果均要求原键及路径组 UUID 匹配，走 `rfqRecovery.ts:80`。 | 缺组 ID、效果或状态，状态为空、效果未知或为原型键，均保留 UNKNOWN。 |
+| `command.fence` | 200 CANCELLED_NO_EFFECT · LOCAL_COMMAND_FENCED | `rfqRecovery.ts:66` 匹配本地路径、原键、封闭键和空资源。直接封闭与按原键查回均用该分支。 | 缺封闭键或原键、效果或状态，或省略 resource，均保留待核。resource 必须显式为 null。 |
 
 ### R1 新增和扩展的用例
 
@@ -332,3 +335,13 @@ DEV-2 在 `925669c5b49456efe96e53360211f95a846ad008` 领取 `codex/wp07-03`，�
 三条 RFQ 商业链仍得到 102.0000 和两份 Claim，每次以各自原键读取同组别名。RFQ 前滚迁移后四份历史数据 SHA-256 逐份相等。旧 HTTP 同一请求的 400 正文沿用原摘要，合法请求仍为 200。
 
 交付检查时 DEV-2 由 CP6-EXEC 持有并处于 ACTIVE。回环夹具已全部停机，临时目录已回收。首轮 9652 秒，本轮截至交付检查 1572 秒，累计 11224 秒。最终提交和工作区状态以同目录 final-receipt.json 与 final-status.txt 为准。
+
+## R2 页面回执返工
+
+窄复核基线为 `364cd4a49a56c98d8aeea746ca0a07b288c996dd`，已含主线 `1b51212cecfce5e828166e241a5ea6c3b9216184`。直接提交与按原键查询共用回执检查。R1 会在效果和状态同时缺失时清除待核记录，携带未知效果但省略状态也能触发。两种输入现均保留原键和原正文。有效别名仍可解除 UNKNOWN。
+
+盘点还发现，恢复会话时的 `rfqId(r.key) === r.key` 会纳入缺原键的旧记录，旧记录与回执同时缺资源种类也可能通过匹配。第 36 行只接纳有效原键，第 65 行先核对非空命令 UUID、效果和状态，第 72 行要求资源种类及 UUID 均存在。第 80 行只读组回执映射的自有键，效果与状态须成对。已记录拒绝匹配固定错误码和动作，本地封闭另验显式空资源及封闭键。第 83 行的普通成功分支要求非空效果命中原表单的效果数组。
+
+原件目录为 `D:/CP6-test-artifacts/WP07-03/exec-r2-20261203T100024Z/`。Node 20.19.0，前端源码子树 `53ada5aeff7a2ec40987e657be212baea7f9c7ae`。测试通过模拟 HTTP 回复驱动真实组件。修复前在 R1 产品源码上叠加 T16，29 条中 24 通过，5 失败。直接提交与原键查询各复现两种误清，另复现会话载入无原键记录。修复后 T15 原有 14 条、T16 新增 15 条合计 29/29 通过，失败和跳过均为 0。`verified-vitest.json` 的 SHA-256 为 `a39a3088fd6f197d171666dec35ea2b59ab4ce07945c1e4a52588ed973866370`。
+
+类型检查的首份隔离快照漏收前端引用的 SDK 和仓内 JSON。第一次诊断保存在 `incomplete-snapshot-vue-tsc.log`。从同一源码树补齐引用后，`vue-tsc --build --force` 退出 0。R1 窄复核通过的摘要排序、封闭键读权与迁移授权沿用其原件，本轮后端未改动、未重跑。前两轮累计有效时间为 11335 秒。R2 最终提交、树、累计时间、类型检查退出码和席位状态见本轮 `final-receipt.json`。
