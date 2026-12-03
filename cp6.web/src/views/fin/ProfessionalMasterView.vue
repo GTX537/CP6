@@ -82,15 +82,23 @@
         </form>
         <form v-if="kind === 'tax' && snapshot.canReadHistory && invoiceSides.length" @submit.prevent="readInvoice">
           <h3>发票冻结原件</h3>
-          <label>发票类型<select v-model="invoiceSide" required :disabled="busy">
+          <label>发票类型<select v-model="invoiceSide" required>
             <option value="">请选择</option><option v-for="side in invoiceSides" :key="side" :value="side">{{ side === 'ap' ? '应付' : '应收' }}</option>
           </select></label>
-          <label>发票原操作键<input v-model.trim="invoiceKey" required maxlength="36" :disabled="busy" /></label>
+          <label>发票原操作键<input v-model.trim="invoiceKey" required maxlength="36" /></label>
           <button :disabled="busy || !invoiceSide || !invoiceKey">读取冻结税额</button>
           <template v-if="frozenInvoice">
             <p>{{ frozenInvoice.invoiceNo }} · {{ frozenInvoice.invoiceDate }} · 价税合计 {{ frozenInvoice.currency }} {{ frozenInvoice.grossAmount }}</p>
             <ul><li v-for="line in frozenInvoice.lines" :key="line.line">行 {{ line.line }} · 税版本 {{ line.versionId }} · 原比例 {{ line.rate }} · 原税额 {{ line.actualTax }} · {{ line.calculationPolicy }}</li></ul>
+            <button v-if="frozenInvoice.masterUseReceipts?.length" type="button" :disabled="busy" @click="readInvoiceUses">查看资料采用回执</button>
+            <ul v-if="invoiceUses" aria-label="历史采用回执">
+              <li v-for="batch in invoiceUses.batches" :key="batch.receiptId">
+                {{ batch.businessDate }} · 回执 {{ batch.receiptId }}
+                <ul><li v-for="item in batch.items" :key="item.itemKey">{{ item.itemKey }} · 原版本 {{ item.versionRef.version }} · 控制修订 {{ item.controlRevision }}</li></ul>
+              </li>
+            </ul>
           </template>
+          <p v-if="invoiceError" role="alert">{{ invoiceError }}</p>
         </form>
         <p v-if="receipt">原回执 {{ receipt.operationRef }} · {{ stateName(receipt.kind) }} · r{{ receipt.scopeRevision }}</p>
       </template>
@@ -100,11 +108,13 @@
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import i18n from '@/i18n'
+import { tOr } from '@/i18n/tOr'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { createRecoveryBackoff, matchesFinanceReceipt } from '@/auth/financeOperationRecovery'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { usePermissionStore } from '@/stores/permission'
-import { actionKey, actionName, professionalMaster, type Body, type Command, type Detail, type FrozenInvoice, type Historical, type InvoiceSide, type Legacy, type MasterKind, type MasterAction, type BankFlags, type Sealed, type Observation, type Original } from '@/api/fin/professionalMaster'
+import { actionKey, actionName, professionalMaster, type Body, type Command, type Detail, type FrozenInvoice, type Historical, type InvoiceSide, type InvoiceUseHistory, type Legacy, type MasterKind, type MasterAction, type BankFlags, type Sealed, type Observation, type Original } from '@/api/fin/professionalMaster'
 import type { GlChoice, GlHistoryRevision, GlPublishPreview, GlSnapshot } from '@/api/fin/glAccountWorkflow'
 import BankDraftEditor from './SupplierBankDraftEditor.vue'
 import BankDisclosure from './SupplierBankDisclosure.vue'
@@ -122,6 +132,9 @@ const editing = ref<'create'|'revise'|'successor'>(), action = ref<MasterAction>
 const date = ref(''), purpose = ref(''), currency = ref(''), jurisdiction = ref(''), category = ref(''), observation = ref<Observation>()
 const purposes = computed(() => kind.value === 'tax' ? ['AP_INPUT','AR_OUTPUT','PURCHASE_QUOTE','SALES_QUOTE'] : ['BUDGET_DIMENSION','EXPENSE_DIMENSION','COST_ATTRIBUTION'])
 const invoiceSide = ref<InvoiceSide | ''>(''), invoiceKey = ref(''), frozenInvoice = ref<FrozenInvoice>()
+const invoiceUses = ref<InvoiceUseHistory>(), invoiceError = ref('')
+const invoiceLoading = ref(false)
+let invoiceRevision = 0
 const invoiceSides = computed(() => (['ap','ar'] as const).filter(side =>
   can('history') && permission.has('fin-' + side + '-invoice:tax-history')))
 const legacy = ref<Legacy[]>(), machineId = ref('')
@@ -131,7 +144,8 @@ type Pending = Command | SealedPending | { operationRef: string }
 const pending = ref<Pending>()
 const pendingCommand = computed(() => pending.value && 'kind' in pending.value ? pending.value : undefined)
 const recovery = createRecoveryBackoff()
-const busy = ref(false), lookup = ref(''), error = ref(''), unobserved = ref(false)
+const working = ref(false), lookup = ref(''), error = ref(''), unobserved = ref(false)
+const busy = computed(() => working.value || invoiceLoading.value)
 const locked = computed(() => busy.value || !!pending.value)
 const can = (act: string) => permission.loaded && permission.has('fin-account:' + kind.value + '-' + act)
 const bankRead = () => permission.has('erp-business-partner:profile-query')
@@ -155,24 +169,32 @@ function readPending(name: string): Pending | undefined {
 let generation = 0
 function resetDetail() {
   fileId.value=fileDigest.value=revokeId.value=''; fileRevision.value=1
-  frozenInvoice.value = undefined; invoiceKey.value = ''; invoiceSide.value = ''
+  invoiceKey.value = ''; invoiceSide.value = ''
   detail.value = history.value = receipt.value = plan.value = observation.value = undefined
   action.value = editing.value = undefined
   revisions.value = []; machineId.value = ''; reason.value = purpose.value = currency.value = jurisdiction.value = category.value = ''
 }
 function clear() {
   recovery.stop()
-  generation++; busy.value = false; error.value = ''; choices.value = []; context.value = ''; snapshot.value = undefined
+  generation++; working.value = false; error.value = ''; choices.value = []; context.value = ''; snapshot.value = undefined
   pending.value = undefined; legacy.value = undefined; lookup.value = ''; unobserved.value = false; resetDetail()
+}
+function viewSession() {
+  const g = generation, identity = identityStamp()
+  return () => g === generation && identity === identityStamp() && can('view') && (kind.value !== 'bank' || bankRead())
+}
+function operationError(err: unknown) {
+  const reason = (err as {response?: {data?: {message?: string}}} | null)?.response?.data?.message
+  return '操作未完成。' + (reason ? tOr(i18n.global,reason,
+    reason === 'NOT_FOUND_OR_NOT_VISIBLE' ? '未找到可读取的原件。' : reason) : '请重新查询当前状态。')
 }
 async function run(work: (live: () => boolean) => Promise<void>) {
   if (busy.value || !can('view') || kind.value === 'bank' && !bankRead()) return
-  const g = generation, identity = identityStamp()
-  const live = () => g === generation && identity === identityStamp() && can('view') && (kind.value !== 'bank' || bankRead())
-  busy.value = true; error.value = ''
+  const live = viewSession()
+  working.value = true; error.value = ''; invoiceError.value = ''
   try { await work(live) }
-  catch (err) { if (live()) error.value = '操作未完成。' + ((err as {response?: {data?: {message?: string}}}).response?.data?.message ?? '请重新查询当前状态。') }
-  finally { if (live()) busy.value = false }
+  catch (err) { if (live()) error.value = operationError(err) }
+  finally { if (live()) working.value = false }
 }
 function switchKind(k: MasterKind) { clear(); kind.value = k; void refresh() }
 function refresh() {
@@ -230,23 +252,44 @@ async function board(live: () => boolean) {
   }
 }
 function openBook() {
-  generation++; recovery.stop(); busy.value = false
+  generation++; recovery.stop(); working.value = false
   legacy.value = undefined; resetDetail(); snapshot.value = pending.value = undefined
   unobserved.value = false; lookup.value = ''
   if (context.value) void run(board)
 }
 function select(root: string) { resetDetail(); return run(async live => { const d = await api.value.detail(root); if (live()) detail.value = d }) }
+async function runInvoice(work: (side: InvoiceSide, key: string, live: () => boolean) => Promise<void>) {
+  const side = invoiceSide.value, key = invoiceKey.value
+  if (busy.value || kind.value !== 'tax' || !can('view') || !snapshot.value?.canReadHistory ||
+      !side || !key || !invoiceSides.value.includes(side)) return
+  const revision = ++invoiceRevision, session = viewSession(), normalizedKey = key.toLowerCase()
+  const live = () => revision === invoiceRevision && session() && side === invoiceSide.value &&
+    normalizedKey === invoiceKey.value.toLowerCase() && !!snapshot.value?.canReadHistory && invoiceSides.value.includes(side)
+  invoiceLoading.value = true; invoiceError.value = ''; error.value = ''
+  try { await work(side,key,live) }
+  catch (err) { if (live()) invoiceError.value = operationError(err) }
+  finally { if (revision === invoiceRevision) invoiceLoading.value = false }
+}
 function readInvoice() {
-  const side = invoiceSide.value
-  if (!snapshot.value?.canReadHistory || !side || !invoiceSides.value.includes(side)) return
-  return run(async live => {
-    const result = await api.value.invoiceOriginal(side,invoiceKey.value)
-    if (!live() || !invoiceSides.value.includes(side)) return
-    if ('kind' in result) { error.value = '未观察到发票原回执。'; return }
+  return runInvoice(async (side,key,live) => {
+    const result = await api.value.invoiceOriginal(side,key)
+    if (!live()) return
+    if ('kind' in result) { invoiceError.value = '未观察到发票原回执。'; return }
     frozenInvoice.value = result
   })
 }
-watch([invoiceKey,invoiceSide],() => { frozenInvoice.value = undefined }, {flush:'sync'})
+function readInvoiceUses() {
+  if (!frozenInvoice.value?.masterUseReceipts?.length) return
+  return runInvoice(async (side,key,live) => {
+    const value = await api.value.invoiceUseHistory(side,key)
+    if (live() && value.operationRef.toLowerCase() === key.toLowerCase()) invoiceUses.value = value
+  })
+}
+watch([invoiceKey,invoiceSide],() => {
+  invoiceRevision++
+  invoiceLoading.value = false; invoiceError.value = ''
+  frozenInvoice.value = undefined; invoiceUses.value = undefined
+}, {flush:'sync'})
 function loadLegacy() {
   if (!snapshot.value?.canReadHistory || !can('history')) return
   return run(async live => {

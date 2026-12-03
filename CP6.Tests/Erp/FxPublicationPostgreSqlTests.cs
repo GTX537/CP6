@@ -17,15 +17,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         "retire","restore-request","restore-review","restore-execute","history","resolve","add","edit","del"];
 
     private sealed record FxBoard(GlClient Maker, GlClient Reviewer, Guid Ledger, Guid Policy, Guid Basis, AuthenticationApiProcess Host);
-    private async Task<FxBoard> FxSetup(Harness h, string tag, string? connection = null)
+    private async Task<FxBoard> FxSetup(Harness h, string tag, string? connection = null, bool transactionPurpose = false)
     {
         var actors = await SeedGlBoard(h, tag);
         foreach (var action in FxActions) await GrantLegacyAuthorityAction(h, "erp-fx-rate", action);
         var policy = Guid.NewGuid();
         var basis = Guid.NewGuid();
+        var purposes = transactionPurpose ? new[] { "QUOTE_ESTIMATE", "REPORT_DISCLOSURE", "TRANSACTION_FREEZE" }
+            : new[] { "QUOTE_ESTIMATE", "REPORT_DISCLOSURE" };
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_fx_v1.policies VALUES({h.Tenant},{actors.Ledger},{policy},'CNY',ARRAY['CNY','USD','EUR'],
-              'SIM-RATE',ARRAY['QUOTE_ESTIMATE','REPORT_DISCLOSURE'],ARRAY['SIM-A','SIM-B'],ARRAY[1,1],
+              'SIM-RATE',{purposes},ARRAY['SIM-A','SIM-B'],ARRAY[1,1],
               'LATEST_ON_OR_BEFORE',7,true,'[2020-01-01,)'::daterange,true);
             INSERT INTO cp6_fin_fx_v1.bases VALUES({h.Tenant},{actors.Ledger},{policy},{basis},{h.User},'模拟专业依据',true);
             INSERT INTO cp6_fin_fx_v1.source_observations
@@ -58,7 +60,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         quoteConvention = "BASE_PER_ONE_QUOTE",
         code = provider
     };
-    private static object FxContent(DateOnly from, bool activate, string rate = "1234567890123456.123456789012") =>
+    private static object FxContent(DateOnly from, bool activate, string rate = "1234567890123456.123456789012",
+        string purpose = "QUOTE_ESTIMATE") =>
         new
         {
             rateDate = GlBusinessDay,
@@ -66,7 +69,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             rate,
             sourceObservationRef = "SIM-原始观察/" + rate,
             observedAt = "2020-01-01T00:00:00Z",
-            allowedUses = new[] { "QUOTE_ESTIMATE" },
+            allowedUses = new[] { purpose },
             activateIntent = activate
         };
 
@@ -81,11 +84,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
     private static Task<JsonElement> FxHead(GlClient client, Guid root, string purpose = "CONTENT") =>
         client.Read($"/rates/{root}/workflow-context?purpose={purpose}");
-    private static async Task<Guid> FxCreate(FxBoard b, string provider, bool activate = true, string rate = "1234567890123456.123456789012")
+    private static async Task<Guid> FxCreate(FxBoard b, string provider, bool activate = true, string rate = "1234567890123456.123456789012",
+        string purpose = "QUOTE_ESTIMATE")
     {
         var identity = FxIdentity(provider);
         var obs = await b.Maker.Write("/rate-creation-contexts", new { seriesIdentity = identity, policyId = b.Policy });
-        var command = FxInput(obs, new { seriesIdentity = identity, draft = FxContent(GlBusinessDay, activate, rate) });
+        var command = FxInput(obs, new { seriesIdentity = identity, draft = FxContent(GlBusinessDay, activate, rate, purpose) });
         return (await b.Maker.Write("/rates/drafts", command)).GetProperty("seriesId").GetGuid();
     }
 

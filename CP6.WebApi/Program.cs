@@ -541,6 +541,7 @@ builder.Services.AddScoped<CP6.Core.Services.Pur.IGoodsReceiptService, CP6.Core.
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IFinApService, CP6.Core.Services.Pur.Contracts.FinApServiceAdapter>(); // 章04 建应付适配器（委托财务 IFinAp，借方按 GL 角色 INVENTORY）
 builder.Services.AddScoped<CP6.Core.Services.Pur.IThreeWayMatchService, CP6.Core.Services.Pur.ThreeWayMatchService>(); // 章04 ★三单匹配→自动建应付/挂起
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPrGenerationService, CP6.Core.Services.Pur.PrGenerationService>(); // 章05 采购申请 PR 需求驱动生成（缺料反流/工单 BOM 缺料）
+builder.Services.AddScoped<CP6.Core.Services.Pur.PurchaseRequestSourceOwner>();
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPurchaseRequestService, CP6.Core.Services.Pur.PurchaseRequestService>(); // 章05 §4/§5 PR 手工建单 + 送审 + PR→PO 按建议供应商分组转单
 builder.Services.AddScoped<CP6.Core.Services.Pur.IRfqService, CP6.Core.Services.Pur.RfqService>(); // 章06 §2/§3 询价 RFQ 从 PR 发起 + 邀供应商 + 收报价
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsIssueService, CP6.Core.Services.Pur.Contracts.WmsIssueServiceAdapter>(); // P2-D3 WMS 出库适配器（真实；外注支給材委托 IStockMovementService OUT 扣减，RelatedType=SUBCONTRACT，库存不足→E-PUR-080）
@@ -719,6 +720,7 @@ CP6.Core.Services.Sys.FieldRegistry.Register("plm-engineering-product");
 CP6.Core.Services.Sys.DataScopeRegistry.Register("space-site", "物理站点准确来源", new[] { 5 }, 5);
 CP6.Core.Services.Sys.FieldRegistry.Register("space-site");
 CP6.Core.Services.Sys.DataScopeRegistry.Register("pur-pr", "采购申请", new[] { 1, 2, 3, 4, 5 }, 1);
+CP6.Core.Services.Sys.FieldRegistry.Register("pur-pr", CP6.Core.Services.Pur.PurchaseRequestSourceOwner.PermissionFields);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-privacy", "CRM 隐私", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-lead", "CRM 线索", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-account", "CRM 企业与联系人", new[] { 1, 2, 3, 4, 5 }, 1);

@@ -62,12 +62,26 @@ export const useOrderStore = defineStore('order', () => {
 
   // ───── ヘッダー（第1画面 基本情報） ─────
   const order = ref<OrderDto>(emptyOrder())
+  // 随当前草稿跨页面保留的提交键，仅用于识别迟到的汇率回执。
+  const fxDraftCommand = ref<string>()
+  const fxSelection = ref('')
+  // 只有初次打开的空草稿可以自动恢复。每次替换也使替换前的提交准备失效。
+  const draftRevision = ref(0)
+
+  function invalidateDraftBinding() {
+    draftRevision.value++
+    fxDraftCommand.value = undefined
+    fxSelection.value = ''
+  }
 
   /** 第1画面 部材一覧 — 多明細（製品単位）= details */
   // ※ details は order.details の参照 — 同期化は computed 経由で行う
   const details = computed({
     get: () => order.value.details,
-    set: v => { order.value.details = v },
+    set: rows => {
+      invalidateDraftBinding()
+      order.value.details = rows
+    },
   })
 
   /** 現在 Step2/Step3 で編集中の明細（部材一覧で選択した行） */
@@ -101,6 +115,7 @@ export const useOrderStore = defineStore('order', () => {
 
   // ───── アクション ─────
   function setOperationType(op: OrderOperationType) {
+    if (op !== operationType.value) invalidateDraftBinding()
     operationType.value = op
   }
 
@@ -110,6 +125,7 @@ export const useOrderStore = defineStore('order', () => {
 
   /** サーバから取得した DTO を全フィールドに展開 */
   function loadFromDto(dto: OrderDto) {
+    invalidateDraftBinding()
     order.value = {
       ...emptyOrder(),
       ...dto,
@@ -130,13 +146,11 @@ export const useOrderStore = defineStore('order', () => {
   /** ストアを初期状態にリセット */
   function reset() {
     boundIdentity = identityStamp()
+    clearForm()
     operationType.value = OrderOperationType.New
     currentStep.value = 1
-    order.value = emptyOrder()
-    currentDetailIndex.value = -1
     isEditableFlag.value = true
     wipCheckResult.value = null
-    isDirty.value = false
   }
 
   function markDirty() {
@@ -200,6 +214,7 @@ export const useOrderStore = defineStore('order', () => {
   }
 
   function clearForm() {
+    invalidateDraftBinding()
     order.value = emptyOrder()
     currentDetailIndex.value = -1
     isDirty.value = false
@@ -236,6 +251,9 @@ export const useOrderStore = defineStore('order', () => {
     operationType,
     currentStep,
     order,
+    fxDraftCommand,
+    fxSelection,
+    draftRevision,
     details,
     currentDetailIndex,
     currentDetail,

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.ErpIntegration;
+using CP6.Core.Services.Fin;
 using CP6.Entity.DomainModels;
 using CP6.Entity.DTOs;
 using Microsoft.EntityFrameworkCore;
@@ -27,6 +28,7 @@ public partial class OrderService : IOrderService
     private readonly IMesBridgeHook _mesBridge;
     private readonly IOrderCancelBridgeHook _cancelBridge;
     private readonly IFxRateService? _fxRate;
+    private readonly FxPublicationOwnerV1? _fxUse;
     private readonly OrderPriceCorrectionOwnerV1? _priceCorrectionOwner;
     private readonly OrderReadOwnerV1? _readOwner;
     private readonly OrderWriteOwnerV1? _writeOwner;
@@ -44,7 +46,8 @@ public partial class OrderService : IOrderService
         IMesBridgeHook? mesBridge = null,
         IOrderCancelBridgeHook? cancelBridge = null,
         IFxRateService? fxRate = null,
-        OrderPriceCorrectionOwnerV1? priceCorrectionOwner = null, OrderReadOwnerV1? readOwner = null, OrderWriteOwnerV1? writeOwner = null, ILogger<OrderService>? logger = null)
+        OrderPriceCorrectionOwnerV1? priceCorrectionOwner = null, OrderReadOwnerV1? readOwner = null, OrderWriteOwnerV1? writeOwner = null,
+        ILogger<OrderService>? logger = null, FxPublicationOwnerV1? fxUse = null)
     {
         _db = db;
         _powerEgg = powerEgg;
@@ -52,6 +55,7 @@ public partial class OrderService : IOrderService
         _mesBridge = mesBridge ?? new NoOpMesBridgeHook();
         _cancelBridge = cancelBridge ?? new NoOpOrderCancelBridgeHook();
         _fxRate = fxRate;
+        _fxUse = fxUse;
         _priceCorrectionOwner = priceCorrectionOwner;
         _readOwner = readOwner;
         _writeOwner = writeOwner;
@@ -122,6 +126,14 @@ public partial class OrderService : IOrderService
     public Task<string> CreateAsync(OrderDto dto, string? userName) => _db.Database.IsNpgsql()
         ? CreateOwnedAsync(dto) : CreateCoreAsync(dto, userName, null);
 
+    public async Task<(string OrderNo, Guid OriginalCommandId)> CreateWithFxAsync(OrderDto dto, FxUseCommandV1 command, CancellationToken ct)
+    {
+        if (_fxUse?.Owns(_db) != true || !_db.Database.IsNpgsql())
+            throw new OrderPriceCorrectionException("ADOPTION_UNPROVEN", 503);
+        var result = await CreateOwnedCoreAsync(dto, command, ct);
+        return (result.OrderNo, result.OriginalCommandId ?? command.CommandId);
+    }
+
     internal Task<string> CreateForIntegrationAsync(OrderDto dto, ErpOrderOrigin origin)
     {
         if (!(_db.Database.IsSqlServer() || _db.Database.IsNpgsql()) || _db.Database.CurrentTransaction is null || _fxRate is null ||
@@ -130,8 +142,15 @@ public partial class OrderService : IOrderService
         return CreateCoreAsync(dto, "crm-integration", origin);
     }
 
-    private async Task<string> CreateCoreAsync(OrderDto dto, string? userName, ErpOrderOrigin? origin, bool deferBridges = false)
+    private async Task<string> CreateCoreAsync(OrderDto dto, string? userName, ErpOrderOrigin? origin, bool deferBridges = false,
+        OrderFxRequest? useRequest = null)
     {
+        var use = useRequest?.Command is not null ? await PrepareOrderFxAsync(dto, useRequest) : null;
+        if (use?.Original is { } original)
+        {
+            useRequest!.OriginalCommandId = original.OriginalCommandId;
+            return original.Result.BusinessKey;
+        }
         if (dto.Details.Count == 0)
             throw new InvalidOperationException("登録する明細がありません。");
         if (dto.Details.Count > MaxDetailLimit)
@@ -157,6 +176,8 @@ public partial class OrderService : IOrderService
             }
         }
 
+        if (useRequest is { Command: null }) await PrepareOrderFxAsync(dto, useRequest);
+        var pendingUse = use?.Pending;
         var webOrderNo = await NextSequenceCoreAsync();
         var now = DateTime.Now;
         var orderDate = dto.OrderDate ?? now.Date;
@@ -164,7 +185,12 @@ public partial class OrderService : IOrderService
         // 多通貨（Gap 4.3）：得意先通貨の当日レートを凍結。基軸/未設定は (JPY, 1.0)。
         var currencyCd = FxConstants.BaseCurrency;
         var fxRate = 1m;
-        if (_fxRate != null)
+        if (pendingUse is not null)
+        {
+            currencyCd = useRequest!.Currency!;
+            fxRate = decimal.Parse(pendingUse.Rate, CultureInfo.InvariantCulture);
+        }
+        else if (_fxRate != null)
         {
             (currencyCd, fxRate) = await _fxRate.ResolveForCustomerAsync(dto.CustomerCd, orderDate);
         }
@@ -207,6 +233,7 @@ public partial class OrderService : IOrderService
             Modifier = userName,
             ModifyDate = now,
         };
+        if (pendingUse is not null) header.Id = pendingUse.ResultId;
         _db.Orders.Add(header);
 
         // ───── 明細 + 工程 + 備考 + 材料 ─────
@@ -263,6 +290,13 @@ public partial class OrderService : IOrderService
         }
 
         await _db.SaveChangesAsync();
+        if (pendingUse is not null)
+        {
+            var persisted = await _db.Orders.AsNoTracking().SingleOrDefaultAsync(row => row.Id == pendingUse.ResultId, useRequest!.Token);
+            if (persisted is null || persisted.CurrencyCd != currencyCd || persisted.FxRate != fxRate || persisted.RowVersion is null)
+                throw new OrderPriceCorrectionException("ADOPTION_UNPROVEN", 503);
+            await _fxUse!.BindUse(pendingUse, new(persisted.Id, persisted.WebOrderNo, Convert.ToBase64String(persisted.RowVersion)), useRequest.Token);
+        }
 
         // C03 的原草稿与 Sales 来源观察在同一个调用方事务中写入。
         if (origin is not null && _db.Database.IsNpgsql())

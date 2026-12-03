@@ -1,11 +1,7 @@
 using System.Text.Json;
 using CP6.Core.Services.Sys;
-using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DTOs;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Storage;
-using Npgsql;
 
 namespace CP6.Core.Services.Erp;
 
@@ -78,21 +74,12 @@ public partial class OrderService
             return number == null ? null : await ReadWholeOrder(number, false, access, ct);
         });
 
-    private static void RequireFullFields(OrderReadOwnerV1.Access access)
-    {
-        if (!access.Price || !access.Amount) throw new OrderPriceCorrectionException("FIELD_READ_FORBIDDEN", 403);
-    }
+    private static void RequireFullFields(OrderReadOwnerV1.Access access) => OrderReadOwnerV1.RequireFullFields(access);
 
     private async Task<OrderDto?> ReadWholeOrder(string number, bool deleted, OrderReadOwnerV1.Access access, CancellationToken ct)
     {
         RequireFullFields(access);
-        await LockOrderRead(number, ct);
-        // Full edit graph, including header and every requested detail. Never a misleading partial document.
-        if (!await access.Headers.AnyAsync(o => o.WebOrderNo == number, ct))
-            throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
-        var all = _db.OrderDetails.AsNoTracking().Where(d => d.WebOrderNo == number && (deleted || !d.IsDeleted));
-        if (await all.AnyAsync(d => !access.Rows.Select(r => r.Id).Contains(d.Id), ct))
-            throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
+        await ReadOwner.RequireWholeOrderAsync(access, number, deleted, ct);
         return await GetByWebOrderNoCoreAsync(number, deleted);
     }
 
@@ -111,26 +98,11 @@ public partial class OrderService
         {
             RequireFullFields(access);
             foreach (var number in parsed.Select(k => k.Number).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
-                await LockOrderRead(number, ct);
+                await ReadOwner.LockOrderReadAsync(number, ct);
             foreach (var key in parsed)
                 if (!await access.Rows.AnyAsync(d => d.WebOrderNo == key.Number && d.WebOrderDetailNo == key.Detail, ct))
                     throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
             return await ExportOrderReportCoreAsync(keys, access.Rows);
         });
-    }
-
-    private async Task LockOrderRead(string number, CancellationToken ct)
-    {
-        string Table<T>()
-        {
-            var entity = _db.Model.FindEntityType(typeof(T))!;
-            return _db.GetService<ISqlGenerationHelper>().DelimitIdentifier(entity.GetTableName()!, entity.GetSchema() ?? "public");
-        }
-        // Lock parent first, including deleted rows. Blocks FK insertion and header department moves;
-        // locking all detail siblings also prevents a deleted row being resurrected during the graph read.
-        await _db.Orders.FromSqlRaw($"SELECT * FROM {Table<Order>()} WHERE \"TenantId\"=@tenant AND \"WebOrderNo\"=CAST(@number AS bpchar) FOR UPDATE",
-            new NpgsqlParameter("tenant", _db.CurrentTenantId), new NpgsqlParameter("number", number)).AsNoTracking().ToArrayAsync(ct);
-        await _db.OrderDetails.FromSqlRaw($"SELECT * FROM {Table<OrderDetail>()} WHERE \"TenantId\"=@tenant AND \"WebOrderNo\"=CAST(@number AS bpchar) ORDER BY \"WebOrderDetailNo\" FOR SHARE",
-            new NpgsqlParameter("tenant", _db.CurrentTenantId), new NpgsqlParameter("number", number)).AsNoTracking().ToArrayAsync(ct);
     }
 }

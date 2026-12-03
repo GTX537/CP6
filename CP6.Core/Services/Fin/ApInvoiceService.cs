@@ -8,9 +8,10 @@ namespace CP6.Core.Services.Fin;
 /// 应付发票服务实现（章03 §3①）。
 /// 错误码：201 供应商发票号重复 / 202 发票不存在 / 203 仅草稿可过账 / 204 无明细行。
 /// </summary>
-public class ApInvoiceService : IApInvoiceService, IFinAp
+public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFinAp
 {
     private readonly CP6Context _db;
+    FinMasterConsumerIntentsV1 IFinMasterUseConsumerV1.UseIntents => new(_db);
     private readonly IAutoVoucherEngine _engine;
     private readonly IFinSequenceService _seq;
     private const string SeqKey = "AP";

@@ -4,6 +4,9 @@ using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Erp;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 
 namespace CP6.Core.Services.Erp;
 
@@ -96,6 +99,13 @@ public sealed partial class OrderReadOwnerV1
         return Disclosure(authority, FieldPermissionUseV1.Read, includeDeleted: true);
     }
 
+    // 在调用方已持有 Main IAM 根的事务内，按普通订单详情的读权裁决。
+    internal Task<T> ParticipateOrderReadAsync<T>(Func<Access, CancellationToken, Task<T>> body, CancellationToken ct)
+    {
+        OrderSourceFacts.RequireTransaction(db);
+        return ReadCurrentAsync("erp-order", FieldPermissionUseV1.Read, includeDeleted: false, body, ct);
+    }
+
     private Access Disclosure(Authority authority, FieldPermissionUseV1 use, bool includeDeleted) => new(
         OrderDepartmentScopeV1.Query(db, authority.Actor, authority.Scope, includeDeleted: includeDeleted, readLocks: true).AsNoTracking(),
         OrderDepartmentScopeV1.Headers(db, authority.Actor, authority.Scope, includeDeleted).AsNoTracking(),
@@ -115,20 +125,58 @@ public sealed partial class OrderReadOwnerV1
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
             await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
-            var authority = await AuthorityAsync(menu, use, ct);
-            var result = await body(Disclosure(authority, use, includeDeleted), ct);
-            var final = await AuthorityAsync(menu, use, ct);
-            if (final.Source.SourcePermissionVersion != authority.Source.SourcePermissionVersion
-                || final.Source.RegistryVersion != authority.Source.RegistryVersion
-                || final.OrganizationVersion != authority.OrganizationVersion || final.Scope != authority.Scope)
-                throw new OrderPriceCorrectionException("AUTHORITY_CHANGED", 403);
-            if (await currentActor(ct) != authority.Source.SubjectId) throw new OrderPriceCorrectionException("REAUTH_REQUIRED", 401);
-            if (final.Source.TenantExpiresAt <= DateTime.Now) throw new OrderPriceCorrectionException("AUTHORITY_CHANGED", 403);
+            var result = await ReadCurrentAsync(menu, use, includeDeleted, body, ct);
             await tx.CommitAsync(ct);
             return result;
         }
         catch (OrderPriceCorrectionException) { throw; }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception error) { throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503, error); }
+    }
+
+    private async Task<T> ReadCurrentAsync<T>(string menu, FieldPermissionUseV1 use, bool includeDeleted,
+        Func<Access, CancellationToken, Task<T>> body, CancellationToken ct)
+    {
+        var authority = await AuthorityAsync(menu, use, ct);
+        var result = await body(Disclosure(authority, use, includeDeleted), ct);
+        var final = await AuthorityAsync(menu, use, ct);
+        if (final.Source.SourcePermissionVersion != authority.Source.SourcePermissionVersion
+            || final.Source.RegistryVersion != authority.Source.RegistryVersion
+            || final.OrganizationVersion != authority.OrganizationVersion || final.Scope != authority.Scope)
+            throw new OrderPriceCorrectionException("AUTHORITY_CHANGED", 403);
+        if (await currentActor(ct) != authority.Source.SubjectId) throw new OrderPriceCorrectionException("REAUTH_REQUIRED", 401);
+        if (final.Source.TenantExpiresAt <= DateTime.Now) throw new OrderPriceCorrectionException("AUTHORITY_CHANGED", 403);
+        return result;
+    }
+
+    internal static void RequireFullFields(Access access)
+    {
+        if (!access.Price || !access.Amount) throw new OrderPriceCorrectionException("FIELD_READ_FORBIDDEN", 403);
+    }
+
+    internal async Task RequireWholeOrderAsync(Access access, string number, bool includeDeleted, CancellationToken ct,
+        Guid? orderId = null)
+    {
+        await LockOrderReadAsync(number, ct);
+        // 只有订单头和全部所需明细均可见时，才允许读取完整订单。
+        if (!await access.Headers.AnyAsync(o => o.WebOrderNo == number && (orderId == null || o.Id == orderId), ct))
+            throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
+        var all = db.OrderDetails.AsNoTracking().Where(d => d.WebOrderNo == number && (includeDeleted || !d.IsDeleted));
+        if (await all.AnyAsync(d => !access.Rows.Select(r => r.Id).Contains(d.Id), ct))
+            throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
+    }
+
+    internal async Task LockOrderReadAsync(string number, CancellationToken ct)
+    {
+        string Table<T>()
+        {
+            var entity = db.Model.FindEntityType(typeof(T))!;
+            return db.GetService<ISqlGenerationHelper>().DelimitIdentifier(entity.GetTableName()!, entity.GetSchema() ?? "public");
+        }
+        // 先锁订单头，阻止插入关联明细和修改销售部门。明细锁涵盖已删除行，防止读取期间恢复明细。
+        await db.Orders.FromSqlRaw($"SELECT * FROM {Table<Order>()} WHERE \"TenantId\"=@tenant AND \"WebOrderNo\"=CAST(@number AS bpchar) FOR UPDATE",
+            new NpgsqlParameter("tenant", db.CurrentTenantId), new NpgsqlParameter("number", number)).AsNoTracking().ToArrayAsync(ct);
+        await db.OrderDetails.FromSqlRaw($"SELECT * FROM {Table<OrderDetail>()} WHERE \"TenantId\"=@tenant AND \"WebOrderNo\"=CAST(@number AS bpchar) ORDER BY \"WebOrderDetailNo\" FOR SHARE",
+            new NpgsqlParameter("tenant", db.CurrentTenantId), new NpgsqlParameter("number", number)).AsNoTracking().ToArrayAsync(ct);
     }
 }

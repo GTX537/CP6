@@ -43,6 +43,14 @@
           <button :disabled="busy || !originalKey" @click="manualLookup">查询回执</button>
           <output v-if="originalResult">{{ label(originalResult.errorCode || originalResult.kind) }}</output>
         </details>
+        <details v-if="canReadOrderUse">
+          <summary>查询订单汇率使用原件</summary>
+          <label>订单原命令键 <input v-model.trim="orderUseKey" maxlength="36" /></label>
+          <button :disabled="busy || !orderUseKey" @click="lookupOrderUse">查询订单回执</button>
+          <output v-if="orderUse">
+            订单 {{ orderUse.receipt.result.businessKey }} · 已冻结汇率 {{ orderUse.receipt.rate }} · 仅引用
+          </output>
+        </details>
         <p v-if="!book.policies.length">本账套尚无可核实的汇率政策。</p>
         <label
           >汇率系列
@@ -208,10 +216,13 @@
             ><button :disabled="!resolveUse || !resolveQuote || !resolveDate" @click="resolveRate">
               查询
             </button>
+            <button v-if="resolveUse === 'TRANSACTION_FREEZE' && permissions.has('erp-order:add')"
+              :disabled="!resolveQuote || !resolveDate" @click="prepareOrderSelection">生成订单汇率选择</button>
             <output v-if="resolution"
               >1 {{ resolution.quoteCurrency }} = {{ resolution.rateValue }}
               {{ resolution.baseCurrency }}</output
             >
+            <label v-if="orderSelection">订单汇率选择 <input readonly :value="orderSelection" /></label>
           </fieldset>
         </template>
         <section v-else>
@@ -299,8 +310,8 @@ import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import {
   fxPublication as api,
+  fxBookKey as keyOf,
   commandPath,
-  type Book,
   type Options,
   type Series,
   type Workflow,
@@ -311,6 +322,7 @@ import {
   type Review,
   type CommandRoute,
   type Receipt,
+  type OrderFxUseReceipt,
   type Resolution,
   type Segment
 } from '@/api/fin/fxPublication'
@@ -363,19 +375,14 @@ const routeNames: Record<CommandRoute, string> = {
 const originalRoute = ref<CommandRoute>('create'),
   originalKey = ref(''),
   originalResult = ref<Receipt>()
+const orderUseKey = ref(''), orderUse = ref<OrderFxUseReceipt>()
 const resolvePolicy = ref(''),
   resolveQuote = ref(''),
   resolveUse = ref(''),
   resolveDate = ref(''),
   resolution = ref<Resolution>()
-const keyOf = (b: Book) =>
-  JSON.stringify([
-    b.scope.environmentId,
-    b.scope.tenantId,
-    b.scope.legalEntityKey,
-    b.scope.ledgerKey,
-    b.scope.mode
-  ])
+const orderSelection = ref('')
+watch([bookKey, resolvePolicy, resolveQuote, resolveUse, resolveDate], () => (orderSelection.value = ''))
 const book = computed(() => options.value?.choices.find((b) => keyOf(b) === bookKey.value))
 const policy = computed(() => book.value?.policies.find((p) => p.id === policyId.value))
 const resolutionPolicy = computed(() => book.value?.policies.find((p) => p.id === resolvePolicy.value))
@@ -393,6 +400,8 @@ function pickSource() {
   draft.value.observedAt = s?.observedAt || ''
 }
 const can = (a: string) => readable.value && local(a) && options.value?.actions.includes(a) === true
+const canReadOrderUse = computed(() => can('history') && permissions.has('erp-order:query'))
+watch([bookKey, orderUseKey, canReadOrderUse], () => (orderUse.value = undefined))
 const labels: Record<string, string> = {
   ENABLED: '启用',
   SUSPENDED: '暂停',
@@ -520,6 +529,7 @@ function clearViews() {
   preview.value = undefined
   versions.value = []
   resolution.value = undefined
+  orderSelection.value = ''
   policyId.value = ''
   resetDraft()
 }
@@ -563,6 +573,8 @@ function reset() {
   resolveQuote.value = resolveUse.value = resolvePolicy.value = resolveDate.value = ''
   originalKey.value = ''
   originalResult.value = undefined
+  orderUseKey.value = ''
+  orderUse.value = undefined
 }
 async function recover(e: number) {
   const p = pending.value,
@@ -738,6 +750,24 @@ function resolveRate() {
     if (current(e) && can('resolve')) resolution.value = data
   })
 }
+function prepareOrderSelection() {
+  orderSelection.value = ''
+  void job(async (e) => {
+    const b = book.value, p = resolutionPolicy.value
+    const quoteCurrency = resolveQuote.value, businessDate = resolveDate.value
+    if (!b || !p || !can('resolve') || !permissions.has('erp-order:add') || resolveUse.value !== 'TRANSACTION_FREEZE') return
+    const value = await api.post<Resolution>(b.contextToken, '/use-selections', {
+      baseCurrency: b.baseCurrency, quoteCurrency, businessDate, policyId: p.id,
+      rateType: p.rateType, purpose: 'TRANSACTION_FREEZE', path: 'DIRECT'
+    })
+    if (current(e) && can('resolve') && permissions.has('erp-order:add') && book.value === b &&
+      resolutionPolicy.value === p && resolveQuote.value === quoteCurrency && resolveDate.value === businessDate &&
+      resolveUse.value === 'TRANSACTION_FREEZE' && value.resolutionId) {
+      resolution.value = value
+      orderSelection.value = JSON.stringify([b.contextToken, value.resolutionId, keyOf(b)])
+    }
+  })
+}
 const envelope = (o: Observation<unknown>, extra: object) => ({
   commandId: crypto.randomUUID(),
   observationId: o.observationId,
@@ -861,6 +891,17 @@ function manualLookup() {
       value.commandId === key
     )
       originalResult.value = value
+  })
+}
+function lookupOrderUse() {
+  orderUse.value = undefined
+  void job(async (e) => {
+    const b = book.value, key = orderUseKey.value
+    if (!b || !canReadOrderUse.value) return
+    const value = await api.read<OrderFxUseReceipt>(b.contextToken, '/order-uses/' + encodeURIComponent(key))
+    if (current(e) && canReadOrderUse.value && book.value === b && orderUseKey.value === key && value.commandId === key) {
+      orderUse.value = value
+    }
   })
 }
 function retryOriginal() {

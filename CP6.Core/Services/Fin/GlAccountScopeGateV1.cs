@@ -12,9 +12,19 @@ internal static class GlAccountScopeGateV1
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction is null || db.CurrentTenantId == Guid.Empty)
             throw Error("OWNER_PARTICIPANT_UNPROVEN", 503);
         var key = $"cp6-fin-gl/v1/{db.CurrentTenantId:N}/{ledger:N}";
-        var entered = exclusive
-            ? await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock(hashtextextended({key},0)) AS \"Value\"").SingleAsync(ct)
-            : await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock_shared(hashtextextended({key},0)) AS \"Value\"").SingleAsync(ct);
-        if (!entered) throw Error("TECHNICAL_RETRY", 503);
+        if (exclusive)
+        {
+            var mode = await db.Database.SqlQuery<int>($"""
+                SELECT CASE WHEN (
+                    SELECT bool_or(mode='ShareLock') AND NOT bool_or(mode='ExclusiveLock')
+                    FROM pg_catalog.pg_locks WHERE granted AND pid=pg_backend_pid() AND locktype='advisory' AND objsubid=1
+                      AND ((classid::bigint << 32) | objid::bigint)=hashtextextended({key},0))
+                    THEN -1 WHEN pg_try_advisory_xact_lock(hashtextextended({key},0)) THEN 1 ELSE 0 END AS "Value"
+                """).SingleAsync(ct);
+            if (mode < 0) throw Error("FM_SCOPE_UPGRADE_DENIED",409);
+            if (mode == 0) throw Error("TECHNICAL_RETRY",503);
+        }
+        else if (!await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock_shared(hashtextextended({key},0)) AS \"Value\"").SingleAsync(ct))
+            throw Error("TECHNICAL_RETRY",503);
     }
 }

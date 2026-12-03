@@ -214,7 +214,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task Professional_center_checks_exact_machine_source_parent_type_and_interval_uniqueness()
+    public Task Professional_center_checks_exact_machine_source_parent_type_and_interval_uniqueness() => ProfessionalCenterCase(false);
+
+    [CurrentPermissionPostgresFact]
+    public Task Fm15_machine_routing_and_parent_department_share_remain_held_until_outer_rollback() => ProfessionalCenterCase(true);
+
+    private async Task ProfessionalCenterCase(bool checkUse)
     {
         var name = await server.CreateIsolatedDatabaseAsync("20261129114500_IterationReviewNativeIdentities");
         await using var h = await SeedForDatabase(name);
@@ -314,6 +319,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await GlRelease(maker,checker,root);
         var query=$"/selection?machineId={source.Id}&purpose=COST_ATTRIBUTION&date={GlBusinessDay:yyyy-MM-dd}";
         Assert.Equal(root,(await maker.Read(query)).GetProperty("rootId").GetGuid());
+        if (checkUse)
+        {
+            await h.Db.Database.MigrateAsync();
+            var sourceAuthority = RoutingAuthority(h);
+            var used = await ProbeMasterItem(h,maker,actors.Ledger,FinanceMasterRulesV1.Center,"COST_ATTRIBUTION",root,null,
+                sourceAuthority,() => CheckCenterRowLocks(h,source.Id,route.Reference.Id,departmentId));
+            await CheckHistoricalCenterSourceAccess(h,maker,sourceAuthority,Assert.IsType<FinMasterUsedItemV1>(used));
+            return;
+        }
         var conflict=await GlCreate(maker,"sim-other-machine",content,true);
         var approved=await GlApproved(maker,checker,conflict);
         await GlReject(checker,$"/roots/{conflict}/publish-preview",GlPreviewInput(approved),

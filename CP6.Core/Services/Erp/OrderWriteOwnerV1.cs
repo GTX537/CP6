@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Sys;
@@ -76,9 +77,16 @@ public sealed partial class OrderWriteOwnerV1
     private static bool CancellationBusiness(object entity) => entity is WorkOrder or OutboundOrder or OutboundOrderDetail or Stock or StockTransaction or WmsSequence;
     internal Task<Result> ExecuteAsync(string action, string? number, OrderDto? request,
         Func<OrderDto?, string, Task<string>> body, CancellationToken ct = default)
-        =>ExecuteCoreAsync(action,number,request,(dto,actor,_)=>body(dto,actor),ct);
+        =>ExecuteCoreAsync(action,number,request,(dto,actor,_,_)=>body(dto,actor),ct);
+    internal Task<Result> ExecuteCreateAsync(OrderDto request, bool hasFxCommand,
+        Func<OrderDto, string, Guid, Task<string>> body, Func<bool> replayed, CancellationToken ct)
+    {
+        Task<Result> Execute() => ExecuteCoreAsync("add", null, request, (dto, actor, subject, _) => body(dto!, actor, subject),
+            ct, hasFxCommand, replayed);
+        return hasFxCommand ? EngineeringIterationService.RetrySerialization(Execute, ct, maxAttempts: 3) : Execute();
+    }
     internal Task<Result> ExecuteCancellationAsync(string number,Func<string,StockTransactionInheritanceV1,Task<string>> body,
-        CancellationToken ct=default)=>ExecuteCoreAsync("cancel",number,null,(_,actor,inheritance)=>body(actor,inheritance!),ct);
+        CancellationToken ct=default)=>ExecuteCoreAsync("cancel",number,null,(_,actor,_,inheritance)=>body(actor,inheritance!),ct);
 
     // The standalone reservation requires a current authenticated session.
     // Order creation and integration allocate within their own existing transactions.
@@ -120,7 +128,8 @@ public sealed partial class OrderWriteOwnerV1
         }
     }
     private async Task<Result> ExecuteCoreAsync(string action,string? number,OrderDto? request,
-        Func<OrderDto?,string,StockTransactionInheritanceV1?,Task<string>> body,CancellationToken ct)
+        Func<OrderDto?,string,Guid,StockTransactionInheritanceV1?,Task<string>> body,CancellationToken ct, bool fxCommand = false,
+        Func<bool>? replayed = null)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, http.HttpContext?.RequestAborted ?? CancellationToken.None);
         ct=linked.Token; ct.ThrowIfCancellationRequested();
@@ -140,7 +149,7 @@ public sealed partial class OrderWriteOwnerV1
         var committing=false;
         try
         {
-            tx=await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted,ct);
+            tx=await db.Database.BeginTransactionAsync(fxCommand ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted,ct);
             await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
             var authority=await AuthorityAsync(action,ct);
             if (string.IsNullOrWhiteSpace(authority.Actor.UserName)) throw new OrderPriceCorrectionException("REAUTH_REQUIRED",401);
@@ -154,7 +163,7 @@ public sealed partial class OrderWriteOwnerV1
             }
             var inheritance=action=="cancel"?new StockTransactionInheritanceV1(db,authority.Source.SubjectId,
                 authority.Actor.UserName,"order","cancel",await StandaloneDepartmentScopeV1.Version(db,ct)):null;
-            var saved=await body(frozen,authority.Actor.UserName,inheritance);
+            var saved=await body(frozen,authority.Actor.UserName,authority.Source.SubjectId,inheritance);
             if(inheritance!=null)await inheritance.ValidateFinalAsync(ct);
             var final=await AuthorityAsync(action,ct);
             if (final.Source.SourcePermissionVersion!=authority.Source.SourcePermissionVersion
@@ -169,13 +178,19 @@ public sealed partial class OrderWriteOwnerV1
             {
                 "add" => "Order.Create", "edit" => "Order.Edit", "del" => "Order.Delete", _ => "Order.Cancel"
             };
-            await OrderSourceFacts.Capture(db, saved, writer, ct, new { authority.Source.SubjectId });
+            if (replayed?.Invoke() != true)
+                await OrderSourceFacts.Capture(db, saved, writer, ct, new { authority.Source.SubjectId });
             if (await currentActor(ct)!=authority.Source.SubjectId) throw new OrderPriceCorrectionException("REAUTH_REQUIRED",401);
             if (final.Source.TenantExpiresAt<=DateTime.Now) throw new OrderPriceCorrectionException("AUTHORITY_CHANGED",403);
             ct.ThrowIfCancellationRequested(); committing=true;
             await tx.CommitAsync(ct);
             return new(saved,authority.Actor.UserName,action=="add"?new(db,db.CurrentTenantId,authority.Source.SubjectId,
                 authority.Actor.UserName,"order","add",saved,authority.Source.SourcePermissionVersion):null);
+        }
+        catch (Exception error) when (fxCommand && Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
+        {
+            // PostgreSQL 已确认本次外层事务中止，释放后由原命令整笔重试。
+            throw;
         }
         catch (Exception error)
         {

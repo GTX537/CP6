@@ -17,13 +17,15 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { authenticationSnapshot, logoutAuthentication, recoverAuthentication } from './browserAuthentication'
-import { AUTH_EVENT, AUTH_EPOCH, AUTH_RECORD, clearTabIdentity } from './identity'
+import { AUTH_EVENT, AUTH_EPOCH, AUTH_RECORD, clearTabIdentity, readCurrentOrderFxRecord } from './identity'
 import { navigateAuthentication } from './navigation'
 import { usePermissionStore } from '@/stores/permission'
 import { usePlatformStore } from '@/stores/platform'
 import { resetRoutes, addDynamicRoutes } from '@/router'
 
 const route = useRoute(); const router = useRouter()
+// 冷启动时本标签可能错过其他标签的身份切换，即使当前路由不是订单页也要清理旧正文。
+readCurrentOrderFxRecord()
 const current = ref(authenticationSnapshot()); const busy = ref(false); const error = ref('')
 let installedProfile = ''
 let wasAuthenticated = localStorage.getItem('cp6_authed') === '1'

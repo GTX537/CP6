@@ -152,6 +152,7 @@ export interface GlTemplatePreview {
   previewId: string
   scopeRevision: number
   drafts: { rootId: string; code: string; content: GlContent }[]
+  legacyCandidates?: { sourceId: string; code: string; scopeProven: boolean }[] | null
 }
 
 export interface GlLegacyRow {

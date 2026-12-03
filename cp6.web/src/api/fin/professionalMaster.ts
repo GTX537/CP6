@@ -33,7 +33,10 @@ export type Legacy = {
 export type Observation = { kind: string; versionId: string; rootId: string; rate?: string; recoverable?: boolean }
 export type InvoiceSide = 'ap' | 'ar'
 export type FrozenInvoice = { invoiceNo: string; currency: string; invoiceDate: string; grossAmount: string;
+  masterUseReceipts?: SourceRef[];
   lines: {line: number; versionId: string; rate: string; actualTax: string; recoverable: boolean; calculationPolicy: string}[] }
+export type InvoiceUseHistory = { kind: 'HISTORY_ONLY'; operationRef: string; isNewUsePermit: false;
+  batches: { receiptId: string; businessDate: string; items: { itemKey: string; versionRef: SourceRef; controlRevision: number }[] }[] }
 export type Original = GlReceipt & { mayRetryOriginal?: boolean }
 export const actionName: Record<MasterAction, string> = {
   verify:'独立核验','revoke-verification':'撤销核验',
@@ -61,6 +64,8 @@ export function professionalMaster(kind: MasterKind, context: string) {
     history: (root: string, selected: GlHistoryRevision) => get<Historical>('/roots/' + root + '/history', { proposalId: selected.proposalId, revision: selected.revision }),
     invoiceOriginal: (side: InvoiceSide, key: string) => http.get<unknown,FrozenInvoice | {kind:'NOT_OBSERVED'}>(
       '/fin/' + side + '/invoice/professional-drafts/commands/' + encodeURIComponent(key), {headers}),
+    invoiceUseHistory: (side: InvoiceSide, key: string) => http.get<unknown,InvoiceUseHistory>(
+      '/fin/' + side + '/invoice/professional-drafts/commands/' + encodeURIComponent(key) + '/master-uses', {headers}),
     partners: () => get<{partners:BankParty[];currencies:string[]}>('/partners'),
     seal: (command:Command) => post<Sealed>('/commands/seal',command),
     sealed: (command:Sealed) => post<Original>('/commands/sealed',{operationRef:command.operationRef,envelope:command.envelope}),
