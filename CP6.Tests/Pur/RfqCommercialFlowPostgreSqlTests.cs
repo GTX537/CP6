@@ -324,6 +324,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             waiting.GetProperty("execution").GetString(), waiting.GetProperty("sourceDisposition").GetString(), waiting.GetProperty("relationState").GetString(),
             waiting.GetProperty("cancellation").GetString()));
         Assert.False(waiting.GetProperty("executionTerminal").GetBoolean());
+        Assert.Empty(waiting.GetProperty("poLines").EnumerateArray());
         Assert.Equal(group.GetProperty("version").GetString(), waiting.GetProperty("version").GetString());
         var submit = new RfqSubmitGroup(basis.ToString("D"), group.GetProperty("version").GetString()!, bv, group.GetProperty("manifestHash").GetString()!);
         Guid competingId = default;
@@ -391,6 +392,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("CONSUMED", observed.GetProperty("claimBucket").GetString());
         Assert.Equal("PENDING", observed.GetProperty("execution").GetString());
         Assert.Equal(2, await PrCount(h, "claims"));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.source_readers SET valid_until=clock_timestamp()-interval '1 second'
+             WHERE tenant_id={h.Tenant} AND kind='SOURCE_COVERAGE' AND source_key={gid.ToString("D")}
+            """);
+        var hiddenGroup = Assert.IsType<Microsoft.AspNetCore.Mvc.ContentResult>(await api.Group(gid.ToString("D"), default));
+        Assert.Equal(404, hiddenGroup.StatusCode);
+        Assert.Equal(missing, hiddenGroup.Content);
+        Assert.Equal(missing, await Original(submitKey));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_rfq_v1.source_readers SET valid_until=clock_timestamp()+interval '1 hour'
+             WHERE tenant_id={h.Tenant} AND kind='SOURCE_COVERAGE' AND source_key={gid.ToString("D")}
+            """);
+        Assert.Equal(complete.Body, (await owner.Original(submitKey, default)).Body);
+        Assert.Equal(observed.GetRawText(), UseElement(await owner.Group(gid, default)).GetRawText());
         if (financeKind != null) return;
 
         var archived = selected.GetProperty("data").GetRawText();

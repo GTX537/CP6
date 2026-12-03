@@ -153,9 +153,10 @@ public sealed partial class RfqRevisionOwner(CP6Context db, OperationsOwnerV1 au
     {
         if (command.Actor != a.Actor.UserId || !a.Can("command.read") || !a.Fields.Fields["Result"].CanRead ||
             a.Site(command.Site).Legal != command.Legal) throw Missing();
-        if (command.Record is Guid id) await Readable(a, id, null, ct);
+        var reads = new OriginalReads();
+        if (command.Record is Guid id) await Readable(a, id, null, ct, reads);
         foreach (var source in Parse<RfqSourceOriginal[]>(command.Sources))
-            await Source(a, a.Site(command.Site), source.Kind, source.Key, source.Version, ct);
+            await Source(a, a.Site(command.Site), source.Kind, source.Key, source.Version, ct, reads);
         var original = await new MainOwnerOperationJournalV1(db).Read(command.Journal, key, ct);
         Require(original != null && original.Actor == a.Actor.UserId && original.Contract == Contract, "RFQ_HISTORY_UNPROVEN", 503);
         if (input != null) Require(MainOwnerOperationJournalV1.Matches(original!, input), "RFQ_COMMAND_CONTENT_CONFLICT", 409);

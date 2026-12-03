@@ -111,11 +111,9 @@ public sealed partial class RfqRevisionOwner
         return true;
     }
 
-    private async Task<object> GroupProjection(Access a, RfqDoc doc, CancellationToken ct)
+    private async Task ReadCoverage(Access a, RfqSite site, Guid group, OriginalReads reads, CancellationToken ct)
     {
-        var data = Data<RfqProtectedBody>(doc);
-        var site = a.Site(doc.Site);
-        var groupKey = data.GroupId.ToString("D");
+        var groupKey = group.ToString("D");
         var current = await db.Database.SqlQuery<string>($"""
             SELECT version AS "Value" FROM cp6_rfq_v1.source_versions WHERE tenant_id={Tenant} AND legal={site.Legal}
               AND site={site.Site} AND evidence_mode={site.Mode} AND kind='SOURCE_COVERAGE' AND source_key={groupKey}
@@ -124,10 +122,16 @@ public sealed partial class RfqRevisionOwner
         RfqCoverageCut? coverage = null;
         if (current != null)
         {
-            var source = await Source(a, site, "SOURCE_COVERAGE", groupKey, current, ct);
+            var source = await Source(a, site, "SOURCE_COVERAGE", groupKey, current, ct, reads);
             if (source.Provider != "SOURCE_RECEIPT") throw Missing();
             coverage = Parse<RfqCoverageCut>(source.Body);
         }
+        reads.Coverage[group] = coverage;
+    }
+
+    private static object GroupProjection(RfqSite site, RfqDoc doc, RfqCoverageCut? coverage)
+    {
+        var data = Data<RfqProtectedBody>(doc);
         var confirmed = coverage != null && ConfirmsSource(data, coverage);
         return new
         {

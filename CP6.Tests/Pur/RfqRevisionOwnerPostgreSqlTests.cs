@@ -104,6 +104,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var raw = RfqInput(Market(h, doc));
         var stored = await owner.Command("create", null, RfqUri + "rfqs", "POST", key, raw, default);
         var id = RfqJson(stored.Body).GetProperty("resource").GetProperty("id").GetGuid();
+        var policy = new RfqRef("RULE", "模拟读取策略", "1");
+        await RfqSource(h, policy.Owner, policy.Id, policy.Version, "EVIDENCE", new { purpose = "读取证明" });
+        await RfqApproveFact(h, owner, id, "RFQ_REVISION", "RFQ_ISSUE", policy);
+        var approval = new RfqRef("APPROVAL", "RFQ_ISSUE/" + id.ToString("D"), "1");
+        var otherKey = Guid.NewGuid();
+        var indirect = await owner.Command("create", null, RfqUri + "rfqs", "POST", otherKey, RfqInput(Market(h, approval)), default);
         var controller = new RfqRevisionController(owner);
         async Task<ContentResult> Original(Guid k) => Assert.IsType<ContentResult>(await controller.Original(k.ToString("D"), default));
         var missing = await Original(Guid.NewGuid());
@@ -116,6 +122,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             UPDATE cp6_rfq_v1.source_readers SET valid_until=clock_timestamp()-interval '1 second'
             WHERE tenant_id={h.Tenant} AND kind={doc.Owner} AND source_key={doc.Id}
             """);
+        var hiddenProof = Assert.IsType<ContentResult>(await controller.Source("BPA", approval.Owner, approval.Id, approval.Version, default));
+        Assert.Equal(missing.Content, hiddenProof.Content);
+        Assert.Equal(missing.Content, (await Original(otherKey)).Content);
         var denied = await Original(key);
         Assert.Equal((missing.StatusCode, missing.Content), (denied.StatusCode, denied.Content));
         foreach (var probe in new[] { ("不可读", key), ("未命中", Guid.NewGuid()) })
@@ -133,6 +142,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             WHERE tenant_id={h.Tenant} AND kind={doc.Owner} AND source_key={doc.Id}
             """);
         Assert.Equal(stored.Body, (await owner.Original(key, default)).Body);
+        Assert.Equal(indirect.Body, (await owner.Original(otherKey, default)).Body);
+        _ = await owner.SourceDetail("BPA", approval.Owner, approval.Id, approval.Version, default);
         var field = new CP6.Entity.DomainModels.Sys.Sys_RoleFieldPerm { RoleId = 72, ResourceKey = "pur-rfq", FieldName = "Result", Access = 3 };
         h.Db.Sys_RoleFieldPerms.Add(field);
         await h.Db.SaveChangesAsync();
@@ -233,6 +244,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Get, "rfq-revisions/" + id)).Status);
         Assert.Equal(saved.Body, (await Send(HttpMethod.Get, "commands/" + key.ToString("D"))).Body);
         Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Post, "rfqs", raw.Trim())).Status);
+        using var parsed = JsonDocument.Parse(raw);
+        var reordered = JsonSerializer.Serialize(parsed.RootElement.EnumerateObject().Reverse().ToDictionary(x => x.Name, x => x.Value));
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(HttpMethod.Post, "rfqs", reordered)).Status);
+        Assert.Equal(saved.Body, (await Send(HttpMethod.Get, "commands/" + key.ToString("D"))).Body);
         Assert.Equal(1, await h.Db.Pub_DocSequences.Where(s => s.BizKey == "RFQ").Select(s => s.CurrentValue).SingleAsync());
     }
 
