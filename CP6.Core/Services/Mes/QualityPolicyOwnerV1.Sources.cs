@@ -40,6 +40,7 @@ public sealed partial class QualityPolicyOwnerV1
                 var units = await a.SourceAsync(OperationsOwnerV1.UomProfile,t);
                 await units.RequireUomProfile(scope.PopulationUnit.Id,t);
                 if (row.Issuer=="QUALITY") await ProfessionalDocuments(a,value,false,t);
+                await ReadSourceEvidence(a,store,value,t);
                 result.Add(new(row.SchemaName,new(row.Issuer,row.Id,row.Version,row.Digest),value,control));
             }
         }
@@ -87,11 +88,16 @@ public sealed partial class QualityPolicyOwnerV1
 
     private async Task ReadProfessionalTerms(OperationsAccessV1 access,QualityPolicyStoreV1 store,QualityPolicyInputV1 input,CancellationToken ct)
     {
-        if (input.ProfessionalTerms is not { } r) return;
-        if (r.Owner!="QUALITY" || !ValidEvidence(r)) throw Hidden();
-        var bytes=await store.ExactSource(r,ct) ?? throw Hidden();
-        var terms=QualityPolicyStoreV1.Decode<QualitySourceOriginalV1>(bytes,r.Digest);
-        await ProfessionalDocuments(access,terms,false,ct);
+        if (input.ProfessionalTerms is { } r)
+        {
+            if (r.Owner!="QUALITY" || !ValidEvidence(r)) throw Hidden();
+            var bytes=await store.ExactSource(r,ct) ?? throw Hidden();
+            var terms=QualityPolicyStoreV1.Decode<QualitySourceOriginalV1>(bytes,r.Digest);
+            await ProfessionalDocuments(access,terms,false,ct);
+            store.ReadableEvidence.UnionWith(terms.OriginalRecords);
+            await ReadSourceEvidence(access,store,terms,ct);
+        }
+        await ReadEvidence(access,store,RuleEvidence(input.Characteristics,input.Decisions),ct);
     }
 
     private async Task<QualityRequirementV1[]> Requirements(OperationsAccessV1 access, QualityPolicyStoreV1 store,
@@ -105,17 +111,19 @@ public sealed partial class QualityPolicyOwnerV1
             JsonDocumentBody(proof.OriginalSourceJson), EngineeringProductStoreV1.Json) ?? throw Error("QUALITY_SPEC_ORIGINAL_UNAVAILABLE",503);
         if (body.Product != s.Product || body.Site != s.Site || body.Stage != s.Stage || !body.Purposes.Contains(s.Purpose))
             throw Error("QUALITY_REQUIREMENT_SCOPE_MISMATCH");
+        store.ReadableEvidence.Add(binding.Specification);
+        store.ReadableEvidence.Add(new(s.Product.Owner,s.Product.Id,s.Product.Version,s.Product.Digest));
+        store.ReadableEvidence.Add(s.Site);
+        store.ReadableEvidence.UnionWith(QualitySpecificationValuesV1.Documents(body));
         if (qualified && (proof.Control != binding.SpecificationControl || proof.Availability != "AVAILABLE" || proof.Approval == null))
             throw Error("QUALITY_REQUIREMENTS_INCOMPLETE");
         var requirements = proof.Requirements.ToDictionary(r => r.Id,StringComparer.Ordinal);
         var unitAccess = await access.SourceAsync(OperationsOwnerV1.UomProfile,ct);
-        await unitAccess.RequireUomProfile(s.PopulationUnit.Id,ct);
-        unitAccess.AtCommit(t => unitAccess.RequireUomProfile(s.PopulationUnit.Id,t));
-        var units = new UomProfileStoreV1(db);
-        await units.Fence(false,ct);
-        var unit = await units.Read(s.PopulationUnit.Id,EngineeringProductValuesV1.Revision(s.PopulationUnit.Version),ct);
+        var unit = await UomProfileOwnerV1.ReadOwnedAsync(db,unitAccess,s.PopulationUnit.Id,
+            EngineeringProductValuesV1.Revision(s.PopulationUnit.Version),ct);
         if (unit.Reference != s.PopulationUnit || qualified && (!unit.IsCurrent || unit.Profile.Enabled != true))
             throw Error("UNIT_SOURCE_CHANGED",412);
+        store.ReadableEvidence.Add(new(unit.Reference.Owner,unit.Reference.Id,unit.Reference.Version,unit.Reference.Digest));
         if (binding.Baseline != null)
         {
             var frozen = await baselines.Source(access,binding.Baseline,qualified,ct);
@@ -123,6 +131,8 @@ public sealed partial class QualityPolicyOwnerV1
             if (s.Configuration != null && s.Configuration != new EngineeringSourceRefV1(frozen.Original.Command.Configuration.Owner,
                 frozen.Original.Command.Configuration.Id,frozen.Original.Command.Configuration.Version,frozen.Original.Command.Configuration.Digest))
                 throw Error("TECHNICAL_BINDING_MISMATCH");
+            store.ReadableEvidence.Add(frozen.Reference);
+            if (s.Configuration != null) store.ReadableEvidence.Add(s.Configuration);
             foreach (var pin in frozen.Original.Check.Sources.Where(p => p.NativeSchema == "cp6_quality_specification_v1").DistinctBy(p => p.Reference))
             {
                 var member = await specifications.Source(access,pin.Reference,s.Product,qualified,ct);
@@ -144,7 +154,7 @@ public sealed partial class QualityPolicyOwnerV1
             if (r?.Owner is not ("MASTER" or "ENG") || !ValidEvidence(r)) throw Error("TECHNICAL_NA_UNPROVEN");
             var readers = naReaders.Where(p => p.AuthorityOwner == r.Owner).Take(2).ToArray();
             if (readers.Length != 1) throw qualified ? Error("TECHNICAL_NA_AUTHORITY_UNREGISTERED") : Hidden();
-            async Task Check(CancellationToken token)
+            async Task<QualitySourceOriginalV1> Check(CancellationToken token)
             {
                 var proof = await readers[0].ReadAuthorizedAsync(db,access.ActorId,fence.EnvironmentId,runtime.EvidenceMode,r,qualified,token);
                 if (proof == null) throw qualified ? Error("TECHNICAL_NA_UNPROVEN") : Hidden();
@@ -159,8 +169,10 @@ public sealed partial class QualityPolicyOwnerV1
                 if (qualified && (!proof.Available || proof.CurrentControl != binding.TechnicalNaControl ||
                     clock.GetUtcNow() < v.From || clock.GetUtcNow() >= v.Until || s.From < v.From || s.Until > v.Until))
                     throw Error("TECHNICAL_NA_UNPROVEN");
+                return v;
             }
-            await Check(ct);
+            var original = await Check(ct);
+            await ReadSourceEvidence(access,store,original,ct);
             if (qualified) access.AtCommit(Check);
         }
         if (binding.DispatchId is { } dispatch)
@@ -188,6 +200,7 @@ public sealed partial class QualityPolicyOwnerV1
                 });
             }
         }
+        await ReadEvidence(access,store,ScopeEvidence(s),ct);
         return requirements.Values.OrderBy(r => r.Id,StringComparer.Ordinal).ToArray();
     }
 

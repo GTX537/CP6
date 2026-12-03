@@ -13,7 +13,8 @@ namespace CP6.Core.Services.Space;
 // Read-only witness of the original physical Space Site. No second Site or legal-entity master.
 internal static class PhysicalSiteIdentityReaderV1
 {
-    internal static async Task<EngineeringSiteChoiceV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 access, Guid id, CancellationToken ct)
+    internal static async Task<EngineeringSiteChoiceV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 access, Guid id, CancellationToken ct,
+        long? revision = null)
     {
         access.RequirePhysicalSiteSourceAccess(db);
         await EngineeringBaselineSourceFenceV1.Lock(db, "site", "LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN SHARE MODE", ct);
@@ -29,6 +30,12 @@ internal static class PhysicalSiteIdentityReaderV1
             WHERE h.tenant_id={db.CurrentTenantId} AND h.site_id={id} AND v.source_present
               AND v.source_json=cp6_physical_site_identity_v1.payload(to_jsonb(s))
             """).SingleOrDefaultAsync(ct) ?? throw Error("PHYSICAL_SITE_UNAVAILABLE");
+        if (revision is { } selected && row.Revision != selected)
+            row = await db.Database.SqlQuery<Row>($"""
+                SELECT revision AS "Revision",source_json AS "Json",source_digest AS "Digest"
+                FROM cp6_physical_site_identity_v1.versions
+                WHERE tenant_id={db.CurrentTenantId} AND site_id={id} AND revision={selected} AND source_present
+                """).SingleOrDefaultAsync(ct) ?? throw Error("PHYSICAL_SITE_UNAVAILABLE",404);
         if (Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(row.Json))).ToLowerInvariant() != row.Digest)
             throw Error("PHYSICAL_SITE_SOURCE_UNAVAILABLE", 503);
         using var document = JsonDocument.Parse(row.Json); var value = document.RootElement;

@@ -4,6 +4,7 @@ import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 import { policyUuid } from '@/auth/qualityPolicyRecovery'
 import type { PolicyCommand } from '@/api/mes/qualityPolicy'
 import View from './QualityPolicyPanel.vue'
+import Entry from './QualityInspectionEntryView.vue'
 
 const api=vi.hoisted(()=>({context:vi.fn(),options:vi.fn(),catalog:vi.fn(),save:vi.fn(),operation:vi.fn(),specs:vi.fn(),
   preview:vi.fn(),entry:vi.fn(),entryOperation:vi.fn(),baselines:vi.fn(),validate:vi.fn()}))
@@ -12,6 +13,9 @@ vi.mock('@/api/mes/qualitySpecification',()=>({qualityApi:{list:api.specs}}))
 vi.mock('@/api/plm/engineeringBaselines',()=>({baselineApi:{list:api.baselines}}))
 vi.mock('@/api/erp/uomProfiles',()=>({uomApi:{list:vi.fn()}}))
 vi.mock('@/i18n/tOr',()=>({useTOr:()=>((key:string,fallback?:string)=>fallback||key)}))
+vi.mock('vue-router',()=>({useRoute:()=>({query:{}})}))
+vi.mock('vue-i18n',()=>({useI18n:()=>({t:(key:string)=>key})}))
+vi.mock('@/api/mes/mes',()=>({qualityInspectionApi:{getAllTemplateCodes:async()=>({data:[]})},workOrderApi:{}}))
 const id='935ced70-c131-4d77-8ac6-dad79aac7df8',hash='a'.repeat(64)
 const ref={owner:'QUALITY',id,version:'1',digest:hash}
 const scope={product:ref,site:ref,stage:'FQC',sourceKind:'OUTPUT',purpose:'FINAL',populationUnit:ref,minimum:'1',maximum:'20',
@@ -161,4 +165,42 @@ it('第二次工单读取先返回时拒收旧工单的迟到成功',async()=>{
   await click('解析本工单的当前策略')
   finish(ok({workOrderId:id,sourceRevision:1,resolution:{mode:'REQUIRED',reason:null,catalog:1,policy:parent.reference,sampling:[]}}));await flushPromises()
   expect(view.text()).toContain('没有覆盖该工单的启用策略');expect(buttons().some(b=>b.text()==='采用计划并保存待检记录')).toBe(false)
+})
+
+it('质检录入折叠并重开面板后，旧回执清除新面板的原键并保留新输入', async () => {
+  view = mount(Entry, { global: { stubs: { ElCard: true }, directives: { permission: {} }, config: { warnHandler: () => {} } } })
+  const details = view.get('details')
+  async function toggle(open: boolean) {
+    ;(details.element as HTMLDetailsElement).open = open
+    await details.trigger('toggle')
+    await flushPromises()
+  }
+  await toggle(true)
+  await field('独立质量规格').find('select').setValue('0')
+  await flushPromises()
+  await click('新建检验计划')
+  await fill()
+  let finish!: (result: ReturnType<typeof success>) => void
+  api.save.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await click('保存新版本')
+  const original = savedCommand(0)
+  const first = view.getComponent(View).vm
+  await toggle(false)
+  expect(view.findComponent(View).exists()).toBe(false)
+  await toggle(true)
+  expect(view.getComponent(View).vm).not.toBe(first)
+  expect(view.text()).toContain(original.operationId)
+  await field('独立质量规格').find('select').setValue('0')
+  await flushPromises()
+  await click('新建豁免依据')
+  await field('名称').find('input').setValue('重开后填写的依据')
+  expect(buttons().some(button => button.text() === '查询原操作')).toBe(true)
+  finish(success(original))
+  await flushPromises()
+  expect(saved()).toEqual([])
+  expect(view.text()).not.toContain(original.operationId)
+  expect(buttons().some(button => button.text() === '查询原操作')).toBe(false)
+  expect((field('名称').find('input').element as HTMLInputElement).value).toBe('重开后填写的依据')
+  expect(api.save).toHaveBeenCalledTimes(1)
+  expect(api.context).toHaveBeenCalledTimes(2)
 })

@@ -17,7 +17,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static OperationsOwnerV1 PolicyAuthority(Harness h)
     {
         var catalog = new AuthorizationCatalogStoreV1();
-        foreach (var resource in new[] { OperationsOwnerV1.Quality,OperationsOwnerV1.Mes,OperationsOwnerV1.Product,
+        foreach (var resource in new[] { OperationsOwnerV1.Quality,OperationsOwnerV1.Mes,OperationsOwnerV1.Product,OperationsOwnerV1.BusinessPartner,
             OperationsOwnerV1.EngineeringProduct,OperationsOwnerV1.EngineeringRevision,OperationsOwnerV1.PhysicalSite,
             OperationsOwnerV1.UomProfile,OperationsOwnerV1.QualitySpecification,OperationsOwnerV1.ControlledDocument,OperationsOwnerV1.FileContent,
             "plm-engineering-baseline","plm-engineering-output-relations","plm-engineering-manufacturing","wms-plate-mold","plm-engineering-iteration",
@@ -30,6 +30,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 OperationsOwnerV1.QualitySpecification => [new("Metadata","规格资料"),new("Requirements","完整质量要求")],
                 OperationsOwnerV1.ControlledDocument => [new("Metadata","文档资料"),new("Content","文档内容")],
                 OperationsOwnerV1.FileContent => [new("Content","文件内容"),new("FileName","文件名称")],
+                OperationsOwnerV1.BusinessPartner => [new("BpName","往来单位名称")],
                 ReleaseUsePolicy.Resource => [new("Decision","政策与签署依据"),new("Meter","计量上限"),new("Scope","技术与使用范围")],
                 "plm-engineering-iteration" => [new("Metadata","项目计划"),new("Inputs","准确输入"),new("Tasks","任务交付")],
                 "plm-requirement-set" => [new("Scope","适用范围"),new("Members","准确成员")],

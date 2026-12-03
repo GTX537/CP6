@@ -14,11 +14,13 @@ namespace CP6.Core.Services.Mes;
 public sealed partial class QualityPolicyOwnerV1(CP6Context db, OperationsOwnerV1 owner, ScopeAuthorizationFenceV1 fence,
     QualitySpecificationRuntimeV1 runtime, QualitySpecificationAuthorityService specifications,
     EngineeringBaselineOwnerV1 baselines, ReleaseUseAuthorizationService releases, ControlledDocumentOwnerV1 documents, TimeProvider? time = null,
-    IEnumerable<IQualityTechnicalNaSourceV1>? technicalAuthorities = null,IEnumerable<IQualityPolicyPopulationSourceV1>? populationSources = null)
+    IEnumerable<IQualityTechnicalNaSourceV1>? technicalAuthorities = null,IEnumerable<IQualityPolicyPopulationSourceV1>? populationSources = null,
+    IEnumerable<IQualityPolicyEvidenceSourceV1>? evidenceSources = null)
 {
     private readonly TimeProvider clock = time ?? TimeProvider.System;
     private readonly IQualityTechnicalNaSourceV1[] naReaders = technicalAuthorities?.ToArray() ?? [];
     private readonly IQualityPolicyPopulationSourceV1[] populations = populationSources?.ToArray() ?? [];
+    private readonly IQualityPolicyEvidenceSourceV1[] evidenceReaders = evidenceSources?.ToArray() ?? [];
     private const string Contract = "Main.Quality.Policy.commands.v1";
     private static OrderPriceCorrectionException Hidden() => Error("NOT_FOUND_OR_NOT_VISIBLE",404);
     private QualityPolicyStoreV1 Store() => new(db,fence.EnvironmentId,runtime.EvidenceMode);
@@ -138,7 +140,10 @@ public sealed partial class QualityPolicyOwnerV1(CP6Context db, OperationsOwnerV
         var receipt = JsonSerializer.Deserialize<QualityPolicyReceiptV1>(original.Result) ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
         var reference = receipt.Reference;
         if (receipt.OperationId != operation || !original.Objects.SequenceEqual([reference.Id])) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
-        var view = await Read(a,store,reference.Id,reference.Version,reference.Revision,ct);
+        QualityPolicyViewV1 view;
+        try { view = await Read(a,store,reference.Id,reference.Version,reference.Revision,ct); }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 412) { throw Hidden(); }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
         if (view.Reference != reference || view.Original.OperationId != operation) throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
         if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
         if (reference.Id != id || reference.Version != version) throw Hidden();
@@ -184,7 +189,6 @@ public sealed partial class QualityPolicyOwnerV1(CP6Context db, OperationsOwnerV
             if (c.Action != "CREATE") previous = await Read(a,store,c.ObjectId,c.Version,null,t);
             if (previous != null && previous.Original.Kind != c.Kind) throw Error("SUBJECT_MISMATCH",409);
             var input = c.Input ?? previous!.Original.Input;
-            if (c.Input!=null) await ReadProfessionalTerms(a,store,input,t);
             if (previous != null && previous.Original.Input.Bindings[0].Specification.Id != input.Bindings[0].Specification.Id)
                 throw Error("SUBJECT_MISMATCH",409);
             foreach (var b in input.Bindings)
@@ -196,6 +200,7 @@ public sealed partial class QualityPolicyOwnerV1(CP6Context db, OperationsOwnerV
                         .ContainsAsync(b.Scope.Product.Id,t)) throw Error("OBJECT_FORBIDDEN",403);
                 if (c.Input != null) await Requirements(a,store,b,false,t);
             }
+            if (c.Input!=null) await ReadProfessionalTerms(a,store,input,t);
             if (c.Action is "SUBMIT" or "APPROVE" or "ACTIVATE" or "FREEZE" or "RESUME") await Qualify(a,store,c.Kind,input,t);
             await store.Lock(true,t);
             var replay = await journal.Read(space,c.OperationId,t);

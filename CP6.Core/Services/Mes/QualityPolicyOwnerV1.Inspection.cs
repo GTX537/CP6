@@ -4,6 +4,7 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Space;
 using CP6.Core.Services.Sys;
+using CP6.Entity.DomainModels.Mes;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Mes.QualityPolicyRules;
 
@@ -34,6 +35,21 @@ public sealed partial class QualityPolicyOwnerV1
 
     internal sealed record Enlisted(Guid WorkOrderId,long Revision,QualityInspectionSourceV1 Source,QualityPolicyResolutionV1 Resolution);
 
+    private static async Task<(OperationsAccessV1 Quality,OperationsAccessV1 Mes,WorkOrder Order)> ReadInspectionOrder(
+        OperationsAccessV1 access, string number, CancellationToken ct)
+    {
+        try
+        {
+            var qa = await access.SourceAsync(OperationsOwnerV1.Quality,ct);
+            var mes = await access.SourceAsync(OperationsOwnerV1.Mes,ct);
+            await qa.RequireWorkOrder(number,false,ct);
+            var order = await mes.WorkOrders().SingleOrDefaultAsync(w=>w.WorkOrderNo==number,ct) ?? throw Hidden();
+            return (qa,mes,order);
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
+    }
+
     internal async Task<Enlisted> Enlist(CP6Context context,OperationsAccessV1 access,string workOrder,CancellationToken ct)
     {
         if (!ReferenceEquals(db,context) || !owner.Owns(db) || !fence.Owns(db) || !specifications.Owns(db) || !baselines.Owns(db) ||
@@ -41,10 +57,7 @@ public sealed partial class QualityPolicyOwnerV1
         var lease = await fence.AcquireAsync(ct);
         access.AtCommit(t => fence.ValidateAsync(lease,t));
         await EngineeringBaselineSourceFenceV1.Begin(db,ct);
-        var reader = await access.SourceAsync(OperationsOwnerV1.Quality,ct);
-        var mes = await access.SourceAsync(OperationsOwnerV1.Mes,ct);
-        await reader.RequireWorkOrder(workOrder,false,ct);
-        var order = await mes.WorkOrders().SingleOrDefaultAsync(w => w.WorkOrderNo == workOrder,ct) ?? throw Hidden();
+        var (reader,_,order) = await ReadInspectionOrder(access,workOrder,ct);
         var store = Store();
         var row = await store.InspectionSource(order.Id,ct);
         if (row?.Active != true) throw Error("QAP_SOURCE_UNAVAILABLE");
@@ -57,12 +70,8 @@ public sealed partial class QualityPolicyOwnerV1
         if ((binding.Scope.Stage,source.InspectionType) is not (("IQC",1) or ("IPQC",2) or ("FQC",3) or ("TRIAL_INSPECTION",3)) ||
             binding.Scope.Stage == "IPQC" && (binding.Scope.Operation == null || string.IsNullOrEmpty(source.ProcessCd)))
             throw Error("QAP_SOURCE_MISMATCH");
-        var productRef = await EngineeringProductMappingService.HoldLegacyUsageAsync(db,access,source.Mapping,binding.Scope.Product,
-            binding.Scope.Site,null,"QAP_SOURCE_MISMATCH",ct);
-        var product = await CommercialProductIdentityReader.ReadOwnedAsync(db,await access.SourceAsync(OperationsOwnerV1.Product,ct),
-            productRef.Id,null,ct);
-        var site = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,await access.SourceAsync(OperationsOwnerV1.PhysicalSite,ct),binding.Scope.Site.Id,ct);
-        if (product.Reference != productRef || product.ProductCode != order.ProductCd || !site.Enabled || site.Reference != binding.Scope.Site ||
+        var (product,site) = await ReadInspectionIdentity(access,source,true,ct);
+        if (product.ProductCode != order.ProductCd || !site.Enabled || site.Reference != binding.Scope.Site ||
             site.Code != order.BaseCd || binding.Scope.Operation is { } op && !await db.WorkOrderProcesses.AsNoTracking().AnyAsync(p =>
                 p.Id == op && p.WorkOrderNo == workOrder && p.ProcessCd == source.ProcessCd && !p.IsDeleted,ct))
             throw Error("QAP_SOURCE_MISMATCH");
@@ -78,6 +87,22 @@ public sealed partial class QualityPolicyOwnerV1
                 throw Error("EXPECTED_MISMATCH",409);
         });
         return new(order.Id,row.Revision,source,result);
+    }
+
+    private async Task<(CommercialProductIdentityV1 Product,EngineeringSiteChoiceV1 Site)> ReadInspectionIdentity(
+        OperationsAccessV1 access, QualityInspectionSourceV1 source, bool current, CancellationToken ct)
+    {
+        var mapping = await EngineeringProductMappingService.ReadUsageAsync(db,access,source.Mapping,current,ct);
+        var scope = source.Binding.Scope;
+        if (mapping.Candidate.EngineeringRef != scope.Product || mapping.Candidate.SiteRef != scope.Site ||
+            mapping.Candidate.BusinessRef is not { } business) throw current ? Error("QAP_SOURCE_MISMATCH") : Hidden();
+        var product = await CommercialProductIdentityReader.ReadOwnedAsync(db,await access.SourceAsync(OperationsOwnerV1.Product,ct),
+            business.Id,current ? null : EngineeringProductValuesV1.Revision(business.Version),ct);
+        if (product.Reference != business) throw current ? Error("QAP_SOURCE_MISMATCH") : Hidden();
+        var site = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,await access.SourceAsync(OperationsOwnerV1.PhysicalSite,ct),
+            scope.Site.Id,ct,current ? null : EngineeringProductValuesV1.Revision(scope.Site.Version));
+        if (!current && site.Reference != scope.Site) throw Hidden();
+        return (product,site);
     }
 
     // 此参加者只持外层锁；来源适配器由部署注册，调用者不能提交自填总体。
@@ -132,6 +157,7 @@ public sealed partial class QualityPolicyOwnerV1
             }
         }
         var result = uncertainUnit ? Unknown("INCOMPLETE_RULE_SET") : await ResolvePolicies(reader,store,candidates,catalog,ct);
+        await ReadPopulationEvidence(reader,store,source.Domain,source.Lot,source.MemberSet,source.Members,result,ct);
         await store.Lock(false,ct);
         if (await store.Catalog(ct) != catalog) throw Error("EXPECTED_MISMATCH",409);
         reader.AtCommit(async t =>
@@ -278,10 +304,7 @@ public sealed partial class QualityPolicyOwnerV1
         var lease = await fence.AcquireAsync(ct);
         a.AtCommit(t => fence.ValidateAsync(lease,t));
         await EngineeringBaselineSourceFenceV1.Begin(db,ct);
-        var qa = await a.SourceAsync(OperationsOwnerV1.Quality,ct);
-        var mes = await a.SourceAsync(OperationsOwnerV1.Mes,ct);
-        await qa.RequireWorkOrder(workOrder,false,ct);
-        await mes.RequireWorkOrder(workOrder,false,ct);
+        var (qa,mes,order) = await ReadInspectionOrder(a,workOrder,ct);
         var original = await new MainOwnerOperationJournalV1(db).Read(InspectionJournal(a.ActorId),operation,ct);
         if (original == null) return null;
         if (original.Actor != a.ActorId || original.Contract != InspectionContract || original.State != "COMMITTED") throw Hidden();
@@ -290,10 +313,11 @@ public sealed partial class QualityPolicyOwnerV1
         try
         {
             await qa.RequireQualityInspection(receipt.InspectionNo,mes,ct);
-            if (!await mes.WorkOrders().AnyAsync(w => w.Id == receipt.WorkOrderId && w.WorkOrderNo == workOrder,ct)) throw Hidden();
+            if (order.Id != receipt.WorkOrderId) throw Hidden();
             await RequireInspectionReceiptSources(qa, Store(), receipt, ct);
         }
-        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 412) { throw Hidden(); }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 or 412 || e.Message == "PHYSICAL_SITE_UNAVAILABLE")
+        { throw Hidden(); }
         catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { throw Hidden(); }
         if (input != null && !MainOwnerOperationJournalV1.Matches(original,input)) throw Error("SAME_KEY_DIFFERENT_PAYLOAD",409);
         return receipt;
@@ -304,36 +328,17 @@ public sealed partial class QualityPolicyOwnerV1
     {
         var result = receipt.Resolution;
         var policy = result.Policy ?? throw Error("QAP_ORIGINAL_UNAVAILABLE",503);
+        var row = await store.InspectionSource(receipt.WorkOrderId, receipt.SourceRevision, ct) ?? throw Hidden();
+        var source = QualityPolicyStoreV1.Decode<QualityInspectionSourceV1>(row.Body, row.Digest);
+        await ReadInspectionIdentity(reader,source,false,ct);
         foreach (var reference in new[] { result.Plan, result.Ground, policy }.OfType<QualityPolicyRefV1>())
         {
             var view = await Read(reader, store, reference.Id, reference.Version, reference.Revision, ct);
             if (view.Reference != reference) throw Hidden();
         }
 
-        // 工单和质检单的读权保护登记来源及其物理成员，历史回执按采用时的来源版次读取。
-        var row = await store.InspectionSource(receipt.WorkOrderId, receipt.SourceRevision, ct) ?? throw Hidden();
-        var source = QualityPolicyStoreV1.Decode<QualityInspectionSourceV1>(row.Body, row.Digest);
         await Requirements(reader, store, source.Binding, false, ct);
-
-        // 有独立读取合同的抽样证据与专业引用仍走其 Owner 的普通读权。
-        var evidence = result.Instructions.SelectMany(rule =>
-                new[] { rule.StandardDocument, rule.PointTemplate, rule.SamplingTable, rule.Homogeneity, rule.Method })
-            .Concat((result.Sampling ?? []).SelectMany(sample =>
-                sample.Members.Select(member => member.Evidence).Append(sample.MemberSet).Append(sample.PointTemplate)))
-            .OfType<EngineeringSourceRefV1>().Distinct();
-        foreach (var reference in evidence)
-        {
-            if (reference.Owner == ControlledDocumentValuesV1.Owner)
-            {
-                var documentAccess = await reader.SourceAsync(OperationsOwnerV1.ControlledDocument, ct);
-                await documents.ReviewSource(documentAccess, reference, false, ct, fence.EnvironmentId.ToString("D"));
-            }
-            else if (reference.Owner == QualitySpecificationValuesV1.Owner)
-            {
-                await specifications.Source(reader, reference, null, false, ct, fence.EnvironmentId.ToString("D"),
-                    runtime.EvidenceMode);
-            }
-        }
+        await ReadPopulationEvidence(reader,store,source.Domain,source.Lot,source.MemberSet,source.Members,result,ct);
     }
 
     public Task<QualityPolicyInspectionReceiptV1> InspectionOperationAsync(string workOrder,Guid operation,CancellationToken ct) =>

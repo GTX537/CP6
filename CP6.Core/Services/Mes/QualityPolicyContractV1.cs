@@ -95,6 +95,14 @@ public interface IQualityPolicyPopulationSourceV1
     Task<QualityPolicySourceCutV1?> ReadAuthorizedCurrentAsync(CP6Context transaction,Guid reader,Guid environmentId,string mode,
         EngineeringSourceRefV1 source,CancellationToken ct);
 }
+
+// 独立证据由签发方按自身普通历史读门解析。部署注册的读者在调用方事务内核对当前主体和准确原件。
+public interface IQualityPolicyEvidenceSourceV1
+{
+    string SourceOwner { get; }
+    Task<bool> CanReadOriginalAsync(CP6Context transaction, Guid actor, Guid environment, string mode,
+        EngineeringSourceRefV1 reference, CancellationToken ct);
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record QualityPolicyInspectionCommandV1(Guid OperationId, string? InspectionNo, long ExpectedSource,
     long ExpectedCatalog, QualityPolicyRefV1 Policy, CP6.Entity.DTOs.Mes.QualityInspectionDto Inspection);

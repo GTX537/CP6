@@ -14,6 +14,9 @@ internal sealed class QualityPolicyStoreV1(CP6Context db, Guid environment, stri
     internal sealed record InspectionRow(long Revision, bool Active, byte[] Body, string Digest);
     internal sealed record OptionRow(string Issuer,Guid Id,string Version,string SchemaName,byte[] Body,string Digest,bool Active);
 
+    // 只复用本次 Owner 事务中，同一主体已经按完整引用通过的普通读取。
+    internal HashSet<EngineeringSourceRefV1> ReadableEvidence { get; } = [];
+
     internal IQueryable<OptionRow> Options() => db.Database.SqlQuery<OptionRow>($"""
         SELECT DISTINCT ON(issuer,source_id) issuer AS "Issuer",source_id AS "Id",version AS "Version",schema_name AS "SchemaName",
             body AS "Body",digest AS "Digest",active AS "Active" FROM cp6_quality_policy_v1.source_originals
