@@ -459,11 +459,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                         finally { disclosureQueries.Before=null; }
                         return reads.ToArray();
                     }
+                    // 权限修订变化后先填充普通读取的编译缓存，再比较同一修订下的两个完整查询。
+                    await DenialReads(Guid.NewGuid());
                     var miss = await DenialReads(Guid.NewGuid());
-                    var hidden = await DenialReads(command.OperationId);
+                    var unreadableReads = await DenialReads(command.OperationId);
                     Assert.Contains(miss,q=>q.Contains("inspection_adoptions",StringComparison.Ordinal));
                     Assert.Contains(miss,q=>q.Contains("result_bytes",StringComparison.Ordinal));
-                    Assert.Equal(miss,hidden);
+                    Assert.Equal(miss,unreadableReads);
                     sameReadCount=miss.Length;
                 }
                 var absent = await Get(OperationUrl(Guid.NewGuid()));
