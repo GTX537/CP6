@@ -22,7 +22,8 @@
         </el-form-item>
         <el-form-item :label="t('sales.sup.opType')">
           <el-radio-group v-model="opType">
-            <el-radio value="register">{{ t('sales.sup.import') }}</el-radio>
+            <el-radio v-if="canPreflight" value="preflight">{{ t('价格预检') }}</el-radio>
+            <el-radio value="register">{{ t('旧版导入') }}</el-radio>
             <el-radio value="view">{{ t('sales.sup.refer') }}</el-radio>
           </el-radio-group>
         </el-form-item>
@@ -36,7 +37,7 @@
             :auto-upload="false"
             :on-change="onFileChange"
             :show-file-list="false"
-            accept=".xls,.xlsx"
+            accept=".xlsx"
           >
             <el-button v-permission="'erp-sheet-unit-price:import'" :icon="Upload" type="primary">{{ t('sales.sup.selectExcel') }}</el-button>
           </el-upload>
@@ -45,7 +46,7 @@
       </el-form>
 
       <!-- 参照モード：得意先・営業担当 -->
-      <el-form v-else :model="form" label-width="120px" size="small" inline>
+      <el-form v-else-if="opType === 'view'" :model="form" label-width="120px" size="small" inline>
         <el-form-item :label="t('sales.term.customer')">
           <el-input v-model="form.customerCd" style="width: 160px" />
         </el-form-item>
@@ -58,7 +59,9 @@
       </el-form>
     </el-card>
 
-    <el-card shadow="never">
+    <SheetPricePreflightPanel v-if="opType === 'preflight'" :base-date="form.baseDate" :base-cd="form.baseCd"
+      :import-div="form.importDiv ?? SheetPriceImportDiv.Standard" />
+    <el-card v-else shadow="never">
       <div style="margin-bottom: 8px; display: flex; align-items: center; gap: 12px;">
         <CpTag tone="info">{{ t('sales.list.totalCount', { n: rows.length }) }}</CpTag>
         <el-checkbox v-if="opType === 'register'" v-model="allSelected" @change="onToggleAll">{{ t('sales.sup.allSelect') }}</el-checkbox>
@@ -101,19 +104,24 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import CpTag from '@/components/base/CpTag.vue'
+import SheetPricePreflightPanel from './SheetPricePreflightPanel.vue'
 import { sheetUnitPriceApi } from '@/api/erp/sheetUnitPrice'
+import { usePermissionStore } from '@/stores/permission'
 import { formatNumber } from '@/utils/format'
 import type { SheetUnitPriceDto, SheetPriceQueryDto } from '@/types/erp/sheetUnitPrice'
 import { SheetPriceImportDiv } from '@/types/erp/sheetUnitPrice'
 
 const { t } = useI18n()
 
-const opType = ref<'register' | 'view'>('register')
+const permissions = usePermissionStore()
+const canPreflight = computed(() => permissions.loaded && permissions.has('erp-sheet-unit-price:import'))
+const opType = ref<'preflight' | 'register' | 'view'>(canPreflight.value ? 'preflight' : 'view')
+watch(canPreflight, allowed => { if (!allowed && opType.value === 'preflight') opType.value = 'view' })
 const form = reactive<SheetPriceQueryDto>({
   baseDate: new Date().toISOString().slice(0, 10),
   baseCd: '',
@@ -133,6 +141,7 @@ function onToggleAll(v: boolean | string | number) {
 }
 
 async function onFileChange(file: { raw: File }) {
+  if (!/\.xlsx$/i.test(file.raw.name)) { ElMessage.warning(t('请选择原始 XLSX 文件')); return }
   selectedFile.value = file.raw
   if (!form.baseCd) { ElMessage.warning(t('sales.err.E10022')); return }
   if (!form.baseDate) { ElMessage.warning(t('sales.err.E10022')); return }

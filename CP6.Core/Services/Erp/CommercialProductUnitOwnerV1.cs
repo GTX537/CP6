@@ -118,6 +118,16 @@ public sealed class CommercialProductUnitOwnerV1(CP6Context db, OperationsOwnerV
     {
         var store = new UomProfileStoreV1(db); await store.Fence(false, token);
         var product = await CommercialProductIdentityReader.ReadOwnedAsync(db, access, id, null, token);
+        return await ReadUnderUnitFenceAsync(db, access, store, product, selected, token);
+    }
+
+    // 组合观察在同一 Owner 事务持有单位围栏，并已按产品普通读门取得准确头。
+    internal static async Task<CommercialProductUnitVersionV1> ReadUnderUnitFenceAsync(CP6Context db, OperationsAccessV1 access,
+        UomProfileStoreV1 store, CommercialProductIdentityV1 product, long? selected, CancellationToken token)
+    {
+        if (!ReferenceEquals(db, store.Context) || product.TenantId != db.CurrentTenantId)
+            throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        var id = product.ProductId;
         var saved = await store.ReadProduct(id, selected, token); var original = saved.Value;
         var units = await access.SourceAsync(OperationsOwnerV1.UomProfile, token);
         await units.RequireUomProfile(original.ProfileRef.Id, token);

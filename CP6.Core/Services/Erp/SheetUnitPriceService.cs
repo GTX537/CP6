@@ -21,7 +21,7 @@ public class SheetUnitPriceService : ISheetUnitPriceService
     private readonly CP6Context _db;
 
     /// <summary>仕様書 §4 — Excel 13 列固定（順序）</summary>
-    private static readonly string[] RequiredColumns =
+    internal static readonly string[] RequiredColumns =
     {
         "営業担当", "得意先", "段",
         "原紙(表)", "印刷(表)", "エンボス(表)",

@@ -1,5 +1,6 @@
 using CP6.Core.EFDbContext;
 using CP6.Entity.DomainModels;
+using CP6.Entity.DomainModels.Common;
 using CP6.Entity.DTOs;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,17 +19,22 @@ public class MasterDataService : IMasterDataService
 
     public Task<List<MasterStaff>> GetStaffsAsync(string? baseCd)
     {
-        var q = _db.MasterStaffs.AsNoTracking().Where(x => !x.IsDeleted);
+        var q = ActiveStaffs(_db);
         if (!string.IsNullOrWhiteSpace(baseCd))
             q = q.Where(x => x.BaseCd == baseCd);
         return q.OrderBy(x => x.SortOrder).ThenBy(x => x.StaffCd).ToListAsync();
     }
 
     public Task<List<MasterGenericCode>> GetGenericCodesAsync(string groupCode) =>
-        _db.MasterGenericCodes.AsNoTracking()
-            .Where(x => !x.IsDeleted && x.GroupCode == groupCode)
+        ActiveCodes(_db, groupCode)
             .OrderBy(x => x.SortOrder).ThenBy(x => x.Code)
             .ToListAsync();
+
+    internal static IQueryable<MasterStaff> ActiveStaffs(CP6Context db) =>
+        db.MasterStaffs.AsNoTracking().Where(x => !x.IsDeleted);
+
+    internal static IQueryable<MasterGenericCode> ActiveCodes(CP6Context db, string groupCode) =>
+        db.MasterGenericCodes.AsNoTracking().Where(x => !x.IsDeleted && x.GroupCode == groupCode);
 
     /// <summary>
     /// 得意先ルックアップ — Quotation / ProductMaster の使用済 CustomerCd を集約。
