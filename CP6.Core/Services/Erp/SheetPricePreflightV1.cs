@@ -288,9 +288,11 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
             var identity = SheetPriceIdentityKeyV1.Of(row, profile.Snapshot);
             if (published.TryGetValue(SheetPricePublishedHeadsV1.KeyDigest(identity), out var history))
             {
-                var (state, source) = history.HeadOn(request.BaseDate);
-                if (history.Identity.Key != identity || history.LatestControl is not { State: "ACTIVE" } control || state == "CONFLICT")
+                if (history.Identity.Key != identity || history.LatestControl is not { } control)
                     return RowIssue(row, "expectedPriceHead", "PRICE_HEAD_UNPROVEN");
+                var (state, source) = history.HeadForPublication(request.BaseDate);
+                if (state == "RETIRED") return RowIssue(row, "expectedPriceHead", "PRICE_IDENTITY_RETIRED");
+                if (state == "CONFLICT") return RowIssue(row, "expectedPriceHead", "CONFLICT");
                 row = row with { ExpectedControlRevision = SheetPricePublishedHeadsV1.Number(control.Revision) };
                 if (source is not null)
                 {

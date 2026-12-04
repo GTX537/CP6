@@ -58,6 +58,14 @@ public sealed partial class SheetPricePublicationV1(CP6Context db, OperationsOwn
             await store.LockLegacy(scope.ImportDiv, token);
             var intent = BatchIntent(access.ActorId, scope, request);
             var heads = await Read(store, await store.Identities(digests, token), token);
+            // 身份锁内先拒绝停用或无法唯一裁决的选中键，整批保留原预检和原件。
+            foreach (var digest in digests)
+            {
+                if (!heads.TryGetValue(digest, out var history)) continue;
+                var (state, _) = history.HeadForPublication(preview.BaseDate);
+                if (state == "RETIRED") throw Error("PRICE_IDENTITY_RETIRED", 409);
+                if (state == "CONFLICT") throw Error("CONFLICT", 409);
+            }
             try
             {
                 var fresh = await preflight.Recheck(access, preview, token, expectedHeadsFor: ids.ToHashSet(StringComparer.Ordinal));

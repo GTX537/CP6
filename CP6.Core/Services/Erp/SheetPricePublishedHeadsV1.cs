@@ -26,8 +26,14 @@ internal sealed record SheetPricePublishedHeadsV1(Identity Identity, VersionRow[
         if (LatestControl?.State == "RETIRED") return ("RETIRED", null);
         var eligible = Versions.Where(x => x.Day <= day && x.From <= day && (x.Until is null || day <= x.Until)).ToArray();
         if (eligible.Length == 0) return ("NOT_FOUND", null);
-        var latest = eligible.Max(x => x.Day);
-        return ResolveOn(latest, eligible.Where(x => x.Day == latest).ToArray());
+        // 以最新候选日定位日期控制，并在全部有效窗口中核对其唯一指向。
+        return ResolveOn(eligible.Max(x => x.Day), eligible);
+    }
+
+    internal (string State, VersionRow? Version) HeadForPublication(DateOnly day)
+    {
+        var effective = Effective(day);
+        return effective.State is "CONFLICT" or "RETIRED" ? effective : HeadOn(day);
     }
 
     internal (string State, VersionRow? Version) HeadOn(DateOnly day) => ResolveOn(day, Versions.Where(x => x.Day == day).ToArray());

@@ -151,3 +151,49 @@ P04、P03 同体与 P03/P07 异体或封闭键冲突均经 `SheetPricePublicatio
 价格互斥资源与 MAIN-HEALTH-01 的在途内容无重叠。共用 `ErpPermissionAttributeTests.cs` 的价格路由由独立精确登记核对，三方文本探针无冲突。 [三方探针](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/reflection-integration-verified.log>)
 
 本地分支 `codex/wp04-05` 保留给总控复核，DEV-2 保留登记。未推送、建 PR、运行 Actions 或部署。 [改动路径](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/verified-paths.txt>) · [工作流静态核对](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/workflows.json>)
+
+## R1 返工
+
+开工为 2026-12-04 17:41:49 UTC，验证与收尾截至 2026-12-04 22:58:32 UTC。基线为 Main bf531048dbadf93f6b084dba7f94feae400fe334，返工起点为 52f979545b8c689e1ae288c3e9717abe626a99c5。后端验证树为 68ad5a41f0666c9ab1ae454342e738c110f1b251。模拟范围包括隔离压纹 Owner 和 B1 的两日业务时钟，实际 PostgreSQL 18 只监听回环。部署状态未运行。
+
+- B1（AC-P05、P16、P17）。P05 在全部涵盖基准日的合法版本上校验明确日期裁决，存在多个候选且裁决缺失或无法唯一指向时返回 CONFLICT。P08 预检和 P03 锁后资格复核共用窗口歧义判定，P03 对已选冲突行写前返回 409 CONFLICT。P06 仍可按原编号读取不可变原件。真实 PostgreSQL 用例 WP0405_R1_overlapping_explicit_windows_without_ruling_conflict_in_query_and_batch 覆盖冲突、合法单窗、明确裁决、准确历史和混选批次零写。对应 SheetPricePublishedHeadsV1.cs:24、SheetPricePreflightV1.cs:293、SheetPricePublicationV1.cs:60。
+- B2（P07 接口和 AC-P20）。冻结 ERP-PRICE-R2 第 20、53、135 行将停用和重新裁决交给独立控制能力。原候选的预检复核可阻止价格发布，但会返回通用 PREVIEW_STALE 并保存拒绝回执。R1 在身份锁内先检查现行控制，P03 返回 409 PRICE_IDENTITY_RETIRED，不写价格原件、通知、命令结果或预检消费记录。P08 给出相同逐行错误码，P06 历史可读。WP0405_R1_editor_cannot_publish_or_restore_a_retired_price_identity 实测有维护权、无控制权的主体不能发布或恢复，恢复独立控制权后由 P07 完成恢复。对应 SheetPricePublicationV1.cs:60、SheetPricePublicationV1.Control.cs:35、SheetPricePreflightV1.cs:294。
+- A1。主线上仅运行一次 Business_partner_identity_forward_migration_observes_existing_rows_once_without_role_grants。断言与候选复核同样漏列 command-result.audit.read，测试与迁移 blob 均相同，归 PRE_EXISTING。
+
+| 原件 | 通过／失败／跳过 | SHA-256 |
+| --- | --- | --- |
+| candidate-r1.trx，SheetPrice、WP04-04、WP04-05、迁移、精确权限路由 | 18／0／0 | 60d2b8737719da9f64f617492c11e97091808c681732131aa6ba1b293549695a |
+| reflection-r1.trx，权限反射一次 | 21／11／0，11 项与主线同指纹 | fb8751904feba2ebfd180db28d8eedc6df204fe955ce046d6de910d1f1c8caca |
+| baseline-a1.trx，主线伙伴断言一次 | 0／1／0 | 4423144b262a9f8142df92860c485c1efe4bda29adca2ecd7ad4ef496ad12720 |
+
+反射指纹和旧列表字节对照见 validation-evidence.json。红测证据见 red-r1-fixture.trx。原件和自查表存于 D:/CP6-test-artifacts/WP04-05/exec-r1-20261204T174149Z/。范围限定为定向后端验证。前端文件未改，R1 未运行前端检查。真实压纹、业务时点证据和下游实际采用沿用本报告的六条剩余出口。 本轮续提至 DEV-2 已登记的 codex/wp04-05。派工消息括号所列 codex/wp04-04 已随 #1374 合并回收。提交留在本地，DEV-2 保留给总控复核。
+
+### R1 自查表
+
+| 项 | 证据或适用性 |
+| --- | --- |
+| A1 | P05 冲突／停用分支在 SheetPricePublicationV1.Reads.cs:80 仍核全部相关版本普通读权。WP0405_actual_http_original_read_gate_and_legacy_batch_upgrade_are_exact 对照缺键与已撤权原件的 404 正文。 |
+| A2 | SheetPricePublicationV1.Reads.cs:15 先核范围再查原键。原件 HTTP 用例覆盖零可读范围。 |
+| A3 | SheetPricePublicationV1.Reads.cs:47、76、86。P06 保留准确历史读门，P05 公布冲突或停用前仍核普通读权。B1、B2 回归点读原编号。 |
+| A4 | SheetPricePermissionRoutesTests.cs:11 按动词与模板匹配，WP0405_publication_and_query_routes_are_exact_and_require_authenticated_owner_decisions 通过。本轮反射一轮，对照主线 11 项既有指纹。 |
+| B1 | SheetPriceLegacyObservationTests.cs:11 运行实际 Program 旧列表，正文和既有基线原件逐字节对照。 |
+| B2 | N/A，本轮没有旧入口 DTO 或路由改动。 |
+| B3 | SheetPricePublicationPostgreSqlTests.cs:26 的 WP0405_actual_http_original_read_gate_and_legacy_batch_upgrade_are_exact 重验原卡旧批更 409，DELIVERY 的 P03/旧入口合同仍适用。 |
+| C1 | SheetPricePublicationV1.cs:113 的 SelectionDigest 保留规范化实现，WP0405_selection_digest_agrees_on_set_order_and_uuid_value。 |
+| C2 | N/A，本轮未改输入标识校验。 |
+| C3 | SheetPriceBatchTests.cs:9 覆盖大写 M: UUID 与非规范物理行号。 |
+| D1 | SheetPriceMigrationPostgreSqlTests.cs:29 复测原表与原 schema 的直接授权。 |
+| D2 | N/A，本轮没有迁移或消费授权变更。 |
+| D3 | SheetPriceMigrationPostgreSqlTests.cs:58 核继承、撤组；同组用例核 PUBLIC 与成员直接授权。 |
+| D4 | SheetPriceMigrationPostgreSqlTests.cs:72 比较前滚旧原件摘要。 |
+| E1 | N/A，本轮未改前端恢复记录或身份绑定。 |
+| E2 | N/A，本轮未改前端重试键或草稿生命周期。 |
+| E3 | N/A，本轮未改请求代次或前端结果匹配。 |
+| E4 | N/A，本轮未改清空或替换草稿路径。 |
+| E5 | N/A，本轮未改前端错误映射和恢复引导。P03 两项新拒绝为服务端写前 HTTP 409。 |
+| E6 | N/A，本轮未改前端匹配或回执字段。沿用原 DELIVERY 的回执比较盘点和 Vitest 原件。 |
+| F1 | SheetPricePublicationV1.cs:57、60 在原外层事务身份锁内观察，两个 R1 回归用实际 PostgreSQL 断言版本、身份、通知、原结果及消费记录无新增。 |
+| F2 | SheetPricePublicationPostgreSqlTests.cs:88 的 WP0405_selected_rows_commit_once_and_original_key_recovers_an_unknown_reply 在真实 PostgreSQL 注入提交回包丢失并用原键恢复。本轮未新增数量事务参与者。 |
+| F3 | SheetPricePublicationPostgreSqlTests.cs:203 的 WP0405_failure_on_second_selected_price_cannot_leave_any_native_effect 复测第二选中项失败。两条 R1 回归混选正常键并确认零写。 |
+| G1 | DELIVERY 原剩余出口六行与 task-definitions.json:5283、30312、30454、30990、31474、31886 的直接依赖一致。 |
+| G2 | SheetPricePublicationPostgreSqlTests.cs:26、292、358 的实际 HTTP 和 PostgreSQL 调用消费本卡合同。下游实际采用按原六条依赖边跟踪。 |

@@ -289,6 +289,119 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP0405_R1_overlapping_explicit_windows_without_ruling_conflict_in_query_and_batch()
+    {
+        await using var h = await Seed();
+        var f = await SheetPriceFixture(h);
+        var owner = f.Owner(h.Db);
+        var initial = await f.Prepare(h.Db, [0]);
+        var receipt = await owner.CommitAsync(Guid.NewGuid(), PriceBatch(initial, [initial.Rows[0].RowKey]), default);
+        var reference = Assert.Single(receipt.Rows).Version!;
+        var first = (await owner.ReadVersionAsync(reference.PriceId, reference.VersionNo, default)).Version;
+        Assert.Equal(f.Day.AddDays(5), first.Applicability.ValidTo);
+        var overlapDay = f.Day.AddDays(2);
+        // 模拟重叠窗口内的业务时钟，正式 Owner 仍从隔离 PostgreSQL 读取主数据。
+        var clock = new SalesControlClock(new DateTimeOffset(overlapDay.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero));
+        var ready = await f.Prepare(h.Db, [0, 1], basisDate: overlapDay, clock: clock);
+        var secondStart = f.Day.AddDays(1);
+        var second = first with
+        {
+            Reference = new(reference.PriceId, "2", ""),
+            BusinessRevisionDate = secondStart,
+            FullKey = first.FullKey with { RevisionDate = secondStart },
+            Applicability = first.Applicability with { ValidFrom = secondStart },
+            UnitPrice = "9.75",
+            SupersedesVersion = null
+        };
+        second = second with { Reference = second.Reference with { ContentDigest = SheetPricePublicationV1.VersionDigest(second) } };
+
+        // 模拟从既有原件读到第二个显式窗口，但其起始日没有选择裁决。
+        var store = new SheetPricePublicationStoreV1(h.Db, f.Protection);
+        await using (var transaction = await h.Db.Database.BeginTransactionAsync())
+        {
+            await store.AddVersion(second, 2, default);
+            await transaction.CommitAsync();
+        }
+
+        var query = new SheetPriceQueryRequestV1("PRICE-L", "BPA", SheetPriceImportDiv.Standard, overlapDay, null, f.Customer, null);
+        var item = Assert.Single((await owner.QueryAsync(query, default)).Items);
+        Assert.Equal(reference.PriceId, item.PriceId);
+        Assert.Equal("CONFLICT", item.State);
+        Assert.Null(item.Price);
+        Assert.Equal(reference, Assert.Single((await owner.QueryAsync(query with { BasisDate = f.Day }, default)).Items).Price!.Version.Reference);
+        Assert.Equal(second.Reference, (await owner.ReadVersionAsync(reference.PriceId, "2", default)).Version.Reference);
+
+        var fresh = await f.Prepare(h.Db, [0], basisDate: overlapDay, expectReady: false, clock: clock);
+        Assert.Equal("INVALID", fresh.Status);
+        Assert.Contains(Assert.Single(fresh.Rows).Issues, issue => issue.Code == "CONFLICT");
+        var before = await SheetPriceCounts(h);
+        var command = Guid.NewGuid();
+        var rejected = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            f.Owner(h.Db, clock).CommitAsync(command, PriceBatch(ready, ready.Rows.Select(row => row.RowKey)), default));
+        Assert.Equal((409, "CONFLICT"), (rejected.Status, rejected.Message));
+        Assert.Equal(before, await SheetPriceCounts(h));
+        Assert.Null(await store.PreviewCommand(ready.PreviewId, default));
+
+        await using (var transaction = await h.Db.Database.BeginTransactionAsync())
+        {
+            var ruling = new SheetPriceControlV1(reference.PriceId, "2", "ACTIVE", secondStart, "2",
+                second.Profile.ProfileRef, "模拟重叠裁决", h.User, clock.GetUtcNow());
+            await store.AddControl(ruling, 2, 2, [first.Reference, second.Reference], default);
+            await transaction.CommitAsync();
+        }
+        var decided = Assert.Single((await owner.QueryAsync(query, default)).Items);
+        Assert.Equal("ACTIVE", decided.State);
+        Assert.Equal(second.Reference, decided.Price!.Version.Reference);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP0405_R1_editor_cannot_publish_or_restore_a_retired_price_identity()
+    {
+        await using var h = await Seed();
+        var f = await SheetPriceFixture(h);
+        var owner = f.Owner(h.Db);
+        var initial = await f.Prepare(h.Db, [0]);
+        var receipt = await owner.CommitAsync(Guid.NewGuid(), PriceBatch(initial, [initial.Rows[0].RowKey]), default);
+        var reference = Assert.Single(receipt.Rows).Version!;
+        var ready = await f.Prepare(h.Db, [0, 1], unitPrice: "9.75");
+        var original = (await owner.ReadVersionAsync(reference.PriceId, reference.VersionNo, default)).Version;
+        var retire = await owner.ControlAsync(reference.PriceId, Guid.NewGuid(), "\"1\"",
+            new("1", "RETIRE", "模拟停用", original.Profile.ProfileRef), default);
+        var retired = Assert.IsType<SheetPriceControlV1>(retire.Control);
+        Assert.Equal("RETIRED", retired.State);
+
+        var menuId = await h.Db.Sys_Menus.Where(x => x.MenuKey == SheetPricePreflightV1.Resource).Select(x => x.MenuId).SingleAsync();
+        Assert.Equal(1, await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == menuId && x.ActionCode == "control").ExecuteDeleteAsync());
+        Assert.True(await h.Db.Sys_RoleActions.AnyAsync(x => x.RoleId == 72 && x.MenuId == menuId && x.ActionCode == "edit"));
+        var restore = new SheetPriceControlRequestV1("2", "RESTORE", "模拟恢复", original.Profile.ProfileRef);
+        var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            owner.ControlAsync(reference.PriceId, Guid.NewGuid(), "\"2\"", restore, default));
+        Assert.Equal(404, denied.Status);
+
+        var before = await SheetPriceCounts(h);
+        var rejected = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            owner.CommitAsync(Guid.NewGuid(), PriceBatch(ready, ready.Rows.Select(row => row.RowKey)), default));
+        Assert.Equal((409, "PRICE_IDENTITY_RETIRED"), (rejected.Status, rejected.Message));
+        Assert.Equal(before, await SheetPriceCounts(h));
+        var store = new SheetPricePublicationStoreV1(h.Db, f.Protection);
+        Assert.Null(await store.PreviewCommand(ready.PreviewId, default));
+        var fresh = await f.Prepare(h.Db, [0], unitPrice: "9.75", expectReady: false);
+        Assert.Equal("INVALID", fresh.Status);
+        Assert.Contains(Assert.Single(fresh.Rows).Issues, issue => issue.Code == "PRICE_IDENTITY_RETIRED");
+        var query = new SheetPriceQueryRequestV1("PRICE-L", "BPA", SheetPriceImportDiv.Standard, f.Day, null, f.Customer, null);
+        var item = Assert.Single((await owner.QueryAsync(query, default)).Items);
+        Assert.Equal("RETIRED", item.State);
+        Assert.Null(item.Price);
+        var historical = await owner.ReadVersionAsync(reference.PriceId, reference.VersionNo, default);
+        Assert.Equal(reference, historical.Version.Reference);
+        Assert.Equal(retired, historical.CurrentControl);
+
+        await EngineeringAction(h, SheetPricePreflightV1.Resource, "control");
+        var restored = await owner.ControlAsync(reference.PriceId, Guid.NewGuid(), "\"2\"", restore, default);
+        Assert.Equal("ACTIVE", restored.Control?.State);
+        Assert.Equal(reference, Assert.Single((await owner.QueryAsync(query, default)).Items).Price!.Version.Reference);
+    }
+    [CurrentPermissionPostgresFact]
     public async Task WP0405_file_ready_keeps_exact_original_and_unselected_rows_without_price_effect()
     {
         await using var h = await Seed();
@@ -386,7 +499,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record SheetPriceTestFixture(Harness Harness, IConfigurationRoot Configuration, SheetPriceProfileDefinitionV1 Definition,
         string Customer, string[] Papers, DateOnly Day, IDataProtectionProvider Protection, ContentStore Files)
     {
-        private (SheetPricePreflightV1 Preflight, SheetPricePublicationV1 Owner) Services(CP6Context db)
+        private (SheetPricePreflightV1 Preflight, SheetPricePublicationV1 Owner) Services(CP6Context db, TimeProvider? clock = null)
         {
             var catalog = new AuthorizationCatalogStoreV1();
             catalog.RegisterScope(SheetPricePreflightV1.Resource, "模拟板纸价格", [5], 5);
@@ -408,24 +521,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var authority = new OperationsOwnerV1(db, new OperationsHttp { HttpContext = http }, _ => Task.FromResult(Harness.User), catalog.Capture);
             var partners = UseWorkspace(Harness, db, Protection);
             var files = ContentOwner(Harness, Files, new ContentInspector(), db);
-            var preflight = new SheetPricePreflightV1(db, authority, partners, files, Configuration, Protection, TimeProvider.System, FixtureMaster);
-            return (preflight, new(db, authority, preflight, partners, files, Protection, TimeProvider.System));
+            clock ??= TimeProvider.System;
+            var preflight = new SheetPricePreflightV1(db, authority, partners, files, Configuration, Protection, clock, FixtureMaster);
+            return (preflight, new(db, authority, preflight, partners, files, Protection, clock));
         }
 
-        internal SheetPricePublicationV1 Owner(CP6Context db) => Services(db).Owner;
+        internal SheetPricePublicationV1 Owner(CP6Context db, TimeProvider? clock = null) => Services(db, clock).Owner;
 
-        internal async Task<SheetPricePreviewReadV1> Prepare(CP6Context db, int[] indices, SheetPriceImportDiv div = SheetPriceImportDiv.Standard)
+        internal async Task<SheetPricePreviewReadV1> Prepare(CP6Context db, int[] indices, SheetPriceImportDiv div = SheetPriceImportDiv.Standard,
+            DateOnly? basisDate = null, string unitPrice = "8.75", bool expectReady = true, TimeProvider? clock = null)
         {
-            var preflight = Services(db).Preflight;
-            var context = new SheetPriceContextRequestV1("PRICE-L", "BPA", Day, div, "PRICE-13-XLSX-1");
+            var preflight = Services(db, clock).Preflight;
+            var context = new SheetPriceContextRequestV1("PRICE-L", "BPA", basisDate ?? Day, div, "PRICE-13-XLSX-1");
             var metadata = await preflight.MetadataAsync(context, default);
             var rows = indices.Select(i => new SheetPriceManualRowV1(Guid.NewGuid(), "PRICE", Customer, "A", Papers[0], "P", "E",
-                Papers[0], "P", "E", Papers[i], "P", "E", "8.75")).ToArray();
+                Papers[0], "P", "E", Papers[i], "P", "E", unitPrice)).ToArray();
             var selected = new SheetPriceMetadataSelectionV1(metadata.ContextId, metadata.ContextDigest,
                 Assert.Single(metadata.Profiles).ProfileRef, []);
             var result = await preflight.ManualAsync(new(context.LegalEntityKey, context.BaseCd, context.BaseDate, context.ImportDiv,
                 context.FormatVersion, "模拟人工原因", selected, rows), default);
-            Assert.True(result.Status == "READY", string.Join(',', result.Issues.Select(x => x.Path + "/" + x.Code).Distinct()));
+            if (expectReady)
+                Assert.True(result.Status == "READY", string.Join(',', result.Issues.Select(x => x.Path + "/" + x.Code).Distinct()));
             return result;
         }
 
