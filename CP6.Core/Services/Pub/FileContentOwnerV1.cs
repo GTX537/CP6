@@ -186,6 +186,26 @@ public sealed partial class FileContentOwnerV1(CP6Context db, OperationsOwnerV1 
     }
     internal Task<FileContentSnapshotV1> ReadOwnedAsync(OperationsAccessV1 root, Guid id, CancellationToken ct)
         => ReadOwnedAsync(root, id, new FileContentStoreV1(db), ct);
+
+    // 导入提供的字节只用于定位原件，交给解析器的必须是经相同读门核对的 FILE 原字节。
+    internal async Task<(FileContentSnapshotV1 Source, byte[] Bytes)> ReadExactUploadAsync(
+        OperationsAccessV1 root, string name, byte[] upload, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.FileContent, ct);
+        var store = new FileContentStoreV1(db);
+        await store.Fence(false, ct);
+        var digest = FileContentBytesV1.Digest(upload);
+        var matches = await access.FileContents().Where(x => x.FileName == name && x.Digest == digest && x.ByteLength == upload.LongLength)
+            .Select(x => x.Id).Take(2).ToArrayAsync(ct);
+        if (matches.Length != 1) throw Error("FILE_ORIGINAL_NOT_FOUND", 404);
+        FileContentSnapshotV1 source;
+        try { source = await ReadVisibleContent(access, store, matches[0], ct); }
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Error("FILE_ORIGINAL_NOT_FOUND", 404); }
+        if (source.Availability != "AVAILABLE") throw Error("FILE_CONTENT_NOT_AVAILABLE", 409);
+        var bytes = await ReadVerifiedDownloadAsync(store, matches[0], ct);
+        if (bytes is null || !upload.AsSpan().SequenceEqual(bytes)) throw Error(IntegrityUnavailable, 503);
+        return (source, bytes);
+    }
     private async Task<FileContentSnapshotV1> ReadOwnedAsync(OperationsAccessV1 root, Guid id, FileContentStoreV1 store, CancellationToken ct)
     {
         var a=await root.SourceAsync(OperationsOwnerV1.FileContent,ct);await store.Fence(false,ct);

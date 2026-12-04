@@ -1020,6 +1020,8 @@ CP6.Core.Services.Sys.FieldRegistry.Register("wms-replenish", new[] { "OperatorC
 CP6.Core.Services.Sys.DataScopeRegistry.Register("wms-mobile", "Mobile tasks", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("wms-mobile", new[] { "AssignedTo", "ExceptionDescription", "Instruction", "Remarks" }
     .Select(f => new CP6.Core.Services.Sys.FieldRegistry.Field(f, f)).ToArray());
+CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Erp.SheetPricePreflightV1.Resource, "板纸价格原件预检", [5], 5);
+CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Erp.SheetPricePreflightV1.Resource, new CP6.Core.Services.Sys.FieldRegistry.Field("UnitPrice", "板纸单价"));
 CP6.Core.Services.Sys.AuthorizationCatalogV1.Seal();
 
 // 共享用量内核（見積与 MRP 共消费，spec §4）
@@ -1174,6 +1176,7 @@ builder.Services.AddScoped<IFscChecklistService, FscChecklistService>();
 
 // 4.6 MSBBPA130/140/150 シート単価・版型/木型マスタ
 builder.Services.AddScoped<ISheetUnitPriceService, SheetUnitPriceService>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.SheetPricePreflightV1>();
 builder.Services.AddScoped<IPlateMoldService, PlateMoldService>();
 // PA140 §8 PE API 版型発注書連携：実環境では HTTP 実装に差し替え
 builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();

@@ -144,6 +144,31 @@ public sealed partial class BusinessPartnerWorkspaceV1
         return match;
     }
 
+    internal async Task<string> ObservePriceBaseAsync(OperationsAccessV1 root, string legal, string baseCd, CancellationToken ct)
+    {
+        var access = await root.ActionAsync(Resource, View, ct);
+        var current = RequireBase(await BasesAsync(access, legal, ct), baseCd, false);
+        access.AtCommit(async token =>
+        {
+            if (RequireBase(await BasesAsync(access, legal, token), baseCd, false) != current) throw Missing();
+        });
+        return current.SourceVersion;
+    }
+
+    internal async Task<BusinessPartnerIdentityRefV1> ObservePriceCustomerAsync(OperationsAccessV1 root, string legal,
+        string baseCd, string customerCd, CancellationToken ct)
+    {
+        var access = await root.ActionAsync(Resource, View, ct);
+        var ids = await access.BusinessPartners().Where(x => x.BpCd.TrimEnd() == customerCd && x.CustomerFlg)
+            .Select(x => x.Id).Take(2).ToArrayAsync(ct);
+        if (ids.Length != 1) throw Missing();
+        var (partner, head) = await VisibleAsync(access, ids[0], false, ct);
+        if (head?.Legal != legal || Base(partner) != baseCd || Lifecycle(partner) != Active) throw Missing();
+        var identity = await BusinessPartnerIdentityOwnerV1.ReadOwnedAsync(db, await root.SourceAsync(Resource, ct), partner.Id, null, ct);
+        if (!identity.SourcePresent) throw Missing();
+        return identity.Reference;
+    }
+
     internal async Task<IQueryable<BusinessPartner>> LegacyProjection(IQueryable<BusinessPartner> rows, CancellationToken ct)
     {
         if (!await WorkspaceInstalled(ct)) return rows;
