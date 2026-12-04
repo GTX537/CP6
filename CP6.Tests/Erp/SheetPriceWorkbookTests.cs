@@ -32,13 +32,14 @@ public sealed class SheetPriceWorkbookTests
         Assert.Throws<InvalidDataException>(() => SheetPriceWorkbookV1.Read(CreateWorkbook(macro: true), Limits));
         Assert.Throws<InvalidDataException>(() => SheetPriceWorkbookV1.Read(CreateWorkbook(external: true), Limits));
         Assert.Throws<InvalidDataException>(() => SheetPriceWorkbookV1.Read(CreateWorkbook(), Limits with { MaxRows = 1 }));
+        Assert.Throws<InvalidDataException>(() => SheetPriceWorkbookV1.Read(CreateWorkbook(includeWorksheetType: false), Limits));
         Assert.Throws<InvalidDataException>(() => SheetPriceWorkbookV1.Read([0xD0, 0xCF, 0x11, 0xE0], Limits));
     }
 
     private static readonly SheetPriceWorkbookLimitsV1 Limits = new(16, 64_000, 2, 20, 100, 50);
 
     internal static byte[] CreateWorkbook(bool formula = false, bool macro = false, bool external = false,
-        string[][]? rows = null)
+        string[][]? rows = null, bool includeWorksheetType = true)
     {
         XNamespace sheet = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
         XNamespace relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -52,7 +53,7 @@ public sealed class SheetPriceWorkbookTests
             values.Select((value, column) =>
             {
                 var cell = new XElement(sheet + "c", new XAttribute("r", $"{(char)('A' + column)}{line}"));
-                if (column == 12)
+                if (column == 12 && value != SheetUnitPriceService.RequiredColumns[12])
                 {
                     if (formula && line == 17) cell.Add(new XElement(sheet + "f", "1+1"));
                     cell.Add(new XElement(sheet + "v", value));
@@ -71,9 +72,13 @@ public sealed class SheetPriceWorkbookTests
                 using var stream = zip.CreateEntry(name).Open();
                 body.Save(stream);
             }
-            Part("[Content_Types].xml", new(types + "Types", new XElement(types + "Override",
-                new XAttribute("PartName", "/xl/workbook.xml"), new XAttribute("ContentType",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"))));
+            XElement ContentType(string path, string type) => new(types + "Override", new XAttribute("PartName", path), new XAttribute("ContentType", type));
+            const string worksheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+            Part("[Content_Types].xml", new(types + "Types",
+                new XElement(types + "Default", new XAttribute("Extension", "rels"), new XAttribute("ContentType", "application/vnd.openxmlformats-package.relationships+xml")),
+                ContentType("/xl/workbook.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"),
+                ContentType("/xl/worksheets/sheet1.xml", worksheet),
+                includeWorksheetType ? ContentType("/xl/worksheets/sheet2.xml", worksheet) : null));
             Part("_rels/.rels", new(package + "Relationships", Relationship("workbook", "officeDocument", "xl/workbook.xml")));
             Part("xl/workbook.xml", new(sheet + "workbook", new XElement(sheet + "sheets",
                 new XElement(sheet + "sheet", new XAttribute("name", "价格原件"), new XAttribute("sheetId", "2"), new XAttribute(relations + "id", "first")),

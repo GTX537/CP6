@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -59,6 +60,13 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             && definition.AllowedFormatVersions?.Contains(formatVersion, StringComparer.Ordinal) == true).ToArray();
         var profiles = new List<Profile>();
         var issues = new List<SheetPriceIssueV1>();
+        var currencyStore = new CurrencyPolicyStoreV1(db);
+        var unitStore = new UomProfileStoreV1(db);
+        if (candidates.Length > 0)
+        {
+            await currencyStore.Fence(false, ct);
+            await unitStore.Fence(false, ct);
+        }
         foreach (var group in candidates.GroupBy(x => x.Definition!.ProfileId, StringComparer.Ordinal))
         {
             if (group.Count() != 1)
@@ -67,7 +75,7 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
                 continue;
             }
             var (raw, definition) = group.Single();
-            try { profiles.Add(await ReadProfile(access, definition!, raw!, file, baseVersion, basisDate, ct)); }
+            try { profiles.Add(await ReadProfile(access, currencyStore, unitStore, definition!, raw!, file, baseVersion, basisDate, ct)); }
             catch (OrderPriceCorrectionException error) when (error.Status is 400 or 403 or 404 or 409 or 412 or 422)
             {
                 issues.Add(new("profiles", "PROFILE_SOURCE_UNPROVEN"));
@@ -78,14 +86,12 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             issues.Distinct().OrderBy(x => x.Code, StringComparer.Ordinal).ToArray(), file, limits);
     }
 
-    private async Task<Profile> ReadProfile(OperationsAccessV1 access, SheetPriceProfileDefinitionV1 definition, string raw,
-        SheetPriceSourceV1 file, string baseVersion, DateOnly date, CancellationToken ct)
+    private async Task<Profile> ReadProfile(OperationsAccessV1 access, CurrencyPolicyStoreV1 currencyStore, UomProfileStoreV1 unitStore,
+        SheetPriceProfileDefinitionV1 definition, string raw, SheetPriceSourceV1 file, string baseVersion, DateOnly date, CancellationToken ct)
     {
         Validate(definition, date);
         var sources = new List<SheetPriceSourceV1> { file };
         var currencyAccess = await access.SourceAsync(OperationsOwnerV1.CurrencyPolicy, ct);
-        var currencyStore = new CurrencyPolicyStoreV1(db);
-        await currencyStore.Fence(false, ct);
         var currency = await CurrencyPolicyOwnerV1.CurrentExact(currencyAccess, currencyStore, definition.CurrencyRef, ct);
         var policy = definition.CurrencyPolicyRef == definition.CurrencyRef ? currency :
             await CurrencyPolicyOwnerV1.CurrentExact(currencyAccess, currencyStore, definition.CurrencyPolicyRef, ct);
@@ -94,8 +100,6 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             sources.Add(new(item.Reference.Owner, item.Reference.Id.ToString("D"), item.Reference.Version, item.Reference.Digest, item.OriginalJson));
 
         var units = await access.SourceAsync(OperationsOwnerV1.UomProfile, ct);
-        var unitStore = new UomProfileStoreV1(db);
-        await unitStore.Fence(false, ct);
         var unitReads = new Dictionary<UomProfileRefV1, UomProfileVersionV1>();
         async Task<UomProfileVersionV1> ReadUnit(UomProfileRefV1 reference)
         {
@@ -114,6 +118,7 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             if (unit.Profile.BaseRef is { } baseRef && (!unitReads.TryGetValue(baseRef, out var baseline) ||
                 baseline.Profile.Mode != "BASE" || baseline.Profile.DimensionKey != unit.Profile.DimensionKey)) throw Unproven();
         if (measure.Profile.QuantityScale is not (>= 0 and <= 18)) throw Unproven();
+        ValidateIntervals(definition.QuantityPolicy, unitReads[definition.QuantityPolicy.OutputQuantityUnitRef].Profile.QuantityScale!.Value);
 
         var products = await access.SourceAsync(OperationsOwnerV1.Product, ct);
         var productReads = new Dictionary<EngineeringSourceRefV1, CommercialProductIdentityV1>();
@@ -135,7 +140,7 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
         {
             var product = await Product(binding.Reference);
             if (binding.CurrencyPolicyRef != policy.Reference || !Revision(binding.UnitBindingVersion)) throw Unproven();
-            var unitBinding = await CommercialProductUnitOwnerV1.ReadOwnedAsync(db, products, product.ProductId,
+            var unitBinding = await CommercialProductUnitOwnerV1.ReadUnderUnitFenceAsync(db, products, unitStore, product,
                 UomProfileValuesV1.Revision(binding.UnitBindingVersion), ct);
             if (!unitBinding.IsLatestBinding || !unitBinding.CurrentApplicable || unitBinding.ProductVersion != product.Version ||
                 unitBinding.ProductDigest != product.Digest)
@@ -194,14 +199,23 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             quantity.Intervals.Length > 128 || quantity.Mode == "ALL_POSITIVE" && quantity.Intervals.Length != 0 ||
             quantity.Mode == "BOUNDED" && quantity.Intervals.Length == 0 || quantity.Mode is not ("ALL_POSITIVE" or "BOUNDED"))
             throw Unproven();
-        decimal? previousEnd = 0;
+    }
+
+    private static void ValidateIntervals(SheetPriceQuantityPolicyV1 quantity, int scale)
+    {
+        BigInteger? previousEnd = BigInteger.Zero;
         foreach (var interval in quantity.Intervals)
         {
-            if (interval is null || !Amount(interval.MinInclusive, 18, 10, out var min) || previousEnd is null || min < previousEnd)
-                throw Unproven();
+            if (interval is null || previousEnd is null) throw Unproven();
+            var min = UomProfileValuesV1.NonNegativeQuantityUnits(interval.MinInclusive, scale);
+            if (min < previousEnd) throw Unproven();
             if (interval.MaxExclusive is null) previousEnd = null;
-            else if (!Amount(interval.MaxExclusive, 18, 10, out var max) || min >= max) throw Unproven();
-            else previousEnd = max;
+            else
+            {
+                var max = UomProfileValuesV1.NonNegativeQuantityUnits(interval.MaxExclusive, scale);
+                if (min >= max) throw Unproven();
+                previousEnd = max;
+            }
         }
     }
 

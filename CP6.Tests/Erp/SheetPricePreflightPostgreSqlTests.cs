@@ -52,7 +52,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(h.Tenant, context.LegalEntityKey, context.BaseCd, context.ImportDiv), day.AddDays(-1), null, [context.FormatVersion],
             curr.Reference, curr.Reference, unit.Reference, new("EXACT", unit.Reference, null), "SPECIFIC_PRODUCT",
             [new(product.Reference, binding.Version, curr.Reference)], null,
-            new("BOUNDED", unit.Reference, [new("1", "12"), new("12", null)], "模拟数量政策"),
+            new("BOUNDED", unit.Reference, [new("1", "12345678901234.0001"), new("12345678901234.0001", null)], "模拟数量政策"),
             new("BASE_DATE", "FIXED_END", day.AddDays(5)), new(true), paperSources, ["STA"], ["A"], ["P"], ["E"]);
         string[] Cells(string back, string price) => ["STA", customerCode, "A", codes[0], "P", "E", codes[1], "P", "E", back, "P", "E", price];
         var first = Cells(codes[2], "8.7500");
@@ -95,6 +95,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             ["ASPNETCORE_URLS"] = "http://127.0.0.1:55472",
             ["Storage__LocalRoot"] = root,
             ["SheetPricePreflight__Profiles__0"] = JsonSerializer.Serialize(definition, PriceWire),
+            ["SheetPricePreflight__Profiles__1"] = JsonSerializer.Serialize(definition with
+            { ProfileId = "SIMULATED-PRICE-NO-ZERO", ZeroPolicy = new(false) }, PriceWire),
             ["FileContent__PriceWorkbookV1"] = "{\"revision\":\"1\",\"maxParts\":32,\"maxExpandedBytes\":100000,\"maxSheets\":4,\"maxRows\":100,\"maxCells\":1300,\"maxSharedStrings\":200}"
         };
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, config, requestTimeout: TimeSpan.FromSeconds(45));
@@ -123,9 +125,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var metadata = await Post<SheetPriceMetadataReadV1>("metadata-selections", context);
         Assert.Equal("COMPLETE", metadata.Knowledge);
-        var profile = Assert.Single(metadata.Profiles);
+        var profile = Assert.Single(metadata.Profiles, candidate => candidate.ProfileRef.ProfileId == definition.ProfileId);
         Assert.Equal("USD", profile.Currency.Code);
         Assert.Equal("CASE", profile.MeasureUnit.UnitKey);
+        Assert.Equal("12345678901234.0001", profile.QuantityPolicy.Intervals[0].MaxExclusive);
         Assert.Equal(day.AddDays(5), profile.WindowPolicy.FixedEnd);
         Assert.Equal(product.Reference, Assert.Single(profile.ProductPolicy.AllowedProducts).Reference);
         var selection = new SheetPriceMetadataSelectionV1(metadata.ContextId, metadata.ContextDigest, profile.ProfileRef,
@@ -173,6 +176,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("INVALID", noProduct.Status);
         Assert.Contains(noProduct.Issues, x => x.Code == "PRODUCT_SELECTION_REQUIRED");
         Assert.Contains(noProduct.Issues, x => x.Code == "ZERO_REASON_REQUIRED");
+        var zeroForbidden = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest with
+        {
+            MetadataSelection = manualSelection with { ProfileRef = Assert.Single(metadata.Profiles, candidate => !candidate.ZeroPolicy.AllowZero).ProfileRef }
+        });
+        Assert.Equal("INVALID", zeroForbidden.Status);
+        Assert.Contains(zeroForbidden.Issues, x => x.Code == "ZERO_PRICE_FORBIDDEN");
+        var invalidAmounts = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest with
+        {
+            Rows = [manual[0] with { UnitPrice = "1.23456" }, manual[1] with { UnitPrice = "123456789012.1234" }]
+        });
+        Assert.Equal("INVALID", invalidAmounts.Status);
+        Assert.Equal(2, invalidAmounts.Issues.Count(x => x.Code == "PRICE_AMOUNT_INVALID"));
 
         using var errorsResponse = await Upload(originals[1].Input.FileName, invalidBytes, selection with { RowSupplements = [] });
         var errors = await ReadPrice<SheetPricePreviewReadV1>(errorsResponse);

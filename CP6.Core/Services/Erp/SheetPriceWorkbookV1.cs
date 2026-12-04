@@ -18,6 +18,8 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
 {
     internal const string ParserVersion = "PRICE-XLSX-1";
     private const string ContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+    private const string WorksheetType = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
+    private const string SharedStringsType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
     private const string RelationshipPackage = "http://schemas.openxmlformats.org/package/2006/relationships";
     private const string Transitional = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private const string Strict = "http://purl.oclc.org/ooxml/officeDocument/relationships";
@@ -91,9 +93,16 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
                 e.Attribute("ContentType")?.Value is { } value && (value.Contains("macroEnabled", StringComparison.OrdinalIgnoreCase)
                     || value.Contains("vbaProject", StringComparison.OrdinalIgnoreCase))))
                 throw Invalid("ACTIVE_CONTENT_FORBIDDEN");
-            if (Only(types.Elements(typesNs + "Override").Where(e => (string?)e.Attribute("PartName") == "/" + workbookPath))
-                .Attribute("ContentType")?.Value != ContentType)
-                throw Invalid();
+            void RequirePartType(string path, string contentType)
+            {
+                var matches = types.Elements(typesNs + "Override").Where(e => (string?)e.Attribute("PartName") == "/" + path).Take(2).ToArray();
+                var declaration = matches.Length == 0
+                    ? Only(types.Elements(typesNs + "Default").Where(e => string.Equals((string?)e.Attribute("Extension"),
+                        Path.GetExtension(path).TrimStart('.'), StringComparison.OrdinalIgnoreCase)))
+                    : Only(matches);
+                if (declaration.Attribute("ContentType")?.Value != contentType) throw Invalid();
+            }
+            RequirePartType(workbookPath, ContentType);
 
             var workbook = Load(workbookPath);
             XNamespace sheetNs = workbook.Name.Namespace;
@@ -111,11 +120,19 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
             var firstLink = Only(workbookLinks.Elements().Where(e => (string?)e.Attribute("Id") == id && Relation(e, "worksheet")));
             var sharedLink = workbookLinks.Elements().Where(e => Relation(e, "sharedStrings")).Take(2).ToArray();
             if (sharedLink.Length > 1) throw Invalid();
-            var shared = sharedLink.Length == 0 ? [] :
-                Load(Resolve(workbookPath, sharedLink[0])).Elements(sheetNs + "si").Take(limits.MaxSharedStrings + 1)
-                    .Select(e => Inline(e, sheetNs)).ToArray();
+            string[] shared = [];
+            if (sharedLink.Length == 1)
+            {
+                var path = Resolve(workbookPath, sharedLink[0]);
+                RequirePartType(path, SharedStringsType);
+                var strings = Load(path);
+                if (strings.Name != sheetNs + "sst") throw Invalid();
+                shared = strings.Elements(sheetNs + "si").Take(limits.MaxSharedStrings + 1).Select(e => Inline(e, sheetNs)).ToArray();
+            }
             if (shared.Length > limits.MaxSharedStrings) throw Invalid("FILE_BUDGET_EXCEEDED");
-            var worksheet = Load(Resolve(workbookPath, firstLink));
+            var worksheetPath = Resolve(workbookPath, firstLink);
+            RequirePartType(worksheetPath, WorksheetType);
+            var worksheet = Load(worksheetPath);
             if (worksheet.Name != sheetNs + "worksheet") throw Invalid();
             return new(nameOfFirst, ReadRows(Only(worksheet.Elements(sheetNs + "sheetData")), sheetNs, shared, limits));
         }
