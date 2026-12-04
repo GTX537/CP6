@@ -135,8 +135,82 @@ public sealed partial class RmaFormalOwnerV1
             ?? throw Error("RMA_PHYSICAL_WORK_VERSION_NOT_FOUND",404);
         var historical = PhysicalDecode<RmaPhysicalWorkViewV1>(bytes); await ReadPhysicalResults(a,historical,t); return historical;
     },ct);
-    private Task ReadPhysicalResults(OperationsAccessV1 a, RmaPhysicalWorkViewV1 view, CancellationToken ct)
-        => view.Results.Length == 0 ? Task.CompletedTask : Inbound.ReadResults(a,view.Results,ct);
+    // 库存回执引用 RMA、WMS-IN、池、流水和根份额，按同一事务中的普通对象读门完整披露。
+    public async Task<ReturnStockResponseV1> ReadStockPostingAsync(Guid application, Guid work, Guid operation, CancellationToken ct)
+    {
+        try
+        {
+            return await Run("query", false, async (store, access, token) =>
+            {
+                await Current(store, access, application, token);
+                var receiptAccess = await access.SourceAsync(OperationsOwnerV1.Receipt, token);
+                await access.SourceAsync(OperationsOwnerV1.Stock, token);
+                var row = await PhysicalWork(application, work, token);
+                var view = PhysicalView(row, await PhysicalHead(application, false, null, token));
+                await ReadPhysicalResults(access, view, token);
+                var result = view.Results.SingleOrDefault(entry => entry.StockResult.OperationId == operation);
+                if (result==null)
+                {
+                    if (view.Work.State=="SEALED_NO_EFFECT")
+                        foreach (var preparation in view.Preparations)
+                            if (await Inbound.ReadSealed(access,preparation,token) is {} receipt && receipt.OperationId==operation)
+                                return receipt;
+                    throw StockKernel.StockBirthDisclosureV1.Hidden();
+                }
+                if (!await StockKernel.StockBirthDisclosureV1.Require(db, receiptAccess, result, token))
+                    throw StockKernel.StockBirthDisclosureV1.Hidden();
+                return result.StockResult;
+            }, ct);
+        }
+        catch (CP6.Core.Services.Erp.OrderPriceCorrectionException e) when (e.Status is 403 or 404)
+        {
+            throw StockKernel.StockBirthDisclosureV1.Hidden();
+        }
+        catch (CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404)
+        {
+            throw StockKernel.StockBirthDisclosureV1.Hidden();
+        }
+    }
+    private async Task<bool> CanReadPosting(RmaFormalStoreV1 store, OperationsAccessV1 access,
+        StockKernel.StockPostingOriginalV1 original, CancellationToken ct)
+    {
+        if (original.Owner!="WMS-IN-01") return false;
+        try
+        {
+            var work=await db.Database.SqlQuery<Guid>($"""
+                SELECT work_id AS "Value" FROM cp6_stock_return_v1.plans
+                WHERE tenant_id={db.CurrentTenantId} AND plan_id={original.Id}
+                """).SingleOrDefaultAsync(ct);
+            var row=await PhysicalWorks().SingleOrDefaultAsync(r=>r.Id==work,ct);
+            if (row==null) return false;
+            if (row.State=="SEALED_NO_EFFECT" && row.Preparation!=null)
+            {
+                await Current(store,access,row.Application,ct);
+                foreach(var preparation in PhysicalDecode<RmaInboundPreparationV1[]>(row.Preparation))
+                    if (preparation.StockPostingPlanRef.Id==original.Id &&
+                        await Inbound.ReadSealed(access,preparation,ct) is {} sealedReceipt) return Digest(sealedReceipt)==original.Digest;
+                return false;
+            }
+            if (row.Result==null) return false;
+            await Current(store,access,row.Application,ct);
+            var view=PhysicalView(row,await PhysicalHead(row.Application,false,null,ct));
+            await ReadPhysicalResults(access,view,ct);
+            var result=view.Results.SingleOrDefault(r=>r.StockResult.Locator.ExecutionKey==original.Id.ToString("D"));
+            if (result==null || Digest(result.StockResult)!=original.Digest) return false;
+            var receipts=await access.SourceAsync(OperationsOwnerV1.Receipt,ct);
+            return await StockKernel.StockBirthDisclosureV1.Require(db,receipts,result,ct);
+        }
+        catch (CP6.Core.Services.Erp.OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return false; }
+        catch (CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404) { return false; }
+    }
+
+    private async Task ReadPhysicalResults(OperationsAccessV1 a, RmaPhysicalWorkViewV1 view, CancellationToken ct)
+    {
+        if (view.Results.Length!=0) await Inbound.ReadResults(a,view.Results,ct);
+        if (view.Work.State=="SEALED_NO_EFFECT")
+            foreach (var prep in view.Preparations)
+                await Inbound.ReadSealed(a,prep,ct);
+    }
     public Task<JsonElement[]> QueryPhysicalInboundAsync(Guid application, Guid work, CancellationToken ct = default) => Run("query",false,async (store,a,t) =>
     {
         await Current(store,a,application,t); var row = await PhysicalWork(application,work,t);

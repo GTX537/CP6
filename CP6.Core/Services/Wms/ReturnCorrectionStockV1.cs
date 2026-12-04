@@ -44,9 +44,24 @@ internal sealed class ReturnCorrectionStockV1(CP6Context db,StockMovementService
         var key ="RMA-CORRECTION:"+c.Id+":"+c.Version;
         return new(RmaInboundAdapterV1.Ref("Main.Wms.StockCorrectionIntent.v1",c.Id.ToString(),new { c.ContentDigest,snapshot,versions,spans,approval.Reference,closure,key,at }),key,snapshot,versions,spans,approval.Reference,closure,at);
     }
-    internal async Task<(ReturnStockResponseV1 Stock,FulfilmentRefV1? Quality)> Apply(OperationsAccessV1 access,ReturnCorrectionCandidateV1 c,ReturnCorrectionPreparationV1 p,Guid command,CancellationToken ct)
+    internal async Task<(ReturnStockResponseV1 Stock,FulfilmentRefV1? Quality)> Apply(OperationsAccessV1 access,ReturnCorrectionCandidateV1 c,ReturnCorrectionPreparationV1 p,Guid command,Func<StockKernel.StockPostingOriginalV1,CancellationToken,Task<bool>> canRead,CancellationToken ct)
     {
         var target =c.Target;
+        var enrolled=await StockKernel.StockPostingPoolWriterV1.FromReceipt(db,Guid.Parse(target.Source.Receipt.MovementRef.Id),ct);
+        StockKernel.StockPostingSourceLedgerV1? source=null;
+        StockKernel.StockPostingLineEffectV1? inverse=null;
+        if (enrolled)
+        {
+            var key=new StockKernel.StockSourceCanonicalV1("WMS_CORRECTION",$"correction/{c.Id:D}/v{c.Version}/apply");
+            var cut=new StockKernel.StockPostingSourceCutV1(key,key,"CORRECTION_APPLY",p.ApprovalRef,
+                Digest(new { c.ApplicationId,target.Source.SiteId,target.Reference }),Digest(new { c.ContentDigest,
+                    p.SourceClosureRef,p.ApprovalRef,p.Spans,c.Quantity }),[],p.Spans.Select(s=>s.RootId).Distinct().ToArray());
+            source=(await StockKernel.StockPostingSourceLedgerV1.Hold(db,[cut],canRead,ct)).Single();
+            if (source.Original!=null) throw Error("STOCK_EXECUTION_ALREADY_TERMINAL",409);
+            inverse=await StockKernel.StockPostingLegsV1.Reverse(db,target.MovementIds,
+                new(key.Producer,key.ExecutionKey,"CORRECTION_APPLY"),p.Spans,ct);
+            await StockKernel.StockControlRangesV1.CheckPosting(db,inverse,[],ct);
+        }
         if (p.SnapshotRef !=await pools.Snapshot(target.SourcePool,target.DestinationPool,ct)) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
         await Validate(access,c,ct);
         var release =target.Kind =="RESALE_STOCK" ? await qc.CorrectReturnReleaseAsync(access,c,ct) : null;
@@ -59,6 +74,13 @@ internal sealed class ReturnCorrectionStockV1(CP6Context db,StockMovementService
         var id =Guid.NewGuid();
         var result =new ReturnStockResultV1(new("Main.Wms.StockCorrection.v1",id.ToString(),"1"),movements.Length ==1 ? movements[0] : null,
             null,null,c.Id,null,movements,null,null,ledger,[],versions,Digest(new { c.ContentDigest,p.Spans,movements,ledger,versions,release }));
-        return (new(id,new("Main.Wms.ReturnCorrection.v1",c.Id.ToString(),command),"SUCCEEDED","COMMITTED",result,"APPLIED",false,[],[],"1",[],true,true),release);
+        var response=new ReturnStockResponseV1(id,new("Main.Wms.ReturnCorrection.v1",c.Id.ToString(),command),"SUCCEEDED","COMMITTED",result,"APPLIED",false,[],[],"1",[],true,true,enrolled ? "STK-QUANTITY-SOURCE/1" : null);
+        if (source!=null)
+        {
+            var original=new StockKernel.StockPostingOriginalV1("WMS_CORRECTION",c.Id,Digest(response));
+            await StockKernel.StockPostingLegsV1.Record(db,original,inverse!,movements,p.Spans,ct);
+            await source.Record(original,ct);
+        }
+        return (response,release);
     }
 }

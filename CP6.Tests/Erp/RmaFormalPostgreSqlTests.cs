@@ -21,16 +21,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static readonly JsonSerializerOptions RmaJson = new(JsonSerializerDefaults.Web);
     private static RmaApplicationOptionsV1 FormalCoordinates(Harness h) => new() { WarehouseSites = h.Db.Warehouses.AsNoTracking()
         .Select(x => new RmaWarehouseSiteV1 { TenantId = h.Tenant, WarehouseId = x.Id, SiteId = h.Db.Space_Sites.Where(s => s.SiteCode == "SITE").Select(s => s.Id).Single() }).ToArray() };
-    private static RmaFormalOwnerV1 FormalRma(Harness h, IDataProtectionProvider? keys = null, RmaApplicationOptionsV1? coordinates = null, IRmaReturnSourcesV1? sources = null, IRmaInboundSourcesV1? inboundSources = null, IRmaCommercialGatewayV1? commercial = null)
+    private static RmaFormalOwnerV1 FormalRma(Harness h, IDataProtectionProvider? keys = null, RmaApplicationOptionsV1? coordinates = null, IRmaReturnSourcesV1? sources = null, IRmaInboundSourcesV1? inboundSources = null, IRmaCommercialGatewayV1? commercial = null, QualityPolicyOwnerV1? quality = null)
     {
-        var authority = FormalRmaAuthority(h);
+        var authority = FormalRmaAuthority(h,quality != null);
         return new(h.Db, authority, ScopeFence(h), new QualitySpecificationRuntimeV1("DEMO"),
             keys ?? new EphemeralDataProtectionProvider(), ContentOwner(h, new ContentStore(), new ContentInspector()), Options.Create(coordinates ?? FormalCoordinates(h)),sources,
-            inboundSources == null ? null : new RmaInboundAdapterV1(h.Db,new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:authority),new WmsSequenceService(h.Db),inboundSources),commercial);
+            inboundSources == null ? null : new RmaInboundAdapterV1(h.Db,new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:authority),new WmsSequenceService(h.Db),inboundSources,quality),commercial);
     }
-    private static OperationsOwnerV1 FormalRmaAuthority(Harness h)
+    private static OperationsOwnerV1 FormalRmaAuthority(Harness h, bool includeQuality = false)
     {
         var catalog = new AuthorizationCatalogStoreV1();
+        if (includeQuality) RegisterQualityPolicyCatalog(catalog);
         catalog.RegisterScope("wms-return-correction","Return correction",[1,2,3,4,5],1); catalog.RegisterFields("wms-return-correction",[]);
         foreach (var definition in ReturnDispositionOwnersV2.All) { catalog.RegisterScope(definition.Resource,definition.Kind,[1,2,3,4,5],1); catalog.RegisterFields(definition.Resource,[]); }
         catalog.RegisterScope("wms-stock-qc","Stock QC",[1,2,3,4,5],1); catalog.RegisterFields("wms-stock-qc",[]);
@@ -47,14 +48,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         catalog.Seal();
         return new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
     }
-    private async Task<FulfilmentFixture> FormalShipment(Harness h, bool customer = true, bool ship = true)
+    private async Task<FulfilmentFixture> FormalShipment(Harness h, bool customer = true, bool ship = true, decimal? quantity = null)
     {
         // Existing operational warehouse. New draft creation must not bypass its physical-use guard.
         h.Db.Warehouses.Add(new() { WarehouseCd = "W01", WarehouseName = "Existing warehouse", WarehouseType = 1 });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear(); await PhysicalSite(h, "SITE");
         await GrantBusinessPartnerIdentity(h); var partner = await SeedIdentityPartner(h);
         var code = await h.Db.BusinessPartners.Where(x => x.Id == partner).Select(x => x.BpCd).SingleAsync();
-        var result = await AllocateFulfilment(h, formalCustomer: code);
+        var result = await AllocateFulfilment(h, formalCustomer: code, quantity:quantity ?? 2.12345678m, availableStock:quantity*2 ?? 10m);
         foreach (var action in new[] { "application-write", "application-submit", "application-withdraw" })
             await EngineeringAction(h, "wms-rma", action);
         if (ship) await result.Service.ShipAsync(result.Number, new() { CaptureReturnSource = !customer, CaptureReturnApplicationSource = customer }, null);

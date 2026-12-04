@@ -79,11 +79,14 @@ public partial class StockMovementService
         =>type==WmsTxnType.UNRSV?Task.CompletedTask:access.GuardNewLocationUse(warehouse,location,ct);
     // Only audited Core parent Owners call this assembly-internal primitive, after their own object/field checks.
     // A pre-existing transaction is never accepted by the public independent entry above.
-    internal Task<string> ApplyWithinOwnerAsync(StockMovementRequest request,CancellationToken ct=default)
+    internal Task<string> ApplyWithinOwnerAsync(StockMovementRequest request,CancellationToken ct=default) =>
+        ApplyWithinOwnerAsync(request,ct,null);
+    internal Task<string> ApplyWithinOwnerAsync(StockMovementRequest request,CancellationToken ct,
+        StockKernel.StockPostingPoolWriterV1? posting)
     {
         RequireParentTransaction();
         if(request.RelatedType=="STOCKTAKE")throw new OrderPriceCorrectionException("INTERNAL_STOCK_CAPABILITY_REQUIRED",403);
-        return ApplyInternalAsync(request,false,ct);
+        return ApplyInternalAsync(request,false,ct,posting:posting);
     }
     // An audited parent owns authorization, object checks, commit and external effects.
     internal async Task<(string OutTxnNo,string InTxnNo)> MoveWithinOwnerAsync(

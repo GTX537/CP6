@@ -298,9 +298,40 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         var pool=Assert.Single(original.Results[0].StockResult.Result!.PoolVersions).PoolId;
         var poolRows=h.Db.Stocks.IgnoreQueryFilters().Where(s=>s.TenantId==h.Tenant && s.Id==pool);
-        Assert.Equal(1,await poolRows.ExecuteUpdateAsync(set=>set.SetProperty(s=>s.IsDeleted,true)));
+        var directDelete=await Assert.ThrowsAsync<PostgresException>(()=>poolRows.ExecuteUpdateAsync(set=>set.SetProperty(s=>s.IsDeleted,true)));
+        Assert.Equal("P0001",directDelete.SqlState);
+        Assert.Equal("STOCK_REGISTERED_POSTING_REQUIRED",directDelete.MessageText);
+
+        // 通过普通库存部门范围撤回单个池的读权，回执引用的库存流水仍可读。
+        var admin=await RegisteredReturnDepartments(h);
+        var permissions=StandaloneAdmin(h,admin);
+        var recorded=(await permissions.ReadAsync(_=>Task.FromResult(h.User),default)).Mappings;
+        var stocks=await h.Db.Stocks.AsNoTracking().Select(s=>s.Id).ToArrayAsync();
+        var transactions=await h.Db.StockTransactions.AsNoTracking().Select(s=>s.Id).ToArrayAsync();
+        foreach(var (kind,objectId) in stocks.Select(id=>("stock",id)).Concat(transactions.Select(id=>("stock-transaction",id))))
+        {
+            var binding=recorded.SingleOrDefault(m=>m.ObjectKind==kind && m.ObjectId==objectId);
+            if(binding==null) await BindStandalone(h,admin,kind,objectId);
+            else if(!binding.Enabled || binding.DepartmentId!=admin.Child)
+                await SaveStandalone(h,admin,(await StandaloneCommand(h,admin,kind,objectId,binding.Id)) with {Enabled=true});
+        }
+        var scope=await h.Db.Sys_RoleDataScopes.AsTracking().SingleOrDefaultAsync(s=>s.RoleId==72 && s.ResourceKey=="wms-stock");
+        if(scope==null)
+        {
+            scope=new(){RoleId=72,ResourceKey="wms-stock"};
+            h.Db.Sys_RoleDataScopes.Add(scope);
+        }
+        scope.ScopeType=4;
+        scope.CustomDeptIds=admin.Child.ToString();
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        Assert.Equal(savedBytes,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.OK));
+        var bindingId=(await permissions.ReadAsync(_=>Task.FromResult(h.User),default)).Mappings.Single(m=>m.ObjectKind=="stock" && m.ObjectId==pool).Id;
+        await SaveStandalone(h,admin,(await StandaloneCommand(h,admin,"stock",pool,bindingId)) with {Enabled=false});
         Assert.Equal(missing,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.NotFound));
-        Assert.Equal(1,await poolRows.ExecuteUpdateAsync(set=>set.SetProperty(s=>s.IsDeleted,false)));
+        Assert.Equal(missing,await Send(writeRoute,input,key,HttpStatusCode.NotFound));
+        Assert.Equal(missing,await Send(writeRoute,different,key,HttpStatusCode.NotFound));
+        await SaveStandalone(h,admin,(await StandaloneCommand(h,admin,"stock",pool,bindingId)) with {Enabled=true});
         Assert.Equal(savedBytes,await Send(queryRoute,new RmaPhysicalCommandQueryV1(app,key),null,HttpStatusCode.OK));
         Assert.Equal(FormalJson(original),FormalJson(await f.Owner.CommitPhysicalReturnAsync(app,prepared.Work.WorkId,key,input)));
         Assert.Single(await h.Db.InboundReceipts.AsNoTracking().ToArrayAsync());

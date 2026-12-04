@@ -93,11 +93,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var self =Correction(h,f,new() { Enabled =true,CasesJson =FormalJson(cases.Select(x => x with { IndependentApproverId =h.User })) });
         Assert.Equal("CORRECTION_INDEPENDENT_APPROVER_REQUIRED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => self.ActAsync(f.Application,v.Candidate.Id,Guid.NewGuid(),"bind-approval",CorrectionAction(v)))).Message);
         v =await AdvanceCorrection(owner,f.Application,v,"bind-approval","prepare"); Assert.Equal("0.1",Assert.Single(v.Preparation!.Spans).To);
-        await h.Db.Stocks.Where(x => x.LocationCd =="RMA-Q").ExecuteUpdateAsync(s => s.SetProperty(x => x.AllocatedQty,0.1m).SetProperty(x => x.AvailableQty,0.9m));
+        await ReservePostedRange(h,f.Quality.Physical.Case.Dimensions,"0.9","1");
         Assert.Equal("STOCK_POOL_VERSION_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.ActAsync(f.Application,v.Candidate.Id,Guid.NewGuid(),"apply",CorrectionAction(v)))).Message);
         var withdrawn =await AdvanceCorrection(owner,f.Application,v,"withdraw"); Assert.NotNull(withdrawn.NoEffectProof);
         var next =(await owner.DraftAsync(f.Application,Guid.NewGuid(),CorrectionInput(choice,"0","0.1"))).Value;
-        var posted =await AdvanceCorrection(owner,f.Application,next,"submit","bind-approval","prepare","apply");
+        next=await AdvanceCorrection(owner,f.Application,next,"submit","bind-approval","prepare");
+        var command=Guid.NewGuid(); var input=CorrectionAction(next);
+        var applied=await owner.ActAsync(f.Application,next.Candidate.Id,command,"apply",input);
+        var posted=applied.Value;
+        await RevokePhysicalGrant(h,"quality-return-inspection","query");
+        foreach (var invoke in new Func<Task>[] {
+            ()=>owner.QueryAsync(new(f.Application,command)),()=>owner.QueryAsync(new(f.Application,Guid.NewGuid())),
+            ()=>owner.ActAsync(f.Application,next.Candidate.Id,command,"apply",input),
+            ()=>owner.ActAsync(f.Application,next.Candidate.Id,command,"apply",input with {Reason="变更说明"}) })
+            Assert.Equal("STOCK_ORIGINAL_NOT_FOUND",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(invoke)).Message);
+        await EngineeringAction(h,"quality-return-inspection","query");
+        Assert.Equal(FormalJson(applied),FormalJson((await owner.QueryAsync(new(f.Application,command))).Value));
+        Assert.Equal("COMMAND_BINDING_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            owner.ActAsync(f.Application,next.Candidate.Id,command,"apply",input with {Reason="变更说明"}))).Message);
         Assert.Equal("POSTED",posted.State); Assert.Equal(0.1m,await h.Db.Stocks.Where(x => x.LocationCd =="RMA-Q").Select(x => x.AllocatedQty).SingleAsync());
     }
     private async Task<(ReturnCorrectionOwnerV1 Owner,ReturnCorrectionSimulationOptionsV1 Options,ReturnCorrectionViewV1 View)> PreparedCorrection(Harness h,ReturnDispositionFixture f,string from ="0",string to ="0.1")

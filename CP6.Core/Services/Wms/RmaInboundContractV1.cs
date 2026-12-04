@@ -43,12 +43,17 @@ public sealed record ReturnStockSealV1(ReturnStockLookupLocatorV1 Locator, strin
     FulfilmentRefV1 SourceClosureAuthority, string Reason);
 public sealed record ReturnStockLedgerV1(Guid PoolId, string Sequence);
 public sealed record ReturnStockRootV1(string LineKey, Guid RootId, string Quantity);
+public sealed record ReturnStockCapacityRefV1(Guid Environment,Guid? Sandbox,Guid Location,Guid Root,string OperationKey,string Digest);
 public sealed record ReturnStockResultV1(ReturnStockReceiptRefV1 Receipt, Guid? MovementId, Guid? ClaimId, Guid? RestrictionId,
     Guid? CorrectionId, Guid? ResolutionId, Guid[] RelatedMovementIds, JsonElement? Closure, JsonElement? Reconciliation,
-    ReturnStockLedgerV1[] LedgerEntries, ReturnStockRootV1[] Roots, ReturnStockPoolVersionV1[] PoolVersions, string SemanticDigest);
+    ReturnStockLedgerV1[] LedgerEntries, ReturnStockRootV1[] Roots, ReturnStockPoolVersionV1[] PoolVersions, string SemanticDigest,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ReturnStockCapacityRefV1[]? CapacityTransitions=null);
 public sealed record ReturnStockResponseV1(Guid OperationId, ReturnStockLocatorV1 Locator, string Status, string CommitKnowledge,
     ReturnStockResultV1? Result, string ResultCode, bool Replayed, object[] ConsumerStates, object[] Attempts,
-    string ExecutionRevision, string[] AllowedRecoverySteps, bool CurrentReadPermission, bool Simulation);
+    string ExecutionRevision, string[] AllowedRecoverySteps, bool CurrentReadPermission, bool Simulation,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? QuantitySourceContract = null);
 public sealed record RmaInboundBindingV1(FulfilmentRefV1 BindingRef, FulfilmentRefV1 RmaRef, FulfilmentRefV1 ApplicationRef,
     FulfilmentRefV1 AuthorizationDecisionRef, FulfilmentRefV1 ReturnShareRef, FulfilmentRefV1 RangeClaimRef,
     FulfilmentRangeV1[] RmaRanges, FulfilmentQtyV1 RmaQuantity, FulfilmentRefV1 SourceRangeMapRef,
@@ -67,7 +72,11 @@ public sealed record RmaInboundReceiptResultV1(string Owner, string ResultId, st
     FulfilmentRefV1 CurrentHeadProof, JsonElement QueryIdentity, FulfilmentRefV1 PreparationRef, FulfilmentRefV1[] BindingRefs,
     FulfilmentRefV1 ManifestRef, string ManifestContentDigest, FulfilmentRefV1 ReceiptOperationRef,
     FulfilmentRefV1[] ReceiptLineRefs, RmaPhysicalReceiptV1[] PhysicalReceipts, ReturnStockResponseV1 StockResult,
-    FulfilmentRefV1 SourceRangeMapRef, FulfilmentRefV1[] CorrectionLineageRefs, DateTimeOffset RecordedAt, DateTimeOffset TerminalAt);
+    FulfilmentRefV1 SourceRangeMapRef, FulfilmentRefV1[] CorrectionLineageRefs, DateTimeOffset RecordedAt, DateTimeOffset TerminalAt,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CP6.Core.Services.Mes.QualityEffectIdentityV1[]? StockQualityUses = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? QuantitySourceContract = null);
 public sealed record RmaInboundQueryV1(ReturnStockLookupV1 StockLookup, FulfilmentRefV1 PreparationRef);
 public sealed record RmaInboundSealV1(Guid CommandId, RmaInboundQueryV1 Query, ReturnStockSealV1 StockSeal,
     FulfilmentRefV1 PreparationRef, string Reason);

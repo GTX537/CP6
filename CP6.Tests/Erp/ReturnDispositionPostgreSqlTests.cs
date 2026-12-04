@@ -115,16 +115,30 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task ReturnDisposition_new_source_exact_spans_preserve_other_reservations_and_detect_pool_changes()
     {
         await using var h =await Seed(); var f =await DispositionSetup(h,false);
-        await h.Db.Stocks.Where(x => x.LocationCd =="RMA-Q").ExecuteUpdateAsync(s => s.SetProperty(x => x.AllocatedQty,0.25m).SetProperty(x => x.AvailableQty,0.75m));
+        await ReservePostedRange(h,f.Quality.Physical.Case.Dimensions,"0.75","1");
         foreach (var (kind,from,to) in new[] { ("REPAIR","0.2","0.20000001"),("SUPPLIER_RETURN","0.20000001","0.4"),("SCRAP","0.4","0.6") })
         {
             var service =Disposition(h,f,kind); var p =(await service.PrepareAsync(f.Application,Guid.NewGuid(),DispositionInput(await service.ContextAsync(f.Application),from,to))).Value;
             var span =Assert.Single(p.Preparation.Stock.Spans); Assert.Equal(from,span.From); Assert.Equal(to,span.To);
-            await service.CommitAsync(f.Application,p.Preparation.WorkId,Guid.NewGuid(),DispositionAction(p));
+            var command=Guid.NewGuid(); var body=DispositionAction(p);
+            var posted=await service.CommitAsync(f.Application,p.Preparation.WorkId,command,body);
+            if (kind=="REPAIR")
+            {
+                await RevokePhysicalGrant(h,"quality-return-inspection","query");
+                foreach (var invoke in new Func<Task>[] {
+                    ()=>service.QueryAsync(new(f.Application,command)),()=>service.QueryAsync(new(f.Application,Guid.NewGuid())),
+                    ()=>service.CommitAsync(f.Application,p.Preparation.WorkId,command,body),
+                    ()=>service.CommitAsync(f.Application,p.Preparation.WorkId,command,body with {Reason="不同处置说明"}) })
+                    Assert.Equal("STOCK_ORIGINAL_NOT_FOUND",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(invoke)).Message);
+                await EngineeringAction(h,"quality-return-inspection","query");
+                Assert.Equal(FormalJson(posted),FormalJson((await service.QueryAsync(new(f.Application,command))).Value));
+                Assert.Equal("COMMAND_BINDING_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+                    service.CommitAsync(f.Application,p.Preparation.WorkId,command,body with {Reason="不同处置说明"}))).Message);
+            }
             Assert.Equal(0.25m,await h.Db.Stocks.Where(x => x.LocationCd =="RMA-Q").Select(x => x.AllocatedQty).SingleAsync());
         }
         var sale =Disposition(h,f,"RESALE_STOCK"); var prepared =(await sale.PrepareAsync(f.Application,Guid.NewGuid(),DispositionInput(await sale.ContextAsync(f.Application),"0","0.2"))).Value;
-        await h.Db.Stocks.Where(x => x.LocationCd =="RMA-Q").ExecuteUpdateAsync(s => s.SetProperty(x => x.AllocatedQty,0.3m).SetProperty(x => x.AvailableQty,0.3m));
+        await ReservePostedRange(h,f.Quality.Physical.Case.Dimensions,"0.7","0.75");
         Assert.Equal("STOCK_POOL_VERSION_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => sale.CommitAsync(f.Application,prepared.Preparation.WorkId,Guid.NewGuid(),DispositionAction(prepared)))).Message);
         Assert.Equal(0.6m,await h.Db.Stocks.Where(x => x.LocationCd =="RMA-Q").Select(x => x.PhysicalQty).SingleAsync());
     }

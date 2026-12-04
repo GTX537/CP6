@@ -11,6 +11,8 @@ public partial class StockMovementService
     internal async Task<string[]> ApplyReturnDispositionWithinOwnerAsync(ReturnDispositionPreparationV2 p,string actor,FulfilmentRefV1? qualityRelease,CancellationToken ct)
     {
         RequireParentTransaction(); var key =p.Stock.Source;
+        var enrolled = await StockKernel.StockPostingPoolWriterV1.FromReceipt(_db,Guid.Parse(p.Source.Receipt.MovementRef.Id),ct);
+        var writer = enrolled ? new StockKernel.StockPostingPoolWriterV1("WMS_DISPOSITION",p.WorkId,p.Stock.Dimensions) : null;
         var source =await _db.Stocks.AsNoTracking().SingleAsync(x => x.Id ==key.PoolId && !x.IsDeleted,ct);
         var amount =StockRmaPostingV1.Number(p.Quantity.Value); var metadata =MoveStockMetadata.From(source);
         var releaseForResale =p.Definition.Kind =="RESALE_STOCK";
@@ -29,11 +31,11 @@ public partial class StockMovementService
         }
         if (p.Definition.PostingKind =="MOVE")
         {
-            var moved =await ApplyInternalAsync(Request(key,WmsTxnType.MOVE,-amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true);
-            var received =await ApplyInternalAsync(Request(p.Stock.Destination!,WmsTxnType.MOVE,amount,destinationMetadata),false,ct,moveMetadata:destinationMetadata,preserveReservations:true);
+            var moved =await ApplyInternalAsync(Request(key,WmsTxnType.MOVE,-amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true,posting:writer);
+            var received =await ApplyInternalAsync(Request(p.Stock.Destination!,WmsTxnType.MOVE,amount,destinationMetadata),false,ct,moveMetadata:destinationMetadata,preserveReservations:true,posting:writer);
             return [moved,received];
         }
         var type =p.Definition.PostingKind =="SHIP" ? WmsTxnType.OUT : WmsTxnType.ADJ;
-        return [await ApplyInternalAsync(Request(key,type,type ==WmsTxnType.OUT ? amount : -amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true)];
+        return [await ApplyInternalAsync(Request(key,type,type ==WmsTxnType.OUT ? amount : -amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true,posting:writer)];
     }
 }

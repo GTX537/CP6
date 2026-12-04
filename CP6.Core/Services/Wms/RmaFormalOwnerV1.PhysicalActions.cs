@@ -21,6 +21,16 @@ public sealed partial class RmaFormalOwnerV1
         return PhysicalCommand(application,command,"physical-"+action,action,new { WorkId = work,Command = input },async (store,a,t) =>
         {
             var app = await Current(store,a,application,t); var row = await PhysicalWork(application,work,t);
+            if (row.State is "SUCCEEDED" or "SEALED_NO_EFFECT" && row.Preparation!=null &&
+                PhysicalDecode<RmaInboundPreparationV1[]>(row.Preparation).Any(p=>p.AdapterContractRef.Id=="WMS-IN-RMA-ADAPTER-2"))
+            {
+                var terminal=PhysicalView(row,await PhysicalHead(application,false,null,t));
+                try { await ReadPhysicalResults(a,terminal,t); }
+                catch (CP6.Core.Services.Erp.OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+                { throw StockKernel.StockBirthDisclosureV1.Hidden(); }
+                catch (CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1 error) when (error.Status is 403 or 404)
+                { throw StockKernel.StockBirthDisclosureV1.Hidden(); }
+            }
             if (PhysicalWorkRef(row) != input.ExpectedWorkRef || await PhysicalHead(application,false,null,t) != input.ExpectedRmaHeadRef) throw Error("CAS_CONFLICT",412);
             if (row.State is "SUCCEEDED" or "SEALED_NO_EFFECT" || action == "prepare" && row.State != "REGISTERED" || action == "post" && row.State != "PREPARED")
                 throw Error("RMA_PHYSICAL_STATE_CONFLICT",409);
@@ -30,8 +40,8 @@ public sealed partial class RmaFormalOwnerV1
             FulfilmentRefV1? head = null;
             if (action == "seal")
             {
-                // The actual same-UoW fence plus durable tombstone rules out future effects; absence alone is never proof.
-                var proofs = preparations.Length == 0 ? [] : await Inbound.Seal(preparations,command,input.Reason,t);
+                // 由实收 Owner 的关闭动作和同事务终态凭证封闭后续写入。
+                var proofs = preparations.Length == 0 ? [] : await Inbound.Seal(a,preparations,command,input.Reason,(prior,token)=>CanReadPosting(store,a,prior,token),t);
                 next = next with { State = "SEALED_NO_EFFECT",Proof = Encode(RmaInboundAdapterV1.Ref("Main.Wms.RmaPhysicalNoEffect.v1",work.ToString(),new { Work = input.ExpectedWorkRef,command,input.Reason,proofs })) };
             }
             else
@@ -52,7 +62,7 @@ public sealed partial class RmaFormalOwnerV1
                 else
                 {
                     head = await PhysicalHead(application,true,work,t);
-                    var results = await Inbound.Commit(a,preparations,command,head,t);
+                    var results = await Inbound.Commit(a,preparations,command,head,(prior,token)=>CanReadPosting(store,a,prior,token),t);
                     foreach (var receipt in results.SelectMany(x => x.PhysicalReceipts))
                         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO cp6_rma_formal_v1.physical_receipts(tenant_id,work_id,line_id,body) VALUES({db.CurrentTenantId},{work},{Guid.Parse(receipt.ReceiptLineId)},{Encode(receipt)})",t);
                     await ConsumePhysicalClaims(original,t);

@@ -11,6 +11,13 @@ internal sealed partial class CapacityOccupancyStoreV1
         var body = await cmd.ExecuteScalarAsync(ct);
         return body is byte[] bytes ? JsonSerializer.Deserialize<Share>(bytes, Json)! : null;
     }
+    internal async Task<Share?> PostingShare(Domain d, ShareKey key, CancellationToken ct)
+    {
+        Require(d);
+        return await FindShare(d,key,ct);
+    }
+    internal static bool MatchesMeasure(Share share,Range selected,string metric) => Measure(share,selected)==Quantity(metric);
+
     private async Task InsertShare(Domain d, Share share, string operation, CancellationToken ct)
     {
         Validate(share);
