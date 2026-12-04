@@ -17,14 +17,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record ReturnApprovalFixture(RmaFormalOwnerV1 Applicant, RmaFormalOwnerV1 Approver, Harness Reviewer,
         IDataProtectionProvider Keys, RmaFormalApplicationV1 Application, RmaReturnSimulationCaseV1 Source, RmaReturnSimulationOptionsV1 Simulation);
-    private async Task<ReturnApprovalFixture> ReturnApprovalSetup(Harness h)
+    private async Task<ReturnApprovalFixture> ReturnApprovalSetup(Harness h, decimal? quantity = null)
     {
-        var shipment = await FormalShipment(h);
+        var shipment = await FormalShipment(h,quantity:quantity);
         foreach (var action in new[] { "policy-publish", "authorization-decide", "authorization-revoke" }) await EngineeringAction(h,"wms-rma",action);
         var keys = new EphemeralDataProtectionProvider(); var applicant = FormalRma(h,keys); var context = await applicant.ContextAsync();
         await applicant.PublishPolicyAsync(Guid.NewGuid(),PolicyInput(context));
         var source = (await applicant.SourcesAsync(FormalSearch(context))).Items[0]; var customer = (await RmaApplications(h).FulfilmentAsync(shipment.Id)).CustomerRef!;
-        var app = await applicant.CreateAsync(Guid.NewGuid(),FormalCreate(context,source,customer));
+        var input = FormalCreate(context,source,customer);
+        if (quantity is {} amount)
+            input=input with { Lines=input.Lines.Select(l=>l with {RequestedQuantity=l.RequestedQuantity with
+                {Value=amount.ToString(System.Globalization.CultureInfo.InvariantCulture)}}).ToArray()};
+        var app = await applicant.CreateAsync(Guid.NewGuid(),input);
         app = await applicant.SubmitAsync(app.ApplicationId,Guid.NewGuid(),FormalTransition(app),FormalEtag(app));
         var reviewer = Guid.NewGuid(); h.Db.Sys_Users.Add(new() { Id = reviewer, UserName = "simulated-return-reviewer", Password = new CP6.Core.Services.Sys.BCryptPasswordHasher(4).Hash("Price1!Password"), RoleId = 72 });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear(); var actor = DecisionActor(h,reviewer);

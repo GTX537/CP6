@@ -63,6 +63,9 @@ public sealed class RmaFormalController(RmaFormalOwnerV1 owner) : ControllerBase
     public async Task<IActionResult> PhysicalContext(Guid applicationId, CancellationToken ct) => Ok(await owner.PhysicalReturnContextAsync(applicationId,ct));
     [HttpGet("applications/{applicationId:guid}/physical/works/{workId:guid}")]
     public async Task<IActionResult> PhysicalWork(Guid applicationId, Guid workId, int? revision, CancellationToken ct) => Ok(await owner.ReadPhysicalWorkAsync(applicationId,workId,revision,ct));
+    [HttpGet("applications/{applicationId:guid}/physical/works/{workId:guid}/stock-operations/{operation:guid}")]
+    public Task<ReturnStockResponseV1> StockPosting(Guid applicationId, Guid workId, Guid operation, CancellationToken ct) =>
+        owner.ReadStockPostingAsync(applicationId, workId, operation, ct);
     [HttpGet("applications/{applicationId:guid}/physical/works/{workId:guid}/inbound")]
     public async Task<IActionResult> PhysicalInbound(Guid applicationId, Guid workId, CancellationToken ct) => Ok(await owner.QueryPhysicalInboundAsync(applicationId,workId,ct));
     [HttpPost("applications/{applicationId:guid}/physical/registrations"),RequestSizeLimit(1048576)]

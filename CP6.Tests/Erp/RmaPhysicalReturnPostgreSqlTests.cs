@@ -19,10 +19,10 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record PhysicalReturnFixture(ReturnApprovalFixture Approval, RmaFormalOwnerV1 Owner, RmaInboundSimulationCaseV1 Case);
-    private async Task<PhysicalReturnFixture> PhysicalReturnSetup(Harness h, bool originalRoot = true)
+    private async Task<PhysicalReturnFixture> PhysicalReturnSetup(Harness h, bool originalRoot = true, decimal? quantity = null)
     {
         await EnsureInventoryProductMenu(h);
-        var approval = await ReturnApprovalSetup(h); var app = approval.Application.ApplicationId;
+        var approval = await ReturnApprovalSetup(h,quantity); var app = approval.Application.ApplicationId;
         foreach (var action in new[] { "physical-register","physical-prepare","physical-post","physical-seal" }) await EngineeringAction(h,"wms-rma",action);
         foreach (var action in new[] { "query","post" }) await EngineeringAction(h,"wms-inbound-receipt",action);
         h.Db.Locations.Add(new() { WarehouseCd = "W01",LocationCd = "RMA-Q",AreaCd = "A",LocationName = "Return pending inspection",IsPickable = false });
@@ -92,7 +92,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed(); var f = await PhysicalReturnSetup(h,false); var app = f.Approval.Application.ApplicationId;
         var work = await PreparePhysical(f); Assert.Equal("RECEIVE",work.Preparations[0].StockPostingPlanRequest.Use.Action);
-        var sealedWork = await f.Owner.SealPhysicalReturnAsync(app,work.Work.WorkId,Guid.NewGuid(),PhysicalAction(work));
+        var closing=Guid.NewGuid();
+        var sealedWork = await f.Owner.SealPhysicalReturnAsync(app,work.Work.WorkId,closing,PhysicalAction(work));
+        var planId=work.Preparations.Single().StockPostingPlanRef.Id;
+        var stored=await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_stock_return_v1.operations WHERE tenant_id={h.Tenant} AND plan_id={planId}
+            """).SingleAsync();
+        var terminal=JsonSerializer.Deserialize<ReturnStockResponseV1>(stored,RmaJson)!;
+        var disclosed=await f.Owner.ReadStockPostingAsync(app,work.Work.WorkId,terminal.OperationId,default);
+        Assert.Equal(FormalJson(terminal),FormalJson(disclosed));
+        var missing=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ReadStockPostingAsync(app,work.Work.WorkId,Guid.NewGuid(),default));
+        await RevokePhysicalGrant(h,"wms-stock","query");
+        var hidden=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.ReadStockPostingAsync(app,work.Work.WorkId,terminal.OperationId,default));
+        Assert.Equal((missing.Status,missing.Message),(hidden.Status,hidden.Message));
+        var changed=PhysicalAction(work) with {Reason="不同的关闭理由"};
+        var clash=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Owner.SealPhysicalReturnAsync(app,work.Work.WorkId,closing,changed));
+        Assert.Equal((missing.Status,missing.Message),(clash.Status,clash.Message));
+        await EngineeringAction(h,"wms-stock","query");
+        Assert.Equal(FormalJson(disclosed),FormalJson(await f.Owner.ReadStockPostingAsync(app,work.Work.WorkId,terminal.OperationId,default)));
+        Assert.Equal("COMMAND_BINDING_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            f.Owner.SealPhysicalReturnAsync(app,work.Work.WorkId,closing,changed))).Message);
         Assert.Equal("SEALED_NO_EFFECT",sealedWork.Work.State); Assert.NotNull(sealedWork.NoEffectProofRef); Assert.Empty(await h.Db.InboundReceipts.ToArrayAsync());
         Assert.Equal("RMA_PHYSICAL_STATE_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Owner.CommitPhysicalReturnAsync(app,work.Work.WorkId,Guid.NewGuid(),PhysicalAction(sealedWork)))).Message);
         var replacement = await PreparePhysical(f); var applied = await f.Owner.CommitPhysicalReturnAsync(app,replacement.Work.WorkId,Guid.NewGuid(),PhysicalAction(replacement));
@@ -234,6 +253,30 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("SEALED_NO_EFFECT",(await f.Owner.SealPhysicalReturnAsync(app,work.Work.WorkId,Guid.NewGuid(),input)).Work.State);
     }
     [CurrentPermissionPostgresFact]
+    public async Task StockPosting_registered_native_pool_refuses_an_unattributed_quantity_change()
+    {
+        await using var h=await Seed();
+        var f=await PhysicalReturnSetup(h,false);
+        var work=await PreparePhysical(f);
+        var app=f.Approval.Application.ApplicationId;
+        var result=await f.Owner.CommitPhysicalReturnAsync(app,work.Work.WorkId,Guid.NewGuid(),PhysicalAction(work));
+        var saved=Assert.Single(result.Results).StockResult.Result!;
+        var id=Assert.Single(saved.LedgerEntries).PoolId;
+        var pool=await h.Db.Stocks.AsNoTracking().SingleAsync(s=>s.Id==id);
+        await using (var tx=await h.Db.Database.BeginTransactionAsync())
+        {
+            await h.Db.Stocks.Where(s=>s.Id==id).ExecuteUpdateAsync(u=>u
+                .SetProperty(s=>s.PhysicalQty,s=>s.PhysicalQty+1).SetProperty(s=>s.AvailableQty,s=>s.AvailableQty+1));
+            var e=await Assert.ThrowsAsync<Npgsql.PostgresException>(()=>tx.CommitAsync());
+            Assert.Equal("STOCK_REGISTERED_POSTING_REQUIRED",e.MessageText);
+        }
+        var after=await h.Db.Stocks.AsNoTracking().SingleAsync(s=>s.Id==id);
+        Assert.Equal(pool.PhysicalQty,after.PhysicalQty);
+        Assert.Equal(pool.RowVersion,after.RowVersion);
+        var original=await f.Owner.ReadStockPostingAsync(app,work.Work.WorkId,result.Results[0].StockResult.OperationId,default);
+        Assert.Equal(FormalJson(result.Results[0].StockResult),FormalJson(original));
+    }
+    [CurrentPermissionPostgresFact]
     public async Task RmaPhysical_actual_HTTP_runs_native_receipt_and_recovers_with_current_read_rights()
     {
         await using var h = await Seed(); var f = await PhysicalReturnSetup(h,false); var app = f.Approval.Application.ApplicationId;
@@ -255,6 +298,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var extra = JsonSerializer.SerializeToNode(input,RmaJson)!.AsObject(); extra["skipStock"] = true;
         var invalid = FormalRequest(cookies,HttpMethod.Post,path+"/registrations",command:Guid.NewGuid()); invalid.Content = new StringContent(extra.ToJsonString(),System.Text.Encoding.UTF8,"application/json");
         await Receive<JsonElement>(invalid,HttpStatusCode.BadRequest);
+        // 同一封闭输入在主线与候选二进制上重放，只保存模拟业务正文和响应摘要。
+        var replayFile=Environment.GetEnvironmentVariable("CP6_STOCK_CLOSED_INPUT");
+        var report=Environment.GetEnvironmentVariable("CP6_STOCK_CLOSED_RESULT");
+        if (replayFile!=null && report!=null)
+        {
+            if (!File.Exists(replayFile)) await File.WriteAllTextAsync(replayFile,extra.ToJsonString());
+            var raw=await File.ReadAllTextAsync(replayFile);
+            var request=FormalRequest(cookies,HttpMethod.Post,
+                "api/wms/rma/v1/applications/663bde03-13be-4f33-b16b-000000000001/physical/registrations",
+                command:Guid.Parse("663bde03-13be-4f33-b16b-000000000002"));
+            request.Headers.Remove("X-Correlation-Id");
+            request.Headers.TryAddWithoutValidation("X-Correlation-Id","wp10-03-closed-contract");
+            request.Headers.TryAddWithoutValidation("traceparent","00-"+new string('1',32)+"-"+new string('2',16)+"-01");
+            request.Content=new StringContent(raw,System.Text.Encoding.UTF8,"application/json");
+            using var actual=await host.Send(request);
+            Assert.Equal(HttpStatusCode.BadRequest,actual.StatusCode);
+            var bytes=await actual.Content.ReadAsByteArrayAsync();
+            var digest=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            await File.WriteAllTextAsync(report,$"{(int)actual.StatusCode} {bytes.Length} {digest}");
+        }
         var registered = await Receive<RmaPhysicalWorkViewV1>(FormalRequest(cookies,HttpMethod.Post,path+"/registrations",input,Guid.NewGuid()));
         var workPath = path+"/works/"+registered.Work.WorkId;
         var pending = await Receive<JsonElement[]>(FormalRequest(cookies,HttpMethod.Get,workPath+"/inbound")); Assert.Equal("PENDING",pending[0].GetProperty("status").GetString());
@@ -269,8 +332,33 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await RevokePhysicalGrant(h,"wms-rma","physical-post");
         var recovered = await Receive<RmaPhysicalCommandResultV1>(FormalRequest(cookies,HttpMethod.Post,"api/wms/rma/v1/physical/commands/query",new RmaPhysicalCommandQueryV1(app,command)));
         Assert.Equal(FormalJson(saved),FormalJson(recovered.Value)); Assert.False(recovered.CanInferNoEffect); Assert.Single(await h.Db.InboundReceipts.ToArrayAsync());
+        var stock = Assert.Single(saved.Results).StockResult;
+        string StockPath(Guid operation) => workPath + "/stock-operations/" + operation.ToString("D").ToUpperInvariant();
+        async Task<byte[]> Original(Guid operation, HttpStatusCode status)
+        {
+            using var response = await host.Send(FormalRequest(cookies,HttpMethod.Get,StockPath(operation)));
+            Assert.Equal(status,response.StatusCode);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        var visible = await Original(stock.OperationId,HttpStatusCode.OK);
+        var absent = await Original(Guid.NewGuid(),HttpStatusCode.NotFound);
         await RevokePhysicalGrant(h,"wms-inbound-receipt","query");
+        Assert.Equal(absent,await Original(stock.OperationId,HttpStatusCode.NotFound));
+        async Task<byte[]> Replay(RmaPhysicalWorkCommandV1 body,HttpStatusCode expected)
+        {
+            using var reply=await host.Send(FormalRequest(cookies,HttpMethod.Post,workPath+"/commit",body,command));
+            Assert.Equal(expected,reply.StatusCode);
+            return await reply.Content.ReadAsByteArrayAsync();
+        }
+        var changed=PhysicalAction(prepared) with {Reason="同键变更原因"};
+        Assert.Equal(absent,await Replay(PhysicalAction(prepared),HttpStatusCode.NotFound));
+        Assert.Equal(absent,await Replay(changed,HttpStatusCode.NotFound));
         await Receive<JsonElement>(FormalRequest(cookies,HttpMethod.Get,workPath),HttpStatusCode.Forbidden);
+        await EngineeringAction(h,"wms-inbound-receipt","query");
+        Assert.Equal(visible,await Original(stock.OperationId,HttpStatusCode.OK));
+        var restored=JsonSerializer.Deserialize<RmaPhysicalWorkViewV1>(await Replay(PhysicalAction(prepared),HttpStatusCode.OK),RmaJson);
+        Assert.Equal(FormalJson(saved),FormalJson(restored));
+        await Replay(changed,HttpStatusCode.Conflict);
     }
     [CurrentPermissionPostgresFact]
     public async Task RmaPhysical_receipt_department_scope_uses_all_actual_original_shipments()

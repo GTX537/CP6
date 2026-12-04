@@ -6,7 +6,7 @@ namespace CP6.Core.Services.Wms.StockKernel;
 internal sealed record StockRelation(string Name, StockResourceStage Stage, int Order, StockResourceMode Mode,
     bool EnvironmentRows, bool Immutable = false);
 
-internal static class StockProfileRegistryV1
+internal static partial class StockProfileRegistryV1
 {
     internal const string Source = "SIMULATED-SOURCE";
     internal const string Transfer = "WMS_TRANSFER";

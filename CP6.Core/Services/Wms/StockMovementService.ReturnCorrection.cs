@@ -9,6 +9,8 @@ public partial class StockMovementService
     internal async Task<string[]> ApplyReturnCorrectionWithinOwnerAsync(ReturnCorrectionCandidateV1 c,string actor,FulfilmentRefV1? releaseCorrection,CancellationToken ct)
     {
         RequireParentTransaction(); var target =c.Target; var key =target.SourcePool;
+        var enrolled = await StockKernel.StockPostingPoolWriterV1.FromReceipt(_db,Guid.Parse(target.Source.Receipt.MovementRef.Id),ct);
+        var writer = enrolled ? new StockKernel.StockPostingPoolWriterV1("WMS_CORRECTION",c.Id,target.Dimensions) : null;
         var original =await _db.Stocks.AsNoTracking().SingleAsync(x => x.Id ==key.PoolId && !x.IsDeleted,ct);
         var metadata =MoveStockMetadata.From(original); var amount =StockRmaPostingV1.Number(c.Quantity.Value);
         StockMovementRequest Request(ReturnDispositionStockKeyV2 k,string type,decimal value,MoveStockMetadata properties)
@@ -27,10 +29,10 @@ public partial class StockMovementService
                 if (movedMetadata with { QcStatus =metadata.QcStatus } !=metadata) throw Error("STOCK_MOVE_METADATA_CONFLICT",409);
             }
             else if (movedMetadata !=metadata) throw Error("STOCK_MOVE_METADATA_CONFLICT",409);
-            var outgoing =await ApplyInternalAsync(Request(destination,WmsTxnType.MOVE,-amount,movedMetadata),false,ct,moveMetadata:movedMetadata,preserveReservations:true);
-            var incoming =await ApplyInternalAsync(Request(key,WmsTxnType.MOVE,amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true);
+            var outgoing =await ApplyInternalAsync(Request(destination,WmsTxnType.MOVE,-amount,movedMetadata),false,ct,moveMetadata:movedMetadata,preserveReservations:true,posting:writer);
+            var incoming =await ApplyInternalAsync(Request(key,WmsTxnType.MOVE,amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true,posting:writer);
             return [outgoing,incoming];
         }
-        return [await ApplyInternalAsync(Request(key,WmsTxnType.ADJ,target.Axis =="PHYSICAL_RECEIPT" ? -amount : amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true)];
+        return [await ApplyInternalAsync(Request(key,WmsTxnType.ADJ,target.Axis =="PHYSICAL_RECEIPT" ? -amount : amount,metadata),false,ct,moveMetadata:metadata,preserveReservations:true,posting:writer)];
     }
 }

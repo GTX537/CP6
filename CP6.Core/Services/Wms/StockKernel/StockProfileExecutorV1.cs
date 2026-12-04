@@ -11,7 +11,7 @@ using static CP6.Core.Services.Wms.StockKernel.StockProfileRegistryV1;
 
 namespace CP6.Core.Services.Wms.StockKernel;
 
-internal sealed class StockProfileExecutorV1
+internal sealed partial class StockProfileExecutorV1
 {
     internal const string Auth = "cp6_platform_admin_guard_v1.root";
     private const string Capacities = "cp6_stock_move_v1.capacities";

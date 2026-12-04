@@ -24,7 +24,7 @@ internal sealed record StockServer(string DatabaseName, long DatabaseOid, string
 internal sealed record StockProfileCut(CP6Context Context, StockProfileIntent Intent, StockServer Server, StockRelation[] Tables,
     StockTableBinding[] Bindings, StockTableStamp[] Stamps, StockProfileHead[] CapacityHeads, string SourceDigest, string WriterDigest);
 
-internal static class StockProfileSourceV1
+internal static partial class StockProfileSourceV1
 {
     // 固定本地 SQL 条件，精确到原命令、原范围和两种唯一键。仅库存刷新会使用该环境完整根 / 份额集。
     internal static string Predicate(string relation)=>relation switch
@@ -101,13 +101,22 @@ internal static class StockProfileSourceV1
                 coalesce(bool_and(t.effective AND t.tgname='immutable' AND t.tgfoid=to_regprocedure('cp6_rma_formal_v1.immutable()')
                   AND t.tgtype=58 AND t.implementation='6201da9a9bb2695ceb4b481c7958d449b3558a5fa5e26ee899d59f2748a07927'),true)
               WHEN to_regclass(n)='public."T_Stock"'::regclass THEN
-                count(t.oid) FILTER (WHERE t.tgname<>'cp6_stock_creation_note_insert_v2')=4 AND
+                count(t.oid) FILTER (WHERE t.tgname NOT IN ('stock_posting_quantity','stock_posting_truncate','cp6_stock_creation_note_insert_v2'))=4 AND
+                count(t.oid) FILTER (WHERE t.tgname IN ('stock_posting_quantity','stock_posting_truncate'))=
+                  CASE WHEN to_regnamespace('cp6_stock_posting_v1') IS NULL THEN 0 ELSE 2 END AND
                 count(t.oid) FILTER (WHERE t.tgname='cp6_stock_creation_note_insert_v2')=
                   CASE WHEN to_regnamespace('cp6_stock_creation_writer_v2') IS NULL THEN 0 ELSE 1 END AND
                 bool_and((t.effective AND (t.tgname<>'cp6_stock_creation_note_insert_v2' OR
                   (t.prosecdef AND t.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']::text[]
                     AND pg_get_userbyid(t.proowner)='cp6_stock_creation_executor_v2' AND NOT t.tgdeferrable AND t.tgconstraint=0)) AND
+                (t.tgname NOT IN ('stock_posting_quantity','stock_posting_truncate') OR
+                   (t.prosecdef AND t.proconfig IS NOT DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']::text[]
+                    AND t.proowner=(SELECT nspowner FROM pg_namespace WHERE nspname='cp6_stock_posting_v1')
+                    AND ((t.tgname='stock_posting_quantity' AND t.tgdeferrable AND t.tginitdeferred AND t.tgconstraint<>0) OR
+                      (t.tgname='stock_posting_truncate' AND NOT t.tgdeferrable AND t.tgconstraint=0)))) AND
                 (t.tgname::text,t.tgfoid,t.tgtype,t.implementation) IN (
+                 ('stock_posting_quantity',to_regprocedure('cp6_stock_posting_v1.check_pool_write()'),29,'31a41790a88522829254e980a2d86925701141c3a19fec949b2176978f93b479'),
+                 ('stock_posting_truncate',to_regprocedure('cp6_stock_posting_v1.check_pool_write()'),34,'31a41790a88522829254e980a2d86925701141c3a19fec949b2176978f93b479'),
                  ('cp6_stock_creation_note_insert_v2',to_regprocedure('cp6_stock_creation_writer_v2.note_insert()'),5,'1dae646add88895577bcb68d55c36eb3a47ea6f914798c6bae1798c72664c8db'),
                  ('stock_root_writer',to_regprocedure('cp6_stock_move_v1.reject_legacy_writer()'),31,'4955ec054b69ac5aa6463df0dfdbb49a4cdaef637a3702e0aaaa76dce3b2a77b'),
                  ('stock_ordinary_authority_v1',to_regprocedure('cp6_stock_ordinary_authority_v1.before_write()'),22,'cd3064b1454b57456fd0242ea439bb55a14314b3370ce950baaf100d5fbab8d8'),

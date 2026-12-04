@@ -44,10 +44,15 @@ internal static class StockPlanContractV1
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(Encoding.ASCII.GetBytes(domain));
         hash.AppendData([0]);
-        var canonical = new StringBuilder();
-        Write(canonical, JsonSerializer.SerializeToElement(value, Wire));
-        hash.AppendData(Encoding.UTF8.GetBytes(canonical.ToString()));
+        hash.AppendData(Encoding.UTF8.GetBytes(Canonical(JsonSerializer.SerializeToElement(value, Wire))));
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    internal static string Canonical(JsonElement value)
+    {
+        var text = new StringBuilder();
+        Write(text,value);
+        return text.ToString();
     }
 
     private static void Write(StringBuilder output, JsonElement value)

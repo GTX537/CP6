@@ -1,0 +1,129 @@
+using System.Globalization;
+using System.Text.Json;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.StockKernel;
+using CP6.Entity.DomainModels.Wms;
+using Microsoft.EntityFrameworkCore;
+using static CP6.Core.Services.Wms.RmaFormalStoreV1;
+
+namespace CP6.Core.Services.Wms;
+
+public partial class StockMovementService
+{
+    internal async Task<StockControlReceiptV1> ReadSourceActionWithinOwnerAsync(OperationsAccessV1 parent,IStockControlSourceV1 provider,
+        Guid command,CancellationToken ct)
+    {
+        RequireParentTransaction();
+        var reader=await StockPostingDisclosureV1.StockReader(parent,ct);
+        var original=await StockPostingSourceLedgerV1.Command(_db,command,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        return await StockQuantityControlV1.Read(_db,reader,provider,original,ct) ?? throw StockBirthDisclosureV1.Hidden();
+    }
+
+    internal async Task<StockControlReceiptV1> ApplySourceActionWithinOwnerAsync(OperationsAccessV1 parent,IStockControlSourceV1 provider,
+        StockSourceCanonicalV1 locator,StockActionInputV1 request,Guid command,CancellationToken ct)
+    {
+        RequireParentTransaction();
+        if (command==Guid.Empty) throw Error("VALIDATION_FAILED",400);
+        var reader=await StockPostingDisclosureV1.StockReader(parent,ct);
+        var plan=await provider.ReadAsync(_db,reader,locator,false,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        await RequirePostingEnvironment(plan.Environment,ct);
+        var frozen=StockQuantityControlV1.Cut(_db,reader,plan,request,locator);
+        async Task<bool> Visible(StockPostingOriginalV1 o,CancellationToken t)=>await StockQuantityControlV1.Read(_db,reader,provider,o,t)!=null;
+        var previous=await StockPostingSourceLedgerV1.Observe(_db,frozen,Visible,ct);
+        var byCommand=await StockPostingSourceLedgerV1.Command(_db,command,ct);
+        if (byCommand!=null && !await Visible(byCommand,ct)) throw StockBirthDisclosureV1.Hidden();
+        if (byCommand!=null && byCommand!=previous) throw Error("COMMAND_BINDING_CONFLICT",409);
+        if (previous!=null)
+        {
+            if (byCommand==null) await StockPostingSourceLedgerV1.RememberCommand(_db,command,previous,Visible,ct);
+            return await StockQuantityControlV1.Read(_db,reader,provider,previous,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        }
+        var access=await parent.ActionAsync(OperationsOwnerV1.Stock,"edit",ct);
+        var admitted=await provider.ReadAsync(_db,access,locator,true,ct) ?? throw Error("STOCK_SOURCE_UNAVAILABLE",422);
+        var cut=StockQuantityControlV1.Cut(_db,access,admitted,request,locator);
+        if (cut.BusinessDigest!=frozen.BusinessDigest || cut.Authority!=frozen.Authority || cut.ScopeDigest!=frozen.ScopeDigest ||
+            plan.Subject!=admitted.Subject) throw Error("ACTION_DEFINITION_MISMATCH",409);
+        var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],Visible,ct)).Single();
+        if (participant.Original is {} observed)
+            return await StockQuantityControlV1.Read(_db,reader,provider,observed,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        if (await StockPostingSourceLedgerV1.Command(_db,command,ct) is {} occupied)
+        {
+            if (!await Visible(occupied,ct)) throw StockBirthDisclosureV1.Hidden();
+            throw Error("COMMAND_BINDING_CONFLICT",409);
+        }
+        var bytes=await StockQuantityControlV1.Last(_db,admitted.Subject,ct);
+        var prior=bytes==null ? null : JsonSerializer.Deserialize<StockControlReceiptV1>(bytes,RmaFormalStoreV1.Json);
+        var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct);
+        var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,ct);
+        var deltas=new Dictionary<Guid,decimal>();
+        foreach(var change in changes)
+            foreach(var (pool,amount) in await StockControlRangesV1.Located(_db,change.Span,ct))
+                deltas[pool]=deltas.GetValueOrDefault(pool)+(change.Control.State=="HOLD" ? 0 : change.Change*amount);
+        var expected=request.WriteKind=="CLAIM_CREATE"
+            ? new[]{new ReturnStockPoolVersionV1(request.Input.GetProperty("poolId").GetGuid(),request.Input.GetProperty("expectedPoolRevision").GetString()!)}
+            : request.Input.GetProperty("expectedPools").Deserialize<ReturnStockPoolVersionV1[]>(RmaFormalStoreV1.Json)!;
+        if (expected.Length!=expected.DistinctBy(v=>v.PoolId).Count() || expected.Any(v=>v.PoolId==Guid.Empty) ||
+            !expected.Select(v=>v.PoolId).ToHashSet().SetEquals(admitted.Pools.Keys) ||
+            deltas.Keys.Any(id=>!admitted.Pools.ContainsKey(id))) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
+        var id=Guid.NewGuid();
+        var movements=new List<Guid>();
+        var revision=checked(currentRevision+1);
+        var versions=new List<ReturnStockPoolVersionV1>();
+        using var inherited=InheritTransactions(access);
+        foreach(var v in expected.OrderBy(v=>v.PoolId))
+        {
+            var before=await ControlPoolRevision(v.PoolId,ct);
+            if (before!=v.Revision) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
+            var pool=await access.InventoryStocks().SingleOrDefaultAsync(p=>p.Id==v.PoolId,ct) ?? throw StockBirthDisclosureV1.Hidden();
+            await access.RequireStockKey(pool.WarehouseCd,pool.LocationCd,pool.ProductCd,pool.LotNo,false,ct);
+            var delta=deltas.GetValueOrDefault(v.PoolId);
+            if (delta!=0)
+            {
+                if (pool.AllocatedQty+delta<0 || pool.AvailableQty-delta<0) throw Error("STOCK_QUANTITY_UNAVAILABLE",422);
+                var metadata=MoveStockMetadata.From(pool);
+                var move=new StockMovementRequest { TxnType=delta>0 ? WmsTxnType.RSV : WmsTxnType.UNRSV,
+                    WarehouseCd=pool.WarehouseCd,LocationCd=pool.LocationCd,ProductCd=pool.ProductCd,LotNo=pool.LotNo,
+                    Qty=Math.Abs(delta),RelatedType="STOCK-CLAIM",RelatedNo=id.ToString("D"),OperatorCd=access.Actor };
+                metadata.CopyTo(move);
+                var number=await ApplyInternalAsync(move,false,ct,moveMetadata:metadata,preserveReservations:true,
+                    posting:new(QuantityOwner,id,admitted.Pools[pool.Id],delta));
+                movements.Add(await _db.StockTransactions.Where(t=>t.TxnNo==number).Select(t=>t.Id).SingleAsync(ct));
+            }
+            versions.Add(new(v.PoolId,await ControlPoolRevision(v.PoolId,ct)));
+        }
+        var receipt=new StockControlReceiptV1(id,command,admitted.Subject,revision,request.WriteKind,RmaRangeSetV1.Text(unbacked),
+            movements.ToArray(),versions.ToArray(),changes.ToArray(),cut.Authority,cut.BusinessDigest);
+        var result=new StockPostingOriginalV1(QuantityOwner,id,Digest(receipt));
+        await _db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_stock_posting_v1.action_results(tenant_id,subject_id,revision,terminal_owner,terminal_id,
+                actor_id,command_id,body,original_intent)
+            VALUES({_db.CurrentTenantId},{receipt.Subject},{revision},{QuantityOwner},{id},{access.ActorId},{command},{Encode(receipt)},
+                {Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request })})
+            """,ct);
+        for(var i=0;i<changes.Count;i++)
+        {
+            var change=changes[i];
+            await _db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_stock_posting_v1.control_ranges(tenant_id,subject_id,revision,ordinal,binding_id,state,root_id,
+                    range_from,range_to,change) VALUES({_db.CurrentTenantId},{receipt.Subject},{revision},{i},{change.Control.Binding},
+                    {change.Control.State},{change.Span.RootId},{StockRmaPostingV1.Number(change.Span.From)},
+                    {StockRmaPostingV1.Number(change.Span.To)},{change.Change})
+                """,ct);
+        }
+        await participant.Record(result,ct);
+        await participant.BindCommand(command,result,ct);
+        await participant.Enqueue("STOCK_ACTION_APPLIED",result,Encode(receipt),ct);
+        if (await StockQuantityControlV1.Read(_db,reader,provider,result,ct)==null) throw StockBirthDisclosureV1.Hidden();
+        access.AtCommit(t=>provider.RequireFinalAsync(_db,access,admitted,receipt,t));
+        return receipt;
+    }
+
+    private async Task<string> ControlPoolRevision(Guid pool,CancellationToken ct)
+    {
+        var value=await _db.Database.SqlQuery<long>($"""
+            SELECT coalesce(max(sequence),0) AS "Value" FROM cp6_stock_return_v1.movement_sequences
+            WHERE tenant_id={_db.CurrentTenantId} AND pool_id={pool}
+            """).SingleAsync(ct);
+        return value.ToString(CultureInfo.InvariantCulture);
+    }
+}

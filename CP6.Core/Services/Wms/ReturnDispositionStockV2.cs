@@ -77,7 +77,9 @@ internal sealed class ReturnDispositionStockV2(CP6Context db,StockMovementServic
             SELECT p.body AS "Value" FROM cp6_stock_return_v1.plans p WHERE p.tenant_id={db.CurrentTenantId}
             AND EXISTS(SELECT FROM cp6_stock_return_v1.root_receipts r WHERE r.tenant_id=p.tenant_id AND r.plan_id=p.plan_id AND r.line_key={line})
             """).SingleAsync(ct);
-        var inbound =ReturnDispositionStoreV2.Decode<StockRmaPlanV1>(body).Lines.Single(x => x.Line.Input.LineId ==source.LineId);
+        var inboundPlan =ReturnDispositionStoreV2.Decode<StockRmaPlanV1>(body);
+        var enrolled=inboundPlan.SourceContract=="STK-QUANTITY-SOURCE/1";
+        var inbound =inboundPlan.Lines.Single(x => x.Line.Input.LineId ==source.LineId);
         var l =inbound.Line.Location; var data =inbound.Source;
         var pool =await db.Stocks.AsNoTracking().SingleAsync(x => x.WarehouseCd ==l.WarehouseCode && x.LocationCd ==l.LocationCode && x.ProductCd ==data.ProductCode && x.LotNo ==data.LotCode && !x.IsDeleted,ct);
         var key =new ReturnDispositionStockKeyV2(pool.Id,l.WarehouseId,l.LocationId,l.WarehouseCode,l.LocationCode,data.ProductCode,data.LotCode);
@@ -98,9 +100,6 @@ internal sealed class ReturnDispositionStockV2(CP6Context db,StockMovementServic
         var allowance =RmaInboundAdapterV1.Ref(definition.Owner,work+":allowance",new { Source =source.Reference,decision.DecisionRef,ranges,quantity,Option =option.Reference });
         var scope =new ReturnStockScopeV1("RMA-DISPOSITION:"+db.CurrentTenantId,source.Reference,Digest(new { source.Reference,ranges }));
         var authority =RmaInboundAdapterV1.Ref(definition.Owner,work+":authority",new { option.AuthorityRef,Actor =access.ActorId,decision.DecisionRef });
-        var manifest =new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",sourceUse,definition.PostingKind,definition.Action,at,
-            [new(line,sourceUse,occurrence,quantity.Value,data.Dimensions.BaseUomRef,quantity.Value,data.Dimensions.BaseUomRef,allowance,Digest(new { sourceUse,ranges,spans,option.Reference }))],authority,scope);
-        var manifestRef =RmaInboundAdapterV1.Ref(definition.Owner,work+":manifest",manifest);
         var sourcePlace =new ReturnStockPlaceV1("LOCATION",key.WarehouseId,key.LocationId);
         var use =new ReturnStockSourceUseV1(sourceUse,allowance,data.Dimensions.BaseUomRef,null);
         object postingLine =definition.PostingKind switch {
@@ -108,6 +107,9 @@ internal sealed class ReturnDispositionStockV2(CP6Context db,StockMovementServic
             "SHIP" => new { clientLineKey =line,spans,sourcePlace,destination =new { kind ="EXTERNAL",custodyReceiptRef =option.ExternalCustodyRef },inputQuantity =quantity.Value,sourceUse =use,reservationMode ="AUTHORIZED_FREE",claimSpends =Array.Empty<object>(),freeIssueAuthority =option.AuthorityRef },
             _ => new { clientLineKey =line,direction ="LOSS",sourceUse =use,dimensions =(object?)null,place =sourcePlace,inputQuantity =quantity.Value,spans,countOrDisposalDecision =option.BusinessRef }
         };
+        var manifest =new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",sourceUse,definition.PostingKind,definition.Action,at,
+            [new(line,sourceUse,occurrence,quantity.Value,data.Dimensions.BaseUomRef,quantity.Value,data.Dimensions.BaseUomRef,allowance,enrolled ? StockKernel.StockPostingBusinessV1.Line(postingLine) : Digest(new { sourceUse,ranges,spans,option.Reference }))],authority,scope);
+        var manifestRef =RmaInboundAdapterV1.Ref(definition.Owner,work+(enrolled ? ":manifest/2" : ":manifest"),manifest);
         var request =new ReturnStockPlanRequestV1(sourceUse,manifestRef,at,new(definition.Action,data.Dimensions.OriginPurposeRef,null,null),await Pools(key,target,ct),
             JsonSerializer.SerializeToElement(new { kind =definition.PostingKind,lines =new[] { postingLine } },RmaFormalStoreV1.Json),reason);
         return new(key,target,data.Dimensions,spans,await Snapshot(key,target,ct),manifest,request,new(work,"1",Digest(request)),new(work,"1",Digest(new { request,manifest })));
@@ -131,9 +133,27 @@ internal sealed class ReturnDispositionStockV2(CP6Context db,StockMovementServic
             if (location.CapacityQty >0 && total+location.ReservedCapacityQty+quantity >location.CapacityQty) throw Error("RETURN_LOCATION_CAPACITY_EXCEEDED",409);
         }
     }
-    internal async Task<(ReturnStockResponseV1 StockResult,FulfilmentRefV1? QualityRelease)> Commit(OperationsAccessV1 access,ReturnDispositionPreparationV2 p,Guid command,CancellationToken ct)
+    internal async Task<(ReturnStockResponseV1 StockResult,FulfilmentRefV1? QualityRelease)> Commit(OperationsAccessV1 access,ReturnDispositionPreparationV2 p,Guid command,Func<StockKernel.StockPostingOriginalV1,CancellationToken,Task<bool>> canRead,CancellationToken ct)
     {
         var plan =p.Stock; var quantity =StockRmaPostingV1.Number(p.Quantity.Value);
+        // 旧版冻结清单的摘要只绑定原处置投影；已准备的旧工作继续按其原合同复核。
+        var enrolled=plan.Request.ExecutionManifestRef.Id==p.WorkId+":manifest/2";
+        StockKernel.StockPostingSourceLedgerV1? ledgerUse=null;
+        StockKernel.StockPostingLineEffectV1? effect=null;
+        if (enrolled)
+        {
+            var part=StockKernel.StockPostingManifestV1.Bind(plan.Manifest,plan.Request).Values.Single();
+            var locator=new StockKernel.StockSourceCanonicalV1(plan.Manifest.Parent.Producer,plan.Manifest.Parent.ExecutionKey);
+            var cut=new StockKernel.StockPostingSourceCutV1(locator,locator,"POSTING",plan.Manifest.AuthorityRef,
+                Digest(plan.Manifest.Scope),part.LineBusinessDigest,
+                [new(part.Occurrence,p.Proposal.ProposalRef,part.BaseUomRef,p.Proposal.EligibleQuantity.Value,part.BaseQuantity)],plan.Spans.Select(s=>s.RootId).Distinct().ToArray());
+            ledgerUse=(await StockKernel.StockPostingSourceLedgerV1.Hold(db,[cut],canRead,ct)).Single();
+            if (ledgerUse.Original!=null) throw Error("STOCK_EXECUTION_ALREADY_TERMINAL",409);
+            effect=StockKernel.StockPostingLegsV1.Plan(plan.Manifest,plan.Request).Single();
+            await StockKernel.StockPostingLegsV1.RequireHeld(db,effect,ct);
+            await StockKernel.StockControlRangesV1.CheckPosting(db,effect,[],ct);
+        }
+        else if (plan.Request.ExecutionManifestRef.Id!=p.WorkId+":manifest") throw Error("SOURCE_BINDING_MISMATCH",400);
         if (plan.PoolSnapshotRef !=await Snapshot(plan.Source,plan.Destination,ct)) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
         await Validate(access,plan.Source,plan.Destination,p.Source,p.Definition.Kind,quantity,ct);
         var release =p.Definition.Kind =="RESALE_STOCK" ? await qc.ReleaseReturnRangeAsync(access,p,ct) : null;
@@ -145,6 +165,14 @@ internal sealed class ReturnDispositionStockV2(CP6Context db,StockMovementServic
         var ledger =await StockMovementSequenceV1.Entries(db,movements,ct); var pools =await Pools(plan.Source,plan.Destination,ct); var id =Guid.NewGuid();
         var result =new ReturnStockResultV1(new("Main.Wms.StockDisposition.v2",id.ToString(),"1"),movements.Length ==1 ? movements[0] : null,
             null,null,null,null,movements,null,null,ledger,[],pools,Digest(new { p.WorkId,plan.Spans,movements,ledger,pools,release }));
-        return (new(id,new(p.Definition.Owner,p.WorkId.ToString(),command),"SUCCEEDED","COMMITTED",result,"APPLIED",false,[],[],"1",[],true,p.Option.Simulation),release);
+        var response=new ReturnStockResponseV1(id,new(p.Definition.Owner,p.WorkId.ToString(),command),"SUCCEEDED","COMMITTED",result,"APPLIED",false,[],[],"1",[],true,p.Option.Simulation,enrolled ? "STK-QUANTITY-SOURCE/1" : null);
+        if (ledgerUse!=null)
+        {
+            var original=new StockKernel.StockPostingOriginalV1(p.Definition.Owner,p.WorkId,Digest(response));
+            await StockKernel.StockPostingLegsV1.Record(db,original,effect!,
+                movements,plan.Spans,ct);
+            await ledgerUse.Record(original,ct);
+        }
+        return (response,release);
     }
 }

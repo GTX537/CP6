@@ -173,6 +173,11 @@ public sealed partial class OperationsOwnerV1
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true)
     {
+        var quantityWriter=write && (resource is Rma or ReturnCorrection or Stock || CP6.Core.Services.Wms.ReturnDispositionOwnersV2.ContainsResource(resource));
+        if (retrySerialization && quantityWriter)
+            return await CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.RetryPosting(
+                () => ExecuteAsync(resource,action,write,body,ct,delegation,actionAtFence,readOnlyAuthorityFence,
+                    scopedActionAtFence,partnerExportSnapshot,retrySerialization:false),ct);
         if (retrySerialization && resource is EngineeringBom or EngineeringOutputRelations or EngineeringRevision or EngineeringBaseline)
             return await CP6.Core.Services.Plm.EngineeringIterationService.RetrySerialization(
                 () => ExecuteAsync(resource, action, write, body, ct, delegation, actionAtFence, readOnlyAuthorityFence,
@@ -192,6 +197,8 @@ public sealed partial class OperationsOwnerV1
             || resource is Warehouse or Location or LocationRule && db.ChangeTracker.Entries().Any(e=>e.Entity is CP6.Entity.DomainModels.Wms.Warehouse or CP6.Entity.DomainModels.Wms.Location))
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
         var original=db.ChangeTracker.Entries().Select(e=>e.Entity).ToHashSet(ReferenceEqualityComparer.Instance);
+        var retained=quantityWriter ? db.ChangeTracker.Entries().ToDictionary(e=>e.Entity,e=>e.CurrentValues.Clone(),
+            ReferenceEqualityComparer.Instance) : null;
         IDbContextTransaction? tx=null;var committing=false;
         try
         {
@@ -232,6 +239,18 @@ public sealed partial class OperationsOwnerV1
         {
             Exception? rollback=null;
             if(tx!=null)try{await tx.RollbackAsync(CancellationToken.None);}catch(Exception failure){rollback=failure;}
+            if ((rollback==null || committing) && CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error))
+            {
+                if (retained!=null)
+                    foreach(var saved in retained)
+                    {
+                        var entry=db.Entry(saved.Key);
+                        entry.CurrentValues.SetValues(saved.Value);
+                        entry.OriginalValues.SetValues(saved.Value);
+                        entry.State=EntityState.Unchanged;
+                    }
+                throw new CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.PostingConflict(error);
+            }
             if(write && (committing || rollback!=null))throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN",503,rollback==null?error:new AggregateException(error,rollback));
             if(IsExpectedOwnerFailure(error,ct))throw;
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503,error);
