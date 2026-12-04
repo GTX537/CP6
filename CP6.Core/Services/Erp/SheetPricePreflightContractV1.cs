@@ -73,7 +73,8 @@ public sealed record SheetPriceKeyV1(SheetPriceScopeV1 Scope, DateOnly RevisionD
 public sealed record SheetPriceLegacyHeadV1(Guid Id, string NativeRowVersion, string UnitPrice);
 public sealed record SheetPricePreviewRowV1(string RowKey, int? SourceLine, string?[] RawValues, SheetPriceKeyV1? FullKey,
     string? UnitPrice, EngineeringSourceRefV1? ProductReference, string? ZeroReason, BusinessPartnerIdentityRefV1? CustomerReference,
-    string Classification, SheetPriceLegacyHeadV1? ExpectedPriceHead, string MetadataComparison, SheetPriceIssueV1[] Issues);
+    string Classification, SheetPriceLegacyHeadV1? ExpectedPriceHead, string MetadataComparison, SheetPriceIssueV1[] Issues,
+    SheetPriceExpectedHeadV1? ExpectedPublishedHead = null, string? ExpectedControlRevision = null);
 public sealed record SheetPriceFileSourceV1(FileContentRefV1 Reference, string FileName, string StateVersion, string SheetName, string ParserVersion);
 
 public sealed record SheetPricePreviewMetadataV1(string ContextId, string ContextDigest, SheetPriceScopeV1 Scope, DateOnly BaseDate,

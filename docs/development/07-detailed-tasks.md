@@ -2,13 +2,13 @@
 
 台账日期：2026-12-03。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 150 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 396 项，已交付 151 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 132/375；完整 DONE 129/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 133/375；完整 DONE 130/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -120,7 +120,7 @@
 | [WP04-02 伙伴用途参与门与旧写者收敛](../../docs/development/task-plans/WP04.md#wp04-02) | Main | 已交付 | WP02-10, WP02-13, WP04-01, WP11-65 | CODE / M | EXEC-WP02-14B |
 | [WP04-03 Main账户映射、ReverseClaim和纠错目录](../../docs/development/task-plans/WP04.md#wp04-03) | Main | 已交付 | WP02-10, WP02-13, WP03-05, WP04-02 | CODE / L | EXEC-WP02-14B |
 | [WP04-04 价格Profile元数据与完整文件预检](../../docs/development/task-plans/WP04.md#wp04-04) | Main | 已交付 | WP02-10, WP02-13, WP02-14, WP04-01, WP04-33, WP10-47 | CODE / M | CP6-EXEC |
-| [WP04-05 价格批次原子提交、版本查询与恢复](../../docs/development/task-plans/WP04.md#wp04-05) | Main | 待安排 | WP02-10, WP02-13, WP04-02, WP04-04 | CODE / M | 未领取 |
+| [WP04-05 价格批次原子提交、版本查询与恢复](../../docs/development/task-plans/WP04.md#wp04-05) | Main | 已交付 | WP02-10, WP02-13, WP04-02, WP04-04 | CODE / M | CP6-EXEC |
 | [WP04-06 PRICE到EST完整coverage与最终采用](../../docs/development/task-plans/WP04.md#wp04-06) | Main | 待安排 | WP02-10, WP02-13, WP04-05, WP04-33, WP10-47, WP11-01 | CODE / M | 未领取 |
 | [WP04-07 估算完整草稿、来源关联与复制](../../docs/development/task-plans/WP04.md#wp04-07) | Main | 待安排 | WP02-10, WP02-13, WP04-02, WP04-06, WP04-33, WP05-04, WP05-08, WP05-09, WP05-11, WP11-10, WP11-39 | CODE / M | 未领取 |
 | [WP04-08 估算CALC2精确计算与完整来源保护](../../docs/development/task-plans/WP04.md#wp04-08) | Main | 待安排 | WP02-10, WP02-13, WP04-07 | CODE / L | 未领取 |

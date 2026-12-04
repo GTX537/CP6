@@ -96,7 +96,7 @@ public class ErpPermissionAttributeTests
 
     private static IEnumerable<MethodInfo> ActionMethods(Type t) =>
         t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(m => !m.IsSpecialName);
+            .Where(m => !m.IsSpecialName && !SheetPricePermissionRoutesTests.IsRegistered(m));
 
     private static bool IsMutating(MethodInfo m) =>
         m.GetCustomAttributes<HttpPostAttribute>().Any()

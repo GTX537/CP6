@@ -1177,6 +1177,7 @@ builder.Services.AddScoped<IFscChecklistService, FscChecklistService>();
 // 4.6 MSBBPA130/140/150 シート単価・版型/木型マスタ
 builder.Services.AddScoped<ISheetUnitPriceService, SheetUnitPriceService>();
 builder.Services.AddScoped<CP6.Core.Services.Erp.SheetPricePreflightV1>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.SheetPricePublicationV1>();
 builder.Services.AddScoped<IPlateMoldService, PlateMoldService>();
 // PA140 §8 PE API 版型発注書連携：実環境では HTTP 実装に差し替え
 builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();

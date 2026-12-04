@@ -8,6 +8,7 @@ using CP6.Entity.DTOs;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using static CP6.Core.Services.Erp.SheetPriceOriginalReadV1;
 using static CP6.Core.Services.Erp.SheetPriceProfileCatalogV1;
 
 namespace CP6.Core.Services.Erp;
@@ -18,12 +19,22 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
     internal const string Resource = "erp-sheet-unit-price";
     private readonly IDataProtector tickets = protection.CreateProtector("Main.Erp.SheetPrice.MetadataSelection.v1");
     private readonly SheetPriceProfileCatalogV1 catalog = new(db, configuration);
+    private readonly SheetPricePublicationStoreV1 publication = new(db, protection);
+    private readonly SheetPriceOriginalReadV1 originals = new(db, partners, files);
+    private readonly Func<CP6Context, SheetPriceProfileDefinitionV1, DateOnly, DateTimeOffset, CancellationToken,
+        Task<SheetPriceMasterEvidenceV1>> readMasters = SheetPriceMasterEvidenceV1.ReadAsync;
     private static readonly string[] CellPaths = ["salesStaffCd", "customerCd", "sheetFlute", "paperCdF", "printCdF", "embossCdF",
         "paperCdC", "printCdC", "embossCdC", "paperCdB", "printCdB", "embossCdB", "unitPrice"];
 
     private sealed record Ticket(Guid Nonce, Guid ActorId, SheetPriceScopeV1 Scope, string ActorPolicyRef, string BaseVersion,
         DateOnly BaseDate, string FormatVersion, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt);
     private sealed record InputRow(string Key, int? Line, string?[] Values, int[] Formulas, bool ExtraColumns);
+
+    internal SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner, BusinessPartnerWorkspaceV1 partners,
+        FileContentOwnerV1 files, IConfiguration configuration, IDataProtectionProvider protection, TimeProvider clock,
+        Func<CP6Context, SheetPriceProfileDefinitionV1, DateOnly, DateTimeOffset, CancellationToken,
+            Task<SheetPriceMasterEvidenceV1>> masterReader)
+        : this(db, owner, partners, files, configuration, protection, clock) => readMasters = masterReader;
     private sealed record LegacyRow(Guid Id, byte[]? Version, string Customer, string Flute, string PaperF, string PrintF, string EmbossF,
         string PaperC, string PrintC, string EmbossC, string PaperB, string PrintB, string EmbossB, decimal Price)
     {
@@ -44,7 +55,7 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
 
     public Task<SheetPricePreviewReadV1> FileAsync(SheetPriceContextRequestV1 request, SheetPriceMetadataSelectionV1 selection,
         string fileName, long length, Stream stream, CancellationToken ct)
-        => Observe(request, async (access, scope, baseVersion, token) =>
+        => ObservePreview(request, async (access, scope, baseVersion, token) =>
         {
             if (!Code(fileName, 255) || fileName.IndexOfAny(['/', '\\']) >= 0 || !fileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
                 throw new OrderPriceCorrectionException("UNSUPPORTED_FORMAT", 415);
@@ -83,7 +94,7 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
         }, ct);
 
     public Task<SheetPricePreviewReadV1> ManualAsync(SheetPriceManualRequestV1 request, CancellationToken ct)
-        => Observe(request.Context(), async (access, scope, baseVersion, token) =>
+        => ObservePreview(request.Context(), async (access, scope, baseVersion, token) =>
         {
             var input = request.Context();
             var (metadata, profile, result) = await Select(access, scope, baseVersion, input, request.MetadataSelection, token);
@@ -99,6 +110,53 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
                 .Select(row => new InputRow("M:" + row.RowId.ToString("D"), null, row.Cells(), [], false)).ToArray();
             return await Build(access, input, scope, metadata, profile, request.MetadataSelection, rows, null, reason, issues, token);
         }, ct);
+
+    private Task<SheetPricePreviewReadV1> ObservePreview(SheetPriceContextRequestV1 request,
+        Func<OperationsAccessV1, SheetPriceScopeV1, string, CancellationToken, Task<SheetPricePreviewReadV1>> read,
+        CancellationToken ct) => Observe(request, async (access, scope, version, token) =>
+    {
+        var preview = await read(access, scope, version, token);
+        await publication.SavePreview(preview, access.ActorId, token);
+        return preview;
+    }, ct);
+
+    // 使用原预检构造器复核已冻结原件。只对已选行比较价格头，Snapshot 的依赖覆盖整个观察。
+    internal async Task<SheetPricePreviewReadV1> Recheck(OperationsAccessV1 access, SheetPricePreviewReadV1 original,
+        CancellationToken ct, bool validateBeforeCommit = true, IReadOnlySet<string>? expectedHeadsFor = null)
+    {
+        var scope = original.Scope;
+        if (scope.TenantId != db.CurrentTenantId || original.Status != "READY" || original.ExpiresAt <= clock.GetUtcNow()
+            || original.SupplementSnapshot.ProfileSnapshot is not { } snapshot)
+            throw new OrderPriceCorrectionException("PREVIEW_STALE", 409);
+        var context = original.SupplementSnapshot.MetadataContext;
+        var request = new SheetPriceContextRequestV1(scope.LegalEntityKey, scope.BaseCd, original.BaseDate, scope.ImportDiv, original.FormatVersion);
+        var supplements = original.Rows.Select(row => new SheetPriceRowSupplementV1(row.RowKey, row.ProductReference, row.ZeroReason)).ToArray();
+        var selection = new SheetPriceMetadataSelectionV1(context.ContextId, context.ContextDigest, snapshot.ProfileRef, supplements);
+        var baseVersion = await partners.ObservePriceBaseAsync(access, scope.LegalEntityKey, scope.BaseCd, ct);
+        var (metadata, profile, _) = await Select(access, scope, baseVersion, request, selection, ct);
+        if (original.File is { } file)
+        {
+            var current = await files.ReadPriceOriginalAsync(access, file.Reference.Id, ct);
+            if (current.ContentRef != file.Reference || current.StateVersion != file.StateVersion || current.FileName != file.FileName
+                || current.Availability != "AVAILABLE" || file.ParserVersion != SheetPriceWorkbookV1.ParserVersion)
+                throw new OrderPriceCorrectionException("PREVIEW_STALE", 409);
+        }
+        var rows = original.Rows.Select(row => new InputRow(row.RowKey, row.SourceLine, row.RawValues, [], false)).ToArray();
+        var checkedPreview = await Build(access, request, scope, metadata, profile, selection, rows, original.File, original.ManualReason,
+            [], ct, expectedHeadsFor: expectedHeadsFor);
+        if (checkedPreview.Status != "READY" || !original.SupplementSnapshot.DependencyHeadVector.SequenceEqual(
+            checkedPreview.SupplementSnapshot.DependencyHeadVector) || !original.Rows.Zip(checkedPreview.Rows)
+                .All(pair => pair.First.RowKey == pair.Second.RowKey && pair.First.CustomerReference == pair.Second.CustomerReference))
+            throw new OrderPriceCorrectionException("PREVIEW_STALE", 409);
+        if (validateBeforeCommit) access.AtCommit(_ =>
+        {
+            // 数据库来源在本事务持锁，动态配置和观察有效期再次在提交前核对。
+            if (clock.GetUtcNow() >= original.ExpiresAt || !catalog.ConfigurationUnchanged(snapshot))
+                throw new OrderPriceCorrectionException("PREVIEW_STALE", 409);
+            return Task.CompletedTask;
+        });
+        return checkedPreview;
+    }
 
     private Task<T> Observe<T>(SheetPriceContextRequestV1 request,
         Func<OperationsAccessV1, SheetPriceScopeV1, string, CancellationToken, Task<T>> reader, CancellationToken ct)
@@ -149,7 +207,8 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
 
     private async Task<SheetPricePreviewReadV1> Build(OperationsAccessV1 access, SheetPriceContextRequestV1 request,
         SheetPriceScopeV1 scope, SheetPriceMetadataReadV1 metadata, Profile? profile, SheetPriceMetadataSelectionV1 selection,
-        InputRow[] inputs, SheetPriceFileSourceV1? file, string? reason, List<SheetPriceIssueV1> issues, CancellationToken ct)
+        InputRow[] inputs, SheetPriceFileSourceV1? file, string? reason, List<SheetPriceIssueV1> issues, CancellationToken ct,
+        bool observePublication = true, IReadOnlySet<string>? expectedHeadsFor = null)
     {
         if (profile is null) issues.Add(new("metadataSelection.profileRef", "PROFILE_UNPROVEN"));
         if (inputs.Length == 0) issues.Add(new("rows", "ROWS_REQUIRED"));
@@ -169,7 +228,7 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
 
         var masters = profile is null || inputs.Length == 0
             ? SheetPriceMasterEvidenceV1.Unproven
-            : await SheetPriceMasterEvidenceV1.ReadAsync(db, profile.Definition, request.BaseDate, clock.GetUtcNow(), ct);
+            : await readMasters(db, profile.Definition, request.BaseDate, clock.GetUtcNow(), ct);
         var masterSources = new HashSet<SheetPriceSourceV1>();
         var customers = new Dictionary<string, BusinessPartnerIdentityRefV1?>(StringComparer.Ordinal);
         var rows = new List<SheetPricePreviewRowV1>();
@@ -209,18 +268,89 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
 
         var duplicateKeys = rows.Where(x => x.FullKey is not null).GroupBy(x => x.FullKey).Where(g => g.Count() > 1)
             .Select(g => g.Key!).ToHashSet();
-        var heads = await LegacyHeads(scope, request.BaseDate, rows.Where(x => x.CustomerReference is not null && x.FullKey is not null)
+        var observedRows = rows.Where(x => (expectedHeadsFor is null || expectedHeadsFor.Contains(x.RowKey))
+            && x.CustomerReference is not null && x.FullKey is not null).ToArray();
+        var heads = await LegacyHeads(scope, request.BaseDate, observedRows
             .Select(x => x.FullKey!.CustomerCd).Distinct(StringComparer.Ordinal).ToArray(), ct);
+        var candidates = profile is null || !observePublication ? [] : observedRows.Where(x => x.Issues.Length == 0 &&
+                (expectedHeadsFor is null || expectedHeadsFor.Contains(x.RowKey)))
+            .Select(x => SheetPricePublishedHeadsV1.KeyDigest(SheetPriceIdentityKeyV1.Of(x, profile.Snapshot)))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var published = await SheetPricePublishedHeadsV1.Read(publication,
+            candidates.Length == 0 ? [] : await publication.Identities(candidates, ct), ct);
+        foreach (var (digest, history) in published.ToArray())
+        {
+            // 预检只投影可读正式头，提交仍在身份锁内重新检查实际占用的键。
+            try { await originals.RequireVersions(access, history.Versions, ct); }
+            catch (OrderPriceCorrectionException error) when (Hidden(error)) { published.Remove(digest); }
+        }
         var output = rows.Select(row =>
         {
             if (row.FullKey is { } key && duplicateKeys.Contains(key)) row = RowIssue(row, "fullKey", "DUPLICATE_ROW_KEYS");
             if (row.Issues.Length != 0 || row.FullKey is null || profile is null) return row;
-            if (!heads.TryGetValue(row.FullKey, out var head)) return row with { Classification = "CREATE", MetadataComparison = "NEW" };
-            if (head.Version is not { Length: > 0 }) return RowIssue(row, "expectedPriceHead", "LEGACY_HEAD_UNPROVEN");
-            return row with { Classification = "REPLACE", ExpectedPriceHead = new(head.Id, Convert.ToBase64String(head.Version),
-                PriceText(head.Price)), MetadataComparison = "UNKNOWN_TO_KNOWN" };
+            if (expectedHeadsFor is not null && !expectedHeadsFor.Contains(row.RowKey)) return row;
+            if (heads.TryGetValue(row.FullKey, out var head))
+            {
+                if (head.Version is not { Length: > 0 }) return RowIssue(row, "expectedPriceHead", "LEGACY_HEAD_UNPROVEN");
+                row = row with { ExpectedPriceHead = new(head.Id, Convert.ToBase64String(head.Version), PriceText(head.Price)) };
+            }
+            var identity = SheetPriceIdentityKeyV1.Of(row, profile.Snapshot);
+            if (published.TryGetValue(SheetPricePublishedHeadsV1.KeyDigest(identity), out var history))
+            {
+                if (history.Identity.Key != identity || history.LatestControl is not { } control)
+                    return RowIssue(row, "expectedPriceHead", "PRICE_HEAD_UNPROVEN");
+                var (state, source) = history.HeadForPublication(request.BaseDate);
+                if (state == "RETIRED") return RowIssue(row, "expectedPriceHead", "PRICE_IDENTITY_RETIRED");
+                if (state == "CONFLICT") return RowIssue(row, "expectedPriceHead", "CONFLICT");
+                row = row with { ExpectedControlRevision = SheetPricePublishedHeadsV1.Number(control.Revision) };
+                if (source is not null)
+                {
+                    var version = source.Version;
+                    return row with { Classification = "REPLACE", MetadataComparison = "KNOWN",
+                        ExpectedPublishedHead = new(version.Reference, row.ExpectedControlRevision, version.UnitPrice) };
+                }
+            }
+            return row.ExpectedPriceHead is null ? row with { Classification = "CREATE", MetadataComparison = "NEW" }
+                : row with { Classification = "REPLACE", MetadataComparison = "UNKNOWN_TO_KNOWN" };
         }).ToArray();
         return Finish(request, scope, metadata, profile?.Snapshot, file, reason, output, issues, masterSources);
+    }
+
+    internal async Task RecheckRestore(OperationsAccessV1 access, SheetPriceVersionV1 original, SheetPriceProfileRefV1 policy,
+        CancellationToken ct)
+    {
+        var scope = original.FullKey.Scope;
+        var date = original.BusinessRevisionDate;
+        var basis = await partners.ObservePriceBaseAsync(access, scope.LegalEntityKey, scope.BaseCd, ct);
+        var catalogRead = await catalog.Read(access, scope, date, FormatVersion, basis, ct);
+        var selected = catalogRead.Profiles.SingleOrDefault(profile => profile.Snapshot.ProfileRef == policy);
+        if (selected is null || policy != original.Profile.ProfileRef) throw new OrderPriceCorrectionException("PRICE_RESTORE_UNPROVEN", 409);
+        var now = clock.GetUtcNow();
+        var ticket = new Ticket(Guid.NewGuid(), access.ActorId, scope, access.ReadScopeVersion, basis, date, FormatVersion, now, now.AddMinutes(10));
+        var metadata = Metadata("", ticket, catalogRead);
+        var key = original.FullKey;
+        var rowKey = original.Applicability.RowKey;
+        var selection = new SheetPriceMetadataSelectionV1("", metadata.ContextDigest, policy,
+            [new(rowKey, original.Applicability.ProductReference, original.Applicability.ZeroReason)]);
+        string[] cells = [original.SalesStaffCd, key.CustomerCd, key.SheetFlute, key.PaperCdF, key.PrintCdF, key.EmbossCdF,
+            key.PaperCdC, key.PrintCdC, key.EmbossCdC, key.PaperCdB, key.PrintCdB, key.EmbossCdB, original.UnitPrice];
+        if (original.File is { } file)
+        {
+            var current = await files.ReadPriceOriginalAsync(access, file.Reference.Id, ct);
+            if (current.ContentRef != file.Reference || current.StateVersion != file.StateVersion || current.FileName != file.FileName
+                || current.Availability != "AVAILABLE" || file.ParserVersion != SheetPriceWorkbookV1.ParserVersion)
+                throw new OrderPriceCorrectionException("PRICE_RESTORE_UNPROVEN", 409);
+        }
+        var checkedVersion = await Build(access, new(scope.LegalEntityKey, scope.BaseCd, date, scope.ImportDiv, FormatVersion),
+            scope, metadata, selected, selection, [new(rowKey, null, cells, [], false)], original.File, original.ManualReason,
+            [], ct, observePublication: false);
+        if (checkedVersion.Status != "READY" || checkedVersion.Rows[0].CustomerReference != original.Customer ||
+            checkedVersion.Rows[0].ExpectedPriceHead != original.LegacyHead ||
+            checkedVersion.SupplementSnapshot.ResolvedRows[0] != original.Applicability ||
+            checkedVersion.SupplementSnapshot.DependencyHeadVector.Except(original.SourceMasterRefs).Any())
+            throw new OrderPriceCorrectionException("PRICE_RESTORE_UNPROVEN", 409);
+        access.AtCommit(_ => catalog.ConfigurationUnchanged(selected.Snapshot) ? Task.CompletedTask :
+            Task.FromException(new OrderPriceCorrectionException("PRICE_RESTORE_UNPROVEN", 409)));
     }
 
     private static SheetPricePreviewRowV1 RowIssue(SheetPricePreviewRowV1 row, string path, string code)
@@ -247,6 +377,8 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
                 0 => masters.Staff.GetValueOrDefault(text),
                 2 => masters.Flutes.GetValueOrDefault(text),
                 4 or 7 or 10 => masters.Prints.GetValueOrDefault(text),
+                5 or 8 or 11 when profile?.Definition.EmbossCodes.Contains(text, StringComparer.Ordinal) == true =>
+                    masters.Emboss.GetValueOrDefault(text),
                 _ => null
             };
             if (original is not null) masterSources.Add(original);
@@ -308,7 +440,7 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
 
     private static string PriceText(decimal amount) => amount.ToString("0.####", CultureInfo.InvariantCulture);
 
-    private static string Hash(string domain, object body)
+    internal static string Hash(string domain, object body)
     {
         using var bytes = new MemoryStream();
         using (var json = new Utf8JsonWriter(bytes, new JsonWriterOptions { Encoder = Wire.Encoder }))

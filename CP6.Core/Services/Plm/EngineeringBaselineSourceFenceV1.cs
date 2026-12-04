@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -47,7 +48,7 @@ internal static class EngineeringBaselineSourceFenceV1
 
     internal static async Task Lock(CP6Context db, string source, string ownerTableLock, CancellationToken ct)
     {
-        if (!await Hold(db, source, ct))
+        if (!await Hold(db, source, ct) && !await SheetPriceSourceFenceV1.TryShare(db, ownerTableLock, ct))
             await db.Database.ExecuteSqlRawAsync(ownerTableLock, ct);
     }
 }

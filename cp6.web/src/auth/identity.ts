@@ -6,6 +6,7 @@ export const IMPERSONATION = 'cp6_shared_impersonation_v1'
 export const ORDER_FX_RECOVERY_PREFIX = 'cp6-order-fx-original:'
 export const LOCATION_DRAFT_RECOVERY_PREFIX = 'cp6_location_draft_v1:'
 export const QUALITY_POLICY_RECOVERY_KEY = 'cp6-quality-policy-originals-v1'
+export const SHEET_PRICE_RECOVERY_PREFIX = 'cp6-sheet-price-original-v1:'
 const profileKeys = ['cp6_authed', 'cp6_mustChangePwd', 'cp6_isPlatformAdmin', 'userName', 'nickName', 'menus']
 
 export function identityStamp(): string {
@@ -118,6 +119,9 @@ export function clearTabIdentity(): void {
   sessionStorage.removeItem('cp6-fin-gl-operation-pending')
   sessionStorage.removeItem('cp6-business-partner-workspace-pending')
   sessionStorage.removeItem('cp6-integration-ops-pending')
+  for (const key of Object.keys(sessionStorage)) {
+    if (key.startsWith(SHEET_PRICE_RECOVERY_PREFIX) && !belongsToIdentity(readRecoveryRecord(key), stamp)) sessionStorage.removeItem(key)
+  }
   for (const key of orderFxRecordKeys()) sessionStorage.removeItem(key)
   for (const key of ['cp6_impersonating', 'cp6_oa_acting_as', 'cp6-login-transition']) sessionStorage.removeItem(key)
 }

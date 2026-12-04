@@ -9,7 +9,7 @@ export interface PriceContext {
   formatVersion: string
 }
 
-interface PriceScope {
+export interface PriceScope {
   tenantId: string
   legalEntityKey: string
   baseCd: string
@@ -53,8 +53,56 @@ export interface PricePreview {
   supplementSnapshot: { metadataContext: Pick<MetadataRead, 'contextId' | 'contextDigest'>; profileSnapshot: PriceProfile | null }
   file: { sheetName: string } | null
   status: 'READY' | 'INVALID'
-  rows: { rowKey: string; sourceLine: number | null; rawValues: (string | null)[]; classification: string; issues: PriceIssue[] }[]
+  rows: { rowKey: string; sourceLine: number | null; rawValues: (string | null)[]; classification: string; issues: PriceIssue[];
+    expectedPriceHead?: { unitPrice: string }; expectedPublishedHead?: { source: PriceVersionRef; unitPrice: string } }[]
   issues: PriceIssue[]
+}
+
+export interface PriceBatchBody {
+  previewId: string
+  previewDigest: string
+  selectedRowIds: string[]
+  selectionDigest: string
+  reason: string
+}
+
+export interface PriceVersionRef { priceId: string; versionNo: string; contentDigest: string }
+export interface PriceBatchReceipt {
+  commandKey: string
+  previewId: string
+  previewDigest: string
+  selectionDigest: string
+  state: 'COMMITTED' | 'REJECTED'
+  errorCode: string | null
+  scope: PriceScope
+  rows: { rowKey: string; outcome: string; version: PriceVersionRef | null }[]
+  decidedAt: string
+  receiptDigest: string
+}
+
+export interface PriceHistoryRead {
+  version: { reference: PriceVersionRef; businessRevisionDate: string; unitPrice: string; salesStaffCd: string;
+    fullKey: Record<Exclude<typeof sheetPriceFields[number], 'unitPrice' | 'salesStaffCd'>, string>;
+    profile: PriceProfile }
+  currentControl: { state: string; controlRevision: string } | null
+}
+
+export interface PriceVersionQuery {
+  legalEntityKey: string
+  baseCd: string
+  basisDate: string
+  importDiv: number
+  customerCd?: string
+  salesStaffCd?: string
+  page: number
+  pageSize: number
+}
+
+export interface PriceQueryResult {
+  items: { priceId: string; state: string; price: PriceHistoryRead | null }[]
+  total: number
+  legacyItems: { fullKey: PriceHistoryRead['version']['fullKey']; rawRevisionDate: string; unitPrice: string; state: string }[]
+  legacyTotal: number
 }
 
 export const sheetPriceFields = ['salesStaffCd', 'customerCd', 'sheetFlute', 'paperCdF', 'printCdF', 'embossCdF',
@@ -78,5 +126,19 @@ export const sheetPricePreflightApi = {
   },
   manual(context: PriceContext, selection: PriceSelection, manualReason: string, rows: ManualPriceRow[]) {
     return http.post<unknown, ApiResult<PricePreview>>(`${prefix}/rows/preview`, { ...context, metadataSelection: selection, manualReason, rows }, config)
+  },
+  commit(commandKey: string, body: PriceBatchBody) {
+    return http.post<unknown, ApiResult<PriceBatchReceipt>>(`${prefix}/batches`, body,
+      { ...config, headers: { 'Idempotency-Key': commandKey } })
+  },
+  recover(commandKey: string) {
+    return http.get<unknown, ApiResult<PriceBatchReceipt>>(`${prefix}/commands/${encodeURIComponent(commandKey)}`, config)
+  },
+  query(body: PriceVersionQuery) {
+    return http.post<unknown, ApiResult<PriceQueryResult>>(`${prefix}/query`, body, config)
+  },
+  version(reference: PriceVersionRef) {
+    return http.get<unknown, ApiResult<PriceHistoryRead>>(
+      `${prefix}/${encodeURIComponent(reference.priceId)}/versions/${encodeURIComponent(reference.versionNo)}`, config)
   },
 }

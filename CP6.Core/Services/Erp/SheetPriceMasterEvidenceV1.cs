@@ -7,12 +7,12 @@ namespace CP6.Core.Services.Erp;
 
 internal sealed record SheetPriceMasterEvidenceV1(bool BusinessDateProven,
     IReadOnlyDictionary<string, SheetPriceSourceV1> Staff, IReadOnlyDictionary<string, SheetPriceSourceV1> Flutes,
-    IReadOnlyDictionary<string, SheetPriceSourceV1> Prints)
+    IReadOnlyDictionary<string, SheetPriceSourceV1> Prints, IReadOnlyDictionary<string, SheetPriceSourceV1> Emboss)
 {
     private static readonly IReadOnlyDictionary<string, SheetPriceSourceV1> Empty =
         new Dictionary<string, SheetPriceSourceV1>(StringComparer.Ordinal);
 
-    internal static readonly SheetPriceMasterEvidenceV1 Unproven = new(false, Empty, Empty, Empty);
+    internal static readonly SheetPriceMasterEvidenceV1 Unproven = new(false, Empty, Empty, Empty, Empty);
 
     internal static async Task<SheetPriceMasterEvidenceV1> ReadAsync(CP6Context db, SheetPriceProfileDefinitionV1 profile,
         DateOnly basisDate, DateTimeOffset observedAt, CancellationToken ct)
@@ -38,7 +38,7 @@ internal sealed record SheetPriceMasterEvidenceV1(bool BusinessDateProven,
         // M067 由 EST 和制造现用，M014 是现用印刷字典。没有已交付的压纹码组映射。
         var flutes = await ReadCodes("M067", profile.Flutes);
         var prints = await ReadCodes("M014", profile.PrintCodes);
-        return new(true, staff, flutes, prints);
+        return new(true, staff, flutes, prints, Empty);
 
         async Task<IReadOnlyDictionary<string, SheetPriceSourceV1>> ReadCodes(string group, string[] allowed)
         {

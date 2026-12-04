@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP04-04 价格Profile元数据与完整文件预检](../development/evidence/WP04-04/DELIVERY.md)（DONE），核对时间 `2026-12-04T15:46:42.081825+00:00`。
+- [WP04-05 价格批次原子提交、版本查询与恢复](../development/evidence/WP04-05/DELIVERY.md)（DONE），核对时间 `2026-12-04T19:13:32+00:00`。
 
 ### 已关闭目标
 
