@@ -204,6 +204,7 @@ public sealed partial class OperationsOwnerV1
         {
             // 正式伙伴导出在一个 PostgreSQL 快照中完成授权、筛选和读取。
             tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted,ct);
+            if (resource == SheetPricePreflightV1.Resource) SheetPriceSourceFenceV1.Enable(db);
             var bpScopeGate = resource == BusinessPartner && await BpUseScopeGate.IsCutoverAsync(db, ct);
             if (bpScopeGate)
                 await BpUseScopeGate.HoldIamAsync(db, ct);

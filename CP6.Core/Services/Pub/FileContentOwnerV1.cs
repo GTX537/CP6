@@ -191,6 +191,16 @@ public sealed partial class FileContentOwnerV1(CP6Context db, OperationsOwnerV1 
     internal Task<FileContentSnapshotV1> ReadOwnedAsync(OperationsAccessV1 root, Guid id, CancellationToken ct)
         => ReadOwnedAsync(root, id, new FileContentStoreV1(db), ct);
 
+    internal async Task<FileContentSnapshotV1> ReadPriceOriginalAsync(OperationsAccessV1 root, Guid id, CancellationToken ct)
+    {
+        var store = new FileContentStoreV1(db);
+        var source = await ReadOwnedAsync(root, id, store, ct);
+        if (source.Availability != "AVAILABLE") throw Error("FILE_CONTENT_NOT_AVAILABLE", 409);
+        var original = await ReadVerifiedDownloadAsync(store, id, ct) ?? throw Error(IntegrityUnavailable, 503);
+        CryptographicOperations.ZeroMemory(original);
+        return source;
+    }
+
     // 导入提供的字节只用于定位原件，交给解析器的必须是经相同读门核对的 FILE 原字节。
     internal async Task<(FileContentSnapshotV1 Source, byte[] Bytes)> ReadExactUploadAsync(
         OperationsAccessV1 root, string name, byte[] upload, CancellationToken ct)

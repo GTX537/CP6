@@ -1,0 +1,153 @@
+# WP04-05 价格批次原子提交、版本查询与恢复
+
+## 执行范围与原件
+
+- 会话从 2026-12-04T16:09:12.8334020Z 开始。DEV-2 于 16:11:32Z 登记给 CP6-EXEC。3 小时停模线为 19:09:12.8334020Z。
+- 开工核对 Main 远端 `bf531048dbadf93f6b084dba7f94feae400fe334`（#1374）。WP02-10、WP02-13、WP04-02、WP04-04 及递归前置含 WP02-13b、WP02-14b 均为 DONE。P03/P04/P07 实际消费 WP02-10 的 Main Owner PostgreSQL 事务、原结果账和许可门。WP02-13 审计随原结果同事务保存。
+- 冻结 ERP-PRICE R2 原件 SHA-256 为 `a18753ac35341b9bba15837c1c12141b63eab0f26c364213bdf0f017ee690c2c`。开工来源为 [WP04-05 定义](../../task-plans/WP04.md#wp04-05)、[ERP-PRICE-01](../../../design-handbook/modules/ERP-PRICE-01.md) 与 [WP04-04 履历](../WP04-04/DELIVERY.md)。端口 55471–55479 限本卡进程。验证数据为模拟数据。
+
+## 不变量与验收
+
+| 原 scope 或验收 | 实现与验证入口 |
+| --- | --- |
+| 选中集合 ALL_OR_NOTHING、expected head/ABSENT、selectionDigest | P03 保存原 P01/P08 观察，按行 ID 规范排序并核对摘要。先取得原命令、预检、所选完整业务键及原价表围栏。通过原 `SheetPricePreflightV1` 重核原 Profile、全部依赖及业务准入，只对所选行核对原价与正式头。 |
+| 不可变 Identity/Version/Control/supplement；审计、回执、SourceNotice 一次 commit | PostgreSQL 追加关系和唯一键保留控制、版本、预检与稳定事件原件。Version 保持准确日期、来源、Profile 与逐行补充。SourceNotice 覆盖本次控制影响的精确版本。原结果账同事务保存效果、原意图、回执和审计。 |
+| P05–P08 准确生效日和完整键选择、历史只读、原键未知恢复、旧 BatchUpdate | 正式身份包含准确法人、据点、ImportDiv、客户 BP、楞型及三层完整构成与产品适用。P05 依据显式基准日选择合法窗口，旧价放在未证列表。P06 查原不可变版本及独立当前控制。P07 按准确控制修订闭合。P08 复用人工预检。旧服务和 HTTP 批更以 409 `COMPATIBILITY_UPGRADE_REQUIRED` 拒绝。 |
+| 同批选行全成、未选零写，并发首键只有一个成功 | 实测 FILE 和人工分别选 2/3 行。两个不同 PostgreSQL 后端 PID 争同一无头业务键，以 `pg_blocking_pids` 验证真实等待，只有一笔建立 Identity/Version，另一笔为 STALE。对应 FILE 正例、未知回包和双连接用例。 |
+| 同日多个合法版本无唯一控制时 CONFLICT | 实测两条同日合法价格版本和缺准确日期裁决的控制，该身份只返回冲突状态。对应旧头变化与同日冲突用例。 |
+| Profile 或任一依赖头变化即整批 STALE、零价格写入 | 实测 Profile 控制头、担当 RowVersion、旧价头变化。货币、UOM、产品等准确依赖及原始 FILE 复用同一预检和 Owner 围栏。已确定拒绝以原结果保存。 |
+| 新键不能覆盖未知原批次，旧 Standard 不作 Estimate fallback | COMMIT 回包丢失后同键同体回同原回执，异正文过读门后冲突。已消费预检换键返回 409，另一预检受完整头 CAS 保护。Estimate 过滤独立 ImportDiv，Standard 存在时 Estimate 仍可明确为空。同构成显式发布 Estimate 只建立独立身份。 |
+
+## 对外出口与下游接入
+
+前缀 `/api/main/v1/sheet-prices`。读价需 `query`、当前字段许可与可信的 BP 法人/据点读门。预检使用原 `import` 决定。新 P03 效果另需 `edit` 和单价写权，P07 另需独立 `control` 与单价写权。
+
+| 操作 | 调用合同与结果 |
+| --- | --- |
+| P01/P08/P09 | 延用 WP04-04 的封闭 DTO、准确 Profile 和逐行补充。P01/P08 持久化准备证据，价格业务效果由 P03 决定。 |
+| P02 `GET /imports/{previewId}` | 当前有权读取的原预检与独立 `currentStatus`。到期、消费和重新观察失效仍可核对原件。 |
+| P03 `POST /batches` | Header `Idempotency-Key`，封闭 `previewId/previewDigest/selectedRowIds/selectionDigest/reason`。成功返回 `COMMITTED` 与每行 `CREATE/REPLACE/NO_CHANGE`。确定的 STALE 返回 409 和 `REJECTED` 回执。最终事务判定前的回滚返回业务错误。 |
+| P04 `GET /commands/{commandKey}` | 原 scope、精确版本引用和摘要。缺键、当前不可读同体 404。占用键异体冲突先过普通读门。`COMMIT_UNKNOWN` 保留原键原正文，调用 P04 或按原键原正文重放。 |
+| P05 `POST /query` | 法人、据点、ImportDiv、基准日，可选 BP ID/代码、担当、分页和排序。正式 `items` 与 `legacyItems` 分列。`CONFLICT` 不返回选中版本，`LEGACY_UNPROVEN` 只用于展示。 |
+| P06 `GET /{priceId}/versions/{versionNo}` | 准确原件及独立 `currentControl`。定点单价和版号按字符串传输。 |
+| P07 `POST /{priceId}/control` | 原命令键、强 `If-Match`、`expectedControlRevision/action/reason/policyRef`。RETIRE 追加控制。RESTORE 使用同一预检业务校验重核准确原件与当前来源。 |
+| 旧 `PUT /api/sheet-unit-prices/batch-update` | 原 edit 权和既有合法 DTO 返回 409 `{"code":409,"message":"COMPATIBILITY_UPGRADE_REQUIRED"}`。旧列表与旧上传预览沿原合同。 |
+
+价格侧原通知存 `cp6_sheet_price_v1.outbox`。输出包括 EST 原 I04 的 eventId、source、controlVersion、kind、affectedBindingIds、evidence、occurredAt。按原 eventId 和原 bytes 投递，原 SHA-256 可核对。WP04-06 接入准确 Read/Guard 及 EST 精确来源反向索引，WP14-08 验证真实重投、异体隔离和迟到影响。
+
+## 原 AC 映射
+
+| 原 AC | 本卡覆盖与后续出口 |
+| --- | --- |
+| P01 | WP04-04 的真实 FILE 和准确 Profile。新增模拟压纹原件下 FILE 和人工 READY。生产准确压纹出口见下表。 |
+| P02 | WP04-04 的 XLS、伪 XLSX 与工作簿格式拒绝。加密文件的目标级证据继续 WP14-03。 |
+| P03 | 沿用表头、定点精度、负价、零价理由检查。提交复用同一判断。 |
+| P04 | 主线缺压纹 Owner 仍报 `MASTER_UNPROVEN`。正例的压纹仅在隔离夹具登记，其他主数据走 Main 原 Owner。非当前日和真实压纹见剩余出口。 |
+| P05 | 同日同楞型不同背纸分别建键。旧准确头 REPLACE、不同背纸 CREATE，旧行版本推进全批 STALE。 |
+| P06 | 保留 WP04-04 的所有重复物理行拒绝。 |
+| P07 | 预检和提交结果按代次、范围及身份匹配。更换 Base、ImportDiv 或草稿使旧观察失去提交资格。 |
+| P08 | FILE、人工 2/3 子集，已选全写，未选零写。 |
+| P09 | 复用原 Profile、依赖、准入和准确头，实测换 Profile、担当或旧头后全批 STALE。跨域撤权并发由 WP14-08 接续。 |
+| P10 | 同键同规范正文回原回执，等价换序摘要一致。异正文过读门后冲突。 |
+| P11 | PostgreSQL COMMIT 后注入回包丢失，按原键唯一恢复。跨域未知结果由 WP14-08 联验。 |
+| P12 | 无变化写回执，版本、控制与通知计数无新增。 |
+| P13 | 撤 edit 保留查询可恢复；字段或范围撤权与缺键同体 404；恢复范围再读完整回执。 |
+| P14 | 同事务保存版本、控制、通知和含审计的原结果。第二行失败回滚第一行全部效果。 |
+| P15 | 正式 Standard 和 Estimate 同构成共存，隔离选择。EST 正式采用归 WP04-06、WP14-03。 |
+| P16 | 按显式基准日和准确窗口选择，保留原业务日及旧表 native 时间。 |
+| P17 | 同日两版无唯一日期裁决返回 CONFLICT，历史精确查询保留。 |
+| P18 | Base、FILE、币种、UOM、BP 原件沿 WP04-04，缺准确版本拒绝准入。 |
+| P19 | 版本保留产品模式、输出单位依据及数量政策。EST 活动档、单位及政策由 WP04-06 → WP14-03 接续。 |
+| P20 | P07 追加停用、恢复控制，P06 保留准确历史。跨域历史、当前可用性归 WP14-08。 |
+| P21 | 价格身份全 F/C/B、印刷和压纹。EST 完整选择器由 WP04-06 → WP14-03 接续。 |
+| P22 | 版本原件保产品、数量档及政策。EST selector 失效归 WP04-06 → WP14-03。 |
+| P23 | 旧表双 ImportDiv 只读，缺证列表独立。EST 历史假设与既有正式来源纳管归 WP04-06 → WP14-03、WP14-09。 |
+| P24 | EST Guard 与真实报价/采用事务归 WP04-06 → WP14-08。 |
+| P25 | 缓存 proof 拒绝采用和真实 EST 参与归 WP04-06 → WP14-08。 |
+| P26 | 保存原事件及摘要，同键原回执重放无重复通知。投递去重、异体隔离与迟到防覆盖归 WP04-06 → WP14-08。 |
+| P27 | 既有 EST Run/QTN 数值、引用不因控制改变的合验归 WP14-02、WP14-03、WP14-06。 |
+| P28 | 业务旧 BatchUpdate 已关闭。原 EST Calculate 的旧 Estimate 直表读，以及切换、库端纳管和回退归 WP04-06、WP14-09。 |
+
+## 剩余出口
+
+| 直接依赖边 | 归属及要重验的出口 |
+| --- | --- |
+| WP04-05 → WP04-06 | 接入真实价格 Owner coverage、EST 精确 Selector、Guard 与 I04 通知适配（P15、P19、P21–26、P28）。 |
+| WP04-05 → WP14-02 | 商业交接确认原价格与报价决定边界（P27）。 |
+| WP04-05 → WP14-03 | 接续真实压纹与非当前业务日的 Owner 原件、准确旧头及不同背纸、加密文件目标级证据、EST 真实采用。正例重放 P01/P08，覆盖 P04/P05/P15/P16/P19/P21–24。真实压纹和日期需 Main ERP 主数据提供方交付准确来源。现台账无专卡，需总控登记具体提供者缺口。 |
+| WP04-05 → WP14-06 | 财务组合保留价格原版本及正式估算来源（P27）。 |
+| WP04-05 → WP14-08 | 组合撤权、未知提交、迟到通知、EST 最终参与和原结果审查（P09、P11、P13、P20、P24–26）。 |
+| WP04-05 → WP14-09 | 旧 Calculate 已核只直读旧 Estimate 表。实际写者切换、运维写入、真实前滚或回退、PrimaryWriter 与历史采用归本边（P23、P28）。 |
+
+## 原键恢复读门对照
+
+P04、P03 同体与 P03/P07 异体或封闭键冲突均经 `SheetPricePublicationV1.Replay`。P02、P05 和 P06 共用普通对象级读门。存在但不可读与缺键均返回同体 404。
+
+| 回执对象 | 普通读门及复用 |
+| --- | --- |
+| Scope、客户原身份 | BP Workspace 的 `BasesAsync`、`VisibleAsync` 与 `BusinessPartnerIdentityOwnerV1.ReadOwnedAsync` 由新普通读取及恢复共用。 |
+| 预检及准确价格版本 | `RequirePreviewScope` 与 `RequireVersion` 复用 P02 与 P06，版本与关联对象逐一核对。 |
+| Profile、币种、UOM、产品、FILE | `RequireProfile` 和 `RequireFile` 调用真实 Owner 准确历史及 FILE 锁定查询。 |
+| 控制与历史版本 | 控制回执及 P06 共用价格版本披露，版本和当前控制独立读取。 |
+
+## 本地验证与自查
+
+验证使用 .NET SDK 10.0.404 Release、单 MSBuild 节点和单 VSTest 进程。真实隔离 PostgreSQL 18 仅监听 55471，实际 Program 监听 55472/55473。编译、中间快照和数据库均放本卡 D 盘 `work`。 [原始证据目录](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/>)
+
+| 验证 | 结果、源码树和原件 |
+| --- | --- |
+| 受影响集 | 70 项，58 通过，12 失败，0 跳过。范围含 SheetPrice/SheetUnitPrice、原预检及旧列表、真实 PG 并发和迁移授权、BP/FILE/UOM/币种/工程来源接缝及权限反射。树 `fd84fb30c980ec2825ad0f71a0803bb4b5cfb9de`。TRX SHA-256 `7e3c0c24b81eff061dba76cf09fe41da63ab5896d212bcbdfa6c285605bdbf68`。[原件](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/candidate.trx>) |
+| 权限种子和 P04 响应复验 | 23 项，22 通过，1 条 ERP 旧反射失败，0 跳过。权限种子准确登记 query/control 且原角色集合完整，实际 HTTP 原键回读及旧批更拒绝通过。树 `36662b97a2e8d1bfdb1f652861c926ca8a5ce64c`。TRX SHA-256 `96504aa9ed249780f0996e10048c0ec79076c144a280f587f194c8feb845d1fc`。[原件](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/rechecked.trx>) |
+| 主线一次对照 | 13 项，2 通过，11 失败，0 跳过。树 `adce57fb7e15352bfbe999ac113fbd5be6052499`。TRX SHA-256 `786f9297446702467c097bf364b59e65c8d638e444626a7a28ff85610d1ad052`。[原件](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/main-control.trx>) |
+| 前端受影响集 | 5 个 spec、27 项全部通过。`vue-tsc --build --force` 与 Vite build 均为 0。源树 `36662b97a2e8d1bfdb1f652861c926ca8a5ce64c` 的前端路径与待交付内容一致。 [Vitest](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/final-web-vitest.log>) · [构建](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/final-web-vite.log>) |
+| 最后价格路由反射复验 | 10 项，9 通过，1 条 ERP 旧反射指纹一致，0 跳过。价格路由独立登记通过。最终受测树 `723323cf64f03149b3bfb696b4236965a3589d66`。TRX SHA-256 `b78e44df1baac122427dd33f5a893563d1580448b4fae4bcfe1843acc07f4477`。[原件](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/final-reflection.trx>) |
+
+| 主线对照 | 判定 |
+| --- | --- |
+| ERP 1、MES 3、WMS 3、OAWF 1、PlanPub 3 | 11 条既有反射失败与本轮准确主线失败逐项同指纹，与 WP10-03 既有名单一致。 [逐项对照](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/main-comparison.json>) |
+| ERP 权限种子测试 | 主线通过，初次候选因新目录断言未登记失败。追加 query/control 的精确目录断言并保持角色集合期望，复验通过。 |
+| 未登记范围旧列表 | 主线与候选实际 HTTP 200 和正文共 39 字节一致。SHA-256 `02b96659b87e3b35869b1faceae41157ea6d9f5cb2c2018bc8cc9583287b3597`。 |
+
+合并计算修正复验和新增独立路由用例后，后端受影响集共 71 项，60 通过，11 项既有失败，0 跳过。交付树在最终受测树上仅补齐本报告，前一轮未受修正影响的证据直接复用。
+
+本次运行范围为受影响集。未执行 OrderPriceCorrection 慢用例、整仓全量、真实数据迁移、交付环境切换和 EST 下游端到端采用。
+
+### 自查表 A–G
+
+证据定位以本次源文件行号为准。下面的 PostgreSQL 用例从隔离迁移起步，HTTP 用例走实际 Program。
+
+| 项 | 证据或适用性 |
+| --- | --- |
+| A1 | `CP6.Core/Services/Erp/SheetPricePublicationV1.Reads.cs:151`。`WP0405_actual_http_original_read_gate_and_legacy_batch_upgrade_are_exact` 实测缺键、存在但撤字段与存在但据点读范围缩到零均为 404，正文逐字节一致。租户绑定见 `SheetPricePublicationStoreV1.cs:62` 的当前租户查询及同事务原结果账。 |
+| A2 | `CP6.Core/Services/Erp/SheetPricePublicationV1.Reads.cs:265`。同一读取范围门先于原键查询，HTTP 用例核对据点范围恢复后回到原完整摘要。 |
+| A3 | `CP6.Core/Services/Erp/SheetPricePublicationV1.Reads.cs:184`。准确预检、价格版本与 FILE 都过普通读门，伙伴的同一 `VisibleAsync` 位于 `BusinessPartnerWorkspaceV1.Store.cs:179`。撤 edit 能恢复、撤字段或范围原键不披露，同体与异体均见 PostgreSQL 与 HTTP 组合。 |
+| A4 | `CP6.Tests/SheetPricePermissionRoutesTests.cs:11`。三个新增 POST 按 HTTP 动词/路由登记 Owner 决定，旧反射集合延用，经候选和主线对照。独立登记与 DEV-1 的共用反射文件三方探针无冲突。 |
+| B1 | `CP6.Tests/Erp/SheetPriceLegacyObservationTests.cs:11`。实际 Program 的旧列表与远端基线同状态和正文，旧上传沿原路径。P05 新查询为独立路由。 |
+| B2 | N/A。既有列表和旧上传的请求 DTO 和绑定器沿原定义。新增封闭 DTO 只由 P03/P05/P07 路由消费。 |
+| B3 | `CP6.Core/Services/Erp/SheetUnitPriceService.cs:246`。原 scope 明确关闭旧批更。`WP0405_legacy_service_rejects_batch_before_touching_price_storage` 与 HTTP 回执用例证明 409 和无旧价写入。 |
+| C1 | `CP6.Core/Services/Erp/SheetPricePublicationV1.cs:105`。手工行 UUID 用 GUID 值转小写 D，选择集合顺序无关。`WP0405_selection_digest_agrees_on_set_order_and_uuid_value`。 |
+| C2 | `CP6.Core/Services/Erp/SheetPricePublicationV1.cs:109`。文件位置采用原 L:物理行号，人工 M:号采用原 GUID D 值输入。新外部命令键采用原设计 UUID。 |
+| C3 | `CP6.Tests/Erp/SheetPriceBatchTests.cs:9`。大写 M:UUID 等价，非规范 L:017 明确拒绝，替换成员摘要改变。 |
+| D1 | `CP6.Persistence.PostgreSql/Migrations/Core/20261204161500_SheetPricePublicationV1.cs:81`。原关系直接 ACL 同时要求原 schema 的直接 USAGE。迁移专测建立原关系有 ACL、缺原 schema USAGE 的反例。 |
+| D2 | `CP6.Tests/Erp/SheetPriceMigrationPostgreSqlTests.cs:15`。只读来源角色读版本。原结果、准备原件、消费记录、通知的读取与写入按原业务权限另行约束。 |
+| D3 | 同一迁移专测读取 `nspacl/pg_default_acl/relacl`，直接 PUBLIC 和纯组员授予为零，实际 SET ROLE 的组员能写读，撤组后失权。 |
+| D4 | 同一迁移专测在准确前驱迁移后存 Standard 和 Estimate 两份原件，前滚前后逐份比较完整行 SHA-256。Down 拒绝倒滚。 |
+| E1 | `cp6.web/src/views/erp/sheetPriceBatchRecovery.ts:51`。身份戳、预检 scope/业务日及原正文按会话槽位保存。`sheetPriceBatchRecovery.spec.ts` 确认两个范围互不覆盖，切身份读取为空。 |
+| E2 | `cp6.web/src/views/erp/SheetPricePreflightPanel.vue:435` 与 `sheetPriceBatchRecovery.ts:66`。已确认回滚允许原键原体重试。未知保留记录。`SheetPricePreflightPanel.spec.ts` 从实际选中提交、回包丢失、清空及换据点走到刷新后原键查询。 |
+| E3 | `cp6.web/src/views/erp/SheetPricePreflightPanel.vue:407`。响应关联代次、当前键、身份和会话槽位原值。`SheetPricePreflightPanel.spec.ts` 覆盖换 Base 后迟到预检和迟到提交错误。`SheetPriceHistoryPanel.spec.ts` 验证准确版本返回。 |
+| E4 | `cp6.web/src/views/erp/SheetPricePreflightPanel.vue:199`。统一失效入口涵盖清空、切法人/Base/日期/ImportDiv、模式、Profile、上传替换、手工行增删/改值、产品和零价补充、提交理由/选择编辑及退出面板。未知原命令保留。实际按钮、文件、手工和上下文路径见面板 spec。 |
+| E5 | `cp6.web/src/views/erp/SheetPricePreflightPanel.vue:424`。稳定码经 i18n 展示。带持久 `REJECTED` 的回应核对原回执，事务回滚业务拒绝提示重检，`COMMIT_UNKNOWN` 提示查原键。 |
+| E6 | `cp6.web/src/views/erp/sheetPriceBatchRecovery.ts:74`。比较 commandKey、scope、previewId、previewDigest、selectionDigest、所选精确行 ID，另验终态、摘要、决定时间、行结果和正式版本引用。缺字段处理为拒绝认领、保留原键。`sheetPriceBatchRecovery.spec.ts` 有两侧同缺、单侧缺、非有限数及版本缺摘要。 |
+| F1 | `CP6.Core/Services/Erp/SheetPricePublicationV1.cs:52`。跟随共享 Main Owner 唯一提交。`WP0405_failure_on_second_selected_price_cannot_leave_any_native_effect` 注入第二行后核对零效果、原键可确认重试。 |
+| F2 | `CP6.Core/Services/Erp/SheetPricePublicationV1.cs:180`。`WP0405_selected_rows_commit_once_and_original_key_recovers_an_unknown_reply` 在实际 COMMIT 成功后丢回包，原键返回唯一结果。本卡为价格事务，无数量参与，不触发仅适用数量参加者的 40001/40P01 自动整笔重试。 |
+| F3 | `CP6.Tests/Erp/SheetPricePublicationPostgreSqlTests.cs:203` 及双连接用例。第二行故障、旧价头推进、Profile 与担当换头均整批零价格写入。`WP0405_source_share_lock_is_taken_once_and_reacquired_after_savepoint_rollback` 检查真实关系锁与保存点后重新取锁。 |
+| G1 | 本报告“剩余出口”六条直接依赖边与原 AC 表。实际 Main 缺压纹 Owner 的部分随 WP04-06、WP14-03 接续。 |
+| G2 | `CP6.WebApi/Controllers/Erp/SheetUnitPriceController.cs:58`、`cp6.web/src/views/erp/SheetUnitPriceView.vue:53`。实际 Program 与 Vue 消费价格 Owner 的读恢复合同，FILE 和人工提交在真实 PostgreSQL 上采用同一 Owner；真实压纹和 EST 正式采用按后续依赖验证。 |
+
+## 交接状态
+
+验证运行与临时环境于 2026-12-04T17:14:08.1768786Z 收尾。55471–55479 无监听，已关闭本卡进程并回收 D 盘临时源码快照、构建产物和隔离库。保留 TRX、Vitest 原件和验证脚本。 [运行收尾原件](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/runtime-closeout.json>)
+
+价格互斥资源与 MAIN-HEALTH-01 的在途内容无重叠。共用 `ErpPermissionAttributeTests.cs` 的价格路由由独立精确登记核对，三方文本探针无冲突。 [三方探针](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/reflection-integration-verified.log>)
+
+本地分支 `codex/wp04-05` 保留给总控复核，DEV-2 保留登记。未推送、建 PR、运行 Actions 或部署。 [改动路径](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/verified-paths.txt>) · [工作流静态核对](<D:/CP6-test-artifacts/WP04-05/exec-20261204T161132Z/workflows.json>)

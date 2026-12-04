@@ -1,7 +1,9 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { webcrypto } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MetadataRead, PricePreview } from '@/api/erp/sheetPricePreflight'
+import type { MetadataRead, PriceBatchBody, PricePreview } from '@/api/erp/sheetPricePreflight'
 import { sheetPricePreflightApi } from '@/api/erp/sheetPricePreflight'
+import { storedPriceAttempts } from './sheetPriceBatchRecovery'
 import Panel from './SheetPricePreflightPanel.vue'
 
 vi.mock('@/api/http', () => ({ default: { post: vi.fn() } }))
@@ -23,8 +25,8 @@ const observation: PricePreview = { previewId: 'preview', previewDigest: 'previe
   file: { sheetName: '模拟工作表' }, status: 'READY', rows: [], issues: [] }
 
 const views: VueWrapper[] = []
-function panel() {
-  const wrapper = mount(Panel, { props: { baseCd: 'B1', baseDate: '2026-12-04', importDiv: 1 },
+function panel(permissions = {}) {
+  const wrapper = mount(Panel, { props: { baseCd: 'B1', baseDate: '2026-12-04', importDiv: 1, ...permissions },
     global: { stubs: { ElCard: { template: '<div><slot /></div>' } } } })
   views.push(wrapper)
   return wrapper
@@ -40,9 +42,52 @@ const file = async (view: VueWrapper, name: string) => {
   Object.defineProperty(picker.element, 'files', { configurable: true, value: [new File(['合成'], name)] })
   await picker.trigger('change')
 }
-afterEach(() => { views.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks() })
+afterEach(() => {
+  views.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  sessionStorage.clear(); localStorage.clear()
+})
 
 describe('板纸价格预检面板', () => {
+  it('从实际选择按钮提交，回包丢失跨面板保留原键原正文，刷新按原键恢复', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    vi.spyOn(sheetPricePreflightApi, 'metadata').mockResolvedValue({ code: 0, message: '', data: metadata })
+    const rows = [17, 18].map(line => ({ rowKey: `L:${line}`, sourceLine: line,
+      rawValues: Array.from({ length: 13 }, () => '1'), classification: 'CREATE', issues: [] }))
+    vi.spyOn(sheetPricePreflightApi, 'file').mockResolvedValue({ code: 0, message: '', data: { ...observation, rows } })
+    let loseReply!: (error: Error) => void
+    const send = vi.spyOn(sheetPricePreflightApi, 'commit').mockReturnValue(new Promise((_, reject) => { loseReply = reject }))
+    const view = panel({ canWrite: true, canRecover: true })
+    await read(view)
+    await view.get('form select').setValue('0')
+    await file(view, 'price.xlsx')
+    await button(view, '运行只读预检').trigger('click')
+    await flushPromises()
+    await view.get('[aria-label="选择 L:18"]').setValue(true)
+    await view.findAll('form')[1]!.get('input').setValue('模拟正式提交')
+    await view.findAll('form')[1]!.trigger('submit')
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    const [key, request] = send.mock.calls[0]! as [string, PriceBatchBody]
+    expect(request.selectedRowIds).toEqual(['L:18'])
+    expect(storedPriceAttempts()[0]?.body).toEqual(request)
+    await view.setProps({ baseCd: 'B2' })
+    loseReply(new Error('模拟回包丢失'))
+    await flushPromises()
+    expect(view.text()).not.toContain('价格提交结果未知')
+    await button(view, '清空预检').trigger('click')
+    expect(storedPriceAttempts()[0]?.key).toBe(key)
+    const recover = vi.spyOn(sheetPricePreflightApi, 'recover').mockResolvedValue({ code: 0, message: '', data: {
+      commandKey: key, previewId: request.previewId, previewDigest: request.previewDigest, selectionDigest: request.selectionDigest,
+      scope, state: 'COMMITTED', errorCode: null, decidedAt: '2026-12-04T17:00:00Z', receiptDigest: 'd'.repeat(64),
+      rows: [{ rowKey: 'L:18', outcome: 'CREATE', version: { priceId: key, versionNo: '1', contentDigest: 'd'.repeat(64) } }],
+    } })
+    const fresh = panel({ canWrite: true, canRecover: true })
+    await flushPromises()
+    expect(recover).toHaveBeenCalledWith(key)
+    expect(fresh.text()).toContain('价格提交完成')
+    expect(storedPriceAttempts()).toHaveLength(0)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
   it('上传选择准确版本，迟到结果不会覆盖更换 Base 后的草稿', async () => {
     vi.spyOn(sheetPricePreflightApi, 'metadata').mockResolvedValue({ code: 0, message: '', data: metadata })
     let resolve!: (value: { code: number; message: string; data: PricePreview }) => void

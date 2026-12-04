@@ -41,6 +41,17 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
     private sealed record FileBudget(string Revision, int MaxParts, long MaxExpandedBytes, int MaxSheets,
         int MaxRows, int MaxCells, int MaxSharedStrings);
 
+    internal bool ConfigurationUnchanged(SheetPriceProfileSnapshotV1 snapshot)
+    {
+        var profiles = configuration.GetSection("SheetPricePreflight:Profiles").GetChildren().Take(101)
+            .Select(item => (Raw: item.Value, Value: Decode<SheetPriceProfileDefinitionV1>(item.Value))).ToArray();
+        var current = profiles.Where(item => item.Value?.Scope == snapshot.Scope && item.Value.ProfileId == snapshot.ProfileRef.ProfileId)
+            .Select(item => item.Raw).ToArray();
+        return profiles.Length <= 100 && current.Length == 1 && current[0] == snapshot.RawOwnerBody
+            && snapshot.DependencyHeadVector.Any(source => source.Owner == "Main.File.PriceWorkbookPolicy.v1"
+                && source.OriginalJson == configuration["FileContent:PriceWorkbookV1"]);
+    }
+
     internal async Task<Result> Read(OperationsAccessV1 access, SheetPriceScopeV1 scope, DateOnly basisDate,
         string formatVersion, string baseVersion, CancellationToken ct)
     {

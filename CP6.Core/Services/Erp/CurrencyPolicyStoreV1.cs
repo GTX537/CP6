@@ -39,9 +39,10 @@ internal sealed partial class CurrencyPolicyStoreV1(CP6Context db)
     internal async Task Fence(bool write, CancellationToken ct)
     {
         Transaction(false);
-        await db.Database.ExecuteSqlRawAsync(write
+        var sql = write
             ? "LOCK TABLE cp6_currency_policy_v1.heads,cp6_currency_policy_v1.versions IN SHARE ROW EXCLUSIVE MODE"
-            : "LOCK TABLE cp6_currency_policy_v1.heads,cp6_currency_policy_v1.versions IN SHARE MODE", ct);
+            : "LOCK TABLE cp6_currency_policy_v1.heads,cp6_currency_policy_v1.versions IN SHARE MODE";
+        if (!await SheetPriceSourceFenceV1.TryShare(db, sql, ct)) await db.Database.ExecuteSqlRawAsync(sql, ct);
         fencedTransaction = db.Database.CurrentTransaction;
     }
     internal static IQueryable<CurrencyPolicyHeadV1> Heads(CP6Context db) => db.Database.SqlQuery<CurrencyPolicyHeadV1>($"""

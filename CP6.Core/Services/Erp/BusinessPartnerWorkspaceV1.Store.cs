@@ -116,10 +116,10 @@ public sealed partial class BusinessPartnerWorkspaceV1
         return rows.SingleOrDefault() ?? throw Missing();
     }
 
-    private async Task<BaseChoice[]> BasesAsync(OperationsAccessV1 access, string? legal, CancellationToken ct)
+    private async Task<BaseChoice[]> BasesAsync(OperationsAccessV1 access, string? legal, CancellationToken ct, bool holdRows = true)
     {
         var roles = access.BusinessPartnerRoles;
-        var rows = await db.Database.SqlQuery<BaseGrant>($"""
+        FormattableString query = $"""
             SELECT b.legal_entity_key AS "LegalEntityKey", b.base_cd AS "BaseCd", m."BaseName" AS "Name",
                    b.source_version AS "SourceVersion", g.can_manage AS "CanManage"
               FROM main_bp.bases b JOIN main_bp.base_grants g USING(tenant_id,legal_entity_key,base_cd)
@@ -128,13 +128,20 @@ public sealed partial class BusinessPartnerWorkspaceV1
               WHERE b.tenant_id={Tenant} AND ({legal}::text IS NULL OR b.legal_entity_key={legal})
                 AND s.enabled AND b.enabled AND g.can_read AND g.role_id=ANY({roles}) AND NOT m."IsDeleted"
               ORDER BY b.legal_entity_key,b.base_cd
-              FOR SHARE OF b,g,m
-            """).ToListAsync(ct);
+            """;
+        if (holdRows) query = System.Runtime.CompilerServices.FormattableStringFactory.Create(query.Format + " FOR SHARE OF b,g,m", query.GetArguments());
+        var rows = await db.Database.SqlQuery<BaseGrant>(query).ToListAsync(ct);
         return rows.GroupBy(row => (row.LegalEntityKey, row.BaseCd)).Select(group =>
         {
             var source = group.First();
             return new BaseChoice(source.LegalEntityKey, source.BaseCd, source.Name.TrimEnd(), source.SourceVersion, group.Any(x => x.CanManage));
         }).ToArray();
+    }
+
+    internal async Task RequirePriceReadScopeAsync(OperationsAccessV1 root, CancellationToken ct)
+    {
+        var access = await root.ActionAsync(Resource, View, ct);
+        if ((await BasesAsync(access, null, ct, holdRows: false)).Length == 0) throw Missing();
     }
 
     private static BaseChoice RequireBase(BaseChoice[] bases, string code, bool modify)
@@ -167,6 +174,18 @@ public sealed partial class BusinessPartnerWorkspaceV1
         var identity = await BusinessPartnerIdentityOwnerV1.ReadOwnedAsync(db, await root.SourceAsync(Resource, ct), partner.Id, null, ct);
         if (!identity.SourcePresent) throw Missing();
         return identity.Reference;
+    }
+
+    internal async Task RequirePriceOriginalCustomerAsync(OperationsAccessV1 root, string legal, string baseCd,
+        BusinessPartnerIdentityRefV1 reference, CancellationToken ct)
+    {
+        var access = await root.ActionAsync(Resource, View, ct);
+        var (partner, head) = await VisibleAsync(access, reference.Id, false, ct);
+        if (head?.Legal != legal || Base(partner) != baseCd || !partner.CustomerFlg) throw Missing();
+        var source = await root.SourceAsync(Resource, ct);
+        var version = long.Parse(reference.Version, System.Globalization.CultureInfo.InvariantCulture);
+        var original = await BusinessPartnerIdentityOwnerV1.ReadOwnedAsync(db, source, reference.Id, version, ct);
+        if (!original.SourcePresent || original.Reference != reference) throw Missing();
     }
 
     internal async Task<IQueryable<BusinessPartner>> LegacyProjection(IQueryable<BusinessPartner> rows, CancellationToken ct)

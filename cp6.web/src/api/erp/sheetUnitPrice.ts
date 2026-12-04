@@ -3,7 +3,6 @@ import type {
   ApiResult,
   SheetUnitPriceDto,
   SheetPriceImportResultDto,
-  SheetPriceBatchUpdateDto,
   SheetPriceQueryDto,
 } from '@/types/erp/sheetUnitPrice'
 
@@ -28,10 +27,4 @@ export const sheetUnitPriceApi = {
     )
   },
 
-  batchUpdate(req: SheetPriceBatchUpdateDto) {
-    return http.put<any, ApiResult<{ updated: number }>>(
-      '/sheet-unit-prices/batch-update',
-      req
-    )
-  },
 }

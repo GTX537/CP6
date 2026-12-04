@@ -243,72 +243,8 @@ public class SheetUnitPriceService : ISheetUnitPriceService
     //  バッチ更新（UPSERT）
     // ═══════════════════════════════════════════════════════════
 
-    public async Task<int> BatchUpdateAsync(SheetPriceBatchUpdateDto request, string? userName)
-    {
-        var now = DateTime.Now;
-        int updated = 0;
-
-        foreach (var r in request.Rows.Where(x => x.Selected))
-        {
-            if (request.ImportDiv == SheetPriceImportDiv.Estimate)
-            {
-                var ent = await _db.SheetUnitPriceEstimates.FirstOrDefaultAsync(x =>
-                    !x.IsDeleted && x.RevisionDate == r.RevisionDate && x.BaseCd == r.BaseCd
-                    && x.CustomerCd == r.CustomerCd && x.SheetFlute == r.SheetFlute
-                    && x.PaperCdF == r.PaperCdF && x.PrintCdF == r.PrintCdF && x.EmbossCdF == r.EmbossCdF
-                    && x.PaperCdC == r.PaperCdC && x.PrintCdC == r.PrintCdC && x.EmbossCdC == r.EmbossCdC
-                    && x.PaperCdB == r.PaperCdB && x.PrintCdB == r.PrintCdB && x.EmbossCdB == r.EmbossCdB);
-                if (ent == null)
-                {
-                    ent = new SheetUnitPriceEstimate
-                    {
-                        RevisionDate = r.RevisionDate, BaseCd = r.BaseCd, CustomerCd = r.CustomerCd,
-                        SheetFlute = r.SheetFlute,
-                        PaperCdF = r.PaperCdF, PrintCdF = r.PrintCdF, EmbossCdF = r.EmbossCdF,
-                        PaperCdC = r.PaperCdC, PrintCdC = r.PrintCdC, EmbossCdC = r.EmbossCdC,
-                        PaperCdB = r.PaperCdB, PrintCdB = r.PrintCdB, EmbossCdB = r.EmbossCdB,
-                        SalesStaffCd = r.SalesStaffCd,
-                        Creator = userName, CreateDate = now,
-                    };
-                    _db.SheetUnitPriceEstimates.Add(ent);
-                }
-                ent.UnitPrice = r.UnitPrice;
-                ent.SalesStaffCd = r.SalesStaffCd;
-                ent.Modifier = userName;
-                ent.ModifyDate = now;
-            }
-            else
-            {
-                var ent = await _db.SheetUnitPrices.FirstOrDefaultAsync(x =>
-                    !x.IsDeleted && x.RevisionDate == r.RevisionDate && x.BaseCd == r.BaseCd
-                    && x.CustomerCd == r.CustomerCd && x.SheetFlute == r.SheetFlute
-                    && x.PaperCdF == r.PaperCdF && x.PrintCdF == r.PrintCdF && x.EmbossCdF == r.EmbossCdF
-                    && x.PaperCdC == r.PaperCdC && x.PrintCdC == r.PrintCdC && x.EmbossCdC == r.EmbossCdC
-                    && x.PaperCdB == r.PaperCdB && x.PrintCdB == r.PrintCdB && x.EmbossCdB == r.EmbossCdB);
-                if (ent == null)
-                {
-                    ent = new SheetUnitPrice
-                    {
-                        RevisionDate = r.RevisionDate, BaseCd = r.BaseCd, CustomerCd = r.CustomerCd,
-                        SheetFlute = r.SheetFlute,
-                        PaperCdF = r.PaperCdF, PrintCdF = r.PrintCdF, EmbossCdF = r.EmbossCdF,
-                        PaperCdC = r.PaperCdC, PrintCdC = r.PrintCdC, EmbossCdC = r.EmbossCdC,
-                        PaperCdB = r.PaperCdB, PrintCdB = r.PrintCdB, EmbossCdB = r.EmbossCdB,
-                        SalesStaffCd = r.SalesStaffCd,
-                        Creator = userName, CreateDate = now,
-                    };
-                    _db.SheetUnitPrices.Add(ent);
-                }
-                ent.UnitPrice = r.UnitPrice;
-                ent.SalesStaffCd = r.SalesStaffCd;
-                ent.Modifier = userName;
-                ent.ModifyDate = now;
-            }
-            updated++;
-        }
-        await _db.SaveChangesAsync();
-        return updated;
-    }
+    public Task<int> BatchUpdateAsync(SheetPriceBatchUpdateDto request, string? userName)
+        => Task.FromException<int>(new OrderPriceCorrectionException("COMPATIBILITY_UPGRADE_REQUIRED", 409));
 
     // ═══════════════════════════════════════════════════════════
     //  Helper：xlsx を行リストとして読込（純 .NET 実装）
