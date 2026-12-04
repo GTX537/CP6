@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using CP6.Core.Services.Integration;
-using CP6.Core.Services.Plm;
 using CP6.Entity.DTOs;
+using static CP6.Core.Services.Erp.SheetPriceOriginalReadV1;
 using static CP6.Core.Services.Erp.SheetPricePreflightV1;
 using static CP6.Core.Services.Erp.SheetPriceProfileCatalogV1;
 using static CP6.Core.Services.Erp.SheetPricePublicationStoreV1;
@@ -83,8 +83,7 @@ public sealed partial class SheetPricePublicationV1
                         var candidates = series.Versions.Where(x => x.Day <= query.BasisDate).ToArray();
                         if (candidates.Length == 0 || query.SalesStaffCd is { } staff &&
                             !candidates.Any(candidate => candidate.Version.SalesStaffCd == staff)) continue;
-                        foreach (var candidate in candidates)
-                            await RequireVersion(access, candidate.Version, token);
+                        await originals.RequireVersions(access, candidates, token);
                         visible.Add((series.Identity, candidates.Max(x => x.Day), new(series.Identity.Id, state, null)));
                         continue;
                     }
@@ -92,7 +91,7 @@ public sealed partial class SheetPricePublicationV1
                     var price = await ProjectVersion(access, version, series.LatestControl, token);
                     visible.Add((series.Identity, version.Day, new(series.Identity.Id, state, price)));
                 }
-                catch (OrderPriceCorrectionException error) when (Hidden(error) || error.Status == 412) { }
+                catch (OrderPriceCorrectionException error) when (Hidden(error)) { }
             }
             string SortKey((Identity Identity, DateOnly Day, SheetPriceQueryItemV1 Item) row) => query.Sort switch
             {
@@ -130,7 +129,7 @@ public sealed partial class SheetPricePublicationV1
                 var current = await partners.ObservePriceCustomerAsync(access, scope.LegalEntityKey, scope.BaseCd, group.Key, ct);
                 if (query.CustomerBpId is { } id && id != current.Id) continue;
             }
-            catch (OrderPriceCorrectionException error) when (Hidden(error) || error.Status == 412) { continue; }
+            catch (OrderPriceCorrectionException error) when (Hidden(error)) { continue; }
             foreach (var row in group)
                 visible.Add(new(new(scope, DateOnly.FromDateTime(row.RevisionDate), row.CustomerCd, row.SheetFlute,
                     row.PaperCdF, row.PrintCdF, row.EmbossCdF, row.PaperCdC, row.PrintCdC, row.EmbossCdC,
@@ -144,7 +143,7 @@ public sealed partial class SheetPricePublicationV1
         CancellationToken ct)
     {
         var version = raw.Version;
-        await RequireVersion(access, version, ct);
+        await originals.RequireVersion(access, version, ct);
         return new(version, control?.Control, Correlation, clock.GetUtcNow());
     }
 
@@ -162,20 +161,22 @@ public sealed partial class SheetPricePublicationV1
             var preview = await store.ReadPreview(previewId, access.ActorId, ct) ?? throw Missing();
             if (preview.PreviewDigest != receipt.PreviewDigest) throw Missing();
             await RequirePreviewScope(access, preview, ct);
+            if (receipt.ErrorCode == "PREVIEW_STALE")
+            {
+                // 拒绝回执没有公布当前版本号，按回执所选行重新核对正式原件读权。
+                var profile = preview.SupplementSnapshot.ProfileSnapshot ?? throw Missing();
+                var selected = receipt.Rows.Select(row => row.RowKey).ToHashSet(StringComparer.Ordinal);
+                await RequirePreviewRowHeads(access, preview.Rows.Where(row => selected.Contains(row.RowKey)), profile, ct);
+            }
         }
         foreach (var source in receipt.Rows.Select(row => row.Version).OfType<SheetPriceVersionRefV1>())
         {
             var version = await store.ReadVersion(source.PriceId, long.Parse(source.VersionNo, System.Globalization.CultureInfo.InvariantCulture), ct);
             if (version is null || version.ContentDigest != source.ContentDigest) throw Missing();
-            await RequireVersion(access, version.Version, ct);
+            await originals.RequireVersion(access, version.Version, ct);
         }
         if (receipt.Control is { } control)
-        {
-            var versions = await store.Versions([control.PriceId], ct);
-            if (versions.Length == 0) throw Missing();
-            foreach (var version in versions)
-                await RequireVersion(access, version.Version, ct);
-        }
+            await originals.RequireVersions(access, await store.Versions([control.PriceId], ct), ct);
         if (comparison is not null && !MainOwnerOperationJournalV1.Matches(original, comparison(receipt.Scope)))
             throw Error("KEY_REUSED_WITH_DIFFERENT_INTENT", 409);
         return receipt;
@@ -189,62 +190,29 @@ public sealed partial class SheetPricePublicationV1
         foreach (var customer in preview.Rows.Select(row => row.CustomerReference).OfType<BusinessPartnerIdentityRefV1>().Distinct())
             await partners.RequirePriceOriginalCustomerAsync(access, preview.Scope.LegalEntityKey, preview.Scope.BaseCd, customer, ct);
         if (preview.SupplementSnapshot.ProfileSnapshot is { } profile)
-            await RequireProfile(access, profile, preview.SupplementSnapshot.DependencyHeadVector, ct);
+        {
+            await originals.RequireProfile(access, profile, preview.SupplementSnapshot.DependencyHeadVector, ct);
+            // 已保存的预检可只留身份状态或控制修订，没有准确版本号。
+            var stateOnly = preview.Rows.Where(row => row.ExpectedPublishedHead is null &&
+                (row.ExpectedControlRevision is not null || row.Issues.Any(issue => issue.Path == "expectedPriceHead" &&
+                    issue.Code is "PRICE_HEAD_UNPROVEN" or "PRICE_IDENTITY_RETIRED" or "CONFLICT")));
+            await RequirePreviewRowHeads(access, stateOnly, profile, ct);
+        }
         foreach (var expected in preview.Rows.Select(row => row.ExpectedPublishedHead?.Source).OfType<SheetPriceVersionRefV1>().Distinct())
         {
             var version = await store.ReadVersion(expected.PriceId, long.Parse(expected.VersionNo, CultureInfo.InvariantCulture), ct);
             if (version is null || version.ContentDigest != expected.ContentDigest) throw Missing();
-            await RequireVersion(access, version.Version, ct);
+            await originals.RequireVersion(access, version.Version, ct);
         }
-        if (preview.File is { } file) await RequireFile(access, file, ct);
+        if (preview.File is { } file) await originals.RequireFile(access, file, ct);
     }
 
-    private async Task RequireVersion(OperationsAccessV1 access, SheetPriceVersionV1 version, CancellationToken ct)
+    private Task RequirePreviewRowHeads(OperationsAccessV1 access, IEnumerable<SheetPricePreviewRowV1> rows,
+        SheetPriceProfileSnapshotV1 profile, CancellationToken ct)
     {
-        access.RequirePriceRead();
-        var scope = version.FullKey.Scope;
-        if (scope.TenantId != db.CurrentTenantId) throw Missing();
-        await partners.ObservePriceBaseAsync(access, scope.LegalEntityKey, scope.BaseCd, ct);
-        await partners.RequirePriceOriginalCustomerAsync(access, scope.LegalEntityKey, scope.BaseCd, version.Customer, ct);
-        await RequireProfile(access, version.Profile, version.SourceMasterRefs, ct);
-        if (version.File is { } file) await RequireFile(access, file, ct);
-    }
-
-    private async Task RequireFile(OperationsAccessV1 access, SheetPriceFileSourceV1 file, CancellationToken ct)
-    {
-        var current = await files.ReadOwnedAsync(access, file.Reference.Id, ct);
-        if (current.ContentRef != file.Reference || current.FileName != file.FileName) throw Missing();
-    }
-
-    private async Task RequireProfile(OperationsAccessV1 access, SheetPriceProfileSnapshotV1 profile,
-        SheetPriceSourceV1[] dependencies, CancellationToken ct)
-    {
-        var currency = await access.SourceAsync(OperationsOwnerV1.CurrencyPolicy, ct);
-        var units = await access.SourceAsync(OperationsOwnerV1.UomProfile, ct);
-        var products = await access.SourceAsync(OperationsOwnerV1.Product, ct);
-        foreach (var reference in new[] { profile.Currency.CurrencySourceRef, profile.Currency.PolicySourceRef }.Distinct())
-        {
-            var exact = await CurrencyPolicyOwnerV1.ReadOwnedAsync(db, currency, reference.Id, CurrencyPolicyValuesV1.Revision(reference.Version), ct);
-            if (exact.Reference != reference) throw Missing();
-        }
-        var unitRefs = dependencies.Where(source => source.Owner == UomProfileValuesV1.Owner)
-            .Select(source => new UomProfileRefV1(source.Owner, Guid.Parse(source.Id), source.Version, source.Digest)).Distinct();
-        foreach (var reference in unitRefs)
-        {
-            var exact = await UomProfileOwnerV1.ReadOwnedAsync(db, units, reference.Id, UomProfileValuesV1.Revision(reference.Version), ct);
-            if (exact.Reference != reference) throw Missing();
-        }
-        foreach (var original in dependencies.Where(source => source.Owner == EngineeringProductValuesV1.BusinessOwner))
-        {
-            var exact = await CommercialProductIdentityReader.ReadOwnedAsync(db, products, Guid.Parse(original.Id),
-                long.Parse(original.Version, System.Globalization.CultureInfo.InvariantCulture), ct);
-            if (exact.Reference.Digest != original.Digest) throw Missing();
-        }
-        foreach (var original in dependencies.Where(source => source.Owner == "Main.Erp.ProductUnit.v1"))
-        {
-            var exact = await CommercialProductUnitOwnerV1.ReadOwnedAsync(db, products, Guid.Parse(original.Id), UomProfileValuesV1.Revision(original.Version), ct);
-            if (exact.Digest != original.Digest) throw Missing();
-        }
+        var digests = rows.Select(row => KeyDigest(SheetPriceIdentityKeyV1.Of(row, profile)))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        return digests.Length == 0 ? Task.CompletedTask : ReadAuthorizedHeads(access, digests, ct);
     }
 
     private async Task<T> ReadVisible<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct)
@@ -257,7 +225,7 @@ public sealed partial class SheetPricePublicationV1
                 return body(access, token);
             }, ct, readOnlyAuthorityFence: true);
         }
-        catch (OrderPriceCorrectionException error) when (Hidden(error) || error.Status == 412) { throw Missing(); }
+        catch (OrderPriceCorrectionException error) when (Hidden(error)) { throw Missing(); }
     }
 
     private static string Correlation => Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");

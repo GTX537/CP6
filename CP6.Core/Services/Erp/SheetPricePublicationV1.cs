@@ -3,6 +3,7 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Pub;
 using Microsoft.AspNetCore.DataProtection;
+using static CP6.Core.Services.Erp.SheetPriceOriginalReadV1;
 using static CP6.Core.Services.Erp.SheetPricePreflightV1;
 using static CP6.Core.Services.Erp.SheetPriceProfileCatalogV1;
 using static CP6.Core.Services.Erp.SheetPricePublicationStoreV1;
@@ -16,6 +17,7 @@ public sealed partial class SheetPricePublicationV1(CP6Context db, OperationsOwn
     private const string JournalOwner = "Main.Erp.SheetPrice.v1";
     private const string Contract = "Main.Erp.SheetPrice.commands.v1";
     private readonly SheetPricePublicationStoreV1 store = new(db, protection);
+    private readonly SheetPriceOriginalReadV1 originals = new(db, partners, files);
     private readonly MainOwnerOperationJournalV1 journal = new(db);
 
     public Task<SheetPriceReceiptV1> CommitAsync(Guid key, SheetPriceBatchRequestV1 input, CancellationToken ct)
@@ -57,7 +59,8 @@ public sealed partial class SheetPricePublicationV1(CP6Context db, OperationsOwn
             await store.Lock("identity", digests, token);
             await store.LockLegacy(scope.ImportDiv, token);
             var intent = BatchIntent(access.ActorId, scope, request);
-            var heads = await Read(store, await store.Identities(digests, token), token);
+            // 先核对整批已占用键的普通读权，再披露任一选中键的状态。
+            var heads = await ReadAuthorizedHeads(access, digests, token);
             // 身份锁内先拒绝停用或无法唯一裁决的选中键，整批保留原预检和原件。
             foreach (var digest in digests)
             {
@@ -103,6 +106,18 @@ public sealed partial class SheetPricePublicationV1(CP6Context db, OperationsOwn
             }) }, token);
             return result;
         }, ct);
+    }
+
+    private async Task<Dictionary<string, SheetPricePublishedHeadsV1>> ReadAuthorizedHeads(OperationsAccessV1 access,
+        string[] digests, CancellationToken ct)
+    {
+        var heads = await Read(store, await store.Identities(digests, ct), ct);
+        foreach (var digest in digests)
+        {
+            if (heads.TryGetValue(digest, out var history))
+                await originals.RequireVersions(access, history.Versions, ct);
+        }
+        return heads;
     }
 
     private static bool SameHead(SheetPricePreviewRowV1 expected, SheetPricePreviewRowV1 latest) =>
@@ -191,10 +206,8 @@ public sealed partial class SheetPricePublicationV1(CP6Context db, OperationsOwn
         try { return await owner.ExecuteAsync(Resource, "query", true, body, ct); }
         catch (OrderPriceCorrectionException error) when (error.Message == "OPERATIONS_OUTCOME_UNKNOWN")
         { throw Error("COMMIT_UNKNOWN", 503, error); }
-        catch (OrderPriceCorrectionException error) when (Hidden(error) || error.Status == 412) { throw Missing(); }
+        catch (OrderPriceCorrectionException error) when (Hidden(error)) { throw Missing(); }
     }
 
-    private static OrderPriceCorrectionException Missing() => Error("PRICE_ORIGINAL_NOT_FOUND", 404);
-    private static bool Hidden(OrderPriceCorrectionException error) => error.Status is 403 or 404;
     private static OrderPriceCorrectionException Error(string code, int status, Exception? source = null) => new(code, status, source);
 }

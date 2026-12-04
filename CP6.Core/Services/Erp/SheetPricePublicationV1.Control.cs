@@ -1,3 +1,4 @@
+using static CP6.Core.Services.Erp.SheetPriceOriginalReadV1;
 using static CP6.Core.Services.Erp.SheetPricePreflightV1;
 using static CP6.Core.Services.Erp.SheetPriceProfileCatalogV1;
 using static CP6.Core.Services.Erp.SheetPricePublicationStoreV1;
@@ -27,10 +28,10 @@ public sealed partial class SheetPricePublicationV1
             var identity = await store.FindIdentity(priceId, token) ?? throw Missing();
             await store.Lock("identity", [identity.KeyDigest], token);
             var data = (await Read(store, [identity], token))[identity.KeyDigest];
-            if (data.LatestControl is not { } head || data.Versions.Length == 0) throw Missing();
+            await originals.RequireVersions(access, data.Versions, token);
+            var head = data.LatestControl ?? throw Missing();
             var selected = data.Versions.Select(version => version.Day).Distinct().Order()
                 .Select(day => data.HeadOn(day).Version).ToArray();
-            foreach (var version in data.Versions) await RequireVersion(access, version.Version, token);
             if (selected.Any(version => version is null)) throw Error("PRICE_AMBIGUOUS", 409);
             var edit = await access.ActionAsync(Resource, "control", token);
             edit.RequirePriceWrite();

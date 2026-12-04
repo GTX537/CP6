@@ -8,6 +8,7 @@ using CP6.Entity.DTOs;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using static CP6.Core.Services.Erp.SheetPriceOriginalReadV1;
 using static CP6.Core.Services.Erp.SheetPriceProfileCatalogV1;
 
 namespace CP6.Core.Services.Erp;
@@ -19,6 +20,7 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
     private readonly IDataProtector tickets = protection.CreateProtector("Main.Erp.SheetPrice.MetadataSelection.v1");
     private readonly SheetPriceProfileCatalogV1 catalog = new(db, configuration);
     private readonly SheetPricePublicationStoreV1 publication = new(db, protection);
+    private readonly SheetPriceOriginalReadV1 originals = new(db, partners, files);
     private readonly Func<CP6Context, SheetPriceProfileDefinitionV1, DateOnly, DateTimeOffset, CancellationToken,
         Task<SheetPriceMasterEvidenceV1>> readMasters = SheetPriceMasterEvidenceV1.ReadAsync;
     private static readonly string[] CellPaths = ["salesStaffCd", "customerCd", "sheetFlute", "paperCdF", "printCdF", "embossCdF",
@@ -270,11 +272,18 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
             && x.CustomerReference is not null && x.FullKey is not null).ToArray();
         var heads = await LegacyHeads(scope, request.BaseDate, observedRows
             .Select(x => x.FullKey!.CustomerCd).Distinct(StringComparer.Ordinal).ToArray(), ct);
-        var candidates = profile is null || !observePublication ? [] : observedRows.Where(x => x.Issues.Length == 0)
+        var candidates = profile is null || !observePublication ? [] : observedRows.Where(x => x.Issues.Length == 0 &&
+                (expectedHeadsFor is null || expectedHeadsFor.Contains(x.RowKey)))
             .Select(x => SheetPricePublishedHeadsV1.KeyDigest(SheetPriceIdentityKeyV1.Of(x, profile.Snapshot)))
             .Distinct(StringComparer.Ordinal).ToArray();
         var published = await SheetPricePublishedHeadsV1.Read(publication,
             candidates.Length == 0 ? [] : await publication.Identities(candidates, ct), ct);
+        foreach (var (digest, history) in published.ToArray())
+        {
+            // 预检只投影可读正式头，提交仍在身份锁内重新检查实际占用的键。
+            try { await originals.RequireVersions(access, history.Versions, ct); }
+            catch (OrderPriceCorrectionException error) when (Hidden(error)) { published.Remove(digest); }
+        }
         var output = rows.Select(row =>
         {
             if (row.FullKey is { } key && duplicateKeys.Contains(key)) row = RowIssue(row, "fullKey", "DUPLICATE_ROW_KEYS");

@@ -154,7 +154,7 @@ P04、P03 同体与 P03/P07 异体或封闭键冲突均经 `SheetPricePublicatio
 
 ## R1 返工
 
-开工为 2026-12-04 17:41:49 UTC，验证与收尾截至 2026-12-04 22:58:32 UTC。基线为 Main bf531048dbadf93f6b084dba7f94feae400fe334，返工起点为 52f979545b8c689e1ae288c3e9717abe626a99c5。后端验证树为 68ad5a41f0666c9ab1ae454342e738c110f1b251。模拟范围包括隔离压纹 Owner 和 B1 的两日业务时钟，实际 PostgreSQL 18 只监听回环。部署状态未运行。
+开工为 2026-12-04 17:41:49 UTC，验证与收尾截至 2026-12-04 18:04:53 UTC。基线为 Main bf531048dbadf93f6b084dba7f94feae400fe334，返工起点为 52f979545b8c689e1ae288c3e9717abe626a99c5。后端验证树为 68ad5a41f0666c9ab1ae454342e738c110f1b251。模拟范围包括隔离压纹 Owner 和 B1 的两日业务时钟，实际 PostgreSQL 18 只监听回环。部署状态未运行。
 
 - B1（AC-P05、P16、P17）。P05 在全部涵盖基准日的合法版本上校验明确日期裁决，存在多个候选且裁决缺失或无法唯一指向时返回 CONFLICT。P08 预检和 P03 锁后资格复核共用窗口歧义判定，P03 对已选冲突行写前返回 409 CONFLICT。P06 仍可按原编号读取不可变原件。真实 PostgreSQL 用例 WP0405_R1_overlapping_explicit_windows_without_ruling_conflict_in_query_and_batch 覆盖冲突、合法单窗、明确裁决、准确历史和混选批次零写。对应 SheetPricePublishedHeadsV1.cs:24、SheetPricePreflightV1.cs:293、SheetPricePublicationV1.cs:60。
 - B2（P07 接口和 AC-P20）。冻结 ERP-PRICE-R2 第 20、53、135 行将停用和重新裁决交给独立控制能力。原候选的预检复核可阻止价格发布，但会返回通用 PREVIEW_STALE 并保存拒绝回执。R1 在身份锁内先检查现行控制，P03 返回 409 PRICE_IDENTITY_RETIRED，不写价格原件、通知、命令结果或预检消费记录。P08 给出相同逐行错误码，P06 历史可读。WP0405_R1_editor_cannot_publish_or_restore_a_retired_price_identity 实测有维护权、无控制权的主体不能发布或恢复，恢复独立控制权后由 P07 完成恢复。对应 SheetPricePublicationV1.cs:60、SheetPricePublicationV1.Control.cs:35、SheetPricePreflightV1.cs:294。
@@ -197,3 +197,66 @@ P04、P03 同体与 P03/P07 异体或封闭键冲突均经 `SheetPricePublicatio
 | F3 | SheetPricePublicationPostgreSqlTests.cs:203 的 WP0405_failure_on_second_selected_price_cannot_leave_any_native_effect 复测第二选中项失败。两条 R1 回归混选正常键并确认零写。 |
 | G1 | DELIVERY 原剩余出口六行与 task-definitions.json:5283、30312、30454、30990、31474、31886 的直接依赖一致。 |
 | G2 | SheetPricePublicationPostgreSqlTests.cs:26、292、358 的实际 HTTP 和 PostgreSQL 调用消费本卡合同。下游实际采用按原六条依赖边跟踪。 |
+
+## R2 返工
+
+本轮从 2026-12-04 18:21:42 UTC 开始，于 2026-12-04 18:49:24 UTC 收尾。Main 基线为 `bf531048dbadf93f6b084dba7f94feae400fe334`，R2 起点为 `8ddd92c54429318d37cda5e2af4cf8ca461475eb`，定向验证树为 `80255a62a396dd3d2e6a4893fc288e72a1ee6e0e`。21 项递归前置及拆分余卡在基线均为 DONE。#1374 已采用并回收 WP04-04 分支，按 R2 卡和 DEV-2 登记在 `codex/wp04-05` 续提。 [前置证据](<D:/CP6-test-artifacts/WP04-05/exec-r2-20261204T182216Z/prerequisites.json>)
+
+P03 在身份锁内检查整批已占用键的正式原件读权。P06 的租户、法人/据点、伙伴原件、Profile 依赖和 FILE 原件检查统一由 `SheetPriceOriginalReadV1` 提供。不可读时返回与缺失同体的 `404 PRICE_ORIGINAL_NOT_FOUND`，从写入点之前退出。隔离 PostgreSQL 和实际 HTTP 验证价格身份、版本、控制、通知、命令结果与审计零新增，旧预检未消费。恢复 FILE 原件读权后，同一提交键仍得到 `409 PRICE_IDENTITY_RETIRED`。
+
+### 身份状态返回点盘点
+
+| 入口 | 分支 | 读权与状态的先后 | 不可读时返回 |
+| --- | --- | --- | --- |
+| P03 新命令 | `PRICE_IDENTITY_RETIRED`、`CONFLICT`、`PRICE_HEAD_CHANGED`、当前头引起的 `PREVIEW_STALE`、发布或无变更 | `SheetPricePublicationV1.cs:34、63、111` 先过当前范围、预检和写许可，再在身份锁内对已选键的全部当前原件调用 P06 的普通读权校验。通过后才判断状态与执行原预检复核。 | 同缺失原件的 404。整批零写，预检未消费。 |
+| P02 预检原件及 P03 预检准入 | 已保存的控制修订、停用/冲突行问题、`PRICE_PREVIEW_INVALID` | `SheetPricePublicationV1.Reads.cs:189` 校验原预检引用的准确版本。只有身份状态的旧行按完整键补做普通读权校验，再返回预检或判断准入。 | 同缺失预检的 404。 |
+| P03 原键及 P04 恢复 | 同体、异体、封闭键冲突、既存 `PREVIEW_STALE`、已消费预检 | `SheetPricePublicationV1.Reads.cs:15、150` 与 `SheetPricePublicationV1.cs:47`。先校验范围、主体、预检及命令所引用原件；无版本号的 STALE 回执按其已选行重核当前正式原件；最后比较意图或披露消费状态。 | 同缺失键的 404；原命令账无新增。 |
+| P05 查询 | `ACTIVE`、`CONFLICT`、`RETIRED` | `SheetPricePublicationV1.Reads.cs:67、76、86、146`。范围门先于查询。活跃结果按准确版本过 P06 校验，冲突和停用按相关候选版本逐个校验，再加入可见结果和计数。 | 该键和缺失键一样不出现在 `items` 和 `total`。 |
+| P07 控制 | `PRICE_AMBIGUOUS`、控制修订/政策 STALE、转移及恢复资格 | `SheetPricePublicationV1.Control.cs:21、31`。先过范围，身份锁内过全部正式版本普通读权，再核状态、修订和独立 `control` 权限。原键复用上述 Replay。 | 与缺失身份同体 404，无控制改写。 |
+| P08 人工预检及 P01 文件预检 | `PRICE_HEAD_UNPROVEN`、`PRICE_IDENTITY_RETIRED`、`CONFLICT`、正式头及控制修订 | `SheetPricePreflightV1.cs:169、277、284、300`。先过请求范围，再核当前键的正式版本普通读权，只把可读原件交给逐行判定。 | 正式头按缺失键处理。可观察的旧价仍沿原预检语义，P03 对实际占用的键独立强制校验。 |
+
+### 定向验证
+
+.NET SDK 10.0.404 Release，单 MSBuild 节点和单 VSTest 进程。隔离 PostgreSQL 18 使用本卡端口 55471，实际 Program 使用 55472/55473，均在回环。模拟压纹 Owner、工作簿与业务时钟沿正式测试夹具。 [验证原件](<D:/CP6-test-artifacts/WP04-05/exec-r2-20261204T182216Z/validation-evidence.json>)
+
+| TRX | 通过／失败／跳过 | SHA-256 |
+| --- | --- | --- |
+| `red-r2.trx`，R1 产品代码与新 HTTP 断言 | 0／1／0，预期 404 实得 409 | `6a9a4840008bc3738a9c4ae2987146c8add2cfd212462583567317d67f72d72e` |
+| `candidate-r2.trx`，SheetPrice、WP04-04、发布 PostgreSQL、迁移及精确权限路由 | 20／0／0 | `949f7c5151f0b449c5b3dd0939ad2a485b98ce4afb039134d75a678aa3dd0d3a` |
+| `reflection-r2.trx`，权限反射一次 | 21／11／0，11 项与主线同指纹 | `819faa427f92d8ea97985cbe7bd8a5665ffc297d14e89da857072c2de64e3895` |
+
+最终候选首次执行时，13 项 PostgreSQL 用例因夹具拒绝复用既存目录而未进入业务断言。分配新的隔离目录后复用同一源码树的编译产物执行，保留首次执行原件。 [夹具执行原件](<D:/CP6-test-artifacts/WP04-05/exec-r2-20261204T182216Z/fixture-r2-trx>)
+
+正式用例 `WP0405_R2_hidden_retired_identity_has_the_same_http_body_as_a_missing_original` 覆盖 P02/P03/P04/P06/P07 的原件不可读和缺失同体，P05/P08 隐藏不可读头、整批零写及恢复读权后的 409。R1 B1 的重叠窗口、B2 的可读停用与独立控制权均在定向组复验。全量套件、前端、部署和真实业务库场景本轮未运行。真实压纹、业务时点原件和下游实际采用按本报告剩余出口续接。
+
+### R2 自查表
+
+| 项 | 证据或适用性 |
+| --- | --- |
+| A1 | `SheetPriceOriginalReadV1.cs:12、23`。R2 正式 HTTP 用例对照缺失与 FILE 撤权；原 HTTP 用例 `WP0405_actual_http_original_read_gate_and_legacy_batch_upgrade_are_exact` 复测字段撤权和零可读范围。 |
+| A2 | `SheetPricePublicationV1.Reads.cs:15、150` 与 `SheetPricePublicationV1.cs:34` 先过范围才查原键。R2 用例核对撤权后的 STALE 原键恢复、同体与异体响应和缺失键同字节；零范围沿一致短路。未作时延分布测量。 |
+| A3 | `SheetPriceOriginalReadV1.cs:23` 是 P06、P03、P05、P07、P08 的共同普通版本读权校验。R2 正式用例实测撤销 FILE 动作，B2 用例保留独立控制许可。 |
+| A4 | `SheetPricePermissionRoutesTests.cs:26` 按动词与模板精确登记，定向通过；单次反射与主线指纹对照。 |
+| B1 | `SheetPriceLegacyObservationTests.cs:11` 运行实际 Program 旧列表，与主线原件比较状态和字节。 |
+| B2 | 不适用，本轮未改旧入口的请求 DTO 或绑定。 |
+| B3 | `SheetPricePublicationPostgreSqlTests.cs:26` 实测原卡已关闭的旧批更继续返回原 409。 |
+| C1 | `SheetPriceBatchTests.cs:9` 复测选中集合顺序与 UUID 值规范化。 |
+| C2 | 不适用，本轮未改外部标识输入的接受范围。 |
+| C3 | `SheetPriceBatchTests.cs:9` 复测大写 M: UUID 和非规范物理行号。 |
+| D1 | `SheetPriceMigrationPostgreSqlTests.cs:29` 复测原表直接授权和原 schema 使用权。 |
+| D2 | 不适用，本轮未改数据库对象和消费授权。 |
+| D3 | `SheetPriceMigrationPostgreSqlTests.cs:58` 复测 PUBLIC、纯成员、组继承和撤组。 |
+| D4 | `SheetPriceMigrationPostgreSqlTests.cs:72` 复测前滚前后存量原件摘要。 |
+| E1 | 不适用，本轮未改前端原键、原正文与身份绑定。 |
+| E2 | 不适用，本轮未改前端重试和草稿换键。 |
+| E3 | 不适用，本轮未改前端请求代次与结果匹配。 |
+| E4 | 不适用，本轮未改前端草稿入口。 |
+| E5 | 不适用，本轮未改前端错误映射；不可读分支复用既有 404。 |
+| E6 | 不适用，本轮未改前端参与比较的字段。原报告的回执比较表和 Vitest 已有证据继续适用。 |
+| F1 | `SheetPricePublicationV1.cs:59、63` 在既有外层事务内先检查普通读权。R2 正式用例断言预检未消费、正式对象/通知/命令审计无新增。 |
+| F2 | `SheetPricePublicationPostgreSqlTests.cs:88` 的 `WP0405_selected_rows_commit_once_and_original_key_recovers_an_unknown_reply` 复测真实 PostgreSQL 提交回包丢失与原键恢复。未新增数量事务。 |
+| F3 | `SheetPricePublicationPostgreSqlTests.cs:203` 复测第二个选中项失败后的整批回滚。R2 用例混选正常键与不可读键、核对零写。 |
+| G1 | 「剩余出口」六条依赖边核对 `task-definitions.json:5283、30312、30454、30990、31474、31886`。 |
+| G2 | R2 正式用例运行实际 HTTP 及 PostgreSQL；下游采用继续由「剩余出口」列明的卡接续。 |
+
+候选留在本地 `codex/wp04-05`，DEV-2 保留原任务登记，供总控复核。自起进程与本卡端口监听均已退出。命令执行策略拒绝递归清理，已停止的隔离库与编译输出保留在本轮 `work`。 [资源收尾](<D:/CP6-test-artifacts/WP04-05/exec-r2-20261204T182216Z/runtime-closeout.json>)

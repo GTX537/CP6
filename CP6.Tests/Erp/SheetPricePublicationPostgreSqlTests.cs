@@ -402,6 +402,132 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(reference, Assert.Single((await owner.QueryAsync(query, default)).Items).Price!.Version.Reference);
     }
     [CurrentPermissionPostgresFact]
+    public async Task WP0405_R2_hidden_retired_identity_has_the_same_http_body_as_a_missing_original()
+    {
+        await using var h = await Seed();
+        var fixture = await SheetPriceFixture(h);
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddScoped(_ => server.Context(new TenantContext { CurrentTenantId = h.Tenant }));
+        services.AddDataProtection().PersistKeysToDbContext<CP6Context>().SetApplicationName("CP6");
+        await using var provider = services.BuildServiceProvider();
+        var f = fixture with { Protection = provider.GetRequiredService<IDataProtectionProvider>() };
+        var owner = f.Owner(h.Db);
+        var manual = await f.Prepare(h.Db, [0, 1]);
+        var selected = manual.Rows.Select(row => row.RowKey).ToArray();
+        var query = new SheetPriceQueryRequestV1("PRICE-L", "BPA", SheetPriceImportDiv.Standard, f.Day, null, f.Customer, null);
+        Assert.Empty((await owner.QueryAsync(query, default)).Items);
+
+        string[] cells = ["PRICE", f.Customer, "A", f.Papers[0], "P", "E", f.Papers[0], "P", "E", f.Papers[0], "P", "E", "6.125"];
+        var bytes = SheetPriceWorkbookTests.CreateWorkbook(rows: [SheetUnitPriceService.RequiredColumns, cells]);
+        var input = (await ContentInput(h, bytes)) with { FileName = "simulated-price.xlsx" };
+        await ContentOwner(h, f.Files, new ContentInspector()).UploadAsync(input, new MemoryStream(bytes));
+        var file = await f.PrepareFile(h.Db, input.FileName, bytes);
+        var saved = await owner.CommitAsync(Guid.NewGuid(), PriceBatch(file, [Assert.Single(file.Rows).RowKey]), default);
+        var reference = Assert.Single(saved.Rows).Version!;
+        var staleKey = Guid.NewGuid();
+        var stale = await owner.CommitAsync(staleKey, PriceBatch(manual, selected), default);
+        Assert.Equal(("REJECTED", "PREVIEW_STALE"), (stale.State, stale.ErrorCode));
+        var policy = file.SupplementSnapshot.ProfileSnapshot!.ProfileRef;
+        var retired = await owner.ControlAsync(reference.PriceId, Guid.NewGuid(), "\"1\"",
+            new("1", "RETIRE", "模拟停用", policy), default);
+        Assert.Equal("RETIRED", retired.Control?.State);
+        var invalidManual = await f.Prepare(h.Db, [0], expectReady: false);
+        Assert.Equal("INVALID", invalidManual.Status);
+        Assert.Contains(Assert.Single(invalidManual.Rows).Issues, issue => issue.Code == "PRICE_IDENTITY_RETIRED");
+
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55473" });
+        var auth = await Login(host, h);
+        var fileMenu = await h.Db.Sys_Menus.Where(x => x.MenuKey == OperationsOwnerV1.FileContent).Select(x => x.MenuId).SingleAsync();
+        Assert.Equal(1, await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == fileMenu && x.ActionCode == "query")
+            .ExecuteDeleteAsync());
+        var before = await SheetPriceCounts(h);
+        var store = new SheetPricePublicationStoreV1(h.Db, f.Protection);
+        var controlsBefore = await Controls();
+        var missingPriceId = Guid.NewGuid();
+        using var missingVersion = await host.Send(OperationsRequest(auth, HttpMethod.Get,
+            $"{PricePreviewApi}/{missingPriceId:D}/versions/{reference.VersionNo}"));
+        Assert.Equal(HttpStatusCode.NotFound, missingVersion.StatusCode);
+        var missingBody = await missingVersion.Content.ReadAsByteArrayAsync();
+        Assert.Equal("{\"code\":404,\"message\":\"PRICE_ORIGINAL_NOT_FOUND\"}"u8.ToArray(), missingBody);
+        using var hiddenVersion = await host.Send(OperationsRequest(auth, HttpMethod.Get,
+            $"{PricePreviewApi}/{reference.PriceId:D}/versions/{reference.VersionNo}"));
+        await AssertMissing(hiddenVersion);
+
+        var command = Guid.NewGuid();
+        using var missingPreview = await Batch(Guid.NewGuid(), manual with { PreviewId = Guid.NewGuid() });
+        await AssertMissing(missingPreview);
+        using var hiddenBatch = await Batch(command, manual);
+        await AssertMissing(hiddenBatch);
+        using var hiddenInvalidBatch = await Batch(Guid.NewGuid(), invalidManual);
+        await AssertMissing(hiddenInvalidBatch);
+        using var hiddenInvalidPreview = await host.Send(OperationsRequest(auth, HttpMethod.Get,
+            $"{PricePreviewApi}/imports/{invalidManual.PreviewId:D}"));
+        await AssertMissing(hiddenInvalidPreview);
+        using var absentReceipt = await host.Send(OperationsRequest(auth, HttpMethod.Get, $"{PricePreviewApi}/commands/{command:D}"));
+        await AssertMissing(absentReceipt);
+        using var hiddenStale = await host.Send(OperationsRequest(auth, HttpMethod.Get, $"{PricePreviewApi}/commands/{staleKey:D}"));
+        await AssertMissing(hiddenStale);
+        using var hiddenStaleReplay = await Batch(staleKey, manual);
+        await AssertMissing(hiddenStaleReplay);
+        using var hiddenStaleConflict = await Batch(staleKey, manual, "模拟其他理由");
+        await AssertMissing(hiddenStaleConflict);
+
+        var hiddenQuery = await owner.QueryAsync(query, default);
+        Assert.Equal(0, hiddenQuery.Total);
+        Assert.Empty(hiddenQuery.Items);
+        var restore = new SheetPriceControlRequestV1("2", "RESTORE", "模拟恢复", policy);
+        using var missingControl = await Control(missingPriceId);
+        await AssertMissing(missingControl);
+        using var hiddenControl = await Control(reference.PriceId);
+        await AssertMissing(hiddenControl);
+        var observed = await f.Prepare(h.Db, [0, 1]);
+        Assert.Equal(manual.Rows.OrderBy(row => row.FullKey!.PaperCdB).Select(ObservedHead),
+            observed.Rows.OrderBy(row => row.FullKey!.PaperCdB).Select(ObservedHead));
+
+        await EngineeringAction(h, OperationsOwnerV1.FileContent, "query");
+        using var readableBatch = await Batch(command, manual);
+        Assert.Equal(HttpStatusCode.Conflict, readableBatch.StatusCode);
+        Assert.Equal("{\"code\":409,\"message\":\"PRICE_IDENTITY_RETIRED\"}"u8.ToArray(), await readableBatch.Content.ReadAsByteArrayAsync());
+        using var readableStale = await host.Send(OperationsRequest(auth, HttpMethod.Get, $"{PricePreviewApi}/commands/{staleKey:D}"));
+        Assert.Equal(stale.ReceiptDigest, (await ReadPrice<SheetPriceReceiptV1>(readableStale)).ReceiptDigest);
+        Assert.Equal(before, await SheetPriceCounts(h));
+        Assert.Equal(controlsBefore, await Controls());
+        Assert.Null(await store.PreviewCommand(manual.PreviewId, default));
+
+        async Task<SheetPriceControlV1[]> Controls() =>
+            (await store.Controls([reference.PriceId], default)).OrderBy(row => row.Revision).Select(row => row.Control).ToArray();
+
+        async Task AssertMissing(HttpResponseMessage response)
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal(missingBody, await response.Content.ReadAsByteArrayAsync());
+        }
+
+        async Task<HttpResponseMessage> Batch(Guid key, SheetPricePreviewReadV1 preview, string reason = "模拟提交理由")
+        {
+            using var request = OperationsRequest(auth, HttpMethod.Post, $"{PricePreviewApi}/batches",
+                PriceBatch(preview, preview.Rows.Select(row => row.RowKey)) with { Reason = reason });
+            request.Headers.Add("Idempotency-Key", key.ToString("D"));
+            return await host.Send(request);
+        }
+
+        async Task<HttpResponseMessage> Control(Guid priceId)
+        {
+            using var request = OperationsRequest(auth, HttpMethod.Post, $"{PricePreviewApi}/{priceId:D}/control", restore);
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("D"));
+            request.Headers.Add("If-Match", "\"2\"");
+            return await host.Send(request);
+        }
+
+        static object ObservedHead(SheetPricePreviewRowV1 row) => new
+        {
+            row.Classification, row.MetadataComparison, row.ExpectedPublishedHead, row.ExpectedControlRevision
+        };
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP0405_file_ready_keeps_exact_original_and_unselected_rows_without_price_effect()
     {
         await using var h = await Seed();
