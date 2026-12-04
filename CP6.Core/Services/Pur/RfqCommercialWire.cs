@@ -131,16 +131,18 @@ internal static class RfqCommercialWire
         Canonical(new RfqContent<T>(data, sources.Distinct().ToArray()));
 
     // 输入是有类型的业务正文。集合在此以业务身份排序，tier 和金额计算步骤保持原顺序。
-    internal static byte[] Canonical<T>(T value)
+    internal static byte[] Canonical<T>(T value) => Canonical(value, false);
+
+    internal static byte[] Canonical<T>(T value, bool purchaseOrder)
     {
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer, new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-        Write(writer, JsonSerializer.SerializeToElement(value, Json), null);
+        Write(writer, JsonSerializer.SerializeToElement(value, Json), null, purchaseOrder);
         writer.Flush();
         return buffer.WrittenSpan.ToArray();
     }
 
-    private static void Write(Utf8JsonWriter writer, JsonElement value, string? field)
+    private static void Write(Utf8JsonWriter writer, JsonElement value, string? field, bool purchaseOrder)
     {
         switch (value.ValueKind)
         {
@@ -149,13 +151,13 @@ internal static class RfqCommercialWire
                 foreach (var member in value.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
                 {
                     writer.WritePropertyName(member.Name);
-                    Write(writer, member.Value, member.Name);
+                    Write(writer, member.Value, member.Name, purchaseOrder);
                 }
                 writer.WriteEndObject();
                 break;
             case JsonValueKind.Array:
                 writer.WriteStartArray();
-                foreach (var item in CanonicalItems(value, field)) Write(writer, item, null);
+                foreach (var item in CanonicalItems(value, field, purchaseOrder)) Write(writer, item, null, purchaseOrder);
                 writer.WriteEndArray();
                 break;
             case JsonValueKind.String:
@@ -178,12 +180,22 @@ internal static class RfqCommercialWire
         }
     }
 
-    private static IEnumerable<JsonElement> CanonicalItems(JsonElement array, string? field)
+    private static IEnumerable<JsonElement> CanonicalItems(JsonElement array, string? field, bool purchaseOrder)
     {
         // 只给业务集合指定身份。录入行、阶梯及金额组件的原顺序参与摘要。
         Func<JsonElement, string>? identity = field switch
         {
             "sources" => item => Fields(item, "kind", "key", "version"),
+            "commercialRefs" or "evidence" when purchaseOrder => ReferenceIdentity,
+            "grants" when purchaseOrder => item => item.ValueKind==JsonValueKind.String?item.GetString()!:Fields(item,"grantId"),
+            "taxes" or "taxSnapshots" when purchaseOrder => item => Fields(item,"manifestRowId"),
+            "portions" when purchaseOrder => item => Fields(item,"claimId"),
+            "rates" when purchaseOrder => item => Fields(item,"selectionId"),
+            "sourceShareQuantities" when purchaseOrder => ReferenceIdentity,
+            "responses" or "statements" or "expectedResponseHeads" or "responseHeadBindings" or "assessments"
+                when purchaseOrder => item => Fields(item,"scheduleId"),
+            "scheduleIds" or "completeForScheduleIds" or "allowedScheduleIds" or "open" or "closed" or "workingWeekdays"
+                when purchaseOrder => item => item.GetRawText(),
             "attachmentRefs" or "evidenceRefs" or "newEvidenceRefs" or "requirementEvidenceRefs" or "roundingEvidenceRefs"
                 or "sourceShares" or "sourceShareRefs" or "sourceShareGrantRefs" or "grantRefs" => ReferenceIdentity,
             "suppliers" => item => Fields(item, "supplierKey", "recipientKey", "channel"),
@@ -203,7 +215,7 @@ internal static class RfqCommercialWire
         };
         var entries = array.EnumerateArray();
         return identity == null ? entries : entries.OrderBy(identity, StringComparer.Ordinal)
-            .ThenBy(item => Encoding.UTF8.GetString(Canonical(item)), StringComparer.Ordinal);
+            .ThenBy(item => Encoding.UTF8.GetString(Canonical(item,purchaseOrder)), StringComparer.Ordinal);
     }
 
     private static string AllocationIdentity(JsonElement value) =>

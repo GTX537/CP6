@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-02 库存身份、来源根及组合资源注册内核](../development/evidence/WP10-02/DELIVERY.md)（DONE），核对时间 `2026-12-03T20:14:23.078098+00:00`。
+- [WP07-04 PO来源最终门、创建发行与确认](../development/evidence/WP07-04/DELIVERY.md)（DONE），核对时间 `2026-12-04T01:30:07.893482+00:00`。
 
 ### 已关闭目标
 

@@ -140,7 +140,13 @@ public class PurchaseOrderService : IPurchaseOrderService
 
         _db.PurchaseOrders.Add(po);
         _db.PurchaseOrderLines.AddRange(po.Lines);
-        await _db.SaveChangesAsync();
+        try { await _db.SaveChangesAsync(); }
+        catch (DbUpdateException error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: "P0001", MessageText: "PO_REGISTERED_SOURCE_REQUIRED" })
+        {
+            // 登记来源沿用采购已有的 Owner 拒绝码，其他旧请求保留原处理。
+            throw new InvalidOperationException("E-PUR-061",error);
+        }
         return po;
     }
 
