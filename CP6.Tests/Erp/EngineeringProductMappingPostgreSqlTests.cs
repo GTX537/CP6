@@ -36,6 +36,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 "space-site" => 9151,
                 "wms-inbound-receipt" => 406,
+                "wms-stock-qc" => 429,
                 _ => 9144
             };
             // Related Owner suites share the fixture database. A different menu already using

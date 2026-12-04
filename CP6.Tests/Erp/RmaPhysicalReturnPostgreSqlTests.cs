@@ -360,15 +360,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(FormalJson(saved),FormalJson(restored));
         await Replay(changed,HttpStatusCode.Conflict);
     }
+    private static async Task<MappingHarness> RegisteredReturnDepartments(Harness h)
+    {
+        // 复用发货夹具已登记的部门及其真实管理权限。
+        var permissions = new CurrentPermissionContext(new OperationsHttp { HttpContext = h.Http },new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),h.Db,new PermissionAggregator(h.Db));
+        var authority = new IamAdministrationV1(h.Db,permissions,new EphemeralDataProtectionProvider());
+        var departments = await h.Db.Sys_Depts.AsNoTracking().ToDictionaryAsync(x => x.DeptCode,x => x.Id);
+        return new(new(h.Db,authority),authority,departments["IAM-root"],departments["NOT-SALES"],departments["Other"]);
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task RmaPhysical_receipt_department_scope_uses_all_actual_original_shipments()
     {
         await using var h = await Seed(); var f = await PhysicalReturnSetup(h); var app = f.Approval.Application.ApplicationId;
-        // The native shipment fixture already created and used these actual departments for Stock ownership.
-        var permissions = new CurrentPermissionContext(new OperationsHttp { HttpContext = h.Http },new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),h.Db,new PermissionAggregator(h.Db));
-        var authority = new IamAdministrationV1(h.Db,permissions,new EphemeralDataProtectionProvider());
-        var departments = await h.Db.Sys_Depts.AsNoTracking().ToDictionaryAsync(x => x.DeptCode,x => x.Id);
-        var admin = new MappingHarness(new(h.Db,authority),authority,departments["IAM-root"],departments["NOT-SALES"],departments["Other"]);
+        var admin = await RegisteredReturnDepartments(h);
         await SaveMapping(h,admin,await MappingCommand(h,admin));
         await h.Db.Orders.ExecuteUpdateAsync(s => s.SetProperty(x => x.OrderDepartment,"SALES"));
         await h.Db.Sys_Users.Where(x => x.Id == h.User).ExecuteUpdateAsync(s => s.SetProperty(x => x.DeptId,admin.Child));
@@ -431,4 +436,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.True(await production.Db.Sys_RoleActions.AnyAsync(row =>
             row.RoleId == 72 && row.MenuId == menu.MenuId && row.ActionCode == "post"));
     }
+    [CurrentPermissionPostgresFact]
+    public async Task RmaPhysical_quality_grants_share_the_quality_owner_menu_after_return_registration()
+    {
+        await using var returns = await Seed();
+        await EngineeringAction(returns,"wms-stock-qc","return-release");
+        await using var quality = await Seed();
+        await GrantQuality(quality);
+        var menu = await quality.Db.Sys_Menus.SingleAsync(row => row.MenuKey == "wms-stock-qc");
+        Assert.Equal(429,menu.MenuId);
+        Assert.True(await quality.Db.Sys_RoleActions.AnyAsync(row =>
+            row.RoleId == 72 && row.MenuId == menu.MenuId && row.ActionCode == "set"));
+    }
+
 }
