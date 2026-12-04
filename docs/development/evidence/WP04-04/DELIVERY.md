@@ -1,12 +1,12 @@
 # WP04-04 价格 Profile 元数据与完整文件预检
 
-基线 `054094e279c40c41ab7e663f20f00f4b112b345d`，DEV-2，`codex/wp04-04`。执行自 2026-12-04 13:29:08 UTC 开始，模型工作至 16:29:08 UTC 停止。端口仅用 55471–55479。
+基线 `054094e279c40c41ab7e663f20f00f4b112b345d`，DEV-2，`codex/wp04-04`。首轮从 2026-12-04 13:29:08 UTC 登记到 14:34:04 UTC 派发退出，实际用时约 64 分 56 秒。首轮三小时停模线为 16:29:08 UTC。端口仅用 55471–55479。
 
 ## 原范围与不变量
 
 - P09 以可信租户、当前操作者、法人、Base、业务日、种类及格式绑定准确 Profile。政策正文、版本与当前权限由服务取得，未经证实的值保持未知。
 - P01 与 P08 共用严格的行校验。输入保持原 13 列，按 Excel 物理行号或手工 UUID 精确关联补充。收集全部行错误，并以原 13 字段自然键判重。金额用十进制文本保持精度。
-- 文件仅取首工作表。先执行原件与文件预算检查，再作惰性内容读取。宏、公式与外链均无执行路径。
+- 文件先核验准确原件，在读取 XML 前检查 ZIP 部件数和展开体积。解析工作簿 XML 后检查工作表数量，解析相关 XML 后检查共享字符串、首工作表行数和单元格数。业务数据仅取首工作表。宏、公式与外链均无执行路径。
 - 预检在 PostgreSQL Owner 读边界观察，不产生价格、原件、写意图或业务回执。Vue 上传和手工预检均绑定当前面板、范围与请求，旧响应无权更新当前草稿。
 - 原价格 API 与既有账保留。P03 提交和原结果、旧写者切换及 EST 采用按依赖卡执行。
 
@@ -50,7 +50,7 @@ P09 `/api/main/v1/sheet-prices/metadata-selections`，P01 `/api/main/v1/sheet-pr
 | 版本化 MetadataSelection、ProfileSnapshot、逐行补充和原 13 列 | `WP0404_exact_file_and_manual_preview_preserve_full_keys_and_current_sources_without_writes` 核对准确币种、UOM、产品、数量窗口、零价理由和快照。 |
 | XLSX 首 sheet、文件/格式预算、全行错误和完整 13 字段键 | `SheetPriceWorkbookTests` 以及 PostgreSQL HTTP 真入口的原件、表头交换、物理行号、重复键全行证据。 |
 | Vue 上传和手工只读预检 | `SheetPricePreflightPanel.spec.ts` 覆盖准确选择、逐行补充、延迟响应、原文件重新预检、手工 UUID 与精确金额。PostgreSQL 断言两张价表及旧价行版本保持原值。 |
-| 同楞型不同背纸保不同完整键 | 同一日期、Base、客户和楞型的两行得到两条不同键。原键行 `REPLACE` 带原头，不同背纸行 `CREATE`。 |
+| 同楞型不同背纸保不同完整键 | 同一日期、Base、客户和楞型的两行各保留完整键。R1 中两行缺压纹原件，分类为 `ERROR`。已核齐主数据的 `REPLACE` 原头及不同背纸 `CREATE` 随 AC-P05 剩余出口验证。 |
 | 一行缺补充仍返回其余行错误 | `L:17` 缺产品时仍返回 `L:18` 的缺列值、未证压纹、负价及完整键重复的所有行号。 |
 | XLS、宏、公式、外链 | HTTP 拒绝 XLS 和换后缀的 OLE 字节。解析器拒绝活动内容和外链，公式单元格保留明确错误，不读取缓存值作单价。 |
 | 未知 null 无通配及默认 | 缺产品精确 Ref、零价理由或 UOM 原版本使预检失效。新 UOM 版本生效后旧上下文返回冲突，P09 变为 `UNPROVEN`、无 Profile。合成正例使用明确 `USD` 和 `CASE`。 |
@@ -64,8 +64,8 @@ P09 `/api/main/v1/sheet-prices/metadata-selections`，P01 `/api/main/v1/sheet-pr
 | AC-P01 | PASS。真实 FILE 和精确 Profile 的原 13 列 P01 与 P08 同义，预检零价表写入。 |
 | AC-P02 | PASS。XLS、假 XLSX 与无法解析的容器拒绝。 |
 | AC-P03 | PASS。实测表头交换、负值、缺值及零价缺理由。定向复验覆盖超精度、超整数位和禁零政策。 |
-| AC-P04 | 本卡覆盖 Base 和客户当前传递、逐字段原证缺失拒绝。真实企业字典与原业务配置未运行，随 WP14-03 的实际采用验证。 |
-| AC-P05 | PASS。准确业务键的原价格头与不同背纸分开。 |
+| AC-P04 | R1 核对 Main 的已交付主数据，未证代码逐字段拒绝。Main 真实业务字典、压纹准确来源和带效期原件的采用见 R1 剩余出口。 |
+| AC-P05 | R1 用例核对不同背纸的完整键仍不同。完整 Owner 证据下的旧价原头与创建分类随 WP04-05、WP14-03 验证。 |
 | AC-P06 | PASS。完整同键在所有原物理行标出。 |
 | AC-P07 | PASS。Vue 的范围与请求代次匹配，修改 Base 淘汰迟到响应。提交资格由 WP04-05 接续。 |
 | AC-P08 | NOT_RUN。WP04-05 实现并核对选中集合原子提交。 |
@@ -89,6 +89,85 @@ P09 `/api/main/v1/sheet-prices/metadata-selections`，P01 `/api/main/v1/sheet-pr
 | AC-P26 | NOT_RUN。通知重试、异正文隔离及迟到保护由 WP04-05、WP14-08 接续。 |
 | AC-P27 | 本卡预检保持旧价账原值。旧 EST Run、正式报价和财务原义务在 WP14-02、WP14-03、WP14-06 接续验证。 |
 | AC-P28 | 保留旧入口且新入口只读。旧写者纳管、切换前拒绝及前向迁移在 WP04-05、WP14-09 接续。 |
+
+## R1 返工
+
+- Profile 只收窄代码范围。真实主数据按当前租户、法人／Base、代码组和业务日取证。无原件、越界、失效或效期未证的代码逐字段返回 `MASTER_UNPROVEN`。
+- 文件与手工输入共用一条只读核验路径，保留原 13 列、完整键和逐行错误。错误只影响该行的观察结果。
+- 端点沿用原导入读门和 Owner 事务。预检观察不写价表、主数据或 FILE，不产生业务回执。
+
+基于 `507ef75cd45122e645192aa2e3cad980f6051830` 接续 DEV-2。R1 自 2026-12-04 15:04:43 UTC 起算，停模线为 17:04:43 UTC。构建、隔离实例和临时快照均在 R1 原件目录的 `work/`。
+
+| 行字段 | Main Owner 与读取依据 | R1 规则 |
+| --- | --- | --- |
+| Base | BP Workspace 与 M_Base。共用 `ObservePriceBaseAsync`、`BasesAsync`，核对当前主体可读的租户、法人、Base 与版本。 | 保留原入口范围门和最终版本复核。 |
+| 客户 | BP Workspace 和 BP Identity，`ObservePriceCustomerAsync` 复用 `VisibleAsync` 与准确原身份。 | 每个客户码核对当前读权、法人、Base 和 Active，未证报 `MASTER_UNPROVEN`。 |
+| 销售担当 | Main ERP `M_Staff`，复用 `MasterDataService.GetStaffsAsync` 的未删除主档查询。 | 代码须同时匹配 Profile、当前租户和准确 Base。以原 ID、行版本和投影摘要记录来源。 |
+| 楞型 | Main ERP `M_GenericCode / M067`，`EstimateCalcService.CalculateAsync` 和 MES 已消费该码组。 | 当前租户的 M067 在册代码与 Profile 相交。其他码组、他租户、停用或无原件逐字段拒绝。 |
+| 面纸、芯纸、背纸 | WP04-33 经营产品／物料身份，`CommercialProductIdentityReader.ReadOwnedAsync` 在 Main 事务读取。 | 逐项核对授权、准确引用、物料业务键及 `APPROVED` 或 `TRANSFERRED` 的当前版本。单项未证归到使用该码的行。 |
+| 面层、芯层、背层印刷 | Main ERP `M_GenericCode / M014`，`MasterDataService.GetGenericCodesAsync` 与 EST 选项已消费。 | 当前租户的 M014 在册代码与 Profile 相交。停用或未证逐字段拒绝。 |
+| 面层、芯层、背层压纹 | Main 的 EST 页面为文本输入。通用主档的字段说明提到压纹，现行产品和版模读取也可含压纹业务字段。总控指定的 Main 基线没有已交付的专用码组或准确压纹 Owner 映射。 | 三个字段的非空码均为 `MASTER_UNPROVEN`，包括 Profile 列表成员。 |
+
+担当、楞型、印刷和纸料的现行读取提供当前状态。R1 使用 `Sys_Tenants.TimeZoneId` 的明确登记核对请求日期是否为观察时的本地业务日。历史或未来业务日、缺时区或无效时区均缺乏相应的日期证据，该日的相关代码逐字段拒绝。业务日仍取自原请求。担当与字典的实际原件引用只加入使用过的预检依赖向量，原件投影仅包含租户、Base 或码组及代码，不带人员姓名或账号。
+
+| 原 AC 剩余出口 | 尚缺交付或采用 | 依赖边 |
+| --- | --- | --- |
+| AC-P04 压纹 F/C/B，文件和手工整行 `READY` | Main ERP 主数据提供者需交付准确压纹码、适用范围和业务日生效的只读原件。现有台账无该提供者专卡，建议总控为 Main ERP 配置提供者补卡。 | 沿 `WP04-04 → WP04-05 → WP04-06 → WP14-03`，由验收卡使用准确来源重跑两条入口。 |
+| AC-P04 担当、楞型、纸料、印刷的非当前日期 | Main ERP 主数据提供者补齐原代码在所请求日期有效的 Owner 事实。现场真实配置和非当前日期的正例均待该证据。 | `WP04-04 → WP14-03` 的实际采用验证，沿 `WP04-05 → WP04-06` 核对价格和 EST 的准确效期。 |
+| AC-P05 `REPLACE` 原头与不同背纸 `CREATE` | 依赖上两项适用的 Owner 原件。R1 已覆盖完整键差异、逐行取证与旧账观察。 | `WP04-04 → WP04-05` 再核对准确旧头，`WP04-04 → WP14-03` 核对实际采用。 |
+
+前端沿用现有 `MASTER_UNPROVEN` 中文文案、i18n 路径和逐行字段标签。本轮改动限于后端及交付证据。
+
+### R1 定向验证
+
+.NET SDK 10.0.404 Release，单 MSBuild 节点、单 VSTest 进程。隔离 PostgreSQL 18.6 仅监听回环 55471。价格文件和手工使用实际 Program，监听回环 55472。数据为模拟原件。R1 验证未安排仓库全量。
+
+| 验证 | 结果及原件 |
+| --- | --- |
+| B1 红测 | 旧实现复现一项预期失败，文件和手工两条路径均未对 Profile 内无原件的楞型报 `MASTER_UNPROVEN`。TRX SHA-256 `131d7c576712cc79d50be75ffda70e932e7886f9474416f71649381197927cf1`。[TRX](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/red.trx>) |
+| R1 后端定向 | 6 通过，0 失败，0 跳过。含真实 PostgreSQL 文件和手工主用例、旧价格列表、三项工作簿及价表审计。TRX SHA-256 `855fab289c311060debee1c9a5dcd458e80c0da5b18d8ffdb048d762f769541a`。[TRX](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/targeted-final.trx>) |
+| 权限反射及收据路由 | 75 项执行，64 通过，11 项与 `054094e2` 首轮主线 TRX 错误摘要逐项一致，0 跳过。TRX SHA-256 `f9908275591867b216fe9c43487e6a6887b22fddf191a651747734b475e6dbde`。[TRX](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/reflection.trx>) · [同基线 TRX](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/baseline.trx>) |
+| 旧价格列表 | R1 与 `054094e2` 的 HTTP 200 及响应正文共 39 字节逐字节一致，SHA-256 `02b96659b87e3b35869b1faceae41157ea6d9f5cb2c2018bc8cc9583287b3597`。 |
+
+B1 绿测中，实际 Owner 已证的字段通过核验。文件与手工控制行仅三层压纹报错，完整键仍按不同背纸区分，状态为 `INVALID`。未证楞型行在两条入口均有明确字段错误，另一行的金额及纸料错误仍返回。手工额外覆盖错码组、跨租户、跨 Base、停用、Profile 大小写及非当前日期。两张价表计数、旧价和旧行版本复核保持一致。
+
+最终受测候选树为 `c8855b18ee2c62b92ee407a1d7fb88b60c91c270`。交付提交补齐本报告中的验证记录。流程检查退出码 0，当前 Main 与候选的工作流路径无差异，DEV-1 在途修改与候选交付路径无交集。[工作流检查](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/workflows.log>) · [互斥核对](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/resource-overlap.json>)
+
+### A1 归属
+
+`Operations_actual_Program_login_csrf_current_owner_and_transport_contracts` 在 `054094e2` 与 R1 候选各执行一次。两端同用 PostgreSQL 18.6、回环 55471 和 HTTP 回环 55473。仅两份测试快照将 HTTP 夹具默认动态端口定为 55473。两端均为 1 执行、0 通过、1 失败，实际响应 `409 LOCATION_CONTROL_UNAVAILABLE`。归属 `PRE_EXISTING`，按总控裁定归 MAIN-HEALTH 的 Location 控制同族。
+
+| 源码 | TRX SHA-256 |
+| --- | --- |
+| Main `054094e2` | `6dc5b4acca231953e5f6f557787e4e476f6e9b9d14729c3b5cf1ade33e3acc7b`。[基线 TRX](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/a1-baseline.trx>) |
+| R1 候选 | `87f9348bc4e7bc16d82728d942e801774d86b592fa7d3e42bfb89254d3b7db34`。[候选 TRX](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/a1-candidate.trx>) |
+
+2026-12-04 15:32 UTC 核对本轮运行。隔离 PostgreSQL 和 HTTP 已结束，55471–55479 无监听且无本卡残留进程。自动执行审查拒绝递归删除已核实的 D 盘临时 `work/`，构建与快照目录保留在原位置。提交保留在 `codex/wp04-04`，远端候选仍为 `507ef75cd`，DEV-2 仍登记本卡，交总控复核。[运行收尾](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/runtime-closeout.json>) · [A1 与反射对照](<D:/CP6-test-artifacts/WP04-04/exec-r1-20261204T150443Z/comparisons.json>)
+
+### R1 自查表
+
+| 项 | 自查证据 |
+| --- | --- |
+| A1 | `SheetPricePreflightPostgreSqlTests.cs:276` 的 WP0404 HTTP 用例比较 FILE 缺失和撤读的 404 同体，并逐行检查跨租户、跨 Base、停用和无原件的主数据。 |
+| A2 | N/A。本轮输出预检观察，无原键结果查询。 |
+| A3 | `MasterDataService.cs:19` 共用担当和通用码的原查询，`SheetPriceProfileCatalogV1.cs:124` 共用 WP04-33 准确 Owner 读取。 |
+| A4 | `SheetUnitPriceController.cs:22` 三条原导入权限路由。反射通过情况及主线同指纹见本轮验证。 |
+| B1 | `SheetPriceLegacyObservationTests.cs:11` 按原路由回读，和首轮主线状态与正文原件逐字节比较。 |
+| B2 | N/A。本轮核验仅发生在三个预检入口的读事务内，旧写入口使用既有封闭 DTO。 |
+| B3 | N/A。本轮调整原 AC-P04 的预检 Owner 证据。传统主档查询共用相同过滤条件与顺序。 |
+| C1 | `SheetPricePreflightV1.cs:163` 按 GUID 值归一手工行键，WP0404 HTTP 用例发送大写行键补充并核对后续逐行结果。 |
+| C2 | `SheetPriceMasterEvidenceV1.cs:29` 延续价格 Profile 的精确代码比较，区分 PostgreSQL 原主档排序规则与 Profile 字符串语义。 |
+| C3 | `SheetPricePreflightPostgreSqlTests.cs:186` 大写手工行键与同文件的 Profile 大小写不符楞型用例。 |
+| D1、D2、D3、D4 | N/A。本轮使用已有表、现有事务与读围栏。 |
+| E1、E2、E4 | N/A。本轮只改后端观察路径。恢复、重试与草稿入口属于既有前端或后续提交卡。 |
+| E3 | `SheetPricePreflightPanel.vue:222` 的既有代次、范围和身份门。复用首轮 `SheetPricePreflightPanel.spec.ts`。 |
+| E5 | `SheetPricePreflightPanel.vue:308` 已从 i18n 路径显示 `MASTER_UNPROVEN`，行预检拒绝直接显示字段及原因。 |
+| E6 | `sheetPriceObservation.ts:5` 的双侧 `Object.hasOwn` 与必需值检查。复用首轮 `sheetPriceObservation.spec.ts`，覆盖两侧同缺和单侧缺失。 |
+| F1 | `SheetPricePreflightV1.cs:100` 的共享 Owner 读事务，`OperationsOwnerV1.cs:342` 的价格主档读围栏。WP0404 HTTP 用例核对两张价表和旧行版本。 |
+| F2 | N/A。本轮为只读观察，提交及未知结果恢复见 WP04-05。 |
+| F3 | N/A。本轮无批次写入，WP0404 HTTP 用例保留不同错误行并核对零价格写入。 |
+| G1 | 本报告两张剩余出口表。逐项核对 `task-definitions.json` 的六条出边及 WP04-05、WP04-06 接续关系。 |
+| G2 | WP0404 HTTP 用例用实际 Main 事务消费 BP、FILE、物料、担当和 M067/M014 Owner。真实压纹和完整 READY 由依赖边接续。 |
 
 ## 剩余出口依赖边
 
@@ -150,15 +229,15 @@ P09 `/api/main/v1/sheet-prices/metadata-selections`，P01 `/api/main/v1/sheet-pr
 
 测试使用 .NET SDK 10.0.404 Release、单 MSBuild 节点及单 VSTest 进程。隔离 PostgreSQL 18 监听 `127.0.0.1:55471`，实际 HTTP 主机使用 `127.0.0.1:55472`。构建和数据库均位于本卡 C 盘临时根。Vue 依赖安装记录的 426 个包与锁文件版本一致。测试与构建按顺序运行，终端只读取计数、错误指纹与必要摘要。
 
-全量源码为 `fd5e4de954b803f5b23d4d6e34011e5b480088a8`，树 `5a6d9ffa3290688236d920803aee1ccacd0b8ff8`。首次启动中发现筛选器包含 SQL Server 历史静态组，测试宿主启动前停止了本卡构建并纠正筛选器。最终全量只执行了一次，未运行 SQL Server 组或 OrderPriceCorrection 慢用例。[最终筛选器](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/final.filter.txt>)
+首轮后端受影响集为 51 项（40 通过 / 11 主线同指纹），源码 `fd5e4de954b803f5b23d4d6e34011e5b480088a8`，树 `5a6d9ffa3290688236d920803aee1ccacd0b8ff8`。首次启动中发现筛选器包含 SQL Server 历史静态组，测试宿主启动前停止了本卡构建并纠正筛选器。最终受影响集执行一次，未运行 SQL Server 组或 OrderPriceCorrection 慢用例。[最终筛选器](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/final.filter.txt>)
 
-全量后集中复核修正首 sheet 和共享字符串类型声明，合并同次预检的币种、UOM、FILE 父修订读锁请求，原 UOM 数量比较保留大整数和小数精度。复验覆盖受影响的工作簿、两条 HTTP、FILE、产品、UOM 和币种用例。前端源码与全量受验树一致。
+受影响集执行后集中复核修正首 sheet 和共享字符串类型声明，合并同次预检的币种、UOM、FILE 父修订读锁请求，原 UOM 数量比较保留大整数和小数精度。复验覆盖受影响的工作簿、两条 HTTP、FILE、产品、UOM 和币种用例。前端源码与首轮 Vitest 全量受验树一致。
 
-修正后受测源码为 `25ca74161f553a34b1ceb8f0840b0e8fa78f067b`，树 `81adc5ecbf1d58b5c17380842d1da90dd2a4c8bb`。定向验证锁定暂存树，修正提交的树逐字相同。后续报告提交仅补充证据。[受测源码登记](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/verified-source.json>) · [源码清单](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/changed-files.txt>) · [完整差异统计](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/diff-stat.txt>)
+修正后受测源码为 `25ca74161f553a34b1ceb8f0840b0e8fa78f067b`，树 `81adc5ecbf1d58b5c17380842d1da90dd2a4c8bb`。定向复验锁定暂存树，修正提交的树逐字相同。`retest.result.json` 的 source 字段沿用了 `fd5e4de95`，以 `retest.tree.txt` 和 `25ca74161` 的一致树值判定实际受测源码。后续报告提交仅补充证据。[受测源码登记](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/verified-source.json>) · [复验树](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/retest.tree.txt>) · [源码清单](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/changed-files.txt>) · [完整差异统计](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/diff-stat.txt>)
 
 | 验证 | 结果 | 证据 |
 | --- | --- | --- |
-| .NET 全量 | 40 通过，11 权限反射失败，0 跳过 | TRX SHA-256 `582612abc84952536b0f90ab07059909a03781e1a7509ac1efc1230fd16cb28c`。[TRX](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/final.trx>) |
+| 后端受影响集 51 项 | 40 通过，11 项主线同指纹，0 跳过 | TRX SHA-256 `582612abc84952536b0f90ab07059909a03781e1a7509ac1efc1230fd16cb28c`。[TRX](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/final.trx>) |
 | 修正后 .NET 定向复验 | 10 通过，0 失败，0 跳过 | TRX SHA-256 `2c6104fe93dce246dd5037ee1771eabed877962fcfab3c4f8dc0786d685dcd1b`。[TRX](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/retest.trx>) |
 | Vitest 全量 | 4,008 通过，3 个失败断言，0 跳过；另有 `StockQcOwner.spec.ts` 收集失败。新增 5 项全通过。 | SHA-256 `90f5bc70aaecbb8f5acfe048bf0171e817a41d4409456fadc336b1fb900c5eaf`。[JSON 原件](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/web-final.vitest.json>) |
 | `vue-tsc --build --force`、Vite | 两项退出码均为 0 | [执行结果](<D:/CP6-test-artifacts/WP04-04/exec-20261204T133113Z/web-final.result.json>) |
@@ -188,4 +267,4 @@ P09 `/api/main/v1/sheet-prices/metadata-selections`，P01 `/api/main/v1/sheet-pr
 
 `codex/wp04-04` 的候选保存在固定 DEV-2 工作区，由总控独立复核。无迁移、Actions、发包、部署、PR 或席位释放。本卡未改原任务定义和状态台账。
 
-本卡临时 C 盘目录已回收，保留 DEV-2 原依赖缓存。自官方登记至本次回执取证共 **3831 秒**，在 10,800 秒停模型线内。原始测试结果、对照和执行脚本均留在卡片的证据目录。
+首轮临时 C 盘目录已回收，保留 DEV-2 原依赖缓存。登记至 14:32:59 UTC 首轮取证为 **3831 秒**，至派发退出约 **3896 秒**。原始测试结果、对照和执行脚本均留在卡片的证据目录。

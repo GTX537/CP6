@@ -34,7 +34,8 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
-    internal sealed record Profile(SheetPriceProfileDefinitionV1 Definition, SheetPriceProfileSnapshotV1 Snapshot);
+    internal sealed record Profile(SheetPriceProfileDefinitionV1 Definition, SheetPriceProfileSnapshotV1 Snapshot,
+        IReadOnlySet<string> VerifiedPapers);
     internal sealed record Result(Profile[] Profiles, SheetPriceIssueV1[] Issues, SheetPriceSourceV1? FilePolicy,
         SheetPriceWorkbookLimitsV1? Limits);
     private sealed record FileBudget(string Revision, int MaxParts, long MaxExpandedBytes, int MaxSheets,
@@ -133,8 +134,18 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             sources.Add(new(reference.Owner, reference.Id.ToString("D"), reference.Version, reference.Digest, original.OriginalJson));
             return original;
         }
+        var verifiedPapers = new HashSet<string>(StringComparer.Ordinal);
         foreach (var paper in definition.Papers)
-            if ((await Product(paper.Value)).MaterialKey.ItemCode != paper.Key) throw Unproven();
+        {
+            try
+            {
+                if ((await Product(paper.Value)).MaterialKey.ItemCode == paper.Key) verifiedPapers.Add(paper.Key);
+            }
+            catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404 or 412 or 422)
+            {
+                // 仅引用这项原料的行缺证，保留可验证的其余政策与来源。
+            }
+        }
         var choices = new List<SheetPriceProductChoiceV1>();
         foreach (var binding in definition.ProductBindings)
         {
@@ -170,7 +181,7 @@ internal sealed class SheetPriceProfileCatalogV1(CP6Context db, IConfiguration c
             output, new(definition.ProductMode, orderedChoices, definition.CompositionReason, PolicyRef("PRODUCT")), quantity,
             window, zero, sources.Distinct().OrderBy(x => x.Owner, StringComparer.Ordinal)
                 .ThenBy(x => x.Id, StringComparer.Ordinal).ThenBy(x => x.Version, StringComparer.Ordinal).ToArray());
-        return new(definition, snapshot);
+        return new(definition, snapshot, verifiedPapers);
     }
 
     private static void Validate(SheetPriceProfileDefinitionV1 profile, DateOnly date)

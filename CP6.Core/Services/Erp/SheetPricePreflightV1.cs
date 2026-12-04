@@ -167,11 +167,15 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
             else if (!supplements.TryAdd(rowKey, item!)) repeatedSupplements.Add(rowKey);
         }
 
+        var masters = profile is null || inputs.Length == 0
+            ? SheetPriceMasterEvidenceV1.Unproven
+            : await SheetPriceMasterEvidenceV1.ReadAsync(db, profile.Definition, request.BaseDate, clock.GetUtcNow(), ct);
+        var masterSources = new HashSet<SheetPriceSourceV1>();
         var customers = new Dictionary<string, BusinessPartnerIdentityRefV1?>(StringComparer.Ordinal);
         var rows = new List<SheetPricePreviewRowV1>();
         foreach (var input in inputs)
         {
-            var (key, price, rowIssues) = ValidateRow(input, scope, request.BaseDate, profile?.Definition);
+            var (key, price, rowIssues) = ValidateRow(input, scope, request.BaseDate, profile, masters, masterSources);
             void Add(string field, string code) => rowIssues.Add(new(field, code, input.Key, input.Line));
             if (repeatedRows.Contains(input.Key)) Add("rowId", "MANUAL_ROW_ID_DUPLICATE");
             var supplement = supplements.GetValueOrDefault(input.Key);
@@ -216,14 +220,15 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
             return row with { Classification = "REPLACE", ExpectedPriceHead = new(head.Id, Convert.ToBase64String(head.Version),
                 PriceText(head.Price)), MetadataComparison = "UNKNOWN_TO_KNOWN" };
         }).ToArray();
-        return Finish(request, scope, metadata, profile?.Snapshot, file, reason, output, issues);
+        return Finish(request, scope, metadata, profile?.Snapshot, file, reason, output, issues, masterSources);
     }
 
     private static SheetPricePreviewRowV1 RowIssue(SheetPricePreviewRowV1 row, string path, string code)
         => row with { Issues = [..row.Issues, new(path, code, row.RowKey, row.SourceLine)] };
 
     private static (SheetPriceKeyV1? Key, string? Price, List<SheetPriceIssueV1> Issues) ValidateRow(InputRow row,
-        SheetPriceScopeV1 scope, DateOnly date, SheetPriceProfileDefinitionV1? profile)
+        SheetPriceScopeV1 scope, DateOnly date, Profile? profile, SheetPriceMasterEvidenceV1 masters,
+        HashSet<SheetPriceSourceV1> masterSources)
     {
         var issues = new List<SheetPriceIssueV1>();
         void Add(int index, string code) => issues.Add(new(CellPaths[index], code, row.Key, row.Line));
@@ -236,16 +241,17 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
             if (string.IsNullOrWhiteSpace(text)) { Add(i, "FIELD_REQUIRED"); continue; }
             if (!Code(text, i == 2 ? 4 : 20)) { Add(i, "FIELD_FORMAT_INVALID"); continue; }
             valid[i] = true;
-            if (profile is null || i == 1) continue;
-            var known = i switch
+            if (i == 1) continue;
+            var original = i switch
             {
-                0 => profile.SalesStaff.Contains(text, StringComparer.Ordinal),
-                2 => profile.Flutes.Contains(text, StringComparer.Ordinal),
-                3 or 6 or 9 => profile.Papers.ContainsKey(text),
-                4 or 7 or 10 => profile.PrintCodes.Contains(text, StringComparer.Ordinal),
-                _ => profile.EmbossCodes.Contains(text, StringComparer.Ordinal)
+                0 => masters.Staff.GetValueOrDefault(text),
+                2 => masters.Flutes.GetValueOrDefault(text),
+                4 or 7 or 10 => masters.Prints.GetValueOrDefault(text),
+                _ => null
             };
-            if (!known) Add(i, "MASTER_UNPROVEN");
+            if (original is not null) masterSources.Add(original);
+            else if (!(i is 3 or 6 or 9 && masters.BusinessDateProven && profile?.VerifiedPapers.Contains(text) == true))
+                Add(i, "MASTER_UNPROVEN");
         }
         string? price = null;
         if (row.Formulas.Contains(12)) Add(12, "FORMULA_FORBIDDEN");
@@ -275,7 +281,8 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
         List<SheetPriceIssueV1> issues) => Finish(request, scope, metadata, null, null, null, [], issues);
 
     private SheetPricePreviewReadV1 Finish(SheetPriceContextRequestV1 request, SheetPriceScopeV1 scope, SheetPriceMetadataReadV1 metadata,
-        SheetPriceProfileSnapshotV1? profile, SheetPriceFileSourceV1? file, string? reason, SheetPricePreviewRowV1[] rows, List<SheetPriceIssueV1> issues)
+        SheetPriceProfileSnapshotV1? profile, SheetPriceFileSourceV1? file, string? reason, SheetPricePreviewRowV1[] rows,
+        List<SheetPriceIssueV1> issues, HashSet<SheetPriceSourceV1>? masterSources = null)
     {
         var id = Guid.NewGuid();
         var now = clock.GetUtcNow();
@@ -290,8 +297,10 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
                 profile.Currency.PolicySourceRef, profile.MeasureUnit.UnitSourceRef, profile.OutputUnitPolicy.PolicySourceRef!,
                 profile.ProductPolicy.PolicySourceRef, row.ProductReference, profile.QuantityPolicy.PolicySourceRef!, request.BaseDate,
                 profile.WindowPolicy.FixedEnd, profile.WindowPolicy.PolicySourceRef!, profile.ZeroPolicy.PolicySourceRef!, row.ZeroReason)).ToArray();
-        var supplement = new SheetPriceSupplementSnapshotV1(context, profile, profile?.ProfileControlRevision,
-            profile?.DependencyHeadVector ?? [], resolved);
+        var dependencies = (profile?.DependencyHeadVector ?? []).Concat(masterSources ?? [])
+            .OrderBy(x => x.Owner, StringComparer.Ordinal).ThenBy(x => x.Id, StringComparer.Ordinal)
+            .ThenBy(x => x.Version, StringComparer.Ordinal).ToArray();
+        var supplement = new SheetPriceSupplementSnapshotV1(context, profile, profile?.ProfileControlRevision, dependencies, resolved);
         var digest = Hash("ERPPRICE_PREVIEW", new { previewId = id, scope, request.BaseDate, request.FormatVersion, status,
             supplementSnapshot = supplement, file, manualReason = reason, rows, issues = all, metadata.ExpiresAt });
         return new(id, digest, scope, request.BaseDate, request.FormatVersion, status, supplement, file, reason, rows, all, metadata.ExpiresAt, now);

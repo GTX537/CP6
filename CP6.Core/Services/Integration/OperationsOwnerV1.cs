@@ -348,7 +348,8 @@ public sealed partial class OperationsOwnerV1
             FinCost when write=>["WorkCenter","ProcessCostRate","CostSheet","CostSheetLine","FinSequence"],
             WorkCenter or ProcessCostRate or FinCost=>["WorkCenter","ProcessCostRate"],Rma=>["RmaHeader","RmaDetail"],Replenish=>["ReplenishOrder"],Mobile=>["MobileTask","MobileTaskEvent","MobileTaskScanLog","TaskCommandReceipt"],_=>[] };
         string[] Names(IEnumerable<string> entities)=>entities.Select(Name).Distinct().Order(StringComparer.Ordinal).ToArray();
+        string[] priceMasters = resource == SheetPricePreflightV1.Resource ? ["MasterStaff"] : [];
         return (Names(BusinessTables.Concat(additional)),
-            Names(["WmsRoleScope","Location","Warehouse","OutboundRoutingRule","ProductProcess","ProductMaterial","ProductMaster","MasterGenericCode","DefectCategory","InspectionTemplate"]));
+            Names(["WmsRoleScope","Location","Warehouse","OutboundRoutingRule","ProductProcess","ProductMaterial","ProductMaster","MasterGenericCode","DefectCategory","InspectionTemplate", ..priceMasters]));
     }
 }

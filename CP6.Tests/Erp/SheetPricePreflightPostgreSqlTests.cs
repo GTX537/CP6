@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Pub;
@@ -46,14 +47,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             codes.Add(paper.MaterialKey.ItemCode);
             paperSources.Add(paper.MaterialKey.ItemCode, paper.Reference);
         }
-        var day = new DateOnly(2026, 11, 27);
+        paperSources.Add("NO-PAPER", product.Reference);
+        await h.Db.Sys_Tenants.Where(x => x.Id == h.Tenant).ExecuteUpdateAsync(
+            update => update.SetProperty(x => x.TimeZoneId, "UTC"));
+        h.Db.MasterStaffs.AddRange(
+            new() { StaffCd = "STA", StaffName = "模拟担当", BaseCd = "BPA" },
+            new() { StaffCd = "OUT", StaffName = "模拟其他据点担当", BaseCd = "OTHER" });
+        h.Db.MasterGenericCodes.AddRange(
+            new() { GroupCode = "M067", Code = "A", Name = "模拟有效楞型" },
+            new() { GroupCode = "M067", Code = "B", Name = "模拟未列入 Profile 的楞型" },
+            new() { GroupCode = "M067", Code = "Y", Name = "模拟大小写不符的楞型" },
+            new() { GroupCode = "M014", Code = "P", Name = "模拟有效印刷" },
+            new() { GroupCode = "M014", Code = "OLD", Name = "模拟已停用印刷", IsDeleted = true },
+            new() { GroupCode = "SheetFlute", Code = "WG", Name = "模拟其他码组" });
+        await h.Db.SaveChangesAsync();
+        var otherTenant = Guid.NewGuid();
+        await using (var foreign = server.Context(new TenantContext { CurrentTenantId = otherTenant }))
+        {
+            foreign.Sys_Tenants.Add(new() { Id = otherTenant, TenantCode = otherTenant.ToString("N"), TenantName = "模拟其他租户" });
+            foreign.MasterGenericCodes.Add(new() { GroupCode = "M067", Code = "XT", Name = "模拟其他租户楞型" });
+            await foreign.SaveChangesAsync();
+        }
+        var day = DateOnly.FromDateTime(DateTime.UtcNow);
         var context = new SheetPriceContextRequestV1("PRICE-L", "BPA", day, SheetPriceImportDiv.Standard, "PRICE-13-XLSX-1");
         var definition = new SheetPriceProfileDefinitionV1("SIMULATED-PRICE-PROFILE", "1", "1",
             new(h.Tenant, context.LegalEntityKey, context.BaseCd, context.ImportDiv), day.AddDays(-1), null, [context.FormatVersion],
             curr.Reference, curr.Reference, unit.Reference, new("EXACT", unit.Reference, null), "SPECIFIC_PRODUCT",
             [new(product.Reference, binding.Version, curr.Reference)], null,
             new("BOUNDED", unit.Reference, [new("1", "12345678901234.0001"), new("12345678901234.0001", null)], "模拟数量政策"),
-            new("BASE_DATE", "FIXED_END", day.AddDays(5)), new(true), paperSources, ["STA"], ["A"], ["P"], ["E"]);
+            new("BASE_DATE", "FIXED_END", day.AddDays(5)), new(true), paperSources, ["STA", "OUT"], ["A", "ZZ", "XT", "WG", "y"], ["P", "OLD"], ["E"]);
         string[] Cells(string back, string price) => ["STA", customerCode, "A", codes[0], "P", "E", codes[1], "P", "E", back, "P", "E", price];
         var first = Cells(codes[2], "8.7500");
         var second = Cells(codes[3], "0");
@@ -66,6 +88,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var wrongHeader = (string[])SheetUnitPriceService.RequiredColumns.Clone();
         (wrongHeader[0], wrongHeader[1]) = (wrongHeader[1], wrongHeader[0]);
         var headerBytes = SheetPriceWorkbookTests.CreateWorkbook(rows: [wrongHeader, first, second]);
+        var ownerMissing = (string[])first.Clone();
+        ownerMissing[2] = "ZZ";
+        var amountInvalid = (string[])second.Clone();
+        amountInvalid[6] = "NO-PAPER";
+        amountInvalid[12] = "-1";
+        var ownerMissingBytes = SheetPriceWorkbookTests.CreateWorkbook(
+            rows: [SheetUnitPriceService.RequiredColumns, ownerMissing, amountInvalid]);
         var root = Path.Combine(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT")!, "wp04-04-files", Guid.NewGuid().ToString("N"));
         var fileOwner = ContentOwner(h, new LocalFileStore(root), new ContentInspector());
         var fileInput = await ContentInput(h, bytes);
@@ -75,7 +104,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             (Input: fileInput with { OperationId = Guid.NewGuid(), FileId = Guid.NewGuid(), FileName = "price-invalid.xlsx",
                 ByteLength = invalidBytes.Length, Digest = FileContentBytesV1.Digest(invalidBytes) }, Bytes: invalidBytes),
             (Input: fileInput with { OperationId = Guid.NewGuid(), FileId = Guid.NewGuid(), FileName = "price-header.xlsx",
-                ByteLength = headerBytes.Length, Digest = FileContentBytesV1.Digest(headerBytes) }, Bytes: headerBytes)
+                ByteLength = headerBytes.Length, Digest = FileContentBytesV1.Digest(headerBytes) }, Bytes: headerBytes),
+            (Input: fileInput with { OperationId = Guid.NewGuid(), FileId = Guid.NewGuid(), FileName = "price-owner-missing.xlsx",
+                ByteLength = ownerMissingBytes.Length, Digest = FileContentBytesV1.Digest(ownerMissingBytes) }, Bytes: ownerMissingBytes)
         };
         foreach (var original in originals) await fileOwner.UploadAsync(original.Input, new MemoryStream(original.Bytes));
 
@@ -135,27 +166,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             [new("L:17", product.Reference, null), new("L:18", product.Reference, "模拟已批准零价")]);
         using var importedResponse = await Upload(originals[0].Input.FileName, bytes, selection);
         var imported = await ReadPrice<SheetPricePreviewReadV1>(importedResponse);
-        Assert.Equal("READY", imported.Status);
+        Assert.Equal("INVALID", imported.Status);
         Assert.Equal("价格原件", imported.File!.SheetName);
         Assert.Equal(originals[0].Input.FileId, imported.File.Reference.Id);
         Assert.Equal(originals[0].Input.Digest, imported.File.Reference.Digest);
-        Assert.Equal(new[] { "REPLACE", "CREATE" }, imported.Rows.Select(x => x.Classification));
         Assert.NotEqual(imported.Rows[0].FullKey, imported.Rows[1].FullKey);
-        Assert.Equal(legacy.Id, imported.Rows[0].ExpectedPriceHead!.Id);
-        Assert.Equal("UNKNOWN_TO_KNOWN", imported.Rows[0].MetadataComparison);
+        Assert.All(imported.Rows, AssertOnlyUnprovenEmboss);
         var snapshot = imported.SupplementSnapshot;
         Assert.Equal(profile.ProfileRef, snapshot.ProfileSnapshot!.ProfileRef);
         Assert.Equal(metadata.ContextDigest, snapshot.MetadataContext.ContextDigest);
         Assert.Equal(profile.ProfileControlRevision, snapshot.ProfileControlRevision);
-        Assert.Equal(2, snapshot.ResolvedRows.Length);
-        Assert.All(snapshot.ResolvedRows, row =>
-        {
-            Assert.Equal(curr.Reference, row.CurrencyPolicyRef);
-            Assert.Equal(unit.Reference, row.MeasureUnitSourceRef);
-            Assert.Equal(day, row.ValidFrom);
-            Assert.Equal(day.AddDays(5), row.ValidTo);
-            Assert.Equal(product.Reference, row.ProductReference);
-        });
+        Assert.Empty(snapshot.ResolvedRows);
+        Assert.Equal(3, snapshot.DependencyHeadVector.Count(x => x.Owner is "Main.Erp.M_Staff" or "Main.Erp.M_GenericCode"));
+        Assert.Contains(snapshot.DependencyHeadVector, x => x.Owner == product.Reference.Owner && x.Digest == product.Reference.Digest);
 
         SheetPriceManualRowV1 Manual(string[] row) => new(Guid.NewGuid(), row[0], row[1], row[2], row[3], row[4], row[5],
             row[6], row[7], row[8], row[9], row[10], row[11], row[12]);
@@ -166,8 +189,54 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var manualRequest = new SheetPriceManualRequestV1(context.LegalEntityKey, context.BaseCd, context.BaseDate, context.ImportDiv,
             context.FormatVersion, "模拟人工输入", manualSelection, manual);
         var entered = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest);
-        Assert.Equal("READY", entered.Status);
+        Assert.Equal("INVALID", entered.Status);
+        Assert.All(entered.Rows, AssertOnlyUnprovenEmboss);
         Assert.Equal(imported.Rows.Select(x => x.FullKey!.PaperCdB).Order(), entered.Rows.Select(x => x.FullKey!.PaperCdB).Order());
+
+        using var ownerMissingFileResponse = await Upload(originals[3].Input.FileName, ownerMissingBytes, selection);
+        var ownerMissingFile = await ReadPrice<SheetPricePreviewReadV1>(ownerMissingFileResponse);
+        var ownerMissingManual = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest with
+        {
+            Rows = [manual[0] with { SheetFlute = "ZZ" }, manual[1] with
+                { SalesStaffCd = "OUT", PaperCdC = "NO-PAPER", PrintCdB = "OLD", UnitPrice = "-1" }]
+        });
+        var missingManualRow = "M:" + manual[0].RowId.ToString("D");
+        bool MissingFlute(SheetPricePreviewReadV1 preview, string rowKey) => preview.Issues.Any(
+            issue => issue.RowKey == rowKey && issue.Path == "sheetFlute" && issue.Code == "MASTER_UNPROVEN");
+        var missingInFile = MissingFlute(ownerMissingFile, "L:17");
+        var missingInManual = MissingFlute(ownerMissingManual, missingManualRow);
+        Assert.True(missingInFile && missingInManual, $"缺少楞型 Owner 时须逐行拒绝。文件={missingInFile}，手工={missingInManual}");
+        Assert.Equal("INVALID", ownerMissingFile.Status);
+        Assert.Equal("INVALID", ownerMissingManual.Status);
+        Assert.Contains(ownerMissingFile.Issues, issue => issue.RowKey == "L:18" && issue.Code == "PRICE_AMOUNT_INVALID");
+        Assert.Contains(ownerMissingManual.Issues,
+            issue => issue.RowKey == "M:" + manual[1].RowId.ToString("D") && issue.Code == "PRICE_AMOUNT_INVALID");
+        Assert.Contains(ownerMissingFile.Issues, issue => issue.RowKey == "L:18" && issue.Path == "paperCdC" && issue.Code == "MASTER_UNPROVEN");
+        var otherManualRow = Assert.Single(ownerMissingManual.Rows, row => row.RowKey != missingManualRow);
+        foreach (var path in new[] { "salesStaffCd", "paperCdC", "printCdB" })
+            Assert.Contains(otherManualRow.Issues, issue => issue.Path == path && issue.Code == "MASTER_UNPROVEN");
+
+        var outOfScope = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest with
+        {
+            Rows = [manual[0] with { SheetFlute = "XT" }, manual[1] with { SheetFlute = "WG" },
+                Manual(first) with { SheetFlute = "B" }, Manual(first) with { SheetFlute = "Y" }]
+        });
+        Assert.All(outOfScope.Rows, row => Assert.Contains(row.Issues,
+            issue => issue.Path == "sheetFlute" && issue.Code == "MASTER_UNPROVEN"));
+
+        var previousDate = day.AddDays(-1);
+        var earlier = await Post<SheetPriceMetadataReadV1>("metadata-selections", context with { BaseDate = previousDate });
+        var earlierPreview = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest with
+        {
+            BaseDate = previousDate,
+            MetadataSelection = manualSelection with { ContextId = earlier.ContextId, ContextDigest = earlier.ContextDigest }
+        });
+        Assert.Equal("INVALID", earlierPreview.Status);
+        Assert.All(earlierPreview.Rows, row =>
+        {
+            foreach (var path in new[] { "salesStaffCd", "sheetFlute", "paperCdF", "printCdF" })
+                Assert.Contains(row.Issues, issue => issue.Path == path && issue.Code == "MASTER_UNPROVEN");
+        });
         var noProduct = await Post<SheetPricePreviewReadV1>("rows/preview", manualRequest with
         {
             MetadataSelection = manualSelection with { RowSupplements = [manualSelection.RowSupplements[0], new("M:" + manual[1].RowId.ToString("D"), null, null)] }
@@ -225,6 +294,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(0, await h.Db.SheetUnitPriceEstimates.CountAsync());
         Assert.Equal(priceVersion, await h.Db.SheetUnitPrices.Where(x => x.Id == legacy.Id).Select(x => x.RowVersion).SingleAsync());
         Assert.Equal(7.25m, await h.Db.SheetUnitPrices.Where(x => x.Id == legacy.Id).Select(x => x.UnitPrice).SingleAsync());
+    }
+
+    private static void AssertOnlyUnprovenEmboss(SheetPricePreviewRowV1 row)
+    {
+        Assert.NotNull(row.FullKey);
+        Assert.Null(row.ExpectedPriceHead);
+        Assert.Equal("ERROR", row.Classification);
+        Assert.Equal(new[] { "embossCdB", "embossCdC", "embossCdF" },
+            row.Issues.Select(issue => issue.Path).Order(StringComparer.Ordinal));
+        Assert.All(row.Issues, issue => Assert.Equal("MASTER_UNPROVEN", issue.Code));
     }
 
     private static async Task<T> ReadPrice<T>(HttpResponseMessage response)
