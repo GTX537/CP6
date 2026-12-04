@@ -19,6 +19,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class StockPostingLockCounter : DbCommandInterceptor
     {
         public int StockLockRequests { get; private set; }
+        public Dictionary<string, int> PostingLockRequests { get; } = new(StringComparer.Ordinal);
 
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
@@ -28,6 +29,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             {
                 StockLockRequests++;
+            }
+            if (command.Transaction != null)
+            {
+                foreach (Match match in Regex.Matches(command.CommandText,
+                    @"\bLOCK\s+TABLE\s+(?<tables>[^;]+?)\s+IN\s+[A-Z ]+\s+MODE\b",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                {
+                    foreach (var table in match.Groups["tables"].Value.Split(',', StringSplitOptions.TrimEntries))
+                    {
+                        if (table.StartsWith("cp6_stock_posting_v1.", StringComparison.Ordinal))
+                            PostingLockRequests[table] = PostingLockRequests.GetValueOrDefault(table) + 1;
+                    }
+                }
             }
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
         }
@@ -262,5 +276,100 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(before, lockCounter.StockLockRequests);
             await transaction.RollbackAsync();
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockPosting_savepoint_rollback_reacquires_each_missing_relation_lock_once()
+    {
+        var counter = new StockPostingLockCounter();
+        var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var db = server.ContextForDatabase(database, tenant, null, counter);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var postingTables = StockProfileRegistryV1.PostingTables;
+        const string outerPostingTable = "cp6_stock_posting_v1.results";
+        const string savepoint = "before_posting";
+
+        async Task AssertHeldRelations(int stock, int posting)
+        {
+            var modes = await db.Database.SqlQuery<string>($"""
+                SELECT l.mode AS "Value" FROM pg_catalog.pg_locks l
+                WHERE l.locktype='relation' AND l.pid=pg_backend_pid() AND l.granted
+                  AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+                  AND ((l.relation='public."T_Stock"'::regclass AND l.mode='ShareRowExclusiveLock')
+                    OR (l.relation=ANY(SELECT name::regclass FROM unnest({postingTables}) AS t(name))
+                      AND l.mode='RowExclusiveLock'))
+                """).ToArrayAsync();
+            Assert.Equal(stock, modes.Count(mode => mode == "ShareRowExclusiveLock"));
+            Assert.Equal(posting, modes.Count(mode => mode == "RowExclusiveLock"));
+        }
+
+        await transaction.CreateSavepointAsync(savepoint);
+        await StockProfileExecutorV1.HoldPostingSources(db, [10, 20], default);
+        await AssertHeldRelations(1, postingTables.Length);
+        Assert.Equal(1, counter.StockLockRequests);
+        Assert.All(postingTables, table => Assert.Equal(1, counter.PostingLockRequests[table]));
+
+        await transaction.RollbackToSavepointAsync(savepoint);
+        await AssertHeldRelations(0, 0);
+        await StockProfileExecutorV1.HoldPostingSources(db, [10, 20], default);
+        await AssertHeldRelations(1, postingTables.Length);
+        Assert.Equal(2, counter.StockLockRequests);
+        Assert.All(postingTables, table => Assert.Equal(2, counter.PostingLockRequests[table]));
+
+        await transaction.RollbackToSavepointAsync(savepoint);
+        // 外层先锁库存与一个过账关系，重入只请求其余过账关系。
+        await db.Database.ExecuteSqlRawAsync("""
+            LOCK TABLE public."T_Stock" IN SHARE ROW EXCLUSIVE MODE;
+            LOCK TABLE cp6_stock_posting_v1.results IN ROW EXCLUSIVE MODE
+            """);
+        await AssertHeldRelations(1, 1);
+        await StockProfileExecutorV1.HoldPostingSources(db, [10, 20], default);
+        await AssertHeldRelations(1, postingTables.Length);
+        Assert.Equal(3, counter.StockLockRequests);
+        Assert.All(postingTables, table => Assert.Equal(3, counter.PostingLockRequests[table]));
+
+        await StockProfileExecutorV1.HoldPostingSources(db, [20], default);
+        Assert.Equal(3, counter.StockLockRequests);
+        Assert.Equal(3, counter.PostingLockRequests[outerPostingTable]);
+        Assert.All(postingTables, table => Assert.Equal(3, counter.PostingLockRequests[table]));
+        await transaction.RollbackAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockPosting_savepoint_rollback_discards_collected_keys_even_with_all_relations_held()
+    {
+        var counter = new StockPostingLockCounter();
+        var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var db = server.ContextForDatabase(database, tenant, null, counter);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db.Database.ExecuteSqlRawAsync("""LOCK TABLE public."T_Stock" IN SHARE ROW EXCLUSIVE MODE""");
+        var postingTables = string.Join(", ", StockProfileRegistryV1.PostingTables);
+        await db.Database.ExecuteSqlRawAsync("LOCK TABLE " + postingTables + " IN ROW EXCLUSIVE MODE");
+        const string savepoint = "before_keys";
+
+        async Task<long[]> HeldKeys() => await db.Database.SqlQueryRaw<long>("""
+            SELECT (classid::bigint << 32) | objid::bigint AS "Value"
+            FROM pg_catalog.pg_locks
+            WHERE locktype='advisory' AND pid=pg_backend_pid() AND granted AND objsubid=1
+              AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+            ORDER BY 1
+            """).ToArrayAsync();
+
+        await transaction.CreateSavepointAsync(savepoint);
+        await StockProfileExecutorV1.HoldPostingSources(db, [long.MinValue, 20], default);
+        Assert.Equal(new long[] { long.MinValue, 20 }, await HeldKeys());
+        await transaction.RollbackToSavepointAsync(savepoint);
+        Assert.Empty(await HeldKeys());
+
+        await StockProfileExecutorV1.HoldPostingSources(db, [long.MinValue, 30], default);
+        Assert.Equal(new long[] { long.MinValue, 30 }, await HeldKeys());
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+            () => StockProfileExecutorV1.HoldPostingSources(db, [20], default));
+        Assert.Equal("LOCK_PLAN_UNPROVEN", error.Message);
+        Assert.Equal(1, counter.StockLockRequests);
+        Assert.All(StockProfileRegistryV1.PostingTables, table => Assert.Equal(1, counter.PostingLockRequests[table]));
+        await transaction.RollbackAsync();
     }
 }

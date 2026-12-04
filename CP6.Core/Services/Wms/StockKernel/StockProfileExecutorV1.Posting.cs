@@ -69,7 +69,14 @@ internal static partial class StockProfileSourceV1
 
 internal sealed partial class StockProfileExecutorV1
 {
-    private static readonly ConditionalWeakTable<IDbContextTransaction,HashSet<long>> PostingBatches=new();
+    private static readonly ConditionalWeakTable<IDbContextTransaction,PostingBatch> PostingBatches=new();
+
+    private sealed class PostingBatch
+    {
+        internal HashSet<long>? CollectedKeys { get; set; }
+    }
+
+    private sealed record PostingLock(string? RelationName,string Mode,long? SourceKey);
 
     internal sealed class PostingConflict(Exception cause) : Exception("STOCK_QUANTITY_TRANSACTION_ABORTED",cause);
 
@@ -89,30 +96,52 @@ internal sealed partial class StockProfileExecutorV1
     internal static async Task HoldPostingSources(CP6Context db,long[] keys,CancellationToken ct)
     {
         var outer=db.Database.CurrentTransaction ?? throw StockProfileRegistryV1.NativeRequired();
-        if (PostingBatches.TryGetValue(outer,out var collected))
+        var batch=PostingBatches.GetValue(outer,_=>new PostingBatch());
+        const string stockTable="public.\"T_Stock\"";
+        var postingTables=StockProfileRegistryV1.PostingTables;
+        var relations=postingTables.Prepend(stockTable).ToArray();
+
+        // 保存点回滚可能释放本批的关系锁与事务级来源锁，外层先取得的锁会保留。
+        var heldLocks=await db.Database.SqlQuery<PostingLock>($"""
+            SELECT required.name AS "RelationName", l.mode AS "Mode",
+                CASE WHEN l.locktype='advisory' THEN (l.classid::bigint << 32) | l.objid::bigint END AS "SourceKey"
+            FROM pg_catalog.pg_locks l
+            LEFT JOIN unnest({relations}) AS required(name)
+              ON l.locktype='relation' AND l.relation=pg_catalog.to_regclass(required.name)
+            WHERE l.pid=pg_backend_pid() AND l.granted
+              AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+              AND (required.name IS NOT NULL OR (l.locktype='advisory' AND l.objsubid=1 AND l.mode='ExclusiveLock'))
+            """).ToArrayAsync(ct);
+        static bool CoversStockWriteGate(string mode) =>
+            mode is "ShareRowExclusiveLock" or "ExclusiveLock" or "AccessExclusiveLock";
+
+        var holdsStockWriteGate=heldLocks.Any(l=>l.RelationName==stockTable && CoversStockWriteGate(l.Mode));
+        var heldPostingTables=heldLocks.Where(l=>l.RelationName!=null &&
+                (CoversStockWriteGate(l.Mode) || l.Mode is "RowExclusiveLock" or "ShareUpdateExclusiveLock"))
+            .Select(l=>l.RelationName!).ToHashSet(StringComparer.Ordinal);
+        var missingPostingTables=postingTables.Where(table=>!heldPostingTables.Contains(table)).ToArray();
+        var heldSourceKeys=heldLocks.Where(l=>l.SourceKey.HasValue).Select(l=>l.SourceKey.GetValueOrDefault()).ToHashSet();
+
+        if (holdsStockWriteGate && missingPostingTables.Length==0 &&
+            batch.CollectedKeys is { } collected && collected.IsSubsetOf(heldSourceKeys))
         {
             if (!keys.All(collected.Contains)) throw StockProfileRegistryV1.Unproven();
             return;
         }
-        // 用同一后端已经取得的关系锁证明持锁，避免从调用入口或已回滚的保存点推断锁状态。
-        var stockModes=await db.Database.SqlQueryRaw<string>("""
-            SELECT mode AS "Value" FROM pg_catalog.pg_locks
-            WHERE locktype='relation' AND pid=pg_backend_pid() AND granted
-              AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
-              AND relation='public."T_Stock"'::regclass
-            """).ToArrayAsync(ct);
-        var holdsStockWriteGate=stockModes.Any(mode=>mode is "ShareRowExclusiveLock" or "ExclusiveLock" or "AccessExclusiveLock");
-        if (!holdsStockWriteGate && stockModes.Contains("ShareLock")) throw StockProfileRegistryV1.Unproven();
-        PostingBatches.Add(outer,keys.ToHashSet());
 
-        const string postingLocks="""
-            LOCK TABLE cp6_stock_posting_v1.action_results, cp6_stock_posting_v1.aliases, cp6_stock_posting_v1.claim_spends, cp6_stock_posting_v1.command_keys, cp6_stock_posting_v1.control_ranges, cp6_stock_posting_v1.executions,
-              cp6_stock_posting_v1.legs, cp6_stock_posting_v1.outbox, cp6_stock_posting_v1.pool_writes, cp6_stock_posting_v1.resolved_ranges, cp6_stock_posting_v1.results, cp6_stock_posting_v1.root_identities, cp6_stock_posting_v1.root_legs, cp6_stock_posting_v1.source_uses IN ROW EXCLUSIVE MODE
-            """;
-        // 无外层写门时，本入口仍先锁库存池关系，再锁过账关系。
-        var sql=holdsStockWriteGate ? postingLocks :
-            "LOCK TABLE public.\"T_Stock\" IN SHARE ROW EXCLUSIVE MODE;\n"+postingLocks;
-        await db.Database.ExecuteSqlRawAsync(sql,ct);
+        batch.CollectedKeys=null;
+        if (heldLocks.Any(l=>l.Mode=="ShareLock" && l.RelationName is { } name &&
+                (name==stockTable && !holdsStockWriteGate || missingPostingTables.Contains(name,StringComparer.Ordinal))))
+            throw StockProfileRegistryV1.Unproven();
+
+        // 沿用库存关系门优先、再按登记顺序锁过账关系的顺序，只请求缺失的锁。
+        if (!holdsStockWriteGate)
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE "+stockTable+" IN SHARE ROW EXCLUSIVE MODE",ct);
+        if (missingPostingTables.Length!=0)
+        {
+            var sql="LOCK TABLE "+string.Join(", ",missingPostingTables)+" IN ROW EXCLUSIVE MODE";
+            await db.Database.ExecuteSqlRawAsync(sql,ct);
+        }
         await StockProfileSourceV1.RequirePostingWriters(db,ct);
         var uses=keys.Select((key,index)=>
         {
@@ -126,7 +155,9 @@ internal sealed partial class StockProfileExecutorV1
         foreach(var resource in resources)
         {
             var key=long.Parse(resource.Physical.RowKey,CultureInfo.InvariantCulture);
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})",ct);
+            if (!heldSourceKeys.Contains(key))
+                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})",ct);
         }
+        batch.CollectedKeys=keys.ToHashSet();
     }
 }
