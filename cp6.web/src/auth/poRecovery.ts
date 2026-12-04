@@ -8,9 +8,12 @@ export interface PoIntent {
 }
 const storage='cp6-pur-po-commands-v1'
 export const poPending=shallowRef<PoIntent | null>(null)
+interface DraftScope { generation: number }
+
 let owner:string | undefined
-let draftVersion=0
+let identityVersion=0
 let requestVersion=0
+let draftBinding: { scope: DraftScope; intent: PoIntent } | undefined
 const field=(value:unknown,key:string):unknown => value!==null && typeof value==='object' && Object.hasOwn(value,key)
   ? (value as Record<string,unknown>)[key] : undefined
 const textField=(value:unknown,key:string) => {
@@ -48,28 +51,32 @@ export function syncPoIdentity() {
     const previous=readRecord()
     if(previous && previous.stamp!==stamp && equalIntent(previous,readRecord())) sessionStorage.removeItem(storage)
     owner=stamp
-    draftVersion++
+    identityVersion++
     requestVersion++
+    draftBinding=undefined
     poPending.value=stored()
   }
   return stamp
 }
-function replace(expected:PoIntent|null,next:PoIntent|null) {
+function draftOf(intent:PoIntent|null) {
+  return draftBinding && equalIntent(draftBinding.intent,intent) ? draftBinding.scope : undefined
+}
+function replace(expected:PoIntent|null,next:PoIntent|null,scope=draftOf(expected)) {
   const value=stored()
   if(expected ? !equalIntent(expected,value) : value!==null) { poPending.value=value; return false }
   if(next) {
     if(next.stamp!==identityStamp()) return false
     sessionStorage.setItem(storage,JSON.stringify(next))
   } else sessionStorage.removeItem(storage)
+  draftBinding=next && scope ? { scope, intent:next } : undefined
   poPending.value=next
   return true
 }
-export function invalidatePoDraft() {
+function invalidatePoDraft(scope:DraftScope) {
   syncPoIdentity()
-  draftVersion++
-  requestVersion++
-  const saved=poPending.value
-  if(saved?.state==='ROLLED_BACK') replace(saved,null)
+  scope.generation++
+  // 只使用本草稿登记的原尝试作为比对值，当前共享记录可能属于另一个面板。
+  if(draftBinding?.scope===scope && draftBinding.intent.state==='ROLLED_BACK') replace(draftBinding.intent,null)
 }
 export function matchesPoReceipt(intent:unknown,reply:unknown) {
   if(!valid(intent)) return false
@@ -126,10 +133,10 @@ function matchesFence(saved:PoIntent,reply:unknown) {
     textField(reply,'originalPath')==='/api/pur/po/v1/'+poActionPath(saved.action,saved.target,saved.revision) &&
     (global?field(reply,'targetId')===null:uuid(textField(reply,'targetId'))===uuid(saved.target))
 }
-async function perform(saved:PoIntent,read:boolean,fence=false) {
+async function perform(scope:DraftScope,saved:PoIntent,read:boolean,fence=false) {
   const request=++requestVersion
-  const draft=draftVersion
-  const current=()=>identityStamp()===saved.stamp && request===requestVersion && draft===draftVersion && equalIntent(saved,stored())
+  const draft=scope.generation
+  const current=()=>identityStamp()===saved.stamp && request===requestVersion && draft===scope.generation && equalIntent(saved,stored())
   try {
     const path=poActionPath(saved.action,saved.target,saved.revision)
     const method=saved.action==='editPreparation'?'PATCH':'POST'
@@ -154,36 +161,59 @@ async function perform(saved:PoIntent,read:boolean,fence=false) {
     throw error
   }
 }
-export async function submitPo(action:PoAction,target:string,raw:string,revisionId?:string) {
+async function submitPo(scope:DraftScope,action:PoAction,target:string,raw:string,revisionId?:string) {
   const stamp=syncPoIdentity()
   const id=uuid(target)
   if(!stamp || !id || !raw.trim()) throw new Error('PO_INVALID_INPUT')
-  const generation=draftVersion
+  const generation=scope.generation
+  const identity=identityVersion
   const revision=action==='release'?uuid(revisionId):undefined
   const path=poActionPath(action,id,revision)
   const method=action==='editPreparation'?'PATCH':'POST'
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(method+'\n/api/pur/po/v1/'+path+'\n'+raw))
-  if(generation!==draftVersion || identityStamp()!==stamp)return
+  if(generation!==scope.generation || identity!==identityVersion || identityStamp()!==stamp)return
   const requestHash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
   const old=stored()
-  if(old?.state==='UNKNOWN') throw new Error('PO_RESOLVE_ORIGINAL')
+  const existingScope=draftOf(old)
+  if(old?.state==='UNKNOWN' || existingScope && existingScope!==scope) throw new Error('PO_RESOLVE_ORIGINAL')
   const same=old && old.action===action && uuid(old.target)===id && old.raw===raw && old.requestHash===requestHash
   const key=same?old.key:action==='prepare'?id:crypto.randomUUID()
   const next:PoIntent={stamp,action,target:id,raw,requestHash,revision,key,attempt:same?old.attempt+1:1,state:'UNKNOWN'}
-  if(replace(old,next)) return perform(next,false)
+  if(replace(old,next,scope)) return perform(scope,next,false)
 }
-export async function recoverPo(saved:PoIntent) {
+async function recoverPo(scope:DraftScope,saved:PoIntent) {
   syncPoIdentity()
-  if(equalIntent(stored(),saved)) return perform(saved,true)
+  if(equalIntent(stored(),saved)) return perform(scope,saved,true)
 }
-export async function retryPo(saved:PoIntent) {
+async function retryPo(scope:DraftScope,saved:PoIntent) {
   syncPoIdentity()
-  if(saved.state==='ROLLED_BACK' && equalIntent(stored(),saved)) return submitPo(saved.action,saved.target,saved.raw,saved.revision)
+  if(saved.state!=='ROLLED_BACK') return
+  const next:PoIntent={...saved,attempt:saved.attempt+1,state:'UNKNOWN'}
+  if(replace(saved,next,draftOf(saved)??scope)) return perform(scope,next,false)
 }
-export async function fencePo(saved:PoIntent) {
+async function fencePo(scope:DraftScope,saved:PoIntent) {
   syncPoIdentity()
   if(saved.state!=='UNKNOWN' || !localPoFence(saved.action) || !equalIntent(stored(),saved))return
   const next={...saved,fenceKey:saved.fenceKey??crypto.randomUUID(),attempt:saved.attempt+1}
-  if(replace(saved,next))return perform(next,false,true)
+  if(replace(saved,next))return perform(scope,next,false,true)
+}
+
+export function createPoDraft() {
+  const scope:DraftScope={generation:0}
+  return {
+    invalidate:()=>invalidatePoDraft(scope),
+    dispose:()=>{
+      invalidatePoDraft(scope)
+      if(draftBinding?.scope===scope) draftBinding=undefined
+    },
+    submit:(action:PoAction,target:string,raw:string,revisionId?:string)=>submitPo(scope,action,target,raw,revisionId),
+    query:(saved:PoIntent)=>recoverPo(scope,saved),
+    retry:(saved:PoIntent)=>retryPo(scope,saved),
+    fence:(saved:PoIntent)=>fencePo(scope,saved),
+    canResume:(saved:PoIntent)=>{
+      const binding=draftOf(saved)
+      return !binding || binding===scope
+    },
+  }
 }
 if(typeof window!=='undefined') window.addEventListener(AUTH_EVENT,syncPoIdentity)

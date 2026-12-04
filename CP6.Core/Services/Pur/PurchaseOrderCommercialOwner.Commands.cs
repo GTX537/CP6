@@ -1,7 +1,10 @@
 using System.Globalization;
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Sys;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using static CP6.Core.Services.Pur.RfqCommercialWire;
 
 namespace CP6.Core.Services.Pur;
@@ -72,12 +75,32 @@ public sealed partial class PurchaseOrderCommercialOwner
 
     internal async Task<JsonElement?> ReadRfqExecution(System.Data.Common.DbTransaction transaction, Guid group, string hash, CancellationToken ct)
     {
-        CP6.Core.Services.Erp.BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
+        BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
+        // PO 权限拒绝只放弃可选投影。数据库拒绝会中止当前子事务，回滚到保存点后 RFQ 仍能完成原读门。
+        const string savepoint = "rfq_po_projection";
+        await transaction.SaveAsync(savepoint, ct);
+        JsonElement? result;
+        try
+        {
+            result = await ReadAuthorizedRfqExecution(group, hash, ct);
+        }
+        catch (Exception error) when (error is PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege }
+            or OrderPriceCorrectionException { Status: 403 or 404 } or IamAdministrationExceptionV1 { Status: 403 or 404 })
+        {
+            await transaction.RollbackAsync(savepoint, ct);
+            result = null;
+        }
+        await transaction.ReleaseAsync(savepoint, ct);
+        return result;
+    }
+
+    private async Task<JsonElement?> ReadAuthorizedRfqExecution(Guid group, string hash, CancellationToken ct)
+    {
+        var access = await AccessNow(ct);
+        if (!access.Can("command.read")) return null;
         var header = await Headers().SingleOrDefaultAsync(h => h.CreationKey == group && h.Origin == "RFQ", ct);
         var stop = header == null ? await FindStop(group, ct) : null;
         if (header == null && stop == null) return null;
-        var access = await AccessNow(ct);
-        if (!access.Can("command.read")) throw Missing();
         JsonElement result;
         if (header != null)
         {

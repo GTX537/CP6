@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import PurchaseOrderCommercialPanel from './PurchaseOrderCommercialPanel.vue'
-import { fencePo,invalidatePoDraft,matchesPoReceipt, poPending, recoverPo, retryPo, submitPo, syncPoIdentity, type PoIntent } from '@/auth/poRecovery'
+import { createPoDraft, matchesPoReceipt, poPending, syncPoIdentity, type PoIntent } from '@/auth/poRecovery'
 import { commercialOrders } from '@/api/pur/commercialOrders'
 
 const actor=vi.hoisted(()=>({stamp:'模拟采购员'}))
@@ -13,6 +13,7 @@ vi.mock('@/api/pur/commercialOrders',async original=>({
 }))
 const group='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', order='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const key='cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const { fence:fencePo, invalidate:invalidatePoDraft, query:recoverPo, retry:retryPo, submit:submitPo } = createPoDraft()
 const intent=():PoIntent=>({action:'create',stamp:actor.stamp,target:group,key,raw:'{"scope":"模拟"}',requestHash:'a'.repeat(64),attempt:1,state:'UNKNOWN'})
 const reply=(k=key)=>({targetId:group,commandId:k,poId:order,requestHash:poPending.value?.requestHash??'a'.repeat(64),outcome:'SUCCEEDED',effect:'PO_CREATED',
   resource:{kind:'ORDER',id:order,version:'AQ==',businessRevision:'1'}})
@@ -48,7 +49,8 @@ describe('来源订单回执与共享恢复记录',()=>{
     const forms=wrapper.findAll('form')
     await forms[1]!.get('input').setValue(group)
     await forms[1]!.findAll('input')[1]!.setValue('模拟摘要')
-    await forms[1]!.trigger('submit');await flushPromises()
+    await forms[1]!.trigger('submit')
+    await vi.waitFor(()=>expect(poPending.value?.target).toBe(group))
     const pending=poPending.value!
     expect(pending.target).toBe(group)
     await wrapper.get('button').trigger('click')
@@ -115,6 +117,108 @@ describe('来源订单回执与共享恢复记录',()=>{
     await expect(submitPo('create',group,'{}')).rejects.toBe(rolled)
     expect(poPending.value!.key).not.toBe(first.key)
   })
+  it('打开第二个面板后，第一个面板仍能按原键和原正文完成重试',async()=>{
+    const manifestHash = '4'.repeat(64)
+    const raw = JSON.stringify({ canonicalGroupKey: group, manifestHash })
+    vi.mocked(commercialOrders.original).mockRejectedValue(new Error('PO_NOT_FOUND'))
+    vi.mocked(commercialOrders.send).mockRejectedValueOnce({ response: { status: 503, data: { code: 'TECHNICAL_RETRY' } } })
+    vi.mocked(commercialOrders.order).mockResolvedValue({
+      id: order, poNo: '模拟订单', version: 'AQ==', revisionVersion: 'AQ==', initialRevisionId: key,
+      contentHash: manifestHash, state: 'DRAFT', confirmation: 'NOT_CONFIRMED', supplier: '模拟供应商', currency: 'CNY',
+      content: { lines: [], rates: [] }, events: [], responseHeads: [], supplierCommitmentChanged: [],
+    })
+    const first = mount(PurchaseOrderCommercialPanel)
+    const second = mount(PurchaseOrderCommercialPanel)
+    try {
+      await first.get('button').trigger('click')
+      await flushPromises()
+      const form = first.findAll('form')[1]!
+      await form.findAll('input')[0]!.setValue(group)
+      await form.findAll('input')[1]!.setValue(manifestHash)
+      await form.trigger('submit')
+      await vi.waitFor(() => expect(poPending.value?.state).toBe('ROLLED_BACK'))
+      const saved = poPending.value!
+      expect(saved.raw).toBe(raw)
+
+      await second.get('button').trigger('click')
+      await flushPromises()
+      expect(poPending.value).toMatchObject({ key: saved.key, raw, state: 'ROLLED_BACK' })
+      expect(JSON.parse(sessionStorage.getItem('cp6-pur-po-commands-v1')!)).toMatchObject({ key: saved.key, raw })
+
+      vi.mocked(commercialOrders.send).mockImplementationOnce(async (_, key) => reply(key))
+      const retry = first.findAll('button').find(button => button.text() === '同键同体重试')
+      expect(retry).toBeDefined()
+      await retry!.trigger('click')
+      await vi.waitFor(() => expect(poPending.value).toBeNull())
+      expect(commercialOrders.send).toHaveBeenLastCalledWith('groups/'+group+'/create-order', saved.key, raw, 'POST')
+      expect(sessionStorage.getItem('cp6-pur-po-commands-v1')).toBeNull()
+      await flushPromises()
+      expect(first.get('article h3').text()).toBe('模拟订单')
+    } finally {
+      second.unmount()
+      first.unmount()
+    }
+  })
+  it('改动共享记录所属的草稿才会作废回滚键，另一个面板的编辑与换来源保留同键',async()=>{
+    const rolled = { response: { status: 503, data: { code: 'TECHNICAL_RETRY' } } }
+    vi.mocked(commercialOrders.send).mockRejectedValue(rolled)
+    const first = mount(PurchaseOrderCommercialPanel)
+    const second = mount(PurchaseOrderCommercialPanel)
+    try {
+      await first.get('button').trigger('click')
+      await second.get('button').trigger('click')
+      await flushPromises()
+      const otherForm = first.findAll('form')[1]!
+      const ownForm = second.findAll('form')[1]!
+      await ownForm.findAll('input')[0]!.setValue(group)
+      await ownForm.findAll('input')[1]!.setValue('5'.repeat(64))
+      await ownForm.trigger('submit')
+      await vi.waitFor(() => expect(poPending.value?.state).toBe('ROLLED_BACK'))
+      const saved = poPending.value!
+
+      await otherForm.findAll('input')[0]!.setValue(order)
+      await otherForm.get('select').setValue('createAuthorized')
+      expect(poPending.value?.key).toBe(saved.key)
+
+      await ownForm.findAll('input')[1]!.setValue('6'.repeat(64))
+      expect(poPending.value).toBeNull()
+      await ownForm.trigger('submit')
+      await vi.waitFor(() => expect(poPending.value?.state).toBe('ROLLED_BACK'))
+      expect(poPending.value!.key).not.toBe(saved.key)
+      expect(JSON.parse(poPending.value!.raw).manifestHash).toBe('6'.repeat(64))
+    } finally {
+      second.unmount()
+      first.unmount()
+    }
+  })
+  it('第二个面板的初始化与换来源不抢查询第一个面板正在提交的原键',async()=>{
+    let complete!: (value: unknown) => void
+    vi.mocked(commercialOrders.send).mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    const first = mount(PurchaseOrderCommercialPanel)
+    const second = mount(PurchaseOrderCommercialPanel)
+    try {
+      await first.get('button').trigger('click')
+      await flushPromises()
+      const form = first.findAll('form')[1]!
+      await form.findAll('input')[0]!.setValue(group)
+      await form.findAll('input')[1]!.setValue('7'.repeat(64))
+      await form.trigger('submit')
+      await vi.waitFor(() => expect(poPending.value?.state).toBe('UNKNOWN'))
+      const saved = poPending.value!
+
+      await second.get('button').trigger('click')
+      await flushPromises()
+      await second.get('select').setValue('createAuthorized')
+      expect(commercialOrders.original).not.toHaveBeenCalled()
+      expect(poPending.value?.key).toBe(saved.key)
+
+      complete(reply(saved.key))
+      await vi.waitFor(() => expect(poPending.value).toBeNull())
+    } finally {
+      second.unmount()
+      first.unmount()
+    }
+  })
   it('以准备单和修订各自的对象匹配回执，缺少双方修订时拒绝发行',()=>{
     const result={...reply(),resource:{...reply().resource,kind:'REVISION',id:key},targetId:order,effect:'PO_RELEASED'}
     const p={...intent(),action:'release',target:order,revision:key}
@@ -133,16 +237,17 @@ describe('来源订单回执与共享恢复记录',()=>{
     await expect(recoverPo(old)).rejects.toThrow('PO_RECORDED_PO_DELIVERY_CONFLICT')
     expect(poPending.value).toBeNull()
   })
-  it('另一组件切换来源和身份后，旧请求不能删除待核记录或回填旧页面',async()=>{
+  it('本面板切换来源和身份后，旧请求不能删除待核记录或回填旧页面',async()=>{
     let resolve!:(value:unknown)=>void
     vi.mocked(commercialOrders.send).mockImplementation(()=>new Promise(r=>{resolve=r}))
     const a=mount(PurchaseOrderCommercialPanel),b=mount(PurchaseOrderCommercialPanel)
     await a.get('button').trigger('click');await b.get('button').trigger('click');await flushPromises()
     const form=a.findAll('form')[1]!
     await form.get('input').setValue(group);await form.findAll('input')[1]!.setValue('原摘要')
-    await form.trigger('submit');await flushPromises()
+    await form.trigger('submit')
+    await vi.waitFor(()=>expect(poPending.value?.target).toBe(group))
     const saved=poPending.value!
-    await b.get('select').setValue('createAuthorized')
+    await a.get('select').setValue('createAuthorized')
     resolve(reply(saved.key));await flushPromises()
     expect(poPending.value?.key).toBe(saved.key)
     actor.stamp+='另一个身份';window.dispatchEvent(new Event('po-test-identity'));await flushPromises()

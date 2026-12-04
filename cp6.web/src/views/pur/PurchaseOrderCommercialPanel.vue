@@ -68,10 +68,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { purchaseId as uuid } from '@/auth/purchaseId'
-import { fencePo,localPoFence,invalidatePoDraft, poError, poPending, recoverPo, retryPo, submitPo, syncPoIdentity } from '@/auth/poRecovery'
+import { createPoDraft, localPoFence, poError, poPending, syncPoIdentity } from '@/auth/poRecovery'
 import { commercialOrders, poActions, type CommercialOptions, type CommercialPreparation, type PoAction, type PoCommercialView } from '@/api/pur/commercialOrders'
 
 const {t}=useI18n()
+const recovery = createPoDraft()
 const states:Record<string,string>={DRAFT:'草稿',VALIDATED:'已校验',CREATED:'已建单',ACTIVE:'已发行',
   NOT_CONFIRMED:'尚未确认',PARTIAL:'部分确认',CONFIRMED:'已确认',DISPUTED:'供应商承诺有争议'}
 const stateName=(key:string)=>t(states[key]??key)
@@ -101,7 +102,7 @@ function can(a:PoAction) {
     && (a!=='release' || options.value.capabilities.includes('pur-po:attachment.disclose'))
 }
 const available=computed(()=> (order.value?.state==='DRAFT'?['approval','release']:['acknowledge','confirm']).filter(a=>can(a as PoAction)) as PoAction[])
-function changed() { sequence++; draftKey=crypto.randomUUID();invalidatePoDraft(); message.value='' }
+function changed() { sequence++; draftKey=crypto.randomUUID();recovery.invalidate(); message.value='' }
 function changedTarget() { changed(); order.value=undefined; draft.value='' }
 function selectAction(a:PoAction) {
   changed(); action.value=a
@@ -158,11 +159,11 @@ async function send(a:PoAction) {
     if(a==='validatePreparation')raw=JSON.stringify({expectedVersion:prepared.value?.version})
     if(a==='createAuthorized')raw=JSON.stringify({expectedVersion:prepared.value?.version,expectedValidatedSnapshotHash:prepared.value?.validatedSnapshotHash})
   }catch{report(new Error('PO_INVALID_INPUT'));return}
-  await execute(()=>submitPo(a,id,raw,order.value?.initialRevisionId),a)
+  await execute(()=>recovery.submit(a,id,raw,order.value?.initialRevisionId),a)
 }
-function recover(){const p=poPending.value;if(p)void execute(()=>recoverPo(p),p.action)}
-function retry(){const p=poPending.value;if(p)void execute(()=>retryPo(p),p.action)}
-function fence(){const p=poPending.value;if(p)void execute(()=>fencePo(p),p.action)}
+function recover(){const p=poPending.value;if(p)void execute(()=>recovery.query(p),p.action)}
+function retry(){const p=poPending.value;if(p)void execute(()=>recovery.retry(p),p.action)}
+function fence(){const p=poPending.value;if(p)void execute(()=>recovery.fence(p),p.action)}
 function changeGroup(){
   changed()
   prepared.value=undefined
@@ -174,13 +175,19 @@ function changeSource(){changeGroup();group.value='';hash.value=''}
 function reset(){changedTarget();changeSource();sourceAction.value='create';orderKey.value='';options.value=undefined}
 async function show(){
   const live=ticket()
-  try{const value=await commercialOrders.options();if(live()){options.value=value;if(poPending.value?.state==='UNKNOWN') recover()}}
+  try {
+    const value=await commercialOrders.options()
+    if(!live()) return
+    options.value=value
+    const pending=poPending.value
+    if(pending?.state==='UNKNOWN' && recovery.canResume(pending)) recover()
+  }
   catch(e){if(live())report(e)}
 }
 function toggle(){open.value=!open.value;reset();if(open.value)void show()}
 function identity(){syncPoIdentity();reset();if(open.value)void show()}
 onMounted(()=>{syncPoIdentity();window.addEventListener(AUTH_EVENT,identity)})
-onUnmounted(()=>{changed();window.removeEventListener(AUTH_EVENT,identity)})
+onUnmounted(()=>{sequence++;recovery.dispose();window.removeEventListener(AUTH_EVENT,identity)})
 </script>
 <style scoped>
 section {margin-block:1rem}

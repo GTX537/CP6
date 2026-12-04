@@ -88,8 +88,29 @@ FM15 原件 TX08、AC-TX-12 及输入税登记约束列出 `AP_INPUT`、`PURCHAS
 
 后端过滤器涵盖 RFQ、PR、旧 PO、收货、三单匹配、外注、权控、原生币税及伙伴合同。没有运行独立的慢价改场景。测试使用本机临时 PostgreSQL，正式环境、部署、跨仓采用和旧客户端回退演练均未执行。
 
-## 交接与恢复
+## 首轮交接与恢复
 
 原件目录为 `D:/CP6-test-artifacts/WP07-04/exec-20261203T203639Z/`。原件文件名、SHA-256 与各次测试对应关系见 `evidence-index.json`。交付前再次核对 Main 远端仍为开工提交，远端同卡分支和 PR 查询均为空。DEV-2 继续登记给 CP6-EXEC 的 `codex/wp07-04`，DEV-1 的 MAIN-HEALTH-01 独立执行。34 个变更路径与派工清单、受保护文件及双方权限反射规则已核对。
 
-本次交接只保留一个本地任务提交，席位留给总控复核。完整提交号、Git 树、相对基线的差异摘要、提交后的工作区状态和累计工时登记在原件 `execution-receipt.json`。总控可从该提交及 `final.diff` 恢复复核。路线图和四份状态页按派工保持原有状态。
+首轮交接时本地只有一个任务提交，席位留给总控复核。完整提交号、Git 树、相对基线的差异摘要、提交后的工作区状态和累计工时登记在首轮原件 `execution-receipt.json`。总控可从该提交及 `final.diff` 恢复首轮复核。路线图和四份状态页按派工保持原有状态。
+
+## R1 返工
+
+前端仍从模块级共享记录恢复原命令。每个面板独立保存草稿代次及它绑定的尝试。销毁或改稿时只核对本面板绑定的回滚记录，再按当前身份、规范键、尝试代次和状态比对存储。打开另一个面板时，正在原面板执行的命令由原面板继续处理。已确认回滚的重试复用原发送键、方法、路径和正文字节。入口与缺字段规则见 [恢复对照](RECOVERY-MAPPING.md)。
+
+RFQ 的普通组查询先通过原读门，再尝试附加 PO 投影。投影在同一 PostgreSQL 事务的保存点内执行。PO 授权拒绝时回滚到保存点，返回原 RFQ 文档。可读投影复用 PO 的当前权限与普通读门。其他服务和数据库故障仍走原有异常处理。
+
+定向探针使用固定的模拟 RFQ 历史原件和真实 PostgreSQL。会话签发后撤销角色的临时成员权限，核实数据库登录无 PO schema 和旧 PO 表读权，再通过普通 HTTP 查询。开工主线 `c7744bbe` 的已保护组返回 200，原正文 SHA-256 为 `62eb67ab9c7d8459618289531ed157408524a2589657171efd4ac1384e5aef77`。返工前 `d2919cbaa` 的同场景因 `cp6_po_v1` 的 42501 返回 503。各轮登录夹具失败保留为环境诊断，正式对照使用同一撤组后的数据库角色。
+
+返工候选的已保护组、已有订单但未获 PO 读权的组，以及只有 PO schema 权限的组均返回同一 200 正文。实授 PO 读权后，最后一个场景可读真实订单引用。主线和返工候选的状态、正文哈希及对照结果见 `rfq-main.trx`、`affected.trx`、`results.json`。
+
+| 定向验证 | 结果 | 原件 |
+|---|---|---|
+| 后端 | 83/83 通过。RFQ 五组 21、旧 RFQ 服务 33、PO 仓内 17 与端到端探针 6、Pur 权限反射 5、新增 RFQ 权限 HTTP 1。 | affected.trx、affected-filter.txt |
+| 前端 | PO 面板 21/21、RFQ 面板 29/29，`vue-tsc --build --force` 退出 0。 | vitest-final.json、frontend-final-status.json |
+| 新增页面用例 | 打开第二个面板后原键原正文重试成功。编辑本面板才作废自己的回滚键。第二个面板的初始化和换来源不抢首个面板在途查询。 | PurchaseOrderCommercialPanel.spec.ts、ui-red.json、vitest-final.json |
+| 新增 PostgreSQL 用例 | `WP07_04_R1_rfq_group_http_keeps_original_bytes_when_po_projection_is_unreadable` 对照主线的实际状态及正文。 | rfq-r1-red.trx、rfq-main.trx、affected.trx |
+
+原件目录为 `D:/CP6-test-artifacts/WP07-04/exec-r1-20261203T235515Z/`。本轮按返工卡只执行定向测试。候选产品及仓内测试摘要为 `3a224880553501c2945c24c00f8ccc3009f9ea1a2c45eaabb0969ff9a42af4dd`。本地提交、树、原件摘要、累计用时及席位状态见该目录的 `execution-receipt.json`。[R1 自查表](SELFCHECK.md)
+
+RFQ 接续表已补充 E01～E46 联验、正式来源保护、后台投递未知结果的接手卡。后台投递器实施待立补充卡。[原验收对照](AC-MAPPING.md)

@@ -2,7 +2,7 @@
 
 ## 原键及当前披露权
 
-GET 原键经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:257`，同键写入重放经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Commands.cs:101`，封闭键占用和冲突经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Commands.cs:229`。三者均先调用 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:233`。原件可读后才比较原方法、规范路径及原字节。
+GET 原键经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:257`，同键写入重放经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Commands.cs:126`，封闭键占用和冲突经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Commands.cs:252`。三者均先调用 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:233`。原件可读后才比较原方法、规范路径及原字节。
 
 | 回执引用的对象或能力 | 普通读门 | GET 原键 | 同键同体／异体 | 封闭时键已占用 |
 |---|---|---|---|---|
@@ -19,6 +19,8 @@ GET 原键经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:257`，同�
 
 恢复探针覆盖两行订单新建、供应回应子件撤权与恢复、未命中及相同占用键异体时的顺序。各对象逐一撤权和传输字节对照的实测范围以自查表为准。
 
+RFQ 普通组查询先校验原组。可选 PO 投影复用 PO 当前权限以及订单或停止原件读门。权限拒绝回滚投影的保存点，RFQ 继续返回原组正文。PO 原键恢复仍由上表读门裁决。`CP6.Core/Services/Pur/RfqRevisionOwner.Store.cs:249`、`CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Commands.cs:76`。
+
 ## 浏览器回执必需字段
 
 | 比较项 | 意图侧 | 回执侧及缺字段处理 |
@@ -32,7 +34,7 @@ GET 原键经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:257`，同�
 | 已记录的拒绝 | 确认意图 | 仅接受符合合同的 REJECTED、CONFIRMATION_BLOCKED 与交期错误码组合 |
 | 原键封闭 | 绑定原键、封闭键、方法、准确路径及摘要 | 所有绑定均须存在并匹配；全局准备／审批命令明确要求 targetId 为 null |
 
-`cp6.web/src/auth/poRecovery.ts:74`、`cp6.web/src/auth/poRecovery.ts:120`。`cp6.web/src/views/pur/PurchaseOrderCommercialPanel.spec.ts:30`。
+`cp6.web/src/auth/poRecovery.ts:81`、`cp6.web/src/auth/poRecovery.ts:127`。`cp6.web/src/views/pur/PurchaseOrderCommercialPanel.spec.ts:31`。
 
 ## 既有写者及实际边界
 
@@ -53,8 +55,8 @@ GET 原键经 `CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs:257`，同�
 
 | 用户操作或页面事件 | 实际行为 | 代码位置 |
 |---|---|---|
-| 录入或编辑正文、改操作、重置准备单草稿 | 更新草稿代次，重新检查已有尝试 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:104` |
-| 换订单或来源、改组键或摘要 | 清原对象所派生的草稿，旧响应不能回填新对象 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:105`、`cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:173` |
-| 加载订单或创建结果回填 | 先取得当前身份与代次，返回时再核对，按已读订单准备操作 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:124` |
-| 收起或重开、换身份、卸载 | 使组件中待回包的旧操作失效，换身份时重新同步共享记录 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:180` |
-| 原键查询、重放或封闭返回 | 比较共享存储中的身份、原键、代次和状态，仅处理对应尝试 | `cp6.web/src/auth/poRecovery.ts:132`、`cp6.web/src/auth/poRecovery.ts:179` |
+| 录入或编辑正文、改操作、重置准备单草稿 | 更新本面板的草稿代次，以本面板的回滚尝试快照比对共享记录 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:105`、`cp6.web/src/auth/poRecovery.ts:75` |
+| 换订单或来源、改组键或摘要 | 清理本面板的派生草稿，旧响应不能回填新对象 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:106`、`cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:174` |
+| 加载订单或创建结果回填 | 先取得当前身份与代次，返回时再核对，按已读订单准备操作 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:125` |
+| 收起或重开、换身份、卸载 | 作废本面板的待回包。打开时仅自动查询本面板持有或没有面板持有的原键。换身份时重新同步共享记录 | `cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:176`、`cp6.web/src/views/pur/PurchaseOrderCommercialPanel.vue:187` |
+| 原键查询、重放或封闭返回 | 比较共享存储中的身份、原键、代次和状态，仅处理对应尝试 | `cp6.web/src/auth/poRecovery.ts:136`、`cp6.web/src/auth/poRecovery.ts:188` |
