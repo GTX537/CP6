@@ -68,6 +68,13 @@ public sealed record EstimateSheetPriceLineV2(Guid BindingId, EstimatePriceLooku
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EstimateSheetPriceCalculateV2(Guid EstimateId, Guid[] ExpectedMaterialIds, EstimateSheetPriceLineV2[] Materials);
 
+// 估算 Owner 保存的计价输入原件。查价和计算请求不能登记或变更原件。
+internal sealed record EstimatePriceDraftCoverageV2(Guid EstimateId, string LegalEntityKey, string BaseCd,
+    BusinessPartnerIdentityRefV1 Customer, EstimatePriceDraftMaterialV2[] Materials, string[] Quantities);
+
+internal sealed record EstimatePriceDraftMaterialV2(Guid MaterialId, EstimatePriceSourceRefV2 Source,
+    EstimatePaperCompositionV2 Composition);
+
 public sealed record EstimatePriceGuardReceiptV2(EstimatePriceBindingRefV2 Binding, EstimatePriceSourceRefV2 Source,
     string Operation, string BusinessIntentDigest, string OwnerControlVersion, string CurrentState,
     EstimatePriceEvidenceRefV2 Proof, bool HeldUntilTransactionEnd);

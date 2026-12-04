@@ -69,6 +69,7 @@ public sealed class EstimateSheetPriceMigrationPostgreSqlTests(TenantManagementP
                 AND NOT has_schema_privilege('{withoutSchema}','cp6_estimate_price_v2','USAGE')
                 AND has_table_privilege('{versionReader}','cp6_estimate_price_v2.coverage_policies','SELECT')
                 AND NOT has_table_privilege('{versionReader}','cp6_estimate_price_v2.source_bindings','SELECT')
+                AND NOT has_table_privilege('{versionReader}','cp6_estimate_price_v2.estimate_drafts','SELECT')
                 AND NOT has_table_privilege('{versionReader}','cp6_estimate_price_v2.notices','SELECT')
                 AND NOT has_table_privilege('{versionReader}','cp6_main_owner_v1.operations','SELECT')
             """));
@@ -80,9 +81,22 @@ public sealed class EstimateSheetPriceMigrationPostgreSqlTests(TenantManagementP
                 VALUES (gen_random_uuid(),gen_random_uuid(),encode(sha256(convert_to('SIMULATED','UTF8')),'hex'),
                     convert_to('SIMULATED','UTF8'))
             """);
+        var draft = Guid.NewGuid();
+        var creator = Guid.NewGuid();
+        string AppendDraft(int revision) => $"""
+            INSERT INTO cp6_estimate_price_v2.estimate_drafts(tenant_id,estimate_id,revision,creator,body)
+            VALUES('{tenant}','{draft}',{revision},'{creator}',convert_to('SIMULATED','UTF8'))
+            """;
+        await Sql(AppendDraft(1));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, (await Assert.ThrowsAsync<PostgresException>(() => Sql(AppendDraft(3)))).SqlState);
+        await Sql(AppendDraft(2));
+        Assert.Equal(2L, await Scalar<long>("SELECT count(*) FROM cp6_estimate_price_v2.estimate_drafts"));
         Assert.Equal(0L, await Scalar<long>("SELECT count(*) FROM cp6_estimate_price_v2.source_bindings"));
         await Sql($"RESET ROLE; REVOKE {writer} FROM {member}");
         Assert.False(await Scalar<bool>($"SELECT has_table_privilege('{member}','cp6_estimate_price_v2.source_bindings','SELECT')"));
+        Assert.False(await Scalar<bool>($"SELECT has_table_privilege('{member}','cp6_estimate_price_v2.estimate_drafts','SELECT')"));
+        await Assert.ThrowsAsync<PostgresException>(() => Sql("DELETE FROM cp6_estimate_price_v2.estimate_drafts"));
+        Assert.Equal(2L, await Scalar<long>("SELECT count(*) FROM cp6_estimate_price_v2.estimate_drafts"));
 
         await using var verification = await db.Database.BeginTransactionAsync();
         var store = new EstimateSheetPriceStoreV2(db);

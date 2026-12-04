@@ -13,6 +13,28 @@ internal sealed class EstimateSheetPriceStoreV2(CP6Context db)
     internal const string PriceOwner = "Main.Erp.SheetPrice.v1";
     private Guid Tenant => db.CurrentTenantId;
 
+    internal sealed record DraftRow(long Revision, Guid Creator, Guid? DepartmentId, byte[] Body)
+    {
+        internal EstimatePriceDraftCoverageV2 Original() =>
+            JsonSerializer.Deserialize<EstimatePriceDraftCoverageV2>(Body, CommercialCanonicalV1.Json)
+            ?? throw EstimateSheetPriceValuesV2.Failure("EST_PRICE_DRAFT_UNPROVEN", 503);
+    }
+
+    internal Task<DraftRow?> ReadDraft(Guid estimateId, long? exactRevision, CancellationToken ct) =>
+        db.Database.SqlQuery<DraftRow>($"""
+            SELECT revision AS "Revision",creator AS "Creator",department_id AS "DepartmentId",body AS "Body"
+            FROM cp6_estimate_price_v2.estimate_drafts
+            WHERE tenant_id={Tenant} AND estimate_id={estimateId}
+                AND ({!exactRevision.HasValue} OR revision={exactRevision.GetValueOrDefault()})
+            ORDER BY revision DESC LIMIT 1
+            """).SingleOrDefaultAsync(ct);
+
+    internal Task InsertDraft(EstimatePriceDraftCoverageV2 draft, long revision, Guid creator, Guid? departmentId, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_estimate_price_v2.estimate_drafts(tenant_id,estimate_id,revision,creator,department_id,body)
+            VALUES({Tenant},{draft.EstimateId},{revision},{creator},{departmentId},{CommercialCanonicalV1.Data(draft)})
+            """, ct);
+
     internal async Task RequireCatalog(CancellationToken ct)
     {
         if (db.Database.CurrentTransaction is null || Tenant == Guid.Empty ||

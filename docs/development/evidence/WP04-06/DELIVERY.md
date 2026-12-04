@@ -129,3 +129,66 @@
 | F3 | CP6.Tests/Erp/EstimateSheetPricePostgreSqlTests.cs:45 的多材料用例先核缺项零效果，再验完整价格通知重放、同键异体、旧通知迟到和历史字节相等。精度用例覆盖另一活动数量档落在政策边界之外。 |
 | G1 | 本报告六条剩余出口逐边对应 task-definitions.json:5383、30362、30474、31012、31548、31958 的直接消费者，承接 WP04-05 的价格与估算剩余出口。 |
 | G2 | CP6.Core/Services/Erp/EstimateSheetPriceOwnerV2.cs:36 的 Main 实际服务在 PostgreSQL 同事务持有 Owner 源门、核算材料成本、写绑定索引并保原结果。WP0406 的实际 Program 读取和重放走相同 Owner。后继完整 Draft 和 QTN 按依赖边采用。 |
+
+## R1 返工
+
+- 本轮实施与验证起止为 2026-12-04T21:19:33Z 至 2026-12-04T21:57:57Z。沿用已有 DEV-2 登记，工作分支为 `codex/wp04-06`，对照远端基线 `7a281ce477043ae969eee42b4c00852fde46d042` 和上轮候选 `1444797fd36f2e448e16378ea25bc13960101829`。首次席位状态回读超过 20 KB，随后只提取本卡登记和核查字段。
+- `EstimateSheetPriceOwnerV2.RecordDraftCoverageAsync` 由 EST Owner 保存版本化板纸计价输入，版本包含准确材料身份、组成、物料来源版本和有序数量档。`EstimateSheetPriceStoreV2.ReadDraft` 按租户与估算 ID 读取当前头或准确的历史版本。R1 的内部登记入口须经现有 EST 读门及 add/edit。WP04-07 接续完整草稿登记和复制。WP04-06 的旧估算接口沿用既有合同。
+- 查价核对当前版本的材料、准确来源、组成和数量档，Owner 票据携带草稿版本。新键在 Main 同一事务内持估算版本锁，逐项核对两份请求材料表和每条材料的有序数量档。采用结果按持久化档位核算。缺项、多项、数量档不同返回 `EST_PRICE_COVERAGE_INCOMPLETE`，旧版本票据返回 `EST_PRICE_DRAFT_STALE`。拒绝时操作账、同账审计和来源绑定零写。
+- 同键回放和 GET 共用已存结果读取，先查当下权限再按决定时的准确草稿版本验完整结果。草稿后继和覆盖政策停用后，原完整结果仍逐字相同。上一未合并候选中无法证明草稿版本的旧运行记录维持在原账，原键通过普通缺失响应收口。既有旧估算表、旧价格表和其历史原件的前滚摘要保持相等。
+- 原 AC 对应 PRICE P15/P17/P19/P21/P22 与 EST AC018/019/022/023。第二材料留在当前估算但政策处于停用时，保留完整清单得到 `PAPER_PRICE_COVERAGE_UNPROVEN`，同时从两份清单删去该材料得到 `EST_PRICE_COVERAGE_INCOMPLETE`。当前草稿真的删除该项后，携带旧双材料票据的新键仍被拒绝。原报告的六条后继依赖及接续要求继续适用。
+
+定向证据存放于 `D:/CP6-test-artifacts/WP04-06/exec-r1-20261204T211933Z/`。验证使用隔离 PostgreSQL 18、端口 55471 和 HTTP 夹具端口 55472–55475。业务输入为标注模拟原件，采用流程走实际 Main Owner。候选快照仅调整共用 HTTP 测试宿主的默认监听至 55475。验证时的源码树为 `e7e14b844a07cc53b54d5975646fb0f545a20bd2`，提交前续加本节报告。
+
+| 证据 | 结果 | TRX SHA-256 |
+| --- | --- | --- |
+| `red.trx` | 上轮候选加正式缺材回归，1 项失败，预期拒绝却成功。 | `14f6e04d17a45388014d0f6a0632f85fa436adb8a4f6f7278c48524db8416523` |
+| `candidate.trx` | 94 项，83 通过，11 项主线同指纹反射失败，0 跳过。 | `3b2245e5b5fe49365d3c494856a5c6e3fc0c9e62cc73de2a5ca2c51f7663e6b4` |
+| `main-affected.trx` | 复用远端同一主线的反射对照，11 项既有失败。 | `99c1076ca02b716d7e12cea3a305b6af8af64ba3db3d37edd706cb5affff0bb9` |
+
+分组包含交叉项，候选总数按实际测试去重。反射的 11 项失败与主线原消息逐字相同，归一换行 SHA-256 全匹配。
+
+| 定向组 | 执行 | 通过 | 失败 |
+| --- | ---: | ---: | ---: |
+| R1 新增 | 2 | 2 | 0 |
+| EstimateSheetPrice | 14 | 14 | 0 |
+| 相关迁移 | 2 | 2 | 0 |
+| 路由权限 | 2 | 2 | 0 |
+| EstimateCalc | 22 | 22 | 0 |
+| 其余 PRICE 相关 | 20 | 20 | 0 |
+| ERP 权限种子 | 5 | 5 | 0 |
+| 权限反射 | 32 | 21 | 11 |
+
+旧 PRICE 列表正文继续与准确远端基线证据逐字节一致。SHA-256 为 `02b96659b87e3b35869b1faceae41157ea6d9f5cb2c2018bc8cc9583287b3597`。
+
+端口和自起进程的核查原件为 `runtime-closeout.json`。本地提交留在 DEV-2 的已登记任务分支，供总控独立复核。
+
+### R1 自查表
+
+| 项目 | 证据或适用说明 |
+| --- | --- |
+| A1 | `EstimateSheetPricePostgreSqlTests.cs:384` 的 `WP0406_http_recovery_checks_read_authority_before_replaying_or_exposing_an_occupied_key` 经实际 Program 验证零范围的预检和异体 POST，以及撤查询后的同体、异体、GET。各自与缺失响应逐字节同体。`EstimateSheetPriceStoreV2.cs:23` 明确租户键，`EstimateSheetPriceOwnerV2.cs:206` 核被存储的归属。 |
+| A2 | `EstimateSheetPriceOwnerV2.cs:234` 的 `RequireEstimateRead` 在原账查询前核读权限、金额/单价字段和有无可读范围。A1 同一用例验证原键缺失响应。无独立时延统计。 |
+| A3 | `SheetPricePublicationV1.Estimate.cs:25` 复用伙伴 Base、客户原件、准确物料版本和普通 PRICE 读门。查价、提交和恢复的实际入口见 A1。 |
+| A4 | `SheetPricePermissionRoutesTests.cs:24` 按 HTTP 动词与路由模板登记，反射对照见 `permission-fingerprints.json`。 |
+| B1 | `EstimateSheetPricePostgreSqlTests.cs:21` 的 `WP0406_legacy_estimate_calculate_does_not_consume_old_price_table` 通过。旧 PRICE 列表观察用例与原报告对照原件继续适用。 |
+| B2 | N/A，R1 只接受已有 v2 DTO，旧 Estimate 和 PRICE 接口及请求模型无差异。 |
+| B3 | N/A，R1 的精确覆盖门用于既有 v2 采用入口，旧入口的退役范围已在原报告登记。 |
+| C1 | `EstimateSheetPriceOwnerV2.cs:223` 对已排序 Guid 值及规范定点档位核对。`WP0406_R1_rejects_extra_material_and_inexact_tiers_and_pins_original_revision` 核缺档、添档、替换、调序。 |
+| C2 | `EstimateSheetPriceContractV2.cs:96` 的 `EstimateSheetPriceRequestV2` 继续执行封闭请求及规范 UUID。R1 外部合同无新字段。 |
+| C3 | `EstimateSheetPricePostgreSqlTests.cs:375` 的 `WP0406_request_rejects_duplicate_missing_or_noncanonical_fields` 覆盖大写 JSON UUID，实际 HTTP 原键仍按值匹配。 |
+| D1 | `20261204211500_EstimateSheetPriceDraftCoverageV2.cs:58` 展开原表和 schema 的直接 ACL 后推导授权。 |
+| D2 | `EstimateSheetPriceMigrationPostgreSqlTests.cs:14` 的前滚用例验证只持 PRICE 版本权限的角色读不到 EST 草稿、绑定和操作账。 |
+| D3 | `EstimateSheetPriceMigrationPostgreSqlTests.cs:14` 的 `WP0406_forward_migration_retains_price_and_estimate_originals_and_derives_only_direct_group_acl` 核 PUBLIC／纯成员直接授权为零、合法成员追加和读取、撤组后失权，以及拒绝跳版本与旧版本删除。 |
+| D4 | `EstimateSheetPriceMigrationPostgreSqlTests.cs:14` 的 `WP0406_forward_migration_retains_price_and_estimate_originals_and_derives_only_direct_group_acl` 对照旧价格和旧估算三份摘要，逐份相等。本轮仅在隔离库验证前滚。 |
+| E1 | N/A，R1 变更只在服务端，未引入前端恢复记录。 |
+| E2 | N/A，服务端的未知结果、同键恢复和确认中止按 F2 验证。 |
+| E3 | N/A，R1 未改客户端响应应用。 |
+| E4 | N/A，完整草稿清理、复制及其前端入口归 WP04-07。 |
+| E5 | N/A，R1 新错误使用现有 Owner 响应，R1 无前端文案变更。 |
+| E6 | N/A，R1 未改前端回执比较。服务端按完整版本、实际材料和数量档核原件。 |
+| F1 | `EstimateSheetPriceOwnerV2.cs:83` 使用一个 Main 事务。`WP0406_complete_material_and_quantity_coverage_adopts_both_originals_and_preserves_history_after_retire` 注入第二材料的落库失败并验证回滚。 |
+| F2 | `EstimateSheetPricePostgreSqlTests.cs:280` 的 `WP0406_estimate_held_price_identity_through_real_commit_and_recovers_lost_reply` 用第二连接验证价格与估算锁都在实际提交前持有。用例同时核 40001 原键整笔重试和 COMMIT 未知后的原键恢复。 |
+| F3 | `EstimateSheetPricePostgreSqlTests.cs:125` 的 `WP0406_R1_full_owner_materials_remain_required_after_second_policy_retires` 与 `:166` 的添材／档位用例核绑定和操作账审计全部零写、被拒绝键无法恢复。 |
+| G1 | 本报告「剩余出口」六条对应 `task-definitions.json:5383` 等六处登记的 WP04-07、WP14-02、WP14-03、WP14-06、WP14-08、WP14-09 直接后继。 |
+| G2 | `EstimateSheetPriceOwnerV2.cs:83` 的 Main 消费入口在同一物理事务内读取 EST 持久事实并实际消费 PRICE 原件。`WP0406_R1_full_owner_materials_remain_required_after_second_policy_retires` 执行完整两材料两档采用。 |

@@ -21,6 +21,17 @@ public sealed partial class SheetPricePublicationV1
 
     internal Task LockEstimateCommand(Guid key, CancellationToken ct) => store.Lock("estimate-command", [key.ToString("D")], ct);
 
+    internal Task LockEstimateDraft(Guid id, CancellationToken ct) => store.Lock("estimate-draft", [id.ToString("D")], ct);
+
+    internal async Task RequireEstimateDraftSources(OperationsAccessV1 access, EstimatePriceDraftCoverageV2 draft,
+        CancellationToken ct)
+    {
+        await partners.ObservePriceBaseAsync(access, draft.LegalEntityKey, draft.BaseCd, ct);
+        await partners.RequirePriceOriginalCustomerAsync(access, draft.LegalEntityKey, draft.BaseCd, draft.Customer, ct);
+        foreach (var source in draft.Materials.Select(x => x.Source).Distinct())
+            await RequireEstimateProduct(access, source, ct, historical: true);
+    }
+
     internal Task<T> ReadForEstimate<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct) =>
         ReadVisible(async (access, token) =>
         {
@@ -208,7 +219,8 @@ public sealed partial class SheetPricePublicationV1
         policy.ValidFrom <= lookup.Criteria.BasisDate && (policy.ValidTo is null || lookup.Criteria.BasisDate <= policy.ValidTo);
 
     private sealed record EstimateReadProof(Guid Tenant, Guid Actor, EstimatePriceLookupV2 Lookup, EstimatePriceRateV2 Rate,
-        EstimatePriceSourceRefV2 Price, EstimatePriceSourceRefV2 Policy, string PriceControl, DateTimeOffset ObservedAt, Guid Id)
+        EstimatePriceSourceRefV2 Price, EstimatePriceSourceRefV2 Policy, string PriceControl, DateTimeOffset ObservedAt, Guid Id,
+        long DraftRevision)
     {
         internal string Digest => CommercialCanonicalV1.Digest("EST-PAPER-PRICE-READ-2", this);
         internal EstimatePriceEvidenceRefV2 Evidence => new(PriceOwner, Id.ToString("D"), Digest);
@@ -222,17 +234,17 @@ public sealed partial class SheetPricePublicationV1
              new("PRIMARY", proof.Price, proof.PriceControl, proof.Evidence)], ticket);
 
     internal async Task<EstimatePaperPriceReadV2> LookupEstimate(OperationsAccessV1 access, EstimatePriceLookupV2 lookup,
-        CancellationToken ct)
+        long draftRevision, CancellationToken ct)
     {
         var candidate = (await ResolveEstimates(access, [lookup], ct))[0];
         var proof = new EstimateReadProof(db.CurrentTenantId, access.ActorId, lookup, candidate.Rate, Source(candidate.Price.Reference),
             candidate.Policy.Reference, candidate.Control.ControlRevision,
-            DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().ToUnixTimeMilliseconds()), Guid.NewGuid());
+            DateTimeOffset.FromUnixTimeMilliseconds(clock.GetUtcNow().ToUnixTimeMilliseconds()), Guid.NewGuid(), draftRevision);
         return ProjectEstimate(candidate, proof, estimateEvidence.Protect(JsonSerializer.Serialize(proof, CommercialCanonicalV1.Json)));
     }
 
     internal async Task<EstimateSheetPriceAdoptionV2[]> GuardEstimates(OperationsAccessV1 access, EstimateSheetPriceLineV2[] lines,
-        string operation, string intentDigest, CancellationToken ct)
+        long draftRevision, string operation, string intentDigest, CancellationToken ct)
     {
         if (!access.HoldsWriteFence || !access.OwnsContext(db) || db.Database.CurrentTransaction is null ||
             operation is not ("BIND" or "CALCULATE" or "SEAL" or "ADOPT") || !Digest(intentDigest))
@@ -252,6 +264,9 @@ public sealed partial class SheetPricePublicationV1
                 await RequireEstimateProduct(access, product, ct, historical: true);
             proofs[index] = proof;
         }
+
+        if (proofs.Any(proof => proof.DraftRevision != draftRevision))
+            throw Failure("EST_PRICE_DRAFT_STALE");
 
         var candidates = await ResolveEstimates(access, lines.Select(x => x.Lookup).ToArray(), ct);
         var protectedBindings = new EstimateSheetPriceAdoptionV2[lines.Length];

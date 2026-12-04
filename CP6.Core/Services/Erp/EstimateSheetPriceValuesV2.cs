@@ -121,9 +121,10 @@ internal static class EstimateSheetPriceValuesV2
         return digits.Insert(digits.Length - scale, ".").TrimEnd('0').TrimEnd('.');
     }
 
-    internal static EstimateSheetPriceTierV2[] Calculate(EstimateSheetPriceLineV2[] lines, EstimatePaperPriceReadV2[] prices)
+    internal static EstimateSheetPriceTierV2[] Calculate(string[] quantities, EstimateSheetPriceLineV2[] lines,
+        EstimatePaperPriceReadV2[] prices)
     {
-        return lines[0].Lookup.Criteria.Quantities.Select(text =>
+        return quantities.Select(text =>
         {
             var quantity = EstUnits(text, positive: true);
             var total = BigInteger.Zero;
