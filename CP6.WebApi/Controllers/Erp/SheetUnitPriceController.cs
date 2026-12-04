@@ -92,6 +92,13 @@ public class SheetUnitPriceController : LocalizedControllerBase
         [FromBody] SheetPriceControlRequestV1 request, CancellationToken ct)
         => ReceiptResult(await prices.ControlAsync(priceId, CommandKey(), Request.Headers.IfMatch.ToString(), request, ct));
 
+    [HttpPost("~/api/main/v2/sheet-prices/estimate-coverage-policies")]
+    [RequestSizeLimit(65_536)]
+    [OrderOwnerResult]
+    public async Task<IActionResult> RecordEstimateCoverage([FromServices] SheetPricePublicationV1 prices,
+        [FromBody] JsonElement request, CancellationToken ct) => Ok(new { code = 0,
+        data = await prices.RecordEstimateCoverage(EstimateSheetPriceRequestV2.Read<EstimatePaperCoveragePolicyV2>(request), ct) });
+
     private Guid CommandKey()
     {
         var keys = Request.Headers["Idempotency-Key"];

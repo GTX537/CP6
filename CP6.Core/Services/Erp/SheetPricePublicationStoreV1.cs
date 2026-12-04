@@ -82,6 +82,11 @@ internal sealed class SheetPricePublicationStoreV1(CP6Context db, IDataProtectio
         SELECT pg_catalog.pg_advisory_xact_lock(locks.id)
         FROM (SELECT DISTINCT pg_catalog.hashtextextended('cp6-sheet-price/v1/' || {Tenant}::text || '/' || {family} || '/' || v,0) id
               FROM pg_catalog.unnest({keys}) AS keys(v) ORDER BY id) locks
+        WHERE NOT EXISTS (
+            SELECT FROM pg_catalog.pg_locks held WHERE held.pid=pg_catalog.pg_backend_pid()
+              AND held.granted AND held.locktype='advisory' AND held.mode='ExclusiveLock' AND held.objsubid=1
+              AND held.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())
+              AND held.classid::bigint=(locks.id >> 32 & 4294967295) AND held.objid::bigint=(locks.id & 4294967295))
         """, ct);
 
     internal Task LockLegacy(SheetPriceImportDiv importDiv, CancellationToken ct) => db.Database.ExecuteSqlRawAsync(

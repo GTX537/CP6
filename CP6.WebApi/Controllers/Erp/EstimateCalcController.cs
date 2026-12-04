@@ -1,9 +1,11 @@
 using CP6.Core.Auth;
 using CP6.Core.Services;
+using CP6.Core.Services.Erp;
 using CP6.Entity.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace CP6.WebApi.Controllers.Erp;
 
@@ -144,6 +146,30 @@ public class EstimateCalcController : LocalizedControllerBase
         var result = await _service.CalculateAsync(dto);
         return Ok(new { code = 0, message = "OK", data = result });
     }
+
+    [HttpPost("~/api/main/v2/estimate-sheet-prices/lookup")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(65_536)]
+    public async Task<IActionResult> LookupOwnerPrice([FromServices] EstimateSheetPriceOwnerV2 owner,
+        [FromBody] JsonElement request, CancellationToken ct) =>
+        Ok(new { code = 0, data = await owner.LookupAsync(EstimateSheetPriceRequestV2.Read<EstimatePriceLookupV2>(request), ct) });
+
+    [HttpPost("~/api/main/v2/estimate-sheet-prices/runs")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(2_000_000)]
+    public async Task<IActionResult> CalculateOwnerPrice([FromServices] EstimateSheetPriceOwnerV2 owner,
+        [FromBody] JsonElement request, CancellationToken ct)
+    {
+        var keys = Request.Headers["Idempotency-Key"];
+        if (keys.Count != 1 || !Guid.TryParseExact(keys[0], "D", out var key) || key == Guid.Empty)
+            throw new OrderPriceCorrectionException("EST_PRICE_COMMAND_KEY_REQUIRED", 400);
+        return Ok(new { code = 0, data = await owner.CalculateAsync(key, EstimateSheetPriceRequestV2.Read<EstimateSheetPriceCalculateV2>(request), ct) });
+    }
+
+    [HttpGet("~/api/main/v2/estimate-sheet-prices/runs/{key:guid}")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> RecoverOwnerPrice([FromServices] EstimateSheetPriceOwnerV2 owner, Guid key,
+        CancellationToken ct) => Ok(new { code = 0, data = await owner.RecoverAsync(key, ct) });
 
     public class DeleteRequest
     {

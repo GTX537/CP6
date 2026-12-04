@@ -77,7 +77,7 @@ public class ErpPermissionSeedTests
             var expected = ExpectedTuples.ToHashSet();
             Assert.Equal(expected.Concat(new[] { (207, "query"), (207, "export"), (207, "download"), (208, "query"), (215, "query"),
                 (212, "query"), (212, "profile-query"), (212, "export"), (212, "finance-reference-read"),
-                (213, "query"), (213, "control"),
+                (213, "query"), (213, "control"), (202, "query"),
                 (209, "query"), (220, "read"), (220, "source-read"), (220, "history"),
                 (220, "draft"), (220, "submit"), (220, "review"), (220, "release"), (220, "suspend"),
                 (220, "retire"), (220, "restore-request"), (220, "restore-review"), (220, "restore-execute"),
