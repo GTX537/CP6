@@ -130,3 +130,25 @@ Main 线借用 DEV-2，分支 `codex/wp10-03`，执行者 CP6-EXEC。开工主�
 ### 席位与用时
 
 截至报告写入，本次收尾用时 00:32:07，含上一会话累计 06:32:07。提交后核验完成时的秒数见最终回执。DEV-2 保持 CP6-EXEC 的 WP10-03 活动登记，保留本地任务分支待总控复核。远端主线、工作区状态、工作流静态审查、两个隔离端口关停及席位记录的提交后检查一并写入最终回执。
+
+## R1 库存关系锁去重
+
+- **根因。** 通用数量移库先由写事务的 `LockGraph` 将 `public."T_Stock"` 纳入 `SHARE ROW EXCLUSIVE` 关系门，随后来源台账又为同一后端、同一事务、同一关系和模式发出锁请求。修复前以原探针场景复现，应用拦截记录为 2 次，PostgreSQL 同时只报告 1 条已授予的关系锁。见 [OperationsOwnerV1.cs:212](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L212)、[OperationsOwnerV1.cs:328](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L328)、[StockPostingSourceLedgerV1.cs:115](../../../../CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs#L115)。
+- **改法。** 来源过账从当前后端、当前数据库与关系 OID 读取已授予的关系锁。写门已持有或有覆盖它的更强模式时直接复用，仅持 `SHARE` 时以 `LOCK_PLAN_UNPROVEN` 拒绝升级。无外层写门时，先锁库存关系再锁过账关系。原有 `LockGraph` 继续覆盖原始 SQL 写者并执行 `SET LOCAL lock_timeout = '10s'`。通用写入口先建事务、取关系门、再调用参加者，带已有事务重入该入口会被拒绝。来源批次仍按原生事务句柄登记及复用。见 [StockProfileExecutorV1.Posting.cs:89](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.Posting.cs#L89)、[OperationsOwnerV1.cs:183](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L183)。
+- **隔离级别。** 通用移库走 `OperationsOwnerV1.ExecuteAsync` 的现有 `READ COMMITTED`，本路径未接入完整的 OPS-IF-003 组合计划，派工卡未另指定其隔离级别。复用关系门依照手册的物理身份折叠及同事务持锁要求。见 [OperationsOwnerV1.cs:206](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L206)、[事务手册 §1.1](../../../design-handbook/remediation/03-transactions-and-recovery.md#11-计划获取及提交)。
+- **验收与剩余出口。** WP10-03 的范围仍以原合法 WriteKind 数量效果、同事务来源预算／容量／质量／用途／审计、旧写者纳管及原键恢复为准。双连接用例只模拟上游来源批准，实际执行先入库 10、两个不同原键争用同一根区间、关系锁等待、提交及原键查询，补证 STK-TC-008 的数量守恒与原结果。正式在途业务链的原单据回放仍由 WP10-10 承接，原 AC 与其他依赖出口见 [AC.md](AC.md) 和本报告的剩余出口表。
+
+### R1 定向结果
+
+原件为 `D:/CP6-test-artifacts/WP10-03/exec-r1-20261204T100339Z/`。候选代码验证树为 `09d97650098dcbd268ff4a75a9254503f3091dc4`。PostgreSQL 18.6 的复现和候选回归分别使用隔离端口 55471 和 55472，反射运行分配 55473。
+
+| 运行 | 通过 | 失败 | 跳过 | TRX SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 修复前复现 `red.trx` | 1 | 1 | 0 | `46b908f32047237760cc08bb1d4bf32ff6268889f2751eef25fe76db05201c4d` |
+| 修复后定向 `targeted.trx` | 68 | 0 | 0 | `c3f69743ed61b04f272e8650f6200d1ebbab5335bce42ea2a28836eaa2c6b274` |
+| 权限反射 `reflection.trx` | 64 | 11 | 0 | `33853daa628c2f9eb13048f5df5a6e8149fcf452d4ccd367f347c57013640fc5` |
+
+- 68 项包括 R1 新用例 2、StockDirectMove 16、StockProfile 10、RmaPhysicalReturn 16、ReplenishExecution 9、StockMovementServiceTests 14、StockPostingMigrationPostgreSqlTests 1。新移库用例观察到另一后端等待首个后端，最终库存 4／6，一份持久移库结果、两条原生账腿、按原键查询正文相同，首笔实际发出 1 次取锁请求。独立入口在两个连续事务中各取锁一次，事务内重复调用复用，已有更强模式时额外请求为零，仅持 `SHARE` 时拒绝升级。见 [StockPostingRelationLockPostgreSqlTests.cs:37](../../../../CP6.Tests/Erp/StockPostingRelationLockPostgreSqlTests.cs#L37)、[StockPostingRelationLockPostgreSqlTests.cs:227](../../../../CP6.Tests/Erp/StockPostingRelationLockPostgreSqlTests.cs#L227)。
+- 反射 11 项既有失败与已核实主线 `5ab2da52dc07a380ddf818ee645ad64877725b98` 的 `exec-20261204T015540Z/main-control.trx` 逐项消息指纹一致，新增失败为零，原库存回执 GET 声明用例通过。主线 TRX SHA-256 为 `b832fc3fc01fc85d6455308db35bd0d757d5dd9999006aee7abf6e9b0cf0665a`。逐项指纹见 `reflection-summary.json`。
+- 本轮运行范围为表内定向组。F2 复用了此前通用来源的 40001／40P01 和实际 COMMIT 丢确认用例，R1 重新执行了移库与补货的整笔重试和 RMA 原键查回。见 [R1 自查](SELFCHECK.md#r1-关系锁返工自查)。
+- 截至记录定向结果，R1 用时 00:33:50，累计 07:06:52。最终提交、工作流静态检查、远端基线回读、端口关闭与用时见原件目录的 `receipt.json`。DEV-2 保持 WP10-03 活动登记，任务分支保留供总控复核。

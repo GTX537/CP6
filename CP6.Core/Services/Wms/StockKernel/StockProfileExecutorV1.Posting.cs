@@ -94,13 +94,25 @@ internal sealed partial class StockProfileExecutorV1
             if (!keys.All(collected.Contains)) throw StockProfileRegistryV1.Unproven();
             return;
         }
+        // 用同一后端已经取得的关系锁证明持锁，避免从调用入口或已回滚的保存点推断锁状态。
+        var stockModes=await db.Database.SqlQueryRaw<string>("""
+            SELECT mode AS "Value" FROM pg_catalog.pg_locks
+            WHERE locktype='relation' AND pid=pg_backend_pid() AND granted
+              AND database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+              AND relation='public."T_Stock"'::regclass
+            """).ToArrayAsync(ct);
+        var holdsStockWriteGate=stockModes.Any(mode=>mode is "ShareRowExclusiveLock" or "ExclusiveLock" or "AccessExclusiveLock");
+        if (!holdsStockWriteGate && stockModes.Contains("ShareLock")) throw StockProfileRegistryV1.Unproven();
         PostingBatches.Add(outer,keys.ToHashSet());
-        // 此关系门同时覆盖尚未存在的库存池与库位占用；同一事务中的本批写入复用该门。
-        await db.Database.ExecuteSqlRawAsync("""
-            LOCK TABLE public."T_Stock" IN SHARE ROW EXCLUSIVE MODE;
+
+        const string postingLocks="""
             LOCK TABLE cp6_stock_posting_v1.action_results, cp6_stock_posting_v1.aliases, cp6_stock_posting_v1.claim_spends, cp6_stock_posting_v1.command_keys, cp6_stock_posting_v1.control_ranges, cp6_stock_posting_v1.executions,
               cp6_stock_posting_v1.legs, cp6_stock_posting_v1.outbox, cp6_stock_posting_v1.pool_writes, cp6_stock_posting_v1.resolved_ranges, cp6_stock_posting_v1.results, cp6_stock_posting_v1.root_identities, cp6_stock_posting_v1.root_legs, cp6_stock_posting_v1.source_uses IN ROW EXCLUSIVE MODE
-            """,ct);
+            """;
+        // 无外层写门时，本入口仍先锁库存池关系，再锁过账关系。
+        var sql=holdsStockWriteGate ? postingLocks :
+            "LOCK TABLE public.\"T_Stock\" IN SHARE ROW EXCLUSIVE MODE;\n"+postingLocks;
+        await db.Database.ExecuteSqlRawAsync(sql,ct);
         await StockProfileSourceV1.RequirePostingWriters(db,ct);
         var uses=keys.Select((key,index)=>
         {
