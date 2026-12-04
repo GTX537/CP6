@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-03 库存唯一数量过账、移动与原结果恢复](../development/evidence/WP10-03/DELIVERY.md)（DONE），核对时间 `2026-12-04T12:39:21.292117+00:00`。
+- [WP04-04 价格Profile元数据与完整文件预检](../development/evidence/WP04-04/DELIVERY.md)（DONE），核对时间 `2026-12-04T15:46:42.081825+00:00`。
 
 ### 已关闭目标
 
