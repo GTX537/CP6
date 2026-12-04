@@ -2,13 +2,13 @@
 
 台账日期：2026-12-03。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 148 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 396 项，已交付 149 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 130/375；完整 DONE 127/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 131/375；完整 DONE 128/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -289,7 +289,7 @@
 |---|---|---|---|---|---|
 | [WP10-01 仓库库位身份、typed capacity与初始化隔离](../../docs/development/task-plans/WP10.md#wp10-01) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-47 | CODE / L | CP6-EXEC |
 | [WP10-02 库存身份、来源根及组合资源注册内核](../../docs/development/task-plans/WP10.md#wp10-02) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP05-02, WP10-01, WP10-47 | CODE / L | CP6-EXEC |
-| [WP10-03 库存唯一数量过账、移动与原结果恢复](../../docs/development/task-plans/WP10.md#wp10-03) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-02, WP10-02 | CODE / L | 未领取 |
+| [WP10-03 库存唯一数量过账、移动与原结果恢复](../../docs/development/task-plans/WP10.md#wp10-03) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-02, WP10-02 | CODE / L | CP6-EXEC |
 | [WP10-04 库存Claim、限制并集、纠正与安全释放](../../docs/development/task-plans/WP10.md#wp10-04) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-03 | CODE / L | 未领取 |
 | [WP10-05 库存完整cut、源事实读取与SUP/分析提供者](../../docs/development/task-plans/WP10.md#wp10-05) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-04 | CODE / M | 未领取 |
 | [WP10-06 库位停用、恢复与退役全Owner闭包](../../docs/development/task-plans/WP10.md#wp10-06) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-04, WP10-08, WP10-10, WP10-25 | CODE / L | 未领取 |

@@ -90647,7 +90647,8 @@
               "AC-QAP-102",
               "AC-QAP-103",
               "AC-QAP-104",
-              "AC-QAP-113"
+              "AC-QAP-113",
+              "AC-QAP-114"
             ],
             "source_steps": [
               "C00",
@@ -90673,7 +90674,7 @@
               "DR-OPS-IF-014::OPS-IF-014-POS",
               "DR-OPS-IF-014::OPS-IF-014-NEG"
             ],
-            "gap": "按原 Q 接口时窗、状态和正文复演跨 Owner 撤权、乱序、UNKNOWN、迟到、重复及恢复。IQC 的真实 R5 处置和库存结果由 WP09-03 与 WP10-03 接续，联验 OPS-IF-014。原 Q 合同联验补充卡立卡后按该范围改挂。"
+            "gap": "按原 Q 接口时窗、状态和正文复演跨 Owner 撤权、乱序、UNKNOWN、迟到、重复及恢复。IQC 的真实 R5 处置和库存结果由 WP09-03 接续，库存合同已由 WP10-03 交付，联验 OPS-IF-014。原 Q 合同联验补充卡立卡后按该范围改挂。 WP10-03 已验证模拟来源下真实库存回执的等量错坐标与事务回滚；AC-QAP-114 的真实跨域整例仍由 WP14-08 与 WP09-03 接续，不把已有局部证据记为目标级通过。"
           },
           {
             "owner_task_id": "WP14-09",
@@ -90696,15 +90697,6 @@
             ],
             "revision_cases": [],
             "gap": "复演真实部署角色、旧 writer 兼容、前滚及回退，核对原件摘要、切换和 epoch。原库迁移另行验收。"
-          },
-          {
-            "owner_task_id": "WP10-03",
-            "source_cases": [
-              "AC-QAP-114"
-            ],
-            "source_steps": [],
-            "revision_cases": [],
-            "gap": "AC-QAP-114 使用实际库存业务原回执复演等量错坐标或错 part 的最终 F02 整笔回滚。配合 WP14-08 完成 R5 需求的 Stock 采用。"
           }
         ],
         "scope": "QA-POL-01 为 PLANNED。覆盖卡 WP09-01、WP09-02、WP09-11 均登记 DONE。116 条原 AC 中 20 条完整通过、51 条部分验证、45 条未运行。新增部分验证为 AC-QAP-110 至 114 的质量机制，仍待真实跨域复演。97 个必需连续步骤和 10 个必需修订整场景待验，含本卡接续 8 个及 COM-GR 正反两个。逐项证据见 AC-MAPPING 与 DELIVERY。建议的补充卡按对应真实直接下游暂挂，正式立卡后改挂。PR #1370 合入受保护的 main 后，由总控核对远端同时包含产品候选与本次台账提交，本登记方生效。remote_main_sha 记远端须包含的产品候选祖先。实际远端合并 SHA 由总控在合并后记录。"
@@ -102728,12 +102720,12 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "OPEN_GAPS",
-        "reviewed_at": "2026-12-03T20:26:18.786416+00:00",
-        "report": "docs/development/evidence/WP10-02/DELIVERY.md",
+        "reviewed_at": "2026-12-04T12:53:28.527249+00:00",
+        "report": "docs/development/evidence/WP10-03/DELIVERY.md",
         "original_cases_reviewed": 157,
-        "original_cases_passed": 1,
-        "original_cases_partial": 30,
-        "original_cases_not_run": 126,
+        "original_cases_passed": 11,
+        "original_cases_partial": 103,
+        "original_cases_not_run": 43,
         "supplemental_cases_reviewed": 0,
         "supplemental_cases_passed": 0,
         "required_revision_cases": 21,
@@ -102748,22 +102740,15 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP10-03",
+            "owner_task_id": "WP10-04",
             "source_cases": [
               "STK-TC-001",
-              "STK-TC-002",
-              "STK-TC-003",
               "STK-TC-004",
-              "STK-TC-005",
-              "STK-TC-006",
               "STK-TC-007",
               "STK-TC-008",
-              "STK-TC-009",
               "STK-TC-010",
               "STK-TC-011",
               "STK-TC-012",
-              "STK-TC-013",
-              "STK-TC-014",
               "STK-TC-015",
               "STK-TC-016",
               "STK-TC-017",
@@ -102796,18 +102781,7 @@
               "STK-TC-044",
               "STK-TC-045",
               "STK-TC-046",
-              "STK-TC-047",
-              "STK-TC-048",
-              "STK-TC-049",
-              "STK-TC-050",
-              "STK-TC-051",
               "STK-TC-052",
-              "STK-TC-053",
-              "STK-TC-054",
-              "STK-TC-055",
-              "STK-TC-056",
-              "STK-TC-060",
-              "STK-TC-061",
               "STK-TC-062",
               "STK-TC-063",
               "STK-TC-064",
@@ -102843,27 +102817,11 @@
               "STK-TC-101",
               "STK-TC-102",
               "STK-TC-103",
-              "STK-TC-105",
               "STK-TC-106",
               "STK-TC-107",
-              "STK-TC-111",
-              "STK-TC-112",
-              "STK-REV1-TC-001",
-              "STK-REV1-TC-002",
-              "STK-REV1-TC-003",
-              "STK-REV1-TC-004",
               "STK-REV1-TC-005",
               "STK-REV1-TC-006",
               "STK-REV1-TC-007",
-              "STK-REV1-TC-008",
-              "STK-REV1-TC-009",
-              "STK-REV1-TC-010",
-              "STK-REV1-TC-011",
-              "STK-REV1-TC-012",
-              "STK-REV1-TC-013",
-              "STK-REV1-TC-014",
-              "STK-REV1-TC-015",
-              "STK-REV1-TC-016",
               "STK-REV1-TC-017",
               "STK-REV1-TC-018",
               "STK-REV1-TC-019",
@@ -102872,14 +102830,6 @@
               "STK-REV1-TC-022",
               "STK-REV1-TC-023",
               "STK-REV1-TC-024",
-              "STK-REV1-TC-025",
-              "STK-REV1-TC-026",
-              "STK-REV1-TC-027",
-              "STK-REV1-TC-028",
-              "STK-REV1-TC-029",
-              "STK-REV1-TC-030",
-              "STK-REV1-TC-031",
-              "STK-REV1-TC-032",
               "STK-REV1-TC-033",
               "STK-REV1-TC-034",
               "STK-REV1-TC-035",
@@ -102888,8 +102838,6 @@
               "STK-REV1-TC-038",
               "STK-REV1-TC-039",
               "STK-REV1-TC-040",
-              "STK-COR-AC-01",
-              "STK-COR-AC-02",
               "STK-COR-AC-03"
             ],
             "revision_cases": [
@@ -102898,21 +102846,45 @@
               "DR-COM-RETURN-H31-COMPOSITE-RESOURCES::COM-RETURN-H31-COMPOSITE-RESOURCES-POS",
               "DR-COM-RETURN-H31-COMPOSITE-RESOURCES::COM-RETURN-H31-COMPOSITE-RESOURCES-NEG"
             ],
-            "gap": "真实库存数量、全 WriteKind、来源等价、空集保护与原键恢复。由 WP10-04/05/06/07 沿逐原 AC 依赖承接控制、读模型、停止恢复与 Claim。通用 WP02 组合资源计划平台执行器和缺口 Owner 全写者登记为待立补充卡，暂挂本卡下游跟踪，由总控管理积压，立卡后改挂。"
+            "gap": "库存控制、Claim/Hold、数量读模型和来源组合复验；其中正式调拨原单据由 WP10-10 接续，后续 WP10-05/06/07 等按 AC.md 边处理。四条组合资源必需修订暂在此跟踪，不能替代专业 Owner 验收。"
           },
           {
-            "owner_task_id": "WP14-04",
-            "source_cases": [],
+            "owner_task_id": "WP10-13",
+            "source_cases": [
+              "STK-TC-005",
+              "STK-TC-013",
+              "STK-TC-014",
+              "STK-TC-047",
+              "STK-TC-048",
+              "STK-TC-049",
+              "STK-TC-050",
+              "STK-TC-051",
+              "STK-TC-053",
+              "STK-TC-056",
+              "STK-TC-105",
+              "STK-REV1-TC-001",
+              "STK-REV1-TC-004",
+              "STK-REV1-TC-008",
+              "STK-REV1-TC-009",
+              "STK-REV1-TC-011",
+              "STK-REV1-TC-012",
+              "STK-REV1-TC-013",
+              "STK-REV1-TC-025",
+              "STK-REV1-TC-026",
+              "STK-REV1-TC-027",
+              "STK-REV1-TC-028",
+              "STK-REV1-TC-029",
+              "STK-REV1-TC-030",
+              "STK-REV1-TC-031",
+              "STK-REV1-TC-032"
+            ],
             "revision_cases": [
-              "DR-COM-RETURN-CHILD-ALLOWANCE-QUANTITY::AC-W5-COM-03-R",
-              "DR-COM-RETURN-CURRENT-KNOWLEDGE-CUT::COM-RETURN-CURRENT-KNOWLEDGE-CUT-POS",
-              "DR-COM-RETURN-CURRENT-KNOWLEDGE-CUT::COM-RETURN-CURRENT-KNOWLEDGE-CUT-NEG",
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-POS",
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-NEG",
               "DR-OPS-IF-014::OPS-IF-014-POS",
               "DR-OPS-IF-014::OPS-IF-014-NEG"
             ],
-            "gap": "采购 GR、IQC 和正式 WMS-IN 采用。退货原义务、RMA/IN 原份额、财务更正的 3 条修订由 WP14-06 正式验收，此行一并跟踪接收入库闭环。"
+            "gap": "正式入库义务、真实接收来源、原命令、额度和容量联动；WP14-04 负责采购/IQC 及 WMS-IN 联验，涉及出货的场景同时由 WP10-19 接续。三个已按原输入复演的容量用例仍须正式来源采用。"
           },
           {
             "owner_task_id": "WP14-05",
@@ -102920,7 +102892,8 @@
               "STK-TC-057",
               "STK-TC-058",
               "STK-TC-059",
-              "STK-TC-097"
+              "STK-TC-097",
+              "STK-TC-111"
             ],
             "revision_cases": [
               "DR-OPS-IF-010::OPS-IF-010-POS",
@@ -102932,11 +102905,15 @@
               "DR-OPS-IF-044::OPS-IF-044-POS",
               "DR-OPS-IF-044::OPS-IF-044-NEG"
             ],
-            "gap": "制造 MAT、EXEC、OUTPUT、退料与工单保留沿实际原料、报工、入出库及库存回执联验。"
+            "gap": "MES 领退料、制造执行/完工与质量、实际原料根和消息重试联验；WP08-06 提供实际领退料专业来源。"
           },
           {
             "owner_task_id": "WP14-08",
             "source_cases": [
+              "STK-TC-002",
+              "STK-TC-003",
+              "STK-TC-009",
+              "STK-TC-055",
               "STK-TC-092",
               "STK-TC-093",
               "STK-TC-094",
@@ -102946,24 +102923,33 @@
               "STK-TC-109",
               "STK-TC-110",
               "STK-TC-113",
-              "STK-TC-114"
+              "STK-TC-114",
+              "STK-REV1-TC-010",
+              "STK-REV1-TC-014",
+              "STK-REV1-TC-015",
+              "STK-REV1-TC-016"
             ],
             "revision_cases": [
+              "DR-COM-RETURN-CHILD-ALLOWANCE-QUANTITY::AC-W5-COM-03-R",
               "DR-OPS-IF-005::OPS-IF-005-POS",
-              "DR-OPS-IF-005::OPS-IF-005-NEG"
+              "DR-OPS-IF-005::OPS-IF-005-NEG",
+              "DR-COM-RETURN-CURRENT-KNOWLEDGE-CUT::COM-RETURN-CURRENT-KNOWLEDGE-CUT-POS",
+              "DR-COM-RETURN-CURRENT-KNOWLEDGE-CUT::COM-RETURN-CURRENT-KNOWLEDGE-CUT-NEG"
             ],
-            "gap": "原履约、DEL/OUT F−1/F0、跨域权限、迟到、原键恢复与 worker 的实际采用。6 条工程版本、空间及技术准入原 AC 由 WP14-07 正式验收，在此跟踪跨域接续。"
+            "gap": "跨域消息、原结果、撤权和 UNKNOWN 的完整采用；工程及 SPACE 由 WP14-07、质量由 WP09-06、财务由 WP11-35、RMA/商业财务由 WP14-06 分别接续。STK-REV1-TC-015 的后继整例未运行，总控 2026-12-04 裁定由 WP14-08 接续，覆盖跨域消息、竞态撤权与 UNKNOWN 恢复。"
           },
           {
             "owner_task_id": "WP14-09",
             "source_cases": [
+              "STK-TC-006",
+              "STK-TC-061",
               "STK-TC-108"
             ],
             "revision_cases": [],
-            "gap": "部署角色、导入、维修和旧 writer、迁移与切换窗口核对。"
+            "gap": "正式迁移采用、历史库存/串号、运行角色与旧写者核对；真实库迁移和环境切换须另行批准。"
           }
         ],
-        "scope": "WMS-STOCK-01 保持 PLANNED。主体卡 WP10-03/04/05/46 尚未完成。原 AC 157 项中 STK-TC-104 按两个池共用容量上限的完整原输入及断言登记 PASS，30 项部分覆盖、126 项未运行。未完全复演的 156 项原 AC 和 21 项必需修订保持 NOT_RUN。五个现有直接下游承担跟踪，七条实际采用边及后续专业 Owner 见 AC.md。待立 WP02 平台执行器及 Owner 全写者登记列总控治理积压。PR #1371 合入受保护的 main 后，由总控核对远端同时包含产品候选和本次台账提交，登记方生效。remote_main_sha 记远端须包含的产品候选祖先，实际远端合并 SHA 由总控在合并后记录。"
+        "scope": "WMS-STOCK-01 保持 PLANNED／OPEN_GAPS。157 条原 AC 中 11 条已按原输入复演、103 条部分验证、43 条后继整例未运行；21 条必需修订尚无目标级完整验收。五个现有未完成直接后继暂挂跟踪；各原 AC 的正式接续按 AC.md 及 DELIVERY 的 13 条直接依赖边执行，已复演的三条容量原输入仍有正式来源采用出口。STK-REV1-TC-015 的后继整例未运行，总控 2026-12-04 裁定由 WP14-08 接续。通用 WP02 平台执行器及 Owner 全写者登记仍为总控治理积压。PR #1373 合入受保护的 main 后，由总控核对远端同时包含产品候选和本次台账提交，本登记方生效；remote_main_sha 暂记远端须包含的产品候选祖先，实际远端合并 SHA 由总控合并后记录。"
       }
     },
     {
@@ -183301,6 +183287,11 @@
       "at": "2026-12-04T01:42:28.155001+00:00",
       "evidence": "docs/development/evidence/WP07-04/DELIVERY.md",
       "change": "在 #1372 登记 WP07-04 卡级 DONE。独立复核首轮 FAIL，R1 PASS。执行累计 14,071 秒，L 卡预算 28,800 秒，缓冲 0 秒。计划累计 921,758.327 秒，登记关闭卡 108 张。PUR-PO-01 为 PLANNED／OPEN_GAPS。124 项原 AC、118 项补充及 7 项运行修订保留原验收状态。PUR-RFQ-01 的 58 条接续改挂现有未完成卡，71 条治理积压继续跟踪。PR #1372 合入受保护的 main，并由总控核对远端同时包含产品候选和本次台账提交后，本登记生效。"
+    },
+    {
+      "at": "2026-12-04T12:53:28.527249+00:00",
+      "evidence": "docs/development/evidence/WP10-03/DELIVERY.md",
+      "change": "在 #1373 登记 WP10-03 卡级 DONE。独立复核首轮 FAIL、R1 FAIL、R2 PASS。执行方累计 28,010 秒，L 卡预算 28,800 秒，无新增缓冲；计划累计 949,768.327 秒，登记关闭卡 109 张。WMS-STOCK-01 保持 PLANNED／OPEN_GAPS：原 AC 11/157 已按原输入复演、103 部分验证、43 后继整例未运行，21 项必需修订待目标级验收。PR #1373 合入受保护的 main 后，由总控核对远端同时包含产品候选和本次台账提交，本登记方生效；remote_main_sha 暂记远端须包含的产品候选祖先，实际远端合并 SHA 由总控合并后记录。"
     }
   ],
   "implementation_assessment": {
@@ -227473,14 +227464,161 @@
         "file:Main:CP6.Tests/StockMovementServiceTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-03",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp10-03",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-04T01:55:40.594147+00:00",
+        "baseline_sha": "5ab2da52dc07a380ddf818ee645ad64877725b98",
+        "entry_evidence": "docs/development/evidence/WP10-03/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-03/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 线 DEV-2；7 项直接前置及递归前置、拆分余卡合计 72 项已 DONE。实现合法 WriteKind 数量效果与原回执，物理量、来源预算、容量、质量、用途和审计在同一 QuantityUoW；manual/import/job/legacy 同门，未知提交按原键恢复。正向验多腿守恒、任一腿失败回滚和丢确认原回执；负向验 Owner/技术/UOM、负量、来源、质量、占用、租户、当前授权及披露。原 AC 未完成项由 13 条直接后继接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-03/DELIVERY.md",
+          "source_sha": "d43b14a90b9c4e9772a497365fb6ac79091f6589",
+          "source_tree": "85f53d86985b3d66a3d5961d1b992f381e0772e7",
+          "original": "D:/CP6-test-artifacts/WP10-03/exec-closeout-20261204T082649Z/targeted-related.trx",
+          "sha256": "cc53dca2f6a135018e226fb40662310f5d589b31badd76c875fca74c2138eaf6",
+          "observed_at": "2026-12-04T08:59:51.0001578+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、回环隔离 PostgreSQL 18.6、合成业务数据；实际程序入口与数据库。",
+          "command": "按 targeted-related-filter.txt 执行收尾受影响定向组。",
+          "result": "PASS",
+          "exit_code": 0,
+          "scope": "收尾定向 94/94、0 跳过；两项夹具问题修正后通过。11 项反射失败与主线逐字同指纹。",
+          "prior_execution": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-20261204T015540Z/final.trx",
+            "sha256": "578d0579e5a2fb37f20eef74b7f4abf0c4f8c642af6876639efeff37c36ab0a3",
+            "result": "FAIL",
+            "source_sha": "1b2951642821a469326c10169e08ab89c8d42194",
+            "source_tree": "ec664c7f56b93d8242f809f35794d7b481e7ab23",
+            "scope": "唯一一次受影响全量 850 项：836 通过、14 失败；其中 11 项权限反射和 1 项 LocationInitialization 42501 与主线同名同指纹，另 2 项夹具问题在收尾修正并定向通过。该全量早于收尾、R1 和 R2，未在最终树重复。",
+            "baseline_comparison": {
+              "original": "D:/CP6-test-artifacts/WP10-03/exec-20261204T015540Z/comparison.json",
+              "sha256": "f44f060afb830a078faac4701b5440bcb95590fd24a8411d9ca14ae8e8aa691c"
+            },
+            "commander_continuation": {
+              "original": "D:/CP6-test-artifacts/WP10-03/exec-20261204T015540Z/commander-continue.log",
+              "sha256": "c712a4a1803e332c504316b41adbe0bfdc027d5fcc590cbb9ff7fd312d073910"
+            },
+            "front_end": {
+              "original": "D:/CP6-test-artifacts/WP10-03/exec-20261204T015540Z/front-final.json",
+              "sha256": "1233b47334718b55df5870b0e3e16dc1a21162b38548fe26205720a942e89821",
+              "scope": "受影响组 76/76；其源码身份与执行原件对应，未在 R2 重跑。"
+            }
+          },
+          "receipt": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-closeout-20261204T082649Z/closeout-receipt.json",
+            "sha256": "649fe81d3b9f5c698a7b688b5fd50e5da0724f91b0ddac9c91e0ec6371875322"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP10-03/DELIVERY.md",
+          "source_sha": "0908953aba7f7a901d56465db2e44f8433967bb2",
+          "source_tree": "09d97650098dcbd268ff4a75a9254503f3091dc4",
+          "original": "D:/CP6-test-artifacts/WP10-03/exec-r1-20261204T100339Z/targeted.trx",
+          "sha256": "c3f69743ed61b04f272e8650f6200d1ebbab5335bce42ea2a28836eaa2c6b274",
+          "observed_at": "2026-12-04T10:36:07.2443635+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、回环隔离 PostgreSQL 18.6、合成业务数据；实际程序入口与数据库。",
+          "command": "按 targeted-filter.txt 执行 R1 七组定向；单独核对反射结果。",
+          "result": "PASS",
+          "exit_code": 0,
+          "scope": "关系锁返工定向 68/68、0 跳过；反射 64 通过、11 失败，11 项与主线同名同指纹。",
+          "reflection": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-r1-20261204T100339Z/reflection-summary.json",
+            "sha256": "8c737be78afa6081afeec813327eb2341f118ad51716c9cf7ef0777ef857117f",
+            "passed": 64,
+            "failed": 11,
+            "baseline": "5ab2da52dc07a380ddf818ee645ad64877725b98"
+          },
+          "receipt": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-r1-20261204T100339Z/receipt.json",
+            "sha256": "c4560ea0d976e39471b53c7555c08aa92012f99e0a88f459b5c8cadfadcd5550"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP10-03/DELIVERY.md",
+          "source_sha": "86c2368cb1c7990eac1b0919e2efc6933118ede1",
+          "source_tree": "dfbb8b5bfade81be2ae0f123cd4ebdf676bf8fa2",
+          "original": "D:/CP6-test-artifacts/WP10-03/exec-r2-20261204T112127Z/candidate.trx",
+          "sha256": "2b4f817f3c6c44e724ea49ce1a0f4780249ded8a5ed661133b1be6c7cd8db8ac",
+          "observed_at": "2026-12-04T11:57:14.7149957+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、回环隔离 PostgreSQL 18.6、合成业务数据；实际程序入口与数据库。",
+          "command": "按 candidate-filter.txt 执行 R2 七组定向、新增保存点用例及独立反射组。",
+          "result": "PASS",
+          "exit_code": 0,
+          "scope": "新增保存点用例 2/2，七组定向 70/70、0 跳过；反射 64 通过、11 失败，11 项与主线逐项同指纹。",
+          "added_cases": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-r2-20261204T112127Z/green.trx",
+            "sha256": "52d66fd0bcd63eca10f510a9e1cbe64f2713f941c150f1a5c15c30beacab94a6"
+          },
+          "reflection": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-r2-20261204T112127Z/reflection-summary.json",
+            "sha256": "841696fc15f780670ce8fd050303d731cce4878714ce3f6663615c4c6fca3a8d",
+            "passed": 64,
+            "failed": 11,
+            "baseline": "5ab2da52dc07a380ddf818ee645ad64877725b98"
+          },
+          "migration_original": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-r2-20261204T112127Z/candidate.trx",
+            "sha256": "2b4f817f3c6c44e724ea49ce1a0f4780249ded8a5ed661133b1be6c7cd8db8ac",
+            "migration_id": "20261204010000_StockPostingSourcesV1",
+            "source_path": "CP6.Persistence.PostgreSql/Migrations/Core/20261204010000_StockPostingSourcesV1.cs",
+            "scope": "前滚迁移定向 1/1；隔离测试库验证，不代表真实库迁移或部署。"
+          },
+          "receipt": {
+            "original": "D:/CP6-test-artifacts/WP10-03/exec-r2-20261204T112127Z/receipt.json",
+            "sha256": "89e00ae4aa828b14a145794738f0ab05cafc667625a16a56b7d6a61d1539ee26"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP10-03/DELIVERY.md",
+          "source_sha": "86c2368cb1c7990eac1b0919e2efc6933118ede1",
+          "source_tree": "9cec4a783113c0ea72e66b1cbfe25f08872b8c26",
+          "original": "D:/CP6-test-artifacts/WP10-03/coord-verify-r2-20261204T120005Z/COORD-VERIFY-R2-RECEIPT.md",
+          "sha256": "494213c63dacdedcfeda51d81fc6b93bb5b8d599f58de4d2645908bae608fd8f",
+          "observed_at": "2026-12-04T12:39:21.292117+00:00",
+          "environment": "Windows、.NET SDK 10.0.404 Release、回环隔离 PostgreSQL 18.6、合成业务数据；实际程序入口与数据库。",
+          "command": "总控复验候选及组合树、首轮和 R1 原探针、嵌套保存点与主线反射指纹。",
+          "result": "PASS",
+          "scope": "总控 R2 PASS：候选 70/70、组合树 20/20；三份探针合计 4/4。反射 64/75，11 项为主线同指纹。",
+          "prior_reviews": [
+            {
+              "original": "D:/CP6-test-artifacts/WP10-03/coord-verify-20261204T090250Z/COORD-VERIFY-RECEIPT.md",
+              "sha256": "8ca258afb2ea082a9ccb4296a63a7adddd24c6a303968bb00d6c07cc2f1ebadf",
+              "result": "FAIL",
+              "source_sha": "d43b14a90b9c4e9772a497365fb6ac79091f6589",
+              "observed_at": "2026-12-04T09:59:06.488838+00:00",
+              "scope": "同事务对 T_Stock 两次请求 SHARE ROW EXCLUSIVE；候选 298/310，组合树 296/308，各有 12 项主线同指纹失败。"
+            },
+            {
+              "original": "D:/CP6-test-artifacts/WP10-03/coord-verify-r1-20261204T103903Z/COORD-VERIFY-R1-RECEIPT.md",
+              "sha256": "3b518f002c73250c978e94de15555ab5ff5d5302ceeb805ab0a5bb4fcad62569",
+              "result": "FAIL",
+              "source_sha": "0908953aba7f7a901d56465db2e44f8433967bb2",
+              "observed_at": "2026-12-04T11:16:43.142794+00:00",
+              "scope": "保存点回滚再入漏锁，写门 1→0→0；候选 68/68，组合树 18/18，反射 64/75 同主线 11 项。"
+            }
+          ]
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-03/DELIVERY.md",
+        "source_sha": "86c2368cb1c7990eac1b0919e2efc6933118ede1",
+        "remote_main_sha": "86c2368cb1c7990eac1b0919e2efc6933118ede1",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1373",
+        "scope": "库存数量过账、移动、来源预算、容量、质量、审计与原键恢复的卡级交付；新增前滚迁移 20261204010000_StockPostingSourcesV1，仅在隔离测试库验证。原目标与后继采用未完成。PR #1373 合入受保护的 main 后，由总控核对远端同时包含产品候选和本次台账提交，本登记方生效；remote_main_sha 暂记远端须包含的产品候选祖先，实际远端合并 SHA 由总控合并后记录。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -227622,8 +227760,103 @@
         "new_product_validation": false
       },
       "remaining_scope": [
-        "按 WP10-47 出口在 Stock 新过账及占用评估的效果点核验原身份、批准换算、容量规则及当前资格的正式采用。"
-      ]
+        "WMS-STOCK-01 的原 AC 和必需修订仍有部分验证或未运行场景，须由 DELIVERY/AC.md 列明的直接后继与专业 Owner 接续。",
+        "WP10-47 原身份、批准换算、容量规则与当前资格的正式生产场景采用，以及真实库迁移和部署，另按后续卡与授权处理。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-03/DELIVERY.md",
+        "started_at": "2026-12-04T01:55:40.594147+00:00",
+        "official_started_at": "2026-12-04T01:55:40.594147+00:00",
+        "technical_verified_at": "2026-12-04T11:57:14.7149957+00:00",
+        "verified_at": "2026-12-04T12:39:21.292117+00:00",
+        "ledger_candidate_at": "2026-12-04T12:53:28.527249+00:00",
+        "effective_seconds": 28010,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP10-03/DELIVERY.md#有效时间与预算",
+          "scope": "执行方首轮 21,600 秒（L 卡检查点停模型）、收尾 1,982 秒、R1 2,094 秒、R2 2,334 秒，合计 28,010 秒；取 exec-r2-20261204T112127Z/receipt.json 的 total_elapsed_seconds 及各轮回执。总控独立复核、脚本接续和本次台账登记另计，不并入执行方累计。"
+        },
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP05-29",
+          "WP05-30",
+          "WP05-32",
+          "WP05-33",
+          "WP08-16",
+          "WP08-17",
+          "WP09-01",
+          "WP09-02",
+          "WP09-11",
+          "WP10-01",
+          "WP10-02",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP10-04",
@@ -315826,7 +316059,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 921758.327,
+      "effective_seconds": 949768.327,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -315935,7 +316168,8 @@
         "WP07-03",
         "WP09-02",
         "WP10-02",
-        "WP07-04"
+        "WP07-04",
+        "WP10-03"
       ],
       "closed_targets": [
         "OA-DEF-01",
