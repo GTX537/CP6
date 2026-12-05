@@ -15,7 +15,7 @@ public sealed record TransferRootStateV1(TransferRootRequestV1 Request,string St
 
 // REP's accepted direct-MOVE adapter. Request, exact SourceDemand budget, complete one-Stage
 // mapping and Stock outcome share the parent's Main transaction. No old MobileTaskV2 calls.
-internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,OperationsOwnerV1 authority)
+internal sealed partial class TransferRootMoveV1(CP6Context db,Guid environment,OperationsOwnerV1 authority)
 {
     private Guid Tenant=>db.CurrentTenantId;
     private StockDirectMoveV1 Stock=>new(db,environment,authority);
@@ -149,6 +149,7 @@ internal sealed class TransferRootMoveV1(CP6Context db,Guid environment,Operatio
         await CurrentApproval(v,ct);parent.AtCommit(t=>CurrentApproval(v,t));
         if(!await db.Database.SqlQuery<bool>($"SELECT EXISTS(SELECT 1 FROM cp6_transfer_root_v1.devices WHERE tenant_id={Tenant} AND environment_id={environment} AND device={v.Device} AND performer_id={parent.ActorId} AND enabled) AS \"Value\"").SingleAsync(ct))throw Error("TRANSFER_DEVICE_NOT_REGISTERED",403);
         if(!StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.decisions"))throw StockProfileRegistryV1.NativeRequired();
+        await RequirePostingSource(v, ct);
         var receipt=await Stock.Move(MoveInput(v.Request),ct);
         var state=receipt.State=="POSTED"?"POSTED":"CLOSED_NO_EFFECT";
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_transfer_root_v1.heads SET state={state},receipt={Bytes(receipt)} WHERE tenant_id={Tenant} AND environment_id={environment} AND canonical={key}",ct);

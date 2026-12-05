@@ -15,7 +15,7 @@ namespace CP6.WebApi.Controllers.Pur;
 [ApiController]
 [Route("api/pur/po")]
 [Authorize]
-public class PurchaseOrderController : ControllerBase
+public partial class PurchaseOrderController : ControllerBase
 {
     private readonly IPurchaseOrderService _svc;
     public PurchaseOrderController(IPurchaseOrderService svc) => _svc = svc;

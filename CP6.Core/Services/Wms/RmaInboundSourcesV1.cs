@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using static CP6.Core.Services.Wms.RmaFormalStoreV1;
@@ -12,7 +14,8 @@ public sealed record RmaRootRangeMapV1(string RmaFrom, string RmaTo, Guid RootId
 public sealed record RmaInboundSourceFactsV1(FulfilmentRefV1 Reference, ReturnStockDimensionsV1 Dimensions,
     string ProductCode, string LotCode, string OwnerType, string? OwnerCode, ReturnStockReceiptRefV1? OriginalMovementRef,
     RmaRootRangeMapV1[] RootMap, ReturnStockSpanV1[] PriorReturnedSpans, JsonElement? SourcePlace,
-    FulfilmentRefV1? NewSourceReasonRef, FulfilmentRefV1 QualityBasisRef, bool Simulation);
+    FulfilmentRefV1? NewSourceReasonRef, FulfilmentRefV1 QualityBasisRef, bool Simulation,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockReceiptQualityBindingV1? QualityPosting = null);
 public interface IRmaInboundSourcesV1
 {
     Task<RmaInboundSourceFactsV1> ReadAsync(Guid tenant, Guid site, RmaPhysicalLineV1 line, CancellationToken ct);
@@ -28,7 +31,8 @@ public sealed record RmaInboundSimulationCaseV1([property: JsonRequired] Guid Te
     [property: JsonRequired] string Version, [property: JsonRequired] ReturnStockDimensionsV1 Dimensions,
     [property: JsonRequired] RmaRootRangeMapV1[] RootMap, [property: JsonRequired] ReturnStockSpanV1[] PriorReturnedSpans,
     [property: JsonRequired] JsonElement? SourcePlace, [property: JsonRequired] FulfilmentRefV1? NewSourceReasonRef,
-    [property: JsonRequired] FulfilmentRefV1 QualityBasisRef);
+    [property: JsonRequired] FulfilmentRefV1 QualityBasisRef,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StockReceiptQualityBindingV1? QualityPosting = null);
 
 // Only absent external root/identity/quality source facts are simulated. Native shipment/movement facts are read from their actual Owners.
 public sealed class RmaSimulatedInboundSourcesV1 : IRmaInboundSourcesV1
@@ -85,6 +89,10 @@ public sealed class RmaSimulatedInboundSourcesV1 : IRmaInboundSourcesV1
         var fact = snapshot.Facts.Single(x => x.Reference == original.ShipmentRef);
         using var body = JsonDocument.Parse(fact.OriginalJson);
         var source = body.RootElement.GetProperty("lines").EnumerateArray().Single(x => x.GetProperty("id").GetGuid() == Guid.Parse(original.ShipmentLineId));
+        if (c.QualityPosting is { } quality &&
+            (!source.TryGetProperty("baseProfile", out var profile) ||
+             profile.Deserialize<UomProfileRefV1>(RmaFormalStoreV1.Json) != quality.Unit))
+            throw Error("RMA_INBOUND_SOURCE_MISMATCH", 409);
         var number = source.GetProperty("shipTxnNo").GetString();
         var movement = await db.StockTransactions.AsNoTracking().SingleAsync(x => x.TxnNo == number && !x.IsDeleted,ct);
         if (c.Dimensions.Owner.Kind != movement.OwnerType || c.Dimensions.Lot.Kind == "TRACKED" && c.Dimensions.Lot.LotCode != movement.LotNo
@@ -97,6 +105,6 @@ public sealed class RmaSimulatedInboundSourcesV1 : IRmaInboundSourcesV1
         var reference = new FulfilmentRefV1("Simulation.Wms.RmaInboundSources.v1",Digest(new { tenant,c.ShipmentRef.Id,c.ShipmentLineId }),c.Version,Digest(c));
         return new(reference,c.Dimensions,movement.ProductCd,movement.LotNo,movement.OwnerType,movement.OwnerCd,
             c.RootMap.Length == 0 ? null : new("Main.Wms.StockMovement.v1",movement.Id.ToString(),Convert.ToBase64String(movement.RowVersion)),
-            c.RootMap,c.PriorReturnedSpans,c.SourcePlace,c.NewSourceReasonRef,c.QualityBasisRef,true);
+            c.RootMap,c.PriorReturnedSpans,c.SourcePlace,c.NewSourceReasonRef,c.QualityBasisRef,true,c.QualityPosting);
     }
 }

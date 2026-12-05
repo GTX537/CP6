@@ -52,7 +52,7 @@ public class ErpPermissionAttributeTests
 
     private static IEnumerable<MethodInfo> ActionMethods(Type t) =>
         t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(m => !m.IsSpecialName);
+            .Where(m => !m.IsSpecialName && !SheetPricePermissionRoutesTests.IsRegistered(m));
 
     private static string Key(Type c, MethodInfo m) => $"{c.Name}.{m.Name}";
 

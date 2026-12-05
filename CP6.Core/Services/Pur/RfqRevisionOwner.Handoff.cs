@@ -19,6 +19,133 @@ internal sealed record RfqCoverageCut(Guid CanonicalGroupKey, string ManifestHas
 
 public sealed partial class RfqRevisionOwner
 {
+    internal async Task<PoTaxSource[]> PoGroupTaxes(DbTransaction transaction,RfqClaimManifest handoff,CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db,transaction,serializable:true);
+        var access=await AccessNow(ct);
+        var selection=await Readable(access,handoff.SelectionId,"SELECTION",ct);
+        var site=access.Site(selection.Site);
+        var result=new List<PoTaxSource>();
+        foreach(var row in handoff.Manifest.Rows)
+        {
+            var termsRef=row.Source.Terms.TermsEvidenceRef!;
+            var terms=Parse<RfqAdapterTerms>((await Source(access,site,termsRef.Owner,termsRef.Id,termsRef.Version,ct)).Body);
+            if(terms.TaxVersion is not {} reference)
+            {
+                Require(row.Source.Terms.Tax.Mode=="EXEMPT_WITH_BASIS" && row.Source.Terms.Tax.PolicyRef!=null,"PO_TAX_USE_REQUIRED");
+                continue;
+            }
+            var source=await Source(access,site,reference.Owner,reference.Id,reference.Version,ct);
+            Require(source.Provider=="TAX" && row.Source.Terms.Tax.PolicyRef==reference,"PO_TAX_USE_REQUIRED");
+            result.Add(new(row.ManifestRowId,reference,Parse<RfqTaxMapping>(source.Body)));
+        }
+        await FinalPoAuthority(access,ct);
+        return result.ToArray();
+    }
+
+    internal async Task<PoRate[]> PoGroupRates(DbTransaction transaction, RfqClaimManifest handoff, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
+        var access = await AccessNow(ct);
+        var selection = await Readable(access,handoff.SelectionId,"SELECTION",ct);
+        var site = access.Site(selection.Site);
+        var refs = new HashSet<Guid>();
+        foreach (var original in handoff.Manifest.Rows.Select(r=>r.Source.Terms.TermsEvidenceRef!).Distinct())
+        {
+            var terms = Parse<RfqAdapterTerms>((await Source(access,site,original.Owner,original.Id,original.Version,ct)).Body);
+            if (terms.FxSelectionId is {} chosen) refs.Add(chosen);
+        }
+        var documents = await db.Database.SqlQuery<Guid>($"""
+            SELECT r.id AS "Value" FROM cp6_rfq_v1.links l JOIN cp6_rfq_v1.records r
+              ON r.tenant_id=l.tenant_id AND r.id=l.source_id
+            WHERE l.tenant_id={Tenant} AND l.record_id={selection.Id} AND r.kind='FX_REFERENCE'
+            """).ToArrayAsync(ct);
+        var rates = new List<PoRate>();
+        foreach (var id in documents)
+        {
+            var rate = Data<RfqFxBody>(await Readable(access,id,"FX_REFERENCE",ct));
+            if (refs.Remove(rate.SelectionId))
+            {
+                var source=await Source(access,site,rate.SourceRef.Owner,rate.SourceRef.Id,rate.SourceRef.Version,ct);
+                rates.Add(new(rate.SelectionId,rate.SourceRef,DecimalText(rate.Rate,28,12),Parse<RfqFxMapping>(source.Body)));
+            }
+        }
+        Require(refs.Count==0,"RFQ_FX_SELECTION_REQUIRED");
+        await FinalPoAuthority(access,ct);
+        return rates.OrderBy(r=>r.SelectionId).ToArray();
+    }
+
+    // 历史订单引用原采购组。查回订单时沿用采购组详情的完整读门，不重新要求创建资格。
+    internal async Task<(RfqSite Site, Func<CancellationToken, Task> FinalAuthority)> ReadPoGroup(
+        DbTransaction transaction, Guid group, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
+        var access = await AccessNow(ct);
+        var doc = await Readable(access, group, "GROUP_CLAIM", ct);
+        return (access.Site(doc.Site), token => FinalPoAuthority(access, token));
+    }
+
+    private async Task FinalPoAuthority(Access access, CancellationToken ct)
+    {
+        foreach (var participant in access.Participants.Values)
+            await authority.ValidateFinalAuthorityAsync(participant, access.Actor.UserId, ct);
+        if (access.Until <= clock.GetUtcNow() || await authority.CurrentSubjectAsync(ct) != access.Actor.UserId)
+            throw Missing();
+    }
+
+    internal async Task<RfqClaimManifest> ReadOriginalPoRequest(DbTransaction transaction,Guid group,CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db,transaction,serializable:true);
+        var access=await AccessNow(ct);
+        if(!access.Can("conversion.read")) throw Missing();
+        var doc=await Readable(access,group,"GROUP_CLAIM",ct);
+        var saved=Data<RfqProtectedBody>(doc);
+        var basis=await Readable(access,saved.BasisId,"BASIS",ct);
+        var (frozen,_)=await Frozen(basis,ct);
+        var entry=frozen.Groups.Single(g=>g.GroupId==group);
+        var selection=await Readable(access,frozen.DecisionId,"SELECTION",ct);
+        var expected=Handoff(access.Site(doc.Site),selection,basis,entry);
+        var bytes=await db.Database.SqlQuery<byte[]>($"""
+            SELECT payload AS "Value" FROM cp6_rfq_v1.po_requests WHERE tenant_id={Tenant} AND group_key={group}
+            """).SingleOrDefaultAsync(ct) ?? throw Missing();
+        Require(saved.ManifestHash==entry.ManifestHash && Canonical(expected).SequenceEqual(bytes),"RFQ_HISTORY_UNPROVEN",503);
+        await FinalPoAuthority(access,ct);
+        return expected;
+    }
+
+    internal async Task<(DateTimeOffset Until,Func<CancellationToken,Task> Final)> CheckPoRelease(DbTransaction transaction,Guid group,Guid po,CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db,transaction,serializable:true);
+        var a=await AccessNow(ct);
+        var doc=await Readable(a,group,"GROUP_CLAIM",ct);
+        var site=a.Site(doc.Site);
+        var saved=Data<RfqProtectedBody>(doc);
+        var basis=await Readable(a,saved.BasisId,"BASIS",ct);
+        var (frozen,_)=await Frozen(basis,ct);
+        var rows=frozen.Groups.Single(g=>g.GroupId==group).Manifest.Rows;
+        foreach(var row in rows)
+        {
+            var source=row.Source;
+            var quote=await Readable(a,source.QuoteVersionId,"QUOTE_VERSION",ct);
+            var version=Parse<RfqContent<System.Text.Json.JsonElement>>(quote.Content).Sources.Single(s=>s.Kind=="SUPPLIER" && s.Key==source.Group.SupplierKey);
+            var bp=Parse<RfqMapping>((await Source(a,site,version.Kind,version.Key,version.Version,ct)).Body);
+            await SupplierCurrent(a,site,bp,ct);
+            await VerifyTechnical(a,site,source.TechnicalBasis,ct);
+            foreach(var share in source.SourceShares)
+            {
+                var binding=await CurrentBinding(site,share.ScopeAtomKey!,share.Epoch!,ct);
+                Require(binding?.Selection==frozen.DecisionId,"RFQ_BINDING_CONFLICT",409);
+                var bound=await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_po_v1.portions p JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
+                      WHERE p.tenant_id={Tenant} AND p.po_id={po} AND p.grant_id={share.NativeGrant}
+                        AND p.grant_version={share.ExpectedVersion} AND s.state='EXECUTED') AS "Value"
+                    """).SingleAsync(ct);
+                Require(bound,"SOURCE_VERSION_CONFLICT",409);
+            }
+        }
+        return (a.Until,token=>FinalPoAuthority(a,token));
+    }
+
     private async Task CurrentTarget(Access a, RfqSite site, RfqBasisGroup group, CancellationToken ct)
     {
         var reference = group.Compatibility.AdapterContractRef;
@@ -84,8 +211,7 @@ public sealed partial class RfqRevisionOwner
         async Task Final(CancellationToken token)
         {
             BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
-            foreach (var access in a.Participants.Values) await authority.ValidateFinalAuthorityAsync(access, a.Actor.UserId, token);
-            if (a.Until <= clock.GetUtcNow() || await authority.CurrentSubjectAsync(token) != a.Actor.UserId) throw Missing();
+            await FinalPoAuthority(a, token);
         }
         await Final(ct);
         return (handoff, Final);
@@ -129,7 +255,7 @@ public sealed partial class RfqRevisionOwner
         reads.Coverage[group] = coverage;
     }
 
-    private static object GroupProjection(RfqSite site, RfqDoc doc, RfqCoverageCut? coverage)
+    private static object GroupProjection(RfqSite site, RfqDoc doc, RfqCoverageCut? coverage,JsonElement? executionResult)
     {
         var data = Data<RfqProtectedBody>(doc);
         var confirmed = coverage != null && ConfirmsSource(data, coverage);
@@ -147,13 +273,13 @@ public sealed partial class RfqRevisionOwner
             version = Convert.ToBase64String(doc.Token),
             state = "CLAIMS_PROTECTED",
             preparation = "PROTECTED",
-            execution = "PENDING",
-            executionTerminal = false,
-            poLines = Array.Empty<object>(),
+            execution = executionResult?.GetProperty("outcome").GetString() ?? "PENDING",
+            executionTerminal = executionResult.HasValue,
+            poLines = executionResult?.GetProperty("poLines").EnumerateArray().ToArray()??[],
             sourceDisposition = coverage == null ? "PENDING" : confirmed ? "CONFIRMED" : "CONFLICT",
             relationState = "PENDING",
             relationRevision = "0",
-            cancellation = "NONE",
+            cancellation = executionResult?.GetProperty("outcome").GetString()=="CANCELLED_NO_EFFECT"?"CANCELLED_NO_EFFECT":"NONE",
             sources = Array.Empty<object>(),
             unreconciledEffectIds = Array.Empty<string>(),
             currentRestrictions = coverage != null && !confirmed ? new[] { "RFQ_SOURCE_COVERAGE_CONFLICT" } : [],

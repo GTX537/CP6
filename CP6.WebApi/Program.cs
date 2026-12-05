@@ -543,6 +543,9 @@ builder.Services.AddScoped<CP6.Core.Services.Pur.IThreeWayMatchService, CP6.Core
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPrGenerationService, CP6.Core.Services.Pur.PrGenerationService>(); // 章05 采购申请 PR 需求驱动生成（缺料反流/工单 BOM 缺料）
 builder.Services.AddScoped<CP6.Core.Services.Pur.PurchaseRequestSourceOwner>();
 builder.Services.AddScoped<CP6.Core.Services.Pur.RfqRevisionOwner>();
+builder.Services.AddScoped<CP6.Core.Services.Pur.PurchaseOrderCommercialOwner>();
+builder.Services.AddScoped<Func<CP6.Core.Services.Pur.PurchaseOrderCommercialOwner>>(sp =>
+    () => sp.GetRequiredService<CP6.Core.Services.Pur.PurchaseOrderCommercialOwner>());
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPurchaseRequestService, CP6.Core.Services.Pur.PurchaseRequestService>(); // 章05 §4/§5 PR 手工建单 + 送审 + PR→PO 按建议供应商分组转单
 builder.Services.AddScoped<CP6.Core.Services.Pur.IRfqService, CP6.Core.Services.Pur.RfqService>(); // 章06 §2/§3 询价 RFQ 从 PR 发起 + 邀供应商 + 收报价
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsIssueService, CP6.Core.Services.Pur.Contracts.WmsIssueServiceAdapter>(); // P2-D3 WMS 出库适配器（真实；外注支給材委托 IStockMovementService OUT 扣减，RelatedType=SUBCONTRACT，库存不足→E-PUR-080）
@@ -724,6 +727,8 @@ CP6.Core.Services.Sys.DataScopeRegistry.Register("pur-pr", "采购申请", new[]
 CP6.Core.Services.Sys.FieldRegistry.Register("pur-pr", CP6.Core.Services.Pur.PurchaseRequestSourceOwner.PermissionFields);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("pur-rfq", "询价比价", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("pur-rfq", CP6.Core.Services.Pur.RfqRevisionOwner.PermissionFields);
+CP6.Core.Services.Sys.DataScopeRegistry.Register("pur-po", "采购订单", new[] { 1, 2, 3, 4, 5 }, 1);
+CP6.Core.Services.Sys.FieldRegistry.Register("pur-po", CP6.Core.Services.Pur.PurchaseOrderCommercialOwner.PermissionFields);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-privacy", "CRM 隐私", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-lead", "CRM 线索", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.DataScopeRegistry.Register("crm-account", "CRM 企业与联系人", new[] { 1, 2, 3, 4, 5 }, 1);
@@ -798,6 +803,7 @@ builder.Services.AddSingleton<CP6.Core.Services.Wms.IRmaReturnSourcesV1, CP6.Cor
 builder.Services.Configure<CP6.Core.Services.Wms.RmaInboundSimulationOptionsV1>(builder.Configuration.GetSection("RmaInboundSimulation"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.IRmaInboundSourcesV1, CP6.Core.Services.Wms.RmaSimulatedInboundSourcesV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.RmaInboundAdapterV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IQualityConsumerResultSourceV1, CP6.Core.Services.Wms.StockKernel.StockReceiptQualityV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.RmaCommercialGatewayOptionsV1>(builder.Configuration.GetSection("RmaCommercialOwner"));
 builder.Services.AddHttpClient<CP6.Core.Services.Wms.IRmaCommercialGatewayV1,CP6.Core.Services.Wms.RmaCommercialHttpGatewayV1>(client => client.Timeout=TimeSpan.FromSeconds(20));
 builder.Services.AddScoped<CP6.Core.Services.Erp.SalesReturnSourceReaderV1>();
@@ -1014,6 +1020,8 @@ CP6.Core.Services.Sys.FieldRegistry.Register("wms-replenish", new[] { "OperatorC
 CP6.Core.Services.Sys.DataScopeRegistry.Register("wms-mobile", "Mobile tasks", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("wms-mobile", new[] { "AssignedTo", "ExceptionDescription", "Instruction", "Remarks" }
     .Select(f => new CP6.Core.Services.Sys.FieldRegistry.Field(f, f)).ToArray());
+CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Erp.SheetPricePreflightV1.Resource, "板纸价格原件预检", [5], 5);
+CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Erp.SheetPricePreflightV1.Resource, new CP6.Core.Services.Sys.FieldRegistry.Field("UnitPrice", "板纸单价"));
 CP6.Core.Services.Sys.AuthorizationCatalogV1.Seal();
 
 // 共享用量内核（見積与 MRP 共消费，spec §4）
@@ -1168,6 +1176,8 @@ builder.Services.AddScoped<IFscChecklistService, FscChecklistService>();
 
 // 4.6 MSBBPA130/140/150 シート単価・版型/木型マスタ
 builder.Services.AddScoped<ISheetUnitPriceService, SheetUnitPriceService>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.SheetPricePreflightV1>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.SheetPricePublicationV1>();
 builder.Services.AddScoped<IPlateMoldService, PlateMoldService>();
 // PA140 §8 PE API 版型発注書連携：実環境では HTTP 実装に差し替え
 builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();

@@ -84,7 +84,12 @@ public sealed partial class ReturnCorrectionOwnerV1
                     if (view.Preparation ==null) throw Error("CORRECTION_PREPARATION_REQUIRED",409);
                     await a.ActionAsync(c.Target.Resource,"correct",t);
                     await a.ActionAsync(OperationsOwnerV1.Rma,"correct-effect",t);
-                    var effect =await posting.Apply(a,c,view.Preparation,command,t);
+                    var effect =await posting.Apply(a,c,view.Preparation,command,async (prior,token)=>
+                    {
+                        if (prior.Owner!="WMS_CORRECTION") return false;
+                        var priorView=await View(a,s,prior.Id,token);
+                        return priorView.Result!=null && Digest(priorView.Result.StockResult)==prior.Digest;
+                    },t);
                     var successor =await rma.CorrectEffect(a,c,view.Preparation,effect.Stock,t);
                     var qualityHead =c.Target.Axis =="PHYSICAL_RECEIPT" ? await quality.VoidSource(a,c,t) : null;
                     var at =DateTimeOffset.UtcNow;

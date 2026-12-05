@@ -53,8 +53,10 @@ public sealed class BusinessPartnerIdentityOwnerV1(CP6Context db, OperationsOwne
     private static async Task Fence(CP6Context db, OperationsAccessV1 a, CancellationToken ct)
     {
         a.RequireBusinessPartnerSourceAccess(db);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"T_WebBusinessPartner\" IN SHARE MODE", ct);
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_business_partner_identity_v1.heads,cp6_business_partner_identity_v1.versions IN SHARE MODE", ct);
+        const string native = "LOCK TABLE public.\"T_WebBusinessPartner\" IN SHARE MODE";
+        const string originals = "LOCK TABLE cp6_business_partner_identity_v1.heads,cp6_business_partner_identity_v1.versions IN SHARE MODE";
+        if (!await SheetPriceSourceFenceV1.TryShare(db, native, ct)) await db.Database.ExecuteSqlRawAsync(native, ct);
+        if (!await SheetPriceSourceFenceV1.TryShare(db, originals, ct)) await db.Database.ExecuteSqlRawAsync(originals, ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT count(*)=2 AS "Value" FROM pg_catalog.pg_trigger WHERE tgrelid='public."T_WebBusinessPartner"'::regclass
               AND tgname IN ('business_partner_identity_capture','business_partner_identity_no_truncate')

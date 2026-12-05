@@ -5,6 +5,7 @@
       <span class="subtitle">{{ t('建单带出币种/税码/汇率，行三累计锚（收货/验收/开票）派生订单状态') }}</span>
     </div>
 
+    <PurchaseOrderCommercialPanel />
     <el-card shadow="never">
       <div class="table-toolbar">
         <el-input v-model="supplierId" size="small" style="width: 150px" :placeholder="t('供应商')" clearable @change="reload" />
@@ -119,6 +120,7 @@
 </template>
 
 <script setup lang="ts">
+import PurchaseOrderCommercialPanel from './PurchaseOrderCommercialPanel.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'

@@ -19,7 +19,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed record FulfilmentFixture(OutboundService Service, string Number, Guid Id, Guid Product, UomProfileVersionV1 Unit);
     private async Task<FulfilmentFixture> AllocateFulfilment(Harness h, string numerator = "1", string denominator = "1", bool binding = true,
-        decimal quantity = 2.12345678m, int scale = 18, bool onlyLastLine = false, bool manualSource = false, string? formalCustomer = null)
+        decimal quantity = 2.12345678m, int scale = 18, bool onlyLastLine = false, bool manualSource = false, string? formalCustomer = null, decimal availableStock = 10m)
     {
         await GrantOrderReads(h); await GrantOperations(h); await GrantUomProfile(h); await GrantProductUnitEdit(h);
         await GrantAllocationStockQuery(h);
@@ -45,7 +45,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         catalog.Seal(); var service = OperationsWms(h, new(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture));
         h.Db.Locations.Add(new() { WarehouseCd = "W01", LocationCd = "L" });
         h.Db.Stocks.Add(new() { WarehouseCd = "W01", LocationCd = "L", ProductCd = code, LotNo = "LOT-A", UnitCd = unit.Profile.Code,
-            PhysicalQty = 10m, AvailableQty = 10m, UnitPrice = 3m });
+            PhysicalQty = availableStock, AvailableQty = availableStock, UnitPrice = 3m });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
         await BindStandalone(h, await MappingAdmin(h), "stock", await h.Db.Stocks.Select(x => x.Id).SingleAsync());
         var number = manualSource ? await service.CreateOrderAsync(new() { OutboundType = OutboundType.Shipping,

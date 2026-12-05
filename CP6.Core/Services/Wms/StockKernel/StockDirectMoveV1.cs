@@ -241,7 +241,8 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
         var value=BigInteger.DivRem(amount*Number(rate.Numerator),Number(rate.Denominator,positive:true),out var remainder);
         if(remainder!=0)throw Error("STOCK_CAPACITY_PRECISION_INVALID",422);return value;
     }
-    private sealed record CheckedMove(StockRootCurrentV1[] Roots,StockClaimBindingV1[] Claims,Dictionary<string,BigInteger> CapacityDeltas);
+    private sealed record RootChange(StockRootCurrentV1 Before, StockSliceV1[] After);
+    private sealed record CheckedMove(RootChange[] Roots,StockClaimBindingV1[] Claims,Dictionary<string,BigInteger> CapacityDeltas);
     internal async Task Check(StockMoveInputV1 input,CancellationToken ct)=>_ = await CheckMove(input,false,ct);
     private async Task<CheckedMove> CheckMove(StockMoveInputV1 input,bool forEffect,CancellationToken ct)
     {
@@ -255,10 +256,12 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
         StockLocationV1[] ends = [source, target];
         var registered = forEffect ? await RegisteredCapacities(ends, ct) : null;
         var domains = await CaptureCapacityRows(ends, registered, ct);
-        var roots=new List<StockRootCurrentV1>();var claims=new List<StockClaimBindingV1>();var deltas=new Dictionary<string,BigInteger>(StringComparer.Ordinal);
+        var roots=new List<RootChange>();var claims=new List<StockClaimBindingV1>();var deltas=new Dictionary<string,BigInteger>(StringComparer.Ordinal);
         foreach(var group in input.Spans.GroupBy(x=>Key(x.RootRef)))
         {
-            var current=await Root(group.First().RootRef,ct);var root=current.Root;roots.Add(current);
+            var current=await Root(group.First().RootRef,ct);var root=current.Root;
+            var relocated = StockPostingCoordinatesV1.Relocate(current, group, source.Ref, target.Ref);
+            roots.Add(new(current, relocated));
             if(forEffect)StockProfileRegistryV1.RequireAdapter(input,[root]);
             if(!root.Movable)throw Error("STOCK_ROOT_USE_FORBIDDEN",422);
             var openingBody=await db.Database.SqlQuery<byte[]>($"""
@@ -268,14 +271,9 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
                 """).SingleAsync(ct);
             var code=Decode<StockOpeningV1>(openingBody).Products.Single(x=>x.Ref==root.Dimension.ProductRef).NativeProductCode;
             if(!target.ProductCodes.Contains(code,StringComparer.Ordinal))throw Error("STOCK_TARGET_WRITER_NOT_BOUND",422);
-            BigInteger previous=-1;
-            foreach(var span in group.OrderBy(x=>Number(x.From)))
+            foreach(var span in group)
             {
-                var start=Number(span.From);var end=Number(span.To);var quantity=end-start;
-                if(span.RootRef!=root.Ref||start<previous||quantity<=0||end>Number(root.Quantity))throw Error("STOCK_MOVE_RANGE_INVALID",400);previous=end;
-                if(root.Serial&&(start!=0||quantity!=100000000))throw Error("STOCK_SERIAL_SPLIT_FORBIDDEN",422);
-                var covered=current.Slices.Where(x=>Number(x.From)<end&&start<Number(x.To)).ToArray();
-                if(covered.Any(x=>x.LocationRef!=source.Ref)||covered.Aggregate(BigInteger.Zero,(n,x)=>n+BigInteger.Min(end,Number(x.To))-BigInteger.Max(start,Number(x.From)))!=quantity)throw Error("STOCK_SOURCE_POSITION_CHANGED",412);
+                var quantity=Amount(span);
                 var bindings=await Claims(span,ct);if(bindings.Any(x=>!x.MoveAllowed))throw Error("STOCK_CLAIM_USE_FORBIDDEN",422);claims.AddRange(bindings);
                 foreach(var (location,sign) in new[]{(source,-1),(target,1)})foreach(var domain in location.CapacityDomainRefs)
                 {
@@ -283,7 +281,7 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
                 }
             }
         }
-        if(roots.Select(x=>x.Root.Dimension).Distinct().Count()!=1)throw Error("STOCK_MOVE_DIMENSION_MISMATCH",422);
+        if(roots.Select(x=>x.Before.Root.Dimension).Distinct().Count()!=1)throw Error("STOCK_MOVE_DIMENSION_MISMATCH",422);
         foreach(var (domain, snapshot) in domains)
         {
             var c=snapshot.Capacity;var next=Number(snapshot.Occupied,total:true)+deltas[Key(domain)];
@@ -344,24 +342,11 @@ internal sealed class StockDirectMoveV1(CP6Context db,Guid environment,Operation
     {
         await Fence(true,ct);var prior=await Original(input,ct);if(prior!=null)return prior;
         var check=await CheckMove(input,true,ct);
-        foreach(var current in check.Roots)
+        foreach(var change in check.Roots)
         {
-            var slices=current.Slices.ToList();
-            foreach(var span in input.Spans.Where(x=>x.RootRef==current.Root.Ref))
-            {
-                var start=Number(span.From);var end=Number(span.To);var replacement=new List<StockSliceV1>();
-                foreach(var slice in slices)
-                {
-                    var lo=Number(slice.From);var hi=Number(slice.To);
-                    if(hi<=start||lo>=end){replacement.Add(slice);continue;}
-                    if(lo<start)replacement.Add(slice with{To=Text(start)});
-                    replacement.Add(new(Text(BigInteger.Max(lo,start)),Text(BigInteger.Min(hi,end)),input.TargetLocationRef));
-                    if(hi>end)replacement.Add(slice with{From=Text(end)});
-                }
-                slices=replacement;
-            }
+            var current = change.Before;
             await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM cp6_stock_move_v1.slices WHERE tenant_id={Tenant} AND environment_id={environment} AND root_id={Key(current.Root.Ref)}",ct);
-            foreach(var slice in slices)await InsertSlice(current.Root.Ref,slice,ct);
+            foreach(var slice in change.After)await InsertSlice(current.Root.Ref,slice,ct);
             if(await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_stock_move_v1.root_heads SET revision=revision+1 WHERE tenant_id={Tenant} AND environment_id={environment} AND root_id={Key(current.Root.Ref)} AND revision={current.Revision}",ct)!=1)
                 throw StockProfileRegistryV1.Changed();
         }

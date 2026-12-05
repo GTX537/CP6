@@ -38,7 +38,12 @@ public abstract partial class ReturnDispositionOwnerV2
             var p =before.Preparation; var source =Source(s,p.Source.LineId);
             var option =policies.Options(db.CurrentTenantId,source.Source,Kind,p.Proposal.Quality).SingleOrDefault(x => x.Reference ==p.Option.Reference)
                 ?? throw Error("DISPOSITION_OPTION_CHANGED",412);
-            var result =await posting.Commit(a,p,command,t);
+            var result =await posting.Commit(a,p,command,async (prior,token)=>
+            {
+                if (prior.Owner!=Definition.Owner) return false;
+                var original=await View(a,s,prior.Id,token);
+                return original.Result!=null && Digest(original.Result.StockResult)==prior.Digest;
+            },t);
             var at =DateTimeOffset.UtcNow; var reference =RmaInboundAdapterV1.Ref(Definition.Owner,id.ToString(),new { id,p.ContractRef,p.Option.BusinessRef,p.Option.PartyRef,p.Ranges,p.Quantity,p.Decision.DecisionRef,result,Actor =a.ActorId,at });
             await store.Apply(id,new(reference,p.ContractRef,option.BusinessRef,option.PartyRef,id,Kind,p.Ranges,p.Quantity,p.Decision.DecisionRef,
                 result.QualityRelease,result.StockResult,a.ActorId,at),t);

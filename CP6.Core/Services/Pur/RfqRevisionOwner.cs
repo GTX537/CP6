@@ -19,7 +19,7 @@ namespace CP6.Core.Services.Pur;
 public sealed partial class RfqRevisionOwner(CP6Context db, OperationsOwnerV1 authority, IHttpContextAccessor http,
     PurchaseRequestSourceOwner pr, BusinessPartnerWorkspaceV1 partners, IDataProtectionProvider protection,
     TimeProvider clock, BusinessPartnerFinanceReferenceReader partnerFinance, GlAccountWorkflowOwnerV1 financial,
-    FxPublicationOwnerV1 fx) : IFinMasterUseConsumerV1
+    FxPublicationOwnerV1 fx,Func<PurchaseOrderCommercialOwner>? purchaseOrder=null) : IFinMasterUseConsumerV1
 {
     internal const string Menu = "pur-rfq", Contract = "PUR-RFQ-01/1", JournalPrefix = "Main.Pur.Rfq/";
     public FinMasterConsumerIntentsV1 UseIntents { get; } = new(db);

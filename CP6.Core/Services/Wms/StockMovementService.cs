@@ -69,7 +69,8 @@ public partial class StockMovementService : IStockMovementService
     private async Task<string> ApplyInternalAsync(
         StockMovementRequest req,
         bool publishWhenCommitted,
-        CancellationToken ct, bool stockTakeApproval = false, MoveStockMetadata? moveMetadata = null, bool preserveReservations = false)
+        CancellationToken ct, bool stockTakeApproval = false, MoveStockMetadata? moveMetadata = null, bool preserveReservations = false,
+        StockKernel.StockPostingPoolWriterV1? posting = null)
     {
         Validate(req);
 
@@ -119,6 +120,8 @@ public partial class StockMovementService : IStockMovementService
             var binding=_db.Database.IsNpgsql()?await InheritanceAccess.BeginStockTransaction(stock,ct):null;
 
             // 在庫数の更新（種別毎にロジック分岐）
+            if (posting is { AllocationDelta: not 0 } admitted && req.TxnType is not (WmsTxnType.RSV or WmsTxnType.UNRSV))
+                stock.AllocatedQty+=admitted.AllocationDelta;
             ApplyDelta(stock, req, preserveReservations);
 
             // マイナス在庫チェック（AllowNegative=true の倉庫、または要求で明示的に上書きされた場合は除外）
@@ -166,6 +169,7 @@ public partial class StockMovementService : IStockMovementService
 
             await _db.SaveChangesAsync(ct);
             if (_db.Database.IsNpgsql()) await StockMovementSequenceV1.Record(_db,stock.Id,txn.Id,ct);
+            if (posting!=null) await posting.Record(_db,stock,txn,ct);
             if(binding!=null)await InheritanceAccess.CompleteStockTransaction(binding,ct);
             if (_db.Database.IsNpgsql() && _finBridge is StockFinBridge finance)
                 await finance.StageStockMoveAsync(_db, txn, ct);

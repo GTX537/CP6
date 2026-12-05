@@ -63,6 +63,13 @@ internal static class UomProfileValuesV1
         return new(units, decimals);
     }
 
+    internal static BigInteger NonNegativeQuantityUnits(string value, int scale)
+    {
+        var quantity = Parse(value, scale);
+        if (quantity.Units.Sign < 0) throw Error("UOM_QUANTITY_INVALID");
+        return quantity.Units * BigInteger.Pow(10, scale - quantity.Scale);
+    }
+
     internal static UomProfileInputV1 Validate(UomProfileInputV1 input)
     {
         Key(input.Code, 64); Key(input.DimensionKey, 128);

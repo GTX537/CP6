@@ -3,6 +3,10 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP04-05 价格批次原子提交、版本查询与恢复](../development/evidence/WP04-05/DELIVERY.md)（DONE），核对时间 `2026-12-04T19:13:32+00:00`。
+- [WP04-04 价格Profile元数据与完整文件预检](../development/evidence/WP04-04/DELIVERY.md)（DONE），核对时间 `2026-12-04T15:46:42.081825+00:00`。
+- [WP10-03 库存唯一数量过账、移动与原结果恢复](../development/evidence/WP10-03/DELIVERY.md)（DONE），核对时间 `2026-12-04T12:39:21.292117+00:00`。
+- [WP07-04 PO来源最终门、创建发行与确认](../development/evidence/WP07-04/DELIVERY.md)（DONE），核对时间 `2026-12-04T01:30:07.893482+00:00`。
 - [WP10-02 库存身份、来源根及组合资源注册内核](../development/evidence/WP10-02/DELIVERY.md)（DONE），核对时间 `2026-12-03T20:14:23.078098+00:00`。
 - [WP09-02 QA任务族、源映射与同事务最终质量门](../development/evidence/WP09-02/DELIVERY.md)（DONE），核对时间 `2026-12-03T19:24:55.313677+00:00`。
 - [WP07-03 RFQ修订、供应报价与选定依据](../development/evidence/WP07-03/DELIVERY.md)（DONE），核对时间 `2026-12-03T10:18:23.044478+00:00`。

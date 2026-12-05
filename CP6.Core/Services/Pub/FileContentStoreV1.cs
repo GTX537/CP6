@@ -31,9 +31,9 @@ internal sealed class FileContentStoreV1(CP6Context db)
         if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty || db.Database.CurrentTransaction == null
             || required && !ReferenceEquals(fenced, db.Database.CurrentTransaction)) throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
     }
-    internal async Task Fence(bool write, CancellationToken ct)
+    internal async Task Fence(bool write, CancellationToken ct, EngineeringRevisionStoreV1? revisionStore = null)
     {
-        Transaction(false); await new EngineeringRevisionStoreV1(db).Fence(false, ct);
+        Transaction(false); await (revisionStore ?? new EngineeringRevisionStoreV1(db)).Fence(false, ct);
         const string tables = """
             LOCK TABLE cp6_file_content_v1.contents,cp6_file_content_v1.heads,cp6_file_content_v1.events,
               cp6_file_content_v1.draft_sets,cp6_file_content_v1.draft_items,cp6_file_content_v1.draft_bindings,

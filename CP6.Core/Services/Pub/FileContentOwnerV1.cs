@@ -18,11 +18,13 @@ public sealed partial class FileContentOwnerV1(CP6Context db, OperationsOwnerV1 
     private OperationsOwnerV1 Authority => owner.Owns(db) ? owner : throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
     public Task<EngineeringProductScopeV1> ScopeAsync(CancellationToken ct = default) => Authority.ExecuteAsync(
         OperationsOwnerV1.FileContent, "query", false, (a, _) => { a.RequireFileFields(false); return Task.FromResult(new EngineeringProductScopeV1(db.CurrentTenantId, a.ActorId)); }, ct, readOnlyAuthorityFence: true);
-    private async Task<EngineeringRevisionSnapshotV1> Parent(OperationsAccessV1 root, EngineeringRevisionRefV1 reference, bool write, CancellationToken ct)
+    private async Task<EngineeringRevisionSnapshotV1> Parent(OperationsAccessV1 root, EngineeringRevisionRefV1 reference, bool write, CancellationToken ct,
+        EngineeringRevisionStoreV1? heldRevisionStore = null)
     {
         var a = await root.ActionAsync(OperationsOwnerV1.EngineeringRevision, write ? "edit" : "query", ct);
         await a.RequireEngineeringRevision(reference.Id, ct); a.AtCommit(t => a.RequireEngineeringRevision(reference.Id, t));
-        var store = new EngineeringRevisionStoreV1(db); await store.Fence(false, ct);
+        var store = heldRevisionStore ?? new EngineeringRevisionStoreV1(db);
+        if (heldRevisionStore is null) await store.Fence(false, ct);
         var value = await store.Read(reference.Id, Revision(reference.Version), ct);
         if (value.Reference != reference || write && !value.IsCurrent) throw Error("FILE_PARENT_CHANGED", 412);
         // The parent product is another original Owner, not an authority granted by a guessed business code.
@@ -39,16 +41,18 @@ public sealed partial class FileContentOwnerV1(CP6Context db, OperationsOwnerV1 
         return await ObserveVisibleContent(a, value, ct);
     }
 
-    private async Task<FileContentSnapshotV1> ReadVisibleContent(OperationsAccessV1 access, FileContentStoreV1 store, Guid id, CancellationToken ct)
+    private async Task<FileContentSnapshotV1> ReadVisibleContent(OperationsAccessV1 access, FileContentStoreV1 store, Guid id, CancellationToken ct,
+        EngineeringRevisionStoreV1? heldRevisionStore = null)
     {
         await access.RequireFileContent(id, ct);
-        return await ObserveVisibleContent(access, await store.Read(id, null, ct), ct);
+        return await ObserveVisibleContent(access, await store.Read(id, null, ct), ct, heldRevisionStore);
     }
 
-    private async Task<FileContentSnapshotV1> ObserveVisibleContent(OperationsAccessV1 access, FileContentSnapshotV1 value, CancellationToken ct)
+    private async Task<FileContentSnapshotV1> ObserveVisibleContent(OperationsAccessV1 access, FileContentSnapshotV1 value, CancellationToken ct,
+        EngineeringRevisionStoreV1? heldRevisionStore = null)
     {
         access.AtCommit(token => access.RequireFileContent(value.ContentRef.Id, token));
-        await Parent(access, value.Parent, false, ct);
+        await Parent(access, value.Parent, false, ct, heldRevisionStore);
         return value;
     }
 
@@ -186,6 +190,37 @@ public sealed partial class FileContentOwnerV1(CP6Context db, OperationsOwnerV1 
     }
     internal Task<FileContentSnapshotV1> ReadOwnedAsync(OperationsAccessV1 root, Guid id, CancellationToken ct)
         => ReadOwnedAsync(root, id, new FileContentStoreV1(db), ct);
+
+    internal async Task<FileContentSnapshotV1> ReadPriceOriginalAsync(OperationsAccessV1 root, Guid id, CancellationToken ct)
+    {
+        var store = new FileContentStoreV1(db);
+        var source = await ReadOwnedAsync(root, id, store, ct);
+        if (source.Availability != "AVAILABLE") throw Error("FILE_CONTENT_NOT_AVAILABLE", 409);
+        var original = await ReadVerifiedDownloadAsync(store, id, ct) ?? throw Error(IntegrityUnavailable, 503);
+        CryptographicOperations.ZeroMemory(original);
+        return source;
+    }
+
+    // 导入提供的字节只用于定位原件，交给解析器的必须是经相同读门核对的 FILE 原字节。
+    internal async Task<(FileContentSnapshotV1 Source, byte[] Bytes)> ReadExactUploadAsync(
+        OperationsAccessV1 root, string name, byte[] upload, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.FileContent, ct);
+        var store = new FileContentStoreV1(db);
+        var parentStore = new EngineeringRevisionStoreV1(db);
+        await store.Fence(false, ct, parentStore);
+        var digest = FileContentBytesV1.Digest(upload);
+        var matches = await access.FileContents().Where(x => x.FileName == name && x.Digest == digest && x.ByteLength == upload.LongLength)
+            .Select(x => x.Id).Take(2).ToArrayAsync(ct);
+        if (matches.Length != 1) throw Error("FILE_ORIGINAL_NOT_FOUND", 404);
+        FileContentSnapshotV1 source;
+        try { source = await ReadVisibleContent(access, store, matches[0], ct, parentStore); }
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Error("FILE_ORIGINAL_NOT_FOUND", 404); }
+        if (source.Availability != "AVAILABLE") throw Error("FILE_CONTENT_NOT_AVAILABLE", 409);
+        var bytes = await ReadVerifiedDownloadAsync(store, matches[0], ct);
+        if (bytes is null || !upload.AsSpan().SequenceEqual(bytes)) throw Error(IntegrityUnavailable, 503);
+        return (source, bytes);
+    }
     private async Task<FileContentSnapshotV1> ReadOwnedAsync(OperationsAccessV1 root, Guid id, FileContentStoreV1 store, CancellationToken ct)
     {
         var a=await root.SourceAsync(OperationsOwnerV1.FileContent,ct);await store.Fence(false,ct);

@@ -121,6 +121,26 @@ public class PurPermissionAttributeTests
         ("POST", "/api/pur/rfq/v1/groups/{id}/submit")
     ];
 
+    private static readonly HashSet<HttpIdentity> PurchaseOrderCommercialEndpoints =
+    [
+        ("GET", "/api/pur/po/v1/options"),
+        ("GET", "/api/pur/po/v1/orders/{id}"),
+        ("GET", "/api/pur/po/v1/commands/{id}"),
+        ("GET", "/api/pur/po/v1/creation-results/{id}"),
+        ("GET", "/api/pur/po/v1/preparations/{id}"),
+        ("POST", "/api/pur/po/v1/preparations"),
+        ("PATCH", "/api/pur/po/v1/preparations/{id}"),
+        ("POST", "/api/pur/po/v1/preparations/{id}/validate"),
+        ("POST", "/api/pur/po/v1/groups/{id}/create-order"),
+        ("POST", "/api/pur/po/v1/groups/{id}/revoke-before-execution"),
+        ("POST", "/api/pur/po/v1/preparations/{id}/create-order"),
+        ("POST", "/api/pur/po/v1/approvals"),
+        ("POST", "/api/pur/po/v1/orders/{id}/revisions/{revisionId}/release"),
+        ("POST", "/api/pur/po/v1/orders/{id}/acknowledgements"),
+        ("POST", "/api/pur/po/v1/orders/{id}/confirmations"),
+        ("POST", "/api/pur/po/v1/commands/{id}/fence-unobserved")
+    ];
+
     private static readonly HashSet<HttpIdentity> AnonymousMachineEndpoints = new()
     {
         ("POST", "/internal/pur/pr/v1/plan-intakes"),
@@ -158,6 +178,15 @@ public class PurPermissionAttributeTests
     public void PurControllers_AreDiscovered()
     {
         Assert.Equal(10, PurControllers.Count());
+        var purchase = HttpEndpoints(typeof(PurchaseOrderController));
+        HashSet<HttpIdentity> legacyPurchase =
+        [
+            ("GET", "/api/pur/po"), ("GET", "/api/pur/po/{poNo}"), ("POST", "/api/pur/po"),
+            ("POST", "/api/pur/po/{poNo}/submit"), ("POST", "/api/pur/po/{poNo}/cancel")
+        ];
+        AssertHttpEndpoints([..legacyPurchase,..PurchaseOrderCommercialEndpoints],purchase.Select(x=>x.Identity));
+        Assert.NotNull(typeof(PurchaseOrderController).GetCustomAttribute<AuthorizeAttribute>());
+        Assert.All(purchase,x=>{Assert.False(x.AllowsAnonymous);Assert.True(x.InApiExplorer);});
         var rfq = typeof(RfqRevisionController);
         var revisions = HttpEndpoints(rfq);
         Assert.NotNull(rfq.GetCustomAttribute<AuthorizeAttribute>());
@@ -209,6 +238,7 @@ public class PurPermissionAttributeTests
         var taggedCount = 0;
         var ownerEndpoints = HttpEndpoints(typeof(PrSourceController)).ToLookup(endpoint => endpoint.Method, endpoint => endpoint.Identity);
         var rfqEndpoints = HttpEndpoints(typeof(RfqRevisionController)).ToLookup(endpoint=>endpoint.Method,endpoint=>endpoint.Identity);
+        var purchaseEndpoints=HttpEndpoints(typeof(PurchaseOrderController)).ToLookup(endpoint=>endpoint.Method,endpoint=>endpoint.Identity);
 
         foreach (var c in PurControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
@@ -218,6 +248,8 @@ public class PurPermissionAttributeTests
             if (c == typeof(PrSourceController) && ownerEndpoints.Contains(m) && ownerEndpoints[m].All(OwnerGuardedEndpoints.Contains))
                 continue;
             if (c == typeof(RfqRevisionController) && rfqEndpoints.Contains(m) && rfqEndpoints[m].All(RfqRevisionEndpoints.Contains))
+                continue;
+            if (c == typeof(PurchaseOrderController) && purchaseEndpoints.Contains(m) && purchaseEndpoints[m].All(PurchaseOrderCommercialEndpoints.Contains))
                 continue;
 
             if (perm == null)

@@ -75,6 +75,7 @@ public static class ErpPermissionSeed
         (207, "download", "下载订单报表"), (208, "query", "读取完整订单"), (209, "query", "读取单价订正原操作"), (215, "query", "读取版型工具原来源"),
         (212, "query", "读取客户原身份来源"), (212, "profile-query", "查询业务伙伴档案"), (212, "export", "导出业务伙伴列表"),
         (212, "finance-reference-read", "读取伙伴财务原引用"),
+        (213, "query", "读取板纸价格版本和原回执"), (213, "control", "停用或恢复板纸价格"),
         (220,"read","读取汇率资料"), (220,"source-read","读取汇率专业依据"), (220,"history","查询汇率原件"),
         (220,"draft","制作汇率版本"), (220,"submit","送审汇率版本"), (220,"review","复核汇率内容"),
         (220,"release","发布汇率版本"), (220,"suspend","暂停汇率"), (220,"retire","退休汇率"),
