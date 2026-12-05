@@ -192,3 +192,32 @@
 | F3 | `EstimateSheetPricePostgreSqlTests.cs:125` 的 `WP0406_R1_full_owner_materials_remain_required_after_second_policy_retires` 与 `:166` 的添材／档位用例核绑定和操作账审计全部零写、被拒绝键无法恢复。 |
 | G1 | 本报告「剩余出口」六条对应 `task-definitions.json:5383` 等六处登记的 WP04-07、WP14-02、WP14-03、WP14-06、WP14-08、WP14-09 直接后继。 |
 | G2 | `EstimateSheetPriceOwnerV2.cs:83` 的 Main 消费入口在同一物理事务内读取 EST 持久事实并实际消费 PRICE 原件。`WP0406_R1_full_owner_materials_remain_required_after_second_policy_retires` 执行完整两材料两档采用。 |
+
+
+## 总控复核与同 PR 台账登记
+
+以下登记随 [PR #1376](https://github.com/GTX537/CP6/pull/1376) 提交。产品候选为 `fdaa1db3048dba250a198339089bbe2e0df91ba1`，树 `c27d1646ccef1754724f10db2dea61ac417d1018`。PR 合入受保护的 `main` 后，须由总控核对远端同时包含产品候选和本次台账提交，本登记方生效；台账 `remote_main_sha` 暂记须包含的产品候选祖先，实际合并 SHA 待合并后核对记录。此前所述工作区状态为当时的历史记录。
+
+### 两轮总控复核
+
+1. 首轮 **FAIL**：[复核回执](<D:/CP6-test-artifacts/WP04-06/coord-verify-20261204T205028Z/RECEIPT.md>)。同时从 `expectedMaterialIds` 和 `materials` 删除第二材料后，候选错误提交不完整结果，绕过整张覆盖；R1 已据此返工。
+2. R1 **PASS_WITH_NITS**：[复核回执](<D:/CP6-test-artifacts/WP04-06/coord-verify-r1-20261205T112510Z/RECEIPT.md>)。复核 Codex 被外部内容审核中断后，总控按先例接手完成静态审查和定向验证。首跑 95 项中 83 通过、11 项反射与主线同指纹、1 项复核方初版阻塞探针断言过窄；修订阻塞者断言后补跑 1/1 通过。首轮 FAIL 和初版探针原件均予保留。
+
+### 原 AC 剩余出口与 WP04-05 暂挂处置
+
+ERP-PRICE-01 保持 `PLANNED / OPEN_GAPS`。28 项原 AC 中，9 项已有完整通过记录；19 项仅有局部证据，其正式整例尚未全部完成，在原 AC 目录仍为 `NOT_RUN`。其中 P22、P24、P25 已有本卡局部证据；4 项必需修订尚未完整运行。本卡不以模拟原件替代目标级正式原例。
+
+| 原待办或出口 | 本卡结果与接续归属 |
+| --- | --- |
+| WP04-05 暂挂的 EST 精确 Selector、Read/Guard | 本卡已接入 Main Owner、精确 Selector、Read/Guard、多材料与数量档；完整草稿编辑、复制、显式假设和重取来源归 WP04-07；目标级正式原例归 WP14-03。 |
+| WP04-05 暂挂的 I04、正式报价采用 | 本卡已验证通知记录、同事件重放、异体隔离和迟到观察代次；真实跨域投递与正式 QTN/EST 消费者闭环归 WP14-08，P27 真实商业交接归 WP14-02。 |
+| WP04-05 暂挂的真压纹、历史时点、完整 READY、准确旧头及加密文件 | 本卡未提供正式原例；归 WP14-03，真实压纹等准确来源须由实际提供者交付。 |
+| WP04-05 暂挂的商业、财务和跨域联验 | P27 商业交接归 WP14-02，P27 财务组合归 WP14-06；跨域撤权、未知提交和原键恢复等联验归 WP14-08。 |
+| WP04-05 暂挂的旧 Calculate、旧写者和迁移 | 本卡已收口旧 Calculate 直读；旧写者纳管、历史采用、真实迁移回退与 PrimaryWriter 切换归 WP14-09。 |
+| AC-P15 / P26 / P28 | 分别完成本卡 EST 精确选择、通知记录重放与旧 Calculate 直读收口；正式原例及完整草稿归 WP14-03/WP04-07，跨域通知归 WP14-08，实际切换与迁移归 WP14-09。 |
+
+### 有效时间与迁移登记
+
+首轮执行从 2026-12-04 19:42:33 至 20:47:27 UTC，共 **3894 秒**；R1 从 21:19:33 至 21:57:57 UTC，共 **2304 秒**。按两轮实际起止相加，执行方累计 **6198 秒**；总控复核、轮次间等待及本次台账工作不计入。M 卡预算 14400 秒，未使用缓冲。
+
+新增前滚迁移 `20261204195000_EstimateSheetPriceV2` 和 `20261204211500_EstimateSheetPriceDraftCoverageV2` 的授权、撤组与旧原件摘要仅在隔离 PostgreSQL 测试库验证，未执行真实业务库迁移，也未部署。
