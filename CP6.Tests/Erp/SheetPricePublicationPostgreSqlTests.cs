@@ -630,6 +630,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var catalog = new AuthorizationCatalogStoreV1();
             catalog.RegisterScope(SheetPricePreflightV1.Resource, "模拟板纸价格", [5], 5);
             catalog.RegisterFields(SheetPricePreflightV1.Resource, [new("UnitPrice", "单价")]);
+            catalog.RegisterScope(EstimateSheetPriceOwnerV2.Resource, "模拟估算板纸成本", [1, 2, 3, 4, 5], 1);
+            catalog.RegisterFields(EstimateSheetPriceOwnerV2.Resource, [new("Amount", "材料金额"), new("UnitPrice", "材料单价")]);
             catalog.RegisterScope(OperationsOwnerV1.BusinessPartner, "模拟伙伴", [1, 2, 3, 4, 5], 5);
             catalog.RegisterFields(OperationsOwnerV1.BusinessPartner, BusinessPartnerWorkspaceV1.PermissionFields);
             foreach (var resource in new[] { OperationsOwnerV1.Product, OperationsOwnerV1.CurrencyPolicy, OperationsOwnerV1.UomProfile })
@@ -694,7 +696,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private static async Task<SheetPriceTestFixture> SheetPriceFixture(Harness h)
+    private static async Task<SheetPriceTestFixture> SheetPriceFixture(Harness h, int quantityScale = 4)
     {
         await ProvisionWorkspace(h, primaryLegal: "PRICE-L");
         foreach (var action in new[] { "query", "import", "edit", "control" }) await EngineeringAction(h, SheetPricePreflightV1.Resource, action);
@@ -709,7 +711,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new() { GroupCode = "M014", Code = "P", Name = "模拟印刷" },
             new() { GroupCode = "SIM_PRICE_EMBOSS", Code = "E", Name = "隔离夹具模拟压纹" });
         await h.Db.SaveChangesAsync(); h.Db.ChangeTracker.Clear();
-        var unit = await MakeUnit(Units(h), BaseUnit("CASE", "COUNT", 4));
+        var unit = await MakeUnit(Units(h), BaseUnit("CASE", "COUNT", quantityScale));
         var currency = await MakeCurrency(Currencies(h), CurrencyInput("USD") with { PriceDigits = 4 });
         var papers = new Dictionary<string, EngineeringSourceRefV1>();
         for (var i = 0; i < 3; i++)

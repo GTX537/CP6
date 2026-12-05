@@ -71,6 +71,7 @@ public static class ErpPermissionSeed
 
     // Catalog only; unlike the historical write Actions, these confer no automatic role grant.
     private static readonly (int MenuId, string Code, string Name)[] ReadActions = [
+        (202, "query", "读取板纸成本估算原件"),
         (207, "query", "查询订单列表"), (207, "export", "导出订单列表"),
         (207, "download", "下载订单报表"), (208, "query", "读取完整订单"), (209, "query", "读取单价订正原操作"), (215, "query", "读取版型工具原来源"),
         (212, "query", "读取客户原身份来源"), (212, "profile-query", "查询业务伙伴档案"), (212, "export", "导出业务伙伴列表"),
