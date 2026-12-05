@@ -138800,8 +138800,8 @@
             "gap": "合计 22 条原 AC／49 个附录 C。跨域撤权、Unknown、迟到、接管与恢复专项。19 条原 AC／46 个附录 C（原 AC AC-EV-28、AC-EV-29、AC-EV-30、AC-SEC-04、AC-SEC-06、AC-SEC-11、AC-SEC-12、AC-R1-03、AC-R1-06、AC-R1-07、AC-R1-08、AC-R1-09、AC-R1-14、AC-R1-15、AC-R1-16、AC-R1-17、AC-R1-20、AC-R1-22、AC-R1-24，附录 C RC01、RC02、RC03、BPR02、BPR03、BPR04、BPR05、BPR06、BPR07、BPR08W、BPR08、BK20W1、BK20、BK20W2L、BK20W2、BK21、BK20W3、BK22、BK23、BPR09、BPR10、Q01、Q01C、Q02、Q02C、Q03、Q04、Q05、Q06、Q06R、Q07、Q07C、QR01、Q08、QR01B、Q09、BK08、BK09、EX01、EX02、EX03、QR02、QR03、PR01、PR02、PR05）。建议新补充卡「Main FIN-MASTER 字段披露与安全定位」暂挂 WP14-08，3 条原 AC／3 个附录 C（原 AC AC-SEC-02、AC-R1-21、AC-R1-23，附录 C PR03A、PR03、PR06）。补充卡立卡后改挂。"
           },
           {
-            "owner_task_id": "WP11-39",
-            "gap": "合计 4 条原 AC／35 个附录 C。制造成本费率与标准 Basis 的 FM15 同事务采用。3 条原 AC／26 个附录 C（原 AC AC-CC-11、AC-CC-13、AC-R1-19，附录 C CD01、CD02、CD3W1、CD03、CD3W2L、CD3W2、CD04、CD3W3、CD05、CD06、CC01、CC02、CC3W1、CC03、CC3W2L、CC3W2、CC04、CC3W3、CC05、CC06、CC07P、CC07、CC07C、NG04P、NG04、IR06）。建议新补充卡「Main FIN-MASTER 专业发布原件验收」的设备成本中心部分与 AC-LEG-12 暂挂 WP11-39，1 条原 AC／9 个附录 C（原 AC AC-LEG-12，附录 C CM01、CM02、CM3W1、CM03、CM3W2L、CM3W2、CM04、CM3W3、CM05）。补充卡立卡后改挂。AC-LEG-12 是 WP14-10 的开工前置。保留 WP11-02 的旧建税码 400 前置写入非阻塞建议。"
+            "owner_task_id": "WP11-40",
+            "gap": "合计 4 条原 AC／35 个附录 C。WP11-39 已交付：WP1139_rate_release_adopts_the_registered_FM15_machine_and_ancestor_versions 覆盖费率发布同事务采用 FM15 中心版本、机器、工序与父链。WP11-40 接续完整成本消费者场景，复测中心状态、缺门反例及历史更正：3 条原 AC／26 个附录 C（原 AC AC-CC-11、AC-CC-13、AC-R1-19，附录 C CD01、CD02、CD3W1、CD03、CD3W2L、CD3W2、CD04、CD3W3、CD05、CD06、CC01、CC02、CC3W1、CC03、CC3W2L、CC3W2、CC04、CC3W3、CC05、CC06、CC07P、CC07、CC07C、NG04P、NG04、IR06）。独立设备成本中心专业工作流及 AC-LEG-12 暂挂 WP11-40，待总控登记补充卡「Main FIN-MASTER 专业发布原件验收」后改挂：1 条原 AC／9 个附录 C（原 AC AC-LEG-12，附录 C CM01、CM02、CM3W1、CM03、CM3W2L、CM3W2、CM04、CM3W3、CM05）。AC-LEG-12 仍是 WP14-10 的开工前置。保留 WP11-02 的旧建税码 400 前置写入非阻塞建议。"
           },
           {
             "owner_task_id": "WP11-20",
