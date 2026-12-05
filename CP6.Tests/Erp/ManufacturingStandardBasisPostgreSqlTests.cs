@@ -152,6 +152,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using (var pending = await Call(maker, $"{basis}/{first}"))
             Assert.False(pending.RootElement.GetProperty("selected").GetBoolean());
         await Publish(first);
+        using (var options = await Call(maker, $"/api/fin/cost/v1/selections?kind=BASIS&workOrder={order.Id:D}"))
+        {
+            var selected = Assert.Single(options.RootElement.GetProperty("items").EnumerateArray());
+            Assert.Equal("STANDARD", selected.GetProperty("kind").GetString());
+            var selection = $"/api/fin/cost/v1/basis-selections/{selected.GetProperty("token").GetString()}";
+            using var detail = await Call(maker, selection);
+            Assert.Equal(first, detail.RootElement.GetProperty("reference").GetProperty("versionId").GetGuid());
+            Assert.Equal(command.OutputUnit, detail.RootElement.GetProperty("body").GetProperty("outputUnit").GetString());
+            Assert.Equal(command.TargetQuantity, detail.RootElement.GetProperty("body").GetProperty("targetQuantity").GetString());
+            using var invisible = await Call(checker, selection, expected: HttpStatusCode.NotFound);
+            using var missing = await Call(checker, "/api/fin/cost/v1/basis-selections/invalid", expected: HttpStatusCode.NotFound);
+            Assert.Equal(missing.RootElement.GetRawText(), invisible.RootElement.GetRawText());
+        }
         const string rateMaintenance = "/api/fin/cost/owner-v1/rate-maintenance";
         var workOrderMaintenance = $"/api/fin/cost/owner-v1/work-order-maintenance?workOrderNo={number}";
         using (var choices = await Call(maker, $"{rateMaintenance}?search=W686-A"))

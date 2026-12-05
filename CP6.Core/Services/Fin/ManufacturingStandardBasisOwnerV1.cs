@@ -1,6 +1,9 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Fin.ManufacturingFinanceScopeV1;
 using static CP6.Core.Services.Fin.ManufacturingStandardBasisStoreV1;
@@ -8,12 +11,81 @@ using static CP6.Core.Services.Fin.ManufacturingStandardBasisStoreV1;
 namespace CP6.Core.Services.Fin;
 
 public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 scope,
-    CostPolicySourcesV1? policySources = null)
+    CostPolicySourcesV1? policySources = null, IDataProtectionProvider? selectionProtection = null)
 {
     private const string Review = "basis-review";
     private const string Release = "basis-release";
     private readonly ManufacturingStandardBasisStoreV1 store = new(db);
     private readonly ManufacturingStandardBasisSourcesV1 sources = new(db, policySources);
+
+    public async Task<object> SelectAsync(Guid context, Guid workOrder, CancellationToken ct)
+    {
+        try
+        {
+            return await scope.WithContextAsync<object>(owner, context, "basis-view", false, async (ledger, access, token) =>
+            {
+                await sources.RequireOrderAsync(ledger.Id, workOrder, access, token);
+                var row = await store.SelectedAsync(ledger.Id, workOrder, token);
+                if (row == null || row.State != "PUBLISHED" || row.From > ledger.BusinessDate || row.ToExclusive <= ledger.BusinessDate)
+                    return new { items = Array.Empty<object>(), isExecutionPermit = false };
+                var body = await RequireVisibleAsync(ledger.Id, row, access, token);
+                var locator = new BasisSelection(db.CurrentTenantId, ledger.Id, access.ActorId, workOrder, row.Id, row.PolicyVersionId);
+                var selection = SelectionProtector().Protect(JsonSerializer.Serialize(locator), TimeSpan.FromMinutes(10));
+                return new { items = new[] { new { kind = "STANDARD", token = selection, reference = row.Reference,
+                    targetQuantity = StandardBasisBodyV1.DecimalText(body.TargetQuantity), body.OutputUnit, body.Currency } },
+                    isExecutionPermit = false };
+            }, ct);
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+        {
+            throw MissingSelection();
+        }
+    }
+
+    public async Task<object> ReadSelectionAsync(Guid context, string selection, CancellationToken ct)
+    {
+        try
+        {
+            return await scope.WithContextAsync<object>(owner, context, "basis-view", false, async (ledger, access, token) =>
+            {
+                var pointer = ReadSelection(selection);
+                if (pointer.Tenant != db.CurrentTenantId || pointer.Ledger != ledger.Id || pointer.Actor != access.ActorId)
+                    throw MissingSelection();
+                var row = await store.ReadAsync(ledger.Id, pointer.Version, token);
+                if (row.WorkOrderId != pointer.WorkOrder || row.PolicyVersionId != pointer.Policy)
+                    throw MissingSelection();
+                var body = await RequireVisibleAsync(ledger.Id, row, access, token);
+                return new { kind = "STANDARD", reference = row.Reference, row.State, row.Selected, row.From, row.ToExclusive,
+                    body = body.ToView(), isExecutionPermit = false };
+            }, ct);
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+        {
+            throw MissingSelection();
+        }
+    }
+
+    private BasisSelection ReadSelection(string selection)
+    {
+        if (selection.Length is 0 or > 2048)
+            throw MissingSelection();
+        try
+        {
+            return JsonSerializer.Deserialize<BasisSelection>(SelectionProtector().Unprotect(selection)) ?? throw MissingSelection();
+        }
+        catch (Exception error) when (error is CryptographicException or JsonException or FormatException)
+        {
+            throw MissingSelection();
+        }
+    }
+
+    private ITimeLimitedDataProtector SelectionProtector()
+        => selectionProtection?.CreateProtector("CP6.FinanceCosting.StandardBasisSelection.v1").ToTimeLimitedDataProtector()
+            ?? throw Error("STANDARD_BASIS_SELECTION_UNAVAILABLE", 503);
+
+    private static OrderPriceCorrectionException MissingSelection() => Error("STANDARD_BASIS_SELECTION_NOT_FOUND", 404);
+
+    private sealed record BasisSelection(Guid Tenant, Guid Ledger, Guid Actor, Guid WorkOrder, Guid Version, Guid Policy);
 
     public Task<StandardBasisStatusV1> SubmitAsync(Guid context, StandardBasisSubmissionV1 command, CancellationToken ct)
         => scope.WithContextAsync<StandardBasisStatusV1>(owner, context, "basis-submit", true, async (ledger, access, token) =>
@@ -29,6 +101,7 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
             var replay = await store.ReplayAsync(ledger.Id, access.ActorId, command.CommandId, request, token);
             if (replay != null)
             {
+                await RequireVisibleAsync(ledger.Id, await store.ReadAsync(ledger.Id, replay.Id, token), access, token);
                 if (!replay.Matches)
                     throw Error("FINANCE_COMMAND_CONFLICT", 409);
                 return new(replay.Id, replay.Sequence, "SUBMITTED", 1);
@@ -50,11 +123,12 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
             if (row.Maker == access.ActorId)
                 throw Error("FINANCE_REVIEW_INDEPENDENCE_REQUIRED", 403);
             var proven = await scope.QualificationAsync(ledger.Id, access.ActorId, Review, token);
-            await RequireVisibleAsync(ledger.Id, row, access, token);
+            var body = await RequireVisibleAsync(ledger.Id, row, access, token);
             if (row.Reviewer == access.ActorId && row.ReviewKey == command.CommandId)
                 return command.ExpectedRevision == 1 && row.ReviewReason == command.Reason ? At(row, "APPROVED", 2)
                     : throw Error("FINANCE_COMMAND_CONFLICT", 409);
             RequireState(row, command.ExpectedRevision, "SUBMITTED");
+            await sources.RequireCurrentControlledRatesAsync(ledger, body, token);
             await sources.RequirePolicyAsync(ledger.Id, row.PolicyVersionId, ledger.Currency, row.From, row.ToExclusive, token);
             await new CostPolicyOriginalV1(db, policySources).AdoptAsync(ledger, row.PolicyVersionId, access, "STANDARD", token);
             access.AtCommit(async final => { await scope.QualificationAsync(ledger.Id, access.ActorId, Review, final); });
@@ -67,11 +141,12 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
         {
             if (command.CommandId == Guid.Empty) throw Error("STANDARD_BASIS_COMMAND_INVALID", 422);
             var row = await store.ReadAsync(ledger.Id, id, token);
+            var body = await RequireVisibleAsync(ledger.Id, row, access, token);
             var proven = await scope.QualificationAsync(ledger.Id, access.ActorId, Release, token);
-            await RequireVisibleAsync(ledger.Id, row, access, token);
             if (row.Publisher == access.ActorId && row.ReleaseKey == command.CommandId)
                 return command.ExpectedRevision == 2 ? At(row, "PUBLISHED", 3) : throw Error("FINANCE_COMMAND_CONFLICT", 409);
             RequireState(row, command.ExpectedRevision, "APPROVED");
+            await sources.RequireCurrentControlledRatesAsync(ledger, body, token);
             if (row.From > ledger.BusinessDate || row.ToExclusive <= ledger.BusinessDate)
                 throw Error("STANDARD_BASIS_NOT_EFFECTIVE", 409);
             if (await store.HeadAsync(ledger.Id, row.WorkOrderId, token) != row.PreviousId)
@@ -101,7 +176,7 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
         {
             RequireReason(command.CommandId, command.Reason);
             var row = await store.ReadAsync(ledger.Id, id, token);
-            await sources.RequireOrderAsync(ledger.Id, row.WorkOrderId, access, token);
+            await RequireVisibleAsync(ledger.Id, row, access, token);
             if (row.Revoker == access.ActorId && row.RevokeKey == command.CommandId)
                 return command.ExpectedRevision == 3 && row.RevokeReason == command.Reason ? At(row, "REVOKED", 4)
                     : throw Error("FINANCE_COMMAND_CONFLICT", 409);

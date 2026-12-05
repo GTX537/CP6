@@ -43,6 +43,29 @@ public sealed partial class GlAccountWorkflowOwnerV1
             """).SingleOrDefaultAsync(ct);
     }
 
+    internal Task<FinMasterRegistrationV1?> RateAttributionRegistrationAsync(Guid ledger, CancellationToken ct)
+        => Registration(ledger, typeof(ManufacturingRateOwnerV1), "COST_ATTRIBUTION", ct);
+
+    internal async Task<FinancialSourceRefV1> RequireRateCenterRefAsync(Guid ledger, Guid root, Guid version, Guid actorId, Guid occurrence,
+        DateOnly from, DateOnly? toExclusive, CancellationToken ct)
+    {
+        var professional = ForProfessional("center");
+        var actor = await PostgreSqlPermissionReader.ReadAsync(db, actorId, ct);
+        professional.RequireAction(actor, "view");
+        professional.RequireDisclosure(actor);
+        await RequireDeclared(actor, Resource, "center-view", ct);
+        var graph = new GlAccountGraphV1(await professional.store.Roots(ledger).ToArrayAsync(ct),
+            await professional.store.Graph(ledger, ct));
+        var selected = graph.Current(root, from);
+        if (selected == null || selected.Content is not CostCenterContentV1 || selected.Segment.VersionId != version)
+            throw Error("CENTER_SOURCE_UNPROVEN", 422);
+        var chain = graph.Ancestors(selected, from).ToArray();
+        if (chain.Any(piece => piece.Segment.ToExclusive is DateOnly end && (toExclusive == null || end < toExclusive))
+            || !chain.Any(piece => piece.Content is CostCenterContentV1 { CenterType: "PROCESS" } process && process.OccurrenceId == occurrence))
+            throw Error("RATE_CENTER_SCOPE_MISMATCH", 422);
+        return new("FIN-MASTER", root, version.ToString("D"), selected.Digest, "FIN_MASTER_VERSION");
+    }
+
     private static string UseKind(string purpose) => purpose switch
     {
         "GL_MANUAL" or "GL_AUTO" => FinanceMasterRulesV1.Gl,

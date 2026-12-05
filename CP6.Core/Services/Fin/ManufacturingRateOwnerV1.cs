@@ -20,17 +20,49 @@ public sealed record ManufacturingRateTransitionV1(long ExpectedRevision);
 public sealed record ManufacturingRatePublishV1(Guid PreviewToken);
 
 public sealed record ManufacturingRateSegmentV1(Guid RateId, DateOnly From, DateOnly? ToExclusive);
-public sealed record ManufacturingRateStatusV1(Guid RateId, string State, long Revision);
-public sealed record ManufacturingRatePreviewV1(Guid Token, Guid RateId, long TimelineRevision,
-    ManufacturingRateSegmentV1[] Before, ManufacturingRateSegmentV1[] After);
-
-public sealed class ManufacturingRateOwnerV1(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 scope,
-    CostPolicySourcesV1? policySources = null)
+public sealed record ManufacturingRateStatusV1(Guid RateId, string State, long Revision)
 {
-    private readonly ManufacturingRateStoreV1 store = new(db);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? CommandId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? PreviousRateId { get; init; }
+}
+public sealed record ManufacturingRatePreviewV1(Guid Token, Guid RateId, long TimelineRevision,
+    ManufacturingRateSegmentV1[] Before, ManufacturingRateSegmentV1[] After)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ControlRevision { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ControlState { get; init; }
+}
+
+public sealed partial class ManufacturingRateOwnerV1 : IFinMasterUseConsumerV1
+{
+    private readonly CP6Context db;
+    private readonly OperationsOwnerV1 owner;
+    private readonly ManufacturingFinanceScopeV1 scope;
+    private readonly CostPolicySourcesV1? policySources;
+    private readonly ManufacturingRateStoreV1 store;
+    private readonly FinanceCostCommandJournalV1 journal;
+    private readonly GlAccountWorkflowOwnerV1? financeMaster;
+    FinMasterConsumerIntentsV1 IFinMasterUseConsumerV1.UseIntents => new(db);
     private const string Draft = "rate-draft";
     private const string Review = "rate-review";
     private const string Release = "rate-release";
+
+    public ManufacturingRateOwnerV1(CP6Context db, OperationsOwnerV1 owner, ManufacturingFinanceScopeV1 scope,
+        CostPolicySourcesV1? policySources = null, GlAccountWorkflowOwnerV1? financeMaster = null)
+    {
+        this.db = db;
+        this.owner = owner;
+        this.scope = scope;
+        this.policySources = policySources;
+        this.financeMaster = financeMaster;
+        store = new(db);
+        journal = new(db);
+    }
 
     public Task<object> OptionsAsync(string? legalEntityKey, string? ledgerKey, CancellationToken ct)
         => owner.ExecuteAsync<object>(OperationsOwnerV1.FinCost, "view", true, async (access, token) =>
@@ -98,67 +130,112 @@ public sealed class ManufacturingRateOwnerV1(CP6Context db, OperationsOwnerV1 ow
         => scope.WithContextAsync(owner, context, Draft, true, async (ledger, access, token) =>
         {
             var rate = await store.RateAsync(ledger.Id, id, token);
-            Expect(rate, command.ExpectedRevision, "DRAFT");
-            if (rate.Maker != access.ActorId)
-                throw Error("RATE_VERSION_NOT_FOUND", 404);
-            await RequireSourcesAsync(ledger, access, rate, true, token);
-            await store.SubmitAsync(ledger.Id, rate, token);
-            return new ManufacturingRateStatusV1(id, "SUBMITTED", rate.Revision + 1);
+            await RequireLegacyRootAsync(ledger, rate, token);
+            return await SubmitAsync(ledger, access, rate, command.ExpectedRevision, token);
         }, ct);
 
     public Task<ManufacturingRateStatusV1> ReviewAsync(Guid context, Guid id, ManufacturingRateTransitionV1 command, CancellationToken ct)
         => scope.WithContextAsync(owner, context, Review, true, async (ledger, access, token) =>
         {
             var rate = await store.RateAsync(ledger.Id, id, token);
-            Expect(rate, command.ExpectedRevision, "SUBMITTED");
-            if (rate.Maker == access.ActorId)
-                throw Error("RATE_REVIEW_INDEPENDENCE_REQUIRED", 403);
-            var qualification = await scope.QualificationAsync(ledger.Id, access.ActorId, Review, token);
-            await RequireSourcesAsync(ledger, access, rate, false, token);
-            access.AtCommit(async final => { await scope.QualificationAsync(ledger.Id, access.ActorId, Review, final); });
-            await store.ApproveAsync(ledger.Id, rate, access.ActorId, qualification, token);
-            return new ManufacturingRateStatusV1(id, "APPROVED", rate.Revision + 1);
+            await RequireLegacyRootAsync(ledger, rate, token);
+            return await ReviewAsync(ledger, access, rate, command.ExpectedRevision, token);
         }, ct);
 
     public Task<ManufacturingRatePreviewV1> PreviewAsync(Guid context, Guid id, ManufacturingRateTransitionV1 command, CancellationToken ct)
         => scope.WithContextAsync(owner, context, Release, true, async (ledger, access, token) =>
         {
             var rate = await store.RateAsync(ledger.Id, id, token);
-            Expect(rate, command.ExpectedRevision, "APPROVED");
-            await RequireReleaseAsync(ledger, access, rate, token);
-            var head = await store.HeadAsync(ledger.Id, rate, token);
-            var before = await store.SegmentsAsync(ledger.Id, rate, token);
-            var key = Guid.NewGuid();
-            await store.InsertPreviewAsync(ledger.Id, rate, access.ActorId, key, head, token);
-            return new ManufacturingRatePreviewV1(key, rate.Id, head, before, Replace(before, rate));
+            await RequireLegacyRootAsync(ledger, rate, token);
+            return await PreviewAsync(ledger, access, rate, command.ExpectedRevision, false, token);
         }, ct);
 
     public Task<ManufacturingRateStatusV1> PublishAsync(Guid context, Guid id, ManufacturingRatePublishV1 command, CancellationToken ct)
         => scope.WithContextAsync(owner, context, Release, true, async (ledger, access, token) =>
         {
-            var replay = await store.RequirePreviewAsync(ledger.Id, id, access.ActorId, command.PreviewToken, token);
+            await store.RequirePreviewAsync(ledger.Id, id, access.ActorId, command.PreviewToken, token);
             var rate = await store.RateAsync(ledger.Id, id, token);
-            if (replay.Released)
-            {
-                await scope.QualificationAsync(ledger.Id, access.ActorId, Release, token);
-                await RequireSourceAuthorityAsync(access, rate, false, token, replay.SourceProductId);
-                return new ManufacturingRateStatusV1(id, rate.State, rate.Revision);
-            }
-            var release = await RequireReleaseAsync(ledger, access, rate, token);
-            var head = await store.HeadAsync(ledger.Id, rate, token);
-            var before = await store.SegmentsAsync(ledger.Id, rate, token);
-            Guid? centerUse = null;
-            if (release.ManagedCenter)
-            {
-                var item = new ManufacturingCenterUseV1.Item(rate.Id, rate.Id, rate.CenterId, rate.CenterVersionId, rate.OperationId);
-                centerUse = await ManufacturingCenterUseV1.EnlistAsync(db,
-                    new(ledger.Id, access.ActorId, ledger.BusinessDate, ledger.Currency, [item]),
-                    ManufacturingCenterUseV1.RateRelease, id, head + 1, token);
-            }
-            await store.ReleaseAsync(ledger.Id, rate, access.ActorId, release.Qualification, command.PreviewToken,
-                head, before, Replace(before, rate), release.ProductId, centerUse, token);
-            return new ManufacturingRateStatusV1(id, "RELEASED", rate.Revision + 1);
+            await RequireLegacyRootAsync(ledger, rate, token);
+            return await PublishAsync(ledger, access, rate, command.PreviewToken, false, token);
         }, ct);
+
+    private async Task RequireLegacyRootAsync(LedgerRow ledger, RateRow rate, CancellationToken ct)
+    {
+        if (await store.ManagedHeadAsync(ledger.Id, rate, ct) != null)
+            throw Error("RATE_VERSION_NOT_FOUND", 404);
+    }
+
+    private async Task<ManufacturingRateStatusV1> SubmitAsync(LedgerRow ledger, OperationsAccessV1 access,
+        RateRow rate, long revision, CancellationToken ct)
+    {
+        Expect(rate, revision, "DRAFT");
+        if (rate.Maker != access.ActorId)
+            throw Error("RATE_VERSION_NOT_FOUND", 404);
+        await RequireSourcesAsync(ledger, access, rate, true, ct);
+        await store.SubmitAsync(ledger.Id, rate, ct);
+        return new(rate.Id, "SUBMITTED", rate.Revision + 1);
+    }
+
+    private async Task<ManufacturingRateStatusV1> ReviewAsync(LedgerRow ledger, OperationsAccessV1 access,
+        RateRow rate, long revision, CancellationToken ct)
+    {
+        Expect(rate, revision, "SUBMITTED");
+        if (rate.Maker == access.ActorId)
+            throw Error("RATE_REVIEW_INDEPENDENCE_REQUIRED", 403);
+        var qualification = await scope.QualificationAsync(ledger.Id, access.ActorId, Review, ct);
+        await RequireSourcesAsync(ledger, access, rate, false, ct);
+        access.AtCommit(async final => { await scope.QualificationAsync(ledger.Id, access.ActorId, Review, final); });
+        await store.ApproveAsync(ledger.Id, rate, access.ActorId, qualification, ct);
+        return new(rate.Id, "APPROVED", rate.Revision + 1);
+    }
+
+    private async Task<ManufacturingRatePreviewV1> PreviewAsync(LedgerRow ledger, OperationsAccessV1 access,
+        RateRow rate, long revision, bool managed, CancellationToken ct)
+    {
+        Expect(rate, revision, "APPROVED");
+        await RequireReleaseAsync(ledger, access, rate, ct);
+        var head = await store.HeadAsync(ledger.Id, rate, ct);
+        var before = await store.SegmentsAsync(ledger.Id, rate, ct);
+        if (managed)
+            await RequireTimelineVisibilityAsync(ledger, access, before, ct);
+        var key = Guid.NewGuid();
+        await store.InsertPreviewAsync(ledger.Id, rate, access.ActorId, key, head, ct);
+        var timeline = new ManufacturingRatePreviewV1(key, rate.Id, head, before, Replace(before, rate));
+        if (!managed)
+            return timeline;
+        var control = await store.ControlAsync(ledger.Id, rate, ct);
+        return timeline with { ControlRevision = control?.Revision ?? 0, ControlState = control?.State ?? "SUSPENDED" };
+    }
+
+    private async Task<ManufacturingRateStatusV1> PublishAsync(LedgerRow ledger, OperationsAccessV1 access, RateRow rate,
+        Guid preview, bool managed, CancellationToken ct)
+    {
+        var replay = await store.RequirePreviewAsync(ledger.Id, rate.Id, access.ActorId, preview, ct);
+        if (replay.Released)
+        {
+            await scope.QualificationAsync(ledger.Id, access.ActorId, Release, ct);
+            await RequireSourceAuthorityAsync(access, rate, false, ct, replay.SourceProductId);
+            return new(rate.Id, rate.State, rate.Revision);
+        }
+        var release = await RequireReleaseAsync(ledger, access, rate, ct);
+        var head = await store.HeadAsync(ledger.Id, rate, ct);
+        var before = await store.SegmentsAsync(ledger.Id, rate, ct);
+        if (managed)
+            await RequireTimelineVisibilityAsync(ledger, access, before, ct);
+        Guid? centerUse = null;
+        if (release.ManagedCenter)
+        {
+            var item = new ManufacturingCenterUseV1.Item(rate.Id, rate.Id, rate.CenterId, rate.CenterVersionId, rate.OperationId);
+            centerUse = await ManufacturingCenterUseV1.EnlistAsync(db,
+                new(ledger.Id, access.ActorId, ledger.BusinessDate, ledger.Currency, [item]),
+                ManufacturingCenterUseV1.RateRelease, rate.Id, head + 1, ct);
+        }
+        await store.ReleaseAsync(ledger.Id, rate, access.ActorId, release.Qualification, preview,
+            head, before, Replace(before, rate), release.ProductId, centerUse, ct);
+        if (managed && before.Length == 0 && (await store.ControlAsync(ledger.Id, rate, ct))?.State == "SUSPENDED")
+            await store.AppendControlAsync(ledger.Id, rate, head + 1, access.ActorId, "ACTIVE", "首次批准发布", ct);
+        return new(rate.Id, "RELEASED", rate.Revision + 1);
+    }
 
     private async Task<(Guid Qualification, Guid ProductId, bool ManagedCenter)> RequireReleaseAsync(LedgerRow ledger,
         OperationsAccessV1 access, RateRow rate, CancellationToken ct)
@@ -190,6 +267,8 @@ public sealed class ManufacturingRateOwnerV1(CP6Context db, OperationsOwnerV1 ow
         RateRow rate, bool write, CancellationToken ct)
     {
         var product = await RequireSourceAuthorityAsync(access, rate, write, ct);
+        if (rate.WorkCenterSourceJson != null)
+            await PinSourcesAsync(access, rate, false, ct);
         return (product, await store.RequireInputsAsync(ledger, rate, ct));
     }
 

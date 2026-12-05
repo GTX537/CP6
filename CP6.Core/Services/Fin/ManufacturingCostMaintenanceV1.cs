@@ -13,6 +13,12 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
     private const int PageSize = 100;
 
     public Task<object> RatesAsync(Guid context, string? search, DateOnly? businessDate, CancellationToken ct)
+        => ReadRatesAsync(context, search, businessDate, includeControl: false, ct);
+
+    public Task<object> ControlledRatesAsync(Guid context, string? search, DateOnly? businessDate, CancellationToken ct)
+        => ReadRatesAsync(context, search, businessDate, includeControl: true, ct);
+
+    private Task<object> ReadRatesAsync(Guid context, string? search, DateOnly? businessDate, bool includeControl, CancellationToken ct)
         => scope.WithContextAsync<object>(owner, context, "view", false, async (ledger, access, token) =>
         {
             var keyword = search?.Trim() ?? string.Empty;
@@ -59,6 +65,45 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
                 FROM cp6_fin_mfg_v1.current_center_versions
                 WHERE tenant_id={db.CurrentTenantId} AND ledger_id={ledger.Id} AND version_id=ANY({centerVersions})
                 """).ToDictionaryAsync(row => row.VersionId, row => row.OperationId, token);
+            object rows;
+            if (includeControl)
+            {
+                var visibleCenters = versions.Take(PageSize).Select(item => item.Rate.WorkCenterId).Distinct().ToArray();
+                var heads = await db.Database.SqlQuery<RateDomain>($"""
+                    SELECT h.work_center_id AS "WorkCenterId",h.operation_id AS "OperationId",h.managed_rate_id AS "ManagedId",
+                        ctl.state AS "ControlState",ctl.revision AS "ControlRevision"
+                    FROM cp6_fin_mfg_v1.rate_heads h
+                    LEFT JOIN LATERAL (SELECT state,revision FROM cp6_fin_mfg_v1.rate_controls c
+                        WHERE (c.tenant_id,c.ledger_id,c.work_center_id,c.operation_id)=(h.tenant_id,h.ledger_id,h.work_center_id,h.operation_id)
+                        ORDER BY revision DESC LIMIT 1) ctl ON true
+                    WHERE (h.tenant_id,h.ledger_id)=({db.CurrentTenantId},{ledger.Id}) AND h.work_center_id=ANY({visibleCenters})
+                    """).ToDictionaryAsync(row => (row.WorkCenterId, row.OperationId), token);
+                rows = versions.Take(PageSize).Select(item =>
+                {
+                    var head = heads.GetValueOrDefault((item.Rate.WorkCenterId, item.Rate.OperationId));
+                    var managed = head?.ManagedId != null;
+                    var isCurrent = head?.ManagedId == item.Rate.Id;
+                    return new
+                    {
+                        rateId = item.Rate.Id, item.Rate.State, item.Rate.Revision, item.WgCd, item.ProductCd, item.ProcessCd, item.TaskCd,
+                        item.Rate.WorkCenterId, item.Rate.OperationId, item.Rate.CenterId, item.Rate.CenterVersionId,
+                        item.Rate.PolicyVersionId, item.Rate.BasisId, item.Rate.From, item.Rate.ToExclusive,
+                        laborRate = DecimalText(item.Rate.LaborRate), overheadRate = DecimalText(item.Rate.OverheadRate),
+                        madeByCurrentUser = item.Rate.Maker == mine, managed, isCurrent,
+                        controlState = isCurrent ? head!.ControlState : null, controlRevision = isCurrent ? head!.ControlRevision : null,
+                    };
+                });
+            }
+            else
+            {
+                rows = versions.Take(PageSize).Select(item => new
+                {
+                    rateId = item.Rate.Id, item.Rate.State, item.Rate.Revision, item.WgCd, item.ProductCd, item.ProcessCd, item.TaskCd,
+                    item.Rate.WorkCenterId, item.Rate.OperationId, item.Rate.CenterId, item.Rate.CenterVersionId,
+                    item.Rate.From, item.Rate.ToExclusive, laborRate = DecimalText(item.Rate.LaborRate),
+                    overheadRate = DecimalText(item.Rate.OverheadRate), madeByCurrentUser = item.Rate.Maker == mine,
+                });
+            }
             return new
             {
                 ledger.Currency, businessDate = date,
@@ -66,15 +111,11 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
                 centers = centers.Select(center => new { center.Locator, center.Code, center.Name,
                     operationId = centerOperations[center.Locator.VersionId] }),
                 choices = choices.Take(PageSize),
-                versions = versions.Take(PageSize).Select(item => new
-                {
-                    rateId = item.Rate.Id, item.Rate.State, item.Rate.Revision, item.WgCd, item.ProductCd, item.ProcessCd, item.TaskCd,
-                    item.Rate.WorkCenterId, item.Rate.OperationId, item.Rate.CenterId, item.Rate.CenterVersionId,
-                    item.Rate.From, item.Rate.ToExclusive, laborRate = DecimalText(item.Rate.LaborRate),
-                    overheadRate = DecimalText(item.Rate.OverheadRate), madeByCurrentUser = item.Rate.Maker == mine,
-                }),
+                versions = rows,
             };
         }, ct);
+
+    private sealed record RateDomain(Guid WorkCenterId, Guid OperationId, Guid? ManagedId, string? ControlState, long? ControlRevision);
 
     public Task<object> WorkOrderAsync(Guid context, string workOrderNo, CancellationToken ct)
         => scope.WithContextAsync<object>(owner, context, "view", false, async (ledger, access, token) =>

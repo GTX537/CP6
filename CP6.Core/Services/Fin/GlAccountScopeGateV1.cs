@@ -24,7 +24,13 @@ internal static class GlAccountScopeGateV1
             if (mode < 0) throw Error("FM_SCOPE_UPGRADE_DENIED",409);
             if (mode == 0) throw Error("TECHNICAL_RETRY",503);
         }
-        else if (!await db.Database.SqlQuery<bool>($"SELECT pg_try_advisory_xact_lock_shared(hashtextextended({key},0)) AS \"Value\"").SingleAsync(ct))
+        else if (!await db.Database.SqlQuery<bool>($"""
+            SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+                WHERE granted AND pid=pg_backend_pid() AND locktype='advisory' AND objsubid=1
+                  AND mode IN ('ShareLock','ExclusiveLock')
+                  AND ((classid::bigint << 32) | objid::bigint)=hashtextextended({key},0))
+                THEN true ELSE pg_try_advisory_xact_lock_shared(hashtextextended({key},0)) END AS "Value"
+            """).SingleAsync(ct))
             throw Error("TECHNICAL_RETRY",503);
     }
 }

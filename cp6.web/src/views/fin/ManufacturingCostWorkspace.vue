@@ -18,7 +18,7 @@
           <ManufacturingStandardCostPanel :key="finance.token" :finance="finance" />
         </el-tab-pane>
         <el-tab-pane label="工序费率" name="rates" lazy>
-          <ManufacturingRatePanel :key="finance.token" :finance="finance" />
+          <ManufacturingRatePanel :key="finance.token" :finance="finance" :active="active === 'rates'" />
         </el-tab-pane>
       </el-tabs>
     </el-card>

@@ -44,7 +44,9 @@ public partial class CostCollectService
 
         var workSteps = _db.WorkOrderProcesses.AsNoTracking()
             .Where(row => row.WorkOrderNo == order.WorkOrderNo && !row.IsDeleted);
-        var centers = await workSteps.Select(row => row.WgCd).ToArrayAsync(ct);
+        var route = await workSteps.OrderBy(row => row.SortOrder).ThenBy(row => row.ProcessCd).ThenBy(row => row.TaskCd)
+            .Select(row => new { row.Id, row.WgCd, row.ProcessCd, row.TaskCd }).ToArrayAsync(ct);
+        var centers = route.Select(row => row.WgCd).ToArray();
         if (centers.Length == 0)
             return FinResult.Fail("E-A2-COST-001");
 
@@ -59,7 +61,7 @@ public partial class CostCollectService
         await financeScope.GateAsync(false, ct);
         var ledger = await financeScope.AssignedLedgerAsync(order.Id, access.ActorId, ct);
         var published = ledger == null ? null : await new ManufacturingRateConsumptionV1(_db, _policySources)
-            .SelectAsync(order, workSteps, centers.Length, ledger, rates, ct);
+            .SelectAsync(order, workSteps, centers.Length, ledger, rates, ct, occurrenceAccess: access);
         var comparison = published == null ? null : await ManufacturingStandardBasisComparisonV1.SelectAsync(_db, order,
             output.Id, output.QtyUnit, published, access, rates, ct);
         IQueryable<ExecutionRate> executionRates;
@@ -93,14 +95,19 @@ public partial class CostCollectService
         }
         List<CostSheetLine> lines;
         var centerItems = new List<ManufacturingCenterUseV1.Item>();
+        var occurrenceCharges = new List<CostCollectionBasisV1.OccurrenceChargeV1>();
         try
         {
             var steps = await ReadExecutionCostsAsync(order, workSteps, executionRates, comparison != null, ct);
-            if (steps.Length != centers.Length)
+            if (steps.Length + (published?.Occurrences.Count ?? 0) != route.Length
+                || steps.Select(step => step.StepId).Distinct().Count() != steps.Length)
                 return FinResult.Fail("E-A2-COST-004");
             if (evidence.Any(rate => rate.FullPolicy != null) && steps.Any(step => !step.HasActualHours))
                 return FinResult.Fail("COST_ACTUAL_HOURS_REQUIRED");
+            var executionByStep = steps.ToDictionary(step => step.StepId);
             var materials = await ReadMaterialCostsAsync(order, comparison != null, ct);
+            if (published?.Occurrences.Count > 0 && materials.Any(row => row.Line.ActualQty != 0m || row.Line.PlanQty != 0m))
+                return FinResult.Fail("COST_MATERIAL_SOURCE_UNAVAILABLE");
             if (materials.Any(row => !row.HasPrice && (row.Line.PlanQty != 0m || row.Line.ActualQty != 0m)))
                 return FinResult.Fail("COST_MATERIAL_PRICE_REQUIRED");
             lines = materials.Select(row => row.Line).ToList();
@@ -111,14 +118,26 @@ public partial class CostCollectService
                         throw new OrderPriceCorrectionException("STANDARD_BASIS_UNIT_MISMATCH", 409);
                     comparison.ApplyMaterial(occurrence, unit, line);
                 }
-            foreach (var (stepId, hasActualHours, labor, overhead) in steps)
+            foreach (var step in route)
             {
+                var stepId = step.Id;
+                var hasOccurrences = published != null && published.Occurrences.ContainsKey(stepId);
+                var (_, hasActualHours, labor, overhead) = hasOccurrences
+                    ? (stepId, true,
+                        new CostSheetLine { Element = CostElement.Labor, ProcessCd = step.ProcessCd, TaskCd = step.TaskCd, WgCd = step.WgCd },
+                        new CostSheetLine { Element = CostElement.Overhead, ProcessCd = step.ProcessCd, TaskCd = step.TaskCd, WgCd = step.WgCd })
+                    : executionByStep[stepId];
                 if (comparison != null)
                 {
                     if (!hasActualHours) return FinResult.Fail("STANDARD_BASIS_ACTUAL_HOURS_REQUIRED");
                     var actualRate = published!.RatesByStep[stepId];
                     comparison.ApplyTime(stepId, actualRate, labor);
                     comparison.ApplyTime(stepId, actualRate, overhead);
+                }
+                if (hasOccurrences)
+                {
+                    AddOccurrenceLines(stepId, labor, overhead, published!, lines, centerItems, occurrenceCharges);
+                    continue;
                 }
                 if (published?.ManagedCenters.TryGetValue(stepId, out var attribution) == true)
                 {
@@ -148,7 +167,43 @@ public partial class CostCollectService
             ? new ManufacturingCenterUseV1.Use(published.LedgerId, access.ActorId, DateOnly.FromDateTime(date),
                 published.Currency, centerItems.ToArray()) : null;
         return await SaveCollectionAsync(order, sheet, lines, access.Actor, ct,
-            (date, evidence, published?.LedgerId, published?.CenterId), centerUse, comparison?.Reference);
+            (date, evidence, published?.LedgerId, published?.CenterId), centerUse, comparison?.Reference,
+            occurrenceCharges.Count == 0 ? null : occurrenceCharges.ToArray());
+    }
+
+    private static void AddOccurrenceLines(Guid step, CostSheetLine labor, CostSheetLine overhead,
+        ManufacturingRateConsumptionV1.Selection selected, List<CostSheetLine> lines,
+        List<ManufacturingCenterUseV1.Item> centers, List<CostCollectionBasisV1.OccurrenceChargeV1> evidence)
+    {
+        var rates = selected.Evidence.ToDictionary(rate => rate.RateId);
+        foreach (var element in selected.Occurrences[step].GroupBy(span => span.Element))
+        {
+            var standard = element.Key == CostElement.Labor ? labor : overhead;
+            foreach (var cell in element.GroupBy(span => (span.RateId, span.SegmentFrom, span.SegmentTo, span.OwnerKey))
+                .OrderBy(group => group.Min(span => span.From)).ThenBy(group => group.Key.OwnerKey, StringComparer.Ordinal))
+            {
+                var rate = rates[cell.Key.RateId];
+                var unitPrice = element.Key == CostElement.Labor ? rate.LaborRate : rate.OverheadRate;
+                var unit = element.Key == CostElement.Labor ? "PERSON_HOUR" : "MACHINE_HOUR";
+                var hours = decimal.Round(cell.Sum(span => span.Quantity), 8, MidpointRounding.ToEven);
+                var amount = decimal.Round(hours * unitPrice, CostCollectionBasisV1.MoneyScale, MidpointRounding.AwayFromZero);
+                var line = new CostSheetLine
+                {
+                    Id = Guid.NewGuid(), Element = element.Key, ProcessCd = standard.ProcessCd, TaskCd = standard.TaskCd,
+                    WgCd = standard.WgCd, RateValidFrom = rate.ValidFrom, Hours = hours, UnitPrice = unitPrice,
+                    ActualAmount = amount, StandardHours = standard.StandardHours, StandardAmount = standard.StandardAmount,
+                    HourSource = "OccurrenceInterval",
+                };
+                // 比较依据的完整标准量只在该工序和成本要素的首条实际行计一次。
+                standard.StandardHours = 0m;
+                standard.StandardAmount = 0m;
+                lines.Add(line);
+                evidence.Add(new(line.Id, step, rate.RateId, element.Key, cell.Key.OwnerKey, selected.Currency, unit,
+                    unitPrice, hours, amount, cell.ToArray()));
+                if (selected.OccurrenceCenters.TryGetValue(rate.RateId, out var attribution))
+                    centers.Add(attribution.For(line.Id, DateOnly.FromDateTime(cell.Min(span => span.From))));
+            }
+        }
     }
 
     private async Task<(Guid StepId, bool HasActualHours, CostSheetLine Labor, CostSheetLine Overhead)[]> ReadExecutionCostsAsync(WorkOrder order,

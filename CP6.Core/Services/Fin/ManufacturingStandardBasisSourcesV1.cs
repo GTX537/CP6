@@ -107,7 +107,7 @@ internal sealed class ManufacturingStandardBasisSourcesV1(CP6Context db, CostPol
             SELECT EXISTS(SELECT 1 FROM cp6_fin_mfg_v1.policies p
                 WHERE (p.tenant_id,p.ledger_id,p.version_id)=({db.CurrentTenantId},{ledger},{policy})
                     AND p.enabled AND p.currency={currency} AND p.currency_scale=2 AND p.rounding='HALF_UP'
-                    AND p.rate_date_basis='APPROVED_ACCOUNTING_DATE' AND p.valuation='STANDARD_OUTPUT_WITH_VARIANCE'
+                    AND p.rate_date_basis IN ('APPROVED_ACCOUNTING_DATE','ACTUAL_INTERVAL_SEGMENTS') AND p.valuation='STANDARD_OUTPUT_WITH_VARIANCE'
                     AND p.variance='VAR_TO_EXPENSE'
                     AND daterange(p.valid_from,p.to_exclusive,'[)') @> daterange({from},{toExclusive},'[)')) AS "Value"
             """).SingleAsync(ct))
@@ -119,6 +119,26 @@ internal sealed class ManufacturingStandardBasisSourcesV1(CP6Context db, CostPol
         rates.RequireUnmaskedRates();
         foreach (var rate in body.Lines.Where(line => line.WorkCenterId.HasValue).DistinctBy(line => line.SourceId))
             await rates.RequirePublishedRateCenterAsync(rate.WorkCenterId!.Value, rate.RateMaker!.Value, ct);
+    }
+
+    internal async Task RequireCurrentControlledRatesAsync(LedgerRow ledger, StandardBasisBodyV1 body, CancellationToken ct)
+    {
+        var ids = body.Lines.Where(line => line.WorkCenterId.HasValue).Select(line => line.SourceId).Distinct().ToArray();
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT 1 FROM cp6_fin_mfg_v1.rate_versions r
+                JOIN cp6_fin_mfg_v1.rate_heads h ON (h.tenant_id,h.ledger_id,h.work_center_id,h.operation_id)
+                    =(r.tenant_id,r.ledger_id,r.work_center_id,r.operation_id)
+                WHERE (r.tenant_id,r.ledger_id)=({db.CurrentTenantId},{ledger.Id}) AND r.id=ANY({ids})
+                  AND h.managed_rate_id IS NOT NULL AND (
+                    (SELECT state FROM cp6_fin_mfg_v1.rate_controls c
+                        WHERE (c.tenant_id,c.ledger_id,c.work_center_id,c.operation_id)
+                            =(h.tenant_id,h.ledger_id,h.work_center_id,h.operation_id)
+                        ORDER BY revision DESC LIMIT 1) IS DISTINCT FROM 'ACTIVE'
+                    OR NOT EXISTS(SELECT 1 FROM cp6_fin_mfg_v1.timeline t
+                        WHERE (t.tenant_id,t.ledger_id,t.rate_id)=(r.tenant_id,r.ledger_id,r.id)
+                          AND daterange(t.valid_from,t.to_exclusive,'[)') @> {ledger.BusinessDate}))) AS "Value"
+            """).SingleAsync(ct))
+            throw Error("STANDARD_BASIS_RATE_STALE", 412);
     }
 
     internal static async Task<(StandardBasisBodyV1 Body, string ProductCode, string? CurrentUnit)> ReadVisibleBasisAsync(
