@@ -13,27 +13,37 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
     private const int PageSize = 100;
 
     public Task<object> RatesAsync(Guid context, string? search, DateOnly? businessDate, CancellationToken ct)
+        => ReadRatesAsync(context, search, businessDate, includeControl: false, ct);
+
+    public Task<object> ControlledRatesAsync(Guid context, string? search, DateOnly? businessDate, CancellationToken ct)
+        => ReadRatesAsync(context, search, businessDate, includeControl: true, ct);
+
+    private Task<object> ReadRatesAsync(Guid context, string? search, DateOnly? businessDate, bool includeControl, CancellationToken ct)
         => scope.WithContextAsync<object>(owner, context, "view", false, async (ledger, access, token) =>
         {
             var keyword = search?.Trim() ?? string.Empty;
             if (keyword.Length > 100)
                 throw Error("COST_MAINTENANCE_FILTER_INVALID", 422);
             var date = businessDate ?? ledger.BusinessDate;
-            var rateAccess = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, token);
-            rateAccess.RequireUnmaskedRates();
+            var gate = includeControl ? await ManufacturingRateReadGateV1.OpenAsync(db, access, token) : null;
+            var rateAccess = gate?.RateAccess ?? await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, token);
+            if (gate == null)
+                rateAccess.RequireUnmaskedRates();
             var productAccess = await access.SourceAsync(OperationsOwnerV1.Product, token);
-            var workCenters = rateAccess.PublishedRateCenters();
+            var workCenters = gate?.Centers ?? rateAccess.PublishedRateCenters();
             var operations = from step in db.ProductProcesses.AsNoTracking()
                              join product in productAccess.Products() on step.ProductCd equals product.ProductCd
                              where !step.IsDeleted
                              select step;
             var mine = rateAccess.ActorId;
             var ownRates = rateAccess.PublishedRatesOwnedOnly;
-            var versions = await (from rate in new ManufacturingRateStoreV1(db).Versions(ledger.Id)
+            var rateStore = new ManufacturingRateStoreV1(db);
+            var rates = rateStore.Versions(ledger.Id);
+            var readableRates = gate?.FilterMakers(rates) ?? rates.Where(rate => !ownRates || rate.Maker == mine);
+            var versions = await (from rate in readableRates
                 join center in workCenters on rate.WorkCenterId equals center.Id
                 join step in operations on rate.OperationId equals step.Id
-                where (!ownRates || rate.Maker == mine) && (center.WgCd.Contains(keyword) || step.ProductCd.Contains(keyword)
-                    || rate.Id.ToString().Contains(keyword))
+                where center.WgCd.Contains(keyword) || step.ProductCd.Contains(keyword) || rate.Id.ToString().Contains(keyword)
                 orderby rate.From descending, rate.Id
                 select new { Rate = rate, center.WgCd, step.ProductCd, step.ProcessCd, step.TaskCd }).Take(PageSize + 1).ToArrayAsync(token);
             var basisRows = db.Database.SqlQuery<RateBasisChoice>($"""
@@ -59,6 +69,47 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
                 FROM cp6_fin_mfg_v1.current_center_versions
                 WHERE tenant_id={db.CurrentTenantId} AND ledger_id={ledger.Id} AND version_id=ANY({centerVersions})
                 """).ToDictionaryAsync(row => row.VersionId, row => row.OperationId, token);
+            object rows;
+            if (gate != null)
+            {
+                var visibleCenters = versions.Take(PageSize).Select(item => item.Rate.WorkCenterId).Distinct().ToArray();
+                var visibleHeads = gate.FilterMakers(rateStore.ManagedVersions(ledger.Id)).Select(rate => rate.Id);
+                var heads = await db.Database.SqlQuery<RateDomain>($"""
+                    SELECT h.work_center_id AS "WorkCenterId",h.operation_id AS "OperationId",h.managed_rate_id AS "ManagedId",
+                        ctl.state AS "ControlState",ctl.revision AS "ControlRevision"
+                    FROM cp6_fin_mfg_v1.rate_heads h
+                    LEFT JOIN LATERAL (SELECT state,revision FROM cp6_fin_mfg_v1.rate_controls c
+                        WHERE (c.tenant_id,c.ledger_id,c.work_center_id,c.operation_id)=(h.tenant_id,h.ledger_id,h.work_center_id,h.operation_id)
+                        ORDER BY revision DESC LIMIT 1) ctl ON true
+                    WHERE (h.tenant_id,h.ledger_id)=({db.CurrentTenantId},{ledger.Id}) AND h.work_center_id=ANY({visibleCenters})
+                    """).Where(row => row.ManagedId.HasValue && visibleHeads.Contains(row.ManagedId.Value))
+                    .ToDictionaryAsync(row => (row.WorkCenterId, row.OperationId), token);
+                rows = versions.Take(PageSize).Select(item =>
+                {
+                    var head = heads.GetValueOrDefault((item.Rate.WorkCenterId, item.Rate.OperationId));
+                    var managed = head?.ManagedId != null;
+                    var isCurrent = head?.ManagedId == item.Rate.Id;
+                    return new
+                    {
+                        rateId = item.Rate.Id, item.Rate.State, item.Rate.Revision, item.WgCd, item.ProductCd, item.ProcessCd, item.TaskCd,
+                        item.Rate.WorkCenterId, item.Rate.OperationId, item.Rate.CenterId, item.Rate.CenterVersionId,
+                        item.Rate.PolicyVersionId, item.Rate.BasisId, item.Rate.From, item.Rate.ToExclusive,
+                        laborRate = DecimalText(item.Rate.LaborRate), overheadRate = DecimalText(item.Rate.OverheadRate),
+                        madeByCurrentUser = item.Rate.Maker == mine, managed, isCurrent,
+                        controlState = isCurrent ? head!.ControlState : null, controlRevision = isCurrent ? head!.ControlRevision : null,
+                    };
+                });
+            }
+            else
+            {
+                rows = versions.Take(PageSize).Select(item => new
+                {
+                    rateId = item.Rate.Id, item.Rate.State, item.Rate.Revision, item.WgCd, item.ProductCd, item.ProcessCd, item.TaskCd,
+                    item.Rate.WorkCenterId, item.Rate.OperationId, item.Rate.CenterId, item.Rate.CenterVersionId,
+                    item.Rate.From, item.Rate.ToExclusive, laborRate = DecimalText(item.Rate.LaborRate),
+                    overheadRate = DecimalText(item.Rate.OverheadRate), madeByCurrentUser = item.Rate.Maker == mine,
+                });
+            }
             return new
             {
                 ledger.Currency, businessDate = date,
@@ -66,15 +117,11 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
                 centers = centers.Select(center => new { center.Locator, center.Code, center.Name,
                     operationId = centerOperations[center.Locator.VersionId] }),
                 choices = choices.Take(PageSize),
-                versions = versions.Take(PageSize).Select(item => new
-                {
-                    rateId = item.Rate.Id, item.Rate.State, item.Rate.Revision, item.WgCd, item.ProductCd, item.ProcessCd, item.TaskCd,
-                    item.Rate.WorkCenterId, item.Rate.OperationId, item.Rate.CenterId, item.Rate.CenterVersionId,
-                    item.Rate.From, item.Rate.ToExclusive, laborRate = DecimalText(item.Rate.LaborRate),
-                    overheadRate = DecimalText(item.Rate.OverheadRate), madeByCurrentUser = item.Rate.Maker == mine,
-                }),
+                versions = rows,
             };
         }, ct);
+
+    private sealed record RateDomain(Guid WorkCenterId, Guid OperationId, Guid? ManagedId, string? ControlState, long? ControlRevision);
 
     public Task<object> WorkOrderAsync(Guid context, string workOrderNo, CancellationToken ct)
         => scope.WithContextAsync<object>(owner, context, "view", false, async (ledger, access, token) =>
@@ -91,17 +138,15 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
                 .Select(row => new { row.Id, row.QtyUnit }).SingleOrDefaultAsync(token)
                 ?? throw Error("STANDARD_BASIS_OUTPUT_NOT_FOUND", 404);
 
-            var rateAccess = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, token);
-            rateAccess.RequireUnmaskedRates();
-            var centers = (await rateAccess.PublishedRateCenters().Select(center => center.Id).ToArrayAsync(token)).ToHashSet();
-            var ownOnly = rateAccess.PublishedRatesOwnedOnly;
+            var rateGate = await ManufacturingRateReadGateV1.OpenAsync(db, access, token);
+            var centers = (await rateGate.Centers.Select(center => center.Id).ToArrayAsync(token)).ToHashSet();
             var actualActor = access.ActorId;
 
             bool Visible(ManufacturingStandardBasisStoreV1.Row row)
             {
                 var body = row.ReadBody();
-                return body.ProductId == product.Id && body.Lines.All(line => line.WorkCenterId == null
-                    || centers.Contains(line.WorkCenterId.Value) && (!ownOnly || line.RateMaker == actualActor));
+                return body.ProductId == product.Id && ManufacturingStandardBasisSourcesV1.RateOwners(body)
+                    .All(rate => centers.Contains(rate.Center) && rateGate.MakerReadable(rate.Maker));
             }
 
             var bases = new ManufacturingStandardBasisStoreV1(db);
@@ -125,14 +170,15 @@ public sealed class ManufacturingCostMaintenanceV1(CP6Context db, OperationsOwne
             {
                 try
                 {
-                    var selected = await new ManufacturingRateConsumptionV1(db, policySources).SelectAsync(order, steps, stepInputs.Length, ledger, rateAccess, token, "STANDARD");
+                    var selected = await new ManufacturingRateConsumptionV1(db, policySources)
+                        .SelectAsync(order, steps, stepInputs.Length, ledger, rateGate, token, "STANDARD");
                     var policies = selected.Evidence.Select(row => row.PolicyVersionId).Distinct().ToArray();
                     if (policies.Length == 1)
                         policyVersionId = policies[0];
                     else
                         sourceIssue = "STANDARD_BASIS_POLICY_MISMATCH";
                 }
-                catch (OrderPriceCorrectionException error) when (error.Status is 403 or 409 or 422)
+                catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404 or 409 or 422)
                 {
                     sourceIssue = error.Message;
                 }

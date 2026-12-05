@@ -31,6 +31,27 @@ internal sealed class ResourceSourceStoreV1(CP6Context db)
             + (write ? " IN SHARE ROW EXCLUSIVE MODE" : " IN SHARE MODE"), ct);
         fencedTransaction = db.Database.CurrentTransaction;
     }
+
+    internal async Task FenceReadWithinOwnerAsync(CancellationToken ct)
+    {
+        if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
+            throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        // 外层 Owner 可能已经持有原表门。每次以 PG 当前锁状态核实，避免复用保存点撤销的锁。
+        string[] relations = ["public.\"M_Machine\"", "public.\"T_WorkCenter\"",
+            "cp6_resource_source_v1.heads", "cp6_resource_source_v1.versions"];
+        var missing = await db.Database.SqlQuery<string>($"""
+            SELECT q.relation AS "Value" FROM unnest({relations}) WITH ORDINALITY q(relation,seq)
+            WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_locks l WHERE l.pid=pg_backend_pid() AND l.granted
+                AND l.locktype='relation' AND l.relation=pg_catalog.to_regclass(q.relation)
+                AND l.database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+                AND l.mode IN ('ShareLock','ShareRowExclusiveLock','ExclusiveLock','AccessExclusiveLock'))
+            ORDER BY q.seq
+            """).ToArrayAsync(ct);
+        var required = relations.Where(relation => missing.Contains(relation, StringComparer.Ordinal)).ToArray();
+        if (required.Length != 0)
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE " + string.Join(",", required) + " IN SHARE MODE", ct);
+        fencedTransaction = db.Database.CurrentTransaction;
+    }
     private sealed class SourceRow
     {
         public long Revision { get; set; }

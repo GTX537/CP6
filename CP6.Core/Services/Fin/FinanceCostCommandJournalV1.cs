@@ -6,13 +6,15 @@ using static CP6.Core.Services.Fin.ManufacturingFinanceScopeV1;
 
 namespace CP6.Core.Services.Fin;
 
-internal sealed record FinanceCostCommandIdentityV1(Guid CommandId, string Route, byte[] BodyDigest, byte[] ExpectedDigest)
+internal sealed record FinanceCostCommandIdentityV1(Guid CommandId, string Route, byte[] BodyDigest, byte[] ExpectedDigest,
+    byte[]? CanonicalBody = null)
 {
     internal static FinanceCostCommandIdentityV1 Create(Guid id, string route, object request, object expected)
     {
         if (id == Guid.Empty)
             throw Error("FINANCE_COMMAND_ID_INVALID", 422);
-        return new(id, route, Digest(request), Digest(expected));
+        var body = Bytes(request);
+        return new(id, route, Hash(body), Digest(expected), body);
     }
 }
 

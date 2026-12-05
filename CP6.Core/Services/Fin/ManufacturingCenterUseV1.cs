@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Fin.ManufacturingFinanceScopeV1;
@@ -13,10 +14,11 @@ internal static class ManufacturingCenterUseV1
 
     internal sealed record Attribution(Guid RateId, Guid RootId, Guid VersionId, Guid OperationId)
     {
-        internal Item For(Guid id) => new(id, RateId, RootId, VersionId, OperationId);
+        internal Item For(Guid id, DateOnly? occurrenceDate = null) => new(id, RateId, RootId, VersionId, OperationId, occurrenceDate);
     }
 
-    internal sealed record Item(Guid ItemId, Guid RateId, Guid RootId, Guid VersionId, Guid OperationId);
+    internal sealed record Item(Guid ItemId, Guid RateId, Guid RootId, Guid VersionId, Guid OperationId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateOnly? OccurrenceDate = null);
     internal sealed record Use(Guid LedgerId, Guid ActorId, DateOnly BusinessDate, string Currency, Item[] Items);
 
     internal static async Task<Guid> EnlistAsync(CP6Context db, Use use, string resultKind, Guid resultId,
@@ -60,7 +62,7 @@ internal static class ManufacturingCenterUseV1
                   AND (r.center_id,r.center_version_id,r.operation_id)=(v.root_id,v.version_id,v.operation_id)
                   AND CASE e.result_kind WHEN 'RATE_RELEASE' THEN
                       r.id=e.result_id AND r.state='APPROVED' AND v.effective_dates @> daterange(r.valid_from,r.to_exclusive,'[)')
-                      ELSE r.state='RELEASED' AND v.effective_dates @> e.business_date END
+                      ELSE r.state='RELEASED' AND v.effective_dates @> COALESCE((x.item->>'OccurrenceDate')::date,e.business_date) END
                 GROUP BY i.tenant_id,i.ledger_id,i.effect_id,i.batch_no
                 HAVING count(*)=jsonb_array_length(i.items)
                 """, ct);

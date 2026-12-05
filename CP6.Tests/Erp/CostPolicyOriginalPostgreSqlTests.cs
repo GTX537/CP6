@@ -18,7 +18,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static OperationsOwnerV1 CostPolicyAuthority(Harness h)
     {
         var catalog = new AuthorizationCatalogStoreV1();
-        foreach (var key in new[] { "fin-cost", "mes-work-order", "product", "mes-process-cost-rate",
+        foreach (var key in new[] { "fin-cost", "mes-work-order", "product", "mes-process-cost-rate", "mes-work-center",
             "quality-specification", "plm-controlled-document", "file-content", "plm-engineering-revision",
             "plm-engineering-product", "space-site", "uom-profile" })
         {

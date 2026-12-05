@@ -15,19 +15,20 @@ internal sealed class ManufacturingStandardBasisComparisonV1(StandardBasisRefere
 
     internal static async Task<ManufacturingStandardBasisComparisonV1?> SelectAsync(CP6Context db, WorkOrder order,
         Guid productId, string? outputUnit, ManufacturingRateConsumptionV1.Selection published, OperationsAccessV1 access,
-        OperationsAccessV1 rateAccess, CancellationToken ct)
+        ManufacturingRateReadGateV1 rateGate, CancellationToken ct)
     {
         var row = await new ManufacturingStandardBasisStoreV1(db).SelectedAsync(published.LedgerId, order.Id, ct);
         if (row == null)
             return null;
         await access.ActionAsync(OperationsOwnerV1.FinCost, "basis-use", ct);
+        var body = row.ReadBody();
+        await rateGate.RequireAsync(ManufacturingStandardBasisSourcesV1.RateOwners(body), ct);
         if (row.State == "REVOKED")
             throw Error("STANDARD_BASIS_REVOKED", 409);
         var day = DateOnly.FromDateTime(published.Date);
         if (row.From > day || row.ToExclusive <= day)
             throw Error("STANDARD_BASIS_NOT_EFFECTIVE", 409);
 
-        var body = row.ReadBody();
         if (body.ProductId != productId || body.Currency != published.Currency)
             throw Error("STANDARD_BASIS_SCOPE_MISMATCH", 409);
         if (body.OutputUnit != outputUnit)
@@ -36,7 +37,6 @@ internal sealed class ManufacturingStandardBasisComparisonV1(StandardBasisRefere
             throw Error("STANDARD_BASIS_TARGET_MISMATCH", 409);
         if (published.Evidence.Any(rate => rate.PolicyVersionId != row.PolicyVersionId))
             throw Error("STANDARD_BASIS_POLICY_MISMATCH", 409);
-        await ManufacturingStandardBasisSourcesV1.RequireOriginalRatesAsync(rateAccess, body, ct);
         return new(row.Reference, body);
     }
 

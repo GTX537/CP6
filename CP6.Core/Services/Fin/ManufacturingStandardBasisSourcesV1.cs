@@ -35,13 +35,13 @@ internal sealed class ManufacturingStandardBasisSourcesV1(CP6Context db, CostPol
         if (string.IsNullOrWhiteSpace(product.QtyUnit) || product.QtyUnit != command.OutputUnit)
             throw Error("STANDARD_BASIS_UNIT_MISMATCH", 422);
 
-        var rates = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, ct);
-        rates.RequireUnmaskedRates();
+        var rateGate = await ManufacturingRateReadGateV1.OpenAsync(db, access, ct);
         var workSteps = db.WorkOrderProcesses.AsNoTracking().Where(row => row.WorkOrderNo == order.WorkOrderNo && !row.IsDeleted);
         var stepCount = await workSteps.CountAsync(ct);
         if (stepCount == 0)
             throw Error("STANDARD_BASIS_SCOPE_MISMATCH", 422);
-        var selected = await new ManufacturingRateConsumptionV1(db, policySources).SelectAsync(order, workSteps, stepCount, ledger, rates, ct, "STANDARD");
+        var selected = await new ManufacturingRateConsumptionV1(db, policySources)
+            .SelectAsync(order, workSteps, stepCount, ledger, rateGate, ct, "STANDARD");
         if (selected.Evidence.Any(rate => rate.PolicyVersionId != command.PolicyVersionId))
             throw Error("STANDARD_BASIS_POLICY_MISMATCH", 422);
 
@@ -107,21 +107,60 @@ internal sealed class ManufacturingStandardBasisSourcesV1(CP6Context db, CostPol
             SELECT EXISTS(SELECT 1 FROM cp6_fin_mfg_v1.policies p
                 WHERE (p.tenant_id,p.ledger_id,p.version_id)=({db.CurrentTenantId},{ledger},{policy})
                     AND p.enabled AND p.currency={currency} AND p.currency_scale=2 AND p.rounding='HALF_UP'
-                    AND p.rate_date_basis='APPROVED_ACCOUNTING_DATE' AND p.valuation='STANDARD_OUTPUT_WITH_VARIANCE'
+                    AND p.rate_date_basis IN ('APPROVED_ACCOUNTING_DATE','ACTUAL_INTERVAL_SEGMENTS') AND p.valuation='STANDARD_OUTPUT_WITH_VARIANCE'
                     AND p.variance='VAR_TO_EXPENSE'
                     AND daterange(p.valid_from,p.to_exclusive,'[)') @> daterange({from},{toExclusive},'[)')) AS "Value"
             """).SingleAsync(ct))
             throw Error("STANDARD_BASIS_POLICY_UNAVAILABLE", 409);
     }
 
-    internal static async Task RequireOriginalRatesAsync(OperationsAccessV1 rates, StandardBasisBodyV1 body, CancellationToken ct)
+    internal static IEnumerable<(Guid Center, Guid Maker)> RateOwners(StandardBasisBodyV1 body)
+        => body.Lines.Where(line => line.WorkCenterId.HasValue).DistinctBy(line => line.SourceId)
+            .Select(line => (line.WorkCenterId!.Value, line.RateMaker!.Value));
+
+    private async Task RequireReadableRatesAsync(OperationsAccessV1 access, IEnumerable<(Guid Center, Guid Maker)> rates, CancellationToken ct)
     {
-        rates.RequireUnmaskedRates();
-        foreach (var rate in body.Lines.Where(line => line.WorkCenterId.HasValue).DistinctBy(line => line.SourceId))
-            await rates.RequirePublishedRateCenterAsync(rate.WorkCenterId!.Value, rate.RateMaker!.Value, ct);
+        try
+        {
+            var gate = await ManufacturingRateReadGateV1.OpenAsync(db, access, ct);
+            await gate.RequireAsync(rates, ct);
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status == 404)
+        {
+            throw Error("STANDARD_BASIS_NOT_FOUND", 404);
+        }
     }
 
-    internal static async Task<(StandardBasisBodyV1 Body, string ProductCode, string? CurrentUnit)> ReadVisibleBasisAsync(
+    internal async Task RequireCurrentControlledRatesAsync(LedgerRow ledger, StandardBasisBodyV1 body,
+        OperationsAccessV1 access, CancellationToken ct)
+    {
+        var ids = body.Lines.Where(line => line.WorkCenterId.HasValue).Select(line => line.SourceId).Distinct().ToArray();
+        var store = new ManufacturingRateStoreV1(db);
+        var headOwners = await (from original in store.Versions(ledger.Id).Where(rate => ids.Contains(rate.Id))
+            join head in store.ManagedVersions(ledger.Id) on new { original.WorkCenterId, original.OperationId }
+                equals new { head.WorkCenterId, head.OperationId }
+            select new { head.WorkCenterId, head.Maker }).Distinct().ToArrayAsync(ct);
+        if (headOwners.Length != 0)
+            await RequireReadableRatesAsync(access, headOwners.Select(head => (head.WorkCenterId, head.Maker)), ct);
+
+        if (await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT 1 FROM cp6_fin_mfg_v1.rate_versions r
+                JOIN cp6_fin_mfg_v1.rate_heads h ON (h.tenant_id,h.ledger_id,h.work_center_id,h.operation_id)
+                    =(r.tenant_id,r.ledger_id,r.work_center_id,r.operation_id)
+                WHERE (r.tenant_id,r.ledger_id)=({db.CurrentTenantId},{ledger.Id}) AND r.id=ANY({ids})
+                  AND h.managed_rate_id IS NOT NULL AND (
+                    (SELECT state FROM cp6_fin_mfg_v1.rate_controls c
+                        WHERE (c.tenant_id,c.ledger_id,c.work_center_id,c.operation_id)
+                            =(h.tenant_id,h.ledger_id,h.work_center_id,h.operation_id)
+                        ORDER BY revision DESC LIMIT 1) IS DISTINCT FROM 'ACTIVE'
+                    OR NOT EXISTS(SELECT 1 FROM cp6_fin_mfg_v1.timeline t
+                        WHERE (t.tenant_id,t.ledger_id,t.rate_id)=(r.tenant_id,r.ledger_id,r.id)
+                          AND daterange(t.valid_from,t.to_exclusive,'[)') @> {ledger.BusinessDate}))) AS "Value"
+            """).SingleAsync(ct))
+            throw Error("STANDARD_BASIS_RATE_STALE", 412);
+    }
+
+    internal async Task<(StandardBasisBodyV1 Body, string ProductCode, string? CurrentUnit)> ReadVisibleBasisAsync(
         ManufacturingStandardBasisStoreV1.Row row, OperationsAccessV1 access, CancellationToken ct)
     {
         var body = row.ReadBody();
@@ -129,8 +168,7 @@ internal sealed class ManufacturingStandardBasisSourcesV1(CP6Context db, CostPol
         var product = await products.Products().Where(product => product.Id == body.ProductId)
             .Select(product => new { product.ProductCd, product.QtyUnit }).SingleOrDefaultAsync(ct)
             ?? throw Error("STANDARD_BASIS_OUTPUT_NOT_FOUND", 404);
-        var rates = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, ct);
-        await RequireOriginalRatesAsync(rates, body, ct);
+        await RequireReadableRatesAsync(access, RateOwners(body), ct);
         return (body, product.ProductCd, product.QtyUnit);
     }
 

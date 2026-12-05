@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP04-06 PRICE到EST完整coverage与最终采用](../development/evidence/WP04-06/DELIVERY.md)（DONE），核对时间 `2026-12-05T11:50:31+00:00`。
+- [WP11-39 制造成本费率版本和标准Basis](../development/evidence/WP11-39/DELIVERY.md)（DONE），核对时间 `2026-12-05T18:52:24+00:00`。
 
 ### 已关闭目标
 

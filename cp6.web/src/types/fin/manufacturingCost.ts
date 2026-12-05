@@ -35,6 +35,8 @@ export interface RateBasisChoice {
 }
 
 export type RateState = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'RELEASED'
+export type RateControl = 'ACTIVE' | 'SUSPENDED' | 'RETIRED'
+export type RateCommandState = RateState | RateControl
 export interface RateVersion {
   rateId: string
   state: RateState
@@ -48,6 +50,14 @@ export interface RateVersion {
   laborRate: string
   overheadRate: string
   madeByCurrentUser: boolean
+  workCenterId: string
+  operationId: string
+  basisId: string
+  centerVersionId: string
+  managed: boolean
+  isCurrent: boolean
+  controlState: RateControl | null
+  controlRevision: number | null
 }
 
 export interface RateMaintenance {
@@ -72,7 +82,23 @@ export interface RateDraft {
 }
 
 export interface RateSegment { rateId: string; from: string; toExclusive: string | null }
-export interface RatePreview { token: string; rateId: string; before: RateSegment[]; after: RateSegment[] }
+export interface RatePreview {
+  token: string
+  rateId: string
+  timelineRevision: number
+  before: RateSegment[]
+  after: RateSegment[]
+  controlRevision?: number
+  controlState?: RateControl
+}
+
+export interface RateCommandResult {
+  commandId: string
+  rateId: string
+  state: RateCommandState
+  revision: number
+  previousRateId?: string
+}
 
 export type StandardBasisState = 'SUBMITTED' | 'APPROVED' | 'PUBLISHED' | 'REVOKED'
 export interface BasisVersion {
