@@ -167,6 +167,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         const string rateMaintenance = "/api/fin/cost/owner-v1/rate-maintenance";
         var workOrderMaintenance = $"/api/fin/cost/owner-v1/work-order-maintenance?workOrderNo={number}";
+        var workCenterScope = h.Db.Sys_RoleDataScopes.Where(row => row.RoleId == 72 && row.ResourceKey == "mes-work-center");
+        var press = h.Db.WorkCenters.Where(row => row.WgCd == steps[0].WgCd);
+        var originalCreator = await press.Select(row => row.Creator).SingleAsync();
+        await press.ExecuteUpdateAsync(change => change.SetProperty(row => row.Creator, "sim-wp1139-other-owner"));
+        await workCenterScope.ExecuteUpdateAsync(change => change.SetProperty(row => row.ScopeType, 1));
+        Assert.Equal(
+            await Send(maker, $"{basis}/{Guid.NewGuid():D}", expected: HttpStatusCode.NotFound),
+            await Send(maker, $"{basis}/{first}", expected: HttpStatusCode.NotFound));
+        using (var options = await Call(maker, $"/api/fin/cost/v1/selections?kind=BASIS&workOrder={order.Id:D}"))
+            Assert.Empty(options.RootElement.GetProperty("items").EnumerateArray());
+        using (var inputs = await Call(maker, workOrderMaintenance))
+        {
+            Assert.False(inputs.RootElement.GetProperty("basisInputsAvailable").GetBoolean());
+            Assert.Empty(inputs.RootElement.GetProperty("basisVersions").EnumerateArray());
+        }
+        await workCenterScope.ExecuteUpdateAsync(change => change.SetProperty(row => row.ScopeType, 5));
+        await press.ExecuteUpdateAsync(change => change.SetProperty(row => row.Creator, originalCreator));
         using (var choices = await Call(maker, $"{rateMaintenance}?search=W686-A"))
         {
             var selected = Assert.Single(choices.RootElement.GetProperty("choices").EnumerateArray());
@@ -613,16 +630,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         async Task<JsonDocument> Call((Dictionary<string, string> Cookies, Guid? Context) actor, string path, object? body = null,
             HttpStatusCode expected = HttpStatusCode.OK, string? error = null)
+            => JsonDocument.Parse(await Send(actor, path, body, expected, error));
+
+        async Task<byte[]> Send((Dictionary<string, string> Cookies, Guid? Context) actor, string path, object? body = null,
+            HttpStatusCode expected = HttpStatusCode.OK, string? error = null)
         {
             using var request = OperationsRequest(actor.Cookies, body == null ? HttpMethod.Get : HttpMethod.Post, path, body);
             if (actor.Context != null)
                 request.Headers.Add("X-Finance-Context", actor.Context.Value.ToString());
             using var response = await host.Send(request);
-            var content = await response.Content.ReadAsStringAsync();
-            Assert.True(response.StatusCode == expected, $"{path}: {response.StatusCode} {content}");
+            var content = await response.Content.ReadAsByteArrayAsync();
+            var text = System.Text.Encoding.UTF8.GetString(content);
+            Assert.True(response.StatusCode == expected, $"{path}: {response.StatusCode} {text}");
             if (error != null)
-                Assert.Contains(error, content);
-            return JsonDocument.Parse(content);
+                Assert.Contains(error, text);
+            return content;
         }
     }
 }

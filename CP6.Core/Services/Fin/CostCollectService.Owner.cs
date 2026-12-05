@@ -54,16 +54,15 @@ public partial class CostCollectService
         var output = await product.Products().Where(row => row.ProductCd == order.ProductCd)
             .Select(row => new { row.Id, row.QtyUnit }).SingleOrDefaultAsync(ct)
             ?? throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
-        var rates = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, ct);
-        rates.RequireUnmaskedRates();
         var date = order.ActualEndDate ?? order.PlanStartDate ?? order.CreateDate;
         var financeScope = _financeScope ?? new ManufacturingFinanceScopeV1(_db, null);
         await financeScope.GateAsync(false, ct);
         var ledger = await financeScope.AssignedLedgerAsync(order.Id, access.ActorId, ct);
+        var readGate = ledger == null ? null : await ManufacturingRateReadGateV1.OpenAsync(_db, access, ct);
         var published = ledger == null ? null : await new ManufacturingRateConsumptionV1(_db, _policySources)
-            .SelectAsync(order, workSteps, centers.Length, ledger, rates, ct, occurrenceAccess: access);
+            .SelectAsync(order, workSteps, centers.Length, ledger, readGate!, ct, occurrenceAccess: access);
         var comparison = published == null ? null : await ManufacturingStandardBasisComparisonV1.SelectAsync(_db, order,
-            output.Id, output.QtyUnit, published, access, rates, ct);
+            output.Id, output.QtyUnit, published, access, readGate!, ct);
         IQueryable<ExecutionRate> executionRates;
         CostCollectionBasisV1.RateUseV1[] evidence;
         if (published != null)
@@ -76,6 +75,8 @@ public partial class CostCollectService
         }
         else
         {
+            var rates = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, ct);
+            rates.RequireUnmaskedRates();
             var selectedRates = await ProcessCostRateService.SelectEffectiveAsync(_db, centers, date, rates, ct);
             if (selectedRates.Any(row => !row.Visible))
                 throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);

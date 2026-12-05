@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text.Json;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Fin;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Integration;
 using Microsoft.EntityFrameworkCore;
@@ -94,11 +95,12 @@ public sealed partial class OperationsOwnerV1
 
                 Task<Authority> ReadFinanceSource(string resource, string action, CancellationToken token)
                     => finance && (resource == FinCost && action is "collect" or "settle" or "basis-use"
-                        || resource is Mes or Product or ProcessCostRate && action == "query")
+                        || resource is Mes or Product or ProcessCostRate or WorkCenter && action == "query")
                         ? AuthorityCoreAsync(resource, action, session.Subject, true, token)
                         : throw new OrderPriceCorrectionException("DELEGATION_FORBIDDEN", 403);
             }
-            catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 409 or 422)
+            catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 409 or 422
+                || finance && error.Status == 404 && error.Message == ManufacturingRateReadGateV1.NotFoundCode)
             {
                 await tx.RollbackToSavepointAsync(effects, ct);
                 foreach (var entry in db.ChangeTracker.Entries().ToArray())

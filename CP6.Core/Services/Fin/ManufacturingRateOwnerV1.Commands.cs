@@ -158,6 +158,8 @@ public sealed partial class ManufacturingRateOwnerV1
             var head = await store.ManagedHeadAsync(ledger.Id, rate, token);
             if (head == null)
                 throw MissingRate();
+            if (head != id)
+                await RequireReadableAsync(access, await store.RateAsync(ledger.Id, head.Value, token), token);
             var control = await store.ControlAsync(ledger.Id, rate, token);
             var segments = await store.SegmentsAsync(ledger.Id, rate, token);
             await RequireTimelineVisibilityAsync(ledger, access, segments, token);
@@ -334,10 +336,9 @@ public sealed partial class ManufacturingRateOwnerV1
         try
         {
             await access.ActionAsync(OperationsOwnerV1.FinCost, "view", ct);
-            await RequireSourceAuthorityAsync(access, rate, false, ct);
-            if (rate.WorkCenterSourceJson != null)
-                await (await access.SourceAsync(OperationsOwnerV1.WorkCenter, ct))
-                    .RequireResourceSource(db, "WORK_CENTER", rate.WorkCenterId, ct);
+            var gate = await ManufacturingRateReadGateV1.OpenAsync(db, access, ct);
+            await gate.RequireAsync([(rate.WorkCenterId, rate.Maker)], ct);
+            await RequireProductScopeAsync(access, rate, ct);
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
         {
@@ -381,5 +382,5 @@ public sealed partial class ManufacturingRateOwnerV1
             throw Error("RATE_REASON_REQUIRED", 422);
     }
 
-    private static OrderPriceCorrectionException MissingRate() => Error("RATE_VERSION_NOT_FOUND", 404);
+    private static OrderPriceCorrectionException MissingRate() => ManufacturingRateReadGateV1.MissingRate();
 }

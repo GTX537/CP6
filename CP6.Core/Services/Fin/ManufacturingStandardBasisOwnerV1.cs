@@ -26,9 +26,20 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
             {
                 await sources.RequireOrderAsync(ledger.Id, workOrder, access, token);
                 var row = await store.SelectedAsync(ledger.Id, workOrder, token);
-                if (row == null || row.State != "PUBLISHED" || row.From > ledger.BusinessDate || row.ToExclusive <= ledger.BusinessDate)
-                    return new { items = Array.Empty<object>(), isExecutionPermit = false };
-                var body = await RequireVisibleAsync(ledger.Id, row, access, token);
+                var empty = new { items = Array.Empty<object>(), isExecutionPermit = false };
+                if (row == null)
+                    return empty;
+                StandardBasisBodyV1 body;
+                try
+                {
+                    body = await RequireVisibleAsync(ledger.Id, row, access, token);
+                }
+                catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+                {
+                    return empty;
+                }
+                if (row.State != "PUBLISHED" || row.From > ledger.BusinessDate || row.ToExclusive <= ledger.BusinessDate)
+                    return empty;
                 var locator = new BasisSelection(db.CurrentTenantId, ledger.Id, access.ActorId, workOrder, row.Id, row.PolicyVersionId);
                 var selection = SelectionProtector().Protect(JsonSerializer.Serialize(locator), TimeSpan.FromMinutes(10));
                 return new { items = new[] { new { kind = "STANDARD", token = selection, reference = row.Reference,
@@ -128,7 +139,7 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
                 return command.ExpectedRevision == 1 && row.ReviewReason == command.Reason ? At(row, "APPROVED", 2)
                     : throw Error("FINANCE_COMMAND_CONFLICT", 409);
             RequireState(row, command.ExpectedRevision, "SUBMITTED");
-            await sources.RequireCurrentControlledRatesAsync(ledger, body, token);
+            await sources.RequireCurrentControlledRatesAsync(ledger, body, access, token);
             await sources.RequirePolicyAsync(ledger.Id, row.PolicyVersionId, ledger.Currency, row.From, row.ToExclusive, token);
             await new CostPolicyOriginalV1(db, policySources).AdoptAsync(ledger, row.PolicyVersionId, access, "STANDARD", token);
             access.AtCommit(async final => { await scope.QualificationAsync(ledger.Id, access.ActorId, Review, final); });
@@ -146,7 +157,7 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
             if (row.Publisher == access.ActorId && row.ReleaseKey == command.CommandId)
                 return command.ExpectedRevision == 2 ? At(row, "PUBLISHED", 3) : throw Error("FINANCE_COMMAND_CONFLICT", 409);
             RequireState(row, command.ExpectedRevision, "APPROVED");
-            await sources.RequireCurrentControlledRatesAsync(ledger, body, token);
+            await sources.RequireCurrentControlledRatesAsync(ledger, body, access, token);
             if (row.From > ledger.BusinessDate || row.ToExclusive <= ledger.BusinessDate)
                 throw Error("STANDARD_BASIS_NOT_EFFECTIVE", 409);
             if (await store.HeadAsync(ledger.Id, row.WorkOrderId, token) != row.PreviousId)
@@ -205,10 +216,17 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
             if (version == null || version.Basis.LedgerId != ledger.Id || version.Basis.StandardBasis == null)
                 throw Error("STANDARD_COMPARISON_NOT_FOUND", 404);
             var row = await store.ReadAsync(ledger.Id, version.Basis.StandardBasis.VersionId, token);
-            var (body, _, _) = await ManufacturingStandardBasisSourcesV1.ReadVisibleBasisAsync(row, access, token);
-            var rates = await access.SourceAsync(OperationsOwnerV1.ProcessCostRate, token);
-            foreach (var rate in version.Basis.Rates)
-                await rates.RequirePublishedRateCenterAsync(rate.WorkCenterId, rate.RateMaker!.Value, token);
+            StandardBasisBodyV1 body;
+            try
+            {
+                (body, _, _) = await sources.ReadVisibleBasisAsync(row, access, token);
+                var rateGate = await ManufacturingRateReadGateV1.OpenAsync(db, access, token);
+                await rateGate.RequireAsync(version.Basis.Rates.Select(rate => (rate.WorkCenterId, rate.RateMaker!.Value)), token);
+            }
+            catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+            {
+                throw Error("STANDARD_COMPARISON_NOT_FOUND", 404);
+            }
             var amounts = version.Basis.Amounts;
             return new
             {
@@ -221,7 +239,7 @@ public sealed class ManufacturingStandardBasisOwnerV1(CP6Context db, OperationsO
     private async Task<StandardBasisBodyV1> RequireVisibleAsync(Guid ledger, Row row, OperationsAccessV1 access, CancellationToken ct)
     {
         await sources.RequireOrderAsync(ledger, row.WorkOrderId, access, ct);
-        var (body, _, _) = await ManufacturingStandardBasisSourcesV1.ReadVisibleBasisAsync(row, access, ct);
+        var (body, _, _) = await sources.ReadVisibleBasisAsync(row, access, ct);
         return body;
     }
 

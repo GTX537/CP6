@@ -18,21 +18,24 @@ internal sealed class ManufacturingRateConsumptionV1(CP6Context db, CostPolicySo
         Dictionary<Guid, ManufacturingCenterUseV1.Attribution> OccurrenceCenters);
 
     internal async Task<Selection> SelectAsync(WorkOrder order, IQueryable<WorkOrderProcess> steps, int stepCount,
-        LedgerRow ledger, OperationsAccessV1 rateAccess, CancellationToken ct, string requestedClass = "ACTUAL",
+        LedgerRow ledger, ManufacturingRateReadGateV1 readGate, CancellationToken ct, string requestedClass = "ACTUAL",
         OperationsAccessV1? occurrenceAccess = null)
     {
         var route = await (from step in steps
-            join center in db.WorkCenters.AsNoTracking().Where(center => !center.IsDeleted) on step.WgCd equals center.WgCd
+            join center in readGate.Centers on step.WgCd equals center.WgCd
             join profile in db.ProductProcesses.AsNoTracking().Where(profile => profile.ProductCd == order.ProductCd && !profile.IsDeleted)
-                on new { step.ProcessCd, step.TaskCd } equals new { profile.ProcessCd, profile.TaskCd }
-            select new { Step = step, Code = step.WgCd, WorkCenterId = center.Id, OperationId = profile.Id,
+                on new { step.ProcessCd, step.TaskCd } equals new { profile.ProcessCd, profile.TaskCd } into profiles
+            from profile in profiles.DefaultIfEmpty()
+            select new { Step = step, Code = center.WgCd, WorkCenterId = center.Id, OperationId = (Guid?)profile.Id,
                 OperationVersion = profile.RowVersion }).ToArrayAsync(ct);
-        if (route.Length != stepCount || route.Select(row => row.Step.Id).Distinct().Count() != stepCount)
+        if (route.Select(row => row.Step.Id).Distinct().Count() != stepCount)
+            throw ManufacturingRateReadGateV1.MissingRate();
+        if (route.Length != stepCount || route.Any(row => !row.OperationId.HasValue))
             throw Error("OPERATION_PROFILE_UNAVAILABLE", 409);
 
         var day = ledger.BusinessDate;
         var centers = route.Select(row => row.WorkCenterId).Distinct().ToArray();
-        var operations = route.Select(row => row.OperationId).Distinct().ToArray();
+        var operations = route.Select(row => row.OperationId!.Value).Distinct().ToArray();
         var candidates = await db.Database.SqlQuery<PublishedRate>($"""
             SELECT r.id AS "RateId",r.work_center_id AS "WorkCenterId",r.operation_id AS "OperationId",
                 r.center_id AS "CenterId",r.center_version_id AS "CenterVersionId",r.policy_version_id AS "PolicyVersionId",
@@ -75,6 +78,22 @@ internal sealed class ManufacturingRateConsumptionV1(CP6Context db, CostPolicySo
               AND t.work_center_id=ANY({centers}) AND t.operation_id=ANY({operations})
               AND (daterange(t.valid_from,t.to_exclusive,'[)') @> {day} OR {requestedClass == "ACTUAL"})
             """).ToArrayAsync(ct);
+        var byStep = route.Select(entry =>
+        {
+            var matched = candidates.Where(row => row.WorkCenterId == entry.WorkCenterId && row.OperationId == entry.OperationId).ToArray();
+            var onDay = matched.Where(row => row.AtBusinessDate).ToArray();
+            var useOccurrences = requestedClass == "ACTUAL" && (onDay.Length == 1
+                ? onDay[0].UsesOccurrence : matched.Any(row => row.UsesOccurrence));
+            return (Entry: entry, Matched: matched, OnDay: onDay, UseOccurrences: useOccurrences);
+        }).ToArray();
+        var domains = route.Select(row => (row.WorkCenterId, OperationId: row.OperationId!.Value)).ToHashSet();
+        var heads = await new ManufacturingRateStoreV1(db).ManagedVersions(ledger.Id)
+            .Where(row => centers.Contains(row.WorkCenterId) && operations.Contains(row.OperationId))
+            .Select(row => new { row.WorkCenterId, row.OperationId, row.Maker }).ToArrayAsync(ct);
+        // 先校验整条路线的版本与控制头，再解释任一工序的控制、冲突或缺率状态。
+        readGate.RequireMakers(byStep.SelectMany(step => step.UseOccurrences ? step.Matched : step.OnDay).Select(row => row.Maker)
+            .Concat(heads.Where(row => domains.Contains((row.WorkCenterId, row.OperationId))).Select(row => row.Maker)));
+
         var execution = new List<ExecutionRate>(route.Length);
         var evidence = new Dictionary<Guid, CostCollectionBasisV1.RateUseV1>();
         var managedCenters = new Dictionary<Guid, ManufacturingCenterUseV1.Attribution>();
@@ -83,28 +102,10 @@ internal sealed class ManufacturingRateConsumptionV1(CP6Context db, CostPolicySo
         var occurrences = new Dictionary<Guid, ManufacturingRateOccurrenceV1.Hours[]>();
         var occurrenceCenters = new Dictionary<Guid, ManufacturingCenterUseV1.Attribution>();
         var sourceVersions = new Dictionary<Guid, ResourceSourceVersionV1>();
-        var visibleRates = new HashSet<Guid>();
-        var visibleSourceCenters = new HashSet<Guid>();
-        OperationsAccessV1? sourceAccess = null;
         ResourceSourceStoreV1? sourceStore = null;
         var routeCounts = route.GroupBy(row => row.Step.ProcessCd).ToDictionary(group => group.Key, group => group.Count());
-        foreach (var entry in route)
+        foreach (var (entry, matched, onDay, useOccurrences) in byStep)
         {
-            var matched = candidates.Where(row => row.WorkCenterId == entry.WorkCenterId && row.OperationId == entry.OperationId).ToArray();
-            var onDay = matched.Where(row => row.AtBusinessDate).ToArray();
-            var useOccurrences = requestedClass == "ACTUAL" && (onDay.Length == 1
-                ? onDay[0].UsesOccurrence : matched.Any(row => row.UsesOccurrence));
-            var applicable = useOccurrences ? matched : onDay;
-            if (applicable.Length == 0 && !await rateAccess.PublishedRateCenters().AnyAsync(center => center.Id == entry.WorkCenterId, ct))
-                throw Error("OBJECT_FORBIDDEN", 403);
-            foreach (var rate in applicable.Where(rate => visibleRates.Add(rate.RateId)))
-            {
-                await rateAccess.RequirePublishedRateCenterAsync(rate.WorkCenterId, rate.Maker, ct);
-                if (rate.WorkCenterSourceJson == null || !visibleSourceCenters.Add(rate.WorkCenterId))
-                    continue;
-                sourceAccess ??= await rateAccess.SourceAsync(OperationsOwnerV1.WorkCenter, ct);
-                await sourceAccess.RequireResourceSource(db, "WORK_CENTER", rate.WorkCenterId, ct);
-            }
             if (onDay.Length > 1)
                 throw Error("PUBLISHED_RATE_UNAVAILABLE", 409);
             if (useOccurrences)
@@ -170,7 +171,7 @@ internal sealed class ManufacturingRateConsumptionV1(CP6Context db, CostPolicySo
                 }
                 if (!sourceVersions.TryGetValue(rate.WorkCenterId, out var source))
                 {
-                    source = await sourceStore.Read(sourceAccess!, "WORK_CENTER", rate.WorkCenterId, null, ct);
+                    source = await sourceStore.Read(readGate.CenterSources!, "WORK_CENTER", rate.WorkCenterId, null, ct);
                     sourceVersions.Add(rate.WorkCenterId, source);
                 }
                 centerRef = JsonSerializer.Deserialize<ResourceSourceRefV1>(rate.WorkCenterSourceJson);
@@ -181,7 +182,7 @@ internal sealed class ManufacturingRateConsumptionV1(CP6Context db, CostPolicySo
             if (!policies.TryGetValue(rate.PolicyVersionId, out var policy))
             {
                 policy = await new CostPolicyOriginalV1(db, policySources).AdoptAsync(ledger, rate.PolicyVersionId,
-                    rateAccess, requestedClass, ct);
+                    readGate.RateAccess, requestedClass, ct);
                 policies.Add(rate.PolicyVersionId, policy);
             }
             // 现行 A2 行单价列为 numeric(21,8)，完整批准率始终保存在原版本。

@@ -284,7 +284,12 @@ public sealed partial class ManufacturingRateOwnerV1 : IFinMasterUseConsumerV1
         else
             grants.RequireUnmaskedRates();
         await grants.RequirePublishedRateCenterAsync(rate.WorkCenterId, rate.Maker, ct);
+        return await RequireProductScopeAsync(access, rate, ct, recordedProduct);
+    }
 
+    private async Task<Guid> RequireProductScopeAsync(OperationsAccessV1 access, RateRow rate, CancellationToken ct,
+        Guid? recordedProduct = null)
+    {
         var products = await access.SourceAsync(OperationsOwnerV1.Product, ct);
         var visibleProducts = products.Products();
         var id = recordedProduct is Guid original

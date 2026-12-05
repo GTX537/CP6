@@ -134,6 +134,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var order = await h.Db.WorkOrders.AsNoTracking().SingleAsync(row => row.WorkOrderNo == number);
         var print = await h.Db.ProductProcesses.AsNoTracking().SingleAsync(row => row.ProductCd == order.ProductCd && row.ProcessCd == "PRINT");
         var workCenter = await h.Db.WorkCenters.AsNoTracking().SingleAsync(row => row.WgCd == "W686-A");
+        await h.Db.WorkCenters.Where(row => row.Id == workCenter.Id)
+            .ExecuteUpdateAsync(change => change.SetProperty(row => row.Creator, "sim-wp1139-other-owner"));
         h.Db.ProductionResults.Add(new ProductionResult
         {
             WorkOrderNo = number, ProcessCd = print.ProcessCd, TaskCd = print.TaskCd, ResultNo = "SIM-WP1139-1",
@@ -195,6 +197,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using (var invalid = await Call(maker, HttpMethod.Post, path, HttpStatusCode.UnprocessableEntity, makerContext, deniedZero))
             Assert.Contains("APPROVED_RATE_BASIS_REQUIRED", invalid.RootElement.ToString());
         var draft = new ManufacturingRateDraftCommandV1(Guid.NewGuid(), null, "CNY", firstInput);
+        var collection = $"/api/fin/cost/{number}/collect";
+        var workStep = h.Db.WorkOrderProcesses.Where(row => row.WorkOrderNo == number);
+        using (var missing = await Call(maker, HttpMethod.Post, collection, HttpStatusCode.Conflict, body: new { }))
+            Assert.Contains("PUBLISHED_RATE_UNAVAILABLE", missing.RootElement.GetRawText());
+        await workStep.ExecuteUpdateAsync(change => change.SetProperty(row => row.WgCd, "MISS-1139"));
+        var missingCenter = await Send(maker, HttpMethod.Post, collection, HttpStatusCode.NotFound, body: new { });
+        await workStep.ExecuteUpdateAsync(change => change.SetProperty(row => row.WgCd, workCenter.WgCd));
+        await SetResourceScope(1);
+        Assert.Equal(missingCenter, await Send(maker, HttpMethod.Post, collection, HttpStatusCode.NotFound, body: new { }));
+        await SetResourceScope(5);
         using (await Call(checker, HttpMethod.Post, path, HttpStatusCode.NotFound, checkerContext, draft)) { }
         using (await Call(maker, HttpMethod.Post, "/api/fin/cost/owner-v1/rates", HttpStatusCode.BadRequest, makerContext, draft)) { }
         var catalog = new AuthorizationCatalogStoreV1();
@@ -248,7 +260,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         await Approve(first);
         await Publish(first);
-        var collection = $"/api/fin/cost/{number}/collect";
+        await SetResourceScope(1);
+        Assert.Equal(missingCenter, await Send(maker, HttpMethod.Post, collection, HttpStatusCode.NotFound, body: new { }));
+        Assert.Equal(
+            await Send(maker, HttpMethod.Get, $"{path}/{Guid.NewGuid():D}", HttpStatusCode.NotFound, makerContext),
+            await Send(maker, HttpMethod.Get, $"{path}/{first:D}", HttpStatusCode.NotFound, makerContext));
+        using (var response = await Call(maker, HttpMethod.Get, $"{path}?search={first:D}", HttpStatusCode.OK, makerContext))
+            Assert.Empty(response.RootElement.GetProperty("versions").EnumerateArray());
+        await SetResourceScope(5);
         using (var missing = await Call(maker, HttpMethod.Post, collection, HttpStatusCode.Conflict, body: new { laborStd = 123, overheadStd = 456 }))
             Assert.Contains("PUBLISHED_RATE_UNAVAILABLE", missing.RootElement.ToString());
         Assert.False(await h.Db.CostSheets.AnyAsync());
@@ -279,6 +298,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using (await Call(releaser, HttpMethod.Post, $"{path}/{second:D}/actions", HttpStatusCode.OK, releaserContext, suspend)) { }
         using (var unavailable = await Call(maker, HttpMethod.Post, collection, HttpStatusCode.Conflict, body: new { }))
             Assert.Contains("PUBLISHED_RATE_UNAVAILABLE", unavailable.RootElement.ToString());
+        await SetResourceScope(1);
+        Assert.Equal(missingCenter, await Send(maker, HttpMethod.Post, collection, HttpStatusCode.NotFound, body: new { }));
+        Assert.Equal(
+            await Send(maker, HttpMethod.Get, $"{path}/commands/{Guid.NewGuid():D}", HttpStatusCode.NotFound, makerContext),
+            await Send(maker, HttpMethod.Get, $"{path}/commands/{draft.CommandId:D}", HttpStatusCode.NotFound, makerContext));
+        await SetResourceScope(5);
         Assert.Equal(frozen, await ReadW689Basis(h, cost.Id, 1));
 
         var replacement = zeroDraft with { CommandId = Guid.NewGuid(), PreviousRateId = second,
@@ -309,11 +334,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Contains("COST_CENTER_CONSUMER_COMMAND_REQUIRED", required.RootElement.ToString());
         using (var required = await Call(checker, HttpMethod.Post, collection, HttpStatusCode.Conflict, body: new { }))
             Assert.Contains("COST_CENTER_CONSUMER_COMMAND_REQUIRED", required.RootElement.ToString());
+        using var checkerChoices = await Call(checker, HttpMethod.Get, "/api/fin/cost/v1/selections?kind=COST_CENTER",
+            HttpStatusCode.OK, checkerContext);
+        var checkerCenter = ReadLocator(Assert.Single(checkerChoices.RootElement.GetProperty("masters").EnumerateArray()));
+        var hiddenDraft = replacement with
+        {
+            CommandId = Guid.NewGuid(), PreviousRateId = third, Draft = replacement.Draft with { CostCenter = checkerCenter },
+        };
+        using var hiddenVersion = await Call(checker, HttpMethod.Post, $"{path}/{third:D}/revisions", HttpStatusCode.OK,
+            checkerContext, hiddenDraft);
+        var hiddenId = hiddenVersion.RootElement.GetProperty("rateId").GetGuid();
         var granted = h.Db.Sys_RoleDataScopes.Where(row => row.RoleId == 72 && row.ResourceKey == "mes-process-cost-rate");
         Assert.Equal(1, await granted.ExecuteUpdateAsync(update => update.SetProperty(row => row.ScopeType, 1)));
-        using (var hidden = await Call(checker, HttpMethod.Post, collection, HttpStatusCode.Forbidden, body: new { }))
-            Assert.Contains("OBJECT_FORBIDDEN", hidden.RootElement.ToString());
+        using (var history = await Call(maker, HttpMethod.Get, $"{path}?search={third:D}", HttpStatusCode.OK, makerContext))
+        {
+            var listed = Assert.Single(history.RootElement.GetProperty("versions").EnumerateArray());
+            Assert.False(listed.GetProperty("managed").GetBoolean());
+            Assert.False(listed.GetProperty("isCurrent").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, listed.GetProperty("controlState").ValueKind);
+            Assert.Equal(JsonValueKind.Null, listed.GetProperty("controlRevision").ValueKind);
+        }
+        using (var hidden = await Call(maker, HttpMethod.Get, $"{path}?search={hiddenId:D}", HttpStatusCode.OK, makerContext))
+            Assert.Empty(hidden.RootElement.GetProperty("versions").EnumerateArray());
+        foreach (var actor in new[] { checker, maker })
+            Assert.Equal(missingCenter, await Send(actor, HttpMethod.Post, collection, HttpStatusCode.NotFound, body: new { }));
         Assert.Equal(frozen, await ReadW689Basis(h, cost.Id, 1));
+
+        Task<int> SetResourceScope(int type) => h.Db.Sys_RoleDataScopes
+            .Where(row => row.RoleId == 72 && row.ResourceKey == "mes-work-center")
+            .ExecuteUpdateAsync(change => change.SetProperty(row => row.ScopeType, type));
 
         async Task<Guid> SelectContext(Dictionary<string, string> cookies)
         {
@@ -347,14 +396,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         async Task<JsonDocument> Call(Dictionary<string, string> cookies, HttpMethod method, string target,
             HttpStatusCode expected, Guid? context = null, object? body = null)
+            => JsonDocument.Parse(await Send(cookies, method, target, expected, context, body));
+
+        async Task<byte[]> Send(Dictionary<string, string> cookies, HttpMethod method, string target,
+            HttpStatusCode expected, Guid? context = null, object? body = null)
         {
             using var request = OperationsRequest(cookies, method, target, body);
             if (context is Guid value)
                 request.Headers.Add("X-Finance-Context", value.ToString("D"));
             using var response = await host.Send(request);
-            var content = await response.Content.ReadAsStringAsync();
-            Assert.True(response.StatusCode == expected, $"{target}: {(int)response.StatusCode} {content}");
-            return JsonDocument.Parse(content);
+            var content = await response.Content.ReadAsByteArrayAsync();
+            Assert.True(response.StatusCode == expected, $"{target}: {(int)response.StatusCode} {System.Text.Encoding.UTF8.GetString(content)}");
+            return content;
         }
     }
 

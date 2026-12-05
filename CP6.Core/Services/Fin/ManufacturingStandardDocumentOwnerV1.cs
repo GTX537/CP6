@@ -77,7 +77,7 @@ public sealed class ManufacturingStandardDocumentOwnerV1(CP6Context db, Operatio
 
             var edition = await store.RequireEditionAsync(ledger.Id, id, selected.Value, token);
             var basis = await standards.ReadAsync(ledger.Id, edition.StandardBasisId, token);
-            var (body, _, _) = await ManufacturingStandardBasisSourcesV1.ReadVisibleBasisAsync(basis, access, token);
+            var (body, _, _) = await source.ReadVisibleBasisAsync(basis, access, token);
             return new
             {
                 documentId = id, doc.WorkOrderId, basisClass = "STANDARD", state = "READY", version = VersionText(selected),
@@ -167,7 +167,7 @@ public sealed class ManufacturingStandardDocumentOwnerV1(CP6Context db, Operatio
         if (original.StandardBasisId is Guid standard)
         {
             var basis = await standards.ReadAsync(ledger, standard, ct);
-            await ManufacturingStandardBasisSourcesV1.ReadVisibleBasisAsync(basis, access, ct);
+            await source.ReadVisibleBasisAsync(basis, access, ct);
         }
     }
 
@@ -176,7 +176,7 @@ public sealed class ManufacturingStandardDocumentOwnerV1(CP6Context db, Operatio
         var basis = await standards.ReadAsync(ledger.Id, version, ct);
         if (basis.WorkOrderId != order.Id)
             throw Error("STANDARD_BASIS_NOT_FOUND", 404);
-        var (body, productCode, currentUnit) = await ManufacturingStandardBasisSourcesV1.ReadVisibleBasisAsync(basis, access, ct);
+        var (body, productCode, currentUnit) = await source.ReadVisibleBasisAsync(basis, access, ct);
         if (basis.State == "REVOKED")
             throw Error("STANDARD_BASIS_REVOKED", 409);
         if (!basis.Selected)
@@ -192,7 +192,7 @@ public sealed class ManufacturingStandardDocumentOwnerV1(CP6Context db, Operatio
         if (order.Status != WorkOrderStatus.Completed || order.CompletedQty != body.TargetQuantity)
             throw Error("STANDARD_BASIS_TARGET_MISMATCH", 409);
 
-        await source.RequireCurrentControlledRatesAsync(ledger, body, ct);
+        await source.RequireCurrentControlledRatesAsync(ledger, body, access, ct);
         await source.RequirePolicyAsync(ledger.Id, basis.PolicyVersionId, ledger.Currency, basis.From, basis.ToExclusive, ct);
         await new CostPolicyOriginalV1(db, policySources).AdoptAsync(ledger, basis.PolicyVersionId, access, "STANDARD", ct);
         await RequireApprovals(ct);

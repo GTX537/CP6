@@ -84,6 +84,14 @@ public sealed class ManufacturingRateControlV1 : Migration
         DECLARE target record;
         BEGIN
             FOR target IN
+                SELECT DISTINCT roles.rolname FROM pg_catalog.pg_proc p
+                CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+                JOIN pg_catalog.pg_roles roles ON roles.oid=a.grantee
+                WHERE p.oid='cp6_fin_mfg_v1.require_managed_rate_head()'::regprocedure AND a.grantee<>p.proowner
+            LOOP
+                EXECUTE format('REVOKE ALL ON FUNCTION cp6_fin_mfg_v1.require_managed_rate_head() FROM %I',target.rolname);
+            END LOOP;
+            FOR target IN
                 SELECT DISTINCT roles.rolname,c.relname FROM pg_catalog.pg_class c
                 CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) a
                 JOIN pg_catalog.pg_roles roles ON roles.oid=a.grantee

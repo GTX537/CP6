@@ -54,10 +54,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT SELECT,INSERT ON cp6_fin_mfg_v1.rate_heads TO {group};
             GRANT SELECT,INSERT ON cp6_fin_mfg_v1.rate_heads TO {onlyTable};
             ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_fin_mfg_v1 GRANT SELECT ON TABLES TO PUBLIC,{member};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_fin_mfg_v1 GRANT EXECUTE ON FUNCTIONS TO {member};
             """);
         var before = await OriginalDigests();
         await h.Db.GetService<IMigrator>().MigrateAsync(candidate);
         Assert.Equal(before, await OriginalDigests());
+        var functionGrants = await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT (a.grantee=p.proowner AND a.privilege_type='EXECUTE') AS "Value"
+            FROM pg_catalog.pg_proc p
+            CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
+            WHERE p.oid='cp6_fin_mfg_v1.require_managed_rate_head()'::regprocedure
+            """).ToArrayAsync();
+        Assert.True(Assert.Single(functionGrants));
         Assert.False(await h.Db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_class c,LATERAL pg_catalog.aclexplode(c.relacl) a
                 WHERE c.oid IN ('cp6_fin_mfg_v1.rate_controls'::regclass,'cp6_fin_mfg_v1.rate_center_bindings'::regclass,

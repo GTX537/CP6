@@ -13,7 +13,7 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
     private Guid Tenant => db.CurrentTenantId;
 
     internal async Task<RateRow> RateAsync(Guid ledger, Guid id, CancellationToken ct)
-        => await Versions(ledger).SingleOrDefaultAsync(row => row.Id == id, ct) ?? throw Error("RATE_VERSION_NOT_FOUND", 404);
+        => await Versions(ledger).SingleOrDefaultAsync(row => row.Id == id, ct) ?? throw ManufacturingRateReadGateV1.MissingRate();
 
     internal IQueryable<RateRow> Versions(Guid ledger)
         => db.Database.SqlQuery<RateRow>($"""
@@ -73,6 +73,15 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
             SELECT managed_rate_id AS "Value" FROM cp6_fin_mfg_v1.rate_heads
             WHERE (tenant_id,ledger_id,work_center_id,operation_id)=({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId})
             """).SingleOrDefaultAsync(ct);
+
+    internal IQueryable<RateRow> ManagedVersions(Guid ledger)
+    {
+        var ids = db.Database.SqlQuery<Guid>($"""
+            SELECT managed_rate_id AS "Value" FROM cp6_fin_mfg_v1.rate_heads
+            WHERE (tenant_id,ledger_id)=({Tenant},{ledger}) AND managed_rate_id IS NOT NULL
+            """);
+        return Versions(ledger).Where(row => ids.Contains(row.Id));
+    }
 
     internal async Task<bool> ReserveManagedAsync(Guid ledger, RateRow rate, Guid? expected, CancellationToken ct)
     {
