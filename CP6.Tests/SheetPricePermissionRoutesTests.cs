@@ -27,7 +27,10 @@ public sealed class SheetPricePermissionRoutesTests
         .SelectMany(route => route.HttpMethods.Select(verb => (verb, route.Template ?? ""))).ToArray();
 
     // 通用单动作扫描按动词与路由匹配。实际 Owner 按新效果与原回执分别核权。
-    internal static bool IsRegistered(MethodInfo method) => HttpRoutes(method) is [var route] &&
+    internal static bool IsRegistered(MethodInfo method) =>
+        IsPriceRoute(method) || EstimateDraftPermissionRoutesTests.IsRegistered(method);
+
+    private static bool IsPriceRoute(MethodInfo method) => HttpRoutes(method) is [var route] &&
         (method.DeclaringType == typeof(SheetUnitPriceController) && Routes.Contains(route) ||
          method.DeclaringType == typeof(EstimateCalcController) && EstimateRoutes.Contains(route));
 
@@ -37,7 +40,7 @@ public sealed class SheetPricePermissionRoutesTests
         var controller = typeof(EstimateCalcController);
         Assert.NotEmpty(controller.GetCustomAttributes<AuthorizeAttribute>());
         Assert.Empty(controller.GetCustomAttributes<AllowAnonymousAttribute>());
-        var registered = controller.GetMethods().Where(IsRegistered).ToArray();
+        var registered = controller.GetMethods().Where(IsPriceRoute).ToArray();
         Assert.Equal(EstimateRoutes.Order(), registered.SelectMany(HttpRoutes).Order());
         Assert.All(registered, method =>
         {

@@ -151,13 +151,15 @@ public sealed partial class BusinessPartnerWorkspaceV1
         return match;
     }
 
-    internal async Task<string> ObservePriceBaseAsync(OperationsAccessV1 root, string legal, string baseCd, CancellationToken ct)
+    internal async Task<string> ObservePriceBaseAsync(OperationsAccessV1 root, string legal, string baseCd, CancellationToken ct,
+        bool? manage = null)
     {
         var access = await root.ActionAsync(Resource, View, ct);
-        var current = RequireBase(await BasesAsync(access, legal, ct), baseCd, false);
+        var current = RequireBase(await BasesAsync(access, legal, ct, holdRows: manage ?? true), baseCd, manage == true);
         access.AtCommit(async token =>
         {
-            if (RequireBase(await BasesAsync(access, legal, token), baseCd, false) != current) throw Missing();
+            if (RequireBase(await BasesAsync(access, legal, token, holdRows: manage is null), baseCd, manage == true) != current)
+                throw Missing();
         });
         return current.SourceVersion;
     }

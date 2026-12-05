@@ -215,7 +215,8 @@ public sealed partial class SheetPricePublicationV1
         return digests.Length == 0 ? Task.CompletedTask : ReadAuthorizedHeads(access, digests, ct);
     }
 
-    private async Task<T> ReadVisible<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct)
+    private async Task<T> ReadVisible<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct,
+        bool fullDraft = false)
     {
         try
         {
@@ -225,7 +226,7 @@ public sealed partial class SheetPricePublicationV1
                 return body(access, token);
             }, ct, readOnlyAuthorityFence: true);
         }
-        catch (OrderPriceCorrectionException error) when (Hidden(error)) { throw Missing(); }
+        catch (OrderPriceCorrectionException error) when (HideOwnerFailure(error, fullDraft)) { throw Missing(); }
     }
 
     private static string Correlation => Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("D");

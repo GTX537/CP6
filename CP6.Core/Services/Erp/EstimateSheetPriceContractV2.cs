@@ -70,7 +70,11 @@ public sealed record EstimateSheetPriceCalculateV2(Guid EstimateId, Guid[] Expec
 
 // 估算 Owner 保存的计价输入原件。查价和计算请求不能登记或变更原件。
 internal sealed record EstimatePriceDraftCoverageV2(Guid EstimateId, string LegalEntityKey, string BaseCd,
-    BusinessPartnerIdentityRefV1 Customer, EstimatePriceDraftMaterialV2[] Materials, string[] Quantities);
+    BusinessPartnerIdentityRefV1? Customer, EstimatePriceDraftMaterialV2[] Materials, string[] Quantities)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EstimateFullDraftV2? Full { get; init; }
+}
 
 internal sealed record EstimatePriceDraftMaterialV2(Guid MaterialId, EstimatePriceSourceRefV2 Source,
     EstimatePaperCompositionV2 Composition);

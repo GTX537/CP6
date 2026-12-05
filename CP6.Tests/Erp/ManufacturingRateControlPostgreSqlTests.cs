@@ -260,7 +260,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         await Approve(first);
         await Publish(first);
+        // 估算参加者以同一真实费率原件和普通读门读取有小数的准确版本。
+        var estimateRevision = (await new ManufacturingRateStoreV1(h.Db).RateAsync(ledger, first, default)).Revision;
+        Task<ManufacturingRateOwnerV1.EstimateRate> EstimateRead(Guid rateId) =>
+            native.ExecuteAsync(OperationsOwnerV1.FinCost, "view", false, (access, token) =>
+                rateOwner.ReadForEstimate(access, "SIM-LE", rateId, estimateRevision,
+                    new(2026, 6, 30), "PERSON_HOUR", makerContext, true, token));
+        var estimateRate = await EstimateRead(first);
+        Assert.Equal("12.5", estimateRate.Amount);
+        Assert.Equal(estimateRevision.ToString(), estimateRate.Reference.Version);
+        Assert.Equal(first.ToString("D"), estimateRate.Reference.Id);
+        Assert.Equal("CNY", estimateRate.Currency);
         await SetResourceScope(1);
+        var hiddenEstimateRate = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => EstimateRead(first));
+        var absentEstimateRate = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => EstimateRead(Guid.NewGuid()));
+        Assert.Equal((404, absentEstimateRate.Message), (hiddenEstimateRate.Status, hiddenEstimateRate.Message));
         Assert.Equal(missingCenter, await Send(maker, HttpMethod.Post, collection, HttpStatusCode.NotFound, body: new { }));
         Assert.Equal(
             await Send(maker, HttpMethod.Get, $"{path}/{Guid.NewGuid():D}", HttpStatusCode.NotFound, makerContext),
