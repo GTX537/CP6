@@ -208,7 +208,7 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
     private async Task<SheetPricePreviewReadV1> Build(OperationsAccessV1 access, SheetPriceContextRequestV1 request,
         SheetPriceScopeV1 scope, SheetPriceMetadataReadV1 metadata, Profile? profile, SheetPriceMetadataSelectionV1 selection,
         InputRow[] inputs, SheetPriceFileSourceV1? file, string? reason, List<SheetPriceIssueV1> issues, CancellationToken ct,
-        bool observePublication = true, IReadOnlySet<string>? expectedHeadsFor = null)
+        bool observePublication = true, IReadOnlySet<string>? expectedHeadsFor = null, bool observeLegacy = true)
     {
         if (profile is null) issues.Add(new("metadataSelection.profileRef", "PROFILE_UNPROVEN"));
         if (inputs.Length == 0) issues.Add(new("rows", "ROWS_REQUIRED"));
@@ -270,8 +270,8 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
             .Select(g => g.Key!).ToHashSet();
         var observedRows = rows.Where(x => (expectedHeadsFor is null || expectedHeadsFor.Contains(x.RowKey))
             && x.CustomerReference is not null && x.FullKey is not null).ToArray();
-        var heads = await LegacyHeads(scope, request.BaseDate, observedRows
-            .Select(x => x.FullKey!.CustomerCd).Distinct(StringComparer.Ordinal).ToArray(), ct);
+        var heads = observeLegacy ? await LegacyHeads(scope, request.BaseDate, observedRows
+            .Select(x => x.FullKey!.CustomerCd).Distinct(StringComparer.Ordinal).ToArray(), ct) : [];
         var candidates = profile is null || !observePublication ? [] : observedRows.Where(x => x.Issues.Length == 0 &&
                 (expectedHeadsFor is null || expectedHeadsFor.Contains(x.RowKey)))
             .Select(x => SheetPricePublishedHeadsV1.KeyDigest(SheetPriceIdentityKeyV1.Of(x, profile.Snapshot)))
@@ -316,11 +316,18 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
         return Finish(request, scope, metadata, profile?.Snapshot, file, reason, output, issues, masterSources);
     }
 
-    internal async Task RecheckRestore(OperationsAccessV1 access, SheetPriceVersionV1 original, SheetPriceProfileRefV1 policy,
-        CancellationToken ct)
+    internal Task RecheckRestore(OperationsAccessV1 access, SheetPriceVersionV1 original, SheetPriceProfileRefV1 policy,
+        CancellationToken ct) => RecheckPublishedSources(access, original, policy, null, ct);
+
+    internal Task RecheckForEstimate(OperationsAccessV1 access, SheetPriceVersionV1 original, DateOnly basisDate, CancellationToken ct) =>
+        RecheckPublishedSources(access, original, original.Profile.ProfileRef, basisDate, ct);
+
+    private async Task RecheckPublishedSources(OperationsAccessV1 access, SheetPriceVersionV1 original,
+        SheetPriceProfileRefV1 policy, DateOnly? estimateBasis, CancellationToken ct)
     {
         var scope = original.FullKey.Scope;
-        var date = original.BusinessRevisionDate;
+        var observeLegacy = estimateBasis is null;
+        var date = estimateBasis ?? original.BusinessRevisionDate;
         var basis = await partners.ObservePriceBaseAsync(access, scope.LegalEntityKey, scope.BaseCd, ct);
         var catalogRead = await catalog.Read(access, scope, date, FormatVersion, basis, ct);
         var selected = catalogRead.Profiles.SingleOrDefault(profile => profile.Snapshot.ProfileRef == policy);
@@ -343,10 +350,15 @@ public sealed class SheetPricePreflightV1(CP6Context db, OperationsOwnerV1 owner
         }
         var checkedVersion = await Build(access, new(scope.LegalEntityKey, scope.BaseCd, date, scope.ImportDiv, FormatVersion),
             scope, metadata, selected, selection, [new(rowKey, null, cells, [], false)], original.File, original.ManualReason,
-            [], ct, observePublication: false);
+            [], ct, observePublication: false, observeLegacy: observeLegacy);
+        var resolved = checkedVersion.SupplementSnapshot.ResolvedRows.SingleOrDefault();
+        if (resolved is not null && !observeLegacy)
+            resolved = resolved with { ValidFrom = original.Applicability.ValidFrom };
         if (checkedVersion.Status != "READY" || checkedVersion.Rows[0].CustomerReference != original.Customer ||
-            checkedVersion.Rows[0].ExpectedPriceHead != original.LegacyHead ||
-            checkedVersion.SupplementSnapshot.ResolvedRows[0] != original.Applicability ||
+            observeLegacy && checkedVersion.Rows[0].ExpectedPriceHead != original.LegacyHead ||
+            resolved != original.Applicability ||
+            !observeLegacy && selected.Snapshot.ProfileControlRevision != original.Profile.ProfileControlRevision ||
+            !observeLegacy && original.SourceMasterRefs.Except(checkedVersion.SupplementSnapshot.DependencyHeadVector).Any() ||
             checkedVersion.SupplementSnapshot.DependencyHeadVector.Except(original.SourceMasterRefs).Any())
             throw new OrderPriceCorrectionException("PRICE_RESTORE_UNPROVEN", 409);
         access.AtCommit(_ => catalog.ConfigurationUnchanged(selected.Snapshot) ? Task.CompletedTask :
