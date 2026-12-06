@@ -6,6 +6,8 @@ using CP6.Core.Services.Wms;
 using CP6.Entity.DomainModels.Wms;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace CP6.Tests.Erp;
 
@@ -14,7 +16,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task LocationInitialization_forward_migration_preserves_each_original_direct_acl_and_group_membership()
     {
-        var database=await server.CreateIsolatedDatabaseAsync("20261202080000_FinanceMasterUseV1");
+        var database=await server.CreateIsolatedDatabaseAsync("20261202162000_QualityPolicyLifecycleV1");
         await using var h=await SeedForDatabase(database);
         var legacy=await SeedMaster(h);
         var oldCommand=await NewWarehouseDraft(h);
@@ -113,13 +115,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                   AND NOT has_table_privilege(current_user,'cp6_main_owner_v1.operations','INSERT') AS "Value"
                 """).SingleAsync();
             Assert.True(least);
-            await h.Db.Database.MigrateAsync();
+            // 此受限身份仅负责库位前滚。前后其他模块的迁移由测试建库身份运行。
+            await h.Db.GetService<IMigrator>().MigrateAsync("20261203010000_LocationInitializationV1");
         }
         finally
         {
             await h.Db.Database.ExecuteSqlRawAsync("RESET ROLE");
             await h.Db.Database.CloseConnectionAsync();
         }
+        await h.Db.Database.MigrateAsync();
         var after=await Originals();
         foreach(var key in before.Keys)Assert.Equal(before[key],after[key]);
         var memberId=await h.Db.Database.SqlQueryRaw<long>("SELECT 'wp1001_member'::regrole::oid::bigint AS \"Value\"").SingleAsync();

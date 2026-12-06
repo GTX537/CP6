@@ -3,7 +3,10 @@ import { shallowMount } from '@vue/test-utils'
 const api = vi.hoisted(() => ({ search: vi.fn(), history: vi.fn(), setQcStatus: vi.fn() }))
 vi.mock('@/api/wms/stock', () => ({ stockApi: api }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...await importOriginal<typeof import('vue-i18n')>(),
+  useI18n: () => ({ t: (key: string) => key }),
+}))
 vi.mock('@/utils/format', () => ({ formatQty: (value: unknown) => String(value ?? '') }))
 import View from './StockQueryView.vue'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'

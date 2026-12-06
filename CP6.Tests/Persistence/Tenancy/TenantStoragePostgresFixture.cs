@@ -26,7 +26,8 @@ public sealed class TenantStoragePostgresCollection : ICollectionFixture<TenantS
 
 public sealed class TenantStoragePostgresFixture : IAsyncLifetime
 {
-    internal const int Port = 55436;
+    internal static int Port { get; } = int.Parse(Environment.GetEnvironmentVariable("CP6_TENANCY_PG_PORT") ?? "55436",
+        System.Globalization.CultureInfo.InvariantCulture);
     internal const string Database = "tenant_component";
     internal readonly string PasswordA = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     internal readonly string PasswordB = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
