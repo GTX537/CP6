@@ -475,6 +475,7 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.IGlAccountService, CP6.Core.Ser
 builder.Services.AddScoped<CP6.Core.Services.Fin.IFinSequenceService, CP6.Core.Services.Fin.FinSequenceService>(); // 章01 §4 凭证采番（GL-yyyy-MM-NNNNN）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IFiscalPeriodService, CP6.Core.Services.Fin.FiscalPeriodService>(); // 章02 §1 会计期间（财年起始月可配）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IJournalEntryService, CP6.Core.Services.Fin.JournalEntryService>(); // 章01 §5/§6 凭证：借贷恒等+maker-checker+红冲
+builder.Services.AddScoped<CP6.Core.Services.Fin.GlSourceApplication>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ITrialBalanceService, CP6.Core.Services.Fin.TrialBalanceService>(); // 章02 §2 三栏试算平衡表
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBalanceSheetService, CP6.Core.Services.Fin.BalanceSheetService>(); // 章08 §2 资产负债表（期末余额重组,复用试算表）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IIncomeStatementService, CP6.Core.Services.Fin.IncomeStatementService>(); // 章08 §3 损益表（本期发生）
@@ -510,6 +511,7 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.ManufacturingCostMasterOwnerV1>
 builder.Services.AddScoped<CP6.Core.Services.Fin.CostPolicySourcesV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.FinancePolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ICostPolicyExternalSourceV1>(provider => provider.GetRequiredService<CP6.Core.Services.Fin.FinancePolicyOwnerV1>());
+builder.Services.AddScoped<CP6.Core.Services.Fin.IGlAccountingPolicyOwnerV1>(provider => provider.GetRequiredService<CP6.Core.Services.Fin.FinancePolicyOwnerV1>());
 builder.Services.AddScoped<CP6.Core.Services.Fin.FinanceCostCommandQueryOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ManufacturingCostMaintenanceV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.ICostCollectService, CP6.Core.Services.Fin.CostCollectService>(); // 章06 成本归集（料吃MES真实消耗×BOM单价+工费标准估算）
@@ -751,6 +753,11 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.FiscalPeriodReadGateV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.FiscalPeriodOperationV1>();
 CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Fin.FiscalPeriodReadGateV1.Resource, "会计期间",
     [CP6.Core.Services.Fin.FiscalPeriodReadGateV1.TenantScope], CP6.Core.Services.Fin.FiscalPeriodReadGateV1.TenantScope);
+CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Fin.GlSourceApplication.Resource, "记账凭证", [5], 5);
+CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Fin.GlSourceApplication.Resource,
+    new CP6.Core.Services.Sys.FieldRegistry.Field("Description", "凭证摘要"),
+    new CP6.Core.Services.Sys.FieldRegistry.Field("Lines", "凭证分录"),
+    new CP6.Core.Services.Sys.FieldRegistry.Field("Source", "来源及会计计划"));
 CP6.Core.Services.Sys.FieldRegistry.Register("fin-cost");
 foreach(var resource in new[]{"mes-production-result","wms-inbound-order","wms-inbound-receipt"})
 {
@@ -845,6 +852,9 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ToolWithdrawalDeliveryV1>();
 builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.ToolWithdrawalDeliveryWorkerV1>();
 builder.Services.AddSingleton(new CP6.WebApi.Services.ApprovalIntakeRegistryV2(
     builder.Configuration.GetSection("ApprovalIntake").Get<CP6.WebApi.Services.ApprovalIntakeOptionsV2>()??new(),crmOidc,builder.Environment.IsDevelopment()));
+builder.Services.AddSingleton(new CP6.WebApi.Controllers.Internal.GlSourceClientRegistryV1(
+    builder.Configuration.GetSection("GlSourceIntake").Get<CP6.WebApi.Controllers.Internal.GlSourceIntakeOptionsV1>() ?? new(),
+    crmOidc, builder.Environment.IsDevelopment()));
 builder.Services.AddScoped<CP6.Core.Services.Oa.IApprovalServiceAuthorityV2,CP6.WebApi.Services.ApprovalIntakeServiceAuthorityV2>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalIntakeOwnerV2>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalWithdrawalOwnerV2>();
@@ -2407,7 +2417,11 @@ using (var scope = app.Services.CreateScope())
     // 上方 D-2 finActions 块仅默认租户（.Any 受行级过滤）；本块照 M-WMS T3b 逐租户显式 TenantId + IgnoreQueryFilters，
     // 覆盖全部租户 admin（否则非默认租户 admin 年结 403）。须置于 Fin 权限块之后（MenuKey 604 已回填、菜单行已在）。幂等。
     CP6.WebApi.Seed.FinPeriodPermissionSeed.EnsureSeeded(db);
-    if (db.Database.IsNpgsql()) CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
+    if (db.Database.IsNpgsql())
+    {
+        CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
+        CP6.Persistence.PostgreSql.GlJournalPermissionSeedV1.EnsureDeclared(db);
+    }
 
     // S 类认证加固（T8）：安全审计日志菜单（114，挂"系统管理"100 组）+ admin 授权 + query 操作权限点。
     // 菜单驱动路由注册（无 Sys_Menu 则前端路由不注册 → 白屏不可达，A4 H-3 教训）。

@@ -5,6 +5,9 @@
       <span class="subtitle">{{ t('借贷恒等 + 双人复核 + 红冲（不可改不可删）') }}</span>
     </div>
 
+    <el-button plain size="small" class="gl-panel-toggle" @click="professionalVisible = !professionalVisible"
+      :aria-expanded="professionalVisible">{{ t('账套凭证草稿') }}</el-button>
+    <GlJournalDraftPanel v-if="professionalVisible" />
     <el-card shadow="never">
       <div class="table-toolbar">
         <el-select v-model="statusFilter" size="small" clearable :placeholder="t('全部状态')" style="width: 130px" @change="reload">
@@ -129,6 +132,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { glAccountApi, journalApi } from '@/api/fin/fin'
+import GlJournalDraftPanel from './GlJournalDraftPanel.vue'
 import {
   JOURNAL_STATUS_LABEL, JOURNAL_STATUS_TAG, VOUCHER_SOURCE_LABEL,
   type GlAccount, type JournalEntry, type JournalLine,
@@ -140,6 +144,7 @@ const rows = ref<JournalEntry[]>([])
 const leafAccounts = ref<GlAccount[]>([])
 const accountMap = ref<Record<string, GlAccount>>({})
 const loading = ref(false)
+const professionalVisible = ref(false)
 const saving = ref(false)
 const statusFilter = ref<number | undefined>(undefined)
 

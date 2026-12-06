@@ -43,6 +43,7 @@ public class PostingRuleSeedTests
     public async Task SeededApInvoiceRule_OverRealCoa_GeneratesBalancedVoucher()
     {
         using var db = NewDb();
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "test");
         PostingRuleSeed.EnsureSeeded(db);
@@ -76,6 +77,7 @@ public class PostingRuleSeedTests
     public async Task SeededPaymentRule_HeaderAccount_ResolvesBankFromEvent()
     {
         using var db = NewDb();
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "test");
         PostingRuleSeed.EnsureSeeded(db);
@@ -104,6 +106,7 @@ public class PostingRuleSeedTests
     public async Task ForeignCurrencyInvoice_ConvertsToFunctionalAndKeepsOrig()
     {
         using var db = NewDb();
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "test");
         PostingRuleSeed.EnsureSeeded(db);

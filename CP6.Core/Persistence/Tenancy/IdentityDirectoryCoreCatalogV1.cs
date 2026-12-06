@@ -8,11 +8,11 @@ namespace CP6.Core.Persistence.Tenancy;
 /// <summary>Verified function and trigger catalog of the complete PostgreSQL Core migration layout.</summary>
 internal static class IdentityDirectoryCoreCatalogV1
 {
-    // PostgreSQL 18 的完整迁移目录，分别截至身份来源发布和 WP04-07。
+    // PostgreSQL 18 的完整迁移目录，分别截至身份来源发布和 WP11-14。
     private const string IdentitySourceFingerprint = "a08eb44592c403335c7b76dfe19c4945ef3e40dc023bf663eb3abd14dabd1742";
-    private const string ReviewedCoreFingerprint = "38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4";
+    private const string ReviewedCoreFingerprint = "338df21b3a11afdfa45c05866f60973bd14e4572c4aadb4babf342ed9af499ce";
     private const string IdentitySourceLastMigration = "20261117110000_IdentitySourcePublicationV1";
-    private const string ReviewedCoreLastMigration = "20261206120000_ItemPlanningPolicyVersionsV1";
+    private const string ReviewedCoreLastMigration = "20261206140000_GlSourceApplicationV1";
     internal const string MigrationDifferenceKey = "CoreMigrationDifference";
 
     internal static async Task<bool?> MatchesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)

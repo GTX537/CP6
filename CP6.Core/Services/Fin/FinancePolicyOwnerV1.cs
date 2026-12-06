@@ -13,7 +13,7 @@ using static CP6.Core.Services.Fin.ManufacturingFinanceScopeV1;
 namespace CP6.Core.Services.Fin;
 
 public sealed class FinancePolicyOwnerV1(CP6Context db, OperationsOwnerV1 authority, ManufacturingFinanceScopeV1 scope,
-    ControlledDocumentOwnerV1 documents) : ICostPolicyExternalSourceV1
+    ControlledDocumentOwnerV1 documents) : ICostPolicyExternalSourceV1, IGlAccountingPolicyOwnerV1
 {
     public string Owner => FinancePolicyValuesV1.Owner;
 
@@ -166,6 +166,65 @@ public sealed class FinancePolicyOwnerV1(CP6Context db, OperationsOwnerV1 author
             }
         }
         return new(reference, context.Scope, role, row.Original!);
+    }
+
+    public async Task<GlPolicyAdoptionV1?> PinInUowAsync(CP6Context context, Guid ledger, GlSourceEnvelopeV1 envelope,
+        GlSourceOriginalV1 original, CancellationToken ct)
+    {
+        var transaction = db.Database.CurrentTransaction;
+        if (!ReferenceEquals(context, db) || transaction is null || db.CurrentTenantId != envelope.Scope.TenantId)
+            throw Error("GL_UOW_REQUIRED", 503);
+        await Gate(false, ct);
+        try
+        {
+            var policy = await Exact(ledger, envelope.PolicyRef, ct);
+            var contract = await Exact(ledger, envelope.SourceContractRef, ct);
+            if (policy.Kind != "ACCOUNTING_POLICY" || contract.Kind != "SOURCE_CONTRACT"
+                || !Effective(policy) || !Effective(contract)) return null;
+            var approvedPolicy = JsonSerializer.Deserialize<FinanceAccountingPolicyInputV1>(policy.Body, Wire)!;
+            var approvedContract = JsonSerializer.Deserialize<FinanceSourceContractInputV1>(contract.Body, Wire)!;
+            if (!GlSourceWireV1.Bytes(approvedPolicy).AsSpan().SequenceEqual(GlSourceWireV1.Bytes(original.Policy))
+                || !GlSourceWireV1.Bytes(approvedContract).AsSpan().SequenceEqual(GlSourceWireV1.Bytes(original.Contract)))
+                return null;
+
+            var participants = new List<(string Action, Guid Actor, Guid Qualification)>();
+            foreach (var row in new[] { contract, policy })
+            {
+                var approvals = await Approvals(ledger, row.Id, ct);
+                if (row.Kind == "SOURCE_CONTRACT" && approvals.Select(item => item.Role).ToArray() is not ["GL", "SOURCE"]
+                    || row.Kind == "ACCOUNTING_POLICY" && approvals.Select(item => item.Role).ToArray() is not ["GL"])
+                    return null;
+                foreach (var approval in approvals)
+                    participants.Add((ReviewAction(row.Kind, approval.Role), approval.Actor, approval.Qualification));
+            }
+            return await Current(ct) ? new GlPolicyAdoptionV1(Current) : null;
+
+            // 控制表门保持到外层提交。最终决定点重核现行资格，覆盖等待期间的资格到期。
+            async Task<bool> Current(CancellationToken token)
+            {
+                if (!ReferenceEquals(transaction, db.Database.CurrentTransaction)) return false;
+                try
+                {
+                    foreach (var (action, actor, qualification) in participants)
+                    {
+                        await authority.RequireCurrentFinanceReviewerAsync(action, actor, token);
+                        if (await scope.QualificationAsync(ledger, actor, action, token) != qualification) return false;
+                    }
+                    return true;
+                }
+                catch (CP6.Core.Services.Erp.OrderPriceCorrectionException error) when (error.Status is 403 or 404 or 422)
+                {
+                    return false;
+                }
+            }
+
+            bool Effective(Row row) => row.State == "PUBLISHED" && row.Original is not null
+                && row.From <= envelope.BusinessDate && (row.Until is null || envelope.BusinessDate < row.Until);
+        }
+        catch (CP6.Core.Services.Erp.OrderPriceCorrectionException error) when (error.Status is 403 or 404 or 422)
+        {
+            return null;
+        }
     }
 
     private Task<JsonElement> Change<T>(Guid context, Guid id, string operation, Guid command, T input,

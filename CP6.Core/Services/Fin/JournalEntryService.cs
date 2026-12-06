@@ -154,6 +154,7 @@ public class JournalEntryService : IJournalEntryService
         FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary)
     {
         if (entry.Source == VoucherSource.Manual) return FinResult.Fail("E-FIN-113");  // 手工不可直过
+        if (!Enum.IsDefined(entry.Source)) return FinResult.Fail("GL_SOURCE_CONTRACT_UNPROVEN");
 
         entry.Id = entry.Id == Guid.Empty ? Guid.NewGuid() : entry.Id;
         FiscalPeriod? period;
