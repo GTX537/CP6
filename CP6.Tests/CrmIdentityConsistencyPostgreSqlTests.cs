@@ -122,6 +122,7 @@ public sealed class CrmIdentityConsistencyPostgreSqlTests(TenantManagementPostgr
         var user = new Sys_User { UserName = "member", Password = "fixture-only", RoleId = 81, DeptId = oldDept };
         var other = new Sys_User { UserName = "other", Password = "fixture-only" };
         db.Sys_Users.AddRange(user, other);
+        db.Sys_Roles.Add(new Sys_Role { RoleId = 82, RoleName = "同租户成员角色" });
         var membership = new Sys_UserRole { UserId = user.Id, RoleId = 82 };
         db.Sys_UserRoles.Add(membership); await db.SaveChangesAsync();
         var aggregate = $"user:{user.Id:D}";
@@ -210,21 +211,36 @@ public sealed class CrmIdentityConsistencyPostgreSqlTests(TenantManagementPostgr
     [CurrentPermissionPostgresFact]
     public async Task Foreign_user_and_department_facts_cannot_enter_a_tenant_snapshot()
     {
+        var database = await server.CreateIsolatedDatabaseAsync();
         var id = Guid.NewGuid(); var foreign = Guid.NewGuid(); var runtime = Runtime(id, foreign);
         var user = new Sys_User { UserName = "foreign-user", Password = "fixture-only", RoleId = 98, ManagerId = Guid.NewGuid() };
         var dept = new Sys_Dept { Id = Guid.NewGuid(), ParentId = Guid.NewGuid(), DeptCode = "foreign", DeptName = "foreign" };
         dept.Path = $"/{dept.ParentId:D}/{dept.Id:D}/"; user.DeptId = dept.Id;
-        await using (var seed = server.Context(new TenantContext { CurrentTenantId = foreign }, runtime))
+        await using (var seed = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = foreign }, runtime))
         {
+            seed.Sys_Roles.Add(new Sys_Role { RoleId = 98, RoleName = "外租历史角色" });
             seed.Sys_Depts.Add(dept); seed.Sys_Users.Add(user); await seed.SaveChangesAsync();
         }
-        await using var db = server.Context(new TenantContext { CurrentTenantId = id });
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = id });
         var localUser = new Sys_User { UserName = "local-user", Password = "fixture-only", RoleId = 99 };
         db.Sys_Users.Add(localUser); await db.SaveChangesAsync();
-        // A same-user-ID membership carrying the wrong tenant must not enter the local projection.
-        await using (var seed = server.Context(new TenantContext { CurrentTenantId = foreign }))
+        // 在独立测试库模拟外键上线前已留存的错租成员关系。恢复外键后仅保留这条历史记录。
+        await using (var seed = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = foreign }))
         {
+            await using var historicalLoad = await seed.Database.BeginTransactionAsync();
+            await seed.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE public."Sys_UserRole" DROP CONSTRAINT "FK_Sys_UserRole_TenantUser";
+                """);
             seed.Sys_UserRoles.Add(new Sys_UserRole { UserId = localUser.Id, RoleId = 98 }); await seed.SaveChangesAsync();
+            await seed.Database.ExecuteSqlRawAsync("""
+                SET CONSTRAINTS ALL IMMEDIATE;
+                ALTER TABLE public."Sys_UserRole"
+                    ADD CONSTRAINT "FK_Sys_UserRole_TenantUser"
+                    FOREIGN KEY ("TenantId", "UserId") REFERENCES public."Sys_Users" ("TenantId", "Id")
+                    ON UPDATE NO ACTION ON DELETE NO ACTION
+                    DEFERRABLE INITIALLY DEFERRED NOT VALID;
+                """);
+            await historicalLoad.CommitAsync();
         }
         await using var tx = await db.Database.BeginTransactionAsync();
         var writer = new IdentitySnapshotWriter(db, runtime);
@@ -238,8 +254,8 @@ public sealed class CrmIdentityConsistencyPostgreSqlTests(TenantManagementPostgr
         var deptData = await Snapshot<DepartmentIdentityData>(db, id, $"department:{dept.Id:D}");
         Assert.False(deptData.Enabled); Assert.Null(deptData.ParentId); Assert.Equal($"/{dept.Id:D}/", deptData.Path);
         Assert.True((await Snapshot<UserIdentityData>(db, foreign, $"user:{user.Id:D}")).Enabled);
-        await AssertMessages(id, $"user:{user.Id:D}", [1]);
-        await AssertMessages(id, $"department:{dept.Id:D}", [1]);
+        await AssertMessages(id, $"user:{user.Id:D}", [1], database);
+        await AssertMessages(id, $"department:{dept.Id:D}", [1], database);
     }
 
     [CurrentPermissionPostgresFact]
@@ -276,10 +292,11 @@ public sealed class CrmIdentityConsistencyPostgreSqlTests(TenantManagementPostgr
         => JsonSerializer.Deserialize<T>((await db.CrmIdentitySnapshots.AsNoTracking()
             .SingleAsync(x => x.TenantId == tenant && x.AggregateId == aggregate)).PayloadJson, IdentityEventContracts.Json)!;
 
-    private async Task AssertMessages(Guid tenant, string aggregate, int[] versions)
+    private async Task AssertMessages(Guid tenant, string aggregate, int[] versions,
+        string database = TenantManagementPostgresFixture.Database)
     {
-        await using var db = server.Context(new TenantContext { CurrentTenantId = tenant });
-        await using var priority = server.PriorityContext();
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        await using var priority = server.PriorityContext(database);
         var messages = (await db.Set<Cp6OutboxMessage>().Where(x => x.TenantId == tenant && x.AggregateId == aggregate).ToArrayAsync())
             .Concat(await priority.Set<Cp6OutboxMessage>().Where(x => x.TenantId == tenant && x.AggregateId == aggregate).ToArrayAsync())
             .OrderBy(x => x.AggregateVersion).ToArray();
