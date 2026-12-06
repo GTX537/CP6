@@ -58,5 +58,6 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Services/Erp/BusinessPartnerUnicode15.txt" LogicalName="CP6.BusinessPartner.Unicode15.txt" />
+    <EmbeddedResource Include="Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json" LogicalName="CP6.IdentityDirectoryCoreCatalogV1.json" />
   </ItemGroup>
 </Project>

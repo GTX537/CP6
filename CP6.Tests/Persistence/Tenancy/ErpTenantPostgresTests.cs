@@ -33,7 +33,8 @@ public sealed class ErpTenantPostgresFixture : IAsyncLifetime
         {
             await using var connection = await Server.OpenOwnerAsync(searchPath: "public");
             await using var context = Context(connection);
-            await context.Database.MigrateAsync();
+            var scripts = new TenantProvisioningMigrations(connection);
+            await TenantStoragePostgresFixture.Sql(connection, scripts.ErpBaseline);
             Model = context.Model;
             // Each anomaly is exercised against the untouched actual baseline and rolled back.
             // None may be silently adopted, even if a later GRANT would otherwise hide it.
@@ -60,6 +61,8 @@ public sealed class ErpTenantPostgresFixture : IAsyncLifetime
             {
                 await ErpTenantRowSecurityV1.InstallAsync(connection, transaction,
                     [new(TenantStorageContext.A, "tenant_a"), new(TenantStorageContext.B, "tenant_b")]);
+                await TenantStoragePostgresFixture.Sql(connection, "SET LOCAL search_path = pg_catalog");
+                await TenantStorageProvisioner.ApplyAndProtectErpExtensionsAsync(connection, transaction, scripts);
                 await transaction.CommitAsync();
             }
             foreach (var tenant in new[] { TenantStorageContext.A, TenantStorageContext.B })

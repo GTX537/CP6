@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
@@ -184,12 +183,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command = SourceCommand(runtime.Options.SourceBindings[h.Tenant], "模拟普通账号取版");
         var bytes = await SourceOwner(h.Db, runtime, h).PublishAsync(h.Tenant, command, SourceSession(h));
         await using var owner = new NpgsqlConnection(h.Db.Database.GetConnectionString()); await owner.OpenAsync();
-        var catalogSql = (string)typeof(IdentityDirectoryCoreCatalogV1).GetField("FingerprintSql", BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
         await using (var tx = await owner.BeginTransactionAsync())
         {
-            await using (var path = new NpgsqlCommand("SET LOCAL search_path=pg_catalog", owner, tx)) await path.ExecuteNonQueryAsync();
-            await using var observed = new NpgsqlCommand(catalogSql, owner, tx);
-            output.WriteLine("SOURCE_CORE_CATALOG=" + await observed.ExecuteScalarAsync());
+            var observed = await IdentityDirectoryCoreCatalogV1.CheckAsync(owner, tx, default);
+            output.WriteLine(observed.Difference ?? $"Core 逐对象审查目录匹配：{observed.Complete}");
             await tx.RollbackAsync();
         }
         var role = "source_" + h.Tenant.ToString("N"); var password = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
