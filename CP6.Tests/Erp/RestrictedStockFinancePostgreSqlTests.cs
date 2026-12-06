@@ -199,7 +199,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task W642_restricted_stock_upgrades_exact_old_layout_idempotently()
     {
-        await using var h = await Seed();
+        // 旧布局安装需要独立测试库，避免复用其他用例已安装的菜单和原生布局。
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
         var connection = h.Db.Database.GetConnectionString()!;
         await using var control = await OpenRestrictedStockFinanceConnection(connection);
         var setup = await InstallRestrictedStockFixture(h, control, upgrade: true);
