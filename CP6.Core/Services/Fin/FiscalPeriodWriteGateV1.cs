@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Entity.DomainModels.Fin;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +18,8 @@ internal static class FiscalPeriodWriteGateV1
         CloseDepreciation,
         CloseFxOriginal,
         CloseFxMirror,
+        LegacyBankStatementCreation,
+        LegacyJournalDraftSubmission,
         LegacyYearClose,
         LegacyYearReopen,
         LegacySubcontractCostDate,
@@ -52,15 +56,7 @@ internal static class FiscalPeriodWriteGateV1
             return await db.FiscalPeriods.AsNoTracking().SingleOrDefaultAsync(row =>
                 row.PeriodStart <= day && day <= row.PeriodEnd);
 
-        RequireTransaction(db);
-        // 期间列是不带时区的业务日。用 date 参数避免 PostgreSQL 按连接时区换日。
-        var businessDate = DateOnly.FromDateTime(day);
-        var rows = await db.FiscalPeriods.FromSqlInterpolated($"""
-            SELECT * FROM public."Fin_FiscalPeriod"
-            WHERE "TenantId" = {db.CurrentTenantId} AND "PeriodStart" <= {businessDate} AND "PeriodEnd" >= {businessDate}
-            FOR SHARE
-            """).AsNoTracking().ToListAsync();
-        return rows.SingleOrDefault();
+        return (await LockRowsAsync(db, day, [])).SingleOrDefault();
     }
 
     internal static async Task<FiscalPeriod?> ForIdAsync(CP6Context db, Guid id)
@@ -68,13 +64,7 @@ internal static class FiscalPeriodWriteGateV1
         if (!db.Database.IsNpgsql())
             return await db.FiscalPeriods.AsNoTracking().SingleOrDefaultAsync(row => row.Id == id);
 
-        RequireTransaction(db);
-        var rows = await db.FiscalPeriods.FromSqlInterpolated($"""
-            SELECT * FROM public."Fin_FiscalPeriod"
-            WHERE "TenantId" = {db.CurrentTenantId} AND "Id" = {id}
-            FOR SHARE
-            """).AsNoTracking().ToListAsync();
-        return rows.SingleOrDefault();
+        return (await LockRowsAsync(db, null, [id])).SingleOrDefault();
     }
 
     internal static async Task<FinResult> CheckDateAsync(CP6Context db, DateTime date, Purpose purpose = Purpose.Ordinary) =>
@@ -87,14 +77,7 @@ internal static class FiscalPeriodWriteGateV1
             return await db.FiscalPeriods.AsNoTracking().Where(row => row.Id == id
                 || row.PeriodStart <= day && day <= row.PeriodEnd).ToListAsync();
 
-        RequireTransaction(db);
-        var businessDate = DateOnly.FromDateTime(day);
-        return await db.FiscalPeriods.FromSqlInterpolated($"""
-            SELECT * FROM public."Fin_FiscalPeriod"
-            WHERE "TenantId" = {db.CurrentTenantId}
-              AND ("Id" = {id} OR ("PeriodStart" <= {businessDate} AND "PeriodEnd" >= {businessDate}))
-            ORDER BY "PeriodStart", "Id" FOR SHARE
-            """).AsNoTracking().ToListAsync();
+        return await LockRowsAsync(db, day, [id]);
     }
 
     internal static async Task<List<FiscalPeriod>> ForControlAsync(CP6Context db, Guid[] ids)
@@ -103,12 +86,7 @@ internal static class FiscalPeriodWriteGateV1
             return await db.FiscalPeriods.Where(row => ids.Contains(row.Id)).OrderBy(row => row.PeriodStart)
                 .ThenBy(row => row.Id).ToListAsync();
 
-        RequireTransaction(db);
-        var locked = await db.FiscalPeriods.FromSqlInterpolated($"""
-            SELECT * FROM public."Fin_FiscalPeriod"
-            WHERE "TenantId" = {db.CurrentTenantId} AND "Id" = ANY ({ids})
-            ORDER BY "PeriodStart", "Id" FOR UPDATE
-            """).AsNoTracking().ToListAsync();
+        var locked = await LockRowsAsync(db, null, ids, exclusive: true);
 
         // 读取已锁定的当前值。之前在同一 DbContext 跟踪的期间可能来自锁前快照。
         foreach (var row in locked)
@@ -124,6 +102,61 @@ internal static class FiscalPeriodWriteGateV1
         return locked.Select(row => db.FiscalPeriods.Local.Single(existing => existing.Id == row.Id)).ToList();
     }
 
+    private static async Task<List<FiscalPeriod>> LockRowsAsync(CP6Context db, DateTime? date, Guid[] ids,
+        bool exclusive = false)
+    {
+        RequireTransaction(db);
+
+        // 只在实际取锁成功后由本门登记。SET LOCAL 与行锁同属 PostgreSQL 事务，
+        // 回滚到保存点会同时撤销之后取得的锁和登记，提交或回滚后均不跨事务保留。
+        var registered = await db.Database.SqlQueryRaw<string>("""
+            SELECT coalesce(pg_catalog.current_setting('cp6.fiscal_period_locks_v1', true), '') AS "Value"
+            """).SingleAsync();
+        var modes = registered.Length == 0
+            ? new Dictionary<Guid, bool>()
+            : JsonSerializer.Deserialize<Dictionary<Guid, bool>>(registered)!;
+        var held = modes.Where(pair => !exclusive || pair.Value).Select(pair => pair.Key).ToArray();
+
+        List<FiscalPeriod> retained = [];
+        if (held.Length > 0)
+        {
+            // 已持锁只免去取锁 SQL，仍读取当前期间状态和日期范围。
+            var current = await QueryRowsAsync(db, date, ids, [], "");
+            retained = current.Where(row => held.Contains(row.Id)).ToList();
+            if (retained.Count == current.Count) return retained;
+        }
+
+        var acquired = await QueryRowsAsync(db, date, ids, held, exclusive ? " FOR UPDATE" : " FOR SHARE");
+        if (acquired.Count > 0)
+        {
+            foreach (var row in acquired)
+                modes[row.Id] = exclusive;
+            var updated = JsonSerializer.Serialize(modes);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT pg_catalog.set_config('cp6.fiscal_period_locks_v1', {updated}, true)
+                """);
+        }
+
+        return retained.Concat(acquired).OrderBy(row => row.PeriodStart).ThenBy(row => row.Id).ToList();
+    }
+
+    private static Task<List<FiscalPeriod>> QueryRowsAsync(CP6Context db, DateTime? date, Guid[] ids,
+        Guid[] excluded, string lockClause)
+    {
+        // 期间列是不带时区的业务日。用 date 参数避免 PostgreSQL 按连接时区换日。
+        var businessDate = DateOnly.FromDateTime(date.GetValueOrDefault());
+        FormattableString query = $"""
+            SELECT * FROM public."Fin_FiscalPeriod"
+            WHERE "TenantId" = {db.CurrentTenantId}
+              AND ("Id" = ANY ({ids}) OR ({date.HasValue} AND "PeriodStart" <= {businessDate} AND "PeriodEnd" >= {businessDate}))
+              AND NOT ("Id" = ANY ({excluded}))
+            ORDER BY "PeriodStart", "Id"
+            """;
+        // 后缀仅来自本门固定的共享、排他、无行锁三种分支。
+        return db.FiscalPeriods.FromSqlInterpolated(FormattableStringFactory.Create(
+            query.Format + lockClause, query.GetArguments())).AsNoTracking().ToListAsync();
+    }
+
     internal static FinResult Check(FiscalPeriod? period, DateTime? date = null, Purpose purpose = Purpose.Ordinary)
     {
         if (purpose == Purpose.LegacyCostSettlementWithoutVoucher)
@@ -134,6 +167,7 @@ internal static class FiscalPeriodWriteGateV1
 
         return (purpose, period.Status) switch
         {
+            (Purpose.LegacyBankStatementCreation or Purpose.LegacyJournalDraftSubmission, _) => FinResult.Pass(),
             (Purpose.Ordinary or Purpose.CloseFxMirror or Purpose.LegacySubcontractCostDate or Purpose.LegacyCostSettlementDate
                 or Purpose.LegacyShipmentConfirmationDate or Purpose.LegacyCreditMemoRevenue,
                 PeriodStatus.Open) => FinResult.Pass(),

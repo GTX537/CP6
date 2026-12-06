@@ -203,14 +203,9 @@ public class YearCloseTests
             Source = VoucherSource.Manual,
             Lines = { new JournalLine { AccountId = cash, Debit = 10m }, new JournalLine { AccountId = bank, Credit = 10m } },
         };
-        // 模拟历史遗留的待复核原件，验证年锁仍给出原拒绝码。
-        e.PeriodId = (await Periods(db).ResolveAsync(e.VoucherDate))!.Id;
-        e.Id = Guid.NewGuid();
-        e.Status = JournalStatus.PendingReview;
-        e.MakerId = "u1";
-        db.JournalEntries.Add(e);
-        await db.SaveChangesAsync();
-        var r = await svc.PostAsync(e.Id, "u2");
+        var id = await svc.CreateDraftAsync(e, "u1");
+        await svc.SubmitForReviewAsync(id);
+        var r = await svc.PostAsync(id, "u2");
         Assert.False(r.Ok);
         Assert.Equal("E-FIN-404", r.Code);
     }

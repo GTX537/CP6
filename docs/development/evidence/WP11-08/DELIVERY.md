@@ -171,3 +171,74 @@ R5 所列 13 个旧差分失败用例已全部通过。历史 `final-repair` 的
 R5 会话首个计时为 2026-12-06 07:39:18 UTC，单次定向测试于 07:42:20–07:57:16 UTC 执行，61 项全通过、零失败、零跳过，测试进程退出码 0。受测树 `5729113d1ba5caaf658be49bfd77377c447b8636`；与待交付树相比只有本报告不同。TRX 原件 `D:/CP6-test-artifacts/WP11-08/exec-20261206T052057Z/r5-targeted.trx`，SHA-256 `6e70facac78e39bbefa5f8b9ae83a490e73b034c88322b1cacd003c3197a246a`。筛选器、逐项合并和五处源码校验分别见 `r5-targeted-filter.json`、`r5-merged-summary.json`、`r5-source-review.json`。本次自有后台驱动和数据库均已退出，55471–55479 无监听。
 
 R5 提交前远端主线已前进至 `a288e15e030bf09074e21ed3e16202d07bf947ca`（#1380，MAIN-HEALTH-02）。相对 `99bafc85` 的 11 个新增变更文件与本卡 82 个候选文件无路径重叠；这些变更涉及租户开通和身份目录，R5 受测树不含它们，集成后的兼容性未验证。按 R5 禁止变基及重跑其他组的要求，本次仍在 `95ad28950` 之上提交，交总控在后续集成时核定。
+## R6 期间锁、已结期入口与测试夹具
+
+R6 自 2026-12-06 08:37:34 UTC 起计，停模线为 10:07:34 UTC。DEV-2 继续登记为 `CP6:WP11-08`。本地候选 `ba9fc51a138203e3c82294bf8b3a413f29a8657a` 合入已核实的 `origin/main@02ce56efd8560600ff9523478e898d195a101411`，合并提交 `4bcd5b220d84032aa2abc6b1a29919dc1835cf9e`，树 `655c4868539b5de48ab8fb37f0ad0f79c3183763`。两侧变更路径无重叠，合并无冲突。R1 的 C26 缺期零写、R2 的兼容用途、R3／R4 的期间读权和 R5 的五处差分继续按本报告对应章节验收。
+
+| 总控阻塞 | R6 处理与证据 |
+| --- | --- |
+| 同事务重复请求期间行锁 | `FiscalPeriodWriteGateV1.cs:105` 在 PostgreSQL 成功持有行锁后才登记期间 ID 和锁模式。登记用 `set_config(..., true)`，由数据库随保存点回滚或事务结束撤销。日期与 ID 路径共用登记。重复进入时读取当前行，只有待锁行才发出行锁 SQL。排他锁满足共享读取。控制入口先取排他锁，已查调用方没有从共享升为排他的路径。 [PostgreSQL SET](https://www.postgresql.org/docs/18/sql-set.html) · [PostgreSQL 行锁](https://www.postgresql.org/docs/18/explicit-locking.html) |
+| 已结期的银行与 GL 旧入口 | `BankStatementService.cs:86` 以 `LegacyBankStatementCreation` 核存在期间，按主线接受活动账户上一期一会话的请求。 `JournalEntryService.cs:48`、`:86` 以 `LegacyJournalDraftSubmission` 保留草稿和提交。 `:105`、`:107` 先核 Maker/Checker 再检查普通期间状态，月锁仍为 `E-FIN-112`，年锁仍为 `E-FIN-404`。两个具名用途限这些入口。 [主线银行](https://github.com/GTX537/CP6/blob/02ce56efd8560600ff9523478e898d195a101411/CP6.Core/Services/Fin/BankStatementService.cs#L79-L96) · [主线 GL](https://github.com/GTX537/CP6/blob/02ce56efd8560600ff9523478e898d195a101411/CP6.Core/Services/Fin/JournalEntryService.cs#L44-L87) |
+| 撤回越界夹具 | 下表两条用例恢复原产品创建和提交步骤，保留批准期间准备入口和既有断言。 |
+
+WP11-39 的 `GlAccountScopeGateV1.cs:27` 提供已持共享或排他锁可复用的模式先例。这里的期间行锁使用事务局部登记，读取时仍受原租户及期间谓词约束。登记与行锁的保存点生命周期由 PostgreSQL 保证，无进程内持锁缓存、无 `pg_locks` 推断。需要更强模式时，先前的共享锁不构成排他准入。
+
+### 调用方锁核对
+
+| 调用方 | R6 前是否重复取同一期 | R6 处理 |
+| --- | --- | --- |
+| 银行单边凭证 | 是。`BankReconService.cs:385` 先按会话 ID 与流水日期取锁，`:402` 转 GL 再按流水日取锁 | GL 复用同一期；跨期时两个目标仍各持一次 |
+| 银行会话创建、导入、行编辑、匹配、锁与解锁 | 无前置期间门后再调 GL。`BankStatementService.cs:86`、`:214`，`BankReconService.cs:584`，`BankReconService.AutoMatchPostgreSql.cs:34` | 按实际会话期取门，独立业务事务分别持锁 |
+| 独立汇兑重估 | 是。`FxRevaluationService.cs:39` 按本期 ID 后，`:45` 再按同期期末日过 GL；`:46` 镜像使用次期 | 本期复用；次期独立持锁 |
+| 应收、红字与出货应收 | 是。`ArInvoiceService.cs:145`、`:159`、`:175`、`:190` 的旧来源准入、收入腿、成本腿和来源收尾可落同一期。冲销 `:410`、`:415`、`:419` 同理 | 各腿继续独立做业务检查。带签名 Owner 的外层事务内按行复用。兼容路径原先分开的事务分别持锁 |
+| 应付与采购来源 | 是。`ApInvoiceService.cs:102` 的草稿门与 `:168`、`:173` 的 GL／状态在同一外层事务时重复，独立创建和提交各有事务 | 准入复用，不合并原事务边界 |
+| 收付款与 AP／AR 核销 | 是，存在过账腿或冲销腿时。`PaymentService.cs:66`、`:71`、`:100`、`:110`、`:115`，`ReceiptService.cs:66`、`:71`、`:100`、`:110`、`:115`，`ApSettlementService.cs:103`、`:131`，`ArSettlementService.cs:103`、`:131` | 同期复用。无凭证腿时仍在原来源状态前单次核定；撤销涉及不同实际期间时分别持锁 |
+| 库存财务 | 单个凭证腿无独立期间前置门。`StockFinBridge.StockMoveOwner.cs:87`、`:97`、`:153` 经原业务日和自动凭证入门；多腿同一事务可能再次进入 | 同期复用。Owner 回滚到保存点后释放在其后所取的锁，再入时重新取锁 |
+| 出货财务 | 是。签名 Owner 以 `FinBridgeHook.ShipmentOwner.cs:75`、`:135` 调用应收，内部可先持草稿期再进入收入、成本和来源收尾。 `:86` 是失败保存点 | 同事务同期复用；回滚后的再次调用重新按实际期间取锁。旧出货独立事务边界保留 |
+| MES 完工与成本结转 | 是。 `FinBridgeHook.MesCompletionOwner.cs:40` 进入原成本服务，`CostSettleService.cs:77` 的先行期间门与 `:136`、`:152`、`:179` 的 GL 腿同日 | 同期复用。零成本具名路径仍无 GL，保存点规则同上 |
+| OA 回调 | 单次回调无前置期间锁后再取的路径。`JournalApprovalCallback.cs:42` 调原 GL 过账；回调保留制单与过账检查 | 继续由 GL 持门；同一外层事务已锁的期间可以复用 |
+| 资产折旧、处置和折旧 worker | 部分重复。`AssetDepreciationService.cs:178` 至 `:208`，`:239` 至 `:250`，`AssetDisposalService.cs:143` 至 `:166`。折旧 worker 的期间候选读取后进入 `RunAsync`，该候选读取不带行锁 | 同期 GL 复用。月结具名折旧效果使用已锁期间。worker 继续在原外层事务控制提交 |
+| 关账及年度入口 | 原具名调用已经传递已锁期间。 `PeriodCloseService.cs:86`、`:121`、`:137`、`:164`、`:468` | 月结和年结控制继续按原顺序取排他锁。镜像在原路径取次期共享锁；后续已持排他期可复用 |
+| 自动凭证、外注、事件重试与业务种子 | 单个自动凭证入口通常只入 GL 门。 `AutoVoucherEngine.cs:105` 和 `FinCostServiceAdapter.cs:43`；`IntegrationEventRetryWorker.cs:138` 分派各原桥接入口。权限与菜单种子没有期间业务写入 | 不另外取锁。多个实际业务效果共享外层事务时由 GL／原业务门按期间复用，重试新事务重新取锁 |
+
+### 夹具撤回清单
+
+| 用例 | 撤回内容 | 主线步骤 |
+| --- | --- | --- |
+| `PeriodCloseServiceTests.Close_ThenPostToClosedPeriod_Blocked` | 删除直接写 `PendingReview` 凭证和手工指定期间、制单人 | `PeriodCloseServiceTests.cs:137` 调 `CreateDraftAsync`，`:138` 调 `SubmitForReviewAsync`，随后复核月结期仍拒绝过账 |
+| `YearCloseTests.YearClosed_ManualPost_BlockedWithYearLockCode` | 删除直接写 `PendingReview` 凭证和手工指定期间、制单人 | `YearCloseTests.cs:206` 调 `CreateDraftAsync`，`:207` 调 `SubmitForReviewAsync`，随后复核年结期仍拒绝过账 |
+
+按原 `fixture-preparation.json` 核对 42 文件、228 个方法。逐文件及方法记录见执行目录 `r6-fixture-audit.json`，原差异行见 `fixture-diff-redacted.txt`。其余夹具输入差异限于通过 `SimulatedFiscalCalendar.PrepareAsync` 预建已批准期间，包含按实际落期补齐和预设原期间状态。R1 月结等待点与缺期验收、R5 五处差分为既有裁定。前文 R1 小节所述直接准备历史待复核凭证的做法由 R6 撤回。
+
+### R6 兼容用途剩余出口
+
+| 旧用途 | 兼容边界与剩余工作 | 原 AC 和归属 |
+| --- | --- | --- |
+| `LegacyBankStatementCreation` | 仅创建会话时核已存在期间，后续实际写入仍经普通期间门。正式会话与义务模型采用为 **UNPROVEN** | C16、C25，`WP11-08 → WP11-11` |
+| `LegacyJournalDraftSubmission` | 仅非已过账凭证的创建和提交。最终过账依普通门拒绝已结期；正式锁期用途和调整采用为 **UNPROVEN** | C12、C25、C27，`WP11-08 → WP11-14`，正式锁期用途沿 `WP11-56 → WP11-57` |
+
+
+### R6 定向验证口径
+
+执行原件位于 `D:/CP6-test-artifacts/WP11-08/exec-r6-20261206T083734Z`。PostgreSQL 55471，恢复端口 55472，HTTP 由 `CP6_TEST_OWNED_HTTP_PORTS=55474-55479` 分配。驱动使用每次新建的 `permission-consumption-r6-` 目录及单 MSBuild 节点，原件保存编译／测试退出码、监听记录和唯一 TRX。
+
+首个编译命令已生成产品程序集，在编译新测试时因 `MemoryDistributedCacheOptions` 缺命名空间退出。修正引用后使用已生成的产品程序集继续编译测试项目，单次运行 `r6.filter.txt`。受测源树 `a2d25016ba5cb1e3964b1017cb76c74cfbfd9ace`，编译及续跑过程分别见 `r6-build-attempt.done.json` 与 `r6-test.started.json`。
+
+本次运行首错为 `FiscalPeriodWriteGateV1.cs:112` 的 `System.FormatException`。EF Core 对读取登记的原始 SQL 执行字符串格式化时将空 JSON 字面量解析为占位符，尚未发出期间行锁 SQL。工作树已改为空字符串缺省值，并在应用侧构造空字典。 `r6-sql-format-check.json` 复现原格式异常及修正后的格式化结果。该检查只验证格式解析。受测树之后的产品差异限于此修正，按 R6 单次验证范围保留失败 TRX，修正后的 PostgreSQL 行锁计数、保存点、并发及旧入口结果尚未验证。
+
+定向筛选纳入银行对账和建会话、GL、独立 FX、月／年结、期间、新增探针、原 R5 PGT017 消费者、权限反射及种子。OrderPriceCorrection 慢用例在 R5 白名单之外未跑。依赖动态 HTTP 宿主的 W636 中继及其它需要端口 0 的宿主未跑，原因是席位并行。W620 硬编码监听超过卡定范围。前端复用 `coord-verify-20261206T080739Z` 的 9 项 Vitest、类型检查和构建，R6 的前端路径与独立复核时相同。
+
+执行初期源码回读中，一处夹具构造调用内的模拟口令字面量未被屏蔽。后续改为排除含凭据字段整行。按 R4 继续适用的凭据裁定，本轮记为未交付。工作分支和证据保留，由总控处置。
+
+| R6 单次定向 | 通过 | 失败 | 跳过 |
+| --- | ---: | ---: | ---: |
+| 财务服务 | 97 | 0 | 0 |
+| 权限反射与路由 | 78 | 0 | 0 |
+| 种子 | 61 | 0 | 0 |
+| 既有 PGT017 期间及 R5 消费者 | 3 | 58 | 0 |
+| 新增 PostgreSQL 探针 | 0 | 4 | 0 |
+| 合计 | 239 | 62 | 0 |
+
+定向脚本从 08:54:14 至 09:03:40 UTC，退出码 1。 `r6.trx` SHA-256 为 `1a91cb017071c16167414087e9944ae8264bf2cdf6e05eeb15e6bfd4050bd9fd`，证据见 `r6-trx-summary.json`。其中 56 项含 SQL 格式解析首错，5 项记录 HTTP 500，另有 1 项 AR 创建／暂停用例达到 15 秒 HTTP 超时。两条撤回夹具用例各 PASS，实际走原产品创建和提交，到过账分别得到原月锁和年锁错误码。四项新 PostgreSQL 探针均在 SQL 格式解析阶段失败，未取得行锁次数或提交顺序的数据库证据。
+
+实际观察到 127.0.0.1:55471 的隔离 PostgreSQL 与 127.0.0.1:55474 的 HTTP。驱动和端口观察均已退出，55471–55479 已无监听。保存验证和脚本原件，DEV-2 继续占用。

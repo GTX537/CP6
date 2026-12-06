@@ -84,12 +84,13 @@ public class BankStatementService : IBankStatementService
         var acct = await _db.BankAccounts.FirstOrDefaultAsync(x => x.Id == dto.BankAccountId && x.IsActive);
         if (acct == null) return FinResult.Fail("E-A4-MATCH-004");
         var period = await FiscalPeriodWriteGateV1.ForIdAsync(_db, dto.FiscalPeriodId);
-        if (period == null || !FiscalPeriodWriteGateV1.Check(period).Ok) return FinResult.Fail("E-A4-RECON-002");
+        if (!FiscalPeriodWriteGateV1.Check(period, purpose: FiscalPeriodWriteGateV1.Purpose.LegacyBankStatementCreation).Ok)
+            return FinResult.Fail("E-A4-RECON-002");
         // 每账户每期一个会话（DB 唯一索引兜底，先内存查）
         if (await _db.BankStatements.AnyAsync(x => x.BankAccountId == dto.BankAccountId && x.FiscalPeriodId == dto.FiscalPeriodId))
             return FinResult.Fail("E-A4-MATCH-004");
         dto.Id = dto.Id == Guid.Empty ? Guid.NewGuid() : dto.Id;
-        dto.No = await _seq.NextAsync("BKR", period.PeriodStart);
+        dto.No = await _seq.NextAsync("BKR", period!.PeriodStart);
         dto.CurrencyCd = acct.CurrencyCd;
         dto.PeriodStart = period.PeriodStart; dto.PeriodEnd = period.PeriodEnd;
         dto.Status = BankStatementStatus.Open;

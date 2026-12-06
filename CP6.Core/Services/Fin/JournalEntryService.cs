@@ -46,7 +46,8 @@ public class JournalEntryService : IJournalEntryService
         var result = await FiscalPeriodWriteGateV1.InTransactionAsync(_db, async () =>
         {
             var period = await FiscalPeriodWriteGateV1.ForDateAsync(_db, entry.VoucherDate);
-            var admission = FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate);
+            var admission = FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate,
+                FiscalPeriodWriteGateV1.Purpose.LegacyJournalDraftSubmission);
             if (!admission.Ok) return admission;
             await SaveDraftAsync(entry, makerId, makerUserId, period!.Id);
             return FinResult.Pass();
@@ -82,7 +83,7 @@ public class JournalEntryService : IJournalEntryService
         var e = await GetAsync(entryId);
         if (e == null) return FinResult.Fail("E-FIN-130");
         if (e.Status != JournalStatus.Draft) return FinResult.Fail("E-FIN-114");
-        var admission = await CheckExistingPeriodAsync(e);
+        var admission = await CheckExistingPeriodAsync(e, FiscalPeriodWriteGateV1.Purpose.LegacyJournalDraftSubmission);
         if (!admission.Ok) return admission;
 
         var v = await ValidateAsync(e);
@@ -268,10 +269,11 @@ public class JournalEntryService : IJournalEntryService
         return FinResult.Pass();
     }
 
-    private async Task<FinResult> CheckExistingPeriodAsync(JournalEntry entry)
+    private async Task<FinResult> CheckExistingPeriodAsync(JournalEntry entry,
+        FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary)
     {
         var period = await FiscalPeriodWriteGateV1.ForIdAsync(_db, entry.PeriodId);
-        return period is null ? FinResult.Fail("E-FIN-112") : FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate);
+        return period is null ? FinResult.Fail("E-FIN-112") : FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate, purpose);
     }
 
     /// <summary>给分录补行号并挂上头 Id。</summary>
