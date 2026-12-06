@@ -5,7 +5,6 @@ using CP6.Entity.DomainModels.Wf;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace CP6.Tests;
 
@@ -20,9 +19,7 @@ namespace CP6.Tests;
 ///
 /// 测试基座说明（诚实声明，非伪造）：
 ///  · InMemory provider 不支持并发令牌，永不抛 <see cref="DbUpdateConcurrencyException"/> → 无法验本任务。
-///  · CP6Context 含 <c>nvarchar(max)</c> 列，SQLite <c>EnsureCreated</c> 撞 <c>near "max"</c>（A3/A4/A5 同记录）。
-///    本测试改用 <c>GenerateCreateScript()</c> 生成 SQLite DDL → 将 <c>n?varchar(max)</c> 就地替换为 <c>TEXT</c>
-///    → 执行建全表，绕开该限制（已验证可建库）。
+///  · 共享建库辅助只在此 SQLite 夹具中适配模型的列类型、排序规则和 RowVersion 触发器。
 ///  · SQLite 无原生 rowversion，<c>[Timestamp]</c> 列默认不会逐次变更。故用一只 <c>AFTER UPDATE</c> 触发器
 ///    把 RowVersion 刷成 <c>randomblob(8)</c>，并在测试用子类上 <c>HasTrigger</c> 声明该表带触发器
 ///    （令 EF Core 8 SQLite 关闭 RETURNING、改用 SELECT 读回触发器写后的新值），使并发令牌在本基座真正生效。
@@ -49,31 +46,8 @@ public class FlowConcurrencyTests
     private static SqliteCP6Context Ctx(SqliteConnection c) => new(Opts(c));
     private static FlowEngine Engine(CP6Context db) => new(db, new ApproverResolver(db));
 
-    private static void Exec(SqliteConnection c, string sql)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
-    }
-
-    /// <summary>建库：EnsureCreated 在 nvarchar(max) 上失败，故生成 SQLite DDL → 替换坏类型 → 执行；
-    /// 再建 AFTER UPDATE 触发器逐次刷新 RowVersion。返回一只保持打开的共享 :memory: 连接。</summary>
     private static SqliteConnection NewSqliteWithSchema()
-    {
-        var conn = new SqliteConnection("DataSource=:memory:");
-        conn.Open();
-        using (var setup = Ctx(conn))
-        {
-            var script = Regex.Replace(setup.Database.GenerateCreateScript(),
-                                       "n?varchar\\(max\\)", "TEXT", RegexOptions.IgnoreCase);
-            Exec(conn, script);
-        }
-        // SQLite 无原生 rowversion：触发器把 RowVersion 刷成随机 8 字节（recursive_triggers 默认 OFF → 不自递归）
-        Exec(conn,
-            "CREATE TRIGGER trg_Wf_FlowInstance_RowVersion AFTER UPDATE ON \"Wf_FlowInstance\" " +
-            "BEGIN UPDATE \"Wf_FlowInstance\" SET \"RowVersion\" = randomblob(8) WHERE \"Id\" = NEW.\"Id\"; END;");
-        return conn;
-    }
+        => WorkflowSqliteSchema.Open(Ctx, "Wf_FlowInstance");
 
     // start → split → (a:approval, b:approval) → join → end（同 ParallelGatewayTests 的分叉形）
     private static FlowSchema ForkSchema(Guid ua, Guid ub) => new()

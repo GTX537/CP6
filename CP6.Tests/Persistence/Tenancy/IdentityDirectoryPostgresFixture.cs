@@ -77,6 +77,8 @@ public class IdentityDirectoryPostgresFixture : IAsyncLifetime
             foreach (var anomaly in CheckV1Preconditions ? new[]
             {
                 "GRANT SELECT ON public.\"Sys_Users\" TO directory_a",
+                "GRANT SELECT ON public.\"Sys_Users\" TO pg_read_all_data",
+                "GRANT SELECT ON cp6_main_owner_v1.pr_heads TO pg_read_all_data WITH GRANT OPTION",
                 "GRANT SELECT (\"PayloadJson\") ON crm_identity.\"Snapshot\" TO PUBLIC",
                 "GRANT TEMP ON DATABASE tenant_management_component TO directory_a",
                 "GRANT pg_read_all_data TO directory_a",

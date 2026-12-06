@@ -3,7 +3,7 @@ using Npgsql;
 
 namespace CP6.Core.Persistence.Tenancy;
 
-/// <summary>Explicit provisioning of one supported messaging profile; never called by application startup.</summary>
+/// <summary>受支持消息布局的显式开通与升级控制。</summary>
 internal sealed class TenantStorageProvisioner
 {
     // A distinct database-local lock serializes first install before the directory exists.
@@ -17,57 +17,19 @@ internal sealed class TenantStorageProvisioner
         request.Validate();
         try
         {
-            var settings = new NpgsqlConnectionStringBuilder(connection.ConnectionString);
-            if (settings.Host != request.Host || settings.Port != request.Port || settings.Database != request.Database
-                || settings.Username == request.RuntimeLogin || settings.SearchPath != "pg_catalog"
-                || settings.Enlist || settings.IncludeErrorDetail || !string.IsNullOrWhiteSpace(settings.Options))
-                throw new TenantProvisioningException("connection-rejected");
-            if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync(ct);
-            var scripts = new TenantProvisioningMigrations(connection);
-            var canonical = request.Canonical(scripts.Hash);
+            var target = request.Target;
+            var scripts = await OpenTargetAsync(connection, target, request.RuntimeLogin, ct);
             await using var tx = await connection.BeginTransactionAsync(ct);
             async Task<int> Execute(string sql) => await Sql(connection, tx, sql, ct);
-            await Execute("SET LOCAL search_path = pg_catalog; SET LOCAL lock_timeout = '15s'; SET LOCAL statement_timeout = '60s'");
-            await Execute($"SELECT pg_catalog.pg_advisory_xact_lock({ProvisioningLock},1)");
-            await using (var identity = new NpgsqlCommand("""
-                SELECT current_database()=@db AND (SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())=@oid
-                  AND (SELECT system_identifier::text FROM pg_catalog.pg_control_system())=@system
-                  AND current_user=session_user AND (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user)
-                  AND (SELECT datdba=current_user::regrole FROM pg_catalog.pg_database WHERE datname=current_database())
-                """, connection, tx))
-            {
-                identity.Parameters.AddWithValue("db",request.Database); identity.Parameters.AddWithValue("oid",NpgsqlTypes.NpgsqlDbType.Oid,request.DatabaseOid);
-                identity.Parameters.AddWithValue("system",request.SystemIdentifier);
-                if (await identity.ExecuteScalarAsync(ct) is not true) throw new TenantProvisioningException("target-identity-rejected");
-            }
-            var exists = await Scalar(connection,tx,"SELECT EXISTS(SELECT FROM pg_catalog.pg_namespace WHERE nspname='cp6_provisioning_v1')",ct) is true;
+            await LockTargetAsync(connection, tx, target, ct);
+            var exists = await InstallationExistsAsync(connection, tx, ct);
             var results = new List<TenantProvisioningResult>();
+            var baselineVersion = TenantProvisioningMigrations.ProductVersion;
             if (exists)
             {
-                await ValidateLedgerRoot(connection,tx,ct);
-                await Execute($"SELECT pg_catalog.pg_advisory_xact_lock({TenantLoginDirectoryV1.DirectoryLockNamespace},1); LOCK TABLE cp6_tenancy_v1.login_tenant IN ACCESS EXCLUSIVE MODE");
-                string seal;
-                await using (var state = new NpgsqlCommand("SELECT fingerprint FROM cp6_provisioning_v1.installation WHERE singleton",connection,tx))
-                    seal = await state.ExecuteScalarAsync(ct) as string ?? throw new TenantProvisioningException("incomplete-layout");
-                if (seal != await TenantProvisioningCatalog.HashAsync(connection,tx,ct))
-                    throw new TenantProvisioningException("layout-drift");
-                await using (var command = new NpgsqlCommand("SELECT canonical,result FROM cp6_provisioning_v1.operations ORDER BY operation_id",connection,tx))
-                await using (var rows = await command.ExecuteReaderAsync(ct))
-                    while (await rows.ReadAsync(ct))
-                    {
-                        var savedResult = JsonSerializer.Deserialize<TenantProvisioningResult>(rows.GetString(1))
-                            ?? throw new TenantProvisioningException("incomplete-layout");
-                        if (savedResult.Database != request.Database || savedResult.DatabaseOid != request.DatabaseOid
-                            || savedResult.SystemIdentifier != request.SystemIdentifier || savedResult.Profile != request.Profile
-                            || savedResult.Migration != TenantMessagingProfile.CombinedMigrationVersion || savedResult.Scripts != scripts.Hash)
-                            throw new TenantProvisioningException("version-rejected");
-                        if (savedResult.OperationId == request.OperationId && rows.GetString(0) != canonical)
-                            throw new TenantProvisioningException("operation-conflict");
-                        results.Add(savedResult);
-                    }
-                if (results.Count == 0) throw new TenantProvisioningException("incomplete-layout");
-                await TenantLoginDirectoryV1.ValidateAsync(connection,tx,results.Select(r => new TenantLoginV1(r.TenantId,r.RuntimeLogin)).ToArray(),ct);
-                await ValidateHistory(connection,tx,results,ct);
+                var (saved, history, version) = await ReadInstallationAsync(connection, tx, target, scripts, request, ct);
+                results = saved;
+                baselineVersion = version;
                 var previous = results.SingleOrDefault(r => r.OperationId == request.OperationId);
                 if (previous is not null)
                 {
@@ -76,6 +38,8 @@ internal sealed class TenantStorageProvisioner
                 }
                 if (results.Any(r => r.TenantId == request.TenantId || r.RuntimeLogin == request.RuntimeLogin))
                     throw new TenantProvisioningException("mapping-conflict");
+                if (history.Length != TenantProvisioningMigrations.ErpManifest.Count)
+                    throw new TenantProvisioningException("layout-upgrade-required");
             }
             else
             {
@@ -87,12 +51,15 @@ internal sealed class TenantStorageProvisioner
             if (!exists)
             {
                 await Execute("SET LOCAL search_path = public");
-                await Execute(scripts.Erp);
+                await Execute(scripts.ErpBaseline);
                 await ErpTenantRowSecurityV1.InstallAsync(connection,tx,[binding],ct);
-                await Execute(scripts.Identity);
+                await Execute(scripts.IdentityBaseline);
                 await IdentityTenantRowSecurityV1.InstallAsync(connection,tx,[binding],true,ct);
                 await Execute("SET LOCAL search_path = pg_catalog");
                 await Execute(LedgerSql);
+                // 空库按当前清单首次开通。已有共享布局仅接受独立的显式升级。
+                await Execute(scripts.ErpExtensions);
+                await Execute(ProtectErpExtensionObjectsSql);
             }
             else
             {
@@ -116,12 +83,12 @@ internal sealed class TenantStorageProvisioner
             }
             await using (var save = new NpgsqlCommand("INSERT INTO cp6_provisioning_v1.operations VALUES (@operation,@canonical,@result)",connection,tx))
             {
-                save.Parameters.AddWithValue("operation",request.OperationId); save.Parameters.AddWithValue("canonical",canonical);
+                save.Parameters.AddWithValue("operation",request.OperationId); save.Parameters.AddWithValue("canonical",request.Canonical(scripts.Hash));
                 save.Parameters.AddWithValue("result",json); await save.ExecuteNonQueryAsync(ct);
             }
             results.Add(result);
             await TenantLoginDirectoryV1.ValidateAsync(connection,tx,results.Select(r => new TenantLoginV1(r.TenantId,r.RuntimeLogin)).ToArray(),ct);
-            await ValidateHistory(connection,tx,results,ct);
+            await ValidateHistoryAsync(connection, tx, results, baselineVersion, extensionsInstalled: true, "history-rejected", ct);
             await using (var save = new NpgsqlCommand("INSERT INTO cp6_provisioning_v1.installation VALUES (true,@hash) ON CONFLICT (singleton) DO UPDATE SET fingerprint=excluded.fingerprint",connection,tx))
             {
                 save.Parameters.AddWithValue("hash",await TenantProvisioningCatalog.HashAsync(connection,tx,ct));
@@ -136,6 +103,147 @@ internal sealed class TenantStorageProvisioner
         catch (PostgresException error) { throw new TenantProvisioningException("database-" + error.SqlState + "-retry-same-operation"); }
         catch (OperationCanceledException) { throw new TenantProvisioningException("interrupted-retry-same-operation"); }
         catch { throw new TenantProvisioningException("execution-uncertain-retry-same-operation"); }
+    }
+
+    internal async Task<TenantErpLayoutUpgradeResult> UpgradeSharedErpLayoutAsync(TenantProvisioningTarget target,
+        NpgsqlConnection connection, CancellationToken ct = default)
+    {
+        target.Validate();
+        try
+        {
+            var scripts = await OpenTargetAsync(connection, target, runtimeLogin: null, ct);
+            await using var tx = await connection.BeginTransactionAsync(ct);
+            await LockTargetAsync(connection, tx, target, ct);
+            if (!await InstallationExistsAsync(connection, tx, ct))
+                throw new TenantProvisioningException("unknown-layout");
+
+            var (results, before, baselineVersion) = await ReadInstallationAsync(connection, tx, target, scripts, request: null, ct);
+            if (before.Length == TenantProvisioningMigrations.ErpManifest.Count)
+            {
+                await tx.CommitAsync(ct);
+                return UpgradeResult(target, applied: false, before, before);
+            }
+
+            await Sql(connection, tx, scripts.ErpExtensions, ct);
+            await Sql(connection, tx, ProtectErpExtensionObjectsSql, ct);
+            var after = await ValidateHistoryAsync(connection, tx, results, baselineVersion,
+                extensionsInstalled: true, "migration-version-rejected", ct);
+            var receipt = UpgradeResult(target, applied: true, before, after);
+
+            // 升级回执区分已显式前滚的旧库和仅有基线的旧库。回执列、封印、DDL 和历史随同一事务提交。
+            await Sql(connection, tx, "ALTER TABLE cp6_provisioning_v1.installation ADD COLUMN erp_layout_upgrade_v1 jsonb", ct);
+            await using var save = new NpgsqlCommand("""
+                UPDATE cp6_provisioning_v1.installation SET fingerprint=@seal, erp_layout_upgrade_v1=@receipt WHERE singleton
+                """, connection, tx);
+            save.Parameters.AddWithValue("seal", await TenantProvisioningCatalog.HashAsync(connection, tx, ct));
+            save.Parameters.AddWithValue("receipt", NpgsqlTypes.NpgsqlDbType.Jsonb, JsonSerializer.Serialize(receipt));
+            await save.ExecuteNonQueryAsync(ct);
+            await tx.CommitAsync(ct);
+            return receipt;
+        }
+        catch (TenantProvisioningException) { throw; }
+        catch (PostgresException error) { throw new TenantProvisioningException("database-" + error.SqlState + "-retry-same-operation"); }
+        catch (OperationCanceledException) { throw new TenantProvisioningException("interrupted-retry-same-operation"); }
+        catch (NpgsqlException) { throw new TenantProvisioningException("execution-uncertain-retry-same-operation"); }
+    }
+
+    private static TenantErpLayoutUpgradeResult UpgradeResult(TenantProvisioningTarget target, bool applied,
+        TenantProvisioningHistoryEntry[] before, TenantProvisioningHistoryEntry[] after)
+        => new(applied, target.Database, target.DatabaseOid, target.SystemIdentifier,
+            TenantProvisioningMigrations.ErpManifestSha256, before, after);
+
+    private static async Task<TenantProvisioningMigrations> OpenTargetAsync(NpgsqlConnection connection,
+        TenantProvisioningTarget target, string? runtimeLogin, CancellationToken ct)
+    {
+        var settings = new NpgsqlConnectionStringBuilder(connection.ConnectionString);
+        if (settings.Host != target.Host || settings.Port != target.Port || settings.Database != target.Database
+            || (runtimeLogin is not null && settings.Username == runtimeLogin) || settings.SearchPath != "pg_catalog"
+            || settings.Enlist || settings.IncludeErrorDetail || !string.IsNullOrWhiteSpace(settings.Options))
+            throw new TenantProvisioningException("connection-rejected");
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync(ct);
+        return new TenantProvisioningMigrations(connection);
+    }
+
+    private static async Task LockTargetAsync(NpgsqlConnection connection, NpgsqlTransaction tx,
+        TenantProvisioningTarget target, CancellationToken ct)
+    {
+        await Sql(connection, tx, "SET LOCAL search_path = pg_catalog; SET LOCAL lock_timeout = '15s'; SET LOCAL statement_timeout = '60s'", ct);
+        await Sql(connection, tx, $"SELECT pg_catalog.pg_advisory_xact_lock({ProvisioningLock},1)", ct);
+        await using var identity = new NpgsqlCommand("""
+            SELECT current_database()=@db AND (SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())=@oid
+              AND (SELECT system_identifier::text FROM pg_catalog.pg_control_system())=@system
+              AND current_user=session_user AND (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname=current_user)
+              AND (SELECT datdba=current_user::regrole FROM pg_catalog.pg_database WHERE datname=current_database())
+            """, connection, tx);
+        identity.Parameters.AddWithValue("db", target.Database);
+        identity.Parameters.AddWithValue("oid", NpgsqlTypes.NpgsqlDbType.Oid, target.DatabaseOid);
+        identity.Parameters.AddWithValue("system", target.SystemIdentifier);
+        if (await identity.ExecuteScalarAsync(ct) is not true)
+            throw new TenantProvisioningException("target-identity-rejected");
+    }
+
+    private static async Task<bool> InstallationExistsAsync(NpgsqlConnection c, NpgsqlTransaction tx, CancellationToken ct)
+        => await Scalar(c, tx, "SELECT EXISTS(SELECT FROM pg_catalog.pg_namespace WHERE nspname='cp6_provisioning_v1')", ct) is true;
+
+    private static async Task<(List<TenantProvisioningResult> Results, TenantProvisioningHistoryEntry[] History, string BaselineVersion)>
+        ReadInstallationAsync(NpgsqlConnection c, NpgsqlTransaction tx, TenantProvisioningTarget target,
+            TenantProvisioningMigrations scripts, TenantProvisioningRequest? request, CancellationToken ct)
+    {
+        await ValidateLedgerRoot(c, tx, ct);
+        await Sql(c, tx, $"SELECT pg_catalog.pg_advisory_xact_lock({TenantLoginDirectoryV1.DirectoryLockNamespace},1); LOCK TABLE cp6_tenancy_v1.login_tenant IN ACCESS EXCLUSIVE MODE", ct);
+        string seal;
+        string? receipt;
+        await using (var state = new NpgsqlCommand("""
+            SELECT fingerprint, NULLIF((to_jsonb(i)->'erp_layout_upgrade_v1')::text, 'null')
+            FROM cp6_provisioning_v1.installation i WHERE singleton
+            """, c, tx))
+        await using (var row = await state.ExecuteReaderAsync(ct))
+        {
+            if (!await row.ReadAsync(ct)) throw new TenantProvisioningException("incomplete-layout");
+            seal = row.GetString(0);
+            receipt = row.IsDBNull(1) ? null : row.GetString(1);
+        }
+        if (seal != await TenantProvisioningCatalog.HashAsync(c, tx, ct))
+            throw new TenantProvisioningException("layout-drift");
+
+        var results = new List<TenantProvisioningResult>();
+        string? legacyHash = null;
+        var hasCurrentResult = false;
+        await using (var command = new NpgsqlCommand("SELECT canonical,result FROM cp6_provisioning_v1.operations ORDER BY operation_id", c, tx))
+        await using (var rows = await command.ExecuteReaderAsync(ct))
+            while (await rows.ReadAsync(ct))
+            {
+                var saved = JsonSerializer.Deserialize<TenantProvisioningResult>(rows.GetString(1))
+                    ?? throw new TenantProvisioningException("incomplete-layout");
+                var legacy = TenantProvisioningMigrations.IsLegacyHash(saved.Scripts);
+                if (saved.Database != target.Database || saved.DatabaseOid != target.DatabaseOid
+                    || saved.SystemIdentifier != target.SystemIdentifier || saved.Profile != TenantMessagingProfile.CombinedModelVersion
+                    || saved.Migration != TenantMessagingProfile.CombinedMigrationVersion
+                    || (!legacy && saved.Scripts != scripts.Hash)
+                    || (legacy && legacyHash is not null && legacyHash != saved.Scripts))
+                    throw new TenantProvisioningException("version-rejected");
+                if (request is not null && saved.OperationId == request.OperationId && rows.GetString(0) != request.Canonical(saved.Scripts))
+                    throw new TenantProvisioningException("operation-conflict");
+                if (legacy)
+                    legacyHash = saved.Scripts;
+                else
+                    hasCurrentResult = true;
+                results.Add(saved);
+            }
+        if (results.Count == 0) throw new TenantProvisioningException("incomplete-layout");
+        await TenantLoginDirectoryV1.ValidateAsync(c, tx, results.Select(r => new TenantLoginV1(r.TenantId, r.RuntimeLogin)).ToArray(), ct);
+
+        var baselineVersion = legacyHash is not null ? TenantProvisioningMigrations.LegacyProductVersion : TenantProvisioningMigrations.ProductVersion;
+        var history = await ValidateHistoryAsync(c, tx, results, baselineVersion, hasCurrentResult || receipt is not null,
+            request is null ? "migration-version-rejected" : "history-rejected", ct);
+        if (receipt is not null)
+        {
+            using var stored = JsonDocument.Parse(receipt);
+            var expected = UpgradeResult(target, applied: true, history[..1], history);
+            if (legacyHash is null || !JsonElement.DeepEquals(stored.RootElement, JsonSerializer.SerializeToElement(expected)))
+                throw new TenantProvisioningException("migration-version-rejected");
+        }
+        return (results, history, baselineVersion);
     }
 
     private static async Task<uint> ValidateNewLogin(NpgsqlConnection c,NpgsqlTransaction tx,TenantProvisioningRequest request,CancellationToken ct)
@@ -178,22 +286,72 @@ internal sealed class TenantStorageProvisioner
         await Sql(c,tx,$"GRANT CONNECT ON DATABASE {Q(c.Database)} TO {role}; GRANT USAGE ON SCHEMA public,cp6_tenancy_v1 TO {role}; GRANT EXECUTE ON FUNCTION cp6_tenancy_v1.current_tenant_id(),public.cp6_cp936_length_v1(text) TO {role}",ct);
     }
 
-    private static async Task ValidateHistory(NpgsqlConnection c,NpgsqlTransaction tx,List<TenantProvisioningResult> results,CancellationToken ct)
+    private static async Task<TenantProvisioningHistoryEntry[]> ValidateHistoryAsync(NpgsqlConnection c, NpgsqlTransaction tx,
+        List<TenantProvisioningResult> results, string baselineVersion, bool extensionsInstalled, string sharedError, CancellationToken ct)
     {
-        foreach (var (table,version) in new[] { ("__EFMigrationsHistory_ErpIntegration",TenantProvisioningMigrations.ErpVersion),
-            ("__EFMigrationsHistory_IdentityPriority",TenantProvisioningMigrations.IdentityVersion) })
-        {
-            await using var command = new NpgsqlCommand($"SELECT count(*)=1 AND bool_and(\"MigrationId\"=@version AND \"ProductVersion\"='8.0.30') FROM public.{Q(table)}",c,tx);
-            command.Parameters.AddWithValue("version",version);
-            if (await command.ExecuteScalarAsync(ct) is not true) throw new TenantProvisioningException("history-rejected");
-        }
+        var erp = await ReadHistoryAsync(c, tx, "__EFMigrationsHistory_ErpIntegration", ct);
+        var identity = await ReadHistoryAsync(c, tx, "__EFMigrationsHistory_IdentityPriority", ct);
+        var erpManifest = TenantProvisioningMigrations.ErpManifest;
+        var expectedErp = erpManifest.Take(extensionsInstalled ? erpManifest.Count : 1)
+            .Select((entry, index) => new TenantProvisioningHistoryEntry(entry.Id,
+                index == 0 ? baselineVersion : TenantProvisioningMigrations.ProductVersion));
+        var expectedIdentity = new TenantProvisioningHistoryEntry(TenantProvisioningMigrations.IdentityManifest[0].Id, baselineVersion);
+        if (!erp.SequenceEqual(expectedErp) || identity.Length != 1 || identity[0] != expectedIdentity)
+            throw new TenantProvisioningException(sharedError);
+
         foreach (var result in results)
         {
             await using var command = new NpgsqlCommand($"SELECT count(*)=1 AND bool_and(operation_id=@operation AND result=@result) FROM {Q(result.Schema)}.initialization_history_v1",c,tx);
             command.Parameters.AddWithValue("operation",result.OperationId); command.Parameters.AddWithValue("result",JsonSerializer.Serialize(result));
             if (await command.ExecuteScalarAsync(ct) is not true) throw new TenantProvisioningException("history-rejected");
         }
+        return erp;
     }
+
+    private static async Task<TenantProvisioningHistoryEntry[]> ReadHistoryAsync(NpgsqlConnection c, NpgsqlTransaction tx,
+        string table, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand($"""
+            SELECT "MigrationId", "ProductVersion" FROM public.{Q(table)} ORDER BY "MigrationId" COLLATE "C"
+            """, c, tx);
+        await using var rows = await command.ExecuteReaderAsync(ct);
+        var history = new List<TenantProvisioningHistoryEntry>();
+        while (await rows.ReadAsync(ct))
+            history.Add(new TenantProvisioningHistoryEntry(rows.GetString(0), rows.GetString(1)));
+        return history.ToArray();
+    }
+
+    // 新表是 C03 对象资格和商业 Owner 的原账。消息运行登录的基础队列表权限
+    // 不派生出原账权限。函数只供原表触发器使用，剥离默认授权中的非 Owner 直授。
+    private const string ProtectErpExtensionObjectsSql = """
+        DO $cp6_extensions$
+        DECLARE
+            trigger_function oid := 'erp_integration.ic_preserve_original_v1()'::regprocedure;
+            recipient record;
+        BEGIN
+            REVOKE ALL ON FUNCTION erp_integration.ic_preserve_original_v1() FROM PUBLIC;
+            FOR recipient IN SELECT DISTINCT r.rolname FROM pg_catalog.pg_proc p
+                CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+                JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+                WHERE p.oid=trigger_function AND a.grantee<>p.proowner
+            LOOP
+                EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION erp_integration.ic_preserve_original_v1() FROM %I', recipient.rolname);
+            END LOOP;
+            IF (SELECT count(*) FROM pg_catalog.pg_class c
+                WHERE c.relnamespace='erp_integration'::regnamespace AND c.relkind='r'
+                  AND c.relname IN ('BusinessPartnerResultReadV1','ic_source_control_v1','ic_source_publication_v1',
+                                    'ic_grant_v1','ic_control_grant_v1','ic_execution_v1')
+                  AND c.relowner=current_user::regrole
+                  AND NOT EXISTS(SELECT FROM pg_catalog.aclexplode(c.relacl) a WHERE a.grantee<>c.relowner)
+                  AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute col
+                    CROSS JOIN LATERAL pg_catalog.aclexplode(col.attacl) a
+                    WHERE col.attrelid=c.oid AND a.grantee<>c.relowner))<>6
+            THEN
+                RAISE EXCEPTION '租户开通的 ERP 新对象授权偏离审查结果' USING ERRCODE='42501';
+            END IF;
+        END
+        $cp6_extensions$;
+        """;
 
     private static async Task ValidateLedgerRoot(NpgsqlConnection c,NpgsqlTransaction tx,CancellationToken ct)
     {

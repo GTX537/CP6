@@ -87,6 +87,16 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
         await using (var admin=await server.OpenOwnerAsync(database))
         {
             Assert.Equal(2L,await TenantStoragePostgresFixture.Scalar(admin,"SELECT count(*) FROM cp6_provisioning_v1.operations"));
+            Assert.Equal(new[]
+            {
+                "20261002151345_PostgreSqlErpIntegrationBaselineV1",
+                "20261118154500_BusinessPartnerResultReadV1",
+                "20261120081000_CommercialProtectionV1"
+            }, Assert.IsType<string[]>(await TenantStoragePostgresFixture.Scalar(admin, """
+                SELECT array_agg("MigrationId" ORDER BY "MigrationId" COLLATE "C")
+                FROM public."__EFMigrationsHistory_ErpIntegration"
+                """)));
+            await AssertReviewedErpPermissions(admin);
             foreach(var (tenant,role) in new[]{(TenantStorageContext.A,"tenant_a"),(TenantStorageContext.B,"tenant_b")})
                 await TenantStoragePostgresFixture.Sql(admin,$"INSERT INTO erp_integration.\"Aggregate\" (\"TenantId\",\"Kind\",\"AggregateId\",\"LastRequestVersion\",\"LastAggregateVersion\",\"LastResultVersion\") VALUES ('{tenant}',1,'{Guid.NewGuid()}',1,1,1)");
         }
@@ -119,6 +129,20 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
             Assert.Equal(0L,await TenantStoragePostgresFixture.Scalar(runtime,$"SELECT count(*) FROM crm_identity_priority.\"Cp6_OutboxMessage\" WHERE \"TenantId\"='{other}'"));
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,(await Assert.ThrowsAsync<PostgresException>(()=>InsertIdentity(runtime,other))).SqlState);
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege,(await Assert.ThrowsAsync<PostgresException>(()=>TenantStoragePostgresFixture.Sql(runtime,$"UPDATE crm_identity_priority.\"Cp6_OutboxMessage\" SET \"TenantId\"='{other}'"))).SqlState);
+            foreach (var table in ReviewedErpTables)
+            {
+                var identifier = "erp_integration." + TenantStorageProvisioner.Q(table);
+                foreach (var sql in new[]
+                {
+                    $"SELECT * FROM {identifier} WHERE tenant_id='{other}'",
+                    $"UPDATE {identifier} SET tenant_id=tenant_id WHERE tenant_id='{other}'",
+                    $"INSERT INTO {identifier} (tenant_id) VALUES ('{other}')"
+                })
+                {
+                    var denied = await Assert.ThrowsAsync<PostgresException>(() => TenantStoragePostgresFixture.Sql(runtime, sql));
+                    Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+                }
+            }
         }
         await using(var tenantA=await TenantStoragePostgresFixture.OpenRawAsync("tenant_a",server.PasswordA,database))
             Assert.Equal(0L,await TenantStoragePostgresFixture.Scalar(tenantA,$"SELECT count(*) FROM crm_identity_priority.\"Cp6_OutboxMessage\" WHERE \"TenantId\"='{TenantStorageContext.B}'"));
@@ -128,7 +152,7 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
             foreach(var (mutation,repair,expected) in new[]{
                 ("ALTER TABLE erp_integration.\"Aggregate\" DISABLE ROW LEVEL SECURITY","ALTER TABLE erp_integration.\"Aggregate\" ENABLE ROW LEVEL SECURITY","layout-drift"),
                 ("GRANT UPDATE ON cp6_tenancy_v1.login_tenant TO tenant_a","REVOKE UPDATE ON cp6_tenancy_v1.login_tenant FROM tenant_a","layout-drift"),
-                ("UPDATE public.\"__EFMigrationsHistory_ErpIntegration\" SET \"ProductVersion\"='bad'","UPDATE public.\"__EFMigrationsHistory_ErpIntegration\" SET \"ProductVersion\"='8.0.30'","history-rejected"),
+                ("UPDATE public.\"__EFMigrationsHistory_ErpIntegration\" SET \"ProductVersion\"='bad'",$"UPDATE public.\"__EFMigrationsHistory_ErpIntegration\" SET \"ProductVersion\"='{TenantProvisioningMigrations.ProductVersion}'","history-rejected"),
                 ($"UPDATE {first.Schema}.initialization_history_v1 SET result='bad'",$"UPDATE {first.Schema}.initialization_history_v1 SET result=(SELECT result FROM cp6_provisioning_v1.operations WHERE operation_id='{first.OperationId}')","history-rejected")})
             {
                 await TenantStoragePostgresFixture.Sql(admin,mutation);
@@ -151,6 +175,46 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
             Assert.NotEqual(0,denied.Code); Assert.DoesNotContain(server.ProvisioningAdminPassword,denied.Output+denied.Error);
             Assert.DoesNotContain("secret",denied.Output+denied.Error);
         }
+    }
+
+    private static readonly string[] ReviewedErpTables =
+    [
+        "BusinessPartnerResultReadV1", "ic_source_control_v1", "ic_source_publication_v1",
+        "ic_grant_v1", "ic_control_grant_v1", "ic_execution_v1"
+    ];
+
+    private static async Task AssertReviewedErpPermissions(NpgsqlConnection admin)
+    {
+        // 模拟只从组继承权限的主体，探针整体回滚以保留开通目录封印。
+        await using var tx = await admin.BeginTransactionAsync();
+        await using var grant = new NpgsqlCommand(
+            "CREATE ROLE provision_probe_member NOLOGIN; GRANT tenant_a TO provision_probe_member", admin, tx);
+        await grant.ExecuteNonQueryAsync();
+        await using var acl = new NpgsqlCommand("""
+            SELECT
+                (SELECT count(*) FROM pg_class c
+                 WHERE c.relnamespace='erp_integration'::regnamespace
+                   AND c.relkind='r' AND c.relname=ANY(@tables)
+                   AND c.relowner=current_user::regrole
+                   AND NOT EXISTS(SELECT FROM aclexplode(c.relacl) a WHERE a.grantee<>c.relowner)
+                   AND NOT has_table_privilege('provision_probe_member',c.oid,'SELECT,INSERT,UPDATE,DELETE'))=6
+                AND (SELECT count(*) FROM pg_trigger WHERE tgfoid='erp_integration.ic_preserve_original_v1()'::regprocedure
+                     AND tgenabled='O' AND NOT tgisinternal)=5
+                AND NOT EXISTS(SELECT FROM pg_proc p,
+                     LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                     WHERE p.oid='erp_integration.ic_preserve_original_v1()'::regprocedure AND a.grantee<>p.proowner)
+                AND NOT EXISTS(SELECT FROM pg_namespace n,LATERAL aclexplode(n.nspacl) a
+                     WHERE n.nspname IN ('public','erp_integration','crm_identity_priority',@schema)
+                       AND a.grantee IN (0,'provision_probe_member'::regrole))
+                AND NOT EXISTS(SELECT FROM pg_default_acl d,LATERAL aclexplode(d.defaclacl) a
+                     WHERE a.grantee IN (0,'provision_probe_member'::regrole))
+                AND has_schema_privilege('provision_probe_member','erp_integration','USAGE')
+                AND has_table_privilege('provision_probe_member','erp_integration."Cp6_OutboxMessage"','SELECT')
+            """, admin, tx);
+        acl.Parameters.AddWithValue("tables", ReviewedErpTables);
+        acl.Parameters.AddWithValue("schema", "t_" + TenantStorageContext.A.ToString("N"));
+        Assert.True(await acl.ExecuteScalarAsync() is true);
+        await tx.RollbackAsync();
     }
 
     private static async Task<(int Code,string Output,string Error)> Cli(string path,string[] args,string input)

@@ -51,6 +51,35 @@ public sealed class IdentityDirectoryInstallationPostgresTests(IdentityDirectory
         cancelled.Dispose();
         Assert.Equal("ABSENT", (await service.InspectAsync(owner, request)).Outcome);
         Assert.False(await Scalar<bool>(owner, "SELECT EXISTS(SELECT FROM pg_roles WHERE rolname='cp6_tenant_lookup_v1')"));
+
+        // 模拟迁移历史缺项并出现未批准的条目，验证真实 CLI 拒绝且报出具体差异。
+        const string changeHistory = """
+            UPDATE public."__EFMigrationsHistory" SET "MigrationId"='20990101000000_UnreviewedFixture'
+            WHERE "MigrationId"='20261205195000_EstimateFullDraftV2'
+            """;
+        try
+        {
+            await Sql(owner, changeHistory);
+            var rejected = await Cli("install-identity-directory-v2", input);
+            Assert.Equal(1, rejected.Exit);
+            Assert.Empty(rejected.Output);
+            using var error = JsonDocument.Parse(rejected.Error);
+            Assert.Equal("NOT_APPLIED", error.RootElement.GetProperty("Outcome").GetString());
+            Assert.Equal("execution-rejected", error.RootElement.GetProperty("Code").GetString());
+            var difference = error.RootElement.GetProperty("CoreMigrationDifference").GetString()!;
+            Assert.Contains("Core 迁移历史与已批准集合的差异", difference);
+            Assert.Contains("缺少 [\"20261205195000_EstimateFullDraftV2\"]", difference);
+            Assert.Contains("额外 [\"20990101000000_UnreviewedFixture\"]", difference);
+            Assert.Equal("ABSENT", (await service.InspectAsync(owner, request)).Outcome);
+        }
+        finally
+        {
+            await Sql(owner, """
+                UPDATE public."__EFMigrationsHistory" SET "MigrationId"='20261205195000_EstimateFullDraftV2'
+                WHERE "MigrationId"='20990101000000_UnreviewedFixture'
+                """);
+        }
+
         var installed = await Cli("install-identity-directory-v2", input);
         Assert.Equal(0, installed.Exit); Assert.Equal("", installed.Error);
         var receipt = JsonSerializer.Deserialize<IdentityDirectoryInstallationResultV2>(installed.Output)!;

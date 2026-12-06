@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Wf;
 using CP6.Entity.DomainModels.Wf;
@@ -9,8 +8,7 @@ namespace CP6.Tests;
 
 /// <summary>
 /// Wf 引擎测试基座（B-T1 抽出，与 <see cref="WfsInfraTestHarness"/> 并存，职责=Wf 引擎实例基座）。
-/// 复用 <c>FlowConcurrencyTests</c> 的 SQLite 建库口径：<c>GenerateCreateScript()</c> +
-/// <c>n?varchar(max)→TEXT</c> 替换 + <c>Wf_FlowInstance</c> 的 <c>[Timestamp] RowVersion</c> AFTER UPDATE 触发器
+/// 复用 SQLite 建库辅助，为 <c>Wf_FlowInstance</c> 安装 <c>RowVersion</c> 的 AFTER UPDATE 触发器。
 /// （EF Core 8 SQLite 需 <c>HasTrigger</c> 声明改用 SELECT 读回，令 RowVersion 并发令牌在此基座真正生效）。
 /// </summary>
 internal static class WfTestDb
@@ -33,25 +31,5 @@ internal static class WfTestDb
     public static FlowEngine Engine(CP6Context db) => new(db, new ApproverResolver(db));
 
     public static SqliteConnection NewSqliteWithSchema()
-    {
-        var conn = new SqliteConnection("DataSource=:memory:");
-        conn.Open();
-        using (var setup = Ctx(conn))
-        {
-            var script = Regex.Replace(setup.Database.GenerateCreateScript(),
-                                       "n?varchar\\(max\\)", "TEXT", RegexOptions.IgnoreCase);
-            Exec(conn, script);
-        }
-        Exec(conn,
-            "CREATE TRIGGER trg_Wf_FlowInstance_RowVersion AFTER UPDATE ON \"Wf_FlowInstance\" " +
-            "BEGIN UPDATE \"Wf_FlowInstance\" SET \"RowVersion\" = randomblob(8) WHERE \"Id\" = NEW.\"Id\"; END;");
-        return conn;
-    }
-
-    private static void Exec(SqliteConnection c, string sql)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
-    }
+        => WorkflowSqliteSchema.Open(Ctx, "Wf_FlowInstance");
 }
