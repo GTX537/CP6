@@ -5,7 +5,6 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Sys;
-using CP6.Core.Services.Mes;
 using CP6.Core.Utilities;
 using CP6.Entity;
 using CP6.Entity.DomainModels.Erp;
@@ -24,7 +23,7 @@ using Xunit.Abstractions;
 
 namespace CP6.Tests.DatabaseCompatibility;
 
-// MES retains its existing report scope; dashboard is tenant-scoped. These facts do not exercise HTTP authorization.
+// 验证 PostgreSQL 租户内的 MES 日界、精度和分组，以及租户仪表板的统计。
 [Collection(Wp5ReportsRelationalCollection.Name)]
 public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixture, ITestOutputHelper output)
 {
@@ -37,14 +36,16 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         await using var connection = fixture.CreateConnection();
         var day = await ReadDatabaseDayAsync(connection);
         var today = day.ToDateTime(TimeOnly.MinValue);
+        // PostgreSQL 的聚合只读取当前租户，第二批模拟事实也放在报表账号所属租户。
+        var secondReportTenant = owned.SecondMesReportTenant;
         var a = owned.WorkOrder(owned.A, 3, today.AddDays(-1));
-        var b = owned.WorkOrder(owned.B, 3, today.AddDays(1));
+        var b = owned.WorkOrder(secondReportTenant, 3, today.AddDays(1));
         await owned.SaveAsync(a, b,
             owned.WorkOrder(owned.A, 4, today.AddDays(-1), today),
-            owned.WorkOrder(owned.B, 6, today.AddDays(-1), today.AddDays(1)),
+            owned.WorkOrder(secondReportTenant, 6, today.AddDays(-1), today.AddDays(1)),
             owned.WorkOrder(owned.A, 4, today.AddDays(-1), today.AddSeconds(-1)),
-            owned.WorkOrder(owned.B, 1, today.AddDays(-1)),
-            owned.WorkOrder(owned.B, 9, today.AddDays(-1)),
+            owned.WorkOrder(secondReportTenant, 1, today.AddDays(-1)),
+            owned.WorkOrder(secondReportTenant, 9, today.AddDays(-1)),
             owned.WorkOrder(owned.A, 5, today.AddDays(-1)),
             owned.WorkOrder(owned.A, 3, today.AddDays(-1), deleted: true));
 
@@ -59,7 +60,8 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
             owned.Result(a, today.AddDays(-2).AddSeconds(-1), 88m, 88m),
             owned.Result(b, today.AddDays(1), 20m, 2m));
 
-        var service = new MesDashboardDapperService(connection);
+        await using var report = await MesReportTestScope.OpenAsync(fixture, connection, owned.A);
+        var service = report.Service;
         var summary = await service.GetSummaryAsync();
         Assert.Equal((2, 1, 3), (summary.InProgressCount, summary.CompletedCount, summary.DelayedCount));
         Assert.Equal((9899.50004000m, 100.49996000m, 1.00m),
@@ -75,7 +77,7 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
             (await db.ProductionResults.SingleAsync(x => x.Id == first.Id)).GoodQty = 90m;
             await db.SaveChangesAsync();
         }
-        await using (var db = fixture.CreateContext(owned.B))
+        await using (var db = fixture.CreateContext(secondReportTenant))
         {
             var row = await db.ProductionResults.SingleAsync(x => x.Id == second.Id);
             row.GoodQty = 8.995m;
@@ -85,7 +87,7 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         summary = await service.GetSummaryAsync();
         Assert.Equal((98.995m, 1.005m, 1.01m), (summary.TotalGoodQty, summary.TotalDefectQty, summary.DefectRate));
         Assert.Equal(day, await ReadDatabaseDayAsync(connection));
-        output.WriteLine("Native MES aggregates: two tenants; defect rates 1.00 and 1.01; inclusive lower/exclusive upper dates verified.");
+        output.WriteLine("模拟 MES 报表事实覆盖 1.00 和 1.01 不良率，以及左闭右开的数据库日界。");
     }
 
     [Wp5ReportsFact]
@@ -95,7 +97,7 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         await using var owned = new OwnedReportRows(fixture);
         await owned.InitializeAsync();
         var a = owned.WorkOrder(owned.A, 3);
-        var b = owned.WorkOrder(owned.B, 3);
+        var b = owned.WorkOrder(owned.SecondMesReportTenant, 3);
         await owned.SaveAsync(a, b);
         await owned.SaveAsync(
             owned.Process(b, "B", "Finish", 2),
@@ -107,7 +109,8 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
             owned.Process(a, "B", "Finish", 9),
             owned.Process(b, "A", "Cut", 0, deleted: true));
         await using var connection = fixture.CreateConnection();
-        var actual = await new MesDashboardDapperService(connection).GetProcessProgressAsync();
+        await using var report = await MesReportTestScope.OpenAsync(fixture, connection, owned.A);
+        var actual = await report.Service.GetProcessProgressAsync();
         Assert.Equal(new[] { "A", "A", "B" }, actual.Select(row => row.ProcessCd));
         // The original contract orders by code only; it does not promise an order between equal-code names.
         var groups = actual.ToDictionary(row => (row.ProcessCd, row.ProcessName!), row => (row.NotStarted, row.InProgress, row.Completed));
@@ -176,7 +179,8 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         await fixture.RequireEmptyReportTablesAsync();
         await using var connection = fixture.CreateConnection();
         var day = await ReadDatabaseDayAsync(connection);
-        var service = new MesDashboardDapperService(connection);
+        await using var report = await MesReportTestScope.OpenAsync(fixture, connection);
+        var service = report.Service;
         foreach (var days in new[] { -1, 0, 1, 366, 367 })
         {
             var rows = await service.GetDailyTrendAsync(days);
@@ -226,6 +230,7 @@ public sealed class ReportParityRelationalTests(Wp5ReportsRelationalFixture fixt
         private int sequence;
         public Guid A { get; } = Guid.NewGuid();
         public Guid B { get; } = Guid.NewGuid();
+        public Guid SecondMesReportTenant => fixture.Database.Provider == DatabaseProvider.PostgreSql ? A : B;
         public string Key(string kind) => kind + prefix + (++sequence).ToString("D3", CultureInfo.InvariantCulture);
 
         public async Task InitializeAsync()
