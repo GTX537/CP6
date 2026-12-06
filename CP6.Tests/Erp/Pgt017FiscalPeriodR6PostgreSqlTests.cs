@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -182,7 +183,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private sealed class R6PeriodLockCommands : DbCommandInterceptor
     {
-        internal sealed record LockCommand(DbTransaction Transaction, Guid[] Ids, DateOnly[] Dates);
+        internal sealed record LockCommand(IDbContextTransaction Transaction, Guid[] Ids, DateOnly[] Dates);
         internal List<LockCommand> Commands { get; } = [];
 
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
@@ -195,7 +196,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.NotNull(command.Transaction);
                 var values = command.Parameters.Cast<DbParameter>().Select(parameter => parameter.Value).ToArray();
                 var ids = values.OfType<Guid>().Concat(values.OfType<Guid[]>().SelectMany(ids => ids)).ToArray();
-                Commands.Add(new(command.Transaction!, ids, values.OfType<DateOnly>().ToArray()));
+                // Npgsql 可在同一连接上复用事务对象，按 EF Core 的事务实例记录本次取锁。
+                var transaction = eventData.Context!.Database.CurrentTransaction!;
+                Commands.Add(new(transaction, ids, values.OfType<DateOnly>().ToArray()));
             }
             return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
