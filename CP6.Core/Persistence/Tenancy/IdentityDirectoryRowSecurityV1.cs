@@ -48,7 +48,13 @@ internal static class IdentityDirectoryRowSecurityV1
                   AND a.grantee<>n.nspowner AND NOT (n.nspname='public' AND a.grantee=0 AND a.privilege_type='USAGE' AND NOT a.is_grantable))
               AND NOT EXISTS(SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace,
                 LATERAL pg_catalog.aclexplode(c.relacl) a
-                WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND a.grantee<>c.relowner)
+                WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND a.grantee<>c.relowner
+                  -- 采购申请迁移为内建全库读组写入了冗余 SELECT。目录登录禁止组成员资格，
+                  -- 完整目录仍只接受这些原表的只读直授，其他角色、对象和授权选项继续拒绝。
+                  AND NOT (@completeCoreLayout AND n.nspname='cp6_main_owner_v1' AND c.relkind='r'
+                    AND c.relname IN ('pr_installations','pr_heads','pr_revisions','pr_lines','pr_roots',
+                                      'pr_shares','pr_assignments','pr_slots','pr_claims','pr_outbox')
+                    AND a.grantee='pg_read_all_data'::regrole AND a.privilege_type='SELECT' AND NOT a.is_grantable))
               AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute col JOIN pg_catalog.pg_class c ON c.oid=col.attrelid
                 JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace,LATERAL pg_catalog.aclexplode(col.attacl) a
                 WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND a.grantee<>c.relowner)

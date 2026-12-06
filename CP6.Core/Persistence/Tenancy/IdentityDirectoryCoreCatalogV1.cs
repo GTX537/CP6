@@ -5,8 +5,9 @@ namespace CP6.Core.Persistence.Tenancy;
 /// <summary>Verified function and trigger catalog of the complete PostgreSQL Core migration layout.</summary>
 internal static class IdentityDirectoryCoreCatalogV1
 {
-    // PostgreSQL 18 已执行到 20261117110000_IdentitySourcePublicationV1；本卡实际迁移目录取值。
-    private const string Fingerprint = "a08eb44592c403335c7b76dfe19c4945ef3e40dc023bf663eb3abd14dabd1742";
+    // PostgreSQL 18 的完整迁移目录，分别截至身份来源发布和已审查的当前主线。
+    private const string IdentitySourceFingerprint = "a08eb44592c403335c7b76dfe19c4945ef3e40dc023bf663eb3abd14dabd1742";
+    private const string ReviewedCoreFingerprint = "8f7b4b72d64f82546580d1bd171a4abb570cb95d390af1661331955868ea22ac";
 
     internal static async Task<bool> MatchesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
     {
@@ -23,7 +24,7 @@ internal static class IdentityDirectoryCoreCatalogV1
         var observed = await fingerprint.ExecuteScalarAsync(ct).ConfigureAwait(false);
         setting.Parameters["path"].Value = originalSearchPath;
         await setting.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        return observed is string current && string.Equals(current, Fingerprint, StringComparison.Ordinal);
+        return observed is IdentitySourceFingerprint or ReviewedCoreFingerprint;
     }
 
     internal static async Task RevokePublicExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
