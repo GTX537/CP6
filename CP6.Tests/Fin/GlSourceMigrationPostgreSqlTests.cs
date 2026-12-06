@@ -1,4 +1,4 @@
-using System.Reflection;
+using System.Text.Json;
 using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Common;
 using CP6.Entity.DomainModels.Fin;
@@ -111,23 +111,37 @@ public sealed class GlSourceMigrationPostgreSqlTests(TenantManagementPostgresFix
     [CurrentPermissionPostgresFact]
     public async Task WP1114_core_catalog_projection_recovers_predecessor_fingerprint()
     {
-        var database = await server.CreateIsolatedDatabaseAsync();
+        const string predecessor = "20261206120000_ItemPlanningPolicyVersionsV1";
+        const string migration = "20261206140000_GlSourceApplicationV1";
+        const string journalSchema = "cp6_fin_journal_v1";
+        var database = await server.CreateIsolatedDatabaseAsync(predecessor);
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = Guid.NewGuid() });
         await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
-        var field = typeof(IdentityDirectoryCoreCatalogV1).GetField("FingerprintSql", BindingFlags.NonPublic | BindingFlags.Static);
-        var fingerprintSql = Assert.IsType<string>(field!.GetRawConstantValue());
-        var historicalProjection = fingerprintSql
-            .Replace("""FROM public."__EFMigrationsHistory")""",
-                """FROM public."__EFMigrationsHistory" WHERE "MigrationId"<>'20261206140000_GlSourceApplicationV1')""",
-                StringComparison.Ordinal)
-            .Replace("AND NOT t.tgisinternal", "AND NOT t.tgisinternal AND ns.nspname<>'cp6_fin_journal_v1'", StringComparison.Ordinal)
-            .Replace("WHERE n.nspname !~", "WHERE n.nspname<>'cp6_fin_journal_v1' AND n.nspname !~", StringComparison.Ordinal);
-        await using var full = new NpgsqlCommand(fingerprintSql, connection);
-        await using var prior = new NpgsqlCommand(historicalProjection, connection);
-        var current = Assert.IsType<string>(await full.ExecuteScalarAsync());
-        var projected = Assert.IsType<string>(await prior.ExecuteScalarAsync());
-        output.WriteLine($"GL 完整目录指纹 {current}；去除本卡对象后的目录指纹 {projected}");
-        Assert.Equal("38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4", projected);
-        await using var transaction = await connection.BeginTransactionAsync();
-        Assert.True(await IdentityDirectoryCoreCatalogV1.MatchesAsync(connection, transaction, default));
+        var (before, predecessorFingerprint) = await ReadCatalogAsync();
+        await db.Database.MigrateAsync();
+        var (after, currentFingerprint) = await ReadCatalogAsync();
+
+        var projected = JsonSerializer.SerializeToElement(new
+        {
+            migrations = after.GetProperty("migrations").EnumerateArray().Where(id => id.GetString() != migration),
+            functions = after.GetProperty("functions").EnumerateArray()
+                .Where(function => function.GetProperty("schema").GetString() != journalSchema),
+            triggers = after.GetProperty("triggers").EnumerateArray()
+                .Where(trigger => trigger.GetProperty("schema").GetString() != journalSchema
+                    && !(trigger.GetProperty("schema").GetString() == "public"
+                        && trigger.GetProperty("table").GetString() == "Fin_JournalEntry"
+                        && trigger.GetProperty("name").GetString() == "gl_native_journal_guard"))
+        });
+        Assert.Null(IdentityDirectoryCoreCatalogV1.DescribeDifference(before, projected));
+        Assert.Null(IdentityDirectoryCoreCatalogV1.DescribeDifference(IdentityDirectoryCoreCatalogV1.ReviewedCatalog, after));
+        output.WriteLine($"GL 迁移前目录摘要 {predecessorFingerprint}，迁移后目录摘要 {currentFingerprint}，两项目录比较均无差异。");
+        Assert.Equal("38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4", predecessorFingerprint);
+
+        async Task<(JsonElement Catalog, string? LegacyFingerprint)> ReadCatalogAsync()
+        {
+            await using var transaction = await connection.BeginTransactionAsync();
+            return await IdentityDirectoryCoreCatalogV1.ReadAsync(connection, transaction, default, measureLegacy: true)
+                ?? throw new InvalidOperationException("隔离库缺少 Core 迁移目录。");
+        }
     }
 }

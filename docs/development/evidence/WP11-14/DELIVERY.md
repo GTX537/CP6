@@ -209,3 +209,143 @@ PostgreSQL 用 55471，恢复夹具用 55472，独立租户连接夹具用 55473
 - `CP6.WebApi/Program.cs`
 - `CP6.WebApi/Seed/I18nFinScreenSeed.cs`
 - `docs/development/evidence/WP11-14/DELIVERY.md`
+
+## R1 · 合并 MAIN-HEALTH-05 并重新生成 Core 审查目录
+
+执行记录位于 `D:/CP6-test-artifacts/WP11-14/exec-20261206T165821Z/`。总控派工从 2026-12-06 16:58:21 UTC 起算，停模线为 18:28:21 UTC。DEV-2 以 `CP6-EXEC` 接续，WP02-10、WP02-13（含 WP02-13b）、WP11-04、WP11-08、WP11-10 均已交付。原任务定义中的封闭来源、完整计划和手工草稿合同与本报告原 AC 及下游边继续适用。
+
+`28cbc2996057747cb708e7f496e5474224863156` 的树为 `cda7142297a13d8d02b29f28979674a3bbadee45`。第一父提交为原候选 `f3e02dbc089a1009efe5193e7009210d5c991fa8`，第二父提交为已核实的远端主线 `2b3b1b4a6db1e00be7288ea16ec3eecd70ed5d1e`。合并只有 `IdentityDirectoryCoreCatalogV1.cs` 一处冲突，取主线文件，逐对象审查目录实现与主线 Git blob 相同。原候选的旧过渡批准常量在此合并中移除。
+
+### 审查目录增量与授权
+
+在新的隔离 PostgreSQL 18 上以端口 55471 设置 `CP6_CORE_REVIEW_OUTPUT`，执行 `IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations`。重放范围为打包的 Core 和 IdentityPriority 迁移。原有目录条目逐条相同，新增以下对象。
+
+| 类别 | 对象 |
+| --- | --- |
+| 迁移历史（324 → 325） | `20261206140000_GlSourceApplicationV1` |
+| 函数（722 → 723） | `cp6_fin_journal_v1.guard_legacy_journal()` |
+| 触发器（2343 → 2356） | `cp6_fin_journal_v1.allocations.immutable` |
+| 触发器 | `cp6_fin_journal_v1.commands.immutable` |
+| 触发器 | `cp6_fin_journal_v1.events.immutable` |
+| 触发器 | `cp6_fin_journal_v1.inbox.immutable` |
+| 触发器 | `cp6_fin_journal_v1.journal_revisions.immutable` |
+| 触发器 | `cp6_fin_journal_v1.legs.immutable` |
+| 触发器 | `cp6_fin_journal_v1.no_effect_receipts.immutable` |
+| 触发器 | `cp6_fin_journal_v1.plans.immutable` |
+| 触发器 | `cp6_fin_journal_v1.posted_legs.immutable` |
+| 触发器 | `cp6_fin_journal_v1.receipts.immutable` |
+| 触发器 | `cp6_fin_journal_v1.source_conflicts.immutable` |
+| 触发器 | `cp6_fin_journal_v1.source_outbox.immutable` |
+| 触发器 | `public.Fin_JournalEntry.gl_native_journal_guard` |
+
+十二个 `immutable` 均调用既有 `cp6_main_owner_v1.immutable()`，最后一项调用新函数。迁移第 151–157 行撤销 PUBLIC 的函数授权，并从 `aclexplode(proacl)` 逐角色撤销具名非 Owner 直授。生成目录按 `aclexplode(coalesce(proacl, acldefault('f', proowner)))` 记录非 Owner ACL，新函数的 `nonOwnerAcl` 为 `[]`，PUBLIC EXECUTE 与具名非 Owner 直授均为零。原件为 `catalog-equivalence.json`。
+
+`IdentityDirectoryDependenciesV1.json` 生成内容与主线 Git blob 字节相等，SHA-256 均为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。首次比较将 CRLF 的工作区检出文件与 LF 的生成文件直接比较，脚本停在写入目录前。换用主线 Git blob 复核后继续，生成器原件沿用同一次运行。生成后旧整库摘要为 `338df21b3a11afdfa45c05866f60973bd14e4572c4aadb4babf342ed9af499ce`，与原候选的实测批准值一致。
+
+### 测试断言对照
+
+| 检查 | 原取得方式 | R1 取得方式 |
+| --- | --- | --- |
+| 前序目录和投影 | 反射取得私有 SQL，从迁移后结果投影出前序旧摘要 | 在前序迁移的隔离库读取前序目录和旧摘要，应用 GL 迁移后再次通过 `ReadAsync(..., measureLegacy: true)` 读取。移除 GL 迁移记录、GL schema 的新对象及 `public.Fin_JournalEntry.gl_native_journal_guard` 后，要求与前序目录逐对象相等。保留前序批准摘要 `38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4`。 |
+| 迁移后准入 | 原 `MatchesAsync` 检查完整旧批准摘要 | `DescribeDifference(ReviewedCatalog, after)` 必须返回空，检查完整嵌入目录。 |
+| 原凭证与 ACL | 旧凭证摘要、PUBLIC 与成员直授、业务组读写和撤组失权 | `WP1114_forward_derives_original_acl_and_preserves_legacy_voucher` 的原件查询与断言逐字保留。 |
+
+全仓按指定掩码工具复查两个移除的私有名，源码搜索无命中。R1 相对合并提交的可执行差异集中在嵌入 JSON 与上述迁移测试。前端路径与原候选一致，沿用 `exec-20261206T135146Z/web-final.done.json` 的 Vitest、vue-tsc、Vite 构建结果。动态身份 HTTP 和端口 0 用例未跑，原因是席位并行。当前验证不含全量及其他 OrderPriceCorrection 慢用例。
+
+### R1 验证与固定主线对照
+
+候选常规受影响集 174 项。按用例名合入独立夹具补跑和一次 15 秒登录超时复测后，173 通过、1 失败、0 跳过。目录生成 1 项和 W642 三次单独列账。
+
+首次身份目录及 ERP 批次将不同测试集合放到了同一拥有者根目录，39 项被夹具初始化的目录防复用规则拦截，未进入用例主体。保留原 TRX，按测试类分配新根目录补齐这 39 项，全部通过。ErpTenantPostgresTests 10 项、IdentityTenantPostgresTests 原 5 项均通过。
+
+候选期间组初跑 39 通过、1 失败。后者在 Login 触发 15 秒超时，单独复测同名方法两个参数场景均通过。主线对照使用固定 Git 树 `ca91c359d8f3295c27f8f8edc04f1a1b963fc97f`。第一次 tar 解包返回非零，改用临时 Git 索引核对树并导出同一提交后运行，前序候选证据沿用。
+
+| 分组或证据 | 通过／失败／跳过 | 夹具初始化拒绝 | TRX SHA-256 |
+| --- | ---: | ---: | --- |
+| `baseline/control-1` | 2／0／0 | 0 | `e780e70ed19762e6fb5b92749b8dab2394828d52d26ccd8d400c0d25cd1b28b6` |
+| `baseline/control-2` | 1／0／0 | 0 | `ddc8be2d2a03e5868868e01a226d4f8cd0951241f5b0a222a86769974a0e7fe7` |
+| `baseline/w642-1` | 1／0／0 | 0 | `eaa3c8a0617d26332284f2458a325bf850ea992266833b971f116c19e34ca5f5` |
+| `baseline/w642-2` | 1／0／0 | 0 | `b8ed023d4554ac4ef846d08c4aee576df101ec6477ede4bf3b7e1b51e8d701af` |
+| `baseline/w642-3` | 0／1／0 | 0 | `b0944c772daaccd1c0f99c8fed5921b0833c2561af23d59de28b032e0c850482` |
+| `candidate/core-catalog` | 5／0／0 | 0 | `6f9a5f55815d060f4a256d578c11c1194e6f08626a4a4a2524e76e3445fb1de2` |
+| `candidate/erp-tenant` | 5／10／0 | 10 | `4e074e1d4e82663b0642efe8fcfe2bbc5e4f8a1a205523517217d4c62d746640` |
+| `candidate/fiscal-period` | 39／1／0 | 0 | `d53334194610abf68ba0f76a2af6e27b3e90a93f2e6639276f81cf80cdaedb8c` |
+| `candidate/fixture-1` | 11／0／0 | 0 | `0344e8a5c0c93a4d659f9dc7b6ebe5ad9857e954cc76841f4a0cdc88495320b9` |
+| `candidate/fixture-2` | 10／0／0 | 0 | `e14523b4ce0496c2093c1c0b2f144b5da8360cc5c20158279a9215008660d90d` |
+| `candidate/fixture-3` | 2／0／0 | 0 | `494cf78a4adbcb1dc9cfe6a95580d5ef413f687c61475cb45ac99fdae06802bd` |
+| `candidate/fixture-4` | 1／0／0 | 0 | `cd078b0a9870f18b55d7f8f5ef5076633ecd08da101dc3440178633ea19c4922` |
+| `candidate/fixture-5` | 1／0／0 | 0 | `6c94c0031bcb51d31f6fbd636d8fbe7dfada7ac622aebd96c5448d7f528ef06c` |
+| `candidate/fixture-6` | 5／0／0 | 0 | `ddc64a70d3931ed56d2c54e6b124952770dc22acd772276a2d191abddcfaedf0` |
+| `candidate/fixture-7` | 9／0／0 | 0 | `e4ce3775d5dcf701eb0df43ecb8fc1db56476e71b078c9568f37cdab8c37a883` |
+| `candidate/fixture-login-retry-1` | 2／0／0 | 0 | `04118bb6033e69f9c498e3e8aec6a5c1b9bd5825a9fd116e07fe9763886b291e` |
+| `candidate/generate` | 1／0／0 | 0 | `193033b9a8c0327c8c720fff657560b89ebf1c07d25893366d3bbcd7304b690f` |
+| `candidate/gl-migration` | 2／0／0 | 0 | `43f6e726cfdc45bc39cecb77d5cc031ec508d9a31a4c8cafb7d6fa45ba540c1f` |
+| `candidate/gl` | 9／0／0 | 0 | `d538908757ba30914f217256e74f1ffd7f8297220515fd25169d566f8dece47e` |
+| `candidate/identity-directory` | 25／29／0 | 29 | `f9cf598fcf38e68a3070ac1403525ccb42a4457827d0adb4a3a516bf402baeb3` |
+| `candidate/migrations` | 16／1／0 | 0 | `25cc7969150df3d3967e658c561efc0c6e104464161456656bca606abaaa8cb6` |
+| `candidate/permission-reflection` | 32／0／0 | 0 | `f191b77b9bfb81f7ac621dd314aa33cfc34130731475b2992beff395942b4585` |
+| `candidate/w642-1` | 0／1／0 | 0 | `13cba312d23a4defde4af0ff0034626afcd0e971646d0d4600679267ebc0b5dc` |
+| `candidate/w642-2` | 0／1／0 | 0 | `b0b5b0b38193a176af7b6ed1454b3c7c7cfb5850f7620faf4ddd114e17b4e86a` |
+| `candidate/w642-3` | 1／0／0 | 0 | `7a9297aec1abafe904e62a90d2ee6ee2774a44fb63a2ed7f40c5416a73178a88` |
+
+| 候选失败方法 | 候选首错 | 固定主线同名对照 |
+| --- | --- | --- |
+| `PGT017_fiscal_period_year_close_and_role_revocation_share_commit_order` | Login 的 HttpClient 超时 15 秒，候选单独复测 2 项通过。 | 2 通过、0 失败、0 跳过，`control-1`。 |
+| `ItemPlanningPolicy_forward_migration_preserves_originals_and_direct_role_acl_and_projects_old_fingerprint` | 在固定 WP06-01 迁移后，将该历史目录与已含 GL 迁移的完整 ReviewedCatalog 比较，ItemPlanningPolicyMigrationPostgreSqlTests.cs 第 67 行 Assert.Null 失败。 | 1 通过、0 失败、0 跳过，`control-2`。 |
+
+WP06-01 用例所在文件位于 R1 返工范围之外，保持主线版本。该用例的固定历史终点与全目录预期在合入后不一致，仍为交付阻塞。
+
+### W642 三次候选与三次固定主线对照
+
+| 分支 | 次序 | 结果 | 用例秒数 | 批次秒数 | 首错 |
+| --- | ---: | --- | ---: | ---: | --- |
+| 候选 | 1 | 失败 | 43.562 | 148.788 | 旧 API 登录超时 15 秒，第 210 行 |
+| 候选 | 2 | 失败 | 34.794 | 126.771 | 旧 API 登录超时 15 秒，第 210 行 |
+| 候选 | 3 | 通过 | 63.404 | 147.008 | — |
+| 固定主线 | 1 | 通过 | 41.697 | 94.552 | — |
+| 固定主线 | 2 | 通过 | 42.157 | 101.596 | — |
+| 固定主线 | 3 | 失败 | 39.025 | 115.954 | 旧 API 提交超时 15 秒，第 212 行 |
+
+W642 候选为 2/3 失败，固定主线为 1/3 失败。三次对照均使用相同端口配置、独立 PostgreSQL 根目录和同名过滤器。
+
+### 工作区、端口及原件
+
+主线快照、编译和隔离 PostgreSQL 数据放在本轮 work 目录内。监听抽样记录显示 PostgreSQL 使用 55471、55473，HTTP 使用 55474、55476，均在 DEV-2 端口段内。原件见 owned-listeners.json、closeout-listeners.json、baseline-listeners.json，VSTest 控制监听单独识别。常规 Actions、前端重跑、全量、动态 HTTP／端口 0 及其余 OrderPriceCorrection 未执行。
+
+相对主线的工作流相关路径无差异，本地 node scripts/check-workflows.mjs 退出码为 0。合并后 R1 增量为生成的审查目录 JSON、迁移测试适配和本段 DELIVERY。DEV-2 保留 CP6-EXEC 登记供总控复核，分支和提交留在本地。
+
+隔离作业清理原件为 cleanup.done.json，work 目录已删除。TRX、SHA-256 清单、目录对象核对及运行脚本保留。
+
+固定主线对照完成于 2026-12-06 18:15:11 UTC，清理启动于 18:16:06 UTC。两项均在 18:28:21 UTC 停模线前。
+
+### R1 自查表
+
+证据路径相对于本轮执行目录或仓库根目录，原业务验收与 E6 盘点详见本报告前文。
+
+| 项 | 证据或适用性 |
+| --- | --- |
+| A1 | `CP6.Tests/Erp/GlJournalNativeEntryPostgreSqlTests.cs:24` 的 `WP1114_actual_http_original_conflict_and_same_404_after_ledger_access_is_revoked` 核对存在但不可读与缺失的 404 同体，见 `trx/candidate/gl/tests.trx`。 |
+| A2 | `CP6.Core/Services/Fin/GlSourceApplication.cs:125` 的 `OpenLedger` 鉴别范围后进入原件恢复。同一 HTTP 用例验证原键、异包冲突与撤权。 |
+| A3 | `CP6.WebApi/Controllers/Fin/GlJournalControllerV1.cs:115` 及其专业入口沿用 Main 当前普通读权；同一 HTTP 用例覆盖撤账套权。 |
+| A4 | `CP6.Tests/Fin/GlJournalPermissionAttributeTests.cs:11` 按动词与模板校验新路由。六组反射原件见 `trx/candidate/permission-reflection/tests.trx`。 |
+| B1 | 迁移 `20261206140000_GlSourceApplicationV1.cs:126` 只检查 native 预留 ID。`WP1114_forward_derives_original_acl_and_preserves_legacy_voucher` 保留旧凭证摘要。 |
+| B2 | N/A，本轮无请求契约差异。原旧入口 `JournalEntryController.cs:53` 的 DTO 和绑定沿用。 |
+| B3 | `JournalEntryService.AutoPostAsync` 的未定义源拒绝对应原卡反验收，`WP1114_pending_receipt_can_validate_original_and_all_approved_zero_legs_have_no_accounting_effect` 保存原单号与未验证场景证据。 |
+| C1 | `GlSourceContractV1.cs:22` 及原 Vue 恢复规格以 UUID 值比较。合并前后 Vue 输入相同，其三项验证沿用既有结果。 |
+| C2 | `GlSourceContractV1.cs:143` 使用既有的小写 D 格式边界，见 `WP1114_closed_wire_rejects_unknown_events_duplicate_fields_and_non_exact_amounts`。 |
+| C3 | 同一用例含大写运输 UUID 负例，见 `trx/candidate/gl/tests.trx`。 |
+| D1 | 迁移第 151–157、177–185 行按函数与原表直接 ACL 派生，`catalog-equivalence.json` 记录函数 ACL。 |
+| D2 | 迁移第 158–165 行分别映射原业务操作、凭证、分录。`WP1114_forward_derives_original_acl_and_preserves_legacy_voucher` 验证政策读者不能读命令结果。 |
+| D3 | `GlSourceMigrationPostgreSqlTests.cs:71–96` 覆盖 PUBLIC 和成员零直授、合法成员和撤组，目录快照同时核验具名非 Owner 函数直授。 |
+| D4 | 迁移第 192–193 行只支持前滚。迁移测试第 49–55 行保留两次旧凭证摘要相等的断言，第 112 行起逐对象对比。 |
+| E1 | 沿用 `glJournalDraft.ts:85` 的原键、原正文及身份戳测试。证据为 `web-final.done.json` 与 `GlJournalDraftPanel.spec.ts` 的身份切换用例。 |
+| E2 | 沿用 `GlJournalDraftPanel.spec.ts` 的确认中止、同键重试及重试丢回包用例。 |
+| E3 | 沿用 `GlJournalDraftPanel.spec.ts` 的身份切换与原键回执匹配用例。 |
+| E4 | `glJournalDraft.ts:124` 及前文清空入口盘点，沿用面板组件换新、关闭、切页签、身份变化用例。 |
+| E5 | 沿用面板回滚与未知结果的 i18n 用例，见前文 E5。 |
+| E6 | `glJournalDraft.ts:53、67` 的自身属性、非空、有限数判定和前文缺字段盘点，`glJournalDraft.spec.ts` 覆盖两侧同缺与单侧缺。R1 前端无差异。 |
+| F1 | `GlSourceApplication.cs:23、193` 沿用外层事务。`WP1114_confirmed_abort_retries_and_lost_commit_recovers_the_original_native_draft` 验证外层回滚及原件恢复。 |
+| F2 | 同一用例注入 40001 和提交丢回包，见 `trx/candidate/gl/tests.trx`。 |
+| F3 | `WP1114_unresolved_plan_blocks_readiness_then_original_successful_leg_freezes_amount_and_policy` 验证缺腿卡住整计划。实际第二批财务采用属 WP11-16。 |
+| G1 | 前文原 AC 表及任务定义直接依赖仍覆盖 WP11-15、WP11-62、WP14-06、WP14-08、WP14-09，以及后续 WP11-16／17。 |
+| G2 | `GlJournalNativeEntryPostgreSqlTests.cs:78` 的真实财务科目 Owner、WebApi 与 PostgreSQL 联调用例在候选上通过。拟制专业源原件继续限于隔离测试。 |
