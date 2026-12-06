@@ -20,8 +20,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private async Task ChangedApplicationAuthority(string change)
     {
-        await using var h=await Seed();var f=await IterationDecisionSetup(h);
-        await EngineeringAction(h,"plm-engineering-iteration","review-delegate");
+        await using var h=await Seed();
+        // 模拟菜单动作应在冻结技术来源前登记。实际业务委派仍在送审之后办理。
+        var f=await IterationDecisionSetup(h,beforeCheck:()=>EngineeringAction(h,"plm-engineering-iteration","review-delegate"));
         var id=f.Source.Context.IterationId;var owner=IterationReviews(h,f.Source.Files);
         var issues=await owner.IssuesAsync(id);var issueId=Guid.NewGuid();
         await owner.IssueAsync(id,issues.Etag,new(Guid.NewGuid(),f.Submission,issueId,"CREATE",null,"Current round needs clarification",new("PROCESS",null,null),h.User,new(2026,11,3),null,"Blocking clarification"));

@@ -64,7 +64,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task IterationBusinessDelegation_new_actor_requires_explicit_application_authorization_and_keeps_receipt_chain()
     {
-        await using var h=await Seed();var f=await IterationDecisionSetup(h);await EngineeringAction(h,"plm-engineering-iteration","review-delegate");
+        await using var h=await Seed();
+        var f=await IterationDecisionSetup(h,beforeCheck:()=>EngineeringAction(h,"plm-engineering-iteration","review-delegate"));
         var id=f.Source.Context.IterationId;var owner=IterationReviews(h,f.Source.Files);
         var issues=await owner.IssuesAsync(id);var issueId=Guid.NewGuid();
         await owner.IssueAsync(id,issues.Etag,new(Guid.NewGuid(),f.Submission,issueId,"CREATE",null,"Clarify current round",new("PROCESS",null,null),h.User,new(2026,11,3),null,"Blocking clarification"));
