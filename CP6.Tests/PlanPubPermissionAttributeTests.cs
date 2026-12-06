@@ -33,7 +33,7 @@ public class PlanPubPermissionAttributeTests
         "plan-mrp:run", "plan-mrp:confirm", "plan-mrp:convert", "plan-mrp:ignore",
         "plan-item-policy:add", "plan-item-policy:delete",
         "pub-codegen:save", "pub-codegen:view",
-        "pub-seq:add", "pub-seq:edit", "pub-seq:delete",
+        "pub-seq:add", "pub-seq:edit", "pub-seq:delete", "pub-seq:query",
     };
 
     private static readonly HashSet<string> ComponentExemptions = new()
@@ -98,6 +98,17 @@ public class PlanPubPermissionAttributeTests
     [Fact]
     public void EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption()
     {
+        // 新命令和原件重读由文件 Owner 在事务内选择当前动作。
+        var fileCommands = OwnerPermissionRoutes.CheckedMethods(PlanPubControllers,
+        [
+            ("POST", "/api/file-content/owner-v1/drafts"),
+            ("POST", "/api/file-content/owner-v1/drafts/bind"),
+            ("POST", "/api/file-content/owner-v1/dispositions"),
+            ("POST", "/api/file-content/owner-v1/dispositions/{id:guid}/complete"),
+        ]);
+        // 编号规则预览在只读事务中检查 read 及请求的规则版本。
+        var rulePreviews = OwnerPermissionRoutes.CheckedMethods(PlanPubControllers,
+            [("POST", "/api/pub/seq/owner-v1/{ruleId:guid}/preview")]);
         var offenders = new List<string>();
         var boundaryHit = new HashSet<string>();
         var retiredHit = new HashSet<string>();
@@ -108,6 +119,11 @@ public class PlanPubPermissionAttributeTests
         {
             var key = Key(c, m);
             var perm = ReadPermission(m);
+            if (fileCommands.Contains(m) || rulePreviews.Contains(m))
+            {
+                Assert.DoesNotContain(key, ComponentExemptions);
+                continue;
+            }
 
             if (BoundaryGuardedActions.Contains(key) || RetiredActions.Contains(key))
             {
@@ -222,10 +238,15 @@ public class PlanPubPermissionAttributeTests
     [Fact]
     public void ReadPermissions_MatchCurrentDeclaredBindings()
     {
+        var catalog = OwnerPermissionRoutes.ReadActions(PlanPubControllers,
+            new() { ["/api/pub/seq/owner-v1"] = ("pub-seq", "query") });
+        var managedCatalog = typeof(SeqController).GetMethod(nameof(SeqController.ManagedCatalog))!;
+        Assert.Equal(("pub-seq", "query"), catalog[managedCatalog]);
         // GET 可合法要求 query/view；核对已采用映射，不禁止读取权限。
         var expected = new Dictionary<string, (string menu, string action)>
         {
             ["CodeGenController.Preview"] = ("pub-codegen", "view"),
+            ["SeqController.ManagedCatalog"] = ("pub-seq", "query"),
         };
         var actual = PlanPubControllers.SelectMany(c => ActionMethods(c)
             .Where(m => IsGet(m) && !IsMutating(m) && ReadPermission(m) != null)

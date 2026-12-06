@@ -17,7 +17,7 @@ public sealed class TenantIdentityDirectoryReaderPostgresTests(IdentityDirectory
         new("main", [model], new[] { A, B }.Select(tenant =>
             new TenantStorageBindingV1(tenant, "main", "db", TenantStorageBindingV1.SupportedLayout, model, revision, "v1",
                 tenant == A ? "principal-a" : "principal-b", domains ?? [], TenantStorageState.Ready, migration)),
-            [new("db", "127.0.0.1", 55435, TenantManagementPostgresFixture.Database, SslMode.Disable)],
+            [new("db", "127.0.0.1", CurrentPermissionPostgresFixture.Port, TenantManagementPostgresFixture.Database, SslMode.Disable)],
             [new("principal-a", "directory_a"), new("principal-b", "directory_b")]);
     private TenantConnectionManager Manager(TenantStorageContext context, TenantStorageCatalog? catalog = null) => new(
         "main", context.Accessor, catalog ?? Catalog(), new TenantStorageCredentials

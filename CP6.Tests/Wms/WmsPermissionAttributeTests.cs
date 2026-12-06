@@ -1,4 +1,5 @@
 using System.Reflection;
+using static CP6.Tests.PermissionHttpEndpoints;
 using System.Text.RegularExpressions;
 using CP6.Core.Auth;
 using CP6.WebApi.Controllers.Wms;
@@ -6,12 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace CP6.Tests.Wms;
 
-/// <summary>
-/// Reflection guard for every WMS controller:
-/// mutating actions must be permission-protected, permission keys must follow the
-/// vocabulary contract, and read-only management/reporting actions may use
-/// their dedicated least-privilege action instead of broad view access.
-/// </summary>
+/// <summary>检查 WMS 已采用的声明、服务内判权和各读入口所需的动作。</summary>
 public class WmsPermissionAttributeTests
 {
     private static readonly Regex MenuPattern =
@@ -68,15 +64,6 @@ public class WmsPermissionAttributeTests
         type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => !method.IsSpecialName);
 
-    private static bool IsMutating(MethodInfo method) =>
-        method.GetCustomAttributes<HttpPostAttribute>().Any()
-        || method.GetCustomAttributes<HttpPutAttribute>().Any()
-        || method.GetCustomAttributes<HttpPatchAttribute>().Any()
-        || method.GetCustomAttributes<HttpDeleteAttribute>().Any();
-
-    private static bool IsGet(MethodInfo method) =>
-        method.GetCustomAttributes<HttpGetAttribute>().Any();
-
     private static (string menu, string action)? ReadPermission(MethodInfo method)
     {
         var data = CustomAttributeData.GetCustomAttributes(method)
@@ -93,16 +80,45 @@ public class WmsPermissionAttributeTests
     [Fact]
     public void WmsControllers_AreDiscovered()
     {
-        Assert.Equal(43, WmsControllers.Count());
+        string[] expected =
+        [
+            nameof(BarcodeAliasesController), nameof(BarcodeProfilesController), nameof(CarrierController),
+            nameof(ClientDeviceAdminController), nameof(CrossDockController), nameof(ExpiryController),
+            nameof(InboundOrderController), nameof(InboundReceiptController), nameof(InkController),
+            nameof(InventoryIdentityController), nameof(IotMonitorController), nameof(KittingController),
+            nameof(LabelJobsController), nameof(LocationControlController), nameof(LocationDraftController),
+            nameof(LocationHierarchyController), nameof(LocationRuleController), nameof(LocationRuleReferencesController),
+            nameof(LocationRuleReviewController), nameof(LocationRuleTimeController), nameof(LotTraceController),
+            nameof(LpnsController), nameof(MaterialShortageController), nameof(MobileController),
+            nameof(MobileTasksV1Controller), nameof(MobileTasksV2Controller), nameof(OperationalCatalogueController),
+            nameof(OutboundOrderController), nameof(OutboundRoutingController), nameof(PalletController),
+            nameof(PaperRollController), nameof(PlateMoldController), nameof(QcInspectionController),
+            nameof(RemnantController), nameof(ReplenishController), nameof(ReplenishPlanningController),
+            nameof(ReportCenterController), nameof(ReturnCorrectionController), nameof(ReturnDispositionController),
+            nameof(RmaApplicationController), nameof(RmaCommercialController), nameof(RmaController),
+            nameof(RmaFormalController), nameof(SampleStockController), nameof(SerialsController),
+            nameof(ShippingController), nameof(SlottingController), nameof(StockController),
+            nameof(StockDwellController), nameof(StockQcController), nameof(StockTakeController),
+            nameof(TaskAnalyticsController), nameof(ToolActualUsageController), nameof(ToolApplicationControllerV2),
+            nameof(ToolDispositionApprovalController), nameof(ToolDispositionController), nameof(ToolInstanceController),
+            nameof(ToolMaintenanceController), nameof(ToolRegistrationController), nameof(TransferEnvironmentController),
+            nameof(TransferRequestController), nameof(TransferSourcesController), nameof(VmiController),
+            nameof(WarehouseClockController), nameof(WarehouseController), nameof(WarehouseDraftController),
+            nameof(WcsTaskController), nameof(WmsDashboardController), nameof(WmsFeatureFlagChangesController),
+            nameof(WmsFeatureFlagsController),
+        ];
+        Assert.Equal(expected.Order(StringComparer.Ordinal), WmsControllers.Select(type => type.Name).Order(StringComparer.Ordinal));
     }
 
     [Fact]
     public void EveryMutatingAction_HasRequirePermission_WithConventionalKey()
     {
+        var ownerMethods = OwnerPermissionRoutes.CheckedMethods(WmsControllers, OwnerPermissionRoutes.Wms);
         var offenders = new List<string>();
         foreach (var controller in WmsControllers)
         foreach (var method in ActionMethods(controller).Where(IsMutating))
         {
+            if (ownerMethods.Contains(method)) continue;
             var permission = ReadPermission(method);
             if (permission is null)
             {
@@ -133,12 +149,28 @@ public class WmsPermissionAttributeTests
     [Fact]
     public void ReadOnlyGetAction_UsesAReadOrManagementPermissionWhenPresent()
     {
+        var ownerMethods = OwnerPermissionRoutes.CheckedMethods(WmsControllers, OwnerPermissionRoutes.Wms);
+        var specialReads = OwnerPermissionRoutes.ReadActions(WmsControllers, new()
+        {
+            ["/api/wms/stock-take/creation-context"] = ("wms-stocktake", "add"),
+            ["/api/wms/report-center/monthly-stock/csv"] = ("wms-report-center", "export"),
+            ["/api/wms/report-center/abc-analysis/csv"] = ("wms-report-center", "export"),
+            ["/api/wms/report-center/dead-stock/csv"] = ("wms-report-center", "export"),
+            ["/api/wms/report-center/inbound-history/csv"] = ("wms-report-center", "export"),
+            ["/api/wms/report-center/outbound-history/csv"] = ("wms-report-center", "export"),
+        });
         var offenders = new List<string>();
         foreach (var controller in WmsControllers)
         foreach (var method in ActionMethods(controller))
         {
             var readOnly = IsGet(method) && !IsMutating(method);
             var permission = ReadPermission(method);
+            if (readOnly && ownerMethods.Contains(method)) continue;
+            if (readOnly && specialReads.TryGetValue(method, out var specialPermission))
+            {
+                Assert.Equal(specialPermission, permission);
+                continue;
+            }
             var ownerResource = controller == typeof(InboundOrderController) ? "wms-inbound-order"
                 : controller == typeof(InboundReceiptController) ? "wms-inbound-receipt"
                 : controller == typeof(OutboundOrderController) ? "wms-outbound-order"

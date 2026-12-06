@@ -781,8 +781,17 @@ public sealed class SpaceDispatchApprovalServiceTests
 
         public async Task WithdrawAsync(Guid instanceId, Guid userId)
         {
-            WithdrawCount++;
-            await context.SaveChangesAsync();
+            await SaveWithdrawalAsync(instanceId, userId, CancellationToken.None);
+            await ResumeAfterWithdrawalAsync();
         }
+
+        public async Task SaveWithdrawalAsync(Guid instanceId, Guid userId, CancellationToken ct)
+        {
+            await context.SaveChangesAsync(ct);
+            WithdrawCount++;
+        }
+
+        // 此派单夹具没有等待恢复的父流程。
+        public Task ResumeAfterWithdrawalAsync() => Task.CompletedTask;
     }
 }

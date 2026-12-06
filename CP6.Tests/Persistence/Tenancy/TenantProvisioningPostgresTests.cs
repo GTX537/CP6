@@ -23,7 +23,7 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
             oid=(uint)(await TenantStoragePostgresFixture.Scalar(admin,"SELECT oid FROM pg_database WHERE datname=current_database()"))!;
             _=new TenantProvisioningMigrations(admin);
         }
-        var first=new TenantProvisioningRequest(Guid.NewGuid(),TenantStorageContext.A,"tenant_a","127.0.0.1",55436,database,system,oid);
+        var first=new TenantProvisioningRequest(Guid.NewGuid(),TenantStorageContext.A,"tenant_a","127.0.0.1",TenantStoragePostgresFixture.Port,database,system,oid);
         var second=first with {OperationId=Guid.NewGuid(),TenantId=TenantStorageContext.B,RuntimeLogin="tenant_b"};
         async Task<TenantProvisioningResult> Run(TenantProvisioningRequest request,Func<TenantProvisioningCheckpoint,Task>? fault=null)
         {

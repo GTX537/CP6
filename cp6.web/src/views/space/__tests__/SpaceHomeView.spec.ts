@@ -248,10 +248,14 @@ describe('SpaceHomeView', () => {
 })
 
 describe('Space 首页语言包刷新', () => {
-  afterEach(() => localStorage.clear())
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    localStorage.clear()
+  })
 
   it('缓存立即显示，初始化仍拉取新增 Space 词条并刷新缓存', async () => {
     vi.resetModules()
+    vi.stubEnv('VITE_I18N_MODE', 'live')
     localStorage.clear()
     localStorage.setItem('lang', 'ja')
     localStorage.setItem('cp6_i18n_pack_ja', JSON.stringify({ 'space.home.siteCount': '旧サイト数' }))

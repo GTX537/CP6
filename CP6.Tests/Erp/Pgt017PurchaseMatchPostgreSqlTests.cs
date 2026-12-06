@@ -323,19 +323,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var core = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = h.Tenant });
         core.Database.SetConnectionString(connection.ConnectionString);
         await core.GetService<IMigrator>().MigrateAsync("20261115140500_FinJournalMakerIdentityV1");
-        core.Sys_Tenants.Add(new() { Id = h.Tenant, TenantCode = h.Tenant.ToString("N"), TenantName = "historical purchase" });
-        var old = new ThreeWayMatch
-        {
-            TenantId = h.Tenant, MatchNo = "TWM-LEGACY", PoNo = "PO-LEGACY", SupplierInvoiceNo = "SI-LEGACY",
-            MatchDate = PurchaseInvoiceDate, Status = MatchStatus.Suspended,
-            Lines = [new() { TenantId = h.Tenant, MatchNo = "TWM-LEGACY", LineNo = 1, PoLineNo = 7, ItemId = PurchaseItem,
-                Qty = 0.12345678m, UnitPrice = 23.4567m }],
-        };
-        core.ThreeWayMatches.Add(old);
-        await core.SaveChangesAsync();
+        // 使用历史列建立旧单据，保留数据库实际生成的行版本和原关联。
+        await core.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public."Sys_Tenants" ("Id","TenantCode","TenantName","Enable","TwoFactorMode","CreateDate")
+            VALUES ({h.Tenant},{h.Tenant.ToString("N")},'historical purchase',true,0,LOCALTIMESTAMP);
+            INSERT INTO public."Pur_ThreeWayMatch" ("Id","TenantId","MatchNo","PoNo","SupplierInvoiceNo","MatchDate",
+                "Status","MaxQtyVarPct","MaxPriceVarPct","CreateDate","IsDeleted")
+            VALUES (gen_random_uuid(),{h.Tenant},'TWM-LEGACY','PO-LEGACY','SI-LEGACY',{DateOnly.FromDateTime(PurchaseInvoiceDate)},
+                {(int)MatchStatus.Suspended},0,0,LOCALTIMESTAMP,false);
+            INSERT INTO public."Pur_ThreeWayMatchLine" ("Id","TenantId","MatchNo","LineNo","PoLineNo","ItemId",
+                "Qty","UnitPrice","PriceVarPct","RemainAccepted","WithinTolerance","CreateDate","IsDeleted")
+            VALUES (gen_random_uuid(),{h.Tenant},'TWM-LEGACY',1,7,{PurchaseItem},
+                0.12345678,23.4567,0,0,false,LOCALTIMESTAMP,false);
+            """);
         await using var observer = new NpgsqlConnection(connection.ConnectionString);
         await observer.OpenAsync();
         var before = await ReadPurchaseMatch(observer, h.Tenant);
+        Assert.Single(before.Rows("matches"));
+        Assert.Single(before.Rows("match-lines"));
         await core.Database.MigrateAsync();
         Assert.Equal(before, await ReadPurchaseMatch(observer, h.Tenant));
         await using var check = new NpgsqlCommand("""

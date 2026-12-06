@@ -212,7 +212,10 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
 
     internal async Task<CurrentPermissionPostgresFixture> StartRestorePeerAsync()
     {
-        var socket = new TcpListener(IPAddress.Loopback, 0);
+        // 指定席位时使用已分配的恢复端口；独立运行仍可由系统选择空闲端口。
+        var requestedPort = int.Parse(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_RESTORE_PORT") ?? "0",
+            System.Globalization.CultureInfo.InvariantCulture);
+        var socket = new TcpListener(IPAddress.Loopback, requestedPort);
         socket.Start();
         var port = ((IPEndPoint)socket.LocalEndpoint).Port;
         socket.Stop();

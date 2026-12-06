@@ -24,7 +24,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private async Task RunCompletionRecovery(string boundary, string? revoke, bool race)
     {
-        await using var h = await Seed();
+        // 重启的后台服务扫描本库全部启用租户，恢复现场只应含本用例的事件和锁。
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
         var number = await SeedCompletedFinanceFlow(h);
         await GrantNativeCostCollect(h);
         await GrantLegacyAuthorityAction(h, "fin-cost", "settle");

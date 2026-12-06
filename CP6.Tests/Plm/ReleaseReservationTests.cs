@@ -56,48 +56,57 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private async Task<ReservationFixture> SignedReservationSource(Harness h, Func<Task>? beforeFreeze = null, TimeSpan? validity = null)
     {
-        var meterOwner = Guid.NewGuid();
-        h.Db.Sys_Users.Add(new() { Id = meterOwner, UserName = "预约计量签认人", Password = "SIMULATED", RoleId = 72 });
-        await h.Db.SaveChangesAsync();
-        h.Db.ChangeTracker.Clear();
-        var (source, _) = await InternalFreezeSource(h, true, singleOutput: true);
-        var f = await BaselineSetup(h, source: source, additionalProjectMember: meterOwner, beforeCheck: async () =>
+        // 同一测试会话准备签署来源。各 Owner 仍自行开始并结束事务，竞争方保留独立连接。
+        await h.Db.Database.OpenConnectionAsync();
+        try
         {
-            await EngineeringAction(h, "plm-engineering-baseline", "release-request");
-            foreach (var action in new[] { "query", "apply", "policy", "meter", "decide", "control", "reserve" })
-                await EngineeringAction(h, ReleaseUsePolicy.Resource, action);
-            foreach (var action in new[] { "query", "add" }) await EngineeringAction(h, "mes-work-order", action);
-            foreach (var resource in new[] { ReleaseUsePolicy.Resource, "mes-work-order" })
-                h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = resource, ScopeType = 5 });
+            var meterOwner = Guid.NewGuid();
+            h.Db.Sys_Users.Add(new() { Id = meterOwner, UserName = "预约计量签认人", Password = "SIMULATED", RoleId = 72 });
             await h.Db.SaveChangesAsync();
             h.Db.ChangeTracker.Clear();
-            if (beforeFreeze != null) await beforeFreeze();
-        });
-        var files = f.Review.Source.Files;
-        var baseline = Baselines(h, files);
-        var frozen = await baseline.FreezeAsync(f.Command);
-        var operation = Assert.Single(source.Command.Operations!);
-        var route = await Routings(h).ReadAsync(operation.Routing.Id);
-        var site = route.Body.SiteRef!;
-        var trial = new EngineeringReleaseCommandV1(Guid.NewGuid(), frozen.Baseline, frozen.TechnicalManifestDigest, "TRIAL", [site]);
-        var dispatch = await baseline.RequestReleaseAsync(trial);
-        var clock = new ReleaseTestClock(DateTimeOffset.UtcNow);
-        var primary = UseScope(trial, dispatch.DispatchDigest, clock.Current, operation.OccurrenceId);
-        if (validity.HasValue) primary = primary with { Until = clock.Current + validity.Value };
-        var scope = primary with { AdditionalMeters = [
-            primary.Meter with { Profile = "REL-QUANTITY-ENTRY-v1", Unit = "kg", Maximum = "5.25", Boundary = "指定物料净进入" },
-            primary.Meter with { Profile = "REL-OPERATION-OCCURRENCE-v1", Unit = "次", Maximum = "3", Boundary = "指定操作首次开始" }
-        ] };
-        var applicant = PermitOwner(h, files, clock);
-        await applicant.Command(new(Guid.NewGuid(), scope.DispatchId, 0, "APPLY", "受控试制", scope), default);
-        await PermitOwner(DecisionActor(h, meterOwner), files, clock).Command(new(Guid.NewGuid(), scope.DispatchId, 1,
-            "POLICY", "逐项确认现场计量", Policy: UsePolicy(ReleaseUsePolicy.Required("TRIAL"), scope)), default);
-        await PermitOwner(DecisionActor(h, f.Review.Source.Iteration.Reviewer), files, clock).Command(
-            new(Guid.NewGuid(), scope.DispatchId, 2, "SIGN", "独立签署"), default);
-        var signed = await applicant.Read(scope.DispatchId, 3, default);
-        var request = new ExecutionIntentRequest("EXEC-001", new(h.Tenant, h.User, ScopeEnvironment, "DEMO"), scope.DispatchId,
-            dispatch.DispatchDigest, trial.Baseline, trial.TechnicalManifestDigest, site, trial.Purpose, "0", "2", primary.Meter.Unit);
-        return new(files, clock, scope, signed, request);
+            var (source, _) = await InternalFreezeSource(h, true, singleOutput: true);
+            var f = await BaselineSetup(h, source: source, additionalProjectMember: meterOwner, beforeCheck: async () =>
+            {
+                await EngineeringAction(h, "plm-engineering-baseline", "release-request");
+                foreach (var action in new[] { "query", "apply", "policy", "meter", "decide", "control", "reserve" })
+                    await EngineeringAction(h, ReleaseUsePolicy.Resource, action);
+                foreach (var action in new[] { "query", "add" }) await EngineeringAction(h, "mes-work-order", action);
+                foreach (var resource in new[] { ReleaseUsePolicy.Resource, "mes-work-order" })
+                    h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = resource, ScopeType = 5 });
+                await h.Db.SaveChangesAsync();
+                h.Db.ChangeTracker.Clear();
+                if (beforeFreeze != null) await beforeFreeze();
+            });
+            var files = f.Review.Source.Files;
+            var baseline = Baselines(h, files);
+            var frozen = await baseline.FreezeAsync(f.Command);
+            var operation = Assert.Single(source.Command.Operations!);
+            var route = await Routings(h).ReadAsync(operation.Routing.Id);
+            var site = route.Body.SiteRef!;
+            var trial = new EngineeringReleaseCommandV1(Guid.NewGuid(), frozen.Baseline, frozen.TechnicalManifestDigest, "TRIAL", [site]);
+            var dispatch = await baseline.RequestReleaseAsync(trial);
+            var clock = new ReleaseTestClock(DateTimeOffset.UtcNow);
+            var primary = UseScope(trial, dispatch.DispatchDigest, clock.Current, operation.OccurrenceId);
+            if (validity.HasValue) primary = primary with { Until = clock.Current + validity.Value };
+            var scope = primary with { AdditionalMeters = [
+                primary.Meter with { Profile = "REL-QUANTITY-ENTRY-v1", Unit = "kg", Maximum = "5.25", Boundary = "指定物料净进入" },
+                primary.Meter with { Profile = "REL-OPERATION-OCCURRENCE-v1", Unit = "次", Maximum = "3", Boundary = "指定操作首次开始" }
+            ] };
+            var applicant = PermitOwner(h, files, clock);
+            await applicant.Command(new(Guid.NewGuid(), scope.DispatchId, 0, "APPLY", "受控试制", scope), default);
+            await PermitOwner(DecisionActor(h, meterOwner), files, clock).Command(new(Guid.NewGuid(), scope.DispatchId, 1,
+                "POLICY", "逐项确认现场计量", Policy: UsePolicy(ReleaseUsePolicy.Required("TRIAL"), scope)), default);
+            await PermitOwner(DecisionActor(h, f.Review.Source.Iteration.Reviewer), files, clock).Command(
+                new(Guid.NewGuid(), scope.DispatchId, 2, "SIGN", "独立签署"), default);
+            var signed = await applicant.Read(scope.DispatchId, 3, default);
+            var request = new ExecutionIntentRequest("EXEC-001", new(h.Tenant, h.User, ScopeEnvironment, "DEMO"), scope.DispatchId,
+                dispatch.DispatchDigest, trial.Baseline, trial.TechnicalManifestDigest, site, trial.Purpose, "0", "2", primary.Meter.Unit);
+            return new(files, clock, scope, signed, request);
+        }
+        finally
+        {
+            await h.Db.Database.CloseConnectionAsync();
+        }
     }
 
     private static ReleaseReservationCommand ReservationCommand(ReservationFixture f, ExecutionIntentIdentity identity) =>
