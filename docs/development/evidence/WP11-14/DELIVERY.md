@@ -410,3 +410,29 @@ R1 相对主线的完整差异文件与本轮从相同基线和父提交生成�
 共享 IAM 确认中止重试未含 40P01，主线级跟进。`CP6.Core/Services/Sys/IamAdministrationV1.cs:47` 的草稿路径仍按主线处理，确定中止零提交，客户端可按同键重试。
 
 本地 `codex/wp11-14` 与 DEV-2 租约保留给总控复核。测试、监视和隔离 PostgreSQL 进程已退出，端口已释放。自动审批以 `blocked by policy` 拒绝递归删除 `D:/CP6-test-artifacts/WP11-14/exec-20261206T194724Z/work/`，按卡交总控删除。7 份 TRX 均在该目录外保留。收尾证据见 `cleanup-denied.json`。
+
+## 同一 PR 台账登记与复核结论
+
+产品候选为 `4f66fcd5fac419858f6e84427ec98a85b4a42548`（树 `9b0ca7ca60b87db91c348de9340fe41930256a19`），登记于 [Draft PR #1386](https://github.com/GTX537/CP6/pull/1386)。本卡 DONE 为卡级登记；**须该 PR 合入受保护 main，且总控核实远端同时包含产品候选与本台账提交后才生效**。台账的 `remote_main_sha` 只暂存产品候选，并非已核实的远端合并提交。FIN-GL-01 仍为 PLANNED，不能用卡级证据关闭整个目标。
+
+- 总控独立复核 [原件](D:/CP6-test-artifacts/WP11-14/coord-verify-20261206T184701Z/RECEIPT.md) 总体 **FAIL**：候选定向 169/0，独立探针 1 通过、2 失败。待验证收件撤权后泄露存在及冲突的阻塞成立。
+- R3 修复待验证原键、同包重放与异包冲突的当前读门；定向 59/0（含权限反射 32/0），总控来源探针原样复跑另计 2/0，原件见 `D:/CP6-test-artifacts/WP11-14/exec-20261206T194724Z/`。本报告 R3 小节保留用例、哈希及模拟边界。
+- 总控对 R3 增量直接看 diff 复核 **PASS**，结论载于 `D:/CP6-test-artifacts/WP11-14/WP11-14-LEDGER-CARD-20261206.md`，裁定依据为 `D:/CP6-test-artifacts/WP11-14/WP11-14-REWORK-R3-CARD-20261206.md`。前次复核提出的草稿 40P01 重试按裁定记为共享 IAM 的主线级 NIT，确定中止零提交、客户端可同键重试；不挂本目标 gap。
+- 合并与返工的总控裁定原件依次为 `D:/CP6-test-artifacts/WP11-14/WP11-14-MERGE-R1-CARD-20261206.md`、`D:/CP6-test-artifacts/WP11-14/WP11-14-REWORK-R2-CARD-20261206.md` 和上述 R3 卡。R2 修正 MAIN-HEALTH-05 R3 卡引入的历史迁移目录比较断言设计缺陷。
+
+FIN-GL-01 的 79 项原 AC 和 28 项必需修订运行场景仍为 NOT_RUN。前文逐行剩余出口与任务定义对照：WP11-15 负责审批冻结和采用 WP12-07 的 OA 原包；WP11-16 负责真实过账、Completion 和恢复；WP11-17 负责反向与完整历史；WP11-62 负责 AR 原证与历史 Cut；WP14-06、WP14-08、WP14-09 分别负责全链、撤权恢复和旧写者／迁移演练。各项 AC 对应和依赖方向见本报告“原 AC 和剩余出口”与“任务定义中的直接下游”。
+
+## 有效时间与迁移登记
+
+按每轮 `launch.ps1` 最后写入 UTC 至同目录 `run.done` 内容的完成 UTC 计算，排除轮次间等待、总控独立复核及本台账卡：
+
+| 派发目录（均位于 `D:/CP6-test-artifacts/WP11-14/`） | 开始 UTC | 完成 UTC | 秒数 |
+| --- | --- | --- | ---: |
+| `dispatch-20261206` | 13:48:14.3534479 | 16:57:01.1993649 | 11326.845917 |
+| `merge-r1-dispatch-20261206` | 16:58:14.1346459 | 18:22:32.0882800 | 5057.9536341 |
+| `rework-r2-dispatch-20261206` | 18:23:24.2783194 | 18:43:48.4418263 | 1224.1635069 |
+| `rework-r3-dispatch-20261206` | 19:41:04.1031108 | 20:15:13.6502677 | 2049.5471569 |
+
+合计 19658.5102149 秒，按毫秒登记 **19658.510 秒**；M 卡预算 14400 秒，超出 **5258.510 秒**，未达 21600 秒强制拆分线。MAIN-HEALTH-05 改变身份目录准入导致 R1 合并返工及 R2 历史断言修正；首轮复核 FAIL 后 R3 修复读门。首轮超 3 小时停模线约 9 分钟，总控给予宽限写回执。
+
+新增前滚迁移 `20261206140000_GlSourceApplicationV1`：隔离 PostgreSQL 前滚及旧原件／直接 ACL 验证原件为 `D:/CP6-test-artifacts/WP11-14/exec-20261206T182614Z/trx/candidate/gl-source/tests.trx`，2/0；`IdentityDirectoryCoreCatalogV1.json` 按 MAIN-HEALTH-05 生成器更新，仅增加本迁移对象，详见本报告 R1 目录表。未运行真实库迁移。
