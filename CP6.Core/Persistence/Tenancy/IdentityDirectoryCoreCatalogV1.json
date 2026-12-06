@@ -1077,6 +1077,8 @@
     {"name":"physical_site_identity_original_no_truncate","type":34,"table":"versions","schema":"cp6_physical_site_identity_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_physical_site_identity_v1","definitionSha256":"c65058c4c3c115a9e193e35cbd030294004acc8723f69db5da200970cdaf4335","functionArguments":""},
     {"name":"transfer_source_namespace","type":5,"table":"versions","schema":"cp6_physical_site_identity_v1","enabled":"O","argumentsHex":"4d61696e2e53706163652e506879736963616c536974654964656e746974792e763100736974655f6964007265766973696f6e00736f757263655f64696765737400736f757263655f6a736f6e006e617469766500","functionName":"capture","argumentCount":6,"functionSchema":"cp6_transfer_environment_v1","definitionSha256":"1dd057539b819875284beda124f36578c7952e9b03284f8e2439dc55aa934eea","functionArguments":""},
     {"name":"zz_engineering_baseline_source","type":62,"table":"versions","schema":"cp6_physical_site_identity_v1","enabled":"O","argumentsHex":"7369746500","functionName":"source_before_write","argumentCount":1,"functionSchema":"cp6_engineering_baseline_v1","definitionSha256":"cfc8ff32595b89e20b456b1626313c8bdabc74f32abdc183cc7bf0288c13d32e","functionArguments":""},
+    {"name":"immutable","type":58,"table":"revisions","schema":"cp6_plan_policy_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"ad8fdb6e39cc61871a19c933da60889debb1853ecf327d39c63a90af4231f465","functionArguments":""},
+    {"name":"immutable","type":58,"table":"runs","schema":"cp6_plan_policy_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"bbbc6bdfa911efc76c4230f4a4135482512d2a757a6dbef8b3eda48669b7e101","functionArguments":""},
     {"name":"original_immutable","type":58,"table":"controls","schema":"cp6_planning_demand_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_planning_demand_source_v1","definitionSha256":"740e456934c2e6107d22ce721416477ec7c8266cd002280e905d7afa28082823","functionArguments":""},
     {"name":"original_immutable","type":58,"table":"demand_versions","schema":"cp6_planning_demand_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_planning_demand_source_v1","definitionSha256":"8b3e78e0c4b4019f5f499f249f9a3d591c7157e4aaaac52f6453f25978f00cef","functionArguments":""},
     {"name":"original_immutable","type":58,"table":"demands","schema":"cp6_planning_demand_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_planning_demand_source_v1","definitionSha256":"e10683670363610270bfb4ae1c77af546b9c64ab57750a99337c4f1ea1da4c60","functionArguments":""},
@@ -3389,6 +3391,7 @@
     "20261204195000_EstimateSheetPriceV2",
     "20261204211500_EstimateSheetPriceDraftCoverageV2",
     "20261205122000_ManufacturingRateControlV1",
-    "20261205195000_EstimateFullDraftV2"
+    "20261205195000_EstimateFullDraftV2",
+    "20261206120000_ItemPlanningPolicyVersionsV1"
   ]
 }
