@@ -1,0 +1,40 @@
+{
+  "migrations": [],
+  "functions": [
+    {"kind":"f","name":"advance","owner":"installer","schema":"cp6_identity_source_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"ab6891197da9fd4b10d8f48d77a6ba61172fda6db9952111b9cd94e86f258f36"},
+    {"kind":"f","name":"immutable","owner":"installer","schema":"cp6_identity_source_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"4ddc2508cf8921cabccd9755434cd8185ace5c5cb21a76b1fbde68545b91941a"},
+    {"kind":"f","name":"read_hash","owner":"installer","schema":"cp6_identity_source_v1","arguments":"tenant uuid","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"c94503fefaf00df1d4fc76c2cb4a55fa250e31c1712c8f7fd95c0a20490a51af"},
+    {"kind":"f","name":"read_publication","owner":"installer","schema":"cp6_identity_source_v1","arguments":"tenant uuid, version bigint","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"7659fb28e0a6a88113a889d6d35d106fca6253e5c320d28ddbc8d31d312b12a5"},
+    {"kind":"f","name":"require_publication","owner":"installer","schema":"cp6_identity_source_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"ce2c673bd20012f8dfe5679ea9c3640f78602dc821e498c5322d32f61588bd71"},
+    {"kind":"f","name":"require_writer","owner":"installer","schema":"cp6_identity_source_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"2b3282d7ca7d6fbc16a0f6dd6824e8f73d4ab684c14cbbbd8aa06c445935fa40"},
+    {"kind":"f","name":"advance_identity_generation_v1","owner":"installer","schema":"cp6_storage_core","arguments":"","nonOwnerAcl":[{"public":true,"grantee":"PUBLIC","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":false,"definitionSha256":"4bfabfcbf435825b68a471b4d2cdf2f11090d854ef32a14dee6c6886c2354fc2"},
+    {"kind":"f","name":"set_rowversion_v1","owner":"installer","schema":"cp6_storage_core","arguments":"","nonOwnerAcl":[{"public":true,"grantee":"PUBLIC","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":false,"definitionSha256":"2b65ef2d02365a50f7cc3da672fd7459a0b085ec21805acd5448c9c38ae749c1"}
+  ],
+  "triggers": [
+    {"name":"immutable","type":27,"table":"publications","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"80f6efc26c595bb9de98e90f13dbd6abf4c0d803bdae45c72b042fd299997a32","functionArguments":""},
+    {"name":"no_truncate","type":34,"table":"publications","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"3b1737f83ff011182a217891524d00666d49cd91e877c891ebccab8e0ea37d0d","functionArguments":""},
+    {"name":"advance","type":23,"table":"registrations","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"advance","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"94cf0c618ad0a5d8047c6f9444b8360c8d02e1f7347d5e26a3e977c86a635778","functionArguments":""},
+    {"name":"no_delete","type":11,"table":"registrations","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"ab84599d0def377567332916d5d53d427aa2c5d5ab22ecbbc400e614f0a2d0cb","functionArguments":""},
+    {"name":"no_truncate","type":34,"table":"registrations","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"551733670d554bb5916e6e50403fc16633a945fad2558b28364f56b405b4fce9","functionArguments":""},
+    {"name":"publication_required","type":21,"table":"registrations","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"require_publication","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"8ea2bea388b44658eea6538d24ee320710384e93e3f73d2b4078d3fc1432d0c1","functionArguments":""},
+    {"name":"immutable","type":27,"table":"retired_browser_sessions","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"183b1b04a187ad0a80c4b7a799e9d103718c6df7d8375f0e3bada3d683e8cec5","functionArguments":""},
+    {"name":"no_truncate","type":34,"table":"retired_browser_sessions","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"abe58057b2fcd4ae35c68b00c303eaa1a0b98dc1f83644034da8d5bd82202ecf","functionArguments":""},
+    {"name":"cp6_rowversion_v1","type":23,"table":"Bootstrap","schema":"crm_identity","enabled":"O","argumentsHex":"","functionName":"set_rowversion_v1","argumentCount":0,"functionSchema":"cp6_storage_core","definitionSha256":"401bbce55ff017f2390b6408fa6acfd89387e8271acbb64d954925ad71d4b2f6","functionArguments":""},
+    {"name":"source_writer","type":7,"table":"ServiceToken","schema":"crm_identity","enabled":"O","argumentsHex":"","functionName":"require_writer","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"199f2164622193ac2bddbf95392e54ba0fbe2d98eb72748d651df72abfb8ed5a","functionArguments":""},
+    {"name":"cp6_identity_generation_v1","type":29,"table":"Snapshot","schema":"crm_identity","enabled":"O","argumentsHex":"","functionName":"advance_identity_generation_v1","argumentCount":0,"functionSchema":"cp6_storage_core","definitionSha256":"bf6a5cdb9da7bc6dbc127c7e3cd8c1d0b81f1a0718c42dc2a6fc76b9cd6762d0","functionArguments":""},
+    {"name":"cp6_rowversion_v1","type":23,"table":"Snapshot","schema":"crm_identity","enabled":"O","argumentsHex":"","functionName":"set_rowversion_v1","argumentCount":0,"functionSchema":"cp6_storage_core","definitionSha256":"f16f67f31ea7b4235b32f08034f97eea6036f962399520a9988eaac39d525608","functionArguments":""},
+    {"name":"source_writer","type":23,"table":"Snapshot","schema":"crm_identity","enabled":"O","argumentsHex":"","functionName":"require_writer","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"46c3ff7c6aa9723ee8e73887785d810bdfd2bf5216711bf5d8f08774da64859b","functionArguments":""},
+    {"name":"source_writer","type":7,"table":"CrmOidcGrant","schema":"public","enabled":"O","argumentsHex":"","functionName":"require_writer","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"ed53202cc6e4eac3503519bd0ab8fc4365ec0740aae696936a33ec3bb48edd45","functionArguments":""}
+  ],
+  "tables": [
+    {"table":"cp6_identity_source_v1.publications","definitionSha256":"e4392edf92c01b572ff2139c0c001066b4baacc310955b3ea74170abe0a06d3f"},
+    {"table":"cp6_identity_source_v1.registrations","definitionSha256":"804d84dba8cb931af59d076f61f34967d877d0f201c483f53419f8352caf93b3"},
+    {"table":"cp6_identity_source_v1.retired_browser_sessions","definitionSha256":"8577ae034195423b3e841640bc1440194b8358e1794c84074d5501fd7b8a791c"},
+    {"table":"crm_identity.\u0022Bootstrap\u0022","definitionSha256":"0fe7ccabf983fd2e06ad0dcd150c3492c9889b0783916628085f626a4b9c3c03"},
+    {"table":"crm_identity.\u0022ServiceToken\u0022","definitionSha256":"adb3c0bc561a166cc246b56978d258b28fd290930a37c2206a97fd7134427bf3"},
+    {"table":"crm_identity.\u0022Snapshot\u0022","definitionSha256":"8ce37417575aee074ac62a6b4cc4885867860d7033b70a002152ac3996676e8c"},
+    {"table":"public.\u0022CrmIdentityTenantGenerations\u0022","definitionSha256":"0b8470debdee9a9462f566828d96daf5c1b04e9a3ae261f6cc05d8b9e25a370d"},
+    {"table":"public.\u0022CrmOidcGrant\u0022","definitionSha256":"35616117c02da04d0e1652e3417c0658d5c6e70d5d8c9d9aec29f6531ce99c3f"},
+    {"table":"public.\u0022Sys_Tenants\u0022","definitionSha256":"f1c7514cac56c49a978e46d5c57ebd157271fc96c6934caded7010f204d1a915"}
+  ]
+}
