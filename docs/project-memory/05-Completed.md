@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-39 制造成本费率版本和标准Basis](../development/evidence/WP11-39/DELIVERY.md)（DONE），核对时间 `2026-12-05T18:52:24+00:00`。
+- [WP04-07 估算完整草稿、来源关联与复制](../development/evidence/WP04-07/DELIVERY.md)（DONE），核对时间 `2026-12-06T04:12:39+00:00`。
 
 ### 已关闭目标
 

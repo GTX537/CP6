@@ -129,7 +129,7 @@
 - `cp6.web/src/views/erp/estimate/EstimateDraftSourceDetails.spec.ts`
 - `cp6.web/src/views/erp/estimate/EstimateDraftSourceDetails.vue`
 
-本地分支留给总控复核。DEV-2 的执行登记保持活动状态。目标台账、远端分支和发布环境由总控在后续阶段办理。进程、监听端口和清理原件见 runtime-closeout.json。
+本地分支留给总控复核。DEV-2 的执行登记保持活动状态。PR #1379 的同一 PR 台账登记须待合并并核对远端同时包含产品候选和台账提交后生效；目标验收、远端分支和发布环境仍由总控在后续阶段办理。进程、监听端口和清理原件见 runtime-closeout.json。
 
 ## A–G 自查
 
@@ -347,3 +347,13 @@
 | R02-C | GAC26、GAC30 | 本卡覆盖模型、来源或复制中的相关子场景。WP14-03 重放业务工作簿的完整声明与断言 |
 | R02-D | GAC30–GAC33、GAC38、GAC44 | WP04-08 复核正式计算、量纲覆盖和实际来源守卫 |
 | R02-E | GAC29、GAC39、GAC42 | 本卡覆盖模型、来源或复制中的相关子场景。WP14-03 重放业务工作簿的完整声明与断言 |
+
+## 同一 PR 台账与总控复核
+
+- 产品候选为 `58a921fb07a2bdeb454488ca254cc7c6af0cc291`，登记在 [PR #1379](https://github.com/GTX537/CP6/pull/1379)。本卡台账中的 `remote_main_sha` 暂记远端必须包含的候选祖先，并非已确认合并 SHA。只有该 PR 合入受保护 main，且总控核对远端同时包含产品候选和本次台账提交后，卡级 DONE 登记才生效；ERP-EST-01 的原 AC、必需修订及后继实际采用仍未全部完成。
+- 总控首轮独立复核 **FAIL**：合并树 `c2bd8aa847cb3f858367f60eca4f29c570fdb759` 的后端定向 139/139（其中权限反射 74/74、迁移 3/3、独立探针 2/2）及前端 14/14 均通过；七项原 HTTP 用例因固定端口未运行，故当轮存在卡定验证缺口。原件：`D:/CP6-test-artifacts/WP04-07/coord-verify-20261206T034618Z/RECEIPT.md`。
+- 总控补充复核 **PASS_WITH_NITS**：同一合并树补跑上述七项原用例 7/7 通过。NIT 为原 HTTP 用例写死端口，属主线 WP04-04～06 既有写法，按复核裁定非阻塞。原件：`D:/CP6-test-artifacts/WP04-07/coord-verify-r1-20261206T040537Z/RECEIPT.md`。
+
+### 有效时间与迁移登记
+
+本卡仅有一轮执行，按执行窗口 `2026-12-05 19:31:44 UTC` 至 `2026-12-05 20:53:57 UTC` 的实际起止计 **4,933 秒**。不计总控复核、等待和本次台账工作。M 卡预算 14,400 秒；未新增拆卡或动用缓冲。新增迁移为 `20261205195000_EstimateFullDraftV2`，仅在隔离 PostgreSQL 验证前滚及权限、旧原件摘要，未迁移真实业务库。
