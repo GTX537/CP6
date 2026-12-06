@@ -109,6 +109,14 @@ public class PlanPubPermissionAttributeTests
         // 编号规则预览在只读事务中检查 read 及请求的规则版本。
         var rulePreviews = OwnerPermissionRoutes.CheckedMethods(PlanPubControllers,
             [("POST", "/api/pub/seq/owner-v1/{ruleId:guid}/preview")]);
+        var policyEndpoints = OwnerPermissionRoutes.CheckedMethods(PlanPubControllers,
+        [
+            ("POST", "/api/plan/item-policy/owner-v1/history"),
+            ("POST", "/api/plan/item-policy/owner-v1/preview"),
+            ("POST", "/api/plan/item-policy/owner-v1/drafts"),
+            ("POST", "/api/plan/item-policy/owner-v1/freezes"),
+            ("POST", "/api/plan/item-policy/owner-v1/runs"),
+        ]);
         var offenders = new List<string>();
         var boundaryHit = new HashSet<string>();
         var retiredHit = new HashSet<string>();
@@ -117,6 +125,13 @@ public class PlanPubPermissionAttributeTests
         foreach (var c in PlanPubControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
         {
+            if (policyEndpoints.Contains(m))
+            {
+                Assert.True(c.IsDefined(typeof(AuthorizeAttribute), true));
+                Assert.False(m.IsDefined(typeof(AllowAnonymousAttribute), true));
+                Assert.Null(ReadPermission(m));
+                continue;
+            }
             var key = Key(c, m);
             var perm = ReadPermission(m);
             if (fileCommands.Contains(m) || rulePreviews.Contains(m))

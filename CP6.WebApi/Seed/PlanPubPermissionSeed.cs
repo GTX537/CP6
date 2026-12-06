@@ -33,9 +33,9 @@ namespace CP6.WebApi.Seed;
 public static class PlanPubPermissionSeed
 {
     /// <summary>
-    /// (MenuId, ActionCode, ActionName) —— 与 docs/seeds/planpub-permission-keys.md §一/§七 11 资源键逐字 1:1。
+    /// (MenuId, ActionCode, ActionName) —— 保留原 11 个资源键，并登记专业冻结动作。
     /// MenuId 锚定 Program.cs 菜单 731/732/113/112；ActionName 为中文显示名。
-    /// 计 11 条，覆盖 4 个 menu-key（plan-mrp/plan-item-policy/pub-codegen/pub-seq，含 pub-codegen:view 只读豁免键）。
+    /// 覆盖 plan-mrp、plan-item-policy、pub-codegen、pub-seq 四个菜单。
     /// Attachment 组件豁免 3 端点不入本表（§五.4）。
     /// </summary>
     private static readonly (int MenuId, string Code, string Name)[] Actions =
@@ -45,6 +45,7 @@ public static class PlanPubPermissionSeed
         (731, "convert", "转单"), (731, "ignore", "忽略计划订单"),
         // 732 plan-item-policy — 计划主数据
         (732, "add", "新增/更新"), (732, "delete", "删除"),
+        (732, "freeze", "冻结计划策略"),
         // 113 pub-codegen — 代码生成（含只读豁免 view）
         (113, "save", "保存"), (113, "view", "预览"),
         // 112 pub-seq — 采番规则

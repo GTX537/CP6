@@ -10,9 +10,9 @@ internal static class IdentityDirectoryCoreCatalogV1
 {
     // PostgreSQL 18 的完整迁移目录，分别截至身份来源发布和 WP04-07。
     private const string IdentitySourceFingerprint = "a08eb44592c403335c7b76dfe19c4945ef3e40dc023bf663eb3abd14dabd1742";
-    private const string ReviewedCoreFingerprint = "1142d357c7fcb5202ae812741dca98c10fb7b8fac52bec4ae617c933fa0d6fdc";
+    private const string ReviewedCoreFingerprint = "38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4";
     private const string IdentitySourceLastMigration = "20261117110000_IdentitySourcePublicationV1";
-    private const string ReviewedCoreLastMigration = "20261205195000_EstimateFullDraftV2";
+    private const string ReviewedCoreLastMigration = "20261206120000_ItemPlanningPolicyVersionsV1";
     internal const string MigrationDifferenceKey = "CoreMigrationDifference";
 
     internal static async Task<bool?> MatchesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
