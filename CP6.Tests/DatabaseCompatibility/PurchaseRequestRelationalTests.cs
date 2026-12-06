@@ -22,6 +22,29 @@ namespace CP6.Tests.DatabaseCompatibility;
 public sealed class PurchaseRequestRelationalTests(CoreBusinessRelationalFixture fixture, ITestOutputHelper output)
 {
     [CoreBusinessFact]
+    public async Task Purchase_request_creation_persists_an_implicit_uuid_v4()
+    {
+        var tenant = Guid.NewGuid();
+        string number;
+        await using (var db = fixture.CreateContext(tenant))
+        {
+            db.Sys_Tenants.Add(new Sys_Tenant { Id = tenant, TenantCode = "uuid-" + tenant.ToString("N"), TenantName = "主键回归" });
+            db.Pub_DocSequences.Add(new() { BizKey = "PR", Prefix = "PR" });
+            await db.SaveChangesAsync();
+
+            var request = await Build(db).Service.CreateAsync(new PrCreateDto
+            {
+                Lines = [new PrLineCreateDto { ItemId = "UUID-ITEM", Qty = 1m }]
+            }, "uuid-buyer");
+            number = request.PrNo;
+        }
+
+        await using var verify = fixture.CreateContext(tenant);
+        var id = await verify.PurchaseRequests.Where(row => row.PrNo == number).Select(row => row.Id).SingleAsync();
+        Assert.Matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", id.ToString("D"));
+    }
+
+    [CoreBusinessFact]
     public async Task Concurrent_double_submit_returns_one_native_active_instance()
     {
         var scope = await SeedAsync();

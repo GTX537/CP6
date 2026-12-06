@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence;
+using CP6.Core.Services.Common;
 using CP6.Core.Services.Wf;
 using CP6.Entity.DomainModels.Sys;
 using CP6.Entity.DomainModels.Wf;
@@ -15,9 +17,9 @@ namespace CP6.Tests.DatabaseCompatibility;
 /// the database coordination boundary, without claiming an external connector acceptance.
 /// </summary>
 [Collection(CoreBusinessRelationalCollection.Name)]
-public sealed class WorkflowServiceJobRelationalTests
+public sealed class WorkflowServiceJobRelationalTests : IAsyncLifetime
 {
-    private static readonly DateTime T0 = new(2026, 10, 3, 12, 0, 0, DateTimeKind.Utc);
+    private DateTime T0 { get; set; }
     private readonly CoreBusinessRelationalFixture fixture;
     private readonly ITestOutputHelper output;
 
@@ -26,6 +28,15 @@ public sealed class WorkflowServiceJobRelationalTests
         this.fixture = fixture;
         this.output = output;
     }
+
+    public async Task InitializeAsync()
+    {
+        // 完成服务任务时按数据库实时时钟检查租约，因此扫描基点也取自数据库。
+        await using var db = Context(TenantContext.DefaultTenant);
+        T0 = await DatabaseUtcClock.ReadUtcNowAsync(db, default);
+    }
+
+    public Task DisposeAsync() => Task.CompletedTask;
 
     [CoreBusinessFact]
     public async Task Due_job_success_persists_token_progress_and_succeeded_state()
@@ -233,7 +244,7 @@ public sealed class WorkflowServiceJobRelationalTests
     private static WfServiceJobService Service(CP6Context db, params IServiceTaskExecutor[] executors)
         => new(db, new FlowEngine(db, new ApproverResolver(db)), executors);
 
-    private static async Task<ParkedJob> ParkAsync(CP6Context db, DateTime due, int maxAttempts = 4,
+    private async Task<ParkedJob> ParkAsync(CP6Context db, DateTime due, int maxAttempts = 4,
         int instanceStatus = FlowInstanceStatus.Running)
     {
         if (!await db.Sys_Tenants.AnyAsync(x => x.Id == db.CurrentTenantId))

@@ -17,6 +17,7 @@ public sealed class PermissionsRelationalTests(CoreBusinessRelationalFixture fix
         var tenant = Guid.NewGuid();
         var otherTenant = Guid.NewGuid();
         var root = Department("root");
+        var actorId = Guid.NewGuid();
         var child = Department("child");
         child.ParentId = root.Id;
         child.Path = root.Path + child.Id + "/";
@@ -31,6 +32,8 @@ public sealed class PermissionsRelationalTests(CoreBusinessRelationalFixture fix
         {
             AddTenant(seed, tenant);
             seed.Sys_Depts.AddRange(root, child, outside);
+            // PostgreSQL 从当前用户记录读取部门关系。
+            seed.Sys_Users.Add(new Sys_User { Id = actorId, UserName = "alice", DeptId = root.Id, Enable = true });
             seed.PurchaseRequests.AddRange(mine, subordinate, unrelated, noDepartment, deleted);
             await seed.SaveChangesAsync();
         }
@@ -45,7 +48,7 @@ public sealed class PermissionsRelationalTests(CoreBusinessRelationalFixture fix
 
         await using var db = fixture.CreateContext(tenant);
         var resource = "pur-pr";
-        var permission = new UserPermissionContext { UserName = "alice", DeptId = root.Id, DeptPath = root.Path };
+        var permission = new UserPermissionContext { UserId = actorId, UserName = "alice", DeptId = root.Id, DeptPath = root.Path };
         var filter = new DataScopeFilter(db);
         async Task AssertRowsAsync(int scope, params Guid[] expected)
         {
