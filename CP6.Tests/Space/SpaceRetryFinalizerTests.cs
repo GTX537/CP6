@@ -411,10 +411,12 @@ public sealed class SpaceRetryFinalizerTests
         var connectionString =
             $"Data Source={name};Mode=Memory;Cache=Shared";
         var anchor = new SqliteConnection(connectionString);
+        SqliteLegacyCollation.Register(anchor);
         anchor.Open();
         var options =
             new DbContextOptionsBuilder<CP6Context>()
                 .UseSqlite(connectionString)
+                .AddInterceptors(SqliteLegacyCollation.Instance)
                 .Options;
         var tenant =
             new TenantContext { CurrentTenantId = Tenant };

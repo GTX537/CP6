@@ -712,6 +712,7 @@ public class IntegrationEventRetryWorkerTests
         var connectionString =
             $"Data Source={databaseName};Mode=Memory;Cache=Shared";
         var anchor = new SqliteConnection(connectionString);
+        SqliteLegacyCollation.Register(anchor);
         anchor.Open();
         var setupOptions =
             new DbContextOptionsBuilder<CP6Context>()
@@ -748,7 +749,7 @@ public class IntegrationEventRetryWorkerTests
         var options =
             new DbContextOptionsBuilder<CP6Context>()
                 .UseSqlite(connectionString)
-                .AddInterceptors(interceptor)
+                .AddInterceptors(SqliteLegacyCollation.Instance, interceptor)
                 .Options;
         return (anchor, options);
     }
