@@ -352,4 +352,26 @@ internal static class OwnerPermissionRoutes
     {
         ["/api/fin/period/{id}/pre-close-check"] = ("fin-period", "close"),
     };
+
+    internal static readonly HashSet<HttpIdentity> FinGlOwner =
+    [
+        ("GET", "/api/fin/gl/v1/options"),
+        ("GET", "/api/fin/gl/v1/journals"),
+        ("GET", "/api/fin/gl/v1/journals/{id:guid}"),
+        ("GET", "/api/fin/gl/v1/journals/{id:guid}/revisions/{revision:long}"),
+        ("GET", "/api/fin/gl/v1/master-selections"),
+        ("GET", "/api/fin/gl/v1/events/{id:guid}"),
+        ("GET", "/api/fin/gl/v1/sources"),
+        ("GET", "/api/fin/gl/v1/sources/{id:guid}"),
+        ("GET", "/api/fin/gl/v1/commands/{id:guid}"),
+        ("POST", "/api/fin/gl/v1/journals"),
+        ("POST", "/api/fin/gl/v1/journals/{id:guid}/revisions"),
+        ("POST", "/api/fin/gl/v1/events/{id:guid}/prepare"),
+    ];
+
+    internal static readonly HashSet<HttpIdentity> FinGlServiceOwner =
+    [
+        ("GET", "/internal/finance-gl/sources/v1/{transportEventId:guid}"),
+        ("POST", "/internal/finance-gl/sources/v1"),
+    ];
 }
