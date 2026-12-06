@@ -476,6 +476,9 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.IFinSequenceService, CP6.Core.S
 builder.Services.AddScoped<CP6.Core.Services.Fin.IFiscalPeriodService, CP6.Core.Services.Fin.FiscalPeriodService>(); // 章02 §1 会计期间（财年起始月可配）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IJournalEntryService, CP6.Core.Services.Fin.JournalEntryService>(); // 章01 §5/§6 凭证：借贷恒等+maker-checker+红冲
 builder.Services.AddScoped<CP6.Core.Services.Fin.GlSourceApplication>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.ArSourceReader>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.IArSourceReader>(sp => sp.GetRequiredService<CP6.Core.Services.Fin.ArSourceReader>());
+builder.Services.AddScoped<CP6.Core.Services.Fin.IGlSourceOriginalOwnerV1>(sp => sp.GetRequiredService<CP6.Core.Services.Fin.ArSourceReader>());
 builder.Services.AddScoped<CP6.Core.Services.Fin.ITrialBalanceService, CP6.Core.Services.Fin.TrialBalanceService>(); // 章02 §2 三栏试算平衡表
 builder.Services.AddScoped<CP6.Core.Services.Fin.IBalanceSheetService, CP6.Core.Services.Fin.BalanceSheetService>(); // 章08 §2 资产负债表（期末余额重组,复用试算表）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IIncomeStatementService, CP6.Core.Services.Fin.IncomeStatementService>(); // 章08 §3 损益表（本期发生）
