@@ -225,7 +225,8 @@ public sealed class DashboardTenantIsolationTests(Wp5ReportsRelationalFixture fi
 
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "DashboardIsolationTests", Args = [] });
             builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:18257");
+            var url = OwnedHttpPort.Url(18257);
+            builder.WebHost.UseUrls(url);
             var services = builder.Services;
             services.AddScoped<ITenantContext, TenantContext>();
             services.AddDbContext<CP6Context>((sp, o) => {
@@ -245,7 +246,7 @@ public sealed class DashboardTenantIsolationTests(Wp5ReportsRelationalFixture fi
             if (mismatchContext) app.Use(async (ctx, next) => { ctx.RequestServices.GetRequiredService<ITenantContext>().CurrentTenantId = B; await next(); });
             app.UseAuthorization(); app.MapControllers();
             await app.StartAsync();
-            client = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:18257"), Timeout = TimeSpan.FromSeconds(20) };
+            client = new HttpClient { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(20) };
         }
         public string Token(string? user, string? tenant, params Claim[] extra)
         {

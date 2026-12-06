@@ -158,7 +158,8 @@ public sealed class SpaceWmsInventoryQueryTests
             var host = new Host();
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "InventoryTransportTests", Args = [] });
             builder.Logging.ClearProviders();
-            builder.WebHost.UseUrls("http://127.0.0.1:18232");
+            var url = OwnedHttpPort.Url(18232);
+            builder.WebHost.UseUrls(url);
             var services = builder.Services;
             services.AddHttpContextAccessor();
             services.AddScoped<ITenantContext, TenantContext>();
@@ -198,7 +199,7 @@ public sealed class SpaceWmsInventoryQueryTests
             host.app.UseAuthorization(); host.app.MapControllers();
             try { await host.app.StartAsync(); }
             catch { await host.app.DisposeAsync(); throw; }
-            host.client = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri("http://127.0.0.1:18232") };
+            host.client = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri(url) };
             return host;
         }
 
@@ -221,11 +222,12 @@ public sealed class SpaceWmsInventoryQueryTests
         public async Task<string> RawGet(int lineBytes)
         {
             using var tcp = new TcpClient();
-            await tcp.ConnectAsync(IPAddress.Loopback, 18232);
+            var address = client.BaseAddress!;
+            await tcp.ConnectAsync(IPAddress.Loopback, address.Port);
             var prefix = $"GET {Route}?padding=";
             const string suffix = " HTTP/1.1\r\n";
             var line = prefix + new string('x', lineBytes - prefix.Length - suffix.Length) + suffix;
-            await tcp.GetStream().WriteAsync(Encoding.ASCII.GetBytes(line + "Host: 127.0.0.1:18232\r\nConnection: close\r\n\r\n"));
+            await tcp.GetStream().WriteAsync(Encoding.ASCII.GetBytes(line + $"Host: {address.Authority}\r\nConnection: close\r\n\r\n"));
             using var reader = new StreamReader(tcp.GetStream());
             return (await reader.ReadLineAsync())!;
         }

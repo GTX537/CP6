@@ -123,7 +123,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var config = new Dictionary<string, string>
         {
-            ["ASPNETCORE_URLS"] = "http://127.0.0.1:55472",
+            ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55472),
             ["Storage__LocalRoot"] = root,
             ["SheetPricePreflight__Profiles__0"] = JsonSerializer.Serialize(definition, PriceWire),
             ["SheetPricePreflight__Profiles__1"] = JsonSerializer.Serialize(definition with

@@ -281,7 +281,7 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
         start.ArgumentList.Add("--contentRoot"); start.ArgumentList.Add(directory);
         foreach (var pair in new Dictionary<string,string>
         {
-            ["ASPNETCORE_ENVIRONMENT"] = "Development", ["ASPNETCORE_URLS"] = OwnedApiUrl(),
+            ["ASPNETCORE_ENVIRONMENT"] = "Development", ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(),
             ["Database__Provider"] = "PostgreSql", ["ConnectionStrings__DefaultConnection"] = connection,
             ["ConnectionStrings__Redis"] = "", ["Startup__SkipDatabaseInitialization"] = "true", ["Startup__SkipHostedServices"] = "true",
             ["JWT__Secret"] = secret, ["JWT__Issuer"] = "auth-state-component", ["JWT__Audience"] = "auth-state-component",
@@ -311,8 +311,9 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
             if (serverCertificateThumbprint is not null)
                 handler.ServerCertificateCustomValidationCallback = (request, certificate, _, _) =>
                     request.RequestUri is { IsLoopback: true, Scheme: "https" } && certificate?.Thumbprint == serverCertificateThumbprint;
+            // 为并行测试中的首次登录冷启动留出预算，调用方仍可显式指定超时。
             return new AuthenticationApiProcess(child, new HttpClient(handler)
-                { BaseAddress = new Uri(url), Timeout = requestTimeout ?? TimeSpan.FromSeconds(15) }, secret,
+                { BaseAddress = new Uri(url), Timeout = requestTimeout ?? TimeSpan.FromSeconds(30) }, secret,
                 () => { lock(log) File.WriteAllText(Path.Combine(directory, "runtime.log"), log.ToString()); });
         }
         catch
@@ -324,22 +325,6 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
         }
     }
 
-    private static string OwnedApiUrl()
-    {
-        var configured = Environment.GetEnvironmentVariable("CP6_TEST_OWNED_HTTP_PORTS");
-        if (string.IsNullOrEmpty(configured))
-            return "http://127.0.0.1:0";
-        var ports = configured.Split('-');
-        if (ports.Length != 2 || !int.TryParse(ports[0], out var first) || !int.TryParse(ports[1], out var last)
-            || first < 1024 || last > 65535 || first > last)
-            throw new InvalidOperationException("隔离 HTTP 端口范围无效。");
-        var listening = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
-            .Select(endpoint => endpoint.Port).ToHashSet();
-        var port = Enumerable.Range(first, last - first + 1).FirstOrDefault(candidate => !listening.Contains(candidate));
-        if (port == 0)
-            throw new InvalidOperationException("隔离 HTTP 端口范围无空闲端口。");
-        return $"http://127.0.0.1:{port}";
-    }
     private static async Task PrepareApprovedInitialIdentityFixture(string connection, IReadOnlyDictionary<string,string> environment)
     {
         // 显式测试输入：按每个场景最终配置准备已批准的模拟初始来源，不覆盖既有批准版本。
