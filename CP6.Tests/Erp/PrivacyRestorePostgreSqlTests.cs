@@ -12,6 +12,14 @@ using Microsoft.Extensions.Options;
 namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    // 恢复预览会读取整个源库的环境墓碑。每个场景使用自己的源库和由它恢复的候选库。
+    private async Task<Harness> SeedPrivacyRestoreSource()
+        => await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+
+    private CP6Context PrivacyRestoreSourceContext(Harness h, CrmIdentityRuntime? runtime = null)
+        => server.ContextForDatabase(h.Db.Database.GetDbConnection().Database,
+            new TenantContext { CurrentTenantId = h.Tenant }, runtime);
+
     private static PrivacyDispositionOwnerV1 PrivacyRestorer(Harness h,PrivacyRestoreOptionsV1 options,CrmIdentityRuntime runtime)
         =>new(h.Db,new OperationsHttp{HttpContext=h.Http},new CurrentPermissionContext(new OperationsHttp{HttpContext=h.Http},CurrentPermissionContextTests.Cache(),h.Db,new PermissionAggregator(h.Db)),
             Options.Create(new ScopeAuthorizationOptionsV1{EnvironmentId=ScopeEnvironment}),new BCryptPasswordHasher(4),Options.Create(options),runtime);
@@ -40,9 +48,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task PrivacyRestore_native_archive_reapplies_exact_tombstone_before_opening_and_stale_source_closes_it_again()
     {
-        await using var h=await Seed();var setup=await PrivacyDispositionSetup(h);await EngineeringAction(h,"privacy-disposition","execute");await RestorePermissions(h);
+        await using var h=await SeedPrivacyRestoreSource();var setup=await PrivacyDispositionSetup(h);await EngineeringAction(h,"privacy-disposition","execute");await RestorePermissions(h);
         await using var candidate=await PrivacyRestoreCandidateFixture.Create(h.Db.Database.GetConnectionString()!);
-        var runtime=await RestoreRuntime(h);await using var db=server.Context(new TenantContext{CurrentTenantId=h.Tenant},runtime);var actor=h with{Db=db};var approver=setup.Approver with{Db=db};
+        var runtime=await RestoreRuntime(h);await using var db=PrivacyRestoreSourceContext(h,runtime);var actor=h with{Db=db};var approver=setup.Approver with{Db=db};
         var privacy=await PrivacyApprovedPlan(actor,setup.Target,setup.Policy,approver);
         await PrivacyDispositionOwner(actor).ExecuteAsync(privacy.Plan,PrivacyExecuteCommand(privacy),PrivacySession(actor));
         var absent=Guid.NewGuid();db.Sys_Users.Add(new(){Id=absent,UserName="after-archive-subject",Email="absent@example.invalid",Password="simulation",RoleId=72});await db.SaveChangesAsync();db.ChangeTracker.Clear();
@@ -67,7 +75,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var policies=PrivacyDispositionOwner(actor);var currentPolicy=(await policies.PolicyAsync(setup.Policy,PrivacySession(actor)))!;
         var disabled=await policies.ConfigurePolicyAsync(new(Guid.NewGuid(),setup.Policy,h.Tenant,currentPolicy.Version,Guid.NewGuid(),false),PrivacySession(actor));
         Assert.Contains("CURRENT_POLICY_DISABLED:"+privacy.Plan.ToString("D"),(await owner.RestorePreviewAsync(candidate.Id,PrivacySession(actor))).Blockers);
-        await using var other=await Seed();var retargeted=await policies.ConfigurePolicyAsync(new(Guid.NewGuid(),setup.Policy,other.Tenant,disabled.Version,Guid.NewGuid(),true),PrivacySession(actor));
+        await using var other=await SeedForDatabase(h.Db.Database.GetDbConnection().Database);var retargeted=await policies.ConfigurePolicyAsync(new(Guid.NewGuid(),setup.Policy,other.Tenant,disabled.Version,Guid.NewGuid(),true),PrivacySession(actor));
         Assert.Contains("CURRENT_POLICY_TARGET_CHANGED:"+privacy.Plan.ToString("D"),(await owner.RestorePreviewAsync(candidate.Id,PrivacySession(actor))).Blockers);
         await policies.ConfigurePolicyAsync(new(Guid.NewGuid(),setup.Policy,h.Tenant,retargeted.Version,Guid.NewGuid(),true),PrivacySession(actor));
     }

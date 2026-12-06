@@ -8,6 +8,7 @@ using CP6.Entity.DomainModels.Sys;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace CP6.Tests.Platform;
 
@@ -32,8 +33,7 @@ public sealed class FieldPermissionSourcePostgreSqlTests(TenantManagementPostgre
             new Sys_Role { RoleId = int.MinValue, RoleName = "additional" },
             new Sys_Role { RoleId = 9, RoleName = "disabled", Enable = false });
         db.Sys_UserRoles.AddRange(new Sys_UserRole { UserId = user.Id, RoleId = int.MinValue },
-            new Sys_UserRole { UserId = user.Id, RoleId = 9 },
-            new Sys_UserRole { UserId = user.Id, RoleId = 88 }); // Historical absent role is not effective.
+            new Sys_UserRole { UserId = user.Id, RoleId = 9 });
         db.Sys_RoleFieldPerms.AddRange(
             new Sys_RoleFieldPerm { RoleId = int.MinValue, ResourceKey = "order", FieldName = "Amount", Access = 3 },
             new Sys_RoleFieldPerm { RoleId = 9, ResourceKey = "order", FieldName = "Amount", Access = 1 },
@@ -79,6 +79,39 @@ public sealed class FieldPermissionSourcePostgreSqlTests(TenantManagementPostgre
         var absentMapping = source.Evaluate(source.Versions("fixture-mapping"), "fixture-mapping", [], []);
         Assert.False(absentMapping.Fields["UnitPrice"].CanRead);
         Assert.Contains("MAPPING_REQUIRED", absentMapping.Fields["UnitPrice"].Uses[FieldPermissionUseV1.Read].Reasons);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Source_does_not_change_when_the_tenant_role_constraint_rejects_memberships_at_commit()
+    {
+        await using var h = await Seed();
+        await using var foreign = await Seed();
+        foreign.Db.Sys_Roles.Add(new Sys_Role { RoleId = 88, RoleName = "仅他租户的模拟角色" });
+        await foreign.Db.SaveChangesAsync();
+        var before = await h.Reader.ReadAsync("order");
+
+        // 89 在两个测试租户均不存在，88 仅在另一个租户存在。
+        foreach (var role in new[] { 89, 88 })
+        {
+            await using (var writer = server.Context(new TenantContext { CurrentTenantId = h.Tenant }))
+            await using (var transaction = await writer.Database.BeginTransactionAsync())
+            {
+                var inserted = await writer.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO public."Sys_UserRole" ("Id", "TenantId", "UserId", "RoleId", "CreateDate")
+                    VALUES ({Guid.NewGuid()}, {h.Tenant}, {h.User}, {role}, LOCALTIMESTAMP)
+                    """);
+                Assert.Equal(1, inserted);
+                var error = await Assert.ThrowsAsync<PostgresException>(() => transaction.CommitAsync());
+                Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, error.SqlState);
+                Assert.Equal("FK_Sys_UserRole_TenantRole", error.ConstraintName);
+            }
+
+            Assert.False(await h.Db.Sys_UserRoles.AnyAsync(row => row.UserId == h.User && row.RoleId == role));
+            var after = await h.Reader.ReadAsync("order");
+            Assert.Equal(before.SourcePermissionVersion, after.SourcePermissionVersion);
+            Assert.Equal(before.Roles, after.Roles);
+            Assert.Equal(before.Rows, after.Rows);
+        }
     }
 
     [CurrentPermissionPostgresFact]

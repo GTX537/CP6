@@ -34,6 +34,27 @@ public sealed partial class IamUserAssignmentsPostgreSqlTests
             Scopes=e.Catalog.Scopes.Select(x=>new RoleDataScopeDto{ResourceKey=x.Key,ScopeType=x.Default}).ToList()};
     }
     [CurrentPermissionPostgresFact]
+    public async Task Role_action_creation_persists_an_implicit_uuid_v4()
+    {
+        await using var h = await Seed();
+        var (service, _) = PolicySession(h);
+        var domain = await PolicyDomain(h);
+        var command = (await PolicyCommand(h, service, "actions")) with
+        {
+            MenuIds = [domain.Menu],
+            Actions = [new() { MenuId = domain.Menu, ActionCode = "read" }]
+        };
+
+        await service.ChangeAsync("actions", 72, command, h.Actor, default);
+
+        await using var verify = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        var id = await verify.Sys_RoleActions
+            .Where(row => row.RoleId == 72 && row.MenuId == domain.Menu && row.ActionCode == "read")
+            .Select(row => row.Id).SingleAsync();
+        Assert.Matches("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", id.ToString("D"));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Policy_actions_use_registered_tenant_catalog_and_exact_original_route_identity()
     {
         await using var h=await Seed();var s=PolicySession(h);var domain=await PolicyDomain(h);

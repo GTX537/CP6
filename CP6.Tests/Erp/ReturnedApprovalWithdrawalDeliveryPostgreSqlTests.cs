@@ -81,7 +81,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task ReturnedWithdrawal_Iteration_real_sendback_delivers_original_and_recovers_lost_response()
     {
-        await using var h = await Seed(); var f = await IterationDecisionSetup(h); await GrantIterationWithdrawRelay(h, f);
+        await using var h = await Seed();
+        var f = await IterationDecisionSetup(h, beforeCheck: () => NativeOperationPermissions(h));
+        await GrantIterationWithdrawRelay(h, f);
         var reviewer = DecisionActor(h, f.Source.Iteration.Reviewer);
         var tasks = new ApprovalTaskDecisionOwnerV2(h.Db, ScopeFence(h), TaskAuthority(reviewer), ToolApproval(h),
             new(ToolApproval(h), null, null, IterationReviews(reviewer, f.Source.Files)));

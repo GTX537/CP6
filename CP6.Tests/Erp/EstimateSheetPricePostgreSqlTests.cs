@@ -397,7 +397,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var command = new EstimateSheetPriceCalculateV2(lookup.EstimateId, [lookup.Criteria.Material!.MaterialId], [line]);
         var original = await fixture.Estimate.CalculateAsync(key, command);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
-            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55474" });
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55474) });
         var auth = await Login(host, h);
         const string runs = "/api/main/v2/estimate-sheet-prices/runs";
         var missingTier = lookup with { Criteria = lookup.Criteria with { Quantities = ["1"] } };

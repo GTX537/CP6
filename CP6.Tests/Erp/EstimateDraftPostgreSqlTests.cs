@@ -17,7 +17,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
-            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55474" });
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55474) });
         var auth = await Login(host, h);
         using var request = OperationsRequest(auth, HttpMethod.Get, $"/api/main/v2/estimates/{Guid.NewGuid():D}/edit");
         using var response = await host.Send(request);
@@ -34,7 +34,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var key = Guid.NewGuid();
         var created = await fixture.Estimate.CreateFullDraftAsync(key, new("PRICE-L", "BPA", body));
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
-            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55474" });
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55474) });
         var auth = await Login(host, h);
         const string path = "/api/main/v2/estimates";
         var detail = $"{path}/{created.EstimateId:D}/edit";

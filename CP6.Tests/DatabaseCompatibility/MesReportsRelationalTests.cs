@@ -1,6 +1,5 @@
 using System.Globalization;
 using CP6.Core.Persistence;
-using CP6.Core.Services.Mes;
 using Dapper;
 using Xunit.Abstractions;
 
@@ -15,7 +14,8 @@ public sealed class MesReportsRelationalTests(Wp5ReportsRelationalFixture fixtur
         output.WriteLine(fixture.SetupSummary);
         await fixture.RequireEmptyReportTablesAsync();
         await using var connection = fixture.CreateConnection();
-        var actual = await new MesDashboardDapperService(connection).GetSummaryAsync();
+        await using var report = await MesReportTestScope.OpenAsync(fixture, connection);
+        var actual = await report.Service.GetSummaryAsync();
         Assert.Equal(0, actual.InProgressCount);
         Assert.Equal(0, actual.CompletedCount);
         Assert.Equal(0m, actual.TotalGoodQty);
@@ -33,7 +33,8 @@ public sealed class MesReportsRelationalTests(Wp5ReportsRelationalFixture fixtur
         var todaySql = fixture.Database.Provider == DatabaseProvider.PostgreSql
             ? "SELECT CURRENT_DATE::text" : "SELECT CONVERT(varchar(10), GETDATE(), 23)";
         var before = DateOnly.ParseExact(await connection.QuerySingleAsync<string>(todaySql), "yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var actual = await new MesDashboardDapperService(connection).GetDailyTrendAsync(3);
+        await using var report = await MesReportTestScope.OpenAsync(fixture, connection);
+        var actual = await report.Service.GetDailyTrendAsync(3);
         var after = DateOnly.ParseExact(await connection.QuerySingleAsync<string>(todaySql), "yyyy-MM-dd", CultureInfo.InvariantCulture);
         Assert.Equal(3, actual.Count);
         var last = DateOnly.ParseExact(actual[2].Date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -49,6 +50,7 @@ public sealed class MesReportsRelationalTests(Wp5ReportsRelationalFixture fixtur
         output.WriteLine(fixture.SetupSummary);
         await fixture.RequireEmptyReportTablesAsync();
         await using var connection = fixture.CreateConnection();
-        Assert.Empty(await new MesDashboardDapperService(connection).GetProcessProgressAsync());
+        await using var report = await MesReportTestScope.OpenAsync(fixture, connection);
+        Assert.Empty(await report.Service.GetProcessProgressAsync());
     }
 }

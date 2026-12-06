@@ -55,8 +55,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(cancel.StatusCode==HttpStatusCode.OK,await cancel.Content.ReadAsStringAsync());
         Assert.Equal(2,await h.Db.StockTransactions.CountAsync());
         await h.Db.Sys_RoleFieldPerms.ExecuteDeleteAsync();
-        h.Db.Stocks.Add(new(){WarehouseCd="W01",LocationCd="L",ProductCd="P",LotNo="",PhysicalQty=10m,AvailableQty=10m});
-        await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
+        // 配货通过当前库存读权和库位准入。模拟账号只查询其自有库存。
+        await GrantAllocationStockQuery(h, scope: 1);
+        await SeedAllocationStock(h, "P", null, "price-owner");
         using(var create=await host.Send(OperationsRequest(cookies,HttpMethod.Post,"api/wms/outbound-order",NewOutbound())))
         {
             Assert.True(create.StatusCode==HttpStatusCode.OK,await OperationsFailure(create));

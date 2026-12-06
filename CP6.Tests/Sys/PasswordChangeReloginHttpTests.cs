@@ -239,7 +239,9 @@ public class PasswordChangeReloginHttpTests
                 await db.SaveChangesAsync();
             }
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "PasswordReloginTests", Args = [] });
-            builder.Logging.ClearProviders(); builder.WebHost.UseUrls("http://127.0.0.1:18238");
+            var url = OwnedHttpPort.Url(18238);
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls(url);
             var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             builder.Configuration.AddInMemoryCollection(new Dictionary<string,string?> { ["JWT:Secret"] = secret, ["JWT:Issuer"] = "test", ["JWT:Audience"] = "test", ["CrmOidc:Enabled"] = "false" });
             var services = builder.Services;
@@ -273,7 +275,7 @@ public class PasswordChangeReloginHttpTests
             host.App.UseAuthorization(); host.App.MapControllers();
             try { await host.App.StartAsync(); }
             catch { await host.App.DisposeAsync(); throw; }
-            host.Client = new HttpClient(new HttpClientHandler { CookieContainer = host.Jar }) { BaseAddress = new Uri("http://127.0.0.1:18238"), Timeout = TimeSpan.FromSeconds(20) };
+            host.Client = new HttpClient(new HttpClientHandler { CookieContainer = host.Jar }) { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(20) };
             return host;
         }
         public async ValueTask DisposeAsync() { Client.Dispose(); await App.StopAsync(); await App.DisposeAsync(); }

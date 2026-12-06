@@ -271,7 +271,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         var settings = SpaceDesignSettings(tenant, site);
         if (Environment.GetEnvironmentVariable("CP6_SPACE_CLONE_FIXED_PORTS") == "true")
-            settings["ASPNETCORE_URLS"] = "http://127.0.0.1:57196";
+            settings["ASPNETCORE_URLS"] = OwnedHttpPort.Url(57196);
         return AuthenticationApiProcess.Start(connection, settings);
     }
 

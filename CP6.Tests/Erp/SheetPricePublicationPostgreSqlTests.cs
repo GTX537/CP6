@@ -38,7 +38,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var request = PriceBatch(preview, [preview.Rows[0].RowKey]);
         var saved = await f.Owner(h.Db).CommitAsync(key, request, default);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
-            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55473" });
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55473) });
         var auth = await Login(host, h);
 
         using var legacy = await host.Send(OperationsRequest(auth, HttpMethod.Put, "api/sheet-unit-prices/batch-update",
@@ -437,7 +437,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Contains(Assert.Single(invalidManual.Rows).Issues, issue => issue.Code == "PRICE_IDENTITY_RETIRED");
 
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
-            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55473" });
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55473) });
         var auth = await Login(host, h);
         var fileMenu = await h.Db.Sys_Menus.Where(x => x.MenuKey == OperationsOwnerV1.FileContent).Select(x => x.MenuId).SingleAsync();
         Assert.Equal(1, await h.Db.Sys_RoleActions.Where(x => x.RoleId == 72 && x.MenuId == fileMenu && x.ActionCode == "query")

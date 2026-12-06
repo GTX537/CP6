@@ -226,7 +226,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         var env = IamUserAssignmentsPostgreSqlTests.IdentityEnvironment(h.Tenant);
         var port = requestedPort ?? ShipmentProjectionPort("CP6_ERP_SHIPMENT_HTTP_PORT", 57177);
-        env["ASPNETCORE_URLS"] = $"http://127.0.0.1:{port}";
+        env["ASPNETCORE_URLS"] = OwnedHttpPort.Url(port);
         env["IntegrationEvent__Enabled"] = "false";
         return AuthenticationApiProcess.Start(connection, env);
     }

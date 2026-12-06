@@ -230,13 +230,40 @@ public partial class OrderPriceCorrectionPostgreSqlTests
         await db.GetService<IMigrator>().MigrateAsync("20261026200000_EngineeringRevisionDraftV1");
         db.Sys_Tenants.Add(new() { Id = tenant.CurrentTenantId, TenantCode = name, TenantName = "Existing tenant" });
         db.Sys_Menus.Add(new() { MenuId = int.MaxValue, MenuKey = "original-cfg-max", MenuName = "Original menu" });
-        await db.SaveChangesAsync(); db.ChangeTracker.Clear(); EngineeringRevisionSnapshotV1 original;
+        var originalTenant = db.Sys_Tenants.Local.Single();
+        var originalMenu = db.Sys_Menus.Local.Single();
+        db.ChangeTracker.Clear();
+        // 按迁移起点的列写入模拟租户和菜单，保留现行 EF 审计之前的原件。
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO public."Sys_Tenants" ("Id", "TenantCode", "TenantName", "Enable", "TwoFactorMode", "CreateDate")
+            VALUES ({originalTenant.Id}, {originalTenant.TenantCode}, {originalTenant.TenantName}, true, 0, LOCALTIMESTAMP);
+            INSERT INTO public."Sys_Menus" ("MenuId", "MenuKey", "MenuName", "OrderNo", "Enable", "CreateDate")
+            VALUES ({originalMenu.MenuId}, {originalMenu.MenuKey}, {originalMenu.MenuName}, 0, true, LOCALTIMESTAMP)
+            """);
+        EngineeringRevisionSnapshotV1 original;
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
-            var store = new EngineeringRevisionStoreV1(db); await store.Fence(true, default);
             var config = EngineeringRevisionValuesV1.Configuration(new([new("Original", "DECIMAL", Decimal: "12.3400")], "UNKNOWN", "Existing configuration draft"));
-            original = await store.Append(Guid.NewGuid(), Guid.NewGuid(), new(null, "Original working draft", config, []), "Original", null, null,
-                "OLD0007", new("NEW_PRODUCT", "No old baseline"), new(Guid.NewGuid(), "ENG_REV", "OLD", null, 4, 0, null, 7, DateTimeOffset.UtcNow), default);
+            var recorded = DateTimeOffset.UtcNow;
+            var source = new EngineeringRevisionStoredV1(tenant.CurrentTenantId, Guid.NewGuid(), "1", "OLD0007",
+                Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), new("NEW_PRODUCT", "No old baseline"),
+                new(Guid.NewGuid(), "ENG_REV", "OLD", null, 4, 0, null, 7, recorded),
+                new(null, "Original working draft", config, []), "Original", null, recorded);
+            var bytes = EngineeringRevisionStoreV1.Encode(source);
+            var digest = EngineeringRevisionStoreV1.Digest(bytes);
+            // 按旧表保存原件和摘要。现行写入后的读回需要后继迁移建立的冻结表。
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_engineering_revision_v1.heads
+                    (tenant_id, revision_id, code, creator_id, candidate_id, revision)
+                VALUES ({source.TenantId}, {source.Id}, {source.Code}, {source.CreatorId}, {source.CandidateId}, 1);
+                INSERT INTO cp6_engineering_revision_v1.working_versions
+                    (tenant_id, revision_id, revision, body_bytes, body_digest, actor_id)
+                VALUES ({source.TenantId}, {source.Id}, 1, {bytes}, {digest}, {source.CreatorId})
+                """);
+            var candidateDigest = EngineeringRevisionStoreV1.Digest(EngineeringRevisionStoreV1.Encode(source.Draft));
+            original = new(source.TenantId, new(EngineeringRevisionValuesV1.RevisionOwner, source.Id, source.Version, digest),
+                source.Code, source.Etag, new(EngineeringRevisionValuesV1.CandidateOwner, source.CandidateId, source.Version, candidateDigest),
+                true, "DRAFT", source.Origin, source.Draft, source.Reason, source.ParentVersion, source.RecordedAt, Encoding.UTF8.GetString(bytes));
             Assert.DoesNotContain("optionCheck", original.OriginalJson); await tx.CommitAsync();
         }
         await db.Database.MigrateAsync(); Assert.Empty(await db.Database.GetPendingMigrationsAsync());

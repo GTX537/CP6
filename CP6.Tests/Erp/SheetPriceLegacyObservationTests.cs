@@ -12,7 +12,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
-            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = "http://127.0.0.1:55472" });
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55472) });
         var login = await Login(host, h);
         const string path = "api/sheet-unit-prices/list?baseCd=PX-UNKNOWN&baseDate=2026-11-27&importDiv=1";
         using var result = await host.Send(OperationsRequest(login, HttpMethod.Get, path));

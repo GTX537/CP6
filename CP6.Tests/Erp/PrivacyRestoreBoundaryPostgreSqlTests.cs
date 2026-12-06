@@ -59,7 +59,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task PrivacyRestore_unresolved_original_blocks_another_actor_on_the_same_physical_candidate_until_explicit_close()
     {
-        await using var h=await Seed();var setup=await PrivacyDispositionSetup(h);await RestorePermissions(h);
+        await using var h=await SeedPrivacyRestoreSource();var setup=await PrivacyDispositionSetup(h);await RestorePermissions(h);
         await using var candidate=await PrivacyRestoreCandidateFixture.Create(h.Db.Database.GetConnectionString()!);
         var options=RestoreRegistration(candidate);var runtime=await RestoreRuntime(h);var plan=await ApprovedRestore(h,setup.Approver,options,runtime,candidate.Id);
         var owner=PrivacyRestorer(h,options,runtime);var input=RestoreCommand(plan);var calls=0;
@@ -76,13 +76,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task PrivacyRestore_admitted_request_holds_the_source_fence_and_a_later_hold_closes_the_next_request()
     {
-        await using var h=await Seed();var setup=await PrivacyDispositionSetup(h);await RestorePermissions(h);
+        await using var h=await SeedPrivacyRestoreSource();var setup=await PrivacyDispositionSetup(h);await RestorePermissions(h);
         await using var candidate=await PrivacyRestoreCandidateFixture.Create(h.Db.Database.GetConnectionString()!);
         var options=RestoreRegistration(candidate);var runtime=await RestoreRuntime(h);var plan=await ApprovedRestore(h,setup.Approver,options,runtime,candidate.Id);
         await PrivacyRestorer(h,options,runtime).ExecuteRestoreAsync(plan.PlanId,RestoreCommand(plan),PrivacySession(h));
         await using var target=PrivacyRestoreNativeV1.Context(candidate.Connection,h.Tenant);var guard=new PrivacyRestoreOptionsV1{ControlConnectionString=h.Db.Database.GetConnectionString()!};
         var lease=await PrivacyRestoreAdmissionV1.AcquireAsync(target,guard,default);Assert.NotNull(lease);
-        await using var holdingDb=server.Context(new TenantContext{CurrentTenantId=h.Tenant});var holder=h with{Db=holdingDb};
+        await using var holdingDb=PrivacyRestoreSourceContext(h);var holder=h with{Db=holdingDb};
         var holding=PrivacyDispositionOwner(holder).SetHoldAsync(new(Guid.NewGuid(),h.Tenant,setup.Target,null,true,Guid.NewGuid(),PrivacyReviewTime()),PrivacySession(holder));
         try{await AssertNativeWait(holdingDb,holding);}finally{await lease!.DisposeAsync();}
         var held=await holding;
@@ -92,11 +92,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task PrivacyRestore_old_platform_authority_requires_IAM_recovery_and_cannot_be_silently_revoked_by_privacy()
     {
-        await using var h=await Seed();var setup=await PrivacyDispositionSetup(h);await EngineeringAction(h,"privacy-disposition","execute");await RestorePermissions(h);
+        await using var h=await SeedPrivacyRestoreSource();var setup=await PrivacyDispositionSetup(h);await EngineeringAction(h,"privacy-disposition","execute");await RestorePermissions(h);
         await h.Db.Sys_Users.Where(x=>x.Id==setup.Target).ExecuteUpdateAsync(x=>x.SetProperty(u=>u.IsPlatformAdmin,true));
         await using var candidate=await PrivacyRestoreCandidateFixture.Create(h.Db.Database.GetConnectionString()!);
         await h.Db.Sys_Users.Where(x=>x.Id==setup.Target).ExecuteUpdateAsync(x=>x.SetProperty(u=>u.IsPlatformAdmin,false));
-        var runtime=await RestoreRuntime(h);await using var db=server.Context(new TenantContext{CurrentTenantId=h.Tenant},runtime);var actor=h with{Db=db};var approver=setup.Approver with{Db=db};
+        var runtime=await RestoreRuntime(h);await using var db=PrivacyRestoreSourceContext(h,runtime);var actor=h with{Db=db};var approver=setup.Approver with{Db=db};
         var privacy=await PrivacyApprovedPlan(actor,setup.Target,setup.Policy,approver);await PrivacyDispositionOwner(actor).ExecuteAsync(privacy.Plan,PrivacyExecuteCommand(privacy),PrivacySession(actor));
         var options=RestoreRegistration(candidate);var owner=PrivacyRestorer(actor,options,runtime);var plan=await ApprovedRestore(actor,approver,options,runtime,candidate.Id);var input=RestoreCommand(plan);
         Assert.Equal("PRIVACY_RESTORE_IAM_AUTHORITY_RECOVERY_REQUIRED",(await Assert.ThrowsAsync<PrivacyDispositionExceptionV1>(()=>owner.ExecuteRestoreAsync(plan.PlanId,input,PrivacySession(actor)))).Message);
