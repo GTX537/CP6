@@ -34,8 +34,9 @@ public sealed class GlSourceApplication(CP6Context db, IDataProtectionProvider p
         if (replay is not null) return replay;
         if (!allowNew) throw Error("GL_ACTION_DENIED", 403);
 
+        if (inbox is null && owner is not null
+            && !await owner.CanReadInUowAsync(db, envelope, producer.PrincipalId, ct)) throw Hidden();
         var proof = owner is null ? null : await owner.ResolveInUowAsync(db, envelope, ct);
-        if (proof is not null && !await owner!.CanReadInUowAsync(db, envelope, producer.PrincipalId, ct)) throw Hidden();
         if (proof is not null && !GlPostingPlanV1.Verifies(envelope, core, proof))
             throw Error("SOURCE_ORIGINAL_MISMATCH", 409);
         var adoption = proof is null || !GlPostingPlanV1.CompleteSourceEvidence(envelope, proof)

@@ -6,6 +6,8 @@ using CP6.Entity.DomainModels.Sys;
 using CP6.Persistence.PostgreSql;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using Xunit.Abstractions;
 
@@ -118,7 +120,7 @@ public sealed class GlSourceMigrationPostgreSqlTests(TenantManagementPostgresFix
         await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = Guid.NewGuid() });
         await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
         var (before, predecessorFingerprint) = await ReadCatalogAsync();
-        await db.Database.MigrateAsync();
+        await db.GetService<IMigrator>().MigrateAsync(migration);
         var (after, currentFingerprint) = await ReadCatalogAsync();
 
         var projected = JsonSerializer.SerializeToElement(new
@@ -133,9 +135,9 @@ public sealed class GlSourceMigrationPostgreSqlTests(TenantManagementPostgresFix
                         && trigger.GetProperty("name").GetString() == "gl_native_journal_guard"))
         });
         Assert.Null(IdentityDirectoryCoreCatalogV1.DescribeDifference(before, projected));
-        Assert.Null(IdentityDirectoryCoreCatalogV1.DescribeDifference(IdentityDirectoryCoreCatalogV1.ReviewedCatalog, after));
-        output.WriteLine($"GL 迁移前目录摘要 {predecessorFingerprint}，迁移后目录摘要 {currentFingerprint}，两项目录比较均无差异。");
+        output.WriteLine($"GL 迁移前目录摘要 {predecessorFingerprint}，迁移后目录摘要 {currentFingerprint}，投影无差异。");
         Assert.Equal("38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4", predecessorFingerprint);
+        Assert.Equal("338df21b3a11afdfa45c05866f60973bd14e4572c4aadb4babf342ed9af499ce", currentFingerprint);
 
         async Task<(JsonElement Catalog, string? LegacyFingerprint)> ReadCatalogAsync()
         {

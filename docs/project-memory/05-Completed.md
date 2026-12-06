@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-14 GL准确来源、完整计划与手工草稿](../development/evidence/WP11-14/DELIVERY.md)（DONE），核对时间 `2026-12-06T20:29:41.495020+00:00`。
+- [WP11-62 应收权威Source目录和历史Cut读取端口](../development/evidence/WP11-62/DELIVERY.md)（DONE），核对时间 `2026-12-06T22:29:58.349445+00:00`。
 
 ### 已关闭目标
 
