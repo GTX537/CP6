@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.ErpIntegration;
+using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using Microsoft.AspNetCore.DataProtection;
 using Npgsql;
 using static CP6.Core.Services.Erp.EstimateSheetPriceValuesV2;
@@ -11,8 +13,9 @@ using static CP6.Core.Services.Integration.MainOwnerOperationJournalV1;
 
 namespace CP6.Core.Services.Erp;
 
-public sealed class EstimateSheetPriceOwnerV2(CP6Context db, SheetPricePublicationV1 prices,
-    IDataProtectionProvider protection, TimeProvider clock)
+public sealed partial class EstimateSheetPriceOwnerV2(CP6Context db, SheetPricePublicationV1 prices,
+    IDataProtectionProvider protection, TimeProvider clock, ManufacturingRateOwnerV1? manufacturingRates = null,
+    EngineeringBaselineOwnerV1? engineeringBaselines = null, EngineeringRoutingOwnerV1? engineeringRoutes = null)
 {
     public const string Resource = "erp-estimate-calc";
     private const string Owner = "Main.Erp.EstimateSheetPrice.v2";
@@ -28,7 +31,7 @@ public sealed class EstimateSheetPriceOwnerV2(CP6Context db, SheetPricePublicati
         CancellationToken ct = default)
     {
         var original = Freeze(draft);
-        if (original is null || original.EstimateId == Guid.Empty || expectedRevision is < 0 or long.MaxValue ||
+        if (original is null || original.Full is not null || original.EstimateId == Guid.Empty || expectedRevision is < 0 or long.MaxValue ||
             !SheetPriceProfileCatalogV1.Code(original.LegalEntityKey, 64) || !SheetPriceProfileCatalogV1.Code(original.BaseCd, 10) ||
             original.Customer is null || original.Customer.Owner != BusinessPartnerIdentityOwnerV1.Owner ||
             original.Customer.Id == Guid.Empty ||
@@ -55,8 +58,9 @@ public sealed class EstimateSheetPriceOwnerV2(CP6Context db, SheetPricePublicati
             if (!await write.CanAccessEstimateDraft(creator, department, token)) throw Missing();
             await prices.RequireEstimateDraftSources(access, original, token);
             if ((head?.Revision ?? 0) != expectedRevision) throw Failure("EST_PRICE_DRAFT_STALE");
+            if (prior?.Full is not null) throw Failure("EST_FULL_DRAFT_WRITER_REQUIRED");
             if (prior is not null && (prior.LegalEntityKey != original.LegalEntityKey ||
-                prior.BaseCd != original.BaseCd || prior.Customer.Id != original.Customer.Id))
+                prior.BaseCd != original.BaseCd || prior.Customer?.Id != original.Customer.Id))
                 throw Failure("EST_PRICE_DRAFT_SCOPE_CHANGED");
 
             var revision = expectedRevision + 1;
@@ -98,17 +102,43 @@ public sealed class EstimateSheetPriceOwnerV2(CP6Context db, SheetPricePublicati
                 return decided.Stored.Run;
             }
 
-            await prices.LockEstimateDraft(original.EstimateId, token);
-            var (head, draft) = await LoadDraft(access, read, original.EstimateId, null, token);
+            var draftDecision = await ReadDraftCommand(access, read, commandKey, token);
+            var head = await store.ReadDraft(original.EstimateId, null, token) ?? throw Missing();
+            if (!await read.CanAccessEstimateDraft(head.Creator, head.DepartmentId, token)) throw Missing();
+            var fullDraft = head.Original().Full is not null;
+            if (!fullDraft)
+            {
+                await prices.LockEstimateDraft(original.EstimateId, token);
+                head = await store.ReadDraft(original.EstimateId, null, token) ?? throw Missing();
+            }
+            var draft = await ReadDraftOriginal(access, read, head, original.EstimateId, token);
+            if (draftDecision is not null)
+                throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
             foreach (var line in original.Materials)
                 RequireDraftScope(draft, line.Lookup);
             if (!HasExactDraftCoverage(draft, original)) throw Failure("EST_PRICE_COVERAGE_INCOMPLETE", 422);
+            if (draft.Full is { } full)
+            {
+                await RequireMainClaim(access, full, requireCurrent: true, token);
+                RequireFullDraftPaperInputs(full, original);
+            }
 
             var edit = await access.ActionAsync(Resource, "add", token);
             if (!await edit.CanAccessEstimateDraft(head.Creator, head.DepartmentId, token)) throw Missing();
             edit.RequirePriceWrite();
             edit.RequireAmountWrite();
             var adoptions = await prices.GuardEstimates(access, original.Materials, head.Revision, "CALCULATE", requestDigest, token);
+            if (draft.Full is { } complete)
+            {
+                // 完整草稿先固定来源 Owner 闭包，再持 EST 当前修订锁到提交。
+                await prices.LockEstimateDraft(original.EstimateId, token);
+                if ((await store.ReadDraft(original.EstimateId, null, token))?.Revision != head.Revision)
+                    throw Failure("EST_PRICE_DRAFT_STALE");
+                var bindings = complete.Bindings.ToDictionary(x => x.Reference.BindingId);
+                if (adoptions.Any(x => bindings[x.BindingId].Source != x.Price.Source ||
+                    bindings[x.BindingId].PaperCoverageEvidence?.CoveragePolicy != x.Price.PaperCoverageEvidence.CoveragePolicy))
+                    throw Failure("EST_PRICE_COVERAGE_INCOMPLETE", 422);
+            }
             var tiers = Calculate(draft.Quantities, original.Materials, adoptions.Select(x => x.Price).ToArray());
             var run = new EstimateSheetPriceRunV2(commandKey, original.EstimateId, requestDigest, adoptions, tiers, clock.GetUtcNow());
             foreach (var line in adoptions)
@@ -209,15 +239,44 @@ public sealed class EstimateSheetPriceOwnerV2(CP6Context db, SheetPricePublicati
         if (!await read.CanAccessEstimateDraft(row.Creator, row.DepartmentId, ct)) throw Missing();
         var draft = row.Original();
         if (draft.EstimateId != id) throw Missing();
-        await prices.RequireEstimateDraftSources(access, draft, ct);
+        if (draft.Full is { } full)
+        {
+            await store.RequireFullCatalog(ct);
+            await store.RequireFullMetadata(full, ct);
+            await RequireDraftDisclosure(access, full, ct);
+        }
+        else
+            await prices.RequireEstimateDraftSources(access, draft, ct);
         return draft;
     }
 
     private static void RequireDraftScope(EstimatePriceDraftCoverageV2 draft, EstimatePriceLookupV2 lookup)
     {
         if (lookup.EstimateId != draft.EstimateId || lookup.LegalEntityKey != draft.LegalEntityKey ||
-            lookup.BaseCd != draft.BaseCd || lookup.Criteria.CustomerBpId != draft.Customer.Id)
+            lookup.BaseCd != draft.BaseCd || draft.Customer is null || lookup.Criteria.CustomerBpId != draft.Customer.Id)
             throw Missing();
+    }
+
+    private static void RequireFullDraftPaperInputs(EstimateFullDraftV2 full, EstimateSheetPriceCalculateV2 command)
+    {
+        var body = full.Body;
+        var bindings = full.Bindings.ToDictionary(x => x.Reference.BindingId);
+        var materialLines = body.CostLines.Where(x => x.Kind == "MATERIAL").ToLookup(x => x.MaterialId);
+        var costed = body.Materials.Where(x => x.CostDisposition == "COSTED").Select(x => x.MaterialId).Order().ToArray();
+        if (!costed.SequenceEqual(command.ExpectedMaterialIds) || full.MainSource?.Customer is not null && body.Customer is null)
+            throw Failure("EST_PRICE_COVERAGE_INCOMPLETE", 422);
+        foreach (var adopted in command.Materials)
+        {
+            var material = adopted.Lookup.Criteria.Material!;
+            if (materialLines[material.MaterialId].ToArray() is not [var line] ||
+                line.Mode != adopted.UsageMode || line.GrossUsage != adopted.Usage || line.UsageReason != adopted.UsageReason ||
+                line.Rate is not { } expected || expected.BindingId != adopted.BindingId ||
+                !bindings.TryGetValue(expected.BindingId, out var binding) ||
+                binding.PaperCoverageEvidence is not { } coverage ||
+                SelectorDigest(coverage.Criteria) != SelectorDigest(adopted.Lookup.Criteria) ||
+                coverage.DependencyRoles != adopted.Lookup.DependencyRoles)
+                throw Failure("EST_PRICE_COVERAGE_INCOMPLETE", 422);
+        }
     }
 
     private static bool HasExactDraftCoverage(EstimatePriceDraftCoverageV2 draft, EstimateSheetPriceCalculateV2 command) =>

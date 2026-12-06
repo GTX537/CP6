@@ -175,4 +175,88 @@ public class EstimateCalcController : LocalizedControllerBase
     {
         public byte[]? RowVersion { get; set; }
     }
+
+    [HttpPost("~/api/main/v2/estimates")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(524_288)]
+    public async Task<IActionResult> CreateFullDraft([FromServices] EstimateSheetPriceOwnerV2 owner,
+        [FromBody] JsonElement request, CancellationToken ct) => DraftReceipt(await owner.CreateFullDraftAsync(DraftKey(),
+            EstimateSheetPriceRequestV2.Read<EstimateDraftCreateV2>(request), ct));
+
+    [HttpPost("~/api/main/v2/estimates/query")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(16_384)]
+    public async Task<IActionResult> QueryFullDrafts([FromServices] EstimateSheetPriceOwnerV2 owner,
+        [FromBody] JsonElement request, CancellationToken ct) => Ok(new
+        {
+            code = 0, data = await owner.QueryFullDraftsAsync(EstimateSheetPriceRequestV2.Read<EstimateDraftListQueryV2>(request), ct)
+        });
+
+    [HttpGet("~/api/main/v2/estimates/{id:guid}/edit")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> EditFullDraft([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromQuery] long? revision, CancellationToken ct)
+    {
+        var draft = await owner.ReadFullDraftAsync(id, revision, ct);
+        Response.Headers.ETag = draft.ETag;
+        return Ok(new { code = 0, data = draft });
+    }
+
+    [HttpPut("~/api/main/v2/estimates/{id:guid}/draft")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(524_288)]
+    public async Task<IActionResult> SaveFullDraft([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => DraftReceipt(await owner.SaveFullDraftAsync(id, DraftKey(),
+            DraftETag(), EstimateSheetPriceRequestV2.Read<EstimateDraftBodyV2>(request), ct));
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/lookups")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(65_536)]
+    public async Task<IActionResult> LookupDraftSource([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => Ok(new
+        {
+            code = 0, data = await owner.LookupDraftSourceAsync(id, EstimateSheetPriceRequestV2.Read<EstimateSourceQueryV2>(request), ct)
+        });
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/bindings")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(262_144)]
+    public async Task<IActionResult> BindDraftSource([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => DraftReceipt(await owner.BindDraftSourceAsync(id, DraftKey(),
+            DraftETag(), EstimateSheetPriceRequestV2.Read<EstimateSourceSelectionV2>(request), ct));
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/assumptions")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(16_384)]
+    public async Task<IActionResult> RecordDraftAssumption([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => DraftReceipt(await owner.RecordDraftAssumptionAsync(id, DraftKey(),
+            DraftETag(), EstimateSheetPriceRequestV2.Read<EstimateDraftAssumptionV2>(request), ct));
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/copy")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(262_144)]
+    public async Task<IActionResult> CopyFullDraft([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => DraftReceipt(await owner.CopyFullDraftAsync(id, DraftKey(),
+            EstimateSheetPriceRequestV2.Read<EstimateDraftCopyV2>(request), ct));
+
+    [HttpGet("~/api/main/v2/estimates/commands/{key:guid}")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> RecoverDraftCommand([FromServices] EstimateSheetPriceOwnerV2 owner, Guid key,
+        CancellationToken ct) => DraftReceipt(await owner.RecoverDraftAsync(key, ct));
+
+    private string? DraftETag() => Request.Headers.IfMatch.Count == 1 ? Request.Headers.IfMatch[0] : null;
+
+    private Guid DraftKey()
+    {
+        var keys = Request.Headers["Idempotency-Key"];
+        if (keys.Count != 1 || !Guid.TryParseExact(keys[0], "D", out var key) || key == Guid.Empty)
+            throw new OrderPriceCorrectionException("EST_DRAFT_COMMAND_KEY_REQUIRED", 400);
+        return key;
+    }
+
+    private IActionResult DraftReceipt(EstimateDraftReceiptV2 receipt)
+    {
+        Response.Headers.ETag = receipt.ETag;
+        return Ok(new { code = 0, data = receipt });
+    }
 }

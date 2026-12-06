@@ -201,12 +201,12 @@ public sealed partial class SheetPricePublicationV1(CP6Context db, OperationsOwn
             ReceiptObjects(result),
             new { access.ActorId, access.ReadScopeVersion, result.Scope, result.ReceiptDigest, result.State, detail }, ct);
 
-    private async Task<T> Write<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct)
+    private async Task<T> Write<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct, bool fullDraft = false)
     {
         try { return await owner.ExecuteAsync(Resource, "query", true, body, ct); }
         catch (OrderPriceCorrectionException error) when (error.Message == "OPERATIONS_OUTCOME_UNKNOWN")
         { throw Error("COMMIT_UNKNOWN", 503, error); }
-        catch (OrderPriceCorrectionException error) when (Hidden(error)) { throw Missing(); }
+        catch (OrderPriceCorrectionException error) when (HideOwnerFailure(error, fullDraft)) { throw Missing(); }
     }
 
     private static OrderPriceCorrectionException Error(string code, int status, Exception? source = null) => new(code, status, source);

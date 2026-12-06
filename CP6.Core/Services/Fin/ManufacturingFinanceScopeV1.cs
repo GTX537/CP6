@@ -47,10 +47,10 @@ public sealed class ManufacturingFinanceScopeV1(CP6Context db, string? environme
         }
     }
 
-    internal Task GateAsync(bool write, CancellationToken ct)
+    internal async Task GateAsync(bool write, CancellationToken ct)
     {
         // Trusted provisioning and the native owner must share the same PostgreSQL transaction fences.
-        return db.Database.ExecuteSqlRawAsync(write
+        var sql = write
             ? """
                 LOCK TABLE public."Fin_CostCenter", cp6_fin_mfg_v1.ledgers, cp6_fin_mfg_v1.members, cp6_fin_mfg_v1.center_versions,
                     cp6_fin_mfg_v1.policies, cp6_fin_mfg_v1.rate_bases, cp6_fin_mfg_v1.qualifications,
@@ -64,7 +64,9 @@ public sealed class ManufacturingFinanceScopeV1(CP6Context db, string? environme
                     cp6_fin_mfg_v1.work_orders, cp6_fin_mfg_v1.rate_heads, cp6_fin_mfg_v1.rate_versions,
                     cp6_fin_mfg_v1.timeline, cp6_fin_mfg_v1.standard_basis_versions, cp6_fin_mfg_v1.standard_basis_heads
                     IN SHARE MODE
-                """, ct);
+                """;
+        if (!write && await SheetPriceSourceFenceV1.TryShare(db, sql, ct)) return;
+        await db.Database.ExecuteSqlRawAsync(sql, ct);
     }
 
     internal async Task<LedgerRow[]> ListAsync(Guid subject, CancellationToken ct)

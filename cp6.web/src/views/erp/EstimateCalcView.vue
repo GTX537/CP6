@@ -1,5 +1,6 @@
 <template>
-  <div class="estimate-calc" :class="{ 'is-mobile': isMobile }">
+  <EstimateDraftSourceDetails v-if="showDraftSource" :estimate-id="route.query.estimateId" :revision="route.query.revision" />
+  <div v-else class="estimate-calc" :class="{ 'is-mobile': isMobile }">
     <!-- 顶部：操作种别 + 採番号 + 步骤条 -->
     <el-card shadow="never" class="header-card">
       <div class="header-row">
@@ -98,11 +99,13 @@ import { estimateCalcApi } from '@/api/erp/estimateCalc'
 import Step1BasicInfo from './estimate/Step1BasicInfo.vue'
 import Step2Processes from './estimate/Step2Processes.vue'
 import Step3Result from './estimate/Step3Result.vue'
+import EstimateDraftSourceDetails from './estimate/EstimateDraftSourceDetails.vue'
 import { useBreakpoint } from '@/composables/useBreakpoint'
 
 const { isMobile } = useBreakpoint()
 const store = useEstimateStore()
 const route = useRoute()
+const showDraftSource = computed(() => Object.hasOwn(route.query, 'estimateId'))
 const { buttonVisibility } = useFieldControl()
 const { handle: handleConflict } = useConflictHandler()
 
@@ -316,7 +319,7 @@ function onReset() {
 // 页面卸载时 reset（setup-style store なので $reset は無し → 自前の reset() を呼ぶ）
 onBeforeUnmount(() => {
   // 防止离开后下次再进带脏数据
-  if (typeof store.reset === 'function') store.reset()
+  if (!showDraftSource.value && typeof store.reset === 'function') store.reset()
 })
 
 // ============== URL 参数驱动（独立窗口时用）==============
@@ -326,6 +329,7 @@ onBeforeUnmount(() => {
 //   /estimate-calc/window?op=edit&no=00000003-01
 //   /estimate-calc/window?op=copy&no=00000003-01
 onMounted(async () => {
+  if (showDraftSource.value) return
   const opParam = String(route.query.op || '').toLowerCase()
   const noParam = route.query.no ? String(route.query.no) : ''
 

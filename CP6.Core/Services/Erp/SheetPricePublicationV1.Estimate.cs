@@ -23,28 +23,46 @@ public sealed partial class SheetPricePublicationV1
 
     internal Task LockEstimateDraft(Guid id, CancellationToken ct) => store.Lock("estimate-draft", [id.ToString("D")], ct);
 
+    internal Task LockEstimateClaim(string legal, EstimateDraftMainLinkV2 link, CancellationToken ct) =>
+        store.Lock("estimate-main-claim",
+            [CommercialCanonicalV1.Digest("EST-MAIN-CLAIM-2", new { legal, link.Owner, link.RootKey, link.OptionKey })], ct);
+
+    internal Task RequireEstimateBase(OperationsAccessV1 access, string legal, string baseCd, bool manage, CancellationToken ct) =>
+        partners.ObservePriceBaseAsync(access, legal, baseCd, ct, manage);
+
+    internal Task RequireEstimateCustomer(OperationsAccessV1 access, string legal, string baseCd,
+        BusinessPartnerIdentityRefV1 customer, CancellationToken ct) =>
+        partners.RequirePriceOriginalCustomerAsync(access, legal, baseCd, customer, ct);
+
     internal async Task RequireEstimateDraftSources(OperationsAccessV1 access, EstimatePriceDraftCoverageV2 draft,
         CancellationToken ct)
     {
         await partners.ObservePriceBaseAsync(access, draft.LegalEntityKey, draft.BaseCd, ct);
-        await partners.RequirePriceOriginalCustomerAsync(access, draft.LegalEntityKey, draft.BaseCd, draft.Customer, ct);
+        if (draft.Customer is not { } customer) throw Missing();
+        await partners.RequirePriceOriginalCustomerAsync(access, draft.LegalEntityKey, draft.BaseCd, customer, ct);
         foreach (var source in draft.Materials.Select(x => x.Source).Distinct())
             await RequireEstimateProduct(access, source, ct, historical: true);
     }
 
-    internal Task<T> ReadForEstimate<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct) =>
+    internal Task<T> ReadForEstimate<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct,
+        bool fullDraft = false) =>
         ReadVisible(async (access, token) =>
         {
             await RequireReadScope(access, token);
             return await body(access, token);
-        }, ct);
+        }, ct, fullDraft);
 
-    internal Task<T> WriteForEstimate<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct) =>
+    internal Task<T> WriteForEstimate<T>(Func<OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct,
+        bool fullDraft = false) =>
         Write(async (access, token) =>
         {
             await RequireReadScope(access, token);
             return await body(access, token);
-        }, ct);
+        }, ct, fullDraft);
+
+    private static bool HideOwnerFailure(OrderPriceCorrectionException error, bool fullDraft) =>
+        Hidden(error) && !(fullDraft && error.Status == 412 &&
+            error.Message is "EST_DRAFT_STALE" or "EST_CONTEXT_STALE" or "EST_SOURCE_STALE");
 
     private sealed record EstimateCandidate(SheetPriceVersionV1 Price,
         EstimateSheetPriceStoreV2.PolicyRow Policy, SheetPriceControlV1 Control, EstimatePriceRateV2 Rate);
