@@ -89,7 +89,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task NativeApp_return_to_starter_preserves_frozen_subject_and_original_owner_can_withdraw()
     {
-        await using var h=await Seed();var f=await IterationDecisionSetup(h);await GrantIterationWithdrawRelay(h,f);await NativeOperationPermissions(h);
+        await using var h=await Seed();
+        var f=await IterationDecisionSetup(h,beforeCheck:()=>NativeOperationPermissions(h));
+        await GrantIterationWithdrawRelay(h,f);
         var reviewer=DecisionActor(h,f.Source.Iteration.Reviewer);
         var tasks=new ApprovalTaskDecisionOwnerV2(h.Db,ScopeFence(h),TaskAuthority(reviewer),ToolApproval(h),
             new(ToolApproval(h),null,null,IterationReviews(reviewer,f.Source.Files)));
