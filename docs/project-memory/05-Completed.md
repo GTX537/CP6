@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-08 财务日历、期间和共同写入门](../development/evidence/WP11-08/DELIVERY.md)（DONE），核对时间 `2026-12-06T10:48:31.665526+00:00`。
+- [WP06-01 版本化计划策略与正式解析](../development/evidence/WP06-01/DELIVERY.md)（DONE），核对时间 `2026-12-06T13:23:52.8418705+00:00`。
 
 ### 已关闭目标
 

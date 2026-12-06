@@ -140,9 +140,21 @@ WP06-04、WP06-06、WP06-07 之外的原供给、保护、发布和修复场景�
 
 完整前端快照使用 Node `20.19.0` 与锁文件依赖。`ItemPolicyView.spec.ts` 通过 5／5，Vitest JSON 的 SHA-256 为 `cfd9babd0e3410650af52178e9b306133ca53dfc363ee694c68740366fa44e0a`。`vue-tsc --build --force` 与 `vite build` 均通过，于 2026-12-06 12:14:31 UTC 完成。四个前端文件的源码摘要与交付索引逐个核对一致。[前端摘要](<D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/COMPLETE-UI.done.json>)
 
-DEV-2 开工登记时间为 2026-12-06 11:17:14 UTC，3 小时停模线为 14:17:14 UTC。候选保存在本地 `codex/wp06-01`，DEV-2 继续登记给本卡，由总控独立复核。推送、PR 登记、远端采用、实际业务迁移、合并后冒烟与席位释放属于后续流程。后端 187 项和前端 5 项均为本地受影响集。[开工核对](<D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/preflight.json>)
+DEV-2 开工登记时间为 2026-12-06 11:17:14 UTC，3 小时停模线为 14:17:14 UTC。产品候选 `codex/wp06-01@25dedf904245f0c485518c3be76d4247f56efe32` 已推送；总控已创建 Draft [PR #1384](https://github.com/GTX537/CP6/pull/1384) 并登记。台账提交仍待总控推送；PR 合并、远端采用核验、实际业务迁移、合并后冒烟与席位释放属于后续流程。后端 187 项是分轮复验后按不同用例汇总的受影响集，前端 5 项为本地受影响集。[开工核对](<D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/preflight.json>)
 
 本卡隔离 PG、测试宿主和编译器进程已退出。清理后 55471–55479 无监听，`work` 已删除，TRX、摘要和日志保留。[清理摘要](<D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/CLEANUP.done.json>)
+
+## 独立复核、定向重跑与台账生效
+
+- 总控独立复核 [原回执](<D:/CP6-test-artifacts/WP06-01/coord-verify-20261206T122008Z/RECEIPT.md>) 判定 **FAIL**：合并树后端 186 通过、1 失败；失败为 MRP convert 行登录超时，另有 VSTest 控制监听超出复核卡定端口。复核原件保留实际失败与未运行的动态宿主。
+- [定向重跑原回执](<D:/CP6-test-artifacts/WP06-01/rerun-20261206T130301Z/RECEIPT.md>) 中，合并树三轮各六行共 18/18 通过，convert 登录超时 0/3 复现。该回执整体仍为 **BLOCKED**：自动策略审查拒绝递归删除重跑 work 目录，且首轮部分监听归属未记录；测试结果不能代替这些限制。
+- [总控裁定原件](<D:/CP6-test-artifacts/WP06-01/COORD-RULING-VERIFY.md>) 综合裁定 **PASS_WITH_NITS**：控制监听为总控复核卡的端口约束，登录超时按环境间歇转 MAIN-HEALTH-06。保留首轮 FAIL、重跑回执限制和裁定依据，不将原始失败改记为通过。
+- 台账登记的产品 `source_sha` 为 `25dedf904245f0c485518c3be76d4247f56efe32`，`remote_main_sha` 暂存为待主线包含的产品候选祖先，并非已确认的远端合并提交。仅在 [PR #1384](https://github.com/GTX537/CP6/pull/1384) 合并，且总控核实远端同时包含产品候选和本台账提交后，本卡 DONE 登记方生效。`PLAN-POL-01` 目标保持 PLANNED，原 AC、必需修订及各后继实际采用均按剩余出口继续核验。
+
+### 有效时间与迁移登记
+
+- 唯一执行轮按 [launch.ps1](<D:/CP6-test-artifacts/WP06-01/dispatch-20261206/launch.ps1>) 最后写入 UTC `2026-12-06T11:13:24.7051724Z` 至 [run.done](<D:/CP6-test-artifacts/WP06-01/dispatch-20261206/run.done>) 完成 UTC `2026-12-06T12:18:39.2760126Z` 相减，得 **3,914.571 秒**（按毫秒登记）；不计总控复核、等待和台账工作。M 卡预算 14,400 秒，未使用缓冲，无新增拆卡。
+- 新增前滚迁移 `20261206120000_ItemPlanningPolicyVersionsV1`，路径 `CP6.Persistence.PostgreSql/Migrations/Core/20261206120000_ItemPlanningPolicyVersionsV1.cs`。隔离 PostgreSQL 验证旧原件和直接授权，未迁移真实业务库。[迁移与 Core 指纹原件](<D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/core-fingerprint-final.json>)。同时按身份目录 Core 指纹过渡规则更新 `CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.cs`。
 
 ## 改动文件
 

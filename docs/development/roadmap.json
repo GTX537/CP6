@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-03",
+  "as_of": "2026-12-06",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -46674,7 +46674,86 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "OPEN_GAPS",
+        "classification": "BUSINESS",
+        "reviewed_at": "2026-12-06T13:35:47+00:00",
+        "report": "docs/development/evidence/WP06-01/DELIVERY.md",
+        "original_cases_reviewed": 136,
+        "original_cases_passed": 0,
+        "original_cases_not_run": 136,
+        "required_revision_cases": 2,
+        "required_revision_cases_passed": 0,
+        "required_revision_cases_not_run": 2,
+        "review_method": "按原验收清单和修订条目的当前状态，对照交付报告的局部证据及直接下游逐项登记剩余出口；卡级证据不等于完整目标场景通过。",
+        "coverage_cards": [
+          "WP06-01"
+        ],
+        "gaps": [
+          {
+            "owner_task_id": "WP06-04",
+            "gap": "固定过账供给来源、水位和互斥代表，按准确策略 Scope 与 Site 取供给，替换公司级汇总作为正式消费。"
+          },
+          {
+            "owner_task_id": "WP06-06",
+            "gap": "ATP R11 端口、完整来源向量、允许用途及策略采用握手；PS-R01-AC-004、007、035、036 的 ATP 部分与 PLAN-IF-002。"
+          },
+          {
+            "owner_task_id": "WP06-07",
+            "gap": "正式 MRP 消费准确冻结版、控制与单位；覆盖 PS-R01-AC-005、008～016、032～034、039、043，PS-R02-TC-037、038、045、047、049、050、052 与 PS-R03-TC-003、007、012、016、021～023 的计算部分及 FLOOR、DEMAND、NONE、跨桶和组合批量。"
+          },
+          {
+            "owner_task_id": "WP14-04",
+            "gap": "采购合格来源、准确数量指向和收货替代；PS-R01-AC-001～003 的真实供方资格及 AC-021、022、025～028 与 PS-R03-TC-009～011、025～027 的采购闭环。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "环境、迁移、权限、精度、原键、真实版本采用与全链回归；目标关闭时核验全部原场景，并联合 WP06-06 核验 PLAN-IF-002。"
+          }
+        ],
+        "remaining_exits": [
+          {
+            "owner_task_id": "WP06-04",
+            "gap": "固定过账供给来源、水位和互斥代表，按准确策略 Scope 与 Site 取供给，替换公司级汇总作为正式消费。"
+          },
+          {
+            "owner_task_id": "WP06-06",
+            "gap": "ATP R11 端口、完整来源向量、允许用途及策略采用握手；PS-R01-AC-004、007、035、036 的 ATP 部分与 PLAN-IF-002。"
+          },
+          {
+            "owner_task_id": "WP06-07",
+            "gap": "正式 MRP 消费准确冻结版、控制与单位；覆盖 PS-R01-AC-005、008～016、032～034、039、043，PS-R02-TC-037、038、045、047、049、050、052 与 PS-R03-TC-003、007、012、016、021～023 的计算部分及 FLOOR、DEMAND、NONE、跨桶和组合批量。"
+          },
+          {
+            "owner_task_id": "WP14-03",
+            "gap": "销售 Demand、ATP 评估与真实订单回执；原候选来源和真实 Scope 生效验证。"
+          },
+          {
+            "owner_task_id": "WP14-04",
+            "gap": "采购合格来源、准确数量指向和收货替代；PS-R01-AC-001～003 的真实供方资格及 AC-021、022、025～028 与 PS-R03-TC-009～011、025～027 的采购闭环。"
+          },
+          {
+            "owner_task_id": "WP14-05",
+            "gap": "正式 Make 的工程／制造许可、物料、在制和质量产出；PS-R01-AC-023、024、041、042、044 与 PS-R03-TC-012～016、028、033～035、038、040 的制造部分。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "环境、迁移、权限、精度、原键、真实版本采用与全链回归；目标关闭时核验全部原场景，并联合 WP06-06 核验 PLAN-IF-002。"
+          },
+          {
+            "owner_task_id": "WP14-09",
+            "gap": "版本变化、故障、恢复、环境与生产候选采用的内控证明，固定旧版本、新效果和当前披露。"
+          }
+        ],
+        "unassigned_exits": [
+          {
+            "owner_task_id": null,
+            "gap": "OA 原批准应用、正式停止、专业日历及参数等尚无直接实现边；PS-R02-TC-003～010、PS-R03-TC-002、004 等完整原场景仍缺专业采用。请总控在 PLAN-POL-01 下登记明确责任卡，本 PR 不新增卡定义。"
+          }
+        ],
+        "scope": "PLAN-POL-01 保持 PLANNED／OPEN_GAPS。136 项原 AC 和 2 项必需修订运行场景均为 NOT_RUN；按八条直接依赖边及未分配专业出口继续实施和验收。PR #1384 合并并核对同时包含产品候选与台账提交后本登记生效。"
+      }
     },
     {
       "id": "PLAN-SUP-01",
@@ -184103,6 +184182,11 @@
       "at": "2026-12-05T19:03:50+00:00",
       "evidence": "docs/development/evidence/WP11-39/DELIVERY.md",
       "change": "在 #1377 登记 WP11-39 卡级 DONE。总控首轮 FAIL、R1 PASS；执行方累计 12649 秒，M 卡预算 14400 秒，无新增缓冲。FIN-COST-01 保持 PLANNED／OPEN_GAPS，原 AC 与修订完整场景未记通过；余口按交付报告和依赖方向逐项归属。PR 合并并核对同时包含产品候选与台账提交后生效。"
+    },
+    {
+      "at": "2026-12-06T13:35:47+00:00",
+      "evidence": "docs/development/evidence/WP06-01/DELIVERY.md",
+      "change": "在 #1384 登记 WP06-01 卡级 DONE。总控首轮 FAIL，定向重跑 18/18 但回执因清理及首轮监听归属限制为 BLOCKED，总控裁定 PASS_WITH_NITS；执行方有效时间 3914.571 秒，M 卡预算 14400 秒，无新增缓冲。PLAN-POL-01 保持 PLANNED／OPEN_GAPS，136 项原 AC 与 2 项必需修订未记通过；八条后继和未分配专业出口见报告。PR 合并并核对包含产品候选与台账提交后生效。"
     }
   ],
   "implementation_assessment": {
@@ -223552,20 +223636,143 @@
         "Main:PLAN-POL-01"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP06.md",
       "card_anchor": "wp06-01",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp06-01",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-06T11:17:14.119007+00:00",
+        "baseline_sha": "efae43b9e05ffbe342d42b76d68ee485d6864899",
+        "entry_evidence": "docs/development/evidence/WP06-01/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP06-01/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 线借用 DEV-2；八项直接前置、递归前置及拆分余卡共 17 项 DONE。卡级策略版本、准确解析、页面及正反验收见交付报告；原 AC 与八条直接后继出口保持独立核验。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP06-01/DELIVERY.md",
+          "source_sha": "25dedf904245f0c485518c3be76d4247f56efe32",
+          "source_tree": "5071d6ddd3d92c0d321ae3176ed67a74e225182a",
+          "corrected_source_tree": "f34e3e0cbfc9a24b5b77df781604b09c15c8c3d9",
+          "original": "D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/FINAL.done.json",
+          "observed_at": "2026-12-06T12:12:06.1590652+00:00",
+          "environment": "Windows、.NET SDK 10.0.404、隔离 PostgreSQL 18；业务原件和角色为明确标记的模拟数据。",
+          "command": "复用执行侧后端受影响集和商品行锁、身份安装定向复验原件。",
+          "result": "PASS",
+          "exit_code": 0,
+          "scope": "按不同用例汇总 187 通过、0 最终失败；首次 186 通过、1 失败，身份目录安装因缺少 CLI 路径失败，补齐后该项 1/1。行锁收窄后策略定向复验另计 3/3；不同受测树与复用范围见报告，非单次同树 187/0。",
+          "migration_original": {
+            "original": "D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/core-fingerprint-final.json",
+            "migration_id": "20261206120000_ItemPlanningPolicyVersionsV1",
+            "source_path": "CP6.Persistence.PostgreSql/Migrations/Core/20261206120000_ItemPlanningPolicyVersionsV1.cs",
+            "scope": "隔离 PostgreSQL 前滚，核查旧原件、直接授权及 Core 指纹；按身份目录指纹过渡规则更新 IdentityDirectoryCoreCatalogV1.cs，未迁移真实业务库。"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP06-01/DELIVERY.md",
+          "source_sha": "25dedf904245f0c485518c3be76d4247f56efe32",
+          "original": "D:/CP6-test-artifacts/WP06-01/exec-20261206T111859Z/COMPLETE-UI.done.json",
+          "observed_at": "2026-12-06T12:14:31.8095959+00:00",
+          "environment": "Windows、Node 20.19.0、Vitest、vue-tsc 与 Vite；完整前端快照。",
+          "command": "复用完整同源前端快照的定向测试、类型检查与构建。",
+          "result": "PASS",
+          "exit_code": 0,
+          "scope": "前端 5/5；vue-tsc 与 Vite build 均退出 0。初始不完整快照类型和构建失败，修正后复验；未运行真实业务或发布验收。"
+        },
+        {
+          "path": "docs/development/evidence/WP06-01/DELIVERY.md",
+          "source_sha": "25dedf904245f0c485518c3be76d4247f56efe32",
+          "source_tree": "80a3a91767d85af1138495c3ce67464cfbdd1b49",
+          "original": "D:/CP6-test-artifacts/WP06-01/COORD-RULING-VERIFY.md",
+          "observed_at": "2026-12-06T13:23:52.8418705+00:00",
+          "environment": "Windows、.NET、隔离 PostgreSQL 与模拟业务资料；总控复核、定向重跑及裁定。",
+          "command": "复用总控独立复核、三轮六行重跑以及最终裁定原件。",
+          "result": "PASS",
+          "review_result": "PASS_WITH_NITS",
+          "scope": "综合裁定 PASS_WITH_NITS；首轮独立复核 FAIL（后端 186/1，MRP convert 登录超时，VSTest 控制监听超卡定端口）；合并树重跑 18/18，convert 0/3 复现。重跑回执因目录清理被自动策略拒绝及首轮部分监听归属未记录而整体 BLOCKED；裁定将登录超时转 MAIN-HEALTH-06。",
+          "review_rounds": [
+            {
+              "result": "FAIL",
+              "original": "D:/CP6-test-artifacts/WP06-01/coord-verify-20261206T122008Z/RECEIPT.md",
+              "observed_at": "2026-12-06T12:57:57.5535907+00:00",
+              "scope": "186 通过、1 登录超时失败，运行器控制监听超卡定端口。"
+            },
+            {
+              "result": "BLOCKED",
+              "test_result": "PASS",
+              "original": "D:/CP6-test-artifacts/WP06-01/rerun-20261206T130301Z/RECEIPT.md",
+              "observed_at": "2026-12-06T13:22:01.1800810+00:00",
+              "scope": "三轮六行 18/18，convert 超时 0/3 复现；目录清理被自动策略拒绝，首轮部分监听归属未记录。"
+            },
+            {
+              "result": "PASS_WITH_NITS",
+              "original": "D:/CP6-test-artifacts/WP06-01/COORD-RULING-VERIFY.md",
+              "observed_at": "2026-12-06T13:23:52.8418705+00:00",
+              "scope": "总控裁定端口为复核卡约束，超时为环境间歇转 MAIN-HEALTH-06。"
+            }
+          ]
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP06-01/DELIVERY.md",
+        "source_sha": "25dedf904245f0c485518c3be76d4247f56efe32",
+        "remote_main_sha": "25dedf904245f0c485518c3be76d4247f56efe32",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1384",
+        "scope": "WP06-01 卡级版本化策略、准确解析和页面消费。remote_main_sha 暂记为远端须包含的产品候选祖先，非已确认远端 main 合并 SHA；PR #1384 合入受保护 main 且总控核实远端同时包含产品候选和台账提交后登记方生效。PLAN-POL-01 原 AC、必需修订及各后继采用仍有缺口。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "WP05：准确物料、Site、单位、用途和技术版本只读身份",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP06-01/DELIVERY.md",
+        "started_at": "2026-12-06T11:13:24.7051724+00:00",
+        "official_started_at": "2026-12-06T11:17:14.119007+00:00",
+        "technical_verified_at": "2026-12-06T12:18:39.2760126+00:00",
+        "verified_at": "2026-12-06T13:23:52.8418705+00:00",
+        "verification_time_evidence": "总控 PASS_WITH_NITS 裁定原件的最后写入 UTC 时间；保留首轮 FAIL 和定向重跑整体 BLOCKED 的原回执。",
+        "effective_seconds": 3914.571,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP06-01/DELIVERY.md#有效时间与迁移登记",
+          "scope": "唯一一轮执行：launch.ps1 最后写入至 run.done 完成的 UTC 时间差 3914.5708402 秒，按毫秒登记为 3914.571；不计总控复核、等待和台账工作。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP04-33",
+          "WP05-02",
+          "WP05-03",
+          "WP10-47"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP06-01/ledger-20261206T132527Z/strict-prerequisites.json",
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP06-02",
@@ -317882,7 +318089,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1002606.827,
+      "effective_seconds": 1006521.398,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -317998,7 +318205,8 @@
         "WP04-06",
         "WP11-39",
         "WP04-07",
-        "WP11-08"
+        "WP11-08",
+        "WP06-01"
       ],
       "closed_targets": [
         "OA-DEF-01",
