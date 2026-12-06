@@ -26,6 +26,9 @@ internal sealed class TenantProvisioningMigrations
         new("20261002151342_PostgreSqlIdentityPriorityBaselineV1", "BF041E5DEED86E5ACDC4A8E9603A527B51145C19450EBA21CD421ED653231F4D")
     });
 
+    internal static string ErpManifestSha256 { get; } =
+        Digest(string.Join('\n', ErpManifest.Select(entry => entry.Id + " " + entry.Sha256)));
+
     internal string ErpBaseline { get; }
     internal string ErpExtensions { get; }
     internal string IdentityBaseline { get; }

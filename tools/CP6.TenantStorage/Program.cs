@@ -11,6 +11,7 @@ if (args is ["stock-outbox-epoch-v1", "--stdin"] && Console.IsInputRedirected)
     return await StockOutboxEpochCommand.RunAsync();
 
 // No arbitrary connection string, default business connection, password argument, or startup hook.
+var upgradeSharedErp = args is ["upgrade-shared-erp-layout-v1", "--stdin"];
 var serviceToken = args.SequenceEqual(["install-service-token-v1", "--stdin"]);
 var revocation = args.SequenceEqual(["install-service-revocation-v1", "--stdin"]);
 var tenantControl = args.SequenceEqual(["service-token-tenant-directory-control-v1", "--stdin"]);
@@ -43,9 +44,9 @@ var stockInstallContract = args switch
     _ => null
 };
 var controlExecutionStarted = false;
-if ((!args.SequenceEqual(["provision", "--stdin"]) && !revocation && !serviceToken && !tenantControl && !directoryControl && !rmaControl && stockInstallContract is null) || !Console.IsInputRedirected)
+if ((!args.SequenceEqual(["provision", "--stdin"]) && !upgradeSharedErp && !revocation && !serviceToken && !tenantControl && !directoryControl && !rmaControl && stockInstallContract is null) || !Console.IsInputRedirected)
 {
-    Console.Error.WriteLine("Usage: CP6.TenantStorage provision|install-service-revocation-v1|install-service-token-v1|service-token-tenant-directory-control-v1|install-identity-directory-v2|inspect-identity-directory-v2|install-rma-tenant-storage-v1|migrate-rma-tenant-storage-v1|prepare-rma-core-tenant-storage-v1|commission-rma-core-tenant-storage-v1|prepare-rma-core-from-creation-v2|commission-rma-core-from-creation-v2|migrate-rma-core-outbound-index-v1|install-rma-core-original-journal-v1|install-rma-core-draft-writer-v1|install-rma-core-submit-writer-v1|install-stock-read-v1|inspect-stock-read-v1|install-stock-write-fence-v1|install-stock-original-journal-v1|install-stock-outbox-writer-v1|install-stock-movement-writer-v1|install-stock-movement-finance-v1|install-stock-adjust-owner-v1|install-stock-creation-writer-v2|stock-outbox-epoch-v1 --stdin (one bounded JSON document on redirected standard input).");
+    Console.Error.WriteLine("Usage: CP6.TenantStorage provision|upgrade-shared-erp-layout-v1|install-service-revocation-v1|install-service-token-v1|service-token-tenant-directory-control-v1|install-identity-directory-v2|inspect-identity-directory-v2|install-rma-tenant-storage-v1|migrate-rma-tenant-storage-v1|prepare-rma-core-tenant-storage-v1|commission-rma-core-tenant-storage-v1|prepare-rma-core-from-creation-v2|commission-rma-core-from-creation-v2|migrate-rma-core-outbound-index-v1|install-rma-core-original-journal-v1|install-rma-core-draft-writer-v1|install-rma-core-submit-writer-v1|install-stock-read-v1|inspect-stock-read-v1|install-stock-write-fence-v1|install-stock-original-journal-v1|install-stock-outbox-writer-v1|install-stock-movement-writer-v1|install-stock-movement-finance-v1|install-stock-adjust-owner-v1|install-stock-creation-writer-v2|stock-outbox-epoch-v1 --stdin (one bounded JSON document on redirected standard input).");
     return 2;
 }
 try
@@ -284,19 +285,22 @@ try
         Console.WriteLine(JsonSerializer.Serialize(installed));
         return 0;
     }
-    var input = document.Deserialize<ProvisioningInput>(new JsonSerializerOptions
-    { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow }) ?? throw new TenantProvisioningException("input-rejected");
-    if (input.Request is null || string.IsNullOrWhiteSpace(input.AdminUsername) || string.IsNullOrEmpty(input.AdminPassword)
-        || input.AdminUsername == input.Request.RuntimeLogin || !Enum.TryParse<SslMode>(input.SslMode,false,out var ssl)
-        || ssl is not (SslMode.VerifyFull or SslMode.Disable)) throw new TenantProvisioningException("input-rejected");
-    input.Request.Validate();
-    await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder
+    var strictInput = new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
+    if (upgradeSharedErp)
     {
-        Host=input.Request.Host,Port=input.Request.Port,Database=input.Request.Database,
-        Username=input.AdminUsername,Password=input.AdminPassword,SslMode=ssl,
-        Pooling=false,Enlist=false,SearchPath="pg_catalog",Options=" ",IncludeErrorDetail=false,
-        Timeout=10,CommandTimeout=65,ApplicationName="CP6.TenantStorage"
-    }.ConnectionString);
+        var upgrade = document.Deserialize<ErpLayoutUpgradeInput>(strictInput);
+        if (upgrade?.Request is null) throw new TenantProvisioningException("input-rejected");
+        upgrade.Request.Validate();
+        await using var upgradeConnection = CreateProvisioningConnection(upgrade.Request, upgrade.AdminUsername, upgrade.AdminPassword, upgrade.SslMode);
+        var receipt = await new TenantStorageProvisioner().UpgradeSharedErpLayoutAsync(upgrade.Request, upgradeConnection, timeout.Token);
+        Console.WriteLine(JsonSerializer.Serialize(receipt));
+        return 0;
+    }
+    var input = document.Deserialize<ProvisioningInput>(strictInput);
+    if (input?.Request is null || input.AdminUsername == input.Request.RuntimeLogin)
+        throw new TenantProvisioningException("input-rejected");
+    input.Request.Validate();
+    await using var connection = CreateProvisioningConnection(input.Request.Target, input.AdminUsername, input.AdminPassword, input.SslMode);
     var result = await new TenantStorageProvisioner().ProvisionAsync(input.Request,connection,timeout.Token);
     Console.WriteLine(JsonSerializer.Serialize(result));
     return 0;
@@ -368,6 +372,20 @@ catch (Exception error)
     return 1;
 }
 
+static NpgsqlConnection CreateProvisioningConnection(TenantProvisioningTarget target, string user, string password, string sslMode)
+{
+    if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password) || !Enum.TryParse<SslMode>(sslMode, false, out var ssl)
+        || ssl is not (SslMode.VerifyFull or SslMode.Disable))
+        throw new TenantProvisioningException("input-rejected");
+    return new NpgsqlConnection(new NpgsqlConnectionStringBuilder
+    {
+        Host = target.Host, Port = target.Port, Database = target.Database,
+        Username = user, Password = password, SslMode = ssl,
+        Pooling = false, Enlist = false, SearchPath = "pg_catalog", Options = " ", IncludeErrorDetail = false,
+        Timeout = 10, CommandTimeout = 65, ApplicationName = "CP6.TenantStorage"
+    }.ConnectionString);
+}
+
 static void RequireLosslessTenantDeadlines(JsonElement root)
 {
     if (!root.TryGetProperty("Request", out var request) || request.ValueKind != JsonValueKind.Object) return;
@@ -386,6 +404,7 @@ static void RequireLosslessTenantDeadlines(JsonElement root)
 }
 
 internal sealed record ProvisioningInput(TenantProvisioningRequest Request,string AdminUsername,string AdminPassword,string SslMode="VerifyFull");
+internal sealed record ErpLayoutUpgradeInput(TenantProvisioningTarget Request, string AdminUsername, string AdminPassword, string SslMode = "VerifyFull");
 internal sealed record RevocationInput(ServiceRevocationInstallRequest Request,string AdminUsername,string AdminPassword,string SslMode="VerifyFull");
 
 internal sealed record ServiceTokenInput(ServiceTokenInstallRequest Request,string AdminUsername,string AdminPassword,string SslMode="VerifyFull");
