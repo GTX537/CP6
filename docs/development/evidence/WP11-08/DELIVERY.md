@@ -77,10 +77,15 @@ Main 线 DEV-2，执行人 CP6-EXEC，分支 `codex/wp11-08`。固定基线 `99b
 | `Pgt017FiscalPeriodPostgreSqlTests.cs:79–81` 等待自动 INSERT | 自有夹具预建已批准的次期，等待本期状态 UPDATE。暂停优先和业务优先、旧 HTTP 200、次期 Open 原身份、FX 及回滚断言保留 | C26、R1 |
 | `PeriodCloseServiceTests.cs:80,95` 缺期自动创建 | 正向在已准备次期上验证原 ID 和 Open。无次期动作仍零新行。有镜像动作的缺期覆盖独立服务和真实 HTTP | C26、R1 |
 | `FiscalPeriodServiceTests.cs:35,63` 兼容建期及跨年 | 原边界、财年和跨年断言用已预建记录。两种重载缺失均零写，Closed 拒绝 E-FIN-112 | C26、R1 |
+| AP `invoice-post`（基线 `Pgt017ApPostgreSqlTests.cs:512`）：`("periods", 1)` | `("periods", 0)`，断言期间行数不变 | C26；原卡正向验收“不存在的下期不自动创建或 open”；R5 裁定 |
+| AP `payment-pay`（基线 `Pgt017ApPostgreSqlTests.cs:513`）：`("periods", 1)` | `("periods", 0)`，断言期间行数不变 | C26；原卡正向验收“不存在的下期不自动创建或 open”；R5 裁定 |
+| AR `invoice-post`（基线 `Pgt017ArPostgreSqlTests.cs:641`）：`("periods", 1)` | `("periods", 0)`，断言期间行数不变 | C26；原卡正向验收“不存在的下期不自动创建或 open”；R5 裁定 |
+| AR `invoice-credit`（基线 `Pgt017ArPostgreSqlTests.cs:642`）：`("periods", 1)` | `("periods", 0)`，断言期间行数不变 | C26；原卡正向验收“不存在的下期不自动创建或 open”；R5 裁定 |
+| AR `receipt-receive`（基线 `Pgt017ArPostgreSqlTests.cs:644`）：`("periods", 1)` | `("periods", 0)`，断言期间行数不变 | C26；原卡正向验收“不存在的下期不自动创建或 open”；R5 裁定 |
 
 夹具使用 `CP6.Tests/Fin/SimulatedFiscalCalendar.cs` 隔离模拟日期和既有原件。已锁期过账测试预置历史待审核凭证，原 Maker/Checker 和锁期错误断言保留。执行目录的 `fixture-preparation.json` 逐个记录测试名、夹具文件、行号和准备理由，含共享 MES、出货夹具。`removed-existing-assertions.json` 记录删除式断言锚点。
 
-`Pgt017ApPostgreSqlTests.cs:512–513` 和 `Pgt017ArPostgreSqlTests.cs:641–644` 中的五个旧差分值仍要求自动新增期间。R1 允许为这些用例预建模拟期间，要求保留其既有断言。总控已收到此冲突，实测对照单列于验证结果。
+R5 裁定上表五个差分值直接表达缺期自动建期旧合同，纳入 R1 可更新的旧断言。两个比较函数均遍历包括 `periods` 在内的完整表清单并断言前后行数；此处保留显式差分 0，其余向量项不变。
 
 ## 原 AC 剩余出口与依赖边
 
@@ -145,20 +150,24 @@ Main 线 DEV-2，执行人 CP6-EXEC，分支 `codex/wp11-08`。固定基线 `99b
 
 第一轮受影响集 `affected` 共 440 项，427 通过、13 失败、零跳过。其权限反射 75 项、迁移归属 8 项、权限种子 30 项全部通过。TRX SHA-256 `9dc660633e39e18a42c0828e4ccd62d3e7d9f8d33ced63e0891deecf54092016`。失败涉及两项模拟日历缺期、WMS／MES 实际源日期与旧出货收入腿的留存。`final-repair` 定向复测这些路径。
 
-补充组 `affected-supplemental` 共 102 项，86 通过、16 失败、零跳过。TRX SHA-256 `86199bd0a77894d42b75608401091702e7157358aaad909779dcf31215bf8c9d`。其中 13 项在成功响应后的原期间行数断言上失败。固定基线要求新增一行，候选复用已批准期间，预期 2、实际 1。五个旧向量的固定基线行号和 13 个用例见 `affected-supplemental-count-comparison.json`。另外两个红字事实恢复用例和一个零成本旧结转用例进入 `final-repair`，按原合同复测。
+补充组 `affected-supplemental` 原运行共 102 项，86 通过、16 失败、零跳过。TRX SHA-256 `86199bd0a77894d42b75608401091702e7157358aaad909779dcf31215bf8c9d`。其中 13 项在成功响应后的原期间行数断言上失败：固定基线要求新增一行，候选复用已批准期间，预期 2、实际 1。五个旧向量的固定基线行号和 13 个用例见 `affected-supplemental-count-comparison.json`；R5 按上表更新后，这 13 个完整用例在下述定向运行中全部通过。另两个红字事实恢复用例和一个零成本旧结转用例的用例结果见 `final-repair`。
 
-`final-repair` 共 63 项，全通过、零跳过，TRX SHA-256 `ff72542bf7500eaa93dac8b15a9cf46543e0b6556a224d9ac5e0b5e096027e33`。五个 `WP1108_receivable_and_payable_writes_use_the_approved_period_without_inserting` 用例均返回 HTTP 200，前后原期间整行 JSON 字节一致。生成的过账凭证全部引用原期间 ID，并通过借贷合计平衡检查。两项旧红字恢复复测保持原 ID、序号、原收入和已有成本凭证，随后重放原结果。归档出货、MES 竞争和恢复、零成本结转及大写原键重放均通过。
+`final-repair` 的 63 个用例全部通过、零跳过，TRX SHA-256 `ff72542bf7500eaa93dac8b15a9cf46543e0b6556a224d9ac5e0b5e096027e33`。该次测试进程在 `TenantManagementPostgres` 夹具清理时发生 `TaskCanceledException`，最终退出码为 1；隔离数据库目录已无 `postmaster.pid`，但这次命令不能记为进程成功。五个 `WP1108_receivable_and_payable_writes_use_the_approved_period_without_inserting` 用例均返回 HTTP 200，前后原期间整行 JSON 字节一致。生成的过账凭证全部引用原期间 ID，并通过借贷合计平衡检查。两项旧红字恢复复测保持原 ID、序号、原收入和已有成本凭证，随后重放原结果。归档出货、MES 竞争和恢复、零成本结转及大写原键重放的用例结果均通过。
 
-按完整测试名合并补充组与定向复测并保留最新原件，共 547 项，534 通过、13 失败、零跳过。13 项均为所列旧自动建期断言。权限反射保持 75 项通过。`verified-backend-summary.json` 保存原件摘要核验及结果；`fixture-preparation.json` 对应 42 个文件中的 228 个测试方法路径。前端原件为两个 spec 和完整构建，结果见上。
+按完整测试名合并 `affected`、`affected-supplemental`、`final-repair` 与 R5 定向原件并保留最新用例结果，共 547 项，547 通过、零失败、零跳过；R5 覆盖了全部 13 个原失败用例，未增加合并口径外用例。该数字跨多次不同源码树运行，不能称为在最终树一次完整运行；其中 `final-repair` 进程清理异常及退出码 1 如上，需另行处理。权限反射沿用原运行的 75 个通过用例。`r5-merged-summary.json` 保存原件摘要核验及合并结果；`fixture-preparation.json` 对应 42 个文件中的 228 个测试方法路径。前端原件为两个 spec 和完整构建，结果见上。
 
 | 主线对照 | 主线和本卡证据 |
 | --- | --- |
 | W597-01 原期间路由 | 主线交付记录 14 项实际 PostgreSQL。候选同 14 项通过，年度断言保留，C26 指定缺期断言和锁等待点见前表。[W597-01](../W597-01/DELIVERY.md) |
-| W608-01、W610-01 提交顺序 | 固定主线重放 24 项，24 通过。候选同名 24 项中 14 通过、10 项在旧自动建期差分上失败。补充组另有 3 个旧向量消费者在同一断言上失败。`mainline-ap-ar-matched-cases.json` 逐项对照。主线 TRX SHA-256 `59b8397e06dc6c66e8cec475b18a56cf9daa8566727b3b494ac736e5259e4b4c`。[W608-01](../W608-01/DELIVERY.md) · [W610-01](../W610-01/DELIVERY.md) |
+| W608-01、W610-01 提交顺序 | 固定主线重放 24 项，24 通过。R5 前候选同名 24 项中 14 通过、10 项在旧自动建期差分上失败；补充组另有 3 个旧向量消费者同样失败。R5 定向复测这 24 项及另外 3 项均通过。`mainline-ap-ar-matched-cases.json` 记录原逐项对照。主线 TRX SHA-256 `59b8397e06dc6c66e8cec475b18a56cf9daa8566727b3b494ac736e5259e4b4c`。[W608-01](../W608-01/DELIVERY.md) · [W610-01](../W610-01/DELIVERY.md) |
 | MAIN-HEALTH-01 | `mainline-attribution-check.json` 按受影响方法查先前失败归属。命中旧 W687 间歇记录，该方法本轮通过。R4 受影响反射组 75 项全通过 |
 
-13 项旧断言仍为失败，按 R1 保留原断言并交总控复核。真实日历和存量权威原件、正式锁期调整、跨 Owner 应用与回退按剩余出口继续验收。
+R5 所列 13 个旧差分失败用例已全部通过。历史 `final-repair` 的测试进程因夹具清理异常退出 1，虽然 63 个用例结果通过且自有数据库进程已停止，但该次命令不能记为成功；R5 禁止重跑其他组，需总控另行裁定其复验。真实日历和存量权威原件、正式锁期调整、跨 Owner 应用与回退按剩余出口继续验收。
 
-2026-12-06 07:36 UTC 完成隔离测试及固定主线对照。自起的四个后台驱动均已退出，55471–55479 复查无监听。交付形式为 DEV-2 上单一候选提交，保留席位等待总控复核。未推送、创建 PR、触发 Actions、部署或执行真实库迁移。完整改动和字节摘要见 `candidate-file-list.json`，提交、树与受测树对照见 `local-commit.json`，工作流两侧静态检查见 `workflow-audit.json`。
+2026-12-06 07:36 UTC 完成 R4 隔离测试及固定主线对照。R4 自起的四个后台驱动均已退出，55471–55479 复查无监听。R4 原候选的改动和字节摘要见 `candidate-file-list.json`，其提交、树与受测树对照见 `local-commit.json`，工作流两侧静态检查见 `workflow-audit.json`。R5 在原候选之上另增本次修订提交；保留 DEV-2 席位，未推送、创建 PR、触发 Actions、部署或执行真实库迁移。
 
 一次源码回读的屏蔽留下了模拟夹具口令的部分前缀。完整值未输出，后续对凭据相关行执行整行排除。
+
+R5 会话首个计时为 2026-12-06 07:39:18 UTC，单次定向测试于 07:42:20–07:57:16 UTC 执行，61 项全通过、零失败、零跳过，测试进程退出码 0。受测树 `5729113d1ba5caaf658be49bfd77377c447b8636`；与待交付树相比只有本报告不同。TRX 原件 `D:/CP6-test-artifacts/WP11-08/exec-20261206T052057Z/r5-targeted.trx`，SHA-256 `6e70facac78e39bbefa5f8b9ae83a490e73b034c88322b1cacd003c3197a246a`。筛选器、逐项合并和五处源码校验分别见 `r5-targeted-filter.json`、`r5-merged-summary.json`、`r5-source-review.json`。本次自有后台驱动和数据库均已退出，55471–55479 无监听。
+
+R5 提交前远端主线已前进至 `a288e15e030bf09074e21ed3e16202d07bf947ca`（#1380，MAIN-HEALTH-02）。相对 `99bafc85` 的 11 个新增变更文件与本卡 82 个候选文件无路径重叠；这些变更涉及租户开通和身份目录，R5 受测树不含它们，集成后的兼容性未验证。按 R5 禁止变基及重跑其他组的要求，本次仍在 `95ad28950` 之上提交，交总控在后续集成时核定。

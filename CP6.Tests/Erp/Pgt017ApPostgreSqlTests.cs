@@ -510,8 +510,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var expectedChanges = operation switch
         {
             "invoice-create" => new[] { ("invoices", 1), ("invoiceLines", 1), ("numbers", 1) },
-            "invoice-post" => new[] { ("journals", 1), ("lines", 3), ("periods", 1), ("numbers", 1) },
-            "payment-pay" => new[] { ("payments", 1), ("journals", 1), ("lines", 2), ("periods", 1), ("numbers", 2) },
+            "invoice-post" => new[] { ("journals", 1), ("lines", 3), ("periods", 0), ("numbers", 1) },
+            "payment-pay" => new[] { ("payments", 1), ("journals", 1), ("lines", 2), ("periods", 0), ("numbers", 2) },
             "payment-settle" => new[] { ("settlements", 1), ("journals", 1), ("lines", 2) },
             "payment-reverse" => new[] { ("settlements", -1), ("journals", 2), ("lines", 4) },
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
