@@ -35,7 +35,7 @@ public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFin
     }
 
     public Task<FinResult> CreateAsync(ApInvoice invoice, string user) =>
-        WriteDraftAsync(invoice, user, validateLinks: true);
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => WriteDraftAsync(invoice, user, validateLinks: true));
 
     internal Task<FinResult> CreateWithFrozenTaxAsync(CP6Context participant, ApInvoice invoice, string user,
         Dictionary<Guid, TaxCode> taxes)
@@ -99,6 +99,8 @@ public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFin
 
         if (frozenTaxes is not null && net + tax >= 10000000000000000m)
             return FinResult.Fail("INVOICE_AMOUNT_OUT_OF_RANGE");
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, invoice.InvoiceDate);
+        if (!admission.Ok) return admission;
         invoice.NetAmount = net;
         invoice.TaxAmount = tax;
         invoice.GrossAmount = net + tax;
@@ -130,7 +132,10 @@ public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFin
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> PostAsync(Guid invoiceId, string user)
+    public Task<FinResult> PostAsync(Guid invoiceId, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => PostCoreAsync(invoiceId));
+
+    private async Task<FinResult> PostCoreAsync(Guid invoiceId)
     {
         var inv = await _db.ApInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x => x.Id == invoiceId);
         if (inv == null) return FinResult.Fail("E-FIN-202");
@@ -139,7 +144,6 @@ public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFin
         // Posting copies the draft's dimension onto a new journal line.
         if (_db.Database.IsNpgsql() && !await OwnsCostCentersAsync(inv.Lines))
             return FinResult.Fail("E-FIN-206");
-
         var evt = new FinBizEvent
         {
             EventType = inv.IsCreditMemo ? "AP.CreditMemo" : "AP.InvoicePosted",
@@ -166,6 +170,8 @@ public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFin
 
         var entry = await _db.JournalEntries.FirstOrDefaultAsync(j =>
             j.Source == VoucherSource.AP && j.SourceDocNo == inv.No && j.Status == JournalStatus.Posted);
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, inv.InvoiceDate);
+        if (!admission.Ok) return admission;
         inv.JournalEntryId = entry?.Id;
         inv.Status = ApInvoiceStatus.Posted;
         inv.ModifyDate = DateTime.Now;
@@ -242,7 +248,8 @@ public class ApInvoiceService : IFinMasterUseConsumerV1, IApInvoiceService, IFin
             }).ToList(),
         };
 
-        var created = await WriteDraftAsync(inv, operatorId, validateLinks: false);
+        var created = await FiscalPeriodWriteGateV1.InTransactionAsync(_db,
+            () => WriteDraftAsync(inv, operatorId, validateLinks: false));
         if (!created.Ok) return new FinApInvoiceResult { Result = created };
 
         var posted = await PostAsync(inv.Id, operatorId);

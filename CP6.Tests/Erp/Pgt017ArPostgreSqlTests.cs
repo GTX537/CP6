@@ -473,8 +473,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Guid Tax, Guid Center, Guid Bank, Guid BankGl, Guid ArGl, Guid Revenue, Guid OutputTax, Guid Cogs, Guid Goods, Guid Loss,
         string NonLeafCode, Guid RevenueJournal, Guid CostJournal, Guid ReceiptJournal, Guid DiffJournal);
 
-    private static async Task<ArFixture> SeedAr(Harness h, string operation, string? fault = null)
+    private static async Task<ArFixture> SeedAr(Harness h, string operation, string? fault = null, DateTime? approvedAccountingDate = null)
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, approvedAccountingDate ?? ArDate);
         var db = h.Db;
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
         await PostingRuleSeed.EnsureSeededAsync(db);
@@ -638,10 +639,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var expectedChanges = operation switch
         {
             "invoice-create" => new[] { ("invoices", 1), ("invoiceLines", 1), ("numbers", 1) },
-            "invoice-post" => new[] { ("journals", 2), ("lines", 5), ("periods", 1), ("numbers", 1) },
-            "invoice-credit" => new[] { ("invoices", 1), ("invoiceLines", 1), ("journals", 2), ("lines", 5), ("periods", 1), ("numbers", 2) },
+            "invoice-post" => new[] { ("journals", 2), ("lines", 5), ("periods", 0), ("numbers", 1) },
+            "invoice-credit" => new[] { ("invoices", 1), ("invoiceLines", 1), ("journals", 2), ("lines", 5), ("periods", 0), ("numbers", 2) },
             "invoice-reverse" => new[] { ("journals", 2), ("lines", 5) },
-            "receipt-receive" => new[] { ("receipts", 1), ("journals", 1), ("lines", 2), ("periods", 1), ("numbers", 2) },
+            "receipt-receive" => new[] { ("receipts", 1), ("journals", 1), ("lines", 2), ("periods", 0), ("numbers", 2) },
             "receipt-settle" => new[] { ("settlements", 1), ("journals", 1), ("lines", 2) },
             "receipt-reverse" => new[] { ("settlements", -1), ("journals", 2), ("lines", 4) },
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),

@@ -19,6 +19,7 @@ public class ArInvoiceServiceTests
 
     private static async Task<(ArInvoiceService svc, GlAccountService gl, Guid tax)> SetupAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);

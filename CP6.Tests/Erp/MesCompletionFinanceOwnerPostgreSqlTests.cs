@@ -156,6 +156,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<string> SeedCompletedFinanceFlow(Harness h)
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, DateTime.Today);
         var number = await SeedNativeCostCollect(h);
         await GrantLegacyAuthorityAction(h, "mes-production-result", "complete");
         await new GlAccountService(h.Db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");

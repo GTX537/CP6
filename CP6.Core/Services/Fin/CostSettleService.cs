@@ -35,7 +35,13 @@ public class CostSettleService : ICostSettleService
     public Task<FinResult> SettleAsync(string workOrderNo, string user)
         => SettleForSubjectAsync(workOrderNo, user, null);
 
-    internal async Task<FinResult> SettleForSubjectAsync(string workOrderNo, string user, Guid? subject)
+    internal Task<FinResult> SettleForSubjectAsync(string workOrderNo, string user, Guid? subject)
+    {
+        var hasOwnerTransaction = _db.Database.CurrentTransaction is not null;
+        return FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => SettleCoreAsync(workOrderNo, user, subject, hasOwnerTransaction));
+    }
+
+    private async Task<FinResult> SettleCoreAsync(string workOrderNo, string user, Guid? subject, bool hasOwnerTransaction)
     {
         var sheet = await _db.CostSheets.FirstOrDefaultAsync(s => s.WorkOrderNo == workOrderNo);
         if (sheet == null || sheet.Status == CostSheetStatus.Draft) return FinResult.Fail("E-FIN-403");
@@ -45,7 +51,7 @@ public class CostSettleService : ICostSettleService
         var currentAmounts = CostCollectionBasisV1.CostAmountsV1.Capture(sheet);
         if (version != null)
         {
-            if (_db.Database.CurrentTransaction == null || !Owns(_db))
+            if (!hasOwnerTransaction || !Owns(_db))
                 return FinResult.Fail("FINANCE_OWNER_REQUIRED");
             if (version.Basis.PolicyVersion != CostCollectionBasisV1.Policy)
                 return FinResult.Fail("COST_POLICY_VERSION_UNAVAILABLE");
@@ -63,6 +69,14 @@ public class CostSettleService : ICostSettleService
         }
         var amounts = version?.Basis.Amounts ?? currentAmounts;
         var total = amounts.TotalActual;
+        var now = DateTime.Now;
+        // 零成本旧合同只确认来源状态，没有凭证或会计日期。
+        DateTime? accountingDate = total > 0m ? now : null;
+        var purpose = total > 0m ? FiscalPeriodWriteGateV1.Purpose.LegacyCostSettlementDate
+            : FiscalPeriodWriteGateV1.Purpose.LegacyCostSettlementWithoutVoucher;
+        var period = accountingDate is DateTime date ? await FiscalPeriodWriteGateV1.ForDateAsync(_db, date) : null;
+        var admission = FiscalPeriodWriteGateV1.Check(period, accountingDate, purpose);
+        if (!admission.Ok) return admission;
         if (total <= 0m)
         {
             sheet.Status = CostSheetStatus.Settled;          // 无成本可结转，仅置状态
@@ -91,8 +105,6 @@ public class CostSettleService : ICostSettleService
             cogs = await RoleIdAsync("COGS");
             if (cogs == null) return FinResult.Fail("E-FIN-141", "COGS");
         }
-
-        var now = DateTime.Now;
 
         // ① 料工费 → WIP（借 WIP / 贷 各成本来源）
         var collect = new JournalEntry

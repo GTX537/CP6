@@ -16,10 +16,11 @@ public static class BankReconGuard
             .Where(a => accountIds.Contains(a.GlAccountId)).Select(a => a.Id).ToListAsync();
         if (bankAccts.Count == 0) return FinResult.Pass();
 
-        // 凭证落期：按 VoucherDate 解析 FiscalPeriod
+        // 沿用最终门解析的期间身份，未附身份的旧观察按准确日期匹配。
         var period = await db.FiscalPeriods.AsNoTracking()
-            .FirstOrDefaultAsync(p => p.Year == entry.VoucherDate.Year && p.Month == entry.VoucherDate.Month);
-        if (period == null) return FinResult.Pass();   // 期间还没建 → 必无锁定会话
+            .SingleOrDefaultAsync(p => entry.PeriodId != Guid.Empty ? p.Id == entry.PeriodId
+                : p.PeriodStart <= entry.VoucherDate.Date && entry.VoucherDate.Date <= p.PeriodEnd);
+        if (period == null) return FinResult.Pass();
 
         var locked = await db.BankStatements.AsNoTracking().AnyAsync(s =>
             bankAccts.Contains(s.BankAccountId) && s.FiscalPeriodId == period.Id && s.Status == BankStatementStatus.Locked);

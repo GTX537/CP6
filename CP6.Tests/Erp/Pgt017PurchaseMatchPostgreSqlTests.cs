@@ -12,6 +12,8 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 
+using CP6.Tests.Fin;
+
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
@@ -417,7 +419,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var accounts = await db.GlAccounts.AsNoTracking().Where(row => row.Role == "INVENTORY" || row.Role == "AP_CONTROL"
             || row.Role == "TAX_INPUT").ToDictionaryAsync(row => row.Role!, row => row.Id);
         var invoiceDate = PurchaseInvoiceDate;
-        var period = await new FiscalPeriodService(db, 1).EnsureOpenAsync(invoiceDate, "fixture");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, invoiceDate);
         var key = h.Tenant.ToString("N")[..8];
         var supplier = $"W631S-{key}";
         var poNo = $"W631PO-{key}";

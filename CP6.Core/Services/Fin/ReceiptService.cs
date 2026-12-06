@@ -34,11 +34,13 @@ public class ReceiptService : IReceiptService
         return await q.OrderByDescending(x => x.ReceiptDate).ThenByDescending(x => x.No).ToListAsync();
     }
 
-    public async Task<FinResult> ReceiveAsync(Receipt receipt, string user)
+    public Task<FinResult> ReceiveAsync(Receipt receipt, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReceiveCoreAsync(receipt, user));
+
+    private async Task<FinResult> ReceiveCoreAsync(Receipt receipt, string user)
     {
         var bank = await _db.BankAccounts.FirstOrDefaultAsync(b => b.Id == receipt.BankAccountId);
         if (bank == null) return FinResult.Fail("E-FIN-310");
-
         if (_db.Database.IsNpgsql()) receipt.TenantId = _db.CurrentTenantId;
         receipt.Id = receipt.Id == Guid.Empty ? Guid.NewGuid() : receipt.Id;
         receipt.No = await _seq.NextAsync(SeqKey, receipt.ReceiptDate);
@@ -66,18 +68,22 @@ public class ReceiptService : IReceiptService
 
         var entry = await _db.JournalEntries.FirstOrDefaultAsync(j =>
             j.Source == VoucherSource.AR && j.SourceDocNo == receipt.No && j.Status == JournalStatus.Posted);
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, receipt.ReceiptDate);
+        if (!admission.Ok) return admission;
         receipt.JournalEntryId = entry?.Id;
         _db.Receipts.Add(receipt);
         await _db.SaveChangesAsync();
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> ReverseReceiptAsync(Guid receiptId, string user, string reason)
+    public Task<FinResult> ReverseReceiptAsync(Guid receiptId, string user, string reason) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReverseReceiptCoreAsync(receiptId, user, reason));
+
+    private async Task<FinResult> ReverseReceiptCoreAsync(Guid receiptId, string user, string reason)
     {
         var rcp = await _db.Receipts.FirstOrDefaultAsync(x => x.Id == receiptId);
         if (rcp == null) return FinResult.Fail("E-FIN-311");
         if (rcp.Status != ReceiptStatus.Posted) return FinResult.Fail("E-FIN-312");
-
         // ① 解核销：还原发票欠款 + 反冲差额凭证（§6.1 顺序：先解核销再红冲）
         var settlements = await _db.ArSettlements.Where(s => s.ReceiptId == rcp.Id).ToListAsync();
         foreach (var s in settlements)
@@ -106,6 +112,8 @@ public class ReceiptService : IReceiptService
         }
 
         // ③ 状态
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, rcp.ReceiptDate);
+        if (!admission.Ok) return admission;
         rcp.Status = ReceiptStatus.Reversed;
         rcp.ModifyDate = DateTime.Now;
         await _db.SaveChangesAsync();

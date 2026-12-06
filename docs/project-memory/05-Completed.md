@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP04-07 估算完整草稿、来源关联与复制](../development/evidence/WP04-07/DELIVERY.md)（DONE），核对时间 `2026-12-06T04:12:39+00:00`。
+- [WP11-08 财务日历、期间和共同写入门](../development/evidence/WP11-08/DELIVERY.md)（DONE），核对时间 `2026-12-06T10:48:31.665526+00:00`。
 
 ### 已关闭目标
 

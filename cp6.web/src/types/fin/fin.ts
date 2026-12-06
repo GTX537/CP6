@@ -69,9 +69,18 @@ export interface FiscalPeriod {
   periodNo: number
   periodStart: string
   periodEnd: string
-  status: number        // PeriodStatus: 0开启 1已结账
+  status: number        // PeriodStatus: 0 开启，1 已结账，2 已年结，3 结账中
   closedAt?: string | null
   closedBy?: string | null
+}
+
+export type FiscalPeriodAction = 'close' | 'reopen'
+
+export interface FiscalPeriodResult {
+  commandId: string
+  periodId: string
+  action: FiscalPeriodAction
+  status: 0 | 1
 }
 
 /** 试算平衡表 */
@@ -176,7 +185,7 @@ export const VOUCHER_SOURCE_LABEL: Record<number, string> = { 0: '手工', 1: '�
 export const JOURNAL_STATUS_LABEL: Record<number, string> = { 0: '草稿', 1: '待复核', 2: '已过账', 3: '已驳回', 4: '已红冲' }
 export const JOURNAL_STATUS_TAG: Record<number, '' | 'info' | 'success' | 'warning' | 'danger'> =
   { 0: 'info', 1: 'warning', 2: 'success', 3: 'danger', 4: '' }
-export const PERIOD_STATUS_LABEL: Record<number, string> = { 0: '开启', 1: '已结账' }
+export const PERIOD_STATUS_LABEL: Record<number, string> = { 0: '开启', 1: '已结账', 2: '已年结', 3: '结账中' }
 
 export const SCHEME_OPTIONS = [
   { value: 'CN-GAAP', label: '中国企业会计准则' },

@@ -34,38 +34,26 @@ public class FiscalPeriodService : IFiscalPeriodService
     }
 
     public Task<FiscalPeriod?> ResolveAsync(DateTime date) =>
-        _db.FiscalPeriods.FirstOrDefaultAsync(p => p.Year == date.Year && p.Month == date.Month);
+        _db.FiscalPeriods.SingleOrDefaultAsync(p => p.PeriodStart <= date.Date && date.Date <= p.PeriodEnd);
 
-    public Task<FiscalPeriod> EnsureOpenAsync(DateTime date, string? user = null) =>
-        EnsureOpenAsync(date.Year, date.Month, user);
+    public async Task<FiscalPeriod> EnsureOpenAsync(DateTime date, string? user = null)
+    {
+        var period = await ResolveAsync(date);
+        var admission = FiscalPeriodWriteGateV1.Check(period, date);
+        if (!admission.Ok) throw new FiscalPeriodWriteRejectedException(admission);
+        return period!;
+    }
 
     public async Task<FiscalPeriod> EnsureOpenAsync(int year, int month, string? user = null)
     {
-        // 跨年滚动归一（CloseAsync 传 Month+1 可能为 13）
+        // 保持历史调用的跨年滚动参数语义。
         while (month > 12) { month -= 12; year += 1; }
         while (month < 1) { month += 12; year -= 1; }
 
-        var existing = await _db.FiscalPeriods.FirstOrDefaultAsync(p => p.Year == year && p.Month == month);
-        if (existing != null) return existing;
-
-        var (fy, pn) = ComputeFiscal(year, month);
-        var start = new DateTime(year, month, 1);
-        var period = new FiscalPeriod
-        {
-            Id = Guid.NewGuid(),
-            FiscalYear = fy,
-            Year = year,
-            Month = month,
-            PeriodNo = pn,
-            PeriodStart = start,
-            PeriodEnd = start.AddMonths(1).AddDays(-1),
-            Status = PeriodStatus.Open,
-            Creator = user,
-            CreateDate = DateTime.Now,
-        };
-        _db.FiscalPeriods.Add(period);
-        await _db.SaveChangesAsync();
-        return period;
+        var period = await _db.FiscalPeriods.SingleOrDefaultAsync(p => p.Year == year && p.Month == month);
+        var admission = FiscalPeriodWriteGateV1.Check(period);
+        if (!admission.Ok) throw new FiscalPeriodWriteRejectedException(admission);
+        return period!;
     }
 
     public async Task<bool> IsOpenAsync(Guid periodId)
@@ -78,10 +66,8 @@ public class FiscalPeriodService : IFiscalPeriodService
     {
         var p = await _db.FiscalPeriods.FindAsync(periodId);
         if (p == null) return null;
-        var year = p.Year;
-        var month = p.Month - 1;
-        if (month < 1) { month = 12; year -= 1; }
-        return await _db.FiscalPeriods.FirstOrDefaultAsync(x => x.Year == year && x.Month == month);
+        var lastDay = p.PeriodStart.Date.AddDays(-1);
+        return await _db.FiscalPeriods.SingleOrDefaultAsync(x => x.PeriodEnd == lastDay);
     }
 
     public async Task<List<FiscalPeriod>> ListAsync(int? year = null)

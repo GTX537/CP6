@@ -29,7 +29,7 @@ public class FiscalPeriod : BaseTenantEntity
     /// <summary>期间止日（含）</summary>
     public DateTime PeriodEnd { get; set; }
 
-    /// <summary>状态：Open / Closed / YearClosed</summary>
+    /// <summary>开启、结账中、月结锁定或年度锁定。</summary>
     public PeriodStatus Status { get; set; }
 
     /// <summary>结账时间</summary>
@@ -49,4 +49,6 @@ public enum PeriodStatus
     Closed = 1,
     /// <summary>已年结（年度锁定，损益已结转 3103→3104，禁记账；须先反年结再反月结）</summary>
     YearClosed = 2,
+    /// <summary>月结执行中，仅允许本次已核定的会计效果。</summary>
+    Closing = 3,
 }

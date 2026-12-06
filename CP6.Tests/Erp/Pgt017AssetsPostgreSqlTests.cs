@@ -18,6 +18,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
+using CP6.Tests.Fin;
+
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
@@ -589,7 +591,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
         var accounts = await db.GlAccounts.ToDictionaryAsync(a => a.Code);
         var fiscal = new FiscalPeriodService(db, 1);
-        var period = await fiscal.EnsureOpenAsync(AssetMonthEnd, "fixture");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, AssetMonthEnd);
         var seq = new FinSequenceService(db);
         var journal = new JournalEntryService(db, fiscal, seq);
         var dep = new AssetDepreciationService(db, new DepreciationCalculator(), journal, fiscal, seq);

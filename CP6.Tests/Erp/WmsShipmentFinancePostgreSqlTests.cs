@@ -384,6 +384,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
 private static async Task<W620Fixture> SeedW620Event(Harness h, bool cancellation)
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, W620Date);
         var accounts = await SeedAr(h, "invoice-create");
         var db = h.Db;
         var shipment = "OB620-" + h.Tenant.ToString("N")[..8];

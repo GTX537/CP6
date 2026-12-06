@@ -1,12 +1,21 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using CP6.Core.Services.Common;
 using CP6.Core.Services.Fin;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Platform;
+using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Tests.Platform;
+using CP6.Tests.Fin;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace CP6.Tests.Erp;
@@ -15,6 +24,377 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private const string FiscalPeriodMenu = "fin-period";
     private const int FiscalFixtureYear = 2026;
+
+    [TenantManagementPostgresTheory]
+    [InlineData(false, "invoice-post", 1)]
+    [InlineData(false, "payment-pay", 1)]
+    [InlineData(true, "invoice-post", 2)]
+    [InlineData(true, "invoice-credit", 2)]
+    [InlineData(true, "receipt-receive", 1)]
+    public async Task WP1108_receivable_and_payable_writes_use_the_approved_period_without_inserting(
+        bool receivable, string operation, int journalCount)
+    {
+        await using var h = await Seed();
+        (string Path, string Menu, string Action, object? Body) request;
+        if (receivable)
+        {
+            var command = ArCommand(operation, await SeedAr(h, operation));
+            request = (command.Path, command.Menu, command.Action, command.Body);
+        }
+        else
+        {
+            var command = ApCommand(operation, await SeedAp(h, operation));
+            request = (command.Path, command.Menu, command.Action, command.Body);
+        }
+        await GrantLegacyAuthorityAction(h, request.Menu, request.Action);
+        await using var observer = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+        await observer.OpenAsync();
+        var before = await Read();
+        var original = Assert.Single(before.Rows("periods"));
+
+        await using var host = await StartFiscalApiAsync(h);
+        var actor = await Login(host, h);
+        using var response = await host.Send(OperationsRequest(actor, HttpMethod.Post, request.Path, request.Body));
+        Assert.True(response.StatusCode == HttpStatusCode.OK, await OperationsFailure(response));
+        var after = await Read();
+        Assert.Equal(original.GetRawText(), Assert.Single(after.Rows("periods")).GetRawText());
+        var added = after.Rows("journals").Where(row => !before.Rows("journals").Any(prior => AssetId(prior) == AssetId(row))).ToArray();
+        Assert.Equal(journalCount, added.Length);
+        Assert.All(added, row =>
+        {
+            Assert.Equal(AssetId(original), AssetId(row, "PeriodId"));
+            Assert.Equal((int)JournalStatus.Posted, AssetInt(row, "Status"));
+            var lines = after.Rows("lines").Where(line => AssetId(line, "EntryId") == AssetId(row)).ToArray();
+            Assert.NotEmpty(lines);
+            Assert.Equal(lines.Sum(line => AssetDecimal(line, "Debit")), lines.Sum(line => AssetDecimal(line, "Credit")));
+        });
+
+        Task<AssetRows> Read() => receivable ? ReadAr(observer, h.Tenant) : ReadAp(observer, h.Tenant);
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WP1108_month_close_and_ordinary_gl_serialize_at_the_same_period(bool writerFirst)
+    {
+        await using var h = await Seed();
+        var period = await SeedFiscalMonthAsync(h);
+        var gl = new GlAccountService(h.Db);
+        var cash = (await gl.GetByCodeAsync("1001"))!.Id;
+        var bank = (await gl.GetByCodeAsync("1002"))!.Id;
+        await using var other = server.ContextForDatabase(TenantManagementPostgresFixture.Database,
+            new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+        await observer.OpenAsync();
+
+        var voucher = new JournalEntry
+        {
+            Id = Guid.NewGuid(), VoucherDate = new DateTime(FiscalFixtureYear, 6, 15),
+            Source = VoucherSource.Inventory, SourceDocNo = "模拟期间竞争",
+            Lines = { new() { AccountId = cash, Debit = 10m }, new() { AccountId = bank, Credit = 10m } },
+        };
+        await using var transaction = await h.Db.Database.BeginTransactionAsync();
+        var first = writerFirst ? await Post(h.Db) : await Close(h.Db);
+        Assert.True(first.Ok, first.Code);
+        var second = writerFirst ? Close(other) : Post(other);
+        var blocker = ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID;
+        await WaitForFence(observer, blocker, writerFirst ? "%FOR UPDATE%" : "%FOR SHARE%", null, second);
+        Assert.False(second.IsCompleted);
+        await transaction.CommitAsync();
+        var result = await second;
+        Assert.Equal(writerFirst, result.Ok);
+        if (!writerFirst) Assert.Equal("E-FIN-112", result.Code);
+        Assert.Equal(writerFirst, await other.JournalEntries.AnyAsync(row => row.Id == voucher.Id));
+        Assert.Equal(PeriodStatus.Closed, await other.FiscalPeriods.Where(row => row.Id == period).Select(row => row.Status).SingleAsync());
+
+        Task<FinResult> Close(CP6.Core.EFDbContext.CP6Context db) =>
+            new PeriodCloseService(db, new FiscalPeriodService(db, 1), new TrialBalanceService(db)).CloseAsync(period, "验收用户");
+        Task<FinResult> Post(CP6.Core.EFDbContext.CP6Context db) =>
+            new JournalEntryService(db, new FiscalPeriodService(db, 1), new FinSequenceService(db)).AutoPostAsync(voucher);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1108_first_period_requires_an_exact_approved_opening_fact()
+    {
+        await using var h = await Seed();
+        var db = h.Db;
+        var first = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(FiscalFixtureYear, 1, 1));
+        var gapped = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(FiscalFixtureYear, 3, 1));
+        var close = new PeriodCloseService(db, new FiscalPeriodService(db, 1), new TrialBalanceService(db));
+        Assert.Equal("CALENDAR_GAP", (await close.PreCloseCheckAsync(first.Id)).Code);
+
+        // 隔离模拟批准原件，按 Main Owner 原日志合同登记准确租户、日历、期间及期初引用。
+        await using (var transaction = await db.Database.BeginTransactionAsync())
+        {
+            var opening = new FiscalCalendarOpeningV1.Approval(h.Tenant, Guid.NewGuid(), first.Id,
+                DateOnly.FromDateTime(first.PeriodStart), Guid.NewGuid());
+            await new MainOwnerOperationJournalV1(db).Store(FiscalCalendarOpeningV1.Owner, FiscalCalendarOpeningV1.Contract,
+                first.Id, h.User, MainOwnerOperationJournalV1.Encode(opening), opening, [first.Id, opening.OpeningFactId],
+                new { Evidence = "隔离模拟期初" }, default);
+            await transaction.CommitAsync();
+        }
+
+        Assert.True((await close.PreCloseCheckAsync(first.Id)).Ok);
+        Assert.Equal("CALENDAR_GAP", (await close.PreCloseCheckAsync(gapped.Id)).Code);
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WP1108_year_end_holds_the_period_lock_until_outer_commit(bool reopen)
+    {
+        await using var h = await Seed();
+        var fixture = await SeedFiscalYearAsync(h, yearClosed: reopen);
+        var fiscal = new FiscalPeriodService(h.Db, 1);
+        var year = new PeriodCloseService(h.Db, fiscal, new TrialBalanceService(h.Db),
+            journal: new JournalEntryService(h.Db, fiscal, new FinSequenceService(h.Db)));
+        var database = TenantManagementPostgresFixture.Database;
+        await using var other = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = h.Tenant });
+        await using var observer = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+        await observer.OpenAsync();
+        var otherJournal = new JournalEntryService(other, new FiscalPeriodService(other, 1), new FinSequenceService(other));
+        var attempted = new JournalEntry
+        {
+            Id = Guid.NewGuid(), Source = VoucherSource.Carryover, SourceDocNo = "YC-2026-FAKE",
+            VoucherDate = new DateTime(FiscalFixtureYear, 12, 31),
+            Lines = { new() { AccountId = fixture.Expense, Debit = 10m }, new() { AccountId = fixture.Revenue, Credit = 10m } },
+        };
+
+        await using var transaction = await h.Db.Database.BeginTransactionAsync();
+        var finished = reopen ? await year.ReopenYearAsync(FiscalFixtureYear, "验收用户")
+            : await year.YearCloseAsync(FiscalFixtureYear, "验收用户");
+        Assert.True(finished.Ok, finished.Code);
+        var writer = otherJournal.AutoPostAsync(attempted);
+        var blocker = ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID;
+        var waiting = await WaitForFence(observer, blocker, "%FOR SHARE%", null, writer);
+        Assert.NotEqual(blocker, waiting.Backend);
+        Assert.False(writer.IsCompleted);
+        await transaction.CommitAsync();
+        Assert.Equal(reopen ? "E-FIN-112" : "E-FIN-404", (await writer).Code);
+        Assert.False(await other.JournalEntries.AnyAsync(row => row.Id == attempted.Id));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1108_closing_denies_ordinary_and_unregistered_close_effects()
+    {
+        await using var h = await Seed();
+        var period = await SimulatedFiscalCalendar.PrepareAsync(h.Db, new DateTime(FiscalFixtureYear, 6, 1), status: PeriodStatus.Closing);
+        var gl = new GlAccountService(h.Db);
+        await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
+        var cash = (await gl.GetByCodeAsync("1001"))!.Id;
+        var bank = (await gl.GetByCodeAsync("1002"))!.Id;
+        var fiscal = new FiscalPeriodService(h.Db, 1);
+        var journal = new JournalEntryService(h.Db, fiscal, new FinSequenceService(h.Db));
+        var close = new PeriodCloseService(h.Db, fiscal, new TrialBalanceService(h.Db), journal: journal);
+        var attempted = new JournalEntry
+        {
+            Id = Guid.NewGuid(), VoucherDate = period.PeriodEnd, Source = VoucherSource.FxReval, SourceDocNo = "FXREVAL-202606",
+            Lines = { new() { AccountId = cash, Debit = 10m }, new() { AccountId = bank, Credit = 10m } },
+        };
+        Assert.Equal("E-FIN-112", (await journal.AutoPostAsync(attempted)).Code);
+        await using var transaction = await h.Db.Database.BeginTransactionAsync();
+        var unregistered = new PeriodCloseService.AdmittedJournalEffect(close, period, attempted,
+            FiscalPeriodWriteGateV1.Purpose.CloseFxOriginal, transaction);
+        Assert.Equal("E-FIN-112", (await journal.AutoPostAdmittedAsync(attempted, unregistered)).Code);
+        Assert.False(await h.Db.JournalEntries.AnyAsync(row => row.Id == attempted.Id));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1108_lost_commit_acknowledgement_recovers_the_same_period_original()
+    {
+        var fault = new CommitFault();
+        var commandHook = new CommandHook();
+        await using var h = await Seed(fault, commandHook);
+        await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, "close");
+        await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, "reopen");
+        var period = await SeedFiscalMonthAsync(h);
+        DataScopeRegistry.Register(FiscalPeriodMenu, "会计期间", [5], 5);
+        var http = new HttpContextAccessor { HttpContext = h.Http };
+        var permission = new CurrentPermissionContext(http, new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
+            h.Db, new PermissionAggregator(h.Db));
+        var authority = new IamAdministrationV1(h.Db, permission, new EphemeralDataProtectionProvider());
+        var operations = new FiscalPeriodOperationV1(h.Db, new FiscalPeriodReadGateV1(h.Db, permission), permission);
+        var fiscal = new FiscalPeriodService(h.Db, 1);
+        var close = new PeriodCloseService(h.Db, fiscal, new TrialBalanceService(h.Db));
+        var command = Guid.NewGuid();
+        var calls = 0;
+        var aborts = 0;
+        commandHook.Before = dbCommand =>
+        {
+            if (dbCommand.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.Ordinal)
+                && dbCommand.CommandText.Contains("\"Fin_FiscalPeriod\"", StringComparison.Ordinal) && aborts == 0)
+            {
+                aborts++;
+                throw new PostgresException("隔离模拟序列化冲突", "ERROR", "ERROR", "40001");
+            }
+            return Task.CompletedTask;
+        };
+
+        fault.Armed = true;
+        var unknown = await Assert.ThrowsAsync<IamAdministrationExceptionV1>(Write);
+        Assert.Equal("IAM_OPERATION_UNKNOWN", unknown.Message);
+        Assert.Equal(1, aborts);
+        Assert.Equal(2, calls);
+        Assert.False(fault.Armed);
+
+        var original = await operations.FindAsync(period, command, default);
+        Assert.Equal(new FiscalPeriodOperationV1.Result(command, period, "close", PeriodStatus.Closed), original);
+        Assert.Equal(original, (await Write()).Original);
+        Assert.Equal(2, calls);
+        Assert.True((await close.ReopenAsync(period, "验收用户")).Ok);
+        Assert.Equal(original, await operations.FindAsync(period, command, default));
+        Assert.Null(await operations.FindAsync(period, Guid.NewGuid(), default));
+
+        Task<(FinResult Status, FiscalPeriodOperationV1.Result? Original)> Write() =>
+            authority.ExecuteWithKnownAbortAsync("fin-period:close", _ => Task.FromResult(h.User),
+                (_, ct) => operations.ApplyAsync(period, command, "close", async () =>
+                {
+                    calls++;
+                    return await close.CloseAsync(period, "验收用户");
+                }, ct), default);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1108_period_reads_use_current_grants_and_hide_unreadable_periods()
+    {
+        await using var h = await Seed();
+        await using var other = await Seed();
+        await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, "close");
+        var period = await SeedFiscalMonthAsync(h, nextApproved: true);
+        var outside = await SeedFiscalMonthAsync(other);
+        var menu = await h.Db.Sys_Menus.SingleAsync(row => row.MenuKey == FiscalPeriodMenu);
+        await using var host = await StartFiscalApiAsync(h);
+        var actor = await Login(host, h);
+        var missing = Guid.NewGuid();
+        var absent = await MissingBody(missing);
+        Assert.Equal(absent, await MissingBody(outside));
+        Assert.Equal(absent, await MissingBody(outside, detail: true));
+        await AssertList(HttpStatusCode.OK, $"api/fin/period?year={FiscalFixtureYear}", period, outside);
+        using (var allowed = await Precheck(period))
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+
+        try
+        {
+            menu.Enable = false;
+            await h.Db.SaveChangesAsync();
+            Assert.Equal(absent, await MissingBody(period));
+            Assert.Equal(absent, await MissingBody(period, detail: true));
+            await AssertHiddenList();
+        }
+        finally
+        {
+            menu.Enable = true;
+            await h.Db.SaveChangesAsync();
+        }
+
+        h.Db.Sys_RoleActions.Remove(await h.Db.Sys_RoleActions.SingleAsync(row => row.MenuId == menu.MenuId && row.ActionCode == "close"));
+        await h.Db.SaveChangesAsync();
+        Assert.Equal(absent, await MissingBody(period));
+        Assert.Equal(absent, await MissingBody(period, detail: true));
+        await AssertHiddenList();
+
+        h.Db.Sys_RoleMenus.Add(new() { MenuId = menu.MenuId, RoleId = 72 });
+        await h.Db.SaveChangesAsync();
+        await AssertList(HttpStatusCode.OK, $"api/fin/period?year={FiscalFixtureYear}", period, outside);
+        Assert.Equal(absent, await MissingBody(period));
+        using (var detail = await Send($"api/fin/period/{period:D}"))
+            Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+
+        // 模拟历史遗留的窄范围记录。期间门只接受租户全量，不能按制单人退化放行。
+        h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = FiscalPeriodMenu, ScopeType = 1 });
+        await h.Db.SaveChangesAsync();
+        await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, "close");
+        Assert.Equal(absent, await MissingBody(period));
+        await AssertHiddenList();
+
+        Task<HttpResponseMessage> Precheck(Guid id) => Send($"api/fin/period/{id:D}/pre-close-check");
+        Task<HttpResponseMessage> Send(string path) => host.Send(OperationsRequest(actor, HttpMethod.Get, path));
+
+        async Task<byte[]> MissingBody(Guid id, bool detail = false)
+        {
+            using var response = detail ? await Send($"api/fin/period/{id:D}") : await Precheck(id);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+
+        async Task AssertHiddenList()
+        {
+            using var response = await Send($"api/fin/period?year={FiscalFixtureYear}");
+            using var empty = await Send("api/fin/period?year=1900");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(await empty.Content.ReadAsByteArrayAsync(), await response.Content.ReadAsByteArrayAsync());
+            Assert.Empty((await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").EnumerateArray());
+        }
+
+        async Task AssertList(HttpStatusCode expected, string path, Guid included, Guid excluded)
+        {
+            using var response = await Send(path);
+            Assert.Equal(expected, response.StatusCode);
+            var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+            var ids = data.EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToArray();
+            Assert.Contains(included, ids);
+            Assert.DoesNotContain(excluded, ids);
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1108_original_http_uses_the_ordinary_read_gate_and_hides_missing_keys()
+    {
+        await using var h = await Seed();
+        await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, "close");
+        var period = await SeedFiscalMonthAsync(h, nextApproved: true);
+        await using var host = await StartFiscalApiAsync(h);
+        var actor = await Login(host, h);
+        var command = Guid.NewGuid();
+        var path = $"api/fin/period/{period:D}/operations";
+        using var request = OperationsRequest(actor, HttpMethod.Post, FiscalPeriodRoute("close", period));
+        request.Headers.Add("Idempotency-Key", command.ToString("D"));
+        using var committed = await host.Send(request);
+        Assert.True(committed.StatusCode == HttpStatusCode.OK, await OperationsFailure(committed));
+        var bytes = await committed.Content.ReadAsByteArrayAsync();
+        using var replay = OperationsRequest(actor, HttpMethod.Post, FiscalPeriodRoute("close", period));
+        replay.Headers.Add("Idempotency-Key", command.ToString("D").ToUpperInvariant());
+        using (var repeated = await host.Send(replay))
+        {
+            Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+            Assert.Equal(bytes, await repeated.Content.ReadAsByteArrayAsync());
+        }
+
+        var menu = await h.Db.Sys_Menus.AsNoTracking().SingleAsync(row => row.MenuKey == FiscalPeriodMenu);
+        h.Db.Sys_RoleMenus.Add(new() { MenuId = menu.MenuId, RoleId = 72 });
+        await h.Db.Sys_RoleActions.Where(row => row.MenuId == menu.MenuId && row.ActionCode == "close").ExecuteDeleteAsync();
+        await h.Db.SaveChangesAsync();
+        using (var recovered = await Get(command))
+        {
+            Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+            Assert.Equal(bytes, await recovered.Content.ReadAsByteArrayAsync());
+        }
+
+        using var missing = await Get(Guid.NewGuid());
+        await h.Db.Sys_RoleMenus.Where(row => row.MenuId == menu.MenuId && row.RoleId == 72).ExecuteDeleteAsync();
+        using var hidden = await Get(command);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal(missing.StatusCode, hidden.StatusCode);
+        Assert.Equal(await missing.Content.ReadAsByteArrayAsync(), await hidden.Content.ReadAsByteArrayAsync());
+
+        Task<HttpResponseMessage> Get(Guid key) => host.Send(OperationsRequest(actor, HttpMethod.Get, $"{path}/{key:D}"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1108_month_close_with_missing_next_period_does_not_create_or_open_it()
+    {
+        await using var h = await Seed();
+        await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, "close");
+        var period = await SeedFiscalMonthAsync(h);
+        var before = await FiscalPeriodWritesAsync(h);
+        await using var host = await StartFiscalApiAsync(h);
+        var actor = await Login(host, h);
+        using var response = await host.Send(OperationsRequest(actor, HttpMethod.Post, FiscalPeriodRoute("close", period)));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("NEXT_PERIOD_UNPROVEN", (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("message").GetString());
+        Assert.Equal(before, await FiscalPeriodWritesAsync(h));
+        Assert.False(await h.Db.FiscalPeriods.AnyAsync(row => row.Year == FiscalFixtureYear && row.Month == 7));
+    }
 
     [TenantManagementPostgresTheory]
     [InlineData("close", true)]
@@ -32,7 +412,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await GrantLegacyAuthorityAction(h, FiscalPeriodMenu, action);
         var period = action switch
         {
-            "close" => await SeedFiscalMonthAsync(h),
+            "close" => await SeedFiscalMonthAsync(h, nextApproved: true),
             "reopen" => await SeedFiscalMonthAsync(h, closed: true),
             _ => (await SeedFiscalYearAsync(h, yearClosed: action == "reopen-year")).LastPeriod
         };
@@ -76,9 +456,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             else
             {
                 write = Write();
-                // The FX reversal opens the missing next month before the current month's final UPDATE.
-                var command = action == "close" ? "%INSERT%Fin_FiscalPeriod%" : "%UPDATE%Fin_FiscalPeriod%";
-                first = await WaitForFence(observer, barrier.ProcessID, command, null, write);
+                // 月结使用预建的下期，观察本期控制状态更新与暂停提交的顺序。
+                first = await WaitForFence(observer, barrier.ProcessID, "%UPDATE%Fin_FiscalPeriod%", null, write);
                 pause = Pause();
                 second = await WaitForFence(observer, first.Backend, "%cp6_authentication_v1.acquire()%", null, pause);
             }
@@ -301,26 +680,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private static async Task<Guid> SeedFiscalMonthAsync(Harness h, bool closed = false, bool nextClosed = false)
+    private static async Task<Guid> SeedFiscalMonthAsync(Harness h, bool closed = false, bool nextClosed = false, bool nextApproved = false)
     {
         var db = h.Db;
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
-        var periods = new FiscalPeriodService(db, 1);
-        var may = await periods.EnsureOpenAsync(new DateTime(FiscalFixtureYear, 5, 1), "fixture");
-        var june = await periods.EnsureOpenAsync(new DateTime(FiscalFixtureYear, 6, 1), "fixture");
-        may.Status = PeriodStatus.Closed;
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(FiscalFixtureYear, 5, 1), status: PeriodStatus.Closed);
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(FiscalFixtureYear, 6, 1));
         if (closed)
         {
             june.Status = PeriodStatus.Closed;
             june.ClosedBy = "fixture";
             june.ClosedAt = new DateTime(FiscalFixtureYear, 6, 30);
         }
-        if (nextClosed)
-        {
-            var july = await periods.EnsureOpenAsync(new DateTime(FiscalFixtureYear, 7, 1), "fixture");
-            july.Status = PeriodStatus.Closed;
-        }
+        if (nextClosed || nextApproved)
+            await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(FiscalFixtureYear, 7, 1),
+                status: nextClosed ? PeriodStatus.Closed : PeriodStatus.Open);
         var category = new AssetCategory
         {
             Id = Guid.NewGuid(), Code = "MC", Name = "Fixture machinery", DefaultMethod = DepreciationMethod.StraightLine,
@@ -364,6 +739,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         var periods = new FiscalPeriodService(db, 1);
         var journal = new JournalEntryService(db, periods, new FinSequenceService(db));
+        var months = new List<FiscalPeriod>(12);
+        for (var month = 1; month <= 12; month++)
+            months.Add(await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(FiscalFixtureYear, month, 1)));
         await Post(1, "PERIOD-REVENUE", VoucherSource.Inventory,
             new() { AccountId = bank, Debit = 1000m }, new() { AccountId = revenue, Credit = 1000m });
         await Post(2, "PERIOD-EXPENSE", VoucherSource.Inventory,
@@ -372,9 +750,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await Post(12, "YC-2026", VoucherSource.Carryover, new() { AccountId = revenue, Debit = 1000m },
                 new() { AccountId = expense, Credit = 600m }, new() { AccountId = profit, Credit = 400m });
 
-        var months = new List<FiscalPeriod>(12);
-        for (var month = 1; month <= 12; month++)
-            months.Add(await periods.EnsureOpenAsync(FiscalFixtureYear, month, "fixture"));
         foreach (var row in months)
             row.Status = PeriodStatus.Closed;
         await db.SaveChangesAsync();

@@ -40,7 +40,7 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
     }
 
     public Task<FinResult> CreateAsync(ArInvoice invoice, string user) =>
-        WriteDraftAsync(invoice, user, validateLinks: true);
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => WriteDraftAsync(invoice, user, validateLinks: true));
 
     internal Task<FinResult> CreateWithFrozenTaxAsync(CP6Context participant, ArInvoice invoice, string user,
         Dictionary<Guid, TaxCode> taxes)
@@ -51,7 +51,7 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
     }
 
     private async Task<FinResult> WriteDraftAsync(ArInvoice invoice, string user, bool validateLinks,
-        Dictionary<Guid, TaxCode>? frozenTaxes = null)
+        Dictionary<Guid, TaxCode>? frozenTaxes = null, FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary)
     {
         if (invoice.Lines.Count == 0) return FinResult.Fail("E-FIN-304");
 
@@ -87,6 +87,8 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
         }
         if (frozenTaxes is not null && net + tax >= 10000000000000000m)
             return FinResult.Fail("INVOICE_AMOUNT_OUT_OF_RANGE");
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, invoice.InvoiceDate, purpose);
+        if (!admission.Ok) return admission;
         invoice.NetAmount = net;
         invoice.TaxAmount = tax;
         invoice.GrossAmount = net + tax;
@@ -119,12 +121,30 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> PostAsync(Guid invoiceId, string user)
+    public Task<FinResult> PostAsync(Guid invoiceId, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, async () => (await PostCoreAsync(invoiceId)).Result);
+
+    private async Task<FinResult> PostOriginalInvoiceAsync(Guid invoiceId, FiscalPeriodWriteGateV1.Purpose originalPurpose)
+    {
+        // 旧来源的独立调用允许原收入腿先落账。签名 Owner 重试由外层事务整体提交或回滚。
+        var standalonePurpose = _db.Database.IsNpgsql() && _db.Database.CurrentTransaction is null
+            ? originalPurpose : FiscalPeriodWriteGateV1.Purpose.Ordinary;
+        var outcome = await FiscalPeriodWriteGateV1.InTransactionAsync(_db,
+            () => PostCoreAsync(invoiceId, standalonePurpose), result => result.Result.Ok || result.PreserveOriginalRevenue);
+        return outcome.Result;
+    }
+
+    private async Task<(FinResult Result, bool PreserveOriginalRevenue)> PostCoreAsync(Guid invoiceId,
+        FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary)
     {
         var inv = await _db.ArInvoices.Include(x => x.Lines).FirstOrDefaultAsync(x => x.Id == invoiceId);
-        if (inv == null) return FinResult.Fail("E-FIN-302");
-        if (inv.Status != ArInvoiceStatus.Draft) return FinResult.Fail("E-FIN-303");
-
+        if (inv == null) return (FinResult.Fail("E-FIN-302"), false);
+        if (inv.Status != ArInvoiceStatus.Draft) return (FinResult.Fail("E-FIN-303"), false);
+        if (purpose != FiscalPeriodWriteGateV1.Purpose.Ordinary)
+        {
+            var sourcePeriod = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, inv.InvoiceDate, purpose);
+            if (!sourcePeriod.Ok) return (sourcePeriod, false);
+        }
         // ① 收入确认（借应收/贷收入+销项税）；红字走 AR.CreditMemo（借收入+销项税/贷应收，方向反向冲减应收）
         var rev = new FinBizEvent
         {
@@ -137,7 +157,8 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
         rev.HeaderAmounts["NetAmount"] = inv.NetAmount;
         rev.HeaderAmounts["TaxAmount"] = inv.TaxAmount;
         var r1 = await _engine.GenerateAsync(rev);
-        if (!r1.Ok) return r1;
+        if (!r1.Ok) return (r1, false);
+        var previousRevenue = inv.JournalEntryId;
         inv.JournalEntryId = (await _db.JournalEntries.FirstOrDefaultAsync(j =>
             j.Source == VoucherSource.AR && j.SourceDocNo == inv.No && j.Status == JournalStatus.Posted))?.Id;
 
@@ -152,17 +173,26 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
             };
             cogs.HeaderAmounts["Amount"] = inv.CostAmount;
             var r2 = await _engine.GenerateAsync(cogs);
-            if (!r2.Ok) return r2;
+            if (!r2.Ok)
+            {
+                if (purpose == FiscalPeriodWriteGateV1.Purpose.Ordinary || inv.JournalEntryId is null) return (r2, false);
+                // 旧红字草稿的关联由后续恢复时写回，旧出货桥则随已确认的收入腿一起保存。
+                if (purpose == FiscalPeriodWriteGateV1.Purpose.LegacyCreditMemoRevenue) inv.JournalEntryId = previousRevenue;
+                else await _db.SaveChangesAsync();
+                return (r2, true);
+            }
         }
         // A persisted cost leg remains authoritative for this source number even when the draft now shows zero.
         if (hasCost || _db.Database.IsNpgsql())
             inv.CostJournalEntryId = (await _db.JournalEntries.FirstOrDefaultAsync(j =>
                 j.Source == VoucherSource.Cost && j.SourceDocNo == inv.No && j.Status == JournalStatus.Posted))?.Id;
 
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, inv.InvoiceDate);
+        if (!admission.Ok) return (admission, false);
         inv.Status = ArInvoiceStatus.Posted;
         inv.ModifyDate = DateTime.Now;
         await _db.SaveChangesAsync();
-        return FinResult.Pass();
+        return (FinResult.Pass(), false);
     }
 
     private async Task<FinResult> ValidateDraftLinksAsync(ArInvoice invoice, IReadOnlyDictionary<Guid, TaxCode> taxes)
@@ -236,7 +266,8 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
             var costVoucher = await ShipmentVoucherAsync(existing.No, VoucherSource.Cost, existing.CostJournalEntryId);
             if (ConflictingDraftVoucher(revenue, existing.JournalEntryId) || ConflictingDraftVoucher(costVoucher, existing.CostJournalEntryId))
                 return (FinResult.Fail("E-FIN-120"), existing.Id, existing.No);
-            return (await PostAsync(existing.Id, user), existing.Id, existing.No);
+            return (await PostOriginalInvoiceAsync(existing.Id, FiscalPeriodWriteGateV1.Purpose.LegacyShipmentConfirmationDate),
+                existing.Id, existing.No);
         }
 
         // F3-D3 成本切真实：有来源工单且已归集成本单时，成本 = FG 单位成本 × 出货数；否则回退估算成本
@@ -262,9 +293,10 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
             }).ToList(),
         };
 
-        var created = await WriteDraftAsync(inv, user, validateLinks: false);
+        var created = await FiscalPeriodWriteGateV1.InTransactionAsync(_db,
+            () => WriteDraftAsync(inv, user, validateLinks: false, purpose: FiscalPeriodWriteGateV1.Purpose.LegacyShipmentConfirmationDate));
         if (!created.Ok) return (created, null, null);
-        var posted = await PostAsync(inv.Id, user);
+        var posted = await PostOriginalInvoiceAsync(inv.Id, FiscalPeriodWriteGateV1.Purpose.LegacyShipmentConfirmationDate);
         return (posted, inv.Id, inv.No);
     }
 
@@ -334,7 +366,7 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
         if (existing != null)
         {
             var result = _db.Database.IsNpgsql() && existing.Status == ArInvoiceStatus.Draft
-                ? await PostAsync(existing.Id, user)
+                ? await PostOriginalInvoiceAsync(existing.Id, FiscalPeriodWriteGateV1.Purpose.LegacyCreditMemoRevenue)
                 : FinResult.Pass();
             return (result, existing.Id, existing.No);
         }
@@ -360,17 +392,19 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
 
         var created = await CreateAsync(inv, user);
         if (!created.Ok) return (created, null, null);
-        var posted = await PostAsync(inv.Id, user);
+        var posted = await PostOriginalInvoiceAsync(inv.Id, FiscalPeriodWriteGateV1.Purpose.LegacyCreditMemoRevenue);
         return (posted, inv.Id, inv.No);
     }
 
-    public async Task<FinResult> ReverseAsync(Guid invoiceId, string user, string reason)
+    public Task<FinResult> ReverseAsync(Guid invoiceId, string user, string reason) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReverseCoreAsync(invoiceId, user, reason));
+
+    private async Task<FinResult> ReverseCoreAsync(Guid invoiceId, string user, string reason)
     {
         var inv = await _db.ArInvoices.FirstOrDefaultAsync(x => x.Id == invoiceId);
         if (inv == null) return FinResult.Fail("E-FIN-302");
         if (inv.Status != ArInvoiceStatus.Posted && inv.Status != ArInvoiceStatus.PartiallySettled)
             return FinResult.Fail("E-FIN-303");
-
         if (inv.JournalEntryId is Guid jid)
         {
             var r = await _journal.ReverseAsync(jid, user, reason, autoPost: true);
@@ -382,6 +416,8 @@ public class ArInvoiceService : IFinMasterUseConsumerV1, IArInvoiceService
             if (!r.Ok) return r;
         }
 
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, inv.InvoiceDate);
+        if (!admission.Ok) return admission;
         inv.Status = ArInvoiceStatus.Reversed;
         inv.ModifyDate = DateTime.Now;
         await _db.SaveChangesAsync();

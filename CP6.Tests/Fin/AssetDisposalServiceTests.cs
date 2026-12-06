@@ -17,7 +17,7 @@ public class AssetDisposalServiceTests
         var db = NewDb();
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         var periods = new FiscalPeriodService(db, 1);
-        var june = (await periods.EnsureOpenAsync(new DateTime(2026, 6, 1), "seed")).Id;
+        var june = (await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "seed")).Id;
         var seq = new FinSequenceService(db);
         var jes = new JournalEntryService(db, periods, seq);
 

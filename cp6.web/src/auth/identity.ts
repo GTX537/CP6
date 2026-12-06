@@ -8,6 +8,7 @@ export const LOCATION_DRAFT_RECOVERY_PREFIX = 'cp6_location_draft_v1:'
 export const QUALITY_POLICY_RECOVERY_KEY = 'cp6-quality-policy-originals-v1'
 export const SHEET_PRICE_RECOVERY_PREFIX = 'cp6-sheet-price-original-v1:'
 export const FIN_RATE_RECOVERY_PREFIX = 'cp6-fin-rate-command:'
+export const FIN_PERIOD_RECOVERY_KEY = 'cp6-fin-period-command-v1'
 const profileKeys = ['cp6_authed', 'cp6_mustChangePwd', 'cp6_isPlatformAdmin', 'userName', 'nickName', 'menus']
 
 export function identityStamp(): string {
@@ -97,6 +98,7 @@ function clearOtherQualityPolicyIdentities(stamp: string): void {
 
 export function clearTabIdentity(): void {
   const stamp = identityStamp()
+  if (!belongsToIdentity(readRecoveryRecord(FIN_PERIOD_RECOVERY_KEY), stamp)) sessionStorage.removeItem(FIN_PERIOD_RECOVERY_KEY)
   clearOtherLocationDraftIdentities(stamp, true)
   clearOtherQualityPolicyIdentities(stamp)
   sessionStorage.removeItem('cp6-workflow-authoring-pending')

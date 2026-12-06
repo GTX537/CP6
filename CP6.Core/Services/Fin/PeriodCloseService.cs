@@ -1,7 +1,9 @@
 using CP6.Core.EFDbContext;
 using CP6.Entity.DomainModels.Fin;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using static CP6.Core.Services.Fin.FiscalPeriodWriteGateV1;
 
 namespace CP6.Core.Services.Fin;
 
@@ -25,7 +27,7 @@ public class PeriodCloseService : IPeriodCloseService
     private readonly IAssetDepreciationService? _deprec;
     private readonly IJournalEntryService? _journal;
     private readonly ILogger<PeriodCloseService>? _logger;
-    private bool HasPostgreSqlTransaction => _db.Database.IsNpgsql() && _db.Database.CurrentTransaction is not null;
+    private AdmittedJournalEffect? _admittedEffect;
 
     public PeriodCloseService(CP6Context db, IFiscalPeriodService periods, ITrialBalanceService trial,
         IFxRevaluationService? reval = null, IAssetDepreciationService? deprec = null,
@@ -36,15 +38,18 @@ public class PeriodCloseService : IPeriodCloseService
         _trial = trial;
         _reval = reval;
         _deprec = deprec;
-        _journal = journal;
+        _journal = journal ?? (reval as FxRevaluationService)?.Journal ?? (deprec as AssetDepreciationService)?.Journal;
         _logger = logger;
     }
 
-    public async Task<FinResult> PreCloseCheckAsync(Guid periodId)
+    public Task<FinResult> PreCloseCheckAsync(Guid periodId) => PreCloseCheckCoreAsync(periodId, inspectMirror: true);
+
+    private async Task<FinResult> PreCloseCheckCoreAsync(Guid periodId, bool inspectMirror)
     {
         var p = await _db.FiscalPeriods.FindAsync(periodId);
         if (p == null) return FinResult.Fail("E-FIN-140");
         if (p.Status == PeriodStatus.Closed) return FinResult.Fail("E-FIN-142");
+        if (p.Status is PeriodStatus.Closing or PeriodStatus.YearClosed) return Check(p);
 
         // ① 不能有未过账凭证（草稿/待复核）赖在本期
         var pending = await _db.JournalEntries.CountAsync(e =>
@@ -58,7 +63,8 @@ public class PeriodCloseService : IPeriodCloseService
 
         // ③ 上一期间必须已结（不跳月）
         var prev = await _periods.PreviousAsync(periodId);
-        if (prev is { Status: PeriodStatus.Open }) return FinResult.Fail("E-FIN-145");
+        if (prev is null && !await FiscalCalendarOpeningV1.IsApprovedAsync(_db, p)) return FinResult.Fail(Missing);
+        if (prev is { Status: PeriodStatus.Open or PeriodStatus.Closing }) return FinResult.Fail("E-FIN-145");
 
         // ④ A3 §6.1 硬预检：工作量法在用资产本期未录工作量 → 硬阻断（结账钩子 Accrue 会触 FA008，前移明示）
         if (_deprec != null)
@@ -67,45 +73,130 @@ public class PeriodCloseService : IPeriodCloseService
             if (!wl.Ok) return wl;
         }
 
-        return FinResult.Pass();
+        return inspectMirror && _reval is FxRevaluationService reval
+            ? await reval.PreCloseMirrorCheckAsync(p) : FinResult.Pass();
     }
 
-    public async Task<FinResult> CloseAsync(Guid periodId, string userId)
+    public Task<FinResult> CloseAsync(Guid periodId, string userId) =>
+        InTransactionAsync(_db, () => CloseCoreAsync(periodId, userId));
+
+    private async Task<FinResult> CloseCoreAsync(Guid periodId, string userId)
     {
-        var check = await PreCloseCheckAsync(periodId);
+        var previous = await _periods.PreviousAsync(periodId);
+        var rows = await ForControlAsync(_db, previous is null ? [periodId] : [previous.Id, periodId]);
+        var p = rows.SingleOrDefault(row => row.Id == periodId);
+        if (p is null) return FinResult.Fail("E-FIN-140");
+        var check = await PreCloseCheckCoreAsync(periodId, inspectMirror: false);
         if (!check.Ok) return check;
 
-        // ★ A3 §6.1：结账前兜底计提折旧（三态幂等：Posted→Pass / Draft→Post / 无→Run+Post）。失败阻断结账。
-        // 折旧先于汇兑重估，因折旧凭证可能影响外币科目余额（如折旧费用通过损益结转影响留存）。
-        if (_deprec != null)
+        p.Status = PeriodStatus.Closing;
+        await _db.SaveChangesAsync();
+
+        var effects = await ApplyCloseEffectsAsync(p, userId);
+        if (!effects.Ok)
         {
-            var dr = await _deprec.AccrueAsync(periodId, userId);
-            if (!dr.Ok) return dr;
+            if (!_db.Database.IsNpgsql())
+            {
+                p.Status = PeriodStatus.Open;
+                await _db.SaveChangesAsync();
+            }
+            return effects;
         }
 
-        // ★ 章07 §4：结账前对未结外币 AP/AR 余额做期末未实现汇兑重估（重估凭证落本期 + 冲回凭证落下期初）。
-        if (_reval != null)
-        {
-            var rr = await _reval.RevalueAsync(periodId, userId);
-            if (!rr.Ok) return rr;
-        }
-
-        var p = await _db.FiscalPeriods.FindAsync(periodId);
-        p!.Status = PeriodStatus.Closed;
+        p.Status = PeriodStatus.Closed;
         p.ClosedAt = DateTime.Now;
         p.ClosedBy = userId;
         p.Modifier = userId;
         p.ModifyDate = DateTime.Now;
         await _db.SaveChangesAsync();
-
-        // 下一期间自动置 Open（不存在则创建，含跨年滚动）
-        await _periods.EnsureOpenAsync(p.Year, p.Month + 1, userId);
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> ReopenAsync(Guid periodId, string userId)
+    private async Task<FinResult> ApplyCloseEffectsAsync(FiscalPeriod p, string userId)
     {
-        var p = await _db.FiscalPeriods.FindAsync(periodId);
+        // 历史月结顺序：先完成折旧，再核算本期汇兑与次期镜像。
+        if (_deprec is AssetDepreciationService deprec && deprec.Owns(_db))
+        {
+            var dr = await deprec.AccrueForCloseAsync(p, userId, entry =>
+                PostAdmittedAsync(p, entry, Purpose.CloseDepreciation));
+            if (!dr.Ok) return dr;
+        }
+        else if (_deprec is not null) return FinResult.Fail("E-FIN-409");
+
+        // ★ 章07 §4：结账前对未结外币 AP/AR 余额做期末未实现汇兑重估（重估凭证落本期 + 冲回凭证落下期初）。
+        if (_reval is FxRevaluationService reval && reval.Owns(_db))
+        {
+            var rr = await reval.RevalueForCloseAsync(p, (entry, mirror) => PostFxPairAsync(p, entry, mirror));
+            if (!rr.Ok) return rr;
+        }
+        else if (_reval is not null) return FinResult.Fail("E-FIN-409");
+
+        return FinResult.Pass();
+    }
+
+    private async Task<FinResult> PostFxPairAsync(FiscalPeriod period, JournalEntry original, JournalEntry mirror)
+    {
+        var next = await ForDateAsync(_db, mirror.VoucherDate);
+        var admission = Check(next, mirror.VoucherDate, Purpose.CloseFxMirror);
+        if (!admission.Ok) return admission;
+        var posted = await PostAdmittedAsync(period, original, Purpose.CloseFxOriginal);
+        return posted.Ok ? await PostAdmittedAsync(next!, mirror, Purpose.CloseFxMirror) : posted;
+    }
+
+    private async Task<FinResult> PostAdmittedAsync(FiscalPeriod period, JournalEntry entry, Purpose purpose)
+    {
+        if (_journal is not JournalEntryService journal || !journal.Owns(_db)) return FinResult.Fail("E-FIN-409");
+        var correctEffect = purpose switch
+        {
+            Purpose.CloseDepreciation => entry.Source == VoucherSource.Depreciation && entry.VoucherDate.Date == period.PeriodEnd.Date,
+            Purpose.CloseFxOriginal => entry.Source == VoucherSource.FxReval && entry.VoucherDate.Date == period.PeriodEnd.Date,
+            Purpose.CloseFxMirror => entry.Source == VoucherSource.FxReval && entry.VoucherDate.Date == period.PeriodStart.Date,
+            Purpose.LegacyYearClose or Purpose.LegacyYearReopen => entry.Source == VoucherSource.Carryover
+                && entry.VoucherDate.Date == period.PeriodEnd.Date,
+            _ => false,
+        };
+        if (!correctEffect || string.IsNullOrEmpty(entry.SourceDocNo)) return FinResult.Fail("E-FIN-112");
+        var admission = Check(period, entry.VoucherDate, purpose);
+        if (!admission.Ok) return admission;
+        if (_admittedEffect is not null) throw new InvalidOperationException("结账会计效果必须逐笔登记。");
+
+        entry.Id = entry.Id == Guid.Empty ? Guid.NewGuid() : entry.Id;
+        var effect = new AdmittedJournalEffect(this, period, entry, purpose, _db.Database.CurrentTransaction);
+        _admittedEffect = effect;
+        try { return await journal.AutoPostAdmittedAsync(entry, effect); }
+        finally { _admittedEffect = null; }
+    }
+
+    internal sealed class AdmittedJournalEffect(PeriodCloseService owner, FiscalPeriod period, JournalEntry entry,
+        Purpose purpose, IDbContextTransaction? transaction)
+    {
+        private readonly Guid _id = entry.Id;
+        private readonly DateTime _date = entry.VoucherDate;
+        private readonly VoucherSource _source = entry.Source;
+        private readonly string? _document = entry.SourceDocNo;
+        private bool _consumed;
+        internal FiscalPeriod Period { get; } = period;
+        internal Purpose Purpose { get; } = purpose;
+
+        internal bool TryTake(CP6Context db, JournalEntry candidate)
+        {
+            if (_consumed || !ReferenceEquals(owner._admittedEffect, this) || !ReferenceEquals(owner._db, db)
+                || !ReferenceEquals(db.Database.CurrentTransaction, transaction) || db.Database.IsNpgsql() && transaction is null
+                || Period.TenantId != db.CurrentTenantId || !ReferenceEquals(candidate, entry)
+                || candidate.Id != _id || candidate.VoucherDate != _date || candidate.Source != _source || candidate.SourceDocNo != _document)
+                return false;
+
+            _consumed = true;
+            return true;
+        }
+    }
+
+    public Task<FinResult> ReopenAsync(Guid periodId, string userId) =>
+        InTransactionAsync(_db, () => ReopenCoreAsync(periodId, userId));
+
+    private async Task<FinResult> ReopenCoreAsync(Guid periodId, string userId)
+    {
+        var p = (await ForControlAsync(_db, [periodId])).SingleOrDefault();
         if (p == null) return FinResult.Fail("E-FIN-140");
         if (p.Status != PeriodStatus.Closed) return FinResult.Fail("E-FIN-146");
 
@@ -123,20 +214,23 @@ public class PeriodCloseService : IPeriodCloseService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> YearCloseAsync(int fiscalYear, string userId)
+    public Task<FinResult> YearCloseAsync(int fiscalYear, string userId) =>
+        InTransactionAsync(_db, () => YearCloseCoreAsync(fiscalYear, userId));
+
+    private async Task<FinResult> YearCloseCoreAsync(int fiscalYear, string userId)
     {
         if (_journal == null) return FinResult.Fail("E-FIN-409");
 
-        var periods = await _db.FiscalPeriods
-            .Where(p => p.FiscalYear == fiscalYear)
-            .OrderBy(p => p.PeriodNo).ToListAsync();
+        var periods = await HoldFiscalYearAsync(fiscalYear);
 
         // ① 幂等：已年结（12 期中任一 YearClosed）→ 拒，不重记
         if (periods.Any(p => p.Status == PeriodStatus.YearClosed))
             return FinResult.Fail("E-FIN-406", fiscalYear);
 
-        // ② 必须满 12 期且全部 Closed
-        if (periods.Count < 12 || periods.Any(p => p.Status != PeriodStatus.Closed))
+        // ② 兼容路由仍使用十二期财年，须核对期次全集、日期连续且全部月结。
+        if (periods.Count != 12 || !periods.Select(row => row.PeriodNo).SequenceEqual(Enumerable.Range(1, 12))
+            || periods.Zip(periods.Skip(1)).Any(pair => pair.First.PeriodEnd.Date.AddDays(1) != pair.Second.PeriodStart.Date)
+            || periods.Any(p => p.Status != PeriodStatus.Closed))
             return FinResult.Fail("E-FIN-405", fiscalYear);
 
         var lastPeriod = periods[^1];                     // PeriodNo 最大＝财年末期
@@ -182,42 +276,28 @@ public class PeriodCloseService : IPeriodCloseService
             var retained0 = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Role == RetainedEarningsRole && a.IsActive);
             if (retained0 == null) return FinResult.Fail("E-FIN-141", RetainedEarningsRole);
 
-            lastPeriod.Status = PeriodStatus.Open;
-            await _db.SaveChangesAsync();
-            var recovered = false;
-            try
-            {
-                var v2r = new JournalEntry
-                {
-                    VoucherDate = carryDate,
-                    Source = VoucherSource.Carryover,
-                    SourceDocNo = await AvailableCarryoverSourceAsync($"{yearTag}-RE"),
-                    Description = $"{fiscalYear} 年度净利结转未分配利润（重试补投 3103 残额）",
-                };
-                if (profit3103Net < 0m)   // 3103 贷余（净利）→ 3103 借 / 3104 贷
-                {
-                    v2r.Lines.Add(new JournalLine { AccountId = profit.Id, Debit = -profit3103Net });
-                    v2r.Lines.Add(new JournalLine { AccountId = retained0.Id, Credit = -profit3103Net });
-                }
-                else                      // 3103 借余（净亏）→ 3103 贷 / 3104 借
-                {
-                    v2r.Lines.Add(new JournalLine { AccountId = profit.Id, Credit = profit3103Net });
-                    v2r.Lines.Add(new JournalLine { AccountId = retained0.Id, Debit = profit3103Net });
-                }
-                var rr = await _journal.AutoPostAsync(v2r);
-                if (!rr.Ok) return rr;
 
-                await LockYearAsync(periods, userId);
-                recovered = true;
-            }
-            finally
+            var v2r = new JournalEntry
             {
-                if (!recovered && !HasPostgreSqlTransaction)
-                {
-                    lastPeriod.Status = PeriodStatus.Closed;
-                    await _db.SaveChangesAsync();
-                }
+                VoucherDate = carryDate,
+                Source = VoucherSource.Carryover,
+                SourceDocNo = await AvailableCarryoverSourceAsync($"{yearTag}-RE"),
+                Description = $"{fiscalYear} 年度净利结转未分配利润（重试补投 3103 残额）",
+            };
+            if (profit3103Net < 0m)   // 3103 贷余（净利）→ 3103 借 / 3104 贷
+            {
+                v2r.Lines.Add(new JournalLine { AccountId = profit.Id, Debit = -profit3103Net });
+                v2r.Lines.Add(new JournalLine { AccountId = retained0.Id, Credit = -profit3103Net });
             }
+            else                      // 3103 借余（净亏）→ 3103 贷 / 3104 借
+            {
+                v2r.Lines.Add(new JournalLine { AccountId = profit.Id, Credit = profit3103Net });
+                v2r.Lines.Add(new JournalLine { AccountId = retained0.Id, Debit = profit3103Net });
+            }
+            var rr = await PostAdmittedAsync(lastPeriod, v2r, Purpose.LegacyYearClose);
+            if (!rr.Ok) return rr;
+
+            await LockYearAsync(periods, userId);
 
             _logger?.LogWarning(
                 "年结 {FY} 重试：v1 已投而 v2 缺投，补投 3103→3104 残额结转（{Net}）+ 锁年 by {User}",
@@ -229,82 +309,63 @@ public class PeriodCloseService : IPeriodCloseService
         var retained = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Role == RetainedEarningsRole && a.IsActive);
         if (retained == null) return FinResult.Fail("E-FIN-141", RetainedEarningsRole);
 
-        // ★ 年结凭证须落财年末期（已 Closed）：由年结进程暂开该期承接结转分录，过账后再连同全年锁 YearClosed。
-        //   仍走 AutoPostAsync（借贷平衡/科目合法性兜底），不绕过校验。
-        //   PostgreSQL 请求事务失败时回滚全部写入。独立调用失败仍恢复期末 Closed。
-        lastPeriod.Status = PeriodStatus.Open;
-        await _db.SaveChangesAsync();
-
-        var profitNet = 0m;
-        var yearLocked = false;
-        try
+        // 旧年度结转持有末期排他门，按原凭证精确落期。
+        // 凭证一：损益逐科目反向清零，净额对 3103
+        var v1 = new JournalEntry
         {
-            // 凭证一：损益逐科目反向清零，净额对 3103
-            var v1 = new JournalEntry
+            VoucherDate = carryDate,
+            Source = VoucherSource.Carryover,
+            SourceDocNo = await AvailableCarryoverSourceAsync(yearTag),
+            Description = $"{fiscalYear} 年度损益结转（结转本年利润）",
+        };
+        decimal clrDebit = 0m, clrCredit = 0m;
+        foreach (var b in balances)
+        {
+            if (b.Net > 0m)      // 借方余额（费用）→ 贷记冲平
+            {
+                v1.Lines.Add(new JournalLine { AccountId = b.AccountId, Credit = b.Net });
+                clrCredit += b.Net;
+            }
+            else                 // 贷方余额（收入）→ 借记冲平
+            {
+                v1.Lines.Add(new JournalLine { AccountId = b.AccountId, Debit = -b.Net });
+                clrDebit += -b.Net;
+            }
+        }
+        var profitNet = clrDebit - clrCredit;   // >0 净利（3103 贷）；<0 净亏（3103 借）
+        if (profitNet > 0m) v1.Lines.Add(new JournalLine { AccountId = profit.Id, Credit = profitNet });
+        else if (profitNet < 0m) v1.Lines.Add(new JournalLine { AccountId = profit.Id, Debit = -profitNet });
+        // profitNet==0（损益相抵）→ 无 3103 行，v1 借贷自平
+
+        var r1 = await PostAdmittedAsync(lastPeriod, v1, Purpose.LegacyYearClose);
+        if (!r1.Ok) return r1;
+
+        // 凭证二：3103 → 3104（仅当存在净损益）
+        if (profitNet != 0m)
+        {
+            var v2 = new JournalEntry
             {
                 VoucherDate = carryDate,
                 Source = VoucherSource.Carryover,
-                SourceDocNo = await AvailableCarryoverSourceAsync(yearTag),
-                Description = $"{fiscalYear} 年度损益结转（结转本年利润）",
+                SourceDocNo = await AvailableCarryoverSourceAsync($"{yearTag}-RE"),
+                Description = $"{fiscalYear} 年度净利结转未分配利润",
             };
-            decimal clrDebit = 0m, clrCredit = 0m;
-            foreach (var b in balances)
+            if (profitNet > 0m)   // 净利：3103 借 / 3104 贷
             {
-                if (b.Net > 0m)      // 借方余额（费用）→ 贷记冲平
-                {
-                    v1.Lines.Add(new JournalLine { AccountId = b.AccountId, Credit = b.Net });
-                    clrCredit += b.Net;
-                }
-                else                 // 贷方余额（收入）→ 借记冲平
-                {
-                    v1.Lines.Add(new JournalLine { AccountId = b.AccountId, Debit = -b.Net });
-                    clrDebit += -b.Net;
-                }
+                v2.Lines.Add(new JournalLine { AccountId = profit.Id, Debit = profitNet });
+                v2.Lines.Add(new JournalLine { AccountId = retained.Id, Credit = profitNet });
             }
-            profitNet = clrDebit - clrCredit;   // >0 净利（3103 贷）；<0 净亏（3103 借）
-            if (profitNet > 0m) v1.Lines.Add(new JournalLine { AccountId = profit.Id, Credit = profitNet });
-            else if (profitNet < 0m) v1.Lines.Add(new JournalLine { AccountId = profit.Id, Debit = -profitNet });
-            // profitNet==0（损益相抵）→ 无 3103 行，v1 借贷自平
-
-            var r1 = await _journal.AutoPostAsync(v1);
-            if (!r1.Ok) return r1;
-
-            // 凭证二：3103 → 3104（仅当存在净损益）
-            if (profitNet != 0m)
+            else                  // 净亏：3103 贷 / 3104 借
             {
-                var v2 = new JournalEntry
-                {
-                    VoucherDate = carryDate,
-                    Source = VoucherSource.Carryover,
-                    SourceDocNo = await AvailableCarryoverSourceAsync($"{yearTag}-RE"),
-                    Description = $"{fiscalYear} 年度净利结转未分配利润",
-                };
-                if (profitNet > 0m)   // 净利：3103 借 / 3104 贷
-                {
-                    v2.Lines.Add(new JournalLine { AccountId = profit.Id, Debit = profitNet });
-                    v2.Lines.Add(new JournalLine { AccountId = retained.Id, Credit = profitNet });
-                }
-                else                  // 净亏：3103 贷 / 3104 借
-                {
-                    v2.Lines.Add(new JournalLine { AccountId = profit.Id, Credit = -profitNet });
-                    v2.Lines.Add(new JournalLine { AccountId = retained.Id, Debit = -profitNet });
-                }
-                var r2 = await _journal.AutoPostAsync(v2);
-                if (!r2.Ok) return r2;
+                v2.Lines.Add(new JournalLine { AccountId = profit.Id, Credit = -profitNet });
+                v2.Lines.Add(new JournalLine { AccountId = retained.Id, Debit = -profitNet });
             }
-
-            // 全年 12 期锁 YearClosed
-            await LockYearAsync(periods, userId);
-            yearLocked = true;
+            var r2 = await PostAdmittedAsync(lastPeriod, v2, Purpose.LegacyYearClose);
+            if (!r2.Ok) return r2;
         }
-        finally
-        {
-            if (!yearLocked && !HasPostgreSqlTransaction)
-            {
-                lastPeriod.Status = PeriodStatus.Closed;
-                await _db.SaveChangesAsync();
-            }
-        }
+
+        // 全年 12 期锁 YearClosed
+        await LockYearAsync(periods, userId);
 
         _logger?.LogInformation(
             "年结 {FY} 完成：损益结转 + 3103→3104 + 锁年（净额 {Net}） by {User}", fiscalYear, profitNet, userId);
@@ -323,11 +384,12 @@ public class PeriodCloseService : IPeriodCloseService
         return vals.Sum();
     }
 
-    public async Task<FinResult> ReopenYearAsync(int fiscalYear, string userId)
+    public Task<FinResult> ReopenYearAsync(int fiscalYear, string userId) =>
+        InTransactionAsync(_db, () => ReopenYearCoreAsync(fiscalYear, userId));
+
+    private async Task<FinResult> ReopenYearCoreAsync(int fiscalYear, string userId)
     {
-        var periods = await _db.FiscalPeriods
-            .Where(p => p.FiscalYear == fiscalYear)
-            .OrderBy(p => p.PeriodNo).ToListAsync();
+        var periods = await HoldFiscalYearAsync(fiscalYear);
         if (periods.Count == 0 || periods.All(p => p.Status != PeriodStatus.YearClosed))
             return FinResult.Fail("E-FIN-407", fiscalYear);
         if (_journal == null) return FinResult.Fail("E-FIN-409");
@@ -355,39 +417,21 @@ public class PeriodCloseService : IPeriodCloseService
 
         if (toNegate.Count > 0)
         {
-            // 反向凭证须落财年末期（当前 YearClosed）：暂开末期承接，仍走 AutoPostAsync（借贷平衡/科目兜底）。
-            // PostgreSQL 请求事务失败时回滚全部写入。独立调用失败仍恢复期末 YearClosed。
             var lastPeriod = periods[^1];
-            lastPeriod.Status = PeriodStatus.Open;
-            await _db.SaveChangesAsync();
-
-            var posted = false;
-            try
+            var rv = new JournalEntry
             {
-                var rv = new JournalEntry
-                {
-                    VoucherDate = lastPeriod.PeriodEnd,
-                    Source = VoucherSource.Carryover,
-                    SourceDocNo = await AvailableCarryoverSourceAsync($"{yearTag}-REOPEN"),
-                    Description = $"{fiscalYear} 反年结（反向冲销年结结转，原年结凭证保持已过账）",
-                };
-                foreach (var b in toNegate)
-                {
-                    if (b.Net > 0m) rv.Lines.Add(new JournalLine { AccountId = b.AccountId, Credit = b.Net });
-                    else rv.Lines.Add(new JournalLine { AccountId = b.AccountId, Debit = -b.Net });
-                }
-                var rr = await _journal.AutoPostAsync(rv);
-                if (!rr.Ok) return rr;
-                posted = true;
-            }
-            finally
+                VoucherDate = lastPeriod.PeriodEnd,
+                Source = VoucherSource.Carryover,
+                SourceDocNo = await AvailableCarryoverSourceAsync($"{yearTag}-REOPEN"),
+                Description = $"{fiscalYear} 反年结（反向冲销年结结转，原年结凭证保持已过账）",
+            };
+            foreach (var b in toNegate)
             {
-                if (!posted && !HasPostgreSqlTransaction)
-                {
-                    lastPeriod.Status = PeriodStatus.YearClosed;
-                    await _db.SaveChangesAsync();
-                }
+                if (b.Net > 0m) rv.Lines.Add(new JournalLine { AccountId = b.AccountId, Credit = b.Net });
+                else rv.Lines.Add(new JournalLine { AccountId = b.AccountId, Debit = -b.Net });
             }
+            var rr = await PostAdmittedAsync(lastPeriod, rv, Purpose.LegacyYearReopen);
+            if (!rr.Ok) return rr;
         }
 
         // 12 期回 Closed（解除年度锁定，恢复到月结态）
@@ -416,6 +460,13 @@ public class PeriodCloseService : IPeriodCloseService
         for (var ordinal = 2; await posted.AnyAsync(e => e.SourceDocNo == candidate); ordinal++)
             candidate = $"{source}#{ordinal}";
         return candidate;
+    }
+
+    private async Task<List<FiscalPeriod>> HoldFiscalYearAsync(int fiscalYear)
+    {
+        var ids = await _db.FiscalPeriods.Where(row => row.FiscalYear == fiscalYear).Select(row => row.Id).ToArrayAsync();
+        var periods = await ForControlAsync(_db, ids);
+        return periods.OrderBy(row => row.PeriodNo).ToList();
     }
 
     /// <summary>将财年全部期间置 YearClosed（年度锁定）。</summary>

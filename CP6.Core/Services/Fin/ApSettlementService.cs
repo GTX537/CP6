@@ -21,7 +21,10 @@ public class ApSettlementService : IApSettlementService
         _journal = journal;
     }
 
-    public async Task<FinResult> SettleAsync(Guid paymentId, IReadOnlyList<SettlementApply> applies, string user)
+    public Task<FinResult> SettleAsync(Guid paymentId, IReadOnlyList<SettlementApply> applies, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => SettleCoreAsync(paymentId, applies, user));
+
+    private async Task<FinResult> SettleCoreAsync(Guid paymentId, IReadOnlyList<SettlementApply> applies, string user)
     {
         var payment = await _db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId);
         if (payment == null) return FinResult.Fail("E-FIN-211");
@@ -32,7 +35,6 @@ public class ApSettlementService : IApSettlementService
 
         var apAcc = await RoleIdAsync("AP_CONTROL");
         if (apAcc == null) return FinResult.Fail("E-FIN-141", "AP_CONTROL");
-
         var now = DateTime.Now;
         foreach (var a in applies)
         {
@@ -126,6 +128,8 @@ public class ApSettlementService : IApSettlementService
             payment.SettledAmount += a.AppliedAmount;
         }
 
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, payment.PayDate);
+        if (!admission.Ok) return admission;
         payment.ModifyDate = now;
         await _db.SaveChangesAsync();
         return FinResult.Pass();
