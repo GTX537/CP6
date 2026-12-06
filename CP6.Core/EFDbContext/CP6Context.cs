@@ -7,6 +7,9 @@ using CP6.Entity;
 using CP6.Entity.DomainModels.Sys;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
+using Microsoft.EntityFrameworkCore.ValueGeneration;
 using CP6.Entity.DomainModels;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Mes;
@@ -81,6 +84,33 @@ public class CP6Context : DbContext, IDataProtectionKeyContext
         if (optionsBuilder.Options.Extensions.Any(extension => extension.Info.IsDatabaseProvider &&
             extension.GetType().Assembly == typeof(SqlServerDbContextOptionsExtensions).Assembly))
             optionsBuilder.ReplaceService<IUpdateSqlGenerator, SqlServerIdentitySnapshotUpdateSqlGenerator>();
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        base.ConfigureConventions(configurationBuilder);
+        if (Database.IsNpgsql())
+            configurationBuilder.Conventions.Add(_ => new UuidV4PrimaryKeyConvention());
+    }
+
+    private sealed class UuidV4PrimaryKeyConvention : IModelFinalizingConvention
+    {
+        public void ProcessModelFinalizing(IConventionModelBuilder modelBuilder,
+            IConventionContext<IConventionModelBuilder> context)
+        {
+            // 恢复 Npgsql 8 的客户端主键默认值，符合 CRM 冻结投影的 UUIDv4 合同。
+            var properties = modelBuilder.Metadata.GetEntityTypes().SelectMany(entity => entity.GetDeclaredProperties());
+            foreach (var property in properties)
+            {
+                if (property.IsPrimaryKey() && property.ClrType == typeof(Guid)
+                    && property.ValueGenerated is ValueGenerated.OnAdd or ValueGenerated.OnAddOrUpdate
+                    && property.GetValueGeneratorFactory() is null && property.GetDefaultValueSql() is null
+                    && !property.TryGetDefaultValue(out _) && property.GetComputedColumnSql() is null)
+                {
+                    property.Builder.HasValueGenerator(typeof(GuidValueGenerator));
+                }
+            }
+        }
     }
 
     /// <summary>当前租户 Id（全局查询过滤 + 写入盖章用）。无注入则默认租户。</summary>
