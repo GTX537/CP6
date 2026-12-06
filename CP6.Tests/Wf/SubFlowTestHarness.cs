@@ -1,11 +1,10 @@
-// CP6.Tests/Wf/SubFlowTestHarness.cs —— 共享基座：GenerateCreateScript + TEXT 替换建库 +
+// 子流程测试复用 SQLite 建库辅助。
 // Wf_FlowInstance AFTER UPDATE 触发器模拟 rowversion（恰一次恢复闸，ANY 竞态用例依赖）。
 // 注：Wf_ServiceJob 不装 rowversion 触发器——无用例竞逐同一 job 的 lease（单 worker），且 job lease 并发-skip
 // 是 SQL Server 生产特性、单测按 WfServiceJobService 口径不依赖（InMemory 同）；装了反而令 worker 分支
 // 「lease→标 Succeeded」同上下文两次 UPDATE 撞 EF Core 8 SQLite 触发器回读缺口 → 伪 DbUpdateConcurrencyException。
 using System;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Wf;
 using CP6.Entity.DomainModels.Wf;
@@ -16,7 +15,7 @@ namespace CP6.Tests.Wf;
 
 internal static class SubFlowTestHarness
 {
-    /// <summary>测试专用子类：两表声明 rowversion 触发器（EF Core 8 SQLite 关 RETURNING 改 SELECT 读回，
+    /// <summary>测试专用子类：为 Wf_FlowInstance 声明 RowVersion 触发器（EF Core 8 SQLite 关 RETURNING 改 SELECT 读回，
     /// 令 [Timestamp] 并发令牌在 SQLite 基座真正生效——照 FlowConcurrencyTests 口径）。</summary>
     internal sealed class SqliteCP6Context : CP6Context
     {
@@ -34,28 +33,7 @@ internal static class SubFlowTestHarness
     public static FlowEngine Engine(CP6Context db) => new(db, new ApproverResolver(db));
 
     public static SqliteConnection NewSqliteWithSchema()
-    {
-        var conn = new SqliteConnection("DataSource=:memory:");
-        conn.Open();
-        using (var setup = Ctx(conn))
-        {
-            var script = Regex.Replace(setup.Database.GenerateCreateScript(),
-                                       "n?varchar\\(max\\)", "TEXT", RegexOptions.IgnoreCase);
-            Exec(conn, script);
-        }
-        // Wf_FlowInstance rowversion 触发器：ANY 竞态用例靠它令「迟到复核方双恢复」撞父行 RowVersion → 状态闸零动作。
-        Exec(conn,
-            "CREATE TRIGGER trg_Wf_FlowInstance_RowVersion AFTER UPDATE ON \"Wf_FlowInstance\" " +
-            "BEGIN UPDATE \"Wf_FlowInstance\" SET \"RowVersion\" = randomblob(8) WHERE \"Id\" = NEW.\"Id\"; END;");
-        return conn;
-    }
-
-    private static void Exec(SqliteConnection c, string sql)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
-    }
+        => WorkflowSqliteSchema.Open(Ctx, "Wf_FlowInstance");
 
     /// <summary>子流程：cs → ca(指定审批人) → ce。</summary>
     public static FlowSchema ChildSchema(Guid approver) => new()

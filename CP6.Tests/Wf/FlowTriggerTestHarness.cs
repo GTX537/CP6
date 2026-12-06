@@ -1,8 +1,6 @@
-// CP6.Tests/Wf/FlowTriggerTestHarness.cs —— 共享基座：GenerateCreateScript + TEXT 替换建库 +
-// AFTER UPDATE 触发器模拟 rowversion（本波额外给 Wf_FlowTrigger 建同款触发器，B-T2 双 worker 抢占用）
+// 工作流触发器测试复用 SQLite 建库辅助，为 FlowInstance 和 FlowTrigger 安装 RowVersion 触发器。
 using System;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Wf;
@@ -36,30 +34,7 @@ internal static class FlowTriggerTestHarness
     public static FlowTriggerService Service(CP6Context db) => new(db, Engine(db));
 
     public static SqliteConnection NewSqliteWithSchema()
-    {
-        var conn = new SqliteConnection("DataSource=:memory:");
-        conn.Open();
-        using (var setup = Ctx(conn))
-        {
-            var script = Regex.Replace(setup.Database.GenerateCreateScript(),
-                                       "n?varchar\\(max\\)", "TEXT", RegexOptions.IgnoreCase);
-            Exec(conn, script);
-        }
-        Exec(conn,
-            "CREATE TRIGGER trg_Wf_FlowInstance_RowVersion AFTER UPDATE ON \"Wf_FlowInstance\" " +
-            "BEGIN UPDATE \"Wf_FlowInstance\" SET \"RowVersion\" = randomblob(8) WHERE \"Id\" = NEW.\"Id\"; END;");
-        Exec(conn,
-            "CREATE TRIGGER trg_Wf_FlowTrigger_RowVersion AFTER UPDATE ON \"Wf_FlowTrigger\" " +
-            "BEGIN UPDATE \"Wf_FlowTrigger\" SET \"RowVersion\" = randomblob(8) WHERE \"Id\" = NEW.\"Id\"; END;");
-        return conn;
-    }
-
-    private static void Exec(SqliteConnection c, string sql)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = sql;
-        cmd.ExecuteNonQuery();
-    }
+        => WorkflowSqliteSchema.Open(Ctx, "Wf_FlowInstance", "Wf_FlowTrigger");
 
     /// <summary>最小 schema：start → approval(指定人) → end（形状照 FlowConcurrencyTests.ForkSchema）。</summary>
     public static string MinimalSchemaJson(Guid approver) => JsonSerializer.Serialize(new FlowSchema
