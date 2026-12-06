@@ -124,9 +124,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var priority = new IdentityMessagingContext(DatabaseContextOptions.Configure(new DbContextOptionsBuilder<IdentityMessagingContext>(),
             database, settings.ConnectionString, priorityProfile.MigrationsAssembly, priorityProfile.HistoryTable, priorityProfile.HistorySchema).Options);
         await priority.Database.MigrateAsync();
-        db.Sys_Tenants.Add(new() { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = "前向迁移模拟", Enable = true });
         var user = new Sys_User { Id = Guid.NewGuid(), TenantId = tenant, UserName = "source-owner", Enable = true, IsPlatformAdmin = true };
-        db.Sys_Users.Add(user); await db.SaveChangesAsync();
+        await LegacyIdentityMigrationFixture.InsertAsync(db, tenant, tenant.ToString("N"), "前向迁移模拟", [user]);
         var runtime = SourceRuntimeFor(tenant);
         await new IdentityBootstrapService(db, runtime).InitializeAsync(tenant);
         var original = await db.CrmIdentitySnapshots.AsNoTracking().Where(x => x.TenantId == tenant).OrderBy(x => x.AggregateId)

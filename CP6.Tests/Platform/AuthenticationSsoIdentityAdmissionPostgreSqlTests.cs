@@ -366,10 +366,13 @@ public sealed partial class AuthenticationSsoPostgreSqlTests
             profile.MigrationsAssembly, profile.HistoryTable, profile.HistorySchema).Options;
         await using var db = new CP6Context(options, tenant);
         var migrator = db.GetService<IMigrator>(); await migrator.MigrateAsync("20261019152000_SsoIdentityAdmissionPolicyV1");
-        db.Sys_Tenants.Add(new Sys_Tenant { Id = tenant.CurrentTenantId, TenantCode = "upgrade", TenantName = "owned upgrade" });
         var subjects = duplicate ? new[] { "same", "same" } : new[] { "same", "SAME", "same " };
-        var users = subjects.Select(s => new Sys_User { UserName = "legacy-duplicate-name", ExternalProvider = "https://issuer.test", ExternalSubject = s, Enable = true }).ToArray();
-        db.Sys_Users.AddRange(users); await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+        var users = subjects.Select(subject => new Sys_User
+        {
+            Id = Guid.NewGuid(), UserName = "legacy-duplicate-name", ExternalProvider = "https://issuer.test",
+            ExternalSubject = subject, Enable = true
+        }).ToArray();
+        await LegacyIdentityMigrationFixture.InsertAsync(db, tenant.CurrentTenantId, "upgrade", "模拟旧租户", users);
         if (duplicate)
         {
             Assert.Equal("23505", (await Assert.ThrowsAsync<PostgresException>(() => migrator.MigrateAsync())).SqlState);
