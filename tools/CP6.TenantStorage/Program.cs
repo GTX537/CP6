@@ -312,7 +312,10 @@ catch (ServiceTokenTenantControlException error)
 }
 catch (IdentityDirectoryInstallationException error)
 {
-    Console.Error.WriteLine(JsonSerializer.Serialize(new { Contract = IdentityDirectoryInstallationV2.Contract, error.Outcome, Code = error.Message }));
+    Console.Error.WriteLine(JsonSerializer.Serialize(new
+    {
+        Contract = IdentityDirectoryInstallationV2.Contract, error.Outcome, Code = error.Message, error.CoreMigrationDifference
+    }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
     return error.Outcome == "UNKNOWN" ? 4 : 1;
 }
 catch (TenantProvisioningException error) when (rmaControl)
