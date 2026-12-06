@@ -1,3 +1,6 @@
+using System.Text.Json;
+using CP6.Core.EFDbContext;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 namespace CP6.Core.Persistence.Tenancy;
@@ -5,16 +8,20 @@ namespace CP6.Core.Persistence.Tenancy;
 /// <summary>Verified function and trigger catalog of the complete PostgreSQL Core migration layout.</summary>
 internal static class IdentityDirectoryCoreCatalogV1
 {
-    // PostgreSQL 18 已执行到 20261117110000_IdentitySourcePublicationV1；本卡实际迁移目录取值。
-    private const string Fingerprint = "a08eb44592c403335c7b76dfe19c4945ef3e40dc023bf663eb3abd14dabd1742";
+    // PostgreSQL 18 的完整迁移目录，分别截至身份来源发布和 WP04-07。
+    private const string IdentitySourceFingerprint = "a08eb44592c403335c7b76dfe19c4945ef3e40dc023bf663eb3abd14dabd1742";
+    private const string ReviewedCoreFingerprint = "1142d357c7fcb5202ae812741dca98c10fb7b8fac52bec4ae617c933fa0d6fdc";
+    private const string IdentitySourceLastMigration = "20261117110000_IdentitySourcePublicationV1";
+    private const string ReviewedCoreLastMigration = "20261205195000_EstimateFullDraftV2";
+    internal const string MigrationDifferenceKey = "CoreMigrationDifference";
 
-    internal static async Task<bool> MatchesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    internal static async Task<bool?> MatchesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
     {
         await using var preflight = new NpgsqlCommand("""
             SELECT current_setting('search_path') WHERE pg_catalog.to_regclass('public."__EFMigrationsHistory"') IS NOT NULL
             """, connection, transaction);
         if (await preflight.ExecuteScalarAsync(ct).ConfigureAwait(false) is not string originalSearchPath)
-            return false;
+            return null;
 
         await using var setting = new NpgsqlCommand("SELECT pg_catalog.set_config('search_path', @path, true)", connection, transaction);
         setting.Parameters.AddWithValue("path", "pg_catalog");
@@ -23,7 +30,33 @@ internal static class IdentityDirectoryCoreCatalogV1
         var observed = await fingerprint.ExecuteScalarAsync(ct).ConfigureAwait(false);
         setting.Parameters["path"].Value = originalSearchPath;
         await setting.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        return observed is string current && string.Equals(current, Fingerprint, StringComparison.Ordinal);
+        return observed is IdentitySourceFingerprint or ReviewedCoreFingerprint;
+    }
+
+    internal static async Task<string> DescribeMigrationDifferenceAsync(NpgsqlConnection connection,
+        NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var history = new NpgsqlCommand("""
+            SELECT ARRAY(SELECT "MigrationId" FROM public."__EFMigrationsHistory" ORDER BY "MigrationId" COLLATE "C")
+            """, connection, transaction);
+        var actual = (string[])(await history.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
+
+        // 程序包中的迁移 ID 只用于诊断。完整目录的准入只认固定指纹。
+        var database = new DatabaseOptions(DatabaseProvider.PostgreSql);
+        var profile = DatabaseMigrationProfile.For(database, DatabaseContextKind.Core);
+        var settings = new NpgsqlConnectionStringBuilder(connection.ConnectionString) { SearchPath = "public" };
+        using var model = new CP6Context(DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(),
+            database, settings.ConnectionString, profile.MigrationsAssembly, profile.HistoryTable, profile.HistorySchema).Options);
+        var packaged = model.Database.GetMigrations().ToArray();
+        var difference = new[] { ReviewedCoreLastMigration, IdentitySourceLastMigration }
+            .Select(last =>
+            {
+                var expected = packaged.Where(id => string.CompareOrdinal(id, last) <= 0).ToArray();
+                return (Last: last, Missing: expected.Except(actual, StringComparer.Ordinal).ToArray(),
+                    Extra: actual.Except(expected, StringComparer.Ordinal).ToArray());
+            })
+            .MinBy(delta => delta.Missing.Length + delta.Extra.Length);
+        return $"Core 目录指纹不匹配。Core 迁移历史与已批准集合的差异（截至 {difference.Last}）为缺少 {JsonSerializer.Serialize(difference.Missing)}、额外 {JsonSerializer.Serialize(difference.Extra)}。";
     }
 
     internal static async Task RevokePublicExecuteAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)

@@ -12,7 +12,10 @@ internal sealed record IdentityDirectoryInstallRequestV2(Guid InstallationId, st
     uint DatabaseOid, string SystemIdentifier, string SourceRevision, TenantLoginV1[] Tenants);
 internal sealed record IdentityDirectoryInstallationResultV2(string Contract, string Outcome, IdentityDirectoryDatabaseIdentity? Identity);
 internal sealed class IdentityDirectoryInstallationException(string outcome, string code) : Exception(code)
-{ internal string Outcome { get; } = outcome; }
+{
+    internal string Outcome { get; } = outcome;
+    internal string? CoreMigrationDifference { get; init; }
+}
 internal enum IdentityDirectoryInstallCheckpoint { BeforeCommit, AfterCommit }
 
 /// <summary>Explicit fresh-only control entry. SourceRevision is operator provenance, not proof of Core source equivalence.
@@ -93,7 +96,10 @@ internal sealed class IdentityDirectoryInstallationV2
                 try { using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10)); await tx.RollbackAsync(cleanup.Token).ConfigureAwait(false); rolledBack = true; }
                 catch { /* No rollback acknowledgement means no claim of NOT_APPLIED. */ }
             throw new IdentityDirectoryInstallationException(commitStarted || !rolledBack ? "UNKNOWN" : "NOT_APPLIED",
-                error is IdentityDirectoryInstallationException known ? known.Message : error is OperationCanceledException ? "cancelled" : "execution-rejected");
+                error is IdentityDirectoryInstallationException known ? known.Message : error is OperationCanceledException ? "cancelled" : "execution-rejected")
+            {
+                CoreMigrationDifference = error.Data[IdentityDirectoryCoreCatalogV1.MigrationDifferenceKey] as string
+            };
         }
         finally { if (tx is not null) try { await tx.DisposeAsync().ConfigureAwait(false); } catch { } }
     }

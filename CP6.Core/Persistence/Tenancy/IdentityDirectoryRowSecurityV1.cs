@@ -24,7 +24,8 @@ internal static class IdentityDirectoryRowSecurityV1
         // Directory namespace 1 is mapping, 2 is service provisioning, 3 is this fresh overlay.
         await Execute("SELECT pg_catalog.pg_advisory_xact_lock(1129330260, 3)");
         await Execute("LOCK TABLE " + string.Join(", ", Tables) + " IN ACCESS EXCLUSIVE MODE");
-        var completeCoreLayout = await IdentityDirectoryCoreCatalogV1.MatchesAsync(connection, transaction, ct).ConfigureAwait(false);
+        var coreCatalogMatches = await IdentityDirectoryCoreCatalogV1.MatchesAsync(connection, transaction, ct).ConfigureAwait(false);
+        var completeCoreLayout = coreCatalogMatches == true;
         var roles = bindings.Select(x => x.Login).ToArray();
         await Require("""
             SELECT session_user=current_user
@@ -48,7 +49,13 @@ internal static class IdentityDirectoryRowSecurityV1
                   AND a.grantee<>n.nspowner AND NOT (n.nspname='public' AND a.grantee=0 AND a.privilege_type='USAGE' AND NOT a.is_grantable))
               AND NOT EXISTS(SELECT FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace,
                 LATERAL pg_catalog.aclexplode(c.relacl) a
-                WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND a.grantee<>c.relowner)
+                WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND a.grantee<>c.relowner
+                  -- 采购申请迁移为内建全库读组写入了冗余 SELECT。目录登录禁止组成员资格，
+                  -- 完整目录仍只接受这些原表的只读直授，其他角色、对象和授权选项继续拒绝。
+                  AND NOT (@completeCoreLayout AND n.nspname='cp6_main_owner_v1' AND c.relkind='r'
+                    AND c.relname IN ('pr_installations','pr_heads','pr_revisions','pr_lines','pr_roots',
+                                      'pr_shares','pr_assignments','pr_slots','pr_claims','pr_outbox')
+                    AND a.grantee='pg_read_all_data'::regrole AND a.privilege_type='SELECT' AND NOT a.is_grantable))
               AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute col JOIN pg_catalog.pg_class c ON c.oid=col.attrelid
                 JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace,LATERAL pg_catalog.aclexplode(col.attacl) a
                 WHERE n.nspname !~ '^pg_' AND n.nspname<>'information_schema' AND a.grantee<>c.relowner)
@@ -228,8 +235,18 @@ internal static class IdentityDirectoryRowSecurityV1
             await using var command = new NpgsqlCommand(sql, connection, transaction);
             command.Parameters.AddWithValue("roles", roles); command.Parameters.AddWithValue("tables", Tables.ToArray());
             command.Parameters.AddWithValue("completeCoreLayout", completeCoreLayout);
-            if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is not true)
-                throw new InvalidOperationException("Identity directory read isolation preconditions were rejected; roll back the control transaction.");
+            if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is true)
+                return;
+
+            const string rejection = "Identity directory read isolation preconditions were rejected; roll back the control transaction.";
+            if (coreCatalogMatches != false)
+                throw new InvalidOperationException(rejection);
+
+            var difference = await IdentityDirectoryCoreCatalogV1.DescribeMigrationDifferenceAsync(connection, transaction, ct).ConfigureAwait(false);
+            throw new InvalidOperationException($"{rejection} {difference}")
+            {
+                Data = { [IdentityDirectoryCoreCatalogV1.MigrationDifferenceKey] = difference }
+            };
         }
         async Task ValidateColumns(string table, string[] names, string[] types, bool[] notNull, string[] key)
         {
