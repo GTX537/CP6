@@ -349,3 +349,27 @@ W642 候选为 2/3 失败，固定主线为 1/3 失败。三次对照均使用�
 | F3 | `WP1114_unresolved_plan_blocks_readiness_then_original_successful_leg_freezes_amount_and_policy` 验证缺腿卡住整计划。实际第二批财务采用属 WP11-16。 |
 | G1 | 前文原 AC 表及任务定义直接依赖仍覆盖 WP11-15、WP11-62、WP14-06、WP14-08、WP14-09，以及后续 WP11-16／17。 |
 | G2 | `GlJournalNativeEntryPostgreSqlTests.cs:78` 的真实财务科目 Owner、WebApi 与 PostgreSQL 联调用例在候选上通过。拟制专业源原件继续限于隔离测试。 |
+
+## R2 · 修正历史迁移用例的目录比较边界
+
+总控裁定：WP06-01 测试只迁移到固定历史点 `20261206120000_ItemPlanningPolicyVersionsV1`，不能与随主线增加迁移的当前 `ReviewedCatalog` 比较。R1 所记 WP06-01 失败属于该断言设计缺陷。本轮从 `08a8c6ba8935a24a4d17ded015ee8385633ccbd7` 接续；总控于 2026-12-06 18:23:30 UTC 派工，45 分钟停模线为 19:08:30 UTC。
+
+`CP6.Tests/ItemPlanningPolicyMigrationPostgreSqlTests.cs` 删除上述目录比较、仅供比较使用的变量及证据输出字段。保留迁移前旧摘要 `1142d357c7fcb5202ae812741dca98c10fb7b8fac52bec4ae617c933fa0d6fdc`、迁移后旧摘要 `38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4`、去除本迁移对象后与迁移前的逐对象投影、原件相等以及全部 ACL 断言。修改既有断言依本轮明文裁定执行，优先于原派工卡的通用限制。实测原件 `wp06-fingerprint-evidence.json` 记录两次摘要、投影差异为空、原件相等、授权及撤组结果。
+
+按 `*MigrationPostgreSqlTests.cs` 在全仓搜索 `ReviewedCatalog`，仅有两处：WP06-01 历史终点用例按上述处理；`CP6.Tests/Fin/GlSourceMigrationPostgreSqlTests.cs:121` 使用 `MigrateAsync()` 迁移到最新，保留其与完整审查目录的比较。没有其他需要同样处理的历史迁移用例。
+
+### R2 定向验证
+
+执行原件位于 `D:/CP6-test-artifacts/WP11-14/exec-20261206T182614Z/`。在上述父提交加本轮测试文件增量上构建，测试文件 SHA-256 为 `92ed16dd9668e5e90d6fbc64d89b95421f96e9ef57203251d2fdaf21cc53aebb`。三组分别使用新的隔离 PostgreSQL 18 根目录，串行运行；测试完成于 2026-12-06 18:37:55 UTC。
+
+| 定向组 | 通过／失败／跳过 | 原始 TRX SHA-256 |
+| --- | ---: | --- |
+| `ItemPlanningPolicyMigrationPostgreSqlTests` | 1／0／0 | `58aacbee3a6e0c32ba460d42411be0e194e68e285b2c74bad4d582b7684b970d` |
+| `GlSourceMigrationPostgreSqlTests` | 2／0／0 | `7cfb8f5ea9ebe1c1082f3afd118d355d9a37d04039e9e684945b51681f8f39de` |
+| `IdentityDirectoryCoreCatalog*` | 5／0／0 | `6819f003f6055da2d9f20ab402938dc2bd19c0efc3625dcdcb09b443fffef783` |
+
+合计 8 通过、0 失败、0 跳过。TRX 分别存于本轮 `trx/candidate/item-planning/tests.trx`、`trx/candidate/gl-source/tests.trx`、`trx/candidate/core-catalog/tests.trx`。数据库监听 `127.0.0.1:55471`；监听抽样见 `owned-listeners.json`，另见 VSTest 自身临时控制端口，按卡片不计为夹具端口。未运行动态 HTTP 宿主及其他测试组。
+
+R1 相对主线的完整差异文件与本轮从相同基线和父提交生成的差异 SHA-256 均为 `fd4d5574fd94da126f77f8fa6dc680a42a01afeeec208f4947650978c1571997`，复用原有相同输入的审查及未受本轮影响的验证。本轮增量只涉及上述测试文件和本报告，原 scope、验收及 AC 映射与下游剩余出口仍见本报告前文。R1 的 W642 原始结果仍为候选 2/3 失败、固定主线 1/3 失败；按 R2 限定不重跑，不改变其归因。
+
+本轮 PostgreSQL 和测试进程均已退出，监听端口已释放。自动审批拒绝清理已核实的 `D:/CP6-test-artifacts/WP11-14/exec-20261206T182614Z/work/`，工具返回 `blocked by policy`；按派工卡交总控删除该目录，TRX 位于其外并予保留。自查表为本轮 `selfcheck.md`，记录 A–G 各项证据或本轮不适用原因。

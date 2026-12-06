@@ -63,8 +63,6 @@ public sealed class ItemPlanningPolicyMigrationPostgreSqlTests(TenantManagementP
         });
         var projectedDifference = IdentityDirectoryCoreCatalogV1.DescribeDifference(beforeCatalog, projectedCatalog);
         Assert.Null(projectedDifference);
-        var reviewedDifference = IdentityDirectoryCoreCatalogV1.DescribeDifference(IdentityDirectoryCoreCatalogV1.ReviewedCatalog, afterCatalog);
-        Assert.Null(reviewedDifference);
         Assert.Equal("38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4", actual);
 
         var auth = Assert.IsType<string>(await Sql($"""
@@ -108,7 +106,7 @@ public sealed class ItemPlanningPolicyMigrationPostgreSqlTests(TenantManagementP
         Assert.Equal(PostgresErrorCodes.CheckViolation, immutable.SqlState);
 
         if (Environment.GetEnvironmentVariable("CP6_WP06_FINGERPRINT_EVIDENCE") is { Length: > 0 } evidence)
-            await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(new { before, projectedDifference, actual, reviewedDifference, migration = Migration,
+            await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(new { before, projectedDifference, actual, migration = Migration,
                 originalsEqual = true, roles = roles.RootElement, memberInsert = true, revoked = revoked.SqlState },
                 new JsonSerializerOptions { WriteIndented = true }));
 
