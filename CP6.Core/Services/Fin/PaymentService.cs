@@ -34,11 +34,13 @@ public class PaymentService : IPaymentService
         return await q.OrderByDescending(x => x.PayDate).ThenByDescending(x => x.No).ToListAsync();
     }
 
-    public async Task<FinResult> PayAsync(Payment payment, string user)
+    public Task<FinResult> PayAsync(Payment payment, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => PayCoreAsync(payment, user));
+
+    private async Task<FinResult> PayCoreAsync(Payment payment, string user)
     {
         var bank = await _db.BankAccounts.FirstOrDefaultAsync(b => b.Id == payment.BankAccountId);
         if (bank == null) return FinResult.Fail("E-FIN-210");
-
         if (_db.Database.IsNpgsql()) payment.TenantId = _db.CurrentTenantId;
         payment.Id = payment.Id == Guid.Empty ? Guid.NewGuid() : payment.Id;
         payment.No = await _seq.NextAsync(SeqKey, payment.PayDate);
@@ -66,18 +68,22 @@ public class PaymentService : IPaymentService
 
         var entry = await _db.JournalEntries.FirstOrDefaultAsync(j =>
             j.Source == VoucherSource.AP && j.SourceDocNo == payment.No && j.Status == JournalStatus.Posted);
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, payment.PayDate);
+        if (!admission.Ok) return admission;
         payment.JournalEntryId = entry?.Id;
         _db.Payments.Add(payment);
         await _db.SaveChangesAsync();
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> ReversePaymentAsync(Guid paymentId, string user, string reason)
+    public Task<FinResult> ReversePaymentAsync(Guid paymentId, string user, string reason) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReversePaymentCoreAsync(paymentId, user, reason));
+
+    private async Task<FinResult> ReversePaymentCoreAsync(Guid paymentId, string user, string reason)
     {
         var p = await _db.Payments.FirstOrDefaultAsync(x => x.Id == paymentId);
         if (p == null) return FinResult.Fail("E-FIN-211");
         if (p.Status != PaymentStatus.Posted) return FinResult.Fail("E-FIN-212");
-
         // ① 解核销：还原发票欠款 + 反冲差额凭证（§6.1 顺序：先解核销再红冲）
         var settlements = await _db.ApSettlements.Where(s => s.PaymentId == p.Id).ToListAsync();
         foreach (var s in settlements)
@@ -106,6 +112,8 @@ public class PaymentService : IPaymentService
         }
 
         // ③ 状态
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, p.PayDate);
+        if (!admission.Ok) return admission;
         p.Status = PaymentStatus.Reversed;
         p.ModifyDate = DateTime.Now;
         await _db.SaveChangesAsync();

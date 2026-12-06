@@ -354,6 +354,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<ApFixture> SeedAp(Harness h, string operation, string? fault = null)
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, ApDate);
         var db = h.Db;
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
         await PostingRuleSeed.EnsureSeededAsync(db);

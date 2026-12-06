@@ -20,7 +20,16 @@ public class AutoVoucherEngine : IAutoVoucherEngine
         _journal = journal;
     }
 
-    public async Task<FinResult> GenerateAsync(FinBizEvent evt)
+    public Task<FinResult> GenerateAsync(FinBizEvent evt) => GenerateCoreAsync(evt, legacySubcontractDate: false);
+
+    internal Task<FinResult> GenerateSubcontractCostAsync(FinBizEvent evt)
+    {
+        if (evt.EventType != "Subcontract.CostPosted" || evt.Source != VoucherSource.Cost)
+            throw new InvalidOperationException("外注成本兼容用途只接受外注成本原事件。");
+        return GenerateCoreAsync(evt, legacySubcontractDate: true);
+    }
+
+    private async Task<FinResult> GenerateCoreAsync(FinBizEvent evt, bool legacySubcontractDate)
     {
         // —— Step 1 幂等：同来源单据已过账则跳过（自动凭证才判，手工不参与）——
         if (evt.Source != VoucherSource.Manual && !string.IsNullOrEmpty(evt.SourceDocNo))
@@ -91,6 +100,8 @@ public class AutoVoucherEngine : IAutoVoucherEngine
         }
 
         // —— Step 4 直过（AutoPostAsync 内含借贷恒等 + 锁期，配错的规则在此被拦）——
+        if (legacySubcontractDate && _journal is JournalEntryService journal)
+            return await journal.AutoPostSubcontractCostAsync(entry);
         return await _journal.AutoPostAsync(entry);
     }
 

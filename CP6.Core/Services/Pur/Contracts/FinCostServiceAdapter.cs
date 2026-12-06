@@ -39,7 +39,9 @@ public class FinCostServiceAdapter : IFinCostService
         };
         evt.HeaderAmounts["Amount"] = dto.FinishedCost;    // 借 FG / 贷 INVENTORY = 成品成本（加工费+支給材并入）
 
-        var r = await _engine.GenerateAsync(evt);
+        // 外注沿用旧日期来源，实际落期仍随凭证进入共同写入门。
+        var r = _engine is AutoVoucherEngine native ? await native.GenerateSubcontractCostAsync(evt)
+            : await _engine.GenerateAsync(evt);
         if (!r.Ok) return FinCostResult.Fail(r.Code ?? "E-FIN-UNKNOWN");
 
         // 引擎只返回 FinResult（无凭证号），按幂等键回查凭证号（含幂等跳过时已存在的那张）

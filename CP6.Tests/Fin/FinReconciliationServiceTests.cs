@@ -24,7 +24,7 @@ public class FinReconciliationServiceTests
     {
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
-        await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1));   // 一个开启期间（试算平衡勾稽对象）
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));   // 一个开启期间（试算平衡勾稽对象）
         return gl;
     }
 

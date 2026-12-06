@@ -19,7 +19,7 @@ public class AssetDepreciationServiceTests
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         var periods = new FiscalPeriodService(db, 1);
-        var june = (await periods.EnsureOpenAsync(new DateTime(2026, 6, 1), "seed")).Id;
+        var june = (await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "seed")).Id;
 
         var expAcc = (await db.GlAccounts.FirstAsync(a => a.Code == "5101.01")).Id;
         var assetAcc = (await db.GlAccounts.FirstAsync(a => a.Code == "1601")).Id;

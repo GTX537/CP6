@@ -202,6 +202,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task<CostSheet> SeedCostSettlement(Harness writer, bool zero = false)
     {
+        if (!zero) await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(writer.Db, DateTime.Today);
         await new GlAccountService(writer.Db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
         var sheet = new CostSheet
         {

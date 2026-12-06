@@ -10,6 +10,8 @@ using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
+using CP6.Tests.Fin;
+
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
@@ -430,7 +432,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var db = h.Db;
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "simulated-inventory-book");
         await PostingRuleSeed.EnsureSeededAsync(db);
-        var period = await new FiscalPeriodService(db, 1).EnsureOpenAsync(DateTime.Today, "simulated-inventory-book");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today, creator: "simulated-inventory-book");
         if (closed)
         {
             period.Status = PeriodStatus.Closed;

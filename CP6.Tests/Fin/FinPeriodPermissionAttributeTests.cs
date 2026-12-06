@@ -72,4 +72,15 @@ public class FinPeriodPermissionAttributeTests
         Assert.Equal(("fin-period", "year-close"), yc);
         Assert.Equal(("fin-period", "reopen-year"), ry);
     }
+
+    [Fact]
+    public void PeriodController_GetRoutes_RegisterOrdinaryAndActionReadGates()
+    {
+        Type[] controllers = [typeof(PeriodController)];
+        var ordinary = OwnerPermissionRoutes.CheckedMethods(controllers, OwnerPermissionRoutes.FinPeriodReads);
+        var action = OwnerPermissionRoutes.ReadActions(controllers, OwnerPermissionRoutes.FinPeriodActionReads);
+        Assert.Equal(("fin-period", "close"), Assert.Single(action).Value);
+        var allReads = ActionMethods(typeof(PeriodController)).Where(method => method.IsDefined(typeof(HttpGetAttribute)));
+        Assert.True(allReads.ToHashSet().SetEquals(ordinary.Concat(action.Keys)));
+    }
 }

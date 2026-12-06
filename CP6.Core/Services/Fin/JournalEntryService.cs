@@ -43,13 +43,26 @@ public class JournalEntryService : IJournalEntryService
 
     public async Task<Guid> CreateDraftAsync(JournalEntry entry, string makerId, Guid? makerUserId = null)
     {
+        var result = await FiscalPeriodWriteGateV1.InTransactionAsync(_db, async () =>
+        {
+            var period = await FiscalPeriodWriteGateV1.ForDateAsync(_db, entry.VoucherDate);
+            var admission = FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate);
+            if (!admission.Ok) return admission;
+            await SaveDraftAsync(entry, makerId, makerUserId, period!.Id);
+            return FinResult.Pass();
+        });
+        if (!result.Ok) throw new FiscalPeriodWriteRejectedException(result);
+        return entry.Id;
+    }
+
+    private async Task SaveDraftAsync(JournalEntry entry, string makerId, Guid? makerUserId, Guid periodId)
+    {
         entry.Id = entry.Id == Guid.Empty ? Guid.NewGuid() : entry.Id;
         entry.Status = JournalStatus.Draft;
         entry.MakerId = makerId;
         entry.MakerAt = DateTime.Now;
 
-        var period = await _period.EnsureOpenAsync(entry.VoucherDate, makerId);
-        entry.PeriodId = period.Id;
+        entry.PeriodId = periodId;
         entry.No = await _seq.NextAsync(SeqKey, entry.VoucherDate);
 
         NormalizeLines(entry);
@@ -59,14 +72,18 @@ public class JournalEntryService : IJournalEntryService
         if (_db.Database.IsNpgsql())
             _db.Entry(entry).Property<Guid?>(CorePostgreSqlModelConfiguration.JournalMakerUserId).CurrentValue = makerUserId;
         await _db.SaveChangesAsync();
-        return entry.Id;
     }
 
-    public async Task<FinResult> SubmitForReviewAsync(Guid entryId)
+    public Task<FinResult> SubmitForReviewAsync(Guid entryId) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => SubmitCoreAsync(entryId));
+
+    private async Task<FinResult> SubmitCoreAsync(Guid entryId)
     {
         var e = await GetAsync(entryId);
         if (e == null) return FinResult.Fail("E-FIN-130");
         if (e.Status != JournalStatus.Draft) return FinResult.Fail("E-FIN-114");
+        var admission = await CheckExistingPeriodAsync(e);
+        if (!admission.Ok) return admission;
 
         var v = await ValidateAsync(e);
         if (!v.Ok) return v;
@@ -77,14 +94,17 @@ public class JournalEntryService : IJournalEntryService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> PostAsync(Guid entryId, string checkerId, Guid? checkerUserId = null)
+    public Task<FinResult> PostAsync(Guid entryId, string checkerId, Guid? checkerUserId = null) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => PostCoreAsync(entryId, checkerId, checkerUserId));
+
+    private async Task<FinResult> PostCoreAsync(Guid entryId, string checkerId, Guid? checkerUserId)
     {
         var e = await GetAsync(entryId);
         if (e == null) return FinResult.Fail("E-FIN-130");
         if (e.Status != JournalStatus.PendingReview) return FinResult.Fail("E-FIN-110");
         if (!await CanCheckAsync(e, checkerId, checkerUserId)) return FinResult.Fail("E-FIN-111");
-        if (await IsYearClosedAsync(e.PeriodId)) return FinResult.Fail("E-FIN-404");     // ★ 年度锁定（先于月结锁期判，给独立码）
-        if (!await _period.IsOpenAsync(e.PeriodId)) return FinResult.Fail("E-FIN-112");  // ★ 锁期保护
+        var admission = await CheckExistingPeriodAsync(e);
+        if (!admission.Ok) return admission;
 
         var v = await ValidateAsync(e);                                          // 过账前再校一次借贷恒等
         if (!v.Ok) return v;
@@ -119,23 +139,42 @@ public class JournalEntryService : IJournalEntryService
             .Select(user => (bool?)(user.UserName != entry.MakerId)).SingleOrDefaultAsync() == true;
     }
 
-    public async Task<FinResult> AutoPostAsync(JournalEntry entry)
+    public Task<FinResult> AutoPostAsync(JournalEntry entry) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => AutoPostCoreAsync(entry, null));
+
+    internal Task<FinResult> AutoPostSubcontractCostAsync(JournalEntry entry) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db,
+            () => AutoPostCoreAsync(entry, null, FiscalPeriodWriteGateV1.Purpose.LegacySubcontractCostDate));
+
+    internal Task<FinResult> AutoPostAdmittedAsync(JournalEntry entry, PeriodCloseService.AdmittedJournalEffect effect) =>
+        AutoPostCoreAsync(entry, effect);
+
+    private async Task<FinResult> AutoPostCoreAsync(JournalEntry entry, PeriodCloseService.AdmittedJournalEffect? effect,
+        FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary)
     {
         if (entry.Source == VoucherSource.Manual) return FinResult.Fail("E-FIN-113");  // 手工不可直过
 
         entry.Id = entry.Id == Guid.Empty ? Guid.NewGuid() : entry.Id;
-        var period = await _period.EnsureOpenAsync(entry.VoucherDate, SystemUser);
+        FiscalPeriod? period;
+        if (effect is null)
+            period = await FiscalPeriodWriteGateV1.ForDateAsync(_db, entry.VoucherDate);
+        else if (!effect.TryTake(_db, entry))
+            return FinResult.Fail("E-FIN-112");
+        else
+            period = effect.Period;
+        if (period is null) return FiscalPeriodWriteGateV1.Check(null);
         entry.PeriodId = period.Id;
-        if (string.IsNullOrEmpty(entry.No)) entry.No = await _seq.NextAsync(SeqKey, entry.VoucherDate);
         NormalizeLines(entry);
 
         var v = await ValidateAsync(entry);
         if (!v.Ok) return v;
-        if (await IsYearClosedAsync(entry.PeriodId)) return FinResult.Fail("E-FIN-404");     // ★ 年度锁定拒
-        if (!await _period.IsOpenAsync(entry.PeriodId)) return FinResult.Fail("E-FIN-112");
+        var admission = FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate, effect?.Purpose ?? purpose);
+        if (!admission.Ok) return admission;
 
         var guard = await BankReconGuard.CheckPostingAsync(_db, entry);
         if (!guard.Ok) return guard;
+
+        if (string.IsNullOrEmpty(entry.No)) entry.No = await _seq.NextAsync(SeqKey, entry.VoucherDate);
 
         entry.Status = JournalStatus.Posted;
         entry.AutoPosted = true;
@@ -151,11 +190,16 @@ public class JournalEntryService : IJournalEntryService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> RejectAsync(Guid entryId, string reason)
+    public Task<FinResult> RejectAsync(Guid entryId, string reason) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => RejectCoreAsync(entryId, reason));
+
+    private async Task<FinResult> RejectCoreAsync(Guid entryId, string reason)
     {
         var e = await GetAsync(entryId);
         if (e == null) return FinResult.Fail("E-FIN-130");
         if (e.Status != JournalStatus.PendingReview) return FinResult.Fail("E-FIN-115");
+        var admission = await CheckExistingPeriodAsync(e);
+        if (!admission.Ok) return admission;
 
         e.Status = JournalStatus.Rejected;
         e.RejectReason = reason;
@@ -164,14 +208,18 @@ public class JournalEntryService : IJournalEntryService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> ReverseAsync(Guid entryId, string makerId, string reason, bool autoPost = false, Guid? makerUserId = null)
+    public Task<FinResult> ReverseAsync(Guid entryId, string makerId, string reason, bool autoPost = false, Guid? makerUserId = null) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReverseCoreAsync(entryId, makerId, reason, autoPost, makerUserId));
+
+    private async Task<FinResult> ReverseCoreAsync(Guid entryId, string makerId, string reason, bool autoPost, Guid? makerUserId)
     {
         var origin = await GetAsync(entryId);
         if (origin == null) return FinResult.Fail("E-FIN-130");
         if (origin.Status != JournalStatus.Posted) return FinResult.Fail("E-FIN-120");   // 只有已过账可红冲
-
         var revGuard = await BankReconGuard.CheckReversalAsync(_db, origin);
         if (!revGuard.Ok) return revGuard;
+        var admission = await CheckExistingPeriodAsync(origin);
+        if (!admission.Ok) return admission;
 
         var now = DateTime.Now;
         var reversal = new JournalEntry
@@ -220,11 +268,10 @@ public class JournalEntryService : IJournalEntryService
         return FinResult.Pass();
     }
 
-    /// <summary>该期间是否已年结（YearClosed）。年度锁定给独立错误码 E-FIN-404，不改月结锁期(E-FIN-112)行为。</summary>
-    private async Task<bool> IsYearClosedAsync(Guid periodId)
+    private async Task<FinResult> CheckExistingPeriodAsync(JournalEntry entry)
     {
-        var p = await _db.FiscalPeriods.FindAsync(periodId);
-        return p is { Status: PeriodStatus.YearClosed };
+        var period = await FiscalPeriodWriteGateV1.ForIdAsync(_db, entry.PeriodId);
+        return period is null ? FinResult.Fail("E-FIN-112") : FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate);
     }
 
     /// <summary>给分录补行号并挂上头 Id。</summary>

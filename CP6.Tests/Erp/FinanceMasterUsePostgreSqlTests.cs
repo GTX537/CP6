@@ -121,6 +121,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private async Task<(GlActors Board, GlClient Maker, GlClient Reviewer, AuthenticationApiProcess Host,
         TaxInvoiceCommandV1 Command)> SetupInvoiceUse(Harness h, string? runtime = null, string side = "ap")
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, GlBusinessDay.ToDateTime(TimeOnly.MinValue));
         await GrantLegacyAuthorityAction(h,$"fin-{side}-invoice","add");
         await GrantLegacyAuthorityAction(h,$"fin-{side}-invoice","tax-history");
         var payable = side == "ap";

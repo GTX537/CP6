@@ -64,6 +64,7 @@ public class AutoVoucherEngineTests
         };
         evt.HeaderAmounts["GrossAmount"] = 1000m;
 
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var r = await Engine(db).GenerateAsync(evt);
         Assert.True(r.Ok, r.Code);
 
@@ -110,6 +111,7 @@ public class AutoVoucherEngineTests
             evt.DocLines.Add(dl);
         }
 
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var r = await Engine(db).GenerateAsync(evt);
         Assert.True(r.Ok, r.Code);
 
@@ -125,6 +127,7 @@ public class AutoVoucherEngineTests
     public async Task Generate_Idempotent_SkipsDuplicateSourceDoc()
     {
         using var db = NewDb();
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         Acc(db, "5001", role: "MATERIAL");
         Acc(db, "2202", role: "AP_CONTROL", requirePartner: true);
         db.PostingRules.Add(new PostingRule
@@ -185,6 +188,7 @@ public class AutoVoucherEngineTests
         evt.HeaderAmounts["NetAmount"] = 900m;
         evt.HeaderAmounts["GrossAmount"] = 1000m;
 
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var r = await Engine(db).GenerateAsync(evt);
         Assert.False(r.Ok);
         Assert.Equal("E-FIN-107", r.Code);                               // ★ AutoPost 借贷恒等拦下

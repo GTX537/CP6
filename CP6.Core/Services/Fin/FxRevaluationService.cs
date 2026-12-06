@@ -14,6 +14,8 @@ namespace CP6.Core.Services.Fin;
 /// </summary>
 public class FxRevaluationService : IFxRevaluationService
 {
+    internal IJournalEntryService Journal => _journal;
+    internal bool Owns(CP6Context db) => ReferenceEquals(_db, db);
     private readonly CP6Context _db;
     private readonly IJournalEntryService _journal;
     private readonly IFxRateService _fx;
@@ -29,16 +31,53 @@ public class FxRevaluationService : IFxRevaluationService
         _logger = logger;
     }
 
-    public async Task<FinResult> RevalueAsync(Guid periodId, string user)
+    public Task<FinResult> RevalueAsync(Guid periodId, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => RevalueCoreAsync(periodId));
+
+    private async Task<FinResult> RevalueCoreAsync(Guid periodId)
     {
-        var p = await _db.FiscalPeriods.FindAsync(periodId);
+        var p = await FiscalPeriodWriteGateV1.ForIdAsync(_db, periodId);
         if (p == null) return FinResult.Fail("E-FIN-140");
+        return await BuildPairAsync(p, async (original, mirror) =>
+        {
+            var available = await CheckMirrorPeriodAsync(mirror.VoucherDate);
+            if (!available.Ok) return available;
+            var posted = await _journal.AutoPostAsync(original);
+            return posted.Ok ? await _journal.AutoPostAsync(mirror) : posted;
+        });
+    }
 
+    internal Task<FinResult> PreCloseMirrorCheckAsync(FiscalPeriod period) =>
+        BuildPairAsync(period, (_, mirror) => CheckMirrorPeriodAsync(mirror.VoucherDate));
+
+    private async Task<FinResult> CheckMirrorPeriodAsync(DateTime date)
+    {
+        var next = await _db.FiscalPeriods.AsNoTracking().SingleOrDefaultAsync(row => row.PeriodStart <= date && date <= row.PeriodEnd);
+        return FiscalPeriodWriteGateV1.Check(next, date, FiscalPeriodWriteGateV1.Purpose.CloseFxMirror);
+    }
+
+    internal Task<FinResult> RevalueForCloseAsync(FiscalPeriod period, Func<JournalEntry, JournalEntry, Task<FinResult>> postPair) =>
+        BuildPairAsync(period, postPair);
+
+    private async Task<FinResult> BuildPairAsync(FiscalPeriod p, Func<JournalEntry, JournalEntry, Task<FinResult>> postPair)
+    {
         var docNo = $"FXREVAL-{p.Year:D4}{p.Month:D2}";
-        // 幂等：本期已重估过则跳过（反结账后再结账不重复重估）
-        if (await _db.JournalEntries.AnyAsync(e => e.SourceDocNo == docNo)) return FinResult.Pass();
-
         var asOf = p.PeriodEnd.Date;
+        var mirrorDate = asOf.AddDays(1);
+        var prior = await _db.JournalEntries.AsNoTracking().Where(entry => entry.Source == VoucherSource.FxReval
+            && (entry.SourceDocNo == docNo || entry.SourceDocNo == docNo + "-REV"))
+            .Select(entry => new { entry.SourceDocNo, entry.PeriodId, entry.VoucherDate, entry.Status }).ToListAsync();
+        if (prior.Count != 0)
+        {
+            var next = await _db.FiscalPeriods.AsNoTracking().SingleOrDefaultAsync(row => row.PeriodStart == mirrorDate);
+            var original = prior.Count(row => row.SourceDocNo == docNo && row.PeriodId == p.Id
+                && row.VoucherDate.Date == asOf && row.Status == JournalStatus.Posted);
+            var mirror = prior.Count(row => row.SourceDocNo == docNo + "-REV" && row.PeriodId == next?.Id
+                && row.VoucherDate.Date == mirrorDate && row.Status == JournalStatus.Posted);
+            // 已存在的部分原件保持可查，关账既不重造镜像，也不把未完成的链认作已履行。
+            return prior.Count == 2 && original == 1 && mirror == 1 ? FinResult.Pass() : FinResult.Fail("FX_MIRROR_UNPROVEN");
+        }
+
         var rateCache = new Dictionary<string, decimal?>(StringComparer.OrdinalIgnoreCase);
 
         var apAcc = await RoleIdAsync("AP_CONTROL");
@@ -116,13 +155,10 @@ public class FxRevaluationService : IFxRevaluationService
             Description = $"期末未实现汇兑重估 {p.Year}-{p.Month:D2}",
             Lines = lines,
         };
-        var r1 = await _journal.AutoPostAsync(reval);
-        if (!r1.Ok) return r1;
-
         // ② 冲回凭证（下期初，借贷对调）—— 避免与结算已实现汇差重复计
         var reversal = new JournalEntry
         {
-            VoucherDate = asOf.AddDays(1),
+            VoucherDate = mirrorDate,
             Source = VoucherSource.FxReval,
             SourceDocNo = $"{docNo}-REV",
             Description = $"汇兑重估冲回 {p.Year}-{p.Month:D2}",
@@ -134,10 +170,7 @@ public class FxRevaluationService : IFxRevaluationService
                 PartnerId = l.PartnerId,
             }).ToList(),
         };
-        var r2 = await _journal.AutoPostAsync(reversal);
-        if (!r2.Ok) return r2;
-
-        return FinResult.Pass();
+        return await postPair(reval, reversal);
     }
 
     /// <summary>

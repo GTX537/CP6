@@ -17,9 +17,9 @@ public class AssetCloseHookTests
         var db = NewDb();
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         var periods = new FiscalPeriodService(db, 1);
-        var june = (await periods.EnsureOpenAsync(new DateTime(2026, 6, 1), "seed")).Id;
+        var june = (await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "seed")).Id;
         // 上一期 5 月置 Closed，避开 E-FIN-145
-        var may = await periods.EnsureOpenAsync(new DateTime(2026, 5, 1), "seed");
+        var may = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1), creator: "seed");
         may.Status = PeriodStatus.Closed;
         await db.SaveChangesAsync();
 

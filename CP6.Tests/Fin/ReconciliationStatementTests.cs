@@ -10,7 +10,7 @@ public class ReconciliationStatementTests
         string? acctCcy, decimal opening, decimal closing)
     {
         var db = TestHelper.CreateInMemoryContext();
-        var period = await new FiscalPeriodService(db, 1).EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = bankGl, Code = "1002", Name = "银行", Role = "BANK", IsLeaf = true, IsActive = true, CurrencyCd = acctCcy });
         var acct = new BankAccount { Id = Guid.NewGuid(), Code = "B1", Name = "工行", GlAccountId = bankGl, CurrencyCd = acctCcy, IsActive = true };

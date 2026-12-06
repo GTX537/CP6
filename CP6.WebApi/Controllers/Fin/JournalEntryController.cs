@@ -59,7 +59,8 @@ public class JournalEntryController : ControllerBase
             foreach (var line in entry.Lines)
                 line.TenantId = tenantId;
         }
-        return Ok2(new { id = await _svc.CreateDraftAsync(entry, CurrentUser, CurrentUserId) });
+        try { return Ok2(new { id = await _svc.CreateDraftAsync(entry, CurrentUser, CurrentUserId) }); }
+        catch (FiscalPeriodWriteRejectedException rejected) { return Fin(rejected.Result); }
     }
 
     [HttpPost("{id}/submit")]

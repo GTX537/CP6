@@ -746,6 +746,11 @@ CP6.Core.Services.Sys.DataScopeRegistry.Register("mes-work-order", "製造指図
 CP6.Core.Services.Sys.DataScopeRegistry.Register("wms-outbound-order", "出庫指示", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("mes-work-order");
 CP6.Core.Services.Sys.DataScopeRegistry.Register("fin-cost", "财务成本单", new[] { 5 }, 5);
+// 期间是全租户共用的会计日历主数据，没有部门或制单人归属。
+builder.Services.AddScoped<CP6.Core.Services.Fin.FiscalPeriodReadGateV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.FiscalPeriodOperationV1>();
+CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Fin.FiscalPeriodReadGateV1.Resource, "会计期间",
+    [CP6.Core.Services.Fin.FiscalPeriodReadGateV1.TenantScope], CP6.Core.Services.Fin.FiscalPeriodReadGateV1.TenantScope);
 CP6.Core.Services.Sys.FieldRegistry.Register("fin-cost");
 foreach(var resource in new[]{"mes-production-result","wms-inbound-order","wms-inbound-receipt"})
 {

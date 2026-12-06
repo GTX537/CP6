@@ -473,8 +473,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Guid Tax, Guid Center, Guid Bank, Guid BankGl, Guid ArGl, Guid Revenue, Guid OutputTax, Guid Cogs, Guid Goods, Guid Loss,
         string NonLeafCode, Guid RevenueJournal, Guid CostJournal, Guid ReceiptJournal, Guid DiffJournal);
 
-    private static async Task<ArFixture> SeedAr(Harness h, string operation, string? fault = null)
+    private static async Task<ArFixture> SeedAr(Harness h, string operation, string? fault = null, DateTime? approvedAccountingDate = null)
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, approvedAccountingDate ?? ArDate);
         var db = h.Db;
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
         await PostingRuleSeed.EnsureSeededAsync(db);

@@ -31,6 +31,7 @@ public class YearCloseTests
     /// <summary>过账一张手工平衡凭证到指定日期所属期间。</summary>
     private static async Task PostManual(CP6Context db, DateTime date, Guid drAcct, Guid crAcct, decimal amount)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, date);
         var svc = Jes(db);
         var e = new JournalEntry
         {
@@ -51,8 +52,9 @@ public class YearCloseTests
     /// <summary>建满 12 期并全部结账。</summary>
     private static async Task CloseAll12(CP6Context db, int year)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(year - 1, 12, 1), status: PeriodStatus.Closed);
         for (var m = 1; m <= 12; m++)
-            await Periods(db).EnsureOpenAsync(new DateTime(year, m, 1));
+            await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(year, m, 1));
         for (var m = 1; m <= 12; m++)
         {
             var p = (await Periods(db).ResolveAsync(new DateTime(year, m, 1)))!;
@@ -137,7 +139,7 @@ public class YearCloseTests
         Assert.True((await Close(db).YearCloseAsync(2026, "boss")).Ok);
 
         // 下年 1 月试算：银行期初=上年期末=1500；实收资本期初=1000；收入期初=0（已清零）
-        var jan27 = await Periods(db).EnsureOpenAsync(new DateTime(2027, 1, 1));
+        var jan27 = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2027, 1, 1));
         var tb = await new TrialBalanceService(db).BuildAsync(jan27.Id);
         Assert.Equal(1500m, tb.Rows.Single(r => r.Code == "1002").OpenBal);
         Assert.Equal(1000m, tb.Rows.Single(r => r.Code == "3001").OpenBal);
@@ -152,7 +154,7 @@ public class YearCloseTests
         using var db = NewDb();
         await SeedCoa(db);
         for (var m = 1; m <= 12; m++)
-            await Periods(db).EnsureOpenAsync(new DateTime(2026, m, 1));   // 全 Open，一个都没结
+            await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, m, 1));   // 全 Open，一个都没结
 
         var r = await Close(db).YearCloseAsync(2026, "boss");
         Assert.False(r.Ok);
@@ -201,9 +203,14 @@ public class YearCloseTests
             Source = VoucherSource.Manual,
             Lines = { new JournalLine { AccountId = cash, Debit = 10m }, new JournalLine { AccountId = bank, Credit = 10m } },
         };
-        var id = await svc.CreateDraftAsync(e, "u1");
-        await svc.SubmitForReviewAsync(id);
-        var r = await svc.PostAsync(id, "u2");
+        // 模拟历史遗留的待复核原件，验证年锁仍给出原拒绝码。
+        e.PeriodId = (await Periods(db).ResolveAsync(e.VoucherDate))!.Id;
+        e.Id = Guid.NewGuid();
+        e.Status = JournalStatus.PendingReview;
+        e.MakerId = "u1";
+        db.JournalEntries.Add(e);
+        await db.SaveChangesAsync();
+        var r = await svc.PostAsync(e.Id, "u2");
         Assert.False(r.Ok);
         Assert.Equal("E-FIN-404", r.Code);
     }
@@ -381,6 +388,7 @@ public class YearCloseTests
 
         // 模拟「v1 已投而 v2 失败未投」的残态：手工 AutoPost 一张 YC-2026 结转凭证
         //（损益逐科目清零 → 净利 400 入 3103 贷），但不投 3103→3104 的 v2。
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 12, 1));
         var v1 = new JournalEntry
         {
             VoucherDate = new DateTime(2026, 12, 31),

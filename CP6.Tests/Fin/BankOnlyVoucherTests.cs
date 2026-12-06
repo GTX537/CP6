@@ -9,7 +9,7 @@ public class BankOnlyVoucherTests
     private static async Task<(BankReconService svc, CP6.Core.EFDbContext.CP6Context db, Guid stmtId, Guid bankGlId, Guid feeGlId)> Fixture()
     {
         var db = TestHelper.CreateInMemoryContext();
-        var period = await new FiscalPeriodService(db, 1).EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl = Guid.NewGuid(); var feeGl = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = bankGl, Code = "1002", Name = "银行", Role = "BANK", IsLeaf = true, IsActive = true });
         db.GlAccounts.Add(new GlAccount { Id = feeGl, Code = "6603", Name = "财务费用", Role = "FIN_EXPENSE", IsLeaf = true, IsActive = true });

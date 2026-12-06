@@ -39,15 +39,18 @@ public sealed class AssetDisposalService : IAssetDisposalService
         return (clearing, gainLoss);
     }
 
-    public async Task<FinResult> CreateAsync(AssetDisposal d, string userId)
+    public Task<FinResult> CreateAsync(AssetDisposal d, string userId) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => CreateCoreAsync(d));
+
+    private async Task<FinResult> CreateCoreAsync(AssetDisposal d)
     {
         var card = await _db.AssetCards.FindAsync(d.AssetCardId);
         if (card == null) return FinResult.Fail("FA006");
         if (card.Status is not (AssetStatus.InUse or AssetStatus.FullyDepreciated)) return FinResult.Fail("FA002");
         if (await _db.AssetDisposals.AnyAsync(x => x.AssetCardId == d.AssetCardId && x.Status != AssetDisposalStatus.Reversed))
             return FinResult.Fail("FA002");
-        var period = await _db.FiscalPeriods.FindAsync(d.FiscalPeriodId);
-        if (period == null || period.Status != PeriodStatus.Open) return FinResult.Fail("FA007");
+        var period = await FiscalPeriodWriteGateV1.ForIdAsync(_db, d.FiscalPeriodId);
+        if (!FiscalPeriodWriteGateV1.Check(period, d.DisposalDate).Ok) return FinResult.Fail("FA007");
         if ((d.Proceeds > 0m || d.DisposalExpense > 0m) && d.ReceiptBankAccountId == null) return FinResult.Fail("FA010");
         if (_db.Database.IsNpgsql() && d.ReceiptBankAccountId is Guid bankAccountId
             && !await _db.GlAccounts.AnyAsync(a => a.Id == bankAccountId)) return FinResult.Fail("FA010");
@@ -125,7 +128,10 @@ public sealed class AssetDisposalService : IAssetDisposalService
         return lines;
     }
 
-    public async Task<FinResult> ConfirmAsync(Guid id, string userId)
+    public Task<FinResult> ConfirmAsync(Guid id, string userId) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ConfirmCoreAsync(id, userId));
+
+    private async Task<FinResult> ConfirmCoreAsync(Guid id, string userId)
     {
         var d = await _db.AssetDisposals.FindAsync(id);
         if (d == null) return FinResult.Fail("FA006");
@@ -134,6 +140,8 @@ public sealed class AssetDisposalService : IAssetDisposalService
         if (card == null) return FinResult.Fail("FA006");
         var cat = await _db.AssetCategories.FindAsync(card.CategoryId);
         if (cat == null) return FinResult.Fail("FA001");
+        var period = await FiscalPeriodWriteGateV1.ForIdAsync(_db, d.FiscalPeriodId);
+        if (!FiscalPeriodWriteGateV1.Check(period, d.DisposalDate).Ok) return FinResult.Fail("FA007");
         var priorStatus = card.Status;
 
         var fin = await _deprec.AccrueDisposalFinalAsync(card.Id, d.FiscalPeriodId, userId);
@@ -168,7 +176,10 @@ public sealed class AssetDisposalService : IAssetDisposalService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> ReverseAsync(Guid id, string userId, string reason)
+    public Task<FinResult> ReverseAsync(Guid id, string userId, string reason) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReverseCoreAsync(id, userId, reason));
+
+    private async Task<FinResult> ReverseCoreAsync(Guid id, string userId, string reason)
     {
         var d = await _db.AssetDisposals.FindAsync(id);
         if (d == null) return FinResult.Fail("FA006");

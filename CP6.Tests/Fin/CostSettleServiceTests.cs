@@ -27,6 +27,7 @@ public class CostSettleServiceTests
 
     private static async Task<Kit> SetupAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         var journal = new JournalEntryService(db, new FiscalPeriodService(db, 1), new FinSequenceService(db));

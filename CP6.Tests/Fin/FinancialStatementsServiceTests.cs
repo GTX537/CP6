@@ -33,7 +33,7 @@ public class FinancialStatementsServiceTests
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         var trial = new TrialBalanceService(db);
-        var period = await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         return new Kit
         {
             Db = db, Gl = gl,

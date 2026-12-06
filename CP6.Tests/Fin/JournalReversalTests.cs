@@ -33,6 +33,7 @@ public class JournalReversalTests
                 new JournalLine { AccountId = rev, Credit = amount },
             },
         };
+        await SimulatedFiscalCalendar.PrepareAsync(db, e.VoucherDate);
         var id = await svc.CreateDraftAsync(e, "u1");
         await svc.SubmitForReviewAsync(id);
         await svc.PostAsync(id, "u2");
@@ -97,6 +98,7 @@ public class JournalReversalTests
                 new JournalLine { AccountId = rev, Credit = 100m },
             },
         };
+        await SimulatedFiscalCalendar.PrepareAsync(db, e.VoucherDate);
         var id = await svc.CreateDraftAsync(e, "u1");   // 仍是草稿
 
         var r = await svc.ReverseAsync(id, "u1", "试图红冲草稿");

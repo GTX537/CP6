@@ -19,6 +19,8 @@ public class PeriodCloseServiceTests
 
     private static async Task<(Guid ar, Guid rev)> SeedCoa(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1), status: PeriodStatus.Closed);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         return ((await gl.GetByCodeAsync("1122"))!.Id, (await gl.GetByCodeAsync("4001"))!.Id);
@@ -68,8 +70,8 @@ public class PeriodCloseServiceTests
     {
         using var db = NewDb();
         var periods = Periods(db);
-        await periods.EnsureOpenAsync(new DateTime(2026, 5, 1));   // 5月 Open
-        var june = await periods.EnsureOpenAsync(new DateTime(2026, 6, 1));
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1));
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
 
         var r = await Close(db).PreCloseCheckAsync(june.Id);       // 上期(5月)未结
         Assert.False(r.Ok);
@@ -77,11 +79,27 @@ public class PeriodCloseServiceTests
     }
 
     [Fact]
-    public async Task Close_Succeeds_LocksAndOpensNext()
+    public async Task WP1108_Close_MissingNextPeriod_DoesNotCreateIt()
+    {
+        using var db = NewDb();
+        var periods = Periods(db);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1), status: PeriodStatus.Closed);
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
+
+        var result = await Close(db).CloseAsync(june.Id, "boss");
+
+        Assert.True(result.Ok);
+        Assert.Equal(PeriodStatus.Closed, june.Status);
+        Assert.Null(await periods.ResolveAsync(new DateTime(2026, 7, 1)));
+    }
+
+    [Fact]
+    public async Task Close_Succeeds_LocksAndPreservesApprovedNext()
     {
         using var db = NewDb();
         var (ar, rev) = await SeedCoa(db);
-        await PostBalanced(db, new DateTime(2026, 6, 10), ar, rev);   // 仅建 6 月（无 5 月→上期 null 不拦）
+        await PostBalanced(db, new DateTime(2026, 6, 10), ar, rev);
+        var approvedNext = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 7, 1));
 
         var june = (await Periods(db).ResolveAsync(new DateTime(2026, 6, 1)))!;
         var r = await Close(db).CloseAsync(june.Id, "boss");
@@ -92,10 +110,11 @@ public class PeriodCloseServiceTests
         Assert.Equal("boss", closed.ClosedBy);
         Assert.NotNull(closed.ClosedAt);
 
-        // 下期 7 月自动 Open
+        // 只读取已批准的次期，主键和状态均保持。
         var july = await Periods(db).ResolveAsync(new DateTime(2026, 7, 1));
         Assert.NotNull(july);
         Assert.Equal(PeriodStatus.Open, july!.Status);
+        Assert.Equal(approvedNext.Id, july.Id);
     }
 
     [Fact]
@@ -115,9 +134,14 @@ public class PeriodCloseServiceTests
             Source = VoucherSource.Manual,
             Lines = { new JournalLine { AccountId = ar, Debit = 10m, PartnerId = "C1" }, new JournalLine { AccountId = rev, Credit = 10m } },
         };
-        var id = await svc.CreateDraftAsync(e, "u1");
-        await svc.SubmitForReviewAsync(id);
-        var r = await svc.PostAsync(id, "u2");
+        // 模拟历史上已经留下的待复核原件，验证过账最终门。
+        e.Id = Guid.NewGuid();
+        e.PeriodId = june.Id;
+        e.Status = JournalStatus.PendingReview;
+        e.MakerId = "u1";
+        db.JournalEntries.Add(e);
+        await db.SaveChangesAsync();
+        var r = await svc.PostAsync(e.Id, "u2");
         Assert.False(r.Ok);
         Assert.Equal("E-FIN-112", r.Code);                         // 期间已结，不能过账
     }
@@ -144,9 +168,19 @@ public class PeriodCloseServiceTests
     public async Task Reopen_NotClosed_Fails()
     {
         using var db = NewDb();
-        var june = await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var r = await Close(db).ReopenAsync(june.Id, "boss");
         Assert.False(r.Ok);
         Assert.Equal("E-FIN-146", r.Code);
+    }
+
+    [Fact]
+    public async Task WP1108_Close_PreviousPeriodMissing_IsCalendarGap()
+    {
+        using var db = NewDb();
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
+        var result = await Close(db).CloseAsync(june.Id, "boss");
+        Assert.Equal("CALENDAR_GAP", result.Code);
+        Assert.Equal(PeriodStatus.Open, june.Status);
     }
 }
