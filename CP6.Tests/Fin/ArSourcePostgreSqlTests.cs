@@ -60,7 +60,7 @@ public sealed class ArSourcePostgreSqlTests(TenantManagementPostgresFixture serv
         Assert.Equal(absorption, Assert.Single(cut.Absorptions));
         Assert.Equal(8, cut.Frontier.Count);
         Assert.Equal(result.Sequence, cut.Frontier.Single(stream => stream.Stream == "D17").Sequence);
-        var earlier = await Read(setup, new(Day, cut.Cut.KnowledgeCut, cut.Cut.CommitSequence));
+        var earlier = await Read(setup, new(Day, cut.Cut.KnowledgeCut, cut.Cut.CommitSequence, cut.Cut.FrontierProof));
         Assert.Equal("KNOWN", earlier.Kind);
         Assert.Equal(3, earlier.Facts.Count);
         Assert.Equal(result.Sequence, earlier.Frontier.Single(stream => stream.Stream == "D14").Sequence);
@@ -103,7 +103,8 @@ public sealed class ArSourcePostgreSqlTests(TenantManagementPostgresFixture serv
         Assert.Equal("UNKNOWN", (await Read(setup, new(Day))).Kind);
         await Certify(setup);
         Assert.Equal("UNKNOWN", (await Read(setup, new(Day))).Kind);
-        Assert.Equal("EMPTY", (await Read(setup, new(Day, certified.Cut.KnowledgeCut, certified.Cut.CommitSequence))).Kind);
+        Assert.Equal("EMPTY", (await Read(setup, new(Day, certified.Cut.KnowledgeCut, certified.Cut.CommitSequence,
+            certified.Cut.FrontierProof))).Kind);
         Assert.Equal(0L, await old.Database.SqlQuery<long>($"""
             SELECT count(*) AS "Value" FROM cp6_fin_ar_source_v1.facts WHERE tenant_id={setup.Scope.TenantId}
             """).SingleAsync());
@@ -142,11 +143,74 @@ public sealed class ArSourcePostgreSqlTests(TenantManagementPostgresFixture serv
         Assert.Empty(missing.Facts);
         await Publish(setup, Guid.NewGuid(), new([predecessor], [], []));
         var restated = await Read(setup, new(Day));
-        var original = await Read(setup, new(Day, firstCut.Cut.KnowledgeCut, firstCut.Cut.CommitSequence));
+        var original = await Read(setup, new(Day, firstCut.Cut.KnowledgeCut, firstCut.Cut.CommitSequence, firstCut.Cut.FrontierProof));
         Assert.Equal(133, restated.Facts.Sum(fact => fact.OriginalAmount));
         Assert.Equal(first.Id, Assert.Single(original.Facts).Id);
         Assert.Equal(firstCut.Cut, original.Cut);
-        Assert.Equal("UNKNOWN", (await Read(setup, new(Day, missing.Cut.KnowledgeCut, missing.Cut.CommitSequence))).Kind);
+        Assert.Equal("UNKNOWN", (await Read(setup, new(Day, missing.Cut.KnowledgeCut, missing.Cut.CommitSequence,
+            missing.Cut.FrontierProof))).Kind);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1162R1_historical_cut_requires_committed_frontier()
+    {
+        var setup = await Seed();
+        await Certify(setup);
+        var before = await Read(setup, new(Day));
+        Assert.Equal("EMPTY", before.Kind);
+        var fact = Fact("D25", Day, 30);
+
+        await using var writer = Open(setup);
+        await using var observer = Open(setup);
+        await observer.Database.OpenConnectionAsync();
+        await using var transaction = await writer.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        var publication = await Reader(writer).PublishInUowAsync(setup.Scope, setup.Actor,
+            Guid.NewGuid(), new([fact], [], []));
+
+        // 只观察已提交的目录水位和数据库时钟，发布提交前不进入会等待认证锁的读取端口。
+        var observed = await observer.Database.SqlQuery<CutObservation>($"""
+            SELECT statement_timestamp() AS "Time", coalesce(max(sequence),0) AS "Sequence"
+            FROM cp6_fin_ar_source_v1.commits WHERE tenant_id={setup.Scope.TenantId}
+            """).SingleAsync();
+        Assert.Equal(before.Cut.CommitSequence, observed.Sequence);
+        Assert.True(observed.Sequence < publication.Sequence);
+        var writerCut = await Reader(writer).ReadInUowAsync(setup.Scope, setup.Actor, new(Day));
+        Assert.Equal("EMPTY", writerCut.Kind);
+        Assert.Equal(observed.Sequence, writerCut.Cut.CommitSequence);
+        Assert.NotNull(writerCut.Cut.FrontierProof);
+        await transaction.CommitAsync();
+
+        var historical = new ArSourceQueryV1(Day, observed.Time);
+        var first = await Read(setup, historical);
+        var second = await Read(setup, historical);
+        Assert.Equal(("UNKNOWN", "KNOWLEDGE_CUT_UNPROVEN"), (first.Kind, first.Reason));
+        Assert.Empty(first.Facts);
+        Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(first, Json), JsonSerializer.SerializeToUtf8Bytes(second, Json));
+        var earlier = await Read(setup, new(Day, writerCut.Cut.KnowledgeCut, writerCut.Cut.CommitSequence,
+            writerCut.Cut.FrontierProof));
+        Assert.Equal("EMPTY", earlier.Kind);
+        Assert.Equal(writerCut.Cut, earlier.Cut);
+
+        var after = await Read(setup, new(Day));
+        Assert.Equal("KNOWN", after.Kind);
+        Assert.Equal(fact.Id, Assert.Single(after.Facts).Id);
+        Assert.Equal(publication.Sequence, after.Cut.CommitSequence);
+        Assert.NotNull(after.Cut.FrontierProof);
+        var signed = new ArSourceQueryV1(Day, after.Cut.KnowledgeCut, after.Cut.CommitSequence, after.Cut.FrontierProof);
+        var replay = await Read(setup, signed);
+        Assert.Equal(JsonSerializer.SerializeToUtf8Bytes(after, Json), JsonSerializer.SerializeToUtf8Bytes(replay, Json));
+        foreach (var unproven in new[]
+        {
+            signed with { FrontierProof = null },
+            signed with { FrontierProof = "%" },
+            signed with { KnowledgeCut = observed.Time },
+            signed with { CommitSequence = observed.Sequence },
+        })
+        {
+            var denied = await Read(setup, unproven);
+            Assert.Equal(("UNKNOWN", "KNOWLEDGE_CUT_UNPROVEN"), (denied.Kind, denied.Reason));
+            Assert.Null(denied.Cut.FrontierProof);
+        }
     }
 
     [CurrentPermissionPostgresFact]
@@ -166,6 +230,11 @@ public sealed class ArSourcePostgreSqlTests(TenantManagementPostgresFixture serv
             Read(setup with { Scope = setup.Scope with { LedgerKey = "SIMULATED-MISSING" } }, new(Day)));
         var hidden = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Read(setup, new(Day)));
         Assert.Equal(ErrorBody(absent), ErrorBody(hidden));
+        var unprovenCut = new ArSourceQueryV1(Day, KnownFrom);
+        var absentCut = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            Read(setup with { Scope = setup.Scope with { LedgerKey = "MISSING-AR" } }, unprovenCut));
+        var hiddenCut = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Read(setup, unprovenCut));
+        Assert.Equal(ErrorBody(absentCut), ErrorBody(hiddenCut));
         var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Recover(setup, key));
         var missing = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Recover(setup, Guid.NewGuid()));
         Assert.Equal(ErrorBody(absent), ErrorBody(denied));
@@ -406,6 +475,7 @@ public sealed class ArSourcePostgreSqlTests(TenantManagementPostgresFixture serv
         => new(owner, key, 1, purpose, GlSourceWireV1.Hash(original));
 
     private sealed record Fixture(FinanceScopeV1 Scope, Guid Ledger, Guid Actor);
+    private sealed record CutObservation(DateTimeOffset Time, long Sequence);
 
     private sealed class LostReply : DbTransactionInterceptor
     {

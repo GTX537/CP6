@@ -145,3 +145,30 @@ Main 线 DEV-2，执行 CP6-EXEC。2026-12-06 20:41:31 UTC 领取，停模线 23
 - [PostgreSQL 迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261206205000_ArSourcePublicationV1.cs)和 [Core 审查目录](../../../../CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json)
 - [来源验收](../../../../CP6.Tests/Fin/ArSourcePostgreSqlTests.cs)、[前滚与授权验收](../../../../CP6.Tests/Fin/ArSourceMigrationPostgreSqlTests.cs)、[GL 固定迁移探针](../../../../CP6.Tests/Fin/GlSourceMigrationPostgreSqlTests.cs)和 [旧贷项测试期间](../../../../CP6.Tests/Fin/ArCreditMemoServiceTests.cs)
 - 本交付报告
+
+## R1 · 历史知识截止的已提交水位
+
+总控以 `21da3f04b113f451eea7497eb3c888c97216387e` 复核，130 项定向通过。复核阻塞为发布在外层提交前登记 `recorded_at`，而当时的读取端口用该时间回推序列，因此会把截止时尚未提交的 D25 认作已知。复核原件见 `D:/CP6-test-artifacts/WP11-62/coord-verify-20261206T213044Z/RECEIPT.md`。
+
+- 读门通过后，在同一 PostgreSQL 快照内确定租户已提交前缀。租户时钟行将序列分配串行化并持锁到提交。当前事务自己的发布即使在该连接可见，也不能用来签发已提交水位。数据库观测时间标记这次读取，逐事实 `RecordedAt` 仍记录写门时间。
+- 历史重读同时传回端口签发的 `KnowledgeCut`、`CommitSequence` 和 `FrontierProof`，以本节为调用合同。证明绑定完整 Scope、账套和该时间与序列，`AsOf` 仍是独立的会计有效日。只有时间、自报序列或无效证明统一返回 `UNKNOWN / KNOWLEDGE_CUT_UNPROVEN`。成功验证之后仍用原证书、八条流、旧写者水位和前驱确定 `KNOWN`、`EMPTY` 或其他 `UNKNOWN`。
+- R1 对应 AC05-01、02、03、05、06 的历史知识边界。完整同 Cut、真实证空和当前旧行无法证明历史的验收沿用前述用例。Credit 在 WP11-06 与 WP11-05 的政策汇合，FX 由 WP11-46 采用历史证明。七条直接依赖边和其余原 AC 出口见上表。
+
+实现见 [读门与已提交水位](../../../../CP6.Core/Services/Fin/ArSourceReader.cs#L63)、[证明校验](../../../../CP6.Core/Services/Fin/ArSourceReader.cs#L309)、[租户时钟行](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261206205000_ArSourcePublicationV1.cs#L95)。证明复用 [Main 持久化 Data Protection 密钥环](../../../../CP6.WebApi/Program.cs#L1615)。
+
+双连接回归 `WP1162R1_historical_cut_requires_committed_frontier` 在已核证的隔离模拟 Scope 发布 D25。A 开事务发布并保持未提交，B 只做无行锁的目录 MVCC 查询，取得数据库时刻 T 和可见水位。完整读取仍按原要求取认证锁。预提交签发水位排除该 D25，A 提交后按 T 两次读取序列化结果相同，提交后签发的水位读回 D25。用例还验证缺证明、伪造证明、替换时间或序列都返回缺证。撤权回归在只有 T 的分支增加逐字节同体断言。见 [双连接回归](../../../../CP6.Tests/Fin/ArSourcePostgreSqlTests.cs#L155)。
+
+### R1 验证原件
+
+在本地 PostgreSQL 18 上完成。旧候选红测实得 `KNOWN`，预期 `UNKNOWN / KNOWLEDGE_CUT_UNPROVEN`。R1 定向合计 **70 通过、0 失败、0 跳过**。验证源码树为 `71b10951cd99bad57a8196acfea394a98f22a2e7`，验证后仅追加本报告。原件根为 `D:/CP6-test-artifacts/WP11-62/exec-20261206T220234Z`，下表组名对应 `<组名>/tests.trx`。
+
+| 组名及范围 | 通过／失败／跳过 | TRX SHA-256 |
+| --- | ---: | --- |
+| `red`，原候选的历史 Cut 缺陷复现 | 0／1／0 | `b1ab53dcbe949b22294c38fea71dff20b7e72d35a3e79bed8e58152d3c448548` |
+| `ar-gl`，AR Source、AR Credit Memo、GL Source 业务组 | 17／0／0 | `1b4ac85c4df8aa3963040f00309ef978612da4b80f204197a7cabc20be406a8c` |
+| `migrations`，包括 AR 和 GL Source 迁移 | 21／0／0 | `d15298aa05aa5f1c34a2978ff27f0c856bd4ad6e8d3b318f54131a0a71e5586a` |
+| `permission-reflection`，ERP／MES／OAWF／PlanPub／PUR／WMS | 32／0／0 | `3afec851d5d0bd0ae9792cc0a4746526be79fd4e4abd9cfaa5643a424477c523` |
+
+迁移和目录对象与原候选逐 Git 对象相同，Core 审查目录组沿用总控独立复核 `core-catalog` 的 5／0／0，TRX SHA-256 为 `2805b004986914ba7a8e7592f7f6a811cb408c96823e5abb3939d79d8b1faa9e`，其余已过范围按 R1 卡复用，未计入本轮 70 项。业务端口只观察到 `127.0.0.1:55471`，业务端口违规为 0。动态身份目录 HTTP 用例未跑，原因是席位并行。
+
+总控派发自 2026-12-06 21:59:12 UTC 起计，停模线为 23:29:12 UTC。22:17:36 UTC 清理完毕，`dotnet build-server shutdown` 退出 0，DEV-2 端口无监听，本轮 `work/` 已移除，TRX 已保留。开发分支仍登记在 DEV-2，交总控复核。

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
@@ -25,8 +26,11 @@ public sealed record ArSourceFactV1(Guid Id, string Kind, ArSourceRefV1 Referenc
 
 public sealed record ArSourceAbsorptionV1(Guid EffectId, ArSourceRefV1 Input, string Kind,
     decimal OriginalAmount, decimal CarryAmount);
-public sealed record ArSourceQueryV1(DateOnly AsOf, DateTimeOffset? KnowledgeCut = null, long? CommitSequence = null);
-public sealed record ArSourceCutV1(DateOnly AsOf, DateTimeOffset KnowledgeCut, long CommitSequence);
+/// <summary>历史读取传回同一次当前读取签发的时间、序列和证明。AsOf 独立选择会计有效日。</summary>
+public sealed record ArSourceQueryV1(DateOnly AsOf, DateTimeOffset? KnowledgeCut = null, long? CommitSequence = null,
+    string? FrontierProof = null);
+public sealed record ArSourceCutV1(DateOnly AsOf, DateTimeOffset KnowledgeCut, long CommitSequence,
+    string? FrontierProof = null);
 public sealed record ArSourceFrontierV1(string Stream, long Sequence, string ProofDigest);
 public sealed record ArSourceReadResultV1(string Kind, FinanceScopeV1 Scope, ArSourceCutV1 Cut, Guid? CertificateId,
     IReadOnlyList<ArSourceFactV1> Facts, IReadOnlyList<ArSourceAbsorptionV1> Absorptions,
@@ -62,18 +66,32 @@ public sealed class ArSourceReader(CP6Context db, IPermissionAggregator permissi
         RequireTransaction(snapshot: true);
         await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
         var ledger = await RequireReadableLedger(scope, actor, ct);
-        var now = await db.Database.SqlQueryRaw<DateTimeOffset>("SELECT statement_timestamp() AS \"Value\"").SingleAsync(ct);
-        var knowledge = query.KnowledgeCut?.ToUniversalTime() ?? now;
         if (query.AsOf == default || query.CommitSequence is < 0
-            || query.CommitSequence is not null && query.KnowledgeCut is null)
+            || query.KnowledgeCut is null && (query.CommitSequence is not null || query.FrontierProof is not null))
             throw GlSourceWireV1.Error("AR_SOURCE_CUT_INVALID");
-        var bound = await db.Database.SqlQuery<long>($"""
-            SELECT coalesce(max(sequence),0) AS "Value" FROM cp6_fin_ar_source_v1.commits
-            WHERE tenant_id={scope.TenantId} AND recorded_at<={knowledge}
+
+        // 租户时钟行串行分配序列并持锁到提交。同一快照排除本事务的写集后，可见序列形成已提交前缀。
+        var committed = await db.Database.SqlQuery<CommittedFrontierRow>($"""
+            SELECT statement_timestamp() AS "ObservedAt", coalesce(max(sequence),0) AS "Sequence"
+            FROM cp6_fin_ar_source_v1.commits
+            WHERE tenant_id={scope.TenantId} AND transaction_id IS DISTINCT FROM pg_current_xact_id_if_assigned()
             """).SingleAsync(ct);
-        var cut = new ArSourceCutV1(query.AsOf, knowledge, query.CommitSequence ?? bound);
-        if (knowledge > now || cut.CommitSequence > bound)
-            return Unknown(scope, cut, "KNOWLEDGE_CUT_UNPROVEN");
+        var protector = protection.CreateProtector("CP6.FIN.AR.COMMITTED.FRONTIER.v1");
+        var historical = query.KnowledgeCut is not null;
+        var cut = historical
+            ? new ArSourceCutV1(query.AsOf, query.KnowledgeCut!.Value.ToUniversalTime(), query.CommitSequence ?? 0, query.FrontierProof)
+            : new ArSourceCutV1(query.AsOf, committed.ObservedAt, committed.Sequence);
+        var material = JsonSerializer.Serialize(new { scope, LedgerId = ledger.Id, cut.KnowledgeCut, cut.CommitSequence }, Json);
+        if (historical)
+        {
+            if (query.CommitSequence is null || cut.CommitSequence > committed.Sequence
+                || !MatchesFrontierProof(protector, cut.FrontierProof, material))
+                return Unknown(scope, cut with { FrontierProof = null }, "KNOWLEDGE_CUT_UNPROVEN");
+        }
+        else
+        {
+            cut = cut with { FrontierProof = protector.Protect(material) };
+        }
 
         var certificate = await db.Database.SqlQuery<CertificateRow>($"""
             SELECT id AS "Id",sequence AS "Sequence",effective_from AS "EffectiveFrom",knowledge_from AS "KnowledgeFrom",
@@ -85,7 +103,7 @@ public sealed class ArSourceReader(CP6Context db, IPermissionAggregator permissi
             """).SingleOrDefaultAsync(ct);
         if (certificate is null || !certificate.LegacyComplete)
             return Unknown(scope, cut, "LEGACY_UNPROVEN");
-        if (query.AsOf < certificate.EffectiveFrom || knowledge < certificate.KnowledgeFrom)
+        if (query.AsOf < certificate.EffectiveFrom || cut.KnowledgeCut < certificate.KnowledgeFrom)
             return Unknown(scope, cut, "HISTORY_UNPROVEN");
         var proof = VerifiedProofs(scope, certificate);
         if (proof is null)
@@ -288,6 +306,13 @@ public sealed class ArSourceReader(CP6Context db, IPermissionAggregator permissi
     private static ArSourceReadResultV1 Unknown(FinanceScopeV1 scope, ArSourceCutV1 cut, string reason)
         => new("UNKNOWN", scope, cut, null, [], [], [], reason);
 
+    private static bool MatchesFrontierProof(IDataProtector protector, string? proof, string material)
+    {
+        if (string.IsNullOrEmpty(proof)) return false;
+        try { return string.Equals(protector.Unprotect(proof), material, StringComparison.Ordinal); }
+        catch (Exception error) when (error is CryptographicException or FormatException) { return false; }
+    }
+
     private static Dictionary<string, SourceProof>? VerifiedProofs(FinanceScopeV1 scope, CertificateRow certificate)
     {
         try
@@ -402,6 +427,7 @@ public sealed class ArSourceReader(CP6Context db, IPermissionAggregator permissi
             _ => false,
         });
 
+    private sealed record CommittedFrontierRow(DateTimeOffset ObservedAt, long Sequence);
     private sealed record CertificateRow(Guid Id, long Sequence, DateOnly EffectiveFrom, DateTimeOffset KnowledgeFrom,
         long LegacyThrough, long LegacyTailCount, bool LegacyComplete, string Proofs);
     private sealed record PublicationRow(long Sequence, bool SamePayload);
