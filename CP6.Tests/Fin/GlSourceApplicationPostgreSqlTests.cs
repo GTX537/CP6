@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
@@ -7,8 +8,17 @@ using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Sys;
 using CP6.Tests.Platform;
+using CP6.WebApi.Controllers.Internal;
+using CP6.WebApi.Services;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
 
 namespace CP6.Tests.Fin;
 
@@ -22,6 +32,122 @@ public sealed class GlSourceApplicationPostgreSqlTests(TenantManagementPostgresF
     private static readonly CostPolicyRefV1 Contract = new("FinancePolicy", "模拟-来源合同", "3", new('c', 64), "SOURCE_CONTRACT");
     private static readonly CostPolicyRefV1 Mapping = new("合成政策", "模拟-映射", "1", new('d', 64), "ACCOUNT_MAPPING");
     private readonly EphemeralDataProtectionProvider protection = new();
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1114_pending_transport_requires_current_original_read_for_lookup_replay_and_conflict()
+    {
+        var setup = await Seed();
+        var source = Envelope(setup.Scope);
+        var original = Wire(source);
+        var changed = Wire(source with { SourceDocNo = "另一份模拟正文" });
+        var resolver = new SimulatedPendingSource(source.SourceDocNo);
+        const string client = "gl-simulated-service";
+        const string audience = "CP6.Services";
+        var tenant = setup.Scope.TenantId;
+        var jti = Guid.NewGuid();
+        var expires = DateTimeOffset.UtcNow.AddMinutes(5);
+        using var rsa = RSA.Create(2048);
+        var signingKey = new RsaSecurityKey(rsa.ExportParameters(false)) { KeyId = client };
+        var oidc = new CrmOidcOptions
+        {
+            Enabled = true, Issuer = "https://gl-simulated.example", ActiveKeyId = client,
+            Keys = [new() { Kid = client, Pem = rsa.ExportRSAPrivateKeyPem() }],
+            ServiceClients = [new() { ClientId = client, TenantId = tenant, Enabled = true, AllowedScopes = ["cp6.services"] }],
+        };
+        var registry = new GlSourceClientRegistryV1(new()
+        {
+            Enabled = true, Version = "gl-simulated", EnvironmentId = Guid.Parse(setup.Scope.EnvironmentId),
+            Clients = [new()
+            {
+                ClientId = client, TenantId = tenant, PrincipalId = setup.Actor.UserId, SourceOwner = Costing,
+                LegalEntityKey = setup.Scope.LegalEntityKey, LedgerKey = setup.Scope.LedgerKey, CanSubmit = true,
+            }],
+        }, oidc, development: true);
+        await using var db = Context(setup);
+        db.CrmServiceTokenRecords.Add(new()
+        {
+            Issuer = oidc.Issuer, ClientId = client, TenantId = tenant, Jti = jti.ToString("D"), ExpiresAtUtc = expires,
+        });
+        await db.SaveChangesAsync();
+        using var signer = new CrmOidcCrypto(oidc);
+        var serviceToken = signer.Sign(audience,
+            [new("sub", $"service:{client}"), new("client_id", client), new("tenant_id", tenant.ToString("D")),
+                new("jti", jti.ToString("D")), new("scope", "cp6.services")], expires, "at+jwt");
+
+        // 直接执行真实控制器和 MVC 响应格式化，以验证原始响应字节。
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ITenantContext, TenantContext>();
+        builder.Services.AddScoped(sp => server.Context(sp.GetRequiredService<ITenantContext>()));
+        builder.Services.AddScoped(sp => new GlSourceApplication(sp.GetRequiredService<CP6Context>(), protection, [resolver]));
+        builder.Services.AddAuthentication().AddJwtBearer(CrmIdentityController.Scheme, options =>
+        {
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new()
+            {
+                ValidIssuer = oidc.Issuer, ValidAudience = audience, IssuerSigningKey = signingKey,
+                ValidateIssuerSigningKey = true,
+            };
+        });
+        builder.Services.AddControllers();
+        await using var host = builder.Build();
+
+        Assert.Equal(202, (await Send(payload: original)).Status);
+        Assert.Equal(1L, await db.Database.SqlQuery<long>($"""
+            SELECT count(*) AS "Value" FROM cp6_fin_journal_v1.inbox WHERE tenant_id={tenant}
+            """).SingleAsync());
+        Assert.Equal(0L, await Conflicts());
+
+        resolver.CanRead = false;
+        var missing = await Send(Guid.NewGuid());
+        Assert.Equal(404, missing.Status);
+        using var error = JsonDocument.Parse(missing.Body);
+        Assert.Equal("NOT_FOUND_OR_NOT_VISIBLE", error.RootElement.GetProperty("message").GetString());
+        var denied = new[] { await Send(source.TransportEventId), await Send(payload: original), await Send(payload: changed) };
+        Assert.Equal(0L, await Conflicts());
+        foreach (var response in denied)
+        {
+            Assert.Equal(missing.Status, response.Status);
+            Assert.Equal(missing.Body, response.Body);
+        }
+
+        resolver.CanRead = true;
+        Assert.Equal(202, (await Send(source.TransportEventId)).Status);
+        Assert.Equal(202, (await Send(payload: original)).Status);
+        var conflict = await Send(payload: changed);
+        Assert.Equal(409, conflict.Status);
+        using var conflictBody = JsonDocument.Parse(conflict.Body);
+        Assert.Equal("SOURCE_EVENT_CONFLICT", conflictBody.RootElement.GetProperty("message").GetString());
+        Assert.Equal(1L, await Conflicts());
+
+        Task<long> Conflicts() => db.Database.SqlQuery<long>($"""
+            SELECT count(*) AS "Value" FROM cp6_fin_journal_v1.source_conflicts WHERE tenant_id={tenant}
+            """).SingleAsync();
+
+        async Task<(int Status, byte[] Body)> Send(Guid? transport = null, byte[]? payload = null)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+            accessor.HttpContext = http;
+            try
+            {
+                using var requestBody = new MemoryStream(payload ?? []);
+                using var responseBody = new MemoryStream();
+                http.Request.Scheme = "https";
+                http.Request.Method = transport.HasValue ? HttpMethods.Get : HttpMethods.Post;
+                http.Request.Headers.Authorization = $"Bearer {serviceToken}";
+                http.Request.Body = requestBody;
+                http.Response.Body = responseBody;
+                var action = new ActionContext(http, new RouteData(), new ControllerActionDescriptor());
+                var controller = new GlSourceIntakeControllerV1(registry, oidc, accessor) { ControllerContext = new(action) };
+                var result = transport is Guid id ? await controller.Original(id) : await controller.Receive();
+                await result.ExecuteResultAsync(action);
+                return (http.Response.StatusCode, responseBody.ToArray());
+            }
+            finally { accessor.HttpContext = null; }
+        }
+    }
 
     [CurrentPermissionPostgresFact]
     public async Task WP1114_two_PostgreSql_connections_replay_original_and_alias_without_duplicate_event()
@@ -377,6 +503,18 @@ public sealed class GlSourceApplicationPostgreSqlTests(TenantManagementPostgresF
     }
 
     private sealed record Fixture(FinanceScopeV1 Scope, Guid Ledger, UserPermissionContext Actor);
+
+    private sealed class SimulatedPendingSource(string readableDocument) : IGlSourceOriginalOwnerV1
+    {
+        public string Owner => Costing;
+        internal bool CanRead { get; set; } = true;
+
+        public Task<GlSourceOriginalV1?> ResolveInUowAsync(CP6Context context, GlSourceEnvelopeV1 envelope, CancellationToken ct)
+            => Task.FromResult<GlSourceOriginalV1?>(null);
+
+        public Task<bool> CanReadInUowAsync(CP6Context context, GlSourceEnvelopeV1 envelope, Guid actor, CancellationToken ct)
+            => Task.FromResult(CanRead && envelope.SourceDocNo == readableDocument);
+    }
 
     private sealed class SimulatedSource : IGlSourceOriginalOwnerV1, IGlAccountingPolicyOwnerV1
     {

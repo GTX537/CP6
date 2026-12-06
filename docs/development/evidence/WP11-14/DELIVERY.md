@@ -373,3 +373,40 @@ W642 候选为 2/3 失败，固定主线为 1/3 失败。三次对照均使用�
 R1 相对主线的完整差异文件与本轮从相同基线和父提交生成的差异 SHA-256 均为 `fd4d5574fd94da126f77f8fa6dc680a42a01afeeec208f4947650978c1571997`，复用原有相同输入的审查及未受本轮影响的验证。本轮增量只涉及上述测试文件和本报告，原 scope、验收及 AC 映射与下游剩余出口仍见本报告前文。R1 的 W642 原始结果仍为候选 2/3 失败、固定主线 1/3 失败；按 R2 限定不重跑，不改变其归因。
 
 本轮 PostgreSQL 和测试进程均已退出，监听端口已释放。自动审批拒绝清理已核实的 `D:/CP6-test-artifacts/WP11-14/exec-20261206T182614Z/work/`，工具返回 `blocked by policy`；按派工卡交总控删除该目录，TRX 位于其外并予保留。自查表为本轮 `selfcheck.md`，记录 A–G 各项证据或本轮不适用原因。
+
+## R3 · 待验证收件先过当前读门
+
+总控独立复核在 `f0b080c8e639bb933da5cf29775cf6c7235c4c9f` 上定向 169 项通过，独立探针 1 项通过、2 项失败。R3 裁定修复待验证收件的披露缺口，草稿共享 IAM 的 `40P01` 重试归主线级 NIT。DEV-2 接续原分支和租约，远端主线复核为 `2b3b1b4a6db1e00be7288ea16ec3eecd70ed5d1e`。WP02-10、WP02-13、WP02-13b、WP11-04、WP11-08、WP11-10 均已 DONE。完整父提交差异与总控复核原件的 SHA-256 同为 `96b1108c78feb89aa7defba5d5157c2f7e48b562c6764a4efe558cbec26b7a87`。
+
+| 入口 | 本轮修复 |
+| --- | --- |
+| 待验证原键 | `CP6.Core/Services/Fin/GlSourceApplication.cs:104` 先校验账套和运输主体，再解开已存 Inbox 原包并核当前披露。授权通过才返回 202。 |
+| 待验证同包、异体 | `GlSourceApplication.cs:355` 保留先验运输主体，再从 Inbox 原包核验读权。读门通过后才比较原字节并决定是否登记 `SOURCE_EVENT_CONFLICT`。缺失与撤权统一返回 404 `NOT_FOUND_OR_NOT_VISIBLE`。 |
+| 来源 Owner 披露 | `GlSourceApplication.cs:395` 复用 `IGlSourceOriginalOwnerV1.CanReadInUowAsync`。已有 Receipt 的入口继续从 Event 保存的原件核当前读权。 |
+
+### 回归和探针
+
+`CP6.Tests/Fin/GlSourceApplicationPostgreSqlTests.cs:37` 的 `WP1114_pending_transport_requires_current_original_read_for_lookup_replay_and_conflict` 使用隔离 PostgreSQL 18、临时签名服务身份和模拟来源 Owner，进程内执行真实收件控制器和 MVC 响应格式化。未修复版本在撤权后错误新增 1 条冲突记录。最终候选对缺失键、待验证原键、同包重放和异体请求均返回 404，正文原始字节相等且冲突表零新增。复权后原键和同包为 202，异体为 409 `SOURCE_EVENT_CONFLICT`，并新增 1 条冲突记录。
+
+原样复跑 `CoordSourceProbes.cs` 的 2 项来源探针，源码 SHA-256 为 `d4d10b212aca4811bc2e272fece4a429b1c422ee20c7866e1eaee4653ded3f49`。读门探针观察到四次 404，错误码相同，三次命中均经过 Owner 披露。双 PostgreSQL 连接探针核实 Inbox、Receipt、Event 和 Outbox 各 1 条，其中一条请求为重放。结果见执行目录下 `probe-results.json`，原始 JSON 位于 `trx/final/probe-source/`。
+
+本轮执行原件位于 `D:/CP6-test-artifacts/WP11-14/exec-20261206T194724Z/`。待复核源码树为 `14b7bb89ee341fc0332f63596d92c972579c598e`，最终测试完成于 2026-12-06 20:10:47 UTC。下表修复前回归使用与最终候选相同的测试源码。一次修复前重跑在构建参数解析时退出，修正脚本后完成复跑。首次回归和构建诊断另存原件。
+
+| 批次 | 通过／失败／跳过 | TRX SHA-256 |
+| --- | ---: | --- |
+| 修复前回归 `red-check/regression` | 0／1／0 | `62b95252ca8cd26ae4967b0cfcef1ef8eba76271f2da26331b66108c74f2a09f` |
+| 最终 `regression` | 1／0／0 | `a36532b9f948bf571598078a0e34e24e998f3337b4afcba7865013fc6f7bbb6e` |
+| 最终 `gl`，来源、迁移、权限与原生 HTTP | 11／0／0 | `9e448c27b7f0074122bb3c5c26c8656671207253dff628d1217cc3242aa6fda6` |
+| 最终 `journal`，`JournalEntry*` | 15／0／0 | `5644a1dc60361b5d7a3fb0e0f5578b047a7a03d1db6620c1e1f8107fc44a6637` |
+| 最终 `permission-reflection`，六组权限反射 | 32／0／0 | `931cef5462addede79141dbc40b4222d1dee741abee2be38536e37181456a027` |
+| 最终 `probe-source`，总控来源探针 | 2／0／0 | `eb22d10b538098f9085437cb67166b0c048a4f61f9d6ccbd43bfd677da1d415b` |
+
+最终定向 59 项通过，来源探针另计 2 项，均为零失败、零跳过。`TRX-SHA256.tsv` 可复核所有保存的 TRX。PostgreSQL 实测 55471，既有 HTTP 夹具实测 55474，见 `owned-listeners.jsonl`。动态宿主和端口 0 因席位并行排除。前端、期间门、W642 和其余组沿用总控复核原件。A–G（含 E6）逐项证据见本轮 `selfcheck.md`。
+
+### 剩余出口及工作区
+
+本轮补充 AC-01-01～06 与 AC-05-01～08 中待验证收件的原运输披露和当前读权恢复证据。原范围、正反验收和下游映射见前文。真实来源采用仍由专业 Owner 及 WP11-15／16／17、WP11-62 承接，WP14-06／08／09 分别负责闭环、撤权恢复和旧写者演练。
+
+共享 IAM 确认中止重试未含 40P01，主线级跟进。`CP6.Core/Services/Sys/IamAdministrationV1.cs:47` 的草稿路径仍按主线处理，确定中止零提交，客户端可按同键重试。
+
+本地 `codex/wp11-14` 与 DEV-2 租约保留给总控复核。测试、监视和隔离 PostgreSQL 进程已退出，端口已释放。自动审批以 `blocked by policy` 拒绝递归删除 `D:/CP6-test-artifacts/WP11-14/exec-20261206T194724Z/work/`，按卡交总控删除。7 份 TRX 均在该目录外保留。收尾证据见 `cleanup-denied.json`。

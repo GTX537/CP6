@@ -109,7 +109,11 @@ public sealed class GlSourceApplication(CP6Context db, IDataProtectionProvider p
         var inbox = await store.Inbox(ledger.Id, producer.Owner, transportId, ct);
         if (inbox is null || inbox.ActorId != producer.PrincipalId) throw Hidden();
         var receipt = await store.Receipt(ledger.Id, producer.Owner, transportId, ct);
-        if (receipt is null) return new("PENDING_VALIDATION", transportId, null, null, null, null);
+        if (receipt is null)
+        {
+            await OpenReadableSource(ledger.Id, producer.Owner, "inbox", inbox.Original, producer.PrincipalId, ct);
+            return new("PENDING_VALIDATION", transportId, null, null, null, null);
+        }
         var source = await store.Event(ledger.Id, receipt.EventId, ct) ?? throw Hidden();
         await RequireReadableSource(ledger.Id, source, producer.PrincipalId, ct);
         return await Recorded(producer.Scope, ledger.Id, receipt, ct);
@@ -354,12 +358,19 @@ public sealed class GlSourceApplication(CP6Context db, IDataProtectionProvider p
         if (inbox is null) return null;
         if (inbox.ActorId != producer.PrincipalId) throw Hidden();
         var receipt = await store.Receipt(ledger, producer.Owner, transport, ct);
-        if (receipt is not null)
+        byte[]? pendingOriginal = null;
+        if (receipt is null)
+        {
+            var disclosed = await OpenReadableSource(ledger, producer.Owner, "inbox", inbox.Original, producer.PrincipalId, ct);
+            pendingOriginal = disclosed.Original;
+        }
+        else
         {
             var row = await store.Event(ledger, receipt.EventId, ct) ?? throw Hidden();
             await RequireReadableSource(ledger, row, producer.PrincipalId, ct);
         }
-        if (inbox.Digest != Hash(original) || !store.Open(ledger, "inbox", inbox.Original).AsSpan().SequenceEqual(original))
+        if (inbox.Digest != Hash(original)
+            || !(pendingOriginal ?? store.Open(ledger, "inbox", inbox.Original)).AsSpan().SequenceEqual(original))
             return allowNew
                 ? await RejectSourceConflict(ledger, producer, transport, receipt?.EventId, "SOURCE_EVENT_CONFLICT", original, ct)
                 : throw Error("SOURCE_EVENT_CONFLICT", 409);
@@ -377,10 +388,18 @@ public sealed class GlSourceApplication(CP6Context db, IDataProtectionProvider p
     private async Task<(GlSourceEnvelopeV1 Envelope, byte[] Core)> RequireReadableSource(Guid ledger,
         GlSourceStoreV1.EventRow row, Guid actor, CancellationToken ct)
     {
-        if (!owners.TryGetValue(row.Producer, out var owner)) throw Hidden();
-        var envelope = Envelope(store.Open(ledger, "event", row.Original));
-        if (!await owner.CanReadInUowAsync(db, envelope.Envelope, actor, ct)) throw Hidden();
-        return envelope;
+        var (envelope, core, _) = await OpenReadableSource(ledger, row.Producer, "event", row.Original, actor, ct);
+        return (envelope, core);
+    }
+
+    private async Task<(GlSourceEnvelopeV1 Envelope, byte[] Core, byte[] Original)> OpenReadableSource(Guid ledger,
+        string producer, string storageUse, byte[] protectedOriginal, Guid actor, CancellationToken ct)
+    {
+        if (!owners.TryGetValue(producer, out var owner)) throw Hidden();
+        var original = store.Open(ledger, storageUse, protectedOriginal);
+        var (envelope, core) = Envelope(original);
+        if (!await owner.CanReadInUowAsync(db, envelope, actor, ct)) throw Hidden();
+        return (envelope, core, original);
     }
 
     private async Task<Guid> ManualEvent(Guid ledger, Guid journal, CancellationToken ct)
