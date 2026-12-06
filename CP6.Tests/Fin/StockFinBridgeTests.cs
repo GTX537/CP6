@@ -25,6 +25,7 @@ public class StockFinBridgeTests
 
     private static async Task<StockFinBridge> SetupAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);

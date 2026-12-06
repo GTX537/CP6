@@ -141,6 +141,20 @@ public static class I18nFinScreenSeed
         new Sys_Lang { LangKey = "合计", ZhCN = "合计", ZhTW = "合計", En = "Total", Ja = "合計", Ko = "합계" },
         new Sys_Lang { LangKey = "本期间无已过账凭证", ZhCN = "本期间无已过账凭证", ZhTW = "本期間無已過帳憑證", En = "No posted vouchers in this period", Ja = "当期間に記帳済み伝票がありません", Ko = "이 기간에 전기된 전표가 없습니다" },
 
+        // ── 账套凭证草稿 ──
+        new Sys_Lang { LangKey = "账套凭证草稿", ZhCN = "账套凭证草稿", ZhTW = "帳套憑證草稿", En = "Ledger journal drafts", Ja = "元帳の伝票下書き", Ko = "원장 전표 초안" },
+        new Sys_Lang { LangKey = "原币金额", ZhCN = "原币金额", ZhTW = "原幣金額", En = "Original currency amount", Ja = "原通貨金額", Ko = "원통화 금액" },
+        new Sys_Lang { LangKey = "来源收件", ZhCN = "来源收件", ZhTW = "來源收件", En = "Source receipts", Ja = "ソース受信", Ko = "원본 수신" },
+        new Sys_Lang { LangKey = "科目受限", ZhCN = "科目受限", ZhTW = "科目受限", En = "Restricted account", Ja = "表示制限のある勘定科目", Ko = "조회 제한 계정" },
+        new Sys_Lang { LangKey = "GL_DRAFT_INVALID", ZhCN = "请检查凭证草稿的日期、币种和分录", ZhTW = "請檢查憑證草稿的日期、幣別及分錄", En = "Check the date, currency, and lines.", Ja = "伝票の日付、通貨、明細を確認してください。", Ko = "전표 날짜, 통화, 분개를 확인하세요." },
+        new Sys_Lang { LangKey = "GL_DRAFT_LINE_INVALID", ZhCN = "请用非负十进制文本输入金额，最多保留 8 位小数", ZhTW = "請用非負十進制文字輸入金額，最多保留 8 位小數", En = "Enter a non-negative amount with at most eight decimal places.", Ja = "金額は小数点以下8桁以内の非負の数値で入力してください。", Ko = "금액은 소수점 이하 최대 8자리의 음이 아닌 수로 입력하세요." },
+        new Sys_Lang { LangKey = "GL_DRAFT_STALE", ZhCN = "草稿已有新修订，请重新读取后再编辑", ZhTW = "草稿已有新修訂，請重新讀取後再編輯", En = "The draft has changed. Reload it before editing.", Ja = "下書きが更新されました。再読込してから編集してください。", Ko = "초안이 변경되었습니다. 다시 불러온 뒤 편집하세요." },
+        new Sys_Lang { LangKey = "GL_QUERY_UNAVAILABLE", ZhCN = "暂时无法查询账套凭证", ZhTW = "暫時無法查詢帳套憑證", En = "Ledger journals are temporarily unavailable.", Ja = "元帳伝票を一時的に照会できません。", Ko = "현재 원장 전표를 조회할 수 없습니다." },
+        new Sys_Lang { LangKey = "GL_OUTCOME_UNKNOWN", ZhCN = "保存结果待确认，请查询原结果或按原键重试", ZhTW = "儲存結果待確認，請查詢原結果或按原鍵重試", En = "The save outcome is unknown. Look up the original result or retry with the same key.", Ja = "保存結果が未確定です。元の結果を確認するか、同じキーで再試行してください。", Ko = "저장 결과를 확인해야 합니다. 원래 결과를 조회하거나 같은 키로 재시도하세요." },
+        new Sys_Lang { LangKey = "GL_ACTION_DENIED", ZhCN = "当前权限不允许此凭证操作", ZhTW = "目前權限不允許此憑證操作", En = "Your current permissions do not allow this journal action.", Ja = "現在の権限でこの伝票操作は実行できません。", Ko = "현재 권한으로 이 전표 작업을 수행할 수 없습니다." },
+        new Sys_Lang { LangKey = "GL_ACCOUNT_SELECTION_STALE", ZhCN = "原科目选择已失效，请按当前日期重新选择", ZhTW = "原科目選擇已失效，請按目前日期重新選擇", En = "The account selection is stale. Select it again for the current date.", Ja = "勘定科目の選択が古くなりました。現在の日付で選択し直してください。", Ko = "계정 선택이 만료되었습니다. 현재 날짜에 맞춰 다시 선택하세요." },
+        new Sys_Lang { LangKey = "GL_ACCOUNT_SELECTION_UNAVAILABLE", ZhCN = "暂时无法查询可选科目", ZhTW = "暫時無法查詢可選科目", En = "Account selections are temporarily unavailable.", Ja = "選択可能な勘定科目を一時的に取得できません。", Ko = "현재 선택 가능한 계정을 조회할 수 없습니다." },
+
         // ── 会计期间 / 月结视图 ──
         new Sys_Lang { LangKey = "会计期间 / 月结", ZhCN = "会计期间 / 月结", ZhTW = "會計期間 / 月結", En = "Periods / Month-end Close", Ja = "会計期間 / 月次締め", Ko = "회계 기간 / 월 마감" },
         new Sys_Lang { LangKey = "结账=锁期；反结账危险（限高权限）", ZhCN = "结账=锁期；反结账危险（限高权限）", ZhTW = "結帳=鎖期；反結帳危險（限高權限）", En = "Close = lock period; reopen is risky (high privilege only)", Ja = "締め＝期間ロック；締め解除は危険（高権限のみ）", Ko = "마감 = 기간 잠금; 마감 해제는 위험(고권한 전용)" },

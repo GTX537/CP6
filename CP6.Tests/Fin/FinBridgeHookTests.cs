@@ -21,6 +21,7 @@ public class FinBridgeHookTests
 
     private static async Task<FinBridgeHook> SetupAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);
@@ -128,6 +129,7 @@ public class FinBridgeHookTests
         db.Set<ProductMaterial>().Add(new ProductMaterial { Id = Guid.NewGuid(), ProductCd = "P1", ProcessCd = "OP1", MaterialCd = "M1", SupplyPrice = 5m });
         db.Set<WorkOrderMaterial>().Add(new WorkOrderMaterial { Id = Guid.NewGuid(), WorkOrderNo = "WO9", ProcessCd = "OP1", MaterialCd = "M1", PlanQty = 100m, ActualQty = 110m });
         await db.SaveChangesAsync();
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Now);
 
         var r = await hook.OnWorkOrderCompletedAsync("WO9", "mes");
         Assert.True(r.Success, r.Message);

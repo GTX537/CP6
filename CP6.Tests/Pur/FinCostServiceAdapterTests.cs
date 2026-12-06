@@ -2,6 +2,7 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Services.Fin;
 using CP6.Core.Services.Pur.Contracts;
 using CP6.Entity.DomainModels.Fin;
+using CP6.Tests.Fin;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -18,6 +19,7 @@ public class FinCostServiceAdapterTests
     private static async Task<CP6Context> SeedFinAsync()
     {
         var db = TestHelper.CreateInMemoryContext();
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Now);
         await new GlAccountService(db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         await PostingRuleSeed.EnsureSeededAsync(db);
         return db;
