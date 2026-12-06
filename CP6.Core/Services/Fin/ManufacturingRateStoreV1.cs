@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Mes;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Fin.ManufacturingFinanceScopeV1;
 
@@ -10,7 +13,7 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
     private Guid Tenant => db.CurrentTenantId;
 
     internal async Task<RateRow> RateAsync(Guid ledger, Guid id, CancellationToken ct)
-        => await Versions(ledger).SingleOrDefaultAsync(row => row.Id == id, ct) ?? throw Error("RATE_VERSION_NOT_FOUND", 404);
+        => await Versions(ledger).SingleOrDefaultAsync(row => row.Id == id, ct) ?? throw ManufacturingRateReadGateV1.MissingRate();
 
     internal IQueryable<RateRow> Versions(Guid ledger)
         => db.Database.SqlQuery<RateRow>($"""
@@ -19,7 +22,8 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
                 policy_version_id AS "PolicyVersionId",basis_id AS "BasisId",maker AS "Maker",
                 labor_rate AS "LaborRate",overhead_rate AS "OverheadRate",valid_from AS "From",to_exclusive AS "ToExclusive",
                 state AS "State",revision AS "Revision",reviewer AS "Reviewer",review_qualification_id AS "ReviewQualificationId",
-                review_original_actor AS "ReviewOriginalActor"
+                review_original_actor AS "ReviewOriginalActor",previous_rate_id AS "PreviousRateId",
+                work_center_source::text AS "WorkCenterSourceJson",operation_source_version AS "OperationSourceVersion"
             FROM cp6_fin_mfg_v1.rate_versions WHERE tenant_id={Tenant} AND ledger_id={ledger}
             """);
 
@@ -59,13 +63,92 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
             INSERT INTO cp6_fin_mfg_v1.rate_heads (tenant_id,ledger_id,work_center_id,operation_id)
             VALUES ({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId}) ON CONFLICT DO NOTHING
             """, ct);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        if (await ManagedHeadAsync(ledger, rate, ct) is not null)
+            throw Error("RATE_VERSION_NOT_FOUND", 404);
+        await InsertVersionAsync(ledger, rate, ct);
+    }
+
+    internal Task<Guid?> ManagedHeadAsync(Guid ledger, RateRow rate, CancellationToken ct)
+        => db.Database.SqlQuery<Guid?>($"""
+            SELECT managed_rate_id AS "Value" FROM cp6_fin_mfg_v1.rate_heads
+            WHERE (tenant_id,ledger_id,work_center_id,operation_id)=({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId})
+            """).SingleOrDefaultAsync(ct);
+
+    internal IQueryable<RateRow> ManagedVersions(Guid ledger)
+    {
+        var ids = db.Database.SqlQuery<Guid>($"""
+            SELECT managed_rate_id AS "Value" FROM cp6_fin_mfg_v1.rate_heads
+            WHERE (tenant_id,ledger_id)=({Tenant},{ledger}) AND managed_rate_id IS NOT NULL
+            """);
+        return Versions(ledger).Where(row => ids.Contains(row.Id));
+    }
+
+    internal async Task<bool> ReserveManagedAsync(Guid ledger, RateRow rate, Guid? expected, CancellationToken ct)
+    {
+        var changed = expected == null
+            ? await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_fin_mfg_v1.rate_heads (tenant_id,ledger_id,work_center_id,operation_id,managed_rate_id)
+                VALUES ({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId},{rate.Id})
+                ON CONFLICT (tenant_id,ledger_id,work_center_id,operation_id) DO NOTHING
+                """, ct)
+            : await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE cp6_fin_mfg_v1.rate_heads SET managed_rate_id={rate.Id}
+                WHERE (tenant_id,ledger_id,work_center_id,operation_id)=({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId})
+                    AND managed_rate_id={expected}
+                """, ct);
+        if (changed != 1)
+            return false;
+        await InsertVersionAsync(ledger, rate, ct);
+        return true;
+    }
+
+    private Task<int> InsertVersionAsync(Guid ledger, RateRow rate, CancellationToken ct)
+        => db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_mfg_v1.rate_versions
                 (tenant_id,ledger_id,id,work_center_id,operation_id,center_id,center_version_id,policy_version_id,basis_id,
-                labor_rate,overhead_rate,valid_from,to_exclusive,maker)
+                labor_rate,overhead_rate,valid_from,to_exclusive,maker,previous_rate_id,work_center_source,operation_source_version)
             VALUES ({Tenant},{ledger},{rate.Id},{rate.WorkCenterId},{rate.OperationId},{rate.CenterId},
                 {rate.CenterVersionId},{rate.PolicyVersionId},{rate.BasisId},{rate.LaborRate},{rate.OverheadRate},
-                {rate.From},{rate.ToExclusive},{rate.Maker})
+                {rate.From},{rate.ToExclusive},{rate.Maker},{rate.PreviousRateId},CAST({rate.WorkCenterSourceJson} AS jsonb),{rate.OperationSourceVersion})
+            """, ct);
+
+    internal Task<RateControl?> ControlAsync(Guid ledger, RateRow rate, CancellationToken ct)
+        => db.Database.SqlQuery<RateControl>($"""
+            SELECT state AS "State", revision AS "Revision"
+            FROM cp6_fin_mfg_v1.rate_controls
+            WHERE (tenant_id,ledger_id,work_center_id,operation_id)=({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId})
+            ORDER BY revision DESC LIMIT 1
+            """).SingleOrDefaultAsync(ct);
+
+    internal Task<int> AppendControlAsync(Guid ledger, RateRow rate, long revision, Guid actor, string state, string reason,
+        CancellationToken ct)
+        => db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_mfg_v1.rate_controls
+                (tenant_id,ledger_id,work_center_id,operation_id,revision,rate_id,actor_id,state,reason)
+            VALUES ({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId},{revision},{rate.Id},{actor},{state},{reason})
+            """, ct);
+
+    internal async Task<long> AdvanceHeadAsync(Guid ledger, RateRow rate, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_fin_mfg_v1.rate_heads SET revision=revision+1
+            WHERE (tenant_id,ledger_id,work_center_id,operation_id)=({Tenant},{ledger},{rate.WorkCenterId},{rate.OperationId})
+            """, ct);
+        return await HeadAsync(ledger, rate, ct);
+    }
+
+    internal async Task EnqueueNoticeAsync(LedgerRow ledger, ManufacturingRateStatusV1 status, Guid command, CancellationToken ct)
+    {
+        var row = await RateAsync(ledger.Id, status.RateId, ct);
+        var revision = await HeadAsync(ledger.Id, row, ct);
+        var payload = FinanceCostCommandCanonicalV1.Bytes(new
+        {
+            schema = "COST-RATE-CONTROL-NOTICE-1", scope = ledger.Scope(Tenant), status.RateId,
+            row.WorkCenterId, row.OperationId, scopeRevision = revision, status.State,
+        });
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_mfg_v1.rate_notices (tenant_id,ledger_id,command_id,rate_id,scope_revision,body,body_digest)
+            VALUES ({Tenant},{ledger.Id},{command},{row.Id},{revision},{Encoding.UTF8.GetString(payload)},{SHA256.HashData(payload)})
             """, ct);
     }
 
@@ -173,6 +256,12 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
         public Guid? Reviewer { get; set; }
         public Guid? ReviewQualificationId { get; set; }
         public bool ReviewOriginalActor { get; set; }
+        public Guid? PreviousRateId { get; set; }
+        public string? WorkCenterSourceJson { get; set; }
+        public byte[]? OperationSourceVersion { get; set; }
+
+        internal ResourceSourceRefV1? WorkCenterSource => WorkCenterSourceJson == null ? null
+            : JsonSerializer.Deserialize<ResourceSourceRefV1>(WorkCenterSourceJson);
     }
 
     internal sealed class PreviewRow
@@ -185,4 +274,6 @@ internal sealed class ManufacturingRateStoreV1(CP6Context db)
         public bool Released { get; set; }
         public Guid? SourceProductId { get; set; }
     }
+
+    internal sealed record RateControl(string State, long Revision);
 }

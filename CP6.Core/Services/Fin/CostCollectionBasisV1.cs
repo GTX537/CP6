@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Mes;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Mes;
 using Microsoft.EntityFrameworkCore;
@@ -10,19 +12,31 @@ namespace CP6.Core.Services.Fin;
 // Exact inputs and results of the current A2 calculation. Each successful collection appends one version.
 internal sealed record CostCollectionBasisV1(string PolicyVersion, DateTime RateDate,
     CostCollectionBasisV1.CostAmountsV1 Amounts, CostCollectionBasisV1.RateUseV1[] Rates, Guid? LedgerId = null,
-    StandardBasisReferenceV1? StandardBasis = null)
+    StandardBasisReferenceV1? StandardBasis = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CostCollectionBasisV1.OccurrenceChargeV1[]? OccurrenceCharges = null)
 {
     internal const string Policy = "CP6.A2.v1";
     internal const int MoneyScale = 2;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CostClass => OccurrenceCharges == null ? null : "ACTUAL";
+
     internal sealed record RateUseV1(Guid RateId, Guid WorkCenterId, string WorkCenter, DateTime ValidFrom,
         DateTime? ValidTo, decimal LaborRate, decimal OverheadRate, byte[]? SourceRowVersion, Guid? LedgerId = null,
         Guid? CostCenterId = null, Guid? CostCenterVersionId = null, Guid? PolicyVersionId = null, Guid? RateBasisId = null,
-        Guid? OperationProfileId = null, Guid? RateMaker = null, CostPolicyAdoptionV1? FullPolicy = null)
+        Guid? OperationProfileId = null, Guid? RateMaker = null, CostPolicyAdoptionV1? FullPolicy = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? TimelineRevision = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? ControlRevision = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceSourceRefV1? WorkCenterSource = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] byte[]? OperationSourceVersion = null)
     {
         internal static RateUseV1 Capture(ProcessCostRate row, Guid centerId)
             => new(row.Id, centerId, row.WgCd, row.ValidFrom, row.ValidTo, row.LaborRate, row.OverheadRate, row.RowVersion);
     }
+
+    internal sealed record OccurrenceChargeV1(Guid CostLineId, Guid WorkStepId, Guid RateId, CostElement Element,
+        string OwnerKey, string Currency, string Unit, decimal Rate, decimal Hours, decimal Amount,
+        ManufacturingRateOccurrenceV1.Hours[] OriginalIntervals);
 
     internal sealed record CostAmountsV1(decimal CompletedQty, decimal MaterialActual, decimal MaterialStandard,
         decimal LaborActual, decimal LaborStandard, decimal OverheadActual, decimal OverheadStandard)
@@ -50,10 +64,11 @@ internal static class CostCollectionBasisStoreV1
 
     internal static async Task AppendAsync(CP6Context db, CostSheet sheet, DateTime date,
         CostCollectionBasisV1.RateUseV1[] rates, Guid? ledgerId, long? explicitVersion, Guid? centerUseEffect,
-        StandardBasisReferenceV1? standardBasis, CancellationToken ct)
+        StandardBasisReferenceV1? standardBasis, CancellationToken ct,
+        CostCollectionBasisV1.OccurrenceChargeV1[]? occurrenceCharges = null)
     {
         var basis = new CostCollectionBasisV1(CostCollectionBasisV1.Policy, date,
-            CostCollectionBasisV1.CostAmountsV1.Capture(sheet), rates, ledgerId, standardBasis);
+            CostCollectionBasisV1.CostAmountsV1.Capture(sheet), rates, ledgerId, standardBasis, occurrenceCharges);
         var json = JsonSerializer.Serialize(basis);
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_cost_basis_v1.versions (tenant_id, cost_sheet_id, version, basis, center_use_effect_id, standard_basis_id)

@@ -219,11 +219,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public Task Fm15_machine_routing_and_parent_department_share_remain_held_until_outer_rollback() => ProfessionalCenterCase(true);
 
-    private async Task ProfessionalCenterCase(bool checkUse)
+    [CurrentPermissionPostgresFact]
+    public Task WP1139_rate_release_adopts_the_registered_FM15_machine_and_ancestor_versions() => ProfessionalCenterCase(true, true);
+
+    private async Task ProfessionalCenterCase(bool checkUse, bool rateRelease = false)
     {
         var name = await server.CreateIsolatedDatabaseAsync("20261129114500_IterationReviewNativeIdentities");
         await using var h = await SeedForDatabase(name);
-        var runtime = await ForwardFinanceLogin(h);
+        var runtime = rateRelease ? null : await ForwardFinanceLogin(h);
+        if (rateRelease)
+            await h.Db.GetService<IMigrator>().MigrateAsync("20261129211500_FinanceMasterProfessionalVersions");
         var parent = await RoutingParent(h);
         var routeCommand = RoutingCreate(parent);
         await Routings(h).CommandAsync(routeCommand);
@@ -322,6 +327,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (checkUse)
         {
             await h.Db.Database.MigrateAsync();
+            if (rateRelease)
+            {
+                await VerifyRegisteredRateReleaseAsync(h, actors, maker, checker, legacyCenter.Id, root,
+                    route.Body.Operations.Single().OccurrenceId);
+                return;
+            }
             var sourceAuthority = RoutingAuthority(h);
             var used = await ProbeMasterItem(h,maker,actors.Ledger,FinanceMasterRulesV1.Center,"COST_ATTRIBUTION",root,null,
                 sourceAuthority,() => CheckCenterRowLocks(h,source.Id,route.Reference.Id,departmentId));

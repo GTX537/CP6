@@ -159,7 +159,8 @@ public partial class CostCollectService : ICostCollectService
     private async Task<FinResult> SaveCollectionAsync(WorkOrder wo, CostSheet? sheet, List<CostSheetLine> lines,
         string actor, CancellationToken ct,
         (DateTime Date, CostCollectionBasisV1.RateUseV1[] Rates, Guid? LedgerId, Guid? CenterId)? rateBasis = null,
-        ManufacturingCenterUseV1.Use? centerUse = null, StandardBasisReferenceV1? standardBasis = null)
+        ManufacturingCenterUseV1.Use? centerUse = null, StandardBasisReferenceV1? standardBasis = null,
+        CostCollectionBasisV1.OccurrenceChargeV1[]? occurrenceCharges = null)
     {
         var groups = lines.ToLookup(line => line.Element);
         (decimal Actual, decimal Standard) Totals(CostElement element) =>
@@ -216,7 +217,7 @@ public partial class CostCollectService : ICostCollectService
         await _db.SaveChangesAsync(ct);
         if (rateBasis is { } basis)
             await CostCollectionBasisStoreV1.AppendAsync(_db, sheet, basis.Date, basis.Rates, basis.LedgerId,
-                basisVersion, useEffect, standardBasis, ct);
+                basisVersion, useEffect, standardBasis, ct, occurrenceCharges);
         return FinResult.Pass();
     }
 

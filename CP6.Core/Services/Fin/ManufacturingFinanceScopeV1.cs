@@ -24,7 +24,7 @@ public sealed class ManufacturingFinanceScopeV1(CP6Context db, string? environme
 
     internal Task<T> WithContextAsync<T>(OperationsOwnerV1 owner, Guid context, string action, bool write,
         Func<LedgerRow, OperationsAccessV1, CancellationToken, Task<T>> body, CancellationToken ct,
-        Func<LedgerRow, CancellationToken, Task<string>>? selectAction = null)
+        Func<LedgerRow, CancellationToken, Task<string>>? selectAction = null, bool serializable = false)
     {
         LedgerRow? resolved = null;
         return owner.ExecuteAsync(OperationsOwnerV1.FinCost, action, true, async (access, token) =>
@@ -38,7 +38,7 @@ public sealed class ManufacturingFinanceScopeV1(CP6Context db, string? environme
         {
             resolved = await Resolve(actor, token);
             return await selectAction(resolved, token);
-        });
+        }, serializableFinanceWrite: serializable);
 
         async Task<LedgerRow> Resolve(Guid actor, CancellationToken token)
         {

@@ -2,13 +2,13 @@
 
 台账日期：2026-12-03。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 152 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 396 项，已交付 153 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 134/375；完整 DONE 131/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 135/375；完整 DONE 132/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -382,7 +382,7 @@
 | [WP11-36 FIFO移动平均标准和个别计价](../../docs/development/task-plans/WP11.md#wp11-36) | Main | 待安排 | WP02-10, WP02-13, WP11-35 | CODE / L | 未领取 |
 | [WP11-37 库存GRNI与AP清算价值采用](../../docs/development/task-plans/WP11.md#wp11-37) | Main | 待安排 | WP02-10, WP02-13, WP07-14, WP11-19, WP11-36 | CODE / M | 未领取 |
 | [WP11-38 出库层消耗与唯一COGS来源](../../docs/development/task-plans/WP11.md#wp11-38) | Main | 待安排 | WP02-10, WP02-13, WP10-19, WP10-52, WP11-16, WP11-36 | CODE / L | 未领取 |
-| [WP11-39 制造成本费率版本和标准Basis](../../docs/development/task-plans/WP11.md#wp11-39) | Main | 待安排 | WP02-10, WP02-13, WP05-08, WP08-16, WP11-04, WP11-10 | CODE / M | 未领取 |
+| [WP11-39 制造成本费率版本和标准Basis](../../docs/development/task-plans/WP11.md#wp11-39) | Main | 已交付 | WP02-10, WP02-13, WP05-08, WP08-16, WP11-04, WP11-10 | CODE / M | CP6-EXEC |
 | [WP11-40 制造实际来源归集与完整成本计算](../../docs/development/task-plans/WP11.md#wp11-40) | Main | 待安排 | WP02-10, WP02-13, WP07-15, WP08-06, WP08-07, WP08-08, WP11-36, WP11-39 | CODE / M | 未领取 |
 | [WP11-41 多输出成本分配与完整结转Plan](../../docs/development/task-plans/WP11.md#wp11-41) | Main | 待安排 | WP02-10, WP02-13, WP08-08, WP09-12, WP11-40, WP12-07 | CODE / L | 未领取 |
 | [WP11-42 成本逐腿结转、OwnerApply和更正](../../docs/development/task-plans/WP11.md#wp11-42) | Main | 待安排 | WP02-10, WP02-13, WP11-17, WP11-41 | CODE / L | 未领取 |

@@ -1,10 +1,11 @@
 import http from '../http'
 import type {
-  BasisSubmission, FinanceOptions, RateDraft, RateMaintenance, RatePreview, RateVersion, StandardBasis,
+  BasisSubmission, FinanceOptions, RateCommandResult, RateDraft, RateMaintenance, RatePreview, RateVersion, StandardBasis,
   StandardCommand, StandardCommandQuery, StandardCommandResult, StandardDocumentView, WorkOrderCostInputs,
 } from '@/types/fin/manufacturingCost'
 
 const root = '/fin/cost/owner-v1'
+const rateVersions = '/fin/cost/v1/rates'
 const context = (token: string) => ({ headers: { 'X-Finance-Context': token } })
 const segment = encodeURIComponent
 
@@ -13,7 +14,7 @@ export const manufacturingCostApi = {
     return http.get<unknown, FinanceOptions>('/fin/cost/v1/options', { params: { legalEntityKey, ledgerKey } })
   },
   rates(token: string, search: string, businessDate: string) {
-    return http.get<unknown, RateMaintenance>(root + '/rate-maintenance', {
+    return http.get<unknown, RateMaintenance>(rateVersions, {
       ...context(token), params: { search, businessDate },
     })
   },
@@ -24,12 +25,20 @@ export const manufacturingCostApi = {
     return http.post<unknown, Pick<RateVersion, 'rateId' | 'state' | 'revision'>>(
       root + '/rates/' + segment(id) + '/' + action, { expectedRevision }, context(token))
   },
-  previewRate(token: string, id: string, expectedRevision: number) {
-    return http.post<unknown, RatePreview>(root + '/rates/' + segment(id) + '/release-preview', { expectedRevision }, context(token))
+  previewRate(token: string, id: string, expectedRevision: number, managed = false) {
+    const endpoint = managed ? rateVersions : root + '/rates'
+    return http.post<unknown, RatePreview>(endpoint + '/' + segment(id) + '/release-preview', { expectedRevision }, context(token))
   },
   publishRate(token: string, id: string, previewToken: string) {
     return http.post<unknown, Pick<RateVersion, 'rateId' | 'state' | 'revision'>>(
       root + '/rates/' + segment(id) + '/publish', { previewToken }, context(token))
+  },
+  writeRate(token: string, action: 'create' | 'revisions' | 'submit' | 'review' | 'actions', id: string | null, payload: object) {
+    const url = action === 'create' ? rateVersions : `${rateVersions}/${segment(id!)}/${action}`
+    return http.post<unknown, RateCommandResult>(url, payload, context(token))
+  },
+  rateResult(token: string, commandId: string) {
+    return http.get<unknown, RateCommandResult>(`${rateVersions}/commands/${segment(commandId)}`, context(token))
   },
   workOrder(token: string, workOrderNo: string) {
     return http.get<unknown, WorkOrderCostInputs>(root + '/work-order-maintenance', {
