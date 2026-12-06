@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Common;
@@ -40,12 +39,10 @@ public sealed class ItemPlanningPolicyMigrationPostgreSqlTests(TenantManagementP
             GRANT SELECT ON public."Plan_ItemPlanningPolicy" TO {master},{noSchema};
             """);
 
-        var fingerprint = (string)typeof(IdentityDirectoryCoreCatalogV1).GetField("FingerprintSql", BindingFlags.Static | BindingFlags.NonPublic)!
-            .GetRawConstantValue()!;
         await db.Database.OpenConnectionAsync();
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
         await Sql("SET search_path=pg_catalog");
-        var before = (string)(await Sql(fingerprint))!;
+        var (beforeCatalog, before) = await ReadCatalogAsync();
         Assert.Equal(BaselineFingerprint, before);
         const string originals = """
             SELECT pg_catalog.jsonb_build_array(
@@ -56,15 +53,19 @@ public sealed class ItemPlanningPolicyMigrationPostgreSqlTests(TenantManagementP
         await db.GetService<IMigrator>().MigrateAsync(Migration);
         Assert.Equal(prior, await Sql(originals));
 
-        var projectedSql = fingerprint
-            .Replace("FROM public.\"__EFMigrationsHistory\"", $"FROM public.\"__EFMigrationsHistory\" WHERE \"MigrationId\" <> '{Migration}'", StringComparison.Ordinal)
-            .Replace("WHERE t.tgfoid=p.oid AND NOT t.tgisinternal", "WHERE t.tgfoid=p.oid AND NOT t.tgisinternal AND ns.nspname<>'cp6_plan_policy_v1'", StringComparison.Ordinal);
-        var projected = Assert.IsType<string>(await Sql(projectedSql));
-        var actual = Assert.IsType<string>(await Sql(fingerprint));
-        Assert.Equal(before, projected);
-        var approved = (string)typeof(IdentityDirectoryCoreCatalogV1).GetField("ReviewedCoreFingerprint", BindingFlags.Static | BindingFlags.NonPublic)!
-            .GetRawConstantValue()!;
-        Assert.Equal(approved, actual);
+        var (afterCatalog, actual) = await ReadCatalogAsync();
+        var projectedCatalog = JsonSerializer.SerializeToElement(new
+        {
+            migrations = afterCatalog.GetProperty("migrations").EnumerateArray().Where(id => id.GetString() != Migration),
+            functions = afterCatalog.GetProperty("functions"),
+            triggers = afterCatalog.GetProperty("triggers").EnumerateArray()
+                .Where(trigger => trigger.GetProperty("schema").GetString() != "cp6_plan_policy_v1")
+        });
+        var projectedDifference = IdentityDirectoryCoreCatalogV1.DescribeDifference(beforeCatalog, projectedCatalog);
+        Assert.Null(projectedDifference);
+        var reviewedDifference = IdentityDirectoryCoreCatalogV1.DescribeDifference(IdentityDirectoryCoreCatalogV1.ReviewedCatalog, afterCatalog);
+        Assert.Null(reviewedDifference);
+        Assert.Equal("38a79496ef3a1c7e519315b554dcb8b7537db1941fdb3261ceec0e0c8b1a4bc4", actual);
 
         var auth = Assert.IsType<string>(await Sql($"""
             SELECT pg_catalog.jsonb_build_object(
@@ -107,9 +108,16 @@ public sealed class ItemPlanningPolicyMigrationPostgreSqlTests(TenantManagementP
         Assert.Equal(PostgresErrorCodes.CheckViolation, immutable.SqlState);
 
         if (Environment.GetEnvironmentVariable("CP6_WP06_FINGERPRINT_EVIDENCE") is { Length: > 0 } evidence)
-            await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(new { before, projected, actual, migration = Migration,
+            await File.WriteAllTextAsync(evidence, JsonSerializer.Serialize(new { before, projectedDifference, actual, reviewedDifference, migration = Migration,
                 originalsEqual = true, roles = roles.RootElement, memberInsert = true, revoked = revoked.SqlState },
                 new JsonSerializerOptions { WriteIndented = true }));
+
+        async Task<(JsonElement Catalog, string? LegacyFingerprint)> ReadCatalogAsync()
+        {
+            await using var transaction = await connection.BeginTransactionAsync();
+            return await IdentityDirectoryCoreCatalogV1.ReadAsync(connection, transaction, default, measureLegacy: true)
+                ?? throw new InvalidOperationException("隔离库缺少 Core 迁移目录。");
+        }
 
         async Task<object?> Sql(string sql)
         {

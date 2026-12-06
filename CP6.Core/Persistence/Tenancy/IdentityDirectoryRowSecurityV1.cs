@@ -24,8 +24,12 @@ internal static class IdentityDirectoryRowSecurityV1
         // Directory namespace 1 is mapping, 2 is service provisioning, 3 is this fresh overlay.
         await Execute("SELECT pg_catalog.pg_advisory_xact_lock(1129330260, 3)");
         await Execute("LOCK TABLE " + string.Join(", ", Tables) + " IN ACCESS EXCLUSIVE MODE");
-        var coreCatalogMatches = await IdentityDirectoryCoreCatalogV1.MatchesAsync(connection, transaction, ct).ConfigureAwait(false);
-        var completeCoreLayout = coreCatalogMatches == true;
+        var (completeCoreLayout, difference) = await IdentityDirectoryCoreCatalogV1.CheckAsync(connection, transaction, ct).ConfigureAwait(false);
+        if (difference is not null)
+            throw new InvalidOperationException(difference)
+            {
+                Data = { [IdentityDirectoryCoreCatalogV1.MigrationDifferenceKey] = difference }
+            };
         var roles = bindings.Select(x => x.Login).ToArray();
         await Require("""
             SELECT session_user=current_user
@@ -238,15 +242,7 @@ internal static class IdentityDirectoryRowSecurityV1
             if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is true)
                 return;
 
-            const string rejection = "Identity directory read isolation preconditions were rejected; roll back the control transaction.";
-            if (coreCatalogMatches != false)
-                throw new InvalidOperationException(rejection);
-
-            var difference = await IdentityDirectoryCoreCatalogV1.DescribeMigrationDifferenceAsync(connection, transaction, ct).ConfigureAwait(false);
-            throw new InvalidOperationException($"{rejection} {difference}")
-            {
-                Data = { [IdentityDirectoryCoreCatalogV1.MigrationDifferenceKey] = difference }
-            };
+            throw new InvalidOperationException("Identity directory read isolation preconditions were rejected; roll back the control transaction.");
         }
         async Task ValidateColumns(string table, string[] names, string[] types, bool[] notNull, string[] key)
         {

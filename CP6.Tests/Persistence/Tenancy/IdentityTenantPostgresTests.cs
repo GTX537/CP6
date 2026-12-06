@@ -41,16 +41,17 @@ public sealed class IdentityTenantPostgresFixture : IAsyncLifetime
                 await IdentityTenantRowSecurityV1.InstallAsync(firstConnection, first, Logins);
                 await first.RollbackAsync();
             }
-            // ERP v1 is installed before Identity's append path, as in the shipped deployment order.
+            // 使用正式开通的迁移分段，保留 ERP 首装和身份目录追加两个独立测试入口。
             await using var erp = ErpTenantPostgresFixture.Context(connection);
-            await erp.Database.MigrateAsync();
+            var scripts = new TenantProvisioningMigrations(connection);
+            await TenantStoragePostgresFixture.Sql(connection, scripts.ErpBaseline);
             await using (var install = await connection.BeginTransactionAsync())
             {
                 await ErpTenantRowSecurityV1.InstallAsync(connection, install, Logins);
                 await install.CommitAsync();
             }
             await using var identity = Context(connection);
-            await identity.Database.MigrateAsync();
+            await TenantStoragePostgresFixture.Sql(connection, scripts.IdentityBaseline);
             Model = identity.Model;
             foreach (var anomaly in new[] {
                 "GRANT TEMP ON DATABASE tenant_component TO cp6_tenant_lookup_v1",
@@ -74,6 +75,8 @@ public sealed class IdentityTenantPostgresFixture : IAsyncLifetime
             await using (var install = await connection.BeginTransactionAsync())
             {
                 await IdentityTenantRowSecurityV1.InstallAsync(connection, install, Logins, true);
+                await TenantStoragePostgresFixture.Sql(connection, "SET LOCAL search_path = pg_catalog");
+                await TenantStorageProvisioner.ApplyAndProtectErpExtensionsAsync(connection, install, scripts);
                 await install.CommitAsync();
             }
             foreach (var tenant in new[] { TenantStorageContext.A, TenantStorageContext.B })

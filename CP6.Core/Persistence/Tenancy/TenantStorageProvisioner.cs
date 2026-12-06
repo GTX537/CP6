@@ -58,8 +58,7 @@ internal sealed class TenantStorageProvisioner
                 await Execute("SET LOCAL search_path = pg_catalog");
                 await Execute(LedgerSql);
                 // 空库按当前清单首次开通。已有共享布局仅接受独立的显式升级。
-                await Execute(scripts.ErpExtensions);
-                await Execute(ProtectErpExtensionObjectsSql);
+                await ApplyAndProtectErpExtensionsAsync(connection, tx, scripts, ct);
             }
             else
             {
@@ -124,8 +123,7 @@ internal sealed class TenantStorageProvisioner
                 return UpgradeResult(target, applied: false, before, before);
             }
 
-            await Sql(connection, tx, scripts.ErpExtensions, ct);
-            await Sql(connection, tx, ProtectErpExtensionObjectsSql, ct);
+            await ApplyAndProtectErpExtensionsAsync(connection, tx, scripts, ct);
             var after = await ValidateHistoryAsync(connection, tx, results, baselineVersion,
                 extensionsInstalled: true, "migration-version-rejected", ct);
             var receipt = UpgradeResult(target, applied: true, before, after);
@@ -319,6 +317,13 @@ internal sealed class TenantStorageProvisioner
         while (await rows.ReadAsync(ct))
             history.Add(new TenantProvisioningHistoryEntry(rows.GetString(0), rows.GetString(1)));
         return history.ToArray();
+    }
+
+    internal static async Task ApplyAndProtectErpExtensionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
+        TenantProvisioningMigrations scripts, CancellationToken ct = default)
+    {
+        await Sql(connection, transaction, scripts.ErpExtensions, ct);
+        await Sql(connection, transaction, ProtectErpExtensionObjectsSql, ct);
     }
 
     // 新表是 C03 对象资格和商业 Owner 的原账。消息运行登录的基础队列表权限
