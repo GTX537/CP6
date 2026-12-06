@@ -21,7 +21,10 @@ public class ArSettlementService : IArSettlementService
         _journal = journal;
     }
 
-    public async Task<FinResult> SettleAsync(Guid receiptId, IReadOnlyList<SettlementApply> applies, string user)
+    public Task<FinResult> SettleAsync(Guid receiptId, IReadOnlyList<SettlementApply> applies, string user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => SettleCoreAsync(receiptId, applies, user));
+
+    private async Task<FinResult> SettleCoreAsync(Guid receiptId, IReadOnlyList<SettlementApply> applies, string user)
     {
         var receipt = await _db.Receipts.FirstOrDefaultAsync(p => p.Id == receiptId);
         if (receipt == null) return FinResult.Fail("E-FIN-311");
@@ -32,7 +35,6 @@ public class ArSettlementService : IArSettlementService
 
         var arAcc = await RoleIdAsync("AR_CONTROL");
         if (arAcc == null) return FinResult.Fail("E-FIN-141", "AR_CONTROL");
-
         var now = DateTime.Now;
         foreach (var a in applies)
         {
@@ -126,6 +128,8 @@ public class ArSettlementService : IArSettlementService
             receipt.SettledAmount += a.AppliedAmount;
         }
 
+        var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, receipt.ReceiptDate);
+        if (!admission.Ok) return admission;
         receipt.ModifyDate = now;
         await _db.SaveChangesAsync();
         return FinResult.Pass();

@@ -10,7 +10,7 @@ public class BankReconLockTests
     {
         var db = TestHelper.CreateInMemoryContext();
         var periodSvc = new FiscalPeriodService(db, 1);
-        var period = await periodSvc.EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = bankGl, Code = "1002", Name = "银行", Role = "BANK", IsLeaf = true, IsActive = true });
         var acct = new BankAccount { Id = Guid.NewGuid(), Code = "B1", Name = "工行", GlAccountId = bankGl, IsActive = true };
@@ -114,7 +114,7 @@ public class BankReconLockTests
         // 重新用不同 fixture：
         var db2 = TestHelper.CreateInMemoryContext();
         var periodSvc2 = new FiscalPeriodService(db2, 1);
-        var period2 = await periodSvc2.EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period2 = await SimulatedFiscalCalendar.PrepareAsync(db2, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl2 = Guid.NewGuid();
         var counterGl2 = Guid.NewGuid();
         db2.GlAccounts.Add(new GlAccount { Id = bankGl2, Code = "1002", Name = "银行", Role = "BANK", IsLeaf = true, IsActive = true });

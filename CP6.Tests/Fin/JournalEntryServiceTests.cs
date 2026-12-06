@@ -93,6 +93,7 @@ public class JournalEntryServiceTests
     /// <summary>建一张余额相等的草稿（银行存款 借 / 主营业务收入 贷），返回 entryId。</summary>
     private static async Task<Guid> BalancedDraft(CP6Context db, string maker, decimal amount = 100m)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var gl = new GlAccountService(db);
         if (!await db.GlAccounts.AnyAsync()) await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         var bank = (await gl.GetByCodeAsync("1002"))!.Id;
@@ -167,6 +168,7 @@ public class JournalEntryServiceTests
     public async Task Submit_Unbalanced_Fails_StaysDraft()
     {
         using var db = NewDb();
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var svc = Svc(db);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
@@ -203,6 +205,7 @@ public class JournalEntryServiceTests
     public async Task AutoPost_NonManual_PostsDirectly()
     {
         using var db = NewDb();
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var svc = Svc(db);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");

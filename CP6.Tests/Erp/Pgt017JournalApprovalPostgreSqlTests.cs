@@ -358,6 +358,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static async Task PrepareW618Finance(Harness h)
     {
+        await CP6.Tests.Fin.SimulatedFiscalCalendar.PrepareAsync(h.Db, W618Date);
         await new GlAccountService(h.Db).ImportTemplateAsync(FinCoaTemplate.CnGaap, "fixture");
         foreach (var action in new[] { "add", "submit", "post", "reverse" })
             await GrantLegacyAuthorityAction(h, "fin-journal", action);

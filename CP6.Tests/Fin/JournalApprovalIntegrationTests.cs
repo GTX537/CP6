@@ -73,6 +73,7 @@ public class JournalApprovalIntegrationTests
         var bank = (await gl.GetByCodeAsync("1002"))!.Id;
         var rev = (await gl.GetByCodeAsync("4001"))!.Id;
         var (journal, _, _) = Build(db);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var entryId = await journal.CreateDraftAsync(new JournalEntry
         {
             VoucherDate = new DateTime(2026, 6, 15),

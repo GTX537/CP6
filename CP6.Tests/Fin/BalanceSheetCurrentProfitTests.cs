@@ -38,6 +38,7 @@ public class BalanceSheetCurrentProfitTests
     private static async Task PostManual(CP6Context db, DateTime date, Guid drAcct, Guid crAcct, decimal amount,
         int fyStart = 1)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, date, fiscalYearStart: fyStart);
         var svc = Jes(db, fyStart);
         var e = new JournalEntry
         {
@@ -57,8 +58,9 @@ public class BalanceSheetCurrentProfitTests
 
     private static async Task CloseAll12(CP6Context db, int year, int fyStart = 1)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(year - 1, 12, 1), fiscalYearStart: fyStart, status: PeriodStatus.Closed);
         for (var m = 1; m <= 12; m++)
-            await Periods(db, fyStart).EnsureOpenAsync(new DateTime(year, m, 1));
+            await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(year, m, 1), fiscalYearStart: fyStart);
         for (var m = 1; m <= 12; m++)
         {
             var p = (await Periods(db, fyStart).ResolveAsync(new DateTime(year, m, 1)))!;
@@ -87,7 +89,7 @@ public class BalanceSheetCurrentProfitTests
         // FY2026：收入 500（3月）/ 费用 200（4月）→ 净利 300
         await PostManual(db, new DateTime(2026, 3, 10), bank, rev, 500m);
         await PostManual(db, new DateTime(2026, 4, 10), cogs, bank, 200m);
-        var jun26 = await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var jun26 = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
 
         var bs = await new BalanceSheetService(db, new TrialBalanceService(db)).BuildAsync(jun26.Id);
 
@@ -119,7 +121,7 @@ public class BalanceSheetCurrentProfitTests
         // FY2026：收入 500 / 费用 200 → 净利 300
         await PostManual(db, new DateTime(2026, 3, 10), bank, rev, 500m);
         await PostManual(db, new DateTime(2026, 4, 10), cogs, bank, 200m);
-        var jun26 = await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var jun26 = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
 
         var bs = await new BalanceSheetService(db, new TrialBalanceService(db)).BuildAsync(jun26.Id);
 
@@ -148,7 +150,7 @@ public class BalanceSheetCurrentProfitTests
 
         await PostManual(db, new DateTime(2026, 3, 10), bank, rev, 500m);
         await PostManual(db, new DateTime(2026, 4, 10), cogs, bank, 200m);
-        var jun26 = await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var jun26 = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
 
         var bs = await new BalanceSheetService(db, new TrialBalanceService(db)).BuildAsync(jun26.Id);
 
@@ -172,7 +174,7 @@ public class BalanceSheetCurrentProfitTests
         await PostManual(db, new DateTime(2025, 5, 10), bank, rev, 700m, fy);
         // FY2026（2026-04 ~ 2027-03）：收入 500（2026年5月）——本财年
         await PostManual(db, new DateTime(2026, 5, 10), bank, rev, 500m, fy);
-        var jun26 = await Periods(db, fy).EnsureOpenAsync(new DateTime(2026, 6, 1));   // FiscalYear=2026, PeriodNo=3
+        var jun26 = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), fiscalYearStart: fy);   // FiscalYear=2026, PeriodNo=3
 
         var bs = await new BalanceSheetService(db, new TrialBalanceService(db)).BuildAsync(jun26.Id);
 

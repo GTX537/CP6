@@ -1,6 +1,6 @@
 import http from '../http'
 import type {
-  ApiResp, GlAccount, JournalEntry, FiscalPeriod, TrialBalance,
+  ApiResp, GlAccount, JournalEntry, FiscalPeriod, FiscalPeriodAction, FiscalPeriodResult, TrialBalance,
   ApInvoice, Payment, SettlementApply, ApAgingRow, ApReconcileResult,
   BankAccount, TaxCode,
   ArInvoice, Receipt, ArAgingRow, ArReconcileResult, CreditCheckResult, FinCreditMemoRequest,
@@ -201,17 +201,26 @@ export const costApi = {
 }
 
 /** 会计期间 / 月结 /api/fin/period */
+const periodLocalErrors = { handleErrorLocally: true, headers: {} }
 export const periodApi = {
-  list(year?: number) {
-    return http.get<any, ApiResp<FiscalPeriod[]>>('/fin/period', { params: { year } })
+  list(year?: number, handleErrorLocally = false) {
+    const config = { params: { year }, handleErrorLocally }
+    return http.get<any, ApiResp<FiscalPeriod[]>>('/fin/period', config)
   },
   preCloseCheck(id: string) {
-    return http.get<any, ApiResp<unknown>>(`/fin/period/${id}/pre-close-check`)
+    return http.get<any, ApiResp<unknown>>(`/fin/period/${id}/pre-close-check`, periodLocalErrors)
   },
   close(id: string) {
     return http.post<any, ApiResp<unknown>>(`/fin/period/${id}/close`)
   },
   reopen(id: string) {
     return http.post<any, ApiResp<unknown>>(`/fin/period/${id}/reopen`)
+  },
+  operate(id: string, action: FiscalPeriodAction, commandId: string) {
+    const config = { ...periodLocalErrors, headers: { 'Idempotency-Key': commandId } }
+    return http.post<any, ApiResp<FiscalPeriodResult>>(`/fin/period/${id}/${action}`, undefined, config)
+  },
+  original(id: string, commandId: string) {
+    return http.get<any, ApiResp<FiscalPeriodResult>>(`/fin/period/${id}/operations/${commandId}`, periodLocalErrors)
   },
 }

@@ -12,7 +12,6 @@ public partial class BankReconService : IBankReconService
 {
     private readonly CP6Context _db;
     private readonly IJournalEntryService _journal;    // used by C-2 AutoMatch
-    private readonly IFiscalPeriodService _period;     // used by C-2 AutoMatch
     private readonly ILogger<BankReconService>? _logger;
     private readonly IamAdministrationV1? _authority;
     private const int DefaultWindowDays = 90;
@@ -23,7 +22,7 @@ public partial class BankReconService : IBankReconService
 
     public BankReconService(CP6Context db, IJournalEntryService journal, IFiscalPeriodService period,
         ILogger<BankReconService>? logger = null, IamAdministrationV1? authority = null)
-    { _db = db; _journal = journal; _period = period; _logger = logger; _authority = authority; }
+    { _db = db; _journal = journal; _logger = logger; _authority = authority; }
 
     public async Task<List<BankCandidateLine>> GetCandidatesAsync(Guid statementId, Guid statementLineId, bool widen)
     {
@@ -231,7 +230,10 @@ public partial class BankReconService : IBankReconService
 
     // ── C-3: ManualMatchAsync + UnmatchAsync ──
 
-    public async Task<FinResult> ManualMatchAsync(ManualMatchRequest req, byte[]? stmtLineRowVersion, string? user)
+    public Task<FinResult> ManualMatchAsync(ManualMatchRequest req, byte[]? stmtLineRowVersion, string? user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ManualMatchCoreAsync(req, stmtLineRowVersion, user));
+
+    private async Task<FinResult> ManualMatchCoreAsync(ManualMatchRequest req, byte[]? stmtLineRowVersion, string? user)
     {
         var stmt = await _db.BankStatements.FirstOrDefaultAsync(x => x.Id == req.StatementId);
         if (stmt == null) return FinResult.Fail("E-A4-MATCH-004");
@@ -282,6 +284,7 @@ public partial class BankReconService : IBankReconService
         }
         var stmtSum = lines.Sum(l => l.SignedAmount);
         if (stmtSum != bookSum) return FinResult.Fail("E-A4-MATCH-001");
+        if (!await CanWriteStatementAsync(stmt)) return FinResult.Fail("E-A4-RECON-002");
 
         // RowVersion 乐观并发（前端带其中一条流水行版本）
         if (stmtLineRowVersion != null)
@@ -295,12 +298,16 @@ public partial class BankReconService : IBankReconService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> UnmatchAsync(Guid groupId, string? user)
+    public Task<FinResult> UnmatchAsync(Guid groupId, string? user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => UnmatchCoreAsync(groupId, user));
+
+    private async Task<FinResult> UnmatchCoreAsync(Guid groupId, string? user)
     {
         var match = await _db.BankReconMatches.FirstOrDefaultAsync(x => x.Id == groupId);
         if (match == null) return FinResult.Fail("E-A4-MATCH-004");
         var stmt = await _db.BankStatements.FirstAsync(x => x.Id == match.StatementId);
         if (stmt.Status != BankStatementStatus.Open) return FinResult.Fail("E-A4-STATEMENT-LOCKED");
+        if (!await CanWriteStatementAsync(stmt)) return FinResult.Fail("E-A4-RECON-002");
 
         var lines = await _db.BankStatementLines.Where(x => x.MatchGroupId == groupId).ToListAsync();
         foreach (var l in lines)
@@ -374,7 +381,10 @@ public partial class BankReconService : IBankReconService
     private async Task<BankOnlyLineResult> PostBankOnlyVoucherAsync(BankStatement stmt, BankAccount acct,
         BankStatementLine line, Guid cAcc, string? partnerId, string? user, string sourceDocNo, CancellationToken ct)
     {
-        await _period.EnsureOpenAsync(line.TxnDate, user);
+        // 会话期和流水入账期可不同，两者按共同顺序持门到本行的提交。
+        var periods = await FiscalPeriodWriteGateV1.ForDateAndIdAsync(_db, line.TxnDate, stmt.FiscalPeriodId);
+        var statementPeriod = periods.SingleOrDefault(period => period.Id == stmt.FiscalPeriodId);
+        if (!FiscalPeriodWriteGateV1.Check(statementPeriod).Ok) return BankVoucherFailed(line.Id, "E-A4-RECON-002");
         // 凭证方向：Withdrawal 借对方/贷银行；Deposit 借银行/贷对方
         var bankLine = new JournalLine { AccountId = acct.GlAccountId, PartnerId = null };
         var counterLine = new JournalLine { AccountId = cAcc, PartnerId = partnerId };
@@ -411,11 +421,15 @@ public partial class BankReconService : IBankReconService
         return new() { LineId = line.Id, Ok = true, JournalEntryId = entry.Id };
     }
 
-    public async Task<FinResult> MarkPendingAsync(Guid statementId, List<Guid> lineIds, BankLineCategory category, byte[]? rowVersion, string? user)
+    public Task<FinResult> MarkPendingAsync(Guid statementId, List<Guid> lineIds, BankLineCategory category, byte[]? rowVersion, string? user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => MarkPendingCoreAsync(statementId, lineIds, category, rowVersion, user));
+
+    private async Task<FinResult> MarkPendingCoreAsync(Guid statementId, List<Guid> lineIds, BankLineCategory category, byte[]? rowVersion, string? user)
     {
         var stmt = await _db.BankStatements.AsNoTracking().FirstOrDefaultAsync(x => x.Id == statementId);
         if (stmt == null) return FinResult.Fail("E-A4-MATCH-004");
         if (stmt.Status != BankStatementStatus.Open) return FinResult.Fail("E-A4-STATEMENT-LOCKED");
+        if (!await CanWriteStatementAsync(stmt)) return FinResult.Fail("E-A4-RECON-002");
 
         var lines = await _db.BankStatementLines.Where(x => lineIds.Contains(x.Id) && x.StatementId == statementId).ToListAsync();
         if (lines.Count != lineIds.Count) return FinResult.Fail("E-A4-MATCH-004");
@@ -495,7 +509,10 @@ public partial class BankReconService : IBankReconService
         return dto;
     }
 
-    public async Task<FinResult> LockAsync(Guid statementId, string? user)
+    public Task<FinResult> LockAsync(Guid statementId, string? user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => LockCoreAsync(statementId, user));
+
+    private async Task<FinResult> LockCoreAsync(Guid statementId, string? user)
     {
         var stmt = await _db.BankStatements.FirstOrDefaultAsync(x => x.Id == statementId);
         if (stmt == null) return FinResult.Fail("E-A4-MATCH-004");
@@ -528,7 +545,7 @@ public partial class BankReconService : IBankReconService
             if (g.StmtSignedSum != bookSum) return FinResult.Fail("E-A4-RECON-001", g.Id);
         }
         // 5. 所属 FiscalPeriod 仍 Open
-        if (!await _period.IsOpenAsync(stmt.FiscalPeriodId)) return FinResult.Fail("E-A4-RECON-002");
+        if (!await CanWriteStatementAsync(stmt)) return FinResult.Fail("E-A4-RECON-002");
 
         // ── 写快照（§2.1/§7.1）──
         var now = DateTime.Now;
@@ -544,13 +561,16 @@ public partial class BankReconService : IBankReconService
         return FinResult.Pass();
     }
 
-    public async Task<FinResult> UnlockAsync(Guid statementId, string reason, string? user)
+    public Task<FinResult> UnlockAsync(Guid statementId, string reason, string? user) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => UnlockCoreAsync(statementId, reason, user));
+
+    private async Task<FinResult> UnlockCoreAsync(Guid statementId, string reason, string? user)
     {
         if (string.IsNullOrWhiteSpace(reason)) return FinResult.Fail("E-A4-RECON-003");   // 解锁原因必填
         var stmt = await _db.BankStatements.FirstOrDefaultAsync(x => x.Id == statementId);
         if (stmt == null) return FinResult.Fail("E-A4-MATCH-004");
         if (stmt.Status != BankStatementStatus.Locked) return FinResult.Pass();
-        if (!await _period.IsOpenAsync(stmt.FiscalPeriodId)) return FinResult.Fail("E-A4-RECON-002");   // 已结账禁
+        if (!await CanWriteStatementAsync(stmt)) return FinResult.Fail("E-A4-RECON-002");
 
         var now = DateTime.Now;
         stmt.Status = BankStatementStatus.Open;
@@ -559,4 +579,7 @@ public partial class BankReconService : IBankReconService
         await _db.SaveChangesAsync();
         return FinResult.Pass();
     }
+
+    private async Task<bool> CanWriteStatementAsync(BankStatement statement) =>
+        FiscalPeriodWriteGateV1.Check(await FiscalPeriodWriteGateV1.ForIdAsync(_db, statement.FiscalPeriodId)).Ok;
 }

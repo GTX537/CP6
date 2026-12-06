@@ -20,7 +20,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.OrderDetails.Where(x => x.WebOrderDetailNo == 2)
             .ExecuteUpdateAsync(update => update.SetProperty(x => x.IndividualUnitPrice, 12.3456m));
         var shipment = await AllocateFulfilment(h);
-        await SeedAr(h, "invoice-create");
+        await SeedAr(h, "invoice-create", approvedAccountingDate: DateTime.Today);
         await using var host = await StartW620Api(h);
         var cookies = await Login(host, h);
         using var shipped = await host.Send(OperationsRequest(cookies, HttpMethod.Post,
@@ -59,7 +59,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (bound)
             await h.Db.OrderDetails.Where(x => x.WebOrderDetailNo == 2)
                 .ExecuteUpdateAsync(update => update.SetProperty(x => x.IsDeleted, true));
-        await SeedAr(h, "invoice-create");
+        await SeedAr(h, "invoice-create", approvedAccountingDate: DateTime.Today);
         await using var host = await StartW620Api(h);
         var cookies = await Login(host, h);
         await using var observer = new NpgsqlConnection(h.Db.Database.GetConnectionString());
@@ -81,7 +81,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var shipment = await AllocateFulfilment(h, onlyLastLine: true);
-        await SeedAr(h, "invoice-create");
+        await SeedAr(h, "invoice-create", approvedAccountingDate: DateTime.Today);
         if (operation == "erp-cancel") await GrantLegacyAuthorityAction(h, "erp-order", "cancel");
         await using var host = await StartW620Api(h);
         var cookies = await Login(host, h);
@@ -171,7 +171,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var shipment = await AllocateFulfilment(h, onlyLastLine: true);
-        await SeedAr(h, "invoice-create");
+        await SeedAr(h, "invoice-create", approvedAccountingDate: DateTime.Today);
         await h.Db.PostingRules.Where(r => r.EventType == "AR.Revenue")
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.IsActive, false));
         await using var host = await StartW620Api(h);
@@ -215,7 +215,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var shipment = await AllocateFulfilment(h, onlyLastLine: true);
-        await SeedAr(h, "invoice-create");
+        await SeedAr(h, "invoice-create", approvedAccountingDate: DateTime.Today);
         await using var host = await StartW620Api(h);
         var cookies = await Login(host, h);
         var connection = h.Db.Database.GetConnectionString();
@@ -264,7 +264,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         var shipment = await AllocateFulfilment(h, onlyLastLine: true);
-        await SeedAr(h, "invoice-create");
+        await SeedAr(h, "invoice-create", approvedAccountingDate: DateTime.Today);
         var connection = new NpgsqlConnectionStringBuilder(h.Db.Database.GetConnectionString()) { SslMode = SslMode.Disable };
         await using var observer = new NpgsqlConnection(connection.ConnectionString);
         await observer.OpenAsync();

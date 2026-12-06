@@ -90,7 +90,7 @@ public class BankStatementImportTests
     private static async Task<(BankStatementService svc, Guid stmtId, Guid profId)> Seed(CP6.Core.EFDbContext.CP6Context db)
     {
         var svc = new BankStatementService(db, new FiscalPeriodService(db, 1), new FinSequenceService(db), new BankStatementImporter());
-        var period = await new FiscalPeriodService(db, 1).EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var acct = new BankAccount { Id = Guid.NewGuid(), Code = "B1", Name = "工行", GlAccountId = Guid.NewGuid(), IsActive = true };
         db.BankAccounts.Add(acct); await db.SaveChangesAsync();
         var prof = new BankImportProfile { Id = Guid.NewGuid(), Name = "CSV", FileFormat = BankFileFormat.Csv,

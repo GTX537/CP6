@@ -18,6 +18,7 @@ public class TrialBalanceServiceTests
     /// <summary>过账一张 应收账款 借 / 主营业务收入 贷 的凭证。</summary>
     private static async Task PostArRevenue(CP6Context db, DateTime date, Guid ar, Guid rev, decimal amount)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, date);
         var svc = Jes(db);
         var e = new JournalEntry
         {
@@ -83,7 +84,7 @@ public class TrialBalanceServiceTests
     public async Task TrialBalance_EmptyPeriod_IsBalanced()
     {
         using var db = NewDb();
-        var june = await new FiscalPeriodService(db, 1).EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var tb = await new TrialBalanceService(db).BuildAsync(june.Id);
         Assert.Empty(tb.Rows);
         Assert.True(tb.IsBalanced);                // 0 == 0

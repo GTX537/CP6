@@ -341,4 +341,15 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/master/drafts-v1/operations/{id:guid}/close"),
         ("POST", "/api/wms/master/drafts-v1/warehouses"),
     ];
+    internal static readonly HashSet<HttpIdentity> FinPeriodReads =
+    [
+        ("GET", "/api/fin/period"),
+        ("GET", "/api/fin/period/{id:guid}"),
+        ("GET", "/api/fin/period/{id:guid}/operations/{operationId:guid}"),
+    ];
+
+    internal static readonly Dictionary<string, (string Menu, string Action)> FinPeriodActionReads = new()
+    {
+        ["/api/fin/period/{id}/pre-close-check"] = ("fin-period", "close"),
+    };
 }

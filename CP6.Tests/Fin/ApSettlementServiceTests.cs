@@ -31,6 +31,7 @@ public class ApSettlementServiceTests
 
     private static async Task<Kit> SetupAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, Biz);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);

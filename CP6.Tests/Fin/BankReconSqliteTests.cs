@@ -11,7 +11,7 @@ public partial class BankReconSqliteTests
     {
         var db = TestHelper.CreateInMemoryContext();
         var periodSvc = new FiscalPeriodService(db, 1);
-        var period = await periodSvc.EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl = Guid.NewGuid(); var other = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = bankGl, Code = "1002", Name = "银行", IsLeaf = true, IsActive = true });
         db.GlAccounts.Add(new GlAccount { Id = other, Code = "6603", Name = "费用", IsLeaf = true, IsActive = true });
@@ -32,6 +32,7 @@ public partial class BankReconSqliteTests
     {
         // Arrange: two GL accounts with NO BankAccount mapping
         var db = TestHelper.CreateInMemoryContext();
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var periodSvc = new FiscalPeriodService(db, 1);
         var debitId = Guid.NewGuid(); var creditId = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = debitId, Code = "1122", Name = "应收账款", IsLeaf = true, IsActive = true });
@@ -58,7 +59,7 @@ public partial class BankReconSqliteTests
         // Arrange: bank GL + bank account + OPEN (not Locked) statement
         var db = TestHelper.CreateInMemoryContext();
         var periodSvc = new FiscalPeriodService(db, 1);
-        var period = await periodSvc.EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl = Guid.NewGuid(); var other = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = bankGl, Code = "1002", Name = "银行", IsLeaf = true, IsActive = true });
         db.GlAccounts.Add(new GlAccount { Id = other, Code = "6603", Name = "费用", IsLeaf = true, IsActive = true });
@@ -83,7 +84,7 @@ public partial class BankReconSqliteTests
     {
         var db = TestHelper.CreateInMemoryContext();
         var periodSvc = new FiscalPeriodService(db, 1);
-        var period = await periodSvc.EnsureOpenAsync(new DateTime(2026, 6, 1), "admin");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), creator: "admin");
         var bankGl = Guid.NewGuid();
         db.GlAccounts.Add(new GlAccount { Id = bankGl, Code = "1002", Name = "银行", IsLeaf = true, IsActive = true });
         var acct = new BankAccount { Id = Guid.NewGuid(), Code = "B1", Name = "工行", GlAccountId = bankGl, IsActive = true };

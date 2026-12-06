@@ -32,11 +32,12 @@ public class FiscalPeriodServiceTests
     }
 
     [Fact]
-    public async Task EnsureOpen_CreatesPeriod_WithCorrectBoundsAndFiscal()
+    public async Task EnsureOpen_UsesApprovedPeriod_WithCorrectBoundsAndFiscal()
     {
         using var db = NewDb();
         var svc = new FiscalPeriodService(db, fiscalYearStartMonth: 4);
 
+        var approved = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), fiscalYearStart: 4);
         var p = await svc.EnsureOpenAsync(new DateTime(2026, 6, 15), "u1");
 
         Assert.Equal(2026, p.Year);
@@ -46,6 +47,7 @@ public class FiscalPeriodServiceTests
         Assert.Equal(new DateTime(2026, 6, 1), p.PeriodStart);
         Assert.Equal(new DateTime(2026, 6, 30), p.PeriodEnd);
         Assert.Equal(PeriodStatus.Open, p.Status);
+        Assert.Equal(approved.Id, p.Id);
     }
 
     [Fact]
@@ -53,6 +55,7 @@ public class FiscalPeriodServiceTests
     {
         using var db = NewDb();
         var svc = new FiscalPeriodService(db, 1);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
         var p1 = await svc.EnsureOpenAsync(new DateTime(2026, 6, 10));
         var p2 = await svc.EnsureOpenAsync(new DateTime(2026, 6, 25));   // 同月
         Assert.Equal(p1.Id, p2.Id);
@@ -64,9 +67,27 @@ public class FiscalPeriodServiceTests
     {
         using var db = NewDb();
         var svc = new FiscalPeriodService(db, 1);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2027, 1, 1));
         var p = await svc.EnsureOpenAsync(2026, 13);            // 13月 → 2027-01
         Assert.Equal(2027, p.Year);
         Assert.Equal(1, p.Month);
+    }
+
+    [Fact]
+    public async Task WP1108_EnsureOpen_BothOverloadsReject_MissingAndLockedPeriods()
+    {
+        using var db = NewDb();
+        var svc = new FiscalPeriodService(db, 1);
+        var absentByDate = await Assert.ThrowsAsync<FiscalPeriodWriteRejectedException>(() => svc.EnsureOpenAsync(new DateTime(2026, 6, 10)));
+        var absentByMonth = await Assert.ThrowsAsync<FiscalPeriodWriteRejectedException>(() => svc.EnsureOpenAsync(2026, 6));
+        Assert.Equal("CALENDAR_GAP", absentByDate.Result.Code);
+        Assert.Equal(absentByDate.Result.Code, absentByMonth.Result.Code);
+        Assert.Empty(await db.FiscalPeriods.ToListAsync());
+
+        var approved = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1), status: PeriodStatus.Closed);
+        var locked = await Assert.ThrowsAsync<FiscalPeriodWriteRejectedException>(() => svc.EnsureOpenAsync(2026, 6));
+        Assert.Equal("E-FIN-112", locked.Result.Code);
+        Assert.Equal(PeriodStatus.Closed, approved.Status);
     }
 
     [Fact]
@@ -74,8 +95,8 @@ public class FiscalPeriodServiceTests
     {
         using var db = NewDb();
         var svc = new FiscalPeriodService(db, 1);
-        var may = await svc.EnsureOpenAsync(new DateTime(2026, 5, 1));
-        var jun = await svc.EnsureOpenAsync(new DateTime(2026, 6, 1));
+        var may = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1));
+        var jun = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
 
         Assert.True(await svc.IsOpenAsync(jun.Id));
         var prev = await svc.PreviousAsync(jun.Id);

@@ -36,7 +36,11 @@ public class FxRevaluationServiceTests
     }
 
     private static async Task<Guid> JuneAsync(CP6Context db)
-        => (await Periods(db).EnsureOpenAsync(new DateTime(2026, 6, 1))).Id;
+    {
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1), status: PeriodStatus.Closed);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 7, 1));
+        return (await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1))).Id;
+    }
 
     private static void AddApInvoice(CP6Context db, decimal gross, decimal settled, decimal rate, string? ccy,
         bool creditMemo = false, ApInvoiceStatus status = ApInvoiceStatus.Posted)
@@ -187,6 +191,24 @@ public class FxRevaluationServiceTests
         var reval = await db.JournalEntries.Include(e => e.Lines).FirstAsync(e => e.SourceDocNo == "FXREVAL-202606");
         Assert.Equal(2000m, reval.Lines.Single(l => l.AccountId == apId).Credit);    // 红字反向
         Assert.Equal(2000m, reval.Lines.Single(l => l.AccountId == lossId).Debit);
+    }
+
+    [Fact]
+    public async Task WP1108_CloseWithFxMirror_MissingNextPeriod_BlocksWithoutInserting()
+    {
+        using var db = NewDb();
+        await SeedCoaAsync(db);
+        await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 5, 1), status: PeriodStatus.Closed);
+        var june = await SimulatedFiscalCalendar.PrepareAsync(db, new DateTime(2026, 6, 1));
+        SeedRate(db, "USD", 6.6m);
+        AddApInvoice(db, gross: 5000m, settled: 0m, rate: 7.0m, ccy: "USD");
+
+        var close = new PeriodCloseService(db, Periods(db), new TrialBalanceService(db), Reval(db));
+        Assert.Equal("NEXT_PERIOD_UNPROVEN", (await close.PreCloseCheckAsync(june.Id)).Code);
+        Assert.Equal("NEXT_PERIOD_UNPROVEN", (await close.CloseAsync(june.Id, "boss")).Code);
+        Assert.Equal(PeriodStatus.Open, june.Status);
+        Assert.Empty(await db.JournalEntries.ToListAsync());
+        Assert.False(await db.FiscalPeriods.AnyAsync(period => period.Month == 7));
     }
 
     [Fact]

@@ -8,6 +8,8 @@ using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
+using CP6.Tests.Fin;
+
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
@@ -27,7 +29,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             PoNo = po.PoNo, LineNo = 1, ConsignItemId = "W639-CONSIGNED",
             ConsignQty = 1.25m, ConsignUnitCost = 4.55m, IssuedQty = 1.25m, WmsIssueNo = "W639-SIMULATED-ISSUE",
         });
-        var period = await new FiscalPeriodService(h.Db, 1).EnsureOpenAsync(DateTime.Today, "fixture");
+        var period = await SimulatedFiscalCalendar.PrepareAsync(h.Db, DateTime.Today);
         await h.Db.SaveChangesAsync();
         var fg = await h.Db.GlAccounts.AsNoTracking().Where(row => row.Role == "FG").Select(row => row.Id).SingleAsync();
         await GrantLegacyAuthorityAction(h, "pur-subcontract", "cost");

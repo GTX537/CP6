@@ -32,6 +32,7 @@ public partial class BankReconService
                 var statement = await ReadStatement(token);
                 var failure = StatementFailure(statement);
                 if (failure != null) return failure;
+                if (!await CanWriteStatementAsync(statement!)) return FinResult.Fail("E-A4-RECON-002");
 
                 var line = await Unmatched().SingleOrDefaultAsync(l => l.Id == lineId, token);
                 if (line == null) return null;
@@ -52,6 +53,7 @@ public partial class BankReconService
                 var statement = await ReadStatement(token);
                 var failure = StatementFailure(statement);
                 if (failure != null) return failure;
+                if (!await CanWriteStatementAsync(statement!)) return FinResult.Fail("E-A4-RECON-002");
 
                 var candidates = await LoadCandidateRowsAsync(statement!, DefaultWindowDays, token, candidateId: candidateId);
                 var candidate = candidates.SingleOrDefault();
