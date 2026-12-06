@@ -1,7 +1,6 @@
 using CP6.Core.Auth;
 using CP6.Core.Services.Plan;
 using CP6.Entity.DomainModels.Plan;
-using CP6.WebApi.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -16,9 +15,8 @@ public class ItemPlanningPolicyController : ControllerBase
     private readonly IItemPlanningPolicyService _svc;
     public ItemPlanningPolicyController(IItemPlanningPolicyService svc) => _svc = svc;
 
-    private string? CurrentUser => User?.Identity?.Name;
     private IActionResult Ok2(object? data = null) => Ok(new { code = 0, message = "OK", data });
-    private IActionResult Err(InvalidOperationException e) => BadRequest(new { code = 400, message = e.Message });
+    private IActionResult Retired() => StatusCode(410, new { code = 410, message = "PLAN_POLICY_WRITER_RETIRED" });
 
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] string? keyword)
@@ -26,23 +24,16 @@ public class ItemPlanningPolicyController : ControllerBase
 
     [HttpGet("{itemCd}")]
     public async Task<IActionResult> Get(string itemCd)
-        => Ok2(await _svc.GetPolicyAsync(itemCd));
+    {
+        var policy = await _svc.GetPolicyAsync(itemCd);
+        return policy.IsDefault ? NotFound(new { code = 404, message = "PLAN_POLICY_NOT_FOUND" }) : Ok2(policy);
+    }
 
     [HttpPost]
     [RequirePermission("plan-item-policy", "add")]
-    [CurrentWriteAuthority]
-    public async Task<IActionResult> Upsert([FromBody] Plan_ItemPlanningPolicy dto)
-    {
-        try { await _svc.UpsertAsync(dto, CurrentUser); return Ok2(); }
-        catch (InvalidOperationException e) { return Err(e); }
-    }
+    public Task<IActionResult> Upsert([FromBody] Plan_ItemPlanningPolicy dto) => Task.FromResult(Retired());
 
     [HttpDelete("{itemCd}")]
     [RequirePermission("plan-item-policy", "delete")]
-    [CurrentWriteAuthority]
-    public async Task<IActionResult> Delete(string itemCd)
-    {
-        try { await _svc.DeleteAsync(itemCd, CurrentUser); return Ok2(); }
-        catch (InvalidOperationException e) { return Err(e); }
-    }
+    public Task<IActionResult> Delete(string itemCd) => Task.FromResult(Retired());
 }

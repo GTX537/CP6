@@ -1031,6 +1031,8 @@ CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Erp.EstimateS
 CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Erp.EstimateSheetPriceOwnerV2.Resource,
     new CP6.Core.Services.Sys.FieldRegistry.Field("Amount", "材料金额"),
     new CP6.Core.Services.Sys.FieldRegistry.Field("UnitPrice", "材料单价"));
+CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Plan.ItemPlanningPolicyOwnerV1.Resource, "品目计划策略", [5], 5);
+CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Plan.ItemPlanningPolicyOwnerV1.Resource, CP6.Core.Services.Plan.ItemPlanningPolicyOwnerV1.Fields);
 CP6.Core.Services.Sys.AuthorizationCatalogV1.Seal();
 
 // 共享用量内核（見積与 MRP 共消费，spec §4）
@@ -1038,6 +1040,7 @@ builder.Services.AddScoped<CP6.Core.Services.Common.IMaterialUsageCalculator, CP
 
 // 计划中台（Plan）P1 MRP 净需求地基
 builder.Services.AddScoped<CP6.Core.Services.Plan.IItemPlanningPolicyService, CP6.Core.Services.Plan.ItemPlanningPolicyService>();
+builder.Services.AddScoped<CP6.Core.Services.Plan.ItemPlanningPolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Plan.ILowLevelCodeService, CP6.Core.Services.Plan.LowLevelCodeService>();
 builder.Services.AddScoped<CP6.Core.Services.Plan.ISupplyService, CP6.Core.Services.Plan.SupplyService>();
 builder.Services.AddScoped<CP6.Core.Services.Plan.IMrpEngine, CP6.Core.Services.Plan.MrpEngine>();
@@ -2649,7 +2652,7 @@ using (var scope = app.Services.CreateScope())
     CP6.WebApi.Seed.PurPermissionSeed.EnsureSeeded(db);
     CP6.WebApi.Seed.PurPermissionSeed.EnsureRfqRevisionActions(db);
 
-    // 逐租户播 Plan/Pub 全 11 权限键（plan-mrp ×4 / plan-item-policy ×2 / pub-codegen ×2[含 view] / pub-seq ×3）+ 授 admin(RoleId=1)。
+    // 逐租户登记 Plan/Pub 动作并授权管理员角色，含独立的计划策略冻结动作。
     // 真相源 docs/seeds/planpub-permission-keys.md §六 次硬前置②；须置于 Plan 菜单 + 731/732 MenuKey 之后（RoleAction 挂锚定 MenuId 731/732/113/112，Pub 112/113 :1008 全局回填已就位）。Attachment 三端点组件豁免不入种子。
     CP6.WebApi.Seed.PlanPubPermissionSeed.EnsureSeeded(db);
 
