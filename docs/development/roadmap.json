@@ -164179,7 +164179,7 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP04-07",
+            "owner_task_id": "WP04-08",
             "source_cases": [
               "AC-P15",
               "AC-P19",
@@ -164191,7 +164191,7 @@
               "AC-P27"
             ],
             "revision_cases": [],
-            "gap": "完整 EST 草稿编辑、复制、材料与数量档、显式假设及重新取得来源证据由 WP04-07 交付；本卡仅有板纸采用所需草稿事实和 Main 消费入口。"
+            "gap": "WP04-07 已交付完整 EST 草稿编辑与修订、PAPER／GENERAL 固定 model、材料位置与数量档、显式 RATE／FACTOR 假设、Owner 来源绑定与 Main Claim、复制重绑及旧签署 coverage 待重新取得；卡级用例与两轮复核见 docs/development/evidence/WP04-07/DELIVERY.md。剩余 source_cases 由 WP04-08 在 CALC2 认可算法、实际材料量纲归一、完整实时来源闭包、精度与结果披露下进行目标级复测；正式封存 Version／Control／Usage 由 WP04-09 经 WP04-08 接续。跨域与真实提供者部分由其余缺口分别承担。"
           },
           {
             "owner_task_id": "WP14-03",
