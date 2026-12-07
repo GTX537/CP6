@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-05 信用政策和Credit到GL身份Registry](../development/evidence/WP11-05/DELIVERY.md)（DONE），核对时间 `2026-12-07T01:48:19.289242+00:00`。
+- [WP11-12 预算版本、复制分解与固定导入](../development/evidence/WP11-12/DELIVERY.md)（DONE），核对时间 `2026-12-07T02:43:52.954298+00:00`。
 
 ### 已关闭目标
 
