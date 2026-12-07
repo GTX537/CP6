@@ -267,3 +267,35 @@ Vue 红态 `frontend-red-vitest.json` 复现新强标签导致保存请求未发
 权限反射组的 TRX 为 `Completed`，32 项断言全通过。首次监听监测误将两天前启动的代理进程计入本轮，导致外层脚本中断。已用 `port-monitor-attribution.json` 复核进程创建时间及端口归属，修正本卡监测器并从未执行的权限种子组续跑。反射组保留首次 TRX。
 
 测试脚本显式设置 `DOTNET_ROOT`，在 55471–55479 范围内运行隔离 PostgreSQL 和真实 API。组执行前均保存方法预检。原复核中的动态 GL 浏览器用例因席位并行列为未跑。本轮范围排除 OrderPriceCorrection 慢用例和全量套件。编译停用构建服务器，本卡编译输出和隔离实例数据已清除，清理及端口证据见 `CLEANUP-DONE.json`。DEV-2 的任务分支及席位登记保留给总控复核。
+
+## 同 PR 台账与总控复核
+
+产品候选 `a47bf7eb60b768f166796b1da5056f2a93c25030`（树 `9a2044bc03fa2e66faa7aed3551f5667895eefd4`）与台账登记同在 [PR #1391](https://github.com/GTX537/CP6/pull/1391)。此处卡级 DONE 和台账中的 `remote_main_sha` 仅为待核包含的候选祖先；须待 PR 合并受保护的 main，且总控核实远端同时包含产品候选和台账提交后才生效。目标 ERP-ORD-01 保持开放，不能据此宣称原 AC、必需修订或真实下游已完成。
+
+| 顺序 | 裁定及原件 |
+| --- | --- |
+| 独立复核 FAIL | 候选 `1c443196e916d13c8ae656fb2b29e6b1be6dd9fe` 后端 401/4、前端 17/0；缺修订与撤权响应不同体、同事务重复订单根锁、强 ETag 未绑定订单 ID。原件 `D:/CP6-test-artifacts/WP04-14/coord-verify-20261207T034230Z/RECEIPT.md`。 |
+| 合并 R1 总控核对 PASS | 两侧路由与注册保留，Core 目录相对主线仅增本迁移对象。依据 `D:/CP6-test-artifacts/WP04-14/WP04-14-MERGE-R1-CARD-20261207.md`，裁定载于 `D:/CP6-test-artifacts/WP04-14/WP04-14-LEDGER-CARD-20261207.md`。六项 HTTP 因漏设 `DOTNET_ROOT` 宿主未启动，迁移清理超时；总控认定环境问题，R2 已设置该变量复跑相关 HTTP。 |
+| R2 与总控直接复核 PASS | 三项回归先红后绿；缺修订与撤权同体 404，已持久化指针损坏保留 503；事务局部登记根锁并与保存点回滚一致；强 ETag 为 `"ORD1:{orderId}:{base64url}"`。原件 `D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/RECEIPT.md`，依据 `D:/CP6-test-artifacts/WP04-14/WP04-14-REWORK-R2-CARD-20261207.md`，裁定载于台账派工卡。 |
+| PRE_EXISTING | 两项 `CALENDAR_GAP` 和 `Fm15_registered_receivable_freezes_output_tax_in_actual_invoice_and_replays_original` 的组内 `503 TECHNICAL_RETRY` 与基线 `ab9a5238` 同组同指纹；Fm15 单跑通过。`Order_cancel_serializes_duplicate_calls_and_fences_raw_child_writers` 在 R2 组内和单跑均通过。总控裁定原件为台账派工卡，对照见 `D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/comparison.json`。 |
+
+R2 受影响集首轮为 325/328，三项财务失败按上述裁定保留原始结果；迁移首轮与单独复跑各为 18/18 断言通过，但两次均在夹具清理超时，测试进程退出 1，不能将进程记为通过。销售草稿 14/14、前端 61/61、`vue-tsc` 通过、权限反射 32/32、种子 84/84；各组和未运行范围见 R2 原件。
+
+所属目标的 236 条原验收目录及 42 条必需运行修订在台账中仍为 NOT_RUN。下表按本报告「剩余出口」逐条登记本卡直接依赖边；WP04-16 是 WP04-15 之后的正式确认出口。其他目标范围未在本次台账卡中逐条审查，继续由既有目标覆盖卡核对。
+
+| 归属 | 本卡剩余出口 |
+| --- | --- |
+| WP04-12 | OD-R02-AC-004、007、059、113 的真实报价接受、来源行及 H07 额度。 |
+| WP04-15 → WP04-16 | OD-R02-AC-016、101 的实际候选、ATP 和承诺采纳，后继正式确认。 |
+| WP04-30 | 售后真实补发意图、原范围及稳定身份。 |
+| WP14-02 | CRM／授权外部源真实原键、规则与业务证据联验。 |
+| WP14-03 | ATP、确认、H10／H32 和 Planning 真实采用。 |
+| WP14-06 | 计价净额、财务政策、汇率与最终商业授权。 |
+| WP14-08 | 外部附件、供应技术／地点、撤权与未知结果恢复。 |
+| WP14-09 | 生产迁移、旧数据映射、跨库采用和 PrimaryWriter 演练。 |
+
+### 有效时间与迁移登记
+
+以每轮 `launch.ps1` 的最后写入 UTC 至同目录 `run.done` 所载完成 UTC 为口径，不计轮间等待、总控复核与台账工作：首轮 6,066.200 秒、合并 R1 1,855.035 秒、R2 4,537.453 秒，合计 **12,458.688 秒**，低于 M 卡预算 14,400 秒。原件依次为 `D:/CP6-test-artifacts/WP04-14/dispatch-20261207/`、`merge-r1-dispatch-20261207/` 和 `rework-r2-dispatch-20261207/`。45 项递归严格前置及余卡均 DONE，定向核对原件为 `D:/CP6-test-artifacts/WP04-14/ledger-session/strict-prerequisites.txt`。
+
+前滚迁移为 `20261207020000_SalesOrderDraftV1`；生成器同步更新 `IdentityDirectoryCoreCatalogV1.json`，相对主线仅增加本迁移对象。迁移验证为隔离环境，本次没有真实库迁移。
