@@ -36652,7 +36652,89 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "OPEN_GAPS",
+        "reviewed_at": "2026-12-07T06:52:35.719322+00:00",
+        "report": "docs/development/evidence/WP04-14/DELIVERY.md",
+        "original_cases_reviewed": 0,
+        "original_cases_passed": 0,
+        "original_cases_pending": 236,
+        "required_revision_cases": 42,
+        "required_revision_cases_passed": 0,
+        "review_method": "逐项核对本卡 DELIVERY 所列原 AC 范围和八条直接依赖出口；目标目录 236 条均为 NOT_RUN，42 条运行修订均为 NOT_RUN。本次未逐条审查其余目标原始断言，卡级证据不等同目标验收。",
+        "coverage_cards": [
+          "WP04-13",
+          "WP04-14",
+          "WP04-15",
+          "WP04-16",
+          "WP04-17",
+          "WP04-18",
+          "WP04-20",
+          "WP04-32",
+          "WP04-33",
+          "WP04-34",
+          "WP04-37"
+        ],
+        "classification": "BUSINESS",
+        "gaps": [
+          {
+            "owner_task_id": "WP04-12",
+            "gap": "OD-R02-AC-004、007、059、113 的真实报价接受版、来源行及 H07 额度同事务落草稿。"
+          },
+          {
+            "owner_task_id": "WP04-15",
+            "gap": "OD-R02-AC-016、101 以实际候选修订和稳定交期做 ATP 与承诺采纳，再由 WP04-16 核正式 Confirm。"
+          },
+          {
+            "owner_task_id": "WP14-03",
+            "gap": "真实 ATP、确认、H10/H32 与 Planning 绑定，联验稳定交期与历史范围。"
+          },
+          {
+            "owner_task_id": "WP14-06",
+            "gap": "计价净额、财务政策与最终商业授权全场景；含税折扣净额、汇率正式采用和金融实效待验。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "真实外部附件、供应技术及地点、异步撤权、跨 Owner 未知结果与原键恢复和专业许可。"
+          }
+        ],
+        "remaining_exits": [
+          {
+            "owner_task_id": "WP04-12",
+            "gap": "OD-R02-AC-004、007、059、113 的真实报价接受版、来源行及 H07 额度同事务落草稿。"
+          },
+          {
+            "owner_task_id": "WP04-15",
+            "gap": "OD-R02-AC-016、101 以实际候选修订和稳定交期做 ATP 与承诺采纳，再由 WP04-16 核正式 Confirm。"
+          },
+          {
+            "owner_task_id": "WP04-30",
+            "gap": "售后新草稿采用真实补发意图与原范围，验证独立稳定身份。"
+          },
+          {
+            "owner_task_id": "WP14-02",
+            "gap": "CRM 或授权外部源的真实原键、原系统规则及业务证据联验；来源授权缺证时阻 Confirm。"
+          },
+          {
+            "owner_task_id": "WP14-03",
+            "gap": "真实 ATP、确认、H10/H32 与 Planning 绑定，联验稳定交期与历史范围。"
+          },
+          {
+            "owner_task_id": "WP14-06",
+            "gap": "计价净额、财务政策与最终商业授权全场景；含税折扣净额、汇率正式采用和金融实效待验。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "真实外部附件、供应技术及地点、异步撤权、跨 Owner 未知结果与原键恢复和专业许可。"
+          },
+          {
+            "owner_task_id": "WP14-09",
+            "gap": "生产迁移、真实旧数据映射、跨库采用与 PrimaryWriter 演练；真实迁移须另获授权。"
+          }
+        ],
+        "remaining_scope": "其他未完成目标验收由既有目标覆盖卡和相关 WP14 闭环继续核对；本次不新增卡定义或变更其他目标。"
+      }
     },
     {
       "id": "ERP-FUL-01",
@@ -217092,20 +217174,189 @@
         "file:Main:CP6.WebApi/Controllers/Erp/OrderController.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP04.md",
       "card_anchor": "wp04-14",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp04-14",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-07T02:02:49.313365+00:00",
+        "baseline_sha": "ab9a5238354987049b4acd0fc6cb22eb9c04abc7",
+        "entry_evidence": "docs/development/evidence/WP04-14/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP04-14/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "默认 Draft、稳定行与交期、编辑版和有效版、精确原件及全批导入；九项直接前置与递归前置及余卡共 45 项 DONE。四项正反验收和原 AC 剩余出口见报告。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP04-14/DELIVERY.md",
+          "source_sha": "a47bf7eb60b768f166796b1da5056f2a93c25030",
+          "source_tree": "9a2044bc03fa2e66faa7aed3551f5667895eefd4",
+          "tested_tree": "43ab2e397af245e4c18d3fb6f122d1b6e947fa9f",
+          "original": "D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/RECEIPT.md",
+          "command": "登记首轮、合并 R1、R2 各自原执行与总控裁定，不把各轮计数相加。",
+          "environment": "Windows、.NET、隔离 PostgreSQL 及明确标记的模拟业务原件；未迁移真实业务库。",
+          "observed_at": "2026-12-07T06:52:35.719322+00:00",
+          "scope": "按总控裁定登记本卡验收证据；R2 销售草稿回归 14/14，前端 61/61。受影响集 325/328，三项财务失败裁定 PRE_EXISTING；迁移两轮断言均 18/18，但清理超时、进程退出 1，不能记为进程通过。未运行范围见报告。",
+          "result": "PASS",
+          "migration_original": {
+            "original": "D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/trx/candidate/migrations-postgres/tests.trx",
+            "migration_id": "20261207020000_SalesOrderDraftV1",
+            "source_path": "CP6.Persistence.PostgreSql/Migrations/Core/20261207020000_SalesOrderDraftV1.cs",
+            "scope": "隔离 PostgreSQL 前滚及原件/直接 ACL 断言；R2 首轮与复跑各 18/18 断言通过，清理超时退出 1。生成器更新 IdentityDirectoryCoreCatalogV1.json，相对主线仅增本迁移对象；未迁移真实库。"
+          },
+          "execution_rounds": [
+            {
+              "round": "首轮",
+              "result": "PASS",
+              "original": "D:/CP6-test-artifacts/WP04-14/exec-20261207T020000Z/RECEIPT.md",
+              "source_sha": "1c443196e916d13c8ae656fb2b29e6b1be6dd9fe",
+              "scope": "后端 251/0，前端 56/0；动态 HTTP 组因席位并行未运行。"
+            },
+            {
+              "round": "合并 R1",
+              "result": "INCOMPLETE",
+              "original": "D:/CP6-test-artifacts/WP04-14/merge-r1-20261207T034230Z/",
+              "scope": "合并 main@ca3936ab 并重生成 Core 目录。六项 HTTP 因漏设 DOTNET_ROOT 宿主未启动，迁移组清理超时；总控裁定环境问题，R2 设置 DOTNET_ROOT 复跑相关 HTTP。"
+            },
+            {
+              "round": "R2",
+              "result": "PARTIAL",
+              "original": "D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/RECEIPT.md",
+              "source_sha": "a47bf7eb60b768f166796b1da5056f2a93c25030",
+              "scope": "三项回归先红后绿；销售草稿 14/14、前端 61/61、vue-tsc 通过、权限反射 32/32、种子 84/84。受影响集 325/328，三项财务失败同基线指纹并由总控裁定 PRE_EXISTING；迁移断言 18/18 两次但清理退出 1。"
+            }
+          ]
+        },
+        {
+          "path": "docs/development/evidence/WP04-14/DELIVERY.md",
+          "source_sha": "a47bf7eb60b768f166796b1da5056f2a93c25030",
+          "source_tree": "9a2044bc03fa2e66faa7aed3551f5667895eefd4",
+          "original": "D:/CP6-test-artifacts/WP04-14/WP04-14-LEDGER-CARD-20261207.md",
+          "command": "登记独立复核 FAIL、合并 R1 核对 PASS、R2 总控直接复核 PASS 与 PRE_EXISTING 裁定。",
+          "environment": "独立复核使用隔离 PostgreSQL 与模拟原件；合并及 R2 为总控直接核对。",
+          "observed_at": "2026-12-07T06:52:35.719322+00:00",
+          "scope": "独立复核候选 401/4、前端 17/0，总体 FAIL；总控随后对 R1 合并与 R2 差异分别判 PASS，并裁定三项财务失败为 PRE_EXISTING。此时间为台账执行方核对派工卡时间。",
+          "result": "PASS",
+          "review_rounds": [
+            {
+              "round": "总控独立复核",
+              "result": "FAIL",
+              "original": "D:/CP6-test-artifacts/WP04-14/coord-verify-20261207T034230Z/RECEIPT.md",
+              "source_sha": "1c443196e916d13c8ae656fb2b29e6b1be6dd9fe",
+              "scope": "后端 401/4、前端 17/0；阻塞为缺修订与撤权响应不同体、同事务重复取订单根锁、强 ETag 未绑定订单 ID。"
+            },
+            {
+              "round": "合并 R1 总控核对",
+              "result": "PASS",
+              "original": "D:/CP6-test-artifacts/WP04-14/WP04-14-LEDGER-CARD-20261207.md",
+              "ruling": "D:/CP6-test-artifacts/WP04-14/WP04-14-MERGE-R1-CARD-20261207.md",
+              "scope": "路由与注册保留两侧；Core 目录相对主线仅增本迁移对象。"
+            },
+            {
+              "round": "R2 增量总控直接复核",
+              "result": "PASS",
+              "original": "D:/CP6-test-artifacts/WP04-14/WP04-14-LEDGER-CARD-20261207.md",
+              "ruling": "D:/CP6-test-artifacts/WP04-14/WP04-14-REWORK-R2-CARD-20261207.md",
+              "scope": "缺修订与撤权统一同体 404，持久化指针损坏保留 503；事务局部根锁登记与保存点回滚一致；ETag 绑定订单 ID。"
+            },
+            {
+              "round": "既有失败归因",
+              "result": "PRE_EXISTING",
+              "original": "D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/comparison.json",
+              "ruling": "D:/CP6-test-artifacts/WP04-14/WP04-14-LEDGER-CARD-20261207.md",
+              "scope": "两项 CALENDAR_GAP 与 Fm15 组内 TECHNICAL_RETRY 均与基线 ab9a5238 同组同指纹；Fm15 单跑通过。订单取消并发在 R2 组内及单跑均通过。"
+            }
+          ]
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP04-14/DELIVERY.md",
+        "source_sha": "a47bf7eb60b768f166796b1da5056f2a93c25030",
+        "remote_main_sha": "a47bf7eb60b768f166796b1da5056f2a93c25030",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1391",
+        "scope": "WP04-14 卡级销售草稿、稳定行交期与导入。remote_main_sha 暂存待核包含的产品候选祖先，并非已确认的远端 main 合并 SHA；#1391 合并受保护 main 且总控核实远端同时包含候选与台账提交后才生效。ERP-ORD-01 原 AC、修订及下游采用仍按报告剩余出口验收。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息",
         "WP05：产品/技术快照及证据文件精确读",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP04-14/DELIVERY.md",
+        "started_at": "2026-12-07T01:59:32.993168+00:00",
+        "official_started_at": "2026-12-07T02:02:49.313365+00:00",
+        "technical_verified_at": "2026-12-07T06:40:43.130062+00:00",
+        "verified_at": "2026-12-07T06:52:35.719322+00:00",
+        "verification_time_evidence": "台账执行方核对派工卡所载合并 R1、R2 总控直接复核及既有失败裁定的时间；不冒充总控复核发生时间。",
+        "effective_seconds": 12458.688,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP04-14/DELIVERY.md#有效时间与迁移登记",
+          "scope": "首轮、合并 R1、R2 各取 launch.ps1 最后写入 UTC 至 run.done 内容完成 UTC 相减；不计轮间等待、总控复核及本台账工作。"
+        },
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-22",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-16",
+          "WP08-16",
+          "WP09-11",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-02",
+          "WP11-03",
+          "WP11-04",
+          "WP11-09",
+          "WP11-10",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP04-14/ledger-session/strict-prerequisites.txt",
+        "new_product_execution": true
+      }
     },
     {
       "id": "WP04-15",
@@ -318938,7 +319189,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1044618.761,
+      "effective_seconds": 1057077.449,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -319059,7 +319310,8 @@
         "WP11-14",
         "WP11-62",
         "WP11-05",
-        "WP11-12"
+        "WP11-12",
+        "WP04-14"
       ],
       "closed_targets": [
         "OA-DEF-01",

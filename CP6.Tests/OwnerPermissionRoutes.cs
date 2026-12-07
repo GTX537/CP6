@@ -109,6 +109,16 @@ internal static class OwnerPermissionRoutes
         // UomTimeBasisController
         ("POST", "/api/uom-profiles/owner-v1/time-bases/commands"),
         ("POST", "/api/uom-profiles/owner-v1/time-bases/operations/{id:guid}/close"),
+        // SalesOrderDraftController
+        ("POST", "/api/main/v1/sales-orders"),
+        ("GET", "/api/main/v1/sales-orders/{orderId:guid}"),
+        ("GET", "/api/main/v1/sales-orders/{orderId:guid}/draft"),
+        ("POST", "/api/main/v1/sales-orders/{orderId:guid}/details/query"),
+        ("PUT", "/api/main/v1/sales-orders/{orderId:guid}/draft"),
+        ("POST", "/api/main/v1/sales-orders/{orderId:guid}/draft-cancellations"),
+        ("POST", "/api/main/v1/sales-orders/command-results/query"),
+        ("POST", "/api/main/v1/sales-orders/{orderId:guid}/draft/import-previews"),
+        ("POST", "/api/main/v1/sales-orders/{orderId:guid}/draft/import-confirmations"),
     ];
 
     internal static readonly HashSet<HttpIdentity> Mes =

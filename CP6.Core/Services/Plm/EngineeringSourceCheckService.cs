@@ -208,6 +208,14 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
     public Task<EngineeringCheckViewV1> ReadAsync(Guid id, CancellationToken ct = default)
         => Authority.ExecuteAsync(OperationsOwnerV1.EngineeringRevision, "query", false, async (a, t) =>
         { var store = new EngineeringSourceCheckStoreV1(db); await store.Fence(t); return await View(a, store, id, t); }, ct);
+
+    internal async Task<EngineeringCheckViewV1> ReadForSalesDraftAsync(OperationsAccessV1 root, Guid id, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
+        var store = new EngineeringSourceCheckStoreV1(db);
+        await store.Fence(ct);
+        return await View(access, store, id, ct);
+    }
     public Task<EngineeringCheckViewV1[]> HistoryAsync(Guid revision, int page = 1, CancellationToken ct = default, string? throughVersion = null)
     {
         long? cutoff = throughVersion == null ? null : Revision(throughVersion);

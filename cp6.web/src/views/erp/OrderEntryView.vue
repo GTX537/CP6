@@ -11,6 +11,9 @@
           <CpTag v-else-if="store.isNew" tone="info">{{ t('sales.status.autoNumber') }}</CpTag>
           <CpTag v-if="store.order.status === 9" tone="ok">{{ t('sales.status.transferred') }}</CpTag>
           <CpTag v-if="store.order.mcTransferFlg" tone="info">{{ t('mc連携') }}</CpTag>
+          <el-button v-if="permissions.has('erp-order:query')" size="small" @click="showSalesDraft = !showSalesDraft">
+            {{ draftText('title') }}
+          </el-button>
         </div>
         <div class="header-right">
           <el-radio-group v-model="opModel" size="small" :disabled="hasNoOrder">
@@ -34,6 +37,13 @@
         <el-step :title="isMobile ? 'Step 3' : t('sales.section.process') + '・' + t('sales.section.material')" :description="isMobile ? '' : 'Step 3'" />
       </el-steps>
     </el-card>
+
+    <SalesOrderDraftPanel
+      v-if="showSalesDraft && permissions.has('erp-order:query')"
+      :can-create="permissions.has('erp-order:add')"
+      :can-edit="permissions.has('erp-order:edit')"
+      :can-discard="permissions.has('erp-order:del')"
+    />
 
     <!-- 検索：手配NO で既存受注読込 -->
     <el-card shadow="never" class="search-card" v-if="!store.isNew">
@@ -94,6 +104,8 @@ import { orderApi, type OrderFxCommand } from '@/api/erp/order'
 import { fxBookKey, fxPublication, type OrderFxUseReceipt } from '@/api/fin/fxPublication'
 import { readOrderCreditPolicy, type CreditLimitMode } from '@/api/fin/creditPolicy'
 import { creditPolicyMessages } from './order/creditPolicyMessages'
+import { salesDraftMessages } from './order/salesDraftMessages'
+import SalesOrderDraftPanel from './order/SalesOrderDraftPanel.vue'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import Step1HeaderAndDetails from './order/Step1HeaderAndDetails.vue'
@@ -105,6 +117,8 @@ import CpTag from '@/components/base/CpTag.vue'
 
 const { t } = useI18n()
 const { t: creditText } = useI18n({ useScope: 'local', messages: creditPolicyMessages })
+const { t: draftText } = useI18n({ useScope: 'local', messages: salesDraftMessages, fallbackLocale: 'zh-CN' })
+const showSalesDraft = ref(false)
 const store = useOrderStore()
 store.ensureCurrentIdentity()
 const { isMobile } = useBreakpoint()

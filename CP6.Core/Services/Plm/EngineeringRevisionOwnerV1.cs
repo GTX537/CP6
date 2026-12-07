@@ -137,6 +137,17 @@ public sealed partial class EngineeringRevisionOwnerV1(CP6Context db, Operations
             return new EngineeringWorkingDiffV1(a.Reference, b.Reference, changes.ToArray());
         }, ct);
     }
+
+    internal async Task<EngineeringRevisionSnapshotV1> ReadForSalesDraftAsync(OperationsAccessV1 root, Guid id,
+        long version, CancellationToken ct)
+    {
+        var access = await root.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
+        var store = new EngineeringRevisionStoreV1(db);
+        await store.Fence(false, ct);
+        await access.RequireEngineeringRevision(id, ct);
+        var value = await Observe(access, await store.Read(id, version, ct), ct);
+        return await ObserveLineage(access, store, value, ct);
+    }
     private async Task<(string Code, EngineeringNumberAllocationV1 Allocation)> Allocate(CancellationToken ct)
     {
         var instant = DateTimeOffset.Now; string code;
