@@ -1,0 +1,133 @@
+# WP11-12 预算版本、复制分解与固定导入
+
+Main 线 DEV-1，执行人 CP6-EXEC。于 2026-12-06 23:39:58 UTC 领取，三小时停模线为 2026-12-07 02:39:58 UTC。固定远端基线 `fa9ba4094db147442ac9dd23c25921439601b696`，树 `d2ed55751f685113afe6e957d77b0f07da2cb4dc`。WP02-10（#1238）、WP02-13（#1241）及余卡 WP02-13b（#1248）、WP11-04（#1365）、WP11-08（#1382）在该远端树均为 DONE。互斥资源是 `Main:fin-bud-owner` 与原卡登记的五个文件，DEV-2 的 WP11-05 信用资源及端口与本卡无交集。
+
+依据 [WP11-12 原卡](../../task-plans/WP11.md#wp11-12)、[FIN-BUD-01](../../../design-handbook/modules/FIN-BUD-01.md)、有效 R1 及 finance-recovery 补充。原 AC 来自 FIN-BUD-01 R1 归档原文第 115–138 行，SHA-256 `4793a84b5a7d4d0e5361cf173a00f9032aa3e5806ed173ac12612be99a38e02f`，与 [commercial-finance](../../assessments/20261011/catalogs/commercial-finance.json#L65474) 的 24 条原件匹配。下文的本地执行结论使用隔离模拟业务原件，生产数据和远端采用有独立出口。
+
+## 实施不变量
+
+- 同一完整账套、日历、财年和 PNL 只有一个预算根。版号由根的持久计数分配。每次修改完整行与实际期间金额同事务推进版本头。写入使用版本绑定的 Base64 RV，历史读取使用修订号。行集不对外暴露中间状态。
+- 批准版的准确修订是只读来源。复制只建立新的草稿，审批、激活和制单人由目标端定义。上年实际只接受 GL 已提交的精确 cut 与完整来源，逐项映射，任何期间或维度不明均拒绝附着。
+- 固定模板预览按 SYS-FILE 原件、实际期间、当前专业主数据、版本头和当前主体核定。确认不携带任意行。重复桶、余数、旧行保留和一个完整结果在同一事务判断。
+- 普通读取、预览和原键查回共用当前读权。不可读和未知同体。冲突、撤权和结果未知不得越过原键或依赖头。
+- WP11-13 的独立激活和共同预算守门、WP11-17 的历史总账、WP11-48 的完整比较与实际原件发布及 WP14 系列的真实环境验收各自按依赖边推进。
+
+## 原 scope 与验收
+
+| 原要求 | 本卡路径及验证 |
+| --- | --- |
+| Root 上分配版本编号、完整行／期分解、批准版只复制为新 Draft | `BudgetDraftStoreV1.CreateVersion` 锁持久根计数，同一事务插入头和完整修订。`Revise` 用同一个头做 CAS。EVEN、SEASONAL、MANUAL 以真实期间身份、批准精度、舍入和 contra 政策计算并保存原输入。批准源快照保持原身份，目标拥有新版本、新行 ID 和本次 maker。 |
+| 上年同 Cut 实际、明确期间与 master 映射、完整附着 | `BudgetDraftOwnerV1.Actual.cs` 先保存已提交的完整 GL 证据，再校验同币、上一财年、全期间显式一对一、每源桶准确对应目标及总额。附着重核目标日历、政策和主数据头。缺权威来源返回 `BUDGET_ACTUAL_CUT_UNPROVEN`。 |
+| 固定导入、两种模式、整批与 Vue 确认 | `BudgetWorkbookV1` 复用固定 XLSX 被动解析器。预览持久化准确 SYS-FILE 引用与 SHA-256、文件状态、版本与依赖头、行内错误和前后金额。确认封闭 DTO，按原预览核定。UPSERT_EXACT 保留未列行，空或等价批返回 NO_CHANGE。Vue 展示全版合计和逐期差分。 |
+| 正例：不同桶用同旧 RV 只一成 | `WP1112_distinct_buckets_share_one_real_version_cas_and_history`，两个 PostgreSQL 连接分别拿同一头，只有一个修订提交，另一侧 412。 |
+| 正例：源快照保持不变，目标映射改变即失效 | `WP1112_an_approved_snapshot_creates_a_draft_and_command_recovery_survives_a_lost_reply`，`WP1112_prior_actual_needs_the_committed_cut_and_scope_and_retains_the_snapshot`。 |
+| 反例：未知维度不得归入 ALL，多个原桶不得合并 | 上年映射与固定导入用例覆盖 UNKNOWN、两来源同目标桶及文件重复桶。服务端对照完整源集并要求显式 ALL 才进入通配。 |
+| 反例：公式、宏、外链不执行，确认不重传任意 rows | `WP1112_workbook_rejects_formulas_macros_and_external_links` 与 `WP1112_confirm_accepts_only_original_preview_and_expected_head`，Vue 入口断言应用请求只有原键、预览 ID 和 RV。 |
+
+## API 与 Owner 采用
+
+- `/api/fin/budget/v1` 以 `X-Finance-Ledger` 选择服务端已登记的账套。options、财年 creation-contexts、budgets、versions/{id}/context、lines 以及精确历史修订读同一预算当前读门。访问根和版本前核对当前租户、环境、账套成员、可用菜单、view 动作与字段。版本内容同时复核每个被引用 master 的当前披露权。
+- `BudgetDraftOwnerV1.cs` 的根、版本和行命令走 IAM 外层事务与原结果 journal。未知提交通过 `GET /commands/{route}/{id}` 或给定 `originalRouteKey` 的查询恢复，按原 actor、账套、准确版本、复制或导入原件重核。相同原键不同输入在通过原结果读门后返回 409。已确认中止才整笔重试。版本批准与激活交给 WP11-13。
+- `BudgetDraftSourcesV1.cs` 消费 WP11-08 的可信期间读门、实际日期和期间行锁及首期已批准期初原件。常规月历须有 12 个连续完整实存月，其他 1–53 期布局需准确登记的 `Finance.FiscalCalendar.BudgetPeriods.v1` 原件。预算精度从当前账套专业政策头定位 `Finance.Budget.PlanningPolicy.v1`，保存 0–8 位精度、HALF_UP／HALF_EVEN、contra 决定及摘要。金额与合计使用整数运算保留完整 `decimal(28,8)` 值域。缺失或不支持的政策失败关闭。
+- `GlAccountWorkflowOwnerV1.Budget.cs` 复用现行 FM 账套门、有效科目图与准确历史版本。精确成本中心采用 WP11-04 的 FM15 `BUDGET_DIMENSION`。登记要求实际服务类型 `BudgetDraftOwnerV1`、`Main.Fin.Budget.CenterUse.v1/` journal 前缀和 `Main.Fin.Budget.CenterUse.result.v1` 结果合同。中心批次按稳定原键 Stage、Enlist、Finalize，提交由预算外层事务持有。真实中心/对象注册由专业 Owner 提供。测试账户由真实 FM 版本图判定。
+- `IBudgetActualSourceOwnerV1` 接收完整 S、actor、当前批准期间集、政策与可选确切 Cut，返回同一已提交快照的 manifest、分类原件与完整桶。预览和恢复从 `CanReadOriginalAsync` 重核真实 GL 披露。产品接入完整历史目录前拒绝生成新实际快照。测试用独立数据库连接发布隔离模拟原件，发布事务提交前不可读取。
+- `BudgetDraftOwnerV1.Import.cs` 使用 FILE 既有原件与字节校验端口，不改 FILE 提供者。前端从受控 FILE 查准确定位符。预览只保存受权原件的差分和校验信息。确认核对原件、状态与字节摘要、DRAFT RV、专业主数据和预算政策，版本 CAS、完整行写及 ImportReceipt 同提交。产品实装使用受控 FILE，测试文件记录明确标记 SIMULATED。
+
+## 原 AC 与剩余出口
+
+| 原 AC | 当前证据或剩余归属 |
+| --- | --- |
+| BUD-01 | `WP1112_second_command_cannot_create_another_root_for_same_scope_and_calendar` 核对准确日历下不同键第二次创建只有冲突。 |
+| BUD-02 | `WP1112_distinct_buckets_share_one_real_version_cas_and_history` 覆盖双连接、版本头冲突、原版明细不变。 |
+| BUD-03 | 批准版复制、错误附着回滚和同 Cut 实际复制三组本地 PostgreSQL 用例。真实历史发布按 WP11-13、WP11-17 → WP11-48 接通，本卡提供 B19/B20 消费合同。 |
+| BUD-04、05 | `BudgetDraftRulesTests` 覆盖精确尾差、三分支、无效权重、缺期、完整精度边界与 contra。固定模板限定 12 个真实期间。送审冻结原分解参数由 WP11-13 消费。 |
+| BUD-06、07 | 映射／导入预览失效和坏行／重复桶整批拒绝见本卡 PostgreSQL 定向用例。 |
+| BUD-08 | 准确同键回放、提交回包注入、同键跨路由独立回放、封闭确认 DTO 和 Vue 原键测试。旧路径与专业路径的最终切换由 WP14-09 验证。 |
+| BUD-09 | `WP1112_import_preserves_unlisted_buckets_and_rejects_changed_file_duplicate_and_unknown_dimensions` 验证保留未列行，页面 Vitest 核同一预览差分与确认原体。 |
+| BUD-10、11、12、13、14、24 | [WP11-13 直接依赖本卡](../../task-definitions.json#L22406)。冻结 Submission、maker 与 OA 原决定，独立激活及控制审批、唯一 Active、迟到或撤权和此类原结果恢复。 |
+| BUD-15、16、17、18、21 | 本卡证明实际复制消费同 Cut 的已提交全集。原镜像、比较快照、匹配唯一最高具体度、未预算桶和差异比率，由 [WP11-13 → WP11-48](../../task-plans/WP11.md#wp11-48) 与 WP11-17 GL 历史目录联验。 |
+| BUD-19、20、OPS-IF-034 | [WP11-13 直接依赖本卡](../../task-definitions.json#L22406)。其范围覆盖所有实际过账写者、对同预算的共用门、REQUIRED／NA 及真实额度竞争。 |
+| BUD-22 | 旧 writer 和切换、历史原件、实际 Core 角色及应用回退由 [WP14-09 直接依赖边](../../task-definitions.json#L32151) 接续。本卡只前滚独立预算草稿表。 |
+| BUD-23 | 本卡验证当前读门同体、换身份清恢复状态及迟到预览作废。端到端撤权与结果未知矩阵由 [WP14-08 直接依赖边](../../task-definitions.json#L31741) 接续。 |
+| 真实闭环与生产资料 | [WP14-06 直接依赖边](../../task-definitions.json#L31119)。用真实已批准精度、准确 FILE、FM 成本中心／成本对象登记及真实 GL 事实发布验证实际运营。真实库前滚、环境及 PrimaryWriter 由后续卡取得逐次授权。 |
+
+## 与固定主线对照
+
+| 调用面 | 候选对照 |
+| --- | --- |
+| `BudgetService.cs`、`BudgetLineService.cs`、旧预算 HTTP DTO 与错误 | 主线对象继续走原入口。专业原件使用独立身份和数据库关系，旧写者无法在该关系上写入。专业确认不接收旧 multipart 文件或 rows，旧路由的采用切换留 WP14-09。 |
+| `JournalEntryService.cs`、`BudgetGuard.cs`、WP11-08 写锁、WP11-14 GL 门 | 文件和既有预算过账控制保持基线。新路径复用已存在的加锁及账套读取，旧 GL 入账、已结期、原来源状态码与逆向语义沿原实现。 |
+| `SheetPriceWorkbookV1.cs` | 现有 Read 传原固定价格列宽，原 ZIP、关系、文档类型及安全预算规则不变。增加按给定固定列宽读取供预算使用。 |
+| Core ACL 和审查目录 | 前滚迁移产生独立根、头、修订和预览／实际原件。授权从原表直接 ACL 和 schema USAGE 派生。预算原件另需原期间权限，历史修订及预览不可改。审查目录仅增本卡迁移、一函数和两触发器，身份依赖投影与基线一致。 |
+| 权限与页面 | 在 `OwnerPermissionRoutes.cs` 依 HTTP 动词和模板追加专业预算入口。原反射断言保留。原页面加专业草稿入口，专业状态、确认和恢复记录仅在对应账套及身份下应用。 |
+
+## 自查表 A–G
+
+| 项 | 证据或适用性 |
+| --- | --- |
+| A1 | `BudgetDraftOwnerV1.cs:49`、`:264` 和 `OrderOwnerResultAttribute.cs:14`。用例 `WP1112_revoked_or_cross_scope_and_missing_reads_return_identical_errors` 核对缺失、跨账套、撤动作和字段撤权的响应字节。 |
+| A2 | `BudgetDraftOwnerV1.cs:220` 至 `:260`。同一账套有读权但非原主体的用户查询已命中结果，响应与未命中逐字节相同。上述读门用例复测，重放与异体冲突也走同门。 |
+| A3 | 普通 `Detail` 与 `CommandOriginal` 均复用 `Open` 和 `RequireVersionDisclosure`。导入和实际所引用原件另外经过 `ReadImport`／`ReadActual`。见撤权与批准版回包用例。 |
+| A4 | `OwnerPermissionRoutes.cs` 的 FinBudgetDraftOwner 及 `WP1112_budget_routes_are_registered_by_verb_and_template`。 |
+| B1 | `BudgetDraftControllerV1.cs:13` 与新迁移中的原生表，旧预算、期间、GL 入口使用固定主线代码。主线对照见上表及既有回归。 |
+| B2 | 旧控制器与 DTO 的文件差异为空。新 `BudgetImportConfirmV1` 封闭 DTO 用 `WP1112_confirm_accepts_only_original_preview_and_expected_head` 断言。 |
+| B3 | 旧入口沿用主线，专业入口及价格解析复用的变更依据见主线对照表。 |
+| C1 | 后端 Guid 值比较，前端 `budgetDraftRecovery.ts:24` 规范化 UUID。预算导入回执 Vitest 覆盖大小写。 |
+| C2 | 新闭合 DTO 的 GUID 解析沿用预算 MVC 的按值语义。文档金额词法由 `BudgetDraftRulesV1.Parse` 验证。 |
+| C3 | `WP1112_confirm_accepts_only_original_preview_and_expected_head` 和前端原预览、版本、命令比较用例。 |
+| D1 | `20261206230000_BudgetDraftV1.cs` 的 `aclexplode` 派生，见 `WP1112_forward_preserves_legacy_rows_and_derives_only_direct_original_grants`。 |
+| D2 | 同用例验证仅版本读权的角色读不到 originals，缺 schema USAGE 的角色不取得授权。 |
+| D3 | 同用例验证 PUBLIC、纯成员直授为零，合法组成员读写、撤组后失权。 |
+| D4 | 同用例逐表比较迁移前后预算根、版本、行和行期间摘要，Core 审查目录另经生成器逐对象核对。 |
+| E1 | `budgetDraftRecovery.ts` 保存账套、原键、原体、`identityStamp`，换身份用例验证清除。 |
+| E2 | `markBudgetRollback`／`replaceBudgetInput` 与原体回滚重试用例。结果未知的记录保留到确定回执。 |
+| E3 | `BudgetDraftPanel.vue` 的 ticket、current 和 `previewImport`。组件用例验证撤权后迟到预览不显示。 |
+| E4 | 账套、方案、版本切换及下列草稿入口均使被替换的已回滚提交键失效。未知记录只留原键查询。入口含新名称／财年、批准来源、控制方式、编辑／取消预算行、科目／成本中心／期间／金额／备注、文件或模式、实际政策／Cut 与映射的重新读取或修改、重开页面和身份变化。恢复模块和页面用例分别核对替换与迟到路径。 |
+| E5 | `budgetDraftMessages.ts` 错误码映射经 i18n 显示。业务拒绝显示动作原因，已知回滚允许原体重试，未知才引导查询原结果。 |
+| E6 | 下表列出比较字段和缺失规则。Vitest 覆盖两侧同缺、单侧缺失和非有限版本。 |
+| F1 | `BudgetDraftStoreV1`、`BudgetDraftOwnerV1.MasterUse.cs` 和 `BudgetDraftControllerV1.Run`。预算参与者不提交，`WP1112_failed_attach_rolls_back_new_version_and_root_counter_then_retry_can_create_next_version` 验证整笔回滚。 |
+| F2 | 同事务 IAM 40001 处理，原键持久化，批准版复制 COMMIT 回包丢失用例重新读取同结果。 |
+| F3 | `BudgetDraftOwnerV1.Import.cs:116`、`BudgetDraftOwnerV1.MasterUse.cs:34` 与 `WP1112_second_center_batch_failure_rolls_back_the_entire_import`。65 项精确中心分两批。注入第二批凭证失败后，事务内保留过第一批，回滚后两批在外部读到的凭证、意图、结果均为零，版本和原键保持旧状态。用同一键、预览和 RV 重试得到完整 65 行并验证八位小数。 |
+| G1 | 原 AC 与剩余出口表覆盖四个直接下游的 task-definitions 依赖边。 |
+| G2 | 实际受影响消费者为预算专业草稿 HTTP 和 Vue，端到端消费真实 FM 科目版本及真实期间表，实际 GL 与 FILE 样本标记 SIMULATED。专业部署和下游采用另按上表。 |
+
+| 回执比较字段 | 缺字段处理 |
+| --- | --- |
+| 意图和结果的命令键、路由、方案 ID | 用 `Object.hasOwn` 取各自必需字段后做精确路由、非空 UUID 值比较。首建根由原命令匹配新根，结果 UUID 仍须存在。 |
+| 版本、期望头、新头、结果状态 | 新版本结果须有 UUID、修订 1 与有效 RV。既有版本需要意图期望 RV、结果原 RV 和结果新 RV 均存在且有效，修订号为正安全整数。NO_CHANGE 只准导入且保持原 RV 与修订号，其余必须推进 RV 且修订号恰好加一。 |
+| 导入与实际映射的预览 ID | 需关联预览时，意图和结果双方必须有非空 UUID，空值、两侧同缺及迟到响应均拒绝。 |
+
+## 本地验证
+
+证据根目录为 `D:/CP6-test-artifacts/WP11-12/exec-20261206T233758Z`。每组的 `*-list.log` 记录实际预检枚举，TRX 保留原件。主线固定于 `fa9ba4094db147442ac9dd23c25921439601b696`。首轮受影响组采用 `edb383d071c650bc42a888a2ebfe9f48f2c0ec6a`，金额精度、RV、封闭确认及 65 行回滚补强后，预算专用 PostgreSQL、规则、权限反射和迁移用全组复测 `8fa6df519087cff2eee453b4a96bc04dd3c92e68`。后续产品文件摘要与该候选相同，前端测试另有补充。既有期结、预算旧入口、Core 目录与身份目录使用原成功结果，参与逻辑和环境保持一致。
+
+| 本地用例组 | 通过／失败／跳过 | TRX 相对路径及 SHA-256 |
+| --- | --- | --- |
+| 预算、日记账、会计期间、GL 来源及初版新增用例 | 84／0／0 | `final/finance.trx` · `d945c8d788c31e61c254d83245fdcd93e6fc701c28894278ae3f3b00e30d10e7` |
+| WP11-08 与 PGT017 期间共享门、并发、回包及保存点 | 33／0／0 | `final/pgtPeriods.trx` · `615d8c9795a82a809e8e9f89db78cddd53c10794942bc4c00faadd497ab708bc` |
+| PGT017 预算既有路径 | 36／0／0 | `final/pgtBudget.trx` · `5b167bcbe58606fc829cff7eb13442ccbc74dfea8bdb898c98dd90a969ce33fc` |
+| 权限反射、权限及财务种子与固定价格解析 | 180／0／0 | `final/permissionSeedAndParser.trx` · `43de8cedb45b9dbdbcd6498788605494af9bd633b77c57755b6ee54426521e97` |
+| Core 审查目录 | 5／0／0 | `final/coreCatalog.trx` · `54235b50d5d5825475a8d05d5db5aba82b28f7e2f8655d911afceed6438dc14d` |
+| 身份目录常规 | 5／0／0 | `final/directoryOrdinary.trx` · `f746252d8eabaf58bd15a9dd1d511f1c7b65e5c3d7b10a909490287c631f451d` |
+| 身份目录授权 | 6／0／0 | `final/directoryAuthorization.trx` · `50c53598a4d76456077408db7afb78a4b087aa569ab8257fcc7ac2638a3c0251` |
+| 身份目录业务函数 | 2／0／0 | `final/directoryFunctions.trx` · `12b4550c691de2923a74dfbafc944bef5672c0e2c988d3da5edad337c97478d7` |
+| 身份目录安装 CLI，修正工具后复测 | 1／0／0 | `directory-install-rerun/directory-install.trx` · `a5c7bbef283acbe296f613331adb1f2e64d4eefd125c3adb6bad532bb155523f` |
+| 身份目录丢失 COMMIT 回包恢复 | 1／0／0 | `final/directoryRecovery.trx` · `e597313929687e9a42e6990ddddfacb77ed7afd24187ef5bb73668651c510853` |
+| 最终预算专用回归，含 65 行及完整精度 | 17／0／0 | `candidate-native/second-batch.trx` · `cddc3f6b1c6fa9f3e11bab48985dfd2df52005b4f7432b6bf07a2005c9775bdc` |
+| 原键存在但当前主体无法披露，补强同体 404 | 1／0／0 | `candidate-read-gate/second-batch.trx` · `eb48655bfad50e5ea611bafc96b3dc346357da96dfe0ada117f2b54f4d4ed057` |
+
+身份目录安装首轮执行误指到 `CP6.DatabaseCompatibility.Probe`，进程因缺少其项目目录而退出。用无业务数据的空输入复现后定位到工具选择，用实际 `CP6.TenantStorage` 重建并单独复跑，安装和读取通过。固定主线的 MAIN-HEALTH-06 历史去向第 22 与 23 项亦为通过。其余组无未解释失败或超时。
+
+Core 生成器在迁移到最新的隔离 PostgreSQL 核对 1 项通过。`catalog.trx` 的 SHA-256 为 `8a9247bee3fa0a21594725a06edaf01df980bfdaa92c6ac696fb124dbafb6cea`。目录对固定主线仅增加本卡迁移、两条不可变触发器及一个租户解析函数。生成的 `IdentityDirectoryDependenciesV1.json` 与固定主线字节相同，差异记录 `catalog-dependencies.diff` 为空。
+
+前端两个 Vitest 文件共 9 项通过。额外的组件用例覆盖已回滚后替换导入方式、文件和版本三个入口，`frontend-spec-final/run.log` 保留结果。`vue-tsc --build --force` 在最终 spec 上退出 0。`vite build` 使用同一套产品文件退出 0，输出见 `vite.log`。本地依赖树检查退出 0，直接运行已安装工具的 Node 入口。
+
+未跑，原因：席位并行。`PGT017_budget_native_start_defers_the_connector_and_rolls_back_the_linked_graph` 的 HTTP 宿主写死端口 `0`，`IdentityDirectoryConfiguredHttp*`、`IdentityDirectoryHttpPostgres*` 有直接动态 HTTP 夹具。SQL Server/SQLite 预算旧后端、全量套件与 OrderPriceCorrection 慢用例均在此次 PostgreSQL 卡范围之外。
+
+## 文件与状态
+
+- 后端新增 `BudgetDraftContractsV1.cs`、`BudgetDraftRulesV1.cs`、`BudgetDraftSourcesV1.cs`、`BudgetDraftStoreV1.cs`、`BudgetDraftOwnerV1.cs` 及 Actual／Import／MasterUse 分部、`BudgetWorkbookV1.cs`、`GlAccountWorkflowOwnerV1.Budget.cs` 与 `BudgetDraftControllerV1.cs`。共享改动为 `SheetPriceWorkbookV1.cs` 固定列参数和 `Program.cs` 注册。
+- 持久化新增 `20261206230000_BudgetDraftV1.cs`，更新 `IdentityDirectoryCoreCatalogV1.json`。测试新增 `CP6.Tests/Fin/BudgetDraft*Tests.cs` 四份，扩充 `OwnerPermissionRoutes.cs`。
+- 前端新增 `api/fin/budgetDraft.ts`、`BudgetDraftPanel.vue`、`BudgetActualCopyPanel.vue`、消息与恢复模块及两份 Vitest spec，预算编辑页接入新面板。
+- PostgreSQL 使用 55440–55443，固定 HTTP 在 55452–55464 的席位范围内。测试完成后先关闭 .NET 生成服务器，再清理本卡 `work/` 下的编译输出及 PostgreSQL 数据目录。原 TRX 与日志保留。
+- 本地分支 `codex/wp11-12` 留在 DEV-1 供总控独立复核，后续由总控登记及处置。返还核对时 DEV-2 仍为 WP11-05，INTEGRATION-1 空闲。远端采用待总控复核，真实环境与下游按原依赖边验收。

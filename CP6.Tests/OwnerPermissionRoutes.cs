@@ -374,4 +374,32 @@ internal static class OwnerPermissionRoutes
         ("GET", "/internal/finance-gl/sources/v1/{transportEventId:guid}"),
         ("POST", "/internal/finance-gl/sources/v1"),
     ];
+
+    internal static readonly HashSet<HttpIdentity> FinBudgetDraftOwner =
+    [
+        ("GET", "/api/fin/budget/v1/options"),
+        ("GET", "/api/fin/budget/v1/creation-contexts"),
+        ("GET", "/api/fin/budget/v1/budgets"),
+        ("POST", "/api/fin/budget/v1/budgets"),
+        ("GET", "/api/fin/budget/v1/budgets/{root:guid}/versions"),
+        ("POST", "/api/fin/budget/v1/budgets/{root:guid}/versions"),
+        ("GET", "/api/fin/budget/v1/versions/{version:guid}/context"),
+        ("GET", "/api/fin/budget/v1/versions/{version:guid}/lines"),
+        ("GET", "/api/fin/budget/v1/master-selections"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/revisions"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/discard"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/lines"),
+        ("PUT", "/api/fin/budget/v1/versions/{version:guid}/lines/{line:guid}"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/lines/{line:guid}/discard"),
+        ("GET", "/api/fin/budget/v1/import-template"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/import-previews"),
+        ("GET", "/api/fin/budget/v1/versions/{version:guid}/import-previews/{preview:guid}"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/imports"),
+        ("POST", "/api/fin/budget/v1/actual-copy-snapshots"),
+        ("GET", "/api/fin/budget/v1/actual-copy-snapshots/{snapshot:guid}"),
+        ("POST", "/api/fin/budget/v1/budgets/{root:guid}/copy-mapping-proposals"),
+        ("GET", "/api/fin/budget/v1/budgets/{root:guid}/copy-mapping-proposals/{mapping:guid}"),
+        ("GET", "/api/fin/budget/v1/commands/{route}/{id:guid}"),
+        ("GET", "/api/fin/budget/v1/commands/{id:guid}"),
+    ];
 }

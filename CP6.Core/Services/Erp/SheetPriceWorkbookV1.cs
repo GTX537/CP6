@@ -25,6 +25,9 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
     private const string Strict = "http://purl.oclc.org/ooxml/officeDocument/relationships";
 
     internal static SheetPriceWorkbookV1 Read(byte[] bytes, SheetPriceWorkbookLimitsV1 limits)
+        => ReadFixedColumns(bytes, limits, SheetUnitPriceService.RequiredColumns.Length);
+
+    internal static SheetPriceWorkbookV1 ReadFixedColumns(byte[] bytes, SheetPriceWorkbookLimitsV1 limits, int columns)
     {
         if (!limits.IsValid || !bytes.AsSpan().StartsWith("PK\u0003\u0004"u8)) throw Invalid();
         try
@@ -134,7 +137,7 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
             RequirePartType(worksheetPath, WorksheetType);
             var worksheet = Load(worksheetPath);
             if (worksheet.Name != sheetNs + "worksheet") throw Invalid();
-            return new(nameOfFirst, ReadRows(Only(worksheet.Elements(sheetNs + "sheetData")), sheetNs, shared, limits));
+            return new(nameOfFirst, ReadRows(Only(worksheet.Elements(sheetNs + "sheetData")), sheetNs, shared, limits, columns));
         }
         catch (XmlException)
         {
@@ -142,7 +145,8 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
         }
     }
 
-    private static SheetPriceWorkbookRowV1[] ReadRows(XElement data, XNamespace ns, string[] shared, SheetPriceWorkbookLimitsV1 limits)
+    private static SheetPriceWorkbookRowV1[] ReadRows(XElement data, XNamespace ns, string[] shared,
+        SheetPriceWorkbookLimitsV1 limits, int columns)
     {
         var rows = new List<SheetPriceWorkbookRowV1>();
         var lastLine = 0;
@@ -153,7 +157,7 @@ internal sealed record SheetPriceWorkbookV1(string SheetName, SheetPriceWorkbook
             if (!int.TryParse((string?)row.Attribute("r"), NumberStyles.None, CultureInfo.InvariantCulture, out var line)
                 || line <= lastLine || line > 1_048_576) throw Invalid();
             lastLine = line;
-            var values = new string?[SheetUnitPriceService.RequiredColumns.Length];
+            var values = new string?[columns];
             var formulas = new List<int>();
             var extra = false;
             var previousColumn = -1;

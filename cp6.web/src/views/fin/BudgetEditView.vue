@@ -3,9 +3,11 @@
     <div class="page-header">
       <h2>{{ t('预算编制') }}</h2>
       <span class="subtitle">{{ t('budget.workbench.subtitle') }}</span>
+      <el-button @click="professional = !professional">{{ t(professional ? '返回原预算工作台' : '专业预算草稿') }}</el-button>
     </div>
 
-    <el-row :gutter="12">
+    <BudgetDraftPanel v-if="professional" />
+    <el-row v-show="!professional" :gutter="12">
       <!-- ─── 左面板：方案列表 + 版本列表 ─── -->
       <el-col :span="7">
         <!-- 方案列表 -->
@@ -412,6 +414,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { usePermissionStore } from '@/stores/permission'
 import { budgetApi, budgetVersionApi, budgetLineApi, costCenterApi } from '@/api/fin/budget'
 import { glAccountApi } from '@/api/fin/fin'
+import BudgetDraftPanel from './BudgetDraftPanel.vue'
 import type { Budget, BudgetVersion, BudgetLineGridRow, BudgetLineDto, BudgetImportPreviewResult, CostCenter } from '@/types/fin/budget'
 import {
   BUDGET_VERSION_STATUS_TAG,
@@ -420,6 +423,7 @@ import {
 } from '@/types/fin/budget'
 
 const { t } = useI18n()
+const professional = ref(false)
 const permissionStore = usePermissionStore()
 
 // ── 状态标签 i18n key map ──
