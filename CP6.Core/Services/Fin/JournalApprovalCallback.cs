@@ -7,7 +7,8 @@ namespace CP6.Core.Services.Fin;
 
 /// <summary>
 /// 财务记账凭证审批回调（OA 章05 §4/§7 示范 ★，兑现 IApprovalService 桩）。
-/// BizType="FinJournalPost"：把"手工凭证 maker-checker 过账"接到 OA 审批——
+/// 旧 BizType="FinJournalPost" 仅服务旧凭证。原生 OA 决定经 GL Inbox 和独立应用。
+/// 旧入口把"手工凭证 maker-checker 过账"接到同步 OA 审批——
 /// 凭证 Draft→提交复核(PendingReview)→起 OA 审批→通过则 OnApproved 调 PostAsync 过账、驳回则 RejectAsync。
 /// <para>
 /// PostgreSQL 按实际人工决策者执行制单与复核分离。失败抛异常，回调与 OA 办理一起回滚。

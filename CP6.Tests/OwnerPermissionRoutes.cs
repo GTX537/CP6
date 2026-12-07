@@ -377,12 +377,24 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/fin/gl/v1/journals"),
         ("POST", "/api/fin/gl/v1/journals/{id:guid}/revisions"),
         ("POST", "/api/fin/gl/v1/events/{id:guid}/prepare"),
+        ("POST", "/api/fin/gl/v1/journals/{id:guid}/submit"),
+        ("GET", "/api/fin/gl/v1/journals/{id:guid}/approval"),
+        ("POST", "/api/fin/gl/v1/journals/{id:guid}/apply-decision"),
+        ("POST", "/api/fin/gl/v1/journals/{id:guid}/withdraw"),
     ];
 
     internal static readonly HashSet<HttpIdentity> FinGlServiceOwner =
     [
         ("GET", "/internal/finance-gl/sources/v1/{transportEventId:guid}"),
         ("POST", "/internal/finance-gl/sources/v1"),
+    ];
+
+    internal static readonly HashSet<HttpIdentity> FinGlApprovalService =
+    [
+        ("POST", "/internal/finance-gl/approval-results/v2"),
+        ("GET", "/internal/finance-gl/approval-results/v2/{eventId:guid}"),
+        ("GET", "/internal/finance-gl/approval-application-streams/{stream:guid}/result"),
+        ("GET", "/internal/finance-gl/approval-application-streams/{stream:guid}/receipts"),
     ];
 
     internal static readonly HashSet<HttpIdentity> FinBudgetActualReportOwner =

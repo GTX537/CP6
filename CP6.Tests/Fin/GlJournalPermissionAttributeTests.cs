@@ -8,6 +8,14 @@ namespace CP6.Tests.Fin;
 public sealed class GlJournalPermissionAttributeTests
 {
     [Fact]
+    public void WP1115_native_approval_uses_registered_tenant_bound_service_routes()
+    {
+        var service = PermissionHttpEndpoints.HttpEndpoints(typeof(GlApprovalFactControllerV1)).ToArray();
+        PermissionHttpEndpoints.AssertHttpEndpoints(OwnerPermissionRoutes.FinGlApprovalService, service.Select(endpoint => endpoint.Identity));
+        Assert.All(service, endpoint => Assert.True(endpoint.AllowsAnonymous));
+    }
+
+    [Fact]
     public void WP1114_professional_and_source_routes_use_current_owner_guards()
     {
         Type[] controllers = [typeof(GlJournalControllerV1)];

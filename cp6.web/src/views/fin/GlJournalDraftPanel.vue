@@ -18,7 +18,7 @@
       <el-table-column prop="currency" :label="t('币种')" width="90" />
       <el-table-column prop="revision" :label="t('修订版本')" width="90" />
     </el-table>
-    <el-table v-if="selectedLedger && showSources" :data="sources" v-loading="loading" size="small">
+    <el-table v-if="selectedLedger && showSources" :data="sources" v-loading="loading" size="small" @row-click="openSourceApproval">
       <el-table-column prop="sourceDocNo" :label="t('来源单号')" />
       <el-table-column prop="sourceOwner" :label="t('来源')" />
       <el-table-column prop="businessDate" :label="t('业务日期')" width="130" />
@@ -27,6 +27,13 @@
         <template #default="{ row }">{{ t(row.state === 'NO_ACCOUNTING_EFFECT' ? '无会计效果' : '待处理') }}</template>
       </el-table-column>
     </el-table>
+
+    <section v-if="showSources && sourceLegs.length" :aria-label="t('自动凭证审批')">
+      <el-select v-model="sourceJournal" :placeholder="t('选择过账腿')">
+        <el-option v-for="leg in sourceLegs" :key="leg.journalId" :label="leg.legKey" :value="leg.journalId" />
+      </el-select>
+      <GlJournalApprovalPanel v-if="sourceTarget" :ledger="selectedLedger" :target="sourceTarget" :dirty="false" />
+    </section>
 
     <el-dialog v-model="visible" :title="t('账套凭证草稿')" :close-on-click-modal="false" @close="closeDraft">
       <el-form v-if="draft" label-width="92px" :disabled="blocked || busy || !maySave">
@@ -49,11 +56,14 @@
             <el-option value="CREDIT" :label="t('贷方')" />
           </el-select>
           <el-input v-model="line.originalAmount" inputmode="decimal" :aria-label="t('原币金额')" @input="edited" />
+          <el-input v-model="line.rate" inputmode="decimal" :aria-label="t('汇率')" :placeholder="t('汇率')" @input="edited" />
           <el-input v-model="line.memo" :placeholder="t('分录摘要')" maxlength="500" @input="edited" />
           <el-button :disabled="draft.lines.length <= 1" @click="removeLine(line.lineId)">{{ t('删除') }}</el-button>
         </div>
         <el-button :disabled="draft.lines.length >= 500" @click="addLine">{{ t('增加分录') }}</el-button>
       </el-form>
+      <GlJournalApprovalPanel v-if="detail && visible && selectedLedger" :ledger="selectedLedger" :target="detail"
+        :dirty="JSON.stringify(draft) !== JSON.stringify(detail.draft)" />
       <el-alert v-if="message" :title="t(message)" type="warning" :closable="false" />
       <template #footer>
         <el-button @click="visible = false">{{ t('关闭') }}</el-button>
@@ -69,6 +79,8 @@ import { useI18n } from 'vue-i18n'
 import http from '@/api/http'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
+import GlJournalApprovalPanel from './GlJournalApprovalPanel.vue'
+import type { GlApprovalTarget } from './glJournalApproval'
 import {
   beginGlDraft, clearGlDraftAuthority, finishGlDraft, glUuid, isCurrentGlDraft, matchesGlDraftResult,
   pendingGlDraft, replaceGlDraft, setGlDraftRollback, type GlDraftContent, type GlDraftLine, type PendingGlDraft,
@@ -84,6 +96,9 @@ type Failure = { response?: { status?: number; data?: { message?: string } } }
 type Source = { receiptId: string; eventId: string; sourceDocNo: string; sourceOwner: string; businessDate: string;
   sourceVersion: string; state: string }
 
+type SourcePlan = { eventId: string; revision: number; readiness: string;
+  legs: { legKey: string; journalId: string; applicability: string }[] }
+
 const { t } = useI18n()
 const root = '/fin/gl/v1'
 const choices = ref<Ledger[]>([])
@@ -91,6 +106,9 @@ const selectedLedger = ref('')
 const rows = ref<Row[]>([])
 const sources = ref<Source[]>([])
 const showSources = ref(false)
+const sourceLegs = ref<(GlApprovalTarget & { legKey: string })[]>([])
+const sourceJournal = ref('')
+const sourceTarget = computed(() => sourceLegs.value.find(leg => leg.journalId === sourceJournal.value))
 const draft = ref<GlDraftContent>()
 const detail = ref<Detail | null>(null)
 const canDraft = ref(false)
@@ -161,6 +179,7 @@ async function chooseLedger(value: string) {
   visible.value = false
   rows.value = []
   sources.value = []
+  clearSourceApproval()
   message.value = ''
   await loadRows()
   if (pending.value && !pending.value.knownRollback) await recover()
@@ -168,10 +187,36 @@ async function chooseLedger(value: string) {
 
 function toggleSources() {
   closeDraft()
+  clearSourceApproval()
   visible.value = false
   showSources.value = !showSources.value
   message.value = ''
   void loadRows()
+}
+
+function clearSourceApproval() {
+  sourceJournal.value = ''
+  sourceLegs.value = []
+}
+
+async function openSourceApproval(row: Source) {
+  const eventId = glUuid(row.eventId)
+  if (!eventId) return
+  clearSourceApproval()
+  const current = ticket()
+  try {
+    const result = await http.get<unknown, SourcePlan>(`${root}/events/${eventId}`, { headers: headers(current.ledger) })
+    if (!active(current) || glUuid(result.eventId) !== eventId || result.readiness !== 'READY'
+      || !Number.isSafeInteger(result.revision) || result.revision < 1) return
+    sourceLegs.value = result.legs.flatMap(leg => {
+      const journalId = glUuid(leg.journalId)
+      return leg.applicability === 'APPLICABLE' && journalId
+        ? [{ eventId, journalId, revision: result.revision, legKey: leg.legKey }] : []
+    })
+    if (sourceLegs.value.length === 1) sourceJournal.value = sourceLegs.value[0]!.journalId
+  } catch (error) {
+    if (active(current)) fail(error, 'GL_QUERY_UNAVAILABLE')
+  }
 }
 
 function line(side: GlDraftLine['side']): GlDraftLine {
@@ -356,6 +401,7 @@ function authorityChanged() {
   choices.value = []
   rows.value = []
   sources.value = []
+  clearSourceApproval()
   showSources.value = false
   selectedLedger.value = ''
   visible.value = false
@@ -384,5 +430,6 @@ onUnmounted(() => {
 .gl-drafts { margin-bottom: 16px; }
 .gl-drafts :deep(.el-alert) { margin-top: 12px; }
 .gl-drafts :deep(.el-table) { margin-top: 12px; }
-.gl-line { display: grid; grid-template-columns: minmax(130px, 2fr) minmax(80px, 1fr) minmax(120px, 2fr) minmax(100px, 2fr) auto; gap: 8px; margin-bottom: 8px; }
+.gl-line { display: grid; grid-template-columns: minmax(130px, 2fr) minmax(80px, 1fr) minmax(120px, 2fr) minmax(85px, 1fr) minmax(100px, 2fr) auto; gap: 8px; margin-bottom: 8px; }
+.gl-drafts section { margin-top: 12px; }
 </style>

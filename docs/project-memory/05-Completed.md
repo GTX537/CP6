@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-06 信用完整敞口Cut和吸收守恒](../development/evidence/WP11-06/DELIVERY.md)（DONE），核对时间 `2026-12-07T09:34:02.071642+00:00`。
+- [WP11-15 GL冻结审批、决定Inbox与独立应用](../development/evidence/WP11-15/DELIVERY.md)（DONE），核对时间 `2026-12-07T10:05:15.653691+00:00`。
 
 ### 已关闭目标
 

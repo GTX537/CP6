@@ -23,9 +23,11 @@ public sealed record ToolApprovalDeliveryRunV1(string State, Guid? OutboxId = nu
 
 /// <summary>Actual Owner transport. The immutable original and human command result never change.
 /// Lease/attempt is committed before networking; receipt/epoch CAS is a separate native transaction.</summary>
-public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolApprovalDeliveryTransportV1 transport,string businessOwner=ApprovalBusinessProfileV2.ToolOwner)
+public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolApprovalDeliveryTransportV1 transport,
+    string businessOwner=ApprovalBusinessProfileV2.ToolOwner, string glSubjectKind=ApprovalBusinessProfileV2.GlJournalKind)
 {
-    private readonly ApprovalBusinessProfileV2 profile=ApprovalBusinessProfileV2.For(businessOwner);
+    private readonly ApprovalBusinessProfileV2 profile = businessOwner == ApprovalBusinessProfileV2.GlOwner
+        ? ApprovalBusinessProfileV2.ForGlSubmission(glSubjectKind) : ApprovalBusinessProfileV2.For(businessOwner);
     private string Owner=>profile.Owner;
     private IQueryable<T> Query<T>(FormattableString sql)=>db.Database.SqlQuery<T>(profile.SubmissionSql(sql));
     private Task<int> Execute(FormattableString sql,CancellationToken ct)=>db.Database.ExecuteSqlInterpolatedAsync(profile.SubmissionSql(sql),ct);
@@ -74,7 +76,7 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
             SELECT o.id AS "Id",o.submission_id AS "Submission",o.payload AS "Payload",o.payload_digest AS "Digest"
             FROM cp6_tool_approval_v1.outbox o LEFT JOIN cp6_tool_approval_v1.delivery d
               ON d.environment_id=o.environment_id AND d.tenant_id=o.tenant_id AND d.outbox_id=o.id
-            WHERE o.environment_id={route.Environment} AND o.tenant_id={tenant} AND (d.outbox_id IS NULL OR
+            WHERE o.environment_id={route.Environment} AND o.tenant_id={tenant} /* GL_SUBJECT_KIND */ AND (d.outbox_id IS NULL OR
               (d.lease_until<=clock_timestamp() AND ((d.state IN('PENDING','OUTCOME_UNKNOWN') AND d.next_attempt<=clock_timestamp())
                 OR (d.state='BLOCKED' AND (d.route_hash<>{hash} OR d.registration_revision<>{registration.Revision})))))
             ORDER BY coalesce(d.next_attempt,'-infinity'::timestamptz),o.id LIMIT 1
@@ -89,7 +91,8 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
         var parsed=Parse(original.Payload);var e=parsed.Value;
         if(parsed.Full!=original.Digest || !parsed.Canonical.AsSpan().SequenceEqual(original.Payload) || e.OwnerOutboxId!=original.Id
             || e.SubmissionId!=original.Submission || e.Scope.TenantId!=tenant || e.Scope.EnvironmentId!=route.Environment.ToString()
-            || e.Subject.BusinessOwner!=Owner)throw Error("DELIVERY_ORIGINAL_INVALID",503);
+            || e.Subject.BusinessOwner!=Owner || Owner==ApprovalBusinessProfileV2.GlOwner && !profile.Accepts(e.Subject)
+            || Owner==ApprovalBusinessProfileV2.GlOwner && e.Subject.SubjectKind!=profile.SubjectKind)throw Error("DELIVERY_ORIGINAL_INVALID",503);
         var token=Guid.NewGuid();var routeJson=System.Text.Encoding.UTF8.GetString(ApprovalCanonicalV2.Bytes(route));
         await Execute($"""
             INSERT INTO cp6_tool_approval_v1.delivery(environment_id,tenant_id,outbox_id,state,epoch,lease_token,lease_until,next_attempt,route_hash,route_json,registration_revision)

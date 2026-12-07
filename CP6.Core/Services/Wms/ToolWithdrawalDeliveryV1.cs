@@ -17,9 +17,25 @@ public interface IToolWithdrawalTransportV1
 }
 /// <summary>Relays the immutable native Owner withdrawal command and original human actor. Each network exchange runs outside
 /// database transactions. A transport acknowledgement never changes a tool application.</summary>
-public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolWithdrawalTransportV1 transport)
+public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolWithdrawalTransportV1 transport,
+    string businessOwner = ApprovalBusinessProfileV2.ToolOwner)
 {
     public const string Producer = "Main.Wms.ToolDisposition.v1";
+    private readonly string producer = businessOwner is Producer or ApprovalBusinessProfileV2.GlOwner
+        ? businessOwner : throw new ArgumentOutOfRangeException(nameof(businessOwner));
+    private string FactOwner => producer == Producer ? "Main.Wms.ToolWithdrawal.v1" : ApprovalBusinessProfileV2.GlWithdrawalOwner;
+
+    private string NativeSql(string sql) => producer == Producer ? sql
+        : sql.Replace("cp6_tool_approval_control_v1", "cp6_gl_approval_v1", StringComparison.Ordinal)
+             .Replace("cp6_tool_withdrawal_delivery_v1", "cp6_gl_approval_withdraw_delivery_v1", StringComparison.Ordinal);
+
+    private FormattableString NativeSql(FormattableString sql) => System.Runtime.CompilerServices.FormattableStringFactory.Create(
+        NativeSql(sql.Format), sql.GetArguments());
+
+    private IQueryable<T> NativeQuery<T>(FormattableString sql) => db.Database.SqlQuery<T>(NativeSql(sql));
+
+    private Task<int> NativeExecute(FormattableString sql, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync(NativeSql(sql), ct);
     internal sealed record Original(Guid Id, Guid Command, Guid Submission, byte[] Payload, string Digest);
     internal sealed record Registration(Guid Revision, bool Enabled, bool Query, bool Relay, string Mode);
     internal sealed record Grant(Guid Revision, bool Enabled, bool Query, bool Relay);
@@ -37,7 +53,7 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
     private async Task Ready(CancellationToken ct)
     {
         await scope.Root(ct);
-        if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_tool_withdrawal_delivery_v1.ready() AS \"Value\"").SingleAsync(ct))
+        if (!await db.Database.SqlQueryRaw<bool>(NativeSql("SELECT cp6_tool_withdrawal_delivery_v1.ready() AS \"Value\"")).SingleAsync(ct))
             throw Error("DELIVERY_STORE_UNAVAILABLE", 503);
     }
     private async Task<Registration> Registered(ToolApprovalDeliveryRouteV1 r, CancellationToken ct)
@@ -46,7 +62,7 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
             throw Error("DELIVERY_ROUTE_CHANGED", 403);
         var registration = await db.Database.SqlQuery<Registration>($"""
             SELECT revision AS "Revision",enabled AS "Enabled",can_query AS "Query",can_relay AS "Relay",evidence_mode AS "Mode"
-            FROM cp6_approval_withdraw_v2.registrations WHERE environment_id={r.Environment} AND tenant_id={r.Tenant} AND principal_id={r.Principal} AND owner={Producer} AND fact_owner='Main.Wms.ToolWithdrawal.v1'
+            FROM cp6_approval_withdraw_v2.registrations WHERE environment_id={r.Environment} AND tenant_id={r.Tenant} AND principal_id={r.Principal} AND owner={producer} AND fact_owner={FactOwner}
             """).SingleOrDefaultAsync(ct);
         if (registration is not { Enabled: true, Query: true } || registration.Mode != r.EvidenceMode
             || !await db.Sys_Tenants.AsNoTracking().AnyAsync(t => t.Id == r.Tenant && t.Enable && (t.ExpireDate == null || t.ExpireDate > DateTime.Now), ct))
@@ -59,7 +75,7 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
         var grant = await db.Database.SqlQuery<Grant>($"""
             SELECT revision AS "Revision",enabled AS "Enabled",can_query AS "Query",can_relay AS "Relay"
             FROM cp6_approval_withdraw_v2.subject_grants WHERE environment_id={r.Environment} AND tenant_id={r.Tenant}
-              AND principal_id={r.Principal} AND submission_id={submission} AND owner={Producer}
+              AND principal_id={r.Principal} AND submission_id={submission} AND owner={producer}
             """).SingleOrDefaultAsync(ct);
         if (grant is not { Enabled: true, Query: true }) throw Error("DELIVERY_SUBJECT_UNAVAILABLE", 403);
         return new(registration, grant);
@@ -72,11 +88,11 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
         var fence = await scope.AcquireAsync(ct); await Ready(ct);
         var routeHash = Fingerprint(route);
         // The native authorization root and Scope lock serialize claims, including a first absent delivery row.
-        var original = await db.Database.SqlQuery<Original>($"""
+        var original = await NativeQuery<Original>($"""
             SELECT o.id AS "Id",o.command_id AS "Command",o.submission_id AS "Submission",o.payload AS "Payload",o.digest AS "Digest"
             FROM cp6_tool_approval_control_v1.withdraw_outbox o
             JOIN cp6_approval_withdraw_v2.subject_grants g ON g.environment_id=o.environment_id AND g.tenant_id=o.tenant_id
-              AND g.submission_id=o.submission_id AND g.owner={Producer} AND g.principal_id={route.Principal} AND g.enabled AND g.can_query
+              AND g.submission_id=o.submission_id AND g.owner={producer} AND g.principal_id={route.Principal} AND g.enabled AND g.can_query
             LEFT JOIN cp6_tool_withdrawal_delivery_v1.delivery d ON d.environment_id=o.environment_id AND d.tenant_id=o.tenant_id AND d.outbox_id=o.id
             WHERE o.environment_id={route.Environment} AND o.tenant_id={tenant}
               AND NOT EXISTS(SELECT FROM cp6_tool_approval_control_v1.withdrawals next WHERE next.environment_id=o.environment_id
@@ -87,7 +103,7 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
             """).SingleOrDefaultAsync(ct);
         if (original == null) return null;
         var authority = await Authority(route, original.Submission, ct);
-        var savedRoute = await db.Database.SqlQuery<string>($"""
+        var savedRoute = await NativeQuery<string>($"""
             SELECT route_json AS "Value" FROM cp6_tool_withdrawal_delivery_v1.delivery
             WHERE environment_id={route.Environment} AND tenant_id={tenant} AND outbox_id={original.Id}
             """).SingleOrDefaultAsync(ct);
@@ -101,11 +117,11 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
         var e = JsonSerializer.Deserialize<ApprovalWithdrawCommandV2>(original.Payload,ApprovalBindingOwnerV2.Json)!;
         var sourceMode = await db.Database.SqlQuery<string>($"""
             SELECT selection_json::jsonb->'registration'->>'evidenceMode' AS "Value" FROM cp6_approval_intake_v2.submissions
-            WHERE tenant_id={tenant} AND environment_id={route.Environment} AND id={e.SubmissionId} AND owner={Producer}
+            WHERE tenant_id={tenant} AND environment_id={route.Environment} AND id={e.SubmissionId} AND owner={producer}
             """).SingleOrDefaultAsync(ct)??throw Error("DELIVERY_SUBMISSION_NOT_ACCEPTED",409);
         if (sourceMode != route.EvidenceMode) throw Error("DELIVERY_SOURCE_MODE_MISMATCH", 403);
         var token = Guid.NewGuid(); var routeJson = Json(route); var authorityJson = Json(authority);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await NativeExecute($"""
             INSERT INTO cp6_tool_withdrawal_delivery_v1.delivery(environment_id,tenant_id,outbox_id,state,epoch,lease_token,lease_until,next_attempt,
               route_hash,route_json,registration_revision,subject_revision)
             VALUES({route.Environment},{tenant},{original.Id},'OUTCOME_UNKNOWN',1,{token},clock_timestamp()+interval '90 seconds',clock_timestamp(),
@@ -114,10 +130,10 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
               lease_token=EXCLUDED.lease_token,lease_until=EXCLUDED.lease_until,route_hash=EXCLUDED.route_hash,route_json=EXCLUDED.route_json,
               registration_revision=EXCLUDED.registration_revision,subject_revision=EXCLUDED.subject_revision,error_code=NULL,ack_json=NULL
             """, ct);
-        var epoch = await db.Database.SqlQuery<long>($"""
+        var epoch = await NativeQuery<long>($"""
             SELECT epoch AS "Value" FROM cp6_tool_withdrawal_delivery_v1.delivery WHERE environment_id={route.Environment} AND tenant_id={tenant} AND outbox_id={original.Id}
             """).SingleAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await NativeExecute($"""
             INSERT INTO cp6_tool_withdrawal_delivery_v1.attempts(environment_id,tenant_id,outbox_id,epoch,lease_token,route_json,registration_revision,subject_revision,authority_json,started_at)
             VALUES({route.Environment},{tenant},{original.Id},{epoch},{token},{routeJson},{authority.Registration.Revision},{authority.Grant.Revision},{authorityJson},clock_timestamp())
             """, ct);
@@ -180,13 +196,13 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
         if (authority != lease.Authority) throw Error("DELIVERY_AUTHORITY_CHANGED", 403);
         // RunAsync has already validated this typed receipt at the response boundary.
         var json = receipt?.Json;
-        var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var affected = await NativeExecute($"""
             UPDATE cp6_tool_withdrawal_delivery_v1.delivery SET state={state},ack_json={json},error_code={error},lease_until=clock_timestamp(),next_attempt=clock_timestamp()+interval '30 seconds'
             WHERE environment_id={r.Environment} AND tenant_id={r.Tenant} AND outbox_id={lease.Original.Id} AND epoch={lease.Epoch}
               AND lease_token={lease.Token} AND state='OUTCOME_UNKNOWN' AND lease_until>clock_timestamp()
             """, ct);
         if (affected == 0) return "LEASE_LOST";
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await NativeExecute($"""
             INSERT INTO cp6_tool_withdrawal_delivery_v1.results(environment_id,tenant_id,outbox_id,epoch,lease_token,state,error_code,ack_json,recorded_at)
             VALUES({r.Environment},{r.Tenant},{lease.Original.Id},{lease.Epoch},{lease.Token},{state},{error},{json},clock_timestamp())
             """, ct);

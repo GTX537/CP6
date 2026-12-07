@@ -8,7 +8,7 @@ using static CP6.Core.Services.Fin.GlSourceWireV1;
 namespace CP6.Core.Services.Fin;
 
 /// <summary>原始包、完整计划和不可变草稿在调用方的真实 PostgreSQL 事务内办理。</summary>
-public sealed class GlSourceApplication(CP6Context db, IDataProtectionProvider protection,
+public sealed partial class GlSourceApplication(CP6Context db, IDataProtectionProvider protection,
     IEnumerable<IGlSourceOriginalOwnerV1> sourceOwners, GlAccountWorkflowOwnerV1? accountOwner = null,
     IGlAccountingPolicyOwnerV1? policyOwner = null)
 {
@@ -223,6 +223,8 @@ public sealed class GlSourceApplication(CP6Context db, IDataProtectionProvider p
         if (journalId is not null && (head is null || oldPlan is null)) throw Hidden();
         if ((head?.Revision.Revision ?? 0) != command.ExpectedRevision) throw Error("GL_DRAFT_STALE", 412);
         if (head is not null && (head.Revision.State is not ("DRAFT" or "REJECTED") || await store.HasPosted(ledger.Id, eventId, ct)))
+            throw Error("GL_DRAFT_FROZEN", 409);
+        if (head is not null && await ApprovalPreventsRevision(ledger.Id, journal, head.Revision.Revision, ct))
             throw Error("GL_DRAFT_FROZEN", 409);
 
         var nextRevision = checked(command.ExpectedRevision + 1);

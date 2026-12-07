@@ -52,7 +52,7 @@ public sealed partial class ApprovalTaskDecisionOwnerV2
         Guid? decision = null;
         if (root.Status is FlowInstanceStatus.Approved or FlowInstanceStatus.Rejected)
         {
-            var policy = await Business.Decision(original, null, false, ct);
+            var policy = await Business.ConnectorResumePolicy(original, ct);
             decision = await Terminal(original, ack, root, null, policy, ct, evidence);
         }
         await CompleteOperation(receipt, command, operation.Identity.JobId, Convert.ToBase64String(root.RowVersion!),
