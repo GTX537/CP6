@@ -128,6 +128,9 @@ public class Order : BaseBizEntity, IAuditable
 /// </summary>
 public static class OrderLifecycleStatus
 {
+    /// <summary>新销售合同下尚未发生正式商业确认的草稿。</summary>
+    public const string Draft = "DRAFT";
+
     /// <summary>確定済（受注作成直後の既定値）</summary>
     public const string Confirmed = "CONFIRMED";
 

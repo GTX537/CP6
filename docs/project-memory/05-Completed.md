@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-12 预算版本、复制分解与固定导入](../development/evidence/WP11-12/DELIVERY.md)（DONE），核对时间 `2026-12-07T02:43:52.954298+00:00`。
+- [WP04-14 销售草稿、稳定行交期与导入](../development/evidence/WP04-14/DELIVERY.md)（DONE），核对时间 `2026-12-07T06:52:35.719322+00:00`。
 
 ### 已关闭目标
 

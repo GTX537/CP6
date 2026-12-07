@@ -52,10 +52,30 @@ internal static class OrderSourceFacts
     {
         // 基线入口的公共业务图已涵盖原订单和明细，读取历史销售原件只使用 SELECT。
         if (EngineeringBaselineSourceFenceV1.Active(db)) return;
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT "Id" FROM public."T_Order"
-            WHERE "TenantId"={db.CurrentTenantId} AND "Id"={orderId} FOR UPDATE
-            """, ct);
+        // 沿用会计期间门的事务内登记。保存点回滚同时撤销该保存点之后取得的根锁和登记。
+        var registered = await db.Database.SqlQueryRaw<string>("""
+            SELECT coalesce(pg_catalog.current_setting('cp6.order_source_root_locks_v1', true), '') AS "Value"
+            """).SingleAsync(ct);
+        var held = registered.Length == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : JsonSerializer.Deserialize<HashSet<string>>(registered)!;
+        var tenant = db.CurrentTenantId;
+        var root = $"{tenant:D}/{orderId:D}";
+        if (!held.Contains(root))
+        {
+            var acquired = await db.Database.SqlQuery<Guid?>($"""
+                SELECT "Id" AS "Value" FROM public."T_Order"
+                WHERE "TenantId"={tenant} AND "Id"={orderId} FOR UPDATE
+                """).SingleOrDefaultAsync(ct);
+            if (acquired.HasValue)
+            {
+                held.Add(root);
+                var updated = JsonSerializer.Serialize(held);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    SELECT pg_catalog.set_config('cp6.order_source_root_locks_v1', {updated}, true)
+                    """, ct);
+            }
+        }
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             SELECT line."Id" FROM public."T_OrderDetail" line JOIN public."T_Order" ord
               ON ord."TenantId"=line."TenantId" AND ord."WebOrderNo"=line."WebOrderNo"

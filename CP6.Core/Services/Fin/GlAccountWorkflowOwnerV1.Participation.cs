@@ -9,7 +9,13 @@ namespace CP6.Core.Services.Fin;
 public sealed partial class GlAccountWorkflowOwnerV1
 {
     // 外层商业原件读取准确税码版本时，保留专业资料历史页的账套、内容字段和源对象判定。
-    internal async Task RequirePurchaseTaxHistory(Guid context,Guid actorId,FinancialSourceRefV1 reference,CancellationToken ct)
+    internal Task RequirePurchaseTaxHistory(Guid context,Guid actorId,FinancialSourceRefV1 reference,CancellationToken ct) =>
+        RequireTaxHistory(context, actorId, reference, sales: false, ct);
+
+    internal Task RequireSalesTaxHistory(Guid context, Guid actorId, FinancialSourceRefV1 reference, CancellationToken ct) =>
+        RequireTaxHistory(context, actorId, reference, sales: true, ct);
+
+    private async Task RequireTaxHistory(Guid context, Guid actorId, FinancialSourceRefV1 reference, bool sales, CancellationToken ct)
     {
         _=FinMasterUseParticipantV1.Native(db);
         var tax=ForProfessional("tax");
@@ -22,7 +28,8 @@ public sealed partial class GlAccountWorkflowOwnerV1
         if (reference.Owner!="FIN-MASTER" || reference.Purpose!="FIN_MASTER_VERSION" || !Guid.TryParse(reference.Version,out var versionId))
             throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
         var version=await tax.store.Version(ledger.Id,reference.Id,versionId,ct);
-        if(version.Digest!=reference.Digest) throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
+        if(version.Digest!=reference.Digest || sales && version.Content is not TaxCodeContentV1 { Direction: "OUTPUT" })
+            throw Error("NOT_FOUND_OR_NOT_VISIBLE",404);
         await tax.RequireSourceDisclosure(new Frame(actor,ledger,book),version.Content,ct);
     }
 

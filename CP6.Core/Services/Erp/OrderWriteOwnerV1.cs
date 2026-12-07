@@ -159,6 +159,9 @@ public sealed partial class OrderWriteOwnerV1
                 if (string.IsNullOrWhiteSpace(number)) throw new OrderPriceCorrectionException("ORDER_WRITE_INVALID",400);
                 await LockGraph(number,ct);
                 await RequireObject(authority,number,false,ct);
+                if (await db.Orders.AsNoTracking().AnyAsync(o => o.WebOrderNo == number &&
+                        o.OrderStatus == OrderLifecycleStatus.Draft, ct))
+                    throw SalesOrderDraftOwnerV1.Missing();
                 await OrderSourceFacts.Capture(db, number, "Order.BeforeWrite", ct, new { action, authority.Source.SubjectId });
             }
             var inheritance=action=="cancel"?new StockTransactionInheritanceV1(db,authority.Source.SubjectId,
