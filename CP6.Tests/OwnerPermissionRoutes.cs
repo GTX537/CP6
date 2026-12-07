@@ -435,5 +435,11 @@ internal static class OwnerPermissionRoutes
     [
         ("GET", "/api/fin/credit/v1/policies/effective"),
         ("GET", "/api/fin/credit/v1/bindings/uses"),
+        ("GET", "/api/fin/credit/v1/partners/{bpId}/credit-context"),
+        ("GET", "/api/fin/credit/v1/orders/{orderId}/credit-context"),
+        ("GET", "/api/fin/credit/v1/partners/{bpId}/adoption-manifest"),
+        ("POST", "/api/fin/credit/v1/evaluations"),
+        ("GET", "/api/fin/credit/v1/evaluations/{id}"),
+        ("GET", "/api/fin/credit/v1/commands/{commandId}"),
     ];
 }

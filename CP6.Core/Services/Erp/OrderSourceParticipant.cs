@@ -304,6 +304,17 @@ internal sealed partial class OrderSourceParticipant(CP6Context db, TimeProvider
         Verify(await ConfirmedOriginals.SingleOrDefaultAsync(c => c.OrderId == scope.OrderId && c.LineId == scope.LineId
             && c.OrderVersion == scope.OrderVersion && c.ScheduleId == scope.ScheduleId, ct));
 
+    // 调用方先通过销售普通读门。复用同一版本目录及原件摘要校验。
+    internal async Task<Confirmed[]> ReadCreditSchedules(Guid orderId, int maximum, CancellationToken ct)
+    {
+        RequireTransaction(db);
+        var rows = await ConfirmedOriginals.Where(row => row.OrderId == orderId)
+            .OrderBy(row => row.LineId).ThenBy(row => row.ScheduleId).ThenBy(row => row.OrderVersion)
+            .Take(maximum + 1).ToArrayAsync(ct);
+        foreach (var row in rows) Verify(row);
+        return rows;
+    }
+
     private async Task<Confirmed?> ReadConfirmedByKey(string key, CancellationToken ct) =>
         Verify(await ConfirmedOriginals.SingleOrDefaultAsync(c => c.OperationKey == key, ct));
 

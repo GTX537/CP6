@@ -75,6 +75,7 @@
       </div>
       <p v-if="fxNotice" role="alert">{{ fxNotice }}</p>
       <p v-if="creditPolicyNotice" role="status" class="credit-policy-notice">{{ creditPolicyNotice }}</p>
+      <p v-if="creditExposureNotice" role="status" class="credit-exposure-notice">{{ creditExposureNotice }}</p>
       <div v-if="pendingFx" role="status">
         {{ pendingFx.retryConfirmed ? '服务已确认原订单未提交。' : '订单结果待确认。' }}原命令键 {{ pendingFx.command }}
         <button v-if="canRetryFx" :disabled="saving || loading" @click="onSave(pendingFx)">按原键重试</button>
@@ -103,7 +104,9 @@ import { OrderOperationType, type OrderDto } from '@/types/erp/order'
 import { orderApi, type OrderFxCommand } from '@/api/erp/order'
 import { fxBookKey, fxPublication, type OrderFxUseReceipt } from '@/api/fin/fxPublication'
 import { readOrderCreditPolicy, type CreditLimitMode } from '@/api/fin/creditPolicy'
+import { readOrderCreditExposure, type ExposureObservation } from '@/api/fin/creditExposure'
 import { creditPolicyMessages } from './order/creditPolicyMessages'
+import { creditExposureMessages } from './order/creditExposureMessages'
 import { salesDraftMessages } from './order/salesDraftMessages'
 import SalesOrderDraftPanel from './order/SalesOrderDraftPanel.vue'
 import { definitiveRejection } from '@/auth/definitiveRejection'
@@ -116,7 +119,10 @@ import { AUTH_EVENT, ORDER_FX_RECOVERY_PREFIX, identityStamp, readCurrentOrderFx
 import CpTag from '@/components/base/CpTag.vue'
 
 const { t } = useI18n()
-const { t: creditText } = useI18n({ useScope: 'local', messages: creditPolicyMessages })
+const creditMessages = Object.fromEntries(Object.entries(creditPolicyMessages).map(([locale, messages]) => [
+  locale, { ...messages, creditExposure: creditExposureMessages[locale as keyof typeof creditExposureMessages] },
+]))
+const { t: creditText } = useI18n({ useScope: 'local', messages: creditMessages })
 const { t: draftText } = useI18n({ useScope: 'local', messages: salesDraftMessages, fallbackLocale: 'zh-CN' })
 const showSalesDraft = ref(false)
 const store = useOrderStore()
@@ -245,6 +251,41 @@ const creditPolicyNotice = computed(() => {
     missing: creditText(creditPolicy.value.missing),
     zero: creditText(creditPolicy.value.zero),
   })
+})
+
+const creditExposure = ref<ExposureObservation>()
+const creditExposureInput = computed(() => {
+  const context = creditPolicyContext.value
+  const customer = store.order.customerCd?.trim()
+  if (!context || !customer || !permissions.has('fin-cost:credit-exposure-read')) return
+  try {
+    const book: unknown = JSON.parse(selectedFx.value?.scope ?? '')
+    if (Array.isArray(book) && book.length === 5 && typeof book[2] === 'string' && book[2]) {
+      return { context, legal: book[2], customer }
+    }
+  } catch { /* 等待有效账套。 */ }
+})
+watch(creditExposureInput, async (input, _, onCleanup) => {
+  creditExposure.value = undefined
+  if (!input) return
+  const stamp = identityStamp()
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  const current = () => !request.signal.aborted && stamp === identityStamp() && input === creditExposureInput.value
+  try {
+    const result = await readOrderCreditExposure(input.context, input.legal, input.customer, request.signal)
+    if (current()) creditExposure.value = result
+  } catch {
+    if (current()) creditExposure.value = 'UNKNOWN'
+  }
+}, { immediate: true, flush: 'sync' })
+const creditExposureNotice = computed(() => {
+  const value = creditExposure.value
+  if (!value) return ''
+  if (value === 'UNKNOWN' || value === 'REDACTED') {
+    return creditText(value === 'UNKNOWN' ? 'creditExposure.unknown' : 'creditExposure.redacted')
+  }
+  return creditText('creditExposure.amounts', value)
 })
 
 function matchesFxDraft(p: PendingOrderFx) {
