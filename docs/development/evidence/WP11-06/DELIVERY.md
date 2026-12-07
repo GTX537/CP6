@@ -183,3 +183,31 @@ WP04-14 初次总控对照中订单取消并发用例一度失败，其 R2 及�
 最终候选四组各执行一次，计 151 通过、0 失败、0 跳过。`regression-outcomes.json` 单列同名用例的红绿结果。每组执行前通过 `--list-tests` 核对预检方法。监听证据 `LISTENERS.tsv` 记录 PostgreSQL 55472 与 WebApi 55474，VSTest 回环控制单列。前端、迁移与 Core 审查目录按各自文件未涉及而沿用总控原候选证据，完整仓库测试未执行。候选无失败项需另跑主线对照。
 
 相对 Main 的 22 个文件范围经核对与总控复核时一致。R1 本地提交范围限计量实现、PostgreSQL 回归和本报告。复查证据见 `r1-review.md`，A–G 及 E6 自查见 `SELF-CHECK.md`。`cleanup.done.json` 记录编译输出和隔离 PostgreSQL 数据的回收结果，55471–55479 已无监听。本地分支与 DEV-2 席位保留给总控复核。
+
+
+## 同 PR 台账与总控复核
+
+产品候选 `f2e838a1621a7f4d9c92ad954a21949b33a82be3`（树 `a2b378e016b775299bb7b0b037c54a9c704a8efe`）与台账登记同在 [PR #1392](https://github.com/GTX537/CP6/pull/1392)。卡级 DONE 和台账中的 `remote_main_sha` 仅暂存待核包含的候选祖先；须待 PR 合并受保护的 main，且总控核实远端同时包含产品候选和台账提交后才生效。目标 FIN-CREDIT-01 仍为 PLANNED，不能据此宣称原 AC、必需修订或真实下游已完成。
+
+| 顺序 | 裁定及原件 |
+| --- | --- |
+| 独立复核 FAIL | 候选 `6e83c64597050d562bfce7164f374576605e7cf6` 后端 263/0、前端 23/0；唯一阻塞为已入 AR 的交期在滞后目录中仍为有效预留时被重复计量。独立探针 1/2；迁移断言 19/19 后夹具清理超时、进程退出 1。原件 `D:/CP6-test-artifacts/WP11-06/coord-verify-20261207T083351Z/RECEIPT.md`。 |
+| R1 红绿 | 产品修改前回归记录 `COMPLETE`、有效预留 `105.00000001`；修改后信用 17、AR 来源 12、权限反射 33、种子 89，共 151/0。原件 `D:/CP6-test-artifacts/WP11-06/rework-r1-20261207T090754Z/RECEIPT.md`。 |
+| R1 增量总控直接复核 PASS | 总控直接看 diff 后裁定：有效预留同样按交期核对 AR，冲突返回 `REPRESENTATION_DOUBLE_COUNT`／`UNKNOWN`，其他交期照常计量。依据 `D:/CP6-test-artifacts/WP11-06/WP11-06-REWORK-R1-CARD-20261207.md`，裁定载于 `D:/CP6-test-artifacts/WP11-06/WP11-06-LEDGER-CARD-20261207.md`。 |
+
+首轮 `D:/CP6-test-artifacts/WP11-06/exec-20261207T070546Z/RECEIPT.md` 的后端为 322/0、前端为 66/0；迁移 19/19 是断言数，夹具清理超时、进程退出 1；新增迁移用例隔离复跑 1/1、退出 0。R1 复用未改动的首轮前端、迁移和 Core 审查目录证据；各轮不相加。未运行范围见本报告「本机验证」。
+
+所属目标保留 104 项原 AC 已审查、0 项目标级通过及 6 项必需修订的原有计数。本卡剩余出口逐条对齐本报告「直接依赖边」：
+
+| 归属 | 本卡剩余出口 |
+| --- | --- |
+| WP11-07 | 采用三类计量和 C05；实际 BP I02、C06/C07–C12、预留、特批、Sales/AR 最终事务、完整锁序及旧 writer 围栏。 |
+| WP14-06 | 真实资金与贷项、适用角色和正式额度、跨币种 FX、完整报价、精确净额及 Sales/AR 联验。 |
+| WP14-08 | 真实多域撤权、回包丢失、迟到原件、ATP 观察与原键恢复联验。 |
+| WP14-09 | 实际历史全量采用、真实写者证明、历史规模、部署绑定及经批准的真实库迁移、切换与切回。 |
+
+### 有效时间与迁移登记
+
+以每轮 `launch.ps1` 的最后写入 UTC 至同目录 `run.done` 所载完成 UTC 为口径，不计轮间等待、总控复核与台账工作：首轮 5,376.559 秒、R1 1,034.045 秒，合计 **6,410.604 秒**，低于 M 卡预算 14,400 秒。原件为 `D:/CP6-test-artifacts/WP11-06/dispatch-20261207/` 和 `D:/CP6-test-artifacts/WP11-06/rework-r1-dispatch-20261207/`。41 项递归严格前置及余卡均 DONE，核对原件为 `D:/CP6-test-artifacts/WP11-06/ledger-exec-20261207/strict-prerequisites.txt`。
+
+前滚迁移为 `20261207071000_CreditExposureDirectoryV1`；生成器同步更新 `IdentityDirectoryCoreCatalogV1.json`，相对主线仅增加本迁移对象，`FinCostViewSeed` 追加三个信用动作。迁移验证为隔离环境，本次没有真实库迁移。
