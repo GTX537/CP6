@@ -2,13 +2,13 @@
 
 台账日期：2026-12-07。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 163 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 396 项，已交付 164 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 145/375；完整 DONE 142/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 146/375；完整 DONE 143/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -134,7 +134,7 @@
 | [WP04-16 销售审批与信用参与的商业确认](../../docs/development/task-plans/WP04.md#wp04-16) | Main | 待安排 | WP02-10, WP02-13, WP04-12, WP04-15, WP04-32, WP05-32, WP11-07, WP12-07, WP12-19 | CODE / L | 未领取 |
 | [WP04-17 Sales Release底座、初次合法用途与H10接收贯通](../../docs/development/task-plans/WP04.md#wp04-17) | Main | 待安排 | WP02-10, WP02-13, WP04-16, WP04-32, WP05-32, WP06-13 | CODE / L | 未领取 |
 | [WP04-18 订单变化、取消与迟到执行控制](../../docs/development/task-plans/WP04.md#wp04-18) | Main | 待安排 | WP02-10, WP02-13, WP04-17, WP06-03, WP07-05, WP08-15, WP10-20, WP12-07, WP12-19 | CODE / L | 未领取 |
-| [WP04-19 订单剩余份额后继组启用协议](../../docs/development/task-plans/WP04.md#wp04-19) | Main | 待安排 | WP02-10, WP04-32 | DESIGN / M | 未领取 |
+| [WP04-19 订单剩余份额后继组启用协议](../../docs/development/task-plans/WP04.md#wp04-19) | Main | 已交付 | WP02-10, WP04-32 | DESIGN / M | CP6-EXEC |
 | [WP04-20 订单后继组准备、启用与原谱系退休](../../docs/development/task-plans/WP04.md#wp04-20) | Main | 待安排 | WP02-10, WP02-13, WP04-19, WP06-02 | CODE / M | 未领取 |
 | [WP04-21 履约发运签收退回的准确坐标投影](../../docs/development/task-plans/WP04.md#wp04-21) | Main | 待安排 | WP02-10, WP02-13, WP04-17, WP10-19, WP10-22, WP10-52, WP11-17, WP11-26, WP11-27, WP11-29, WP11-31, WP11-38 | CODE / M | 未领取 |
 | [WP04-22 履约权威目录与完整快照](../../docs/development/task-plans/WP04.md#wp04-22) | Main | 待安排 | WP02-10, WP02-13, WP04-18, WP04-21, WP04-32, WP10-05, WP10-20, WP10-52, WP11-35, WP11-62 | CODE / M | 未领取 |
