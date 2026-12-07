@@ -9,6 +9,7 @@ using CP6.Core.Services.Pub;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Sys;
+using CP6.Persistence.PostgreSql;
 using CP6.Tests.Platform;
 using CP6.WebApi.Controllers.Erp;
 using Microsoft.AspNetCore.DataProtection;
@@ -181,18 +182,18 @@ public sealed class BudgetDraftPostgreSqlTests(TenantManagementPostgresFixture s
         Assert.Equal((missing.Status, missing.Message), (unreadable.Status, unreadable.Message));
         Assert.Equal(await Render(missing), await Render(revoked));
         Assert.Equal(await Render(missing), await Render(unreadable));
+    }
 
-        static async Task<byte[]> Render(OrderPriceCorrectionException error)
-        {
-            var action = new ActionContext(new Microsoft.AspNetCore.Http.DefaultHttpContext(),
-                new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
-            var executing = new ActionExecutingContext(action, [], new Dictionary<string, object?>(), new object());
-            var executed = new ActionExecutedContext(action, [], new object()) { Exception = error };
-            await new OrderOwnerResultAttribute().OnActionExecutionAsync(executing, () => Task.FromResult(executed));
-            var response = Assert.IsType<ObjectResult>(executed.Result);
-            Assert.Equal(404, response.StatusCode);
-            return JsonSerializer.SerializeToUtf8Bytes(response.Value);
-        }
+    private static async Task<byte[]> Render(OrderPriceCorrectionException error)
+    {
+        var action = new ActionContext(new Microsoft.AspNetCore.Http.DefaultHttpContext(),
+            new Microsoft.AspNetCore.Routing.RouteData(), new Microsoft.AspNetCore.Mvc.Abstractions.ActionDescriptor());
+        var executing = new ActionExecutingContext(action, [], new Dictionary<string, object?>(), new object());
+        var executed = new ActionExecutedContext(action, [], new object()) { Exception = error };
+        await new OrderOwnerResultAttribute().OnActionExecutionAsync(executing, () => Task.FromResult(executed));
+        var response = Assert.IsType<ObjectResult>(executed.Result);
+        Assert.Equal(404, response.StatusCode);
+        return JsonSerializer.SerializeToUtf8Bytes(response.Value);
     }
 
     [CurrentPermissionPostgresFact]
@@ -276,6 +277,128 @@ public sealed class BudgetDraftPostgreSqlTests(TenantManagementPostgresFixture s
             await tx.CommitAsync();
             return actual;
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1112_prior_actual_requires_report_on_capture_mapping_attach_and_recovery()
+    {
+        const string report = "fin-budget:report";
+        var test = await Seed();
+        await using var db = Context(test);
+        var owner = Owner(db, test, new CommittedSimulation(db));
+        var prior = await MakeCalendar(db, 2026);
+        var policy = Ref("模拟实际复制政策");
+        var cut = Ref("模拟已提交 Cut");
+        var manifest = Ref("模拟凭证全集");
+        var bucket = new BudgetActualBucketV1(Guid.NewGuid(), new(test.Accounts[0], null, null), "ALL", "ALL",
+            prior.Periods.Select(id => new BudgetPeriodValueV1(id, "1.00")).ToArray(), [manifest]);
+        var request = new BudgetActualRequestV1(prior.Id, 2026, policy, cut);
+        await using (var publishing = await db.Database.BeginTransactionAsync())
+        {
+            var frame = await Open();
+            var calendar = await owner.CreationContext(frame, 2026, default);
+            var facts = new BudgetActualEvidenceV1(test.Scope, calendar.Digest, "CNY", policy, cut, manifest,
+                Ref("模拟科目分类"), true, [bucket]);
+            await new MainOwnerOperationJournalV1(db).Store(Simulation, Simulation, cut.Id, test.Actor.UserId,
+                [1], facts, [cut.Id], new { simulated = true }, default);
+            await publishing.CommitAsync();
+        }
+
+        Assert.True(test.Actor.ActionKeys.Remove(report));
+        byte[] missing;
+        await using (var denied = await db.Database.BeginTransactionAsync())
+        {
+            var frame = await Open();
+            missing = await Render(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                () => owner.CommandOriginal(frame, "versions", Guid.NewGuid(), default)));
+            var before = await BudgetState();
+            await AssertHidden(() => owner.SnapshotActual(frame, request, default));
+            Assert.Equal(before, await BudgetState());
+            await denied.CommitAsync();
+        }
+
+        Assert.True(test.Actor.ActionKeys.Add(report));
+        BudgetActualSnapshotV1 snapshot;
+        BudgetMappingRequestV1 mapping;
+        BudgetCreateVersionV1 command;
+        Guid version;
+        await using (var granted = await db.Database.BeginTransactionAsync())
+        {
+            var frame = await Open();
+            snapshot = await owner.SnapshotActual(frame, request, default);
+            Assert.Equal(cut, (await owner.ActualSnapshotOriginal(frame, snapshot.Id, default)).Evidence.Cut);
+            await AssertHidden(() => owner.ActualSnapshotOriginal(frame, Guid.NewGuid(), default));
+            var periods = prior.Periods.Zip(test.Periods, (source, target) => new BudgetPeriodMappingV1(source, target)).ToArray();
+            mapping = new(snapshot.Id, periods, [new(bucket.Id, test.Accounts[0], new("ALL"), new("ALL"))]);
+            var preview = await owner.PreviewMapping(frame, test.Root, mapping, default);
+            Assert.Equal("12.00", (await owner.MappingOriginalView(frame, test.Root, preview.Id, default)).TotalAfter);
+            await AssertHidden(() => owner.MappingOriginalView(frame, test.Root, Guid.NewGuid(), default));
+            command = new(Guid.NewGuid(), "SIMULATED 上年实际", MappingId: preview.Id);
+            var attached = await owner.CreateVersion(frame, test.Root, command, default);
+            version = attached.VersionId!.Value;
+            Assert.Equal("12.00", Assert.Single((await owner.Detail(frame, version, null, default)).Lines).AnnualAmount);
+            Assert.Equal(attached, await owner.CommandOriginal(frame, "versions", command.CommandId, default));
+            await granted.CommitAsync();
+        }
+
+        Assert.True(test.Actor.ActionKeys.Remove(report));
+        await using var revoked = await db.Database.BeginTransactionAsync();
+        var revokedFrame = await Open();
+        var fresh = command with { CommandId = Guid.NewGuid() };
+        var afterGrant = await BudgetState();
+        await AssertHidden(() => owner.SnapshotActual(revokedFrame, request, default));
+        await AssertHidden(() => owner.ActualSnapshotOriginal(revokedFrame, snapshot.Id, default));
+        await AssertHidden(() => owner.PreviewMapping(revokedFrame, test.Root, mapping, default));
+        await AssertHidden(() => owner.MappingOriginalView(revokedFrame, test.Root, command.MappingId!.Value, default));
+        await AssertHidden(() => owner.CreateVersion(revokedFrame, test.Root, fresh, default));
+        await AssertHidden(() => owner.CreateVersion(revokedFrame, test.Root, command, default));
+        await AssertHidden(() => owner.CreateVersion(revokedFrame, test.Root, command with { MappingId = null }, default));
+        await AssertHidden(() => owner.CommandOriginal(revokedFrame, "versions", command.CommandId, default));
+        await AssertHidden(() => owner.Detail(revokedFrame, version, null, default));
+        Assert.Empty((await owner.Detail(revokedFrame, test.Version, null, default)).Lines);
+        Assert.Null(await new MainOwnerOperationJournalV1(db).Read(revokedFrame.JournalOwner("versions"), fresh.CommandId, default));
+        Assert.Equal(afterGrant, await BudgetState());
+        await revoked.CommitAsync();
+
+        Task<BudgetDraftOwnerV1.Frame> Open() => owner.Open(test.Actor, test.Ledger, test.Environment, default);
+
+        async Task AssertHidden(Func<Task> act) =>
+            Assert.Equal(missing, await Render(await Assert.ThrowsAsync<OrderPriceCorrectionException>(act)));
+
+        Task<string> BudgetState() => db.Database.SqlQuery<string>($"""
+            SELECT jsonb_build_array(
+                (SELECT last_version FROM cp6_fin_budget_v1.roots
+                 WHERE (tenant_id,ledger_id,id)=({test.Scope.TenantId},{test.Ledger},{test.Root})),
+                (SELECT count(*) FROM cp6_fin_budget_v1.heads WHERE (tenant_id,ledger_id)=({test.Scope.TenantId},{test.Ledger})),
+                (SELECT count(*) FROM cp6_fin_budget_v1.revisions WHERE (tenant_id,ledger_id)=({test.Scope.TenantId},{test.Ledger})),
+                (SELECT count(*) FROM cp6_fin_budget_v1.originals WHERE (tenant_id,ledger_id)=({test.Scope.TenantId},{test.Ledger}))
+            )::text AS "Value"
+            """).SingleAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1112_report_permission_seed_declares_each_tenant_without_granting_roles()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = first });
+        foreach (var tenant in new[] { first, second })
+            db.Sys_Tenants.Add(new Sys_Tenant { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = Simulation, Enable = true });
+        const int budgetMenu = 622;
+        if (!await db.Sys_Menus.AnyAsync(menu => menu.MenuId == budgetMenu))
+            db.Sys_Menus.Add(new Sys_Menu { MenuId = budgetMenu, MenuKey = "fin-budget", MenuName = "预算编制", Enable = true });
+        await db.SaveChangesAsync();
+
+        BudgetReportPermissionSeedV1.EnsureDeclared(db);
+        BudgetReportPermissionSeedV1.EnsureDeclared(db);
+        var declared = await db.Sys_MenuActions.IgnoreQueryFilters()
+            .Where(action => action.MenuId == budgetMenu && action.ActionCode == "report" &&
+                (action.TenantId == first || action.TenantId == second))
+            .Select(action => action.TenantId).ToArrayAsync();
+        Assert.Equal(new[] { first, second }.Order(), declared.Order());
+        Assert.False(await db.Sys_RoleActions.IgnoreQueryFilters().AnyAsync(action =>
+            action.MenuId == budgetMenu && action.ActionCode == "report"));
     }
 
     [CurrentPermissionPostgresFact]
@@ -552,14 +675,14 @@ public sealed class BudgetDraftPostgreSqlTests(TenantManagementPostgresFixture s
             UserId = Guid.NewGuid(), MenuKeys = ["fin-period"],
             DataScopes = new() { ["fin-period"] = 5, ["fin-budget"] = 5, ["fin-journal"] = 5 },
             ActionKeys = ["fin-budget:view", "fin-budget:add", "fin-budget:edit", "fin-budget:copy", "fin-budget:import", "fin-account:view",
-                "fin-account:center-view", "fin-journal:view"],
+                "fin-account:center-view", "fin-journal:view", "fin-budget:report"],
         };
         var scope = new FinanceScopeV1(env, tenant, Simulation, Simulation, "REAL");
         var test = new Fixture(scope, Guid.NewGuid(), actor, Guid.NewGuid(), Guid.NewGuid());
         await using var db = Context(test);
         db.Sys_Tenants.Add(new Sys_Tenant { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = Simulation, Enable = true });
         await db.SaveChangesAsync();
-        await Declare("fin-budget", 622, ["view", "add", "edit", "copy", "import"]);
+        await Declare("fin-budget", 622, ["view", "add", "edit", "copy", "import", "report"]);
         await Declare("fin-journal", 602, ["view"]);
         await Declare("fin-period", 604, ["view"]);
         await Declare("fin-account", 601, ["view", "center-view"]);

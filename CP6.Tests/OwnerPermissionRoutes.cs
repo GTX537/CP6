@@ -375,6 +375,15 @@ internal static class OwnerPermissionRoutes
         ("POST", "/internal/finance-gl/sources/v1"),
     ];
 
+    internal static readonly HashSet<HttpIdentity> FinBudgetActualReportOwner =
+    [
+        ("POST", "/api/fin/budget/v1/actual-copy-snapshots"),
+        ("GET", "/api/fin/budget/v1/actual-copy-snapshots/{snapshot:guid}"),
+        ("POST", "/api/fin/budget/v1/budgets/{root:guid}/copy-mapping-proposals"),
+        ("GET", "/api/fin/budget/v1/budgets/{root:guid}/copy-mapping-proposals/{mapping:guid}"),
+    ];
+
+    // 版本创建、明细和原键恢复在涉及实际复制原件时，由 Owner 另核预算报告动作。
     internal static readonly HashSet<HttpIdentity> FinBudgetDraftOwner =
     [
         ("GET", "/api/fin/budget/v1/options"),
@@ -395,10 +404,7 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/fin/budget/v1/versions/{version:guid}/import-previews"),
         ("GET", "/api/fin/budget/v1/versions/{version:guid}/import-previews/{preview:guid}"),
         ("POST", "/api/fin/budget/v1/versions/{version:guid}/imports"),
-        ("POST", "/api/fin/budget/v1/actual-copy-snapshots"),
-        ("GET", "/api/fin/budget/v1/actual-copy-snapshots/{snapshot:guid}"),
-        ("POST", "/api/fin/budget/v1/budgets/{root:guid}/copy-mapping-proposals"),
-        ("GET", "/api/fin/budget/v1/budgets/{root:guid}/copy-mapping-proposals/{mapping:guid}"),
+        .. FinBudgetActualReportOwner,
         ("GET", "/api/fin/budget/v1/commands/{route}/{id:guid}"),
         ("GET", "/api/fin/budget/v1/commands/{id:guid}"),
     ];

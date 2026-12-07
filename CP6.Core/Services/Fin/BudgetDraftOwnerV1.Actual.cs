@@ -105,10 +105,11 @@ public sealed partial class BudgetDraftOwnerV1
 
     private async Task<(BudgetDraftStoreV1.Original Row, MappingOriginal Original)> ReadMapping(Frame frame, Guid id, CancellationToken ct)
     {
+        await RequireActualRead(frame, ct);
         var row = await RequireOriginalRow(frame, id, "MAPPING", ct);
         await FindRoot(frame, row.RootId ?? Guid.Empty, ct);
         var original = Decode<MappingOriginal>(row.Body);
-        await ReadActual(frame, original.SnapshotId, ct);
+        await LoadActual(frame, original.SnapshotId, ct);
         await sources.RequireHistory(frame.Ledger, frame.Actor, original.Lines.Select(line => line.Bucket), ct);
         return (row, original);
     }
@@ -116,6 +117,11 @@ public sealed partial class BudgetDraftOwnerV1
     private async Task<ActualOriginal> ReadActual(Frame frame, Guid id, CancellationToken ct)
     {
         await RequireActualRead(frame, ct);
+        return await LoadActual(frame, id, ct);
+    }
+
+    private async Task<ActualOriginal> LoadActual(Frame frame, Guid id, CancellationToken ct)
+    {
         var row = await RequireOriginalRow(frame, id, "ACTUAL", ct);
         var original = Decode<ActualOriginal>(row.Body);
         var selection = new BudgetActualSelectionV1(frame.Ledger.Scope(db.CurrentTenantId), frame.Subject,
@@ -124,8 +130,14 @@ public sealed partial class BudgetDraftOwnerV1
         return original;
     }
 
+    private async Task RequireActualReport(Frame frame, CancellationToken ct)
+    {
+        if (!await HasAction(frame.Actor, Resource, ReportAction, ct)) throw Hidden();
+    }
+
     private async Task RequireActualRead(Frame frame, CancellationToken ct)
     {
+        await RequireActualReport(frame, ct);
         const string journalResource = "fin-journal";
         if (frame.Actor.DataScopes.GetValueOrDefault(journalResource, 5) != 5 ||
             frame.Actor.FieldPerms.GetValueOrDefault(journalResource)?.Values.Any(value => value >= 3) == true ||

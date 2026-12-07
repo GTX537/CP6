@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
+using CP6.WebApi.Controllers.Erp;
 using CP6.WebApi.Controllers.Fin;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Routing;
@@ -18,6 +19,15 @@ public sealed class BudgetDraftPermissionAttributeTests
             .Where(method => method.GetCustomAttributes(typeof(HttpMethodAttribute), false).Length > 0);
         Assert.True(registered.ToHashSet().SetEquals(actions));
         Assert.NotEmpty(typeof(BudgetDraftControllerV1).GetCustomAttributes(typeof(AuthorizeAttribute), false));
+    }
+
+    [Fact]
+    public void WP1112_actual_report_routes_keep_the_owner_disclosure_filter()
+    {
+        Type[] controllers = [typeof(BudgetDraftControllerV1)];
+        var actualRoutes = OwnerPermissionRoutes.CheckedMethods(controllers, OwnerPermissionRoutes.FinBudgetActualReportOwner);
+        Assert.Equal(4, actualRoutes.Count);
+        Assert.NotEmpty(controllers[0].GetCustomAttributes(typeof(OrderOwnerResultAttribute), false));
     }
 
     [Fact]

@@ -16,6 +16,7 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
     IEnumerable<IBudgetActualSourceOwnerV1> actualOwners, IEnumerable<IBudgetCostObjectOwnerV1> costObjectOwners) : IFinMasterUseConsumerV1
 {
     public const string Resource = "fin-budget";
+    public const string ReportAction = "report";
     private const string OriginalContract = "Main.Fin.Budget.commands.v1";
     private const int MaxLines = 2000;
     private readonly GlSourceStoreV1 ledgers = new(db, protection);
@@ -88,8 +89,10 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
             return new(command.CommandId, "roots", id, null, null, null);
         }, ct);
 
-    internal Task<BudgetCommandResultV1> CreateVersion(Frame frame, Guid rootId, BudgetCreateVersionV1 command, CancellationToken ct) =>
-        RunCommand(frame, "versions", command.CommandId, new { rootId, command }, async () =>
+    internal async Task<BudgetCommandResultV1> CreateVersion(Frame frame, Guid rootId, BudgetCreateVersionV1 command, CancellationToken ct)
+    {
+        if (command is { ApprovedSource: null, MappingId: not null }) await RequireActualReport(frame, ct);
+        return await RunCommand(frame, "versions", command.CommandId, new { rootId, command }, async () =>
         {
             var root = await FindRoot(frame, rootId, ct);
             await RequireAction(frame, "add", ct);
@@ -116,6 +119,7 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
             await FinalizeCenters(frame, result, uses, ct);
             return result;
         }, ct);
+    }
 
     private async Task<BudgetDraftLineV1[]> CopyApproved(Frame frame, Root target, BudgetCalendarV1 calendar,
         BudgetPlanningPolicyV1 policy, BudgetVersionStampV1 source, CancellationToken ct)
@@ -256,13 +260,13 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
     private async Task<BudgetVersionBodyV1> RequireVersionDisclosure(Frame frame, Version row, CancellationToken ct)
     {
         var body = Body(row);
+        if (body.MappingSource is Guid mapping) await ReadMapping(frame, mapping, ct);
         await sources.RequireHistory(frame.Ledger, frame.Actor, body.Lines.Select(l => l.Bucket), ct);
         if (body.VersionSource is { } source)
         {
             var original = await frame.Store.FindVersion(source.VersionId, source.Revision, ct) ?? throw Hidden();
             await sources.RequireHistory(frame.Ledger, frame.Actor, Body(original).Lines.Select(l => l.Bucket), ct);
         }
-        if (body.MappingSource is Guid mapping) await ReadMapping(frame, mapping, ct);
         return body;
     }
 

@@ -2425,6 +2425,7 @@ using (var scope = app.Services.CreateScope())
     {
         CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
         CP6.Persistence.PostgreSql.GlJournalPermissionSeedV1.EnsureDeclared(db);
+        CP6.Persistence.PostgreSql.BudgetReportPermissionSeedV1.EnsureDeclared(db);
     }
 
     // S 类认证加固（T8）：安全审计日志菜单（114，挂"系统管理"100 组）+ admin 授权 + query 操作权限点。

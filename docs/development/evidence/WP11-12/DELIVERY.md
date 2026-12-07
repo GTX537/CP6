@@ -131,3 +131,33 @@ Core 生成器在迁移到最新的隔离 PostgreSQL 核对 1 项通过。`catal
 - 前端新增 `api/fin/budgetDraft.ts`、`BudgetDraftPanel.vue`、`BudgetActualCopyPanel.vue`、消息与恢复模块及两份 Vitest spec，预算编辑页接入新面板。
 - PostgreSQL 使用 55440–55443，固定 HTTP 在 55452–55464 的席位范围内。测试完成后先关闭 .NET 生成服务器，再清理本卡 `work/` 下的编译输出及 PostgreSQL 数据目录。原 TRX 与日志保留。
 - 本地分支 `codex/wp11-12` 留在 DEV-1 供总控独立复核，后续由总控登记及处置。返还核对时 DEV-2 仍为 WP11-05，INTEGRATION-1 空闲。远端采用待总控复核，真实环境与下游按原依赖边验收。
+
+## R1 上年实际复制另核预算报告授权
+
+总控复核 FAIL 原件为 `D:/CP6-test-artifacts/WP11-12/coord-verify-20261207T010146Z/RECEIPT.md`，唯一阻塞是 [FIN-BUD-01 第 69 行](../../../design-handbook/modules/FIN-BUD-01.md#L69) 的 `bud.report` 在上年实际复制链中缺失。返工接续候选 `ac1012b2a3f2796e8daa063faf448af0472343a5`，固定主线 `fa9ba4094db147442ac9dd23c25921439601b696`。主线旧预算报告控制器使用 `fin-budget:view`，现有预算资源为菜单 622 的 `fin-budget`。R1 在该资源声明独立 `report` 动作，启动种子沿用 GL 专业动作的逐租户幂等声明方式，角色授权由 IAM 办理。普通预算与旧报告继续依据原路由合同。
+
+| 入口 | R1 校验 |
+| --- | --- |
+| B19 签发、回读上年实际快照 | 签发和快照原件读取先核 `fin-budget:report`、原 GL 查看范围和字段，再取实际事实或原件。 |
+| B20 生成及回读映射、B04 附着 | 映射预览经同一实际快照读门。映射原件在查询前经过同一读门。B04 的实际复制分支在命令处理前检查报告动作，随后重新核映射、源 Cut 及既有复制权。 |
+| 实际来源草稿的明细、同键重放、异体冲突与原命令查询 | 统一由版本披露检查回到映射及实际原件的读门。当前无报告动作时返回与不存在逐字节同体的 404，先于异体冲突和任何持久化写入。 |
+| 权限反射及种子 | 四条实际原件专用路由仍按动词与模板由事务内 Owner 判权，沿用同一个 404 响应过滤器。PostgreSQL 种子覆盖两租户，验证重复执行幂等及角色授予表无新增。 |
+
+回归使用隔离 PostgreSQL、已提交的模拟 GL Cut 与隔离权限上下文，对照缺权、授予、撤权三个阶段。拒绝后核对根计数、头、修订、实际及映射原件的数量和新命令回执。BUD-03 的复制及 BUD-23 的撤权恢复增加本地证据。实际 GL 发布、真实资料和跨域端到端验收继续按上表的原依赖边办理。
+
+### R1 定向验证
+
+证据根目录为 `D:/CP6-test-artifacts/WP11-12/rework-r1-20261207T013946Z`。红态用例 `WP1112_prior_actual_requires_report_on_capture_mapping_attach_and_recovery` 在修复前命中缺权断言，`work/trx/red/run.log:6` 记录入口未给出预期拒绝。候选源码和测试的索引树为 `384213f9f4595a33676d2e65cc851da2f4dae760`。候选预检后逐组执行一次，同一用例转绿，五组共 231 通过、0 失败、0 跳过。
+
+| 组 | 通过／失败／跳过 | TRX 路径及 SHA-256 |
+| --- | --- | --- |
+| 修复前红态 | 0／1／0 | `work/trx/red/tests.trx` · `c5ac3d6573f4a80037ef37befa9002a54d9c18e643f40c3d6398df9acbd1485b` |
+| 预算规则、原生 PostgreSQL、旧预算组及预算反射 | 59／0／0 | `work/trx/budget/tests.trx` · `f76dfc2aeed314c01746c521334bb50bb45a03421a09bd22e9a079264e718833` |
+| PGT017 预算 | 36／0／0 | `work/trx/budgetPgt017/tests.trx` · `721c73b9ff818639761473dfc63e5b947ac810e05d68cccfde186d34c00d85bc` |
+| 迁移 | 20／0／0 | `work/trx/migrations/tests.trx` · `e046c1547761bec5976e9c9ba1ef483e189c75fcdf4cb394a848b37fa628ce88` |
+| 六组权限反射 | 32／0／0 | `work/trx/reflections/tests.trx` · `3b579a59658ad05c88604fc1fbacb4d2df74a8d407b4306b96bbf45eee3f0ba0` |
+| 权限及菜单种子 | 84／0／0 | `work/trx/seeds/tests.trx` · `6b7fe9e347c39fc167ff6c0f91079364bf82ab42a974fb6e355d117c939919b6` |
+
+未跑，原因是席位并行。`PGT017_budget_native_start_defers_the_connector_and_rolls_back_the_linked_graph` 写死 HTTP 端口 0，已从预检筛选器排除。Core 目录生成器与前端测试是 R1 的条件项，本轮无迁移及前端改动，沿用总控复核通过的原证据。实际监听为 `127.0.0.1:55440` 和 `127.0.0.1:55452`。编译禁用构建服务器，收尾清理本卡编译输出、临时快照及 PostgreSQL 数据目录。保留原 TRX、日志、哈希表及 `closeout.json`，DEV-1 席位端口收尾无监听。
+
+交付前远端 `main` 已推进至 `ab9a5238354987049b4acd0fc6cb22eb9c04abc7`（#1389，WP11-05）。三方预检发现 `IdentityDirectoryCoreCatalogV1.json` 的迁移登记与 `OwnerPermissionRoutes.cs` 的追加位置冲突，`Program.cs` 可自动合并。两卡的信用与预算权限条目互异。按单卡范围由总控整合两组路由并重生成合并后的 Core 目录，本轮测试证据对应固定基线上的 R1 候选。DEV-1 保留任务分支和席位登记供复核。
