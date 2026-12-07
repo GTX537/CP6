@@ -7,8 +7,21 @@ const storageKey = 'cp6-sales-order-draft-operation-v1'
 const operations = new Set(['ORD_DRAFT_CREATE', 'ORD_DRAFT_SAVE', 'ORD_DRAFT_CANCEL', 'ORD_DRAFT_IMPORT_CONFIRM'])
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const revision = /^[1-9][0-9]*$/
+const orderTag = /^"ORD1:([^:]+):([A-Za-z0-9_-]{11})"$/
 export const isSalesDraftId = (value: unknown): value is string =>
   typeof value === 'string' && uuid.test(value) && value !== '00000000-0000-0000-0000-000000000000'
+
+export function nextSalesDraftRevision(etag: unknown, orderId: unknown): string | undefined {
+  if (typeof etag !== 'string' || !isSalesDraftId(orderId)) return
+  const match = orderTag.exec(etag)
+  if (!match || match[1] !== orderId.toLowerCase() || !match[2]) return
+
+  // ORD1 携带草稿头的 8 字节大端行版本。放弃编辑后头版本可以高于有效版。
+  const binary = atob(match[2].replaceAll('-', '+').replaceAll('_', '/') + '=')
+  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0))
+  const head = new DataView(bytes.buffer).getBigInt64(0)
+  if (head > 0n) return String(head + 1n)
+}
 
 interface Pending extends SalesDraftCommand {
   stamp: string
@@ -29,7 +42,7 @@ function validCommand(value: unknown): value is SalesDraftCommand {
     && typeof command.body === 'string' && Object.hasOwn(command, 'targetId') && Object.hasOwn(command, 'etag')
     && (command.operation === 'ORD_DRAFT_CREATE'
       ? command.targetId === null && command.etag === null && command.targetVersion === '1'
-      : isSalesDraftId(command.targetId) && typeof command.etag === 'string' && /^"[1-9][0-9]*"$/.test(command.etag))
+      : nextSalesDraftRevision(command.etag, command.targetId) === command.targetVersion)
 }
 
 export function matchesSalesDraftReceipt(command: unknown, result: unknown): result is SalesDraftReceipt {

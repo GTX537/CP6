@@ -216,3 +216,54 @@ R02 的原始场景以归档 `5096115db2722db7__ORD_R02.md` 为准。R04 表册�
 | G2 | `SalesOrderDraftController.cs:16`、订单页消费已交付合同。首轮实际 Program 在隔离 PostgreSQL 使用模拟来源。R1 端到端 HTTP 证据受夹具配置阻塞。真实报价、ATP／确认、财务实效、外部证据及迁移沿原依赖边交付。 |
 
 本轮于 2026-12-07 04:11:03 UTC 完成收尾清理。编译输出和 11 套隔离 PostgreSQL 数据目录已清除，DEV-2 的 55471–55479 无监听，清单见本轮原件目录的 cleanup.json。
+
+## R2 修订读门、同事务根锁和订单强标签
+
+本轮在 DEV-2 的 `codex/wp04-14` 从 `994f92aa0b38a71eb518353d9391942db44bc699` 接续，开工远端主线为 `ca3936ab6244027db5efa38c394b0adca56151c8`。总控复核原件为 `D:/CP6-test-artifacts/WP04-14/coord-verify-20261207T034230Z/RECEIPT.md`，当时对 `1c443196e916d13c8ae656fb2b29e6b1be6dd9fe` 判定 FAIL。逐项证据在该目录的 `trx/candidate/coord-probes/exact-detail-read.json`、`schedule-protection.json` 和复核记录的强标签条目。
+
+1. 精确详情先复用普通订单全范围读门。缺订单、缺指定修订和撤权统一为逐字节相同的 `404 ORDER_DRAFT_NOT_FOUND`，业务事实零写入。已持久化指针指向损坏原件时保留 `503 ORDER_DRAFT_ORIGINAL_UNAVAILABLE`。按原键重放使用不同订单 ID 时，先按 ID 顺序复核两单读权，再处理异体冲突。
+2. 交期引用通过 `OrderSourceFacts.LockNative` 参加原生事务。根锁沿用 `FiscalPeriodWriteGateV1.cs:110` 的 PostgreSQL 事务局部登记做法，取得 `FOR UPDATE` 后以租户和订单 ID 登记。相同事务内的后续参加者复用根锁。保存点回滚撤销其后取得的锁和登记。明细沿用现有加锁顺序。
+3. 新销售草稿接口按商业合同签发带引号的强标签 `"ORD1:{orderId}:{base64url-rowversion}"`。行版本来自草稿根行的 `head_version`，编码为 8 字节大端、无填充的 Base64URL。读门和动作校验通过后按完整标签比较订单身份和头版本。版本前置校验遇到错单、弱标签、通配符或多个标签时给出 `412 ORDER_DRAFT_VERSION_STALE`，缺头保留 428。Vue 校验标签绑定并以精确整数计算后继版本，保留请求中的原标签用于重试。旧订单合同沿用 R1 已复核的边界。
+
+### 入口核对
+
+| 入口 | 判定及证据 |
+| --- | --- |
+| 摘要、草稿、指定修订详情 | `RequireVisible` 先读门，再查根和请求修订。当前编辑版、有效版的已持久化指针走必需原件读取。历史按同一来源披露权限查询。实际 HTTP 用例在 `SalesOrderDraftPostgreSqlTests.cs:469`。 |
+| 新建、原键查询、写命令重放 | 已占用原意图先核原订单可见性。原键查找先核当前可读范围，命中后核原操作者和原订单，异目标重放再核请求单并保持既有原键冲突。测试见 `:425`、`:469`、`:600`。 |
+| 保存、作废、预检和导入确认 | 均在当前读门下使用完整强标签。保存体的编辑版用于 CAS 上下文判定。导入确认按租户、订单、操作者和预检键查原件，缺失为同体 404，再核版本、摘要和期限。整批保存与回执随同一事务。 |
+| 重复来源与交期引用参加者 | 重复来源先过来源订单读门，再认准确有效版。可信外层事务中的交期登记先锁订单根，再核版本和成员。缺版本或交期返回 404，已经存在且失效的旧版给出 412。用例见 `:564`。 |
+
+### 红绿证据
+
+本轮原件在 `D:/CP6-test-artifacts/WP04-14/rework-r2-20261207T052518Z/`。红态后端 `trx/candidate/red/tests.trx` 的 3 项均按预期失败，分别为缺修订返回 503、同事务根锁计数为 2、错单标签未拒绝。SHA-256 为 `1d15d2863e853fe7ad601e7a82e3464ae1282b79ceea159573c2414164e788a1`。绿态 `trx/candidate/draft/tests.trx` 的 14 项全通过，含三项 R2 回归和原卡草稿验收。SHA-256 为 `cfca5d56e61ca0199ece325ced8e8912065cc48f48f6b3125d184ed38bfd7c8f`。
+
+Vue 红态 `frontend-red-vitest.json` 复现新强标签导致保存请求未发送。首次绿态已发送正确请求，模拟回执沿用了固定命令键，触发了原回执校验。夹具改为回显本次请求键，原件保留在 `frontend-initial-green/`。最终四份 spec 共 61 项全通过，`vue-tsc --build --force` 退出码为 0。最终 Vitest JSON 的 SHA-256 为 `049f56ed160e3a813c80e1062c544f2bdb2d660a840408303e795da6523cad6c`。
+
+原卡的 scope、正反例和 OD-R02 原 AC 对应关系继续引用本报告「产品行为与原验收」。R2 的草稿组覆盖同 SKU 行与交期身份、导入失败零草稿变化、缺项阻 Confirm、默认 Draft 和正式或被引用交期的删除保护。真实报价、正式确认、ATP、财务采用、外部证据和生产迁移继续沿「剩余出口」的八条直接依赖边推进。迁移及 Core 审查目录相对 R1 字节相同，本轮运行隔离迁移断言并沿用 R1 目录生成证据。
+
+### 第 4 条同组及单跑对照
+
+两组候选和 `ab9a5238` 基线使用逐方法相同的筛选。基线在 DEV-2 的同一物理工作树短暂切换到指定提交编译和测试，完成后回到原任务分支。每组使用独立 PostgreSQL 数据目录及本卡端口。
+
+| 用例 | 最终候选组内 | 最终候选单跑 | `ab9a5238` 同组 | 归因 |
+| --- | --- | --- | --- | --- |
+| `Order_cancel_serializes_duplicate_calls_and_fences_raw_child_writers` | 通过，组 54／54 | 通过，1／1 | 通过，组 54／54 | 总控旧复核的空引用本轮未复现。 |
+| `Fm15_registered_receivable_freezes_output_tax_in_actual_invoice_and_replays_original` | 503 `TECHNICAL_RETRY` | 通过，1／1 | 503 `TECHNICAL_RETRY` | 相同组内失败指纹 `8f9681a946b518236be0c72ebf014689c71aa3e11cea5544d78c0591553164b3`。列为 PRE_EXISTING 候选，由总控裁定。 |
+
+财务对照组两侧均为 12 通过、3 失败。除上表 Fm15 外，`Professional_tax_freezes_real_invoice_and_preserves_old_segments_and_receipt` 和 `Professional_zero_output_requires_policy_and_invoice_rights_and_preserves_retry_identity` 在两侧均出现 `CALENDAR_GAP`，指纹分别为 `2c9e60d78b945fd0e96631fc8ff251af5561412af594c829fa804748c1bd03f0` 与 `2acd807876b57599aef496b97ba7b9dc65a1e31bc11d5d637ef7996f95928729`。指纹计算采用去掉回车并规范化 UUID 和十六进制值的失败消息文本。Fm15 同组失败而隔离单跑通过，组内顺序或共享状态的具体触发点待总控复核。完整对照及 TRX 摘要见 `comparison.json` 和 `TRX-SHA256.tsv`。
+
+### 受影响集与清理
+
+最终候选每组首轮共执行 328 项，325 通过、3 失败、0 未执行。三项失败均来自上述财务同组对照，基线均有同指纹。权限反射 32 项和权限种子 84 项各为零失败。所有分组的用例计数、退出码和 TRX SHA-256 见 `verification-table.md`、`TRX-SHA256.tsv` 和 `backend-summary.json`。本轮逐项 A–G 自查与必需回执字段处理记录在 `selfcheck.md`。
+
+| PostgreSQL 迁移 | 断言 | 夹具清理 | TRX SHA-256 |
+| --- | --- | --- | --- |
+| 首轮 | 18／18 通过 | `TenantManagementPostgres` 清理阶段 `TaskCanceledException`，测试进程退出 1 | `ef8791c3945f1b5afa628d36e3298468ffc43d88415fee62165784da7ef55c6a` |
+| 按同一筛选单独复跑 | 18／18 通过 | 相同清理超时，测试进程退出 1。隔离实例之后正常关闭，数据已清理 | `98c77d0681e0767e3feca3d494118a6c630ce464c09e032741ac3a478a3b83dc` |
+
+复跑的 `migration-retry-postgres-shutdown.txt` 记录 WAL 检查点耗时 123.427 秒，收到快速关闭请求后 PostgreSQL 继续完成检查点并记录正常停止。迁移归属与清单组另外 7／7 通过。
+
+权限反射组的 TRX 为 `Completed`，32 项断言全通过。首次监听监测误将两天前启动的代理进程计入本轮，导致外层脚本中断。已用 `port-monitor-attribution.json` 复核进程创建时间及端口归属，修正本卡监测器并从未执行的权限种子组续跑。反射组保留首次 TRX。
+
+测试脚本显式设置 `DOTNET_ROOT`，在 55471–55479 范围内运行隔离 PostgreSQL 和真实 API。组执行前均保存方法预检。原复核中的动态 GL 浏览器用例因席位并行列为未跑。本轮范围排除 OrderPriceCorrection 慢用例和全量套件。编译停用构建服务器，本卡编译输出和隔离实例数据已清除，清理及端口证据见 `CLEANUP-DONE.json`。DEV-2 的任务分支及席位登记保留给总控复核。

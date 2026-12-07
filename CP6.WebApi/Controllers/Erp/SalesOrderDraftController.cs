@@ -41,12 +41,12 @@ public sealed class SalesOrderDraftController(SalesOrderDraftOwnerV1 owner) : Co
     [RequestSizeLimit(2 * 1024 * 1024)]
     public Task<SalesDraftReceiptV1> Save(Guid orderId, [FromHeader(Name = "Idempotency-Key")] string? key,
         [FromHeader(Name = "If-Match")] string? expected, [FromBody] SalesDraftSaveV1 input, CancellationToken ct)
-        => owner.SaveAsync(orderId, key ?? "", expected, input, ct);
+        => owner.SaveAsync(orderId, key ?? "", IfMatchHeader(expected), input, ct);
 
     [HttpPost("{orderId:guid}/draft-cancellations")]
     public Task<SalesDraftReceiptV1> Discard(Guid orderId, [FromHeader(Name = "Idempotency-Key")] string? key,
         [FromHeader(Name = "If-Match")] string? expected, [FromBody] SalesDraftReasonV1 input, CancellationToken ct)
-        => owner.DiscardAsync(orderId, key ?? "", expected, input, ct);
+        => owner.DiscardAsync(orderId, key ?? "", IfMatchHeader(expected), input, ct);
 
     [HttpPost("command-results/query")]
     public Task<SalesDraftReceiptV1> Original([FromBody] SalesDraftReceiptQueryV1 input, CancellationToken ct)
@@ -63,11 +63,15 @@ public sealed class SalesOrderDraftController(SalesOrderDraftOwnerV1 owner) : Co
             throw new OrderPriceCorrectionException("ORDER_DRAFT_IMPORT_FILE_INVALID", 422);
         using var contents = new MemoryStream((int)file.Length);
         await file.CopyToAsync(contents, ct);
-        return await owner.PreviewAsync(orderId, expected, file.FileName, contents.ToArray(), ct);
+        return await owner.PreviewAsync(orderId, IfMatchHeader(expected), file.FileName, contents.ToArray(), ct);
     }
 
     [HttpPost("{orderId:guid}/draft/import-confirmations")]
     public Task<SalesDraftReceiptV1> ConfirmImport(Guid orderId, [FromHeader(Name = "Idempotency-Key")] string? key,
         [FromHeader(Name = "If-Match")] string? expected, [FromBody] SalesDraftImportConfirmV1 input, CancellationToken ct)
-        => owner.ConfirmImportAsync(orderId, key ?? "", expected, input, ct);
+        => owner.ConfirmImportAsync(orderId, key ?? "", IfMatchHeader(expected), input, ct);
+
+    // 保留全部头值，由 Owner 在通过读门后按单个强标签比对。
+    private string? IfMatchHeader(string? expected) =>
+        Request.Headers.IfMatch.Count == 0 ? expected : Request.Headers.IfMatch.ToString();
 }

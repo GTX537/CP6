@@ -15,14 +15,26 @@ public sealed partial class SalesOrderDraftOwnerV1
         public bool Discarded { get; init; }
         public string SourceKind { get; init; } = "";
         public byte[] SourceInput { get; init; } = [];
-        internal SalesDraftCreateV1 Create => Decode<SalesDraftCreateV1>(SourceInput);
+        internal SalesDraftCreateV1 Create => Decode<SalesDraftCreateV1>(SourceInput) ?? throw Unavailable();
     }
 
     private sealed record ImportOrigin(Guid OrderLineId, Guid ScheduleId, Guid PreviewId, string Digest, string RowKey);
     private sealed record Snapshot(SalesDraftSaveV1 Content, ImportOrigin[] Imports, SalesDraftConditionV1[] Missing);
 
-    private static T Decode<T>(byte[] bytes) => JsonSerializer.Deserialize<T>(bytes)
-        ?? throw new OrderPriceCorrectionException("ORDER_DRAFT_ORIGINAL_UNAVAILABLE", 503);
+    private static T? Decode<T>(byte[]? bytes) where T : class
+    {
+        if (bytes is null) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(bytes);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static OrderPriceCorrectionException Unavailable() => new("ORDER_DRAFT_ORIGINAL_UNAVAILABLE", 503);
 
     private async Task<Root> LoadRoot(Guid order, CancellationToken ct) =>
         await db.Database.SqlQuery<Root>($"""
@@ -37,20 +49,22 @@ public sealed partial class SalesOrderDraftOwnerV1
             WHERE tenant_id={Tenant} AND order_id={order} AND version_no={version}
             """).SingleOrDefaultAsync(ct);
 
-    private async Task<Snapshot?> SnapshotAt(Guid order, long? version, CancellationToken ct)
+    private async Task<Snapshot?> FindSnapshot(Guid order, long version, CancellationToken ct)
     {
-        if (version is null) return null;
-        var bytes = await RevisionBytes(order, version.Value, ct)
-            ?? throw new OrderPriceCorrectionException("ORDER_DRAFT_ORIGINAL_UNAVAILABLE", 503);
-        return Decode<Snapshot>(bytes);
+        var snapshot = Decode<Snapshot>(await RevisionBytes(order, version, ct));
+        return snapshot is { Content: not null, Imports: not null, Missing: not null } ? snapshot : null;
     }
+
+    // 已持久化的修订指针必须能指向完整原件。
+    private async Task<Snapshot?> SnapshotAt(Guid order, long? version, CancellationToken ct) =>
+        version is long revision ? await FindSnapshot(order, revision, ct) ?? throw Unavailable() : null;
 
     private static OrderPriceCorrectionException Stale() => new("ORDER_DRAFT_VERSION_STALE", 412);
 
     private async Task<Snapshot> Editable(Root root, Guid id, string? expected, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(expected)) throw new OrderPriceCorrectionException("ORDER_DRAFT_IF_MATCH_REQUIRED", 428);
-        if (expected != Etag(root.HeadVersion)) throw Stale();
+        if (expected != Etag(id, root.HeadVersion)) throw Stale();
         return await SnapshotAt(id, root.EditingVersion ?? root.EffectiveVersion, ct)
             ?? throw Invalid("ORDER_DRAFT_EDITING_VERSION_REQUIRED");
     }
@@ -112,8 +126,12 @@ public sealed partial class SalesOrderDraftOwnerV1
         RequireKey(referenceKey);
         await OrderSourceFacts.LockNative(db, id, ct);
         var root = await LoadRoot(id, ct);
-        if (root.Discarded || version != root.EditingVersion && version != root.EffectiveVersion)
+        if (root.Discarded) throw Missing();
+        if (version != root.EditingVersion && version != root.EffectiveVersion)
+        {
+            if (version > root.HeadVersion || await FindSnapshot(id, version, ct) is null) throw Missing();
             throw Stale();
+        }
         var snapshot = await SnapshotAt(id, version, ct);
         if (snapshot?.Content.Schedules.Any(row => row.OrderLineId == line && row.ScheduleId == schedule) != true)
             throw Missing();

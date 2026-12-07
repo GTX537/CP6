@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -25,7 +27,12 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
     internal static OrderPriceCorrectionException Invalid(string code = "ORDER_DRAFT_INVALID") => new(code, 422);
     private static string Version(long value) => value.ToString(CultureInfo.InvariantCulture);
     private static string? Version(long? value) => value is long revision ? Version(revision) : null;
-    private static string Etag(long value) => $"\"{Version(value)}\"";
+    private static string Etag(Guid orderId, long headVersion)
+    {
+        Span<byte> version = stackalloc byte[sizeof(long)];
+        BinaryPrimitives.WriteInt64BigEndian(version, headVersion);
+        return $"\"ORD1:{orderId:D}:{Base64Url.EncodeToString(version)}\"";
+    }
 
     public Task<SalesDraftViewV1> ReadAsync(Guid id, CancellationToken ct = default) =>
         write.ExecuteDraftAsync(read, false, async (access, token) =>
@@ -33,7 +40,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             var (number, root, edit, effective) = await RequireVisible(access, id, token);
             var missing = (edit ?? effective)?.Missing ?? [];
             return new SalesDraftViewV1(id, number, root.EffectiveVersion is null ? OrderLifecycleStatus.Draft : OrderLifecycleStatus.Confirmed,
-                Etag(root.HeadVersion), Version(root.EditingVersion), Version(root.EffectiveVersion), edit?.Content, effective?.Content,
+                Etag(id, root.HeadVersion), Version(root.EditingVersion), Version(root.EffectiveVersion), edit?.Content, effective?.Content,
                 root.Create.SalesOrganization, root.SourceKind, missing, clock.GetUtcNow());
         }, ct);
 
@@ -131,7 +138,7 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
             var prior = await journal.Read(Owner, storageKey, token);
             if (prior is not null)
             {
-                var result = await ReadOriginal(access, locator, prior, token);
+                var result = await ReadOriginal(access, locator, prior, token, id);
                 await access.RequireWrite(action, result.Number, token);
                 if (!MainOwnerOperationJournalV1.Matches(prior, bytes))
                     throw new OrderPriceCorrectionException("ORDER_DRAFT_KEY_REUSED", 409);
@@ -165,11 +172,16 @@ public sealed partial class SalesOrderDraftOwnerV1(CP6Context db, OrderWriteOwne
     }
 
     private async Task<(SalesDraftReceiptV1 Receipt, string Number)> ReadOriginal(OrderWriteOwnerV1.DraftAccess access,
-        SalesDraftLocatorV1 locator, MainOwnerOperationJournalV1.Original row, CancellationToken ct)
+        SalesDraftLocatorV1 locator, MainOwnerOperationJournalV1.Original row, CancellationToken ct, Guid? requestedTarget = null)
     {
         if (row.Actor != access.Actor || row.Contract != Contract || row.State != "COMMITTED" || row.Objects is not [var id])
             throw Missing();
+        // 异目标重放在报告原键冲突前须核对两单读权，按 ID 顺序取锁。
+        if (requestedTarget is Guid earlier && earlier.CompareTo(id) < 0)
+            await RequireVisible(access, earlier, ct);
         var (number, root, _, _) = await RequireVisible(access, id, ct, allowDiscarded: true);
+        if (requestedTarget is Guid later && later.CompareTo(id) > 0)
+            await RequireVisible(access, later, ct);
         var receipt = JsonSerializer.Deserialize<SalesDraftReceiptV1>(row.Result);
         if (receipt is null || receipt.Locator != locator || receipt.TargetId != id || receipt.ReceiptId != StorageKey(locator)
             || !long.TryParse(receipt.TargetVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var revision)

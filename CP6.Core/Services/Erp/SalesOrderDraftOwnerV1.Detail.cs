@@ -7,12 +7,16 @@ public sealed partial class SalesOrderDraftOwnerV1
     public Task<SalesDraftDetailV1> ReadDetailsAsync(Guid id, SalesDraftDetailQueryV1 query, CancellationToken ct = default) =>
         write.ExecuteDraftAsync(read, false, async (access, token) =>
         {
-            var (number, root, _, _) = await RequireVisible(access, id, token);
+            var (number, root, editing, effective) = await RequireVisible(access, id, token);
             if (query.Fields is not { Length: > 0 and <= 70 } || query.Fields.Any(field => !ValidKey(field))
                 || !long.TryParse(query.OrderVersion, NumberStyles.None, CultureInfo.InvariantCulture, out var version)
                 || version <= 0 || Version(version) != query.OrderVersion)
                 throw Invalid("ORDER_DRAFT_DETAIL_QUERY_INVALID");
-            var snapshot = await SnapshotAt(id, version, token) ?? throw Missing();
+            if (version > root.HeadVersion) throw Missing();
+            var snapshot = version == root.EditingVersion ? editing
+                : version == root.EffectiveVersion ? effective
+                : await FindSnapshot(id, version, token);
+            if (snapshot is null) throw Missing();
             if (version != root.EditingVersion && version != root.EffectiveVersion)
                 await ReviewSources(access.Actor, root.Create, snapshot.Content, null, token);
             var line = snapshot.Content.Lines.SingleOrDefault(row => row.OrderLineId == query.OrderLineId);

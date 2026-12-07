@@ -103,7 +103,7 @@ import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { salesOrderDraft, type SalesDraftOperation } from '@/api/erp/salesOrderDraft'
-import { isSalesDraftId, matchesSalesDraftReceipt, useSalesOrderDraftStore } from '@/stores/salesOrderDraft'
+import { isSalesDraftId, matchesSalesDraftReceipt, nextSalesDraftRevision, useSalesOrderDraftStore } from '@/stores/salesOrderDraft'
 import { salesDraftMessages } from './salesDraftMessages'
 
 const props = defineProps<{ canCreate: boolean; canEdit: boolean; canDiscard: boolean }>()
@@ -287,12 +287,13 @@ function confirmImport() {
 function submit(operation: SalesDraftOperation, body: object) {
   if (busy.value || store.pending) return
   const create = operation === 'ORD_DRAFT_CREATE'
-  const etag = create ? null : store.view?.etag
-  if (!create && (!etag || !/^"[1-9][0-9]*"$/.test(etag))) return
-  const targetVersion = create ? '1' : String(BigInt(etag!.slice(1, -1)) + 1n)
+  const targetId = create ? null : store.view?.orderId ?? null
+  const etag = create ? null : store.view?.etag ?? null
+  const targetVersion = create ? '1' : nextSalesDraftRevision(etag, targetId)
+  if (!targetVersion) return
   try {
     const command = store.stage({ operation, commandKey: crypto.randomUUID(), targetVersion,
-      targetId: create ? null : store.view!.orderId, etag: etag ?? null, body: JSON.stringify(body) })
+      targetId, etag, body: JSON.stringify(body) })
     void run(command, false)
   } catch {
     notice.value = t('otherError')

@@ -13,14 +13,15 @@ vi.mock('@/api/erp/salesOrderDraft', () => ({ salesOrderDraft: api }))
 const order = 'e4acf99d-c604-4ca1-a7c9-1ea01d16c05a'
 const commandKey = 'f1a5b8f8-3f11-42d1-aaba-90d56ed91860'
 const receiptId = 'dc0d9bb2-c030-4fbb-9aaf-34e48bc7e78d'
+const initialEtag = `"ORD1:${order}:AAAAAAAAAAE"`
 const command: SalesDraftCommand = { operation: 'ORD_DRAFT_SAVE', commandKey,
-  targetId: order, targetVersion: '2', etag: '"1"', body: '{"editingVersion":"1"}' }
+  targetId: order, targetVersion: '2', etag: initialEtag, body: '{"editingVersion":"1"}' }
 const receipt: SalesDraftReceipt = { locator: { operation: command.operation, commandKey },
   receiptId, targetId: order, targetVersion: '2', scope: 'ENTITY_APPLY', outcome: 'COMMITTED', canOpen: true }
 const body: SalesDraftBody = { editingVersion: '1', lines: [], schedules: [], notes: null, soldTo: null,
   billTo: null, payer: null, currency: null, paymentTerms: null, deliveryTerms: null, shipTo: null,
   responsibleActor: null, customerOrderReference: null }
-const view: SalesDraftView = { orderId: order, orderNumber: 'ORD2026120001', lifecycle: 'DRAFT', etag: '"1"',
+const view: SalesDraftView = { orderId: order, orderNumber: 'ORD2026120001', lifecycle: 'DRAFT', etag: initialEtag,
   editingVersion: '1', effectiveVersion: null, draft: body, effective: null, salesOrganization: 'D001',
   sourceKind: 'DIRECT_EVIDENCED', missingConditions: [{ conditionId: 'LINE_REQUIRED', blockedActions: ['CONFIRM'] }] }
 
@@ -61,6 +62,27 @@ describe('销售草稿回执', () => {
     expect(matchesSalesDraftReceipt(command, { ...receipt, targetId: order.toUpperCase() })).toBe(true)
     expect(matchesSalesDraftReceipt(command, { ...receipt,
       locator: { ...receipt.locator, commandKey: commandKey.toUpperCase() } })).toBe(false)
+  })
+
+  it('用绑定订单的强标签提交，并按头版本匹配回执', async () => {
+    const store = useSalesOrderDraftStore()
+    const etag = `"ORD1:${order}:AAAAAAAAAAM"`
+    store.replace({ ...view, etag, lifecycle: 'CONFIRMED', draft: null, editingVersion: null, effective: body, effectiveVersion: '1' })
+    const wrapper = panel()
+    api.send.mockImplementationOnce(async (request: SalesDraftCommand) => ({
+      ...receipt, locator: { operation: request.operation, commandKey: request.commandKey },
+      targetVersion: '4', canOpen: false
+    }))
+    const save = wrapper.findAll('button').find(button => button.text() === '保存编辑稿')!
+    await save.trigger('click')
+    await flushPromises()
+    expect(api.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      targetId: order, targetVersion: '4', etag
+    }))
+    expect(store.pending).toBeUndefined()
+    expect(matchesSalesDraftReceipt({
+      ...command, etag: `"ORD1:${receiptId}:AAAAAAAAAAE"`
+    }, receipt)).toBe(false)
   })
 
   it('读取当前草稿显示 Confirm 缺项，移除或替换草稿同步丢弃预检', async () => {

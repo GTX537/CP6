@@ -465,6 +465,177 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(outcome.TargetId, (await restored.Content.ReadFromJsonAsync<SalesDraftReceiptV1>())!.TargetId);
     }
 
+    [CurrentPermissionPostgresFact]
+    public async Task SalesOrderDraft_R2_missing_exact_revision_and_revoked_access_have_identical_404()
+    {
+        await using var h = await Seed();
+        await GrantOrderWrites(h);
+        var owner = SalesDraftOwnerFor(h);
+        var created = await owner.CreateAsync("r2-details-create", DraftInput());
+        var view = await owner.ReadAsync(created.TargetId);
+        var key = "r2-details-save";
+        await owner.SaveAsync(view.OrderId, key, view.Etag, view.Draft!);
+        var missingId = Guid.NewGuid();
+
+        Task<string> WrittenFacts() => h.Db.Database.SqlQueryRaw<string>("""
+            SELECT jsonb_build_array(
+                (SELECT jsonb_agg(to_jsonb(r) ORDER BY r.order_id) FROM cp6_sales_order_draft_v1.roots r),
+                (SELECT jsonb_agg(to_jsonb(v) ORDER BY v.order_id,v.version_no) FROM cp6_sales_order_draft_v1.revisions v),
+                (SELECT COUNT(*) FROM cp6_sales_order_draft_v1.import_previews),
+                (SELECT COUNT(*) FROM cp6_sales_order_draft_v1.schedule_references),
+                (SELECT COUNT(*) FROM cp6_main_owner_v1.operations)
+            )::text AS "Value"
+            """).SingleAsync();
+        var before = await WrittenFacts();
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!);
+        var cookies = await Login(host, h);
+        const string root = "api/main/v1/sales-orders";
+        HttpRequestMessage Details(Guid id, string revision) => OperationsRequest(cookies, HttpMethod.Post,
+            $"{root}/{id:D}/details/query", new SalesDraftDetailQueryV1(revision, null, null, ["orderNumber"]));
+        HttpRequestMessage Edit(Guid id)
+        {
+            var request = OperationsRequest(cookies, HttpMethod.Put, $"{root}/{id:D}/draft", view.Draft!);
+            request.Headers.Add("Idempotency-Key", key);
+            request.Headers.Add("If-Match", view.Etag);
+            return request;
+        }
+
+        using var historical = await host.Send(Details(view.OrderId, "1"));
+        Assert.Equal(HttpStatusCode.OK, historical.StatusCode);
+        using var missingRevision = await host.Send(Details(view.OrderId, "3"));
+        using var missingOrder = await host.Send(Details(missingId, "1"));
+        using var missingReplayTarget = await host.Send(Edit(missingId));
+        await h.Db.Sys_RoleFieldPerms.AddAsync(new() { RoleId = 72, ResourceKey = "order", FieldName = "UnitPrice", Access = 3 });
+        await h.Db.SaveChangesAsync();
+        using var hiddenRevision = await host.Send(Details(view.OrderId, "1"));
+        using var hiddenEdit = await host.Send(Edit(view.OrderId));
+
+        Assert.Equal(HttpStatusCode.NotFound, hiddenRevision.StatusCode);
+        var body = await hiddenRevision.Content.ReadAsByteArrayAsync();
+        foreach (var response in new[] { missingRevision, missingOrder, missingReplayTarget, hiddenEdit })
+        {
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Equal(body, await response.Content.ReadAsByteArrayAsync());
+        }
+        Assert.Equal(before, await WrittenFacts());
+
+        // 在隔离库模拟已持久化指针命中的损坏原件。
+        await h.Db.Sys_RoleFieldPerms.ExecuteDeleteAsync();
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_sales_order_draft_v1.revisions (tenant_id,order_id,version_no,actor_id,snapshot)
+            VALUES ({h.Tenant},{view.OrderId},3,{h.User},convert_to('null','UTF8'))
+            """);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_sales_order_draft_v1.roots SET head_version=3,editing_version=3
+            WHERE tenant_id={h.Tenant} AND order_id={view.OrderId}
+            """);
+        using var corrupt = await host.Send(Details(view.OrderId, "3"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, corrupt.StatusCode);
+        Assert.Contains("ORDER_DRAFT_ORIGINAL_UNAVAILABLE", await corrupt.Content.ReadAsStringAsync());
+    }
+
+    private sealed class DraftRootLockCounter : DbCommandInterceptor
+    {
+        internal int Count { get; private set; }
+
+        private void CountRoot(DbCommand command)
+        {
+            if (command.CommandText.Contains("FROM public.\"T_Order\"", StringComparison.Ordinal)
+                && command.CommandText.Contains("FOR UPDATE", StringComparison.Ordinal))
+                Count++;
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            CountRoot(command);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            CountRoot(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SalesOrderDraft_R2_schedule_registrations_reuse_root_lock_until_savepoint_rollback()
+    {
+        var locks = new DraftRootLockCounter();
+        await using var h = await Seed(locks);
+        await GrantOrderWrites(h);
+        var (product, unit, currency) = await DraftSources(h);
+        var owner = SalesDraftOwnerFor(h);
+        var created = await owner.CreateAsync("r2-lock-create", DraftInput());
+        var view = await owner.ReadAsync(created.TargetId);
+        var preview = await owner.PreviewAsync(view.OrderId, view.Etag, "simulated.csv",
+            DraftCsv(DraftCsvRow("001", product, unit, "1", "7", currency)));
+        await owner.ConfirmImportAsync(view.OrderId, "r2-lock-import", view.Etag, new(preview.PreviewId, preview.OriginalDigest));
+        var schedule = Assert.Single((await owner.ReadAsync(view.OrderId)).Draft!.Schedules);
+        var scheduleId = schedule.ScheduleId!.Value;
+        var before = locks.Count;
+
+        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        Task Register(string key) => owner.EnlistScheduleReference(tx.GetDbTransaction(), view.OrderId, 2,
+            schedule.OrderLineId, scheduleId, "SIMULATED-PLANNING", key);
+        await tx.CreateSavepointAsync("before_reference");
+        await Register("first");
+        await Register("second");
+        Assert.Equal(1, locks.Count - before);
+        await tx.RollbackToSavepointAsync("before_reference");
+        await Register("first");
+        Assert.Equal(2, locks.Count - before);
+        await Register("second");
+        Assert.Equal(2, locks.Count - before);
+        await DraftFailure(() => owner.EnlistScheduleReference(tx.GetDbTransaction(), view.OrderId, 3, schedule.OrderLineId,
+            scheduleId, "SIMULATED-PLANNING", "missing"), "ORDER_DRAFT_NOT_FOUND", 404);
+        await DraftFailure(() => owner.EnlistScheduleReference(tx.GetDbTransaction(), view.OrderId, 1, schedule.OrderLineId,
+            scheduleId, "SIMULATED-PLANNING", "historical"), "ORDER_DRAFT_VERSION_STALE", 412);
+        await tx.CommitAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SalesOrderDraft_R2_rejects_cross_order_etag_and_accepts_the_same_order_etag()
+    {
+        await using var h = await Seed();
+        await GrantOrderWrites(h);
+        var owner = SalesDraftOwnerFor(h);
+        var first = await owner.CreateAsync("r2-first", DraftInput("R2-FIRST"));
+        var second = await owner.CreateAsync("r2-second", DraftInput("R2-SECOND"));
+        var a = await owner.ReadAsync(first.TargetId);
+        var b = await owner.ReadAsync(second.TargetId);
+        Assert.Equal(a.EditingVersion, b.EditingVersion);
+
+        await DraftFailure(() => owner.SaveAsync(b.OrderId, "r2-edit", a.Etag, b.Draft!), "ORDER_DRAFT_VERSION_STALE", 412);
+        Assert.Equal(b.Etag, (await owner.ReadAsync(b.OrderId)).Etag);
+        Assert.Equal($"\"ORD1:{a.OrderId:D}:AAAAAAAAAAE\"", a.Etag);
+
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!);
+        var cookies = await Login(host, h);
+        var route = $"api/main/v1/sales-orders/{b.OrderId:D}/draft";
+        using var loaded = await host.Send(OperationsRequest(cookies, HttpMethod.Get, route));
+        Assert.Equal(HttpStatusCode.OK, loaded.StatusCode);
+        Assert.Equal(b.Etag, loaded.Headers.ETag?.ToString());
+        async Task<HttpResponseMessage> Save(params string[] tags)
+        {
+            using var request = OperationsRequest(cookies, HttpMethod.Put, route, b.Draft!);
+            request.Headers.Add("Idempotency-Key", "r2-edit");
+            Assert.True(request.Headers.TryAddWithoutValidation("If-Match", tags));
+            return await host.Send(request);
+        }
+        using var wildcard = await Save("*");
+        using var weak = await Save("W/" + b.Etag);
+        using var multiple = await Save(b.Etag, a.Etag);
+        foreach (var response in new[] { wildcard, weak, multiple })
+            Assert.Equal(HttpStatusCode.PreconditionFailed, response.StatusCode);
+        using var saved = await Save(b.Etag);
+        Assert.True(saved.IsSuccessStatusCode, await OperationsFailure(saved));
+        Assert.Equal("2", (await saved.Content.ReadFromJsonAsync<SalesDraftReceiptV1>())!.TargetVersion);
+        await DraftFailure(() => owner.SaveAsync(a.OrderId, "r2-edit", a.Etag, a.Draft!), "ORDER_DRAFT_KEY_REUSED", 409);
+    }
+
     [Fact]
     public void SalesOrderDraft_import_does_not_evaluate_csv_xlsx_formulas_macros_or_external_parts()
     {
