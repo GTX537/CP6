@@ -560,6 +560,69 @@ public sealed class CreditPolicyRegistryPostgreSqlTests(TenantManagementPostgres
         }, commit: expectedError is null);
     }
 
+    [CurrentPermissionPostgresFact]
+    public Task WP1105_effective_policy_requires_committed_approval() =>
+        AssertCommittedPolicyEvidence("POLICY_APPROVAL", "MANUAL_REVIEW");
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1105_effective_policy_requires_committed_unlimited_reason() =>
+        AssertCommittedPolicyEvidence("EXPLICIT_UNLIMITED_REASON", "EXPLICIT_UNLIMITED");
+
+    private async Task AssertCommittedPolicyEvidence(string kind, string missingMode)
+    {
+        var setup = await Seed();
+        await Bind(setup);
+        var policy = Policy(setup, missingMode, "ZERO_LIMIT", EffectiveFrom, null);
+        await Approve(setup, policy);
+        await RegisterPolicy(setup, policy);
+        Assert.Equal(policy.Digest, (await Effective(setup, EffectiveFrom))?.Digest);
+
+        await using var db = Context(setup);
+        // 保留写连接，提交后通过独立连接核对同一政策。
+        await db.Database.OpenConnectionAsync();
+        Assert.Equal(1, await SetEnabled(false));
+        Assert.Null(await Effective(setup, EffectiveFrom));
+
+        await using (var change = await db.Database.BeginTransactionAsync())
+        {
+            Assert.Equal(1, await SetEnabled(true));
+            Assert.True(await ReadInWriter() is null, $"{kind} 在恢复事务提交前即被有效期读取采用。");
+            await change.CommitAsync();
+        }
+        Assert.Equal(policy.Digest, (await Effective(setup, EffectiveFrom))?.Digest);
+
+        await using (var change = await db.Database.BeginTransactionAsync())
+        {
+            Assert.Equal(1, await SetEnabled(true));
+            Assert.True(await ReadInWriter() is null, $"{kind} 被本事务更新后仍采用了批准。");
+            await change.RollbackAsync();
+        }
+        Assert.Equal(policy.Digest, (await Effective(setup, EffectiveFrom))?.Digest);
+
+        Assert.Equal(1, await db.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM cp6_fin_credit_v1.authority_evidence
+            WHERE (tenant_id,ledger_id,kind)=({setup.Target.TenantId},{setup.Ledger},{kind})
+            """));
+        Assert.Null(await Effective(setup, EffectiveFrom));
+        await using (var change = await db.Database.BeginTransactionAsync())
+        {
+            var claim = new { policy.Scope, policy.PolicyId, policy.Version, policy.Digest };
+            var proof = kind == "POLICY_APPROVAL" ? policy.ApprovedByOwnerRef! : policy.UnlimitedReasonRef!;
+            await Evidence(db, setup, kind, proof, claim);
+            Assert.True(await ReadInWriter() is null, $"{kind} 在插入事务提交前即被有效期读取采用。");
+            await change.CommitAsync();
+        }
+        Assert.Equal(policy.Digest, (await Effective(setup, EffectiveFrom))?.Digest);
+
+        Task<int> SetEnabled(bool enabled) => db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_fin_credit_v1.authority_evidence SET enabled={enabled}
+            WHERE (tenant_id,ledger_id,kind)=({setup.Target.TenantId},{setup.Ledger},{kind})
+            """);
+
+        Task<CreditPolicyVersionV1?> ReadInWriter() =>
+            PolicyOwner(db, setup).EffectiveInUowAsync(setup.Ledger, setup.Actor, Action, EffectiveFrom, default);
+    }
+
     private static CreditPolicyVersionV1 Policy(Fixture setup, string missing, string zero, DateTimeOffset start, DateTimeOffset? end)
     {
         var version = new CreditPolicyVersionV1(setup.Source, "SIMULATED-" + Guid.NewGuid().ToString("D"), "1", null, "ACTIVE",

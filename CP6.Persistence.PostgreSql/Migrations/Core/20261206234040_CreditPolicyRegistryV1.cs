@@ -21,6 +21,7 @@ public sealed class CreditPolicyRegistryV1 : Migration
         CREATE TABLE cp6_fin_credit_v1.authority_evidence (
             tenant_id uuid NOT NULL, ledger_id uuid NOT NULL, kind text COLLATE "C" NOT NULL,
             digest bytea NOT NULL, claim bytea NOT NULL, proof bytea NOT NULL, enabled boolean NOT NULL DEFAULT true,
+            recorded_xact xid8 NOT NULL,
             PRIMARY KEY (tenant_id,ledger_id,kind,digest),
             FOREIGN KEY (tenant_id,ledger_id) REFERENCES cp6_fin_mfg_v1.ledgers,
             CHECK (digest=sha256(claim)), CHECK (octet_length(claim)>0 AND octet_length(proof)>0)
@@ -38,7 +39,7 @@ public sealed class CreditPolicyRegistryV1 : Migration
             tenant_id uuid NOT NULL, ledger_id uuid NOT NULL, binding_id uuid NOT NULL,
             scope_no bigint GENERATED ALWAYS AS IDENTITY,
             source_digest bytea NOT NULL, source bytea NOT NULL, target bytea NOT NULL,
-            write_epoch bigint NOT NULL DEFAULT 0,
+            write_epoch bigint NOT NULL DEFAULT 0, created_xact xid8 NOT NULL,
             PRIMARY KEY (tenant_id,ledger_id), UNIQUE (tenant_id,ledger_id,binding_id),
             UNIQUE (scope_no), UNIQUE (tenant_id,ledger_id,scope_no),
             UNIQUE (binding_id), UNIQUE (source_digest), UNIQUE (target),
@@ -173,6 +174,8 @@ public sealed class CreditPolicyRegistryV1 : Migration
                     OR (head.revision IS NOT NULL AND NEW.valid_from<head.valid_from) THEN
                     RAISE EXCEPTION 'SCOPE_BINDING_PREDECESSOR_MISMATCH' USING ERRCODE='23514';
                 END IF;
+            ELSE
+                NEW.recorded_xact := pg_current_xact_id();
             END IF;
             RETURN NEW;
         END $body$;
@@ -204,14 +207,23 @@ public sealed class CreditPolicyRegistryV1 : Migration
             PERFORM cp6_fin_credit_v1.hold(NEW.tenant_id,NEW.ledger_id,true);
             UPDATE cp6_fin_credit_v1.scope_roots SET write_epoch=write_epoch+1
               WHERE (tenant_id,ledger_id)=(NEW.tenant_id,NEW.ledger_id);
+            -- 同值更新也要等事务提交后才能用作有效政策证据。
+            IF TG_TABLE_NAME='authority_evidence' THEN
+                NEW.recorded_xact := pg_current_xact_id();
+            END IF;
             RETURN NEW;
         END $body$;
 
         CREATE FUNCTION cp6_fin_credit_v1.protect_root() RETURNS trigger
         LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $body$
         BEGIN
-            IF (NEW.tenant_id,NEW.ledger_id,NEW.binding_id,NEW.scope_no,NEW.source_digest,NEW.source,NEW.target)
-                IS DISTINCT FROM (OLD.tenant_id,OLD.ledger_id,OLD.binding_id,OLD.scope_no,OLD.source_digest,OLD.source,OLD.target)
+            -- 写门更新 write_epoch 时，已登记的根身份及其创建事务不变。
+            IF TG_OP='INSERT' THEN
+                NEW.created_xact := pg_current_xact_id();
+                RETURN NEW;
+            END IF;
+            IF (NEW.tenant_id,NEW.ledger_id,NEW.binding_id,NEW.scope_no,NEW.source_digest,NEW.source,NEW.target,NEW.created_xact)
+                IS DISTINCT FROM (OLD.tenant_id,OLD.ledger_id,OLD.binding_id,OLD.scope_no,OLD.source_digest,OLD.source,OLD.target,OLD.created_xact)
                 OR NEW.write_epoch<>OLD.write_epoch+1 THEN
                 RAISE EXCEPTION 'CREDIT_SCOPE_IMMUTABLE' USING ERRCODE='23514';
             END IF;
@@ -224,7 +236,7 @@ public sealed class CreditPolicyRegistryV1 : Migration
             FOR EACH ROW EXECUTE FUNCTION cp6_fin_credit_v1.check_insert();
         CREATE TRIGGER credit_project_policy_claims AFTER INSERT ON cp6_fin_credit_v1.policies
             FOR EACH ROW WHEN (NEW.state='ACTIVE') EXECUTE FUNCTION cp6_fin_credit_v1.claim_policy_interval();
-        CREATE TRIGGER credit_protect_scope_root BEFORE UPDATE ON cp6_fin_credit_v1.scope_roots
+        CREATE TRIGGER credit_protect_scope_root BEFORE INSERT OR UPDATE ON cp6_fin_credit_v1.scope_roots
             FOR EACH ROW EXECUTE FUNCTION cp6_fin_credit_v1.protect_root();
         CREATE TRIGGER credit_no_delete_scope_root BEFORE DELETE OR TRUNCATE ON cp6_fin_credit_v1.scope_roots
             FOR EACH STATEMENT EXECUTE FUNCTION cp6_main_owner_v1.immutable();

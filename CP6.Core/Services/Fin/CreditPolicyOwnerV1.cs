@@ -97,7 +97,8 @@ public sealed class CreditPolicyOwnerV1(CP6Context db, IamAdministrationV1 iam, 
             Require(old is not null && CreditPolicyWireV1.Reference(Read<CreditPolicyVersionV1>(old)) == predecessor
                 && predecessor.Id == policy.PolicyId && Earlier(predecessor.Version, policy.Version), "CREDIT_POLICY_PREDECESSOR_INVALID");
         }
-        if (policy.Status == "ACTIVE" && !await IsApproved(ledger, policy, ct)) throw Error("POLICY_UNAVAILABLE");
+        if (policy.Status == "ACTIVE" && !await IsApproved(ledger, policy, ct, committedOnly: false))
+            throw Error("POLICY_UNAVAILABLE");
         Utc(policy.EffectiveFrom, out var from);
         var until = Utc(policy.EffectiveTo, out var to) ? to : (DateTimeOffset?)null;
         try { await store.InsertPolicy(ledger, actor, policy, from, until, ct); }
@@ -120,14 +121,15 @@ public sealed class CreditPolicyOwnerV1(CP6Context db, IamAdministrationV1 iam, 
         CancellationToken ct, string? legalEntityId = null)
     {
         await store.Hold(ledger, false, ct);
-        var root = await store.ReadRoot(ledger, ct);
+        var root = await store.ReadRoot(ledger, ct, committedOnly: true);
         if (legalEntityId is not null && (root is null || Read<CreditScopeV1>(root.Source).LegalEntityId != legalEntityId))
             throw GlSourceWireV1.Hidden();
         if (root is null || !root.Target.AsSpan().SequenceEqual(Bytes(target.Scope(db.CurrentTenantId)))) return null;
         var rows = await store.EffectivePolicies(ledger, action, asOf.ToUniversalTime(), ct);
         if (rows.Length != 1) return null;
         var policy = Read<CreditPolicyVersionV1>(rows[0]);
-        if (!root.Source.AsSpan().SequenceEqual(Bytes(policy.Scope)) || !await IsApproved(ledger, policy, ct)) return null;
+        if (!root.Source.AsSpan().SequenceEqual(Bytes(policy.Scope))
+            || !await IsApproved(ledger, policy, ct, committedOnly: true)) return null;
         return policy;
     }
 
@@ -157,14 +159,14 @@ public sealed class CreditPolicyOwnerV1(CP6Context db, IamAdministrationV1 iam, 
             && root.Target.AsSpan().SequenceEqual(Bytes(target.Scope(db.CurrentTenantId))), "SCOPE_BINDING_MISSING");
     }
 
-    private async Task<bool> IsApproved(Guid ledger, CreditPolicyVersionV1 policy, CancellationToken ct)
+    private async Task<bool> IsApproved(Guid ledger, CreditPolicyVersionV1 policy, CancellationToken ct, bool committedOnly)
     {
         // 专业证据必须绑定这一政策修订及其摘要。
         var claim = new { policy.Scope, policy.PolicyId, policy.Version, policy.Digest };
         return policy.ApprovedByOwnerRef is { } approval
-            && await store.HasEvidence(ledger, "POLICY_APPROVAL", approval, claim, ct)
+            && await store.HasEvidence(ledger, "POLICY_APPROVAL", approval, claim, ct, committedOnly)
             && (!CreditPolicyWireV1.NeedsUnlimitedProof(policy) || policy.UnlimitedReasonRef is { } reason
-                && await store.HasEvidence(ledger, "EXPLICIT_UNLIMITED_REASON", reason, claim, ct));
+                && await store.HasEvidence(ledger, "EXPLICIT_UNLIMITED_REASON", reason, claim, ct, committedOnly));
     }
 
     private static bool Earlier(string first, string second) =>

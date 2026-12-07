@@ -248,3 +248,32 @@ WP11-65 较早交付报告把 OPS-IF-001 的登记写给 WP11-07，本轮以现�
 完成清理时，已按本卡临时目录调用 `dotnet build-server shutdown`。移除 22 个隔离数据集目录及本卡编译输出，确认端口 55471～55479 已无监听。保留原始日志、TRX 和摘要，见 `cleanup.done.json`。
 
 交付为 DEV-2 的本地分支 `codex/wp11-05`，席位保留给总控逐卡复核。远端 Main 仍为派工基线。同卡远端分支及 PR 均无记录。本次执行仅覆盖本地编译、测试与隔离 PostgreSQL 前滚。
+
+## R1 有效政策仅采用已提交证据
+
+DEV-2 在原分支从 `698a285f64406152da37f3b16b8699b38d268603` 接续，远端主线为 `fa9ba4094db147442ac9dd23c25921439601b696`。总控独立复核发现，已停用的财务批准在恢复事务提交前即被有效政策读取采用。R1 对应 C02 的政策可用性及 `AC-FIN-CREDIT-01-01`、`AC-FIN-CREDIT-01-05`、`AC-FIN-CREDIT-01-07` 的政策和显式无限额依据。原 AC 下游采用及正式权威原件仍按上文「剩余出口与依赖边」推进。 [总控 FAIL 原件](D:/CP6-test-artifacts/WP11-05/coord-verify-20261207T010028Z/RECEIPT.md)
+
+| 判定输入 | 提交边界 |
+| --- | --- |
+| `policies` | 原迁移的政策插入触发器写入顶层事务 ID，政策行保持不可变。有效区间查询排除本事务登记。 |
+| `authority_evidence` 的 `POLICY_APPROVAL` 和 `EXPLICIT_UNLIMITED_REASON` | 原写门在每次插入和更新时记录顶层事务 ID，包括同值更新。有效读取按同一政策修订、摘要、用途和原证明匹配，当前事务修改的行使政策不可用，读取不会回退到旧行。独立连接在提交后可采用新证据。登记校验沿用其同事务证据语义。 |
+| `scope_roots` | 触发器登记根的创建事务，根的业务身份及创建事务均不可变。有效读取排除本事务新建的根。已有根的 `write_epoch` 供写门检测竞态，根身份的读取只取已提交的创建结果。 |
+| 其余本卡表与主线读门 | `policy_interval_claims` 随政策原子投影并约束区间，政策查询直接读取 `policies`。绑定历史、登记资格、消费白名单、Ref 和回执各在其既有路径使用。调用仍先通过当前 IAM 和账套读门。 |
+
+迁移修改限定为本卡未合并的 `20261206234040_CreditPolicyRegistryV1`。新增事务 ID 字段跟随现有表 ACL，触发器沿用现有函数及 PUBLIC、`aclexplode(proacl)` 清理。Core 目录从最新迁移重生成，只改信用 schema 下三个函数和一个触发器记录。生成的依赖目录与远端主线、返工前的 Git blob 同为 `052222c587e9b08a181b1af805e5ae4207798b27`。 [目录核对](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/catalog-review.json)
+
+`CreditPolicyRegistryPostgreSqlTests.cs` 新增 `WP1105_effective_policy_requires_committed_approval` 与 `WP1105_effective_policy_requires_committed_unlimited_reason`，覆盖恢复、同值更新后回滚、删除后重插，以及提交后从另一连接回读。修复前用原工作分支重现两项恢复断言失败，保留原断言。修复后的同两项随信用组验证。 [红态 TRX](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/red/tests.trx) · [绿态 TRX](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/final-credit/tests.trx) · [A–G 自查](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/SELFCHECK.md)
+
+| R1 验证 | 通过 | 失败 | 跳过 | TRX SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 修复前两条回归 | 0 | 2 | 0 | `3b6c35dc1566bec41102794ab200c6747c47ff48adc17c3604424f76df895e46` |
+| 目录生成器 | 1 | 0 | 0 | `723a2f79e47fc82e23b23a26c543381e7b0439912bc3d9181207a0ba9e2c1a30` |
+| 信用政策及旧信用组 | 15 | 0 | 0 | `58bbe3d6bcc4a01016edd1a9a2a42307613294afc13a4446f3bd467e61ac66cb` |
+| Core 审查目录守卫 | 5 | 0 | 0 | `e70eb4bc176428a308977dfe0834ad9ee1298c6bf665e964af0c91c8b54ea942` |
+| 迁移组 | 16 | 0 | 0 | `09556f6eb92865a499ccf1ef1354cc6af64c1a8f21ed0092ae0a49557e17e3f1` |
+| 六组权限反射 | 32 | 0 | 0 | `dce44338e332f50f382cf6b835adfbcd138d85a1d6502814bcade2314e65d488` |
+| 最终定向合计 | 68 | 0 | 0 | [原件索引](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/TRX-SHA256.tsv) |
+
+定向用例使用隔离 PostgreSQL 18 和明确标记的模拟证据。最终监听记录为 PostgreSQL 55471、实际 Main HTTP 55474，均在 DEV-2 范围。六组权限反射首次列测试时触发本轮预检脚本的命名空间误判，修正后实际执行一次。三个动态身份目录 HTTP 类未跑，原因是席位并行。前端与其他既有验收复用同一源文件上的前次验证。主线尚无本卡政策 Owner，两条回归以返工起点的实际失败作为对照。 [验证摘要](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/validation-summary.json) · [监听证据](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/ports.json) · [前次复核](D:/CP6-test-artifacts/WP11-05/coord-verify-20261207T010028Z/RECEIPT.md)
+
+本轮编译服务器关闭后清理 `work` 中的编译输出和五个隔离 PostgreSQL 数据目录，TRX 原件保留。DEV-2 和本地任务分支留给总控逐卡复核。 [清理证据](D:/CP6-test-artifacts/WP11-05/rework-r1-20261207T012401Z/cleanup.json)

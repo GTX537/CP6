@@ -85,14 +85,16 @@ internal sealed class CreditRegistryStoreV1(CP6Context db)
             """).SingleAsync(ct)) throw Error("CREDIT_REGISTRATION_FORBIDDEN", 403);
     }
 
-    internal Task<bool> HasEvidence(Guid ledger, string kind, object proof, object claim, CancellationToken ct)
+    internal Task<bool> HasEvidence(Guid ledger, string kind, object proof, object claim, CancellationToken ct,
+        bool committedOnly = false)
     {
         var body = Bytes(claim);
         var proofBytes = Bytes(proof);
         return db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM cp6_fin_credit_v1.authority_evidence
                 WHERE (tenant_id,ledger_id,kind,digest)=({Tenant},{ledger},{kind},sha256({body}))
-                    AND enabled AND claim={body} AND proof={proofBytes}) AS "Value"
+                    AND enabled AND claim={body} AND proof={proofBytes}
+                    AND (NOT {committedOnly} OR recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned())) AS "Value"
             """).SingleAsync(ct);
     }
 
@@ -110,9 +112,10 @@ internal sealed class CreditRegistryStoreV1(CP6Context db)
             """).SingleAsync(ct);
     }
 
-    internal Task<Root?> ReadRoot(Guid ledger, CancellationToken ct) => db.Database.SqlQuery<Root>($"""
+    internal Task<Root?> ReadRoot(Guid ledger, CancellationToken ct, bool committedOnly = false) => db.Database.SqlQuery<Root>($"""
         SELECT binding_id AS "BindingId",source AS "Source",target AS "Target" FROM cp6_fin_credit_v1.scope_roots
         WHERE tenant_id={Tenant} AND ledger_id={ledger}
+            AND (NOT {committedOnly} OR created_xact IS DISTINCT FROM pg_current_xact_id_if_assigned())
         """).SingleOrDefaultAsync(ct);
 
     internal Task<int> CreateRoot(Guid ledger, CreditScopeBindingBodyV1 body, CancellationToken ct)
