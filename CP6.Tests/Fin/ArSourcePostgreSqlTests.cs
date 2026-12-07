@@ -77,6 +77,107 @@ public sealed class ArSourcePostgreSqlTests(TenantManagementPostgresFixture serv
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP1106_credit_counts_receipt_once_before_absorption_after_absorption_and_after_reversal()
+    {
+        var setup = await Seed();
+        await Certify(setup);
+        var invoice = Fact("D13_OBLIGATION", Day, 100);
+        var receipt = Fact("D25", Day, 30);
+        var allocation = Fact("D14", Day, -30, invoice.Reference, receipt.Reference);
+        await Publish(setup, Guid.NewGuid(), new([invoice, receipt, allocation], [], []));
+        var first = await Read(setup, new(Day));
+        Assert.Equal("70", CreditExposureArV1.Measure(first, invoice.CustomerKey, invoice.Currency).Booked);
+
+        var balance = Fact("D13_BALANCE", Day.AddDays(1), -30, allocation.Reference);
+        await Publish(setup, Guid.NewGuid(), new([balance],
+            [new(balance.Id, allocation.Reference, "ABSORBS", 30, 30)], []));
+        var second = await Read(setup, new(Day.AddDays(1)));
+        Assert.Equal("70", CreditExposureArV1.Measure(second, invoice.CustomerKey, invoice.Currency).Booked);
+
+        var reversal = Fact("D13_BALANCE", Day.AddDays(2), 30, balance.Reference) with
+            { ResourceId = balance.ResourceId, ReversalOf = balance.Reference };
+        await Publish(setup, Guid.NewGuid(), new([reversal],
+            [new(reversal.Id, allocation.Reference, "RELEASES", -30, -30)], []));
+        var third = await Read(setup, new(Day.AddDays(2)));
+        Assert.Equal("100", CreditExposureArV1.Measure(third, invoice.CustomerKey, invoice.Currency).Booked);
+        Assert.Contains(third.Facts, fact => fact.Id == allocation.Id);
+        Assert.Contains(third.Facts, fact => fact.Id == reversal.Id);
+
+        var historical = await Read(setup, new(second.Cut.AsOf, second.Cut.KnowledgeCut,
+            second.Cut.CommitSequence, second.Cut.FrontierProof));
+        Assert.Equal("70", CreditExposureArV1.Measure(historical, invoice.CustomerKey, invoice.Currency).Booked);
+        Assert.DoesNotContain(historical.Facts, fact => fact.Id == reversal.Id);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1106_credit_uses_certified_cut_and_refuses_duplicate_obligations_and_missing_predecessors()
+    {
+        var setup = await Seed();
+        var invoice = Fact("D13_OBLIGATION", Day, 100);
+        var first = await Read(setup, new(Day));
+        Assert.Null(CreditExposureArV1.Measure(first, invoice.CustomerKey, invoice.Currency).Booked);
+        await Certify(setup);
+        Assert.Equal("0", CreditExposureArV1.Measure(await Read(setup, new(Day)), invoice.CustomerKey, invoice.Currency).Booked);
+
+        var credit = Fact("D17", Day, -20, invoice.Reference);
+        await Publish(setup, Guid.NewGuid(), new([credit], [], []));
+        var gap = CreditExposureArV1.Measure(await Read(setup, new(Day)), invoice.CustomerKey, invoice.Currency);
+        Assert.Equal((null, "SOURCE_PREDECESSOR_UNPROVEN"), (gap.Booked, gap.Reason));
+        await Publish(setup, Guid.NewGuid(), new([invoice], [], []));
+        var acceptable = await Read(setup, new(Day));
+        Assert.Equal("80", CreditExposureArV1.Measure(acceptable, invoice.CustomerKey, invoice.Currency).Booked);
+        Assert.Equal("FX_EVIDENCE_MISSING", CreditExposureArV1.Measure(acceptable, invoice.CustomerKey, "JPY").Reason);
+
+        var duplicate = Fact("D13_OBLIGATION", Day, 100) with { ResourceId = invoice.ResourceId };
+        await Publish(setup, Guid.NewGuid(), new([duplicate], [], []));
+        var conflict = CreditExposureArV1.Measure(await Read(setup, new(Day)), invoice.CustomerKey, invoice.Currency);
+        Assert.Equal((null, "DUPLICATE_CURRENT_HEAD"), (conflict.Booked, conflict.Reason));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1106_credit_cut_refuses_cycles_and_does_not_count_its_own_uncommitted_facts()
+    {
+        var setup = await Seed();
+        await Certify(setup);
+        var invoice = Fact("D13_OBLIGATION", Day, 100.12345678m);
+        await using (var db = Open(setup))
+        await using (var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead))
+        {
+            var reader = Reader(db);
+            await reader.PublishInUowAsync(setup.Scope, setup.Actor, Guid.NewGuid(), new([invoice], [], []));
+            var cut = await reader.ReadInUowAsync(setup.Scope, setup.Actor, new(Day));
+            Assert.Equal("0", CreditExposureArV1.Measure(cut, invoice.CustomerKey, invoice.Currency).Booked);
+            await transaction.CommitAsync();
+        }
+        Assert.Equal("100.12345678", CreditExposureArV1.Measure(await Read(setup, new(Day)), invoice.CustomerKey, invoice.Currency).Booked);
+
+        var left = Fact("D17", Day, -10, invoice.Reference);
+        var right = Fact("D17", Day, -20, invoice.Reference, left.Reference);
+        left = left with { Predecessors = [invoice.Reference, right.Reference] };
+        await Publish(setup, Guid.NewGuid(), new([left, right], [], []));
+        var circular = CreditExposureArV1.Measure(await Read(setup, new(Day)), invoice.CustomerKey, invoice.Currency);
+        Assert.Equal((null, "SOURCE_PREDECESSOR_UNPROVEN"), (circular.Booked, circular.Reason));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1106_credit_memo_stays_at_eighty_when_the_balance_absorbs_it()
+    {
+        var setup = await Seed();
+        await Certify(setup);
+        var invoice = Fact("D13_OBLIGATION", Day, 100);
+        var credit = Fact("D17", Day, -20, invoice.Reference);
+        await Publish(setup, Guid.NewGuid(), new([invoice, credit], [], []));
+        var lag = await Read(setup, new(Day));
+        Assert.Equal("80", CreditExposureArV1.Measure(lag, invoice.CustomerKey, invoice.Currency).Booked);
+
+        var adjustment = Fact("D13_BALANCE", Day.AddDays(1), -20, credit.Reference);
+        await Publish(setup, Guid.NewGuid(), new([adjustment],
+            [new(adjustment.Id, credit.Reference, "ABSORBS", 20, 20)], []));
+        var absorbed = await Read(setup, new(Day.AddDays(1)));
+        Assert.Equal("80", CreditExposureArV1.Measure(absorbed, invoice.CustomerKey, invoice.Currency).Booked);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1162_empty_requires_all_owner_members_and_exact_legacy_mapping()
     {
         var setup = await Seed();
