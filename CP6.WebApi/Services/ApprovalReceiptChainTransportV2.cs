@@ -5,6 +5,7 @@ namespace CP6.WebApi.Services;
 public sealed class ApprovalReceiptChainTransportV2 : IApprovalReceiptChainTransportV2, IDisposable
 {
     private readonly ApprovalDecisionDeliveryTransportV2 _transport;
+    internal ApprovalReceiptChainTransportV2(ApprovalDecisionDeliveryTransportV2 transport) => _transport = transport;
     public ApprovalReceiptChainTransportV2(ApprovalDecisionDeliveryOptionsV2 options, CrmOidcOptions oidc,
         ApprovalFactReceiverRegistryV2 receiver, bool development = false)
     { _transport = new(new ApprovalDecisionDeliveryRegistryV2(options, oidc, receiver, development)); }

@@ -53,7 +53,7 @@ public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorization
             SELECT owner AS "Owner",revision AS "Revision",enabled AS "Enabled",can_receive AS "Receive",can_query AS "Query",evidence_mode AS "Mode"
             FROM cp6_approval_receipt_v2.registrations WHERE environment_id={s.Environment} AND tenant_id={s.Tenant} AND principal_id={s.Principal}
             """).SingleOrDefaultAsync(ct);
-        if (r == null || !r.Enabled || !r.Query || r.Owner is not (ApprovalBusinessProfileV2.ToolOwner or ApprovalBusinessProfileV2.DocumentOwner or ApprovalBusinessProfileV2.RequirementSetOwner or ApprovalBusinessProfileV2.IterationOwner or ApprovalBusinessProfileV2.LocationRuleOwner) || r.Mode != s.EvidenceMode) throw Error("PRODUCER_NOT_ALLOWED", 403);
+        if (r == null || !r.Enabled || !r.Query || r.Owner is not (ApprovalBusinessProfileV2.ToolOwner or ApprovalBusinessProfileV2.DocumentOwner or ApprovalBusinessProfileV2.RequirementSetOwner or ApprovalBusinessProfileV2.IterationOwner or ApprovalBusinessProfileV2.LocationRuleOwner or ApprovalBusinessProfileV2.GlOwner) || r.Mode != s.EvidenceMode) throw Error("PRODUCER_NOT_ALLOWED", 403);
         if(r.Owner==ApprovalBusinessProfileV2.DocumentOwner
             && !await db.Database.SqlQueryRaw<bool>("SELECT cp6_document_review_application_v1.ready() AS \"Value\"").SingleAsync(ct))
             throw Error("RECEIPT_SOURCE_UNAVAILABLE");
@@ -65,6 +65,9 @@ public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorization
             throw Error("RECEIPT_SOURCE_UNAVAILABLE");
         if(r.Owner==ApprovalBusinessProfileV2.IterationOwner
             && !await db.Database.SqlQueryRaw<bool>("SELECT cp6_iteration_review_application_v1.ready() AS \"Value\"").SingleAsync(ct))
+            throw Error("RECEIPT_SOURCE_UNAVAILABLE");
+        if (r.Owner == ApprovalBusinessProfileV2.GlOwner
+            && !await db.Database.SqlQueryRaw<bool>("SELECT cp6_gl_approval_application_v1.ready() AS \"Value\"").SingleAsync(ct))
             throw Error("RECEIPT_SOURCE_UNAVAILABLE");
         return (s, r);
     }
@@ -168,8 +171,9 @@ public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorization
         try
         {
             var lease = await scope.AcquireAsync(ct); await Ready(ct); var auth = await Service(ct); var s = auth.Service;
+            var profile = ApprovalBusinessProfileV2.For(auth.Registration.Owner);
             if (e.Scope != new ApprovalScopeV2(s.Environment.ToString(), s.Tenant) || e.ProducerOwner != auth.Registration.Owner
-                || e.Subject.BizType != ApprovalBusinessProfileV2.For(auth.Registration.Owner).BizType || e.Subject.SubjectKind != ApprovalBusinessProfileV2.For(auth.Registration.Owner).SubjectKind || e.Action != ApprovalBusinessProfileV2.For(auth.Registration.Owner).ApplicationAction)
+                || !profile.Accepts(e.Subject) || e.Action != profile.ReceiptAction(e.Subject))
                 throw Error("PRODUCER_NOT_ALLOWED", 403);
             var grant = await Subject(s, e.SubmissionId, auth.Registration, false, ct); await LockSubmission(e.SubmissionId,auth.Registration.Owner,ct);
             var projection = await Stream(e.ReceiptStreamId, ct);

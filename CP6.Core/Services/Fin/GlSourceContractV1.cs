@@ -111,7 +111,11 @@ internal sealed record GlDraftAccountV1(Guid LineId, FinancialSourceRefV1 Refere
 internal sealed record GlStoredDraftV1(GlDraftRevisionV1 Revision, GlDraftAccountV1[] Accounts);
 
 public sealed record GlCommandResultV1(string Kind, Guid CommandId, Guid EventId, Guid? JournalId,
-    long Revision, string State);
+    long Revision, string State)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GlApprovalCommandIdentityV1? Approval { get; init; }
+}
 
 internal static partial class GlSourceWireV1
 {

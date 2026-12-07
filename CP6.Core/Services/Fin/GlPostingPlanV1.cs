@@ -172,11 +172,14 @@ internal static class GlPostingPlanV1
     }
 
     private static BigInteger ConvertAmount(BigInteger amount, BigInteger rate, FinanceAccountingPolicyInputV1 policy)
+        => ConvertAmount(amount, rate, policy.BaseScale, policy.Rounding);
+
+    internal static BigInteger ConvertAmount(BigInteger amount, BigInteger rate, int baseScale, string rounding)
     {
-        var unit = BigInteger.Pow(10, 8 - policy.BaseScale);
+        var unit = BigInteger.Pow(10, 8 - baseScale);
         var divisor = BigInteger.Pow(10, 12) * unit;
         var rounded = BigInteger.DivRem(amount * rate, divisor, out var remainder);
-        if (2 * remainder > divisor || 2 * remainder == divisor && (policy.Rounding == "HALF_UP" || !rounded.IsEven))
+        if (2 * remainder > divisor || 2 * remainder == divisor && (rounding == "HALF_UP" || !rounded.IsEven))
             rounded++;
         return rounded * unit;
     }

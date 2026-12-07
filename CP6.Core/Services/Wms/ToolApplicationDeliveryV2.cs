@@ -20,9 +20,24 @@ public sealed record ToolApplicationDeliveryViewV2(Guid EventId, string State, l
 
 /// <summary>Returns native immutable application receipt bytes. Each network exchange runs outside
 /// database transactions. An ingestion acknowledgement never re-executes a business application.</summary>
-public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolApplicationTransportV2 transport)
+public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolApplicationTransportV2 transport,
+    string businessOwner = ApprovalBusinessProfileV2.ToolOwner)
 {
     public const string Producer = "Main.Wms.ToolDisposition.v1";
+    private readonly string producer = businessOwner is Producer or ApprovalBusinessProfileV2.GlOwner
+        ? businessOwner : throw new ArgumentOutOfRangeException(nameof(businessOwner));
+
+    private string NativeSql(string sql) => producer == Producer ? sql
+        : sql.Replace("cp6_tool_application_v2", "cp6_gl_approval_application_v1", StringComparison.Ordinal)
+             .Replace("cp6_tool_application_delivery_v2", "cp6_gl_approval_receipt_delivery_v1", StringComparison.Ordinal);
+
+    private FormattableString NativeSql(FormattableString sql) => System.Runtime.CompilerServices.FormattableStringFactory.Create(
+        NativeSql(sql.Format), sql.GetArguments());
+
+    private IQueryable<T> NativeQuery<T>(FormattableString sql) => db.Database.SqlQuery<T>(NativeSql(sql));
+
+    private Task<int> NativeExecute(FormattableString sql, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync(NativeSql(sql), ct);
     internal sealed record Original(Guid Id, Guid Submission, byte[] Payload, string Digest);
     internal sealed record Registration(Guid Revision, bool Enabled, bool Query, bool Receive, string Mode);
     internal sealed record Grant(Guid Revision, bool Enabled, bool Query, bool Receive);
@@ -40,7 +55,7 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
     private async Task Ready(CancellationToken ct)
     {
         await scope.Root(ct);
-        if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_tool_application_delivery_v2.ready() AS \"Value\"").SingleAsync(ct))
+        if (!await db.Database.SqlQueryRaw<bool>(NativeSql("SELECT cp6_tool_application_delivery_v2.ready() AS \"Value\"")).SingleAsync(ct))
             throw Error("DELIVERY_STORE_UNAVAILABLE", 503);
     }
     private async Task<Registration> Registered(ToolApprovalDeliveryRouteV1 r, CancellationToken ct)
@@ -50,6 +65,7 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
         var registration = await db.Database.SqlQuery<Registration>($"""
             SELECT revision AS "Revision",enabled AS "Enabled",can_query AS "Query",can_receive AS "Receive",evidence_mode AS "Mode"
             FROM cp6_approval_receipt_v2.registrations WHERE environment_id={r.Environment} AND tenant_id={r.Tenant} AND principal_id={r.Principal}
+              AND ({producer}={Producer} OR owner={producer})
             """).SingleOrDefaultAsync(ct);
         if (registration is not { Enabled: true, Query: true } || registration.Mode != r.EvidenceMode
             || !await db.Sys_Tenants.AsNoTracking().AnyAsync(t => t.Id == r.Tenant && t.Enable && (t.ExpireDate == null || t.ExpireDate > DateTime.Now), ct))
@@ -63,6 +79,7 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
             SELECT revision AS "Revision",enabled AS "Enabled",can_query AS "Query",can_receive AS "Receive"
             FROM cp6_approval_receipt_v2.subject_grants WHERE environment_id={r.Environment} AND tenant_id={r.Tenant}
               AND principal_id={r.Principal} AND submission_id={submission}
+              AND ({producer}={Producer} OR owner={producer})
             """).SingleOrDefaultAsync(ct);
         if (grant is not { Enabled: true, Query: true }) throw Error("DELIVERY_SUBJECT_UNAVAILABLE", 403);
         return new(registration, grant);
@@ -75,12 +92,13 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
         var fence = await scope.AcquireAsync(ct); await Ready(ct); var registered = await Registered(route, ct);
         var routeHash = Fingerprint(route);
         // The native authorization root and Scope lock serialize claims, including a first absent delivery row.
-        var original = await db.Database.SqlQuery<Original>($"""
+        var original = await NativeQuery<Original>($"""
             SELECT o.event_id AS "Id",r.submission_id AS "Submission",o.payload AS "Payload",o.payload_hash AS "Digest"
             FROM cp6_tool_application_v2.outbox o
             JOIN cp6_tool_application_v2.receipts r ON r.environment_id=o.environment_id AND r.tenant_id=o.tenant_id AND r.id=o.receipt_id
             JOIN cp6_approval_receipt_v2.subject_grants g ON g.environment_id=o.environment_id AND g.tenant_id=o.tenant_id
               AND g.submission_id=r.submission_id AND g.principal_id={route.Principal} AND g.enabled AND g.can_query
+               AND ({producer}={Producer} OR g.owner={producer})
             LEFT JOIN cp6_tool_application_delivery_v2.delivery d ON d.environment_id=o.environment_id AND d.tenant_id=o.tenant_id AND d.outbox_id=o.event_id
             WHERE o.environment_id={route.Environment} AND o.tenant_id={tenant}
               AND (d.outbox_id IS NULL OR (d.lease_until<=clock_timestamp() AND
@@ -90,7 +108,7 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
             """).SingleOrDefaultAsync(ct);
         if (original == null) return null;
         var authority = await Authority(route, original.Submission, ct);
-        var savedRoute = await db.Database.SqlQuery<string>($"""
+        var savedRoute = await NativeQuery<string>($"""
             SELECT route_json AS "Value" FROM cp6_tool_application_delivery_v2.delivery
             WHERE environment_id={route.Environment} AND tenant_id={tenant} AND outbox_id={original.Id}
             """).SingleOrDefaultAsync(ct);
@@ -102,14 +120,14 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
         var e = ApprovalApplicationReceiptWireV2.Parse(original.Payload);
         if (ApprovalCanonicalV2.Hash(original.Payload) != original.Digest || !ApprovalCanonicalV2.Bytes(e).AsSpan().SequenceEqual(original.Payload)
             || e.ReceiptEventId != original.Id || e.SubmissionId != original.Submission || e.Scope != new ApprovalScopeV2(route.Environment.ToString(), tenant)
-            || e.ProducerOwner != Producer) throw Error("DELIVERY_ORIGINAL_INVALID", 503);
+            || e.ProducerOwner != producer) throw Error("DELIVERY_ORIGINAL_INVALID", 503);
         var sourceMode = await db.Database.SqlQuery<string>($"""
             SELECT selection_json::jsonb->'registration'->>'evidenceMode' AS "Value" FROM cp6_approval_intake_v2.submissions
-            WHERE tenant_id={tenant} AND environment_id={route.Environment} AND id={e.SubmissionId} AND owner={Producer}
+            WHERE tenant_id={tenant} AND environment_id={route.Environment} AND id={e.SubmissionId} AND owner={producer}
             """).SingleAsync(ct);
         if (sourceMode != route.EvidenceMode) throw Error("DELIVERY_SOURCE_MODE_MISMATCH", 403);
         var token = Guid.NewGuid(); var routeJson = Json(route); var authorityJson = Json(authority);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await NativeExecute($"""
             INSERT INTO cp6_tool_application_delivery_v2.delivery(environment_id,tenant_id,outbox_id,state,epoch,lease_token,lease_until,next_attempt,
               route_hash,route_json,registration_revision,subject_revision)
             VALUES({route.Environment},{tenant},{original.Id},'OUTCOME_UNKNOWN',1,{token},clock_timestamp()+interval '90 seconds',clock_timestamp(),
@@ -118,10 +136,10 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
               lease_token=EXCLUDED.lease_token,lease_until=EXCLUDED.lease_until,route_hash=EXCLUDED.route_hash,route_json=EXCLUDED.route_json,
               registration_revision=EXCLUDED.registration_revision,subject_revision=EXCLUDED.subject_revision,error_code=NULL,ack_json=NULL
             """, ct);
-        var epoch = await db.Database.SqlQuery<long>($"""
+        var epoch = await NativeQuery<long>($"""
             SELECT epoch AS "Value" FROM cp6_tool_application_delivery_v2.delivery WHERE environment_id={route.Environment} AND tenant_id={tenant} AND outbox_id={original.Id}
             """).SingleAsync(ct);
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await NativeExecute($"""
             INSERT INTO cp6_tool_application_delivery_v2.attempts(environment_id,tenant_id,outbox_id,epoch,lease_token,route_json,registration_revision,subject_revision,authority_json,started_at)
             VALUES({route.Environment},{tenant},{original.Id},{epoch},{token},{routeJson},{authority.Registration.Revision},{authority.Grant.Revision},{authorityJson},clock_timestamp())
             """, ct);
@@ -181,13 +199,13 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
             if (receipt.Kind == "NOT_OBSERVED" || receipt.State != state) throw Error("DELIVERY_RECEIPT_INVALID", 409);
         }
         var json = receipt?.Json;
-        var affected = await db.Database.ExecuteSqlInterpolatedAsync($"""
+        var affected = await NativeExecute($"""
             UPDATE cp6_tool_application_delivery_v2.delivery SET state={state},ack_json={json},error_code={error},lease_until=clock_timestamp(),next_attempt=clock_timestamp()+interval '30 seconds'
             WHERE environment_id={r.Environment} AND tenant_id={r.Tenant} AND outbox_id={lease.Original.Id} AND epoch={lease.Epoch}
               AND lease_token={lease.Token} AND state='OUTCOME_UNKNOWN' AND lease_until>clock_timestamp()
             """, ct);
         if (affected == 0) return "LEASE_LOST";
-        await db.Database.ExecuteSqlInterpolatedAsync($"""
+        await NativeExecute($"""
             INSERT INTO cp6_tool_application_delivery_v2.results(environment_id,tenant_id,outbox_id,epoch,lease_token,state,error_code,ack_json,recorded_at)
             VALUES({r.Environment},{r.Tenant},{lease.Original.Id},{lease.Epoch},{lease.Token},{state},{error},{json},clock_timestamp())
             """, ct);

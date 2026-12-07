@@ -19,6 +19,7 @@ internal sealed class GlSourceStoreV1(CP6Context db, IDataProtectionProvider pro
     internal sealed record ReceiptRow(Guid Id, Guid EventId, Guid? CanonicalId, Guid TransportId);
     internal sealed record OriginalCommand(Guid EventId, string Route, byte[] Request, byte[] Result);
     internal sealed record SnapshotRow(byte[] Original, string Digest);
+    private sealed record Preparation(Guid Actor, byte[] Result);
 
     private Guid Tenant => db.CurrentTenantId;
     private IDataProtector Protector(Guid ledger, string use) =>
@@ -230,6 +231,34 @@ internal sealed class GlSourceStoreV1(CP6Context db, IDataProtectionProvider pro
             ORDER BY revision DESC LIMIT 1
             """).SingleOrDefaultAsync(ct);
         return row is null ? null : ReadSnapshot<GlStoredDraftV1>(ledger, "revision", row);
+    }
+
+    internal Task<long> JournalHead(Guid ledger, Guid journal, CancellationToken ct) => db.Database.SqlQuery<long>($"""
+        SELECT coalesce(max(revision),0) AS "Value" FROM cp6_fin_journal_v1.journal_revisions
+        WHERE (tenant_id,ledger_id,journal_id)=({Tenant},{ledger},{journal})
+        """).SingleAsync(ct);
+
+    internal async Task<Guid> PreparedBy(Guid ledger, Guid eventId, long revision, CancellationToken ct)
+    {
+        var route = $"POST/events/{eventId:D}/prepare";
+        var commands = await db.Database.SqlQuery<Preparation>($"""
+            SELECT actor_id AS "Actor",result AS "Result" FROM cp6_fin_journal_v1.commands
+            WHERE (tenant_id,ledger_id,event_id,route)=({Tenant},{ledger},{eventId},{route})
+            """).ToArrayAsync(ct);
+        var matches = commands.Where(command => Read<GlCommandResultV1>(Open(ledger, "result", command.Result)) is
+            { Kind: "COMPLETED" } result && result.Revision == revision && result.EventId == eventId).ToArray();
+        return matches is [{ Actor: var actor }] && actor != Guid.Empty ? actor : throw Error("GL_APPROVAL_EVIDENCE_UNAVAILABLE", 503);
+    }
+
+    internal async Task<byte[]> RevisionBytes(Guid ledger, Guid journal, long revision, CancellationToken ct)
+    {
+        var row = await db.Database.SqlQuery<SnapshotRow>($"""
+            SELECT original AS "Original",digest AS "Digest" FROM cp6_fin_journal_v1.journal_revisions
+            WHERE (tenant_id,ledger_id,journal_id,revision)=({Tenant},{ledger},{journal},{revision})
+              AND cp6_gl_approval_v1.is_committed(xmin)
+            """).SingleOrDefaultAsync(ct) ?? throw Hidden();
+        var bytes = Open(ledger, "revision", row.Original);
+        return Hash(bytes) == row.Digest ? bytes : throw Error("GL_ORIGINAL_UNAVAILABLE", 503);
     }
 
     internal Task<bool> HasPosted(Guid ledger, Guid eventId, CancellationToken ct) =>

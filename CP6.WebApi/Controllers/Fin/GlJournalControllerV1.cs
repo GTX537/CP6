@@ -15,6 +15,7 @@ public sealed class GlJournalControllerV1(GlSourceApplication owner, IamAdminist
 {
     private const string LedgerHeader = "X-Finance-Ledger";
     private string EnvironmentId => configuration["FinanceCosting:EnvironmentId"] ?? "";
+    private Guid ApprovalEnvironment => HttpContext.RequestServices.GetRequiredService<ScopeAuthorizationFenceV1>().EnvironmentId;
 
     [HttpGet("options")]
     public Task<IActionResult> Options() => Run(async (actor, ct) =>
@@ -100,6 +101,35 @@ public sealed class GlJournalControllerV1(GlSourceApplication owner, IamAdminist
     public Task<IActionResult> Original([FromHeader(Name = LedgerHeader)] Guid ledgerId, Guid id)
         => Run(async (actor, ct) => Ok(await owner.CommandOriginal(
             await owner.OpenLedger(actor, ledgerId, EnvironmentId, ct), actor, id, ct)));
+
+    [HttpPost("journals/{id:guid}/submit"), RequestSizeLimit(GlSourceWireV1.OriginalLimit)]
+    public Task<IActionResult> SubmitApproval([FromHeader(Name = LedgerHeader)] Guid ledgerId, Guid id, [FromBody] JsonElement body)
+    {
+        var command = Parse<GlApprovalSubmitV1>(body);
+        return Run(async (actor, ct) => Accepted(await owner.SubmitApprovalInUowAsync(
+            await owner.OpenLedger(actor, ledgerId, EnvironmentId, ct), actor, ApprovalEnvironment, id, command, ct)), command.CommandId);
+    }
+
+    [HttpGet("journals/{id:guid}/approval")]
+    public Task<IActionResult> Approval([FromHeader(Name = LedgerHeader)] Guid ledgerId, Guid id, [FromQuery] long? revision)
+        => Run(async (actor, ct) => Ok(await owner.ApprovalStatus(
+            await owner.OpenLedger(actor, ledgerId, EnvironmentId, ct), actor, ApprovalEnvironment, id, revision, ct)));
+
+    [HttpPost("journals/{id:guid}/apply-decision"), RequestSizeLimit(GlSourceWireV1.OriginalLimit)]
+    public Task<IActionResult> ApplyApproval([FromHeader(Name = LedgerHeader)] Guid ledgerId, Guid id, [FromBody] JsonElement body)
+    {
+        var command = Parse<GlApprovalApplyV1>(body);
+        return Run(async (actor, ct) => Ok(await owner.ApplyApprovalInUowAsync(
+            await owner.OpenLedger(actor, ledgerId, EnvironmentId, ct), actor, ApprovalEnvironment, id, command, ct)), command.CommandId);
+    }
+
+    [HttpPost("journals/{id:guid}/withdraw"), RequestSizeLimit(GlSourceWireV1.OriginalLimit)]
+    public Task<IActionResult> WithdrawApproval([FromHeader(Name = LedgerHeader)] Guid ledgerId, Guid id, [FromBody] JsonElement body)
+    {
+        var command = Parse<GlApprovalWithdrawV1>(body);
+        return Run(async (actor, ct) => Accepted(await owner.WithdrawApprovalInUowAsync(
+            await owner.OpenLedger(actor, ledgerId, EnvironmentId, ct), actor, ApprovalEnvironment, id, command, ct)), command.CommandId);
+    }
 
     private Task<IActionResult> Save(Guid ledgerId, Guid? id, JsonElement body)
     {
