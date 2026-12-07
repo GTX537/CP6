@@ -5,8 +5,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Wms.StockKernel;
 
+internal sealed record StockReleaseProtectionV1(Guid Subject, long Revision, FulfilmentRefV1 Decision,
+    bool Complete, StockSourceCanonicalV1[] Unresolved);
 internal sealed record StockControlAdmissionV1(StockActionSourceV1 Source,Guid Subject,Guid Binding,
-    Guid Environment,string Mode,FulfilmentRefV1 Grant,string Ceiling,ReturnStockCodeV1 Unit,IReadOnlyDictionary<Guid,ReturnStockDimensionsV1> Pools);
+    Guid Environment,string Mode,FulfilmentRefV1 Grant,string Ceiling,ReturnStockCodeV1 Unit,
+    IReadOnlyDictionary<Guid,ReturnStockDimensionsV1> Pools, StockReleaseProtectionV1? ReleaseProtection = null,
+    Guid OriginalCommand = default);
 internal sealed record StockControlReceiptV1(Guid Operation,Guid Command,Guid Subject,long Revision,string Kind,string Unbacked,
     Guid[] Movements,ReturnStockPoolVersionV1[] Pools,StockControlChangeV1[] Changes,FulfilmentRefV1 Authority,string EffectDigest);
 internal interface IStockControlSourceV1
@@ -23,7 +27,8 @@ internal static class StockQuantityControlV1
     {
         var cut=StockQuantityActionV1.Bind(db,access,facts.Source,request);
         if (facts.Environment==Guid.Empty || facts.Mode is not ("REAL" or "DEMO")) throw RmaFormalStoreV1.Error("ACTION_DEFINITION_MISMATCH",409);
-        cut=cut with { ScopeDigest=RmaFormalStoreV1.Digest(new { facts.Environment,facts.Mode,Target=facts.Source.Action.Scope }) };
+        cut=cut with { ScopeDigest=RmaFormalStoreV1.Digest(new { facts.Environment,facts.Mode,Target=facts.Source.Action.Scope }),
+            ControlIds=[facts.Subject] };
         if (facts.Subject==Guid.Empty || facts.Binding==Guid.Empty || cut.Canonical!=locator ||
             request.TargetId!=null && request.TargetId!=facts.Subject) throw RmaFormalStoreV1.Error("ACTION_DEFINITION_MISMATCH",409);
         if (request.WriteKind!="CLAIM_CREATE") return cut;
@@ -53,7 +58,7 @@ internal static class StockQuantityControlV1
         var saved=document.RootElement;
         var definition=saved.GetProperty("definition").Deserialize<StockActionDefinitionV1>(RmaFormalStoreV1.Json)!;
         var plan=await provider.ReadAsync(db,reader,definition.Locator,false,ct);
-        if (plan==null || plan.Source.Action.Locator!=definition.Locator || plan.Source.Action.ActionRef!=definition.ActionRef ||
+        if (plan==null || plan.Subject!=receipt.Subject || plan.Source.Action.Locator!=definition.Locator || plan.Source.Action.ActionRef!=definition.ActionRef ||
             plan.Environment!=saved.GetProperty("environment").GetGuid() || plan.Mode!=saved.GetProperty("mode").GetString() ||
             plan.Source.Actor!=reader.ActorId || plan.Source.Tenant!=db.CurrentTenantId ||
             !ReferenceEquals(plan.Source.Context,db) || !ReferenceEquals(plan.Source.Transaction,db.Database.CurrentTransaction)) return null;
@@ -62,32 +67,68 @@ internal static class StockQuantityControlV1
         if (environment!=plan.Environment) return null;
         async Task Check(CancellationToken token)
         {
-            var pools=receipt.Pools.Select(p=>p.PoolId).ToArray();
-            var located=from pool in reader.InventoryStocks()
-                        join location in reader.TransferLocations() on new {pool.WarehouseCd,pool.LocationCd}
-                            equals new {location.WarehouseCd,location.LocationCd}
-                        where pools.Contains(pool.Id) select pool.Id;
-            if (pools.Length!=await located.Distinct().CountAsync(token) ||
-                receipt.Movements.Length!=await reader.InventoryTransactions().CountAsync(t=>receipt.Movements.Contains(t.Id),token) ||
+            await RequireReadablePools(reader,receipt.Pools.Select(p=>p.PoolId).ToArray(),token);
+            if (receipt.Movements.Length!=await reader.InventoryTransactions().CountAsync(t=>receipt.Movements.Contains(t.Id),token) ||
                 !await provider.CanReadAsync(db,reader,receipt,token)) throw StockBirthDisclosureV1.Hidden();
         }
         await Check(ct); reader.AtCommit(Check);
         return receipt;
     }
 
-    internal static Task<long> CurrentRevision(CP6Context db,Guid subject,CancellationToken ct)=>db.Database.SqlQuery<long>($"""
-        SELECT (SELECT count(*) FROM cp6_stock_posting_v1.action_results WHERE tenant_id={db.CurrentTenantId} AND subject_id={subject})+
-          (SELECT count(DISTINCT (terminal_owner,terminal_id)) FROM cp6_stock_posting_v1.claim_spends
-            WHERE tenant_id={db.CurrentTenantId} AND claim_id={subject}) AS "Value"
-        """).SingleAsync(ct);
+    internal static async Task RequireReadablePools(OperationsAccessV1 reader, Guid[] pools, CancellationToken ct)
+    {
+        var located = from pool in reader.InventoryStocks()
+                      join location in reader.TransferLocations() on new { pool.WarehouseCd, pool.LocationCd }
+                        equals new { location.WarehouseCd, location.LocationCd }
+                      where pools.Contains(pool.Id)
+                      select pool.Id;
+        if (pools.Length != await located.Distinct().CountAsync(ct))
+            throw StockBirthDisclosureV1.Hidden();
+    }
 
-    internal static Task<byte[]?> Last(CP6Context db,Guid subject,CancellationToken ct)=>db.Database.SqlQuery<byte[]>($"""
-        SELECT body AS "Value" FROM cp6_stock_posting_v1.action_results WHERE tenant_id={db.CurrentTenantId}
-        AND subject_id={subject} ORDER BY revision DESC LIMIT 1
-        """).SingleOrDefaultAsync(ct);
+    internal static Task<long> CurrentRevision(CP6Context db, Guid subject, CancellationToken ct, StockCommittedCutV1? cut = null)
+    {
+        var snapshot = cut?.For(db);
+        return db.Database.SqlQuery<long>($"""
+            SELECT
+              (SELECT count(*) FROM cp6_stock_posting_v1.action_results a
+                JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+                WHERE a.tenant_id={db.CurrentTenantId} AND a.subject_id={subject}
+                  AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                  AND pg_visible_in_snapshot(e.writer_xid,coalesce({snapshot}::pg_snapshot,pg_current_snapshot())))+
+              (SELECT count(DISTINCT (s.terminal_owner,s.terminal_id)) FROM cp6_stock_posting_v1.claim_spends s
+                JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+                WHERE s.tenant_id={db.CurrentTenantId} AND s.claim_id={subject}
+                  AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                  AND pg_visible_in_snapshot(e.writer_xid,coalesce({snapshot}::pg_snapshot,pg_current_snapshot()))) AS "Value"
+            """).SingleAsync(ct);
+    }
+
+    internal static Task<byte[]?> Last(CP6Context db, Guid subject, StockCommittedCutV1 cut, CancellationToken ct)
+        => db.Database.SqlQuery<byte[]>($"""
+            SELECT a.body AS "Value" FROM cp6_stock_posting_v1.action_results a
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE a.tenant_id={db.CurrentTenantId} AND a.subject_id={subject}
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{cut.For(db)}::pg_snapshot)
+            ORDER BY a.revision DESC LIMIT 1
+            """).SingleOrDefaultAsync(ct);
+
+    internal static Task<bool> HasStagedAction(CP6Context db, Guid subject, CancellationToken ct)
+        => db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT 1 FROM cp6_stock_posting_v1.action_results a
+              JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+              WHERE a.tenant_id={db.CurrentTenantId} AND a.subject_id={subject}
+                AND e.writer_xid=pg_current_xact_id_if_assigned()
+              UNION ALL SELECT 1 FROM cp6_stock_posting_v1.claim_spends s
+              JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+              WHERE s.tenant_id={db.CurrentTenantId} AND s.claim_id={subject}
+                AND e.writer_xid=pg_current_xact_id_if_assigned()) AS "Value"
+            """).SingleAsync(ct);
 
     internal static async Task<(List<StockControlChangeV1> Changes,decimal Unbacked)> Changes(CP6Context db,
-        StockControlAdmissionV1 facts,StockActionInputV1 request,StockControlReceiptV1? prior,long revision,CancellationToken ct)
+        StockControlAdmissionV1 facts,StockActionInputV1 request,StockControlReceiptV1? prior,long revision,
+        StockCommittedCutV1 committed,CancellationToken ct)
     {
         var kind=request.WriteKind; var input=request.Input;
         var create=kind is "CLAIM_CREATE" or "HOLD_PLACE";
@@ -96,12 +137,39 @@ internal static class StockQuantityControlV1
             revision.ToString(System.Globalization.CultureInfo.InvariantCulture) ||
             kind.StartsWith("HOLD",StringComparison.Ordinal)!=prior.Kind.StartsWith("HOLD",StringComparison.Ordinal)))
             throw RmaFormalStoreV1.Error("STOCK_ACTION_VERSION_CONFLICT",409);
+        if (kind is "CLAIM_RELEASE" or "CLAIM_REBIND" or "HOLD_RELEASE")
+        {
+            // 只有来源 Owner 在同一事务证明该准确动作已覆盖全部潜在执行，才能撤掉原占用。
+            var protection = facts.ReleaseProtection;
+            if (protection is not { Complete: true, Unresolved.Length: 0 } || protection.Subject != facts.Subject ||
+                protection.Revision != revision || protection.Decision != facts.Source.Action.ActionRef)
+                throw RmaFormalStoreV1.Error("STOCK_RELEASE_EXECUTION_UNKNOWN", 422);
+        }
         var unbacked=prior==null ? 0 : StockRmaPostingV1.Number(prior.Unbacked);
         var changes=new List<StockControlChangeV1>();
+
+        bool ReplacedByThisAction(Guid root, StockControlSliceV1 slice)
+        {
+            if (kind!="CLAIM_REBIND" || slice.Current.Length!=1) return false;
+            var binding=slice.Current[0];
+            if (binding.State!="RESERVED" || binding.Subject!=facts.Subject) return false;
+            var removed=changes.Where(c=>c.Change==-1 && c.Control==binding && c.Span.RootId==root)
+                .Select(c=>new RmaRangeSetV1.Segment(StockRmaPostingV1.Number(c.Span.From),StockRmaPostingV1.Number(c.Span.To)));
+            return RmaRangeSetV1.Subset([new(slice.Start,slice.End)],removed);
+        }
+
         async Task Select(string field,bool adding)
         {
             foreach(var span in input.GetProperty(field).Deserialize<ReturnStockSpanV1[]>(RmaFormalStoreV1.Json)!)
             {
+                if (adding && kind!="HOLD_PLACE" || kind is "CLAIM_PICK" or "CLAIM_ALLOCATE")
+                {
+                    var effective = await StockControlRangesV1.Read(db,span,ct,committed);
+                    if (effective.Any(e=>e.Current.Any(c=>c.State=="HOLD")))
+                        throw RmaFormalStoreV1.Error("STOCK_RANGE_RESTRICTED",422);
+                    if (adding && effective.Any(e=>e.Current.Length!=0 && !ReplacedByThisAction(span.RootId,e)))
+                        throw RmaFormalStoreV1.Error("STOCK_RANGE_UNAVAILABLE",409);
+                }
                 foreach(var slice in await StockControlRangesV1.Read(db,span,ct))
                 {
                     var exact=new ReturnStockSpanV1(span.RootId,RmaRangeSetV1.Text(slice.Start),RmaRangeSetV1.Text(slice.End));
@@ -114,7 +182,8 @@ internal static class StockQuantityControlV1
                         }
                         else
                         {
-                            if (slice.Current.Length!=0) throw RmaFormalStoreV1.Error("STOCK_RANGE_UNAVAILABLE",409);
+                            if (slice.Current.Length!=0 && !ReplacedByThisAction(span.RootId,slice))
+                                throw RmaFormalStoreV1.Error("STOCK_RANGE_UNAVAILABLE",409);
                             changes.Add(new(new(facts.Subject,facts.Binding,"RESERVED"),exact,1));
                         }
                         continue;

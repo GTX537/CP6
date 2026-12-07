@@ -2,6 +2,7 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,11 +14,13 @@ public sealed class StockOperationsService
     private readonly CP6Context db;
     private readonly OperationsOwnerV1? owner;
     private readonly TenantStockReadStore? storage;
+    private readonly IStockRestrictionSourceV1? restrictions;
 
     public StockOperationsService(CP6Context db, OperationsOwnerV1? owner = null) : this(db, owner, null) { }
 
-    internal StockOperationsService(CP6Context db, OperationsOwnerV1? owner, TenantStockReadStore? storage)
-        => (this.db, this.owner, this.storage) = (db, owner, storage);
+    internal StockOperationsService(CP6Context db, OperationsOwnerV1? owner, TenantStockReadStore? storage,
+        IStockRestrictionSourceV1? restrictions = null)
+        => (this.db, this.owner, this.storage, this.restrictions) = (db, owner, storage, restrictions);
 
     internal Task<T> ReadAsync<T>(Func<OperationsAccessV1, CancellationToken, Task<T?>> read, CancellationToken ct) where T : class
         => Owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", false, async (access, token) =>
@@ -30,6 +33,20 @@ public sealed class StockOperationsService
     private OperationsOwnerV1 Owner=>owner?.Owns(db)==true?owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task AuthorizeUpdatesAsync(CancellationToken ct=default)
         =>Owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,(a,t)=>Task.FromResult(true),ct);
+
+    public async Task<StockAvailabilityV1> AvailabilityAsync(Guid poolId, CancellationToken ct = default)
+    {
+        try
+        {
+            return await ReadAsync<StockAvailabilityV1>(
+                // 已路由的库存读库只具备兼容投影。完整切点须等该存储采用库存原件后再开放。
+                (access, token) => access.ReadStockAvailability(poolId, storage is null ? restrictions : null, token), ct);
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
+        {
+            throw StockBirthDisclosureV1.Hidden();
+        }
+    }
     public Task<StockPage<Stock>> SearchAsync(StockSearchRequest request,CancellationToken ct=default)
     {
         var q=OperationsOwnerV1.Freeze(request);

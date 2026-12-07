@@ -80,17 +80,23 @@ internal static class StockPostingLegsV1
         }
     }
 
-    internal static async Task RequireHeld(CP6Context db,StockPostingLineEffectV1 effect,CancellationToken ct)
+    internal static async Task RequireHeld(CP6Context db,StockPostingLineEffectV1 effect,CancellationToken ct,
+        StockCommittedCutV1? cut=null)
     {
         var account=Account(effect.From);
+        var snapshot=cut?.For(db);
         foreach (var span in effect.Spans)
         {
             var left=StockRmaPostingV1.Number(span.From);
             var right=StockRmaPostingV1.Number(span.To);
             var rows=await db.Database.SqlQuery<Existing>($"""
-                SELECT greatest(range_from,{left}) AS "Start",least(range_to,{right}) AS "End",ordinal AS "Ordinal"
-                FROM cp6_stock_posting_v1.root_legs WHERE tenant_id={db.CurrentTenantId} AND root_id={span.RootId}
-                AND account_digest={account} AND range_from<{right} AND range_to>{left}
+                SELECT greatest(r.range_from,{left}) AS "Start",least(r.range_to,{right}) AS "End",r.ordinal AS "Ordinal"
+                FROM cp6_stock_posting_v1.root_legs r
+                LEFT JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+                WHERE r.tenant_id={db.CurrentTenantId} AND r.root_id={span.RootId}
+                  AND r.account_digest={account} AND r.range_from<{right} AND r.range_to>{left}
+                  AND ({snapshot}::text IS NULL OR (e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                    AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)))
                 """).ToArrayAsync(ct);
             var changes=new SortedDictionary<decimal,int>{{left,0},{right,0}};
             foreach (var row in rows)
@@ -110,30 +116,67 @@ internal static class StockPostingLegsV1
 
     private sealed record OriginalLeg(ReturnStockOccurrenceV1 Leaf, ReturnStockCodeV1 Unit, StockPostingLegV1 Leg,
         ReturnStockSpanV1[] Spans);
+    private sealed record ReverseLeg(byte[] Body, Guid? Movement, string Owner, Guid Operation, string Line);
+    private sealed record SelectedSpend(Guid Claim, Guid Binding, decimal Start, decimal End);
 
     internal static async Task<StockPostingLineEffectV1> Reverse(CP6Context db, Guid[] movementIds,
-        ReturnStockOccurrenceV1 correction, ReturnStockSpanV1[] spans, CancellationToken ct)
+        ReturnStockOccurrenceV1 correction, ReturnStockSpanV1[] spans, CancellationToken ct,
+        StockClaimCorrectionV1? restore = null)
     {
-        var rows = await db.Database.SqlQuery<byte[]>($"""
-            SELECT l.body AS "Value" FROM cp6_stock_posting_v1.legs l
+        var committed = await StockCommittedCutV1.Capture(db, ct);
+        var rows = await db.Database.SqlQuery<ReverseLeg>($"""
+            SELECT l.body AS "Body", l.movement_id AS "Movement", l.terminal_owner AS "Owner",
+                l.terminal_id AS "Operation", l.line_key AS "Line"
+            FROM cp6_stock_posting_v1.legs l
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
             WHERE l.tenant_id={db.CurrentTenantId} AND EXISTS(
                 SELECT FROM cp6_stock_posting_v1.legs m WHERE (m.tenant_id,m.terminal_owner,m.terminal_id,m.line_key)=
                     (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key) AND m.movement_id=ANY({movementIds}))
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{committed.For(db)}::pg_snapshot)
             ORDER BY l.ordinal
             """).ToArrayAsync(ct);
-        if (rows.Length != 2 || spans.Length == 0) throw RmaFormalStoreV1.Error("STOCK_ORIGINAL_MISMATCH",409);
-        var before = JsonSerializer.Deserialize<OriginalLeg>(rows[0],RmaFormalStoreV1.Json)!;
-        var after = JsonSerializer.Deserialize<OriginalLeg>(rows[1],RmaFormalStoreV1.Json)!;
+        if (rows.Length != 2 || spans.Length == 0 || movementIds.Length != movementIds.Distinct().Count() ||
+            !movementIds.ToHashSet().SetEquals(rows.Where(r=>r.Movement.HasValue).Select(r=>r.Movement!.Value)) ||
+            restore is not null && rows[1].Operation != restore.OriginalOperation)
+            throw RmaFormalStoreV1.Error("STOCK_ORIGINAL_MISMATCH",409);
+        var before = JsonSerializer.Deserialize<OriginalLeg>(rows[0].Body,RmaFormalStoreV1.Json)!;
+        var after = JsonSerializer.Deserialize<OriginalLeg>(rows[1].Body,RmaFormalStoreV1.Json)!;
         foreach (var span in spans)
         {
             var selected = new RmaRangeSetV1.Segment(StockRmaPostingV1.Number(span.From),StockRmaPostingV1.Number(span.To));
             var original = after.Spans.Where(s=>s.RootId==span.RootId)
                 .Select(s=>new RmaRangeSetV1.Segment(StockRmaPostingV1.Number(s.From),StockRmaPostingV1.Number(s.To)));
             if (!RmaRangeSetV1.Subset([selected],original)) throw RmaFormalStoreV1.Error("STOCK_ROOT_POSITION_MISMATCH",409);
+            var origin=rows[1];
+            var spent=await db.Database.SqlQuery<SelectedSpend>($"""
+                SELECT claim_id AS "Claim",binding_id AS "Binding",greatest(range_from,{selected.From}) AS "Start",
+                    least(range_to,{selected.To}) AS "End"
+                FROM cp6_stock_posting_v1.claim_spends
+                WHERE tenant_id={db.CurrentTenantId} AND terminal_owner={origin.Owner}
+                    AND terminal_id={origin.Operation} AND line_key={origin.Line} AND root_id={span.RootId}
+                    AND range_from<{selected.To} AND range_to>{selected.From}
+                """).ToArrayAsync(ct);
+            if (restore is null)
+            {
+                if (spent.Length!=0) throw RmaFormalStoreV1.Error("STOCK_CORRECTION_CLAIM_RESTORE_UNPROVEN",422);
+                continue;
+            }
+            if (spent.Any(s=>s.Claim!=restore.Claim || s.Binding!=restore.Binding) ||
+                !RmaRangeSetV1.Subset([selected],spent.Select(s=>new RmaRangeSetV1.Segment(s.Start,s.End))))
+                throw RmaFormalStoreV1.Error("STOCK_CORRECTION_CLAIM_RESTORE_UNPROVEN",422);
+            if (await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.claim_spends
+                  WHERE tenant_id={db.CurrentTenantId} AND reverses_issue={origin.Operation} AND
+                    claim_id={restore.Claim} AND binding_id={restore.Binding} AND root_id={span.RootId}
+                    AND range_from<{selected.To} AND range_to>{selected.From}) AS "Value"
+                """).SingleAsync(ct))
+                throw RmaFormalStoreV1.Error("STOCK_CORRECTION_ALREADY_RESTORED",409);
         }
         var amount=spans.Sum(s=>StockRmaPostingV1.Number(s.To)-StockRmaPostingV1.Number(s.From));
         var inverse=new StockPostingLineEffectV1(correction.OccurrenceKey,correction,after.Unit,spans,
             after.Leg with { Delta=-amount },before.Leg with { Delta=amount });
+        await RequireHeld(db,inverse,ct,committed);
         await RequireHeld(db,inverse,ct);
         return inverse;
     }

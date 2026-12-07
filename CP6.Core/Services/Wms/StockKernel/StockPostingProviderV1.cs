@@ -21,6 +21,11 @@ internal sealed record StockPostingAuthorityV1(StockPostingScopeV1 Scope,ReturnS
 internal sealed record StockSourceClosureV1(StockPostingAuthorityV1 Plan,FulfilmentRefV1 Decision,bool FutureEffectsExcluded);
 
 internal sealed record StockSourceRejectionV1(ReturnStockPlanRefV1 Intent,FulfilmentRefV1 Decision,string Code);
+internal sealed record StockClaimCorrectionV1(StockSourceCanonicalV1 Locator, Guid Command,
+    ReturnStockPlanRefV1 OriginalPlan, Guid OriginalOperation, Guid OriginalMovement,
+    Guid Claim, Guid Binding, long ClaimRevision, ReturnStockPoolVersionV1 Pool, ReturnStockSpanV1 Range,
+    FulfilmentRefV1 Approval, FulfilmentRefV1 RestoreClaimAuthority, FulfilmentRefV1 SourceClosure);
+internal sealed record StockClaimCorrectionAdmissionV1(StockPostingScopeV1 Scope, StockClaimCorrectionV1 Intent);
 
 internal interface IStockQuantitySourceV1
 {
@@ -31,6 +36,8 @@ internal interface IStockQuantitySourceV1
         CancellationToken ct)=>Task.FromResult<StockSourceRejectionV1?>(null);
     Task<StockSourceClosureV1?> HoldClosureAsync(CP6Context db,OperationsAccessV1 current,ReturnStockPlanRefV1 intent,
         FulfilmentRefV1 decision,CancellationToken ct)=>Task.FromResult<StockSourceClosureV1?>(null);
+    Task<StockClaimCorrectionAdmissionV1?> ReadClaimCorrectionAsync(CP6Context db,OperationsAccessV1 access,
+        StockSourceCanonicalV1 locator,bool forWrite,CancellationToken ct)=>Task.FromResult<StockClaimCorrectionAdmissionV1?>(null);
     Task RequireFinalAsync(CP6Context db,OperationsAccessV1 current,StockPostingAuthorityV1 admitted,
         ReturnStockResponseV1 result,CancellationToken ct);
     Task<bool> CanReadOriginalAsync(CP6Context db,OperationsAccessV1 reader,StockPostingOriginalV1 original,CancellationToken ct);
@@ -136,6 +143,7 @@ internal static class StockPostingProviderV1
             source.Request.Use,OriginalMovement=original,Lines=stable });
         var scopeDigest=StockPlanContractV1.Digest("STK-SOURCE-SCOPE/1",new { source.Scope.Environment,source.Scope.Mode,source.Scope.Sandbox,source.Manifest.Scope });
         return new(source.Canonical,transport,"POSTING",alias?.Decision??source.Authority,scopeDigest,
-            semantic,debits.ToArray(),effects.SelectMany(e=>e.Spans).Select(s=>s.RootId).Distinct().ToArray());
+            semantic,debits.ToArray(),effects.SelectMany(e=>e.Spans).Select(s=>s.RootId).Distinct().ToArray(),
+            source.Lines.SelectMany(l=>l.Claims).Select(c=>c.ClaimId).Distinct().ToArray());
     }
 }

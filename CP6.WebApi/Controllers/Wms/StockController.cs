@@ -88,6 +88,10 @@ public class StockController : ControllerBase
     public async Task<IActionResult> CloseOperation(Guid operation,CancellationToken ct)
         =>Ok(new {code=0,message="OK",data=await Original.CloseOperationAsync(operation,ct)});
 
+    [HttpGet("v1/pools/{poolId:guid}/availability")]
+    public async Task<IActionResult> ReadAvailability(Guid poolId, CancellationToken ct)
+        => Ok(new { code = 0, message = "OK", data = await Reads.AvailabilityAsync(poolId, ct) });
+
     /// <summary>在庫照会（多条件 + ページング簡易版）</summary>
     [HttpGet]
     [RequirePermission("wms-stock", "query")]

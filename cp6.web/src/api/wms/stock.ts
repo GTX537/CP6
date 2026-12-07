@@ -15,10 +15,26 @@ import type {
   WmsPaged,
 } from '@/types/wms/wms'
 
+export interface StockAvailability {
+  poolId: string
+  status: 'COMPLETE' | 'UNKNOWN'
+  physicalQuantity: string | null
+  openBacked: string | null
+  eligibleBeforeClaims: string | null
+  blockedUnion: string | null
+  overlap: string | null
+  freeForNewClaim: string | null
+  reason: string | null
+}
+
 export const stockApi = {
   /** 在庫照会 */
   search(query: StockSearchQuery = {}) {
     return http.get<any, WmsApi<WmsPaged<Stock>>>('/wms/stock', { params: query })
+  },
+
+  availability(poolId: string) {
+    return http.get<any, WmsApi<StockAvailability>>('/wms/stock/v1/pools/' + encodeURIComponent(poolId) + '/availability')
   },
 
   /** 在庫の変動履歴 */

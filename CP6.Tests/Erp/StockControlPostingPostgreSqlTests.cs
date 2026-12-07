@@ -13,12 +13,13 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed class SimulatedControl(StockActionDefinitionV1 definition,Guid subject,Guid binding,
-        FulfilmentRefV1 grant,string ceiling,ReturnStockDimensionsV1 dimensions,Guid pool) : IStockControlSourceV1
+        FulfilmentRefV1 grant,string ceiling,ReturnStockDimensionsV1 dimensions,Guid pool,
+        Guid originalCommand,StockReleaseProtectionV1? releaseProtection=null) : IStockControlSourceV1
     {
         public Task<StockControlAdmissionV1?> ReadAsync(CP6Context db,OperationsAccessV1 actor,StockSourceCanonicalV1 locator,
             bool forUpdate,CancellationToken ct)=>Task.FromResult<StockControlAdmissionV1?>(locator!=definition.Locator ? null :
                 new(new(db,db.Database.CurrentTransaction!,db.CurrentTenantId,actor.ActorId,definition),subject,binding,ScopeEnvironment,"DEMO",grant,
-                    ceiling,dimensions.BaseUomRef,new Dictionary<Guid,ReturnStockDimensionsV1>{{pool,dimensions}}));
+                    ceiling,dimensions.BaseUomRef,new Dictionary<Guid,ReturnStockDimensionsV1>{{pool,dimensions}},releaseProtection,originalCommand));
         public Task<bool> CanReadAsync(CP6Context db,OperationsAccessV1 reader,StockControlReceiptV1 original,CancellationToken ct)
             =>Task.FromResult(original.Subject==subject);
         public Task RequireFinalAsync(CP6Context db,OperationsAccessV1 current,StockControlAdmissionV1 admitted,
@@ -31,13 +32,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static async Task<StockControlReceiptV1> ReservePostedRange(Harness h,ReturnStockDimensionsV1 dimensions,
-        string left,string right,string? grantQuantity=null)
+        string left,string right,string? grantQuantity=null,Action<IStockControlSourceV1>? captureSource=null,Guid? postedRoot=null)
     {
         await EngineeringAction(h,"wms-stock","edit");
         if (!await h.Db.Database.SqlQueryRaw<bool>("""SELECT EXISTS(SELECT FROM cp6_scope_authorization_v1.environment) AS "Value" """).SingleAsync())
             await RegisterScope(h);
         var pool=await h.Db.Stocks.AsNoTracking().SingleAsync(s=>s.LocationCd=="RMA-Q");
-        var root=await h.Db.Database.SqlQuery<Guid>($"""
+        var root=postedRoot??await h.Db.Database.SqlQuery<Guid>($"""
             SELECT DISTINCT r.root_id AS "Value" FROM cp6_stock_return_v1.root_receipts r
             JOIN cp6_stock_return_v1.movement_sequences m USING(tenant_id,movement_id)
             WHERE r.tenant_id={h.Tenant} AND m.pool_id={pool.Id}
@@ -59,7 +60,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var business=StockQuantityActionV1.Project(request,true);
         var definition=new StockActionDefinitionV1("STK-SOURCE-ACTION-1",new(producer,key),request.WriteKind,reference,
             new("RESERVATION_KEY",key),business,StockPostingBusinessV1.Digest(business),new("SITE",reference,reference.Digest),"AUTHORIZED");
-        var source=new SimulatedControl(definition,subject,Guid.NewGuid(),reference,quantity,dimensions,pool.Id);
+        var source=new SimulatedControl(definition,subject,Guid.NewGuid(),reference,quantity,dimensions,pool.Id,subject);
+        captureSource?.Invoke(source);
         var owner=FormalRmaAuthority(h); var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
         return await owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,(a,t)=>
             stock.ApplySourceActionWithinOwnerAsync(a,source,definition.Locator,request,subject,t),default);
@@ -78,7 +80,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
         ReturnStockSpanV1[] Range(string from,string to)=>[new(root,from,to)];
         async Task<StockControlReceiptV1> Change(string kind,Guid subject,long revision,ReturnStockSpanV1[] spans,
-            string amount,Guid? allocation=null,ReturnStockSpanV1[]? replacement=null)
+            string amount,Guid? allocation=null,ReturnStockSpanV1[]? replacement=null,bool executionUnknown=false)
         {
             var action=Guid.NewGuid(); var key=action.ToString("D"); var producer="SIMULATED-RESERVATION";
             var basis=new FulfilmentRefV1(producer,key,"1",RmaFormalStoreV1.Digest(key));
@@ -109,9 +111,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var definition=new StockActionDefinitionV1("STK-SOURCE-ACTION-1",new(producer,key),kind,basis,
                 new(kind switch {"HOLD_PLACE"=>"CONTROL_REQUEST","HOLD_RELEASE"=>"RESTRICTION",_=>"CLAIM"},
                     kind=="HOLD_PLACE" ? key : subject.ToString("D")),business,StockPostingBusinessV1.Digest(business),new("SITE",basis,basis.Digest),"AUTHORIZED");
-            var provider=new SimulatedControl(definition,subject,action,basis,"1",dimensions,pool);
+            // 模拟需求 Owner 在隔离库给出本次动作的完整执行闭合证据。
+            var protection=kind is "CLAIM_RELEASE" or "CLAIM_REBIND" or "HOLD_RELEASE"
+                ? new StockReleaseProtectionV1(subject,revision,basis,true,
+                    executionUnknown ? [new("SIMULATED-SHIP","unconfirmed")] : [])
+                : null;
+            var provider=new SimulatedControl(definition,subject,action,basis,"1",dimensions,pool,action,protection);
+            Task<StockControlReceiptV1> RunWithKey(Guid key)=>owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,
+                (a,t)=>stock.ApplySourceActionWithinOwnerAsync(a,provider,definition.Locator,request,key,t),default);
             Task<StockControlReceiptV1> Run()=>owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,
                 (a,t)=>stock.ApplySourceActionWithinOwnerAsync(a,provider,definition.Locator,request,action,t),default);
+            if (executionUnknown)
+                Assert.Equal("STOCK_ORIGINAL_COMMAND_REQUIRED",
+                    (await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>RunWithKey(Guid.NewGuid()))).Message);
             var first=await Run();
             Assert.Equal(FormalJson(first),FormalJson(await Run()));
             var recovered=await owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,
@@ -128,13 +140,31 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("PICKED",picked.Changes.Single(c=>c.Change==1).Control.State);
         var hold=Guid.NewGuid();
         await Change("HOLD_PLACE",hold,0,Range("0.3","0.4"),"0.1");
+        Assert.Equal("STOCK_RELEASE_EXECUTION_UNKNOWN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            Change("HOLD_RELEASE",hold,1,Range("0.3","0.4"),"0.1",executionUnknown:true))).Message);
         Assert.Equal("STOCK_RANGE_RESTRICTED",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
             Change("CLAIM_ALLOCATE",claim,4,Range("0.3","0.4"),"0.1"))).Message);
         await Change("HOLD_RELEASE",hold,1,Range("0.3","0.4"),"0.1");
         await Change("CLAIM_REBIND",claim,4,Range("0.3","0.4"),"0.1",replacement:Range("0.5","0.6"));
+        Assert.Equal("STOCK_RELEASE_EXECUTION_UNKNOWN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            Change("CLAIM_RELEASE",claim,5,Range("0.5","0.6"),"0.1",executionUnknown:true))).Message);
+        Assert.Equal(0.5m,await h.Db.Stocks.Where(s=>s.Id==pool).Select(s=>s.AllocatedQty).SingleAsync());
         await Change("CLAIM_RELEASE",claim,5,Range("0.5","0.6"),"0.1");
+        var cut=await StockCommittedCutV1.Capture(h.Db,default);
+        var balance=Assert.IsType<StockClaimBalanceV1>(await StockClaimBalanceV1.Read(h.Db,claim,cut,default));
+        Assert.Equal(0.5m,balance.Granted);
+        Assert.Equal(0.4m,balance.OpenBacked);
+        Assert.Equal(0.25m,balance.PickedNotIssued);
+        Assert.Equal(0.1m,balance.ReleasedNet);
+        Assert.Equal(balance.Granted,balance.Unbacked+balance.OpenBacked+balance.ConsumedNet+balance.ReleasedNet);
         Assert.Equal(0.4m,await h.Db.Stocks.Where(s=>s.Id==pool).Select(s=>s.AllocatedQty).SingleAsync());
         Assert.Equal("STOCK_ACTION_VERSION_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
             Change("CLAIM_RELEASE",claim,5,Range("0.45","0.46"),"0.01"))).Message);
+        var blocked=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            Change("CLAIM_REBIND",claim,6,Range("0.4","0.5"),"0.1",replacement:Range("0","0.1")));
+        Assert.Equal("STOCK_RANGE_UNAVAILABLE",blocked.Message);
+        Assert.Equal(6L,await StockQuantityControlV1.CurrentRevision(h.Db,claim,default));
+        await Change("CLAIM_REBIND",claim,6,Range("0.4","0.5"),"0.1",replacement:Range("0.45","0.55"));
+        Assert.Equal(0.4m,await h.Db.Stocks.Where(s=>s.Id==pool).Select(s=>s.AllocatedQty).SingleAsync());
     }
 }

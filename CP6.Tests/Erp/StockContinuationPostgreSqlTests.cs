@@ -96,6 +96,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Store(packet,null,inbox);
         Assert.Equal(403,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Apply(packet))).Status);
         await EngineeringAction(h,"wms-stock","source.resume");
+        var gap=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Apply(packet));
+        Assert.Equal("STOCK_SOURCE_PREDECESSOR_UNKNOWN",gap.Message);
+        Assert.Equal("STOCK_ORIGINAL_NOT_FOUND",
+            (await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Read(packet))).Message);
+        var scope=RmaFormalStoreV1.Digest(new { Environment=ScopeEnvironment, Mode="DEMO",
+            Target=new ReturnStockScopeV1("SIMULATED-SCOPE",null,new string('a',64)) });
+        // 模拟源补齐前两条已应用终态，后版按最初的同一原键恢复。
+        for (var sequence=1L; sequence<inbox.Position.Sequence; sequence++)
+        {
+            var position=inbox.Position with { Sequence=sequence };
+            var execution=StockQuantityContinuationV1.InboxLocator(position);
+            var terminal=Guid.NewGuid();
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_stock_posting_v1.executions
+                    (tenant_id,producer,execution_key,write_kind,business_digest,scope_digest,terminal_owner,terminal_id,result_digest)
+                VALUES({h.Tenant},{execution.Producer},{execution.ExecutionKey},'SOURCE_APPLICATION',repeat('b',64),{scope},
+                    'SIMULATED-CONTINUATION',{terminal},repeat('c',64));
+                INSERT INTO cp6_stock_posting_v1.outbox
+                    (tenant_id,event_id,owner,terminal_id,event_type,payload)
+                VALUES({h.Tenant},{Guid.NewGuid()},'SIMULATED-CONTINUATION',{terminal},'STOCK_CONTINUATION_APPLIED',
+                    convert_to(jsonb_build_object()::text,'UTF8'));
+                """);
+        }
         var applied=await Apply(packet);
         Assert.Equal(applied,await Read(packet));
         var retry=Ref("retry-packet");
