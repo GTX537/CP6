@@ -80,11 +80,27 @@
 | 1 | 可信租户、IAM／Producer 与会话完成门；先核当前动作、对象、字段、法人、Site、用途。组操作和每个参与者使用同一业务授权根。在可能披露原命令／组命中之前复用普通读取判定。 |
 | 2 | 涉及履约目录时按原 F−1 全部 Site 目录（转移为 X）、再全部 F0 Movement／解释门，随后进入 Owner 头。若需已有组合资源的 Canonical／Scope，沿原全序位置预收。空 Site 同门。已锁后不得从迟到事实发现新 Site 再反取 F−1。 |
 | 3 | 计划侧原命令槽与组槽，再取全部 Planning 源谱系缺行槽，共同覆盖原／新成员。保留 WP06-13 的 Planning `operation → lineage → Sales` 局部顺序。重复准备、激活和终止在同组缺行门上互斥。 |
-| 4 | Sales 按稳定 `OrderId` 顺序进入 `OrderSourceFacts.LockNative`，每个订单先原根 `FOR UPDATE` 再原明细 ID 序。根取得后登记 `(TenantId, OrderId)` 到 PostgreSQL 事务局部设置。参加者复用根登记；保存点回滚后按真实持锁状态重新取得。工程基线的复用分支仅在原基线 Fence 已涵盖同一物理图时用。根明细后沿原 Sales 局部顺序取得其发布操作槽、源谱系及原确认／控制头。不得用第二把逻辑锁替代原订单根。 |
-| 5 | 预收图中的 `ControlSet → DemandRoot/Version` 分别按谱系与 Demand ID 排序，Finance 按账套 → 伙伴 → 原目录，技术和执行 Owner 的最终门纳入已登记资源的局部全序。现有信用读取先取 Sales 订单锁再到信用账套／伙伴门。组范围内 C04 及相关多单读取须预收全部 Sales 根并按 §4.2 第 4 步排序后再取后段资源。存在反向边、未覆盖图或持有后段锁才需取得前段资源时，未证运行门保持关闭。 |
+| 4 | 涉及信用 Cut 时，先取得 §4.3 所列 BP 财务原件及伙伴身份表门，再按稳定 `OrderId` 顺序进入 `OrderSourceFacts.LockNative`。每单先原根 `FOR UPDATE` 再原明细 ID 序。根取得后登记 `(TenantId, OrderId)` 到 PostgreSQL 事务局部设置。参加者复用根登记，保存点回滚后按真实持锁状态重新取得。工程基线的复用分支仅在原基线 Fence 已涵盖同一物理图时用。根明细后沿原 Sales 局部顺序取得其发布操作槽、源谱系及原确认／控制头。不得用第二把逻辑锁替代原订单根。 |
+| 5 | 预收图中的 `ControlSet → DemandRoot/Version` 分别按谱系与 Demand ID 排序。Finance 按 §4.3 的后段顺序取得信用账套／成员行门、信用账套策略门、信用伙伴门，再读 AR 原件与信用目录。技术和执行 Owner 的最终门纳入已登记资源的局部全序。存在反向边、未覆盖图或持有后段锁才需取得前段资源时，未证运行门保持关闭。 |
 | 6 | 最后取得当前成员分区及其覆盖坐标门，核预期修订与完整原／新成员，复核当前业务资格、原件、控制／在途、已发量、批准及授权。执行唯一写集及 COMMIT。参与者使用外层 `DbTransaction`，无内部提交、跨库 RPC 或锁内消息投递。已证明持有的前段资源只复用。 |
 
 Sales 触发组启用须由能先收齐 Planning 槽的外层执行器协调，不能从已持后段 Sales 锁的旧入口再调用 Planning。只有持前段门到提交的最终授权复核才有效。与普通已登记写者逐入口验证相同锁序，包含管理、导入、旧订单编辑／取消／欠交拆分、发布 Worker、迟到执行和 Finance 预留。未登记对象继续使用原路径。登记范围内任何可绕开共同门的写者都阻断组，即使该卡已能写出组清单。依据 [共同事务补充](../../design-handbook/remediation/03-transactions-and-recovery.md#L9)、`OrderSourceFacts.cs:40–84` 和 `DemandSourceIntake.cs:178–191`。
+
+### 4.3 主线 C04 信用读取与同序采用
+
+下表记录当前允许完整读取的主线路径。两路均在 Main 的 `SERIALIZABLE` 事务中先核可信主体、信用读权及账套上下文。伙伴金额不可披露时，伙伴入口提前返回脱敏结果。 [CreditExposureOwnerV1.cs:69–81、202–223](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L69)
+
+| 顺序 | 伙伴入口 `PartnerAsync` | 订单入口 `OrderAsync` |
+| --- | --- | --- |
+| 1 | `ReadPartner` 先核伙伴及字段读权，取下述 BP 财务原件和伙伴身份表门。 [CreditExposureOwnerV1.cs:69–79、130–149](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L69) | `sales.Order` 先核目标单普通读权，再对目标单取原根及按明细 ID 排序的 `FOR UPDATE`。 [CreditExposureOwnerV1.cs:94–99](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L94)、[CreditSalesExposureV1.cs:54–72](../../../CP6.Core/Services/Fin/CreditSalesExposureV1.cs#L54)、[OrderSourceFacts.cs:50–84](../../../CP6.Core/Services/Erp/OrderSourceFacts.cs#L50) |
+| 2 | `sales.Inventory` 盘点全部可读候选，按 `OrderId` 取各订单原根及明细锁。 [CreditExposureOwnerV1.cs:79](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L79)、[CreditSalesExposureV1.cs:31–49、67–72](../../../CP6.Core/Services/Fin/CreditSalesExposureV1.cs#L31) | 从目标单客户调用 `ReadPartner`，取相同 BP 财务原件及伙伴身份表门。 [CreditExposureOwnerV1.cs:98–101、130–149](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L98) |
+| 3 | 无新增 Sales 锁步骤。 | `sales.Inventory` 按 `OrderId` 取其余订单的原根及明细锁，复用已读目标单。目标单可先于 ID 更小的候选根被锁。 [CreditExposureOwnerV1.cs:101](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L101)、[CreditSalesExposureV1.cs:31–49、67–72](../../../CP6.Core/Services/Fin/CreditSalesExposureV1.cs#L31) |
+| 4 | Sales 盘点后读取有效策略，再取下述信用 Cut。 [CreditExposureOwnerV1.cs:79–81](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L79) | Sales 盘点后读取有效策略，再取相同信用 Cut。 [CreditExposureOwnerV1.cs:101–104](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L101) |
+
+- **BP 财务原件和伙伴身份表门。** `ReadProfileReferenceAsync` 验读权后，`FenceAsync` 按 SQL 列表对 `T_WebBusinessPartner`、`Fin_BankAccount`、`cp6_fin_mfg_v1` 的 `ledgers → members → contexts`、`cp6_bp_finance_ref_v1` 的 `scopes → links → versions → frontiers → guards` 取 `SHARE NOWAIT` 表锁。锁不可用时回滚保存点并返回未证。成功后读取伙伴身份，沿原 Owner 取得或复用 `T_WebBusinessPartner` 以及 `cp6_business_partner_identity_v1.heads → versions` 的 `SHARE` 表锁。 [BusinessPartnerFinanceReferenceReader.cs:172–195、337–377](../../../CP6.Core/Services/Fin/BusinessPartnerFinanceReferenceReader.cs#L172)、[BusinessPartnerIdentityOwnerV1.cs:53–59、75–84、95–108](../../../CP6.Core/Services/Erp/BusinessPartnerIdentityOwnerV1.cs#L53)
+- **信用策略与 Cut。** `EffectiveInUowAsync` 先用 `read_ledger` 取账套及成员行 `FOR SHARE`，再取共享账套事务咨询锁及原 `scope_roots` 行锁后读策略。`ReadCut` 再经 `read_ledger` 取得同账套行门，取得信用伙伴事务咨询锁，再读 AR 原件与信用目录。这里的信用账套／伙伴门在 Sales 盘点之后，与前面的 BP 原件表锁分属不同资源。 [CreditPolicyOwnerV1.cs:113–132](../../../CP6.Core/Services/Fin/CreditPolicyOwnerV1.cs#L113)、[CreditRegistryStoreV1.cs:28–31、61–78](../../../CP6.Core/Services/Fin/CreditRegistryStoreV1.cs#L61)、[20261206234040_CreditPolicyRegistryV1.cs:126–159](../../../CP6.Persistence.PostgreSql/Migrations/Core/20261206234040_CreditPolicyRegistryV1.cs#L126)、[CreditExposureOwnerV1.cs:152–161、196–199](../../../CP6.Core/Services/Fin/CreditExposureOwnerV1.cs#L152)
+
+**G03 保持 `UNPROVEN`。** 例如同伙伴有两张订单 `A < B`，按序启用可先持 A、等待 B，现行 C04 订单入口可先持目标 B，再盘点等待 A。两条等待边可成环。BP 财务原件的 `NOWAIT` 本身不会等待，但成功取得的表锁和伙伴身份表锁仍须纳入完整资源图。启用前，WP04-20 与 WP11-07 须证明受影响范围内 C04 两路、相关信用读取／写者及组启用采用同一资源全序，或隔离仍走旧序的入口使其无法与该组并发取冲突锁。共同路径须预收完整资源图，BP 原件门先于全部按序 Sales 根，信用策略、伙伴与目录在后，预选最强模式并禁止晚取早序资源。共享锁归并后，每条持锁等待边都只能从早序资源指向晚序资源，等待环才不能闭合。用实际 PostgreSQL 双连接覆盖伙伴入口、目标单 B 先于 A 的反序构造及信用预留竞争，记录实际锁与早退出证据。缺证时受影响组保持 `ACTIVATION_CAPABILITY_UNPROVEN`。
 
 ## 5. 启用、恢复及故障点
 
@@ -99,7 +115,7 @@ Sales 触发组启用须由能先收齐 Planning 槽的外层执行器协调，�
 
 1. **准备。** 取得源及组槽，校验批准、守恒和真实来源。原准备键的后继 ID、映射、准备出站消息及当前已获得的准备回执分别按各 Owner 正式事务落账。所有成员齐证后仍不进正式计划。
 2. **启用。** 收到 `ActivationApply` 先复核当前可披露原范围并查原组原键；有同清单终态仅返回原字节，其后的控制只反映在当前适用性。首次启用持全组门，按 §4 重读全部当前原件。事务写 Sales 来源退休与后继转入事实、原 Demand 退休及新有效 Demand 版本，再一次推进成员修订，随同原结果、审计和 Outbox 提交。旧接受的 H10／H32 原结果仍按各自原版可查，Sales 当前门同时采用准确的退休决定。源退休来自转移事实，不产生商业取消。`ACTIVATED` 的 `fence=null`，`retired/activated` 各成员的版本为提交所得退休／有效 Demand 版本，输入预期版本保存在原清单。结果本体由 `decisionId` 定位同一提交的守恒依据，保持封闭 OpenAPI 字段。新的传输键对同一已启用组只查原组终局，按组和原命令恢复，无新命令别名写入。已占用命令键若意图不同、或组版与 Digest 不同，经当前读门后分别返回 `COMMAND_KEY_REUSED`／`ACTIVATION_MANIFEST_CONFLICT`，零业务写。
-3. **查询。** `ActivationQuery` 仅接受原 `(groupId, groupVersion, manifestDigest)` 或原 `(DEM_ACTIVATE/DEM_ABORT, commandKey)`。复用普通对象读取及其菜单、会话、对象范围和字段规则，撤写后仍按当前读权判定。原键无命中、任一关联对象不可读或零可读范围均返回同一 `404 NOT_VISIBLE` 字节体，使用相同查询和披露边界，避免可观测的存在性旁路。只有已证存在且当前可读的原组或命令记录才返回进度或知识状态，包含未观察到终态时的 `NOT_OBSERVED`。仅 `FOUND` 有原 `ActivationResult`，当前适用性独立。单次 404、超时、`NOT_OBSERVED`、TTL 或版本冲突都不能证明零效果。回包丢失先查询原组；若按原合同重送，只允许原键同体同前置，持相同门先恢复原决定，未知范围不得换组、改键、释放控制或直接补偿。
+3. **查询。** `ActivationQuery` 仅接受原 `(groupId, groupVersion, manifestDigest)` 或原 `(DEM_ACTIVATE/DEM_ABORT, commandKey)`。先按可信租户/producer 路由和当前 `service:planning.activation.result.read` 过范围门，再复用普通对象读取的菜单、会话、对象范围和字段规则核原对象当前披露权。撤写后仍按当前读权判定。组查询按 `groupId/groupVersion` 定位，命令查询按原 operation/`commandKey` 定位。无命中、任一关联对象不可读或零可读范围均返回 `404 NOT_VISIBLE`，正文逐字节同体，沿同一查询及披露边界，避免通过状态、正文或耗时区分。只有已获披露权才比较原组摘要。原合同规定「组身份相同但 digest 不同返回 409 `ACTIVATION_MANIFEST_CONFLICT`」。同组同版且同摘要时读原组结果，原命令形态读原命令结果。只有已证存在且当前可读的记录才返回进度或知识状态，包含未观察到终态时的 `NOT_OBSERVED`。`FOUND` 才带原不可变 `ActivationResult`，其余读取状态 `result=null`。历史结果与当前适用性分别判定。单次 404、超时、`NOT_OBSERVED`、TTL 或版本冲突都不能证明零效果。回包丢失先查询原组。若按原合同重送，只允许原键同体同前置，持相同门先恢复原决定，未知范围不得换组、改键、释放控制或直接补偿。 [商业物理合同:174](../../design-handbook/remediation/02-commercial-physical-contracts.md#L174)
 4. **终止。** `DEM_ABORT` 使用原 Manifest 和独立授权的终止命令，取得相同全组门。已启用返回 `ACTIVATION_ALREADY_COMMITTED`，保原事实。仍未决定且能够覆盖全部迟到 ACTIVATE／PREPARE 的路径时，在一事务写 `DEM-ACTIVATION-FENCE/1`、组终局、原命令结果、审计和 Outbox。`ABORTED_WITH_FENCE` 的 `retired/activated` 为空、成员版本不动；随后旧组的任何晚到写请求同门被 Fence 阻断。只有证明已关原组并重新批准准确范围，或对已生效事实使用新的有权后继，才允许新业务意图。
 
 | 故障点 | 已提交事实 | 恢复动作 | 对外可见状态 |
@@ -128,8 +144,9 @@ Sales 触发组启用须由能先收齐 Planning 槽的外层执行器协调，�
 | --- | --- | --- |
 | G01 成员原子性与读写同门 | 实际 PostgreSQL 同连接原生事务及提交／回滚原件。双连接竞争与一致快照对照，覆盖首键、双组重叠、缺行竞争、第二批失败、保存点、旧 Run 和实际启用前后读集。异库与运行角色绕过拒绝。 | WP06-02、WP04-20 |
 | G02 原来源、控制、在途及技术 | 真实原 Schedule／Release／Demand、完整源与生效范围、F−1/F0、真实发运／执行的已落实围栏、旧写者纳管和不可逆集合，PLM/UOM 精确转换及批准。用第二连接重现晚发 10、迟到 H10/H32、技术或用途撤销。不以孤立 Sales 观察证明物理 Owner。 | WP04-20 和 WP06-02 负责联合验证，WP04-17／WP04-18／WP05-32／WP06-13／WP10-19 提供各自已定义的原事实及入口 |
-| G03 信用 Cut 与预留 | 实际 Sales 与 Finance 同 Cut 前后对照，加 AR 原件、有效预留正增量、原归属/承继、无预留全量证明、缺项及并发敞口查询。正常结果无双计，缺证为 `UNKNOWN`，不消费或复制旧预留。 | WP04-20 负责 Sales 采用，WP11-07 负责信用最终参加及预留，WP11-06 提供已有观察合同 |
-| G04 原组恢复、安全和围栏 | COMMIT 回包丢失、原结果逐字节重放、同键异体、终止竞争和迟到，以及当前撤权／跨租户／不存在的同体 404。验证消息重复不生效、投影延迟不改变结果。 | WP06-02、WP04-20；WP14-08 的跨域专项按其自身范围联验 |
-| G05 实际存储与发布采用 | 经授权的前滚／回退演练、旧写者完整清单、新旧原件摘要、实际权限及发布部署采用。未证明前继续关闭启用能力。 | WP14-09，业务入口证明由 WP06-02、WP04-20 提供 |
+| G03 信用 Cut 与预留 | 实际 Sales 与 Finance 同 Cut 前后对照，加 AR 原件、有效预留正增量、原归属/承继、无预留全量证明、缺项及并发敞口查询。正常结果无双计，缺证为 `UNKNOWN`，不消费或复制旧预留。按 §4.3 提供 C04 两路、相关参与者与启用的实际锁序或隔离证据。 | WP04-20 负责 Sales 采用，WP11-07 负责信用最终参加及预留，WP11-06 提供已有观察合同。 [WP04-20 scope](../task-definitions.json#L6574)、[WP11-07 scope](../task-definitions.json#L21968) |
+| G04 原组恢复、安全和围栏 | COMMIT 回包丢失、原结果逐字节重放、同键异体、终止竞争和迟到。真查询覆盖未命中／命中但撤权／跨租户／零可读范围的逐字节同体 404、有披露权的同组同版异摘要 409、同摘要读原结果。验证消息重复不生效、投影延迟不改变结果。 | WP06-02、WP04-20。WP14-08 的跨域专项按其自身范围联验。 |
+| G05 测试副本演练 | 「在独占测试副本进行PG前向迁移/旧写者切换/应用兼容回退演练，保留原数据摘要与恢复核对」。 | WP14-09。 [原 scope:32248–32250](../task-definitions.json#L32248) |
+| G05 实际发布部署采用 | 需独立授权。须保留实际目标环境的批准、候选源码与镜像 digest、前向迁移与旧写者切换记录、实际运行权限／身份及启用能力采纳证据。未证明前继续关闭启用能力。 | 无责任卡，须总控／用户另行授权立卡。业务入口证明由 WP06-02、WP04-20 提供。 [发布权威与部署门禁](../../devops/README.md#L5)、[PostgreSQL 基线:7–9](../08-postgresql-baseline.md#L7) |
 
 直接消费边为 [WP06-02](../task-plans/WP06.md#wp06-02) 与 [WP04-20](../task-plans/WP04.md#wp04-20)。前者形成正式 Planning 成员、MRP 门和原组决定，后者接入 Sales 准备、守恒、退休、后继生效与实际业务恢复。订单结束、补发和重新购买沿 WP04-20 的独立业务判定。 [原卡交付及主线证据](../evidence/WP04-19/DELIVERY.md)
