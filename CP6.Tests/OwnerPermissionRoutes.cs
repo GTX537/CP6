@@ -374,4 +374,10 @@ internal static class OwnerPermissionRoutes
         ("GET", "/internal/finance-gl/sources/v1/{transportEventId:guid}"),
         ("POST", "/internal/finance-gl/sources/v1"),
     ];
+
+    internal static readonly HashSet<HttpIdentity> FinCreditOwner =
+    [
+        ("GET", "/api/fin/credit/v1/policies/effective"),
+        ("GET", "/api/fin/credit/v1/bindings/uses"),
+    ];
 }

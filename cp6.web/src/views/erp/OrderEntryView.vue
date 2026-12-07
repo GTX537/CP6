@@ -64,6 +64,7 @@
         <label>订单汇率选择 <input v-model.trim="fxSelection" :disabled="saving || (pendingFx && !pendingFx.retryConfirmed)" /></label>
       </div>
       <p v-if="fxNotice" role="alert">{{ fxNotice }}</p>
+      <p v-if="creditPolicyNotice" role="status" class="credit-policy-notice">{{ creditPolicyNotice }}</p>
       <div v-if="pendingFx" role="status">
         {{ pendingFx.retryConfirmed ? '服务已确认原订单未提交。' : '订单结果待确认。' }}原命令键 {{ pendingFx.command }}
         <button v-if="canRetryFx" :disabled="saving || loading" @click="onSave(pendingFx)">按原键重试</button>
@@ -91,6 +92,8 @@ import { usePermissionStore } from '@/stores/permission'
 import { OrderOperationType, type OrderDto } from '@/types/erp/order'
 import { orderApi, type OrderFxCommand } from '@/api/erp/order'
 import { fxBookKey, fxPublication, type OrderFxUseReceipt } from '@/api/fin/fxPublication'
+import { readOrderCreditPolicy, type CreditLimitMode } from '@/api/fin/creditPolicy'
+import { creditPolicyMessages } from './order/creditPolicyMessages'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import Step1HeaderAndDetails from './order/Step1HeaderAndDetails.vue'
@@ -101,6 +104,7 @@ import { AUTH_EVENT, ORDER_FX_RECOVERY_PREFIX, identityStamp, readCurrentOrderFx
 import CpTag from '@/components/base/CpTag.vue'
 
 const { t } = useI18n()
+const { t: creditText } = useI18n({ useScope: 'local', messages: creditPolicyMessages })
 const store = useOrderStore()
 store.ensureCurrentIdentity()
 const { isMobile } = useBreakpoint()
@@ -194,6 +198,41 @@ const selectedFx = computed(() => {
   if (typeof context === 'string' && typeof selection === 'string' && typeof scope === 'string' &&
     uuid.test(context) && uuid.test(selection)) return { context, selection, scope }
 })
+
+const creditPolicy = ref<{ missing: CreditLimitMode; zero: CreditLimitMode } | 'unavailable'>()
+const creditPolicyContext = computed(() =>
+  store.isNew && canSelectFx.value && permissions.has('fin-cost:query') ? selectedFx.value?.context.toLowerCase() : undefined,
+)
+const creditMissingModes = new Set(['BLOCK', 'MANUAL_REVIEW', 'EXPLICIT_UNLIMITED'])
+const creditZeroModes = new Set([...creditMissingModes, 'ZERO_LIMIT'])
+watch(creditPolicyContext, async (context, _, onCleanup) => {
+  creditPolicy.value = undefined
+  if (!context) return
+  const stamp = identityStamp()
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  const current = () => !request.signal.aborted && stamp === identityStamp() && context === creditPolicyContext.value
+  try {
+    const response = await readOrderCreditPolicy(context, request.signal)
+    if (!current()) return
+    creditPolicy.value = response?.status === 'ACTIVE' && response.protectedAction === 'ORDER_CREATE'
+      && response.modesVisible === true && Object.hasOwn(response, 'missingLimitMode') && Object.hasOwn(response, 'zeroLimitMode')
+      && response.missingLimitMode && response.zeroLimitMode
+      && creditMissingModes.has(response.missingLimitMode) && creditZeroModes.has(response.zeroLimitMode)
+      ? { missing: response.missingLimitMode, zero: response.zeroLimitMode } : 'unavailable'
+  } catch {
+    if (current()) creditPolicy.value = 'unavailable'
+  }
+}, { immediate: true, flush: 'sync' })
+const creditPolicyNotice = computed(() => {
+  if (!creditPolicyContext.value || !creditPolicy.value) return ''
+  if (creditPolicy.value === 'unavailable') return creditText('creditPolicyUnavailable')
+  return creditText('creditPolicyModes', {
+    missing: creditText(creditPolicy.value.missing),
+    zero: creditText(creditPolicy.value.zero),
+  })
+})
+
 function matchesFxDraft(p: PendingOrderFx) {
   const selected = selectedFx.value
   return store.isNew && store.fxDraftCommand === p.command && !!selected && p.context === selected.context && p.selection === selected.selection &&
