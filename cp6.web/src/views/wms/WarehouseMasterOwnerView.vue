@@ -22,6 +22,7 @@
       <el-form-item :label="isLocation ? '庫位コード' : '倉庫コード'"><el-input v-model="queryText" :maxlength="isLocation ? 30 : 10" clearable /></el-form-item>
       <el-button native-type="submit" :disabled="!canQuery || (isLocation && !warehouseId)" :loading="loading">検索</el-button>
     </el-form>
+    <slot v-if="isLocation && canQuery && scope && warehouseId" name="warehouse-tools" :warehouse-id="warehouseId" />
     <p class="master-note">現在参照できる記録を表示しています。名称のみ変更できます。作成・削除や在庫制御の変更は、この画面では利用できません。</p>
     <p v-if="isLocation" class="master-note">容量と予約数量は保存された原値です。単位付き容量・確定予約残は未確認です。0 を無制限とは扱いません。</p>
     <p v-else class="master-note">Site とライフサイクルは未確認です。拠点コードから Site は推定しません。</p>

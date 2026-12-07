@@ -17,7 +17,10 @@ internal interface ILocationAdoptionDecisionsV1
 
 internal sealed record LocationAdoptionDecisionV1(Guid OperationId, Guid CanonicalId, Guid TenantId, Guid WarehouseId, Guid SiteId, Guid SourceLocationId,
     Guid OperationalLocationId, EngineeringSourceRefV1 Reference, LocationDraftCommandV1? Creation, string? ExpectedLocationEtag,
-    string? ExpectedBusinessRevision);
+    string? ExpectedBusinessRevision)
+{
+    internal bool UsesWmsTargetDefinition => Reference.Owner == SpaceTargetDefinitionService.MappingOwner;
+}
 
 internal sealed record LocationAdoptionResultV1(Guid OperationId, Guid WarehouseId, Guid SiteId, Guid LocationId,
     Guid SourceLocationId, EngineeringSourceRefV1 Decision, string Effect, string Etag, string? BusinessRevision,
@@ -54,6 +57,8 @@ public sealed partial class LocationDraftOwnerV1
             if (creation.OperationId != operation || plan.ExpectedLocationEtag != null || plan.ExpectedBusinessRevision != null)
                 throw Error("LOCATION_ADOPTION_COMMAND_INVALID", 422);
             var add = await outer.ActionAsync(OperationsOwnerV1.Location, "add", ct);
+            if (plan.UsesWmsTargetDefinition)
+                creation = creation with { AuthorityVersion = (await add.LocationDraftCreationContext(ct)).AuthorityVersion };
             var initialized = await InitializeOwnedAsync(add, plan.WarehouseId, Normalize(plan.WarehouseId, creation),
                 plan.OperationalLocationId, true, ct);
             var row = initialized.Result;
@@ -63,14 +68,18 @@ public sealed partial class LocationDraftOwnerV1
         }
         else
         {
-            if (string.IsNullOrEmpty(plan.ExpectedLocationEtag) || !PositiveRevision(plan.ExpectedBusinessRevision))
+            if (string.IsNullOrEmpty(plan.ExpectedLocationEtag)
+                || (!PositiveRevision(plan.ExpectedBusinessRevision)
+                    && !(plan.UsesWmsTargetDefinition && plan.ExpectedBusinessRevision == null)))
                 throw Error("LOCATION_ADOPTION_VERSION_REQUIRED", 428);
             // 映射授权由决定 Owner 核实。MASTER 只按准确身份读取旧锚，复用没有库位 UPDATE。
             var location = await Existing(read, plan, ct);
             var etag = OperationsAccessV1.MasterEtag(location);
             var revision = await Rows().Where(x => x.Id == location.Id && x.Warehouse == plan.WarehouseId)
                 .Select(x => (long?)x.Revision).SingleOrDefaultAsync(ct);
-            if (etag != plan.ExpectedLocationEtag || (revision.HasValue && Rev(revision.Value) != plan.ExpectedBusinessRevision))
+            if (etag != plan.ExpectedLocationEtag
+                || (revision.HasValue && Rev(revision.Value) != plan.ExpectedBusinessRevision)
+                || (plan.UsesWmsTargetDefinition && !revision.HasValue && plan.ExpectedBusinessRevision != null))
                 throw Error("LOCATION_ADOPTION_DECISION_STALE", 412);
             read.AtCommit(async token =>
             {

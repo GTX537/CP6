@@ -72,17 +72,20 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
         =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"query",false,async(a,t)=>
         {await Warehouse(a,warehouse,t);return new LocationDraftScopeV1(db.CurrentTenantId,a.ActorId,warehouse);},ct);
     public Task<LocationDraftContextV1> ContextAsync(Guid warehouse,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"add",false,async(a,t)=>
-        {
-            await a.SourceAsync(OperationsOwnerV1.Location,t);
-            var w=await Warehouse(a,warehouse,t);a.RequireWarehouseHierarchyControl(w.Native);
-            var creation=await a.LocationDraftCreationContext(t);await Fence(t);
-            var s=new LocationHierarchyStoreV1(db);await s.Fence(false,t);
-            var p=await s.Read(warehouse,null,t)??throw Error("HIERARCHY_POLICY_UNAVAILABLE");
-            if(!p.Original.Enabled)throw Error("HIERARCHY_POLICY_DISABLED");
-            if(!await s.Compatible(w.Native,p.Original.RootLevels,p.Original.Edges,t))throw Error("HIERARCHY_CURRENT_TREE_INCOMPATIBLE",409);
-            return new LocationDraftContextV1(new(db.CurrentTenantId,a.ActorId,warehouse),creation,w.Site,p,Rev((await s.HeadFor(warehouse,t))!.Hierarchy),Capability);
-        },ct);
+        =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"add",false,(a,t)=>ContextOwnedAsync(a,warehouse,t),ct);
+
+    internal async Task<LocationDraftContextV1> ContextOwnedAsync(OperationsAccessV1 a,Guid warehouse,CancellationToken ct)
+    {
+        a.RequireLocationTransaction(db);
+        await a.SourceAsync(OperationsOwnerV1.Location,ct);
+        var w=await Warehouse(a,warehouse,ct);a.RequireWarehouseHierarchyControl(w.Native);
+        var creation=await a.LocationDraftCreationContext(ct);await Fence(ct);
+        var s=new LocationHierarchyStoreV1(db);await s.Fence(false,ct);
+        var p=await s.Read(warehouse,null,ct)??throw Error("HIERARCHY_POLICY_UNAVAILABLE");
+        if(!p.Original.Enabled)throw Error("HIERARCHY_POLICY_DISABLED");
+        if(!await s.Compatible(w.Native,p.Original.RootLevels,p.Original.Edges,ct))throw Error("HIERARCHY_CURRENT_TREE_INCOMPATIBLE",409);
+        return new(new(db.CurrentTenantId,a.ActorId,warehouse),creation,w.Site,p,Rev((await s.HeadFor(warehouse,ct))!.Hierarchy),Capability);
+    }
     private async Task<LocationDraftViewV1> Read(OperationsAccessV1 a,Guid warehouse,Guid id,CancellationToken ct)
     {
         var w=await Warehouse(a,warehouse,ct);var x=await a.RequireLocationDraft(id,ct);
@@ -106,8 +109,8 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
             var result=new List<LocationDraftViewV1>();foreach(var id in selected)result.Add(await Read(a,warehouse,id,t));return result;
         },ct);
     }
-    private static string Key(string value)=>value.Normalize(NormalizationForm.FormC).Trim().ToUpperInvariant();
-    private static string Code(string value)
+    internal static string Key(string value)=>value.Normalize(NormalizationForm.FormC).Trim().ToUpperInvariant();
+    internal static string Code(string value)
     {
         if(value==null||value.Any(char.IsControl))throw Error("LOCATION_CODE_INVALID",400);
         string code;try{code=value.Normalize(NormalizationForm.FormC).Trim();}catch(ArgumentException){throw Error("LOCATION_CODE_INVALID",400);}
