@@ -140,3 +140,79 @@ R02 的原始场景以归档 `5096115db2722db7__ORD_R02.md` 为准。R04 表册�
 ## 交接
 
 本次在 `codex/wp04-14` 形成一份本地提交。DEV-2 保留任务登记，供总控独立复核与集成。`CHANGED-FILES.txt` 列出 29 个文件，`RECEIPT.md` 记录提交 SHA、Git 树、工作区状态及复核原件。编译与隔离 PostgreSQL 数据清理凭据见 `CLEANUP-DONE.json`。
+
+
+## R1 合并 WP11-12 与重生成 Core 审查目录
+
+本轮在 DEV-2 的 `codex/wp04-14` 从 `1c443196e916d13c8ae656fb2b29e6b1be6dd9fe` 接续，基于已核实的远端 `main@ca3936ab6244027db5efa38c394b0adca56151c8`（WP11-12，#1390）。唯一冲突为 `IdentityDirectoryCoreCatalogV1.json`，合并提交 `bd21624ee87a2070a9d7dd471a8540e55b618708`（树 `c94d9ff3be36b45b099a38fc58d75dffac7db166`）取主线侧。`OwnerPermissionRoutes.cs` 自动保留销售九项路由以及预算 `FinBudgetDraftOwner` 和 `FinBudgetActualReportOwner` 两组登记。`Program.cs` 自动保留销售的两项 DI 登记和预算的 DI 与报告种子登记。其余 59 条双亲单侧路径逐一核对 Git blob。`SheetPriceWorkbookV1.cs` 采用 WP11-12 的主线版本。
+
+生成器在全新的隔离 PostgreSQL 18 上定向执行 `Reviewed_catalog_matches_packaged_migrations`。相对合并主线，Core 审查目录的增量为下列四条。
+
+| 类别 | 对象 |
+| --- | --- |
+| 迁移记录 | `20261207020000_SalesOrderDraftV1` |
+| 触发器 | `cp6_sales_order_draft_v1.import_previews.sales_draft_immutable` |
+| 触发器 | `cp6_sales_order_draft_v1.revisions.sales_draft_immutable` |
+| 触发器 | `cp6_sales_order_draft_v1.schedule_references.sales_draft_immutable` |
+
+三个触发器的类型均为 58、状态为 `O`、参数数为 0，调用已有的 `cp6_main_owner_v1.immutable()`。已有函数和触发器条目逐项一致。重生成目录的 SHA-256 为 `16da34238fd333f754ea28782ea6d12a5eb50165721c9fa7a11e6f0afbdc4f0e`。生成的 `IdentityDirectoryDependenciesV1.json` 与主线 Git 内容逐字节一致，SHA-256 均为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。
+
+产品和测试输入树为 `1ad27a4729ee126eb90c79a3da3b46aa38b26a06`。原范围、正反例与 OD-R02 原 AC 的映射见本报告「产品行为与原验收」，真实报价、ATP 与正式确认、财务采用、外部证据和环境迁移见「剩余出口」。本轮在同一候选树上复核订单、预算及最新目录之间的衔接。原前端 Vitest 覆盖中用于自查的销售组件输入逐字节相同，复用已有结果 `final-web/vitest.json`（SHA-256 `5cbff4eb79e61481a981dfe15e48d21a725b2273509a70b935610d3b781e882c`）。本轮前端另跑 `vue-tsc --build --force`，退出码为 0。
+
+本轮证据位于 `D:/CP6-test-artifacts/WP04-14/merge-r1-20261207T034230Z/`。首次席位状态摘要筛选过宽，工具输出被截断，随后按 DEV-2 固定键重新限量核对。源码和补丁正文经总控指定的 `read-masked.ps1` 回读。
+
+### R1 验证结果
+
+| 本轮组 | 通过／失败／未执行 | 退出状态 |
+| --- | --- | --- |
+| 生成器，另计 | 1／0／0 | 0 |
+| 销售草稿 | 10／1／0 | 1，真实 API 夹具启动失败 |
+| 既有订单单元和 Owner 组 | 71／5／0 | Owner 组退出 1，五项真实 API 夹具启动失败 |
+| 预算草稿 | 19／0／0 | 0 |
+| Core 目录守卫 | 5／0／0 | 0 |
+| 非动态身份目录 | 33／0／0 | 0 |
+| 迁移、迁移归属及开通清单 | 23／0／0 | PostgreSQL 迁移组断言全过，集合清理超时导致进程退出 1 |
+| 六组权限反射 | 32／0／0 | 0 |
+| 权限种子 | 84／0／0 | 0 |
+
+合并后的最终候选单次执行 283 项，TRX 计 277 通过、6 失败、0 未执行。16 份 TRX 的逐组摘要及退出码见 `TRX-SHA256.tsv`。`preflight.json` 记录 15 组预检、唯一用例数与实际类。PostgreSQL 实际监听 55471。真实 API 测试配置仅使用 55474–55479，六项均在绑定端口前结束。动态 HTTP 三组 `IdentityDirectoryHttpPostgresTests`、`IdentityDirectoryConfiguredHttpMatrixTests`、`IdentityDirectoryConfiguredHttpPostgresTests` 未跑，原因：席位并行。按卡排除 OrderPriceCorrection 慢用例、全量套件及 SQL Server 旧矩阵。
+
+| 主线或原候选对照 | R1 实测与归因 |
+| --- | --- |
+| 原候选实际 Program 样例通过，原执行脚本显式提供 `DOTNET_ROOT` | 本轮脚本漏设此变量，`AuthenticationStatePostgreSqlTests.cs:277` 的 `Path.Combine` 在启动宿主前以 `ArgumentNullException(path1)` 结束六项。方法与根因见 `fixture-launch-failures.txt` 和 `fixture-launch-diagnosis.json`。本轮六项 HTTP 断言待验证。 |
+| 原候选 DELIVERY 记录同类 PostgreSQL 检查点耗时超出夹具停止窗口 | 本轮 PostgreSQL 迁移断言 16／0／0。WAL 检查点耗时 114.393 秒，关闭请求至实际停止约 67 秒。集合清理报 `TaskCanceledException`，退出码 1。PostgreSQL 日志确认数据库最终正常停止，见 `logs/postgres/`。 |
+| MAIN-HEALTH-06 记录身份目录真实 CLI 安装与丢回包后的只读恢复历史结果 | 两项在合并候选分别通过，见 `identityInstall`、`identityRecovery` TRX。 |
+
+按返工卡一次验证限制保留上述原始结果，R1 的真实 API 验证及迁移组正常退出仍待总控处理。复核证据含两侧登记补丁、逐对象目录补丁、TRX 与临时目录清理记录。两份 R1 提交保留在 DEV-2 的本地任务分支，远端任务分支仍指向原候选，DEV-2 继续登记 `CP6:WP04-14`。
+
+### R1 自查表
+
+| 项 | 核对证据 |
+| --- | --- |
+| A1 | `OrderWriteOwnerV1.SalesDraft.cs:25–33` 走普通订单全范围门。`SalesOrderDraftPostgreSqlTests.cs:425` 的实际 Program 用例设计逐字节对照缺失和撤权后的详情、冲突、回执 404。首轮原件通过，R1 在宿主启动处失败。 |
+| A2 | `SalesOrderDraftOwnerV1.cs:158–176` 先核可读范围，再定位原动作、原键和目标。同一实际 Program 用例覆盖撤权与查回原结果，R1 HTTP 断言因宿主启动失败待验证。响应时延分布未测。 |
+| A3 | `OrderWriteOwnerV1.SalesDraft.cs:31` 与 `ExecuteDraftAsync` 复用普通订单全范围和读参与者。`orderOwners` 含普通订单读取和授权回归。 |
+| A4 | `OwnerPermissionRoutes.cs:112` 按动词和模板登记销售路由。双亲差异保留 9 项销售登记及两个预算集合。断言见 `permissionReflection`、`budgetDraft`。 |
+| B1 | `OrderWriteOwnerV1.cs:161`、`OrderService.ReadOwner.cs:82` 沿用原候选的锚点边界。旧单创建、读取和替换见 `SalesOrderDraft_is_draft_has_no_execution_effect_and_keeps_original_key`、`Ordinary_order_*`。R1 旧订单组的 5 项真实 Program 断言待验证。 |
+| B2 | N/A。共同源码只合并追加登记，候选差异无旧订单 DTO 变更。 |
+| B3 | 原卡「旧入口与迁移边界」记录 DRAFT 锚点及其旧读写隔离。双亲单侧路径 blob 核对保留原候选实现，旧订单回归沿用原断言。 |
+| C1 | `SalesOrderDraftOwnerV1.Values.cs:22` 按 GUID 值比对原件，`salesOrderDraft.ts:35–46` 按 UUID 值比对订单目标。`salesDraft` 含精确原件与稳定 ID 用例。 |
+| C2 | `SalesOrderDraftSourcesV1.cs:112` 校验原件 UUID、摘要与合同。`SalesOrderDraft_accepts_later_exact_source_evidence_without_replacing_order_intent_or_history` 核验补录。 |
+| C3 | `SalesOrderDraftPanel.spec.ts:51–63` 覆盖大写 UUID，复用首轮 `final-web/vitest.json` 同一前端输入结果。 |
+| D1 | `20261207020000_SalesOrderDraftV1.cs:96–103` 按原件直接 ACL 派生。`SalesOrderDraft_forward_migration_preserves_native_orders_and_derives_direct_grants` 核验派生。 |
+| D2 | `SalesOrderDraftPostgreSqlTests.cs:517` 的前滚用例核版本只读角色不能读快照、原命令、意图及预检原件。 |
+| D3 | 同一前滚用例核 PUBLIC 和纯成员直接授权、合法组成员与撤组失权。新增触发器均复用现有不可变函数。 |
+| D4 | 同一前滚用例核旧订单原行。`BudgetDraftMigrationPostgreSqlTests.cs:46,79` 核四份预算旧原件。`catalog-equivalence.json` 记录生成目录和依赖投影。 |
+| E1 | `salesOrderDraft.ts:49–66,93` 以身份戳持有原键和原正文。复用 `SalesOrderDraftPanel.spec.ts:103` 换身份场景。 |
+| E2 | `SalesOrderDraftPanel.vue:301,309` 处理确认回滚后原键原体重试及改稿。复用 `SalesOrderDraftPanel.spec.ts:103`。 |
+| E3 | `SalesOrderDraftPanel.vue:250,309` 核请求代次、当前身份、订单、版本和回执。切换目标使旧在途响应失效。复用组件用例第 103 行。 |
+| E4 | `salesOrderDraft.ts:76` 的失效入口沿用原卡 E4 清单。复用 `SalesOrderDraftPanel.spec.ts:66,84` 的替换、清空及补录路径。 |
+| E5 | `SalesOrderDraftPanel.vue:309` 与 `salesDraftMessages.ts` 分别处理本地化回滚拒绝与未知结果。复用原前端结果。 |
+| E6 | `salesOrderDraft.ts:18–46` 用 `Object.hasOwn` 核意图和回执必需字段，拒绝空值及非有限数字。复用 `SalesOrderDraftPanel.spec.ts:51–63` 两侧同缺与单侧缺的用例。逐字段见原报告回执比较盘点。 |
+| F1 | `SalesOrderDraftOwnerV1.Store.cs:107` 参加外层事务。`SalesOrderDraft_formal_and_externally_referenced_schedules_are_protected_and_abandon_keeps_effective` 核外层回滚。 |
+| F2 | `OrderWriteOwnerV1.SalesDraft.cs:99` 区分确认中止与提交未知。`SalesOrderDraft_40001_restarts_the_whole_original_command` 与 `SalesOrderDraft_same_expected_head_has_one_winner_and_lost_commit_recovers_original` 核整笔重试和 COMMIT 回包丢失。 |
+| F3 | `SalesOrderDraftPostgreSqlTests.cs:233` 的 `SalesOrderDraft_import_one_bad_row_leaves_zero_effect_and_valid_batch_replays_across_preview` 核第二行失败及回执写失败后的回滚。 |
+| G1 | `DELIVERY.md:49–58` 的八项出口分别对应 `task-definitions.json:5829,6115,7419,30370,30482,31020,31556,31966`。 |
+| G2 | `SalesOrderDraftController.cs:16`、订单页消费已交付合同。首轮实际 Program 在隔离 PostgreSQL 使用模拟来源。R1 端到端 HTTP 证据受夹具配置阻塞。真实报价、ATP／确认、财务实效、外部证据及迁移沿原依赖边交付。 |
+
+本轮于 2026-12-07 04:11:03 UTC 完成收尾清理。编译输出和 11 套隔离 PostgreSQL 数据目录已清除，DEV-2 的 55471–55479 无监听，清单见本轮原件目录的 cleanup.json。
