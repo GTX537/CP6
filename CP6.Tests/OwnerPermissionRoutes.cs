@@ -408,4 +408,10 @@ internal static class OwnerPermissionRoutes
         ("GET", "/api/fin/budget/v1/commands/{route}/{id:guid}"),
         ("GET", "/api/fin/budget/v1/commands/{id:guid}"),
     ];
+
+    internal static readonly HashSet<HttpIdentity> FinCreditOwner =
+    [
+        ("GET", "/api/fin/credit/v1/policies/effective"),
+        ("GET", "/api/fin/credit/v1/bindings/uses"),
+    ];
 }

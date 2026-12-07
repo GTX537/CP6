@@ -2,13 +2,13 @@
 
 台账日期：2026-12-06。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 158 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 396 项，已交付 159 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 140/375；完整 DONE 137/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 141/375；完整 DONE 138/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -348,7 +348,7 @@
 | [WP11-02 税码与成本中心专业版本发布](../../docs/development/task-plans/WP11.md#wp11-02) | Main | 已交付 | WP02-10, WP02-13, WP05-08, WP08-16, WP11-01 | CODE / M | CP6-EXEC |
 | [WP11-03 供应商受益银行版本与秘密披露](../../docs/development/task-plans/WP11.md#wp11-03) | Main | 已交付 | WP02-10, WP02-13, WP02-14, WP02-15, WP04-02, WP11-01 | CODE / M | CP6-EXEC |
 | [WP11-04 FM15同事务采用与旧资料绑定](../../docs/development/task-plans/WP11.md#wp11-04) | Main | 已交付 | WP02-10, WP02-13, WP11-01, WP11-02, WP11-03 | CODE / L | CP6-EXEC |
-| [WP11-05 信用政策和Credit到GL身份Registry](../../docs/development/task-plans/WP11.md#wp11-05) | Main | 待安排 | S01-03, S01-10, WP02-10, WP02-13, WP04-02 | CODE / M | 未领取 |
+| [WP11-05 信用政策和Credit到GL身份Registry](../../docs/development/task-plans/WP11.md#wp11-05) | Main | 已交付 | S01-03, S01-10, WP02-10, WP02-13, WP04-02 | CODE / M | CP6-EXEC |
 | [WP11-06 信用完整敞口Cut和吸收守恒](../../docs/development/task-plans/WP11.md#wp11-06) | Main | 待安排 | WP02-10, WP02-13, WP04-32, WP11-05, WP11-62 | CODE / M | 未领取 |
 | [WP11-07 信用预留、特批与Sales AR最终参与](../../docs/development/task-plans/WP11.md#wp11-07) | Main | 待安排 | WP02-10, WP02-13, WP11-06 | CODE / L | 未领取 |
 | [WP11-08 财务日历、期间和共同写入门](../../docs/development/task-plans/WP11.md#wp11-08) | Main | 已交付 | WP02-10, WP02-13, WP11-01 | CODE / M | CP6-EXEC |

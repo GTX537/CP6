@@ -523,6 +523,8 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.ICostSettleService, CP6.Core.Se
 builder.Services.AddScoped<CP6.Core.Services.Fin.IFinReconciliationService, CP6.Core.Services.Fin.FinReconciliationService>(); // 章10 §5 每日对账（AP/AR子账↔GL+试算平衡）
 builder.Services.AddScoped<CP6.Core.Services.Fin.IArAgingService, CP6.Core.Services.Fin.ArAgingService>(); // 章04 §3 应收账龄
 builder.Services.AddScoped<CP6.Core.Services.Fin.ICreditControlService, CP6.Core.Services.Fin.CreditControlService>(); // 章04 §3 信用控制（出货前反向约束）
+builder.Services.AddScoped<CP6.Core.Services.Fin.CreditGlRegistryV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.CreditPolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Integration.IFinBridgeHook, CP6.Core.Services.Fin.FinBridgeHook>(); // F2-D4 出货→AR 自动开票/红冲（Phase6 桥，WMS|FIN 路由）
 // F1 波0 Task 0.2：库存移动→Fin 自动过账桥（采购入库/盘盈亏/报废，VoucherSource.Inventory）。
 // appsettings.json の StockFinBridge:Enabled で切替（既定 true）。false の場合は no-op に置換。
