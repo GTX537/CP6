@@ -28,7 +28,7 @@ using static CP6.Core.Services.Fin.CreditIdentityWireV1;
 namespace CP6.Tests.Fin;
 
 [Collection("TenantManagementPostgres")]
-public sealed class CreditPolicyRegistryPostgreSqlTests(TenantManagementPostgresFixture server)
+public sealed partial class CreditPolicyRegistryPostgreSqlTests(TenantManagementPostgresFixture server)
 {
     private const int Role = 32755;
     private const string Menu = "fin-cost";
@@ -366,6 +366,7 @@ public sealed class CreditPolicyRegistryPostgreSqlTests(TenantManagementPostgres
         var policy = Policy(setup, "BLOCK", "ZERO_LIMIT", EffectiveFrom, null);
         await Approve(setup, policy);
         await RegisterPolicy(setup, policy);
+        var exposure = await SeedCreditExposure(setup);
 
         await using var db = Context(setup);
         var actor = await db.Sys_Users.SingleAsync(row => row.Id == setup.Actor);
@@ -392,6 +393,12 @@ public sealed class CreditPolicyRegistryPostgreSqlTests(TenantManagementPostgres
         Assert.Equal($"\"{policy.Digest}\"", allowed.Headers.ETag!.Tag);
         Assert.True(allowed.Headers.CacheControl!.NoStore);
         Assert.True(json.RootElement.GetProperty("modesVisible").GetBoolean());
+        using var exposureReply = await Get($"api/fin/credit/v1/partners/{exposure.Partner:D}/credit-context?action=ORDER_CREATE");
+        Assert.Equal(HttpStatusCode.OK, exposureReply.StatusCode);
+        Assert.True(exposureReply.Headers.CacheControl!.NoStore);
+        using var exposureBody = JsonDocument.Parse(await exposureReply.Content.ReadAsByteArrayAsync());
+        Assert.Equal("UNKNOWN", exposureBody.RootElement.GetProperty("completeness").GetString());
+        Assert.Equal(JsonValueKind.Null, exposureBody.RootElement.GetProperty("bookedExposure").GetProperty("value").ValueKind);
 
         using var unavailable = await Get(endpoint + "&asOf=2026-10-31T23%3A59%3A59.999Z");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, unavailable.StatusCode);

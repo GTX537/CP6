@@ -22,6 +22,7 @@ public static class FinCostViewSeed
             ("cost-master-view", "查询成本政策和费率依据"),
             ("policy-submit", "登记成本政策"), ("policy-review", "复核成本政策"), ("policy-release", "发布成本政策"),
             ("rate-basis-submit", "登记费率依据"), ("rate-basis-review", "复核费率依据"), ("rate-basis-release", "发布费率依据"),
+            ("credit-exposure-read", "读取信用敞口"), ("credit-evaluate", "观察信用评估"), ("credit-result-read", "读取原信用评估"),
         };
         foreach (var (code, name) in actions)
         {

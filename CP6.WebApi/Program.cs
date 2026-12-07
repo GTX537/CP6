@@ -525,6 +525,7 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.IArAgingService, CP6.Core.Servi
 builder.Services.AddScoped<CP6.Core.Services.Fin.ICreditControlService, CP6.Core.Services.Fin.CreditControlService>(); // 章04 §3 信用控制（出货前反向约束）
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditGlRegistryV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditPolicyOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.CreditExposureOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Integration.IFinBridgeHook, CP6.Core.Services.Fin.FinBridgeHook>(); // F2-D4 出货→AR 自动开票/红冲（Phase6 桥，WMS|FIN 路由）
 // F1 波0 Task 0.2：库存移动→Fin 自动过账桥（采购入库/盘盈亏/报废，VoucherSource.Inventory）。
 // appsettings.json の StockFinBridge:Enabled で切替（既定 true）。false の場合は no-op に置換。

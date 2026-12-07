@@ -11,6 +11,74 @@ namespace CP6.Tests.Fin;
 public sealed class CreditPolicyMigrationPostgreSqlTests(TenantManagementPostgresFixture server)
 {
     [CurrentPermissionPostgresFact]
+    public async Task WP1106_exposure_forward_migration_preserves_originals_and_uses_direct_owner_acl()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261207020000_SalesOrderDraftV1");
+        var tenant = Guid.NewGuid();
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        db.Sys_Tenants.Add(new() { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = "隔离模拟敞口迁移" });
+        db.BusinessPartners.Add(new() { BpCd = "SIM-CREDIT", BpName = "隔离模拟伙伴", BaseCd = "SIM", CreditLimit = 30 });
+        await db.SaveChangesAsync();
+
+        const string originals = """
+            SELECT jsonb_build_array(
+                (SELECT jsonb_agg(encode(sha256(convert_to(to_jsonb(x)::text,'UTF8')),'hex') ORDER BY x."Id")
+                    FROM public."T_WebBusinessPartner" x),
+                (SELECT jsonb_agg(encode(sha256(convert_to(to_jsonb(x)::text,'UTF8')),'hex') ORDER BY x.tenant_id,x.owner,x.source_id,x.version)
+                    FROM cp6_bp_finance_ref_v1.versions x)
+            )::text
+            """;
+        var before = await Scalar(originals);
+        var suffix = Guid.NewGuid().ToString("N")[..10];
+        var full = "exposure_full_" + suffix;
+        var member = "exposure_member_" + suffix;
+        var policy = "exposure_policy_" + suffix;
+        var noUsage = "exposure_no_usage_" + suffix;
+        await Execute($"""
+            CREATE ROLE {full}; CREATE ROLE {member} LOGIN; CREATE ROLE {policy}; CREATE ROLE {noUsage};
+            GRANT {full} TO {member};
+            GRANT USAGE ON SCHEMA cp6_fin_credit_v1 TO {full},{policy},{noUsage};
+            GRANT EXECUTE ON FUNCTION cp6_fin_credit_v1.runtime_tenant() TO {full},{policy},{noUsage};
+            GRANT USAGE ON SCHEMA cp6_sales_order_source_v1,cp6_main_owner_v1 TO {full},{noUsage};
+            GRANT USAGE ON SCHEMA cp6_fin_ar_source_v1 TO {full};
+            GRANT SELECT ON cp6_fin_credit_v1.authority_evidence TO {full},{policy},{noUsage};
+            GRANT SELECT ON cp6_sales_order_source_v1.confirmed_scopes,cp6_fin_ar_source_v1.facts,cp6_main_owner_v1.operations
+                TO {full},{noUsage};
+            ALTER DEFAULT PRIVILEGES GRANT SELECT,INSERT ON TABLES TO {member};
+            ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO {member};
+            """);
+        await db.Database.MigrateAsync();
+        Assert.Equal(before, await Scalar(originals));
+        Assert.Equal(true, await Scalar($"""
+            SELECT NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                WHERE c.oid='cp6_fin_credit_v1.exposure_directories'::regclass AND a.grantee IN (0,'{member}'::regrole))
+                AND NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+                    WHERE p.oid='cp6_fin_credit_v1.capture_exposure_directory()'::regprocedure AND a.grantee IN (0,'{member}'::regrole))
+                AND has_table_privilege('{member}','cp6_fin_credit_v1.exposure_directories','SELECT')
+                AND NOT has_table_privilege('{member}','cp6_fin_credit_v1.exposure_directories','INSERT')
+                AND NOT has_table_privilege('{policy}','cp6_fin_credit_v1.exposure_directories','SELECT')
+                AND NOT has_table_privilege('{noUsage}','cp6_fin_credit_v1.exposure_directories','SELECT')
+            """));
+        await Execute($"BEGIN; SET LOCAL ROLE {member}");
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM cp6_fin_credit_v1.exposure_directories"));
+        await Execute($"ROLLBACK; REVOKE {full} FROM {member}");
+        Assert.Equal(false, await Scalar($"SELECT has_table_privilege('{member}','cp6_fin_credit_v1.exposure_directories','SELECT')"));
+
+        async Task Execute(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        async Task<object?> Scalar(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync();
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1105_forward_migration_preserves_legacy_limit_bytes_and_uses_direct_acl()
     {
         var database = await server.CreateIsolatedDatabaseAsync("20261206205000_ArSourcePublicationV1");

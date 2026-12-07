@@ -3,6 +3,7 @@ using CP6.Core.Services.Fin;
 using CP6.WebApi.Controllers.Erp;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 
 namespace CP6.WebApi.Controllers.Fin;
 
@@ -66,4 +67,131 @@ public class CreditControlController : ControllerBase
     public Task<CreditBindingUseV1> BindingUse([FromServices] CreditPolicyOwnerV1 policies,
         [FromHeader(Name = "X-Finance-Context")] Guid context, [FromQuery] string operationKey, CancellationToken ct)
         => policies.ReadUseAsync(context, operationKey, ct);
+    [HttpGet("/api/fin/credit/v1/partners/{bpId}/credit-context")]
+    [OrderOwnerResult]
+    public Task<IActionResult> PartnerContext([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string bpId, [FromQuery] string? action,
+        [FromQuery] string? asOf, CancellationToken ct) =>
+        CreditResult(() => owner.PartnerAsync(context, VisibleId(bpId), action ?? "", asOf, ct));
+
+    [HttpGet("/api/fin/credit/v1/orders/{orderId}/credit-context")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> OrderContext([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string orderId, [FromQuery] string? action, CancellationToken ct) =>
+        await CreditResult(async () =>
+        {
+            var result = await owner.OrderAsync(context, VisibleId(orderId), action ?? "", ct);
+            if (result.OrderEtag is not null) Response.Headers.ETag = result.OrderEtag;
+            return result;
+        });
+
+    [HttpGet("/api/fin/credit/v1/partners/{bpId}/adoption-manifest")]
+    [OrderOwnerResult]
+    public Task<IActionResult> AdoptionManifest([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string bpId, CancellationToken ct) =>
+        CreditResult(() => owner.AdoptionManifestAsync(context, VisibleId(bpId), ct));
+
+    [HttpPost(CreditExposureOwnerV1.EvaluationRoute)]
+    [OrderOwnerResult]
+    public Task<IActionResult> Evaluate([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, [FromBody] JsonElement body, CancellationToken ct) =>
+        EvaluateResult(owner, context, body, ct);
+
+    [HttpGet("/api/fin/credit/v1/evaluations/{id}")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Evaluation([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string id, CancellationToken ct) =>
+        CreditResult(() => owner.EvaluationAsync(context, VisibleId(id), ct));
+
+    [HttpGet("/api/fin/credit/v1/commands/{commandId}")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Command([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string commandId, [FromQuery] string? method,
+        [FromQuery] string? canonicalRoute, CancellationToken ct) =>
+        CreditResult(() => owner.CommandAsync(context, commandId, method, canonicalRoute, ct));
+
+    private static readonly JsonSerializerOptions EvaluationJson = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false,
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+    };
+
+    private async Task<IActionResult> EvaluateResult(CreditExposureOwnerV1 owner, Guid context,
+        JsonElement body, CancellationToken ct)
+    {
+        if (body.ValueKind != JsonValueKind.Object) return CreditError(400, "INVALID_FIELD");
+        if (DuplicateMember(body, "") is { } member) return CreditError(400, "INVALID_FIELD", member);
+        if (!body.TryGetProperty("commandId", out _) || !body.TryGetProperty("expectedOrderVersion", out _)
+                || !body.TryGetProperty("expectedPartnerVersion", out _) || !body.TryGetProperty("expectedPolicyRef", out _)
+                || !body.TryGetProperty("permissionSnapshotRef", out _))
+            return CreditError(428, "IDEMPOTENCY_OR_PRECONDITION_REQUIRED");
+        CreditEvaluateCommandV1 command;
+        try { command = body.Deserialize<CreditEvaluateCommandV1>(EvaluationJson) ?? throw new JsonException(); }
+        catch (JsonException error) { return CreditError(400, "INVALID_FIELD", JsonPointer(error.Path)); }
+        return await CreditResult(() => owner.EvaluateAsync(context, command, ct),
+            new(command.CommandId, "POST", CreditExposureOwnerV1.EvaluationRoute));
+    }
+
+    private static Guid VisibleId(string id) => CreditExposureOwnerV1.CanonicalGuid(id, out var value)
+        ? value : throw new OrderPriceCorrectionException("NOT_FOUND_OR_NOT_VISIBLE", 404);
+
+    private async Task<IActionResult> CreditResult<T>(Func<Task<T>> call, CreditCommandQueryRefV1? command = null)
+    {
+        try { return Ok(await call()); }
+        catch (OrderPriceCorrectionException error)
+        {
+            if (error.Status == 404) return CreditError(404, "CREDIT_RESOURCE_NOT_FOUND");
+            return error.Message switch
+            {
+                "CREDIT_ACTION_INVALID" => CreditError(400, "INVALID_FIELD", "/action"),
+                "CREDIT_AS_OF_INVALID" => CreditError(400, "INVALID_FIELD", "/asOf"),
+                "CREDIT_SUBJECT_INVALID" => CreditError(400, "INVALID_FIELD", "/subject"),
+                "CREDIT_PREDECESSOR_INVALID" => CreditError(400, "INVALID_FIELD", "/predecessorEvaluationRef"),
+                "CREDIT_BODY_HASH_INVALID" => CreditError(400, "INVALID_FIELD", "/bodyHash"),
+                "IAM_OPERATION_UNKNOWN" => CreditError(503, "OWNER_UNAVAILABLE", command: command),
+                var money when money.StartsWith("INVALID_MONEY ", StringComparison.Ordinal) =>
+                    CreditError(400, "INVALID_MONEY", money["INVALID_MONEY ".Length..]),
+                _ => CreditError(error.Status, error.Message),
+            };
+        }
+    }
+
+    private IActionResult CreditError(int status, string code, string? path = null, CreditCommandQueryRefV1? command = null) =>
+        StatusCode(status, new
+        {
+            code, messageKey = "finCredit.errors." + code, fieldPath = path, retryable = status == 503,
+            operationId = (string?)null, commandQueryRef = command,
+            currentRefs = Array.Empty<CreditRefV1>(), redactedFields = Array.Empty<string>()
+        });
+
+    private static string? JsonPointer(string? path)
+    {
+        if (string.IsNullOrEmpty(path) || path == "$") return null;
+        var segments = path[1..].Replace("[", ".", StringComparison.Ordinal).Replace("]", "", StringComparison.Ordinal)
+            .Split('.', StringSplitOptions.RemoveEmptyEntries);
+        return "/" + string.Join("/", segments.Select(segment => segment.Replace("~", "~0").Replace("/", "~1")));
+    }
+
+    private static string? DuplicateMember(JsonElement body, string path)
+    {
+        if (body.ValueKind == JsonValueKind.Object)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var property in body.EnumerateObject())
+            {
+                var pointer = path + "/" + property.Name.Replace("~", "~0").Replace("/", "~1");
+                if (!names.Add(property.Name)) return pointer;
+                if (DuplicateMember(property.Value, pointer) is { } nested) return nested;
+            }
+        }
+        else if (body.ValueKind == JsonValueKind.Array)
+        {
+            var index = 0;
+            foreach (var item in body.EnumerateArray())
+                if (DuplicateMember(item, path + "/" + index++) is { } nested) return nested;
+        }
+        return null;
+    }
 }
