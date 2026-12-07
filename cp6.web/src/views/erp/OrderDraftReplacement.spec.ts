@@ -12,8 +12,10 @@ import { OrderOperationType } from '@/types/erp/order'
 
 const api = vi.hoisted(() => ({ create: vi.fn(), creditCheck: vi.fn(), lookupBySetProductCd: vi.fn() }))
 const fx = vi.hoisted(() => ({ options: vi.fn(), read: vi.fn() }))
+const creditPolicy = vi.hoisted(() => vi.fn())
 vi.mock('@/api/erp/order', () => ({ orderApi: api }))
 vi.mock('@/api/fin/fxPublication', async original => ({ ...await original<object>(), fxPublication: fx }))
+vi.mock('@/api/fin/creditPolicy', () => ({ readOrderCreditPolicy: creditPolicy }))
 
 const scope = { environmentId: 'SIM', tenantId: 'T', legalEntityKey: 'L', ledgerKey: 'B', mode: 'REAL' }
 const rights = ['erp-order:add', 'erp-order:edit', 'erp-order:query', 'erp-fx-rate:read', 'erp-fx-rate:source-read',
@@ -86,6 +88,7 @@ beforeEach(async () => {
   localStorage.clear()
   sessionStorage.clear()
   for (const mock of [...Object.values(api), ...Object.values(fx)]) mock.mockReset()
+  creditPolicy.mockReset()
   api.creditCheck.mockResolvedValue({ code: 0, data: { isOver: false } })
   fx.options.mockResolvedValue({ actions: [], choices: [] })
   vi.spyOn(ElMessage, 'success')
@@ -122,6 +125,45 @@ it.each([true, false])('第一步清空并重录相同正文后，旧成功只�
   expect(body()).toBe(stored.body)
   expect(order().isNew && order().isDirty).toBe(true)
   expect(ElMessage.success).toHaveBeenCalledExactlyOnceWith('原订单 SIM-OLD 已保存。')
+})
+
+it('信用政策只显示当前账套的明确模式，旧响应及撤权后的响应不填入页面', async () => {
+  usePermissionStore(pinia).applyCurrent([...rights, 'fin-cost:query'])
+  const old = pendingResponse(creditPolicy)
+  const fresh = pendingResponse(creditPolicy)
+  const first = crypto.randomUUID()
+  const second = crypto.randomUUID()
+  await rateInput().setValue(JSON.stringify([first.toUpperCase(), crypto.randomUUID(), 'SIM-FIRST']))
+  await rateInput().setValue(JSON.stringify([second, crypto.randomUUID(), 'SIM-NEXT']))
+  expect(creditPolicy.mock.calls.map(([context]) => context)).toEqual([first, second])
+  const notice = () => page.find('.credit-policy-notice')
+  const active = { status: 'ACTIVE', protectedAction: 'ORDER_CREATE', modesVisible: true }
+  old.resolve({ ...active, missingLimitMode: 'EXPLICIT_UNLIMITED', zeroLimitMode: 'EXPLICIT_UNLIMITED' })
+  await flushPromises()
+  expect(notice().exists()).toBe(false)
+  fresh.resolve({ ...active, missingLimitMode: 'MANUAL_REVIEW', zeroLimitMode: 'ZERO_LIMIT' })
+  await flushPromises()
+  expect(notice().text()).toContain('额度缺失时人工复核，额度为零时按零额度处理')
+
+  const revoked = pendingResponse(creditPolicy)
+  await rateInput().setValue(JSON.stringify([first, crypto.randomUUID(), 'SIM-RETURN']))
+  usePermissionStore(pinia).applyCurrent(rights)
+  revoked.resolve({ ...active, missingLimitMode: 'EXPLICIT_UNLIMITED', zeroLimitMode: 'EXPLICIT_UNLIMITED' })
+  await flushPromises()
+  expect(notice().exists()).toBe(false)
+  expect(api.create).not.toHaveBeenCalled()
+})
+
+it.each([
+  {},
+  { missingLimitMode: 'BLOCK' },
+  { missingLimitMode: 'BLOCK', zeroLimitMode: null },
+])('信用政策缺失模式字段时显示不可读，字段=%j', async modes => {
+  usePermissionStore(pinia).applyCurrent([...rights, 'fin-cost:query'])
+  creditPolicy.mockResolvedValueOnce({ status: 'ACTIVE', protectedAction: 'ORDER_CREATE', modesVisible: true, ...modes })
+  await rateInput().setValue(selection)
+  await flushPromises()
+  expect(page.get('.credit-policy-notice').text()).toBe('当前无法读取该账套的信用政策。')
 })
 
 it('第一步清空后以相同正文和选率取得新键，旧提交详情不可读时新草稿和新记录逐字节保留', async () => {

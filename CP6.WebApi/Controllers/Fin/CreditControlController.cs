@@ -1,4 +1,6 @@
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
+using CP6.WebApi.Controllers.Erp;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -23,4 +25,45 @@ public class CreditControlController : ControllerBase
     [HttpGet("check")]
     public async Task<IActionResult> Check([FromQuery] string customerId, [FromQuery] decimal orderAmount)
         => Ok2(await _svc.CheckCreditAsync(customerId, orderAmount));
+
+    /// <summary>按当前财务上下文观察有效政策。</summary>
+    [HttpGet("/api/fin/credit/v1/policies/effective")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> EffectivePolicy([FromServices] CreditPolicyOwnerV1 policies,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, [FromQuery] string? legalEntityId,
+        [FromQuery] string? action, [FromQuery] string? asOf, CancellationToken ct)
+    {
+        try
+        {
+            var policy = await policies.ReadEffectiveAsync(context, legalEntityId, action, asOf, ct);
+            Response.Headers.ETag = policy.Etag;
+            return Ok(policy);
+        }
+        catch (OrderPriceCorrectionException error)
+        {
+            var (code, path) = error.Message switch
+            {
+                "CREDIT_ACTION_INVALID" => ("INVALID_FIELD", "/action"),
+                "CREDIT_AS_OF_INVALID" => ("INVALID_FIELD", "/asOf"),
+                "CREDIT_LEGAL_ENTITY_INVALID" => ("INVALID_FIELD", "/legalEntityId"),
+                "NOT_FOUND_OR_NOT_VISIBLE" => ("CREDIT_RESOURCE_NOT_FOUND", null),
+                "POLICY_UNAVAILABLE" => (error.Message, null),
+                _ when error.Status == 503 => ("OWNER_UNAVAILABLE", null),
+                _ => (error.Message, null)
+            };
+            return StatusCode(error.Status, new
+            {
+                code, messageKey = code, fieldPath = path, retryable = error.Status == 503,
+                operationId = (string?)null, commandQueryRef = (object?)null,
+                currentRefs = Array.Empty<CreditRefV1>(), redactedFields = Array.Empty<string>()
+            });
+        }
+    }
+
+    /// <summary>按原操作键查询身份适配回执。</summary>
+    [HttpGet("/api/fin/credit/v1/bindings/uses")]
+    [OrderOwnerResult]
+    public Task<CreditBindingUseV1> BindingUse([FromServices] CreditPolicyOwnerV1 policies,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, [FromQuery] string operationKey, CancellationToken ct)
+        => policies.ReadUseAsync(context, operationKey, ct);
 }

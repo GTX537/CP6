@@ -1,0 +1,127 @@
+using CP6.Core.Services.Common;
+using CP6.Entity.DomainModels.Erp;
+using CP6.Entity.DomainModels.Sys;
+using CP6.Tests.Platform;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace CP6.Tests.Fin;
+
+[Collection("TenantManagementPostgres")]
+public sealed class CreditPolicyMigrationPostgreSqlTests(TenantManagementPostgresFixture server)
+{
+    [CurrentPermissionPostgresFact]
+    public async Task WP1105_forward_migration_preserves_legacy_limit_bytes_and_uses_direct_acl()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261206205000_ArSourcePublicationV1");
+        var tenant = Guid.NewGuid();
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        db.Sys_Tenants.Add(new Sys_Tenant { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = "隔离模拟迁移" });
+        await db.SaveChangesAsync();
+        db.BusinessPartners.AddRange(
+            new BusinessPartner { BpCd = "SIM-NULL", BpName = "未配置额度", BaseCd = "SIM", CreditLimit = null },
+            new BusinessPartner { BpCd = "SIM-ZERO", BpName = "观察零额度", BaseCd = "SIM", CreditLimit = 0 },
+            new BusinessPartner { BpCd = "SIM-POSITIVE", BpName = "原额度观察", BaseCd = "SIM", CreditLimit = 123456.78m });
+        await db.SaveChangesAsync();
+
+        // 沿用旧表触发器生成三份观察原件，再逐份比较前滚前后的摘要。
+        Assert.Equal(3L, await Scalar($"""
+            SELECT count(*) FROM cp6_bp_finance_ref_v1.versions
+            WHERE tenant_id='{tenant}' AND owner='Main.Erp.BusinessPartner.CreditLimit.v1'
+            """));
+        const string legacy = """
+            SELECT jsonb_build_array(
+                (SELECT jsonb_agg(encode(sha256(convert_to(to_jsonb(b)::text,'UTF8')),'hex') ORDER BY b."Id")
+                    FROM public."T_WebBusinessPartner" b),
+                (SELECT jsonb_agg(encode(sha256(convert_to(to_jsonb(v)::text,'UTF8')),'hex') ORDER BY v.tenant_id,v.owner,v.source_id,v.version)
+                    FROM cp6_bp_finance_ref_v1.versions v)
+            )::text
+            """;
+        var before = await Scalar(legacy);
+        var suffix = Guid.NewGuid().ToString("N")[..10];
+        var full = "credit_full_" + suffix;
+        var member = "credit_member_" + suffix;
+        var policy = "credit_policy_" + suffix;
+        var noUsage = "credit_nousage_" + suffix;
+        var partial = "credit_partial_" + suffix;
+        await Execute($"""
+            CREATE ROLE {full}; CREATE ROLE {member} LOGIN; CREATE ROLE {policy}; CREATE ROLE {noUsage}; CREATE ROLE {partial};
+            GRANT {full} TO {member};
+            GRANT USAGE ON SCHEMA cp6_fin_mfg_v1 TO {full},{policy};
+            GRANT SELECT ON cp6_fin_mfg_v1.ledgers,cp6_fin_mfg_v1.members,public."T_WebBusinessPartner" TO {full},{policy},{noUsage};
+            GRANT SELECT ON public."T_WebBusinessPartner" TO {partial};
+            GRANT USAGE ON SCHEMA cp6_main_owner_v1 TO {full};
+            GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO {full};
+            ALTER DEFAULT PRIVILEGES GRANT USAGE ON SCHEMAS TO {member};
+            ALTER DEFAULT PRIVILEGES GRANT SELECT,INSERT,UPDATE ON TABLES TO {member};
+            ALTER DEFAULT PRIVILEGES GRANT USAGE ON SEQUENCES TO {member};
+            ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO {member};
+            """);
+        await db.Database.MigrateAsync();
+        Assert.Equal(before, await Scalar(legacy));
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM cp6_fin_credit_v1.policies"));
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM cp6_fin_credit_v1.scope_bindings"));
+        Assert.Equal(true, await Scalar($"""
+            SELECT NOT EXISTS(SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+                 WHERE n.oid='cp6_fin_credit_v1'::regnamespace AND a.grantee IN (0,'{member}'::regrole))
+                AND NOT EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                    WHERE c.relnamespace='cp6_fin_credit_v1'::regnamespace AND a.grantee IN (0,'{member}'::regrole))
+                AND NOT EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a
+                    WHERE p.pronamespace='cp6_fin_credit_v1'::regnamespace AND a.grantee IN (0,'{member}'::regrole))
+                AND has_table_privilege('{policy}','cp6_fin_credit_v1.policies','SELECT')
+                AND NOT has_table_privilege('{policy}','cp6_fin_credit_v1.binding_uses','SELECT')
+                AND NOT has_table_privilege('{policy}','cp6_fin_credit_v1.reference_bindings','SELECT')
+                AND NOT has_table_privilege('{policy}','cp6_fin_credit_v1.scope_bindings','INSERT')
+                AND NOT has_schema_privilege('{noUsage}','cp6_fin_credit_v1','USAGE')
+                AND NOT has_schema_privilege('{partial}','cp6_fin_credit_v1','USAGE')
+                AND has_table_privilege('{member}','cp6_fin_credit_v1.binding_uses','INSERT')
+            """));
+
+        var ledger = Guid.NewGuid();
+        var scope = Guid.NewGuid();
+        var reference = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        // 此组仅检验数据库角色。登记内容为隔离 ACL 探针，业务合同由独立用例核实。
+        await Execute($"""
+            INSERT INTO cp6_fin_mfg_v1.ledgers(tenant_id,id,environment_id,mode,legal_entity_key,ledger_key,currency,business_date)
+            VALUES ('{tenant}','{ledger}','SIM-ACL','REAL','SIM-LE','SIM-GL','CNY','2026-11-01');
+            INSERT INTO cp6_fin_credit_v1.scope_roots(tenant_id,ledger_id,binding_id,source_digest,source,target)
+            VALUES ('{tenant}','{ledger}','{scope}',sha256('SIM-ACL-SOURCE'::bytea),'SIM-ACL-SOURCE'::bytea,'SIM-ACL-TARGET'::bytea);
+            INSERT INTO cp6_fin_credit_v1.scope_bindings
+                (tenant_id,ledger_id,binding_id,revision,state,valid_from,digest,original,registered_by)
+            VALUES ('{tenant}','{ledger}','{scope}',1,'ACTIVE','2026-11-01T00:00:00Z',repeat('a',64),'SIM-ACL-SCOPE'::bytea,'{actor}');
+            INSERT INTO cp6_fin_credit_v1.reference_bindings
+                (tenant_id,ledger_id,scope_revision,scope_digest,binding_id,revision,digest,source_ref,source_hash,original_wire,wire_hash,
+                 consumer,consumer_rule,adapter_id,adapter_version,adapter_purpose,original,registered_by)
+            VALUES ('{tenant}','{ledger}',1,repeat('a',64),'{reference}',1,repeat('b',64),'SIM-ACL-REF'::bytea,
+                sha256('SIM-ACL-REF'::bytea),'SIM-ACL-REF'::bytea,sha256('SIM-ACL-REF'::bytea),'SIM-CONSUMER','SIM-ACL-RULE'::bytea,'SIM-ADAPTER','1',
+                'IDENTITY_ADAPTATION_ONLY','SIM-ACL-REF'::bytea,'{actor}');
+            """);
+        await Execute($"BEGIN; SET LOCAL ROLE {member}");
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM cp6_fin_credit_v1.binding_uses"));
+        await Execute($"""
+            INSERT INTO cp6_fin_credit_v1.binding_uses
+                (tenant_id,ledger_id,operation_key,scope_revision,ref_id,ref_revision,ref_digest,actor_id,request,original)
+            VALUES ('{tenant}','{ledger}','SIM-ACL-USE'::bytea,1,'{reference}',1,repeat('b',64),'{actor}',
+                'SIM-ACL-REQUEST'::bytea,'SIM-ACL-RESULT'::bytea)
+            """);
+        Assert.Equal(1L, await Scalar("SELECT count(*) FROM cp6_fin_credit_v1.binding_uses"));
+        await Execute($"ROLLBACK; REVOKE {full} FROM {member}");
+        Assert.Equal(0L, await Scalar("SELECT count(*) FROM cp6_fin_credit_v1.binding_uses"));
+        Assert.Equal(false, await Scalar($"SELECT has_table_privilege('{member}','cp6_fin_credit_v1.binding_uses','SELECT')"));
+        Assert.Equal(false, await Scalar($"SELECT has_table_privilege('{member}','cp6_fin_credit_v1.binding_uses','INSERT')"));
+
+        async Task Execute(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        async Task<object?> Scalar(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            return await command.ExecuteScalarAsync();
+        }
+    }
+}
