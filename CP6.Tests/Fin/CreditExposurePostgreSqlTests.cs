@@ -163,6 +163,91 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP1106_credit_exposure_rejects_ar_and_stale_reservation_on_same_schedule()
+    {
+        var setup = await Seed();
+        await Bind(setup);
+        var policy = Policy(setup, "BLOCK", "ZERO_LIMIT", EffectiveFrom, null);
+        await Approve(setup, policy);
+        await RegisterPolicy(setup, policy);
+        var (partner, _, sales) = await SeedCreditExposure(setup);
+        await CertifyEmptyCreditAr(setup);
+        var order = Assert.Single(sales.Orders);
+        Assert.Equal(2, order.Schedules.Length);
+        var billed = order.Schedules[0];
+        var unbilled = order.Schedules[1];
+        var basis = new ArSourceRefV1(OrderSourceReader.RequirementSourceOwner, Guid.Parse(billed.ScheduleId),
+            1, "BILLING_SLICE", billed.ScheduleDigest);
+        var obligation = Fact("D13_OBLIGATION", 100.00000001m) with { CommercialBasis = basis };
+        var cash = Fact("D25", 30);
+        var receipt = Fact("D14", -30, obligation.Reference, cash.Reference);
+        await PublishAr([obligation, cash, receipt]);
+        var absorption = Fact("D13_BALANCE", -30, receipt.Reference);
+        await PublishAr([absorption], [new(absorption.Id, receipt.Reference, "ABSORBS", 30, 30)]);
+
+        var billedLine = new CreditLineageRevisionV1(Guid.NewGuid(), Guid.NewGuid(), 1, null,
+            billed, "AR_OPEN", "CNY", "100.00000001", obligation.Id, "LIVE_ACTION", SimRef("SIMULATED-TRANSFER"), null, basis);
+        var unbilledLine = new CreditLineageRevisionV1(Guid.NewGuid(), Guid.NewGuid(), 1, null,
+            unbilled, "ORDER_UNBILLED", "CNY", "25", null, "LIVE_ACTION", SimRef("SIMULATED-ORDER"), null);
+        var independent = new CreditReservationRevisionV1(Guid.NewGuid(), Guid.NewGuid(), 1, null,
+            unbilledLine.LineageId, unbilledLine.Id, "RESERVED", true, "CNY", "30", "5", SimRef("SIMULATED-INCREMENT"));
+        var valid = await ReadWithDirectory(1, billedLine, [independent]);
+        Assert.Equal(("COMPLETE", "70.00000001", "25", "5", "100.00000001"),
+            (valid.Completeness, valid.ArBookedExposure.Value?.Amount, valid.OrderUnbilledExposure.Value?.Amount,
+                valid.ActiveReservedDelta.Value?.Amount, valid.TotalExposure.Value?.Amount));
+
+        var staleLine = billedLine with
+        {
+            Stage = "RESERVATION_ACTIVE", CommittedAmount = "0", ArObligationId = null, ArBasisRef = null
+        };
+        var staleReservation = new CreditReservationRevisionV1(Guid.NewGuid(), Guid.NewGuid(), 1, null,
+            staleLine.LineageId, staleLine.Id, "RESERVED", true, "CNY", "100.00000001", "100.00000001",
+            SimRef("SIMULATED-ORIGINAL-RESERVATION"));
+        AssertConflict(await ReadWithDirectory(2, staleLine, [independent, staleReservation]));
+        AssertConflict(await ReadWithDirectory(3,
+            staleLine with { Stage = "ORDER_UNBILLED", CommittedAmount = "100.00000001" }, [independent]));
+
+        static void AssertConflict(CreditExposureViewV1 exposure)
+        {
+            Assert.True(exposure.Completeness == "UNKNOWN",
+                $"同一交期出现重复计量时应返回 UNKNOWN，实际为 {exposure.Completeness}，有效预留 {exposure.ActiveReservedDelta.Value?.Amount}。");
+            Assert.Equal("REPRESENTATION_DOUBLE_COUNT", Assert.Single(exposure.ReasonCodes));
+            Assert.All(new[] { exposure.ArBookedExposure, exposure.OrderUnbilledExposure,
+                exposure.ActiveReservedDelta, exposure.TotalExposure }, money =>
+            {
+                Assert.Equal("UNPROVEN", money.Visibility);
+                Assert.Null(money.Value);
+            });
+        }
+
+        ArSourceFactV1 Fact(string kind, decimal amount, params ArSourceRefV1[] predecessors)
+        {
+            var id = Guid.NewGuid();
+            var original = Bytes(new { source = "SIMULATED_WP11_06_R1", kind, day = LedgerDate, amount, id });
+            return new(id, kind, new("Finance AR", id, 1, kind, Hash(original)), Guid.NewGuid(), order.CustomerKey, "CNY", "CNY",
+                LedgerDate, amount, amount, original, predecessors, LedgerDate.AddDays(30));
+        }
+
+        Task<ArSourcePublicationReceiptV1> PublishAr(ArSourceFactV1[] facts, ArSourceAbsorptionV1[]? links = null)
+            => InUow(setup, db => new ArSourceReader(db, new PermissionAggregator(db), creditProtection)
+                .PublishInUowAsync(setup.Target, setup.Actor, Guid.NewGuid(), new(facts, links ?? [], [])));
+
+        async Task<CreditExposureViewV1> ReadWithDirectory(long revision, CreditLineageRevisionV1 line,
+            CreditReservationRevisionV1[] reservations)
+        {
+            var body = new CreditExposureDirectoryBodyV1(setup.Source, partner, revision, LedgerDate,
+                UtcText(DateTimeOffset.UtcNow), sales.Digest, [line, unbilledLine], reservations);
+            await InUow(setup, async db =>
+            {
+                await InsertExposureDirectory(db, setup, body);
+                return true;
+            });
+            await using var db = Context(setup);
+            return (await ExposureOwner(db, setup).PartnerAsync(setup.ContextId, partner, Action, null, default)).Exposure;
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1106_credit_directory_never_adopts_uncommitted_or_missing_owner_originals()
     {
         var setup = await Seed();
@@ -361,6 +446,11 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
                 "RESERVED", true, "CNY", "45", "5", SimRef("SIMULATED-RESERVATION"))];
         var body = new CreditExposureDirectoryBodyV1(setup.Source, partner, revision, LedgerDate, UtcText(DateTimeOffset.UtcNow),
             inventory.Digest, lineages, reservations);
+        await InsertExposureDirectory(db, setup, body);
+    }
+
+    private static async Task InsertExposureDirectory(CP6Context db, Fixture setup, CreditExposureDirectoryBodyV1 body)
+    {
         var payload = Bytes(body);
         var digest = Hash(payload);
         var sales = new CreditRefV1(OrderSourceReader.RequirementSourceOwner, "SIMULATED", Guid.NewGuid().ToString("D"), "1",
@@ -372,7 +462,7 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
         await Evidence(db, setup, CreditExposureDirectoryV1.ReservationProofKind, credit, claim);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_credit_v1.exposure_directories(tenant_id,ledger_id,partner_id,revision,as_of,body,digest,sales_proof,credit_proof)
-            VALUES ({setup.Target.TenantId},{setup.Ledger},{partner},{revision},{LedgerDate},{payload},sha256({payload}),{Bytes(sales)},{Bytes(credit)})
+            VALUES ({setup.Target.TenantId},{setup.Ledger},{body.PartnerId},{body.Revision},{body.AsOf},{payload},sha256({payload}),{Bytes(sales)},{Bytes(credit)})
             """);
     }
 

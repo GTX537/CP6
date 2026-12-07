@@ -114,12 +114,14 @@ internal sealed class CreditExposureDirectoryV1(CP6Context db)
         var transferred = lineages.Where(row => row.Stage == "AR_OPEN").ToArray();
         var arSalesKeys = ar.ObligationBases.Values.Where(basis => basis.Owner == OrderSourceReader.RequirementSourceOwner)
             .Select(basis => basis.Id).ToHashSet();
+        bool HasBookedSchedule(CreditSalesScheduleV1 schedule) =>
+            Guid.TryParse(schedule.ScheduleId, out var id) && arSalesKeys.Contains(id);
+
         if (transferred.Select(row => row.ArObligationId).Distinct().Count() != transferred.Length
             || transferred.Any(row => !ar.ObligationBases.TryGetValue(row.ArObligationId!.Value, out var basis)
                 || basis != row.ArBasisRef)
             || lineages.Any(row => row.Stage == "ORDER_UNBILLED"
-                && (arSalesKeys.Contains(row.Schedule.OrderId)
-                    || Guid.TryParse(row.Schedule.ScheduleId, out var schedule) && arSalesKeys.Contains(schedule))))
+                && (arSalesKeys.Contains(row.Schedule.OrderId) || HasBookedSchedule(row.Schedule))))
             return Unknown("REPRESENTATION_DOUBLE_COUNT");
         var active = reservations.Where(row => row.Status == "RESERVED" && row.Countable).ToArray();
         if (body.Reservations.Any(row => !Ref(row.SourceRef)
@@ -127,7 +129,8 @@ internal sealed class CreditExposureDirectoryV1(CP6Context db)
                 || !historicalLineages.TryGetValue(row.LineageRevisionId, out var stage) || stage.LineageId != row.LineageId)
             || active.Select(row => row.LineageId).Distinct().Count() != active.Length
             || active.Any(row => !lineageById.TryGetValue(row.LineageId, out var current)
-                || current.Id != row.LineageRevisionId || current.Stage is "AR_OPEN" or "RELEASED"))
+                || current.Id != row.LineageRevisionId || current.Stage is "AR_OPEN" or "RELEASED"
+                || HasBookedSchedule(current.Schedule)))
             return Unknown("REPRESENTATION_DOUBLE_COUNT");
 
         var reservationHistory = body.Reservations.ToDictionary(row => row.Id);
@@ -136,7 +139,7 @@ internal sealed class CreditExposureDirectoryV1(CP6Context db)
                     || reservationHistory[prior].LineageId != row.LineageId)))
             return Unknown("RESERVATION_PREDECESSOR_UNPROVEN");
 
-        // 交期、预留和 AR 使用不同的身份空间。相同 lineage 的正增量可以与已入账的订单金额并存。
+        // 未开票本金与扣除该本金后证实的正预留增量可以分别计量。
         var unbilled = default(CreditAmount);
         var reserved = default(CreditAmount);
         try

@@ -161,3 +161,25 @@ WP04-14 初次总控对照中订单取消并发用例一度失败，其 R2 及�
 本次监听记录 52 条，应用及数据库没有席位越界。VSTest 进程间控制回环由测试平台分配并在监听证据中分列。回收 35 个本卡临时目录，结束后 55471–55479 无监听。保留 TRX、原验证日志、组摘要、监听证据和回执。
 
 开工时一次席位状态输出超过单次回读限额，随后只回读小型摘要。首次前端筛选因参数展开误启动超出范围的测试，已停止本卡对应进程。该轮结果未计，后续每次校验均比对精确文件清单。
+
+## R1 同一销售交期的三类计量互斥
+
+总控复核 FAIL 原件为 `D:/CP6-test-artifacts/WP11-06/coord-verify-20261207T083351Z/RECEIPT.md`，复现见同目录 `CoordCreditExposureProbes.cs:57`。本轮接续 `6e83c64597050d562bfce7164f374576605e7cf6`，基于远端 `main` 的 `18250c16c47b7641c11f59d3ef7647141afa3209`。修复对应原范围的三类互斥及 R1-04、X22、X40～44。真实资金、FX、多域联验和历史全量采用仍按上表四条依赖边跟踪。
+
+`CreditExposureDirectoryV1.Measure` 在销售原件验真和目录当前头核对后，用交期 UUID 同时检查已记账 AR 与未开票、有效预留。冲突沿信用 Owner 原路径返回 `REPRESENTATION_DOUBLE_COUNT`，敞口为 `UNKNOWN`，AR、未开票、有效预留及总额四个值均为空。未开票侧沿用原有订单级 AR 引用检查。未开票与预留共存时，预留须绑定同一当前谱系版本，金额须等于目标额减已承诺本金的正差额。
+
+回归 `WP1106_credit_exposure_rejects_ar_and_stale_reservation_on_same_schedule` 通过实际信用 Owner 在隔离 PostgreSQL 上读取 AR、Sales 和模拟目录原件。有效 Cut 的 AR 为 `70.00000001`，另一交期的未开票为 `25`、独立预留为 `5`，合计 `100.00000001`。再分别用同一 AR 交期的滞后有效预留、滞后未开票目录核对四个空金额。既有测试断言保留。
+
+运行证据在 `D:/CP6-test-artifacts/WP11-06/rework-r1-20261207T090754Z/`。首次绑定 55471 被 Windows 拒绝，夹具未执行断言，原件为 `red/run.log`。经卡内端口核对改用 55472。产品改动前的 `red-regression/run.log:6` 实测 `COMPLETE`、有效预留 `105.00000001`。
+
+| 阶段或测试组 | 通过 | 失败 | 跳过 | TRX SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 红态 `red-regression` | 0 | 1 | 0 | `c0425c98846860aec9108a1949a95a0acf30dbfead5b79bd249b1ae2be7e5c78` |
+| 绿态信用 `final-credit` | 17 | 0 | 0 | `93a06488ac1f980b5c5d2022b395fb3a8e4107ac9d9c705357656441447fc881` |
+| AR 来源 `final-ar-source` | 12 | 0 | 0 | `6850ec9aafe2603529193848f56a731ca851f37717a4a7f8d76ff2ecf73ff120` |
+| 权限反射 `final-permission-reflection` | 33 | 0 | 0 | `52a3589a32d595b60cc7f8afd810dc71562313e7e11af9cafa33155d0d45edba` |
+| 权限种子 `final-permission-seeds` | 89 | 0 | 0 | `5a02a91831ad4e85964098a5e4ff3b92502f3e2ee2ba144db26fe1f1ce9a5d34` |
+
+最终候选四组各执行一次，计 151 通过、0 失败、0 跳过。`regression-outcomes.json` 单列同名用例的红绿结果。每组执行前通过 `--list-tests` 核对预检方法。监听证据 `LISTENERS.tsv` 记录 PostgreSQL 55472 与 WebApi 55474，VSTest 回环控制单列。前端、迁移与 Core 审查目录按各自文件未涉及而沿用总控原候选证据，完整仓库测试未执行。候选无失败项需另跑主线对照。
+
+相对 Main 的 22 个文件范围经核对与总控复核时一致。R1 本地提交范围限计量实现、PostgreSQL 回归和本报告。复查证据见 `r1-review.md`，A–G 及 E6 自查见 `SELF-CHECK.md`。`cleanup.done.json` 记录编译输出和隔离 PostgreSQL 数据的回收结果，55471–55479 已无监听。本地分支与 DEV-2 席位保留给总控复核。
