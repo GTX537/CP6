@@ -297,6 +297,97 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP1115_second_gl_receipt_first_recovers_the_chain_and_rejection_in_oa()
+    {
+        await using var h = await Seed();
+        var f = await SetupGlApproval(h);
+        var decision = await GlVote(h, f);
+        Assert.Equal(GlJournalKind, decision.Value.Subject.SubjectKind);
+        Assert.Equal(202, (await f.Receiver.ReceiveAsync(decision.Canonical)).Status);
+        var ack = Assert.IsType<ApprovalFactAckV2>((await f.Receiver.ReadAsync(decision.Value.EventId)).Body);
+        var stream = Assert.IsType<Guid>(ack.ReceiptStreamId);
+        var originalPolicy = decision.Value.Policy.Ref;
+        const string replacement = "SIMULATED-GL-RECOVERY-POLICY";
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_gl_approval_v1.policies(environment_id,tenant_id,ledger_id,subject_kind,id,version,owner,payload,digest)
+            SELECT environment_id,tenant_id,ledger_id,subject_kind,{replacement},version,owner,payload,digest
+            FROM cp6_gl_approval_v1.policies WHERE (environment_id,tenant_id,ledger_id,subject_kind,id,version)
+            =({ScopeEnvironment},{h.Tenant},{f.Ledger},{GlJournalKind},{originalPolicy.Id},{originalPolicy.Version});
+            """);
+
+        await SetPolicy(replacement);
+        Assert.Equal("BLOCKED", (await Apply()).State);
+        var first = Assert.IsType<ApprovalApplicationFoundV2>(await f.Receiver.ApplicationAsync(stream)).Receipt;
+        Assert.Equal(("1", "BLOCKED", (Guid?)null), (first.ReceiptRevision, first.Application, first.PreviousReceiptId));
+        await SetPolicy(originalPolicy.Id);
+        Assert.Equal("REJECTED", (await Apply()).State);
+        var second = Assert.IsType<ApprovalApplicationFoundV2>(await f.Receiver.ApplicationAsync(stream)).Receipt;
+        Assert.Equal(("2", "APPLIED", "JOURNAL_REJECTED", (Guid?)first.ReceiptId),
+            (second.ReceiptRevision, second.Application, second.OutcomeCode, second.PreviousReceiptId));
+
+        var identity = f.ReceiptService.Identity;
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_approval_receipt_v2.registrations SET can_recover=true,revision={Guid.NewGuid()}
+            WHERE (environment_id,tenant_id,principal_id)=({ScopeEnvironment},{h.Tenant},{identity.Principal});
+            UPDATE cp6_approval_receipt_v2.subject_grants SET can_recover=true,revision={Guid.NewGuid()}
+            WHERE (environment_id,tenant_id,principal_id,submission_id)=({ScopeEnvironment},{h.Tenant},{identity.Principal},{f.Original.SubmissionId});
+            INSERT INTO cp6_gl_approval_fact_v1.registrations(environment_id,tenant_id,principal_id,revision,enabled,can_receive,can_query,evidence_mode)
+            VALUES ({ScopeEnvironment},{h.Tenant},{identity.Principal},{Guid.NewGuid()},true,false,true,'DEMO');
+            INSERT INTO cp6_gl_approval_fact_v1.subject_grants(environment_id,tenant_id,principal_id,submission_id,revision,enabled,can_receive,can_query)
+            VALUES ({ScopeEnvironment},{h.Tenant},{identity.Principal},{f.Original.SubmissionId},{Guid.NewGuid()},true,false,true);
+            """);
+        var fence = ScopeFence(h);
+        var ingestion = new ApprovalReceiptIngestionV2(h.Db, fence, f.ReceiptService);
+        var delivered = await ingestion.ReceiveAsync(ApprovalCanonicalV2.Bytes(second));
+        Assert.Equal(202, delivered.Status);
+        var pending = Assert.IsType<ApprovalReceiptPendingV2>(delivered.Body);
+        Assert.Equal(("0", "1"), (pending.HighestContinuousRevision, pending.ExpectedNextRevision));
+
+        var chainReader = new GlApprovalFactReceiverV1(h.Db, fence, f.ReceiptService, new(h.Db, fence), GlApprovalProtection);
+        var route = new ApprovalDecisionDeliveryRouteV2(identity.Environment, identity.Tenant, identity.Principal,
+            identity.Client, "https://simulated-issuer.invalid", "https://simulated-gl.invalid", "1", identity.EvidenceMode, GlOwner);
+        var transport = new ReceiptChainTransport(route, async (id, after, limit, cursor, ct) =>
+        {
+            Assert.Null(h.Db.Database.CurrentTransaction);
+            var page = await chainReader.ChainAsync(id, after, limit, cursor, ct);
+            return new(200, GlApprovalFactReceiverV1.ResponseBytes(page));
+        });
+        var recovery = new ApprovalReceiptRecoveryV2(h.Db, fence, transport, GlOwner) { PageLimit = 1 };
+        Assert.Equal("RECOVERED", (await recovery.RunAsync(h.Tenant)).State);
+        Assert.Collection(transport.Queries,
+            query => Assert.Equal(("0", (string?)null), query),
+            query => { Assert.Equal("0", query.After); Assert.NotNull(query.Cursor); });
+
+        var history = await h.Db.Database.SqlQuery<Guid>($"""
+            SELECT receipt_id AS "Value" FROM cp6_approval_receipt_v2.history
+            WHERE (environment_id,tenant_id,stream_id)=({ScopeEnvironment},{h.Tenant},{stream}) ORDER BY revision
+            """).ToArrayAsync();
+        Assert.Equal(new[] { first.ReceiptId, second.ReceiptId }, history);
+        var current = await ingestion.CurrentAsync(stream);
+        Assert.Equal("2", current.HighestContinuousRevision);
+        Assert.False(current.PendingGap);
+        Assert.Equal(second, current.Receipt);
+        Assert.Equal(0, await GlPosted(h));
+
+        Task SetPolicy(string id) => h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_gl_approval_v1.policy_heads SET id={id}
+            WHERE (environment_id,tenant_id,ledger_id,subject_kind)=({ScopeEnvironment},{h.Tenant},{f.Ledger},{GlJournalKind});
+            """);
+
+        async Task<GlCommandResultV1> Apply()
+        {
+            var actor = SimulatedGlPermission.ForUser(h.User);
+            await using var tx = await h.Db.Database.BeginTransactionAsync();
+            var book = await GlBook(h, f, actor);
+            var command = new GlApprovalApplyV1(Guid.NewGuid(), f.Original.SubmissionId, decision.Value.DecisionId, 1,
+                f.Original.BusinessSubmittedRowVersion, "隔离模拟 GL 回执补链");
+            var result = await f.Owner.ApplyApprovalInUowAsync(book, actor, ScopeEnvironment, f.Journal, command, default);
+            await tx.CommitAsync();
+            return result;
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1115_blocked_receipt_and_withdraw_winner_keep_exact_predecessor_without_posting()
     {
         await using var h = await Seed();

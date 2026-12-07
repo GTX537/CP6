@@ -164,3 +164,89 @@ docs/development/evidence/WP11-15/DELIVERY.md
 ```
 
 任务分支保留在本地 DEV-1，席位保持登记，待总控按裁定复核。工作区移交状态及提交 SHA／树见执行回执。临时 PostgreSQL、编译和诊断目录已清理，验证原件保留在执行证据目录。合并、真实库迁移、发包和部署仍由治理流程授权。
+
+## R2 回执链补缺与主线目录重生成
+
+Main 线 DEV-1 在 `codex/wp11-15` 接续。起点 `50359bdfbbec5d080914966a04158ca3ea7bec6a`，合入已核实的主线 `18250c16c47b7641c11f59d3ef7647141afa3209`（WP04-14）。直接前置 WP02-10、WP02-13、WP11-14、WP12-07 和拆分余卡 WP02-13b 在状态台账均为 DONE。复核 FAIL 原件为 `D:/CP6-test-artifacts/WP11-15/coord-verify-20261207T054415Z/RECEIPT.md`，独立探针见该目录下 `CoordGlApprovalProbes.cs:97–132` 和 `trx/probe/gl-approval-probes/run.log:9–27`。
+
+WP12-07 的 TxR 仅推进连续回执。原 OA-APP 规范 §16.5 第 677 行规定用注册 action 映射应用单元。链页与入站登记须使用同一个 Owner 应用单元。WMS 库位规则、PLM 受控文档与要求集用各业务原件标识，PLM 迭代以 `PLM_ITER_REVIEW_DECISION` 为应用单元。GL 的本卡迁移 `20261207030000_GlApprovalV1.cs:289–294` 将应用单元固定为回执 `action`。GL 产出回执与 OA 入站均用冻结 `SubjectKind`。`GlApprovalFactReceiverV1.cs:308–310` 复用 `ApprovalBusinessProfileV2.ApplicationUnit`，两个绑定分别输出 `GL_JOURNAL_POST` 和 `GL_REVERSAL_POST`。此修复只涉及 GL 读取链页的应用单元。两种绑定经同一入口映射核对，真实冲销原件、独立请求与镜像分录写者归 WP11-17，当前回归通过 GL 凭证真实链路执行。 [WP12-07 回执合同](../../approval-receipt-return-v2.md)
+
+`GlJournalApprovalPostgreSqlTests.cs:300–388` 新增 `WP1115_second_gl_receipt_first_recovers_the_chain_and_rejection_in_oa`。隔离 PostgreSQL 内先产生 `BLOCKED` 第 1 版，再产生 `APPLIED/JOURNAL_REJECTED` 第 2 版，向 OA 先投第 2 版并确认 202 及缺失第 1 版。授权的模拟服务送回真实 GL 链页，OA 恢复调用分页并核对已入历史的顺序、准确前驱及终态原件，GL 过账腿计数为零。红态在 `RECOVERED` 断言处实际得到 `RECEIPT_CHAIN_CONFLICT`，证据为 `rework-r2-20261207T075811Z/trx/red-for-review/run.log:7–25`，TRX SHA-256 `91ab2c208b994b5a21cfd3e4511a21700e7bd125ba4617b3a0fa640b7d5963cf`。
+
+### Core 审查目录
+
+`git merge --no-ff origin/main` 的唯一冲突为 `IdentityDirectoryCoreCatalogV1.json`。依据 MAIN-HEALTH-05 R2，在 PostgreSQL 18 通过 `CP6_CORE_REVIEW_OUTPUT` 运行 `IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations`。生成器 1 通过，TRX SHA-256 `c6afccab5a1ac031e5208b0e27652f14b99449cc7a56cfa06457efb3c6a51d00`。`OwnerPermissionRoutes.cs:115–121,394–397` 与 `Program.cs:887–897,1165–1166` 保有销售草稿与 GL 审批两侧登记。
+
+| 目录项目 | 相对 `origin/main` 的差异 |
+| --- | --- |
+| 迁移历史 | 329 → 330，仅增加 `20261207030000_GlApprovalV1`，主线 `20261207020000_SalesOrderDraftV1` 保留。 |
+| 函数 | 738 → 743，新增 5 项。既有 `cp6_approval_receipt_v2.complete()` 的定义摘要更新为原 GL 迁移的值。 |
+| 触发器 | 2396 → 2413，新增 17 项。 |
+| 身份依赖基线 | 生成、主线、返工起点与工作区文件逐字节一致。SHA-256 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。 |
+
+对照脚本将每个新增及修订对象与原 GL 候选相对原主线的增量逐项比对，结果完全相同。重生成的目录 SHA-256 为 `fb74feb46d6a0c983cc8a1222e812a5a39e85c69244b7ea5f944500f324e7be2`，对象清单见 `D:/CP6-test-artifacts/WP11-15/rework-r2-20261207T075811Z/catalog-comparison.json`。
+
+### R2 验证原件
+
+绿态见 `rework-r2-20261207T075811Z/trx/final-gl/run.log:15`。同一用例恢复到 `RECOVERED`，OA 连续版本为 `2`，缺口清除，历史顺序及终态原件均匹配 GL。GL 审批组 10 项通过，TRX SHA-256 `79adb992252f9f8506eaf206f7e9bb1fd8b59d17cb35de4f8ad8d016f9118e5e`。
+
+PostgreSQL 迁移组 16 项断言通过，0 失败、0 跳过。组退出码 1 来自 `TenantManagementPostgres` 夹具 `DisposeAsync` 停止超时，见 `trx/final-migration-pg/run.log:23–35`。本卡 PostgreSQL 后续完成关闭，见 `logs/migration-pg-shutdown.txt`。此次只执行一次最终迁移组。
+
+前端 `glJournalApproval.spec.ts` 6 项通过，Vitest JSON SHA-256 `325d5485efce3637d85ce3540a6b73e70fe45bfa49c701642618121e89332e5a`。首次类型检查的隔离快照缺 SDK 与仓内合同输入。补齐同一提交的配套路径后，`vue-tsc --build --force` 退出码 0，Vitest 通过结果直接复用。首次席位状态输出超出单次回读限额，随后只回读本卡及三席摘要。第一次目录生成的 PostgreSQL 根目录未使用夹具要求的前缀，修正启动脚本后独立生成成功。
+
+动态 HTTP／TLS 方法按预检排除，原因是席位并行，清单见 `trx/preflight-oa/excluded.txt`。用例使用隔离模拟服务与审批数据，未执行真实环境迁移或部署。最终分组计数、退出码及 TRX SHA-256 见 `D:/CP6-test-artifacts/WP11-15/rework-r2-20261207T075811Z/TRX-SHA256.tsv`。
+
+### R2 自查表
+
+| 项 | R2 核对与证据 |
+| --- | --- |
+| A1 | 链页仍在返回前调用 `Subject` 和 `Final`，见 `GlApprovalFactReceiverV1.cs:277–278,307`。最终 GL 组复测 `WP1115_old_revision_is_stale_and_missing_or_revoked_GL_command_returns_same_error` 的读门同体。 |
+| A2 | `GlSourceApplication.Approval.cs:75,235,294` 的范围门和原键恢复沿用原设计，复测 `WP1115_same_outbox_recovers_lost_dispatch_ack_without_second_submit`。 |
+| A3 | 复查 `GlApprovalFactReceiverV1.cs:260–265,275–278,307`，普通结果与链页共用 `Subject`、`Final`。 |
+| A4 | `OwnerPermissionRoutes.cs:115–121,394–397` 及 `WP1115_native_approval_uses_registered_tenant_bound_service_routes` 对照动词与模板，合并两侧均保留。 |
+| B1 | `GlApprovalFactReceiverV1.cs:308–310` 只计算 GL 链页返回值，既有 Owner 仍走各自入口。最终 OA 业务组复测 WMS、PLM 回执。 |
+| B2 | N/A。R2 无请求 DTO、HTTP 路由与状态码改动。 |
+| B3 | N/A。R2 的行为修正限于 GL 链页应用单元。旧回调边界按本报告的旧回调去向表执行。 |
+| C1 | GL 应用单元取闭合绑定 `SubjectKind`。实例、流和前驱仍按 `Guid` 比较，见 `ApprovalReceiptRecoveryV2.cs:170–182` 和 `WP1115_second_gl_receipt_first_recovers_the_chain_and_rejection_in_oa`。 |
+| C2 | `GlApprovalFactReceiverV1.cs:270–274` 的链页输入与 `ApprovalReceiptRecoveryV2.cs:176–183` 的回执解析使用既有规范。 |
+| C3 | `glJournalApproval.spec.ts:43` 的“UUID 按值比较”覆盖大写与花括号。 |
+| D1 | `20261207030000_GlApprovalV1.cs:306–389` 与 `WP1115_forward_preserves_legacy_original_and_derives_GL_only_direct_ACL` 核对原 ACL 直接持有人。 |
+| D2 | 同一迁移用例按版本读者、命令读者分别检查回执读取权限。 |
+| D3 | 同一迁移用例核对 PUBLIC 与纯成员直接授权为零、合法组读取写入以及撤组失权。 |
+| D4 | 同一迁移用例比较前滚前后原凭证。目录生成对照 `catalog-comparison.json` 验证身份依赖基线和增量。 |
+| E1 | `glJournalApproval.ts:92` 与 `glJournalApproval.spec.ts:50` 核对原键、原正文和身份切换。 |
+| E2 | `GlJournalApprovalPanel.vue:97,127,138` 与 `glJournalApproval.spec.ts:105` 核对确认回滚复用原键、结果未确认保留原键。 |
+| E3 | `GlJournalApprovalPanel.vue:69,73,175` 与 `glJournalApproval.spec.ts:125` 核对凭证切换后迟到响应失效。 |
+| E4 | N/A。R2 无草稿入口改动。已交付入口清单及组件按钮证据见本报告原自查 E4。 |
+| E5 | `GlJournalApprovalPanel.vue:54,147` 区分已应用业务拒绝与技术回滚。`glJournalApproval.spec.ts:65,105` 分别覆盖这两类状态。 |
+| E6 | `glJournalApproval.spec.ts:29` 核对两侧同缺、单侧缺、空串、继承以及非有限数。必需字段的缺失处理见本报告前端回执比较表。 |
+| F1 | `GlSourceApplication.Approval.cs:229–296` 的业务应用随外层 GL 事务提交。新测试 `GlJournalApprovalPostgreSqlTests.cs:350–365,379–386` 证实回执恢复调用在 OA 事务外读取 GL，恢复后无 GL 过账腿。 |
+| F2 | `WP1115_actual_OA_reject_receipt_is_applied_without_posting_and_original_is_recoverable` 在 COMMIT 回包丢失后按原键恢复。`WP1108_lost_commit_acknowledgement_recovers_the_same_period_original` 覆盖既有期间恢复。 |
+| F3 | N/A。R2 不写多批次分录或预算，逐腿过账归 WP11-16。 |
+| G1 | 剩余出口表映射 `task-definitions.json:22644,22722,31122,31744,32154`。合并主线后的回执仍保留实际部署、过账和冲销采用出口。 |
+| G2 | `WP1115_second_gl_receipt_first_recovers_the_chain_and_rejection_in_oa` 通过实际 OA Intake、OA 决定、GL 业务应用和 OA TxR，运输用隔离模拟调用真实链页。 |
+
+### R2 最终受影响组与交接
+
+最终候选后端 566 通过、0 失败、0 跳过。各组使用 .NET SDK 10.0.404、PostgreSQL 18.6 和 Node 20.19.0。独立目录生成和设计红态分别计数。
+
+| 验证组 | 通过／失败／跳过 | 进程退出码 | TRX SHA-256 |
+| --- | --- | ---: | --- |
+| GL 审批 | 10／0／0 | 0 | `79adb992252f9f8506eaf206f7e9bb1fd8b59d17cb35de4f8ad8d016f9118e5e` |
+| GL 前滚迁移 | 1／0／0 | 0 | `906307397fb283270b5099ab84a42b03f94e01c11c1237c0490dfbb8381aa36f` |
+| 旧凭证 | 24／0／0 | 0 | `c9a5fabebac38366d5e6efd9735120ffe15c6efe76be9571356787be2f3d8b99` |
+| GL 来源 | 8／0／0 | 0 | `edb2e3b846529f9fe8f00dc62f9cd6d19637e49bfb434ce3d69dd75b8522f50f` |
+| 会计期间与期间门 | 43／0／0 | 0 | `7f71710c79930c3cf24fe9981d01ad572e147fdc832dbc5db1860cfeba4fa25b` |
+| 销售草稿 | 14／0／0 | 0 | `54ecbce81418bd73f4f533b9e8d61284435223cc0a10be8c607efdfa96219c27` |
+| OA 审批协议 | 88／0／0 | 0 | `6e0a4b19a613610fee4fd6540cdb2919e53067c55b6bfb27e1aa9d2608856250` |
+| PLM 审批 | 91／0／0 | 0 | `aeeba94123f5119533bc4bee85801d1806b0418a0c47bea9864daef137f8cffb` |
+| WMS 库位规则和 Tool 投递／应用 | 45／0／0 | 0 | `213a999845de6d7a1c6eedf1b59fc77a0fd076fa46b86ef7412db44b9f7c900d` |
+| Tool 申请、审批和撤回 | 25／0／0 | 0 | `333b1033046f306df3ca2ce728126d205a533055de2d615e33df9176ef5ab40b` |
+| PostgreSQL 迁移 | 16／0／0 | 1 | `84ad10ee2f6f415fc62c6d5670812cb9101fb489367111bff5e9dc9a032de673` |
+| 迁移单元 | 11／0／0 | 0 | `950e376f6ffac829d61fd13f4ffbcad559f61d924440a4a0baa21a6ffae4c6ec` |
+| Core 审查目录 | 5／0／0 | 0 | `ae724bcd7f620ba47ca5bf8c5db8875cbec9ac5410ca4cf23bddd601534c7687` |
+| 权限反射与种子 | 185／0／0 | 0 | `9299409d3f7bc06b207047c736786a9a2e5d9d5012f55294d3fcb979c6f894d8` |
+
+集中审查覆盖相对最新主线的 33 个路径，利用独立复核原件和文件同一性核对延续原 27 项结论，复查 6 个有差异的路径。此次产品修复限于 GL 链页返回值，回归新增隔离模拟服务、准确 Subject 和两版原回执。合并后的销售草稿与 GL 审批分别由 API 及权限用例验证。完整差异、路径核对与凭据筛查证据见执行目录。
+
+隔离编译输出、前端快照及 PostgreSQL 数据于 2026-12-07 09:34:47 UTC 清理。卡内端口全部释放。两个 R2 提交保存在本地 `codex/wp11-15`，DEV-1 仍登记 WP11-15，交总控复核。提交及树对照见执行回执。

@@ -306,7 +306,8 @@ public sealed class GlApprovalFactReceiverV1(CP6Context db, ScopeAuthorizationFe
             var decision = fact.Original().Value;
             await Final(lease, access, fact.Submission, grant, false, ct);
             return new ApprovalReceiptChainPageV2("CHAIN", stream, fact.Instance, decision.Subject.BusinessRevision,
-                decision.Subject.SubjectId, position.Maximum.ToString(CultureInfo.InvariantCulture), items, next, snapshot);
+                ApprovalBusinessProfileV2.For(GlOwner).ApplicationUnit(decision.Subject),
+                position.Maximum.ToString(CultureInfo.InvariantCulture), items, next, snapshot);
         }, ct);
     }
 }
