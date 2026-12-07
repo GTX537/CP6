@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CP6.Core.Services.Sys;
 using CP6.Entity.DTOs;
+using CP6.Entity.DomainModels.Erp;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Erp;
@@ -80,6 +81,8 @@ public partial class OrderService
     {
         RequireFullFields(access);
         await ReadOwner.RequireWholeOrderAsync(access, number, deleted, ct);
+        if (await access.Headers.AnyAsync(order => order.WebOrderNo == number && order.OrderStatus == OrderLifecycleStatus.Draft, ct))
+            return null;
         return await GetByWebOrderNoCoreAsync(number, deleted);
     }
 

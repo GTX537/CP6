@@ -155,9 +155,9 @@ public sealed partial class OrderReadOwnerV1
     }
 
     internal async Task RequireWholeOrderAsync(Access access, string number, bool includeDeleted, CancellationToken ct,
-        Guid? orderId = null)
+        Guid? orderId = null, bool alreadyLocked = false)
     {
-        await LockOrderReadAsync(number, ct);
+        if (!alreadyLocked) await LockOrderReadAsync(number, ct);
         // 只有订单头和全部所需明细均可见时，才允许读取完整订单。
         if (!await access.Headers.AnyAsync(o => o.WebOrderNo == number && (orderId == null || o.Id == orderId), ct))
             throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
