@@ -161,3 +161,94 @@ Core 生成器在迁移到最新的隔离 PostgreSQL 核对 1 项通过。`catal
 未跑，原因是席位并行。`PGT017_budget_native_start_defers_the_connector_and_rolls_back_the_linked_graph` 写死 HTTP 端口 0，已从预检筛选器排除。Core 目录生成器与前端测试是 R1 的条件项，本轮无迁移及前端改动，沿用总控复核通过的原证据。实际监听为 `127.0.0.1:55440` 和 `127.0.0.1:55452`。编译禁用构建服务器，收尾清理本卡编译输出、临时快照及 PostgreSQL 数据目录。保留原 TRX、日志、哈希表及 `closeout.json`，DEV-1 席位端口收尾无监听。
 
 交付前远端 `main` 已推进至 `ab9a5238354987049b4acd0fc6cb22eb9c04abc7`（#1389，WP11-05）。三方预检发现 `IdentityDirectoryCoreCatalogV1.json` 的迁移登记与 `OwnerPermissionRoutes.cs` 的追加位置冲突，`Program.cs` 可自动合并。两卡的信用与预算权限条目互异。按单卡范围由总控整合两组路由并重生成合并后的 Core 目录，本轮测试证据对应固定基线上的 R1 候选。DEV-1 保留任务分支和席位登记供复核。
+
+
+## R2 合并 WP11-05 并重生成 Core 审查目录
+
+Main 线 DEV-1 以 `CP6-EXEC` 接续 `codex/wp11-12`。返工起点 `4b485d6a844dbc7f95a9d79f7deb04f217f6da49`，核实远端 `main` 为 `ab9a5238354987049b4acd0fc6cb22eb9c04abc7`（#1389）。开工复核 WP02-10、WP02-13 及拆分余卡 WP02-13b、WP11-04、WP11-08 均为 DONE。DEV-2 的 WP04-14 与本卡定义的互斥资源无交集。
+
+| 路径 | 合并处理 |
+| --- | --- |
+| `CP6.Tests/OwnerPermissionRoutes.cs` | 追加合并两侧登记，完整保留 `FinBudgetActualReportOwner`、`FinBudgetDraftOwner` 和 `FinCreditOwner`。信用的 `GET /api/fin/credit/v1/policies/effective` 与 `GET /api/fin/credit/v1/bindings/uses` 均保留。 |
+| `CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json` | 合并提交采用主线原件，再用重放两侧迁移得到的生成器输出更新。 |
+| `CP6.WebApi/Program.cs` | 自动合并。核对 `BudgetDraftOwnerV1`、`BudgetReportPermissionSeedV1`、`CreditGlRegistryV1` 和 `CreditPolicyOwnerV1` 均在。 |
+
+合并提交 `bdd5dc0979f61294f852aec02751091659012c8c`，树 `a92dd24611b85cc57796af8ca7867f786fc2e45e`。对两个父树的 51 个变更路径核对对象及文件模式，三处重叠逐文件审阅。其他路径均来自对应父树。既有断言、旧预算入口、期间写门、GL 合同与预算过账控制沿各自父树行为。
+
+### Core 目录差异
+
+| 类型 | 相对固定主线的新增对象 |
+| --- | --- |
+| 迁移记录 | `20261206230000_BudgetDraftV1` |
+| 函数 | `cp6_fin_budget_v1.runtime_tenant()`。`nonOwnerAcl` 为空，PUBLIC 无 EXECUTE。 |
+| 触发器 | `cp6_fin_budget_v1.originals.budget_originals_immutable`，调用 `cp6_main_owner_v1.immutable()`。 |
+| 触发器 | `cp6_fin_budget_v1.revisions.budget_revisions_immutable`，调用 `cp6_main_owner_v1.immutable()`。 |
+
+目录 diff 恰增四条记录，全部逐条等于首轮预算迁移的记录。主线信用迁移及其目录对象保留。生成目录 SHA-256 为 `e5460b9985feb2e5453b1bf41b3e27e67221c966710f15d4be0a745d32c14f38`。生成、主线、R1 及仓内的 `IdentityDirectoryDependenciesV1.json` 字节相等，SHA-256 为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。
+
+### 最终候选验证
+
+证据根目录为 `D:/CP6-test-artifacts/WP11-12/merge-r2-20261207T020528Z`。生成器在新的 PostgreSQL 18.6 夹具上执行，固定监听 `55440`。最终目录守卫清除 `CP6_CORE_REVIEW_OUTPUT`，用独立夹具复核正式嵌入目录。九个最终验证组在输入树 `e0d9d42384a8644332a5e34f7cb4e7e8437369de` 上各执行一次。首轮枚举因脱敏后理论用例的显示名相同而中止，按测试方法核对跨组重叠后重新枚举。正式测试启动前已复核端口和 280 项入选用例。
+
+| 组 | 通过／失败／跳过 | TRX 路径与 SHA-256 |
+| --- | --- | --- |
+| Core 生成器，另计 | 1／0／0 | `trx/generator.trx` · `382e3aa0003cb73051ce95d1fb83dde7eaefd412f7cabe9d3155a0105cae9b35` |
+| 预算草稿、规则及预算路由 | 19／0／0 | `trx/budgetDraft/tests.trx` · `456968946e7efcce7a2eda469d9161a0a5a69ef6b9393dd4579d83c964143a58` |
+| 既有预算组 | 40／0／0 | `trx/budgetExisting/tests.trx` · `640a1fed6e4e90e9364ea9b2fd7a5b6d9f9b3f78c830074c369f6ddd2a032e55` |
+| PGT017 预算 | 36／0／0 | `trx/pgt017Budget/tests.trx` · `2e7b89c093e9c20dca1c8df6cc7ac7d7034112ed75b017c8e562a2f25b943c32` |
+| 信用政策、信用迁移与信用路由 | 11／0／0 | `trx/creditPolicy/tests.trx` · `a5b89f66853e3403d1c24d4de9b07e23f66f700197ce46b644b998778097e432` |
+| Core 守卫 | 5／0／0 | `trx/coreCatalog/tests.trx` · `b55ab4839aba533ecd934a0583b20538a5692d41b85603781fffc25934d7d14a` |
+| 身份目录非动态，首轮原件 | 19／14／0 | `trx/identityDirectory/tests.trx` · `a90ddaca8f60ecf4bebe10004af40ff0bda89c9bbc7345d26b52f91aaff978da` |
+| 迁移回归 | 20／0／0 | `trx/migrations/tests.trx` · `cba4009a96e1f6376f66a41ec3123baf1a7554ebc998809e9e06bb9c54f4fe43` |
+| 六组权限反射 | 32／0／0 | `trx/permissionReflection/tests.trx` · `f6772b3528a0717b9bf32e27b8248bbb8276d0ddefccb0bc3b657111e3e0ea08` |
+| 权限及菜单种子 | 84／0／0 | `trx/permissionSeeds/tests.trx` · `d14094d1872f71afa5605014d5b7b577b33c403f728240566e8bd2d22e0390ad` |
+| 身份目录授权补足 | 6／0／0 | `trx/identityAuthorization/tests.trx` · `8e1249355665123576fbe7a82ce9f70a7c6209f948104b1933df9e64a4228f78` |
+| 身份目录业务函数补足 | 2／0／0 | `trx/identityBusinessFunctions/tests.trx` · `59d30afa1c861aa24cce5676b5ae0aaf6dc6371a41509f09ddfe617d5ed92a07` |
+| 身份目录真实 CLI 安装补足 | 1／0／0 | `trx/identityInstallation/tests.trx` · `fe0e9a47838762ebc81f7ce724ec648ceec95b1fc49ec67fdb666d55a929bb1f` |
+| 普通身份目录补足 | 5／0／0 | `trx/identityOrdinary/tests.trx` · `add119d9e1db34827443433de6c8b84d7c271b64fa40461f85eab85a30192c90` |
+
+有效验证结果为 280 通过、0 未解决失败、0 跳过。权限反射 32 项和权限及菜单种子 84 项均通过。身份目录首轮将多个 xUnit 集合配置到同一个 PostgreSQL 根目录，后四个集合在 `CurrentPermissionConsumptionPostgreSqlTests.cs:79` 的新目录检查被拦截，14 项未进入测试方法。保留该批次 19 通过、14 夹具失败的 TRX。只对未进入测试方法的 14 项重新预检，四个集合各使用新的独立目录，6＋2＋1＋5 项全部通过。原 19 项及其他通过用例均未重跑。失败发生在本轮夹具启动，固定主线无须同名对照。
+
+TRX 清单 SHA-256 为 `98c338286d4d3d280cfb9fea27697d6351170db936dcb0a6a54b6678daf836ff`。后端验证从 2026-12-07 02:14:53 UTC 至 02:29:20 UTC。前端 `vue-tsc --build --force` 退出 0。类型检查使用合并后的前端输入，后续更新文件为 Core 目录资源和本报告。前端组件行为复用原验证的两份 Vitest 共 9 项成功记录，源文件与前端依赖锁定文件均已比对。
+
+未跑，原因是席位并行。`PGT017_budget_native_start_defers_the_connector_and_rolls_back_the_linked_graph` 使用端口 0。`IdentityDirectoryConfiguredHttpMatrixTests`、`IdentityDirectoryConfiguredHttpPostgresTests` 和 `IdentityDirectoryHttpPostgresTests` 使用动态 HTTP 端口。`WP1105_actual_credit_http_reads_closed_policy_wire_and_hides_original_use_after_permission_change` 断言 HTTP 端口为 55474–55479，超出 DEV-1 分配。信用真实 HTTP 的主线证据见 [WP11-05 交付报告](../WP11-05/DELIVERY.md#最终验证与交付)。全量、SQL Server／SQLite 预算组及非预算调价慢用例在本轮范围外。
+
+PostgreSQL 实际监听 `127.0.0.1:55440`，PGT017 HTTP 实际监听 `127.0.0.1:55452`。运行日志、TRX、监听原件、预检名单与目录差异均保存在本轮证据根。隔离环境使用测试夹具和模拟业务原件。
+
+### 原卡验收及剩余出口
+
+预算头 CAS、批准源快照不变和目标变化使预览失效，见本轮预算草稿组。未知维度、同桶重复、固定导入被动解析和封闭确认由同组规则、反射及隔离 PostgreSQL 用例复核。Vue 差异确认沿用首轮组件证据。本轮原 AC 映射及归属参见上文「原 AC 与剩余出口」。WP11-13 接审批冻结、激活和过账控制，WP11-17 与 WP11-48 接真实 GL 历史及比较，WP14-06、WP14-08、WP14-09 分别接真实闭环、撤权恢复及旧写者切换。实际环境采用保持原卡登记状态。
+
+### R2 自查表 A–G
+
+| 自查项 | 证据 |
+| --- | --- |
+| A1 | `BudgetDraftPostgreSqlTests.cs:150`、`:283` 的 `WP1112_revoked_or_cross_scope_and_missing_reads_return_identical_errors` 与 `WP1112_prior_actual_requires_report_on_capture_mapping_attach_and_recovery` 覆盖缺失、越界及缺权／撤权的同体拒绝和零写入。 |
+| A2 | `BudgetDraftPostgreSqlTests.cs:159` 比较原键未命中与命中不可读的渲染字节，`:283` 覆盖实际原件恢复及动作撤销。 |
+| A3 | `BudgetDraftOwnerV1.cs:252`、`:260` 共用版本披露检查，`BudgetDraftOwnerV1.Actual.cs:138` 是实际原件共同读门。证据为上述两个预算 PostgreSQL 用例。 |
+| A4 | `OwnerPermissionRoutes.cs:378` 起按动词与模板保留两个预算集合和 `FinCreditOwner`。`BudgetDraftPermissionAttributeTests.cs:14`、`CreditPolicyPermissionAttributeTests.cs:9` 及六组反射核对登记。 |
+| B1 | `BudgetDraftControllerV1.cs:15` 使用专业入口。相对固定主线的 `BudgetController.cs`、`BudgetService.cs`、`BudgetGuard.cs`、`JournalEntryService.cs` 对象相同，旧预算组与 PGT017 预算组核对旧调用。 |
+| B2 | 旧控制器及 DTO 对象相同，旧 PGT017 确认用例核对原入口。专业确认的封闭 DTO 由 `BudgetDraftPermissionAttributeTests.cs:34` 及首轮复核探针核对。 |
+| B3 | N/A，本轮范围是合并登记及生成目录，父树逐文件比较未发现旧入口行为改动。 |
+| C1 | `budgetDraftRecovery.ts:32` 通过 `glUuid` 规范化 UUID。首轮 `BudgetEditView.draft.spec.ts:30` 覆盖原命令、预览和版本按值匹配，文件对象已比对。 |
+| C2 | `BudgetDraftControllerV1.cs:21` 沿用现有 JSON 转换与严格 DTO。`BudgetDraftPermissionAttributeTests.cs:34` 核对确认入口合同，原兼容入口对象与固定主线相同。 |
+| C3 | 首轮 `BudgetEditView.draft.spec.ts:30` 覆盖大小写变体，沿用总控复核的同一前端源码与 Vitest 成功证据。 |
+| D1 | `20261206230000_BudgetDraftV1.cs:68` 用 `aclexplode` 处理直接 ACL。`BudgetDraftMigrationPostgreSqlTests.cs:15` 验证 ACL 派生，生成目录的预算函数 `nonOwnerAcl` 为空。 |
+| D2 | `BudgetDraftMigrationPostgreSqlTests.cs:59` 核对仅版本读权不可读 `originals`，缺 schema USAGE 不取得权限。 |
+| D3 | `BudgetDraftMigrationPostgreSqlTests.cs:49`、`:76` 验证 PUBLIC 和纯成员直接授权为零、合法成员操作与撤组失权。 |
+| D4 | `BudgetDraftMigrationPostgreSqlTests.cs:46`、`:79` 验证前滚前后四份历史原件摘要。最新迁移的 Core 目录另经生成器及无生成参数的守卫核对。 |
+| E1 | `budgetDraftRecovery.ts:73`、`:84` 绑定原键、原文和 `identityStamp`。复用 `BudgetEditView.draft.spec.ts:76` 的换身份用例。 |
+| E2 | `budgetDraftRecovery.ts:107`、`:114` 处理确认回滚的重试和改稿换键。复用 `BudgetEditView.draft.spec.ts:59` 的原体和原键用例。 |
+| E3 | `BudgetDraftPanel.vue:214`、`:374` 校验当前请求票据、身份与账套。复用 `BudgetDraftPanel.spec.ts:108` 的撤权后迟到响应场景。 |
+| E4 | `BudgetDraftPanel.vue:445`、`:451` 统一使被替换的键失效。入口清单见原自查 E4，复用 `BudgetDraftPanel.spec.ts:123` 的导入方式、受控文件及版本三条组件路径。 |
+| E5 | `budgetDraftMessages.ts:53` 映射 `TECHNICAL_RETRY`，`BudgetEditView.draft.spec.ts:59` 区分确认回滚与保留未知原体。复用首轮证据。 |
+| E6 | `budgetDraftRecovery.ts:27` 用 `Object.hasOwn` 校验必需字段，原回执表逐项列出缺字段处理。复用 `BudgetEditView.draft.spec.ts:38` 的两侧同缺、单侧缺失与非有限数字验证。 |
+| F1 | `BudgetDraftControllerV1.cs:198` 采用 `IamAdministrationV1.cs:67` 的外层事务，`BudgetDraftPostgreSqlTests.cs:63` 的 `WP1112_failed_attach_rolls_back_new_version_and_root_counter_then_retry_can_create_next_version` 核对零残留。 |
+| F2 | `BudgetDraftPostgreSqlTests.cs:100` 注入 COMMIT 回包丢失并按原键恢复。`BudgetDraftControllerV1.cs:198` 继续经 `IamAdministrationV1.cs:54` 处理 40001 整笔重试，双连接用例见 `BudgetDraftPostgreSqlTests.cs:30`。 |
+| F3 | `BudgetDraftPostgreSqlTests.cs:481` 的 `WP1112_second_center_batch_failure_rolls_back_the_entire_import` 验证第二批失败整笔回滚，原键重试产出 65 行。 |
+| G1 | `DELIVERY.md:36` 映射原 AC。复查直接依赖位于 `task-definitions.json:22406`、`:31119`、`:31741`、`:32151`，分别为 WP11-13、WP14-06、WP14-08、WP14-09。 |
+| G2 | `BudgetDraftControllerV1.cs:16` 为预算合同消费者。`DELIVERY.md:27` 起列出 FM、期间、FILE 和 GL 模拟范围，历史发布及真实采用留在原依赖边。 |
+
+### 分支、席位与收尾
+
+R2 追加提交只更新 Core 审查目录和本报告。任务分支留在本地，远端同名分支仍为 `ac1012b2a3f2796e8daa063faf448af0472343a5`。工作区保留给总控复核，DEV-1 继续登记 `CP6:WP11-12`。本轮编译全部禁用构建服务器，收尾 `dotnet build-server shutdown` 退出 0。已清理本轮编译输出、临时目录和隔离 PostgreSQL 数据，收尾检查 DEV-1 分配端口无监听。
