@@ -1,11 +1,11 @@
 # WP04-19 订单剩余份额后继组启用协议交付
 
-Main／DEV-1，Owner `CP6-EXEC`，`codex/wp04-19`。交付为 `ord-schedule-successor-adoption/1` 设计合同和本报告。卡级设计结论待总控独立复核。原目标 `ERP-ORD-01` 继续开放，原运行验收为 `NOT_RUN`。
+Main／DEV-1，Owner `CP6-EXEC`，`codex/wp04-19`。交付为 `ord-schedule-successor-adoption/1` 设计合同和本报告。总控对 R1 增量直接复核为 `PASS`；同 PR 台账登记待合并及远端包含关系核对后生效。原目标 `ERP-ORD-01` 继续开放，原运行验收为 `NOT_RUN`。
 
 ## 开工与基线
 
 - `origin` 为 `GTX537/CP6`。开工查询的远端 `main`、本地 `origin/main` 和接收时的 DEV-1 detached HEAD 均为 `6d1f7c4cc575d6558f9979638006ec75add19db6`（#1393）。工作区干净，远端无 `codex/wp04-19`，按分支和卡标题分别核对无同卡 PR。席位入口于 2026-12-07 10:23:12 UTC 登记 `CP6:WP04-19`。只读开工核对自 10:20:47 UTC 起，派工停模型上限为 2 小时。
-- WP02-10、WP04-32 为直接前置。定义中的递归边是 WP04-32 → WP02-13，WP02-13 → WP02-10。WP02-13 原号和完整余卡 WP02-13b 均为 `DONE`。按台账事实使用该方向完成复核。 `roadmap.json:203009,204187,204575–204600,218098–218113`、`task-definitions.json:6497–6503,7597–7602`。
+- WP02-10、WP04-32 为直接前置。台账登记时复核完整递归依赖：WP04-32 的直接前置还有 WP02-10、WP02-13、WP02-22、WP04-02；WP02-13 的完整余卡 WP02-13b 也须完成。递归前置及余卡共 17 项，均为 `DONE`，清单见下方「有效时间与台账生效」。S01／S02 历史前置按台账依赖读取，WP 定义按 `task-definitions.json` 读取。原报告仅列出部分递归边，现予补全。 `task-definitions.json:6497–6503,7597–7602`。
 - 本卡唯一互斥资源 `Main:erp-ord-owner`。派工并行 WP10-49 的 WMS 互斥资源和文件与本卡无重叠。只使用已登记的 DEV-1。端口池 55440–55464，设计检查 N/A，实际监听为零。 `task-definitions.json:6531–6533,21181–21205`。
 
 ## 原范围、验收和原 AC
@@ -107,3 +107,16 @@ Main／DEV-1，Owner `CP6-EXEC`，`codex/wp04-19`。交付为 `ord-schedule-succ
 | G05 责任归属 | 合同 `:149–150` 逐字引用 WP14-09 测试副本演练范围，实际发布部署采用需独立授权。检索 `task-definitions.json` 的 `scope`，核对 WP02-27／28／29 的包与候选交接、WP12-20b 的 OA 通知投递切换、WP14-09 的副本演练及 WP14-10 的本地验收／候选交接，均未覆盖本协议实际发布部署采用。该出口为「无责任卡，须总控／用户另行授权立卡」。 [定义:1922–1924、1968–1970、2018–2020](../../task-definitions.json#L1922)、[定义:28675–28684](../../task-definitions.json#L28675)、[定义:32248–32254](../../task-definitions.json#L32248)、[定义:32306–32312](../../task-definitions.json#L32306)、[PostgreSQL 基线:7–9](../../08-postgresql-baseline.md#L7) |
 
 R1 的差异检查、静态工作流检查、本地链接检查及席位复核证据位于 `D:/CP6-test-artifacts/WP04-19/` 的 `R1-*` 记录。运行验收仅保留设计探针。DEV-1 用于保存本地返工提交，待总控复核。
+
+## 同 PR 复核与生效
+
+- 首轮总控独立复核 `FAIL`：C04 锁序与主线不一致、原组查询缺少已披露组的摘要冲突分支、G05 将实际发布部署采用错误归属 WP14-09。原件 `D:/CP6-test-artifacts/WP04-19/coord-verify-20261207T104534Z/RECEIPT.md`。
+- R1 按两路主线锁序修订并保留可能等待环为 G03 `UNPROVEN`；原组查询明确 404／409／原结果三分支；G05 拆为 WP14-09 的独占测试副本演练和需独立授权的实际发布部署采用。实际发布部署采用无责任卡，须总控／用户另行授权立卡。返工依据 `D:/CP6-test-artifacts/WP04-19/WP04-19-REWORK-R1-CARD-20261207.md`，执行原件 `D:/CP6-test-artifacts/WP04-19/rework-r1-dispatch-20261207/codex-last.txt`。
+- 总控直接复核 R1 增量 diff 后判 `PASS`，裁定来源 `D:/CP6-test-artifacts/WP04-19/WP04-19-LEDGER-CARD-20261207.md`。首轮 47 个本地链接和 R1 84 个本地链接均 0 错误；各轮文档差异和静态工作流检查通过，R1 原件为 `D:/CP6-test-artifacts/WP04-19/R1-diff-check.txt`、`R1-workflows-exit.txt`、`R1-docs-links.txt`。这只证明设计卡文档与复核，不代表产品运行通过。
+- 同一 [Draft PR #1394](https://github.com/GTX537/CP6/pull/1394) 的候选为 `6c3950284a0b440b98a4ca41b74bffb0f2def04d`。台账的 `remote_main_sha` 字段暂存该待核候选祖先，不是已核实的远端 main 合并 SHA。仅在 PR 合并受保护 main 且总控确认远端同时包含候选和台账提交后，卡级 DONE 登记才生效。目标未关闭，原 AC 运行 `NOT_RUN`，G01–G05 均 `UNPROVEN`。
+
+## 有效时间与台账生效
+
+- 首轮 `launch.ps1` 最后写入 UTC `2026-12-07T10:20:22.7394707Z` 至 `run.done` 内容完成 UTC `2026-12-07T10:44:18.7538003Z`，计 `1436.0143296` 秒；R1 对应 `2026-12-07T10:53:25.8810625Z` 至 `2026-12-07T11:02:43.6511804Z`，计 `557.7701179` 秒。原件分别位于 `D:/CP6-test-artifacts/WP04-19/dispatch-20261207/` 与 `D:/CP6-test-artifacts/WP04-19/rework-r1-dispatch-20261207/`。
+- 合计 `1993.7844475` 秒，台账按毫秒记 `1993.784` 秒，低于 M 卡 `14400` 秒预算和 `21600` 秒强制拆分线，不使用缓冲；不计轮间等待、总控复核与台账登记时间。
+- 严格前置全集：S01-01、S01-02、S01-09、S02-00、WP02-01、WP02-02、WP02-03、WP02-07、WP02-10、WP02-13、WP02-13b、WP02-22、WP04-01、WP04-02、WP04-32、WP11-01、WP11-65；均为 `DONE`。递归边及状态原件 `D:/CP6-test-artifacts/WP04-19/ledger-exec-20261207/strict-prerequisites.json`。
