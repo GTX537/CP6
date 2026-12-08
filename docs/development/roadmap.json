@@ -22087,7 +22087,7 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-39",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-CFG-001",
               "AC-CFG-002",
@@ -22137,7 +22137,7 @@
               "AC-PLM-PG05-X001",
               "AC-PLM-PG05-X002"
             ],
-            "gap": "由配置 Owner 核对工程与经营原件、场所映射、成员与版本差异、选项和受限替代。WP05-10 已复验六条配置身份原 AC 的下游采用部分，完整配置解析由 WP05-39 接续。"
+            "gap": "WP05-39 已交付配置替代规则目录、方向性与有界解析，解析只采用同一已提交切点的上游事实；卡级用例与复核（首轮 FAIL → R1 → 总控接手 PASS_WITH_NITS）见 docs/development/evidence/WP05-39/DELIVERY.md。上述 source_cases 在正式工单与实际生产快照下的目标级采用复测由 WP08-03 接续，涵盖正式工单固定四方引用、同名异物料反例、完整技术包、实际生产快照及真实双厂映射联验；受限替代子集采用与继任义务选择（如 AC-CFG-011、AC-CFG-016）由 WP05-40 接续，ECN 发布适用范围及实际生效／撤回（如 AC-PLM-PG03-A021／A022）由 WP05-27 接续。本条以 WP08-03 为单一责任卡，逐项去向以 docs/development/evidence/WP05-39/AC.md 为准；其他跨域部分由 gaps[1]–[4] 承担。"
           },
           {
             "owner_task_id": "WP05-21",
@@ -23388,7 +23388,7 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-39",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-CFG-001",
               "AC-CFG-002",
@@ -23434,7 +23434,7 @@
               "AC-PLM-LR02-039",
               "AC-PLM-LR02-040"
             ],
-            "gap": "由配置 Owner 核对工程与经营原件、场所映射、成员与版本差异、选项和受限替代。WP05-10 已复验六条配置身份原 AC 的下游采用部分，完整配置解析由 WP05-39 接续。"
+            "gap": "WP05-39 已交付配置替代规则目录、方向性与有界解析，解析只采用同一已提交切点的上游事实；卡级用例与复核（首轮 FAIL → R1 → 总控接手 PASS_WITH_NITS）见 docs/development/evidence/WP05-39/DELIVERY.md。上述 source_cases 在正式工单与实际生产快照下的目标级采用复测由 WP08-03 接续，涵盖正式工单固定四方引用、同名异物料反例、完整技术包、实际生产快照及真实双厂映射联验；受限替代子集采用与继任义务选择（如 AC-CFG-011、AC-CFG-016）由 WP05-40 接续，ECN 发布适用范围及实际生效／撤回（如 AC-PLM-PG03-A021／A022）由 WP05-27 接续。本条以 WP08-03 为单一责任卡，逐项去向以 docs/development/evidence/WP05-39/AC.md 为准；其他跨域部分由 gaps[1]–[4] 承担。"
           },
           {
             "owner_task_id": "WP05-21",
