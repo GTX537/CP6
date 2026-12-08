@@ -41,6 +41,7 @@ public partial class WorkCenterService
                 row = await _db.WorkCenters.SingleAsync(x => x.Id == id, ct);
                 if (row.WgCd != dto.WgCd) throw Error("OBJECT_IDENTITY_CONFLICT", 409);
                 Version(dto.RowVersion, row.RowVersion);
+                await ResourceGateStoreV1.RequireLegacyWriterAsync(_db, "WORK_CENTER", id, ct);
                 row.Modifier = a.Actor; row.ModifyDate = DateTime.Now;
             }
             else
@@ -63,6 +64,7 @@ public partial class WorkCenterService
         {
             await a.RequireWorkCenter(id, ct);
             var row = await _db.WorkCenters.SingleAsync(x => x.Id == id, ct); Version(expected, row.RowVersion);
+            await ResourceGateStoreV1.RequireLegacyWriterAsync(_db, "WORK_CENTER", id, ct);
             row.IsDeleted = true; row.Modifier = a.Actor; row.ModifyDate = DateTime.Now;
             await _db.SaveChangesAsync(ct); a.AtCommit(t => a.RequireWorkCenter(id, t, true)); return true;
         });

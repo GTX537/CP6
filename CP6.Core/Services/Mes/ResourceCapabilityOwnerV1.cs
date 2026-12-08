@@ -108,6 +108,15 @@ public sealed class ResourceCapabilityOwnerV1(CP6Context db, OperationsOwnerV1 o
         return value with { Missing = value.IsCurrent ? sources.Missing : ["RESOURCE_CAPABILITY_CHANGED", ..sources.Missing] };
     }
     public Task<ResourceSourceResultV1> SaveAsync(string kind, ResourceCapabilityCommandV1 input, CancellationToken ct = default)
+        => SaveCoreAsync(kind, input, null, Guid.Empty, Guid.Empty, null, ct);
+
+    public Task<ResourceSourceResultV1> SaveGuardedAsync(string kind, ResourceCatalogueChangeV1<ResourceCapabilityCommandV1> request,
+        ResourceWriteGateV1 gate, string? condition, CancellationToken ct = default)
+        => ResourceWriteGateV1.RetryAsync(
+            () => SaveCoreAsync(kind, request.Command, gate, request.ScopeId, request.PreflightId, condition, ct), ct);
+
+    private Task<ResourceSourceResultV1> SaveCoreAsync(string kind, ResourceCapabilityCommandV1 input, ResourceWriteGateV1? gate,
+        Guid scopeId, Guid preflightId, string? condition, CancellationToken ct)
     {
         if (input == null || input.OperationId == Guid.Empty) throw Error("RESOURCE_CAPABILITY_COMMAND_INVALID", 400);
         var frozen = OperationsOwnerV1.Freeze(input); Validate(kind, frozen.Body); Text(frozen.Reason, 2000);
@@ -117,8 +126,13 @@ public sealed class ResourceCapabilityOwnerV1(CP6Context db, OperationsOwnerV1 o
         return Authority.ExecuteAsync(Resource(kind), "capability-edit", true, async (a, t) =>
         {
             var store = new ResourceCapabilityStoreV1(db); await store.Fence(true, t);
-            if (original != null) return await Disclose(a, store, kind, frozen.OperationId, original, bytes, t);
+            if (original != null)
+                return gate is null ? await Disclose(a, store, kind, frozen.OperationId, original, bytes, t)
+                    : await gate.RecoverCatalogueAsync(a, kind, frozen.Body.Source.Id, original, bytes,
+                        () => Disclose(a, store, kind, frozen.OperationId, original, null, t), t);
             await a.RequireResourceSource(db, kind, frozen.Body.Source.Id, t);
+            if (gate is null) await ResourceGateStoreV1.RequireLegacyWriterAsync(db, kind, frozen.Body.Source.Id, t);
+            else await gate.RequireCatalogueChangeAsync(a, kind, frozen.Body.Source.Id, "capability-edit", scopeId, preflightId, frozen, condition, t);
             a.AtCommit(last => a.RequireResourceSource(db, kind, frozen.Body.Source.Id, last));
             var sources = await Sources(a, frozen.Body, true, t);
             var value = await store.Append(kind, frozen, a.ActorId, sources.Resource, sources.Units, sources.Time, null, t);
@@ -145,6 +159,15 @@ public sealed class ResourceCapabilityOwnerV1(CP6Context db, OperationsOwnerV1 o
     }
 
     public Task<ResourceSourceResultV1> ApproveAsync(string kind, ResourceCapabilityApprovalCommandV1 input, CancellationToken ct = default)
+        => ApproveCoreAsync(kind, input, null, Guid.Empty, Guid.Empty, null, ct);
+
+    public Task<ResourceSourceResultV1> ApproveGuardedAsync(string kind, ResourceCatalogueChangeV1<ResourceCapabilityApprovalCommandV1> request,
+        ResourceWriteGateV1 gate, string? condition, CancellationToken ct = default)
+        => ResourceWriteGateV1.RetryAsync(
+            () => ApproveCoreAsync(kind, request.Command, gate, request.ScopeId, request.PreflightId, condition, ct), ct);
+
+    private Task<ResourceSourceResultV1> ApproveCoreAsync(string kind, ResourceCapabilityApprovalCommandV1 input,
+        ResourceWriteGateV1? gate, Guid scopeId, Guid preflightId, string? condition, CancellationToken ct)
     {
         if (input == null || input.OperationId == Guid.Empty || kind != "MACHINE")
             throw Error("RESOURCE_CAPABILITY_APPROVAL_INVALID", 400);
@@ -159,9 +182,14 @@ public sealed class ResourceCapabilityOwnerV1(CP6Context db, OperationsOwnerV1 o
         {
             var store = new ResourceCapabilityStoreV1(db);
             await store.Fence(true, token);
-            if (original != null) return await Disclose(access, store, kind, frozen.OperationId, original, bytes, token);
+            if (original != null)
+                return gate is null ? await Disclose(access, store, kind, frozen.OperationId, original, bytes, token)
+                    : await gate.RecoverCatalogueAsync(access, kind, frozen.Declaration.Id, original, bytes,
+                        () => Disclose(access, store, kind, frozen.OperationId, original, null, token), token);
             var id = frozen.Declaration.Id;
             await access.RequireResourceSource(db, kind, id, token);
+            if (gate is null) await ResourceGateStoreV1.RequireLegacyWriterAsync(db, kind, id, token);
+            else await gate.RequireCatalogueChangeAsync(access, kind, id, "capability-approve", scopeId, preflightId, frozen, condition, token);
             access.AtCommit(last => access.RequireResourceSource(db, kind, id, last));
             var declaration = await store.Read(kind, id, null, token);
             if (declaration.Reference != frozen.Declaration) throw Error("RESOURCE_CAPABILITY_CHANGED", 412);

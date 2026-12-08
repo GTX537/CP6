@@ -84,28 +84,8 @@ public sealed class ResourceSourceOwnerV1(CP6Context db, OperationsOwnerV1 owner
             var before = await store.Read(a, kind, frozen.Expected.Id, null, token);
             if (before.Reference != frozen.Expected) throw Error("RESOURCE_SOURCE_CHANGED", 412);
             if (before.Source.GetProperty("control").GetProperty("isDeleted").GetBoolean()) throw Error("RESOURCE_SOURCE_DELETED");
-            if (kind == "MACHINE")
-            {
-                var row = await db.Machines.SingleAsync(r => r.Id == frozen.Expected.Id, token);
-                foreach (var patch in frozen.Patches) switch (patch.Field)
-                {
-                    case "name": row.MachineName = patch.Value!; break;
-                    case "manufacturer": row.Manufacturer = patch.Value; break;
-                    case "model": row.Model = patch.Value; break;
-                    case "remarks": row.Remarks = patch.Value; break;
-                    case "installDate": row.InstallDate = Date(patch.Value); break;
-                    case "lastMaintenanceDate": row.LastMaintenanceDate = Date(patch.Value); break;
-                    case "nextMaintenanceDate": row.NextMaintenanceDate = Date(patch.Value); break;
-                }
-                if (db.ChangeTracker.HasChanges()) { row.Modifier = a.Actor; row.ModifyDate = DateTime.Now; }
-            }
-            else
-            {
-                var row = await db.WorkCenters.SingleAsync(r => r.Id == frozen.Expected.Id, token);
-                row.WgName = frozen.Patches.Single().Value;
-                if (db.ChangeTracker.HasChanges()) { row.Modifier = a.Actor; row.ModifyDate = DateTime.Now; }
-            }
-            await db.SaveChangesAsync(token);
+            await ResourceGateStoreV1.RequireLegacyWriterAsync(db, kind, frozen.Expected.Id, token);
+            await ApplyMasterPatchAsync(db, a, kind, frozen, token);
             var saved = await store.Read(a, kind, frozen.Expected.Id, null, token);
             var result = new ResourceSourceResultV1(frozen.OperationId, kind, saved.Reference.Id, saved.Reference.Version,
                 saved.Reference.Digest, saved.Reference != before.Reference);
@@ -116,6 +96,34 @@ public sealed class ResourceSourceOwnerV1(CP6Context db, OperationsOwnerV1 owner
             return result;
         }, ct, actionAtFence: async token =>
         { original = await journal.Read(JournalOwner(kind), frozen.OperationId, token); return original == null ? "edit" : "query"; });
+    }
+
+    internal static async Task ApplyMasterPatchAsync(CP6Context context, OperationsAccessV1 access, string kind,
+        ResourceSourceCommandV1 command, CancellationToken ct)
+    {
+        Validate(kind, command);
+        if (kind == "MACHINE")
+        {
+            var row = await context.Machines.SingleAsync(r => r.Id == command.Expected.Id, ct);
+            foreach (var patch in command.Patches) switch (patch.Field)
+            {
+                case "name": row.MachineName = patch.Value!; break;
+                case "manufacturer": row.Manufacturer = patch.Value; break;
+                case "model": row.Model = patch.Value; break;
+                case "remarks": row.Remarks = patch.Value; break;
+                case "installDate": row.InstallDate = Date(patch.Value); break;
+                case "lastMaintenanceDate": row.LastMaintenanceDate = Date(patch.Value); break;
+                case "nextMaintenanceDate": row.NextMaintenanceDate = Date(patch.Value); break;
+            }
+            if (context.ChangeTracker.HasChanges()) { row.Modifier = access.Actor; row.ModifyDate = DateTime.Now; }
+        }
+        else
+        {
+            var row = await context.WorkCenters.SingleAsync(r => r.Id == command.Expected.Id, ct);
+            row.WgName = command.Patches.Single().Value;
+            if (context.ChangeTracker.HasChanges()) { row.Modifier = access.Actor; row.ModifyDate = DateTime.Now; }
+        }
+        await context.SaveChangesAsync(ct);
     }
     private async Task<ResourceSourceResultV1> Disclose(OperationsAccessV1 a, ResourceSourceStoreV1 store, string kind, Guid id,
         MainOwnerOperationJournalV1.Original original, byte[]? input, CancellationToken ct)
