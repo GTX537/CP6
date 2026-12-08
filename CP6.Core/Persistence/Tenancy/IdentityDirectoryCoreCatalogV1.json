@@ -186,6 +186,7 @@
     {"name":"configuration_rule_immutable","type":58,"table":"versions","schema":"cp6_configuration_rule_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_configuration_rule_v1","definitionSha256":"5ca07094014f63a9fcd10685f8ccb59acf42c998bbecd3aebb7da34cfdd8a050","functionArguments":""},
     {"name":"configuration_rule_original_validate","type":7,"table":"versions","schema":"cp6_configuration_rule_v1","enabled":"O","argumentsHex":"","functionName":"validate_original","argumentCount":0,"functionSchema":"cp6_configuration_rule_v1","definitionSha256":"ee31e65df10a99b46c173c67a389d44de089fcbc7e5288db43948cb9c807e9a1","functionArguments":""},
     {"name":"zz_engineering_baseline_source","type":62,"table":"versions","schema":"cp6_configuration_rule_v1","enabled":"O","argumentsHex":"636f6e66696775726174696f6e00","functionName":"source_before_write","argumentCount":1,"functionSchema":"cp6_engineering_baseline_v1","definitionSha256":"16cf93d076e585b9bfb00ce26ec6e859906cfb318cb7e419da358d2f943901bf","functionArguments":""},
+    {"name":"catalogue_immutable","type":58,"table":"catalogues","schema":"cp6_configuration_substitution_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"7d6045135180c2217cfbe4b628e3411b1f8e431815639176ba6e07c5be2b5798","functionArguments":""},
     {"name":"contact_export_access_revision","type":19,"table":"access","schema":"cp6_contact_history_export_v11","enabled":"O","argumentsHex":"","functionName":"advance_access_revision","argumentCount":0,"functionSchema":"cp6_contact_history_export_v11","definitionSha256":"dd7e44098fa7b49adef4f0cb3966941deb9ab205993b4bdc745c3de54c070692","functionArguments":""},
     {"name":"contact_export_payload_immutable","type":19,"table":"payloads","schema":"cp6_contact_history_export_v11","enabled":"O","argumentsHex":"","functionName":"reject_payload_update","argumentCount":0,"functionSchema":"cp6_contact_history_export_v11","definitionSha256":"fec789ffa7079633df23ce3ce27c5c705b660faa8a1a385071314c16f83f7144","functionArguments":""},
     {"name":"document_availability_immutable","type":58,"table":"availability","schema":"cp6_controlled_document_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"664e416398666ced6d0bb22d37406125f5c7ea6405aff4d54ce32c5fd6328452","functionArguments":""},
@@ -3497,6 +3498,7 @@
     "20261207030000_GlApprovalV1",
     "20261207071000_CreditExposureDirectoryV1",
     "20261207100000_WmsSpaceTargetDefinitionsV1",
-    "20261207120000_StockCommittedExecutionsV1"
+    "20261207120000_StockCommittedExecutionsV1",
+    "20261208021500_ConfigurationSubstitutionsV1"
   ]
 }
