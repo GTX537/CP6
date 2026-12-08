@@ -96,6 +96,24 @@ public static class PurPermissionSeed
         if (db.ChangeTracker.HasChanges()) db.SaveChanges();
     }
 
+    // 新收货目录动作须由授权管理员分配，不从旧收货动作继承。
+    public static void EnsureGoodsReceiptProviderActions(CP6Context db)
+    {
+        (string Code, string Name)[] definitions = [("query", "查看到货与收货原件"), ("scope.void", "应用正式收货范围更正")];
+        var menus = db.Sys_Menus.IgnoreQueryFilters().AsNoTracking().Where(m => m.MenuKey == "pur-gr")
+            .Select(m => m.MenuId).Distinct().ToArray();
+        foreach (var tenant in db.Sys_Tenants.Select(t => t.Id).ToArray())
+        foreach (var menu in menus)
+        {
+            var existing = db.Sys_MenuActions.IgnoreQueryFilters().Where(a => a.TenantId == tenant && a.MenuId == menu)
+                .Select(a => a.ActionCode).ToHashSet();
+            foreach (var (code, name) in definitions)
+                if (!existing.Contains(code))
+                    db.Sys_MenuActions.Add(new() { TenantId = tenant, MenuId = menu, ActionCode = code, ActionName = name });
+        }
+        if (db.ChangeTracker.HasChanges()) db.SaveChanges();
+    }
+
     /// <summary>
     /// 逐租户幂等播种 Pur 全部权限点 + 授管理员（RoleId=1）。
     /// 须在 Pur 菜单插入 + 705/706/707 MenuKey 显式赋值之后调用（锚定菜单行须先在）。

@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-39 配置替代规则、方向性与有界解析](../development/evidence/WP05-39/DELIVERY.md)（DONE），核对时间 `2026-12-08T09:10:08.853447+00:00`。
+- [WP07-06 采购到货源、GR商业根与收货授权提供者](../development/evidence/WP07-06/DELIVERY.md)（DONE），核对时间 `2026-12-08T10:00:09.288142+00:00`。
 
 ### 已关闭目标
 

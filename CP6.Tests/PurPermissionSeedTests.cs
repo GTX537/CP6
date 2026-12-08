@@ -75,6 +75,25 @@ public class PurPermissionSeedTests
     }
 
     [Fact]
+    public void GoodsReceiptProvider_actions_are_idempotent_without_inheriting_old_roles()
+    {
+        using var db = NewDb();
+        SeedTenantsAndMenus(db);
+        PurPermissionSeed.EnsureSeeded(db);
+        PurPermissionSeed.EnsureGoodsReceiptProviderActions(db);
+        PurPermissionSeed.EnsureGoodsReceiptProviderActions(db);
+        foreach (var tenant in new[] { TenantA, TenantB })
+        {
+            var registered = db.Sys_MenuActions.IgnoreQueryFilters().Where(x => x.TenantId == tenant && x.MenuId == 703)
+                .Select(x => x.ActionCode).OrderBy(x => x).ToArray();
+            var granted = db.Sys_RoleActions.IgnoreQueryFilters().Where(x => x.TenantId == tenant && x.MenuId == 703)
+                .Select(x => x.ActionCode).OrderBy(x => x).ToArray();
+            Assert.Equal(new[] { "add", "qc", "query", "scope.void" }, registered);
+            Assert.Equal(new[] { "add", "qc" }, granted);
+        }
+    }
+
+    [Fact]
     public void EnsureSeeded_SeedsExactly24TuplesPerTenant_ForBothMenuAndRoleAction()
     {
         using var db = NewDb();

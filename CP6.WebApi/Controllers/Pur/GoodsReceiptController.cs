@@ -12,7 +12,7 @@ namespace CP6.WebApi.Controllers.Pur;
 [ApiController]
 [Route("api/pur/gr")]
 [Authorize]
-public class GoodsReceiptController : ControllerBase
+public partial class GoodsReceiptController : ControllerBase
 {
     private readonly IGoodsReceiptService _svc;
     public GoodsReceiptController(IGoodsReceiptService svc) => _svc = svc;
