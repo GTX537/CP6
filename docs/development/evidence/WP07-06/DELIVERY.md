@@ -132,3 +132,33 @@ GR 决定读取本事务同一个 `pg_current_snapshot`。本事务写入的授�
 开工和交付复核时，WP07-06 的 `Main:PUR-GR-01`、`Main:goods-receipt` 及四个采购文件互斥资源与 WP05-39 的工程生命周期及商品服务资源没有交集。DEV-2 保留 WP05-39，INTEGRATION-1 保留其复核。`Program.cs` 的注册和 Core 审查目录按总控集成顺序并入。
 
 基线复核时远端 `main` 仍为开工提交。本卡交付停在本地分支 `codex/wp07-06`，DEV-1 保留给总控复核。临时编译和隔离数据库目录的清理记录为 `workspace-cleanup.done`，测试、主线对照与红态证据仍保存在证据根。
+
+## 同一 PR 的台账登记与复核
+
+- 合并提交为产品候选 `496929616e968e6eb3ac3ac6ec4c16dc8ca8eeca`，树为 `a7ba60557b352fccfed9c2464d835d0b137e685d`。台账与候选一并提交审查。 [PR #1399](https://github.com/GTX537/CP6/pull/1399)
+- 首轮复核被 OpenAI 内容审核中断，无结论。 [中断原件](<D:/CP6-test-artifacts/WP07-06/coord-verify-20261208T084221Z/INTERRUPTED.md>)
+- 总控按原卡加补记重跑（Sol xhigh）裁定 **PASS**，后端 234／234、独立探针 3／3、前端 7／7，原验收及补充场景逐条核对。 [重跑复核回执](<D:/CP6-test-artifacts/WP07-06/coord-verify-20261208T084943Z/RECEIPT.md>)
+- 合并 `main@2a6f4cd66adc7577b3d50a6881ca4c6d90d22df0` 后用 PostgreSQL 18.6 重新生成 Core 审查目录。相对新主线新增 `20261208061000_GoodsReceiptProviderV1`、5 个函数及 5 个触发器，逐对象与本卡原增量相同，独立依赖基线逐字节一致。合并后定向 223／225 通过，2 失败，0 跳过。Core 生成器另计 1／1。其中 2 项迁移失败与主线 4e8d8139 同指纹，按验收卡保留失败计数。 [目录核对](<D:/CP6-test-artifacts/WP07-06/merge-ledger-20261208T093300Z/logs/catalog-equivalence.json>) · [合并回归](<D:/CP6-test-artifacts/WP07-06/merge-ledger-20261208T093300Z/results/test-summary.json>)
+
+| 分组 | 通过／总数 | 失败 | TRX SHA-256 |
+| --- | ---: | ---: | --- |
+| Core 生成器 | 1／1 | 0 | `ef784c00825922bcc6f7234c2ac522967ebe06b0be08cd858d33c0d8b68c1bb7` |
+| Core 守卫 | 5／5 | 0 | `e62d736380d83959b73db50873c0f01bd927842d76cfb13e78e39c00ebf815a8` |
+| GR 提供者 | 5／5 | 0 | `e196f4f8d8cae87883e8870e055f2605cbe7070d3a9073c95810be703d74d766` |
+| WP10-13 入库协议 | 3／3 | 0 | `68e7085632466d042c8346454ccce387aff3a2b23381dd484d39a3edb3c2b245` |
+| WP05-39 配置替代 | 23／23 | 0 | `31c1194e64ba31ed005eff8f9068f531e8d767e2552edfcd7b6d081d1051017f` |
+| 前滚迁移 | 17／19 | 2 | `1acdd095dd45b3aa68c12d8e4c376d063d20a48b5d7458ccb7a6d3319934acec` |
+| 权限反射与种子 | 170／170 | 0 | `d6ca6407e23a3ed57e268d66ca72a311c293fcbe7c38ee927cb77c86483eda49` |
+
+- `Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits` 与基线失败消息 SHA-256 一致（`86470df9f7a4b7eb4f0ef2c2106489e26bf9814510c257775abf4d67cbc90657`）。MAIN-HEALTH-06 第 108 项 UNPROVEN，WP05-12 逐对象 ACL 与函数权限复核。 [基线 TRX](<D:/CP6-test-artifacts/WP05-39/r1-verify-20261208T055212Z/trx/baseline/mig-single-wp0512/tests.trx>)
+- `Business_partner_identity_forward_migration_observes_existing_rows_once_without_role_grants` 与基线失败消息 SHA-256 一致（`69266f568dc23fbeb20833f5e2c4e40e19dd720bddd99f137c639799f85139d9`）。MAIN-HEALTH-06 第 47 项 UNPROVEN，WP04-38 审计现行动作目录及无自动授权。 [基线 TRX](<D:/CP6-test-artifacts/WP05-39/r1-verify-20261208T055212Z/trx/baseline/mig-single-bp/tests.trx>)
+
+### 有效时间与生效条件
+
+按各轮 launch.ps1 至 run.done 计时。原执行 06:03:20Z–07:53:56Z 为 6,636 秒。本次 09:31:17Z 至台账提交准备时点 10:00:09Z 为 1,732 秒（估计，以原件为准）。累计 8,368 秒，L 卡预算 28,800 秒，强制拆卡点 43,200 秒，已用缓冲 0 秒。复核时长不计。
+
+严格前置含递归依赖及拆分余卡，共 82 项，全部 DONE。 [前置核对](<D:/CP6-test-artifacts/WP07-06/merge-ledger-20261208T093300Z/results/prerequisites.json>)
+
+PUR-PO-01 的指定缺口保留 32 项原验收和 4 项修订验收。剩余由 WP10-14 接续原商业数据下的真实物理收货及接收许可采用。质量商业应用由 WP07-07 接续，真实质检由 WP09-03 接续，逐项去向见 docs/development/evidence/WP07-06/AC.md。委外发料和不同成本事实仍由 WP07-12 接续。 [原验收与剩余出口](AC.md)
+
+卡级 DONE 待 PR #1399 合入受保护的 main，且总控确认远端同时包含产品候选与台账提交后生效。PUR-GR-01 继续按原 AC 联验和下游实际采用关闭。动态 HTTP、全量运行和真实库迁移未列入本轮执行。
