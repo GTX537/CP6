@@ -294,6 +294,9 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/stock/commands/v2/move"),
         ("GET", "/api/wms/stock/creation-context/{operation}"),
         ("GET", "/api/wms/stock/v1/pools/{poolId:guid}/availability"),
+        ("POST", "/api/wms/stock/v1/history-snapshots"),
+        ("GET", "/api/wms/stock/v1/history-snapshots/{cutId:guid}/pools/{poolId:guid}"),
+        ("GET", "/api/wms/stock/v1/history-snapshots/{cutId:guid}/pools/{poolId:guid}/export"),
         // 补货订单上的库存回执由服务重新核对补货、调拨和库存原件的读权。
         ("GET", "/api/wms/stock/profile/v1/orders/{orderId:guid}/operations/{operation:guid}"),
         // StockTakeController

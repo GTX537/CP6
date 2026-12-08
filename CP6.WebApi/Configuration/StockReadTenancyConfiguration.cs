@@ -58,6 +58,7 @@ internal static class StockReadTenancyConfiguration
         services.AddScoped(sp => new StockOperationsService(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetService<TenantStockReadStore>(),
             sp.GetService<IStockRestrictionSourceV1>()));
+        services.AddScoped<IStockSourceCutReaderV1>(sp => sp.GetRequiredService<StockOperationsService>());
     }
 
     private static InvalidOperationException Rejected() => new("STOCK_READ_TENANCY_CONFIGURATION_REJECTED");

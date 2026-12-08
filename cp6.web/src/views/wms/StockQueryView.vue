@@ -42,11 +42,15 @@
 
       <template #col-_action="{ row }">
         <el-button link type="primary" size="small" @click="openHistory(row)">{{ t('wms.common.history') }}</el-button>
+        <el-button link type="primary" size="small" @click="sourceCutPool = availabilityPoolId(row.id)">{{ sourceCutLabel }}</el-button>
         <el-button v-permission="'wms-stock:adjust'" link type="primary" size="small" @click="commands?.open(row)">{{ t('在庫調整') }}</el-button>
         <el-button v-permission="'wms-stock:move'" link type="primary" size="small" @click="commands?.open(row, 'MOVE')">{{ t('棚移動') }}</el-button>
         <el-button v-permission="'wms-stock-qc:set'" link type="warning" size="small" @click="openQcDialog(row)">{{ t('wms.stock.qc.btn') }}</el-button>
       </template>
     </CpListPage>
+
+    <StockSourceCutDialog v-if="sourceCutPool" :key="sourceCutPool" :pool-id="sourceCutPool"
+      @close="sourceCutPool = null" />
 
     <el-dialog :model-value="availabilityVisible" :title="availabilityLabels.title" width="520"
       @update:model-value="(value: boolean) => { if (!value) clearAvailability() }">
@@ -140,10 +144,15 @@ import { stockApi, type StockAvailability } from '@/api/wms/stock'
 import type { Stock, StockTransaction } from '@/types/wms/wms'
 import { formatQty as fmtQty } from '@/utils/format'
 import { stockAvailabilityMessages } from './stockAvailabilityMessages'
+import { stockSourceCutMessages } from './stockSourceCutMessages'
 import StockCommands from './StockCommands.vue'
+import StockSourceCutDialog from './StockSourceCutDialog.vue'
 
 const { t, locale } = useI18n()
 const commands = ref<InstanceType<typeof StockCommands> | null>(null)
+const sourceCutPool = ref<string | null>(null)
+const sourceCutLabel = computed(() => (stockSourceCutMessages[locale?.value as keyof typeof stockSourceCutMessages] ??
+  stockSourceCutMessages['zh-CN']).title)
 
 const total = ref<number>()
 const intent = useOperationsIntent(() => { reads++; historyReads++; total.value = 0; historyVisible.value = false; historyStock.value = null; historyTxns.value = []; qcDialogVisible.value = false; qcTarget.value = null; qcSaving.value = false; clearAvailability() })

@@ -1,6 +1,7 @@
 using CP6.Core.Auth;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -91,6 +92,25 @@ public class StockController : ControllerBase
     [HttpGet("v1/pools/{poolId:guid}/availability")]
     public async Task<IActionResult> ReadAvailability(Guid poolId, CancellationToken ct)
         => Ok(new { code = 0, message = "OK", data = await Reads.AvailabilityAsync(poolId, ct) });
+
+    [HttpPost("v1/history-snapshots")]
+    public async Task<IActionResult> CaptureSourceCut([FromBody] StockSourceCutRequestV1 request, CancellationToken ct)
+    {
+        var header = Request.Headers["Idempotency-Key"];
+        if (header.Count != 1 || !Guid.TryParseExact(header[0], "D", out var key) || key == Guid.Empty ||
+            header[0] != key.ToString("D") || key != request.CutId)
+            throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("STOCK_SOURCE_QUERY_INVALID", 400);
+        return Ok(new { code = 0, message = "OK", data = await Reads.CaptureSourceCutAsync(request, ct) });
+    }
+
+    [HttpGet("v1/history-snapshots/{cutId:guid}/pools/{poolId:guid}")]
+    public async Task<IActionResult> ReadSourceCut(Guid cutId, Guid poolId, [FromQuery] Guid? cursor, CancellationToken ct)
+        => Ok(new { code = 0, message = "OK", data = await Reads.ReadSourceCutAsync(cutId, poolId, cursor, ct) });
+
+    [HttpGet("v1/history-snapshots/{cutId:guid}/pools/{poolId:guid}/export")]
+    public async Task<IActionResult> ExportSourceCut(Guid cutId, Guid poolId, CancellationToken ct)
+        => File(System.Text.Encoding.UTF8.GetBytes(await Reads.ExportSourceCutAsync(cutId, poolId, ct)),
+            "text/csv; charset=utf-8", "stock-history.csv");
 
     /// <summary>在庫照会（多条件 + ページング簡易版）</summary>
     [HttpGet]

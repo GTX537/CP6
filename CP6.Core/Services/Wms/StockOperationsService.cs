@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CP6.Core.Services.Wms;
 
 /// <summary>Independent inventory reads; every query is scoped before paging or returning history.</summary>
-public sealed class StockOperationsService
+public sealed partial class StockOperationsService
 {
     private readonly CP6Context db;
     private readonly OperationsOwnerV1? owner;
