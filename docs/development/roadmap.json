@@ -22087,7 +22087,7 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-39",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-CFG-001",
               "AC-CFG-002",
@@ -22137,7 +22137,7 @@
               "AC-PLM-PG05-X001",
               "AC-PLM-PG05-X002"
             ],
-            "gap": "由配置 Owner 核对工程与经营原件、场所映射、成员与版本差异、选项和受限替代。WP05-10 已复验六条配置身份原 AC 的下游采用部分，完整配置解析由 WP05-39 接续。"
+            "gap": "WP05-39 已交付配置替代规则目录、方向性与有界解析，解析只采用同一已提交切点的上游事实；卡级用例与复核（首轮 FAIL → R1 → 总控接手 PASS_WITH_NITS）见 docs/development/evidence/WP05-39/DELIVERY.md。上述 source_cases 在正式工单与实际生产快照下的目标级采用复测由 WP08-03 接续，涵盖正式工单固定四方引用、同名异物料反例、完整技术包、实际生产快照及真实双厂映射联验；受限替代子集采用与继任义务选择（如 AC-CFG-011、AC-CFG-016）由 WP05-40 接续，ECN 发布适用范围及实际生效／撤回（如 AC-PLM-PG03-A021／A022）由 WP05-27 接续。本条以 WP08-03 为单一责任卡，逐项去向以 docs/development/evidence/WP05-39/AC.md 为准；其他跨域部分由 gaps[1]–[4] 承担。"
           },
           {
             "owner_task_id": "WP05-21",
@@ -23388,7 +23388,7 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP05-39",
+            "owner_task_id": "WP08-03",
             "source_cases": [
               "AC-CFG-001",
               "AC-CFG-002",
@@ -23434,7 +23434,7 @@
               "AC-PLM-LR02-039",
               "AC-PLM-LR02-040"
             ],
-            "gap": "由配置 Owner 核对工程与经营原件、场所映射、成员与版本差异、选项和受限替代。WP05-10 已复验六条配置身份原 AC 的下游采用部分，完整配置解析由 WP05-39 接续。"
+            "gap": "WP05-39 已交付配置替代规则目录、方向性与有界解析，解析只采用同一已提交切点的上游事实；卡级用例与复核（首轮 FAIL → R1 → 总控接手 PASS_WITH_NITS）见 docs/development/evidence/WP05-39/DELIVERY.md。上述 source_cases 在正式工单与实际生产快照下的目标级采用复测由 WP08-03 接续，涵盖正式工单固定四方引用、同名异物料反例、完整技术包、实际生产快照及真实双厂映射联验；受限替代子集采用与继任义务选择（如 AC-CFG-011、AC-CFG-016）由 WP05-40 接续，ECN 发布适用范围及实际生效／撤回（如 AC-PLM-PG03-A021／A022）由 WP05-27 接续。本条以 WP08-03 为单一责任卡，逐项去向以 docs/development/evidence/WP05-39/AC.md 为准；其他跨域部分由 gaps[1]–[4] 承担。"
           },
           {
             "owner_task_id": "WP05-21",
@@ -223954,14 +223954,96 @@
         "file:Main:CP6.Core/Services/Erp/ProductService.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-39",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp05-39",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-08T02:13:23.688909+00:00",
+        "baseline_sha": "89a59fe80352ce62faac933daab3e169ff139c05",
+        "entry_evidence": "docs/development/evidence/WP05-39/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP05-39/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "配置替代合同、方向与四态解析，合并 #1397 主线、重新生成 Core 审查目录并在同一 PR 登记卡级验收。原 AC 业务联验按 AC.md 的下游依赖继续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP05-39/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z",
+          "command": "登记首轮最终验证及初审原件。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6 与明确标记的模拟来源。",
+          "observed_at": "2026-12-08T09:10:08.853447+00:00",
+          "scope": "首轮后端去重后 287/287，目录生成另计 1/1。前端 Vitest 15/15，vue-tsc 和 Vite 构建退出 0。首轮总控独立复核发现 H1 缺口。",
+          "result": "PASS",
+          "source_sha": "55ecad56db6b76d701e34eede453e845969275f9"
+        },
+        {
+          "path": "docs/development/evidence/WP05-39/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z",
+          "command": "登记 R1 定向验证及红转绿证据。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6 与明确标记的模拟来源。",
+          "observed_at": "2026-12-08T09:10:08.853447+00:00",
+          "scope": "R1 定向 226/226，目录生成另计 1/1。R1 覆盖同事务暂存撤回及双连接迟到提交。",
+          "result": "PASS",
+          "source_sha": "a9b66a27ab5b97170b64efaa5f32a5c0087b1b94"
+        },
+        {
+          "path": "docs/development/evidence/WP05-39/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP05-39/r1-verify-20261208T055212Z/RECEIPT.md",
+          "command": "登记初审 FAIL、R1 内容审核中断与总控接手裁定。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6 与明确标记的模拟来源。",
+          "observed_at": "2026-12-08T09:10:08.853447+00:00",
+          "scope": "总控接手后裁定 PASS_WITH_NITS。候选 420 项中 417 通过、2 项迁移与主线同指纹、1 项探针构造无效。跨 Owner 15 表加写事务列及触发器，各 Owner 既有组通过。",
+          "result": "PASS",
+          "source_sha": "a9b66a27ab5b97170b64efaa5f32a5c0087b1b94",
+          "review_rounds": [
+            {
+              "round": "首轮复核",
+              "result": "FAIL",
+              "original": "D:/CP6-test-artifacts/WP05-39/coord-verify-20261208T035355Z/RECEIPT.md",
+              "scope": "H1：同事务暂存 CFG 撤回时解析读取当前生效头。"
+            },
+            {
+              "round": "R1 窄复核",
+              "result": "INTERRUPTED",
+              "original": "D:/CP6-test-artifacts/WP05-39/r1-verify-20261208T055212Z/RECEIPT.md",
+              "scope": "06:06Z 被 OpenAI 内容审核中断，无独立复核结论。"
+            },
+            {
+              "round": "总控接手",
+              "result": "PASS_WITH_NITS",
+              "original": "D:/CP6-test-artifacts/WP05-39/r1-verify-20261208T055212Z/RECEIPT.md",
+              "scope": "420 项中 417 过。2 项迁移同指纹、1 项构造无效。各 Owner 既有组通过。"
+            }
+          ]
+        },
+        {
+          "path": "docs/development/evidence/WP05-39/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP05-39/merge-ledger-20261208T084351Z/logs/test-summary.json",
+          "command": "合并后逐对象校验 Core 目录，并单次运行点名定向组。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6 与明确标记的模拟来源。",
+          "observed_at": "2026-12-08T09:10:08.853447+00:00",
+          "scope": "合并后定向 215/217 通过，2 失败、0 跳过。2 项迁移失败与 4e8d8139 基线同指纹，原样登记为失败。 Core 生成器另计 1/1。 编译和测试禁用构建服务器，各组先列测试并核固定席位端口。原业务 UAT、动态 HTTP 和真实库迁移未执行。",
+          "result": "PASS",
+          "source_sha": "71f5a728ad7f5e9b314834c21e5ffe82d0047357",
+          "source_tree": "35ccea0d163f3908375fbc49d2b9fcdf144ca188",
+          "catalog_evidence": "D:/CP6-test-artifacts/WP05-39/merge-ledger-20261208T084351Z/logs/catalog-equivalence.json"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP05-39/DELIVERY.md",
+        "source_sha": "71f5a728ad7f5e9b314834c21e5ffe82d0047357",
+        "remote_main_sha": "71f5a728ad7f5e9b314834c21e5ffe82d0047357",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1398",
+        "scope": "WP05-39 卡级验收。remote_main_sha 暂存待核包含的产品候选祖先。PR #1398 合入受保护 main 且总控核实远端同时包含产品候选和台账提交后生效。PLM-LIFE-01 原 AC 联验沿 AC.md 继续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：按S02-00采用的PostgreSQL租户存储/迁移与可信上下文；当前动作/读取授权和共同最终授权fence；Main Owner事务、原键结果及审计能力。",
@@ -224021,7 +224103,51 @@
       },
       "remaining_scope": [
         "按 WP10-47 出口核验 CFG 配置替代规则正式采用原 Owner 的单位比例与批准换算。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP05-39/DELIVERY.md",
+        "started_at": "2026-12-08T02:09:10+00:00",
+        "official_started_at": "2026-12-08T02:13:23.688909+00:00",
+        "technical_verified_at": "2026-12-08T09:09:25.8411037Z",
+        "verified_at": "2026-12-08T09:10:08.853447+00:00",
+        "verification_time_evidence": "首轮和 R1 为总控计时，本次按结果原件登记，复核耗时不计。",
+        "effective_seconds": 11744,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-07",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-07",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP04-33",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP08-16",
+          "WP10-47"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP05-39/merge-ledger-20261208T084351Z/logs/prerequisite-adoption.txt",
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP05-39/DELIVERY.md#有效时间与生效条件",
+          "scope": "各轮 launch.ps1 至 run.done。首轮 6,170 秒、R1 3,923 秒。本次 1651 秒，按启动至台账提交准备时点估计，以原件为准。复核时长不计。"
+        }
+      }
     },
     {
       "id": "WP05-40",
@@ -320098,7 +320224,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1107441.829,
+      "effective_seconds": 1119185.829,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -320226,7 +320352,8 @@
         "WP04-19",
         "WP10-49",
         "WP10-04",
-        "WP10-13"
+        "WP10-13",
+        "WP05-39"
       ],
       "closed_targets": [
         "OA-DEF-01",

@@ -37,7 +37,9 @@ internal sealed partial class EngineeringProductStoreV1
     {
         Transaction();
         var head = await MappingHeads().SingleOrDefaultAsync(row => row.Id == id, ct) ?? throw Error("ENGINEERING_MAPPING_NOT_FOUND", 404);
-        var revision = version ?? head.Revision;
+        var latest = cut is null ? head.Revision : await cut.Latest(EngineeringVersionSourceV1.Mapping, id, ct);
+        if (latest is not long current || cut is not null && version > current) throw Error("ENGINEERING_MAPPING_VERSION_NOT_FOUND", 404);
+        var revision = version ?? current;
         var row = await db.Database.SqlQuery<VersionRow>($"""
             SELECT body_bytes AS "Body",body_digest AS "Digest" FROM cp6_engineering_product_v1.mapping_versions
             WHERE tenant_id={db.CurrentTenantId} AND mapping_id={id} AND revision={revision}
@@ -53,7 +55,7 @@ internal sealed partial class EngineeringProductStoreV1
                 || value.Candidate.RequiresScopeReview && value.Review == null))
             throw Error("ENGINEERING_MAPPING_ORIGINAL_UNAVAILABLE", 503);
         return new(db.CurrentTenantId, new(MappingOwner, id, value.Version, row.Digest), value.State,
-            revision == head.Revision, value.Candidate, value.EngineeringConfirmation, value.BusinessConfirmation,
+            revision == current, value.Candidate, value.EngineeringConfirmation, value.BusinessConfirmation,
             Encoding.UTF8.GetString(row.Body), Review: value.Review);
     }
     internal async Task<EngineeringMappingVersionV1> AppendMapping(Guid id, long? expected, string state,

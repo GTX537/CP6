@@ -1130,6 +1130,7 @@ builder.Services.AddScoped<CP6.Core.Services.Plm.RequirementEvaluationService>()
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringSourceCheckService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringRoutingOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringBomOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Plm.ConfigurationSubstitutionService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringManufacturingOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringOutputRelationsOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringBaselineOwnerV1>();

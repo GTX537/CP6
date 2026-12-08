@@ -20,10 +20,11 @@ internal sealed class EngineeringProductHeadV1
 }
 
 /// <summary>Native original engineering policies, only inside the actual Main Owner transaction.</summary>
-internal sealed partial class EngineeringProductStoreV1(CP6Context db)
+internal sealed partial class EngineeringProductStoreV1(CP6Context db, EngineeringSourceCutV1? cut = null)
 {
     private IDbContextTransaction? fencedTransaction;
     internal CP6Context Context => db;
+    internal EngineeringSourceCutV1? Cut => cut;
     internal static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -60,7 +61,9 @@ internal sealed partial class EngineeringProductStoreV1(CP6Context db)
         Transaction();
         var head = await Heads(db).SingleOrDefaultAsync(row => row.Id == id, ct)
             ?? throw Error("OBJECT_FORBIDDEN", 403);
-        var revision = version ?? head.Revision;
+        var latest = cut is null ? head.Revision : await cut.Latest(EngineeringVersionSourceV1.EngineeringProduct, id, ct);
+        if (latest is not long current || cut is not null && version > current) throw Error("ENGINEERING_PRODUCT_VERSION_NOT_FOUND", 404);
+        var revision = version ?? current;
         var original = await db.Database.SqlQuery<VersionRow>($"""
             SELECT body_bytes AS "Body",body_digest AS "Digest" FROM cp6_engineering_product_v1.versions
             WHERE tenant_id={db.CurrentTenantId} AND product_id={id} AND revision={revision}
@@ -72,7 +75,7 @@ internal sealed partial class EngineeringProductStoreV1(CP6Context db)
             if (stored == null || stored.TenantId != db.CurrentTenantId || stored.Id != id || stored.CreatorId != head.CreatorId
                 || stored.Product.Code != head.Code || stored.Version != revision.ToString(CultureInfo.InvariantCulture)
                 || Validate(stored.Product) != stored.Product) throw Error("ENGINEERING_PRODUCT_ORIGINAL_UNAVAILABLE", 503);
-            return new(db.CurrentTenantId, new(Owner, id, stored.Version, original.Digest), revision == head.Revision,
+            return new(db.CurrentTenantId, new(Owner, id, stored.Version, original.Digest), revision == current,
                 stored.Product, Encoding.UTF8.GetString(original.Body));
         }
         catch (JsonException error) { throw new OrderPriceCorrectionException("ENGINEERING_PRODUCT_ORIGINAL_UNAVAILABLE", 503, error); }

@@ -14,20 +14,22 @@ public sealed class ConfigurationRuleOwnerV1(CP6Context db, OperationsOwnerV1 ow
     public Task<ConfigurationRuleCreationContextV1> CreationContextAsync(CancellationToken ct = default) => Authority.ExecuteAsync(
         OperationsOwnerV1.ConfigurationRule, "add", false, async (access, token) =>
         { await new ConfigurationRuleStoreV1(db).Fence(false, token); return await access.ConfigurationRuleCreationContext(token); }, ct, readOnlyAuthorityFence: true);
-    private async Task<bool> Product(OperationsAccessV1 root, EngineeringProductRefV1 reference, bool requireCurrent, CancellationToken ct)
+    private async Task<bool> Product(OperationsAccessV1 root, EngineeringProductRefV1 reference, bool requireCurrent, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         Reference(reference); var access = await root.SourceAsync(OperationsOwnerV1.EngineeringProduct, ct);
         await access.RequireEngineeringProduct(reference.Id, ct); root.AtCommit(token => access.RequireEngineeringProduct(reference.Id, token));
-        var store = new EngineeringProductStoreV1(db); await store.Fence(false, ct); var value = await store.Read(reference.Id, Revision(reference.Version), ct);
+        var store = new EngineeringProductStoreV1(db, cut); await store.Fence(false, ct); var value = await store.Read(reference.Id, Revision(reference.Version), ct);
         if (value.Reference != reference) throw Error("ENGINEERING_REFERENCE_CHANGED", 412);
         var current = value.IsCurrent && value.Product.Enabled == true;
         if (requireCurrent && !current) throw Error("ENGINEERING_PRODUCT_CHANGED", 412);
         return current;
     }
-    private async Task<ConfigurationRuleSnapshotV1> Observe(OperationsAccessV1 access, ConfigurationRuleSnapshotV1 value, CancellationToken ct)
+    private async Task<ConfigurationRuleSnapshotV1> Observe(OperationsAccessV1 access, ConfigurationRuleSnapshotV1 value, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         await access.RequireConfigurationRule(value.Reference.Id, ct); access.AtCommit(token => access.RequireConfigurationRule(value.Reference.Id, token));
-        var current = await Product(access, value.Body.ProductRef, false, ct);
+        var current = await Product(access, value.Body.ProductRef, false, ct, cut);
         return value with { Missing = current ? [] : ["PRODUCT_SOURCE_CHANGED"] };
     }
     public Task<ConfigurationRuleSnapshotV1[]> ListAsync(string? search, int page = 1, CancellationToken ct = default)
@@ -54,13 +56,15 @@ public sealed class ConfigurationRuleOwnerV1(CP6Context db, OperationsOwnerV1 ow
     }
     // The consumer supplies its current authority and the identical transaction; there is no detached resolver or copied rule.
     internal async Task<ConfigurationRuleSnapshotV1> Source(OperationsAccessV1 root, EngineeringSourceRefV1 reference,
-        EngineeringProductRefV1? product, bool requireActive, CancellationToken ct)
+        EngineeringProductRefV1? product, bool requireActive, CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         ConfigurationRuleValuesV1.Ref(reference); var access = await root.SourceAsync(OperationsOwnerV1.ConfigurationRule, ct);
         access.RequireConfigurationRuleSourceAccess(db); await access.RequireConfigurationRule(reference.Id, ct);
         root.AtCommit(token => access.RequireConfigurationRule(reference.Id, token));
         var store = new ConfigurationRuleStoreV1(db); await store.Fence(false, ct);
-        var value = await Observe(access, await store.Read(reference.Id, Revision(reference.Version), ct), ct);
+        var version = Revision(reference.Version);
+        var original = cut is null ? await store.Read(reference.Id, version, ct) : await store.ReadCommitted(reference.Id, version, cut, ct);
+        var value = await Observe(access, original, ct, cut);
         if (value.Reference != reference) throw Error("CONFIGURATION_RULE_REFERENCE_CHANGED", 412);
         if (requireActive && (!value.IsActive || value.State != "APPROVED" || value.Missing!.Length != 0)) throw Error("CONFIGURATION_RULE_NOT_ACTIVE", 412);
         if (requireActive && value.Body.ProductRef != product) throw Error("CONFIGURATION_RULE_PRODUCT_MISMATCH", 409);

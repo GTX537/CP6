@@ -53,15 +53,45 @@ internal sealed class ConfigurationRuleStoreV1(CP6Context db)
     internal async Task<ConfigurationRuleSnapshotV1> Read(Guid id, long? version, CancellationToken ct)
     {
         Transaction(); var head = await Heads(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
-        var selected = version ?? head.Revision; var (raw, v) = await OriginalAt(head, selected, ct); EngineeringSourceRefV1? active = null;
-        if (head.ActiveVersion is long a)
+        return await Snapshot(head, version ?? head.Revision, head.Revision, head.ActiveVersion, ct);
+    }
+
+    internal async Task<ConfigurationRuleSnapshotV1> ReadCommitted(Guid id, long version, EngineeringSourceCutV1 cut, CancellationToken ct)
+    {
+        Transaction();
+        var head = await Heads(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
+        var committed = await cut.Latest(EngineeringVersionSourceV1.Configuration, id, ct);
+        if (committed is not long latest || version > latest) throw Error("CONFIGURATION_RULE_VERSION_NOT_FOUND", 404);
+        if (latest == head.Revision) return await Snapshot(head, version, latest, head.ActiveVersion, ct);
+        // 生效头只由批准和撤回推进。草稿、送审和退回保留前一生效版本。
+        var transition = await db.Database.SqlQuery<long?>($"""
+            SELECT revision AS "Value" FROM cp6_configuration_rule_v1.versions
+            WHERE tenant_id={db.CurrentTenantId} AND rule_id={id} AND revision<={latest}
+              AND convert_from(body_bytes,'UTF8')::jsonb->>'action' IN ('APPROVE','WITHDRAW')
+            ORDER BY revision DESC LIMIT 1
+            """).SingleOrDefaultAsync(ct);
+        long? active = null;
+        if (transition is long change)
+        {
+            var (_, original) = await OriginalAt(head, change, ct);
+            if (original.Action == "APPROVE") active = change;
+        }
+        return await Snapshot(head, version, latest, active, ct);
+    }
+
+    private async Task<ConfigurationRuleSnapshotV1> Snapshot(ConfigurationRuleHeadV1 head, long selected, long latest,
+        long? activeVersion, CancellationToken ct)
+    {
+        var (raw, v) = await OriginalAt(head, selected, ct);
+        EngineeringSourceRefV1? active = null;
+        if (activeVersion is long a)
         {
             var (original, approved) = await OriginalAt(head, a, ct);
             if (approved.State != "APPROVED") throw Error("CONFIGURATION_RULE_ORIGINAL_UNAVAILABLE", 503);
-            active = new(ConfigurationRuleValuesV1.Owner, id, a.ToString(CultureInfo.InvariantCulture), original.Digest);
+            active = new(ConfigurationRuleValuesV1.Owner, head.Id, a.ToString(CultureInfo.InvariantCulture), original.Digest);
         }
-        return new(db.CurrentTenantId, new(ConfigurationRuleValuesV1.Owner, id, v.Version, raw.Digest), v.Etag, selected == head.Revision,
-            selected == head.ActiveVersion, active, v.State, v.Body, v.Action, v.Reason, v.ParentVersion, v.ActorId, v.RecordedAt, Encoding.UTF8.GetString(raw.Body));
+        return new(db.CurrentTenantId, new(ConfigurationRuleValuesV1.Owner, head.Id, v.Version, raw.Digest), v.Etag, selected == latest,
+            selected == activeVersion, active, v.State, v.Body, v.Action, v.Reason, v.ParentVersion, v.ActorId, v.RecordedAt, Encoding.UTF8.GetString(raw.Body));
     }
     internal async Task<ConfigurationRuleSnapshotV1> Append(ConfigurationRuleCommandV1 command, Guid actor, ConfigurationRuleBodyV1 body, string state, CancellationToken ct)
     {

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Erp;
@@ -93,22 +94,26 @@ public sealed class BusinessPartnerIdentityOwnerV1(CP6Context db, OperationsOwne
             throw Error("BUSINESS_PARTNER_IDENTITY_SOURCE_UNAVAILABLE");
     }
     internal static async Task<BusinessPartnerIdentityViewV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 a, Guid id, long? exact,
-        CancellationToken ct, bool allowOwnedProfileAdvance = false)
+        CancellationToken ct, bool allowOwnedProfileAdvance = false, EngineeringSourceCutV1? cut = null)
     {
         var current = await Current(db, a, id, ct);
-        var selected = exact == null || exact == current.Revision ? current : await db.Database.SqlQuery<Row>($"""
+        var committed = cut is null ? current.Revision : await cut.Latest(EngineeringVersionSourceV1.Customer, id, ct);
+        if (committed is not long latest || cut is not null && exact > latest) throw Error("BUSINESS_PARTNER_IDENTITY_VERSION_NOT_FOUND", 404);
+        var revision = exact ?? latest;
+        var selected = revision == current.Revision ? current : await db.Database.SqlQuery<Row>($"""
             SELECT revision AS "Revision",source_present AS "Present",source_json AS "Json",source_digest AS "Digest",observed_at AS "ObservedAt"
-            FROM cp6_business_partner_identity_v1.versions WHERE tenant_id={db.CurrentTenantId} AND partner_id={id} AND revision={exact.Value}
+            FROM cp6_business_partner_identity_v1.versions WHERE tenant_id={db.CurrentTenantId} AND partner_id={id} AND revision={revision}
             """).SingleOrDefaultAsync(ct) ?? throw Error("BUSINESS_PARTNER_IDENTITY_VERSION_NOT_FOUND", 404);
         ValidateOriginal(db, id, selected);
         var tx = db.Database.CurrentTransaction; var currentRef = Reference(id, current);
         a.AtCommit(async t =>
         {
             if (!ReferenceEquals(tx, db.Database.CurrentTransaction)) throw Error("AUTHORITY_FENCE_UNAVAILABLE");
-            var latest = await Current(db, a, id, t);
-            if (Reference(id, latest) == currentRef) return;
+            var final = await Current(db, a, id, t);
+            // 切点消费仍重核当前读权和原件捕获，业务版本已经由切点固定。
+            if (cut is not null || Reference(id, final) == currentRef) return;
             // 资料写入持有伙伴写门，可在同一事务更新一次头；提交前仍须验证它所依据的原版本。
-            if (!allowOwnedProfileAdvance || latest.Revision - current.Revision != 1 ||
+            if (!allowOwnedProfileAdvance || final.Revision - current.Revision != 1 ||
                 !await db.Database.SqlQuery<bool>($"""
                     SELECT EXISTS(SELECT FROM cp6_business_partner_identity_v1.versions
                         WHERE tenant_id={db.CurrentTenantId} AND partner_id={id} AND revision={current.Revision}
@@ -118,7 +123,7 @@ public sealed class BusinessPartnerIdentityOwnerV1(CP6Context db, OperationsOwne
         });
         var projected = JsonNode.Parse(selected.Json)!.AsObject();
         if (!a.BusinessPartnerNameReadable) projected["bpName"] = null;
-        return new(db.CurrentTenantId, Reference(id, selected), current.Revision == selected.Revision, selected.Present, selected.ObservedAt,
+        return new(db.CurrentTenantId, Reference(id, selected), latest == selected.Revision, selected.Present, selected.ObservedAt,
             JsonSerializer.SerializeToElement(projected), a.BusinessPartnerNameReadable ? selected.Json : null,
             a.BusinessPartnerNameReadable ? "FULL" : "NAME_REDACTED");
     }

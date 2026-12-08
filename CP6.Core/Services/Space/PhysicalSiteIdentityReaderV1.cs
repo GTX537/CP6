@@ -16,7 +16,7 @@ internal static class PhysicalSiteIdentityReaderV1
     private const string ShareLock = "LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN SHARE MODE";
 
     internal static async Task<EngineeringSiteChoiceV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 access, Guid id, CancellationToken ct,
-        long? revision = null, bool forWmsTargetAdoption = false)
+        long? revision = null, bool forWmsTargetAdoption = false, EngineeringSourceCutV1? cut = null)
     {
         access.RequirePhysicalSiteSourceAccess(db);
         if (forWmsTargetAdoption) await HoldForWmsTargetAdoption(db, ct);
@@ -33,7 +33,10 @@ internal static class PhysicalSiteIdentityReaderV1
             WHERE h.tenant_id={db.CurrentTenantId} AND h.site_id={id} AND v.source_present
               AND v.source_json=cp6_physical_site_identity_v1.payload(to_jsonb(s))
             """).SingleOrDefaultAsync(ct) ?? throw Error("PHYSICAL_SITE_UNAVAILABLE");
-        if (revision is { } selected && row.Revision != selected)
+        var latest = cut is null ? row.Revision : await cut.Latest(EngineeringVersionSourceV1.Site, id, ct);
+        if (latest is not long current || cut is not null && revision > current) throw Error("PHYSICAL_SITE_UNAVAILABLE", 404);
+        var selected = revision ?? current;
+        if (row.Revision != selected)
             row = await db.Database.SqlQuery<Row>($"""
                 SELECT revision AS "Revision",source_json AS "Json",source_digest AS "Digest"
                 FROM cp6_physical_site_identity_v1.versions
