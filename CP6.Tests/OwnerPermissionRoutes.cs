@@ -177,6 +177,12 @@ internal static class OwnerPermissionRoutes
 
     internal static readonly HashSet<HttpIdentity> Wms =
     [
+        // InboundReceiptController 在原结果服务内执行同一当前读门与最终准入。
+        ("POST", "/api/wms/inbound/v1/production-receipts"),
+        ("GET", "/api/wms/inbound/v1/production-receipts/{id:guid}"),
+        ("POST", "/api/wms/inbound/v1/production-receipts/{id:guid}/prepare"),
+        ("GET", "/api/wms/inbound/v1/works/{id:guid}"),
+        ("POST", "/api/wms/inbound/v1/receipt-results/query"),
         // InventoryIdentityController
         ("POST", "/api/inventory-identities/owner-v1/catalogue"),
         ("POST", "/api/inventory-identities/owner-v1/commands"),

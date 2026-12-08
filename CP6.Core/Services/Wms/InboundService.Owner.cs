@@ -13,6 +13,8 @@ public partial class InboundService
         ?_owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     private StockMovementService StockOwner=>_stock is StockMovementService stock && stock.Owns(_db)
         ?stock:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
+
+    public InboundReceiptProtocolV1 ReceiptProtocol => new(_db, Owner, _seq, StockOwner, _receiptSources);
     public Task<List<InboundOrder>> SearchOrdersAsync(InboundOrderSearchQuery q)
     {
         if(!_db.Database.IsNpgsql())return SearchOrdersCoreAsync(q);
