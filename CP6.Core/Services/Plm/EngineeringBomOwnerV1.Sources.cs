@@ -17,53 +17,56 @@ public sealed partial class EngineeringBomOwnerV1
         if (original.Legacy != null) await LegacyDisclosure(access, original.Legacy, ct);
     }
 
-    private async Task<EngineeringBomSnapshotV1> Observe(OperationsAccessV1 a, EngineeringBomSnapshotV1 value, CancellationToken ct)
+    private async Task<EngineeringBomSnapshotV1> Observe(OperationsAccessV1 a, EngineeringBomSnapshotV1 value, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         await a.RequireEngineeringBom(value.Reference.Id, ct); a.AtCommit(t => a.RequireEngineeringBom(value.Reference.Id, t));
-        var findings = (await Sources(a, value.Body, false, ct)).ToList();
+        var findings = (await Sources(a, value.Body, false, ct, cut: cut)).ToList();
         if (value.Legacy != null) { await LegacyDisclosure(a, value.Legacy, ct); findings.Add("LEGACY_TECHNICAL_REVIEW_REQUIRED"); }
         return value with { Missing = findings.Distinct(StringComparer.Ordinal).ToArray() };
     }
-    private async Task<bool> ItemSource(OperationsAccessV1 root, EngineeringSourceRefV1 reference, CancellationToken ct)
+    private async Task<bool> ItemSource(OperationsAccessV1 root, EngineeringSourceRefV1 reference, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         EngineeringBomValuesV1.Item(reference);
         if (reference.Owner == BusinessOwner)
         {
             var a = await root.SourceAsync(OperationsOwnerV1.Product, ct);
-            var value = await CommercialProductIdentityReader.ReadOwnedAsync(db, a, reference.Id, Revision(reference.Version), ct);
+            var value = await CommercialProductIdentityReader.ReadOwnedAsync(db, a, reference.Id, Revision(reference.Version), ct, cut);
             a.AtCommit(async t => { if (!await a.Products(includeDeleted: true).AnyAsync(p => p.Id == reference.Id, t)) throw Error("OBJECT_FORBIDDEN", 403); });
             if (value.Digest != reference.Digest) throw Error("BOM_ITEM_REFERENCE_CHANGED", 412);
             return value.IsCurrent && value.SourcePresent && !value.Source.GetProperty("isDeleted").GetBoolean();
         }
         var engineering = await root.SourceAsync(OperationsOwnerV1.EngineeringProduct, ct);
         await engineering.RequireEngineeringProduct(reference.Id, ct); engineering.AtCommit(t => engineering.RequireEngineeringProduct(reference.Id, t));
-        var store = new EngineeringProductStoreV1(db); await store.Fence(false, ct);
+        var store = new EngineeringProductStoreV1(db, cut); await store.Fence(false, ct);
         var product = await store.Read(reference.Id, Revision(reference.Version), ct);
         if (product.Reference != new EngineeringProductRefV1(reference.Owner, reference.Id, reference.Version, reference.Digest)) throw Error("BOM_ITEM_REFERENCE_CHANGED", 412);
         return product.IsCurrent && product.Product.Enabled == true;
     }
-    private async Task<string[]> Sources(OperationsAccessV1 root, EngineeringBomBodyV1 body, bool current, CancellationToken ct, bool requireCurrentParent = true)
+    private async Task<string[]> Sources(OperationsAccessV1 root, EngineeringBomBodyV1 body, bool current, CancellationToken ct,
+        bool requireCurrentParent = true, EngineeringSourceCutV1? cut = null)
     {
         var findings = EngineeringBomValuesV1.Validate(body).ToList();
         var revisions = await root.SourceAsync(OperationsOwnerV1.EngineeringRevision, ct);
         await revisions.RequireEngineeringRevision(body.RevisionOrigin.Id, ct); revisions.AtCommit(t => revisions.RequireEngineeringRevision(body.RevisionOrigin.Id, t));
-        var parents = new EngineeringRevisionStoreV1(db); await parents.Fence(false, ct);
+        var parents = new EngineeringRevisionStoreV1(db, cut); await parents.Fence(false, ct);
         var parent = await parents.Read(body.RevisionOrigin.Id, Revision(body.RevisionOrigin.Version), ct);
         if (parent.Reference != body.RevisionOrigin || parent.Draft.ProductRef != body.ProductRef
             || current && (requireCurrentParent && !parent.IsCurrent || parent.State != "DRAFT")) throw Error("BOM_REVISION_SOURCE_CHANGED", 412);
         var product = body.ProductRef;
-        if (!await ItemSource(root, new(product.Owner, product.Id, product.Version, product.Digest), ct))
+        if (!await ItemSource(root, new(product.Owner, product.Id, product.Version, product.Digest), ct, cut))
         { if (current) throw Error("BOM_PRODUCT_SOURCE_CHANGED", 412); findings.Add("PRODUCT_SOURCE_CHANGED"); }
         if (body.SiteRef is { } site)
         {
-            var actual = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, await root.SourceAsync(OperationsOwnerV1.PhysicalSite, ct), site.Id, ct);
+            var actual = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, await root.SourceAsync(OperationsOwnerV1.PhysicalSite, ct), site.Id, ct, cut: cut);
             if (actual.Reference != site || !actual.Enabled)
             { if (current) throw Error("BOM_SITE_SOURCE_CHANGED", 412); findings.Add("SITE_SOURCE_CHANGED"); }
         }
         EngineeringRoutingSnapshotV1? routing = null;
         if (body.RoutingRef is { } route)
         {
-            routing = await new EngineeringRoutingOwnerV1(db, owner, quality).Source(root, route, body.RevisionOrigin.Id, product, current, ct);
+            routing = await new EngineeringRoutingOwnerV1(db, owner, quality).Source(root, route, body.RevisionOrigin.Id, product, current, ct, cut);
             if (!routing.IsCurrent) findings.Add("ROUTING_SOURCE_CHANGED");
             if (routing.Body.SiteRef != body.SiteRef) findings.Add("ROUTING_SITE_MISMATCH");
             findings.Add("ROUTING_REVIEW_AND_FREEZE_REQUIRED");
@@ -73,7 +76,7 @@ public sealed partial class EngineeringBomOwnerV1
         {
             if (row.ItemRef is { } item)
             {
-                if (!items.TryGetValue(item, out var active)) items[item] = active = await ItemSource(root, item, ct);
+                if (!items.TryGetValue(item, out var active)) items[item] = active = await ItemSource(root, item, ct, cut);
                 if (!active) { if (current) throw Error("BOM_ITEM_SOURCE_CHANGED", 412); findings.Add("ITEM_SOURCE_CHANGED:" + row.OccurrenceId); }
                 if (item.Owner == BusinessOwner) findings.Add("ITEM_TECHNICAL_REVISION_REQUIRED:" + row.OccurrenceId);
             }
@@ -81,7 +84,7 @@ public sealed partial class EngineeringBomOwnerV1
             {
                 if (!units.TryGetValue(unit, out var value))
                 {
-                    var a = await root.SourceAsync(OperationsOwnerV1.UomProfile, ct); var store = new UomProfileStoreV1(db); await store.Fence(false, ct);
+                    var a = await root.SourceAsync(OperationsOwnerV1.UomProfile, ct); var store = new UomProfileStoreV1(db, cut); await store.Fence(false, ct);
                     await a.RequireUomProfile(unit.Id, ct); a.AtCommit(t => a.RequireUomProfile(unit.Id, t));
                     value = await store.Read(unit.Id, Revision(unit.Version), ct);
                     if (value.Reference != unit) throw Error("BOM_UNIT_REFERENCE_CHANGED", 412);
@@ -98,10 +101,10 @@ public sealed partial class EngineeringBomOwnerV1
         if (body.MaterialScope is { } scope)
         {
             var mapping = await EngineeringProductMappingService.ReadProductMappingAsync(db,
-                await root.SourceAsync(OperationsOwnerV1.Product, ct), scope.Mapping, scope.BusinessProduct, ct);
+                await root.SourceAsync(OperationsOwnerV1.Product, ct), scope.Mapping, scope.BusinessProduct, ct, cut);
             if (mapping.Candidate.EngineeringRef != product || mapping.Candidate.SiteRef != body.SiteRef)
                 throw Error("BOM_MATERIAL_MAPPING_MISMATCH", 422);
-            var rule = await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, product, false, ct);
+            var rule = await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, product, false, ct, cut);
             if (rule.Body.ProductRef != product) throw Error("CONFIGURATION_RULE_PRODUCT_MISMATCH", 422);
             if (parent.Draft.Configuration is not { Input: { Applicability: "APPLIES" } configuration,
                     OptionCheck: { Status: "OPTIONS_VALIDATED" } check }
@@ -112,12 +115,12 @@ public sealed partial class EngineeringBomOwnerV1
                 findings.Add("MATERIAL_SCOPE_SOURCE_CHANGED");
             var provided = body.Occurrences.SelectMany(row => row.Provided ?? []).ToArray();
             foreach (var item in provided.Select(p => p.Item).Distinct())
-                if (!await ItemSource(root, item, ct))
+                if (!await ItemSource(root, item, ct, cut))
                 {
                     if (current) throw Error("BOM_ITEM_SOURCE_CHANGED", 412);
                     findings.Add("PROVIDED_ITEM_SOURCE_CHANGED");
                 }
-            foreach (var unit in provided.Select(p => p.Unit).Distinct()) await MaterialUnit(root, unit, ct);
+            foreach (var unit in provided.Select(p => p.Unit).Distinct()) await MaterialUnit(root, unit, ct, cut);
         }
         return findings.Distinct(StringComparer.Ordinal).ToArray();
     }

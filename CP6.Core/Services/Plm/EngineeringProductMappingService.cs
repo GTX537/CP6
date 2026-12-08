@@ -82,7 +82,7 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
         if (candidate.BusinessRef is { } business)
         {
             var products = await root.SourceAsync(OperationsOwnerV1.Product, ct);
-            var source = await CommercialProductIdentityReader.ReadOwnedAsync(db, products, business.Id, null, ct);
+            var source = await CommercialProductIdentityReader.ReadOwnedAsync(db, products, business.Id, null, ct, store.Cut);
             if (source.Version != business.Version || source.Digest != business.Digest) throw Error("ENGINEERING_BUSINESS_SOURCE_CHANGED", 412);
             if (!source.SourcePresent || source.Source.GetProperty("isDeleted").GetBoolean()) throw Error("ENGINEERING_BUSINESS_SOURCE_UNAVAILABLE");
             root.AtCommit(token => RequireBusiness(products, business.Id, token));
@@ -91,7 +91,7 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
         if (candidate.SiteRef is { } site)
         {
             var sites = await root.SourceAsync(OperationsOwnerV1.PhysicalSite, ct);
-            var current = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, sites, site.Id, ct);
+            var current = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, sites, site.Id, ct, cut: store.Cut);
             if (current.Reference != site) throw Error("ENGINEERING_SITE_SOURCE_CHANGED", 412);
             if (!current.Enabled) throw Error("ENGINEERING_SITE_DISABLED");
         }
@@ -108,7 +108,7 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
         try
         {
             await VerifySources(db, access, store, value.Candidate, true, ct);
-            if (reasons.Count == 0) await HoldScopeSources(db, access, value.Candidate, ct);
+            if (reasons.Count == 0) await HoldScopeSources(db, access, value.Candidate, ct, store.Cut);
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 412 or 422) { reasons.Add(error.Message); }
         var current = reasons.Count == 0;
@@ -143,12 +143,12 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
     }
     internal static async Task<EngineeringMappingVersionV1> ReadProductMappingAsync(CP6Context db,
         OperationsAccessV1 productAccess, EngineeringMappingRefV1 reference, EngineeringSourceRefV1 product,
-        CancellationToken ct)
+        CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         productAccess.RequireProductSourceAccess(db);
         var version = MappingRevision(reference);
         var engineering = await productAccess.SourceAsync(OperationsOwnerV1.EngineeringProduct, ct);
-        var store = new EngineeringProductStoreV1(db);
+        var store = new EngineeringProductStoreV1(db, cut);
         await store.Fence(false, ct);
         var value = await Observe(db, engineering, store, await store.ReadMapping(reference.Id, version, ct), ct);
         if (value.Reference != reference) throw Error("ENGINEERING_MAPPING_CHANGED", 412);
@@ -187,7 +187,7 @@ public sealed partial class EngineeringProductMappingService(CP6Context db, Oper
         if (current.Reference != reference) throw Error("ENGINEERING_MAPPING_CHANGED", 412);
         if (current.State != "CONFIRMED") throw Error("ENGINEERING_MAPPING_NOT_CONFIRMED");
         await VerifySources(store.Context, access, store, current.Candidate, true, ct);
-        await HoldScopeSources(store.Context, access, current.Candidate, ct);
+        await HoldScopeSources(store.Context, access, current.Candidate, ct, store.Cut);
         return current with
         {
             CanAdoptIdentitySite = true, Reasons = [],

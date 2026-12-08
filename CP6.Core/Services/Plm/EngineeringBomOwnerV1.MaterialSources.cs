@@ -7,10 +7,10 @@ namespace CP6.Core.Services.Plm;
 
 public sealed partial class EngineeringBomOwnerV1
 {
-    private async Task MaterialUnit(OperationsAccessV1 root, UomProfileRefV1 reference, CancellationToken ct)
+    private async Task MaterialUnit(OperationsAccessV1 root, UomProfileRefV1 reference, CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         var access = await root.SourceAsync(OperationsOwnerV1.UomProfile, ct);
-        var store = new UomProfileStoreV1(db);
+        var store = new UomProfileStoreV1(db, cut);
         await store.Fence(false, ct);
         await access.RequireUomProfile(reference.Id, ct);
         access.AtCommit(t => access.RequireUomProfile(reference.Id, t));
@@ -19,16 +19,16 @@ public sealed partial class EngineeringBomOwnerV1
     }
 
     private async Task<BomMaterialQuantityV1> ConvertMaterial(OperationsAccessV1 root, EngineeringSourceRefV1 item,
-        UomProfileRefV1 unit, string quantity, string? loss, CancellationToken ct)
+        UomProfileRefV1 unit, string quantity, string? loss, CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         if (item.Owner != BusinessOwner) throw Error("BOM_BUSINESS_MATERIAL_REQUIRED", 422);
         var products = await root.SourceAsync(OperationsOwnerV1.Product, ct);
-        var binding = await CommercialProductUnitOwnerV1.ReadOwnedAsync(db, products, item.Id, null, ct);
+        var binding = await CommercialProductUnitOwnerV1.ReadOwnedAsync(db, products, item.Id, null, ct, cut);
         if (!binding.CurrentApplicable || item.Version != binding.ProductVersion || item.Digest != binding.ProductDigest)
             throw Error("BOM_MATERIAL_BINDING_CHANGED", 412);
         var units = await root.SourceAsync(OperationsOwnerV1.UomProfile, ct);
         var conversion = catalogue == null ? null : (await catalogue.ReadConversionOwnedAsync(units,
-            new(unit, binding.ProfileRef, quantity), ct)).Evidence;
+            new(unit, binding.ProfileRef, quantity), ct, cut)).Evidence;
         if (conversion?.ConvertedQuantity == null) throw Error("BOM_CONVERSION_UNKNOWN", 422);
         var from = conversion.From.Profile;
         var to = conversion.To.Profile;
@@ -37,18 +37,19 @@ public sealed partial class EngineeringBomOwnerV1
             quantity, conversion.ConvertedQuantity, loss, loss == null ? null : UomProfileValuesV1.ConvertExact(loss, from, to));
     }
 
-    private async Task<BomApprovedOccurrenceV1[]> MaterialEvidence(OperationsAccessV1 root, EngineeringBomSnapshotV1 bom, CancellationToken ct)
+    private async Task<BomApprovedOccurrenceV1[]> MaterialEvidence(OperationsAccessV1 root, EngineeringBomSnapshotV1 bom, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         var body = bom.Body;
         var scope = body.MaterialScope ?? throw Error("BOM_MATERIAL_SCOPE_REQUIRED", 422);
         await EngineeringProductMappingService.HoldLegacyUsageAsync(db, root, scope.Mapping, body.ProductRef,
-            body.SiteRef, body.RevisionOrigin, "BOM_MATERIAL_MAPPING_MISMATCH", ct);
-        await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, body.ProductRef, true, ct);
+            body.SiteRef, body.RevisionOrigin, "BOM_MATERIAL_MAPPING_MISMATCH", ct, cut: cut);
+        await new ConfigurationRuleOwnerV1(db, owner).Source(root, scope.Rule, body.ProductRef, true, ct, cut);
         if (!bom.MaterialConfigurationQualified)
             throw Error("BOM_CONFIGURATION_NOT_QUALIFIED", 422);
 
         // 这里只裁决经营材料清单。原工程冻结、制造映射和工艺资格分别由各 Owner 决定。
-        var findings = await Sources(root, body, true, ct, requireCurrentParent: false);
+        var findings = await Sources(root, body, true, ct, requireCurrentParent: false, cut: cut);
         if (findings.Any(f => f.Split(':', 2)[0] is not ("QUANTITY_APPLICATION_REVIEW_REQUIRED" or "ITEM_TECHNICAL_REVISION_REQUIRED"
             or "SUBSTITUTION_APPROVAL_REQUIRED" or "MANUFACTURING_MAPPING_REVIEW_REQUIRED"
             or "ROUTING_REVIEW_AND_FREEZE_REQUIRED"))) throw Error("BOM_MATERIAL_INPUT_INCOMPLETE", 422);
@@ -62,7 +63,7 @@ public sealed partial class EngineeringBomOwnerV1
         {
             var key = (item, unit, quantity, loss);
             if (!conversions.TryGetValue(key, out var value))
-                conversions[key] = value = await ConvertMaterial(root, item, unit, quantity, loss, ct);
+                conversions[key] = value = await ConvertMaterial(root, item, unit, quantity, loss, ct, cut);
             return value;
         }
         foreach (var row in body.Occurrences)
@@ -88,25 +89,26 @@ public sealed partial class EngineeringBomOwnerV1
         return result.ToArray();
     }
 
-    private async Task AuthorizeApproval(OperationsAccessV1 root, EngineeringBomStoreV1 boms, BomMaterialApprovalV1 approval, CancellationToken ct)
+    private async Task AuthorizeApproval(OperationsAccessV1 root, EngineeringBomStoreV1 boms, BomMaterialApprovalV1 approval, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         var products = await root.SourceAsync(OperationsOwnerV1.Product, ct);
         foreach (var replaced in approval.Replaces)
         {
             var original = await boms.Read(replaced.Id, Revision(replaced.Version), ct);
             if (original.Reference != replaced) throw Error("BOM_MATERIAL_ORIGINAL_UNAVAILABLE", 503);
-            await Observe(root, original, ct);
+            await Observe(root, original, ct, cut);
         }
         var materials = approval.Occurrences.SelectMany(row => row.EffectiveMaterials.Prepend(row.Required)).Distinct().ToArray();
         foreach (var material in materials.DistinctBy(x => (x.Item, x.BindingVersion)))
         {
             var binding = await CommercialProductUnitOwnerV1.ReadOwnedAsync(db, products, material.Item.Id,
-                Revision(material.BindingVersion), ct);
+                Revision(material.BindingVersion), ct, cut);
             if (binding.Digest != material.BindingDigest || binding.ProductDigest != material.Item.Digest
                 || binding.ProductVersion != material.Item.Version || binding.ProfileRef != material.To)
                 throw Error("BOM_MATERIAL_ORIGINAL_UNAVAILABLE", 503);
         }
         foreach (var unit in materials.SelectMany(x => new[] { x.From, x.To, x.Base }).Distinct())
-            await MaterialUnit(root, unit, ct);
+            await MaterialUnit(root, unit, ct, cut);
     }
 }

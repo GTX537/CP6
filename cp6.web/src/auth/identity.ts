@@ -2,6 +2,7 @@
 export const AUTH_RECORD = 'cp6_browser_auth_v1'
 export const AUTH_EPOCH = 'cp6_auth_epoch'
 export const AUTH_EVENT = 'cp6-auth-changed'
+export const CFG_SUBSTITUTION_RECOVERY_PREFIX = 'cp6-cfg-substitution-original:'
 export const IMPERSONATION = 'cp6_shared_impersonation_v1'
 export const ORDER_FX_RECOVERY_PREFIX = 'cp6-order-fx-original:'
 export const LOCATION_DRAFT_RECOVERY_PREFIX = 'cp6_location_draft_v1:'
@@ -98,6 +99,7 @@ function clearOtherQualityPolicyIdentities(stamp: string): void {
 
 export function clearTabIdentity(): void {
   const stamp = identityStamp()
+  clearOtherSubstitutionIdentities(stamp)
   if (!belongsToIdentity(readRecoveryRecord(FIN_PERIOD_RECOVERY_KEY), stamp)) sessionStorage.removeItem(FIN_PERIOD_RECOVERY_KEY)
   clearOtherLocationDraftIdentities(stamp, true)
   clearOtherQualityPolicyIdentities(stamp)
@@ -128,6 +130,13 @@ export function clearTabIdentity(): void {
   }
   for (const key of orderFxRecordKeys()) sessionStorage.removeItem(key)
   for (const key of ['cp6_impersonating', 'cp6_oa_acting_as', 'cp6-login-transition']) sessionStorage.removeItem(key)
+}
+
+export function clearOtherSubstitutionIdentities(stamp = identityStamp()): void {
+  for (const name of Object.keys(sessionStorage)) {
+    if (name.startsWith(CFG_SUBSTITUTION_RECOVERY_PREFIX) && !belongsToIdentity(readRecoveryRecord(name), stamp))
+      sessionStorage.removeItem(name)
+  }
 }
 
 export function clearProfile(): void {

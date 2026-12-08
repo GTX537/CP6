@@ -20,7 +20,7 @@ internal sealed class UomProfileHeadV1
 }
 
 /// <summary>Native original profiles and product bindings, only inside the actual Main Owner transaction.</summary>
-internal sealed partial class UomProfileStoreV1(CP6Context db)
+internal sealed partial class UomProfileStoreV1(CP6Context db, EngineeringSourceCutV1? cut = null)
 {
     private IDbContextTransaction? fencedTransaction;
     internal CP6Context Context => db;
@@ -60,7 +60,9 @@ internal sealed partial class UomProfileStoreV1(CP6Context db)
         Transaction();
         var head = await Heads(db).SingleOrDefaultAsync(row => row.Id == id, ct)
             ?? throw Error("OBJECT_FORBIDDEN", 403);
-        var revision = version ?? head.Revision;
+        var latest = cut is null ? head.Revision : await cut.Latest(EngineeringVersionSourceV1.UomProfile, id, ct);
+        if (latest is not long current || cut is not null && version > current) throw Error("UOM_VERSION_NOT_FOUND", 404);
+        var revision = version ?? current;
         var original = await db.Database.SqlQuery<VersionRow>($"""
             SELECT body_bytes AS "Body",body_digest AS "Digest" FROM cp6_uom_profile_v1.versions
             WHERE tenant_id={db.CurrentTenantId} AND profile_id={id} AND revision={revision}
@@ -72,7 +74,7 @@ internal sealed partial class UomProfileStoreV1(CP6Context db)
             if (stored == null || stored.TenantId != db.CurrentTenantId || stored.Id != id || stored.CreatorId != head.CreatorId
                 || stored.Profile.Code != head.Code || stored.Version != revision.ToString(CultureInfo.InvariantCulture)
                 || Validate(stored.Profile) != stored.Profile) throw Error("UOM_ORIGINAL_UNAVAILABLE", 503);
-            return new(db.CurrentTenantId, new(Owner, id, stored.Version, original.Digest), revision == head.Revision,
+            return new(db.CurrentTenantId, new(Owner, id, stored.Version, original.Digest), revision == current,
                 stored.Profile, Encoding.UTF8.GetString(original.Body));
         }
         catch (JsonException error) { throw new OrderPriceCorrectionException("UOM_ORIGINAL_UNAVAILABLE", 503, error); }

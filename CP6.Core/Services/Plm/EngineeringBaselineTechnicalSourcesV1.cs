@@ -15,12 +15,12 @@ internal static class EngineeringBaselineTechnicalSourcesV1
 {
     private sealed record RoutingOriginal(byte[] Body, string Digest);
     internal static async Task<EngineeringRoutingSnapshotV1> Routing(CP6Context db, OperationsAccessV1 access,
-        EngineeringSourceRefV1 reference, CancellationToken ct)
+        EngineeringSourceRefV1 reference, CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         var id = reference.Id;
-        if (!EngineeringBaselineSourceFenceV1.Active(db))
+        if (cut is not null || !EngineeringBaselineSourceFenceV1.Active(db))
         {
-            var store = new EngineeringRoutingStoreV1(db);
+            var store = new EngineeringRoutingStoreV1(db, cut);
             await store.Fence(false, ct);
             await access.RequireEngineeringRouting(id, ct);
             return await store.Read(id, Revision(reference.Version), ct);

@@ -69,10 +69,10 @@ public sealed partial class EngineeringRoutingOwnerV1
     }
 
     private async Task<(UomProfileVersionV1 Value, bool Current)> ParameterUnit(OperationsAccessV1 root, UomProfileRefV1 reference,
-        bool current, CancellationToken ct)
+        bool current, CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         var access = await root.SourceAsync(OperationsOwnerV1.UomProfile, ct);
-        var store = new UomProfileStoreV1(db);
+        var store = new UomProfileStoreV1(db, cut);
         await store.Fence(false, ct);
         async Task<UomProfileVersionV1> Read(UomProfileRefV1 exact)
         {

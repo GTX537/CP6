@@ -37,11 +37,16 @@
         <template v-if="current.activeRef && has('withdraw')"><label><input v-model="withdrawAcknowledged" type="checkbox" aria-label="确认撤回批准" :disabled="locked" />撤回当前获准版本 {{ current.activeRef.version }}，后续不再采用</label><button :disabled="locked || !withdrawAcknowledged" @click="transition('WITHDRAW')">撤回批准</button></template>
       </div>
     </section>
+    <section v-if="current?.activeRef && canRead">
+      <button type="button" :aria-expanded="showSubstitutions" @click="showSubstitutions = !showSubstitutions">配置替代规则</button>
+      <ConfigurationSubstitutionView v-if="showSubstitutions" :key="refKey(current.activeRef)"
+        :configuration="current.activeRef" :can-approve="has('approve')" :can-choose="has('edit')" />
+    </section>
     <section v-if="current"><h2>规则历史</h2><form class="inline" @submit.prevent="loadHistory"><label>版本<input v-model="historyVersion" aria-label="规则历史版本" pattern="[1-9][0-9]*" required :disabled="busy" /></label><button :disabled="busy">读取历史</button></form><div v-if="history"><p>版本 {{ history.reference.version }} · {{ stateName(history.state) }} · {{ history.isActive ? '当前获准' : '当前未生效' }}。{{ history.reason }}</p><details><summary>原规则定义</summary><pre>{{ JSON.stringify(history.body, null, 2) }}</pre></details></div></section>
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { configurationApi, type ConfigurationBody, type ConfigurationCommand, type ConfigurationCreation, type ConfigurationScope, type ConfigurationSnapshot, type OptionConstraint, type OptionDefinition } from '@/api/plm/configurationRules'
 import { engineeringApi, type EngineeringReference, type EngineeringVersion } from '@/api/plm/engineeringProducts'
 import type { RevisionOption } from '@/api/plm/engineeringRevisions'
@@ -53,6 +58,8 @@ import OptionValue from './ConfigurationOptionValue.vue'
 import EngineeringCheckPolicyEditor from './EngineeringCheckPolicyEditor.vue'
 import type { EngineeringCheckPolicy } from '@/api/plm/engineeringSourceCheck'
 const engineeringChecks = ref<EngineeringCheckPolicy | null>(null)
+const ConfigurationSubstitutionView = defineAsyncComponent(() => import('./ConfigurationSubstitutionView.vue'))
+const showSubstitutions = ref(false)
 const permissions = usePermissionStore(), has = (action: string) => permissions.has(`plm-configuration-rule:${action}`), canRead = computed(() => permissions.loaded && has('query'))
 const busy = ref(false), error = ref(''), notice = ref(''), scope = ref<ConfigurationScope | null>(null), pending = ref<PendingConfigurationOperation | null>(null), locked = computed(() => busy.value || !!pending.value)
 const rows = ref<ConfigurationSnapshot[]>([]), search = ref(''), page = ref(1), current = ref<ConfigurationSnapshot | null>(null), creating = ref(false), creation = ref<ConfigurationCreation | null>(null), draftId = ref('')
@@ -76,7 +83,7 @@ async function run(action: (check: () => void) => Promise<void>) {
   try { check(); await action(check); check() } catch (failure: any) { try { check(); if (failure?.response?.status === 403) clearPrivate(); error.value = message(failure) } catch { /* Ignore obsolete response. */ } }
   finally { try { check(); syncPending(); busy.value = false } catch { if (live && epoch === generation) busy.value = false } }
 }
-function clearEditor() { engineeringChecks.value = null; current.value = null; creating.value = false; creation.value = null; draftId.value = ''; name.value = ''; reason.value = ''; department.value = ''; products.value = []; productSearch.value = ''; productSelection.value = ''; definitions.value = []; constraints.value = []; history.value = null; historyVersion.value = '1'; approveAcknowledged.value = false; withdrawAcknowledged.value = false }
+function clearEditor() { showSubstitutions.value = false; engineeringChecks.value = null; current.value = null; creating.value = false; creation.value = null; draftId.value = ''; name.value = ''; reason.value = ''; department.value = ''; products.value = []; productSearch.value = ''; productSelection.value = ''; definitions.value = []; constraints.value = []; history.value = null; historyVersion.value = '1'; approveAcknowledged.value = false; withdrawAcknowledged.value = false }
 function setCurrent(v: ConfigurationSnapshot) { clearEditor(); current.value = v; draftId.value = v.reference.id; name.value = v.body.name; definitions.value = copy(v.body.definitions); constraints.value = copy(v.body.constraints); engineeringChecks.value = copy(v.body.engineeringChecks ?? null) }
 async function reload() { await run(async check => { rows.value = []; clearEditor(); scope.value = null; if (!permissions.loaded) await permissions.loadMyActions(); check(); if (!canRead.value) throw new Error('当前没有读取规则的权限。'); const s = configurationResponse(await configurationApi.scope()); check(); scope.value = s; const list = configurationResponse(await configurationApi.list(search.value, page.value)); check(); rows.value = list }) }
 async function loadList(target: number) { await run(async check => { rows.value = []; const list = configurationResponse(await configurationApi.list(search.value, target)); check(); rows.value = list; page.value = target }) }

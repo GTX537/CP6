@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Erp.UomProfileValuesV1;
 
@@ -114,10 +115,10 @@ public sealed class CommercialProductUnitOwnerV1(CP6Context db, OperationsOwnerV
     }
 
     internal static async Task<CommercialProductUnitVersionV1> ReadOwnedAsync(CP6Context db,
-        OperationsAccessV1 access, Guid id, long? selected, CancellationToken token)
+        OperationsAccessV1 access, Guid id, long? selected, CancellationToken token, EngineeringSourceCutV1? cut = null)
     {
-        var store = new UomProfileStoreV1(db); await store.Fence(false, token);
-        var product = await CommercialProductIdentityReader.ReadOwnedAsync(db, access, id, null, token);
+        var store = new UomProfileStoreV1(db, cut); await store.Fence(false, token);
+        var product = await CommercialProductIdentityReader.ReadOwnedAsync(db, access, id, null, token, cut);
         return await ReadUnderUnitFenceAsync(db, access, store, product, selected, token);
     }
 

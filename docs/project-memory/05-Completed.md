@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-13 IN不可变请求、来源计划与原结果协议](../development/evidence/WP10-13/DELIVERY.md)（DONE），核对时间 `2026-12-08T05:53:57.690027+00:00`。
+- [WP05-39 配置替代规则、方向性与有界解析](../development/evidence/WP05-39/DELIVERY.md)（DONE），核对时间 `2026-12-08T09:10:08.853447+00:00`。
 
 ### 已关闭目标
 

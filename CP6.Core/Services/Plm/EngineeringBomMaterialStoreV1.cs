@@ -5,7 +5,7 @@ using static CP6.Core.Services.Plm.EngineeringProductValuesV1;
 
 namespace CP6.Core.Services.Plm;
 
-internal sealed class EngineeringBomMaterialStoreV1(CP6Context db)
+internal sealed class EngineeringBomMaterialStoreV1(CP6Context db, EngineeringSourceCutV1? cut = null)
 {
     // 写者先持 BOM 原件写锁，决定、审批和工单固定共享同一锁序。
     internal async Task Fence(CancellationToken ct)
@@ -29,6 +29,13 @@ internal sealed class EngineeringBomMaterialStoreV1(CP6Context db)
     internal async Task<BomMaterialApprovalV1?> Approval(EngineeringSourceRefV1 bom, CancellationToken ct)
     {
         var version = Revision(bom.Version);
+        if (cut is not null && !await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM cp6_engineering_bom_v1.material_approvals
+              WHERE tenant_id={db.CurrentTenantId} AND bom_id={bom.Id} AND revision={version}
+                AND (substitution_writer_xid IS NULL OR
+                     (substitution_writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+                      AND pg_catalog.pg_visible_in_snapshot(substitution_writer_xid, CAST({cut.Snapshot} AS pg_snapshot))))) AS "Value"
+            """).SingleAsync(ct)) return null;
         var row = await db.Database.SqlQuery<ApprovalRow>($"""
             SELECT body_bytes AS "Bytes", digest AS "Digest", operation_id AS "Operation" FROM cp6_engineering_bom_v1.material_approvals
             WHERE tenant_id={db.CurrentTenantId} AND bom_id={bom.Id} AND revision={version}
@@ -56,13 +63,23 @@ internal sealed class EngineeringBomMaterialStoreV1(CP6Context db)
     internal async Task<List<ApprovalWindow>> OverlappingWindows(EngineeringSourceRefV1 bom, BomMaterialScopeV1 scope,
         bool later, CancellationToken ct)
     {
+        var version = Revision(bom.Version);
+        var visible = cut is null ? null : await db.Database.SqlQuery<long>($"""
+            SELECT revision AS "Value" FROM cp6_engineering_bom_v1.material_approvals
+            WHERE tenant_id={db.CurrentTenantId} AND bom_id={bom.Id}
+              AND CASE WHEN {later} THEN revision>{version} ELSE revision<{version} END
+              AND (substitution_writer_xid IS NULL OR
+                   (substitution_writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+                    AND pg_catalog.pg_visible_in_snapshot(substitution_writer_xid, CAST({cut.Snapshot} AS pg_snapshot))))
+            """).ToArrayAsync(ct);
         var rows = await db.Database.SqlQuery<ScopeRow>($"""
             WITH scopes AS MATERIALIZED (
               SELECT a.revision, convert_from(v.body_bytes,'UTF8')::jsonb->'body'->'materialScope' AS scope
               FROM cp6_engineering_bom_v1.material_approvals a JOIN cp6_engineering_bom_v1.versions v
                 USING(tenant_id,bom_id,revision)
               WHERE a.tenant_id={db.CurrentTenantId} AND a.bom_id={bom.Id}
-                AND CASE WHEN {later} THEN a.revision>{Revision(bom.Version)} ELSE a.revision<{Revision(bom.Version)} END)
+                 AND CASE WHEN {later} THEN a.revision>{version} ELSE a.revision<{version} END
+                 AND (CAST({visible} AS bigint[]) IS NULL OR a.revision=ANY(CAST({visible} AS bigint[]))))
             SELECT revision AS "Version", scope->>'options' AS "Options", scope->>'validFrom' AS "Starts",
               scope->>'validTo' AS "Ends" FROM scopes WHERE scope->'businessProduct'->>'id'={scope.BusinessProduct.Id.ToString()}
                 AND scope->>'workOrderBaseCode'={scope.WorkOrderBaseCode} AND scope->>'customerCode'={scope.CustomerCode}

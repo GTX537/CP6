@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Erp.UomProfileValuesV1;
 
@@ -28,11 +29,14 @@ internal sealed partial class UomProfileStoreV1
     internal async Task<(CommercialProductUnitStoredV1 Value, string Digest, bool Latest, string OriginalJson)> ReadProduct(Guid product, long? revision, CancellationToken ct)
     {
         Transaction();
+        var latest = cut is null ? null : await cut.Latest(EngineeringVersionSourceV1.ProductUnit, product, ct);
+        if (cut is not null && (latest is null || revision > latest)) throw Error("PRODUCT_UNIT_BINDING_REQUIRED");
+        var selected = revision ?? latest;
         var row = await db.Database.SqlQuery<ProductVersionRow>($"""
             SELECT v.revision AS "Revision",h.revision AS "Head",v.product_identity_version AS "ProductVersion",
               v.profile_id AS "Profile",v.profile_version AS "ProfileVersion",v.body_bytes AS "Body",v.body_digest AS "Digest"
             FROM cp6_uom_profile_v1.product_heads h JOIN cp6_uom_profile_v1.product_versions v
-              ON v.tenant_id=h.tenant_id AND v.product_id=h.product_id AND v.revision=COALESCE({revision},h.revision)
+              ON v.tenant_id=h.tenant_id AND v.product_id=h.product_id AND v.revision=COALESCE({selected},h.revision)
             WHERE h.tenant_id={db.CurrentTenantId} AND h.product_id={product}
             """).SingleOrDefaultAsync(ct) ?? throw Error("PRODUCT_UNIT_BINDING_REQUIRED");
         if (Digest(row.Body) != row.Digest) throw Error("PRODUCT_UNIT_ORIGINAL_UNAVAILABLE", 503);
@@ -45,7 +49,7 @@ internal sealed partial class UomProfileStoreV1
                 || original.ProfileRef.Id != row.Profile || original.ProfileRef.Version != row.ProfileVersion.ToString(CultureInfo.InvariantCulture))
                 throw Error("PRODUCT_UNIT_ORIGINAL_UNAVAILABLE", 503);
             Reference(original.ProfileRef);
-            return (original, row.Digest, row.Revision == row.Head, System.Text.Encoding.UTF8.GetString(row.Body));
+            return (original, row.Digest, row.Revision == (latest ?? row.Head), System.Text.Encoding.UTF8.GetString(row.Body));
         }
         catch (JsonException error) { throw new OrderPriceCorrectionException("PRODUCT_UNIT_ORIGINAL_UNAVAILABLE", 503, error); }
     }
