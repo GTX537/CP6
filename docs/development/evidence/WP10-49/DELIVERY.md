@@ -228,3 +228,17 @@ STOP 前检提供完整目标上的源 S 原始状态和原版、B 的确切前�
 | H5 | N/A。本卡提供固定 Mapping 决定和 cut，后版入站、缺口与补链由 WP10-50、WP13-08 采用。 |
 | H6 | N/A。本卡没有跨桶转移或计量账。`SpaceTargetDefinition_rejects_subsets_and_ambiguous_mapping_without_creating_effects` 仍覆盖同一成员的歧义匹配返回 UNKNOWN 和零作业效果。 |
 | H7 | N/A。R1 为 CODE 卡，实际锁序、采用及回滚由 H3 的 PostgreSQL 探针验证。 |
+
+## 同 PR 台账登记与复核
+
+- 交付候选 `1230cba53b18cbb379cfd8e6b9f808024845b9a6`，树 `6117c32958f9a8e98058a0d3498854cccbc580f2`；同 PR 台账登记见 [PR #1395](https://github.com/GTX537/CP6/pull/1395)。
+- 独立复核对首轮候选 `080e2433` 判 **FAIL**：.NET 379/0、前端 54/0，但同事务 Site 重复取锁 9 次、层级 3 次且有 SHARE 后升级。完整性、cut 与前驱、REUSE／CREATE、读门同体、迁移断言及证据均通过；迁移组 23 项断言通过后夹具清理超时，进程退出 1。原件：`D:/CP6-test-artifacts/WP10-49/coord-verify-20261207T120519Z/RECEIPT.md`。
+- R1 在真实 PostgreSQL 探针先复现红态，再取得 Site／层级各 1 次的绿态；五组定向 227 通过、0 失败、0 跳过。原件：`D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/RECEIPT.md`、`TRX-SHA256.tsv`。
+- 总控依据 `D:/CP6-test-artifacts/WP10-49/WP10-49-REWORK-R1-CARD-20261208.md` 直接复核 R1 增量 diff，判 **PASS**：事务局部 `set_config(..., true)` 登记随保存点回滚；Site 一次 SHARE、层级一次 SHARE ROW EXCLUSIVE，无升级；只读路径 `forEffect=false` 不触达写锁，旧手工路径锁行为及错误码不变。裁定登记原件：`D:/CP6-test-artifacts/WP10-49/WP10-49-LEDGER-CARD-20261208.md`。
+- 此为卡级 DONE 登记：待 #1395 合入受保护的 main，且总控核对远端同时包含候选和本台账提交后生效。`remote_main_sha` 暂存候选祖先，并非已经确认的远端合并 SHA。目标级原 AC、实际下游采用和未运行联用场景仍按[剩余出口](#原验收对应与剩余出口)分别验收。
+
+### 有效时间与迁移登记
+
+两轮均按 `launch.ps1` 最后写入 UTC 至 `run.done` 内完成 UTC 计算，首轮 6,204.979 秒，R1 1,434.977 秒，合计 7,639.956 秒；不计轮间等待、总控复核或本台账工作。M 卡预算 14,400 秒，未超预算。原件分别位于 `D:/CP6-test-artifacts/WP10-49/dispatch-20261207/` 和 `D:/CP6-test-artifacts/WP10-49/rework-r1-dispatch-20261208/`。
+
+本卡新增前滚迁移 `20261207100000_WmsSpaceTargetDefinitionsV1`。迁移证据来自隔离 PostgreSQL 和模拟数据；真实业务库未迁移。
