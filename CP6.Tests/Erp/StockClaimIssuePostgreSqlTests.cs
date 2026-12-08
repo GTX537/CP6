@@ -37,6 +37,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var issueRevision="1";
         var issueState="RESERVED";
         ReturnStockPlanRefV1? issuedPlan=null;
+        var restrictions = new SimulatedRestrictionCoverage(root);
+        var availability = new StockOperationsService(h.Db, owner, null, restrictions);
+        StockAvailabilityV1? duringConsume = null;
 
         Task<StockControlReceiptV1> Handling(string kind,long revision,Guid? allocatedBinding)
         {
@@ -100,7 +103,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 (access, ct) => stock.PostSourceWithinOwnerAsync(access, provider, plan, id, ct), default);
         }
 
-        Task<ReturnStockResponseV1> Consume(string quantity, string from, string to)
+        Task<ReturnStockResponseV1> Consume(string quantity, string from, string to, bool readAvailability = false)
         {
             const string kind = "CONSUME";
             var id = Guid.NewGuid();
@@ -141,8 +144,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     Ref("purpose"), Ref("quality"), "RELEASED", null, null,
                     [new(claimA.Subject, bindingA, issueRevision, spans, issueState)],
                     [new(warehouse.Id, location.Id, dimensions.SiteId, site)])], new Dictionary<FulfilmentRefV1, StockPostingConversionV1>()));
-            return owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true,
-                (access, ct) => stock.PostSourceWithinOwnerAsync(access, provider, plan, id, ct), default);
+            return owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true, async (access, ct) =>
+            {
+                var posted = await stock.PostSourceWithinOwnerAsync(access, provider, plan, id, ct);
+                if (readAvailability) duringConsume = await access.ReadStockAvailability(pool.Id, restrictions, ct);
+                return posted;
+            }, default);
         }
 
         Assert.Equal(1L,await StockQuantityControlV1.CurrentRevision(h.Db,claimA.Subject,default));
@@ -154,7 +161,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Handling("CLAIM_PICK",2,bindingA);
         issueRevision="3";
         issueState="PICKED";
-        var posted = await Consume("20", "0", "20");
+        var beforeConsume = await availability.AvailabilityAsync(pool.Id);
+        Assert.Equal(("100.00000000", "40.00000000", "55.00000000"),
+            (beforeConsume.PhysicalQuantity, beforeConsume.OpenBacked, beforeConsume.FreeForNewClaim));
+        var posted = await Consume("20", "0", "20", readAvailability: true);
         Assert.Equal("SUCCEEDED", posted.Status);
         var cut = await StockCommittedCutV1.Capture(h.Db, default);
         var a = Assert.IsType<StockClaimBalanceV1>(await StockClaimBalanceV1.Read(h.Db, claimA.Subject, cut, default));
@@ -163,6 +173,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal((10m, 10m, 0m), (b.Granted, b.OpenBacked, b.ConsumedNet));
         var current = await h.Db.Stocks.AsNoTracking().SingleAsync(p => p.Id == pool.Id);
         Assert.Equal((80m, 20m), (current.PhysicalQty, current.AllocatedQty));
+        var afterConsume = await availability.AvailabilityAsync(pool.Id);
+        Assert.Equal(("80.00000000", "20.00000000", "55.00000000"),
+            (afterConsume.PhysicalQuantity, afterConsume.OpenBacked, afterConsume.FreeForNewClaim));
 
         var reversal = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
             StockPostingLegsV1.Reverse(h.Db, posted.Result!.RelatedMovementIds,
@@ -209,5 +222,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
             owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,
                 (access,ct)=>stock.ReadSourceCommandWithinOwnerAsync(access,provider,correctionCommand,ct),default))).Status);
+        Assert.Equal(beforeConsume, duringConsume);
     }
 }

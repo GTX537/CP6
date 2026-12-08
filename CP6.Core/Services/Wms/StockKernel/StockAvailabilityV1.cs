@@ -34,11 +34,11 @@ internal static class StockAvailabilityProjectionV1
         => new(pool, "UNKNOWN", null, null, null, null, null, null, reason);
 
     internal static async Task<StockAvailabilityV1> Read(CP6Context db, OperationsAccessV1 reader,
-        StockAvailabilityQuestionV1 question, decimal bookPhysical, decimal bookAllocated, IStockRestrictionSourceV1? provider,
+        StockAvailabilityQuestionV1 question, StockCommittedCutV1.PoolAmounts book, IStockRestrictionSourceV1 provider,
         CancellationToken ct)
     {
         if (!reader.OwnsContext(db)) throw RmaFormalStoreV1.Error("NATIVE_QUANTITY_UOW_REQUIRED", 503);
-        var cut = await StockCommittedCutV1.Capture(db, ct);
+        var cut = book.Cut;
         var positions = await Physical(db, question.PoolId, cut, ct);
         if (positions.Any(p => p.Balance != 1)) return Unknown(question.PoolId, "STOCK_ROOT_POSITION_MISMATCH");
         var physical = positions.Where(p => p.Pool == question.PoolId)
@@ -65,23 +65,28 @@ internal static class StockAvailabilityProjectionV1
             }
         }
         // 兼容投影缺根、仍显示已消费的 Claim，或含未经解释的旧写者时，不能用于推断可用量。
-        if (bookPhysical < 0 || bookAllocated < 0 ||
-            Measure(physical) != Number(RmaRangeSetV1.Text(bookPhysical), total: true) ||
-            Measure(claimed) != Number(RmaRangeSetV1.Text(bookAllocated), total: true))
+        if (book.Physical < 0 || book.Allocated < 0 ||
+            Measure(physical) != Number(RmaRangeSetV1.Text(book.Physical), total: true) ||
+            Measure(claimed) != Number(RmaRangeSetV1.Text(book.Allocated), total: true))
             return Unknown(question.PoolId, "STOCK_POOL_COVERAGE_UNKNOWN");
 
-        var coverage = provider is null ? [] : await provider.ReadAsync(db, reader, question, cut, ct);
+        var coverage = await provider.ReadAsync(db, reader, question, cut, ct);
         return Project(question, cut, physical, claimed, held, coverage);
     }
 
     private static Task<Located[]> Physical(CP6Context db, Guid pool, StockCommittedCutV1 cut, CancellationToken ct)
-        => db.Database.SqlQuery<Located>($"""
+    {
+        var snapshot = cut.For(db);
+        return db.Database.SqlQuery<Located>($"""
             WITH target_roots AS (
               SELECT DISTINCT r.root_id
               FROM cp6_stock_posting_v1.pool_writes w
               JOIN cp6_stock_posting_v1.legs l USING(tenant_id,movement_id)
               JOIN cp6_stock_posting_v1.root_legs r USING(tenant_id,terminal_owner,terminal_id,line_key,ordinal)
+              JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
               WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id={pool}
+                AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
             ), edges AS (
               SELECT w.pool_id,r.root_id,p.coordinate,sum(p.change) AS step
               FROM target_roots t
@@ -94,7 +99,7 @@ internal static class StockAvailabilityProjectionV1
                 (r.range_to, CASE WHEN r.ordinal=0 THEN 1 ELSE -1 END)) p(coordinate,change)
               WHERE r.tenant_id={db.CurrentTenantId}
                 AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
-                AND pg_visible_in_snapshot(e.writer_xid,{cut.For(db)}::pg_snapshot)
+                AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
               GROUP BY w.pool_id,r.root_id,p.coordinate
             ), segments AS (
               SELECT pool_id,root_id,coordinate,lead(coordinate) OVER w AS next_coordinate,sum(step) OVER w AS balance
@@ -103,6 +108,7 @@ internal static class StockAvailabilityProjectionV1
             SELECT pool_id AS "Pool",root_id AS "Root",coordinate AS "Start",next_coordinate AS "End",balance::bigint AS "Balance"
             FROM segments WHERE balance<>0 AND next_coordinate IS NOT NULL
             """).ToArrayAsync(ct);
+    }
 
     private static BigInteger Measure(IEnumerable<ReturnStockSpanV1> spans)
         => spans.Aggregate(BigInteger.Zero, (quantity, span) => quantity + Number(span.To) - Number(span.From));
