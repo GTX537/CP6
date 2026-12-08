@@ -8,7 +8,11 @@ namespace CP6.Core.Services.Wms.StockKernel;
 internal sealed class StockCommittedCutV1
 {
     internal sealed record PoolAmounts(StockCommittedCutV1 Cut, decimal Physical, decimal Allocated);
-    private sealed record PoolWriteDelta(string Snapshot, decimal Physical, decimal Allocated);
+    internal sealed record PoolRow(Guid Id, string Snapshot, DateTimeOffset ObservedAt, decimal Physical, decimal Allocated, string Warehouse,
+        string Location, string Product, string Lot, string OwnerType, string? OwnerCode, string? Unit, Guid[]? UnexplainedMovements);
+    private sealed record PoolWriteDelta(Guid PoolId, decimal Physical, decimal Allocated);
+    private sealed record CutClock(string Snapshot, DateTimeOffset ObservedAt);
+    private sealed record LegacyPool(Guid Id, Guid[] Movements);
 
     private readonly CP6Context context;
     private readonly Guid tenant;
@@ -27,25 +31,62 @@ internal sealed class StockCommittedCutV1
     internal static async Task<PoolAmounts?> CapturePool(CP6Context db, IQueryable<Stock> readableStocks, Guid poolId,
         CancellationToken ct)
     {
+        var (cut, rows) = await CapturePools(db, readableStocks, [poolId], ct);
+        var row = rows.SingleOrDefault();
+        return row is null ? null : new(cut!, row.Physical, row.Allocated);
+    }
+
+    internal static async Task<(StockCommittedCutV1? Cut, PoolRow[] Rows)> CapturePools(CP6Context db,
+        IQueryable<Stock> readableStocks, Guid[] poolIds, CancellationToken ct, bool includeHistory = false)
+    {
         // 在同一语句取账面值和快照，仅冲回本事务已经登记的库存写入。实物差额沿用 check_pool_write 的原流水口径。
         var staged = db.Database.SqlQuery<PoolWriteDelta>($"""
-            SELECT pg_current_snapshot()::text AS "Snapshot",
-                   coalesce(sum(CASE WHEN t."TxnType" IN ('RSV','UNRSV') THEN 0
-                                     WHEN t."TxnType"='OUT' THEN -t."Qty" ELSE t."Qty" END),0) AS "Physical",
-                   coalesce(sum(w.allocated_delta),0) AS "Allocated"
+            SELECT w.pool_id AS "PoolId",
+                   sum(CASE WHEN t."TxnType" IN ('RSV','UNRSV') THEN 0
+                            WHEN t."TxnType"='OUT' THEN -t."Qty" ELSE t."Qty" END) AS "Physical",
+                   sum(w.allocated_delta) AS "Allocated"
             FROM cp6_stock_posting_v1.pool_writes w
             JOIN cp6_stock_posting_v1.executions e
               ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(w.tenant_id,w.owner,w.original_id)
             JOIN public."T_StockTransaction" t ON (t."TenantId",t."Id")=(w.tenant_id,w.movement_id)
-            WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id={poolId}
+            WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id=ANY({poolIds})
               AND e.writer_xid=pg_current_xact_id_if_assigned()
+            GROUP BY w.pool_id
             """);
-        var row = await (from stock in readableStocks
-                         where stock.Id == poolId
-                         from delta in staged
-                         select new { delta.Snapshot, Physical = stock.PhysicalQty - delta.Physical,
-                             Allocated = stock.AllocatedQty - delta.Allocated }).SingleOrDefaultAsync(ct);
-        return row is null ? null : new(new StockCommittedCutV1(db, row.Snapshot), row.Physical, row.Allocated);
+        var snapshot = db.Database.SqlQueryRaw<CutClock>("""
+            SELECT pg_current_snapshot()::text AS "Snapshot",statement_timestamp() AS "ObservedAt"
+            """);
+        // 旧入账记录没有顶层事务水位。在取得原快照的同一语句识别这些未解释流水。
+        var legacy = includeHistory ? db.Database.SqlQuery<LegacyPool>($"""
+            SELECT p."Id" AS "Id", ARRAY(
+              SELECT t."Id" FROM public."T_StockTransaction" t
+              WHERE (t."TenantId",t."WarehouseCd",t."LocationCd",t."ProductCd",t."LotNo") =
+                    (p."TenantId",p."WarehouseCd",p."LocationCd",p."ProductCd",p."LotNo") AND NOT t."IsDeleted"
+                AND NOT EXISTS (
+                  SELECT FROM cp6_stock_posting_v1.pool_writes w
+                  JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(w.tenant_id,w.owner,w.original_id)
+                  JOIN cp6_stock_return_v1.movement_sequences s ON (s.tenant_id,s.pool_id,s.movement_id)=(w.tenant_id,w.pool_id,w.movement_id)
+                  WHERE (w.tenant_id,w.pool_id,w.movement_id)=(p."TenantId",p."Id",t."Id")
+                )
+              LIMIT {StockSourceFactsV1.Limit + 1}
+            ) AS "Movements"
+            FROM public."T_Stock" p WHERE p."TenantId"={db.CurrentTenantId} AND p."Id"=ANY({poolIds})
+            """) : db.Database.SqlQueryRaw<LegacyPool>("""
+            SELECT NULL::uuid AS "Id",NULL::uuid[] AS "Movements" WHERE false
+            """);
+        var rows = await (from stock in readableStocks
+                          where poolIds.Contains(stock.Id)
+                          join delta in staged on stock.Id equals delta.PoolId into changes
+                          from delta in changes.DefaultIfEmpty()
+                          join unexplained in legacy on stock.Id equals unexplained.Id into history
+                          from unexplained in history.DefaultIfEmpty()
+                          from cut in snapshot
+                          select new PoolRow(stock.Id, cut.Snapshot, cut.ObservedAt, stock.PhysicalQty - ((decimal?)delta.Physical ?? 0m),
+                              stock.AllocatedQty - ((decimal?)delta.Allocated ?? 0m), stock.WarehouseCd,
+                              stock.LocationCd, stock.ProductCd, stock.LotNo, stock.OwnerType, stock.OwnerCd, stock.UnitCd,
+                              unexplained.Movements))
+            .ToArrayAsync(ct);
+        return (rows.Length == 0 ? null : new StockCommittedCutV1(db, rows[0].Snapshot), rows);
     }
 
     internal string For(CP6Context db)
