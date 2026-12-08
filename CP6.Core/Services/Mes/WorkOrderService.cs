@@ -1,5 +1,7 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
+using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Mes;
 using CP6.Entity.DTOs.Mes;
 using Microsoft.EntityFrameworkCore;
@@ -16,14 +18,26 @@ public partial class WorkOrderService : IWorkOrderService, IMesExecutionIntentOw
     private readonly IWmsBridgeHook _wmsBridge;
     private readonly OperationsOwnerV1? _owner;
     private readonly ExecutionIntentService? _executionIntents;
+    private readonly ScopeAuthorizationFenceV1? _intakeFence;
+    private readonly ReleaseReservationService? _intakeReservations;
+    private readonly DeviationClaimService? _intakeClaims;
+    private readonly EngineeringBaselineOwnerV1? _intakeBaselines;
+    private readonly ConfigurationSubstitutionService? _intakeConfigurations;
     public ExecutionIntentService ExecutionIntents => _executionIntents
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
     private const string WorkOrderSeqKey = "WO";
 
     public WorkOrderService(CP6Context db, IMesSequenceService seq, IWmsBridgeHook wmsBridge, OperationsOwnerV1? owner = null,
-        Sys.ScopeAuthorizationFenceV1? fence = null, QualitySpecificationRuntimeV1? runtime = null)
+        ScopeAuthorizationFenceV1? fence = null, QualitySpecificationRuntimeV1? runtime = null,
+        ReleaseReservationService? intakeReservations = null, DeviationClaimService? intakeClaims = null,
+        EngineeringBaselineOwnerV1? intakeBaselines = null, ConfigurationSubstitutionService? intakeConfigurations = null)
     {
         _owner = owner;
+        _intakeFence = fence;
+        _intakeReservations = intakeReservations;
+        _intakeClaims = intakeClaims;
+        _intakeBaselines = intakeBaselines;
+        _intakeConfigurations = intakeConfigurations;
         if (owner != null && fence != null && runtime != null)
             _executionIntents = new ExecutionIntentService(db, owner, fence, runtime);
         _db = db;

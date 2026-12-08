@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -8,8 +9,9 @@ namespace CP6.Core.Services.Plm;
 
 internal static class EngineeringBaselineSourceFenceV1
 {
-    // 围栏与 EF 事务对象同寿命。重试取得新事务，必须重新向数据库取得每个来源的锁。
-    private static readonly ConditionalWeakTable<IDbContextTransaction, HashSet<string>> BaselineTransactions = new();
+    // 事务对象只标记基线围栏已启用。实际持锁由会随保存点回滚的数据库登记证明。
+    private sealed class Enabled;
+    private static readonly ConditionalWeakTable<IDbContextTransaction, Enabled> BaselineTransactions = new();
 
     internal static bool Active(CP6Context db) =>
         db.Database.CurrentTransaction is { } transaction && BaselineTransactions.TryGetValue(transaction, out _);
@@ -36,13 +38,10 @@ internal static class EngineeringBaselineSourceFenceV1
 
     internal static async Task<bool> Hold(CP6Context db, string source, CancellationToken ct)
     {
-        if (db.Database.CurrentTransaction is not { } transaction || !BaselineTransactions.TryGetValue(transaction, out var held))
+        if (!Active(db))
             return false;
-        if (!held.Contains(source))
-        {
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT cp6_engineering_baseline_v1.hold_source({source})", ct);
-            held.Add(source);
-        }
+        await OwnerAdmissionLocksV1.Hold(db, $"engineering-baseline/{db.CurrentTenantId:D}/{source}",
+            () => db.Database.ExecuteSqlInterpolatedAsync($"SELECT cp6_engineering_baseline_v1.hold_source({source})", ct), ct);
         return true;
     }
 

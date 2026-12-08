@@ -84,9 +84,13 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
         a.EngineeringQueryReadActions().Union(mes.ReadActions, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
 
     // 只串行化本卡同一原根的命令。取得锁后重新读原件，首次并发登记也能返回同一回执。
-    private Task HoldRoot(Guid root, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
-        SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({ReleaseReservationStore.ReserveJournal + "/" + db.CurrentTenantId + "/" + root},0))
-        """, ct);
+    private Task HoldRoot(Guid root, CancellationToken ct)
+    {
+        var identity = $"{ReleaseReservationStore.ReserveJournal}/{db.CurrentTenantId:D}/{root:D}";
+        return OwnerAdmissionLocksV1.Hold(db, identity, () => db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({identity},0))
+            """, ct), ct);
+    }
 
     private async Task<ReleaseReservationExpected?> Closure(ExecutionIntentOriginal intent, CancellationToken ct)
     {
@@ -227,6 +231,8 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
     {
         ValidateExpected(expected);
         if (!ReferenceEquals(transaction, db)) throw Fail("AUTHORITY_FENCE_UNAVAILABLE", 503);
+        await fence.ValidateAsync(lease, ct);
+        await HoldRoot(expected.Intent.ReservedRoot, ct);
         var original = await intents.HoldPendingAsync(transaction, lease, expected.Intent, ct);
         var a = await Access(ct);
         var use = await permits.ReservationSource(db, a, original.Request.DispatchId, true, ct);
@@ -243,6 +249,8 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
         async Task<ReleaseReservationReceipt> Confirm(CancellationToken token)
         {
             // 在调用方写真实执行效果之前复核。持锁期间调用方自身的写入也必须可见。
+            await fence.ValidateAsync(lease, token);
+            await HoldRoot(expected.Intent.ReservedRoot, token);
             await intents.HoldPendingAsync(db, lease, expected.Intent, token);
             await permits.RequireReservationHead(original.Request.DispatchId, receipt.Authorization, token);
             if (await Closure(original, token) != null) throw Fail("REL_RESERVATION_CLOSED", 409);
@@ -250,6 +258,7 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
             permits.RequireReservationWindow(use.Snapshot.Scope);
             return receipt;
         }
-        return new(receipt, a.EngineeringQueryReadActions(), () => permits.RequireReservationWindow(use.Snapshot.Scope), Confirm);
+        return new(receipt, original, use.Snapshot.Policy!, a.EngineeringQueryReadActions(),
+            () => permits.RequireReservationWindow(use.Snapshot.Scope), Confirm);
     }
 }

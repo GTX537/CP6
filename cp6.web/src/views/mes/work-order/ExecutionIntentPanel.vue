@@ -3,7 +3,7 @@
     <h3>工程执行意图</h3>
     <p v-if="message" role="status">{{ message }}</p>
     <form @submit.prevent="lookup">
-      <label>原执行键 <input v-model="searchKey" :disabled="busy || !!savedKey" maxlength="128" /></label>
+      <label>原执行键 <input v-model="searchKey" :disabled="busy || !!savedKey || intakePending" maxlength="128" /></label>
       <button :disabled="busy || !scope || !searchKey.trim()">查询原意图</button>
     </form>
     <dl v-if="visible">
@@ -16,8 +16,17 @@
       </template>
       <template v-if="visible.creationReceipt"><dt>工单号</dt><dd>{{ visible.creationReceipt.workOrderNo }}</dd></template>
     </dl>
-    <button v-if="visible?.state === 'PENDING' && canWrite" :disabled="busy" @click="closeIntent">永久关闭此意图</button>
-    <button v-if="visible && ['PENDING','CLOSED','CREATED'].includes(visible.state)" :disabled="busy" @click="other">处理其他请求</button>
+    <ExecutionIntakePanel
+      v-if="scope && visible?.original && ['ENGINEERING','TRIAL'].includes(visible.original.request.purpose)
+        && ['PENDING','CREATED','CLOSED','CREATION_OUTCOME_UNKNOWN'].includes(visible.state)"
+      :intent="visible.original.identity" :dispatch-id="visible.original.request.dispatchId"
+      :channel="channel(scope)" :tenant-id="scope.tenantId" :actor-id="scope.actorId"
+      :disabled="busy || !canWrite || visible.state !== 'PENDING'" :created="visible.state === 'CREATED'"
+      :closed="visible.state === 'CLOSED'"
+      @pending="intakePending = $event" @committed="lookup"
+    />
+    <button v-if="visible?.state === 'PENDING' && canWrite" :disabled="busy || intakePending" @click="closeIntent">永久关闭此意图</button>
+    <button v-if="visible && ['PENDING','CLOSED','CREATED'].includes(visible.state)" :disabled="busy || intakePending" @click="other">处理其他请求</button>
     <fieldset v-if="canWrite && !savedKey && !visible" :disabled="busy || !scope">
       <legend>登记准备请求</legend>
       <form @submit.prevent="loadSources(1)">
@@ -46,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { BaselineScope, ReleaseView } from '@/api/plm/engineeringBaselines'
 import { loadExecutionIntentClient, type ExecutionView } from '@/api/mes/executionIntents'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
@@ -56,11 +65,13 @@ import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { usePermissionStore } from '@/stores/permission'
 
+const ExecutionIntakePanel = defineAsyncComponent(() => import('./ExecutionIntakePanel.vue'))
 const permissions = usePermissionStore()
 const canRead = computed(() => permissions.loaded && permissions.has('mes-work-order:query'))
 const canWrite = computed(() => canRead.value && permissions.has('mes-work-order:add')
   && permissions.has('plm-engineering-baseline:query') && permissions.has('space-site:query'))
 const scope = ref<BaselineScope>(), result = ref<ExecutionView>(), message = ref(''), busy = ref(false)
+const intakePending = ref(false)
 const savedKey = ref(''), searchKey = ref(''), baselineId = ref(''), sourcePage = ref(1), moreSources = ref(false)
 const sourceRows = ref<ReleaseView[]>([]), dispatchId = ref(''), siteId = ref(''), from = ref('0'), to = ref(''), unit = ref('')
 const mayRead = useEngineeringSourcePermissions(changed)
@@ -76,6 +87,7 @@ function channel(s: BaselineScope) { return 'cp6_mes_execution_v1/' + client.sto
 function resetSources() { sourceRows.value = []; dispatchId.value = siteId.value = ''; sourcePage.value = 1; moreSources.value = false }
 function changed() {
   generation++; backoff.stop(); scope.value = undefined; result.value = undefined; busy.value = false
+  intakePending.value = false
   savedKey.value = searchKey.value = baselineId.value = message.value = to.value = unit.value = ''; from.value = '0'; resetSources()
   if (mounted && canRead.value && authenticationCanRead()) void initialize()
 }
@@ -199,22 +211,23 @@ async function register() {
 }
 async function closeIntent() {
   const original = visible.value?.original, s = scope.value
-  if (!s || !canWrite.value || visible.value?.state !== 'PENDING' || !original) return
+  if (!s || !canWrite.value || visible.value?.state !== 'PENDING' || !original || intakePending.value) return
   await run(async check => {
     await navigator.locks.request(channel(s), { mode: 'exclusive' }, async () => {
       check(); restore(s)
       const key = original.identity.executionRequestKey
-      if (!canWrite.value || visible.value?.original !== original || savedKey.value && savedKey.value !== key) return
+      if (!canWrite.value || visible.value?.original !== original || intakePending.value || savedKey.value && savedKey.value !== key) return
       await sendWithSavedKey(s, key, check, async () => client.response(await client.close(original.identity)))
     })
   })
 }
 async function other() {
   const s = scope.value, identity = visible.value?.original?.identity
-  if (!s || !identity || !['PENDING', 'CREATED', 'CLOSED'].includes(visible.value!.state)) return
+  if (!s || !identity || intakePending.value || !['PENDING', 'CREATED', 'CLOSED'].includes(visible.value!.state)) return
   await run(async check => {
     await navigator.locks.request(channel(s), { mode: 'exclusive' }, () => {
       check()
+      if (intakePending.value) return
       if (localStorage.getItem(channel(s)) === identity.executionRequestKey) localStorage.removeItem(channel(s))
       savedKey.value = searchKey.value = ''; result.value = undefined; restore(s)
       if (savedKey.value) schedule()

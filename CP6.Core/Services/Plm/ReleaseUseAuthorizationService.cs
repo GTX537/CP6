@@ -63,9 +63,13 @@ public sealed partial class ReleaseUseAuthorizationService(CP6Context db, Operat
         }
     }
 
-    private Task Hold(string kind, Guid id, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
-        SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({Journal + "/" + db.CurrentTenantId + "/" + kind + "/" + id},0))
-        """, ct);
+    private Task Hold(string kind, Guid id, CancellationToken ct)
+    {
+        var identity = $"{Journal}/{db.CurrentTenantId:D}/{kind}/{id:D}";
+        return OwnerAdmissionLocksV1.Hold(db, identity, () => db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({identity},0))
+            """, ct), ct);
+    }
 
     private sealed record IntentBytes(byte[] Payload, string Digest, Guid Baseline);
     private async Task<(EngineeringReleaseDispatchV1 Dispatch, string Digest)> Intent(Guid dispatchId, CancellationToken ct)

@@ -49,14 +49,15 @@ internal sealed partial class OperationsAccessV1
             new NpgsqlParameter("creation_custom",authority.Actor.CustomDeptIds.GetValueOrDefault(authority.Resource,[]).ToArray())).ToArrayAsync(ct);
         return new(db.CurrentTenantId,ActorId,CreationVersion(),authority.Scope is 1 or 5,departments);
     }
-    internal async Task<NewWorkOrderBinding> BeginWorkOrderCreation(string version,Guid? department,string? webOrder,CancellationToken ct)
+    internal async Task<NewWorkOrderBinding> BeginWorkOrderCreation(string version,Guid? department,string? webOrder,CancellationToken ct,
+        Guid? reservedRoot = null)
     {
         var context=await WorkOrderCreationContext(ct);
         if(context.AuthorityVersion!=version)throw new OrderPriceCorrectionException("CREATION_AUTHORITY_CHANGED",412);
         if(!string.IsNullOrEmpty(webOrder) ? department!=null
             : department==null?!context.AllowsUnbound:!context.Departments.Any(d=>d.Id==department))
             throw new OrderPriceCorrectionException("CREATION_DEPARTMENT_FORBIDDEN",403);
-        var id=Guid.NewGuid();
+        var id=reservedRoot ?? Guid.NewGuid();
         if(await db.WorkOrders.IgnoreQueryFilters().AnyAsync(m=>m.Id==id,ct))
             throw new OrderPriceCorrectionException("CREATION_ID_UNAVAILABLE",503);
         return new(this,db.Database.CurrentTransaction??throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503),

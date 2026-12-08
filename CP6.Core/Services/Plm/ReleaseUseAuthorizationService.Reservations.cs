@@ -45,6 +45,7 @@ public sealed partial class ReleaseUseAuthorizationService
 
     internal async Task RequireReservationHead(Guid dispatchId, ReleaseUseRef signed, CancellationToken ct)
     {
+        await Hold("dispatch", dispatchId, ct);
         var head = await SnapshotBytes(dispatchId, null, ct);
         if (head == null || MainOwnerOperationJournalV1.Digest(head) != signed.Digest)
             throw Fail("REL_RESERVATION_CHANGED", 412);

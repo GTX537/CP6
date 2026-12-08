@@ -93,12 +93,13 @@ public sealed partial class ConfigurationSubstitutionService(CP6Context db, Oper
         }, ct);
     }
 
-    internal async Task<SubstitutionResolutionV1> ResolveOwned(OperationsAccessV1 access, SubstitutionResolveV1 query, CancellationToken ct)
+    internal async Task<SubstitutionResolutionV1> ResolveOwned(OperationsAccessV1 access, SubstitutionResolveV1 query,
+        CancellationToken ct, EngineeringSourceCutV1? sourceCut = null)
     {
         await Gate(access, query.Configuration.Id, ct);
         var store = new ConfigurationSubstitutionStoreV1(db);
-        var cut = await store.Snapshot(ct);
-        var sources = new EngineeringSourceCutV1(db, cut);
+        var sources = sourceCut ?? new EngineeringSourceCutV1(db, await store.Snapshot(ct));
+        var cut = sources.Snapshot;
         var catalogue = await store.Read(query.Configuration.Id, null, cut, ct);
         var observed = await ObserveQuery(access, query, ct, sources);
         var ruleSources = new Dictionary<Guid, RuleSources>();
@@ -133,6 +134,34 @@ public sealed partial class ConfigurationSubstitutionService(CP6Context db, Oper
             if (basis is not null) bases.Add(rule.Id, basis);
         }
         return ConfigurationSubstitutionRulesV1.Resolve(query, catalogue, bases);
+    }
+
+    // WO 以当前读门采用已登记的配置解析输入。现场齐套及实际领用仍由相应 Owner 决定。
+    internal async Task<SubstitutionResolutionV1> AdoptResolution(OperationsAccessV1 root,
+        EngineeringSourceCutV1 cut, Guid operation, EngineeringSourceRefV1 configuration,
+        SubstitutionDemandV1 demand, EngineeringSourceRefV1 site, EngineeringOptionV1[] options, string quantity,
+        CancellationToken ct)
+    {
+        var access = await root.SourceAsync(Resource, ct);
+        await Gate(access, configuration.Id, ct);
+        var original = await new MainOwnerOperationJournalV1(db).Read(Journal, operation, ct) ?? throw Missing();
+        var saved = await ReadOperation(access, original, configuration.Id, operation, ct);
+        if (saved.Result is not { Kind: "RESOLUTION", Resolution: { Status: "MATCH" } accepted }
+            || original.Input is null)
+            throw Error("CFG_SUBSTITUTION_ORIGINAL_UNAVAILABLE", 409);
+        var query = JsonSerializer.Deserialize<SubstitutionResolveV1>(original.Input)
+            ?? throw Error("CFG_SUBSTITUTION_ORIGINAL_UNAVAILABLE", 503);
+        if (query.Configuration != configuration || query.Required != demand || query.Site != site
+            || query.Activity != "MANUFACTURE" || !EngineeringBomValuesV1.SameOptions(query.Options, options)
+            || query.RequiredQuantity != quantity)
+            throw Error("CFG_SUBSTITUTION_SCOPE_CHANGED", 412);
+        var observed = await ResolveOwned(access, query with
+        {
+            At = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", System.Globalization.CultureInfo.InvariantCulture)
+        }, ct, cut);
+        if (observed.Status != "MATCH" || observed.SelectedRuleId != accepted.SelectedRuleId || observed.Catalogue != accepted.Catalogue)
+            throw Error("CFG_SUBSTITUTION_SCOPE_CHANGED", 412);
+        return observed;
     }
 
     public Task<SubstitutionOperationV1> OperationAsync(Guid root, Guid operation, CancellationToken ct = default)

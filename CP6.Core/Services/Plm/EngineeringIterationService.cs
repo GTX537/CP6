@@ -173,19 +173,20 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
         }
         return v with{Missing=missing.Distinct().ToArray(),SourceDrift=drift,Progress=v.Body.Iteration is {} work?EngineeringIterationValuesV1.Progress(work.Tasks):null};
     }
-    internal static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct, int maxAttempts = 2)
+    internal static async Task<T> RetrySerialization<T>(Func<Task<T>> execute, CancellationToken ct, int maxAttempts = 2,
+        bool retryDeadlock = false)
     {
         for (var attempt = 1; ; attempt++)
         {
             try { return await execute(); }
-            catch (Exception error) when (ConfirmedSerialization(error) is { } conflict)
+            catch (Exception error) when (ConfirmedSerialization(error, retryDeadlock) is { } conflict)
             {
                 ct.ThrowIfCancellationRequested();
                 if (attempt >= maxAttempts) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, conflict);
             }
         }
     }
-    private static Npgsql.PostgresException? ConfirmedSerialization(Exception error)
+    private static Npgsql.PostgresException? ConfirmedSerialization(Exception error, bool retryDeadlock)
     {
         Exception? cause = error;
         if (error is OrderPriceCorrectionException ownerError)
@@ -201,7 +202,8 @@ public sealed partial class EngineeringIterationService(CP6Context db,Operations
             }
         }
         else if (error is not (Npgsql.PostgresException or DbUpdateException or InvalidOperationException)) return null;
-        return cause?.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" } conflict ? conflict : null;
+        return cause?.GetBaseException() is Npgsql.PostgresException conflict
+            && (conflict.SqlState == "40001" || retryDeadlock && conflict.SqlState == "40P01") ? conflict : null;
     }
     public Task<EngineeringIterationResultV1> CommandAsync(EngineeringIterationCommandV1 input,CancellationToken ct=default)
     {
