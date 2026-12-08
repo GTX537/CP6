@@ -1650,6 +1650,7 @@
     {"name":"immutable","type":58,"table":"results","schema":"cp6_stock_posting_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0058baceb8588f8cd7ed5fc03307da141b6924c33e5c94613f4f185609b4d38a","functionArguments":""},
     {"name":"immutable","type":58,"table":"root_identities","schema":"cp6_stock_posting_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"10e9f751ec3e8d7549a59fd5ee14e25fec984ed1c40dc65cf818f4facd0178b2","functionArguments":""},
     {"name":"immutable","type":58,"table":"root_legs","schema":"cp6_stock_posting_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"a32bfbcc11e713c6a4c0c3b546252d17f30d36b74e15637cfdf9f951737e9d42","functionArguments":""},
+    {"name":"immutable","type":58,"table":"source_cuts","schema":"cp6_stock_posting_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"bb1bfd79c0b3104fbb1e0335c54e93dfab4fe25265737f9c2422fc987619f86c","functionArguments":""},
     {"name":"immutable","type":58,"table":"source_uses","schema":"cp6_stock_posting_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"28f74948ede1ff52b8d44397d7b7c33f6217d2caaed6d5df71c7d75a46385390","functionArguments":""},
     {"name":"immutable","type":27,"table":"movement_sequences","schema":"cp6_stock_return_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"d265ca132e6414fea5cece98962c8a2afff89364a7b8d34174e0355bc442d892","functionArguments":""},
     {"name":"no_truncate","type":34,"table":"movement_sequences","schema":"cp6_stock_return_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_rma_formal_v1","definitionSha256":"644c687910fd82fd473a0ea98b7fb468ebec9dfcd2a14109bfee543ba47a1ba3","functionArguments":""},
@@ -3534,6 +3535,7 @@
     "20261207120000_StockCommittedExecutionsV1",
     "20261208021500_ConfigurationSubstitutionsV1",
     "20261208030000_InboundReceiptProtocolV1",
-    "20261208061000_GoodsReceiptProviderV1"
+    "20261208061000_GoodsReceiptProviderV1",
+    "20261208100000_StockSourceCutsV1"
   ]
 }

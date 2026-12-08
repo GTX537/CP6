@@ -1,0 +1,26 @@
+# WP10-05 冻结来源
+
+以下引用逐条对应 WP10-05 原任务定义的 source_refs。库存原 AC 的冻结行号由 WP10-03 和 WP10-04 交付保留。
+
+- [docs/development/08-postgresql-baseline.md](../../../../docs/development/08-postgresql-baseline.md)
+- [docs/development/assessments/20261011/implementation-assessment.json](../../../../docs/development/assessments/20261011/implementation-assessment.json)
+- [docs/design-handbook/modules/WMS-STOCK-01.md](../../../../docs/design-handbook/modules/WMS-STOCK-01.md)
+- [docs/design-handbook/remediation/03-transactions-and-recovery.md](../../../../docs/design-handbook/remediation/03-transactions-and-recovery.md)
+- [docs/design-handbook/remediation/04-finance-correction-contracts.md](../../../../docs/design-handbook/remediation/04-finance-correction-contracts.md)
+- [docs/design-handbook/remediation/05-planning-material-mapping.md](../../../../docs/design-handbook/remediation/05-planning-material-mapping.md)
+- [docs/design-handbook/remediation/assets/commercial-fixtures/acceptance.json](../../../../docs/design-handbook/remediation/assets/commercial-fixtures/acceptance.json)
+- [docs/design-handbook/remediation/assets/commercial-fixtures/bounded-patches.json](../../../../docs/design-handbook/remediation/assets/commercial-fixtures/bounded-patches.json)
+- [docs/design-handbook/remediation/assets/commercial-fixtures/current-v1-adoption.md](../../../../docs/design-handbook/remediation/assets/commercial-fixtures/current-v1-adoption.md)
+- [docs/design-handbook/remediation/assets/commercial-fixtures/derivation-manifest.json](../../../../docs/design-handbook/remediation/assets/commercial-fixtures/derivation-manifest.json)
+- [docs/design-handbook/remediation/assets/commercial-fixtures/validation.json](../../../../docs/design-handbook/remediation/assets/commercial-fixtures/validation.json)
+- [docs/design-handbook/remediation/assets/finance-recovery/contracts.schema.json](../../../../docs/design-handbook/remediation/assets/finance-recovery/contracts.schema.json)
+- [docs/design-handbook/remediation/assets/finance-recovery/owner-adoption.json](../../../../docs/design-handbook/remediation/assets/finance-recovery/owner-adoption.json)
+- [docs/design-handbook/remediation/assets/operations-fixtures/DECISIONS.md](../../../../docs/design-handbook/remediation/assets/operations-fixtures/DECISIONS.md)
+- [docs/design-handbook/remediation/assets/operations-fixtures/bounded-patches.json](../../../../docs/design-handbook/remediation/assets/operations-fixtures/bounded-patches.json)
+- [docs/design-handbook/remediation/assets/operations-fixtures/consumer-index.json](../../../../docs/design-handbook/remediation/assets/operations-fixtures/consumer-index.json)
+- [docs/design-handbook/remediation/assets/operations-fixtures/independent-validation.json](../../../../docs/design-handbook/remediation/assets/operations-fixtures/independent-validation.json)
+- [docs/design-handbook/remediation/assets/operations-fixtures/manifest.json](../../../../docs/design-handbook/remediation/assets/operations-fixtures/manifest.json)
+- [docs/design-handbook/remediation/assets/operations-fixtures/recipes.json](../../../../docs/design-handbook/remediation/assets/operations-fixtures/recipes.json)
+- [docs/design-handbook/remediation/assets/operations-fixtures/static-validation.json](../../../../docs/design-handbook/remediation/assets/operations-fixtures/static-validation.json)
+- [docs/design-handbook/tools/build_operations_fixture_patches.py](../../../../docs/design-handbook/tools/build_operations_fixture_patches.py)
+- [docs/development/assessments/20261011/catalogs/operations.json](../../../../docs/development/assessments/20261011/catalogs/operations.json)

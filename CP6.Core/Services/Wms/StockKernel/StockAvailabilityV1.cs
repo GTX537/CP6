@@ -12,10 +12,12 @@ public sealed record StockAvailabilityV1(Guid PoolId, string Status, string? Phy
 
 internal enum StockRestrictionKindV1 { Quality, Recall, Stocktake, Technical, Location }
 
-internal sealed record StockAvailabilityQuestionV1(Guid PoolId, string Action, string Purpose);
+internal sealed record StockAvailabilityQuestionV1(Guid PoolId, string Action, string Purpose,
+    StockRequestedUseV1? RequestedUse = null);
 
 internal sealed record StockRestrictionCoverageV1(StockRestrictionKindV1 Kind, StockAvailabilityQuestionV1 Question,
-    StockCommittedCutV1 Cut, FulfilmentRefV1? CompleteSource, ReturnStockSpanV1[] Blocked);
+    StockCommittedCutV1 Cut, FulfilmentRefV1? CompleteSource, ReturnStockSpanV1[] Blocked,
+    StockNativeSourceHeadV1? NativeHead = null);
 
 // 专业 Owner 在同一事务和切点列出完整范围。只给一笔总量、已收件或旧投影不能出具完整证明。
 internal interface IStockRestrictionSourceV1
@@ -23,6 +25,19 @@ internal interface IStockRestrictionSourceV1
     Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db, OperationsAccessV1 reader,
         StockAvailabilityQuestionV1 question, StockCommittedCutV1 cut, CancellationToken ct);
 }
+
+internal interface IStockRestrictionCutSourceV1 : IStockRestrictionSourceV1
+{
+    // 指定用途的当前授权与专业来源原件的披露权独立复核。
+    Task<bool> CanUseAsync(CP6Context db, OperationsAccessV1 reader, StockRequestedUseV1 use, Guid[] poolIds,
+        CancellationToken ct);
+
+    Task<bool> CanDiscloseAsync(CP6Context db, OperationsAccessV1 reader, StockNativeSourceHeadV1 source,
+        CancellationToken ct);
+}
+
+internal sealed record StockAvailabilityFactsV1(StockAvailabilityV1 Availability, StockSourceSliceV1[] Slices,
+    StockRestrictionCoverageV1[] Restrictions);
 
 internal static class StockAvailabilityProjectionV1
 {
@@ -36,42 +51,55 @@ internal static class StockAvailabilityProjectionV1
     internal static async Task<StockAvailabilityV1> Read(CP6Context db, OperationsAccessV1 reader,
         StockAvailabilityQuestionV1 question, StockCommittedCutV1.PoolAmounts book, IStockRestrictionSourceV1 provider,
         CancellationToken ct)
+        => (await Inspect(db, reader, question, book, provider, ct, retainDetails: false)).Availability;
+
+    internal static async Task<StockAvailabilityFactsV1> Inspect(CP6Context db, OperationsAccessV1 reader,
+        StockAvailabilityQuestionV1 question, StockCommittedCutV1.PoolAmounts book, IStockRestrictionSourceV1? provider,
+        CancellationToken ct, bool retainDetails = true)
     {
         if (!reader.OwnsContext(db)) throw RmaFormalStoreV1.Error("NATIVE_QUANTITY_UOW_REQUIRED", 503);
+        StockAvailabilityFactsV1 Unproven(string reason) => new(Unknown(question.PoolId, reason), [], []);
         var cut = book.Cut;
         var positions = await Physical(db, question.PoolId, cut, ct);
-        if (positions.Any(p => p.Balance != 1)) return Unknown(question.PoolId, "STOCK_ROOT_POSITION_MISMATCH");
+        if (positions.Any(p => p.Balance != 1)) return Unproven("STOCK_ROOT_POSITION_MISMATCH");
         var physical = positions.Where(p => p.Pool == question.PoolId)
             .Select(p => new ReturnStockSpanV1(p.Root, RmaRangeSetV1.Text(p.Start), RmaRangeSetV1.Text(p.End))).ToArray();
         var otherLocations = positions.Where(p => p.Pool != question.PoolId);
         if (otherLocations.Any(p => physical.Any(s => s.RootId == p.Root &&
             StockRmaPostingV1.Number(s.From) < p.End && StockRmaPostingV1.Number(s.To) > p.Start)))
-            return Unknown(question.PoolId, "STOCK_ROOT_POSITION_MISMATCH");
+            return Unproven("STOCK_ROOT_POSITION_MISMATCH");
         var claimed = new List<ReturnStockSpanV1>();
         var held = new List<ReturnStockSpanV1>();
+        var detail = new List<StockSourceSliceV1>();
         foreach (var range in physical)
         {
             StockControlSliceV1[] slices;
             try { slices = await StockControlRangesV1.Read(db, range, ct, cut); }
             catch (OrderPriceCorrectionException error) when (error.Message == "STOCK_CLAIM_LEDGER_MISMATCH")
-            { return Unknown(question.PoolId, "STOCK_CLAIM_LEDGER_MISMATCH"); }
+            { return Unproven("STOCK_CLAIM_LEDGER_MISMATCH"); }
             foreach (var slice in slices)
             {
                 var claimCount = slice.Current.Count(c => c.State != "HOLD");
-                if (claimCount > 1) return Unknown(question.PoolId, "STOCK_CLAIM_LEDGER_MISMATCH");
+                if (claimCount > 1) return Unproven("STOCK_CLAIM_LEDGER_MISMATCH");
                 var span = new ReturnStockSpanV1(range.RootId, RmaRangeSetV1.Text(slice.Start), RmaRangeSetV1.Text(slice.End));
                 if (claimCount == 1) claimed.Add(span);
                 if (slice.Current.Any(c => c.State == "HOLD")) held.Add(span);
+                if (retainDetails)
+                    detail.Add(new(span, slice.Current.OrderBy(c => c.Subject).ThenBy(c => c.Binding)
+                        .ThenBy(c => c.State, StringComparer.Ordinal).Select(c => new StockSourceControlV1(c.Subject, c.Binding, c.State)).ToArray()));
             }
         }
         // 兼容投影缺根、仍显示已消费的 Claim，或含未经解释的旧写者时，不能用于推断可用量。
         if (book.Physical < 0 || book.Allocated < 0 ||
             Measure(physical) != Number(RmaRangeSetV1.Text(book.Physical), total: true) ||
             Measure(claimed) != Number(RmaRangeSetV1.Text(book.Allocated), total: true))
-            return Unknown(question.PoolId, "STOCK_POOL_COVERAGE_UNKNOWN");
+            return Unproven("STOCK_POOL_COVERAGE_UNKNOWN");
 
-        var coverage = await provider.ReadAsync(db, reader, question, cut, ct);
-        return Project(question, cut, physical, claimed, held, coverage);
+        var coverage = provider is null ? [] : await provider.ReadAsync(db, reader, question, cut, ct);
+        var availability = Project(question, cut, physical, claimed, held, coverage);
+        return new(availability, detail.OrderBy(s => s.Span.RootId)
+            .ThenBy(s => StockRmaPostingV1.Number(s.Span.From)).ToArray(),
+            availability.Status == "COMPLETE" ? coverage : []);
     }
 
     private static Task<Located[]> Physical(CP6Context db, Guid pool, StockCommittedCutV1 cut, CancellationToken ct)
