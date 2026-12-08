@@ -1,0 +1,158 @@
+# WP10-14 采购实际收货、GR／PO 共同门与质量应用
+
+Main 线 DEV-1，执行方 CP6-EXEC，任务分支 `codex/wp10-14`。准入基线为 `2ca4ef4956fffd54ad778e6b46ad85569151fc88`（#1399）。远端分支和同卡 PR 开工时均无记录。S01-02、S01-05、S02-00、WP02-10、WP02-13、WP02-13b、WP07-06、WP09-02、WP10-13 均为 DONE，库存已提交切点 WP10-04 为 DONE。DEV-2 执行 WP10-05，登记资源与本卡无交集。
+
+## 原范围与决定点
+
+| 原范围 | 实现与验收 |
+| --- | --- |
+| 真实 PO／GR、准确逐叶许可及 IN／Stock／GR 同提交 | 原 GR 提供者把原许可 UUID、完整来源信封和逐行 Manifest 送入 WP10-13 的原请求入口。注册和冻结计划分别提交供下一阶段采用。物理执行只进入原 `CommitWithinOwnerAsync`，在同一 PostgreSQL `SERIALIZABLE` 事务里完成 Stock 源预算采用、业务数量流水、GR 实收事实及 IN 原回执。 |
+| 待检及有据免检、IQC 实际来源 | Stock 的 `PENDING` 与有凭证的 `EXPLICIT_SKIP` 使用原逐行授权。待检的采购根禁止进入普通数量预留、分配或拣货。IQC 来源按已提交的 GR 叶、IN 凭证和精确 Stock Root 读取。原质量决定收件只索引同一业务身份和原字节，保留物理数量、批次及现行质量状态。 |
+| 原结果与未知恢复 | 精确使用原许可与 GR 根查询或重放。原回执如仍可披露，返回程序集生成的原 IN 收货号和 Stock 操作。40001、40P01 支持按原许可整笔重试。提交回包不明时查询同一许可。 |
+
+| 原验收 | 结论与证据 |
+| --- | --- |
+| PO100 两批 40／60 实收，待检禁止普通采用，Stock／IN／GR 同提交 | 隔离库四个实际 Stock Root 合计 100。两次实收中，各自的 GR、IN 原件与 Stock 执行共用一个 PostgreSQL 顶层事务 ID。实际 IQC 来源只在实收可读。见 [实收与同提交探针](../../../../CP6.Tests/Erp/PurchaseActualReceiptPostgreSqlTests.cs#L193)。 |
+| 任一来源、容量或权限变化整笔回滚，缺 QC 不得通过，重复质量通知不增 Lot | 第二批第二行超过 99 容量时，库存和 IN 仍仅有第一批两行，GR 仍为 `NOT_RECEIVED`。专业依据后续失效和撤销实收权均阻止第二批。缺据拒出许可，通知后版先到与重复登记均不改变物理结果。见 [来源与回滚探针](../../../../CP6.Tests/Erp/PurchaseActualReceiptPostgreSqlTests.cs#L91)。 |
+| 跨租户、本次无权拒绝新效果，保留已提交原件，重核披露和原键 | 跨租户专业原件在 GR 拒绝。本卡使用同一租户和读写门。撤权、错子键和不存在原根的查询回包逐字节相同。真实 COMMIT 后丢回包，从原许可取回原 IN 收货号和 Stock 操作。见 [跨租户专业原件](../../../../CP6.Tests/Erp/GoodsReceiptProviderInboundPostgreSqlTests.cs#L77)、[撤权与原键](../../../../CP6.Tests/Erp/PurchaseActualReceiptPostgreSqlTests.cs#L179) 和 [披露探针](../../../../CP6.Tests/Erp/PurchaseActualReceiptPostgreSqlTests.cs#L285)。 |
+
+原 AC 与 32 项 PUR-PO-01 改挂见 [原验收映射](AC.md)。卡定义见 [任务定义](../../task-definitions.json#L18256) 和 [原任务卡](../../task-plans/WP10.md#wp10-14)。
+
+- [PostgreSQL 基线](../../08-postgresql-baseline.md)
+- [实施评估 WMS-IN-01](../../assessments/20261011/implementation-assessment.json#L9520)
+- [WMS-IN-01 当前设计](../../../design-handbook/modules/WMS-IN-01.md)
+- [事务与恢复修订](../../../design-handbook/remediation/03-transactions-and-recovery.md)
+- [计划与物料映射修订](../../../design-handbook/remediation/05-planning-material-mapping.md)
+- [恢复合同 schema](../../../design-handbook/remediation/assets/finance-recovery/contracts.schema.json)
+- [Owner 采用目录](../../../design-handbook/remediation/assets/finance-recovery/owner-adoption.json)
+- [运营原验收目录](../../assessments/20261011/catalogs/operations.json)
+
+事务先取得现行授权根。库存原参加者预收 Canonical 及叶资源，采购提供者按 PO、Arrival、GR 持已有根门，IN 接续持本地来源与请求。PG `SERIALIZABLE` 将库存、GR、PO 及 IN 的读取固定到同一快照。采购在共同门采用 `StockCommittedCutV1`，保留原事务中的暂存事实互斥保护。权限失效的物理效果全部回滚。已提交历史保留，分别复核收货、GR 专业原件、目的范围和库存普通披露。
+
+## 接口与原键
+
+| 入口 | 现行许可与结果 |
+| --- | --- |
+| `POST /api/wms/inbound/v1/purchase-receipts/{id}/prepare` | `Idempotency-Key` 为原 GR 收货许可 UUID。首次准备或尚未冻结计划时须有绑定该 GR 目标的唯一强 `If-Match`。从已有 GR 门及当前 WMS 写门准备。 |
+| `POST /api/wms/inbound/v1/purchase-receipts/{id}/post` | 使用同一原许可。不接受调用方重写来源、数量、仓位或质量结论。仅已提交的原计划可产生物理效果。原终态回放先过当前读门。 |
+| `GET /api/wms/inbound/v1/purchase-receipts/{id}/results/{permit}` | 当前可读时原样返回原结果。原对象、原子键无命中或撤权统一 `404 IN_ORIGINAL_NOT_FOUND`。 |
+| `HoldPurchaseInspectionSourceWithinOwnerAsync` | 调用方持原生事务。完整读门之后按 GR 原根和 part 查已提交 IN／Stock 关系，回准确原 leaf、政策来源、数量和 Stock Root。 |
+| `ReceivePurchaseQualityNoticeWithinOwnerAsync` | 专业 Owner 先在同事务证明原决定、租户、环境、GR 与叶。收件登记使用原业务决定 ID、版本及叶去重。相同业务槽异文冲突。回 `RECEIVED`，由 WP10-46 继续核真实应用。 |
+
+## 共用文件及旧写者
+
+| 共用文件或旧入口 | 范围与兼容性依据 |
+| --- | --- |
+| `OperationsOwnerV1.cs` | 采购 IN 显式选择 `SERIALIZABLE`，以兼容 PO 既有预算参加门。其他入口沿用原默认事务。保留原认证根、出站前最终校验和异常协议。 |
+| `GoodsReceiptProviderV1.Inbound.cs`、`GoodsReceiptProviderV1.Quality.cs` | 使用已交付的授权、GR 原件、Stock 来源及 QA 叶。新增 DI 将同一个实例接入 IN／质量来源注册，原接口与旧测试断言沿用。 |
+| `StockMovementService.SourceControl.cs`、`StockMovementService.SourcePosting.cs`、`StockQuantityControlV1.cs` | 普通数量采用及正式发货、领用按已提交的待检采购根拦截。使用同一库存切点与原数据库分录。库存新效果拒绝 `STOCK_QUALITY_NOT_RELEASED`。 |
+| `OutboundService.cs` | PostgreSQL 的旧出库分配从候选中排除库存切点内仍含待检采购根的库存行。未登记旧库存继续用原有 FEFO、Owner、质量和库位规则。 |
+| `StockMovementService.Owner.cs`、`StockMovementService.MoveMetadata.cs` | 在旧预留、出库和移库写入前复核同一原始采购限制。原对象、动作、权限及原回执继续经现有门。 |
+| `StockQcService.Owner.cs` | 已登记且待检的实收收到旧人工 PASS 时，先经原权限检查，再拒绝新质量效果。原非采购库存处理和质量限制保留。 |
+| `InboundReceiptController.cs`、`OwnerPermissionRoutes.cs` | 追加采购版路由和对应 HTTP 动词＋模板条目。控制器旧 DTO、状态码及既有权限基线沿用。 |
+| `InboundReceiptView.vue`、`inboundReceipt.ts` | 采购许可面板与旧收货、生产原键浏览分开。现行身份、原 GR、原许可及请求代次共同决定是否接受回执。 |
+| `ConfirmReceiptAsync`、`ReceivePurchaseWithinOwnerAsync`、`WmsReceiveServiceAdapter` | 分属旧库存临时位、旧采购历史单与原 DTO。其结果不用于新的 PUR_GR 原许可和现代 IN 根，不把旧接口缺质检的处理当作新路径的免检依据。 |
+| `PrepareProductionAsync`、旧生产回写与旧质检收货 | 保持 WP10-13 的生产、试制及各独立旧合同。真实制造来源采用由 WP10-15 执行。 |
+
+本卡未新增数据库迁移。质量收件采用现有 Main Owner 不可变原件账，Stock、GR 与 IN 采用其现有表及权限。
+
+切换采购 GR、经输入清空、切换身份、重新读取、确定结果和卸载各自对在途回执和原记录的处理，以及意图与回执逐字段的缺项处理见 [E1–E6 和回执必需字段](SELFCHECK.md#前端回执必需字段)。
+
+## 15 条直接依赖边与剩余出口
+
+| 下游 | 接续使用本卡的准确事实 |
+| --- | --- |
+| WP06-05 | 以原 GR 叶和已提交 IN／Stock 来源区分在途量、实收待检量及当前可用量，确保供给不双计。 |
+| WP07-07 | 接 GR 原实收范围及不可变 Stock 关系，独立推进商业接受和 PO 后继。 |
+| WP08-13 | 采购补料使用准确物理收货结果和剩余供给，随后完成重新领料。 |
+| WP09-03 | 采用原到货叶、物理根及精确范围创建真实 IQC 任务、采样与测量。 |
+| WP10-12 | 移动设备采用真实采购来源、现场和原许可，回写前保持原结果定位。 |
+| WP10-32 | 越库采用真实来源份额与阶段接收回执，保独立后续发运身份。 |
+| WP10-46 | 采用接收账、已提交 GR／IN／Stock 关系及专业决定，校验有效质量范围，接续待检到准确普通可用量。 |
+| WP11-35 | 根据原 Stock 流水、原 GR 部件和物理发生时点接入原币、精确估价及库存价值。 |
+| WP13-15 | 运营建议执行采用真正 Owner 回执和范围，恢复以原许可为准。 |
+| WP14-04 | 联验真实专业到货、估价、PO 许可全生命周期、IQC、入库及供给。 |
+| WP14-05 | 将缺料采购真实物理回执接回制造追加、验收和领料。 |
+| WP14-06 | 联验真实采购原务、实际退回、非前缀纠正及财务结算。 |
+| WP14-07 | 联验真实工程用途、现场／SPACE 关系及采购来源的准确许可。 |
+| WP14-08 | 联验跨服务撤权、回包丢失、迟到、补链和停止路径的全目录。 |
+| WP14-09 | 联验生产角色、存量原件兼容、真实前滚和切换批准。 |
+
+WP07-05 的取消、延期和接收关闭屏障，以及 WP09-04 的专业判定和当前屏障是上述后继的各自前置。真实到货和专业授权签发实例的运行采用仍待相关业务验收。隔离夹具验证同库实收，正式路径遇到缺据会关闭新效果。
+
+## 验证
+
+执行证据目录为 `D:/CP6-test-artifacts/WP10-14/exec-20261208T100928Z`。隔离数据库只使用 55440–55451 中本卡选定的端口，HTTP 夹具只可使用 55452–55464。定向红态 `red/tests.trx` 为 0 通过、2 失败，SHA-256 `95e1286c5f1b8b15d290e89f9409d448e278f05c03cb42ae3cbad36d1c1fd723`。首轮接线复验 `green/tests.trx` 为 2 通过、0 失败，SHA-256 `d5d0f5a6f26204adee9a58be4c448b2258472bb416a607aa5501d9a10c29d616`。这两份是开发中定向证据。
+
+外层事务探针首轮 `atomic/tests.trx` 为 1 通过、1 失败，SHA-256 `ff7c5bbd2c01d0d2f3c5a91387e85cc6be14d64352940e0a37525a23e63e3661`。最终授权回调重复调用入口时又追加回调，导致迭代失效。去掉重复注册后 `atomic-fixed/tests.trx` 为 2 通过、0 失败，SHA-256 `e8e9294ff5dee4f02cbcda0125f88134d274f0d31bb084b6143035f9cd0642f1`。原 IN 的最终来源及授权复核继续生效。各项红绿和验收场景见 [A–H 自查](SELFCHECK.md)。
+
+开工时一条诊断枚举了 `CODEX_*` 变量名，未输出变量值。首次席位状态输出超过 20 KB 上限，后续使用落盘状态的字段摘要。前端第一次执行 `vitest list` 时 PowerShell 参数展开丢失文件选择器，已停止发现进程。修正后先核对文件清单，再执行定向测试。验证未运行全量测试。
+
+### 第一轮候选
+
+第一轮候选树为 `8ea5a7adfba38828c2da8094b47b622c73af4763`。后端在 .NET Release 与隔离 PostgreSQL 18 环境运行。脚本显式设置 `DOTNET_ROOT`、关闭构建服务器、限制为单测试工作进程，并在同一程序集先列出实际用例以核对端口限制。集中审查随后发现旧出库分配接受待检库存，另补定向复验。
+
+| 组与 TRX | 总数 | 通过 | 失败 | 跳过 | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 本卡 PostgreSQL 与注册 `final-actual/tests.trx` | 2 | 2 | 0 | 0 | `13cdf3bd7fa914ef290b75312b69dac06c6a23f5bca8a3a4ab7c73bd64489989` |
+| IN、生产与采购适配 `final-inbound/tests.trx` | 40 | 40 | 0 | 0 | `112617c2d35aa50807d16afd9107c025cfd08beda7dc134575a81d9652f11de0` |
+| GR 提供者 `final-provider/tests.trx` | 7 | 7 | 0 | 0 | `ea33665b2e7c4a47022ac7ba216fa756f4c88181295bb91e74458fc77628e4e8` |
+| 库存 `final-stock/tests.trx` | 302 | 294 | 8 | 0 | `7e73819947fa7325ea3133820991f22691148a3372822211f74eaead4d5ca657` |
+| 权限反射与种子 `final-permissions/tests.trx` | 178 | 178 | 0 | 0 | `ab3103e97f6952442dd78cd5fe6ef7a5782192f00650137d50827b79994898d6` |
+| Core 审查目录 `final-catalog/tests.trx` | 5 | 5 | 0 | 0 | `5a893d550e371bccc40c02e5b808f5b371ca2150696527923f3ff9dea5d5d3f3` |
+
+前端 `final-frontend/` 核对预期三个 spec 文件后运行，19 项全部通过。`vue-tsc --build --force` 与 Vite 生产构建均退出 0。后端待检补闭环期间前端源码与锁文件保持相同，交付复用此次前端证据。
+
+### 主线失败对照
+
+库存组八个失败的用例名和错误正文，在 WP10-13 与 WP10-04 两份主线隔离证据中均逐项同指纹。第一轮机器对照见归档 `main-comparison.json`。WP10-13 主线总账 TRX 的 SHA-256 为 `4fb28ac1028bb7cbf073b74f4815044dd170353610e813c91a1ead447804c28e`，主线共享夹具 TRX 为 `0d18b577314055e35b8f9a503bdb328995905c90ce7723249e3e806c02d82fc8`。见 [WP10-13 对照记录](../WP10-13/DELIVERY.md#验证) 和 [WP10-04 对照记录](../WP10-04/DELIVERY.md#主线对照)。
+
+| 用例 | 主线及第一轮候选指纹 |
+| --- | --- |
+| `ApplyAsync_StockTakeGain_Generates_AdjustGain` | 期望 100，实际 0 |
+| `ApplyAsync_PurchaseInbound_Generates_InventoryReceived` | 期望 300，实际 0 |
+| `ApproveGain_Generates_AdjustGain_DebitInventory_CreditNonOpIncome` | 期望 32，实际 0 |
+| `ApproveLoss_Generates_AdjustLoss_DebitPendingLoss_CreditInventory` | 期望 25，实际 0 |
+| `Scrap_ViaApplyAsync_Generates_InventoryScrapped_DebitNonOpExpense_CreditInventory` | 期望 100，实际 0 |
+| `Approve_PropagatesUnitPrice_FromStockSnapshot_ToAdjTxn_AndVoucher` | 期望 21，实际 0 |
+| `Stock_outbox_restore_candidate_cannot_redispatch_the_sources_original` | `PRIVACY_RESTORE_DATABASE_METADATA_MISMATCH` |
+| `StockProfile_unregistered_native_trigger_and_withdrawn_stock_read_leave_no_new_effect` | `TenantStorageException` 的 `ConfigurationRejected` |
+
+### 旧分配回归
+
+`legacy-red/tests.trx` 为 1 通过、1 失败，SHA-256 `13eb4700fd99873c3f700652e0e7b99cf7c985b6c6311b92ff02713a412ffe5d`。旧分配选中待检采购库存，直到提交时才被原数据库门 `STOCK_REGISTERED_POSTING_REQUIRED` 拒绝，旧调用方收到 `OPERATIONS_OUTCOME_UNKNOWN`。本卡沿用原数据库门，在分配候选读取和旧库存写入前核对已提交的采购根。旧人工 PASS 也经过这条原件限制。
+
+首次定向修正 `legacy-green/tests.trx` 已到人工 PASS 断言，因夹具把 `UnitPrice` 错登记到库存质检目录导致权限目录不匹配。该次 1 通过、1 失败，SHA-256 `dd78f63c0981e2b432ae2f79cf40e1b48171544e693d06eba82361498e4d91f8`。修正后库存质检使用原合同的空字段集合。
+
+`legacy-fixed/tests.trx` 通过人工 PASS 和直接预留、出库拒绝断言，随后移库探针在同一实例重复挂接事务继承而失败。该次 1 通过、1 失败，SHA-256 `b630f8bb891f0b909fdc2870172d89c0aa947bbcfd26126bb57666684986964b`。移库改由既有 `MoveWithinOwnerAsync` 自行挂接来源事务。
+
+修正夹具后的 `legacy-move/tests.trx` 共 2 项通过，SHA-256 `0a2bdcb51184c8c986e284e292964c8e9780f93d147b3267a1fd29126b9aa1e8`。出库分配跳过采购待检行，直接预留、出库、移库和人工 PASS 仍封闭。未登记的旧库存可正常分配。
+
+### 最终验证
+
+最终受测候选树为 `82b18120258dbe7879c1b18a596a33e8ab3e72e5`。采购实收、库存、出库与相关质量组按当前程序集重新列出并执行。前端和依赖锁文件与首轮候选一致，复用原件及对照记录 `frontend-reuse.json`。交付提交相对受测树仅追加本卡验证文档。
+
+| 组与 TRX | 总数 | 通过 | 失败 | 跳过 | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 本卡 PostgreSQL 与注册 `ready-actual/tests.trx` | 2 | 2 | 0 | 0 | `453c9874a88059b6797e7036a178ed53ec1b6fb9515cd5cb83c1085510c59200` |
+| IN、生产与采购适配 `ready-inbound/tests.trx` | 40 | 40 | 0 | 0 | `ceaf9fcf8f6a8d222dcc11899baa2cb4e18eab1aacbaec703c37374167ec6d40` |
+| GR 提供者 `ready-provider/tests.trx` | 6 | 6 | 0 | 0 | `d295d1cfaba1859c547539c1e9378109bf46ff65960c415d186f5443c3e87473` |
+| 权限反射与种子 `ready-permissions/tests.trx` | 178 | 178 | 0 | 0 | `2507bc0519a074c78a5b260fa88153c258e8432b14bb4196ceedf0f2ed873505` |
+| 出库召回与再分配 `ready-outbound/tests.trx` | 1 | 1 | 0 | 0 | `12186c58eaf6ea481e9fa82f5e1999c4344623990cefbc658825de5864ea7c18` |
+| 出库分配与库位 `ready-outbound-methods/tests.trx` | 28 | 28 | 0 | 0 | `7ddb422f25bf7f41576a23d4ade145ba87eff563851d03c3f92cda2580805bb2` |
+| 质量 Owner `ready-quality-methods/tests.trx` | 16 | 16 | 0 | 0 | `5f9e1e5faf65d9c30bf48545db5bf3dd04d50a603181927d9ea127d04d3a290c` |
+| Core 审查目录 `ready-catalog/tests.trx` | 5 | 5 | 0 | 0 | `371123e8db9a850a784707b0015be6c7eeba3b6da840ce0b699d2be43807ba6f` |
+| 库存 `ready-stock/tests.trx` | 302 | 293 | 9 | 0 | `5c7e06a6d127f90d18722f1d80ea6adee1931151607f8f7b641dc813d0553a95` |
+| 候选库恢复与清理独立复验 `ready-stock-dispatch-isolated/tests.trx` | 1 | 1 | 0 | 0 | `ac7091a827d945ebc11f44125cf52f13e3101e440854c15ac3b581bc759e7dd5` |
+
+后端原始记录覆盖 578 个不同的用例，569 通过、9 失败、零跳过。库存组中的 8 项失败与主线表逐个同指纹，见 `main-comparison-ready.json`。额外的 `Stock_outbox_restore_dispatch_rechecks_the_actual_queue_at_transaction_authority` 在 `PrivacyRestoreCandidateFixture.DisposeAsync` 删除本地候选库时出现 Npgsql 读取超时，原始 TRX 保留该失败。单独复验完成业务断言和候选库清理，按每项的最后一次结果计为 570 通过、8 项主线既有失败、零跳过。各组计数与摘要集中在 `verification-index.json`。
+
+### 验证边界
+
+以下用例因席位并行及动态或范围外端口排除。`Stock_V1_adjustment_uses_current_authority`、`W620_lost_producer_and_FIN_commit`、`W636_lost_stock_and_finance_commit`，以及使用动态 HTTP 的 `IdentityDirectoryHttpPostgresTests`、`IdentityDirectoryConfiguredHttpPostgresTests`、`IdentityDirectoryConfiguredHttpMatrixTests`。本卡没有新增迁移，Core 目录使用既有生成结果核对。实收场景由明确标记的到货、Stock 专业依据和 QA 测试原件驱动，使用实际 PostgreSQL 和 Owner 代码执行。真实来货签发、真实 IQC、商业接受、专业质量库存采用、生产部署与真实库前滚按上表各责任卡接续。
+
+## 工作区交接
+
+隔离库 PostgreSQL 18.6 和本卡编译目录 `work/` 已清理。`cleanup.done` 记录本席位端口无监听，24 份 TRX 保留在原验证目录。`ready-candidate.json` 附 23 个改动文件以及两线资源核对，登记资源无交集。`acceptance-index.json` 记录 32 项原条目及 4 项修订逐个核对，列出 15 条直接下游依赖。
+
+本地分支 `codex/wp10-14` 和 DEV-1 的 CP6-EXEC 登记保留给总控复核。交接核对时 DEV-2 登记 WP10-05，INTEGRATION-1 登记 WP10-05 总控复核。远端任务分支、PR、真实库前滚和部署均无本卡操作记录。

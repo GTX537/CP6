@@ -8,6 +8,7 @@ using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using static CP6.Core.Services.Pur.GoodsReceiptWireV1;
 using static CP6.Core.Services.Wms.InboundReceiptContractV1;
 
@@ -23,6 +24,9 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
         services.AddScoped(sp => new GoodsReceiptProviderV1(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<PurchaseOrderCommercialOwner>(),
             sp.GetServices<IGoodsReceiptProfessionalSourceV1>().SingleOrDefault()));
+        services.AddScoped<IInboundReceiptSourceV1>(sp => sp.GetRequiredService<GoodsReceiptProviderV1>());
+        services.TryAddScoped(sp => new InboundReceiptSourceRegistryV1(sp.GetServices<IInboundReceiptSourceV1>()));
+        services.AddScoped<IQualityPolicyPopulationSourceV1>(sp => sp.GetRequiredService<GoodsReceiptProviderV1>());
     }
 
     Task<QualityPolicySourceCutV1?> IQualityPolicyPopulationSourceV1.ReadAuthorizedCurrentAsync(CP6Context context, Guid reader,
@@ -52,9 +56,12 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
             !Guid.TryParse(source.DocumentId, out var receipt) || !Guid.TryParse(partKey, out var part) ||
             !Guid.TryParse(source.LineId, out var line) || part != line) return null;
         var leaf = await HoldQualityLeaf(context, actor, environment, mode, receipt, part, ct);
-        var canonical = source with { DocumentId = receipt.ToString("D"), LineId = part.ToString("D") };
-        return leaf?.Mapping.Source == canonical ? leaf.Commercial : null;
+        return leaf != null && MatchesPurchaseSource(leaf.Mapping.Source, source) ? leaf.Commercial : null;
     }
+
+    internal static bool MatchesPurchaseSource(ReturnStockWireSourceV1 canonical, ReturnStockWireSourceV1 source) =>
+        Guid.TryParse(source.DocumentId, out var receipt) && Guid.TryParse(source.LineId, out var part) &&
+        canonical == source with { DocumentId = receipt.ToString("D"), LineId = part.ToString("D") };
 
     private async Task<GoodsReceiptPolicyLeafV1?> HoldQualityLeaf(CP6Context context, Guid actor, Guid environment,
         string mode, Guid receiptId, Guid? part, CancellationToken ct)
@@ -111,4 +118,15 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
         }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return null; }
     }
+
+    internal async Task<GoodsReceiptLeafV1> ReadPurchasePartWithinOwnerAsync(OperationsAccessV1 reader,
+        Guid receipt, Guid part, CancellationToken ct)
+    {
+        var entry = await ReadGrant(db, reader, receipt, ct) ?? throw Hidden();
+        return entry.Receipt.Parts.SingleOrDefault(line => line.Id == part) ?? throw Hidden();
+    }
+
+    internal Task<GoodsReceiptPolicyLeafV1?> HoldActualQualityBasisWithinOwnerAsync(OperationsAccessV1 reader,
+        Guid environment, Guid receipt, Guid part, CancellationToken ct) =>
+        HoldQualityLeaf(db, reader.ActorId, environment, "REAL", receipt, part, ct);
 }

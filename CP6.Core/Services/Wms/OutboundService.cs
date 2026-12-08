@@ -2,6 +2,7 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Fin;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels;
 using CP6.Entity.DomainModels.Mes;
 using CP6.Entity.DomainModels.Wms;
@@ -372,7 +373,8 @@ public partial class OutboundService : IOutboundService
     /// 指定倉庫内で、需要量を単一ロットで賄える在庫を FEFO（期限→受入日→ロット）で 1 行探す。
     /// QC・リコール・所有者・利用可能数の各条件は従来と同一。多倉庫ルーティングの各倉庫評価で使用。
     /// </summary>
-    private async Task<(Stock? Stock,string? ControlFailure)> FindCandidateStockAsync(string warehouseCd, string productCd, decimal needed, OperationsAccessV1? access = null)
+    private async Task<(Stock? Stock,string? ControlFailure)> FindCandidateStockAsync(string warehouseCd, string productCd, decimal needed,
+        OperationsAccessV1? access, IQueryable<Guid>? pendingPurchasePools, CancellationToken ct)
     {
         var candidates = (access == null ? _db.Stocks : access.Stocks(_db.Stocks))
             .Where(s => s.ProductCd == productCd
@@ -390,17 +392,19 @@ public partial class OutboundService : IOutboundService
                                 && (h.Status == StockTakeStatus.Counting
                                     || h.Status == StockTakeStatus.DiffReview
                                     || h.Status == StockTakeStatus.AwaitingApproval))));
+        if (pendingPurchasePools != null)
+            candidates = candidates.Where(stock => !pendingPurchasePools.Contains(stock.Id));
         var eligible=access==null?candidates:candidates.Where(s=>_db.Locations.Any(l=>!l.IsDeleted
             && l.WarehouseCd==s.WarehouseCd && l.LocationCd==s.LocationCd && !l.IsBlocked));
         var stock=await eligible.OrderBy(s => s.ExpiryDate ?? DateTime.MaxValue)
             .ThenBy(s => s.ReceiveDate ?? DateTime.MaxValue)
             .ThenBy(s => s.LotNo)
-            .FirstOrDefaultAsync();
+            .FirstOrDefaultAsync(ct);
         if(stock!=null || access==null)return(stock,null);
         // Do not turn an unknown location/control or a blocked candidate into a zero-stock assertion.
-        if(await candidates.AnyAsync(s=>!_db.Locations.Any(l=>!l.IsDeleted && l.WarehouseCd==s.WarehouseCd && l.LocationCd==s.LocationCd)))
+        if(await candidates.AnyAsync(s=>!_db.Locations.Any(l=>!l.IsDeleted && l.WarehouseCd==s.WarehouseCd && l.LocationCd==s.LocationCd), ct))
             return(null,"LOCATION_CONTROL_UNAVAILABLE");
-        return(null,await candidates.AnyAsync()?"LOCATION_OPERATION_BLOCKED":null);
+        return(null,await candidates.AnyAsync(ct)?"LOCATION_OPERATION_BLOCKED":null);
     }
 
     private async Task AllocateCoreAsync(string outboundNo, string? userName, OperationsAccessV1? access = null,
@@ -418,6 +422,8 @@ public partial class OutboundService : IOutboundService
             .OrderBy(d => d.LineNo)
             .ToListAsync();
 
+        var pendingPurchasePools = access == null || details.Count == 0 ? null :
+            StockQuantityControlV1.PendingPurchasePools(_db, await StockCommittedCutV1.Capture(_db, ct));
         var anyShortage = false;
         foreach (var d in details)
         {
@@ -442,7 +448,7 @@ public partial class OutboundService : IOutboundService
             string chosenWarehouse = header.WarehouseCd;
             foreach (var wh in candidateWarehouses)
             {
-                var choice = await FindCandidateStockAsync(wh, d.ProductCd, needed, access);
+                var choice = await FindCandidateStockAsync(wh, d.ProductCd, needed, access, pendingPurchasePools, ct);
                 candidate = choice.Stock;
                 if(choice.ControlFailure!=null && controlFailure!="LOCATION_CONTROL_UNAVAILABLE")controlFailure=choice.ControlFailure;
                 if (candidate != null)

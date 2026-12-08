@@ -183,6 +183,9 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/inbound/v1/production-receipts/{id:guid}/prepare"),
         ("GET", "/api/wms/inbound/v1/works/{id:guid}"),
         ("POST", "/api/wms/inbound/v1/receipt-results/query"),
+        ("POST", "/api/wms/inbound/v1/purchase-receipts/{id:guid}/prepare"),
+        ("POST", "/api/wms/inbound/v1/purchase-receipts/{id:guid}/post"),
+        ("GET", "/api/wms/inbound/v1/purchase-receipts/{id:guid}/results/{permit:guid}"),
         // InventoryIdentityController
         ("POST", "/api/inventory-identities/owner-v1/catalogue"),
         ("POST", "/api/inventory-identities/owner-v1/commands"),

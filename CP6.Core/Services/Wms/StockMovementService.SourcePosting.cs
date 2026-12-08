@@ -148,6 +148,12 @@ public partial class StockMovementService
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME" && current.Lines.Any(l=>l.QualityState!="RELEASED"))
             throw Error("STOCK_QUALITY_NOT_RELEASED",422);
         var effects=StockPostingLegsV1.Plan(current.Manifest,current.Request,current.Conversions);
+        if (current.Manifest.PostingKind is "SHIP" or "CONSUME")
+        {
+            var roots = effects.SelectMany(effect => effect.Spans).Select(span => span.RootId).Distinct().ToArray();
+            await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db, roots,
+                await StockCommittedCutV1.Capture(_db, ct), ct);
+        }
         var capacity=await StockPostingCapacityV1.Open(_db,current,effects,ct);
         var transitions=new List<ReturnStockCapacityRefV1>();
         await RequirePostingPoolVersions(current,effects,ct);

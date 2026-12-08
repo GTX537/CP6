@@ -1,6 +1,7 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,6 +24,8 @@ public partial class StockQcService
                     throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN",403);
             }
             await Require(ct);var row=await _db.Stocks.SingleAsync(s=>s.Id==id,ct);
+            if (status == StockQcStatus.Passed)
+                await StockQuantityControlV1.RequirePurchaseQualityForPoolUse(_db, _db.Stocks.Where(stock => stock.Id == id), ct);
             row.QcStatus=status;row.Modifier=a.Actor;row.ModifyDate=DateTime.Now;await _db.SaveChangesAsync(ct);
             a.AtCommit(Require);
             // The independent QC response never discloses a hidden inventory price.
@@ -67,6 +70,8 @@ public partial class StockQcService
             }
         }
         await Require(ct);
+        if (status == StockQcStatus.Passed)
+            await StockQuantityControlV1.RequirePurchaseQualityForPoolUse(_db, _db.Stocks.Where(stock => ids.Contains(stock.Id)), ct);
         var rows=await _db.Stocks.Where(s=>ids.Contains(s.Id)).ToArrayAsync(ct);
         foreach(var row in rows){row.QcStatus=status;row.Modifier=access.Actor;row.ModifyDate=DateTime.Now;}
         await _db.SaveChangesAsync(ct);access.AtCommit(Require);return rows.Length;

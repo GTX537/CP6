@@ -1,4 +1,5 @@
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,6 +12,8 @@ public partial class StockMovementService
         var stocks = _db.Stocks.AsNoTracking().Where(s => !s.IsDeleted
             && s.WarehouseCd == request.WarehouseCd && s.ProductCd == request.ProductCd && s.LotNo == request.LotNo);
         var source = await stocks.SingleOrDefaultAsync(s => s.LocationCd == request.FromLocationCd, ct);
+        if (source != null && _db.Database.IsNpgsql())
+            await StockQuantityControlV1.RequirePurchaseQualityForPoolUse(_db, stocks.Where(stock => stock.Id == source.Id), ct);
         // Preserve the existing warehouse AllowNegative behavior for a missing source. ApplyInternalAsync
         // still decides whether its negative leg is permitted; no custody is inferred from the destination.
         var metadata = MoveStockMetadata.From(source ?? new Stock());

@@ -1,6 +1,7 @@
 using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms.StockKernel;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
 
@@ -81,12 +82,20 @@ public partial class StockMovementService
     // A pre-existing transaction is never accepted by the public independent entry above.
     internal Task<string> ApplyWithinOwnerAsync(StockMovementRequest request,CancellationToken ct=default) =>
         ApplyWithinOwnerAsync(request,ct,null);
-    internal Task<string> ApplyWithinOwnerAsync(StockMovementRequest request,CancellationToken ct,
+    internal async Task<string> ApplyWithinOwnerAsync(StockMovementRequest request,CancellationToken ct,
         StockKernel.StockPostingPoolWriterV1? posting)
     {
         RequireParentTransaction();
         if(request.RelatedType=="STOCKTAKE")throw new OrderPriceCorrectionException("INTERNAL_STOCK_CAPABILITY_REQUIRED",403);
-        return ApplyInternalAsync(request,false,ct,posting:posting);
+        if (posting == null && (request.TxnType is WmsTxnType.OUT or WmsTxnType.RSV ||
+            request.TxnType == WmsTxnType.MOVE && request.Qty < 0))
+        {
+            var pools = _db.Stocks.AsNoTracking().Where(stock => !stock.IsDeleted &&
+                stock.WarehouseCd == request.WarehouseCd && stock.LocationCd == request.LocationCd &&
+                stock.ProductCd == request.ProductCd && stock.LotNo == request.LotNo);
+            await StockQuantityControlV1.RequirePurchaseQualityForPoolUse(_db, pools, ct);
+        }
+        return await ApplyInternalAsync(request,false,ct,posting:posting);
     }
     // An audited parent owns authorization, object checks, commit and external effects.
     internal async Task<(string OutTxnNo,string InTxnNo)> MoveWithinOwnerAsync(
