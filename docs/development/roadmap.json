@@ -63894,7 +63894,7 @@
             "gap": "PO 变更、取消、延期、商务回执及原停止边界的正式联验。工程影响及适用性部分由 WP05-25 执行，在本行跟踪接续。"
           },
           {
-            "owner_task_id": "WP10-14",
+            "owner_task_id": "WP14-08",
             "source_cases": [
               "PO-AC59",
               "PO-AC66",
@@ -63935,7 +63935,7 @@
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-POS",
               "DR-COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION::COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION-NEG"
             ],
-            "gap": "WP07-06 已交付采购到货源、GR 商业根与收货授权提供者，见 docs/development/evidence/WP07-06/DELIVERY.md。剩余由 WP10-14 接续原商业数据下的真实物理收货及接收许可采用。质量商业应用由 WP07-07 接续，真实质检由 WP09-03 接续，逐项去向见 docs/development/evidence/WP07-06/AC.md。委外发料和不同成本事实仍由 WP07-12 接续。"
+            "gap": "WP10-14 已交付原商业数据下的真实物理收货、GR／PO 共同事务门、待检门与原许可恢复，见 docs/development/evidence/WP10-14/DELIVERY.md。剩余的跨 Owner 伪造、迟到、多实例复演、Unknown 与恢复由 WP14-08 联验。正式外部 START 与 IQC 任务创建由 WP14-04 接续。质量商业应用归 WP07-07，真实质检归 WP09-03，专业库存采用归 WP10-46。逐项去向见 docs/development/evidence/WP10-14/AC.md。委外发料和不同成本事实仍由 WP07-12 接续。"
           },
           {
             "owner_task_id": "WP14-04",
@@ -184613,6 +184613,11 @@
       "at": "2026-12-08T16:07:25+00:00",
       "evidence": "docs/development/evidence/WP10-05/DELIVERY.md",
       "change": "在 #1400 登记 WP10-05 卡级 DONE。首轮复核中断，重跑 FAIL；R1 返工中断后续做，独立窄复核 PASS。执行有效时间 11257 秒，M 卡预算 14400 秒，未用缓冲。WMS-STOCK-01 保持 PLANNED／OPEN_GAPS，原 AC 和必需修订计数不变，真实后继采用继续验收。PR 合并且核对同时包含产品候选与台账提交后生效。"
+    },
+    {
+      "at": "2026-12-08T19:04:43.033896+00:00",
+      "evidence": "docs/development/evidence/WP10-14/DELIVERY.md",
+      "change": "在 #1401 登记 WP10-14 卡级 DONE。首轮独立复核 FAIL，R1 授权返工后窄复核 PASS_WITH_NITS，完成主线合并与目录重生成。有效时间 18945 秒（含合并估计）。PUR-PO-01 指定缺口改挂 WP14-08，逐项验收列表保留。WMS-IN-01 继续按原 AC 验收。PR 合并并核对远端包含关系后生效。"
     }
   ],
   "implementation_assessment": {
@@ -232245,19 +232250,212 @@
         "file:Main:CP6.Tests/Pur/WmsReceiveServiceAdapterTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-14",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp10-14",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-08T10:09:07.719021+00:00",
+        "baseline_sha": "2ca4ef4956fffd54ad778e6b46ad85569151fc88",
+        "merge_baseline_sha": "4596860f5ec1de47fdbec65da02965c4b1864552",
+        "entry_evidence": "docs/development/evidence/WP10-14/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-14/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "采购实收、GR／PO 共同事务门、待检与原许可恢复。合并指定主线、重生成 Core 目录并在同一 PR 登记验收。后继验收见 AC.md。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-14/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-14/exec-20261208T100928Z",
+          "source_sha": "230a35f10f6ab10b2df0104931412fe41fec8de9",
+          "observed_at": "2026-12-08T12:53:40+00:00",
+          "command": "登记首轮隔离库和前端定向执行。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6、明确标记的模拟业务原件。",
+          "scope": "后端首跑 569／578。单跑后 570 通过，8 项主线同指纹，零跳过。前端 12／12，类型检查通过。H 节见 SELFCHECK.md。首轮独立复核随后判 FAIL。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-14/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-14/rework-r1-20261208T143500Z",
+          "source_sha": "10dfc005daabee5647898df9eb47f73cdf47afc2",
+          "observed_at": "2026-12-08T15:57:18+00:00",
+          "command": "登记 R1 授权修正和定向回归。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6、明确标记的模拟业务原件。",
+          "scope": "使用 SECURITY DEFINER 函数及安装器授权修复待检判断。新增 20261208143500_StockPurchasePoolQualityV1，其他 Owner 表结构保持原有定义。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-14/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-14/r1-verify-20261208T155833Z/RECEIPT.md",
+          "source_sha": "10dfc005daabee5647898df9eb47f73cdf47afc2",
+          "observed_at": "2026-12-08T17:55:44+00:00",
+          "command": "登记两次 Sol xhigh 独立复核及执行侧 R1 修正。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6、明确标记的模拟业务原件。",
+          "scope": "609 项首跑 600 通过，1 项共享根冲突在候选和基线各自单跑通过，8 项与主线基线同指纹。权限反射与种子 178／178。目录恢复夹具清理超时，容量状态回显超过 20 KB。",
+          "result": "PASS",
+          "review_rounds": [
+            {
+              "round": "首轮独立复核（Sol xhigh）",
+              "result": "FAIL",
+              "original": "D:/CP6-test-artifacts/WP10-14/coord-verify-20261208T130121Z/RECEIPT.md",
+              "scope": "旧 V2 租户写者经过新增待检判断时遇 PostgreSQL 42501。独立探针为 CoordPurchaseProbes.cs。执行方曾枚举 CODEX_* 变量名，未打印值。"
+            },
+            {
+              "round": "R1 返工",
+              "result": "PASS",
+              "original": "D:/CP6-test-artifacts/WP10-14/rework-r1-20261208T143500Z",
+              "scope": "使用 SECURITY DEFINER 函数及安装器授权修复待检判断。新增 20261208143500_StockPurchasePoolQualityV1，其他 Owner 表结构保持原有定义。"
+            },
+            {
+              "round": "R1 窄复核（Sol xhigh）",
+              "result": "PASS_WITH_NITS",
+              "original": "D:/CP6-test-artifacts/WP10-14/r1-verify-20261208T155833Z/RECEIPT.md",
+              "scope": "609 项首跑 600 通过，1 项共享根冲突在候选和基线各自单跑通过，8 项与主线基线同指纹。权限反射与种子 178／178。目录恢复夹具清理超时，容量状态回显超过 20 KB。"
+            }
+          ]
+        },
+        {
+          "path": "docs/development/evidence/WP10-14/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-14/merge-ledger-20261208T180056Z/results/test-summary.json",
+          "source_sha": "d6ade246c9425b8e31c60e95c9fef0ac532871b0",
+          "observed_at": "2026-12-08T19:04:25.3648489Z",
+          "command": "隔离 PostgreSQL 重生成 Core 目录，核对增量后对最终树定向验证。",
+          "environment": "Windows、.NET Release、隔离 PostgreSQL 18.6、明确标记的模拟业务原件。",
+          "scope": "目录生成器 1／1。定向 222／224 通过，2 失败，0 跳过。其中 2 项失败与 R1 主线对照同指纹，原始失败保留。迁移组另有 1 条夹具清理超时，业务断言结果与运行器退出码分列。",
+          "result": "PASS",
+          "source_tree": "807ad94d722eaf89f509f09eb00c21401e1c29e0",
+          "catalog_evidence": "D:/CP6-test-artifacts/WP10-14/merge-ledger-20261208T180056Z/results/catalog-equivalence.json"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-14/DELIVERY.md",
+        "source_sha": "d6ade246c9425b8e31c60e95c9fef0ac532871b0",
+        "remote_main_sha": "d6ade246c9425b8e31c60e95c9fef0ac532871b0",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1401",
+        "scope": "WP10-14 卡级验收。remote_main_sha 暂存待核包含的产品候选祖先。PR #1401 合入受保护 main 且总控核实远端同时包含产品候选与台账提交后生效。WMS-IN-01 原 AC 和真实后继采用按报告接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-14/DELIVERY.md",
+        "started_at": "2026-12-08T10:05:06+00:00",
+        "official_started_at": "2026-12-08T10:09:07.719021+00:00",
+        "technical_verified_at": "2026-12-08T19:04:25.3648489Z",
+        "verified_at": "2026-12-08T19:04:43.033896+00:00",
+        "verification_time_evidence": "两轮执行使用总控 launch 至 run.done 实测。本次以派工时间至台账提交准备时点估计，待原件核实。复核不计。",
+        "effective_seconds": 18945,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-03",
+          "S01-04",
+          "S01-05",
+          "S01-06",
+          "S01-07",
+          "S01-08",
+          "S01-09",
+          "S01-10",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-06",
+          "WP02-07",
+          "WP02-09",
+          "WP02-09b",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-15",
+          "WP02-16",
+          "WP02-16b",
+          "WP02-22",
+          "WP03-05",
+          "WP03-08",
+          "WP03-09",
+          "WP03-10",
+          "WP03-17",
+          "WP03-21",
+          "WP04-01",
+          "WP04-02",
+          "WP04-32",
+          "WP04-33",
+          "WP05-01",
+          "WP05-02",
+          "WP05-03",
+          "WP05-04",
+          "WP05-06",
+          "WP05-08",
+          "WP05-09",
+          "WP05-10",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13",
+          "WP05-14",
+          "WP05-16",
+          "WP05-18",
+          "WP05-19",
+          "WP05-20",
+          "WP05-29",
+          "WP05-30",
+          "WP05-32",
+          "WP05-33",
+          "WP07-01",
+          "WP07-03",
+          "WP07-04",
+          "WP07-06",
+          "WP08-16",
+          "WP08-17",
+          "WP09-01",
+          "WP09-02",
+          "WP09-11",
+          "WP10-01",
+          "WP10-02",
+          "WP10-03",
+          "WP10-13",
+          "WP10-47",
+          "WP10-48",
+          "WP11-01",
+          "WP11-02",
+          "WP11-03",
+          "WP11-04",
+          "WP11-09",
+          "WP11-10",
+          "WP11-65",
+          "WP12-01",
+          "WP12-02",
+          "WP12-06",
+          "WP12-07",
+          "WP12-19"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP10-14/merge-ledger-20261208T180056Z/raw/prerequisites.json",
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP10-14/DELIVERY.md#有效时间与生效条件",
+          "scope": "按 launch 至 run.done 计算，复核时长不计入。首轮 10:05:06Z 至 12:53:40Z 为 10,114 秒，R1 14:34:21Z 至 15:57:18Z 为 4,977 秒，本次 18:00:29Z 至台账提交准备 19:04:43Z 为 3,854 秒（估计，以原件为准）。累计 18,945 秒，L 卡预算 28,800 秒，强制拆卡点 43,200 秒，已用缓冲 0 秒。"
+        }
+      }
     },
     {
       "id": "WP10-15",
@@ -320528,7 +320726,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1138810.829,
+      "effective_seconds": 1157755.829,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -320659,7 +320857,8 @@
         "WP10-13",
         "WP05-39",
         "WP07-06",
-        "WP10-05"
+        "WP10-05",
+        "WP10-14"
       ],
       "closed_targets": [
         "OA-DEF-01",

@@ -222,3 +222,41 @@ Core 目录组首次运行时 PowerShell 保留了空的 `CP6_CORE_REVIEW_OUTPUT
 实际监听均为 `127.0.0.1`，PostgreSQL 端口为 55440、55441、55444、55448，HTTP 为 55452、55453。监听原件见 `raw/listeners.csv`，编译产物及隔离 PostgreSQL 的清理见 `cleanup.done`，TRX 和失败对照原件保留在执行证据目录。
 
 DEV-1 保留 `CP6:WP10-14` 登记和本地 `codex/wp10-14` 返工提交，交总控复核。远端主线核对为 `2ca4ef4956fffd54ad778e6b46ad85569151fc88`，远端任务分支核对为 `230a35f10f6ab10b2df0104931412fe41fec8de9`。其余席位按原登记运行。真实库前滚与项目采用由总控按任务依赖确认。
+
+## 同一 PR 的复核与台账登记
+
+- 产品候选为合并提交 `d6ade246c9425b8e31c60e95c9fef0ac532871b0`，树为 `807ad94d722eaf89f509f09eb00c21401e1c29e0`。 [PR #1401](https://github.com/GTX537/CP6/pull/1401)
+- 首轮独立复核（Sol xhigh）裁定 **FAIL**。旧 V2 租户写者经过新增待检判断时遇 PostgreSQL 42501。独立探针为 CoordPurchaseProbes.cs。执行方曾枚举 CODEX_* 变量名，未打印值。 [首轮复核回执](<D:/CP6-test-artifacts/WP10-14/coord-verify-20261208T130121Z/RECEIPT.md>) · [首轮探针](<D:/CP6-test-artifacts/WP10-14/coord-verify-20261208T130121Z/CoordPurchaseProbes.cs>)
+- R1 `10dfc005daabee5647898df9eb47f73cdf47afc2`。使用 SECURITY DEFINER 函数及安装器授权修复待检判断。新增 20261208143500_StockPurchasePoolQualityV1，其他 Owner 表结构保持原有定义。 [R1 执行原件](<D:/CP6-test-artifacts/WP10-14/rework-r1-20261208T143500Z>)
+- R1 窄复核（Sol xhigh）裁定 **PASS_WITH_NITS**。609 项首跑 600 通过，1 项共享根冲突在候选和基线各自单跑通过，8 项与主线基线同指纹。权限反射与种子 178／178。目录恢复夹具清理超时，容量状态回显超过 20 KB。 [窄复核回执](<D:/CP6-test-artifacts/WP10-14/r1-verify-20261208T155833Z/RECEIPT.md>)
+- 合并 `main@4596860f5ec1de47fdbec65da02965c4b1864552` 后用 PostgreSQL 18.6 重生成 Core 审查目录。相对新主线新增一条迁移和一个 `cp6_stock_move_v1.has_pending_purchase_pool` SECURITY DEFINER 函数记录，含原审查定义和授权投影。零触发器增量，无既有对象变更。增量与本卡原目录一致，独立依赖基线逐字节一致。目录生成器 1／1。定向 222／224 通过，2 失败，0 跳过。其中 2 项失败与 R1 主线对照同指纹，原始失败保留。迁移组另有 1 条夹具清理超时，业务断言结果与运行器退出码分列。 [目录核对](<D:/CP6-test-artifacts/WP10-14/merge-ledger-20261208T180056Z/results/catalog-equivalence.json>) · [定向测试原件索引](<D:/CP6-test-artifacts/WP10-14/merge-ledger-20261208T180056Z/results/test-summary.json>)
+
+| 定向组 | 通过／总数 | 失败 | VSTest 退出码 | TRX SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| Core 生成器 | 1／1 | 0 | 0 | `0101a07df96c70767929d069d91b02f13a5d5a3ff73fe000bada84c533443500` |
+| Core 目录守卫 | 5／5 | 0 | 0 | `1357d708773afee5bbc31eb908d8cf72df89e90ddb72dc14eb4365e8249396f6` |
+| 采购实收 | 2／2 | 0 | 0 | `8cc0d0fdc505bc12f3efc6eb9288eafc0ea4e96fc77ff0cc4c988d825dce5c76` |
+| 独立待检门探针 | 1／1 | 0 | 0 | `6ca691ebca42b7b055e99f8bb13aad36ea3a3f8cd4aab9c4a86e795e6ef67ec2` |
+| 旧 V1 移库与采购待检 | 1／1 | 0 | 0 | `032509dd7fc307b772e62955d02f92fda57d87c42bb6e6d7e0501e7a5d0b8d1a` |
+| 旧 V2 移库 | 1／1 | 0 | 0 | `1c2bdd36438ca6388af83d8dec03d15ec987f822724b865e8910d1368deb726c` |
+| WP10-05 库存切点 | 10／10 | 0 | 0 | `b802405d9613bc639a1713a4d3333fb4c8550a67043fde3ab5da806e462eb5f4` |
+| WP10-13 入库协议 | 4／4 | 0 | 0 | `e18392c3e6c6f0bb9b6a110d9fde37062d73f389b024a92b39048f48d56413ef` |
+| 前滚迁移 | 17／19 | 2 | 1 | `9604066479f23ef13347d9f45e0ea3a06fb0db59a9afcf2f3813474bbf0c2032` |
+| 采购待检前滚 | 1／1 | 0 | 0 | `8a4bae7d93ab9f20ee155932ab851683ca168aa5387812d804c953d36dbbc113` |
+| 库存记账前滚 | 1／1 | 0 | 0 | `84a4c366d73661b85d6136045af461ec2fe41cf0927ab25ae07e2729de23d8fb` |
+| 权限反射与种子 | 178／178 | 0 | 0 | `81a21e0a84ca6c9e4e948d65899bf58e074a5a5f674af9a6d1f936aa7fdc8f5a` |
+| 独立授权探针 | 1／1 | 0 | 0 | `4a5bff8a835816ef8db3a6eff0cb60e3f00c4fc060a2cd0e54a5b764a7d2bef3` |
+
+- `Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits`，对照指纹 `2f59b8304f12f4bacc3ca434b4c17f54480fa45636d01c6a33bd75ede9bad41e`。R1 基线 TRX SHA-256 `31f2331e80519721a957fd70af24564c64c565ffdd28625c3c2a28aa94da482a`。
+- `Business_partner_identity_forward_migration_observes_existing_rows_once_without_role_grants`，对照指纹 `95e2baa00f1bcd73b6c4a937c332f4ff9345b788a2477b53b84f9f5b59a693a4`。R1 基线 TRX SHA-256 `cc95852cb8807ce43bb0c69ddc3a3d0e83fa5a032fcf2d6b2a5c8459b34cc77a`。
+- 迁移夹具清理超时。[xUnit.net 00:08:48.42] [Test Collection Cleanup Failure (TenantManagementPostgres)] System.Threading.Tasks.TaskCanceledException
+
+### 有效时间与生效条件
+
+按 launch 至 run.done 计算，复核时长不计入。首轮 10:05:06Z 至 12:53:40Z 为 10,114 秒，R1 14:34:21Z 至 15:57:18Z 为 4,977 秒，本次 18:00:29Z 至台账提交准备 19:04:43Z 为 3,854 秒（估计，以原件为准）。累计 18,945 秒，L 卡预算 28,800 秒，强制拆卡点 43,200 秒，已用缓冲 0 秒。
+
+严格前置含传递依赖及拆分余卡，共 87 项，均为 DONE。 [严格前置](<D:/CP6-test-artifacts/WP10-14/merge-ledger-20261208T180056Z/raw/prerequisites.json>)
+
+PUR-PO-01 的指定缺口移交 WP14-08，逐项保留 32 项来源场景和 4 项修订场景。剩余的跨 Owner 伪造、迟到、多实例复演、Unknown 与恢复由 WP14-08 联验。正式外部 START 与 IQC 任务创建由 WP14-04 接续。质量商业应用归 WP07-07，真实质检归 WP09-03，专业库存采用归 WP10-46。逐项去向见 docs/development/evidence/WP10-14/AC.md。委外发料和不同成本事实仍由 WP07-12 接续。 [原验收及去向](AC.md)
+
+台账的 `remote_main_sha` 暂存待核包含的产品候选祖先。PR #1401 合入受保护的 `main`，且总控确认远端同时包含产品候选与台账提交后，卡级 DONE 生效。WMS-IN-01 继续按照原 AC 验收。动态端口、全量套件和真实业务数据库前滚未执行。
