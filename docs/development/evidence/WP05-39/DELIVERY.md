@@ -132,3 +132,40 @@ AC-PLM-PG04-A094 的复现条件是无获准优先关系的互斥规则重叠。
 五组共 226 项通过，零失败、零跳过。各组运行前以 `--list-tests` 对照独立复核中的固定端口组，本卡新加八条切点探针和一条 A094 用例。Core 生成器另计 1／1，TRX SHA-256 为 `2c2d4e0cdafe947f06f5edda80d2cb1446471ea33d9cc29610b00ebca3ab29d1`。前端的 15 项 Vitest 与类型检查沿用独立复核的同一前端源码。动态 HTTP 组按席位并行排除。正式业务原件、下游采用和真实环境验证仍由原 AC 表的对应任务承接。[验证汇总](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/validation-summary.json>) · [A–H 自查](SELFCHECK.md)
 
 远端主线复核为 `4e8d8139`，本轮沿已含该主线的 `codex/wp05-39` 续办。七项直接前置均为 DONE，与 WP10-13 的登记互斥资源无交集。早期一次批量掩码回读的合计输出超过 20 KB，后续改为分段。提交、工作区与清理凭据见[返工回执](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/RECEIPT.md>)。
+
+## 同 PR 台账登记与复核
+
+- 产品候选 `71f5a728ad7f5e9b314834c21e5ffe82d0047357`，树 `35ccea0d163f3908375fbc49d2b9fcdf144ca188`。同分支台账登记见 [PR #1398](https://github.com/GTX537/CP6/pull/1398)。
+- 首轮总控复核（Sol xhigh）裁定 **FAIL**。同事务暂存 CFG 撤回使解析读取当前生效头，触发 H1。R1 修正后定向 226 项通过，目录生成 1 项通过。 [首轮复核原件](<D:/CP6-test-artifacts/WP05-39/coord-verify-20261208T035355Z/RECEIPT.md>) · [R1 执行原件](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/>)
+- R1 窄复核于 06:06Z 被 OpenAI 内容审核中断。总控接手执行并裁定 **PASS_WITH_NITS**。420 项中 417 通过，2 项迁移是基线 `4e8d8139` 同指纹失败，1 项总控探针在准备阶段构造无效。跨 Owner 既有组通过。 [接手原件](<D:/CP6-test-artifacts/WP05-39/r1-verify-20261208T055212Z/RECEIPT.md>)
+- 合并 `main@89a59fe80352ce62faac933daab3e169ff139c05` 后重生成 Core 审查目录。相对新主线仅增加本卡迁移记录、1 个函数及 16 个触发器，逐对象与候选原增量一致。Identity 依赖基线的 Git blob SHA-256 为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`，与生成文件逐字节相同。合并后定向 215/217 通过，2 失败、0 跳过。2 项迁移失败与 4e8d8139 基线同指纹，原样登记为失败。 Core 生成器另计 1/1。 [目录等价证据](<D:/CP6-test-artifacts/WP05-39/merge-ledger-20261208T084351Z/logs/catalog-equivalence.json>) · [验证摘要](<D:/CP6-test-artifacts/WP05-39/merge-ledger-20261208T084351Z/logs/test-summary.json>)
+
+| 本次分组 | 通过／总数 | 失败 | TRX SHA-256 |
+| --- | ---: | ---: | --- |
+| Core 目录生成器 | 1／1 | 0 | `8a5aa418650b037c2e8f075ba38b9695c8b879fa7792a711e36ee37378f9b715` |
+| Core 目录守卫 | 5／5 | 0 | `9a7089211dc9bcc71608c14d13672fd49ddcc20e8cf9add2d86f357fa28b2ac2` |
+| 配置替代 | 23／23 | 0 | `7c2ebf1b52c5c492f15cbd7712326ac9ec192199bc10ae277d5ab576638b8b8f` |
+| 入库回执协议 | 3／3 | 0 | `d9e27823978a352cf04d9d851825f3e1ebdad74e5f79cc17e21144513e78f059` |
+| 迁移 | 16／18 | 2 | `e98a859c9cc0b4521b9b12b8f0d7cd4c46524929009313c629e2b11a250fec52` |
+| 权限反射与种子 | 168／168 | 0 | `da6daac80aaec20be6a38df6a283e6f55faf85c0b9eb3a3d3213aed7b4d57862` |
+
+- `Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits` 的失败消息 SHA-256 为 `86470df9f7a4b7eb4f0ef2c2106489e26bf9814510c257775abf4d67cbc90657`。MAIN-HEALTH-06 第 108 项 UNPROVEN，WP05-12 逐对象 ACL 与函数权限复核。
+- `Business_partner_identity_forward_migration_observes_existing_rows_once_without_role_grants` 的失败消息 SHA-256 为 `69266f568dc23fbeb20833f5e2c4e40e19dd720bddd99f137c639799f85139d9`。MAIN-HEALTH-06 第 47 项 UNPROVEN，WP04-38 审计现行动作目录及不自动授权。
+
+### 上游写事务登记
+
+R1 在以下 15 张上游原件表增加 `substitution_writer_xid xid8` 与 `substitution_source_writer` 的 BEFORE INSERT 触发器，函数为 `cp6_configuration_substitution_v1.record_source_writer()`。只登记写事务，旧业务原文和原 Owner ACL 保持原值。总控 NIT-1 核对的主线先例为 `20261103045000_PendingApproverResolutionsV2`。
+
+- `cp6_business_partner_identity_v1.versions`、`cp6_configuration_rule_v1.versions`、`cp6_engineering_baseline_v1.baselines`。
+- `cp6_engineering_bom_v1.material_approvals`、`cp6_engineering_bom_v1.versions`、`cp6_engineering_iteration_v1.versions`。
+- `cp6_engineering_product_v1.mapping_versions`、`cp6_engineering_product_v1.versions`、`cp6_engineering_revision_v1.working_versions`。
+- `cp6_engineering_routing_v1.versions`、`cp6_iteration_review_v1.submissions`、`cp6_physical_site_identity_v1.versions`。
+- `cp6_product_identity_v1.versions`、`cp6_uom_profile_v1.product_versions`、`cp6_uom_profile_v1.versions`。
+
+### 有效时间与生效条件
+
+以各轮 `launch.ps1` 至 `run.done` 记时。首轮 02:09:10Z–03:52:00Z 为 6,170 秒，R1 04:43:24Z–05:48:47Z 为 3,923 秒。本次从 08:42:37Z 至台账提交准备时点 09:10:08Z 为 1,651 秒（估计，以原件为准）。累计 11,744 秒，L 卡预算 28,800 秒，强制拆卡点 43,200 秒，缓冲 0 秒。复核耗时不计。
+
+严格前置含拆分余卡，共 21 项，均为 DONE。远端采用按所属仓逐项核对。 [前置采用](<D:/CP6-test-artifacts/WP05-39/merge-ledger-20261208T084351Z/logs/prerequisite-adoption.txt>)
+
+卡级 DONE 待 PR #1398 合入受保护的 main，且总控确认远端同时包含产品候选和本台账提交后生效。台账的 `remote_main_sha` 暂存待核包含的产品候选祖先。PLM-LIFE-01 的原 AC、下游实际采用及正式业务场景继续按 [原验收与剩余出口](AC.md) 联验。
