@@ -44,7 +44,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
             }
             var budget = await CurrentBudget(receipt, actor, cut, token);
             var reader = new OperationsAccessV1(db, authority, await authority.AuthorityAsync(OperationsOwnerV1.Receipt, "query", token));
-            var grant = await BuildGrant(receipt, budget, reader, input.StockAndQualityEvidence, token)
+            var grant = await BuildGrant(receipt, budget, reader, input.StockAndQualityEvidence, cut, token)
                 ?? throw Error("GR_STOCK_OR_QUALITY_UNPROVEN", 422);
             if (Envelope(receipt, grant).Length > MaxPurchaseBytes) throw Error("GR_IN_ENVELOPE_TOO_LARGE", 413);
             await authority.ValidateFinalAuthorityAsync(reader, actor, token);
@@ -54,7 +54,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     }
 
     private async Task<StoredGrant?> BuildGrant(GoodsReceiptFrozenV1 receipt, PurchaseReceiptBudgetV1 budget,
-        OperationsAccessV1 access, FulfilmentRefV1 evidence, CancellationToken ct)
+        OperationsAccessV1 access, FulfilmentRefV1 evidence, string cut, CancellationToken ct)
     {
         var proof = professional == null ? null : await professional.HoldStockAsync(db, access, receipt, evidence, ct);
         if (proof == null) return null;
@@ -63,7 +63,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
             proof.PurchasingSite != receipt.Site || proof.PhysicalSite == Guid.Empty || !Reference(proof.Scope.DefinitionRef) ||
             proof.Lines.Length != receipt.Parts.Length || proof.Lines.Select(l => l.Part).Distinct().Count() != proof.Lines.Length)
             return null;
-        var arrival = await ArrivalForRead(receipt.ArrivalId, access.ActorId, await store.Capture(ct), ct);
+        var arrival = await ArrivalForRead(receipt.ArrivalId, access.ActorId, cut, ct);
         var ceilings = arrival.Lines.ToDictionary(l => l.Id, l => l.Quantity, StringComparer.Ordinal);
         var arrivalRef = Original(arrival.Id, "1", arrival);
         var proofParts = proof.Lines.ToDictionary(p => p.Part);
@@ -149,6 +149,30 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         return await inlet.RegisterPurchaseWithinOwnerAsync(caller, receiptId, grant.Permit, envelope, this, ct);
     }
 
+    internal async Task<FulfilmentRefV1> RegisterAuthorizedInboundWithinOwnerAsync(OperationsAccessV1 caller,
+        InboundReceiptProtocolV1 inlet, Guid receiptId, Guid originalPermit, string? ifMatch, CancellationToken ct)
+    {
+        var (receipt, grant) = await RequirePurchasePreparation(caller, receiptId, originalPermit, ifMatch, ct);
+        return await inlet.RegisterPurchaseWithinOwnerAsync(caller, receiptId, grant.Permit, Envelope(receipt, grant), this, ct);
+    }
+
+    internal async Task RequirePurchasePreparationAsync(OperationsAccessV1 caller, Guid receiptId, Guid originalPermit,
+        string? ifMatch, CancellationToken ct) =>
+        _ = await RequirePurchasePreparation(caller, receiptId, originalPermit, ifMatch, ct);
+
+    private async Task<(GoodsReceiptFrozenV1 Receipt, StoredGrant Grant)> RequirePurchasePreparation(OperationsAccessV1 caller,
+        Guid receiptId, Guid originalPermit, string? ifMatch, CancellationToken ct)
+    {
+        var (receipt, grant) = await ReadGrant(db, caller, receiptId, ct) ?? throw Hidden();
+        if (grant.Permit != originalPermit) throw Hidden();
+        var facts = await store.Facts(receiptId, (await StockCommittedCutV1.Capture(db, ct)).For(db), ct);
+        if (View(receipt, facts).ScopeTag != ifMatch) throw Error("GR_SCOPE_STALE", 412);
+        if (facts.Any(fact => fact.Kind is "VOID" or "RECEIVED")) throw Error("IN_SOURCE_NOT_CURRENT", 409);
+        await RequireAction(caller.ActorId, "add", ct);
+        caller.AtCommit(token => RequireAction(caller.ActorId, "add", token));
+        return (receipt, grant);
+    }
+
     private static byte[] Envelope(GoodsReceiptFrozenV1 receipt, StoredGrant grant) => Serialize(new
     {
         mode = "REAL",
@@ -164,13 +188,13 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         try
         {
             await RequireAction(access.ActorId, "query", ct);
-            var cut = await store.Capture(ct);
+            var cut = (await StockCommittedCutV1.Capture(db, ct)).For(db);
             var receipt = await ReceiptForRead(receiptId, access.ActorId, cut, ct);
             if (current)
             {
                 await RequireAction(access.ActorId, "add", ct);
                 await HoldRoots(receipt, ct);
-                cut = await store.Capture(ct);
+                cut = (await StockCommittedCutV1.Capture(db, ct)).For(db);
             }
             var facts = await store.Facts(receiptId, cut, ct);
             await DiscloseFacts(facts, access.ActorId, ct);
@@ -180,7 +204,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
             if (current)
             {
                 var budget = await CurrentBudget(receipt, access.ActorId, cut, ct);
-                var recomputed = await BuildGrant(receipt, budget, access, grant.ProfessionalEvidence, ct);
+                var recomputed = await BuildGrant(receipt, budget, access, grant.ProfessionalEvidence, cut, ct);
                 if (recomputed == null || Hash(grant) != Hash(recomputed)) return null;
             }
             return (receipt, grant);

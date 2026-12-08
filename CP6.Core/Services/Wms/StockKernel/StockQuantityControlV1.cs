@@ -1,6 +1,8 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Integration;
+using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Wms.StockKernel;
@@ -22,6 +24,8 @@ internal interface IStockControlSourceV1
 
 internal static class StockQuantityControlV1
 {
+    private sealed record RootPool(Guid Root, Guid Pool);
+
     internal static StockPostingSourceCutV1 Cut(CP6Context db,OperationsAccessV1 access,StockControlAdmissionV1 facts,
         StockActionInputV1 request,StockSourceCanonicalV1 locator)
     {
@@ -85,6 +89,78 @@ internal static class StockQuantityControlV1
         if (pools.Length != await located.Distinct().CountAsync(ct))
             throw StockBirthDisclosureV1.Hidden();
     }
+
+    internal static async Task RequirePurchaseQualityForNewUse(CP6Context db, Guid[] roots, StockCommittedCutV1 cut,
+        CancellationToken ct)
+    {
+        if (roots.Length > 0 && await PendingPurchaseRoots(db, cut).AnyAsync(root => roots.Contains(root), ct))
+            throw RmaFormalStoreV1.Error("STOCK_QUALITY_NOT_RELEASED", 422);
+    }
+
+    internal static IQueryable<Guid> PendingPurchasePools(CP6Context db, StockCommittedCutV1 cut)
+    {
+        var snapshot = cut.For(db);
+        var pendingRoots = PendingPurchaseRoots(db, cut);
+        // 从已提交的根分录计算当前所在库存行。旧库存没有这类采购根，沿用既有可用规则。
+        var positions = db.Database.SqlQuery<RootPool>($"""
+            SELECT r.root_id AS "Root",w.pool_id AS "Pool"
+            FROM cp6_stock_posting_v1.root_legs r
+            JOIN cp6_stock_posting_v1.legs l USING(tenant_id,terminal_owner,terminal_id,line_key,ordinal)
+            JOIN cp6_stock_posting_v1.pool_writes w ON (w.tenant_id,w.movement_id)=(l.tenant_id,l.movement_id)
+            JOIN cp6_stock_posting_v1.executions e
+              ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(r.tenant_id,r.terminal_owner,r.terminal_id)
+            WHERE r.tenant_id={db.CurrentTenantId}
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
+            GROUP BY r.root_id,w.pool_id
+            HAVING sum(CASE WHEN r.ordinal=0 THEN r.range_from-r.range_to ELSE r.range_to-r.range_from END)>0
+            """);
+        return positions.Where(position => pendingRoots.Contains(position.Root)).Select(position => position.Pool);
+    }
+
+    internal static async Task RequirePurchaseQualityForPoolUse(CP6Context db, IQueryable<Stock> stocks,
+        CancellationToken ct)
+    {
+        var cut = await StockCommittedCutV1.Capture(db, ct);
+        bool hasPending;
+        if (db is StockMovementWriteContextV1)
+            hasPending = await HasPendingPurchasePoolsForTenantWriter(db, stocks, cut, ct);
+        else
+        {
+            var pending = PendingPurchasePools(db, cut);
+            hasPending = await stocks.AnyAsync(stock => pending.Contains(stock.Id), ct);
+        }
+        if (hasPending)
+            throw RmaFormalStoreV1.Error("STOCK_QUALITY_NOT_RELEASED", 422);
+    }
+
+    private static async Task<bool> HasPendingPurchasePoolsForTenantWriter(CP6Context db, IQueryable<Stock> stocks,
+        StockCommittedCutV1 cut, CancellationToken ct)
+    {
+        // 先按当前写者的租户策略和调用方的库存条件取候选行，再请求一位待检判断。
+        var pools = await stocks.Select(stock => stock.Id).ToArrayAsync(ct);
+        return pools.Length > 0 && await db.Database.SqlQuery<bool>($"""
+            SELECT cp6_stock_move_v1.has_pending_purchase_pool(
+                {db.CurrentTenantId}, {pools}, {cut.For(db)}::pg_snapshot) AS "Value"
+            """).SingleAsync(ct);
+    }
+
+    private static IQueryable<Guid> PendingPurchaseRoots(CP6Context db, StockCommittedCutV1 cut) =>
+        db.Database.SqlQuery<Guid>($"""
+            SELECT l.root_id AS "Value" FROM cp6_stock_posting_v1.root_legs l
+            JOIN cp6_stock_posting_v1.results r
+              ON (r.tenant_id,r.owner,r.terminal_id)=(l.tenant_id,l.terminal_owner,l.terminal_id)
+            JOIN cp6_stock_posting_v1.executions e
+              ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(l.tenant_id,l.terminal_owner,l.terminal_id)
+            CROSS JOIN LATERAL (SELECT convert_from(r.original_intent,'UTF8')::jsonb AS original) input
+            CROSS JOIN LATERAL jsonb_array_elements(input.original->'lines') AS admitted(line)
+            WHERE l.tenant_id={db.CurrentTenantId} AND l.ordinal=1
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{cut.For(db)}::pg_snapshot)
+              AND input.original->'manifest'->>'postingKind'='RECEIPT'
+              AND input.original->'manifest'->'parent'->>'producer'='PUR_GR'
+              AND admitted.line->>'lineKey'=l.line_key AND admitted.line->>'qualityState'='PENDING'
+            """);
 
     internal static Task<long> CurrentRevision(CP6Context db, Guid subject, CancellationToken ct, StockCommittedCutV1? cut = null)
     {

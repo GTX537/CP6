@@ -59,6 +59,27 @@ public class InboundReceiptController : ControllerBase
     public async Task<IActionResult> QueryOriginal(InboundReceiptLookupV1 input, CancellationToken ct) =>
         Ok(await Protocol.QueryAsync(input.RequestKey, ct));
 
+    [HttpPost("/api/wms/inbound/v1/purchase-receipts/{id:guid}/prepare")]
+    public async Task<IActionResult> PreparePurchase(Guid id, CancellationToken ct)
+    {
+        var tags = Request.Headers.IfMatch;
+        var result = await Protocol.PreparePurchaseAsync(id, OriginalCommand(), tags.Count == 1 ? tags[0] : null, ct);
+        var purchase = new { receiptId = id, original = result };
+        return result.Status is "FENCED" or "UNKNOWN" ? Accepted(purchase) : Ok(purchase);
+    }
+
+    [HttpPost("/api/wms/inbound/v1/purchase-receipts/{id:guid}/post")]
+    public async Task<IActionResult> PostPurchase(Guid id, CancellationToken ct)
+    {
+        var result = await Protocol.PostPurchaseAsync(id, OriginalCommand(), ct);
+        var purchase = new { receiptId = id, original = result };
+        return result.Status is "FENCED" or "UNKNOWN" ? Accepted(purchase) : Ok(purchase);
+    }
+
+    [HttpGet("/api/wms/inbound/v1/purchase-receipts/{id:guid}/results/{permit:guid}")]
+    public async Task<IActionResult> QueryPurchase(Guid id, Guid permit, CancellationToken ct) =>
+        Ok(new { receiptId = id, original = await Protocol.QueryPurchaseAsync(id, permit, ct) });
+
     private Guid OriginalCommand()
     {
         var keys = Request.Headers["Idempotency-Key"];

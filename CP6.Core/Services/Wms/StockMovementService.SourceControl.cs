@@ -86,6 +86,9 @@ public partial class StockMovementService
             throw Error("STOCK_ACTION_VERSION_CONFLICT",409);
         var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct,committed);
         var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,committed,ct);
+        await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db,
+            changes.Where(change=>change.Change>0 && change.Control.State!="HOLD")
+                .Select(change=>change.Span.RootId).Distinct().ToArray(),committed,ct);
         var deltas=new Dictionary<Guid,decimal>();
         var newUsePools=new HashSet<Guid>();
         foreach(var change in changes)

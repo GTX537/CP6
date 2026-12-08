@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-05 库存完整cut、源事实读取与SUP/分析提供者](../development/evidence/WP10-05/DELIVERY.md)（DONE），核对时间 `2026-12-08T16:07:25+00:00`。
+- [WP10-14 采购实际收货、GR/PO共同门与质量应用](../development/evidence/WP10-14/DELIVERY.md)（DONE），核对时间 `2026-12-08T19:04:43.033896+00:00`。
 
 ### 已关闭目标
 

@@ -16,6 +16,7 @@
       <el-alert v-if="originalStatus" :title="readText(originalStatus)" :description="originalResult?.receiptNo" type="info" :closable="false" />
       <el-alert v-if="originalError" :title="readText(originalError)" type="warning" :closable="false" />
     </el-card>
+    <InboundPurchaseReceiptPanel v-permission="'wms-inbound-receipt:query'" />
     <el-card shadow="never">
       <template #header><span style="font-weight: 600">{{ t('wms.receipt.title') }}（{{ mode === 'direct' ? t('wms.receipt.modeDirect') : t('wms.receipt.modeRef') }}）</span></template>
 
@@ -132,6 +133,7 @@ import { inboundReceiptApi } from '@/api/wms/inboundReceipt'
 import { inboundOrderApi } from '@/api/wms/inboundOrder'
 import type { InboundReceipt, InboundReceiptDetail } from '@/types/wms/wms'
 import { inboundRequestKey, matchInboundOriginal, type InboundOriginalMatch } from './inboundOriginalResult'
+import InboundPurchaseReceiptPanel from './InboundPurchaseReceiptPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

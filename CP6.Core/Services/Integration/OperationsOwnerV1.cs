@@ -171,7 +171,8 @@ public sealed partial class OperationsOwnerV1
         Func<OperationsAccessV1,CancellationToken,Task<T>> body,CancellationToken ct=default, OperationsDelegationV1? delegation=null,
         Func<CancellationToken,Task<string>>? actionAtFence=null,bool readOnlyAuthorityFence=false,
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
-        bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false)
+        bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
+        bool serializablePurchaseReceipt=false)
     {
         var quantityWriter=write && (resource is Rma or ReturnCorrection or Stock || CP6.Core.Services.Wms.ReturnDispositionOwnersV2.ContainsResource(resource));
         if (retrySerialization && quantityWriter)
@@ -187,6 +188,7 @@ public sealed partial class OperationsOwnerV1
             || System.Transactions.Transaction.Current!=null || db.ChangeTracker.HasChanges()
             || partnerExportSnapshot && (resource != BusinessPartner || action != "export" || write)
             || serializableFinanceWrite && (resource != FinCost || !write)
+            || serializablePurchaseReceipt && resource != Receipt
             || readOnlyAuthorityFence && (write || delegation!=null || actionAtFence!=null || scopedActionAtFence!=null)
             || db.ChangeTracker.Entries().Any(e=>IsBusiness(e.Entity.GetType().Name))
             || resource==FinCost && db.ChangeTracker.Entries().Any(e=>e.Entity is CP6.Entity.DomainModels.Fin.CostSheet
@@ -198,13 +200,13 @@ public sealed partial class OperationsOwnerV1
             || resource is Warehouse or Location or LocationRule && db.ChangeTracker.Entries().Any(e=>e.Entity is CP6.Entity.DomainModels.Wms.Warehouse or CP6.Entity.DomainModels.Wms.Location))
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
         var original=db.ChangeTracker.Entries().Select(e=>e.Entity).ToHashSet(ReferenceEqualityComparer.Instance);
-        var retained=quantityWriter ? db.ChangeTracker.Entries().ToDictionary(e=>e.Entity,e=>e.CurrentValues.Clone(),
+        var retained=quantityWriter || serializablePurchaseReceipt ? db.ChangeTracker.Entries().ToDictionary(e=>e.Entity,e=>e.CurrentValues.Clone(),
             ReferenceEqualityComparer.Instance) : null;
         IDbContextTransaction? tx=null;var committing=false;
         try
         {
             // 正式伙伴导出在一个 PostgreSQL 快照中完成授权、筛选和读取。
-            tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot || serializableFinanceWrite
+            tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot || serializableFinanceWrite || serializablePurchaseReceipt
                 ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted,ct);
             if (resource == SheetPricePreflightV1.Resource) SheetPriceSourceFenceV1.Enable(db);
             var bpScopeGate = resource == BusinessPartner && await BpUseScopeGate.IsCutoverAsync(db, ct);
@@ -242,7 +244,10 @@ public sealed partial class OperationsOwnerV1
         {
             Exception? rollback=null;
             if(tx!=null)try{await tx.RollbackAsync(CancellationToken.None);}catch(Exception failure){rollback=failure;}
-            if ((rollback==null || committing) && CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error))
+            if ((rollback==null || committing) &&
+                (CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error) ||
+                 serializablePurchaseReceipt && write && tx!=null &&
+                 error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" }))
             {
                 if (retained!=null)
                     foreach(var saved in retained)
