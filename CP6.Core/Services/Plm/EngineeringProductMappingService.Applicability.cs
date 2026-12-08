@@ -38,14 +38,15 @@ public sealed partial class EngineeringProductMappingService
         root.AtCommit(token => access.RequireEngineeringRevision(revisionId, token));
     }
 
-    private static async Task HoldScopeSources(CP6Context db, OperationsAccessV1 access, EngineeringMappingCandidateV1 candidate, CancellationToken ct)
+    private static async Task HoldScopeSources(CP6Context db, OperationsAccessV1 access, EngineeringMappingCandidateV1 candidate, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
         if (candidate.LegalEntity is { } legal)
             await CommercialEngineeringMappingParticipantV1.HoldLegalEntity(db, legal, ct);
         if (candidate.TechnicalScope is { } scope)
         {
             await RequireRevisionRead(db, access, scope.RevisionRef.Id, ct);
-            var (reference, draft) = await new EngineeringRevisionStoreV1(db).HoldCurrentDraft(scope.RevisionRef.Id, ct);
+            var (reference, draft) = await new EngineeringRevisionStoreV1(db, cut).HoldCurrentDraft(scope.RevisionRef.Id, ct);
             if (scope.RevisionRef != reference || draft.ProductRef != candidate.EngineeringRef
                 || draft.Configuration is not { } configuration || configuration.Reference != scope.ConfigurationRef)
                 throw Error("ENGINEERING_MAPPING_TECHNICAL_SCOPE_CHANGED", 412);
@@ -82,10 +83,10 @@ public sealed partial class EngineeringProductMappingService
     internal static async Task<EngineeringSourceRefV1> HoldLegacyUsageAsync(CP6Context db, OperationsAccessV1 root,
         EngineeringMappingRefV1 reference, EngineeringProductRefV1? product, EngineeringSourceRefV1? site,
         EngineeringRevisionRefV1? revision, string mismatch, CancellationToken ct,
-        (EngineeringSourceRefV1? SiteRef, EngineeringRevisionRefV1 RevisionOrigin)? previousScope = null)
+        (EngineeringSourceRefV1? SiteRef, EngineeringRevisionRefV1 RevisionOrigin)? previousScope = null, EngineeringSourceCutV1? cut = null)
     {
         var access = await root.SourceAsync(OperationsOwnerV1.EngineeringProduct, ct);
-        var store = new EngineeringProductStoreV1(db);
+        var store = new EngineeringProductStoreV1(db, cut);
         await store.Fence(false, ct);
         var mapping = await CurrentExact(access, store, reference, ct);
         if (previousScope is { } prior && prior.SiteRef == null)

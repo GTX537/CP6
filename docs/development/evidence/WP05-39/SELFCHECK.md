@@ -3,10 +3,10 @@
 | 项 | 规则和探针 |
 | --- | --- |
 | A1 | [原生 HTTP 读门](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs) 中 `Wp0539_H2_http_missing_children_cross_tenant_and_revoked_source_are_identical` 对不存在根、目录子版本、原键、选择子键和撤权响应比较状态与正文。 |
-| A2 | [原键路径](../../../../CP6.Core/Services/Plm/ConfigurationSubstitutionService.cs#L168) 在访问原日志前核配置范围。GET、同键同体和异体复用同一披露。复权后完整回读见 H2。 |
-| A3 | [来源读门](../../../../CP6.Core/Services/Plm/ConfigurationSubstitutionService.Sources.cs) 复用原 CFG、BOM、ERP 客户、Site、UOM 原读取服务。 |
+| A2 | [原键路径](../../../../CP6.Core/Services/Plm/ConfigurationSubstitutionService.cs#L169) 在访问原日志前核配置范围。GET、同键同体和异体复用同一披露。复权后完整回读见 H2。 |
+| A3 | [来源读门](../../../../CP6.Core/Services/Plm/ConfigurationSubstitutionService.Sources.cs) 复用原 CFG、BOM、ERP 客户、Site、UOM 的 Owner 读权。R1 按同一 PostgreSQL 切点读取业务事实，CFG 根及各来源读权仍由当前权限和最终授权围栏确认。 |
 | A4 | [权限反射用例](../../../../CP6.Tests/Plm/ConfigurationSubstitutionTests.cs) 按 HTTP 动词与完整模板检验全部新增入口及登录要求。 |
-| B1 | [入口改动](../../../../CP6.WebApi/Program.cs) 为独立服务注册。旧调用方继续通过既有 BOM、配置和 ProductService。 |
+| B1 | [入口改动](../../../../CP6.WebApi/Program.cs) 为独立服务注册。R1 只从 `ResolveOwned` 启用切点读法，既有 BOM、配置和 ProductService 调用走原 Owner 读取。 |
 | B2 | N/A。既有业务请求类型及其严格 JSON 属性未修改。受影响既有工程和经营产品组纳入验证。 |
 | B3 | N/A。配置页加独立按钮与面板。既有规则动作和接口保持原合同。 |
 | C1 | [跨原件比较](../../../../CP6.Core/Services/Plm/ConfigurationSubstitutionService.Sources.cs) 由原服务生成引用。类型化 UUID 按值比较，前端统一严格比较。 |
@@ -14,8 +14,8 @@
 | C3 | `Wp0539_H5_exact_source_link_gap_then_native_approval_and_original_recovery` 用大小写 UUID 对照同原键。 |
 | D1 | [迁移授权](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261208021500_ConfigurationSubstitutionsV1.cs) 按原表直授和原 schema USAGE 派生。 |
 | D2 | 新表保存版本目录。业务意图及原回执使用既有 Main Owner 受保护日志，查询复用对象读门。 |
-| D3 | `Wp0539_forward_preserves_owner_originals_and_derives_only_direct_grants` 核 PUBLIC、纯成员及无原 schema USAGE 直授为零，撤组后失权。 |
-| D4 | 同迁移探针从历史迁移点前滚，比较原 BOM 审批和 CFG 原文字节。 |
+| D3 | `Wp0539_forward_preserves_owner_originals_and_derives_only_direct_grants` 核 PUBLIC、纯成员及无原 schema USAGE 直授为零，撤组后失权。R1 还核写事务登记函数只有 Owner 权限。 |
+| D4 | 同迁移探针从历史迁移点前滚，逐份比较原 BOM 审批和 CFG 原文字节，随后用迁移前的原件发布目录并解析为 MATCH。 |
 | E1 | [前端状态](../../../../cp6.web/src/stores/configurationSubstitution.ts) 保存原键、原正文和 `identityStamp`。换身份按本人记录清理。 |
 | E2 | [视图用例](../../../../cp6.web/src/views/plm/ConfigurationSubstitutionView.spec.ts) 核 TECHNICAL_RETRY 同键同体、改稿换键和 UNKNOWN 查原键，确认关闭后释放编辑。 |
 | E3 | 同视图用例核切页后的迟到回执丢弃，原文和原键可恢复。 |
@@ -27,15 +27,15 @@
 | F3 | `Wp0539_second_unproven_rule_rolls_back_publication_and_short_second_member_prevents_match` 核后续规则失败整版零写，第二供给成员数量不足时无 MATCH。 |
 | G1 | [原 AC 和下游](AC.md) 对应任务定义直接依赖。 |
 | G2 | [工程规则页](../../../../cp6.web/src/views/plm/ConfigurationRulesView.vue) 接入正常页面。[原生 HTTP 用例](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs) 经实际 Main API 写和回读。 |
-| H1 | [Wp0539_H1_committed_catalogue_cut_excludes_same_transaction_and_later_commit](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L239)，事务内新版不入解析切点，双连接提交后旧切点仍只读旧版。 |
-| H2 | [Wp0539_H2_http_missing_children_cross_tenant_and_revoked_source_are_identical](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L286)，覆盖目录撤权、缺版本、缺选择、缺原键、跨租户及冲突／未知前的读门。[Wp0539_H2_commands_gate_unreadable_root_before_querying_the_original_key](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L327) 核原日志查询次数。预审版发生一次查询，修正将配置范围门前置。 |
-| H3 | [Wp0539_H3_same_root_lock_once_and_reacquired_after_savepoint](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L262)，同根两个参加者实际 FOR UPDATE 只一次，保存点回滚后为两次。 |
-| H4 | [Wp0539_native_alternatives_choice_tag_binding_and_exact_half_open_windows](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L101)，两个真实根同版标签交叉替换得到 412。 |
-| H5 | [Wp0539_H5_exact_source_link_gap_then_native_approval_and_original_recovery](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L147)，先缺原批准，补链后同键获准，并从原键读取相同配置、源版本及回执。 |
-| H6 | [Wp0539_native_direction_exact_kit_unit_history_and_old_work_order](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L63) 及 H4 用例分别核方向、半开边界、多备选、完整组件和损耗。实际库存转移和用量由原执行 Owner 验收。 |
+| H1 | [目录切点探针](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L252) 核原目录。R1 的[同事务撤回](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L275)、[双连接迟到提交](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L312) 与 [Site、客户、材料、BOM、UOM 和单位绑定](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L349) 核同一切点。分组结果见交付报告。 |
+| H2 | [Wp0539_H2_http_missing_children_cross_tenant_and_revoked_source_are_identical](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L492)，覆盖目录撤权、缺版本、缺选择、缺原键、跨租户及冲突／未知前的读门。[Wp0539_H2_commands_gate_unreadable_root_before_querying_the_original_key](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L533) 核原日志查询次数。预审版发生一次查询，修正将配置范围门前置。 |
+| H3 | [Wp0539_H3_same_root_lock_once_and_reacquired_after_savepoint](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L468)，同根两个参加者实际 FOR UPDATE 只一次，保存点回滚后为两次。 |
+| H4 | [Wp0539_native_alternatives_choice_tag_binding_and_exact_half_open_windows](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L103)，两个真实根同版标签交叉替换得到 412。 |
+| H5 | [Wp0539_H5_exact_source_link_gap_then_native_approval_and_original_recovery](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L149)，先缺原批准，补链后同键获准，并从原键读取相同配置、源版本及回执。 |
+| H6 | [完整套件和原工单](../../../../CP6.Tests/Erp/Wp0539ConfigurationSubstitutionPostgreSqlTests.cs#L65)及 H4 分别核方向、半开边界、多备选、完整组件和损耗。[A094 首项选择探针](../../../../CP6.Tests/Plm/ConfigurationSubstitutionTests.cs#L52)核互斥冲突与保留候选证据。实际库存转移和用量由原执行 Owner 验收。 |
 | H7 | N/A。WP05-39 为 CODE 卡。 |
 
-H1–H6 均在最终配置替代分组通过，该组 15 通过、0 失败。H2 的预审红态中，配置根不可见返回 404，但原日志被读取一次。修正后同一探针实测读取零次，并保持原 HTTP 同体测试通过。其他 H 探针的受控拒绝与成功对照均纳入该组。[H2 红态 TRX](<D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z/red-original-scope/tests.trx>) · [最终绿态 TRX](<D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z/final-cfg/tests.trx>)
+首轮 H1–H6 的配置替代分组 15 项通过。H2 的预审红态中，配置根不可见返回 404，但原日志被读取一次。修正后同一探针实测读取零次，并保持原 HTTP 同体测试通过。R1 的定向复验见 [DELIVERY 的 R1 小节](DELIVERY.md#r1-上游生效版本使用同一已提交切点)。[H2 红态 TRX](<D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z/red-original-scope/tests.trx>) · [首轮绿态 TRX](<D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z/final-cfg/tests.trx>)
 
 ## 回执绑定字段
 

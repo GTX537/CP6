@@ -7,36 +7,37 @@ namespace CP6.Core.Services.Plm;
 public sealed partial class EngineeringBomOwnerV1
 {
     internal async Task<EngineeringBomSnapshotV1> ObserveSubstitutionBom(OperationsAccessV1 root,
-        EngineeringSourceRefV1 reference, CancellationToken ct)
+        EngineeringSourceRefV1 reference, CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         var access = await root.SourceAsync(OperationsOwnerV1.EngineeringBom, ct);
-        var store = new EngineeringBomStoreV1(db);
+        var store = new EngineeringBomStoreV1(db, cut);
         await store.Fence(false, ct);
         await access.RequireEngineeringBom(reference.Id, ct);
-        var original = await Observe(access, await store.Read(reference.Id, Revision(reference.Version), ct), ct);
+        var original = await Observe(access, await store.Read(reference.Id, Revision(reference.Version), ct), ct, cut);
         if (original.Reference != reference) throw Error("RESOURCE_NOT_FOUND", 404);
         return original;
     }
 
     internal async Task<bool> ObserveSubstitutionMember(OperationsAccessV1 root, SubstitutionMaterialV1 member,
-        CancellationToken ct)
+        CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
-        var current = await ItemSource(root, member.Item, ct);
-        await MaterialUnit(root, member.Unit, ct);
+        var current = await ItemSource(root, member.Item, ct, cut);
+        await MaterialUnit(root, member.Unit, ct, cut);
         return current;
     }
 
     internal async Task<BomMaterialQuantityV1[]?> ReadSubstitutionBasis(OperationsAccessV1 root,
-        EngineeringBomSnapshotV1 bom, SubstitutionRuleV1 rule, DateTimeOffset? at, bool current, CancellationToken ct)
+        EngineeringBomSnapshotV1 bom, SubstitutionRuleV1 rule, DateTimeOffset? at, bool current, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null)
     {
-        var store = new EngineeringBomMaterialStoreV1(db);
+        var store = new EngineeringBomMaterialStoreV1(db, cut);
         await store.Fence(ct);
         var approval = await store.Approval(bom.Reference, ct);
         if (approval is null || approval.OperationId != rule.BasisApproval)
             return null;
-        var originalBoms = new EngineeringBomStoreV1(db);
+        var originalBoms = new EngineeringBomStoreV1(db, cut);
         await originalBoms.Fence(false, ct);
-        await AuthorizeApproval(root, originalBoms, approval, ct);
+        await AuthorizeApproval(root, originalBoms, approval, ct, cut);
         if (!current) return [];
         if (bom.Body.MaterialScope is not { } scope || !bom.MaterialConfigurationQualified)
             return null;
@@ -54,7 +55,7 @@ public sealed partial class EngineeringBomOwnerV1
             return null;
         try
         {
-            var observed = await MaterialEvidence(root, bom, ct);
+            var observed = await MaterialEvidence(root, bom, ct, cut);
             if (!EngineeringProductStoreV1.Encode(observed).AsSpan().SequenceEqual(EngineeringProductStoreV1.Encode(approval.Occurrences)))
                 return null;
         }

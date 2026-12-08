@@ -17,7 +17,7 @@ internal sealed class EngineeringRoutingHeadV1
     public long Revision { get; init; }
     public string Name { get; init; } = "";
 }
-internal sealed class EngineeringRoutingStoreV1(CP6Context db)
+internal sealed class EngineeringRoutingStoreV1(CP6Context db, EngineeringSourceCutV1? cut = null)
 {
     private IDbContextTransaction? fenced;
     private void Transaction(bool requireFence = true)
@@ -58,7 +58,9 @@ internal sealed class EngineeringRoutingStoreV1(CP6Context db)
     private async Task<EngineeringRoutingSnapshotV1> ReadVersion(Guid id, long? version, CancellationToken ct)
     {
         var head = await Heads(db).SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
-        var selected = version ?? head.Revision;
+        var latest = cut is null ? head.Revision : await cut.Latest(EngineeringVersionSourceV1.Routing, id, ct);
+        if (latest is not long current || cut is not null && version > current) throw Error("ROUTING_VERSION_NOT_FOUND", 404);
+        var selected = version ?? current;
         var raw = await db.Database.SqlQuery<Original>($"""
             SELECT body_bytes AS "Body",body_digest AS "Digest" FROM cp6_engineering_routing_v1.versions
             WHERE tenant_id={db.CurrentTenantId} AND routing_id={id} AND revision={selected}
@@ -70,7 +72,7 @@ internal sealed class EngineeringRoutingStoreV1(CP6Context db)
             || v.Body.ProductRef.Id != head.ProductId || v.Body.RevisionOrigin.Id != head.RevisionId || v.Etag == Guid.Empty
             || v.Version != selected.ToString(CultureInfo.InvariantCulture) || EngineeringProductStoreV1.Digest(raw.Body) != raw.Digest)
             throw Error("ROUTING_ORIGINAL_UNAVAILABLE", 503);
-        return new(db.CurrentTenantId, new(EngineeringRoutingValuesV1.Owner, id, v.Version, raw.Digest), v.Etag, selected == head.Revision,
+        return new(db.CurrentTenantId, new(EngineeringRoutingValuesV1.Owner, id, v.Version, raw.Digest), v.Etag, selected == current,
             v.Body, v.Action, v.Reason, v.ParentVersion, v.ActorId, v.RecordedAt, v.Legacy, Encoding.UTF8.GetString(raw.Body));
     }
     internal async Task<EngineeringRoutingSnapshotV1> Append(EngineeringRoutingCommandV1 command, Guid actor,

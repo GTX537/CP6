@@ -87,3 +87,48 @@ Core 目录按最新 Main #1396 重生成，逐对象差异为本卡 `catalogue_
 变更共 22 个文件，包含 CFG 替代合同及服务、PostgreSQL Core 迁移与审查目录、Web API 注册和控制器、配置规则页面及编辑状态、三份测试文件、三份交付文档。[完整改动文件清单](<D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z/changed-files.tsv>)
 
 本卡提交留在 DEV-2 的 `codex/wp05-39`。派工指定由总控接续复核、推送和 PR，席位保持 active。台账和实际业务环境的采用仍待对应授权和核验。验证完成后删除本卡编译、前端构建和隔离 PostgreSQL 在内的 47 个临时目录，复核 55471–55479 无监听且无本卡验证进程。[清理凭据](<D:/CP6-test-artifacts/WP05-39/exec-20261208T020953Z/cleanup-complete.json>)
+
+## R1 上游生效版本使用同一已提交切点
+
+复核候选 `55ecad56db6b76d701e34eede453e845969275f9` 时，同一事务暂存上游撤回，替代目录仍为 v1，配置生效头却随未提交写入改变，导致 `UNKNOWN / CURRENT_SOURCE_UNPROVEN`。`ResolveOwned` 现在将替代目录、选择和上游版本判定绑定到同一个 `pg_current_snapshot()`。业务读取按 `pg_visible_in_snapshot` 过滤，并排除本事务顶层 XID。当前权限和字段披露继续由原 Owner 读门、最终授权围栏及原键恢复路径处理。[复核原件](<D:/CP6-test-artifacts/WP05-39/coord-verify-20261208T035355Z/RECEIPT.md>)
+
+在本卡迁移 `20261208021500_ConfigurationSubstitutionsV1` 上补录上游原件的顶层写事务。迁移前已存在的原件视为早于切点，原文和摘要保持原值。新插入的版本、审批和定案原件在同事务由触发器登记写者，保存点回滚一并撤销。表沿用原 Owner ACL，新函数没有非 Owner 直授。Core 审查目录相对 `4e8d8139` 只增加本卡的登记、函数及触发器，Identity 依赖目录等价。[目录增量](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/catalog-delta.json>)
+
+| 共用读取文件 | 增加切点读取的必要性与兼容证据 |
+| --- | --- |
+| `ConfigurationRuleStoreV1.cs`、`ConfigurationRuleOwnerV1.cs` | 暂存撤回或晚到提交需要从切点内的批准／撤回版本确定生效头。原查询、命令、错误码及版本原文沿用。以 WP05-10 既有配置组、旧调用方实际回归和 H1 CFG 探针复验。 |
+| `EngineeringBomStoreV1.cs`、`EngineeringBomMaterialStoreV1.cs`、`EngineeringBomOwnerV1.Sources.cs`、`EngineeringBomOwnerV1.MaterialSources.cs`、`EngineeringBomOwnerV1.Substitution.cs` | BOM 原批准和后继批准窗口走相同切点。复用原专业依据核对和材料审批所用的计算，发布、BOM 审批、工单固定和原材料回读沿用原入口。以 WP05-09／WP05-10 既有 BOM 组和 H1 后继审批探针复验。 |
+| `PhysicalSiteIdentityReaderV1.cs`、`BusinessPartnerIdentityOwnerV1.cs`、`CommercialProductIdentityReader.cs` | 从原身份版本核对切点内的 Site 启用、客户资格和材料在用情况。继续核授权、租户和来源完整性。客户切点读在终检重新核当前读权，旧资料写入仍用原版本比较。以 H1 三类身份头、H2 当前撤权及既有工程读取复验。 |
+| `CommercialProductUnitOwnerV1.cs`、`UomProfileStoreV1.cs`、`UomProfileStoreV1.Product.cs`、`OperationalCatalogueEvidenceAdapter.cs` | 材料单位绑定和转换必须与获准材料原件从同一切点重核。原生单位公式、精度和调用权限沿用。以 H1 单位停用及重绑、原精确套件及 WP05-09 组复验。 |
+| `EngineeringProductMappingService.cs`、`EngineeringProductMappingService.Applicability.cs`、`EngineeringProductStoreV1.cs`、`EngineeringProductStoreV1.Mapping.cs`、`EngineeringRevisionStoreV1.cs`、`EngineeringBaselineTechnicalSourcesV1.cs`、`EngineeringRoutingStoreV1.cs`、`EngineeringRoutingOwnerV1.cs`、`EngineeringRoutingOwnerV1.Sources.cs`、`EngineeringRoutingOwnerV1.Evidence.cs` | CFG 和 BOM 依据还会经原 Owner 核产品、映射、工程修订、工艺路线和路线单位的版本。该消费路径传递切点，原 Owner 写入及普通读取仍走原分支。以本卡既有真实工程来源、WP05-09／WP05-10 和权限回归复验。 |
+
+AC-PLM-PG04-A094 的复现条件是无获准优先关系的互斥规则重叠。用例选择首项后断言冲突仍在、没有采用项、候选证据和后续 REL 检查保留。[原 AC 和用例映射](AC.md)
+
+### 已提交切点的红绿证据
+
+| 探针 | 返工前 55ecad56 | R1 |
+| --- | --- | --- |
+| `Wp0539_H1_resolve_uses_committed_configuration_during_withdrawal` | 暂存撤回即 `UNKNOWN / CURRENT_SOURCE_UNPROVEN`，目录仍为 v1。 | 暂存及回滚后均 MATCH，提交撤回后 `UNKNOWN / CURRENT_SOURCE_UNPROVEN`。 |
+| `Wp0539_H1_resolve_cut_ignores_configuration_committed_after_capture` | 第二连接在固定切点后提交撤回，旧切点也变为 UNKNOWN。 | 旧切点仍 MATCH，新切点见撤回并返回 UNKNOWN。 |
+| `Wp0539_H1_resolve_uses_committed_bom_material_approval` | 暂存同窗后继批准即 `UNKNOWN / APPLICABILITY_UNPROVEN`。 | 暂存及回滚后均 MATCH，提交后继批准后 UNKNOWN。 |
+| `Wp0539_H1_resolve_uses_committed_site_head` | 暂存 Site 停用即 `UNKNOWN / CURRENT_SOURCE_UNPROVEN`。 | 暂存及回滚后均 MATCH，提交后 UNKNOWN。 |
+| `Wp0539_H1_resolve_uses_committed_customer_head` | 保存点回滚后最终业务头比较返回 412 `BUSINESS_PARTNER_IDENTITY_CHANGED`。 | 暂存及回滚后均 MATCH，提交资格变化后 UNKNOWN，当前权限仍经过终检。 |
+| `Wp0539_H1_resolve_uses_committed_material_head` | 暂存材料作废即 `UNKNOWN / CURRENT_SOURCE_UNPROVEN`。 | 暂存及回滚后均 MATCH，提交后 UNKNOWN。 |
+| `Wp0539_H1_resolve_uses_committed_material_unit_profile` | 暂存单位停用即 `UNKNOWN / APPLICABILITY_UNPROVEN`。 | 暂存及回滚后均 MATCH，提交后 UNKNOWN。 |
+| `Wp0539_H1_resolve_uses_committed_material_unit_binding` | 暂存重绑即 `UNKNOWN / APPLICABILITY_UNPROVEN`。 | 暂存及回滚后均 MATCH，提交后 UNKNOWN。 |
+
+六条主探针红态 TRX SHA-256 为 `83231406a639aa50a570de09192cafabae4c645b27a9ab48040fe8635f94a0f3`。两条单位探针在 55ecad56 源码副本执行，红态 TRX SHA-256 为 `5c7924cb97a6aa8eb911db2a9e00caae89588bdddfad17f4b07c0096e97ae162`。最终替代组 23／23 通过，TRX SHA-256 为 `fc410e1a875398a502004c964a84d4f0bda1fd8e2a1abfbcb75a6ff42f8781cc`。[主探针红态](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/sources-red/tests.trx>) · [单位探针红态](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/units-red/tests.trx>) · [替代组绿态](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/final-substitution/tests.trx>)
+
+### 定向验收与交接
+
+| 分组 | 通过／执行 | TRX SHA-256 |
+| --- | ---: | --- |
+| 配置替代 PostgreSQL 与单元用例 | 23／23 | `fc410e1a875398a502004c964a84d4f0bda1fd8e2a1abfbcb75a6ff42f8781cc` |
+| WP05-09／WP05-10 工程 BOM 与配置 | 53／53 | `b2c5f5db8fd556a20c5b1164d620750ec54296557f7a2a20ab10e3dba398960d` |
+| 权限反射与种子 | 135／135 | `de67c12bbcc38efa25c6279482203444a8a7470f2645cd944c2d30e49f2825f4` |
+| PostgreSQL 前滚迁移 | 10／10 | `3122d2aa51d514e66430d8515ce889f17b43b991b628876bafd5c582e4660` |
+| IdentityDirectory Core 目录守卫 | 5／5 | `36357230686c9a8be5e74863ee75270a6ee938b30808fdffae9f536001a95cfe` |
+
+五组共 226 项通过，零失败、零跳过。各组运行前以 `--list-tests` 对照独立复核中的固定端口组，本卡新加八条切点探针和一条 A094 用例。Core 生成器另计 1／1，TRX SHA-256 为 `2c2d4e0cdafe947f06f5edda80d2cb1446471ea33d9cc29610b00ebca3ab29d1`。前端的 15 项 Vitest 与类型检查沿用独立复核的同一前端源码。动态 HTTP 组按席位并行排除。正式业务原件、下游采用和真实环境验证仍由原 AC 表的对应任务承接。[验证汇总](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/validation-summary.json>) · [A–H 自查](SELFCHECK.md)
+
+远端主线复核为 `4e8d8139`，本轮沿已含该主线的 `codex/wp05-39` 续办。七项直接前置均为 DONE，与 WP10-13 的登记互斥资源无交集。早期一次批量掩码回读的合计输出超过 20 KB，后续改为分段。提交、工作区与清理凭据见[返工回执](<D:/CP6-test-artifacts/WP05-39/rework-r1-20261208T044348Z/RECEIPT.md>)。

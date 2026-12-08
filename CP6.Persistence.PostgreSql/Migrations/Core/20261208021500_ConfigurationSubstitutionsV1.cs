@@ -55,6 +55,46 @@ public sealed class ConfigurationSubstitutionsV1 : Migration
             END IF;
           END LOOP;
         END $acl$;
+
+        -- 保留迁移前原件。新原件使用顶层写事务，保存点的子事务 ID 不能用于快照可见性判断。
+        CREATE FUNCTION cp6_configuration_substitution_v1.record_source_writer() RETURNS trigger
+          LANGUAGE plpgsql SET search_path = pg_catalog AS $writer$
+        BEGIN
+          NEW.substitution_writer_xid := pg_catalog.pg_current_xact_id();
+          RETURN NEW;
+        END $writer$;
+        REVOKE ALL ON FUNCTION cp6_configuration_substitution_v1.record_source_writer() FROM PUBLIC;
+        DO $source_cut$
+        DECLARE source regclass; role_entry record;
+        BEGIN
+          FOR role_entry IN SELECT DISTINCT r.rolname FROM pg_catalog.pg_proc p
+            CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+            WHERE p.oid='cp6_configuration_substitution_v1.record_source_writer()'::regprocedure AND a.grantee<>p.proowner
+          LOOP
+            EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION cp6_configuration_substitution_v1.record_source_writer() FROM %I', role_entry.rolname);
+          END LOOP;
+          FOREACH source IN ARRAY ARRAY[
+            'cp6_configuration_rule_v1.versions'::regclass,
+            'cp6_engineering_bom_v1.versions'::regclass,
+            'cp6_engineering_bom_v1.material_approvals'::regclass,
+            'cp6_physical_site_identity_v1.versions'::regclass,
+            'cp6_business_partner_identity_v1.versions'::regclass,
+            'cp6_product_identity_v1.versions'::regclass,
+            'cp6_engineering_product_v1.versions'::regclass,
+            'cp6_engineering_product_v1.mapping_versions'::regclass,
+            'cp6_uom_profile_v1.versions'::regclass,
+            'cp6_uom_profile_v1.product_versions'::regclass,
+            'cp6_engineering_revision_v1.working_versions'::regclass,
+            'cp6_engineering_routing_v1.versions'::regclass,
+            'cp6_engineering_baseline_v1.baselines'::regclass,
+            'cp6_iteration_review_v1.submissions'::regclass,
+            'cp6_engineering_iteration_v1.versions'::regclass]
+          LOOP
+            EXECUTE pg_catalog.format('ALTER TABLE %s ADD COLUMN substitution_writer_xid xid8', source);
+            EXECUTE pg_catalog.format('CREATE TRIGGER substitution_source_writer BEFORE INSERT ON %s
+              FOR EACH ROW EXECUTE FUNCTION cp6_configuration_substitution_v1.record_source_writer()', source);
+          END LOOP;
+        END $source_cut$;
         """);
 
     protected override void Down(MigrationBuilder migration) =>

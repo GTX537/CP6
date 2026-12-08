@@ -17,7 +17,7 @@ internal sealed class EngineeringRevisionHeadV1
     public string Code { get; init; } = "";
     public long Revision { get; init; }
 }
-internal sealed class EngineeringRevisionStoreV1(CP6Context db)
+internal sealed class EngineeringRevisionStoreV1(CP6Context db, EngineeringSourceCutV1? cut = null)
 {
     private IDbContextTransaction? fenced;
     internal CP6Context Context => db;
@@ -41,12 +41,14 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
         FROM cp6_engineering_revision_v1.heads WHERE tenant_id={context.CurrentTenantId}
         """);
     private sealed class Original { public byte[] Body { get; init; } = []; public string Digest { get; init; } = ""; }
-    private async Task<(EngineeringRevisionHeadV1 Head, Original Raw, EngineeringRevisionStoredV1 Value)> OriginalAt(Guid id, long? version, CancellationToken ct)
+    private async Task<(long Latest, Original Raw, EngineeringRevisionStoredV1 Value)> OriginalAt(Guid id, long? version, CancellationToken ct)
     {
         Transaction();
         var head = await Heads(db).SingleOrDefaultAsync(row => row.Id == id, ct) ?? throw Error("OBJECT_FORBIDDEN", 403);
-        var (raw, value) = await ReadOriginal(head, version ?? head.Revision, ct);
-        return (head, raw, value);
+        var latest = cut is null ? head.Revision : await cut.Latest(EngineeringVersionSourceV1.Revision, id, ct);
+        if (latest is not long current || cut is not null && version > current) throw Error("ENGINEERING_WORKING_VERSION_NOT_FOUND", 404);
+        var (raw, value) = await ReadOriginal(head, version ?? current, ct);
+        return (current, raw, value);
     }
 
     internal async Task<(EngineeringRevisionRefV1 Reference, EngineeringWorkingDraftV1 Draft)> HoldCurrentDraft(Guid id, CancellationToken ct)
@@ -62,7 +64,9 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
             WHERE tenant_id={db.CurrentTenantId} AND revision_id={id} FOR SHARE
             """).SingleOrDefaultAsync(ct);
         if (head == null) throw Error("OBJECT_FORBIDDEN", 403);
-        var (raw, value) = await ReadOriginal(head, head.Revision, ct);
+        var latest = cut is null ? head.Revision : await cut.Latest(EngineeringVersionSourceV1.Revision, id, ct);
+        if (latest is not long current) throw Error("ENGINEERING_WORKING_VERSION_NOT_FOUND", 404);
+        var (raw, value) = await ReadOriginal(head, current, ct);
         return (new(RevisionOwner, head.Id, value.Version, raw.Digest), value.Draft);
     }
 
@@ -85,14 +89,47 @@ internal sealed class EngineeringRevisionStoreV1(CP6Context db)
     }
     internal async Task<EngineeringRevisionSnapshotV1> Read(Guid id, long? version, CancellationToken ct)
     {
-        var (head, raw, value) = await OriginalAt(id, version, ct);
-        var frozen = await Frozen(id, Revision(value.Version), ct);
-        var inReview = !frozen && await InReview(id, value.Version, ct);
+        var (latest, raw, value) = await OriginalAt(id, version, ct);
+        var frozen = cut is null ? await Frozen(id, Revision(value.Version), ct) : await FrozenAtCut(id, Revision(value.Version), cut, ct);
+        var inReview = !frozen && (cut is null ? await InReview(id, value.Version, ct) : await InReviewAtCut(id, value.Version, cut, ct));
         return new(db.CurrentTenantId, new(RevisionOwner, id, value.Version, raw.Digest), value.Code, value.Etag,
-            new(CandidateOwner, value.CandidateId, value.Version, Digest(Encode(value.Draft))), value.Version == head.Revision.ToString(CultureInfo.InvariantCulture),
+            new(CandidateOwner, value.CandidateId, value.Version, Digest(Encode(value.Draft))), value.Version == latest.ToString(CultureInfo.InvariantCulture),
             frozen ? "FROZEN" : inReview ? "IN_REVIEW" : "DRAFT", value.Origin, value.Draft, value.Reason, value.ParentVersion, value.RecordedAt, Encoding.UTF8.GetString(raw.Body),
             Review: inReview ? "IN_REVIEW" : "NOT_REQUESTED", Freeze: frozen ? "FROZEN" : "NOT_REQUESTED");
     }
+
+    private Task<bool> FrozenAtCut(Guid id, long version, EngineeringSourceCutV1 source, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(SELECT FROM cp6_engineering_baseline_v1.baselines
+              WHERE tenant_id={db.CurrentTenantId} AND revision_id={id} AND revision_version={version}
+                AND (substitution_writer_xid IS NULL OR
+                     (substitution_writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+                      AND pg_catalog.pg_visible_in_snapshot(substitution_writer_xid, CAST({source.Snapshot} AS pg_snapshot))))) AS "Value"
+            """).SingleAsync(ct);
+
+    private Task<bool> InReviewAtCut(Guid id, string version, EngineeringSourceCutV1 source, CancellationToken ct) =>
+        db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS(
+              SELECT FROM cp6_iteration_review_v1.submissions s
+              JOIN LATERAL (
+                SELECT body_bytes FROM cp6_engineering_iteration_v1.versions v
+                WHERE (v.tenant_id,v.object_id)=(s.tenant_id,s.iteration_id)
+                  AND (v.substitution_writer_xid IS NULL OR
+                       (v.substitution_writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+                        AND pg_catalog.pg_visible_in_snapshot(v.substitution_writer_xid, CAST({source.Snapshot} AS pg_snapshot))))
+                ORDER BY v.revision DESC LIMIT 1
+              ) v ON true
+              WHERE s.tenant_id={db.CurrentTenantId}
+                AND (s.substitution_writer_xid IS NULL OR
+                     (s.substitution_writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+                      AND pg_catalog.pg_visible_in_snapshot(s.substitution_writer_xid, CAST({source.Snapshot} AS pg_snapshot))))
+                AND convert_from(v.body_bytes,'UTF8')::jsonb#>>ARRAY['body','iteration','stage']='IN_REVIEW'
+                AND convert_from(v.body_bytes,'UTF8')::jsonb#>>ARRAY['body','iteration','currentReview','submissionId']=s.id::text
+                AND EXISTS(SELECT FROM jsonb_array_elements(convert_from(s.package_bytes,'UTF8')::jsonb->'candidates') AS c(value)
+                  WHERE c.value#>>ARRAY['original','definition','engineeringRevision','id']={id}::text
+                    AND c.value#>>ARRAY['original','definition','engineeringRevision','version']={version})
+            ) AS "Value"
+            """).SingleAsync(ct);
     private Task<bool> Frozen(Guid id,long version,CancellationToken ct)=>db.Database.SqlQuery<bool>($"""
         SELECT EXISTS(SELECT FROM cp6_engineering_baseline_v1.baselines WHERE tenant_id={db.CurrentTenantId} AND revision_id={id} AND revision_version={version}) AS "Value"
         """).SingleAsync(ct);

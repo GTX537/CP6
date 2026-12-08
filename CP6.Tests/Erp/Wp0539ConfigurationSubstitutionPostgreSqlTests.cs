@@ -15,7 +15,9 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private static ConfigurationSubstitutionService Substitutions(Harness h)
+    private static ConfigurationSubstitutionService Substitutions(Harness h) => Substitutions(h, out _);
+
+    private static ConfigurationSubstitutionService Substitutions(Harness h, out OperationsOwnerV1 authority)
     {
         var catalog = new AuthorizationCatalogStoreV1();
         foreach (var resource in new[] { "plm-engineering-bom", "plm-engineering-routing", "plm-engineering-revision",
@@ -26,7 +28,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             catalog.RegisterFields(resource, resource == "erp-business-partner" ? [new("BpName", "客户名称")] : []);
         }
         catalog.Seal();
-        var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
+        authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
         var catalogue = new OperationalCatalogueEvidenceAdapter(h.Db, authority, "MAIN_NATIVE_V1");
         return new(h.Db, authority, new(h.Db, authority, catalogue: catalogue), catalogue);
     }
@@ -233,6 +235,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var latestConfiguration = await ConfigurationRules(h).ReadAsync(fixture.Publish.Configuration.Id, fixture.Publish.Configuration.Version);
         Assert.Equal(oldConfiguration.OriginalJson, latestConfiguration.OriginalJson);
         Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => fixture.Service.ReadAsync(oldConfiguration.Reference.Id, null))).Status);
+
+        var sourceWriterDirect = await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS (
+              SELECT FROM pg_catalog.pg_proc p, LATERAL pg_catalog.aclexplode(p.proacl) a
+              WHERE p.oid='cp6_configuration_substitution_v1.record_source_writer()'::regprocedure
+                AND a.grantee<>p.proowner) AS "Value"
+            """).SingleAsync();
+        Assert.False(sourceWriterDirect);
+        var published = await fixture.Service.PublishAsync(fixture.Publish);
+        var resolved = (await fixture.Service.ResolveAsync(fixture.Resolve)).Resolution!;
+        Assert.Equal(("MATCH", published.Catalogue), (resolved.Status, resolved.Catalogue));
     }
 
     [CurrentPermissionPostgresFact]
@@ -256,6 +269,199 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("1", (await reading.Read(root, null, cut, default))!.Reference.Version);
         Assert.Equal("2", (await reading.Read(root, null, await reading.Snapshot(default), default))!.Reference.Version);
         await read.RollbackAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0539_H1_resolve_uses_committed_configuration_during_withdrawal()
+    {
+        await using var h = await Seed();
+        var f = await CfgSetup(h);
+        var published = await f.Service.PublishAsync(f.Publish);
+        var root = f.Publish.Configuration.Id;
+        var parent = await ConfigurationRules(h).ReadAsync(root, null);
+        var resolver = Substitutions(h, out var authority);
+        var withdrawal = new ConfigurationRuleCommandV1
+        {
+            OperationId = Guid.NewGuid(), RuleId = root, Action = "WITHDRAW",
+            ExpectedVersion = parent.Reference.Version, ExpectedEtag = parent.Etag, ExpectedActiveRef = parent.ActiveRef,
+            Reason = "SIMULATED 配置规则撤回"
+        };
+
+        var stagedResult = await authority.ExecuteAsync(OperationsOwnerV1.ConfigurationRule, "query", true, async (access, ct) =>
+        {
+            var transaction = h.Db.Database.CurrentTransaction!;
+            await transaction.CreateSavepointAsync("staged_cfg_withdrawal", ct);
+            var store = new ConfigurationRuleStoreV1(h.Db);
+            await store.Fence(true, ct);
+            var staged = await store.Append(withdrawal, h.User, parent.Body, "WITHDRAWN", ct);
+            Assert.Null(staged.ActiveRef);
+            var result = await resolver.ResolveOwned(access, f.Resolve, ct);
+            await transaction.RollbackToSavepointAsync("staged_cfg_withdrawal", ct);
+            return result;
+        }, default);
+
+        var afterRollback = (await resolver.ResolveAsync(f.Resolve with { OperationId = Guid.NewGuid() })).Resolution!;
+        await ConfigurationRules(h).CommandAsync(withdrawal);
+        var afterCommit = (await resolver.ResolveAsync(f.Resolve with { OperationId = Guid.NewGuid() })).Resolution!;
+        Assert.Equal(("MATCH", "UNIQUE_RULE", published.Catalogue), (afterRollback.Status, afterRollback.Reason, afterRollback.Catalogue));
+        Assert.Equal(("UNKNOWN", "CURRENT_SOURCE_UNPROVEN", published.Catalogue), (afterCommit.Status, afterCommit.Reason, afterCommit.Catalogue));
+        Assert.Equal(("MATCH", "UNIQUE_RULE", published.Catalogue), (stagedResult.Status, stagedResult.Reason, stagedResult.Catalogue));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0539_H1_resolve_cut_ignores_configuration_committed_after_capture()
+    {
+        var hook = new CommandHook();
+        await using var h = await Seed(hook);
+        var f = await CfgSetup(h);
+        var published = await f.Service.PublishAsync(f.Publish);
+        var root = f.Publish.Configuration.Id;
+        var parent = await ConfigurationRules(h).ReadAsync(root, null);
+        await using var writer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await using var write = await writer.Database.BeginTransactionAsync();
+        await write.CreateSavepointAsync("late_cfg_commit");
+        var store = new ConfigurationRuleStoreV1(writer);
+        await store.Fence(true, default);
+        await store.Append(new()
+        {
+            OperationId = Guid.NewGuid(), RuleId = root, Action = "WITHDRAW",
+            ExpectedVersion = parent.Reference.Version, ExpectedEtag = parent.Etag, ExpectedActiveRef = parent.ActiveRef,
+            Reason = "SIMULATED 读取切点后的第二连接撤回"
+        }, h.User, parent.Body, "WITHDRAWN", default);
+        await write.ReleaseSavepointAsync("late_cfg_commit");
+
+        var committed = false;
+        hook.Before = async command =>
+        {
+            if (committed || !command.CommandText.Contains("FROM cp6_configuration_substitution_v1.catalogues", StringComparison.Ordinal)) return;
+            await write.CommitAsync();
+            committed = true;
+        };
+        var atCut = (await f.Service.ResolveAsync(f.Resolve)).Resolution!;
+        hook.Before = null;
+        Assert.True(committed);
+        var later = (await f.Service.ResolveAsync(f.Resolve with { OperationId = Guid.NewGuid() })).Resolution!;
+        Assert.Equal(("UNKNOWN", "CURRENT_SOURCE_UNPROVEN", published.Catalogue), (later.Status, later.Reason, later.Catalogue));
+        Assert.Equal(("MATCH", "UNIQUE_RULE", published.Catalogue), (atCut.Status, atCut.Reason, atCut.Catalogue));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0539_H1_resolve_uses_committed_site_head() => AssertCommittedIdentityHead("Site");
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0539_H1_resolve_uses_committed_customer_head() => AssertCommittedIdentityHead("Customer");
+
+    [CurrentPermissionPostgresFact]
+    public Task Wp0539_H1_resolve_uses_committed_material_head() => AssertCommittedIdentityHead("Material");
+
+    private async Task AssertCommittedIdentityHead(string source)
+    {
+        await using var h = await Seed();
+        var f = await CfgSetup(h);
+        Task Change(CancellationToken ct) => source switch
+        {
+            "Site" => h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."Space_Site" SET "Enable"=false WHERE "TenantId"={h.Tenant} AND "Id"={f.Resolve.Site.Id}
+                """, ct),
+            "Customer" => h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."T_WebBusinessPartner" SET "CustomerFlg"=false WHERE "TenantId"={h.Tenant} AND "Id"={f.Resolve.Customer.Id}
+                """, ct),
+            "Material" => h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."T_ProductMaster" SET "IsDeleted"=true WHERE "TenantId"={h.Tenant} AND "Id"={f.Resolve.Required.Material.Item.Id}
+                """, ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(source))
+        };
+        await AssertCommittedSubstitutionHead(h, f, Change, () => Change(default), "CURRENT_SOURCE_UNPROVEN");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0539_H1_resolve_uses_committed_bom_material_approval()
+    {
+        await using var h = await Seed();
+        var f = await CfgSetup(h);
+        var old = f.Material.Bom;
+        await f.Material.Owner.CommandAsync(BomRevise(old) with { Reason = "SIMULATED 同窗新版" });
+        var next = await f.Material.Owner.ReadAsync(old.Reference.Id);
+        var successor = MaterialDecision(next) with { Replaces = [old.Reference] };
+
+        async Task Stage(CancellationToken ct)
+        {
+            var store = new EngineeringBomMaterialStoreV1(h.Db);
+            await store.Fence(ct);
+            var prior = (await store.Approval(old.Reference, ct))!;
+            await store.AddApproval(prior with { Bom = next.Reference, OperationId = successor.OperationId,
+                Replaces = [old.Reference] }, ct);
+        }
+
+        await AssertCommittedSubstitutionHead(h, f, Stage, () => f.Material.Owner.DecideMaterialsAsync(successor), "APPLICABILITY_UNPROVEN");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0539_H1_resolve_uses_committed_material_unit_profile()
+    {
+        await using var h = await Seed();
+        var f = await CfgSetup(h);
+        var owner = Units(h);
+        var unit = await owner.ReadAsync(f.Resolve.Required.Material.Unit.Id, null);
+        var disable = Revise(unit, unit.Profile with { Enabled = false });
+
+        async Task Stage(CancellationToken ct)
+        {
+            var store = new UomProfileStoreV1(h.Db);
+            await store.Fence(true, ct);
+            await store.Append(disable.ProfileId, h.User, disable.Profile!, long.Parse(unit.Reference.Version), ct);
+        }
+
+        await AssertCommittedSubstitutionHead(h, f, Stage, () => owner.CommandAsync(disable), "APPLICABILITY_UNPROVEN");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0539_H1_resolve_uses_committed_material_unit_binding()
+    {
+        await using var h = await Seed();
+        var f = await CfgSetup(h);
+        var item = f.Resolve.Required.Material.Item;
+        var bindings = ProductUnits(h);
+        var binding = await bindings.ReadAsync(item.Id, null);
+        var product = await ProductIdentity(h).ReadAsync(item.Id);
+        var unit = await Units(h).ReadAsync(binding.ProfileRef.Id, null);
+        var rebind = new CommercialProductUnitCommandV1
+        {
+            OperationId = Guid.NewGuid(), ProductId = item.Id, ExpectedBindingVersion = binding.Version,
+            ProductVersion = product.Version, ProfileRef = unit.Reference
+        };
+
+        async Task Stage(CancellationToken ct)
+        {
+            var store = new UomProfileStoreV1(h.Db);
+            await store.Fence(true, ct);
+            await store.AppendProduct(product, unit, long.Parse(binding.Version), h.User, ct);
+        }
+
+        await AssertCommittedSubstitutionHead(h, f, Stage, () => bindings.BindAsync(rebind), "APPLICABILITY_UNPROVEN");
+    }
+
+    private static async Task AssertCommittedSubstitutionHead(Harness h, CfgFixture f, Func<CancellationToken, Task> stage,
+        Func<Task> commit, string committedReason)
+    {
+        var published = await f.Service.PublishAsync(f.Publish);
+        var resolver = Substitutions(h, out var authority);
+        var staged = await authority.ExecuteAsync(OperationsOwnerV1.ConfigurationRule, "query", true, async (access, ct) =>
+        {
+            var tx = h.Db.Database.CurrentTransaction!;
+            await tx.CreateSavepointAsync("staged_source", ct);
+            await stage(ct);
+            var result = await resolver.ResolveOwned(access, f.Resolve, ct);
+            await tx.RollbackToSavepointAsync("staged_source", ct);
+            return result;
+        }, default);
+
+        var afterRollback = (await resolver.ResolveAsync(f.Resolve with { OperationId = Guid.NewGuid() })).Resolution!;
+        await commit();
+        var afterCommit = (await resolver.ResolveAsync(f.Resolve with { OperationId = Guid.NewGuid() })).Resolution!;
+        Assert.Equal(("MATCH", "UNIQUE_RULE", published.Catalogue), (afterRollback.Status, afterRollback.Reason, afterRollback.Catalogue));
+        Assert.Equal(("UNKNOWN", committedReason, published.Catalogue), (afterCommit.Status, afterCommit.Reason, afterCommit.Catalogue));
+        Assert.Equal(("MATCH", "UNIQUE_RULE", published.Catalogue), (staged.Status, staged.Reason, staged.Catalogue));
     }
 
     [CurrentPermissionPostgresFact]

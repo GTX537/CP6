@@ -39,7 +39,7 @@
 | AC-PLM-PG04-A091 | 结合准确已提交目录、输入原件及适用范围才 MATCH。 | WP06-07 按准确工艺和 BOM 冻结展开。 |
 | AC-PLM-PG04-A092 | 缺目录、来源漂移和不可表示计量按缺项判定。 | WP14-08 跨域 unknown 和迟到原件。 |
 | AC-PLM-PG04-A093 | 选择引用准确目录和具体规则，另成原解析。 | WP05-40 的业务用途选择及独立采用决定。 |
-| AC-PLM-PG04-A094 | 过期选择不能应用到新目录。 | WP14-08 当前权限与过期结果重放。 |
+| AC-PLM-PG04-A094 | 互斥规则重叠且无获准优先关系时，选择列表首项仍返回 `CONFLICT / MANDATORY_RULE_CONFLICT`，保留候选证据并回 CFG 裁决。[Choosing_the_first_rule_does_not_resolve_a_mandatory_conflict](../../../../CP6.Tests/Plm/ConfigurationSubstitutionTests.cs#L52) | WP05-40 承接业务用途与独立采用决定，受控执行等待 CFG 有权修订或裁决。 |
 | AC-PLM-PG04-A099 | 多个获准组合保留明确选择步骤。 | WP05-40 的原义务范围采用。 |
 | AC-PLM-PG04-A100 | 不默认首个方案，原回执可恢复实际选择。 | WP08-03 从消费端核选择原件。 |
 | AC-PLM-PG04-A101 | 在结论前核完整目录和所有源读取权限。 | WP14-08 跨 Owner Scope 变化重核。 |

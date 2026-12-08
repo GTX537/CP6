@@ -51,13 +51,13 @@ public sealed class OperationalCatalogueEvidenceAdapter(CP6Context db, Operation
     }
 
     internal async Task<OperationalCatalogueResolutionV1<OperationalUnitConversionEvidenceV1>> ReadConversionOwnedAsync(
-        OperationsAccessV1 access, OperationalUnitConversionQueryV1 input, CancellationToken token)
+        OperationsAccessV1 access, OperationalUnitConversionQueryV1 input, CancellationToken token, EngineeringSourceCutV1? cut = null)
     {
         access.RequireUomSourceAccess(db);
         var unknown = new OperationalCatalogueResolutionV1<OperationalUnitConversionEvidenceV1>(null);
         if (!NativeSourceConfigured || input.From.Owner != UomProfileValuesV1.Owner || input.To.Owner != UomProfileValuesV1.Owner)
             return unknown;
-        var store = await OpenUnits(token);
+        var store = await OpenUnits(token, cut);
         if (store is null) return unknown;
         var from = await ReadUnit(access, store, input.From, token);
         var to = input.To == input.From ? from : await ReadUnit(access, store, input.To, token);
@@ -155,7 +155,7 @@ public sealed class OperationalCatalogueEvidenceAdapter(CP6Context db, Operation
     private static bool IsBase(UomProfileVersionV1 unit, string dimension) =>
         unit.Profile.Mode == "BASE" && unit.Profile.DimensionKey == dimension;
 
-    private async Task<UomProfileStoreV1?> OpenUnits(CancellationToken ct)
+    private async Task<UomProfileStoreV1?> OpenUnits(CancellationToken ct, EngineeringSourceCutV1? cut = null)
     {
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT (pg_catalog.to_regclass('cp6_uom_profile_v1.heads') IS NOT NULL
@@ -163,7 +163,7 @@ public sealed class OperationalCatalogueEvidenceAdapter(CP6Context db, Operation
                 AND pg_catalog.to_regclass('cp6_uom_profile_v1.product_heads') IS NOT NULL
                 AND pg_catalog.to_regclass('cp6_uom_profile_v1.product_versions') IS NOT NULL) AS "Value"
             """).SingleAsync(ct)) return null;
-        var store = new UomProfileStoreV1(db);
+        var store = new UomProfileStoreV1(db, cut);
         await store.Fence(false, ct);
         return store;
     }

@@ -98,14 +98,15 @@ public sealed partial class ConfigurationSubstitutionService(CP6Context db, Oper
         await Gate(access, query.Configuration.Id, ct);
         var store = new ConfigurationSubstitutionStoreV1(db);
         var cut = await store.Snapshot(ct);
+        var sources = new EngineeringSourceCutV1(db, cut);
         var catalogue = await store.Read(query.Configuration.Id, null, cut, ct);
-        var observed = await ObserveQuery(access, query, ct);
+        var observed = await ObserveQuery(access, query, ct, sources);
         var ruleSources = new Dictionary<Guid, RuleSources>();
         if (catalogue is not null)
         {
-            await Configuration(access, catalogue.Configuration, ct);
+            await Configuration(access, catalogue.Configuration, ct, sources);
             foreach (var rule in catalogue.Rules)
-                ruleSources.Add(rule.Id, await ObserveRule(access, rule, ct));
+                ruleSources.Add(rule.Id, await ObserveRule(access, rule, ct, sources));
         }
         if (query.Choice is { } choice)
             await ObserveChoice(access, store, query.Configuration.Id, choice, cut, catalogue, ct);
@@ -128,7 +129,7 @@ public sealed partial class ConfigurationSubstitutionService(CP6Context db, Oper
         var bases = new Dictionary<Guid, SubstitutionBasisV1>();
         foreach (var rule in catalogue.Rules.Where(rule => ConfigurationSubstitutionRulesV1.InScope(rule, query, at)))
         {
-            var basis = await Basis(access, configuration, rule, ruleSources[rule.Id], at, ct);
+            var basis = await Basis(access, configuration, rule, ruleSources[rule.Id], at, ct, sources);
             if (basis is not null) bases.Add(rule.Id, basis);
         }
         return ConfigurationSubstitutionRulesV1.Resolve(query, catalogue, bases);
@@ -228,8 +229,8 @@ public sealed partial class ConfigurationSubstitutionService(CP6Context db, Oper
         reader.AtCommit(last => reader.RequireConfigurationRule(root, last));
     }
 
-    private Task<ConfigurationRuleSnapshotV1> Configuration(OperationsAccessV1 access, EngineeringSourceRefV1 reference, CancellationToken ct) =>
-        new ConfigurationRuleOwnerV1(db, owner).Source(access, reference, null, false, ct);
+    private Task<ConfigurationRuleSnapshotV1> Configuration(OperationsAccessV1 access, EngineeringSourceRefV1 reference, CancellationToken ct,
+        EngineeringSourceCutV1? cut = null) => new ConfigurationRuleOwnerV1(db, owner).Source(access, reference, null, false, ct, cut);
 
     private static bool IsActive(ConfigurationRuleSnapshotV1 rule) =>
         rule.State == "APPROVED" && rule.IsActive && rule.Missing is { Length: 0 };

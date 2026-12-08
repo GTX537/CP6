@@ -49,6 +49,19 @@ public sealed class ConfigurationSubstitutionTests
     }
 
     [Fact]
+    public void Choosing_the_first_rule_does_not_resolve_a_mandatory_conflict()
+    {
+        var first = Rule(11, B) with { Disposition = "MANDATORY" };
+        var second = Rule(12, C) with { Disposition = "MANDATORY" };
+        var request = Request(B, C) with { Choice = new(Catalogue, first.Id) };
+        var result = Resolve(request, first, second);
+        Assert.Equal(("CONFLICT", "MANDATORY_RULE_CONFLICT"), (result.Status, result.Reason));
+        Assert.Null(result.SelectedRuleId);
+        Assert.Equal(new[] { first.Id, second.Id }, result.Candidates.Select(candidate => candidate.RuleId));
+        Assert.Contains("REL", result.FurtherChecks);
+    }
+
+    [Fact]
     public void Scope_is_half_open_and_unproven_sequence_is_never_guessed()
     {
         var rule = Rule(11, B);
