@@ -289,7 +289,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal int Sequence { get; set; } = 1;
         internal bool Disclose { get; set; } = true;
         internal bool Complete { get; set; } = true;
+        internal StockRequestedUseV1? RevokedUse { get; set; }
         internal StockRequestedUseV1? LastRequest { get; private set; }
+
+        public Task<bool> CanUseAsync(CP6Context db, OperationsAccessV1 reader, StockRequestedUseV1 use,
+            Guid[] poolIds, CancellationToken ct) => Task.FromResult(use != RevokedUse);
 
         public Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db, OperationsAccessV1 reader,
             StockAvailabilityQuestionV1 question, StockCommittedCutV1 cut, CancellationToken ct)

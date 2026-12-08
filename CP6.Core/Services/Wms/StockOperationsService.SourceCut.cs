@@ -115,6 +115,7 @@ public sealed partial class StockOperationsService : IStockSourceCutReaderV1
         var store = new StockSourceCutStoreV1(db, access.ActorId);
         var original = await store.Read(request.CutId, ct);
         if (original is not null) return await Replay(access, request, original, ct);
+        await RequireRequestedUse(access, request.RequestedUse, ids, ct);
 
         if (request.PreviousCutId is { } previousId)
         {
@@ -179,6 +180,7 @@ public sealed partial class StockOperationsService : IStockSourceCutReaderV1
         async Task Check(CancellationToken token)
         {
             await RequirePools(access, capture.DisclosurePools, token);
+            await RequireRequestedUse(access, capture.Manifest.RequestedUse, capture.Manifest.PoolIds, token);
             if (capture.IncludesPrices && !access.PriceReadable ||
                 await access.InventoryTransactions().CountAsync(t => capture.DisclosureMovements.Contains(t.Id), token) !=
                     capture.DisclosureMovements.Length)
@@ -192,6 +194,14 @@ public sealed partial class StockOperationsService : IStockSourceCutReaderV1
         }
         await Check(ct);
         access.AtCommit(Check);
+    }
+
+    private async Task RequireRequestedUse(OperationsAccessV1 access, StockRequestedUseV1? use, Guid[] pools,
+        CancellationToken ct)
+    {
+        if (use is not null && (restrictions is not IStockRestrictionCutSourceV1 provider ||
+            !await provider.CanUseAsync(db, access, use, pools, ct)))
+            throw StockBirthDisclosureV1.Hidden();
     }
 
     private static async Task RequirePools(OperationsAccessV1 access, Guid[] pools, CancellationToken ct)

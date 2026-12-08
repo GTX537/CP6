@@ -9,6 +9,7 @@ namespace CP6.Core.Services.Wms.StockKernel;
 internal static class StockSourceFactsV1
 {
     internal const int Limit = 20_000;
+    private const string PendingBookUnproven = "STOCK_BOOK_PENDING_UNPROVEN";
     internal sealed record Dataset(StockSourceFactV1[] Facts, StockSourcePoolFrontierV1[] Frontier,
         string? Gap, Guid[] DisclosurePools, Guid[] DisclosureMovements, StockNativeSourceHeadV1[] DisclosureSources);
     private sealed record MovementRow(Guid PoolId, Guid Id, long Sequence, byte[] RowVersion, Guid OriginalId,
@@ -81,8 +82,11 @@ internal static class StockSourceFactsV1
 
             var use = request.RequestedUse;
             var question = new StockAvailabilityQuestionV1(pool.Id, use?.Action ?? "", use?.PurposeRef.Id ?? "", use);
-            var inspection = await StockAvailabilityProjectionV1.Inspect(db, reader, question,
-                new(cut, pool.Physical, pool.Allocated), use is null ? null : provider, ct);
+            var pendingWithoutUndo = pool.PendingVersion && !pool.HasStagedWrite;
+            var inspection = pendingWithoutUndo
+                ? new StockAvailabilityFactsV1(StockAvailabilityProjectionV1.Unknown(pool.Id, PendingBookUnproven), [], [])
+                : await StockAvailabilityProjectionV1.Inspect(db, reader, question,
+                    new(cut, pool.Physical, pool.Allocated), use is null ? null : provider, ct);
             var availability = inspection.Availability;
             var coverage = inspection.Restrictions;
             if (use is null)
@@ -99,12 +103,17 @@ internal static class StockSourceFactsV1
             var unexplained = pool.UnexplainedMovements is { Length: > 0 };
             if (roots.Length != rootIds.Length || last is null || units.Length > 1 || unexplained)
                 availability = StockAvailabilityProjectionV1.Unknown(pool.Id, "STOCK_NATIVE_HISTORY_UNPROVEN");
-            gap ??= availability.Status == "COMPLETE" ? null : availability.Reason;
             // 旧账面余额与原生区间不一致时，仅披露已证实原件，不能把兼容余额作为完整数量。
-            var bookProven = last is not null && !unexplained && roots.Length == rootIds.Length && units.Length <= 1 &&
+            var bookProven = !pendingWithoutUndo && last is not null && !unexplained && roots.Length == rootIds.Length && units.Length <= 1 &&
                 inspection.Availability.Reason is not
                 ("STOCK_POOL_COVERAGE_UNKNOWN" or "STOCK_ROOT_POSITION_MISMATCH" or "STOCK_CLAIM_LEDGER_MISMATCH");
             var bookCoverage = bookProven ? "COMPLETE" : allowUnexplainedBook ? "UNEXPLAINED" : "UNKNOWN";
+            if (pool.PendingVersion && !bookProven)
+            {
+                bookCoverage = "UNKNOWN";
+                availability = StockAvailabilityProjectionV1.Unknown(pool.Id, PendingBookUnproven);
+            }
+            gap ??= availability.Status == "COMPLETE" ? null : availability.Reason;
             facts.Add(new(pool.Id, "POOL", Pool: PoolFact(pool, units.Length == 1 ? units[0] : null, bookCoverage,
                 availability)));
             facts.AddRange(roots.Select(root => new StockSourceFactV1(pool.Id, "ROOT", Root: root)));

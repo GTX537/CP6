@@ -28,6 +28,10 @@ internal interface IStockRestrictionSourceV1
 
 internal interface IStockRestrictionCutSourceV1 : IStockRestrictionSourceV1
 {
+    // 指定用途的当前授权与专业来源原件的披露权独立复核。
+    Task<bool> CanUseAsync(CP6Context db, OperationsAccessV1 reader, StockRequestedUseV1 use, Guid[] poolIds,
+        CancellationToken ct);
+
     Task<bool> CanDiscloseAsync(CP6Context db, OperationsAccessV1 reader, StockNativeSourceHeadV1 source,
         CancellationToken ct);
 }

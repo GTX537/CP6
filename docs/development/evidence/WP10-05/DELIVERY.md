@@ -71,3 +71,54 @@ Main 线 DEV-2，执行方 CP6-EXEC，任务分支 `codex/wp10-05`。2026-12-08 
 `Stock_V1_adjustment_uses_current_authority`、`W620_lost_producer_and_FIN_commit`、`W636_lost_stock_and_finance_commit` 以及需要动态宿主的 `IdentityDirectoryConfiguredHttp` 与 `IdentityDirectoryHttpPostgres` 用例未跑，原因：席位并行。全部适用定向证据只在本地。正式限制、有效日重述、旧写者历史接纳和真实环境采用的责任见 [采用边](ADOPTION.md)。生产启用、发布和迁移仍按 WP14 授权执行。
 
 2026-12-08 11:13 UTC 完成隔离复验，11:16 UTC 核对本卡编译与 PostgreSQL 工作目录已清理。原始 TRX、清单、汇总、目录审查原件保存在执行证据目录。本地任务分支与 DEV-2 登记交总控独立复核。
+
+## R1 返工
+
+R1 复核基线为 `origin/main@2ca4ef4956fffd54ad778e6b46ad85569151fc88`，返工父提交为 `68e28691ce8cf4ab81d883fd79af11cd4f971cf3`。红态原件保存在 `D:/CP6-test-artifacts/WP10-05/rework-r1-20261208T130151Z`，重开后的构建、清单与终版原件保存在 `D:/CP6-test-artifacts/WP10-05/rework-r1b-20261208T133720Z`。DEV-2 按原登记续做，沿用已暂存的六个源码文件。
+
+| 返工项 | 原验收与采用出口 |
+| --- | --- |
+| 同切点已提交的兼容实物和占用量 | 对应 STK-TC-012、063、065–066 和 STK-REV1-TC-033–040。沿用 `StockCommittedCutV1` 的同语句 PostgreSQL 快照。暂改数量缺少可用的原生冲回和核对证据时，两项账面量及可用量留空，缺口码为 `STOCK_BOOK_PENDING_UNPROVEN`。提交后只能由新切点采纳更新量。WP10-44、WP14-06、WP14-08 继续负责真实复合报表、悬账与跨源复演。 |
+| 指定用途撤权后重核当前披露 | 对应 STK-TC-067、073、075、STK-REV1-TC-005–007 和 STK-COR-AC-03。专业端口核对当前调用人、请求池和完整 `RequestedUse`。新捕获、历史页、精确向量、下载与原键重放复用同体 404。WP06-05、WP08-05、WP10-44、WP13-05、WP14-07、WP14-08 按原采用边接入真实专业证据及外部披露。 |
+| 完整性和原账历史 | 原源头、Claim、根区间、分页摘要与跨切点校验继续按既有合同复演。原捕获和暂改切点各保存自身结果。剩余业务场景仍按 [原 AC](AC.md) 与 [23 条采用边](ADOPTION.md) 逐一验收。 |
+
+`StockCommittedCutV1.cs` 扩展 WP10-05 当前切点的行版本核验和原生冲回状态，WP10-04 单池入口继续采用既有结果口径。`StockAvailabilityV1.cs` 为 WP10-05 自有的专业切点端口增加用途授权方法，WP10-04 使用的原限制端口和投影保留原方法。专业用途撤权仅由明确标记的隔离提供者模拟。正式用途以专业 Owner 的当前授权为准。
+
+带用途的请求须经专业端口确认当前授权，以同一个隐藏响应处理用途失权及无法确认用途授权的请求。用途授权确认后，证据缺口仍按既有 UNKNOWN 合同处理。真实专业接线、有效日重述和跨源联验继续由 [采用边](ADOPTION.md) 中的责任卡验收。
+
+### R1 红态
+
+切点实现仍为返工父提交时，三条正式用例均按目标断言失败。顶层事务和保存点用例都读回 `17.00000000`，用途撤权用例仍返回历史页。原件为 `red/Test.log` 与 `red/tests.trx`，TRX SHA-256 为 `783bd8fb0cc5b2adafc59c40ed15d4af54f431c5669d055d12bc6690f5d74b1c`。隔离 SQL 探针另核对顶层、保存点释放、提交后可见及同事务内另一个已提交行，见 `xid-probe-direct.log`。
+
+### R1 终版验证
+
+本轮以源码树 `25ea9e2f9113f2aa4ef0419fb4c8c530f6786656` 重新构建测试程序集和辅助 CLI，显式设置 `DOTNET_ROOT` 并禁用构建服务器。十二个分组的 `--list-tests` 清单与总控已核对的端口范围相符，保留在 `final-list-audit.json`。终版程序集 SHA-256 为 `42360d70016e0723edd5a4cc017f83e056c9ca120e5d1c3ac6ea1a24979aafe9`。
+
+三条 R1 探针均转绿。外层事务暂改为 17 时，切点实物量、占用量和可用量留空，`STOCK_BOOK_PENDING_UNPROVEN` 阻止完整结论。回滚后原账及原切点均为 8。保存点内暂改并在外层提交后，新切点采纳 17，两个历史切点保留各自摘要。指定用途撤权时，同源的另一用途仍可读，受限用途的新捕获、原键重放、历史页、精确向量和导出与缺失响应逐字节同体。
+
+终版于 2026-12-08 13:46:36 至 14:22:01 UTC 执行一轮。PostgreSQL 使用 DEV-2 的固定回环端口，夹具配置、实际分组端口和返回码见各组 `test.done`。动态 HTTP 宿主、端口 0 及已知固定端口冲突用例未跑，原因是席位并行。R1 未改迁移、Core 审查目录或前端，沿用总控在父提交上的前滚、Core 目录 5/5、前端 29/29 和类型检查证据。
+
+| 分组和 TRX 目录 | 通过／总数 | 失败 | TRX SHA-256 |
+| --- | ---: | ---: | --- |
+| 切点（`source`） | 9/9 | 0 | `e8efe7503e007a33b63c71ac8013d063471501389a5fae48a2571fe9c5370dfc` |
+| WP10-04 已提交切点、可用量与 Claim（`wp10-04`） | 11/11 | 0 | `d1a01e1f0a0f38612c9ecd34ba33b968f1404d56e725fd92710f3a04529df004` |
+| 权限反射与种子（`permissions`） | 145/145 | 0 | `0c85b5a4e14d4602212edf2aa17590e34c077684dd057b3b1f72d70ffcc9d5c4` |
+| 库存主回归（`stock`） | 279/285 | 6 | `2d875985e0dd633ca5281bb5dbe058d77bf04ac3c2692c2e3b5a46041b748adc` |
+| 库存 Profile（`stock-profile`） | 1/1 | 0 | `1077195b8c0e052fa666e29023b277392db39751a66e0dc3744409043840d996` |
+| 库存 Outbox 恢复（`stock-outbox-restores`） | 1/1 | 0 | `67149d0338cad3973c620da0e58e8d608fe1e8991609ee43c788e16f479cfed3` |
+| 库存原件账（`stock-journal`） | 1/1 | 0 | `9fdbdc451541a9f29fa505770cf5f7c7cf82689513b5bdc9da25b2e077842d11` |
+| 库存写栅栏（`stock-write-fence`） | 1/1 | 0 | `146e646ec3182fe3a6ff2412a4eea3330c78a0fa5c628f1e71bfa788ccfc2fa5` |
+| 租户暂停（`stock-tenant-pause`） | 1/1 | 0 | `a442c99f080a303d9b75e2ed4d9e56c3a88bac5653fdde771a0e5d1230b20edd` |
+| 租户库存 Outbox（`stock-tenant-outbox`） | 1/1 | 0 | `e36dfdff195667fa9f7c5c2aa52051297c063b666d4f37494861a63c2c120853` |
+| 租户安装回执（`stock-tenant-install`） | 1/1 | 0 | `5b7d3b6ddd221df928ba37955ad04b839200277d410115a6cd4d7e177693b1f1` |
+| 租户库存原生移动（`stock-tenant-movement`） | 1/1 | 0 | `3d9a92f99ae5bccaa5e54b2cb45fa7d14bc643c585bb1f887e1fcdb88d7c1301` |
+
+合计 458 项，452 通过、6 失败、0 跳过。六条失败来自 `StockMovementGlPostingTests` 两条和 `StockTakeAdjustGlTests` 四条，逐项与总控主线 TRX 指纹一致。另两条已知主线同指纹失败属于本轮未重新执行的迁移组。完整计数、指纹与对照原件索引见本轮 `test-evidence.json` 和总控 `coord-verify-20261208T113650Z/raw/failure-comparison.json`。
+
+### R1 分支和工作区
+
+本地任务分支 `codex/wp10-05` 提交供总控独立复核。远端任务分支仍是原候选 `68e28691`，DEV-2 继续登记 `CP6:WP10-05`。互斥资源与在途 WP10-14 核对无交叠。验证结束后，本卡可识别的编译、测试及 PostgreSQL 进程和本席位端口监听均为零。
+
+执行环境的自动审批以 `blocked by policy` 拒绝递归删除两轮 `work/`。待总控清理目录为 `D:/CP6-test-artifacts/WP10-05/rework-r1-20261208T130151Z/work/` 和 `D:/CP6-test-artifacts/WP10-05/rework-r1b-20261208T133720Z/work/`。保留的 TRX、清单和摘要均在这两个 `work/` 目录之外。
+
+[R1 A–H 自查](SELFCHECK.md#r1-自查)

@@ -9,10 +9,11 @@ internal sealed class StockCommittedCutV1
 {
     internal sealed record PoolAmounts(StockCommittedCutV1 Cut, decimal Physical, decimal Allocated);
     internal sealed record PoolRow(Guid Id, string Snapshot, DateTimeOffset ObservedAt, decimal Physical, decimal Allocated, string Warehouse,
-        string Location, string Product, string Lot, string OwnerType, string? OwnerCode, string? Unit, Guid[]? UnexplainedMovements);
+        string Location, string Product, string Lot, string OwnerType, string? OwnerCode, string? Unit, Guid[]? UnexplainedMovements,
+        bool PendingVersion, bool HasStagedWrite);
     private sealed record PoolWriteDelta(Guid PoolId, decimal Physical, decimal Allocated);
     private sealed record CutClock(string Snapshot, DateTimeOffset ObservedAt);
-    private sealed record LegacyPool(Guid Id, Guid[] Movements);
+    private sealed record LegacyPool(Guid Id, Guid[] Movements, bool PendingVersion);
 
     private readonly CP6Context context;
     private readonly Guid tenant;
@@ -56,7 +57,8 @@ internal sealed class StockCommittedCutV1
         var snapshot = db.Database.SqlQueryRaw<CutClock>("""
             SELECT pg_current_snapshot()::text AS "Snapshot",statement_timestamp() AS "ObservedAt"
             """);
-        // 旧入账记录没有顶层事务水位。在取得原快照的同一语句识别这些未解释流水。
+        // 在同一语句识别未解释流水和可能含有自写的行。以顶层 xid8 为基准还原 xmin 的纪元，
+        // 能识别已释放保存点的子事务。快照上界之外的候选版本没有提交证明。
         var legacy = includeHistory ? db.Database.SqlQuery<LegacyPool>($"""
             SELECT p."Id" AS "Id", ARRAY(
               SELECT t."Id" FROM public."T_StockTransaction" t
@@ -69,10 +71,21 @@ internal sealed class StockCommittedCutV1
                   WHERE (w.tenant_id,w.pool_id,w.movement_id)=(p."TenantId",p."Id",t."Id")
                 )
               LIMIT {StockSourceFactsV1.Limit + 1}
-            ) AS "Movements"
-            FROM public."T_Stock" p WHERE p."TenantId"={db.CurrentTenantId} AND p."Id"=ANY({poolIds})
+            ) AS "Movements",
+            CASE
+              WHEN writer.id IS NULL OR version_offset.distance >= 2147483648 OR p.xmin::text::numeric < 3 THEN false
+              WHEN row_version.id >= pg_snapshot_xmax(pg_current_snapshot()) THEN true
+              ELSE pg_xact_status(row_version.id) IS DISTINCT FROM 'committed'
+            END AS "PendingVersion"
+            FROM public."T_Stock" p
+            CROSS JOIN LATERAL (SELECT pg_current_xact_id_if_assigned() AS id) writer
+            CROSS JOIN LATERAL (
+              SELECT mod(p.xmin::text::numeric - (writer.id::xid)::text::numeric + 4294967296, 4294967296) AS distance
+            ) version_offset
+            CROSS JOIN LATERAL (SELECT (writer.id::text::numeric + version_offset.distance)::text::xid8 AS id) row_version
+            WHERE p."TenantId"={db.CurrentTenantId} AND p."Id"=ANY({poolIds})
             """) : db.Database.SqlQueryRaw<LegacyPool>("""
-            SELECT NULL::uuid AS "Id",NULL::uuid[] AS "Movements" WHERE false
+            SELECT NULL::uuid AS "Id",NULL::uuid[] AS "Movements",false AS "PendingVersion" WHERE false
             """);
         var rows = await (from stock in readableStocks
                           where poolIds.Contains(stock.Id)
@@ -84,7 +97,7 @@ internal sealed class StockCommittedCutV1
                           select new PoolRow(stock.Id, cut.Snapshot, cut.ObservedAt, stock.PhysicalQty - ((decimal?)delta.Physical ?? 0m),
                               stock.AllocatedQty - ((decimal?)delta.Allocated ?? 0m), stock.WarehouseCd,
                               stock.LocationCd, stock.ProductCd, stock.LotNo, stock.OwnerType, stock.OwnerCd, stock.UnitCd,
-                              unexplained.Movements))
+                               unexplained.Movements, (bool?)unexplained.PendingVersion ?? false, (Guid?)delta.PoolId != null))
             .ToArrayAsync(ct);
         return (rows.Length == 0 ? null : new StockCommittedCutV1(db, rows[0].Snapshot), rows);
     }

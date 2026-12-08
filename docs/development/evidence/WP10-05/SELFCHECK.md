@@ -52,3 +52,44 @@
 | H7 | N/A。本卡为 CODE 卡。 |
 
 `red-contract/Build.log` 保留新合同缺失的红态。`green-probes/tests.trx` 保留价格探针按默认动作字段策略实际可见的红态。夹具显式施加字段撤权后的结果见交付报告中的最终切点组。
+
+## R1 自查
+
+R1 新探针在 [库存切点返工用例](../../../../CP6.Tests/Erp/StockSourceCutReworkPostgreSqlTests.cs)，下表复用的既有探针仍按上表定位。红态、终版测试和未覆盖项见 [交付报告](DELIVERY.md#r1-返工)。
+
+首轮三条红态探针在重开的 `source/tests.trx` 中逐条通过。该切点组 9/9、`wp10-04/tests.trx` 11/11、`permissions/tests.trx` 145/145。隔离库存使用 PostgreSQL，专业范围和用途撤权由测试提供者模拟。原合同中的正式专业接线、有效时点重述与跨源迟到补链继续按 [采用边](ADOPTION.md) 验收。
+
+| 项 | R1 核对证据或适用性 |
+| --- | --- |
+| A1 | `StockSourceCutReworkPostgreSqlTests.cs:83` 的 `StockSourceCut_revoked_requested_use_is_hidden_while_source_is_still_readable` 比较指定用途撤权与缺游标、缺池捕获的 HTTP 状态及响应正文，并验证同源另一个用途仍可读。 |
+| A2 | 同一探针比较同键重放、新键捕获、历史精确读取、历史分页和导出。恢复用途后，拒绝的键仍不存在，原件摘要仍相等。 |
+| A3 | `StockOperationsService.SourceCut.cs:207` 的 `RequirePools` 仍由普通库存范围读门判定。该文件第 118、183 行在当前切点、历史披露及提交回查使用专业用途权限。 |
+| A4 | `OwnerPermissionRoutes.cs:294` 的既有动词和路由登记由 `permissions/tests.trx` 的权限反射和种子组验证。 |
+| B1 | `StockCommittedCutV1.cs:32` 的 `CapturePool` 继续使用原单池入口。`wp10-04/tests.trx` 核对 WP10-04 读者。 |
+| B2 | N/A。R1 未触及旧请求 DTO 或 HTTP 解析。 |
+| B3 | `StockAvailabilityCommittedPoolPostgreSqlTests.cs:35` 的 `StockAvailability_union_and_committed_quantities_during_native_release` 验证旧读者原生冲回与已提交数量。 |
+| C1 | `StockSourceCutPostgreSqlTests.cs:14` 的 `StockSourceCut_history_pages_replay_native_facts_and_reject_substituted_pages` 核对原向量、Pool ID 与 Cut ID 的按值比较。 |
+| C2 | N/A。R1 未改 UUID、业务键或用途引用的格式校验。 |
+| C3 | 复用 `StockSourceCutDialog.spec.ts:50` 的大写 UUID 与无效标识用例。 |
+| D1 | N/A。R1 无迁移及新增数据库对象。直接 ACL 证据复用总控复核。 |
+| D2 | N/A。R1 无新增表或授权用途。逐表授权证据复用总控复核。 |
+| D3 | N/A。R1 无 ACL 更改。PUBLIC、纯成员和撤组证据复用总控复核。 |
+| D4 | N/A。R1 无前滚或历史重写。既有迁移原件指纹证据复用总控复核。 |
+| E1 | N/A。R1 无前端改动。身份绑定证据复用原窗口用例。 |
+| E2 | N/A。R1 无前端重试改动。确认回滚和按原键恢复证据复用原窗口用例。 |
+| E3 | N/A。R1 无前端响应匹配改动。身份、目标和请求代次证据复用原窗口用例。 |
+| E4 | N/A。R1 无草稿或入口改动。原路径盘点见上表。 |
+| E5 | N/A。R1 无前端错误路径改动。指定用途失权沿用现有隐藏响应。 |
+| E6 | N/A。R1 无回执比较改动。复用 `stockSourceCutPage.ts:12` 的 `Object.hasOwn` 及 `StockSourceCutDialog.spec.ts:50` 的两侧同缺和单侧缺用例。 |
+| F1 | `StockSourceCutReworkPostgreSqlTests.cs:14` 验证外层回滚撤销临时修改和切点，第 47 行用例验证切点随外层提交。 |
+| F2 | `StockSourceCutPostgreSqlTests.cs:158` 的 `StockSourceCut_confirmed_abort_retries_same_key_and_commit_ack_loss_reads_original` 继续覆盖 40001、40P01 和已提交回包丢失。 |
+| F3 | N/A。R1 的产品入口只读取及冻结原件。数量变化由隔离夹具模拟。 |
+| G1 | [采用边](ADOPTION.md) 仍逐行对应任务定义的 23 条直接依赖。R1 的 AC 对应关系见交付报告。 |
+| G2 | `StockQueryView.vue:52` 的账本窗口继续使用真实库存服务。指定用途和专业限制通过隔离夹具复验，下游责任见采用表。 |
+| H1 | `StockSourceCut_pending_compatibility_quantity_is_unknown_and_rollback_keeps_original` 和 `StockSourceCut_committed_compatibility_savepoint_becomes_visible_only_in_successor` 红转绿。双连接 `StockClaimCommittedPostgreSqlTests.cs:37` 的 `StockClaim_cut_issued_before_commit_excludes_late_grant` 通过，原切点排除晚提交的 Claim。 |
+| H2 | `StockSourceCut_revoked_requested_use_is_hidden_while_source_is_still_readable` 记录红转绿。历史页缺子键和用途失权正文同体。原分页／读门探针继续覆盖无权的向量冲突。 |
+| H3 | N/A。R1 没有新增显式业务锁。回归 `StockClaim_root_and_claim_locks_are_reused_and_reacquired_after_savepoint`。 |
+| H4 | `StockSourceCut_history_pages_replay_native_facts_and_reject_substituted_pages` 及 `StockSourceCut_legacy_negative_book_stays_unexplained_and_csv_quotes_fullwidth_formula` 验证目标或切点换用时拒绝。 |
+| H5 | `StockSourceCut_history_pages_replay_native_facts_and_reject_substituted_pages` 核对缺页、先交后页以及按原切点补页恢复。 |
+| H6 | H1 的两条兼容量探针验证暂改时三项数值留空，原因码为 `STOCK_BOOK_PENDING_UNPROVEN`，`UNKNOWN` 不可拼成 `COMPLETE`。`StockClaim_restriction_union_counts_overlap_once_and_gaps_stay_unknown` 通过，核对迟到占用状态、限制重叠只计一次和缺口保持 UNKNOWN。 |
+| H7 | N/A。R1 为 CODE 返工。 |
