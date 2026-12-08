@@ -1,5 +1,7 @@
 # WP10-14 采购实际收货、GR／PO 共同门与质量应用
 
+R1 的范围、迁移和验证见[待检判断兼容旧租户写者](#r1-待检判断兼容旧租户写者)。
+
 Main 线 DEV-1，执行方 CP6-EXEC，任务分支 `codex/wp10-14`。准入基线为 `2ca4ef4956fffd54ad778e6b46ad85569151fc88`（#1399）。远端分支和同卡 PR 开工时均无记录。S01-02、S01-05、S02-00、WP02-10、WP02-13、WP02-13b、WP07-06、WP09-02、WP10-13 均为 DONE，库存已提交切点 WP10-04 为 DONE。DEV-2 执行 WP10-05，登记资源与本卡无交集。
 
 ## 原范围与决定点
@@ -156,3 +158,67 @@ WP07-05 的取消、延期和接收关闭屏障，以及 WP09-04 的专业判定
 隔离库 PostgreSQL 18.6 和本卡编译目录 `work/` 已清理。`cleanup.done` 记录本席位端口无监听，24 份 TRX 保留在原验证目录。`ready-candidate.json` 附 23 个改动文件以及两线资源核对，登记资源无交集。`acceptance-index.json` 记录 32 项原条目及 4 项修订逐个核对，列出 15 条直接下游依赖。
 
 本地分支 `codex/wp10-14` 和 DEV-1 的 CP6-EXEC 登记保留给总控复核。交接核对时 DEV-2 登记 WP10-05，INTEGRATION-1 登记 WP10-05 总控复核。远端任务分支、PR、真实库前滚和部署均无本卡操作记录。
+
+## R1 待检判断兼容旧租户写者
+
+R1 从 `230a35f10f6ab10b2df0104931412fe41fec8de9` 接续，开工基线为 `origin/main@2ca4ef4956fffd54ad778e6b46ad85569151fc88`。本轮范围为恢复受限租户写者对无采购待检根库存的 V1／V2 移库和旧数量入口，同时保留已提交采购待检根的 422、原位数量和目标零写。原采购实收、同事务、回滚、质量收件、原许可恢复与披露权的验收依据仍见本报告原范围和 [AC 映射](AC.md)。
+
+### 读取路径与授权
+
+主线库存写者现有的 `T_Stock`、`T_StockTransaction` 和老移库绑定可证明当前库存行和流水。已提交采购出生根、采购意图逐行待检状态及根在库位的净数量在 `cp6_stock_posting_v1`。库存写者安装器的既有读权不能从这些库存行推导采购根，且 `QcStatus=Pending` 同时用于无采购根的旧库存。现有 `check_pool_write()` 在数据库写入触发器内保护登记过的数量，只能由触发器调用。选定的读入口在原事务的写入前执行，并以真实租户登录的 `session_user` 解析租户目录。
+
+| 文件 | R1 接入及必要性 |
+| --- | --- |
+| [StockQuantityControlV1.cs](../../../../CP6.Core/Services/Wms/StockKernel/StockQuantityControlV1.cs) | 受限写者在原事务内获取同一已提交切点，并从已有租户策略及业务查询得到候选库存行。调用数据库判断后仍在原调用点返回 `422 STOCK_QUALITY_NOT_RELEASED`。普通 Owner 读取沿用原已提交分录查询。 |
+| [StockMovementWriterStorageV1.cs](../../../../CP6.Core/Persistence/Tenancy/StockMovementWriterStorageV1.cs) | 用既有安装入口核对 `T_Stock` 的直接 SELECT 和原库存 schema 的直接 USAGE，并在授予原移库 schema USAGE 的同一事务授予布尔函数 EXECUTE。 |
+| [20261208143500_StockPurchasePoolQualityV1.cs](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261208143500_StockPurchasePoolQualityV1.cs) | 新建库存 Owner 布尔读取函数。按原移库更新策略、原表直接 ACL 和两个原 schema 的直接 USAGE 派生已安装写者的 EXECUTE。函数固定 `search_path`，清理 PUBLIC 及默认具名直授，通过会话登录对应的可信租户锁定读取范围。参数为本事务捕获的切点和候选库存行 ID，结果只有一位。从切点排除本事务和晚提交事实，按 PUR_GR 出生行、同一根及库位净数量计算。 |
+| [IdentityDirectoryCoreCatalogV1.json](../../../../CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json) | Core PostgreSQL 生成器记录新增迁移与函数，作为准入审查目录。 |
+| [租户移库用例](../../../../CP6.Tests/Erp/PurchaseActualReceiptTenantMovePostgreSqlTests.cs) 与 [前滚权限用例](../../../../CP6.Tests/Erp/StockPurchasePoolQualityMigrationPostgreSqlTests.cs) | 使用实际安装器、固定端口 HTTP 和 PostgreSQL 18 复验旧库存、真实已提交采购待检根、旧切点及会话租户。前滚夹具重放旧 ACL，核对表原件摘要和函数授权。 |
+
+迁移影响为一个库存 Owner 函数及其 EXECUTE。库存分录仍有原 schema 和表 ACL，原表结构及触发器零变更。模拟到货和质量依据通过原 GR／IN 正式入口生成隔离库采购待检根。本卡未执行真实库前滚，也未部署。
+
+### 定向红绿与目录生成
+
+执行证据保存在 `D:/CP6-test-artifacts/WP10-14/rework-r1-20261208T143500Z`。返工前候选上，新增 V1 写者用例的旧库存移库返回 `503 AUTHORITY_FENCE_UNAVAILABLE`。既有 V2 用例未触发目标库位第二腿计数器。总控原探针记录具体 PostgreSQL 错误为 `42501`。
+
+| TRX | 通过／总数 | SHA-256 |
+| --- | ---: | --- |
+| `red-purchase-move.trx` | 0／1 | `cd44236803c592fd3227e93c5e1f4f9542145af5023abfa06d2d3247bc3395d3` |
+| `red-v2.trx` | 0／1 | `2d1b45aed09740028b5462160e62ce905ba609a0b3623e34698a5a519cf84638` |
+| `green-purchase-move.trx` | 1／1 | `ccb29ff220921d455dabc75a11008a64fe16121458540c6810f63d6d4240ef32` |
+| `catalog-generate.trx` | 1／1 | `6a61ac1f3294e957a93bc4e68da864be2d695a1cbdc2b81e771ac70a59327b49` |
+
+新增用例首次启动因夹具缺少 `EnableV1Adjust` 被拒绝，原件保留为 `red.trx`。补齐前置后使用原产品代码取得上述 V1 红态。首次席位状态工具输出超过 20 KB，随后仅回读任务及席位字段摘要。
+
+生成目录包含一条新迁移和一个新函数，生成文件 SHA-256 为 `f392d39bb265003801ffe84c5b548a721acd45f2c74cd69704dec809b6018f54`。原 Identity 依赖基线和生成结果字节一致，SHA-256 均为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。
+
+### 最终定向验证
+
+最终程序集使用 Release 和 PostgreSQL 18.6，构建禁用构建服务器，脚本显式设置 `DOTNET_ROOT`。各组先通过 `--list-tests` 核对方法与端口。共享组曾出现夹具冲突的七项库存用例单独使用各自的隔离库验证。前滚、目录及权限组使用 DEV-1 的空闲端口提前运行，后续队列核验程序集、预检清单与 TRX 摘要后复用同一结果。
+
+| 组及 TRX | 通过／总数 | SHA-256 |
+| --- | ---: | --- |
+| 原采购实收 `purchase.trx` | 2／2 | `27d34827f3d44a467b8c6bc51a26b0b149598036260090798f07a5130e479847` |
+| R1 租户 V1 与旧移库 `r1-purchase-move.trx` | 1／1 | `74250de2bb7c9696d548dbdd7f8ccbf5bd71697bf3dc2fb4e690e1b6f7acc97b` |
+| 既有租户 V2 `v2-stock-creation-move.trx` | 1／1 | `109fa3f04daad1b64fad294b42cd25b165ab70ecc95b1a21152989d612bdbe51` |
+| GR 提供者 `gr-provider.trx` | 6／6 | `1a9b0a2d6ff74e9b58916e0608c8d150933cf56a1439bba276918914e7729f06` |
+| IN 协议 `inbound.trx` | 4／4 | `8218c550f65f2abdb34255e070100bc1f85242b469412e61395ff8e21b79838c` |
+| 库存、出库与库存质检 `stock-outbound.trx` | 355／361 | `987d93b646ff9821ea09bad4d4146f29d2912a9da5c51b21701695d0ce588d23` |
+| 独立库存夹具 `stock-isolated-*.trx` | 7／7 | 逐份见 `TRX-SHA256.csv` |
+| 旧库存入库桥 `stock-inbound-bridges.trx` | 2／2 | `f86051b195159e97ba2a49b6f0c25e650909a9e32eab7e69dbabe09b068e5597` |
+| 库存前滚与授权 `stock-migrations.trx` | 2／2 | `642dca8bba924e3c586a41b8e55b92d991a4c5a90d7ddb602938644d6d1f02d7` |
+| Core 目录原组 `core-catalog.trx` | 4／5 | `45981e98c7bcd646e347d0c1adb1933ff8e57adf0897cbc69415a156e04337fc` |
+| Core 目录比较复验 `core-catalog-guard.trx` | 1／1 | `bd5d02eff81c8181269e21952ac464957ab0a741f038e6b556a2e75ce019ec02` |
+| 权限反射与种子 `permissions.trx` | 178／178 | `3895af967790281f00ab1f0ab7ca543a0b8c11793da1fac492b0b214b3eb2c64` |
+
+Core 目录组首次运行时 PowerShell 保留了空的 `CP6_CORE_REVIEW_OUTPUT`，使目录比较项误入生成模式。显式清除该变量后，原产品程序集的目录比较项单独通过。Identity 安装组的真实 CLI 用例首次遇到两个集合复用同一 PostgreSQL 根目录，改用新隔离库单独通过，原组两项通过结果保留。Core 目录按五个唯一用例计为 5／5。Identity 非动态组按十五个唯一用例计为 15／15，首次与复验 TRX 摘要均在 `TRX-SHA256.csv`。
+
+最终定向验证记录 586 次执行，对两项夹具／脚本故障采用各自的独立复验结果。584 个唯一用例中 578 通过，6 项库存总账断言的用例名和失败指纹与 `2ca4ef49` 主线逐个一致，零跳过、零新增失败。主线对照见 `final-main-comparison.json`，SHA-256 `d324291ae99c4934b746695db85e0b39a7c630d975b398d37f521bbbeba32e91`。28 份 TRX 的计数和摘要见 `TRX-SHA256.csv`，清单 SHA-256 `a769420994d909426b7e986335d94f212ff41de794360f00eea53c3b572a7c34`。受测源码及目录索引树为 `25a7e6c6fbb700e03b9deae0a1ee97321ab2b9df`。
+
+端口 0 的既有 V1 调整综合用例和 Identity 动态 HTTP 宿主因席位并行排除。固定端口的新用例覆盖 V1 命令和旧移库，既有 V2 用例含调整、第二腿回滚及原结果。前端源码与依赖锁文件沿用总控已复核候选，复用前端 12／12 和类型检查退出 0 的证据，见总控 `coord-verify-20261208T130121Z/RECEIPT.md`。
+
+### R1 工作区交接
+
+实际监听均为 `127.0.0.1`，PostgreSQL 端口为 55440、55441、55444、55448，HTTP 为 55452、55453。监听原件见 `raw/listeners.csv`，编译产物及隔离 PostgreSQL 的清理见 `cleanup.done`，TRX 和失败对照原件保留在执行证据目录。
+
+DEV-1 保留 `CP6:WP10-14` 登记和本地 `codex/wp10-14` 返工提交，交总控复核。远端主线核对为 `2ca4ef4956fffd54ad778e6b46ad85569151fc88`，远端任务分支核对为 `230a35f10f6ab10b2df0104931412fe41fec8de9`。其余席位按原登记运行。真实库前滚与项目采用由总控按任务依赖确认。

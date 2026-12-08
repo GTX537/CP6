@@ -50,6 +50,15 @@ internal static class StockMovementWriterStorageV1
                   AND (pg_catalog.has_function_privilege(r.oid, pg_catalog.to_regprocedure(
                          'cp6_stock_outbox_writer_v1.lock_tenant(uuid)'), 'EXECUTE')
                     AND pg_catalog.has_table_privilege(r.oid, 'cp6_stock_outbox_v1."Cp6_OutboxMessage"', 'INSERT')) IS DISTINCT FROM true)
+               AND NOT EXISTS (
+                   SELECT FROM pg_catalog.pg_roles r WHERE r.rolname::text=ANY(@logins) AND NOT EXISTS (
+                       SELECT FROM pg_catalog.pg_class s
+                       JOIN pg_catalog.pg_namespace n ON n.oid=s.relnamespace
+                       CROSS JOIN LATERAL pg_catalog.aclexplode(s.relacl) stock_read
+                       CROSS JOIN LATERAL pg_catalog.aclexplode(n.nspacl) stock_usage
+                       WHERE s.oid='public."T_Stock"'::regclass
+                         AND stock_read.grantee=r.oid AND stock_read.privilege_type='SELECT'
+                         AND stock_usage.grantee=r.oid AND stock_usage.privilege_type='USAGE'))
             """, connection, transaction))
         {
             layout.Parameters.AddWithValue("tables", Tables.Select(table => table.Schema + "." + table.Name).ToArray());
@@ -171,6 +180,8 @@ internal static class StockMovementWriterStorageV1
             REVOKE ALL ON ALL FUNCTIONS IN SCHEMA cp6_stock_movement_writer_v1 FROM PUBLIC;
             GRANT EXECUTE ON FUNCTION cp6_stock_movement_writer_v1.record_department(uuid,uuid,uuid,uuid),
                 cp6_stock_movement_writer_v1.record_audit(uuid,uuid,text,timestamp,timestamp,jsonb) TO {{roles}};
+            -- 已核对原库存读权，并在同一安装事务授予移库 schema 的 USAGE。
+            GRANT EXECUTE ON FUNCTION cp6_stock_move_v1.has_pending_purchase_pool(uuid,uuid[],pg_snapshot) TO {{roles}};
             """);
 
         return roles;

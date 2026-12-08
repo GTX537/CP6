@@ -3057,6 +3057,7 @@
     {"kind":"f","name":"before_authority_change","owner":"installer","schema":"cp6_scope_authorization_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"e4bf0b727bf8c6ff21707d56132167ccfffaf4676419729100f22783a939f1f2"},
     {"kind":"f","name":"immutable","owner":"installer","schema":"cp6_scope_authorization_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"c010d4b52ab44a73ab4473a4c9abe0b56face112e9d5ee9548a74568a5bc6c83"},
     {"kind":"f","name":"writers_ready","owner":"installer","schema":"cp6_scope_authorization_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"bef69bc159249051feeb5230e060f47e2eebec138bb1ab01b8b535a8ce1e7c58"},
+    {"kind":"f","name":"has_pending_purchase_pool","owner":"installer","schema":"cp6_stock_move_v1","arguments":"expected_tenant uuid, pools uuid[], cut pg_snapshot","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"89ecac1119fd92798c9621891c574d8ddf0af2f139254a45e0e431bd7d02076f"},
     {"kind":"f","name":"reject_legacy_writer","owner":"installer","schema":"cp6_stock_move_v1","arguments":"","nonOwnerAcl":[{"public":true,"grantee":"PUBLIC","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":false,"definitionSha256":"3512848746ea356c788cf16c47be964a6b56711a11c28cf44f5ee044b54323c7"},
     {"kind":"f","name":"before_write","owner":"installer","schema":"cp6_stock_ordinary_authority_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"f99c3333d6613db2b1133338177c5a033afb2f0a4beb79bdaaeba166f07e224f"},
     {"kind":"f","name":"authority_identity_immutable","owner":"installer","schema":"cp6_stock_outbox_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"8f9fd731d87f89dfaabe84b064bc401a84fb88e4ad9b24054ded3e66092d8c81"},
@@ -3534,6 +3535,7 @@
     "20261207120000_StockCommittedExecutionsV1",
     "20261208021500_ConfigurationSubstitutionsV1",
     "20261208030000_InboundReceiptProtocolV1",
-    "20261208061000_GoodsReceiptProviderV1"
+    "20261208061000_GoodsReceiptProviderV1",
+    "20261208143500_StockPurchasePoolQualityV1"
   ]
 }

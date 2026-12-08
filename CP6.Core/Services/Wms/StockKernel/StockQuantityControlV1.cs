@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Integration;
 using CP6.Entity.DomainModels.Wms;
 using Microsoft.EntityFrameworkCore;
@@ -121,9 +122,27 @@ internal static class StockQuantityControlV1
         CancellationToken ct)
     {
         var cut = await StockCommittedCutV1.Capture(db, ct);
-        var pending = PendingPurchasePools(db, cut);
-        if (await stocks.AnyAsync(stock => pending.Contains(stock.Id), ct))
+        bool hasPending;
+        if (db is StockMovementWriteContextV1)
+            hasPending = await HasPendingPurchasePoolsForTenantWriter(db, stocks, cut, ct);
+        else
+        {
+            var pending = PendingPurchasePools(db, cut);
+            hasPending = await stocks.AnyAsync(stock => pending.Contains(stock.Id), ct);
+        }
+        if (hasPending)
             throw RmaFormalStoreV1.Error("STOCK_QUALITY_NOT_RELEASED", 422);
+    }
+
+    private static async Task<bool> HasPendingPurchasePoolsForTenantWriter(CP6Context db, IQueryable<Stock> stocks,
+        StockCommittedCutV1 cut, CancellationToken ct)
+    {
+        // 先按当前写者的租户策略和调用方的库存条件取候选行，再请求一位待检判断。
+        var pools = await stocks.Select(stock => stock.Id).ToArrayAsync(ct);
+        return pools.Length > 0 && await db.Database.SqlQuery<bool>($"""
+            SELECT cp6_stock_move_v1.has_pending_purchase_pool(
+                {db.CurrentTenantId}, {pools}, {cut.For(db)}::pg_snapshot) AS "Value"
+            """).SingleAsync(ct);
     }
 
     private static IQueryable<Guid> PendingPurchaseRoots(CP6Context db, StockCommittedCutV1 cut) =>
