@@ -88,3 +88,18 @@ Core 生成器只增加本卡迁移、三个函数、四个触发器。依赖基
 集中审查覆盖原范围、授权与租户、事务与精度、迁移 ACL、敏感信息及改动路径。部分早期工具输出超过单次 20 KB 上限，后续状态和日志先落盘再分段查看。早期失效的编译产物已用独立干净目标重建，上表计数来自干净构建。
 
 隔离库和本卡编译输出已清理。`cleanup.done` 记录 DEV-1 端口清理时无监听，`fixture-closure/` 保留夹具停库和版本证据。提交留在本地 `codex/wp10-13`，DEV-1 保留给总控复核。交接核对时 DEV-2 登记 WP05-39，INTEGRATION-1 已登记其总控复核。两张卡定义的互斥资源无交集。若两卡均更新 Core 审查目录，后合并卡按派工要求基于届时主线重生成。
+
+
+## 同 PR 台账登记与复核
+
+- 交付候选 `6b870ffa078ae059742f185cffd44f90910c37c4`，树 `f0f4b248416aecb8e8e7bb938864e3035a1adb12`；同 PR 台账登记见 [PR #1397](https://github.com/GTX537/CP6/pull/1397)。
+- 复核 Codex 首轮和重跑均被 OpenAI 内容审核中断，未给出结论；原件分别为 `D:/CP6-test-artifacts/WP10-13/coord-verify-20261208T044300Z/INTERRUPTED.md`、`D:/CP6-test-artifacts/WP10-13/coord-verify-20261208T045337Z/`。
+- 总控接手后裁定 **PASS_WITH_NITS**：静态审查六项 PASS；inbound 40/40，stock 292/301（9 项与主线同指纹），另有 4 项共享夹具冲突在候选与基线单跑均通过；migration 4/4、catalog 5/5、permission 175/175、Vitest 11/11，`vue-tsc` 退出 0。复核方独立探针未执行；动态 HTTP 因席位并行未跑。原件：`D:/CP6-test-artifacts/WP10-13/coord-verify-20261208T045337Z/RECEIPT.md`。
+- 此为卡级 DONE 登记：待 #1397 合入受保护的 main，且总控核对远端同时包含候选和本台账提交后生效。`remote_main_sha` 暂存候选祖先，并非已确认的远端合并 SHA。WMS-IN-01 原 AC、实际下游采用和未运行联用场景仍按[剩余出口](#依赖边和剩余出口)分别验收。
+- 严格前置为 S01-02、S01-05、S02-00、WP02-10、WP02-13、WP02-13b、WP10-03；含拆分余卡且均为 DONE，已核对其候选为现有远端主线祖先。核对原件：`D:/CP6-test-artifacts/WP10-13/ledger-codex-20261208T0544Z/strict-prerequisites.txt` 与 `ancestry-check.txt`。
+
+### 有效时间与迁移登记
+
+按 `dispatch-20261208/launch.ps1` 最后写入 UTC `2026-12-08T02:34:25.4957185Z` 至 `run.done` 内容完成 UTC `2026-12-08T04:09:52.5316968Z` 计算，执行有效时间为 **5,727.036 秒**；不计总控复核及本台账工作。L 卡预算 28,800 秒，强制拆卡点 43,200 秒，未使用缓冲。原件位于 `D:/CP6-test-artifacts/WP10-13/dispatch-20261208/`。
+
+本卡新增前滚迁移 `20261208030000_InboundReceiptProtocolV1`。迁移证据来自隔离 PostgreSQL 与模拟来源；未迁移真实业务库。

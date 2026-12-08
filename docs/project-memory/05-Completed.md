@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-04 库存Claim、限制并集、纠正与安全释放](../development/evidence/WP10-04/DELIVERY.md)（DONE），核对时间 `2026-12-08T02:28:32+00:00`。
+- [WP10-13 IN不可变请求、来源计划与原结果协议](../development/evidence/WP10-13/DELIVERY.md)（DONE），核对时间 `2026-12-08T05:53:57.690027+00:00`。
 
 ### 已关闭目标
 
