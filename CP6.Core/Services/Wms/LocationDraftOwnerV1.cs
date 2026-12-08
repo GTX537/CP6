@@ -34,7 +34,8 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
           provenance AS "Provenance",initialization_state AS "InitializationState"
         FROM cp6_location_draft_v1.locations WHERE tenant_id={db.CurrentTenantId}
         """);
-    private async Task<(Warehouse Native,EngineeringSourceRefV1 Site)> Warehouse(OperationsAccessV1 a,Guid id,CancellationToken ct)
+    private async Task<(Warehouse Native,EngineeringSourceRefV1 Site)> Warehouse(OperationsAccessV1 a,Guid id,CancellationToken ct,
+        bool forWmsTargetAdoption = false)
     {
         var source=await a.SourceAsync(OperationsOwnerV1.Warehouse,ct);var w=(Warehouse)await source.RequireMaster("warehouses",id,ct);
         var m=await db.Database.SqlQuery<WarehouseData>($"""
@@ -43,7 +44,8 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
             """).SingleOrDefaultAsync(ct)??throw Error("INITIALIZATION_FENCE_UNSUPPORTED");
         var reference=JsonSerializer.Deserialize<EngineeringSourceRefV1>(m.SiteRef);
         if(reference==null||reference.Id!=m.Site||reference.Owner!=EngineeringProductValuesV1.SiteOwner)throw Error("WAREHOUSE_DRAFT_UNAVAILABLE",503);
-        var current=await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,await a.SourceAsync(OperationsOwnerV1.PhysicalSite,ct),m.Site,ct);
+        var current=await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,await a.SourceAsync(OperationsOwnerV1.PhysicalSite,ct),m.Site,ct,
+            forWmsTargetAdoption: forWmsTargetAdoption);
         if(current.Reference!=reference && !await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM cp6_physical_site_identity_v1.versions
               WHERE tenant_id={db.CurrentTenantId} AND site_id={m.Site} AND revision={EngineeringProductValuesV1.Revision(reference.Version)}
@@ -72,20 +74,27 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
         =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"query",false,async(a,t)=>
         {await Warehouse(a,warehouse,t);return new LocationDraftScopeV1(db.CurrentTenantId,a.ActorId,warehouse);},ct);
     public Task<LocationDraftContextV1> ContextAsync(Guid warehouse,CancellationToken ct=default)
-        =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"add",false,async(a,t)=>
-        {
-            await a.SourceAsync(OperationsOwnerV1.Location,t);
-            var w=await Warehouse(a,warehouse,t);a.RequireWarehouseHierarchyControl(w.Native);
-            var creation=await a.LocationDraftCreationContext(t);await Fence(t);
-            var s=new LocationHierarchyStoreV1(db);await s.Fence(false,t);
-            var p=await s.Read(warehouse,null,t)??throw Error("HIERARCHY_POLICY_UNAVAILABLE");
-            if(!p.Original.Enabled)throw Error("HIERARCHY_POLICY_DISABLED");
-            if(!await s.Compatible(w.Native,p.Original.RootLevels,p.Original.Edges,t))throw Error("HIERARCHY_CURRENT_TREE_INCOMPATIBLE",409);
-            return new LocationDraftContextV1(new(db.CurrentTenantId,a.ActorId,warehouse),creation,w.Site,p,Rev((await s.HeadFor(warehouse,t))!.Hierarchy),Capability);
-        },ct);
-    private async Task<LocationDraftViewV1> Read(OperationsAccessV1 a,Guid warehouse,Guid id,CancellationToken ct)
+        =>Authority.ExecuteAsync(OperationsOwnerV1.Location,"add",false,(a,t)=>ContextOwnedAsync(a,warehouse,t),ct);
+
+    internal async Task<LocationDraftContextV1> ContextOwnedAsync(OperationsAccessV1 a,Guid warehouse,CancellationToken ct,
+        bool forWmsTargetAdoption = false)
     {
-        var w=await Warehouse(a,warehouse,ct);var x=await a.RequireLocationDraft(id,ct);
+        a.RequireLocationTransaction(db,write:forWmsTargetAdoption);
+        await a.SourceAsync(OperationsOwnerV1.Location,ct);
+        var w=await Warehouse(a,warehouse,ct,forWmsTargetAdoption);a.RequireWarehouseHierarchyControl(w.Native);
+        var creation=await a.LocationDraftCreationContext(ct);await Fence(ct);
+        var s=new LocationHierarchyStoreV1(db);
+        if(forWmsTargetAdoption)await s.FenceForTargetAdoption(ct);
+        else await s.Fence(false,ct);
+        var p=await s.Read(warehouse,null,ct)??throw Error("HIERARCHY_POLICY_UNAVAILABLE");
+        if(!p.Original.Enabled)throw Error("HIERARCHY_POLICY_DISABLED");
+        if(!await s.Compatible(w.Native,p.Original.RootLevels,p.Original.Edges,ct))throw Error("HIERARCHY_CURRENT_TREE_INCOMPATIBLE",409);
+        return new(new(db.CurrentTenantId,a.ActorId,warehouse),creation,w.Site,p,Rev((await s.HeadFor(warehouse,ct))!.Hierarchy),Capability);
+    }
+    private async Task<LocationDraftViewV1> Read(OperationsAccessV1 a,Guid warehouse,Guid id,CancellationToken ct,
+        bool forWmsTargetAdoption = false)
+    {
+        var w=await Warehouse(a,warehouse,ct,forWmsTargetAdoption);var x=await a.RequireLocationDraft(id,ct);
         var m=await Rows().SingleOrDefaultAsync(x=>x.Id==id&&x.Warehouse==warehouse,ct)??throw Error("LOCATION_DRAFT_NOT_FOUND",404);
         Guid? parent=null;
         if(m.Parent is Guid p && await (await a.MasterLocations(ct,true)).AnyAsync(x=>x.Id==p,ct))parent=p;
@@ -106,8 +115,8 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
             var result=new List<LocationDraftViewV1>();foreach(var id in selected)result.Add(await Read(a,warehouse,id,t));return result;
         },ct);
     }
-    private static string Key(string value)=>value.Normalize(NormalizationForm.FormC).Trim().ToUpperInvariant();
-    private static string Code(string value)
+    internal static string Key(string value)=>value.Normalize(NormalizationForm.FormC).Trim().ToUpperInvariant();
+    internal static string Code(string value)
     {
         if(value==null||value.Any(char.IsControl))throw Error("LOCATION_CODE_INVALID",400);
         string code;try{code=value.Normalize(NormalizationForm.FormC).Trim();}catch(ArgumentException){throw Error("LOCATION_CODE_INVALID",400);}
@@ -147,15 +156,17 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
     private sealed record Initialized(LocationDraftResultV1 Result, EngineeringSourceRefV1 Site, EngineeringSourceRefV1 Policy);
 
     private async Task<Initialized> InitializeOwnedAsync(OperationsAccessV1 a,Guid warehouse,
-        LocationDraftCommandV1 c,Guid allocatedId,bool space,CancellationToken t)
+        LocationDraftCommandV1 c,Guid allocatedId,bool space,CancellationToken t,bool forWmsTargetAdoption = false)
     {
-        var query=await a.SourceAsync(OperationsOwnerV1.Location,t);var w=await Warehouse(a,warehouse,t);
+        var query=await a.SourceAsync(OperationsOwnerV1.Location,t);var w=await Warehouse(a,warehouse,t,forWmsTargetAdoption);
         a.RequireLocationDraftFields(c,w.Native);if(c.Barcode!=null)throw Error("LOCATION_BARCODE_SOURCE_UNAVAILABLE",503);
         var ticket=await a.BeginLocationDraftCreation(c.AuthorityVersion,c.DepartmentId,t,allocatedId);
         var siteSource=await a.SourceAsync(OperationsOwnerV1.PhysicalSite,t);
-        var site=await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,siteSource,w.Site.Id,t);
+        var site=await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,siteSource,w.Site.Id,t,forWmsTargetAdoption:forWmsTargetAdoption);
         if(!site.Enabled)throw Error("PHYSICAL_SITE_UNAVAILABLE");
-        await Fence(t);var s=new LocationHierarchyStoreV1(db);await s.Fence(true,t);
+        await Fence(t);var s=new LocationHierarchyStoreV1(db);
+        if(forWmsTargetAdoption)await s.FenceForTargetAdoption(t);
+        else await s.Fence(true,t);
         if(await db.WmsBins.IgnoreQueryFilters().AnyAsync(x=>x.TenantId==db.CurrentTenantId && x.Id==ticket.Id,t))
             throw Error("LOCATION_ID_HAS_LEGACY_REFERENCES",409);
         var p=await s.Read(warehouse,null,t)??throw Error("HIERARCHY_POLICY_UNAVAILABLE");var h=(await s.HeadFor(warehouse,t))!;
@@ -193,10 +204,12 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
         var r=new LocationDraftResultV1(c.OperationId,warehouse,row.Id,w.Site.Id,"1",Rev(revision),OperationsAccessV1.MasterEtag(row));
         a.AtCommit(async token=>
         {
-            await Fence(token);await s.Fence(false,token);
+            await Fence(token);
+            if(forWmsTargetAdoption)await s.FenceForTargetAdoption(token);
+            else await s.Fence(false,token);
             // 父与子可在同一外层提交继续推进结构版，独占层级锁一直持有到提交。
             if((await s.Read(warehouse,null,token))?.Reference!=p.Reference||(await s.HeadFor(warehouse,token)) is not {} head || head.Hierarchy<revision
-                ||(await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,siteSource,w.Site.Id,token)).Reference!=site.Reference)
+                ||(await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db,siteSource,w.Site.Id,token,forWmsTargetAdoption:forWmsTargetAdoption)).Reference!=site.Reference)
                 throw Error("CREATION_PREDECESSOR_CHANGED",412);
             if(OperationsAccessV1.MasterEtag(await query.RequireLocationDraft(row.Id,token))!=r.Etag)throw Error("MASTER_VERSION_CHANGED",412);
         });
@@ -218,14 +231,15 @@ public sealed partial class LocationDraftOwnerV1(CP6Context db,OperationsOwnerV1
         await ReadCreationPolicy(warehouse,r.LocationId,ct);
         if(bytes!=null&&!MainOwnerOperationJournalV1.Matches(o,bytes))throw Error("ORIGINAL_OPERATION_INPUT_CONFLICT",409);return r;
     }
-    private async Task ReadCreationPolicy(Guid warehouse,Guid location,CancellationToken ct)
+    private async Task ReadCreationPolicy(Guid warehouse,Guid location,CancellationToken ct,bool forWmsTargetAdoption = false)
     {
         var version=await db.Database.SqlQuery<long>($"""
             SELECT policy_revision AS "Value" FROM cp6_location_draft_v1.locations
             WHERE tenant_id={db.CurrentTenantId} AND warehouse_id={warehouse} AND id={location}
             """).SingleOrDefaultAsync(ct);
         var store=new LocationHierarchyStoreV1(db);
-        await store.Fence(false,ct);
+        if(forWmsTargetAdoption)await store.FenceForTargetAdoption(ct);
+        else await store.Fence(false,ct);
         if(version<=0 || await store.Read(warehouse,version,ct)==null)throw Hidden();
     }
     public Task<LocationDraftOperationV1> OperationAsync(Guid warehouse,Guid operation,bool close=false,CancellationToken ct=default)

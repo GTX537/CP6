@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-49 WMS完整Canonical Target与正式映射提供者](../development/evidence/WP10-49/DELIVERY.md)（DONE），核对时间 `2026-12-08T01:57:04.929972+00:00`。
 - [WP04-19 订单剩余份额后继组启用协议](../development/evidence/WP04-19/DELIVERY.md)（DONE），核对时间 `2026-12-07T11:14:33.492255+00:00`。
 - [WP11-15 GL冻结审批、决定Inbox与独立应用](../development/evidence/WP11-15/DELIVERY.md)（DONE），核对时间 `2026-12-07T10:05:15.653691+00:00`。
 - [WP11-06 信用完整敞口Cut和吸收守恒](../development/evidence/WP11-06/DELIVERY.md)（DONE），核对时间 `2026-12-07T09:34:02.071642+00:00`。
