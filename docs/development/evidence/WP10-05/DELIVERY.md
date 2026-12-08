@@ -117,8 +117,24 @@ R1 复核基线为 `origin/main@2ca4ef4956fffd54ad778e6b46ad85569151fc88`，返�
 
 ### R1 分支和工作区
 
-本地任务分支 `codex/wp10-05` 提交供总控独立复核。远端任务分支仍是原候选 `68e28691`，DEV-2 继续登记 `CP6:WP10-05`。互斥资源与在途 WP10-14 核对无交叠。验证结束后，本卡可识别的编译、测试及 PostgreSQL 进程和本席位端口监听均为零。
+R1 返工结束时，本地任务分支 `codex/wp10-05` 提交供总控独立复核；当时远端任务分支仍是原候选 `68e28691`，DEV-2 继续登记 `CP6:WP10-05`。互斥资源与在途 WP10-14 核对无交叠。验证结束后，本卡可识别的编译、测试及 PostgreSQL 进程和本席位端口监听均为零。
 
 执行环境的自动审批以 `blocked by policy` 拒绝递归删除两轮 `work/`。待总控清理目录为 `D:/CP6-test-artifacts/WP10-05/rework-r1-20261208T130151Z/work/` 和 `D:/CP6-test-artifacts/WP10-05/rework-r1b-20261208T133720Z/work/`。保留的 TRX、清单和摘要均在这两个 `work/` 目录之外。
 
 [R1 A–H 自查](SELFCHECK.md#r1-自查)
+
+
+## 总控复核与 PR 生效条件
+
+- 首轮独立复核因 OpenAI 内容审核中断，无结论。原件：`D:/CP6-test-artifacts/WP10-05/coord-verify-20261208T112118Z/INTERRUPTED.md`。
+- 按原卡和补记重跑（Sol xhigh）判定 **FAIL**：同事务未提交的兼容账面数量进入切点，指定 `RequestedUse` 用途失权缺证。候选后端 484 项中 476 通过、8 失败，8 项与主线同指纹；前端 29/29。原件：`D:/CP6-test-artifacts/WP10-05/coord-verify-20261208T113650Z/REVIEW.md`。
+- R1 返工首轮因 OpenAI 内容审核中断，已留三条红态，终版测试当时未运行；原件：`D:/CP6-test-artifacts/WP10-05/rework-r1-20261208T130151Z/INTERRUPTED.md` 和同目录 `red/`。按补记续做后提交 `8081a40de1d58a63bdcf0792e8a4a4b91b99dab2`，三条红态转绿；定向 458 项中 452 通过、6 失败，六项与主线同指纹。原件：`D:/CP6-test-artifacts/WP10-05/rework-r1b-20261208T133720Z/test-evidence.json`。
+- R1 独立窄复核（Sol xhigh）**PASS**：定向 452/458，6 项失败与主线同指纹；有效独立探针 2/2、WP10-04 回归 11/11、权限及种子 145/145。独立迁移和前端组复用重跑证据；动态 HTTP 等按并行限制未运行。原件：`D:/CP6-test-artifacts/WP10-05/r1-verify-20261208T143522Z/REVIEW.md`。
+
+本卡登记在 [PR #1400](https://github.com/GTX537/CP6/pull/1400)。产品候选为 `8081a40de1d58a63bdcf0792e8a4a4b91b99dab2`；台账中的 `remote_main_sha` 暂存待核包含的候选祖先，不表示远端已经合并。PR 合入受保护的 `main`，且总控核实远端同时包含该候选和本台账提交后，卡级 DONE 登记方生效。`WMS-STOCK-01` 仍为 PLANNED／OPEN_GAPS，原 AC、修订验收及真实专业来源和消费者的剩余出口继续按 [AC](AC.md) 和 [采用边](ADOPTION.md) 验收。
+
+## 有效时间与生效条件
+
+以秒为单位按三轮 `codex-run.jsonl` 创建时间至对应 `run.done` 计算：原执行 09:33:14Z–11:18:18Z 为 6,304 秒；R1 首轮 13:01:09Z–13:34:13Z 为 1,984 秒；R1 续做 13:35:25Z–14:24:54Z 为 2,969 秒；合计 **11,257 秒**。原件依次在 `D:/CP6-test-artifacts/WP10-05/dispatch-20261208/`、`rework-r1-dispatch-20261208/`、`rework-r1-rerun-dispatch-20261208/`。复核时长和本次台账登记不计入。M 卡预算为 14,400 秒，强制拆卡点为 21,600 秒，未用缓冲。
+
+严格前置为 S01-02、S01-05、S02-00、WP02-10、WP02-13、其余卡 WP02-13b、WP10-04，均为 DONE；对应台账记录的远端提交均是本次已核实 `origin/main@2ca4ef4956fffd54ad778e6b46ad85569151fc88` 的祖先。核对原件：`D:/CP6-test-artifacts/WP10-05/ledger-20261208T1556Z/41-prerequisites.json` 与 `43-ancestry.json`。

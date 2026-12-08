@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-05 库存完整cut、源事实读取与SUP/分析提供者](../development/evidence/WP10-05/DELIVERY.md)（DONE），核对时间 `2026-12-08T16:07:25+00:00`。
 - [WP07-06 采购到货源、GR商业根与收货授权提供者](../development/evidence/WP07-06/DELIVERY.md)（DONE），核对时间 `2026-12-08T10:00:09.288142+00:00`。
 - [WP05-39 配置替代规则、方向性与有界解析](../development/evidence/WP05-39/DELIVERY.md)（DONE），核对时间 `2026-12-08T09:10:08.853447+00:00`。
 - [WP10-13 IN不可变请求、来源计划与原结果协议](../development/evidence/WP10-13/DELIVERY.md)（DONE），核对时间 `2026-12-08T05:53:57.690027+00:00`。
