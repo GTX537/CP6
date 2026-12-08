@@ -60,7 +60,7 @@ public sealed partial class LocationDraftOwnerV1
             if (plan.UsesWmsTargetDefinition)
                 creation = creation with { AuthorityVersion = (await add.LocationDraftCreationContext(ct)).AuthorityVersion };
             var initialized = await InitializeOwnedAsync(add, plan.WarehouseId, Normalize(plan.WarehouseId, creation),
-                plan.OperationalLocationId, true, ct);
+                plan.OperationalLocationId, true, ct, forWmsTargetAdoption: plan.UsesWmsTargetDefinition);
             var row = initialized.Result;
             if (row.SiteId != plan.SiteId) throw Error("LOCATION_ADOPTION_DECISION_STALE", 412);
             result = new(operation, row.WarehouseId, row.SiteId, row.LocationId, plan.SourceLocationId,
@@ -108,7 +108,8 @@ public sealed partial class LocationDraftOwnerV1
             """).SingleOrDefaultAsync(ct);
         if (registeredSite != Guid.Empty && registeredSite != plan.SiteId) throw Hidden();
         var site = await read.SourceAsync(OperationsOwnerV1.PhysicalSite, ct);
-        await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, site, plan.SiteId, ct);
+        await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(db, site, plan.SiteId, ct,
+            forWmsTargetAdoption: plan.UsesWmsTargetDefinition);
         return plan;
     }
 
@@ -149,11 +150,12 @@ public sealed partial class LocationDraftOwnerV1
         await Existing(read, plan, ct);
         if (plan.Creation != null)
         {
-            var view = await Read(read, r.WarehouseId, r.LocationId, ct);
+            var view = await Read(read, r.WarehouseId, r.LocationId, ct, forWmsTargetAdoption: plan.UsesWmsTargetDefinition);
             if (r.Effect != "CREATED_QUARANTINED_DRAFT" || r.BusinessRevision != "1" || plan.Creation.OperationId != operation
                 || view.SiteRef.Id != r.SiteId || view.ParentId != plan.Creation.ParentLocationId
                 || view.ParentState == "SOURCE_DISCLOSURE_UNAVAILABLE") throw Hidden();
-            await ReadCreationPolicy(r.WarehouseId, r.LocationId, ct);
+            await ReadCreationPolicy(r.WarehouseId, r.LocationId, ct,
+                forWmsTargetAdoption: plan.UsesWmsTargetDefinition && read.HoldsWriteFence);
         }
         else if (r.Effect != "REUSED_EXISTING" || r.Etag != plan.ExpectedLocationEtag
             || r.BusinessRevision != plan.ExpectedBusinessRevision) throw Hidden();

@@ -86,7 +86,7 @@ public sealed partial class SpaceTargetDefinitionService
 
         if (creates.Length != 0)
         {
-            var context = await ReadCreation(access, definition.WarehouseId, ct);
+            var context = await ReadCreation(access, definition.WarehouseId, scope.ForAdoption, ct);
             if (context == null) return null;
             var revision = long.Parse(context.HierarchyRevision, CultureInfo.InvariantCulture);
             var bySource = definition.Mappings.ToDictionary(m => m.SourceLocationId);
@@ -163,12 +163,13 @@ public sealed partial class SpaceTargetDefinitionService
               ON local_control.tenant_id={db.CurrentTenantId} AND local_control.location_id=ids.id
             """).ToDictionaryAsync(x => x.Id, ct);
 
-    private async Task<LocationDraftContextV1?> ReadCreation(OperationsAccessV1 access, Guid warehouse, CancellationToken ct)
+    private async Task<LocationDraftContextV1?> ReadCreation(OperationsAccessV1 access, Guid warehouse, bool forAdoption,
+        CancellationToken ct)
     {
         try
         {
             var add = await access.ActionAsync(OperationsOwnerV1.Location, "add", ct);
-            return await initializer.ContextOwnedAsync(add, warehouse, ct);
+            return await initializer.ContextOwnedAsync(add, warehouse, ct, forAdoption);
         }
         catch (OrderPriceCorrectionException e) when (e.Message is "INITIALIZATION_FENCE_UNSUPPORTED"
             or "HIERARCHY_POLICY_UNAVAILABLE" or "HIERARCHY_POLICY_DISABLED" or "HIERARCHY_CURRENT_TREE_INCOMPATIBLE")

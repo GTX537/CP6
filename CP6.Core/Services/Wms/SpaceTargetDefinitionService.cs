@@ -139,7 +139,7 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
             await Store.Hold(ct);
             var precheck = await Store.Precheck(null, decision.Id, ct);
             if (precheck is not { State: "READY", Action: "ADOPT" }) return null;
-            var scope = await ReadScope(access, precheck.WarehouseId, ct);
+            var scope = await ReadScope(access, precheck.WarehouseId, ct, forAdoption: true);
             var definition = await ExactDefinition(access, scope, precheck.Definition, ct);
             var member = precheck.Members.SingleOrDefault(m => m.MappingDecision == decision);
             if (member == null || (forEffect && !await IsCurrent(access, scope, precheck, ct))) return null;
@@ -155,7 +155,7 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
         access.RequireLocationTransaction(db, write: true);
         return await Visible<ILocationAdoptionDecisionsV1>(async () =>
         {
-            var scope = await ReadScope(access, warehouse, ct);
+            var scope = await ReadScope(access, warehouse, ct, forAdoption: true);
             await Store.Hold(ct);
             var original = await Store.Precheck(operation, null, ct) ?? throw Hidden();
             if (original.WarehouseId != warehouse || original.TargetId != target) throw Hidden();
@@ -261,12 +261,13 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
         return result;
     }
 
-    private sealed record ReadAuthority(Warehouse Warehouse, OperationsAccessV1 Locations)
+    private sealed record ReadAuthority(Warehouse Warehouse, OperationsAccessV1 Locations, bool ForAdoption)
     {
         internal EngineeringSiteChoiceV1? Site { get; set; }
     }
 
-    private async Task<ReadAuthority> ReadScope(OperationsAccessV1 outer, Guid warehouse, CancellationToken ct)
+    private async Task<ReadAuthority> ReadScope(OperationsAccessV1 outer, Guid warehouse, CancellationToken ct,
+        bool forAdoption = false)
     {
         outer.RequireLocationTransaction(db);
         var locations = await outer.SourceAsync(OperationsOwnerV1.Location, ct);
@@ -279,7 +280,7 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
         }
         var row = await Require(ct);
         outer.AtCommit(async t => { await Require(t); });
-        return new(row, locations);
+        return new(row, locations, forAdoption);
     }
 
     private async Task<EngineeringSiteChoiceV1> WarehouseSite(OperationsAccessV1 outer, ReadAuthority scope, CancellationToken ct)
@@ -292,7 +293,7 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
         var legacy = siteId == Guid.Empty;
         if (legacy) siteId = await ReadLegacySite(scope.Warehouse, ct);
         var site = await PhysicalSiteIdentityReaderV1.ReadOwnedAsync(
-            db, await outer.SourceAsync(OperationsOwnerV1.PhysicalSite, ct), siteId, ct);
+            db, await outer.SourceAsync(OperationsOwnerV1.PhysicalSite, ct), siteId, ct, forWmsTargetAdoption: scope.ForAdoption);
         if (legacy && await ReadLegacySite(scope.Warehouse, ct) != siteId) throw Hidden();
         return scope.Site = site;
     }

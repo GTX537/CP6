@@ -94,12 +94,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             mappings = new[] { originalMapping }
         });
         Assert.Equal("STALE", (string?)(await Call(HttpMethod.Get, $"{targetUrl}/prechecks/{precheckId}"))["state"]);
+        var unknownId = Guid.NewGuid();
         var unknown = await Call(HttpMethod.Post, targetUrl + "/prechecks", new
         {
-            operationId = Guid.NewGuid(), definition = version2["definition"], action = "ADOPT", memberIds = new[] { source }
+            operationId = unknownId, definition = version2["definition"], action = "ADOPT", memberIds = new[] { source }
         });
         Assert.Equal("UNKNOWN", (string?)unknown["state"]);
         Assert.Empty(unknown["members"]!.AsArray());
+
+        var missingPaths = new[]
+        {
+            $"{url}/{Guid.NewGuid()}", targetUrl + "?version=999",
+            $"{targetUrl}/prechecks/{Guid.NewGuid()}", $"{url}/operations/{Guid.NewGuid()}"
+        };
+        async Task<byte[]> NotFound(string path)
+        {
+            using var response = await host.Send(OperationsRequest(cookies, HttpMethod.Get, path));
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        var missingBodies = new List<byte[]>();
+        foreach (var path in missingPaths)
+            missingBodies.Add(await NotFound(path));
+
+        var conflictingPrecheck = JsonSerializer.SerializeToNode(new
+        {
+            operationId = precheckId, definition, action = "ADOPT", memberIds = new[] { source, added }
+        });
+        using var conflict = await host.Send(OperationsRequest(cookies, HttpMethod.Post, targetUrl + "/prechecks", conflictingPrecheck));
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
 
         await h.Db.WmsRoleScopes.Where(scope => scope.RoleId == 72)
             .ExecuteUpdateAsync(set => set.SetProperty(scope => scope.AreaCd, "ONLY-ONE"));
@@ -116,6 +139,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(hiddenVersion.StatusCode, nonexistentVersion.StatusCode);
         Assert.Equal(absent, await hiddenVersion.Content.ReadAsByteArrayAsync());
         Assert.Equal(absent, await nonexistentVersion.Content.ReadAsByteArrayAsync());
+        foreach (var body in missingBodies)
+            Assert.Equal(absent, body);
+        foreach (var path in missingPaths.Concat(new[] { targetUrl, $"{targetUrl}/prechecks/{precheckId}", $"{targetUrl}/prechecks/{unknownId}" }))
+            Assert.Equal(absent, await NotFound(path));
+        using var hiddenConflict = await host.Send(OperationsRequest(cookies, HttpMethod.Post, targetUrl + "/prechecks", conflictingPrecheck));
+        Assert.Equal(HttpStatusCode.NotFound, hiddenConflict.StatusCode);
+        Assert.Equal(absent, await hiddenConflict.Content.ReadAsByteArrayAsync());
 
         await RevokeTransferAction(h, "wms-location", "query");
         cookies = await Login(host, h);

@@ -193,6 +193,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("UNKNOWN", result.State);
         Assert.Empty(result.Members);
         Assert.True(hooks.Observed > 0);
+
+        var otherSource = Guid.NewGuid();
+        var otherTarget = Guid.NewGuid();
+        var otherMappings = new[] { Planned(otherSource, "OTHER-DIRECTORY") };
+        var other = await service.PublishAsync(setup.Warehouse, otherTarget,
+            new(Guid.NewGuid(), null, [otherSource], otherMappings));
+        Assert.Equal(definition.Definition.Version, other.Definition.Version);
+        var wrongTarget = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => service.PublishAsync(
+            setup.Warehouse, otherTarget, new(Guid.NewGuid(), definition.Definition, [otherSource], otherMappings)));
+        Assert.Equal((400, "SPACE_TARGET_INPUT_INVALID"), (wrongTarget.Status, wrongTarget.Message));
+        Assert.Equal(other.Definition, (await service.ReadAsync(setup.Warehouse, otherTarget)).Definition);
     }
 
     [CurrentPermissionPostgresFact]
@@ -221,6 +232,176 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new(Guid.NewGuid(), definition.Definition, "ADOPT", [source]));
         Assert.Equal("READY", evidence.State);
         Assert.Equal(legacy.location, Assert.Single(evidence.Members).OperationalLocationId);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceTargetDefinition_shared_initializer_locks_each_root_once_and_reacquires_after_savepoint_rollback()
+    {
+        var hook = new StartWriteHook();
+        await using var h = await Seed(hook);
+        var setup = await LocationDraftSetup(h);
+        var sources = await TargetSources(h, setup.Warehouse, 2);
+        var target = Guid.NewGuid();
+        var service = SpaceTargets(h);
+        var initialized = await LocationDrafts(h).CreateAsync(setup.Warehouse, setup.Command);
+        var before = await LocationDrafts(h).ReadAsync(setup.Warehouse, initialized.LocationId);
+        var reused = new SpaceTargetMappingV1(sources[0], sources[0], "REUSE_EXISTING", initialized.LocationId, null);
+        var definition = await service.PublishAsync(setup.Warehouse, target,
+            new(Guid.NewGuid(), null, sources, [reused, Planned(sources[1], "SIMULATED-ROOT-CREATE")]));
+        var cut = await service.CheckAsync(setup.Warehouse, target, new(Guid.NewGuid(), definition.Definition, "ADOPT", sources));
+        Assert.Equal("READY", cut.State);
+        var oldMember = Assert.Single(cut.Members.Where(member => member.Mode == "REUSE_EXISTING"));
+        var newMember = Assert.Single(cut.Members.Where(member => member.Mode == "CREATE"));
+        Assert.Equal(before.Etag, oldMember.OperationalPredecessor!.LocationEtag);
+        Assert.Equal(LocationDraftOwnerV1.Capability, newMember.InitializationCapability);
+
+        var evidenceLocks = 0;
+        var targetReceipts = 0;
+        var siteModes = new List<string>();
+        var hierarchyModes = new List<string>();
+        hook.Before = command =>
+        {
+            var sql = command.CommandText;
+            if (sql.Contains("LOCK TABLE public.\"Space_Floor\"", StringComparison.Ordinal)) evidenceLocks++;
+            const string site = "LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN ";
+            if (sql.StartsWith(site, StringComparison.Ordinal)) siteModes.Add(sql[site.Length..].Trim());
+            const string hierarchy = "LOCK TABLE cp6_location_hierarchy_v1.heads,cp6_location_hierarchy_v1.versions IN ";
+            if (sql.StartsWith(hierarchy, StringComparison.Ordinal)) hierarchyModes.Add(sql[hierarchy.Length..].Trim());
+            if (sql.Contains("pg_catalog.set_config", StringComparison.Ordinal)
+                && command.Parameters.Cast<DbParameter>().Any(value => Equals(value.Value, "cp6.wms_space_target_v1_tenant")))
+                targetReceipts++;
+            return Task.CompletedTask;
+        };
+        var beforeRollback = (Site: 0, Hierarchy: 0);
+        try
+        {
+            await LocationDraftAuthority(h).ExecuteAsync(OperationsOwnerV1.Location, "query", true, async (access, ct) =>
+            {
+                var transaction = h.Db.Database.CurrentTransaction!;
+                Task<ILocationAdoptionDecisionsV1> Pin() =>
+                    service.PinAdoptionOwnedAsync(access, setup.Warehouse, target, cut.OperationId, cut.CutDigest!, ct);
+                await transaction.CreateSavepointAsync("wms_roots", ct);
+                var discarded = await Pin();
+                await Pin();
+                Assert.Equal((1, 1), (evidenceLocks, targetReceipts));
+                beforeRollback = (siteModes.Count, hierarchyModes.Count);
+                await transaction.RollbackToSavepointAsync("wms_roots", ct);
+                Assert.Null(await discarded.ReadOwnedAsync(access, oldMember.MappingDecision!, true, ct));
+                await transaction.ReleaseSavepointAsync("wms_roots", ct);
+
+                var plan = await Pin();
+                var oldRef = oldMember.MappingDecision!;
+                var newRef = newMember.MappingDecision!;
+                var oldResult = await LocationDrafts(h).EnlistSpaceAsync(access, oldRef.Id, oldRef, plan, ct);
+                var newResult = await LocationDrafts(h).EnlistSpaceAsync(access, newRef.Id, newRef, plan, ct);
+                Assert.Equal("REUSED_EXISTING", oldResult.Effect);
+                Assert.Equal("CREATED_QUARANTINED_DRAFT", newResult.Effect);
+                Assert.Equal((2, 2), (evidenceLocks, targetReceipts));
+                return newResult;
+            });
+        }
+        finally
+        {
+            hook.Before = null;
+        }
+
+        var after = await LocationDrafts(h).ReadAsync(setup.Warehouse, initialized.LocationId);
+        var created = await LocationDrafts(h).ReadAsync(setup.Warehouse, newMember.OperationalLocationId);
+        Assert.Equal(before.Etag, after.Etag);
+        Assert.Equal(before.BusinessRevision, after.BusinessRevision);
+        Assert.Equal(before.ControlRevision, after.ControlRevision);
+        Assert.Equal("SPACE_ADOPTION", created.InitializationProvenance);
+        Assert.Equal("QUARANTINED", created.InitializationState);
+        var afterRollback = (Site: siteModes.Count - beforeRollback.Site, Hierarchy: hierarchyModes.Count - beforeRollback.Hierarchy);
+        var counts = $"保存点内锁定两次：Site={beforeRollback.Site}，层级={beforeRollback.Hierarchy}。"
+            + $"回滚后锁定并执行 REUSE、CREATE 到提交：Site={afterRollback.Site}，层级={afterRollback.Hierarchy}。"
+            + $"Site 模式：{string.Join(", ", siteModes)}。层级模式：{string.Join(", ", hierarchyModes)}。";
+        output.WriteLine(counts);
+        Assert.True(beforeRollback == (1, 1) && afterRollback == (1, 1), counts);
+        Assert.All(siteModes, mode => Assert.Equal("SHARE MODE", mode));
+        Assert.All(hierarchyModes, mode => Assert.Equal("SHARE ROW EXCLUSIVE MODE", mode));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceTargetDefinition_committed_cut_excludes_same_transaction_definition_and_precheck()
+    {
+        await using var h = await Seed();
+        var setup = await LocationDraftSetup(h);
+        var source = Assert.Single(await TargetSources(h, setup.Warehouse));
+        var target = Guid.NewGuid();
+        var service = SpaceTargets(h);
+        var definition = await service.PublishAsync(setup.Warehouse, target,
+            new(Guid.NewGuid(), null, [source], [Planned(source, "SIMULATED-COMMITTED-CUT")]));
+        var cut = await service.CheckAsync(setup.Warehouse, target,
+            new(Guid.NewGuid(), definition.Definition, "ADOPT", [source]));
+        Assert.Equal("READY", cut.State);
+        var stagedOperation = Guid.NewGuid();
+        var authority = LocationDraftAuthority(h);
+
+        var rolledBack = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => authority.ExecuteAsync<object?>(
+            OperationsOwnerV1.Location, "query", true, async (access, ct) =>
+            {
+                var store = new SpaceTargetDefinitionStoreV1(h.Db);
+                var staged = await store.Append(Guid.NewGuid(), 2,
+                    new(setup.Warehouse, definition.Site, target, definition.Definition, [source], definition.Mappings), ct);
+                await store.Store(cut with { OperationId = stagedOperation, Definition = staged.Definition }, ct);
+                Assert.Equal(definition.Definition, (await store.Definition(target, null, ct))!.Definition);
+                Assert.Null(await store.Precheck(stagedOperation, null, ct));
+
+                await using var observer = new NpgsqlConnection(h.Db.Database.GetConnectionString());
+                await observer.OpenAsync(ct);
+                await using var observed = new NpgsqlCommand("""
+                    SELECT count(*) FROM cp6_wms_space_target_v1.definitions
+                    WHERE tenant_id=@tenant AND target_id=@target AND revision=2
+                    """, observer);
+                observed.Parameters.AddWithValue("tenant", h.Tenant);
+                observed.Parameters.AddWithValue("target", target);
+                Assert.Equal(0L, Assert.IsType<long>(await observed.ExecuteScalarAsync(ct)));
+
+                var hidden = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                    service.PinAdoptionOwnedAsync(access, setup.Warehouse, target, stagedOperation, cut.CutDigest!, ct));
+                Assert.Equal(404, hidden.Status);
+                throw new OrderPriceCorrectionException("SIMULATED_OUTER_ROLLBACK", 409);
+            }));
+        Assert.Equal("SIMULATED_OUTER_ROLLBACK", rolledBack.Message);
+        Assert.Equal("READY", (await service.CurrentPrecheckAsync(setup.Warehouse, target, cut.OperationId)).State);
+
+        var added = Guid.NewGuid();
+        var next = await service.PublishAsync(setup.Warehouse, target,
+            new(Guid.NewGuid(), definition.Definition, [source, added], [Planned(source, "SIMULATED-COMMITTED-CUT")]));
+        Assert.Equal(definition.Definition, next.Predecessor);
+        var former = await service.CurrentPrecheckAsync(setup.Warehouse, target, cut.OperationId);
+        Assert.Equal("STALE", former.State);
+        Assert.Equal(cut.CutDigest, former.CutDigest);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task LocationDraft_manual_creation_keeps_site_and_hierarchy_lock_requests()
+    {
+        var hook = new StartWriteHook();
+        await using var h = await Seed(hook);
+        var setup = await LocationDraftSetup(h);
+        var siteLocks = 0;
+        var hierarchyModes = new List<string>();
+        hook.Before = command =>
+        {
+            var sql = command.CommandText;
+            if (sql.Contains("LOCK TABLE public.\"Space_Site\"", StringComparison.Ordinal)) siteLocks++;
+            const string hierarchy = "LOCK TABLE cp6_location_hierarchy_v1.heads,cp6_location_hierarchy_v1.versions IN ";
+            if (sql.StartsWith(hierarchy, StringComparison.Ordinal)) hierarchyModes.Add(sql[hierarchy.Length..].Trim());
+            return Task.CompletedTask;
+        };
+        try
+        {
+            await LocationDrafts(h).CreateAsync(setup.Warehouse, setup.Command);
+        }
+        finally
+        {
+            hook.Before = null;
+        }
+        output.WriteLine($"旧手工路径 Site={siteLocks}，层级模式：{string.Join(", ", hierarchyModes)}。");
+        Assert.Equal(4, siteLocks);
+        Assert.Equal(new[] { "SHARE ROW EXCLUSIVE MODE", "SHARE MODE" }, hierarchyModes);
     }
 
     [CurrentPermissionPostgresFact]

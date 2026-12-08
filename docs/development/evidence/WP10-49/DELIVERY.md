@@ -148,3 +148,83 @@ STOP 前检提供完整目标上的源 S 原始状态和原版、B 的确切前�
 | F3 | SpaceTargetDefinitionPostgreSqlTests.cs:227。整组父子目标先提交候选父，再于第二个真实初始化入口注入拒绝，核对外层回滚零孤儿，随后同前检完成原整组。 |
 | G1 | [直接下游表](#原验收对应与剩余出口) 覆盖任务定义十条依赖边。运行目录 DEPENDENCY-EDGES.tsv 保存逐条定义摘录。 |
 | G2 | SpaceTargetDefinitionPostgreSqlTests.cs:64、117、227。真实库位参加者分别消费 REUSE、CREATE 与整组前检。真实 Program 和库位目录组件采用 WMS Owner 的接口。 |
+
+## R1 同事务同根锁复用
+
+从 `080e2433` 接续 `codex/wp10-49`，合入经远端核实的 `main@5d39099c`。合并带入 8 个主线文档和台账文件，冲突为 0。R1 的范围是正式 Target 采用时 Site 与库位层级的锁请求。原范围、验收及实际下游出口见[原验收对应与剩余出口](#原验收对应与剩余出口)。
+
+正式计划在现有 Owner 锁序内取锁。先在读取 Site 原件时取得 `SHARE`，再在含 CREATE 的采用前检进入层级围栏时直接取得 `SHARE ROW EXCLUSIVE`。两个登记均写在已成功取锁之后，采用主线 `FiscalPeriodWriteGateV1` 与 `OrderSourceFacts.LockNative` 的 `pg_catalog.set_config(..., true)`。PostgreSQL 在保存点回滚时同步撤销之后取得的锁与登记。后续读取、初始化、提交重核仍验证 Site、层级原件和业务版本。
+
+| 共用文件 | 改动必要性与旧调用方证据 |
+| --- | --- |
+| `PhysicalSiteIdentityReaderV1.cs` | 统一原件表的锁 SQL。正式采用显式启用事务局部登记，其余调用沿用 `EngineeringBaselineSourceFenceV1.Lock`。原 Site 租户、授权、触发器及原件摘要检查继续执行。 |
+| `LocationHierarchyStoreV1.cs` | 增加正式采用专用的层级写锁入口。原 `Fence` 保留读写模式及 `ready()` 检查。 |
+| `LocationDraftOwnerV1.cs`、`LocationDraftOwnerV1.Space.cs` | 正式 `MappingOwner` 共享初始化与提交重核沿用同一登记。手工创建、查询及旧 SPACE 决定继续调用原围栏。`LocationDraft_manual_creation_keeps_site_and_hierarchy_lock_requests` 验证旧锁模式。`LocationDraft_real_program_HTTP_closed_DTO_required_parent_level_and_durable_result`、仓库与库位回归、旧消费栅栏及首轮 `LEGACY-CONTRACT-COMPARISON.tsv` 验证旧请求、状态码和错误语义。 |
+| `SpaceTargetDefinitionService.cs`、`SpaceTargetDefinitionService.Evidence.cs` | 在外层正式采用和效果读入口启用锁登记。普通目录、查询前检、STOP 继续沿用原路径。cut、已提交事实、当前前驱、完整成员与读门继续走原判定。 |
+
+`20261207100000_WmsSpaceTargetDefinitionsV1`、`IdentityDirectoryCoreCatalogV1.json` 及前端路径相对 `080e2433` 内容相同。迁移、前端用例沿用独立复核原件，Core 目录因合并主线在 R1 单独复跑。生产采用与真实库迁移见原剩余出口。
+
+| H3 阶段 | 红态 Site／层级 | 绿态 Site／层级 |
+| --- | --- | --- |
+| 保存点内连续锁定同一计划两次 | 4／2 | 1／1 |
+| 回滚后锁定计划，再依次 REUSE、CREATE 至提交 | 9／3 | 1／1 |
+
+红态层级在回滚重取后依次请求 `SHARE`、`SHARE ROW EXCLUSIVE`、`SHARE`。绿态在两个阶段分别只请求一次 `SHARE ROW EXCLUSIVE`，两个阶段的 Site 请求均为 `SHARE`。回滚使旧计划引用失效，重新锁定后 REUSE 保留原 ETag、业务版和控制版，CREATE 仍由原初始化参加者写为 `QUARANTINED`。
+
+隔离 PostgreSQL 的 SQL 计数、用例结果、方法预检与逐组 TRX 哈希保存在返工运行目录。 [锁计数](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/review/probe-results.json>) · [红态 TRX](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/red/tests.trx>) · [目标组绿态 TRX](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/final-space-target/tests.trx>)
+
+### R1 定向验证
+
+红态在合并后的原实现上运行，1 项按预期因重复取锁失败。候选每组先按已审核清单执行 `--list-tests`，定向五组各跑一次，227 通过、0 失败、0 跳过。定向完成时间为 `2026-12-08T01:43:00Z`，受测源码树为 `ed7a979f131c819d8e7b0908a2cbc0b4c6b22082`。PDB 中六个产品源码文件及两个测试文件的 SHA-256 与工作区逐项一致。
+
+| 组 | 通过／失败／跳过 | TRX SHA-256 |
+| --- | --- | --- |
+| 红态 H3 | 0／1／0 | `c94e6b8f29608f064201cfc3c7daf926201d99b25b03aae4b04f5ecf99810841` |
+| Target 定义、前检与真实 HTTP | 11／0／0 | `f8cf421685031b7a8d878e34588fdabfe3ca5a89403d14f8913d9ea78779301f` |
+| 仓库与库位主数据、初始化及 WmsBin 重试栅栏 | 90／0／0 | `b677139352b14511be56184ccee1676e364aa1ac85e28fde2442d903f7807b17` |
+| IdentityDirectory Core 审查目录 | 5／0／0 | `a358f903280eec6657e5498d6a2324669eab4cf814e60c3d967f1644784475ed` |
+| 权限反射 | 32／0／0 | `2a5e65f203aea0ef5cf80f521c973a0f51e95ea7dbc496311cb47f2d12901fd0` |
+| 权限种子 | 89／0／0 | `e26bcfe730f236900e1401560a515847066795f8e0eb66eadeeb52d9c4d59e41` |
+
+旧手工创建路径实测 Site 4 次，层级依次为 `SHARE ROW EXCLUSIVE`、`SHARE`。隔离 PostgreSQL 使用 55471，固定 HTTP 宿主使用 55474、55475，业务端口越界为 0。VSTest 控制端口单独登记。编译禁用构建服务器，测试脚本显式设置 `DOTNET_ROOT`。 [逐组原件](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/TRX-SHA256.tsv>) · [旧路径 SQL 计数](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/review/legacy-locks.json>)
+
+独立复核的迁移组为 23 个断言通过、0 失败，夹具关闭等待超时，进程退出码 1，PostgreSQL 后续正常关闭。独立复核前端为 54 项通过，`vue-tsc` 退出码 0。本轮按源码和迁移目录的内容一致性复用这些证据。动态 HTTP 宿主和浏览器场景未跑，原因是席位并行。 [独立复核原件](<D:/CP6-test-artifacts/WP10-49/coord-verify-20261207T120519Z/RECEIPT.md>)
+
+静态复核以核实的 `origin/main` 为基线。R1 的八个源文件逐段审查，原候选另外十二个产品与验证路径内容一致，本报告追加 R1 小节。工作流两侧静态检查无触发风险变化。收尾时 DEV-2 登记 `CP6:WP10-49`，固定端口监听为 0，外置编译输出及 PG 数据目录已删除，TRX 保留供总控复核。 [源码复核](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/review/diff-review.json>) · [工作流检查](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/review/workflow-final.json>) · [清理结果](<D:/CP6-test-artifacts/WP10-49/rework-r1-20261208T012343Z/cleanup.json>)
+
+### R1 自查表
+
+| 条目 | 证据或适用性 |
+| --- | --- |
+| A1 | `SpaceTargetDefinitionHttpPostgreSqlTests.cs:29`。真实 HTTP 用例比较不存在、零范围、跨租户和动作撤权的 404 正文字节。独立复核 `CoordProbes.cs:53` 另验证部分可读真锚。 |
+| A2 | `SpaceTargetDefinitionHttpPostgreSqlTests.cs:107`。有权时的未命中与范围收窄后的原键、前检及冲突响应逐字节相同。`SpaceTargetDefinitionService.cs:232` 在读 journal 前执行范围门。 |
+| A3 | `SpaceTargetDefinitionService.cs:270`。原 `RequireMaster`、`HasWholeLocationReadRange` 和 Site 权限检查仍为共用入口。真实 HTTP 范围和撤权行为见 A1。 |
+| A4 | `OwnerPermissionRoutes.cs:192`。原登记以 HTTP 动词和路由模板定位，R1 权限反射复验。 |
+| B1 | `LocationDraftOwnerV1.cs:79`、`:147` 和 `LocationDraftOwnerV1.Space.cs:60`。手工创建与旧 SPACE 保留老入口和围栏，正式 Mapping 显式启用。手工锁计数、仓库／库位及消费栅栏复验。 |
+| B2 | `LocationDraftPostgreSqlTests.cs:200` 的真实 Program 封闭 DTO 回归。首轮 `LEGACY-CONTRACT-COMPARISON.tsv:2` 与 `:3` 对照同请求 400，草稿正文比较去除传输 `traceId`，旧改名正文逐字节一致。 |
+| B3 | N/A。旧库位调用的锁、权限、错误和状态路径按 B1、B2 验证。 |
+| C1 | `SpaceTargetDefinitionService.cs:372` 按 `Guid` 值排序与去重，候选完整性用例复跑。前端大小写匹配沿用 `LocationListView.spaceTargets.spec.ts:41`。 |
+| C2 | `WarehouseController.SpaceTargets.cs:8` 仍使用原 GUID 路由约束和封闭 DTO，原请求合同见 B2。 |
+| C3 | `SpaceTargetDefinitionHttpPostgreSqlTests.cs:13` 以大写 D 形仓库 UUID 调用真实目录。 |
+| D1 | `20261207100000_WmsSpaceTargetDefinitionsV1.cs:48`。独立复核迁移 TRX 的 `SpaceTargetDefinition_forward_migration_preserves_originals_and_derives_only_direct_group_access` 核对原 ACL 直授与 schema USAGE。 |
+| D2 | `SpaceTargetDefinitionMigrationPostgreSqlTests.cs:28`，独立复核迁移 TRX 验证仅可读原仓库主数据的角色无两张新原件表直授。 |
+| D3 | 同迁移用例 `:44`、`:66`，验证 PUBLIC、纯成员、组内读写和撤组后失权。 |
+| D4 | 同迁移用例 `:11`，前滚前后原 journal、仓库和源位摘要相等。迁移 blob 与独立复核候选一致。 |
+| E1 | N/A。目录页为只读查询，原键由 Owner API 管理。 |
+| E2 | N/A。目录页没有可重试的写请求，API 原键恢复见 F2。 |
+| E3 | `SpaceTargetCatalogue.vue:72`、`:100`。原 `LocationListView.spaceTargets.spec.ts:59` 验证切换身份丢弃迟到结果，沿用独立复核 Vitest 原件。 |
+| E4 | N/A。目录页没有草稿，既有草稿页仍由原组件负责。 |
+| E5 | N/A。目录页没有业务决定拒绝流程，原只读错误提示见 `SpaceTargetCatalogue.vue`。 |
+| E6 | N/A。目录页没有可提交意图或回执匹配。原组件缺身份字段与迟到响应的验证同 E3。 |
+| F1 | `SpaceTargetDefinitionPostgreSqlTests.cs:238`、`:408`。外层提交、保存点重取、第二成员失败回滚以及零孤儿由 PostgreSQL 用例验证。 |
+| F2 | `SpaceTargetDefinitionPostgreSqlTests.cs:469`。`SpaceTargetDefinition_replays_same_original_after_40001_and_lost_commit_response` 注入序列化失败和 COMMIT 回包丢失，按原键取回唯一原件。 |
+| F3 | `SpaceTargetDefinitionPostgreSqlTests.cs:408`。`SpaceTargetDefinition_pins_ordered_complete_plan_for_one_outer_commit_and_rolls_back_second_member_failure` 覆盖第二成员拒绝、全组回滚、同计划恢复。 |
+| G1 | [直接下游表](#原验收对应与剩余出口)与 `DEPENDENCY-EDGES.tsv:2` 至 `:11` 对应任务定义十条直接依赖。 |
+| G2 | `SpaceTargetDefinitionPostgreSqlTests.cs:238`。真实 `LocationDraftOwnerV1` 在同一事务采用 REUSE 和 CREATE。正式整组消费者和环境接续归各自依赖。 |
+| H1 | `SpaceTargetDefinition_committed_cut_excludes_same_transaction_definition_and_precheck`。在同事务暂存定义和 precheck，当前版本与锁定入口拒绝自写事实，第二连接看不到暂存定义。后续独立提交的新版本使原 cut 变为 STALE 且保留摘要。 |
+| H2 | `SpaceTargetDefinition_HTTP_pins_full_roster_and_hides_originals_from_partial_scope`。有权时的缺目标、缺版本、缺前检及缺原键与不可读响应比较状态和正文。范围收窄后 STALE、UNKNOWN 与原键冲突分支均为同体 404。 |
+| H3 | `SpaceTargetDefinition_shared_initializer_locks_each_root_once_and_reacquires_after_savepoint_rollback`。红绿锁计数、模式以及保存点回滚后旧计划失效证据见本节运行原件。 |
+| H4 | `SpaceTargetDefinition_catalogue_works_without_any_source_publication_or_current_pointer`。A、B 拥有相同版本号。使用 A 的版本原件写 B 返回 `400 SPACE_TARGET_INPUT_INVALID`，随后读 B 确认原版。 |
+| H5 | N/A。本卡提供固定 Mapping 决定和 cut，后版入站、缺口与补链由 WP10-50、WP13-08 采用。 |
+| H6 | N/A。本卡没有跨桶转移或计量账。`SpaceTargetDefinition_rejects_subsets_and_ambiguous_mapping_without_creating_effects` 仍覆盖同一成员的歧义匹配返回 UNKNOWN 和零作业效果。 |
+| H7 | N/A。R1 为 CODE 卡，实际锁序、采用及回滚由 H3 的 PostgreSQL 探针验证。 |
