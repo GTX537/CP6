@@ -11,11 +11,33 @@ namespace CP6.Core.Services.Wms;
 internal sealed class LocationHierarchyStoreV1(CP6Context db)
 {
     internal const string Owner="Main.Wms.LocationHierarchy.v1",Contract="LOCATION-HIERARCHY/1";
+    private const string HierarchyTables = "LOCK TABLE cp6_location_hierarchy_v1.heads,cp6_location_hierarchy_v1.versions";
     internal static OrderPriceCorrectionException Error(string code,int status=422)=>new(code,status);
     internal async Task Fence(bool write,CancellationToken ct)
     {
-        await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_location_hierarchy_v1.heads,cp6_location_hierarchy_v1.versions"+
+        await db.Database.ExecuteSqlRawAsync(HierarchyTables+
             (write?" IN SHARE ROW EXCLUSIVE MODE":" IN SHARE MODE"),ct);
+        await RequireReady(ct);
+    }
+
+    internal async Task FenceForTargetAdoption(CancellationToken ct)
+    {
+        // CREATE 会推进层级版。前检直接取得写入所需模式，保存点回滚同时撤销锁与登记。
+        var held = await db.Database.SqlQueryRaw<bool>("""
+            SELECT coalesce(pg_catalog.current_setting('cp6.wms_space_target_v1_hierarchy_write', true), '') = 'held' AS "Value"
+            """).SingleAsync(ct);
+        if (!held)
+        {
+            await db.Database.ExecuteSqlRawAsync(HierarchyTables + " IN SHARE ROW EXCLUSIVE MODE", ct);
+            await db.Database.ExecuteSqlRawAsync("""
+                SELECT pg_catalog.set_config('cp6.wms_space_target_v1_hierarchy_write', 'held', true)
+                """, ct);
+        }
+        await RequireReady(ct);
+    }
+
+    private async Task RequireReady(CancellationToken ct)
+    {
         if(!await db.Database.SqlQueryRaw<bool>("SELECT cp6_location_hierarchy_v1.ready() AS \"Value\"").SingleAsync(ct))
             throw Error("HIERARCHY_STORE_UNAVAILABLE",503);
     }

@@ -830,6 +830,7 @@ builder.Services.AddOptions<CP6.Core.Services.Wms.RmaApplicationOptionsV1>().Bin
     .Validate(x => x.IsValid(), "RmaApplication warehouse/site coordinates must be unique and nonempty.").ValidateOnStart();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationHierarchyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationDraftOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.SpaceTargetDefinitionService>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationControlOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationRuleOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationRuleReferencesOwnerV1>();

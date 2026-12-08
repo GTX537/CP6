@@ -1838,6 +1838,8 @@
     {"name":"warehouse_draft_no_truncate","type":34,"table":"warehouses","schema":"cp6_warehouse_draft_v1","enabled":"O","argumentsHex":"","functionName":"protect","argumentCount":0,"functionSchema":"cp6_warehouse_draft_v1","definitionSha256":"2caf85cd56db75900accb5af733d18a226d9933388beea8ec24eae0ac50bb1c0","functionArguments":""},
     {"name":"warehouse_draft_original","type":5,"table":"warehouses","schema":"cp6_warehouse_draft_v1","enabled":"O","argumentsHex":"","functionName":"original","argumentCount":0,"functionSchema":"cp6_warehouse_draft_v1","definitionSha256":"fe2306a8de702677f7f9213f14a1b56bac02cc70232b383e8a5af94529975bd6","functionArguments":""},
     {"name":"warehouse_draft_protect","type":27,"table":"warehouses","schema":"cp6_warehouse_draft_v1","enabled":"O","argumentsHex":"","functionName":"protect","argumentCount":0,"functionSchema":"cp6_warehouse_draft_v1","definitionSha256":"7b21d7bde0b4d2029daa1aaf6f1edbad3532c8f4e5f3f0661ca4a3c3137b06d5","functionArguments":""},
+    {"name":"definitions_immutable","type":58,"table":"definitions","schema":"cp6_wms_space_target_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"71007050209507baedb247f4a562237f1a6d58ddb250fefb2b4a337b8581168d","functionArguments":""},
+    {"name":"prechecks_immutable","type":58,"table":"prechecks","schema":"cp6_wms_space_target_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"90ca20e44e03b9a4d0da82a0745822c6858e73f2816caefd35ad85e2db7cfe97","functionArguments":""},
     {"name":"authority_gate","type":62,"table":"recalculation_previews","schema":"cp6_work_calendar_v1","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"38c4d07eaa1f3df00b0c248e58ee0f24a929fe3121b413369dc0969a44b4215f","functionArguments":""},
     {"name":"immutable","type":58,"table":"recalculation_previews","schema":"cp6_work_calendar_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"9e3ad7c51db7b750f94030ea25c9a5f9cc1cc1ca0c119b6897228a89d5f56708","functionArguments":""},
     {"name":"authority_gate","type":62,"table":"recalculations","schema":"cp6_work_calendar_v1","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"d938f0e5f310c6d92b4f7747859cd1836f32ce5410ceaf45da0ce09f0b9a6160","functionArguments":""},
@@ -3494,6 +3496,7 @@
     "20261207020000_SalesOrderDraftV1",
     "20261207030000_GlApprovalV1",
     "20261207071000_CreditExposureDirectoryV1",
+    "20261207100000_WmsSpaceTargetDefinitionsV1",
     "20261207120000_StockCommittedExecutionsV1"
   ]
 }

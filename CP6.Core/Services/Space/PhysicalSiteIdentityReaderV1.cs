@@ -13,11 +13,14 @@ namespace CP6.Core.Services.Space;
 // Read-only witness of the original physical Space Site. No second Site or legal-entity master.
 internal static class PhysicalSiteIdentityReaderV1
 {
+    private const string ShareLock = "LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN SHARE MODE";
+
     internal static async Task<EngineeringSiteChoiceV1> ReadOwnedAsync(CP6Context db, OperationsAccessV1 access, Guid id, CancellationToken ct,
-        long? revision = null)
+        long? revision = null, bool forWmsTargetAdoption = false)
     {
         access.RequirePhysicalSiteSourceAccess(db);
-        await EngineeringBaselineSourceFenceV1.Lock(db, "site", "LOCK TABLE public.\"Space_Site\",cp6_physical_site_identity_v1.heads,cp6_physical_site_identity_v1.versions IN SHARE MODE", ct);
+        if (forWmsTargetAdoption) await HoldForWmsTargetAdoption(db, ct);
+        else await EngineeringBaselineSourceFenceV1.Lock(db, "site", ShareLock, ct);
         if (!await db.Database.SqlQueryRaw<bool>("""
             SELECT count(*)=2 AS "Value" FROM pg_catalog.pg_trigger WHERE tgrelid='public."Space_Site"'::regclass
             AND tgname IN ('physical_site_identity_capture','physical_site_identity_no_truncate')
@@ -45,6 +48,20 @@ internal static class PhysicalSiteIdentityReaderV1
             value.GetProperty("siteCode").GetString()!, value.GetProperty("siteName").GetString()!,
             value.GetProperty("enabled").GetBoolean() && !value.GetProperty("isDeleted").GetBoolean());
     }
+
+    private static async Task HoldForWmsTargetAdoption(CP6Context db, CancellationToken ct)
+    {
+        // 锁覆盖三张原件表。只登记已取得的表锁，保存点回滚同时撤销锁与登记。
+        var held = await db.Database.SqlQueryRaw<bool>("""
+            SELECT coalesce(pg_catalog.current_setting('cp6.wms_space_target_v1_site_share', true), '') = 'held' AS "Value"
+            """).SingleAsync(ct);
+        if (held) return;
+        await db.Database.ExecuteSqlRawAsync(ShareLock, ct);
+        await db.Database.ExecuteSqlRawAsync("""
+            SELECT pg_catalog.set_config('cp6.wms_space_target_v1_site_share', 'held', true)
+            """, ct);
+    }
+
     private sealed class Row
     {
         public long Revision { get; init; }
