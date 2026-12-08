@@ -1,6 +1,21 @@
 <template>
   <div class="wms-inbound-receipt">
     <el-alert v-if="intent.error.value" :title="intent.error.value" type="warning" :closable="false" />
+    <el-card v-permission="'wms-inbound-receipt:query'" shadow="never" class="original-receipt">
+      <el-form size="small" @submit.prevent="readOriginal">
+        <el-form-item :label="readText('requestKey')">
+          <el-input v-model="originalKey" maxlength="36" clearable>
+            <template #append>
+              <el-button native-type="submit" :loading="originalBusy" :disabled="!inboundRequestKey(originalKey)">
+                {{ readText('query') }}
+              </el-button>
+            </template>
+          </el-input>
+        </el-form-item>
+      </el-form>
+      <el-alert v-if="originalStatus" :title="readText(originalStatus)" :description="originalResult?.receiptNo" type="info" :closable="false" />
+      <el-alert v-if="originalError" :title="readText(originalError)" type="warning" :closable="false" />
+    </el-card>
     <el-card shadow="never">
       <template #header><span style="font-weight: 600">{{ t('wms.receipt.title') }}（{{ mode === 'direct' ? t('wms.receipt.modeDirect') : t('wms.receipt.modeRef') }}）</span></template>
 
@@ -108,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, computed, watch } from 'vue'
+import { reactive, computed, ref, watch } from 'vue'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -116,10 +131,86 @@ import { useI18n } from 'vue-i18n'
 import { inboundReceiptApi } from '@/api/wms/inboundReceipt'
 import { inboundOrderApi } from '@/api/wms/inboundOrder'
 import type { InboundReceipt, InboundReceiptDetail } from '@/types/wms/wms'
+import { inboundRequestKey, matchInboundOriginal, type InboundOriginalMatch } from './inboundOriginalResult'
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+const { t: readText } = useI18n({
+  useScope: 'local',
+  messages: {
+    'zh-CN': {
+      requestKey: '原收货请求键', query: '查询原结果', DRAFT: '原请求已登记', FENCED: '来源尚未准入',
+      UNKNOWN: '结果未知，请继续用原请求键查询', READY: '原请求已准备', POSTED: '原请求已过账',
+      REJECTED: '原请求已拒绝', SEALED_NO_EFFECT: '原请求已关闭，未产生库存效果',
+      IN_ORIGINAL_NOT_FOUND: '找不到可读取的原收货请求', READ_FAILED: '查询失败，请用原请求键重试',
+    },
+    'zh-TW': {
+      requestKey: '原收貨請求鍵', query: '查詢原結果', DRAFT: '原請求已登記', FENCED: '來源尚未准入',
+      UNKNOWN: '結果未知，請繼續使用原請求鍵查詢', READY: '原請求已準備', POSTED: '原請求已過帳',
+      REJECTED: '原請求已拒絕', SEALED_NO_EFFECT: '原請求已關閉，未產生庫存效果',
+      IN_ORIGINAL_NOT_FOUND: '找不到可讀取的原收貨請求', READ_FAILED: '查詢失敗，請使用原請求鍵重試',
+    },
+    en: {
+      requestKey: 'Original receipt request key', query: 'Check original result', DRAFT: 'Original request registered',
+      FENCED: 'Source admission is pending', UNKNOWN: 'Result unknown. Check again with the original request key.',
+      READY: 'Original request prepared', POSTED: 'Original request posted', REJECTED: 'Original request rejected',
+      SEALED_NO_EFFECT: 'Original request closed without a stock effect',
+      IN_ORIGINAL_NOT_FOUND: 'No readable original receipt request', READ_FAILED: 'Lookup failed. Retry with the original request key.',
+    },
+    ja: {
+      requestKey: '元の入庫要求キー', query: '元の結果を確認', DRAFT: '元の要求は登録済みです', FENCED: '入庫元の承認待ちです',
+      UNKNOWN: '結果が不明です。元の要求キーで再確認してください。', READY: '準備済みです', POSTED: '計上済みです',
+      REJECTED: '元の要求は拒否されました', SEALED_NO_EFFECT: '在庫への反映なしで終了しました',
+      IN_ORIGINAL_NOT_FOUND: '閲覧できる元の入庫要求が見つかりません', READ_FAILED: '確認に失敗しました。元の要求キーで再試行してください。',
+    },
+    ko: {
+      requestKey: '원래 입고 요청 키', query: '원래 결과 조회', DRAFT: '원래 요청 등록 완료', FENCED: '입고 출처 승인 대기',
+      UNKNOWN: '결과를 알 수 없습니다. 원래 요청 키로 다시 조회하세요.', READY: '원래 요청 준비 완료', POSTED: '입고 반영 완료',
+      REJECTED: '원래 요청이 거부되었습니다', SEALED_NO_EFFECT: '재고 변동 없이 종료되었습니다',
+      IN_ORIGINAL_NOT_FOUND: '조회할 수 있는 원래 입고 요청이 없습니다', READ_FAILED: '조회에 실패했습니다. 원래 요청 키로 다시 시도하세요.',
+    },
+  },
+})
+
+const originalKey = ref('')
+const originalResult = ref<InboundOriginalMatch | null>(null)
+const originalStatus = computed(() => originalResult.value?.status ?? null)
+const originalError = ref<'IN_ORIGINAL_NOT_FOUND' | 'READ_FAILED' | null>(null)
+const originalBusy = ref(false)
+let originalSequence = 0
+const originalIntent = useOperationsIntent(() => { originalKey.value = ''; clearOriginal() })
+
+function clearOriginal() {
+  originalSequence++
+  originalResult.value = null
+  originalError.value = null
+  originalBusy.value = false
+}
+
+watch([originalKey, () => route.fullPath], clearOriginal, { flush: 'sync' })
+
+async function readOriginal() {
+  const key = inboundRequestKey(originalKey.value)
+  if (!key) return
+  clearOriginal()
+  const request = ++originalSequence
+  const identity = originalIntent.capture()
+  const current = () => request === originalSequence && inboundRequestKey(originalKey.value) === key && originalIntent.current(identity)
+  originalBusy.value = true
+  try {
+    const result = await inboundReceiptApi.queryOriginal(key)
+    if (!current()) return
+    originalResult.value = matchInboundOriginal(key, result)
+    if (!originalStatus.value) originalError.value = 'READ_FAILED'
+  } catch (error) {
+    if (!current()) return
+    const reason = error as { response?: { data?: { message?: string } } }
+    originalError.value = reason.response?.data?.message === 'IN_ORIGINAL_NOT_FOUND' ? 'IN_ORIGINAL_NOT_FOUND' : 'READ_FAILED'
+  } finally {
+    if (current()) originalBusy.value = false
+  }
+}
 
 
 const initialForm = (): InboundReceipt => ({
@@ -202,6 +293,7 @@ watch(() => route.query.inboundNo, async (no) => {
 
 <style scoped>
 .wms-inbound-receipt { padding: 16px; padding-bottom: 60px; }
+.original-receipt { margin-bottom: 12px; }
 .action-bar { background: var(--cp-card); border-top: 1px solid var(--cp-line-soft); padding: 12px 16px; text-align: right; }
 .action-bar > * { margin-left: 8px; }
 </style>

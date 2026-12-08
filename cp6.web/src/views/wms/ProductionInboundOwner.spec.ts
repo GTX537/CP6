@@ -3,7 +3,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { reactive } from 'vue'
 const mes = vi.hoisted(() => ({ getWorkOrderSummary:vi.fn(),search:vi.fn(),start:vi.fn(),suspend:vi.fn(),resume:vi.fn(),complete:vi.fn(),report:vi.fn() }))
 const plan = vi.hoisted(() => ({ get:vi.fn(),search:vi.fn(),create:vi.fn(),update:vi.fn(),delete:vi.fn(),confirm:vi.fn(),cancel:vi.fn() }))
-const receipt = vi.hoisted(() => ({ confirm:vi.fn(),search:vi.fn() }))
+const receipt = vi.hoisted(() => ({ confirm:vi.fn(),search:vi.fn(),queryOriginal:vi.fn() }))
 const messages = vi.hoisted(() => ({ success:vi.fn(),warning:vi.fn(),error:vi.fn(),confirm:vi.fn() }))
 vi.mock('@/api/mes/mes',()=>({productionResultApi:mes}))
 vi.mock('@/api/wms/inboundOrder',()=>({inboundOrderApi:plan}))
@@ -88,5 +88,29 @@ describe('production and inbound owner intent',()=>{
   await vm.search();expect(vm.rows).toHaveLength(1);mes.search.mockRejectedValueOnce({response:{status:403}});await vm.search();expect(vm.rows).toEqual([])
   view?.unmount();const list=render(5);let done!:(x:unknown)=>void;plan.search.mockImplementationOnce(()=>new Promise(r=>{done=r}))
   const read=list.fetchList({page:1,size:20,filters:{}});changeIdentity();done({data:[document]});expect(await read).toEqual({rows:[],total:0})
+ })
+ it('按原键重查未知结果并丢弃切换键或身份前的响应', async () => {
+  const vm = render(1)
+  const key = 'd1000000-0000-4000-8000-000000001001'
+  const other = 'd1000000-0000-4000-8000-000000001002'
+  vm.originalKey = key
+  receipt.queryOriginal.mockResolvedValueOnce({ requestKey: key, status: 'UNKNOWN' })
+  await vm.readOriginal()
+  expect(vm.originalStatus).toBe('UNKNOWN')
+  let complete!: (value: unknown) => void
+  receipt.queryOriginal.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  const pending = vm.readOriginal()
+  expect(receipt.queryOriginal).toHaveBeenLastCalledWith(key)
+  vm.originalKey = other
+  complete({ requestKey: key, status: 'POSTED' })
+  await pending
+  expect(vm.originalStatus).toBeNull()
+  receipt.queryOriginal.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+  const previousIdentity = vm.readOriginal()
+  changeIdentity()
+  complete({ requestKey: other, status: 'POSTED' })
+  await previousIdentity
+  expect(vm.originalKey).toBe('')
+  expect(vm.originalStatus).toBeNull()
  })
 })
