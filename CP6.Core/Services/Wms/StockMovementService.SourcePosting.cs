@@ -83,6 +83,22 @@ public partial class StockMovementService
             throw StockBirthDisclosureV1.Hidden();
         await RequirePostingEnvironment(plan.Scope.Environment,ct);
         await RequirePlanRead(reader,plan,ct);
+        if (stored.TryGetProperty("claimCorrection",out var savedCorrection))
+        {
+            var correction=savedCorrection.Deserialize<StockClaimCorrectionV1>(RmaFormalStoreV1.Json)!;
+            var admitted=await provider.ReadClaimCorrectionAsync(_db,reader,correction.Locator,false,ct);
+            if (!MatchesClaimCorrection(reader,plan.Scope,admitted,correction))
+                throw StockBirthDisclosureV1.Hidden();
+            var pools=await StockClaimBalanceV1.AffectedPools(_db,correction.Claim,
+                await StockCommittedCutV1.Capture(_db,ct),ct);
+            await StockQuantityControlV1.RequireReadablePools(reader,pools,ct);
+            reader.AtCommit(async token =>
+            {
+                var current=await provider.ReadClaimCorrectionAsync(_db,reader,correction.Locator,false,token);
+                if (!MatchesClaimCorrection(reader,plan.Scope,current,correction)) throw StockBirthDisclosureV1.Hidden();
+                await StockQuantityControlV1.RequireReadablePools(reader,pools,token);
+            });
+        }
         if (response.Status is not ("SEALED_NO_EFFECT" or "REJECTED")) await StockPostingDisclosureV1.Require(_db,reader,response,ct);
         reader.AtCommit(async token=>
         {
@@ -183,6 +199,9 @@ public partial class StockMovementService
         var terminal=new StockPostingOriginalV1(QuantityOwner,id,Digest(response));
         await participant.Enqueue("STOCK_QUANTITY_POSTED",terminal,audit,ct);
         await participant.Record(terminal,ct);
+        if (current.Manifest.PostingKind is "SHIP" or "CONSUME")
+            foreach (var claim in current.Lines.SelectMany(l=>l.Claims).Select(c=>c.ClaimId).Distinct())
+                await StockClaimBalanceV1.RequireConserved(_db,claim,ct);
         await participant.BindCommand(command,terminal,ct);
         await StockPostingDisclosureV1.Require(_db,parent,response,ct);
         access.AtCommit(token=>provider.RequireFinalAsync(_db,access,current,response,token));

@@ -19,6 +19,23 @@ public partial class StockMovementService
         return await StockQuantityControlV1.Read(_db,reader,provider,original,ct) ?? throw StockBirthDisclosureV1.Hidden();
     }
 
+    internal async Task<StockClaimStateV1> ReadClaimStateWithinOwnerAsync(OperationsAccessV1 parent,
+        IStockControlSourceV1 provider, Guid claim, Guid grantCommand, long? expectedRevision, CancellationToken ct)
+    {
+        var grant = await ReadSourceActionWithinOwnerAsync(parent, provider, grantCommand, ct);
+        if (grant.Kind != "CLAIM_CREATE" || grant.Subject != claim) throw StockBirthDisclosureV1.Hidden();
+        var reader = await StockPostingDisclosureV1.StockReader(parent, ct);
+        var cut = await StockCommittedCutV1.Capture(_db, ct);
+        var revision = await StockQuantityControlV1.CurrentRevision(_db, claim, ct, cut);
+        var pools = await StockClaimBalanceV1.AffectedPools(_db, claim, cut, ct);
+        await StockQuantityControlV1.RequireReadablePools(reader, pools, ct);
+        if (revision == 0 || expectedRevision.HasValue && expectedRevision.Value != revision)
+            throw StockBirthDisclosureV1.Hidden();
+        reader.AtCommit(t => StockQuantityControlV1.RequireReadablePools(reader, pools, t));
+        var balance = await StockClaimBalanceV1.Read(_db, claim, cut, ct);
+        return new(claim, revision.ToString(CultureInfo.InvariantCulture), balance is null ? "UNKNOWN" : "COMPLETE", balance);
+    }
+
     internal async Task<StockControlReceiptV1> ApplySourceActionWithinOwnerAsync(OperationsAccessV1 parent,IStockControlSourceV1 provider,
         StockSourceCanonicalV1 locator,StockActionInputV1 request,Guid command,CancellationToken ct)
     {
@@ -27,6 +44,7 @@ public partial class StockMovementService
         var reader=await StockPostingDisclosureV1.StockReader(parent,ct);
         var plan=await provider.ReadAsync(_db,reader,locator,false,ct) ?? throw StockBirthDisclosureV1.Hidden();
         await RequirePostingEnvironment(plan.Environment,ct);
+        await StockQuantityControlV1.RequireReadablePools(reader,plan.Pools.Keys.ToArray(),ct);
         var frozen=StockQuantityControlV1.Cut(_db,reader,plan,request,locator);
         async Task<bool> Visible(StockPostingOriginalV1 o,CancellationToken t)=>await StockQuantityControlV1.Read(_db,reader,provider,o,t)!=null;
         var previous=await StockPostingSourceLedgerV1.Observe(_db,frozen,Visible,ct);
@@ -45,20 +63,37 @@ public partial class StockMovementService
             plan.Subject!=admitted.Subject) throw Error("ACTION_DEFINITION_MISMATCH",409);
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],Visible,ct)).Single();
         if (participant.Original is {} observed)
+        {
+            await StockPostingSourceLedgerV1.RememberCommand(_db,command,observed,Visible,ct);
             return await StockQuantityControlV1.Read(_db,reader,provider,observed,ct) ?? throw StockBirthDisclosureV1.Hidden();
+        }
         if (await StockPostingSourceLedgerV1.Command(_db,command,ct) is {} occupied)
         {
             if (!await Visible(occupied,ct)) throw StockBirthDisclosureV1.Hidden();
             throw Error("COMMAND_BINDING_CONFLICT",409);
         }
-        var bytes=await StockQuantityControlV1.Last(_db,admitted.Subject,ct);
+        // 来源已固定原意图键。暂未观察到库存终态不能成为更换执行键的依据。
+        if (admitted.OriginalCommand!=command)
+            throw Error("STOCK_ORIGINAL_COMMAND_REQUIRED",409);
+        var committed=await StockCommittedCutV1.Capture(_db,ct);
+        var bytes=await StockQuantityControlV1.Last(_db,admitted.Subject,committed,ct);
         var prior=bytes==null ? null : JsonSerializer.Deserialize<StockControlReceiptV1>(bytes,RmaFormalStoreV1.Json);
-        var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct);
-        var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,ct);
+        if (prior==null && request.WriteKind is not ("CLAIM_CREATE" or "HOLD_PLACE"))
+            throw StockBirthDisclosureV1.Hidden();
+        if (prior!=null)
+            await StockQuantityControlV1.RequireReadablePools(reader,prior.Pools.Select(p=>p.PoolId).ToArray(),ct);
+        if (await StockQuantityControlV1.HasStagedAction(_db,admitted.Subject,ct))
+            throw Error("STOCK_ACTION_VERSION_CONFLICT",409);
+        var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct,committed);
+        var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,committed,ct);
         var deltas=new Dictionary<Guid,decimal>();
+        var newUsePools=new HashSet<Guid>();
         foreach(var change in changes)
             foreach(var (pool,amount) in await StockControlRangesV1.Located(_db,change.Span,ct))
+            {
                 deltas[pool]=deltas.GetValueOrDefault(pool)+(change.Control.State=="HOLD" ? 0 : change.Change*amount);
+                if (change.Change>0 && change.Control.State!="HOLD") newUsePools.Add(pool);
+            }
         var expected=request.WriteKind=="CLAIM_CREATE"
             ? new[]{new ReturnStockPoolVersionV1(request.Input.GetProperty("poolId").GetGuid(),request.Input.GetProperty("expectedPoolRevision").GetString()!)}
             : request.Input.GetProperty("expectedPools").Deserialize<ReturnStockPoolVersionV1[]>(RmaFormalStoreV1.Json)!;
@@ -76,6 +111,11 @@ public partial class StockMovementService
             if (before!=v.Revision) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
             var pool=await access.InventoryStocks().SingleOrDefaultAsync(p=>p.Id==v.PoolId,ct) ?? throw StockBirthDisclosureV1.Hidden();
             await access.RequireStockKey(pool.WarehouseCd,pool.LocationCd,pool.ProductCd,pool.LotNo,false,ct);
+            if (newUsePools.Contains(pool.Id))
+            {
+                if (pool.RecallFlag) throw Error("STOCK_RANGE_RESTRICTED",422);
+                await access.GuardNewLocationUse(pool.WarehouseCd,pool.LocationCd,ct);
+            }
             var delta=deltas.GetValueOrDefault(v.PoolId);
             if (delta!=0)
             {
@@ -98,7 +138,8 @@ public partial class StockMovementService
             INSERT INTO cp6_stock_posting_v1.action_results(tenant_id,subject_id,revision,terminal_owner,terminal_id,
                 actor_id,command_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{receipt.Subject},{revision},{QuantityOwner},{id},{access.ActorId},{command},{Encode(receipt)},
-                {Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request })})
+                {Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
+                    admitted.ReleaseProtection,admitted.OriginalCommand })})
             """,ct);
         for(var i=0;i<changes.Count;i++)
         {
@@ -111,6 +152,8 @@ public partial class StockMovementService
                 """,ct);
         }
         await participant.Record(result,ct);
+        if (request.WriteKind.StartsWith("CLAIM_",StringComparison.Ordinal))
+            await StockClaimBalanceV1.RequireConserved(_db,admitted.Subject,ct);
         await participant.BindCommand(command,result,ct);
         await participant.Enqueue("STOCK_ACTION_APPLIED",result,Encode(receipt),ct);
         if (await StockQuantityControlV1.Read(_db,reader,provider,result,ct)==null) throw StockBirthDisclosureV1.Hidden();

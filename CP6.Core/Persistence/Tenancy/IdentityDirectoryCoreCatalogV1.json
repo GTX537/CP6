@@ -3496,6 +3496,7 @@
     "20261207020000_SalesOrderDraftV1",
     "20261207030000_GlApprovalV1",
     "20261207071000_CreditExposureDirectoryV1",
-    "20261207100000_WmsSpaceTargetDefinitionsV1"
+    "20261207100000_WmsSpaceTargetDefinitionsV1",
+    "20261207120000_StockCommittedExecutionsV1"
   ]
 }

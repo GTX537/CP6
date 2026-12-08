@@ -21,7 +21,8 @@
       </template>
 
       <template #col-availableQty="{ row }">
-        <span :class="{ neg: row.availableQty < 0 }">{{ formatQty(row.availableQty) }}</span>
+        <el-button link type="primary" :class="{ neg: row.availableQty < 0 }"
+          :aria-label="availabilityLabels.title" @click="openAvailability(row)">{{ formatQty(row.availableQty) }}</el-button>
       </template>
 
       <template #col-expiryDate="{ row }">{{ row.expiryDate?.slice(0, 10) || '—' }}</template>
@@ -46,6 +47,20 @@
         <el-button v-permission="'wms-stock-qc:set'" link type="warning" size="small" @click="openQcDialog(row)">{{ t('wms.stock.qc.btn') }}</el-button>
       </template>
     </CpListPage>
+
+    <el-dialog :model-value="availabilityVisible" :title="availabilityLabels.title" width="520"
+      @update:model-value="(value: boolean) => { if (!value) clearAvailability() }">
+      <p v-if="availabilityLoading" role="status">{{ availabilityLabels.loading }}</p>
+      <p v-else-if="availability?.status === 'UNKNOWN'" role="status">{{ availabilityLabels.unknown }}</p>
+      <el-descriptions v-else-if="availability" :column="2" size="small" border>
+        <el-descriptions-item :label="t('wms.stock.col.physical')">{{ availability.physicalQuantity }}</el-descriptions-item>
+        <el-descriptions-item :label="availabilityLabels.reserved">{{ availability.openBacked }}</el-descriptions-item>
+        <el-descriptions-item :label="availabilityLabels.blocked">{{ availability.blockedUnion }}</el-descriptions-item>
+        <el-descriptions-item :label="availabilityLabels.overlap">{{ availability.overlap }}</el-descriptions-item>
+        <el-descriptions-item :label="availabilityLabels.title">{{ availability.freeForNewClaim }}</el-descriptions-item>
+      </el-descriptions>
+      <p v-else role="status">{{ availabilityLabels.failed }}</p>
+    </el-dialog>
 
     <!-- Phase 7 Gap 1.3 — QC 状态设置弹窗（radio + 自定义结果处理，保留原机制） -->
     <el-dialog v-model="qcDialogVisible" :title="t('wms.stock.qc.dlgTitle')" width="520">
@@ -121,19 +136,74 @@ import { ElMessage } from 'element-plus'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
 import CpListPage, { type ListColumn, type ListFetch, type ListPageExpose } from '@/components/templates/CpListPage.vue'
 import { type FilterField } from '@/components/templates/CpFilterBar.vue'
-import { stockApi } from '@/api/wms/stock'
+import { stockApi, type StockAvailability } from '@/api/wms/stock'
 import type { Stock, StockTransaction } from '@/types/wms/wms'
 import { formatQty as fmtQty } from '@/utils/format'
+import { stockAvailabilityMessages } from './stockAvailabilityMessages'
 import StockCommands from './StockCommands.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const commands = ref<InstanceType<typeof StockCommands> | null>(null)
 
 const total = ref<number>()
-const intent = useOperationsIntent(() => { reads++; historyReads++; total.value = 0; historyVisible.value = false; historyStock.value = null; historyTxns.value = []; qcDialogVisible.value = false; qcTarget.value = null; qcSaving.value = false })
+const intent = useOperationsIntent(() => { reads++; historyReads++; total.value = 0; historyVisible.value = false; historyStock.value = null; historyTxns.value = []; qcDialogVisible.value = false; qcTarget.value = null; qcSaving.value = false; clearAvailability() })
 let reads = 0, historyReads = 0
 const listRef = ref<ListPageExpose | null>(null)
-function reloadList() { listRef.value?.reload() }
+function reloadList() { clearAvailability(); listRef.value?.reload() }
+
+const availabilityLabels = computed(() => stockAvailabilityMessages[locale?.value ?? 'zh-CN'] ?? stockAvailabilityMessages['zh-CN']!)
+const availabilityVisible = ref(false)
+const availabilityLoading = ref(false)
+const availability = ref<StockAvailability | null>(null)
+let availabilityReads = 0
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const quantityPattern = /^(?:0|[1-9]\d{0,29})(?:\.\d{1,8})?$/
+const availabilityQuantities = ['physicalQuantity', 'openBacked', 'eligibleBeforeClaims', 'blockedUnion', 'overlap', 'freeForNewClaim'] as const
+
+function availabilityPoolId(value: unknown): string | null {
+  if (typeof value !== 'string' || !uuidPattern.test(value) || value === '00000000-0000-0000-0000-000000000000') return null
+  return value.toLowerCase()
+}
+
+function clearAvailability() {
+  availabilityReads++
+  availabilityVisible.value = false
+  availabilityLoading.value = false
+  availability.value = null
+}
+
+function matchesAvailability(result: StockAvailability | null, poolId: string): result is StockAvailability {
+  if (!result || !Object.hasOwn(result, 'poolId') || availabilityPoolId(result.poolId) !== poolId ||
+    !Object.hasOwn(result, 'status')) return false
+  if (result.status === 'UNKNOWN') {
+    return Object.hasOwn(result, 'freeForNewClaim') && result.freeForNewClaim === null &&
+      Object.hasOwn(result, 'reason') && typeof result.reason === 'string' && result.reason.length > 0
+  }
+  return result.status === 'COMPLETE' && availabilityQuantities.every(field => {
+    const value = result[field]
+    return Object.hasOwn(result, field) && typeof value === 'string' && quantityPattern.test(value)
+  })
+}
+
+async function openAvailability(row: Stock) {
+  clearAvailability()
+  const poolId = availabilityPoolId(row.id)
+  if (!poolId) return
+  const stamp = intent.capture()
+  const read = availabilityReads
+  const current = () => availabilityVisible.value && read === availabilityReads && intent.current(stamp)
+  availabilityVisible.value = true
+  availabilityLoading.value = true
+  try {
+    const response = await stockApi.availability(poolId)
+    if (current() && response.code === 0 && matchesAvailability(response.data, poolId))
+      availability.value = response.data
+  } catch {
+    if (current()) availability.value = null
+  } finally {
+    if (current()) availabilityLoading.value = false
+  }
+}
 
 // hasStockOnly：CpFilterBar 无 boolean 字段类型（缺口 #15）→ toolbar slot 复选，fetch 闭包读取
 const hasStockOnly = ref(true)
@@ -194,6 +264,7 @@ const searchFields = computed<FilterField[]>(() => [
 ])
 
 const fetchList: ListFetch<Stock> = async ({ page, size, filters }) => {
+  clearAvailability()
   const f = filters as Record<string, unknown>
   const q: Record<string, unknown> = { page, pageSize: size, hasStockOnly: hasStockOnly.value }
   if (f.warehouseCd) q.warehouseCd = String(f.warehouseCd)

@@ -34,6 +34,9 @@ internal static class StockQuantityContinuationV1
         !string.IsNullOrWhiteSpace(reference.Owner) && !string.IsNullOrWhiteSpace(reference.Id) &&
         !string.IsNullOrWhiteSpace(reference.Version) && reference.Digest.All(c=>c is >= 'a' and <= 'f' or >= '0' and <= '9');
 
+    internal static StockSourceCanonicalV1 InboxLocator(StockInboxPositionV1 position)
+        => new(position.Owner, "inbox/" + Digest(position));
+
     internal static StockPostingSourceCutV1 Bind(CP6Context db,OperationsAccessV1 access,StockContinuationAuthorityV1 authority,
         FulfilmentRefV1 requested)
     {
@@ -49,7 +52,7 @@ internal static class StockQuantityContinuationV1
             if (inbox.OriginalInbox!=requested || !IsProof(inbox.Mapping) || string.IsNullOrWhiteSpace(inbox.Schema) ||
                 inbox.BusinessBody.ValueKind!=JsonValueKind.Object || position.Epoch<1 || position.Sequence<1 ||
                 new[]{position.Owner,position.Kind,position.WireTarget,position.Stream}.Any(string.IsNullOrWhiteSpace)) throw Invalid();
-            var canonical=new StockSourceCanonicalV1(position.Owner,"inbox/"+Digest(position));
+            var canonical=InboxLocator(position);
             var business=StockPostingBusinessV1.Line(new { inbox.Schema,inbox.BusinessBody,position,inbox.Mapping });
             return new(canonical,inbox.ProvenAlias??canonical,"SOURCE_APPLICATION",inbox.Mapping,scopeDigest,business,[]);
         }
@@ -145,6 +148,12 @@ internal static class StockQuantityContinuationV1
         if (cut.BusinessDigest!=frozen.BusinessDigest || cut.Canonical!=frozen.Canonical || cut.ScopeDigest!=frozen.ScopeDigest) throw Invalid();
         var holder=(await StockPostingSourceLedgerV1.Hold(db,[cut],Visible,ct)).Single();
         if (holder.Original!=null) return holder.Original;
+        if (current.Inbox is { Position.Sequence: > 1 } incoming)
+        {
+            var predecessor = InboxLocator(incoming.Position with { Sequence = incoming.Position.Sequence - 1 });
+            if (!await StockPostingSourceLedgerV1.HasCommittedApplication(db, predecessor, cut.ScopeDigest, ct))
+                throw Error("STOCK_SOURCE_PREDECESSOR_UNKNOWN", 422);
+        }
         foreach(var leg in current.Resolution?.Legs??[])
         {
             var start=StockRmaPostingV1.Number(leg.Selected.From); var end=StockRmaPostingV1.Number(leg.Selected.To);

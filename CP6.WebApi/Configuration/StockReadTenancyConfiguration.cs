@@ -4,6 +4,7 @@ using CP6.Core.Persistence;
 using CP6.Core.Persistence.Tenancy;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.StockKernel;
 using Npgsql;
 
 namespace CP6.WebApi.Configuration;
@@ -55,7 +56,8 @@ internal static class StockReadTenancyConfiguration
         }
 
         services.AddScoped(sp => new StockOperationsService(sp.GetRequiredService<CP6Context>(),
-            sp.GetRequiredService<OperationsOwnerV1>(), sp.GetService<TenantStockReadStore>()));
+            sp.GetRequiredService<OperationsOwnerV1>(), sp.GetService<TenantStockReadStore>(),
+            sp.GetService<IStockRestrictionSourceV1>()));
     }
 
     private static InvalidOperationException Rejected() => new("STOCK_READ_TENANCY_CONFIGURATION_REJECTED");

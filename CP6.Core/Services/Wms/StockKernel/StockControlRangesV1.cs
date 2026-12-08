@@ -12,17 +12,28 @@ internal static class StockControlRangesV1
     private sealed record ControlRow(Guid Subject,Guid Binding,string State,decimal Start,decimal End,int Change);
     private sealed record PhysicalRow(Guid Pool,int Ordinal,decimal Start,decimal End);
 
-    internal static async Task<StockControlSliceV1[]> Read(CP6Context db,ReturnStockSpanV1 span,CancellationToken ct)
+    internal static async Task<StockControlSliceV1[]> Read(CP6Context db,ReturnStockSpanV1 span,CancellationToken ct,
+        StockCommittedCutV1? cut=null)
     {
         var left=StockRmaPostingV1.Number(span.From); var right=StockRmaPostingV1.Number(span.To);
+        var snapshot=cut?.For(db);
         var rows=await db.Database.SqlQuery<ControlRow>($"""
-            SELECT subject_id AS "Subject",binding_id AS "Binding",state AS "State",
-                greatest({left},range_from) AS "Start",least({right},range_to) AS "End",change AS "Change"
-            FROM cp6_stock_posting_v1.control_ranges WHERE tenant_id={db.CurrentTenantId} AND root_id={span.RootId}
-                AND range_from<{right} AND range_to>{left}
-            UNION ALL SELECT claim_id,binding_id,state,greatest({left},range_from),least({right},range_to),-1
-            FROM cp6_stock_posting_v1.claim_spends WHERE tenant_id={db.CurrentTenantId} AND root_id={span.RootId}
-                AND range_from<{right} AND range_to>{left}
+            SELECT c.subject_id AS "Subject",c.binding_id AS "Binding",c.state AS "State",
+                greatest({left},c.range_from) AS "Start",least({right},c.range_to) AS "End",c.change AS "Change"
+            FROM cp6_stock_posting_v1.control_ranges c
+            LEFT JOIN cp6_stock_posting_v1.action_results a USING(tenant_id,subject_id,revision)
+            LEFT JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE c.tenant_id={db.CurrentTenantId} AND c.root_id={span.RootId} AND c.range_from<{right} AND c.range_to>{left}
+              AND ({snapshot}::text IS NULL OR (e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)))
+            UNION ALL
+            SELECT s.claim_id,s.binding_id,s.state,greatest({left},s.range_from),least({right},s.range_to),
+                   CASE WHEN s.reverses_issue IS NULL THEN -1 ELSE 1 END
+            FROM cp6_stock_posting_v1.claim_spends s
+            LEFT JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE s.tenant_id={db.CurrentTenantId} AND s.root_id={span.RootId} AND s.range_from<{right} AND s.range_to>{left}
+              AND ({snapshot}::text IS NULL OR (e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)))
             """).ToArrayAsync(ct);
         var points=rows.SelectMany(r=>new[]{r.Start,r.End}).Append(left).Append(right).Distinct().Order().ToArray();
         var result=new List<StockControlSliceV1>();
@@ -65,12 +76,16 @@ internal static class StockControlRangesV1
 
     internal static async Task CheckPosting(CP6Context db,StockPostingLineEffectV1 effect,StockPostingClaimV1[] claims,CancellationToken ct)
     {
+        var committed=await StockCommittedCutV1.Capture(db,ct);
         foreach(var claim in claims)
-            if (claim.Revision!=(await StockQuantityControlV1.CurrentRevision(db,claim.ClaimId,ct)).ToString(System.Globalization.CultureInfo.InvariantCulture))
+            if (claim.Revision!=(await StockQuantityControlV1.CurrentRevision(db,claim.ClaimId,ct,committed)).ToString(System.Globalization.CultureInfo.InvariantCulture))
                 throw RmaFormalStoreV1.Error("STOCK_CLAIM_VERSION_CONFLICT",409);
         foreach(var span in effect.Spans)
         {
-            foreach(var slice in await Read(db,span,ct))
+            // 已提交区间决定是否可用。拟写区间也须一致，防止本事务内先解除再绕过控制。
+            var effective=await Read(db,span,ct,committed);
+            var pending=await Read(db,span,ct);
+            foreach(var slice in effective.Concat(pending))
             {
                 if (slice.Current.Any(b=>b.State=="HOLD")) throw RmaFormalStoreV1.Error("STOCK_RANGE_RESTRICTED",422);
                 var points=claims.SelectMany(c=>c.Spans).Where(s=>s.RootId==span.RootId)
@@ -81,22 +96,24 @@ internal static class StockControlRangesV1
                     var claimed=claims.Where(c=>c.Spans.Any(s=>s.RootId==span.RootId &&
                         StockRmaPostingV1.Number(s.From)<=point && StockRmaPostingV1.Number(s.To)>point))
                         .Select(c=>new StockControlBindingV1(c.ClaimId,c.BindingId,c.State)).ToHashSet();
-                    if (!claimed.SetEquals(slice.Current)) throw RmaFormalStoreV1.Error("STOCK_CLAIM_BINDING_MISMATCH",409);
+                    if (claimed.Count>1 || !claimed.SetEquals(slice.Current))
+                        throw RmaFormalStoreV1.Error("STOCK_CLAIM_BINDING_MISMATCH",409);
                 }
             }
         }
     }
 
     internal static async Task Spend(CP6Context db,StockPostingOriginalV1 original,string line,
-        StockPostingClaimV1[] claims,CancellationToken ct)
+        StockPostingClaimV1[] claims,CancellationToken ct,Guid? reversesIssue=null)
     {
         foreach(var claim in claims)
             foreach(var span in claim.Spans)
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO cp6_stock_posting_v1.claim_spends(tenant_id,terminal_owner,terminal_id,line_key,claim_id,
-                        binding_id,state,root_id,range_from,range_to)
+                        binding_id,state,root_id,range_from,range_to,reverses_issue)
                     VALUES({db.CurrentTenantId},{original.Owner},{original.Id},{line},{claim.ClaimId},{claim.BindingId},
-                        {claim.State},{span.RootId},{StockRmaPostingV1.Number(span.From)},{StockRmaPostingV1.Number(span.To)})
+                        {claim.State},{span.RootId},{StockRmaPostingV1.Number(span.From)},{StockRmaPostingV1.Number(span.To)},
+                        {reversesIssue})
                     """,ct);
     }
 }

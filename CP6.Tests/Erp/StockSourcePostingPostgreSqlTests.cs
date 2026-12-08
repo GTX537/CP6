@@ -22,6 +22,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal string? AbortOnce;
         internal int Decisions;
         internal StockSourceRejectionV1? FinalRejection;
+        internal StockClaimCorrectionV1? ClaimCorrection;
+
+        public async Task<StockClaimCorrectionAdmissionV1?> ReadClaimCorrectionAsync(CP6Context db,OperationsAccessV1 access,
+            StockSourceCanonicalV1 locator,bool forWrite,CancellationToken ct)
+        {
+            if (ClaimCorrection is not { } correction || correction.Locator!=locator) return null;
+            var original=await ReadPlanAsync(db,access,correction.OriginalPlan,ct);
+            return original is null ? null : new(original.Scope,correction);
+        }
         public Task<StockSourceRejectionV1?> HoldFinalRejectionAsync(CP6Context db,OperationsAccessV1 current,
             StockPostingAuthorityV1 plan,CancellationToken ct)=>Task.FromResult(FinalRejection?.Intent==plan.Intent ? FinalRejection : null);
 

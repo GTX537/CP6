@@ -12,7 +12,8 @@ internal sealed record StockSourceDebitV1(ReturnStockOccurrenceV1 Leaf, Fulfilme
     string AuthorizedQuantity, string Quantity);
 internal sealed record StockPostingOriginalV1(string Owner, Guid Id, string Digest);
 internal sealed record StockPostingSourceCutV1(StockSourceCanonicalV1 Canonical, StockSourceCanonicalV1 Transport,
-    string WriteKind, FulfilmentRefV1 Authority, string ScopeDigest, string BusinessDigest, StockSourceDebitV1[] Debits, Guid[]? RootIds=null);
+    string WriteKind, FulfilmentRefV1 Authority, string ScopeDigest, string BusinessDigest, StockSourceDebitV1[] Debits,
+    Guid[]? RootIds=null, Guid[]? ControlIds=null);
 
 // 参加者只登记已核原件、额度和终态，不代替各动作的业务 Owner 作决定或提交事务。
 internal sealed class StockPostingSourceLedgerV1
@@ -84,6 +85,11 @@ internal sealed class StockPostingSourceLedgerV1
         {
             if (id==Guid.Empty) throw Error("SOURCE_BINDING_MISMATCH",400);
             yield return LockKey("ROOT",id);
+        }
+        foreach (var id in cut.ControlIds ?? [])
+        {
+            if (id == Guid.Empty) throw Error("SOURCE_BINDING_MISMATCH", 400);
+            yield return LockKey("CONTROL", id);
         }
         foreach(var debit in cut.Debits)
         {
@@ -204,6 +210,17 @@ internal sealed class StockPostingSourceLedgerV1
             FROM cp6_stock_posting_v1.command_keys k JOIN cp6_stock_posting_v1.executions e
                 USING(tenant_id,terminal_owner,terminal_id) WHERE k.tenant_id={db.CurrentTenantId} AND k.command_id={command}
             """).SingleOrDefaultAsync(ct);
+
+    internal static Task<bool> HasCommittedApplication(CP6Context db, StockSourceCanonicalV1 locator, string scopeDigest,
+        CancellationToken ct) => db.Database.SqlQuery<bool>($"""
+        SELECT EXISTS (
+          SELECT FROM cp6_stock_posting_v1.executions e
+          JOIN cp6_stock_posting_v1.outbox o ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(o.tenant_id,o.owner,o.terminal_id)
+          WHERE e.tenant_id={db.CurrentTenantId} AND e.producer={locator.Producer} AND e.execution_key={locator.ExecutionKey}
+            AND e.scope_digest={scopeDigest} AND e.write_kind='SOURCE_APPLICATION' AND o.event_type='STOCK_CONTINUATION_APPLIED'
+            AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+        ) AS "Value"
+        """).SingleAsync(ct);
 
     internal static async Task RememberCommand(CP6Context db,Guid command,StockPostingOriginalV1 result,
         Func<StockPostingOriginalV1,CancellationToken,Task<bool>> visible,CancellationToken ct)
