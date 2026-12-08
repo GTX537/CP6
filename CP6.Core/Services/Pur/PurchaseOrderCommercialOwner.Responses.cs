@@ -60,11 +60,12 @@ public sealed partial class PurchaseOrderCommercialOwner
         return heads;
     }
 
-    private async Task<RfqRef> CheckCurrentResponse(Access access, Site site, Header order, string hash, Statement statement, CancellationToken ct)
+    private async Task<RfqRef> CheckCurrentResponse(Access access, Site site, Header order, string hash, Statement statement,
+        CancellationToken ct, Evidence? committed = null)
     {
         // 声明入口按本地已发行的分交期寻址，调用方不能挑选旧声明或另一个流。
         var key = statement.ScheduleId.ToString("D");
-        var fact = await EvidenceAt(access, site, "PO_SUPPLIER_CURRENT", key, null, ct);
+        var fact = committed ?? await EvidenceAt(access, site, "PO_SUPPLIER_CURRENT", key, null, ct);
         var reference = new RfqRef("PO_SUPPLIER_CURRENT", key, fact.Version);
         var declaration = Parse<CurrentDeclaration>(fact.Body);
         Require(declaration.PoId == order.Id && declaration.SupplierKey == order.Supplier && declaration.RevisionId == order.Revision &&

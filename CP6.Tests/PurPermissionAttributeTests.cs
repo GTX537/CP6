@@ -81,6 +81,27 @@ public class PurPermissionAttributeTests
         ("GET", "/internal/pur/pr/v1/requests/{prId:guid}/source-state")
     };
 
+    private static readonly HashSet<HttpIdentity> GoodsReceiptProviderEndpoints =
+    [
+        ("GET", "/api/pur/gr/v1/scope"),
+        ("POST", "/api/pur/gr/v1/arrivals"),
+        ("GET", "/api/pur/gr/v1/arrivals/{id:guid}"),
+        ("POST", "/api/pur/gr/v1/receipts"),
+        ("GET", "/api/pur/gr/v1/receipts/{id:guid}"),
+        ("POST", "/api/pur/gr/v1/receipts/{id:guid}/grant"),
+        ("POST", "/api/pur/gr/v1/receipts/{id:guid}/void"),
+        ("GET", "/api/pur/gr/v1/commands/{id:guid}")
+    ];
+
+    [Fact]
+    public void GoodsReceipt_ProviderRoutes_HoldOriginalAuthorizationInOwner()
+    {
+        var routes = HttpEndpoints(typeof(GoodsReceiptController))
+            .Where(e => e.Identity.Template.StartsWith("/api/pur/gr/v1/", StringComparison.Ordinal)).ToArray();
+        AssertHttpEndpoints(GoodsReceiptProviderEndpoints, routes.Select(e => e.Identity));
+        Assert.All(routes, e => Assert.True(e.RequiresAuthorization && !e.AllowsAnonymous));
+    }
+
     private static readonly HashSet<HttpIdentity> RfqRevisionEndpoints =
     [
         ("GET", "/api/pur/rfq/v1/options"),
@@ -239,6 +260,7 @@ public class PurPermissionAttributeTests
         var ownerEndpoints = HttpEndpoints(typeof(PrSourceController)).ToLookup(endpoint => endpoint.Method, endpoint => endpoint.Identity);
         var rfqEndpoints = HttpEndpoints(typeof(RfqRevisionController)).ToLookup(endpoint=>endpoint.Method,endpoint=>endpoint.Identity);
         var purchaseEndpoints=HttpEndpoints(typeof(PurchaseOrderController)).ToLookup(endpoint=>endpoint.Method,endpoint=>endpoint.Identity);
+        var receiptEndpoints = HttpEndpoints(typeof(GoodsReceiptController)).ToLookup(endpoint => endpoint.Method, endpoint => endpoint.Identity);
 
         foreach (var c in PurControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
@@ -250,6 +272,8 @@ public class PurPermissionAttributeTests
             if (c == typeof(RfqRevisionController) && rfqEndpoints.Contains(m) && rfqEndpoints[m].All(RfqRevisionEndpoints.Contains))
                 continue;
             if (c == typeof(PurchaseOrderController) && purchaseEndpoints.Contains(m) && purchaseEndpoints[m].All(PurchaseOrderCommercialEndpoints.Contains))
+                continue;
+            if (c == typeof(GoodsReceiptController) && receiptEndpoints.Contains(m) && receiptEndpoints[m].All(GoodsReceiptProviderEndpoints.Contains))
                 continue;
 
             if (perm == null)

@@ -547,6 +547,7 @@ builder.Services.AddScoped<CP6.Core.Services.Pur.IPurchaseOrderService, CP6.Core
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsReceiveService, CP6.Core.Services.Pur.Contracts.WmsReceiveServiceAdapter>(); // P-D1 WMS 入库适配器（真实；GR 收货委托 InboundService 完整入库流程，库存真增加，PoNo 钩子）
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IWmsQcQuery, CP6.Core.Services.Pur.Contracts.WmsQcQueryAdapter>(); // P-D1 WMS 检收适配器（真实；按 InboundNo 查 QcInspection 判定，无记录→全合格保持桩语义）
 builder.Services.AddScoped<CP6.Core.Services.Pur.IGoodsReceiptService, CP6.Core.Services.Pur.GoodsReceiptService>(); // 章03 双基准收货 + 委托入库 + 回写三累计锚
+CP6.Core.Services.Pur.GoodsReceiptProviderV1.Register(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Pur.Contracts.IFinApService, CP6.Core.Services.Pur.Contracts.FinApServiceAdapter>(); // 章04 建应付适配器（委托财务 IFinAp，借方按 GL 角色 INVENTORY）
 builder.Services.AddScoped<CP6.Core.Services.Pur.IThreeWayMatchService, CP6.Core.Services.Pur.ThreeWayMatchService>(); // 章04 ★三单匹配→自动建应付/挂起
 builder.Services.AddScoped<CP6.Core.Services.Pur.IPrGenerationService, CP6.Core.Services.Pur.PrGenerationService>(); // 章05 采购申请 PR 需求驱动生成（缺料反流/工单 BOM 缺料）
@@ -2687,6 +2688,7 @@ using (var scope = app.Services.CreateScope())
     // 取代原仅默认租户的内联块（真相源 docs/seeds/pur-permission-keys.md §六 硬前置②）；须置于 Pur 菜单 + 705/706/707 MenuKey 之后（RoleAction 挂锚定 MenuId 701–707）。
     CP6.WebApi.Seed.PurPermissionSeed.EnsureSeeded(db);
     CP6.WebApi.Seed.PurPermissionSeed.EnsureRfqRevisionActions(db);
+    CP6.WebApi.Seed.PurPermissionSeed.EnsureGoodsReceiptProviderActions(db);
 
     // 逐租户登记 Plan/Pub 动作并授权管理员角色，含独立的计划策略冻结动作。
     // 真相源 docs/seeds/planpub-permission-keys.md §六 次硬前置②；须置于 Plan 菜单 + 731/732 MenuKey 之后（RoleAction 挂锚定 MenuId 731/732/113/112，Pub 112/113 :1008 全局回填已就位）。Attachment 三端点组件豁免不入种子。

@@ -12,6 +12,7 @@
         <el-button v-permission="'pur-gr:add'" type="primary" size="small" :disabled="!!pending" @click="openCreate">{{ t('新建收货') }}</el-button>
         <el-button v-if="pending" size="small" @click="createVisible = true">{{ t('查询原收货') }}</el-button>
         <el-button size="small" @click="reload">{{ t('刷新') }}</el-button>
+        <el-button v-permission="'pur-gr:query'" size="small" @click="providerVisible = true">{{ t('到货与收货授权') }}</el-button>
         <el-tag size="small" type="info">{{ t('共 {n} 条', { n: rows.length }) }}</el-tag>
       </div>
 
@@ -41,6 +42,10 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="providerVisible" :title="t('到货与收货授权')" width="min(1000px, 94vw)" destroy-on-close>
+      <GoodsReceiptProviderPanel v-if="providerVisible" />
+    </el-dialog>
 
     <!-- 新建收货 -->
     <el-dialog v-model="createVisible" :title="t('新建收货')" width="820">
@@ -108,7 +113,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, shallowRef } from 'vue'
+import { defineAsyncComponent, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { grApi, poApi } from '@/api/pur/pur'
@@ -119,6 +124,7 @@ import {
 } from '@/types/pur/pur'
 
 const { t } = useI18n()
+const GoodsReceiptProviderPanel = defineAsyncComponent(() => import('./GoodsReceiptProviderPanel.vue'))
 const rows = ref<GoodsReceipt[]>([])
 const loading = ref(false)
 const loadingPo = ref(false)
@@ -126,6 +132,7 @@ const poNo = ref('')
 const supplierId = ref('')
 const createVisible = ref(false)
 const detailVisible = ref(false)
+const providerVisible = ref(false)
 const detail = ref<GoodsReceipt | null>(null)
 
 interface PendingConfirmation { operationId: string; request: GrCreateForm }
@@ -145,6 +152,7 @@ const intent = useOperationsIntent(() => {
   pendingNotice.value = ''
   createVisible.value = false
   detailVisible.value = false
+  providerVisible.value = false
   detail.value = null
   rows.value = []
   lineRows.value = []
