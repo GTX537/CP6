@@ -20,6 +20,53 @@ public class InboundReceiptController : ControllerBase
 
     private string? CurrentUser => User?.Identity?.Name;
 
+    private InboundReceiptProtocolV1 Protocol => (_svc as InboundService)?.ReceiptProtocol
+        ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
+
+    [HttpPost("/api/wms/inbound/v1/production-receipts")]
+    [Consumes("application/json")]
+    [RequestSizeLimit(16384)]
+    public async Task<IActionResult> RegisterProduction(CancellationToken ct)
+    {
+        using var original = new MemoryStream();
+        await Request.Body.CopyToAsync(original, ct);
+        var draft = await Protocol.RegisterProductionAsync(original.ToArray(), OriginalCommand(), ct);
+        Response.Headers.ETag = draft.EntityTag;
+        return CreatedAtAction(nameof(ReadProduction), new { id = Guid.Parse(draft.Ref.Id) }, draft);
+    }
+
+    [HttpGet("/api/wms/inbound/v1/production-receipts/{id:guid}")]
+    public async Task<IActionResult> ReadProduction(Guid id, CancellationToken ct)
+    {
+        var draft = await Protocol.ReadProductionAsync(id, ct);
+        Response.Headers.ETag = draft.EntityTag;
+        return Ok(draft);
+    }
+
+    [HttpPost("/api/wms/inbound/v1/production-receipts/{id:guid}/prepare")]
+    public async Task<IActionResult> PrepareProduction(Guid id, InboundProductionPrepareV1 input, CancellationToken ct)
+    {
+        var tags = Request.Headers.IfMatch;
+        var result = await Protocol.PrepareProductionAsync(id, tags.Count == 1 ? tags[0] : null, OriginalCommand(), input, ct);
+        return result.Status is "FENCED" or "UNKNOWN" ? Accepted(result) : Ok(result);
+    }
+
+    [HttpGet("/api/wms/inbound/v1/works/{id:guid}")]
+    public async Task<IActionResult> ReadOriginalWork(Guid id, CancellationToken ct) =>
+        Ok(await Protocol.ReadWorkAsync(id, ct));
+
+    [HttpPost("/api/wms/inbound/v1/receipt-results/query")]
+    public async Task<IActionResult> QueryOriginal(InboundReceiptLookupV1 input, CancellationToken ct) =>
+        Ok(await Protocol.QueryAsync(input.RequestKey, ct));
+
+    private Guid OriginalCommand()
+    {
+        var keys = Request.Headers["Idempotency-Key"];
+        if (keys.Count != 1 || !Guid.TryParseExact(keys[0], "D", out var key) || key == Guid.Empty || key.ToString("D") != keys[0])
+            throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("IN_REQUEST_KEY_MISMATCH", 400);
+        return key;
+    }
+
     [HttpGet]
     [RequirePermission("wms-inbound-receipt", "query")]
     public async Task<IActionResult> Search([FromQuery] InboundReceiptSearchQuery q)

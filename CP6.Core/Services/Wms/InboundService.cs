@@ -20,13 +20,16 @@ public partial class InboundService : IInboundService
     private readonly IWmsSequenceService _seq;
     private readonly IStockMovementService _stock;
     private readonly IWmsNotifier _notifier;
+    private readonly InboundReceiptSourceRegistryV1? _receiptSources;
 
     private const string OrderPrefix = "IN";
     private const string ReceiptPrefix = "RC";
 
-    public InboundService(CP6Context db, IWmsSequenceService seq, IStockMovementService stock, IWmsNotifier? notifier = null, OperationsOwnerV1? owner = null)
+    public InboundService(CP6Context db, IWmsSequenceService seq, IStockMovementService stock, IWmsNotifier? notifier = null,
+        OperationsOwnerV1? owner = null, InboundReceiptSourceRegistryV1? receiptSources = null)
     {
         _owner = owner;
+        _receiptSources = receiptSources;
         _db = db;
         _seq = seq;
         _stock = stock;

@@ -1,4 +1,5 @@
 import http from '../http'
+import type { AxiosRequestConfig } from 'axios'
 import type { InboundReceipt, InboundReceiptSearchQuery, WmsApi } from '@/types/wms/wms'
 
 export const inboundReceiptApi = {
@@ -13,5 +14,9 @@ export const inboundReceiptApi = {
   /** 受入登録（同時に確定 + 在庫反映） */
   confirm(dto: InboundReceipt) {
     return http.post<any, WmsApi<{ receiptNo: string }>>('/wms/inbound-receipt', dto)
+  },
+  queryOriginal(requestKey: string) {
+    const config: AxiosRequestConfig & { handleErrorLocally: boolean } = { handleErrorLocally: true }
+    return http.post<unknown, unknown>('/wms/inbound/v1/receipt-results/query', { requestKey }, config)
   },
 }
