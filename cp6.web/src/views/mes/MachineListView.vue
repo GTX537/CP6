@@ -88,15 +88,21 @@
             <el-icon v-if="row.activeFlg" color="#67C23A"><Check /></el-icon>
           </template>
         </el-table-column>
-        <el-table-column :label="t('操作')" width="220" align="center" fixed="right">
+        <el-table-column :label="t('操作')" width="290" align="center" fixed="right">
           <template #default="{ row }">
             <el-button v-permission="'mes-machine:edit'" link type="primary" size="small" @click="openEdit(row)">{{ t('編集') }}</el-button>
+            <el-button v-if="row.id && allowed('query')" link type="primary" size="small" @click="openResourceMaster(row.id)">{{ t('资源资料') }}</el-button>
             <el-button v-permission="'mes-machine:downtime'" link type="warning" size="small" @click="openDowntime(row)">{{ t('停止登録') }}</el-button>
             <el-button v-permission="'mes-machine:del'" link type="danger" size="small" @click="onDelete(row)">{{ t('削除') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="resourceMasterVisible" :title="t('设备资源资料')" width="640px" @closed="resourceMasterId = null">
+      <ResourceMasterPanel v-if="resourceMasterId" :key="resourceMasterId" :resource-id="resourceMasterId"
+        :can-edit="allowed('edit')" @saved="search" />
+    </el-dialog>
 
     <!-- 設備編集 ダイアログ -->
     <el-dialog v-model="dialogVisible" :title="form.machineCd && isEdit ? t('設備編集') : t('設備新規')" width="700px" @closed="resetForm">
@@ -248,6 +254,7 @@ import { usePermissionStore } from '@/stores/permission'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check } from '@element-plus/icons-vue'
 import { machineApi } from '@/api/mes/mes'
+import ResourceMasterPanel from './ResourceMasterPanel.vue'
 import { machineResponse, pendingMachineCreation, saveMachineCreation, resolveMachineCreation } from '@/auth/machineCreationRecovery'
 import type { MachineCreationScope, MachineCreationContext, MachineCreationOperation } from '@/types/mes/machineCreation'
 import {
@@ -261,6 +268,8 @@ import {
 const loading = ref(false)
 const permissions = usePermissionStore()
 const rows = ref<MachineDto[]>([])
+const resourceMasterId = ref<string | null>(null)
+const resourceMasterVisible = ref(false)
 
 const defaultQuery = (): MachineSearchQuery => ({
   machineCd: '', processCd: '', wgCd: '', statuses: [], activeOnly: true,
@@ -307,9 +316,15 @@ function clearProtected() {
   creationWriting = false
   creationPending.value = null; creationError.value = ''; creationResult.value = null
   dialogVisible.value = false; dtDialogVisible.value = false
+  resourceMasterVisible.value = false; resourceMasterId.value = null
   Object.assign(form, emptyForm()); Object.assign(dtForm, emptyDt())
 }
 function allowed(action: string) { return permissions.loaded && permissions.has(`mes-machine:${action}`) }
+function openResourceMaster(id: string) {
+  if (!allowed('query')) return
+  resourceMasterId.value = id
+  resourceMasterVisible.value = true
+}
 function forbidden(error: any, writeSettled = false) {
   if ([401, 403].includes(error?.response?.status)) {
     const unresolved = intent.uncertain.value || (!writeSettled && intent.busy.value && !creationWriting)

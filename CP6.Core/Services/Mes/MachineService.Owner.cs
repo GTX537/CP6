@@ -39,7 +39,11 @@ public partial class MachineService
         var frozen = OperationsOwnerV1.Freeze(dto);
         return Owner.ExecuteAsync(OperationsOwnerV1.Machine, "edit", true, async (a, ct) =>
         {
-            await a.RequireMachine(code, ct); await UpdateCoreAsync(code, frozen, a.Actor);
+            await a.RequireMachine(code, ct);
+            var id = await _db.Machines.Where(row => row.MachineCd == code && !row.IsDeleted)
+                .Select(row => row.Id).FirstAsync(ct);
+            await ResourceGateStoreV1.RequireLegacyWriterAsync(_db, "MACHINE", id, ct);
+            await UpdateCoreAsync(code, frozen, a.Actor);
             a.AtCommit(t => a.RequireMachine(code, t)); return true;
         });
     }
@@ -47,7 +51,11 @@ public partial class MachineService
     public Task DeleteAsync(string code, string? userName) => !_db.Database.IsNpgsql() ? DeleteCoreAsync(code, userName) :
         Owner.ExecuteAsync(OperationsOwnerV1.Machine, "del", true, async (a, ct) =>
         {
-            await a.RequireMachine(code, ct); await DeleteCoreAsync(code, a.Actor);
+            await a.RequireMachine(code, ct);
+            var id = await _db.Machines.Where(row => row.MachineCd == code && !row.IsDeleted)
+                .Select(row => row.Id).FirstAsync(ct);
+            await ResourceGateStoreV1.RequireLegacyWriterAsync(_db, "MACHINE", id, ct);
+            await DeleteCoreAsync(code, a.Actor);
             a.AtCommit(t => a.RequireMachine(code, t, includeDeleted: true)); return true;
         });
 

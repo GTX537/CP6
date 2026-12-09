@@ -96,6 +96,15 @@ public sealed class ResourceAssignmentOwnerV1(CP6Context db, OperationsOwnerV1 o
     }
 
     public Task<ResourceSourceResultV1> SaveAsync(ResourceAssignmentCommandV1 input, CancellationToken ct = default)
+        => SaveCoreAsync(input, null, Guid.Empty, Guid.Empty, null, ct);
+
+    public Task<ResourceSourceResultV1> SaveGuardedAsync(ResourceCatalogueChangeV1<ResourceAssignmentCommandV1> request,
+        ResourceWriteGateV1 gate, string? condition, CancellationToken ct = default)
+        => ResourceWriteGateV1.RetryAsync(
+            () => SaveCoreAsync(request.Command, gate, request.ScopeId, request.PreflightId, condition, ct), ct);
+
+    private Task<ResourceSourceResultV1> SaveCoreAsync(ResourceAssignmentCommandV1 input, ResourceWriteGateV1? gate,
+        Guid scopeId, Guid preflightId, string? condition, CancellationToken ct)
     {
         if (input == null) throw Error("RESOURCE_ASSIGNMENT_INPUT_INVALID", 400);
         var frozen = OperationsOwnerV1.Freeze(input);
@@ -108,8 +117,13 @@ public sealed class ResourceAssignmentOwnerV1(CP6Context db, OperationsOwnerV1 o
         {
             var store = new ResourceAssignmentStoreV1(db);
             await store.Fence(true, token);
-            if (original != null) return await Disclose(access, store, original, frozen.OperationId, bytes, token);
+            if (original != null)
+                return gate is null ? await Disclose(access, store, original, frozen.OperationId, bytes, token)
+                    : await gate.RecoverCatalogueAsync(access, "MACHINE", machineId, original, bytes,
+                        () => Disclose(access, store, original, frozen.OperationId, null, token), token);
             await access.RequireResourceSource(db, "MACHINE", machineId, token);
+            if (gate is null) await ResourceGateStoreV1.RequireLegacyWriterAsync(db, "MACHINE", machineId, token);
+            else await gate.RequireCatalogueChangeAsync(access, "MACHINE", machineId, "assignment-edit", scopeId, preflightId, frozen, condition, token);
             access.AtCommit(last => access.RequireResourceSource(db, "MACHINE", machineId, last));
             var previous = await store.Read(machineId, null, token);
             if ((previous?.Reference.Version ?? "absent") != frozen.ExpectedVersion) throw Error("RESOURCE_ASSIGNMENT_CHANGED", 412);

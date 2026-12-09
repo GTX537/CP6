@@ -21,6 +21,26 @@ public class WorkCenterController : ControllerBase
     private IActionResult Ok2(object? data = null) => Ok(new { code = 0, message = "OK", data });
     private IActionResult Err(InvalidOperationException e) => BadRequest(new { code = 400, message = e.Message });
 
+    [HttpGet("/api/mes/res/v1/work-centers/{id:guid}")]
+    public Task<ResourceGateSnapshotV1> ResourceDetail(Guid id, [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.ReadAsync("WORK_CENTER", id, ct);
+
+    [HttpPatch("/api/mes/res/v1/work-centers/{id:guid}"), RequestSizeLimit(65536)]
+    public Task<ResourceSourceResultV1> PatchResource(Guid id, [FromHeader(Name = "X-Command-Id")] Guid commandId,
+        [FromBody] ResourceMasterPatchV1 input, [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.PatchMasterAsync("WORK_CENTER", id, commandId, input,
+            Request.Headers.TryGetValue("X-Resource-Write-Token", out var condition) ? condition.ToString() : null, ct);
+
+    [HttpGet("/api/mes/res/v1/work-centers/{id:guid}/commands/{commandId:guid}")]
+    public Task<ResourceMasterOperationV1> ReadResourceCommand(Guid id, Guid commandId,
+        [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.ReadMasterOperationAsync("WORK_CENTER", id, commandId, ct);
+
+    [HttpPost("/api/mes/res/v1/work-centers/{id:guid}/commands/{commandId:guid}/close")]
+    public Task<ResourceMasterOperationV1> CloseResourceCommand(Guid id, Guid commandId,
+        [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.CloseMasterOperationAsync("WORK_CENTER", id, commandId, ct);
+
     [HttpGet, RequirePermission("mes-work-center", "query")]
     public async Task<IActionResult> List([FromQuery] string? keyword) => Ok2(await _svc.ListAsync(keyword));
     [HttpGet("{wgCd}"), RequirePermission("mes-work-center", "query")]

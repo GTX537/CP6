@@ -76,7 +76,9 @@ public static class MesPermissionSeed
         (306,"query","读取质检单与策略"),(306,"policy-draft","编制检验计划与策略"),
         (306,"plan-approve","批准检验计划"),(306,"ground-approve","批准质量豁免依据"),
         (306,"policy-approve","批准检验策略"),(306,"policy-control","控制检验策略版本"),
-        (314,"query","读取工作中心"),(315,"query","读取工序费率"),(301,"query","读取计划看板"),(313,"query","读取计划达成率"),(313,"export","导出计划达成率"),(311,"query","读取OEE参考计算"),(310,"query","读取设备与停机记录"),(309,"query","读取MES看板"),(308,"query","读取不良记录来源"),(302,"query","读取制造工单"),(302,"cancel","取消制造工单"),(304,"query","读取报工"),(304,"recalculate","重算报工工时"),(304,"backflush","补偿材料倒冲")];
+        (314,"query","读取工作中心"),(315,"query","读取工序费率"),(301,"query","读取计划看板"),(313,"query","读取计划达成率"),(313,"export","导出计划达成率"),(311,"query","读取OEE参考计算"),(310,"query","读取设备与停机记录"),(309,"query","读取MES看板"),(308,"query","读取不良记录来源"),(302,"query","读取制造工单"),(302,"cancel","取消制造工单"),(304,"query","读取报工"),(304,"recalculate","重算报工工时"),(304,"backflush","补偿材料倒冲"),
+        (310,"effect-manage","登记资源效力"),(310,"effect-activate","启用资源效力"),(310,"effect-deactivate","停用资源效力"),
+        (314,"effect-manage","登记资源效力"),(314,"effect-activate","启用资源效力"),(314,"effect-deactivate","停用资源效力")];
     public static void EnsureSeeded(CP6Context db)
     {
         // Sys_Tenant 为共享表（BaseEntity，非行级过滤）：Id 即 TenantId。

@@ -20,6 +20,30 @@ public class MesPermissionAttributeTests
         "status", "downtime", "recalculate", "reschedule", "arrange", "query", "export"
     };
 
+    private static readonly HashSet<(string Verb, string Template)> ResourceGateOwnerRoutes =
+    [
+        ("GET", "/api/mes/res/v1/machines/{id:guid}"),
+        ("PATCH", "/api/mes/res/v1/machines/{id:guid}"),
+        ("GET", "/api/mes/res/v1/machines/{id:guid}/commands/{commandId:guid}"),
+        ("POST", "/api/mes/res/v1/machines/{id:guid}/commands/{commandId:guid}/close"),
+        ("GET", "/api/mes/res/v1/work-centers/{id:guid}"),
+        ("PATCH", "/api/mes/res/v1/work-centers/{id:guid}"),
+        ("GET", "/api/mes/res/v1/work-centers/{id:guid}/commands/{commandId:guid}"),
+        ("POST", "/api/mes/res/v1/work-centers/{id:guid}/commands/{commandId:guid}/close"),
+        ("GET", "/api/mes/res/v1/resources/{kind}/{id:guid}/effects/{version}"),
+        ("GET", "/api/mes/res/v1/resources/{kind}/{id:guid}/effect-commands/{commandId:guid}"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/effect-commands/{commandId:guid}/close"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/effect-draft"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/change-preflights"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/lifecycle"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/assignment-preflights"),
+        ("PUT", "/api/mes/res/v1/resources/{kind}/{id:guid}/assignments"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-preflights"),
+        ("PUT", "/api/mes/res/v1/resources/{kind}/{id:guid}/capabilities"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-approval-preflights"),
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-approvals")
+    ];
+
     private static IEnumerable<Type> MesControllers =>
         typeof(WorkOrderController).Assembly.GetTypes()
             .Where(t => t.Namespace == "CP6.WebApi.Controllers.Mes"
@@ -52,7 +76,7 @@ public class MesPermissionAttributeTests
             nameof(DefectRecordController), nameof(MachineController), nameof(MesDashboardController),
             nameof(OeeController), nameof(PlanAchievementController), nameof(PlanningBoardController),
             nameof(ProcessCostRateController), nameof(ProductionResultController), nameof(QualityInspectionController),
-            nameof(QualitySpecificationController), nameof(ResourceAssignmentController), nameof(ResourceCapabilityController),
+            nameof(QualitySpecificationController), nameof(ResourceAssignmentController), nameof(ResourceCapabilityController), nameof(ResourceControlController),
             nameof(ResourceSourceController), nameof(ResourceTimeController), nameof(ReturnQualityController),
             nameof(SchedulingController), nameof(WorkCenterController), nameof(WorkOrderController),
         ];
@@ -63,6 +87,7 @@ public class MesPermissionAttributeTests
     public void EveryNonGetAction_IsGuarded_WithConventionalKey()
     {
         var ownerMethods = OwnerPermissionRoutes.CheckedMethods(MesControllers, OwnerPermissionRoutes.Mes);
+        ownerMethods.UnionWith(OwnerPermissionRoutes.CheckedMethods(MesControllers, ResourceGateOwnerRoutes));
         var methods=MesControllers.SelectMany(c=>ActionMethods(c).Where(IsMutating).Select(m=>(c,m))).ToArray();
         Assert.NotEmpty(methods);
         foreach(var (c,m) in methods)
@@ -85,6 +110,7 @@ public class MesPermissionAttributeTests
     [Fact]
     public void AdoptedOwnerReads_RequireIndependentQuery_WhileLegacyUnadoptedReadsRemainUnchanged()
     {
+        var resourceGate = OwnerPermissionRoutes.CheckedMethods(MesControllers, ResourceGateOwnerRoutes);
         var creationContexts = OwnerPermissionRoutes.ReadActions(MesControllers, new()
         {
             ["/api/mes/machines/creation-context"] = ("mes-machine", "add"),
@@ -96,6 +122,7 @@ public class MesPermissionAttributeTests
         foreach (var m in ActionMethods(c))
         {
             var readOnly = IsGet(m) && !IsMutating(m);
+            if (readOnly && resourceGate.Contains(m)) continue;
             if (readOnly && creationContexts.TryGetValue(m, out var creationPermission))
             {
                 Assert.Equal(creationPermission, ReadPermission(m));
