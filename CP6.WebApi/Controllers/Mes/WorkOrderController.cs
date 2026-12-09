@@ -64,6 +64,28 @@ public class WorkOrderController : ControllerBase
     public async Task<IActionResult> CloseExecutionIntent(ExecutionIntentIdentity expected, CancellationToken ct) =>
         Ok(new { code = 0, data = await Intents.CloseAsync(expected, ct) });
 
+    private IWorkOrderIntakeOperationsV1 Intake => _service as IWorkOrderIntakeOperationsV1
+        ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
+
+    // 当前读权和建单权限由同一事务内的工单 Owner 决定。
+    [HttpPost("execution-intents/intake")]
+    [RequestSizeLimit(65536)]
+    public async Task<IActionResult> CreateFromExecutionIntent(WorkOrderIntakeCommandV1 command, CancellationToken ct) =>
+        Ok(new { code = 0, data = await Intake.CreateFromIntentAsync(command, ct) });
+
+    [HttpPost("execution-intents/intake/original")]
+    [RequestSizeLimit(16384)]
+    public async Task<IActionResult> ReadExecutionIntake(ExecutionIntentIdentity intent, CancellationToken ct) =>
+        Ok(new { code = 0, data = await Intake.FindByIntentAsync(intent, ct) });
+
+    [HttpPost("intake/{rootId:guid}/snapshots/{snapshotId:guid}/read")]
+    public async Task<IActionResult> ReadIntakeSnapshot(Guid rootId, Guid snapshotId, CancellationToken ct)
+    {
+        var snapshot = await Intake.ReadManufacturingSnapshotAsync(rootId, snapshotId, ct);
+        return Ok(new { code = 0, data = new { snapshot.Id, snapshot.RootId, snapshot.Source.Purpose, snapshot.Revision,
+            snapshot.Configuration, OperationCount = snapshot.Operations.Length, MaterialBindingCount = snapshot.Materials.Length } });
+    }
+
     private IWorkOrderCreationOperationsV1 Creations => _service as IWorkOrderCreationOperationsV1
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
 

@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-01 设备工作中心版本、归属与当前资源门](../development/evidence/WP08-01/DELIVERY.md)（DONE），核对时间 `2026-12-09T00:31:23+00:00`。
+- [WP08-03 真实WO创建、工程快照及CP22接收Owner](../development/evidence/WP08-03/DELIVERY.md)（DONE），核对时间 `2026-12-09T18:49:45.240789+00:00`。
 
 ### 已关闭目标
 

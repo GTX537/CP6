@@ -14,7 +14,11 @@ public sealed record DeviationClaimOriginal(DeviationClaimReceipt Receipt, strin
 public sealed class DeviationClaimAdmission
 {
     private readonly Func<CancellationToken, Task<DeviationClaimReceipt>> confirm;
-    internal DeviationClaimAdmission(Func<CancellationToken, Task<DeviationClaimReceipt>> confirm) => this.confirm = confirm;
+    internal DeviationClaimReceipt Original { get; }
+    internal Action CheckWindow { get; }
+    internal DeviationClaimAdmission(DeviationClaimReceipt original, Action checkWindow,
+        Func<CancellationToken, Task<DeviationClaimReceipt>> confirm) =>
+        (Original, CheckWindow, this.confirm) = (original, checkWindow, confirm);
     public Task<DeviationClaimReceipt> ConfirmAsync(CancellationToken ct) => confirm(ct);
 }
 

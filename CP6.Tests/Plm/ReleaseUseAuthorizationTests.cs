@@ -141,7 +141,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private static OperationsOwnerV1 ReleaseAuthority(Harness h)
+    private static OperationsOwnerV1 ReleaseAuthority(Harness h, bool includeWorkOrder = false)
     {
         var catalog=new AuthorizationCatalogStoreV1();
         foreach(var key in new[]{"plm-engineering-baseline","plm-engineering-output-relations","plm-engineering-manufacturing","wms-plate-mold","plm-engineering-iteration","plm-configuration-rule","quality-specification","plm-controlled-document","file-content","plm-engineering-revision","plm-engineering-product","space-site","uom-profile","plm-engineering-bom","plm-engineering-routing","plm-tool-specification","erp-plate-mold","mes-machine","mes-work-center","product","plm-requirement-set","plm-engineering-requirement"})
@@ -155,6 +155,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         catalog.RegisterScope(ReleaseUsePolicy.Resource,"用途许可",[1,5],1);
         catalog.RegisterFields(ReleaseUsePolicy.Resource,[new("Decision","政策与签署依据"),new("Meter","计量上限"),new("Scope","技术与使用范围")]);
+        if (includeWorkOrder)
+        {
+            catalog.RegisterScope(OperationsOwnerV1.Mes, "工单", [1,2,3,4,5], 5);
+            catalog.RegisterFields(OperationsOwnerV1.Mes, []);
+        }
         catalog.Seal();return new(h.Db,new OperationsHttp{HttpContext=h.Http},_=>Task.FromResult(h.User),catalog.Capture);
     }
 

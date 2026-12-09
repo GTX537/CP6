@@ -186,10 +186,11 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
         }, ct, () => checkWindow?.Invoke()), ct);
     }
 
-    private async Task<Action> CheckPolicies(OperationsAccessV1 a, ReleaseReservationAdmission rel, DeviationClaimReceipt receipt, CancellationToken ct)
+    private async Task<Action> CheckPolicies(OperationsAccessV1 a, ReleaseReservationAdmission rel,
+        DeviationClaimReceipt receipt, CancellationToken ct, bool hold = false)
     {
         var until = DateTimeOffset.MaxValue;
-        var limits = await Limits(a, rel.Original, false, ct, end => { if (end < until) until = end; });
+        var limits = await Limits(a, rel.Original, hold, ct, end => { if (end < until) until = end; });
         if (!limits.Select(l => l.Policy).SequenceEqual(receipt.Limits.Select(l => l.Policy)))
             throw Fail("DEV_CLAIM_LIMIT_SET_CHANGED",412);
         if (receipt.State == "HELD" && limits.Any(l => Number(l.Used) + Number(l.Held) > Number(l.Total)))
@@ -215,15 +216,16 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
         if (receipt.State != "HELD" || seals == null || seals.Length != receipt.Seals.Length || !receipt.Seals.ToHashSet().SetEquals(seals)
             || !limits.Select(l => l.Policy).SequenceEqual(receipt.Limits.Select(l => l.Policy)))
             throw Fail("DEV_CLAIM_NOT_CONFIRMED",409);
+        Action window = rel.CheckWindow;
         async Task<DeviationClaimReceipt> Confirm(CancellationToken token)
         {
             await rel.ConfirmAsync(token);
             await owner.ValidateFinalAuthorityAsync(a,a.ActorId,token);
-            var window = await CheckPolicies(a, rel, receipt, token);
+            window = await CheckPolicies(a, rel, receipt, token, hold: true);
             window();
             return receipt;
         }
         await Confirm(ct);
-        return new(Confirm);
+        return new(receipt, () => window(), Confirm);
     }
 }

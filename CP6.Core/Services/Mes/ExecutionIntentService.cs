@@ -168,9 +168,11 @@ public sealed class ExecutionIntentService(CP6Context db, OperationsOwnerV1 owne
           AND i.initiating_owner={SourceOwner} AND i.execution_key={key}
         """).SingleOrDefaultAsync(ct);
 
-    private Task Hold(string key, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
-        SELECT cp6_mes_execution_v1.hold({fence.EnvironmentId},{db.CurrentTenantId},{key})
-        """, ct);
+    private Task Hold(string key, CancellationToken ct) =>
+        OwnerAdmissionLocksV1.Hold(db, $"{Registration}/{fence.EnvironmentId:D}/{db.CurrentTenantId:D}/{key}",
+            () => db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT cp6_mes_execution_v1.hold({fence.EnvironmentId},{db.CurrentTenantId},{key})
+                """, ct), ct);
 
     private async Task<ExecutionIntentView> View(OperationsAccessV1 a, string key, Row? row, CancellationToken ct, bool consumer = false)
     {

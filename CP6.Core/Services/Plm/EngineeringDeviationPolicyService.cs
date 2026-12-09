@@ -170,9 +170,13 @@ public sealed class EngineeringDeviationPolicyService(CP6Context db, OperationsO
         return latest;
     }
 
-    private Task Hold(string key, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
-        SELECT pg_advisory_xact_lock(hashtextextended({Journal + "/" + db.CurrentTenantId + "/" + key},0))
-        """, ct);
+    private Task Hold(string key, CancellationToken ct)
+    {
+        var identity = $"{Journal}/{db.CurrentTenantId:D}/{key}";
+        return OwnerAdmissionLocksV1.Hold(db, identity, () => db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_advisory_xact_lock(hashtextextended({identity},0))
+            """, ct), ct);
+    }
 
     internal Task HoldClaimSource(Guid id, CancellationToken ct) => Hold("claim-source/" + id, ct);
     internal Task HoldScope(Guid id, CancellationToken ct) => Hold("scope/" + id, ct);

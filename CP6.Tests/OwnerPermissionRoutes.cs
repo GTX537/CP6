@@ -173,6 +173,9 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/mes/scheduling/works/{id:guid}/reconcile"),
         // WorkOrderController
         ("POST", "/api/mes/work-orders/operations"),
+        ("POST", "/api/mes/work-orders/execution-intents/intake"),
+        ("POST", "/api/mes/work-orders/execution-intents/intake/original"),
+        ("POST", "/api/mes/work-orders/intake/{rootId:guid}/snapshots/{snapshotId:guid}/read"),
     ];
 
     internal static readonly HashSet<HttpIdentity> Wms =
