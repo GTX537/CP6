@@ -92,3 +92,23 @@ Main 线 DEV-1，执行人 CP6-EXEC，任务分支 `codex/wp08-01`。开工基�
 生成的 Core 目录 SHA-256 为 `6AA8588ECE6AA6A0E197D32B5EAB1D0F080B05F2416E8F7A82811380BE64B6EC`。相对基线只新增本任务的迁移记录、两个函数和六个触发器，身份依赖目录散列一致。并行卡 WP08-03 与本卡的共同文件只有生成目录，由后合并方在新主线上重生成。
 
 仓外证据根为 `D:/CP6-test-artifacts/WP08-01/exec-20261208T192027Z`。其中 `RUN-INDEX.md` 记录红态、验证明细和基线对照，`SELF-CHECK.md` 保存 A–H 自查及 E6 比较盘点，`AC-CROSSWALK.md` 保存完整原验收和剩余责任边，`change-manifest.txt` 保存本地提交文件清单。
+
+## 独立复核与总控裁定
+
+- 首轮独立复核被 OpenAI 内容审核中断，未形成结论。原件：`D:/CP6-test-artifacts/WP08-01/coord-verify-20261208T224928Z/INTERRUPTED.md`。
+- 按原卡及补记重跑的独立复核结论为 **FAIL**：唯一阻塞为本卡自有 schema 的六张新表上的 `resource_control_keep` 不可变触发器，其余七项通过。后端 298/300（其中独立探针 3/3），两项失败与主线同指纹；前端 22/22，权限与种子 89/89。原件：`D:/CP6-test-artifacts/WP08-01/coord-verify-20261208T230608Z/RECEIPT.md`。
+- 总控裁定自有表触发器不构成阻塞：派工规则禁止在其他 Owner 的表上加触发器，复核卡措辞存在歧义。按 **PASS_WITH_NITS** 生效，原 FAIL 及理由不改写。原件：`D:/CP6-test-artifacts/WP08-01/coord-verify-20261208T230608Z/COORD-RULING.md`。
+
+## 有效时间与生效条件
+
+以执行轮次的 launch 至 run.done 为口径，独立复核与本台账工作不计入：
+
+| 执行轮次 | UTC 区间 | 有效时间 | 原件 |
+| --- | --- | ---: | --- |
+| 执行首轮 | 2026-12-08 19:15:24–21:39:15 | 8,631 秒 | `D:/CP6-test-artifacts/WP08-01/dispatch-20261208/launch.ps1`、`D:/CP6-test-artifacts/WP08-01/dispatch-20261208/run.done` |
+| 原会话续做 | 2026-12-08 21:39:39–22:47:32 | 4,073 秒 | `D:/CP6-test-artifacts/WP08-01/resume-dispatch-20261208/launch.ps1`、`D:/CP6-test-artifacts/WP08-01/resume-dispatch-20261208/run.done` |
+| 合计 | 两轮相加 | **12,704 秒** | 以上原件 |
+
+首轮从 20:42:56 起模型流挂起，约 3,379 秒无输出并由总控停进程；该时段如实计入。L 卡预算 28,800 秒，强制拆卡点 43,200 秒，未使用缓冲。
+
+本卡候选为 `adc6754f1d2c5b4ec756896b28b79ee9d58597d2`，登记在 [Draft PR #1402](https://github.com/GTX537/CP6/pull/1402)。台账 `remote_main_sha` 暂存须被远端包含的产品候选祖先，并非实际远端合并 SHA；待 PR 合入受保护 main，且总控核对远端同时包含产品候选和本次台账提交后，卡级 DONE 登记才生效。MES-RES-01 仍为 PLANNED，未创建目标完成审计；原 AC、必需修订和真实下游采用按上表及六条责任边继续验收。
