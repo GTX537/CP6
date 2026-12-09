@@ -168,6 +168,13 @@ public partial class WorkOrderService
             row.MaterialName=m.MaterialName;row.MaterialTypeDiv=m.MaterialTypeDiv;row.PlanQty=m.PlanQty;row.Unit=m.Unit;
             row.SortOrder=m.SortOrder;row.Remarks=m.Remarks;row.Modifier=actor;row.ModifyDate=DateTime.Now;
         }
-        _db.WorkOrderMaterials.RemoveRange(oldMats.Where(m=>!used.Contains(m.Id)));await _db.SaveChangesAsync(ct);
+        _db.WorkOrderMaterials.RemoveRange(oldMats.Where(m=>!used.Contains(m.Id)));
+
+        // 即便只替换工序或物料，旧草稿编辑也必须经过该工单头的冻结保护。
+        await _db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_catalog.set_config('cp6.mes_legacy_graph_edit_v1', {wo.Id.ToString("D")}, true)
+            """, ct);
+        _db.Entry(wo).Property(w => w.ModifyDate).IsModified = true;
+        await _db.SaveChangesAsync(ct);
     }
 }

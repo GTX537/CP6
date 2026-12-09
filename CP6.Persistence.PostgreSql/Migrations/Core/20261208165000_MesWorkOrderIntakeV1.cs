@@ -16,10 +16,33 @@ public sealed class MesWorkOrderIntakeV1 : Migration
         CREATE FUNCTION cp6_mes_work_order_intake_v1.guard_legacy_write()
         RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
         AS $guard$
+        DECLARE frozen public."T_WorkOrder"%ROWTYPE;
         BEGIN
           IF TG_RELID <> 'public."T_WorkOrder"'::regclass OR TG_LEVEL <> 'ROW' THEN
             RAISE EXCEPTION 'WORK_ORDER_INTAKE_TRIGGER_SCOPE' USING ERRCODE = '42501';
           END IF;
+
+          IF TG_OP = 'UPDATE'
+              AND pg_catalog.current_setting('cp6.mes_legacy_graph_edit_v1', true) IS DISTINCT FROM OLD."Id"::text THEN
+            -- 按原类型比较冻结投影。工单的生命周期、实际量、实际时间与写入审计继续走旧 Owner。
+            frozen := NEW;
+            frozen."Status" := OLD."Status";
+            frozen."CompletedQty" := OLD."CompletedQty";
+            frozen."DefectQty" := OLD."DefectQty";
+            frozen."ActualStartDate" := OLD."ActualStartDate";
+            frozen."ActualEndDate" := OLD."ActualEndDate";
+            frozen."Modifier" := OLD."Modifier";
+            frozen."ModifyDate" := OLD."ModifyDate";
+            frozen."RowVersion" := OLD."RowVersion";
+            -- 旧取消会向备注追加取消原因。
+            IF NEW."Status" = 9 AND OLD."Status" <> 9 THEN
+              frozen."Remarks" := OLD."Remarks";
+            END IF;
+            IF frozen IS NOT DISTINCT FROM OLD THEN
+              RETURN NEW;
+            END IF;
+          END IF;
+
           IF EXISTS (
               SELECT FROM cp6_main_owner_v1.operations o
               WHERE o.tenant_id = OLD."TenantId" AND o.owner = 'Main.Mes.WorkOrderIntake.v1'

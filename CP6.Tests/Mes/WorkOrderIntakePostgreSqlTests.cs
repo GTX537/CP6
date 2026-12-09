@@ -8,6 +8,8 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Sys;
+using CP6.Entity.DomainModels.Mes;
+using CP6.Entity.DTOs.Mes;
 using CP6.Tests.Platform;
 using CP6.WebApi.Controllers.Erp;
 using CP6.WebApi.Controllers.Mes;
@@ -18,6 +20,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace CP6.Tests.Erp;
 
@@ -407,6 +410,151 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task Wp0803_R1_committed_intake_allows_legacy_production_lifecycle_and_retains_snapshot()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        await EngineeringAction(h, OperationsOwnerV1.Mes, "issue");
+        foreach (var action in new[] { "start", "suspend", "report", "complete" })
+            await EngineeringAction(h, OperationsOwnerV1.Production, action);
+        await EngineeringAction(h, OperationsOwnerV1.Quality, "add");
+
+        var fixture = await SignedReservationSource(h);
+        var intent = await RegisterIntake(h, fixture);
+        var reserved = await ReserveIntake(h, fixture, intent);
+        var intake = IntakeOwner(h, fixture);
+        var authority = await intake.CreationContextAsync();
+        var command = new WorkOrderIntakeCommandV1(intent, reserved.Reservation!, authority.AuthorityVersion, null);
+        var receipt = await intake.CreateFromIntentAsync(command, default);
+        var original = await intake.ReadManufacturingSnapshotAsync(receipt.WorkOrderId, receipt.SnapshotId, default);
+        Task<WorkOrder> Header() => h.Db.WorkOrders.AsNoTracking().SingleAsync(w => w.Id == receipt.WorkOrderId);
+
+        await intake.IssueAsync(receipt.WorkOrderNo, null);
+        Assert.Equal(WorkOrderStatus.Issued, (await Header()).Status);
+
+        var catalog = new AuthorizationCatalogStoreV1();
+        foreach (var resource in new[] { OperationsOwnerV1.Mes, OperationsOwnerV1.Production, OperationsOwnerV1.Quality })
+        {
+            catalog.RegisterScope(resource, resource, [1, 2, 3, 4, 5], 5);
+            catalog.RegisterFields(resource, []);
+        }
+        catalog.Seal();
+        var operations = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http },
+            _ => Task.FromResult(h.User), catalog.Capture);
+        var sequence = new MesSequenceService(h.Db);
+        // 隔离场景仅验证 MES 写入，外部通知和 WMS 桥使用空实现。
+        var production = new ProductionResultService(h.Db, sequence, intake, new NoOpMesNotifier(),
+            new NoOpWmsBridgeHook(), owner: operations);
+        var processes = await h.Db.WorkOrderProcesses.AsNoTracking().Where(p => p.WorkOrderNo == receipt.WorkOrderNo)
+            .OrderBy(p => p.SortOrder).ToArrayAsync();
+        Assert.NotEmpty(processes);
+        foreach (var process in processes)
+        {
+            var request = new ProductionResultRequest
+            {
+                WorkOrderNo = receipt.WorkOrderNo, ProcessCd = process.ProcessCd, TaskCd = process.TaskCd,
+                OperatorCd = "WP0803", SuspendReasonCd = "TEST"
+            };
+            await production.StartAsync(request, null);
+            Assert.Equal(WorkOrderStatus.InProgress, (await Header()).Status);
+            await production.SuspendAsync(request, null);
+            Assert.Equal(WorkOrderStatus.Interrupted, (await Header()).Status);
+            await production.ResumeAsync(request, null);
+            Assert.Equal(WorkOrderStatus.InProgress, (await Header()).Status);
+            request.GoodQty = 0.25m;
+            request.DefectQty = 0.125m;
+            request.DefectReasonCd = "TEST";
+            Assert.False(string.IsNullOrEmpty(await production.ReportAsync(request, null)));
+            request.GoodQty = 0.5m;
+            request.DefectQty = 0m;
+            Assert.False(string.IsNullOrEmpty(await production.CompleteAsync(request, null)));
+        }
+
+        var completed = await Header();
+        Assert.Equal(WorkOrderStatus.Completed, completed.Status);
+        Assert.Equal(0.75m * processes.Length, completed.CompletedQty);
+        Assert.Equal(0.125m * processes.Length, completed.DefectQty);
+        Assert.NotNull(completed.ActualStartDate);
+        Assert.NotNull(completed.ActualEndDate);
+        Assert.True(completed.ActualEndDate >= completed.ActualStartDate);
+        Assert.Equal("price-owner", completed.Modifier);
+        Assert.NotNull(completed.ModifyDate);
+        Assert.NotNull(completed.RowVersion);
+
+        var inspection = new QualityInspectionService(h.Db, sequence, owner: operations);
+        var inspectionNo = await inspection.CreateAsync(new QualityInspectionDto
+        {
+            WorkOrderNo = receipt.WorkOrderNo, ProcessCd = processes[^1].ProcessCd,
+            InspectorCd = "WP0803", OverallResult = 1, InspectionType = 3
+        }, null);
+        Assert.False(string.IsNullOrEmpty(inspectionNo));
+        Assert.Equal(WorkOrderStatus.Inspected, (await Header()).Status);
+
+        Assert.Equal(receipt, (await intake.FindByIntentAsync(intent, default)).Receipt);
+        var retained = await intake.ReadManufacturingSnapshotAsync(receipt.WorkOrderId, receipt.SnapshotId, default);
+        Assert.Equal(MainOwnerOperationJournalV1.Encode(original), MainOwnerOperationJournalV1.Encode(retained));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0803_R1_committed_intake_rejects_frozen_head_and_legacy_graph_edits()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        await EngineeringAction(h, OperationsOwnerV1.Mes, "query");
+        await EngineeringAction(h, OperationsOwnerV1.Mes, "edit");
+        var fixture = await SignedReservationSource(h);
+        var intent = await RegisterIntake(h, fixture);
+        var reserved = await ReserveIntake(h, fixture, intent);
+        var intake = IntakeOwner(h, fixture);
+        var authority = await intake.CreationContextAsync();
+        var receipt = await intake.CreateFromIntentAsync(
+            new WorkOrderIntakeCommandV1(intent, reserved.Reservation!, authority.AuthorityVersion, null), default);
+
+        static void AssertFrozen(PostgresException error)
+        {
+            Assert.Equal(PostgresErrorCodes.CheckViolation, error.SqlState);
+            Assert.Equal("mes_work_order_intake_legacy_write", error.ConstraintName);
+        }
+
+        AssertFrozen(await Assert.ThrowsAsync<PostgresException>(() =>
+            h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."T_WorkOrder" SET "ProductCd"='OTHER', "Status"=2
+                WHERE "TenantId"={h.Tenant} AND "Id"={receipt.WorkOrderId}
+                """)));
+        AssertFrozen(await Assert.ThrowsAsync<PostgresException>(() =>
+            h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."T_WorkOrder" SET "WorkOrderNo"='OTHER-WO'
+                WHERE "TenantId"={h.Tenant} AND "Id"={receipt.WorkOrderId}
+                """)));
+        AssertFrozen(await Assert.ThrowsAsync<PostgresException>(() =>
+            h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."T_WorkOrder" SET "IsDeleted"=true
+                WHERE "TenantId"={h.Tenant} AND "Id"={receipt.WorkOrderId}
+                """)));
+        var changedSnapshot = Guid.NewGuid();
+        var snapshotError = await Assert.ThrowsAsync<PostgresException>(() =>
+            h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE cp6_main_owner_v1.operations
+                SET object_ids=ARRAY[{receipt.WorkOrderId}, {changedSnapshot}]
+                WHERE tenant_id={h.Tenant} AND owner={WorkOrderService.IntakeJournal} AND operation_id={receipt.WorkOrderId}
+                """));
+        Assert.Equal(PostgresErrorCodes.CheckViolation, snapshotError.SqlState);
+        Assert.Equal("MAIN_ORIGINAL_OPERATION_IMMUTABLE", snapshotError.MessageText);
+
+        var draft = (await intake.GetByNoAsync(receipt.WorkOrderNo))!;
+        var first = draft.Processes[0];
+        var originalName = first.ProcessName;
+        first.ProcessName = "试改冻结工序";
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => intake.UpdateAsync(receipt.WorkOrderNo, draft, null));
+        AssertFrozen(Assert.IsType<PostgresException>(failure.GetBaseException()));
+        Assert.Equal(originalName, await h.Db.WorkOrderProcesses.AsNoTracking()
+            .Where(p => p.WorkOrderNo == receipt.WorkOrderNo && p.ProcessCd == first.ProcessCd && p.TaskCd == first.TaskCd)
+            .Select(p => p.ProcessName).SingleAsync());
+        Assert.Equal(WorkOrderStatus.Draft, await h.Db.WorkOrders.AsNoTracking().Where(w => w.Id == receipt.WorkOrderId)
+            .Select(w => w.Status).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0803_forward_guard_preserves_legacy_rows_and_has_no_direct_function_grants()
     {
         var database = await server.CreateIsolatedDatabaseAsync("20261208100000_StockSourceCutsV1");
@@ -469,6 +617,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 """).SingleAsync());
             Assert.Equal(1, await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
                 UPDATE public."T_WorkOrder" SET "Remarks"='旧写者回归' WHERE "TenantId"={h.Tenant} AND "Id"={legacy}
+                """));
+            Assert.Equal(1, await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE public."T_WorkOrder" SET "Status"=2 WHERE "TenantId"={h.Tenant} AND "Id"={adopted}
                 """));
             await writer.CommitAsync();
         }

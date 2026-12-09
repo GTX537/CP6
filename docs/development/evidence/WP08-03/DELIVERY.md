@@ -31,18 +31,31 @@
 | 创建同体重放 | 先核 MES 原意图与原主体，再复用普通工单对象查询权限，最后比较已保存的原请求。 |
 | 原意图结果查询 | 原执行键、预留根与摘要同时匹配，原结果仍须工单当前可见。未确定的结果保留 UNKNOWN。 |
 | 指定工单快照查询 | 普通工单读门后核对快照 ID 与同一根的冻结结果，并复核冻结基线、许可预约及适用偏离披露权限。 |
-| 旧工单读写 | 新库触发器仅对已有真实准入原结果的工单根拦截旧更新和删除。原表列、既有读入口及旧工单输入合同维持主线路径。 |
+| 旧工单读写 | 新库触发器为已提交准入根保护建单头、原键和删除边界，并允许既有授权的生命周期写入。普通工单沿用原表、权限和输入合同。 |
 
 接口、页面和权限反射登记只增具名入口。旧的通用 WorkOrder 创建、查询与恢复入口继续由原服务处理。新页面保留同身份、同执行键的完整建单请求。需要偏离时，同时保存原许可和预约对应的全部 Claim seal。原请求重试遇到当前失读时仍保留入口，以准确匹配的原结果或明确关闭结束未知恢复。
 
-| 共用入口 | 必要性与写者范围 |
+| 共用文件 | 必要性、追加范围与旧调用证据 |
 | --- | --- |
-| `WorkOrderService.cs`、`OperationsAccessV1.WorkOrderCreation.cs` | 用原工单序列、工单头及部门绑定，给具名入口传交付的预留根。旧入口仍按原方式分配根并验证部门版本。 |
-| `WorkOrderController.cs`、`OwnerPermissionRoutes.cs` | 新增创建、原键、快照三个 POST 模板。原通用新增、编辑、删除、状态动作及 V1/V2 恢复的路由和权限映射保留。 |
-| `ExecutionIntentPanel.vue` | 在原意图面板延迟加载具名建单，复用当前已准备的 REL/DEV 原件。原检查、登记及关闭仍调用原入口。 |
-| `ExecutionIntentService.cs` 及 PLM 预约、许可和偏离服务 | 保留原有锁身份与既有写者决定点。事务内去重及保存点由公共锁登记提供，预约最终确认仍能识别旧调用方写入的关闭。 |
-| 工程 SourceFence、配置替代服务及事务重试 | WP05-39 工程读锁支持保存点，冻结替代消费已存在的精确解析结果。死锁重试由具名建单显式启用。 |
-| 旧工单头写者 | 通用编辑、软删、下达、关闭及旧生产结果对历史根仍使用旧表与权限。准确命中具名原件的头禁止旧写者落库。工序和物料的历史投影字段不作为冻结依据。 |
+| `WorkOrderService.cs` | 让具名入口复用原序列和建单逻辑，并传入预留根。旧建单省略该参数时继续使用原分配和验证路径。验证组为 WorkOrder、ProductionResult 和 WP08-17。 |
+| `WorkOrderService.Owner.cs` | R1 让旧草稿编辑在替换工程子项前经过建单头冻结门。沿用旧授权、输入校验和保存事务，保留未采用根的编辑语义。反例仅改变已准入根的工序投影，仍需拒绝。 |
+| `OperationsAccessV1.WorkOrderCreation.cs` | 在原部门绑定流程接受服务端已预留根。旧请求的缺省参数、权限版本以及部门决定继续由原路径核对。验证组为 WorkOrderCreation 和 WP08-17。 |
+| `WorkOrderController.cs` | 追加具名创建、原键和快照三个 POST 入口，原通用编辑与状态入口继续绑定原服务和动作。验证组为 WorkOrder 与权限反射。 |
+| `OwnerPermissionRoutes.cs` | 以 HTTP 动词与路由模板追加三个事务内判权入口。既有反射清单及种子断言沿用原文件。 |
+| `ExecutionIntentPanel.vue` | 原面板按准确执行意图加载具名建单，复用准备好的 REL／DEV 原件。原意图检查、登记和原操作关闭由原入口处理。验证组为工单相关 Vitest。 |
+| `OwnerAdmissionLocksV1.cs` | 新增同连接的事务本地持锁登记。记录原锁身份，随保存点回滚，继续由各 Owner 的原锁函数实际取锁。H3 用双连接与 SQL 计数验证重用及重取。 |
+| `ExecutionIntentService.cs` | 让 REL、DEV 和建单共享同一意图锁。原数据库函数与租户、键、摘要判定保留，仅追加本事务持锁去重。验证组为 WP08-17 与 H3。 |
+| `ReleaseReservationContract.cs` | 追加内部原意图和签署策略属性，使建单消费持锁原件。既有公开确认继续返回原预约。验证组为 REL 与真实建单。 |
+| `ReleaseReservationService.cs` | 在准入和最终确认沿用 Bind／Reserve／Close 的预约根锁，追加同事务去重和租约复核。确认仍重读同一事务内旧调用方写入的关闭，保持原错误合同。证据为 REL 旧组及 H1 预约关闭竞争。 |
+| `ReleaseUseAuthorizationService.cs` | 用途许可根沿用已有 Dispatch advisory 锁键，追加事务内重复锁登记。旧许可写入和错误合同由 REL 用途组复核。 |
+| `ReleaseUseAuthorizationService.Reservations.cs` | 在预约最终当前许可判定持有原 Dispatch 锁，保障并发暂停不会改写准入结论，保留原摘要比较和 412。证据为 REL 旧组及 H1 许可暂停竞争。 |
+| `DeviationClaimRules.cs` | 追加内部 Claim 原回执及有效窗口，让建单冻结已证明的偏离见证。旧调用方仍由原公开确认读取决定。验证组为 DEV Claim。 |
+| `DeviationClaimService.cs` | 在准入确认复用原修订和有序 Scope 锁防止政策竞态。普通策略检查的缺省行为保留。证据为 WP05-33 旧写者、跨租户用例及 H1 政策停止竞争。 |
+| `EngineeringDeviationPolicyService.cs` | 保留策略写者的原 advisory 资源和全序，追加本事务持锁识别。验证组为 DEV 及 H1 政策停止竞争。 |
+| `EngineeringBaselineSourceFenceV1.cs` | 使用原工程源锁身份，登记随保存点回滚，确保后续引用重取真实锁。原工程更新保护仍沿用原路径。验证组为 BOM／ROU／REV、WP05-39 与 H3。 |
+| `ConfigurationSubstitutionService.cs` | 新增已登记解析的具名采用并允许传入同一个工程切点。旧解析缺省建立自己的切点，原门和结果仍按 WP05-39 的用例验证。 |
+| `EngineeringIterationService.cs` | 给具名建单追加显式 40P01 重试选项。旧调用默认仍只重试已确认 40001。真实建单注入两种 SQLSTATE 及确认丢失，工程上游组覆盖旧调用。 |
+| `ReleaseUseAuthorizationTests.cs` | 测试夹具追加可选工单权限，用于真实准入的隔离场景。旧许可组继续走缺省夹具，既有断言沿用。 |
 
 ## 验收探针
 
@@ -59,11 +72,36 @@
 
 ## 迁移
 
-仅在本地隔离 PostgreSQL 前滚 `20261208165000_MesWorkOrderIntakeV1`。冻结资料与结果沿用已有不可变操作日志。工单触发器以原行上的租户和根辨识已经采用的原件。触发器函数固定 `search_path`，PUBLIC 和其他角色无直接执行权。Core 审查目录在包含 WP10-14 的基线上由 PostgreSQL 18 重生成。WP08-03 的目录增量为该迁移、函数及工单触发器，身份依赖目录逐行相同。 [生成证据](<D:/CP6-test-artifacts/WP08-03/exec-20261208T164612Z/catalog-rebased>)
+在本地隔离 PostgreSQL 前滚 `20261208165000_MesWorkOrderIntakeV1`。冻结资料与结果沿用已有不可变操作日志。工单触发器以原行上的租户和根辨识已经采用的原件。触发器函数固定 `search_path`，PUBLIC 和其他角色无直接执行权。R1 直接更新该迁移。依据为 [WP08-03 范围及正反例](../../task-plans/WP08.md#L196) 与 [MES-WO-01 生命周期与工程边界](../../../design-handbook/modules/MES-WO-01.md#L22)。
+
+### 冻结列与原件
+
+| `T_WorkOrder` 列 | 保护的内容 |
+| --- | --- |
+| `TenantId`、`Id`、`WorkOrderNo` | 准入租户、预留根和真实工单号。 |
+| `OrderNo1`、`OrderNo2`、`OrderNo3`、`WebOrderNo`、`CustomerCd` | 旧头表的建单来源及客户投影。 |
+| `ProductCd`、`ProductName`、`ProductionQty`、`BaseCd`、`LotNo` | 建单的工程、实际工单范围及生产数量投影。 |
+| `DeliveryDate`、`PlanStartDate`、`PlanEndDate`、`Priority` | 建单头上的原计划投影。 |
+| `Creator`、`CreateDate`、`IsDeleted` | 创建审计及原件存续。物理删除也经过同一保护。 |
+| `Remarks` | 原头备注。现有取消动作写入的取消原因见运行态表。 |
+
+准入原键和制造快照引用实际落在 `cp6_main_owner_v1.operations` 的工单、快照及原意图回绑记录。源技术版本、基线、配置、原发生、工程／经营物料及单位、用途、REL 预约、DEV seal 与 CP22 份额均随原合同保存。沿用该日志的不可变保护。头表保护保留这些原记录关联的租户、Id 与工单号。旧编辑即使只替换工序或物料，也在原授权事务中记录本次编辑的工单根并触发头表冻结检查。记录仅增加检查，随事务结束清除。
+
+### 运行态列
+
+| `T_WorkOrder` 列 | 已有写者与语义 |
+| --- | --- |
+| `Status` | 旧下达、开始、暂停、恢复、完工、质量检验状态和取消状态。状态及当前授权由各自原入口判定。 |
+| `CompletedQty`、`DefectQty` | 旧报工、完工累计的实际良品和不良量。 |
+| `ActualStartDate`、`ActualEndDate` | 开始和末道工序完工的实际时间。 |
+| `Modifier`、`ModifyDate`、`RowVersion` | 既有写入审计和 PostgreSQL 乐观并发版本。 |
+| `Remarks` | 仅在转入旧取消状态时放行原取消原因备注。 |
+
+关闭在设计里是独立决定。现有 `WorkOrderStatus` 与旧工单路由提供完工、检验及取消，`operations/{operation}/close` 关闭的是未决定的建单操作。完整工单关闭归 [WP08-15](../../task-plans/WP08.md#wp08-15)，制造完成及全执行关闭归 [WP08-09](../../task-plans/WP08.md#wp08-09)。生命周期回归到旧质量检验更新落库，正式工单关闭待对应 Owner 实现。 [MES-WO-01 完成与关闭](../../../design-handbook/modules/MES-WO-01.md#L65)
 
 ## 原 AC 和后续依赖
 
-164 个改挂原编号、台账行、前置证据及原场景后续去向见 [AC 映射](<D:/CP6-test-artifacts/WP08-03/exec-20261208T164612Z/AC.md>)。MES-WO-01 的其他连续场景按 WP08-17 的逐条验收入口承接。正式 Purpose、已采用后的实际 DEV 多限制联合链及后验专业消费者由 WP08-18 接入。
+164 个改挂原编号、台账行、前置证据及原场景后续去向见 [AC 映射](AC.md)。R1 逐行补齐复核指出的 95 处。MES-WO-01 的其他连续场景按 WP08-17 的逐条验收入口承接。正式 Purpose、已采用后的实际 DEV 多限制联合链及后验专业消费者由 WP08-18 接入。
 
 设计依据为原任务的源引用，共十一项。 [数据库基线](../../08-postgresql-baseline.md)、[实施评估](../../assessments/20261011/implementation-assessment.json)、[MES-WO-01](../../../design-handbook/modules/MES-WO-01.md)、[规划夹具生成工具](../../../../tools/build_planning_fixture_patches.py)、[计划与材料映射](../../../design-handbook/remediation/05-planning-material-mapping.md)、[夹具 README](../../../design-handbook/remediation/assets/planning-fixtures/README.md)、[生成配方](../../../design-handbook/remediation/assets/planning-fixtures/generation-recipe.json)、[补丁](../../../design-handbook/remediation/assets/planning-fixtures/patches.json)、[闭环清单](../../../design-handbook/remediation/assets/planning-fixtures/planning-closure-manifest.json)、[验证清单](../../../design-handbook/remediation/assets/planning-fixtures/validation.json)、[操作目录](../../assessments/20261011/catalogs/operations.json)
 
