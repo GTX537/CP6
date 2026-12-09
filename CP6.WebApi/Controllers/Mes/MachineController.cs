@@ -19,6 +19,26 @@ public class MachineController : ControllerBase
 
     private string? CurrentUser => User?.Identity?.Name;
 
+    [HttpGet("/api/mes/res/v1/machines/{id:guid}")]
+    public Task<ResourceGateSnapshotV1> ResourceDetail(Guid id, [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.ReadAsync("MACHINE", id, ct);
+
+    [HttpPatch("/api/mes/res/v1/machines/{id:guid}"), RequestSizeLimit(65536)]
+    public Task<ResourceSourceResultV1> PatchResource(Guid id, [FromHeader(Name = "X-Command-Id")] Guid commandId,
+        [FromBody] ResourceMasterPatchV1 input, [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.PatchMasterAsync("MACHINE", id, commandId, input,
+            Request.Headers.TryGetValue("X-Resource-Write-Token", out var condition) ? condition.ToString() : null, ct);
+
+    [HttpGet("/api/mes/res/v1/machines/{id:guid}/commands/{commandId:guid}")]
+    public Task<ResourceMasterOperationV1> ReadResourceCommand(Guid id, Guid commandId,
+        [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.ReadMasterOperationAsync("MACHINE", id, commandId, ct);
+
+    [HttpPost("/api/mes/res/v1/machines/{id:guid}/commands/{commandId:guid}/close")]
+    public Task<ResourceMasterOperationV1> CloseResourceCommand(Guid id, Guid commandId,
+        [FromServices] ResourceWriteGateV1 resources, CancellationToken ct)
+        => resources.CloseMasterOperationAsync("MACHINE", id, commandId, ct);
+
     private IMachineCreationOperationsV1 Creations => _service as IMachineCreationOperationsV1
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
 

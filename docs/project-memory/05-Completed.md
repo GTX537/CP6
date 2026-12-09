@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-14 采购实际收货、GR/PO共同门与质量应用](../development/evidence/WP10-14/DELIVERY.md)（DONE），核对时间 `2026-12-08T19:04:43.033896+00:00`。
+- [WP08-01 设备工作中心版本、归属与当前资源门](../development/evidence/WP08-01/DELIVERY.md)（DONE），核对时间 `2026-12-09T00:31:23+00:00`。
 
 ### 已关闭目标
 

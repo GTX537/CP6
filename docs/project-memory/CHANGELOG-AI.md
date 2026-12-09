@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP08-01 设备工作中心版本、归属与当前资源门](../development/evidence/WP08-01/DELIVERY.md)（DONE），核对时间 `2026-12-09T00:31:23+00:00`。
 - [WP10-14 采购实际收货、GR/PO共同门与质量应用](../development/evidence/WP10-14/DELIVERY.md)（DONE），核对时间 `2026-12-08T19:04:43.033896+00:00`。
 - [WP10-05 库存完整cut、源事实读取与SUP/分析提供者](../development/evidence/WP10-05/DELIVERY.md)（DONE），核对时间 `2026-12-08T16:07:25+00:00`。
 - [WP07-06 采购到货源、GR商业根与收货授权提供者](../development/evidence/WP07-06/DELIVERY.md)（DONE），核对时间 `2026-12-08T10:00:09.288142+00:00`。
