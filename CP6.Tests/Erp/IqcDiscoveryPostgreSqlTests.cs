@@ -116,7 +116,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal((404, Body(missing)), (hidden.StatusCode, Body(hidden)));
         }
 
-        [CurrentPermissionPostgresFact(Skip = "R4 财税回执参加者会更新身份护栏，待财税 Owner 提供满足只读合同的原回执入口。")]
+        [CurrentPermissionPostgresFact]
         public async Task Wp0903_R4_b_tax_receipt_history_grant_controls_discovery_with_identical_hidden_page()
         {
             ObjectResult? absent = null;
@@ -130,7 +130,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             AssertSameEmptyPage(Assert.IsType<OkObjectResult>(absent), await Sources(iqc));
         }
 
-        [CurrentPermissionPostgresFact(Skip = "R4 财税回执参加者会更新身份护栏，待财税 Owner 提供满足只读合同的原回执入口。")]
+        [CurrentPermissionPostgresFact]
         public async Task Wp0903_R4_c_tax_book_and_pin_contention_fail_the_entire_page()
         {
             await using var purchase = await CreatePurchaseWithFinance("TAX", null);
@@ -167,36 +167,85 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
-        public async Task Wp0903_R4_d_financial_discovery_rolls_back_without_data_writes_or_residual_locks()
+        public async Task Wp0903_R4_d_financial_discovery_rolls_back_guard_write_and_preserves_all_rows()
         {
-            await CheckRollback("FX", canDiscover: true);
-            await CheckRollback("TAX", canDiscover: false);
+            var boundary = new IqcDiscoveryTransaction();
+            var sql = new IqcDiscoverySql();
+            await using var purchase = await CreatePurchaseWithFinance("TAX", null, boundary, sql);
+            var iqc = await DiscoveryOwner(purchase);
+            await PostDiscoveryPurchase(purchase);
+            var h = purchase.H;
+            await h.Db.Database.OpenConnectionAsync();
+            var discoveryConnection = (NpgsqlConnection)h.Db.Database.GetDbConnection();
+            var pid = discoveryConnection.ProcessID;
+            await using var peer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+            await peer.Database.OpenConnectionAsync();
+            var observer = (NpgsqlConnection)peer.Database.GetDbConnection();
+            Assert.NotEqual(pid, observer.ProcessID);
+            var before = await ReadDiscoverySnapshot(observer);
+            var locksBefore = await Locks();
+            boundary.Active = sql.Active = true;
+            Assert.Single(Page(await Sources(iqc)).Items);
+            Assert.Equal(pid, discoveryConnection.ProcessID);
+            var locksAfter = await Locks();
+            var after = await ReadDiscoverySnapshot(observer);
+            var rollback = Assert.Single(boundary.Rollbacks);
+            output.WriteLine($"发现连接 PID {pid}，锁 {locksBefore}→{locksAfter}；护栏 revision " +
+                $"{before.GuardRevision}→{rollback.GuardRevision}→{after.GuardRevision}；事务逐表插入/更新/删除 {rollback.Writes}。");
+            Assert.Equal((0L, 0L), (locksBefore, locksAfter));
+            Assert.Equal(IsolationLevel.ReadCommitted, rollback.Isolation);
+            Assert.Equal("cp6_platform_admin_guard_v1.root=0/1/0", rollback.Writes);
+            Assert.Equal(before.GuardRevision + 1, rollback.GuardRevision);
+            Assert.Equal(before.GuardRevision, after.GuardRevision);
+            Assert.Equal(before.Rows.Keys, after.Rows.Keys);
+            foreach (var (table, rows) in before.Rows)
+                Assert.True(rows.SequenceEqual(after.Rows[table], StringComparer.Ordinal), $"发现回滚后 {table} 的行值已变化。");
+            output.WriteLine($"回滚前后逐值核对 {before.Rows.Count} 张表，{before.Rows.Values.Sum(rows => rows.Count)} 行一致。");
+            Assert.Contains(sql.Commands, s => s.Contains("cp6_fin_gl_v1.pin_use_scope(", StringComparison.Ordinal));
+            Assert.DoesNotContain(sql.Commands, s => s.Contains("hold_receipt(", StringComparison.Ordinal) ||
+                s.Contains("hold_arrival(", StringComparison.Ordinal) || s.Contains("pg_advisory_xact_lock(", StringComparison.Ordinal));
 
-            async Task CheckRollback(string finance, bool canDiscover)
+            Task<long> Locks() => peer.Database.SqlQuery<long>($"""
+                SELECT count(*) AS "Value" FROM pg_catalog.pg_locks WHERE pid={pid}
+                """).SingleAsync();
+        }
+
+        private const string DiscoveryGuardRevision = "SELECT revision FROM cp6_platform_admin_guard_v1.root";
+
+        private static async Task<(long GuardRevision, SortedDictionary<string, List<string>> Rows)> ReadDiscoverySnapshot(
+            NpgsqlConnection connection)
+        {
+            // 每次分别获取已提交快照，完整比较表内值及重复行。
+            await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = DiscoveryGuardRevision;
+            var revision = (long)(await command.ExecuteScalarAsync())!;
+            command.CommandText = """
+                SELECT format('%I.%I', n.nspname, c.relname)
+                FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                WHERE c.relkind IN ('r', 'p') AND left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+                """;
+            var tables = new List<string>();
+            await using (var reader = await command.ExecuteReaderAsync())
             {
-                var boundary = new IqcDiscoveryTransaction();
-                var sql = new IqcDiscoverySql();
-                await using var purchase = await CreatePurchaseWithFinance(finance, null, boundary, sql);
-                var iqc = await DiscoveryOwner(purchase);
-                await PostDiscoveryPurchase(purchase);
-                var h = purchase.H;
-                await h.Db.Database.OpenConnectionAsync();
-                var pid = ((NpgsqlConnection)h.Db.Database.GetDbConnection()).ProcessID;
-                await using var peer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
-                Assert.Equal(0L, await Locks());
-                boundary.Active = sql.Active = true;
-                Assert.Equal(canDiscover ? 1 : 0, Page(await Sources(iqc)).Items.Length);
-                Assert.Equal(0L, await Locks());
-                Assert.Equal((IsolationLevel.ReadCommitted, ""), Assert.Single(boundary.Rollbacks));
-                Assert.Equal(canDiscover, sql.Commands.Any(s => s.Contains("cp6_fin_fx_v1.gate(", StringComparison.Ordinal)));
-                Assert.DoesNotContain(sql.Commands, s => s.Contains("hold_receipt(", StringComparison.Ordinal) ||
-                    s.Contains("hold_arrival(", StringComparison.Ordinal) || s.Contains("pg_advisory_xact_lock(", StringComparison.Ordinal) ||
-                    s.Contains("cp6_fin_gl_v1.pin_use_scope(", StringComparison.Ordinal));
-
-                Task<long> Locks() => peer.Database.SqlQuery<long>($"""
-                    SELECT count(*) AS "Value" FROM pg_catalog.pg_locks WHERE pid={pid}
-                    """).SingleAsync();
+                while (await reader.ReadAsync())
+                    tables.Add(reader.GetString(0));
             }
+
+            var snapshot = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var table in tables)
+            {
+                command.CommandText = $"SELECT row_to_json(t)::text FROM ONLY {table} AS t";
+                var rows = new List<string>();
+                await using var reader = await command.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                    rows.Add(reader.GetString(0));
+                rows.Sort(StringComparer.Ordinal);
+                snapshot.Add(table, rows);
+            }
+            await transaction.RollbackAsync();
+            return (revision, snapshot);
         }
 
         [CurrentPermissionPostgresFact]
@@ -272,7 +321,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed class IqcDiscoveryTransaction : DbTransactionInterceptor
         {
             internal bool Active;
-            internal List<(IsolationLevel Isolation, string Writes)> Rollbacks { get; } = [];
+            internal List<(IsolationLevel Isolation, string Writes, long GuardRevision)> Rollbacks { get; } = [];
 
             public override async ValueTask<InterceptionResult> TransactionRollingBackAsync(DbTransaction transaction,
                 TransactionEventData eventData, InterceptionResult result, CancellationToken ct = default)
@@ -283,10 +332,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 command.Transaction = transaction;
                 command.CommandText = """
                     SELECT coalesce(string_agg(schemaname || '.' || relname || '=' ||
-                      (n_tup_ins + n_tup_upd + n_tup_del)::text, ',' ORDER BY schemaname, relname), '')
+                      concat_ws('/', n_tup_ins, n_tup_upd, n_tup_del), ',' ORDER BY schemaname, relname), '')
                     FROM pg_catalog.pg_stat_xact_user_tables WHERE n_tup_ins + n_tup_upd + n_tup_del > 0
                     """;
-                Rollbacks.Add((transaction.IsolationLevel, (string)(await command.ExecuteScalarAsync(ct))!));
+                var writes = (string)(await command.ExecuteScalarAsync(ct))!;
+                command.CommandText = DiscoveryGuardRevision;
+                var revision = (long)(await command.ExecuteScalarAsync(ct))!;
+                Rollbacks.Add((transaction.IsolationLevel, writes, revision));
                 return result;
             }
         }

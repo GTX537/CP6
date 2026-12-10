@@ -188,8 +188,8 @@ public sealed partial class RfqRevisionOwner
             }
             if (doc.Kind == "SELECTION")
             {
-                if (admission == null) await RequireTaxReceipts(a, doc, site, ct, reads.Discovery != null);
-                else admission.Tax.Add(t => RequireTaxReceipts(a, doc, site, t));
+                if (reads.Tax is { } taxReads) taxReads.Add(t => RequireTaxReceipts(a, doc, site, t, reads.Discovery != null));
+                else await RequireTaxReceipts(a, doc, site, ct);
             }
             var localSources = Parse<RfqContent<JsonElement>>(doc.Content).Sources;
             if (doc.Kind == "RFQ_REVISION")

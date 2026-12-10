@@ -24,8 +24,6 @@ public sealed partial class RfqRevisionOwner
             """, discovery, "cp6_pur_gr_v1.committed_tuple(xmin)",
             discovery ? "" : " AND xmin<>pg_current_xact_id()::xid")).ToArrayAsync(ct);
         if (rows.Length == 0) return;
-        // 财税参加者会更新身份护栏。发现必须在只读事务内隐藏需要该参加者的原件。
-        if (discovery) throw Missing();
         var participant = await financial.JoinConsumerAsync(this, "PURCHASE_QUOTE", site.Finance ?? throw Missing(), authority.CurrentSubjectAsync,
             async (key, t) =>
             {

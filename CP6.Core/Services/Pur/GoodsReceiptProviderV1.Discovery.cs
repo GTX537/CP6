@@ -133,7 +133,7 @@ public sealed partial class GoodsReceiptProviderV1
             if (leaves.Count != 0) pending.Add((disclosure, leaves));
         }
 
-        // 同一页先读完所有 FX 原件，再核财税历史引用。任何争用直接结束整个事务。
+        // 同一页先读完所有 FX 原件，再进入财税账套门。任何争用直接结束整个事务。
         var fxDisclosed = new List<(PurchaseReceiptDiscoveryDisclosureV1 Disclosure, List<GoodsReceiptDiscoveryLeafV1> Leaves)>();
         foreach (var candidate in pending)
             if (await CompleteDiscoveryChecks(candidate.Disclosure.Fx, ct)) fxDisclosed.Add(candidate);

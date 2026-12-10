@@ -17,7 +17,7 @@
 
 已过采购读门的候选先统一执行本页全部 FX 原件检查，再执行财税检查。PO 外币绑定、RFQ 原率、TERMS 原选择及 FX_REFERENCE 走 WP11-67 的现行 RC 入口，执行其返回前复核。同次发现中，FX 复用已持租户门和账套／成员／上下文。NOWAIT 争用、40001 或 40P01 整页返回既有的 503 TECHNICAL_RETRY。
 
-已用财税回执有一项需财税 Owner 接续。实测现有 JoinConsumerAsync 在取得账套门及调用 pin_use_scope 前更新 cp6_platform_admin_guard_v1.root。事务回滚前的 PostgreSQL 写入计数为 1。执行候选在读取已提交采购原件时隐藏涉及已用财税回执的叶，随后仅为仍可披露的叶执行 FX 和财税版本历史读取。R4-b、R4-c 以及 R4-d 的财税成功读取等待可在同一 RC 事务执行且无数据写入的原回执入口。
+发现通过财税 Owner 的 `JoinConsumerAsync` 参加后，经账套门及 `pin_use_scope` 重核 PO 或 RFQ 的已用回执与原采购命令。撤销财税读权时隐藏对应叶。R5 允许现行读口更新 `cp6_platform_admin_guard_v1.root` 并分配事务 ID。R4-d 在回滚前用 `pg_stat_xact_user_tables` 按表核对写入，再从独立连接逐值比较护栏修订及所有业务表，同时核对发现使用同一物理连接且回滚后无残留锁。
 
 每个通过实际披露的叶才参与筛选、排序、条数和游标计算。响应保留现有的 items 与 nextCursor 合同。发现之后的任何新效果继续通过 WP07-16 按原键重新锁定、重读并复核，包括发现后撤销 FX 历史权的情况。
 
@@ -32,7 +32,7 @@
 | GoodsReceiptStoreV1.cs | 追加按 GR 切点及可见订单范围取候选的查询。原 GR 写者、预算和占用读回由采购组覆盖。 |
 | PurchaseOrderCommercialOwner.Receipt.cs、PurchaseOrderCommercialOwner.cs | 同一个 PO 披露判定为新发现收集跨 Owner 原件检查。旧入口与 WP07-16 写准入继续使用各自的事务和财务读口。 |
 | PurchaseOrderCommercialOwner.Authorized.cs、PurchaseRequestSourceOwner.cs、PurchaseRequestSourceOwner.Queries.cs | 已授权订单及 RFQ 原引用复用 PR 的精确版本、范围和六位数量判定。发现读取已提交 head、grant 及站点权。写准入沿用已有 PR 物理锁和登记。 |
-| PurchaseOrderCommercialOwner.Tax.cs、RfqRevisionOwner.Basis.cs | 以已提交回执判断是否需要财税参加。发现遇到该分支时在参加前隐藏。旧 RFQ 保留既有的事务内未提交过滤，旧 PO、RFQ 及写准入沿用财税参加及原命令验证。 |
+| PurchaseOrderCommercialOwner.Tax.cs、RfqRevisionOwner.Basis.cs | 发现按已提交回执进入财税原件读口，相关检查排在本页 FX 原件之后。旧 RFQ 沿用既有的事务内未提交过滤，旧 PO、RFQ 及写准入沿用财税参加及原命令验证。 |
 | RfqRevisionOwner.Handoff.cs、RfqRevisionOwner.Store.cs | 复用 RFQ 递归引用及最终权限校验，发现收集显式 FX、TERMS、FX_REFERENCE 及财税检查。旧路径仍由原入口检查事务条件。 |
 | QualityCurrentStoreV1.cs、QualityPolicyStoreV1.cs | QAP 目录与 catalog 已持登记随保存点回滚。原物理 SQL、锁模式和顺序沿用既有合同，有保存点探针和无保存点主线计数对照。 |
 | QualityFinalContractV1.cs、QualityPolicyOwnerV1.Mapping.cs | 追加用同一 GR 准入对象参加的回调并复用 QAP 原签发逻辑。旧 Serializable 路径与拒绝口径由回归组覆盖。 |
@@ -44,7 +44,7 @@
 
 ## 剩余出口
 
-隔离专业原件覆盖到货、检验程序、抽样成员、方法／设备资质及独立批准。生产服务工厂尚待注册实际权威来源，专业 Owner 门在未注册时拒绝正式效果。FX 探针与财税阻塞定位使用真实 Owner 和 PostgreSQL 回执。
+隔离专业原件覆盖到货、检验程序、抽样成员、方法／设备资质及独立批准。生产服务工厂尚待注册实际权威来源，专业 Owner 门在未注册时拒绝正式效果。FX 与已用财税回执探针使用真实 Owner 和 PostgreSQL 原件。
 
 | 下游依赖 | 接续范围 |
 | --- | --- |
@@ -55,4 +55,4 @@
 | [WP14-08](../../task-plans/WP14.md#wp14-08) | 联验跨域撤权、迟到结果、UNKNOWN、反重放与 OPS-IF-014，以及范围内逐行披露的耗时差异。筛选和原键 SQL 形态由本卡探针覆盖。 |
 | [WP14-09](../../task-plans/WP14.md#wp14-09) | 真实专业工厂注册、旧写者切换、原业务 wire／注册合同、真实库前滚和审计按后续授权与联验接续。 |
 
-原卡完整 AC、R1–R4 自查、实际 PostgreSQL 和前端计数、三项已知主线同指纹失败、复用文件 SHA-256 以及本地提交见本次执行回执与随附证据。真实库、部署及生产工厂验收分别按原任务记录。
+原卡完整 AC、R1–R5 自查、实际 PostgreSQL 和前端计数、三项已知主线同指纹失败、复用文件 SHA-256 以及本地提交见本次执行回执与随附证据。真实库、部署及生产工厂验收分别按原任务记录。

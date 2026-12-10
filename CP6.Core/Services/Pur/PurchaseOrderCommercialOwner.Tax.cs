@@ -55,8 +55,6 @@ public sealed partial class PurchaseOrderCommercialOwner
             SELECT policy_ref AS "PolicyRef",subject AS "Subject",receipt AS "Receipt" FROM cp6_po_v1.tax_uses
             WHERE tenant_id={Tenant} AND po_id={order.Id} AND revision_id={order.Revision}
             """, access.ReceiptDiscovery != null, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
-        // 财税参加者会更新身份护栏。发现必须在只读事务内隐藏需要该参加者的原件。
-        if (access.ReceiptDiscovery != null && uses.Length != 0) throw Missing();
         foreach (var use in uses)
         {
             var engine = financial ?? throw Missing();

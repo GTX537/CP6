@@ -206,7 +206,8 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
             if (body.TryGetProperty("evidence", out var evidence))
                 foreach (var reference in evidence.Deserialize<RfqRef[]>(RfqCommercialWire.Json)!) await ReadEvidence(a, site, reference, false, ct);
         }
-        if (admission == null) await ReadPoTaxes(a, site, h, ct);
+        if (discovery != null) discovery.Tax.Add(t => ReadPoTaxes(a, site, h, t));
+        else if (admission == null) await ReadPoTaxes(a, site, h, ct);
         else admission.Tax.Add(t => ReadPoTaxesForAdmission(a, site, h, t));
 
         async Task ReadRate(BoundRate rate, CancellationToken token)
