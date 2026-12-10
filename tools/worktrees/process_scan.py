@@ -1,23 +1,27 @@
 """工作树进程扫描。报告不包含命令行参数值。"""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
+import unit_records
+
 
 class ProcessScanError(RuntimeError):
     pass
 
 
-PARTIAL_MESSAGE = '同用户进程的工作目录或可执行路径部分不可见，请由总控在沙箱外执行'
+PARTIAL_MESSAGE = '部分不可读的派发进程缺少有效单元归属，请由总控在沙箱外执行'
 
 
 @dataclass
 class Scan:
     rows: list
     unverified_processes: list
+    unverified_outside_dispatch: list = field(default_factory=list)
+    processes_by_seat: dict = field(default_factory=dict)
 
 
 def exclude_ancestors(pid, parent_of):
@@ -54,20 +58,34 @@ def same_uid(entry):
     return False
 
 
-def command_summary(entry):
+def process_name(entry, fallback=''):
     try:
-        args = (entry / 'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
+        return (entry / 'comm').read_text(encoding='utf-8', errors='replace').rstrip('\n')
     except OSError:
-        return '命令行不可读'
-    if args == [b'']:
-        return '命令行为空'
-    program = os.fsdecode(args[0]).rsplit('/', 1)[-1]
-    if not re.fullmatch(r'[A-Za-z0-9_.+-]{1,64}', program):
-        program = '程序名不可显示'
-    return f'{program}（参数 {len(args) - 1} 个）'
+        return fallback
 
 
-def posix_processes(proc_root):
+def process_unit(entry):
+    try:
+        lines = (entry / 'cgroup').read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return None
+    # 优先匹配当前 cgroup 视图，再兼容旧 systemd 专用控制器。
+    lines.sort(key=lambda line: not (line.startswith('0::') or ':name=systemd:' in line))
+    other = None
+    for line in lines:
+        fields = line.split(':', 2)
+        if len(fields) != 3:
+            continue
+        for component in reversed(fields[2].split('/')):
+            if unit_records.is_dispatch(component):
+                return component
+            if other is None and component.endswith(('.service', '.scope', '.slice')):
+                other = component
+    return other
+
+
+def posix_processes(proc_root, units_directory, seat_ids):
     def parent_of(pid):
         try:
             stat = (proc_root / str(pid) / 'stat').read_bytes()
@@ -82,8 +100,8 @@ def posix_processes(proc_root):
     except (OSError, ValueError):
         current_pid = os.getpid()
     excluded = exclude_ancestors(current_pid, parent_of)
-    rows = []
-    unverified = []
+    scan = Scan([], [])
+    unit_cache = {}
     for entry in proc_root.iterdir():
         if not entry.name.isascii() or not entry.name.isdecimal() or int(entry.name) in excluded:
             continue
@@ -92,24 +110,39 @@ def posix_processes(proc_root):
             cwd = os.readlink(entry / 'cwd')
             exe = os.readlink(entry / 'exe')
         except PermissionError:
-            if same_uid(entry):
-                unverified.append(dict(pid=int(entry.name), cmdline_summary=command_summary(entry)))
+            if not same_uid(entry):
+                continue
+            unit = process_unit(entry)
+            row = dict(pid=int(entry.name), comm=process_name(entry), unit=unit)
+            if not unit_records.is_dispatch(unit):
+                scan.unverified_outside_dispatch.append(row)
+                continue
+            if unit not in unit_cache:
+                unit_cache[unit] = unit_records.read(units_directory, unit)
+            record = unit_cache[unit]
+            seat_id = record['seat_id'] if record is not None else None
+            if record is None or (seat_id is not None and seat_id not in seat_ids):
+                scan.unverified_processes.append(row)
+            elif seat_id is not None:
+                scan.processes_by_seat.setdefault(seat_id, []).append(
+                    dict(pid=row['pid'], name=row['comm'], via='unit', unit=unit))
             continue
         except OSError:
             # 进程已退出或内核线程没有这些链接。
             continue
-        try:
-            name = (entry / 'comm').read_text(encoding='utf-8', errors='replace').rstrip('\n')
-        except OSError:
-            name = Path(exe).name
-        rows.append(dict(ProcessId=int(entry.name), Name=name, CommandLine=args,
-                         ExecutablePath=exe, Cwd=cwd))
-    return Scan(rows, sorted(unverified, key=lambda row: row['pid']))
+        name = process_name(entry, Path(exe).name)
+        scan.rows.append(dict(ProcessId=int(entry.name), Name=name, CommandLine=args,
+                              ExecutablePath=exe, Cwd=cwd))
+    for rows in (scan.unverified_processes, scan.unverified_outside_dispatch, *scan.processes_by_seat.values()):
+        rows.sort(key=lambda row: row['pid'])
+    return scan
 
 
-def processes(proc_root=Path('/proc')):
+def processes(proc_root=Path('/proc'), *, units_directory=None, seat_ids=()):
     try:
-        return Scan(windows_processes(), []) if os.name == 'nt' else posix_processes(Path(proc_root))
+        if os.name == 'nt':
+            return Scan(windows_processes(), [])
+        return posix_processes(Path(proc_root), units_directory, seat_ids)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ProcessScanError('无法读取本机进程') from exc
 

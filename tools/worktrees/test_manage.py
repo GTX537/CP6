@@ -16,6 +16,7 @@ if importlib.util.find_spec('manage'):
     import manage
     import process_scan
     import registry
+    import unit_records
 else:
     manage = None
 
@@ -32,6 +33,7 @@ class FakeGit:
         self.processes = []
         self.review_trees = []
         self.unverified_processes = []
+        self.unverified_outside_dispatch = []
         self.adopted = False
         self.deleted = []
         self.dependencies = []
@@ -44,7 +46,7 @@ class FakeGit:
         return rows + self.review_trees
 
     def scan_processes(self):
-        return process_scan.Scan([], self.unverified_processes)
+        return process_scan.Scan([], self.unverified_processes, self.unverified_outside_dispatch)
 
     def workspace(self, path, scan=None):
         return dict(repository='CP6', head=self.head, branch=self.current, dirty=self.dirty,
@@ -233,15 +235,31 @@ class LinuxRuntimeTests(unittest.TestCase):
                 child.stdin.close()
                 child.wait(timeout=10)
 
-    def test_partial_proc_keeps_same_uid_only_and_does_not_expose_arguments(self):
+    def test_unreadable_proc_classifies_tracked_unknown_and_outside_units(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             seat = root / 'dev-1'
             uid = os.getuid()
-            for pid, owner in ((101, uid), (102, uid + 1), (103, uid), (104, uid), (105, uid)):
+            units = root / 'units'
+            unit_records.write(units, 'codex-task-exec.service', 'DEV-1', root / 'task')
+            unit_records.write(units, 'codex-review-coord.service', None, root / 'review')
+            unit_records.write(units, 'codex-unbound-exec.service', 'UNKNOWN-SEAT', root / 'unbound')
+            cases = (
+                (101, uid, 'codex', 'app.slice/codex-task-exec.service/child.scope'),
+                (102, uid + 1, 'codex', 'app.slice/codex-foreign-exec.service'),
+                (103, uid, 'codex', 'session-88.scope'),
+                (104, uid, 'codex', 'app.slice/codex-missing-exec.service'),
+                (105, uid, 'codex', 'session-88.scope'),
+                (106, uid, 'ssh-agent', 'app.slice/cp6-github-agent.service'),
+                (107, uid, 'codex', 'app.slice/codex-review-coord.service'),
+                (108, uid, 'codex', 'app.slice/codex-unbound-exec.service'),
+            )
+            for pid, owner, name, cgroup in cases:
                 entry = root / str(pid)
                 entry.mkdir()
                 (entry / 'status').write_text(f'Name:\tcodex\nUid:\t{owner}\t{owner}\t{owner}\t{owner}\n')
+                (entry / 'comm').write_text(f'{name}\n')
+                (entry / 'cgroup').write_text(f'0::/user.slice/user@{uid}.service/{cgroup}\n')
                 (entry / 'cmdline').write_bytes(b'/usr/bin/codex\x00--token=fixture-value\x00')
                 (entry / 'exe').symlink_to('/usr/bin/codex')
                 (entry / 'cwd').symlink_to(seat)
@@ -250,17 +268,22 @@ class LinuxRuntimeTests(unittest.TestCase):
             (root / 'self').symlink_to('110')
 
             def readlink(path):
-                if path in (root / '101' / 'cwd', root / '102' / 'cwd', root / '104' / 'exe'):
+                if path.parent.name in ('101', '102', '104', '106', '107', '108') and path.name in ('cwd', 'exe'):
                     raise PermissionError('模拟不可读的进程链接')
                 return original_readlink(path)
 
             with patch.object(process_scan.os, 'readlink', side_effect=readlink):
-                scan = process_scan.processes(root)
+                scan = process_scan.processes(root, units_directory=units, seat_ids={'DEV-1'})
             self.assertEqual(process_scan.references(seat, scan.rows), [{'pid': 103, 'name': 'codex'}])
-            partial = sorted(scan.unverified_processes, key=lambda row: row['pid'])
-            self.assertEqual([row['pid'] for row in partial], [101, 104])
-            self.assertIn('codex', partial[0]['cmdline_summary'])
-            self.assertNotIn('fixture-value', json.dumps(partial))
+            self.assertEqual(scan.processes_by_seat, {
+                'DEV-1': [dict(pid=101, name='codex', via='unit', unit='codex-task-exec.service')],
+            })
+            self.assertEqual([row['pid'] for row in scan.unverified_processes], [104, 108])
+            self.assertEqual(scan.unverified_outside_dispatch, [
+                dict(pid=106, comm='ssh-agent', unit='cp6-github-agent.service'),
+            ])
+            summaries = (scan.unverified_processes, scan.unverified_outside_dispatch, scan.processes_by_seat)
+            self.assertNotIn('fixture-value', json.dumps(summaries))
 
 
 class LifecycleTests(unittest.TestCase):
@@ -304,7 +327,7 @@ class LifecycleTests(unittest.TestCase):
             self.manager.layout(self.manager.read())
 
     def test_partial_process_scan_refuses_lifecycle_before_layout_or_state_changes(self):
-        self.git.unverified_processes = [dict(pid=101, cmdline_summary='codex')]
+        self.git.unverified_processes = [dict(pid=101, comm='codex', unit='codex-unknown-exec.service')]
         calls = (self.start, self.finish,
                  lambda: self.manager.resume('CP6', 'TASK-1', 'OWNER', self.git.head, '继续任务'),
                  lambda: self.manager.bind('DEV-1', 'CP6', 'OWNER'))
@@ -316,20 +339,31 @@ class LifecycleTests(unittest.TestCase):
                 self.assertFalse(self.state.exists())
 
     def test_status_reports_partial_and_keeps_workspace_checks(self):
-        partial = [dict(pid=101, cmdline_summary='codex（参数 2 个）')]
+        partial = [dict(pid=101, comm='codex', unit='codex-unknown-exec.service')]
+        outside = [dict(pid=102, comm='sshd-session', unit='session-15.scope')]
         self.git.unverified_processes = partial
-        self.git.roots = {'CP6': 'main-repo'}
+        self.git.unverified_outside_dispatch = outside
+        self.git.runtime = self.state.parent
         with patch.object(manage.registry, 'load', return_value=self.policy), \
              patch.object(manage, 'GitBackend', return_value=self.git), \
-             patch.object(manage.inventory, 'git', return_value=str(self.state.parent)), \
              patch.object(sys, 'argv', ['manage.py', 'status']), \
              patch('sys.stdout', new_callable=io.StringIO) as output:
             manage.main()
         status = json.loads(output.getvalue())
         self.assertEqual(status['unverified_processes'], partial)
+        self.assertEqual(status['unverified_outside_dispatch'], outside)
         self.assertIn('PROCESS_SCAN_PARTIAL', status['warnings'][0])
         self.assertIn('DEV-1', status['workspace_checks'])
         self.assertNotIn('layout_error', status)
+
+    def test_outside_process_does_not_block_but_tracked_seat_process_does(self):
+        self.git.unverified_outside_dispatch = [dict(pid=23, comm='ssh-agent', unit='session-8.scope')]
+        self.git.processes = [dict(pid=24, name='codex', via='unit', unit='codex-task-exec.service')]
+        with self.assertRaisesRegex(manage.Refusal, 'PROCESSES'):
+            self.start()
+        self.assertFalse(self.state.exists())
+        self.git.processes.clear()
+        self.assertEqual(self.start()['status'], 'active')
 
     def test_first_schema_three_status_initializes_empty_runtime_state(self):
         self.policy.update(schema_version=3, host_id='cp6dev', status='active')
@@ -496,6 +530,15 @@ class GitSafetyTests(unittest.TestCase):
         return b
 
     def task(self):return dict(repository='CP6',branch='codex/task-1',target='main',base='a'*40)
+
+    def test_workspace_reports_unit_process_only_for_its_registered_seat(self):
+        backend = self.backend()
+        backend.seats = {manage.inventory.norm('seat1'): 'DEV-1', manage.inventory.norm('seat2'): 'DEV-2'}
+        matched = dict(pid=44, name='codex', via='unit', unit='codex-fixture-exec.service')
+        scan = process_scan.Scan([], [], [], {'DEV-2': [matched]})
+        with patch.object(manage.inventory, 'git', return_value=''):
+            self.assertEqual(backend.workspace('seat1', scan)['processes'], [])
+            self.assertEqual(backend.workspace('seat2', scan)['processes'], [matched])
 
     def test_squash_uses_pr_mapping_and_remote_ancestry(self):
         b=self.backend();b.gh=lambda *a:dict(state='MERGED',headRefOid='c'*40,headRefName='codex/task-1',baseRefName='main',mergeCommit={'oid':'d'*40},url='verified-pr')

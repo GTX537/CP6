@@ -16,25 +16,47 @@ import launch_sandbox
 class LaunchSandboxTests(unittest.TestCase):
     def setUp(self):
         self.repo = Path(__file__).resolve().parents[2]
-        fixture = tempfile.TemporaryDirectory(prefix='.cp6-launch-probe-', dir=self.repo)
+        seat_tmp = Path(os.environ.get('CP6_SEAT_TMP', Path.home() / 'cp6-seat-tmp/DEV-1'))
+        fixture = tempfile.TemporaryDirectory(prefix='.cp6-launch-probe-',
+                                              dir=seat_tmp if seat_tmp.is_dir() else Path.home())
         self.addCleanup(fixture.cleanup)
         self.root = Path(fixture.name)
         self.home = self.root / 'home'
         self.seat = self.root / 'seat'
-        self.primary = self.root / 'primary'
+        self.primary = self.root / 'CP6'
         self.common = self.primary / '.git'
         self.dispatch = self.root / '派发 $ 目录'
         self.tmp = self.root / 'seat-tmp'
+        self.workdir = self.root / 'analysis'
+        self.units = self.common / 'cp6-workspaces/units'
         self.caches = [self.home / '.codex', self.home / '.nuget', self.home / '.npm']
         self.writable = [self.seat, self.common, self.dispatch, self.tmp, *self.caches]
         self.hidden = [self.home / name for name in (
             '.ssh', '.config/gh', '.config/cp6', 'pg', 'cp6-demo', 'cp6-migration/private',
         )] + [self.root / 'run' / 'user' / str(os.getuid())]
-        for directory in [self.seat, self.primary, self.dispatch, self.tmp, *self.caches, *self.hidden]:
+        for directory in [self.seat, self.primary, self.dispatch, self.tmp, self.workdir, *self.caches, *self.hidden]:
             directory.mkdir(parents=True, exist_ok=True)
         self.sibling = self.home / '.config' / 'visible'
         self.sibling.write_text('隔离夹具', encoding='utf-8')
         (self.home / 'alias').symlink_to('.ssh')
+
+    def policy(self):
+        return {
+            'status': 'active', 'capacity': {},
+            'primary_checkouts': [{'repository': 'CP6', 'path': str(self.primary)}],
+            'sandbox': {
+                'hidden_paths': list(map(str, self.hidden)), 'writable_paths': list(map(str, self.caches)),
+                'workdir_codex': {'memory_max': '12G', 'cpu_quota': '300%', 'tasks_max': 2048},
+            },
+            'shared_cache': {'nuget_packages': str(self.home / '.nuget' / 'packages')},
+            'scan_containers': [str(self.home / '.codex' / 'worktrees')],
+            'slots': [{
+                'id': 'DEV-1', 'path': str(self.seat), 'tmp_dir': str(self.tmp),
+                'port_range': {'first': 55700, 'last': 55749},
+                'postgres': {'socket_dir': str(self.home / 'pg' / 'run')},
+                'codex': {'memory_max': '20G', 'cpu_quota': '600%', 'tasks_max': 4096},
+            }],
+        }
 
     def plan(self):
         return launch_sandbox.mount_arguments(self.writable, self.hidden, self.seat, self.tmp)
@@ -55,11 +77,14 @@ class LaunchSandboxTests(unittest.TestCase):
 
     def test_missing_bwrap_closes_dispatch_and_leaves_nonzero_marker(self):
         with patch.object(launch_sandbox, 'BWRAP', str(self.root / 'missing-bwrap')):
-            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '')
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '',
+                                      self.units, 'codex-fixture-exec.service', 'DEV-1')
         self.assertEqual(code, 2)
         self.assertEqual((self.dispatch / 'run.done').read_text(), '2\n')
         self.assertIn('派发已拒绝', (self.dispatch / 'codex-run.err').read_text())
         self.assertFalse((self.dispatch / 'codex-run.jsonl').read_bytes())
+        record = launch_sandbox.unit_records.read(self.units, 'codex-fixture-exec.service')
+        self.assertEqual((record['seat_id'], record['dispatch_dir']), ('DEV-1', str(self.dispatch)))
 
     def test_failed_bwrap_retains_error_and_never_invokes_an_unsandboxed_command(self):
         bwrap = self.root / 'fixture-bwrap'
@@ -69,12 +94,57 @@ class LaunchSandboxTests(unittest.TestCase):
         outside.write_text('保留原件', encoding='utf-8')
         (self.dispatch / 'codex-run.err').symlink_to(outside)
         with patch.object(launch_sandbox, 'BWRAP', str(bwrap)):
-            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '')
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '',
+                                      self.units, 'codex-fixture-exec.service', 'DEV-1')
         self.assertEqual(code, 37)
         self.assertEqual((self.dispatch / 'run.done').read_text(), '37\n')
         self.assertIn('模拟外层挂载失败', (self.dispatch / 'codex-run.err').read_text())
         self.assertEqual(outside.read_text(), '保留原件')
         self.assertFalse((self.dispatch / 'codex-run.jsonl').read_bytes())
+
+    def test_non_seat_mount_plan_keeps_checkouts_and_git_metadata_read_only(self):
+        policy = self.policy()
+        cached_trees = self.home / '.codex' / 'worktrees'
+        cached_trees.mkdir()
+        mounts = launch_sandbox.prepare_mounts(policy, '', self.dispatch, self.workdir, '')
+        bindings = {mounts[i + 2] for i, option in enumerate(mounts) if option == '--bind'}
+        self.assertEqual(bindings, {str(self.workdir), str(self.dispatch), str(self.dispatch / 'tmp'),
+                                   '/tmp', *map(str, self.caches)})
+        self.assertIn(('--ro-bind', str(cached_trees), str(cached_trees)), zip(mounts, mounts[1:], mounts[2:]))
+        for checkout in (self.seat, self.primary, self.common, self.root):
+            with self.subTest(checkout=checkout), self.assertRaisesRegex(ValueError, '重叠'):
+                launch_sandbox.prepare_mounts(policy, '', self.dispatch, checkout, '')
+        (self.workdir / 'unregistered' / '.git').mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, '包含 Git 仓库'):
+            launch_sandbox.prepare_mounts(policy, '', self.dispatch, self.workdir, '')
+
+    def test_review_tmp_workdir_is_bound_after_private_tmp(self):
+        workdir = Path('/tmp/cp6-review-fixture')
+        args = launch_sandbox.mount_arguments([workdir, self.tmp], self.hidden, workdir, self.tmp,
+                                             allow_tmp_children=True)
+        bindings = list(zip(args, args[1:], args[2:]))
+        alias = ('--bind', str(self.tmp), '/tmp')
+        scratch = ('--bind', str(workdir), str(workdir))
+        self.assertLess(bindings.index(alias), bindings.index(scratch))
+        with self.assertRaisesRegex(ValueError, '保留挂载重叠'):
+            launch_sandbox.mount_arguments([Path('/tmp')], self.hidden, Path('/tmp'), self.tmp,
+                                           allow_tmp_children=True)
+
+    def test_unit_metadata_replaced_on_same_service_and_registration_failure_stops_launch(self):
+        unit = 'codex-fixture-exec.service'
+        records = launch_sandbox.unit_records
+        records.write(self.units, unit, 'DEV-1', self.dispatch)
+        records.write(self.units, unit, None, self.workdir)
+        record = records.read(self.units, unit)
+        self.assertEqual((record['seat_id'], record['dispatch_dir']), (None, str(self.workdir)))
+        bad_directory = self.root / 'not-a-directory'
+        bad_directory.touch()
+        with patch.object(launch_sandbox.subprocess, 'run') as execute:
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '',
+                                      bad_directory, unit, '')
+            execute.assert_not_called()
+        self.assertEqual(code, 2)
+        self.assertEqual((self.dispatch / 'run.done').read_text(), '2\n')
 
     def test_real_bwrap_hides_paths_blocks_home_writes_and_allows_normal_git_commit(self):
         probe = subprocess.run([launch_sandbox.BWRAP, '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
@@ -84,21 +154,11 @@ class LaunchSandboxTests(unittest.TestCase):
         )
         if not namespace_unavailable:
             self.assertEqual(probe.returncode, 0, probe.stderr)
-        subprocess.run(['git', 'init', '-q', '--separate-git-dir', str(self.common), str(self.seat)], check=True)
+        subprocess.run(['git', 'init', '-q', str(self.primary)], check=True)
+        (self.seat / '.git').write_text(f'gitdir: {self.common}\n', encoding='utf-8')
         policy = {
             'schema_version': 3, 'capacity': {},
-            'hosts': {'fixture-host': {
-                'status': 'active', 'capacity': {},
-                'primary_checkouts': [{'path': str(self.primary)}],
-                'sandbox': {'hidden_paths': list(map(str, self.hidden)), 'writable_paths': list(map(str, self.caches))},
-                'shared_cache': {'nuget_packages': str(self.home / '.nuget' / 'packages')},
-                'slots': [{
-                    'id': 'DEV-1', 'path': str(self.seat), 'tmp_dir': str(self.tmp),
-                    'port_range': {'first': 55700, 'last': 55749},
-                    'postgres': {'socket_dir': str(self.home / 'pg' / 'run')},
-                    'codex': {'memory_max': '20G', 'cpu_quota': '600%', 'tasks_max': 4096},
-                }],
-            }},
+            'hosts': {'fixture-host': self.policy()},
         }
         registry_path = self.root / 'registry.json'
         registry_path.write_text(json.dumps(policy), encoding='utf-8')
@@ -107,10 +167,15 @@ class LaunchSandboxTests(unittest.TestCase):
 import os
 import sys
 args = sys.argv[1:]
-assert {'--user', '--unit=codex-fixture-exec', '--collect', 'MemoryMax=20G',
-        'CPUQuota=600%', 'TasksMax=4096'} <= set(args)
+assert {'--user', '--unit=codex-fixture-exec.service', '--collect'} <= set(args)
 command = args[args.index('--') + 1:]
 assert command[:2] == ['/usr/bin/env', '-i']
+seat_mode = command[-1] == 'DEV-1'
+if seat_mode:
+    assert {'MemoryMax=20G', 'CPUQuota=600%', 'TasksMax=4096'} <= set(args)
+else:
+    assert command[-1] == '' and {'MemoryMax=12G', 'CPUQuota=300%', 'TasksMax=2048'} <= set(args)
+    assert all(not value.startswith('CP6_SEAT_') for value in command)
 worker = command.index('/usr/bin/python3')
 check = (
     'import os, sys; '
@@ -140,7 +205,7 @@ if resume:
 else:
     assert args[args.index('-C') + 1] == os.getcwd()
 fixture = json.load(sys.stdin)
-assert os.getcwd() == fixture['seat']
+assert os.getcwd() == fixture['workdir']
 assert 'FAKE_TOKEN' not in os.environ
 print('FAKE_TOKEN 存在：否', file=sys.stderr)
 for path in fixture['hidden']:
@@ -153,7 +218,14 @@ assert home_write.returncode != 0
 print('家目录额外写入：拒绝', file=sys.stderr)
 assert os.environ['TMPDIR'] == '/tmp'
 Path('/tmp/share-probe').touch()
-if not resume:
+if fixture['review']:
+    assert 'CP6_SEAT_ID' not in os.environ
+    for path in (fixture['seat'], fixture['common']):
+        result = subprocess.run(['/usr/bin/touch', str(Path(path) / 'unexpected-write')], capture_output=True)
+        assert result.returncode != 0
+    Path('review-proof.txt').write_text('fixture')
+    print('非席位派发 · 席位和主仓 Git 公共目录写入拒绝', file=sys.stderr)
+elif not resume:
     Path('sandbox-proof.txt').write_text('fixture')
     subprocess.run(['git', 'add', 'sandbox-proof.txt'], check=True)
     subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
@@ -164,17 +236,24 @@ print(json.dumps({'type': 'turn.completed'}))
 sys.exit(17 if resume else 0)
 """, encoding='utf-8')
         codex.chmod(0o755)
-        prompt = dict(seat=str(self.seat), hidden=list(map(str, self.hidden)), visible=str(self.sibling))
-        (self.dispatch / 'prompt.md').write_text(json.dumps(prompt), encoding='utf-8')
         env = dict(os.environ, HOME=str(self.home), FAKE_TOKEN='x',
                    CP6_HOST='fixture-host', CP6_WORKTREE_REGISTRY=str(registry_path),
                    PATH=str(self.root) + ':' + os.environ['PATH'])
         launch = self.repo / 'tools' / 'worktrees' / 'codex' / 'launch-codex.sh'
-        command = [str(launch), 'FIXTURE', 'EXEC', 'DEV-1', str(self.dispatch), 'fixture-model', 'high']
-        for resume, extra, expected in ((False, [], 0), (True, ['resume', 'fixture-session'], 17)):
-            result = subprocess.run([*command, *extra], capture_output=True, text=True, env=env, timeout=45)
+        for mode, resume, expected in (('seat', False, 0), ('seat', True, 17), ('review', False, 0)):
+            review = mode == 'review'
+            workdir = self.workdir if review else self.seat
+            prompt = dict(review=review, workdir=str(workdir), seat=str(self.seat), common=str(self.common),
+                          hidden=list(map(str, self.hidden)), visible=str(self.sibling))
+            (self.dispatch / 'prompt.md').write_text(json.dumps(prompt), encoding='utf-8')
+            selector = ['--workdir', str(workdir)] if review else ['DEV-1']
+            extra = ['resume', 'fixture-session'] if resume else []
+            command = [str(launch), 'FIXTURE', 'EXEC', *selector, str(self.dispatch), 'fixture-model', 'high', *extra]
+            result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=45)
             err = (self.dispatch / 'codex-run.err').read_text() if (self.dispatch / 'codex-run.err').exists() else ''
             self.assertIn('FAKE_TOKEN 存在：否', result.stdout, result.stderr)
+            record = launch_sandbox.unit_records.read(self.units, 'codex-fixture-exec.service')
+            self.assertEqual(record['seat_id'], None if review else 'DEV-1')
             if namespace_unavailable:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(int((self.dispatch / 'run.done').read_text()), result.returncode)
@@ -187,7 +266,13 @@ sys.exit(17 if resume else 0)
             self.assertEqual(err.count('隐藏路径存在：否'), len(self.hidden))
             self.assertIn('FAKE_TOKEN 存在：否', err)
             self.assertIn('家目录额外写入：拒绝', err)
-            if not resume:
+            if review:
+                self.assertIn('席位和主仓 Git 公共目录写入拒绝', err)
+                self.assertTrue((self.workdir / 'review-proof.txt').is_file())
+                self.assertTrue((self.dispatch / 'tmp' / 'share-probe').is_file())
+                self.assertFalse((self.seat / 'unexpected-write').exists())
+                self.assertFalse((self.common / 'unexpected-write').exists())
+            elif not resume:
                 self.assertIn('普通 git commit：通过', err)
             self.assertTrue((self.tmp / 'share-probe').is_file())
         if namespace_unavailable:

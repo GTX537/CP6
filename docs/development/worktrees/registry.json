@@ -176,6 +176,11 @@
         "/home/cp6/cp6-wt/coord"
       ],
       "sandbox": {
+        "workdir_codex": {
+          "memory_max": "12G",
+          "cpu_quota": "300%",
+          "tasks_max": 2048
+        },
         "writable_paths": [
           "/home/cp6/.codex",
           "/home/cp6/.nuget",

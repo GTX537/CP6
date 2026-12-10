@@ -12,6 +12,9 @@ def norm(p):
     if os.name == 'nt':
         return value.replace('\\', '/').casefold().removeprefix('//?/')
     return value
+def seats_by_path(policy):
+    return {norm(seat[key]): seat['id'] for seat in policy['slots']
+            for key in ('path', 'replacement_path') if key in seat}
 def fs_path(p):
     value=os.path.abspath(p)
     return '\\\\?\\'+value if os.name=='nt' and not value.startswith('\\\\?\\') else value
@@ -103,7 +106,7 @@ def unregistered_candidates(containers, records):
             except OSError as e:
                 result.append(dict(path=str(p),classification='unregistered-scan-error',error=str(e)))
     return result
-def inspect(record, allroots, refs, process_list, active_paths, process_error=None):
+def inspect(record, allroots, refs, process_list, active_paths, process_error=None, unit_refs=()):
     r=dict(record);r['registered_head']=r.pop('HEAD',None);p=Path(r['path']);r['errors']=[]
     if not p.exists():return dict(r,classification='missing-registration',reason='directory absent; prune is metadata-only',logical_bytes=0)
     r.update(size_scan(p,allroots))
@@ -128,7 +131,7 @@ def inspect(record, allroots, refs, process_list, active_paths, process_error=No
         if known:r['unique_to_current_remote_heads_count']=int(git(p,'rev-list','--count',r['head'],'--not',*known))
         r['agents_files']=[str(f) for f in [p/'AGENTS.md',*(parent/'AGENTS.md' for parent in p.parents)] if f.is_file()]
     except (RuntimeError,OSError,AssertionError,subprocess.TimeoutExpired) as e:r['errors'].append(str(e))
-    r['process_refs'] = process_scan.references(p, process_list)
+    r['process_refs'] = process_scan.references(p, process_list) + list(unit_refs)
     if r['is_primary']:r.update(classification='primary-retain',reason='primary checkout; never remove')
     elif norm(p) in active_paths or r['process_refs']:r.update(classification='in-use',reason='explicit retained/active path or process reference')
     elif r['errors'] or r['scan_errors'] or r.get('remote_probe_error') or process_error:r.update(classification='manual-review',reason='inspection or remote verification incomplete')
@@ -168,21 +171,27 @@ def main():
             print('Verified remote: '+c['repository']+' '+c['common_dir'],file=sys.stderr,flush=True)
         except (RuntimeError,OSError,subprocess.TimeoutExpired) as e:refs[key]={'error':str(e)}
     perror = None
+    cp6_common = next((c['common_dir'] for c in commons.values() if c['repository'] == 'CP6'), None)
+    units_directory = Path(cp6_common) / 'cp6-workspaces/units' if cp6_common else None
+    seats = seats_by_path(policy)
     try:
-        scan = process_scan.processes()
+        scan = process_scan.processes(units_directory=units_directory, seat_ids=set(seats.values()))
         if scan.unverified_processes:
             perror = f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}'
     except process_scan.ProcessScanError as exc:
         scan, perror = process_scan.Scan([], []), f'PROCESS_SCAN: {exc}'
     allroots={norm(x['path']) for x in records};active={norm(x) for x in [os.getcwd(),*args.active,*retained]};results=[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1,min(args.workers,8))) as pool:
-        futures=[pool.submit(inspect,r,allroots,refs,scan.rows,active,perror) for r in records]
+        futures = [pool.submit(inspect, r, allroots, refs, scan.rows, active, perror,
+                               scan.processes_by_seat.get(seats.get(norm(r['path'])), ()))
+                   for r in records]
         for f in concurrent.futures.as_completed(futures):
             results.append(f.result())
             if len(results)%10==0:print(f'Inventoried {len(results)}/{len(records)}',file=sys.stderr,flush=True)
     data=dict(observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),measurement='Logical file lengths, no reparse traversal; nested inventoried roots excluded from parents. Hardlinks may be counted per path. Not allocated disk size or a deletion recommendation.',process_query_error=perror,process_limit='命令行、程序路径和 Linux 工作目录只用于定位进程；仍须确认实际写入者并正常移除工作树。',repositories=list(commons.values()),remote_probes=refs,excluded=exclusions,worktrees=sorted(results,key=lambda x:(x['repository'],x['path'])),volumes={v:shutil.disk_usage(v)._asdict() for v in policy['capacity']['min_free_gib'] if Path(v).exists()})
     data['registry_path'] = str(registry_path)
     data['unverified_processes'] = scan.unverified_processes
+    data['unverified_outside_dispatch'] = scan.unverified_outside_dispatch
     if 'host_id' in policy:
         data['host'] = policy['host_id']
     data['unregistered_candidates'] = unregistered_candidates(containers, records)

@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import registry
+import unit_records
 
 BWRAP = '/usr/bin/bwrap'
 
@@ -17,7 +20,7 @@ def checked_path(path):
     return path
 
 
-def mount_arguments(writable_paths, hidden_paths, seat, tmp):
+def mount_arguments(writable_paths, hidden_paths, workdir, tmp, read_only_paths=(), *, allow_tmp_children=False):
     writable = [checked_path(path) for path in writable_paths]
     hidden = {Path(path) for path in hidden_paths}
     if any(not path.is_absolute() or path != Path(os.path.normpath(path)) or path.parent == Path('/')
@@ -26,9 +29,12 @@ def mount_arguments(writable_paths, hidden_paths, seat, tmp):
     if any(path in hidden for mask in hidden for path in mask.parents):
         raise ValueError('隐藏项不可互为祖先')
     parents = {checked_path(path.parent) for path in hidden}
+    virtual_tmp = Path('/tmp')
     for path in writable:
         if any(path.is_relative_to(mask) or mask.is_relative_to(path)
-               for mask in hidden | {Path('/tmp'), Path('/dev'), Path('/proc')}):
+               for mask in hidden | {Path('/dev'), Path('/proc')}):
+            raise ValueError(f'沙箱可写目录与隐藏项或保留挂载重叠：{path}')
+        if virtual_tmp.is_relative_to(path) or (path.is_relative_to(virtual_tmp) and not allow_tmp_children):
             raise ValueError(f'沙箱可写目录与隐藏项或保留挂载重叠：{path}')
 
     args = ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc']
@@ -46,12 +52,20 @@ def mount_arguments(writable_paths, hidden_paths, seat, tmp):
             else:
                 args.extend(('--ro-bind', str(entry), str(entry)))
 
-    for path in dict.fromkeys(writable):
-        args.extend(('--bind', str(path), str(path)))
-    args.extend(('--bind', str(tmp), '/tmp'))
+    writable = list(dict.fromkeys(writable))
+    for path in writable:
+        if not path.is_relative_to(virtual_tmp):
+            args.extend(('--bind', str(path), str(path)))
+    args.extend(('--bind', str(tmp), str(virtual_tmp)))
+    # 非席位工作目录可位于宿主 /tmp 的子目录，须在私有 /tmp 上恢复这些入口。
+    for path in writable:
+        if path.is_relative_to(virtual_tmp):
+            args.extend(('--bind', str(path), str(path)))
+    for path in read_only_paths:
+        args.extend(('--ro-bind', str(path), str(path)))
     for parent in reversed(ordered_parents):
         args.extend(('--remount-ro', str(parent)))
-    args.extend(('--chdir', str(seat)))
+    args.extend(('--chdir', str(workdir)))
     return args
 
 
@@ -67,7 +81,7 @@ def open_log(path):
     return stream
 
 
-def run(dispatch, model, effort, serialized_mounts, session):
+def run(dispatch, model, effort, serialized_mounts, session, units_directory, unit, slot_id):
     dispatch = Path(dispatch)
     done = dispatch / 'run.done'
     done.unlink(missing_ok=True)
@@ -87,39 +101,81 @@ def run(dispatch, model, effort, serialized_mounts, session):
                  'cp6-codex', str(dispatch / 'prompt.md')]
     with open_log(dispatch / 'codex-run.jsonl') as stdout, open_log(dispatch / 'codex-run.err') as stderr:
         try:
-            result = subprocess.run([BWRAP, *json.loads(serialized_mounts), *bootstrap, *command],
-                                    stdout=stdout, stderr=stderr)
-            code = result.returncode
-            if code < 0:
-                code = 128 - code
-        except OSError:
-            stderr.write('无法启动外层 bwrap，派发已拒绝。\n'.encode())
+            unit_records.write(Path(units_directory), unit, slot_id or None, dispatch)
+        except (OSError, ValueError) as exc:
+            stderr.write(f'无法登记派发单元，派发已拒绝：{exc}\n'.encode())
             code = 2
+        else:
+            try:
+                result = subprocess.run([BWRAP, *json.loads(serialized_mounts), *bootstrap, *command],
+                                        stdout=stdout, stderr=stderr)
+                code = result.returncode if result.returncode >= 0 else 128 - result.returncode
+            except OSError:
+                stderr.write('无法启动外层 bwrap，派发已拒绝。\n'.encode())
+                code = 2
     with tempfile.NamedTemporaryFile(dir=dispatch, prefix='.run.done.', delete=False) as marker:
         marker.write(f'{code}\n'.encode())
     os.replace(marker.name, done)
     return code
 
 
-def plan(slot_id, dispatch, common):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    import registry
+def protected_checkout_paths(policy):
+    paths = [root['path'] for root in policy['primary_checkouts']]
+    paths.extend(seat[key] for seat in policy['slots'] for key in ('path', 'replacement_path') if key in seat)
+    paths.extend(policy.get('coordinator_trees', ()))
+    paths.extend(policy.get('scan_containers', ()))
+    return {Path(path).resolve() for path in paths}
 
-    policy = registry.load(registry.default_path())
-    settings = registry.shell_settings(policy, slot_id, 'launch')
+
+def git_boundary(path):
+    return (path / '.git').exists() or (
+        (path / 'HEAD').is_file() and (path / 'objects').is_dir() and (path / 'refs').is_dir()
+    )
+
+
+def require_review_paths(scratch_paths, protected):
+    for path in scratch_paths:
+        if any(path.is_relative_to(repo) or repo.is_relative_to(path) for repo in protected):
+            raise ValueError(f'非席位派发可写目录与仓库或席位重叠：{path}')
+        if any(git_boundary(parent) for parent in (path, *path.parents)):
+            raise ValueError(f'非席位派发目录位于 Git 仓库内：{path}')
+        for root, _, _ in os.walk(path):
+            if git_boundary(Path(root)):
+                raise ValueError(f'非席位派发目录包含 Git 仓库：{root}')
+
+
+def prepare_mounts(policy, slot_id, dispatch, workdir, common):
     if 'sandbox' not in policy:
         raise ValueError('当前主机未登记 Linux 派发隔离')
-    seat = Path(settings['seat_path'])
-    tmp = Path(settings['CP6_SEAT_TMP'])
-    common = checked_path(common)
-    known_common_dirs = {Path(root['path']) / '.git' for root in policy['primary_checkouts']}
-    if common not in known_common_dirs:
-        raise ValueError(f'席位 Git 公共目录未登记：{common}')
-    writable = [Path(path) for path in policy['sandbox']['writable_paths']]
+    workdir = checked_path(workdir)
+    dispatch = checked_path(dispatch)
+    caches = [checked_path(path) for path in policy['sandbox']['writable_paths']]
     hidden = [path.replace('{uid}', str(os.getuid())) for path in policy['sandbox']['hidden_paths']]
-    args = mount_arguments([seat, common, Path(dispatch), tmp, *writable], hidden, seat, tmp)
-    for path in [tmp, *writable]:
+    if slot_id:
+        settings = registry.shell_settings(policy, slot_id, 'launch')
+        if workdir != Path(settings['seat_path']):
+            raise ValueError(f'工作目录与席位登记不一致：{workdir}')
+        common = checked_path(common)
+        if common not in {Path(root['path']) / '.git' for root in policy['primary_checkouts']}:
+            raise ValueError(f'席位 Git 公共目录未登记：{common}')
+        tmp = Path(settings['CP6_SEAT_TMP'])
+        args = mount_arguments([workdir, common, dispatch, tmp, *caches], hidden, workdir, tmp)
+    else:
+        tmp = dispatch / 'tmp'
+        protected = protected_checkout_paths(policy)
+        read_only = sorted(path for path in protected if path.exists()
+                           and any(path.is_relative_to(cache) for cache in caches))
+        scratch = [workdir, dispatch]
+        args = mount_arguments([*scratch, tmp, *caches], hidden, workdir, tmp, read_only, allow_tmp_children=True)
+        require_review_paths(scratch, protected)
+    for path in [tmp, *caches]:
         path.mkdir(parents=True, exist_ok=True)
+    return args
+
+
+def plan(slot_id, dispatch, workdir, common):
+    policy = registry.load(registry.default_path())
+    args = prepare_mounts(policy, slot_id, dispatch, workdir, common)
     print(json.dumps(args, ensure_ascii=False))
 
 

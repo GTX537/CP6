@@ -39,6 +39,11 @@ def load(path):
 
 
 def shell_settings(policy, slot_id, mode):
+    if mode == 'review':
+        if 'sandbox' not in policy:
+            raise RegistryError('HOST: 当前主机未登记 Linux 非席位派发')
+        return launch_settings(policy, policy['sandbox']['workdir_codex'])
+
     seat = next((slot for slot in policy['slots'] if slot['id'] == slot_id), None)
     if seat is None:
         raise RegistryError(f'SLOT: 未登记席位 {slot_id!r}')
@@ -52,20 +57,23 @@ def shell_settings(policy, slot_id, mode):
         'CP6_SEAT_PG_SOCKET_DIR': seat['postgres']['socket_dir'],
     }
     if mode == 'launch':
-        settings.update(
-            seat_path=seat['path'], nuget_packages=policy['shared_cache']['nuget_packages'],
-            memory_max=seat['codex']['memory_max'],
-            cpu_quota=seat['codex']['cpu_quota'], tasks_max=seat['codex']['tasks_max'],
-        )
+        settings.update(launch_settings(policy, seat['codex']), seat_path=seat['path'])
     elif mode == 'pg':
         settings.update(pg_data_dir=seat['postgres']['data_dir'], pg_unit=seat['postgres']['unit'])
     return settings
 
 
+def launch_settings(policy, resources):
+    return dict(nuget_packages=policy['shared_cache']['nuget_packages'],
+                cp6_root=next(root['path'] for root in policy['primary_checkouts'] if root['repository'] == 'CP6'),
+                memory_max=resources['memory_max'], cpu_quota=resources['cpu_quota'],
+                tasks_max=resources['tasks_max'])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('slot')
-    parser.add_argument('mode', choices=('env', 'launch', 'pg'))
+    parser.add_argument('mode', choices=('env', 'launch', 'review', 'pg'))
     args = parser.parse_args()
     try:
         for key, value in shell_settings(load(default_path()), args.slot, args.mode).items():

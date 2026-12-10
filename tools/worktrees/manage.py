@@ -328,6 +328,9 @@ class GitBackend:
         for repo, path in self.roots.items():
             require(inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin')) == repo,
                     'REPOSITORY', f'canonical origin mismatch: {path}')
+        common = inventory.git(self.roots['CP6'], 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        self.runtime = Path(common) / 'cp6-workspaces'
+        self.seats = inventory.seats_by_path(policy)
 
     def default_target(self, repo):
         return next(p.get('target', 'main') for p in self.policy['primary_checkouts'] if p['repository'] == repo)
@@ -347,7 +350,7 @@ class GitBackend:
 
     def scan_processes(self):
         try:
-            return process_scan.processes()
+            return process_scan.processes(units_directory=self.runtime / 'units', seat_ids=set(self.seats.values()))
         except process_scan.ProcessScanError as exc:
             raise Refusal('PROCESS_SCAN', str(exc)) from exc
 
@@ -360,6 +363,7 @@ class GitBackend:
         ignored = [x for x in ignored if x and x not in caches]
         scan = self.scan_processes() if scan is None else scan
         process = process_scan.references(path, scan.rows)
+        process.extend(scan.processes_by_seat.get(self.seats.get(inventory.norm(path)), ()))
         return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
                     branch=inventory.git(path, 'branch', '--show-current'),
                     dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
@@ -537,20 +541,20 @@ def main():
     if a.command in ('start', 'bind'):
         standby_override(policy, a.allow_standby_host, a.reason)
     git = GitBackend(policy)
-    common = Path(inventory.git(git.roots['CP6'], 'rev-parse', '--path-format=absolute', '--git-common-dir'))
-    mgr = Manager(policy, common/'cp6-workspaces/state.json', git)
+    mgr = Manager(policy, git.runtime / 'state.json', git)
     if a.command == 'status':
         result = mgr.status()
         try: result['actual_layout'] = mgr.layout(result)
         except Refusal as e: result['layout_error'] = str(e)
         result['workspace_checks'] = {}
-        result.update(unverified_processes=[], warnings=[])
+        result.update(unverified_processes=[], unverified_outside_dispatch=[], warnings=[])
         try:
             scan = git.scan_processes()
         except Refusal as exc:
             result['workspace_checks'] = {key: {'error': str(exc)} for key in result['slots']}
         else:
             result['unverified_processes'] = scan.unverified_processes
+            result['unverified_outside_dispatch'] = scan.unverified_outside_dispatch
             if scan.unverified_processes:
                 result['warnings'].append(f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}')
             for key, seat in result['slots'].items():
