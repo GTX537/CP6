@@ -167,6 +167,52 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task Wp0903_R6_B2_revoked_tax_leaf_under_book_or_pin_contention_matches_absent_page()
+        {
+            ObjectResult[]? absent = null;
+            await using var purchase = await CreatePurchaseWithFinance("TAX", null, async (h, gr, inbound) =>
+                absent = await UnderContention(h, await DiscoveryOwner(h, gr, inbound)));
+            var iqc = await DiscoveryOwner(purchase);
+            await PostDiscoveryPurchase(purchase);
+            Assert.Equal(purchase.Receipt.Id, Assert.Single(Page(await Sources(iqc)).Items).ReceiptId);
+
+            var h = purchase.H;
+            var visible = await UnderContention(h, iqc);
+            Assert.All(visible, result => Assert.Equal((503, "{\"code\":\"TECHNICAL_RETRY\"}"),
+                (result.StatusCode, Body(result))));
+
+            await RevokeHistory(h, GlAccountWorkflowOwnerV1.Resource, "tax-history");
+            var hidden = await UnderContention(h, iqc);
+            output.WriteLine($"账套门：{hidden[0].StatusCode} {Body(hidden[0])}；pin 行：{hidden[1].StatusCode} {Body(hidden[1])}。");
+            Assert.NotNull(absent);
+            AssertSameEmptyPage(absent[0], hidden[0]);
+            AssertSameEmptyPage(absent[1], hidden[1]);
+
+            async Task<ObjectResult[]> UnderContention(Harness harness, IqcInspectionOwnerV1 owner)
+            {
+                var ledger = await harness.Db.Database.SqlQuery<Guid>($"""
+                    SELECT id AS "Value" FROM cp6_fin_mfg_v1.ledgers WHERE tenant_id={harness.Tenant}
+                    """).SingleAsync();
+                await using var peer = server.Context(new TenantContext { CurrentTenantId = harness.Tenant });
+                ObjectResult book;
+                await using (var holdBook = await peer.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted))
+                {
+                    await GlAccountScopeGateV1.Enter(peer, ledger, true, default);
+                    book = await Sources(owner);
+                    await holdBook.RollbackAsync();
+                }
+                await using var holdPin = await peer.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                Assert.True(await peer.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_fin_gl_v1.use_scope_fences
+                      WHERE tenant_id={harness.Tenant} AND ledger_id={ledger} FOR UPDATE NOWAIT) AS "Value"
+                    """).SingleAsync());
+                var pin = await Sources(owner);
+                await holdPin.RollbackAsync();
+                return [book, pin];
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp0903_R4_d_financial_discovery_rolls_back_guard_write_and_preserves_all_rows()
         {
             var boundary = new IqcDiscoveryTransaction();

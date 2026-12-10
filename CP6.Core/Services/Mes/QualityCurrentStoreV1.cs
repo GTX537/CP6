@@ -64,19 +64,13 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
         await RegisterLocks(locks, ct);
     }
 
-    internal async Task HoldCatalog(string resource, bool write, Func<Task> acquire, CancellationToken ct)
+    internal async Task HoldCatalog(Func<Task> acquire, CancellationToken ct)
     {
-        var address = $"catalog/{db.CurrentTenantId:D}/{resource}";
-        var locks = ReadLocks(await LockRegistration().SingleAsync(ct));
-        if (locks.TryGetValue(address, out var exclusive))
-        {
-            if (exclusive || !write) return;
-            throw QualityPolicyRules.Error("QAP_LOCK_PLAN_REQUIRED",409);
-        }
+        // catalog 的每次进入都沿用原物理锁；登记仅供目录与来源前缀校验。
         await acquire();
-        locks.Add(address, write);
-        locks[DecisionAddress] = true;
-        await RegisterLocks(locks, ct);
+        var locks = ReadLocks(await LockRegistration().SingleAsync(ct));
+        if (locks.TryAdd(DecisionAddress, true))
+            await RegisterLocks(locks, ct);
     }
 
     internal Task<Original?> Directory(QualityFamilyKeyV1 key, long? revision, CancellationToken ct) =>

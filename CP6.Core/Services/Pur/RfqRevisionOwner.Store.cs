@@ -90,7 +90,7 @@ public sealed partial class RfqRevisionOwner
         else if (source.Provider == "TAX")
         {
             var tax = Parse<RfqTaxMapping>(source.Body);
-            if (reads.Tax is not { } taxReads)
+            if (reads.Discovery != null || reads.Tax is not { } taxReads)
                 await financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, ct);
             else taxReads.Add(t => financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, t));
         }
@@ -188,7 +188,8 @@ public sealed partial class RfqRevisionOwner
             }
             if (doc.Kind == "SELECTION")
             {
-                if (reads.Tax is { } taxReads) taxReads.Add(t => RequireTaxReceipts(a, doc, site, t, reads.Discovery != null));
+                if (reads.Discovery is { } discovery) await RequireTaxReceipts(a, doc, site, ct, discovery);
+                else if (reads.Tax is { } taxReads) taxReads.Add(t => RequireTaxReceipts(a, doc, site, t));
                 else await RequireTaxReceipts(a, doc, site, ct);
             }
             var localSources = Parse<RfqContent<JsonElement>>(doc.Content).Sources;

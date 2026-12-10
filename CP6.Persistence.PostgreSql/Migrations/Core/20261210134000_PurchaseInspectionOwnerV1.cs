@@ -72,7 +72,7 @@ public sealed class PurchaseInspectionOwnerV1 : Migration
           -- 只向同时直接持有原质检头、质检明细及原结果日志权限的角色继承授权。
           FOR acl_row IN
             WITH direct_grants AS (
-              SELECT n.nspname,c.relname,a.grantee,a.privilege_type
+              SELECT DISTINCT n.nspname,c.relname,a.grantee,a.privilege_type
               FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
               CROSS JOIN LATERAL aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
               WHERE (n.nspname,c.relname) IN (('public','T_QcInspection'),('public','T_QcInspectionItem'),

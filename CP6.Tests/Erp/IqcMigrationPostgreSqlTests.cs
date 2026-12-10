@@ -12,6 +12,83 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests
     {
         [CurrentPermissionPostgresFact]
+        public async Task Wp0903_R6_B1_migration_counts_original_tables_once_per_privilege()
+        {
+            await using var h = await fixtures.SeedForDatabase(
+                await server.CreateIsolatedDatabaseAsync("20261210090000_PurchaseRequestReceiptAdmissionV1"));
+            var db = h.Db;
+            var suffix = Guid.NewGuid().ToString("N")[..12];
+            var grantor1 = "wp0903_grantor1_" + suffix;
+            var grantor2 = "wp0903_grantor2_" + suffix;
+            var missingJournal = "wp0903_missing_journal_" + suffix;
+            var readOnly = "wp0903_read_only_" + suffix;
+            var complete = "wp0903_complete_" + suffix;
+            var member = "wp0903_pure_member_" + suffix;
+            await db.Database.OpenConnectionAsync();
+            var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+            await using (var setup = new NpgsqlCommand($"""
+                CREATE ROLE {grantor1} NOLOGIN;
+                CREATE ROLE {grantor2} NOLOGIN;
+                CREATE ROLE {missingJournal} NOLOGIN;
+                CREATE ROLE {readOnly} NOLOGIN;
+                CREATE ROLE {complete} NOLOGIN;
+                CREATE ROLE {member} NOLOGIN;
+                GRANT {complete} TO {member};
+                GRANT USAGE ON SCHEMA public, cp6_main_owner_v1 TO {missingJournal}, {readOnly}, {complete};
+                GRANT SELECT, INSERT ON public."T_QcInspection" TO {grantor1}, {grantor2} WITH GRANT OPTION;
+                SET ROLE {grantor1};
+                GRANT SELECT ON public."T_QcInspection" TO {missingJournal}, {complete};
+                GRANT INSERT ON public."T_QcInspection" TO {readOnly}, {complete};
+                RESET ROLE;
+                SET ROLE {grantor2};
+                GRANT SELECT ON public."T_QcInspection" TO {missingJournal};
+                GRANT INSERT ON public."T_QcInspection" TO {readOnly};
+                RESET ROLE;
+                GRANT SELECT ON public."T_QcInspectionItem" TO {missingJournal};
+                GRANT SELECT ON public."T_QcInspection", public."T_QcInspectionItem", cp6_main_owner_v1.operations TO {readOnly}, {complete};
+                GRANT INSERT ON public."T_QcInspectionItem" TO {readOnly}, {complete};
+                GRANT INSERT ON cp6_main_owner_v1.operations TO {complete};
+                """, connection))
+                await setup.ExecuteNonQueryAsync();
+
+            Assert.False(await Has(missingJournal, "cp6_main_owner_v1.operations", "SELECT"));
+            Assert.False(await Has(readOnly, "cp6_main_owner_v1.operations", "INSERT"));
+            await db.GetService<IMigrator>().MigrateAsync();
+
+            foreach (var table in new[] { "cp6_wms_iqc_v1.tasks", "cp6_wms_iqc_v1.observation_events" })
+            {
+                var missingSelect = await Has(missingJournal, table, "SELECT");
+                var readOnlyInsert = await Has(readOnly, table, "INSERT");
+                var completeSelect = await Has(complete, table, "SELECT");
+                var completeInsert = await Has(complete, table, "INSERT");
+                output.WriteLine($"{table}：缺结果日志 SELECT={missingSelect}，仅完整读取 INSERT={readOnlyInsert}，完整角色 SELECT={completeSelect}、INSERT={completeInsert}。");
+            }
+            foreach (var table in new[] { "cp6_wms_iqc_v1.tasks", "cp6_wms_iqc_v1.observation_events" })
+            {
+                Assert.False(await Has(missingJournal, table, "SELECT"));
+                Assert.True(await Has(readOnly, table, "SELECT"));
+                Assert.False(await Has(readOnly, table, "INSERT"));
+                Assert.True(await Has(complete, table, "SELECT"));
+                Assert.True(await Has(complete, table, "INSERT"));
+                Assert.True(await Has(member, table, "SELECT"));
+                Assert.True(await db.Database.SqlQuery<bool>($"""
+                    SELECT NOT EXISTS(
+                      SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+                      WHERE c.oid={table}::regclass AND a.grantee IN (0, {member}::regrole)) AS "Value"
+                    """).SingleAsync());
+            }
+            Assert.True(await db.Database.SqlQuery<bool>($"""
+                SELECT NOT EXISTS(
+                  SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+                  WHERE n.nspname='cp6_wms_iqc_v1' AND a.grantee IN (0, {member}::regrole)) AS "Value"
+                """).SingleAsync());
+
+            Task<bool> Has(string role, string table, string privilege) => db.Database.SqlQuery<bool>($"""
+                SELECT has_table_privilege({role}, {table}, {privilege}) AS "Value"
+                """).SingleAsync();
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp0903_Iqc_forward_acl_follows_direct_business_original_grants()
         {
             await using var h = await fixtures.SeedForDatabase(

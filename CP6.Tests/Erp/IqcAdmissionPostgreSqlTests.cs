@@ -76,16 +76,55 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal([1, 1], locks.Roots.Values);
     }
 
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0903_R6_B3_catalog_reentry_matches_main_lock_sql()
+    {
+        var locks = new QapLockCommands();
+        await using var h = await SeedPolicy(locks);
+        var policy = new QualityPolicyStoreV1(h.Db, ScopeEnvironment, "REAL");
+        var observed = new List<(string Sql, string Address)>();
+        var expected = new List<(string Sql, string Address)>();
+        var errors = new List<Exception?>();
+        foreach (var modes in new[] { new[] { false, false }, new[] { false, true } })
+        {
+            await using var tx = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            locks.Commands.Clear();
+            foreach (var write in modes)
+                errors.Add(await Record.ExceptionAsync(() => policy.Lock(write, default)));
+            Assert.NotEmpty(locks.Commands);
+            var address = locks.Commands[0].Address;
+            output.WriteLine($"catalog 地址 {address}，模式 [{string.Join(", ", modes)}]：SQL {locks.Commands.Count} 次，返回 [{string.Join(", ", errors.TakeLast(modes.Length).Select(e => e?.Message ?? "成功"))}]。");
+            observed.AddRange(locks.Commands);
+            await tx.RollbackAsync();
+
+            locks.Commands.Clear();
+            // 按主线的物理 SQL 逐次执行，捕获同连接上的 SQL 与绑定参数。
+            await using var reference = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            foreach (var write in modes)
+                await (write
+                    ? h.Db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({address},0))")
+                    : h.Db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({address},0))"));
+            expected.AddRange(locks.Commands);
+            await reference.RollbackAsync();
+        }
+        Assert.Equal(expected, observed);
+        Assert.All(errors, error => Assert.Null(error));
+    }
+
     private sealed class QapLockCommands : DbCommandInterceptor
     {
         internal Dictionary<string, int> Roots { get; } = [];
+        internal List<(string Sql, string Address)> Commands { get; } = [];
 
         public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
             if (command.CommandText.StartsWith("SELECT pg_catalog.pg_advisory_xact_lock", StringComparison.Ordinal)
                 && command.Parameters.Count == 1 && command.Parameters[0].Value is string root)
+            {
                 Roots[root] = Roots.GetValueOrDefault(root) + 1;
+                Commands.Add((command.CommandText, root));
+            }
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
