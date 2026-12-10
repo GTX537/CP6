@@ -2,13 +2,13 @@
 
 台账日期：2026-12-09。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 396 项，已交付 173 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 400 项，已交付 173 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 155/375；完整 DONE 152/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/7，沿用原卡池内划拨。
+原号 DONE 155/375；完整 DONE 152/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 7/11，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -73,6 +73,7 @@
 | [WP02-30 独立入站与手工 Lead 的维护授权合同](../../docs/development/task-plans/WP02.md#wp02-30) | Main | 已交付 | WP02-05, WP02-10, WP02-15 | CODE / M | EXEC-WP02-14B |
 | [WP02-31 联系人历史导出与受控下载](../../docs/development/task-plans/WP02.md#wp02-31) | Main | 已交付 | WP02-14, WP02-14b, WP02-15 | CODE / M | EXEC-WP02-14B |
 | [WP02-32 ACT-FILE-REFERENCE/1 本地权威门与 Owner 守护流式下载](../../docs/development/task-plans/WP02.md#wp02-32) | Main | 已交付 | WP02-14, WP02-14b | CODE / M | CP6-EXEC |
+| [WP02-33 批准历史 CRM 身份原来源并完成首次 Bootstrap](../../docs/development/task-plans/WP02.md#wp02-33) | Main | 待安排 | WP02-05b | CODE / M | 未领取 |
 
 ## WP03 CRM客户经营
 
@@ -242,6 +243,7 @@
 | [WP07-13 委外财务采用、剩余义务与完整关闭](../../docs/development/task-plans/WP07.md#wp07-13) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP07-07, WP07-12, WP07-15, WP10-11, WP11-19, WP11-42 | CODE / L | 未领取 |
 | [WP07-14 MATCH完整FinanceInput与Admission控制提供者](../../docs/development/task-plans/WP07.md#wp07-14) | Main | 待安排 | WP02-10, WP02-13, WP07-07 | CODE / M | 未领取 |
 | [WP07-15 委外实际消耗退回与成品Receipt来源提供者](../../docs/development/task-plans/WP07.md#wp07-15) | Main | 待安排 | WP02-10, WP02-13, WP07-07, WP07-12, WP10-11 | CODE / L | 未领取 |
+| [WP07-16 采购取锁探针及 PO／RFQ／PR／Arrival／GR 的 RC 准入](../../docs/development/task-plans/WP07.md#wp07-16) | Main | 待安排 | WP07-06, WP11-67 | CODE / M | 未领取 |
 
 ## WP08 制造执行
 
@@ -272,7 +274,7 @@
 |---|---|---|---|---|---|
 | [WP09-01 质量Plan、Policy与豁免Ground生命周期](../../docs/development/task-plans/WP09.md#wp09-01) | Main | 已交付 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP05-02, WP05-03, WP05-12, WP05-16, WP05-32, WP09-11 | CODE / L | CP6-EXEC |
 | [WP09-02 QA任务族、源映射与同事务最终质量门](../../docs/development/task-plans/WP09.md#wp09-02) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP05-12, WP05-30, WP05-32, WP09-01 | CODE / L | CP6-EXEC |
-| [WP09-03 IQC真实来料任务、采样与完整测量证据](../../docs/development/task-plans/WP09.md#wp09-03) | Main | 待安排 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP02-14, WP07-06, WP09-02, WP10-14 | CODE / L | 未领取 |
+| [WP09-03 IQC真实来料任务、采样与完整测量证据](../../docs/development/task-plans/WP09.md#wp09-03) | Main | 待安排 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP02-14, WP07-06, WP09-02, WP10-14, WP11-67, WP07-16 | CODE / L | 未领取 |
 | [WP09-04 IQC独立决定、GR/Stock双交接与当前屏障](../../docs/development/task-plans/WP09.md#wp09-04) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-03 | CODE / L | 未领取 |
 | [WP09-05 过程与最终检验任务、测量与复核](../../docs/development/task-plans/WP09.md#wp09-05) | Main | 待安排 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP08-07, WP08-08, WP09-02 | CODE / L | 未领取 |
 | [WP09-06 IPQC/FQC判定、库存质量应用与失效恢复](../../docs/development/task-plans/WP09.md#wp09-06) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-05, WP10-03, WP10-15 | CODE / L | 未领取 |
@@ -339,6 +341,7 @@
 | [WP10-50 SPACE完整Target在WMS的原子采用Owner](../../docs/development/task-plans/WP10.md#wp10-50) | Main | 待安排 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13, WP10-04, WP10-25, WP10-49 | CODE / M | 未领取 |
 | [WP10-51 SPACE来源停止与恢复的WMS当前控制适配](../../docs/development/task-plans/WP10.md#wp10-51) | Main | 待安排 | S01-02, S01-07, S02-00, WP02-03, WP02-10, WP02-13, WP10-06, WP10-49, WP10-50 | CODE / M | 未领取 |
 | [WP10-52 承运POD累计Proof与F0当前源提供者](../../docs/development/task-plans/WP10.md#wp10-52) | Main | 待安排 | WP02-10, WP02-13, WP02-14, WP10-05, WP10-19 | CODE / L | 未领取 |
+| [WP10-53 库存与运营入库取锁顺序探针（原称 C3）](../../docs/development/task-plans/WP10.md#wp10-53) | Main | 待安排 | WP10-03, WP10-14 | CODE / M | 未领取 |
 
 ## WP11 财务核算与结算
 
@@ -410,6 +413,7 @@
 | [WP11-64 真实Funds只读证据、完整目录与最终参加适配](../../docs/development/task-plans/WP11.md#wp11-64) | Main | 待安排 | WP02-10, WP02-11, WP02-13, WP11-01 | CODE / M | 未领取 |
 | [WP11-65 BP财务引用只读当前源与共同门](../../docs/development/task-plans/WP11.md#wp11-65) | Main | 已交付 | WP02-10, WP02-13, WP11-01 | CODE / M | EXEC-WP02-14B |
 | [WP11-66 AP原义务共享预算与无内部提交参加底座](../../docs/development/task-plans/WP11.md#wp11-66) | Main | 待安排 | WP02-10, WP02-13, WP07-14, WP11-04 | CODE / M | 未领取 |
+| [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../../docs/development/task-plans/WP11.md#wp11-67) | Main | 待安排 | WP11-10 | CODE / M | 未领取 |
 
 ## WP12 流程与审批
 
