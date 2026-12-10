@@ -12,6 +12,9 @@ import sys
 import time
 
 log = Path(sys.argv[1])
+refusal = log.with_name('run.refused')
+if refusal.exists() or refusal.is_symlink():
+    sys.exit(f'派发已拒绝，见 {refusal}')
 try:
     with log.open(encoding='utf-8', errors='replace') as stream:
         for number, line in enumerate(stream, 1):

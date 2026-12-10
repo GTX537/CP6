@@ -122,7 +122,6 @@ def run(dispatch, model, effort, serialized_plan, session, units_directory, unit
 
     dispatch = Path(dispatch)
     done = dispatch / 'run.done'
-    done.unlink(missing_ok=True)
     last = dispatch / 'codex-last.txt'
     open_log(last).close()
 

@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -216,6 +217,125 @@ class LaunchSandboxTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual((self.dispatch / 'run.done').read_text(), '2\n')
 
+    def shell_launch_fixture(self, *, preflight_fails=False):
+        tools = self.repo / 'tools/worktrees'
+        fixture_tools = self.root / 'fixture-tools'
+        codex = fixture_tools / 'codex'
+        codex.mkdir(parents=True)
+        launcher = codex / 'launch-codex.sh'
+        shutil.copy2(tools / 'codex/launch-codex.sh', launcher)
+        (fixture_tools / 'registry.py').symlink_to(tools / 'registry.py')
+        policy = self.root / 'fixture-registry.json'
+        policy.write_text(json.dumps(dict(schema_version=3, capacity={},
+                                          hosts={'fixture-host': self.policy()})), encoding='utf-8')
+        subprocess.run(['git', 'init', '-q', str(self.primary)], check=True)
+        (self.dispatch / 'prompt.md').write_text('模拟派发', encoding='utf-8')
+        (codex / 'launch_sandbox.py').write_text(f"""import sys
+from pathlib import Path
+mode = sys.argv[1]
+if mode == 'plan':
+    print('[]')
+elif mode == 'preflight':
+    if {preflight_fails!r}:
+        print(sys.argv[-1], file=sys.stderr)
+        sys.exit(37)
+    print('{{}}')
+else:
+    assert mode == 'run'
+    dispatch = Path(sys.argv[2])
+    assert not (dispatch / 'run.refused').exists()
+    (dispatch / 'codex-run.jsonl').write_text('{{"type":"turn.completed"}}\\n')
+    (dispatch / 'run.sh').write_text('# 本轮运行\\n')
+    (dispatch / 'codex-last.txt').write_text('本轮结果')
+    (dispatch / 'run.done').write_text('0\\n')
+""", encoding='utf-8')
+        marker = self.root / 'systemd-called'
+        mock_systemd = self.root / 'systemd-run'
+        mock_systemd.write_text(f"""#!/usr/bin/python3
+import os
+import sys
+from pathlib import Path
+Path({str(marker)!r}).touch()
+args = sys.argv[1:]
+command = args[args.index('--') + 1:]
+os.execv(command[0], command)
+""", encoding='utf-8')
+        mock_systemd.chmod(0o755)
+        env = dict(os.environ, CP6_HOST='fixture-host', CP6_WORKTREE_REGISTRY=str(policy),
+                   HOME=str(self.home), PATH=str(self.root) + ':' + os.environ['PATH'],
+                   CP6_SANDBOX_SHARED_PID_REASON='夹具环境值勿存')
+        return launcher, env, marker
+
+    def seed_previous_outcome(self):
+        previous = {'run.done': '0\n', 'codex-last.txt': '上一轮结果', 'run.sh': '# 上一轮脚本\n'}
+        for name, value in previous.items():
+            (self.dispatch / name).write_text(value, encoding='utf-8')
+        return previous
+
+    def assert_archived_outcome(self, previous):
+        stamps = set()
+        for name, value in previous.items():
+            archives = list(self.dispatch.glob(f'{name}.prev-*'))
+            self.assertEqual(len(archives), 1)
+            self.assertEqual(archives[0].read_text(encoding='utf-8'), value)
+            stamps.add(archives[0].name.split('.prev-', 1)[1])
+        self.assertEqual(len(stamps), 1)
+        self.assertRegex(stamps.pop(), r'^\d{8}T\d{6}\.\d{9}Z$')
+
+    def test_resume_preflight_refusal_archives_old_success_and_fails_watchdog(self):
+        launcher, env, marker = self.shell_launch_fixture(preflight_fails=True)
+        previous = self.seed_previous_outcome()
+        (self.dispatch / 'codex-run.jsonl').write_text('{"type":"turn.completed"}\n')
+        args = [launcher, 'FIXTURE', 'EXEC', '--workdir', self.workdir, self.dispatch, 'fixture', 'high',
+                'resume', 'fixture-session']
+        result = subprocess.run(args, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 37, result.stderr)
+        self.assertIn('夹具环境值勿存', result.stderr)
+        self.assertFalse(marker.exists())
+        for name in previous:
+            self.assertFalse((self.dispatch / name).exists())
+        self.assert_archived_outcome(previous)
+        refusal = (self.dispatch / 'run.refused').read_text(encoding='utf-8')
+        self.assertIn('PID 沙箱预检失败', refusal)
+        self.assertNotIn('夹具环境值勿存', refusal)
+        watchdog = self.repo / 'tools/worktrees/codex/watchdog.sh'
+        checked = subprocess.run([watchdog, self.dispatch], capture_output=True, text=True)
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn('run.refused', checked.stderr)
+
+    def test_invalid_resume_arguments_also_archive_previous_outcome(self):
+        launcher = self.repo / 'tools/worktrees/codex/launch-codex.sh'
+        previous = self.seed_previous_outcome()
+        result = subprocess.run([launcher, 'FIXTURE', 'EXEC', 'DEV-1', self.dispatch, 'fixture', 'high',
+                                 'resume', '非法会话'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        for name in previous:
+            self.assertFalse((self.dispatch / name).exists())
+        self.assert_archived_outcome(previous)
+        self.assertIn('参数校验未通过', (self.dispatch / 'run.refused').read_text(encoding='utf-8'))
+
+    def test_successful_launch_and_resume_keep_normal_current_outputs(self):
+        launcher, env, marker = self.shell_launch_fixture()
+        args = [launcher, 'FIXTURE', 'EXEC', '--workdir', self.workdir, self.dispatch, 'fixture', 'high']
+        watchdog = self.repo / 'tools/worktrees/codex/watchdog.sh'
+        for attempt in ('fresh', 'resume'):
+            with self.subTest(attempt=attempt):
+                extra = ['resume', 'fixture-session'] if attempt == 'resume' else []
+                if extra:
+                    (self.dispatch / 'run.refused').write_text('旧拒绝', encoding='utf-8')
+                result = subprocess.run([*args, *extra], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(marker.exists())
+                self.assertEqual((self.dispatch / 'run.done').read_text(), '0\n')
+                self.assertEqual((self.dispatch / 'codex-last.txt').read_text(), '本轮结果')
+                self.assertFalse((self.dispatch / 'run.refused').exists())
+                self.assertEqual(subprocess.run([watchdog, self.dispatch], capture_output=True).returncode, 0)
+                if extra:
+                    self.assert_archived_outcome({'run.done': '0\n', 'codex-last.txt': '本轮结果',
+                                                  'run.sh': '# 本轮运行\n', 'run.refused': '旧拒绝'})
+                else:
+                    self.assertFalse(list(self.dispatch.glob('*.prev-*')))
+
     def test_real_bwrap_hides_paths_blocks_home_writes_and_allows_normal_git_commit(self):
         probe = subprocess.run([launch_sandbox.BWRAP, '--ro-bind', '/', '/', '--dev', '/dev',
                                 '--unshare-pid', '--proc', '/proc',
@@ -333,6 +453,7 @@ sys.exit(17 if resume else 0)
                 self.assertFalse(self.units.exists())
                 self.assertFalse((self.dispatch / 'run.sh').exists())
                 self.assertFalse((self.dispatch / 'run.done').exists())
+                self.assertIn('PID 沙箱预检失败', (self.dispatch / 'run.refused').read_text(encoding='utf-8'))
                 continue
             err = (self.dispatch / 'codex-run.err').read_text() if (self.dispatch / 'codex-run.err').exists() else ''
             self.assertIn('FAKE_TOKEN 存在：否', result.stdout, result.stderr)
