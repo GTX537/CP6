@@ -54,9 +54,8 @@ def shell_settings(policy, slot_id, mode):
     if mode == 'launch':
         settings.update(
             seat_path=seat['path'], nuget_packages=policy['shared_cache']['nuget_packages'],
-            npm_cache=policy['shared_cache']['npm'], memory_max=seat['codex']['memory_max'],
+            memory_max=seat['codex']['memory_max'],
             cpu_quota=seat['codex']['cpu_quota'], tasks_max=seat['codex']['tasks_max'],
-            cp6_root=next(p['path'] for p in policy['primary_checkouts'] if p['repository'] == 'CP6'),
         )
     elif mode == 'pg':
         settings.update(pg_data_dir=seat['postgres']['data_dir'], pg_unit=seat['postgres']['unit'])

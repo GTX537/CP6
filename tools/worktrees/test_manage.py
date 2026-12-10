@@ -1,5 +1,6 @@
 """Lifecycle behavior, including real OS lock contention; no product checkout is created."""
 import importlib.util
+import io
 import json
 import multiprocessing
 import os
@@ -29,6 +30,8 @@ class FakeGit:
         self.remote = {}
         self.locals = {}
         self.processes = []
+        self.review_trees = []
+        self.unverified_processes = []
         self.adopted = False
         self.deleted = []
         self.dependencies = []
@@ -38,11 +41,15 @@ class FakeGit:
         rows = [dict(path=v['path'], repository=v['repository'], primary=False)
                 for v in bindings.values()]
         rows += [dict(path='extra'+str(i), repository='CP6', primary=False) for i in range(self.extra)]
-        return rows
+        return rows + self.review_trees
 
-    def workspace(self, path):
+    def scan_processes(self):
+        return process_scan.Scan([], self.unverified_processes)
+
+    def workspace(self, path, scan=None):
         return dict(repository='CP6', head=self.head, branch=self.current, dirty=self.dirty,
-                    local_files=self.ignored, processes=self.processes)
+                    local_files=self.ignored, processes=self.processes,
+                    unverified_processes=self.unverified_processes)
 
     def target(self, repo, target): return 'a' * 40
     def saved(self, repo, head): return True
@@ -205,7 +212,7 @@ class LinuxRuntimeTests(unittest.TestCase):
                 return read_bytes(path)
 
             with patch.object(process_scan.os, 'getpid', return_value=50), patch.object(Path, 'read_bytes', readable):
-                rows = process_scan.processes(root)
+                rows = process_scan.processes(root).rows
             self.assertEqual({row['pid'] for row in process_scan.references(seat, rows)}, {20, 21, 22})
             self.assertTrue({10, 11, 12, 26, 27}.isdisjoint(row['ProcessId'] for row in rows))
 
@@ -217,7 +224,7 @@ class LinuxRuntimeTests(unittest.TestCase):
         ) as child:
             try:
                 proc_pid = int(child.stdout.readline().strip())
-                rows = process_scan.processes()
+                rows = process_scan.processes().rows
                 row = next(row for row in rows if row['ProcessId'] == proc_pid)
                 self.assertNotIn(os.fsencode(folder), b'\0'.join(row['CommandLine']))
                 self.assertIn(proc_pid, [ref['pid'] for ref in process_scan.references(folder, rows)])
@@ -225,6 +232,35 @@ class LinuxRuntimeTests(unittest.TestCase):
             finally:
                 child.stdin.close()
                 child.wait(timeout=10)
+
+    def test_partial_proc_keeps_same_uid_only_and_does_not_expose_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            seat = root / 'dev-1'
+            uid = os.getuid()
+            for pid, owner in ((101, uid), (102, uid + 1), (103, uid), (104, uid), (105, uid)):
+                entry = root / str(pid)
+                entry.mkdir()
+                (entry / 'status').write_text(f'Name:\tcodex\nUid:\t{owner}\t{owner}\t{owner}\t{owner}\n')
+                (entry / 'cmdline').write_bytes(b'/usr/bin/codex\x00--token=fixture-value\x00')
+                (entry / 'exe').symlink_to('/usr/bin/codex')
+                (entry / 'cwd').symlink_to(seat)
+            original_readlink = os.readlink
+            (root / '105' / 'cwd').unlink()
+            (root / 'self').symlink_to('110')
+
+            def readlink(path):
+                if path in (root / '101' / 'cwd', root / '102' / 'cwd', root / '104' / 'exe'):
+                    raise PermissionError('模拟不可读的进程链接')
+                return original_readlink(path)
+
+            with patch.object(process_scan.os, 'readlink', side_effect=readlink):
+                scan = process_scan.processes(root)
+            self.assertEqual(process_scan.references(seat, scan.rows), [{'pid': 103, 'name': 'codex'}])
+            partial = sorted(scan.unverified_processes, key=lambda row: row['pid'])
+            self.assertEqual([row['pid'] for row in partial], [101, 104])
+            self.assertIn('codex', partial[0]['cmdline_summary'])
+            self.assertNotIn('fixture-value', json.dumps(partial))
 
 
 class LifecycleTests(unittest.TestCase):
@@ -253,6 +289,47 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(manage.Refusal,'QUOTA'):
             self.start()
         self.assertEqual(self.git.current,'old-task')
+
+    def test_coordinator_review_tree_requires_exact_registration_and_detached_head(self):
+        self.policy['coordinator_trees'] = ['coord']
+        row = dict(path='coord', repository='CP6', primary=False, detached=True)
+        self.git.review_trees = [row]
+        result = self.manager.layout(self.manager.read())
+        self.assertEqual([r['path'] for r in result if r.get('coordinator_review')], ['coord'])
+        row.update(path='coord-extra')
+        with self.assertRaisesRegex(manage.Refusal, 'QUOTA'):
+            self.manager.layout(self.manager.read())
+        row.update(path='coord', detached=False)
+        with self.assertRaisesRegex(manage.Refusal, 'COORDINATOR_TREE'):
+            self.manager.layout(self.manager.read())
+
+    def test_partial_process_scan_refuses_lifecycle_before_layout_or_state_changes(self):
+        self.git.unverified_processes = [dict(pid=101, cmdline_summary='codex')]
+        calls = (self.start, self.finish,
+                 lambda: self.manager.resume('CP6', 'TASK-1', 'OWNER', self.git.head, '继续任务'),
+                 lambda: self.manager.bind('DEV-1', 'CP6', 'OWNER'))
+        for call in calls:
+            with self.subTest(call=call.__name__), patch.object(self.git, 'layout') as layout:
+                with self.assertRaisesRegex(manage.Refusal, 'PROCESS_SCAN_PARTIAL.*由总控在沙箱外执行'):
+                    call()
+                layout.assert_not_called()
+                self.assertFalse(self.state.exists())
+
+    def test_status_reports_partial_and_keeps_workspace_checks(self):
+        partial = [dict(pid=101, cmdline_summary='codex（参数 2 个）')]
+        self.git.unverified_processes = partial
+        self.git.roots = {'CP6': 'main-repo'}
+        with patch.object(manage.registry, 'load', return_value=self.policy), \
+             patch.object(manage, 'GitBackend', return_value=self.git), \
+             patch.object(manage.inventory, 'git', return_value=str(self.state.parent)), \
+             patch.object(sys, 'argv', ['manage.py', 'status']), \
+             patch('sys.stdout', new_callable=io.StringIO) as output:
+            manage.main()
+        status = json.loads(output.getvalue())
+        self.assertEqual(status['unverified_processes'], partial)
+        self.assertIn('PROCESS_SCAN_PARTIAL', status['warnings'][0])
+        self.assertIn('DEV-1', status['workspace_checks'])
+        self.assertNotIn('layout_error', status)
 
     def test_first_schema_three_status_initializes_empty_runtime_state(self):
         self.policy.update(schema_version=3, host_id='cp6dev', status='active')

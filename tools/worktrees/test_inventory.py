@@ -49,7 +49,7 @@ class InventorySafety(unittest.TestCase):
                  patch.object(sys, 'argv', ['inventory.py']), patch('sys.stdout', new_callable=io.StringIO) as output, \
                  patch.object(inventory, 'discover', return_value=([], {}, [])) as discover, \
                  patch.object(inventory, 'unregistered_candidates', return_value=[]) as candidates, \
-                 patch.object(process_scan, 'processes', return_value=[]):
+                 patch.object(process_scan, 'processes', return_value=process_scan.Scan([], [])):
                 inventory.main()
                 policy = registry.load(registry.default_path())
                 discover.assert_called_once_with([p['path'] for p in policy['primary_checkouts']],
@@ -67,7 +67,7 @@ class InventorySafety(unittest.TestCase):
         result = SimpleNamespace(returncode=0, stdout=json.dumps(process))
         with patch.object(process_scan.subprocess, 'run', return_value=result) as command, \
              patch.object(process_scan.os, 'getpid', return_value=90), patch.object(process_scan.os, 'name', 'nt'):
-            rows = process_scan.processes()
+            rows = process_scan.processes().rows
             path = '/tmp/dev-1'
             if sys.platform == 'win32':
                 path = os.path.abspath(path)

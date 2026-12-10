@@ -1,4 +1,5 @@
-"""工作树进程扫描。调用方只报告 PID 和进程名。"""
+"""工作树进程扫描。报告不包含命令行参数值。"""
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,15 @@ import subprocess
 
 class ProcessScanError(RuntimeError):
     pass
+
+
+PARTIAL_MESSAGE = '同用户进程的工作目录或可执行路径部分不可见，请由总控在沙箱外执行'
+
+
+@dataclass
+class Scan:
+    rows: list
+    unverified_processes: list
 
 
 def exclude_ancestors(pid, parent_of):
@@ -33,6 +43,30 @@ def windows_processes():
     return [row for row in rows if row['ProcessId'] not in excluded]
 
 
+def same_uid(entry):
+    # 不用 /proc 目录所有者推断。同 UID 的不可转储进程也可能显示为 root 所有。
+    try:
+        for line in (entry / 'status').read_bytes().splitlines():
+            if line.startswith(b'Uid:'):
+                return int(line.split()[1]) == os.getuid()
+    except (OSError, IndexError, ValueError):
+        pass
+    return False
+
+
+def command_summary(entry):
+    try:
+        args = (entry / 'cmdline').read_bytes().rstrip(b'\0').split(b'\0')
+    except OSError:
+        return '命令行不可读'
+    if args == [b'']:
+        return '命令行为空'
+    program = os.fsdecode(args[0]).rsplit('/', 1)[-1]
+    if not re.fullmatch(r'[A-Za-z0-9_.+-]{1,64}', program):
+        program = '程序名不可显示'
+    return f'{program}（参数 {len(args) - 1} 个）'
+
+
 def posix_processes(proc_root):
     def parent_of(pid):
         try:
@@ -49,6 +83,7 @@ def posix_processes(proc_root):
         current_pid = os.getpid()
     excluded = exclude_ancestors(current_pid, parent_of)
     rows = []
+    unverified = []
     for entry in proc_root.iterdir():
         if not entry.name.isascii() or not entry.name.isdecimal() or int(entry.name) in excluded:
             continue
@@ -56,8 +91,12 @@ def posix_processes(proc_root):
             args = (entry / 'cmdline').read_bytes().split(b'\0')
             cwd = os.readlink(entry / 'cwd')
             exe = os.readlink(entry / 'exe')
+        except PermissionError:
+            if same_uid(entry):
+                unverified.append(dict(pid=int(entry.name), cmdline_summary=command_summary(entry)))
+            continue
         except OSError:
-            # 权限不足、进程已退出及内核线程均可能使单个条目不可读。
+            # 进程已退出或内核线程没有这些链接。
             continue
         try:
             name = (entry / 'comm').read_text(encoding='utf-8', errors='replace').rstrip('\n')
@@ -65,12 +104,12 @@ def posix_processes(proc_root):
             name = Path(exe).name
         rows.append(dict(ProcessId=int(entry.name), Name=name, CommandLine=args,
                          ExecutablePath=exe, Cwd=cwd))
-    return rows
+    return Scan(rows, sorted(unverified, key=lambda row: row['pid']))
 
 
 def processes(proc_root=Path('/proc')):
     try:
-        return windows_processes() if os.name == 'nt' else posix_processes(Path(proc_root))
+        return Scan(windows_processes(), []) if os.name == 'nt' else posix_processes(Path(proc_root))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ProcessScanError('无法读取本机进程') from exc
 

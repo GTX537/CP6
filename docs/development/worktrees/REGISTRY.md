@@ -21,18 +21,24 @@
 
 ```bash
 tools/worktrees/manage.sh status --capacity
-tools/worktrees/manage.sh start --repository CP6 --slot DEV-1 --task BUG-999 --owner COORD --target main
 source tools/worktrees/codex/seat-env.sh DEV-1
 ```
 
-Linux 和 Windows 使用同一组 `start`、`resume`、`bind`、`record-pr`、`finish` 参数。工具按 `CP6_HOST` 或实际主机名加载配置，`CP6_WORKTREE_REGISTRY` 可覆盖登记表路径，显式 `--registry` 优先。运行时状态在 `/home/cp6/CP6/.git/cp6-workspaces/state.json`。首次 `status` 在文件不存在时按登记表初始化席位和 Owner。`DEVOPS-LINUX-01` 引导开工由总控手工建立，跨机开工前由总控检查两边的任务记录和实际占用。
+总控在派发沙箱外执行 `start`、`resume`、`bind`、`record-pr`、`finish`。Linux 和 Windows 参数相同。执行方用 `status` 查阅。当出现 `PROCESS_SCAN_PARTIAL`，`unverified_processes` 列出同 UID 且路径不可读的进程 PID 和命令行摘要，摘要省略参数值。总控须在沙箱外复核进程。
+
+工具按 `CP6_HOST` 或实际主机名加载配置，`CP6_WORKTREE_REGISTRY` 可覆盖登记表路径，显式 `--registry` 优先。运行时状态在 `/home/cp6/CP6/.git/cp6-workspaces/state.json`。首次 `status` 在文件不存在时按登记表初始化席位和 Owner。`DEVOPS-LINUX-01` 引导开工由总控手工建立，跨机开工前由总控检查两边的任务记录和实际占用。
+
+`/home/cp6/cp6-wt/coord` 登记为总控只读审阅树。该树须保持 detached，不领取任务或用于集成写入。工具将其列在实际布局，并排除于 2+1 配额之外。额外未登记工作树仍受配额门禁。
 
 ### Linux 派发和席位服务
 
 - 总控将提示词放在派发目录的 `prompt.md`，运行 `tools/worktrees/codex/launch-codex.sh <卡号> <角色> <席位ID> <派发目录> <模型> <推理强度>`。接续会话在命令末尾加 `resume <会话ID>`。启动器按登记表给对应席位设置资源上限，通过 systemd 用户服务启动，并写入 `codex-run.jsonl`、`codex-run.err`、`codex-last.txt` 和包含退出码的 `run.done`。
+- 派发 v2 用 bwrap 挂载只读根文件系统，只放开席位、所属仓 Git 公共目录、派发目录、`~/.codex`、登记的构建缓存和席位临时目录。`/tmp` 使用席位临时目录。隐藏 `~/.ssh`、`~/.config/gh`、`~/.config/cp6`、`~/pg`、`~/cp6-demo`、`~/cp6-migration/private`、`/run/user/<uid>`。父目录用 tmpfs 投影可见项后以只读方式提供，隐藏项无目录入口。内层 Codex 的 `--dangerously-bypass-approvals-and-sandbox` 仅用于 bwrap 隔离已建立的派发，外层建立失败时派发终止。
 - `watchdog.sh <派发目录>` 遇到 `turn.failed` 或日志 55 分钟未更新时返回失败，由总控决定如何处置。
 - `seat-pg.sh <席位ID> init` 建立独立集群并生成用户服务单元。总控决定是否启用。使用 `start`、`stop`、`status` 管理集群。使用 `--root <隔离集群父目录>` 可在隔离位置演练，覆盖集群目录并直接调用 `pg_ctl`，不安装用户服务。隔离实例仍使用该席位首端口。
 - `coord-backup.service` 和 `coord-backup.timer` 供总控按需安装。脚本每日备份 `/home/cp6/CP6-test-artifacts/COORD` 到 `/home/cp6/backups/coord`，保留 14 份，跳过超过 50 MiB 的 `*.jsonl` 文件。
+
+台账结构检查和台账单测独立记录。总控首轮在 Linux 观察到签名夹具的 19 个失败及 1 个错误与主线同指纹（`TRUST_POLICY_OR_KEYS_INSIDE_WORKTREE`），留给独立卡处理。
 
 ## windows-dev 备用主机
 

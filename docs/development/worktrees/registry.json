@@ -172,6 +172,28 @@
     },
     "cp6dev": {
       "status": "active",
+      "coordinator_trees": [
+        "/home/cp6/cp6-wt/coord"
+      ],
+      "sandbox": {
+        "writable_paths": [
+          "/home/cp6/.codex",
+          "/home/cp6/.nuget",
+          "/home/cp6/.dotnet",
+          "/home/cp6/.local/share/NuGet",
+          "/home/cp6/.npm",
+          "/home/cp6/.cache"
+        ],
+        "hidden_paths": [
+          "/home/cp6/.ssh",
+          "/home/cp6/.config/gh",
+          "/home/cp6/.config/cp6",
+          "/home/cp6/pg",
+          "/home/cp6/cp6-demo",
+          "/home/cp6/cp6-migration/private",
+          "/run/user/{uid}"
+        ]
+      },
       "primary_checkouts": [
         {
           "repository": "CP6",

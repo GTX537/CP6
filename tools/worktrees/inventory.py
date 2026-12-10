@@ -167,18 +167,22 @@ def main():
             refs[key]={'heads':heads,'known_heads':[sha for sha in set(heads.values()) if sha in local or git(c['root'],'cat-file','-e',sha,check=False).returncode==0]}
             print('Verified remote: '+c['repository']+' '+c['common_dir'],file=sys.stderr,flush=True)
         except (RuntimeError,OSError,subprocess.TimeoutExpired) as e:refs[key]={'error':str(e)}
+    perror = None
     try:
-        procs, perror = process_scan.processes(), None
+        scan = process_scan.processes()
+        if scan.unverified_processes:
+            perror = f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}'
     except process_scan.ProcessScanError as exc:
-        procs, perror = [], f'PROCESS_SCAN: {exc}'
+        scan, perror = process_scan.Scan([], []), f'PROCESS_SCAN: {exc}'
     allroots={norm(x['path']) for x in records};active={norm(x) for x in [os.getcwd(),*args.active,*retained]};results=[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1,min(args.workers,8))) as pool:
-        futures=[pool.submit(inspect,r,allroots,refs,procs,active,perror) for r in records]
+        futures=[pool.submit(inspect,r,allroots,refs,scan.rows,active,perror) for r in records]
         for f in concurrent.futures.as_completed(futures):
             results.append(f.result())
             if len(results)%10==0:print(f'Inventoried {len(results)}/{len(records)}',file=sys.stderr,flush=True)
     data=dict(observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),measurement='Logical file lengths, no reparse traversal; nested inventoried roots excluded from parents. Hardlinks may be counted per path. Not allocated disk size or a deletion recommendation.',process_query_error=perror,process_limit='命令行、程序路径和 Linux 工作目录只用于定位进程；仍须确认实际写入者并正常移除工作树。',repositories=list(commons.values()),remote_probes=refs,excluded=exclusions,worktrees=sorted(results,key=lambda x:(x['repository'],x['path'])),volumes={v:shutil.disk_usage(v)._asdict() for v in policy['capacity']['min_free_gib'] if Path(v).exists()})
     data['registry_path'] = str(registry_path)
+    data['unverified_processes'] = scan.unverified_processes
     if 'host_id' in policy:
         data['host'] = policy['host_id']
     data['unregistered_candidates'] = unregistered_candidates(containers, records)

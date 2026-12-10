@@ -39,6 +39,10 @@ def standby_override(policy, allow, reason):
     return {'host': policy['host_id'], 'reason': reason.strip()}
 
 
+def require_full_process_scan(unverified_processes):
+    require(not unverified_processes, 'PROCESS_SCAN_PARTIAL', process_scan.PARTIAL_MESSAGE)
+
+
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
@@ -92,22 +96,44 @@ class Manager:
         os.replace(tmp, self.path)
 
     def layout(self, state):
-        rows = self.git.layout(self.policy, state['slots'])
         seats = {inventory.norm(s['path']): s for s in state['slots'].values()}
-        nonprimary = [r for r in rows if not r['primary']]
+        reviewers = {inventory.norm(path) for path in self.policy.get('coordinator_trees', [])}
+        rows = []
+        nonprimary = []
+        for row in self.git.layout(self.policy, state['slots']):
+            key = inventory.norm(row['path'])
+            if key in reviewers:
+                require(not row['primary'] and key not in seats and row.get('detached'),
+                        'COORDINATOR_TREE', f'总控只读审阅树须保持 detached，且不能占用固定席位：{row["path"]}')
+                row = dict(row, coordinator_review=True)
+            elif not row['primary']:
+                nonprimary.append(row)
+            rows.append(row)
         dev = sum(seats.get(inventory.norm(r['path']), {}).get('kind') != 'integration' for r in nonprimary)
         integ = len(nonprimary) - dev
         limits = self.policy['limits']
         require(dev <= limits['development_worktrees'] and integ <= limits['integration_worktrees'],
                 'QUOTA', f'actual development={dev}, integration={integ}; family limit={limits}')
-        require(all(inventory.norm(r['path']) in seats for r in nonprimary), 'UNREGISTERED', 'worktree outside fixed seats')
+        require(all(inventory.norm(r['path']) in seats for r in nonprimary),
+                'QUOTA', '发现固定席位和总控审阅登记之外的工作树')
         for key, s in seats.items():
             matches = [r for r in nonprimary if inventory.norm(r['path']) == key]
             require(len(matches) == 1 and matches[0]['repository'] == s['repository'], 'REPOSITORY', f'invalid seat: {s["id"]}')
         return rows
 
-    def clean(self, path):
+    def admission_state(self):
+        require_full_process_scan(self.git.scan_processes().unverified_processes)
+        state = self.read()
+        self.layout(state)
+        return state
+
+    def verified_workspace(self, path):
         ws = self.git.workspace(path)
+        require_full_process_scan(ws['unverified_processes'])
+        return ws
+
+    def clean(self, path):
+        ws = self.verified_workspace(path)
         require(not ws['dirty'] and not ws['local_files'], 'LOCAL_FILES',
                 f'preserve/resolve before switching: {ws["dirty"][:8]} {ws["local_files"][:8]}')
         require(not ws['processes'], 'PROCESSES', f'stop only task-owned processes first: {ws["processes"]}')
@@ -121,7 +147,7 @@ class Manager:
         require(branch == 'codex/' + task.lower(), 'TASK_BRANCH', 'one canonical branch per task/repository')
         key = repository + ':' + task
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state)
+            state = self.admission_state()
             require(slot in state['slots'], 'SLOT', 'unknown seat')
             seat = state['slots'][slot]
             verification = seat['kind'] == 'integration'
@@ -179,13 +205,14 @@ class Manager:
     def resume(self, repository, task, owner, head, reason):
         require(bool(reason), 'REASON', 'record why this interrupted/blocked task resumes')
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state); key = repository + ':' + task
+            state = self.admission_state()
+            key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
             record = state['tasks'][key]; seat = state['slots'][record['slot']]
             require(record['owner'] == owner, 'OWNER', 'coordinate an explicit handoff; no automatic takeover')
             require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
             if record.get('mode') == 'verification':
-                ws = self.git.workspace(seat['path'])
+                ws = self.verified_workspace(seat['path'])
                 require(seat['task'] == key and not ws['branch'] and ws['head'] == head == record['source'],
                         'HEAD_CHANGED', 'inspect interrupted verification before resuming')
                 record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
@@ -199,7 +226,7 @@ class Manager:
                 seat['task'] = key; record['status'] = 'resuming'; self.write(state)
                 self.git.resume_branch(seat['path'], record['branch'], head)
             else:
-                ws = self.git.workspace(seat['path'])
+                ws = self.verified_workspace(seat['path'])
                 require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
             record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
             return record
@@ -209,7 +236,8 @@ class Manager:
         require(validation and review and report, 'EVIDENCE', 'validation, review and durable delivery reference required')
         require(dependencies_reviewed, 'DEPENDENCIES', 'confirm undeclared consumers have been checked')
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state); key = repository + ':' + task
+            state = self.admission_state()
+            key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
             r = state['tasks'][key]; seat = state['slots'][r['slot']]
             require(r['owner'] == owner and seat['task'] == key, 'OWNER', 'not the current task lease')
@@ -238,6 +266,7 @@ class Manager:
                 proof = dict(method='saved-remote-branch', ref=r['branch'], head=head)
                 require(not any(p['state'] == 'OPEN' for p in self.git.prs(repository, r['branch'])),
                         'OPEN_PR', 'close with disposition or merge the PR before releasing')
+            require_full_process_scan(self.git.scan_processes().unverified_processes)
             r.update(status='closing', finished_head=head, outcome=outcome, validation=validation, review=review,
                      report=report, pr=pr, proof=proof, reason=reason, next_action=next_action, updated_at=now())
             self.write(state)
@@ -255,7 +284,7 @@ class Manager:
         if override:
             override = dict(override, owner=owner, recorded_at=now())
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state)
+            state = self.admission_state()
             require(slot in state['slots'], 'SLOT', slot)
             seat = state['slots'][slot]
             require(not seat['task'], 'OCCUPIED', str(seat['task']))
@@ -312,24 +341,30 @@ class GitBackend:
             require(not primary or inventory.norm(r['path']) == inventory.norm(self.roots[r['repository']]),
                     'EXTRA_CLONE', r['path'])
             require(Path(r['path']).exists(), 'MISSING_TREE', r['path'])
-            result.append(dict(path=r['path'], repository=r['repository'], primary=primary))
+            result.append(dict(path=r['path'], repository=r['repository'], primary=primary,
+                               detached='detached' in r and 'branch' not in r))
         return result
 
-    def workspace(self, path):
+    def scan_processes(self):
+        try:
+            return process_scan.processes()
+        except process_scan.ProcessScanError as exc:
+            raise Refusal('PROCESS_SCAN', str(exc)) from exc
+
+    def workspace(self, path, scan=None):
         require(not Path(path).is_symlink() and not getattr(Path(path), 'is_junction', lambda: False)(), 'LINK', path)
         origin = inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin'))
         ignored = inventory.git(path, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z').split('\0')
         # Only dependency caches are retained by default. Unknown ignored config/output blocks reuse.
         caches = [x for x in ignored if x and x.rstrip('/').split('/')[-1] == 'node_modules']
         ignored = [x for x in ignored if x and x not in caches]
-        try:
-            process = process_scan.references(path, process_scan.processes())
-        except process_scan.ProcessScanError as exc:
-            raise Refusal('PROCESS_SCAN', str(exc)) from exc
+        scan = self.scan_processes() if scan is None else scan
+        process = process_scan.references(path, scan.rows)
         return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
                     branch=inventory.git(path, 'branch', '--show-current'),
                     dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
-                    local_files=ignored, retained_caches=caches, processes=process)
+                    local_files=ignored, retained_caches=caches, processes=process,
+                    unverified_processes=scan.unverified_processes)
 
     def target(self, repo, target):
         require(target == self.default_target(repo), 'TARGET', 'use the registered target; changes need coordinator review')
@@ -509,9 +544,21 @@ def main():
         try: result['actual_layout'] = mgr.layout(result)
         except Refusal as e: result['layout_error'] = str(e)
         result['workspace_checks'] = {}
-        for key, seat in result['slots'].items():
-            try: result['workspace_checks'][key] = git.workspace(seat['path'])
-            except (Refusal, OSError, RuntimeError, subprocess.SubprocessError) as e: result['workspace_checks'][key] = dict(error=str(e))
+        result.update(unverified_processes=[], warnings=[])
+        try:
+            scan = git.scan_processes()
+        except Refusal as exc:
+            result['workspace_checks'] = {key: {'error': str(exc)} for key in result['slots']}
+        else:
+            result['unverified_processes'] = scan.unverified_processes
+            if scan.unverified_processes:
+                result['warnings'].append(f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}')
+            for key, seat in result['slots'].items():
+                try:
+                    result['workspace_checks'][key] = git.workspace(seat['path'], scan)
+                    result['workspace_checks'][key].pop('unverified_processes')
+                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                    result['workspace_checks'][key] = {'error': str(exc)}
         result['runtime_path'] = str(mgr.path)
         if 'host_id' in policy:
             result.update(host=policy['host_id'], host_status=policy['status'])
