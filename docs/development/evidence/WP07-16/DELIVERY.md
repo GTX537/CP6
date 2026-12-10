@@ -82,3 +82,33 @@ DEV-2 从 `origin/main@125e6a4685f1fd38e1aad40a0ed8c63ea5276ff2` 登记 `codex/w
 - `baseline-purchase-comparison/baseline-purchase-comparison.trx` 为 52 通过、2 失败，SHA-256 `0ed7a695e73299b50c7255aae02f5f11a135fde999303f6b56eb5f59ea6334a3`。
 - `baseline-rfq-order-1/baseline-rfq-order-1.trx` 为 0 通过、1 失败，SHA-256 `42478c57daaaaf55e56b15e9adfe1a16bbc47f017d7b31bd92807a888125ee11`。
 - `baseline-stock-finance/baseline-stock-finance.trx` 为 0 通过、2 失败，SHA-256 `6f811c2d06cb42a1c2b8a1492bfbdcbaf3da90a42961b15438544e556229f2f5`。
+
+## PR 与独立复核
+
+候选交付为 [Draft PR #1409](https://github.com/GTX537/CP6/pull/1409)，产品候选 `f47117785c0d88fdf156e133c5716bb7ba3c62f9`。本记录为卡级候选验收；须由总控复核，PR 合入受保护 `main` 并核对远端同时包含产品候选及台账提交后，交付证据才生效。`PUR-GR-01` 的原验收和下游实际采用仍按上述出口接续。
+
+总控独立复核结论为 **PASS_WITH_NITS**，回执原件 `D:/CP6-test-artifacts/WP07-16/coord-verify-20261210T110935Z/RECEIPT.md`，回执 SHA-256 `2f2fc7ef9488764563cff3c9b1980bda61ad574a9ecf7533983d3feebe034f60`。七组原始结果为 223 通过、2 失败、0 跳过；FX 登录超时单项复跑通过后，按 225 个唯一用例计 224 通过、1 失败、0 跳过。八个同址取锁探针验证公开入口的原写顺序保留；权限组 145／145，Core 目录生成结果与候选逐字节一致。
+
+- RFQ 撤回断言失败与执行方历史主线 `baseline-rfq-order-1` 的方法、错误消息及首个源码位置同指纹，消息 SHA-256 为 `f5f0ff98e23ecc55b83d042587753156a0280e60205a442f3d260641f4e82750`；复核期间新跑的主线同名隔离用例通过，故保留其间歇性。执行方原 316 项中仍为 313 通过、3 失败；原 RFQ 投影 HTTP 503 和旧库存财务两项均有主线同指纹，不改写为通过。
+- FX 首轮登录前置超时，单项隔离复跑通过。复核流程中曾有输出超过 20 KB 及首次补列漏设运行环境的问题，回执记录了后续有界读取和正式预检，不改变产品结论。
+- 本次复核使用隔离 PostgreSQL 18 和标记的专业模拟；三个动态 HTTP 类、真实库及真实 IQC 采用未在本次完成，依原出口接续。
+
+以下原始 TRX 的 SHA-256 摘自独立复核回执；补跑为相同用例的复验，不与原始组重复相加。
+
+| 组 | 通过／失败／跳过 | TRX SHA-256 |
+| --- | ---: | --- |
+| candidate-admission | 20／0／0 | `76465e9078f4812d23bfdecae5bc4f5999ba3eaf04825bf7e7abb965f2a38b72` |
+| candidate-inbound-legacy | 1／0／0 | `0a5f82a807d52d2b51863455b26b817da5ab51354353fabbe8dada1ac4d3f451` |
+| candidate-purchase | 42／1／0 | `323577490a238c7b31048653cfd0a55db73804933ce0f3cffebaeb7e062a5c60` |
+| candidate-inbound-protocol | 4／0／0 | `f19079900fb552a443765bbd81e8ca06ef09ec5013e4590381b07bf9e3db13f3` |
+| candidate-fx | 6／1／0 | `d8ebe95341c215af04f2b8e9416497b6a93751276ea5250c4d9225fc799aa561` |
+| candidate-permission | 145／0／0 | `e9f32d9246fc579ac12b01ddf7c892528fcaf7718ba80919b2b61bac6cb186df` |
+| candidate-catalog | 5／0／0 | `833f7918614afa955f577daf9ad47409ac6a943e6aaa6f443d366b02390ed40d` |
+| retry-fx-login | 1／0／0 | `75fcb74fed810654e554b2f6dcda6795ada2028cbb02cbc8e9a5fb095a1afdcf` |
+| baseline-rfq-withdrawn | 1／0／0 | `419b3a8355164c6e37267b87602de2ac85a7e2b1101ab3cbdc54bb92a5a5a9d9` |
+
+## 有效时间与预算
+
+执行 `D:/CP6-test-artifacts/WP07-16/dispatch-20261210/launch.ps1` 的末次写入时间为 `2026-12-10T08:26:36.9499000Z`，同目录 `run.done` 的末次写入时间为 `2026-12-10T10:24:05.0752563Z`。据原件精确时间计算有效时间 **7048.125 秒**；仅按整秒时间戳计算约 7049 秒。独立复核与本台账工作不计入。
+
+M 卡预算 14400 秒按已授权划拨自 WP07-06 的剩余预算，未用 7351.875 秒，低于 21600 秒强制拆卡线。
