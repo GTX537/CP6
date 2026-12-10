@@ -224,7 +224,7 @@ public sealed partial class FxPublicationOwnerV1
     }
 
     private Task<OriginalUseRow?> ReadUseOriginal(Guid ledger, Guid actor, FxConsumerRouteV1 consumer, Guid command,
-        CancellationToken ct, Guid? effect = null) =>
+        CancellationToken ct, Guid? effect = null, bool committedOnly = false) =>
         db.Database.SqlQuery<OriginalUseRow>($"""
             SELECT i.id AS "Id", u.body AS "Use", r.body AS "Result", b.body AS "Binding"
             FROM cp6_fin_fx_v1.consumer_intents i JOIN cp6_fin_fx_v1.business_uses u USING(tenant_id,ledger_id,id,uow)
@@ -233,6 +233,7 @@ public sealed partial class FxPublicationOwnerV1
             WHERE i.tenant_id={db.CurrentTenantId} AND i.ledger_id={ledger} AND i.owner={consumer.Owner}
               AND i.route_key={consumer.Route} AND i.actor_id={actor}
               AND (i.command_id={command} OR i.effect_key=CAST({effect} AS uuid) AND i.purpose={consumer.Purpose})
+              AND (NOT {committedOnly} OR (i.purpose={consumer.Purpose} AND i.uow IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()))
             ORDER BY (i.command_id={command}) DESC LIMIT 1
             """).SingleOrDefaultAsync(ct);
 
@@ -267,4 +268,105 @@ public sealed partial class FxPublicationOwnerV1
 
     private static FxExactRef UseReference(string owner, Guid id, string purpose, byte[] body) =>
         new(owner, id, "1", MainOwnerOperationJournalV1.Digest(body), purpose);
+
+    // 调用方先按跨 Owner 全序取得前序根，再参加 FX，并将复核登记在自己的最终提交点。
+    internal async Task<string> ReadRateInConsumerForAdmissionAsync(CP6Context consumerDb, Guid context, Guid actor,
+        Guid root, FxExactRef expected, string legal, string mode, Action<Func<CancellationToken, Task>> atCommit,
+        CancellationToken ct)
+    {
+        var tx = RequireAdmissionTransaction(consumerDb);
+        var frame = await OpenAdmissionFrame(context, actor, ct);
+        Require(frame.Scope.LegalEntityKey == legal && frame.Scope.Mode == mode, "NOT_FOUND_OR_NOT_VISIBLE", 404);
+        _ = await WorkflowFor(frame, root, ct);
+        var version = await frame.Store.Latest<FxVersion>(root, "RATE", expected.Id, ct) ?? throw HistoryHidden();
+        Require(Reference(version.Id, version.Sequence, "RATE_VERSION", version) == expected, "NOT_FOUND_OR_NOT_VISIBLE", 404);
+        RecheckAdmissionAtCommit(consumerDb, tx, frame, atCommit);
+        return version.Content.Rate;
+    }
+
+    internal async Task<Used> ReadBoundInConsumerForAdmissionAsync(CP6Context consumerDb, Guid context, Guid actor,
+        FxConsumerRouteV1 consumer, Guid command, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+    {
+        var tx = RequireAdmissionTransaction(consumerDb);
+        var frame = await OpenAdmissionFrame(context, actor, ct);
+        var original = await ReadUseOriginal(frame.Ledger.Id, actor, consumer, command, ct, committedOnly: true) ?? throw HistoryHidden();
+        var receipt = DecodeUse(original, frame.Scope);
+        using var use = JsonDocument.Parse(original.Use);
+        using var result = JsonDocument.Parse(original.Result);
+        var selection = use.RootElement.GetProperty("selection").Deserialize<UseSelection>();
+        Require(receipt.OriginalCommandId == command && receipt.UseRef == UseReference("FIN-FX-01", original.Id, "BUSINESS_RATE_USE", original.Use)
+            && selection != null && selection.Query.Purpose == consumer.Purpose && selection.RateValue == receipt.Rate
+            && use.RootElement.GetProperty("selectionDigest").GetString() == MainOwnerOperationJournalV1.Digest(MainOwnerOperationJournalV1.Encode(selection))
+            && result.RootElement.GetProperty("result").Deserialize<FxConsumerResultV1>() == receipt.Result,
+            "FX_HISTORY_UNPROVEN", 503);
+        RecheckAdmissionAtCommit(consumerDb, tx, frame, atCommit);
+        return receipt;
+    }
+
+    internal async Task RequireChosenHistoryForAdmissionAsync(CP6Context consumerDb, Guid context, Guid actor,
+        Guid selection, FxExactRef version, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+    {
+        var tx = RequireAdmissionTransaction(consumerDb);
+        var frame = await OpenAdmissionFrame(context, actor, ct);
+        var observed = await frame.Store.ReadUseSelection<UseSelection>(selection, context, actor, ct, requireCurrent: false);
+        Require(observed.Rate == version, "NOT_FOUND_OR_NOT_VISIBLE", 404);
+        RecheckAdmissionAtCommit(consumerDb, tx, frame, atCommit);
+    }
+
+    private NpgsqlTransaction RequireAdmissionTransaction(CP6Context consumerDb)
+    {
+        var tx = db.Database.CurrentTransaction?.GetDbTransaction() as NpgsqlTransaction;
+        Require(Owns(consumerDb) && db.CurrentTenantId != Guid.Empty && db.Database.IsNpgsql()
+            && tx is { IsolationLevel: IsolationLevel.ReadCommitted } && ReferenceEquals(tx.Connection, db.Database.GetDbConnection())
+            && System.Transactions.Transaction.Current is null, "ADOPTION_UNPROVEN", 503);
+        return tx!;
+    }
+
+    private async Task<Frame> OpenAdmissionFrame(Guid context, Guid actor, CancellationToken ct)
+    {
+        await FxPublicationStoreV1.HoldAdmissionGate(db, ct);
+        // 此处只定位原上下文行，启用状态、环境、期限和读权均在取锁后判定。
+        var ledgerId = await db.Database.SqlQuery<Guid?>($"""
+            SELECT ledger_id AS "Value" FROM cp6_fin_mfg_v1.contexts
+            WHERE tenant_id={db.CurrentTenantId} AND subject_id={actor} AND token={context}
+            """).SingleOrDefaultAsync(ct) ?? throw HistoryHidden();
+        try
+        {
+            await FxPublicationStoreV1.HoldAdmissionContext(db, ledgerId, actor, context,
+                () => PinUseContext(ledgerId, actor, context, ct), ct);
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status == 412 && error.Message == "FX_SCOPE_STALE")
+        { throw HistoryHidden(); }
+        return await ReadAdmissionFrame(ledgerId, context, actor, ct);
+    }
+
+    private async Task<Frame> ReadAdmissionFrame(Guid ledgerId, Guid context, Guid actor, CancellationToken ct)
+    {
+        try
+        {
+            var current = await PostgreSqlPermissionReader.ReadAsync(db, actor, ct);
+            Allow(current, "read", "source-read", "history");
+            Require(await db.Sys_Menus.AnyAsync(menu => menu.MenuKey == Resource && menu.Enable, ct), "NOT_FOUND_OR_NOT_VISIBLE", 404);
+            var ledger = await scope.RequireContextAsync(context, actor, ct);
+            var store = new FxPublicationStoreV1(db, ledgerId, committedHistory: true);
+            Require(ledger.Id == ledgerId && await store.IsCommittedContext(actor, context, ct), "NOT_FOUND_OR_NOT_VISIBLE", 404);
+            return new(context, current, ledger, store, ledger.Scope(db.CurrentTenantId));
+        }
+        catch (CurrentPermissionUnavailableException) { throw HistoryHidden(); }
+        catch (OrderPriceCorrectionException error) when (error.Message is "FX_FORBIDDEN" or "FX_FIELDS_WITHHELD" or "FINANCE_CONTEXT_NOT_FOUND")
+        { throw HistoryHidden(); }
+    }
+
+    private void RecheckAdmissionAtCommit(CP6Context consumerDb, NpgsqlTransaction tx, Frame frame,
+        Action<Func<CancellationToken, Task>> atCommit) => atCommit(async ct =>
+    {
+        Require(ReferenceEquals(RequireAdmissionTransaction(consumerDb), tx) && db.CurrentTenantId == frame.Scope.TenantId
+            && await FxPublicationStoreV1.HasAdmissionContext(db, frame.Ledger.Id, frame.Actor.UserId, frame.Context, ct),
+            "ADOPTION_UNPROVEN", 503);
+        var final = await ReadAdmissionFrame(frame.Ledger.Id, frame.Context, frame.Actor.UserId, ct);
+        Require(final.Scope == frame.Scope && final.Ledger.BusinessDate == frame.Ledger.BusinessDate && final.Ledger.Currency == frame.Ledger.Currency,
+            "NOT_FOUND_OR_NOT_VISIBLE", 404);
+    });
+
+    private static OrderPriceCorrectionException HistoryHidden() => Error("NOT_FOUND_OR_NOT_VISIBLE", 404);
 }

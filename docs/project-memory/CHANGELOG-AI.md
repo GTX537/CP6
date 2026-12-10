@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../development/evidence/WP11-67/DELIVERY.md)（DONE），核对时间 `2026-12-10T08:06:32.9405323Z`。
 - [WP02-33 批准历史 CRM 身份原来源并完成首次 Bootstrap](../development/evidence/WP02-33/DELIVERY.md)（DONE），核对时间 `2026-12-10T06:21:07+00:00`。
 - [WP08-03 真实WO创建、工程快照及CP22接收Owner](../development/evidence/WP08-03/DELIVERY.md)（DONE），核对时间 `2026-12-09T18:49:45.240789+00:00`。
 - [WP08-01 设备工作中心版本、归属与当前资源门](../development/evidence/WP08-01/DELIVERY.md)（DONE），核对时间 `2026-12-09T00:31:23+00:00`。

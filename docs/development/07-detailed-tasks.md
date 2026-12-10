@@ -1,14 +1,14 @@
 # 细分任务进度
 
-台账日期：2026-12-09。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
+台账日期：2026-12-10。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 400 项，已交付 174 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 400 项，已交付 175 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 155/375；完整 DONE 152/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 8/11，沿用原卡池内划拨。
+原号 DONE 155/375；完整 DONE 152/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 9/11，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -413,7 +413,7 @@
 | [WP11-64 真实Funds只读证据、完整目录与最终参加适配](../../docs/development/task-plans/WP11.md#wp11-64) | Main | 待安排 | WP02-10, WP02-11, WP02-13, WP11-01 | CODE / M | 未领取 |
 | [WP11-65 BP财务引用只读当前源与共同门](../../docs/development/task-plans/WP11.md#wp11-65) | Main | 已交付 | WP02-10, WP02-13, WP11-01 | CODE / M | EXEC-WP02-14B |
 | [WP11-66 AP原义务共享预算与无内部提交参加底座](../../docs/development/task-plans/WP11.md#wp11-66) | Main | 待安排 | WP02-10, WP02-13, WP07-14, WP11-04 | CODE / M | 未领取 |
-| [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../../docs/development/task-plans/WP11.md#wp11-67) | Main | 待安排 | WP11-10 | CODE / M | 未领取 |
+| [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../../docs/development/task-plans/WP11.md#wp11-67) | Main | 已交付 | WP11-10 | CODE / M | CP6-EXEC |
 
 ## WP12 流程与审批
 
