@@ -226703,19 +226703,88 @@
         "file:Main:CP6.Tests/Erp/PurchaseReceiptAdmissionPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP07.md",
       "card_anchor": "wp07-16",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp07-16",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-10T08:28:33.125416+00:00",
+        "baseline_sha": "125e6a4685f1fd38e1aad40a0ed8c63ea5276ff2",
+        "entry_evidence": "docs/development/evidence/WP07-16/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP07-16/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "验证公开采购入口共同前缀和锁顺序，追加 PO／RFQ／PR／Arrival／GR 原件 RC 准入；保留旧写路径与隔离门。WP07-06、WP11-67 及探针基线 WP10-14 已在主线交付，真实专业来源与 IQC 采用由 WP09-03 接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP07-16/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP07-16/exec-20261210T082755Z/RECEIPT.md",
+          "sha256": "9254ad09a8ec76b4583b1cfa098b5ea992f5affc6f7296d3b71d5dfc0ca634f4",
+          "source_sha": "f47117785c0d88fdf156e133c5716bb7ba3c62f9",
+          "source_tree": "54495b568f07a117b93ddbbb816576073140d7b4",
+          "command": "登记执行方 Release 受影响集与主线同指纹对照；本台账卡不重跑产品测试。",
+          "environment": "DEV-2，Windows、隔离 PostgreSQL 18；专业来源使用明确标记的隔离模拟。",
+          "observed_at": "2026-12-10T10:23:30.9979652Z",
+          "scope": "316 项中 313 通过、3 失败、0 跳过；三项分别为 RFQ 投影 HTTP 503 和旧库存财务两项，均有主线同指纹对照。新增准入 20 项、权限反射与种子 145 项、身份目录 58 项通过，组间计数不重复相加；三个动态 HTTP 类未运行。",
+          "result": "PASS",
+          "qualification": "按执行方主线同指纹口径登记；保留 3 项实际失败，不表示全部用例通过。"
+        },
+        {
+          "path": "docs/development/evidence/WP07-16/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP07-16/coord-verify-20261210T110935Z/RECEIPT.md",
+          "sha256": "2f2fc7ef9488764563cff3c9b1980bda61ad574a9ecf7533983d3feebe034f60",
+          "source_sha": "f47117785c0d88fdf156e133c5716bb7ba3c62f9",
+          "source_tree": "54495b568f07a117b93ddbbb816576073140d7b4",
+          "command": "登记总控独立复核、原始失败、隔离复跑及主线同指纹对照；本台账卡不重跑产品测试。",
+          "environment": "总控独立环境，Windows、隔离 PostgreSQL 18；专业来源使用明确标记的模拟。",
+          "observed_at": "2026-12-10T11:44:53.1406407Z",
+          "scope": "七组原始 223 通过、2 失败、0 跳过；FX 登录超时单项复跑通过后，按 225 个唯一用例计 224 通过、1 项 RFQ 撤回主线间歇同指纹、0 跳过。八个同址取锁探针证原写顺序保留，权限 145／145，Core 目录逐字节一致。",
+          "result": "PASS",
+          "review_conclusion": "PASS_WITH_NITS",
+          "qualification": "PASS 表示总控卡级复核结论；RFQ 失败及复核流程 NIT 均保留，详见独立复核回执。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP07-16/DELIVERY.md",
+        "source_sha": "f47117785c0d88fdf156e133c5716bb7ba3c62f9",
+        "remote_main_sha": "f47117785c0d88fdf156e133c5716bb7ba3c62f9",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1409",
+        "scope": "WP07-16 卡级候选交付。remote_main_sha 暂存待核包含的产品候选祖先，并非已确认的远端 main 合并 SHA；PR #1409 合入受保护 main 且总控核实远端同时包含产品候选与台账提交后生效。PUR-GR-01 原验收、真实专业来源及 IQC 采用仍按原责任接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP07-16/DELIVERY.md",
+        "started_at": "2026-12-10T08:26:36.9499000Z",
+        "official_started_at": "2026-12-10T08:28:33.125416+00:00",
+        "technical_verified_at": "2026-12-10T10:23:30.9979652Z",
+        "verified_at": "2026-12-10T11:44:53.1406407Z",
+        "effective_seconds": 7048.125,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP07-06",
+          "WP11-67"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP07-16/DELIVERY.md#有效时间与预算",
+          "scope": "按执行 launch.ps1 的末次写入时间 08:26:36.9499000Z 至 run.done 的末次写入时间 10:24:05.0752563Z 计 7048.125 秒；按整秒时间戳约 7049 秒。独立复核及本台账工作不计入。M 卡 14400 秒由 WP07-06 剩余预算按授权划拨，未用 7351.875 秒，低于强制拆卡线 21600 秒。"
+        }
+      }
     },
     {
       "id": "WP08-01",
@@ -321300,7 +321369,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1211674.829,
+      "effective_seconds": 1218722.954,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321436,7 +321505,8 @@
         "WP08-01",
         "WP08-03",
         "WP02-33",
-        "WP11-67"
+        "WP11-67",
+        "WP07-16"
       ],
       "closed_targets": [
         "OA-DEF-01",

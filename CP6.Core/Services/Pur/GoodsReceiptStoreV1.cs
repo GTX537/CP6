@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
@@ -15,6 +16,11 @@ internal sealed class GoodsReceiptStoreV1(CP6Context db)
         decimal From, decimal To, decimal PoQuantity, bool Staged);
 
     private Guid Tenant => db.CurrentTenantId;
+
+    // 准入才引用 GR 的已提交函数，旧 PO／RFQ／PR 调用不需要 GR schema 权限。
+    internal static FormattableString AdmissionQuery(FormattableString query, bool committedOnly, string committedPredicate,
+        string suffix = "") => FormattableStringFactory.Create(query.Format +
+            (committedOnly ? "\n AND " + committedPredicate : "") + suffix, query.GetArguments());
 
     internal Task<string> Capture(CancellationToken ct)
     {

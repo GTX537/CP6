@@ -30,7 +30,8 @@ public sealed partial class PurchaseOrderCommercialOwner
         return part;
     }
 
-    private async Task CheckAuthorized(Access a, Site site, PoAuthorizedBundle basis, bool current, CancellationToken ct)
+    private async Task CheckAuthorized(Access a, Site site, PoAuthorizedBundle basis, bool current, CancellationToken ct,
+        PurchaseReceiptDisclosureV1? admission = null)
     {
         if (site.SiteKey != basis.SiteKey || site.Legal != basis.Legal || site.Mode != basis.Mode || basis.FinanceContext != site.FinanceContext) throw Missing();
         Require(partners != null && protection != null, "PO_OWNER_ATOMICITY_UNAVAILABLE", 503);
@@ -119,21 +120,27 @@ public sealed partial class PurchaseOrderCommercialOwner
             }
             foreach (var grant in line.Grants)
             {
-                var leaf = await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, false, null, ct);
+                var original = new PurchaseReceiptPrGrantV1(grant.PrId, grant.GrantId, grant.PrRevision);
+                if (admission != null && !admission.Locks.PrGrants.Contains(original)) throw BpUseScopeGate.LockUnproven();
+                var leaf = admission == null ? await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, false, null, ct)
+                    : await pr.RfqLeafForAdmissionAsync(Transaction, original, ct);
                 if (leaf.Site != site.SiteKey || leaf.Legal != site.Legal || leaf.Environment != site.Mode || leaf.Item != line.ItemKey) throw Missing();
+                if (admission != null && (leaf.Share.UomCode != grant.UomCode ||
+                    Number(leaf.Share.Quantity, 19, 6) != Number(grant.Quantity, 19, 6))) throw Missing();
                 a.Pin(leaf.Expires);
             }
         }
     }
 
-    private async Task ReadAuthorizedOrder(Access a, Header order, bool current, CancellationToken ct)
+    private async Task ReadAuthorizedOrder(Access a, Header order, bool current, CancellationToken ct,
+        PurchaseReceiptDisclosureV1? admission = null)
     {
-        var content = await Content(order, ct);
+        var content = admission == null ? await Content(order, ct) : await ReceiptContentForAdmission(order, ct);
         var original = content.Original;
         var reference = original.GetProperty("authorizedBundleRef").Deserialize<RfqRef>(RfqCommercialWire.Json)!;
         var site = a.At(order.SiteKey);
         var bytes = (await ReadEvidence(a, site, reference, current, ct)).Body;
-        await CheckAuthorized(a, site, Parse<PoAuthorizedBundle>(bytes), current, ct);
+        await CheckAuthorized(a, site, Parse<PoAuthorizedBundle>(bytes), current, ct, admission);
         var prepared = original.GetProperty("preparationInput").Deserialize<PreparationInput>(RfqCommercialWire.Json)!;
         foreach (var link in DraftRefs(prepared)) await ReadEvidence(a, site, link, false, ct);
     }

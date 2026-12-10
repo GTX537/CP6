@@ -15,8 +15,9 @@ public sealed partial class RfqRevisionOwner
     private sealed record StateRow(string State, byte[] Body);
 
     // 单次普通读取的引用图。来源可能反向指向保存它的询价、报价、选择、价格或保护组。
-    private sealed class OriginalReads
+    private sealed class OriginalReads(PurchaseReceiptDisclosureV1? admission = null)
     {
+        internal PurchaseReceiptDisclosureV1? Admission { get; } = admission;
         internal Dictionary<Guid, RfqDoc> Documents { get; } = [];
         internal Dictionary<(string Legal, string Site, RfqSourceOriginal Source), SourceRow> Sources { get; } = [];
         internal Dictionary<Guid, RfqCoverageCut?> Coverage { get; } = [];
@@ -28,13 +29,14 @@ public sealed partial class RfqRevisionOwner
     {
         reads ??= new();
         if (version != null && reads.Sources.TryGetValue((site.Legal, site.Site, new(kind, key, version)), out var saved)) return saved;
-        var source = await db.Database.SqlQuery<SourceRow>($"""
+        var source = await db.Database.SqlQuery<SourceRow>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT s.body AS "Body",s.version AS "Version",r.valid_until AS "Until",s.provider AS "Provider" FROM cp6_rfq_v1.source_versions s
             JOIN cp6_rfq_v1.source_readers r USING(tenant_id,legal,site,kind,source_key)
             WHERE s.tenant_id={Tenant} AND s.legal={site.Legal} AND s.site={site.Site} AND s.kind={kind} AND s.source_key={key}
             AND s.evidence_mode={site.Mode} AND r.subject={a.Actor.UserId} AND r.valid_until>clock_timestamp()
-            AND ({version}::text IS NULL OR s.version={version}) ORDER BY s.generation DESC LIMIT 1
-            """).SingleOrDefaultAsync(ct) ?? throw Missing();
+            AND ({version}::text IS NULL OR s.version={version})
+            """, reads.Admission != null, "cp6_pur_gr_v1.committed_tuple(s.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)",
+            "\n ORDER BY s.generation DESC LIMIT 1")).SingleOrDefaultAsync(ct) ?? throw Missing();
         a.Pin(source.Until);
         if (source.Provider is "TERMS" or "CURRENCY" or "TAX" or "FX" or "SOURCE_RECEIPT" or "WITHDRAWAL" or "AMOUNT_POLICY" or "PO_ADAPTER" or "PRICE_SCOPE" && !a.Fields.Fields["Commercial"].CanRead)
             throw Missing();
@@ -67,8 +69,11 @@ public sealed partial class RfqRevisionOwner
         else if (source.Provider == "PR_OBSERVATION")
         {
             var observation = RfqSourceObservation.Read(source.Body);
-            var leaf = await pr.RfqLeaf(db.Database.CurrentTransaction!.GetDbTransaction(), observation.PrId, observation.GrantId,
-                observation.PrRevision, false, null, ct);
+            var transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            var original = new PurchaseReceiptPrGrantV1(observation.PrId, observation.GrantId, observation.PrRevision);
+            if (reads.Admission is { } admission && !admission.Locks.PrGrants.Contains(original)) throw BpUseScopeGate.LockUnproven();
+            var leaf = reads.Admission == null ? await pr.RfqLeaf(transaction, original.Pr, original.Grant, original.Revision, false, null, ct)
+                : await pr.RfqLeafForAdmissionAsync(transaction, original, ct);
             a.Pin(leaf.Expires);
             if (leaf.Site != site.Site || leaf.Legal != site.Legal || leaf.Environment != site.Mode ||
                 observation.GrantRef.Version != leaf.Share.GrantRef.Version ||
@@ -77,12 +82,17 @@ public sealed partial class RfqRevisionOwner
         else if (source.Provider == "TAX")
         {
             var tax = Parse<RfqTaxMapping>(source.Body);
-            await financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, ct);
+            if (reads.Admission == null)
+                await financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, ct);
+            else reads.Admission.Tax.Add(t => financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, t));
         }
         else if (source.Provider == "FX")
         {
             var mapped = Parse<RfqFxMapping>(source.Body);
-            _ = await fx.ReadRateInConsumer(site.Finance ?? throw Missing(), a.Actor.UserId, mapped.SeriesId, mapped.Version, site.Legal, site.Mode, ct);
+            if (reads.Admission == null)
+                _ = await fx.ReadRateInConsumer(site.Finance ?? throw Missing(), a.Actor.UserId, mapped.SeriesId, mapped.Version, site.Legal, site.Mode, ct);
+            else reads.Admission.Fx.Add(t => fx.ReadRateInConsumerForAdmissionAsync(db, site.Finance ?? throw Missing(), a.Actor.UserId,
+                mapped.SeriesId, mapped.Version, site.Legal, site.Mode, reads.Admission.AtCommit, t));
         }
         else if (source.Provider is "EVIDENCE" or "TERMS" or "WITHDRAWAL" or "AMOUNT_POLICY" or "TECHNICAL" or "DISCLOSURE")
         {
@@ -92,7 +102,10 @@ public sealed partial class RfqRevisionOwner
             {
                 var mapped = await Source(a, site, reference.Owner, reference.Id, reference.Version, ct, reads);
                 if (mapped.Provider != "FX") throw Missing();
-                await fx.RequireChosenHistory(site.Finance ?? throw Missing(), a.Actor.UserId, selected, Parse<RfqFxMapping>(mapped.Body).Version, ct);
+                var exact = Parse<RfqFxMapping>(mapped.Body).Version;
+                if (reads.Admission == null) await fx.RequireChosenHistory(site.Finance ?? throw Missing(), a.Actor.UserId, selected, exact, ct);
+                else reads.Admission.Fx.Add(t => fx.RequireChosenHistoryForAdmissionAsync(db, site.Finance ?? throw Missing(), a.Actor.UserId,
+                    selected, exact, reads.Admission.AtCommit, t));
             }
         }
         else if (source.Provider == "SOURCE_RECEIPT")
@@ -138,18 +151,37 @@ public sealed partial class RfqRevisionOwner
         while (docs.TryDequeue(out var next))
         {
             if (reads.Documents.ContainsKey(next)) continue;
-            var doc = await Docs().SingleOrDefaultAsync(x => x.Id == next, ct) ?? throw Missing();
+            var admission = reads.Admission;
+            if (admission != null && !admission.Locks.RfqDocuments.Contains(next)) throw BpUseScopeGate.LockUnproven();
+            var doc = await (admission == null ? Docs() : CommittedDocs()).SingleOrDefaultAsync(x => x.Id == next, ct) ?? throw Missing();
             if (next == id && kind != null && doc.Kind != kind) throw Missing();
             var site = await Visible(a, doc, ct);
+            if (admission != null && !await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS (SELECT FROM cp6_rfq_v1.site_access WHERE tenant_id={Tenant} AND subject={a.Actor.UserId}
+                  AND site={site.Site} AND cp6_pur_gr_v1.committed_tuple(xmin)) AS "Value"
+                """).SingleAsync(ct)) throw Missing();
             reads.Documents.Add(doc.Id, doc);
             if (doc.Kind == "GROUP_CLAIM") await ReadCoverage(a, site, doc.Id, reads, ct);
             if (doc.Kind == "FX_REFERENCE")
             {
                 var original = Data<RfqFxBody>(doc);
-                var used = await fx.ReadBoundInConsumer(site.Finance ?? throw Missing(), a.Actor.UserId, FxRoute, original.CommandId, ct);
-                if (used.Result.Id != doc.Id || used.UseRef != original.UseRef || used.Rate != original.Rate) throw Missing();
+                if (admission == null) await ConfirmFx(ct);
+                else admission.Fx.Add(ConfirmFx);
+
+                async Task ConfirmFx(CancellationToken token)
+                {
+                    var context = site.Finance ?? throw Missing();
+                    var used = admission == null ? await fx.ReadBoundInConsumer(context, a.Actor.UserId, FxRoute, original.CommandId, token)
+                        : await fx.ReadBoundInConsumerForAdmissionAsync(db, context, a.Actor.UserId, FxRoute, original.CommandId,
+                            admission.AtCommit, token);
+                    if (used.Result.Id != doc.Id || used.UseRef != original.UseRef || used.Rate != original.Rate) throw Missing();
+                }
             }
-            if (doc.Kind == "SELECTION") await RequireTaxReceipts(a, doc, site, ct);
+            if (doc.Kind == "SELECTION")
+            {
+                if (admission == null) await RequireTaxReceipts(a, doc, site, ct);
+                else admission.Tax.Add(t => RequireTaxReceipts(a, doc, site, t));
+            }
             var localSources = Parse<RfqContent<JsonElement>>(doc.Content).Sources;
             if (doc.Kind == "RFQ_REVISION")
             {
@@ -159,7 +191,7 @@ public sealed partial class RfqRevisionOwner
             }
             foreach (var source in localSources)
                 await Source(a, site, source.Kind, source.Key, source.Version, ct, reads);
-            foreach (var state in await States(doc.Id, ct))
+            foreach (var state in await States(doc.Id, ct, admission != null))
             {
                 foreach (var source in Parse<RfqContent<JsonElement>>(state.Body).Sources)
                     await Source(a, site, source.Kind, source.Key, source.Version, ct, reads);
@@ -168,18 +200,126 @@ public sealed partial class RfqRevisionOwner
                 if (doc.Kind == "PRICE_DRAFT" && state.State == "STOPPED" && Parse<RfqContent<PriceStop>>(state.Body).Data.Successor is { } successor)
                     docs.Enqueue(successor);
             }
-            var links = await db.Database.SqlQuery<Guid>($"""
-                SELECT source_id AS "Value" FROM cp6_rfq_v1.links WHERE tenant_id={Tenant} AND record_id={doc.Id}
-                """).ToArrayAsync(ct);
+            var links = await LinkedDocuments(doc.Id, admission != null, ct);
             foreach (var sourceId in links) docs.Enqueue(sourceId);
             if (doc.Predecessor is { } predecessor) docs.Enqueue(predecessor);
         }
         return reads.Documents[id];
     }
 
-    private Task<StateRow[]> States(Guid id, CancellationToken ct) => db.Database.SqlQuery<StateRow>($"""
-        SELECT state AS "State",body AS "Body" FROM cp6_rfq_v1.states WHERE tenant_id={Tenant} AND record_id={id} ORDER BY position
-        """).ToArrayAsync(ct);
+    private Task<StateRow[]> States(Guid id, CancellationToken ct, bool committedOnly = false) =>
+        db.Database.SqlQuery<StateRow>(GoodsReceiptStoreV1.AdmissionQuery($"""
+        SELECT state AS "State",body AS "Body" FROM cp6_rfq_v1.states WHERE tenant_id={Tenant} AND record_id={id}
+        """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)", "\n ORDER BY position")).ToArrayAsync(ct);
+
+    private Task<Guid[]> LinkedDocuments(Guid id, bool committedOnly, CancellationToken ct) =>
+        db.Database.SqlQuery<Guid>(GoodsReceiptStoreV1.AdmissionQuery($"""
+        SELECT source_id AS "Value" FROM cp6_rfq_v1.links WHERE tenant_id={Tenant} AND record_id={id}
+        """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
+
+    private IQueryable<RfqDoc> CommittedDocs() => db.Database.SqlQuery<RfqDoc>($"""
+        SELECT r.id AS "Id",q.id AS "Root",q.number AS "Number",q.creator AS "RootCreator",q.department AS "Department",
+          q.site AS "Site",q.legal AS "Legal",q.purpose AS "Purpose",r.kind AS "Kind",r.family AS "Family",
+          r.revision AS "Revision",r.predecessor AS "Predecessor",r.creator AS "Creator",coalesce(s.token,e.token,r.token) AS "Token",
+          coalesce(e.content,r.content) AS "Content",encode(coalesce(sha256(e.content),r.content_hash),'hex') AS "Hash",
+          greatest(r.created_at,e.recorded_at,s.recorded_at) AS "UpdatedAt"
+        FROM cp6_rfq_v1.records r JOIN cp6_rfq_v1.rfqs q ON q.tenant_id=r.tenant_id AND q.id=r.rfq_id
+        LEFT JOIN LATERAL (SELECT x.content,x.token,x.recorded_at FROM cp6_rfq_v1.edits x
+          WHERE x.tenant_id=r.tenant_id AND x.record_id=r.id AND cp6_pur_gr_v1.committed_tuple(x.xmin)
+          ORDER BY x.position DESC LIMIT 1) e ON true
+        LEFT JOIN LATERAL (SELECT x.token,x.recorded_at FROM cp6_rfq_v1.states x
+          WHERE x.tenant_id=r.tenant_id AND x.record_id=r.id AND cp6_pur_gr_v1.committed_tuple(x.xmin)
+          ORDER BY x.position DESC LIMIT 1) s ON true
+        WHERE r.tenant_id={Tenant} AND cp6_pur_gr_v1.committed_tuple(r.xmin) AND cp6_pur_gr_v1.committed_tuple(q.xmin)
+        """);
+
+    internal async Task<PurchaseReceiptOrderLocksV1> HoldPoGroupForAdmissionAsync(Guid order, Guid group, Guid actor, string mode,
+        GoodsReceiptStoreV1 locks, CancellationToken ct)
+    {
+        // 当前共同 IAM 根封住追加覆盖和撤权。这里只展开地址，最终披露重新读取完整引用图。
+        var documents = new HashSet<Guid>();
+        var groups = new HashSet<Guid> { group };
+        var grants = new HashSet<PurchaseReceiptPrGrantV1>();
+        var visitedSources = new HashSet<(string Legal, string Site, RfqSourceOriginal Original)>();
+        var pending = new Queue<Guid>();
+        pending.Enqueue(group);
+        while (pending.TryDequeue(out var id))
+        {
+            if (!documents.Add(id)) continue;
+            var doc = await CommittedDocs().SingleOrDefaultAsync(d => d.Id == id, ct);
+            if (doc == null) continue;
+            if (doc.Kind == "GROUP_CLAIM")
+            {
+                groups.Add(doc.Id);
+                var current = await CoverageVersion(doc.Legal, doc.Site, mode, doc.Id.ToString("D"), true, ct);
+                if (current != null) await CollectSource(doc.Legal, doc.Site, new("SOURCE_COVERAGE", doc.Id.ToString("D"), current));
+            }
+            var localSources = Parse<RfqContent<JsonElement>>(doc.Content).Sources;
+            if (doc.Kind == "RFQ_REVISION")
+            {
+                var buyer = Data<RfqDraft>(doc).BuyerKey;
+                if (!localSources.Any(s => s.Kind == "BUYER" && s.Key == buyer))
+                {
+                    var version = await db.Database.SqlQuery<string>($"""
+                        SELECT version AS "Value" FROM cp6_rfq_v1.source_versions WHERE tenant_id={Tenant}
+                          AND legal={doc.Legal} AND site={doc.Site} AND evidence_mode={mode} AND kind='BUYER' AND source_key={buyer}
+                          AND cp6_pur_gr_v1.committed_tuple(xmin) ORDER BY generation DESC LIMIT 1
+                        """).SingleOrDefaultAsync(ct);
+                    if (version != null) await CollectSource(doc.Legal, doc.Site, new("BUYER", buyer, version));
+                }
+            }
+            foreach (var source in localSources)
+                await CollectSource(doc.Legal, doc.Site, source);
+            foreach (var state in await States(doc.Id, ct, true))
+            {
+                foreach (var source in Parse<RfqContent<JsonElement>>(state.Body).Sources)
+                    await CollectSource(doc.Legal, doc.Site, source);
+                if (doc.Kind == "PRICE_DRAFT" && state.State == "PUBLISHED")
+                    foreach (var old in Parse<RfqContent<Publication>>(state.Body).Data.Superseded) pending.Enqueue(old);
+                if (doc.Kind == "PRICE_DRAFT" && state.State == "STOPPED" && Parse<RfqContent<PriceStop>>(state.Body).Data.Successor is { } successor)
+                    pending.Enqueue(successor);
+            }
+            foreach (var linked in await LinkedDocuments(doc.Id, true, ct)) pending.Enqueue(linked);
+            if (doc.Predecessor is { } predecessor) pending.Enqueue(predecessor);
+        }
+
+        foreach (var document in documents.Order()) await Hold($"resource/{document:D}");
+        foreach (var original in groups.Order()) await Hold($"group/{original:D}");
+        if (grants.Count != 0) await pr.HoldRfqLeavesForAdmissionAsync(grants, actor, locks, ct);
+        return new(order, documents, grants);
+
+        Task Hold(string address) => locks.Hold("rfq/" + address, () => Lock(address, ct), ct);
+
+        async Task CollectSource(string originalLegal, string originalSite, RfqSourceOriginal reference)
+        {
+            if (!visitedSources.Add((originalLegal, originalSite, reference))) return;
+            var row = await db.Database.SqlQuery<SourceRow>($"""
+                SELECT body AS "Body",version AS "Version",'infinity'::timestamptz AS "Until",provider AS "Provider"
+                FROM cp6_rfq_v1.source_versions WHERE tenant_id={Tenant} AND legal={originalLegal} AND site={originalSite}
+                  AND evidence_mode={mode} AND kind={reference.Kind} AND source_key={reference.Key} AND version={reference.Version}
+                  AND cp6_pur_gr_v1.committed_tuple(xmin)
+                """).SingleOrDefaultAsync(ct);
+            if (row == null) return;
+            if (row.Provider == "PR_OBSERVATION")
+            {
+                var prSource = RfqSourceObservation.Read(row.Body);
+                grants.Add(new(prSource.PrId, prSource.GrantId, prSource.PrRevision));
+            }
+            if (row.Provider == "TERMS" && Parse<RfqAdapterTerms>(row.Body).FxVersionRef is { } fxReference)
+                await CollectSource(originalLegal, originalSite, new(fxReference.Owner, fxReference.Id, fxReference.Version));
+            foreach (var (document, _) in SourceDocuments(reference.Kind, reference.Key, row)) pending.Enqueue(document);
+            IEnumerable<RfqRef> links = row.Provider switch
+            {
+                "EVIDENCE" or "TERMS" or "WITHDRAWAL" or "AMOUNT_POLICY" or "TECHNICAL" or "DISCLOSURE" => Evidence(Parse<JsonElement>(row.Body)),
+                "SOURCE_RECEIPT" => CoverageSources(Parse<RfqCoverageCut>(row.Body)),
+                _ => []
+            };
+            foreach (var link in links.Distinct()) await CollectSource(originalLegal, originalSite, new(link.Owner, link.Id, link.Version));
+        }
+
+        static IEnumerable<RfqRef> CoverageSources(RfqCoverageCut coverage) =>
+            coverage.Contributions.Select(c => c.DispositionRef).Append(coverage.SourceObservationRef);
+    }
 
     private async Task<RfqDoc> SaveState(RfqDoc doc, string state, RfqSourceOriginal[] sources, object body, CancellationToken ct)
     {

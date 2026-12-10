@@ -2838,7 +2838,10 @@
     {"kind":"f","name":"pr_access_for","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, uuid","nonOwnerAcl":[{"public":false,"grantee":"pg_read_all_data","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":true,"definitionSha256":"8c0d7b2c4b0bbf6d3e81031d4f06b13de97003941a951224480d73292f930d93"},
     {"kind":"f","name":"pr_claim_deadline","owner":"installer","schema":"cp6_main_owner_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"af8fe3f57a9363b6bb217e740adccfac29f16758b22ee39cd0f92813037c8b11"},
     {"kind":"f","name":"pr_credential_until","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, text, text, text","nonOwnerAcl":[{"public":false,"grantee":"pg_read_all_data","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":true,"definitionSha256":"36974ddf6d08d58bf4efcb4109459d6f89c0b0345dbfe54ae312dafc37354f57"},
+    {"kind":"f","name":"pr_hold_receipt_grant","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, uuid","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"8deb37c22d3d3d2dad811130ec255ae54006cfd6dca96dc6eab0895455cf957b"},
+    {"kind":"f","name":"pr_hold_receipt_head","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, uuid","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"a1498e8c25c4c4fa87f54e90507735c51f36ae291feaba718693db62e35d7118"},
     {"kind":"f","name":"pr_options_for","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, uuid, text","nonOwnerAcl":[{"public":false,"grantee":"pg_read_all_data","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":true,"definitionSha256":"b0b92385d894ada2a1420f5f064101172a3fd8d62b48a34f2492459ca44169c1"},
+    {"kind":"f","name":"pr_receipt_site_for","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, uuid, text, text, boolean","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"c5302f0a5d11734f96a16a87ff21b17631ef92d90c74df547fdc5a5fccd1175a"},
     {"kind":"f","name":"pr_registry_for","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, jsonb","nonOwnerAcl":[{"public":false,"grantee":"pg_read_all_data","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":true,"definitionSha256":"38689b760b9bf8e9472c3ad75c6b3aa3224ae2a094610fec3f0a7d5d27880785"},
     {"kind":"f","name":"pr_route_for","owner":"installer","schema":"cp6_main_owner_v1","arguments":"uuid, text, text","nonOwnerAcl":[{"public":false,"grantee":"pg_read_all_data","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":true,"definitionSha256":"03e929bf236fb9d6fa5494d1aa6eb139860792f18fda9c3eb79ea82f9d0fc306"},
     {"kind":"f","name":"release_use_original","owner":"installer","schema":"cp6_main_owner_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"8e685b3ac24875841efd3d8b8bf93fa458724a5beab0cdf31f34b01e297c9b06"},
@@ -3556,6 +3559,7 @@
     "20261208143500_StockPurchasePoolQualityV1",
     "20261208165000_MesWorkOrderIntakeV1",
     "20261208195000_ResourceControlV1",
-    "20261210050000_IdentityLegacySourceEnrollmentV1"
+    "20261210050000_IdentityLegacySourceEnrollmentV1",
+    "20261210090000_PurchaseRequestReceiptAdmissionV1"
   ]
 }

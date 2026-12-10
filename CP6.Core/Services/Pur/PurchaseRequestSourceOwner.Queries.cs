@@ -8,6 +8,8 @@ using static CP6.Core.Services.Pur.PrIntakeWire;
 
 namespace CP6.Core.Services.Pur;
 
+internal readonly record struct PurchaseReceiptPrGrantV1(Guid Pr, Guid Grant, long Revision);
+
 public sealed partial class PurchaseRequestSourceOwner
 {
     internal sealed record LookupQuery(string Kind, string LegalEntityKey, string SiteKey, string? ItemKey,
@@ -251,13 +253,16 @@ public sealed partial class PurchaseRequestSourceOwner
               AND subject={a.Actor.UserId} AND source_kind='PLAN' AND pr_id={pr}) AS "Value"
             """).SingleAsync(ct),"NOT_FOUND",404);
 
-    private async Task<Head> ReadHead(Guid pr,CancellationToken ct) => await db.Database.SqlQuery<Head>($"""
+    private async Task<Head> ReadHead(Guid pr,CancellationToken ct, bool committedOnly = false) =>
+        await db.Database.SqlQuery<Head>(GoodsReceiptStoreV1.AdmissionQuery($"""
         SELECT h.creator AS "Creator",h.legal AS "Legal",h.site AS "Site",h.department::text AS "Department",h.pr_no AS "Number",h.business_revision AS "Revision",
           h.document_state AS "State",h.approval AS "Approval",s.source_kind AS "Kind",h.created_at AS "Created",r.body AS "Body"
         FROM cp6_main_owner_v1.pr_heads h JOIN cp6_main_owner_v1.pr_revisions r ON r.tenant_id=h.tenant_id AND r.pr_id=h.pr_id AND r.revision=h.business_revision
         JOIN cp6_main_owner_v1.pr_slots s ON s.tenant_id=h.tenant_id AND s.pr_id=h.pr_id
         WHERE h.tenant_id={Tenant} AND h.pr_id={pr}
-        """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND",404);
+        """, committedOnly, """
+            cp6_pur_gr_v1.committed_tuple(h.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin) AND cp6_pur_gr_v1.committed_tuple(s.xmin)
+            """)).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND",404);
 
     // 仅参与调用方的原生事务，批准、当前份额版本和主体均由服务端核对，外层负责提交与原键恢复。
     internal async Task HoldClaim(DbTransaction transaction, PrPlanningCaller caller, Guid pr, Guid grant, long expectedVersion,
@@ -277,17 +282,69 @@ public sealed partial class PurchaseRequestSourceOwner
         DbTransaction transaction, Guid pr, Guid grant, long revision, bool current, Guid? claim, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db, transaction, serializable:true);
-        var a = await ReadAccess(null,ct);
-        var h = await ReadHead(pr,ct);
+        return await ReadRfqLeaf(pr, grant, revision, current, claim, false, ct);
+    }
+
+    internal async Task HoldRfqLeavesForAdmissionAsync(IEnumerable<PurchaseReceiptPrGrantV1> leaves, Guid actor, GoodsReceiptStoreV1 locks,
+        CancellationToken ct)
+    {
+        var requested = leaves.Distinct().ToArray();
+        var heads = requested.Select(x => x.Pr).Distinct().Order().ToArray();
+        foreach (var pr in heads)
+            await locks.Hold($"pr/head/{pr:D}", () => db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT cp6_main_owner_v1.pr_hold_receipt_head({Tenant},{pr})", ct), ct);
+
+        var sites = await db.Database.SqlQuery<ReceiptSite>($"""
+            SELECT DISTINCT legal AS "Legal",site AS "Site" FROM cp6_main_owner_v1.pr_heads
+            WHERE tenant_id={Tenant} AND pr_id=ANY({heads}) AND cp6_pur_gr_v1.committed_tuple(xmin)
+            """).ToArrayAsync(ct);
+        foreach (var site in sites.OrderBy(x => x.Legal, StringComparer.Ordinal).ThenBy(x => x.Site, StringComparer.Ordinal))
+            await locks.Hold(ReceiptSiteAddress(actor, site.Legal, site.Site), async () =>
+            {
+                var held = await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_main_owner_v1.pr_receipt_site_for({Tenant},{actor},{site.Legal},{site.Site},true)) AS "Value"
+                    """).SingleAsync(ct);
+                if (!held) throw Error("NOT_FOUND",404);
+            }, ct);
+        foreach (var grant in requested.Select(x => x.Grant).Distinct().Order())
+            await locks.Hold($"pr/grant/{grant:D}", () => db.Database.ExecuteSqlInterpolatedAsync(
+                $"SELECT cp6_main_owner_v1.pr_hold_receipt_grant({Tenant},{grant})", ct), ct);
+    }
+
+    private sealed record ReceiptSite(string Legal, string Site);
+
+    private static string ReceiptSiteAddress(Guid actor, string legal, string site) =>
+        $"pr/site/{actor:D}/{JsonSerializer.Serialize(new[] { legal, site })}";
+
+    internal async Task<(RfqShare Share, string Item, string Site, string Legal, string Environment, DateTimeOffset Expires)>
+        RfqLeafForAdmissionAsync(DbTransaction transaction, PurchaseReceiptPrGrantV1 original, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction);
+        if (transaction.IsolationLevel != System.Data.IsolationLevel.ReadCommitted) throw BpUseScopeGate.Unproven();
+        var locks = new GoodsReceiptStoreV1(db);
+        await locks.Hold($"pr/head/{original.Pr:D}", () => throw BpUseScopeGate.LockUnproven(), ct);
+        await locks.Hold($"pr/grant/{original.Grant:D}", () => throw BpUseScopeGate.LockUnproven(), ct);
+        return await ReadRfqLeaf(original.Pr, original.Grant, original.Revision, false, null, true, ct);
+    }
+
+    private async Task<(RfqShare Share, string Item, string Site, string Legal, string Environment, DateTimeOffset Expires)>
+        ReadRfqLeaf(Guid pr, Guid grant, long revision, bool current, Guid? claim, bool committedOnly, CancellationToken ct)
+    {
+        var original = committedOnly ? await ReadHead(pr,ct,committedOnly:true) : null;
+        var a = await ReadAccess(null,ct,original == null ? null : new(original.Legal,original.Site));
+        var h = original ?? await ReadHead(pr,ct);
         await Scope(a,h.Legal,h.Site,h.Creator,false,ct,true,h.Department);
-        var leaf = await db.Database.SqlQuery<RfqLeafRow>($"""
+        var leaf = await db.Database.SqlQuery<RfqLeafRow>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT x.line_id AS "Line",l.item AS "Item",s.quantity AS "Quantity",s.uom AS "Uom",s.version AS "Version",
                    s.state AS "State",r.root_id AS "Root" FROM cp6_main_owner_v1.pr_assignments x
             JOIN cp6_main_owner_v1.pr_lines l USING(tenant_id,pr_id,revision,line_id)
             JOIN cp6_main_owner_v1.pr_shares s USING(tenant_id,grant_id)
             JOIN cp6_main_owner_v1.pr_roots r USING(tenant_id,root_id)
             WHERE x.tenant_id={Tenant} AND x.pr_id={pr} AND x.revision={revision} AND x.grant_id={grant}
-            """).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND",404);
+            """, committedOnly, """
+              cp6_pur_gr_v1.committed_tuple(x.xmin) AND cp6_pur_gr_v1.committed_tuple(l.xmin)
+                AND cp6_pur_gr_v1.committed_tuple(s.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)
+              """)).SingleOrDefaultAsync(ct) ?? throw Error("NOT_FOUND",404);
         if (current)
             Need(revision == h.Revision && h.State == "APPROVED" && h.Approval == "APPLIED" && leaf.State=="FREE",
                 "RFQ_SOURCE_INVALID",422);

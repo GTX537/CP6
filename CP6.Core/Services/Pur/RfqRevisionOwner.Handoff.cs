@@ -93,6 +93,17 @@ public sealed partial class RfqRevisionOwner
             throw Missing();
     }
 
+    internal async Task<(RfqSite Site, Func<CancellationToken, Task> FinalAuthority)> ReadPoGroupForAdmissionAsync(
+        DbTransaction transaction, Guid group, PurchaseReceiptDisclosureV1 admission, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction);
+        if (transaction.IsolationLevel != System.Data.IsolationLevel.ReadCommitted) throw BpUseScopeGate.Unproven();
+        await new GoodsReceiptStoreV1(db).Hold($"rfq/group/{group:D}", () => throw BpUseScopeGate.LockUnproven(), ct);
+        var access = await AccessNow(ct);
+        var doc = await Readable(access, group, "GROUP_CLAIM", ct, new OriginalReads(admission));
+        return (access.Site(doc.Site), token => FinalPoAuthority(access, token));
+    }
+
     internal async Task<RfqClaimManifest> ReadOriginalPoRequest(DbTransaction transaction,Guid group,CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db,transaction,serializable:true);
@@ -240,11 +251,7 @@ public sealed partial class RfqRevisionOwner
     private async Task ReadCoverage(Access a, RfqSite site, Guid group, OriginalReads reads, CancellationToken ct)
     {
         var groupKey = group.ToString("D");
-        var current = await db.Database.SqlQuery<string>($"""
-            SELECT version AS "Value" FROM cp6_rfq_v1.source_versions WHERE tenant_id={Tenant} AND legal={site.Legal}
-              AND site={site.Site} AND evidence_mode={site.Mode} AND kind='SOURCE_COVERAGE' AND source_key={groupKey}
-              ORDER BY generation DESC LIMIT 1
-            """).SingleOrDefaultAsync(ct);
+        var current = await CoverageVersion(site.Legal, site.Site, site.Mode, groupKey, reads.Admission != null, ct);
         RfqCoverageCut? coverage = null;
         if (current != null)
         {
@@ -254,6 +261,12 @@ public sealed partial class RfqRevisionOwner
         }
         reads.Coverage[group] = coverage;
     }
+
+    private Task<string?> CoverageVersion(string legal, string site, string mode, string group, bool committedOnly, CancellationToken ct) =>
+        db.Database.SqlQuery<string>(GoodsReceiptStoreV1.AdmissionQuery($"""
+            SELECT version AS "Value" FROM cp6_rfq_v1.source_versions WHERE tenant_id={Tenant} AND legal={legal}
+              AND site={site} AND evidence_mode={mode} AND kind='SOURCE_COVERAGE' AND source_key={group}
+            """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)", "\n ORDER BY generation DESC LIMIT 1")).SingleOrDefaultAsync(ct);
 
     private static object GroupProjection(RfqSite site, RfqDoc doc, RfqCoverageCut? coverage,JsonElement? executionResult)
     {

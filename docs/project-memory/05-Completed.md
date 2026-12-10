@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../development/evidence/WP11-67/DELIVERY.md)（DONE），核对时间 `2026-12-10T08:06:32.9405323Z`。
+- [WP07-16 采购取锁探针及 PO／RFQ／PR／Arrival／GR 的 RC 准入](../development/evidence/WP07-16/DELIVERY.md)（DONE），核对时间 `2026-12-10T11:44:53.1406407Z`。
 
 ### 已关闭目标
 
