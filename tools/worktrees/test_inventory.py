@@ -1,6 +1,7 @@
 """验证只读盘点的主机选择、进程引用和目录保护。"""
 import io
 import json
+import ntpath
 import os
 import sys
 import tempfile
@@ -49,7 +50,7 @@ class InventorySafety(unittest.TestCase):
                  patch.object(sys, 'argv', ['inventory.py']), patch('sys.stdout', new_callable=io.StringIO) as output, \
                  patch.object(inventory, 'discover', return_value=([], {}, [])) as discover, \
                  patch.object(inventory, 'unregistered_candidates', return_value=[]) as candidates, \
-                 patch.object(process_scan, 'processes', return_value=process_scan.Scan([], [])):
+                 patch.object(process_scan, 'processes', return_value=process_scan.Scan([], [])) as scan:
                 inventory.main()
                 policy = registry.load(registry.default_path())
                 discover.assert_called_once_with([p['path'] for p in policy['primary_checkouts']],
@@ -58,6 +59,8 @@ class InventorySafety(unittest.TestCase):
                 report = json.loads(output.getvalue())
                 self.assertEqual(report['host'], host)
                 self.assertIsNone(report['process_query_error'])
+                scan.assert_called_once_with(units_directory=None, seat_ids={s['id'] for s in policy['slots']},
+                                             include_windows_ancestors=True)
                 self.assertEqual(set(report['volumes']),
                                  {path for path in policy['capacity']['min_free_gib'] if Path(path).exists()})
 
@@ -74,6 +77,22 @@ class InventorySafety(unittest.TestCase):
                 rows[0]['CommandLine'] = f'tool --path={path.upper()}'
             self.assertEqual(process_scan.references(path, rows), [{'pid': 89, 'name': 'tool'}])
         self.assertIn('Get-CimInstance Win32_Process', command.call_args.args[0][-1])
+
+    def test_windows_inventory_keeps_cim_caller_and_ancestors(self):
+        seat = 'D:/CP6-worktrees/dev-1'
+        rows = [dict(ProcessId=pid, ParentProcessId=parent, Name='fixture', CommandLine=cmd, ExecutablePath=exe)
+                for pid, parent, cmd, exe in (
+                    (40, 20, seat, ''), (20, 10, seat, ''), (10, 0, seat, ''),
+                    (42, 10, r'D:\CP6-WORKTREES\DEV-10', ''), (43, 20, None, None),
+                    (44, 20, '', r'd:\cp6-worktrees\dev-1\bin\tool.exe'),
+                )]
+        fake_os = SimpleNamespace(name='nt', path=ntpath, getpid=lambda: 40)
+        response = SimpleNamespace(returncode=0, stdout=json.dumps(rows))
+        with patch.object(process_scan, 'os', fake_os), patch.object(process_scan.subprocess, 'run', return_value=response):
+            lifecycle = process_scan.processes()
+            inventory_scan = process_scan.processes(include_windows_ancestors=True)
+            self.assertEqual([p['pid'] for p in process_scan.references(seat, lifecycle.rows)], [42, 44])
+            self.assertEqual([p['pid'] for p in process_scan.references(seat, inventory_scan.rows)], [40, 20, 10, 42, 44])
 
     def test_unregistered_source_copy_is_reported_without_assuming_ownership(self):
         with tempfile.TemporaryDirectory() as folder:

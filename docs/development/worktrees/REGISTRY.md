@@ -34,7 +34,7 @@ source tools/worktrees/codex/seat-env.sh DEV-1
 
 - 总控将提示词放在派发目录的 `prompt.md`，运行 `tools/worktrees/codex/launch-codex.sh <卡号> <角色> <席位ID> <派发目录> <模型> <推理强度>`。只读分析或复核时，把席位 ID 换成 `--workdir <目录>`，工作目录和派发目录放在仓库与席位之外。接续会话在命令末尾加 `resume <会话ID>`。两种模式都按登记表设置资源上限，由 systemd 用户服务 `codex-<卡小写>-<角色小写>.service` 托管，写入 `codex-run.jsonl`、`codex-run.err`、`codex-last.txt` 和包含退出码的 `run.done`。
 - systemd 服务先将单元名、席位 ID、派发目录和开始时间写入 CP6 Git 公共目录的 `cp6-workspaces/units/<单元名>.json`，再启动 Codex。非席位模式记 `seat_id: null`。退出后保留记录，下次同名单元覆盖原记录。同名活动服务由 systemd 保证唯一。
-- 派发 v2 用 bwrap 挂载只读根文件系统。席位模式放开席位、所属仓 Git 公共目录、派发目录、`~/.codex`、构建缓存和席位临时目录，后者绑定为 `/tmp`。非席位模式只放开独立工作目录、派发目录、`~/.codex`、构建缓存及派发目录下的临时目录；仓库、席位和 Git 公共目录保持只读。两种模式都隐藏 `~/.ssh`、`~/.config/gh`、`~/.config/cp6`、`~/pg`、`~/cp6-demo`、`~/cp6-migration/private`、`/run/user/<uid>`。父目录用 tmpfs 投影可见项后以只读方式提供。内层 Codex 的 `--dangerously-bypass-approvals-and-sandbox` 仅用于成功建立 bwrap 隔离的派发。
+- 派发 v2 用 bwrap 挂载只读根文件系统，默认建立独立 PID 命名空间和 `/proc` 并在派发前预检。席位模式放开席位、所属仓 Git 公共目录、派发目录、`~/.codex`、构建缓存和席位临时目录，后者绑定为 `/tmp`。非席位模式只放开独立工作目录、派发目录、`~/.codex`、构建缓存及派发目录下的临时目录；仓库、席位和 Git 公共目录保持只读。两种模式都隐藏 `~/.ssh`、`~/.config/gh`、`~/.config/cp6`、`~/pg`、`~/cp6-demo`、`~/cp6-migration/private`、`/run/user/<uid>`。父目录用 tmpfs 投影可见项后以只读方式提供。内层 Codex 的 `--dangerously-bypass-approvals-and-sandbox` 仅用于成功建立 bwrap 隔离的派发。共享 PID 的授权与解除条件见 [工作区政策](POLICY.md#主机迁移与-linux-席位)。
 - `watchdog.sh <派发目录>` 遇到 `turn.failed` 或日志 55 分钟未更新时返回失败，由总控决定如何处置。
 - `seat-pg.sh <席位ID> init` 建立独立集群并生成用户服务单元。总控决定是否启用。使用 `start`、`stop`、`status` 管理集群。使用 `--root <隔离集群父目录>` 可在隔离位置演练，覆盖集群目录并直接调用 `pg_ctl`，不安装用户服务。隔离实例仍使用该席位首端口。
 - `coord-backup.service` 和 `coord-backup.timer` 供总控按需安装。脚本每日备份 `/home/cp6/CP6-test-artifacts/COORD` 到 `/home/cp6/backups/coord`，保留 14 份，跳过超过 50 MiB 的 `*.jsonl` 文件。
@@ -64,7 +64,7 @@ source tools/worktrees/codex/seat-env.sh DEV-1
 & D:/CP6/tools/worktrees/manage.ps1 status
 & D:/CP6/tools/worktrees/manage.ps1 status --capacity
 # 从所属仓最新远端main领取空闲席位，建立唯一任务分支
-& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-1 --task BUG-999 --owner COORD --target main
+& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-1 --task BUG-999 --owner COORD --target main --allow-standby-host --reason '经总控核实的原因'
 # 实施/修复持续使用返回的workspace和分支，PR按原项目流程审查合并
 & D:/CP6/tools/worktrees/manage.ps1 record-pr --repository CP6 --task BUG-999 --owner COORD --pr <PR编号>
 # 下列尖括号必须换成实际值；HEAD是最终源提交，不是合并后的main SHA
@@ -73,9 +73,9 @@ source tools/worktrees/codex/seat-env.sh DEV-1
 & D:/CP6/tools/worktrees/manage.ps1 finish --repository CP6 --task BUG-999 --owner COORD --head <完整源SHA> --outcome deferred --validation '已验证及未运行范围' --review '实际结果' --report <永久报告链接> --reason '具体缺失的合同决定' --next-action '决定后从origin/codex/bug-999恢复' --dependencies-reviewed
 & D:/CP6/tools/worktrees/manage.ps1 resume --repository CP6 --task BUG-999 --owner COORD --head <已核实任务SHA> --reason '原阻塞已解除'
 # 空闲席位跨仓替换；先remove后add，不占额外目录
-& D:/CP6/tools/worktrees/manage.ps1 bind --slot DEV-2 --repository CP6.CRM --owner COORD
+& D:/CP6/tools/worktrees/manage.ps1 bind --slot DEV-2 --repository CP6.CRM --owner COORD --allow-standby-host --reason '经总控核实的原因'
 # 集成验证使用已保存的候选SHA，保持detached，不为验证另建功能分支
-& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot INTEGRATION-1 --task BUG-999-CHECK --owner COORD --source <远端已保存源SHA> --depends-on CP6:BUG-999
+& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot INTEGRATION-1 --task BUG-999-CHECK --owner COORD --source <远端已保存源SHA> --depends-on CP6:BUG-999 --allow-standby-host --reason '经总控核实的原因'
 & D:/CP6/tools/worktrees/manage.ps1 finish --repository CP6 --task BUG-999-CHECK --owner COORD --head <同一源SHA> --outcome verified --validation '实际相关验证结果' --review '本任务检查结论' --report <原任务报告链接> --dependencies-reviewed
 ```
 

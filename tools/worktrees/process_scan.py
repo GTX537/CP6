@@ -32,7 +32,7 @@ def exclude_ancestors(pid, parent_of):
     return excluded
 
 
-def windows_processes():
+def windows_processes(*, include_ancestors=False):
     code = ('Get-CimInstance Win32_Process | Select-Object '
             'ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress')
     result = subprocess.run(['powershell', '-NoProfile', '-Command', code],
@@ -42,6 +42,8 @@ def windows_processes():
     rows = json.loads(result.stdout or '[]')
     if isinstance(rows, dict):
         rows = [rows]
+    if include_ancestors:
+        return rows
     parents = {row['ProcessId']: row['ParentProcessId'] for row in rows}
     excluded = exclude_ancestors(os.getpid(), parents.get)
     return [row for row in rows if row['ProcessId'] not in excluded]
@@ -70,18 +72,27 @@ def process_unit(entry):
         lines = (entry / 'cgroup').read_text(encoding='utf-8', errors='replace').splitlines()
     except OSError:
         return None
-    # 优先匹配当前 cgroup 视图，再兼容旧 systemd 专用控制器。
-    lines.sort(key=lambda line: not (line.startswith('0::') or ':name=systemd:' in line))
-    other = None
+    # 先确定权威层级，其他控制器中的同名目录不代表 systemd 单元。
+    unified = systemd = None
     for line in lines:
-        fields = line.split(':', 2)
-        if len(fields) != 3:
+        parts = line.split(':', 2)
+        if len(parts) != 3:
             continue
-        for component in reversed(fields[2].split('/')):
-            if unit_records.is_dispatch(component):
-                return component
-            if other is None and component.endswith(('.service', '.scope', '.slice')):
-                other = component
+        hierarchy, controllers, path = parts
+        if hierarchy == '0' and not controllers:
+            unified = path
+            break
+        if 'name=systemd' in controllers.split(','):
+            systemd = path
+    path = unified if unified is not None else systemd
+    if path is None:
+        return None
+    other = None
+    for component in reversed(path.split('/')):
+        if unit_records.is_dispatch(component):
+            return component
+        if other is None and component.endswith(('.service', '.scope', '.slice')):
+            other = component
     return other
 
 
@@ -138,10 +149,10 @@ def posix_processes(proc_root, units_directory, seat_ids):
     return scan
 
 
-def processes(proc_root=Path('/proc'), *, units_directory=None, seat_ids=()):
+def processes(proc_root=Path('/proc'), *, units_directory=None, seat_ids=(), include_windows_ancestors=False):
     try:
         if os.name == 'nt':
-            return Scan(windows_processes(), [])
+            return Scan(windows_processes(include_ancestors=include_windows_ancestors), [])
         return posix_processes(Path(proc_root), units_directory, seat_ids)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ProcessScanError('无法读取本机进程') from exc
@@ -156,15 +167,18 @@ def references(path, rows):
             return any(path in (row.get(key) or '').replace('\\', '/').casefold()
                        for key in ('CommandLine', 'ExecutablePath'))
     else:
-        # 只匹配路径边界，避免 dev-10、dev-1-old 和拼进另一绝对路径的同名片段。
-        boundary = r'''(?:^|[\s"'=(:,;\[])'''
-        command_path = re.compile(boundary + re.escape(path) + r'''(?=$|[/\s"':,;)\]}])''')
+        long_option = re.compile(r'--[A-Za-z0-9][A-Za-z0-9_.-]*')
 
         def within(value):
             return value == path or value.startswith(path + '/')
 
+        def argument_matches(argument):
+            value = os.fsdecode(argument)
+            option, separator, option_value = value.partition('=')
+            return within(value) or bool(separator and long_option.fullmatch(option) and within(option_value))
+
         def matches(row):
             return within(row['Cwd']) or within(row['ExecutablePath']) or any(
-                command_path.search(os.fsdecode(arg)) for arg in row['CommandLine']
+                argument_matches(arg) for arg in row['CommandLine']
             )
     return [dict(pid=row['ProcessId'], name=row['Name']) for row in rows if matches(row)]

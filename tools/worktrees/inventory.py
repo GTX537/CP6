@@ -175,7 +175,8 @@ def main():
     units_directory = Path(cp6_common) / 'cp6-workspaces/units' if cp6_common else None
     seats = seats_by_path(policy)
     try:
-        scan = process_scan.processes(units_directory=units_directory, seat_ids=set(seats.values()))
+        scan = process_scan.processes(units_directory=units_directory, seat_ids=set(seats.values()),
+                                      include_windows_ancestors=True)
         if scan.unverified_processes:
             perror = f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}'
     except process_scan.ProcessScanError as exc:

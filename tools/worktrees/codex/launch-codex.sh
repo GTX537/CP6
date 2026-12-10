@@ -71,10 +71,15 @@ if (( ${#node_bins[@]} )); then
     runtime_path="$node_bin:$runtime_path"
 fi
 account=$(id -un)
+worker_command=(
+    /usr/bin/env -i HOME="$HOME" USER="$account" LOGNAME="$account" LANG=C.UTF-8 TERM=dumb
+    PATH="$runtime_path" DOTNET_ROOT="$dotnet_root" NUGET_PACKAGES="$nuget_packages" TMPDIR=/tmp
+    "${seat_env[@]}" /usr/bin/python3 -B "$worker"
+)
+pid_plan=$("${worker_command[@]}" preflight "$mounts" "${CP6_SANDBOX_ALLOW_SHARED_PID:-}" \
+    "${CP6_SANDBOX_SHARED_PID_REASON:-}")
 systemd-run --user --unit="$unit" --collect --quiet --expand-environment=no --working-directory="$PWD" \
     -p "MemoryMax=$memory_max" -p "CPUQuota=$cpu_quota" -p "TasksMax=$tasks_max" -- \
-    /usr/bin/env -i HOME="$HOME" USER="$account" LOGNAME="$account" LANG=C.UTF-8 TERM=dumb \
-    PATH="$runtime_path" DOTNET_ROOT="$dotnet_root" NUGET_PACKAGES="$nuget_packages" TMPDIR=/tmp \
-    "${seat_env[@]}" /usr/bin/python3 -B "$worker" run "$dispatch" "$2" "$3" "$mounts" "$session" \
+    "${worker_command[@]}" run "$dispatch" "$2" "$3" "$pid_plan" "$session" \
     "$cp6_common/cp6-workspaces/units" "$unit" "$slot_id"
 printf '已派发 %s\n' "$unit"

@@ -1,4 +1,6 @@
 """核对派发挂载、失败关闭和真实 bwrap 隔离。"""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -61,9 +63,13 @@ class LaunchSandboxTests(unittest.TestCase):
     def plan(self):
         return launch_sandbox.mount_arguments(self.writable, self.hidden, self.seat, self.tmp)
 
+    def isolated_plan(self):
+        return json.dumps(dict(mounts=self.plan(), shared_pid=False, shared_pid_reason=None))
+
     def test_mount_plan_hides_exact_paths_and_only_allows_declared_writes(self):
         args = self.plan()
-        self.assertEqual(args[:8], ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc'])
+        self.assertEqual(args[:9], ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev',
+                                    '--unshare-pid', '--proc', '/proc'])
         self.assertTrue(all(str(path) not in args for path in self.hidden))
         self.assertIn(str(self.sibling), args)
         self.assertIn(str(self.home / 'alias'), args)
@@ -77,7 +83,7 @@ class LaunchSandboxTests(unittest.TestCase):
 
     def test_missing_bwrap_closes_dispatch_and_leaves_nonzero_marker(self):
         with patch.object(launch_sandbox, 'BWRAP', str(self.root / 'missing-bwrap')):
-            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '',
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', self.isolated_plan(), '',
                                       self.units, 'codex-fixture-exec.service', 'DEV-1')
         self.assertEqual(code, 2)
         self.assertEqual((self.dispatch / 'run.done').read_text(), '2\n')
@@ -85,6 +91,8 @@ class LaunchSandboxTests(unittest.TestCase):
         self.assertFalse((self.dispatch / 'codex-run.jsonl').read_bytes())
         record = launch_sandbox.unit_records.read(self.units, 'codex-fixture-exec.service')
         self.assertEqual((record['seat_id'], record['dispatch_dir']), ('DEV-1', str(self.dispatch)))
+        self.assertIs(record['shared_pid'], False)
+        self.assertEqual((self.dispatch / 'run.sh').read_text().splitlines()[1], '# shared_pid=false')
 
     def test_failed_bwrap_retains_error_and_never_invokes_an_unsandboxed_command(self):
         bwrap = self.root / 'fixture-bwrap'
@@ -94,13 +102,75 @@ class LaunchSandboxTests(unittest.TestCase):
         outside.write_text('保留原件', encoding='utf-8')
         (self.dispatch / 'codex-run.err').symlink_to(outside)
         with patch.object(launch_sandbox, 'BWRAP', str(bwrap)):
-            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '',
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', self.isolated_plan(), '',
                                       self.units, 'codex-fixture-exec.service', 'DEV-1')
         self.assertEqual(code, 37)
         self.assertEqual((self.dispatch / 'run.done').read_text(), '37\n')
         self.assertIn('模拟外层挂载失败', (self.dispatch / 'codex-run.err').read_text())
         self.assertEqual(outside.read_text(), '保留原件')
         self.assertFalse((self.dispatch / 'codex-run.jsonl').read_bytes())
+
+    def test_pid_preflight_rejects_without_explicit_switch_and_nonblank_reason(self):
+        mounts = self.plan()
+        failed = subprocess.CompletedProcess([], 1, '', '模拟独立 PID 挂载失败')
+        for flag, reason in (('', ''), ('0', '已核实原因'), ('', '已核实原因'), ('1', '  \t\n')):
+            with self.subTest(flag=flag, reason=reason), \
+                 patch.object(launch_sandbox.subprocess, 'run', return_value=failed) as probe:
+                with self.assertRaisesRegex(RuntimeError, '独立 PID 沙箱预检失败，派发已拒绝'):
+                    launch_sandbox.preflight(mounts, flag, reason)
+                probe.assert_called_once_with([launch_sandbox.BWRAP, *mounts, '--', '/bin/true'],
+                                              capture_output=True, text=True)
+        self.assertFalse((self.dispatch / 'run.sh').exists())
+        self.assertFalse(self.units.exists())
+
+    def test_pid_preflight_prefers_isolation_even_when_shared_fallback_is_authorized(self):
+        mounts = self.plan()
+        success = subprocess.CompletedProcess([], 0, '', '')
+        with patch.object(launch_sandbox.subprocess, 'run', return_value=success) as probe:
+            selected = launch_sandbox.preflight(mounts, '1', '隔离失败时才使用')
+        probe.assert_called_once_with([launch_sandbox.BWRAP, *mounts, '--', '/bin/true'],
+                                      capture_output=True, text=True)
+        self.assertEqual(selected, dict(mounts=mounts, shared_pid=False, shared_pid_reason=None))
+
+    def test_pid_preflight_allows_shared_only_with_reason_and_records_selection(self):
+        mounts = self.plan()
+        shared_mounts = [arg for arg in mounts if arg != '--unshare-pid']
+        reason = '宿主证据已核对\n第二行理由'
+        failed = subprocess.CompletedProcess([], 1, '', '模拟独立 PID 挂载失败')
+        success = subprocess.CompletedProcess([], 0, '', '')
+        with patch.object(launch_sandbox.subprocess, 'run', side_effect=[failed, success]) as probe, \
+             contextlib.redirect_stderr(io.StringIO()) as warning:
+            selected = launch_sandbox.preflight(mounts, '1', reason)
+        self.assertEqual([call.args[0] for call in probe.call_args_list], [
+            [launch_sandbox.BWRAP, *mounts, '--', '/bin/true'],
+            [launch_sandbox.BWRAP, *shared_mounts, '--', '/bin/true'],
+        ])
+        self.assertIn('警告', warning.getvalue())
+        self.assertIn('共享 PID', warning.getvalue())
+        self.assertEqual(selected, dict(mounts=shared_mounts, shared_pid=True, shared_pid_reason=reason))
+        unit = 'codex-fixture-exec.service'
+        with patch.object(launch_sandbox.subprocess, 'run', return_value=success) as execute:
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(selected), '',
+                                      self.units, unit, 'DEV-1')
+        self.assertEqual(code, 0)
+        self.assertEqual(execute.call_args.args[0][:len(shared_mounts) + 1], [launch_sandbox.BWRAP, *shared_mounts])
+        self.assertEqual(execute.call_args.args[0][len(shared_mounts) + 1:len(shared_mounts) + 4],
+                         ['--', '/bin/bash', str(self.dispatch / 'run.sh')])
+        record = launch_sandbox.unit_records.read(self.units, unit)
+        self.assertIs(record['shared_pid'], True)
+        self.assertEqual(record['shared_pid_reason'], reason)
+        script = self.dispatch / 'run.sh'
+        self.assertEqual(script.read_text().splitlines()[:3],
+                         ['#!/bin/bash', '# shared_pid=true',
+                          '# shared_pid_reason=' + json.dumps(reason, ensure_ascii=False)])
+        subprocess.run(['bash', '-n', str(script)], check=True)
+
+    def test_pid_preflight_refuses_if_authorized_shared_mount_also_fails(self):
+        failed = subprocess.CompletedProcess([], 1, '', '模拟两种挂载均失败')
+        with patch.object(launch_sandbox.subprocess, 'run', return_value=failed) as probe:
+            with self.assertRaisesRegex(RuntimeError, '共享 PID 沙箱预检失败，派发已拒绝'):
+                launch_sandbox.preflight(self.plan(), '1', '容器迁移期')
+        self.assertEqual(probe.call_count, 2)
 
     def test_non_seat_mount_plan_keeps_checkouts_and_git_metadata_read_only(self):
         policy = self.policy()
@@ -140,14 +210,15 @@ class LaunchSandboxTests(unittest.TestCase):
         bad_directory = self.root / 'not-a-directory'
         bad_directory.touch()
         with patch.object(launch_sandbox.subprocess, 'run') as execute:
-            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', json.dumps(self.plan()), '',
+            code = launch_sandbox.run(self.dispatch, 'fixture-model', 'high', self.isolated_plan(), '',
                                       bad_directory, unit, '')
             execute.assert_not_called()
         self.assertEqual(code, 2)
         self.assertEqual((self.dispatch / 'run.done').read_text(), '2\n')
 
     def test_real_bwrap_hides_paths_blocks_home_writes_and_allows_normal_git_commit(self):
-        probe = subprocess.run([launch_sandbox.BWRAP, '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc',
+        probe = subprocess.run([launch_sandbox.BWRAP, '--ro-bind', '/', '/', '--dev', '/dev',
+                                '--unshare-pid', '--proc', '/proc',
                                 '--', '/bin/true'], capture_output=True, text=True)
         namespace_unavailable = probe.returncode and (
             'create a new namespace' in probe.stderr or 'Operation not permitted' in probe.stderr
@@ -206,6 +277,8 @@ else:
     assert args[args.index('-C') + 1] == os.getcwd()
 fixture = json.load(sys.stdin)
 assert os.getcwd() == fixture['workdir']
+assert os.readlink('/proc/self/ns/pid') != fixture['caller_pidns']
+assert os.readlink('/proc/self') == str(os.getpid())
 assert 'FAKE_TOKEN' not in os.environ
 print('FAKE_TOKEN 存在：否', file=sys.stderr)
 for path in fixture['hidden']:
@@ -239,28 +312,32 @@ sys.exit(17 if resume else 0)
         env = dict(os.environ, HOME=str(self.home), FAKE_TOKEN='x',
                    CP6_HOST='fixture-host', CP6_WORKTREE_REGISTRY=str(registry_path),
                    PATH=str(self.root) + ':' + os.environ['PATH'])
+        env.pop('CP6_SANDBOX_ALLOW_SHARED_PID', None)
+        env.pop('CP6_SANDBOX_SHARED_PID_REASON', None)
         launch = self.repo / 'tools' / 'worktrees' / 'codex' / 'launch-codex.sh'
         for mode, resume, expected in (('seat', False, 0), ('seat', True, 17), ('review', False, 0)):
             review = mode == 'review'
             workdir = self.workdir if review else self.seat
             prompt = dict(review=review, workdir=str(workdir), seat=str(self.seat), common=str(self.common),
-                          hidden=list(map(str, self.hidden)), visible=str(self.sibling))
+                          hidden=list(map(str, self.hidden)), visible=str(self.sibling),
+                          caller_pidns=os.readlink('/proc/self/ns/pid'))
             (self.dispatch / 'prompt.md').write_text(json.dumps(prompt), encoding='utf-8')
             selector = ['--workdir', str(workdir)] if review else ['DEV-1']
             extra = ['resume', 'fixture-session'] if resume else []
             command = [str(launch), 'FIXTURE', 'EXEC', *selector, str(self.dispatch), 'fixture-model', 'high', *extra]
             result = subprocess.run(command, capture_output=True, text=True, env=env, timeout=45)
+            if namespace_unavailable:
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('独立 PID 沙箱预检失败，派发已拒绝', result.stderr)
+                self.assertNotIn('FAKE_TOKEN 存在', result.stdout)
+                self.assertFalse(self.units.exists())
+                self.assertFalse((self.dispatch / 'run.sh').exists())
+                self.assertFalse((self.dispatch / 'run.done').exists())
+                continue
             err = (self.dispatch / 'codex-run.err').read_text() if (self.dispatch / 'codex-run.err').exists() else ''
             self.assertIn('FAKE_TOKEN 存在：否', result.stdout, result.stderr)
             record = launch_sandbox.unit_records.read(self.units, 'codex-fixture-exec.service')
             self.assertEqual(record['seat_id'], None if review else 'DEV-1')
-            if namespace_unavailable:
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(int((self.dispatch / 'run.done').read_text()), result.returncode)
-                self.assertIn('bwrap:', err)
-                self.assertNotIn('隐藏路径存在：否', err)
-                self.assertFalse((self.seat / 'sandbox-proof.txt').exists())
-                continue
             self.assertEqual(result.returncode, expected, result.stderr + err)
             self.assertEqual(int((self.dispatch / 'run.done').read_text()), expected)
             self.assertEqual(err.count('隐藏路径存在：否'), len(self.hidden))
@@ -276,7 +353,7 @@ sys.exit(17 if resume else 0)
                 self.assertIn('普通 git commit：通过', err)
             self.assertTrue((self.tmp / 'share-probe').is_file())
         if namespace_unavailable:
-            self.skipTest('白名单和外层失败关闭已验证；当前会话无法建立新 bwrap，未执行真实挂载断言')
+            self.skipTest('真实 CLI 预检已拒绝且未调用 systemd；当前会话无法建立独立 bwrap PID 命名空间，待宿主机补证')
         self.assertFalse((self.home / 'unlisted-write').exists())
         record = subprocess.check_output(['git', '-C', str(self.seat), 'show', 'HEAD:sandbox-proof.txt'], text=True)
         self.assertEqual(record, 'fixture')

@@ -40,14 +40,15 @@ def read(directory, unit):
     return record
 
 
-def write(directory, unit, seat_id, dispatch):
+def write(directory, unit, seat_id, dispatch, *, shared_pid=False, shared_pid_reason=None):
     if not is_dispatch(unit):
         raise ValueError('派发服务单元名称无效')
     if directory != directory.resolve():
         raise ValueError('派发单元登记目录须为规范绝对路径')
     directory.mkdir(parents=True, exist_ok=True)
     payload = dict(unit=unit, seat_id=seat_id, dispatch_dir=str(dispatch),
-                   started_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+                   started_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                   shared_pid=shared_pid, shared_pid_reason=shared_pid_reason)
     # 由 systemd 服务自身登记，同名服务的并发去重由 systemd 负责。
     with tempfile.NamedTemporaryFile(dir=directory, prefix='.unit.', delete=False,
                                      mode='w', encoding='utf-8') as output:

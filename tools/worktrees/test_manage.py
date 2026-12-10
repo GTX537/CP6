@@ -187,14 +187,14 @@ class LinuxRuntimeTests(unittest.TestCase):
                 proc = root / str(pid)
                 proc.mkdir()
                 (proc / 'stat').write_text(f'{pid} (模拟) 名) S {ppid} 0 0\n')
-                (proc / 'cmdline').write_bytes(b'\0'.join(os.fsencode(arg) for arg in args))
+                (proc / 'cmdline').write_bytes(b'\0'.join(os.fsencode(arg) for arg in ('fixture', *args)) + b'\0')
                 (proc / 'cwd').symlink_to(cwd)
                 (proc / 'exe').symlink_to(exe)
 
             entry(10, ppid=11, cwd=seat)
             entry(11, ppid=12, cwd=seat)
             entry(12, cwd=seat)
-            entry(20, args=[f'--checkout={seat}/work'])
+            entry(20, args=[f'--tree={seat}/file'])
             entry(21, cwd=seat / 'nested')
             entry(22, exe=seat / 'bin' / 'tool')
             entry(23, cwd=root / 'dev-10', args=[str(root / 'dev-10')], exe=root / 'dev-10' / 'tool')
@@ -203,6 +203,13 @@ class LinuxRuntimeTests(unittest.TestCase):
             entry(25, cwd=root / 'DEV-1', args=[str(root / 'DEV-1')])
             entry(26, cwd=seat)
             entry(27, cwd=seat)
+            entry(103, args=[str(root / 'dev-1 archive/file')])
+            entry(104, args=[str(root / 'dev-1:archive/file')])
+            entry(28, args=[f'--tree={seat} archive/file', f'--tree={seat}:archive/file'])
+            entry(29, args=[f'cd {seat}/work'])
+            entry(30, args=[str(seat)])
+            entry(31, args=[str(seat / 'archive file')])
+            entry(32, args=[f'--tree={seat}'])
             (root / '27' / 'cwd').unlink()
             (root / 'self').symlink_to('10')
 
@@ -215,7 +222,7 @@ class LinuxRuntimeTests(unittest.TestCase):
 
             with patch.object(process_scan.os, 'getpid', return_value=50), patch.object(Path, 'read_bytes', readable):
                 rows = process_scan.processes(root).rows
-            self.assertEqual({row['pid'] for row in process_scan.references(seat, rows)}, {20, 21, 22})
+            self.assertEqual({row['pid'] for row in process_scan.references(seat, rows)}, {20, 21, 22, 30, 31, 32})
             self.assertTrue({10, 11, 12, 26, 27}.isdisjoint(row['ProcessId'] for row in rows))
 
     def test_real_proc_matches_child_working_directory_only(self):
@@ -253,6 +260,7 @@ class LinuxRuntimeTests(unittest.TestCase):
                 (106, uid, 'ssh-agent', 'app.slice/cp6-github-agent.service'),
                 (107, uid, 'codex', 'app.slice/codex-review-coord.service'),
                 (108, uid, 'codex', 'app.slice/codex-unbound-exec.service'),
+                (116, uid, 'codex', 'session-89.scope\n3:cpu:/other/codex-placeholder-exec.service'),
             )
             for pid, owner, name, cgroup in cases:
                 entry = root / str(pid)
@@ -268,7 +276,7 @@ class LinuxRuntimeTests(unittest.TestCase):
             (root / 'self').symlink_to('110')
 
             def readlink(path):
-                if path.parent.name in ('101', '102', '104', '106', '107', '108') and path.name in ('cwd', 'exe'):
+                if path.parent.name in ('101', '102', '104', '106', '107', '108', '116') and path.name in ('cwd', 'exe'):
                     raise PermissionError('模拟不可读的进程链接')
                 return original_readlink(path)
 
@@ -281,9 +289,27 @@ class LinuxRuntimeTests(unittest.TestCase):
             self.assertEqual([row['pid'] for row in scan.unverified_processes], [104, 108])
             self.assertEqual(scan.unverified_outside_dispatch, [
                 dict(pid=106, comm='ssh-agent', unit='cp6-github-agent.service'),
+                dict(pid=116, comm='codex', unit='session-89.scope'),
             ])
             summaries = (scan.unverified_processes, scan.unverified_outside_dispatch, scan.processes_by_seat)
             self.assertNotIn('fixture-value', json.dumps(summaries))
+
+    def test_unit_lookup_uses_only_authoritative_systemd_hierarchy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entry = Path(folder)
+            cgroup = entry / 'cgroup'
+            cpu = '3:cpu:/other/codex-placeholder-exec.service\n'
+            old = '7:name=systemd:/user.slice/session-89.scope\n'
+            for lines, expected in (
+                (cpu, None),
+                (cpu + old, 'session-89.scope'),
+                (old + cpu + '0::/user.slice/codex-good-exec.service/worker.scope\n', 'codex-good-exec.service'),
+                ('0::/user.slice/session-89.scope\n' + cpu
+                 + '7:name=systemd:/user.slice/codex-old-exec.service\n', 'session-89.scope'),
+            ):
+                with self.subTest(lines=lines):
+                    cgroup.write_text(lines, encoding='utf-8')
+                    self.assertEqual(process_scan.process_unit(entry), expected)
 
 
 class LifecycleTests(unittest.TestCase):

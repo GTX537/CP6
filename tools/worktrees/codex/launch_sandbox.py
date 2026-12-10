@@ -37,7 +37,7 @@ def mount_arguments(writable_paths, hidden_paths, workdir, tmp, read_only_paths=
         if virtual_tmp.is_relative_to(path) or (path.is_relative_to(virtual_tmp) and not allow_tmp_children):
             raise ValueError(f'沙箱可写目录与隐藏项或保留挂载重叠：{path}')
 
-    args = ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc']
+    args = ['--die-with-parent', '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc']
     ordered_parents = sorted(parents, key=lambda path: (len(path.parts), str(path)))
     for parent in ordered_parents:
         # 在父目录投影可见项，使隐藏项本身也无法 stat。
@@ -69,6 +69,29 @@ def mount_arguments(writable_paths, hidden_paths, workdir, tmp, read_only_paths=
     return args
 
 
+def preflight(mounts, allow_shared, reason):
+    if '--unshare-pid' not in mounts:
+        raise ValueError('派发预检必须从独立 PID 挂载开始')
+    isolated = subprocess.run([BWRAP, *mounts, '--', '/bin/true'], capture_output=True, text=True)
+    if isolated.returncode == 0:
+        return dict(mounts=mounts, shared_pid=False, shared_pid_reason=None)
+
+    failure = isolated.stderr.strip() or f'退出码 {isolated.returncode}'
+    reason = reason.strip()
+    if allow_shared != '1' or not reason:
+        raise RuntimeError('独立 PID 沙箱预检失败，派发已拒绝。共享模式须设置 '
+                           'CP6_SANDBOX_ALLOW_SHARED_PID=1 和非空 CP6_SANDBOX_SHARED_PID_REASON。\n'
+                           + failure)
+
+    shared_mounts = [arg for arg in mounts if arg != '--unshare-pid']
+    shared = subprocess.run([BWRAP, *shared_mounts, '--', '/bin/true'], capture_output=True, text=True)
+    if shared.returncode:
+        detail = shared.stderr.strip() or f'退出码 {shared.returncode}'
+        raise RuntimeError(f'共享 PID 沙箱预检失败，派发已拒绝。\n{detail}')
+    print('警告：独立 PID 沙箱预检失败，按显式授权使用共享 PID。', file=sys.stderr)
+    return dict(mounts=shared_mounts, shared_pid=True, shared_pid_reason=reason)
+
+
 def open_log(path):
     # 原子换入普通文件，避免派发目录中的旧软链接影响宿主日志写入。
     stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix='.codex-run.', delete=False)
@@ -81,7 +104,22 @@ def open_log(path):
     return stream
 
 
-def run(dispatch, model, effort, serialized_mounts, session, units_directory, unit, slot_id):
+def write_run_script(path, shared_pid, reason):
+    # 理由按 JSON 编码为一行注释。该脚本仅在已建立的 bwrap 中执行。
+    header = f'# shared_pid={json.dumps(shared_pid)}\n# shared_pid_reason={json.dumps(reason, ensure_ascii=False)}\n'
+    with open_log(path) as script:
+        script.write(f'#!/bin/bash\n{header}set -euo pipefail\nprompt=$1\nshift\nexec "$@" < "$prompt"\n'.encode())
+
+
+def run(dispatch, model, effort, serialized_plan, session, units_directory, unit, slot_id):
+    pid_plan = json.loads(serialized_plan)
+    mounts = pid_plan['mounts']
+    shared_pid = pid_plan['shared_pid']
+    reason = pid_plan['shared_pid_reason']
+    if (not isinstance(shared_pid, bool) or shared_pid == ('--unshare-pid' in mounts)
+            or (shared_pid and not (isinstance(reason, str) and reason.strip()))):
+        raise ValueError('PID 挂载方案与派发登记不一致')
+
     dispatch = Path(dispatch)
     done = dispatch / 'run.done'
     done.unlink(missing_ok=True)
@@ -97,18 +135,19 @@ def run(dispatch, model, effort, serialized_mounts, session, units_directory, un
         command.extend(('--skip-git-repo-check', '-C', os.getcwd()))
     command.extend(('--json', '-o', str(last), '-'))
     # 提示词在隔离之后打开。bwrap 挂载失败时不会执行内层命令。
-    bootstrap = ['--', '/bin/bash', '-c', 'prompt=$1; shift; exec "$@" < "$prompt"',
-                 'cp6-codex', str(dispatch / 'prompt.md')]
+    script = dispatch / 'run.sh'
+    bootstrap = ['--', '/bin/bash', str(script), str(dispatch / 'prompt.md')]
     with open_log(dispatch / 'codex-run.jsonl') as stdout, open_log(dispatch / 'codex-run.err') as stderr:
         try:
-            unit_records.write(Path(units_directory), unit, slot_id or None, dispatch)
+            write_run_script(script, shared_pid, reason)
+            unit_records.write(Path(units_directory), unit, slot_id or None, dispatch,
+                               shared_pid=shared_pid, shared_pid_reason=reason)
         except (OSError, ValueError) as exc:
-            stderr.write(f'无法登记派发单元，派发已拒绝：{exc}\n'.encode())
+            stderr.write(f'无法保存派发记录，派发已拒绝：{exc}\n'.encode())
             code = 2
         else:
             try:
-                result = subprocess.run([BWRAP, *json.loads(serialized_mounts), *bootstrap, *command],
-                                        stdout=stdout, stderr=stderr)
+                result = subprocess.run([BWRAP, *mounts, *bootstrap, *command], stdout=stdout, stderr=stderr)
                 code = result.returncode if result.returncode >= 0 else 128 - result.returncode
             except OSError:
                 stderr.write('无法启动外层 bwrap，派发已拒绝。\n'.encode())
@@ -183,6 +222,9 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'plan':
             plan(*sys.argv[2:])
+        elif sys.argv[1] == 'preflight':
+            pid_plan = preflight(json.loads(sys.argv[2]), *sys.argv[3:])
+            print(json.dumps(pid_plan, ensure_ascii=False))
         elif sys.argv[1] == 'run':
             sys.exit(run(*sys.argv[2:]))
         else:
