@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-03 真实WO创建、工程快照及CP22接收Owner](../development/evidence/WP08-03/DELIVERY.md)（DONE），核对时间 `2026-12-09T18:49:45.240789+00:00`。
+- [WP02-33 批准历史 CRM 身份原来源并完成首次 Bootstrap](../development/evidence/WP02-33/DELIVERY.md)（DONE），核对时间 `2026-12-10T06:21:07+00:00`。
 
 ### 已关闭目标
 

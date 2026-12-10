@@ -11,6 +11,7 @@ using CP6.Core.Services.Platform;
 using CP6.Core.Services.Sys;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace CP6.Core.Services.CrmIdentity;
 
@@ -26,6 +27,21 @@ public sealed record IdentitySourceCommandV1(
     [property: JsonRequired] int CompatibilityWindowSeconds,
     [property: JsonRequired] string SessionDisposition,
     [property: JsonRequired] string RegionDataDisposition);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record IdentityLegacySourceCommandV1(
+    [property: JsonRequired] string OperationRef,
+    [property: JsonRequired] string ExpectedRevision,
+    [property: JsonRequired] string ExpectedSourceSha256,
+    [property: JsonRequired] IdentitySourceBindingV1 Source,
+    [property: JsonRequired] string OwnerApprovalRef,
+    [property: JsonRequired] DateTimeOffset EffectiveAfterUtc,
+    [property: JsonRequired] DateTimeOffset ApprovalValidUntilUtc);
+
+public sealed record IdentityLegacySourceReceiptV1(string Contract, string OperationRef, string PreviousRevision,
+    string Revision, string SourceSha256, IdentitySourceBindingV1 Source, string OwnerApprovalRef, Guid ApprovedBy,
+    Guid ApprovedByTenant, DateTimeOffset RecordedAtUtc, DateTimeOffset EffectiveAfterUtc, DateTimeOffset ApprovalValidUntilUtc,
+    DateTimeOffset CompletedAtUtc, string SnapshotManifestSha256, string Boundary, int ExpectedCount);
 
 public sealed record IdentitySourceStateV1(string Revision, string SourceSha256, IdentitySourceBindingV1 Binding);
 public sealed record IdentitySourceItemV1(IdentitySourceBindingV1 Source, IdentityVersion Item, string PayloadBase64);
@@ -67,6 +83,7 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
     }
     private static byte[] Bytes<T>(T value) => IdentitySourceAuthorityV1.Bytes(value);
     private static TenantManagementExceptionV1 Error(string code, int status = 409) => new(code, status);
+    public const string LegacyNotFoundCode = "C02_SOURCE_LEGACY_NOT_FOUND";
 
     public Task<byte[]> ReadAsync(Guid tenant, TenantManagementSessionV1 session, CancellationToken ct = default)
         => Transaction(false, session, async (_, token) =>
@@ -86,6 +103,136 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
         TenantAdminService.ManagementOperation(operation);
         return Transaction(false, session, async (actor, token) =>
             OriginalBytes(await FindOriginal(tenant, operation, token) ?? throw Error("C02_SOURCE_COMMAND_NOT_FOUND", 404), actor, operation, null), ct);
+    }
+
+    public Task<byte[]> OriginalLegacyAsync(Guid tenant, string operation, TenantManagementSessionV1 session, CancellationToken ct = default)
+    {
+        TenantAdminService.ManagementOperation(operation);
+        return Transaction(false, session, async (actor, token) =>
+        {
+            await RequireLegacySchema(token);
+            var original = await FindLegacyOriginal(tenant, operation, token);
+            return LegacyOriginalBytes(original, actor, operation, null);
+        }, ct);
+    }
+
+    public async Task<byte[]> EnrollLegacyAsync(Guid tenant, IdentityLegacySourceCommandV1 command,
+        TenantManagementSessionV1 session, CancellationToken ct = default)
+    {
+        TenantAdminService.ManagementOperation(command.OperationRef);
+        var operation = Bytes(command.OperationRef);
+        var input = Bytes(command);
+        for (var attempt = 1; ; attempt++)
+        {
+            var applying = false;
+            try
+            {
+                return await Transaction(true, session, async (actor, token) =>
+                {
+                    await RequireLegacySchema(token);
+                    var original = await FindLegacyOriginal(tenant, command.OperationRef, token);
+                    if (original is not null) return LegacyOriginalBytes(original, actor, command.OperationRef, input);
+                    if (command.Source?.TenantId != tenant || !runtime.Options.SourceBindings.TryGetValue(tenant, out var configured)
+                        || !await db.Sys_Tenants.IgnoreQueryFilters().AnyAsync(t => t.Id == tenant, token))
+                        throw Error(LegacyNotFoundCode, 404);
+                    ValidateOwnerApproval(command.OwnerApprovalRef, command.EffectiveAfterUtc, command.ApprovalValidUntilUtc);
+                    ValidateBinding(tenant, command.Source);
+                    var evidence = await IdentitySourceAuthorityV1.ReadLegacyEvidenceAsync(db, tenant, command.OwnerApprovalRef, token)
+                        ?? throw Error(LegacyNotFoundCode, 404);
+                    var binding = Bytes(configured);
+                    var sourceHash = IdentityEventContracts.Hash(binding);
+                    if (!evidence.BindingBytes.AsSpan().SequenceEqual(binding) || !Bytes(command.Source).AsSpan().SequenceEqual(binding))
+                        throw Error("C02_SOURCE_NOT_APPROVED");
+                    if (command.ExpectedRevision != "unregistered" || command.ExpectedSourceSha256 != sourceHash)
+                        throw Error("C02_SOURCE_VERSION_CHANGED", 412);
+                    var bootstrap = new IdentityBootstrapService(db, runtime);
+                    await bootstrap.RequireAbsentForLegacyAsync(tenant, token);
+                    var now = await RequireApprovalCurrent(command.EffectiveAfterUtc, command.ApprovalValidUntilUtc, token);
+                    await RequireUniqueMapping(tenant, configured, token);
+                    var manifest = await VerifyLegacyManifest(tenant, configured, evidence.SnapshotManifestSha256, token);
+                    if (await IdentitySourceAuthorityV1.InsertLegacyRegistrationAsync(db, tenant, binding, token) != 1)
+                        throw Error("C02_SOURCE_VERSION_CHANGED", 412);
+                    var completed = await bootstrap.CompleteLegacyWithinTransactionAsync(tenant, token);
+                    var boundary = await db.CrmIdentityTenantGenerations.Where(x => x.TenantId == tenant)
+                        .Select(x => x.Generation).SingleAsync(token);
+                    var count = await db.CrmIdentitySnapshots.CountAsync(x => x.TenantId == tenant, token);
+                    var result = Bytes(new IdentityLegacySourceReceiptV1("identity-source-legacy-enrollment-v1",
+                        command.OperationRef, command.ExpectedRevision, "0", sourceHash, configured, command.OwnerApprovalRef,
+                        actor.Id, actor.TenantId, now, command.EffectiveAfterUtc, command.ApprovalValidUntilUtc,
+                        completed, Convert.ToHexStringLower(manifest), boundary.ToString(CultureInfo.InvariantCulture), count));
+                    await db.Database.ExecuteSqlInterpolatedAsync($"""
+                        INSERT INTO cp6_identity_legacy_v1.legacy_enrollments
+                          (tenant_id,owner_approval_sha256,operation_hash,operation_bytes,input_bytes,actor_id,actor_tenant,result_bytes)
+                        VALUES({tenant},{evidence.OwnerApprovalSha256},{SHA256.HashData(operation)},{operation},{input},{actor.Id},{actor.TenantId},{result})
+                        """, token);
+                    applying = true;
+                    return result;
+                }, ct, async token =>
+                {
+                    if (applying) await RequireApprovalCurrent(command.EffectiveAfterUtc, command.ApprovalValidUntilUtc, token);
+                }, IsolationLevel.Serializable);
+            }
+            catch (Exception error) when (IsDefiniteSerializationAbort(error))
+            {
+                db.ChangeTracker.Clear();
+                if (attempt == 3) throw Error("C02_SOURCE_TECHNICAL_RETRY", 503);
+                // PostgreSQL 已确认中止，沿原键、原请求完整重取证并重核当前会话。
+            }
+        }
+    }
+
+    private async Task<byte[]> VerifyLegacyManifest(Guid tenant, IdentitySourceBindingV1 source, byte[] expected, CancellationToken ct)
+    {
+        var rows = await db.CrmIdentitySnapshots.AsNoTracking().Where(x => x.TenantId == tenant).ToArrayAsync(ct);
+        var items = new List<IdentityVersion>(rows.Length);
+        var validator = runtime.Validator.ForIssuer(source.Issuer);
+        foreach (var row in rows.OrderBy(x => x.AggregateId, StringComparer.Ordinal))
+        {
+            var item = new IdentityVersion(row.AggregateId, row.EventType, row.Version, row.PayloadSha256, row.IsDeleted);
+            var bytes = Encoding.UTF8.GetBytes(row.PayloadJson);
+            if (IdentityEventContracts.Hash(bytes) != row.PayloadSha256 || !validator.IsValidSnapshotData(tenant, item, source.Region, bytes))
+                throw Error("C02_SOURCE_ORIGINAL_FACT_INVALID");
+            items.Add(item);
+        }
+        var manifest = SHA256.HashData(Bytes(items));
+        if (items.Count == 0 || !manifest.AsSpan().SequenceEqual(expected))
+            throw Error("C02_SOURCE_LEGACY_EVIDENCE_MISMATCH");
+        if (requiredServicePrincipals?.TryGetValue(tenant, out var services) == true)
+        {
+            var present = items.Where(x => !x.IsDeleted).Select(x => x.AggregateId).ToHashSet(StringComparer.Ordinal);
+            if (services.Any(x => !present.Contains("service-principal:" + x.ToString("D"))))
+                throw Error("C02_SOURCE_DIRECTORY_INCOMPLETE");
+        }
+        return manifest;
+    }
+
+    private async Task RequireLegacySchema(CancellationToken ct)
+    {
+        if (!await db.Database.SqlQueryRaw<bool>("""
+                SELECT pg_catalog.to_regclass('cp6_identity_legacy_v1.legacy_enrollments') IS NOT NULL AS "Value"
+                """).SingleAsync(ct))
+            throw Error("C02_SOURCE_SCHEMA_REQUIRED", 503);
+    }
+
+    private Task<Original?> FindLegacyOriginal(Guid tenant, string operation, CancellationToken ct)
+        => db.Database.SqlQuery<Original>($"""
+            SELECT e.operation_bytes AS "Operation",e.input_bytes AS "Input",e.actor_id AS "Actor",e.actor_tenant AS "ActorTenant",e.result_bytes AS "Result"
+            FROM cp6_identity_legacy_v1.legacy_enrollments e
+            JOIN public."Sys_Tenants" t ON t."Id"=e.tenant_id
+            WHERE e.tenant_id={tenant} AND e.operation_hash={SHA256.HashData(Bytes(operation))}
+            """).SingleOrDefaultAsync(ct);
+
+    private static byte[] LegacyOriginalBytes(Original? original, PlatformAdminAuthorization.Actor actor, string operation, byte[]? input)
+    {
+        if (original is null || original.Actor != actor.Id || original.ActorTenant != actor.TenantId)
+            throw Error(LegacyNotFoundCode, 404);
+        return OriginalBytes(original, actor, operation, input);
+    }
+
+    private async Task<DateTimeOffset> RequireApprovalCurrent(DateTimeOffset starts, DateTimeOffset expires, CancellationToken ct)
+    {
+        var now = await db.Database.SqlQueryRaw<DateTimeOffset>("SELECT pg_catalog.clock_timestamp() AS \"Value\"").SingleAsync(ct);
+        return now >= starts && now < expires ? now : throw Error("C02_SOURCE_APPROVAL_NOT_CURRENT");
     }
 
     public Task<byte[]> PublishAsync(Guid tenant, IdentitySourceCommandV1 command, TenantManagementSessionV1 session, CancellationToken ct = default)
@@ -122,12 +269,7 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
             await IdentitySourceAuthorityV1.RequireCurrentAsync(db, runtime, tenant, token);
             var nextBytes = Bytes(command.Next);
             if (nextBytes.AsSpan().SequenceEqual(current.Bytes)) throw Error("C02_SOURCE_UNCHANGED");
-            var otherBindings = await db.Database.SqlQuery<byte[]>($"""
-                SELECT binding_bytes AS "Value" FROM cp6_identity_source_v1.registrations WHERE tenant_id<>{tenant}
-                """).ToArrayAsync(token);
-            if (otherBindings.Select(b => JsonSerializer.Deserialize<IdentitySourceBindingV1>(b, IdentityEventContracts.Json)!)
-                .Any(b => b.Issuer == command.Next.Issuer && (b.Slug == command.Next.Slug || b.ServiceClientIds.Intersect(command.Next.ServiceClientIds, StringComparer.Ordinal).Any())))
-                throw Error("C02_SOURCE_MAPPING_CONFLICT");
+            await RequireUniqueMapping(tenant, command.Next, token);
             var now = await db.Database.SqlQueryRaw<DateTimeOffset>("SELECT clock_timestamp() AS \"Value\"").SingleAsync(token);
             if (now < command.EffectiveAfterUtc || now >= command.ApprovalValidUntilUtc) throw Error("C02_SOURCE_APPROVAL_NOT_CURRENT");
             if (!await db.CrmIdentityBootstrapStates.AnyAsync(x => x.TenantId == tenant && x.CompletedAtUtc != null &&
@@ -190,6 +332,16 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
         });
     }
 
+    private async Task RequireUniqueMapping(Guid tenant, IdentitySourceBindingV1 next, CancellationToken ct)
+    {
+        var otherBindings = await db.Database.SqlQuery<byte[]>($"""
+            SELECT binding_bytes AS "Value" FROM cp6_identity_source_v1.registrations WHERE tenant_id<>{tenant}
+            """).ToArrayAsync(ct);
+        if (otherBindings.Select(b => JsonSerializer.Deserialize<IdentitySourceBindingV1>(b, IdentityEventContracts.Json)!)
+            .Any(b => b.Issuer == next.Issuer && (b.Slug == next.Slug || b.ServiceClientIds.Intersect(next.ServiceClientIds, StringComparer.Ordinal).Any())))
+            throw Error("C02_SOURCE_MAPPING_CONFLICT");
+    }
+
     private async Task RequireCompleteDirectory(Guid tenant, List<IdentitySourceItemV1> items, CancellationToken ct)
     {
         var expected = new List<string> { "tenant:" + tenant.ToString("D") };
@@ -245,14 +397,29 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
     }
     private void Validate(Guid tenant, IdentitySourceCommandV1 c)
     {
-        var n = c.Next;
+        if (!ValidOwnerApproval(c.OwnerApprovalRef, c.EffectiveAfterUtc, c.ApprovalValidUntilUtc) ||
+            c.CompatibilityWindowSeconds != 0 || c.SessionDisposition != "REAUTHENTICATE_ALL" ||
+            c.RegionDataDisposition != "KEEP_EXISTING_STORAGE")
+            throw Error("C02_SOURCE_COMMAND_INVALID", 400);
+        ValidateBinding(tenant, c.Next);
+    }
+
+    private static bool ValidOwnerApproval(string reference, DateTimeOffset starts, DateTimeOffset expires)
+        => !string.IsNullOrWhiteSpace(reference) && reference.Length <= 512 && starts < expires;
+
+    private static void ValidateOwnerApproval(string reference, DateTimeOffset starts, DateTimeOffset expires)
+    {
+        if (!ValidOwnerApproval(reference, starts, expires))
+            throw Error("C02_SOURCE_COMMAND_INVALID", 400);
+    }
+
+    private void ValidateBinding(Guid tenant, IdentitySourceBindingV1 n)
+    {
         if (n is null || tenant == Guid.Empty || n.TenantId != tenant || !runtime.Options.Tenants.ContainsKey(tenant) ||
             !Regex.IsMatch(n.Slug ?? "", "\\A[a-z0-9][a-z0-9-]{0,62}\\z", RegexOptions.CultureInvariant) ||
             !Uri.TryCreate(n.Issuer, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.UserInfo.Length != 0 ||
             uri.AbsolutePath != "/" || uri.Query.Length != 0 || uri.Fragment.Length != 0 || n.Issuer.EndsWith('/') ||
-            n.ContractBundleSha256 != runtime.ContractBundleSha256 || string.IsNullOrWhiteSpace(c.OwnerApprovalRef) ||
-            c.OwnerApprovalRef.Length > 512 || c.CompatibilityWindowSeconds != 0 || c.SessionDisposition != "REAUTHENTICATE_ALL" ||
-            c.RegionDataDisposition != "KEEP_EXISTING_STORAGE" || c.EffectiveAfterUtc >= c.ApprovalValidUntilUtc ||
+            n.ContractBundleSha256 != runtime.ContractBundleSha256 ||
             n.ServiceClientIds is null || n.ReaderClientIds is null || n.ReaderClientIds.Length == 0 ||
             n.ServiceClientIds.Any(x => !Regex.IsMatch(x ?? "", "\\A[A-Za-z0-9._-]{1,80}\\z", RegexOptions.CultureInvariant) || x == "CP6.Web") ||
             !n.ServiceClientIds.SequenceEqual(n.ServiceClientIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) ||
@@ -264,11 +431,11 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
 
     private async Task<byte[]> Transaction(bool write, TenantManagementSessionV1 session,
         Func<PlatformAdminAuthorization.Actor, CancellationToken, Task<byte[]>> body, CancellationToken ct,
-        Func<CancellationToken, Task>? finalCheck = null)
+        Func<CancellationToken, Task>? finalCheck = null, IsolationLevel isolation = IsolationLevel.ReadCommitted)
     {
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction != null || db.ChangeTracker.HasChanges() || System.Transactions.Transaction.Current != null)
             throw Error("C02_SOURCE_INDEPENDENT_CONTEXT_REQUIRED", 503);
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await using var tx = await db.Database.BeginTransactionAsync(isolation, ct);
         var committing = false;
         try
         {
@@ -286,10 +453,20 @@ public sealed class IdentitySourceAdministrationV1(CP6Context db, CrmIdentityRun
         }
         catch (Exception error)
         {
+            // Serializable 事务收到数据库明确中止的回包时，整笔以相同原键重试。
+            if (committing && isolation == IsolationLevel.Serializable && IsDefiniteSerializationAbort(error)) throw;
             if (write && committing) throw new TenantManagementExceptionV1("C02_SOURCE_OUTCOME_UNKNOWN", 503, error);
             try { await tx.RollbackAsync(CancellationToken.None); }
             catch (Exception rollback) { throw new TenantManagementExceptionV1("C02_SOURCE_OUTCOME_UNKNOWN", 503, new AggregateException(error, rollback)); }
             throw;
         }
+    }
+
+    private static bool IsDefiniteSerializationAbort(Exception error)
+    {
+        // Npgsql 的 EF 执行策略可把暂态数据库异常包装成 InvalidOperationException。
+        var databaseError = error is DbUpdateException or InvalidOperationException ? error.InnerException : error;
+        return databaseError is PostgresException
+            { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.DeadlockDetected };
     }
 }

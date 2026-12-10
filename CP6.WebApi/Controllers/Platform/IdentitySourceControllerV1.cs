@@ -23,7 +23,19 @@ public sealed class IdentitySourceControllerV1(IServiceScopeFactory scopes, ITen
     [HttpPost("commands/read"), RequestSizeLimit(131072)]
     public Task<IActionResult> Original(Guid id, TenantManagementControllerV1.OriginalRequest command, CancellationToken ct)
         => Execute((owner, session) => owner.OriginalAsync(id, command.OperationRef, session, ct));
-    private async Task<IActionResult> Execute(Func<IdentitySourceAdministrationV1, TenantManagementSessionV1, Task<byte[]>> action)
+
+    [HttpPost("legacy-enrollment"), RequestSizeLimit(131072)]
+    public Task<IActionResult> EnrollLegacy(Guid id, IdentityLegacySourceCommandV1 command, CancellationToken ct)
+        => Execute((owner, session) => owner.EnrollLegacyAsync(id, command, session, ct), hideLegacyDenial: true);
+
+    [HttpPost("legacy-enrollment/read"), RequestSizeLimit(131072)]
+    public Task<IActionResult> OriginalLegacy(Guid id, TenantManagementControllerV1.OriginalRequest command, CancellationToken ct)
+        => Execute((owner, session) => owner.OriginalLegacyAsync(id, command.OperationRef, session, ct), hideLegacyDenial: true);
+
+    private IActionResult LegacyNotFound() => NotFound(new { code = IdentitySourceAdministrationV1.LegacyNotFoundCode });
+
+    private async Task<IActionResult> Execute(Func<IdentitySourceAdministrationV1, TenantManagementSessionV1, Task<byte[]>> action,
+        bool hideLegacyDenial = false)
     {
         await using var scope = scopes.CreateAsyncScope(); var services = scope.ServiceProvider;
         services.GetRequiredService<ITenantContext>().CurrentTenantId = tenant.CurrentTenantId;
@@ -37,9 +49,18 @@ public sealed class IdentitySourceControllerV1(IServiceScopeFactory scopes, ITen
             var owner = new IdentitySourceAdministrationV1(services.GetRequiredService<CP6Context>(), runtime, services.GetRequiredService<IHttpContextAccessor>(), required);
             return File(await action(owner, TenantAdministrationHttpV1.Session(HttpContext, services)), "application/json");
         }
-        catch (TenantManagementExceptionV1 e) { return StatusCode(e.Status, new { code = e.Message }); }
-        catch (PlatformAdminAuthorizationException e) { return StatusCode(403, new { code = e.Message }); }
-        catch (IamAdministrationExceptionV1 e) { return StatusCode(e.Status, new { code = e.Message }); }
+        catch (TenantManagementExceptionV1 e)
+        {
+            return hideLegacyDenial && e.Status is 401 or 403 ? LegacyNotFound() : StatusCode(e.Status, new { code = e.Message });
+        }
+        catch (PlatformAdminAuthorizationException e)
+        {
+            return hideLegacyDenial ? LegacyNotFound() : StatusCode(403, new { code = e.Message });
+        }
+        catch (IamAdministrationExceptionV1 e)
+        {
+            return hideLegacyDenial && e.Status is 401 or 403 ? LegacyNotFound() : StatusCode(e.Status, new { code = e.Message });
+        }
         catch (IdentityReadException e) { return Conflict(new { code = e.Message }); }
     }
 }

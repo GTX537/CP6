@@ -208897,19 +208897,95 @@
         "file:Main:CP6.Tests/CrmIdentityLegacyEnrollmentPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP02.md",
       "card_anchor": "wp02-33",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp02-33",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-10T06:03:27.470583+00:00",
+        "baseline_sha": "077ec03fbf8a90ef5a1219f6e4e4f2ebef66e651",
+        "entry_evidence": "docs/development/evidence/WP02-33/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP02-33/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "批准可证明的历史 CRM 原来源并首次 Bootstrap，保持历史原件和旧入口；真实档案与 CRM 实际采用仍待核验。原执行名 WP02-05c。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
-      "entry_conditions": [
-        "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
-        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP02-33/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP02-05c/exec-20261210T050008Z/RECEIPT.md",
+          "source_sha": "3ebca035541ac13bf1e7ba285ac565cef322c9b4",
+          "source_tree": "6bca408183f9ae2460d9f066a553b222d54eaa1f",
+          "command": "登记原执行及主线对照证据；本台账卡不重跑产品测试。",
+          "environment": "DEV-2，隔离 PostgreSQL 18 与明确标记的模拟历史原件。",
+          "observed_at": "2026-12-10T05:58:05+00:00",
+          "scope": "有效 373 项中 371 通过、2 项 C03 冻结样例与主线同指纹；权限反射与种子 145/145；四项旧入口与主线重放逐字节一致。13 项动态 HTTP 宿主场景未运行。计数可能包含重叠，不重复相加。",
+          "result": "PASS",
+          "qualification": "本项为执行侧按主线同指纹口径登记；首轮 Packages 401 后停工且零产品改动，原件为 D:/CP6-test-artifacts/WP02-05c/exec-20261210T041335Z/RECEIPT.md。"
+        },
+        {
+          "path": "docs/development/evidence/WP02-33/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP02-33/coord-verify-20261210T060517Z/RECEIPT.md",
+          "source_sha": "3ebca035541ac13bf1e7ba285ac565cef322c9b4",
+          "source_tree": "6bca408183f9ae2460d9f066a553b222d54eaa1f",
+          "command": "登记总控独立定向验证及主线旧入口重放；本台账卡不重跑产品测试。",
+          "environment": "总控独立环境，隔离 PostgreSQL 18.6 与明确标记的模拟历史原件。",
+          "observed_at": "2026-12-10T06:21:07+00:00",
+          "scope": "独立复核 PASS：四组 165/165，无失败、无跳过；Core 目录重生成逐字节一致，其他 Owner 表零改动，四项旧入口主线重放逐字节一致；13 项动态 HTTP 宿主场景未运行。",
+          "result": "PASS",
+          "qualification": "复核结论无 BLOCKER／NIT；时间取复核回执文件末次写入时间。"
+        }
       ],
-      "split_parent": null
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP02-33/DELIVERY.md",
+        "source_sha": "3ebca035541ac13bf1e7ba285ac565cef322c9b4",
+        "remote_main_sha": "3ebca035541ac13bf1e7ba285ac565cef322c9b4",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1407",
+        "scope": "WP02-33 卡级候选交付。remote_main_sha 暂存待核包含的产品候选祖先，并非已确认的远端 main 合并 SHA；PR #1407 合入受保护 main 且总控核实远端同时包含产品候选与台账提交后生效。真实历史档案和 CRM 实际采用仍待核验。"
+      },
+      "entry_conditions": [
+        "已核对 WP02-05b 及递归前置和拆分余卡 10 项均为 DONE；WP02-05b 的产品提交及合并提交均为已核实远端 main 的祖先。",
+        "复用已交付的身份来源批准、登记及原回执合同；真实历史来源全量映射与 CRM 实际采用继续作为未证出口。",
+        "原执行以 WP02-05c 登记 DEV-2，用户选方案 A 后以 WP02-33 在同席位及 codex/wp02-33 接续。"
+      ],
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP02-33/DELIVERY.md",
+        "started_at": "2026-12-10T04:11:20+00:00",
+        "official_started_at": "2026-12-10T04:13:27.231668+00:00",
+        "re_registered_at": "2026-12-10T06:03:27.470583+00:00",
+        "technical_verified_at": "2026-12-10T05:58:38.2849401+00:00",
+        "verified_at": "2026-12-10T06:21:07+00:00",
+        "effective_seconds": 3829,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-01",
+          "S01-02",
+          "S01-09",
+          "S02-00",
+          "WP02-01",
+          "WP02-02",
+          "WP02-03",
+          "WP02-04",
+          "WP02-05",
+          "WP02-05b"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP02-33/DELIVERY.md#有效时间与生效条件",
+          "scope": "首轮 launch 至 run.done 约 261 秒，续做约 3568 秒，合计约 3829 秒；排除独立复核及本台账工作。M 卡 14400 秒由 WP05-04 剩余预算按已授权划拨。"
+        }
+      }
     },
     {
       "id": "WP03-01",
@@ -321153,7 +321229,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1204007.829,
+      "effective_seconds": 1207836.829,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321287,7 +321363,8 @@
         "WP10-05",
         "WP10-14",
         "WP08-01",
-        "WP08-03"
+        "WP08-03",
+        "WP02-33"
       ],
       "closed_targets": [
         "OA-DEF-01",

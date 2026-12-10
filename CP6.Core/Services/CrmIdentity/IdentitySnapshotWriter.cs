@@ -34,6 +34,10 @@ public sealed class IdentitySnapshotWriter(CP6Context db, CrmIdentityRuntime run
     public Task WriteCurrentAsync(Guid tenant, string aggregate, CancellationToken cancellationToken = default)
         => WriteCurrentCoreAsync(tenant, aggregate, false, cancellationToken);
 
+    // 由批准事务核对原来源后调用，保留仍与 Main 原事实相符的历史快照。
+    internal Task WriteLegacyBootstrapAsync(Guid tenant, string aggregate, CancellationToken ct)
+        => WriteCurrentCoreAsync(tenant, aggregate, false, ct, preserveExisting: true);
+
     internal Task AdvanceSourceBoundaryAsync(Guid tenant, CancellationToken ct)
         => WriteCurrentCoreAsync(tenant, "tenant:" + tenant.ToString("D"), true, ct);
 
@@ -44,13 +48,14 @@ public sealed class IdentitySnapshotWriter(CP6Context db, CrmIdentityRuntime run
         await RevokeBrowserGrantsAsync(tenant,user,null,ct);
     }
 
-    private async Task WriteCurrentCoreAsync(Guid tenant, string aggregate, bool forceRevision, CancellationToken cancellationToken)
+    private async Task WriteCurrentCoreAsync(Guid tenant, string aggregate, bool forceRevision, CancellationToken cancellationToken,
+        bool preserveExisting = false)
     {
         RequireTransaction();
         if (!runtime.Options.Tenants.ContainsKey(tenant)) return;
         // Acquire the aggregate/range lock before reading its final business facts. A conflict rolls
         // back the entire command; versions are never allocated from a process counter.
-        var previous = await LoadLockedAsync(tenant, aggregate, cancellationToken).ConfigureAwait(false);
+        var previous = await LoadLockedAsync(tenant, aggregate, cancellationToken, sourceAlreadyAuthorized: preserveExisting).ConfigureAwait(false);
         object data;
         string type;
         bool deleted;
@@ -106,7 +111,7 @@ public sealed class IdentitySnapshotWriter(CP6Context db, CrmIdentityRuntime run
             deleted = !await db.Sys_Roles.IgnoreQueryFilters().AnyAsync(x => x.TenantId == tenant && x.RoleId == roleId, cancellationToken).ConfigureAwait(false);
         }
         else throw new InvalidOperationException("C02_UNKNOWN_IDENTITY_AGGREGATE");
-        await WriteDataAsync(tenant, aggregate, type, data, deleted, previous, cancellationToken, forceRevision).ConfigureAwait(false);
+        await WriteDataAsync(tenant, aggregate, type, data, deleted, previous, cancellationToken, forceRevision, preserveExisting).ConfigureAwait(false);
     }
 
     internal async Task WriteServicePrincipalAsync(ServicePrincipalIdentityData data, bool deleted, CancellationToken ct)
@@ -175,7 +180,7 @@ public sealed class IdentitySnapshotWriter(CP6Context db, CrmIdentityRuntime run
     }
 
     private async Task WriteDataAsync(Guid tenant, string aggregate, string type, object value, bool deleted,
-        CrmIdentitySnapshot? previous, CancellationToken cancellationToken, bool forceRevision = false)
+        CrmIdentitySnapshot? previous, CancellationToken cancellationToken, bool forceRevision = false, bool preserveExisting = false)
     {
         var data = JsonSerializer.SerializeToNode(value, value.GetType(), IdentityEventContracts.Json)!.AsObject();
         data["deleted"] = deleted;
@@ -183,6 +188,12 @@ public sealed class IdentitySnapshotWriter(CP6Context db, CrmIdentityRuntime run
         var comparable = data.ToJsonString(IdentityEventContracts.Json);
         if (!forceRevision && previous is not null && previous.IsDeleted == deleted && previous.EventType == type &&
             previous.PayloadSha256 == IdentityEventContracts.Hash(Encoding.UTF8.GetBytes(comparable))) return;
+        if (preserveExisting && previous is not null)
+        {
+            if (previous.IsDeleted == deleted && previous.EventType == type &&
+                JsonNode.DeepEquals(JsonNode.Parse(previous.PayloadJson), data)) return;
+            throw new IdentityReadException("C02_SOURCE_LEGACY_SNAPSHOT_CHANGED");
+        }
         var version = checked((previous?.Version ?? 0) + 1);
         data["version"] = version;
         var payload = data.ToJsonString(IdentityEventContracts.Json);
@@ -286,13 +297,14 @@ public sealed class IdentitySnapshotWriter(CP6Context db, CrmIdentityRuntime run
         return intent.ToJsonString(IdentityEventContracts.Json);
     }
 
-    private async Task<CrmIdentitySnapshot?> LoadLockedAsync(Guid tenant, string aggregate, CancellationToken cancellationToken)
+    private async Task<CrmIdentitySnapshot?> LoadLockedAsync(Guid tenant, string aggregate, CancellationToken cancellationToken,
+        bool sourceAlreadyAuthorized = false)
     {
         if (db.Database.IsNpgsql())
         {
             if (CP6.Core.Persistence.Tenancy.ServiceRevocationTransaction.TryGet(db, out _))
                 await IdentitySourceAuthorityV1.RequireCurrentAsync(db, runtime, tenant, cancellationToken);
-            else await IdentitySourceAuthorityV1.RequireWriterAsync(db, runtime, tenant, cancellationToken);
+            else if (!sourceAlreadyAuthorized) await IdentitySourceAuthorityV1.RequireWriterAsync(db, runtime, tenant, cancellationToken);
             if (CP6.Core.Persistence.Tenancy.ServiceRevocationTransaction.TryGet(db, out var managed))
                 await managed.AcquireSnapshotLockAsync(db, $"cp6:c02:snapshot:{tenant:N}:{aggregate}", cancellationToken).ConfigureAwait(false);
             // FOR UPDATE cannot lock a missing row. The transaction resource also protects the

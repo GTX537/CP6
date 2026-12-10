@@ -698,6 +698,10 @@
     {"name":"immutable","type":58,"table":"withdrawals","schema":"cp6_gl_approval_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"9ab9307c051c1487fdbbef5bbda0de89b83e96b36776e1f19441370bece8a6ba","functionArguments":""},
     {"name":"immutable","type":58,"table":"attempts","schema":"cp6_gl_approval_withdraw_delivery_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"3b5303c5c8faf2237456e2b44869a82ced7267b1f52cdafbd2419ddef6dc382f","functionArguments":""},
     {"name":"immutable","type":58,"table":"results","schema":"cp6_gl_approval_withdraw_delivery_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"f73fe104e42f514c68f8356ef123b097a1250f7df8a4397ed97ad7807f1e8726","functionArguments":""},
+    {"name":"immutable","type":27,"table":"legacy_enrollments","schema":"cp6_identity_legacy_v1","enabled":"O","argumentsHex":"","functionName":"reject_mutation","argumentCount":0,"functionSchema":"cp6_identity_legacy_v1","definitionSha256":"6aaf77f9e03c63e6823e72d22c71a638782214e398d9199a7456b19c76956594","functionArguments":""},
+    {"name":"no_truncate","type":34,"table":"legacy_enrollments","schema":"cp6_identity_legacy_v1","enabled":"O","argumentsHex":"","functionName":"reject_mutation","argumentCount":0,"functionSchema":"cp6_identity_legacy_v1","definitionSha256":"e61b31ef0975f8cd08852b57ccc6e31635269d7caba25a337dbbe9a50d21fcb9","functionArguments":""},
+    {"name":"immutable","type":27,"table":"legacy_source_evidence","schema":"cp6_identity_legacy_v1","enabled":"O","argumentsHex":"","functionName":"reject_mutation","argumentCount":0,"functionSchema":"cp6_identity_legacy_v1","definitionSha256":"58dfef61ba254849b1497291eafee8849e1bc168d0314f3e91e1409321260e1f","functionArguments":""},
+    {"name":"no_truncate","type":34,"table":"legacy_source_evidence","schema":"cp6_identity_legacy_v1","enabled":"O","argumentsHex":"","functionName":"reject_mutation","argumentCount":0,"functionSchema":"cp6_identity_legacy_v1","definitionSha256":"efa8f406ecd19d6b112f3d116e63246f02be4db0af4c4d4097cd03f7fb66e952","functionArguments":""},
     {"name":"immutable","type":27,"table":"publications","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"80f6efc26c595bb9de98e90f13dbd6abf4c0d803bdae45c72b042fd299997a32","functionArguments":""},
     {"name":"no_truncate","type":34,"table":"publications","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"3b1737f83ff011182a217891524d00666d49cd91e877c891ebccab8e0ea37d0d","functionArguments":""},
     {"name":"advance","type":23,"table":"registrations","schema":"cp6_identity_source_v1","enabled":"O","argumentsHex":"","functionName":"advance","argumentCount":0,"functionSchema":"cp6_identity_source_v1","definitionSha256":"94cf0c618ad0a5d8047c6f9444b8360c8d02e1f7347d5e26a3e977c86a635778","functionArguments":""},
@@ -2717,6 +2721,7 @@
     {"kind":"f","name":"delivery_ready","owner":"installer","schema":"cp6_gl_approval_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"e4707a8352f48e0f565ea490048749857ee8382c231b053d8a06311adde00a09"},
     {"kind":"f","name":"is_committed","owner":"installer","schema":"cp6_gl_approval_v1","arguments":"row_xid xid","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"911753a294eaac9c98edd50e461fe67b5cee37db105bdae509bc9417f80626b3"},
     {"kind":"f","name":"ready","owner":"installer","schema":"cp6_gl_approval_withdraw_delivery_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"ef159d62f07e6d436d2e436f34cc2b9937ea68755e420eb9e8c09fee86a2513d"},
+    {"kind":"f","name":"reject_mutation","owner":"installer","schema":"cp6_identity_legacy_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"e23a88efb44d014c75c3f77260797207203f6d40d9ef3ac00b486d2bbd0b2bfd"},
     {"kind":"f","name":"advance","owner":"installer","schema":"cp6_identity_source_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"ab6891197da9fd4b10d8f48d77a6ba61172fda6db9952111b9cd94e86f258f36"},
     {"kind":"f","name":"immutable","owner":"installer","schema":"cp6_identity_source_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"4ddc2508cf8921cabccd9755434cd8185ace5c5cb21a76b1fbde68545b91941a"},
     {"kind":"f","name":"read_hash","owner":"installer","schema":"cp6_identity_source_v1","arguments":"tenant uuid","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"c94503fefaf00df1d4fc76c2cb4a55fa250e31c1712c8f7fd95c0a20490a51af"},
@@ -3550,6 +3555,7 @@
     "20261208100000_StockSourceCutsV1",
     "20261208143500_StockPurchasePoolQualityV1",
     "20261208165000_MesWorkOrderIntakeV1",
-    "20261208195000_ResourceControlV1"
+    "20261208195000_ResourceControlV1",
+    "20261210050000_IdentityLegacySourceEnrollmentV1"
   ]
 }

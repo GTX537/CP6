@@ -27,7 +27,7 @@ public sealed class IdentityBootstrapService(CP6Context db, CrmIdentityRuntime r
         {
             await using var ownership = await DatabaseResourceLocks.TryAcquireSessionAsync(
                 db.Database.GetDbConnection(), DatabaseProvider.PostgreSql,
-                $"cp6:c02:bootstrap:{tenant:N}", 30_000, cancellationToken)
+                OwnershipResource(tenant), 30_000, cancellationToken)
                 ?? throw new TimeoutException("C02_BOOTSTRAP_LOCK_TIMEOUT");
             // Serialization failures propagate. The bootstrap worker retries the entire command
             // in a new scope/context; neither the writer nor this Serializable transaction retries.
@@ -44,20 +44,42 @@ public sealed class IdentityBootstrapService(CP6Context db, CrmIdentityRuntime r
         // Serialize bootstrap ownership. Existing request writers use the same aggregate locks,
         // so bootstrap can never overwrite a newer committed business snapshot.
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var state = await LockStateAsync(tenant, cancellationToken);
+        await IdentitySourceAuthorityV1.EnrollInitialAsync(db, runtime, tenant, state is null, cancellationToken);
+        if (state?.CompletedAtUtc is null || state.ContractBundleSha256 != runtime.ContractBundleSha256)
+            await CompleteWithinTransactionAsync(tenant, state, preserveExisting: false, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    internal static string OwnershipResource(Guid tenant) => $"cp6:c02:bootstrap:{tenant:N}";
+
+    internal async Task RequireAbsentForLegacyAsync(Guid tenant, CancellationToken ct)
+    {
+        // 与普通 Bootstrap 使用同一把根锁。若根已忙，当前快照不能在等待后继续作决定。
+        if (!await DatabaseResourceLocks.TryAcquireTransactionAsync(db, OwnershipResource(tenant), 0, ct))
+            throw new IdentityReadException("C02_SOURCE_BOOTSTRAP_BUSY");
+        if (await LockStateAsync(tenant, ct) is not null)
+            throw new IdentityReadException("C02_SOURCE_BOOTSTRAP_ALREADY_EXISTS");
+    }
+
+    internal Task<DateTimeOffset> CompleteLegacyWithinTransactionAsync(Guid tenant, CancellationToken ct)
+        => CompleteWithinTransactionAsync(tenant, null, preserveExisting: true, ct);
+
+    private async Task<CrmIdentityBootstrapState?> LockStateAsync(Guid tenant, CancellationToken cancellationToken)
+    {
         var states = db.Database.IsNpgsql()
             ? db.CrmIdentityBootstrapStates.FromSqlInterpolated($"""
                 SELECT * FROM crm_identity."Bootstrap" WHERE "TenantId"={tenant} FOR UPDATE
                 """)
             : db.CrmIdentityBootstrapStates.FromSqlInterpolated($"SELECT * FROM crm_identity.Bootstrap WITH (UPDLOCK,HOLDLOCK) WHERE TenantId={tenant}");
-        var state = db.Database.IsNpgsql()
+        return db.Database.IsNpgsql()
             ? await LoadStoredStateAsync(states, tenant, cancellationToken)
             : await states.SingleOrDefaultAsync(cancellationToken);
-        await IdentitySourceAuthorityV1.EnrollInitialAsync(db, runtime, tenant, state is null, cancellationToken);
-        if (state?.CompletedAtUtc is not null && state.ContractBundleSha256 == runtime.ContractBundleSha256)
-        {
-            await transaction.CommitAsync(cancellationToken);
-            return;
-        }
+    }
+
+    private async Task<DateTimeOffset> CompleteWithinTransactionAsync(Guid tenant, CrmIdentityBootstrapState? state,
+        bool preserveExisting, CancellationToken cancellationToken)
+    {
         state ??= new CrmIdentityBootstrapState { TenantId = tenant };
         if (db.Entry(state).State == EntityState.Detached) db.CrmIdentityBootstrapStates.Add(state);
         state.CompletedAtUtc = null;
@@ -73,10 +95,14 @@ public sealed class IdentityBootstrapService(CP6Context db, CrmIdentityRuntime r
             .Select(x => x.AggregateId).ToArrayAsync(cancellationToken));
         var writer = new IdentitySnapshotWriter(db, runtime);
         foreach (var aggregate in targets.Distinct().Order(StringComparer.Ordinal))
-            await writer.WriteCurrentAsync(tenant, aggregate, cancellationToken);
-        state.CompletedAtUtc = runtime.Clock.GetUtcNow();
+        {
+            if (preserveExisting) await writer.WriteLegacyBootstrapAsync(tenant, aggregate, cancellationToken);
+            else await writer.WriteCurrentAsync(tenant, aggregate, cancellationToken);
+        }
+        var completed = runtime.Clock.GetUtcNow();
+        state.CompletedAtUtc = completed;
         await db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        return completed;
     }
 
     private async Task<CrmIdentityBootstrapState?> LoadStoredStateAsync(IQueryable<CrmIdentityBootstrapState> states,

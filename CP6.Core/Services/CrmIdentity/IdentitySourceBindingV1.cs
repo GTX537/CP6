@@ -15,6 +15,31 @@ public sealed record IdentitySourceBindingV1(Guid TenantId, string Slug, string 
 
 public static class IdentitySourceAuthorityV1
 {
+    internal sealed class LegacyEvidence
+    {
+        public byte[] BindingBytes { get; set; } = [];
+        public byte[] SnapshotManifestSha256 { get; set; } = [];
+        public byte[] OwnerApprovalSha256 { get; set; } = [];
+    }
+
+    internal static Task<LegacyEvidence?> ReadLegacyEvidenceAsync(CP6Context db, Guid tenant, string approval, CancellationToken ct)
+    {
+        var reference = Bytes(approval);
+        return db.Database.SqlQuery<LegacyEvidence>($"""
+            SELECT binding_bytes AS "BindingBytes",snapshot_manifest_sha256 AS "SnapshotManifestSha256",
+                   owner_approval_sha256 AS "OwnerApprovalSha256"
+            FROM cp6_identity_legacy_v1.legacy_source_evidence
+            WHERE tenant_id={tenant} AND owner_approval_sha256=sha256({reference}) AND owner_approval_ref={reference}
+            """).SingleOrDefaultAsync(ct);
+    }
+
+    internal static Task<int> InsertLegacyRegistrationAsync(CP6Context db, Guid tenant, byte[] binding, CancellationToken ct)
+        => db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_identity_source_v1.registrations(tenant_id,revision,binding_bytes,binding_hash)
+            VALUES({tenant},0,{binding},sha256({binding}))
+            ON CONFLICT(tenant_id) DO NOTHING
+            """, ct);
+
     internal static byte[] Bytes<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value, IdentityEventContracts.Json);
     internal static IdentitySourceBindingV1 Binding(CrmIdentityRuntime runtime, Guid tenant)
     {
