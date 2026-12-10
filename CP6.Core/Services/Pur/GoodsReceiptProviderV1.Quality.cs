@@ -14,6 +14,15 @@ using static CP6.Core.Services.Wms.InboundReceiptContractV1;
 
 namespace CP6.Core.Services.Pur;
 
+// 专业提供者复用既有披露门，并在同一事务证明被采用的原件已提交、决定性可变行受原写门保护。
+internal interface IGoodsReceiptAdmissionProfessionalSourceV1 : IGoodsReceiptProfessionalSourceV1
+{
+    Task<bool> CanReadArrivalForAdmissionAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct);
+    Task<bool> CanReadReceiptEvidenceForAdmissionAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct);
+    Task<GoodsReceiptPolicyLeafV1?> HoldQualitySourceForAdmissionAsync(CP6Context db, Guid actor, GoodsReceiptFrozenV1 receipt,
+        GoodsReceiptLeafV1 leaf, CancellationToken ct);
+}
+
 public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
 {
     string IQualityPolicyPopulationSourceV1.SourceOwner => Producer;
@@ -96,27 +105,33 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
             if ((await store.Facts(receipt.Id, await store.Capture(ct), ct)).Any(f => f.Kind == "VOID")) return null;
             var basis = await professional.HoldQualitySourceAsync(db, actor, receipt, selected, ct);
             if (basis == null) return null;
-            var domain = new EngineeringSourceRefV1(Producer, selected.Id, selected.Domain.Version, selected.Domain.Digest);
-            var original = basis.Commercial.Original;
-            if (basis.Population.TenantId != db.CurrentTenantId || basis.Population.EnvironmentId != environment ||
-                basis.Population.Mode != mode || basis.Population.Source != domain ||
-                basis.Population.Population.Domain != domain || basis.Population.Population.OccurredAt != receipt.OccurredAt ||
-                basis.Mapping.Source != selected.Source || basis.Mapping.Domain != domain || basis.Mapping.Stage != "IQC" ||
-                !Guid.TryParse(basis.Mapping.PartKey, out var mapped) || mapped != selected.Id ||
-                Quantity(basis.Mapping.LocalExtent) != Quantity(selected.Quantity) ||
-                Quantity(basis.Population.Population.PopulationQuantity) != Quantity(selected.Quantity) ||
-                basis.Commercial.Tenant != db.CurrentTenantId || basis.Commercial.Environment != environment ||
-                basis.Commercial.Mode != mode || !ReferenceEquals(basis.Commercial.Transaction, db.Database.CurrentTransaction) ||
-                basis.Commercial.Source != domain || basis.Commercial.Control != basis.Population.Control ||
-                original != original with { OperationId = receipt.Id.ToString("D"), ReceiptLineId = selected.Id.ToString("D"),
-                    PoId = receipt.PoId.ToString("D"), PoRevisionId = receipt.PoRevisionId.ToString("D"), ItemKey = selected.Item,
-                    SiteKey = receipt.Site, SupplierKey = receipt.Supplier, UomRef = selected.Unit, ReceiptSource = selected.Source,
-                    PartKey = selected.Id.ToString("D"), At = receipt.OccurredAt } ||
-                Quantity(original.ReceiptQuantity) != Quantity(selected.Quantity))
-                return null;
-            return basis;
+            return ValidateQualityLeaf(receipt, selected, basis, environment, mode);
         }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return null; }
+    }
+
+    private GoodsReceiptPolicyLeafV1? ValidateQualityLeaf(GoodsReceiptFrozenV1 receipt, GoodsReceiptLeafV1 selected,
+        GoodsReceiptPolicyLeafV1 basis, Guid environment, string mode)
+    {
+        var domain = new EngineeringSourceRefV1(Producer, selected.Id, selected.Domain.Version, selected.Domain.Digest);
+        var original = basis.Commercial.Original;
+        if (basis.Population.TenantId != db.CurrentTenantId || basis.Population.EnvironmentId != environment ||
+            basis.Population.Mode != mode || basis.Population.Source != domain ||
+            basis.Population.Population.Domain != domain || basis.Population.Population.OccurredAt != receipt.OccurredAt ||
+            basis.Mapping.Source != selected.Source || basis.Mapping.Domain != domain || basis.Mapping.Stage != "IQC" ||
+            !Guid.TryParse(basis.Mapping.PartKey, out var mapped) || mapped != selected.Id ||
+            Quantity(basis.Mapping.LocalExtent) != Quantity(selected.Quantity) ||
+            Quantity(basis.Population.Population.PopulationQuantity) != Quantity(selected.Quantity) ||
+            basis.Commercial.Tenant != db.CurrentTenantId || basis.Commercial.Environment != environment ||
+            basis.Commercial.Mode != mode || !ReferenceEquals(basis.Commercial.Transaction, db.Database.CurrentTransaction) ||
+            basis.Commercial.Source != domain || basis.Commercial.Control != basis.Population.Control ||
+            original != original with { OperationId = receipt.Id.ToString("D"), ReceiptLineId = selected.Id.ToString("D"),
+                PoId = receipt.PoId.ToString("D"), PoRevisionId = receipt.PoRevisionId.ToString("D"), ItemKey = selected.Item,
+                SiteKey = receipt.Site, SupplierKey = receipt.Supplier, UomRef = selected.Unit, ReceiptSource = selected.Source,
+                PartKey = selected.Id.ToString("D"), At = receipt.OccurredAt } ||
+            Quantity(original.ReceiptQuantity) != Quantity(selected.Quantity))
+            return null;
+        return basis;
     }
 
     internal async Task<GoodsReceiptLeafV1> ReadPurchasePartWithinOwnerAsync(OperationsAccessV1 reader,
@@ -129,4 +144,54 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
     internal Task<GoodsReceiptPolicyLeafV1?> HoldActualQualityBasisWithinOwnerAsync(OperationsAccessV1 reader,
         Guid environment, Guid receipt, Guid part, CancellationToken ct) =>
         HoldQualityLeaf(db, reader.ActorId, environment, "REAL", receipt, part, ct);
+
+    internal async Task<GoodsReceiptPolicyLeafV1?> HoldActualQualityBasisForAdmissionAsync(ReceiptAdmission held, OperationsAccessV1 reader,
+        Guid part, CancellationToken ct)
+    {
+        var entry = await ReadPostedGrantForAdmission(held, reader, ct, candidate => candidate.Receipt.Parts.Any(p => p.Id == part));
+        var leaf = entry?.Receipt.Parts.SingleOrDefault(p => p.Id == part);
+        if (entry == null || leaf == null || professional is not IGoodsReceiptAdmissionProfessionalSourceV1 source) return null;
+        try
+        {
+            var basis = await ReadBasis(ct);
+            if (basis == null) return null;
+            reader.AtCommit(async token =>
+            {
+                var final = await ReadBasis(token) ?? throw Hidden();
+                if (final.Part != basis.Part || Hash(final.Population) != Hash(basis.Population) || Hash(final.Mapping) != Hash(basis.Mapping) ||
+                    final.Commercial != basis.Commercial) throw Hidden();
+            });
+            return basis;
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return null; }
+
+        async Task<GoodsReceiptPolicyLeafV1?> ReadBasis(CancellationToken token)
+        {
+            var raw = await source.HoldQualitySourceForAdmissionAsync(db, reader.ActorId, entry.Receipt, leaf, token);
+            return raw == null ? null : ValidateQualityLeaf(entry.Receipt, leaf, raw, held.Lease.Snapshot.EnvironmentId, "REAL");
+        }
+    }
+
+    internal async Task<PurchaseQualityBasisV1?> HoldPurchaseForAdmissionAsync(ReceiptAdmission held, OperationsAccessV1 reader,
+        ReturnStockWireSourceV1 source, string partKey, CancellationToken ct)
+    {
+        if (!Guid.TryParse(partKey, out var part) || !MatchesPurchaseSource(Source(held.Receipt, part), source)) return null;
+        return (await HoldActualQualityBasisForAdmissionAsync(held, reader, part, ct))?.Commercial;
+    }
+
+    internal async Task<QualityPolicySourceCutV1?> ReadAuthorizedCurrentForAdmissionAsync(ReceiptAdmission held, OperationsAccessV1 reader,
+        EngineeringSourceRefV1 source, CancellationToken ct)
+    {
+        if (source.Owner != Producer) return null;
+        var leaf = await HoldActualQualityBasisForAdmissionAsync(held, reader, source.Id, ct);
+        return leaf?.Population.Source == source ? leaf.Population : null;
+    }
+
+    internal async Task<QualityMappedSourceCutV1?> HoldMappingForAdmissionAsync(ReceiptAdmission held, OperationsAccessV1 reader,
+        EngineeringSourceRefV1 source, string partKey, CancellationToken ct)
+    {
+        if (source.Owner != Producer || !Guid.TryParse(partKey, out var part) || source.Id != part) return null;
+        var leaf = await HoldActualQualityBasisForAdmissionAsync(held, reader, part, ct);
+        return leaf?.Population.Source == source ? new(leaf.Population, leaf.Mapping, db.Database.CurrentTransaction!) : null;
+    }
 }

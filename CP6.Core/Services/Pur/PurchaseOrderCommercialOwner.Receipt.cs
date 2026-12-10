@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using CP6.Core.Services.Erp;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Pur.RfqCommercialWire;
@@ -10,6 +11,24 @@ internal sealed record PurchaseReceiptScheduleV1(Guid Id, Guid Line, string Item
     PurchaseReceiptPortionV1[] Portions);
 internal sealed record PurchaseReceiptBudgetV1(Guid Order, Guid Revision, string Supplier, string Site, string Mode,
     Guid Release, PurchaseReceiptScheduleV1[] Schedules);
+
+internal sealed record PurchaseReceiptOrderLocksV1(Guid Order, IReadOnlySet<Guid> RfqDocuments,
+    IReadOnlySet<PurchaseReceiptPrGrantV1> PrGrants);
+
+// 采购原件读齐后，集中处理 FX，再处理适用财税，避免递归引用倒置两个财务门。
+internal sealed class PurchaseReceiptDisclosureV1(PurchaseReceiptOrderLocksV1 locks, Action<Func<CancellationToken, Task>> atCommit)
+{
+    internal PurchaseReceiptOrderLocksV1 Locks { get; } = locks;
+    internal Action<Func<CancellationToken, Task>> AtCommit { get; } = atCommit;
+    internal List<Func<CancellationToken, Task>> Fx { get; } = [];
+    internal List<Func<CancellationToken, Task>> Tax { get; } = [];
+
+    internal async Task CompleteAsync(CancellationToken ct)
+    {
+        foreach (var check in Fx) await check(ct);
+        foreach (var check in Tax) await check(ct);
+    }
+}
 
 public sealed partial class PurchaseOrderCommercialOwner
 {
@@ -25,6 +44,62 @@ public sealed partial class PurchaseOrderCommercialOwner
         await ReadOrder(access, id, ct);
         foreach (var check in access.FinalChecks) await check(ct);
         if (access.Until <= clock.GetUtcNow()) throw Missing();
+    }
+
+    internal async Task<PurchaseReceiptOrderLocksV1> HoldReceiptOrderForAdmissionAsync(Guid id, Guid actor, GoodsReceiptStoreV1 store,
+        CancellationToken ct)
+    {
+        await HoldReceiptOrder(id, store, ct);
+        var order = await Headers(committedOnly: true).SingleOrDefaultAsync(o => o.Id == id, ct) ?? throw Missing();
+        if (order.Origin == "RFQ")
+            return await rfq.HoldPoGroupForAdmissionAsync(id, order.CreationKey, actor, order.Mode, store, ct);
+
+        var content = await ReceiptContentForAdmission(order, ct);
+        var reference = content.Original.GetProperty("authorizedBundleRef").Deserialize<RfqRef>(RfqCommercialWire.Json)!;
+        var bytes = await db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_po_v1.evidence
+            WHERE tenant_id={Tenant} AND legal={order.Legal} AND site={order.SiteKey} AND mode={order.Mode}
+              AND kind={reference.Owner} AND source_key={reference.Id} AND version={reference.Version}
+              AND cp6_pur_gr_v1.committed_tuple(xmin)
+            """).SingleOrDefaultAsync(ct) ?? throw Missing();
+        var grants = Parse<PoAuthorizedBundle>(bytes).Lines.SelectMany(l => l.Grants)
+            .Select(g => new PurchaseReceiptPrGrantV1(g.PrId, g.GrantId, g.PrRevision)).ToHashSet();
+        await pr.HoldRfqLeavesForAdmissionAsync(grants, actor, store, ct);
+        return new(id, new HashSet<Guid>(), grants);
+    }
+
+    internal async Task RequireReceiptDisclosureForAdmissionAsync(PurchaseReceiptOrderLocksV1 locks, Guid actor,
+        Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, Transaction);
+        if (Transaction.IsolationLevel != IsolationLevel.ReadCommitted) throw BpUseScopeGate.Unproven();
+        await new GoodsReceiptStoreV1(db).Hold("purchase-order/" + locks.Order.ToString("D"),
+            () => throw BpUseScopeGate.LockUnproven(), ct);
+        var access = await AccessNow(ct, committedOnly: true);
+        if (access.Actor.UserId != actor) throw Missing();
+        var reads = new PurchaseReceiptDisclosureV1(locks, atCommit);
+        await ReadOrder(access, locks.Order, ct, reads);
+        await reads.CompleteAsync(ct);
+        foreach (var check in access.FinalChecks) await check(ct);
+        if (access.Until <= clock.GetUtcNow() || await authority.CurrentSubjectAsync(ct) != actor) throw Missing();
+    }
+
+    private async Task<PoCommercialContent> ReceiptContentForAdmission(Header order, CancellationToken ct) =>
+        Parse<PoCommercialContent>(await db.Database.SqlQuery<byte[]>($"""
+            SELECT content AS "Value" FROM cp6_po_v1.revisions
+            WHERE tenant_id={Tenant} AND po_id={order.Id} AND id={order.Revision} AND cp6_pur_gr_v1.committed_tuple(xmin)
+            """).SingleOrDefaultAsync(ct) ?? throw Missing());
+
+    private async Task ReadPoTaxesForAdmission(Access access, Site site, Header order, CancellationToken ct)
+    {
+        // 旧税务读端口能参加 RC。准入先排除暂存税回执，沿用原引用和原命令校验。
+        var staged = await db.Database.SqlQuery<bool>($"""
+            SELECT EXISTS (SELECT FROM cp6_po_v1.tax_uses
+            WHERE tenant_id={Tenant} AND po_id={order.Id} AND revision_id={order.Revision}
+              AND NOT cp6_pur_gr_v1.committed_tuple(xmin)) AS "Value"
+            """).SingleAsync(ct);
+        if (staged) throw Missing();
+        await ReadPoTaxes(access, site, order, ct);
     }
 
     internal async Task<PurchaseReceiptBudgetV1> ReceiptBudget(Guid id, Guid actor, Guid revision, string cut, CancellationToken ct)

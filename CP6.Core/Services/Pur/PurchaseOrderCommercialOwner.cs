@@ -44,6 +44,7 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         internal UserPermissionContext Actor { get; } = actor;
         internal Site[] Sites { get; } = sites;
         internal DateTimeOffset Until { get; private set; } = until;
+        internal bool CommittedOnly { get; init; }
         internal List<Func<CancellationToken, Task>> FinalChecks { get; } = [];
         internal void Pin(DateTimeOffset limit) { if (limit < Until) Until = limit; }
         internal bool Can(string action) => Actor.ActionKeys.Contains(Menu + ":" + action);
@@ -56,7 +57,7 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         }
     }
 
-    private async Task<Access> AccessNow(CancellationToken ct)
+    private async Task<Access> AccessNow(CancellationToken ct, bool committedOnly = false)
     {
         var subject = await authority.CurrentSubjectAsync(ct);
         var actor = await PostgreSqlPermissionReader.ReadAsync(db, subject, ct);
@@ -79,12 +80,13 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
             from f in source.Fields from u in uses select new FieldPermissionConstraintsV1(f, u, yes, yes, yes, na, na, yes, yes));
         Require(fields.IsAvailable, "AUTHORITY_FENCE_UNAVAILABLE", 503);
         if (!fields.Fields.Values.All(f => f.CanRead)) throw Missing();
-        var sites = await db.Database.SqlQuery<Site>($"""
+        var sites = await db.Database.SqlQuery<Site>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT legal AS "Legal",site AS "SiteKey",mode AS "Mode",valid_until AS "Until",finance_context AS "FinanceContext" FROM cp6_po_v1.site_access
             WHERE tenant_id={Tenant} AND subject={subject} AND valid_until>clock_timestamp()
-            """).ToArrayAsync(ct);
+            """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
         if (sites.Length == 0) throw Missing();
-        return new(actor, fields, sites, source.TenantExpiresAt is { } expiry ? new DateTimeOffset(expiry) : DateTimeOffset.MaxValue);
+        return new(actor, fields, sites, source.TenantExpiresAt is { } expiry ? new DateTimeOffset(expiry) : DateTimeOffset.MaxValue)
+            { CommittedOnly = committedOnly };
     }
 
     private async Task<T> Run<T>(bool write, Func<Access, CancellationToken, Task<T>> work, CancellationToken ct)
@@ -131,21 +133,22 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
     private Task Lock(string kind, Guid id, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync(
         $"SELECT pg_advisory_xact_lock(hashtextextended({$"cp6-po/{Tenant:D}/{kind}/{id:D}"},0))", ct);
 
-    private IQueryable<Header> Headers() => db.Database.SqlQuery<Header>($"""
+    private IQueryable<Header> Headers(bool committedOnly = false) => db.Database.SqlQuery<Header>(GoodsReceiptStoreV1.AdmissionQuery($"""
         SELECT id AS "Id",po_no AS "PoNo",creator AS "Creator",department AS "Department",legal AS "Legal",site AS "SiteKey",
                mode AS "Mode",source_kind AS "Origin",creation_key AS "CreationKey",manifest_hash AS "ManifestHash",
                initial_revision AS "Revision",supplier AS "Supplier",currency AS "Currency"
         FROM cp6_po_v1.orders WHERE tenant_id={Tenant}
-        """);
+        """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)"));
 
-    private Task<Event[]> Events(Guid order, CancellationToken ct) => db.Database.SqlQuery<Event>($"""
+    private Task<Event[]> Events(Guid order, CancellationToken ct, bool committedOnly = false) => db.Database.SqlQuery<Event>(GoodsReceiptStoreV1.AdmissionQuery($"""
         SELECT id AS "Id",revision_id AS "Revision",ordinal AS "Ordinal",kind AS "Kind",body AS "Body",recorded_at AS "At"
-        FROM cp6_po_v1.events WHERE tenant_id={Tenant} AND po_id={order} ORDER BY ordinal
-        """).ToArrayAsync(ct);
+        FROM cp6_po_v1.events WHERE tenant_id={Tenant} AND po_id={order}
+        """, committedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)", "\n ORDER BY ordinal")).ToArrayAsync(ct);
 
-    private async Task<Site> ReadGroup(Access a, Guid group, CancellationToken ct)
+    private async Task<Site> ReadGroup(Access a, Guid group, CancellationToken ct, PurchaseReceiptDisclosureV1? admission = null)
     {
-        var (source, final) = await rfq.ReadPoGroup(Transaction, group, ct);
+        var (source, final) = admission == null ? await rfq.ReadPoGroup(Transaction, group, ct)
+            : await rfq.ReadPoGroupForAdmissionAsync(Transaction, group, admission, ct);
         var site = a.At(source.Site);
         if (source.Legal != site.Legal || source.Mode != site.Mode || source.Finance != site.FinanceContext) throw Missing();
         a.Pin(source.Until);
@@ -153,15 +156,15 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         return site;
     }
 
-    private async Task<Header> ReadOrder(Access a, Guid id, CancellationToken ct)
+    private async Task<Header> ReadOrder(Access a, Guid id, CancellationToken ct, PurchaseReceiptDisclosureV1? admission = null)
     {
-        var h = await Headers().SingleOrDefaultAsync(o => o.Id == id, ct) ?? throw Missing();
+        var h = await Headers(a.CommittedOnly).SingleOrDefaultAsync(o => o.Id == id, ct) ?? throw Missing();
         var site = a.At(h.SiteKey);
         if (site.Legal != h.Legal || site.Mode != h.Mode) throw Missing();
         await CheckScope(a, h.Creator, h.Department, ct);
-        if (h.Origin == "RFQ") await ReadGroup(a, h.CreationKey, ct);
-        else await ReadAuthorizedOrder(a, h, false, ct);
-        await ReadOrderContents(a, site, h, ct);
+        if (h.Origin == "RFQ") await ReadGroup(a, h.CreationKey, ct, admission);
+        else await ReadAuthorizedOrder(a, h, false, ct, admission);
+        await ReadOrderContents(a, site, h, ct, admission);
         return h;
     }
 
@@ -180,25 +183,34 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         if (!allowed) throw Missing();
     }
 
-    private async Task ReadOrderContents(Access a, Site site, Header h, CancellationToken ct)
+    private async Task ReadOrderContents(Access a, Site site, Header h, CancellationToken ct, PurchaseReceiptDisclosureV1? admission = null)
     {
-        var rates = await db.Database.SqlQuery<BoundRate>($"""
+        var rates = await db.Database.SqlQuery<BoundRate>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT command_id AS "Command",result_id AS "Result",use_ref AS "UseRef",rate AS "Rate" FROM cp6_po_v1.rates
             WHERE tenant_id={Tenant} AND po_id={h.Id}
-            """).ToArrayAsync(ct);
+            """, a.CommittedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
         foreach (var rate in rates)
         {
-            var engine = fx ?? throw Error("PO_FX_USE_REQUIRED", 503);
-            var bound = await engine.ReadBoundInConsumer(site.FinanceContext ?? throw Missing(), a.Actor.UserId, FxRoute, rate.Command, ct);
-            if (bound.Result.Id != rate.Result || bound.UseRef != Parse<FxExactRef>(rate.UseRef) || Number(bound.Rate, 28, 12) != rate.Rate) throw Missing();
+            if (admission == null) await ReadRate(rate, ct);
+            else admission.Fx.Add(t => ReadRate(rate, t));
         }
-        foreach (var ev in await Events(h.Id, ct))
+        foreach (var ev in await Events(h.Id, ct, a.CommittedOnly))
         {
             var body = Parse<JsonElement>(ev.Body);
             if (body.TryGetProperty("evidence", out var evidence))
                 foreach (var reference in evidence.Deserialize<RfqRef[]>(RfqCommercialWire.Json)!) await ReadEvidence(a, site, reference, false, ct);
         }
-        await ReadPoTaxes(a, site, h, ct);
+        if (admission == null) await ReadPoTaxes(a, site, h, ct);
+        else admission.Tax.Add(t => ReadPoTaxesForAdmission(a, site, h, t));
+
+        async Task ReadRate(BoundRate rate, CancellationToken token)
+        {
+            var engine = fx ?? throw Error("PO_FX_USE_REQUIRED", 503);
+            var context = site.FinanceContext ?? throw Missing();
+            var bound = admission == null ? await engine.ReadBoundInConsumer(context, a.Actor.UserId, FxRoute, rate.Command, token)
+                : await engine.ReadBoundInConsumerForAdmissionAsync(db, context, a.Actor.UserId, FxRoute, rate.Command, admission.AtCommit, token);
+            if (bound.Result.Id != rate.Result || bound.UseRef != Parse<FxExactRef>(rate.UseRef) || Number(bound.Rate, 28, 12) != rate.Rate) throw Missing();
+        }
     }
 
     private async Task<Evidence> ReadEvidence(Access a, Site site, RfqRef reference, bool current, CancellationToken ct)
@@ -211,14 +223,14 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
 
     private async Task<Evidence> EvidenceAt(Access a, Site site, string kind, string key, string? version, CancellationToken ct)
     {
-        var fact = await db.Database.SqlQuery<Evidence>($"""
+        var fact = await db.Database.SqlQuery<Evidence>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT e.version AS "Version",e.body AS "Body",r.valid_until AS "Until"
             FROM cp6_po_v1.evidence e JOIN cp6_po_v1.evidence_readers r USING(tenant_id,site,kind,source_key)
             WHERE e.tenant_id={Tenant} AND e.legal={site.Legal} AND e.site={site.SiteKey} AND e.mode={site.Mode}
               AND e.kind={kind} AND e.source_key={key} AND r.subject={a.Actor.UserId}
               AND r.valid_until>clock_timestamp() AND (CAST({version} AS text) IS NULL OR e.version={version})
-            ORDER BY e.generation DESC LIMIT 1
-            """).SingleOrDefaultAsync(ct) ?? throw Missing();
+            """, a.CommittedOnly, "cp6_pur_gr_v1.committed_tuple(e.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)",
+            "\n ORDER BY e.generation DESC LIMIT 1")).SingleOrDefaultAsync(ct) ?? throw Missing();
         a.Pin(fact.Until);
         return fact;
     }

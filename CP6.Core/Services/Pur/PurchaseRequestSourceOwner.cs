@@ -1,6 +1,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
@@ -89,7 +90,7 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         }
     }
 
-    private async Task<Access> ReadAccess(PrPlanningCaller? caller, CancellationToken ct)
+    private async Task<Access> ReadAccess(PrPlanningCaller? caller, CancellationToken ct, ReceiptSite? receiptSite = null)
     {
         var env = await db.Database.SqlQuery<string>($"""
             SELECT environment_id AS "Value" FROM cp6_main_owner_v1.pr_installations WHERE tenant_id={Tenant}
@@ -120,12 +121,18 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
             where m.Enable && m.MenuKey == Resource select a.ActionCode).ToArrayAsync(ct);
         current.ActionKeys.IntersectWith(registered.Select(a => Resource + ":" + a));
         Need(current.ActionKeys.Contains("pur-pr:query"), "NOT_AUTHORIZED", 403);
-        var grants = await db.Database.SqlQuery<Grant>($"""
+        if (receiptSite != null)
+            await new GoodsReceiptStoreV1(db).Hold(ReceiptSiteAddress(actor, receiptSite.Legal, receiptSite.Site),
+                () => throw BpUseScopeGate.LockUnproven(), ct);
+        var source = receiptSite == null
+            ? (FormattableString)$"cp6_main_owner_v1.pr_access_for({Tenant},{actor})"
+            : (FormattableString)$"cp6_main_owner_v1.pr_receipt_site_for({Tenant},{actor},{receiptSite.Legal},{receiptSite.Site},false)";
+        var grants = await db.Database.SqlQuery<Grant>(FormattableStringFactory.Create($"""
             SELECT legal AS "Legal",site AS "Site",policy_id AS "Policy",revision AS "Revision",requester::text AS "Requester",
               department::text AS "Department",business_date AS "Date",valid_until AS "Until",can_read AS "Read",
-              can_draft AS "Draft",can_claim AS "Claim" FROM cp6_main_owner_v1.pr_access_for({Tenant},{actor})
+              can_draft AS "Draft",can_claim AS "Claim" FROM {source.Format}
             WHERE can_read AND valid_until>clock_timestamp()
-            """).ToArrayAsync(ct);
+            """, source.GetArguments())).ToArrayAsync(ct);
         const string mapping = "PUR-PR-SOURCE-V1";
         FieldPermissionUseV1[] uses = [FieldPermissionUseV1.Read,FieldPermissionUseV1.Write];
         var mappings = fields.Fields.SelectMany(f => uses.Select(u => new FieldPermissionMappingV1(f,u,"/pur/pr/v1/" + f,true,[])));

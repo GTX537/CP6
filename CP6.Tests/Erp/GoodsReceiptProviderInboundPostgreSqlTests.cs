@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Fin;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
@@ -259,10 +260,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         string Site, string Legal, string Supplier, string Digest, DateTimeOffset Until, PurchaseOrderCommercialOwner.Statement Statement);
 
     private static async Task<GrPoFixture> SeedGrPurchaseOriginal(
-        Harness h, string item, string unit)
+        Harness h, string item, string unit, RfqFinanceSetup? finance = null)
     {
         const string site = "SIM-GR-SITE";
-        const string legal = "SIM-GR-LEGAL";
+        var legal = finance == null ? "SIM-GR-LEGAL" : UseLegal;
         const string supplier = "SIM-GR-SUPPLIER";
         var until = DateTimeOffset.UtcNow.AddHours(2);
         var rfq = Guid.NewGuid();
@@ -275,13 +276,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var commonHash = new string('a', 64);
         var tokens = new byte[8];
         var poNo = "SIM-GR-" + order.ToString("N")[..12];
-        var groupBody = RfqCommercialWire.Canonical(new RfqContent<RfqProtectedBody>(new(rfq, group, commonHash, []), []));
+        var fxOriginal = finance?.Rate is { } fx ? new RfqSourceOriginal("FX", "隔离采购外币原件", fx.Version.Version) : null;
+        var termsSource = new RfqSourceOriginal("CONTRACT", "隔离采购外币选择", "1");
+        var groupBody = RfqCommercialWire.Canonical(new RfqContent<RfqProtectedBody>(new(rfq, group, commonHash, []),
+            fxOriginal == null ? [] : [fxOriginal, termsSource]));
         var part = new PoSourcePart(portion, Guid.NewGuid(), new(new("SIMULATED_PR_OWNER", Guid.NewGuid().ToString("D"), "1"),
             Guid.NewGuid(), line, 1, "100.000000", unit, "隔离测试采购份额"));
-        var terms = new RfqTerms("KNOWN", "EXACT", "CNY", unit, unit, "1", [], null, null, new("NONE", null, null),
+        var currency = finance?.Currency ?? "CNY";
+        var terms = new RfqTerms("KNOWN", "EXACT", currency, unit, unit, "1", [], null, null, new("NONE", null, null),
             [], new(null, null, null, null, "ACK", null, null, "SUPPLIER"), new("NO_END", null, null, null, null), null, null);
         var payload = JsonSerializer.SerializeToElement(new { fixture = "WP07-06 隔离模拟采购原件" });
-        var content = new PoCommercialContent(supplier, site, "CNY", payload,
+        var content = new PoCommercialContent(supplier, site, currency, payload,
             [new(line, 1, Guid.NewGuid(), item, "100.000000", unit, "100.0000", [], terms, null, null, commonHash, commonHash,
                 payload, [new(schedule, "100.000000", unit, [part])])], [], []);
         var bytes = PurchaseOrderCommercialOwner.Canonical(content);
@@ -307,16 +312,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var confirmation = PurchaseOrderCommercialOwner.Canonical(new { acknowledgementId = ack, scheduleIds = new[] { schedule },
             responseHeadBindings = new[] { new PurchaseOrderCommercialOwner.HeadExpected(schedule.ToString("D"), schedule.ToString("D"), "1", response) },
             assessments = Array.Empty<object>(), evidence = new[] { declaration } });
-        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        await using var tx = await h.Db.Database.BeginTransactionAsync(finance == null ? IsolationLevel.ReadCommitted : IsolationLevel.Serializable);
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO cp6_rfq_v1.site_access VALUES ({h.Tenant},{h.User},{legal},{site},'REAL',{until},NULL);
-            INSERT INTO cp6_po_v1.site_access VALUES ({h.Tenant},{h.User},{legal},{site},'REAL',{until},NULL);
+            INSERT INTO cp6_rfq_v1.site_access VALUES ({h.Tenant},{h.User},{legal},{site},'REAL',{until},{finance?.Context});
+            INSERT INTO cp6_po_v1.site_access VALUES ({h.Tenant},{h.User},{legal},{site},'REAL',{until},{finance?.Context});
             INSERT INTO cp6_rfq_v1.rfqs VALUES ({h.Tenant},{rfq},{poNo},{h.User},{legal},{site},NULL,'PROCUREMENT');
             INSERT INTO cp6_rfq_v1.records (tenant_id,id,rfq_id,kind,family,revision,token,creator,raw_body,content)
             VALUES ({h.Tenant},{group},{rfq},'GROUP_CLAIM',{group},1,{tokens},{h.User},{groupBody},{groupBody});
             INSERT INTO cp6_po_v1.orders (tenant_id,id,po_no,creator,legal,site,mode,source_kind,creation_key,
                 manifest_hash,initial_revision,supplier,currency)
-            VALUES ({h.Tenant},{order},{poNo},{h.User},{legal},{site},'REAL','RFQ',{group},{commonHash},{revision},{supplier},'CNY');
+            VALUES ({h.Tenant},{order},{poNo},{h.User},{legal},{site},'REAL','RFQ',{group},{commonHash},{revision},{supplier},{currency});
             INSERT INTO cp6_po_v1.revisions (tenant_id,po_id,id,business_revision,content) VALUES ({h.Tenant},{order},{revision},1,{bytes});
             INSERT INTO cp6_po_v1.evidence VALUES ({h.Tenant},{legal},{site},'REAL',{declaration.Owner},{declaration.Id},'1',1,{evidence});
             INSERT INTO cp6_po_v1.evidence_readers VALUES ({h.Tenant},{site},{declaration.Owner},{declaration.Id},{h.User},{until});
@@ -325,6 +330,60 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                ({h.Tenant},{order},{revision},{ack},2,'SUPPLIER_RESPONSE_RECORDED',{ackBody}),
                ({h.Tenant},{order},{revision},{Guid.NewGuid()},3,'CONFIRMATION_APPLIED',{confirmation})
             """);
+        if (fxOriginal != null)
+        {
+            var body = RfqCommercialWire.Canonical(finance!.Rate);
+            var policy = new RfqRef("EVIDENCE", "隔离采购商业条款", "1");
+            var exact = new RfqRef(fxOriginal.Kind, fxOriginal.Key, fxOriginal.Version);
+            var ratio = new RfqRatio(1, 1, policy);
+            var selection = finance.FxSelection!.Value;
+            var context = finance.Context!.Value;
+            var adapter = RfqCommercialWire.Canonical(new RfqAdapterTerms(policy, policy, policy, ratio, ratio, unit, unit, unit,
+                null, null, null, selection, exact));
+            var policyBody = RfqCommercialWire.Canonical(new { scope = "模拟采购条款" });
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_rfq_v1.source_versions VALUES
+                  ({h.Tenant},{legal},{site},{fxOriginal.Kind},{fxOriginal.Key},{fxOriginal.Version},1,{body},'FX','REAL'),
+                  ({h.Tenant},{legal},{site},{termsSource.Kind},{termsSource.Key},{termsSource.Version},1,{adapter},'TERMS','REAL'),
+                  ({h.Tenant},{legal},{site},{policy.Owner},{policy.Id},{policy.Version},1,{policyBody},'EVIDENCE','REAL');
+                INSERT INTO cp6_rfq_v1.source_readers VALUES
+                  ({h.Tenant},{legal},{site},{fxOriginal.Kind},{fxOriginal.Key},{h.User},{until}),
+                  ({h.Tenant},{legal},{site},{termsSource.Kind},{termsSource.Key},{h.User},{until}),
+                  ({h.Tenant},{legal},{site},{policy.Owner},{policy.Id},{h.User},{until});
+                """);
+            var engine = new FxPublicationOwnerV1(h.Db, null!, new ManufacturingFinanceScopeV1(h.Db, ScopeEnvironment.ToString("D")));
+            var rfqRoute = new FxConsumerRouteV1("Main.Pur.Rfq", "pur/rfq/v1/decisions/apply", "TRANSACTION_FREEZE");
+            var poRoute = new FxConsumerRouteV1(PurchaseOrderCommercialOwner.JournalOwner, "pur/po/v1/create-order", "TRANSACTION_FREEZE");
+            var rfqUse = await BindFx(rfqRoute);
+            var fxBody = new RfqFxBody(rfqUse.Command, selection, group, rfqUse.UseRef, exact, rfqUse.Rate, rfqUse.AmountUsage);
+            var fxBytes = RfqCommercialWire.Canonical(new RfqContent<RfqFxBody>(fxBody, [fxOriginal]));
+            var poUse = await BindFx(poRoute);
+            var rate = decimal.Parse(poUse.Rate, System.Globalization.CultureInfo.InvariantCulture);
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_rfq_v1.records (tenant_id,id,rfq_id,kind,family,revision,token,creator,raw_body,content)
+                VALUES ({h.Tenant},{rfqUse.ResultId},{rfq},'FX_REFERENCE',{rfqUse.ResultId},1,{tokens},{h.User},{fxBytes},{fxBytes});
+                INSERT INTO cp6_rfq_v1.links VALUES ({h.Tenant},{rfq},{group},{rfqUse.ResultId});
+                INSERT INTO cp6_po_v1.rates VALUES
+                  ({h.Tenant},{order},{revision},{selection},{PurchaseOrderCommercialOwner.Canonical(exact)},
+                    {rate},{poUse.Command},{poUse.ResultId},{PurchaseOrderCommercialOwner.Canonical(poUse.UseRef)});
+                """);
+
+            async Task<FxPublicationOwnerV1.PendingUse> BindFx(FxConsumerRouteV1 route)
+            {
+                await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO cp6_fin_fx_v1.consumer_registrations
+                    SELECT tenant_id,ledger_id,{Guid.NewGuid()},{route.Route},{site},policy_id,purpose,revision,true
+                    FROM cp6_fin_fx_v1.consumer_registrations WHERE tenant_id={h.Tenant} AND route_key={rfqRoute.Route} AND subject_key='BPA'
+                    """);
+                var command = Guid.NewGuid();
+                var start = await engine.BeginUse(new(context, selection, command, Guid.NewGuid()), route, h.User, site,
+                    currency, finance.Rate!.BusinessDate, RfqCommercialWire.Canonical(new { order, group, selection }), default);
+                var pending = start.Pending!;
+                Assert.NotNull(pending);
+                await engine.BindUse(pending, new(pending.ResultId, poNo, "1"), default);
+                return pending;
+            }
+        }
         await tx.CommitAsync();
         return new(order, revision, line, schedule, portion, site, legal, supplier, digest, until, statement);
     }

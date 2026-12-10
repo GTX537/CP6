@@ -1,4 +1,7 @@
 using System.Globalization;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wms;
 using static CP6.Core.Services.Pur.GoodsReceiptStoreV1;
 using static CP6.Core.Services.Pur.GoodsReceiptWireV1;
@@ -205,5 +208,45 @@ public sealed partial class GoodsReceiptProviderV1
         await po.HoldReceiptOrder(receipt.PoId, store, ct);
         await store.HoldArrival(receipt.ArrivalId, ct);
         await store.HoldReceipt(receipt.Id, ct);
+    }
+
+    internal sealed record ReceiptAdmission(GoodsReceiptProviderV1 Provider, ScopeAuthorizationFenceV1 Fence,
+        ScopeAuthorizationLeaseV1 Lease, OperationsAccessV1 Reader, Guid Receipt, Guid Arrival, PurchaseReceiptOrderLocksV1 Order)
+    {
+        internal Guid Actor => Reader.ActorId;
+        internal bool FinalRegistered { get; set; }
+    }
+
+    // 调用方持有 Scope。采购先持前序根，调用方随后可以按全序持 Stock 和 IN，最后再做原件披露。
+    internal async Task<ReceiptAdmission> HoldReceiptForAdmissionAsync(OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
+        ScopeAuthorizationLeaseV1 lease, Guid receiptId, CancellationToken ct)
+    {
+        if (!reader.OwnsContext(db) || !fence.Owns(db)) throw BpUseScopeGate.Unproven();
+        await fence.ValidateAsync(lease, ct);
+        try
+        {
+            var row = await store.Receipt(receiptId, await store.Capture(ct), ct) ?? throw Hidden();
+            var original = Read<GoodsReceiptFrozenV1>(row.Body);
+            if (original.Environment != lease.Snapshot.EnvironmentId || original.Id != receiptId || original.IntentHash != row.Digest)
+                throw Hidden();
+            var order = await po.HoldReceiptOrderForAdmissionAsync(original.PoId, reader.ActorId, store, ct);
+            await store.HoldArrival(original.ArrivalId, ct);
+            await store.HoldReceipt(original.Id, ct);
+            var held = new ReceiptAdmission(this, fence, lease, reader, original.Id, original.ArrivalId, order);
+            await store.Hold(AdmissionAddress(held), () => Task.CompletedTask, ct);
+            return held;
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
+    }
+
+    private static string AdmissionAddress(ReceiptAdmission held) => $"receipt-admission/{held.Receipt:D}/{held.Actor:D}";
+
+    private async Task RequireReceiptAdmission(ReceiptAdmission held, Guid actor, CancellationToken ct)
+    {
+        held.Fence.RequireTransaction();
+        if (!ReferenceEquals(held.Provider, this) || held.Lease.Transaction != db.Database.CurrentTransaction?.TransactionId ||
+            held.Lease.Snapshot.TenantId != db.CurrentTenantId || actor != held.Actor) throw BpUseScopeGate.Unproven();
+        // 锁登记随保存点回滚。读取阶段不得逆序补取任何已丢失的采购锁。
+        await store.Hold(AdmissionAddress(held), () => throw BpUseScopeGate.LockUnproven(), ct);
     }
 }

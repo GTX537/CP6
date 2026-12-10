@@ -269,4 +269,133 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
             """).SingleOrDefaultAsync(ct);
         return receipt != Guid.Empty && await ReadGrant(context, access, receipt, ct) != null;
     }
+
+    private sealed record PostedGrant(GoodsReceiptFrozenV1 Receipt, StoredGrant Grant, ReturnStockResponseV1 Stock);
+
+    // 只提供现有 Stock 门所需的原计划地址。调用方持 Stock／IN 后用 ReadSourceForAdmission 完成披露与实收核对。
+    internal async Task<StockPostingSourceCutV1?> LocateStockForAdmissionAsync(ReceiptAdmission held, OperationsAccessV1 reader,
+        ReturnStockPlanRefV1 intent, CancellationToken ct)
+    {
+        if (!reader.OwnsContext(db) || intent.Id != held.Receipt) return null;
+        try
+        {
+            await RequireReceiptAdmission(held, reader.ActorId, ct);
+            await RequireAction(reader.ActorId, "query", ct);
+            var cut = await store.Capture(ct);
+            var row = await store.Receipt(held.Receipt, cut, ct) ?? throw Hidden();
+            var receipt = Read<GoodsReceiptFrozenV1>(row.Body);
+            var original = (await store.Facts(receipt.Id, cut, ct)).SingleOrDefault(f => f.Kind == "GRANT") ?? throw Hidden();
+            var grant = Read<StoredGrant>(original.Body);
+            if (grant.StockPlan != intent) return null;
+            return StockPostingProviderV1.Validate(db, reader, this, intent, StockAuthority(receipt, grant, reader));
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return null; }
+    }
+
+    private async Task<PostedGrant> ReadPostedGrantForAdmission(ReceiptAdmission held, Guid actor,
+        Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+    {
+        await RequireReceiptAdmission(held, actor, ct);
+        await RequireAction(actor, "query", ct);
+        var cut = await store.Capture(ct);
+        var row = await store.Receipt(held.Receipt, cut, ct) ?? throw Hidden();
+        var receipt = Read<GoodsReceiptFrozenV1>(row.Body);
+        var arrivalRow = await store.Arrival(held.Arrival, cut, ct) ?? throw Hidden();
+        var arrival = Read<GoodsReceiptArrivalV1>(arrivalRow.Body);
+        if (receipt.Id != held.Receipt || receipt.IntentHash != row.Digest || receipt.ArrivalId != arrival.Id ||
+            receipt.PoId != held.Order.Order || arrival.PoId != receipt.PoId || arrivalRow.Digest != Hash(arrival) ||
+            receipt.Environment != held.Lease.Snapshot.EnvironmentId || receipt.Environment != await store.Environment(ct)) throw Hidden();
+        await po.RequireReceiptDisclosureForAdmissionAsync(held.Order, actor, atCommit, ct);
+        var evidence = professional as IGoodsReceiptAdmissionProfessionalSourceV1 ?? throw Hidden();
+        if (!await evidence.CanReadArrivalForAdmissionAsync(db, actor, arrival.Evidence, ct)) throw Hidden();
+
+        var facts = await store.Facts(receipt.Id, cut, ct);
+        var original = facts.SingleOrDefault(f => f.Kind == "GRANT") ?? throw Hidden();
+        var grant = Read<StoredGrant>(original.Body);
+        if (!await evidence.CanReadReceiptEvidenceForAdmissionAsync(db, actor, grant.ProfessionalEvidence, ct)) throw Hidden();
+        var received = facts.SingleOrDefault(f => f.Kind == "RECEIVED") ?? throw Hidden();
+        if (facts.Any(f => f.Kind == "VOID")) throw Hidden();
+        var stock = Read<ReturnStockResponseV1>(received.Body);
+        if (stock is not { Status: "SUCCEEDED", CommitKnowledge: "COMMITTED", Simulation: false, Result.Roots: { } roots } ||
+            stock.OperationId == Guid.Empty || stock.Locator.Producer != Producer ||
+            stock.Locator.ExecutionKey != grant.Manifest.Parent.ExecutionKey ||
+            grant.StockPlan.Id != receipt.Id || grant.StockPlan.Digest != RmaFormalStoreV1.Digest(grant.Posting) ||
+            grant.Reference != Original(grant.Permit, "1", new { receipt.Id, receipt.IntentHash, Evidence = grant.ProfessionalEvidence, Release = grant.PoRelease }) ||
+            roots.Length != receipt.Parts.Length || grant.Manifest.Parts.Length != roots.Length ||
+            !receipt.Parts.Select(p => p.Id).ToHashSet().SetEquals(roots.Select(r => Guid.TryParse(r.LineKey, out var id) ? id : Guid.Empty)) ||
+            roots.Any(r => r.RootId == Guid.Empty || !Guid.TryParse(r.LineKey, out var part) ||
+                !grant.Manifest.Parts.Any(p => Guid.TryParse(p.ClientLineKey, out var originalPart) && originalPart == part &&
+                    Quantity(p.BaseQuantity) == Quantity(r.Quantity))))
+            throw Hidden();
+        return new(receipt, grant, stock);
+    }
+
+    private async Task<PostedGrant?> ReadPostedGrantForAdmission(ReceiptAdmission held, OperationsAccessV1 reader, CancellationToken ct,
+        Func<PostedGrant, bool> matches)
+    {
+        if (!reader.OwnsContext(db)) return null;
+        try
+        {
+            var checks = new List<Func<CancellationToken, Task>>();
+            var entry = await ReadPostedGrantForAdmission(held, reader.ActorId, checks.Add, ct);
+            if (!matches(entry)) return null;
+            // IN 和 Stock 的提交回调会再次调用采购来源。一次登记到原调用者，复查时不得修改其回调集合。
+            if (held.FinalRegistered) return entry;
+            held.Reader.AtCommit(async token =>
+            {
+                await held.Fence.ValidateAsync(held.Lease, token);
+                var final = await ReadPostedGrantForAdmission(held, held.Actor, _ => { }, token);
+                if (Hash(final) != Hash(entry)) throw Hidden();
+                foreach (var check in checks) await check(token);
+            });
+            held.FinalRegistered = true;
+            return entry;
+        }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return null; }
+    }
+
+    // 只供已安排锁序的原结果读取；正常准备和过账依旧采用已注册的采购写参加者。
+    internal IInboundReceiptSourceV1 ReadSourceForAdmission(ReceiptAdmission held) => new ReceiptAdmissionSource(this, held);
+
+    private sealed class ReceiptAdmissionSource(GoodsReceiptProviderV1 owner, ReceiptAdmission held) : IInboundReceiptSourceV1
+    {
+        public string Producer => GoodsReceiptWireV1.Producer;
+        public string SourceKind => "PURCHASE";
+
+        public async Task<bool> CanReadRequestAsync(CP6Context context, OperationsAccessV1 access, InboundRequestRowV1 request,
+            CancellationToken ct) => await ReadCommittedGrantAsync(context, access, request, ct) != null;
+
+        public async Task<InboundGrantV1?> ReadCommittedGrantAsync(CP6Context context, OperationsAccessV1 access, InboundRequestRowV1 request,
+            CancellationToken ct)
+        {
+            if (!ReferenceEquals(context, owner.db) || request.GrOperationId != held.Receipt ||
+                await owner.ReadPostedGrantForAdmission(held, access, ct, MatchesRequest) is not { } entry)
+                return null;
+            return new(RequestRef(request), entry.Grant.Reference, entry.Receipt.IntentHash, entry.Grant.Ranges,
+                owner.StockAuthority(entry.Receipt, entry.Grant, access));
+
+            bool MatchesRequest(PostedGrant candidate) => request.RequestKey == candidate.Grant.Permit &&
+                request.EnvironmentId == candidate.Receipt.Environment && request.SourceKind == SourceKind &&
+                request.Input.AsSpan().SequenceEqual(Envelope(candidate.Receipt, candidate.Grant));
+        }
+
+        public async Task<StockPostingAuthorityV1?> ReadPlanAsync(CP6Context context, OperationsAccessV1 access, ReturnStockPlanRefV1 intent,
+            CancellationToken ct) => ReferenceEquals(context, owner.db) && intent.Id == held.Receipt &&
+                await owner.ReadPostedGrantForAdmission(held, access, ct, candidate => candidate.Grant.StockPlan == intent) is { } entry
+                ? owner.StockAuthority(entry.Receipt, entry.Grant, access) : null;
+
+        public async Task<bool> CanReadOriginalAsync(CP6Context context, OperationsAccessV1 access, StockPostingOriginalV1 original,
+            CancellationToken ct) => ReferenceEquals(context, owner.db) && original.Owner == StockPlanContractV1.Owner &&
+                await owner.ReadPostedGrantForAdmission(held, access, ct, candidate => original.Id == candidate.Stock.OperationId &&
+                    original.Digest == RmaFormalStoreV1.Digest(candidate.Stock)) != null;
+
+        public Task<StockPostingAuthorityV1?> HoldCurrentAsync(CP6Context context, OperationsAccessV1 access, ReturnStockPlanRefV1 intent,
+            CancellationToken ct) => throw BpUseScopeGate.Unproven();
+
+        public Task<FulfilmentRefV1?> HoldBeforeGrantClosureAsync(CP6Context context, OperationsAccessV1 access, InboundRequestRowV1 request,
+            Guid closeKey, CancellationToken ct) => throw BpUseScopeGate.Unproven();
+
+        public Task RequireFinalAsync(CP6Context context, OperationsAccessV1 access, StockPostingAuthorityV1 admitted, ReturnStockResponseV1 result,
+            CancellationToken ct) => throw BpUseScopeGate.Unproven();
+    }
 }
