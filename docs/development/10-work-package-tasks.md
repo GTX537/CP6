@@ -5,16 +5,16 @@
 | 工作包 | 任务数 | 主体目标数 | 任务卡 |
 |---|---:|---:|---|
 | WP01 现有实现与设计对照 | 2 | 0 | [查看卡片](../../docs/development/task-plans/WP01.md) |
-| WP02 公共平台与系统基础 | 52 | 20 | [查看卡片](../../docs/development/task-plans/WP02.md) |
+| WP02 公共平台与系统基础 | 53 | 20 | [查看卡片](../../docs/development/task-plans/WP02.md) |
 | WP03 CRM客户经营 | 33 | 7 | [查看卡片](../../docs/development/task-plans/WP03.md) |
 | WP04 商业交易与订单 | 39 | 8 | [查看卡片](../../docs/development/task-plans/WP04.md) |
 | WP05 工程与产品生命周期 | 44 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
-| WP07 采购执行 | 15 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
+| WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
 | WP08 制造执行 | 18 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 12 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
-| WP10 仓储与物流 | 52 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
-| WP11 财务核算与结算 | 66 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
+| WP10 仓储与物流 | 53 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
+| WP11 财务核算与结算 | 67 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
 | WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
 | WP14 全链集成与交付验证 | 10 | 0 | [查看卡片](../../docs/development/task-plans/WP14.md) |
@@ -62,7 +62,7 @@
 | PUR-PR-01 | WP07-01, WP07-02 |
 | PUR-RFQ-01 | WP07-03 |
 | PUR-PO-01 | WP07-04, WP07-05 |
-| PUR-GR-01 | WP07-06, WP07-07 |
+| PUR-GR-01 | WP07-06, WP07-07, WP07-16 |
 | PUR-MATCH-01 | WP07-08, WP07-09, WP07-14 |
 | PUR-RETURN-01 | WP07-10, WP07-11 |
 | MES-RES-01 | WP08-01, WP08-02, WP08-16 |
@@ -76,7 +76,7 @@
 | QA-IPQC-01 | WP09-05, WP09-06 |
 | QA-NCR-01 | WP09-07, WP09-08, WP09-09, WP09-10, WP09-12 |
 | WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51 |
-| WMS-STOCK-01 | WP10-02, WP10-03, WP10-04, WP10-05, WP10-46, WP10-47 |
+| WMS-STOCK-01 | WP10-02, WP10-03, WP10-04, WP10-05, WP10-46, WP10-47, WP10-53 |
 | WMS-TRANSFER-01 | WP10-10, WP10-11 |
 | WMS-RSV-01 | WP10-07, WP10-08 |
 | WMS-IN-01 | WP10-13, WP10-14, WP10-15 |
@@ -96,7 +96,7 @@
 | FIN-AP-01 | WP11-18, WP11-19, WP11-20, WP11-21, WP11-22, WP11-23, WP11-24, WP11-25, WP11-64, WP11-66 |
 | FIN-AR-01 | WP11-26, WP11-27, WP11-28, WP11-29, WP11-30, WP11-31, WP11-32, WP11-33, WP11-34, WP11-62, WP11-64 |
 | FIN-INV-01 | WP11-35, WP11-36, WP11-37, WP11-38, WP11-43, WP11-44, WP11-45, WP11-63 |
-| FIN-FX-01 | WP11-09, WP11-10, WP11-46, WP11-47, WP11-64 |
+| FIN-FX-01 | WP11-09, WP11-10, WP11-46, WP11-47, WP11-64, WP11-67 |
 | OA-DEF-01 | WP12-01, WP12-02 |
 | OA-FORM-01 | WP12-03, WP12-04, WP12-05 |
 | OA-TASK-01 | WP12-08, WP12-09, WP12-10, WP12-11, WP12-20, WP12-20b |
@@ -111,7 +111,7 @@
 | SYS-JOB-01 | WP02-21, WP02-21b |
 | SYS-TENANT-01 | WP02-02, WP02-04 |
 | SYS-IAM-01 | WP02-03, WP02-06, WP02-10 |
-| INT-ID-01 | WP02-05, WP02-06, WP02-05b |
+| INT-ID-01 | WP02-05, WP02-06, WP02-05b, WP02-33 |
 | INT-OPS-01 | WP02-23, WP02-24 |
 | PLT-CTX-01 | WP02-01, WP02-02 |
 | PLT-HTTP-01 | WP02-11, WP02-29 |

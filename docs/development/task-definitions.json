@@ -2315,6 +2315,82 @@
       }
     },
     {
+      "id": "WP02-33",
+      "package_id": "WP02",
+      "title": "批准历史 CRM 身份原来源并完成首次 Bootstrap",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "INT-ID-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-05b"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "优先处理 Main 中有历史 CRM 身份快照、无 Bootstrap 行且无来源登记的租户。通过经批准的专用路径接纳同一历史来源并完成首次 Bootstrap；保持 TenantId、原事件字节、摘要、原版本、存储位置及既有会话处置语义。",
+        "沿用 IdentitySourceControllerV1.cs:13-38 的原生平台管理员会话和 IdentitySourcePublicationV1.cs:265-285 的当前管理员／会话复核。批准引用及输入形状见 CP6.Core/Services/CrmIdentity/IdentitySourcePublicationV1.cs:246-260，批准时间窗、精确前驱与批准人身份见 CP6.Core/Services/CrmIdentity/IdentitySourcePublicationV1.cs:168-189，原键原回执见 CP6.Core/Services/CrmIdentity/IdentitySourcePublicationV1.cs:91-99、CP6.Core/Services/CrmIdentity/IdentitySourcePublicationV1.cs:219-228。现有 PublishAsync 要求已完成 Bootstrap 且拒绝同来源发布，现有批准方式可复用，不能把这条发布误当现成的首次准入。",
+        "当前主线未证历史租户未登记时从可信原件恢复其原 tenant／slug／issuer／region／client 映射的完备证据。启动配置、unregistered 候选 hash 和非空 OwnerApprovalRef 单独均不能证明原来源。以 Main 已有原快照及原合同证据核同一来源，缺任一身份维度证据就保持未证并报告。",
+        "保留 WP02-05b 的 EnrollFreshAsync 与 RequireCurrentAsync，保持原未知／历史租户自动拒绝，新租户原首次自动登记和旧封闭请求合同不变。保留 Incomplete_legacy_bootstrap_cannot_enroll_existing_identity_facts_from_startup_configuration（CP6.Tests/CrmIdentitySourceMigrationPostgreSqlTests.cs:38-55），另加批准成功、授权正反与恢复用例。",
+        "在现有身份门与 Bootstrap 并发合同下完成一次性接纳。原键恢复、部分失败及重复审批不得留下可读的伪 Ready 或放通旧／其他源，完成后由原 C02 目录读口返回完整原目录。"
+      ],
+      "outputs": [
+        "受当前平台管理员批准的历史原来源接纳与首次 Bootstrap 路径，历史原件完整性、正反及并发恢复证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/CrmIdentity/IdentityBootstrapService.cs",
+        "CP6.Core/Services/CrmIdentity/IdentitySourceBindingV1.cs",
+        "CP6.Core/Services/CrmIdentity/IdentitySourcePublicationV1.cs",
+        "CP6.Core/Services/CrmIdentity/IdentitySnapshotWriter.cs",
+        "CP6.WebApi/Controllers/Platform/IdentitySourceControllerV1.cs"
+      ],
+      "new_paths": [
+        "CP6.Tests/CrmIdentityLegacyEnrollmentPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "实际旧快照从未登记 Bootstrap 或已缺标记的隔离 PostgreSQL 租户，经当前平台管理员按原键批准可信原来源后首次完成 Bootstrap；旧快照原字节和哈希保持，目录完整，重复批准／同键请求得到同一结果。",
+        "验证真正全新租户原 Bootstrap 可以照旧自动登记，原已登记租户和来源后继发布用例照绿。按 B1／B2 重放相同旧请求，旧 DTO 额外字段的状态和正文相同。"
+      ],
+      "acceptance_negative": [
+        "原测试的启动配置认领历史快照仍抛 C02_SOURCE_ENROLLMENT_REQUIRED，零来源登记。错源、错租户、不可证明的来源、过期或撤权批准、同键异体均拒绝，零伪 Ready、零换源。",
+        "并发批准或 Bootstrap、故意回滚、提交结果未知分别核原键，未完成状态不返回已就绪目录，不以新键认领。"
+      ],
+      "exclusive_resources": [
+        "Main:identity-projection",
+        "file:Main:CP6.Core/Services/CrmIdentity/IdentityBootstrapService.cs",
+        "file:Main:CP6.Core/Services/CrmIdentity/IdentitySourceBindingV1.cs",
+        "file:Main:CP6.Core/Services/CrmIdentity/IdentitySourcePublicationV1.cs",
+        "file:Main:CP6.Core/Services/CrmIdentity/IdentitySnapshotWriter.cs",
+        "file:Main:CP6.WebApi/Controllers/Platform/IdentitySourceControllerV1.cs",
+        "file:Main:CP6.Tests/CrmIdentityLegacyEnrollmentPostgreSqlTests.cs"
+      ],
+      "notes": "（原称 WP02-05c）来源父卡 WP02-05b（原草案按扁平拆分归原父 WP02-05）；父卡 DONE 后新增的补充卡，非父卡余项；依据 docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md。用户已批准 Main 优先。按 WP02-05b 的扁平拆分先例归 INT-ID-01 的原父 WP02-05，作为 WP02-05b 的同级补卡。依赖 WP02-05b 表达实际缺口和采用来源，保留 AC-ID01-01/04/05/06、AC-ID05-01/02/03 和 AC-TN04-04 适用 Main 边界。无 WP09-03 依赖。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "已交付的身份来源批准、登记及原回执合同",
+          "task_ids": [
+            "WP02-05b"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用审批权限与原件防混淆，验证旧启动路径保持原拒绝。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/design-handbook/modules/INT-ID-01.md",
+        "docs/development/evidence/WP02-05b/DELIVERY.md",
+        "docs/development/assessments/20261011/catalogs/foundation.json"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "59599da3aba89972b65040fb7a6d9e4b34a68d1d",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP02-33/replies/20261210T060000Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/440"
+      }
+    },
+    {
       "id": "WP03-01",
       "package_id": "WP03",
       "title": "公开表单Bundle与配置生效",
@@ -14528,6 +14604,107 @@
       ]
     },
     {
+      "id": "WP07-16",
+      "package_id": "WP07",
+      "title": "采购取锁探针及 PO／RFQ／PR／Arrival／GR 的 RC 准入",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "PUR-GR-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP07-06",
+        "WP11-67"
+      ],
+      "external_prerequisites": [
+        "以已交付 WP10-14 的主线原件与入口作探针基线。购方余卡不得反向依赖含其父卡 WP07-06 的 WP10-14，以免拆分展开形成循环。"
+      ],
+      "scope": [
+        "先以主线真实 PostgreSQL 入口和相同物理地址探针核验采购根与入库 Precollect 的反序，覆盖共同 IAM 前缀、提前 FX 披露和提交前回调。采购以公开 PreparePurchaseAsync 与 PostPurchaseAsync 的实际写阶段取证。准备先在首个事务登记或复用原调用，提交后才由第二事务执行准备。通用 SealWithinOwnerAsync 仅作静态对照。证实实际入口可成环才调整采购侧排序，证伪时收窄到纯追加准入入口。",
+        "追加 PO、RFQ、PR、Arrival、GR 原采购准入读端口，覆盖 HoldQualityLeaf、ReadPoGroup、RfqLeaf 的 RC 拒绝以及 IN／Stock 原计划、原结果和 QAP 的采购来源回调。按全序持各 Owner 已有锁、锁后披露与读已提交原件。",
+        "覆盖 RFQ 组／状态／覆盖、PR 观察和授权采购包两支、PO 和 RFQ 的 FX 历史读、原许可与 VOID。采用 WP11-67 提供的专用 FX 入口，保留 ReceiptBudget、原 Serializable 调用及所有旧断言。"
+      ],
+      "outputs": [
+        "原入口顺序及阻塞边证据，采购 RC 参加者，实现范围依据探针结论，以及与 GR／IN／Stock／QAP 交界的验收记录。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.Quality.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs",
+        "CP6.Core/Services/Pur/GoodsReceiptStoreV1.cs",
+        "CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Receipt.cs",
+        "CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs",
+        "CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Authorized.cs",
+        "CP6.Core/Services/Pur/RfqRevisionOwner.Handoff.cs",
+        "CP6.Core/Services/Pur/RfqRevisionOwner.Store.cs",
+        "CP6.Core/Services/Pur/PurchaseRequestSourceOwner.Queries.cs"
+      ],
+      "new_paths": [
+        "CP6.Tests/Erp/PurchaseReceiptAdmissionPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "两个真实入口能到达同资源时记录锁模式、阻塞方向与事务完成，证明调整覆盖实际成环路径。若无法同时到达，证明共同前缀先串行化或物理地址不重叠，并保持旧写者原顺序。",
+        "准确 POSTED GR 叶，包括 RFQ、PR、授权采购包、外币原绑定和原选择，RC 结果与旧 Serializable 逐值一致。并发 VOID、覆盖更新和当前披露改动锁后不改变判定。同事务同根一次，回滚保存点后重取丢失的锁，旧入口与现有调用方用例照绿。"
+      ],
+      "acceptance_negative": [
+        "非已提交、未实收、废弃、错误 part、跨租户或失权不能准入，子键缺失与撤权同体。历史来源不得被当前预算或 PROTECTED 资格替换，保持数量、原摘要与范围。",
+        "没有实际成环证据不整改写者，无法证明纯追加锁覆盖时不得跳过权限或使用跨 Owner 快照。不得更改其他 Owner 的表结构或旧隔离校验。"
+      ],
+      "exclusive_resources": [
+        "Main:PUR-GR-01",
+        "Main:goods-receipt",
+        "Main:purchase-order",
+        "Main:purchase-request",
+        "Main:inventory-source-adapters",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Quality.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptStoreV1.cs",
+        "file:Main:CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Receipt.cs",
+        "file:Main:CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.cs",
+        "file:Main:CP6.Core/Services/Pur/PurchaseOrderCommercialOwner.Authorized.cs",
+        "file:Main:CP6.Core/Services/Pur/RfqRevisionOwner.Handoff.cs",
+        "file:Main:CP6.Core/Services/Pur/RfqRevisionOwner.Store.cs",
+        "file:Main:CP6.Core/Services/Pur/PurchaseRequestSourceOwner.Queries.cs",
+        "file:Main:CP6.Tests/Erp/PurchaseReceiptAdmissionPostgreSqlTests.cs"
+      ],
+      "notes": "（原称 WP07-06b）来源父卡 WP07-06；父卡 DONE 后新增的补充卡，非父卡余项；依据 docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md。WP07-06 已交付的 GR原件及 IN 合同继续有效。WP11-67 是采购外币历史完整读取的提供者，先交付后采用。相关旧入口和串行化合同保持。WP09-03 接真实 IQC 正常入口与全套原 AC。 草案前置条件中购方拆分余卡导致依赖环的论证仅适用于旧拆分方案，不适用于本独立补充卡；沿用已交付 WP10-14 作为探针基线，本卡依赖仍为 WP07-06、WP11-67。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "已交付实际采购收货来源、Leaf 和 IN／Stock 执行路径",
+          "task_ids": [
+            "WP07-06"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "用准确主线路径复验，先确认是否有可同时到达的互斥等待。"
+        },
+        {
+          "requirement": "财务 FX 历史原件 RC 参加",
+          "task_ids": [
+            "WP11-67"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用三种原用途验证，完整 RFQ／PO 外币回调走真实 FX。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/design-handbook/modules/PUR-GR-01.md",
+        "docs/development/evidence/WP07-06/DELIVERY.md",
+        "docs/development/evidence/WP10-14/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "59599da3aba89972b65040fb7a6d9e4b34a68d1d",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP07-16/replies/20261210T060000Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/440"
+      }
+    },
+    {
       "id": "WP08-01",
       "package_id": "WP08",
       "title": "设备工作中心版本、归属与当前资源门",
@@ -16328,7 +16505,9 @@
         "WP02-14",
         "WP07-06",
         "WP09-02",
-        "WP10-14"
+        "WP10-14",
+        "WP11-67",
+        "WP07-16"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -16364,7 +16543,7 @@
         "file:Main:cp6.web/src/views/wms/QcInspectionView.vue",
         "file:Main:CP6.Tests/WmsPhase5ServiceTests.cs"
       ],
-      "notes": "仅本任务边界交付；类型/计算/提供者合同通过不等真实消费者已采用，原目标须全部责任任务及完整原验收通过。 后续数据库只面向PostgreSQL；依S02-00落存储/锁/隔离，不移植SQL Server锁提示，不删除TenantId；既有来源、摘要、历史和Owner身份保留。 新效果涉及的serialization failure/死锁重试使用原意图键并核未知commit；共用文件/注册与迁移按exclusive_resources串行集成。",
+      "notes": "仅本任务边界交付；类型/计算/提供者合同通过不等真实消费者已采用，原目标须全部责任任务及完整原验收通过。 后续数据库只面向PostgreSQL；依S02-00落存储/锁/隔离，不移植SQL Server锁提示，不删除TenantId；既有来源、摘要、历史和Owner身份保留。 新效果涉及的serialization failure/死锁重试使用原意图键并核未知commit；共用文件/注册与迁移按exclusive_resources串行集成。 依据 docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md，追加 WP11-67、WP07-16 前置，保留原范围和全部 IQC 验收，WP10-53 不是前置。",
       "prerequisite_bindings": [
         {
           "requirement": "所属仓库的可信租户、当前授权、同事务原结果及审计基础",
@@ -21479,6 +21658,72 @@
         "docs/design-handbook/remediation/assets/finance-recovery/owner-adoption.json",
         "docs/development/assessments/20261011/catalogs/operations.json"
       ]
+    },
+    {
+      "id": "WP10-53",
+      "package_id": "WP10",
+      "title": "库存与运营入库取锁顺序探针（原称 C3）",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP10-03",
+        "WP10-14"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "仅用探针调查 StockPostingSourceLedgerV1／StockProfileExecutorV1 与 OperationsOwnerV1 的 Receipt／Inbound 表门和 InboundReceiptProtocolV1 本地源／请求根的顺序。沿公开 PreparePurchaseAsync、PostPurchaseAsync 和可定位的库存优先入口比较相同物理锁地址，以实际写阶段判定。准备先在首个事务登记或复用原调用，提交后才进入第二事务；通用 SealWithinOwnerAsync 仅作静态对照。",
+        "区分权限共同前缀、运营关系门、库存 Canonical／叶和入库 source／request。完工入库和生产倒冲只作为运营对照，按实际执行路径确认工单交界是否争同地址。",
+        "只交付隔离 PostgreSQL 探针与结论，不改动产品。确认冲突时给出起环真实调用链、最先反向请求及责任 Owner 的整改卡建议。"
+      ],
+      "outputs": [
+        "库存与运营双连接取锁探针、锁地址与顺序表、阻塞证据，以及证实／证伪或未证结论。"
+      ],
+      "code_paths": [],
+      "new_paths": [
+        "CP6.Tests/Erp/StockOperationsLockOrderPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "用真实入口及明确标记的模拟原件重现同根竞争，记录 pg_locks、pg_blocking_pids、锁阶段、地址、模式、共同前缀和最终状态。给出可复验的等待环或证明不环的依据。",
+        "不同业务根对照，区分表锁共享与业务根共享。若环成立给出准确责任建议及是否影响 IQC 的路径，不将待改视为已改。"
+      ],
+      "acceptance_negative": [
+        "禁止去掉真实的 Scope／IAM 或运营表门来制造产品死锁证据，禁止以超时或重复运行未出现死锁作为唯一结论。",
+        "不修改产品、迁移、旧入口及旧测试；专业适配器未运行的链路保留未证。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "Main:inbound-owner",
+        "file:Main:CP6.Tests/Erp/StockOperationsLockOrderPostgreSqlTests.cs"
+      ],
+      "notes": "（原称 C3）来源父卡 WP10-03／WP10-14；父卡 DONE 后新增的补充卡，非父卡余项；依据 docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md。用户批准为 S 级工作量，制度无 S 档，按 M 上限登记。继承 WP10-03 的 WMS-STOCK-01 目标，采用 WP10-03 与 WP10-14 已有实现作证据，不成为 WP10-03 的拆分余卡。暂无 IQC 前置边，发现真实 IQC 同一未覆盖物理环才交总控登记。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "库存过账和真实 IN 已交付",
+          "task_ids": [
+            "WP10-03",
+            "WP10-14"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "以主线物理锁、真实调用关系及可识别的同／异根运行证据判定。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/evidence/WP10-14/DELIVERY.md",
+        "docs/development/evidence/WP10-03/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "59599da3aba89972b65040fb7a6d9e4b34a68d1d",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-53/replies/20261210T060000Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/440"
+      }
     },
     {
       "id": "WP11-01",
@@ -26829,6 +27074,74 @@
         "docs/design-handbook/remediation/assets/finance-recovery/owner-adoption.json",
         "docs/development/assessments/20261011/catalogs/commercial-finance.json"
       ]
+    },
+    {
+      "id": "WP11-67",
+      "package_id": "WP11",
+      "title": "财务 FX 历史读取的 ReadCommitted 准入",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "FIN-FX-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP11-10"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "为 ReadBoundInConsumer、ReadRateInConsumer、RequireChosenHistory 各追加专用 RC 准入参加，保持 FxPublicationOwnerV1.Use.cs:119-124 的原 NativeTransaction 校验及旧入口、签发、写者和旧测试。",
+        "同租户同连接，复用 FX 租户 gate 与账套／成员／上下文原行锁。保留当前菜单、history、账套范围、精确版本、原选择与原同 UoW Intent／Use／Result／Binding。锁后读已提交原件，测试先读后写与剩余的锁逆序、过期和撤权。",
+        "提供采购端所需合同和实际消费对照。提供者验收可通过已有 RFQ／PO 原件和隔离的真实 PostgreSQL 调用，正式采购接线归 WP07-16，IQC 完整采用归 WP09-03。"
+      ],
+      "outputs": [
+        "三个追加的 FX 历史准入端口和逐值对照、锁后并发、原读权同体及旧调用回归证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs",
+        "CP6.Core/Services/Fin/FxPublicationStoreV1.cs"
+      ],
+      "new_paths": [
+        "CP6.Tests/Erp/FxHistoryAdmissionPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "固定原 FX 来源和采购原件，新 RC 端口与旧 Serializable 对照，原率、版本、摘要、选择、命令、Use 和 Result 逐值相同，三条分支均覆盖。",
+        "两会话验证先提交后加锁能读已提交事实，持锁期间发布、撤员和上下文切换等待或由最终检查拒绝。共享 FX gate 和相同上下文行锁只取一次，保存点回滚掉的锁按原序重取。旧 FX、PO 和 RFQ 原读取用例照绿。"
+      ],
+      "acceptance_negative": [
+        "本外层事务暂存的 Use／选择、错账套、错租户、错版本、缺子键和失权不形成准入。不可读响应逐字节同体，历史过期选择的原语义保留，当前上下文失效仍拒绝。",
+        "不以最新率替换旧率，不调用会写入修订的 use_gate，不改旧 Serializable 校验、旧回执或其他 Owner 数据。"
+      ],
+      "exclusive_resources": [
+        "Main:fin-fx-owner",
+        "file:Main:CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs",
+        "file:Main:CP6.Core/Services/Fin/FxPublicationStoreV1.cs",
+        "file:Main:CP6.Tests/Erp/FxHistoryAdmissionPostgreSqlTests.cs"
+      ],
+      "notes": "（原称 WP11-10b）来源父卡 WP11-10；父卡 DONE 后新增的补充卡，非父卡余项；依据 docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md。承接 WP11-10 已交付合同后的历史读取补充范围。禁止另开事务、接触真实库或更改旧用途。现有 FX 锁范围若不能证明，按决定记录保留未证项并交总控。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "WP11-10 已交付原汇率与 F09 用途合同",
+          "task_ids": [
+            "WP11-10"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "采用已提交原件和原 Finance 锁，不改旧入口。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/design-handbook/modules/FIN-FX-01.md",
+        "docs/design-handbook/remediation/04-finance-correction-contracts.md",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "59599da3aba89972b65040fb7a6d9e4b34a68d1d",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP11-67/replies/20261210T060000Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/440"
+      }
     },
     {
       "id": "WP12-01",
