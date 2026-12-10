@@ -1,6 +1,0 @@
-[Unit]
-Description=备份 CP6 总控资料
-
-[Service]
-Type=oneshot
-ExecStart=%h/CP6/tools/worktrees/codex/coord-backup.sh

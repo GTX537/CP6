@@ -9,7 +9,7 @@
 
 ## 从分支到交付
 
-1. 写入前用席位工具执行 `status` 和 `start`（Linux 用 `tools/worktrees/manage.sh`，Windows 用 `tools/worktrees/manage.ps1`），中断接续用 `resume`。从所属仓最新已核实的远端主线领取对应固定席位与单任务分支，优先 `codex/<任务编号小写>`。四仓合计最多两个开发席位加一个集成席位，满额排队，跨仓先 `bind`。只在已登记的 Local 项目工作，关闭客户端的自动新建 worktree。具体命令、超额授权和安全回收按[工作区政策](docs/development/worktrees/POLICY.md)和[席位登记](docs/development/worktrees/REGISTRY.md)执行。
+1. 写入前执行 `D:/CP6/tools/worktrees/manage.ps1 status` 和 `start`，中断接续用 `resume`。从所属仓最新已核实的远端主线领取对应固定席位与单任务分支，优先 `codex/<任务编号小写>`。四仓合计最多两个开发席位加一个集成席位，满额排队，跨仓先 `bind`。只在已登记的 Local 项目工作，关闭客户端的自动新建 worktree。具体命令、超额授权和安全回收按[工作区政策](docs/development/worktrees/POLICY.md)和[席位登记](docs/development/worktrees/REGISTRY.md)执行。
 2. 仅改动和暂存本任务文件。主目录有未提交内容时使用安全席位。确有必须在 `main` 操作的技术原因时，事前说明并记录依据。日常实现、文档和修复均走任务分支及受保护 PR。
 3. 新行为用相关自动化覆盖，无法自动化时留下可复现证据。文档改动检查差异和必要引用。权限、租户、库存和财务精度、并发及迁移保留适用专项验证。交付前针对相对最新主线的完整 diff 做一次集中审查，覆盖规格、质量、敏感信息和范围。必需门禁失败先修复。修正后复查受影响部分，输入和环境相同的成功结果注明来源复用。
 4. 提交后、每次推送或创建和更新 PR 前，核实远端基线，检查两侧工作流的事件、过滤、实际变更路径及相关依赖。可运行 `node scripts/check-workflows.mjs`，相同输入的既有审查结论直接复用。普通编译、测试及静态验证在本地执行。普通 Actions 仅保留手动入口，运行或重跑须先说明范围和预计分钟数，取得用户新的明确授权。接手时只取消已确认属于本任务的多余编译或测试。额度、动作与例外详见[本地验证策略](docs/devops/LOCAL-VALIDATION-POLICY.md)。
