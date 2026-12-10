@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP02-33 批准历史 CRM 身份原来源并完成首次 Bootstrap](../development/evidence/WP02-33/DELIVERY.md)（DONE），核对时间 `2026-12-10T06:21:07+00:00`。
+- [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../development/evidence/WP11-67/DELIVERY.md)（DONE），核对时间 `2026-12-10T08:06:32.9405323Z`。
 
 ### 已关闭目标
 

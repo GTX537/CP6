@@ -14,6 +14,39 @@
 
 四事实依据 uow 识别外层暂存写入。原 Series、Workflow、选择与上下文使用 PostgreSQL MVCC 判断可见性，按库存内核的 xmin 纪元方法排除顶层与保存点子事务暂存行。原 NativeTransaction 串行级别校验及原入口代码、签发、旧测试和原回执按 WP11-10 保存。准入事务只读业务原件，使用原 gate 和行锁。
 
+## WP07-16 采购接线合同
+
+以下签名和错误码对应候选 `8320dc000eb0a0ab411488c584cc1c9129ae8550`。调用者拥有可信租户的原生 PostgreSQL `ReadCommitted` 事务，传入同一个 `CP6Context` 和原连接，按决定记录先持身份共同根、Scope 租约及本场景中排在 FX 前的根。在依赖原件写入效果前完成准入。把 `atCommit` 收到的回调登记到调用方原授权最终检查处，在该事务提交之前执行。
+
+```csharp
+Task<string> ReadRateInConsumerForAdmissionAsync(CP6Context consumerDb, Guid context, Guid actor,
+    Guid root, FxExactRef expected, string legal, string mode,
+    Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+
+Task RequireChosenHistoryForAdmissionAsync(CP6Context consumerDb, Guid context, Guid actor,
+    Guid selection, FxExactRef version, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+
+Task<FxPublicationOwnerV1.Used> ReadBoundInConsumerForAdmissionAsync(CP6Context consumerDb, Guid context, Guid actor,
+    FxConsumerRouteV1 consumer, Guid command, Action<Func<CancellationToken, Task>> atCommit, CancellationToken ct)
+```
+
+签名见 `CP6.Core/Services/Fin/FxPublicationOwnerV1.Use.cs:273`、`:287`、`:306`。采购端保留 PO／RFQ 原有字段披露及原结果绑定校验。
+
+| 旧调用点 | 对应读取 |
+| --- | --- |
+| `RfqRevisionOwner.Store.cs:85` 的 FX 来源 | 按 `RfqFxMapping` 的 Series 和原 `FxExactRef` 调用 `ReadRateInConsumerForAdmissionAsync`，取得原精确率文本。 |
+| `RfqRevisionOwner.Store.cs:91–95` 的 TERMS 来源 | 递归确认 FX 来源后，以原选择 ID 和其精确 Rate 引用调用 `RequireChosenHistoryForAdmissionAsync`。已过期的原选择仍可历史读取，当前上下文要有效。 |
+| `RfqRevisionOwner.Store.cs:146–150` 的 FX_REFERENCE | 以既有 `FxRoute` 和原命令调用 `ReadBoundInConsumerForAdmissionAsync`，原 `Result.Id`、`UseRef`、`Rate` 继续与 RFQ 原件逐值对照。 |
+| `PurchaseOrderCommercialOwner.cs:183–194` 的 PO 绑定 | 以其既有 `FxRoute` 和原命令调用 `ReadBoundInConsumerForAdmissionAsync`，继续核对 PO 原结果 ID、完整 Use 引用和 28 位／12 位精度的原率。 |
+
+| 状态与错误码 | 准入语义 |
+| --- | --- |
+| `404 NOT_FOUND_OR_NOT_VISIBLE` | 对象、子键和原件缺失，精确账套／版本不符，外层暂存事实，上下文无效或当前读权撤销。采购沿其原隐藏合同投影。 |
+| `503 ADOPTION_UNPROVEN` | 原生 RC 事务、CP6Context 实例或连接身份前置不成立，或最终复核发现所登记的锁已随保存点回滚。 |
+| `503 FX_HISTORY_UNPROVEN` | 已找到但无法证明的历史证据，例如必需工作流缺项、原 Use／Result 摘要或同体对照失败。 |
+
+状态与错误码见 `FxPublicationOwnerV1.Use.cs:240–249`、`:273–371`、`FxPublicationOwnerV1.cs:130–136`。实物对照由 `FxHistoryAdmissionPostgreSqlTests.cs:26–81` 按实际 RFQ 代码生成原件，分别由旧 Serializable 和新 RC 入口读取。正式 PO／RFQ 接线及跨 Owner 写者反序探针由 WP07-16 完成。
+
 ## 原 AC 与剩余出口
 
 | 依赖边 | 本卡证据和接续 |
@@ -44,3 +77,13 @@ WP11-10 的其他 FIN-FX-01 原 AC 出口沿其 DELIVERY 的依赖表接续。�
 - [A–H 自查](<D:/CP6-test-artifacts/WP11-67/exec-20261210T064705Z/SELFCHECK.md>)
 
 派工登记由 DEV-1／CP6-EXEC 在 2026-12-10T06:49:09Z 领取。候选保存于本地 codex/wp11-67，DEV-1 留给总控复核。WP07-16 的跨 Owner 完整锁序及 WP09-03 的 IQC 采用为待接续出口。部署、真实库迁移和远端采用均待各自授权与验证。
+
+## 独立复核与台账生效条件
+
+[Draft PR #1408](https://github.com/GTX537/CP6/pull/1408) 的候选为 `8320dc000eb0a0ab411488c584cc1c9129ae8550`。总控独立复核结论为 **PASS_WITH_NITS**：四组定向 196／196 通过，失败和跳过均为 0；三条分支逐值、锁序及保存点重取、撤权同体均通过。详见[独立复核回执](<D:/CP6-test-artifacts/WP11-67/coord-verify-20261210T074943Z/RECEIPT.md>)。
+
+唯一 NIT 为 WP07-16 交接缺完整签名和错误码；本提交根据[复核方采购接线合同](<D:/CP6-test-artifacts/WP11-67/coord-verify-20261210T074943Z/WP07-16-CONTRACT.md>)补齐上述小节，待总控复核。卡级 DONE 登记须待 PR #1408 合入受保护的 main，且总控核实远端同时包含产品候选与台账提交后生效；当前远端采用尚未核实。
+
+## 有效时间与预算
+
+以执行方 `dispatch-20261210/launch.ps1` 创建时间 `2026-12-10T06:44:34.1001288Z` 至 `run.done` 所记 `2026-12-10T07:48:32.5707809Z` 计约 3,838 秒；不计总控独立复核及本次台账工作。M 卡 14,400 秒已由 WP12-09 剩余预算划拨，未用约 10,562 秒，低于 21,600 秒强制拆卡线。

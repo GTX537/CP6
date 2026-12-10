@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-09",
+  "as_of": "2026-12-10",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -184623,6 +184623,11 @@
       "at": "2026-12-09T00:31:23+00:00",
       "evidence": "docs/development/evidence/WP08-01/DELIVERY.md",
       "change": "在 #1402 登记 WP08-01 卡级 DONE。独立复核首轮中断、重跑 FAIL，总控裁定 PASS_WITH_NITS；保留原失败及裁定依据。执行有效 12704 秒，L 卡预算 28800 秒，未用缓冲。MES-RES-01 保持 PLANNED，原 AC、必需修订及真实后继采用继续验收。PR 合并并核对远端包含关系后生效。"
+    },
+    {
+      "at": "2026-12-10T08:15:58+00:00",
+      "evidence": "docs/development/evidence/WP11-67/DELIVERY.md",
+      "change": "在 #1408 登记 WP11-67 补充卡级 DONE。执行与独立复核各 196／196；复核 PASS_WITH_NITS，采购接线合同的签名与错误码已补齐，待总控复核。有效时间约 3838 秒，划拨的 M 卡预算 14400 秒。FIN-FX-01 保持 PLANNED，原 AC、修订验收和真实后继采用仍按既有出口接续。PR 合并并核对远端同时包含候选与台账提交后生效。"
     }
   ],
   "implementation_assessment": {
@@ -241037,19 +241042,85 @@
         "file:Main:CP6.Tests/Erp/FxHistoryAdmissionPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-67",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp11-67",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-10T01:49:09.498716-05:00",
+        "baseline_sha": "606e5848472c38b2eaf2b05de20f29f82f8820ca",
+        "entry_evidence": "docs/development/evidence/WP11-67/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-67/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "提供 FX 三条历史读取 ReadCommitted 准入和真实 RFQ 原件对照，保持旧入口；正式采购接线及跨 Owner 反序由 WP07-16 接续，IQC 实际采用与验收由 WP09-03 接续。直接前置 WP11-10 已 DONE，基线包含其交付且无拆分余卡。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-67/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP11-67/exec-20261210T064705Z/TEST-RESULTS.md",
+          "sha256": "7f8d7529dd6b7d81a58cd3b0d90c581a5e66d2a2994c25f09b4aeb1344234618",
+          "source_sha": "8320dc000eb0a0ab411488c584cc1c9129ae8550",
+          "source_tree": "25ab5db699f0e16f32147616c5e0203259cf47a8",
+          "command": "登记执行方 Release 受影响集及原件对照；本台账卡不重跑产品测试。",
+          "environment": "DEV-1，Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18；使用明确标记的模拟业务数据。",
+          "observed_at": "2026-12-10T07:45:21.5872244Z",
+          "scope": "196／196 通过，失败 0、跳过 0：FX 既有组 28、PO／RFQ 16、新增准入 7、权限反射及种子 145。真实 RFQ 流生成原件，对三条准入分支与旧 Serializable 逐值比较；产品与测试执行树同候选，候选另含交付文档。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-67/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP11-67/coord-verify-20261210T074943Z/RECEIPT.md",
+          "sha256": "9272de58baabb5434fced4dc4e859aa74d60d7e62e4fdd4d21653eb11cfffec4",
+          "source_sha": "8320dc000eb0a0ab411488c584cc1c9129ae8550",
+          "source_tree": "32431886e54ade551775f8557ce97474e6877cb3",
+          "command": "登记总控独立定向复核；本台账卡不重跑产品测试。",
+          "environment": "总控独立环境，Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6；使用明确标记的模拟业务数据。",
+          "observed_at": "2026-12-10T08:06:32.9405323Z",
+          "scope": "独立四组 196／196 通过，失败 0、跳过 0；三条分支逐值一致，锁序、保存点重取和撤权同体通过。复核总评 PASS_WITH_NITS，唯一 NIT 为采购合同缺完整签名与错误码；本提交补齐，待总控复核。",
+          "result": "PASS",
+          "review_conclusion": "PASS_WITH_NITS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-67/DELIVERY.md",
+        "source_sha": "8320dc000eb0a0ab411488c584cc1c9129ae8550",
+        "remote_main_sha": "8320dc000eb0a0ab411488c584cc1c9129ae8550",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1408",
+        "scope": "WP11-67 卡级候选交付。remote_main_sha 暂存待核包含的产品候选祖先，并非已确认的远端 main 合并 SHA；PR #1408 合入受保护 main 且总控核实远端同时包含产品候选与台账提交后生效。正式采购与 IQC 采用、生产部署及真实库验证仍待接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-67/DELIVERY.md",
+        "started_at": "2026-12-10T06:44:34.1001288Z",
+        "official_started_at": "2026-12-10T01:49:09.498716-05:00",
+        "technical_verified_at": "2026-12-10T07:45:21.5872244Z",
+        "verified_at": "2026-12-10T08:06:32.9405323Z",
+        "effective_seconds": 3838,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP11-10"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP11-67/DELIVERY.md#有效时间与预算",
+          "scope": "按执行 launch.ps1 创建时间 06:44:34.1001288Z 至 run.done 记录 07:48:32.5707809Z 约 3838 秒；排除独立复核及台账工作。M 卡 14400 秒由 WP12-09 剩余预算按已授权划拨，未用约 10562 秒，低于强制拆卡线 21600 秒。"
+        }
+      }
     },
     {
       "id": "WP12-01",
@@ -321229,7 +321300,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1207836.829,
+      "effective_seconds": 1211674.829,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321364,7 +321435,8 @@
         "WP10-14",
         "WP08-01",
         "WP08-03",
-        "WP02-33"
+        "WP02-33",
+        "WP11-67"
       ],
       "closed_targets": [
         "OA-DEF-01",
