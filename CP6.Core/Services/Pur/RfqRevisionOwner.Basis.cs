@@ -16,13 +16,16 @@ public sealed partial class RfqRevisionOwner
     private sealed record GroupRow(Guid GroupKey, byte[] Body, byte[] Token);
     private static readonly FxConsumerRouteV1 FxRoute = new("Main.Pur.Rfq", "pur/rfq/v1/decisions/apply", "TRANSACTION_FREEZE");
 
-    private async Task RequireTaxReceipts(Access a, RfqDoc doc, RfqSite site, CancellationToken ct)
+    private async Task RequireTaxReceipts(Access a, RfqDoc doc, RfqSite site, CancellationToken ct, bool discovery = false)
     {
-        var rows = await db.Database.SqlQuery<TaxHistoryRow>($"""
+        var rows = await db.Database.SqlQuery<TaxHistoryRow>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT subject AS "Subject",receipt AS "Receipt" FROM cp6_rfq_v1.tax_receipts
-              WHERE tenant_id={Tenant} AND selection_id={doc.Id} AND xmin<>pg_current_xact_id()::xid
-            """).ToArrayAsync(ct);
+              WHERE tenant_id={Tenant} AND selection_id={doc.Id}
+            """, discovery, "cp6_pur_gr_v1.committed_tuple(xmin)",
+            discovery ? "" : " AND xmin<>pg_current_xact_id()::xid")).ToArrayAsync(ct);
         if (rows.Length == 0) return;
+        // 财税参加者会更新身份护栏。发现必须在只读事务内隐藏需要该参加者的原件。
+        if (discovery) throw Missing();
         var participant = await financial.JoinConsumerAsync(this, "PURCHASE_QUOTE", site.Finance ?? throw Missing(), authority.CurrentSubjectAsync,
             async (key, t) =>
             {

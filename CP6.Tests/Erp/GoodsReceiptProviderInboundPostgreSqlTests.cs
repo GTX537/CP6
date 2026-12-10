@@ -384,8 +384,52 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 return pending;
             }
         }
+        if (finance?.Tax is { } tax)
+            await BindGrRfqTax(h, finance, tax, rfq, group, legal, site);
         await tx.CommitAsync();
         return new(order, revision, line, schedule, portion, site, legal, supplier, digest, until, statement);
+    }
+
+    // 采购链使用隔离原件，税码发布和税额采用回执均由真实财税 Owner 签发。
+    private static async Task BindGrRfqTax(Harness h, RfqFinanceSetup finance, RfqTaxMapping tax, Guid rfq, Guid group,
+        string legal, string site)
+    {
+        const string purpose = "PURCHASE_QUOTE";
+        var selection = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var version = new byte[8];
+        var content = RfqCommercialWire.Canonical(new RfqContent<object>(new { fixture = "隔离采购选择" }, []));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_rfq_v1.records(tenant_id,id,rfq_id,kind,family,revision,token,creator,raw_body,content)
+            VALUES ({h.Tenant},{selection},{rfq},'SELECTION',{selection},1,{version},{h.User},{content},{content});
+            INSERT INTO cp6_rfq_v1.links VALUES ({h.Tenant},{rfq},{group},{selection});
+            """);
+        var http = new OperationsHttp { HttpContext = h.Http };
+        var authority = new OperationsOwnerV1(h.Db, http, _ => Task.FromResult(h.User));
+        var scope = new ManufacturingFinanceScopeV1(h.Db, ScopeEnvironment.ToString("D"));
+        var financial = new GlAccountWorkflowOwnerV1(h.Db, null!, scope, authority);
+        var consumer = new RfqRevisionOwner(h.Db, authority, http, null!, null!, new EphemeralDataProtectionProvider(),
+            TimeProvider.System, null!, financial, new FxPublicationOwnerV1(h.Db, null!, scope));
+        var participant = await financial.JoinConsumerAsync(consumer, purpose, finance.Context!.Value, authority.CurrentSubjectAsync,
+            (_, _) => throw new InvalidOperationException("隔离夹具只在该事务签发新的财税回执。"), default);
+        var subject = new FinMasterUseSubjectV1(participant.Scope, operation.ToString("D"), selection.ToString("D"),
+            participant.BusinessDate, finance.Currency, purpose,
+            [new("模拟采购税行", tax.Reference.Id, tax.Reference, purpose, "INPUT", tax.Jurisdiction, tax.Category)]);
+        var intent = await participant.StageIntentAsync(subject, default);
+        var receipt = await participant.EnlistAsync(intent, subject, default);
+        var owner = RfqRevisionOwner.JournalPrefix + participant.LedgerId.ToString("N");
+        await new MainOwnerOperationJournalV1(h.Db).Store(owner, RfqRevisionOwner.Contract, operation, h.User, content,
+            new { MasterUseReceipts = new[] { receipt.ReceiptRef } }, [selection], new { selection }, default);
+        var sources = RfqCommercialWire.Canonical(Array.Empty<RfqSourceOriginal>());
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_rfq_v1.commands(tenant_id,command_id,actor,legal,site,journal_owner,record_id,status,response,sources)
+            VALUES ({h.Tenant},{operation},{h.User},{legal},{site},{owner},{selection},200,{content},{sources})
+            """);
+        await participant.FinalizeAsync(intent, subject, receipt.ReceiptRef, operation, selection, default);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_rfq_v1.tax_receipts VALUES ({h.Tenant},{selection},{receipt.ReceiptRef.Id},
+                {RfqCommercialWire.Canonical(subject)},{RfqCommercialWire.Canonical(receipt.ReceiptRef)})
+            """);
     }
 
     // 模拟供应商原始确认传输顺序，走实际 PO 读门重建接受链。
@@ -429,6 +473,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed class GrProfessionalFixture(GoodsReceiptArrivalV1 arrival, FulfilmentRefV1 proof,
         ReturnStockDimensionsV1 dimension, ReturnStockPlaceV1 destination) : IGoodsReceiptProfessionalSourceV1
     {
+        internal Func<GoodsReceiptPolicyLeafV1, GoodsReceiptPolicyLeafV1>? IqcEvidence { get; set; }
+        internal bool RequiresInspection { get; set; }
         internal bool HasQuality { get; set; }
         internal bool Disclose { get; set; } = true;
         internal Guid? EvidenceTenant { get; set; }
@@ -452,10 +498,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var lot = "SIM-GR-" + part.Id.ToString("N")[..16];
                 var dimensions = dimension with { Lot = new("TRACKED", lot, lot, null) };
                 var line = part.Id.ToString("D");
+                var quality = !HasQuality ? "UNKNOWN" : RequiresInspection ? "REQUIRES_INSPECTION" : "EXPLICIT_SKIP";
+                var available = !HasQuality ? "UNKNOWN" : RequiresInspection ? "PENDING" : "RELEASED";
                 var input = new ReturnStockReceiptLineV1(line, dimensions, destination, part.Quantity,
-                    new(part.Source, proof, part.Unit, null), new(HasQuality ? "EXPLICIT_SKIP" : "UNKNOWN", proof));
+                    new(part.Source, proof, part.Unit, null), new(quality, proof));
                 var authority = new StockPostingLineAuthorityV1(line, dimensions, part.Item, lot, null, proof,
-                    part.Unit, part.Quantity, use, proof, proof, HasQuality ? "RELEASED" : "UNKNOWN", null, null, [], [place]);
+                    part.Unit, part.Quantity, use, proof, proof, available, null, null, [], [place]);
                 return new GoodsReceiptStockLeafV1(part.Id, input, authority, part.Quantity, null);
             }).ToArray();
             return Task.FromResult<GoodsReceiptStockOriginalV1?>(new(proof, db.CurrentTenantId, ScopeEnvironment, "REAL",
@@ -482,9 +530,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var original = new PurchaseInspectionPolicyRequestV1(receipt.Id.ToString("D"), leaf.Id.ToString("D"),
                 receipt.PoId.ToString("D"), receipt.PoRevisionId.ToString("D"), leaf.Item, null, receipt.Site,
                 receipt.Supplier, leaf.Quantity, leaf.Unit, leaf.Source, leaf.Id.ToString("D"), receipt.OccurredAt, null);
-            return Task.FromResult<GoodsReceiptPolicyLeafV1?>(new(leaf.Id, cut, mapping,
+            var basis = new GoodsReceiptPolicyLeafV1(leaf.Id, cut, mapping,
                 new(db.CurrentTenantId, ScopeEnvironment, "REAL", original, domain, control, control, unit, false,
-                    scope.From, scope.Until, transaction)));
+                    scope.From, scope.Until, transaction));
+            return Task.FromResult<GoodsReceiptPolicyLeafV1?>(IqcEvidence?.Invoke(basis) ?? basis);
         }
         public Task<GoodsReceiptVoidOriginalV1?> HoldVoidAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference,
             CancellationToken ct) => Task.FromResult(reference == Correction?.Correction && Correction is { } original

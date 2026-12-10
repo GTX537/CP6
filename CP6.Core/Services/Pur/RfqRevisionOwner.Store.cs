@@ -15,9 +15,16 @@ public sealed partial class RfqRevisionOwner
     private sealed record StateRow(string State, byte[] Body);
 
     // 单次普通读取的引用图。来源可能反向指向保存它的询价、报价、选择、价格或保护组。
-    private sealed class OriginalReads(PurchaseReceiptDisclosureV1? admission = null)
+    private sealed class OriginalReads(PurchaseReceiptDisclosureV1? admission = null,
+        PurchaseReceiptDiscoveryDisclosureV1? discovery = null)
     {
         internal PurchaseReceiptDisclosureV1? Admission { get; } = admission;
+        internal PurchaseReceiptDiscoveryDisclosureV1? Discovery { get; } = discovery;
+        internal bool CommittedOnly => Admission != null || Discovery != null;
+        internal List<Func<CancellationToken, Task>>? Fx => Admission?.Fx ?? Discovery?.Fx;
+        internal List<Func<CancellationToken, Task>>? Tax => Admission?.Tax ?? Discovery?.Tax;
+        internal Action<Func<CancellationToken, Task>>? BeforeReturn => Admission?.AtCommit ??
+            (Discovery == null ? null : Discovery.BeforeReturn.Add);
         internal Dictionary<Guid, RfqDoc> Documents { get; } = [];
         internal Dictionary<(string Legal, string Site, RfqSourceOriginal Source), SourceRow> Sources { get; } = [];
         internal Dictionary<Guid, RfqCoverageCut?> Coverage { get; } = [];
@@ -35,7 +42,7 @@ public sealed partial class RfqRevisionOwner
             WHERE s.tenant_id={Tenant} AND s.legal={site.Legal} AND s.site={site.Site} AND s.kind={kind} AND s.source_key={key}
             AND s.evidence_mode={site.Mode} AND r.subject={a.Actor.UserId} AND r.valid_until>clock_timestamp()
             AND ({version}::text IS NULL OR s.version={version})
-            """, reads.Admission != null, "cp6_pur_gr_v1.committed_tuple(s.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)",
+            """, reads.CommittedOnly, "cp6_pur_gr_v1.committed_tuple(s.xmin) AND cp6_pur_gr_v1.committed_tuple(r.xmin)",
             "\n ORDER BY s.generation DESC LIMIT 1")).SingleOrDefaultAsync(ct) ?? throw Missing();
         a.Pin(source.Until);
         if (source.Provider is "TERMS" or "CURRENCY" or "TAX" or "FX" or "SOURCE_RECEIPT" or "WITHDRAWAL" or "AMOUNT_POLICY" or "PO_ADAPTER" or "PRICE_SCOPE" && !a.Fields.Fields["Commercial"].CanRead)
@@ -72,8 +79,9 @@ public sealed partial class RfqRevisionOwner
             var transaction = db.Database.CurrentTransaction!.GetDbTransaction();
             var original = new PurchaseReceiptPrGrantV1(observation.PrId, observation.GrantId, observation.PrRevision);
             if (reads.Admission is { } admission && !admission.Locks.PrGrants.Contains(original)) throw BpUseScopeGate.LockUnproven();
-            var leaf = reads.Admission == null ? await pr.RfqLeaf(transaction, original.Pr, original.Grant, original.Revision, false, null, ct)
-                : await pr.RfqLeafForAdmissionAsync(transaction, original, ct);
+            var leaf = reads.Admission != null ? await pr.RfqLeafForAdmissionAsync(transaction, original, ct)
+                : reads.Discovery != null ? await pr.RfqLeafForDiscoveryAsync(transaction, original, ct)
+                : await pr.RfqLeaf(transaction, original.Pr, original.Grant, original.Revision, false, null, ct);
             a.Pin(leaf.Expires);
             if (leaf.Site != site.Site || leaf.Legal != site.Legal || leaf.Environment != site.Mode ||
                 observation.GrantRef.Version != leaf.Share.GrantRef.Version ||
@@ -82,17 +90,17 @@ public sealed partial class RfqRevisionOwner
         else if (source.Provider == "TAX")
         {
             var tax = Parse<RfqTaxMapping>(source.Body);
-            if (reads.Admission == null)
+            if (reads.Tax is not { } taxReads)
                 await financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, ct);
-            else reads.Admission.Tax.Add(t => financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, t));
+            else taxReads.Add(t => financial.RequirePurchaseTaxHistory(site.Finance ?? throw Missing(), a.Actor.UserId, tax.Reference, t));
         }
         else if (source.Provider == "FX")
         {
             var mapped = Parse<RfqFxMapping>(source.Body);
-            if (reads.Admission == null)
+            if (reads.Fx is not { } fxReads)
                 _ = await fx.ReadRateInConsumer(site.Finance ?? throw Missing(), a.Actor.UserId, mapped.SeriesId, mapped.Version, site.Legal, site.Mode, ct);
-            else reads.Admission.Fx.Add(t => fx.ReadRateInConsumerForAdmissionAsync(db, site.Finance ?? throw Missing(), a.Actor.UserId,
-                mapped.SeriesId, mapped.Version, site.Legal, site.Mode, reads.Admission.AtCommit, t));
+            else fxReads.Add(t => fx.ReadRateInConsumerForAdmissionAsync(db, site.Finance ?? throw Missing(), a.Actor.UserId,
+                mapped.SeriesId, mapped.Version, site.Legal, site.Mode, reads.BeforeReturn!, t));
         }
         else if (source.Provider is "EVIDENCE" or "TERMS" or "WITHDRAWAL" or "AMOUNT_POLICY" or "TECHNICAL" or "DISCLOSURE")
         {
@@ -103,9 +111,9 @@ public sealed partial class RfqRevisionOwner
                 var mapped = await Source(a, site, reference.Owner, reference.Id, reference.Version, ct, reads);
                 if (mapped.Provider != "FX") throw Missing();
                 var exact = Parse<RfqFxMapping>(mapped.Body).Version;
-                if (reads.Admission == null) await fx.RequireChosenHistory(site.Finance ?? throw Missing(), a.Actor.UserId, selected, exact, ct);
-                else reads.Admission.Fx.Add(t => fx.RequireChosenHistoryForAdmissionAsync(db, site.Finance ?? throw Missing(), a.Actor.UserId,
-                    selected, exact, reads.Admission.AtCommit, t));
+                if (reads.Fx is not { } fxReads) await fx.RequireChosenHistory(site.Finance ?? throw Missing(), a.Actor.UserId, selected, exact, ct);
+                else fxReads.Add(t => fx.RequireChosenHistoryForAdmissionAsync(db, site.Finance ?? throw Missing(), a.Actor.UserId,
+                    selected, exact, reads.BeforeReturn!, t));
             }
         }
         else if (source.Provider == "SOURCE_RECEIPT")
@@ -153,10 +161,10 @@ public sealed partial class RfqRevisionOwner
             if (reads.Documents.ContainsKey(next)) continue;
             var admission = reads.Admission;
             if (admission != null && !admission.Locks.RfqDocuments.Contains(next)) throw BpUseScopeGate.LockUnproven();
-            var doc = await (admission == null ? Docs() : CommittedDocs()).SingleOrDefaultAsync(x => x.Id == next, ct) ?? throw Missing();
+            var doc = await (reads.CommittedOnly ? CommittedDocs() : Docs()).SingleOrDefaultAsync(x => x.Id == next, ct) ?? throw Missing();
             if (next == id && kind != null && doc.Kind != kind) throw Missing();
             var site = await Visible(a, doc, ct);
-            if (admission != null && !await db.Database.SqlQuery<bool>($"""
+            if (reads.CommittedOnly && !await db.Database.SqlQuery<bool>($"""
                 SELECT EXISTS (SELECT FROM cp6_rfq_v1.site_access WHERE tenant_id={Tenant} AND subject={a.Actor.UserId}
                   AND site={site.Site} AND cp6_pur_gr_v1.committed_tuple(xmin)) AS "Value"
                 """).SingleAsync(ct)) throw Missing();
@@ -165,21 +173,22 @@ public sealed partial class RfqRevisionOwner
             if (doc.Kind == "FX_REFERENCE")
             {
                 var original = Data<RfqFxBody>(doc);
-                if (admission == null) await ConfirmFx(ct);
-                else admission.Fx.Add(ConfirmFx);
+                var beforeReturn = reads.BeforeReturn;
+                if (reads.Fx is { } fxReads) fxReads.Add(ConfirmFx);
+                else await ConfirmFx(ct);
 
                 async Task ConfirmFx(CancellationToken token)
                 {
                     var context = site.Finance ?? throw Missing();
-                    var used = admission == null ? await fx.ReadBoundInConsumer(context, a.Actor.UserId, FxRoute, original.CommandId, token)
+                    var used = beforeReturn == null ? await fx.ReadBoundInConsumer(context, a.Actor.UserId, FxRoute, original.CommandId, token)
                         : await fx.ReadBoundInConsumerForAdmissionAsync(db, context, a.Actor.UserId, FxRoute, original.CommandId,
-                            admission.AtCommit, token);
+                            beforeReturn, token);
                     if (used.Result.Id != doc.Id || used.UseRef != original.UseRef || used.Rate != original.Rate) throw Missing();
                 }
             }
             if (doc.Kind == "SELECTION")
             {
-                if (admission == null) await RequireTaxReceipts(a, doc, site, ct);
+                if (admission == null) await RequireTaxReceipts(a, doc, site, ct, reads.Discovery != null);
                 else admission.Tax.Add(t => RequireTaxReceipts(a, doc, site, t));
             }
             var localSources = Parse<RfqContent<JsonElement>>(doc.Content).Sources;
@@ -191,7 +200,7 @@ public sealed partial class RfqRevisionOwner
             }
             foreach (var source in localSources)
                 await Source(a, site, source.Kind, source.Key, source.Version, ct, reads);
-            foreach (var state in await States(doc.Id, ct, admission != null))
+            foreach (var state in await States(doc.Id, ct, reads.CommittedOnly))
             {
                 foreach (var source in Parse<RfqContent<JsonElement>>(state.Body).Sources)
                     await Source(a, site, source.Kind, source.Key, source.Version, ct, reads);
@@ -200,7 +209,7 @@ public sealed partial class RfqRevisionOwner
                 if (doc.Kind == "PRICE_DRAFT" && state.State == "STOPPED" && Parse<RfqContent<PriceStop>>(state.Body).Data.Successor is { } successor)
                     docs.Enqueue(successor);
             }
-            var links = await LinkedDocuments(doc.Id, admission != null, ct);
+            var links = await LinkedDocuments(doc.Id, reads.CommittedOnly, ct);
             foreach (var sourceId in links) docs.Enqueue(sourceId);
             if (doc.Predecessor is { } predecessor) docs.Enqueue(predecessor);
         }

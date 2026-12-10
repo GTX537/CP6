@@ -53,12 +53,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await owner.CommandAsync(QualityCommand(view,"POLICY") with{Policy=policy});view=await owner.ReadAsync(create.SpecificationId);
         await owner.CommandAsync(QualityCommand(view,"SUBMIT"));return await owner.ReadAsync(create.SpecificationId);
     }
-    private static async Task<QualitySpecificationViewV1> QualityApprove(Harness h,QualityFixture f)
+    private static async Task<QualitySpecificationViewV1> QualityApprove(Harness h,QualityFixture f,string mode="DEMO")
     {
-        var owner=Specifications(h,f.Files);await QualityReady(owner,f.Create);
+        var owner=Specifications(h,f.Files,mode);await QualityReady(owner,f.Create);
         foreach(var actor in new[]{f.First,f.Second})
         {
-            var reviewer=Specifications(DecisionActor(h,actor),f.Files);
+            var reviewer=Specifications(DecisionActor(h,actor),f.Files,mode);
             await reviewer.CommandAsync(QualityCommand(await reviewer.ReadAsync(f.Create.SpecificationId),"APPROVE"));
         }
         return await owner.ReadAsync(f.Create.SpecificationId);

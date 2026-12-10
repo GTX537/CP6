@@ -45,6 +45,7 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         internal Site[] Sites { get; } = sites;
         internal DateTimeOffset Until { get; private set; } = until;
         internal bool CommittedOnly { get; init; }
+        internal PurchaseReceiptDiscoveryDisclosureV1? ReceiptDiscovery { get; set; }
         internal List<Func<CancellationToken, Task>> FinalChecks { get; } = [];
         internal void Pin(DateTimeOffset limit) { if (limit < Until) Until = limit; }
         internal bool Can(string action) => Actor.ActionKeys.Contains(Menu + ":" + action);
@@ -147,8 +148,9 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
 
     private async Task<Site> ReadGroup(Access a, Guid group, CancellationToken ct, PurchaseReceiptDisclosureV1? admission = null)
     {
-        var (source, final) = admission == null ? await rfq.ReadPoGroup(Transaction, group, ct)
-            : await rfq.ReadPoGroupForAdmissionAsync(Transaction, group, admission, ct);
+        var (source, final) = admission != null ? await rfq.ReadPoGroupForAdmissionAsync(Transaction, group, admission, ct)
+            : a.ReceiptDiscovery is { } discovery ? await rfq.ReadPoGroupForDiscoveryAsync(Transaction, group, discovery, ct)
+            : await rfq.ReadPoGroup(Transaction, group, ct);
         var site = a.At(source.Site);
         if (source.Legal != site.Legal || source.Mode != site.Mode || source.Finance != site.FinanceContext) throw Missing();
         a.Pin(source.Until);
@@ -189,9 +191,13 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
             SELECT command_id AS "Command",result_id AS "Result",use_ref AS "UseRef",rate AS "Rate" FROM cp6_po_v1.rates
             WHERE tenant_id={Tenant} AND po_id={h.Id}
             """, a.CommittedOnly, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
+        var discovery = a.ReceiptDiscovery;
+        var atCommit = admission?.AtCommit;
+        if (discovery != null) atCommit = discovery.BeforeReturn.Add;
         foreach (var rate in rates)
         {
-            if (admission == null) await ReadRate(rate, ct);
+            if (discovery != null) discovery.Fx.Add(t => ReadRate(rate, t));
+            else if (admission == null) await ReadRate(rate, ct);
             else admission.Fx.Add(t => ReadRate(rate, t));
         }
         foreach (var ev in await Events(h.Id, ct, a.CommittedOnly))
@@ -207,8 +213,8 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         {
             var engine = fx ?? throw Error("PO_FX_USE_REQUIRED", 503);
             var context = site.FinanceContext ?? throw Missing();
-            var bound = admission == null ? await engine.ReadBoundInConsumer(context, a.Actor.UserId, FxRoute, rate.Command, token)
-                : await engine.ReadBoundInConsumerForAdmissionAsync(db, context, a.Actor.UserId, FxRoute, rate.Command, admission.AtCommit, token);
+            var bound = atCommit == null ? await engine.ReadBoundInConsumer(context, a.Actor.UserId, FxRoute, rate.Command, token)
+                : await engine.ReadBoundInConsumerForAdmissionAsync(db, context, a.Actor.UserId, FxRoute, rate.Command, atCommit, token);
             if (bound.Result.Id != rate.Result || bound.UseRef != Parse<FxExactRef>(rate.UseRef) || Number(bound.Rate, 28, 12) != rate.Rate) throw Missing();
         }
     }

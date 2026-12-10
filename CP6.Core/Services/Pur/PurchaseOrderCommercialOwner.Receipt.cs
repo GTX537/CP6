@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text.Json;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Sys;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Pur.RfqCommercialWire;
 
@@ -30,6 +31,13 @@ internal sealed class PurchaseReceiptDisclosureV1(PurchaseReceiptOrderLocksV1 lo
     }
 }
 
+internal sealed class PurchaseReceiptDiscoveryDisclosureV1
+{
+    internal List<Func<CancellationToken, Task>> Fx { get; } = [];
+    internal List<Func<CancellationToken, Task>> Tax { get; } = [];
+    internal List<Func<CancellationToken, Task>> BeforeReturn { get; } = [];
+}
+
 public sealed partial class PurchaseOrderCommercialOwner
 {
     // 持有 PO 写者使用的同一订单锁，禁止以新锁空间绕过供应确认与撤回。
@@ -44,6 +52,64 @@ public sealed partial class PurchaseOrderCommercialOwner
         await ReadOrder(access, id, ct);
         foreach (var check in access.FinalChecks) await check(ct);
         if (access.Until <= clock.GetUtcNow()) throw Missing();
+    }
+
+    internal async Task<IQueryable<Guid>> ReceiptDiscoveryScopeAsync(Guid actor, string siteKey, CancellationToken ct)
+    {
+        RequireReceiptDiscoveryTransaction();
+        var access = await AccessNow(ct, committedOnly: true);
+        if (access.Actor.UserId != actor) throw Missing();
+        var site = access.At(siteKey);
+        if (site.Mode != "REAL") throw Missing();
+        var eligible = Headers(committedOnly: true).Where(h => h.SiteKey == siteKey && h.Legal == site.Legal && h.Mode == "REAL");
+        var permission = access.Actor;
+        var custom = permission.CustomDeptIds.GetValueOrDefault(Menu, []);
+        var healthy = PostgreSqlOrganizationV1.Healthy(db);
+        // 在访问 GR 原件前使用普通订单读门的对象范围。
+        eligible = permission.DataScopes.GetValueOrDefault(Menu, 1) switch
+        {
+            1 => eligible.Where(h => h.Creator == actor),
+            2 => eligible.Where(h => h.Department.HasValue && h.Department == permission.DeptId),
+            3 when permission.DeptId.HasValue => eligible.Where(h => healthy.Any(d =>
+                d.Id == h.Department && d.Path.StartsWith(permission.DeptPath))),
+            4 => eligible.Where(h => h.Department.HasValue && custom.Contains(h.Department.Value)),
+            5 => eligible,
+            _ => eligible.Where(_ => false)
+        };
+        return eligible.Select(h => h.Id);
+    }
+
+    internal async Task<string[]> ReceiptDiscoverySitesAsync(Guid actor, CancellationToken ct)
+    {
+        RequireReceiptDiscoveryTransaction();
+        var access = await AccessNow(ct, committedOnly: true);
+        if (access.Actor.UserId != actor || access.Until <= clock.GetUtcNow()) throw Missing();
+        return access.Sites.Where(s => s.Mode == "REAL").Select(s => s.SiteKey).Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal).ToArray();
+    }
+
+    internal async Task<PurchaseReceiptDiscoveryDisclosureV1> PrepareReceiptDiscoveryDisclosureAsync(Guid id, Guid actor,
+        CancellationToken ct)
+    {
+        RequireReceiptDiscoveryTransaction();
+        var access = await AccessNow(ct, committedOnly: true);
+        var disclosure = new PurchaseReceiptDiscoveryDisclosureV1();
+        access.ReceiptDiscovery = disclosure;
+        if (access.Actor.UserId != actor) throw Missing();
+        await ReadOrder(access, id, ct);
+        disclosure.BeforeReturn.Add(async t =>
+        {
+            foreach (var check in access.FinalChecks) await check(t);
+            if (access.Until <= clock.GetUtcNow() || await authority.CurrentSubjectAsync(t) != actor) throw Missing();
+        });
+        return disclosure;
+    }
+
+    private void RequireReceiptDiscoveryTransaction()
+    {
+        OrderSourceFacts.RequireTransaction(db);
+        if (Transaction.IsolationLevel != IsolationLevel.ReadCommitted)
+            throw Error("PO_OWNER_ATOMICITY_UNAVAILABLE", 503);
     }
 
     internal async Task<PurchaseReceiptOrderLocksV1> HoldReceiptOrderForAdmissionAsync(Guid id, Guid actor, GoodsReceiptStoreV1 store,

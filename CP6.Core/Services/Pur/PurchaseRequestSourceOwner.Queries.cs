@@ -327,11 +327,20 @@ public sealed partial class PurchaseRequestSourceOwner
         return await ReadRfqLeaf(original.Pr, original.Grant, original.Revision, false, null, true, ct);
     }
 
+    internal Task<(RfqShare Share, string Item, string Site, string Legal, string Environment, DateTimeOffset Expires)>
+        RfqLeafForDiscoveryAsync(DbTransaction transaction, PurchaseReceiptPrGrantV1 original, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction);
+        if (transaction.IsolationLevel != System.Data.IsolationLevel.ReadCommitted) throw BpUseScopeGate.Unproven();
+        return ReadRfqLeaf(original.Pr, original.Grant, original.Revision, false, null, true, ct, discovery: true);
+    }
+
     private async Task<(RfqShare Share, string Item, string Site, string Legal, string Environment, DateTimeOffset Expires)>
-        ReadRfqLeaf(Guid pr, Guid grant, long revision, bool current, Guid? claim, bool committedOnly, CancellationToken ct)
+        ReadRfqLeaf(Guid pr, Guid grant, long revision, bool current, Guid? claim, bool committedOnly, CancellationToken ct,
+            bool discovery = false)
     {
         var original = committedOnly ? await ReadHead(pr,ct,committedOnly:true) : null;
-        var a = await ReadAccess(null,ct,original == null ? null : new(original.Legal,original.Site));
+        var a = await ReadAccess(null,ct,original == null ? null : new(original.Legal,original.Site), discovery);
         var h = original ?? await ReadHead(pr,ct);
         await Scope(a,h.Legal,h.Site,h.Creator,false,ct,true,h.Department);
         var leaf = await db.Database.SqlQuery<RfqLeafRow>(GoodsReceiptStoreV1.AdmissionQuery($"""

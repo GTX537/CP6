@@ -52,6 +52,14 @@ public sealed record GoodsReceiptViewV1(Guid Id, Guid ArrivalId, Guid PoId, Guid
 
 public sealed record GoodsReceiptCommandV1(Guid RequestKey, string Kind, Guid ResourceId, string State, JsonElement Original);
 
+public sealed record GoodsReceiptDiscoveryQueryV1(string Site, string? Supplier, string? Item, int Limit = 20, string? Cursor = null);
+
+public sealed record GoodsReceiptDiscoveryLeafV1(Guid ReceiptId, Guid OrderId, string Site, string Supplier,
+    DateTimeOffset OccurredAt, GoodsReceiptLeafV1 Part, GoodsReceiptLineScopeV1 Scope, GoodsReceiptLineAmountsV1 Amount,
+    string ScopeTag, Guid StockOperation);
+
+public sealed record GoodsReceiptDiscoveryPageV1(GoodsReceiptDiscoveryLeafV1[] Items, string? NextCursor);
+
 internal sealed record GoodsReceiptFrozenV1(Guid Id, Guid ArrivalId, Guid PoId, Guid PoRevisionId, Guid Environment,
     string Supplier, string Site, DateTimeOffset OccurredAt, string IntentHash, GoodsReceiptLeafV1[] Parts);
 internal sealed record GoodsReceiptPolicyLeafV1(Guid Part, QualityPolicySourceCutV1 Population,

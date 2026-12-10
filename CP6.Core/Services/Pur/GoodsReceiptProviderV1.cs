@@ -7,6 +7,7 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using static CP6.Core.Services.Pur.GoodsReceiptStoreV1;
 using static CP6.Core.Services.Pur.GoodsReceiptWireV1;
@@ -133,14 +134,27 @@ public sealed partial class GoodsReceiptProviderV1
     public Task<GoodsReceiptConfirmationScope> ScopeAsync(CancellationToken ct) => Run(false,
         (actor, _) => Task.FromResult(new GoodsReceiptConfirmationScope(db.CurrentTenantId, actor)), ct);
 
-    public Task<GoodsReceiptViewV1> ReadReceiptAsync(Guid id, CancellationToken ct) => Run(false, async (actor, token) =>
+    public Task<GoodsReceiptViewV1> ReadReceiptAsync(Guid id, CancellationToken ct) =>
+        Run(false, (actor, token) => ReadReceiptOriginalAsync(actor, id, token), ct);
+
+    // IQC 历史读取在独立 Serializable 事务中参加原 GR 披露。
+    internal async Task<GoodsReceiptViewV1> ReadReceiptHistoryWithinOwnerAsync(OperationsAccessV1 reader, Guid id,
+        CancellationToken ct)
     {
-        var cut = await store.Capture(token);
-        var receipt = await ReceiptForRead(id, actor, cut, token);
-        var facts = await store.Facts(id, cut, token);
-        await DiscloseFacts(facts, actor, token);
+        if (!reader.OwnsContext(db) || db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.Serializable)
+            throw Error("GR_OWNER_TRANSACTION_REQUIRED", 503);
+        await RequireAction(reader.ActorId, "query", ct);
+        return await ReadReceiptOriginalAsync(reader.ActorId, id, ct);
+    }
+
+    private async Task<GoodsReceiptViewV1> ReadReceiptOriginalAsync(Guid actor, Guid id, CancellationToken ct)
+    {
+        var cut = await store.Capture(ct);
+        var receipt = await ReceiptForRead(id, actor, cut, ct);
+        var facts = await store.Facts(id, cut, ct);
+        await DiscloseFacts(facts, actor, ct);
         return View(receipt, facts);
-    }, ct);
+    }
 
     public Task<GoodsReceiptCommandV1> QueryAsync(Guid key, CancellationToken ct) => Run(false, async (actor, token) =>
     {

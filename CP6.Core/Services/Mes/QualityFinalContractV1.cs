@@ -1,6 +1,8 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
+using CP6.Core.Services.Pur;
 using CP6.Core.Services.Wms;
 using CP6.Entity.DomainModels.Plm;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -51,6 +53,17 @@ public interface IQualityMappedSourceV1 : IQualityPolicyPopulationSourceV1
 {
     Task<QualityMappedSourceCutV1?> HoldMappingAsync(CP6Context transaction, Guid actor, Guid environment, string mode,
         EngineeringSourceRefV1 source, string partKey, CancellationToken ct);
+}
+
+// 采购准入参加者只消费 IQC 在同一事务内已持有的来源。
+internal interface IQualityPurchaseAdmissionSourceV1 : IQualityPurchaseSourceV1
+{
+    Task<PurchaseQualityBasisV1?> HoldPurchaseForAdmissionAsync(GoodsReceiptProviderV1.ReceiptAdmission admission,
+        OperationsAccessV1 reader, ReturnStockWireSourceV1 source, string part, CancellationToken ct);
+    Task<QualityMappedSourceCutV1?> HoldMappingForAdmissionAsync(GoodsReceiptProviderV1.ReceiptAdmission admission,
+        OperationsAccessV1 reader, EngineeringSourceRefV1 source, string part, CancellationToken ct);
+    Task<QualityPolicySourceCutV1?> ReadAuthorizedCurrentForAdmissionAsync(GoodsReceiptProviderV1.ReceiptAdmission admission,
+        OperationsAccessV1 reader, EngineeringSourceRefV1 source, CancellationToken ct);
 }
 public sealed record QualityMappedLocatorV1(EngineeringSourceRefV1 Source, EngineeringSourceRefV1 Control,string PartKey);
 

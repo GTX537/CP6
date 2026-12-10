@@ -1874,6 +1874,8 @@
     {"name":"warehouse_draft_no_truncate","type":34,"table":"warehouses","schema":"cp6_warehouse_draft_v1","enabled":"O","argumentsHex":"","functionName":"protect","argumentCount":0,"functionSchema":"cp6_warehouse_draft_v1","definitionSha256":"2caf85cd56db75900accb5af733d18a226d9933388beea8ec24eae0ac50bb1c0","functionArguments":""},
     {"name":"warehouse_draft_original","type":5,"table":"warehouses","schema":"cp6_warehouse_draft_v1","enabled":"O","argumentsHex":"","functionName":"original","argumentCount":0,"functionSchema":"cp6_warehouse_draft_v1","definitionSha256":"fe2306a8de702677f7f9213f14a1b56bac02cc70232b383e8a5af94529975bd6","functionArguments":""},
     {"name":"warehouse_draft_protect","type":27,"table":"warehouses","schema":"cp6_warehouse_draft_v1","enabled":"O","argumentsHex":"","functionName":"protect","argumentCount":0,"functionSchema":"cp6_warehouse_draft_v1","definitionSha256":"7b21d7bde0b4d2029daa1aaf6f1edbad3532c8f4e5f3f0661ca4a3c3137b06d5","functionArguments":""},
+    {"name":"iqc_observations_immutable","type":58,"table":"observation_events","schema":"cp6_wms_iqc_v1","enabled":"O","argumentsHex":"","functionName":"require_append","argumentCount":0,"functionSchema":"cp6_wms_iqc_v1","definitionSha256":"0c4d4a9adfe000a1df363e5495ce93403793c79f5be91b6745466a0cd1810a95","functionArguments":""},
+    {"name":"iqc_tasks_immutable","type":58,"table":"tasks","schema":"cp6_wms_iqc_v1","enabled":"O","argumentsHex":"","functionName":"require_append","argumentCount":0,"functionSchema":"cp6_wms_iqc_v1","definitionSha256":"887352126a6eb130b0ce49a92c4e87a296b5e24dcc040eee68233cd95348fed3","functionArguments":""},
     {"name":"definitions_immutable","type":58,"table":"definitions","schema":"cp6_wms_space_target_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"71007050209507baedb247f4a562237f1a6d58ddb250fefb2b4a337b8581168d","functionArguments":""},
     {"name":"prechecks_immutable","type":58,"table":"prechecks","schema":"cp6_wms_space_target_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"90ca20e44e03b9a4d0da82a0745822c6858e73f2816caefd35ad85e2db7cfe97","functionArguments":""},
     {"name":"authority_gate","type":62,"table":"recalculation_previews","schema":"cp6_work_calendar_v1","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"38c4d07eaa1f3df00b0c248e58ee0f24a929fe3121b413369dc0969a44b4215f","functionArguments":""},
@@ -3180,6 +3182,7 @@
     {"kind":"f","name":"reserve_code","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"tenant uuid, code text","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"c48888cb9a5720abc6e6518445247542a20f52b39856d4c559c32db7f0fc2737"},
     {"kind":"f","name":"use_guard","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"bd5c9098e7dbc0267aea66162f759643a499f6a8e0fdeac320c2497f6c72df79"},
     {"kind":"f","name":"warehouse_change","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"796fc7d6fec637bd479f01cc81af82f555abfc2a821309aa161c639ad1233773"},
+    {"kind":"f","name":"require_append","owner":"installer","schema":"cp6_wms_iqc_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"df243270f824a3a04a12ac25041a52e717b85d7a0c24c62d54f18feca01bae8a"},
     {"kind":"f","name":"capture","owner":"installer","schema":"cp6_work_calendar_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"0430205d39b4a73924a13970b9888a6fa029e546dbe1254f980fbce12ab189f8"},
     {"kind":"f","name":"ready","owner":"installer","schema":"cp6_work_calendar_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"3b9deb431db8bdec3c10ed0f11b06c6cb2386d9183f0108c22f74ef5730440ec"},
     {"kind":"f","name":"recalculation_ready","owner":"installer","schema":"cp6_work_calendar_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"af251d0a0935cda330c86ce6ac23beacc02ae17f029a27c7fb0d683756df6eb3"},
@@ -3560,6 +3563,7 @@
     "20261208165000_MesWorkOrderIntakeV1",
     "20261208195000_ResourceControlV1",
     "20261210050000_IdentityLegacySourceEnrollmentV1",
-    "20261210090000_PurchaseRequestReceiptAdmissionV1"
+    "20261210090000_PurchaseRequestReceiptAdmissionV1",
+    "20261210134000_PurchaseInspectionOwnerV1"
   ]
 }

@@ -90,7 +90,8 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
         }
     }
 
-    private async Task<Access> ReadAccess(PrPlanningCaller? caller, CancellationToken ct, ReceiptSite? receiptSite = null)
+    private async Task<Access> ReadAccess(PrPlanningCaller? caller, CancellationToken ct, ReceiptSite? receiptSite = null,
+        bool discovery = false)
     {
         var env = await db.Database.SqlQuery<string>($"""
             SELECT environment_id AS "Value" FROM cp6_main_owner_v1.pr_installations WHERE tenant_id={Tenant}
@@ -121,7 +122,7 @@ public sealed partial class PurchaseRequestSourceOwner(CP6Context db, Operations
             where m.Enable && m.MenuKey == Resource select a.ActionCode).ToArrayAsync(ct);
         current.ActionKeys.IntersectWith(registered.Select(a => Resource + ":" + a));
         Need(current.ActionKeys.Contains("pur-pr:query"), "NOT_AUTHORIZED", 403);
-        if (receiptSite != null)
+        if (receiptSite != null && !discovery)
             await new GoodsReceiptStoreV1(db).Hold(ReceiptSiteAddress(actor, receiptSite.Legal, receiptSite.Site),
                 () => throw BpUseScopeGate.LockUnproven(), ct);
         var source = receiptSite == null

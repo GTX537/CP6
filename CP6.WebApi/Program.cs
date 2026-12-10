@@ -1288,6 +1288,7 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.IWmsDashboardService, CP6.Core.
 // 4.13 MSBBWM100/150/170 WMS Phase 5 拡張（QC検品 + RMA + FEFO期限）
 builder.Services.AddScoped<CP6.Core.Services.Wms.IExpiryService, CP6.Core.Services.Wms.ExpiryService>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.IQcInspectionService, CP6.Core.Services.Wms.QcInspectionService>();
+CP6.Core.Services.Wms.IqcInspectionOwnerV1.Register(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Wms.IRmaService, CP6.Core.Services.Wms.RmaService>();
 
 // 4.14 WMS SignalR 通知（依存逆転 — Core は IWmsNotifier のみ依存、SignalR 実装は WebApi 層）
