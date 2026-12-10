@@ -16,8 +16,6 @@ import sys
 import time
 
 import inventory
-import process_scan
-import registry
 
 
 class Refusal(RuntimeError):
@@ -29,18 +27,6 @@ class Refusal(RuntimeError):
 def require(ok, code, message):
     if not ok:
         raise Refusal(code, message)
-
-
-def standby_override(policy, allow, reason):
-    if policy.get('status') != 'standby':
-        return None
-    require(allow and reason and reason.strip(), 'HOST_STANDBY',
-            '备用主机须同时提供 --allow-standby-host 和非空 --reason')
-    return {'host': policy['host_id'], 'reason': reason.strip()}
-
-
-def require_full_process_scan(unverified_processes):
-    require(not unverified_processes, 'PROCESS_SCAN_PARTIAL', process_scan.PARTIAL_MESSAGE)
 
 
 def now():
@@ -96,58 +82,34 @@ class Manager:
         os.replace(tmp, self.path)
 
     def layout(self, state):
+        rows = self.git.layout(self.policy, state['slots'])
         seats = {inventory.norm(s['path']): s for s in state['slots'].values()}
-        reviewers = {inventory.norm(path) for path in self.policy.get('coordinator_trees', [])}
-        rows = []
-        nonprimary = []
-        for row in self.git.layout(self.policy, state['slots']):
-            key = inventory.norm(row['path'])
-            if key in reviewers:
-                require(not row['primary'] and key not in seats and row.get('detached'),
-                        'COORDINATOR_TREE', f'总控只读审阅树须保持 detached，且不能占用固定席位：{row["path"]}')
-                row = dict(row, coordinator_review=True)
-            elif not row['primary']:
-                nonprimary.append(row)
-            rows.append(row)
+        nonprimary = [r for r in rows if not r['primary']]
         dev = sum(seats.get(inventory.norm(r['path']), {}).get('kind') != 'integration' for r in nonprimary)
         integ = len(nonprimary) - dev
         limits = self.policy['limits']
         require(dev <= limits['development_worktrees'] and integ <= limits['integration_worktrees'],
                 'QUOTA', f'actual development={dev}, integration={integ}; family limit={limits}')
-        require(all(inventory.norm(r['path']) in seats for r in nonprimary),
-                'QUOTA', '发现固定席位和总控审阅登记之外的工作树')
+        require(all(inventory.norm(r['path']) in seats for r in nonprimary), 'UNREGISTERED', 'worktree outside fixed seats')
         for key, s in seats.items():
             matches = [r for r in nonprimary if inventory.norm(r['path']) == key]
             require(len(matches) == 1 and matches[0]['repository'] == s['repository'], 'REPOSITORY', f'invalid seat: {s["id"]}')
         return rows
 
-    def admission_state(self):
-        require_full_process_scan(self.git.scan_processes().unverified_processes)
-        state = self.read()
-        self.layout(state)
-        return state
-
-    def verified_workspace(self, path):
-        ws = self.git.workspace(path)
-        require_full_process_scan(ws['unverified_processes'])
-        return ws
-
     def clean(self, path):
-        ws = self.verified_workspace(path)
+        ws = self.git.workspace(path)
         require(not ws['dirty'] and not ws['local_files'], 'LOCAL_FILES',
                 f'preserve/resolve before switching: {ws["dirty"][:8]} {ws["local_files"][:8]}')
         require(not ws['processes'], 'PROCESSES', f'stop only task-owned processes first: {ws["processes"]}')
         return ws
 
-    def start(self, repository, slot, task, owner, branch, target, baseline, dependencies,
-              source=None, *, allow_standby_host=False, reason=None):
-        override = standby_override(self.policy, allow_standby_host, reason)
+    def start(self, repository, slot, task, owner, branch, target, baseline, dependencies, source=None):
         require(bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{1,79}', task)), 'TASK', 'use a stable task ID')
         branch = branch or 'codex/' + task.lower()
         require(branch == 'codex/' + task.lower(), 'TASK_BRANCH', 'one canonical branch per task/repository')
         key = repository + ':' + task
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.admission_state()
+            state = self.read(); self.layout(state)
             require(slot in state['slots'], 'SLOT', 'unknown seat')
             seat = state['slots'][slot]
             verification = seat['kind'] == 'integration'
@@ -174,8 +136,6 @@ class Manager:
                           close_conditions='validation + review + saved disposition + processes stopped + branch/PR disposal + release',
                           created_at=now(), updated_at=now())
             if verification: record.update(branch=None, mode='verification', source=source)
-            if override:
-                record['standby_host_override'] = dict(override, owner=owner, recorded_at=now())
             state['tasks'][key] = record; seat['task'] = key; self.write(state)
             # A crash here keeps the starting lease. Never automatically expire or steal it.
             if verification: self.git.detach(seat['path'], source)
@@ -185,10 +145,7 @@ class Manager:
 
     def status(self):
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read()
-            if self.policy.get('schema_version') == 3 and not self.path.exists():
-                self.write(state)
-            return state
+            return self.read()
 
     def record_pr(self, repository, task, owner, pr):
         with exclusive(self.path.with_suffix('.lock')):
@@ -205,14 +162,13 @@ class Manager:
     def resume(self, repository, task, owner, head, reason):
         require(bool(reason), 'REASON', 'record why this interrupted/blocked task resumes')
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.admission_state()
-            key = repository + ':' + task
+            state = self.read(); self.layout(state); key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
             record = state['tasks'][key]; seat = state['slots'][record['slot']]
             require(record['owner'] == owner, 'OWNER', 'coordinate an explicit handoff; no automatic takeover')
             require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
             if record.get('mode') == 'verification':
-                ws = self.verified_workspace(seat['path'])
+                ws = self.git.workspace(seat['path'])
                 require(seat['task'] == key and not ws['branch'] and ws['head'] == head == record['source'],
                         'HEAD_CHANGED', 'inspect interrupted verification before resuming')
                 record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
@@ -226,7 +182,7 @@ class Manager:
                 seat['task'] = key; record['status'] = 'resuming'; self.write(state)
                 self.git.resume_branch(seat['path'], record['branch'], head)
             else:
-                ws = self.verified_workspace(seat['path'])
+                ws = self.git.workspace(seat['path'])
                 require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
             record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
             return record
@@ -236,8 +192,7 @@ class Manager:
         require(validation and review and report, 'EVIDENCE', 'validation, review and durable delivery reference required')
         require(dependencies_reviewed, 'DEPENDENCIES', 'confirm undeclared consumers have been checked')
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.admission_state()
-            key = repository + ':' + task
+            state = self.read(); self.layout(state); key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
             r = state['tasks'][key]; seat = state['slots'][r['slot']]
             require(r['owner'] == owner and seat['task'] == key, 'OWNER', 'not the current task lease')
@@ -266,7 +221,6 @@ class Manager:
                 proof = dict(method='saved-remote-branch', ref=r['branch'], head=head)
                 require(not any(p['state'] == 'OPEN' for p in self.git.prs(repository, r['branch'])),
                         'OPEN_PR', 'close with disposition or merge the PR before releasing')
-            require_full_process_scan(self.git.scan_processes().unverified_processes)
             r.update(status='closing', finished_head=head, outcome=outcome, validation=validation, review=review,
                      report=report, pr=pr, proof=proof, reason=reason, next_action=next_action, updated_at=now())
             self.write(state)
@@ -279,21 +233,15 @@ class Manager:
             seat['task'] = None; self.write(state)
             return r
 
-    def bind(self, slot, repository, owner, *, allow_standby_host=False, reason=None):
-        override = standby_override(self.policy, allow_standby_host, reason)
-        if override:
-            override = dict(override, owner=owner, recorded_at=now())
+    def bind(self, slot, repository, owner):
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.admission_state()
+            state = self.read(); self.layout(state)
             require(slot in state['slots'], 'SLOT', slot)
             seat = state['slots'][slot]
             require(not seat['task'], 'OCCUPIED', str(seat['task']))
             require(not seat.get('replacement'), 'INTERRUPTED_BIND', 'inspect recorded replacement and actual Git state; no automatic takeover')
             require(repository in self.git.roots, 'REPOSITORY', repository)
             if seat['repository'] == repository:
-                if override:
-                    seat['standby_host_override'] = override
-                    self.write(state)
                 return seat
             ws = self.clean(seat['path'])
             require(not ws.get('retained_caches'), 'RETAINED_CACHE', 'inspect and preserve reusable caches before removing a seat')
@@ -307,17 +255,11 @@ class Manager:
                     'HEAD_CHANGED', 'workspace changed during replacement checks')
             old = dict(seat)
             seat['replacement'] = dict(repository=repository, path=newpath, base=base, started_at=now(), owner=owner)
-            if override:
-                seat['replacement']['standby_host_override'] = override
             self.write(state)
             # Normal remove only. No force, recursive shell delete, copying or transient extra seat.
             self.git.replace(old, repository, newpath, base)
             seat.update(repository=repository, path=newpath, owner=owner, task=None)
-            seat.pop('replacement')
-            seat.pop('standby_host_override', None)
-            if override:
-                seat['standby_host_override'] = override
-            self.write(state)
+            seat.pop('replacement'); self.write(state)
             return seat
 
 
@@ -328,15 +270,12 @@ class GitBackend:
         for repo, path in self.roots.items():
             require(inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin')) == repo,
                     'REPOSITORY', f'canonical origin mismatch: {path}')
-        common = inventory.git(self.roots['CP6'], 'rev-parse', '--path-format=absolute', '--git-common-dir')
-        self.runtime = Path(common) / 'cp6-workspaces'
-        self.seats = inventory.seats_by_path(policy)
 
     def default_target(self, repo):
         return next(p.get('target', 'main') for p in self.policy['primary_checkouts'] if p['repository'] == repo)
 
     def layout(self, policy, bindings):
-        records, _, errors = inventory.discover(list(self.roots.values()), policy.get('scan_containers', []))
+        records, _, errors = inventory.discover(list(self.roots.values()), policy.get('scan_containers', inventory.DEFAULT_CONTAINERS))
         require(not any('error' in e for e in errors), 'SCAN_ERROR', str(errors)[:500])
         result = []
         for r in records:
@@ -344,31 +283,29 @@ class GitBackend:
             require(not primary or inventory.norm(r['path']) == inventory.norm(self.roots[r['repository']]),
                     'EXTRA_CLONE', r['path'])
             require(Path(r['path']).exists(), 'MISSING_TREE', r['path'])
-            result.append(dict(path=r['path'], repository=r['repository'], primary=primary,
-                               detached='detached' in r and 'branch' not in r))
+            result.append(dict(path=r['path'], repository=r['repository'], primary=primary))
         return result
 
-    def scan_processes(self):
-        try:
-            return process_scan.processes(units_directory=self.runtime / 'units', seat_ids=set(self.seats.values()))
-        except process_scan.ProcessScanError as exc:
-            raise Refusal('PROCESS_SCAN', str(exc)) from exc
-
-    def workspace(self, path, scan=None):
+    def workspace(self, path):
         require(not Path(path).is_symlink() and not getattr(Path(path), 'is_junction', lambda: False)(), 'LINK', path)
         origin = inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin'))
         ignored = inventory.git(path, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z').split('\0')
         # Only dependency caches are retained by default. Unknown ignored config/output blocks reuse.
         caches = [x for x in ignored if x and x.rstrip('/').split('/')[-1] == 'node_modules']
         ignored = [x for x in ignored if x and x not in caches]
-        scan = self.scan_processes() if scan is None else scan
-        process = process_scan.references(path, scan.rows)
-        process.extend(scan.processes_by_seat.get(self.seats.get(inventory.norm(path)), ()))
+        code = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress'
+        p = subprocess.run(['powershell', '-NoProfile', '-Command', code], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        require(p.returncode == 0, 'PROCESS_SCAN', 'could not inspect processes')
+        rows = json.loads(p.stdout or '[]'); rows = rows if isinstance(rows, list) else [rows]
+        byid = {x['ProcessId']: x for x in rows}; excluded = {os.getpid()}; cur = os.getpid()
+        while cur in byid and byid[cur]['ParentProcessId'] not in excluded:
+            cur = byid[cur]['ParentProcessId']; excluded.add(cur)
+        process = [dict(pid=x['ProcessId'], name=x['Name']) for x in rows if x['ProcessId'] not in excluded
+                   and inventory.norm(path) in ((x.get('CommandLine') or '')+' '+(x.get('ExecutablePath') or '')).replace('\\','/').casefold()]
         return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
                     branch=inventory.git(path, 'branch', '--show-current'),
                     dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
-                    local_files=ignored, retained_caches=caches, processes=process,
-                    unverified_processes=scan.unverified_processes)
+                    local_files=ignored, retained_caches=caches, processes=process)
 
     def target(self, repo, target):
         require(target == self.default_target(repo), 'TARGET', 'use the registered target; changes need coordinator review')
@@ -497,7 +434,7 @@ class GitBackend:
 
 
 def capacity(policy, state):
-    discovered, _, discovery_errors = inventory.discover([p['path'] for p in policy['primary_checkouts']], policy.get('scan_containers', []))
+    discovered, _, discovery_errors = inventory.discover([p['path'] for p in policy['primary_checkouts']], policy.get('scan_containers', inventory.DEFAULT_CONTAINERS))
     paths = list({inventory.norm(p): p for p in policy['capacity']['paths'] + [s['path'] for s in state['slots'].values()] + [r['path'] for r in discovered]}.values())
     existing = [p for p in paths if Path(p).exists()]
     roots = [p for p in existing if not any(inventory.norm(p).startswith(inventory.norm(q)+'/') for q in existing if p != q)]
@@ -515,7 +452,7 @@ def capacity(policy, state):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--registry', type=Path, default=registry.default_path())
+    p.add_argument('--registry', default='D:/CP6/docs/development/worktrees/registry.json')
     sub = p.add_subparsers(dest='command', required=True)
     status = sub.add_parser('status'); status.add_argument('--capacity', action='store_true'); status.add_argument('--output')
     bind = sub.add_parser('bind'); bind.add_argument('--slot', required=True); bind.add_argument('--repository', required=True); bind.add_argument('--owner', required=True)
@@ -533,46 +470,26 @@ def main():
             s.add_argument('--outcome', choices=['merged','deferred','cancelled','superseded','verified'], required=True)
             for flag in ('validation','review','report'): s.add_argument('--'+flag, required=True)
             s.add_argument('--pr', type=int); s.add_argument('--adopted-commit'); s.add_argument('--next-action', default=''); s.add_argument('--dependencies-reviewed', action='store_true')
-    for command in (bind, sub.choices['start']):
-        command.add_argument('--allow-standby-host', action='store_true')
-        command.add_argument('--reason')
-    a = p.parse_args()
-    policy = registry.load(a.registry)
-    if a.command in ('start', 'bind'):
-        standby_override(policy, a.allow_standby_host, a.reason)
+    a = p.parse_args(); policy = json.loads(Path(a.registry).read_text(encoding='utf-8-sig'))
+    require(policy['schema_version'] == 2, 'POLICY', 'update the canonical registry to lifecycle schema 2')
     git = GitBackend(policy)
-    mgr = Manager(policy, git.runtime / 'state.json', git)
+    common = Path(inventory.git(git.roots['CP6'], 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    mgr = Manager(policy, common/'cp6-workspaces/state.json', git)
     if a.command == 'status':
         result = mgr.status()
         try: result['actual_layout'] = mgr.layout(result)
         except Refusal as e: result['layout_error'] = str(e)
         result['workspace_checks'] = {}
-        result.update(unverified_processes=[], unverified_outside_dispatch=[], warnings=[])
-        try:
-            scan = git.scan_processes()
-        except Refusal as exc:
-            result['workspace_checks'] = {key: {'error': str(exc)} for key in result['slots']}
-        else:
-            result['unverified_processes'] = scan.unverified_processes
-            result['unverified_outside_dispatch'] = scan.unverified_outside_dispatch
-            if scan.unverified_processes:
-                result['warnings'].append(f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}')
-            for key, seat in result['slots'].items():
-                try:
-                    result['workspace_checks'][key] = git.workspace(seat['path'], scan)
-                    result['workspace_checks'][key].pop('unverified_processes')
-                except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-                    result['workspace_checks'][key] = {'error': str(exc)}
+        for key, seat in result['slots'].items():
+            try: result['workspace_checks'][key] = git.workspace(seat['path'])
+            except (Refusal, OSError, RuntimeError, subprocess.SubprocessError) as e: result['workspace_checks'][key] = dict(error=str(e))
         result['runtime_path'] = str(mgr.path)
-        if 'host_id' in policy:
-            result.update(host=policy['host_id'], host_status=policy['status'])
         if a.capacity: result['capacity'] = capacity(policy, result)
         if a.output: Path(a.output).write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     elif a.command == 'start':
-        result = mgr.start(a.repository, a.slot, a.task, a.owner, a.branch, a.target or git.default_target(a.repository), a.baseline, a.depends_on, a.source,
-                           allow_standby_host=a.allow_standby_host, reason=a.reason)
+        result = mgr.start(a.repository, a.slot, a.task, a.owner, a.branch, a.target or git.default_target(a.repository), a.baseline, a.depends_on, a.source)
     elif a.command == 'resume': result = mgr.resume(a.repository, a.task, a.owner, a.head, a.reason)
-    elif a.command == 'bind': result = mgr.bind(a.slot, a.repository, a.owner, allow_standby_host=a.allow_standby_host, reason=a.reason)
+    elif a.command == 'bind': result = mgr.bind(a.slot, a.repository, a.owner)
     elif a.command == 'record-pr': result = mgr.record_pr(a.repository, a.task, a.owner, a.pr)
     else:
         result = mgr.finish(a.repository, a.task, a.owner, a.head, a.outcome, a.validation, a.review, a.report, a.pr, a.adopted_commit, a.reason, a.next_action, a.dependencies_reviewed)
