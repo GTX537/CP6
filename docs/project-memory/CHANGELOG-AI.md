@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP02-33 批准历史 CRM 身份原来源并完成首次 Bootstrap](../development/evidence/WP02-33/DELIVERY.md)（DONE），核对时间 `2026-12-10T06:21:07+00:00`。
 - [WP08-03 真实WO创建、工程快照及CP22接收Owner](../development/evidence/WP08-03/DELIVERY.md)（DONE），核对时间 `2026-12-09T18:49:45.240789+00:00`。
 - [WP08-01 设备工作中心版本、归属与当前资源门](../development/evidence/WP08-01/DELIVERY.md)（DONE），核对时间 `2026-12-09T00:31:23+00:00`。
 - [WP10-14 采购实际收货、GR/PO共同门与质量应用](../development/evidence/WP10-14/DELIVERY.md)（DONE），核对时间 `2026-12-08T19:04:43.033896+00:00`。
