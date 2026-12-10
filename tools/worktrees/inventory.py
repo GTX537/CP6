@@ -1,18 +1,20 @@
-"""Read-only CP6-family worktree/copy inventory. Never fetches, removes or prunes.
-
-Python 3.10+ and Git; Windows process inspection uses PowerShell. Explicit
---output writes JSON and Markdown reports only. Missing/error evidence is retained.
-"""
+"""只读盘点 CP6 四仓的工作树和副本，保留缺失与错误证据。"""
 import argparse, collections, concurrent.futures, datetime, json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
+import process_scan
+import registry
+
 ALLOWED = {'cp6': 'CP6', 'cp6.crm': 'CP6.CRM', 'cp6.platform': 'CP6.Platform', 'cp6.ai-handoff': 'CP6.AI-Handoff'}
-DEFAULT_ROOTS = ['D:/CP6', 'D:/CP6.CRM', 'D:/CP6/CP6.Platform', 'D:/CP6.AI-Handoff']
-DEFAULT_CONTAINERS = ['D:/CP6-worktrees', 'D:/CP6.CRM-worktrees', 'D:/CP6.Platform-worktrees', 'D:/CP6.AI-Handoff-worktrees', 'D:/CP6/CP6.CRM', 'D:/CP6/tmp/clones', 'D:/CP6/tmp/worktrees', 'D:/CP6/.claude/worktrees', str(Path.home()/'.codex/worktrees')]
 
 def norm(p):
-    value=os.path.normcase(os.path.abspath(p)).replace('\\', '/').casefold()
-    return value[4:] if value.startswith('//?/') else value
+    value = os.path.abspath(p)
+    if os.name == 'nt':
+        return value.replace('\\', '/').casefold().removeprefix('//?/')
+    return value
+def seats_by_path(policy):
+    return {norm(seat[key]): seat['id'] for seat in policy['slots']
+            for key in ('path', 'replacement_path') if key in seat}
 def fs_path(p):
     value=os.path.abspath(p)
     return '\\\\?\\'+value if os.name=='nt' and not value.startswith('\\\\?\\') else value
@@ -44,7 +46,13 @@ def discover(roots, containers):
         try: seeds.extend(find_copies(Path(p)))
         except OSError as e: exclusions.append({'path':p,'error':str(e)})
     # Direct CP6-prefixed clones are only admitted after checking their exact remote.
-    if Path('D:/').exists():seeds.extend(p for p in Path('D:/').iterdir() if p.is_dir() and p.name.casefold().startswith('cp6') and (p/'.git').exists())
+    if os.name == 'nt':
+        for drive in sorted({Path(p).anchor for p in roots if Path(p).anchor}):
+            try:
+                seeds.extend(p for p in Path(drive).iterdir()
+                             if p.is_dir() and p.name.casefold().startswith('cp6') and (p / '.git').exists())
+            except OSError as exc:
+                exclusions.append({'path': drive, 'error': str(exc)})
     for p in seeds:
         if not p.exists():continue
         try:
@@ -98,12 +106,7 @@ def unregistered_candidates(containers, records):
             except OSError as e:
                 result.append(dict(path=str(p),classification='unregistered-scan-error',error=str(e)))
     return result
-def processes():
-    if os.name!='nt':return [],'not available on this platform'
-    r=subprocess.run(['powershell','-NoProfile','-Command','Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=60)
-    if r.returncode:return [],'process query failed'
-    return json.loads(r.stdout or '[]'),None
-def inspect(record, allroots, refs, process_list, active_paths):
+def inspect(record, allroots, refs, process_list, active_paths, process_error=None, unit_refs=()):
     r=dict(record);r['registered_head']=r.pop('HEAD',None);p=Path(r['path']);r['errors']=[]
     if not p.exists():return dict(r,classification='missing-registration',reason='directory absent; prune is metadata-only',logical_bytes=0)
     r.update(size_scan(p,allroots))
@@ -128,11 +131,10 @@ def inspect(record, allroots, refs, process_list, active_paths):
         if known:r['unique_to_current_remote_heads_count']=int(git(p,'rev-list','--count',r['head'],'--not',*known))
         r['agents_files']=[str(f) for f in [p/'AGENTS.md',*(parent/'AGENTS.md' for parent in p.parents)] if f.is_file()]
     except (RuntimeError,OSError,AssertionError,subprocess.TimeoutExpired) as e:r['errors'].append(str(e))
-    needle=norm(p)
-    r['process_refs']=[{'pid':x['ProcessId'],'name':x['Name']} for x in process_list if needle in str(x.get('CommandLine') or '').replace('\\','/').casefold() or needle in str(x.get('ExecutablePath') or '').replace('\\','/').casefold()]
+    r['process_refs'] = process_scan.references(p, process_list) + list(unit_refs)
     if r['is_primary']:r.update(classification='primary-retain',reason='primary checkout; never remove')
     elif norm(p) in active_paths or r['process_refs']:r.update(classification='in-use',reason='explicit retained/active path or process reference')
-    elif r['errors'] or r['scan_errors'] or r.get('remote_probe_error'):r.update(classification='manual-review',reason='inspection or remote verification incomplete')
+    elif r['errors'] or r['scan_errors'] or r.get('remote_probe_error') or process_error:r.update(classification='manual-review',reason='inspection or remote verification incomplete')
     elif r.get('status') or r.get('ignored') or r['reparse_points'] or r['nested_roots'] or 'locked' in r:r.update(classification='manual-review',reason='local files/links/lock/nested repository require preservation review')
     elif r.get('remote_saved_refs'):r.update(classification='saved-awaiting-task-review',reason='Git contents remotely recoverable; task completion/ownership still must be checked')
     else:r.update(classification='manual-review',reason='HEAD not proven saved on current remote branch')
@@ -151,10 +153,15 @@ def markdown(data):
     return '\n'.join(text)
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--root',action='append');ap.add_argument('--container',action='append');ap.add_argument('--active',action='append',default=[]);ap.add_argument('--output',type=Path);ap.add_argument('--workers',type=int,default=4);ap.add_argument('--registry',type=Path);args=ap.parse_args()
-    registry_path=args.registry or Path(__file__).resolve().parents[2]/'docs/development/worktrees/registry.json'
-    registry=json.loads(registry_path.read_bytes()) if registry_path.is_file() else {}
-    retained=[s['path'] for s in registry.get('slots',[]) if s.get('path') and s.get('status') in ['active','ready','reserved']]
-    records,commons,exclusions=discover(args.root or DEFAULT_ROOTS,args.container or DEFAULT_CONTAINERS)
+    registry_path = args.registry or registry.default_path()
+    try:
+        policy = registry.load(registry_path)
+    except (OSError, ValueError, registry.RegistryError) as exc:
+        ap.exit(2, str(exc) + '\n')
+    roots = args.root or [p['path'] for p in policy['primary_checkouts']]
+    containers = args.container or policy.get('scan_containers', [])
+    retained = [s['path'] for s in policy['slots'] if s.get('status') in ('active', 'ready', 'reserved')]
+    records, commons, exclusions = discover(roots, containers)
     refs={}
     for key,c in commons.items():
         try:
@@ -163,15 +170,32 @@ def main():
             refs[key]={'heads':heads,'known_heads':[sha for sha in set(heads.values()) if sha in local or git(c['root'],'cat-file','-e',sha,check=False).returncode==0]}
             print('Verified remote: '+c['repository']+' '+c['common_dir'],file=sys.stderr,flush=True)
         except (RuntimeError,OSError,subprocess.TimeoutExpired) as e:refs[key]={'error':str(e)}
-    procs,perror=processes();allroots={norm(x['path']) for x in records};active={norm(x) for x in [os.getcwd(),*args.active,*retained]};results=[]
+    perror = None
+    cp6_common = next((c['common_dir'] for c in commons.values() if c['repository'] == 'CP6'), None)
+    units_directory = Path(cp6_common) / 'cp6-workspaces/units' if cp6_common else None
+    seats = seats_by_path(policy)
+    try:
+        scan = process_scan.processes(units_directory=units_directory, seat_ids=set(seats.values()),
+                                      include_windows_ancestors=True)
+        if scan.unverified_processes:
+            perror = f'PROCESS_SCAN_PARTIAL: {process_scan.PARTIAL_MESSAGE}'
+    except process_scan.ProcessScanError as exc:
+        scan, perror = process_scan.Scan([], []), f'PROCESS_SCAN: {exc}'
+    allroots={norm(x['path']) for x in records};active={norm(x) for x in [os.getcwd(),*args.active,*retained]};results=[]
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1,min(args.workers,8))) as pool:
-        futures=[pool.submit(inspect,r,allroots,refs,procs,active) for r in records]
+        futures = [pool.submit(inspect, r, allroots, refs, scan.rows, active, perror,
+                               scan.processes_by_seat.get(seats.get(norm(r['path'])), ()))
+                   for r in records]
         for f in concurrent.futures.as_completed(futures):
             results.append(f.result())
             if len(results)%10==0:print(f'Inventoried {len(results)}/{len(records)}',file=sys.stderr,flush=True)
-    data=dict(observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),measurement='Logical file lengths, no reparse traversal; nested inventoried roots excluded from parents. Hardlinks may be counted per path. Not allocated disk size or a deletion recommendation.',process_query_error=perror,process_limit='Command/executable references are clues, not proof that an idle editor has no open handles. Normal git worktree remove must still be used without force.',repositories=list(commons.values()),remote_probes=refs,excluded=exclusions,worktrees=sorted(results,key=lambda x:(x['repository'],x['path'])),volumes={v:dict(zip(['total','used','free'],shutil.disk_usage(v+':/'))) for v in ['C','D'] if Path(v+':/').exists()})
-    data['registry_path']=str(registry_path) if registry else None
-    data['unregistered_candidates']=unregistered_candidates(args.container or DEFAULT_CONTAINERS,records)
+    data=dict(observed_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),measurement='Logical file lengths, no reparse traversal; nested inventoried roots excluded from parents. Hardlinks may be counted per path. Not allocated disk size or a deletion recommendation.',process_query_error=perror,process_limit='命令行、程序路径和 Linux 工作目录只用于定位进程；仍须确认实际写入者并正常移除工作树。',repositories=list(commons.values()),remote_probes=refs,excluded=exclusions,worktrees=sorted(results,key=lambda x:(x['repository'],x['path'])),volumes={v:shutil.disk_usage(v)._asdict() for v in policy['capacity']['min_free_gib'] if Path(v).exists()})
+    data['registry_path'] = str(registry_path)
+    data['unverified_processes'] = scan.unverified_processes
+    data['unverified_outside_dispatch'] = scan.unverified_outside_dispatch
+    if 'host_id' in policy:
+        data['host'] = policy['host_id']
+    data['unregistered_candidates'] = unregistered_candidates(containers, records)
     data['total_logical_bytes']=sum(x['logical_bytes'] for x in results);data['classifications']=dict(collections.Counter(x['classification'] for x in results))
     if args.output:
         args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8');args.output.with_suffix('.md').write_text(markdown(data),encoding='utf-8')
