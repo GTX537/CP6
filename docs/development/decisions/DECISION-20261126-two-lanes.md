@@ -18,3 +18,7 @@
 ## 决定 3：WP02-29 四平台目标无归属缺口（回复 QUESTION `5fbe1723`）
 
 台账位置为 `targets` 中 `PLT-HTTP-01`、`PLT-MSG-01`、`PLT-OBS-01` 和 `PLT-RELEASE-01` 的 `completion_audit.gaps`，对应归属为 `WP14-08`、`WP14-09`、`WP14-10`。[状态台账](../roadmap.json)
+
+## 2026-12-09 主机迁移补记
+
+Main／CRM 双线继续每线一次一卡，共用互斥资源须避让，四仓合计两开发和一集成席位的上限继续适用。席位路径以 [登记表](../worktrees/registry.json) 的当前主机配置为准。日常开发在 `cp6dev`，`windows-dev` 保留为 `standby`。总控按 [工作区政策](../worktrees/POLICY.md) 核对两台主机，确保同一张卡仅在一台主机持有席位。

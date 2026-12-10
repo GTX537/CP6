@@ -1,0 +1,9 @@
+[Unit]
+Description=每日备份 CP6 总控资料
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
