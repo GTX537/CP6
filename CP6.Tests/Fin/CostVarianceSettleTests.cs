@@ -17,10 +17,13 @@ namespace CP6.Tests.Fin;
 /// </summary>
 public class CostVarianceSettleTests
 {
+    private static readonly DateTime ShipmentInvoiceDate = new(2026, 6, 15);
+
     private static async Task<(CP6.Core.EFDbContext.CP6Context db, CostSettleService svc)> SetupAsync(
         Action<CostSheet> configure)
     {
         var db = TestHelper.CreateInMemoryContext();
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         // 直接 seed 科目角色（GlAccount 默认 IsLeaf=true；RoleIdAsync 只查 Role+IsActive）
         foreach (var role in new[] { "WIP", "FG", "INVENTORY", "DIRECT_LABOR", "MFG_OVERHEAD", "COGS" })
             db.GlAccounts.Add(new GlAccount { Code = role, Name = role, Role = role, IsActive = true });
@@ -162,6 +165,9 @@ public class CostVarianceSettleTests
         SetupEndToEndAsync(Action<CostSheet> configure)
     {
         var db = TestHelper.CreateInMemoryContext();
+        // 成本按结转当天过账，出货凭证沿用固定的发票日。
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
+        await SimulatedFiscalCalendar.PrepareAsync(db, ShipmentInvoiceDate);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");   // AR 过账需完整 COA（AR_CONTROL/REVENUE/TAX 等）
         PostingRuleSeed.EnsureSeeded(db);                              // AR.Cogs 引擎规则（借 COGS/贷 FG）
@@ -184,7 +190,7 @@ public class CostVarianceSettleTests
     private static FinShipmentInvoiceRequest ShipAll() => new()
     {
         ShipmentId = "SHP-E2E", WorkOrderNo = "WOE", CustomerId = "CUST1",
-        InvoiceDate = new DateTime(2026, 6, 15), DueDate = new DateTime(2026, 7, 15),
+        InvoiceDate = ShipmentInvoiceDate, DueDate = new DateTime(2026, 7, 15),
         EstimatedCost = 9999m,   // 应被 FgUnitCost 真实成本覆盖
         Lines = { new FinShipmentInvoiceLine { ItemId = "P1", Qty = 10, UnitPrice = 100 } },
     };

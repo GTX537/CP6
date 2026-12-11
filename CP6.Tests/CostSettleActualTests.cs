@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Core.Services.Fin;
+using CP6.Tests.Fin;
 
 namespace CP6.Tests;
 
@@ -17,6 +18,7 @@ public class CostSettleActualTests
     public async Task Settle_CreditsActualLaborOverhead_FgAtStandard_VarianceToCogs()
     {
         var db = TestHelper.CreateInMemoryContext();
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         // 科目角色（直接 seed：GlAccount 默认 IsLeaf=true，RoleIdAsync 只查 Role+IsActive，过账校验要求末级/启用）
         foreach (var role in new[] { "WIP", "FG", "INVENTORY", "DIRECT_LABOR", "MFG_OVERHEAD", "COGS" })
             db.GlAccounts.Add(new GlAccount { Code = role, Name = role, Role = role, IsActive = true });

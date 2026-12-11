@@ -4,6 +4,7 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Wms;
+using CP6.Tests.Fin;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -34,6 +35,7 @@ public class StockMovementGlPostingTests
         });
         await db.SaveChangesAsync();
 
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);

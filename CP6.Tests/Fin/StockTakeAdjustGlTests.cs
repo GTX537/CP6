@@ -36,6 +36,7 @@ public class StockTakeAdjustGlTests
         });
         await db.SaveChangesAsync();
 
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);
