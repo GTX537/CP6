@@ -26,6 +26,41 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private const int FiscalFixtureYear = 2026;
 
     [TenantManagementPostgresTheory]
+    [InlineData(null, "CALENDAR_GAP")]
+    [InlineData(PeriodStatus.Closing, "E-FIN-112")]
+    [InlineData(PeriodStatus.Closed, "E-FIN-112")]
+    [InlineData(PeriodStatus.YearClosed, "E-FIN-404")]
+    public async Task WP1168_ordinary_post_rejects_unavailable_period(PeriodStatus? status, string expectedCode)
+    {
+        await using var h = await Seed();
+        var date = new DateTime(FiscalFixtureYear, 6, 15);
+        if (status is PeriodStatus periodStatus)
+            await SimulatedFiscalCalendar.PrepareAsync(h.Db, date, status: periodStatus);
+
+        var gl = new GlAccountService(h.Db);
+        await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "模拟科目");
+        var cash = (await gl.GetByCodeAsync("1001"))!.Id;
+        var bank = (await gl.GetByCodeAsync("1002"))!.Id;
+        var journal = new JournalEntryService(h.Db, new FiscalPeriodService(h.Db, 1), new FinSequenceService(h.Db));
+        var voucher = new JournalEntry
+        {
+            Id = Guid.NewGuid(), VoucherDate = date, Source = VoucherSource.Inventory, SourceDocNo = "模拟期间门拒绝",
+            Lines = { new() { AccountId = cash, Debit = 10m }, new() { AccountId = bank, Credit = 10m } },
+        };
+
+        var result = await journal.AutoPostAsync(voucher);
+
+        Assert.False(result.Ok);
+        Assert.Equal(expectedCode, result.Code);
+        Assert.False(await h.Db.JournalEntries.AnyAsync(row => row.Id == voucher.Id));
+        var statuses = await h.Db.FiscalPeriods.AsNoTracking().Select(row => row.Status).ToListAsync();
+        if (status is PeriodStatus originalStatus)
+            Assert.Equal(originalStatus, Assert.Single(statuses));
+        else
+            Assert.Empty(statuses);
+    }
+
+    [TenantManagementPostgresTheory]
     [InlineData(false, "invoice-post", 1)]
     [InlineData(false, "payment-pay", 1)]
     [InlineData(true, "invoice-post", 2)]

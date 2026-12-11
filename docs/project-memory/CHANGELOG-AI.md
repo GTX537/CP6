@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-68 WP11-08 会计期间写入门引起的 Fin／成本旧用例回归修复](../development/evidence/WP11-68/DELIVERY.md)（DONE），核对时间 `2026-12-11T03:04:24.803077Z`。
 - [WP09-03 IQC真实来料任务、采样与完整测量证据](../development/evidence/WP09-03/DELIVERY.md)（DONE），核对时间 `2026-12-11T00:06:15.111264+00:00`。
 - [WP07-16 采购取锁探针及 PO／RFQ／PR／Arrival／GR 的 RC 准入](../development/evidence/WP07-16/DELIVERY.md)（DONE），核对时间 `2026-12-10T11:44:53.1406407Z`。
 - [WP11-67 财务 FX 历史读取的 ReadCommitted 准入](../development/evidence/WP11-67/DELIVERY.md)（DONE），核对时间 `2026-12-10T08:06:32.9405323Z`。

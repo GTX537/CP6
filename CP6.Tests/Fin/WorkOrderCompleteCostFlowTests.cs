@@ -42,6 +42,7 @@ public class WorkOrderCompleteCostFlowTests
     /// <summary>真 GL + 真 CostCollect/CostSettle + 真 FinBridgeHook（工费留 0 走 collect 默认）。</summary>
     private static async Task<Kit> SetupHookAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         PostingRuleSeed.EnsureSeeded(db);

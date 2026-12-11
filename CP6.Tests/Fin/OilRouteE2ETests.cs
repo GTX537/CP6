@@ -52,6 +52,7 @@ public class OilRouteE2ETests
 
     private static async Task SeedCoaAndRulesAsync(CP6Context db)
     {
+        await SimulatedFiscalCalendar.PrepareAsync(db, DateTime.Today);
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "seed");
         PostingRuleSeed.EnsureSeeded(db);

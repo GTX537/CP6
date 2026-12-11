@@ -8,6 +8,7 @@ using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Pub;
 using CP6.Entity.DomainModels.Pur;
+using CP6.Tests.Fin;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
 
@@ -21,15 +22,21 @@ public class PurchaseToApIntegrationTests
 {
     private const string Sup = "SUP1";
     private const string Item = "ITEM001";
+    private static readonly DateTime InvoiceDate = new(2026, 6, 12);
 
-    private static CP6Context NewDb() => new(new DbContextOptionsBuilder<CP6Context>()
-        .UseInMemoryDatabase(Guid.NewGuid().ToString())
-        .Options);
+    private static async Task<CP6Context> NewDbAsync()
+    {
+        var db = new CP6Context(new DbContextOptionsBuilder<CP6Context>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options);
+        await SimulatedFiscalCalendar.PrepareAsync(db, InvoiceDate);
+        return db;
+    }
 
     [Fact]
     public async Task FullChain_Po_To_Receipt_To_Match_BuildsRealPostedApInvoice_WithPoId()
     {
-        using var db = NewDb();
+        using var db = await NewDbAsync();
 
         // ── 财务真实环境：科目表(含 1401 原材料 INVENTORY / AP_CONTROL / TAX_INPUT) + AP 记账规则 + 引擎 ──
         var gl = new GlAccountService(db);
@@ -77,7 +84,7 @@ public class PurchaseToApIntegrationTests
         // 3) 三单匹配（发票 10 × 100，同价）→ 财务真建并过账 AP
         var m = await matchSvc.MatchInvoiceAsync(new MatchInvoiceDto
         {
-            PoNo = po.PoNo, SupplierInvoiceNo = "SI-INTEG-1", InvoiceDate = new DateTime(2026, 6, 12),
+            PoNo = po.PoNo, SupplierInvoiceNo = "SI-INTEG-1", InvoiceDate = InvoiceDate,
             Lines = { new MatchInvoiceLineDto { PoLineNo = 1, Qty = 10m, UnitPrice = 100m } },
         }, "ap-clerk");
 
@@ -112,7 +119,7 @@ public class PurchaseToApIntegrationTests
     [Fact]
     public async Task FullChain_Idempotent_SameSupplierInvoice_NotDoubleBilled()
     {
-        using var db = NewDb();
+        using var db = await NewDbAsync();
         var gl = new GlAccountService(db);
         await gl.ImportTemplateAsync(FinCoaTemplate.CnGaap, "t");
         PostingRuleSeed.EnsureSeeded(db);
@@ -137,7 +144,7 @@ public class PurchaseToApIntegrationTests
         await poSvc.SubmitForApprovalAsync(po.PoNo, "buyer");
         await grSvc.ConfirmReceiveAsync(new GrCreateDto { PoNo = po.PoNo, Lines = { new GrLineCreateDto { PoLineNo = 1, ReceivedQty = 10m } } }, "wh");
 
-        var dto = new MatchInvoiceDto { PoNo = po.PoNo, SupplierInvoiceNo = "SI-DUP", InvoiceDate = new DateTime(2026, 6, 12), Lines = { new MatchInvoiceLineDto { PoLineNo = 1, Qty = 5m, UnitPrice = 100m } } };
+        var dto = new MatchInvoiceDto { PoNo = po.PoNo, SupplierInvoiceNo = "SI-DUP", InvoiceDate = InvoiceDate, Lines = { new MatchInvoiceLineDto { PoLineNo = 1, Qty = 5m, UnitPrice = 100m } } };
         await matchSvc.MatchInvoiceAsync(dto, "ap-clerk");
 
         // 同一供应商发票号再匹配 → 采购侧幂等挡（不会进财务重复建票）
