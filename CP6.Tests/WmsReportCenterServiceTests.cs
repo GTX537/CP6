@@ -170,5 +170,6 @@ public class WmsReportCenterServiceTests
         Assert.Contains("ProductCd,OutCount,OutQty,CumulativeRatio,AbcRank", text);
         Assert.Contains("PA,5,100,80,A", text);
         Assert.Contains("\"PB,X\",2,25,100,B", text);
+        Assert.Equal("ProductCd,OutCount,OutQty,CumulativeRatio,AbcRank\r\nPA,5,100,80,A\r\n\"PB,X\",2,25,100,B\r\n", text);
     }
 }

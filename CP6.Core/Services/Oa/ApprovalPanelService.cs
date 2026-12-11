@@ -72,9 +72,12 @@ public sealed class ApprovalPanelService : IApprovalPanelService
 
     internal static string? RenderDetailRoute(string? template, string bizId)
     {
-        if (string.IsNullOrWhiteSpace(template) || !template.StartsWith('/') ||
-            template.StartsWith("//", StringComparison.Ordinal) ||
-            Uri.TryCreate(template, UriKind.Absolute, out _))
+        if (string.IsNullOrEmpty(template) || !template.StartsWith('/'))
+            return null;
+        // 根相对路由是浏览器路径。Unix 上的 Uri 会把它识别为绝对 file URI。
+        var decoded = Uri.UnescapeDataString(template);
+        if (decoded.StartsWith("//", StringComparison.Ordinal) ||
+            decoded.Contains('\\') || decoded.Any(char.IsControl))
             return null;
         var withoutPlaceholder = template.Replace("{bizId}", "", StringComparison.Ordinal);
         if (withoutPlaceholder.Contains('{') || withoutPlaceholder.Contains('}')) return null;

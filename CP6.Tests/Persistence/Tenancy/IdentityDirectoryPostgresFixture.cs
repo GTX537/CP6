@@ -135,6 +135,11 @@ public class IdentityDirectoryPostgresFixture : IAsyncLifetime
     }
     internal static async Task Sql(NpgsqlConnection connection, string sql)
     { await using var command = new NpgsqlCommand(sql, connection); await command.ExecuteNonQueryAsync(); }
-    internal static async Task<T> Scalar<T>(NpgsqlConnection connection, string sql)
-    { await using var command = new NpgsqlCommand(sql, connection); return (T)(await command.ExecuteScalarAsync())!; }
+    internal static async Task<T> Scalar<T>(NpgsqlConnection connection, string sql, CancellationToken ct = default)
+    { await using var command = new NpgsqlCommand(sql, connection); return (T)(await command.ExecuteScalarAsync(ct))!; }
+
+    internal static Task WaitForBlockedDirectoryAsync(NpgsqlConnection observer, Task pending) =>
+        OwnedTestTimeout.WaitForDatabaseAsync(ct => Scalar<bool>(observer,
+            "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='directory_a' AND wait_event_type='Lock' AND query LIKE '%Snapshot%')", ct),
+            "目录读取等待 PostgreSQL 锁", pending);
 }

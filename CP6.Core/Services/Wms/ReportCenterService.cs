@@ -211,12 +211,12 @@ public partial class ReportCenterService : IReportCenterService
         var sb = new StringBuilder();
 
         // Header
-        sb.AppendLine(string.Join(",", props.Select(p => EscapeCsv(p.Name))));
+        sb.AppendJoin(',', props.Select(p => EscapeCsv(p.Name))).Append("\r\n");
 
         // Rows
         foreach (var r in rows)
         {
-            sb.AppendLine(string.Join(",", props.Select(p =>
+            sb.AppendJoin(',', props.Select(p =>
             {
                 var v = p.GetValue(r);
                 if (v == null) return string.Empty;
@@ -224,7 +224,7 @@ public partial class ReportCenterService : IReportCenterService
                 if (v is decimal dec) return EscapeCsv(dec.ToString(CultureInfo.InvariantCulture));
                 if (v is double dbl) return EscapeCsv(dbl.ToString(CultureInfo.InvariantCulture));
                 return EscapeCsv(v.ToString() ?? string.Empty);
-            })));
+            })).Append("\r\n");
         }
         var bom = new byte[] { 0xEF, 0xBB, 0xBF };
         var body = Encoding.UTF8.GetBytes(sb.ToString());

@@ -83,7 +83,7 @@ public sealed class TenantStoragePostgresFixture : IAsyncLifetime
             log_min_error_statement = 'panic'
             log_parameter_max_length = 0
             log_parameter_max_length_on_error = 0
-            """);
+            """ + FixturePlatform.PostgreSqlSocketSetting(_root, OperatingSystem.IsWindows()));
         await RunAsync("pg_ctl", ["-D", _data, "-l", Path.Combine(_root, "postgres.log"), "-w", "start"]);
         _started = true;
         try
@@ -165,7 +165,7 @@ public sealed class TenantStoragePostgresFixture : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_root, "stopped.txt"), "Owned instance stopped; database and failure logs retained.");
     }
 
-    private string Binary(string name) => Path.Combine(_bin, name + (OperatingSystem.IsWindows() ? ".exe" : ""));
+    private string Binary(string name) => FixturePlatform.ExecutablePath(_bin, name, OperatingSystem.IsWindows());
     private async Task RunAsync(string executable, string[] arguments)
     {
         // On Windows postgres inherits pg_ctl's redirected pipe handles even with -l. Waiting for

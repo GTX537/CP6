@@ -335,8 +335,7 @@ public sealed class SpaceExcelPreflightService(
             .ThenBy(issue => issue.Id)
             .ToArrayAsync(cancellationToken);
         var builder = new StringBuilder();
-        builder.AppendLine(
-            "Severity,Code,Sheet,Row,Column,TargetField,FixHint");
+        builder.Append("Severity,Code,Sheet,Row,Column,TargetField,FixHint\r\n");
         foreach (var issue in issues)
         {
             var location = ReadLocation(issue.MessageArgsJson);
@@ -565,7 +564,7 @@ public sealed class SpaceExcelPreflightService(
             var value = values[index] ?? string.Empty;
             builder.Append('"').Append(value.Replace("\"", "\"\"")).Append('"');
         }
-        builder.AppendLine();
+        builder.Append("\r\n");
     }
 
     private static SpaceFileDto ToDto(SpaceFile file) =>

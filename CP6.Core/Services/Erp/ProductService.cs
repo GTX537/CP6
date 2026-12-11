@@ -431,16 +431,16 @@ public class ProductService : IProductService
         // BOM for Excel UTF-8 認識
         sb.Append('\uFEFF');
         // ヘッダー
-        sb.AppendLine(string.Join(",", new[]
+        sb.AppendJoin(',', new[]
         {
             "製品CD", "セット製品CD", "セット品名", "顧客CD",
             "顧客品名1", "顧客品名2", "親案件", "子案件",
             "御見積書NO", "見積計算書NO", "状態", "WF承認", "MC転送", "更新日",
-        }));
+        }).Append("\r\n");
 
         foreach (var r in rows)
         {
-            sb.AppendLine(string.Join(",", new[]
+            sb.AppendJoin(',', new[]
             {
                 CsvEscape(r.ProductCd),
                 CsvEscape(r.SetProductCd),
@@ -456,7 +456,7 @@ public class ProductService : IProductService
                 r.WfApprovalFlg ? "○" : "",
                 r.McTransferFlg ? "○" : "",
                 r.ModifyDate?.ToString("yyyy-MM-dd HH:mm") ?? "",
-            }));
+            }).Append("\r\n");
         }
 
         return Encoding.UTF8.GetBytes(sb.ToString());
