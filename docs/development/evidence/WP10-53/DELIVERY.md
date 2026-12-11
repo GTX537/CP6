@@ -48,3 +48,14 @@ Main 线 DEV-2，执行方 CP6-EXEC，分支 codex/wp10-53。准入基线为 ea0
 同根过账的实测样本。IAM 等待 25196 → 21352。transactionid ShareLock 对 ExclusiveLock。等待方尚无运营／IN 关系门及 Stock advisory 锁。事务完成 25196=POSTED，21352=COMMITTED，40001=1。同一 Stock 关系 OID=20718。同采购根。Stock 地址=[-7343117116739652730,-3091309842522606301,5985568778058479374]，采购地址=[-7343117116739652730,-3091309842522606301,5985568778058479374]。
 
 归档目录 D:/CP6-test-artifacts/WP10-53/exec-20261211T032427Z。编译使用本卡 work 目录、显式 DOTNET_ROOT 和禁用构建服务。PostgreSQL 18 及适用 HTTP 用例只使用 DEV-2 已核定端口。最终组按实际方法名预检四组，程序集哈希与执行过滤器一致。原始 TRX 中可按测试名核对等待、地址及事务结束。
+
+## 总控复核与续做
+
+- 同一候选的 [Draft PR #1413](https://github.com/GTX537/CP6/pull/1413) 已登记；本台账随同一 PR 交付，合并并核对远端采用后生效。
+- 总控独立复核在新隔离 PostgreSQL 上定向执行 12 项，12 通过、0 失败、0 跳过；复核原回执末行为 FAIL，唯一 BLOCKER 是两条新探针将原键查询期望由 READY 改为 UNKNOWN。总控裁定确认该期望符合现行 Owner 合同，撤销 BLOCKER，结论按 **PASS_WITH_NITS** 登记。原回执：`D:/CP6-test-artifacts/WP10-53/coord-verify-20261211T105902Z/RECEIPT.md`；裁定：`D:/CP6-test-artifacts/WP10-53/coord-verify-20261211T105902Z/COORD-RULING.md`。复核方的流程 NIT 为首次席位状态输出超过单次回读上限，予以保留。
+- 复核 TRX `D:/CP6-test-artifacts/WP10-53/coord-verify-20261211T105902Z/trx/coord.trx` 的 SHA-256：`eb95e3b7310c8a107765026bfbeae077d84a9fa6a1ecfec7d4f7c0c5bca34f3a`。执行方最终 54 通过、0 失败、0 跳过的范围见上文，未运行的专业适配路径仍未证。
+- 执行方于 03:44Z 因宿主 bash fork 失败中断，10:46Z 在原席位和原会话续做；最终执行回执为 `D:/CP6-test-artifacts/WP10-53/exec-20261211T032427Z/RECEIPT.md`。
+
+## 有效时间与预算
+
+按执行派发原件计时，独立复核及本台账工作不计：首段 `dispatch-20261211/launch.ps1` 的最后写入时间 03:22:29.6829626Z 至中断时 `codex-run.jsonl` 的最后写入时间 03:44:01.5849333Z，共 1291.902 秒；首段无 `run.done`。续做段 `resume-dispatch-20261211/launch.ps1` 的最后写入时间 10:46:36.8543264Z 至 `run.done` 的最后写入时间 10:56:35.6983327Z，共 598.844 秒。两段合计 1890.746 秒（按整秒约 1891 秒）。补充卡按 M 卡上限 14400 秒登记，预算由 WP10-13 按授权划拨，剩余 12509.254 秒；未使用缓冲，低于 21600 秒强制拆卡线。

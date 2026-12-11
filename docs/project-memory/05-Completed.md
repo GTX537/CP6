@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-68 WP11-08 会计期间写入门引起的 Fin／成本旧用例回归修复](../development/evidence/WP11-68/DELIVERY.md)（DONE），核对时间 `2026-12-11T03:04:24.803077Z`。
+- [WP10-53 库存与运营入库取锁顺序探针（原称 C3）](../development/evidence/WP10-53/DELIVERY.md)（DONE），核对时间 `2026-12-11T11:15:00Z`。
 
 ### 已关闭目标
 

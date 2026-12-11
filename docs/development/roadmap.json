@@ -184633,6 +184633,11 @@
       "at": "2026-12-11T03:13:35+00:00",
       "evidence": "docs/development/evidence/WP11-68/DELIVERY.md",
       "change": "在 #1412 登记 WP11-68 补充卡级 DONE：27 条夹具缺期间均修复，最终受影响集 643 通过、0 失败、2 既有跳过；总控独立复核 PASS_WITH_NITS，两个 NIT 已接受。有效时间 3903.924 秒，划拨 M 卡预算 14400 秒。FIN-CLOSE-01 完整目标验收和真实采用仍按既有出口接续；PR 合并并核对远端同时包含候选与台账提交后登记生效。"
+    },
+    {
+      "at": "2026-12-11T11:22:34+00:00",
+      "evidence": "docs/development/evidence/WP10-53/DELIVERY.md",
+      "change": "在 #1413 登记 WP10-53 补充卡级 DONE：执行 54 通过、0 失败、0 跳过；独立复核原为 FAIL，总控撤销唯一 BLOCKER 后按 PASS_WITH_NITS 登记并保留流程 NIT。有效时间 1890.746 秒，WP10-13 划拨 M 卡预算 14400 秒。WMS-STOCK-01 完整原验收及入库专业适配未证范围按既有出口接续；PR 合并并核对远端同时包含候选与台账提交后登记生效。"
     }
   ],
   "implementation_assessment": {
@@ -236401,19 +236406,89 @@
         "file:Main:CP6.Tests/Erp/StockOperationsLockOrderPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-53",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp10-53",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-11T03:24:27.234366+00:00",
+        "baseline_sha": "ea0fc58bb9c31927fc0a04b9690684c0e324caa8",
+        "entry_evidence": "docs/development/evidence/WP10-53/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-53/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "仅用隔离 PostgreSQL 探针对库存与运营入库实际写阶段进行同根／异根锁序与物理地址比较；不改产品、迁移、旧入口及旧测试。WP10-03、WP10-14 已在基线 DONE，未运行的专业适配路径仍未证。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-53/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-53/exec-20261211T032427Z/RECEIPT.md",
+          "sha256": "96773fee7a6a3a7e26b08b98702de93447c14d65814c3182298717921a8ffb7f",
+          "source_sha": "af8518d1213de49a634906a4285af22de5d9472a",
+          "source_tree": "74447d7fab5ef39dc68566c84115aecfcfc1060f",
+          "command": "登记执行方最终受影响组和锁序探针；本台账卡不重跑产品测试。",
+          "environment": "DEV-2，Windows、隔离 PostgreSQL 18；业务原件使用明确标记的模拟数据。",
+          "observed_at": "2026-12-11T10:56:17.7348761Z",
+          "scope": "54 通过、0 失败、0 跳过：8 项新探针、StockMovement 21 项、InboundReceiptProtocol 4 项及 OperationsOwner 21 项。最终 TRX SHA-256 为 a8270116f387c3af038c2aab7f81907ece096713b6eb2e48038dc3b5f90f1df6；已测路径证伪反向等待环，未运行的专业适配路径未证。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-53/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-53/coord-verify-20261211T105902Z/RECEIPT.md",
+          "sha256": "3b8d85ce23783d5e926dbf42d81a4043a0727e57f0fce1eeb13e4d655d2b4e9a",
+          "source_sha": "af8518d1213de49a634906a4285af22de5d9472a",
+          "source_tree": "74447d7fab5ef39dc68566c84115aecfcfc1060f",
+          "command": "登记总控独立定向复核及后续裁定；本台账卡不重跑产品测试。",
+          "environment": "总控独立环境，Windows、隔离 PostgreSQL 18.6；业务原件使用明确标记的模拟数据。",
+          "observed_at": "2026-12-11T11:12:33.1122719Z",
+          "scope": "独立定向复跑 12 通过、0 失败、0 跳过；复核 TRX SHA-256 为 eb95e3b7310c8a107765026bfbeae077d84a9fa6a1ecfec7d4f7c0c5bca34f3a。原复核末行 FAIL；总控裁定撤销唯一 BLOCKER，按 PASS_WITH_NITS 登记，保留首次状态输出超限的流程 NIT。",
+          "result": "PASS",
+          "review_conclusion": "PASS_WITH_NITS",
+          "qualification": "PASS 为总控裁定后的卡级复核结论；原始 FAIL 与裁定均保留。裁定原件：D:/CP6-test-artifacts/WP10-53/coord-verify-20261211T105902Z/COORD-RULING.md"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-53/DELIVERY.md",
+        "source_sha": "af8518d1213de49a634906a4285af22de5d9472a",
+        "remote_main_sha": "af8518d1213de49a634906a4285af22de5d9472a",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1413",
+        "scope": "WP10-53 补充卡级候选交付。remote_main_sha 暂存待核包含的候选祖先，并非已确认的远端 main 合并 SHA；PR #1413 合入受保护 main 且总控核实远端同时包含候选与台账提交后生效。库存原 AC、入库完整业务链及专业适配未证范围按原出口接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-53/DELIVERY.md",
+        "started_at": "2026-12-11T03:22:29.6829626Z",
+        "official_started_at": "2026-12-11T03:24:27.234366+00:00",
+        "technical_verified_at": "2026-12-11T10:56:17.7348761Z",
+        "verified_at": "2026-12-11T11:15:00Z",
+        "verification_time_evidence": "总控裁定标题记 11:15Z（分钟精度）；文件最后写入时间为 11:13:21.5510245Z，两者存在差异，保留原件供总控核对。",
+        "effective_seconds": 1890.746,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP10-03",
+          "WP10-14"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP10-53/DELIVERY.md#有效时间与预算",
+          "scope": "按执行派发 launch.ps1 的最后写入时间至结束原件计时：首段无 run.done，以 codex-run.jsonl 的最后写入时间代替，共 1291.902 秒；续做段至 run.done 最后写入时间，共 598.844 秒；合计 1890.746 秒。独立复核和台账工作不计。M 卡 14400 秒由 WP10-13 按授权划拨，未使用缓冲。"
+        }
+      }
     },
     {
       "id": "WP11-01",
@@ -321585,7 +321660,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1255215.752,
+      "effective_seconds": 1257106.498,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321724,7 +321799,8 @@
         "WP11-67",
         "WP07-16",
         "WP09-03",
-        "WP11-68"
+        "WP11-68",
+        "WP10-53"
       ],
       "closed_targets": [
         "OA-DEF-01",
