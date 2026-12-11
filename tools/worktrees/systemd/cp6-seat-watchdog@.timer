@@ -1,0 +1,9 @@
+[Unit]
+Description=CP6 席位巡检定时器 %i
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

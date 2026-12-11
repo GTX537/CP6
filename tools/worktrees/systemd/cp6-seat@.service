@@ -1,0 +1,12 @@
+[Unit]
+Description=CP6 席位派发 %i
+After=cp6-pg@%i.service
+Requisite=cp6-pg@%i.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I -B /opt/cp6-seat/linux_seat.py launch %i
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStopSec=30s
+KillMode=control-group

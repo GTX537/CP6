@@ -1,0 +1,45 @@
+# Linux 席位试点
+
+Windows 继续承担开发。后续卡获得授权后，`cp6dev` 先用一个已登记的复核席位试点，完成 3–5 次复核并与 Windows 对照。总控共同核对两台主机的持卡和互斥资源，遵守 `DUAL_LANE_SERIAL` 和四仓两个开发席位加一个集成席位的上限。[统一工作区政策](POLICY.md)
+
+## 登记和端口
+
+Linux 路径从运行用户家目录解析。四仓主目录依次为 `~/CP6`、`~/CP6.CRM`、`~/CP6.Platform`、`~/CP6.AI-Handoff`。实时状态位于 CP6 Git 公共目录的 `cp6-workspaces/state.json`。`tools/worktrees/manage.sh` 默认读取其所在 CP6 检出中的登记。总控在可信主目录执行 `status`、`start`、`resume` 和其他已授权的生命周期命令。[固定工作区登记](REGISTRY.md)
+
+| 席位 | 工作树 | 保留区间 | PostgreSQL socket 端口号 | 沙箱代理端口 |
+| --- | --- | --- | --- | --- |
+| DEV-1 | `~/CP6-worktrees/dev-1` | 55440–55464 | 55440 | 55441 |
+| DEV-2 | `~/CP6-worktrees/dev-2` | 55471–55479 | 55471 | 55472 |
+| INTEGRATION-1 | `~/CP6-worktrees/integration-1` | 55480–55499 | 55480 | 55481 |
+
+每个 PG 用户服务独占 `~/.local/share/cp6-seats/<席位>/pgdata` 和 `socket`，禁用 TCP 监听。进入沙箱后使用 `PGHOST=/cp6/pg`、该席位的 `PGPORT`、`PGUSER=cp6_seat`、`PGDATABASE=cp6_dev`。宿主授权 peer 登录到可创建数据库的普通角色，集群管理员没有席位连接入口。若需要超级用户权限的验收，须由总控在本卡范围外另行决定。归还席位前，先由总控停止本席位的派发和 PostgreSQL 服务。
+
+## 可信安装和用户服务
+
+试点前由宿主管理员从已核实提交准备 `/opt/cp6-seat/`。安装 `linux_seat.py`、`linux_runtime.py`、`registry_config.py`、`process_scan.py` 以及登记 `registry.json`。已审查的 Codex 原生二进制固定在 `bin/codex`。入口验证文件及父目录归 root，且组和其他用户无写权限。宿主提供已有的 Python 3.10+、bwrap、cgroup v2、systemd 用户管理器和登记指定的 PostgreSQL 18。独立命名空间预检失败时服务停止。
+
+将 `tools/worktrees/systemd/` 的模板安装到试点账号的 `~/.config/systemd/user/`，通过 `systemctl --user daemon-reload` 读取。所有服务和定时器只使用用户管理器。模板没有自动启用，系统管理器或 root 运行会被入口拒绝。备份定时器经总控启用后仅在本机备份状态 JSON 到 `~/.local/state/cp6-seat-control/backups/`，按 UTC 02:15 触发，留存由总控复核处置。
+
+由总控预建权限为 `0700` 的控制根、派发根、数据根及以下文件父目录。
+
+| 路径 | 用途 |
+| --- | --- |
+| `~/.local/state/cp6-seat-control/requests/<席位>.json` | 总控在席位占用登记后写入派发请求 |
+| `~/.local/state/cp6-seat-control/credentials/<席位>/auth.json` | 单独授权给该席位的 `0600` 认证文件，以只读方式挂载 |
+| `~/.local/state/cp6-seat-control/runs/<席位>/` | 宿主每个启动实例的日志和只读 Git 快照 |
+| `~/.local/state/cp6-seat-control/proxy/<席位>.sock` | 经批准的可选出口，绑定到该席位的私有回环端口 |
+| `~/CP6-test-artifacts/dispatch/<席位>/<卡号>/PROMPT.md` | 总控准备的派工内容。同目录下每次启动独占一个实例目录写结果 |
+
+请求严格包含 `task`、`mode` 和 `dispatch` 三个字段。`task` 必须等于当前活动卡号。`mode` 用 `seat` 允许写该席位文件，首轮复核用 `review` 并以只读方式挂载工作树。`dispatch` 是表中对应席位、卡号目录的绝对路径。总控先完成宿主登记并启动本席位 PG，核实 socket 出现后启动 `cp6-seat@<席位>.service`。派发入口完成全部校验后才为当次 systemd `InvocationID` 建新目录。重试生成独立结果，历史产物原样保留。
+
+沙箱只挂载指定系统工具、任务输入和本席位资源，使用临时 `CODEX_HOME`。Git 可读取本卡 HEAD、索引及仓库对象，写入和提交由总控审查工作树后在宿主完成。宿主认证目录、共享缓存、其他工作树、Git 公共目录、systemd 用户总线以及状态和派发登记均留在宿主。Codex 内层沙箱继续以本次模式运行。最终答复保存为当次结果目录中的 `RECEIPT.md`，持续日志由宿主保存。
+
+沙箱的网络命名空间不连接宿主网络。需要模型服务时，出口由总控另行提供，经私有 Unix socket 通往符合授权的 HTTP 代理。宿主端须按当次批准的模型服务域名限制 CONNECT 目标，拒绝本机、内网及未批准目的地。席位服务不会部署或配置宿主代理。没有批准的 socket 时，私有网络内启动的进程无法访问模型服务。所需脱机检查仍可在 Windows 运行。
+
+值守可启用 `cp6-seat-watchdog@<席位>.timer`。它依据当前用户服务的启动实例，只检查宿主日志文件时间，拒绝符号链接、硬链接和特殊文件。超过 15 分钟未更新时写入宿主日志，由总控按派工卡的预算处理。
+
+## 试点验收
+
+在 Windows 或 Linux 可先通过 `python -I -B tools/worktrees/run_tests.py` 运行席位工具单测。入口为测试子进程构造独立环境，`--scratch` 可指定临时目录。
+
+实机试点使用一次性隔离夹具验证 PID、网络和其他命名空间，以及宿主回环、用户总线和他席位 socket 不可见。对宿主 `.codex`、Git 公共目录、他席位目录和派发登记做四项写入拒绝探针，先确认使用的是专用夹具。用两个席位分别验证 PG 连接和数据隔离，确认任务角色无法执行服务器程序。验证 `review` 目录只读、`seat` 工作树可写、两种模式均能保存回执、重复启动保留旧实例，以及授权代理只通往约定的目标。记录实机证据后再决定迁移开发席位。

@@ -1,6 +1,6 @@
 # CP6 固定工作区登记与入口
 
-负责人 COORD；当前任务 WGOV-20261020。[统一政策](POLICY.md)为四仓规则来源，[registry.json](registry.json)为固定配置。实时占用以status为准，不把本文静态描述当作抢占许可。上轮历史清理已结束，见[报告](BACKLOG-CLOSEOUT-20261020.md)，本轮不重复清理。
+负责人 COORD。[统一政策](POLICY.md)为四仓规则来源，[registry.json](registry.json)为固定配置。实时占用以 `status` 为准。历史清理见[报告](BACKLOG-CLOSEOUT-20261020.md)。
 
 | 用途 | 路径 | Owner |
 |---|---|---|
@@ -8,11 +8,13 @@
 | CRM主目录 | `D:/CP6.CRM` | COORD |
 | Platform主目录 | `D:/CP6/CP6.Platform` | COORD |
 | Handoff主目录 | `D:/CP6.AI-Handoff` | COORD |
-| DEV-1，总控串行开发/治理 | `D:/CP6-worktrees/wave17-dispatch-20261018` | COORD |
-| DEV-2，跨仓串行开发/资料 | `D:/CP6-worktrees/dev-2`，绑定以status为准；本轮最终Handoff | COORD |
+| DEV-1，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018` | COORD |
+| DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，实时绑定以 `status` 为准 | COORD |
 | INTEGRATION-1，集成验证 | `D:/CP6-worktrees/s02-00-20261012` | COORD |
 
-四仓**合计最多2开发+1集成**；DEV-3取消。DEV-2由原Handoff席位先安全释放再替换，按CRM→Platform→Handoff串行使用，同一时刻不多建一份。固定Owner负责登记回收，实际写入任务必须start领取。满额排队，不得新增clone/源码副本绕过。
+四仓**合计最多两个开发席位和一个集成席位**。`DUAL_LANE_SERIAL` 每线一次一卡，临时借位由总控登记并经 `bind` 执行。实际写入任务须经 `start` 领取。满额排队。
+
+登记 schema 3 按平台选择路径。Windows 的 `@windows/` 以登记文件所在卷为根，`@home/` 以当前用户家目录为根。Windows 操作方式和既有 schema 2 状态记录继续有效。Linux 主目录及三席位采用 `@home/` 下的独立路径。[Linux 试点登记、端口和用户服务](LINUX.md)
 
 ## 开工、状态、收尾
 
@@ -42,7 +44,7 @@ finish成功返回分支处置、目录状态和席位释放；失败保留占�
 
 实时记录固定在`D:/CP6/.git/cp6-workspaces/state.json`，OS锁及原子替换保护四仓共同领取；不得清空或复制来抢占。`--registry`仅供候选验证/经审查的策略变更，不能绕过配额；状态仍指向CP6 common dir。任务记录含PR（创建前null，创建后record-pr，finish再次核实）、保存证明、原因和下一步。
 
-status不fetch/切分支，capacity额外扫描大小；start/finish会fetch目标核实远端。[原inventory.py](../../../tools/worktrees/inventory.py)仍只读，用Python≥3.10执行`inventory.py --output <报告.json>`可详细盘点，无fetch/remove/prune副作用。没有Git元数据的目录仍需人工核实来源。
+两平台的普通 `status` 仅读取登记，不创建状态文件、锁文件或目录。`--capacity` 额外扫描大小，`--output` 写指定报告。`start` 与 `finish` 会更新目标引用以核实远端。[inventory.py](../../../tools/worktrees/inventory.py)可通过 `--output <报告.json>` 出具详细盘点，它向已核实的 origin 查询已发布引用。没有 Git 元数据的目录仍需人工核实来源。
 
 ## 容量提醒
 
