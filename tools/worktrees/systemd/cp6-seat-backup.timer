@@ -1,0 +1,9 @@
+[Unit]
+Description=CP6 席位登记本地备份定时器
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

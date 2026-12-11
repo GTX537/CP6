@@ -1,0 +1,11 @@
+[Unit]
+Description=CP6 席位 PostgreSQL %i
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I -B /opt/cp6-seat/linux_seat.py postgres %i
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStopSec=60s
+KillSignal=SIGINT
+KillMode=mixed

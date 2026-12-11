@@ -1,0 +1,8 @@
+[Unit]
+Description=CP6 席位登记本地备份
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/cp6-seat/linux_seat.py backup
+NoNewPrivileges=yes
+UMask=0077

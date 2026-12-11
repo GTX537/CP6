@@ -1,0 +1,8 @@
+[Unit]
+Description=CP6 席位日志巡检 %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/cp6-seat/linux_seat.py watchdog %i
+NoNewPrivileges=yes
+UMask=0077

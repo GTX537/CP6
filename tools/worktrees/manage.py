@@ -15,7 +15,9 @@ import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True
 import inventory
+import registry_config
 
 
 class Refusal(RuntimeError):
@@ -34,11 +36,17 @@ def now():
 
 
 @contextlib.contextmanager
-def exclusive(path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a+b') as f:
-        if f.tell() == 0:
-            f.write(b'0'); f.flush()
+def exclusive(path, *, create=True):
+    if create:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock = path.open('a+b' if create else 'rb')
+    except FileNotFoundError:
+        if create:
+            raise
+        yield
+        return
+    with lock as f:
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -68,18 +76,28 @@ class Manager:
         self.policy, self.path, self.git = policy, Path(state_path), backend
 
     def read(self):
-        if self.path.exists():
+        try:
             state = json.loads(self.path.read_text(encoding='utf-8'))
-            require(state['schema_version'] == 2, 'STATE', 'unsupported runtime schema; do not delete leases')
-            return state
-        return dict(schema_version=2, tasks={}, slots={s['id']: dict(s, task=None) for s in self.policy['slots']})
+        except FileNotFoundError:
+            return dict(schema_version=2, tasks={}, slots={s['id']: dict(s, task=None) for s in self.policy['slots']})
+        require(state['schema_version'] == 2, 'STATE', 'unsupported runtime schema; do not delete leases')
+        return state
 
     def write(self, state):
         state['updated_at'] = now()
         tmp = self.path.with_suffix('.new')
         with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
             json.dump(state, f, ensure_ascii=False, indent=2); f.write('\n'); f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, self.path)
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                os.replace(tmp, self.path)
+                break
+            except PermissionError as error:
+                # 未初始化或迁移过来的 Windows 状态可能先于锁文件存在，首读可短暂占用旧文件。
+                if os.name != 'nt' or error.winerror not in {5, 32} or time.monotonic() >= deadline:
+                    raise
+                time.sleep(.05)
 
     def layout(self, state):
         rows = self.git.layout(self.policy, state['slots'])
@@ -144,8 +162,11 @@ class Manager:
             return record
 
     def status(self):
-        with exclusive(self.path.with_suffix('.lock')):
-            return self.read()
+        if os.name == 'nt':
+            # Windows 的打开句柄会阻止原子替换。复用已有锁，且不创建或改写锁文件。
+            with exclusive(self.path.with_suffix('.lock'), create=False):
+                return self.read()
+        return self.read()
 
     def record_pr(self, repository, task, owner, pr):
         with exclusive(self.path.with_suffix('.lock')):
@@ -275,7 +296,8 @@ class GitBackend:
         return next(p.get('target', 'main') for p in self.policy['primary_checkouts'] if p['repository'] == repo)
 
     def layout(self, policy, bindings):
-        records, _, errors = inventory.discover(list(self.roots.values()), policy.get('scan_containers', inventory.DEFAULT_CONTAINERS))
+        records, _, errors = inventory.discover(list(self.roots.values()), policy.get('scan_containers', []),
+                                                inventory.discovery_root(policy))
         require(not any('error' in e for e in errors), 'SCAN_ERROR', str(errors)[:500])
         result = []
         for r in records:
@@ -293,6 +315,20 @@ class GitBackend:
         # Only dependency caches are retained by default. Unknown ignored config/output blocks reuse.
         caches = [x for x in ignored if x and x.rstrip('/').split('/')[-1] == 'node_modules']
         ignored = [x for x in ignored if x and x not in caches]
+        process = self.workspace_processes(path)
+        return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
+                    branch=inventory.git(path, 'branch', '--show-current'),
+                    dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
+                    local_files=ignored, retained_caches=caches, processes=process)
+
+    def workspace_processes(self, path):
+        if sys.platform == 'linux':
+            slot = next((seat['id'] for seat in self.policy['slots'] if inventory.norm(seat['path']) == inventory.norm(path)), None)
+            require(slot is not None, 'SLOT', '进程扫描仅接受已登记席位')
+            rows, errors = inventory.process_scan.linux_matches({slot: str(path)})
+            require(not errors, 'PROCESS_SCAN_PARTIAL', f'无法确认 Linux 进程归属，PID：{errors[:16]}')
+            return rows[slot]
+        require(os.name == 'nt', 'PROCESS_SCAN', '当前平台没有席位进程扫描实现')
         code = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress'
         p = subprocess.run(['powershell', '-NoProfile', '-Command', code], capture_output=True, text=True, encoding='utf-8', timeout=60)
         require(p.returncode == 0, 'PROCESS_SCAN', 'could not inspect processes')
@@ -300,12 +336,8 @@ class GitBackend:
         byid = {x['ProcessId']: x for x in rows}; excluded = {os.getpid()}; cur = os.getpid()
         while cur in byid and byid[cur]['ParentProcessId'] not in excluded:
             cur = byid[cur]['ParentProcessId']; excluded.add(cur)
-        process = [dict(pid=x['ProcessId'], name=x['Name']) for x in rows if x['ProcessId'] not in excluded
-                   and inventory.norm(path) in ((x.get('CommandLine') or '')+' '+(x.get('ExecutablePath') or '')).replace('\\','/').casefold()]
-        return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
-                    branch=inventory.git(path, 'branch', '--show-current'),
-                    dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
-                    local_files=ignored, retained_caches=caches, processes=process)
+        return [dict(pid=x['ProcessId'], name=x['Name']) for x in rows if x['ProcessId'] not in excluded
+                and inventory.norm(path) in ((x.get('CommandLine') or '')+' '+(x.get('ExecutablePath') or '')).replace('\\','/').casefold()]
 
     def target(self, repo, target):
         require(target == self.default_target(repo), 'TARGET', 'use the registered target; changes need coordinator review')
@@ -434,7 +466,8 @@ class GitBackend:
 
 
 def capacity(policy, state):
-    discovered, _, discovery_errors = inventory.discover([p['path'] for p in policy['primary_checkouts']], policy.get('scan_containers', inventory.DEFAULT_CONTAINERS))
+    discovered, _, discovery_errors = inventory.discover([p['path'] for p in policy['primary_checkouts']],
+                                                          policy.get('scan_containers', []), inventory.discovery_root(policy))
     paths = list({inventory.norm(p): p for p in policy['capacity']['paths'] + [s['path'] for s in state['slots'].values()] + [r['path'] for r in discovered]}.values())
     existing = [p for p in paths if Path(p).exists()]
     roots = [p for p in existing if not any(inventory.norm(p).startswith(inventory.norm(q)+'/') for q in existing if p != q)]
@@ -452,7 +485,7 @@ def capacity(policy, state):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--registry', default='D:/CP6/docs/development/worktrees/registry.json')
+    p.add_argument('--registry', type=Path, default=registry_config.default_path())
     sub = p.add_subparsers(dest='command', required=True)
     status = sub.add_parser('status'); status.add_argument('--capacity', action='store_true'); status.add_argument('--output')
     bind = sub.add_parser('bind'); bind.add_argument('--slot', required=True); bind.add_argument('--repository', required=True); bind.add_argument('--owner', required=True)
@@ -470,8 +503,7 @@ def main():
             s.add_argument('--outcome', choices=['merged','deferred','cancelled','superseded','verified'], required=True)
             for flag in ('validation','review','report'): s.add_argument('--'+flag, required=True)
             s.add_argument('--pr', type=int); s.add_argument('--adopted-commit'); s.add_argument('--next-action', default=''); s.add_argument('--dependencies-reviewed', action='store_true')
-    a = p.parse_args(); policy = json.loads(Path(a.registry).read_text(encoding='utf-8-sig'))
-    require(policy['schema_version'] == 2, 'POLICY', 'update the canonical registry to lifecycle schema 2')
+    a = p.parse_args(); policy = registry_config.load(a.registry)
     git = GitBackend(policy)
     common = Path(inventory.git(git.roots['CP6'], 'rev-parse', '--path-format=absolute', '--git-common-dir'))
     mgr = Manager(policy, common/'cp6-workspaces/state.json', git)
@@ -499,5 +531,5 @@ def main():
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8'); sys.stderr.reconfigure(encoding='utf-8')
     try: main()
-    except (Refusal, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (Refusal, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr); sys.exit(2)
