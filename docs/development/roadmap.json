@@ -229233,20 +229233,122 @@
         "file:Main:CP6.Tests/WmsPhase5ServiceTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP09.md",
       "card_anchor": "wp09-03",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp09-03",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-09T00:50:21.170187+00:00",
+        "baseline_sha": "11cde9abbac8dd3372ce3a6ce842d935d7937ee8",
+        "original_registration_base": "6e5d91bb1317e65997ac9dfdb626f92c4da52d1a",
+        "entry_evidence": "docs/development/evidence/WP09-03/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP09-03/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "由已实收来源／部件建立唯一 IQC 义务，覆盖采样、永久测量槽、复核、更正／复测／裁决、完整快照和跨 Owner RC 准入；真实专业来源、下游采用及剩余原 AC 按交付报告出口接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP09-03/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP09-03/exec-20261210T201823Z/RECEIPT.md",
+          "sha256": "87285278aeb3a845a1a607e529b235b106e79f483be1e4849de81bd8b9fd5912",
+          "source_sha": "18746c27dabb506d39f165ed9f7480db5b5ae411",
+          "source_tree": "12f42c6fdda5e144a20c03107b8d413fee43dd06",
+          "command": "登记执行方 R3、R5、R6 终验及主线同指纹对照；本台账卡不重跑产品测试。",
+          "environment": "DEV-1，Windows、隔离 PostgreSQL 18；专业来源使用明确标记的隔离模拟。",
+          "observed_at": "2026-12-10T22:12:26.721785+00:00",
+          "scope": "R3 定向 341 项中 338 通过、3 失败、0 跳过，R3 卡级结论 BLOCKED；R5 定向 126 通过、3 失败、0 跳过；R6 310 个独立用例经两项夹具补证后 309 通过、1 项历史主线同指纹失败、0 跳过。各轮不相加。",
+          "result": "PASS",
+          "qualification": "PASS 表示依总控返工复核结论登记的卡级候选证据，不表示所有用例通过；R3 的 BLOCKED 事实和各轮失败原样保留。",
+          "prior_execution_receipts": [
+            {
+              "path": "D:/CP6-test-artifacts/WP09-03/exec-20261210T132101Z/RECEIPT.md",
+              "sha256": "c911868357cf423cc40a5899b270f5f578036e5408a1ddd92ae484f5a1cb77bf"
+            },
+            {
+              "path": "D:/CP6-test-artifacts/WP09-03/exec-20261210T175411Z/RECEIPT.md",
+              "sha256": "09a582fabb945043dfe5b4ddf013b9a8a6af2baf6e10bef43ef4130eacbafd76"
+            }
+          ]
+        },
+        {
+          "path": "docs/development/evidence/WP09-03/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP09-03/coord-reverify-20261210T221424Z/RECEIPT.md",
+          "sha256": "8f6c100195b86a43e5be9b89de61727accf2289fe4167796d6b89a507417eb27",
+          "source_sha": "18746c27dabb506d39f165ed9f7480db5b5ae411",
+          "source_tree": "12f42c6fdda5e144a20c03107b8d413fee43dd06",
+          "command": "登记总控首轮与返工后独立复核、定向复跑及精确主线和历史主线对照；本台账卡不重跑产品测试。",
+          "environment": "总控独立环境，Windows、隔离 PostgreSQL 18；专业来源使用明确标记的隔离模拟。",
+          "observed_at": "2026-12-11T00:06:15.111264+00:00",
+          "scope": "首轮 FAIL，三个 BLOCKER；R6 后 B1–B3 通过，复核 PASS_WITH_NITS。定向 297 项中 295 通过、2 失败、0 跳过；两项旧 RFQ 本轮精确主线单次均通过，历史同指纹及随机 UUID 排序 NIT 如实保留。库存两项复用首轮精确主线同指纹与 2067 个相同输入。",
+          "result": "PASS",
+          "review_conclusion": "PASS_WITH_NITS",
+          "first_review": {
+            "path": "D:/CP6-test-artifacts/WP09-03/coord-verify-20261210T182714Z/RECEIPT.md",
+            "sha256": "5eec36709095c4e79840499d2b46f97177b66e8ea0099babd4629bf1b4e687fc",
+            "conclusion": "FAIL",
+            "blockers": 3
+          },
+          "qualification": "PASS 为总控返工后卡级复核结论；保留两项失败和一项旧 RFQ 夹具 NIT。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP09-03/DELIVERY.md",
+        "source_sha": "18746c27dabb506d39f165ed9f7480db5b5ae411",
+        "remote_main_sha": "18746c27dabb506d39f165ed9f7480db5b5ae411",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1410",
+        "scope": "WP09-03 卡级候选交付。remote_main_sha 暂存待核包含的产品候选祖先，并非已确认的远端 main 合并 SHA；PR #1410 合入受保护 main 且总控核实远端同时包含产品候选及台账提交后生效。QA-IQC-01 原 AC、必需修订和实际采用按下游出口接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "WP02：专业文件原件/设备方法资质及当前授权读取",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP09-03/DELIVERY.md",
+        "started_at": "2026-12-09T00:46:30.568129+00:00",
+        "official_started_at": "2026-12-09T00:50:21.170187+00:00",
+        "technical_verified_at": "2026-12-10T22:12:26.721785+00:00",
+        "verified_at": "2026-12-11T00:06:15.111264+00:00",
+        "verification_time_evidence": "technical_verified_at 与 verified_at 为对应回执文件末次写入时间；执行区间以派发 launch 至 run.done 原件计算。",
+        "effective_seconds": 32588.874,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "buffer_used_seconds": 3788.874,
+        "over_budget_reason": "跨 Owner 准入多轮总控裁定（R1–R5）与复核返工 R6",
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S01-07",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-14",
+          "WP07-06",
+          "WP09-02",
+          "WP10-14",
+          "WP11-67",
+          "WP07-16",
+          "WP02-13b",
+          "WP02-14b"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP09-03/ledger-20261211/prereq-summary.txt",
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP09-03/DELIVERY.md#有效时间与预算",
+          "scope": "11 段执行按各 launch.ps1 至 run.done 原件累计 32588.874 秒；首轮无 run.done，取 codex-run.jsonl 末次写入时间。复核与本台账不计。超过 L 预算 3788.874 秒计缓冲，低于 43200 秒强制拆卡点；超出原因：跨 Owner 准入多轮总控裁定（R1–R5）与复核返工 R6。"
+        }
+      }
     },
     {
       "id": "WP09-04",
@@ -321369,7 +321471,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1218722.954,
+      "effective_seconds": 1251311.828,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321506,7 +321608,8 @@
         "WP08-03",
         "WP02-33",
         "WP11-67",
-        "WP07-16"
+        "WP07-16",
+        "WP09-03"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -321930,7 +322033,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 142620.994,
+      "buffer_used_seconds": 146409.868,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",
