@@ -11,6 +11,22 @@ namespace CP6.Tests.Oa;
 
 public sealed class ApprovalPanelServiceTests
 {
+    [Theory]
+    [InlineData("/pur/pr?prNo={bizId}", "/pur/pr?prNo=PR%2F1")]
+    [InlineData("/pur/pr/{bizId}", "/pur/pr/PR%2F1")]
+    [InlineData("/", "/")]
+    [InlineData("https://example.test/pr", null)]
+    [InlineData("//example.test/pr", null)]
+    [InlineData("/%2Fexample.test/pr", null)]
+    [InlineData("/\\example.test/pr", null)]
+    [InlineData("/%5Cexample.test/pr", null)]
+    [InlineData("/%09/example.test/pr", null)]
+    [InlineData("/pur/{unknown}", null)]
+    public void DetailRouteRendersRootRelativeTemplatesAndRejectsExternalTargets(string template, string? expected)
+    {
+        Assert.Equal(expected, ApprovalPanelService.RenderDetailRoute(template, "PR/1"));
+    }
+
     private sealed class AllowBusiness : IApprovalBusinessAccessAuthorizer
     {
         public string BizType => "PUR_PR";

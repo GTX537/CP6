@@ -371,10 +371,10 @@ public partial class BusinessPartnerService : IBusinessPartnerService
     private static byte[] EncodeCsv(List<BpListItemDto> rows)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("№,ステータス,取引先,取引先名,取引先別名1,営業担当,業務担当,法人番号,標準企業コード,住所1,住所2,得意先,売掛先,請求先,入金先,納品先,与信管理先,発注先,買掛先,支払予定管理先,支払先,メーカ,登録日,登録担当");
+        sb.Append("№,ステータス,取引先,取引先名,取引先別名1,営業担当,業務担当,法人番号,標準企業コード,住所1,住所2,得意先,売掛先,請求先,入金先,納品先,与信管理先,発注先,買掛先,支払予定管理先,支払先,メーカ,登録日,登録担当\r\n");
         foreach (var r in rows)
         {
-            sb.AppendLine(string.Join(',', new[] {
+            sb.AppendJoin(',', new[] {
                 r.RowNo.ToString(), r.Status.ToString(),
                 E(r.BpCd), E(r.BpName), E(r.BpAbbrev),
                 E(r.SalesStaffCd), E(r.BusinessStaffCd),
@@ -383,7 +383,7 @@ public partial class BusinessPartnerService : IBusinessPartnerService
                 B(r.DeliveryFlg), B(r.CreditMgmtFlg), B(r.SupplierFlg), B(r.AccountsPayableFlg),
                 B(r.PaymentScheduleFlg), B(r.PaymentFlg), B(r.MakerFlg),
                 r.CreateDate?.ToString("yyyy-MM-dd") ?? "", E(r.Creator),
-            }));
+            }).Append("\r\n");
         }
         var preamble = Encoding.UTF8.GetPreamble();
         var body = Encoding.UTF8.GetBytes(sb.ToString());

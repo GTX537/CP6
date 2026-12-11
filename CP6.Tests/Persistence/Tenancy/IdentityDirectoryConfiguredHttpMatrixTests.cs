@@ -156,7 +156,7 @@ public sealed class IdentityDirectoryConfiguredHttpMatrixTests(IdentityDirectory
         await using var owner = await postgres.OpenOwner(); await using var blocker = await owner.BeginTransactionAsync();
         await using (var command = new NpgsqlCommand("LOCK TABLE crm_identity.\"Snapshot\" IN ACCESS EXCLUSIVE MODE", owner, blocker)) await command.ExecuteNonQueryAsync();
         var pending = host.Get(Versions, token.Token);
-        try { await WaitForBlockedDirectory(); clock.Advance(TimeSpan.FromSeconds(2)); }
+        try { await WaitForBlockedDirectory(pending); clock.Advance(TimeSpan.FromSeconds(2)); }
         finally { await blocker.RollbackAsync(); }
         using var response = await pending; await Status(response, HttpStatusCode.ServiceUnavailable, "C02_IDENTITY_STORE_UNAVAILABLE");
         using var recovered = await host.Get(Versions, token.Token); await Status(recovered, HttpStatusCode.OK); Clean(host);
@@ -171,25 +171,19 @@ public sealed class IdentityDirectoryConfiguredHttpMatrixTests(IdentityDirectory
         using var cancellation = new CancellationTokenSource(); var pending = host.Get(Versions, token.Token, cancellation.Token);
         try
         {
-            await WaitForBlockedDirectory(); cancellation.Cancel();
+            await WaitForBlockedDirectory(pending); cancellation.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { using var response = await pending; });
-            await WaitUntil(() => Task.FromResult(host.Host.PoolSnapshot.Borrowers == 0));
+            await OwnedTestTimeout.WaitForDatabaseAsync(_ => Task.FromResult(host.Host.PoolSnapshot.Borrowers == 0),
+                "目录连接池租约全部归还");
         }
         finally { cancellation.Cancel(); await blocker.RollbackAsync(); }
         using var recovered = await host.Get(Versions, token.Token); await Status(recovered, HttpStatusCode.OK); Clean(host);
     }
 
-    private async Task WaitForBlockedDirectory()
+    private async Task WaitForBlockedDirectory(Task pending)
     {
         await using var observer = await postgres.OpenOwner();
-        await WaitUntil(async () => await Scalar<bool>(observer,
-            "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='directory_a' AND wait_event_type='Lock' AND query LIKE '%Snapshot%')"));
-    }
-    private static async Task WaitUntil(Func<Task<bool>> condition)
-    {
-        var until = DateTimeOffset.UtcNow.AddSeconds(8);
-        while (DateTimeOffset.UtcNow < until) { if (await condition()) return; await Task.Delay(25); }
-        Assert.Fail("Expected owned database/lease state was not observed within 8 seconds.");
+        await WaitForBlockedDirectoryAsync(observer, pending);
     }
     private static void Clean(IdentityDirectoryConfiguredHttpHost host)
     { Assert.Equal(0, host.OwnerQueries); Assert.Equal(0, host.Host.PoolSnapshot.Borrowers); }

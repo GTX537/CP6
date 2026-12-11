@@ -112,7 +112,7 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
             log_min_error_statement = 'panic'
             log_parameter_max_length = 0
             log_parameter_max_length_on_error = 0
-            """);
+            """ + FixturePlatform.PostgreSqlSocketSetting(_root, OperatingSystem.IsWindows()));
         await RunAsync("pg_ctl", ["-D", _data, "-l", Path.Combine(_root, "postgres.log"), "-w", "start"]);
         _started = true;
         try
@@ -241,7 +241,7 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
             "--exit-on-error", "--single-transaction", "--dbname", database, archive], authenticate: true);
     }
 
-    private string Binary(string name) => Path.Combine(_bin, name + (OperatingSystem.IsWindows() ? ".exe" : ""));
+    private string Binary(string name) => FixturePlatform.ExecutablePath(_bin, name, OperatingSystem.IsWindows());
     private async Task RunAsync(string executable, string[] arguments, bool authenticate = false)
     {
         // On Windows postgres inherits pg_ctl's redirected pipe handles even with -l. Waiting for

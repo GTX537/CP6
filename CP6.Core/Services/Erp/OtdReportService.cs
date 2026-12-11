@@ -89,11 +89,11 @@ public class OtdReportService : IOtdReportService
     {
         var summary = await GetSummaryAsync(query, ct);
         var sb = new StringBuilder();
-        sb.AppendLine(string.Join(",", CsvHeader));
+        sb.AppendJoin(',', CsvHeader).Append("\r\n");
 
         foreach (var row in summary.Rows)
         {
-            sb.AppendLine(string.Join(",", new[]
+            sb.AppendJoin(',', new[]
             {
                 Csv(row.GroupKey),
                 Csv(row.GroupLabel),
@@ -102,7 +102,7 @@ public class OtdReportService : IOtdReportService
                 row.LateCount.ToString(CultureInfo.InvariantCulture),
                 FormatDecimal(row.OnTimeRate),
                 FormatDecimal(row.AvgLateDays),
-            }));
+            }).Append("\r\n");
         }
 
         var content = Encoding.UTF8.GetBytes(sb.ToString());

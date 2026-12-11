@@ -90,6 +90,8 @@ public sealed class SpaceExcelPreflightServiceTests
         Assert.Contains("Severity,Code,Sheet,Row,Column,TargetField,FixHint", csv);
         Assert.Contains("SPACE_EXCEL_TYPE_INVALID", csv);
         Assert.DoesNotContain("not-a-number", csv);
+        Assert.Contains("Severity,Code,Sheet,Row,Column,TargetField,FixHint\r\n", csv);
+        Assert.EndsWith("\r\n", csv);
         Assert.Equal("text/csv; charset=utf-8", report.ContentType);
         Assert.Equal(0, fixture.Version.ContentRevision);
     }

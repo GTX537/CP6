@@ -243,21 +243,21 @@ public class FscChecklistService : IFscChecklistService
 
         // フォールバック：plain-text 簡易帳票
         var sb = new StringBuilder();
-        sb.AppendLine("FSC製品化チェックシート");
-        sb.AppendLine($"FSC管理NO : {fscNo}");
+        sb.Append("FSC製品化チェックシート\r\n");
+        sb.Append($"FSC管理NO : {fscNo}\r\n");
         if (target != null)
         {
-            sb.AppendLine($"御見積書NO : {target.QtnNo}");
-            sb.AppendLine($"見積計算書NO : {target.QtnCalcNo}");
-            sb.AppendLine($"得意先CD : {target.CustomerCd}");
-            sb.AppendLine($"担当者CD : {target.StaffCd}");
+            sb.Append($"御見積書NO : {target.QtnNo}\r\n");
+            sb.Append($"見積計算書NO : {target.QtnCalcNo}\r\n");
+            sb.Append($"得意先CD : {target.CustomerCd}\r\n");
+            sb.Append($"担当者CD : {target.StaffCd}\r\n");
         }
         if (ec != null)
         {
-            sb.AppendLine($"FSC製品区分 : {ec.FscProductDiv}");
-            sb.AppendLine($"合計金額 : {ec.TotalAmount}");
+            sb.Append($"FSC製品区分 : {ec.FscProductDiv}\r\n");
+            sb.Append($"合計金額 : {ec.TotalAmount}\r\n");
         }
-        sb.AppendLine($"発行日時 : {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.Append($"発行日時 : {DateTime.Now:yyyy-MM-dd HH:mm:ss}\r\n");
         return Encoding.UTF8.GetBytes(sb.ToString());
     }
 }

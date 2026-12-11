@@ -905,10 +905,10 @@ public partial class OrderService : IOrderService
         MaskOrderRows(rows, price, amount);
 
         var sb = new StringBuilder();
-        sb.AppendLine("NO,得意先,担当,得意先名,担当者名,注文書NO,手配NO1,不適合手配NO,注文NO(mc),受注日,客先納期,製品CD,品目CD,製品区分(大),CP品名/構成,段,表(構成),中(構成),裏(構成),全判巾,全判流れ,スリ巾,スリ流れ,数量単位,数量,個別単価,セット単価,単価単位,受注金額,預り売上,伝票備考,納入備考,WEB受注NO,WEB受注明細NO");
+        sb.Append("NO,得意先,担当,得意先名,担当者名,注文書NO,手配NO1,不適合手配NO,注文NO(mc),受注日,客先納期,製品CD,品目CD,製品区分(大),CP品名/構成,段,表(構成),中(構成),裏(構成),全判巾,全判流れ,スリ巾,スリ流れ,数量単位,数量,個別単価,セット単価,単価単位,受注金額,預り売上,伝票備考,納入備考,WEB受注NO,WEB受注明細NO\r\n");
         foreach (var r in rows)
         {
-            sb.AppendLine(string.Join(',', new[]
+            sb.AppendJoin(',', new[]
             {
                 r.RowNo.ToString(),
                 CsvE(r.CustomerCd), CsvE(r.SalesPersonCd), CsvE(r.CustomerName), CsvE(r.SalesPersonName),
@@ -924,7 +924,7 @@ public partial class OrderService : IOrderService
                 CsvE(r.UnitPriceUnit), r.Amount?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
                 CsvE(r.ConsignedSalesFlg), CsvE(r.SlipNote), CsvE(r.DeliveryNote),
                 CsvE(r.WebOrderNo), r.WebOrderDetailNo.ToString(),
-            }));
+            }).Append("\r\n");
         }
 
         // BOM 付き UTF-8（Excel 文字化け対策）
@@ -1254,9 +1254,9 @@ public partial class OrderService : IOrderService
         // 本格実装は QuestPDF / iText / Crystal Reports などを採用
         var keys = webOrderDetailKeys.ToList();
         var sb = new StringBuilder();
-        sb.AppendLine("受注伝票（簡易版）");
-        sb.AppendLine($"発行日時: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine(new string('=', 60));
+        sb.Append("受注伝票（簡易版）\r\n");
+        sb.Append($"発行日時: {DateTime.Now:yyyy-MM-dd HH:mm:ss}\r\n");
+        sb.Append('=', 60).Append("\r\n");
 
         foreach (var key in keys)
         {
@@ -1272,13 +1272,13 @@ public partial class OrderService : IOrderService
                                        && !x.IsDeleted);
             if (d == null) continue;
 
-            sb.AppendLine($"手配NO1   : {d.HaibaiNo1}");
-            sb.AppendLine($"得意先     : {d.HaibaiNo2}");
-            sb.AppendLine($"製品CD     : {d.ProductCd}");
-            sb.AppendLine($"CP品名     : {d.CpItemName1}");
-            sb.AppendLine($"客先納期   : {d.CustomerDeliveryDate:yyyy-MM-dd}");
-            sb.AppendLine($"数量×単価 : {d.Quantity} × {d.SetUnitPrice ?? d.IndividualUnitPrice} = {d.Amount}");
-            sb.AppendLine(new string('-', 60));
+            sb.Append($"手配NO1   : {d.HaibaiNo1}\r\n");
+            sb.Append($"得意先     : {d.HaibaiNo2}\r\n");
+            sb.Append($"製品CD     : {d.ProductCd}\r\n");
+            sb.Append($"CP品名     : {d.CpItemName1}\r\n");
+            sb.Append($"客先納期   : {d.CustomerDeliveryDate:yyyy-MM-dd}\r\n");
+            sb.Append($"数量×単価 : {d.Quantity} × {d.SetUnitPrice ?? d.IndividualUnitPrice} = {d.Amount}\r\n");
+            sb.Append('-', 60).Append("\r\n");
         }
 
         // 簡易 PDF（実体はテキスト bytes）— 本番では QuestPDF へ差し替え

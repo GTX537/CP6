@@ -274,7 +274,8 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
         var directory = Path.Combine(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_ROOT")!, "actual-api", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var executable = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT")!, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        var executable = FixturePlatform.ExecutablePath(Environment.GetEnvironmentVariable("DOTNET_ROOT")!,
+            "dotnet", OperatingSystem.IsWindows());
         var start = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false,
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add(typeof(AuthController).Assembly.Location);
@@ -313,7 +314,7 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
                     request.RequestUri is { IsLoopback: true, Scheme: "https" } && certificate?.Thumbprint == serverCertificateThumbprint;
             // 为并行测试中的首次登录冷启动留出预算，调用方仍可显式指定超时。
             return new AuthenticationApiProcess(child, new HttpClient(handler)
-                { BaseAddress = new Uri(url), Timeout = requestTimeout ?? TimeSpan.FromSeconds(30) }, secret,
+                { BaseAddress = new Uri(url), Timeout = requestTimeout ?? OwnedTestTimeout.Get(OwnedTestTimeout.HttpSeconds, 30) }, secret,
                 () => { lock(log) File.WriteAllText(Path.Combine(directory, "runtime.log"), log.ToString()); });
         }
         catch

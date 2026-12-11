@@ -101,10 +101,10 @@ public partial class PlanAchievementService : IPlanAchievementService
     {
         var summary = await GetSummaryCoreAsync(query, ct, owned);
         var sb = new StringBuilder();
-        sb.AppendLine(string.Join(",", CsvHeader));
+        sb.AppendJoin(',', CsvHeader).Append("\r\n");
         foreach (var row in summary.Rows)
         {
-            sb.AppendLine(string.Join(",", new[]
+            sb.AppendJoin(',', new[]
             {
                 Csv(row.GroupKey),
                 Csv(row.GroupLabel),
@@ -115,7 +115,7 @@ public partial class PlanAchievementService : IPlanAchievementService
                 FormatDecimal(row.AchievementRate),
                 FormatDecimal(row.DefectRate),
                 row.OnTargetCount.ToString(CultureInfo.InvariantCulture),
-            }));
+            }).Append("\r\n");
         }
         var content = Encoding.UTF8.GetBytes(sb.ToString());
         return Encoding.UTF8.GetPreamble().Concat(content).ToArray();

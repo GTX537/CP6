@@ -41,7 +41,8 @@ internal sealed class PrivacyRestoreCandidateFixture : IAsyncDisposable
     }
     private async Task<string> Native(NpgsqlConnectionStringBuilder source,string tool,string[] arguments)
     {
-        var executable=Path.Combine(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_BIN")!,tool+".exe");
+        var executable = FixturePlatform.ExecutablePath(Environment.GetEnvironmentVariable("CP6_PERMISSION_PG_BIN")!,
+            tool, OperatingSystem.IsWindows());
         var start=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         start.Environment["PGHOST"]=source.Host;start.Environment["PGPORT"]=source.Port.ToString();start.Environment["PGUSER"]=source.Username;start.Environment["PGPASSWORD"]=source.Password;
         if(!arguments.Contains("--version"))start.ArgumentList.Add("--no-password");foreach(var arg in arguments)start.ArgumentList.Add(arg);
