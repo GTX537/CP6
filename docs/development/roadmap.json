@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-10",
+  "as_of": "2026-12-11",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -184628,6 +184628,11 @@
       "at": "2026-12-10T08:15:58+00:00",
       "evidence": "docs/development/evidence/WP11-67/DELIVERY.md",
       "change": "在 #1408 登记 WP11-67 补充卡级 DONE。执行与独立复核各 196／196；复核 PASS_WITH_NITS，采购接线合同的签名与错误码已补齐，待总控复核。有效时间约 3838 秒，划拨的 M 卡预算 14400 秒。FIN-FX-01 保持 PLANNED，原 AC、修订验收和真实后继采用仍按既有出口接续。PR 合并并核对远端同时包含候选与台账提交后生效。"
+    },
+    {
+      "at": "2026-12-11T03:13:35+00:00",
+      "evidence": "docs/development/evidence/WP11-68/DELIVERY.md",
+      "change": "在 #1412 登记 WP11-68 补充卡级 DONE：27 条夹具缺期间均修复，最终受影响集 643 通过、0 失败、2 既有跳过；总控独立复核 PASS_WITH_NITS，两个 NIT 已接受。有效时间 3903.924 秒，划拨 M 卡预算 14400 秒。FIN-CLOSE-01 完整目标验收和真实采用仍按既有出口接续；PR 合并并核对远端同时包含候选与台账提交后登记生效。"
     }
   ],
   "implementation_assessment": {
@@ -241320,19 +241325,86 @@
         "file:Main:CP6.Tests/Wms/StockMovementGlPostingTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-68",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp11-68",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-11T01:42:27.545920+00:00",
+        "baseline_sha": "603cd77b670b153bc3545d8e31dbc843d48fc8cd",
+        "entry_evidence": "docs/development/evidence/WP11-68/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-68/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 线借用 DEV-2，按本机名单复现并修复 WP11-08 期间门引起的 27 条旧回归；逐条归因并补跑 PostgreSQL，保留期间拒绝合同和原断言。直接前置 WP11-08 已 DONE，其产品及交付提交均为基线祖先，无拆分余卡。FIN-CLOSE-01 完整原 AC 和后继采用沿既有出口办理。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-68/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP11-68/exec-20261211T014247Z/RECEIPT.md",
+          "sha256": "357dbd3f1478f6b654aa7fafc947c21502e2fb8ffe516af2b77cb50c179d601f",
+          "source_sha": "9c9295e2812712edf9fac2ec5438548ff70c3995",
+          "source_tree": "148ae10251e6e326854aa79423fad0f45e5d6915",
+          "command": "登记执行方的基线复现、定向测试、PostgreSQL 补跑及最终受影响集；本台账卡不重跑产品测试。",
+          "environment": "DEV-2，Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6；使用明确标记的模拟业务数据。",
+          "observed_at": "2026-12-11T02:45:10.800004Z",
+          "scope": "27 条均归因夹具缺期间并恢复 27／27，原断言和金额不变；最终受影响集 645 条中 643 通过、0 失败、2 既有跳过；原跳过的 47 条 PostgreSQL 用例补跑通过，新增期间拒绝探针 4／4。真实库、全量测试、部署和远端采用未执行。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-68/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP11-68/coord-verify-20261211T024742Z/RECEIPT.md",
+          "sha256": "a191f13e6bda9d408e76ac3b68c2b94833c30f4185d41b509cb0ac2e841e2cc8",
+          "source_sha": "9c9295e2812712edf9fac2ec5438548ff70c3995",
+          "source_tree": "148ae10251e6e326854aa79423fad0f45e5d6915",
+          "command": "登记总控独立基线抽查与候选定向复核；本台账卡不重跑产品测试。",
+          "environment": "总控独立环境，Windows、.NET SDK 10.0.404 Release、隔离 PostgreSQL 18.6；使用明确标记的模拟业务数据。",
+          "observed_at": "2026-12-11T03:04:24.803077Z",
+          "scope": "候选 60／60 通过、0 失败、0 跳过；父提交抽查 4 条预期失败全部复现。复核结论 PASS_WITH_NITS：月末跨午夜铺期风险和 Pgt017 测试文件未列互斥清单均由总控接受，不返工。",
+          "result": "PASS",
+          "review_conclusion": "PASS_WITH_NITS",
+          "qualification": "PASS 表示总控卡级复核结论；两项 NIT 和独立复核的实际范围如实保留。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-68/DELIVERY.md",
+        "source_sha": "9c9295e2812712edf9fac2ec5438548ff70c3995",
+        "remote_main_sha": "9c9295e2812712edf9fac2ec5438548ff70c3995",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1412",
+        "scope": "WP11-68 卡级候选交付。remote_main_sha 暂存待核包含的候选祖先，并非已确认的远端 main 合并 SHA；PR #1412 合入受保护 main 且总控核实远端同时包含候选与台账提交后生效。FIN-CLOSE-01 原 AC、必需修订、真实环境及后继采用仍按既有出口接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-68/DELIVERY.md",
+        "started_at": "2026-12-11T01:40:37.6077835Z",
+        "official_started_at": "2026-12-11T01:42:27.545920+00:00",
+        "technical_verified_at": "2026-12-11T02:45:10.800004Z",
+        "verified_at": "2026-12-11T03:04:24.803077Z",
+        "effective_seconds": 3903.924,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP11-08"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP11-68/DELIVERY.md",
+          "scope": "按 D:/CP6-test-artifacts/WP11-68/dispatch-20261211/launch.ps1 的末次写入时间 2026-12-11T01:40:37.6077835Z 至 run.done 的末次写入时间 2026-12-11T02:45:41.5321924Z 计 3903.9244089 秒，台账按毫秒记 3903.924 秒；run.done 记录退出 0，实际完成时间 02:45:41.5280245Z。独立复核及本台账工作不计入。M 卡 14400 秒由 WP12-16 按授权划拨，未用约 10496.076 秒，低于强制拆卡线 21600 秒。"
+        }
+      }
     },
     {
       "id": "WP12-01",
@@ -321513,7 +321585,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1251311.828,
+      "effective_seconds": 1255215.752,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321651,7 +321723,8 @@
         "WP02-33",
         "WP11-67",
         "WP07-16",
-        "WP09-03"
+        "WP09-03",
+        "WP11-68"
       ],
       "closed_targets": [
         "OA-DEF-01",

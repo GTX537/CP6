@@ -97,3 +97,10 @@ AP 使用原发票日。库存桥按库存事务日，完工成本沿 WP11-08 �
 | 反向 2，业务守恒和范围 | 原断言删除或修改 0 处。交付仅含测试和报告。业务预期、其他 Owner 表结构、触发器与迁移无差异 |
 
 本卡是 `WP11-08 → WP11-68` 的补充回归卡，卡定义中没有 WP11-68 直接后继。补齐测试期间并验证 C14、C25 和 C28 的既有边界。生产日历及开账原件、真实会计日期、跨 Owner 完整义务及批准、正式锁期和年度调整、采用与回退演练仍按 [WP11-08 原 AC 剩余出口](../WP11-08/DELIVERY.md#原-ac-剩余出口与依赖边) 及其既有依赖边办理。真实环境及 FIN-CLOSE-01 完整目标验收未运行。
+
+## 同一 PR 与总控复核
+
+- 同一 PR：[Draft PR #1412](https://github.com/GTX537/CP6/pull/1412)。本报告原有正文记录产品候选 `9c9295e2812712edf9fac2ec5438548ff70c3995` 的执行范围；本台账登记随同一 PR 交付，远端采用待合并后核实。
+- 总控独立复核结论为 **PASS_WITH_NITS**，候选 60／60 通过、0 失败、0 跳过；回执原件为 `D:/CP6-test-artifacts/WP11-68/coord-verify-20261211T024742Z/RECEIPT.md`。NIT 1：六个使用本地当天铺期的旧类存在月末跨午夜取期风险；NIT 2：`Pgt017FiscalPeriodPostgreSqlTests.cs` 未列入本卡互斥清单，复核时无在途占用冲突。总控已接受两项 NIT，不返工。
+- 独立复核 TRX SHA-256：父提交 `trx/baseline.trx` 为 `7f5a59b5b7fb8d8be0d9e7b9d37cb614daebed350b97fc36bc927a8577cdbe8f`（4 条预期失败）；候选 `trx/candidate.trx` 为 `68ab8cfb550fe0d685c2dbbc3b89dd9ff19981b333485a2431500a1fda56ba1f`（60／60 通过）。
+- WP07-16、WP09-03 记为主线同指纹的 `StockMovementGlPostingTests` 两条，`ApplyAsync_PurchaseInbound_Generates_InventoryReceived` 和 `ApplyAsync_StockTakeGain_Generates_AdjustGain`，已由本卡补齐夹具期间修复；逐条依据见上表第 26、27 条。
