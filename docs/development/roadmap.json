@@ -241294,6 +241294,47 @@
       }
     },
     {
+      "id": "WP11-68",
+      "package_id": "WP11",
+      "title": "WP11-08 会计期间写入门引起的 Fin／成本旧用例回归修复",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "FIN-CLOSE-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP11-08"
+      ],
+      "exclusive_resources": [
+        "Main:fin-close-owner",
+        "file:Main:CP6.Core/Services/Fin/FiscalPeriodWriteGateV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FiscalCalendarOpeningV1.cs",
+        "file:Main:CP6.Tests/CostSettleActualTests.cs",
+        "file:Main:CP6.Tests/Fin/ApAgingAndCreditMemoTests.cs",
+        "file:Main:CP6.Tests/Fin/CostVarianceSettleTests.cs",
+        "file:Main:CP6.Tests/Fin/OilRouteE2ETests.cs",
+        "file:Main:CP6.Tests/Fin/StockTakeAdjustGlTests.cs",
+        "file:Main:CP6.Tests/Fin/WorkOrderCompleteCostFlowTests.cs",
+        "file:Main:CP6.Tests/Pur/PurchaseToApIntegrationTests.cs",
+        "file:Main:CP6.Tests/Wms/StockMovementGlPostingTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP11.md",
+      "card_anchor": "wp11-68",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
+        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
+      ],
+      "split_parent": null
+    },
+    {
       "id": "WP12-01",
       "package_id": "WP12",
       "title": "不可变流程表单草稿与设计器版本",
@@ -249000,7 +249041,8 @@
         "WP11-08",
         "WP11-56",
         "WP11-57",
-        "WP11-58"
+        "WP11-58",
+        "WP11-68"
       ]
     },
     {
@@ -321832,6 +321874,9 @@
           "WP11-67",
           "WP07-16",
           "WP10-53"
+        ],
+        "主线健康补充": [
+          "WP11-68"
         ]
       },
       "phase0_final_card": "WP01-01",
@@ -322250,6 +322295,16 @@
             "commit": "59599da3aba89972b65040fb7a6d9e4b34a68d1d",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP10-53/replies/20261210T060000Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/440"
+          }
+        },
+        {
+          "source_task_id": "WP12-16",
+          "target_task_id": "WP11-68",
+          "seconds": 14400,
+          "decision": {
+            "commit": "4aaecce025c78889d56ad813a2a00638d78a979b",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP11-68/replies/20261211T013000Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/441"
           }
         }
       ],

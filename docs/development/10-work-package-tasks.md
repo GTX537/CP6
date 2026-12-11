@@ -14,7 +14,7 @@
 | WP08 制造执行 | 18 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 12 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
 | WP10 仓储与物流 | 53 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
-| WP11 财务核算与结算 | 67 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
+| WP11 财务核算与结算 | 68 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
 | WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
 | WP14 全链集成与交付验证 | 10 | 0 | [查看卡片](../../docs/development/task-plans/WP14.md) |
@@ -91,7 +91,7 @@
 | WMS-RMA-01 | WP10-22, WP10-23 |
 | FIN-MASTER-01 | WP11-01, WP11-02, WP11-03, WP11-04, WP11-65 |
 | FIN-GL-01 | WP11-14, WP11-15, WP11-16, WP11-17 |
-| FIN-CLOSE-01 | WP11-08, WP11-56, WP11-57, WP11-58 |
+| FIN-CLOSE-01 | WP11-08, WP11-56, WP11-57, WP11-58, WP11-68 |
 | FIN-REPORT-01 | WP11-59, WP11-60, WP11-61 |
 | FIN-AP-01 | WP11-18, WP11-19, WP11-20, WP11-21, WP11-22, WP11-23, WP11-24, WP11-25, WP11-64, WP11-66 |
 | FIN-AR-01 | WP11-26, WP11-27, WP11-28, WP11-29, WP11-30, WP11-31, WP11-32, WP11-33, WP11-34, WP11-62, WP11-64 |
