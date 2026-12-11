@@ -45,7 +45,8 @@ public sealed class CrmNativeBaselineCrossRepositoryPostgresTests(IdentityDirect
         var artifacts = Path.GetFullPath(Environment.GetEnvironmentVariable("CP6_CRM_CROSS_ARTIFACTS")!);
         var results = Path.Combine(Path.GetFullPath(Environment.GetEnvironmentVariable("CP6_CRM_CROSS_RESULTS")!), Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(results);
-        var start = new ProcessStartInfo(Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT")!, "dotnet.exe"))
+        var start = new ProcessStartInfo(FixturePlatform.ExecutablePath(
+            Environment.GetEnvironmentVariable("DOTNET_ROOT")!, "dotnet", OperatingSystem.IsWindows()))
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(project)! };
         foreach (var argument in new[] { "test", project, "--no-build", "--no-restore", "--artifacts-path", artifacts,
             "--filter", "FullyQualifiedName~NativeBaselineMainHostTests", "--logger", "trx;LogFileName=native-main-crm.trx", "--results-directory", results, "-v:q" })

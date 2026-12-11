@@ -496,10 +496,10 @@ public partial class PlateMoldService : IPlateMoldService
         });
 
         var sb = new StringBuilder();
-        sb.AppendLine("NO,版型NO,版型名,Rev,版型分類,得意先,得意先名,代表製品CD,代表製品名,通し数,限界通し数,最終使用実績日,発注先,発注先名,入荷日,廃棄予定日,返却予定日,返却日,返却理由,工程,場所,棚ライン,新版区分,刃渡(巾),刃渡(流れ),付数,個数,色数,落丁型,置き版,ハンマー,見落とし型,備考");
+        sb.Append("NO,版型NO,版型名,Rev,版型分類,得意先,得意先名,代表製品CD,代表製品名,通し数,限界通し数,最終使用実績日,発注先,発注先名,入荷日,廃棄予定日,返却予定日,返却日,返却理由,工程,場所,棚ライン,新版区分,刃渡(巾),刃渡(流れ),付数,個数,色数,落丁型,置き版,ハンマー,見落とし型,備考\r\n");
         foreach (var r in rows)
         {
-            sb.AppendLine(string.Join(',', new[]
+            sb.AppendJoin(',', new[]
             {
                 r.RowNo.ToString(),
                 CsvE(r.WdPtnNo), CsvE(r.VrsnName), r.WdRev.ToString(), CsvE(r.TypeClass),
@@ -519,7 +519,7 @@ public partial class PlateMoldService : IPlateMoldService
                 r.CompositionQty?.ToString() ?? "", r.MfgQty?.ToString() ?? "", r.ColorQty?.ToString() ?? "",
                 CsvE(r.StrippingCd), CsvE(r.StandingCd), CsvE(r.HammerCd), CsvE(r.OversightCd),
                 CsvE(r.Memo),
-            }));
+            }).Append("\r\n");
         }
         var preamble = Encoding.UTF8.GetPreamble();
         var body = Encoding.UTF8.GetBytes(sb.ToString());
@@ -535,20 +535,20 @@ public partial class PlateMoldService : IPlateMoldService
         if (keys.Count == 0) throw new InvalidOperationException("E10010: 発行対象がありません");
 
         var sb = new StringBuilder();
-        sb.AppendLine("版型NO,Rev,版型名,版型分類,得意先,代表製品CD,刃渡(巾),刃渡(流れ),付数,個数,色数,場所,棚ライン");
+        sb.Append("版型NO,Rev,版型名,版型分類,得意先,代表製品CD,刃渡(巾),刃渡(流れ),付数,個数,色数,場所,棚ライン\r\n");
         foreach (var (no, rev) in keys)
         {
             var ent = await _db.PlateMolds.AsNoTracking()
                 .FirstOrDefaultAsync(x => x.WdPtnNo == no && x.WdRev == rev && !x.IsDeleted);
             if (ent == null) continue;
-            sb.AppendLine(string.Join(',', new[]
+            sb.AppendJoin(',', new[]
             {
                 CsvE(ent.WdPtnNo), ent.WdRev.ToString(), CsvE(ent.VrsnName), CsvE(ent.TypeClass),
                 CsvE(ent.CustomerCd), CsvE(ent.RepresentativeProductCd),
                 ent.BladeWidth.ToString("0.##"), ent.BladeFlow.ToString("0.##"),
                 ent.CompositionQty.ToString(), ent.MfgQty.ToString(), ent.ColorQty.ToString(),
                 CsvE(ent.PlaceCd), CsvE(ent.ShelfLineCd),
-            }));
+            }).Append("\r\n");
         }
         var preamble = Encoding.UTF8.GetPreamble();
         var body = Encoding.UTF8.GetBytes(sb.ToString());

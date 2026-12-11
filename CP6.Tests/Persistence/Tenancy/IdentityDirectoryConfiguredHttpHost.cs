@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -87,7 +86,7 @@ internal sealed class IdentityDirectoryConfiguredHttpHost : IAsyncDisposable
                 .Select(x => new CrmOidcServiceClient { ClientId = x.ClientId, TenantId = x.Tenant, Enabled = true, AllowedScopes = ["cp6.services"] }).ToList()
         };
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
-        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 0)); builder.Logging.ClearProviders();
+        builder.Logging.ClearProviders();
         await using var control = postgres.Context(new TenantContext { CurrentTenantId = readers[0].Tenant });
         var now = (clock ?? TimeProvider.System).GetUtcNow(); const string p = IdentityDirectoryConfigurationTests.Prefix;
         var values = new Dictionary<string, string?>
@@ -114,6 +113,7 @@ internal sealed class IdentityDirectoryConfiguredHttpHost : IAsyncDisposable
         }
         if (overrides is not null) foreach (var (name, value) in overrides) values[name] = value;
         builder.Configuration.Sources.Clear(); builder.Configuration.AddInMemoryCollection(values);
+        builder.WebHost.UseUrls(OwnedHttpPort.Url());
         var owner = new OwnerQueryGuard(); builder.Services.AddSingleton(options);
         if (clock is not null) builder.Services.AddSingleton(clock);
         builder.Services.AddScoped<ITenantContext>(_ => new TenantContext());
@@ -182,7 +182,8 @@ internal sealed class IdentityDirectoryConfiguredHttpHost : IAsyncDisposable
         {
             await app.StartAsync();
             var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
-            return new(app, new HttpClient { BaseAddress = new(address), Timeout = TimeSpan.FromSeconds(20) }, postgres, options,
+            return new(app, new HttpClient { BaseAddress = new(address),
+                Timeout = OwnedTestTimeout.Get(OwnedTestTimeout.HttpSeconds, 20) }, postgres, options,
                 app.Services.GetRequiredService<CrmIdentityRuntime>(), app.Services.GetRequiredService<IdentityDirectoryTenantHost>(), owner, requests)
                 { BaselineSecrets = secrets };
         }

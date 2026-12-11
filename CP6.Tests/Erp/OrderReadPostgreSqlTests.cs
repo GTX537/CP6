@@ -66,6 +66,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Single(rows); Assert.Equal(2, total);
         Assert.Equal(2, (await h.Service.GetByWebOrderNoAsync(h.Number.ToLowerInvariant() + " "))!.Details.Count);
         Assert.Contains("3", Encoding.UTF8.GetString(await h.Service.ExportOrderReportPdfAsync([h.Number.ToLowerInvariant() + " -1"])));
+        Assert.StartsWith("受注伝票（簡易版）\r\n",
+            Encoding.UTF8.GetString(await h.Service.ExportOrderReportPdfAsync([h.Number + "-1"])));
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"UPDATE cp6_order_owner_v1.department_mappings SET enabled=false WHERE id={saved.EntityId}");
         Assert.Equal(0, (await h.Service.SearchOrdersAsync(new())).Item2);
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => h.Service.ExportOrderReportPdfAsync([h.Number + "-1"]));

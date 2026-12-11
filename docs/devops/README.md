@@ -79,6 +79,22 @@ Azure Release Shadow S0 已完成仓库与 Azure 执行闭环：根目录 [`azur
 5. **审批不由 YAML 作者控制**：PROD Approval/Checks 放在 Azure Environment 或其他受保护资源上。
 6. **不产生双重真相源**：当前唯一 Registry 是 GHCR，唯一候选权威是 GitHub R2；Azure 只读验证同一 digest。ACR 迁移必须通过新的 ADR 和等价验收。
 
+## 本地运行 CP6.Tests
+
+在已安装 Python 3.8+、.NET SDK 10 和 PostgreSQL 18 的工作区执行。为本次运行分配独占的环回端口，并指定一个尚不存在的证据目录。Linux 上使用短目录，例如 /tmp 下的私有目录，给 PostgreSQL 的 Unix socket 路径和恢复夹具留出长度。
+
+```text
+python eng/development/run-cp6-tests.py --output <新证据目录> --pg-bin <PostgreSQL-18-bin> --ports <起始端口-结束端口>
+```
+
+脚本使用默认 bin/obj 构建测试和 CP6.TenantStorage，并设置目录安装、租户存储与租户控制 CLI。按 PostgreSQL 集合分区运行，业务伙伴原件证明和 Integration Ops 目录各自成区。订单定价大类默认使用两个并行分段，每段独立测试进程、数据库目录及端口。用 `--order-cases` 控制分段目标用例数，同一理论方法的各数据行留在一段。用 `--filter` 可运行一小组，用 `--no-build` 可复用同配置下现有的测试与 CLI 构建。
+
+脚本对每区先列出用例，核对计划后运行。证据目录包含 `partitions.json`、逐区日志、TRX、计数和 SHA-256。增加 `--jobs` 时要扩大独占端口范围，每个订单定价分段分配两个 PostgreSQL 端口和至少两个 HTTP 端口。在隔离环境执行全量，旧夹具仍可能自行分配环回端口。
+
+依赖独立 CRM 仓与测试库的跨仓测试会在 `partitions.json` 明列为跳过。PGT017 互操作测试仍从自身测试属性报告跳过。补验这些用例时准备独立 CRM 项目、构建产物和隔离 PostgreSQL。 [CRM 目录权限验证](../development/evidence/WP02-02/directory-authorization/DELIVERY.md) · [PGT017 测试准入代码](../../CP6.Tests/Platform/Pgt017CrmTenantPausePostgreSqlTests.cs#L229)
+
+慢机可为所需的验证显式设置 CP6_TEST_HTTP_TIMEOUT_SECONDS、CP6_TEST_PROCESS_TIMEOUT_SECONDS 或 CP6_TEST_DATABASE_WAIT_SECONDS。未设置时分别沿用各 HTTP 宿主、DatabaseInit 子进程和目录状态检查的既有默认预算。只有实际达到相应业务或数据库条件才判定通过。
+
 ## Codex 接手顺序
 
 处理 Azure DevOps 或发布任务前，依次阅读：

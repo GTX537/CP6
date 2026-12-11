@@ -189,7 +189,10 @@ public sealed partial class IamUserAssignmentsPostgreSqlTests
                 tenantId=h.Tenant,departmentId=h.Parent,subjectId=config.Source.Registrations[0].SubjectId,epoch=config.Source.Registrations[0].AuthenticationEpoch,
                 siteId=pair.SiteId,formId=pair.FormId,clientId=ServiceClient,clientSecret=ServiceSecret,keyId=options.KeyId,publicKey=options.PublicKeyBase64,keyFromUtc=options.ActiveFromUtc,
                 rows=rows.Select(x=>new{x.AggregateId,x.EventType,x.Version,x.PayloadSha256,x.IsDeleted,data=JsonDocument.Parse(x.PayloadJson).RootElement})},IdentityEventContracts.Json));
-            var start=new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")??"C:/Users/tt/.dotnet/dotnet.exe")
+            var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH")
+                ?? FixturePlatform.ExecutablePath(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? "",
+                    "dotnet", OperatingSystem.IsWindows());
+            var start=new ProcessStartInfo(dotnet)
                 {WorkingDirectory=Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(project)))!,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             var childTest = worker ? "PGT017_service_worker_actual_Main_TLS_and_pause"
                 : tenantPause ? "PGT017_public_submit_actual_Main_TLS_and_pause"

@@ -203,7 +203,8 @@ public sealed class PostgreSqlFirstAdminInitializationTests(CurrentPermissionPos
         var run = Path.Combine(root, scenario + "-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(run);
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        var dotnet = Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT")!, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        var dotnet = FixturePlatform.ExecutablePath(Environment.GetEnvironmentVariable("DOTNET_ROOT")!,
+            "dotnet", OperatingSystem.IsWindows());
         var start = new ProcessStartInfo(dotnet)
         {
             WorkingDirectory = run, UseShellExecute = false, CreateNoWindow = true,
@@ -225,12 +226,16 @@ public sealed class PostgreSqlFirstAdminInitializationTests(CurrentPermissionPos
             ["CrmOidc__Enabled"] = "false", ["Space__Files__RootPath"] = Path.Combine(run, "space-files")
         }) start.Environment[pair.Key] = pair.Value;
 
+        var timeout = OwnedTestTimeout.Get(OwnedTestTimeout.ProcessSeconds, 180);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("DatabaseInit process did not start.");
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         string text;
-        try { await process.WaitForExitAsync(timeout.Token); }
+        try { await process.WaitForExitAsync().WaitAsync(timeout); }
+        catch (TimeoutException e)
+        {
+            throw new TimeoutException($"DatabaseInit {scenario} 在 {timeout.TotalSeconds} 秒内未完成。日志位于 {run}。", e);
+        }
         finally
         {
             if (!process.HasExited)

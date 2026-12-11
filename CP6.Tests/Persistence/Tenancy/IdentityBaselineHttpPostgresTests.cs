@@ -187,10 +187,14 @@ public sealed class IdentityBaselineHttpPostgresTests(IdentityDirectoryConfigure
         try
         {
             await using var observer = await postgres.OpenOwner();
-            await WaitUntil(async () => await Scalar<bool>(observer, "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename='directory_a' AND wait_event_type='Lock' AND query LIKE '%Snapshot%')"));
+            await WaitForBlockedDirectoryAsync(observer, pending);
             cancellation.Cancel(); await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
-            try { await WaitUntil(() => Task.FromResult(host.Host.PoolSnapshot.Borrowers == 0)); }
-            catch (Xunit.Sdk.XunitException)
+            try
+            {
+                await OwnedTestTimeout.WaitForDatabaseAsync(_ => Task.FromResult(host.Host.PoolSnapshot.Borrowers == 0),
+                    "目录连接池租约全部归还");
+            }
+            catch (TimeoutException)
             {
                 var states = await Scalar<string>(observer, "SELECT coalesce(string_agg(state||'/'||coalesce(wait_event_type,'-')||'/'||coalesce(wait_event,'-')||'/standalone_count='||(query LIKE 'SELECT count(*)%' AND query NOT LIKE '%Bootstrap%')::text,','),'none') FROM pg_stat_activity WHERE usename='directory_a'");
                 Assert.Fail($"Cancellation trace: {host.RequestDiagnostics}; borrowers={host.Host.PoolSnapshot.Borrowers}; PG={states}");
@@ -209,12 +213,6 @@ public sealed class IdentityBaselineHttpPostgresTests(IdentityDirectoryConfigure
     {
         await using var writer = postgres.Server.Context(new TenantContext { CurrentTenantId = A }, host.Runtime);
         var role = await writer.Sys_Roles.SingleAsync(x => x.TenantId == A && x.RoleId == 777, ct); role.Enable = enabled; await writer.SaveChangesAsync(ct);
-    }
-    private static async Task WaitUntil(Func<Task<bool>> condition)
-    {
-        var until = DateTimeOffset.UtcNow.AddSeconds(8);
-        while (DateTimeOffset.UtcNow < until) { if (await condition()) return; await Task.Delay(25); }
-        Assert.Fail("Expected owned database/lease state was not observed within 8 seconds.");
     }
     private static void Clean(IdentityDirectoryConfiguredHttpHost host)
     { Assert.Equal(0, host.OwnerQueries); Assert.Equal(0, host.Host.PoolSnapshot.Borrowers); }
