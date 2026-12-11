@@ -29,10 +29,9 @@ internal sealed class QualityPolicyStoreV1(CP6Context db, Guid environment, stri
             || environment == Guid.Empty || mode is not ("DEMO" or "REAL"))
             throw QualityPolicyRules.Error("QUALITY_POLICY_CONTEXT_UNAVAILABLE", 503);
         var key = $"QAP-DECISION/{db.CurrentTenantId:D}/{environment:D}";
-        QualityCurrentStoreV1.EnterDecision(db.Database.CurrentTransaction);
-        return write
+        return new QualityCurrentStoreV1(db, environment, mode).HoldCatalog(() => write
             ? db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({key},0))", ct)
-            : db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({key},0))", ct);
+            : db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({key},0))", ct), ct);
     }
 
     internal Task<long> Catalog(CancellationToken ct) => db.Database.SqlQuery<long>($"""

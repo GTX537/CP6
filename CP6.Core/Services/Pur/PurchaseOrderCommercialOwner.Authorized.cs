@@ -122,10 +122,11 @@ public sealed partial class PurchaseOrderCommercialOwner
             {
                 var original = new PurchaseReceiptPrGrantV1(grant.PrId, grant.GrantId, grant.PrRevision);
                 if (admission != null && !admission.Locks.PrGrants.Contains(original)) throw BpUseScopeGate.LockUnproven();
-                var leaf = admission == null ? await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, false, null, ct)
-                    : await pr.RfqLeafForAdmissionAsync(Transaction, original, ct);
+                var leaf = admission != null ? await pr.RfqLeafForAdmissionAsync(Transaction, original, ct)
+                    : a.ReceiptDiscovery != null ? await pr.RfqLeafForDiscoveryAsync(Transaction, original, ct)
+                    : await pr.RfqLeaf(Transaction, grant.PrId, grant.GrantId, grant.PrRevision, false, null, ct);
                 if (leaf.Site != site.SiteKey || leaf.Legal != site.Legal || leaf.Environment != site.Mode || leaf.Item != line.ItemKey) throw Missing();
-                if (admission != null && (leaf.Share.UomCode != grant.UomCode ||
+                if ((admission != null || a.ReceiptDiscovery != null) && (leaf.Share.UomCode != grant.UomCode ||
                     Number(leaf.Share.Quantity, 19, 6) != Number(grant.Quantity, 19, 6))) throw Missing();
                 a.Pin(leaf.Expires);
             }
@@ -135,7 +136,8 @@ public sealed partial class PurchaseOrderCommercialOwner
     private async Task ReadAuthorizedOrder(Access a, Header order, bool current, CancellationToken ct,
         PurchaseReceiptDisclosureV1? admission = null)
     {
-        var content = admission == null ? await Content(order, ct) : await ReceiptContentForAdmission(order, ct);
+        var content = admission == null && a.ReceiptDiscovery == null
+            ? await Content(order, ct) : await ReceiptContentForAdmission(order, ct);
         var original = content.Original;
         var reference = original.GetProperty("authorizedBundleRef").Deserialize<RfqRef>(RfqCommercialWire.Json)!;
         var site = a.At(order.SiteKey);

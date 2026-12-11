@@ -69,8 +69,11 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
     }
 
     internal static bool MatchesPurchaseSource(ReturnStockWireSourceV1 canonical, ReturnStockWireSourceV1 source) =>
-        Guid.TryParse(source.DocumentId, out var receipt) && Guid.TryParse(source.LineId, out var part) &&
-        canonical == source with { DocumentId = receipt.ToString("D"), LineId = part.ToString("D") };
+        CanonicalPurchaseSource(source) is { } normalized && canonical == normalized;
+
+    internal static ReturnStockWireSourceV1? CanonicalPurchaseSource(ReturnStockWireSourceV1 source) =>
+        Guid.TryParse(source.DocumentId, out var receipt) && Guid.TryParse(source.LineId, out var part)
+            ? source with { DocumentId = receipt.ToString("D"), LineId = part.ToString("D") } : null;
 
     private async Task<GoodsReceiptPolicyLeafV1?> HoldQualityLeaf(CP6Context context, Guid actor, Guid environment,
         string mode, Guid receiptId, Guid? part, CancellationToken ct)

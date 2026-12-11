@@ -2,13 +2,13 @@
 
 台账日期：2026-12-10。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 400 项，已交付 176 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 400 项，已交付 177 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 155/375；完整 DONE 152/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 10/11，沿用原卡池内划拨。
+原号 DONE 156/375；完整 DONE 153/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 10/11，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -274,7 +274,7 @@
 |---|---|---|---|---|---|
 | [WP09-01 质量Plan、Policy与豁免Ground生命周期](../../docs/development/task-plans/WP09.md#wp09-01) | Main | 已交付 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP05-02, WP05-03, WP05-12, WP05-16, WP05-32, WP09-11 | CODE / L | CP6-EXEC |
 | [WP09-02 QA任务族、源映射与同事务最终质量门](../../docs/development/task-plans/WP09.md#wp09-02) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP05-12, WP05-30, WP05-32, WP09-01 | CODE / L | CP6-EXEC |
-| [WP09-03 IQC真实来料任务、采样与完整测量证据](../../docs/development/task-plans/WP09.md#wp09-03) | Main | 待安排 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP02-14, WP07-06, WP09-02, WP10-14, WP11-67, WP07-16 | CODE / L | 未领取 |
+| [WP09-03 IQC真实来料任务、采样与完整测量证据](../../docs/development/task-plans/WP09.md#wp09-03) | Main | 已交付 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP02-14, WP07-06, WP09-02, WP10-14, WP11-67, WP07-16 | CODE / L | CP6-EXEC |
 | [WP09-04 IQC独立决定、GR/Stock双交接与当前屏障](../../docs/development/task-plans/WP09.md#wp09-04) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-03 | CODE / L | 未领取 |
 | [WP09-05 过程与最终检验任务、测量与复核](../../docs/development/task-plans/WP09.md#wp09-05) | Main | 待安排 | S01-02, S01-05, S01-07, S02-00, WP02-10, WP02-13, WP08-07, WP08-08, WP09-02 | CODE / L | 未领取 |
 | [WP09-06 IPQC/FQC判定、库存质量应用与失效恢复](../../docs/development/task-plans/WP09.md#wp09-06) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-05, WP10-03, WP10-15 | CODE / L | 未领取 |

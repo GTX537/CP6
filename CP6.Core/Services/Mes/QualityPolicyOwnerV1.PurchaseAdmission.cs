@@ -1,0 +1,100 @@
+using CP6.Core.EFDbContext;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
+using CP6.Core.Services.Pur;
+using CP6.Core.Services.Wms;
+using Microsoft.EntityFrameworkCore;
+using static CP6.Core.Services.Mes.QualityPolicyRules;
+
+namespace CP6.Core.Services.Mes;
+
+public sealed partial class QualityPolicyOwnerV1
+{
+    internal sealed record PurchaseAdmissionEvidence(PurchaseQualityBasisV1 Commercial, QualityMappedSourceCutV1 Mapped,
+        QualityPolicySourceCutV1 Population);
+
+    internal sealed record EnlistedPurchaseAdmission(PurchaseAdmissionEvidence Evidence, Mapped Selection);
+
+    internal async Task<EnlistedPurchaseAdmission> EnlistPurchaseAdmissionAsync(CP6Context transaction, OperationsAccessV1 caller,
+        GoodsReceiptProviderV1.ReceiptAdmission admission, EngineeringSourceRefV1 source, EngineeringSourceRefV1 expectedControl,
+        ReturnStockWireSourceV1 receiptSource, Guid part, string? expectedContext, bool registerRequired, CancellationToken ct,
+        Func<QualityPolicyResolutionV1, CancellationToken, Task>? holdInspectionEvidence = null)
+    {
+        RequireParticipant(transaction, caller);
+        CurrentStore().RequireSourcePrefix();
+        await fence.ValidateAsync(admission.Lease, ct);
+        if (!Evidence(source) || !Evidence(expectedControl) || source.Id != part || admission.Actor != caller.ActorId)
+            throw Error("QAP_SOURCE_UNAVAILABLE");
+        var providers = populations.Where(p => p.SourceOwner == source.Owner).Take(2).ToArray();
+        if (providers.Length != 1 || providers[0] is not IQualityPurchaseAdmissionSourceV1 adapter)
+            throw Error("OWNER_PROTOCOL_NOT_READY");
+        await EngineeringBaselineSourceFenceV1.Begin(db, ct);
+        var reader = await caller.SourceAsync(OperationsOwnerV1.Quality, ct);
+        var original = await Read(reader, ct);
+        var originalDigest = AdmissionDigest(original);
+        caller.AtCommit(async t =>
+        {
+            await fence.ValidateAsync(admission.Lease, t);
+            // 提交前复读沿用同一主体、连接和已持采购准入，避免向正在执行的回调集合登记新检查。
+            var current = await Read(reader.ForStockRead(db), t);
+            if (AdmissionDigest(current) != originalDigest)
+                throw Error("EXPECTED_MISMATCH", 409);
+        });
+
+        var request = original.Commercial.Original;
+        var mapping = ValidateSourceMapping(original.Mapped, source, expectedControl, part.ToString("D")).Mapping;
+        if (mapping.Stage != "IQC" || original.Population.Population.Binding.Scope.SourceKind != "PURCHASE_RECEIPT" ||
+            mapping.Source != request.ReceiptSource || original.Population.Population.OccurredAt != request.At)
+            throw Error("QAP_SOURCE_MISMATCH");
+        if (mapping.LocalUnit != original.Commercial.SourceUnit ||
+            Quantity(mapping.LocalExtent) != InboundReceiptContractV1.Quantity(request.ReceiptQuantity))
+            throw Error("SOURCE_QUANTITY_MISMATCH");
+        if (!Evidence(original.Commercial.CommercialPolicy) || original.Commercial.ValidFrom >= original.Commercial.ValidTo ||
+            request.At < original.Commercial.ValidFrom || request.At >= original.Commercial.ValidTo)
+            throw Error("COMMERCIAL_POLICY_UNAVAILABLE");
+        await ReadEvidence(reader, Store(), [original.Commercial.CommercialPolicy], ct);
+        var writer = registerRequired ? await caller.ActionAsync(OperationsOwnerV1.Quality, "add", ct) : reader;
+        var plan = await PlanMapping(writer, original.Population.Population, mapping, [new("0", mapping.LocalExtent)], ct);
+        if (holdInspectionEvidence != null) await holdInspectionEvidence(plan.Resolution, ct);
+        var selected = await DecideMapping(writer, plan, expectedContext, registerRequired, ct);
+        return new(original, selected);
+
+        async Task<PurchaseAdmissionEvidence> Read(OperationsAccessV1 access, CancellationToken cancellation)
+        {
+            var partId = part.ToString("D");
+            var commercial = await adapter.HoldPurchaseForAdmissionAsync(admission, access, receiptSource, partId, cancellation);
+            if (commercial == null || !ReferenceEquals(commercial.Transaction, db.Database.CurrentTransaction) ||
+                commercial.Tenant != db.CurrentTenantId || commercial.Environment != fence.EnvironmentId ||
+                commercial.Mode != runtime.EvidenceMode || commercial.Source != source || commercial.Control != expectedControl)
+                throw Error("QAP_SOURCE_UNAVAILABLE");
+            var mapped = await adapter.HoldMappingForAdmissionAsync(admission, access, source, partId, cancellation);
+            var population = await adapter.ReadAuthorizedCurrentForAdmissionAsync(admission, access, source, cancellation);
+            var checkedMapping = ValidateSourceMapping(mapped, source, expectedControl, partId);
+            if (population == null || Digest(population) != Digest(checkedMapping.SourceCut))
+                throw Error("QAP_SOURCE_UNAVAILABLE");
+            return new(commercial, mapped!, population);
+        }
+    }
+
+    internal async Task<FinalGuard> BeginPurchaseTaskBindingAsync(OperationsAccessV1 caller, EnlistedPurchaseAdmission admission,
+        QualityEffectIdentityV1 effect, string businessDigest, CancellationToken ct)
+    {
+        RequireParticipant(db, caller);
+        if (effect.Kind != "TASK_CONTEXT_BIND" || effect.Consumer != IqcInspectionOwnerV1.Protocol ||
+            !ReferenceEquals(db.Database.CurrentTransaction, admission.Evidence.Commercial.Transaction))
+            throw Error("QAP_EFFECT_NOT_AUTHORIZED");
+        await RequireResultWriter(caller, effect, ct);
+        return await BeginGuard(caller, admission.Selection, effect, businessDigest, ct);
+    }
+
+    private static string AdmissionDigest(PurchaseAdmissionEvidence evidence)
+    {
+        var commercial = evidence.Commercial;
+        return Digest(new
+        {
+            commercial.Tenant, commercial.Environment, commercial.Mode, commercial.Original, commercial.Source,
+            commercial.Control, commercial.CommercialPolicy, commercial.SourceUnit, commercial.RequiresValuationBeforePhysical,
+            commercial.ValidFrom, commercial.ValidTo, evidence.Mapped.Mapping, evidence.Population
+        });
+    }
+}

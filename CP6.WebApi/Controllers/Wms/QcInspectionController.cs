@@ -11,7 +11,7 @@ namespace CP6.WebApi.Controllers.Wms;
 [Authorize]
 [CP6.WebApi.Controllers.Erp.OrderOwnerResult]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class QcInspectionController : ControllerBase
+public partial class QcInspectionController : ControllerBase
 {
     private readonly IQcInspectionService _svc;
     public QcInspectionController(IQcInspectionService svc) => _svc = svc;

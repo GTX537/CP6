@@ -3,7 +3,7 @@ using CP6.Core.Services.Integration;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
-using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 namespace CP6.Core.Services.Mes;
 
@@ -15,19 +15,25 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
         effect.Consumer,effect.OwnerIntentKey,effectKind=effect.Kind,effect.Source,effect.PartKey});
     private static string UseScope(QualityEffectIdentityV1 effect) =>
         QualityPolicyRules.Digest(new {effect.Consumer,effect.Source,effect.PartKey});
-    private sealed class LockPlan
-    {
-        internal readonly Dictionary<string,bool> Directories = [];
-        internal bool DecisionHeld;
-    }
-    private static readonly ConditionalWeakTable<IDbContextTransaction,LockPlan> Locks = new();
+    private string DecisionAddress => $"decision/{db.CurrentTenantId:D}";
 
-    internal static void EnterDecision(IDbContextTransaction tx) => Locks.GetOrCreateValue(tx).DecisionHeld = true;
+    // 事务局部登记与物理锁一同回滚到保存点。
+    private IQueryable<string> LockRegistration() => db.Database.SqlQuery<string>($$"""
+        SELECT coalesce(nullif(pg_catalog.current_setting('cp6.qap_locks_v1',true),''),{{"{}"}}) AS "Value"
+        """);
+
+    private static Dictionary<string, bool> ReadLocks(string registration) =>
+        JsonSerializer.Deserialize<Dictionary<string, bool>>(registration)!;
+
+    private Task RegisterLocks(Dictionary<string, bool> locks, CancellationToken ct) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_catalog.set_config('cp6.qap_locks_v1',{JsonSerializer.Serialize(locks)},true)
+            """, ct);
 
     internal void RequireSourcePrefix()
     {
         Transaction();
-        if (Locks.GetOrCreateValue(db.Database.CurrentTransaction!).DecisionHeld)
+        if (ReadLocks(LockRegistration().Single()).ContainsKey(DecisionAddress))
             throw QualityPolicyRules.Error("QAP_LOCK_PLAN_REQUIRED",409);
     }
 
@@ -45,14 +51,26 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
         Transaction();
         var lockId = QualityPolicyRules.Digest(new { schema = "QAP-FAMILY-36", db.CurrentTenantId, environment,
             mode, owner = key.Domain.Owner, key.Domain.Id, key.Stage });
-        var plan = Locks.GetOrCreateValue(db.Database.CurrentTransaction!);
-        if (plan.Directories.TryGetValue(lockId,out var exclusive) && (exclusive || !write)) return;
-        if (plan.DecisionHeld || plan.Directories.ContainsKey(lockId)) throw QualityPolicyRules.Error("QAP_LOCK_PLAN_REQUIRED",409);
+        var address = $"directory/{db.CurrentTenantId:D}/{lockId}";
+        var locks = ReadLocks(await LockRegistration().SingleAsync(ct));
+        if (locks.TryGetValue(address, out var exclusive) && (exclusive || !write)) return;
+        if (locks.ContainsKey(DecisionAddress) || locks.ContainsKey(address))
+            throw QualityPolicyRules.Error("QAP_LOCK_PLAN_REQUIRED",409);
         if (write)
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({lockId},0))", ct);
         else
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_catalog.pg_advisory_xact_lock_shared(pg_catalog.hashtextextended({lockId},0))", ct);
-        plan.Directories[lockId]=write;
+        locks.Add(address, write);
+        await RegisterLocks(locks, ct);
+    }
+
+    internal async Task HoldCatalog(Func<Task> acquire, CancellationToken ct)
+    {
+        // catalog 的每次进入都沿用原物理锁；登记仅供目录与来源前缀校验。
+        await acquire();
+        var locks = ReadLocks(await LockRegistration().SingleAsync(ct));
+        if (locks.TryAdd(DecisionAddress, true))
+            await RegisterLocks(locks, ct);
     }
 
     internal Task<Original?> Directory(QualityFamilyKeyV1 key, long? revision, CancellationToken ct) =>

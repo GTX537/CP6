@@ -51,25 +51,44 @@ public sealed partial class PurchaseOrderCommercialOwner
 
     private async Task ReadPoTaxes(Access access, Site site, Header order, CancellationToken ct)
     {
-        var uses = await db.Database.SqlQuery<TaxUseRow>($"""
+        var uses = await db.Database.SqlQuery<TaxUseRow>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT policy_ref AS "PolicyRef",subject AS "Subject",receipt AS "Receipt" FROM cp6_po_v1.tax_uses
             WHERE tenant_id={Tenant} AND po_id={order.Id} AND revision_id={order.Revision}
-            """).ToArrayAsync(ct);
+            """, access.ReceiptDiscovery != null, "cp6_pur_gr_v1.committed_tuple(xmin)")).ToArrayAsync(ct);
         foreach (var use in uses)
         {
             var engine = financial ?? throw Missing();
             var policy = Parse<TaxUsePolicy>((await ReadEvidence(access, site, Parse<RfqRef>(use.PolicyRef), false, ct)).Body);
             var subject = Parse<FinMasterUseSubjectV1>(use.Subject);
-            var native = await engine.JoinConsumerAsync(this, policy.Purpose, site.FinanceContext ?? throw Missing(), authority.CurrentSubjectAsync,
-                async (key, t) =>
-                {
-                    var cmd = await FindKey(key, t) ?? throw Missing();
-                    if (cmd.PoId != order.Id || cmd.SiteKey != order.SiteKey || order.Legal != site.Legal || order.Mode != site.Mode)
-                        throw Missing();
-                    await CheckScope(access, order.Creator, order.Department, t);
-                }, ct);
-            var receipt = await native.ReadOriginalAsync(subject, ct);
-            if (receipt?.ReceiptRef != Parse<FinancialSourceRefV1>(use.Receipt)) throw Missing();
+            var context = site.FinanceContext ?? throw Missing();
+            if (access.ReceiptDiscovery is { } discovery)
+            {
+                foreach (var item in subject.Items)
+                    await engine.RequirePurchaseTaxHistory(context, access.Actor.UserId, item.ExpectedVersionRef, ct);
+                // 财税回执按提交命令及其主体回放。预检和参加共用采购原件判断。
+                if (!Guid.TryParseExact(subject.UseKey.Split('/', 2)[0], "D", out var command) ||
+                    (await ReadOriginalCommand(command, ct)).Actor != access.Actor.UserId)
+                    throw Missing();
+                discovery.Tax.Add(ReadReceipt);
+            }
+            else await ReadReceipt(ct);
+
+            async Task ReadReceipt(CancellationToken t)
+            {
+                var native = await engine.JoinConsumerAsync(this, policy.Purpose, context, authority.CurrentSubjectAsync,
+                    async (key, read) => { await ReadOriginalCommand(key, read); }, t);
+                var receipt = await native.ReadOriginalAsync(subject, t);
+                if (receipt?.ReceiptRef != Parse<FinancialSourceRefV1>(use.Receipt)) throw Missing();
+            }
+
+            async Task<CommandRow> ReadOriginalCommand(Guid key, CancellationToken t)
+            {
+                var cmd = await FindKey(key, t) ?? throw Missing();
+                if (cmd.PoId != order.Id || cmd.SiteKey != order.SiteKey || order.Legal != site.Legal || order.Mode != site.Mode)
+                    throw Missing();
+                await CheckScope(access, order.Creator, order.Department, t);
+                return cmd;
+            }
         }
     }
 }

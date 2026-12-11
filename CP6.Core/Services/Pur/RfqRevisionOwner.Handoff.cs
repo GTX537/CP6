@@ -85,6 +85,16 @@ public sealed partial class RfqRevisionOwner
         return (access.Site(doc.Site), token => FinalPoAuthority(access, token));
     }
 
+    internal async Task<(RfqSite Site, Func<CancellationToken, Task> FinalAuthority)> ReadPoGroupForDiscoveryAsync(
+        DbTransaction transaction, Guid group, PurchaseReceiptDiscoveryDisclosureV1 discovery, CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db, transaction);
+        if (transaction.IsolationLevel != System.Data.IsolationLevel.ReadCommitted) throw BpUseScopeGate.Unproven();
+        var access = await AccessNow(ct);
+        var doc = await Readable(access, group, "GROUP_CLAIM", ct, new OriginalReads(discovery: discovery));
+        return (await Visible(access, doc, ct), token => FinalPoAuthority(access, token));
+    }
+
     private async Task FinalPoAuthority(Access access, CancellationToken ct)
     {
         foreach (var participant in access.Participants.Values)
@@ -251,7 +261,7 @@ public sealed partial class RfqRevisionOwner
     private async Task ReadCoverage(Access a, RfqSite site, Guid group, OriginalReads reads, CancellationToken ct)
     {
         var groupKey = group.ToString("D");
-        var current = await CoverageVersion(site.Legal, site.Site, site.Mode, groupKey, reads.Admission != null, ct);
+        var current = await CoverageVersion(site.Legal, site.Site, site.Mode, groupKey, reads.CommittedOnly, ct);
         RfqCoverageCut? coverage = null;
         if (current != null)
         {

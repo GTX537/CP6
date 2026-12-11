@@ -16,24 +16,48 @@ public sealed partial class RfqRevisionOwner
     private sealed record GroupRow(Guid GroupKey, byte[] Body, byte[] Token);
     private static readonly FxConsumerRouteV1 FxRoute = new("Main.Pur.Rfq", "pur/rfq/v1/decisions/apply", "TRANSACTION_FREEZE");
 
-    private async Task RequireTaxReceipts(Access a, RfqDoc doc, RfqSite site, CancellationToken ct)
+    private async Task RequireTaxReceipts(Access a, RfqDoc doc, RfqSite site, CancellationToken ct,
+        PurchaseReceiptDiscoveryDisclosureV1? discovery = null)
     {
-        var rows = await db.Database.SqlQuery<TaxHistoryRow>($"""
+        var rows = await db.Database.SqlQuery<TaxHistoryRow>(GoodsReceiptStoreV1.AdmissionQuery($"""
             SELECT subject AS "Subject",receipt AS "Receipt" FROM cp6_rfq_v1.tax_receipts
-              WHERE tenant_id={Tenant} AND selection_id={doc.Id} AND xmin<>pg_current_xact_id()::xid
-            """).ToArrayAsync(ct);
+              WHERE tenant_id={Tenant} AND selection_id={doc.Id}
+            """, discovery != null, "cp6_pur_gr_v1.committed_tuple(xmin)",
+            discovery != null ? "" : " AND xmin<>pg_current_xact_id()::xid")).ToArrayAsync(ct);
         if (rows.Length == 0) return;
-        var participant = await financial.JoinConsumerAsync(this, "PURCHASE_QUOTE", site.Finance ?? throw Missing(), authority.CurrentSubjectAsync,
-            async (key, t) =>
-            {
-                var command = await FindCommand(key, t) ?? throw Missing();
-                if (command.Record != doc.Id || command.Legal != site.Legal || command.Site != site.Site) throw Missing();
-                await Visible(a, doc, t);
-            }, ct);
-        foreach (var row in rows)
+        var context = site.Finance ?? throw Missing();
+        if (discovery != null)
         {
-            var saved = await participant.ReadOriginalAsync(Parse<FinMasterUseSubjectV1>(row.Subject), ct);
-            if (saved?.ReceiptRef != Parse<FinancialSourceRefV1>(row.Receipt)) throw Missing();
+            foreach (var row in rows)
+            {
+                var subject = Parse<FinMasterUseSubjectV1>(row.Subject);
+                foreach (var item in subject.Items)
+                    await financial.RequirePurchaseTaxHistory(context, a.Actor.UserId, item.ExpectedVersionRef, ct);
+                if (!Guid.TryParseExact(subject.UseKey.Split('/', 2)[0], "D", out var command) ||
+                    (await ReadOriginalCommand(command, ct)).Actor != a.Actor.UserId)
+                    throw Missing();
+            }
+            discovery.Tax.Add(ReadReceipts);
+        }
+        else await ReadReceipts(ct);
+
+        async Task ReadReceipts(CancellationToken t)
+        {
+            var participant = await financial.JoinConsumerAsync(this, "PURCHASE_QUOTE", context, authority.CurrentSubjectAsync,
+                async (key, read) => { await ReadOriginalCommand(key, read); }, t);
+            foreach (var row in rows)
+            {
+                var saved = await participant.ReadOriginalAsync(Parse<FinMasterUseSubjectV1>(row.Subject), t);
+                if (saved?.ReceiptRef != Parse<FinancialSourceRefV1>(row.Receipt)) throw Missing();
+            }
+        }
+
+        async Task<RfqCommandRow> ReadOriginalCommand(Guid key, CancellationToken t)
+        {
+            var command = await FindCommand(key, t) ?? throw Missing();
+            if (command.Record != doc.Id || command.Legal != site.Legal || command.Site != site.Site) throw Missing();
+            await Visible(a, doc, t);
+            return command;
         }
     }
 

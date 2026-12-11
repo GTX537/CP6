@@ -10,6 +10,7 @@ namespace CP6.Core.Services.Pur;
 internal sealed class GoodsReceiptStoreV1(CP6Context db)
 {
     internal sealed record Original(Guid Id, byte[] Body, string Digest);
+    internal sealed record DiscoveryRoot(Guid Id, Guid Po);
     internal sealed record Fact(string Kind, long Revision, byte[] Body);
     internal sealed record Command(Guid Root, string Kind, string Digest, byte[] Body);
     internal sealed record Occupied(Guid Receipt, Guid Arrival, string Line, Guid Schedule, Guid Portion,
@@ -50,6 +51,19 @@ internal sealed class GoodsReceiptStoreV1(CP6Context db)
           AND writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
           AND pg_catalog.pg_visible_in_snapshot(writer_xid,cast({cut} AS pg_snapshot))
         """).SingleOrDefaultAsync(ct);
+
+    internal IQueryable<DiscoveryRoot> PostedDiscoveryRoots(Guid environment, string cut) =>
+        db.Database.SqlQuery<DiscoveryRoot>($"""
+            SELECT r.id AS "Id",r.po_id AS "Po"
+            FROM cp6_pur_gr_v1.receipts r JOIN cp6_pur_gr_v1.arrivals a ON a.tenant_id=r.tenant_id AND a.id=r.arrival_id
+            WHERE r.tenant_id={Tenant} AND a.environment_id={environment}
+              AND r.writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+              AND a.writer_xid IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()
+              AND pg_catalog.pg_visible_in_snapshot(r.writer_xid,cast({cut} AS pg_snapshot))
+              AND pg_catalog.pg_visible_in_snapshot(a.writer_xid,cast({cut} AS pg_snapshot))
+              AND EXISTS(SELECT FROM cp6_pur_gr_v1.committed_facts({Tenant},r.id,cast({cut} AS pg_snapshot)) f WHERE f.kind='RECEIVED')
+              AND NOT EXISTS(SELECT FROM cp6_pur_gr_v1.committed_facts({Tenant},r.id,cast({cut} AS pg_snapshot)) f WHERE f.kind='VOID')
+            """);
 
     internal Task<Command?> OriginalCommand(Guid actor, Guid key, string cut, CancellationToken ct) => db.Database.SqlQuery<Command>($"""
         SELECT root_id AS "Root", kind AS "Kind", input_digest AS "Digest", original AS "Body"

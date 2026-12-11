@@ -60,13 +60,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             deviationClaims:claims);
     }
 
-    private sealed class SimulatedMasterNa : IQualityTechnicalNaSourceV1
+    private sealed class SimulatedMasterNa(string mode = "DEMO") : IQualityTechnicalNaSourceV1
     {
         public string AuthorityOwner => "MASTER";
         public async Task<QualityTechnicalNaReadV1?> ReadAuthorizedAsync(CP6.Core.EFDbContext.CP6Context db,Guid reader,Guid environment,
             string evidenceMode,EngineeringSourceRefV1 reference,bool holdCurrent,CancellationToken ct)
         {
-            if (db.Database.CurrentTransaction == null || environment != ScopeEnvironment || evidenceMode != "DEMO" || reader == Guid.Empty ||
+            if (db.Database.CurrentTransaction == null || environment != ScopeEnvironment || evidenceMode != mode || reader == Guid.Empty ||
                 reference.Owner != AuthorityOwner) return null;
             var store = new QualityPolicyStoreV1(db,environment,evidenceMode);
             var head = await store.Source(reference,ct);
@@ -84,14 +84,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         new(reference.Owner,reference.Id,revision.ToString(System.Globalization.CultureInfo.InvariantCulture),QualityPolicyRules.Digest(new {reference,revision,active}));
 
     private static async Task<EngineeringSourceRefV1> PublishedQualitySource(Harness h,string issuer,string schema,
-        QualitySourceOriginalV1 original,Guid? id=null,int control=1,bool active=true)
+        QualitySourceOriginalV1 original,Guid? id=null,int control=1,bool active=true,string mode="DEMO")
     {
         // 隔离库由模拟签发方发布独立原件。质量业务接口与运行角色均不能签发这些证明。
         var bytes = EngineeringProductStoreV1.Encode(original);
         var reference = new EngineeringSourceRefV1(issuer,id ?? Guid.NewGuid(),"1",EngineeringProductStoreV1.Digest(bytes));
         await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_quality_policy_v1.source_originals(tenant_id,environment_id,mode,issuer,source_id,version,control,schema_name,active,body,digest)
-            VALUES({h.Tenant},{ScopeEnvironment},'DEMO',{issuer},{reference.Id},'1',{control},{schema},{active},{bytes},{reference.Digest})
+            VALUES({h.Tenant},{ScopeEnvironment},{mode},{issuer},{reference.Id},'1',{control},{schema},{active},{bytes},{reference.Digest})
             """);
         return reference;
     }

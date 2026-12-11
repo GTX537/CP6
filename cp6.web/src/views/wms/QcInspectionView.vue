@@ -14,6 +14,7 @@
     <CpPageShell v-if="mode === 'list'" :title="t('wms.qc.title')" :count="total">
       <template #actions>
         <el-button @click="bridgeDialog = true">{{ t('wms.qc.btn.fromInbound') }}</el-button>
+        <el-button type="primary" @click="purchaseWorkbench = true">{{ t('wms.iqc.title', '采购来料检验') }}</el-button>
       </template>
 
       <CpListPage
@@ -33,6 +34,9 @@
         </template>
       </CpListPage>
     </CpPageShell>
+    <el-drawer v-model="purchaseWorkbench" :title="t('wms.iqc.title', '采购来料检验')" size="min(76rem, 100%)" destroy-on-close>
+      <IqcPurchaseWorkbench v-if="purchaseWorkbench" />
+    </el-drawer>
 
     <!-- ───── 詳細エディタ ───── -->
     <template v-if="mode === 'detail' && current">
@@ -136,7 +140,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, defineAsyncComponent } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
@@ -150,6 +154,8 @@ import { formatQty } from '@/utils/format'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
 
 const { t } = useI18n()
+const IqcPurchaseWorkbench = defineAsyncComponent(() => import('./IqcPurchaseWorkbench.vue'))
+const purchaseWorkbench = ref(false)
 
 const mode = ref<'list' | 'detail'>('list')
 const total = ref<number>()

@@ -313,6 +313,11 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         var original = facts.SingleOrDefault(f => f.Kind == "GRANT") ?? throw Hidden();
         var grant = Read<StoredGrant>(original.Body);
         if (!await evidence.CanReadReceiptEvidenceForAdmissionAsync(db, actor, grant.ProfessionalEvidence, ct)) throw Hidden();
+        return ValidatePostedGrant(receipt, grant, facts);
+    }
+
+    private static PostedGrant ValidatePostedGrant(GoodsReceiptFrozenV1 receipt, StoredGrant grant, Fact[] facts)
+    {
         var received = facts.SingleOrDefault(f => f.Kind == "RECEIVED") ?? throw Hidden();
         if (facts.Any(f => f.Kind == "VOID")) throw Hidden();
         var stock = Read<ReturnStockResponseV1>(received.Body);

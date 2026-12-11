@@ -138,6 +138,12 @@ public sealed partial class QualityPolicyOwnerV1
         QualityEffectMappingV1 map, QualityRangeV1[] local, string? expected, bool registerRequired, CancellationToken ct)
     {
         var plan = await PlanMapping(access,original,map,local,ct);
+        return await DecideMapping(access, plan, expected, registerRequired, ct);
+    }
+
+    private async Task<Mapped> DecideMapping(OperationsAccessV1 access, MappedPlan plan,
+        string? expected, bool registerRequired, CancellationToken ct)
+    {
         await CurrentStore().HoldDirectory(plan.Cut.Key,registerRequired,ct);
         await HoldCatalog(access,Store(),plan.Resolution.Catalog,ct);
         return await ApplyMapping(access,plan,expected,registerRequired,ct);

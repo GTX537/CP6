@@ -27,7 +27,7 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [Collection("TenantManagementPostgres")]
-    public sealed class PurchaseReceiptAdmissionPostgreSqlTests(TenantManagementPostgresFixture server, ITestOutputHelper output)
+    public sealed partial class PurchaseReceiptAdmissionPostgreSqlTests(TenantManagementPostgresFixture server, ITestOutputHelper output)
     {
         private readonly OrderPriceCorrectionPostgreSqlTests fixtures = new(server, output);
 
@@ -899,7 +899,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private sealed record GrantLocator(Guid Permit, ReturnStockPlanRefV1 StockPlan);
 
-        private async Task<Purchase> CreatePurchase(bool foreign, params IInterceptor[] interceptors)
+        private Task<Purchase> CreatePurchase(bool foreign, params IInterceptor[] interceptors) =>
+            CreatePurchaseWithProfessional(foreign, null, interceptors);
+
+        private Task<Purchase> CreatePurchaseWithProfessional(bool foreign, Func<Harness, Task>? prepareProfessional,
+            params IInterceptor[] interceptors) => CreatePurchaseWithFinance(foreign ? "FX" : null, prepareProfessional, interceptors);
+
+        private Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
+            params IInterceptor[] interceptors) => CreatePurchaseWithFinance(financeKind, prepareProfessional, null, interceptors);
+
+        private async Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            params IInterceptor[] interceptors)
         {
             var h = await fixtures.Seed(interceptors);
             try
@@ -910,11 +921,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     ("pur-rfq", "conversion.read"), ("wms-stock", "query"), ("wms-stock", "edit"),
                     ("wms-inbound-receipt", "query"), ("wms-inbound-receipt", "post") })
                     await EngineeringAction(h, menu, action);
-                await RegisterScope(h);
+                if (prepareProfessional == null) await RegisterScope(h);
+                else await prepareProfessional(h);
                 var dim = physical.Case.Dimensions;
                 var item = await h.Db.OutboundOrderDetails.AsNoTracking().Where(d => d.Id == Guid.Parse(physical.Case.ShipmentLineId))
                     .Select(d => d.ProductCd).SingleAsync();
-                await using var finance = foreign ? await fixtures.RfqFinance(h, "FX") : null;
+                await using var finance = financeKind == null ? null : await fixtures.RfqFinance(h, financeKind);
                 var order = await SeedGrPurchaseOriginal(h, item, dim.BaseUomRef.Id, finance);
                 var warehouse = await h.Db.Warehouses.AsNoTracking().SingleAsync(w => w.WarehouseCd == "W01");
                 var location = await h.Db.Locations.AsNoTracking().SingleAsync(l => l.WarehouseCd == "W01" && l.LocationCd == "RMA-Q");
@@ -922,7 +934,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var proof = GrTestRef("SIMULATED_STOCK_AND_QA_OWNER", Guid.NewGuid().ToString("D"));
                 var professional = new GrProfessionalFixture(new(Guid.Empty, eventRef, eventRef.Owner, "隔离库来货事件", order.Order,
                     order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", item, "100", dim.BaseUomRef)]),
-                    proof, dim, new("LOCATION", warehouse.Id, location.Id)) { HasQuality = true };
+                    proof, dim, new("LOCATION", warehouse.Id, location.Id))
+                    { HasQuality = true, RequiresInspection = prepareProfessional != null };
                 var catalog = new AuthorizationCatalogStoreV1();
                 catalog.RegisterScope("pur-po", "采购订单", [1, 2, 3, 4, 5], 1);
                 catalog.RegisterFields("pur-po", PurchaseOrderCommercialOwner.PermissionFields);
@@ -938,6 +951,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var sequence = new WmsSequenceService(h.Db);
                 var inlet = new InboundService(h.Db, sequence, new StockMovementService(h.Db, sequence, owner: access),
                     owner: access, receiptSources: new([gr])).ReceiptProtocol;
+                if (beforeReceipt != null) await beforeReceipt(h, gr, inlet);
                 var arrival = await gr.RegisterArrivalAsync(Guid.NewGuid(), new(order.Order, eventRef), default);
                 var registered = await gr.RegisterReceiptAsync(Guid.NewGuid(), new(arrival.ResourceId, order.Revision,
                     [new("1", order.Line, order.Schedule, order.Portion, new("0", "40"))]), default);
@@ -970,9 +984,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             var http = new OperationsHttp { HttpContext = h.Http };
             var access = new OperationsOwnerV1(db, http, _ => Task.FromResult(h.User), catalog.Capture);
-            var fx = new FxPublicationOwnerV1(db, null!, new ManufacturingFinanceScopeV1(db, ScopeEnvironment.ToString("D")));
+            var financeScope = new ManufacturingFinanceScopeV1(db, ScopeEnvironment.ToString("D"));
+            var fx = new FxPublicationOwnerV1(db, null!, financeScope);
+            var financial = new GlAccountWorkflowOwnerV1(db, null!, financeScope, access);
             var rfq = new RfqRevisionOwner(db, access, http, null!, null!, new EphemeralDataProtectionProvider(),
-                TimeProvider.System, null!, null!, fx) { Catalog = catalog.Capture };
+                TimeProvider.System, null!, financial, fx) { Catalog = catalog.Capture };
             var po = new PurchaseOrderCommercialOwner(db, access, http, rfq, null!, TimeProvider.System, fx: fx) { Catalog = catalog.Capture };
             return (access, po, new(db, access, po, new IsolatedProfessionalOriginals(professional)));
         }
