@@ -27144,6 +27144,85 @@
       }
     },
     {
+      "id": "WP11-68",
+      "package_id": "WP11",
+      "title": "WP11-08 会计期间写入门引起的 Fin／成本旧用例回归修复",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "FIN-CLOSE-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP11-08"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在当前 main 上复现 WP11-08 会计期间写入门（FiscalPeriodWriteGateV1，提交 95ad2895，PR #1382）合入后失败的 27 条既有 Fin／成本／采购到 AP／库存过账用例，验收清单以总控本机复现名单为准（CALENDAR_GAP 12、金额断言 11、其他 4）。",
+        "逐条判定根因：测试夹具未铺会计日历或期间的，按 WP11-08 设计与 FiscalCalendarOpeningV1 现行开账方式补铺期间，不放宽、不删除断言；产品流程在无期间或期间状态下被误挡的，按 WP11-08 已交付合同修产品，不改期间门的已交付语义。",
+        "金额断言类失败逐条解释差额来源（期间拒绝导致凭证未生成、日期落期变化或其他），只为通过而改期望值的不算修复。PostgreSQL 版 Fin 各组在卡内带 PG 补跑一次，新增失败按同一判定处理后再定是否纳入。"
+      ],
+      "outputs": [
+        "27 条回归逐条根因表与修复（夹具补期间或产品按合同修正），PG 版 Fin 组补跑结果，以及 WP11-08 期间门正反向用例照绿的回归证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Fin/FiscalPeriodWriteGateV1.cs",
+        "CP6.Core/Services/Fin/FiscalCalendarOpeningV1.cs",
+        "CP6.Tests/CostSettleActualTests.cs",
+        "CP6.Tests/Fin/ApAgingAndCreditMemoTests.cs",
+        "CP6.Tests/Fin/CostVarianceSettleTests.cs",
+        "CP6.Tests/Fin/OilRouteE2ETests.cs",
+        "CP6.Tests/Fin/StockTakeAdjustGlTests.cs",
+        "CP6.Tests/Fin/WorkOrderCompleteCostFlowTests.cs",
+        "CP6.Tests/Pur/PurchaseToApIntegrationTests.cs",
+        "CP6.Tests/Wms/StockMovementGlPostingTests.cs"
+      ],
+      "new_paths": [],
+      "acceptance_positive": [
+        "本机复现名单 27 条全部通过，原断言条数与期望值不减；每条在交付证据中有根因归类（夹具缺期间／产品误挡／其他）及对应改动位置。",
+        "WP11-08 自身期间门用例（含 Pgt017FiscalPeriodPostgreSqlTests）与 PG 版 Fin 各组带 PG 补跑通过，或与基线同指纹并逐条说明；所选过滤范围内无新增失败。"
+      ],
+      "acceptance_negative": [
+        "期间不存在、未开、已关或锁定时，期间门仍按 WP11-08 合同拒绝写入；不得为通过旧用例而绕过、关闭或放宽期间门，不得以全局开关、测试专用分支或吞异常方式跳过。",
+        "不删除、不跳过、不放宽既有断言，不改期望金额以迁就缺失凭证；不改其他 Owner 的表结构，不加触发器，不接触真实库。"
+      ],
+      "exclusive_resources": [
+        "Main:fin-close-owner",
+        "file:Main:CP6.Core/Services/Fin/FiscalPeriodWriteGateV1.cs",
+        "file:Main:CP6.Core/Services/Fin/FiscalCalendarOpeningV1.cs",
+        "file:Main:CP6.Tests/CostSettleActualTests.cs",
+        "file:Main:CP6.Tests/Fin/ApAgingAndCreditMemoTests.cs",
+        "file:Main:CP6.Tests/Fin/CostVarianceSettleTests.cs",
+        "file:Main:CP6.Tests/Fin/OilRouteE2ETests.cs",
+        "file:Main:CP6.Tests/Fin/StockTakeAdjustGlTests.cs",
+        "file:Main:CP6.Tests/Fin/WorkOrderCompleteCostFlowTests.cs",
+        "file:Main:CP6.Tests/Pur/PurchaseToApIntegrationTests.cs",
+        "file:Main:CP6.Tests/Wms/StockMovementGlPostingTests.cs"
+      ],
+      "notes": "来源父卡 WP11-08；父卡 DONE 后新增的补充卡，非父卡余项。主线健康回归：线索最早出自 cp6dev 服务器 Linux 基线，该服务器 2026-12-10 被入侵，只认本机复现（main 11cde9ab，380 条中 27 失败、304 通过、49 跳过，名单与服务器逐条一致）；服务器名单另有 1 条 PG 用例 CreditPolicyRegistryPostgreSqlTests.WP1105_actual_credit_http_reads_closed_policy_wire_and_hides_original_use_after_permission_change，须卡内带 PG 补跑后再定。WP07-16、WP09-03 复核所记主线同指纹失败 StockMovementGlPostingTests 两条在本名单内。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "WP11-08 已交付会计期间读写门与开账合同",
+          "task_ids": [
+            "WP11-08"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用 WP11-08 期间门与开账合同，只补夹具期间或按合同修误挡，不改期间门已交付语义。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/evidence/WP11-08/DELIVERY.md",
+        "docs/design-handbook/modules/FIN-CLOSE-01.md",
+        "docs/development/08-postgresql-baseline.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "4aaecce025c78889d56ad813a2a00638d78a979b",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP11-68/replies/20261211T013000Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/441"
+      }
+    },
+    {
       "id": "WP12-01",
       "package_id": "WP12",
       "title": "不可变流程表单草稿与设计器版本",
