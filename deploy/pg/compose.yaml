@@ -1,0 +1,132 @@
+# 本地开发编排。初始化使用同一 CP6 API 镜像的一次性 DatabaseInit 入口。
+x-cp6-api: &cp6-api
+  image: cp6-pg-api:local
+  build:
+    context: ../..
+    dockerfile: CP6.WebApi/Dockerfile
+
+x-cp6-environment: &cp6-environment
+  ASPNETCORE_ENVIRONMENT: Docker
+  Database__Provider: PostgreSql
+  ConnectionStrings__DefaultConnection: "${CP6_PG_CONNECTION:?请提供本地 PostgreSQL 连接配置}"
+  ConnectionStrings__Redis: cp6-redis:6379
+  RabbitMQ__Password: "${RABBITMQ_PASSWORD:?请提供本地 RabbitMQ 密码}"
+  JWT__Secret: "${JWT_SECRET:?请提供本地 JWT 签名密钥}"
+
+services:
+  cp6-db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: cp6
+      POSTGRES_USER: cp6_baseline_owner
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?请提供本地 PostgreSQL 密码}"
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pg-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  cp6-redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  cp6-mq:
+    image: rabbitmq:3-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: cp6
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?请提供本地 RabbitMQ 密码}"
+    volumes:
+      - mq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+  cp6-kafka:
+    image: apache/kafka:3.8.0
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@cp6-kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://cp6-kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+    restart: unless-stopped
+
+  db-init:
+    <<: *cp6-api
+    environment:
+      <<: *cp6-environment
+      Startup__Mode: DatabaseInit
+      Startup__SkipDatabaseInitialization: "false"
+      Startup__SkipHostedServices: "true"
+    depends_on:
+      cp6-db:
+        condition: service_healthy
+    restart: "no"
+
+  cp6-api:
+    <<: *cp6-api
+    environment:
+      <<: *cp6-environment
+      Startup__Mode: Api
+      Startup__SkipDatabaseInitialization: "true"
+    ports:
+      - "127.0.0.1:55452:5000"
+    volumes:
+      - api-i18n:/app/wwwroot/i18n
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      cp6-redis:
+        condition: service_healthy
+      cp6-mq:
+        condition: service_healthy
+      cp6-kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  cp6-web:
+    build:
+      context: ../..
+      dockerfile: cp6.web/Dockerfile
+    ports:
+      - "127.0.0.1:55453:80"
+    depends_on:
+      - cp6-api
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  redis-data:
+  mq-data:
+  kafka-data:
+  api-i18n:
