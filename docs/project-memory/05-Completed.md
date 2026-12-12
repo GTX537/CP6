@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-02 资源运行停机事实、冲突与时间线](../development/evidence/WP08-02/DELIVERY.md)（DONE），核对时间 `2026-12-12T02:17:12.776134+00:00`。
+- [WP04-08 估算CALC2精确计算与完整来源保护](../development/evidence/WP04-08/DELIVERY.md)（DONE），核对时间 `2026-12-12T04:53:14.372744+00:00`。
 
 ### 已关闭目标
 

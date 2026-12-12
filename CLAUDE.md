@@ -1,6 +1,6 @@
 # CP6 Agent 入口
 
-仓库范围的开工、验证、PR 及席位规则见 [AGENTS.md](AGENTS.md)。当前采用 Main／CRM 双线、每线单卡串行，使用已登记的固定工作区。
+总控按 [AGENTS.md](AGENTS.md) 核实派工、独立复核、PR 授权及席位。按本次变更和验收要求选择[验证范围](docs/development/verification-by-impact.md)。部署任务另查下表。
 
 ## 部署相关入口
 

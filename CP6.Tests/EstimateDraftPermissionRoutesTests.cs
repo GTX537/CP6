@@ -13,6 +13,8 @@ public sealed class EstimateDraftPermissionRoutesTests
         ("POST", "~/api/main/v2/estimates"),
         ("POST", "~/api/main/v2/estimates/query"),
         ("GET", "~/api/main/v2/estimates/{id:guid}/edit"),
+        ("POST", "~/api/main/v2/estimates/{id:guid}/calculations"),
+        ("GET", "~/api/main/v2/estimates/{id:guid}/calculations/{runId:guid}"),
         ("PUT", "~/api/main/v2/estimates/{id:guid}/draft"),
         ("POST", "~/api/main/v2/estimates/{id:guid}/lookups"),
         ("POST", "~/api/main/v2/estimates/{id:guid}/bindings"),

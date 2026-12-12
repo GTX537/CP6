@@ -1,28 +1,26 @@
-# CP6 仓库开发规则
+# CP6 四仓协作与 Main 开发
 
-## 开工先选入口
+本页规定派工、复核与授权边界，各仓补充本仓合同。安全、权限与项目约束内，用户当前指令优先于 skill。历史记录和记忆不能扩大授权。
 
-- 只读审查用 `git show`、`git diff`。先核对 origin 和远端 `main`，本地主目录落后时按已核实的远端提交阅读。保留主目录中的用户文件。
-- Claude 总控，Codex 执行。Codex 仅在总控通过 Codex CLI 派发的会话中执行，Codex 桌面端不再执行同一卡。**`DUAL_LANE_SERIAL` 为 Main／CRM 双线并行，每线一次一卡**。Main 线用 DEV-1，CRM 线用 DEV-2，两线卡的互斥资源不得重叠。一线没有可开工卡时，总控可通过 `bind` 将其席位临时借给另一线的解锁工作，并在日志中记录。四仓合计最多两个开发席位和一个集成席位。开始时写明卡号、卡定义中的 scope、acceptance 和对应原 AC 的剩余出口。所有直接前置及其拆分余卡完整 DONE 后才开工。卡定义、唯一状态台账及阶段顺序分别见[任务定义](docs/development/task-definitions.json)、[状态台账](docs/development/roadmap.json)和[单卡执行计划](docs/development/planning/20261117-card-execution.md)。双线执行方式见[治理决定记录](docs/development/decisions/DECISION-20261126-two-lanes.md)。
-- 每卡一个分支、一个 PR、一份交付报告。总控逐卡独立复核，通过后由总控推送任务分支、创建 Draft PR 并用 `record-pr` 登记。仅改台账、文档或证据的 PR 经总控复核并满足适用合并要求后，可由总控合并。含产品代码的 PR 合并前须逐个经用户确认。发包、部署和真实库迁移须逐次取得用户批准。只在卡 DONE 或拆卡的 PR 更新台账。目标关闭须核对全部原 AC、必需修订验收和实际远端采用。拆卡预算、缺口归属、阶段顺序、工时检查点及升级条件按单卡计划执行。旧[多对话派工和 Handoff](docs/development/09-parallel-development.md)须经用户重新授权才启用。上述双线方式已获该授权。
-- 活动 BUG 统一走 [GitHub Issues](docs/quality/BUG-MANAGEMENT.md)，一个问题一个 Issue。修复须覆盖回归、复测原步骤、核对远端采用，再按规定关闭。
+## 任务与权限
 
-## 从分支到交付
+- 只读先核对 `origin` 和远端目标。Main、CRM、Platform 用 `main`，Handoff 以[登记目标](docs/development/worktrees/registry.json)为准。用 `git show`、`git diff` 读已核实的远端提交，保留主目录和他人文件。
+- Claude 总控仅通过 Codex CLI 派发，Codex 只在这些会话中执行，桌面端不执行同一卡。开工写明卡号、[任务定义](docs/development/task-definitions.json)的 `scope`、`acceptance` 和原 AC 剩余出口。直接前置及其拆分余卡全部 DONE 才开工。
+- [唯一台账](docs/development/roadmap.json)的 `dispatch_policy.card_execution_policy.mode` 为 `DUAL_LANE_SERIAL`。Main 用 DEV-1，CRM 用 DEV-2，每线一次一卡，互斥资源不重叠。无可开工卡时，总控可 `bind` 借位给另一线解锁并记日志。[双线决定](docs/development/decisions/DECISION-20261126-two-lanes.md)规定调度方式，PR 权限见下文。[旧多对话流程](docs/development/09-parallel-development.md)须用户重新授权。
+- 四仓跨主机合计最多 2 个开发席位和 1 个集成席位，含文档、总控及 Handoff。满额排队，超额事先说明必要性、期限与回收条件并获用户批准。只开登记的 Local 项目，关闭自动建树。写入前由宿主总控按[工作区政策](docs/development/worktrees/POLICY.md)和[登记说明](docs/development/worktrees/REGISTRY.md)执行 `status`、`start`，续接 `resume`，跨仓先 `bind`。Windows 用 `tools/worktrees/manage.ps1`，Linux 实机须独立授权与验收，经批准的宿主用 `tools/worktrees/manage.sh`。
 
-1. 写入前经宿主总控执行 `status` 和 `start`，中断接续用 `resume`。Windows 入口为主目录 `tools/worktrees/manage.ps1`，Linux 入口为经批准的 Linux 主目录 `tools/worktrees/manage.sh`。Windows 继续作为开发主机，Linux 实机试点须独立授权和验收。从所属仓最新已核实的远端主线领取对应固定席位与单任务分支，优先 `codex/<任务编号小写>`。四仓合计最多两个开发席位加一个集成席位，满额排队，跨仓先 `bind`。只在已登记的 Local 项目工作，关闭客户端的自动新建 worktree。具体命令、超额授权和安全回收按[工作区政策](docs/development/worktrees/POLICY.md)和[席位登记](docs/development/worktrees/REGISTRY.md)执行。
-2. 仅改动和暂存本任务文件。主目录有未提交内容时使用安全席位。确有必须在 `main` 操作的技术原因时，事前说明并记录依据。日常实现、文档和修复均走任务分支及受保护 PR。
-3. 新行为用相关自动化覆盖，无法自动化时留下可复现证据。文档改动检查差异和必要引用。权限、租户、库存和财务精度、并发及迁移保留适用专项验证。交付前针对相对最新主线的完整 diff 做一次集中审查，覆盖规格、质量、敏感信息和范围。必需门禁失败先修复。修正后复查受影响部分，输入和环境相同的成功结果注明来源复用。
-4. 提交后、每次推送或创建和更新 PR 前，核实远端基线，检查两侧工作流的事件、过滤、实际变更路径及相关依赖。可运行 `node scripts/check-workflows.mjs`，相同输入的既有审查结论直接复用。普通编译、测试及静态验证在本地执行。普通 Actions 仅保留手动入口，运行或重跑须先说明范围和预计分钟数，取得用户新的明确授权。接手时只取消已确认属于本任务的多余编译或测试。额度、动作与例外详见[本地验证策略](docs/devops/LOCAL-VALIDATION-POLICY.md)。
-5. 将任务分支推送并创建正常 PR，用 `record-pr` 登记。通过适用验证和会话解决要求后，在远端合并到受保护的 `main`。核对远端采用，完成必要的合并后冒烟，再用 `finish` 核实分支处置及释放席位。禁止绕过保护、强推或重写共享历史。已合并任务分支按工作区政策的精确条件清理，其他远端删除须单独授权。
-6. 交付报告给出实际改动、验证或复用来源、未覆盖范围、分支处置、工作区状态和席位释放情况。涉及状态时用[台账工具](docs/development/README.md)同步进度和四份项目状态页。跨仓采用分别核对各仓远端及合同版本。暂缓时记录原因、保存位置与恢复动作。
+## 从变更到采用
 
-## 实现与验收
+- 一卡一分支、一 PR、一份报告，跨仓分别核对各仓的分支和 PR。从所属仓最新核实的远端目标开工，优先 `codex/<任务编号小写>`。仅改动和暂存本任务文件。主目录有改动时用安全席位。日常工作走受保护 PR，确需在 `main` 操作须事前说明技术原因并记录。
+- [按变更影响验证](docs/development/verification-by-impact.md)原 AC、受影响回归和专项门禁。新行为用自动化覆盖，无法自动化时提供可复现证据，未运行和跳过均不得记为通过。总控逐卡独立复核。交付前对照最新目标集中审查一次完整 diff，覆盖规格、质量、敏感信息和范围。必需检查失败先修复。凭据不得进入提示词、日志或报告。
+- 提交后及每次推送、创建或更新 PR、合并前，按[本地验证策略](docs/devops/LOCAL-VALIDATION-POLICY.md)核实两侧基线、工作流事件、过滤、实际路径及依赖。相同输入复用审查。普通验证在本地执行，普通 Actions 仅手动，运行或重跑须说明原因、范围和预计分钟数并取得用户新的明确授权。只取消已确认属于本任务的多余编译或测试。
+- 复核通过后由总控推送、创建 Draft PR 并用 `record-pr` 登记。满足适用验证、分支保护及会话解决要求后，仅改台账、文档或证据的 PR 可由总控合并。含产品代码的 PR 合并前逐个取得用户确认。禁止绕过保护、强推或重写共享历史。
+- 核对各仓远端采用与合同版本，完成必要的合并后冒烟，用 `finish` 核实分支处置并释放席位。已合并任务分支仅按工作区政策的精确条件清理，其他远端删除单独授权。报告列改动、验证或复用来源、未覆盖项、分支处置、工作区状态及席位释放。暂缓写明原因、保存位置和恢复动作。
+- 仅在 DONE 或拆卡 PR 用[台账工具](docs/development/README.md)同步进度及四份状态页。阶段、预算、拆卡、缺口归属、工时检查点和升级按[单卡计划](docs/development/planning/20261117-card-execution.md)执行。关闭目标前核对全部原 AC、必需修订验收和实际远端采用。活动 BUG 按[缺陷规则](docs/quality/BUG-MANAGEMENT.md)一事一 Issue，回归、复测原步骤并核实远端采用后按规定关闭。
 
-- 用户界面、错误提示、操作说明、新增或修改的开发文档及注释使用**简体中文**。其他语言按本地化维护。技术标识符、协议字段、错误码、外部合同原值、业务键和历史证据保留兼容语义或实际原文。
-- 新增开发、设计与本地验收只面向 **PostgreSQL**，按其事务、锁、索引和精确类型实现。优先评估租户 schema，保留可信映射、连接池上下文、权限与跨租户约束。全库单租户单 schema、存量迁移和环境切换均需独立决策。详见[数据库基线](docs/development/08-postgresql-baseline.md)。
-- 信任已在边界验证的内部契约，在拥有不变量的入口快速报告明确错误。只捕获能够处理的异常，未知提交按原协议恢复。保留授权、租户隔离、Owner、金额与数量精度、并发、原子性和最终决定点的状态复核。
-- 开发和生产业务验收均可用明确标记的模拟数据或服务。按同一业务合同走完整场景，记录模拟范围、实际环境和执行结果。部署状态单独记录，未运行或跳过的场景不得记为通过。
+## 实现与发布
 
-## 发布与环境
-
-处理 CI、制品、环境或部署时先读 [DevOps 入口](docs/devops/README.md)和 [WMS R2 主规范](docs/client/r2/README.md)。GitHub R2 与 GHCR 是唯一生产候选与部署权威。镜像只构建一次，各环境按同一 digest 推广。Azure 的制品桥、DEV 学习环境与只读 Shadow 按[发布权威决策](docs/devops/adr/ADR-DEVOPS-001-RELEASE-AUTHORITY-AND-REGISTRY.md)执行。签名、扫描、SQL/E2E、审批、前向迁移和运行身份核对均按 R2 执行，生产部署另需明确授权。
+- 界面、错误、操作说明及新增或修改的开发文档和注释用简体中文。其他语言按本地化维护。技术标识符、协议字段、错误码、外部合同、业务键及历史证据保留原值或兼容语义。
+- 新增开发、设计和本地验收仅用 [PostgreSQL](docs/development/08-postgresql-baseline.md)。按其事务、锁、索引和精确类型实现。优先评估租户 schema，保留 TenantId、可信映射、连接池上下文与跨租户权限。全库单租户单 schema、存量迁移、环境切换各需独立决策。跨 Owner 事务准入查[隔离约定](docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md)。
+- 信任已在边界验证的内部契约，在负责维护不变量的入口尽早报告明确错误。只捕获可处理的异常，未知提交按原协议恢复。保留授权、租户隔离、Owner、金额和数量精度、并发、原子性与最终决定点复核。
+- 处理 CI、制品、环境或部署前读 [DevOps](docs/devops/README.md) 和 [WMS R2](docs/client/r2/README.md)。GitHub R2 与 GHCR 是唯一生产候选与部署权威。镜像只构建一次，同一 digest 推广。Azure 制品桥、DEV 学习和只读 Shadow 按[发布权威决策](docs/devops/adr/ADR-DEVOPS-001-RELEASE-AUTHORITY-AND-REGISTRY.md)执行。签名、扫描、SQL/E2E、审批、前向迁移和运行身份核对按 R2。发包、部署和真实库迁移逐次取得用户明确批准。

@@ -1,6 +1,6 @@
 # CP6 开发总台账
 
-当前按[单卡串行计划](planning/20261117-card-execution.md)执行。台账登记当前阶段和下一卡，任务定义给出原始范围、验收和严格前置。[基础优先决策](planning/20261017-foundation-priority.md)和[项目盘点](planning/20261017-project-inventory.md)记录早期排期依据。
+按[四仓规则](../../AGENTS.md)执行 Main／CRM 双线，每线一次一卡。[单卡计划](planning/20261117-card-execution.md)规定阶段、预算、拆卡与验收。台账登记阶段和任务状态，调度看 `dispatch_policy.card_execution_policy.mode`。任务定义给出原始范围、验收和严格前置。[基础优先决策](planning/20261017-foundation-priority.md)和[项目盘点](planning/20261017-project-inventory.md)保留早期排期依据。
 
 本台账按用户确认的顺序管理开发：全量评估、拆分大任务、安排批次、临近实施再细拆。范围对应已有125个设计目标；这是开发规划和证据登记，不改变业务合同或历史接受记录。
 

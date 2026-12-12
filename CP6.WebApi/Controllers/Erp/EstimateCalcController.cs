@@ -199,7 +199,7 @@ public class EstimateCalcController : LocalizedControllerBase
     {
         var draft = await owner.ReadFullDraftAsync(id, revision, ct);
         Response.Headers.ETag = draft.ETag;
-        return Ok(new { code = 0, data = draft });
+        return Ok(new { code = 0, data = draft, calculation = EstimateSheetPriceOwnerV2.DescribeCalculation(draft) });
     }
 
     [HttpPut("~/api/main/v2/estimates/{id:guid}/draft")]
@@ -242,7 +242,31 @@ public class EstimateCalcController : LocalizedControllerBase
     [HttpGet("~/api/main/v2/estimates/commands/{key:guid}")]
     [OrderOwnerResult]
     public async Task<IActionResult> RecoverDraftCommand([FromServices] EstimateSheetPriceOwnerV2 owner, Guid key,
-        CancellationToken ct) => DraftReceipt(await owner.RecoverDraftAsync(key, ct));
+        CancellationToken ct)
+    {
+        var (receipt, etag) = await owner.RecoverDraftOrCalculationAsync(key, ct);
+        Response.Headers.ETag = etag;
+        return Ok(new { code = 0, data = receipt });
+    }
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/calculations")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(16_384)]
+    public async Task<IActionResult> CalculateFullDraft([FromServices] EstimateSheetPriceOwnerV2 owner,
+        Guid id, [FromBody] JsonElement request, CancellationToken ct)
+    {
+        var (run, receipt, replayed) = await owner.CalculateFullDraftAsync(id, DraftKey(), DraftETag(),
+            EstimateSheetPriceRequestV2.Read<EstimateCalculateV2>(request), ct);
+        return Ok(new { code = 0, data = run, receipt, replayed });
+    }
+
+    [HttpGet("~/api/main/v2/estimates/{id:guid}/calculations/{runId:guid}")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> ReadCalculation([FromServices] EstimateSheetPriceOwnerV2 owner,
+        Guid id, Guid runId, CancellationToken ct) => Ok(new
+        {
+            code = 0, data = await owner.ReadCalculationAsync(id, runId, ct)
+        });
 
     private string? DraftETag() => Request.Headers.IfMatch.Count == 1 ? Request.Headers.IfMatch[0] : null;
 

@@ -117,7 +117,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
             var roles = context.Query.Roles;
             ValidateRoles(draft.Bindings.ToDictionary(x => x.Reference.BindingId), roles, current.Kind is "PAPER_PRICE" or "RATE");
             var binding = CreateBinding(draft.EstimateId, Guid.NewGuid(), current.Kind, "MATCH", current.Reference,
-                current.Value, roles, current.PaperCoverageEvidence, Selector(draft.Body));
+                current.Value, roles, current.PaperCoverageEvidence, Selector(draft.Body),
+                current.PaperCoverageEvidence?.Criteria.MaterialCoverage, current.OwnerWatermark);
             return (draft with { Bindings = [..draft.Bindings, binding] }, false);
         }, ct);
 
@@ -137,9 +138,17 @@ public sealed partial class EstimateSheetPriceOwnerV2
             if (request.Roles is { } roles)
                 foreach (var reference in roles.Members())
                     await RequireCurrentBinding(access, draft, byBinding[reference.BindingId], token);
+            var material = request.MaterialId is Guid materialId
+                ? draft.Body.Materials.SingleOrDefault(x => x.MaterialId == materialId) ?? throw Invalid("EST_MATERIAL_COVERAGE_INVALID")
+                : null;
+            var materialCoverage = EstimateCalculationInputV2.Coverage(draft.Body, material);
+            if (request.MaterialCoverage != materialCoverage ||
+                material is not null && rate && request.Roles?.Material != material.Identity.MaterialBinding ||
+                material is not null && !rate && material.PaperRole is null)
+                throw Invalid("EST_MATERIAL_COVERAGE_INVALID");
             var value = JsonSerializer.SerializeToElement(new { request.Value, request.Reason, request.ZeroReason }, CommercialCanonicalV1.Json);
             var binding = CreateBinding(id, Guid.NewGuid(), request.Kind + "_ASSUMPTION", "ASSUMPTION",
-                null, value, request.Roles, null, Selector(draft.Body));
+                null, value, request.Roles, null, Selector(draft.Body), materialCoverage);
             return (draft with { Bindings = [..draft.Bindings, binding] }, false);
         }, ct);
 
@@ -238,7 +247,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
                 if (!Matches(decided.Original, input)) throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
                 return decided.Receipt;
             }
-            if (await Load(access, read, key, token) is not null)
+            if (await Load(access, read, key, token) is not null ||
+                await ReadCalculationCommand(access, read, key, token) is not null)
             {
                 if (id is Guid requested) await ReadFull(access, read, requested, null, token);
                 throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
@@ -371,6 +381,7 @@ public sealed partial class EstimateSheetPriceOwnerV2
         if (!Guid.TryParse(main.Reference.Id, out var id)) throw Missing();
         var actual = await ReadMain(access, draft, id, main.Reference.Version, requireCurrent, ct);
         if (actual.Reference != main.Reference || actual.RootKey != main.RootKey ||
+            actual.SourceHandoff != main.SourceHandoff || actual.Customer != main.Customer || actual.Mapping != main.Mapping ||
             await store.ReadClaim(draft.LegalEntityKey, main, ct) != draft.EstimateId)
             throw Failure("SOURCE_CLAIM_REQUIRED", 422);
         ValidateMainCustomer(draft, main);

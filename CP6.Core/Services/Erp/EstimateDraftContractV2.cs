@@ -34,7 +34,11 @@ public sealed record EstimateDraftCostLineV2(Guid LineId, string BasisKey, strin
     EstimatePriceBindingRefV2? Usage, EstimatePriceBindingRefV2? Rate, EstimatePriceBindingRefV2? Factor);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record EstimateDraftPricePlanV2(string Kind, string? Value, string? Reason);
+public sealed record EstimateDraftPricePlanV2(string Kind, string? Value, string? Reason,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EstimateDraftManualPriceV2[]? ManualPrices = null);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record EstimateDraftManualPriceV2(int Slot, string UnitPrice, string Reason);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EstimateSourceQueryV2(string Kind, Guid? Id, string? Version, EstimatePriceLookupV2? PaperPrice,
@@ -56,7 +60,9 @@ public sealed record EstimateSourceSelectionV2(string Context, Guid CandidateId,
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EstimateDraftAssumptionV2(string Kind, string Value, string Reason, string? ZeroReason,
-    EstimateDraftDependenciesV2? Roles);
+    EstimateDraftDependenciesV2? Roles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? MaterialId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EstimateMaterialCoverageV2? MaterialCoverage = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record EstimateDraftCopyV2(long? DraftRevision, EstimateSealedVersionRefV2? Version, string TargetBaseCd,
@@ -73,7 +79,9 @@ public sealed record EstimateSourceCandidateV2(Guid CandidateId, string Kind, Es
 
 public sealed record EstimateDraftBindingV2(EstimatePriceBindingRefV2 Reference, string Kind, string Knowledge,
     EstimatePriceSourceRefV2? Source, JsonElement Value, EstimateDraftDependenciesV2? Roles,
-    EstimatePaperCoverageEvidenceV2? PaperCoverageEvidence, string SelectorDigest);
+    EstimatePaperCoverageEvidenceV2? PaperCoverageEvidence, string SelectorDigest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EstimateMaterialCoverageV2? MaterialCoverage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OwnerWatermark = null);
 
 public sealed record EstimateDraftMainLinkV2(string Owner, string RootKey, string OptionKey, EstimatePriceSourceRefV2 Reference,
     CommercialSourceHandoffV1 SourceHandoff, BusinessPartnerIdentityRefV1? Customer, EstimateDraftMainMappingV2? Mapping = null);

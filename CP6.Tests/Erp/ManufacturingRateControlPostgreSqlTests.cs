@@ -102,7 +102,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task WP1139_rate_publication_original_key_controls_and_occurrence_amounts()
+    public Task WP1139_rate_publication_original_key_controls_and_occurrence_amounts() =>
+        ExerciseManufacturingRatePublication();
+
+    private async Task ExerciseManufacturingRatePublication(
+        Func<Harness, AuthenticationApiProcess, Guid, Guid, Guid, Guid, Task>? verifyReleasedZero = null)
     {
         var commitFault = new CommitFault();
         var serialization = new RateSerializationFault();
@@ -293,6 +297,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var second = revised.RootElement.GetProperty("rateId").GetGuid();
         await Approve(second);
         await Publish(second);
+        if (verifyReleasedZero is not null)
+        {
+            await verifyReleasedZero(h, host, ledger, policy, basis, second);
+            return;
+        }
         using (await Call(maker, HttpMethod.Post, collection, HttpStatusCode.OK, body: new { })) { }
         var cost = await h.Db.CostSheets.AsNoTracking().SingleAsync();
         Assert.Equal((12.50m, 16m, 0m, 0m), (cost.LaborActual, cost.OverheadActual, cost.LaborStandard, cost.OverheadStandard));

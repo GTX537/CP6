@@ -46,6 +46,7 @@
           </table>
         </div>
       </section>
+      <EstimateCalculationPanel v-if="calculation" :head="calculation" :can-edit="canEdit" />
     </template>
   </section>
 </template>
@@ -58,6 +59,8 @@ import http from '@/api/http'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { usePermissionStore } from '@/stores/permission'
+import EstimateCalculationPanel from './EstimateCalculationPanel.vue'
+import { matchesCalculationHead, type CalculationHead } from './estimateCalculationRecovery'
 
 interface SourceReference { owner: string; id: string; version: string }
 interface Binding {
@@ -94,7 +97,9 @@ const props = defineProps<{ estimateId: unknown; revision?: unknown }>()
 const { t } = useI18n()
 const permissions = usePermissionStore()
 const canRead = computed(() => permissions.loaded && permissions.has('erp-estimate-calc:query'))
+const canEdit = computed(() => permissions.loaded && permissions.has('erp-estimate-calc:edit'))
 const draft = ref<DraftDetails>()
+const calculation = ref<CalculationHead>()
 const pending = ref(false)
 const error = ref('')
 let active: AbortController | undefined
@@ -152,6 +157,7 @@ function clear() {
   active?.abort()
   active = undefined
   draft.value = undefined
+  calculation.value = undefined
   pending.value = false
   error.value = ''
 }
@@ -175,7 +181,7 @@ async function load() {
   const applies = () => active === request && stamp === identityStamp() && canRead.value && authenticationCanRead()
   pending.value = true
   try {
-    const result = await http.get<unknown, { code?: number; data?: DraftDetails }>(`/main/v2/estimates/${id}/edit`, {
+    const result = await http.get<unknown, { code?: number; data?: DraftDetails; calculation?: unknown }>(`/main/v2/estimates/${id}/edit`, {
       params: revision === undefined ? undefined : { revision },
       signal: request.signal,
     })
@@ -185,6 +191,7 @@ async function load() {
       return
     }
     draft.value = result.data
+    if (matchesCalculationHead(result.calculation, id, result.data.draftRevision)) calculation.value = result.calculation
   } catch (failure) {
     if (applies()) error.value = isAxiosError(failure) && failure.response?.status === 404
       ? '估算不存在或当前不可读取' : '读取估算来源失败，请刷新后重试'
