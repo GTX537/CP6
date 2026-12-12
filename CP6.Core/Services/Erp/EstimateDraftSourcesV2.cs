@@ -146,8 +146,13 @@ public sealed partial class EstimateSheetPriceOwnerV2
                         roles.Material is not null ||
                         roles.Usage is not null || roles.Engineering is not null)
                         throw Invalid("EST_RATE_SELECTOR_STALE");
+                    if (rate.Amount == "0" && rate.ZeroRateApproval is null)
+                        throw Failure("EST_SOURCE_STALE", 412);
                 }
-                return Candidate(query.Kind, rate.Reference, new { rate.Amount, rate.Currency, rate.Unit, rate.OperationId });
+                var candidate = rate.ZeroRateApproval is null
+                    ? Candidate(query.Kind, rate.Reference, new { rate.Amount, rate.Currency, rate.Unit, rate.OperationId })
+                    : Candidate(query.Kind, rate.Reference, new { rate.Amount, rate.Currency, rate.Unit, rate.OperationId, rate.ZeroRateApproval });
+                return candidate with { OwnerWatermark = rate.OwnerWatermark };
             }
             case "MAIN":
             {
