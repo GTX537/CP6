@@ -157,3 +157,27 @@ PG 使用席位内 55472，HTTP 使用 55475–55479 配置。首次检查 55471
 PostgreSQL 实际使用 55472，固定 HTTP 监听观测为 55475。最终运行结束时席位范围无监听，隔离 PostgreSQL 已停止，编译和数据库工作目录已清理，日志与 TRX 留在证据根。DEV-2 仍登记 `CP6:WP04-08`，本地分支为 `codex/wp04-08`。远端任务分支仍指向 `e9a6022e`。本次新增内容仅提交到本地，席位保留供总控复核。
 
 回执另作纯文档提交。最终验证运行在目录提交上，回执提交仅追加本节。
+
+## PR、总控复核与有效时间
+
+- 本卡候选为 `codex/wp04-08@185204f1d471cf12c8c6908750054853f9d35e31`，Draft PR [#1418](https://github.com/GTX537/CP6/pull/1418) 已登记。卡级 DONE 在本 PR 经总控复核、用户批准并合入后核验远端采用；当前不能据此声称已合并或目标已关闭。
+- 首轮独立复核 [回执](D:/CP6-test-artifacts/WP04-08/coord-verify-20261212T024901Z/RECEIPT.md) 为 **FAIL**，唯一 B1 为 Fin 已批准的有证零费率传入 CALC2 时丢失政策依据。该裁定保留，未被撤销；其他复核项通过。首轮 Fin 既有用例 `rates-control.trx` 6/6，SHA-256 `b41024164e01d9c107e1d55619303744a2c993478582836e8fda361d4af1334c`；完整分组、两项主线同指纹失败及 TRX 指纹见 [首轮索引](D:/CP6-test-artifacts/WP04-08/coord-verify-20261212T024901Z/test-index.tsv)。
+- R1 修复使 Fin 批准依据进入绑定与当前 Guard。有效业务红态 `red-evidence/baseline-b1.trx` 为 0/2，SHA-256 `a60d498daee0725317493481f76e65732f1a5152a31fcf56f3dfb591a24f2ffa`；最终 `final-r1-fin-zero.trx` 为 3/3，SHA-256 `e1f31af23cb69cdcf9272c75cd9f5669c6276353206297d8b002258cd689dd13`。R1 定向共 213/215，两个失败与固定主线同指纹，详见上方 R1 节及 [R1 索引](D:/CP6-test-artifacts/WP04-08/exec-20261212T033721Z/r1-test-index.tsv)。
+- 总控 [R1 窄复核回执](D:/CP6-test-artifacts/WP04-08/coord-reverify-r1-20261212T043151Z/RECEIPT.md) 为 **PASS**，B1 关闭；六组 36/36、BLOCKER 0、NIT 0，WP04-07 草稿、Fin 既有行为、Core 目录和 WP08-02 资源事实通过。最终卡级结论为 **PASS（经 R1＋窄复核）**，不是改写首轮 FAIL。六组 TRX 均位于 `D:/CP6-test-artifacts/WP04-08/coord-reverify-r1-20261212T043151Z/trx/`，重算 SHA-256 如下：
+
+| 窄复核分组 | 通过/失败/跳过 | TRX | SHA-256 |
+| --- | ---: | --- | --- |
+| Fin 零费率 | 3/0/0 | `fin-zero.trx` | `e3650e0307877164830a53764c61c707b7c86727ade65e3835b7c46c4f7a07b1` |
+| WP04-07 草稿 | 4/0/0 | `estimate-draft.trx` | `9e5f5bbfa8f802cc87a59a59e05eb22bbfe1a1a9527612fb5d5a123acb20891b` |
+| 草稿路由 | 1/0/0 | `estimate-draft-routes.trx` | `1b4f79b1201a5c743976796c92e45e93bbc3a8a01c316e53ae378d6088348a59` |
+| Fin 既有费率 | 6/0/0 | `rates-control.trx` | `a8cdee8f3420eab2e111b9037a932ddd05f341e9e1d7259a2ebb9da775f39848` |
+| Core 目录 | 5/0/0 | `core-catalog.trx` | `bc10c10bb2b5a625ecf8666047f438a124dbdd1e07072e93e8ce85235a4620fd` |
+| WP08-02 资源事实 | 17/0/0 | `resource-fact.trx` | `bccb821ff738d88cc420ce9cce3fe9e57a49ae417ef2fa2255a390703b5d82e9` |
+
+### 有效时间与预算
+
+按两次派发目录 `launch.ps1` 与 `run.done` 的 UTC 末次写入时间计，首次 3476.805 秒，R1 3438.418 秒，合计 **6915.223 秒**；独立复核和本台账工作不计。L 原卡预算 28,800 秒、强制拆卡点 43,200 秒，未超预算。原始时间和计算见 `D:/CP6-test-artifacts/WP04-08/ledger-20261212/timing-exact.log`。
+
+## 缺口改挂与剩余出口
+
+ERP-EST-01 的 72 项和 ERP-PRICE-01 的 8 项原验收缺口责任卡均由 WP04-08 改挂为未完成的 WP04-09，原 `source_cases`、`revision_cases` 保持不变。WP04-08 已交付 CALC2 批准模型与公式、同 UoW 全来源 Guard、不可变 Run 与输入快照、精确舍入和守恒、缺项与假设披露（含 Fin 有证零费率）；正式封存 Version／Control／Usage 及 I03/I05 由 WP04-09 接续。PRICE 的 AC-P15/P19/P21/P22/P23/P24 已交付证据见 [原验收对照](AC-CROSSWALK.md) 及本报告；AC-P27 的 Version 和消费者正式决定由 WP04-09 接续，真实报价消费者与正式价格由 WP14-03 接续；AC-P25 的真实跨域及断连组合由 WP14-08 接续。真实外部撤权与断连由 WP14-08、Main 受理真实原件由 WP14-02、真实专业费率由 WP14-06 按 [逐项对照](AC-CROSSWALK.md) 接续；真实存量采用及环境切换由 WP14-09 接续。两个目标均保持未关闭。
