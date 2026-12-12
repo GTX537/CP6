@@ -61,6 +61,9 @@ public static class ErpIntegrationConfiguration
         {
             services.AddHttpContextAccessor();
             services.AddDataProtection();
+            services.AddScoped<CommercialIntakeService>();
+            services.AddScoped<ICommercialIntakeV1>(p => p.GetRequiredService<CommercialIntakeService>());
+            services.AddScoped<IIntegrationOpsSourceV1>(p => p.GetRequiredService<CommercialIntakeService>());
             services.AddScoped<ErpIntegrationOpsSourceV1>();
             services.AddScoped<IIntegrationOpsSourceV1>(p => p.GetRequiredService<ErpIntegrationOpsSourceV1>());
             services.AddScoped<IntegrationOpsDirectoryV1>();

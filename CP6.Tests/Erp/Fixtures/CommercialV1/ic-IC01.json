@@ -1,0 +1,13 @@
+{
+  "handoffId": "31111111-1111-4111-8111-111111111111",
+  "requestVersion": "2",
+  "detail": {
+    "detailReadId": "f1000000-0000-4000-8000-000000000010",
+    "detailDigest": "923b3634e67fc061cdd119d9ef81fcde0d3c4d26dd2c4749fec85afb3f4c83e1",
+    "requestBodyHash": "32ac4d8a0cd19aea38c9ac99cc191327b66112eecb835590c44a3603c2f62e44",
+    "requestGeneration": "2",
+    "scopeStamp": "fixture-main-scope-1",
+    "fieldPolicyVersion": "fixture-main-field-policy-1",
+    "expiresAt": "2026-09-30T10:12:00.000Z"
+  }
+}
