@@ -78,7 +78,12 @@ public static class MesPermissionSeed
         (306,"policy-approve","批准检验策略"),(306,"policy-control","控制检验策略版本"),
         (314,"query","读取工作中心"),(315,"query","读取工序费率"),(301,"query","读取计划看板"),(313,"query","读取计划达成率"),(313,"export","导出计划达成率"),(311,"query","读取OEE参考计算"),(310,"query","读取设备与停机记录"),(309,"query","读取MES看板"),(308,"query","读取不良记录来源"),(302,"query","读取制造工单"),(302,"cancel","取消制造工单"),(304,"query","读取报工"),(304,"recalculate","重算报工工时"),(304,"backflush","补偿材料倒冲"),
         (310,"effect-manage","登记资源效力"),(310,"effect-activate","启用资源效力"),(310,"effect-deactivate","停用资源效力"),
-        (314,"effect-manage","登记资源效力"),(314,"effect-activate","启用资源效力"),(314,"effect-deactivate","停用资源效力")];
+        (314,"effect-manage","登记资源效力"),(314,"effect-activate","启用资源效力"),(314,"effect-deactivate","停用资源效力"),
+        (310,"fact.read","读取资源事实"),(310,"fact.register","登记运行与停机事实"),
+        (310,"fact.end","结束开放事实"),(310,"fact.correct-content","更正事实内容"),
+        (310,"fact.correct-time","更正事实时间"),(310,"fact.retract","撤回事实效果"),
+        (310,"conflict.resolve","处置完整冲突组"),(310,"command.read","读取事实原命令"),
+        (310,"source.receive","接收已登记的资源来源")];
     public static void EnsureSeeded(CP6Context db)
     {
         // Sys_Tenant 为共享表（BaseEntity，非行级过滤）：Id 即 TenantId。

@@ -172,7 +172,8 @@ public sealed partial class OperationsOwnerV1
         Func<CancellationToken,Task<string>>? actionAtFence=null,bool readOnlyAuthorityFence=false,
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
-        bool serializablePurchaseReceipt=false)
+        bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
+        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null)
     {
         var quantityWriter=write && (resource is Rma or ReturnCorrection or Stock || CP6.Core.Services.Wms.ReturnDispositionOwnersV2.ContainsResource(resource));
         if (retrySerialization && quantityWriter)
@@ -189,6 +190,8 @@ public sealed partial class OperationsOwnerV1
             || partnerExportSnapshot && (resource != BusinessPartner || action != "export" || write)
             || serializableFinanceWrite && (resource != FinCost || !write)
             || serializablePurchaseReceipt && resource != Receipt
+            || resourceFactSnapshot && resource != Machine
+            || resourceFactSession != null && (!resourceFactSnapshot || !write || delegation != null)
             || readOnlyAuthorityFence && (write || delegation!=null || actionAtFence!=null || scopedActionAtFence!=null)
             || db.ChangeTracker.Entries().Any(e=>IsBusiness(e.Entity.GetType().Name))
             || resource==FinCost && db.ChangeTracker.Entries().Any(e=>e.Entity is CP6.Entity.DomainModels.Fin.CostSheet
@@ -206,7 +209,7 @@ public sealed partial class OperationsOwnerV1
         try
         {
             // 正式伙伴导出在一个 PostgreSQL 快照中完成授权、筛选和读取。
-            tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot || serializableFinanceWrite || serializablePurchaseReceipt
+            tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot || serializableFinanceWrite || serializablePurchaseReceipt || resourceFactSnapshot
                 ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted,ct);
             if (resource == SheetPricePreflightV1.Resource) SheetPriceSourceFenceV1.Enable(db);
             var bpScopeGate = resource == BusinessPartner && await BpUseScopeGate.IsCutoverAsync(db, ct);
@@ -223,10 +226,13 @@ public sealed partial class OperationsOwnerV1
             // Original-result lookup occurs only after the same native authority/business fences.
             // Only the assembly-internal caller selects query for an existing immutable operation.
             var selectedAction=actionAtFence==null?action:await actionAtFence(ct);
-            var subject=await currentActor(ct);
+            var session = resourceFactSession == null ? null : await resourceFactSession(ct);
+            if (session != null) await RequireResourceFactSessionAsync(session, ct);
+            var subject = session?.Subject ?? await currentActor(ct);
             if(scopedActionAtFence!=null)selectedAction=await scopedActionAtFence(subject,ct);
-            var authority=await AuthorityCoreAsync(delegation?.Resource??resource,delegation?.Action??selectedAction,subject,false,ct);
-            var access=new OperationsAccessV1(db,this,authority){HoldsWriteFence=write};
+            var authority=await AuthorityCoreAsync(delegation?.Resource??resource,delegation?.Action??selectedAction,subject,session != null,ct);
+            var access=new OperationsAccessV1(db,this,authority,storedSubjectSource:session == null ? null :
+                (related, operation, t) => AuthorityCoreAsync(related, operation, subject, true, t)){HoldsWriteFence=write};
             if(delegation!=null)
             {
                 if(authority.Source.SubjectId!=delegation.Subject || authority.Source.SourcePermissionVersion!=delegation.PermissionVersion)
@@ -237,7 +243,15 @@ public sealed partial class OperationsOwnerV1
             if (write && http.HttpContext is { } request)
                 request.Items[AuditEvidenceV1.PermissionVersionItem] = authority.Source.SourcePermissionVersion;
             var result=await body(access,ct);
-            await ValidateFinalAuthorityAsync(access,authority.Source.SubjectId,ct);
+            if (session == null)
+                await ValidateFinalAuthorityAsync(access,authority.Source.SubjectId,ct);
+            else
+            {
+                await access.ValidateFinalAsync(ct);
+                foreach (var initial in access.Authorities)
+                    RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
+                await RequireResourceFactSessionAsync(session, ct);
+            }
             ct.ThrowIfCancellationRequested();committing=true;await tx.CommitAsync(ct);return result;
         }
         catch(Exception error)
