@@ -251,7 +251,7 @@ public sealed partial class OperationsOwnerV1
             else
             {
                 await access.ValidateFinalAsync(ct);
-                foreach (var initial in access.Authorities)
+                foreach (var initial in access.FinalAuthorities)
                     RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
                 await RequireResourceFactSessionAsync(session, ct);
             }
@@ -319,7 +319,7 @@ public sealed partial class OperationsOwnerV1
         CP6Context? organizationContext=null)
     {
         await access.ValidateFinalAsync(ct);
-        foreach(var initial in access.Authorities)
+        foreach(var initial in access.FinalAuthorities)
         {
             var current=await currentActor(ct);
             var final=await AuthorityCoreAsync(initial.Resource,initial.Action,current,false,ct,organizationContext);

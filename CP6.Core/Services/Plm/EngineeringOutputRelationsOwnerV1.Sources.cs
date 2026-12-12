@@ -27,7 +27,10 @@ public sealed partial class EngineeringOutputRelationsOwnerV1
             or "CONTROLLED_DOCUMENT_OWNER_REQUIRED" or "ROUTING_REVIEW_AND_FREEZE_REQUIRED"
             or "SUBSTITUTION_APPROVAL_REQUIRED";
     }
-    private async Task<SourcesV1> Sources(OperationsAccessV1 root,EngineeringOutputRelationsBodyV1 body,bool held,CancellationToken ct)
+    private Task<SourcesV1> Sources(OperationsAccessV1 root, EngineeringOutputRelationsBodyV1 body, bool held, CancellationToken ct)
+        => root.ReadEngineeringSources((access, token) => ReadSources(access, body, held, token), ct);
+
+    private async Task<SourcesV1> ReadSources(OperationsAccessV1 root,EngineeringOutputRelationsBodyV1 body,bool held,CancellationToken ct)
     {
         Body(body);var m=await new EngineeringManufacturingOwnerV1(db,owner,quality).Source(root,body.Manufacturing,ct);var b=m.Body;
         var boms=new EngineeringBomOwnerV1(db,owner,quality);
