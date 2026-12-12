@@ -33,13 +33,16 @@ internal sealed partial class ResourceGateStoreV1(CP6Context db)
     private readonly ResourceAssignmentStoreV1 assignments = new(db);
     private readonly ResourceCapabilityStoreV1 capabilities = new(db);
 
-    internal async Task Fence(CancellationToken ct)
+    internal async Task Fence(CancellationToken ct, bool factSnapshot = false)
     {
-        RequireTransaction(db);
+        RequireTransaction(db, factSnapshot);
         // 依既有资源、归属、能力 Owner 的台账门持锁。确认外层事务尚无本轮依赖的数据写入。
         await assignments.Fence(false, ct);
         await capabilities.Fence(false, ct);
-        await RequireNoLocalWrites(db, ResourceRelations, ct);
+        await RequireNoLocalWrites(db, factSnapshot
+            ? [.. ResourceRelations, "public.\"Sys_Users\"", "public.\"Sys_Roles\"", "public.\"Sys_RoleMenus\"",
+                "public.\"Sys_Depts\"", "cp6_authentication_v1.identity_admission_revisions"]
+            : ResourceRelations, ct);
     }
 
     internal async Task<ResourceGateSubjectV1> Read(OperationsAccessV1 root, string kind, Guid id, CancellationToken ct)
@@ -111,10 +114,11 @@ internal sealed partial class ResourceGateStoreV1(CP6Context db)
             throw new OrderPriceCorrectionException("WRITE_TOKEN_REQUIRED", 428);
     }
 
-    private static void RequireTransaction(CP6Context db)
+    private static void RequireTransaction(CP6Context db, bool factSnapshot)
     {
         if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty
-            || db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.ReadCommitted)
+            || db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != (factSnapshot
+                ? System.Data.IsolationLevel.Serializable : System.Data.IsolationLevel.ReadCommitted))
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
     }
 

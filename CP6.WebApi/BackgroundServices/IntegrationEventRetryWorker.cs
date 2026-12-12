@@ -219,6 +219,18 @@ public class IntegrationEventRetryWorker : BackgroundService
             tenantId,
             ct);
         await db.SaveChangesAsync(ct);
+        if (native) await ProcessResourceFactsAsync(tenantId, ct);
+    }
+
+    private async Task ProcessResourceFactsAsync(Guid tenantId, CancellationToken ct)
+    {
+        // 事实决定以新上下文启动。旧投递的跟踪状态不进入原 Actor 的事务。
+        using var scope = _scopeFactory.CreateScope();
+        var services = scope.ServiceProvider;
+        services.GetRequiredService<ITenantContext>().CurrentTenantId = tenantId;
+        if (services.GetService<ResourceFactOwnerV1>() is not { } facts) return;
+        foreach (var command in await facts.PendingCommandsAsync(ct))
+            await facts.ProcessPendingAsync(command, ct);
     }
 
     private async Task ProcessShipmentFinanceEventAsync(Guid tenantId, Guid eventId, DateTime now, CancellationToken ct)
