@@ -19,6 +19,26 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    [TenantManagementPostgresTheory]
+    [InlineData(OperationsOwnerV1.Stock, true)]
+    [InlineData(OperationsOwnerV1.EngineeringRevision, false)]
+    public async Task Wp0802_postgres_rejects_invalid_fact_parameters_before_owner_retry(string resource, bool snapshot)
+    {
+        await using var h = await Seed();
+        var owner = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http },
+            _ => Task.FromResult(h.User), h.Catalog.Capture);
+
+        // 旧重试分支如果丢掉新增参数，会越过校验并进入事务内的动作选择。
+        var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.ExecuteAsync<bool>(
+            resource, "query", write: true,
+            (_, _) => throw new InvalidOperationException("非法参数不应进入业务回调。"),
+            actionAtFence: _ => throw new OrderPriceCorrectionException("LEGACY_RETRY_REACHED_FENCE", 409),
+            resourceFactSnapshot: snapshot,
+            resourceFactSession: snapshot ? null : _ => throw new InvalidOperationException("非法参数不应读取会话。")));
+
+        Assert.Equal(("AUTHORITY_FENCE_UNAVAILABLE", 503), (error.Message, error.Status));
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Wp0802_postgres_installs_evidence_intent_and_fact_as_separate_originals()
     {

@@ -72,14 +72,41 @@ Core 目录生成只追加一项本卡迁移和 11 个自有表触发器。生�
 
 | 用例 | 候选与基线相同的指纹 | 基线 TRX SHA-256 |
 | --- | --- | --- |
-| `Machine_owner_forward_migration_adds_missing_catalog_without_granting_existing_tenants` | 同一 52 项清单均为 51 项通过。旧约束 `department_mappings_object_kind_check` 报 PostgreSQL 23514，`MachineOwnerPostgreSqlTests.cs:156`。 | `4B3CD3A36D4AA142B7E98A3265D40F4747340AC017136DB1EBE758A17C9D60D0` |
+| `Machine_owner_forward_migration_adds_missing_catalog_without_granting_existing_tenants` | 负载／夹具顺序相关。两侧同一 52 项组合清单均为 51 项通过，旧约束 `department_mappings_object_kind_check` 在 `MachineOwnerPostgreSqlTests.cs:156` 报 PostgreSQL 23514。独立复核中候选与基线分别隔离单跑均为 1／1 通过。 | 组合 `4B3CD3A36D4AA142B7E98A3265D40F4747340AC017136DB1EBE758A17C9D60D0`，隔离单跑 `E18111A5ECAA31E068B01A80D75D1773ECB45D115E09FF02058FE1C17A04C1A8` |
 | `Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits` | 受限历史登录的来源只读断言失败，`Wp0512EngineeringFreezePostgreSqlTests.cs:405`。 | `03B0B2ACE82E7BB51ED25B87FFC9ACADC5081F38C10457C197EEA6168C5A3BA8` |
 | `Business_partner_identity_forward_migration_observes_existing_rows_once_without_role_grants` | 历史预期目录与实际 `command-result.audit.read` 首项不同，`BusinessPartnerIdentityPostgreSqlTests.cs:286`。 | 同一历史迁移组 |
 
 旧设备资料的未知字段请求，在固定主线和候选程序上都返回 400，移除诊断 traceId 后的正文 SHA-256 同为 `70796C702EC5E6CD98EADAE325A99DCC2BC72DB767B4ED0FF221197C048A579C`。两侧均接受相同旧形态。比对错误正文、异常、实际测试文件和行号，三个失败均属于主线已有范围。
+
+设备 23514 组合失败的剩余出口交主线健康台账，核对旧约束与共用夹具顺序。独立复核的候选隔离单跑 TRX SHA-256 为 `C0F25C0D5F8E2C0B3C6A8DE16AB58BAB80693A0D6FADBC2EAB87B193F08775E5`。
 
 在最终规格复核中补齐原状态观察枚举，并使普通视图保留事实字段、隐藏需单独授权的引用。修正所涉新增后端组单独重跑。既有资源门、旧入口、历史迁移、目录、权限反射、种子和前端输入保持原验证来源。
 
 ## 本地交接
 
 原席位仍登记为 DEV-1 的 WP08-02，分支保留供总控复核。开工与交付复核时，资源 Owner 和四个互斥文件在其他席位均无交集。已回收本卡构建目录、隔离测试源码及 PostgreSQL 数据目录，席位端口监听为零。TRX、生成目录、比对原件、自查和本地提交清单保存在证据根。真实数据库迁移和环境采用按下游卡单列。
+
+## R1 独立复核返工
+
+独立复核的 BLOCKER-1 来自 `ExecuteAsync` 中库存／RMA 和工程 Owner 的旧重试。两条分支先递归，递归调用省略了 `resourceFactSnapshot` 和 `resourceFactSession`，非法组合越过校验。现在进入重试分派前即拒绝非 `Machine` 事实快照，以及缺少快照、只读或带委托的事实会话，统一返回 `AUTHORITY_FENCE_UNAVAILABLE`／503。合法组合走 `Machine` 入口。
+
+新增两条定向用例。库存写启用事实快照，工程写提供事实会话且未启用事实快照。在 `babf1ef1` 产品代码上，两条均到达测试安装的事务内探针，收到 `LEGACY_RETRY_REACHED_FENCE`／409，与预期 503 不符。红态的代码来源、用例清单和原始断言保存在下述证据目录。
+
+修复后两条均在事实组通过，确认非法组合在重试前返回 `AUTHORITY_FENCE_UNAVAILABLE`／503。
+
+NIT-1 按归档原件补写 TC-123 与 TC-126。WP14-08 接续两台设备的撤回、待核与授权恢复，以及人工撤权后迟到证据的受限接入。[验收映射](AC-CROSSWALK.md)
+
+设备 23514 组合失败沿用上表独立复核归因，由主线健康台账跟进。旧重试调用没有传入 `serializableFinanceWrite` 或 `serializablePurchaseReceipt`，后续共用 Owner 审查可单独核对现有调用组合和历史意图。
+
+R1 证据根为 `D:/CP6-test-artifacts/WP08-02/exec-r1-20261212T0157Z/`。PostgreSQL 使用 DEV-1 固定端口 `55440–55451`，HTTP 使用 `55452–55464`。各绿态组执行前核对独立复核清单，事实组另纳入本轮两条回归。
+
+| 验证 | 通过／总数 | 失败 | 跳过 | TRX 文件与 SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| 原代码上的两条拒绝用例 | 0／2 | 2（预期） | 0 | `red.trx` · `58573E8B5BB8FF013B491F1BA80288C0C1C8648E89AEBDE9D466EFC6693E5FA4` |
+| 候选 `ResourceFactPostgresTests`（含两条回归） | 17／17 | 0 | 0 | `facts.trx` · `1ABDB314BE768BB182E1F9ED8DA9564E4CAEE43D1992BA2EAB32EA266AF7899E` |
+| 候选 `OperationsOwner` 独立复核同组 | 3／3 | 0 | 0 | `operations.trx` · `CA4FAE2ECA9E4144C93587569D99B065F760A84F83FA361E3204AD44FB8E203B` |
+| 候选 WP08-01 资源门 | 18／18 | 0 | 0 | `wp0801.trx` · `2CBDC439A9117C55B01CBBD22E4A1E7F2E2FA9310FFA8227C0D8E170C0ADBE37` |
+
+候选构建成功，三个定向组各执行一次，合计 38／38。原始 TRX、清单预检及完成标志分别位于证据根的 `trx/`、`logs/*-List.done.json`、`logs/r1-Green.done.json`。R1 自查位于同一证据根的 `SELF-CHECK.md`，原卡自查的探针差异与验证来源仍见仓内自查表。
+
+R1 构建输出和四组隔离 PostgreSQL 数据目录已回收，DEV-1 端口监听为零。DEV-1 继续登记 WP08-02，供总控复核。清理记录见 `logs/cleanup.done.json`。

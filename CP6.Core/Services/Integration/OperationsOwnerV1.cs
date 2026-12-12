@@ -175,6 +175,11 @@ public sealed partial class OperationsOwnerV1
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
         Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null)
     {
+        // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
+        if ((resourceFactSnapshot && resource != Machine)
+            || (resourceFactSession is not null && (!resourceFactSnapshot || !write || delegation is not null)))
+            throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
+
         var quantityWriter=write && (resource is Rma or ReturnCorrection or Stock || CP6.Core.Services.Wms.ReturnDispositionOwnersV2.ContainsResource(resource));
         if (retrySerialization && quantityWriter)
             return await CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.RetryPosting(
@@ -190,8 +195,6 @@ public sealed partial class OperationsOwnerV1
             || partnerExportSnapshot && (resource != BusinessPartner || action != "export" || write)
             || serializableFinanceWrite && (resource != FinCost || !write)
             || serializablePurchaseReceipt && resource != Receipt
-            || resourceFactSnapshot && resource != Machine
-            || resourceFactSession != null && (!resourceFactSnapshot || !write || delegation != null)
             || readOnlyAuthorityFence && (write || delegation!=null || actionAtFence!=null || scopedActionAtFence!=null)
             || db.ChangeTracker.Entries().Any(e=>IsBusiness(e.Entity.GetType().Name))
             || resource==FinCost && db.ChangeTracker.Entries().Any(e=>e.Entity is CP6.Entity.DomainModels.Fin.CostSheet
