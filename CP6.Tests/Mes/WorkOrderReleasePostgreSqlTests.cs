@@ -225,6 +225,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             foreach (var action in new[] { "effect-manage", "effect-activate" })
                 await EngineeringAction(h, "mes-work-center", action);
         }, validity: TimeSpan.FromHours(4));
+        await ReleaseCheckpoint("冻结基线和独立许可已签署");
         await h.Db.Database.OpenConnectionAsync();
         var intent = await RegisterIntake(h, fixture);
         var reservation = await ReserveIntake(h, fixture, intent);
@@ -244,10 +245,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var nextReservation = (await reservationOwner.ReserveAsync(nextBytes, default)).Receipt!.Reference;
         var next = await workOrders.CreateFromIntentAsync(new(nextIntent, nextReservation, creation.AuthorityVersion, null), default);
         if (original.WorkOrderId.CompareTo(next.WorkOrderId) > 0) (original, next) = (next, original);
+        await ReleaseCheckpoint("两根原生工单均已建单");
         var snapshot = await workOrders.ReadManufacturingSnapshotAsync(original.WorkOrderId, original.SnapshotId, default);
         var occurrence = Assert.Single(snapshot.Operations);
         var root = new WorkOrderReleaseRootV1(snapshot.RootId, snapshot.Id, original.SnapshotDigest, []);
         var (quality, qualityControl) = await RegisterWorkOrderQuality(h, fixture, root, snapshot, occurrence);
+        await ReleaseCheckpoint("原生质量政策及目录已登记");
         var resourceAuthority = ResourceTestAuthority(h);
         // 固定本场景资源时钟，隔离长时间装载专业原件与真实准入的时间条件。
         var gate = new ResourceWriteGateV1(h.Db, resourceAuthority, TestResourceSigning(), fixture.Clock);
@@ -358,12 +361,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(applied, await release.OriginalTechnicalCopyAsync(root.RootId, firstCopy.OperationId, default));
 
         await ReleaseCheckpoint("现场副本应用及封止已验证");
-        // 下达事务还持有平台授权锁。用撤回写入的可用性表锁验证工程围栏，
+        // 下达事务还持有平台授权锁。用撤回触发器的同一物理锁验证工程围栏，
         // 避免把正常命令先到达的平台授权锁误判为工程文档锁。
         var readyDocument = await Documents(h, fixture.Files).ReadAsync(occurrence.FrozenUse.Document.Id);
         await using var peerDb = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = h.Tenant });
         var peerDocuments = Documents(h with { Db = peerDb }, fixture.Files);
-        using var withdrawalDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var withdrawalDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(6));
         var withdrawalToken = withdrawalDeadline.Token;
         await using (var transaction = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, withdrawalToken))
         {
@@ -371,17 +374,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var access = new OperationsAccessV1(h.Db, authority,
                 await authority.AuthorityAsync(OperationsOwnerV1.Mes, "release", withdrawalToken));
             await workOrders.HoldReleasedIntakeWithinOwner(access, lease, original, snapshot, withdrawalToken);
+            Assert.True(await h.Db.Database.SqlQueryRaw<bool>("""
+                SELECT EXISTS(SELECT FROM pg_catalog.pg_locks
+                    WHERE pid=pg_backend_pid() AND relation='cp6_engineering_baseline_v1.source_guard_document'::regclass
+                      AND locktype='relation' AND mode='ShareLock' AND granted) AS "Value"
+                """).SingleAsync(withdrawalToken));
             await using var peer = await peerDb.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, withdrawalToken);
             var peerPid = await peerDb.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"")
                 .SingleAsync(withdrawalToken);
             var physicalWriter = peerDb.Database.ExecuteSqlRawAsync("""
-                LOCK TABLE cp6_controlled_document_v1.availability IN ROW EXCLUSIVE MODE
+                LOCK TABLE cp6_engineering_baseline_v1.source_guard_document IN ROW EXCLUSIVE MODE
                 """, withdrawalToken);
             try
             {
                 await OwnedTestTimeout.WaitForDatabaseAsync(t => h.Db.Database.SqlQuery<bool>($"""
                     SELECT EXISTS(SELECT FROM pg_catalog.pg_locks
-                        WHERE pid={peerPid} AND relation='cp6_controlled_document_v1.availability'::regclass
+                        WHERE pid={peerPid} AND relation='cp6_engineering_baseline_v1.source_guard_document'::regclass
                           AND locktype='relation' AND mode='RowExclusiveLock' AND NOT granted
                           AND pg_backend_pid()=ANY(pg_catalog.pg_blocking_pids({peerPid}))) AS "Value"
                     """).SingleAsync(t), "撤回的工程文档源锁等待", physicalWriter);
