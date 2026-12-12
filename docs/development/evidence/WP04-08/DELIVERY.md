@@ -96,3 +96,64 @@ PG 使用席位内 55472，HTTP 使用 55475–55479 配置。首次检查 55471
 | 交付前远端 Main | 执行期间 #1417 将 WP08-02 合入 `2baae48a20a7cbddabd60070b81a41238d5f24a2`。与本卡文件交集只有 Core 审查目录。候选验证采用派工固定基线；合入最新 Main 后由后合并者重生成目录。 |
 
 `final-validation.json` 汇总计数与指纹，`candidate-files.txt` 给出本地提交的准确文件清单，`workflow-review.json` 保留两侧工作流检查，`work-cleanup.json` 保存端口和隔离目录清理状态。验收、复核和真实采用仍分别登记。本地候选分支及 DEV-2 租约留待总控复核。
+
+## R1 · Fin 批准零费率与 Core 目录重生成
+
+### B1 修复和验收
+
+- Fin `ReadForEstimate` 在既有 PostgreSQL 共享围栏内核对当前零费率的政策和依据。输出包含 Fin Owner、原批准 ID、原件版本及 SHA-256 摘要，依据按租户、账套、币种、工作中心、工序和有效区间核对。历史读取及非零费率沿用原读取路径。Fin 表结构和既有接口合同保持原样。
+- A06/A07 把 `zeroRateApproval` 写入 RATE 绑定，并把证据加入 Owner 水位。A10 使用绑定中的 Fin 证据解释零成本，在同一事务的来源 Guard 比对当前绑定值与水位。依据撤回时返回 `412 EST_SOURCE_STALE`，不写 Run 或提交回执，历史草稿仍可读。手工假设与纸板来源继续使用各自的既有零价字段。
+- 沿用隔离 WP1139 夹具在 2026-07-01 生效的正式发布流程。正例经 A06/A07、A08 保存、A05 核对修订和摘要、A10 计算，在数量档 1 与 4 得到零费率和零行成本，回溯到两个批准原件。反例撤回已绑定的依据。并发例通过两条 PostgreSQL 连接确认 A10 在 Fin 围栏等待，撤回事务先提交，最终为零 Run。
+- 对应 ERP-EST-01 的合法零费率正例和来源变化零 Run 反例，以及原自查 H1、H6。A–H 其余适用结论及下游出口沿用 [原自查](SELF-CHECK.md) 与 [AC 映射](AC-CROSSWALK.md)。
+
+### 提交和合并
+
+| 提交 | SHA |
+| --- | --- |
+| B1 修复及三条 PostgreSQL 探针 | `f45f5e3958a14b440628eef095889880fa74f127` |
+| 合入 `origin/main@2baae48a20a7cbddabd60070b81a41238d5f24a2` | `37220e6694ed32c617313cd18ba7a832d974dd41` |
+| 合入 main 后重生成 Core 目录 | `b426eb257a546aba1380bcc38fb7b69a154aaaec` |
+
+唯一冲突为 Core 目录。合并提交以 main 的目录原件作为生成前基线。按 MAIN-HEALTH-05 指南在隔离 PostgreSQL 重放完整组合迁移，原样采用生成输出。核实身份独立依赖一致，`20261212002000_ResourceFactV1` 在 `20261212015000_EstimateCalculationV2` 之前。目录为 345 条迁移、762 个函数、2468 个触发器。与 main 相比新增 CALC2 迁移和 `estimate_calc_run_immutable`，已有函数和触发器记录一致。测试所用组合树为 `73ed6b971e45dd071a075128f32be9a141c4a678`。
+
+返工涉及 `ManufacturingRateOwnerV1.Estimate.cs`、`EstimateDraftSourcesV2.cs`、`EstimateCalculationMathV2.cs`、`EstimateCalc2FinZeroPostgreSqlTests.cs`、`ManufacturingRateControlPostgreSqlTests.cs`、`IdentityDirectoryCoreCatalogV1.json` 和本回执。WP1139 既有断言全部保留，提取共同路径供三条探针复用。
+
+### 红转绿和最终分组验证
+
+验证原件位于 `D:/CP6-test-artifacts/WP04-08/exec-20261212T033721Z`。初次探针运行发现 A05 测试标签的 JSON 字段名有误。修正测试夹具后，产品代码仍为 `e9a6022e19a2c2ccfd434eac96999aeb6f0cc883`，两个业务断言均复现。批准零费率在 A10 返回 `422 EST_ZERO_REASON_INVALID`，依据撤回后 A06 仍返回 `200`。证据 `red-evidence/baseline-b1.trx` 为 0 通过、2 失败、0 跳过，SHA-256 `a60d498daee0725317493481f76e65732f1a5152a31fcf56f3dfb591a24f2ffa`。
+
+生成器 1/1 通过，`r1-core-generate.trx` SHA-256 `39965b4ff7ab84143e3b36b6c70bc783a376682424a303b83cfd7deed2dc7a49`。最终验证的每组均先执行 `--list-tests`，使用独立 PostgreSQL 工作根和席位端口。
+
+最终组合头共执行 15 组、215 项。213 项通过、2 项历史失败、0 跳过。三条 R1 探针全部通过。
+
+| 自查 | 探针 | 最终结果 |
+| --- | --- | --- |
+| H6 | `EstimateCalc2_R1_approved_fin_zero_retains_exact_policy_and_basis` | 两档行成本为零，精确回溯 Fin 政策和依据的批准 ID 与版本，写入一个 Run。 |
+| H6 | `EstimateCalc2_R1_withdrawn_fin_basis_rejects_new_binding_and_saved_zero_run` | 撤回后 A06 与 A10 均返回 412，零 Run、零计算命令回执。A05 仍披露历史绑定。 |
+| H1 | `EstimateCalc2_R1_committed_policy_withdrawal_wins_before_calculation_decision` | 观察到另一 PostgreSQL 连接阻挡 A10 的 Fin 围栏。撤回先提交，A10 返回 412，零 Run、零计算命令回执。 |
+
+| 分组 | 通过 | 失败 | 跳过 | TRX | SHA-256 |
+| --- | ---: | ---: | ---: | --- | --- |
+| R1 Fin 零费率 | 3 | 0 | 0 | `final-r1-fin-zero.trx` | `e1f31af23cb69cdcf9272c75cd9f5669c6276353206297d8b002258cd689dd13` |
+| Core 目录 | 5 | 0 | 0 | `final-core-catalog.trx` | `5808230e3f5a315c8080dc8bf8c03a385abf3f9952c8c3e598b9b9e8f8691af3` |
+| WP08-02 资源事实 | 17 | 0 | 0 | `final-wp08-02-resource-fact.trx` | `6df3296471afcfa60981589344e0610ffa5c709cceb20f3ee1f7952b4d96213f` |
+| 权限反射与种子 | 145 | 0 | 0 | `final-permission-reflection-seed.trx` | `8eb979b2804a0dfa83a8fc52abd277481b45d0f131128b84c7d70d9cb545a930` |
+| CALC2 接口 | 1 | 0 | 0 | `final-calc2-api.trx` | `f0a6dad91a79f17fc6f88e00ca97d4b88cef4f94971b814ee099b37e5801784b` |
+| CALC2 材料 | 2 | 0 | 0 | `final-calc2-material.trx` | `b738af87ce5cc158295cfbd267151addbdcf1537374dcf7163df3710bb654b61` |
+| CALC2 事务探针 | 4 | 0 | 0 | `final-calc2-probes.trx` | `5c3ddf9e8a57f09a531ae7771bd3eb518ba097ac6b7882294f67804d232f3771` |
+| CALC2 迁移 | 1 | 0 | 0 | `final-calc2-migration.trx` | `e70fbe3bbbed2cd2c549b1c56f25917613b9e1bb05e298169d82743f489540bc` |
+| Fin 制造费率 | 6 | 0 | 0 | `final-rates-control.trx` | `effade30c1385989ae13d71c2bc11d3337168b290c0bd82277b176d3760ee883` |
+| 纸板价 Owner | 24 | 0 | 0 | `final-price-owner.trx` | `e2449d893b7da7ec718015fae4d2a7ddf3706b00e8f7185f6ecf8ff6f02ecb3c` |
+| 估算与价格迁移 | 3 | 0 | 0 | `final-migration-estimate-price.trx` | `83b8cf08d3d19ee962af6cedba80ba384b89b9bf48c59fb657611632f1e9256b` |
+| Fin 制造费率迁移 | 1 | 0 | 0 | `final-migration-fin.trx` | `bf928113606c284b68e8f50d514ee1048c81e0ce9d0f59890a3a64c11c0402dc` |
+| 主线 WP05-12 迁移 | 0 | 1 | 0 | `final-migration-main-wp0512.trx` | `b710ccf8833b9757fbfee475f4938193ecaca057fce6bbf0ee9d0e5036672e04` |
+| 主线伙伴身份迁移 | 0 | 1 | 0 | `final-migration-main-bp.trx` | `48199cb02d49dfa887095ccbd0b666afaeb7a58cecdc0863029cf81c62822e99` |
+| 主线设备迁移 | 1 | 0 | 0 | `final-migration-main-machine.trx` | `fc74308217f5fc4d14d1f85e5f3cf7643ca24f7f92c05c6a7b7f26bd6f79bbca` |
+
+`Wp0512_upgrade_preserves_old_baseline_and_business_login_delegates_distinct_targets_without_issuing_permits` 与 `Business_partner_identity_forward_migration_observes_existing_rows_once_without_role_grants` 为已知主线失败。与独立复核在固定父提交 `80db5a88` 的 TRX 核对，方法名、错误正文和首个源码位置一致，分别见 `Wp0512EngineeringFreezePostgreSqlTests.cs:405` 和 `BusinessPartnerIdentityPostgreSqlTests.cs:286`。对照原件为 `r1-baseline-fingerprints.json`。权限反射与种子组 145 项全部通过。
+
+### 席位与交付状态
+
+PostgreSQL 实际使用 55472，固定 HTTP 监听观测为 55475。最终运行结束时席位范围无监听，隔离 PostgreSQL 已停止，编译和数据库工作目录已清理，日志与 TRX 留在证据根。DEV-2 仍登记 `CP6:WP04-08`，本地分支为 `codex/wp04-08`。远端任务分支仍指向 `e9a6022e`。本次新增内容仅提交到本地，席位保留供总控复核。
+
+回执另作纯文档提交。最终验证运行在目录提交上，回执提交仅追加本节。
