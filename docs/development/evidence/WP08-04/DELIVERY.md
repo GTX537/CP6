@@ -1,5 +1,90 @@
 # WP08-04 工单下达与当前执行准入
 
+## 2026-12-12 P 续接结论
+
+**完整正例未通过，WP08-04 暂不具备交付条件。** 下表区分本轮结果与此前记录。完整正例在同键取回原件后达到 xUnit 的 4,500,000 ms 上限。原断言、顺序和超时保持不变，失败后未重跑。原 scope、十一项前置和 WP02-13b、原 AC、写者及十二条直接下游仍见下文。工程映射保留 ENG-BOM-01 四项与 ENG-ROU-01 五项。未更新台账，未关闭目标或 Issue。
+
+本轮从 DEV-1 的 `d1c43fe65b95eb07544e3937880dd14c80c136d7` 合入总控核准的 `origin/main@88b772997fa7231dfd295ae66705ad61f10cf743`（含 #1421），本地合并为 `a2725ae9a2bcbd7dca4ee1ce219f356defec65d2`。本轮仅采用两侧原生迁移、重新生成 Core 审查目录、收录已在本席位的 PostgreSQL 重试用例并更新本报告。Owner 产品实现和完整正例均未额外修改。远端采用、独立复核、部署、真实迁移、下游实收及正式用途仍未验证。
+
+隔离证据目录为 `D:/CP6-test-artifacts/WP08-04/p-20261212T202232Z`。本机 Windows、PostgreSQL 18.6、.NET SDK 10.0.404、Node 20.19.0，测试使用隔离模拟租户与已标记的质量映射、资源证明和技术包提供者。构建锁定本地缓存并禁用构建服务器，候选编译 315 个警告、0 错误。候选测试程序集 SHA-256 为 `17592D192FF2DDFE1E431E9BFE4E9DC05A93CC7DA408D528E9985F3A7529A9EE`，输入及程序集见 `logs/candidate-inputs.json` 和 `logs/assemblies.json`。重试源码与 R2 原件同为 `70E938910A61BB2C1C8E85E6EDD174A68076E0F09E4AE0FA33722D79FB303603`。
+
+### 本轮范围和验收逐项结论
+
+| 卡面要求 | 结论 | 证据及未闭合项 |
+| --- | --- | --- |
+| 完整 Root 组复核冻结技术、Source、QAP、资源及实际 Purpose | 部分验证 | 配套用例验证原预约、当前许可暂停与整笔拒绝。正例已确认两根均保留 DRAFT，并拒绝与快照不匹配的质量批准。工程撤回的同址物理锁尚未验完。 |
+| 有效冻结工单下达并返回准确回执，Start 仍走独立门 | 阻塞 | 正例在丢回包后已按键读取原件，回执内容、独立门及暂停后的再次准入缺少完整结果。DEV、REL 的各自回归不能覆盖此末段。 |
+| EXEC、MAT、SUP 独立通知和显示 | 部分验证 | 缺质量零通知及页面模拟显示有证据。成功后是否每路只发一次、是否仍未启动执行，均未验完。正式用途由 WP08-18 接续。 |
+| 现场受控技术包回执及按键查询 | 未验完 | 已核对实现。旧副本替换、封止、错槽拒绝和历史查询仍须由原测试验证，实际发放由 WP05-17 接续。 |
+| 技术撤回、缺 QAP、旧批准不得激活新快照 | 部分验证 | 缺 QAP 拒绝和快照不匹配有证据。同根多代及工程撤回完整联验待补。 |
+| 跨租户、撤权、原件保留、当前披露权和 UNKNOWN | 部分验证 | 配套用例验证拒绝和读门，前端模拟验证 UNKNOWN 只查询。原键查询后的历史读取，以及撤销子键权限后响应是否与不存在时逐字节相同，仍未验完。 |
+
+### 完整下达原步骤
+
+`WorkOrderReleasePostgreSqlTests.cs` 的 SHA-256 为 `F03D366F1394C8995B794B600AD1C5509BDF26BF756F714C53179F71CD06DAEA`。单项清单仅含 `Wp0804_release_recovers_committed_original_and_keeps_execution_separate`。阶段原件见 `logs/positive-checkpoints.log`、`logs/positive-injection.json`、`logs/positive-result.json` 和 `trx/positive.trx`。
+
+| UTC | 本轮确认范围 |
+| --- | --- |
+| 20:31:53 | 启动单项，监听 127.0.0.1 的 55440，其他测试按组使用独立实例。 |
+| 20:37:38、20:43:05 | 完成冻结基线、独立许可与两根工单建单。 |
+| 21:05:08 | 完成原生质量政策及目录登记。 |
+| 21:27:11 | 已执行资源预检与 Claim。第二根缺质量义务后两根均为 DRAFT，另一快照的质量批准返回 QAP_SOURCE_MISMATCH，缺失快照返回 404。开始注入故障。 |
+| 21:30:35、21:39:46 | 隔离 PostgreSQL 记录模拟事务中止。测试已越过提交回包丢失、503 OPERATIONS_OUTCOME_UNKNOWN 和两次尝试断言，并按原键读取提交原件，抵达第 312 行。 |
+| 21:47:13 | 测试运行器退出 1，1 项执行、1 项超时失败。TRX 的 1 ms 结果字段不能表示真实用时，启动到退出共 4519.644 秒。 |
+
+第 313–423 行没有后续完成检查点。回执业务字段、同键重放与换键拒绝、三路通知无重复、EXEC 独立最终门、暂停后拒绝、现场副本替换与封止、`source_guard_document` 同址物理锁和工程撤回、子键撤权同体均未取得完整通过证据。没有将已到达的阶段或配套用例算作正例通过。
+
+`trx/operations.trx` 中的 #1420 单基线用例记录初读、对象回调和平台终检授权 662、1815、18 次，共 2495 次，三个阶段 SQL 分别为 24910、77781、90 条，共 102781 条。前轮 R2 单基线为 6334 次授权、121976 条 SQL。21:46:23 的方法栈样本有 `ValidateFinalAsync`、`RequireEngineeringProduct` 和 `RequireFileContent`。采样不足以把超时精确归因于某条 SQL 或断言。下一步由总控按剩余预算拆分处理工程来源重复读取和下达完整正例验收，保留所有最终授权、对象、撤回门和原始单项验证。
+
+### 本轮验收边界
+
+- 生成器使用 CP6_CORE_REVIEW_OUTPUT 导出完整目录，逐对象确认恰好为两侧并集且身份依赖不变。相对主线仅新增本卡 3 个触发器、2 个函数和 1 条迁移。目录 SHA-256 为 `954572AFDD18A313AC43EFC7428100B1FD752B5EA9920FA88D9E261A7B72029A`。移除开关后验证实际采用。
+- 配套 6 项覆盖双连接许可暂停、保存点前后原锁次数、本事务写入不能作为准入来源、缺质量义务零通知、跨租户和撤权拒绝、旧行摘要与直接 ACL、读门和种子。重试用例在 MES 和工程基线分别模拟一次与连续两次 40001。两笔事务 ID 不同，前者仅提交一条业务记录，后者返回 503 TECHNICAL_RETRY 且业务记录为零。未单独注入真实死锁。
+- 原复核卡七项逐条对应 `REVIEW.md`，自查表及证据见 `RECEIPT.md`。同一工程基线下旧质量批准未能用于另一制造快照，质量策略另验旧审批包拒绝后续内容。同一根多代切换未联验。改载荷重放在 `WorkOrderReleaseOwnerV1.cs:71–80` 有字节比较和冲突拒绝，本轮没有独立下达改载荷或两根交叉并发的动态结果。
+- 前端五个规格、所测组件及依赖锁与原候选相同，复用下文 28 项 Vitest 原件，逐文件对照在 `logs/unchanged.json`。本轮 gstack 在离线页面加载实际 Vue 组件及恢复逻辑，模拟身份、权限和服务，核对缺质量拒绝、确认回滚同键同体、未知后仅查询及恢复后的三路待接收和执行待准入。见 `logs/browser-final.log` 和 `logs/browser-final.png`。未进行真实浏览器至后端的端到端集成。
+- 交易伙伴动作集合与 WP05-12 的只读断言在本轮主线和候选各失败一次。主线按 `logs/baseline-paths.json` 从 88b772997 导出所需源码并使用同一锁定缓存，单核受限编译关闭分析器，仅运行相同两项。原错误正文及首个源行均相同，见 `logs/baseline-comparison.json`。交易伙伴第 286 行的额外动作来自 20261120162000。WP05-12 第 405 行为多条件断言，新估算迁移需估算草稿和日志均有直接 INSERT。WP05-12 第 338–342、367–368 行直接授予 schema 使用权、表读取和日志 INSERT。若中途没有撤权，这些条件满足本卡迁移第 100–115 行的派生条件，handoffs 和 copy_applications 的 INSERT 也会命中旧断言。两侧未单独导出该角色迁移后的逐表 ACL。同一错误位置不证明授权集合完全相等，未改旧断言。前滚用例另验旧写者、实际直接持有人、成员撤组和 PUBLIC 边界。
+- 工作流两侧每侧 13 个文件、52 个 uses 相同。12 个工作流仅手动触发，另 1 个仅匹配版本标签。基线采用总控提供且在本机核对的远端跟踪提交，未发起外部网络、Actions 或 PR 操作。构建和 PostgreSQL 夹具的工作目录保留在本卡隔离路径，未使用真实库。
+- 本轮隔离副本使用 `vue-tsc --build --force`，退出 0。实际页面的身份、权限及网络边界仍须真实宿主集成检验。
+
+### 定向结果与未运行项
+
+候选去重后执行 319 项，316 通过、3 失败、无跳过。目录导出和主线对照另列，不计入候选。下表为 trx/ 下的原件。端口取自夹具 ownership.txt，无 PostgreSQL 实例的组标为无。分组 SHA-256、清单、进程及实例停止核对见 logs/final-verified.json。
+
+| TRX | PostgreSQL 端口 | 通过 / 执行 | 失败 | SHA-256 |
+| --- | --- | --- | --- | --- |
+| catalog.trx | 55442 | 5 / 5 | 0 | F0CCF5EDA2AF1374F5FB1194DB65F43DD83F51C9E713F5EBE5A79F6AF2D46583 |
+| release.trx | 55442 | 6 / 6 | 0 | DDAB2EF3116DFBBCA8016CF0A73A680306B55922E3234D1FC2187173FE061DFE |
+| positive.trx | 55440 | 0 / 1 | 1 | 54ECDD01BEE10BC9D34F88805BE84D7CDB0733F5A55CE1217787976C5230366F |
+| intent.trx | 55444 | 3 / 3 | 0 | C90B46C6246962C94A7D4A4086B16B735761454DD129D11AB815F219D275612D |
+| intake-owner.trx | 55444 | 5 / 5 | 0 | 5C866D97A055F5A33368287FCCB7C1328E2CE6E37295F2B4E16F9C038F46F9DA |
+| intake-close.trx | 55446 | 1 / 1 | 0 | 3AD80BBFDD9AABBD172A0275064378E3E069706E167A6932061A05E0115B9812 |
+| trial.trx | 55444 | 1 / 1 | 0 | 39F72EBC8D7F1D32ADA9374CD367CC7EC5FE69D67E6CC1685F9ADD6A2D791C95 |
+| mes.trx | 无 | 54 / 54 | 0 | C146486301497E856F455165D90EA8161D8FC251D40F55F1C57D043F694E147D |
+| resource.trx | 55444 | 35 / 35 | 0 | 69D80B331B2CC2BCF6D309D2AB781EED41702F3AD49784F46F18D7387BE1B419 |
+| quality-owner.trx | 55442 | 7 / 7 | 0 | AAA06F5EAAF5FD07EFF0E196469FB1947627601C02C1049816544E8CABB36A6C |
+| quality-rel.trx | 55444 | 1 / 1 | 0 | 448A46D1F828A82A763C0B41C4090D265EE355A703F688F6010E343FF02A66CB |
+| quality-other.trx | 55448 | 22 / 22 | 0 | EDE931ABB015111C10E8ADC391D4C4BB536E35F6816616286C335354BA7815E1 |
+| plm-owner.trx | 55444 | 11 / 11 | 0 | 36B89D04AA80CF3980218C96F71B5167BED810A63E27EA4FDC72DD6B4F36114E |
+| plm-rel.trx | 55442 | 2 / 2 | 0 | 61F1E938AF3482AFB2F02F5C2FC50675B4F482D05D8DD0DAEA2A067B8E8AA0B8 |
+| dev-http.trx | 55446 | 1 / 1 | 0 | 0917FE8FE68E7A162DCC6037E117B2BD0E845748290B734C59559C4B49E111DD |
+| operations.trx | 55442 | 10 / 10 | 0 | 5D888C4353C58BE9CDDD2DA2030EAA8A2D68126E8A7E5119FE984DD943F3ABB4 |
+| permissions-v3.trx | 无 | 144 / 144 | 0 | 2E0BDD20B620D948C6CEE7D93D9D9E497F7021E92B33848B27D281006F5BFE5C |
+| migration.trx | 55444 | 8 / 8 | 0 | A276CEA5AFF0DA3F422104C94C660605CE4DBC5C06A804EA2F48A64F342131D5 |
+| legacy.trx | 55444 | 0 / 2 | 2 | 676C9E6997EB57FE2889AA47A5A25CAE5D07FC7CEBE1E868843AC98F4DBEBB2C |
+| generate.trx | 55440 | 1 / 1 | 0 | D76FA45EAB57CEE683BB0C48415D6146F7990AB53A463FB4FBF0A742F3520E8B |
+| baseline.trx | 55448 | 0 / 2 | 2 | A1E48807D966962A2C170BE06368003F688679996DF579F1D6F7213E3CCB82A0 |
+
+本轮 NOT_RUN 共 4 项。清单和历史 TRX 摘要见 logs/final-not-run.json。受共同授权实现变化影响，旧通过不计为本轮结果。剩余时间不能保证长组完成并安全交接。
+
+- `Wp0803_work_order_adopts_original_intent_and_recovers_lost_commit(purpose: "ENGINEERING")`
+- `Wp0803_cp22_simulated_budget_and_work_order_roll_back_and_commit_together`
+- `Wp0530_forward_originals_parallel_multilimit_lineage_replay_unknown_retry_and_stop`
+- `ReleaseUse_forward_minimal_login_independent_trial_signature_original_retry_and_current_gate`
+
+下文为原交付和历次补证记录。其中“当前”“待重生成”和相关进程描述仅指相应历史轮次。本轮采用上面的目录、验证结果及未验边界。
+
+## 原交付记录
+
 开工基线为 `2baae48a20a7cbddabd60070b81a41238d5f24a2`，DEV-1 分支为 `codex/wp08-04`。直接前置 11 张，递归采用的前置及拆分余卡共 73 张，均为 DONE。远端任务分支和同卡 PR 的开工查询均为空。DEV-2 上的 WP04-08 与本卡的 Owner 和四个指定文件无互斥交集。
 
 原范围、前置绑定及验收由 [WP08-04](../../task-plans/WP08.md#wp08-04) 固定。十一项 `source_refs` 为 [数据库基线](../../08-postgresql-baseline.md)、[实施评估](../../assessments/20261011/implementation-assessment.json)、[MES-WO-01](../../../design-handbook/modules/MES-WO-01.md)、[规划夹具生成工具](../../../../tools/build_planning_fixture_patches.py)、[计划与物料消费](../../../design-handbook/remediation/05-planning-material-mapping.md)、[夹具说明](../../../design-handbook/remediation/assets/planning-fixtures/README.md)、[生成配方](../../../design-handbook/remediation/assets/planning-fixtures/generation-recipe.json)、[夹具补丁](../../../design-handbook/remediation/assets/planning-fixtures/patches.json)、[闭环清单](../../../design-handbook/remediation/assets/planning-fixtures/planning-closure-manifest.json)、[静态验证](../../../design-handbook/remediation/assets/planning-fixtures/validation.json)和[操作验收目录](../../assessments/20261011/catalogs/operations.json)。R1 夹具的 1347 项静态检查及 `NOT_RUN`、`UNPROVEN` 采用口径继续由原件记录。
