@@ -8,11 +8,14 @@ internal static class EstimateDraftCopyRulesV2
 {
     internal static EstimateDraftBindingV2 CreateBinding(Guid root, Guid id, string kind, string knowledge,
         EstimatePriceSourceRefV2? source, JsonElement value, EstimateDraftDependenciesV2? roles,
-        EstimatePaperCoverageEvidenceV2? coverage, string selector)
+        EstimatePaperCoverageEvidenceV2? coverage, string selector,
+        EstimateMaterialCoverageV2? materialCoverage = null, string? ownerWatermark = null)
     {
-        var digest = CommercialCanonicalV1.Digest("EST-BINDING-2",
-            new { root, id, kind, knowledge, source, value, roles, coverage, selector });
-        return new(new(id, digest), kind, knowledge, source, value, roles, coverage, selector);
+        var digest = materialCoverage is null && ownerWatermark is null
+            ? CommercialCanonicalV1.Digest("EST-BINDING-2", new { root, id, kind, knowledge, source, value, roles, coverage, selector })
+            : CommercialCanonicalV1.Digest("EST-BINDING-2",
+                new { root, id, kind, knowledge, source, value, roles, coverage, selector, materialCoverage, ownerWatermark });
+        return new(new(id, digest), kind, knowledge, source, value, roles, coverage, selector, materialCoverage, ownerWatermark);
     }
 
     internal static EstimateFullDraftV2 Create(EstimateFullDraftV2 original, Guid id, string targetBase,

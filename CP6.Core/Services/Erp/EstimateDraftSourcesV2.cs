@@ -147,7 +147,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
                         roles.Usage is not null || roles.Engineering is not null)
                         throw Invalid("EST_RATE_SELECTOR_STALE");
                 }
-                return Candidate(query.Kind, rate.Reference, new { rate.Amount, rate.Currency, rate.Unit, rate.OperationId });
+                return Candidate(query.Kind, rate.Reference, new { rate.Amount, rate.Currency, rate.Unit, rate.OperationId })
+                    with { OwnerWatermark = rate.OwnerWatermark };
             }
             case "MAIN":
             {

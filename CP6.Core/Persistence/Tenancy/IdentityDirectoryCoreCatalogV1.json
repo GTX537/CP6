@@ -377,6 +377,7 @@
     {"name":"routing_validate","type":7,"table":"versions","schema":"cp6_engineering_routing_v1","enabled":"O","argumentsHex":"","functionName":"validate","argumentCount":0,"functionSchema":"cp6_engineering_routing_v1","definitionSha256":"66c5f559dc8f2c2b2ebbbd24bfc4fc223c9dfdf8a8c6811afd5de95995fc82e5","functionArguments":""},
     {"name":"substitution_source_writer","type":7,"table":"versions","schema":"cp6_engineering_routing_v1","enabled":"O","argumentsHex":"","functionName":"record_source_writer","argumentCount":0,"functionSchema":"cp6_configuration_substitution_v1","definitionSha256":"1919d211a103c8e213dd2a3a6c16c8199376b55821246034a1dd36018ecb9704","functionArguments":""},
     {"name":"zz_engineering_baseline_source","type":62,"table":"versions","schema":"cp6_engineering_routing_v1","enabled":"O","argumentsHex":"726f7574696e6700","functionName":"source_before_write","argumentCount":1,"functionSchema":"cp6_engineering_baseline_v1","definitionSha256":"4891d5902919a6d91efde82631ffa1f0fdf4a029afcd7508810676ef2362828e","functionArguments":""},
+    {"name":"estimate_calc_run_immutable","type":58,"table":"calculation_runs","schema":"cp6_estimate_price_v2","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"4105e3caf234a6c53db41dfd999160df24e90f2560fe2629f03ffd16062ea2b5","functionArguments":""},
     {"name":"est_price_coverage_fence","type":7,"table":"coverage_policies","schema":"cp6_estimate_price_v2","enabled":"O","argumentsHex":"","functionName":"lock_coverage","argumentCount":0,"functionSchema":"cp6_estimate_price_v2","definitionSha256":"ad58405e0c1490c1ef0cc46c17f1a8ac6976c5d3ebe2af6aeb39e95042ee9a92","functionArguments":""},
     {"name":"estimate_price_immutable","type":58,"table":"coverage_policies","schema":"cp6_estimate_price_v2","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"b69c544d72ea3f2641429bfee366ea868d9e39494a89e0779d5e4642a973c09c","functionArguments":""},
     {"name":"estimate_draft_append","type":7,"table":"estimate_drafts","schema":"cp6_estimate_price_v2","enabled":"O","argumentsHex":"","functionName":"append_estimate_draft","argumentCount":0,"functionSchema":"cp6_estimate_price_v2","definitionSha256":"725438ca9b4a4a7e8b155f1df8d2e96438ae3599c97728a2f706f86832261893","functionArguments":""},
@@ -3564,6 +3565,7 @@
     "20261208195000_ResourceControlV1",
     "20261210050000_IdentityLegacySourceEnrollmentV1",
     "20261210090000_PurchaseRequestReceiptAdmissionV1",
-    "20261210134000_PurchaseInspectionOwnerV1"
+    "20261210134000_PurchaseInspectionOwnerV1",
+    "20261212015000_EstimateCalculationV2"
   ]
 }

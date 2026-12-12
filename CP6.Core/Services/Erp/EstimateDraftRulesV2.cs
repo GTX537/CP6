@@ -142,7 +142,7 @@ internal static class EstimateDraftRulesV2
         if (body.Quantities.Length == 0) gaps.Add("QUANTITY_REQUIRED");
         if (body.CostLines.Length == 0) gaps.Add("COST_LINE_REQUIRED");
         if (body.MaterialDisposition == "UNRESOLVED") gaps.Add("MATERIAL_SCOPE_REQUIRED");
-        ValidatePricePlan(body.PricePlan);
+        ValidatePricePlan(body.PricePlan, body.Quantities.Length);
         return gaps.Order(StringComparer.Ordinal).ToArray();
     }
 
@@ -204,7 +204,7 @@ internal static class EstimateDraftRulesV2
                 throw Invalid("EST_USAGE_SELECTOR_STALE");
         }
         else if (line.GrossUsage is not null && !Code(line.UsageReason, 1000)) throw Invalid("EST_USAGE_REASON_REQUIRED");
-        if (line.GrossUsage is null) gaps.Add("GROSS_USAGE_REQUIRED");
+        if (line.GrossUsage is null && line.Mode != "DIMENSIONAL") gaps.Add("GROSS_USAGE_REQUIRED");
         if (line.Rate is null) gaps.Add("RATE_REQUIRED");
         else
         {
@@ -215,6 +215,8 @@ internal static class EstimateDraftRulesV2
                 throw Invalid("EST_RATE_SELECTOR_STALE");
             if (material?.Identity.Kind == "ESTIMATE_SPECIFICATION" && rate.Kind != "RATE_ASSUMPTION")
                 throw Invalid("EST_MATERIAL_ASSUMPTION_REQUIRED");
+            if (rate.MaterialCoverage is { } coverage && coverage != EstimateCalculationInputV2.Coverage(body, material))
+                throw Invalid("RATE_SELECTOR_STALE");
             if (rate.Knowledge == "UNKNOWN" || rate.Kind == "PAPER_PRICE" && rate.PaperCoverageEvidence is null)
                 gaps.Add("RATE_REACQUISITION_REQUIRED");
         }
@@ -222,14 +224,25 @@ internal static class EstimateDraftRulesV2
         {
             var factor = Resolve(bindings, line.Factor, "FACTOR_ASSUMPTION");
             if (factor.SelectorDigest != selector) throw Invalid("EST_FACTOR_SELECTOR_STALE");
+            if (factor.MaterialCoverage is { } coverage && coverage != EstimateCalculationInputV2.Coverage(body, material))
+                throw Invalid("EST_FACTOR_SELECTOR_STALE");
             if (factor.Knowledge == "UNKNOWN") gaps.Add("FACTOR_REACQUISITION_REQUIRED");
         }
         if (line.Mode == "DIMENSIONAL" && (line.Factor is null || body.Paper?.SheetWidth is null || body.Paper.SheetLength is null))
             gaps.Add("PAPER_DIMENSIONS_OR_FACTOR_REQUIRED");
     }
 
-    private static void ValidatePricePlan(EstimateDraftPricePlanV2? plan)
+    private static void ValidatePricePlan(EstimateDraftPricePlanV2? plan, int quantityCount)
     {
+        if (plan?.ManualPrices is { } prices)
+        {
+            if (plan is not { Kind: "MANUAL", Value: null } || !Code(plan.Reason, 1000) ||
+                prices.Length != quantityCount || prices.Any(x => x is null || !Code(x.Reason, 1000)) ||
+                !prices.Select(x => x.Slot).Order().SequenceEqual(Enumerable.Range(1, quantityCount)))
+                throw Invalid("EST_PRICE_PLAN_INVALID");
+            foreach (var price in prices) EstUnits(price.UnitPrice, isRate: true);
+            return;
+        }
         if (plan is { Kind: "COST_ONLY", Value: null, Reason: null }) return;
         if (plan is not { Kind: "MARKUP" or "MANUAL" } || !Code(plan.Reason, 1000)) throw Invalid("EST_PRICE_PLAN_INVALID");
         EstUnits(plan.Value, isRate: true);
@@ -238,4 +251,6 @@ internal static class EstimateDraftRulesV2
 
 internal sealed record EstimateDraftUsageOriginalV2(string OccurrenceId, EstimatePriceSourceRefV2 Material,
     EstimatePriceSourceRefV2 MeasureUnit, EstimatePriceSourceRefV2 OutputUnit, string GrossUsage, string Mode,
-    string[] Quantities);
+    string[] Quantities, EstimatePriceEvidenceRefV2? NormalizationEvidence = null,
+    string? QuantityBasis = null, EstimatePriceSourceRefV2? Product = null, EstimatePriceSourceRefV2? Bom = null,
+    EstimatePriceSourceRefV2? Route = null, string? RouteStepId = null);

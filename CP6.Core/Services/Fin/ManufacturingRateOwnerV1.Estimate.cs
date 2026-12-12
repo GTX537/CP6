@@ -9,7 +9,7 @@ namespace CP6.Core.Services.Fin;
 public sealed partial class ManufacturingRateOwnerV1
 {
     internal sealed record EstimateRate(EstimatePriceSourceRefV2 Reference, string Amount, string Currency, string Unit,
-        Guid OperationId);
+        Guid OperationId, string? OwnerWatermark);
 
     internal async Task<EstimateRate> ReadForEstimate(OperationsAccessV1 access, string legal, Guid id, long? exact,
         DateOnly basis, string unit, Guid? financeContext, bool current, CancellationToken ct)
@@ -33,12 +33,18 @@ public sealed partial class ManufacturingRateOwnerV1
             var segments = await store.SegmentsAsync(ledger.Id, rate, ct);
             await RequireTimelineVisibilityAsync(ledger, access, segments, ct);
             if (exact is not null && rate.Revision != exact) throw MissingRate();
+            string? watermark = null;
             if (current)
             {
                 var control = await store.ControlAsync(ledger.Id, rate, ct);
                 if (control?.State != "ACTIVE" || !segments.Any(x => x.RateId == id && x.From <= basis && (x.ToExclusive is null || basis < x.ToExclusive)))
                     throw new OrderPriceCorrectionException("EST_SOURCE_STALE", 412);
                 await PinSourcesAsync(access, rate, capture: false, ct);
+                watermark = CommercialCanonicalV1.Digest("EST-MFG-RATE-GUARD-2", new
+                {
+                    control.Revision, control.State, rate.WorkCenterSource, rate.OperationSourceVersion,
+                    segments = segments.Select(x => new { x.RateId, x.From, x.ToExclusive }).OrderBy(x => x.From).ThenBy(x => x.RateId).ToArray()
+                });
             }
             var amount = unit switch
             {
@@ -57,7 +63,7 @@ public sealed partial class ManufacturingRateOwnerV1
                 if (!await scope.CanUseLedgerAsync(ledger.Id, access.ActorId, token)) throw MissingRate();
             });
             return new(new("Main.Fin.ManufacturingRate.v1", id.ToString("D"), rate.Revision.ToString(CultureInfo.InvariantCulture),
-                digest, unit), amountText, ledger.Currency, unit, rate.OperationId);
+                digest, unit), amountText, ledger.Currency, unit, rate.OperationId, watermark);
         }
         throw MissingRate();
     }
