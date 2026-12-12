@@ -33,6 +33,17 @@ internal sealed class MainOwnerOperationJournalV1(CP6Context db, bool stockTenan
     internal Task<Original?> Read(string owner, Guid operation, CancellationToken ct) =>
         Read(db, db.CurrentTenantId, owner, operation, ct);
 
+    internal async Task<Original?> ReadCommitted(string owner, Guid operation, CancellationToken ct)
+    {
+        RequireTransaction(db, db.CurrentTenantId);
+        return await db.Database.SqlQuery<Original>($"""
+            SELECT actor_id AS "Actor",contract AS "Contract",state AS "State",input_bytes AS "Input",
+              input_sha256 AS "Digest",result_bytes AS "Result",object_ids AS "Objects"
+            FROM cp6_main_owner_v1.operations WHERE tenant_id={db.CurrentTenantId} AND owner={owner} AND operation_id={operation}
+              AND xmin IS DISTINCT FROM pg_catalog.pg_current_xact_id_if_assigned()::xid
+            """).SingleOrDefaultAsync(ct);
+    }
+
     internal static async Task<Original?> Read(DbContext db, Guid tenant, string owner, Guid operation, CancellationToken ct)
     {
         RequireTransaction(db, tenant);
@@ -42,6 +53,7 @@ internal sealed class MainOwnerOperationJournalV1(CP6Context db, bool stockTenan
             FROM cp6_main_owner_v1.operations WHERE tenant_id={tenant} AND owner={owner} AND operation_id={operation}
             """).SingleOrDefaultAsync(ct);
     }
+
     internal static byte[] Encode<T>(T value) => JsonSerializer.SerializeToUtf8Bytes(value);
     internal static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     internal static bool Matches(Original original, byte[] input)

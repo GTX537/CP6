@@ -17,9 +17,12 @@ internal sealed class ReleaseReservationStore(CP6Context db, ScopeAuthorizationF
     internal const string ReserveJournal = "Main.Plm.ReleaseReservation.v1";
     private MainOwnerOperationJournalV1 Journal => new(db);
 
-    internal async Task<ReleaseReservationBinding?> Binding(ExecutionIntentOriginal original, CancellationToken ct)
+    internal async Task<ReleaseReservationBinding?> Binding(ExecutionIntentOriginal original, CancellationToken ct,
+        bool committedOnly = false)
     {
-        var row = await Journal.Read(BindJournal, original.Identity.ReservedRoot, ct);
+        var row = committedOnly
+            ? await Journal.ReadCommitted(BindJournal, original.Identity.ReservedRoot, ct)
+            : await Journal.Read(BindJournal, original.Identity.ReservedRoot, ct);
         if (row == null) return null;
         if (row.Contract != BindJournal || row.State != "COMMITTED" || row.Actor != original.ActorId
             || row.Input == null || !MainOwnerOperationJournalV1.Matches(row, row.Input)

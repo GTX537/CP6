@@ -86,6 +86,62 @@ public class WorkOrderController : ControllerBase
             snapshot.Configuration, OperationCount = snapshot.Operations.Length, MaterialBindingCount = snapshot.Materials.Length } });
     }
 
+    [HttpGet("release/{root:guid}/snapshots/{snapshot:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ReleaseContext(Guid root, Guid snapshot, [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.ContextAsync(root, snapshot, ct) });
+
+    [HttpPost("release")]
+    [RequestSizeLimit(65536)]
+    public async Task<IActionResult> Release(WorkOrderReleaseCommandV1 command, [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.ReleaseAsync(command, ct) });
+
+    [HttpGet("release/{root:guid}/original/{operation:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ReleaseOriginal(Guid root, Guid operation, [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.OriginalAsync(root, operation, ct) });
+
+    [HttpPost("release/quality/prepare")]
+    public async Task<IActionResult> PrepareReleaseQuality(WorkOrderReleaseQualityCandidateV1 request,
+        [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.PrepareQualityAsync(request, ct) });
+
+    [HttpPost("release/resources/prepare")]
+    public async Task<IActionResult> PrepareReleaseResource(WorkOrderResourceCandidateV1 request,
+        [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.PrepareResourceAsync(request, ct) });
+
+    [HttpPost("release/resources/claim")]
+    public async Task<IActionResult> ClaimReleaseResource(WorkOrderResourceClaimV1 request,
+        [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.ClaimResourceAsync(request, ct) });
+
+    [HttpGet("release/{root:guid}/snapshots/{snapshot:guid}/resource-claims/{occurrence:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ReleaseResourceOriginal(Guid root, Guid snapshot, Guid occurrence,
+        [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.OriginalResourceClaimAsync(root, snapshot, occurrence, ct) });
+
+    [HttpPost("release/suspend")]
+    public async Task<IActionResult> SuspendRelease(WorkOrderReleaseSuspendV1 command, [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.SuspendAsync(command, ct) });
+
+    [HttpGet("release/{root:guid}/suspensions/{operation:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> SuspensionOriginal(Guid root, Guid operation, [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.OriginalSuspensionAsync(root, operation, ct) });
+
+    [HttpPost("technical-copies/apply")]
+    public async Task<IActionResult> ApplyTechnicalCopy(WorkOrderTechnicalCopyCommandV1 command,
+        [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.ApplyTechnicalCopyAsync(command, ct) });
+
+    [HttpGet("technical-copies/{root:guid}/original/{operation:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> TechnicalCopyOriginal(Guid root, Guid operation,
+        [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>
+        Ok(new { code = 0, data = await release.OriginalTechnicalCopyAsync(root, operation, ct) });
+
     private IWorkOrderCreationOperationsV1 Creations => _service as IWorkOrderCreationOperationsV1
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
 

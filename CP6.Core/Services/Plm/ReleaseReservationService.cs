@@ -226,20 +226,39 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
         }, ct), ct);
     }
 
-    public async Task<ReleaseReservationAdmission> HoldForAdmissionAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
-        ReleaseReservationExpected expected, CancellationToken ct)
+    public Task<ReleaseReservationAdmission> HoldForAdmissionAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ReleaseReservationExpected expected, CancellationToken ct) => HoldAdmission(transaction, lease, expected, false, ct);
+
+    internal Task<ReleaseReservationAdmission> HoldCreatedForAdmissionAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ReleaseReservationExpected expected, CancellationToken ct) => HoldAdmission(transaction, lease, expected, true, ct);
+
+    private async Task<ReleaseReservationAdmission> HoldAdmission(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ReleaseReservationExpected expected, bool created, CancellationToken ct)
     {
         ValidateExpected(expected);
         if (!ReferenceEquals(transaction, db)) throw Fail("AUTHORITY_FENCE_UNAVAILABLE", 503);
         await fence.ValidateAsync(lease, ct);
         await HoldRoot(expected.Intent.ReservedRoot, ct);
-        var original = await intents.HoldPendingAsync(transaction, lease, expected.Intent, ct);
+        Task<ExecutionIntentOriginal> HoldIntent(CancellationToken token) => created
+            ? intents.HoldCreatedForAdmissionAsync(transaction, lease, expected.Intent, token)
+            : intents.HoldPendingAsync(transaction, lease, expected.Intent, token);
+
+        if (created)
+        {
+            // 这一步先于 WO 自身的原回执写入。关系写锁也能识别保存点内形成的来源。
+            await ResourceGateStoreV1.RequireNoLocalWrites(db, ["cp6_main_owner_v1.operations"], ct);
+            await RequireCommittedReleaseSources(ct);
+        }
+        var original = await HoldIntent(ct);
         var a = await Access(ct);
         var use = await permits.ReservationSource(db, a, original.Request.DispatchId, true, ct);
         await Writer(a, use.Snapshot!.Applicant, original.ActorId, ct);
-        var row = await Journal.Read(ReleaseReservationStore.ReserveJournal, expected.Intent.ReservedRoot, ct) ?? throw Fail("REL_RESERVATION_REQUIRED", 409);
+        var row = created
+            ? await Journal.ReadCommitted(ReleaseReservationStore.ReserveJournal, expected.Intent.ReservedRoot, ct)
+            : await Journal.Read(ReleaseReservationStore.ReserveJournal, expected.Intent.ReservedRoot, ct);
+        if (row is null) throw Fail("REL_RESERVATION_REQUIRED", 409);
         var receipt = await store.Receipt(row, original, ct);
-        var binding = await store.Binding(original, ct);
+        var binding = await store.Binding(original, ct, committedOnly: created);
         if (binding == null || receipt.Reference != expected.Reservation || receipt.Authorization != use.Authorization
             || (expected.BindingDigest ?? receipt.Reference.InputDigest) != binding.InputDigest || receipt.Reference.InputDigest != binding.InputDigest)
             throw Fail("REL_RESERVATION_CHANGED", 412);
@@ -251,14 +270,19 @@ public sealed class ReleaseReservationService(CP6Context db, OperationsOwnerV1 o
             // 在调用方写真实执行效果之前复核。持锁期间调用方自身的写入也必须可见。
             await fence.ValidateAsync(lease, token);
             await HoldRoot(expected.Intent.ReservedRoot, token);
-            await intents.HoldPendingAsync(db, lease, expected.Intent, token);
+            if (created) await RequireCommittedReleaseSources(token);
+            await HoldIntent(token);
             await permits.RequireReservationHead(original.Request.DispatchId, receipt.Authorization, token);
             if (await Closure(original, token) != null) throw Fail("REL_RESERVATION_CLOSED", 409);
             await owner.ValidateFinalAuthorityAsync(a, a.ActorId, token);
             permits.RequireReservationWindow(use.Snapshot.Scope);
             return receipt;
         }
-        return new(receipt, original, use.Snapshot.Policy!, a.EngineeringQueryReadActions(),
+        return new(receipt, original, use.Snapshot.Policy!, use.Snapshot.Scope, a.EngineeringQueryReadActions(),
             () => permits.RequireReservationWindow(use.Snapshot.Scope), Confirm);
     }
+
+    private Task RequireCommittedReleaseSources(CancellationToken ct) => ResourceGateStoreV1.RequireNoLocalWrites(db,
+        ["cp6_main_owner_v1.release_use_versions", "cp6_main_owner_v1.release_reservation_shares",
+            "cp6_engineering_baseline_v1.baselines", "cp6_engineering_baseline_v1.release_intents"], ct);
 }

@@ -177,26 +177,72 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
 
     public Task<WorkOrderManufacturingSnapshotV1> ReadManufacturingSnapshotAsync(Guid rootId, Guid snapshotId, CancellationToken ct) =>
         IntakeVisible(() => Owner.ExecuteAsync(OperationsOwnerV1.Mes, "query", false, async (access, token) =>
+            (await ReadIntakeWithinOwner(access, rootId, snapshotId, token)).Snapshot, ct));
+
+    internal async Task<(WorkOrderIntakeReceiptV1 Receipt, WorkOrderManufacturingSnapshotV1 Snapshot)> ReadIntakeWithinOwner(
+        OperationsAccessV1 access, Guid rootId, Guid snapshotId, CancellationToken token, bool committedOnly = false)
+    {
+        await access.RequireWorkOrderIdentity(rootId, token);
+        var journal = new MainOwnerOperationJournalV1(_db);
+        var row = committedOnly
+            ? await journal.ReadCommitted(IntakeJournal, rootId, token)
+            : await journal.Read(IntakeJournal, rootId, token);
+        if (row is null) throw IntakeMissing();
+        var receipt = DecodeIntake(row, rootId, access.ActorId);
+        if (receipt.SnapshotId != snapshotId) throw IntakeMissing();
+        var snapshot = await ReadIntakeSnapshot(journal, receipt, access.ActorId, token, committedOnly);
+        var lease = await IntakeFence.AcquireAsync(token);
+        var reservation = await IntakeReservations.ReadOriginalAsync(_db, lease, receipt.Intent, token);
+        if (reservation.Receipt?.Reference != snapshot.Reservation.Reference) throw IntakeMissing();
+        if (snapshot.Deviation != null)
         {
-            await access.RequireWorkOrderIdentity(rootId, token);
-            var journal = new MainOwnerOperationJournalV1(_db);
-            var row = await journal.Read(IntakeJournal, rootId, token) ?? throw IntakeMissing();
-            var receipt = DecodeIntake(row, rootId, access.ActorId);
-            if (receipt.SnapshotId != snapshotId) throw IntakeMissing();
-            var snapshot = await ReadIntakeSnapshot(journal, receipt, access.ActorId, token);
-            var lease = await IntakeFence.AcquireAsync(token);
-            var reservation = await IntakeReservations.ReadOriginalAsync(_db, lease, receipt.Intent, token);
-            if (reservation.Receipt?.Reference != snapshot.Reservation.Reference) throw IntakeMissing();
-            if (snapshot.Deviation != null)
-            {
-                var claims = _intakeClaims ?? throw IntakeError("AUTHORITY_FENCE_UNAVAILABLE", 503);
-                if (await claims.ReadForQualityAsync(_db, lease, access, receipt.Intent, token) is null)
-                    throw IntakeMissing();
-            }
-            await IntakeBaselines.Source(access, snapshot.Source.Baseline, current: false, token);
-            access.AtCommit(t => access.RequireWorkOrderIdentity(rootId, t));
-            return snapshot;
-        }, ct));
+            var claims = _intakeClaims ?? throw IntakeError("AUTHORITY_FENCE_UNAVAILABLE", 503);
+            if (await claims.ReadForQualityAsync(_db, lease, access, receipt.Intent, token) is null)
+                throw IntakeMissing();
+        }
+        await IntakeBaselines.Source(access, snapshot.Source.Baseline, current: false, token);
+        access.AtCommit(t => access.RequireWorkOrderIdentity(rootId, t));
+        return (receipt, snapshot);
+    }
+
+    internal async Task<ReleaseUseScope> HoldReleasedIntakeWithinOwner(OperationsAccessV1 access, ScopeAuthorizationLeaseV1 lease,
+        WorkOrderIntakeReceiptV1 receipt, WorkOrderManufacturingSnapshotV1 snapshot, CancellationToken ct)
+    {
+        var intake = await new MainOwnerOperationJournalV1(_db).ReadCommitted(IntakeJournal, receipt.WorkOrderId, ct);
+        if (intake?.Input is not { } input || !MainOwnerOperationJournalV1.Matches(intake, input))
+            throw IntakeError("OPERATIONS_OUTCOME_UNKNOWN", 503);
+        using var command = JsonDocument.Parse(input);
+        if (!command.RootElement.TryGetProperty("Cp22SourcePortionId", out var portion))
+            throw IntakeError("OPERATIONS_OUTCOME_UNKNOWN", 503);
+        if (portion.ValueKind != JsonValueKind.Null)
+            throw IntakeError("WORK_ORDER_SOURCE_CURRENT_REQUIRED", 409);
+
+        var expected = new ReleaseReservationExpected(receipt.Intent, snapshot.Reservation.Reference);
+        var reservation = await IntakeReservations.HoldCreatedForAdmissionAsync(_db, lease, expected, ct);
+        var applicability = reservation.Policy.Applicability.SingleOrDefault(x => x.Condition == "DEV");
+        DeviationClaimAdmission? deviation = null;
+        if (applicability is { Required: true } && snapshot.Deviation is { Seals.Length: > 0 } original && _intakeClaims is { } claims)
+            deviation = await claims.HoldCreatedForAdmissionAsync(_db, lease, expected, original.Seals, ct);
+        else if (applicability is not { Required: false } || string.IsNullOrWhiteSpace(applicability.Basis) || snapshot.Deviation is not null)
+            throw IntakeError("DEV_CLAIM_NOT_CONFIRMED", 409);
+
+        var current = await IntakeBaselines.Source(access, snapshot.Source.Baseline, current: true, ct);
+        if (current.OriginalJson != snapshot.BaselineOriginal || reservation.Intent.Request != snapshot.Source ||
+            MainOwnerOperationJournalV1.Digest(MainOwnerOperationJournalV1.Encode(reservation.Original)) !=
+            MainOwnerOperationJournalV1.Digest(MainOwnerOperationJournalV1.Encode(snapshot.Reservation)))
+            throw IntakeError("WORK_ORDER_ENGINEERING_CHANGED", 412);
+        if (snapshot.Source.Purpose == "PRODUCTION") throw IntakeError("REL_REQUIRED_FENCED", 409);
+
+        await Confirm(ct);
+        access.AtCommit(Confirm);
+        return reservation.Scope;
+
+        async Task Confirm(CancellationToken token)
+        {
+            if (deviation is null) await reservation.ConfirmAsync(token);
+            else await deviation.ConfirmAsync(token);
+        }
+    }
 
     private static WorkOrderIntakeReceiptV1 DecodeIntake(MainOwnerOperationJournalV1.Original row, Guid root, Guid actor)
     {
@@ -209,9 +255,11 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
     }
 
     private static async Task<WorkOrderManufacturingSnapshotV1> ReadIntakeSnapshot(MainOwnerOperationJournalV1 journal,
-        WorkOrderIntakeReceiptV1 receipt, Guid actor, CancellationToken ct)
+        WorkOrderIntakeReceiptV1 receipt, Guid actor, CancellationToken ct, bool committedOnly = false)
     {
-        var row = await journal.Read(SnapshotJournal, receipt.SnapshotId, ct);
+        var row = committedOnly
+            ? await journal.ReadCommitted(SnapshotJournal, receipt.SnapshotId, ct)
+            : await journal.Read(SnapshotJournal, receipt.SnapshotId, ct);
         if (row?.Contract != SnapshotJournal || row.Actor != actor || row.State != "COMMITTED"
             || !row.Objects.SequenceEqual([receipt.WorkOrderId])
             || MainOwnerOperationJournalV1.Digest(row.Result) != receipt.SnapshotDigest)

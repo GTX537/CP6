@@ -22,6 +22,7 @@ public sealed class RequirePermissionAttribute : Attribute, IAsyncAuthorizationF
     internal string PermissionKey => $"{_menu}:{_action}";
 
     public bool UseProblemDetails { get; set; }
+    public bool HideDeniedResource { get; set; }
 
     public RequirePermissionAttribute(string menu, string action)
     {
@@ -52,6 +53,15 @@ public sealed class RequirePermissionAttribute : Attribute, IAsyncAuthorizationF
 
         if (!await svc.HasActionAsync(_menu, _action))
         {
+            if (HideDeniedResource)
+            {
+                context.HttpContext.Response.Headers.CacheControl = "no-store";
+                context.Result = new ObjectResult(new { code = 404, message = "RESOURCE_NOT_FOUND" })
+                {
+                    StatusCode = StatusCodes.Status404NotFound,
+                };
+                return;
+            }
             var auditRead =
                 _menu == "space-audit" && _action == "read";
             var message = auditRead

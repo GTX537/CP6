@@ -19,11 +19,12 @@
       <button v-if="pending && retry && !created && !closed" :disabled="disabled || busy" @click="submit">按原请求重试</button>
     </template>
     <p v-if="receipt">工单 {{ receipt.workOrderNo }}，制造快照 {{ receipt.snapshotId }}</p>
+    <WorkOrderReleasePanel v-if="receipt" :intake="receipt" />
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ExecutionIdentity } from '@/api/mes/executionIntents'
 import { workOrderApi } from '@/api/mes/mes'
@@ -39,6 +40,7 @@ import { digestValue, matchesIntakeReceipt, sameWorkOrderId, sameWorkOrderIntent
   validIntakeSeals, workOrderIntakeRecord } from '@/auth/workOrderIntakeRecovery'
 import type { WorkOrderCreationContext } from '@/types/mes/workOrderCreation'
 
+const WorkOrderReleasePanel = defineAsyncComponent(() => import('./WorkOrderReleasePanel.vue'))
 const props = defineProps<{ intent: ExecutionIdentity; dispatchId: string; channel: string; tenantId: string; actorId: string;
   disabled: boolean; created: boolean; closed?: boolean }>()
 const emit = defineEmits<{ pending: [boolean]; committed: [] }>()

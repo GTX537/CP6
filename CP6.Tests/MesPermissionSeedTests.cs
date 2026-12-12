@@ -159,6 +159,24 @@ public class MesPermissionSeedTests
     }
 
     [Fact]
+    public void Work_order_release_actions_are_registered_per_tenant_without_role_grants()
+    {
+        using var db = NewDb();
+        SeedTenantsAndMenus(db);
+        MesPermissionSeed.EnsureSeeded(db);
+        MesPermissionSeed.EnsureSeeded(db);
+
+        foreach (var tenant in new[] { TenantA, TenantB })
+            foreach (var action in new[] { "release", "release.suspend", "technical-copy.apply" })
+            {
+                Assert.Single(db.Sys_MenuActions.IgnoreQueryFilters().Where(a =>
+                    a.TenantId == tenant && a.MenuId == 302 && a.ActionCode == action));
+                Assert.Empty(db.Sys_RoleActions.IgnoreQueryFilters().Where(a =>
+                    a.TenantId == tenant && a.MenuId == 302 && a.ActionCode == action));
+            }
+    }
+
+    [Fact]
     public void Outbound_query_catalog_is_idempotent_and_does_not_grant_admin_or_other_roles()
     {
         using var db=NewDb();SeedTenantsAndMenus(db);WmsMenuSeed.EnsureSeeded(db);

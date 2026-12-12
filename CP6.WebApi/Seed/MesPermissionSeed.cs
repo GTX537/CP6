@@ -73,6 +73,7 @@ public static class MesPermissionSeed
     /// </summary>
     // W37–W39 Owner catalog additions never grant roles automatically.
     private static readonly (int MenuId,string Code,string Name)[] OwnerActions=[
+        (302,"release","受控下达"),(302,"release.suspend","暂停受控准入"),(302,"technical-copy.apply","应用现场技术副本"),
         (306,"query","读取质检单与策略"),(306,"policy-draft","编制检验计划与策略"),
         (306,"plan-approve","批准检验计划"),(306,"ground-approve","批准质量豁免依据"),
         (306,"policy-approve","批准检验策略"),(306,"policy-control","控制检验策略版本"),

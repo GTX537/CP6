@@ -1,0 +1,203 @@
+<template>
+  <section v-if="canRead" aria-label="工单受控下达">
+    <h3>受控下达</h3>
+    <button :disabled="busy" @click="load">读取下达范围和状态</button>
+    <p v-if="message" role="status">{{ message }}</p>
+    <dl v-if="context">
+      <dt>下达状态</dt><dd>{{ labels[context.lifecycle] ?? context.lifecycle }}</dd>
+      <dt>执行准入</dt><dd>{{ labels[context.executionAdmission] ?? context.executionAdmission }}</dd>
+      <template v-for="handoff in context.handoffs" :key="handoff.owner">
+        <dt>{{ handoff.owner }}</dt><dd>{{ labels[handoff.state] ?? handoff.state }}</dd>
+      </template>
+    </dl>
+    <form v-if="context?.lifecycle === 'DRAFT' && canRelease && !pending && !recoveryBlocked" @submit.prevent="submit">
+      <fieldset :disabled="busy">
+        <legend>完整工序及原件引用</legend>
+        <div v-for="occurrence in context.occurrences" :key="occurrence.occurrenceId">
+          <p>{{ occurrence.processCode }} {{ occurrence.name }}</p>
+          <label>质量义务摘要 <input v-model.trim="quality[occurrence.occurrenceId]" maxlength="64" required /></label>
+          <label v-if="occurrence.requiresResources">资源 Claim ID
+            <input v-model.trim="resources[occurrence.occurrenceId]" maxlength="36" required />
+          </label>
+        </div>
+        <button :disabled="!complete">下达</button>
+      </fieldset>
+    </form>
+    <template v-if="pending">
+      <button :disabled="busy" @click="recover">查询原下达结果</button>
+      <button v-if="retry && canRelease" :disabled="busy" @click="submit">按原请求重试</button>
+      <button v-if="retry && canRelease" :disabled="busy" @click="discardRolledBack">放弃已回滚的请求</button>
+    </template>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import type { WorkOrderIntakeReceipt } from '@/api/mes/workOrderIntake'
+import { workOrderReleaseApi, type ReleaseCommand, type ReleaseContext, type ReleaseRoot } from '@/api/mes/workOrderRelease'
+import { authenticationCanRead } from '@/auth/browserAuthentication'
+import { definitiveRejection } from '@/auth/definitiveRejection'
+import { engineeringAuthorityEvent } from '@/auth/engineeringSourcePermissions'
+import { AUTH_EVENT, identityStamp } from '@/auth/identity'
+import { digestValue, sameWorkOrderId } from '@/auth/workOrderIntakeRecovery'
+import { clearReleaseDraft, matchesReleaseOriginal, matchesReleaseReceipt, readReleaseDraft, sameReleaseRoot, saveReleaseDraft } from '@/auth/workOrderReleaseRecovery'
+import { usePermissionStore } from '@/stores/permission'
+
+const props = defineProps<{ intake: WorkOrderIntakeReceipt }>()
+const permission = usePermissionStore()
+const canRead = computed(() => permission.loaded && permission.has('mes-work-order:query'))
+const canRelease = computed(() => canRead.value && permission.has('mes-work-order:release'))
+const { t, te } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: { 'zh-CN': { release: {
+  rejected: '下达未提交，请核对当前工单、许可和原件。',
+  WORK_ORDER_QUALITY_OBLIGATION_REQUIRED: '缺少已登记的质量义务，下达未提交。',
+  QAP_SOURCE_MISMATCH: '质量义务与当前冻结工序不匹配，下达未提交。',
+  WORK_ORDER_RESOURCE_CLAIM_REQUIRED: '缺少完整的资源 Claim，下达未提交。',
+  RESOURCE_ADOPTION_CONDITION_CHANGED: '资源当前条件已变化，请重新准备资源 Claim。',
+  RESOURCE_ADOPTION_EVIDENCE_UNKNOWN: '资源资格证据待核实，下达未提交。',
+  RESOURCE_ADOPTION_DEADLINE: '已超出资源准入期限，请复核当前资源计划。',
+  REL_SUSPENDED: '用途许可已暂停，下达未提交。',
+  REL_REVOKED: '用途许可已撤销，下达未提交。',
+  REL_REQUIRED_FENCED: '所需用途条件仍受限，下达未提交。',
+  WORK_ORDER_SOURCE_CURRENT_REQUIRED: '当前来源尚未接入正式准入，下达未提交。',
+  WORK_ORDER_ENGINEERING_CHANGED: '冻结技术的当前资格已变化，下达未提交。',
+  ENGINEERING_BASELINE_SOURCES_CHANGED: '冻结技术的来源已变化，下达未提交。',
+  WORK_ORDER_RELEASE_STATE_CHANGED: '工单下达状态已变化，请重新读取。',
+  DEV_CLAIM_NOT_CONFIRMED: '必需的偏离占用未确认，下达未提交。',
+} } } })
+const labels: Record<string, string> = { DRAFT: '待下达', RELEASED: '已下达', SUSPENDED: '已暂停',
+  NOT_RELEASED: '下达后方可申请准入', REQUIRES_CURRENT_ADMISSION: '待执行方当前准入', PENDING: '待接收' }
+const context = ref<ReleaseContext>()
+const quality = ref<Record<string, string>>({})
+const resources = ref<Record<string, string>>({})
+const message = ref('')
+const busy = ref(false)
+const retry = ref(false)
+const recoveryBlocked = ref(false)
+const pending = ref<ReleaseCommand | null>(null)
+const slot = computed(() => `cp6.work-order-release/${props.intake.workOrderId.toLowerCase()}/${props.intake.snapshotId.toLowerCase()}`)
+const identity = computed(() => ({ rootId: props.intake.workOrderId, snapshotId: props.intake.snapshotId,
+  snapshotDigest: props.intake.snapshotDigest }))
+const draftOccurrences = computed<ReleaseRoot['occurrences'] | undefined>(() => {
+  if (!context.value?.occurrences.length) return
+  const draft: ReleaseRoot['occurrences'] = []
+  for (const occurrence of context.value.occurrences) {
+    const qualityContextDigest = quality.value[occurrence.occurrenceId]
+    const resourceClaimId = occurrence.requiresResources ? resources.value[occurrence.occurrenceId] : null
+    if (!digestValue(qualityContextDigest) || resourceClaimId === undefined ||
+      (occurrence.requiresResources && !sameWorkOrderId(resourceClaimId, resourceClaimId))) return
+    draft.push({ occurrenceId: occurrence.occurrenceId, qualityContextDigest, resourceClaimId })
+  }
+  return draft
+})
+const complete = computed(() => draftOccurrences.value !== undefined)
+let serial = 0
+
+function reset() {
+  serial++
+  context.value = undefined
+  quality.value = {}
+  resources.value = {}
+  message.value = ''
+  busy.value = retry.value = false
+  recoveryBlocked.value = false
+  try { pending.value = readReleaseDraft(slot.value) }
+  catch { pending.value = null; recoveryBlocked.value = true; message.value = '原请求无法读取，请联系业务管理员。' }
+}
+
+function capture() {
+  const request = ++serial
+  const stamp = identityStamp()
+  const snapshot = identity.value
+  return () => request === serial && stamp === identityStamp() && authenticationCanRead() && canRead.value
+    && sameReleaseRoot(snapshot, identity.value)
+}
+
+async function load() {
+  if (!canRead.value || !authenticationCanRead()) return
+  const current = capture()
+  busy.value = true
+  try {
+    const result = await workOrderReleaseApi.context(identity.value.rootId, identity.value.snapshotId)
+    if (!current()) return
+    context.value = sameReleaseRoot(identity.value, result) ? result : undefined
+    if (!recoveryBlocked.value) message.value = context.value ? '' : '返回的下达范围与当前快照不一致。'
+  } catch {
+    if (current()) { context.value = undefined; message.value = '当前无法读取下达范围。' }
+  } finally { if (current()) busy.value = false }
+}
+
+function clear(command: ReleaseCommand) {
+  clearReleaseDraft(slot.value, command.operationId)
+  pending.value = null
+  retry.value = false
+}
+
+function discardRolledBack() {
+  if (!pending.value || busy.value || !retry.value || !canRelease.value || !authenticationCanRead()) return
+  clear(pending.value)
+  serial++
+  message.value = ''
+}
+
+async function submit() {
+  if (!canRelease.value || busy.value || recoveryBlocked.value || !authenticationCanRead()) return
+  const saved = pending.value
+  const draft = draftOccurrences.value
+  if (saved && !retry.value || !saved && !draft) return
+  const command: ReleaseCommand = saved ?? { operationId: crypto.randomUUID(), roots: [{ ...identity.value, occurrences: draft! }] }
+  if (!sameReleaseRoot(command.roots[0], identity.value)) return
+  try { saveReleaseDraft(slot.value, command) }
+  catch { message.value = '无法保存原下达请求。'; return }
+  pending.value = command
+  const current = capture()
+  busy.value = true
+  retry.value = false
+  try {
+    const result = await workOrderReleaseApi.release(command)
+    if (!current()) return
+    if (!matchesReleaseReceipt(command, result)) { message.value = '回执待核对，请继续查询原键。'; return }
+    clear(command)
+    await load()
+  } catch (error) {
+    if (!current()) return
+    const code = (error as { response?: { data?: { message?: string } } })?.response?.data?.message
+    if (code === 'TECHNICAL_RETRY') {
+      retry.value = true
+      message.value = '事务已回滚，可以按原请求重试。'
+    } else if (!saved && definitiveRejection(error) && code !== 'ORIGINAL_OPERATION_INPUT_CONFLICT') {
+      clear(command)
+      const key = `release.${code}`
+      message.value = t(code && te(key) ? key : 'release.rejected')
+    } else message.value = '下达结果待核实，请继续查询原键。'
+  } finally { if (current()) busy.value = false }
+}
+
+async function recover() {
+  const command = pending.value
+  if (!command || !canRead.value || !authenticationCanRead() || !sameReleaseRoot(command.roots[0], identity.value)) return
+  const current = capture()
+  busy.value = true
+  try {
+    const result = await workOrderReleaseApi.original(identity.value.rootId, command.operationId)
+    if (!current()) return
+    if (!matchesReleaseOriginal(command, identity.value.rootId, result)) {
+      message.value = '下达结果待核实，请继续查询原键。'; return
+    }
+    clear(command)
+    await load()
+  } catch { if (current()) message.value = '下达结果待核实，请继续查询原键。' }
+  finally { if (current()) busy.value = false }
+}
+
+watch([identity, canRead, canRelease], reset, { immediate: true })
+onMounted(() => {
+  window.addEventListener(AUTH_EVENT, reset)
+  window.addEventListener(engineeringAuthorityEvent, reset)
+})
+onBeforeUnmount(() => {
+  serial++
+  window.removeEventListener(AUTH_EVENT, reset)
+  window.removeEventListener(engineeringAuthorityEvent, reset)
+})
+</script>

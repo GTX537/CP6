@@ -174,7 +174,8 @@ public sealed class ExecutionIntentService(CP6Context db, OperationsOwnerV1 owne
                 SELECT cp6_mes_execution_v1.hold({fence.EnvironmentId},{db.CurrentTenantId},{key})
                 """, ct), ct);
 
-    private async Task<ExecutionIntentView> View(OperationsAccessV1 a, string key, Row? row, CancellationToken ct, bool consumer = false)
+    private async Task<ExecutionIntentView> View(OperationsAccessV1 a, string key, Row? row, CancellationToken ct,
+        bool consumer = false, bool committedOnly = false)
     {
         if (row == null) return new("NOT_OBSERVED", null, null, null, a.EngineeringQueryReadActions());
         if (row.EvidenceMode != runtime.EvidenceMode || row.Actor != a.ActorId && (!consumer || a.Authorities[0].Scope == 1))
@@ -185,7 +186,10 @@ public sealed class ExecutionIntentService(CP6Context db, OperationsOwnerV1 owne
         await AuthorizeSource(a, c, false, ct);
         var identity = new ExecutionIntentIdentity(key, row.Root, row.Digest);
         var original = new ExecutionIntentOriginal(identity, row.Actor, row.RegisteredAt, c, row.Input);
-        var created = await new MainOwnerOperationJournalV1(db).Read(CreationJournal, row.Root, ct);
+        var journal = new MainOwnerOperationJournalV1(db);
+        var created = committedOnly
+            ? await journal.ReadCommitted(CreationJournal, row.Root, ct)
+            : await journal.Read(CreationJournal, row.Root, ct);
         var exists = await db.WorkOrders.IgnoreQueryFilters().AsNoTracking()
             .AnyAsync(x => x.Id == row.Root && x.TenantId == db.CurrentTenantId, ct);
         if (created == null && !exists)
@@ -300,10 +304,11 @@ public sealed class ExecutionIntentService(CP6Context db, OperationsOwnerV1 owne
         ValidateKey(expected.ExecutionRequestKey);
     }
 
-    private async Task<ExecutionIntentView> ReadCurrent(OperationsAccessV1 a, ExecutionIntentIdentity expected, CancellationToken ct, bool consumer = false)
+    private async Task<ExecutionIntentView> ReadCurrent(OperationsAccessV1 a, ExecutionIntentIdentity expected, CancellationToken ct,
+        bool consumer = false, bool committedOnly = false)
     {
         var key = expected.ExecutionRequestKey;
-        var view = await View(a, key, await ReadRow(key, ct), ct, consumer);
+        var view = await View(a, key, await ReadRow(key, ct), ct, consumer, committedOnly);
         if (view.Original == null) throw Error("EXECUTION_INTENT_NOT_OBSERVED", 409);
         if (view.Original.Identity != expected) throw Error("EXECUTION_INTENT_CHANGED", 412);
         return view;
@@ -339,6 +344,21 @@ public sealed class ExecutionIntentService(CP6Context db, OperationsOwnerV1 owne
         if (view.State != "PENDING") throw Error("EXECUTION_INTENT_NOT_PENDING", 409);
         await AuthorizeSource(a, view.Original!.Request, true, ct);
         await owner.ValidateFinalAuthorityAsync(a, a.ActorId, ct);
+        return view.Original;
+    }
+
+    internal async Task<ExecutionIntentOriginal> HoldCreatedForAdmissionAsync(CP6Context transaction,
+        ScopeAuthorizationLeaseV1 lease, ExecutionIntentIdentity expected, CancellationToken ct)
+    {
+        var access = await Join(transaction, lease, expected, ct);
+        await Hold(expected.ExecutionRequestKey, ct);
+        // 沿用原列权限读取，按事务锁排除本轮自己登记或关闭的意图。
+        await ResourceGateStoreV1.RequireNoLocalWrites(db,
+            ["cp6_mes_execution_v1.intents", "cp6_mes_execution_v1.closures"], ct);
+        var view = await ReadCurrent(access, expected, ct, committedOnly: true);
+        if (view.State != "CREATED") throw Error("EXECUTION_INTENT_NOT_CREATED", 409);
+        await VerifyDispatch(view.Original!.Request, ct);
+        await owner.ValidateFinalAuthorityAsync(access, access.ActorId, ct);
         return view.Original;
     }
 }

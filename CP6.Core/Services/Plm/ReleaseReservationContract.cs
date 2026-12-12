@@ -27,12 +27,13 @@ public sealed class ReleaseReservationAdmission
     internal ReleaseReservationReceipt Original { get; }
     internal ExecutionIntentOriginal Intent { get; }
     internal ReleasePurposePolicy Policy { get; }
+    internal ReleaseUseScope Scope { get; }
     internal string[] ReadActions { get; }
     internal Action CheckWindow { get; }
     internal ReleaseReservationAdmission(ReleaseReservationReceipt original, ExecutionIntentOriginal intent,
-        ReleasePurposePolicy policy, string[] readActions, Action checkWindow,
+        ReleasePurposePolicy policy, ReleaseUseScope scope, string[] readActions, Action checkWindow,
         Func<CancellationToken, Task<ReleaseReservationReceipt>> confirm) =>
-        (Original, Intent, Policy, ReadActions, CheckWindow, this.confirm) = (original, intent, policy, readActions, checkWindow, confirm);
+        (Original, Intent, Policy, Scope, ReadActions, CheckWindow, this.confirm) = (original, intent, policy, scope, readActions, checkWindow, confirm);
 
     // 调用方在同一根事务的最终决定点复核时间窗口和全部读写授权。
     public Task<ReleaseReservationReceipt> ConfirmAsync(CancellationToken ct) => confirm(ct);

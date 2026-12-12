@@ -14,7 +14,7 @@ internal sealed partial class OperationsAccessV1
         return (authority.Resource, authority.Action) switch
         {
             (OperationsOwnerV1.Planning, "arrange" or "reschedule") => "SCHED",
-            (OperationsOwnerV1.Mes, "start") => "EXEC",
+            (OperationsOwnerV1.Mes, "start" or "release") => "EXEC",
             _ => throw new OrderPriceCorrectionException("RESOURCE_ADMISSION_OWNER_REQUIRED", 403)
         };
     }
