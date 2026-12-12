@@ -189,6 +189,15 @@
 
 ## 正例补证
 
-原 `final-new-positive-v2` 没有写出完成摘要或 TRX。停止后的隔离 PostgreSQL 仍留有同键重试提交的一份下达、三路下达通知、暂停原件与三路暂停通知，以及三个副本应用记录和第二代副本。故障注入后的提交已发生。旧验收缺的是测试终态证据。
+原 `final-new-positive-v2` 没有写出完成摘要或 TRX。停止后的隔离 PostgreSQL 证实，07:51:33 UTC 注入 `40001` 后，同键重试于 07:55:16 UTC 提交一份下达及三路通知，08:22:33 UTC 提交暂停及另三路通知，08:35:36 UTC 提交第二代副本。旧运行缺少完整的测试终态证据。
 
-在旧数据库中，受控文档仍是 `AVAILABLE`。中止时 PostgreSQL 报告取消的语句在更新 `cp6_platform_admin_guard_v1.root`。原末段撤回探针使用任意被持有事务阻塞的查询判定成功，在平台授权锁处即可满足条件，无法证明到达文档锁。REL 参加者为当前事务启用原生工程来源围栏，补证夹具以独立连接核对撤回触发器实际使用的 `cp6_engineering_baseline_v1.source_guard_document` 上的物理锁、等待者及持有者，随后调用原撤回入口。保留 `40001`、已提交后丢回包和原有业务断言，测试附阶段记录和有界等待。
+在旧数据库中，受控文档仍是 `AVAILABLE`。08:39:25 UTC 的 PostgreSQL 日志显示，取消的语句在等待更新 `cp6_platform_admin_guard_v1.root`，随后 PostgreSQL 快速关闭。原末段撤回探针使用任意被持有事务阻塞的查询判定成功，在平台授权锁处即可满足条件，无法证明到达文档锁。REL 参加者为当前事务启用原生工程来源围栏，补证夹具以独立连接核对撤回触发器实际使用的 `cp6_engineering_baseline_v1.source_guard_document` 上的物理锁、等待者及持有者，随后调用原撤回入口。保留 `40001`、已提交后丢回包和原有业务断言，测试附阶段记录和有界等待。
+
+续做证据目录为 `D:/CP6-test-artifacts/WP08-04/exec-resume-20261212T091222Z`。旧运行时间线见 `logs/v2-committed-timeline.log`，取消和关闭记录见 `logs/v2-injection-and-shutdown.masked.log`。续做使用 `df837e701d33ed924fc2bcacd594410937eaf865` 编译并预检两组。正例和其余五项分别从 55440 和 55444 启动隔离 PostgreSQL，两组均设了单测上限和任务级看门进程。
+
+| 续做组 | 结果与 TRX |
+| --- | --- |
+| WorkOrderRelease 配套探针 | 5/5 通过。覆盖原预约当前准入、保存点、撤权、缺质量义务、隔离前滚及权限。 `workorder-release-r2.trx` SHA-256 `3C8784F4AF889E84C7EE23B91D00E4D675B4380A9E89B1C32005374480843E4E`。 |
+| 完整下达正例 | 续做时限中止。10:45:39 UTC 进入故障注入阶段，未得到完整断言结果。 `positive-r2.trx` 为中止原件，执行计数为 0，SHA-256 `03969EF612C071458B7374EE6DE971015B053E477730CC5FFA399B42C8FA7C90`。 |
+
+限时监控先抓取 `logs/positive-r2-Stop-104545-40264.stack`，再停止本卡测试。已复核无本卡遗留 PostgreSQL 或 .NET 测试进程，也无席位端口监听。完整正例仍缺通过 TRX。恢复时保留原有故障注入和业务断言，在现有 DEV-1 分支单独为该用例预留充分运行时间，再核其原生回执及精确物理撤回锁。
