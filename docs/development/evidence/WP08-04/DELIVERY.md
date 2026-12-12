@@ -186,3 +186,9 @@
 | `snapshotDigest` | 两侧要求自有摘要，按规范摘要原文比较。 | 缺摘要的组件原键响应保留草稿。 |
 | `lifecycle`、恢复 `state` | 两者都要求自有字段，回执生命周期须为 `RELEASED`，恢复外层须为 `COMMITTED`。 | 恢复用例只接受匹配的已提交完整回执。 |
 | 恢复外层 `rootId`、`operationId`、`receipt` | 三者都要求自有字段，原根与原键按 UUID 值比较，内层回执逐项匹配。 | `workOrderReleaseRecovery.spec.ts` 验证外层字段缺失和仅从原型继承时均保留原请求。 |
+
+## 正例补证
+
+原 `final-new-positive-v2` 没有写出完成摘要或 TRX。停止后的隔离 PostgreSQL 仍留有同键重试提交的一份下达、三路下达通知、暂停原件与三路暂停通知，以及三个副本应用记录和第二代副本。故障注入后的提交已发生。旧验收缺的是测试终态证据。
+
+在旧数据库中，受控文档仍是 `AVAILABLE`。中止时 PostgreSQL 报告取消的语句在更新 `cp6_platform_admin_guard_v1.root`。原末段撤回探针使用任意被持有事务阻塞的查询判定成功，在平台授权锁处即可满足条件，无法证明到达文档锁。补证夹具以独立连接核对 `cp6_controlled_document_v1.availability` 上的物理锁、等待者及持有者，随后调用原撤回入口。保留 `40001`、已提交后丢回包和原有业务断言，测试附阶段记录和有界等待。

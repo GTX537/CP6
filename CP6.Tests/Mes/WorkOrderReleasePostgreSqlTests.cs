@@ -207,7 +207,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    [CurrentPermissionPostgresFact]
+    [CurrentPermissionPostgresFact(Timeout = 4_500_000)]
     public async Task Wp0804_release_recovers_committed_original_and_keeps_execution_separate()
     {
         var fault = new WorkOrderIntakeLostCommit();
@@ -299,12 +299,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Roots = [request.Roots[0] with { SnapshotId = Guid.NewGuid() }]
         }, default), 404));
 
+        await ReleaseCheckpoint("开始注入序列化冲突及提交回包丢失");
         retry.Armed = true;
         fault.Armed = true;
         Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", await Denied(() => release.ReleaseAsync(request, default), 503));
         retry.Armed = false;
         Assert.Equal(2, retry.Attempts);
         var recovered = await release.OriginalAsync(root.RootId, request.OperationId, default);
+        await ReleaseCheckpoint("同键恢复已读取提交原件");
         var decision = Assert.Single(recovered.Receipt!.Roots);
         Assert.Equal("RELEASED", decision.Lifecycle);
         Assert.Equal("REQUIRES_CURRENT_ADMISSION", decision.ExecutionAdmission);
@@ -355,26 +357,46 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }, default), 409));
         Assert.Equal(applied, await release.OriginalTechnicalCopyAsync(root.RootId, firstCopy.OperationId, default));
 
-        // 现场撤回写者必须等待下达使用的工程源锁，获胜后冻结原件继续存在。
+        await ReleaseCheckpoint("现场副本应用及封止已验证");
+        // 下达事务还持有平台授权锁。用撤回写入的可用性表锁验证工程围栏，
+        // 避免把正常命令先到达的平台授权锁误判为工程文档锁。
         var readyDocument = await Documents(h, fixture.Files).ReadAsync(occurrence.FrozenUse.Document.Id);
         await using var peerDb = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = h.Tenant });
         var peerDocuments = Documents(h with { Db = peerDb }, fixture.Files);
-        Task technicalWithdrawal;
-        await using (var transaction = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted))
+        using var withdrawalDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        var withdrawalToken = withdrawalDeadline.Token;
+        await using (var transaction = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, withdrawalToken))
         {
-            var lease = await ScopeFence(h).AcquireAsync();
+            var lease = await ScopeFence(h).AcquireAsync(withdrawalToken);
             var access = new OperationsAccessV1(h.Db, authority,
-                await authority.AuthorityAsync(OperationsOwnerV1.Mes, "release", default));
-            await workOrders.HoldReleasedIntakeWithinOwner(access, lease, original, snapshot, default);
-            technicalWithdrawal = peerDocuments.AvailabilityAsync(AvailabilityCommand(readyDocument, "WITHDRAW"));
+                await authority.AuthorityAsync(OperationsOwnerV1.Mes, "release", withdrawalToken));
+            await workOrders.HoldReleasedIntakeWithinOwner(access, lease, original, snapshot, withdrawalToken);
+            await using var peer = await peerDb.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, withdrawalToken);
+            var peerPid = await peerDb.Database.SqlQueryRaw<int>("SELECT pg_backend_pid() AS \"Value\"")
+                .SingleAsync(withdrawalToken);
+            var physicalWriter = peerDb.Database.ExecuteSqlRawAsync("""
+                LOCK TABLE cp6_controlled_document_v1.availability IN ROW EXCLUSIVE MODE
+                """, withdrawalToken);
             try
             {
-                await WaitForWorkOrderSourceBlock(h.Db, technicalWithdrawal);
-                await authority.ValidateFinalAuthorityAsync(access, h.User, default);
+                await OwnedTestTimeout.WaitForDatabaseAsync(t => h.Db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM pg_catalog.pg_locks
+                        WHERE pid={peerPid} AND relation='cp6_controlled_document_v1.availability'::regclass
+                          AND locktype='relation' AND mode='RowExclusiveLock' AND NOT granted
+                          AND pg_backend_pid()=ANY(pg_catalog.pg_blocking_pids({peerPid}))) AS "Value"
+                    """).SingleAsync(t), "撤回的工程文档源锁等待", physicalWriter);
+                await authority.ValidateFinalAuthorityAsync(access, h.User, withdrawalToken);
             }
-            finally { await transaction.CommitAsync(); }
+            finally
+            {
+                // 无论探针结果如何，先释放持有方，再收敛等待方和连接。
+                try { await transaction.CommitAsync(withdrawalToken); }
+                finally { await physicalWriter; }
+            }
+            await peer.CommitAsync(withdrawalToken);
         }
-        await technicalWithdrawal;
+        await peerDocuments.AvailabilityAsync(AvailabilityCommand(readyDocument, "WITHDRAW"), withdrawalToken);
+        await ReleaseCheckpoint("工程文档物理锁及撤回已验证");
         Assert.Equal("ENGINEERING_BASELINE_SOURCES_CHANGED", await Denied(
             () => release.ReleaseAsync(request with { OperationId = Guid.NewGuid() }, default), 412));
 
@@ -391,6 +413,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(absent, await IntakeHttpDenied(controller,
             () => controller.ReleaseResourceOriginal(root.RootId, root.SnapshotId, occurrence.Operation.OccurrenceId, release, default)));
         Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.TechnicalCopyOriginal(root.RootId, firstCopy.OperationId, release, default)));
+    }
+
+    private static Task ReleaseCheckpoint(string milestone)
+    {
+        var root = Environment.GetEnvironmentVariable(CurrentPermissionPostgresFactAttribute.RootVariable)!;
+        return File.AppendAllTextAsync(Path.Combine(root, "wp0804-release-checkpoints.log"),
+            $"{DateTimeOffset.UtcNow:O} {milestone}{Environment.NewLine}");
     }
 
     private async Task<(QualityPolicyOwnerV1 Owner, EngineeringSourceRefV1 Control)> RegisterWorkOrderQuality(Harness h,
