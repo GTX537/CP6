@@ -92,6 +92,7 @@
           <template #default="{ row }">
             <el-button v-permission="'mes-machine:edit'" link type="primary" size="small" @click="openEdit(row)">{{ t('編集') }}</el-button>
             <el-button v-if="row.id && allowed('query')" link type="primary" size="small" @click="openResourceMaster(row.id)">{{ t('资源资料') }}</el-button>
+            <el-button v-if="row.id && allowed('fact.read')" link type="primary" size="small" @click="openResourceFacts(row.id)">{{ t('运行与停机事实') }}</el-button>
             <el-button v-permission="'mes-machine:downtime'" link type="warning" size="small" @click="openDowntime(row)">{{ t('停止登録') }}</el-button>
             <el-button v-permission="'mes-machine:del'" link type="danger" size="small" @click="onDelete(row)">{{ t('削除') }}</el-button>
           </template>
@@ -99,6 +100,11 @@
       </el-table>
     </el-card>
 
+    <el-dialog v-model="resourceFactsVisible" :title="t('运行与停机事实')" width="min(1050px, 95vw)" @closed="resourceFactsId = null">
+      <ResourceFactPanel v-if="resourceFactsId && allowed('fact.read')" :key="resourceFactsId" :machine-id="resourceFactsId"
+        :can-register="allowed('fact.register')" :can-end="allowed('fact.register') && allowed('fact.end')"
+        :can-resolve="allowed('conflict.resolve')" :can-recover="allowed('command.read')" />
+    </el-dialog>
     <el-dialog v-model="resourceMasterVisible" :title="t('设备资源资料')" width="640px" @closed="resourceMasterId = null">
       <ResourceMasterPanel v-if="resourceMasterId" :key="resourceMasterId" :resource-id="resourceMasterId"
         :can-edit="allowed('edit')" @saved="search" />
@@ -255,6 +261,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check } from '@element-plus/icons-vue'
 import { machineApi } from '@/api/mes/mes'
 import ResourceMasterPanel from './ResourceMasterPanel.vue'
+import ResourceFactPanel from './ResourceFactPanel.vue'
 import { machineResponse, pendingMachineCreation, saveMachineCreation, resolveMachineCreation } from '@/auth/machineCreationRecovery'
 import type { MachineCreationScope, MachineCreationContext, MachineCreationOperation } from '@/types/mes/machineCreation'
 import {
@@ -270,6 +277,8 @@ const permissions = usePermissionStore()
 const rows = ref<MachineDto[]>([])
 const resourceMasterId = ref<string | null>(null)
 const resourceMasterVisible = ref(false)
+const resourceFactsId = ref<string | null>(null)
+const resourceFactsVisible = ref(false)
 
 const defaultQuery = (): MachineSearchQuery => ({
   machineCd: '', processCd: '', wgCd: '', statuses: [], activeOnly: true,
@@ -317,6 +326,7 @@ function clearProtected() {
   creationPending.value = null; creationError.value = ''; creationResult.value = null
   dialogVisible.value = false; dtDialogVisible.value = false
   resourceMasterVisible.value = false; resourceMasterId.value = null
+  resourceFactsVisible.value = false; resourceFactsId.value = null
   Object.assign(form, emptyForm()); Object.assign(dtForm, emptyDt())
 }
 function allowed(action: string) { return permissions.loaded && permissions.has(`mes-machine:${action}`) }
@@ -324,6 +334,11 @@ function openResourceMaster(id: string) {
   if (!allowed('query')) return
   resourceMasterId.value = id
   resourceMasterVisible.value = true
+}
+function openResourceFacts(id: string) {
+  if (!allowed('fact.read')) return
+  resourceFactsId.value = id
+  resourceFactsVisible.value = true
 }
 function forbidden(error: any, writeSettled = false) {
   if ([401, 403].includes(error?.response?.status)) {

@@ -17,6 +17,68 @@ public class MachineController : ControllerBase
     private readonly IMachineService _service;
     public MachineController(IMachineService service) => _service = service;
 
+    [HttpPost("/api/mes/res/v1/machines/{id:guid}/facts"), RequestSizeLimit(65536)]
+    public async Task<ActionResult<ResourceFactLookupV1>> ReceiveResourceFact(Guid id,
+        [FromHeader(Name = "X-Command-Id")] Guid commandId, ResourceFactObservationV1 input,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.ReceiveActualAsync(id, commandId, input, ct));
+
+    [HttpPost("/api/mes/res/v1/machines/{id:guid}/facts/search")]
+    public Task<ResourceFactTimelineV1> SearchResourceFacts(Guid id, [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => owner.ReadTimelineAsync(id, ct);
+
+    [HttpGet("/api/mes/res/v1/facts/{id:guid}")]
+    public Task<ResourceFactV1> ReadResourceFact(Guid id, [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => owner.ReadFactAsync(id, ct);
+
+    [HttpPost("/api/mes/res/v1/facts/{id:guid}/end"), RequestSizeLimit(65536)]
+    public async Task<ActionResult<ResourceFactLookupV1>> ReceiveResourceFactEnd(Guid id,
+        [FromHeader(Name = "X-Command-Id")] Guid commandId, ResourceFactEndV1 input,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.ReceiveEndAsync(id, commandId, input, ct));
+
+    [HttpPost("/api/mes/res/v1/facts/{id:guid}/content-corrections"), RequestSizeLimit(65536)]
+    public async Task<ActionResult<ResourceFactLookupV1>> ReceiveResourceFactContentCorrection(Guid id,
+        [FromHeader(Name = "X-Command-Id")] Guid commandId, ResourceFactCorrectContentV1 input,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.ReceiveContentCorrectionAsync(id, commandId, input, ct));
+
+    [HttpPost("/api/mes/res/v1/facts/{id:guid}/time-corrections"), RequestSizeLimit(65536)]
+    public async Task<ActionResult<ResourceFactLookupV1>> ReceiveResourceFactTimeCorrection(Guid id,
+        [FromHeader(Name = "X-Command-Id")] Guid commandId, ResourceFactCorrectTimeV1 input,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.ReceiveTimeCorrectionAsync(id, commandId, input, ct));
+
+    [HttpPost("/api/mes/res/v1/facts/{id:guid}/withdrawals"), RequestSizeLimit(65536)]
+    public async Task<ActionResult<ResourceFactLookupV1>> ReceiveResourceFactWithdrawal(Guid id,
+        [FromHeader(Name = "X-Command-Id")] Guid commandId, ResourceFactRevisionV1 input,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.ReceiveWithdrawalAsync(id, commandId, input, ct));
+
+    [HttpGet("/api/mes/res/v1/conflict-sets/{id:guid}")]
+    public Task<ResourceFactConflictV1> ReadResourceFactConflict(Guid id,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => owner.ReadConflictAsync(id, ct);
+
+    [HttpPost("/api/mes/res/v1/conflict-sets/{id:guid}/resolutions"), RequestSizeLimit(262144)]
+    public async Task<ActionResult<ResourceFactLookupV1>> ReceiveResourceFactResolution(Guid id,
+        [FromHeader(Name = "X-Command-Id")] Guid commandId, ResourceFactResolutionV1 input,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.ReceiveResolutionAsync(id, commandId, input, ct));
+
+    [HttpGet("/api/mes/res/v1/commands/{id:guid}")]
+    public Task<ResourceFactLookupV1> ReadResourceFactCommand(Guid id,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => owner.ReadCommandAsync(id, ct);
+
+    [HttpPost("/api/mes/res/v1/processing-intents/{id:guid}/retry")]
+    public async Task<ActionResult<ResourceFactLookupV1>> RetryResourceFactIntent(Guid id,
+        [FromServices] ResourceFactOwnerV1 owner, CancellationToken ct)
+        => FactResponse(await owner.RetryAsync(id, ct));
+
+    private ActionResult<ResourceFactLookupV1> FactResponse(ResourceFactLookupV1 value)
+        => value.CommandResult is null ? Accepted(value) : Ok(value);
+
     private string? CurrentUser => User?.Identity?.Name;
 
     [HttpGet("/api/mes/res/v1/machines/{id:guid}")]

@@ -41,7 +41,18 @@ public class MesPermissionAttributeTests
         ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-preflights"),
         ("PUT", "/api/mes/res/v1/resources/{kind}/{id:guid}/capabilities"),
         ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-approval-preflights"),
-        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-approvals")
+        ("POST", "/api/mes/res/v1/resources/{kind}/{id:guid}/capability-approvals"),
+        ("POST", "/api/mes/res/v1/machines/{id:guid}/facts"),
+        ("POST", "/api/mes/res/v1/machines/{id:guid}/facts/search"),
+        ("GET", "/api/mes/res/v1/facts/{id:guid}"),
+        ("POST", "/api/mes/res/v1/facts/{id:guid}/end"),
+        ("POST", "/api/mes/res/v1/facts/{id:guid}/content-corrections"),
+        ("POST", "/api/mes/res/v1/facts/{id:guid}/time-corrections"),
+        ("POST", "/api/mes/res/v1/facts/{id:guid}/withdrawals"),
+        ("GET", "/api/mes/res/v1/conflict-sets/{id:guid}"),
+        ("POST", "/api/mes/res/v1/conflict-sets/{id:guid}/resolutions"),
+        ("GET", "/api/mes/res/v1/commands/{id:guid}"),
+        ("POST", "/api/mes/res/v1/processing-intents/{id:guid}/retry")
     ];
 
     private static IEnumerable<Type> MesControllers =>

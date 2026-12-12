@@ -77880,7 +77880,47 @@
         ]
       },
       "implementation_evidence": [],
-      "delivery_evidence": null
+      "delivery_evidence": null,
+      "completion_audit": {
+        "result": "OPEN_GAPS",
+        "reviewed_at": "2026-12-12T02:28:19.984865+00:00",
+        "report": "docs/development/evidence/WP08-02/DELIVERY.md",
+        "coverage_cards": [
+          "WP08-01",
+          "WP08-02",
+          "WP08-16"
+        ],
+        "scope": "按 WP08-02 交付报告的已交付部分与剩余出口登记；仅为卡级候选证据核对，不代表原目标、全部原验收或远端采用已完成。完整验收及实际采用仍须由责任卡接续。",
+        "gaps": [
+          {
+            "owner_task_id": "WP08-07",
+            "gap": "用原运行和停机事实、授权及切点构造真实执行 Basis，串联工序报工原件及预算。"
+          },
+          {
+            "owner_task_id": "WP08-12",
+            "gap": "读取有效时段、候选争议、时间线与失效原件，验收知识切点、历史解释、准确分窗、争议交集、净运行并集及正式 OEE 发布。"
+          },
+          {
+            "owner_task_id": "WP13-14",
+            "gap": "以运行时来源和版本为输入，验收运营时间窗、分页、权限裁剪及 61 字段看板的完整 cut。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "验收真实来源适配和证据解析、跨域撤权、技术迟到、原意图封闭与恢复，以及应用历史和原结果披露。"
+          },
+          {
+            "owner_task_id": "WP14-09",
+            "gap": "验收真实旧写者兼容、旧数据摘要、前滚与回退演练及获准后的单写者切换。"
+          }
+        ],
+        "other_remaining_exits": [
+          {
+            "task_id": "WP14-05",
+            "gap": "真实制造追加料、报工、质量入库及领料链，逐 Owner 回读实际原键与决定。"
+          }
+        ],
+        "other_remaining_exits_reason": "检查器对 gaps 限制最多五项；独立记录第六条直接下游边，不改变其责任和验收。"
+      }
     },
     {
       "id": "MES-WO-01",
@@ -227012,19 +227052,109 @@
         "file:Main:CP6.Tests/MesPermissionAttributeTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP08.md",
       "card_anchor": "wp08-02",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-1",
+        "branch": "codex/wp08-02",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-12T00:11:51.690448+00:00",
+        "baseline_sha": "80db5a88e9640f0aaaeb47e695c328d8161a3012",
+        "entry_evidence": "docs/development/evidence/WP08-02/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP08-02/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "交付资源运行停机事实、冲突及时间线：Stage A 冻结证据、意图与原 Actor，Stage B 核对当前权、前驱和全资源后原子写入结果；真实来源、正式 OEE 与完整原验收由下游接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP08-02/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP08-02/exec-r1-20261212T0157Z/SELF-CHECK.md",
+          "sha256": "f79d98967bfef49fa6eb1faded52d5b9d55b33b31f318e6247848a8fbc239647",
+          "source_sha": "9ab7368fb7a555e6ddf539cd9d9413d89d6b83c1",
+          "source_tree": "996108ee7035e147a902bb8cfd72d0a020b6c8d7",
+          "command": "登记执行方首轮及 R1 定向验证与主线同指纹对照；本台账卡不重跑产品测试。",
+          "environment": "DEV-1，Windows、隔离 PostgreSQL 18；来源使用明确标记的隔离模拟。",
+          "observed_at": "2026-12-12T02:14:43.125175+00:00",
+          "scope": "首轮后端 233/236（新增事实 15/15），前端 32/32，vue-tsc 退出 0；两项历史失败两侧单跑同指纹，设备 23514 为两侧组合失败且隔离单跑均通过。R1 事实组 17/17、OperationsOwner 3/3、WP08-01 资源门 18/18；R1 两条回归先红后绿。",
+          "result": "PASS",
+          "qualification": "PASS 指经 R1 后的卡级候选；保留首轮 3 项失败和首轮总控 FAIL，不代表全部原用例通过。",
+          "initial_execution": {
+            "path": "D:/CP6-test-artifacts/WP08-02/exec-20261212T0010Z/RUN-INDEX.md",
+            "sha256": "c142f956fcb9df37a1253bb2ce8354f5a80e3dad0a82a33ced9c5e4d84aa6e0a",
+            "source_sha": "babf1ef12c326326c963ed7affea39b82418ad38",
+            "source_tree": "6364c62fc2ba6f818fb1b4603fd7663f87ed9e78"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP08-02/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP08-02/R1-COORD-REVIEW-20261212.md",
+          "sha256": "bdaacae9918605a92e502daab3d43fb8cf0eab931f493db5da07270274b01806",
+          "source_sha": "9ab7368fb7a555e6ddf539cd9d9413d89d6b83c1",
+          "source_tree": "996108ee7035e147a902bb8cfd72d0a020b6c8d7",
+          "command": "登记总控首轮独立复核与 R1 小返工差异复核；本台账卡不重跑产品测试。",
+          "environment": "总控独立复核及 DEV-1 R1 证据；Windows、隔离 PostgreSQL 18。",
+          "observed_at": "2026-12-12T02:17:12.776134+00:00",
+          "scope": "首轮 FAIL，BLOCKER-1 为旧重试分派先于新参数校验，另有 TC-123/126 的 NIT-1；R1 将校验前移并补两条红转绿回归，分写两条原验收及 WP14-08 出口。总控复核确认两项关闭，结论 PASS（经 R1）。",
+          "result": "PASS",
+          "review_conclusion": "PASS（经 R1）",
+          "first_review": {
+            "path": "D:/CP6-test-artifacts/WP08-02/coord-verify-20261212T012634Z/RECEIPT.md",
+            "sha256": "d0d066a0c8a9ba8a1de4bff55594c409c0745870256be892210d4bdab19c66ca",
+            "conclusion": "FAIL",
+            "blockers": 1,
+            "nit": "TC-123、TC-126 映射"
+          },
+          "qualification": "首轮 FAIL 按原回执保留；最终 PASS 依据总控 R1 复核，并非将首轮失败改写为通过。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP08-02/DELIVERY.md",
+        "source_sha": "9ab7368fb7a555e6ddf539cd9d9413d89d6b83c1",
+        "remote_main_sha": "80db5a88e9640f0aaaeb47e695c328d8161a3012",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1417",
+        "remote_main_status": "PENDING_MERGE",
+        "scope": "WP08-02 卡级候选交付。remote_main_sha 为开工核实的实际远端主线，该主线尚未包含 source_sha；PR #1417 仍为草稿，产品与本台账须经总控复核、用户批准并合入后再核实远端采用。MES-RES-01 和各项剩余原验收继续按责任卡接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP08-02/DELIVERY.md",
+        "started_at": "2026-12-12T00:09:38.202161+00:00",
+        "official_started_at": "2026-12-12T00:11:51.690448+00:00",
+        "technical_verified_at": "2026-12-12T02:14:43.125175+00:00",
+        "verified_at": "2026-12-12T02:17:12.776134+00:00",
+        "verification_time_evidence": "技术验证和总控复核时间取对应证据文件末次写入时间；有效执行时间按两次派发 launch.ps1 至 run.done 原件累计。",
+        "effective_seconds": 5671.148,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP08-01"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP08-02/ledger-20261212/dependencies.log",
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP08-02/DELIVERY.md#pr-与总控复核",
+          "scope": "按 D:/CP6-test-artifacts/WP08-02/dispatch-20261212 与 r1-dispatch-20261212 各自的 launch.ps1 及 run.done 末次写入时间，分别计 4484.514 秒和 1186.634 秒，累计 5671.148 秒；独立复核与本台账工作不计。L 卡预算 28800 秒、强制拆卡点 43200 秒，未超预算。"
+        }
+      }
     },
     {
       "id": "WP08-03",
@@ -321660,7 +321790,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1257106.498,
+      "effective_seconds": 1262777.646,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -321800,7 +321930,8 @@
         "WP07-16",
         "WP09-03",
         "WP11-68",
-        "WP10-53"
+        "WP10-53",
+        "WP08-02"
       ],
       "closed_targets": [
         "OA-DEF-01",
