@@ -5,7 +5,7 @@
 ## 任务与权限
 
 - 只读先核对 `origin` 和远端目标。Main、CRM、Platform 用 `main`，Handoff 以[登记目标](docs/development/worktrees/registry.json)为准。用 `git show`、`git diff` 读已核实的远端提交，保留主目录和他人文件。
-- Claude 总控仅通过 Codex CLI 派发，桌面端不执行同一卡。开工写明卡号、[任务定义](docs/development/task-definitions.json)的 `scope`、`acceptance` 和原 AC 剩余出口。直接前置及其拆分余卡全部 DONE 才开工。
+- Claude 总控仅通过 Codex CLI 派发，Codex 只在这些会话中执行，桌面端不执行同一卡。开工写明卡号、[任务定义](docs/development/task-definitions.json)的 `scope`、`acceptance` 和原 AC 剩余出口。直接前置及其拆分余卡全部 DONE 才开工。
 - [唯一台账](docs/development/roadmap.json)的 `dispatch_policy.card_execution_policy.mode` 为 `DUAL_LANE_SERIAL`。Main 用 DEV-1，CRM 用 DEV-2，每线一次一卡，互斥资源不重叠。无可开工卡时，总控可 `bind` 借位给另一线解锁并记日志。[双线决定](docs/development/decisions/DECISION-20261126-two-lanes.md)规定调度方式，PR 权限见下文。[旧多对话流程](docs/development/09-parallel-development.md)须用户重新授权。
 - 四仓跨主机合计最多 2 个开发席位和 1 个集成席位，含文档、总控及 Handoff。满额排队，超额事先说明必要性、期限与回收条件并获用户批准。只开登记的 Local 项目，关闭自动建树。写入前由宿主总控按[工作区政策](docs/development/worktrees/POLICY.md)和[登记说明](docs/development/worktrees/REGISTRY.md)执行 `status`、`start`，续接 `resume`，跨仓先 `bind`。Windows 用 `tools/worktrees/manage.ps1`，Linux 实机须独立授权与验收，经批准的宿主用 `tools/worktrees/manage.sh`。
 
@@ -22,5 +22,5 @@
 
 - 界面、错误、操作说明及新增或修改的开发文档和注释用简体中文。其他语言按本地化维护。技术标识符、协议字段、错误码、外部合同、业务键及历史证据保留原值或兼容语义。
 - 新增开发、设计和本地验收仅用 [PostgreSQL](docs/development/08-postgresql-baseline.md)。按其事务、锁、索引和精确类型实现。优先评估租户 schema，保留 TenantId、可信映射、连接池上下文与跨租户权限。全库单租户单 schema、存量迁移、环境切换各需独立决策。跨 Owner 事务准入查[隔离约定](docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md)。
-- 信任已验证的内部契约，在负责维护不变量的入口尽早报错。只捕获可处理的异常，未知提交按原协议恢复。保留授权、租户隔离、Owner、金额和数量精度、并发、原子性与最终决定点复核。
+- 信任已在边界验证的内部契约，在负责维护不变量的入口尽早报告明确错误。只捕获可处理的异常，未知提交按原协议恢复。保留授权、租户隔离、Owner、金额和数量精度、并发、原子性与最终决定点复核。
 - 处理 CI、制品、环境或部署前读 [DevOps](docs/devops/README.md) 和 [WMS R2](docs/client/r2/README.md)。GitHub R2 与 GHCR 是唯一生产候选与部署权威。镜像只构建一次，同一 digest 推广。Azure 制品桥、DEV 学习和只读 Shadow 按[发布权威决策](docs/devops/adr/ADR-DEVOPS-001-RELEASE-AUTHORITY-AND-REGISTRY.md)执行。签名、扫描、SQL/E2E、审批、前向迁移和运行身份核对按 R2。发包、部署和真实库迁移逐次取得用户明确批准。
