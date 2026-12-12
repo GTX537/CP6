@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using CP6.Core.Services.ErpIntegration;
+using CP6.Core.Services.Fin;
 using static CP6.Core.Services.Erp.EstimateDraftRulesV2;
 using static CP6.Core.Services.Erp.EstimateSheetPriceValuesV2;
 
@@ -100,8 +101,16 @@ internal static class EstimateCalculationMathV2
         var rateValue = rate.Kind == "RATE_ASSUMPTION" ? "value" : "amount";
         var amount = EstUnits(rate.Value.GetProperty(rateValue).GetString(), isRate: true);
         var zeroReason = rate.Value.TryGetProperty("zeroReason", out var reason) ? reason.GetString() : null;
-        if (amount.IsZero && !SheetPriceProfileCatalogV1.Code(zeroReason, 1000))
-            throw Invalid("EST_ZERO_REASON_INVALID");
+        if (amount.IsZero)
+        {
+            if (rate is { Kind: "RATE", Source.Owner: ManufacturingRateOwnerV1.EstimateRateOwner })
+            {
+                if (!HasFinZeroRateApproval(rate.Value)) throw Invalid("EST_ZERO_REASON_INVALID");
+                zeroReason = "Fin 已批准零费率";
+            }
+            else if (!SheetPriceProfileCatalogV1.Code(zeroReason, 1000))
+                throw Invalid("EST_ZERO_REASON_INVALID");
+        }
         var measure = Unit(input, line.MeasureUnit);
         if (line.Mode == "DIMENSIONAL")
         {
@@ -143,6 +152,19 @@ internal static class EstimateCalculationMathV2
         else if (material?.Position?.Kind == "OWNER_OCCURRENCE")
             throw Invalid("EST_USAGE_SELECTOR_STALE");
         return new(line, measure, material, coverage, usage, amount, BigInteger.Zero, zeroReason, occurrence);
+    }
+
+    private static bool HasFinZeroRateApproval(JsonElement value)
+    {
+        if (!value.TryGetProperty("zeroRateApproval", out var evidence) || evidence.ValueKind != JsonValueKind.Object)
+            return false;
+        var approval = evidence.Deserialize<ManufacturingRateOwnerV1.EstimateZeroRateApproval>(CommercialCanonicalV1.Json);
+        return approval is not null &&
+            Valid(approval.Policy, ManufacturingRateOwnerV1.ZeroRatePolicyPurpose) &&
+            Valid(approval.Basis, ManufacturingRateOwnerV1.ZeroRateBasisPurpose);
+
+        static bool Valid(EstimatePriceSourceRefV2? reference, string purpose) => Reference(reference) &&
+            reference!.Owner == ManufacturingRateOwnerV1.EstimateRateOwner && reference.Purpose == purpose;
     }
 
     private static (string? Suggested, string? Proposed, string? Amount, string? Markup, string? Margin) Price(
