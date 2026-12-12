@@ -31,7 +31,10 @@ public sealed partial class EngineeringSourceCheckService(CP6Context db, Operati
         ConfigurationRuleSnapshotV1? policy, Observation observed) =>
         new(revision, policy, observed, root.EngineeringAuthorityWatermark(),
             root.Authorities.Where(a => a.Action == "query").Select(a => a.Resource).Distinct().ToArray());
-    private async Task<Evaluation> Evaluate(OperationsAccessV1 root, EngineeringSourceCheckCommandV1 command, CancellationToken ct)
+    private Task<Evaluation> Evaluate(OperationsAccessV1 root, EngineeringSourceCheckCommandV1 command, CancellationToken ct)
+        => root.ReadEngineeringSources((access, token) => EvaluateSources(access, command, token), ct);
+
+    private async Task<Evaluation> EvaluateSources(OperationsAccessV1 root, EngineeringSourceCheckCommandV1 command, CancellationToken ct)
     {
         if (!Owns(db)) throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
         await root.RequireEngineeringRevision(command.Revision.Id, ct); root.AtCommit(t => root.RequireEngineeringRevision(command.Revision.Id, t));

@@ -9,7 +9,7 @@ public sealed partial class IterationReviewOwnerV1
     private async Task ValidateParticipant(OperationsAccessV1 access,Guid actor,CancellationToken ct)
     {
         await access.ValidateFinalAsync(ct);
-        foreach(var initial in access.Authorities)
+        foreach(var initial in access.FinalAuthorities)
         {
             var final=await Authority.IterationReviewAuthorityAsync(initial.Resource,initial.Action,actor,ct);
             if(final.Source.SourcePermissionVersion!=initial.Source.SourcePermissionVersion || final.OrganizationVersion!=initial.OrganizationVersion)
