@@ -110,3 +110,19 @@ R1 证据根为 `D:/CP6-test-artifacts/WP08-02/exec-r1-20261212T0157Z/`。Postgr
 候选构建成功，三个定向组各执行一次，合计 38／38。原始 TRX、清单预检及完成标志分别位于证据根的 `trx/`、`logs/*-List.done.json`、`logs/r1-Green.done.json`。R1 自查位于同一证据根的 `SELF-CHECK.md`，原卡自查的探针差异与验证来源仍见仓内自查表。
 
 R1 构建输出和四组隔离 PostgreSQL 数据目录已回收，DEV-1 端口监听为零。DEV-1 继续登记 WP08-02，供总控复核。清理记录见 `logs/cleanup.done.json`。
+
+## PR 与总控复核
+
+- 产品候选与本台账拟纳入 [Draft PR #1417](https://github.com/GTX537/CP6/pull/1417)；当前远端主线尚未采用本候选。
+- 首轮独立复核结论为 **FAIL**，原回执为 `D:/CP6-test-artifacts/WP08-02/coord-verify-20261212T012634Z/RECEIPT.md`，该结论保留。BLOCKER-1 为旧重试在新增参数校验前递归；R1 前移校验并补充两条红转绿回归，总控确认关闭。NIT-1 对 TC-123、TC-126 分写原场景、本轮证据及 WP14-08 剩余出口，总控确认关闭。
+- 总控 R1 小返工复核：`D:/CP6-test-artifacts/WP08-02/R1-COORD-REVIEW-20261212.md`，最终结论 **PASS（经 R1）**。首轮独立复核后端 167/169、前端 10/10；两项历史失败与主线同指纹，设备迁移两侧隔离单跑均通过。
+
+| 复核证据 | 通过／总数 | TRX SHA-256 |
+| --- | ---: | --- |
+| 首轮独立复核事实组 | 15／15 | `F8586B7CDBCAB5CF5E3489450D252D58B086DF246D4D33FDBB612F4020FF20AD` |
+| 首轮独立复核 OperationsOwner 组 | 3／3 | `64C7231E7D2D038BD2A5F5A6FAD8E977317BF414F82B5410492DE7FC22A5FCA4` |
+| R1 事实组 | 17／17 | `1ABDB314BE768BB182E1F9ED8DA9564E4CAEE43D1992BA2EAB32EA266AF7899E` |
+| R1 OperationsOwner 组 | 3／3 | `CA4FAE2ECA9E4144C93587569D99B065F760A84F83FA361E3204AD44FB8E203B` |
+| R1 WP08-01 资源门 | 18／18 | `2CBDC439A9117C55B01CBBD22E4A1E7F2E2FA9310FFA8227C0D8E170C0ADBE37` |
+
+R1 的红态和绿态 TRX 位于 `D:/CP6-test-artifacts/WP08-02/exec-r1-20261212T0157Z/trx/`；首轮独立复核 TRX 位于其回执同目录的 `trx/`。两轮组数不相加作为独立用例总数。
