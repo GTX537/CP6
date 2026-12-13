@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP04-13 Main商业交接受理与原键完整目录](../development/evidence/WP04-13/DELIVERY.md)（DONE），核对时间 `2026-12-13T02:18:13.963045+00:00`。
+- [WP03-23 商机商业交接与补件同事务](https://github.com/GTX537/CP6.CRM/blob/a326e54ec566eadc8ff2a832f3c5c5dd30990126/docs/development/evidence/WP03-23/DELIVERY.md)（DONE），核对时间 `2026-12-13T05:22:03.4703411+00:00`。
 
 ### 已关闭目标
 
