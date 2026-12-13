@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP03-23 商机商业交接与补件同事务](https://github.com/GTX537/CP6.CRM/blob/a326e54ec566eadc8ff2a832f3c5c5dd30990126/docs/development/evidence/WP03-23/DELIVERY.md)（DONE），核对时间 `2026-12-13T05:22:03.4703411+00:00`。
 - [WP04-13 Main商业交接受理与原键完整目录](../development/evidence/WP04-13/DELIVERY.md)（DONE），核对时间 `2026-12-13T02:18:13.963045+00:00`。
 - [WP04-08 估算CALC2精确计算与完整来源保护](../development/evidence/WP04-08/DELIVERY.md)（DONE），核对时间 `2026-12-12T04:53:14.372744+00:00`。
 - [WP08-02 资源运行停机事实、冲突与时间线](../development/evidence/WP08-02/DELIVERY.md)（DONE），核对时间 `2026-12-12T02:17:12.776134+00:00`。
