@@ -1,0 +1,18 @@
+{
+  "execution": {
+    "tenantId": "b0000000-0000-4000-8000-000000000001",
+    "consumerAuthority": "MAIN_INTAKE",
+    "operationKind": "intake.decide",
+    "operationId": "f1000000-0000-4000-8000-000000000002",
+    "executionFingerprint": "5dbfdd13569dc84a00496a6ec96f5372c5e64e8e50af6da0de3697433c9f2ede",
+    "executionGeneration": "1",
+    "participantSetDigest": "7c59d0faa58ff3e26c44fc38d06b92494f9f16ffcb700f48973bb04d440e5997"
+  },
+  "reasonCode": "SOURCE_REVOKE_REQUESTED",
+  "sourceDecision": {
+    "authority": "CRM_HO",
+    "key": "fixture-withdraw-business-use",
+    "version": "1",
+    "proofRef": "fixture-proof-fixture-withdraw-business-use"
+  }
+}

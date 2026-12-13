@@ -1,0 +1,11 @@
+{
+  "legalEntityKeys": [],
+  "states": [
+    "RECEIVED",
+    "WAITING"
+  ],
+  "receivedFrom": null,
+  "receivedTo": null,
+  "pageSize": 30,
+  "cursor": null
+}

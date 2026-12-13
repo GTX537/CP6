@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP04-08 估算CALC2精确计算与完整来源保护](../development/evidence/WP04-08/DELIVERY.md)（DONE），核对时间 `2026-12-12T04:53:14.372744+00:00`。
+- [WP04-13 Main商业交接受理与原键完整目录](../development/evidence/WP04-13/DELIVERY.md)（DONE），核对时间 `2026-12-13T02:18:13.963045+00:00`。
 
 ### 已关闭目标
 

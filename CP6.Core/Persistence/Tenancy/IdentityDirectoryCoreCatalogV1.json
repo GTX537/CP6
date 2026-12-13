@@ -3584,6 +3584,7 @@
     "20261210134000_PurchaseInspectionOwnerV1",
     "20261212002000_ResourceFactV1",
     "20261212015000_EstimateCalculationV2",
-    "20261212024500_MesWorkOrderReleaseV1"
+    "20261212024500_MesWorkOrderReleaseV1",
+    "20261212224700_CommercialIntakeAuthorityV1"
   ]
 }
