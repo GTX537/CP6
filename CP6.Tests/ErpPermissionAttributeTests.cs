@@ -80,13 +80,71 @@ public class ErpPermissionAttributeTests
         Assert.Contains(typeof(OrderTraceController), ErpControllers);
     }
 
+    private static readonly Dictionary<string, string> CommercialServicePosts = new()
+    {
+        [nameof(CommercialIntakeController.Receive)] = "/internal/main/v1/commercial-intakes/receive",
+        [nameof(CommercialIntakeController.Originals)] = "/internal/main/v1/crm-handoff-originals/query",
+        [nameof(CommercialIntakeController.Cut)] = "/internal/main/v1/crm-handoff-originals/cuts",
+        [nameof(CommercialIntakeController.Page)] = "/internal/main/v1/crm-handoff-originals/cut-pages",
+        [nameof(CommercialIntakeController.Recheck)] = "/internal/main/v1/crm-handoff-originals/cut-rechecks",
+    };
+
+    private static readonly Dictionary<string, string> CommercialOperatorPosts = new()
+    {
+        [nameof(CommercialIntakeController.Query)] = "/api/main/v1/commercial-intakes/query",
+        [nameof(CommercialIntakeController.Detail)] = "/api/main/v1/commercial-intakes/detail",
+        [nameof(CommercialIntakeController.Prepare)] = "/api/main/v1/commercial-intakes/context",
+        [nameof(CommercialIntakeController.Decide)] = "/api/main/v1/commercial-intakes/decisions",
+    };
+
+    private static HashSet<MethodInfo> CheckedOwnerMethods()
+    {
+        // 操作员使用登录会话，Owner 在事务内复核当前查询、决定和结果权限。
+        var owners = OwnerPermissionRoutes.CheckedMethods(ErpControllers,
+            [.. OwnerPermissionRoutes.Erp, .. CommercialOperatorPosts.Values.Select(path => ("POST", path))]);
+
+        // 内部入口由 ServiceAsync 独立认证，Owner 再核服务登记和租户，不能放宽通用登录检查。
+        var controller = typeof(CommercialIntakeController);
+        Assert.Empty(controller.GetCustomAttributes<RequirePermissionAttribute>());
+        var endpoints = HttpEndpoints(ErpControllers.ToArray());
+        foreach (var (name, path) in CommercialServicePosts)
+        {
+            var endpoint = Assert.Single(endpoints, e => e.Identity == ("POST", path));
+            Assert.Equal(controller.GetMethod(name), endpoint.Method);
+            Assert.Single(endpoints, e => e.Method == endpoint.Method);
+            Assert.True(endpoint.RequiresAuthorization && endpoint.AllowsAnonymous && !endpoint.InApiExplorer, path);
+            Assert.Empty(endpoint.Method.GetCustomAttributes<RequirePermissionAttribute>());
+            Assert.True(owners.Add(endpoint.Method), path);
+        }
+        return owners;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CommercialIntake_posts_keep_exact_routes_and_identity_sources(bool service)
+    {
+        var posts = service ? CommercialServicePosts : CommercialOperatorPosts;
+        var endpoints = HttpEndpoints(typeof(CommercialIntakeController));
+        var owners = CheckedOwnerMethods();
+        Assert.All(posts, post =>
+        {
+            var endpoint = Assert.Single(endpoints, e => e.Method.Name == post.Key);
+            Assert.Equal(("POST", post.Value), endpoint.Identity);
+            Assert.True(endpoint.RequiresAuthorization);
+            Assert.Equal(service, endpoint.AllowsAnonymous);
+            Assert.False(endpoint.InApiExplorer);
+            Assert.Contains(endpoint.Method, owners);
+        });
+    }
+
     [Fact]
     public void EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption()
     {
         var offenders = new List<string>();
         var taggedCount = 0;
         var readOnly = OwnerPermissionRoutes.CheckedMethods(ErpControllers, ReadOnlyPostExemptions);
-        var owners = OwnerPermissionRoutes.CheckedMethods(ErpControllers, OwnerPermissionRoutes.Erp);
+        var owners = CheckedOwnerMethods();
 
         foreach (var c in ErpControllers)
         foreach (var m in ActionMethods(c).Where(IsMutating))
