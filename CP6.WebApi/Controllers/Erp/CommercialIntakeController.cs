@@ -254,8 +254,9 @@ public sealed class CommercialIntakeController(ITenantContext tenant) : Controll
                 "CONTRACT_BODY_SIZE" => Error(413, ex.Code),
                 "CONTRACT_INVALID" => Error(400, ex.Code),
                 "DOMAIN_TYPE_MISMATCH" or "COMMAND_INVALID" => Error(422, ex.Code, path: "$"),
-                "STALE" or "ORIGINAL_REQUEST_CHANGED" => Error(412, ex.Code, action: "REFRESH_CONTEXT"),
-                "CURSOR_STALE" or "PREDECESSOR_CONFLICT" or "SOURCE_TIME_INVALID" => Error(409, ex.Code, action: "REFRESH_CONTEXT"),
+                "STALE" => Error(412, ex.Code, action: "REFRESH_CONTEXT"),
+                "ORIGINAL_REQUEST_CHANGED" or "CURSOR_STALE" or "PREDECESSOR_CONFLICT" or "SOURCE_TIME_INVALID"
+                    => Error(409, ex.Code, action: "REFRESH_CONTEXT"),
                 "EXECUTION_ABORTED" => Error(409, ex.Code, "NOT_APPLIED_FINAL", "REFRESH_CONTEXT"),
                 "ADMISSION_DEADLINE_EXCEEDED" => Unavailable(false, "OUTCOME_UNKNOWN"),
                 "ORIGINAL_UNPROVEN" or "GRANT_UNPROVEN" or "PARTICIPANTS_INCOMPLETE" or "EXECUTION_UNPROVEN" => Unavailable(false, ex.Code),

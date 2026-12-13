@@ -102,7 +102,9 @@ public sealed partial class CommercialIntakeService
             SELECT bool_or(state<>'DEAD') FROM erp_integration.ic_inbox_v1 WHERE tenant_id=@t AND h=@h AND v=@v AND legal=@legal
             AND intent_digest=@digest AND state IN ('RECEIVED','WAITING_PREDECESSOR','DEAD')
             """, ("t", t), ("h", h), ("v", v), ("legal", query.LegalEntityKey), ("digest", key.IntentDigest));
-        var knowledge = !access.Scope.DirectoryComplete ? "UNPROVEN" : items.Count > 0 ? "FOUND" :
+        // 主原件的前驱冲突或人工复核不能被尚在退避的别名改报为处理中。
+        var knowledge = !access.Scope.DirectoryComplete || row?.State == "CONFLICT" ||
+            row?.SafeCode == "PREDECESSOR_REVIEW_REQUIRED" ? "UNPROVEN" : items.Count > 0 ? "FOUND" :
             (await pending.ExecuteScalarAsync(ct)) switch
             {
                 true => "IN_PROGRESS",

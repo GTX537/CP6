@@ -305,6 +305,215 @@ public sealed partial class CommercialIntakePostgreSqlTests
         finally { await host.StopAsync(); }
     }
 
+    private static async Task<IcCandidatePageV1> Candidates(HttpClient client, IcCandidateQueryV1 query)
+    {
+        var bytes = await IntakeTestHost.Post(client, IntakeUrl + "query", Data(query));
+        using var doc = JsonDocument.Parse(bytes);
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+            Assert.Equal(["canReadDetail", "locator", "receivedAt", "requestBodyHash", "safeCode", "slotVersion", "state"],
+                item.EnumerateObject().Select(x => x.Name).Order(StringComparer.Ordinal).ToArray());
+        return JsonSerializer.Deserialize<IcCandidatePageV1>(bytes, CommercialCanonicalV1.Json)!;
+    }
+
+    private static async Task<IcContextQueryV1> ReadBlocked(HttpClient client, IcCandidateItemV1 item, string code)
+    {
+        Assert.True(item.CanReadDetail);
+        Assert.Equal(code, item.SafeCode);
+        var key = item.Locator;
+        var input = new IcDetailQueryV1(key.HandoffId, key.RequestVersion, item.RequestBodyHash);
+        var detail = JsonSerializer.Deserialize<IcRequestDetailV1>(await IntakeTestHost.Post(client,
+            IntakeUrl + "detail", Data(input)), CommercialCanonicalV1.Json)!;
+        Assert.Equal(item.State, detail.RequestState);
+        Assert.Equal(key, detail.Locator);
+        Assert.Equal(item.ReceivedAt, detail.ReceivedAt);
+        Assert.Equal(item.RequestBodyHash, detail.Reference.RequestBodyHash);
+        Assert.Equal(["VIEW_HISTORY"], detail.AvailableActions);
+        Assert.Contains(code, detail.BlockingCodes);
+        var prepare = new IcContextQueryV1(key.HandoffId, key.RequestVersion, detail.Reference);
+        CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "context", Data(prepare),
+            HttpStatusCode.PreconditionFailed), 412, "STALE", action: "REFRESH_CONTEXT");
+        return prepare;
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_candidates_bound_waiter_is_unique_read_only_and_old_reference_expires_on_promotion()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        var second = FixtureOriginal("handoff-supplement");
+        f.Db.Clock.Utc = Start.AddMinutes(3);
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            await IntakeTestHost.Post(client, ReceiveUrl, second.OriginalBytes(), HttpStatusCode.Accepted);
+            var filter = Pending with { States = ["WAITING"] };
+            var waiting = Assert.Single((await Candidates(client, filter)).Items);
+            Assert.Equal("WAITING", waiting.State);
+            Assert.Equal(second.BodyHash, waiting.RequestBodyHash);
+            Assert.Equal("1", waiting.SlotVersion);
+            var old = await ReadBlocked(client, waiting, "WAITING_PREDECESSOR");
+            var alias = System.Text.Json.Nodes.JsonNode.Parse(second.OriginalBytes())!;
+            alias["eventId"] = Guid.NewGuid();
+            await IntakeTestHost.Post(client, ReceiveUrl, Data(alias), HttpStatusCode.Accepted);
+            alias["eventId"] = Guid.NewGuid();
+            alias["supersession"]!["priorMainReceiptId"] = "OTHER";
+            await IntakeTestHost.Post(client, ReceiveUrl, Data(alias), HttpStatusCode.Conflict);
+            Assert.Equal(waiting, Assert.Single((await Candidates(client, filter)).Items));
+            Assert.Empty((await Candidates(client, filter with { States = ["CONFLICT"] })).Items);
+            Assert.Empty((await Candidates(client, filter with { ReceivedTo = waiting.ReceivedAt.AddSeconds(-1) })).Items);
+            Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+            f.Source.Legal = ["MAIN-CN-02"];
+            Assert.Empty((await Candidates(client, Pending with { States = [] })).Items);
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "detail",
+                Data(new IcDetailQueryV1(old.HandoffId, "2", second.BodyHash)), HttpStatusCode.NotFound),
+                404, "REQUEST_NOT_AVAILABLE");
+            f.Source.Legal = ["MAIN-CN-01"];
+            // 按原证据时间恢复前驱，后继在下一次到期领取时提升。
+            f.Db.Clock.Utc = Start;
+            await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), first.EditEtag, Decision(first, true));
+            f.Db.Clock.Utc = waiting.ReceivedAt.AddSeconds(1);
+            Assert.Equal("RECEIVED", await f.Owner.ResumeWaitingAsync(f.Caller, Guid.Parse(second.Coordinates.EventId)));
+            Assert.Empty((await Candidates(client, filter)).Items);
+            var current = Assert.Single((await Candidates(client, Pending)).Items);
+            Assert.Equal("RECEIVED", current.State);
+            Assert.Equal(waiting.RequestBodyHash, current.RequestBodyHash);
+            Assert.Equal(waiting.ReceivedAt, current.ReceivedAt);
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "context", Data(old), HttpStatusCode.PreconditionFailed),
+                412, "STALE", action: "REFRESH_CONTEXT");
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_candidates_waiting_and_predecessor_conflict_share_one_stable_position_across_pages()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        for (var i = 0; i < 29; i++)
+            await f.Owner.ReceiveAsync(f.Caller, Variant("MAIN-CN-01", h: Guid.NewGuid()));
+        f.Db.Clock.Utc = Start.AddMinutes(3);
+        var later = System.Text.Json.Nodes.JsonNode.Parse(FixtureBytes("handoff-supplement"))!;
+        later["supersession"]!["priorMainReceiptId"] = "WRONG";
+        var bytes = Data(later);
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            await IntakeTestHost.Post(client, ReceiveUrl, bytes, HttpStatusCode.Accepted);
+            var all = Pending with { States = [] };
+            var firstPage = await Candidates(client, all);
+            var next = all with { Cursor = Assert.IsType<string>(firstPage.NextCursor) };
+            var last = await Candidates(client, next);
+            Assert.Null(last.NextCursor);
+            Assert.Single(last.Items);
+            var combined = firstPage.Items.Concat(last.Items).ToArray();
+            Assert.Equal(31, combined.Select(i => i.Locator).Distinct().Count());
+            Assert.Equal("WAITING", combined.First().State);
+            Assert.Equal(combined.Skip(1).OrderBy(i => i.Locator.HandoffId).ToArray(), combined.Skip(1).ToArray());
+            f.Db.Clock.Utc = Start;
+            await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), first.EditEtag, Decision(first, true));
+            var before = await Candidates(client, all);
+            f.Db.Clock.Utc = Start.AddMinutes(4);
+            Assert.Equal("PREDECESSOR_CONFLICT", await f.Owner.ResumeWaitingAsync(f.Caller, later["eventId"]!.GetValue<Guid>()));
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "query", Data(all with { Cursor = before.NextCursor }),
+                HttpStatusCode.Conflict), 409, "CURSOR_STALE", action: "REFRESH_CONTEXT");
+            var conflict = Assert.Single((await Candidates(client, all with { States = ["CONFLICT"] })).Items);
+            Assert.Equal(combined[0].Locator, conflict.Locator);
+            Assert.Equal("CONFLICT", conflict.State);
+            await ReadBlocked(client, conflict, "PREDECESSOR_CONFLICT");
+            Assert.Empty((await Candidates(client, all with { States = ["WAITING"] })).Items);
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_outbox_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_candidates_first_delivery_after_wrong_predecessor_is_a_bound_conflict_without_effect()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), first.EditEtag, Decision(first, true));
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var later = System.Text.Json.Nodes.JsonNode.Parse(FixtureBytes("handoff-supplement"))!;
+        later["supersession"]!["priorMainReceiptId"] = "WRONG";
+        var bytes = Data(later);
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            for (var i = 0; i < 2; i++)
+                await IntakeTestHost.Post(client, ReceiveUrl, bytes, HttpStatusCode.Conflict);
+            var item = Assert.Single((await Candidates(client, Pending with { States = ["CONFLICT"] })).Items);
+            Assert.Equal(CommercialOriginalV1.Hash(bytes), item.RequestBodyHash);
+            await ReadBlocked(client, item, "PREDECESSOR_CONFLICT");
+            var query = S13() with { Request = new("COMMERCIAL", first.Locator.HandoffId, "2", item.Locator.IntentDigest) };
+            var facts = await f.Owner.InspectAsync(f.Caller, query);
+            Assert.Equal("CONFLICT", Assert.Single(facts.Aliases).State);
+            Assert.Equal("UNPROVEN", facts.Results.Observation);
+            Assert.False(facts.Results.NoEffectProven);
+            Assert.Empty(facts.Results.Results);
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_candidates_unrooted_delivery_is_hidden_until_verified_resume_under_the_bound_root()
+    {
+        var f = await Seed();
+        f.Db.Clock.Utc = Start.AddMinutes(3);
+        var wire = FixtureOriginal("handoff-supplement");
+        var source = wire.Coordinates.Source;
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ReceiveAsync(f.Caller, wire.OriginalBytes()));
+        var filter = Pending with { States = ["WAITING"] };
+        var query = new IcDetailQueryV1(source.HandoffId, "2", wire.BodyHash);
+        Assert.Empty((await f.Owner.QueryAsync(f.Actor, filter)).Items);
+        Assert.Equal("REQUEST_NOT_AVAILABLE", (await Assert.ThrowsAsync<CommercialProtocolException>(
+            () => f.Owner.DetailAsync(f.Actor, query))).Code);
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_handoff_v1"));
+        await f.Owner.ReceiveAsync(f.Caller, FixtureBytes("handoff"));
+        var before = await f.Owner.QueryAsync(f.Actor, filter);
+        Assert.Empty(before.Items);
+        f.Db.Clock.Utc = f.Db.Clock.Utc.AddSeconds(1);
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, Guid.Parse(wire.Coordinates.EventId)));
+        var after = await f.Owner.QueryAsync(f.Actor, filter);
+        Assert.NotEqual(before.QueryGeneration, after.QueryGeneration);
+        Assert.Equal(wire.BodyHash, Assert.Single(after.Items).RequestBodyHash);
+        f.Source.Visible = Sections[1..];
+        var hidden = await f.Owner.DetailAsync(f.Actor, query);
+        Assert.Equal("REDACTED", hidden.Requirement.Visibility);
+        Assert.Null(hidden.Requirement.Value);
+        Assert.DoesNotContain("PREPARE_DECISION", hidden.AvailableActions);
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1 where v=2"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_detail_hash_conflict_requires_visible_original_and_preserves_command_preconditions()
+    {
+        var f = await Seed();
+        var ctx = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var wrong = Data(new IcDetailQueryV1(ctx.Locator.HandoffId, "1", new string('0', 64)));
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "decisions", Decision(ctx, true),
+                HttpStatusCode.PreconditionFailed, "\"changed\"", op), 412, "STALE", op, action: "REFRESH_CONTEXT");
+            f.Source.Legal = ["MAIN-CN-02"];
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "detail", wrong, HttpStatusCode.NotFound),
+                404, "REQUEST_NOT_AVAILABLE");
+            f.Source.Legal = ["MAIN-CN-01"];
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "detail", wrong, HttpStatusCode.Conflict),
+                409, "ORIGINAL_REQUEST_CHANGED", action: "REFRESH_CONTEXT");
+            Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Revised_http_problems_bind_strong_preconditions_limits_and_current_rights()
     {

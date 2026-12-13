@@ -142,8 +142,12 @@ public sealed partial class CommercialIntakeService : ICommercialIntakeV1, IInte
         public CommercialOriginalV1 Reopen() => CommercialOriginalV1.Capture(Transport.Route, Transport.BodyHash, Body);
     }
 
+    private static bool MatchesRoute(CommercialRouteV1 route, NpgsqlDataReader row, int index) =>
+        route.RouteVersion == row.GetString(index) && route.Producer == row.GetString(index + 1) &&
+        route.Contract == row.GetString(index + 2) && route.Epoch == row.GetString(index + 3);
+
     private sealed record Request(CommercialOriginalV1 Wire, long Generation, long Slot, long Current,
-        DateTimeOffset Received, string State)
+        DateTimeOffset Received, string State, string? SafeCode)
     {
         internal IcRequestLocatorV1 Locator => ((IcHandoffSubjectV1)CommercialProtectionV1.Subject(Wire)).Locator;
     }
@@ -151,16 +155,22 @@ public sealed partial class CommercialIntakeService : ICommercialIntakeV1, IInte
     private async Task<Request?> Find(NpgsqlConnection db, NpgsqlTransaction tx, Guid t, Guid h, long v, CancellationToken ct)
     {
         await using var command = Command(db, tx, """
-            SELECT i.event_id,i.original_cipher,r.generation,s.slot_version,s.current_v,r.received_at,i.state,i.body_hash,r.legal
-              FROM erp_integration.ic_request_v1 r JOIN erp_integration.ic_slot_v1 s USING(tenant_id,h)
-              JOIN erp_integration.ic_inbox_v1 i USING(tenant_id,h,v,event_id)
-             WHERE r.tenant_id=@t AND r.h=@h AND r.v=@v
+            SELECT i.event_id,i.original_cipher,COALESCE(r.generation,1),s.slot_version,s.current_v,i.received_at,
+                   i.candidate_state,i.body_hash,i.legal,COALESCE(i.safe_code,CASE WHEN i.state='WAITING_PREDECESSOR' THEN i.state END),
+                   i.route_version,i.producer,i.contract,i.epoch,i.intent_id,i.intent_digest
+              FROM erp_integration.ic_inbox_v1 i JOIN erp_integration.ic_slot_v1 s USING(tenant_id,h)
+              LEFT JOIN erp_integration.ic_request_v1 r USING(tenant_id,h,v,event_id)
+             WHERE i.tenant_id=@t AND i.h=@h AND i.v=@v AND i.bound_digest IS NOT NULL
             """, ("t", t), ("h", h), ("v", v));
         await using var read = await command.ExecuteReaderAsync(ct);
         if (!await read.ReadAsync(ct)) return null;
         var wire = store.Open<Original>(t, "inbox", read.GetGuid(0).ToString("D"), (byte[])read[1]).Reopen();
         if (wire.Route.TenantId != t || wire.Coordinates.Source.HandoffId != h || wire.Coordinates.Ordinal != Version(v) ||
-            wire.BodyHash != read.GetString(7) || wire.Route.LegalEntityKey != read.GetString(8)) throw Failure("ORIGINAL_UNPROVEN");
-        return new(wire, read.GetInt64(2), read.GetInt64(3), read.GetInt64(4), read.GetDateTime(5), read.GetString(6));
+            wire.BodyHash != read.GetString(7) || wire.Route.LegalEntityKey != read.GetString(8) ||
+            wire.Coordinates.EventId != read.GetGuid(0).ToString("D") || !MatchesRoute(wire.Route, read, 10) ||
+            wire.Coordinates.Source.IntentId != read.GetGuid(14) || wire.Coordinates.Source.IntentDigest != read.GetString(15))
+            throw Failure("ORIGINAL_UNPROVEN");
+        return new(wire, read.GetInt64(2), read.GetInt64(3), read.GetInt64(4), read.GetDateTime(5), read.GetString(6),
+            read.IsDBNull(9) ? null : read.GetString(9));
     }
 }

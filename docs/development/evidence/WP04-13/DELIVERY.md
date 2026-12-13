@@ -391,3 +391,31 @@ red 的 8 条路由和升级检查先失败。redFlow 升级通过、9 条业务
 - 按 `plan.json`、`final.ps1` 和 `run.ps1` 在相同最终输入上执行 19 批。commands、waiters、api、authority 各 4，races 3，intake1–8 合计 39，protection1–2 合计 8，wire 118，provider 7，catalogExport 1，catalogVerify 5。共 197 次通过，去重 196，跳过 0。原 178 次逐批重跑，另有 19 个新增场景。导出的 Core 和 Dependencies 与仓内目录逐项及统一换行后全文一致，关闭导出再验通过。每批退出 0，发现与 TRX 名称和次数相同。各批保留原清单、TRX、执行记录与哈希，核对脚本为 `audit.py`，汇总 `final-checks.json` 的 SHA256 为 `16869f55fc960942f24c6e7bcb0137b230b5334a61e4c3c9ff1d7c3dfefa62e0`。
 - 本轮使用本机 PostgreSQL 18.6 隔离模拟数据和环回 HTTP。历史 14 批及最终 18 批的隔离库均已停止，wire 不用库。路径、停库标志摘要及各批结束时大小见 `fixtures.json`，合计 16,613,222,322 字节。仅用模拟身份、授权和本地保护材料。按内部消费入口验证，未新增 Vue 页面。
 - 本地结论限于 Main 受理、回查和工程 Owner 目录衔接。202 仅证明持久收件，NOT_OBSERVED 不能推定从未执行。未验跨仓实际采用、生产签发方和全部写者、真实库迁移或发布。非空附件与额外参与者须先证明全部用途覆盖。报价、订单和跨账后续仍留 WP04-15、16、17、18、20、34、37 及 WP14-03，CRM 实接留 WP03-23、24、25，工程原件仍属 WP05-60。本次不关闭原目标。
+
+## S 轮原分支定向复核与修正
+
+本轮接续 `35dcb94fbd39bfed048bf09b911439da3a352455`，核准本机基线仍为 `88b772997fa7231dfd295ae66705ad61f10cf743`。证据根为 `D:/CP6-test-artifacts/WP04-13/s-20261213T010837Z`。保留 Q、R 原提交和原报告。按 `baseline.py` 核了原 38 个路径、7 个前置 DONE 与采用祖先、R 历史 14 批和最终 19 批每批 6 项摘要。沿用不变的 43 项固定输入，另核 CRM-HO-01 原件，共 44 项见 `pins.json`。按 `coverage.py` 对照了 15 个 source_refs、卡面和 WP02-22 的 19 条原断言、commercial-finance.json 的 targets/10 和 Q 原表的 236 项原记录。各原序号、行号、断言摘要和后续责任见 `coverage.json` 与上表。
+
+### 合同和可观察行为
+
+- INT-COM-01 原件 `5282d5545f8c9b1d` 第 558–578 行，AC85–88。M00D 先确认请求和当前法人可见，再比原字节摘要。不可见返回 404 REQUEST_NOT_AVAILABLE，摘要不等返回 409 ORIGINAL_REQUEST_CHANGED。M03 强前置变化仍返回 412 STALE。人员入口的七字段 IcProblem 与 HTTP 状态一致，工程目录转发保持 WP05-60 原协议。
+- 第 162–164、340、381、413–433、695–703 行，AC05、25、27、49、85、101–103。无根 V2 只在运输层等待。V1 建根后，由到期续办重核路由、全部根绑定、意图和同版本语义，核实前不进入候选。已经绑定的同源版本以 Inbox 中唯一原件承担 DATA02 待处理状态，`bound_digest` 由含租户、H、法人和冻结摘要的外键约束，按租户与 H/V 及租户与 Intent 各做唯一约束。别名保留自身原件，不替换主原件。跨法人、路由错代、意图换绑、同版本异义均不形成新候选。
+- 候选和详情读取同一原件。WAITING_PREDECESSOR 对应 WAITING，耗尽重试的已绑定项保留 WAITING 和人工复核原因。前驱不符的已绑定原件直接或经续办进入 CONFLICT，安全码 PREDECESSOR_CONFLICT。两类详情都受原字段策略裁剪，只能查看历史。M02 和 M03 复验原详情状态及当前状态。只有前驱满足合同才写入 `ic_request_v1` 并推进当前槽，旧等待详情不能用于准备。候选按接收时间降序、H、数值版本降序翻页，核绑定和状态变化推进查询代次。HO 原页第 367–386 行限定四种 observation，待处理为 IN_PROGRESS，前驱冲突或需人工复核为 UNPROVEN，等待别名不能覆盖主原件冲突。内部目录可区分各自状态，原页不增加成员。
+- INT-COM 第 320–332、361、381、387、389、392、395、399 行及 CRM-HO-01 `affc1caf67bbf423` 第 71、334、353–357、598–601 行。CRM-OPP-01 `bdc91e2093023cf7` 第 824、923、1411 行也固定原事件和后继新事件。HO 每个版本只有一份原 Envelope，HoRouteBinding 按 T/H 冻结，HoOutbox 按 T/EventId 唯一，重投必须保留 EventId、BodyHash 和 route。WP02-22 的 `CommercialOriginalV1.Capture` 与 `CommercialWireV1.RequireRoute` 校验已登记路由和原字节，HO 正文不补 epoch。身份来源仍是授权方的 VerifyAsync，真实登记和签发须由接线方提供。
+- Inbox 主键使用 T、RouteVersion、Producer、Contract、Epoch、EventId，保留 HO 更严格的 T/EventId 唯一约束。原事件改路由或异体均隔离。已隔离的事件也不能改写后抢建新根。新事件同义且符合 V1 冻结路由可保留为运输别名，不能自动切换代次。隔离按完整运输键与 BodyHash 去重，原密文内保留各自字节、Trust 和路由。授权内部 InspectAsync 以准确 T/L/H/V/IntentDigest 返回别名和隔离项，可按路由版本、Trust、事件和摘要区分，无新增公开端点。按事件领取只命中该租户唯一可处理原件。持租约重新校验原路由、完整运输身份、摘要、令牌、次数及期限。内部复核遇路由改变保留原等待，不能制造新投递证据，恢复原路由后可到期接管。
+
+### 本轮红灯和复验
+
+- `redDetail` 真实 Kestrel 请求期望 409 实得 412。修正后 `greenDetail` 两项通过，含原强标签、不可见及封闭响应。
+- `redCandidates` 四项失败。等待与即时前驱冲突均查空，31 条少一条导致无续页，无根原件重新核实后代次未变。`greenCandidates` 四项通过，含去重、日期和状态筛选、字段遮罩、跨法人 404、两页稳定性、代次失效、禁止提前准备和升版后旧详情失效。
+- `redTransport` 首次子串筛选多匹配另一集合，先运行的一项通过，目标两项因夹具已使用而拒绝，保留失败且不作为业务红灯。限定完整测试类和全新夹具的 `redRoutes` 两项实际失败，三份隔离证据只有两份，续办换 epoch 误报投递冲突。`greenRoutes` 两项通过。
+- `redFrozen` 三项业务失败。新事件换代、隔离事件异体误收为 RECEIVED，冲突主原件被等待别名误报 IN_PROGRESS。修正后 `frozen` 和最终 `vfrozen` 各三项通过，验证新的路由、事件和知识判断。各批保存命令、退出、原始 TRX、停库与容量记录。
+- `plan.json` 第一次集中回归中，`intake7` 的原断言 Exact_waiting_interval 期望 INTENT_BINDING_CONFLICT，实际 EVENT_BODY_CONFLICT。同一事件既有隔离证据又借用其他版本的 Intent，查隔离过早掩盖了具体的换绑原因。调整为先核根和已绑定意图，再核仅有隔离证据的事件。保留原断言，`vintake7` 四项全部通过。原先停止前的 15 批作为历史，最终 22 批全部按新输入重跑。
+
+### 最终输入、验证和剩余出口
+
+- 本轮仅调整本卡尚未采用的 ErpIntegration 前滚定义。隔离库从已采用基线升级或新建，原聚合与权限目录均复验。未原地升级 Q、R 的历史模拟库。使用本机 PostgreSQL 18.6、模拟身份、登记与签发，PG 和 Kestrel 分别使用环回端口 55480、55481。内部入口验收，无 Vue 变更。
+- `vintake7/build.json` 增量构建退出 0，0 错误，76 个警告均未指向本卡文件。相对 R 轮 5,647 项源码中 10 项变化，14 个程序集有 9 个摘要变化，见 `inputs-diff.json`。最终 `vintake7/sources.txt` 和 `vintake7/assemblies.json` 的 SHA256 分别为 `5348ee0b2ee8ec196c69677ca6cd35d5b0794bc2e397e9d086440e205c255d9d`、`4cf5be0f48b7b4abeeef92088d48c4045d02fbccecc32307501bff0cb43c7337`。
+- `plan2.json`、`final2.ps1`、`run.ps1` 执行 22 批。按 `audit.py` 核对每批发现清单、TRX、输入哈希和退出码。R 的 19 批 197 次原用例逐名逐次数相符，增加 10 项，合计 207 次通过、206 个不同用例，计划内 0 失败、0 跳过。Core 导出与仓内逐字节一致，Dependencies 的换行不同，统一换行后全文及 JSON 一致，关闭导出后再验通过。汇总 `final-checks.json` 的 SHA256 为 `35614cf9ebb24acfa3ce849e6e6f56247a751f361d5582fb6d6eab6dbbeab498`。
+- 本轮历史与最终合计 45 批，wire 不建库。44 个新夹具均原地保留，共 23,310,803,489 字节，停止标志逐项复核，无活动 pid 文件。98 次构建、列举和测试步骤均已退出，授权端口无监听。见 `inventory.py`、`fixtures.json`、`processes.json` 和 `stop-check.json`。本轮从 UTC 2026-12-13 01:09:03 首次核实到 02:11:24 停库复核，后续提交与交接用时见 `RECEIPT.md`。席位与分支交总控保留复核。
+- NOT_RUN 包括动态分配端口的 WP02-22 `Commercial_wire_copies_frozen_body_through_transport_content` 四个参数行，沿用原定向筛选，未将其算作通过。本卡实际 HO HTTP、原始字节、异体及路由复核在授权端口完成。未执行仓库全量、真实 CRM 和消息代理互操作、生产信任与全部写者接线、真实库迁移、部署、发布或远端采用。非空附件及额外 Owner 仍需完整用途证据。保留 WP04-15、16、17、18、20、34、37、WP14-03 的报价、订单和跨账出口，CRM 接线留 WP03-23、24、25，工程原件归 WP05-60。202 仅代表持久收件，NOT_OBSERVED 不证明无执行，不据此关闭 ERP-ORD-01。

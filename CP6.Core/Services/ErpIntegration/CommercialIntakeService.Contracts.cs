@@ -80,11 +80,13 @@ public sealed record IcCutRecheckV1(string CutId, string Knowledge, string? Obse
 public sealed record IcWaitingV1(string OwnerId, string MissingFrom, string MissingTo, int Attempts,
     DateTimeOffset? NextAttemptAt, DateTimeOffset? LeaseUntil, string? SafeCode, string NextAction);
 public sealed record IcAliasV1(Guid EventId, string BodyHash, string State, DateTimeOffset ReceivedAt,
-    IcTrustV1 Trust, IcWaitingV1? Waiting);
+    IcTrustV1 Trust, IcWaitingV1? Waiting, string RouteVersion);
+public sealed record IcQuarantineV1(Guid EventId, string RouteVersion, string BodyHash, IcTrustV1 Trust,
+    DateTimeOffset RecordedAt, string SafeCode);
 public sealed record IcWorkerV1(Guid OperationId, string State, DateTimeOffset StartedAt, Guid ExecutionId);
 public sealed record IcDispatchV1(string EventId, string State, DateTimeOffset CreatedAt);
 public sealed record IcDirectoryV1(IcPageV1 Results, Guid? ResponsibilityGroup, IcAliasV1[] Aliases,
-    IcWorkerV1[] Workers, IcDispatchV1[] Dispatches);
+    IcWorkerV1[] Workers, IcDispatchV1[] Dispatches, IcQuarantineV1[] Quarantines);
 
 public interface ICommercialIntakeV1
 {

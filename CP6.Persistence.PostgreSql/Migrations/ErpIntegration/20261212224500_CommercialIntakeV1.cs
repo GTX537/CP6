@@ -18,11 +18,16 @@ public sealed class CommercialIntakeV1 : Migration
             legal text COLLATE "C" NOT NULL, account_id uuid NOT NULL, opportunity_id uuid NOT NULL,
             processing text NOT NULL CHECK(processing='ESTIMATE_AND_QUOTE'),
             first_digest text NOT NULL, binding_digest text NOT NULL, created_at timestamptz NOT NULL,
-            PRIMARY KEY(tenant_id,h), UNIQUE(tenant_id,h,legal)
+            PRIMARY KEY(tenant_id,h), UNIQUE(tenant_id,h,legal), UNIQUE(tenant_id,h,legal,binding_digest)
         );
         CREATE TABLE erp_integration.ic_inbox_v1 (
             tenant_id uuid NOT NULL, event_id uuid NOT NULL, h uuid NOT NULL, v bigint NOT NULL CHECK(v>0),
+            route_version text COLLATE "C" NOT NULL, producer text NOT NULL CHECK(producer='CRM_HO'),
+            contract text NOT NULL CHECK(contract='CRM-HO-OPP/1'), epoch text COLLATE "C" NOT NULL,
             legal text COLLATE "C" NOT NULL, body_hash text NOT NULL, intent_digest text NOT NULL,
+            intent_id uuid NOT NULL, bound_digest text,
+            FOREIGN KEY(tenant_id,h,legal,bound_digest) REFERENCES erp_integration.ic_handoff_v1(tenant_id,h,legal,binding_digest)
+                DEFERRABLE INITIALLY DEFERRED,
             received_at timestamptz NOT NULL, original_cipher bytea NOT NULL,
             state text NOT NULL CHECK(state IN ('RECEIVED','WAITING_PREDECESSOR','DECIDED','CONFLICT','DEAD')),
             safe_code text, attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 20),
@@ -36,14 +41,27 @@ public sealed class CommercialIntakeV1 : Migration
                         AND lease_until IS NULL AND next_attempt IS NULL
                     ELSE next_attempt IS NOT NULL AND (attempts<20 OR lease_until IS NOT NULL) END
                 ELSE missing_from IS NULL AND missing_to IS NULL AND next_attempt IS NULL AND lease_until IS NULL END),
-            PRIMARY KEY(tenant_id,event_id),
-            UNIQUE(tenant_id,h,v,legal,event_id)
+            -- 已核绑定的唯一原件同时供候选和详情使用。无根投递、运输别名和异义隔离不占原件位。
+            candidate_state text GENERATED ALWAYS AS (CASE WHEN bound_digest IS NOT NULL THEN
+                CASE WHEN state IN ('WAITING_PREDECESSOR','DEAD') THEN 'WAITING' ELSE state END END) STORED,
+            CHECK(bound_digest IS NULL OR state<>'CONFLICT' OR safe_code='PREDECESSOR_CONFLICT'),
+            PRIMARY KEY(tenant_id,route_version,producer,contract,epoch,event_id),
+            -- HO Outbox 的原事件只能对应一条冻结路由。其他投递在隔离表按完整运输键留证。
+            UNIQUE(tenant_id,event_id), UNIQUE(tenant_id,h,v,legal,event_id)
         );
+        CREATE UNIQUE INDEX ic_bound_request_v1 ON erp_integration.ic_inbox_v1(tenant_id,h,v) WHERE bound_digest IS NOT NULL;
+        CREATE UNIQUE INDEX ic_bound_intent_v1 ON erp_integration.ic_inbox_v1(tenant_id,intent_id) WHERE bound_digest IS NOT NULL;
         CREATE INDEX ic_inbox_work_v1 ON erp_integration.ic_inbox_v1(tenant_id,state,received_at,event_id);
         CREATE TABLE erp_integration.ic_quarantine_v1 (
             tenant_id uuid NOT NULL, event_id uuid NOT NULL, body_hash text NOT NULL, original_cipher bytea NOT NULL,
-            code text NOT NULL, recorded_at timestamptz NOT NULL, PRIMARY KEY(tenant_id,event_id,body_hash)
+            code text NOT NULL, recorded_at timestamptz NOT NULL,
+            route_version text COLLATE "C" NOT NULL, producer text NOT NULL CHECK(producer='CRM_HO'),
+            contract text NOT NULL CHECK(contract='CRM-HO-OPP/1'), epoch text COLLATE "C" NOT NULL,
+            h uuid NOT NULL, v bigint NOT NULL, legal text COLLATE "C" NOT NULL, intent_digest text NOT NULL,
+            PRIMARY KEY(tenant_id,route_version,producer,contract,epoch,event_id,body_hash)
         );
+        CREATE INDEX ic_quarantine_event_v1 ON erp_integration.ic_quarantine_v1(tenant_id,event_id);
+        CREATE INDEX ic_quarantine_request_v1 ON erp_integration.ic_quarantine_v1(tenant_id,h,v,legal,intent_digest);
         CREATE TABLE erp_integration.ic_request_v1 (
             tenant_id uuid NOT NULL, h uuid NOT NULL, v bigint NOT NULL CHECK(v>0), legal text COLLATE "C" NOT NULL,
             event_id uuid NOT NULL, intent_id uuid NOT NULL, intent_digest text NOT NULL, semantic_digest text NOT NULL,
@@ -52,7 +70,8 @@ public sealed class CommercialIntakeV1 : Migration
             FOREIGN KEY(tenant_id,h,legal) REFERENCES erp_integration.ic_handoff_v1(tenant_id,h,legal),
             FOREIGN KEY(tenant_id,h,v,legal,event_id) REFERENCES erp_integration.ic_inbox_v1(tenant_id,h,v,legal,event_id)
         );
-        CREATE INDEX ic_candidate_v1 ON erp_integration.ic_request_v1(tenant_id,received_at DESC,h,v DESC);
+        CREATE INDEX ic_candidate_v1 ON erp_integration.ic_inbox_v1(tenant_id,received_at DESC,h,v DESC)
+            WHERE bound_digest IS NOT NULL;
         CREATE TABLE erp_integration.ic_slot_v1 (
             tenant_id uuid NOT NULL, h uuid NOT NULL, current_v bigint NOT NULL, slot_version bigint NOT NULL CHECK(slot_version>0),
             PRIMARY KEY(tenant_id,h),
@@ -110,8 +129,11 @@ public sealed class CommercialIntakeV1 : Migration
         BEGIN
             IF TG_OP='UPDATE' THEN
                 IF TG_TABLE_NAME='ic_inbox_v1' THEN
-                    IF (to_jsonb(NEW)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until','lease_token'])
-                      =(to_jsonb(OLD)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until','lease_token'])
+                    IF (to_jsonb(NEW)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until','lease_token','bound_digest','candidate_state'])
+                      =(to_jsonb(OLD)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until','lease_token','bound_digest','candidate_state'])
+                        AND (NEW.bound_digest IS NOT DISTINCT FROM OLD.bound_digest OR
+                            (OLD.bound_digest IS NULL AND OLD.state='WAITING_PREDECESSOR'
+                             AND OLD.lease_token IS NOT NULL AND NEW.lease_token IS NULL))
                         AND ((OLD.state='RECEIVED' AND NEW.state='DECIDED' AND NEW.attempts=OLD.attempts)
                             OR (OLD.state='WAITING_PREDECESSOR' AND (
                                 (NEW.state='WAITING_PREDECESSOR' AND NEW.attempts=OLD.attempts+1

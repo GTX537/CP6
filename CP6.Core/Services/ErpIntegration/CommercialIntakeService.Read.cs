@@ -58,20 +58,22 @@ public sealed partial class CommercialIntakeService
             }
             var items = new List<IcCandidateItemV1>();
             await using var sql = Command(db, tx, """
-                SELECT r.legal,r.h,r.v,r.intent_digest,i.state,r.received_at,i.body_hash,s.slot_version
-                  FROM erp_integration.ic_request_v1 r JOIN erp_integration.ic_slot_v1 s USING(tenant_id,h)
-                  JOIN erp_integration.ic_inbox_v1 i USING(tenant_id,h,v,event_id)
-                 WHERE r.tenant_id=@t AND r.legal=ANY(@legal) AND (cardinality(@states)=0 OR i.state=ANY(@states))
-                   AND r.received_at BETWEEN @start AND @end
-                   AND (@first OR r.received_at<@at OR (r.received_at=@at AND (r.h>@h OR (r.h=@h AND r.v<@v))))
-                 ORDER BY r.received_at DESC,r.h,r.v DESC LIMIT @take
+                SELECT i.legal,i.h,i.v,i.intent_digest,i.candidate_state,i.received_at,i.body_hash,s.slot_version,
+                       COALESCE(i.safe_code,CASE WHEN i.state='WAITING_PREDECESSOR' THEN i.state END)
+                  FROM erp_integration.ic_inbox_v1 i JOIN erp_integration.ic_slot_v1 s USING(tenant_id,h)
+                 WHERE i.tenant_id=@t AND i.bound_digest IS NOT NULL AND i.legal=ANY(@legal)
+                   AND (cardinality(@states)=0 OR i.candidate_state=ANY(@states))
+                   AND i.received_at BETWEEN @start AND @end
+                   AND (@first OR i.received_at<@at OR (i.received_at=@at AND (i.h>@h OR (i.h=@h AND i.v<@v))))
+                 ORDER BY i.received_at DESC,i.h,i.v DESC LIMIT @take
                 """, ("t", t), ("legal", legal), ("states", states), ("start", query.ReceivedFrom ?? DateTimeOffset.MinValue),
                 ("end", query.ReceivedTo ?? DateTimeOffset.MaxValue), ("first", after == null), ("at", after?.At ?? now),
                 ("h", after?.H ?? Guid.Empty), ("v", after?.V ?? 0L), ("take", query.PageSize + 1));
             await using (var read = await sql.ExecuteReaderAsync(ct))
                 while (await read.ReadAsync(ct))
                     items.Add(new(new(t, "MAIN_INTAKE", read.GetString(0), read.GetGuid(1), Version(read.GetInt64(2)), read.GetString(3)),
-                        read.GetString(4), read.GetDateTime(5), read.GetString(6), Version(read.GetInt64(7)), true, null));
+                        read.GetString(4), read.GetDateTime(5), read.GetString(6), Version(read.GetInt64(7)), true,
+                        read.IsDBNull(8) ? null : read.GetString(8)));
             if (generation != await Generation(db, tx, t, ct)) throw Failure("CURSOR_STALE");
             string? next = null;
             if (items.Count > query.PageSize)
@@ -123,13 +125,17 @@ public sealed partial class CommercialIntakeService
             var complete = policy && Mandatory.All(access.Visible.Contains);
             var covered = CoveredByHandoff(document.RootElement, access);
             var allowed = complete && covered && access.CanDecide && row.State == "RECEIVED" && row.Current == row.Generation;
+            var blocks = new List<string>();
+            if (!complete) blocks.Add("DECISION_CONTENT_INCOMPLETE");
+            else if (!covered) blocks.Add("PARTICIPANTS_INCOMPLETE");
+            if (row.SafeCode != null) blocks.Add(row.SafeCode);
             var reference = new IcDetailRefV1(Guid.NewGuid(), "", row.Wire.BodyHash, Version(row.Generation), access.Stamp,
                 access.Scope.FieldVersion, Minimum(now.AddMinutes(5), access.Scope.ValidUntil));
             var detail = new IcRequestDetailV1(row.Locator, reference, row.Received, document.RootElement.GetProperty("createdAt").GetDateTimeOffset(),
                 row.State, row.Wire.Coordinates.Source, "ESTIMATE_AND_QUOTE", Section("requirement"), Section("forecast"),
                 Section("stakeholders"), Section("evidenceRefs"), Section("requestReason"), Section("requestedBy"), [.. Mandatory],
                 complete, allowed ? ["PREPARE_DECISION", "VIEW_HISTORY"] : ["VIEW_HISTORY"],
-                !complete ? ["DECISION_CONTENT_INCOMPLETE"] : covered ? [] : ["PARTICIPANTS_INCOMPLETE"], now);
+                [.. blocks], now);
             var payload = JsonSerializer.SerializeToNode(detail, CommercialCanonicalV1.Json)!;
             payload["reference"]!.AsObject().Remove("detailDigest");
             detail = detail with { Reference = reference with { DetailDigest = Digest("IC-DETAIL-1", payload) } };
@@ -143,7 +149,7 @@ public sealed partial class CommercialIntakeService
         var reference = input.Detail;
         var detail = await Load<IcRequestDetailV1>(db, tx, actor, reference.DetailReadId, "detail", ct);
         var row = await Visible(db, tx, actor, access, input.HandoffId, input.RequestVersion, ct);
-        if (detail.Reference != reference || !detail.DecisionContentComplete || !Mandatory.All(access.Visible.Contains) ||
+        if (detail.Reference != reference || detail.RequestState != "RECEIVED" || !detail.DecisionContentComplete || !Mandatory.All(access.Visible.Contains) ||
             detail.Locator != row.Locator || reference.RequestBodyHash != row.Wire.BodyHash ||
             reference.RequestGeneration != Version(row.Generation) || reference.ScopeStamp != access.Stamp ||
             reference.FieldPolicyVersion != access.Scope.FieldVersion || row.State != "RECEIVED" || row.Current != row.Generation)

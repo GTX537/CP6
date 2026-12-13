@@ -17,14 +17,19 @@ public sealed partial class CommercialIntakeService
             var access = await HoldAsync(db, tx, tenant, "inspect", ct, service: caller);
             if (!access.Scope.LegalEntities.Contains(query.LegalEntityKey)) throw Failure("REQUEST_NOT_AVAILABLE");
             var aliases = new List<IcAliasV1>();
+            var quarantines = new List<IcQuarantineV1>();
             var workers = new List<IcWorkerV1>();
             var dispatches = new List<IcDispatchV1>();
             Guid? group = null;
             await using var command = Command(db, tx, """
                 SELECT event_id,body_hash,state,received_at,original_cipher,
-                       missing_from,missing_to,attempts,next_attempt,lease_until,safe_code
+                       missing_from,missing_to,attempts,next_attempt,lease_until,safe_code,route_version,producer,contract,epoch
                   FROM erp_integration.ic_inbox_v1
                  WHERE tenant_id=@t AND h=@h AND v=@v AND legal=@l AND intent_digest=@hash ORDER BY received_at,event_id;
+                SELECT event_id,body_hash,code,recorded_at,original_cipher,route_version,producer,contract,epoch
+                  FROM erp_integration.ic_quarantine_v1
+                 WHERE tenant_id=@t AND h=@h AND v=@v AND legal=@l AND intent_digest=@hash
+                 ORDER BY recorded_at,event_id,route_version,epoch,body_hash;
                 SELECT c.operation_id,COALESCE(e.state,c.state),c.started_at,c.execution_id
                   FROM erp_integration.ic_command_v1 c
                   LEFT JOIN erp_integration.ic_execution_v1 e
@@ -38,21 +43,36 @@ public sealed partial class CommercialIntakeService
                 ("l", query.LegalEntityKey), ("hash", query.Request.IntentDigest));
             await using (var r = await command.ExecuteReaderAsync(ct))
             {
-                while (await r.ReadAsync(ct))
+                Original ReadOriginal(int routeIndex)
                 {
                     var id = r.GetGuid(0);
                     var original = store.Open<Original>(tenant, "inbox", id.ToString("D"), (byte[])r[4]);
                     var wire = original.Reopen();
                     if (wire.BodyHash != r.GetString(1) || wire.Route.TenantId != tenant ||
                         wire.Coordinates.EventId != id.ToString("D") || wire.Route.LegalEntityKey != query.LegalEntityKey ||
-                        wire.Coordinates.Source.IntentDigest != query.Request.IntentDigest) throw Failure("ORIGINAL_UNPROVEN");
+                        wire.Coordinates.Source.IntentDigest != query.Request.IntentDigest || !MatchesRoute(wire.Route, r, routeIndex) ||
+                        wire.Coordinates.Source.HandoffId != query.Request.HandoffId || wire.Coordinates.Ordinal != query.Request.RequestVersion)
+                        throw Failure("ORIGINAL_UNPROVEN");
+                    return original;
+                }
+                while (await r.ReadAsync(ct))
+                {
+                    var delivery = ReadOriginal(11).Transport;
                     var state = r.GetString(2);
                     IcWaitingV1? waiting = state is "WAITING_PREDECESSOR" or "DEAD"
                         ? new(OwnerId, Version(r.GetInt64(5)), Version(r.GetInt64(6)), r.GetInt32(7),
                             r.IsDBNull(8) ? null : r.GetDateTime(8), r.IsDBNull(9) ? null : r.GetDateTime(9),
                             r.IsDBNull(10) ? null : r.GetString(10), state == "DEAD" ? "CONTACT_OWNER" : "NONE")
                         : null;
-                    aliases.Add(new(id, wire.BodyHash, state, r.GetDateTime(3), original.Transport.Trust, waiting));
+                    aliases.Add(new(r.GetGuid(0), delivery.BodyHash, state, r.GetDateTime(3), delivery.Trust, waiting,
+                        delivery.Route.RouteVersion));
+                }
+                await r.NextResultAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    var delivery = ReadOriginal(5).Transport;
+                    quarantines.Add(new(r.GetGuid(0), delivery.Route.RouteVersion, delivery.BodyHash, delivery.Trust,
+                        r.GetDateTime(3), r.GetString(2)));
                 }
                 await r.NextResultAsync(ct);
                 while (await r.ReadAsync(ct)) workers.Add(new(r.GetGuid(0), r.GetString(1), r.GetDateTime(2), r.GetGuid(3)));
@@ -63,7 +83,7 @@ public sealed partial class CommercialIntakeService
                 if (await r.ReadAsync(ct)) group = r.GetGuid(0);
             }
             await CheckDeadline(db, tx, Minimum(access.Scope.ValidUntil, read.Access.Scope.ValidUntil), ct);
-            return new(read.Page, group, [.. aliases], [.. workers], [.. dispatches]);
+            return new(read.Page, group, [.. aliases], [.. workers], [.. dispatches], [.. quarantines]);
         }, ct);
 
     // 下游 Owner 在原业务与原 Outbox 的实际事务中调用。登记失败时回退本次登记全部写入。

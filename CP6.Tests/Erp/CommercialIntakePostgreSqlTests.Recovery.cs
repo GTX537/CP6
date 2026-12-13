@@ -13,6 +13,154 @@ public sealed partial class CommercialIntakePostgreSqlTests
         JsonSerializer.Deserialize<IcOriginalQueryV1>(FixtureBytes("ic-S13"), CommercialCanonicalV1.Json)!;
 
     [CurrentPermissionPostgresFact]
+    public async Task S_frozen_root_rejects_new_event_from_another_generation_and_keeps_original_alias()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        var route = f.Source.Route;
+        f.Source.Route = route with { RouteVersion = "fixture-other-route", Epoch = "other-epoch" };
+        Assert.Equal("HANDOFF_ROUTE_CONFLICT", await f.Owner.ReceiveAsync(f.Caller, Variant("MAIN-CN-01")));
+        f.Db.Clock.Utc = Start.AddMinutes(3);
+        Assert.Equal("HANDOFF_ROUTE_CONFLICT", await f.Owner.ReceiveAsync(f.Caller, FixtureBytes("handoff-supplement")));
+        Assert.Single((await f.Owner.QueryAsync(f.Actor, Pending with { States = [] })).Items);
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1"));
+        Assert.Equal(2, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+        f.Source.Route = route;
+        var view = await f.Owner.InspectAsync(f.Caller, S13());
+        Assert.Equal(first.Detail.RequestBodyHash, Assert.Single(view.Aliases).BodyHash);
+        Assert.Equal("HANDOFF_ROUTE_CONFLICT", Assert.Single(view.Quarantines).SafeCode);
+        Assert.Equal("RECEIVED", await f.Owner.ReceiveAsync(f.Caller, Variant("MAIN-CN-01")));
+        Assert.Equal(2, (await f.Owner.InspectAsync(f.Caller, S13())).Aliases.Length);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_frozen_quarantined_event_cannot_be_rewritten_into_a_new_request()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        var id = Guid.NewGuid();
+        var invalid = JsonNode.Parse(Variant("MAIN-CN-01", id))!;
+        invalid["originalIntentId"] = Guid.NewGuid();
+        for (var n = 0; n < 2; n++)
+            Assert.Equal("REQUEST_CONTENT_CONFLICT", await f.Owner.ReceiveAsync(f.Caller, Data(invalid)));
+        Assert.Equal("EVENT_BODY_CONFLICT", await f.Owner.ReceiveAsync(f.Caller,
+            Variant("MAIN-CN-01", id, h: Guid.NewGuid())));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_handoff_v1"));
+        Assert.Equal(2, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+        Assert.Equal(first.Locator, Assert.Single((await f.Owner.QueryAsync(f.Actor, Pending)).Items).Locator);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_frozen_conflict_cannot_be_hidden_by_a_still_waiting_transport_alias()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        var input = JsonNode.Parse(FixtureBytes("handoff-supplement"))!;
+        input["supersession"]!["priorMainReceiptId"] = "WRONG";
+        f.Db.Clock.Utc = Start.AddMinutes(3);
+        var id = input["eventId"]!.GetValue<Guid>();
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ReceiveAsync(f.Caller, Data(input)));
+        input["eventId"] = Guid.NewGuid();
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ReceiveAsync(f.Caller, Data(input)));
+        var q = S13() with { Request = new("COMMERCIAL", first.Locator.HandoffId, "2", input["intentDigest"]!.GetValue<string>()) };
+        var initial = await f.Owner.InspectAsync(f.Caller, q);
+        Assert.Equal("IN_PROGRESS", initial.Results.Observation);
+        Assert.Equal(2, initial.Aliases.Length);
+        Assert.All(initial.Aliases, x => Assert.Equal("WAITING_PREDECESSOR", x.State));
+        f.Db.Clock.Utc = Start;
+        await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), first.EditEtag, Decision(first, true));
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        Assert.Equal("PREDECESSOR_CONFLICT", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        var after = await f.Owner.InspectAsync(f.Caller, q);
+        Assert.Equal("UNPROVEN", after.Results.Observation);
+        Assert.False(after.Results.NoEffectProven);
+        Assert.Contains(after.Aliases, x => x.State == "WAITING_PREDECESSOR");
+        Assert.Contains(after.Aliases, x => x.State == "CONFLICT");
+        Assert.Equal("PREDECESSOR_CONFLICT", await f.Owner.ResumeWaitingAsync(f.Caller, input["eventId"]!.GetValue<Guid>()));
+        var final = await f.Owner.InspectAsync(f.Caller, q);
+        Assert.All(final.Aliases, x => Assert.Equal("CONFLICT", x.State));
+        Assert.Equal(2, final.Quarantines.Length);
+        Assert.Single((await f.Owner.QueryAsync(f.Actor, Pending with { States = ["CONFLICT"] })).Items);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_transport_distinct_frozen_deliveries_keep_separate_conflict_evidence_and_one_effect()
+    {
+        var f = await Seed();
+        var original = FixtureOriginal("handoff");
+        var ctx = await f.Open("handoff");
+        var route = original.Route;
+        var bytes = original.OriginalBytes();
+        var version = route with { RouteVersion = "fixture-verified-route-2" };
+        var epoch = route with { Epoch = "fixture-verified-epoch-2", RouteVersion = "fixture-verified-route-3" };
+        foreach (var other in new[] { version, epoch })
+        {
+            f.Source.Route = other;
+            for (var n = 0; n < 2; n++)
+                Assert.Equal("EVENT_BODY_CONFLICT", await f.Owner.ReceiveAsync(f.Caller, bytes));
+        }
+        f.Source.Route = route;
+        Assert.Equal("RECEIVED", await f.Owner.ReceiveAsync(f.Caller, bytes));
+        Assert.Equal("EVENT_BODY_CONFLICT", await f.Owner.ReceiveAsync(f.Caller, [.. bytes, 32]));
+        Assert.Equal(3, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1"));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1"));
+        var directory = await f.Owner.InspectAsync(f.Caller, S13());
+        var alias = Assert.Single(directory.Aliases);
+        Assert.Equal(original.BodyHash, alias.BodyHash);
+        Assert.Equal(route.Epoch, alias.Trust.Epoch);
+        var detail = JsonSerializer.SerializeToElement(directory, CommercialCanonicalV1.Json);
+        Assert.Equal(route.RouteVersion, detail.GetProperty("aliases")[0].GetProperty("routeVersion").GetString());
+        var conflicts = detail.GetProperty("quarantines").EnumerateArray().ToArray();
+        Assert.Equal(3, conflicts.Length);
+        foreach (var other in new[] { route, version, epoch })
+        {
+            var issue = Assert.Single(conflicts, x => x.GetProperty("routeVersion").ValueEquals(other.RouteVersion));
+            Assert.Equal(alias.EventId, issue.GetProperty("eventId").GetGuid());
+            Assert.Equal("EVENT_BODY_CONFLICT", issue.GetProperty("safeCode").GetString());
+            Assert.Equal(other.Epoch, issue.GetProperty("trust").GetProperty("epoch").GetString());
+            Assert.Equal(other == route ? CommercialOriginalV1.Hash([.. bytes, 32]) : original.BodyHash,
+                issue.GetProperty("bodyHash").GetString());
+            Assert.False(issue.TryGetProperty("body", out _));
+        }
+        Assert.Empty((await f.Owner.QueryAsync(f.Actor, Pending with { States = ["CONFLICT"] })).Items);
+        await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), ctx.EditEtag, Decision(ctx, true));
+        Assert.Equal("DECIDED", await f.Owner.ReceiveAsync(f.Caller, bytes));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_outbox_v1"));
+        Assert.Single((await f.Owner.OriginalsAsync(f.Caller, S13())).Results);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task S_transport_lease_never_reassigns_frozen_event_to_a_new_epoch()
+    {
+        var f = await Seed();
+        var first = await f.Open("handoff");
+        f.Db.Clock.Utc = Start.AddMinutes(3);
+        var input = FixtureOriginal("handoff-supplement");
+        var id = Guid.Parse(input.Coordinates.EventId);
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes()));
+        f.Db.Clock.Utc = Start;
+        await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), first.EditEtag, Decision(first, true));
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        f.Source.Route = input.Route with { Epoch = "different-epoch", RouteVersion = "fixture-verified-route-2" };
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1 where v=2"));
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+        Assert.Equal("EVENT_BODY_CONFLICT", await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes()));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+        f.Source.Route = input.Route;
+        f.Db.Clock.Utc = f.Db.Clock.Utc.AddSeconds(31);
+        Assert.Equal("RECEIVED", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        var q = S13() with { Request = new("COMMERCIAL", first.Locator.HandoffId, "2", input.Coordinates.Source.IntentDigest) };
+        var facts = await f.Owner.InspectAsync(f.Caller, q);
+        var original = Assert.Single(facts.Aliases);
+        Assert.Equal(input.Route.Epoch, original.Trust.Epoch);
+        Assert.Equal(input.BodyHash, original.BodyHash);
+        Assert.Equal("RECEIVED", original.State);
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1 where v=2"));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Delayed_alias_worker_rechecks_current_version_and_original_directory_keeps_both_workers()
     {
         var f = await Seed();
