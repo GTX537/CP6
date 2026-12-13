@@ -13,12 +13,94 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private static async Task FailurePeople(Harness h)
+    {
+        await ConnPeople(h);
+        await EngineeringAction(h, "oa-connector-recovery", "conn.history");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task OaConnFailureRoute_dispatch_list_hides_originals_without_history()
+    {
+        await using var h = await Seed();
+        await RegisterScope(h);
+        await ConnPeople(h);
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
+        var maker = new ConnApi(host, await Login(host, h));
+        var root = await CreateResultConnector(h, maker, "dispatch-history-gate");
+        var job = await DispatchJob(h, root, "dispatch-history-gate");
+        await using var wire = await OaConnectorDispatchWireFixture.StartAsync();
+        using var client = DispatchHttp();
+        Assert.Equal(1, await DispatchWorker(h.Db, [ResultParticipant(h, root, wire, client)])
+            .ScanOnceAsync(DateTime.UtcNow, "dispatch-before-history"));
+
+        var route = DispatchesRoute(root);
+        using var before = await maker.Send(route);
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        var absent = await before.Content.ReadAsByteArrayAsync();
+        var assessment = Guid.NewGuid();
+        var terminal = Guid.NewGuid();
+        var receipt = Guid.NewGuid();
+        // 仅追加合成原件，保持原派发、作业和运输观察不变，比较同一列表的原始响应。
+        await using (var write = await h.Db.Database.BeginTransactionAsync())
+        {
+            await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_oa_conn_v1.result_assessments(tenant_id,environment_id,job_id,id,attempt,effect_knowledge,retryability,proof_ref)
+                SELECT tenant_id,environment_id,job_id,{assessment},attempt,'NO_EFFECT_PROVEN','DO_NOT_RETRY','history-fixture/1'
+                FROM cp6_oa_conn_v1.dispatch_observations
+                WHERE tenant_id={h.Tenant} AND environment_id={ScopeEnvironment} AND job_id={job.Id};
+                INSERT INTO cp6_oa_conn_v1.terminal_failures(tenant_id,environment_id,job_id,id,assessment_id,reason)
+                VALUES({h.Tenant},{ScopeEnvironment},{job.Id},{terminal},{assessment},'RELIABLE_REJECTION');
+                INSERT INTO cp6_oa_conn_v1.failure_applications(tenant_id,environment_id,job_id,failure_id,receipt_id,
+                    state,node_after,attempt,authority_epoch,authority_revision)
+                SELECT tenant_id,environment_id,job_id,{terminal},{receipt},'APPLIED_SUSPENDED',node_id,first_attempt,authority_epoch,authority_revision
+                FROM cp6_oa_conn_v1.dispatch_admissions
+                WHERE tenant_id={h.Tenant} AND environment_id={ScopeEnvironment} AND job_id={job.Id};
+                INSERT INTO cp6_oa_conn_v1.failure_outbox(tenant_id,environment_id,job_id,receipt_id)
+                VALUES({h.Tenant},{ScopeEnvironment},{job.Id},{receipt})
+                """);
+            await write.CommitAsync();
+        }
+
+        using var hidden = await maker.Send(route);
+        Assert.Equal(HttpStatusCode.OK, hidden.StatusCode);
+        Assert.Equal(absent, await hidden.Content.ReadAsByteArrayAsync());
+        var publicEntry = await ResultDispatch(maker, root, job.Id);
+        Assert.Equal("HTTP_ACK", publicEntry.GetProperty("transportState").GetString());
+        foreach (var property in new[] { "assessmentId", "effectKnowledge", "retryability", "terminalFailureId",
+                     "terminalFailureReason", "failureApplication", "failureReceiptId" })
+            Assert.False(publicEntry.TryGetProperty(property, out _), property);
+
+        await EngineeringAction(h, "oa-flow-admin", "conn.history");
+        using var wrongCatalog = await maker.Send(route);
+        Assert.Equal(HttpStatusCode.OK, wrongCatalog.StatusCode);
+        Assert.Equal(absent, await wrongCatalog.Content.ReadAsByteArrayAsync());
+        await EngineeringAction(h, "oa-connector-recovery", "conn.history");
+        var visible = await ResultDispatch(maker, root, job.Id);
+        Assert.Equal(assessment, visible.GetProperty("assessmentId").GetGuid());
+        Assert.Equal("NO_EFFECT_PROVEN", visible.GetProperty("effectKnowledge").GetString());
+        Assert.Equal("DO_NOT_RETRY", visible.GetProperty("retryability").GetString());
+        Assert.Equal(terminal, visible.GetProperty("terminalFailureId").GetGuid());
+        Assert.Equal("RELIABLE_REJECTION", visible.GetProperty("terminalFailureReason").GetString());
+        Assert.Equal("APPLIED_SUSPENDED", visible.GetProperty("failureApplication").GetString());
+        Assert.Equal(receipt, visible.GetProperty("failureReceiptId").GetGuid());
+        var detail = await maker.Data($"jobs/{job.Id:D}/context");
+        Assert.Equal(receipt, detail.GetProperty("failureReceiptId").GetGuid());
+        var historyMenu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-connector-recovery");
+        await h.Db.Sys_RoleActions.Where(r => r.MenuId == historyMenu.MenuId && r.RoleId == 72 && r.ActionCode == "conn.history")
+            .ExecuteDeleteAsync();
+        using var revoked = await maker.Send(route);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+        Assert.Equal(absent, await revoked.Content.ReadAsByteArrayAsync());
+        await maker.Reject($"jobs/{job.Id:D}/context", null, HttpStatusCode.NotFound, "RESOURCE_NOT_FOUND");
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task OaConnFailure_failed_and_not_observed_are_unknown_and_cannot_retry()
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-unknown");
@@ -50,7 +132,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "partial-effect-hold");
@@ -78,7 +160,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-pending");
@@ -124,7 +206,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-edge");
@@ -153,7 +235,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-retry");
@@ -191,7 +273,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-bounds");
@@ -238,7 +320,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-crash");
@@ -304,7 +386,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-late-success");
@@ -345,6 +427,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(applied.GetProperty("terminalFailureId").GetGuid(), after.GetProperty("terminalFailureId").GetGuid());
         Assert.Equal(applied.GetProperty("failureReceiptId").GetGuid(), after.GetProperty("failureReceiptId").GetGuid());
         Assert.Equal("RESULT_CONFLICT_QUARANTINED", after.GetProperty("resultState").GetString());
+        var recoveryMenu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-connector-recovery");
+        await h.Db.Sys_RoleActions.Where(r => r.MenuId == recoveryMenu.MenuId && r.RoleId == 72 && r.ActionCode == "conn.history")
+            .ExecuteDeleteAsync();
+        var quarantined = await ResultDispatch(maker, root, job.Id);
+        Assert.Equal("QUARANTINED", quarantined.GetProperty("resultState").GetString());
+        Assert.False(quarantined.TryGetProperty("terminalFailureId", out _));
         Assert.Null(await ResumeReceipt(h, job.Id));
         Assert.Single(wire.Sends);
         Assert.Single(wire.Queries);
@@ -355,7 +443,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-committed-cut");
@@ -397,7 +485,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var commit = new CommitFault();
         await using var h = await Seed(hook, commit);
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-commit-response");
@@ -434,7 +522,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var hook = new StartWriteHook();
         await using var h = await Seed(hook);
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-outbox-rollback");
@@ -481,7 +569,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var monitor = new FailureInstanceLock();
         await using var h = await Seed(monitor);
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-serialization");
@@ -530,7 +618,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h = await Seed();
         await RegisterScope(h);
-        await ConnPeople(h);
+        await FailurePeople(h);
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-instance-lock");
@@ -585,7 +673,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         ConnResource root = null!;
         var prepared = await IntakeSetup(h, beforeFreeze: async () =>
         {
-            await ConnPeople(h);
+            await FailurePeople(h);
             await EngineeringAction(h, "oa-inbox", "approve");
             await EngineeringAction(h, "oa-inbox", "query");
             var menu = await h.Db.Sys_Menus.SingleAsync(x => x.MenuKey == "oa-inbox");
@@ -658,8 +746,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h = await Seed();
         await RegisterScope(h);
         await ConnPeople(h);
-        await EngineeringAction(h, "oa-flow-admin", "conn.history");
-        await EngineeringAction(h, "oa-flow-admin", "conn.recovery");
+        await EngineeringAction(h, "oa-connector-recovery", "conn.history");
+        await EngineeringAction(h, "oa-connector-recovery", "conn.recovery");
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "failure-recovery-rights");
@@ -699,14 +787,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             originalInvocationRef = b.Id.ToString("D"), recoveryKind = "APPLY_KNOWN_RESULT", applicationKind = "TERMINAL_FAILURE",
             terminalFailureRef = reference.ToString("D"), basisRef = reference.ToString("D"), reason = "核对失败原件可见性"
         });
-        await EngineeringAction(h, "oa-flow-admin", "conn.failure.apply");
+        await EngineeringAction(h, "oa-connector-recovery", "conn.failure.apply");
         using var missingFailure = await maker.Send(recover, ApplyFailure(Guid.NewGuid()));
         Assert.Equal(HttpStatusCode.NotFound, missingFailure.StatusCode);
         using var missing = await maker.Send($"connector-invocations/{Guid.NewGuid():D}/results");
         await using var foreign = await Seed();
         await RegisterScope(foreign);
         await EngineeringAction(foreign, "oa-flow-admin", "conn.read");
-        await EngineeringAction(foreign, "oa-flow-admin", "conn.history");
+        await EngineeringAction(foreign, "oa-connector-recovery", "conn.history");
         var foreignMenu = await foreign.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-flow-admin");
         if (!await foreign.Db.Sys_RoleMenus.AnyAsync(r => r.MenuId == foreignMenu.MenuId && r.RoleId == 72))
         {
@@ -718,7 +806,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(HttpStatusCode.NotFound, crossTenant.StatusCode);
         Assert.Equal(await missing.Content.ReadAsByteArrayAsync(), await crossTenant.Content.ReadAsByteArrayAsync());
 
-        var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-flow-admin");
+        var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-connector-recovery");
         await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu.MenuId && r.RoleId == 72 && r.ActionCode == "conn.history").ExecuteDeleteAsync();
         using var revoked = await maker.Send($"connector-invocations/{b.Id:D}/results");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
@@ -737,8 +825,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h = await Seed();
         await RegisterScope(h);
         await ConnPeople(h);
-        await EngineeringAction(h, "oa-flow-admin", "conn.history");
-        await EngineeringAction(h, "oa-flow-admin", "conn.recovery");
+        await EngineeringAction(h, "oa-connector-recovery", "conn.history");
+        await EngineeringAction(h, "oa-connector-recovery", "conn.recovery");
         await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, ConnSettings());
         var maker = new ConnApi(host, await Login(host, h));
         var root = await CreateResultConnector(h, maker, "recovery-query-only");

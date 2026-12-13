@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.Core.Services.Sys;
 using CP6.Core.Services.Wf;
@@ -9,12 +10,18 @@ namespace CP6.Core.Services.Oa;
 
 public sealed partial class ConnectorVersionControlService
 {
+    public const string RecoveryPermissionMenu = "oa-connector-recovery";
     private const string RecoveryOperation = "CONNECTOR_RECOVERY";
     private sealed record RecoveryOriginal(Guid RootId, Guid VersionId, Guid InstanceId, Guid TokenId, string NodeId,
         byte[] Version, string? QueryContract, DateTime? QueryUntil, DateTime? RetryUntil, Guid? ResultId, Guid? ResumeReceiptId,
         Guid? AssessmentId, string? EffectKnowledge, string? Retryability, Guid? TerminalFailureId,
         string? TerminalFailureReason, string? FailureApplication, Guid? FailureReceiptId, bool RetryConsumed, int Sends, int MaxAttempts);
     private sealed record RecoveryChoice(string Kind, string Basis, string Reason, Guid? Result, Guid? Failure, Guid? Assessment);
+
+    internal static async Task<bool> HasRecoveryPermission(CP6Context context, UserPermissionContext actor, string action,
+        CancellationToken ct) => actor.MenuKeys.Contains(Menu) && actor.ActionKeys.Contains(RecoveryPermissionMenu + ":" + action) &&
+        await (from a in context.Sys_MenuActions join m in context.Sys_Menus on a.MenuId equals m.MenuId
+               where m.Enable && m.MenuKey == RecoveryPermissionMenu && a.ActionCode == action select a).AnyAsync(ct);
 
     public async Task<JsonElement> ReadRecoveryAsync(Guid jobId, CancellationToken ct)
     {
@@ -30,9 +37,7 @@ public sealed partial class ConnectorVersionControlService
 
     private async Task<RecoveryOriginal> VisibleRecovery(Guid jobId, UserPermissionContext actor, CancellationToken ct)
     {
-        try { await Require(actor, "conn.history", ct); }
-        catch (ScopeAuthorizationExceptionV1 error) when (error.Status == 403 && error.Message == "ACTION_FORBIDDEN")
-        { throw Error("RESOURCE_NOT_FOUND", 404); }
+        if (!await HasRecoveryPermission(db, actor, "conn.history", ct)) throw Error("RESOURCE_NOT_FOUND", 404);
         var entry = await db.Database.SqlQuery<RecoveryOriginal>($"""
             SELECT a.root_id AS "RootId",a.version_id AS "VersionId",a.instance_id AS "InstanceId",a.token_id AS "TokenId",
                    a.node_id AS "NodeId",j."RowVersion" AS "Version",p.content->>'resultQueryContract' AS "QueryContract",
@@ -130,8 +135,9 @@ public sealed partial class ConnectorVersionControlService
 
     private async Task RequireRecoveryAction(UserPermissionContext actor, RecoveryChoice choice, CancellationToken ct)
     {
-        await Require(actor, "conn.recovery", ct);
-        if (choice.Failure != null) await Require(actor, "conn.failure.apply", ct);
+        if (!await HasRecoveryPermission(db, actor, "conn.recovery", ct) ||
+            choice.Failure != null && !await HasRecoveryPermission(db, actor, "conn.failure.apply", ct))
+            throw Error("ACTION_FORBIDDEN", 403);
         if (choice.Assessment != null || choice.Result != null) await Require(actor, Permission("CONNECTOR", "activate"), ct);
     }
 

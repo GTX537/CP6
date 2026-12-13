@@ -73,7 +73,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var menuActionCount = await menuActions.CountAsync();
         var originalRoleActions = await roleActions.ToArrayAsync();
         var originalRoleMenus = await roleMenus.ToArrayAsync();
-        var expectedCodes = ConnActions.Concat(RecoveryCatalogActions).Append(fire).Order();
+        var expectedCodes = ConnActions.Append(fire).Order();
         Assert.False(await menuActions.AnyAsync(a => a.ActionCode == fire));
         Assert.All(await TriggerRuntimeRowCounts(db), count => Assert.Equal(0L, count));
 
@@ -119,16 +119,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task OaConnFailureRoute_recovery_actions_are_seeded_without_automatic_grants()
     {
-        const int flowMenuId = 734;
         var database = await server.CreateIsolatedDatabaseAsync();
         await using var h = await SeedForDatabase(database);
         OawfMenuSeed.EnsureSeeded(h.Db);
         OawfMenuSeed.EnsureSeeded(h.Db);
 
-        var actions = await h.Db.Sys_MenuActions.Where(a => a.MenuId == flowMenuId && RecoveryCatalogActions.Contains(a.ActionCode))
+        var recovery = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-connector-recovery");
+        Assert.NotEqual(734, recovery.MenuId);
+        var actions = await h.Db.Sys_MenuActions.Where(a => a.MenuId == recovery.MenuId)
             .Select(a => a.ActionCode).ToArrayAsync();
         Assert.Equal(RecoveryCatalogActions.Order(), actions.Order());
-        Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == flowMenuId && RecoveryCatalogActions.Contains(a.ActionCode)));
+        Assert.False(await h.Db.Sys_MenuActions.AnyAsync(a => a.MenuId == 734 && RecoveryCatalogActions.Contains(a.ActionCode)));
+        Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == recovery.MenuId));
+        Assert.False(await h.Db.Sys_RoleMenus.AnyAsync(a => a.MenuId == recovery.MenuId));
     }
 
     private static Task<long[]> TriggerRuntimeRowCounts(CP6Context db) => db.Database.SqlQueryRaw<long>("""

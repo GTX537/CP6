@@ -19,6 +19,7 @@ public sealed partial class ConnectorVersionControlService
         var root = await Root("CONNECTOR", rootId, token);
         var version = await Exact(root, versionId, token);
         if (!await CanReadSource(version, actor, token)) throw Error("RESOURCE_NOT_FOUND", 404);
+        var readHistory = await HasRecoveryPermission(db, actor, "conn.history", token);
         var rows = await db.Database.SqlQuery<DispatchView>($"""
             SELECT m.id AS "JobId",
               CASE WHEN m.state IN ('DISPATCH_ADMITTED','SENT','OUTCOME_UNKNOWN') AND (
@@ -29,11 +30,10 @@ public sealed partial class ConnectorVersionControlService
                 THEN 'CANCELLATION_REQUESTED' ELSE m.state END AS "State",
               coalesce(send.state,m.state) AS "TransportState", probe.state AS "OriginalQueryState",
               CASE WHEN a.simulated THEN 'SIMULATED' WHEN a.job_id IS NOT NULL THEN 'ADOPTED' ELSE 'UNPROVEN' END AS "Adoption",
-              CASE WHEN r.id IS NOT NULL AND fct.id IS NOT NULL THEN 'RESULT_CONFLICT_QUARANTINED'
-                   WHEN r.id IS NOT NULL THEN 'SUCCEEDED' WHEN EXISTS(
-                SELECT FROM cp6_oa_conn_v1.result_quarantine q WHERE (q.tenant_id,q.environment_id,q.job_id)=(a.tenant_id,a.environment_id,a.job_id))
-                THEN 'QUARANTINED' END AS "ResultState",
-              coalesce(ap.state, CASE WHEN r.id IS NOT NULL AND fct.id IS NULL THEN CASE WHEN
+              CASE WHEN quarantine.conflict AND {readHistory} THEN 'RESULT_CONFLICT_QUARANTINED'
+                   WHEN quarantine.conflict THEN 'QUARANTINED'
+                   WHEN r.id IS NOT NULL THEN 'SUCCEEDED' WHEN quarantine.present THEN 'QUARANTINED' END AS "ResultState",
+              coalesce(ap.state, CASE WHEN r.id IS NOT NULL AND NOT quarantine.conflict THEN CASE WHEN
                   i."Id" IS NULL OR i."Status" IN ({FlowInstanceStatus.Approved},{FlowInstanceStatus.Rejected},{FlowInstanceStatus.Withdrawn}) OR
                   t."Id" IS NULL OR t."Status"<>{FlowTokenStatus.Active} OR t."InstanceId"<>a.instance_id OR t."NodeId"<>a.node_id
                 THEN 'STALE_TOKEN' ELSE 'HELD' END END) AS "WorkflowResume",
@@ -56,11 +56,17 @@ public sealed partial class ConnectorVersionControlService
             LEFT JOIN cp6_oa_conn_v1.dispatch_cancellations c ON (c.tenant_id,c.environment_id,c.job_id)=(a.tenant_id,a.environment_id,a.job_id)
             LEFT JOIN cp6_oa_conn_v1.result_inbox r ON (r.tenant_id,r.environment_id,r.job_id)=(a.tenant_id,a.environment_id,a.job_id)
             LEFT JOIN cp6_oa_conn_v1.result_applications ap ON (ap.tenant_id,ap.environment_id,ap.job_id)=(r.tenant_id,r.environment_id,r.job_id)
-            LEFT JOIN cp6_oa_conn_v1.terminal_failures fct ON (fct.tenant_id,fct.environment_id,fct.job_id)=(a.tenant_id,a.environment_id,a.job_id)
+            LEFT JOIN LATERAL (
+                SELECT count(*)>0 AS present,coalesce(bool_or(q.reason='RESULT_CONFLICT_QUARANTINED' AND q.payload_sha256=r.payload_sha256),false) AS conflict
+                FROM cp6_oa_conn_v1.result_quarantine q
+                WHERE (q.tenant_id,q.environment_id,q.job_id)=(a.tenant_id,a.environment_id,a.job_id)
+            ) quarantine ON true
+            LEFT JOIN cp6_oa_conn_v1.terminal_failures fct ON {readHistory} AND
+                (fct.tenant_id,fct.environment_id,fct.job_id)=(a.tenant_id,a.environment_id,a.job_id)
             LEFT JOIN cp6_oa_conn_v1.failure_applications fa ON (fa.tenant_id,fa.environment_id,fa.job_id)=(fct.tenant_id,fct.environment_id,fct.job_id)
             LEFT JOIN LATERAL (
                 SELECT x.id,x.effect_knowledge,x.retryability FROM cp6_oa_conn_v1.result_assessments x
-                WHERE (x.tenant_id,x.environment_id,x.job_id)=(a.tenant_id,a.environment_id,a.job_id)
+                WHERE {readHistory} AND (x.tenant_id,x.environment_id,x.job_id)=(a.tenant_id,a.environment_id,a.job_id)
                   AND (fct.id IS NULL OR x.id=fct.assessment_id)
                 ORDER BY (x.effect_knowledge='EFFECT_OCCURRED') DESC,x.attempt DESC LIMIT 1
             ) assessment ON true
@@ -95,6 +101,11 @@ public sealed partial class ConnectorVersionControlService
                 AND m.kind='DISPATCH'
             ORDER BY m.id OFFSET {(page - 1) * 100} LIMIT 101
             """).ToArrayAsync(token);
-        return Value(new { page, hasNext = rows.Length > 100, entries = rows.Take(100) });
+        // 缺历史权和缺原件都使用原派发列表形状。隔离仅公开原有通用状态。
+        var entries = rows.Take(100).Select(row => readHistory && (row.AssessmentId != null || row.TerminalFailureId != null)
+            ? (object)row
+            : new { row.JobId, row.State, row.TransportState, row.OriginalQueryState, row.Adoption, row.ResultState,
+                row.WorkflowResume, row.ResumeReceiptId, row.BusinessOwnerApplication, row.BusinessOwnerEvidence });
+        return Value(new { page, hasNext = rows.Length > 100, entries });
     }, ct);
 }

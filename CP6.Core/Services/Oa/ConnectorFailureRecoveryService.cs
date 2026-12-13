@@ -27,8 +27,9 @@ public sealed partial class ConnectorControlRuntimeV1
     {
         if (!await StarterActive(db.CurrentTenantId, intent.Actor, ct)) return false;
         var access = await PostgreSqlPermissionReader.ReadAsync(db, intent.Actor, ct);
-        return access.MenuKeys.Contains("oa-flow-admin") && access.ActionKeys.Contains("oa-flow-admin:conn.read") &&
-            access.ActionKeys.Contains("oa-flow-admin:conn.history") && access.ActionKeys.Contains("oa-flow-admin:conn.recovery") &&
+        return access.ActionKeys.Contains("oa-flow-admin:conn.read") &&
+            await ConnectorVersionControlService.HasRecoveryPermission(db, access, "conn.history", ct) &&
+            await ConnectorVersionControlService.HasRecoveryPermission(db, access, "conn.recovery", ct) &&
             (intent.Kind != "RETRY_PROVEN_NO_EFFECT" || access.ActionKeys.Contains("oa-flow-admin:conn.connector.activate"));
     }
 

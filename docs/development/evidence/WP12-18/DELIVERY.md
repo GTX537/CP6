@@ -21,7 +21,7 @@ WP12-17 的派发准入、效果键、运输键、ResultInbox、成功回执和�
 | `ApprovalTaskDecisionOwnerV2.ConnectorResume` | 原 APP 操作槽增加失败参加者，负责同事务的作业与流程更新。原成功 Recorder、人工票及业务应用沿 WP12-17 回归覆盖。 |
 | `ConnectorControlRuntimeV1.Dispatch`、`ConnectorResultApplicationService` | 终态检查和一次性重试位于原准入门。结果原样入箱，终态后的冲突沿原隔离表，由原键、入箱重放和既有派发行为用例覆盖。 |
 | `ConnectorVersionControlService`、`ConnectorVersionControlController` | 增加准确 Job、原调用及带标签恢复路径。普通版本、控制、影响和原命令入口由既有 OA 连接器回归覆盖。 |
-| `OawfMenuSeed`、`OawfPermissionAttributeTests` | 在既有流程管理菜单的 PostgreSQL 初始化入口登记历史、恢复和失败应用动作。写入口按 HTTP 动词及路由模板登记。旧种子回归及新目录探针核对动作登记、幂等和角色授权边界。 |
+| `OawfMenuSeed`、`OawfPermissionAttributeTests` | 在 PostgreSQL 初始化入口登记独立的连接器恢复权限目录。写入口按 HTTP 动词及路由模板登记。旧种子回归及新目录探针核对动作登记、幂等和角色授权边界。 |
 | 派发及浏览器夹具 | 补充模拟失败原件、可选诊断和本席位固定端口。既有断言沿用，依旧用应用自身的 HTTP 与 worker 入口。 |
 
 ## 验收与证据
@@ -38,11 +38,11 @@ WP12-17 的派发准入、效果键、运输键、ResultInbox、成功回执和�
 
 按[变更影响](../../verification-by-impact.md)选择终态、成功应用、工作流、原生队列、PostgreSQL 前滚与目录、权限种子及既有 OA 消费者。实际 Main HTTP、独立 hosted worker、PostgreSQL 与 Chrome 使用本地环境，业务数据为合成数据，外部提供方为 `SIMULATED`。本卡新增的 PostgreSQL 目录生成保持原 762 个函数，增加 1 个 Core 迁移和新表的 10 个触发器。
 
-初版把恢复动作放入年历连接器种子，触发了三项旧目录清单和精确计数断言。第二候选把新增动作登记移至现有 OA 菜单的 PostgreSQL 初始化入口，由数据库探针验证准确的三个动作、重复登记及无默认角色授权。定时草稿 HTTP 原组合在共享库中已有旧运行记录，随后用独立前置库通过。定时草稿 Chrome 仍使用动态 Vite 端口，本轮因席位并行排除。连接器管理页面的实际 Chrome 复测通过。
+R0 初版把恢复动作放入年历连接器种子，触发了三项旧目录清单和精确计数断言。R0 第二候选移到 OA 菜单初始化入口后仍扩张了旧流程管理目录的精确期望，R1 按下节修复。定时草稿 HTTP 原组合在共享库中已有旧运行记录，随后用独立前置库通过。定时草稿 Chrome 使用动态 Vite 端口，R0 因席位并行排除。连接器管理页面的实际 Chrome 复测通过。
 
 WP12-17 的 8 项既有原结果和应用回归本轮重跑。历史前滚 `OaConnResult_forward_migration_preserves_historical_app_commands_and_dispatch` 依赖的 WP12-11 构建件已从原路径清理。该项沿用 `late-final-results.trx` 中逐项核实的历史结果，SHA-256 为 `0E0465B64F27D2796A0C03D09B5D688981EF14EA127A5F7463E04F04A734D7D8`。本卡的隔离 PostgreSQL 前滚另验原准入、ResultInbox、隔离正文及 ACL。 [WP12-17 交付记录](../WP12-17/DELIVERY.md)
 
-## 最终候选核对
+## R0 候选核对
 
 受影响范围内的 292 项 .NET 用例均有通过记录。终态组首轮有 8 项在 Windows 套接字绑定阶段以 10013 失败，业务断言尚未执行。保留首轮 TRX，在原允许端口的 55476–55479 子范围用同一程序集逐项复测，8 项均通过。Vitest 为 3/3，`vue-tsc --build --force` 退出码为 0。
 
@@ -60,6 +60,27 @@ WP12-17 的 8 项既有原结果和应用回归本轮重跑。历史前滚 `OaCo
 | `workflow-relational-recheck.trx` | 5/5 | `784FB810DD9503BEB0A8973B650255D669923C1F5E648DF6DA7A2A64362E0238` |
 
 工件根为 `D:/CP6-test-artifacts/WP12-18/exec-20261213T130705Z`。回执列出 8 份复测 TRX、浏览器截图和原始页面记录的完整摘要。构建使用 `-m:2`、`--disable-build-servers`、`DOTNET_PROCESSOR_COUNT=4`，内存受限模式关闭分析器。
+
+## R1 独立复核返工
+
+派发列表继续使用原连接器列表和来源读门。评估、终态和失败回执沿恢复入口的 `conn.history` 读门。无历史权与无原件使用同一个原派发响应形状。矛盾成功的隔离原因只向有历史权的主体展示，其他列表读取者仍可见通用隔离状态。
+
+恢复动作登记在 PostgreSQL 独立目录 `oa-connector-recovery`，保留 `conn.history`、`conn.recovery` 和 `conn.failure.apply` 原动作名。流程管理菜单仍负责基础读取和原准入控制。租户显式授予独立目录动作，菜单种子只登记词条。真实 PostgreSQL 种子探针验证独立目录、幂等及授权边界。
+
+既有 `OaConn_real_tenant_seed_registers_manual_fire_without_granting_it` 的完整方法与原主线逐行相同。总控原复核已确认 `OawfPermissionAttributeTests.cs` 只补精确的 POST 恢复路由，`OaConnectorDispatchPostgreSqlTests.cs` 只补可选日志、旧连接器和错误边夹具参数，旧断言保持原表达式。两文件在 R1 无差异。 [独立复核回执](D:/CP6-test-artifacts/WP12-18/verify-20261213T160241Z/RECEIPT.md:49)
+
+R1 定向验证共 205 项 .NET 通过，零失败、零跳过。控制种子文件的两个真实 PostgreSQL 用例分别由 control 和 failure 捕获。实际 Main HTTP 与 PostgreSQL 对比了缺失、无权、错误目录授权、正确授权和撤权。Vitest 3/3，Vue 类型检查退出 0。
+
+| R1 工件 | 实际结果 | SHA-256 |
+| --- | --- | --- |
+| `red-list.trx` | 原候选 0/1，新增原件导致无权响应字节不同 | `0259FB42257809BAE4AEF20873E017E7A4AAD8FB36A5366CDB64C110B2D3B8C9` |
+| `probe.trx` | 1/1 | `476A9772CE9E2DCA5FD743A1B31B32474C98B5E0C0417664F1C995EE20E2D68F` |
+| `failure.trx` | 20/20 | `7B2738A1AB218D77FB7145A45996AC2FEDDBE5A553D65A0A84057D4E3EEC6E5D` |
+| `original.trx` | 8/8 | `2D9A8C8ACE921D5BB67D0B173329A11959F0F089E9C83DC35F0D5C884FEB2DA3` |
+| `control.trx` | 21/21 | `021575B6EF0DFF721A2FE53B5E086B1177FA9C053A771056FF5597CAF54EA605` |
+| `permissions.trx` | 155/155 | `0F76846A4A2BE373B6444A5C6DE662315C40AA4F11ED4E7A00880224C143B352` |
+
+R1 工件目录为 D:/CP6-test-artifacts/WP12-18/r1-20261213T173432Z。构建、列举、测试及 Web 验证各自取得并释放本机重负载锁。完整结果和 A–H 本轮增量见返工回执。
 
 ## 剩余出口与下游
 
