@@ -108,7 +108,11 @@ public sealed class MesWorkOrderReleaseV1 : Migration
                           CROSS JOIN LATERAL pg_catalog.aclexplode(w.relacl) wa
                           CROSS JOIN LATERAL pg_catalog.aclexplode(p.nspacl) wu
                           WHERE w.oid='public."T_WorkOrder"'::regclass AND wa.grantee=r.oid AND wu.grantee=r.oid
-                            AND wa.privilege_type='SELECT' AND wu.privilege_type='USAGE')
+                            AND wa.privilege_type='SELECT' AND wu.privilege_type='USAGE'
+                            -- 共用日志写者可能只读工单。只有直接持有工单更新权的角色才可写下达事实。
+                            AND (a.privilege_type='SELECT' OR EXISTS (
+                                SELECT FROM pg_catalog.aclexplode(w.relacl) writer
+                                WHERE writer.grantee=r.oid AND writer.privilege_type='UPDATE')))
                 LOOP
                     EXECUTE format('GRANT USAGE ON SCHEMA cp6_mes_work_order_release_v1 TO %I',entry.rolname);
                     EXECUTE format('GRANT EXECUTE ON FUNCTION cp6_mes_work_order_release_v1.mapped_tenant() TO %I',entry.rolname);

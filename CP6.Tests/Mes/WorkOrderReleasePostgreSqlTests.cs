@@ -161,6 +161,48 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record SimulatedShopFloorPackage(Guid Root, Guid Slot, EngineeringSourceRefV1 Site,
         EngineeringSourceRefV1 Baseline, EngineeringSourceRefV1[] Members);
 
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0804_release_reuses_query_plans_and_rechecks_permissions_after_revocation()
+    {
+        var trace = new EngineeringAuthorityTrace();
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(), [trace, new ReleasePlans()]);
+        await EngineeringAction(h, OperationsOwnerV1.Mes, "query");
+        await h.Db.Database.OpenConnectionAsync();
+        var owner = PolicyAuthority(h);
+        async Task Read()
+        {
+            await using var transaction = await h.Db.Database.BeginTransactionAsync();
+            var authority = await owner.AuthorityAsync(OperationsOwnerV1.Mes, "query", default);
+            Assert.Equal(h.User, authority.Source.SubjectId);
+            await transaction.CommitAsync();
+        }
+
+        await Read();
+        trace.Begin();
+        for (var i = 0; i < 64; i++) await Read();
+        Assert.Equal(64, trace.Report(output, "独立事务逐次授权"));
+        var uses = await h.Db.Database.SqlQueryRaw<long>("""
+            SELECT coalesce(sum(generic_plans + custom_plans), 0)::bigint AS "Value"
+            FROM pg_catalog.pg_prepared_statements
+            WHERE NOT from_sql AND statement LIKE '%WITH field_subject AS MATERIALIZED%'
+            """).SingleAsync();
+        output.WriteLine($"授权预编译执行次数 {uses}");
+        await h.Db.Sys_Menus.Where(m => m.MenuKey == "mes-work-order")
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Enable, false));
+        Assert.Equal("ACTION_FORBIDDEN", await Denied(Read, 403));
+        Assert.True(uses > 1);
+    }
+
+    // 仅在本卡的隔离连接复用 SQL 执行计划。授权、原件和逐对象回调仍逐次访问 PostgreSQL。
+    private sealed class ReleasePlans : DbConnectionInterceptor
+    {
+        public override DbConnection ConnectionCreated(ConnectionCreatedEventData eventData, DbConnection connection)
+        {
+            connection.ConnectionString += ";Max Auto Prepare=512;Auto Prepare Min Usages=2";
+            return connection;
+        }
+    }
+
     private sealed class WorkOrderReleaseAbort : DbCommandInterceptor
     {
         public bool Armed { get; set; }
@@ -213,7 +255,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var fault = new WorkOrderIntakeLostCommit();
         var retry = new WorkOrderReleaseAbort();
         var database = await server.CreateIsolatedDatabaseAsync();
-        await using var h = await SeedForDatabase(database, [fault, retry]);
+        var trace = new EngineeringAuthorityTrace();
+        await using var h = await SeedForDatabase(database, [fault, retry, new ReleasePlans(), trace]);
+        await h.Db.Database.OpenConnectionAsync();
+        trace.Begin();
+        async Task Stage(string title)
+        {
+            trace.Report(output, title);
+            await ReleaseCheckpoint(title);
+            trace.Begin();
+        }
         var fixture = await SignedReservationSource(h, beforeFreeze: async () =>
         {
             foreach (var action in new[] { "release", "start", "release.suspend", "technical-copy.apply" })
@@ -225,8 +276,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             foreach (var action in new[] { "effect-manage", "effect-activate" })
                 await EngineeringAction(h, "mes-work-center", action);
         }, validity: TimeSpan.FromHours(4));
-        await ReleaseCheckpoint("冻结基线和独立许可已签署");
-        await h.Db.Database.OpenConnectionAsync();
+        await Stage("冻结基线和独立许可已签署");
         var intent = await RegisterIntake(h, fixture);
         var reservation = await ReserveIntake(h, fixture, intent);
         var workOrders = IntakeOwner(h, fixture);
@@ -245,12 +295,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var nextReservation = (await reservationOwner.ReserveAsync(nextBytes, default)).Receipt!.Reference;
         var next = await workOrders.CreateFromIntentAsync(new(nextIntent, nextReservation, creation.AuthorityVersion, null), default);
         if (original.WorkOrderId.CompareTo(next.WorkOrderId) > 0) (original, next) = (next, original);
-        await ReleaseCheckpoint("两根原生工单均已建单");
+        await Stage("两根原生工单均已建单");
         var snapshot = await workOrders.ReadManufacturingSnapshotAsync(original.WorkOrderId, original.SnapshotId, default);
         var occurrence = Assert.Single(snapshot.Operations);
         var root = new WorkOrderReleaseRootV1(snapshot.RootId, snapshot.Id, original.SnapshotDigest, []);
         var (quality, qualityControl) = await RegisterWorkOrderQuality(h, fixture, root, snapshot, occurrence);
-        await ReleaseCheckpoint("原生质量政策及目录已登记");
+        await Stage("原生质量政策及目录已登记");
         var resourceAuthority = ResourceTestAuthority(h);
         // 固定本场景资源时钟，隔离长时间装载专业原件与真实准入的时间条件。
         var gate = new ResourceWriteGateV1(h.Db, resourceAuthority, TestResourceSigning(), fixture.Clock);
@@ -280,12 +330,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var now = DateTimeOffset.FromUnixTimeSeconds(fixture.Clock.GetUtcNow().ToUnixTimeSeconds());
         var candidate = new WorkOrderResourceCandidateV1(root.RootId, root.SnapshotId, root.SnapshotDigest,
             occurrence.Operation.OccurrenceId, scope.Id, scope.Version, now.AddMinutes(10), now.AddMinutes(20), now.AddMinutes(8));
+        await Stage("质量义务已登记");
         var preflight = await release.PrepareResourceAsync(candidate, default);
         var claim = await release.ClaimResourceAsync(new(Guid.NewGuid(), preflight.Id, candidate), default);
         var request = new WorkOrderReleaseCommandV1(Guid.NewGuid(), [root with
         {
             Occurrences = [new(occurrence.Operation.OccurrenceId, qualityDigest, claim.CommandId)]
         }]);
+        await Stage("资源预检和 Claim 已完成");
         var second = await workOrders.ReadManufacturingSnapshotAsync(next.WorkOrderId, next.SnapshotId, default);
         var secondOccurrence = Assert.Single(second.Operations).Operation;
         var partial = request with { Roots = [request.Roots[0], new(next.WorkOrderId, next.SnapshotId, next.SnapshotDigest,
@@ -302,14 +354,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Roots = [request.Roots[0] with { SnapshotId = Guid.NewGuid() }]
         }, default), 404));
 
-        await ReleaseCheckpoint("开始注入序列化冲突及提交回包丢失");
+        await Stage("开始注入序列化冲突及提交回包丢失");
         retry.Armed = true;
         fault.Armed = true;
         Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", await Denied(() => release.ReleaseAsync(request, default), 503));
         retry.Armed = false;
         Assert.Equal(2, retry.Attempts);
+        await Stage("两次下达尝试及提交回包丢失已验证");
         var recovered = await release.OriginalAsync(root.RootId, request.OperationId, default);
-        await ReleaseCheckpoint("同键恢复已读取提交原件");
+        await Stage("同键恢复已读取提交原件");
         var decision = Assert.Single(recovered.Receipt!.Roots);
         Assert.Equal("RELEASED", decision.Lifecycle);
         Assert.Equal("REQUIRES_CURRENT_ADMISSION", decision.ExecutionAdmission);
@@ -317,23 +370,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(WorkOrderStatus.Draft, await h.Db.WorkOrders.Where(w => w.Id == root.RootId).Select(w => w.Status).SingleAsync());
         Assert.Empty(await h.Db.ProductionResults.ToArrayAsync());
         Assert.Equal(request.OperationId, (await release.ReleaseAsync(request, default)).OperationId);
+        await Stage("原键原体重放已验证");
+        var altered = request.Roots[0].Occurrences[0] with { ResourceClaimId = Guid.NewGuid() };
+        Assert.Equal("ORIGINAL_OPERATION_INPUT_CONFLICT", await Denied(() => release.ReleaseAsync(request with
+        {
+            Roots = [request.Roots[0] with { Occurrences = [altered] }]
+        }, default), 409));
+        await Stage("原键改载荷拒绝已验证");
         Assert.Equal("WORK_ORDER_RELEASE_STATE_CHANGED", await Denied(
             () => release.ReleaseAsync(request with { OperationId = Guid.NewGuid() }, default), 409));
+        await Stage("换键拒绝已验证");
         Assert.Equal(3, await h.Db.Database.SqlQueryRaw<int>("""
             SELECT count(*)::int AS "Value" FROM cp6_mes_work_order_release_v1.handoffs
             """).SingleAsync());
         Assert.Equal(decision.SnapshotId, (await authority.ExecuteAsync(OperationsOwnerV1.Mes, "start", true,
             (a, token) => release.HoldCurrentExecutionAsync(h.Db, a, root.RootId, request.OperationId, token))).SnapshotId);
 
+        await Stage("独立执行准入已验证");
         var suspended = await release.SuspendAsync(new(Guid.NewGuid(), root.RootId, request.OperationId), default);
+        await Stage("暂停已提交");
         var suspendedContext = await release.ContextAsync(root.RootId, root.SnapshotId, default);
         Assert.Equal("SUSPENDED", suspendedContext.ExecutionAdmission);
         Assert.Equal(suspended.Handoffs, suspendedContext.Handoffs);
         Assert.Equal("SUSPENDED", (await release.OriginalSuspensionAsync(root.RootId, suspended.OperationId, default)).ExecutionAdmission);
+        await Stage("暂停上下文与原件已核");
         Assert.Equal("WORK_ORDER_EXECUTION_SUSPENDED", await Denied(() => authority.ExecuteAsync(OperationsOwnerV1.Mes, "start", true,
             (a, token) => release.HoldCurrentExecutionAsync(h.Db, a, root.RootId, request.OperationId, token)), 409));
         Assert.Equal("RELEASED", Assert.Single((await release.OriginalAsync(root.RootId, request.OperationId, default)).Receipt!.Roots).Lifecycle);
 
+        await Stage("暂停后拒执行且原下达仍可读");
         var copySlot = Guid.NewGuid();
         var shopFloor = new SimulatedShopFloorPackage(root.RootId, copySlot, snapshot.Source.Site,
             snapshot.Source.Baseline, [occurrence.FrozenUse.Document]);
@@ -360,7 +425,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }, default), 409));
         Assert.Equal(applied, await release.OriginalTechnicalCopyAsync(root.RootId, firstCopy.OperationId, default));
 
-        await ReleaseCheckpoint("现场副本应用及封止已验证");
+        await Stage("现场副本应用及封止已验证");
         // 下达事务还持有平台授权锁。用撤回触发器的同一物理锁验证工程围栏，
         // 避免把正常命令先到达的平台授权锁误判为工程文档锁。
         var readyDocument = await Documents(h, fixture.Files).ReadAsync(occurrence.FrozenUse.Document.Id);
@@ -404,7 +469,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await peer.CommitAsync(withdrawalToken);
         }
         await peerDocuments.AvailabilityAsync(AvailabilityCommand(readyDocument, "WITHDRAW"), withdrawalToken);
-        await ReleaseCheckpoint("工程文档物理锁及撤回已验证");
+        await Stage("工程文档物理锁及撤回已验证");
         Assert.Equal("ENGINEERING_BASELINE_SOURCES_CHANGED", await Denied(
             () => release.ReleaseAsync(request with { OperationId = Guid.NewGuid() }, default), 412));
 
@@ -421,6 +486,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(absent, await IntakeHttpDenied(controller,
             () => controller.ReleaseResourceOriginal(root.RootId, root.SnapshotId, occurrence.Operation.OccurrenceId, release, default)));
         Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.TechnicalCopyOriginal(root.RootId, firstCopy.OperationId, release, default)));
+        await Stage("工程撤回与子键撤权同体已验证");
     }
 
     private static Task ReleaseCheckpoint(string milestone)

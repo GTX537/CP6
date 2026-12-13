@@ -10,6 +10,61 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     [CurrentPermissionPostgresFact]
+    public async Task Wp0804_engineering_reader_with_shared_journal_cannot_write_release_tables()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261129211500_FinanceMasterProfessionalVersions");
+        await using var h = await SeedForDatabase(database);
+        var role = "wp0804_engineering_" + Guid.NewGuid().ToString("N");
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        async Task Execute(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        // 沿用 WP05-12 的工单读取、共用日志写入与工程原件写入组合。
+        await Execute($"""
+            CREATE ROLE {role} NOSUPERUSER NOBYPASSRLS;
+            DO $$ DECLARE ns text; BEGIN
+              FOR ns IN SELECT nspname FROM pg_namespace WHERE nspname='public' OR left(nspname,4)='cp6_' LOOP
+                EXECUTE format('GRANT USAGE ON SCHEMA %I TO {role}',ns);
+                EXECUTE format('GRANT SELECT ON ALL TABLES IN SCHEMA %I TO {role}',ns);
+              END LOOP;
+            END $$;
+            GRANT UPDATE(revision) ON cp6_platform_admin_guard_v1.root TO {role};
+            GRANT UPDATE(epoch) ON cp6_scope_authorization_v1.fences TO {role};
+            GRANT INSERT ON cp6_main_owner_v1.operations,cp6_engineering_baseline_v1.baselines,
+              cp6_engineering_baseline_v1.members,cp6_engineering_baseline_v1.intents,cp6_engineering_baseline_v1.successors TO {role};
+            """);
+        var graph = OperationsOwnerV1.GraphTableNames(h.Db, OperationsOwnerV1.EngineeringBaseline, true);
+        foreach (var table in graph.Business.Concat(graph.Masters).Distinct())
+            await Execute($"GRANT MAINTAIN ON TABLE {table} TO {role}");
+
+        async Task<string[]> Grants(string stage)
+        {
+            var rows = await h.Db.Database.SqlQuery<string>($"""
+                SELECT t.name || ':' || coalesce(
+                    (SELECT string_agg(a.privilege_type, ',' ORDER BY a.privilege_type)
+                       FROM aclexplode(c.relacl) a WHERE a.grantee={role}::regrole),'-')
+                    || ':' || coalesce(has_table_privilege({role}::name,c.oid,'SELECT')::text,'-')
+                    || ':' || coalesce(has_table_privilege({role}::name,c.oid,'INSERT')::text,'-') AS "Value"
+                FROM (VALUES ('handoffs'),('copy_applications')) t(name)
+                LEFT JOIN pg_catalog.pg_class c ON c.oid=to_regclass('cp6_mes_work_order_release_v1.' || t.name)
+                ORDER BY t.name
+                """).ToArrayAsync();
+            output.WriteLine($"{stage} 表、直接权限、有效 SELECT、有效 INSERT 为 {string.Join(" / ", rows)}");
+            return rows;
+        }
+
+        Assert.Equal(["copy_applications:-:-:-", "handoffs:-:-:-"], await Grants("旧库"));
+        await h.Db.Database.MigrateAsync("20261212015000_EstimateCalculationV2");
+        Assert.Equal(["copy_applications:-:-:-", "handoffs:-:-:-"], await Grants("下达迁移前"));
+        await h.Db.Database.MigrateAsync();
+        var after = await Grants("前滚后");
+        Assert.Equal(["copy_applications:SELECT:true:false", "handoffs:SELECT:true:false"], after);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0804_forward_keeps_old_rows_and_derives_original_direct_grants()
     {
         var database = await server.CreateIsolatedDatabaseAsync("20261212002000_ResourceFactV1");
@@ -32,7 +87,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             CREATE ROLE {legacyWriter};
             GRANT {writer} TO {member};
             GRANT USAGE ON SCHEMA public,cp6_main_owner_v1 TO {writer};
-            GRANT SELECT ON public."T_WorkOrder" TO {writer};
+            GRANT SELECT,UPDATE ON public."T_WorkOrder" TO {writer};
             GRANT SELECT,INSERT ON cp6_main_owner_v1.operations TO {writer};
             GRANT USAGE ON SCHEMA public,cp6_storage_core,cp6_scheduling_v1 TO {legacyWriter};
             GRANT USAGE ON SEQUENCE cp6_storage_core.rowversion_v1 TO {legacyWriter};
