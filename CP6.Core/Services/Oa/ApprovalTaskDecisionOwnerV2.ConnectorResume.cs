@@ -15,6 +15,40 @@ public sealed partial class ApprovalTaskDecisionOwnerV2
 
     internal bool OwnsConnectorContext(CP6Context context) => ReferenceEquals(db, context);
 
+    // 继续使用原 APP 操作槽和事务。只有实际进入 APP 业务终态才需要生成业务决定。
+    internal async Task<FlowEngine.ConnectorFailureRoute> ApplyConnectorFailureAsync(Wf_FlowInstance instance,
+        Wf_FlowToken token, FlowSchema schema, ConnectorOriginalOperationV1 operation, Guid failureId, Guid receipt,
+        string reason, Wf_ServiceJob job, DateTime now, ScopeAuthorizationLeaseV1 fence, CancellationToken ct)
+    {
+        await scope.ValidateAsync(fence, ct);
+        await Ready(ct);
+        var original = await OperationOriginal(instance.Id, ct);
+        var raw = ApprovalCanonicalV2.Bytes(new { operation.Identity, failureId, receipt, operation.EffectKey, kind = "FAILURE_ROUTE" });
+        var command = new PersonalFormOwnerV2.Command<ConnectorDispatchIdentityV1>(receipt.ToString("D"), null,
+            operation.Identity, ApprovalCanonicalV2.Hash(raw), raw, null);
+        await BeginOperation(receipt, Guid.Empty, "OA_CONNECTOR_RESUME", job.Id, instance.Id, null, command, ct);
+        var engine = new FlowEngine(db, new ApproverResolver(db, exactConditions: true));
+        var route = await engine.StageApprovalConnectorFailureV2(original, instance, token, schema, reason, ct);
+        if (route.State != "INTEGRITY_HOLD")
+        {
+            job.Status = ServiceJobStatus.Failed;
+            job.LastError = reason;
+            job.CompletedAtUtc = now;
+            await engine.SaveApprovalRuntime(ct);
+            await db.SaveChangesAsync(ct);
+            await engine.SaveApprovalAssignments(ct);
+            await engine.SavePendingApproversV2(receipt, "APP_OPERATION", ct);
+            foreach (var created in engine.CreatedApprovalAssignments)
+                await OperationNotification(receipt, created.PrincipalId, created.InstanceId, created.TaskId,
+                    "TASK_ASSIGNED", "连接器错误路由已生成待办", ct);
+            await db.SaveChangesAsync(ct);
+        }
+        await CompleteOperation(receipt, command, job.Id, Convert.ToBase64String(instance.RowVersion!),
+            new { instance.Id, instance.Status, Route = route.State }, new { failureId, job.Id, fence.Snapshot }, ct);
+        await Ready(ct);
+        return route;
+    }
+
     // 工作流内核、真实 APP 决策证据和 Outbox 共用调用方的 Tx D。
     internal async Task<Guid?> ApplyConnectorResumeAsync(Wf_FlowInstance instance, Wf_FlowToken token, FlowSchema schema,
         ConnectorOriginalOperationV1 operation, string serviceRegistration, Guid receipt, Dictionary<string, object?> output,

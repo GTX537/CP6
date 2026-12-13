@@ -13,6 +13,8 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private static readonly string[] RecoveryCatalogActions = ["conn.history", "conn.recovery", "conn.failure.apply"];
+
     [CurrentPermissionPostgresFact]
     public async Task OaConn_real_tenant_seed_registers_manual_fire_without_granting_it()
     {
@@ -71,7 +73,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var menuActionCount = await menuActions.CountAsync();
         var originalRoleActions = await roleActions.ToArrayAsync();
         var originalRoleMenus = await roleMenus.ToArrayAsync();
-        var expectedCodes = ConnActions.Append(fire).Order();
+        var expectedCodes = ConnActions.Concat(RecoveryCatalogActions).Append(fire).Order();
         Assert.False(await menuActions.AnyAsync(a => a.ActionCode == fire));
         Assert.All(await TriggerRuntimeRowCounts(db), count => Assert.Equal(0L, count));
 
@@ -112,6 +114,21 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.All(runtimeRows, count => Assert.Equal(0L, count));
             output.WriteLine($"{phase}播种 两租户 fire 各 1 条，角色动作及菜单增量 0，六个主体无 fire，运行记录 {string.Join(", ", runtimeRows)}");
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task OaConnFailureRoute_recovery_actions_are_seeded_without_automatic_grants()
+    {
+        const int flowMenuId = 734;
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        OawfMenuSeed.EnsureSeeded(h.Db);
+        OawfMenuSeed.EnsureSeeded(h.Db);
+
+        var actions = await h.Db.Sys_MenuActions.Where(a => a.MenuId == flowMenuId && RecoveryCatalogActions.Contains(a.ActionCode))
+            .Select(a => a.ActionCode).ToArrayAsync();
+        Assert.Equal(RecoveryCatalogActions.Order(), actions.Order());
+        Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == flowMenuId && RecoveryCatalogActions.Contains(a.ActionCode)));
     }
 
     private static Task<long[]> TriggerRuntimeRowCounts(CP6Context db) => db.Database.SqlQueryRaw<long>("""

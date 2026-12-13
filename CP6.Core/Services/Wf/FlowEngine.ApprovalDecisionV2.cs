@@ -24,6 +24,23 @@ public partial class FlowEngine
         return await _db.Wf_FlowInstances.SingleAsync(x => x.Id == root, ct);
     }
 
+    internal async Task<ConnectorFailureRoute> StageApprovalConnectorFailureV2(ApprovalSubmitCommandV2 original,
+        Wf_FlowInstance instance, Wf_FlowToken token, FlowSchema schema, string reason, CancellationToken ct)
+    {
+        if (!_db.Database.IsNpgsql() || _db.Database.CurrentTransaction == null || _db.ChangeTracker.HasChanges() ||
+            ApprovalInstanceId(original) != instance.Id || instance.Creator != ApprovalRuntimeV2)
+            throw new ScopeAuthorizationExceptionV1("FAILURE_RECORDER_UNAVAILABLE", 409);
+        _approvalStartV2 = true;
+        _approvalDecisionV2 = true;
+        _approvalOriginal = original;
+        var route = await StageConnectorFailureAsync(instance, token, schema, reason);
+        if (route.State != "INTEGRITY_HOLD") await DrainApprovalSubflows(ct);
+        // 已采用的 APP 终结校验要求成功原件与原人工票。失败路由到达该边界时回滚整笔本地应用。
+        if (instance.Status is FlowInstanceStatus.Approved or FlowInstanceStatus.Rejected)
+            throw new ScopeAuthorizationExceptionV1("FAILURE_RECORDER_UNAVAILABLE", 409);
+        return route;
+    }
+
     // The Owner has already locked the native Scope, command, instance and task, checked
     // both versions and acquired current human authority. This adapter only stages the
     // existing algorithm; its caller records the vote/decision and owns the single commit.

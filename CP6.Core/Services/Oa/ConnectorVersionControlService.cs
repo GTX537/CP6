@@ -107,6 +107,11 @@ public sealed partial class ConnectorVersionControlService(CP6Context db, IHttpC
     public Task<JsonElement> CommandAsync(string commandId,CancellationToken ct) => Read(async(actor,token)=>
     {
         var original=await Original(actor.UserId,commandId,token);
+        if (original?.Operation == RecoveryOperation && original.Target is Guid job)
+        {
+            try { await VisibleRecovery(job, actor, token); }
+            catch (ScopeAuthorizationExceptionV1 error) when (error.Status == 404) { original = null; }
+        }
         return original==null ? Value(new {commandId,outcome="NOT_OBSERVED"}) : Stored(original.Receipt);
     },ct);
 

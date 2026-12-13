@@ -31,6 +31,9 @@ internal sealed class OaConnectorDispatchWireFixture : IAsyncDisposable
     internal bool LoseReply { get; set; }
     internal bool FirstQueryNotObserved { get; set; }
     internal bool SecondQueryWrongDigest { get; set; }
+    internal string? FailureObservation { get; set; }
+    internal string? QueryFailureObservation { get; set; }
+    internal bool ReportContradictoryResult { get; set; }
     internal int Effects => effects.Count;
     internal Uri Origin => new(app.Urls.Single());
     internal sealed record Call(string Effect, string Transport, string Digest, byte[] Body);
@@ -40,7 +43,7 @@ internal sealed class OaConnectorDispatchWireFixture : IAsyncDisposable
         var fixture = new OaConnectorDispatchWireFixture();
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.WebHost.UseUrls(OwnedHttpPort.Url());
         fixture.app = builder.Build();
         fixture.app.MapPost("/operations", fixture.Send);
         fixture.app.MapGet("/operations/{key}", fixture.Query);
@@ -59,7 +62,8 @@ internal sealed class OaConnectorDispatchWireFixture : IAsyncDisposable
         {
             if (BeforeEffect != null) await BeforeEffect(call);
             Assert.Equal(call.Digest, Convert.ToHexString(SHA256.HashData(call.Body)).ToLowerInvariant());
-            Assert.Equal(call.Body, effects.GetOrAdd(call.Effect, call).Body);
+            if (FailureObservation is null or "provider-failed" or "simulated-effect-occurred/1")
+                Assert.Equal(call.Body, effects.GetOrAdd(call.Effect, call).Body);
             Arrived.TrySetResult(call);
         }
         catch (Exception error)
@@ -69,7 +73,9 @@ internal sealed class OaConnectorDispatchWireFixture : IAsyncDisposable
         }
         if (HoldReply != null) await HoldReply.WaitAsync(context.RequestAborted);
         if (LoseReply) { context.Abort(); return; }
-        await context.Response.WriteAsJsonAsync(Reply(call, "ACK", payload: ResultPayload));
+        await context.Response.WriteAsJsonAsync(FailureObservation == null
+            ? Reply(call, "ACK", payload: ResultPayload)
+            : Reply(call, "FAILED", FailureObservation));
     }
 
     private async Task Query(HttpContext context)
@@ -77,11 +83,18 @@ internal sealed class OaConnectorDispatchWireFixture : IAsyncDisposable
         var call = Read(context.Request, []);
         Assert.Equal(call.Effect, context.Request.RouteValues["key"]);
         Queries.Enqueue(call);
-        if (FirstQueryNotObserved && Queries.Count == 1 || !effects.TryGetValue(call.Effect, out var original))
+        if (QueryFailureObservation != null)
+        {
+            await context.Response.WriteAsJsonAsync(Reply(call, "FAILED", QueryFailureObservation));
+            return;
+        }
+        effects.TryGetValue(call.Effect, out var original);
+        if (FirstQueryNotObserved && Queries.Count == 1 || original == null && !ReportContradictoryResult)
         {
             await context.Response.WriteAsJsonAsync(Reply(call, "NOT_OBSERVED"));
             return;
         }
+        original ??= call;
         Assert.Equal((original.Effect, original.Transport, original.Digest), (call.Effect, call.Transport, call.Digest));
         if (SecondQueryWrongDigest && Queries.Count == 2)
             original = original with { Digest = new string('0', 64) };
@@ -115,6 +128,7 @@ internal class OaConnectorDispatchHttpParticipant(Guid tenant, Guid environment,
     : IConnectorDispatchAdmissionV1
 {
     internal int Preparations { get; private set; }
+    internal TimeSpan? RetryRetention { get; set; }
     public bool IsSimulation => true;
     public bool Matches(RegisteredConnectorVersionV1 v) => v.TenantId == tenant && v.EnvironmentId == environment &&
         v.Pin == pin && v.Implementation == "wp1216-http-fixture" && v.ImplementationVersion == "1.0" &&
@@ -125,7 +139,7 @@ internal class OaConnectorDispatchHttpParticipant(Guid tenant, Guid environment,
         v.CredentialGeneration == "generation-1" && v.AdoptionEvidence == "isolated-contract-fixture";
 
     public ConnectorOperationGuaranteesV1 Guarantees(RegisteredConnectorVersionV1 v) =>
-        new(v.IdempotencyContract == "simulated-idempotency/1" ? TimeSpan.FromMinutes(30) : null,
+        new(v.IdempotencyContract == "simulated-idempotency/1" ? RetryRetention ?? TimeSpan.FromMinutes(30) : null,
             v.ResultQueryContract == "simulated-original-query/1" ? TimeSpan.FromMinutes(30) : null, false);
 
     public async Task<ConnectorDispatchQualificationV1?> PrepareAsync(CP6Context db, RegisteredConnectorVersionV1 version,
@@ -184,13 +198,24 @@ internal class OaConnectorDispatchHttpParticipant(Guid tenant, Guid environment,
         {
             SuccessfulResult = observed.Result is { } result
                 ? new(o, result.Service, result.Schema, result.Fingerprint, "simulated-original-result/1", result.Payload)
-                : null
+                : null,
+            FailureAssessment = this is IConnectorFailureApplicationV1 && observed.State == "FAILED" ? observed.OriginalProofRef switch
+            {
+                "simulated-no-effect-denied/1" => new(o, "simulated-service/1", observed.OriginalProofRef,
+                    ConnectorEffectKnowledgeV1.NoEffectProven, ConnectorRetryabilityV1.DoNotRetry),
+                "simulated-no-effect-retry/1" => new(o, "simulated-service/1", observed.OriginalProofRef,
+                    ConnectorEffectKnowledgeV1.NoEffectProven, ConnectorRetryabilityV1.RetryAllowed),
+                "simulated-effect-occurred/1" => new(o, "simulated-service/1", observed.OriginalProofRef,
+                    ConnectorEffectKnowledgeV1.EffectOccurred, ConnectorRetryabilityV1.Hold),
+                _ => null
+            } : null
         };
     }
 }
 
 internal sealed class OaConnectorResultHttpParticipant(Guid tenant, Guid environment, ConnectorPinV1 pin, Uri origin, HttpClient client)
-    : OaConnectorDispatchHttpParticipant(tenant, environment, pin, origin, client), IConnectorResultApplicationV1
+    : OaConnectorDispatchHttpParticipant(tenant, environment, pin, origin, client), IConnectorResultApplicationV1,
+        IConnectorFailureApplicationV1
 {
     internal Func<CancellationToken, Task>? BeforeApply { get; init; }
     internal int MaxMessageLength { get; set; } = 60;
@@ -207,4 +232,13 @@ internal sealed class OaConnectorResultHttpParticipant(Guid tenant, Guid environ
         return AllowApply && (await PostgreSqlPermissionReader.ReadAsync(db, original.StarterId, ct))
             .ActionKeys.Contains("oa-flow-admin:conn.connector.activate");
     }
+
+    public Task<bool> MayApplyFailureAsync(CP6Context db, RegisteredConnectorVersionV1 version,
+        ConnectorOriginalOperationV1 original, ScopeAuthorizationSnapshotV1 authority, CancellationToken ct) =>
+        MayApplyAsync(db, version, original, authority, ct);
+
+    public async Task<bool> MayRetryAsync(CP6Context db, RegisteredConnectorVersionV1 version,
+        ConnectorDispatchRequestV1 request, string proofRef, CancellationToken ct) =>
+        proofRef == "simulated-no-effect-retry/1" && (await PostgreSqlPermissionReader.ReadAsync(db, request.Original.StarterId, ct))
+            .ActionKeys.Contains("oa-flow-admin:conn.connector.activate");
 }

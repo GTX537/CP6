@@ -121,6 +121,13 @@ public sealed class WfServiceJobService : IWfServiceJobService
                 }
 
                 // ④ 执行前状态闸（P0-5）：实例 Running 且 token Active 且仍在 job.NodeId，否则 Cancelled 不执行
+                if (_db.Database.IsNpgsql() && _connectorResults != null &&
+                    job.Kind is (ServiceKind.WebApi or WfJobKind.DeferredWebApiStart) &&
+                    await _connectorResults.KnownFailureIdAsync(job.Id, ct) is Guid frozenFailure)
+                {
+                    if (await ApplyKnownConnectorFailure(job, frozenFailure, nowUtc, ct)) processed++;
+                    continue;
+                }
                 var inst = await _db.Wf_FlowInstances.FirstOrDefaultAsync(i => i.Id == job.InstanceId, ct);
                 var tok = await _db.Wf_FlowTokens.FirstOrDefaultAsync(t => t.Id == job.TokenId, ct);
                 if (inst is null || inst.Status != FlowInstanceStatus.Running
@@ -182,6 +189,11 @@ public sealed class WfServiceJobService : IWfServiceJobService
                     catch (Exception ex) { result = ServiceTaskResult.Fail(ex.Message); }
                 }
 
+                if (result.ConnectorFailureId is Guid failureId)
+                {
+                    if (await ApplyKnownConnectorFailure(job, failureId, nowUtc, ct)) processed++;
+                    continue;
+                }
                 if (result.ConnectorResultId is Guid resultId)
                 {
                     try
@@ -217,6 +229,23 @@ public sealed class WfServiceJobService : IWfServiceJobService
         }
 
         return processed;
+    }
+
+    private async Task<bool> ApplyKnownConnectorFailure(Wf_ServiceJob job, Guid failure, DateTime nowUtc, CancellationToken ct)
+    {
+        try
+        {
+            var runtime = _connectorResults ?? throw new ScopeAuthorizationExceptionV1("FAILURE_RECORDER_UNAVAILABLE");
+            return await runtime.ApplyFailureAsync(job, failure, _engine, _appRecorder, ct);
+        }
+        catch (ScopeAuthorizationExceptionV1 error)
+        {
+            _logger?.LogWarning("连接器终态应用待核对，Job {JobId}，状态 {Status}", job.Id, error.Message);
+            // 授权或同事务参加者缺失已确认回滚。保留终态，只安排原件在本地重新应用。
+            var held = ServiceTaskResult.HoldDispatch(error.Message, nowUtc);
+            await CommitClaimAsync(job, current => CompleteAsync(current, held, nowUtc, ct), ct);
+            return false;
+        }
     }
 
     private IQueryable<Guid> ReadyJobIds(DateTime nowUtc)

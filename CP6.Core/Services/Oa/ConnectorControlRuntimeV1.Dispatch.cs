@@ -12,12 +12,26 @@ public sealed partial class ConnectorControlRuntimeV1
 {
     private sealed record OriginalRow(Guid InstanceId, Guid TokenId, string NodeId, Guid FlowVersionId, Guid RootId,
         Guid VersionId, string SourceKind, string Operation, Guid ProfileId, Guid StarterId,
-        string EffectKey, string TransportKey, string InputSha256, DateTime? QueryUntil, string ServiceRegistration);
+        string EffectKey, string TransportKey, string InputSha256, DateTime? QueryUntil, string ServiceRegistration,
+        Guid ProfileRevision, DateTime? IdempotencyUntil, string DisclosureDecision, string? OwnerDecision);
 
     private sealed record DispatchPlan(IConnectorDispatchAdmissionV1 Provider, RegisteredConnectorVersionV1 Version,
-        ConnectorOriginalOperationV1 Original, ConnectorDispatchRequestV1? Send, DateTime DeadlineUtc, DateTime? QueryUntil);
+        ConnectorOriginalOperationV1 Original, ConnectorDispatchRequestV1? Send, DateTime DeadlineUtc, DateTime? QueryUntil,
+        bool QueryOnly);
 
-    private sealed record DispatchObservation(string State, string? ProofRef, ConnectorSuccessfulResultV1? Result = null);
+    private sealed record DispatchObservation(string State, string? ProofRef, ConnectorSuccessfulResultV1? Result = null,
+        ConnectorFailureAssessmentV1? Assessment = null);
+
+    private static ConnectorOriginalOperationV1 BindOriginal(Guid tenant, Guid environment, Guid job, OriginalRow source) =>
+        new(new ConnectorDispatchIdentityV1(tenant, environment, job, source.InstanceId, source.TokenId,
+            source.NodeId, source.FlowVersionId, new(source.SourceKind, source.RootId, source.VersionId, source.Operation)),
+            source.EffectKey, source.TransportKey, source.InputSha256, source.StarterId);
+
+    private async Task<ServiceTaskResult?> ReadKnownWork(Guid job, CancellationToken ct)
+    {
+        if (await ReadTerminalFailure(job, ct) is { } failure) return ServiceTaskResult.ApplyConnectorFailure(failure.Id);
+        return await ReadResult(job, ct) is { } result ? ServiceTaskResult.ApplyConnectorResult(result.Id) : null;
+    }
 
     internal async Task<ServiceTaskResult> Admit(ConnectorPinV1 pin, ServiceTaskContext job, CancellationToken ct)
     {
@@ -28,9 +42,8 @@ public sealed partial class ConnectorControlRuntimeV1
         string? denial;
         try
         {
-            if (await ReadResult(job.JobId, ct) is { } saved)
-                return ServiceTaskResult.ApplyConnectorResult(saved.Id);
-            (plan, denial) = await CommitPlan(pin, job, ct);
+            if (await ReadKnownWork(job.JobId, ct) is { } saved) return saved;
+            (plan, denial) = await RetryKnownRollback(() => CommitPlan(pin, job, ct));
         }
         catch (ScopeAuthorizationExceptionV1 error)
         {
@@ -43,14 +56,28 @@ public sealed partial class ConnectorControlRuntimeV1
         }
         if (plan == null)
         {
-            if (await ReadResult(job.JobId, ct) is { } saved)
-                return ServiceTaskResult.ApplyConnectorResult(saved.Id);
+            if (await ReadKnownWork(job.JobId, ct) is { } saved) return saved;
+            // 恢复请求的技术领取已消费。拒绝时保留原件与证明，下一次须重新走当前门。
+            if (denial is ("DISPATCH_RECOVERY_FORBIDDEN" or "DISPATCH_ASSESSMENT_CHANGED" or
+                "DISPATCH_RETRY_FORBIDDEN" or "DISPATCH_QUERY_FORBIDDEN" or "DISPATCH_RECOVERY_REQUIRED") &&
+                await ReadRecoveryIntent(job.JobId, job.AttemptNo, ct) != null)
+                return ServiceTaskResult.HoldDispatch(denial);
             return ServiceTaskResult.Blocked(denial!);
         }
 
         // CommitPlan 已提交并离开 PostgreSQL 事务。先提交的准入只有此处可首次发送，重领租约只读原操作。
         var observation = await Observe(plan, ct);
-        var result = await RecordObservation(plan, job, observation, ct);
+        var result = await RetryKnownRollback(() => RecordObservation(plan, job, observation, ct));
+        if (plan.QueryOnly) return ServiceTaskResult.HoldDispatch("ORIGINAL_QUERY_RECORDED", DateTime.UtcNow);
+        if (observation.Assessment?.EffectKnowledge == ConnectorEffectKnowledgeV1.NoEffectProven)
+        {
+            var (_, assessmentState) = await RetryKnownRollback(() => CommitPlan(pin, job, ct, evaluateOnly: true));
+            if (await ReadKnownWork(job.JobId, ct) is { } known) return known;
+            if (assessmentState == "RETRY_PROVEN_NO_EFFECT")
+                return ServiceTaskResult.HoldDispatch(assessmentState, DateTime.UtcNow.AddSeconds(30));
+        }
+        if (await ReadTerminalFailure(job.JobId, ct) is { } terminal)
+            return ServiceTaskResult.ApplyConnectorFailure(terminal.Id);
         if (result is Guid id) return ServiceTaskResult.ApplyConnectorResult(id);
         if (observation.Result != null) return ServiceTaskResult.HoldDispatch("RESULT_QUARANTINED");
         var retryAt = DateTime.UtcNow.AddSeconds(30);
@@ -58,7 +85,8 @@ public sealed partial class ConnectorControlRuntimeV1
         return ServiceTaskResult.HoldDispatch(observation.State, checkOriginal && retryAt < plan.QueryUntil ? retryAt : null);
     }
 
-    private async Task<(DispatchPlan? Plan, string? Denial)> CommitPlan(ConnectorPinV1 pin, ServiceTaskContext job, CancellationToken ct)
+    private async Task<(DispatchPlan? Plan, string? Denial)> CommitPlan(ConnectorPinV1 pin, ServiceTaskContext job,
+        CancellationToken ct, bool evaluateOnly = false)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var authority = await fence.AcquireAsync(ct);
@@ -71,6 +99,8 @@ public sealed partial class ConnectorControlRuntimeV1
             SELECT pg_try_advisory_xact_lock(cp6_oa_conn_v1.job_lock({tenant},{job.JobId})) AS "Value"
             """).SingleAsync(ct)) return (null, "LEGACY_CALL_IN_FLIGHT");
         var prior = await ReadAdmission(job.JobId, ct);
+        if (await ReadTerminalFailure(job.JobId, ct) != null) return (null, "FAILURE_APPLICATION_PENDING");
+        if (evaluateOnly && prior == null) return (null, "DISPATCH_RECOVERY_REQUIRED");
         if (prior != null && await ReadResult(job.JobId, ct) != null) return (null, "RESULT_RECEIVED");
         var selection = await ReadVersion(pin, prior != null, ct);
         if (selection == null) return (null, "BLOCKED_CONNECTOR");
@@ -107,6 +137,10 @@ public sealed partial class ConnectorControlRuntimeV1
             return (null, "RESULT_STORE_UNAVAILABLE");
         var guarantees = provider.Guarantees(version);
         var deadline = claim.LockExpiresAtUtc!.Value;
+        var recovery = prior == null ? null : await ReadRecoveryIntent(claim.Id, claim.AttemptCount, ct);
+        var queryOnly = recovery?.Kind == "QUERY_ORIGINAL";
+        if (recovery != null && !await RecoveryIntentStillPermitted(recovery, ct))
+            return (null, "DISPATCH_RECOVERY_FORBIDDEN");
         ConnectorOriginalOperationV1 original;
         ConnectorDispatchRequestV1? request = null;
         DateTime? queryUntil;
@@ -117,17 +151,49 @@ public sealed partial class ConnectorControlRuntimeV1
                 (instance.Id, token.Id, token.NodeId, flowVersion, pin.RootId, pin.VersionId,
                  pin.SourceKind, pin.Operation, version.ProfileId, instance.StarterId))
                 return (null, "DISPATCH_ORIGINAL_MISMATCH");
-            if (prior.QueryUntil is not DateTime expiry || now >= expiry ||
-                guarantees.OriginalQueryRetention is not { Ticks: > 0 } || string.IsNullOrWhiteSpace(version.ResultQueryContract))
-                return (null, "DISPATCH_RECOVERY_REQUIRED");
-            if (provider is not IConnectorResultApplicationV1 && await db.Database.SqlQuery<bool>($"""
-                SELECT EXISTS(SELECT FROM cp6_oa_conn_v1.dispatch_observations WHERE tenant_id={tenant} AND environment_id={environment}
-                  AND job_id={claim.Id} AND state='ORIGINAL_OPERATION_OBSERVED') AS "Value"
-                """).SingleAsync(ct)) return (null, "ORIGINAL_OPERATION_OBSERVED");
-            original = new(identity, prior.EffectKey, prior.TransportKey, prior.InputSha256, prior.StarterId);
-            if (!await provider.MayQueryOriginalAsync(db, version, original, authority.Snapshot, ct))
-                return (null, "DISPATCH_QUERY_FORBIDDEN");
-            queryUntil = expiry;
+            original = BindOriginal(tenant, environment, job.JobId, prior);
+            var assessment = queryOnly ? null : await ReadCommittedAssessment(job.JobId, ct);
+            if (recovery?.AssessmentId is {} requested && assessment?.Id != requested)
+                return (null, "DISPATCH_ASSESSMENT_CHANGED");
+            if (assessment is { Knowledge: "NO_EFFECT_PROVEN" })
+            {
+                if (TerminalReason(assessment, claim.MaxAttempts, prior.IdempotencyUntil, now) is { } reason)
+                {
+                    await FreezeFailure(job.JobId, assessment, reason, ct);
+                    await fence.ValidateAsync(authority, ct);
+                    if (deadline <= await DatabaseUtcClock.ReadUtcNowAsync(db, ct)) return (null, "DISPATCH_CLAIM_CHANGED");
+                    await tx.CommitAsync(ct);
+                    return (null, "FAILURE_APPLICATION_PENDING");
+                }
+                if (assessment.Retryability == "RETRY_ALLOWED")
+                {
+                    if (evaluateOnly) return (null, "RETRY_PROVEN_NO_EFFECT");
+                    var retrySelection = await ReadVersion(pin, false, ct);
+                    if (retrySelection == null || provider is not IConnectorFailureApplicationV1 failureProvider ||
+                        guarantees.IdempotencyRetention is not { Ticks: > 0 } ||
+                        string.IsNullOrWhiteSpace(version.IdempotencyContract) ||
+                        version.RequiresCurrentAuthorizationAtApply == true && !guarantees.ChecksCurrentAuthorizationAtApply)
+                        return (null, "DISPATCH_RETRY_FORBIDDEN");
+                    if (prior.IdempotencyUntil is DateTime retryUntil && retryUntil < deadline) deadline = retryUntil;
+                    request = await ReserveRetry(original, prior, assessment, retrySelection, failureProvider, claim, authority, ct);
+                    if (request == null) return (null, "DISPATCH_RETRY_FORBIDDEN");
+                }
+            }
+            if (evaluateOnly) return (null, "DISPATCH_RECOVERY_REQUIRED");
+            queryUntil = prior.QueryUntil;
+            if (request == null)
+            {
+                if (recovery?.Kind == "RETRY_PROVEN_NO_EFFECT") return (null, "DISPATCH_RETRY_FORBIDDEN");
+                if (prior.QueryUntil is not DateTime expiry || now >= expiry ||
+                    guarantees.OriginalQueryRetention is not { Ticks: > 0 } || string.IsNullOrWhiteSpace(version.ResultQueryContract))
+                    return (null, "DISPATCH_RECOVERY_REQUIRED");
+                if (provider is not IConnectorResultApplicationV1 && await db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_oa_conn_v1.dispatch_observations WHERE tenant_id={tenant} AND environment_id={environment}
+                      AND job_id={claim.Id} AND state='ORIGINAL_OPERATION_OBSERVED') AS "Value"
+                    """).SingleAsync(ct)) return (null, "ORIGINAL_OPERATION_OBSERVED");
+                if (!await provider.MayQueryOriginalAsync(db, version, original, authority.Snapshot, ct))
+                    return (null, "DISPATCH_QUERY_FORBIDDEN");
+            }
         }
         else
         {
@@ -164,7 +230,7 @@ public sealed partial class ConnectorControlRuntimeV1
             deadline <= final.AddSeconds(version.MaxCallDurationSec) || request == null && queryUntil <= final)
             return (null, "DISPATCH_CLAIM_CHANGED");
         await tx.CommitAsync(ct);
-        return (new(provider, version, original, request, deadline, queryUntil), null);
+        return (new(provider, version, original, request, deadline, queryUntil, queryOnly), null);
     }
 
     private async Task<bool> StarterActive(Guid tenant, Guid starter, CancellationToken ct) =>
@@ -222,7 +288,7 @@ public sealed partial class ConnectorControlRuntimeV1
             var original = plan.Original;
             var exact = observed.EffectKey == original.EffectKey && observed.TransportKey == original.TransportKey &&
                 observed.InputSha256 == original.InputSha256;
-            return observed.State switch
+            DispatchObservation observation = observed.State switch
             {
                 ConnectorTransportStateV1.Acknowledged when plan.Send != null && exact =>
                     new("HTTP_ACK", null, observed.SuccessfulResult),
@@ -231,6 +297,8 @@ public sealed partial class ConnectorControlRuntimeV1
                     => new("ORIGINAL_OPERATION_OBSERVED", observed.OriginalProofRef, observed.SuccessfulResult),
                 _ => new("OUTCOME_UNKNOWN", null),
             };
+            return exact && observed.SuccessfulResult == null && observed.State != ConnectorTransportStateV1.NotObserved
+                ? observation with { Assessment = observed.FailureAssessment } : observation;
         }
         catch (Exception error) when (error is HttpRequestException or IOException or TimeoutException ||
             error is OperationCanceledException && !ct.IsCancellationRequested)
@@ -257,6 +325,8 @@ public sealed partial class ConnectorControlRuntimeV1
                 WHERE tenant_id={i.TenantId} AND environment_id={i.EnvironmentId} AND root_id={i.Pin.RootId}
                   AND kind='DISPATCH' AND id={i.JobId} AND state='DISPATCH_ADMITTED'
                 """, ct);
+        if (inserted == 1 && observation.Result == null && (observation.Assessment != null || observation.State != "HTTP_ACK"))
+            await RecordAssessment(plan, job.AttemptNo, observation.Assessment, ct);
         var result = observation.Result is { } originalResult
             ? await ReceiveResult(plan, originalResult, job.AttemptNo, ct) : null;
         await tx.CommitAsync(ct);

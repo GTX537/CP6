@@ -1,5 +1,6 @@
 using CP6.Core.EFDbContext;
 using CP6.Entity.DomainModels.Sys;
+using Microsoft.EntityFrameworkCore;
 
 namespace CP6.WebApi.Seed;
 
@@ -125,5 +126,29 @@ public static class OawfMenuSeed
         }
         if (fixedAny)
             db.SaveChanges();
+
+        if (db.Database.IsNpgsql()) RegisterConnectorRecoveryActions(db);
+    }
+
+    private static void RegisterConnectorRecoveryActions(CP6Context db)
+    {
+        const int flowAdminMenuId = 734;
+        (string Code, string Name)[] actions =
+        [
+            ("conn.history", "读取连接器运行原件与回执"),
+            ("conn.recovery", "按原键恢复连接器作业"),
+            ("conn.failure.apply", "应用连接器终态失败"),
+        ];
+        // 流程管理菜单已落库。登记独立动作，授权仍由租户按角色配置。
+        var changed = false;
+        foreach (var tenant in db.Sys_Tenants.Select(t => t.Id).ToArray())
+        foreach (var (code, name) in actions)
+        {
+            if (db.Sys_MenuActions.IgnoreQueryFilters().Any(a => a.TenantId == tenant && a.MenuId == flowAdminMenuId && a.ActionCode == code))
+                continue;
+            db.Sys_MenuActions.Add(new Sys_MenuAction { TenantId = tenant, MenuId = flowAdminMenuId, ActionCode = code, ActionName = name });
+            changed = true;
+        }
+        if (changed) db.SaveChanges();
     }
 }
