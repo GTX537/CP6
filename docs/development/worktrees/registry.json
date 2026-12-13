@@ -15,7 +15,7 @@
   "dispatch_mode": "DUAL_LANE_SERIAL",
   "active_platforms": {
     "DEV-1": "windows",
-    "DEV-2": "linux",
+    "DEV-2": "windows",
     "INTEGRATION-1": "windows"
   },
   "platforms": {
