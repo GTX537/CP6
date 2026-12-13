@@ -1,0 +1,41 @@
+{
+  "execution": {
+    "tenantId": "b0000000-0000-4000-8000-000000000001",
+    "consumerAuthority": "MAIN_INTAKE",
+    "operationKind": "intake.decide",
+    "operationId": "f1000000-0000-4000-8000-000000000002",
+    "executionFingerprint": "5dbfdd13569dc84a00496a6ec96f5372c5e64e8e50af6da0de3697433c9f2ede",
+    "executionGeneration": "1",
+    "participantSetDigest": "7c59d0faa58ff3e26c44fc38d06b92494f9f16ffcb700f48973bb04d440e5997"
+  },
+  "state": "ABORTED",
+  "acceptedGrantDigests": [
+    "5b40d3975ae435ff996f9525e2ed87c7c92325f0ccdc6d10559e3fd39698f135"
+  ],
+  "terminal": {
+    "execution": {
+      "tenantId": "b0000000-0000-4000-8000-000000000001",
+      "consumerAuthority": "MAIN_INTAKE",
+      "operationKind": "intake.decide",
+      "operationId": "f1000000-0000-4000-8000-000000000002",
+      "executionFingerprint": "5dbfdd13569dc84a00496a6ec96f5372c5e64e8e50af6da0de3697433c9f2ede",
+      "executionGeneration": "1",
+      "participantSetDigest": "7c59d0faa58ff3e26c44fc38d06b92494f9f16ffcb700f48973bb04d440e5997"
+    },
+    "outcome": "ABORTED",
+    "effectScope": "MAIN_INTAKE",
+    "businessReceiptRef": null,
+    "effectDigest": null,
+    "abortCode": "SOURCE_REVOKE_REQUESTED",
+    "terminalGeneration": "2",
+    "recordedAt": "2026-09-30T10:08:21.000Z",
+    "consumerEvidence": {
+      "authority": "MAIN_INTAKE",
+      "key": "fixture-terminal-aborted",
+      "version": "1",
+      "proofRef": "fixture-proof-fixture-terminal-aborted"
+    }
+  },
+  "noEffectProven": true,
+  "asOf": "2026-09-30T10:08:21.000Z"
+}

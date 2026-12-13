@@ -1,0 +1,17 @@
+{
+  "contextId": "f1000000-0000-4000-8000-000000000001",
+  "contextHash": "b3b1c6b2b003527bbf6fca5650d53522dd3b33e0764c13bd64b83d79d4f6c749",
+  "expectedSlotVersion": "2",
+  "outcome": "ACCEPTED",
+  "missingFieldCodes": [],
+  "errorCode": null,
+  "reason": "Main已核完整v2来源并受理估算与报价需求",
+  "decisionEvidence": [
+    {
+      "authority": "MAIN_INTAKE",
+      "key": "fixture-intake-decision-v2",
+      "version": "1",
+      "proofRef": "fixture-proof-fixture-intake-decision-v2"
+    }
+  ]
+}

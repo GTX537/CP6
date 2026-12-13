@@ -1,0 +1,64 @@
+{
+  "detail": {
+    "detailReadId": "f1000000-0000-4000-8000-000000000010",
+    "detailDigest": "923b3634e67fc061cdd119d9ef81fcde0d3c4d26dd2c4749fec85afb3f4c83e1",
+    "requestBodyHash": "32ac4d8a0cd19aea38c9ac99cc191327b66112eecb835590c44a3603c2f62e44",
+    "requestGeneration": "2",
+    "scopeStamp": "fixture-main-scope-1",
+    "fieldPolicyVersion": "fixture-main-field-policy-1",
+    "expiresAt": "2026-09-30T10:12:00.000Z"
+  },
+  "locator": {
+    "tenantId": "b0000000-0000-4000-8000-000000000001",
+    "authority": "MAIN_INTAKE",
+    "legalEntityKey": "MAIN-CN-01",
+    "handoffId": "31111111-1111-4111-8111-111111111111",
+    "requestVersion": "2",
+    "intentDigest": "b25a32555b7d7e8a0b9987da2294f8d313c268cc6bac1465a12c41a795b01033"
+  },
+  "contextId": "f1000000-0000-4000-8000-000000000001",
+  "contextHash": "b3b1c6b2b003527bbf6fca5650d53522dd3b33e0764c13bd64b83d79d4f6c749",
+  "expiresAt": "2026-09-30T10:12:00.000Z",
+  "editEtag": "\"fixture-intake-context-2\"",
+  "slotVersion": "2",
+  "sourceObservation": {
+    "locator": {
+      "tenantId": "b0000000-0000-4000-8000-000000000001",
+      "authority": "MAIN_INTAKE",
+      "legalEntityKey": "MAIN-CN-01",
+      "handoffId": "31111111-1111-4111-8111-111111111111",
+      "requestVersion": "2",
+      "intentDigest": "b25a32555b7d7e8a0b9987da2294f8d313c268cc6bac1465a12c41a795b01033"
+    },
+    "knowledge": "KNOWN_ALLOW",
+    "source": {
+      "handoffId": "31111111-1111-4111-8111-111111111111",
+      "requestVersion": "2",
+      "intentId": "42222222-2222-4222-8222-222222222222",
+      "intentDigest": "b25a32555b7d7e8a0b9987da2294f8d313c268cc6bac1465a12c41a795b01033",
+      "opportunityId": "61111111-1111-4111-8111-111111111111",
+      "accountId": "b1111111-1111-4111-8111-111111111111",
+      "requirementVersion": "3",
+      "forecastVersion": "2"
+    },
+    "sourceWatermark": "fixture-crm-source-watermark-2",
+    "purpose": "COMMERCIAL_HANDOFF",
+    "revoked": false,
+    "complete": true,
+    "observedAt": "2026-09-30T10:08:10.000Z",
+    "proof": {
+      "authority": "CRM_HO",
+      "key": "fixture-source-v2-allow",
+      "version": "1",
+      "proofRef": "fixture-proof-fixture-source-v2-allow"
+    },
+    "codes": []
+  },
+  "currentResult": null,
+  "allowedDecisions": [
+    "ACCEPTED",
+    "NEEDS_INFO",
+    "REJECTED_FINAL"
+  ],
+  "blockingCodes": []
+}

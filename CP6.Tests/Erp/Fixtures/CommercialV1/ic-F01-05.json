@@ -1,0 +1,104 @@
+{
+  "locator": {
+    "tenantId": "b0000000-0000-4000-8000-000000000001",
+    "authority": "MAIN_INTAKE",
+    "legalEntityKey": "MAIN-CN-01",
+    "handoffId": "31111111-1111-4111-8111-111111111111",
+    "requestVersion": "2",
+    "intentDigest": "b25a32555b7d7e8a0b9987da2294f8d313c268cc6bac1465a12c41a795b01033"
+  },
+  "reference": {
+    "detailReadId": "f1000000-0000-4000-8000-000000000010",
+    "detailDigest": "923b3634e67fc061cdd119d9ef81fcde0d3c4d26dd2c4749fec85afb3f4c83e1",
+    "requestBodyHash": "32ac4d8a0cd19aea38c9ac99cc191327b66112eecb835590c44a3603c2f62e44",
+    "requestGeneration": "2",
+    "scopeStamp": "fixture-main-scope-1",
+    "fieldPolicyVersion": "fixture-main-field-policy-1",
+    "expiresAt": "2026-09-30T10:12:00.000Z"
+  },
+  "receivedAt": "2026-09-30T10:08:01.000Z",
+  "submittedAt": "2026-09-30T10:08:00.000Z",
+  "requestState": "RECEIVED",
+  "source": {
+    "handoffId": "31111111-1111-4111-8111-111111111111",
+    "requestVersion": "2",
+    "intentId": "42222222-2222-4222-8222-222222222222",
+    "intentDigest": "b25a32555b7d7e8a0b9987da2294f8d313c268cc6bac1465a12c41a795b01033",
+    "opportunityId": "61111111-1111-4111-8111-111111111111",
+    "accountId": "b1111111-1111-4111-8111-111111111111",
+    "requirementVersion": "3",
+    "forecastVersion": "2"
+  },
+  "processingType": "ESTIMATE_AND_QUOTE",
+  "requirement": {
+    "visibility": "VISIBLE",
+    "value": {
+      "summary": "本次采购制造协作服务100元净额范围，允许分批商业确认。",
+      "lines": [
+        {
+          "lineId": "71111111-1111-4111-8111-111111111111",
+          "clientRef": null,
+          "description": "制造协作服务范围A",
+          "customerItemCode": null,
+          "productReference": null,
+          "quantity": "1.000000",
+          "unitCode": "LOT",
+          "needByDate": "2026-11-01"
+        }
+      ],
+      "decisionPath": "补充：采购联络收集后，采购负责人审批并确认。",
+      "noDecisionDateReason": null
+    }
+  },
+  "forecast": {
+    "visibility": "VISIBLE",
+    "value": {
+      "estimatedNet": {
+        "amount": "100.0000",
+        "currency": "CNY",
+        "basis": "NET_EX_TAX_AFTER_DISCOUNT",
+        "currencyPolicyVersion": "fixture-cny-net-1"
+      },
+      "probabilityPercent": 60,
+      "expectedDecisionDate": "2026-10-20"
+    }
+  },
+  "stakeholders": {
+    "visibility": "VISIBLE",
+    "value": [
+      {
+        "contactId": "c1111111-1111-4111-8111-111111111111",
+        "roleCode": "BUYER",
+        "relation": {
+          "relationId": "e1111111-1111-4111-8111-111111111111",
+          "relationRevision": "1"
+        }
+      }
+    ]
+  },
+  "evidenceRefs": {
+    "visibility": "VISIBLE",
+    "value": []
+  },
+  "requestReason": {
+    "visibility": "VISIBLE",
+    "value": "按Main明确缺项补充同一商业交接。"
+  },
+  "requestedBy": {
+    "visibility": "REDACTED",
+    "value": null
+  },
+  "mandatoryDecisionSections": [
+    "requirement",
+    "forecast",
+    "stakeholders",
+    "evidenceRefs"
+  ],
+  "decisionContentComplete": true,
+  "availableActions": [
+    "PREPARE_DECISION",
+    "VIEW_HISTORY"
+  ],
+  "blockingCodes": [],
+  "asOf": "2026-09-30T10:08:05.000Z"
+}
