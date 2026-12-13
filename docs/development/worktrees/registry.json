@@ -13,6 +13,11 @@
   "task_registry_note": "本文件只管理工作区占用；产品任务状态仍以 docs/development/roadmap.json 为准。",
   "runtime": "CP6 Git common dir / cp6-workspaces/state.json; do not use per-worktree copies",
   "dispatch_mode": "DUAL_LANE_SERIAL",
+  "active_platforms": {
+    "DEV-1": "windows",
+    "DEV-2": "windows",
+    "INTEGRATION-1": "windows"
+  },
   "platforms": {
     "windows": {
       "primary_checkouts": [

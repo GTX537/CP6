@@ -17,6 +17,7 @@ else:
 class FakeGit:
     def __init__(self):
         self.head = 'a' * 40
+        self.roots = {'CP6': 'main'}
         self.current = 'old-task'
         self.dirty = []
         self.ignored = []
@@ -74,10 +75,11 @@ class LifecycleTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name)/'state.json'
-        self.policy = dict(limits=dict(development_worktrees=2,integration_worktrees=1),
+        self.policy = dict(current_platform='windows', limits=dict(development_worktrees=2,integration_worktrees=1),
             slots=[dict(id='DEV-1',path='dev1',repository='CP6',kind='development'),
                    dict(id='DEV-2',path='dev2',repository='CP6.AI-Handoff',kind='development'),
                    dict(id='INTEGRATION-1',path='integration',repository='CP6',kind='integration')])
+        self.policy['active_platforms'] = {slot['id']: 'windows' for slot in self.policy['slots']}
         self.git = FakeGit()
         self.manager = manage.Manager(self.policy, self.state, self.git)
 
@@ -88,6 +90,98 @@ class LifecycleTests(unittest.TestCase):
         return self.manager.finish('CP6','TASK-1','OWNER',self.git.head,outcome,
             'related verification passed','review passed','https://example.test/delivery',1,None,
             '','',True)
+
+    def platform_manager(self, current, active):
+        policy = dict(self.policy, current_platform=current,
+                      active_platforms={slot['id']: active for slot in self.policy['slots']})
+        return manage.Manager(policy, self.state.with_name(f'{current}.json'), FakeGit())
+
+    def test_active_host_allows_start_resume_and_bind_on_both_platforms(self):
+        for platform in ('windows', 'linux'):
+            with self.subTest(platform=platform):
+                manager = self.platform_manager(platform, platform)
+                manager.git.roots['CP6.CRM'] = 'crm'
+                with patch.object(manager.git, 'default_target', return_value='main', create=True), \
+                        patch.object(manager.git, 'replace', create=True) as replace:
+                    self.assertEqual(manager.bind('DEV-2', 'CP6.CRM', 'OWNER')['repository'], 'CP6.CRM')
+                    replace.assert_called_once()
+                manager.start('CP6', 'DEV-1', 'TASK-1', 'OWNER', None, 'main', None, [])
+                resumed = manager.resume('CP6', 'TASK-1', 'OWNER', manager.git.head, '继续验证')
+                self.assertEqual(resumed['status'], 'active')
+                persisted = manager.path.read_bytes()
+                self.assertNotIn('active_platform', manager.read()['slots']['DEV-1'])
+                self.assertEqual(manager.status()['slots']['DEV-1'].get('active_platform'), platform)
+                self.assertEqual(manager.path.read_bytes(), persisted)
+
+    def test_inactive_host_rejects_start_and_bind_on_both_platforms(self):
+        for current, active in (('windows', 'linux'), ('linux', 'windows')):
+            for command, args in (
+                ('bind', ('DEV-1', 'CP6', 'OWNER')),
+                ('start', ('CP6', 'DEV-1', 'TASK-1', 'OWNER', None, 'main', None, [])),
+            ):
+                with self.subTest(current=current, command=command):
+                    manager = self.platform_manager(current, active)
+                    with self.assertRaisesRegex(manage.Refusal, f'^ACTIVE_PLATFORM: .*{current}.*{active}'):
+                        getattr(manager, command)(*args)
+                    self.assertFalse(manager.path.exists())
+                    self.assertFalse(manager.git.locals)
+
+    def test_inactive_host_rejects_resume_and_reports_forged_state(self):
+        for current, active in (('windows', 'linux'), ('linux', 'windows')):
+            with self.subTest(current=current):
+                original = self.platform_manager(current, current)
+                original.start('CP6', 'DEV-1', 'TASK-1', 'OWNER', None, 'main', None, [])
+                manager = self.platform_manager(current, active)
+                with self.subTest(state='已有任务'):
+                    report = manager.status()['slots']['DEV-1']
+                    self.assertIn('ACTIVE_PLATFORM:', report.get('active_platform_error', ''))
+                state = original.read()
+                state['slots']['DEV-1']['active_platform'] = current
+                original.write(state)
+                persisted = original.path.read_bytes()
+
+                manager.git = original.git
+                with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
+                    manager.resume('CP6', 'TASK-1', 'OWNER', manager.git.head, '伪造主机')
+                report = manager.status()['slots']['DEV-1']
+                self.assertEqual(report['active_platform'], active)
+                self.assertIn('ACTIVE_PLATFORM:', report['active_platform_error'])
+                self.assertEqual(manager.path.read_bytes(), persisted)
+
+    def test_forged_state_cannot_redirect_an_active_slot_to_another_path(self):
+        policy = dict(self.policy, active_platforms={'DEV-1': 'windows', 'DEV-2': 'linux', 'INTEGRATION-1': 'windows'})
+        manager = manage.Manager(policy, self.state, self.git)
+        for field in ('path', 'replacement_path'):
+            with self.subTest(field=field):
+                state = dict(schema_version=2, tasks={}, slots={
+                    slot['id']: dict(slot, task=None) for slot in self.policy['slots']})
+                state['slots']['DEV-1'][field] = state['slots']['DEV-2']['path']
+                manager.write(state)
+                persisted = manager.path.read_bytes()
+                with self.assertRaisesRegex(manage.Refusal, '^SLOT_STATE:'):
+                    manager.bind('DEV-1', 'CP6', 'OWNER')
+                self.assertEqual(manager.path.read_bytes(), persisted)
+                self.assertFalse(manager.git.locals)
+
+    def test_legacy_registry_defaults_to_windows_on_both_platforms(self):
+        registry = self.state.with_name('registry.json')
+        layout = {key: self.policy[key] for key in ('slots', 'limits')}
+        for fixture in (dict(schema_version=2, **layout),
+                        dict(schema_version=3, platforms=dict(windows=layout, linux=layout))):
+            registry.write_text(json.dumps(fixture), encoding='utf-8')
+            for platform in ('windows', 'linux'):
+                with self.subTest(schema=fixture['schema_version'], platform=platform):
+                    policy = manage.registry_config.load(registry, platform=platform)
+                    state = self.state.with_name(f'{fixture["schema_version"]}-{platform}.json')
+                    manager = manage.Manager(policy, state, FakeGit())
+                    args = ('CP6', 'DEV-1', 'TASK-1', 'OWNER', None, 'main', None, [])
+                    if platform == 'windows':
+                        self.assertEqual(manager.start(*args)['status'], 'active')
+                    else:
+                        with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
+                            manager.start(*args)
+                        self.assertFalse(state.exists())
+                    self.assertEqual(manager.status()['slots']['DEV-1'].get('active_platform'), 'windows')
 
     def test_over_quota_is_rejected_before_checkout(self):
         self.git.extra = 1

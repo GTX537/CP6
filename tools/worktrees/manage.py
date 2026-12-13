@@ -74,6 +74,9 @@ def exclusive(path, *, create=True):
 class Manager:
     def __init__(self, policy, state_path, backend):
         self.policy, self.path, self.git = policy, Path(state_path), backend
+        self.registered_slots = {seat['id']: seat for seat in policy['slots']}
+        self.platform = policy['current_platform']
+        self.active_platforms = policy['active_platforms']
 
     def read(self):
         try:
@@ -121,15 +124,29 @@ class Manager:
         require(not ws['processes'], 'PROCESSES', f'stop only task-owned processes first: {ws["processes"]}')
         return ws
 
+    def active_platform_message(self, slot):
+        return f'{slot} 当前平台为 {self.platform}，登记活动主机为 {self.active_platforms[slot]}'
+
+    def admission_seat(self, state, slot):
+        require(slot in self.registered_slots and slot in state['slots'], 'SLOT', f'未登记席位 {slot}')
+        require(self.platform == self.active_platforms[slot], 'ACTIVE_PLATFORM', self.active_platform_message(slot))
+        seat = state['slots'][slot]
+        registered = self.registered_slots[slot]
+        paths = {Path(registered[key]).resolve() for key in ('path', 'replacement_path') if key in registered}
+        require(seat['id'] == slot and Path(seat['path']).resolve() in paths
+                and Path(seat.get('replacement_path', seat['path'])).resolve() in paths,
+                'SLOT_STATE', f'{slot} 的本机状态与固定席位路径登记不一致')
+        return seat
+
     def start(self, repository, slot, task, owner, branch, target, baseline, dependencies, source=None):
         require(bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{1,79}', task)), 'TASK', 'use a stable task ID')
         branch = branch or 'codex/' + task.lower()
         require(branch == 'codex/' + task.lower(), 'TASK_BRANCH', 'one canonical branch per task/repository')
         key = repository + ':' + task
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state)
-            require(slot in state['slots'], 'SLOT', 'unknown seat')
-            seat = state['slots'][slot]
+            state = self.read()
+            seat = self.admission_seat(state, slot)
+            self.layout(state)
             verification = seat['kind'] == 'integration'
             require(not source or verification, 'SOURCE', 'source is only for detached integration verification')
             require(seat['repository'] == repository, 'REPOSITORY', 'replace the free seat before cross-repository work')
@@ -165,8 +182,18 @@ class Manager:
         if os.name == 'nt':
             # Windows 的打开句柄会阻止原子替换。复用已有锁，且不创建或改写锁文件。
             with exclusive(self.path.with_suffix('.lock'), create=False):
-                return self.read()
-        return self.read()
+                state = self.read()
+        else:
+            state = self.read()
+        for slot, seat in state['slots'].items():
+            if slot not in self.registered_slots:
+                continue
+            active = self.active_platforms[slot]
+            if self.platform != active and (seat.get('task') or seat.get('replacement')
+                                            or seat.get('active_platform', active) != active):
+                seat['active_platform_error'] = f'ACTIVE_PLATFORM: {self.active_platform_message(slot)}'
+            seat['active_platform'] = active
+        return state
 
     def record_pr(self, repository, task, owner, pr):
         with exclusive(self.path.with_suffix('.lock')):
@@ -183,9 +210,11 @@ class Manager:
     def resume(self, repository, task, owner, head, reason):
         require(bool(reason), 'REASON', 'record why this interrupted/blocked task resumes')
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state); key = repository + ':' + task
+            state = self.read(); key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
-            record = state['tasks'][key]; seat = state['slots'][record['slot']]
+            record = state['tasks'][key]
+            seat = self.admission_seat(state, record['slot'])
+            self.layout(state)
             require(record['owner'] == owner, 'OWNER', 'coordinate an explicit handoff; no automatic takeover')
             require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
             if record.get('mode') == 'verification':
@@ -256,9 +285,9 @@ class Manager:
 
     def bind(self, slot, repository, owner):
         with exclusive(self.path.with_suffix('.lock')):
-            state = self.read(); self.layout(state)
-            require(slot in state['slots'], 'SLOT', slot)
-            seat = state['slots'][slot]
+            state = self.read()
+            seat = self.admission_seat(state, slot)
+            self.layout(state)
             require(not seat['task'], 'OCCUPIED', str(seat['task']))
             require(not seat.get('replacement'), 'INTERRUPTED_BIND', 'inspect recorded replacement and actual Git state; no automatic takeover')
             require(repository in self.git.roots, 'REPOSITORY', repository)
