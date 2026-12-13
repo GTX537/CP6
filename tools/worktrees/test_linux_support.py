@@ -45,10 +45,44 @@ class RegistryTests(unittest.TestCase):
             self.assertIn('manage.ps1', windows[key])
             self.assertIn('manage.sh', windows[key])
 
+    def test_schema3_shares_one_active_platform_per_slot(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        expected = json.loads(path.read_text(encoding='utf-8')).get('active_platforms')
+        self.assertIsInstance(expected, dict)
+        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'INTEGRATION-1'})
+        for platform in ('windows', 'linux'):
+            with self.subTest(platform=platform):
+                policy = manage.registry_config.load(path, platform=platform)
+                self.assertEqual(policy.get('current_platform'), platform)
+                self.assertEqual(policy.get('active_platforms'), expected)
+
+    def test_schema3_rejects_incomplete_unknown_or_noncanonical_active_platforms(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        registry = json.loads(path.read_text(encoding='utf-8'))
+        valid = {'DEV-1': 'linux', 'DEV-2': 'windows', 'INTEGRATION-1': 'windows'}
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            fixture.write_text(json.dumps(dict(registry, active_platforms=valid)), encoding='utf-8')
+            for platform in ('windows', 'linux'):
+                self.assertEqual(manage.registry_config.load(fixture, platform=platform)['active_platforms'], valid)
+            for label, active_platforms in (
+                ('缺席位', {'DEV-1': 'linux'}),
+                ('未知席位', dict(valid, UNKNOWN='linux')),
+                ('非法值', {**valid, 'DEV-1': 'darwin'}),
+                ('大小写变体', {**valid, 'DEV-1': 'Linux'}),
+                ('空值', {**valid, 'DEV-1': None}),
+                ('映射为 null', None),
+            ):
+                with self.subTest(label=label):
+                    fixture.write_text(json.dumps(dict(registry, active_platforms=active_platforms)), encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, '^ACTIVE_PLATFORM_CONFIG:'):
+                        manage.registry_config.load(fixture, platform='windows')
+
     def test_status_does_not_create_lock_or_state_and_keeps_old_state_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             state = Path(temp) / 'missing' / 'state.json'
-            manager = manage.Manager({'slots': [{'id': 'DEV-1'}]}, state, None)
+            policy = dict(slots=[{'id': 'DEV-1'}], current_platform='windows', active_platforms={'DEV-1': 'windows'})
+            manager = manage.Manager(policy, state, None)
             self.assertIsNone(manager.status()['slots']['DEV-1']['task'])
             self.assertFalse(state.parent.exists())
             state.parent.mkdir()
@@ -64,7 +98,7 @@ class RegistryTests(unittest.TestCase):
             path = Path(temp) / 'state.json'
             lock = path.with_suffix('.lock')
             lock.write_bytes(b'legacy-lock')
-            manager = manage.Manager({'slots': []}, path, None)
+            manager = manage.Manager(dict(slots=[], current_platform='windows', active_platforms={}), path, None)
             manager.write(dict(schema_version=2, tasks={}, slots={}, version='first'))
             started, finished = threading.Event(), threading.Event()
             results = []
