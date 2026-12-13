@@ -165,3 +165,36 @@ public sealed partial class CommercialIntakePostgreSqlTests
         Assert.DoesNotContain("PREPARE_DECISION", detail.AvailableActions);
     }
 }
+
+public sealed partial class CommercialIntakePostgreSqlTests
+{
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_authorities_unregistered_permission_issuer_cannot_use_ordinary_ho_grant()
+    {
+        var f = await Seed();
+        var payload = JsonNode.Parse(FixtureBytes("handoff"))!;
+        payload["sourcePermissionEvidence"]!["authority"] = "OTHER_OWNER";
+        var bytes = Data(payload);
+        var wire = CommercialOriginalV1.Capture(f.Source.Route, CommercialOriginalV1.Hash(bytes), bytes);
+        await f.Db.PublishAsync(wire);
+        await f.Owner.ReceiveAsync(f.Caller, bytes);
+        var h = wire.Coordinates.Source.HandoffId;
+        var detail = await f.Owner.DetailAsync(f.Actor, new(h, "1", wire.BodyHash));
+        Assert.Equal("PARTICIPANTS_INCOMPLETE", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            f.Owner.ContextAsync(f.Actor, new(h, "1", detail.Reference)))).Code);
+        Assert.Null(f.Source.LastPrepare);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_authorities_decision_proof_cannot_borrow_other_owner()
+    {
+        var f = await Seed();
+        var ctx = await f.Open("handoff");
+        var payload = JsonNode.Parse(Decision(ctx, true))!;
+        payload["decisionEvidence"]![0]!["authority"] = "ANOTHER";
+        Assert.Equal("PARTICIPANTS_INCOMPLETE", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), ctx.EditEtag, Data(payload)))).Code);
+        Assert.Null(f.Source.LastPrepare);
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_command_v1"));
+    }
+}

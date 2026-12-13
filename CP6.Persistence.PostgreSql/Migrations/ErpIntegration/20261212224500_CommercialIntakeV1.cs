@@ -24,11 +24,17 @@ public sealed class CommercialIntakeV1 : Migration
             tenant_id uuid NOT NULL, event_id uuid NOT NULL, h uuid NOT NULL, v bigint NOT NULL CHECK(v>0),
             legal text COLLATE "C" NOT NULL, body_hash text NOT NULL, intent_digest text NOT NULL,
             received_at timestamptz NOT NULL, original_cipher bytea NOT NULL,
-            state text NOT NULL CHECK(state IN ('RECEIVED','WAITING_PREDECESSOR','DECIDED','CONFLICT')),
-            safe_code text, attempts integer NOT NULL DEFAULT 0 CHECK(attempts>=0),
-            missing_from bigint, missing_to bigint, next_attempt timestamptz, lease_until timestamptz,
-            CHECK(CASE WHEN state='WAITING_PREDECESSOR' THEN v>1 AND missing_from IS NOT NULL AND missing_from=v-1
-                  AND missing_to IS NOT NULL AND missing_to=v-1 AND next_attempt IS NOT NULL
+            state text NOT NULL CHECK(state IN ('RECEIVED','WAITING_PREDECESSOR','DECIDED','CONFLICT','DEAD')),
+            safe_code text, attempts integer NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 20),
+            missing_from bigint, missing_to bigint, next_attempt timestamptz, lease_until timestamptz, lease_token uuid,
+            CHECK((lease_token IS NULL)=(lease_until IS NULL)),
+            CHECK((state IN ('CONFLICT','DEAD'))=(safe_code IS NOT NULL)),
+            CHECK(CASE WHEN state IN ('WAITING_PREDECESSOR','DEAD') THEN
+                v>1 AND missing_from IS NOT NULL AND missing_from BETWEEN 1 AND v-1
+                AND missing_to IS NOT NULL AND missing_to=v-1
+                AND CASE WHEN state='DEAD' THEN attempts=20 AND safe_code='PREDECESSOR_REVIEW_REQUIRED'
+                        AND lease_until IS NULL AND next_attempt IS NULL
+                    ELSE next_attempt IS NOT NULL AND (attempts<20 OR lease_until IS NOT NULL) END
                 ELSE missing_from IS NULL AND missing_to IS NULL AND next_attempt IS NULL AND lease_until IS NULL END),
             PRIMARY KEY(tenant_id,event_id),
             UNIQUE(tenant_id,h,v,legal,event_id)
@@ -58,18 +64,21 @@ public sealed class CommercialIntakeV1 : Migration
         );
         CREATE TABLE erp_integration.ic_command_v1 (
             tenant_id uuid NOT NULL, operation_id uuid NOT NULL, actor uuid NOT NULL, h uuid NOT NULL, v bigint NOT NULL,
-            fingerprint text NOT NULL, execution_cipher bytea NOT NULL, started_at timestamptz NOT NULL,
+            -- 本域仅接受 USER 的 intake.decide，两个常量不另开可变列。
+            execution_id uuid NOT NULL, key_version uuid NOT NULL, mac_cipher bytea NOT NULL,
+            fingerprint text NOT NULL CHECK(fingerprint ~ '^[0-9a-f]{64}$'), execution_cipher bytea NOT NULL, started_at timestamptz NOT NULL,
             state text NOT NULL CHECK(state IN ('PREPARING','COMMITTED','ABORTED')), receipt_cipher bytea,
             CHECK((state='COMMITTED')=(receipt_cipher IS NOT NULL)),
-            PRIMARY KEY(tenant_id,operation_id), UNIQUE(tenant_id,h,v,operation_id),
+            PRIMARY KEY(tenant_id,actor,operation_id), UNIQUE(tenant_id,h,v,actor,operation_id),
+            UNIQUE(tenant_id,execution_id), UNIQUE(tenant_id,key_version),
             FOREIGN KEY(tenant_id,h,v) REFERENCES erp_integration.ic_request_v1
         );
         CREATE TABLE erp_integration.ic_decision_v1 (
             tenant_id uuid NOT NULL, h uuid NOT NULL, v bigint NOT NULL, operation_id uuid NOT NULL,
             outcome text NOT NULL CHECK(outcome IN ('ACCEPTED','NEEDS_INFO','REJECTED_FINAL')),
-            receipt_id text NOT NULL, business_digest text NOT NULL, evidence_cipher bytea NOT NULL, recorded_at timestamptz NOT NULL,
+            receipt_id text NOT NULL, business_digest text NOT NULL, evidence_cipher bytea NOT NULL, recorded_at timestamptz NOT NULL, actor uuid NOT NULL,
             PRIMARY KEY(tenant_id,h,v), UNIQUE(tenant_id,receipt_id), UNIQUE(tenant_id,h,v,outcome),
-            FOREIGN KEY(tenant_id,h,v,operation_id) REFERENCES erp_integration.ic_command_v1(tenant_id,h,v,operation_id)
+            FOREIGN KEY(tenant_id,h,v,actor,operation_id) REFERENCES erp_integration.ic_command_v1(tenant_id,h,v,actor,operation_id)
         );
         CREATE TABLE erp_integration.ic_intake_v1 (
             tenant_id uuid NOT NULL, h uuid NOT NULL, v bigint NOT NULL, intake_id text NOT NULL, responsibility_group uuid NOT NULL,
@@ -101,14 +110,17 @@ public sealed class CommercialIntakeV1 : Migration
         BEGIN
             IF TG_OP='UPDATE' THEN
                 IF TG_TABLE_NAME='ic_inbox_v1' THEN
-                    IF (to_jsonb(NEW)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until'])
-                      =(to_jsonb(OLD)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until'])
-                        AND (((OLD.state='WAITING_PREDECESSOR' AND NEW.state IN ('RECEIVED','CONFLICT','DECIDED'))
-                            OR (OLD.state='RECEIVED' AND NEW.state='DECIDED')) AND NEW.attempts=OLD.attempts
-                            OR (OLD.state='WAITING_PREDECESSOR' AND NEW.state=OLD.state
-                                AND NEW.attempts=OLD.attempts+1 AND NEW.lease_until IS NOT NULL
-                                AND NEW.next_attempt>=OLD.next_attempt))
-                        AND (NEW.state='CONFLICT')=(NEW.safe_code IS NOT NULL)
+                    IF (to_jsonb(NEW)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until','lease_token'])
+                      =(to_jsonb(OLD)-ARRAY['state','safe_code','attempts','missing_from','missing_to','next_attempt','lease_until','lease_token'])
+                        AND ((OLD.state='RECEIVED' AND NEW.state='DECIDED' AND NEW.attempts=OLD.attempts)
+                            OR (OLD.state='WAITING_PREDECESSOR' AND (
+                                (NEW.state='WAITING_PREDECESSOR' AND NEW.attempts=OLD.attempts+1
+                                  AND NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+                                  AND NEW.next_attempt>=OLD.next_attempt AND NEW.missing_from=OLD.missing_from)
+                                OR (OLD.lease_token IS NOT NULL AND NEW.lease_token IS NULL AND NEW.attempts=OLD.attempts
+                                  AND (NEW.state IN ('RECEIVED','CONFLICT','DECIDED')
+                                    OR (NEW.state IN ('WAITING_PREDECESSOR','DEAD') AND NEW.missing_from>=OLD.missing_from)))
+                            )))
                     THEN RETURN NEW; END IF;
                 ELSIF TG_TABLE_NAME='ic_command_v1' THEN
                     IF (to_jsonb(NEW)-'state'-'receipt_cipher')=(to_jsonb(OLD)-'state'-'receipt_cipher')

@@ -99,11 +99,16 @@ public sealed partial class CommercialIntakeService
             next = token.ToString("D");
         }
         await using var pending = Command(db, tx, """
-            SELECT true FROM erp_integration.ic_inbox_v1 WHERE tenant_id=@t AND h=@h AND v=@v AND legal=@legal
-            AND intent_digest=@digest AND state IN ('RECEIVED','WAITING_PREDECESSOR') LIMIT 1
+            SELECT bool_or(state<>'DEAD') FROM erp_integration.ic_inbox_v1 WHERE tenant_id=@t AND h=@h AND v=@v AND legal=@legal
+            AND intent_digest=@digest AND state IN ('RECEIVED','WAITING_PREDECESSOR','DEAD')
             """, ("t", t), ("h", h), ("v", v), ("legal", query.LegalEntityKey), ("digest", key.IntentDigest));
         var knowledge = !access.Scope.DirectoryComplete ? "UNPROVEN" : items.Count > 0 ? "FOUND" :
-            await pending.ExecuteScalarAsync(ct) is true ? "IN_PROGRESS" : row == null ? "NOT_OBSERVED" : "UNPROVEN";
+            (await pending.ExecuteScalarAsync(ct)) switch
+            {
+                true => "IN_PROGRESS",
+                false => "UNPROVEN",
+                _ => row == null ? "NOT_OBSERVED" : "UNPROVEN"
+            };
         if (generation != await Generation(db, tx, t, ct)) throw Failure("CURSOR_STALE");
         var page = new IcPageV1(query, knowledge, [.. items], [], next,
             new(query.Authority, "original-query", Version(generation), ""), now, false);
@@ -127,18 +132,18 @@ public sealed partial class CommercialIntakeService
         AsUser<IReadOnlyList<IntegrationFailureRecordV1>?>(new(tenant, actor), "query", async (db, tx, access) =>
         {
             await using var command = Command(db, tx, """
-                WITH work(kind,id,stamp,status,legal) AS (
-                    SELECT 'IntakeInbox',event_id::text,received_at,state,legal FROM erp_integration.ic_inbox_v1
-                     WHERE tenant_id=@t AND state IN ('WAITING_PREDECESSOR','CONFLICT')
-                    UNION ALL SELECT 'IntakeExecution',c.operation_id::text,c.started_at,COALESCE(e.state,c.state),r.legal
+                WITH work(kind,id,stamp,status,legal,code,attempts) AS (
+                    SELECT 'IntakeInbox',event_id::text,received_at,state,legal,safe_code,attempts FROM erp_integration.ic_inbox_v1
+                     WHERE tenant_id=@t AND state IN ('WAITING_PREDECESSOR','CONFLICT','DEAD')
+                    UNION ALL SELECT 'IntakeExecution',c.execution_id::text,c.started_at,COALESCE(e.state,c.state),r.legal,NULL,0
                     FROM erp_integration.ic_command_v1 c JOIN erp_integration.ic_request_v1 r USING(tenant_id,h,v)
-                    LEFT JOIN erp_integration.ic_execution_v1 e ON c.tenant_id=e.tenant_id AND c.operation_id=e.operation_id
+                    LEFT JOIN erp_integration.ic_execution_v1 e ON c.tenant_id=e.tenant_id AND c.execution_id=e.operation_id
                         AND e.consumer='MAIN_INTAKE' AND e.operation_kind='intake.decide'
                      WHERE c.tenant_id=@t AND c.state='PREPARING' AND COALESCE(e.state,'PREPARING')<>'ABORTED'
-                    UNION ALL SELECT 'IntakeOutbox',o.event_id,o.created_at,'PENDING',r.legal
+                    UNION ALL SELECT 'IntakeOutbox',o.event_id,o.created_at,'PENDING',r.legal,NULL,0
                     FROM erp_integration.ic_outbox_v1 o JOIN erp_integration.ic_request_v1 r USING(tenant_id,h,v)
                      WHERE o.tenant_id=@t AND o.dispatched_at IS NULL)
-                SELECT kind,id,stamp,status FROM work WHERE legal=ANY(@legal) AND stamp BETWEEN @start AND @end
+                SELECT kind,id,stamp,status,COALESCE(code,status),attempts FROM work WHERE legal=ANY(@legal) AND stamp BETWEEN @start AND @end
                   AND (@first OR (stamp,@owner::text COLLATE "C",kind COLLATE "C",id COLLATE "C")
                       > (@at,@source,@kind,@id))
                 ORDER BY stamp,kind COLLATE "C",id COLLATE "C" LIMIT @take
@@ -153,7 +158,7 @@ public sealed partial class CommercialIntakeService
                 var id = read.GetString(1);
                 var code = read.GetString(3);
                 rows.Add(new(new(0, read.GetDateTime(2), OwnerId, kind, id, Digest("IC-WORK-1", new { tenant, kind, id })),
-                    code, null, code, 0));
+                    code, null, read.GetString(4), read.GetInt32(5)));
             }
             return rows;
         }, ct);

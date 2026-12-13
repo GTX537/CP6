@@ -12,6 +12,8 @@ using CP6.WebApi.BackgroundServices;
 using CP6.WebApi.Controllers.Internal;
 using CP6.WebApi.Services;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Data.SqlClient;
@@ -25,6 +27,7 @@ public static class ErpIntegrationConfiguration
         DatabaseOptions? database = null)
     {
         database ??= DatabaseOptions.FromConfiguration(configuration);
+        services.TryAddSingleton<IAuthorizationMiddlewareResultHandler, Controllers.Erp.CommercialIntakeAuthorizationResult>();
         services.AddScoped<ErpReadService>();
         services.AddHttpClient<BusinessPartnerMappingAuthorityV1, BusinessPartnerMappingHttpAuthorityV1>(
             client => client.Timeout = TimeSpan.FromSeconds(15))

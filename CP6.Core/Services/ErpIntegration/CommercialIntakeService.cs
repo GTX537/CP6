@@ -93,6 +93,7 @@ public sealed partial class CommercialIntakeService : ICommercialIntakeV1, IInte
             policy,
             scope.Generation,
             scope.WriterPolicy,
+            scope.HandoffPermissionIssuers,
             scope.DirectoryComplete,
             scope.LegalEntities,
             scope.FieldVersion,

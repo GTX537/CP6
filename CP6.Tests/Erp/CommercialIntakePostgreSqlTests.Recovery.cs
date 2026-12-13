@@ -210,3 +210,357 @@ public sealed partial class CommercialIntakePostgreSqlTests
         Assert.Equal(f.Source.InitialMissing, result["missingFieldCodes"]!.Deserialize<string[]>());
     }
 }
+
+public sealed partial class CommercialIntakePostgreSqlTests
+{
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_command_canonical_replay_preserves_raw_execution_and_checks_current_result_right()
+    {
+        var f = await Seed();
+        var context = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var body = Decision(context, true);
+        var formatted = JsonSerializer.SerializeToUtf8Bytes(JsonNode.Parse(body),
+            new JsonSerializerOptions { WriteIndented = true });
+        Assert.False(body.AsSpan().SequenceEqual(formatted));
+        f.Source.FailPublication = true;
+        Assert.Equal("SIMULATED_ROLLBACK", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            f.Owner.DecideAsync(f.Actor, op, context.EditEtag, formatted))).Code);
+        var original = f.Source.Execution;
+        f.Source.FailPublication = false;
+        var result = await f.Owner.DecideAsync(f.Actor, op, context.EditEtag, body);
+        Assert.Equal(original, f.Source.Execution);
+        await ChangeAction(f, "decide");
+        f.Db.Clock.Utc = Start.AddHours(1);
+        var reordered = JsonSerializer.SerializeToUtf8Bytes(JsonNode.Parse(body)!.AsObject().Reverse().ToDictionary());
+        Assert.Equal(result with { Replayed = true }, await f.Owner.DecideAsync(f.Actor, op, context.EditEtag, reordered));
+        var different = JsonNode.Parse(body)!;
+        different["decisionEvidence"]![0]!["proofRef"] = "CHANGED";
+        foreach (var (tag, data) in new[] { ("\"another\"", body), (context.EditEtag, Data(different)) })
+            Assert.Equal("COMMAND_CONFLICT", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+                f.Owner.DecideAsync(f.Actor, op, tag, data))).Code);
+        await ChangeAction(f, "result");
+        Assert.Equal("FORBIDDEN", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            f.Owner.DecideAsync(f.Actor, op, context.EditEtag, body))).Code);
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_execution_v1"));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_outbox_v1"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_command_two_actors_reuse_uuid_without_sharing_executions_or_receipts()
+    {
+        var f = await Seed();
+        await using var core = fixture.Context(FixtureTenant, new NpgsqlConnectionStringBuilder(f.Db.Connection).Database!);
+        var peer = new IcOperatorV1(FixtureTenant, Guid.NewGuid());
+        core.Sys_Users.Add(new() { Id = peer.Actor, UserName = "second", RoleId = 72, Password = "模拟凭据" });
+        await core.SaveChangesAsync();
+        var ctx = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var first = await f.Owner.DecideAsync(f.Actor, op, ctx.EditEtag, Decision(ctx, true));
+        Assert.Equal("NOT_OBSERVED", (await f.Owner.ReadAsync(peer, op)).Knowledge);
+        Assert.Equal("REQUEST_NOT_AVAILABLE", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            f.Owner.ResumeDecisionAsync(peer, op))).Code);
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var second = await (f with { Actor = peer }).Open("handoff-supplement");
+        var answer = await f.Owner.DecideAsync(peer, op, second.EditEtag, Decision(second));
+        Assert.Equal(op, answer.OperationId);
+        Assert.Equal("2", answer.Locator.RequestVersion);
+        Assert.Equal(first, (await f.Owner.ReadAsync(f.Actor, op)).Result);
+        Assert.Equal(answer, (await f.Owner.ReadAsync(peer, op)).Result);
+        Assert.Equal(2, await f.Db.CountAsync("select count(distinct operation_id) from erp_integration.ic_execution_v1 where state='COMMITTED'"));
+        Assert.Equal(2, await f.Db.CountAsync("select count(distinct actor_id) from cp6_main_owner_v1.operations where owner='Main.Commercial.Intake'"));
+        Assert.Equal(2, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+    }
+
+    // 只拒绝命令认证材料的独立保护用途，其他密文仍可由原模拟提供者打开。
+    private sealed class MissingCommandMaterial(Microsoft.AspNetCore.DataProtection.IDataProtectionProvider provider)
+        : Microsoft.AspNetCore.DataProtection.IDataProtector
+    {
+        public Microsoft.AspNetCore.DataProtection.IDataProtector CreateProtector(string purpose) =>
+            purpose == "command-mac-v1" ? throw new System.Security.Cryptography.CryptographicException()
+                : new MissingCommandMaterial(provider.CreateProtector(purpose));
+
+        public byte[] Protect(byte[] plaintext) =>
+            ((Microsoft.AspNetCore.DataProtection.IDataProtector)provider).Protect(plaintext);
+        public byte[] Unprotect(byte[] protectedData) =>
+            ((Microsoft.AspNetCore.DataProtection.IDataProtector)provider).Unprotect(protectedData);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_command_old_mac_unavailable_cannot_replay_or_resume_a_committed_result()
+    {
+        var f = await Seed();
+        var ctx = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var input = Decision(ctx, true);
+        var answer = await f.Owner.DecideAsync(f.Actor, op, ctx.EditEtag, input);
+        var lost = new CommercialIntakeService(new Queue(f.Db.Connection),
+            new MissingCommandMaterial(Protection(f.Db)), f.Source, f.Db.Clock);
+        var read = await lost.ReadAsync(f.Actor, op);
+        Assert.Equal("UNPROVEN", read.Knowledge);
+        Assert.Null(read.Result);
+        Assert.False(read.NoEffectProven);
+        Assert.Equal("ORIGINAL_UNPROVEN", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            lost.DecideAsync(f.Actor, op, ctx.EditEtag, input))).Code);
+        Assert.Equal("ORIGINAL_UNPROVEN", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            lost.ResumeDecisionAsync(f.Actor, op))).Code);
+        Assert.Equal(answer, (await f.Owner.ReadAsync(f.Actor, op)).Result);
+        Assert.Equal(1, await f.Db.CountAsync("""
+            select count(*) from erp_integration.ic_command_v1
+             where key_version is not null and fingerprint ~ '^[0-9a-f]{64}$' and octet_length(mac_cipher)>32
+            """));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_command_retries_only_confirmed_pg_rollbacks_and_bounds_attempts()
+    {
+        var f = await Seed();
+        var ctx = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        await using var db = await f.Db.OpenAsync();
+        // 序列在事务回滚后保留尝试数。首次三次均失败，人工恢复时再经历一次回滚。
+        await CurrentPermissionPostgresFixture.Sql(db, """
+            CREATE SEQUENCE ic_fixture.attempt;
+            CREATE FUNCTION ic_fixture.retry() RETURNS trigger LANGUAGE plpgsql AS $$
+            DECLARE n bigint := nextval('ic_fixture.attempt');
+            BEGIN
+                IF n <= 4 THEN
+                    IF n%2=0 THEN RAISE EXCEPTION 'SIMULATED' USING ERRCODE='40P01'; END IF;
+                    RAISE EXCEPTION 'SIMULATED' USING ERRCODE='40001';
+                END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER retry BEFORE INSERT ON erp_integration.ic_outbox_v1
+                FOR EACH ROW EXECUTE FUNCTION ic_fixture.retry();
+            """);
+        var failure = await Assert.ThrowsAsync<PostgresException>(() =>
+            f.Owner.DecideAsync(f.Actor, op, ctx.EditEtag, Decision(ctx, true)));
+        Assert.Equal("40001", failure.SqlState);
+        Assert.Equal(3, await f.Db.CountAsync("select last_value from ic_fixture.attempt"));
+        Assert.Equal("IN_PROGRESS", (await f.Owner.ReadAsync(f.Actor, op)).Knowledge);
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from cp6_main_owner_v1.operations where owner='Main.Commercial.Intake'"));
+        Assert.Equal(op, (await f.Owner.ResumeDecisionAsync(f.Actor, op)).OperationId);
+        Assert.Equal(5, await f.Db.CountAsync("select last_value from ic_fixture.attempt"));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_execution_v1"));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_outbox_v1"));
+    }
+}
+
+
+public sealed partial class CommercialIntakePostgreSqlTests
+{
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_waiting_backoff_stops_after_twenty_and_exposes_owner_work()
+    {
+        var f = await Seed();
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var input = FixtureOriginal("handoff-supplement");
+        var id = Guid.Parse(input.Coordinates.EventId);
+        await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes());
+        for (var n = 1; n <= 20; n++)
+        {
+            var seconds = n switch { 1 => 1, 2 => 5, 3 => 30, 4 => 120, _ => 600 };
+            f.Db.Clock.Utc = f.Db.Clock.Utc.AddSeconds(seconds - 1);
+            Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+            Assert.Equal(n - 1, await f.Db.CountAsync("select attempts::bigint from erp_integration.ic_inbox_v1"));
+            f.Db.Clock.Utc = f.Db.Clock.Utc.AddSeconds(1);
+            var result = await Task.WhenAll(f.Owner.ResumeWaitingAsync(f.Caller, id), f.Owner.ResumeWaitingAsync(f.Caller, id));
+            Assert.Contains(n == 20 ? "DEAD" : "WAITING_PREDECESSOR", result);
+            Assert.Equal(n, await f.Db.CountAsync("select attempts::bigint from erp_integration.ic_inbox_v1"));
+        }
+        f.Db.Clock.Utc = f.Db.Clock.Utc.AddHours(1);
+        Assert.Equal("DEAD", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal("DEAD", await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes()));
+        Assert.Equal(1, await f.Db.CountAsync("""
+            select count(*) from erp_integration.ic_inbox_v1 where state='DEAD' and attempts=20 and missing_from=1
+              and missing_to=1 and lease_until is null and next_attempt is null and octet_length(original_cipher)>0
+            """));
+        var directory = (IIntegrationOpsSourceV1)f.Owner;
+        var now = f.Db.Clock.Utc;
+        var record = Assert.Single((await directory.ReadAsync(FixtureTenant, f.Actor.Actor, new(Start, now, now), null, 10, default))!);
+        Assert.Equal("DEAD", record.NativeStatus);
+        Assert.Equal(20, record.AttemptCount);
+        Assert.Equal("PREDECESSOR_REVIEW_REQUIRED", record.SafeCode);
+        var q = S13() with { Request = new("COMMERCIAL", input.Coordinates.Source.HandoffId, "2", input.Coordinates.Source.IntentDigest) };
+        var facts = await f.Owner.InspectAsync(f.Caller, q);
+        Assert.Equal(input.BodyHash, Assert.Single(facts.Aliases).BodyHash);
+        Assert.Equal("UNPROVEN", facts.Results.Observation);
+        var alias = JsonSerializer.SerializeToElement(Assert.Single(facts.Aliases), CommercialCanonicalV1.Json);
+        Assert.True(alias.TryGetProperty("waiting", out var review), "内部目录未保留人工复核责任");
+        Assert.Equal("Main.Commercial.Intake", review.GetProperty("ownerId").GetString());
+        Assert.Equal("CONTACT_OWNER", review.GetProperty("nextAction").GetString());
+        Assert.Equal("PREDECESSOR_REVIEW_REQUIRED", review.GetProperty("safeCode").GetString());
+        Assert.Equal("1", review.GetProperty("missingFrom").GetString());
+        Assert.Equal("1", review.GetProperty("missingTo").GetString());
+        Assert.Equal(20, review.GetProperty("attempts").GetInt32());
+        Assert.Equal(JsonValueKind.Null, review.GetProperty("leaseUntil").ValueKind);
+        Assert.Equal(JsonValueKind.Null, review.GetProperty("nextAttemptAt").ValueKind);
+        Assert.False(facts.Results.NoEffectProven);
+        Assert.Empty(facts.Dispatches);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_waiting_gap_shrinks_only_after_actual_predecessor_decisions()
+    {
+        var f = await Seed();
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var later = JsonNode.Parse(FixtureBytes("handoff-supplement"))!;
+        later["requestVersion"] = "4";
+        later["supersession"]!["toRequestVersion"] = "4";
+        later["previousRequestVersion"] = "3";
+        later["supersession"]!["fromRequestVersion"] = "3";
+        later["supersession"]!["expectedHandoffSlotVersion"] = "3";
+        later["supersession"]!["committedHandoffSlotVersion"] = "4";
+        var id = later["eventId"]!.GetValue<Guid>();
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ReceiveAsync(f.Caller, Data(later)));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1 where v=4 and missing_from=1 and missing_to=3"));
+        f.Db.Clock.Utc = Start;
+        var ctx = await f.Open("handoff");
+        await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), ctx.EditEtag, Decision(ctx, true));
+        f.Db.Clock.Utc = Start.AddMinutes(5);
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1 where v=4 and missing_from=2 and missing_to=3"));
+        var q = S13() with { Request = new("COMMERCIAL", ctx.Locator.HandoffId, "4", later["intentDigest"]!.GetValue<string>()) };
+        var alias = JsonSerializer.SerializeToElement(Assert.Single((await f.Owner.InspectAsync(f.Caller, q)).Aliases), CommercialCanonicalV1.Json);
+        Assert.True(alias.TryGetProperty("waiting", out var wait), "内部目录未列实际缺失区间");
+        Assert.Equal("2", wait.GetProperty("missingFrom").GetString());
+        Assert.Equal("3", wait.GetProperty("missingTo").GetString());
+        Assert.Equal(1, wait.GetProperty("attempts").GetInt32());
+        Assert.Equal(f.Db.Clock.Utc.AddSeconds(5), wait.GetProperty("nextAttemptAt").GetDateTimeOffset());
+        Assert.Equal("NONE", wait.GetProperty("nextAction").GetString());
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_waiting_expired_lease_cannot_promote_even_if_predecessor_arrived()
+    {
+        var f = await Seed();
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var next = FixtureOriginal("handoff-supplement");
+        var id = Guid.Parse(next.Coordinates.EventId);
+        await f.Owner.ReceiveAsync(f.Caller, next.OriginalBytes());
+        f.Db.Clock.Utc = Start;
+        var ctx = await f.Open("handoff");
+        await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), ctx.EditEtag, Decision(ctx, true));
+        f.Db.Clock.Utc = Start.AddMinutes(5);
+        f.Source.OnVerify = () => f.Db.Clock.Utc = f.Db.Clock.Utc.AddSeconds(31);
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1 where v=2"));
+        f.Source.OnVerify = null;
+        Assert.Equal("RECEIVED", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1 where v=2 and attempts=2 and lease_until is null"));
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1 where v=2"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_waiting_evidence_requires_proven_complete_purpose_owners_before_grant()
+    {
+        var f = await Seed();
+        var source = JsonNode.Parse(FixtureBytes("handoff"))!;
+        source["intent"]!["evidenceRefs"] = JsonSerializer.SerializeToNode(new[]
+        {
+            new { owner = "ATTACHMENT", key = "e1", version = "1", usePurpose = "COMMERCIAL_HANDOFF" }
+        });
+        source["intentDigest"] = Digest("OPP-INTENT-CANON-1", JsonSerializer.SerializeToElement(source["intent"]));
+        var raw = Data(source);
+        var wire = CommercialOriginalV1.Capture(f.Source.Route, CommercialOriginalV1.Hash(raw), raw);
+        await f.Db.PublishAsync(wire);
+        Assert.Equal("RECEIVED", await f.Owner.ReceiveAsync(f.Caller, raw));
+        var h = wire.Coordinates.Source.HandoffId;
+        var detail = await f.Owner.DetailAsync(f.Actor, new(h, "1", wire.BodyHash));
+        Assert.Equal("PARTICIPANTS_INCOMPLETE", (await Assert.ThrowsAsync<CommercialProtocolException>(() =>
+            f.Owner.ContextAsync(f.Actor, new(h, "1", detail.Reference)))).Code);
+        Assert.DoesNotContain("PREPARE_DECISION", detail.AvailableActions);
+        Assert.Null(f.Source.LastPrepare);
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_execution_v1"));
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+    }
+}
+
+public sealed partial class CommercialIntakePostgreSqlTests
+{
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_race_lost_prepare_ack_reads_original_grant_before_resuming()
+    {
+        var f = await Seed();
+        var ctx = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var calls = 0;
+        f.Source.AfterGrant = _ =>
+        {
+            if (++calls == 1) throw new TimeoutException();
+            return Task.CompletedTask;
+        };
+        await Assert.ThrowsAsync<TimeoutException>(() => f.Owner.DecideAsync(f.Actor, op, ctx.EditEtag, Decision(ctx, true)));
+        Assert.Equal("IN_PROGRESS", (await f.Owner.ReadAsync(f.Actor, op)).Knowledge);
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_grant_v1"));
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+        Assert.Equal(op, (await f.Owner.ResumeDecisionAsync(f.Actor, op)).OperationId);
+        Assert.Equal(1, calls);
+        Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_race_after_lease_takeover_late_worker_cannot_replace_new_wait()
+    {
+        var f = await Seed();
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var input = FixtureOriginal("handoff-supplement");
+        var id = Guid.Parse(input.Coordinates.EventId);
+        await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes());
+        f.Db.Clock.Utc = Start.AddMinutes(5);
+        using var resume = new ManualResetEventSlim();
+        var claimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stalled = new Queue(f.Db.Connection, () =>
+        {
+            if (claimed.TrySetResult() && !resume.Wait(TimeSpan.FromSeconds(45))) throw new TimeoutException();
+        });
+        var old = new CommercialIntakeService(stalled, Protection(f.Db), f.Source, f.Db.Clock);
+        var delayed = Task.Run(() => old.ResumeWaitingAsync(f.Caller, id));
+        try
+        {
+            await claimed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            f.Db.Clock.Utc = Start.AddMinutes(6);
+            Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+            Assert.Equal(2, await f.Db.CountAsync("select attempts::bigint from erp_integration.ic_inbox_v1"));
+            // 旧处理者恢复时前驱已经成立，但新租约已经安排了自己的复查时间。
+            f.Db.Clock.Utc = Start;
+            var ctx = await f.Open("handoff");
+            await f.Owner.DecideAsync(f.Actor, Guid.NewGuid(), ctx.EditEtag, Decision(ctx, true));
+            f.Db.Clock.Utc = Start.AddMinutes(6).AddSeconds(1);
+        }
+        finally { resume.Set(); }
+        Assert.Equal("WAITING_PREDECESSOR", await delayed);
+        Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_request_v1 where v=2"));
+        Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes()));
+        f.Db.Clock.Utc = Start.AddMinutes(7);
+        Assert.Equal("RECEIVED", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal(3, await f.Db.CountAsync("select attempts::bigint from erp_integration.ic_inbox_v1 where v=2"));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_race_last_claim_interruption_retains_original_and_never_starts_an_extra_attempt()
+    {
+        var f = await Seed();
+        f.Db.Clock.Utc = Start.AddMinutes(4);
+        var input = FixtureOriginal("handoff-supplement");
+        var id = Guid.Parse(input.Coordinates.EventId);
+        await f.Owner.ReceiveAsync(f.Caller, input.OriginalBytes());
+        for (int n = 0; n < 19; n++)
+        {
+            f.Db.Clock.Utc = f.Db.Clock.Utc.AddMinutes(11);
+            Assert.Equal("WAITING_PREDECESSOR", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        }
+        f.Db.Clock.Utc = f.Db.Clock.Utc.AddMinutes(11);
+        f.Source.OnVerify = () => throw new TimeoutException();
+        await Assert.ThrowsAsync<TimeoutException>(() => f.Owner.ResumeWaitingAsync(f.Caller, id));
+        f.Db.Clock.Utc = f.Db.Clock.Utc.AddMinutes(1);
+        f.Source.OnVerify = null;
+        Assert.Equal("DEAD", await f.Owner.ResumeWaitingAsync(f.Caller, id));
+        Assert.Equal(1, await f.Db.CountAsync("""
+            select count(*) from erp_integration.ic_inbox_v1 where state='DEAD' and attempts=20 and missing_from=1
+            and missing_to=1 and lease_until is null and next_attempt is null and octet_length(original_cipher)>0
+            """));
+    }
+}

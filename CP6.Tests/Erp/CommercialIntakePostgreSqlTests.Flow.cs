@@ -18,14 +18,20 @@ public sealed partial class CommercialIntakePostgreSqlTests
     private static readonly IcCandidateQueryV1 Pending = new([], ["RECEIVED", "WAITING"], null, null, 30, null);
     private static readonly DateTimeOffset Start = new(2026, 9, 30, 10, 5, 0, TimeSpan.Zero);
 
-    private sealed class Queue(string connection) : IDbContextFactory<ErpIntegrationContext>
+    private sealed class Queue(string connection, Action? onClosed = null) : IDbContextFactory<ErpIntegrationContext>
     {
         public ErpIntegrationContext CreateDbContext()
         {
             var database = new DatabaseOptions(DatabaseProvider.PostgreSql);
             var profile = DatabaseMigrationProfile.For(database, DatabaseContextKind.ErpIntegration);
-            return new(DatabaseContextOptions.Configure(new DbContextOptionsBuilder<ErpIntegrationContext>(),
+            var context = new ErpIntegrationContext(DatabaseContextOptions.Configure(new DbContextOptionsBuilder<ErpIntegrationContext>(),
                 database, connection, profile.MigrationsAssembly, profile.HistoryTable, profile.HistorySchema).Options);
+            if (onClosed != null)
+                context.Database.GetDbConnection().StateChange += (_, args) =>
+                {
+                    if (args.CurrentState == System.Data.ConnectionState.Closed) onClosed();
+                };
+            return context;
         }
     }
 
@@ -39,6 +45,7 @@ public sealed partial class CommercialIntakePostgreSqlTests
         public Func<Task>? BeforeGrant;
         public Func<IcProtectionGrantV1, Task>? AfterGrant;
         public bool FailPublication;
+        public Action? OnVerify;
         public bool WrongSigner;
         public bool Complete = true;
         public DateTimeOffset? ObservedAt;
@@ -51,11 +58,14 @@ public sealed partial class CommercialIntakePostgreSqlTests
         public Task<IcRegistrationV1> HoldAsync(NpgsqlConnection db, NpgsqlTransaction tx, Guid tenant, Guid? actor,
             EngineeringIntakeCallerV1? service, string action, CancellationToken ct) =>
             Task.FromResult(new IcRegistrationV1(Legal, Scope, Field, Visible, Start.AddDays(1),
-                new("MAIN_INTAKE", "registration", "1", "fixture-registration"), Complete, "fixture-writers-v1"));
+                new("MAIN_INTAKE", "registration", "1", "fixture-registration"), Complete, "fixture-writers-v1", ["FIXTURE_OWNER"]));
         public Task<IcTransportV1> VerifyAsync(NpgsqlConnection db, NpgsqlTransaction tx, EngineeringIntakeCallerV1 caller,
-            ReadOnlyMemory<byte> original, CancellationToken ct) =>
-            Task.FromResult(new IcTransportV1(Route, CommercialOriginalV1.Hash(original.Span),
+            ReadOnlyMemory<byte> original, CancellationToken ct)
+        {
+            OnVerify?.Invoke();
+            return Task.FromResult(new IcTransportV1(Route, CommercialOriginalV1.Hash(original.Span),
                 new("CRM_HO", Route.TenantId, Route.Producer, Route.Contract, Route.Epoch, caller.ClientId, "fixture", scenario.Clock.Utc)));
+        }
         public Task<IcQualificationV1> ObserveAsync(CommercialOriginalV1 request, CancellationToken ct)
         {
             var subject = (IcHandoffSubjectV1)CommercialProtectionV1.Subject(request);

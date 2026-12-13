@@ -21,14 +21,16 @@ public sealed partial class CommercialIntakeService
             var dispatches = new List<IcDispatchV1>();
             Guid? group = null;
             await using var command = Command(db, tx, """
-                SELECT event_id,body_hash,state,received_at,original_cipher FROM erp_integration.ic_inbox_v1
+                SELECT event_id,body_hash,state,received_at,original_cipher,
+                       missing_from,missing_to,attempts,next_attempt,lease_until,safe_code
+                  FROM erp_integration.ic_inbox_v1
                  WHERE tenant_id=@t AND h=@h AND v=@v AND legal=@l AND intent_digest=@hash ORDER BY received_at,event_id;
-                SELECT c.operation_id,COALESCE(e.state,c.state),c.started_at
+                SELECT c.operation_id,COALESCE(e.state,c.state),c.started_at,c.execution_id
                   FROM erp_integration.ic_command_v1 c
                   LEFT JOIN erp_integration.ic_execution_v1 e
                     ON e.tenant_id=c.tenant_id AND e.consumer='MAIN_INTAKE' AND e.operation_kind='intake.decide'
-                       AND e.operation_id=c.operation_id
-                 WHERE c.tenant_id=@t AND c.h=@h AND c.v=@v ORDER BY c.started_at,c.operation_id;
+                       AND e.operation_id=c.execution_id
+                 WHERE c.tenant_id=@t AND c.h=@h AND c.v=@v ORDER BY c.started_at,c.execution_id;
                 SELECT event_id,dispatched_at IS NULL,created_at FROM erp_integration.ic_outbox_v1
                  WHERE tenant_id=@t AND h=@h AND v=@v ORDER BY created_at,event_id;
                 SELECT responsibility_group FROM erp_integration.ic_intake_v1 WHERE tenant_id=@t AND h=@h AND v=@v
@@ -44,10 +46,16 @@ public sealed partial class CommercialIntakeService
                     if (wire.BodyHash != r.GetString(1) || wire.Route.TenantId != tenant ||
                         wire.Coordinates.EventId != id.ToString("D") || wire.Route.LegalEntityKey != query.LegalEntityKey ||
                         wire.Coordinates.Source.IntentDigest != query.Request.IntentDigest) throw Failure("ORIGINAL_UNPROVEN");
-                    aliases.Add(new(id, wire.BodyHash, r.GetString(2), r.GetDateTime(3), original.Transport.Trust));
+                    var state = r.GetString(2);
+                    IcWaitingV1? waiting = state is "WAITING_PREDECESSOR" or "DEAD"
+                        ? new(OwnerId, Version(r.GetInt64(5)), Version(r.GetInt64(6)), r.GetInt32(7),
+                            r.IsDBNull(8) ? null : r.GetDateTime(8), r.IsDBNull(9) ? null : r.GetDateTime(9),
+                            r.IsDBNull(10) ? null : r.GetString(10), state == "DEAD" ? "CONTACT_OWNER" : "NONE")
+                        : null;
+                    aliases.Add(new(id, wire.BodyHash, state, r.GetDateTime(3), original.Transport.Trust, waiting));
                 }
                 await r.NextResultAsync(ct);
-                while (await r.ReadAsync(ct)) workers.Add(new(r.GetGuid(0), r.GetString(1), r.GetDateTime(2)));
+                while (await r.ReadAsync(ct)) workers.Add(new(r.GetGuid(0), r.GetString(1), r.GetDateTime(2), r.GetGuid(3)));
                 await r.NextResultAsync(ct);
                 while (await r.ReadAsync(ct))
                     dispatches.Add(new(r.GetString(0), r.GetBoolean(1) ? "PENDING" : "DISPATCHED", r.GetDateTime(2)));

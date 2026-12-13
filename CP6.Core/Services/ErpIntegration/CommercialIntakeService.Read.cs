@@ -97,6 +97,18 @@ public sealed partial class CommercialIntakeService
         return row;
     }
 
+    // 当前只有 CRM_HO 原件和用途控制能取得完整保护。源许可的等价签发方必须显式登记。
+    // 附件即使与源同名也没有独立用途控制已覆盖的证据。补件的 Main 原证据另在前驱账逐项比对。
+    private static bool CoveredByHandoff(JsonElement body, Access access)
+    {
+        var issuer = body.GetProperty("sourcePermissionEvidence").GetProperty("authority").GetString()!;
+        var predecessor = body.GetProperty("supersession");
+        return (issuer == "CRM_HO" || access.Scope.HandoffPermissionIssuers?.Contains(issuer, StringComparer.Ordinal) == true)
+            && body.GetProperty("intent").GetProperty("evidenceRefs").GetArrayLength() == 0
+            && (predecessor.ValueKind == JsonValueKind.Null ||
+                predecessor.GetProperty("hoAuthorizationEvidence").GetProperty("authority").ValueEquals("CRM_HO"));
+    }
+
     public Task<IcRequestDetailV1> DetailAsync(IcOperatorV1 actor, IcDetailQueryV1 query, CancellationToken ct = default) =>
         AsUser(actor, "query", async (db, tx, access) =>
         {
@@ -109,14 +121,15 @@ public sealed partial class CommercialIntakeService
             IcVisibleV1 Section(string name) => !policy ? new("UNPROVEN", null) : access.Visible.Contains(name)
                 ? new("VISIBLE", intent.GetProperty(name).Clone()) : new("REDACTED", null);
             var complete = policy && Mandatory.All(access.Visible.Contains);
-            var allowed = complete && access.CanDecide && row.State == "RECEIVED" && row.Current == row.Generation;
+            var covered = CoveredByHandoff(document.RootElement, access);
+            var allowed = complete && covered && access.CanDecide && row.State == "RECEIVED" && row.Current == row.Generation;
             var reference = new IcDetailRefV1(Guid.NewGuid(), "", row.Wire.BodyHash, Version(row.Generation), access.Stamp,
                 access.Scope.FieldVersion, Minimum(now.AddMinutes(5), access.Scope.ValidUntil));
             var detail = new IcRequestDetailV1(row.Locator, reference, row.Received, document.RootElement.GetProperty("createdAt").GetDateTimeOffset(),
                 row.State, row.Wire.Coordinates.Source, "ESTIMATE_AND_QUOTE", Section("requirement"), Section("forecast"),
                 Section("stakeholders"), Section("evidenceRefs"), Section("requestReason"), Section("requestedBy"), [.. Mandatory],
                 complete, allowed ? ["PREPARE_DECISION", "VIEW_HISTORY"] : ["VIEW_HISTORY"],
-                complete ? [] : ["DECISION_CONTENT_INCOMPLETE"], now);
+                !complete ? ["DECISION_CONTENT_INCOMPLETE"] : covered ? [] : ["PARTICIPANTS_INCOMPLETE"], now);
             var payload = JsonSerializer.SerializeToNode(detail, CommercialCanonicalV1.Json)!;
             payload["reference"]!.AsObject().Remove("detailDigest");
             detail = detail with { Reference = reference with { DetailDigest = Digest("IC-DETAIL-1", payload) } };
@@ -136,6 +149,8 @@ public sealed partial class CommercialIntakeService
             reference.FieldPolicyVersion != access.Scope.FieldVersion || row.State != "RECEIVED" || row.Current != row.Generation)
             throw Failure("STALE");
         await CheckDeadline(db, tx, reference.ExpiresAt, ct);
+        using var document = JsonDocument.Parse(row.Wire.OriginalBytes());
+        if (!CoveredByHandoff(document.RootElement, access)) throw Failure("PARTICIPANTS_INCOMPLETE");
         return row;
     }
 

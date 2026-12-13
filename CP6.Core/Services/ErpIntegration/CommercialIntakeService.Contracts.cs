@@ -44,7 +44,8 @@ public sealed record IcPageV1(IcOriginalQueryV1 Query, string Observation, IcRes
 public sealed record IcOperatorV1(Guid TenantId, Guid Actor);
 public sealed record IcTransportV1(CommercialRouteV1 Route, string BodyHash, IcTrustV1 Trust);
 public sealed record IcRegistrationV1(string[] LegalEntities, string Generation, string FieldVersion,
-    string[] VisibleSections, DateTimeOffset ValidUntil, IcEvidenceRefV1 ConsumerRegistration, bool DirectoryComplete, string WriterPolicy);
+    string[] VisibleSections, DateTimeOffset ValidUntil, IcEvidenceRefV1 ConsumerRegistration, bool DirectoryComplete, string WriterPolicy,
+    string[]? HandoffPermissionIssuers = null);
 public sealed record IcQualificationV1(IcObservationV1 Observation, string[] MissingCodes, string[] RejectionCodes,
     DateTimeOffset ValidUntil);
 public sealed record IcIssuanceV1(CommercialRouteV1 Route, string EventId, string ReceiptId, string? IntakeId,
@@ -76,8 +77,11 @@ public sealed record IcCutRecheckQueryV1(IcCutV1 Cut);
 public sealed record IcCutRecheckV1(string CutId, string Knowledge, string? ObservedDirectoryGeneration,
     string? ObservedUpperSequence, DateTimeOffset CheckedAt, IcEvidenceRefV1? Proof);
 
-public sealed record IcAliasV1(Guid EventId, string BodyHash, string State, DateTimeOffset ReceivedAt, IcTrustV1 Trust);
-public sealed record IcWorkerV1(Guid OperationId, string State, DateTimeOffset StartedAt);
+public sealed record IcWaitingV1(string OwnerId, string MissingFrom, string MissingTo, int Attempts,
+    DateTimeOffset? NextAttemptAt, DateTimeOffset? LeaseUntil, string? SafeCode, string NextAction);
+public sealed record IcAliasV1(Guid EventId, string BodyHash, string State, DateTimeOffset ReceivedAt,
+    IcTrustV1 Trust, IcWaitingV1? Waiting);
+public sealed record IcWorkerV1(Guid OperationId, string State, DateTimeOffset StartedAt, Guid ExecutionId);
 public sealed record IcDispatchV1(string EventId, string State, DateTimeOffset CreatedAt);
 public sealed record IcDirectoryV1(IcPageV1 Results, Guid? ResponsibilityGroup, IcAliasV1[] Aliases,
     IcWorkerV1[] Workers, IcDispatchV1[] Dispatches);

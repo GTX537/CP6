@@ -30,6 +30,7 @@ internal sealed class IntakeTestIdentity(IOptionsMonitor<AuthenticationSchemeOpt
 {
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (actor.Actor == Guid.Empty) return Task.FromResult(AuthenticateResult.NoResult());
         var user = Scheme.Name == CrmIdentityController.Scheme
             ? new ClaimsPrincipal(new ClaimsIdentity(new Claim[] {
                 new("iss", service.Issuer), new("client_id",service.ClientId), new("sub","service:"+service.ClientId),
@@ -67,6 +68,8 @@ internal static class IntakeTestHost
         services.AddHttpContextAccessor();
         services.AddAuthentication("simulated").AddScheme<AuthenticationSchemeOptions, IntakeTestIdentity>("simulated", _ => { })
             .AddScheme<AuthenticationSchemeOptions, IntakeTestIdentity>(CrmIdentityController.Scheme, _ => { });
+        CP6.WebApi.Configuration.ErpIntegrationConfiguration.AddErpIntegration(services,
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), new(), new(CP6.Core.Persistence.DatabaseProvider.PostgreSql));
         services.AddAuthorization();
         services.AddControllers().AddApplicationPart(typeof(CommercialIntakeController).Assembly);
         register(services);
@@ -211,5 +214,216 @@ public sealed partial class CommercialIntakePostgreSqlTests
             await IntakeTestHost.Post(client, root + "cut-pages", request, HttpStatusCode.Conflict);
         }
         finally { await app.StopAsync(); }
+    }
+}
+
+public sealed partial class CommercialIntakePostgreSqlTests
+{
+    private const string ReceiveUrl = "/internal/main/v1/commercial-intakes/receive";
+    private const string IntakeUrl = "/api/main/v1/commercial-intakes/";
+
+    private Task<WebApplication> HttpHost(Flow f) => IntakeTestHost.Start(f.Caller, f.Actor, services =>
+    {
+        services.AddSingleton(f.Owner);
+        services.AddScoped(_ => fixture.Context(FixtureTenant, new NpgsqlConnectionStringBuilder(f.Db.Connection).Database!));
+    });
+
+    private static void CheckProblem(byte[] body, int status, string code, Guid? operation = null,
+        string knowledge = "NOT_STARTED", string action = "NONE")
+    {
+        using var json = JsonDocument.Parse(body);
+        var error = json.RootElement;
+        Assert.Equal(["code", "commitKnowledge", "fieldCodes", "nextAction", "operationId", "status", "traceId"],
+            error.EnumerateObject().Select(x => x.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(status, error.GetProperty("status").GetInt32());
+        Assert.Equal(code, error.GetProperty("code").GetString());
+        Assert.Matches("^[a-zA-Z0-9_-]{1,128}$", error.GetProperty("traceId").GetString()!);
+        Assert.Equal(operation?.ToString("D"), error.GetProperty("operationId").GetString());
+        Assert.Equal(knowledge, error.GetProperty("commitKnowledge").GetString());
+        Assert.Equal(action, error.GetProperty("nextAction").GetString());
+        foreach (var field in error.GetProperty("fieldCodes").EnumerateArray())
+        {
+            Assert.Equal(["code", "path"], field.EnumerateObject().Select(x => x.Name).Order().ToArray());
+            Assert.Matches("^[A-Z_]+$", field.GetProperty("code").GetString()!);
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_http_ack_only_after_durable_receive_or_quarantine()
+    {
+        var f = await Seed();
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            f.Db.Clock.Utc = Start.AddMinutes(4);
+            var input = FixtureBytes("handoff-supplement");
+            Assert.Equal("""{"status":"SUCCESS"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, input, HttpStatusCode.Accepted));
+            Assert.Equal("""{"status":"DROP"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, [.. input, 32], HttpStatusCode.Conflict));
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_quarantine_v1"));
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1 where state='WAITING_PREDECESSOR'"));
+            Assert.Equal("""{"status":"DROP"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, "{}"u8.ToArray(), HttpStatusCode.BadRequest));
+            Assert.Equal("""{"status":"DROP"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, new byte[1024 * 1024 + 1], HttpStatusCode.RequestEntityTooLarge));
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_http_retry_when_transport_commit_cannot_be_confirmed()
+    {
+        var f = await Seed();
+        var loseAck = false;
+        var queue = new Queue(f.Db.Connection, () =>
+        {
+            if (!loseAck) return;
+            loseAck = false;
+            throw new TimeoutException();
+        });
+        var owner = new CommercialIntakeService(queue, Protection(f.Db), f.Source, f.Db.Clock);
+        await using var host = await HttpHost(f with { Owner = owner });
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            f.Source.OnVerify = () => throw new TimeoutException();
+            var input = FixtureBytes("handoff");
+            Assert.Equal("""{"status":"RETRY"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, input, HttpStatusCode.ServiceUnavailable));
+            Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1"));
+            f.Source.OnVerify = null;
+            loseAck = true;
+            Assert.Equal("""{"status":"RETRY"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, input, HttpStatusCode.ServiceUnavailable));
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1"));
+            Assert.Equal("""{"status":"SUCCESS"}"""u8.ToArray(),
+                await IntakeTestHost.Post(client, ReceiveUrl, input, HttpStatusCode.Accepted));
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_inbox_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_http_problems_bind_strong_preconditions_limits_and_current_rights()
+    {
+        var f = await Seed();
+        var context = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var body = Decision(context, true);
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            var tag = context.EditEtag;
+            async Task Error(int status, string code, string? match, byte[]? input = null, string action = "NONE") =>
+                CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "decisions", input ?? body,
+                    (HttpStatusCode)status, match, op), status, code, op, action: action);
+            await Error(428, "IF_MATCH_REQUIRED", null, action: "REFRESH_CONTEXT");
+            foreach (var bad in new[] { "*", "W/" + tag, tag + ", " + tag, "\"not strong\"" })
+                await Error(400, "IF_MATCH_INVALID", bad);
+            await Error(412, "STALE", "\"changed\"", action: "REFRESH_CONTEXT");
+            await Error(413, "CONTRACT_BODY_SIZE", tag, new byte[256 * 1024 + 1]);
+            await Error(422, "COMMAND_INVALID", tag, Decision(context));
+            var tooLong = JsonSerializer.Deserialize<IcDecisionV1>(body, CommercialCanonicalV1.Json)! with { Reason = new string('a', 1001) };
+            await Error(422, "COMMAND_INVALID", tag, Data(tooLong));
+            await Error(400, "CONTRACT_INVALID", tag, "{}"u8.ToArray());
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "detail",
+                Data(new IcDetailQueryV1(Guid.NewGuid(), "1", context.Detail.RequestBodyHash)), HttpStatusCode.NotFound),
+                404, "REQUEST_NOT_AVAILABLE");
+            using var malformed = await client.GetAsync(IntakeUrl + "commands/bad-id");
+            CheckProblem(await malformed.Content.ReadAsByteArrayAsync(), 400, "COMMAND_INVALID");
+            await ChangeAction(f, "decide");
+            await Error(403, "FORBIDDEN", tag);
+            Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_command_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_http_unknown_never_retries_or_rejects_and_original_key_recovers()
+    {
+        var f = await Seed();
+        var context = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var body = Decision(context, true);
+        var attempts = 0;
+        f.Source.OnDecision = _ => { attempts++; throw new TimeoutException(); };
+        await using var host = await HttpHost(f);
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            async Task<IcCommandReadV1> Original() => JsonSerializer.Deserialize<IcCommandReadV1>(
+                await client.GetByteArrayAsync(IntakeUrl + "commands/" + op), CommercialCanonicalV1.Json)!;
+            async Task<byte[]> Send(byte[] bytes, int status) => await IntakeTestHost.Post(client,
+                IntakeUrl + "decisions", bytes, (HttpStatusCode)status, context.EditEtag, op);
+            CheckProblem(await Send(body, 503), 503, "OUTCOME_UNKNOWN", op, "UNKNOWN", "QUERY_ORIGINAL");
+            Assert.Equal(1, attempts);
+            Assert.Equal("IN_PROGRESS", (await Original()).Knowledge);
+            Assert.Equal(0, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+            f.Source.OnDecision = null;
+            var answer = JsonSerializer.Deserialize<IcReceiptV1>(await Send(body, 200), CommercialCanonicalV1.Json);
+            Assert.Equal(answer, (await Original()).Result);
+            CheckProblem(await Send(Decision(context), 409), 409, "COMMAND_CONFLICT", op, "COMMITTED", "QUERY_ORIGINAL");
+            await ChangeAction(f, "result");
+            using var denied = await client.GetAsync(IntakeUrl + "commands/" + op);
+            CheckProblem(await denied.Content.ReadAsByteArrayAsync(), 403, "FORBIDDEN", op);
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_outbox_v1"));
+        }
+        finally { await host.StopAsync(); }
+    }
+}
+
+public sealed partial class CommercialIntakePostgreSqlTests
+{
+    [Fact]
+    public async Task Revised_auth_missing_identity_uses_closed_problem_before_owner_dispatch()
+    {
+        var actor = new IcOperatorV1(FixtureTenant, Guid.Empty);
+        await using var host = await IntakeTestHost.Start(new(FixtureTenant, "fixture", "crm", Guid.NewGuid(),
+            DateTimeOffset.UtcNow.AddMinutes(5)), actor, _ => { });
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            CheckProblem(await IntakeTestHost.Post(client, IntakeUrl + "query", Data(Pending),
+                HttpStatusCode.Unauthorized), 401, "UNAUTHENTICATED");
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Revised_auth_lost_after_commit_reply_is_unknown_until_http_original_read()
+    {
+        var f = await Seed();
+        var ctx = await f.Open("handoff");
+        var op = Guid.NewGuid();
+        var loseReply = false;
+        var attempts = 0;
+        f.Source.OnDecision = _ => { attempts++; loseReply = true; return Task.CompletedTask; };
+        // 持久事务提交后在释放本次连接时模拟丢答。后续读取使用独立连接。
+        var queue = new Queue(f.Db.Connection, () =>
+        {
+            if (!loseReply) return;
+            loseReply = false;
+            throw new TimeoutException();
+        });
+        var owner = new CommercialIntakeService(queue, Protection(f.Db), f.Source, f.Db.Clock);
+        await using var host = await HttpHost(f with { Owner = owner });
+        try
+        {
+            using var client = IntakeTestHost.Client();
+            var response = await IntakeTestHost.Post(client, IntakeUrl + "decisions", Decision(ctx, true),
+                HttpStatusCode.ServiceUnavailable, ctx.EditEtag, op);
+            Assert.Equal(1, attempts);
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_decision_v1"));
+            CheckProblem(response, 503, "OUTCOME_UNKNOWN", op, "UNKNOWN", "QUERY_ORIGINAL");
+            var known = JsonSerializer.Deserialize<IcCommandReadV1>(await client.GetByteArrayAsync(
+                IntakeUrl + "commands/" + op), CommercialCanonicalV1.Json)!;
+            Assert.Equal("FOUND", known.Knowledge);
+            Assert.Equal(op, known.Result!.OperationId);
+            Assert.Equal(1, await f.Db.CountAsync("select count(*) from erp_integration.ic_outbox_v1"));
+        }
+        finally { await host.StopAsync(); }
     }
 }
