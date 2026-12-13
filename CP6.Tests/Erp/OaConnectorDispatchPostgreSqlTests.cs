@@ -14,6 +14,7 @@ using CP6.Tests.Platform;
 using CP6.WebApi.BackgroundServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -508,14 +509,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         => DispatchWorkerWithRecorder(db, providers, null, legacy);
 
     private static WfServiceJobService DispatchWorkerWithRecorder(CP6Context db, IConnectorDispatchAdmissionV1[] providers,
-        ApprovalTaskDecisionOwnerV2? recorder, params IWfConnector[] legacy)
+        ApprovalTaskDecisionOwnerV2? recorder, IWfConnector[]? legacy = null, ILogger<WfServiceJobService>? logger = null)
     {
         var fence = new ScopeAuthorizationFenceV1(db, Options.Create(new ScopeAuthorizationOptionsV1 { EnvironmentId = ScopeEnvironment }));
         var runtime = new ConnectorControlRuntimeV1(db, fence,
             Options.Create(new OaConnectorControlOptionsV1 { AllowSimulatedParticipants = true }), providers);
-        var executor = new WebApiExecutor(new TenantConnectorResolver(db, legacy), runtime);
+        var executor = new WebApiExecutor(new TenantConnectorResolver(db, legacy ?? []), runtime);
         return new WfServiceJobService(db, new FlowEngine(db, new ApproverResolver(db)), [executor],
-            connectorResults: runtime, appRecorder: recorder);
+            logger: logger, connectorResults: runtime, appRecorder: recorder);
     }
 
     private static (Process Worker, string PidPath) StartDispatchProcess(Harness h, ConnResource root,
@@ -536,7 +537,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return (Process.Start(start)!, pidPath);
     }
 
-    private static async Task<Wf_ServiceJob> DispatchJob(Harness h, ConnResource root, string name, bool pinned = true)
+    private static async Task<Wf_ServiceJob> DispatchJob(Harness h, ConnResource root, string name, bool pinned = true,
+        string[]? failureTargets = null)
     {
         var node = new FlowNode
         {
@@ -544,10 +546,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             ServiceConnectorPin = pinned ? new("TENANT", root.Id, root.Version, "lookup-v1") : null,
             ServiceMaxRetries = 0,
         };
+        failureTargets ??= [];
         var schema = JsonSerializer.Serialize(new FlowSchema
         {
-            Start = node.Id, Nodes = [node, new() { Id = "end", Type = "end" }],
-            Edges = [new() { From = node.Id, To = "end" }],
+            Start = node.Id, Nodes = [node, new() { Id = "end", Type = "end" },
+                .. failureTargets.Select(id => new FlowNode { Id = id, Type = "end" })],
+            Edges = [new() { From = node.Id, To = "end" },
+                .. failureTargets.Select(id => new FlowEdge { Id = id, From = node.Id, To = id, IsError = true })],
         });
         var definition = new Wf_FlowDef { Id = Guid.NewGuid(), FlowKey = "dispatch-" + Guid.NewGuid().ToString("N"),
             FlowName = "派发合同夹具", SchemaJson = schema };

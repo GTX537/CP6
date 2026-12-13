@@ -2,13 +2,13 @@
 
 台账日期：2026-12-13。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 401 项，已交付 184 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 401 项，已交付 185 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)
 
 原 375 卡及其全部出口保留；已登记 14 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 161/375；完整 DONE 158/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 12/12，沿用原卡池内划拨。
+原号 DONE 162/375；完整 DONE 159/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 12/12，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -439,7 +439,7 @@
 | [WP12-15b 流程预演、导出与 Cron 时点解释余项](../../docs/development/task-plans/WP12.md#wp12-15b) | Main | 受阻 | WP12-15, S01-02, S02-00, WP02-10, WP02-13, WP12-13 | CODE / M | 未领取 |
 | [WP12-16 连接器外呼的本地准入与稳定effectKey](../../docs/development/task-plans/WP12.md#wp12-16) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP12-07, WP12-13 | CODE / L | EXEC-WP02-14B |
 | [WP12-17 外部结果持久接收与本地流程/Owner应用](../../docs/development/task-plans/WP12.md#wp12-17) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP12-07, WP12-16 | CODE / L | CP6-EXEC-2 |
-| [WP12-18 连接器终态失败、错误边与原键恢复](../../docs/development/task-plans/WP12.md#wp12-18) | Main | 待安排 | S01-02, S02-00, WP02-10, WP02-13, WP12-17 | CODE / L | 未领取 |
+| [WP12-18 连接器终态失败、错误边与原键恢复](../../docs/development/task-plans/WP12.md#wp12-18) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP12-17 | CODE / L | CP6-EXEC |
 | [WP12-19 可信业务撤回与阻塞回执恢复](../../docs/development/task-plans/WP12.md#wp12-19) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-13, WP12-07 | CODE / L | COORD |
 | [WP12-20 通知偏好、投递和已读水位](../../docs/development/task-plans/WP12.md#wp12-20) | Main | 已交付 | S01-02, S02-00, WP02-10, WP02-12, WP02-13, WP12-08, WP12-11 | CODE / M | CP6-EXEC-3 |
 | [WP12-20b 逐通道通知投递与正式运维余项](../../docs/development/task-plans/WP12.md#wp12-20b) | Main | 受阻 | WP12-20, S01-02, S02-00, WP02-10, WP02-12, WP02-13, WP12-08, WP12-11 | CODE / M | 未领取 |
