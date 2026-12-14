@@ -1,7 +1,7 @@
 <template>
   <section v-if="canRead" aria-label="工单受控下达">
     <h3>受控下达</h3>
-    <button :disabled="busy" @click="load">读取下达范围和状态</button>
+    <button :disabled="busy" @click="load()">读取下达范围和状态</button>
     <p v-if="message" role="status">{{ message }}</p>
     <dl v-if="context">
       <dt>下达状态</dt><dd>{{ labels[context.lifecycle] ?? context.lifecycle }}</dd>
@@ -41,7 +41,7 @@ import { definitiveRejection } from '@/auth/definitiveRejection'
 import { engineeringAuthorityEvent } from '@/auth/engineeringSourcePermissions'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { digestValue, sameWorkOrderId } from '@/auth/workOrderIntakeRecovery'
-import { clearReleaseDraft, matchesReleaseOriginal, matchesReleaseReceipt, readReleaseDraft, sameReleaseRoot, saveReleaseDraft } from '@/auth/workOrderReleaseRecovery'
+import { clearReleaseDraft, matchesReleaseOriginal, matchesReleaseReceipt, readReleaseDraft, sameReleaseRoot, saveReleaseDraft, type ReleaseDraft } from '@/auth/workOrderReleaseRecovery'
 import { usePermissionStore } from '@/stores/permission'
 
 const props = defineProps<{ intake: WorkOrderIntakeReceipt }>()
@@ -74,7 +74,8 @@ const message = ref('')
 const busy = ref(false)
 const retry = ref(false)
 const recoveryBlocked = ref(false)
-const pending = ref<ReleaseCommand | null>(null)
+const pending = ref<ReleaseDraft | null>(null)
+type ReleaseError = { response?: { status: number; data?: { message?: string } } }
 const slot = computed(() => `cp6.work-order-release/${props.intake.workOrderId.toLowerCase()}/${props.intake.snapshotId.toLowerCase()}`)
 const identity = computed(() => ({ rootId: props.intake.workOrderId, snapshotId: props.intake.snapshotId,
   snapshotDigest: props.intake.snapshotDigest }))
@@ -113,7 +114,7 @@ function capture() {
     && sameReleaseRoot(snapshot, identity.value)
 }
 
-async function load() {
+async function load(successMessage = '') {
   if (!canRead.value || !authenticationCanRead()) return
   const current = capture()
   busy.value = true
@@ -121,7 +122,7 @@ async function load() {
     const result = await workOrderReleaseApi.context(identity.value.rootId, identity.value.snapshotId)
     if (!current()) return
     context.value = sameReleaseRoot(identity.value, result) ? result : undefined
-    if (!recoveryBlocked.value) message.value = context.value ? '' : '返回的下达范围与当前快照不一致。'
+    if (!recoveryBlocked.value) message.value = context.value ? successMessage : '返回的下达范围与当前快照不一致。'
   } catch {
     if (current()) { context.value = undefined; message.value = '当前无法读取下达范围。' }
   } finally { if (current()) busy.value = false }
@@ -135,21 +136,22 @@ function clear(command: ReleaseCommand) {
 
 function discardRolledBack() {
   if (!pending.value || busy.value || !retry.value || !canRelease.value || !authenticationCanRead()) return
-  clear(pending.value)
+  clear(pending.value.command)
   serial++
   message.value = ''
 }
 
 async function submit() {
   if (!canRelease.value || busy.value || recoveryBlocked.value || !authenticationCanRead()) return
-  const saved = pending.value
+  const saved = pending.value?.command
   const draft = draftOccurrences.value
   if (saved && !retry.value || !saved && !draft) return
   const command: ReleaseCommand = saved ?? { operationId: crypto.randomUUID(), roots: [{ ...identity.value, occurrences: draft! }] }
   if (!sameReleaseRoot(command.roots[0], identity.value)) return
-  try { saveReleaseDraft(slot.value, command) }
+  const submitted = { command, rolledBack: false }
+  try { saveReleaseDraft(slot.value, submitted) }
   catch { message.value = '无法保存原下达请求。'; return }
-  pending.value = command
+  pending.value = submitted
   const current = capture()
   busy.value = true
   retry.value = false
@@ -161,11 +163,20 @@ async function submit() {
     await load()
   } catch (error) {
     if (!current()) return
-    const code = (error as { response?: { data?: { message?: string } } })?.response?.data?.message
-    if (code === 'TECHNICAL_RETRY') {
+    const reply = (error as ReleaseError | null)?.response
+    const code = reply?.data?.message
+    if (reply?.status === 503 && code === 'TECHNICAL_RETRY') {
       retry.value = true
       message.value = '事务已回滚，可以按原请求重试。'
-    } else if (!saved && definitiveRejection(error) && code !== 'ORIGINAL_OPERATION_INPUT_CONFLICT') {
+      const rolledBack = { command, rolledBack: true }
+      try {
+        saveReleaseDraft(slot.value, rolledBack)
+        pending.value = rolledBack
+      } catch {
+        // 原请求仍可同键重试。未保存回滚依据时，刷新后只允许查询原键。
+      }
+    } else if (reply && ![401, 403, 404].includes(reply.status)
+      && definitiveRejection(error) && code !== 'ORIGINAL_OPERATION_INPUT_CONFLICT') {
       clear(command)
       const key = `release.${code}`
       message.value = t(code && te(key) ? key : 'release.rejected')
@@ -174,8 +185,10 @@ async function submit() {
 }
 
 async function recover() {
-  const command = pending.value
-  if (!command || !canRead.value || !authenticationCanRead() || !sameReleaseRoot(command.roots[0], identity.value)) return
+  const draft = pending.value
+  if (!draft || busy.value || !canRead.value || !authenticationCanRead()
+    || !sameReleaseRoot(draft.command.roots[0], identity.value)) return
+  const { command } = draft
   const current = capture()
   busy.value = true
   try {
@@ -185,8 +198,27 @@ async function recover() {
       message.value = '下达结果待核实，请继续查询原键。'; return
     }
     clear(command)
-    await load()
-  } catch { if (current()) message.value = '下达结果待核实，请继续查询原键。' }
+    await load('已找到原下达回执。')
+  } catch (error) {
+    if (!current()) return
+    message.value = '下达结果待核实，请继续查询原键。'
+    const reply = (error as ReleaseError | null)?.response
+    if (reply && [401, 403, 404].includes(reply.status)) {
+      retry.value = false
+      context.value = undefined
+    }
+    if (!draft.rolledBack || !canRelease.value || reply?.status !== 404
+      || reply.data?.message !== 'RESOURCE_NOT_FOUND') return
+    // 缺失与不可见共用 404。复位还需要当前工单的准确范围确认没有下达绑定。
+    const confirmed = await workOrderReleaseApi.context(identity.value.rootId, identity.value.snapshotId)
+      .catch(() => undefined)
+    if (!current() || !canRelease.value || !confirmed || !sameReleaseRoot(identity.value, confirmed)
+      || confirmed.lifecycle !== 'DRAFT' || confirmed.executionAdmission !== 'NOT_RELEASED'
+      || confirmed.releaseOperationId !== null) return
+    clear(command)
+    context.value = confirmed
+    message.value = '原请求下达未提交，可以修改后重新提交。'
+  }
   finally { if (current()) busy.value = false }
 }
 

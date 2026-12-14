@@ -31,7 +31,12 @@ export function matchesReleaseOriginal(command: unknown, rootId: string, result:
     && matchesReleaseReceipt(command, field(result, 'receipt'))
 }
 
-export function readReleaseDraft(slot: string): ReleaseCommand | null {
+export interface ReleaseDraft {
+  command: ReleaseCommand
+  rolledBack: boolean
+}
+
+export function readReleaseDraft(slot: string): ReleaseDraft | null {
   const raw = sessionStorage.getItem(slot)
   if (raw === null) return null
   let saved: unknown
@@ -48,13 +53,13 @@ export function readReleaseDraft(slot: string): ReleaseCommand | null {
   if (!sameWorkOrderId(operation, operation) || !Array.isArray(roots) || roots.length !== 1
     || !sameReleaseRoot(roots[0], roots[0]) || !Array.isArray(field(roots[0], 'occurrences')))
     throw new Error('保存的下达请求不完整。')
-  return command as ReleaseCommand
+  return { command: command as ReleaseCommand, rolledBack: field(saved, 'rolledBack') === true }
 }
 
-export function saveReleaseDraft(slot: string, command: ReleaseCommand) {
-  sessionStorage.setItem(slot, JSON.stringify({ stamp: identityStamp(), command }))
+export function saveReleaseDraft(slot: string, draft: ReleaseDraft) {
+  sessionStorage.setItem(slot, JSON.stringify({ stamp: identityStamp(), ...draft }))
 }
 
 export function clearReleaseDraft(slot: string, operationId: string) {
-  if (sameWorkOrderId(readReleaseDraft(slot)?.operationId, operationId)) sessionStorage.removeItem(slot)
+  if (sameWorkOrderId(readReleaseDraft(slot)?.command.operationId, operationId)) sessionStorage.removeItem(slot)
 }

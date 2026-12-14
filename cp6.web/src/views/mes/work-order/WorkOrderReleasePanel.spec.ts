@@ -18,16 +18,35 @@ const second = { ...first, workOrderId: 'eeeeeeee-eeee-4444-eeee-eeeeeeeeeeee', 
   snapshotId: 'ffffffff-ffff-4444-ffff-ffffffffffff' }
 const occurrenceId = '11111111-1111-4111-8111-111111111111'
 const operationId = '22222222-2222-4222-8222-222222222222'
+const pendingSlot = `cp6.work-order-release/${first.workOrderId}/${first.snapshotId}`
+const rejection = (status: number, message: string) => ({ response: { status, data: { message } } })
 
 function context(intake: typeof first, name: string): ReleaseContext {
   return { rootId: intake.workOrderId, workOrderNo: intake.workOrderNo, snapshotId: intake.snapshotId,
-    snapshotDigest: intake.snapshotDigest, purpose: 'TRIAL', lifecycle: 'DRAFT', executionAdmission: 'REQUIRES_CURRENT_ADMISSION',
+    snapshotDigest: intake.snapshotDigest, purpose: 'TRIAL', lifecycle: 'DRAFT', executionAdmission: 'NOT_RELEASED',
     releaseOperationId: null, handoffs: [], occurrences: [{ occurrenceId, processCode: 'P1', name, requiresResources: false }] }
 }
 
 function panel(intake = first) {
   const i18n = createI18n({ legacy: false, locale: 'zh-CN' })
   return mount(WorkOrderReleasePanel, { props: { intake }, global: { plugins: [i18n] } })
+}
+
+function action(view: ReturnType<typeof panel>, label: string) {
+  return view.findAll('button').find(button => button.text() === label)
+}
+
+async function submitUntilRollback() {
+  api.context.mockResolvedValueOnce(context(first, '当前工序'))
+  api.release.mockRejectedValueOnce(rejection(503, 'TECHNICAL_RETRY'))
+  const view = panel()
+  await view.get('button').trigger('click')
+  await flushPromises()
+  await view.get('input').setValue('a'.repeat(64))
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(view.get('[role="status"]').text()).toContain('事务已回滚')
+  return view
 }
 
 describe('工单下达页面恢复', () => {
@@ -55,7 +74,8 @@ describe('工单下达页面恢复', () => {
     const draft = { operationId, roots: [{ rootId: first.workOrderId, snapshotId: first.snapshotId,
       snapshotDigest: first.snapshotDigest, occurrences: [{ occurrenceId, qualityContextDigest: 'd'.repeat(64), resourceClaimId: null }] }] }
     sessionStorage.setItem(slot, JSON.stringify({ stamp: 'authenticated-test-owner', command: draft }))
-    const released = { ...context(first, '原工序'), lifecycle: 'RELEASED' }
+    const released = { ...context(first, '原工序'), lifecycle: 'RELEASED',
+      executionAdmission: 'REQUIRES_CURRENT_ADMISSION', releaseOperationId: operationId }
     api.original.mockResolvedValueOnce({ operationId, rootId: first.workOrderId, state: 'COMMITTED',
       receipt: { operationId, roots: [{ ...released, snapshotDigest: undefined }] } })
     const view = panel()
@@ -72,6 +92,7 @@ describe('工单下达页面恢复', () => {
     await flushPromises()
     expect(sessionStorage.getItem(slot)).toBeNull()
     expect(view.text()).toContain('已下达')
+    expect(view.get('[role="status"]').text()).toBe('已找到原下达回执。')
     view.unmount()
   })
 
@@ -91,6 +112,8 @@ describe('工单下达页面恢复', () => {
     await button('按原请求重试').trigger('click')
     await flushPromises()
     expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+    expect(JSON.parse(sessionStorage.getItem(pendingSlot)!).command).toEqual(api.release.mock.calls[0]?.[0])
+    expect(view.get('[role="status"]').text()).toContain('事务已回滚')
     await button('放弃已回滚的请求').trigger('click')
     await view.get('input').setValue('b'.repeat(64))
     await view.get('form').trigger('submit')
@@ -98,6 +121,110 @@ describe('工单下达页面恢复', () => {
     expect(api.release.mock.calls[2]?.[0]).toMatchObject({ operationId: replacementId,
       roots: [{ occurrences: [{ qualityContextDigest: 'b'.repeat(64) }] }] })
     expect(view.text()).not.toContain('放弃已回滚的请求')
+    view.unmount()
+  })
+
+  it('F1 确认回滚后同键再次明确拒绝时显示原因并恢复改稿', async () => {
+    const replacementId = '33333333-3333-4333-8333-333333333333'
+    vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(operationId).mockReturnValueOnce(replacementId)
+    const view = await submitUntilRollback()
+    api.release.mockRejectedValueOnce(rejection(409, 'WORK_ORDER_QUALITY_OBLIGATION_REQUIRED'))
+    await action(view, '按原请求重试')!.trigger('click')
+    await flushPromises()
+
+    expect(api.release).toHaveBeenCalledTimes(2)
+    expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+    expect(api.release.mock.calls[1]?.[0]).toMatchObject({ operationId })
+    expect(view.get('[role="status"]').text()).toBe('缺少已登记的质量义务，下达未提交。')
+    expect(sessionStorage.getItem(pendingSlot)).toBeNull()
+    expect(action(view, '查询原下达结果')).toBeUndefined()
+    expect(api.original).not.toHaveBeenCalled()
+
+    await view.get('input').setValue('b'.repeat(64))
+    api.release.mockRejectedValueOnce(rejection(503, 'TECHNICAL_RETRY'))
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.release.mock.calls[2]?.[0]).toMatchObject({ operationId: replacementId,
+      roots: [{ occurrences: [{ qualityContextDigest: 'b'.repeat(64) }] }] })
+    view.unmount()
+  })
+
+  it.each([
+    [409, 'OPERATIONS_OUTCOME_UNKNOWN'],
+    [409, 'ORIGINAL_OPERATION_INPUT_CONFLICT'],
+    [403, 'FORBIDDEN'],
+    [404, 'RESOURCE_NOT_FOUND'],
+  ] as const)('同键重试收到 %s %s 时保留原键和原正文', async (status, code) => {
+    const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const view = await submitUntilRollback()
+    api.release.mockRejectedValueOnce(rejection(status, code))
+    await action(view, '按原请求重试')!.trigger('click')
+    await flushPromises()
+    expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+    expect(newId).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(sessionStorage.getItem(pendingSlot)!).command).toEqual(api.release.mock.calls[0]?.[0])
+    expect(view.get('[role="status"]').text()).toContain('待核实')
+    expect(view.find('form').exists()).toBe(false)
+    expect(action(view, '按原请求重试')).toBeUndefined()
+    expect(action(view, '放弃已回滚的请求')).toBeUndefined()
+    view.unmount()
+  })
+
+  it('刷新后原键 404 且当前工单确认未下达时恢复改稿', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const beforeRefresh = await submitUntilRollback()
+    beforeRefresh.unmount()
+    const view = panel()
+    api.original.mockRejectedValueOnce(rejection(404, 'RESOURCE_NOT_FOUND'))
+    api.context.mockResolvedValueOnce(context(first, '当前工序'))
+    await action(view, '查询原下达结果')!.trigger('click')
+    await flushPromises()
+    expect(api.original).toHaveBeenCalledWith(first.workOrderId, operationId)
+    expect(api.context).toHaveBeenCalledTimes(2)
+    expect(api.context).toHaveBeenLastCalledWith(first.workOrderId, first.snapshotId)
+    expect(view.get('[role="status"]').text()).toContain('下达未提交')
+    expect(view.find('form').exists()).toBe(true)
+    expect(sessionStorage.getItem(pendingSlot)).toBeNull()
+    expect(api.release).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it.each([403, 404])('原键查询失败且当前读权不可确认时保留记录（%s）', async status => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const beforeRefresh = await submitUntilRollback()
+    const view = status === 403 ? beforeRefresh : panel()
+    if (view !== beforeRefresh) beforeRefresh.unmount()
+    const prior = sessionStorage.getItem(pendingSlot)
+    api.original.mockRejectedValueOnce(rejection(status, status === 403 ? 'FORBIDDEN' : 'RESOURCE_NOT_FOUND'))
+    api.context.mockRejectedValueOnce(rejection(404, 'RESOURCE_NOT_FOUND'))
+    await action(view, '查询原下达结果')!.trigger('click')
+    await flushPromises()
+    expect(sessionStorage.getItem(pendingSlot)).toBe(prior)
+    expect(view.get('[role="status"]').text()).toContain('待核实')
+    expect(view.find('form').exists()).toBe(false)
+    expect(view.text()).not.toContain('当前工序')
+    expect(action(view, '按原请求重试')).toBeUndefined()
+    expect(action(view, '放弃已回滚的请求')).toBeUndefined()
+    expect(api.release).toHaveBeenCalledTimes(1)
+    view.unmount()
+  })
+
+  it('刷新后原键未知的 404 保留记录，即使可读范围仍是草稿', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const beforeRefresh = await submitUntilRollback()
+    api.release.mockRejectedValueOnce(rejection(409, 'OPERATIONS_OUTCOME_UNKNOWN'))
+    await action(beforeRefresh, '按原请求重试')!.trigger('click')
+    await flushPromises()
+    beforeRefresh.unmount()
+    const view = panel()
+    const prior = sessionStorage.getItem(pendingSlot)
+    api.original.mockRejectedValueOnce(rejection(404, 'RESOURCE_NOT_FOUND'))
+    api.context.mockResolvedValueOnce(context(first, '当前工序'))
+    await action(view, '查询原下达结果')!.trigger('click')
+    await flushPromises()
+    expect(sessionStorage.getItem(pendingSlot)).toBe(prior)
+    expect(view.find('form').exists()).toBe(false)
+    expect(api.release).toHaveBeenCalledTimes(2)
     view.unmount()
   })
 })
