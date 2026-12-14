@@ -128,7 +128,10 @@ describe('工单下达页面恢复', () => {
     const replacementId = '33333333-3333-4333-8333-333333333333'
     vi.spyOn(crypto, 'randomUUID').mockReturnValueOnce(operationId).mockReturnValueOnce(replacementId)
     const view = await submitUntilRollback()
-    api.release.mockRejectedValueOnce(rejection(409, 'WORK_ORDER_QUALITY_OBLIGATION_REQUIRED'))
+    api.release.mockRejectedValueOnce({ response: { status: 409, data: {
+      message: 'WORK_ORDER_QUALITY_OBLIGATION_REQUIRED',
+      details: { OPERATIONS_OUTCOME_UNKNOWN: '无关字段', note: '诊断文本含 OPERATIONS_OUTCOME_UNKNOWN' },
+    } } })
     await action(view, '按原请求重试')!.trigger('click')
     await flushPromises()
 
@@ -173,6 +176,62 @@ describe('工单下达页面恢复', () => {
       expect(action(view, '查询原下达结果')).toBeDefined()
       expect(action(view, '按原请求重试')).toBeUndefined()
       expect(action(view, '放弃已回滚的请求')).toBeUndefined()
+      expect(view.find('form').exists()).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it.each([
+    ['outcome', 409, { outcome: 'OPERATIONS_OUTCOME_UNKNOWN' }],
+    ['errorCode', 409, { errorCode: 'OPERATIONS_OUTCOME_UNKNOWN' }],
+    ['errors[].code', 409, { errors: [{ code: 'OPERATIONS_OUTCOME_UNKNOWN' }] }],
+    ['嵌套数组中的混合大小写保护码', 409, { details: [[{ value: ' \toriginal_Operation_input_conflict\n' }]] }],
+    ['503 回滚提示与保护码冲突', 503, { errorCode: 'OPERATIONS_OUTCOME_UNKNOWN' }],
+  ] as const)('%s 含原键保护码时只可查询原请求', async (_label, status, fields) => {
+    const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const view = await submitUntilRollback()
+    try {
+      const message = status === 503 ? 'TECHNICAL_RETRY' : 'WORK_ORDER_QUALITY_OBLIGATION_REQUIRED'
+      api.release.mockRejectedValueOnce({ response: { status, data: { code: status, message, ...fields } } })
+      await action(view, '按原请求重试')!.trigger('click')
+      await flushPromises()
+
+      expect(api.release.mock.calls).toHaveLength(2)
+      expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+      expect(JSON.parse(sessionStorage.getItem(pendingSlot) ?? 'null')).toMatchObject({
+        command: api.release.mock.calls[0]?.[0], rolledBack: false,
+      })
+      expect(view.get('[role="status"]').text()).toContain('待核实')
+      expect(action(view, '查询原下达结果')).toBeDefined()
+      expect(action(view, '按原请求重试')).toBeUndefined()
+      expect(action(view, '放弃已回滚的请求')).toBeUndefined()
+      expect(view.find('form').exists()).toBe(false)
+      expect(newId).toHaveBeenCalledTimes(1)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('原键 404 正文含保护码时即使有回滚依据也保留原请求', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const beforeRefresh = await submitUntilRollback()
+    beforeRefresh.unmount()
+    const view = panel()
+    try {
+      const saved = sessionStorage.getItem(pendingSlot)
+      api.original.mockRejectedValueOnce({ response: { status: 404, data: {
+        code: 404, message: 'RESOURCE_NOT_FOUND', errors: [{ code: 'OPERATIONS_OUTCOME_UNKNOWN' }],
+      } } })
+      api.context.mockResolvedValueOnce(context(first, '当前工序'))
+      await action(view, '查询原下达结果')!.trigger('click')
+      await flushPromises()
+
+      expect(api.original).toHaveBeenCalledWith(first.workOrderId, operationId)
+      expect(api.context).toHaveBeenCalledTimes(1)
+      expect(view.get('[role="status"]').text()).toContain('待核实')
+      expect(sessionStorage.getItem(pendingSlot)).toBe(saved)
+      expect(action(view, '查询原下达结果')).toBeDefined()
       expect(view.find('form').exists()).toBe(false)
     } finally {
       view.unmount()

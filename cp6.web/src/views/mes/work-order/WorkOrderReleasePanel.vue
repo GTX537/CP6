@@ -156,6 +156,18 @@ function releaseErrorCode(body: unknown) {
   if (code.length <= 128 && /^[A-Z]/u.test(code) && !/[^A-Z0-9_]/u.test(code)) return code
 }
 
+function hasOriginalKeyProtection(body: unknown) {
+  const values = [body]
+  while (values.length) {
+    const value = values.pop()
+    if (typeof value === 'string' && originalKeyProtection.has(value.trim().toUpperCase())) return true
+    if (value && typeof value === 'object') {
+      for (const child of Object.values(value)) values.push(child)
+    }
+  }
+  return false
+}
+
 async function submit() {
   if (!canRelease.value || busy.value || recoveryBlocked.value || !authenticationCanRead()) return
   const saved = pending.value?.command
@@ -180,7 +192,8 @@ async function submit() {
   } catch (error) {
     if (!current()) return
     const reply = (error as ReleaseError | null)?.response
-    const code = releaseErrorCode(reply?.data)
+    const body = reply?.data
+    const code = hasOriginalKeyProtection(body) ? undefined : releaseErrorCode(body)
     if (reply?.status === 503 && code === 'TECHNICAL_RETRY') {
       retry.value = true
       message.value = '事务已回滚，可以按原请求重试。'
@@ -191,7 +204,7 @@ async function submit() {
       } catch {
         // 原请求仍可同键重试。未保存回滚依据时，刷新后只允许查询原键。
       }
-    } else if (reply && code && !originalKeyProtection.has(code)
+    } else if (reply && code
       && ![401, 403, 404].includes(reply.status) && definitiveRejection(error)) {
       clear(command)
       message.value = t(Object.hasOwn(releaseRejectionMessages, code) ? `release.${code}` : 'release.rejected')
@@ -223,6 +236,7 @@ async function recover() {
       context.value = undefined
     }
     if (!draft.rolledBack || !canRelease.value || reply?.status !== 404
+      || hasOriginalKeyProtection(reply.data)
       || releaseErrorCode(reply.data) !== 'RESOURCE_NOT_FOUND') return
     // 缺失与不可见共用 404。复位还需要当前工单的准确范围确认没有下达绑定。
     const confirmed = await workOrderReleaseApi.context(identity.value.rootId, identity.value.snapshotId)
