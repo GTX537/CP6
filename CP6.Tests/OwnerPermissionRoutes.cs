@@ -176,6 +176,12 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/mes/work-orders/execution-intents/intake"),
         ("POST", "/api/mes/work-orders/execution-intents/intake/original"),
         ("POST", "/api/mes/work-orders/intake/{rootId:guid}/snapshots/{snapshotId:guid}/read"),
+        ("POST", "/api/mes/work-orders/release"),
+        ("POST", "/api/mes/work-orders/release/quality/prepare"),
+        ("POST", "/api/mes/work-orders/release/resources/prepare"),
+        ("POST", "/api/mes/work-orders/release/resources/claim"),
+        ("POST", "/api/mes/work-orders/release/suspend"),
+        ("POST", "/api/mes/work-orders/technical-copies/apply"),
     ];
 
     internal static readonly HashSet<HttpIdentity> Wms =

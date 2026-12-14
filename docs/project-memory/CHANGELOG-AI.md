@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP08-04 WO下达与当前执行准入](../development/evidence/WP08-04/DELIVERY.md)（拆卡，余项 WP08-04b），核对时间 `2026-12-14T03:16:34.432+00:00`。
 - [WP12-18 连接器终态失败、错误边与原键恢复](../development/evidence/WP12-18/DELIVERY.md)（DONE），核对时间 `2026-12-13T19:37:47.643273+00:00`。
 - [WP03-25 商业交接投递重试与安全原键查询](https://github.com/GTX537/CP6.CRM/blob/e2fddb15881deb985c0694d070621782a6efbe86/docs/development/evidence/WP03-25/DELIVERY.md)（DONE），核对时间 `2026-12-13T10:25:55.4149309+00:00`。
 - [WP03-23 商机商业交接与补件同事务](https://github.com/GTX537/CP6.CRM/blob/a326e54ec566eadc8ff2a832f3c5c5dd30990126/docs/development/evidence/WP03-23/DELIVERY.md)（DONE），核对时间 `2026-12-13T05:22:03.4703411+00:00`。

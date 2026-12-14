@@ -11,7 +11,7 @@
 | WP05 工程与产品生命周期 | 44 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
-| WP08 制造执行 | 18 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
+| WP08 制造执行 | 19 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 12 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
 | WP10 仓储与物流 | 53 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
 | WP11 财务核算与结算 | 68 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
@@ -66,7 +66,7 @@
 | PUR-MATCH-01 | WP07-08, WP07-09, WP07-14 |
 | PUR-RETURN-01 | WP07-10, WP07-11 |
 | MES-RES-01 | WP08-01, WP08-02, WP08-16 |
-| MES-WO-01 | WP08-03, WP08-04, WP08-15, WP08-17, WP08-18 |
+| MES-WO-01 | WP08-03, WP08-04, WP08-04b, WP08-15, WP08-17, WP08-18 |
 | MES-MAT-01 | WP08-05, WP08-06, WP08-13 |
 | MES-EXEC-01 | WP08-07, WP08-14, WP08-18 |
 | MES-OUTPUT-01 | WP08-08, WP08-09 |

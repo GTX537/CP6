@@ -77,7 +77,13 @@ public partial class WorkOrderService
             var row=await _db.WorkOrders.AsNoTracking().SingleAsync(w=>w.WorkOrderNo==number,ct);
             await a.RequireActiveAssociations(row.WebOrderNo,null,ct);
             if(row.Status==WorkOrderStatus.Cancelled)throw new OrderPriceCorrectionException("SOURCE_NOT_ACTIVE",409);
-            await IssueCoreAsync(number,a.Actor,true);a.AtCommit(t=>a.RequireWorkOrder(number,false,t));
+            try { await IssueCoreAsync(number,a.Actor,true); }
+            catch (DbUpdateException error) when (error.GetBaseException() is Npgsql.PostgresException
+                { SqlState: "23514", ConstraintName: "mes_work_order_current_admission" })
+            {
+                throw new OrderPriceCorrectionException("WORK_ORDER_CURRENT_ADMISSION_REQUIRED",409);
+            }
+            a.AtCommit(t=>a.RequireWorkOrder(number,false,t));
             return (Changed:row.Status<2,Actor:a.Actor,Ticket:a.Delegate(number));
         });
         if(result.Changed)try

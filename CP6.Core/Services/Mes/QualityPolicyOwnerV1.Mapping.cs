@@ -10,7 +10,10 @@ namespace CP6.Core.Services.Mes;
 
 public sealed partial class QualityPolicyOwnerV1
 {
-    internal sealed record Mapped(QualityPolicyResolutionV1 Resolution, QualityTaskContextV1? Context);
+    internal sealed record Mapped(QualityPolicyResolutionV1 Resolution, QualityTaskContextV1? Context)
+    {
+        internal string? OriginalDigest { get; init; }
+    }
     private sealed record MappedPlan(QualityEffectMappingV1 Mapping, QualityPopulationV1 Population,
         QualityRangeV1[] Local, QualityRangeV1[] Canonical, QualityPolicyResolutionV1 Resolution, QualityFamilyCutV1 Cut);
 
@@ -93,7 +96,7 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     private async Task<MappedPlan> PlanMapping(OperationsAccessV1 access, QualityPopulationV1 original,
-        QualityEffectMappingV1 map, QualityRangeV1[] local, CancellationToken ct)
+        QualityEffectMappingV1 map, QualityRangeV1[] local, CancellationToken ct, bool createdWorkOrder = false)
     {
         await ReadMapEvidence(access, map, ct);
         var convert = await Converter(access, map, ct);
@@ -109,7 +112,7 @@ public sealed partial class QualityPolicyOwnerV1
             _ = PopulationMembers(original);
         }
         if (map.Deviation is { } deviation)
-            await HoldQualityDeviationAsync(db,access,deviation,population.Binding.UseAuthorization,canonical,ct);
+            await HoldQualityDeviationAsync(db,access,deviation,population.Binding.UseAuthorization,canonical,ct,createdWorkOrder);
         var key = new QualityFamilyKeyV1(map.Domain, map.Stage);
         var cut = await ReadDirectory(access, key, null, ct);
         if (cut.Unit != map.CanonicalUnit) throw Error("FAMILY_CURRENT_UNAVAILABLE");
@@ -118,12 +121,14 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     internal async Task HoldQualityDeviationAsync(CP6Context transaction, OperationsAccessV1 caller,QualityDeviationPathV1 path,
-        ReleaseUseRef? authorization,QualityRangeV1[] canonical,CancellationToken ct)
+        ReleaseUseRef? authorization,QualityRangeV1[] canonical,CancellationToken ct, bool createdWorkOrder = false)
     {
         RequireParticipant(transaction,caller);
         var claims=deviationClaims ?? throw Error("OWNER_PROTOCOL_NOT_READY");
         var lease=await fence.AcquireAsync(ct);
-        var admission=await claims.HoldForAdmissionAsync(db,lease,path.Reservation,path.Seals,ct);
+        var admission = createdWorkOrder
+            ? await claims.HoldCreatedForAdmissionAsync(db,lease,path.Reservation,path.Seals,ct)
+            : await claims.HoldForAdmissionAsync(db,lease,path.Reservation,path.Seals,ct);
         async Task Confirm(CancellationToken token)
         {
             var actual=await admission.ConfirmAsync(token);
@@ -182,8 +187,8 @@ public sealed partial class QualityPolicyOwnerV1
                 MainOwnerOperationJournalV1.Encode(map.SourceMapping), ct);
         }
         var context = Context();
-        if (registerRequired) await store.SaveContext(context,resolution,ct);
-        return new(resolution, context);
+        var originalDigest = registerRequired ? await store.SaveContext(context, resolution, ct) : null;
+        return new(resolution, context) { OriginalDigest = originalDigest };
     }
 
     // 供采购与制造 Owner 从其原生 UoW 取得 TaskContext；登记逻辑待检义务与解析使用同一目录门。

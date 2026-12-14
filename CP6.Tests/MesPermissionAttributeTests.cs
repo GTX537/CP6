@@ -1,16 +1,46 @@
 using System.Reflection;
 using static CP6.Tests.PermissionHttpEndpoints;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using CP6.Core.Auth;
+using CP6.Core.Services.Sys;
 using CP6.WebApi.Controllers.Mes;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace CP6.Tests;
 
 /// <summary>检查 MES 写权限、事务内 Owner 判权、创建准入和独立的查询与导出权限。</summary>
 public class MesPermissionAttributeTests
 {
+    [Fact]
+    public async Task Work_order_release_read_without_query_uses_the_same_not_found_body()
+    {
+        var method = typeof(WorkOrderController).GetMethod(nameof(WorkOrderController.ReleaseOriginal))!;
+        var permission = Assert.IsType<RequirePermissionAttribute>(method.GetCustomAttribute<RequirePermissionAttribute>());
+        using var services = new ServiceCollection().AddSingleton<IPermissionService, DeniedQuery>().BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        var context = new AuthorizationFilterContext(new ActionContext(http, new RouteData(), new ActionDescriptor()), []);
+
+        await permission.OnAuthorizationAsync(context);
+
+        var result = Assert.IsType<ObjectResult>(context.Result);
+        Assert.Equal(404, result.StatusCode);
+        Assert.Equal("""{"code":404,"message":"RESOURCE_NOT_FOUND"}"""u8.ToArray(), JsonSerializer.SerializeToUtf8Bytes(result.Value));
+        Assert.Equal("no-store", http.Response.Headers.CacheControl.ToString());
+    }
+
+    private sealed class DeniedQuery : IPermissionService
+    {
+        public Task<bool> HasActionAsync(string menu, string action) => Task.FromResult(false);
+        public Task<bool> HasMenuAsync(string menu) => Task.FromResult(false);
+    }
+
     /// <summary>menu 键约定：mes- 前缀 + 小写字母数字连字符。</summary>
     private static readonly Regex MenuPattern = new("^mes-[a-z0-9-]+$", RegexOptions.Compiled);
 

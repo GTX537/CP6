@@ -203,15 +203,29 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
     }
 
     // 真实执行 Owner 持有根事务与租约，并在写入执行效果的最后决定点再次 Confirm。
-    public async Task<DeviationClaimAdmission> HoldForAdmissionAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
-        ReleaseReservationExpected expected, DeviationClaimSeal[] seals, CancellationToken ct)
+    public Task<DeviationClaimAdmission> HoldForAdmissionAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ReleaseReservationExpected expected, DeviationClaimSeal[] seals, CancellationToken ct) =>
+        HoldAdmission(transaction, lease, expected, seals, false, ct);
+
+    internal Task<DeviationClaimAdmission> HoldCreatedForAdmissionAsync(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ReleaseReservationExpected expected, DeviationClaimSeal[] seals, CancellationToken ct) =>
+        HoldAdmission(transaction, lease, expected, seals, true, ct);
+
+    private async Task<DeviationClaimAdmission> HoldAdmission(CP6Context transaction, ScopeAuthorizationLeaseV1 lease,
+        ReleaseReservationExpected expected, DeviationClaimSeal[] seals, bool created, CancellationToken ct)
     {
         if (!ReferenceEquals(transaction,db) || !owner.Owns(db) || !fence.Owns(db) || !policies.Owns(db)) throw Fail("AUTHORITY_FENCE_UNAVAILABLE",503);
-        var rel = await reservations.HoldForAdmissionAsync(db, lease, expected, ct);
+        if (created) await RequireCommittedClaimSources(ct);
+        var rel = created
+            ? await reservations.HoldCreatedForAdmissionAsync(db, lease, expected, ct)
+            : await reservations.HoldForAdmissionAsync(db, lease, expected, ct);
         var a = await Access(ct);
         await Writer(a, ct);
         var limits = await Limits(a, rel.Original, true, ct);
-        var row = await store.Row(expected.Intent.ReservedRoot, ct) ?? throw Fail("DEV_CLAIM_NOT_CONFIRMED",409);
+        var row = created
+            ? await new MainOwnerOperationJournalV1(db).ReadCommitted(DeviationClaimStore.Journal, expected.Intent.ReservedRoot, ct)
+            : await store.Row(expected.Intent.ReservedRoot, ct);
+        if (row is null) throw Fail("DEV_CLAIM_NOT_CONFIRMED",409);
         var receipt = await store.Receipt(row, expected.Intent, rel.Original, a.ActorId, ct);
         if (receipt.State != "HELD" || seals == null || seals.Length != receipt.Seals.Length || !receipt.Seals.ToHashSet().SetEquals(seals)
             || !limits.Select(l => l.Policy).SequenceEqual(receipt.Limits.Select(l => l.Policy)))
@@ -219,6 +233,7 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
         Action window = rel.CheckWindow;
         async Task<DeviationClaimReceipt> Confirm(CancellationToken token)
         {
+            if (created) await RequireCommittedClaimSources(token);
             await rel.ConfirmAsync(token);
             await owner.ValidateFinalAuthorityAsync(a,a.ActorId,token);
             window = await CheckPolicies(a, rel, receipt, token, hold: true);
@@ -228,4 +243,8 @@ public sealed class DeviationClaimService(CP6Context db, OperationsOwnerV1 owner
         await Confirm(ct);
         return new(receipt, () => window(), Confirm);
     }
+
+    private Task RequireCommittedClaimSources(CancellationToken ct) => ResourceGateStoreV1.RequireNoLocalWrites(db,
+        ["cp6_main_owner_v1.deviation_scopes", "cp6_main_owner_v1.deviation_versions",
+            "cp6_main_owner_v1.deviation_claim_originals", "cp6_main_owner_v1.deviation_claim_shares"], ct);
 }

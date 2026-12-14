@@ -15073,6 +15073,90 @@
         "docs/design-handbook/remediation/assets/planning-fixtures/planning-closure-manifest.json",
         "docs/design-handbook/remediation/assets/planning-fixtures/validation.json",
         "docs/development/assessments/20261011/catalogs/operations.json"
+      ],
+      "split_children": [
+        "WP08-04b"
+      ],
+      "remaining_scope": [
+        "B2／F2 明确下达与暂停同 OperationId 合同并复验。同号若允许，按下达与暂停分别写入、重放、查询及三路通知并证明暂停围栏。若拒绝，证明写前业务拒绝与零暂停效果。保留异号暂停和原下达回执当前披露对照。",
+        "B3 要求 BOM 与 ROU 分别构造真实技术 MATCH 且无当前已签 REL，实走 CreateFromIntentAsync，验证写前拒绝、零工单、零冻结原件和零下达／执行效果，保留合法许可和预约对照。",
+        "B4 复验同根前代批准迟到，旧批准不得激活后继快照与准入，历史继续按当前权披露。如同根后继不可达，逐入口证明不可达并核可达后继时序。",
+        "B5 要求实际 WO Owner 在技术及资源引用匹配但少必要 Claim 时明确拒下达，验证零 Root 绑定和零三路效果。实际多工序 UNKNOWN 和份额由 WP08-18 联验。"
+      ]
+    },
+    {
+      "id": "WP08-04b",
+      "package_id": "WP08",
+      "title": "工单下达与当前执行准入剩余验收",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "MES-WO-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP08-04"
+      ],
+      "external_prerequisites": [
+        "父卡已验证产品范围实际合入 Main 后，使用已采用的准确 Owner 合同与 PostgreSQL 基线。"
+      ],
+      "scope": [
+        "B2／F2 明确下达与暂停同 OperationId 合同并复验。同号若允许，按下达与暂停分别写入、重放、查询及三路通知并证明暂停围栏。若拒绝，证明写前业务拒绝与零暂停效果。保留异号暂停和原下达回执当前披露对照。",
+        "B3 要求 BOM 与 ROU 分别构造真实技术 MATCH 且无当前已签 REL，实走 CreateFromIntentAsync，验证写前拒绝、零工单、零冻结原件和零下达／执行效果，保留合法许可和预约对照。",
+        "B4 复验同根前代批准迟到，旧批准不得激活后继快照与准入，历史继续按当前权披露。如同根后继不可达，逐入口证明不可达并核可达后继时序。",
+        "B5 要求实际 WO Owner 在技术及资源引用匹配但少必要 Claim 时明确拒下达，验证零 Root 绑定和零三路效果。实际多工序 UNKNOWN 和份额由 WP08-18 联验。"
+      ],
+      "outputs": [
+        "B2–B5 的合同决定、定向真实 PostgreSQL 验证证据与原 AC 余项核对。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.cs",
+        "CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.Control.cs",
+        "CP6.Core/Services/Mes/WorkOrderService.Intake.cs",
+        "CP6.Tests/Mes/WorkOrderReleasePostgreSqlTests.cs"
+      ],
+      "new_paths": [],
+      "acceptance_positive": [
+        "异号暂停按各自原键恢复，当前有权时仍可读原下达回执。同号按核定合同验证允许或明确拒绝。",
+        "保留合法 REL 许可及预约的建单对照，并证明可达后继时序与当前门。"
+      ],
+      "acceptance_negative": [
+        "BOM 和 ROU 的真实 MATCH 缺当前已签 REL 时拒建单，零工单、冻结及后续效果。",
+        "旧批准不能重新激活新快照或准入。必要 Claim 缺失时实际 WO Owner 整组拒绝，零 Root 绑定和零三路效果。"
+      ],
+      "exclusive_resources": [
+        "Main:MES-WO-01",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderService.cs",
+        "file:Main:CP6.WebApi/Controllers/Mes/WorkOrderController.cs",
+        "file:Main:cp6.web/src/views/mes/WorkOrderEntryView.vue",
+        "file:Main:CP6.Tests/Mes/ProductionResultStateMachineTests.cs"
+      ],
+      "notes": [
+        "B1 已在 WP08-04 F1 验证完成。余卡只登记，后续由总控另行派工。",
+        "继承父卡卡池上限 0 秒。独立获批缓冲额度、F1 已用和剩余秒数在台账记账。本卡尚未开工。",
+        "原 12 张下游在拆卡规则展开后均须等待本卡。原始依赖和目标完整验收继续保留。"
+      ],
+      "prerequisite_bindings": [
+        {
+          "requirement": "父卡受控下达、实际 Owner 事务、许可门和原键恢复的准确交付",
+          "task_ids": [
+            "WP08-04"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实 PR #1436 实际采用与准确产品版本，保持拆卡复核的 B2–B5 边界。"
+        }
+      ],
+      "source_refs": [
+        "docs/development/evidence/WP08-04/DELIVERY.md",
+        "docs/design-handbook/modules/MES-WO-01.md",
+        "docs/development/08-postgresql-baseline.md"
+      ],
+      "split_parent": "WP08-04",
+      "remaining_scope": [
+        "B2／F2 明确下达与暂停同 OperationId 合同并复验。同号若允许，按下达与暂停分别写入、重放、查询及三路通知并证明暂停围栏。若拒绝，证明写前业务拒绝与零暂停效果。保留异号暂停和原下达回执当前披露对照。",
+        "B3 要求 BOM 与 ROU 分别构造真实技术 MATCH 且无当前已签 REL，实走 CreateFromIntentAsync，验证写前拒绝、零工单、零冻结原件和零下达／执行效果，保留合法许可和预约对照。",
+        "B4 复验同根前代批准迟到，旧批准不得激活后继快照与准入，历史继续按当前权披露。如同根后继不可达，逐入口证明不可达并核可达后继时序。",
+        "B5 要求实际 WO Owner 在技术及资源引用匹配但少必要 Claim 时明确拒下达，验证零 Root 绑定和零三路效果。实际多工序 UNKNOWN 和份额由 WP08-18 联验。"
       ]
     },
     {

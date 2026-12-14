@@ -7,8 +7,8 @@ using static CP6.Core.Services.Mes.ResourceSourceStoreV1;
 
 namespace CP6.Core.Services.Mes;
 
-internal sealed record ResourceRouteRequirementsV1(EngineeringSourceRefV1 Reference, string State, ResourceRouteConditionV1[] Conditions);
-internal sealed record ResourceRouteConditionV1(string Key, string Operator, string Dimension, UomProfileRefV1? Unit, string[] Values);
+public sealed record ResourceRouteRequirementsV1(EngineeringSourceRefV1 Reference, string State, ResourceRouteConditionV1[] Conditions);
+public sealed record ResourceRouteConditionV1(string Key, string Operator, string Dimension, UomProfileRefV1? Unit, string[] Values);
 
 public sealed partial class ResourceWriteGateV1
 {
