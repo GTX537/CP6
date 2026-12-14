@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP12-18 连接器终态失败、错误边与原键恢复](../development/evidence/WP12-18/DELIVERY.md)（DONE），核对时间 `2026-12-13T19:37:47.643273+00:00`。
+- [WP08-04 WO下达与当前执行准入](../development/evidence/WP08-04/DELIVERY.md)（拆卡，余项 WP08-04b），核对时间 `2026-12-14T03:16:34.432+00:00`。
 
 ### 已关闭目标
 
