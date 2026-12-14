@@ -14,7 +14,7 @@
   "runtime": "CP6 Git common dir / cp6-workspaces/state.json; do not use per-worktree copies",
   "dispatch_mode": "DUAL_LANE_SERIAL",
   "active_platforms": {
-    "DEV-1": "windows",
+    "DEV-1": "linux",
     "DEV-2": "linux",
     "INTEGRATION-1": "windows"
   },
