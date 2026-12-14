@@ -48,10 +48,12 @@ const props = defineProps<{ intake: WorkOrderIntakeReceipt }>()
 const permission = usePermissionStore()
 const canRead = computed(() => permission.loaded && permission.has('mes-work-order:query'))
 const canRelease = computed(() => canRead.value && permission.has('mes-work-order:release'))
-const { t, te } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: { 'zh-CN': { release: {
-  rejected: '下达未提交，请核对当前工单、许可和原件。',
+const releaseRejections = {
+  WORK_ORDER_RELEASE_INVALID: '下达请求不完整，请核对工单和工序。',
+  WORK_ORDER_RELEASE_GROUP_INCOMPLETE: '工单下达缺少工序，请重新读取工序范围。',
   WORK_ORDER_QUALITY_OBLIGATION_REQUIRED: '缺少已登记的质量义务，下达未提交。',
   QAP_SOURCE_MISMATCH: '质量义务与当前冻结工序不匹配，下达未提交。',
+  EXPECTED_MISMATCH: '质量义务与当前已登记的决定不一致，请重新核对。',
   WORK_ORDER_RESOURCE_CLAIM_REQUIRED: '缺少完整的资源 Claim，下达未提交。',
   RESOURCE_ADOPTION_CONDITION_CHANGED: '资源当前条件已变化，请重新准备资源 Claim。',
   RESOURCE_ADOPTION_EVIDENCE_UNKNOWN: '资源资格证据待核实，下达未提交。',
@@ -64,7 +66,8 @@ const { t, te } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages
   ENGINEERING_BASELINE_SOURCES_CHANGED: '冻结技术的来源已变化，下达未提交。',
   WORK_ORDER_RELEASE_STATE_CHANGED: '工单下达状态已变化，请重新读取。',
   DEV_CLAIM_NOT_CONFIRMED: '必需的偏离占用未确认，下达未提交。',
-} } } })
+}
+const { t } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: { 'zh-CN': { release: releaseRejections } } })
 const labels: Record<string, string> = { DRAFT: '待下达', RELEASED: '已下达', SUSPENDED: '已暂停',
   NOT_RELEASED: '下达后方可申请准入', REQUIRES_CURRENT_ADMISSION: '待执行方当前准入', PENDING: '待接收' }
 const context = ref<ReleaseContext>()
@@ -75,7 +78,7 @@ const busy = ref(false)
 const retry = ref(false)
 const recoveryBlocked = ref(false)
 const pending = ref<ReleaseDraft | null>(null)
-type ReleaseError = { response?: { status: number; data?: { message?: string } } }
+type ReleaseError = { response?: { status: number; data?: unknown } }
 const slot = computed(() => `cp6.work-order-release/${props.intake.workOrderId.toLowerCase()}/${props.intake.snapshotId.toLowerCase()}`)
 const identity = computed(() => ({ rootId: props.intake.workOrderId, snapshotId: props.intake.snapshotId,
   snapshotDigest: props.intake.snapshotDigest }))
@@ -141,6 +144,11 @@ function discardRolledBack() {
   message.value = ''
 }
 
+function releaseErrorCode(body: unknown) {
+  if (body && typeof body === 'object' && !Array.isArray(body) && 'message' in body
+    && Object.hasOwn(body, 'message') && typeof body.message === 'string') return body.message
+}
+
 async function submit() {
   if (!canRelease.value || busy.value || recoveryBlocked.value || !authenticationCanRead()) return
   const saved = pending.value?.command
@@ -164,7 +172,7 @@ async function submit() {
   } catch (error) {
     if (!current()) return
     const reply = (error as ReleaseError | null)?.response
-    const code = reply?.data?.message
+    const code = releaseErrorCode(reply?.data)
     if (reply?.status === 503 && code === 'TECHNICAL_RETRY') {
       retry.value = true
       message.value = '事务已回滚，可以按原请求重试。'
@@ -175,11 +183,10 @@ async function submit() {
       } catch {
         // 原请求仍可同键重试。未保存回滚依据时，刷新后只允许查询原键。
       }
-    } else if (reply && ![401, 403, 404].includes(reply.status)
-      && definitiveRejection(error) && code !== 'ORIGINAL_OPERATION_INPUT_CONFLICT') {
+    } else if (reply && code && Object.hasOwn(releaseRejections, code)
+      && ![401, 403, 404].includes(reply.status) && definitiveRejection(error)) {
       clear(command)
-      const key = `release.${code}`
-      message.value = t(code && te(key) ? key : 'release.rejected')
+      message.value = t(`release.${code}`)
     } else message.value = '下达结果待核实，请继续查询原键。'
   } finally { if (current()) busy.value = false }
 }
@@ -208,7 +215,7 @@ async function recover() {
       context.value = undefined
     }
     if (!draft.rolledBack || !canRelease.value || reply?.status !== 404
-      || reply.data?.message !== 'RESOURCE_NOT_FOUND') return
+      || releaseErrorCode(reply.data) !== 'RESOURCE_NOT_FOUND') return
     // 缺失与不可见共用 404。复位还需要当前工单的准确范围确认没有下达绑定。
     const confirmed = await workOrderReleaseApi.context(identity.value.rootId, identity.value.snapshotId)
       .catch(() => undefined)

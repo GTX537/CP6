@@ -150,6 +150,51 @@ describe('工单下达页面恢复', () => {
   })
 
   it.each([
+    ['409 JSON 缺业务码', 409, {}],
+    ['409 HTML', 409, '<html>Conflict</html>'],
+    ['422 未识别的业务码', 422, { message: 'UNRECOGNIZED_CONFLICT' }],
+  ] as const)('%s 时保留原请求并仅开放原键查询', async (_label, status, data) => {
+    const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const view = await submitUntilRollback()
+    try {
+      api.release.mockRejectedValueOnce({ response: { status, data } })
+      await action(view, '按原请求重试')!.trigger('click')
+      await flushPromises()
+
+      expect(api.release.mock.calls).toHaveLength(2)
+      expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+      expect(newId).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(sessionStorage.getItem(pendingSlot) ?? 'null')).toMatchObject({
+        command: api.release.mock.calls[0]?.[0], rolledBack: false,
+      })
+      expect(view.get('[role="status"]').text()).toContain('待核实')
+      expect(action(view, '查询原下达结果')).toBeDefined()
+      expect(action(view, '按原请求重试')).toBeUndefined()
+      expect(action(view, '放弃已回滚的请求')).toBeUndefined()
+      expect(view.find('form').exists()).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('同键收到 400 下达请求不完整时清除记录并恢复改稿', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const view = await submitUntilRollback()
+    try {
+      api.release.mockRejectedValueOnce(rejection(400, 'WORK_ORDER_RELEASE_INVALID'))
+      await action(view, '按原请求重试')!.trigger('click')
+      await flushPromises()
+
+      expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+      expect(view.get('[role="status"]').text()).toBe('下达请求不完整，请核对工单和工序。')
+      expect(sessionStorage.getItem(pendingSlot)).toBeNull()
+      expect(view.find('form').exists()).toBe(true)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it.each([
     [409, 'OPERATIONS_OUTCOME_UNKNOWN'],
     [409, 'ORIGINAL_OPERATION_INPUT_CONFLICT'],
     [403, 'FORBIDDEN'],
