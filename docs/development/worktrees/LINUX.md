@@ -16,15 +16,15 @@ Linux 路径从运行用户家目录解析。四仓主目录依次为 `~/CP6`、
 | DEV-2 | `~/CP6-worktrees/dev-2` | 55471–55479 | 55471 | 55472 |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` | 55480–55499 | 55480 | 55481 |
 
-每个 PG 用户服务独占 `~/.local/share/cp6-seats/<席位>/pgdata` 和 `socket`，禁用 TCP 监听。进入沙箱后使用 `PGHOST=/cp6/pg`、该席位的 `PGPORT`、`PGUSER=cp6_seat`、`PGDATABASE=cp6_dev`。宿主授权 peer 登录到可创建数据库的普通角色，集群管理员没有席位连接入口。若需要超级用户权限的验收，须由总控在本卡范围外另行决定。归还席位前，先由总控停止本席位的派发和 PostgreSQL 服务。
+方案 A 下，每个 PG 用户服务独占 `~/.local/share/cp6-seats/<席位>/pgdata` 和 `socket`，禁用 TCP 监听。进入沙箱后使用 `PGHOST=/cp6/pg`、该席位的 `PGPORT`、`PGUSER=cp6_seat`、`PGDATABASE=cp6_dev`。宿主授权 peer 登录到可创建数据库的普通角色，集群管理员没有席位连接入口。若需要超级用户权限的验收，须由总控在本卡范围外另行决定。归还席位前，先由总控停止本席位的派发和 PostgreSQL 服务。
 
 ## 过渡运行方式（例外，截止 2026-12-27）
 
-迁移期间采用方案 B。总控在 `cp6dev` 上经 `manage.sh` 登记已迁移席位，再从该席位的工作目录用 `systemd-run --user` 直接运行 `codex exec`。按用户 2026-12-14 决定（「b和本机一样，不受限」），`seat` 和需要运行测试的复核与本机 Windows 席位一致，使用 `--sandbox danger-full-access`；只做静态阅读的复核可用 `--sandbox read-only`。原定的 `workspace-write` 经 2026-12-14 DEV-2 冒烟实测，在 Linux 上拒绝所有 socket 绑定，席位内无法启动 PostgreSQL 或运行 VSTest，因此不再使用。派工目录提供任务输入，并保存本次回执 `RECEIPT.md`。
+迁移期间采用方案 B。总控在 `cp6dev` 上经 `manage.sh` 登记已迁移席位，再从该席位的工作目录用 `systemd-run --user` 直接运行 `codex exec`。按用户 2026-12-14 决定（「b和本机一样，不受限」），`seat` 和需要运行测试的复核与本机 Windows 席位一致，使用 `--sandbox danger-full-access`；只做静态阅读的复核可用 `--sandbox read-only`。原定的 `workspace-write` 在 2026-12-14 DEV-2 冒烟实测中，PostgreSQL 的 Unix socket 绑定被拒，VSTest 的回环 TCP 通道未能建立，因此 B 过渡期不再使用。派工目录提供任务输入，并保存本次回执 `RECEIPT.md`。
 
 方案 B 缺少方案 A 的 bwrap 网络隔离、由 root 管理的可信安装和 Unix socket 出口代理。总控只使用已有且已授权的凭据，不为过渡进程开放对外监听端口（测试用回环端口见下段），并在每次派发前确认同一席位没有运行中的 Codex 进程。每个席位同一时刻只运行一个 Codex 进程。
 
-`danger-full-access` 下 Codex 不受文件和网络沙箱限制，边界由派工卡约束和总控交付前审查保证：派工卡写明可写路径和禁止事项；总控交付前核对工作树差异、席位外路径和本席进程。测试用的 PostgreSQL 和 HTTP 宿主可监听 `127.0.0.1` 上本席端口区间内的端口（与本机席位一致），不得监听非回环地址，不改防火墙。此放宽只在 B 过渡期内适用：2026-12-27 前按方案 A 收口，期满后不得继续以 `danger-full-access` 运行席位。
+`danger-full-access` 下 Codex 不受文件和网络沙箱限制，由派工卡限定操作范围，总控交付前核对：派工卡写明可写路径和禁止事项；总控交付前核对工作树差异、席位外路径和本席进程。测试用的 PostgreSQL 和 HTTP 宿主可监听 `127.0.0.1` 上本席端口区间内的端口（与本机席位一致），不得监听非回环地址，不改防火墙。「登记和端口」中 PostgreSQL 禁用 TCP、沙箱内经 Unix socket 连接的规则适用于方案 A；B 过渡期的测试监听按本段执行，继续使用同一席位保留区间。此放宽只在 B 过渡期内适用：2026-12-27 前按方案 A 收口，期满后不得继续以 `danger-full-access` 运行席位。
 
 到期前由用户以 root 安装 `/opt/cp6-seat/`，并复核 Unix socket 出口代理只放行已批准的模型服务域名。可信安装、代理复核和方案 A 实机验收均通过后，启用 A 并撤销 B 过渡例外。超过 2026-12-27 的运行须采用已验收的方案 A。
 
