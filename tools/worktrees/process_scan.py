@@ -11,6 +11,7 @@ import subprocess
 SERVICE = re.compile(r'cp6-(?:seat|pg)@(DEV-1|DEV-2|INTEGRATION-1)\.service')
 INVOCATION = re.compile(r'(?!0{32})[0-9a-f]{32}')
 CMDLINE_LIMIT = 64 * 1024
+MISSING_LINK = object()
 
 
 @dataclass(frozen=True)
@@ -67,11 +68,35 @@ def read_cmdline(path):
     return (os.fsdecode(item) for item in data.split(b'\0') if item)
 
 
-def link(path):
+def link(path, *, allow_permission_error=False):
     try:
         return os.readlink(path).removesuffix(' (deleted)')
     except FileNotFoundError:
-        return ''
+        return MISSING_LINK
+    except PermissionError:
+        if not allow_permission_error:
+            raise
+        return None
+
+
+def process_disappeared(process):
+    try:
+        process.stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def is_single_threaded_zombie(process):
+    try:
+        tail = (process / 'stat').read_bytes().rpartition(b') ')[2]
+    except OSError:
+        return False
+    fields = tail.split()
+    # comm 可含右括号。最后一个分隔符之后始于字段 3，字段 20 是线程组总数。
+    return len(fields) > 17 and fields[0] == b'Z' and fields[17] == b'1'
 
 
 def inside(path, root):
@@ -80,6 +105,9 @@ def inside(path, root):
 
 def linux_matches(seats, proc_root=Path('/proc'), *, uid=None, owner=None, excluded=None, unit_query=None):
     uid = os.getuid() if uid is None else uid
+    login_cgroup = re.compile(
+        rf'/user\.slice/user-{uid}\.slice/(?:session-[0-9]+\.scope|user@{uid}\.service/init\.scope)'
+    )
     owner = owner or process_uid
     excluded = {os.getpid(), os.getppid()} if excluded is None else excluded
     unit_query = unit_query or (lambda name: systemd_unit(name, uid))
@@ -113,21 +141,32 @@ def linux_matches(seats, proc_root=Path('/proc'), *, uid=None, owner=None, exclu
                     continue
                 slots = [slot] if slot in matches else []
             else:
-                cwd, executable = link(process / 'cwd'), link(process / 'exe')
+                allow_permission_error = login_cgroup.fullmatch(cgroup) is not None
+                cwd = link(process / 'cwd', allow_permission_error=allow_permission_error)
+                executable = link(process / 'exe', allow_permission_error=allow_permission_error)
+                missing_link = cwd is MISSING_LINK or executable is MISSING_LINK
+                permission_denied = cwd is None or executable is None
+                cwd = '' if cwd is MISSING_LINK else cwd
+                executable = '' if executable is MISSING_LINK else executable
                 slots = {slot for slot, root in roots.items() if inside(cwd, root) or inside(executable, root)}
-                if len(slots) < len(roots):
+                if missing_link and not slots and is_single_threaded_zombie(process):
+                    continue
+                # 仍用可读链接和命令行参数确认席位归属。
+                if permission_denied or len(slots) < len(roots):
                     for argument in read_cmdline(process / 'cmdline'):
                         path = argument.partition('=')[2] if argument.startswith('-') and '=' in argument else argument
                         # 只匹配独立参数里的路径，不把任意文本或凭据带入结果。
                         if '/' in path and (path.startswith('/') or cwd):
-                            candidate = posixpath.normpath(posixpath.join(cwd, path))
+                            candidate = posixpath.normpath(posixpath.join(cwd or '', path))
                             slots.update(slot for slot, root in roots.items() if inside(candidate, root))
+                if missing_link and not slots and not process_disappeared(process):
+                    errors.append(pid)
             if slots:
                 name = (process / 'comm').read_text(encoding='utf-8', errors='replace').strip()
                 for slot in slots:
                     matches[slot].append({'pid': pid, 'name': name})
-        except FileNotFoundError:
-            if process.exists():
+        except (FileNotFoundError, ProcessLookupError):
+            if not process_disappeared(process):
                 errors.append(pid)
         except (OSError, ValueError, subprocess.SubprocessError):
             errors.append(pid)
