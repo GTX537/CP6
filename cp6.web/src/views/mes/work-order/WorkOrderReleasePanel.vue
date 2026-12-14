@@ -173,37 +173,53 @@ function releaseErrorTooLarge({ data, headers, request }: ReleaseErrorResponse) 
   let raw: string | undefined
   if (typeof data === 'string') raw = data
   else if (request && (!request.responseType || request.responseType === 'text')) raw = request.responseText
-  return typeof raw === 'string' && (raw.length > MAX_RELEASE_ERROR_BYTES
-    || new TextEncoder().encode(raw).byteLength > MAX_RELEASE_ERROR_BYTES)
+  if (typeof raw !== 'string') return
+  return raw.length > MAX_RELEASE_ERROR_BYTES || new TextEncoder().encode(raw).byteLength > MAX_RELEASE_ERROR_BYTES
 }
 
 function mustKeepReleaseOriginal(reply: ReleaseErrorResponse) {
-  if (releaseErrorTooLarge(reply)) return true
+  const tooLarge = releaseErrorTooLarge(reply)
+  if (tooLarge) return true
 
   let remainingNodes = MAX_RELEASE_ERROR_NODES
-  // 没有原文时，已访问字段名及字符串长度也是正文大小的下界。
-  let remainingTextUnits = MAX_RELEASE_ERROR_BYTES
+  // 没有原文时逐项计入紧凑 JSON 的 UTF-8 字节，包括转义和结构字符。
+  const encoder = tooLarge === undefined ? new TextEncoder() : undefined
+  let remainingBytes = MAX_RELEASE_ERROR_BYTES
+  function fitsBytes(bytes: number) {
+    if (!encoder) return true
+    remainingBytes -= bytes
+    return remainingBytes >= 0
+  }
+  function fitsString(text: string) {
+    if (!encoder) return true
+    return text.length + 2 <= remainingBytes && fitsBytes(encoder.encode(JSON.stringify(text)).byteLength)
+  }
   function visit(value: unknown, depth: number): boolean {
     remainingNodes--
     if (typeof value === 'string') {
-      remainingTextUnits -= value.length
-      return remainingTextUnits < 0 || originalKeyProtection.has(value.trim().toUpperCase())
+      return !fitsString(value) || originalKeyProtection.has(value.trim().toUpperCase())
+    }
+    if (value === null || typeof value === 'boolean' || typeof value === 'number') {
+      return !!encoder && !fitsBytes(JSON.stringify(value).length)
     }
     if (!value || typeof value !== 'object') return false
     if (Array.isArray(value)) {
       if (value.length > remainingNodes || (value.length > 0 && depth === MAX_RELEASE_ERROR_DEPTH)) return true
+      if (!fitsBytes(Math.max(2, value.length + 1))) return true
       for (let index = 0; index < value.length; index++) {
         if (remainingNodes === 0 || visit(value[index], depth + 1)) return true
       }
       return false
     }
 
+    if (!fitsBytes(2)) return true
     const fields = value as Record<string, unknown>
+    let separatorBytes = 1
     for (const field in fields) {
       if (!Object.hasOwn(fields, field)) continue
-      remainingTextUnits -= field.length
-      if (depth === MAX_RELEASE_ERROR_DEPTH || remainingNodes === 0 || remainingTextUnits < 0
+      if (depth === MAX_RELEASE_ERROR_DEPTH || remainingNodes === 0 || !fitsBytes(separatorBytes) || !fitsString(field)
         || visit(fields[field], depth + 1)) return true
+      separatorBytes = 2
     }
     return false
   }

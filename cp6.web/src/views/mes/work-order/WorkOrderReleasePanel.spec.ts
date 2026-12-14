@@ -272,6 +272,10 @@ describe('工单下达页面恢复', () => {
       ['原始 UTF-8 正文 256 KiB 命中', () => withRawBody(256 * 1024, protection), true],
       ['原始 UTF-8 正文 256 KiB 未命中', () => withRawBody(256 * 1024, '普通诊断'), false],
       ['原始 UTF-8 正文多一个字节', () => withRawBody(256 * 1024 + 1, '普通诊断'), true],
+      ['仅解析正文 UTF-8 少一个字节', () => ({ data: withRawBody(256 * 1024 - 1, '普通诊断').data }), false],
+      ['仅解析正文 UTF-8 恰到上限且为确定拒绝', () => ({ data: withRawBody(256 * 1024, '普通诊断').data }), false],
+      ['仅解析正文 UTF-8 恰到上限且有保护码', () => ({ data: withRawBody(256 * 1024, protection).data }), true],
+      ['仅解析正文 UTF-8 多一个字节', () => ({ data: withRawBody(256 * 1024 + 1, '普通诊断').data }), true],
       ['只有超过上限的 Content-Length', () => ({
         data: replyBody('普通诊断'), headers: { 'content-length': String(256 * 1024 + 1) },
       }), true],
