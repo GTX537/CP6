@@ -67,11 +67,15 @@ def read_cmdline(path):
     return (os.fsdecode(item) for item in data.split(b'\0') if item)
 
 
-def link(path):
+def link(path, *, allow_permission_error=False):
     try:
         return os.readlink(path).removesuffix(' (deleted)')
     except FileNotFoundError:
         return ''
+    except PermissionError:
+        if not allow_permission_error:
+            raise
+        return None
 
 
 def inside(path, root):
@@ -80,6 +84,9 @@ def inside(path, root):
 
 def linux_matches(seats, proc_root=Path('/proc'), *, uid=None, owner=None, excluded=None, unit_query=None):
     uid = os.getuid() if uid is None else uid
+    login_cgroup = re.compile(
+        rf'/user\.slice/user-{uid}\.slice/(?:session-[0-9]+\.scope|user@{uid}\.service/init\.scope)'
+    )
     owner = owner or process_uid
     excluded = {os.getpid(), os.getppid()} if excluded is None else excluded
     unit_query = unit_query or (lambda name: systemd_unit(name, uid))
@@ -113,22 +120,30 @@ def linux_matches(seats, proc_root=Path('/proc'), *, uid=None, owner=None, exclu
                     continue
                 slots = [slot] if slot in matches else []
             else:
-                cwd, executable = link(process / 'cwd'), link(process / 'exe')
+                allow_permission_error = login_cgroup.fullmatch(cgroup) is not None
+                cwd = link(process / 'cwd', allow_permission_error=allow_permission_error)
+                executable = link(process / 'exe', allow_permission_error=allow_permission_error)
                 slots = {slot for slot, root in roots.items() if inside(cwd, root) or inside(executable, root)}
-                if len(slots) < len(roots):
+                # 链接被拒绝时，仍用可读链接和命令行参数确认席位归属。
+                if cwd is None or executable is None or len(slots) < len(roots):
                     for argument in read_cmdline(process / 'cmdline'):
                         path = argument.partition('=')[2] if argument.startswith('-') and '=' in argument else argument
                         # 只匹配独立参数里的路径，不把任意文本或凭据带入结果。
                         if '/' in path and (path.startswith('/') or cwd):
-                            candidate = posixpath.normpath(posixpath.join(cwd, path))
+                            candidate = posixpath.normpath(posixpath.join(cwd or '', path))
                             slots.update(slot for slot, root in roots.items() if inside(candidate, root))
             if slots:
                 name = (process / 'comm').read_text(encoding='utf-8', errors='replace').strip()
                 for slot in slots:
                     matches[slot].append({'pid': pid, 'name': name})
-        except FileNotFoundError:
-            if process.exists():
-                errors.append(pid)
+        except (FileNotFoundError, ProcessLookupError):
+            try:
+                process.stat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                pass
+            errors.append(pid)
         except (OSError, ValueError, subprocess.SubprocessError):
             errors.append(pid)
     return matches, errors

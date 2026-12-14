@@ -1,5 +1,6 @@
 """在 Windows 上用临时夹具核对双平台登记、只读状态和 Linux 进程归属。"""
 
+import errno
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -190,6 +191,108 @@ class LinuxProcessTests(unittest.TestCase):
             pid.mkdir()
             (pid / 'status').write_text('Name:\tworker\nUid:\t123\t123\t123\t123\n')
             self.assertEqual(inventory.process_scan.process_uid(pid), 123)
+
+
+class LinuxProcessProbeTests(unittest.TestCase):
+    SESSION = '/user.slice/user-123.slice/session-1.scope'
+    USER_INIT = '/user.slice/user-123.slice/user@123.service/init.scope'
+    WORKTREE = '/home/test/CP6-worktrees/dev-1'
+    DISPATCH = '/home/test/CP6-test-artifacts/dispatch/DEV-2'
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.proc_root = Path(temp.name)
+        self.process = self.proc_root / '17'
+        self.process.mkdir()
+        (self.process / 'status').write_text('Name:\tworker\nUid:\t123\t123\t123\t123\n', encoding='utf-8')
+        self.denied = PermissionError(errno.EACCES, '夹具拒绝访问')
+
+    def scan(self, *, cgroup=SESSION, cwd='', executable='', arguments=b'worker\0', name='worker', disappears=False):
+        (self.process / 'cgroup').write_text(f'0::{cgroup}\n', encoding='utf-8')
+        (self.process / 'cmdline').write_bytes(arguments)
+        (self.process / 'comm').write_text(f'{name}\n', encoding='utf-8')
+
+        def readlink(path):
+            target = {'cwd': cwd, 'exe': executable}[path.name]
+            if disappears and path.name == 'cwd':
+                self.process.rename(self.proc_root / 'exited')
+            if isinstance(target, OSError):
+                raise target
+            return target
+
+        scanner = inventory.process_scan
+        with patch.object(scanner.os, 'readlink', side_effect=readlink):
+            return scanner.linux_matches({'DEV-1': self.WORKTREE, 'DEV-2': self.DISPATCH},
+                                         self.proc_root, uid=123, excluded=set())
+
+    def test_unreadable_login_session_without_seat_arguments_is_unrelated(self):
+        for name in ('sshd-session', 'sftp-server'):
+            with self.subTest(name=name):
+                self.assertEqual(self.scan(cwd=self.denied, executable=self.denied, name=name),
+                                 ({'DEV-1': [], 'DEV-2': []}, []))
+
+    def test_unreadable_user_manager_without_seat_arguments_is_unrelated(self):
+        for name in ('systemd', '(sd-pam)'):
+            with self.subTest(name=name):
+                self.assertEqual(self.scan(cgroup=self.USER_INIT, cwd=self.denied, executable=self.denied,
+                                           arguments=b'systemd\0--user\0', name=name),
+                                 ({'DEV-1': [], 'DEV-2': []}, []))
+
+    def test_readable_login_session_cwd_matches_worktree(self):
+        self.assertEqual(self.scan(cwd=self.WORKTREE + '/tools'),
+                         ({'DEV-1': [{'pid': 17, 'name': 'worker'}], 'DEV-2': []}, []))
+
+    def test_readable_seat_link_is_used_when_other_link_is_denied(self):
+        for cwd, executable in ((self.WORKTREE, self.denied), (self.denied, self.WORKTREE + '/worker')):
+            with self.subTest(cwd=cwd, executable=executable):
+                self.assertEqual(self.scan(cwd=cwd, executable=executable),
+                                 ({'DEV-1': [{'pid': 17, 'name': 'worker'}], 'DEV-2': []}, []))
+
+    def test_unreadable_login_session_matches_absolute_seat_arguments(self):
+        arguments = f'worker\0{self.WORKTREE}/tools\0--output={self.DISPATCH}/result\0'.encode()
+        rows, errors = self.scan(cwd=self.denied, executable=self.denied, arguments=arguments)
+        self.assertEqual(rows, {'DEV-1': [{'pid': 17, 'name': 'worker'}], 'DEV-2': [{'pid': 17, 'name': 'worker'}]})
+        self.assertEqual(errors, [])
+
+    def test_user_manager_needs_readable_cmdline_to_confirm_unrelated(self):
+        with patch.object(inventory.process_scan, 'read_cmdline', side_effect=self.denied) as read:
+            self.assertEqual(self.scan(cgroup=self.USER_INIT, cwd=self.denied, executable=self.denied),
+                             ({'DEV-1': [], 'DEV-2': []}, [17]))
+        read.assert_called_once_with(self.process / 'cmdline')
+
+    def test_unreadable_app_scope_remains_partial(self):
+        cgroup = '/user.slice/user-123.slice/user@123.service/app.slice/worker.scope'
+        self.assertEqual(self.scan(cgroup=cgroup, cwd=self.denied, name='sshd-session'),
+                         ({'DEV-1': [], 'DEV-2': []}, [17]))
+
+    def test_lookalike_cgroups_remain_partial(self):
+        for cgroup in (
+            '/user.slice/user-124.slice/session-1.scope',
+            '/user.slice/user-123.slice/user@123.service/app.slice/session-1.scope',
+            '/user.slice/user-123.slice/session-1.scope/nested',
+            '/user.slice/user-123.slice/other.service/init.scope',
+            '/user.slice/user-123.slice/user@124.service/init.scope',
+            '/user.slice/user-123.slice/session-1z.scope',
+        ):
+            with self.subTest(cgroup=cgroup):
+                self.assertEqual(self.scan(cgroup=cgroup, cwd=self.denied, name='systemd'),
+                                 ({'DEV-1': [], 'DEV-2': []}, [17]))
+
+    def test_esrch_is_ignored_after_process_disappears(self):
+        exited = OSError(errno.ESRCH, '夹具进程已退出')
+        self.assertEqual(self.scan(cwd=exited, disappears=True), ({'DEV-1': [], 'DEV-2': []}, []))
+        self.assertFalse(self.process.exists())
+
+    def test_esrch_is_partial_while_process_directory_still_exists(self):
+        self.assertEqual(self.scan(cwd=ProcessLookupError(errno.ESRCH, '夹具进程仍存在')),
+                         ({'DEV-1': [], 'DEV-2': []}, [17]))
+        self.assertTrue(self.process.is_dir())
+
+    def test_enoent_is_ignored_after_process_disappears(self):
+        exited = FileNotFoundError(errno.ENOENT, '夹具进程已退出')
+        self.assertEqual(self.scan(cwd=exited, disappears=True), ({'DEV-1': [], 'DEV-2': []}, []))
+        self.assertFalse(self.process.exists())
 
 
 if __name__ == '__main__':
