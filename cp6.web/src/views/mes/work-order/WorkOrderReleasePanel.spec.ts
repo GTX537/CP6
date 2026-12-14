@@ -152,7 +152,9 @@ describe('工单下达页面恢复', () => {
   it.each([
     ['409 JSON 缺业务码', 409, {}],
     ['409 HTML', 409, '<html>Conflict</html>'],
-    ['422 未识别的业务码', 422, { message: 'UNRECOGNIZED_CONFLICT' }],
+    ['409 空字符串业务码', 409, { message: '' }],
+    ['409 空白业务码', 409, { message: ' ' }],
+    ['409 非字符串业务码', 409, { message: 409 }],
   ] as const)('%s 时保留原请求并仅开放原键查询', async (_label, status, data) => {
     const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
     const view = await submitUntilRollback()
@@ -174,6 +176,43 @@ describe('工单下达页面恢复', () => {
       expect(view.find('form').exists()).toBe(false)
     } finally {
       view.unmount()
+    }
+  })
+
+  it.each([
+    [409, 'REL_OUTSIDE_WINDOW', '当前时间超出用途许可窗口'],
+    [409, 'DEV_CLAIM_POLICY_INACTIVE', '偏离占用政策当前未生效'],
+    [412, 'RESOURCE_CLAIM_REVISION_CHANGED', '资源 Claim 版本已变更'],
+    [422, 'UNRECOGNIZED_CONFLICT', '下达未提交，请核对当前工单、许可和原件'],
+  ] as const)('同键收到确定拒绝 %s %s 后立即恢复改稿', async (status, code, reason) => {
+    const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+    const view = await submitUntilRollback()
+    try {
+      api.release.mockRejectedValueOnce({ response: { status, data: { code: status, message: code } } })
+      api.original.mockRejectedValueOnce(rejection(404, 'RESOURCE_NOT_FOUND'))
+      await action(view, '按原请求重试')!.trigger('click')
+      await flushPromises()
+
+      expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+      expect(newId).toHaveBeenCalledTimes(1)
+      expect(view.get('[role="status"]').text()).toContain(reason)
+      expect(sessionStorage.getItem(pendingSlot)).toBeNull()
+      expect(action(view, '查询原下达结果')).toBeUndefined()
+      expect(api.original).not.toHaveBeenCalled()
+      expect(view.find('form').exists()).toBe(true)
+    } finally {
+      view.unmount()
+    }
+    const refreshed = panel()
+    try {
+      api.context.mockResolvedValueOnce(context(first, '当前工序'))
+      await refreshed.get('button').trigger('click')
+      await flushPromises()
+      expect(refreshed.find('form').exists()).toBe(true)
+      expect(action(refreshed, '查询原下达结果')).toBeUndefined()
+      expect(api.release).toHaveBeenCalledTimes(2)
+    } finally {
+      refreshed.unmount()
     }
   })
 

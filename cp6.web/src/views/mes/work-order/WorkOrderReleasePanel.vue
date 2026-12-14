@@ -48,26 +48,31 @@ const props = defineProps<{ intake: WorkOrderIntakeReceipt }>()
 const permission = usePermissionStore()
 const canRead = computed(() => permission.loaded && permission.has('mes-work-order:query'))
 const canRelease = computed(() => canRead.value && permission.has('mes-work-order:release'))
-const releaseRejections = {
+const releaseRejectionMessages = {
+  rejected: '下达未提交，请核对当前工单、许可和原件。',
   WORK_ORDER_RELEASE_INVALID: '下达请求不完整，请核对工单和工序。',
   WORK_ORDER_RELEASE_GROUP_INCOMPLETE: '工单下达缺少工序，请重新读取工序范围。',
   WORK_ORDER_QUALITY_OBLIGATION_REQUIRED: '缺少已登记的质量义务，下达未提交。',
   QAP_SOURCE_MISMATCH: '质量义务与当前冻结工序不匹配，下达未提交。',
   EXPECTED_MISMATCH: '质量义务与当前已登记的决定不一致，请重新核对。',
   WORK_ORDER_RESOURCE_CLAIM_REQUIRED: '缺少完整的资源 Claim，下达未提交。',
+  RESOURCE_CLAIM_REVISION_CHANGED: '资源 Claim 版本已变更，请重新准备。',
   RESOURCE_ADOPTION_CONDITION_CHANGED: '资源当前条件已变化，请重新准备资源 Claim。',
   RESOURCE_ADOPTION_EVIDENCE_UNKNOWN: '资源资格证据待核实，下达未提交。',
   RESOURCE_ADOPTION_DEADLINE: '已超出资源准入期限，请复核当前资源计划。',
   REL_SUSPENDED: '用途许可已暂停，下达未提交。',
   REL_REVOKED: '用途许可已撤销，下达未提交。',
+  REL_OUTSIDE_WINDOW: '当前时间超出用途许可窗口，下达未提交。',
   REL_REQUIRED_FENCED: '所需用途条件仍受限，下达未提交。',
   WORK_ORDER_SOURCE_CURRENT_REQUIRED: '当前来源尚未接入正式准入，下达未提交。',
   WORK_ORDER_ENGINEERING_CHANGED: '冻结技术的当前资格已变化，下达未提交。',
   ENGINEERING_BASELINE_SOURCES_CHANGED: '冻结技术的来源已变化，下达未提交。',
   WORK_ORDER_RELEASE_STATE_CHANGED: '工单下达状态已变化，请重新读取。',
   DEV_CLAIM_NOT_CONFIRMED: '必需的偏离占用未确认，下达未提交。',
+  DEV_CLAIM_POLICY_INACTIVE: '偏离占用政策当前未生效，下达未提交。',
 }
-const { t } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: { 'zh-CN': { release: releaseRejections } } })
+const { t } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: { 'zh-CN': { release: releaseRejectionMessages } } })
+const originalKeyProtection = new Set(['OPERATIONS_OUTCOME_UNKNOWN', 'ORIGINAL_OPERATION_INPUT_CONFLICT'])
 const labels: Record<string, string> = { DRAFT: '待下达', RELEASED: '已下达', SUSPENDED: '已暂停',
   NOT_RELEASED: '下达后方可申请准入', REQUIRES_CURRENT_ADMISSION: '待执行方当前准入', PENDING: '待接收' }
 const context = ref<ReleaseContext>()
@@ -145,8 +150,10 @@ function discardRolledBack() {
 }
 
 function releaseErrorCode(body: unknown) {
-  if (body && typeof body === 'object' && !Array.isArray(body) && 'message' in body
-    && Object.hasOwn(body, 'message') && typeof body.message === 'string') return body.message
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !('message' in body)
+    || !Object.hasOwn(body, 'message') || typeof body.message !== 'string') return
+  const { message: code } = body
+  if (code.length <= 128 && /^[A-Z]/u.test(code) && !/[^A-Z0-9_]/u.test(code)) return code
 }
 
 async function submit() {
@@ -156,6 +163,7 @@ async function submit() {
   if (saved && !retry.value || !saved && !draft) return
   const command: ReleaseCommand = saved ?? { operationId: crypto.randomUUID(), roots: [{ ...identity.value, occurrences: draft! }] }
   if (!sameReleaseRoot(command.roots[0], identity.value)) return
+  // 新尝试开始后，上一轮的回滚证据不能证明本次也未提交。
   const submitted = { command, rolledBack: false }
   try { saveReleaseDraft(slot.value, submitted) }
   catch { message.value = '无法保存原下达请求。'; return }
@@ -183,10 +191,10 @@ async function submit() {
       } catch {
         // 原请求仍可同键重试。未保存回滚依据时，刷新后只允许查询原键。
       }
-    } else if (reply && code && Object.hasOwn(releaseRejections, code)
+    } else if (reply && code && !originalKeyProtection.has(code)
       && ![401, 403, 404].includes(reply.status) && definitiveRejection(error)) {
       clear(command)
-      message.value = t(`release.${code}`)
+      message.value = t(Object.hasOwn(releaseRejectionMessages, code) ? `release.${code}` : 'release.rejected')
     } else message.value = '下达结果待核实，请继续查询原键。'
   } finally { if (current()) busy.value = false }
 }
