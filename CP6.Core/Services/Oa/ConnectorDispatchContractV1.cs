@@ -44,10 +44,26 @@ public sealed record ConnectorTransportObservationV1(ConnectorTransportStateV1 S
     string? TransportKey = null, string? InputSha256 = null, string? OriginalProofRef = null)
 {
     public ConnectorSuccessfulResultV1? SuccessfulResult { get; init; }
+    public ConnectorFailureAssessmentV1? FailureAssessment { get; init; }
 }
 
 public sealed record ConnectorSuccessfulResultV1(ConnectorOriginalOperationV1 Original, string ServiceRegistration,
     string OutputSchema, string ResultSha256, string ProofRef, ReadOnlyMemory<byte> Payload);
+
+public enum ConnectorEffectKnowledgeV1 { Unknown, NoEffectProven, EffectOccurred }
+public enum ConnectorRetryabilityV1 { Hold, RetryAllowed, DoNotRetry }
+
+// 由已登记的准确参与者核实原操作和证明。传输状态本身不参与无效果判定。
+public sealed record ConnectorFailureAssessmentV1(ConnectorOriginalOperationV1 Original, string ServiceRegistration,
+    string ProofRef, ConnectorEffectKnowledgeV1 EffectKnowledge, ConnectorRetryabilityV1 Retryability);
+
+public interface IConnectorFailureApplicationV1 : IConnectorDispatchAdmissionV1
+{
+    Task<bool> MayRetryAsync(CP6Context context, RegisteredConnectorVersionV1 version, ConnectorDispatchRequestV1 request,
+        string proofRef, CancellationToken ct);
+    Task<bool> MayApplyFailureAsync(CP6Context context, RegisteredConnectorVersionV1 version,
+        ConnectorOriginalOperationV1 original, ScopeAuthorizationSnapshotV1 authority, CancellationToken ct);
+}
 
 public enum ConnectorOutputKindV1 { Text, Boolean, Integer, Decimal }
 

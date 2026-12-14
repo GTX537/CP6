@@ -27,7 +27,8 @@ public sealed partial class ConnectorControlRuntimeV1
           root_id AS "RootId",version_id AS "VersionId",source_kind AS "SourceKind",operation AS "Operation",
           profile_id AS "ProfileId",starter_id AS "StarterId",effect_key AS "EffectKey",
           transport_key AS "TransportKey",input_sha256 AS "InputSha256",query_until AS "QueryUntil",
-          service_registration AS "ServiceRegistration"
+          service_registration AS "ServiceRegistration",profile_revision AS "ProfileRevision",
+          idempotency_until AS "IdempotencyUntil",disclosure_decision AS "DisclosureDecision",owner_decision AS "OwnerDecision"
         FROM cp6_oa_conn_v1.dispatch_admissions
         WHERE tenant_id={db.CurrentTenantId} AND environment_id={fence.EnvironmentId} AND job_id={job}
         """).SingleOrDefaultAsync(ct);
@@ -62,6 +63,7 @@ public sealed partial class ConnectorControlRuntimeV1
             ? Convert.ToHexString(SHA256.HashData(result.Payload.Span)).ToLowerInvariant() : Digest(raw);
         var mapping = (plan.Provider as IConnectorResultApplicationV1)?.OutputMapping(plan.Version);
         var existing = await ReadResult(identity.JobId, ct);
+        var terminal = await ReadTerminalFailure(identity.JobId, ct);
         string? denial = null;
         if (raw == null) denial = "RESULT_SIZE_INVALID";
         else if (result.Original != plan.Original || result.ServiceRegistration != source.ServiceRegistration ||
@@ -76,15 +78,11 @@ public sealed partial class ConnectorControlRuntimeV1
 
         if (denial != null)
         {
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO cp6_oa_conn_v1.result_quarantine(tenant_id,environment_id,job_id,payload_sha256,payload,reason)
-                VALUES({identity.TenantId},{identity.EnvironmentId},{identity.JobId},{digest},{raw},{denial})
-                ON CONFLICT DO NOTHING
-                """, ct);
+            await QuarantineResult(identity, digest, raw, denial, ct);
             // 隔离本次异体后，当前租约继续按原键处理已保存的首份有效结果。
-            return existing?.Id;
+            return terminal == null ? existing?.Id : null;
         }
-        if (existing != null) return existing.Id;
+        if (existing != null) return terminal == null ? existing.Id : null;
 
         var id = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -93,11 +91,23 @@ public sealed partial class ConnectorControlRuntimeV1
             VALUES({identity.TenantId},{identity.EnvironmentId},{identity.JobId},{id},{source.ServiceRegistration},
               {result.OutputSchema},{result.ProofRef},{raw},{digest},{MappingDigest(plan.Version, mapping!)},{attempt})
             """, ct);
+        if (terminal != null)
+        {
+            await QuarantineResult(identity, digest, raw, "RESULT_CONFLICT_QUARANTINED", ct);
+            return null;
+        }
         var instance = await ResultInstanceLock(identity.InstanceId).AsNoTracking().SingleOrDefaultAsync(ct);
         var token = await ResultTokenLock(identity.TokenId).AsNoTracking().SingleOrDefaultAsync(ct);
         if (ResultIsStale(source, instance, token)) await MarkStale(identity.JobId, id, ct);
         return id;
     }
+
+    private Task QuarantineResult(ConnectorDispatchIdentityV1 identity, string digest, byte[]? raw, string reason,
+        CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
+        INSERT INTO cp6_oa_conn_v1.result_quarantine(tenant_id,environment_id,job_id,payload_sha256,payload,reason)
+        VALUES({identity.TenantId},{identity.EnvironmentId},{identity.JobId},{digest},{raw},{reason})
+        ON CONFLICT DO NOTHING
+        """, ct);
 
     private IQueryable<Wf_FlowInstance> ResultInstanceLock(Guid id) =>
         db.Wf_FlowInstances.FromSqlInterpolated($"""
@@ -131,6 +141,7 @@ public sealed partial class ConnectorControlRuntimeV1
             var now = await DatabaseUtcClock.ReadUtcNowAsync(db, ct);
             if (job == null || !WfServiceJobService.CurrentClaim(job, claimed.LockedBy, claimed.LockedAtUtc, claimed.AttemptCount, now))
                 return false;
+            if (await ReadTerminalFailure(job.Id, ct) != null) return false;
 
             var source = await ReadAdmission(job.Id, ct);
             var result = await ReadResult(job.Id, ct);
@@ -196,8 +207,7 @@ public sealed partial class ConnectorControlRuntimeV1
             MappingDigest(version, mapping) != result.Mapping || ConnectorResultOutputV1.Map(result.Payload, mapping) is not { } output)
             throw new ScopeAuthorizationExceptionV1("RESULT_MAPPING_UNAVAILABLE");
 
-        var identity = new ConnectorDispatchIdentityV1(tenant, environment, job.Id, instance.Id, token.Id, token.NodeId, source.FlowVersionId, pin);
-        var original = new ConnectorOriginalOperationV1(identity, source.EffectKey, source.TransportKey, source.InputSha256, source.StarterId);
+        var original = BindOriginal(tenant, environment, job.Id, source);
         if (!await providers[0].MayApplyAsync(db, version, original, authority.Snapshot, ct))
             throw new ScopeAuthorizationExceptionV1("RESULT_APPLICATION_FORBIDDEN", 403);
 

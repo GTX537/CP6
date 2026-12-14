@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP03-25 商业交接投递重试与安全原键查询](https://github.com/GTX537/CP6.CRM/blob/e2fddb15881deb985c0694d070621782a6efbe86/docs/development/evidence/WP03-25/DELIVERY.md)（DONE），核对时间 `2026-12-13T10:25:55.4149309+00:00`。
+- [WP12-18 连接器终态失败、错误边与原键恢复](../development/evidence/WP12-18/DELIVERY.md)（DONE），核对时间 `2026-12-13T19:37:47.643273+00:00`。
 
 ### 已关闭目标
 

@@ -527,6 +527,30 @@ public partial class FlowEngine : IFlowEngine
         return root.ToJsonString();
     }
 
+    internal sealed record ConnectorFailureRoute(string State, string? Edge);
+
+    // 调用方已持原实例和 token 锁。本方法只暂存准确错误边或原节点挂起。
+    internal async Task<ConnectorFailureRoute> StageConnectorFailureAsync(Wf_FlowInstance instance, Wf_FlowToken token,
+        FlowSchema schema, string reason)
+    {
+        var node = FindNode(schema, token.NodeId);
+        var edges = schema.Edges.Where(edge => edge.From == token.NodeId && edge.IsError == true).Take(2).ToArray();
+        if (node == null || edges.Length > 1 || edges.Any(edge => FindNode(schema, edge.To) == null))
+            return new("INTEGRITY_HOLD", null);
+
+        instance.VarsJson = WriteServiceError(instance.VarsJson, token.NodeId, reason);
+        if (edges.Length == 0)
+        {
+            Suspend(instance, node, "连接器终态失败");
+            return new("APPLIED_SUSPENDED", null);
+        }
+
+        var edge = edges[0];
+        AddHistory(instance.Id, node.Id, Guid.Empty, "connectorFailureRoute", reason);
+        await AdvanceAlongErrorEdge(instance, schema, token);
+        return new("APPLIED_ERROR_EDGE", edge.Id ?? edge.To);
+    }
+
     private static void CancelPendingTasks(IEnumerable<Wf_FlowTask> tasks)
     {
         foreach (var t in tasks)

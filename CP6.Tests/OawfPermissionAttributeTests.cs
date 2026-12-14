@@ -115,9 +115,9 @@ public class OawfPermissionAttributeTests
     [Fact]
     public void EveryMutatingAction_IsGuarded_WithConventionalKeyOrExemption()
     {
-        // 历史分页沿用当前租户、实际用户和有效代理的流程读取范围。
-        var historyReads = OwnerPermissionRoutes.CheckedMethods(OawfControllers,
-            [("POST", "/api/oa/query/history/search")]);
+        // 历史分页与连接器恢复由各自 Owner 按请求复核准确范围和权限。
+        var ownerRoutes = OwnerPermissionRoutes.CheckedMethods(OawfControllers,
+            [("POST", "/api/oa/query/history/search"), ("POST", "/api/oa/conn/v1/jobs/{id:guid}/recoveries")]);
         var offenders = new List<string>();
         var boundaryHit = new HashSet<string>();
         var retiredHit = new HashSet<string>();
@@ -128,7 +128,7 @@ public class OawfPermissionAttributeTests
         {
             var key = Key(c, m);
             var perm = ReadPermission(m);
-            if (historyReads.Contains(m))
+            if (ownerRoutes.Contains(m))
             {
                 Assert.DoesNotContain(key, BoundaryGuardedActions);
                 Assert.DoesNotContain(key, RetiredActions);

@@ -13,6 +13,8 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    private static readonly string[] RecoveryCatalogActions = ["conn.history", "conn.recovery", "conn.failure.apply"];
+
     [CurrentPermissionPostgresFact]
     public async Task OaConn_real_tenant_seed_registers_manual_fire_without_granting_it()
     {
@@ -112,6 +114,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.All(runtimeRows, count => Assert.Equal(0L, count));
             output.WriteLine($"{phase}播种 两租户 fire 各 1 条，角色动作及菜单增量 0，六个主体无 fire，运行记录 {string.Join(", ", runtimeRows)}");
         }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task OaConnFailureRoute_recovery_actions_are_seeded_without_automatic_grants()
+    {
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database);
+        OawfMenuSeed.EnsureSeeded(h.Db);
+        OawfMenuSeed.EnsureSeeded(h.Db);
+
+        var recovery = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "oa-connector-recovery");
+        Assert.NotEqual(734, recovery.MenuId);
+        var actions = await h.Db.Sys_MenuActions.Where(a => a.MenuId == recovery.MenuId)
+            .Select(a => a.ActionCode).ToArrayAsync();
+        Assert.Equal(RecoveryCatalogActions.Order(), actions.Order());
+        Assert.False(await h.Db.Sys_MenuActions.AnyAsync(a => a.MenuId == 734 && RecoveryCatalogActions.Contains(a.ActionCode)));
+        Assert.False(await h.Db.Sys_RoleActions.AnyAsync(a => a.MenuId == recovery.MenuId));
+        Assert.False(await h.Db.Sys_RoleMenus.AnyAsync(a => a.MenuId == recovery.MenuId));
     }
 
     private static Task<long[]> TriggerRuntimeRowCounts(CP6Context db) => db.Database.SqlQueryRaw<long>("""

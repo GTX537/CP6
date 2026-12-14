@@ -40,6 +40,7 @@ public sealed class ServiceTaskResult
     internal bool DispatchHeld { get; init; }
     internal DateTime? CheckOriginalAfterUtc { get; init; }
     internal Guid? ConnectorResultId { get; init; }
+    internal Guid? ConnectorFailureId { get; init; }
     public string? Error { get; init; }
     public Dictionary<string, object?>? OutputVars { get; init; }   // §3.6 合并规则
 
@@ -50,6 +51,7 @@ public sealed class ServiceTaskResult
         => new() { Success = false, Error = error };
     public static ServiceTaskResult Blocked(string reason) => new() { AdmissionBlocked = true, Error = reason };
     internal static ServiceTaskResult ApplyConnectorResult(Guid result) => new() { ConnectorResultId = result };
+    internal static ServiceTaskResult ApplyConnectorFailure(Guid failure) => new() { ConnectorFailureId = failure };
     internal static ServiceTaskResult HoldDispatch(string state, DateTime? checkOriginalAfterUtc = null) =>
         new() { DispatchHeld = true, Error = state, CheckOriginalAfterUtc = checkOriginalAfterUtc };
 }

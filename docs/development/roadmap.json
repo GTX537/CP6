@@ -170797,8 +170797,20 @@
             "id": "OA-CONN-01::CONN-19",
             "kind": "ORIGINAL_AC",
             "source_case_id": "CONN-19",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP12-18/DELIVERY.md",
+                "source_sha": "e6f6f6497588079ff0b3c7e68fa81a211faba1e9",
+                "source_repository": "GTX537/CP6",
+                "pr_url": "https://github.com/GTX537/CP6/pull/1428",
+                "observed_at": "2026-12-13T19:37:47.643273+00:00",
+                "environment": "Windows、真实 Main HTTP 和独立 hosted worker、隔离 PostgreSQL 18，回环提供方为 SIMULATED。生产参与者另在对应下游验收。",
+                "command": "复用 R1 独立复核的 failure、original、control、列表授权对抗探针与关联原始 TRX；成功原件边界合验 WP12-17。",
+                "result": "PASS",
+                "scope": "实际 Main 验证 HTTP ACK 和应用分轴。可靠无效果拒绝、发送配额耗尽、窗口到期均冻结唯一终态。按原图只走一次合法错误边，无边挂起且 token 留原节点，多边歧义进入 HOLD，强改 Pending 无后续外呼。APP 无正式决定时不生成业务决定。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/18/cases/18"
@@ -170831,8 +170843,20 @@
             "id": "OA-CONN-01::CONN-21",
             "kind": "ORIGINAL_AC",
             "source_case_id": "CONN-21",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP12-18/DELIVERY.md",
+                "source_sha": "e6f6f6497588079ff0b3c7e68fa81a211faba1e9",
+                "source_repository": "GTX537/CP6",
+                "pr_url": "https://github.com/GTX537/CP6/pull/1428",
+                "observed_at": "2026-12-13T19:37:47.643273+00:00",
+                "environment": "Windows、真实 Main HTTP 和独立 hosted worker、隔离 PostgreSQL 18，回环提供方为 SIMULATED。生产参与者另在对应下游验收。",
+                "command": "复用 R1 独立复核的 failure、original、control、列表授权对抗探针与关联原始 TRX；成功原件边界合验 WP12-17。",
+                "result": "PASS",
+                "scope": "合验 WP12-17 成功原件的独立 worker 接续和原 ResumeReceipt。本卡验证终态后崩溃、回包丢失与回执／Outbox 整笔回滚，按原键本地恢复唯一 FailureApplicationReceipt，零新增外呼。缺真实同事务终结能力留 HOLD。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/18/cases/20"
@@ -170911,8 +170935,20 @@
             "id": "OA-CONN-01::CONN-25",
             "kind": "ORIGINAL_AC",
             "source_case_id": "CONN-25",
-            "state": "NOT_RUN",
-            "evidence": [],
+            "state": "PASS",
+            "evidence": [
+              {
+                "path": "docs/development/evidence/WP12-18/DELIVERY.md",
+                "source_sha": "e6f6f6497588079ff0b3c7e68fa81a211faba1e9",
+                "source_repository": "GTX537/CP6",
+                "pr_url": "https://github.com/GTX537/CP6/pull/1428",
+                "observed_at": "2026-12-13T19:37:47.643273+00:00",
+                "environment": "Windows、真实 Main HTTP 和独立 hosted worker、隔离 PostgreSQL 18，回环提供方为 SIMULATED。生产参与者另在对应下游验收。",
+                "command": "复用 R1 独立复核的 failure、original、control、列表授权对抗探针与关联原始 TRX；成功原件边界合验 WP12-17。",
+                "result": "PASS",
+                "scope": "合验首份成功结果、同体重放原回执及异体隔离。旧 epoch 的迟到矛盾成功保留原结果字节，记为 RESULT_CONFLICT_QUARANTINED，不覆盖终态或回执，不复活原 token。R1 验证隔离原因与原件披露的历史读门。"
+              }
+            ],
             "definition_ref": {
               "path": "docs/development/assessments/20261011/catalogs/engineering-oa.json",
               "json_pointer": "/targets/18/cases/24"
@@ -171108,12 +171144,12 @@
       "delivery_evidence": null,
       "completion_audit": {
         "result": "OPEN_GAPS",
-        "reviewed_at": "2026-11-23T11:08:39.877947+00:00",
-        "report": "docs/development/evidence/WP12-17/DELIVERY.md",
+        "reviewed_at": "2026-12-13T19:37:47.643273+00:00",
+        "report": "docs/development/evidence/WP12-18/DELIVERY.md",
         "original_cases_reviewed": 32,
         "required_supplemental_cases": 0,
         "required_revision_cases": 0,
-        "original_pass": 16,
+        "original_pass": 19,
         "supplemental_pass": 0,
         "runtime_pass": 0,
         "coverage_cards": [
@@ -171125,7 +171161,7 @@
           "WP12-18"
         ],
         "review_effective_seconds": 13.494,
-        "latest_review_effective_seconds": 0.084,
+        "latest_review_effective_seconds": 0.0,
         "gaps": [
           {
             "owner_task_id": "WP12-14b",
@@ -171153,16 +171189,20 @@
             ]
           },
           {
-            "owner_task_id": "WP12-18",
-            "gap": "终态错误边、原结果恢复与冲突处理。CONN-21 成功原件恢复由 WP12-17 验证，失败回执、终态本地应用恢复及同事务边界沿本卡合验。",
-            "source_cases": [
-              "CONN-19",
-              "CONN-21",
-              "CONN-25"
-            ]
+            "owner_task_id": "WP14-07",
+            "gap": "验证生产 OA 和实际业务 Owner 采用，以及 APP 正式失败终结的同事务参加者和原业务决定回执。缺具备同事务能力的正式参加者时保留原终态并停 HOLD。"
+          },
+          {
+            "owner_task_id": "WP14-08",
+            "gap": "验证生产提供方的实际采用和跨域撤权、迟到矛盾、原键恢复与授权披露连续证据。"
+          },
+          {
+            "owner_task_id": "WP14-09",
+            "gap": "在获批环境验证生产 PostgreSQL 前滚、旧写者兼容和运行身份，按正式发布流程核实实际采用。"
           }
         ],
-        "unassigned_source_cases": []
+        "unassigned_source_cases": [],
+        "scope": "在实际 Main HTTP、hosted worker 和隔离 PostgreSQL 的本机验证边界内，登记 CONN-19、CONN-21、CONN-25 通过。CONN-21 合验 WP12-17 的成功原件与本卡的失败终态。原模块验收 19/32，目标保持 OPEN_GAPS。生产参与者和获批环境采用继续由各责任卡验证。既有目标核对累计工时沿用，本次复核和登记未新增计入。"
       }
     },
     {
@@ -246326,19 +246366,113 @@
         "file:Main:CP6.Core/Services/Wf/ApprovalDispatcher.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP12.md",
       "card_anchor": "wp12-18",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp12-18",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-13T13:08:48.994538+00:00",
+        "baseline_sha": "3acb4cebbf17616e0c2c024c94cc9588c7a194b3",
+        "entry_evidence": "docs/development/evidence/WP12-18/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP12-18/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "在借给 Main 的 DEV-2 交付效果知识和可重试性分轴、终态失败与错误边、按原键恢复及冲突隔离。真实生产参与者和前滚沿下游接续。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP12-18/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP12-18/r1-20261213T173432Z/RECEIPT.md",
+          "sha256": "4ec9efdd158de985cc7e481c8c23f695b88b2baa2552a93daa8543a724bae257",
+          "source_sha": "e6f6f6497588079ff0b3c7e68fa81a211faba1e9",
+          "source_tree": "575de6e92de98b18996a15fdf639264ab530930a",
+          "command": "登记执行方首轮及 R1 本机定向构建与测试、单项复测、Vitest 和 vue-tsc；台账工作复用原件。",
+          "environment": "DEV-2，Windows、隔离 PostgreSQL 18、实际 Main HTTP 与 hosted worker，回环提供方为 SIMULATED。首轮以实际 Chrome 验证连接器 OA 页面。",
+          "observed_at": "2026-12-13T19:02:21.343983+00:00",
+          "scope": "首轮 .NET 292 项去重通过，8 项 Windows 套接字启动失败均逐项复测通过，Vitest 3/3，Vue 类型检查和实际 OA Chrome 通过。R1 .NET 205 项通过、零跳过，Vitest 3/3、Vue 类型检查通过。两条原业务反例及 R1 列表读门均保留红绿证据。",
+          "result": "PASS",
+          "qualification": "通过结论绑定 R1 准确源提交。首轮独立复核 FAIL 保留；生产 provider 和业务 Owner 采用继续登记为剩余出口。",
+          "initial_execution": {
+            "path": "D:/CP6-test-artifacts/WP12-18/exec-20261213T130705Z/RECEIPT.md",
+            "sha256": "5831d8b5913fa4af8c8da8819265bd14a3e2c70074e992fc9859345ed5599478",
+            "source_sha": "57d9ed47b11a0acd82c534b62e7d5eb9d1893010",
+            "source_tree": "a2975edb181ec73bb2cd544adcf08be1a8f7abee"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP12-18/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP12-18/verify-r1-20261213T190605Z/RECEIPT.md",
+          "sha256": "b9152aa15c939c06a63a4c2d716b8b2ea762d68852c51ee4af6d58e8ff9739b7",
+          "source_sha": "e6f6f6497588079ff0b3c7e68fa81a211faba1e9",
+          "source_tree": "575de6e92de98b18996a15fdf639264ab530930a",
+          "command": "登记 INTEGRATION-1 首轮和 R1 独立复核。R1 重跑真实 Main HTTP 权限对抗、回归和 PostgreSQL 目录守卫，按影响复用首轮工件。",
+          "environment": "INTEGRATION-1，Windows、隔离 PostgreSQL 18、实际 Main HTTP 与 worker，回环提供方为 SIMULATED。",
+          "observed_at": "2026-12-13T19:37:47.643273+00:00",
+          "scope": "首轮 292 项受影响用例通过，但列表披露缺历史权和既有精确目录断言扩张，结论 FAIL。R1 两项均通过复核，218 个独立用例通过，另一次目录生成通过。独立 HTTP 探针对两个派发验证准确原件只在授权时披露，停用目录后回到无原件正文。权限与种子 155/155，Vue 类型和 Vitest 3/3 通过。",
+          "result": "PASS",
+          "review_conclusion": "PASS（经 R1）",
+          "first_review": {
+            "path": "D:/CP6-test-artifacts/WP12-18/verify-20261213T160241Z/RECEIPT.md",
+            "sha256": "80d482bb0c38b15d5a1b3cf4c71f6f072d888a1e4438c208e25f376f9abc6a8a",
+            "source_sha": "57d9ed47b11a0acd82c534b62e7d5eb9d1893010",
+            "source_tree": "a2975edb181ec73bb2cd544adcf08be1a8f7abee",
+            "conclusion": "FAIL",
+            "blockers": 2,
+            "findings": [
+              "派发列表新增原件字段未通过 conn.history。",
+              "既有精确种子用例的目录期望扩张了三个恢复动作。"
+            ]
+          },
+          "qualification": "首轮 FAIL 按原回执保留；R1 独立复核 PASS 用于该候选的卡级验收。"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP12-18/DELIVERY.md",
+        "source_sha": "e6f6f6497588079ff0b3c7e68fa81a211faba1e9",
+        "remote_main_sha": "3acb4cebbf17616e0c2c024c94cc9588c7a194b3",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1428",
+        "remote_main_status": "PENDING_MERGE",
+        "scope": "WP12-18 卡级候选已独立复核。产品候选已登记于 Draft PR #1428，本台账待纳入同一 PR，合入后核实实际远端采用。生产参与者、跨域采样和获批前滚沿 WP14-07、WP14-08、WP14-09 接续。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：按S02-00采用的PostgreSQL布局、可信上下文/当前授权和全部写者共同最终fence、Main Owner事务及原键结果/审计。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP12-18/DELIVERY.md",
+        "started_at": "2026-12-13T13:07:05.162+00:00",
+        "official_started_at": "2026-12-13T13:08:48.994538+00:00",
+        "technical_verified_at": "2026-12-13T19:02:21.343983+00:00",
+        "verified_at": "2026-12-13T19:37:47.643273+00:00",
+        "verification_time_evidence": "技术验证及最终独立复核取各自 R1 回执的末次写入时间。有效时间采用总控按三段 launch 至 run.done 或崩溃核定的工时。",
+        "effective_seconds": 13504.408,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP12-17"
+        ],
+        "prerequisite_evidence": "D:/CP6-test-artifacts/WP12-18/ledger-20261213T194048Z/dependencies.log",
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "docs/development/evidence/WP12-18/DELIVERY.md#pr-与总控复核",
+          "scope": "按总控核定的三段 launch 至 run.done 或整机崩溃计时，分别为 730.838、7473.108、5300.462 秒，累计 13504.408 秒。13:19:16Z 至 13:53:55Z 的中断、独立复核及台账工作不计。L 卡预算 28800 秒，强制拆卡点 43200 秒，未触发拆卡。"
+        }
+      }
     },
     {
       "id": "WP12-19",
@@ -322320,7 +322454,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1299769.021,
+      "effective_seconds": 1313273.429,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -322465,7 +322599,8 @@
         "WP04-08",
         "WP04-13",
         "WP03-23",
-        "WP03-25"
+        "WP03-25",
+        "WP12-18"
       ],
       "closed_targets": [
         "OA-DEF-01",

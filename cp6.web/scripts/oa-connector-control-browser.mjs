@@ -5,6 +5,7 @@ import path from 'node:path'
 
 const env = process.env
 const output = env.CP6_OA_BROWSER_RESULTS
+const browserPort = Number(env.CP6_CONN_BROWSER_PORT ?? 0)
 const expect = assertions.configure({ timeout: 30000 })
 const requests = []
 const steps = []
@@ -14,7 +15,7 @@ let browser, server, root, version
 
 try {
   server = await createServer({ root: process.cwd(), cacheDir: path.join(output, 'vite-cache'), logLevel: 'error',
-    server: { host: '127.0.0.1', port: 0, strictPort: true, fs: { allow: [process.cwd(), await realpath('node_modules')] } } })
+    server: { host: '127.0.0.1', port: browserPort, strictPort: true, fs: { allow: [process.cwd(), await realpath('node_modules')] } } })
   await server.listen()
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   browser = await chromium.launch({ channel: 'chrome', headless: true })

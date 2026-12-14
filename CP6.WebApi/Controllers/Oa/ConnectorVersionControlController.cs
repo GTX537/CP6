@@ -31,6 +31,17 @@ public sealed class ConnectorVersionControlController(ConnectorVersionControlSer
     public Task<IActionResult> Dispatches(Guid id, Guid version, [FromQuery] int page = 1, CancellationToken ct = default) =>
         Run(() => owner.DispatchesAsync(id, version, page, ct));
 
+    [HttpGet("jobs/{id:guid}/context"), HttpGet("connector-invocations/{id:guid}/results")]
+    public Task<IActionResult> RecoveryContext(Guid id, CancellationToken ct) => Run(() => owner.ReadRecoveryAsync(id, ct));
+
+    [HttpPost("jobs/{id:guid}/recoveries"), RequestSizeLimit(65536)]
+    public Task<IActionResult> Recover(Guid id, CancellationToken ct) => Run(async () =>
+    {
+        using var buffer = new MemoryStream();
+        await Request.Body.CopyToAsync(buffer, ct);
+        return await owner.RecoverJobAsync(id, buffer.ToArray(), ct);
+    });
+
     [HttpGet("commands/{commandId}")]
     public Task<IActionResult> Command(string commandId,CancellationToken ct) => Run(()=>owner.CommandAsync(commandId,ct));
 
