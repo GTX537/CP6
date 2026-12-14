@@ -196,6 +196,7 @@ class LinuxProcessTests(unittest.TestCase):
 class LinuxProcessProbeTests(unittest.TestCase):
     SESSION = '/user.slice/user-123.slice/session-1.scope'
     USER_INIT = '/user.slice/user-123.slice/user@123.service/init.scope'
+    APP_SCOPE = '/user.slice/user-123.slice/user@123.service/app.slice/worker.scope'
     WORKTREE = '/home/test/CP6-worktrees/dev-1'
     DISPATCH = '/home/test/CP6-test-artifacts/dispatch/DEV-2'
 
@@ -207,6 +208,12 @@ class LinuxProcessProbeTests(unittest.TestCase):
         self.process.mkdir()
         (self.process / 'status').write_text('Name:\tworker\nUid:\t123\t123\t123\t123\n', encoding='utf-8')
         self.denied = PermissionError(errno.EACCES, '夹具拒绝访问')
+        self.missing = FileNotFoundError(errno.ENOENT, '夹具链接不存在')
+
+    def write_stat(self, state, threads):
+        # comm 可包含空格和右括号，字段 20 的线程数位于中间。
+        fields = [state, *(['0'] * 16), str(threads), *(['0'] * 32)]
+        (self.process / 'stat').write_bytes(f"17 (worker) side) {' '.join(fields)}\n".encode('ascii'))
 
     def scan(self, *, cgroup=SESSION, cwd='', executable='', arguments=b'worker\0', name='worker', disappears=False):
         (self.process / 'cgroup').write_text(f'0::{cgroup}\n', encoding='utf-8')
@@ -262,8 +269,7 @@ class LinuxProcessProbeTests(unittest.TestCase):
         read.assert_called_once_with(self.process / 'cmdline')
 
     def test_unreadable_app_scope_remains_partial(self):
-        cgroup = '/user.slice/user-123.slice/user@123.service/app.slice/worker.scope'
-        self.assertEqual(self.scan(cgroup=cgroup, cwd=self.denied, name='sshd-session'),
+        self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.denied, name='sshd-session'),
                          ({'DEV-1': [], 'DEV-2': []}, [17]))
 
     def test_lookalike_cgroups_remain_partial(self):
@@ -290,9 +296,54 @@ class LinuxProcessProbeTests(unittest.TestCase):
         self.assertTrue(self.process.is_dir())
 
     def test_enoent_is_ignored_after_process_disappears(self):
-        exited = FileNotFoundError(errno.ENOENT, '夹具进程已退出')
-        self.assertEqual(self.scan(cwd=exited, disappears=True), ({'DEV-1': [], 'DEV-2': []}, []))
+        self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.missing, executable=self.missing, disappears=True),
+                         ({'DEV-1': [], 'DEV-2': []}, []))
         self.assertFalse(self.process.exists())
+
+    def test_enoent_for_both_links_is_partial_while_process_exists_in_app_scope(self):
+        self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.missing, executable=self.missing),
+                         ({'DEV-1': [], 'DEV-2': []}, [17]))
+        self.assertTrue(self.process.is_dir())
+
+    def test_enoent_for_one_link_is_partial_when_other_link_misses_seat(self):
+        for cwd, executable in ((self.missing, '/usr/bin/worker'), ('/home/test', self.missing)):
+            with self.subTest(cwd=cwd, executable=executable):
+                self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=cwd, executable=executable),
+                                 ({'DEV-1': [], 'DEV-2': []}, [17]))
+
+    def test_enoent_for_one_link_preserves_match_from_other_link(self):
+        for cwd, executable in ((self.missing, self.WORKTREE + '/worker'), (self.WORKTREE, self.missing)):
+            with self.subTest(cwd=cwd, executable=executable):
+                self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=cwd, executable=executable),
+                                 ({'DEV-1': [{'pid': 17, 'name': 'worker'}], 'DEV-2': []}, []))
+
+    def test_enoent_for_both_links_preserves_absolute_cmdline_match(self):
+        arguments = f'worker\0--output={self.DISPATCH}/result\0'.encode()
+        self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.missing, executable=self.missing,
+                                   arguments=arguments),
+                         ({'DEV-1': [], 'DEV-2': [{'pid': 17, 'name': 'worker'}]}, []))
+
+    def test_single_threaded_zombie_with_missing_links_is_unrelated(self):
+        self.write_stat('Z', 1)
+        self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.missing, executable=self.missing, arguments=b''),
+                         ({'DEV-1': [], 'DEV-2': []}, []))
+
+    def test_zombie_leader_with_other_threads_is_partial(self):
+        self.write_stat('Z', 2)
+        self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.missing, executable=self.missing, arguments=b''),
+                         ({'DEV-1': [], 'DEV-2': []}, [17]))
+
+    def test_missing_links_with_unknown_zombie_thread_count_are_partial(self):
+        for stat in (b'17 (worker) Z 0\n', f"17 (worker) Z {'0 ' * 17}\n".encode('ascii')):
+            with self.subTest(stat=stat):
+                (self.process / 'stat').write_bytes(stat)
+                self.assertEqual(self.scan(cgroup=self.APP_SCOPE, cwd=self.missing, executable=self.missing),
+                                 ({'DEV-1': [], 'DEV-2': []}, [17]))
+
+    def test_login_scope_permission_exception_does_not_cover_missing_links(self):
+        self.write_stat('S', 1)
+        self.assertEqual(self.scan(cwd=self.missing, executable=self.missing),
+                         ({'DEV-1': [], 'DEV-2': []}, [17]))
 
 
 if __name__ == '__main__':
