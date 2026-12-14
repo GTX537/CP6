@@ -73,6 +73,9 @@ const releaseRejectionMessages = {
 }
 const { t } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: { 'zh-CN': { release: releaseRejectionMessages } } })
 const originalKeyProtection = new Set(['OPERATIONS_OUTCOME_UNKNOWN', 'ORIGINAL_OPERATION_INPUT_CONFLICT'])
+const MAX_RELEASE_ERROR_BYTES = 256 * 1024
+const MAX_RELEASE_ERROR_NODES = 10_000
+const MAX_RELEASE_ERROR_DEPTH = 64
 const labels: Record<string, string> = { DRAFT: '待下达', RELEASED: '已下达', SUSPENDED: '已暂停',
   NOT_RELEASED: '下达后方可申请准入', REQUIRES_CURRENT_ADMISSION: '待执行方当前准入', PENDING: '待接收' }
 const context = ref<ReleaseContext>()
@@ -83,7 +86,13 @@ const busy = ref(false)
 const retry = ref(false)
 const recoveryBlocked = ref(false)
 const pending = ref<ReleaseDraft | null>(null)
-type ReleaseError = { response?: { status: number; data?: unknown } }
+type ReleaseErrorResponse = {
+  status: number
+  data?: unknown
+  headers?: Record<string, unknown>
+  request?: { responseType?: string; responseText?: string }
+}
+type ReleaseError = { response?: ReleaseErrorResponse }
 const slot = computed(() => `cp6.work-order-release/${props.intake.workOrderId.toLowerCase()}/${props.intake.snapshotId.toLowerCase()}`)
 const identity = computed(() => ({ rootId: props.intake.workOrderId, snapshotId: props.intake.snapshotId,
   snapshotDigest: props.intake.snapshotDigest }))
@@ -156,16 +165,49 @@ function releaseErrorCode(body: unknown) {
   if (code.length <= 128 && /^[A-Z]/u.test(code) && !/[^A-Z0-9_]/u.test(code)) return code
 }
 
-function hasOriginalKeyProtection(body: unknown) {
-  const values = [body]
-  while (values.length) {
-    const value = values.pop()
-    if (typeof value === 'string' && originalKeyProtection.has(value.trim().toUpperCase())) return true
-    if (value && typeof value === 'object') {
-      for (const child of Object.values(value)) values.push(child)
+function releaseErrorTooLarge({ data, headers, request }: ReleaseErrorResponse) {
+  const length = headers?.['content-length'] ?? headers?.['Content-Length']
+  if ((typeof length === 'string' || typeof length === 'number') && Number(length) > MAX_RELEASE_ERROR_BYTES) return true
+
+  // Axios 的浏览器请求可能仍保留经解压的原文，即使 data 已经解析。
+  let raw: string | undefined
+  if (typeof data === 'string') raw = data
+  else if (request && (!request.responseType || request.responseType === 'text')) raw = request.responseText
+  return typeof raw === 'string' && (raw.length > MAX_RELEASE_ERROR_BYTES
+    || new TextEncoder().encode(raw).byteLength > MAX_RELEASE_ERROR_BYTES)
+}
+
+function mustKeepReleaseOriginal(reply: ReleaseErrorResponse) {
+  if (releaseErrorTooLarge(reply)) return true
+
+  let remainingNodes = MAX_RELEASE_ERROR_NODES
+  // 没有原文时，已访问字段名及字符串长度也是正文大小的下界。
+  let remainingTextUnits = MAX_RELEASE_ERROR_BYTES
+  function visit(value: unknown, depth: number): boolean {
+    remainingNodes--
+    if (typeof value === 'string') {
+      remainingTextUnits -= value.length
+      return remainingTextUnits < 0 || originalKeyProtection.has(value.trim().toUpperCase())
     }
+    if (!value || typeof value !== 'object') return false
+    if (Array.isArray(value)) {
+      if (value.length > remainingNodes || (value.length > 0 && depth === MAX_RELEASE_ERROR_DEPTH)) return true
+      for (let index = 0; index < value.length; index++) {
+        if (remainingNodes === 0 || visit(value[index], depth + 1)) return true
+      }
+      return false
+    }
+
+    const fields = value as Record<string, unknown>
+    for (const field in fields) {
+      if (!Object.hasOwn(fields, field)) continue
+      remainingTextUnits -= field.length
+      if (depth === MAX_RELEASE_ERROR_DEPTH || remainingNodes === 0 || remainingTextUnits < 0
+        || visit(fields[field], depth + 1)) return true
+    }
+    return false
   }
-  return false
+  return visit(reply.data, 0)
 }
 
 async function submit() {
@@ -192,8 +234,7 @@ async function submit() {
   } catch (error) {
     if (!current()) return
     const reply = (error as ReleaseError | null)?.response
-    const body = reply?.data
-    const code = hasOriginalKeyProtection(body) ? undefined : releaseErrorCode(body)
+    const code = reply && !mustKeepReleaseOriginal(reply) ? releaseErrorCode(reply.data) : undefined
     if (reply?.status === 503 && code === 'TECHNICAL_RETRY') {
       retry.value = true
       message.value = '事务已回滚，可以按原请求重试。'
@@ -236,7 +277,7 @@ async function recover() {
       context.value = undefined
     }
     if (!draft.rolledBack || !canRelease.value || reply?.status !== 404
-      || hasOriginalKeyProtection(reply.data)
+      || mustKeepReleaseOriginal(reply)
       || releaseErrorCode(reply.data) !== 'RESOURCE_NOT_FOUND') return
     // 缺失与不可见共用 404。复位还需要当前工单的准确范围确认没有下达绑定。
     const confirmed = await workOrderReleaseApi.context(identity.value.rootId, identity.value.snapshotId)

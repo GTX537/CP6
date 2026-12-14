@@ -238,6 +238,73 @@ describe('工单下达页面恢复', () => {
     }
   })
 
+  describe('下达错误正文扫描上限', () => {
+    const business = 'WORK_ORDER_QUALITY_OBLIGATION_REQUIRED'
+    const protection = 'OPERATIONS_OUTCOME_UNKNOWN'
+    const replyBody = (details: unknown) => ({ code: 409, message: business, details })
+
+    function wide(nodes: number, last: string) {
+      // 根对象、code、message 和 details 数组占四个节点。
+      return replyBody([...Array<null>(nodes - 5).fill(null), last])
+    }
+
+    function deep(depth: number, last: string) {
+      let details: unknown = last
+      for (let current = 1; current < depth; current++) details = [details]
+      return replyBody(details)
+    }
+
+    function withRawBody(bytes: number, last: string) {
+      const prefix = JSON.stringify(replyBody(last)).slice(0, -1) + ',"note":"'
+      const suffix = '"}'
+      const remaining = bytes - new TextEncoder().encode(prefix + suffix).byteLength
+      const responseText = prefix + '界'.repeat(Math.floor(remaining / 3)) + 'a'.repeat(remaining % 3) + suffix
+      return { data: JSON.parse(responseText), request: { responseType: 'text', responseText } }
+    }
+
+    it.each([
+      ['第 10000 个节点命中', () => ({ data: wide(10_000, protection) }), true],
+      ['第 10000 个节点未命中', () => ({ data: wide(10_000, '普通诊断') }), false],
+      ['第 10001 个节点超限', () => ({ data: wide(10_001, '普通诊断') }), true],
+      ['深度 64 命中', () => ({ data: deep(64, protection) }), true],
+      ['深度 64 未命中', () => ({ data: deep(64, '普通诊断') }), false],
+      ['深度 65 超限', () => ({ data: deep(65, '普通诊断') }), true],
+      ['原始 UTF-8 正文 256 KiB 命中', () => withRawBody(256 * 1024, protection), true],
+      ['原始 UTF-8 正文 256 KiB 未命中', () => withRawBody(256 * 1024, '普通诊断'), false],
+      ['原始 UTF-8 正文多一个字节', () => withRawBody(256 * 1024 + 1, '普通诊断'), true],
+      ['只有超过上限的 Content-Length', () => ({
+        data: replyBody('普通诊断'), headers: { 'content-length': String(256 * 1024 + 1) },
+      }), true],
+    ] as const)('%s 时应用安全恢复策略', async (_label, makeResponse, keep) => {
+      const newId = vi.spyOn(crypto, 'randomUUID').mockReturnValue(operationId)
+      const view = await submitUntilRollback()
+      try {
+        api.release.mockRejectedValueOnce({ response: { status: 409, ...makeResponse() } })
+        await action(view, '按原请求重试')!.trigger('click')
+        await flushPromises()
+
+        expect(api.release.mock.calls).toHaveLength(2)
+        expect(api.release.mock.calls[1]?.[0]).toEqual(api.release.mock.calls[0]?.[0])
+        expect(newId).toHaveBeenCalledTimes(1)
+        expect(action(view, '查询原下达结果') !== undefined).toBe(keep)
+        expect(view.find('form').exists()).toBe(!keep)
+        expect(view.get('[role="status"]').text()).toContain(keep ? '待核实' : '缺少已登记的质量义务')
+        expect(action(view, '按原请求重试')).toBeUndefined()
+        expect(action(view, '放弃已回滚的请求')).toBeUndefined()
+        const saved = sessionStorage.getItem(pendingSlot)
+        if (keep) {
+          expect(JSON.parse(saved ?? 'null')).toMatchObject({
+            command: api.release.mock.calls[0]?.[0], rolledBack: false,
+          })
+        } else {
+          expect(saved).toBeNull()
+        }
+      } finally {
+        view.unmount()
+      }
+    })
+  })
+
   it.each([
     [409, 'REL_OUTSIDE_WINDOW', '当前时间超出用途许可窗口'],
     [409, 'DEV_CLAIM_POLICY_INACTIVE', '偏离占用政策当前未生效'],
