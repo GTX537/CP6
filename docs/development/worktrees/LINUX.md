@@ -16,7 +16,9 @@ Linux 路径从运行用户家目录解析。四仓主目录依次为 `~/CP6`、
 | DEV-2 | `~/CP6-worktrees/dev-2` | 55471–55479 | 55471 | 55472 |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` | 55480–55499 | 55480 | 55481 |
 
-方案 A 下，每个 PG 用户服务独占 `~/.local/share/cp6-seats/<席位>/pgdata` 和 `socket`，禁用 TCP 监听。进入沙箱后使用 `PGHOST=/cp6/pg`、该席位的 `PGPORT`、`PGUSER=cp6_seat`、`PGDATABASE=cp6_dev`。宿主授权 peer 登录到可创建数据库的普通角色，集群管理员没有席位连接入口。若需要超级用户权限的验收，须由总控在本卡范围外另行决定。归还席位前，先由总控停止本席位的派发和 PostgreSQL 服务。
+方案 A 下，每个 PG 用户服务独占 `~/.local/share/cp6-seats/<席位>/pgdata` 和 `socket`，禁用 TCP 监听。进入沙箱后使用 `PGHOST=/cp6/pg`、该席位的 `PGPORT`、`PGUSER=cp6_seat`、`PGDATABASE=cp6_dev`。宿主授权 peer 登录到可创建数据库的普通角色，集群管理员没有席位连接入口。若需要超级用户权限的验收，须由总控在本卡范围外另行决定。
+
+两种方案下，归还席位前都须先由总控停止本席位的派发和 PostgreSQL 服务。
 
 ## 过渡运行方式（例外，截止 2026-12-27）
 
