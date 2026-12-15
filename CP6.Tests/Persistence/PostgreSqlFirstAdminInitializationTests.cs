@@ -205,6 +205,9 @@ public sealed class PostgreSqlFirstAdminInitializationTests(CurrentPermissionPos
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var dotnet = FixturePlatform.ExecutablePath(Environment.GetEnvironmentVariable("DOTNET_ROOT")!,
             "dotnet", OperatingSystem.IsWindows());
+        // 预期失败的场景（包括触发器故障注入）保持原来的独立后端。
+        var pool = expectedFailure is null ? new OwnedChildPool(connection) : null;
+        var childConnection = pool?.ConnectionString ?? connection;
         var start = new ProcessStartInfo(dotnet)
         {
             WorkingDirectory = run, UseShellExecute = false, CreateNoWindow = true,
@@ -219,7 +222,7 @@ public sealed class PostgreSqlFirstAdminInitializationTests(CurrentPermissionPos
         foreach (var pair in new Dictionary<string, string>
         {
             ["ASPNETCORE_ENVIRONMENT"] = "Development", ["Database__Provider"] = "PostgreSql",
-            ["ConnectionStrings__DefaultConnection"] = connection, ["ConnectionStrings__Redis"] = "",
+            ["ConnectionStrings__DefaultConnection"] = childConnection, ["ConnectionStrings__Redis"] = "",
             ["Startup__Mode"] = "DatabaseInit", ["Startup__SkipDatabaseInitialization"] = "false",
             ["Startup__SkipHostedServices"] = "true", ["JWT__Secret"] = secret,
             ["JWT__Issuer"] = "first-admin-test", ["JWT__Audience"] = "first-admin-test",
@@ -244,9 +247,10 @@ public sealed class PostgreSqlFirstAdminInitializationTests(CurrentPermissionPos
                 await process.WaitForExitAsync();
             }
             var password = new NpgsqlConnectionStringBuilder(connection).Password!;
-            text = (await stdout + await stderr).Replace(connection, "[owned connection]")
+            text = (await stdout + await stderr).Replace(childConnection, "[owned connection]").Replace(connection, "[owned connection]")
                 .Replace(password, "[owned credential]").Replace(secret, "[owned signing key]");
             await File.WriteAllTextAsync(Path.Combine(run, "database-init.log"), text);
+            if (pool != null) await pool.WaitForDrainAsync();
         }
         Assert.True(expectedFailure is null ? process.ExitCode == 0
             : process.ExitCode != 0 && text.Contains(expectedFailure, StringComparison.Ordinal),

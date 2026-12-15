@@ -123,8 +123,8 @@ public sealed partial class AuthenticationStatePostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Actual_Program_allows_self_enrollment_setup_then_revokes_original_authentication_on_activation()
     {
-        var user = await Seed(); var tenant = new TenantContext { CurrentTenantId = user.TenantId };
-        await using var db = server.Context(tenant); await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        var user = await Seed();
+        await using var host = await api.OpenClientAsync();
         var token = await host.LoginToken(user);
         async Task<HttpResponseMessage> Post(string path, object body)
         {
@@ -146,7 +146,7 @@ public sealed partial class AuthenticationStatePostgreSqlTests
         db.Sys_Users.Add(new Sys_User { UserName = "recovery", Password = "fixture", IsPlatformAdmin = true, Enable = true }); await db.SaveChangesAsync();
         await db.Sys_Users.Where(x => x.Id == actor.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsPlatformAdmin, true)); actor.IsPlatformAdmin = true;
         await db.Sys_Users.IgnoreQueryFilters().Where(x => x.Id == target.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.MustChangePassword, true));
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         async Task<HttpResponseMessage> Switch(string token, bool end)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, "api/platform/impersonation/" + (end ? "end" : "start"));

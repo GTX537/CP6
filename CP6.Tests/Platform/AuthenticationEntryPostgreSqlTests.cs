@@ -10,7 +10,8 @@ using System.Text.Json;
 namespace CP6.Tests.Platform;
 
 [Collection("TenantManagementPostgres")]
-public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresFixture server)
+public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresFixture server,
+    AuthenticationApiClassFixture api) : IClassFixture<AuthenticationApiClassFixture>
 {
     private const string Password = "Original1!Password";
 
@@ -22,7 +23,7 @@ public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresF
     public async Task Actual_Web_pending_cannot_replace_original_primary_evidence_with_new_state(string change)
     {
         var user = await Seed(); var tenant = new TenantContext { CurrentTenantId = user.TenantId };
-        await using var db = server.Context(tenant); await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var db = server.Context(tenant); await using var host = await api.OpenClientAsync();
         using var login = await host.Send(Post("api/auth/login", new { user.UserName, Password, TenantCode = "entry_" + user.TenantId.ToString("N") }));
         Assert.Equal(HttpStatusCode.OK, login.StatusCode); var cookies = Cookies(login); Assert.True(cookies.ContainsKey("cp6_2fa"));
         using var setup = await host.Send(Post("api/auth/2fa/setup", new { }, cookies)); Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
@@ -44,8 +45,8 @@ public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresF
     [CurrentPermissionPostgresFact]
     public async Task Actual_native_challenge_is_bound_to_original_client_device()
     {
-        var user = await Seed(enabledFactor: true); var tenant = new TenantContext { CurrentTenantId = user.TenantId };
-        await using var db = server.Context(tenant); await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        var user = await Seed(enabledFactor: true);
+        await using var host = await api.OpenClientAsync();
         var client = new ClientContextDto { ClientKind = "Windows", DeviceId = "original-device", AppVersion = "1.0.0" };
         using var login = await host.Send(Post("api/client-auth/login", new NativeLoginRequest { UserName = user.UserName, Password = Password, TenantCode = "entry_" + user.TenantId.ToString("N"), Client = client }));
         Assert.Equal(HttpStatusCode.OK, login.StatusCode); var pending = (await login.Content.ReadFromJsonAsync<NativeAuthResult>())!;
@@ -59,7 +60,7 @@ public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresF
     public async Task Actual_Web_enrollment_commits_one_session_and_original_proof_transition()
     {
         var user = await Seed(); await using var db = server.Context(new TenantContext { CurrentTenantId = user.TenantId });
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         using var login = await host.Send(Post("api/auth/login", new { user.UserName, Password, TenantCode = "entry_" + user.TenantId.ToString("N") }));
         Assert.Equal(HttpStatusCode.OK, login.StatusCode); var pending = Cookies(login);
         using var setup = await host.Send(Post("api/auth/2fa/setup", new { }, pending)); Assert.Equal(HttpStatusCode.OK, setup.StatusCode);
@@ -94,7 +95,7 @@ public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresF
     public async Task Actual_native_wrong_factor_keeps_failure_and_valid_retry_cannot_cross_devices()
     {
         var user = await Seed(true); await using var db = server.Context(new TenantContext { CurrentTenantId = user.TenantId });
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         var client = new ClientContextDto { ClientKind = "Windows", DeviceId = "factor-device", AppVersion = "1.0.0" };
         using var login = await host.Send(Post("api/client-auth/login", new { user.UserName, Password, TenantCode = "entry_" + user.TenantId.ToString("N"), client }));
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
@@ -137,7 +138,7 @@ public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresF
     public async Task Successful_totp_counter_cannot_authenticate_a_second_challenge_but_next_counter_can()
     {
         var user = await Seed(true); await using var db = server.Context(new TenantContext { CurrentTenantId = user.TenantId });
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         var client = new ClientContextDto { ClientKind = "Windows", DeviceId = "counter-device", AppVersion = "1.0" };
         async Task<string> Challenge()
         {
@@ -161,7 +162,7 @@ public sealed class AuthenticationEntryPostgreSqlTests(TenantManagementPostgresF
         var user = await Seed(); await using var db = server.Context(new TenantContext { CurrentTenantId = user.TenantId });
         await db.Sys_Tenants.Where(x => x.Id == user.TenantId).ExecuteUpdateAsync(s => s.SetProperty(x => x.TwoFactorMode, 0));
         await db.Sys_Users.Where(x => x.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.MustChangePassword, true));
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         var client = new ClientContextDto { ClientKind = "Windows", DeviceId = "restricted-device", AppVersion = "1.0" };
         using var response = await host.Send(Post("api/client-auth/login", new { client, user.UserName, Password, TenantCode = "entry_" + user.TenantId.ToString("N") }));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
