@@ -29,7 +29,7 @@ Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及
 
 ## 活动主机与跨主机配额
 
-四仓跨主机合计最多 3 个开发席位和 1 个集成席位。`DUAL_LANE_SERIAL` 下 Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每席一次一卡。CRM 无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
+四仓跨主机合计最多 3 个开发席位和 1 个集成席位。`DUAL_LANE_SERIAL` 下 Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
 
 schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-3 只在 Linux 登记。旧登记整项缺失时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 

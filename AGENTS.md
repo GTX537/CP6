@@ -6,7 +6,7 @@
 
 - 只读先核对 `origin` 和远端目标。Main、CRM、Platform 用 `main`，Handoff 以[登记目标](docs/development/worktrees/registry.json)为准。用 `git show`、`git diff` 读已核实的远端提交，保留主目录和他人文件。
 - Claude 总控仅通过 Codex CLI 派发，Codex 只在这些会话中执行，桌面端不执行同一卡。开工写明卡号、[任务定义](docs/development/task-definitions.json)的 `scope`、`acceptance` 和原 AC 剩余出口。直接前置及其拆分余卡全部 DONE 才开工。
-- [唯一台账](docs/development/roadmap.json)的 `dispatch_policy.card_execution_policy.mode` 为 `DUAL_LANE_SERIAL`。Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每席一次一卡。CRM 无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。调度见[双线决定](docs/development/decisions/DECISION-20261126-two-lanes.md)和[席位决定](docs/development/decisions/DECISION-20261215-dev3.md)，PR 权限见下文。[旧多对话流程](docs/development/09-parallel-development.md)须用户重新授权。
+- [唯一台账](docs/development/roadmap.json)的 `dispatch_policy.card_execution_policy.mode` 为 `DUAL_LANE_SERIAL`。Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。调度见[双线决定](docs/development/decisions/DECISION-20261126-two-lanes.md)和[席位决定](docs/development/decisions/DECISION-20261215-dev3.md)，PR 权限见下文。[旧多对话流程](docs/development/09-parallel-development.md)须用户重新授权。
 - 四仓跨主机合计最多 3 个开发席位和 1 个集成席位，含文档、总控及 Handoff。满额排队，超额事先说明必要性、期限与回收条件并获用户批准。只开登记的 Local 项目，关闭自动建树。写入前由宿主总控按[工作区政策](docs/development/worktrees/POLICY.md)和[登记说明](docs/development/worktrees/REGISTRY.md)执行 `status`、`start`，续接 `resume`，跨仓先 `bind`。Windows 用 `tools/worktrees/manage.ps1`，Linux 实机须独立授权与验收，经批准的宿主用 `tools/worktrees/manage.sh`。
 
 ## 从变更到采用
