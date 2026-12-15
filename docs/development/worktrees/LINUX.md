@@ -31,6 +31,24 @@ Linux 登记中的 `@home/` 路径从运行用户家目录解析。四仓主目�
 
 到期前由用户以 root 安装 `/opt/cp6-seat/`，并复核 Unix socket 出口代理只放行已批准的模型服务域名。可信安装、代理复核和方案 A 实机验收均通过后，启用 A 并撤销 B 过渡例外。B 过渡期间，按用户 2026-12-14 指示，`cp6dev` 迁移账号的 `~/.codex/config.toml`（权限 600）全局设置 `approval_policy = "never"` 和 `sandbox_mode = "danger-full-access"`，与本机 Windows 席位一致，使非交互的 `codex exec` 不因审批请求中断。该文件对迁移账号下所有 Codex 会话生效，包括交互式会话。撤销 B 例外时须一并删除该文件或改为方案 A 的取值，并纳入方案 A 实机验收核对。超过 2026-12-27 的运行须采用已验收的方案 A。
 
+### cp6dev 上的 HTTP 超时复跑
+
+先看 TRX 的异常和调用栈。若首次登录在 `api/auth/login` 达到 `HttpClient.Timeout`，在本席停止编译后用 `--jobs 1` 和 `--http-timeout-seconds 60` 串行复跑。下面的例子仅用于过渡期已独占 55471–55479 的 DEV-2，其他席位须换成自己的区间。输出目录要短，给临时库的 Unix socket 留出空间。
+
+```bash
+root=$(mktemp -d /tmp/cp6.XXXXXX) &&
+python3 eng/development/run-cp6-tests.py --output "$root/r" \
+  --pg-bin /usr/lib/postgresql/18/bin --ports 55471-55479 --jobs 1 \
+  --http-timeout-seconds 60 \
+  --filter 'FullyQualifiedName=CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.EngineeringProduct_actual_HTTP_creation_replay_and_current_revocation'
+```
+
+仅 Linux 提供此选项，取值为 1 至 86400 的整数秒。显式指定时覆盖本次运行的 `CP6_TEST_HTTP_TIMEOUT_SECONDS`，并在 `summary.json` 记录 `http_timeout_seconds`。省略时沿用环境变量或各宿主默认值。调用方显式指定的时限仍然优先。
+
+分别核对 `--timeout-seconds`（单条工具命令）、`CP6_TEST_PROCESS_TIMEOUT_SECONDS`（DatabaseInit 每次启动，默认 180 秒）和 `CP6_TEST_DATABASE_WAIT_SECONDS`（等待数据库条件，默认 8 秒）。调高 HTTP 时限不会改变这三项。锁等待必须实际观察到目标查询，子进程必须达到用例要求的退出结果。保留原始失败和复跑 TRX，按相同用例比较。
+
+DEVOPS-LINUX-04 在 cp6dev 上用 `b2986d84` 的 Release 测试副本、PostgreSQL 18.7 和临时计时日志串行对照。上例与 `OperationLog_query_first_completes_before_the_current_permission_revocation` 在默认 30 秒下均登录超时，60 和 90 秒下均通过。60 秒组中，12 个宿主首次观测到的登录耗时中位数为 32.19 秒，同期每次登录的 11 次建连合计中位数为 1.04 秒。90 秒没有消除独立的 [8 秒围栏等待](../../../CP6.Tests/Erp/StockTenantPausePostgreSqlTests.cs#L229)。这组数据只支持定向复跑，不能据此提高全局默认时限或弱化数据库认证。
+
 ## 方案 A 的可信安装和用户服务
 
 方案 A 启用前由用户以 root 从已核实提交安装 `/opt/cp6-seat/`。安装 `linux_seat.py`、`linux_runtime.py`、`registry_config.py`、`process_scan.py` 以及登记 `registry.json`。已审查的 Codex 原生二进制固定在 `bin/codex`。入口验证文件及父目录归 root，且组和其他用户无写权限。宿主提供已有的 Python 3.10+、bwrap、cgroup v2、systemd 用户管理器和登记指定的 PostgreSQL 18。独立命名空间预检失败时服务停止。
