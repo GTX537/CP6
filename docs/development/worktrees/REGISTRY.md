@@ -8,11 +8,12 @@
 | CRM主目录 | `D:/CP6.CRM` | COORD |
 | Platform主目录 | `D:/CP6/CP6.Platform` | COORD |
 | Handoff主目录 | `D:/CP6.AI-Handoff` | COORD |
-| DEV-1，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018` | COORD |
 | DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，实时绑定以 `status` 为准 | COORD |
-| INTEGRATION-1，集成验证 | `D:/CP6-worktrees/s02-00-20261012` | COORD |
+| DEV-4，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018`，端口 55950–55999，PG 55950，代理 55951 | COORD |
 
-登记 schema 3 按平台选择路径。Windows 的 `@windows/` 以登记文件所在卷为根，`@home/` 以当前用户家目录为根。Windows 操作方式和既有 schema 2 状态记录继续有效。
+上表列出 Windows 登记路径。是否可派工取决于活动主机映射，保留路径不授予派工权。登记 schema 3 按平台选择路径。Windows 的 `@windows/` 以登记文件所在卷为根，`@home/` 以当前用户家目录为根。Windows 操作方式和既有 schema 2 状态记录继续有效。
+
+Windows 原 INTEGRATION-1 目录 `@windows/CP6-worktrees/s02-00-20261012` 由 COORD 保留为 D6 复核席候选。在 `platforms.windows.retained_worktrees` 登记为 `retained`，不列入席位，不派工、不计入配额。仅当实际仓库为 CP6 且路径相符时，`status` 的 `actual_layout` 才按保留目录列出，仍盘点磁盘占用。
 
 | Linux 用途 | 路径 |
 | --- | --- |
@@ -29,24 +30,29 @@ Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及
 
 ## 活动主机与跨主机配额
 
-四仓跨主机合计最多 3 个开发席位和 1 个集成席位。`DUAL_LANE_SERIAL` 下 Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
+四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)
 
-schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-3 只在 Linux 登记。旧登记整项缺失时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
+`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
 
-`status` 在每个席位的 `active_platform` 列显示登记值。`start`、`resume` 和 `bind` 在非活动主机上返回 `ACTIVE_PLATFORM`。若本机仍有该席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
+schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，本次沿用 `linux` 映射，迁回 Windows 单独办理。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
-采用 DEV-3 的登记时，由总控建立并核对对应 Git 工作树，再用新版工具领取任务。旧状态文件中的任务与跨仓绑定继续有效，`status` 会显示新席位，实体工作树缺失时会报告布局错误。
+`start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr` 和 `finish` 从已有任务取得编号。五个入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
+
+`status` 在每个席位的 `active_platform` 列显示登记值。若本机仍有非活动席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
+
+DEV-4 直接复用原 Windows DEV-1 的 CP6 工作树，不新建、不移动，同一路径不得登记给两个席位。宿主总控先核对原任务已释放、仓库和路径相符、无未完成的跨仓替换。新版工具按 `previous_slot` 识别旧 DEV-1 和 INTEGRATION-1，发现不符时以 `SLOT_STATE` 停止，先核对并处理原占用。只读 `status` 不改写状态，下一次正常持锁写入才更新席位清单，保留历史任务和 DEV-2 的原绑定。实体席位工作树缺失时会报告布局错误。
 
 每次迁移一个席位。总控按[统一政策](POLICY.md)完成旧主机的任务收尾，停止该席位的派发与 PostgreSQL 服务，核对两端占用，再提交只改 `active_platforms` 中该席位值的小 PR。合并后先让两台主机的可信工具和登记同步到采用提交，核对两侧 `status`，再在新主机领取席位。
 
 ## 开工、状态、收尾
 
 ```powershell
+# 以下按活动主机选用。DEV-2 迁回后才在本机绑定，集成验证在服务器用 manage.sh 执行。
 # 每次开工先看实时占用、Git目录、改动和进程
 & D:/CP6/tools/worktrees/manage.ps1 status
 & D:/CP6/tools/worktrees/manage.ps1 status --capacity
 # 从所属仓最新远端main领取空闲席位，建立唯一任务分支
-& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-1 --task BUG-999 --owner COORD --target main
+& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-4 --task BUG-999 --owner COORD --target main
 # 实施/修复持续使用返回的workspace和分支，PR按原项目流程审查合并
 & D:/CP6/tools/worktrees/manage.ps1 record-pr --repository CP6 --task BUG-999 --owner COORD --pr <PR编号>
 # 下列尖括号必须换成实际值；HEAD是最终源提交，不是合并后的main SHA
@@ -56,14 +62,18 @@ schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动
 & D:/CP6/tools/worktrees/manage.ps1 resume --repository CP6 --task BUG-999 --owner COORD --head <已核实任务SHA> --reason '原阻塞已解除'
 # 空闲席位跨仓替换；先remove后add，不占额外目录
 & D:/CP6/tools/worktrees/manage.ps1 bind --slot DEV-2 --repository CP6.CRM --owner COORD
-# 集成验证使用已保存的候选SHA，保持detached，不为验证另建功能分支
-& D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot INTEGRATION-1 --task BUG-999-CHECK --owner COORD --source <远端已保存源SHA> --depends-on CP6:BUG-999
-& D:/CP6/tools/worktrees/manage.ps1 finish --repository CP6 --task BUG-999-CHECK --owner COORD --head <同一源SHA> --outcome verified --validation '实际相关验证结果' --review '本任务检查结论' --report <原任务报告链接> --dependencies-reviewed
+```
+
+服务器集成验证在 Bash 中使用已保存到 `origin` 的候选 SHA，保持 detached，不为验证另建功能分支。
+
+```bash
+~/CP6/tools/worktrees/manage.sh start --repository CP6 --slot INTEGRATION-1 --task BUG-999-CHECK --owner COORD --source <远端已保存源SHA> --depends-on CP6:BUG-999
+~/CP6/tools/worktrees/manage.sh finish --repository CP6 --task BUG-999-CHECK --owner COORD --head <同一源SHA> --outcome verified --validation '实际相关验证结果' --review '本任务检查结论' --report <原任务报告链接> --dependencies-reviewed
 ```
 
 入口选用现有Python≥3.10（本机离线uv管理的3.13），不联网安装或建虚拟环境。Git和gh需已可用/认证。start可带`--baseline <完整SHA>`核实预期基线，`--depends-on CP6:任务编号`登记依赖；省略target使用所属仓配置，Handoff实际为`codex/t02c-entry-handoff-20260921`，没有main。
 
-finish成功返回分支处置、目录状态和席位释放；失败保留占用。合并收尾按准确旧SHA定向删除本任务远端/本地分支，远端发生新提交则拒绝。若本机Git推送需代理，可用进程环境变量`CP6_GIT_PUSH_PROXY`，不把代理/凭据提交仓库。中断finish核对记录可重试；中断bind须总控核对remove/add阶段，不自动重放删除。有价值依赖缓存阻止bind删除，先安排保留策略。没有强删或超额绕过开关。
+finish成功返回分支处置、目录状态和席位释放；失败保留占用。合并收尾按准确旧SHA定向删除本任务远端/本地分支，远端发生新提交则拒绝。本机不配置 GitHub 写令牌。副总控按政策核实并处置 GitHub 远端分支后，本机再核对远端和收尾。中断finish核对记录可重试；中断bind须总控核对remove/add阶段，不自动重放删除。有价值依赖缓存阻止bind删除，先安排保留策略。没有强删或超额绕过开关。
 
 每台主机的实时记录位于本机 CP6 Git 公共目录下的 `cp6-workspaces/state.json`。Windows 登记位置为 `D:/CP6/.git/cp6-workspaces/state.json`。OS 锁及原子替换保护本机四仓共同领取，禁止清空或复制来抢占。`--registry` 仅供候选验证或经审查的策略变更，状态仍由配置中的 CP6 主目录确定。验证候选工具时使用隔离的临时状态。任务记录含 PR、保存证明、原因和下一步。PR 在创建前为 null，由 `record-pr` 登记，`finish` 再次核实。
 

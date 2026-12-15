@@ -14,6 +14,34 @@ import manage_roadmap as roadmap
 ROOT = Path(__file__).resolve().parents[3]
 
 
+class PartialTargetTests(unittest.TestCase):
+    def test_partial_requires_all_owners_and_nested_remainders_and_excludes_done(self):
+        targets = {"OPEN": ["A", "B"], "CLOSED": ["B"], "EMPTY": [], "MISSING": ["X"],
+                   "MIXED": ["B", "C"], "SECOND": ["B"]}
+        data = {
+            "targets": [{"id": tid, "delivery_state": "DONE" if tid == "CLOSED" else "PLANNED",
+                         "assessment": "PENDING", "original_acceptance_inventory": {"state": "COMPLETE"}}
+                        for tid in targets],
+            "target_task_coverage": [{"target_id": tid, "implementation_task_ids": owners}
+                                     for tid, owners in targets.items()],
+            "implementation_tasks": [{"id": tid, "state": "DONE" if tid in ("A", "B", "A1") else "READY"}
+                                     for tid in ("A", "B", "A1", "C", "A2")],
+            "work_packages": [], "revision_acceptances": [],
+        }
+        definitions = {"tasks": [{"id": "A", "split_children": ["A1"]},
+                                 {"id": "A1", "split_children": ["A2"]}, {"id": "A2"}]}
+        before = copy.deepcopy(data)
+        metrics = roadmap.metrics(data, definitions)
+        self.assertEqual(metrics["targets_partial"], {"label": "部分完成", "count": 1, "target_ids": ["SECOND"]})
+        self.assertEqual(metrics["targets_delivered"], 1)
+        self.assertEqual(data, before)
+        data["implementation_tasks"][-1]["state"] = "DONE"
+        metrics = roadmap.metrics(data, definitions)
+        self.assertEqual(metrics["targets_partial"]["target_ids"], ["OPEN", "SECOND"])
+        self.assertEqual(metrics["targets_partial"]["count"], 2)
+        self.assertEqual(metrics["targets_delivered"], 1)
+
+
 class ProgressIntegrityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -157,7 +185,8 @@ class ProgressIntegrityTests(unittest.TestCase):
         self.assertEqual(metrics["runtime_states"], {"NOT_RUN": 247})
 
     def test_render_has_distinct_business_and_static_counts(self):
-        views = roadmap.render(self.data)
+        views = roadmap.render(self.data, {"tasks": []})
+        self.assertIn("| 部分完成（不计入 DONE） | 0/125 |", views["03-progress.md"])
         self.assertIn("0/247", views["03-progress.md"])
         self.assertIn("41 条，不计业务运行进度", views["03-progress.md"])
 
@@ -166,9 +195,10 @@ class ProgressIntegrityTests(unittest.TestCase):
         view = roadmap.render(self.data)["07-detailed-tasks.md"]
         self.assertIn(
             "Main／CRM 双线并行，每线一次一卡。"
-            "CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。"
-            "并行各卡的互斥资源（`exclusive_resources`）不得重叠。", view)
-        self.assertIn("[席位决定](decisions/DECISION-20261215-dev3.md)", view)
+            "仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。"
+            "借位后 Main 最多 4 卡并行（等于开发席位数）。"
+            "一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。", view)
+        self.assertIn("[两机席位决定](decisions/DECISION-20261216-two-host.md)", view)
 
     def test_render_single_chat_serial_preserves_existing_instructions(self):
         self.data["dispatch_policy"]["card_execution_policy"]["mode"] = "SINGLE_CHAT_SERIAL"
@@ -627,21 +657,31 @@ class TaskDefinitionTests(unittest.TestCase):
                 self.reject("mutable ledger field in definition")
                 self.definition.pop(field)
 
-    def invoke_main(self, *, write=False):
+    def invoke_main(self, *, write=False, report_args=()):
         # Full source/target auditing is covered above. Keep this fixture focused
         # on the real definition validator, renderer and CLI filesystem behavior.
         self.data["revision_acceptances"] = []
-        self.data["targets"] = [{"assessment": "PENDING", "delivery_state": "PLANNED",
+        self.data["targets"] = [{"id": "T-A", "assessment": "PENDING", "delivery_state": "PLANNED",
                                   "original_acceptance_inventory": {"state": "NOT_INVENTORIED"}}]
         ledger = self.root / "docs/development/roadmap.json"
         ledger.write_text(json.dumps(self.data), encoding="utf-8")
-        args = ["manage_roadmap.py", "--root", str(self.root)] + (["--write"] if write else [])
+        args = ["manage_roadmap.py", "--root", str(self.root), *report_args] + (["--write"] if write else [])
         output = io.StringIO()
         with mock.patch("sys.argv", args), contextlib.redirect_stdout(output), \
              mock.patch.object(roadmap, "validate", side_effect=lambda data, root, **kwargs: roadmap.validate_tasks(data, root, self.targets)), \
              mock.patch.object(roadmap, "render", return_value={}):
             result = roadmap.main()
         return result, json.loads(output.getvalue())
+
+    def test_cli_report_with_and_without_path_shows_partial_count(self):
+        result, report = self.invoke_main(write=True, report_args=["--report"])
+        self.assertFalse(result, report)
+        self.assertEqual(report["metrics"]["targets_partial"], {"label": "部分完成", "count": 0, "target_ids": []})
+        path = self.root / "report.json"
+        result, saved = self.invoke_main(report_args=["--report", str(path)])
+        self.assertFalse(result, saved)
+        self.assertEqual(report, saved)
+        self.assertEqual(report, roadmap.read_json(path))
 
     def test_cli_write_bootstraps_cards_and_check_detects_manual_drift(self):
         (self.root / self.data["implementation_tasks"][1]["plan_path"]).unlink()

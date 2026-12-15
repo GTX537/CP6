@@ -38,7 +38,16 @@ class RegistryTests(unittest.TestCase):
                                               windows_root=PureWindowsPath('D:/'))
         linux = manage.registry_config.load(path, platform='linux', home=PurePosixPath('/home/test'))
         self.assertEqual(windows['primary_checkouts'][0]['path'], 'D:/CP6')
-        self.assertEqual(windows['slots'][0]['path'], 'D:/CP6-worktrees/wave17-dispatch-20261018')
+        self.assertEqual({s['id']: s['path'] for s in windows['slots']}, {
+            'DEV-4': 'D:/CP6-worktrees/wave17-dispatch-20261018',
+            'DEV-2': 'D:/CP6-worktrees/dev-2',
+        })
+        self.assertEqual(len(windows['retained_worktrees']), 1)
+        retained = windows['retained_worktrees'][0]
+        self.assertEqual(retained['path'], 'D:/CP6-worktrees/s02-00-20261012')
+        self.assertEqual((retained['status'], retained['repository']), ('retained', 'CP6'))
+        self.assertNotIn('id', retained)
+        self.assertNotIn('retained_worktrees', linux)
         self.assertEqual(linux['primary_checkouts'][0]['path'], '/home/test/CP6')
         self.assertEqual(linux['slots'][0]['path'], '/home/test/CP6-worktrees/dev-1')
         self.assertNotIn('standby', json.dumps(windows).lower())
@@ -50,7 +59,7 @@ class RegistryTests(unittest.TestCase):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         expected = json.loads(path.read_text(encoding='utf-8')).get('active_platforms')
         self.assertIsInstance(expected, dict)
-        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'DEV-3', 'INTEGRATION-1'})
+        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'DEV-3', 'DEV-4', 'INTEGRATION-1'})
         for platform in ('windows', 'linux'):
             with self.subTest(platform=platform):
                 policy = manage.registry_config.load(path, platform=platform)
@@ -71,12 +80,79 @@ class RegistryTests(unittest.TestCase):
         windows = manage.registry_config.load(path, platform='windows')
         self.assertNotIn('DEV-3', {seat['id'] for seat in windows['slots']})
 
+    def test_dev4_is_a_windows_only_development_seat(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        windows = manage.registry_config.load(path, platform='windows', windows_root=PureWindowsPath('D:/'))
+        self.assertEqual(windows['limits']['development_worktrees'], 4)
+        self.assertEqual(windows['limits']['integration_worktrees'], 1)
+        self.assertEqual(windows['active_platforms']['DEV-4'], 'windows')
+        fourth = manage.registry_config.registered_seat(windows, 'DEV-4')
+        self.assertEqual((fourth['kind'], fourth['repository']), ('development', 'CP6'))
+        self.assertEqual(fourth['path'], 'D:/CP6-worktrees/wave17-dispatch-20261018')
+        self.assertEqual(fourth['port_range'], [55950, 55999])
+        self.assertEqual((fourth['pg_port'], fourth['proxy_port']), (55950, 55951))
+        linux = manage.registry_config.load(path, platform='linux')
+        self.assertNotIn('DEV-4', {seat['id'] for seat in linux['slots']})
+
+    def test_legacy_registry_cannot_admit_dev4_without_platform_and_port_checks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            fixture.write_text(json.dumps(dict(schema_version=2, slots=[dict(id='DEV-4')])), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
+                manage.registry_config.load(fixture, platform='windows')
+
+    def test_windows_rejects_incomplete_overlapping_or_default_postgres_ports(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        source = path.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for first, last, message in ((55949, 55950, '区间重叠'), (5431, 5433, '5432'), (0, 0, '区间无效')):
+                with self.subTest(first=first):
+                    registry = json.loads(source)
+                    slots = {s['id']: s for s in registry['platforms']['windows']['slots']}
+                    if first:
+                        slots['DEV-2'].update(port_range=[first, last], pg_port=first, proxy_port=last)
+                    else:
+                        slots['DEV-4'].pop('port_range')
+                    fixture.write_text(json.dumps(registry), encoding='utf-8')
+                    for platform in ('windows', 'linux'):
+                        with self.assertRaisesRegex(ValueError, message):
+                            manage.registry_config.load(fixture, platform=platform)
+
+    def test_windows_rejects_three_active_development_seats_within_global_quota(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        registry = json.loads(path.read_text(encoding='utf-8'))
+        registry['platforms']['windows']['slots'].append(
+            dict(id='DEV-1', kind='development', path='@windows/CP6-worktrees/another'))
+        registry['active_platforms'].update({'DEV-1': 'windows', 'DEV-2': 'windows'})
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            fixture.write_text(json.dumps(registry), encoding='utf-8')
+            for platform in ('windows', 'linux'):
+                with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, '^QUOTA: Windows'):
+                    manage.registry_config.load(fixture, platform=platform)
+
+    def test_windows_rejects_shared_paths_including_retained_and_replacement_paths(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        source = path.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for field, destination in (('path', 'WAVE17-dispatch-20261018'),
+                                       ('replacement_path', 'S02-00-20261012')):
+                registry = json.loads(source)
+                slots = {s['id']: s for s in registry['platforms']['windows']['slots']}
+                slots['DEV-2'][field] = f'@windows/CP6-worktrees/{destination}'
+                fixture.write_text(json.dumps(registry), encoding='utf-8')
+                for platform in ('windows', 'linux'):
+                    with self.subTest(field=field, platform=platform), self.assertRaisesRegex(ValueError, '路径重复'):
+                        manage.registry_config.load(fixture, platform=platform)
+
     def test_schema3_rejects_cross_host_excess_and_overlapping_linux_ports(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         source = path.read_text(encoding='utf-8')
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
-            for slot_id, kind in (('DEV-4', 'development'), ('INTEGRATION-2', 'integration')):
+            for slot_id, kind in (('DEV-5', 'development'), ('INTEGRATION-2', 'integration')):
                 with self.subTest(slot=slot_id):
                     registry = json.loads(source)
                     registry['active_platforms'][slot_id] = 'windows'
@@ -97,8 +173,8 @@ class RegistryTests(unittest.TestCase):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         registry = json.loads(path.read_text(encoding='utf-8'))
         for layout in registry['platforms'].values():
-            layout['slots'][0]['id'] = 'DEV-4'
-        registry['active_platforms']['DEV-4'] = registry['active_platforms'].pop('DEV-1')
+            next(s for s in layout['slots'] if s['id'] == 'DEV-2')['id'] = 'DEV-5'
+        registry['active_platforms']['DEV-5'] = registry['active_platforms'].pop('DEV-2')
         legacy = dict(schema_version=2, slots=registry['platforms']['windows']['slots'])
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
@@ -112,7 +188,8 @@ class RegistryTests(unittest.TestCase):
     def test_schema3_rejects_incomplete_unknown_or_noncanonical_active_platforms(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         registry = json.loads(path.read_text(encoding='utf-8'))
-        valid = {'DEV-1': 'linux', 'DEV-2': 'windows', 'DEV-3': 'linux', 'INTEGRATION-1': 'windows'}
+        valid = {'DEV-1': 'linux', 'DEV-2': 'windows', 'DEV-3': 'linux', 'DEV-4': 'windows',
+                 'INTEGRATION-1': 'linux'}
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
             fixture.write_text(json.dumps(dict(registry, active_platforms=valid)), encoding='utf-8')
@@ -121,7 +198,10 @@ class RegistryTests(unittest.TestCase):
             for label, active_platforms in (
                 ('缺席位', {'DEV-1': 'linux'}),
                 ('未知席位', dict(valid, UNKNOWN='linux')),
+                ('原开发席不再登记 Windows 路径', {**valid, 'DEV-1': 'windows'}),
+                ('保留目录不能启用复核席', {**valid, 'INTEGRATION-1': 'windows'}),
                 ('仅 Linux 登记的席位转为 Windows', {**valid, 'DEV-3': 'windows'}),
+                ('仅 Windows 登记的席位转为 Linux', {**valid, 'DEV-4': 'linux'}),
                 ('非法值', {**valid, 'DEV-1': 'darwin'}),
                 ('大小写变体', {**valid, 'DEV-1': 'Linux'}),
                 ('空值', {**valid, 'DEV-1': None}),
@@ -305,6 +385,7 @@ class LinuxProcessProbeTests(unittest.TestCase):
     SESSION = '/user.slice/user-123.slice/session-1.scope'
     USER_INIT = '/user.slice/user-123.slice/user@123.service/init.scope'
     APP_SCOPE = '/user.slice/user-123.slice/user@123.service/app.slice/worker.scope'
+    SSH_AGENT = '/user.slice/user-123.slice/user@123.service/app.slice/ssh-agent.service'
     WORKTREE = '/home/test/CP6-worktrees/dev-1'
     DISPATCH = '/home/test/CP6-test-artifacts/dispatch/DEV-2'
 
@@ -340,6 +421,64 @@ class LinuxProcessProbeTests(unittest.TestCase):
         with patch.object(scanner.os, 'readlink', side_effect=readlink):
             return scanner.linux_matches({'DEV-1': self.WORKTREE, 'DEV-2': self.DISPATCH},
                                          self.proc_root, uid=123, excluded=set())
+
+    def assert_partial(self, result):
+        self.assertEqual(result, ({'DEV-1': [], 'DEV-2': []}, [17]))
+        backend = manage.GitBackend(dict(primary_checkouts=[], slots=[dict(id='DEV-1', path=self.WORKTREE)]))
+        with patch.object(manage.sys, 'platform', 'linux'), \
+                patch.object(inventory.process_scan, 'linux_matches', return_value=result), \
+                self.assertRaisesRegex(manage.Refusal, r'^PROCESS_SCAN_PARTIAL: .*\[17\]'):
+            backend.workspace_processes(self.WORKTREE)
+
+    def test_exact_ssh_agent_cgroup_skips_permission_denied_without_cmdline(self):
+        for cwd, exe in ((self.denied, self.denied), (self.denied, '/usr/bin/worker'), ('/', self.denied)):
+            with self.subTest(cwd=cwd, exe=exe), patch.object(inventory.process_scan, 'read_cmdline') as read:
+                result = self.scan(cgroup=self.SSH_AGENT, cwd=cwd, executable=exe, name='worker')
+                self.assertEqual(result, ({'DEV-1': [], 'DEV-2': []}, []))
+                read.assert_not_called()
+
+    def test_ssh_agent_lookalikes_and_other_user_cgroups_remain_partial(self):
+        for cgroup in (
+            self.SSH_AGENT.removesuffix('.service'),
+            self.SSH_AGENT + '.evil',
+            self.SSH_AGENT + '/child',
+            self.SSH_AGENT + '/',
+            self.SSH_AGENT.replace('/app.slice/', '/app.slice//'),
+            self.SESSION + '/ssh-agent.service',
+            self.SSH_AGENT.replace('/app.slice/', '/session-7.scope/'),
+            self.SSH_AGENT.replace('123', '124'),
+            self.SSH_AGENT.replace('user@123', 'user@124'),
+            self.SSH_AGENT.replace('user-123', 'user-124'),
+        ):
+            with self.subTest(cgroup=cgroup):
+                self.assert_partial(self.scan(cgroup=cgroup, cwd=self.denied, executable=self.denied,
+                                              name='ssh-agent', arguments=b'/usr/bin/ssh-agent\0-D\0'))
+
+    def test_ssh_agent_cgroup_read_failure_remains_partial(self):
+        for error in (self.denied, self.missing, OSError(errno.EIO, '夹具读取失败')):
+            with self.subTest(error=error), patch.object(inventory.process_scan, 'read_cgroup', side_effect=error):
+                self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd=self.denied, executable=self.denied))
+
+    def test_unreadable_login_scope_does_not_get_ssh_agent_exemption(self):
+        with patch.object(inventory.process_scan, 'read_cmdline', side_effect=self.denied) as read:
+            self.assert_partial(self.scan(cgroup=self.SESSION, cwd=self.denied, executable=self.denied,
+                                          name='ssh-agent'))
+        read.assert_called_once_with(self.process / 'cmdline')
+
+    def test_ssh_agent_cgroup_keeps_readable_seat_evidence(self):
+        for cwd, exe in ((self.WORKTREE, '/usr/bin/worker'), (self.WORKTREE, self.denied),
+                         (self.denied, self.WORKTREE + '/worker')):
+            with self.subTest(cwd=cwd, exe=exe):
+                self.assertEqual(self.scan(cgroup=self.SSH_AGENT, cwd=cwd, executable=exe),
+                                 ({'DEV-1': [{'pid': 17, 'name': 'worker'}], 'DEV-2': []}, []))
+
+    def test_ssh_agent_cgroup_does_not_mask_missing_links_or_other_io_errors(self):
+        for error in (self.missing, OSError(errno.EIO, '夹具读取失败')):
+            with self.subTest(error=error):
+                self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd=error, executable=error))
+        self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd=self.denied, executable=self.missing))
+        with patch.object(inventory.process_scan, 'read_cmdline', side_effect=self.denied):
+            self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd='/', executable='/usr/bin/worker'))
 
     def test_unreadable_login_session_without_seat_arguments_is_unrelated(self):
         for name in ('sshd-session', 'sftp-server'):

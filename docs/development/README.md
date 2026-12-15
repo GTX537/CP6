@@ -1,6 +1,8 @@
 # CP6 开发总台账
 
-按[四仓规则](../../AGENTS.md)执行 Main／CRM 双线，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。[单卡计划](planning/20261117-card-execution.md)规定阶段、预算、拆卡与验收。台账登记阶段和任务状态，调度看 `dispatch_policy.card_execution_policy.mode`。任务定义给出原始范围、验收和严格前置。[基础优先决策](planning/20261017-foundation-priority.md)和[项目盘点](planning/20261017-project-inventory.md)保留早期排期依据。
+按[四仓规则](../../AGENTS.md)执行 Main／CRM 双线，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。主副总控分工见[两机决定](decisions/DECISION-20261216-two-host.md)。
+
+[单卡计划](planning/20261117-card-execution.md)规定阶段、预算、拆合卡、返工与验收。台账登记阶段和任务状态，调度看 `dispatch_policy.card_execution_policy.mode`。任务定义给出原始范围、验收和严格前置。[基础优先决策](planning/20261017-foundation-priority.md)和[项目盘点](planning/20261017-project-inventory.md)保留早期排期依据。
 
 本台账按用户确认的顺序管理开发：全量评估、拆分大任务、安排批次、临近实施再细拆。范围对应已有125个设计目标；这是开发规划和证据登记，不改变业务合同或历史接受记录。
 
@@ -12,12 +14,12 @@
 
 “持续追踪”指在实际任务开工、阻塞变化、验收和交付时同步记录；没有启动后台定时扫描、自动更改验收状态或远程Actions。每次汇报读取最新台账，注明记录日期和证据适用的源码。
 
-一次状态更新包括：
+服务器副总控是台账和任务定义的唯一写者。每次更新按以下步骤执行。
 
-1. 从当时已确认的主线建立对应独立任务分支，定位目标及其所属工作包；不要把整个大任务放进一个长期不交付的分支。
+1. 从已确认的主线建立任务分支，定位目标及其所属工作包。按单卡计划合成一个 PR 时仍逐卡登记。
 2. 修改JSON中的相应目标、工作包和场景记录，并更新`as_of`、`change_log`。保留历史失败和更正原因；既有日志/报告不覆盖。
 3. 执行以下本地命令生成视图并检查。普通状态/文档更新不编译业务系统；检查器变化才运行其定向回归。
-4. 单卡 DONE 或拆卡时，在同一 PR 更新台账、唯一报告和生成页。工具按 `card_execution` 及其报告链接同步四份项目记忆页的标记区，分别展示计数、交付、下一卡和变更。历史原文和标记区外的人工说明继续保留。远端采用由受保护 PR 及席位收尾核实。
+4. 单卡 DONE 或拆卡时，在同一 PR 更新台账、每卡的独立报告和生成页。工具按 `card_execution` 及其报告链接同步四份项目记忆页的标记区，分别展示计数、交付、下一卡和变更。历史原文和标记区外的人工说明继续保留。远端采用由受保护 PR 及席位收尾核实。
 
 从仓库根目录运行（`python`指本机已有Python 3.10或更新版本）：
 
@@ -34,6 +36,10 @@ python -m unittest discover -s docs/development/tools -p "test_*.py"
 现行单卡执行要求所有直接前置及其余卡完整 DONE。2026-11-17 之前的 `prerequisite_adoptions` 保留当时实际采用的子范围、报告和版本，历史示例见 [W252 交付](evidence/W252-01/DELIVERY.md)。
 
 ## 如何理解进度
+
+运行 `python docs/development/tools/manage_roadmap.py --report` 查看结构检查报表，在参数后附文件路径可同时保存 JSON。任务定义校验通过后，`metrics.targets_partial` 给出“部分完成”的标签、数量（`count`）和目标编号（`target_ids`）。[开发进度](03-progress.md)也单列该数量。
+
+**部分完成**指目标的 `delivery_state` 尚未 DONE，且 `target_task_coverage` 中的主体覆盖卡非空、全部完整 DONE，含各级拆分余卡。未关闭的缺口仍按原规则归给未 DONE 卡。此项仅供展示，不写回目标状态，不计入 `targets_delivered`，不替代原 AC、必需修订验收或远端采用。
 
 分开观察四类事实：
 

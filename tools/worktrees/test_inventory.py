@@ -2,6 +2,8 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 import inventory
 
 class InventorySafety(unittest.TestCase):
@@ -28,6 +30,30 @@ class InventorySafety(unittest.TestCase):
     def test_windows_extended_path_has_same_identity(self):
         if inventory.os.name=='nt':
             self.assertEqual(inventory.norm('D:/CP6-worktrees/example'),inventory.norm('\\\\?\\D:\\CP6-worktrees\\example'))
+
+    def test_retained_tree_stays_visible_without_masking_inspection_errors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            entry = dict(path=folder, repository='CP6', status='retained')
+            policy = dict(current_platform='windows', retained_worktrees=[entry])
+            record = dict(path=folder, repository='CP6', common_dir=folder, is_primary=False)
+            record['retained'] = inventory.is_retained(policy, record)
+            self.assertTrue(record['retained'])
+            self.assertFalse(inventory.is_retained(dict(policy, current_platform='linux'), record))
+            refs = {inventory.norm(folder): {}}
+
+            def fake_git(path, operation, *args, check=True):
+                if not check:
+                    return SimpleNamespace(stdout='')
+                return {'remote': 'https://github.com/GTX537/CP6.git', 'rev-parse': 'a'*40,
+                        'rev-list': '0'}.get(operation, '')
+
+            with patch.object(inventory, 'git', side_effect=fake_git):
+                result = inventory.inspect(record, set(), refs, [], set())
+                self.assertEqual(result['classification'], 'retained')
+                refs[inventory.norm(folder)]['error'] = '远端查询失败'
+                result = inventory.inspect(record, set(), refs, [], set())
+                self.assertTrue(result['retained'])
+                self.assertEqual(result['classification'], 'manual-review')
 
     def test_unregistered_source_copy_is_reported_without_assuming_ownership(self):
         with tempfile.TemporaryDirectory() as folder:
