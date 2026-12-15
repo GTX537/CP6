@@ -20,6 +20,9 @@ import inventory
 import registry_config
 
 
+WEB_CACHE = 'cp6.web/node_modules/'
+
+
 class Refusal(RuntimeError):
     def __init__(self, code, message):
         self.code = code
@@ -174,21 +177,22 @@ class Manager:
     def build_scope(self, seat):
         return dict(platform=self.platform, slot=seat['id'], repository=seat['repository'], path=seat['path'])
 
-    def clean(self, seat, *, reuse=False, finishing=False):
+    def clean(self, seat, *, reuse=False, finishing=False, replacing=False):
         ws = self.git.workspace(seat['path'])
-        caches = ws.get('retained_caches', [])
-        blocked = caches
+        blocked = ws.get('build_outputs', [])
         if seat['kind'] == 'development' and ws['repository'] == seat['repository']:
             if finishing:
                 blocked = []
             elif reuse:
                 saved = seat.get('retained_build', {})
                 if saved.get('scope') == self.build_scope(seat):
-                    blocked = [root for root in caches if root not in saved['roots']]
+                    blocked = [root for root in blocked if root not in saved['roots']]
         files = ws['local_files'] + blocked
         require(not ws['dirty'] and not files, 'LOCAL_FILES',
                 f'切换前请先保存或处理本地文件：{ws["dirty"][:8]} {files[:8]}')
         require(not ws['processes'], 'PROCESSES', f'stop only task-owned processes first: {ws["processes"]}')
+        if replacing:
+            require(not ws.get('retained_caches'), 'RETAINED_CACHE', '移除工作树前请先核对并保全本席依赖缓存')
         return ws
 
     def active_platform_message(self, slot):
@@ -336,7 +340,7 @@ class Manager:
             require('handed_off' not in record, 'HANDED_OFF', '原任务已交接，请按登记的接收席位续接')
             require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
             if record.get('mode') == 'verification':
-                ws = self.git.workspace(seat['path'])
+                ws = self.clean(seat)
                 require(seat['task'] == key and not ws['branch'] and ws['head'] == head == record['source'],
                         'HEAD_CHANGED', 'inspect interrupted verification before resuming')
                 record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
@@ -352,6 +356,9 @@ class Manager:
                 self.git.resume_branch(seat['path'], record['branch'], head)
             else:
                 ws = self.git.workspace(seat['path'])
+                # 继续本席未完成的开发时允许保留改动，依赖目录里的私有文件仍须先处置。
+                private = [name for name in ws['local_files'] if name.startswith(WEB_CACHE)]
+                require(not private, 'LOCAL_FILES', f'请先处理依赖缓存中的本地文件：{private[:8]}')
                 require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
             record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
             return record
@@ -399,8 +406,8 @@ class Manager:
                 self.git.delete_branch(r, head)
             r.update(status=outcome, branch_disposition='no-task-branch' if verification else ('deleted-local-and-remote' if outcome == 'merged' else 'retained-remote'),
                      workspace_status='fixed-seat-detached-for-reuse', seat_released=True, updated_at=now())
-            if detached.get('retained_caches'):
-                seat['retained_build'] = dict(scope=self.build_scope(seat), roots=detached['retained_caches'])
+            if detached.get('build_outputs'):
+                seat['retained_build'] = dict(scope=self.build_scope(seat), roots=detached['build_outputs'])
             seat['task'] = None; self.write(state)
             return r
 
@@ -414,13 +421,13 @@ class Manager:
             require(repository in self.git.roots, 'REPOSITORY', repository)
             if seat['repository'] == repository:
                 return seat
-            ws = self.clean(seat)
+            ws = self.clean(seat, replacing=True)
             require(self.git.saved(seat['repository'], ws['head']), 'UNSAVED_HEAD', ws['head'])
             newpath = seat.get('replacement_path', seat['path'])
             require(inventory.norm(newpath) == inventory.norm(seat['path']) or not Path(newpath).exists(),
                     'PATH_EXISTS', newpath)
             base = self.git.target(repository, self.git.default_target(repository))
-            current = self.clean(seat)
+            current = self.clean(seat, replacing=True)
             require(current['head'] == ws['head'] and current['branch'] == ws['branch'],
                     'HEAD_CHANGED', 'workspace changed during replacement checks')
             old = dict(seat)
@@ -438,9 +445,9 @@ def ignored_files(path):
     # bin/ 常被 Git 折叠成一项。逐文件核对，不能让 Release 掩盖 Debug 或本地配置。
     ignored = inventory.git(path, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z')
     if not ignored:
-        return [], []
+        return [], [], []
     projects = inventory.git(path, 'ls-files', '-z', '--', '*.csproj', '*.fsproj', '*.vbproj')
-    roots = ['cp6.web/node_modules/']
+    roots = [WEB_CACHE]
     for project in projects.split('\0'):
         if project:
             parent, slash, _ = project.rpartition('/')
@@ -448,16 +455,18 @@ def ignored_files(path):
             roots.extend((parent + 'bin/Release/', parent + 'obj/'))
     private = re.compile(r'(?:^|/)(?:\.env(?:\.[^/]*)?|[^/]*\.(?:user|trx|log)|pgdata|PG_VERSION|'
                          r'appsettings(?:\.[^/]*)?\.local\.json)(?:/|$)', re.I)
-    files, caches = [], set()
+    files, caches, outputs = [], set(), set()
     for name in ignored.split('\0'):
         if not name:
             continue
         root = next((root for root in roots if name.startswith(root)), None)
-        if root and not name.endswith('/') and not private.search(name):
+        if not root or name.endswith('/') or private.search(name):
+            files.append(name)
+        elif root == WEB_CACHE:
             caches.add(root)
         else:
-            files.append(name)
-    return files, sorted(caches)
+            outputs.add(root)
+    return files, sorted(caches), sorted(outputs)
 
 
 class GitBackend:
@@ -487,12 +496,12 @@ class GitBackend:
     def workspace(self, path):
         require(not Path(path).is_symlink() and not getattr(Path(path), 'is_junction', lambda: False)(), 'LINK', path)
         origin = inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin'))
-        ignored, caches = ignored_files(path)
+        ignored, caches, outputs = ignored_files(path)
         process = self.workspace_processes(path)
         return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
                     branch=inventory.git(path, 'branch', '--show-current'),
                     dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
-                    local_files=ignored, retained_caches=caches, processes=process)
+                    local_files=ignored, retained_caches=caches, build_outputs=outputs, processes=process)
 
     def workspace_processes(self, path):
         if sys.platform == 'linux':

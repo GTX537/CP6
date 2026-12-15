@@ -15,8 +15,8 @@ import manage
 
 class SeatTests(unittest.TestCase):
     outputs = ('src/App/bin/Release/net10.0/App.dll', 'src/App/obj/Release/net10.0/App.dll',
-               'src/App/obj/project.assets.json', 'src/App/obj/App.csproj.nuget.g.props',
-               'cp6.web/node_modules/pkg/index.js')
+               'src/App/obj/project.assets.json', 'src/App/obj/App.csproj.nuget.g.props')
+    web_cache = 'cp6.web/node_modules/pkg/index.js'
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -90,8 +90,13 @@ class BuildOutputTests(SeatTests):
     def test_finish_and_next_start_keep_same_seat_outputs(self):
         manager, seat = self.host()
         head = self.develop(manager, seat)
-        files = [self.put(seat, name) for name in self.outputs]
+        files = [self.put(seat, name) for name in (*self.outputs, self.web_cache)]
         self.assertTrue(self.defer(manager, head)['seat_released'])
+        kept = manager.read()['slots']['DEV-3']['retained_build']
+        self.assertEqual(kept['roots'], ['src/App/bin/Release/', 'src/App/obj/'])
+        ws = manager.git.workspace(seat)
+        self.assertEqual(ws['retained_caches'], ['cp6.web/node_modules/'])
+        self.assertEqual(ws['build_outputs'], kept['roots'])
         self.assertEqual(self.start(manager, 'CARD-2')['status'], 'active')
         self.assertEqual(inventory.git(seat, 'branch', '--show-current'), 'codex/card-2')
         self.assertTrue(all(file.read_text(encoding='utf-8') == '产物' for file in files))
@@ -161,19 +166,38 @@ class BuildOutputTests(SeatTests):
             self.defer(manager, head)
         self.assertEqual(manager.read()['slots']['DEV-3']['task'], 'CP6:CARD-1')
 
-    def test_verification_rejects_build_outputs_including_web_dependencies(self):
+    def test_verification_allows_web_cache_without_build_record(self):
         manager, seat = self.host(slot='INTEGRATION-1')
-        for name in reversed(self.outputs):
+        cache = self.put(seat, self.web_cache)
+        record = self.start(manager, 'CHECK-1', 'INTEGRATION-1')
+        manager.resume('CP6', 'CHECK-1', 'OWNER', record['source'], '继续复核')
+        result = manager.finish('CP6', 'CHECK-1', 'OWNER', record['source'], 'verified', '验证', '复核',
+                                '报告', None, None, '', '', True)
+        self.assertTrue(result['seat_released'])
+        self.assertNotIn('retained_build', manager.read()['slots']['INTEGRATION-1'])
+        self.assertTrue(cache.exists())
+
+    def test_verification_rejects_build_outputs_at_start(self):
+        manager, seat = self.host(slot='INTEGRATION-1')
+        self.put(seat, self.web_cache)
+        for name in self.outputs:
             file = self.put(seat, name)
             with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:', msg=name):
                 self.start(manager, 'CHECK-1', 'INTEGRATION-1')
             self.assertFalse(manager.path.exists())
             file.unlink()
+
+    def test_verification_rejects_build_outputs_at_finish(self):
+        manager, seat = self.host(slot='INTEGRATION-1')
         record = self.start(manager, 'CHECK-1', 'INTEGRATION-1')
-        self.put(seat, self.outputs[-1])
-        with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
-            manager.finish('CP6', 'CHECK-1', 'OWNER', record['source'], 'verified', '验证', '复核',
-                           '报告', None, None, '', '', True)
+        self.put(seat, self.web_cache)
+        for name in self.outputs:
+            file = self.put(seat, name)
+            with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:', msg=name):
+                manager.finish('CP6', 'CHECK-1', 'OWNER', record['source'], 'verified', '验证', '复核',
+                               '报告', None, None, '', '', True)
+            self.assertEqual(manager.read()['slots']['INTEGRATION-1']['task'], 'CP6:CHECK-1')
+            file.unlink()
 
     def test_bind_and_changed_host_cannot_inherit_retained_outputs(self):
         manager, seat = self.host()
@@ -188,12 +212,63 @@ class BuildOutputTests(SeatTests):
             self.start(manage.Manager(other, manager.path, manager.git), 'CARD-2')
         self.assertTrue(file.exists())
 
-    def test_no_previous_release_does_not_grant_reuse(self):
+    def test_development_allows_web_cache_without_build_record(self):
         manager, seat = self.host()
-        self.put(seat, self.outputs[-1])
+        cache = self.put(seat, self.web_cache)
+        head = self.develop(manager, seat)
+        self.defer(manager, head)
+        self.assertNotIn('retained_build', manager.read()['slots']['DEV-3'])
+        self.assertEqual(manager.resume('CP6', 'CARD-1', 'OWNER', head, '继续开发')['status'], 'active')
+        self.assertTrue(cache.exists())
+
+    def test_bind_protects_web_cache_before_removing_worktree(self):
+        manager, seat = self.host()
+        cache = self.put(seat, self.web_cache)
+        manager.git.roots['CP6.CRM'] = '临时仓'
+        with self.assertRaisesRegex(manage.Refusal, '^RETAINED_CACHE:'):
+            manager.bind('DEV-3', 'CP6.CRM', 'OWNER')
+        self.assertFalse(manager.path.exists())
+        self.assertTrue(cache.exists())
+
+    def test_web_cache_exception_does_not_cover_other_roots_or_private_files(self):
+        manager, seat = self.host()
+        self.put(seat, self.web_cache)
+        for name in ('other/node_modules/pkg/a.js', 'cp6.web/node_modules/pkg/.env',
+                     'cp6.web/node_modules/pkg/debug.log', 'cp6.web/node_modules/pkg/appsettings.Dev.local.json'):
+            file = self.put(seat, name)
+            with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:') as refused:
+                self.start(manager)
+            self.assertIn(name, str(refused.exception))
+            self.assertFalse(manager.path.exists())
+            file.unlink()
+
+    def test_unregistered_build_output_still_blocks_development(self):
+        manager, seat = self.host()
+        self.put(seat, self.web_cache)
+        self.put(seat, self.outputs[2])
         with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
             self.start(manager)
         self.assertFalse(manager.path.exists())
+
+    def test_interrupted_resume_checks_web_cache_without_losing_work(self):
+        for platform, slot in (('linux', 'INTEGRATION-1'), ('windows', 'DEV-4')):
+            manager, seat = self.host(platform, slot)
+            record = self.start(manager, slot=slot)
+            self.put(seat, self.web_cache)
+            private = self.put(seat, 'cp6.web/node_modules/pkg/.env')
+            before = manager.path.read_bytes()
+            with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
+                manager.resume('CP6', 'CARD-1', 'OWNER', record['base'], '继续任务')
+            self.assertEqual(manager.path.read_bytes(), before)
+            private.unlink()
+            if slot == 'DEV-4':
+                self.put(seat, 'unfinished.cs')
+            else:
+                build = self.put(seat, self.outputs[0])
+                with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
+                    manager.resume('CP6', 'CARD-1', 'OWNER', record['base'], '继续复核')
+                build.unlink()
+            self.assertEqual(manager.resume('CP6', 'CARD-1', 'OWNER', record['base'], '继续任务')['status'], 'active')
 
 
 class CrossHostTests(SeatTests):
@@ -326,10 +401,14 @@ class CrossHostTests(SeatTests):
         ticket = self.source.handoff(*self.args)
         self.start(self.dest, 'OTHER', 'DEV-4')
         inventory.git(self.new, 'push', 'origin', 'codex/other')
-        self.put(self.new, self.outputs[-1])
+        cache = self.put(self.new, self.web_cache)
+        build = self.put(self.new, self.outputs[2])
         self.dest.finish('CP6', 'OTHER', 'OWNER', self.deferred['base'], 'deferred', '验证', '复核',
                          '报告', None, None, '暂停', '下次恢复', True)
         self.reject('LOCAL_FILES', ticket)
+        build.unlink()
+        self.assertEqual(self.accept(ticket)['status'], 'active')
+        self.assertTrue(cache.exists())
 
     def test_sibling_branch_and_failed_checkout_cannot_bypass_lease(self):
         ticket = self.source.handoff(*self.args)

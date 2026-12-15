@@ -25,7 +25,10 @@ Linux 宿主的系统服务例外仅适用于 systemd 分配的同一有效 UID 
 
 ## 开发席与复核席的构建目录
 
-开发席归还时可按[同席保留规则](POLICY.md#同席保留构建输出)保留各受跟踪项目的 `bin/Release/`、`obj/` 和仓库根下的 `cp6.web/node_modules/`。先看 `status` 的 `workspace_checks`，逐项核对 `dirty`、`local_files`、`retained_caches`。成功 `finish` 后查看席位的 `retained_build`。下一卡仍须按当前源码还原、编译并验证。独立复核、跨仓替换和跨主机接收前须先处置所有残留，包含这些目录。未确认归属或仍需保留的文件先报告总控，不批量删除。
+查看 `status` 的 `workspace_checks`，先处理 `dirty` 和 `local_files`，再按[同席保留规则](POLICY.md#同席保留构建输出)区分两类目录。
+
+- `retained_caches` 只列仓库根下的 `cp6.web/node_modules/`。开发席与复核席均可在 `start`、`resume`、`finish` 时保留本席依赖缓存，无须补登记。接收跨机交接时也可保留接收席自己的缓存。按当前锁文件核实依赖，有变化就重新安装。缓存中的 `.env`、`*.log` 等私有文件仍报 `LOCAL_FILES`。跨仓 `bind` 发现依赖缓存会报 `RETAINED_CACHE`，先核实并保全缓存，避免移除工作树时丢失。
+- `build_outputs` 列出受跟踪项目的 `bin/Release/`、`obj/`。仅开发席成功 `finish` 后登记到 `retained_build`，供同主机、同仓、同席、同路径下一次领取复用。下一卡仍须按当前源码还原、编译并验证。复核席独立构建，复核、跨仓替换和换主机接收不得留下编译输出。未确认归属或仍需保留的文件先报告总控，不批量删除。
 
 ## 跨主机续接暂缓任务
 
