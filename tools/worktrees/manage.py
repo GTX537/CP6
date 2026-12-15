@@ -77,6 +77,26 @@ class Manager:
         self.registered_slots = {seat['id']: seat for seat in policy['slots']}
         self.platform = policy['current_platform']
         self.active_platforms = policy['active_platforms']
+        self.retained = policy.get('retained_worktrees', []) if self.platform == 'windows' else []
+
+    def retire_old_slots(self, state):
+        # 只转换登记明确指向的空闲旧席位。保留任务历史，不移动或删除目录。
+        for entry in [*self.registered_slots.values(), *self.retained]:
+            previous = entry.get('previous_slot')
+            if not previous:
+                continue
+            require(all(t.get('seat_released') is True for t in state['tasks'].values()
+                        if t.get('slot') == previous),
+                    'SLOT_STATE', f'{previous} 仍有未释放的历史任务，请先核对原占用')
+            if previous not in state['slots']:
+                continue
+            old = state['slots'][previous]
+            require(previous not in self.registered_slots and old.get('id') == previous
+                    and old.get('repository') == entry['repository']
+                    and inventory.norm(old['path']) == inventory.norm(entry['path'])
+                    and not old.get('task') and not old.get('replacement'),
+                    'SLOT_STATE', f'{previous} 旧登记不符或尚未释放，请先核对原任务和绑定')
+            del state['slots'][previous]
 
     def read(self):
         try:
@@ -84,6 +104,7 @@ class Manager:
         except FileNotFoundError:
             state = dict(schema_version=2, tasks={}, slots={})
         require(state['schema_version'] == 2, 'STATE', 'unsupported runtime schema; do not delete leases')
+        self.retire_old_slots(state)
         # 旧状态加载新固定席位时，保留已有任务和跨仓绑定。
         for slot, seat in self.registered_slots.items():
             state['slots'].setdefault(slot, dict(seat, task=None))
@@ -108,7 +129,16 @@ class Manager:
     def layout(self, state):
         rows = self.git.layout(self.policy, state['slots'])
         seats = {inventory.norm(s['path']): s for s in state['slots'].values()}
-        nonprimary = [r for r in rows if not r['primary']]
+        require(len(seats) == len(state['slots']), 'SLOT_STATE', '多个席位绑定同一工作树路径')
+        nonprimary = []
+        for row in rows:
+            if row['primary']:
+                continue
+            if inventory.is_retained(self.policy, row):
+                require(inventory.norm(row['path']) not in seats, 'SLOT_STATE', '保留目录不得同时绑定席位')
+                row['status'] = 'retained'
+            else:
+                nonprimary.append(row)
         dev = sum(seats.get(inventory.norm(r['path']), {}).get('kind') != 'integration' for r in nonprimary)
         integ = len(nonprimary) - dev
         limits = self.policy['limits']
@@ -203,6 +233,7 @@ class Manager:
             state = self.read(); key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
             r = state['tasks'][key]
+            require(r['slot'] in state['slots'], 'SLOT', f'未登记席位 {r["slot"]}')
             require(r['owner'] == owner and state['slots'][r['slot']]['task'] == key, 'OWNER', 'not the active task')
             p = self.git.gh(repository, 'pr', 'view', str(pr), '--json', 'headRefName,headRefOid,baseRefName,url')
             ws = self.git.workspace(r['workspace'])
@@ -247,7 +278,9 @@ class Manager:
         with exclusive(self.path.with_suffix('.lock')):
             state = self.read(); self.layout(state); key = repository + ':' + task
             require(key in state['tasks'], 'TASK', key)
-            r = state['tasks'][key]; seat = state['slots'][r['slot']]
+            r = state['tasks'][key]
+            require(r['slot'] in state['slots'], 'SLOT', f'未登记席位 {r["slot"]}')
+            seat = state['slots'][r['slot']]
             require(r['owner'] == owner and seat['task'] == key, 'OWNER', 'not the current task lease')
             ws = self.clean(seat['path'])
             verification = r.get('mode') == 'verification'

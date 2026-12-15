@@ -23,6 +23,14 @@ def norm(p):
         return value
     value = os.path.normcase(value).replace('\\', '/').casefold()
     return value[4:] if value.startswith('//?/') else value
+
+
+def is_retained(policy, row):
+    return policy.get('current_platform') == 'windows' and any(
+        entry.get('status') == 'retained' and entry['repository'] == row['repository']
+        and norm(entry['path']) == norm(row['path']) for entry in policy.get('retained_worktrees', []))
+
+
 def fs_path(p):
     value=os.path.abspath(p)
     return '\\\\?\\'+value if os.name=='nt' and not value.startswith('\\\\?\\') else value
@@ -152,6 +160,7 @@ def inspect(record, allroots, refs, process_list, active_paths, linux_processes=
     elif norm(p) in active_paths or r['process_refs']:r.update(classification='in-use',reason='explicit retained/active path or process reference')
     elif r['errors'] or r['scan_errors'] or r.get('remote_probe_error'):r.update(classification='manual-review',reason='inspection or remote verification incomplete')
     elif r.get('status') or r.get('ignored') or r['reparse_points'] or r['nested_roots'] or 'locked' in r:r.update(classification='manual-review',reason='local files/links/lock/nested repository require preservation review')
+    elif r.get('retained'):r.update(classification='retained',reason='登记保留目录，不占用席位')
     elif r.get('remote_saved_refs'):r.update(classification='saved-awaiting-task-review',reason='Git contents remotely recoverable; task completion/ownership still must be checked')
     else:r.update(classification='manual-review',reason='HEAD not proven saved on current remote branch')
     return r
@@ -175,6 +184,9 @@ def main():
     containers = args.container or registry.get('scan_containers', [])
     records,commons,exclusions=discover(args.root or [r['path'] for r in registry['primary_checkouts']],
                                        containers, discovery_root(registry))
+    for record in records:
+        if not record['is_primary'] and is_retained(registry, record):
+            record['retained'] = True
     refs={}
     for key,c in commons.items():
         try:

@@ -1,6 +1,7 @@
 """解析固定席位的双平台路径，兼容旧 Windows 登记。"""
 
 import json
+import ntpath
 import os
 from pathlib import Path
 import sys
@@ -51,6 +52,21 @@ def validate_ports(slots, *, windows=False):
         ranges.append((first, last))
 
 
+def validate_windows_paths(layout):
+    # 在 Linux 上审查登记时也按 Windows 路径规则比较。同一席位可以原地换仓。
+    seen = set()
+    retained = layout.get('retained_worktrees', [])
+    for entry in retained:
+        if entry.get('status') != 'retained' or 'id' in entry or not entry.get('repository'):
+            raise ValueError('POLICY: 保留工作树必须注明仓库和 retained 状态，不得登记席位编号')
+    for entry in [*layout.get('slots', []), *retained]:
+        paths = {ntpath.normcase(ntpath.normpath(path))
+                 for path in (entry['path'], entry.get('replacement_path', entry['path']))}
+        if seen.intersection(paths):
+            raise ValueError('POLICY: Windows 席位或保留工作树路径重复')
+        seen.update(paths)
+
+
 def load(path, *, platform=None, home=None, windows_root=None):
     path = Path(path)
     registry = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -96,6 +112,7 @@ def load(path, *, platform=None, home=None, windows_root=None):
         raise ValueError('QUOTA: Windows 最多同时启用 2 个开发席位')
     validate_seat_ids(all_slots)
     validate_seat_ids(platform_slots.get('linux', ()), LINUX_SEATS)
+    validate_windows_paths(platforms.get('windows', {}))
     linux = platforms.get('linux', {})
     linux_slots = linux.get('slots', [])
     if 'linux_runtime' in linux or any('port_range' in slot for slot in linux_slots):

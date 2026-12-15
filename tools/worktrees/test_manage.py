@@ -212,19 +212,104 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(manage.Refusal,'OCCUPIED'):
             self.start('TASK-2')
 
-    def test_windows_can_claim_dev4_without_changing_other_bindings(self):
+    def windows_with_old_slots(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         policy = manage.registry_config.load(path, platform='windows', windows_root=self.state.parent)
         manager = manage.Manager(policy, self.state, self.git)
         previous = manager.read()
-        del previous['slots']['DEV-4']
+        old_path = previous['slots'].pop('DEV-4')['path']
+        previous['slots']['DEV-1'] = dict(id='DEV-1', path=old_path, repository='CP6',
+                                          kind='development', task=None)
+        previous['slots']['INTEGRATION-1'] = dict(id='INTEGRATION-1', repository='CP6', kind='integration',
+                                                  path=policy['retained_worktrees'][0]['path'], task=None)
         previous['slots']['DEV-2']['repository'] = 'CP6.CRM'
+        previous['tasks']['CP6:OLD'] = dict(slot='DEV-1', status='merged', owner='OWNER', seat_released=True)
         manager.write(previous)
-        record = manager.start('CP6', 'DEV-4', 'TASK-4', 'OWNER', None, 'main', None, [])
+        return manager, previous
+
+    def test_windows_can_claim_dev4_without_changing_other_bindings(self):
+        manager, previous = self.windows_with_old_slots()
+        before = self.state.read_bytes()
+        state = manager.status()
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual(set(state['slots']), {'DEV-4', 'DEV-2'})
+        self.assertEqual(state['slots']['DEV-4']['path'], previous['slots']['DEV-1']['path'])
+        rows = self.git.layout(manager.policy, previous['slots'])
+        manager.policy['limits'].update(development_worktrees=2, integration_worktrees=0)
+        with patch.object(self.git, 'layout', return_value=rows):
+            retained = [r for r in manager.layout(state) if r.get('status') == 'retained']
+            self.assertEqual([r['path'] for r in retained], [previous['slots']['INTEGRATION-1']['path']])
+            record = manager.start('CP6', 'DEV-4', 'TASK-4', 'OWNER', None, 'main', None, [])
         self.assertEqual(record['slot'], 'DEV-4')
-        self.assertEqual(manager.read()['slots']['DEV-2'], previous['slots']['DEV-2'])
+        saved = json.loads(self.state.read_text(encoding='utf-8'))
+        self.assertEqual(set(saved['slots']), {'DEV-4', 'DEV-2'})
+        self.assertEqual(saved['slots']['DEV-2'], previous['slots']['DEV-2'])
+        self.assertEqual(saved['tasks']['CP6:OLD'], previous['tasks']['CP6:OLD'])
         with self.assertRaisesRegex(manage.Refusal, '^OCCUPIED:'):
             manager.start('CP6', 'DEV-4', 'OTHER', 'OWNER', None, 'main', None, [])
+
+    def test_windows_old_slots_are_not_dispatchable(self):
+        manager, _ = self.windows_with_old_slots()
+        for slot in ('DEV-1', 'INTEGRATION-1'):
+            with self.subTest(slot=slot), self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+                manager.start('CP6', slot, 'OTHER', 'OWNER', None, 'main', None, [])
+        with self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+            manager.resume('CP6', 'OLD', 'OWNER', self.git.head, '已收尾')
+        with self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+            manager.record_pr('CP6', 'OLD', 'OWNER', 1)
+        with self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+            manager.finish('CP6', 'OLD', 'OWNER', self.git.head, 'merged', '验证', '复核', '报告',
+                           1, None, '', '', True)
+        with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
+            manager.bind('DEV-2', 'CP6.CRM', 'OWNER')
+
+    def test_windows_rejects_unsafe_old_slot_without_overwriting_state(self):
+        manager, previous = self.windows_with_old_slots()
+        for slot in ('DEV-1', 'INTEGRATION-1'):
+            for change in (dict(task='CP6:BUSY'), dict(replacement={'repository': 'CP6.CRM'}),
+                           dict(repository='CP6.CRM'), dict(path='unexpected'), {}):
+                snapshot = json.loads(json.dumps(previous))
+                snapshot['slots'][slot].update(change)
+                if not change:
+                    snapshot['tasks']['CP6:BUSY'] = dict(slot=slot, status='closing')
+                manager.write(snapshot)
+                before = self.state.read_bytes()
+                with self.subTest(slot=slot, change=change), self.assertRaisesRegex(manage.Refusal, '^SLOT_STATE:'):
+                    manager.start('CP6', 'DEV-4', 'TASK-4', 'OWNER', None, 'main', None, [])
+                self.assertEqual(self.state.read_bytes(), before)
+                self.assertFalse(self.git.locals)
+
+    def test_windows_missing_slot_does_not_hide_unreleased_task(self):
+        manager, previous = self.windows_with_old_slots()
+        del previous['slots']['DEV-1']
+        previous['tasks']['CP6:BUSY'] = dict(slot='DEV-1', status='active')
+        manager.write(previous)
+        before = self.state.read_bytes()
+        with self.assertRaisesRegex(manage.Refusal, '^SLOT_STATE:'):
+            manager.start('CP6', 'DEV-4', 'TASK-4', 'OWNER', None, 'main', None, [])
+        self.assertEqual(self.state.read_bytes(), before)
+
+    def test_only_exact_retained_repository_and_path_can_skip_quota(self):
+        manager, previous = self.windows_with_old_slots()
+        state = manager.status()
+        path = previous['slots']['INTEGRATION-1']['path']
+        for repo, location in (('CP6.CRM', path), ('CP6', path + '-other')):
+            rows = self.git.layout(manager.policy, state['slots'])
+            rows.append(dict(path=location, repository=repo, primary=False))
+            with self.subTest(repo=repo), patch.object(self.git, 'layout', return_value=rows), \
+                    self.assertRaisesRegex(manage.Refusal, '^UNREGISTERED:'):
+                manager.layout(state)
+
+    def test_windows_stale_binding_cannot_share_reused_or_retained_path(self):
+        manager, previous = self.windows_with_old_slots()
+        rows = self.git.layout(manager.policy, {k: v for k, v in previous['slots'].items() if k != 'DEV-2'})
+        for slot in ('DEV-1', 'INTEGRATION-1'):
+            state = manager.status()
+            state['slots']['DEV-2']['path'] = previous['slots'][slot]['path']
+            state['slots']['DEV-2']['repository'] = 'CP6'
+            with self.subTest(slot=slot), patch.object(self.git, 'layout', return_value=rows), \
+                    self.assertRaisesRegex(manage.Refusal, '^SLOT_STATE:'):
+                manager.layout(state)
 
     def test_head_changed_during_network_checks_is_preserved(self):
         def target(*args):

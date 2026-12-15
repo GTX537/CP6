@@ -8,12 +8,12 @@
 | CRM主目录 | `D:/CP6.CRM` | COORD |
 | Platform主目录 | `D:/CP6/CP6.Platform` | COORD |
 | Handoff主目录 | `D:/CP6.AI-Handoff` | COORD |
-| DEV-1，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018` | COORD |
 | DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，实时绑定以 `status` 为准 | COORD |
-| DEV-4，Main 线 | `D:/CP6-worktrees/dev-4`，端口 55950–55999，PG 55950，代理 55951 | COORD |
-| INTEGRATION-1，集成验证 | `D:/CP6-worktrees/s02-00-20261012` | COORD |
+| DEV-4，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018`，端口 55950–55999，PG 55950，代理 55951 | COORD |
 
 上表列出 Windows 登记路径。是否可派工取决于活动主机映射，保留路径不授予派工权。登记 schema 3 按平台选择路径。Windows 的 `@windows/` 以登记文件所在卷为根，`@home/` 以当前用户家目录为根。Windows 操作方式和既有 schema 2 状态记录继续有效。
+
+Windows 原 INTEGRATION-1 目录 `@windows/CP6-worktrees/s02-00-20261012` 由 COORD 保留为 D6 复核席候选。在 `platforms.windows.retained_worktrees` 登记为 `retained`，不列入席位，不派工、不计入配额。仅当实际仓库为 CP6 且路径相符时，`status` 的 `actual_layout` 才按保留目录列出，仍盘点磁盘占用。
 
 | Linux 用途 | 路径 |
 | --- | --- |
@@ -34,11 +34,11 @@ Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及
 
 `DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
 
-schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-3 只在 Linux 登记，DEV-4 只在 Windows 登记。新增 DEV-4 时保留 DEV-2 的 `linux` 映射，迁回 Windows 单独办理。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
+schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，本次沿用 `linux` 映射，迁回 Windows 单独办理。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
 `status` 在每个席位的 `active_platform` 列显示登记值。`start`、`resume` 和 `bind` 在非活动主机上返回 `ACTIVE_PLATFORM`。若本机仍有该席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
 
-在活动主机上启用 DEV-3、DEV-4 时，由宿主总控建立并核对对应 Git 工作树，再用新版工具领取任务。旧状态文件中的任务与跨仓绑定继续有效，`status` 会显示新席位，实体工作树缺失时会报告布局错误。
+DEV-4 直接复用原 Windows DEV-1 的 CP6 工作树，不新建、不移动，同一路径不得登记给两个席位。宿主总控先核对原任务已释放、仓库和路径相符、无未完成的跨仓替换。新版工具按 `previous_slot` 识别旧 DEV-1 和 INTEGRATION-1，发现不符时以 `SLOT_STATE` 停止，先核对并处理原占用。只读 `status` 不改写状态，下一次正常持锁写入才更新席位清单，保留历史任务和 DEV-2 的原绑定。实体席位工作树缺失时会报告布局错误。
 
 每次迁移一个席位。总控按[统一政策](POLICY.md)完成旧主机的任务收尾，停止该席位的派发与 PostgreSQL 服务，核对两端占用，再提交只改 `active_platforms` 中该席位值的小 PR。合并后先让两台主机的可信工具和登记同步到采用提交，核对两侧 `status`，再在新主机领取席位。
 
