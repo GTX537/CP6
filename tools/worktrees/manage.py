@@ -453,8 +453,10 @@ def ignored_files(path):
             parent, slash, _ = project.rpartition('/')
             parent += slash
             roots.extend((parent + 'bin/Release/', parent + 'obj/'))
-    private = re.compile(r'(?:^|/)(?:\.env(?:\.[^/]*)?|[^/]*\.(?:user|trx|log)|pgdata|PG_VERSION|'
-                         r'appsettings(?:\.[^/]*)?\.local\.json)(?:/|$)', re.I)
+    # 按路径分量拦截 .env 前缀和本地配置备份，避免误拦 dotenv 等正常依赖。
+    private = re.compile(r'(?:^|/)(?:\.env[^/]*|[^/]*\.user(?:[.~_-][^/]*)?|'
+                         r'appsettings(?:\.[^/]*)?\.local\.json[^/]*|'
+                         r'[^/]*\.(?:trx|log)|pgdata|PG_VERSION)(?:/|$)', re.I)
     files, caches, outputs = [], set(), set()
     for name in ignored.split('\0'):
         if not name:

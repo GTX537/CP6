@@ -87,6 +87,20 @@ class SeatTests(unittest.TestCase):
 
 
 class BuildOutputTests(SeatTests):
+    def assert_private_file_blocked(self, manager, seat, name, operation):
+        file = self.put(seat, name, '测试占位')
+        before = manager.path.read_bytes() if manager.path.exists() else None
+        slots = manager.read()['slots']
+        try:
+            with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:') as refused:
+                operation()
+            self.assertIn(name, str(refused.exception))
+            self.assertEqual(manager.path.read_bytes() if manager.path.exists() else None, before)
+            self.assertEqual(manager.read()['slots'], slots)
+            self.assertEqual(file.read_text(encoding='utf-8'), '测试占位')
+        finally:
+            file.unlink()
+
     def test_finish_and_next_start_keep_same_seat_outputs(self):
         manager, seat = self.host()
         head = self.develop(manager, seat)
@@ -165,6 +179,43 @@ class BuildOutputTests(SeatTests):
         with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
             self.defer(manager, head)
         self.assertEqual(manager.read()['slots']['DEV-3']['task'], 'CP6:CARD-1')
+
+    def test_obj_env_backup_prevents_release_and_next_claim(self):
+        manager, seat = self.host()
+        head = self.develop(manager, seat)
+        self.assert_private_file_blocked(manager, seat, 'src/App/obj/.env~', lambda: self.defer(manager, head))
+        self.assertEqual(inventory.git(seat, 'branch', '--show-current'), 'codex/card-1')
+        with self.assertRaisesRegex(manage.Refusal, '^OCCUPIED:'):
+            self.start(manager, 'CARD-2')
+        self.assertTrue(self.defer(manager, head)['seat_released'])
+        self.assertEqual(self.start(manager, 'CARD-2')['status'], 'active')
+
+    def test_private_variants_block_all_retained_roots(self):
+        manager, seat = self.host()
+        self.start(manager)
+        binding = manager.read()['slots']['DEV-3']
+        for root in ('cp6.web/node_modules/pkg/', 'src/App/obj/', 'src/App/bin/Release/'):
+            for variant in ('.env~', '.env-local', '.env_production', '.envrc', '.env-prod', '.ENV-DEV',
+                            '.env-private/config.json', 'appsettings.Local.json~', 'AppSettings.Dev.LOCAL.JSON.bak',
+                            'App.csproj.user.bak', 'App.USER~'):
+                with self.subTest(root=root, variant=variant):
+                    self.assert_private_file_blocked(manager, seat, root + variant,
+                                                     lambda: manager.clean(binding, finishing=True))
+
+    def test_verification_rejects_env_local_but_allows_dotenv_package(self):
+        manager, seat = self.host(slot='INTEGRATION-1')
+        def start_check():
+            return self.start(manager, 'CHECK-1', 'INTEGRATION-1')
+
+        self.assert_private_file_blocked(manager, seat, 'cp6.web/node_modules/pkg/.env-local', start_check)
+        files = [self.put(seat, 'cp6.web/node_modules/' + name)
+                 for name in ('dotenv/lib/main.js', 'dotenv/package.json', 'pkg/types.env.d.ts')]
+        record = start_check()
+        self.assertEqual(record['mode'], 'verification')
+        result = manager.finish('CP6', 'CHECK-1', 'OWNER', record['source'], 'verified', '验证', '复核',
+                                '报告', None, None, '', '', True)
+        self.assertTrue(result['seat_released'])
+        self.assertTrue(all(file.exists() for file in files))
 
     def test_verification_allows_web_cache_without_build_record(self):
         manager, seat = self.host(slot='INTEGRATION-1')
@@ -255,12 +306,9 @@ class BuildOutputTests(SeatTests):
             manager, seat = self.host(platform, slot)
             record = self.start(manager, slot=slot)
             self.put(seat, self.web_cache)
-            private = self.put(seat, 'cp6.web/node_modules/pkg/.env')
-            before = manager.path.read_bytes()
-            with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
-                manager.resume('CP6', 'CARD-1', 'OWNER', record['base'], '继续任务')
-            self.assertEqual(manager.path.read_bytes(), before)
-            private.unlink()
+            for variant in ('.env', '.ENV-DEV'):
+                self.assert_private_file_blocked(manager, seat, 'cp6.web/node_modules/pkg/' + variant,
+                    lambda: manager.resume('CP6', 'CARD-1', 'OWNER', record['base'], '继续任务'))
             if slot == 'DEV-4':
                 self.put(seat, 'unfinished.cs')
             else:
