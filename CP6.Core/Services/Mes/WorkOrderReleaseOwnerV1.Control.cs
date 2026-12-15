@@ -81,6 +81,9 @@ public sealed partial class WorkOrderReleaseOwnerV1
                 var release = await ReadControlledRelease(access, input.RootId, input.ReleaseOperationId, token);
                 var write = await access.ActionAsync(OperationsOwnerV1.Mes, "release.suspend", token);
                 await write.RequireWorkOrderIdentity(input.RootId, token);
+                // 下达和暂停共用同一根的三路通知键，核权后、写决定前拒绝复用下达号。
+                if (input.OperationId == input.ReleaseOperationId)
+                    throw Fail("WORK_ORDER_SUSPEND_OPERATION_CONFLICT", 409);
                 write.AtCommit(last => write.RequireWorkOrderIdentity(input.RootId, last));
                 await Hold("root", input.RootId, token);
                 if (await journal.ReadCommitted(SuspendRootJournal, input.RootId, token) is not null)
