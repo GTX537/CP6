@@ -36,7 +36,9 @@ Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及
 
 schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，本次沿用 `linux` 映射，迁回 Windows 单独办理。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
-`status` 在每个席位的 `active_platform` 列显示登记值。`start`、`resume` 和 `bind` 在非活动主机上返回 `ACTIVE_PLATFORM`。若本机仍有该席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
+`start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr` 和 `finish` 从已有任务取得编号。五个入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
+
+`status` 在每个席位的 `active_platform` 列显示登记值。若本机仍有非活动席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
 
 DEV-4 直接复用原 Windows DEV-1 的 CP6 工作树，不新建、不移动，同一路径不得登记给两个席位。宿主总控先核对原任务已释放、仓库和路径相符、无未完成的跨仓替换。新版工具按 `previous_slot` 识别旧 DEV-1 和 INTEGRATION-1，发现不符时以 `SLOT_STATE` 停止，先核对并处理原占用。只读 `status` 不改写状态，下一次正常持锁写入才更新席位清单，保留历史任务和 DEV-2 的原绑定。实体席位工作树缺失时会报告布局错误。
 

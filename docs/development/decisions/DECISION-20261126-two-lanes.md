@@ -6,7 +6,7 @@
 
 ## 决定 1：Main／CRM 双线并行（覆盖 AGENTS.md「单对话、单卡串行」的执行方式）
 
-现行席位配额与双线调度见[恢复 DEV-3 的决定](DECISION-20261215-dev3.md)。以下为 2026-11-26 决定原文。
+现行席位配额与双线调度见[两机席位与调度决定](DECISION-20261216-two-host.md)。以下为 2026-11-26 决定原文。
 
 > - **Main 线**：DEV-1 `D:/CP6-worktrees/wave17-dispatch-20261018`，一次一卡。顺序 WP04-33（resume）→ WP10-47 → WP11-03 / WP11-09 / WP11-08 → WP07-01 → WP11-05 / WP11-64 → WP10-09。
 > - **CRM 线**：DEV-2 `D:/CP6-worktrees/dev-2`（CP6.CRM），一次一卡。顺序 WP03-22 → WP02-29（见决定 3）→ WP03-18 → WP03-19。

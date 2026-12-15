@@ -4,7 +4,7 @@ import json
 import multiprocessing
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -125,6 +125,49 @@ class LifecycleTests(unittest.TestCase):
                         getattr(manager, command)(*args)
                     self.assertFalse(manager.path.exists())
                     self.assertFalse(manager.git.locals)
+
+    def test_real_registry_routes_remote_and_unknown_slots_before_local_access(self):
+        registry = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        for host, remote, slots in (('linux', 'windows', ('DEV-4',)),
+                                    ('windows', 'linux', ('DEV-1', 'DEV-3', 'INTEGRATION-1'))):
+            policy = manage.registry_config.load(registry, platform=host, home=self.state.parent,
+                                                 windows_root=self.state.parent)
+            backend = Mock(wraps=self.git)
+            manager = manage.Manager(policy, self.state, backend)
+            for slot in (*slots, 'DEV-5'):
+                self.assertNotIn(slot, manager.registered_slots)
+                self.assertEqual(policy['active_platforms'].get(slot), None if slot == 'DEV-5' else remote)
+                expected = 'SLOT' if slot == 'DEV-5' else 'ACTIVE_PLATFORM'
+                state = dict(schema_version=2, slots={s['id']: s for s in policy['slots']},
+                             tasks={'CP6:OLD': dict(slot=slot, owner='OWNER')})
+                self.state.write_text(json.dumps(state), encoding='utf-8')
+                before = self.state.read_bytes()
+                for command, args in (
+                    ('start', ('CP6', slot, 'TASK-1', 'OWNER', None, 'main', None, [])),
+                    ('bind', (slot, 'CP6', 'OWNER')),
+                    ('resume', ('CP6', 'OLD', 'OWNER', self.git.head, '续接')),
+                    ('record_pr', ('CP6', 'OLD', 'OWNER', 1)),
+                    ('finish', ('CP6', 'OLD', 'OWNER', self.git.head, 'merged', '验证', '复核', '报告',
+                                1, None, '', '', True)),
+                ):
+                    with self.subTest(host=host, slot=slot, command=command):
+                        backend.reset_mock()
+                        with self.assertRaises(manage.Refusal) as exc:
+                            getattr(manager, command)(*args)
+                        self.assertEqual(exc.exception.code, expected)
+                        self.assertIn(slot, str(exc.exception))
+                        self.assertEqual(self.state.read_bytes(), before)
+                        self.assertEqual(backend.mock_calls, [])
+
+    def test_active_task_can_still_record_verified_pr(self):
+        task = self.start()
+        pr = dict(headRefName=task['branch'], headRefOid=self.git.head, baseRefName=task['target'],
+                  url='https://example.test/pr/1')
+        with patch.object(self.git, 'gh', create=True, return_value=pr):
+            self.manager.record_pr('CP6', 'TASK-1', 'OWNER', 1)
+        saved = self.manager.read()
+        self.assertEqual(saved['tasks']['CP6:TASK-1']['pr'], 1)
+        self.assertEqual(saved['slots']['DEV-1']['task'], 'CP6:TASK-1')
 
     def test_inactive_host_rejects_resume_and_reports_forged_state(self):
         for current, active in (('windows', 'linux'), ('linux', 'windows')):
@@ -250,18 +293,20 @@ class LifecycleTests(unittest.TestCase):
 
     def test_windows_old_slots_are_not_dispatchable(self):
         manager, _ = self.windows_with_old_slots()
+        before = self.state.read_bytes()
         for slot in ('DEV-1', 'INTEGRATION-1'):
-            with self.subTest(slot=slot), self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+            with self.subTest(slot=slot), self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
                 manager.start('CP6', slot, 'OTHER', 'OWNER', None, 'main', None, [])
-        with self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+        with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
             manager.resume('CP6', 'OLD', 'OWNER', self.git.head, '已收尾')
-        with self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+        with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
             manager.record_pr('CP6', 'OLD', 'OWNER', 1)
-        with self.assertRaisesRegex(manage.Refusal, '^SLOT:'):
+        with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
             manager.finish('CP6', 'OLD', 'OWNER', self.git.head, 'merged', '验证', '复核', '报告',
                            1, None, '', '', True)
         with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
             manager.bind('DEV-2', 'CP6.CRM', 'OWNER')
+        self.assertEqual(self.state.read_bytes(), before)
 
     def test_windows_rejects_unsafe_old_slot_without_overwriting_state(self):
         manager, previous = self.windows_with_old_slots()
