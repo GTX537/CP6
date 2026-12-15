@@ -125,7 +125,7 @@ public sealed partial class StockOperationsService : IStockSourceCutReaderV1
         }
 
         var (cut, pools) = await StockCommittedCutV1.CapturePools(db, access.InventoryStocks(), ids, ct,
-            includeHistory: request.Evaluation == "CURRENT");
+            includeHistory: true);
         if (cut is null || pools.Length != ids.Length) throw StockBirthDisclosureV1.Hidden();
         var dataset = await StockSourceFactsV1.Read(db, access, cut, pools, request, restrictions as IStockRestrictionCutSourceV1,
             allowUnexplainedBook, ct);
