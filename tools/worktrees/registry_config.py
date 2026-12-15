@@ -6,6 +6,23 @@ from pathlib import Path
 import sys
 
 
+APPROVED_SEATS = frozenset({'DEV-1', 'DEV-2', 'DEV-3', 'INTEGRATION-1'})
+
+
+def validate_seat_ids(ids):
+    for slot in ids:
+        if slot not in APPROVED_SEATS:
+            raise ValueError(f'POLICY: 登记包含未经批准的席位编号 {slot}')
+
+
+def registered_seat(policy, slot):
+    if slot in APPROVED_SEATS:
+        for seat in policy['slots']:
+            if seat['id'] == slot:
+                return seat
+    raise ValueError('席位无效，须使用本机已登记的批准编号')
+
+
 def default_path():
     checkout = Path(__file__).resolve().parents[2]
     if os.name == 'nt':
@@ -34,6 +51,7 @@ def load(path, *, platform=None, home=None, windows_root=None):
     registry = json.loads(path.read_text(encoding='utf-8-sig'))
     platform = platform or ('windows' if os.name == 'nt' else sys.platform)
     if registry['schema_version'] == 2:
+        validate_seat_ids(slot['id'] for slot in registry['slots'])
         return dict(registry, current_platform=platform,
                     active_platforms={slot['id']: 'windows' for slot in registry['slots']})
     if registry['schema_version'] != 3:
@@ -66,6 +84,7 @@ def load(path, *, platform=None, home=None, windows_root=None):
         limit = limits[f'{kind}_worktrees']
         if count > limit:
             raise ValueError(f'QUOTA: 固定 {kind} 席位登记 {count} 个，四仓上限 {limit} 个')
+    validate_seat_ids(all_slots)
     linux = platforms.get('linux', {})
     linux_slots = linux.get('slots', [])
     if 'linux_runtime' in linux or any('port_range' in slot for slot in linux_slots):

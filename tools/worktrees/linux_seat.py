@@ -60,14 +60,18 @@ def overlaps(first, second):
 
 
 def plan_dispatch(policy, state, slot, request):
-    seat = next((item for item in policy['slots'] if item['id'] == slot), None)
-    if seat is None or not isinstance(request, dict) or request.keys() != {'task', 'mode', 'dispatch'}:
+    # 此模块也单独挂载到沙箱内，仅在宿主派发时加载已核验的登记工具。
+    import registry_config
+
+    seat = registry_config.registered_seat(policy, slot)
+    if not isinstance(request, dict) or request.keys() != {'task', 'mode', 'dispatch'}:
         raise ValueError('派发请求或席位无效')
     task, mode, requested_path = (request[key] for key in ('task', 'mode', 'dispatch'))
     if (not isinstance(task, str) or not TASK_ID.fullmatch(task) or mode not in ('seat', 'review')
             or not isinstance(requested_path, str)):
         raise ValueError('派发卡号、模式或路径无效')
 
+    registry_config.validate_ports(policy['slots'])
     binding = state['slots'][slot]
     if (state['schema_version'] != 2 or binding['id'] != slot or Path(binding['path']) != Path(seat['path'] or '')
             or not binding['task']):

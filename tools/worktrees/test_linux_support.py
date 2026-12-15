@@ -93,6 +93,22 @@ class RegistryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '席位端口区间重叠'):
                     manage.registry_config.load(fixture, platform=platform)
 
+    def test_registry_rejects_renamed_seat_even_within_quota(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        registry = json.loads(path.read_text(encoding='utf-8'))
+        for layout in registry['platforms'].values():
+            layout['slots'][0]['id'] = 'DEV-4'
+        registry['active_platforms']['DEV-4'] = registry['active_platforms'].pop('DEV-1')
+        legacy = dict(schema_version=2, slots=registry['platforms']['windows']['slots'])
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for data in (registry, legacy):
+                fixture.write_text(json.dumps(data), encoding='utf-8')
+                for platform in ('linux', 'windows'):
+                    with self.subTest(schema=data['schema_version'], platform=platform):
+                        with self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
+                            manage.registry_config.load(fixture, platform=platform)
+
     def test_schema3_rejects_incomplete_unknown_or_noncanonical_active_platforms(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         registry = json.loads(path.read_text(encoding='utf-8'))
@@ -226,6 +242,43 @@ class LinuxProcessTests(unittest.TestCase):
                         owner=lambda _: 123, excluded=set(), unit_query=lambda _: unit)
                     self.assertEqual(rows['DEV-3'], [{'pid': 42, 'name': 'worker'}])
                     self.assertEqual(errors, [])
+
+    def test_service_attribution_requires_local_registration(self):
+        scan = inventory.process_scan
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            proc = root / '42'
+            proc.mkdir()
+            (proc / 'comm').write_text('worker\n')
+            service = 'cp6-seat@DEV-3.service'
+            cgroup = f'/user.slice/user-123.slice/user@123.service/app.slice/{service}'
+            (proc / 'cgroup').write_text(f'0::{cgroup}\n')
+            unit = scan.Unit(service, cgroup, 42, 'f' * 32, 'active')
+            rows, errors = scan.linux_matches({'DEV-1': '/work/other'}, root, uid=123, owner=lambda _: 123,
+                                              excluded=set(), unit_query=lambda _: unit)
+            self.assertEqual(rows, {'DEV-1': []})
+            self.assertEqual(errors, [])
+
+    def test_scan_rejects_unapproved_ids_and_preserves_inventory_paths(self):
+        scan = inventory.process_scan
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            proc = root / '42'
+            proc.mkdir()
+            (proc / 'comm').write_text('worker\n')
+            (proc / 'cmdline').write_bytes(b'worker\0')
+            options = dict(uid=123, owner=lambda _: 123, excluded=set())
+            with patch.object(scan.os, 'readlink', return_value='/work/fixture/worker'):
+                for name in ('DEV-4', 'dev-1'):
+                    with self.subTest(slot=name):
+                        service = f'cp6-seat@{name}.service'
+                        (proc / 'cgroup').write_text(f'0::/app.slice/{service}\n')
+                        self.assertIsNone(scan.SERVICE.fullmatch(service))
+                        with self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
+                            scan.linux_matches({name: '/work/fixture'}, root, **options)
+                rows, errors = scan.linux_matches({'/work/fixture': '/work/fixture'}, root, **options)
+                self.assertEqual(rows['/work/fixture'], [{'pid': 42, 'name': 'worker'}])
+                self.assertEqual(errors, [])
 
     def test_malformed_cgroup_cannot_be_used_to_confirm_idle_seat(self):
         with tempfile.TemporaryDirectory() as temp:
