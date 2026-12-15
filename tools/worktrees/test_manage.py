@@ -189,6 +189,24 @@ class LifecycleTests(unittest.TestCase):
             self.start()
         self.assertEqual(self.git.current,'old-task')
 
+    def test_new_seat_uses_existing_state_without_overwriting_current_binding(self):
+        existing = self.manager.read()
+        existing['slots']['DEV-2']['repository'] = 'CP6'
+        self.manager.write(existing)
+        persisted = self.state.read_bytes()
+        third = dict(id='DEV-3', path='dev3', repository='CP6', kind='development')
+        policy = dict(self.policy, current_platform='linux', slots=[*self.policy['slots'], third],
+                      limits=dict(development_worktrees=3, integration_worktrees=1),
+                      active_platforms={**self.policy['active_platforms'], 'DEV-3': 'linux'})
+        manager = manage.Manager(policy, self.state, self.git)
+        status = manager.status()
+        self.assertEqual(status['slots']['DEV-3'], dict(third, task=None, active_platform='linux'))
+        self.assertEqual(status['slots']['DEV-2']['repository'], 'CP6')
+        self.assertEqual(self.state.read_bytes(), persisted)
+        started = manager.start('CP6', 'DEV-3', 'TASK-3', 'OWNER', None, 'main', None, [])
+        self.assertEqual(started['slot'], 'DEV-3')
+        self.assertEqual(manager.read()['slots']['DEV-2']['repository'], 'CP6')
+
     def test_same_slot_cannot_be_claimed_twice(self):
         self.start()
         with self.assertRaisesRegex(manage.Refusal,'OCCUPIED'):

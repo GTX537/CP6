@@ -205,7 +205,6 @@ def postgres(policy, slot):
     import pwd
 
     active_unit(f'cp6-pg@{slot}.service')
-    seat.validate_ports(policy['slots'])
     config = next(item for item in policy['slots'] if item['id'] == slot)
     root = private_directory(Path(policy['linux_runtime']['data']) / slot)
     if ',' in str(root):
@@ -285,6 +284,6 @@ def main(args):
     if args == ['backup']:
         return backup(policy)
     commands = {'launch': launch, 'postgres': postgres, 'watchdog': watchdog}
-    if len(args) != 2 or args[0] not in commands or args[1] not in seat.SEATS:
+    if len(args) != 2 or args[0] not in commands or not any(item['id'] == args[1] for item in policy['slots']):
         raise ValueError('用户服务入口或席位无效')
     return commands[args[0]](policy, args[1])

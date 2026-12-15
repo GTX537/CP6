@@ -8,7 +8,7 @@ import re
 import subprocess
 
 
-SERVICE = re.compile(r'cp6-(?:seat|pg)@(DEV-1|DEV-2|INTEGRATION-1)\.service')
+SERVICE = re.compile(r'cp6-(?:seat|pg)@(DEV-[123]|INTEGRATION-1)\.service')
 INVOCATION = re.compile(r'(?!0{32})[0-9a-f]{32}')
 CMDLINE_LIMIT = 64 * 1024
 MISSING_LINK = object()

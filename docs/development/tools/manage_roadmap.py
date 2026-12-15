@@ -22,8 +22,8 @@ LABELS = {"PLANNED": "待安排", "ASSESSING": "评估中", "READY": "可开工"
 CARD_EXECUTION_MODE_LINKS = {
     "SINGLE_CHAT_SERIAL": "按[单卡串行计划](planning/20261117-card-execution.md)核对完整前置并选择下一卡。",
     "DUAL_LANE_SERIAL": (
-        "Main／CRM 双线并行，每线一次一卡。"
-        "核对完整前置后选择下一卡。[双线治理决定](decisions/DECISION-20261126-two-lanes.md)"
+        "Main／CRM 双线并行，每席一次一卡。"
+        "核对完整前置后选择下一卡。[席位决定](decisions/DECISION-20261215-dev3.md)"
     ),
 }
 

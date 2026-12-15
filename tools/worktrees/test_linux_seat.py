@@ -41,6 +41,30 @@ class LinuxSeatTests(unittest.TestCase):
         import linux_seat
         return linux_seat.plan_dispatch(self.policy, self.state, 'DEV-1', self.request)
 
+    def test_dev3_can_dispatch_through_registered_linux_service(self):
+        import linux_runtime
+        import linux_seat
+        third_path = self.worktree.parent / 'dev-3'
+        third_path.mkdir()
+        third = dict(self.slot, id='DEV-3', path=str(third_path), port_range=[55850, 55899],
+                     pg_port=55850, proxy_port=55851)
+        self.policy['slots'].append(third)
+        key = 'CP6:CARD-42'
+        self.state['slots']['DEV-3'] = dict(third, task=key)
+        self.state['tasks'][key] = dict(self.task, slot='DEV-3', workspace=str(third_path))
+        dispatch = self.dispatch / 'DEV-3' / 'CARD-42'
+        dispatch.mkdir(parents=True)
+        request = dict(self.request, dispatch=str(dispatch))
+        plan = linux_seat.plan_dispatch(self.policy, self.state, 'DEV-3', request)
+        self.assertEqual(plan.workspace, third_path)
+        self.assertEqual(plan.seat['pg_port'], 55850)
+        with patch.object(linux_runtime.registry_config, 'load', return_value=self.policy), \
+                patch.object(linux_runtime, 'launch', return_value=0) as launch:
+            self.assertEqual(linux_runtime.main(['launch', 'DEV-3']), 0)
+            launch.assert_called_once_with(self.policy, 'DEV-3')
+            with self.assertRaisesRegex(ValueError, '席位无效'):
+                linux_runtime.main(['launch', 'DEV-4'])
+
     def test_invalid_task_mode_and_cross_seat_dispatch_leave_existing_result_untouched(self):
         sentinel = self.run / 'result.must-stay'
         sentinel.write_text('preserved')
@@ -144,10 +168,11 @@ class LinuxSeatTests(unittest.TestCase):
 
     def test_pg_service_units_fit_slot_port_ranges(self):
         import linux_seat
-        linux_seat.validate_ports(self.policy['slots'])
+        import registry_config
+        registry_config.validate_ports(self.policy['slots'])
         self.policy['slots'][1]['port_range'] = [55463, 55479]
         with self.assertRaisesRegex(ValueError, '重叠'):
-            linux_seat.validate_ports(self.policy['slots'])
+            registry_config.validate_ports(self.policy['slots'])
         argv = linux_seat.postgres_arguments(self.policy, self.slot)
         self.assertIn('listen_addresses=', argv)
         self.assertIn('port=55440', argv)

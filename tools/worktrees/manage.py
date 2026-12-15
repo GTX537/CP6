@@ -82,8 +82,11 @@ class Manager:
         try:
             state = json.loads(self.path.read_text(encoding='utf-8'))
         except FileNotFoundError:
-            return dict(schema_version=2, tasks={}, slots={s['id']: dict(s, task=None) for s in self.policy['slots']})
+            state = dict(schema_version=2, tasks={}, slots={})
         require(state['schema_version'] == 2, 'STATE', 'unsupported runtime schema; do not delete leases')
+        # 旧状态加载新固定席位时，保留已有任务和跨仓绑定。
+        for slot, seat in self.registered_slots.items():
+            state['slots'].setdefault(slot, dict(seat, task=None))
         return state
 
     def write(self, state):

@@ -12,7 +12,6 @@ import sys
 
 
 INSTALL = Path('/opt/cp6-seat')
-SEATS = {'DEV-1', 'DEV-2', 'INTEGRATION-1'}
 TASK_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{1,79}')
 NAMESPACES = ('pid', 'net', 'user', 'mnt', 'ipc', 'uts', 'cgroup')
 PROTECTED_PROBES = ('codex-home', 'git-common', 'other-seat', 'dispatch-registry')
@@ -60,29 +59,15 @@ def overlaps(first, second):
     return first == second or first in second.parents or second in first.parents
 
 
-def validate_ports(slots):
-    ranges = []
-    for slot in slots:
-        first, last = slot['port_range']
-        pg, proxy = slot['pg_port'], slot['proxy_port']
-        if not all(type(port) is int for port in (first, last, pg, proxy)) or not (
-                1024 <= first <= min(pg, proxy) < max(pg, proxy) <= last <= 65535):
-            raise ValueError('席位端口和保留区间无效')
-        if any(first <= upper and lower <= last for lower, upper in ranges):
-            raise ValueError('席位端口区间重叠')
-        ranges.append((first, last))
-
-
 def plan_dispatch(policy, state, slot, request):
-    if slot not in SEATS or not isinstance(request, dict) or request.keys() != {'task', 'mode', 'dispatch'}:
+    seat = next((item for item in policy['slots'] if item['id'] == slot), None)
+    if seat is None or not isinstance(request, dict) or request.keys() != {'task', 'mode', 'dispatch'}:
         raise ValueError('派发请求或席位无效')
     task, mode, requested_path = (request[key] for key in ('task', 'mode', 'dispatch'))
     if (not isinstance(task, str) or not TASK_ID.fullmatch(task) or mode not in ('seat', 'review')
             or not isinstance(requested_path, str)):
         raise ValueError('派发卡号、模式或路径无效')
 
-    validate_ports(policy['slots'])
-    seat = next(seat for seat in policy['slots'] if seat['id'] == slot)
     binding = state['slots'][slot]
     if (state['schema_version'] != 2 or binding['id'] != slot or Path(binding['path']) != Path(seat['path'] or '')
             or not binding['task']):

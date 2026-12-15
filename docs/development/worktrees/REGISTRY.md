@@ -20,19 +20,22 @@
 | CRM 主目录 | `~/CP6.CRM` |
 | Platform 主目录 | `~/CP6.Platform` |
 | Handoff 主目录 | `~/CP6.AI-Handoff` |
-| DEV-1 | `~/CP6-worktrees/dev-1` |
-| DEV-2 | `~/CP6-worktrees/dev-2` |
+| DEV-1，Main 线 | `~/CP6-worktrees/dev-1` |
+| DEV-2，CRM 线 | `~/CP6-worktrees/dev-2` |
+| DEV-3，Main 线 | `/home/cp6/CP6-worktrees/dev-3` |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` |
 
 Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及恢复正式方案的条件见 [Linux 过渡运行方式](LINUX.md#过渡运行方式例外截止-2026-12-27)，端口仍以 [Linux 登记](LINUX.md#登记和端口)为准。
 
 ## 活动主机与跨主机配额
 
-Windows 和 Linux 两台主机、四仓**合计最多两个开发席位和一个集成席位**。`DUAL_LANE_SERIAL` 每线一次一卡，临时借位由总控登记并经 `bind` 执行。实际写入任务须经 `start` 领取。满额排队。
+四仓跨主机合计最多 3 个开发席位和 1 个集成席位。`DUAL_LANE_SERIAL` 下 Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每席一次一卡。CRM 无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
 
-schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`，初始三席均为 `windows`。旧登记整项缺失时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。提供映射时须覆盖全部固定席位，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
+schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-3 只在 Linux 登记。旧登记整项缺失时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
 `status` 在每个席位的 `active_platform` 列显示登记值。`start`、`resume` 和 `bind` 在非活动主机上返回 `ACTIVE_PLATFORM`。若本机仍有该席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
+
+采用 DEV-3 的登记时，由总控建立并核对对应 Git 工作树，再用新版工具领取任务。旧状态文件中的任务与跨仓绑定继续有效，`status` 会显示新席位，实体工作树缺失时会报告布局错误。
 
 每次迁移一个席位。总控按[统一政策](POLICY.md)完成旧主机的任务收尾，停止该席位的派发与 PostgreSQL 服务，核对两端占用，再提交只改 `active_platforms` 中该席位值的小 PR。合并后先让两台主机的可信工具和登记同步到采用提交，核对两侧 `status`，再在新主机领取席位。
 
