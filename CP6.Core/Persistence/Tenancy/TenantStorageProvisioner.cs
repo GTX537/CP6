@@ -58,7 +58,7 @@ internal sealed class TenantStorageProvisioner
                 await Execute("SET LOCAL search_path = pg_catalog");
                 await Execute(LedgerSql);
                 // 空库按当前清单首次开通。已有共享布局仅接受独立的显式升级。
-                await ApplyAndProtectErpExtensionsAsync(connection, tx, scripts, ct);
+                await ApplyAndProtectErpExtensionsAsync(connection, tx, scripts, ct: ct);
             }
             else
             {
@@ -87,7 +87,8 @@ internal sealed class TenantStorageProvisioner
             }
             results.Add(result);
             await TenantLoginDirectoryV1.ValidateAsync(connection,tx,results.Select(r => new TenantLoginV1(r.TenantId,r.RuntimeLogin)).ToArray(),ct);
-            await ValidateHistoryAsync(connection, tx, results, baselineVersion, extensionsInstalled: true, "history-rejected", ct);
+            await ValidateHistoryAsync(connection, tx, results,
+                ErpHistory(baselineVersion, TenantProvisioningMigrations.ErpManifest.Count), "history-rejected", ct);
             await using (var save = new NpgsqlCommand("INSERT INTO cp6_provisioning_v1.installation VALUES (true,@hash) ON CONFLICT (singleton) DO UPDATE SET fingerprint=excluded.fingerprint",connection,tx))
             {
                 save.Parameters.AddWithValue("hash",await TenantProvisioningCatalog.HashAsync(connection,tx,ct));
@@ -123,15 +124,15 @@ internal sealed class TenantStorageProvisioner
                 return UpgradeResult(target, applied: false, before, before);
             }
 
-            await ApplyAndProtectErpExtensionsAsync(connection, tx, scripts, ct);
-            var after = await ValidateHistoryAsync(connection, tx, results, baselineVersion,
-                extensionsInstalled: true, "migration-version-rejected", ct);
+            await ApplyAndProtectErpExtensionsAsync(connection, tx, scripts, before.Length, ct);
+            var after = await ValidateHistoryAsync(connection, tx, results,
+                ErpHistory(baselineVersion, TenantProvisioningMigrations.ErpManifest.Count), "migration-version-rejected", ct);
             var receipt = UpgradeResult(target, applied: true, before, after);
 
-            // 升级回执区分已显式前滚的旧库和仅有基线的旧库。回执列、封印、DDL 和历史随同一事务提交。
-            await Sql(connection, tx, "ALTER TABLE cp6_provisioning_v1.installation ADD COLUMN erp_layout_upgrade_v1 jsonb", ct);
+            // 保留旧升级回执。新回执、封印、DDL 和历史随同一事务提交。
+            await Sql(connection, tx, "ALTER TABLE cp6_provisioning_v1.installation ADD COLUMN erp_layout_upgrade_v2 jsonb", ct);
             await using var save = new NpgsqlCommand("""
-                UPDATE cp6_provisioning_v1.installation SET fingerprint=@seal, erp_layout_upgrade_v1=@receipt WHERE singleton
+                UPDATE cp6_provisioning_v1.installation SET fingerprint=@seal, erp_layout_upgrade_v2=@receipt WHERE singleton
                 """, connection, tx);
             save.Parameters.AddWithValue("seal", await TenantProvisioningCatalog.HashAsync(connection, tx, ct));
             save.Parameters.AddWithValue("receipt", NpgsqlTypes.NpgsqlDbType.Jsonb, JsonSerializer.Serialize(receipt));
@@ -148,7 +149,9 @@ internal sealed class TenantStorageProvisioner
     private static TenantErpLayoutUpgradeResult UpgradeResult(TenantProvisioningTarget target, bool applied,
         TenantProvisioningHistoryEntry[] before, TenantProvisioningHistoryEntry[] after)
         => new(applied, target.Database, target.DatabaseOid, target.SystemIdentifier,
-            TenantProvisioningMigrations.ErpManifestSha256, before, after);
+            after.Length == TenantProvisioningMigrations.PreviousErpCount
+                ? TenantProvisioningMigrations.PreviousErpManifestSha256
+                : TenantProvisioningMigrations.ErpManifestSha256, before, after);
 
     private static async Task<TenantProvisioningMigrations> OpenTargetAsync(NpgsqlConnection connection,
         TenantProvisioningTarget target, string? runtimeLogin, CancellationToken ct)
@@ -190,22 +193,25 @@ internal sealed class TenantStorageProvisioner
         await ValidateLedgerRoot(c, tx, ct);
         await Sql(c, tx, $"SELECT pg_catalog.pg_advisory_xact_lock({TenantLoginDirectoryV1.DirectoryLockNamespace},1); LOCK TABLE cp6_tenancy_v1.login_tenant IN ACCESS EXCLUSIVE MODE", ct);
         string seal;
-        string? receipt;
+        string? previousReceipt, receipt;
         await using (var state = new NpgsqlCommand("""
-            SELECT fingerprint, NULLIF((to_jsonb(i)->'erp_layout_upgrade_v1')::text, 'null')
+            SELECT fingerprint, NULLIF((to_jsonb(i)->'erp_layout_upgrade_v1')::text, 'null'),
+                NULLIF((to_jsonb(i)->'erp_layout_upgrade_v2')::text, 'null')
             FROM cp6_provisioning_v1.installation i WHERE singleton
             """, c, tx))
         await using (var row = await state.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct)) throw new TenantProvisioningException("incomplete-layout");
             seal = row.GetString(0);
-            receipt = row.IsDBNull(1) ? null : row.GetString(1);
+            previousReceipt = row.IsDBNull(1) ? null : row.GetString(1);
+            receipt = row.IsDBNull(2) ? null : row.GetString(2);
         }
         if (seal != await TenantProvisioningCatalog.HashAsync(c, tx, ct))
             throw new TenantProvisioningException("layout-drift");
 
         var results = new List<TenantProvisioningResult>();
         string? legacyHash = null;
+        var hasPreviousResult = false;
         var hasCurrentResult = false;
         await using (var command = new NpgsqlCommand("SELECT canonical,result FROM cp6_provisioning_v1.operations ORDER BY operation_id", c, tx))
         await using (var rows = await command.ExecuteReaderAsync(ct))
@@ -214,34 +220,59 @@ internal sealed class TenantStorageProvisioner
                 var saved = JsonSerializer.Deserialize<TenantProvisioningResult>(rows.GetString(1))
                     ?? throw new TenantProvisioningException("incomplete-layout");
                 var legacy = TenantProvisioningMigrations.IsLegacyHash(saved.Scripts);
+                var previous = saved.Scripts == TenantProvisioningMigrations.PreviousHash;
+                var current = saved.Scripts == scripts.Hash;
                 if (saved.Database != target.Database || saved.DatabaseOid != target.DatabaseOid
                     || saved.SystemIdentifier != target.SystemIdentifier || saved.Profile != TenantMessagingProfile.CombinedModelVersion
                     || saved.Migration != TenantMessagingProfile.CombinedMigrationVersion
-                    || (!legacy && saved.Scripts != scripts.Hash)
+                    || !(legacy || previous || current)
                     || (legacy && legacyHash is not null && legacyHash != saved.Scripts))
                     throw new TenantProvisioningException("version-rejected");
                 if (request is not null && saved.OperationId == request.OperationId && rows.GetString(0) != request.Canonical(saved.Scripts))
                     throw new TenantProvisioningException("operation-conflict");
                 if (legacy)
                     legacyHash = saved.Scripts;
-                else
-                    hasCurrentResult = true;
+                hasPreviousResult |= previous;
+                hasCurrentResult |= current;
                 results.Add(saved);
             }
         if (results.Count == 0) throw new TenantProvisioningException("incomplete-layout");
         await TenantLoginDirectoryV1.ValidateAsync(c, tx, results.Select(r => new TenantLoginV1(r.TenantId, r.RuntimeLogin)).ToArray(), ct);
 
         var baselineVersion = legacyHash is not null ? TenantProvisioningMigrations.LegacyProductVersion : TenantProvisioningMigrations.ProductVersion;
-        var history = await ValidateHistoryAsync(c, tx, results, baselineVersion, hasCurrentResult || receipt is not null,
-            request is null ? "migration-version-rejected" : "history-rejected", ct);
+        if (previousReceipt is not null)
+        {
+            if (legacyHash is null)
+                throw new TenantProvisioningException("migration-version-rejected");
+            ValidateUpgradeReceipt(previousReceipt, target, baselineVersion, 1, TenantProvisioningMigrations.PreviousErpCount);
+        }
+        var installedCount = hasPreviousResult || previousReceipt is not null ? TenantProvisioningMigrations.PreviousErpCount : 1;
+        var currentCount = TenantProvisioningMigrations.ErpManifest.Count;
         if (receipt is not null)
         {
-            using var stored = JsonDocument.Parse(receipt);
-            var expected = UpgradeResult(target, applied: true, history[..1], history);
-            if (legacyHash is null || !JsonElement.DeepEquals(stored.RootElement, JsonSerializer.SerializeToElement(expected)))
+            if (legacyHash is null && !hasPreviousResult)
                 throw new TenantProvisioningException("migration-version-rejected");
+            ValidateUpgradeReceipt(receipt, target, baselineVersion, installedCount, currentCount);
+            installedCount = currentCount;
         }
+        else if (hasCurrentResult)
+        {
+            if (legacyHash is not null || hasPreviousResult)
+                throw new TenantProvisioningException("migration-version-rejected");
+            installedCount = currentCount;
+        }
+        var history = await ValidateHistoryAsync(c, tx, results, ErpHistory(baselineVersion, installedCount),
+            request is null ? "migration-version-rejected" : "history-rejected", ct);
         return (results, history, baselineVersion);
+    }
+
+    private static void ValidateUpgradeReceipt(string receipt, TenantProvisioningTarget target, string baselineVersion,
+        int from, int to)
+    {
+        using var stored = JsonDocument.Parse(receipt);
+        var expected = UpgradeResult(target, applied: true, ErpHistory(baselineVersion, from), ErpHistory(baselineVersion, to));
+        if (!JsonElement.DeepEquals(stored.RootElement, JsonSerializer.SerializeToElement(expected)))
+            throw new TenantProvisioningException("migration-version-rejected");
     }
 
     private static async Task<uint> ValidateNewLogin(NpgsqlConnection c,NpgsqlTransaction tx,TenantProvisioningRequest request,CancellationToken ct)
@@ -284,16 +315,17 @@ internal sealed class TenantStorageProvisioner
         await Sql(c,tx,$"GRANT CONNECT ON DATABASE {Q(c.Database)} TO {role}; GRANT USAGE ON SCHEMA public,cp6_tenancy_v1 TO {role}; GRANT EXECUTE ON FUNCTION cp6_tenancy_v1.current_tenant_id(),public.cp6_cp936_length_v1(text) TO {role}",ct);
     }
 
+    private static TenantProvisioningHistoryEntry[] ErpHistory(string baselineVersion, int count)
+        => TenantProvisioningMigrations.ErpManifest.Take(count).Select((entry, index) => new TenantProvisioningHistoryEntry(
+            entry.Id, index == 0 ? baselineVersion : TenantProvisioningMigrations.ProductVersion)).ToArray();
+
     private static async Task<TenantProvisioningHistoryEntry[]> ValidateHistoryAsync(NpgsqlConnection c, NpgsqlTransaction tx,
-        List<TenantProvisioningResult> results, string baselineVersion, bool extensionsInstalled, string sharedError, CancellationToken ct)
+        List<TenantProvisioningResult> results, TenantProvisioningHistoryEntry[] expectedErp, string sharedError, CancellationToken ct)
     {
         var erp = await ReadHistoryAsync(c, tx, "__EFMigrationsHistory_ErpIntegration", ct);
         var identity = await ReadHistoryAsync(c, tx, "__EFMigrationsHistory_IdentityPriority", ct);
-        var erpManifest = TenantProvisioningMigrations.ErpManifest;
-        var expectedErp = erpManifest.Take(extensionsInstalled ? erpManifest.Count : 1)
-            .Select((entry, index) => new TenantProvisioningHistoryEntry(entry.Id,
-                index == 0 ? baselineVersion : TenantProvisioningMigrations.ProductVersion));
-        var expectedIdentity = new TenantProvisioningHistoryEntry(TenantProvisioningMigrations.IdentityManifest[0].Id, baselineVersion);
+        var expectedIdentity = new TenantProvisioningHistoryEntry(TenantProvisioningMigrations.IdentityManifest[0].Id,
+            expectedErp[0].ProductVersion);
         if (!erp.SequenceEqual(expectedErp) || identity.Length != 1 || identity[0] != expectedIdentity)
             throw new TenantProvisioningException(sharedError);
 
@@ -320,9 +352,9 @@ internal sealed class TenantStorageProvisioner
     }
 
     internal static async Task ApplyAndProtectErpExtensionsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction,
-        TenantProvisioningMigrations scripts, CancellationToken ct = default)
+        TenantProvisioningMigrations scripts, int installedCount = 1, CancellationToken ct = default)
     {
-        await Sql(connection, transaction, scripts.ErpExtensions, ct);
+        await Sql(connection, transaction, scripts.ErpExtensionsAfter(installedCount), ct);
         await Sql(connection, transaction, ProtectErpExtensionObjectsSql, ct);
     }
 
@@ -331,26 +363,35 @@ internal sealed class TenantStorageProvisioner
     private const string ProtectErpExtensionObjectsSql = """
         DO $cp6_extensions$
         DECLARE
-            trigger_function oid := 'erp_integration.ic_preserve_original_v1()'::regprocedure;
+            trigger_function regprocedure;
             recipient record;
         BEGIN
-            REVOKE ALL ON FUNCTION erp_integration.ic_preserve_original_v1() FROM PUBLIC;
-            FOR recipient IN SELECT DISTINCT r.rolname FROM pg_catalog.pg_proc p
-                CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
-                JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
-                WHERE p.oid=trigger_function AND a.grantee<>p.proowner
+            FOREACH trigger_function IN ARRAY ARRAY[
+                'erp_integration.ic_preserve_original_v1()'::regprocedure,
+                'erp_integration.ic_progress_v1()'::regprocedure,
+                'erp_integration.ic_immutable_v1()'::regprocedure]
             LOOP
-                EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION erp_integration.ic_preserve_original_v1() FROM %I', recipient.rolname);
+                EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', trigger_function);
+                FOR recipient IN SELECT DISTINCT r.rolname FROM pg_catalog.pg_proc p
+                    CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) a
+                    JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+                    WHERE p.oid=trigger_function AND a.grantee<>p.proowner
+                LOOP
+                    EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION %s FROM %I', trigger_function, recipient.rolname);
+                END LOOP;
             END LOOP;
             IF (SELECT count(*) FROM pg_catalog.pg_class c
                 WHERE c.relnamespace='erp_integration'::regnamespace AND c.relkind='r'
                   AND c.relname IN ('BusinessPartnerResultReadV1','ic_source_control_v1','ic_source_publication_v1',
-                                    'ic_grant_v1','ic_control_grant_v1','ic_execution_v1')
+                                    'ic_grant_v1','ic_control_grant_v1','ic_execution_v1',
+                                    'ic_generation_v1','ic_handoff_v1','ic_inbox_v1','ic_quarantine_v1',
+                                    'ic_request_v1','ic_slot_v1','ic_read_v1','ic_command_v1',
+                                    'ic_decision_v1','ic_intake_v1','ic_result_v1','ic_outbox_v1')
                   AND c.relowner=current_user::regrole
                   AND NOT EXISTS(SELECT FROM pg_catalog.aclexplode(c.relacl) a WHERE a.grantee<>c.relowner)
                   AND NOT EXISTS(SELECT FROM pg_catalog.pg_attribute col
                     CROSS JOIN LATERAL pg_catalog.aclexplode(col.attacl) a
-                    WHERE col.attrelid=c.oid AND a.grantee<>c.relowner))<>6
+                    WHERE col.attrelid=c.oid AND a.grantee<>c.relowner))<>18
             THEN
                 RAISE EXCEPTION '租户开通的 ERP 新对象授权偏离审查结果' USING ERRCODE='42501';
             END IF;

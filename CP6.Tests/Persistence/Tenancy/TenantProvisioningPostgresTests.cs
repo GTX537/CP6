@@ -91,7 +91,8 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
             {
                 "20261002151345_PostgreSqlErpIntegrationBaselineV1",
                 "20261118154500_BusinessPartnerResultReadV1",
-                "20261120081000_CommercialProtectionV1"
+                "20261120081000_CommercialProtectionV1",
+                "20261212224500_CommercialIntakeV1"
             }, Assert.IsType<string[]>(await TenantStoragePostgresFixture.Scalar(admin, """
                 SELECT array_agg("MigrationId" ORDER BY "MigrationId" COLLATE "C")
                 FROM public."__EFMigrationsHistory_ErpIntegration"
@@ -180,7 +181,10 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
     private static readonly string[] ReviewedErpTables =
     [
         "BusinessPartnerResultReadV1", "ic_source_control_v1", "ic_source_publication_v1",
-        "ic_grant_v1", "ic_control_grant_v1", "ic_execution_v1"
+        "ic_grant_v1", "ic_control_grant_v1", "ic_execution_v1",
+        "ic_generation_v1", "ic_handoff_v1", "ic_inbox_v1", "ic_quarantine_v1",
+        "ic_request_v1", "ic_slot_v1", "ic_read_v1", "ic_command_v1",
+        "ic_decision_v1", "ic_intake_v1", "ic_result_v1", "ic_outbox_v1"
     ];
 
     private static async Task AssertReviewedErpPermissions(NpgsqlConnection admin)
@@ -197,12 +201,15 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
                    AND c.relkind='r' AND c.relname=ANY(@tables)
                    AND c.relowner=current_user::regrole
                    AND NOT EXISTS(SELECT FROM aclexplode(c.relacl) a WHERE a.grantee<>c.relowner)
-                   AND NOT has_table_privilege('provision_probe_member',c.oid,'SELECT,INSERT,UPDATE,DELETE'))=6
+                   AND NOT has_table_privilege('provision_probe_member',c.oid,'SELECT,INSERT,UPDATE,DELETE'))=cardinality(@tables)
                 AND (SELECT count(*) FROM pg_trigger WHERE tgfoid='erp_integration.ic_preserve_original_v1()'::regprocedure
                      AND tgenabled='O' AND NOT tgisinternal)=5
                 AND NOT EXISTS(SELECT FROM pg_proc p,
                      LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
-                     WHERE p.oid='erp_integration.ic_preserve_original_v1()'::regprocedure AND a.grantee<>p.proowner)
+                     WHERE p.oid IN ('erp_integration.ic_preserve_original_v1()'::regprocedure,
+                                     'erp_integration.ic_progress_v1()'::regprocedure,
+                                     'erp_integration.ic_immutable_v1()'::regprocedure)
+                       AND a.grantee<>p.proowner)
                 AND NOT EXISTS(SELECT FROM pg_namespace n,LATERAL aclexplode(n.nspacl) a
                      WHERE n.nspname IN ('public','erp_integration','crm_identity_priority',@schema)
                        AND a.grantee IN (0,'provision_probe_member'::regrole))
@@ -210,10 +217,17 @@ public sealed class TenantProvisioningPostgresTests(TenantStoragePostgresFixture
                      WHERE a.grantee IN (0,'provision_probe_member'::regrole))
                 AND has_schema_privilege('provision_probe_member','erp_integration','USAGE')
                 AND has_table_privilege('provision_probe_member','erp_integration."Cp6_OutboxMessage"','SELECT')
+                AND has_table_privilege('provision_probe_member','erp_integration."Cp6_OutboxMessage"','INSERT')
             """, admin, tx);
         acl.Parameters.AddWithValue("tables", ReviewedErpTables);
         acl.Parameters.AddWithValue("schema", "t_" + TenantStorageContext.A.ToString("N"));
         Assert.True(await acl.ExecuteScalarAsync() is true);
+        await using var revoke = new NpgsqlCommand("REVOKE tenant_a FROM provision_probe_member", admin, tx);
+        await revoke.ExecuteNonQueryAsync();
+        await using var revokedRights = new NpgsqlCommand("""
+            SELECT has_table_privilege('provision_probe_member','erp_integration."Cp6_OutboxMessage"','SELECT,INSERT')
+            """, admin, tx);
+        Assert.True(await revokedRights.ExecuteScalarAsync() is false);
         await tx.RollbackAsync();
     }
 
