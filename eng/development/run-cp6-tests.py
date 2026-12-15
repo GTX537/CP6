@@ -355,7 +355,17 @@ def positive(value):
     return number
 
 
-def configure(run):
+def http_timeout_seconds(value):
+    if re.fullmatch(r"[0-9]+", value):
+        seconds = int(value)
+        if 1 <= seconds <= 86400:
+            return seconds
+    raise argparse.ArgumentTypeError("HTTP 请求时限须为 1 至 86400 的整数秒。")
+
+
+def configure(run, http_timeout=None):
+    if http_timeout is not None:
+        os.environ["CP6_TEST_HTTP_TIMEOUT_SECONDS"] = str(http_timeout)
     os.environ.update({
         "DOTNET_ROOT": str(run.dotnet.parent),
         "DOTNET_CLI_UI_LANGUAGE": "en-US",
@@ -441,6 +451,9 @@ def main():
     parser.add_argument("--jobs", default=2, type=positive, help="OrderPriceCorrection 的并行分段数")
     parser.add_argument("--order-cases", default=72, type=positive, help="每段目标用例数，同一理论方法保持在一段")
     parser.add_argument("--timeout-seconds", default=10800, type=positive, help="单次命令的时间上限")
+    if sys.platform == "linux":
+        parser.add_argument("--http-timeout-seconds", type=http_timeout_seconds,
+                            help="设置测试宿主的 HTTP 请求时限（秒），覆盖 CP6_TEST_HTTP_TIMEOUT_SECONDS")
     parser.add_argument("--filter", default="", help="可选 VSTest 过滤条件，定向冒烟使用")
     parser.add_argument("--no-build", action="store_true", help="复用默认 bin/obj 中已构建的测试和 CLI")
     args = parser.parse_args()
@@ -460,7 +473,10 @@ def main():
     for folder in ("logs", "results", "work"):
         (run.output / folder).mkdir()
     try:
-        configure(run)
+        http_timeout = getattr(args, "http_timeout_seconds", None)
+        configure(run, http_timeout)
+        if http_timeout is not None:
+            summary["http_timeout_seconds"] = http_timeout
         check_ports(args.ports)
         summary["head"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
         build(run, args.no_build)
