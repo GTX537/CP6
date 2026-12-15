@@ -50,17 +50,69 @@ class RegistryTests(unittest.TestCase):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         expected = json.loads(path.read_text(encoding='utf-8')).get('active_platforms')
         self.assertIsInstance(expected, dict)
-        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'INTEGRATION-1'})
+        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'DEV-3', 'INTEGRATION-1'})
         for platform in ('windows', 'linux'):
             with self.subTest(platform=platform):
                 policy = manage.registry_config.load(path, platform=platform)
                 self.assertEqual(policy.get('current_platform'), platform)
                 self.assertEqual(policy.get('active_platforms'), expected)
 
+    def test_linux_registers_third_development_seat(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        policy = manage.registry_config.load(path, platform='linux', home=PurePosixPath('/home/cp6'))
+        development = [seat for seat in policy['slots'] if seat['kind'] == 'development']
+        self.assertEqual([seat['id'] for seat in development], ['DEV-1', 'DEV-2', 'DEV-3'])
+        third = development[-1]
+        self.assertEqual(third['path'], '/home/cp6/CP6-worktrees/dev-3')
+        self.assertEqual(third['repository'], 'CP6')
+        self.assertEqual(third['port_range'], [55850, 55899])
+        self.assertEqual((third['pg_port'], third['proxy_port']), (55850, 55851))
+        self.assertEqual(policy['active_platforms']['DEV-3'], 'linux')
+        windows = manage.registry_config.load(path, platform='windows')
+        self.assertNotIn('DEV-3', {seat['id'] for seat in windows['slots']})
+
+    def test_schema3_rejects_cross_host_excess_and_overlapping_linux_ports(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        source = path.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for slot_id, kind in (('DEV-4', 'development'), ('INTEGRATION-2', 'integration')):
+                with self.subTest(slot=slot_id):
+                    registry = json.loads(source)
+                    registry['active_platforms'][slot_id] = 'windows'
+                    registry['platforms']['windows']['slots'].append(
+                        dict(id=slot_id, kind=kind, path=f'@windows/CP6-worktrees/{slot_id.lower()}'))
+                    fixture.write_text(json.dumps(registry), encoding='utf-8')
+                    for platform in ('windows', 'linux'):
+                        with self.assertRaisesRegex(ValueError, '^QUOTA:'):
+                            manage.registry_config.load(fixture, platform=platform)
+            registry = json.loads(source)
+            registry['platforms']['linux']['slots'][1]['port_range'][0] = 55464
+            fixture.write_text(json.dumps(registry), encoding='utf-8')
+            for platform in ('linux', 'windows'):
+                with self.assertRaisesRegex(ValueError, '席位端口区间重叠'):
+                    manage.registry_config.load(fixture, platform=platform)
+
+    def test_registry_rejects_renamed_seat_even_within_quota(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        registry = json.loads(path.read_text(encoding='utf-8'))
+        for layout in registry['platforms'].values():
+            layout['slots'][0]['id'] = 'DEV-4'
+        registry['active_platforms']['DEV-4'] = registry['active_platforms'].pop('DEV-1')
+        legacy = dict(schema_version=2, slots=registry['platforms']['windows']['slots'])
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for data in (registry, legacy):
+                fixture.write_text(json.dumps(data), encoding='utf-8')
+                for platform in ('linux', 'windows'):
+                    with self.subTest(schema=data['schema_version'], platform=platform):
+                        with self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
+                            manage.registry_config.load(fixture, platform=platform)
+
     def test_schema3_rejects_incomplete_unknown_or_noncanonical_active_platforms(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         registry = json.loads(path.read_text(encoding='utf-8'))
-        valid = {'DEV-1': 'linux', 'DEV-2': 'windows', 'INTEGRATION-1': 'windows'}
+        valid = {'DEV-1': 'linux', 'DEV-2': 'windows', 'DEV-3': 'linux', 'INTEGRATION-1': 'windows'}
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
             fixture.write_text(json.dumps(dict(registry, active_platforms=valid)), encoding='utf-8')
@@ -69,6 +121,7 @@ class RegistryTests(unittest.TestCase):
             for label, active_platforms in (
                 ('缺席位', {'DEV-1': 'linux'}),
                 ('未知席位', dict(valid, UNKNOWN='linux')),
+                ('仅 Linux 登记的席位转为 Windows', {**valid, 'DEV-3': 'windows'}),
                 ('非法值', {**valid, 'DEV-1': 'darwin'}),
                 ('大小写变体', {**valid, 'DEV-1': 'Linux'}),
                 ('空值', {**valid, 'DEV-1': None}),
@@ -171,6 +224,61 @@ class LinuxProcessTests(unittest.TestCase):
             rows, errors = scan.linux_matches(*args, **options, unit_query=lambda _: unit)
             self.assertEqual(rows['DEV-1'], [])
             self.assertIn(32, errors)
+
+    def test_dev3_service_is_attributed_without_using_process_paths(self):
+        scan = inventory.process_scan
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            proc = root / '42'
+            proc.mkdir()
+            (proc / 'comm').write_text('worker\n')
+            for service in ('cp6-seat@DEV-3.service', 'cp6-pg@DEV-3.service'):
+                with self.subTest(service=service):
+                    cgroup = f'/user.slice/user-123.slice/user@123.service/app.slice/{service}'
+                    (proc / 'cgroup').write_text(f'0::{cgroup}\n')
+                    unit = scan.Unit(service, cgroup, 42, 'f' * 32, 'active')
+                    rows, errors = scan.linux_matches(
+                        {'DEV-3': '/home/cp6/CP6-worktrees/dev-3'}, root, uid=123,
+                        owner=lambda _: 123, excluded=set(), unit_query=lambda _: unit)
+                    self.assertEqual(rows['DEV-3'], [{'pid': 42, 'name': 'worker'}])
+                    self.assertEqual(errors, [])
+
+    def test_service_attribution_requires_local_registration(self):
+        scan = inventory.process_scan
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            proc = root / '42'
+            proc.mkdir()
+            (proc / 'comm').write_text('worker\n')
+            service = 'cp6-seat@DEV-3.service'
+            cgroup = f'/user.slice/user-123.slice/user@123.service/app.slice/{service}'
+            (proc / 'cgroup').write_text(f'0::{cgroup}\n')
+            unit = scan.Unit(service, cgroup, 42, 'f' * 32, 'active')
+            rows, errors = scan.linux_matches({'DEV-1': '/work/other'}, root, uid=123, owner=lambda _: 123,
+                                              excluded=set(), unit_query=lambda _: unit)
+            self.assertEqual(rows, {'DEV-1': []})
+            self.assertEqual(errors, [])
+
+    def test_scan_rejects_unapproved_ids_and_preserves_inventory_paths(self):
+        scan = inventory.process_scan
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            proc = root / '42'
+            proc.mkdir()
+            (proc / 'comm').write_text('worker\n')
+            (proc / 'cmdline').write_bytes(b'worker\0')
+            options = dict(uid=123, owner=lambda _: 123, excluded=set())
+            with patch.object(scan.os, 'readlink', return_value='/work/fixture/worker'):
+                for name in ('DEV-4', 'dev-1'):
+                    with self.subTest(slot=name):
+                        service = f'cp6-seat@{name}.service'
+                        (proc / 'cgroup').write_text(f'0::/app.slice/{service}\n')
+                        self.assertIsNone(scan.SERVICE.fullmatch(service))
+                        with self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
+                            scan.linux_matches({name: '/work/fixture'}, root, **options)
+                rows, errors = scan.linux_matches({'/work/fixture': '/work/fixture'}, root, **options)
+                self.assertEqual(rows['/work/fixture'], [{'pid': 42, 'name': 'worker'}])
+                self.assertEqual(errors, [])
 
     def test_malformed_cgroup_cannot_be_used_to_confirm_idle_seat(self):
         with tempfile.TemporaryDirectory() as temp:

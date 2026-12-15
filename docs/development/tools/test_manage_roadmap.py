@@ -164,8 +164,11 @@ class ProgressIntegrityTests(unittest.TestCase):
     def test_render_dual_lane_serial_links_to_decision(self):
         self.data["dispatch_policy"]["card_execution_policy"]["mode"] = "DUAL_LANE_SERIAL"
         view = roadmap.render(self.data)["07-detailed-tasks.md"]
-        self.assertIn("Main／CRM 双线并行，每线一次一卡。", view)
-        self.assertIn("[双线治理决定](decisions/DECISION-20261126-two-lanes.md)", view)
+        self.assertIn(
+            "Main／CRM 双线并行，每线一次一卡。"
+            "CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。"
+            "并行各卡的互斥资源（`exclusive_resources`）不得重叠。", view)
+        self.assertIn("[席位决定](decisions/DECISION-20261215-dev3.md)", view)
 
     def test_render_single_chat_serial_preserves_existing_instructions(self):
         self.data["dispatch_policy"]["card_execution_policy"]["mode"] = "SINGLE_CHAT_SERIAL"

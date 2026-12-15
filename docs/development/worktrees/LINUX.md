@@ -2,11 +2,11 @@
 
 按《DEVOPS-LINUX-03 搬迁检查单》第 2 节逐席切换，顺序为 DEV-2 → DEV-1 → INTEGRATION-1 → 总控。DEV-2 在 WP12-18 合并且 Windows 侧席位收尾后切换。DEV-1 须等用户决定 WP08-04 的处置方式，且总控确认 Windows 侧 DEV-1 已按政策收尾并释放后，才能切换：若决定合并，先核实远端已采用；若决定暂缓，先保存并回读精确的远端提交，处置好开放的 PR，再按暂缓流程释放席位。用户决定前，DEV-1 留在 Windows。两卡复核完成后迁 INTEGRATION-1。每个席位通过全部 S1–S7 冒烟检查后，才迁下一席。三席均通过冒烟且迁移准备卡第 6、7、8 项已有结论后，最后迁总控。
 
-迁移期间，Windows 继续承担尚未切换席位的日常开发。总控共同核对两台主机的持卡和互斥资源，遵守 `DUAL_LANE_SERIAL` 和四仓跨主机合计两个开发席位加一个集成席位的上限。[统一工作区政策](POLICY.md)
+迁移期间，Windows 继续承担尚未切换席位的日常开发。DEV-3 仅登记在 Linux，由总控在决定生效后按席位验收流程启用。总控共同核对两台主机的持卡和互斥资源，遵守 `DUAL_LANE_SERIAL` 和四仓跨主机合计最多 3 个开发席位和 1 个集成席位的上限。[统一工作区政策](POLICY.md)
 
 ## 登记和端口
 
-Linux 路径从运行用户家目录解析。四仓主目录依次为 `~/CP6`、`~/CP6.CRM`、`~/CP6.Platform`、`~/CP6.AI-Handoff`。实时状态位于 CP6 Git 公共目录的 `cp6-workspaces/state.json`。`tools/worktrees/manage.sh` 默认读取其所在 CP6 检出中的登记。总控在可信主目录执行 `status`、`start`、`resume` 和其他已授权的生命周期命令。[固定工作区登记](REGISTRY.md)
+Linux 登记中的 `@home/` 路径从运行用户家目录解析。四仓主目录依次为 `~/CP6`、`~/CP6.CRM`、`~/CP6.Platform`、`~/CP6.AI-Handoff`。实时状态位于 CP6 Git 公共目录的 `cp6-workspaces/state.json`。`tools/worktrees/manage.sh` 默认读取其所在 CP6 检出中的登记。总控在可信主目录执行 `status`、`start`、`resume` 和其他已授权的生命周期命令。[固定工作区登记](REGISTRY.md)
 
 席位的活动主机由登记文件中的 `active_platforms` 决定。总控完成旧主机收尾并将该席位的活动主机登记同步到两端后，即可在 Linux 上为该席位执行 `start`、`resume` 或 `bind`，并进行本席位的冒烟检查。[活动主机切换流程](REGISTRY.md#活动主机与跨主机配额)
 
@@ -14,6 +14,7 @@ Linux 路径从运行用户家目录解析。四仓主目录依次为 `~/CP6`、
 | --- | --- | --- | --- | --- |
 | DEV-1 | `~/CP6-worktrees/dev-1` | 55440–55464 | 55440 | 55441 |
 | DEV-2 | `~/CP6-worktrees/dev-2` | 55471–55479 | 55471 | 55472 |
+| DEV-3 | `/home/cp6/CP6-worktrees/dev-3` | 55850–55899 | 55850 | 55851 |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` | 55480–55499 | 55480 | 55481 |
 
 方案 A 下，每个 PG 用户服务独占 `~/.local/share/cp6-seats/<席位>/pgdata` 和 `socket`，禁用 TCP 监听。进入沙箱后使用 `PGHOST=/cp6/pg`、该席位的 `PGPORT`、`PGUSER=cp6_seat`、`PGDATABASE=cp6_dev`。宿主授权 peer 登录到可创建数据库的普通角色，集群管理员没有席位连接入口。若需要超级用户权限的验收，须由总控在本卡范围外另行决定。

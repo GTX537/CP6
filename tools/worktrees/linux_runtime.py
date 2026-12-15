@@ -205,7 +205,6 @@ def postgres(policy, slot):
     import pwd
 
     active_unit(f'cp6-pg@{slot}.service')
-    seat.validate_ports(policy['slots'])
     config = next(item for item in policy['slots'] if item['id'] == slot)
     root = private_directory(Path(policy['linux_runtime']['data']) / slot)
     if ',' in str(root):
@@ -282,9 +281,13 @@ def backup(policy):
 
 def main(args):
     policy = registry_config.load(seat.INSTALL / 'registry.json')
+    if (policy['schema_version'] != 3 or policy['current_platform'] != 'linux'
+            or not policy.get('linux_runtime')):
+        raise ValueError('用户服务须使用 schema 3 的 Linux 席位登记')
     if args == ['backup']:
         return backup(policy)
     commands = {'launch': launch, 'postgres': postgres, 'watchdog': watchdog}
-    if len(args) != 2 or args[0] not in commands or args[1] not in seat.SEATS:
+    if len(args) != 2 or args[0] not in commands:
         raise ValueError('用户服务入口或席位无效')
+    registry_config.registered_seat(policy, args[1])
     return commands[args[0]](policy, args[1])

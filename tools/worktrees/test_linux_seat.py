@@ -1,6 +1,7 @@
 """不启动真实服务，用临时夹具验证 Linux 派发的拒绝路径和挂载合同。"""
 
 import errno
+import json
 import os
 from pathlib import Path
 import stat
@@ -24,7 +25,8 @@ class LinuxSeatTests(unittest.TestCase):
         self.run = self.dispatch / 'DEV-1' / 'CARD-42'
         self.slot = dict(id='DEV-1', path=str(self.worktree), repository='CP6',
                          port_range=[55440, 55464], pg_port=55440, proxy_port=55441)
-        self.policy = dict(primary_checkouts=[dict(repository='CP6', path=str(self.repo))],
+        self.policy = dict(schema_version=3, current_platform='linux',
+                           primary_checkouts=[dict(repository='CP6', path=str(self.repo))],
                            slots=[self.slot, dict(id='DEV-2', path=str(self.other), repository='CP6',
                                                   port_range=[55471, 55479], pg_port=55471, proxy_port=55472)],
                            linux_runtime=dict(control=str(self.control), dispatch=str(self.dispatch), data=str(self.data),
@@ -40,6 +42,74 @@ class LinuxSeatTests(unittest.TestCase):
     def plan(self):
         import linux_seat
         return linux_seat.plan_dispatch(self.policy, self.state, 'DEV-1', self.request)
+
+    def test_dev3_can_dispatch_through_registered_linux_service(self):
+        import linux_runtime
+        import linux_seat
+        third_path = self.worktree.parent / 'dev-3'
+        third_path.mkdir()
+        third = dict(self.slot, id='DEV-3', path=str(third_path), port_range=[55850, 55899],
+                     pg_port=55850, proxy_port=55851)
+        self.policy['slots'].append(third)
+        key = 'CP6:CARD-42'
+        self.state['slots']['DEV-3'] = dict(third, task=key)
+        self.state['tasks'][key] = dict(self.task, slot='DEV-3', workspace=str(third_path))
+        dispatch = self.dispatch / 'DEV-3' / 'CARD-42'
+        dispatch.mkdir(parents=True)
+        request = dict(self.request, dispatch=str(dispatch))
+        plan = linux_seat.plan_dispatch(self.policy, self.state, 'DEV-3', request)
+        self.assertEqual(plan.workspace, third_path)
+        self.assertEqual(plan.seat['pg_port'], 55850)
+        with patch.object(linux_runtime.registry_config, 'load', return_value=self.policy), \
+                patch.object(linux_runtime, 'launch', return_value=0) as launch:
+            self.assertEqual(linux_runtime.main(['launch', 'DEV-3']), 0)
+            launch.assert_called_once_with(self.policy, 'DEV-3')
+            with self.assertRaisesRegex(ValueError, '席位无效'):
+                linux_runtime.main(['launch', 'DEV-4'])
+
+    def test_service_and_dispatch_reject_missing_or_unapproved_seat(self):
+        import linux_runtime
+        import linux_seat
+        for name, registered in (('DEV-3', False), ('DEV-4', True), ('dev-1', True)):
+            with self.subTest(slot=name, registered=registered):
+                policy = dict(self.policy)
+                if registered:
+                    policy['slots'] = [dict(self.slot, id=name)]
+                with patch.object(linux_runtime.registry_config, 'load', return_value=policy), \
+                        patch.object(linux_runtime, 'launch') as launch:
+                    with self.assertRaisesRegex(ValueError, '席位无效'):
+                        linux_runtime.main(['launch', name])
+                    launch.assert_not_called()
+                with self.assertRaisesRegex(ValueError, '席位无效'):
+                    linux_seat.plan_dispatch(policy, self.state, name, self.request)
+
+    def test_service_requires_validated_linux_schema3_before_callbacks(self):
+        import linux_runtime
+        import linux_seat
+        import registry_config
+        path = Path(__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        windows = registry_config.load(path, platform='windows')
+        legacy = dict(schema_version=2, slots=self.policy['slots'])
+        fixture = self.root / 'registry.json'
+        fixture.write_text(json.dumps(legacy), encoding='utf-8')
+        self.assertEqual(registry_config.load(fixture, platform='windows')['slots'], legacy['slots'])
+        with patch.object(linux_seat, 'INSTALL', self.root), \
+                patch.object(linux_runtime, 'launch') as launch, patch.object(linux_runtime, 'backup') as backup:
+            for args in (['launch', 'DEV-1'], ['backup']):
+                with self.subTest(args=args):
+                    with self.assertRaisesRegex(ValueError, 'schema 3'):
+                        linux_runtime.main(args)
+                    with patch.object(registry_config, 'load', return_value=windows):
+                        with self.assertRaisesRegex(ValueError, 'schema 3'):
+                            linux_runtime.main(args)
+            launch.assert_not_called()
+            backup.assert_not_called()
+
+    def test_dispatch_rechecks_overlapping_ports_after_load(self):
+        self.plan()
+        self.policy['slots'][1]['port_range'][0] = self.slot['port_range'][1]
+        with self.assertRaisesRegex(ValueError, '席位端口区间重叠'):
+            self.plan()
 
     def test_invalid_task_mode_and_cross_seat_dispatch_leave_existing_result_untouched(self):
         sentinel = self.run / 'result.must-stay'
@@ -144,10 +214,11 @@ class LinuxSeatTests(unittest.TestCase):
 
     def test_pg_service_units_fit_slot_port_ranges(self):
         import linux_seat
-        linux_seat.validate_ports(self.policy['slots'])
+        import registry_config
+        registry_config.validate_ports(self.policy['slots'])
         self.policy['slots'][1]['port_range'] = [55463, 55479]
         with self.assertRaisesRegex(ValueError, '重叠'):
-            linux_seat.validate_ports(self.policy['slots'])
+            registry_config.validate_ports(self.policy['slots'])
         argv = linux_seat.postgres_arguments(self.policy, self.slot)
         self.assertIn('listen_addresses=', argv)
         self.assertIn('port=55440', argv)
