@@ -25,7 +25,7 @@ CARD_EXECUTION_MODE_LINKS = {
         "Main／CRM 双线并行，每线一次一卡。"
         "CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。"
         "并行各卡的互斥资源（`exclusive_resources`）不得重叠。"
-        "核对完整前置后选择下一卡。[席位决定](decisions/DECISION-20261215-dev3.md)"
+        "核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)"
     ),
 }
 
@@ -597,14 +597,18 @@ def card_completion_counts(tasks, definitions):
     return counts
 
 
+def coverage_complete(row, tasks, definitions):
+    owners = row.get("implementation_task_ids", [])
+    return bool(owners) and all(fully_done(owner, tasks, definitions) for owner in owners)
+
+
 def validate_target_gaps(coverage, targets, tasks, definitions):
     errors = []
     for row in coverage:
         tid = row["target_id"]
         if tid not in targets:
             continue  # 覆盖集合错误由主校验边界报告。
-        owners = row.get("implementation_task_ids", [])
-        complete = bool(owners) and all(fully_done(owner, tasks, definitions) for owner in owners)
+        complete = coverage_complete(row, tasks, definitions)
         target = targets[tid]
         if target["delivery_state"] == "DONE":
             if not complete:
@@ -769,14 +773,50 @@ def render_cards(definitions, data):
     return cards
 
 
-def metrics(data):
+def metrics(data, definitions=None):
     runtime = [c for c in data["revision_acceptances"] if c["kind"] == "RUNTIME"]
-    return {"packages": len(data["work_packages"]), "targets": len(data["targets"]), "targets_assessed": sum(t["assessment"] not in {"PENDING", "DECISION_REQUIRED"} for t in data["targets"]), "targets_delivered": sum(t["delivery_state"] == "DONE" for t in data["targets"]), "original_inventories_complete": sum(t["original_acceptance_inventory"]["state"] == "COMPLETE" for t in data["targets"]), "revision_runtime": len(runtime), "runtime_states": dict(sorted(collections.Counter(c["state"] for c in runtime).items())), "historical_static": sum(c["kind"] == "HISTORICAL_STATIC" for c in data["revision_acceptances"])}
+    result = {
+        "packages": len(data["work_packages"]),
+        "targets": len(data["targets"]),
+        "targets_assessed": sum(t["assessment"] not in {"PENDING", "DECISION_REQUIRED"} for t in data["targets"]),
+        "targets_delivered": sum(t["delivery_state"] == "DONE" for t in data["targets"]),
+        "original_inventories_complete": sum(t["original_acceptance_inventory"]["state"] == "COMPLETE"
+                                             for t in data["targets"]),
+        "revision_runtime": len(runtime),
+        "runtime_states": dict(sorted(collections.Counter(c["state"] for c in runtime).items())),
+        "historical_static": sum(c["kind"] == "HISTORICAL_STATIC" for c in data["revision_acceptances"]),
+    }
+    # 定义通过校验后才展开拆分余卡，避免在定义缺失或有环时误报完整覆盖。
+    if definitions is not None:
+        tasks = {t["id"]: t for t in data["implementation_tasks"]}
+        entries = {d["id"]: d for d in definitions["tasks"]}
+        open_ids = {t["id"] for t in data["targets"] if t["delivery_state"] != "DONE"}
+        partial = sorted(row["target_id"] for row in data["target_task_coverage"]
+                         if row["target_id"] in open_ids and coverage_complete(row, tasks, entries))
+        result["targets_partial"] = {"label": "部分完成", "count": len(partial), "target_ids": partial}
+    return result
 
 
 def render(data, definitions=None):
-    m = metrics(data)
-    overview = ["# 开发进度", "", f"台账日期：{data['as_of']}；基线：`{data['baseline_id']}`。由 roadmap.json 生成，按实际记录更新。", "", "| 指标 | 当前记录 |", "|---|---:|", f"| 大任务及目标归属已建立 | {m['packages']} 个 / {m['targets']} 个 |", f"| 逐目标实现差异已确认 | {m['targets_assessed']}/{m['targets']} |", f"| 原模块完整验收清单已登记 | {m['original_inventories_complete']}/{m['targets']} |", f"| 已确认完成本轮目标交付 | {m['targets_delivered']}/{m['targets']} |", f"| 修订运行场景已有真实 PASS | {m['runtime_states'].get('PASS', 0)}/{m['revision_runtime']} |", f"| 历史静态检查引用 | {m['historical_static']} 条，不计业务运行进度 |", "", "上述是本轮台账的证据登记数。未关闭目标不表示既有代码为零；目标大小不同，不以目标数或大任务数计算总工作量百分比。247条仅为修订场景，原模块业务验收另行登记。", "", "| 大任务 | 目标数 | 状态 | 已确认交付 | 初步规模 |", "|---|---:|---|---:|---|"]
+    m = metrics(data, definitions)
+    overview = [
+        "# 开发进度", "", f"台账日期：{data['as_of']}；基线：`{data['baseline_id']}`。由 roadmap.json 生成，按实际记录更新。", "",
+        "| 指标 | 当前记录 |", "|---|---:|",
+        f"| 大任务及目标归属已建立 | {m['packages']} 个 / {m['targets']} 个 |",
+        f"| 逐目标实现差异已确认 | {m['targets_assessed']}/{m['targets']} |",
+        f"| 原模块完整验收清单已登记 | {m['original_inventories_complete']}/{m['targets']} |",
+        f"| 已确认完成本轮目标交付 | {m['targets_delivered']}/{m['targets']} |",
+    ]
+    if "targets_partial" in m:
+        partial = m["targets_partial"]
+        overview.append(f"| {partial['label']}（不计入 DONE） | {partial['count']}/{m['targets']} |")
+    overview += [
+        f"| 修订运行场景已有真实 PASS | {m['runtime_states'].get('PASS', 0)}/{m['revision_runtime']} |",
+        f"| 历史静态检查引用 | {m['historical_static']} 条，不计业务运行进度 |", "",
+        "上述是本轮台账的证据登记数。未关闭目标不表示既有代码为零；目标大小不同，不以目标数或大任务数计算总工作量百分比。"
+        "247条仅为修订场景，原模块业务验收另行登记。", "",
+        "| 大任务 | 目标数 | 状态 | 已确认交付 | 初步规模 |", "|---|---:|---|---:|---|",
+    ]
     details = ["# 开发大任务评估", "", "14项是业务工作包。WP01负责全局评估，WP14负责跨域验收协调，其余12项各自拥有目标；跨域合同可以有多个参与方，但一个Target只有一个归属。", "", "规模L/XL是相对范围与风险，不是工期；置信度均为LOW。已有实现入口是复用候选，未代替逐目标语义核对和实际测试。", ""]
     for p in data["work_packages"]:
         own = [t for t in data["targets"] if t["package_id"] == p["id"]]
@@ -849,7 +889,8 @@ def main():
     operation.add_argument("--write", action="store_true", help="regenerate derived Markdown views after validation")
     operation.add_argument("--rank-stage", metavar="阶段", help="按任务依赖和用户阶段顺序输出可开工候选")
     parser.add_argument("--at-ref", metavar="提交", help="按完整 Git 提交复算历史候选，和 --rank-stage 同用")
-    parser.add_argument("--report", type=Path, help="write the structural check result, not business execution evidence")
+    parser.add_argument("--report", type=Path, nargs="?", metavar="路径",
+                        help="输出台账结构检查报表，可指定 JSON 保存路径。报表不证明业务验收通过。")
     parser.add_argument("--basis-report", type=Path, help="write independent acceptance basis predicates; never advances ledger states")
     args = parser.parse_args()
     root = args.root.resolve()
@@ -905,7 +946,7 @@ def main():
             path.write_text(text, encoding="utf-8")
         else:
             errors.append(f"derived view out of date: {name}; run with --write")
-    result = {"result": "FAIL" if errors else "PASS", "scope": "ledger/source traceability, structural evidence requirements and generated view consistency only", "business_tests_executed": False, "metrics": metrics(data), "errors": errors}
+    result = {"result": "FAIL" if errors else "PASS", "scope": "ledger/source traceability, structural evidence requirements and generated view consistency only", "business_tests_executed": False, "metrics": metrics(data, definitions), "errors": errors}
     if definitions is not None:
         result['metrics']['cards'] = counts
     if args.report:

@@ -212,6 +212,20 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(manage.Refusal,'OCCUPIED'):
             self.start('TASK-2')
 
+    def test_windows_can_claim_dev4_without_changing_other_bindings(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        policy = manage.registry_config.load(path, platform='windows', windows_root=self.state.parent)
+        manager = manage.Manager(policy, self.state, self.git)
+        previous = manager.read()
+        del previous['slots']['DEV-4']
+        previous['slots']['DEV-2']['repository'] = 'CP6.CRM'
+        manager.write(previous)
+        record = manager.start('CP6', 'DEV-4', 'TASK-4', 'OWNER', None, 'main', None, [])
+        self.assertEqual(record['slot'], 'DEV-4')
+        self.assertEqual(manager.read()['slots']['DEV-2'], previous['slots']['DEV-2'])
+        with self.assertRaisesRegex(manage.Refusal, '^OCCUPIED:'):
+            manager.start('CP6', 'DEV-4', 'OTHER', 'OWNER', None, 'main', None, [])
+
     def test_head_changed_during_network_checks_is_preserved(self):
         def target(*args):
             self.git.head='b'*40

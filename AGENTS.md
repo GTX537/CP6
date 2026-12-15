@@ -6,15 +6,17 @@
 
 - 只读先核对 `origin` 和远端目标。Main、CRM、Platform 用 `main`，Handoff 以[登记目标](docs/development/worktrees/registry.json)为准。用 `git show`、`git diff` 读已核实的远端提交，保留主目录和他人文件。
 - Claude 总控仅通过 Codex CLI 派发，Codex 只在这些会话中执行，桌面端不执行同一卡。开工写明卡号、[任务定义](docs/development/task-definitions.json)的 `scope`、`acceptance` 和原 AC 剩余出口。直接前置及其拆分余卡全部 DONE 才开工。
-- [唯一台账](docs/development/roadmap.json)的 `dispatch_policy.card_execution_policy.mode` 为 `DUAL_LANE_SERIAL`。Main 用 DEV-1 和 DEV-3，CRM 用 DEV-2，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。调度见[双线决定](docs/development/decisions/DECISION-20261126-two-lanes.md)和[席位决定](docs/development/decisions/DECISION-20261215-dev3.md)，PR 权限见下文。[旧多对话流程](docs/development/09-parallel-development.md)须用户重新授权。
-- 四仓跨主机合计最多 3 个开发席位和 1 个集成席位，含文档、总控及 Handoff。满额排队，超额事先说明必要性、期限与回收条件并获用户批准。只开登记的 Local 项目，关闭自动建树。写入前由宿主总控按[工作区政策](docs/development/worktrees/POLICY.md)和[登记说明](docs/development/worktrees/REGISTRY.md)执行 `status`、`start`，续接 `resume`，跨仓先 `bind`。Windows 用 `tools/worktrees/manage.ps1`，Linux 实机须独立授权与验收，经批准的宿主用 `tools/worktrees/manage.sh`。
+- 按[两机决定](docs/development/decisions/DECISION-20261216-two-host.md)分工。本机主总控 `cp6-local-lead` 负责排期、选卡、拆合卡和预算，与用户沟通并派发本机席位。服务器副总控在 `cp6dev` 派发服务器席位、统一组织独立复核、推送 GitHub、开 PR 和合并，是 `roadmap.json` 与 `task-definitions.json` 的唯一写者。COORD 主副本留在 `cp6dev`，主总控经 SSH 只向 AUTORUN 追加记录。
+- [唯一台账](docs/development/roadmap.json)的 `dispatch_policy.card_execution_policy.mode` 为 `DUAL_LANE_SERIAL`。Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，沿用[借位例外](docs/development/decisions/DECISION-20261215-dev3.md)，Main 最多 3 卡并行。两机派工前共同核对占用，一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。[旧多对话流程](docs/development/09-parallel-development.md)须用户重新授权。
+- 四仓跨主机合计最多 4 个开发席位和 1 个集成席位，含文档、总控及 Handoff。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。DEV-2 迁回 Windows 另走小 PR，切换前仍由 Linux 派发。满额排队，超额事先说明必要性、期限与回收条件并获用户批准。只开登记的 Local 项目，关闭自动建树。写入前由宿主总控按[工作区政策](docs/development/worktrees/POLICY.md)和[登记说明](docs/development/worktrees/REGISTRY.md)执行 `status`、`start`，续接 `resume`，跨仓先 `bind`。Windows 用 `tools/worktrees/manage.ps1`，Linux 实机须独立授权与验收，经批准的宿主用 `tools/worktrees/manage.sh`。
 
 ## 从变更到采用
 
-- 一卡一分支、一 PR、一份报告，跨仓分别核对各仓的分支和 PR。从所属仓最新核实的远端目标开工，优先 `codex/<任务编号小写>`。仅改动和暂存本任务文件。主目录有改动时用安全席位。日常工作走受保护 PR，确需在 `main` 操作须事前说明技术原因并记录。
-- [按变更影响验证](docs/development/verification-by-impact.md)原 AC、受影响回归和专项门禁。新行为用自动化覆盖，无法自动化时提供可复现证据，未运行和跳过均不得记为通过。总控逐卡独立复核。交付前对照最新目标集中审查一次完整 diff，覆盖规格、质量、敏感信息和范围。必需检查失败先修复。凭据不得进入提示词、日志或报告。
+- 默认一卡一分支、一 PR、一份报告，跨仓分别核对各仓的分支和 PR。同仓、同模块、同 Owner、互斥资源集合相同的 2–3 张 M 卡可在同一席位串行实施，合成一个 PR。合计 diff 不超过 1,500 行（不含生成文件），每卡独立保留验收覆盖表、回执、报告和 `card_execution` 记录。前置、预算和复核逐卡核对。
+- 从所属仓最新核实的远端目标开工，优先 `codex/<任务编号小写>`。仅改动和暂存本任务文件。主目录有改动时用安全席位。日常工作走受保护 PR，确需在 `main` 操作须事前说明技术原因并记录。
+- 单卡[按变更影响](docs/development/verification-by-impact.md)只跑相关测试，覆盖原 AC、受影响回归和专项门禁。新行为用自动化覆盖，无法自动化时提供可复现证据，未运行和跳过均不得记为通过。全量回归每天一次，在本机夜间持本机重任务锁运行。发现回归立即暂停相关下游开工，先修复或回退，复验通过再恢复。
 - 提交后及每次推送、创建或更新 PR、合并前，按[本地验证策略](docs/devops/LOCAL-VALIDATION-POLICY.md)核实两侧基线、工作流事件、过滤、实际路径及依赖。相同输入复用审查。普通验证在本地执行，普通 Actions 仅手动，运行或重跑须说明原因、范围和预计分钟数并取得用户新的明确授权。只取消已确认属于本任务的多余编译或测试。
-- 复核通过后由总控推送、创建 Draft PR 并用 `record-pr` 登记。满足适用验证、分支保护及会话解决要求后，仅改台账、文档或证据的 PR 可由总控合并。含产品代码的 PR 合并前逐个取得用户确认。禁止绕过保护、强推或重写共享历史。
+- 本机分支经 SSH 交接到服务器专用裸库。副总控核对回执 SHA，逐卡独立复核 PASS 后推送 GitHub、创建 Draft PR 并用 `record-pr` 登记。交付前总控对照最新目标集中审查一次完整 diff，核对规格、质量、敏感信息和范围。必需检查失败先修复。满足适用验证、分支保护及会话解决要求后，副总控可自行合并 PR，含产品代码的 PR 也适用。部署、发包、真实库迁移和 Actions 仍须逐次取得用户明确批准。禁止绕过保护、强推或重写共享历史。凭据不得进入提示词、日志或报告。
 - 核对各仓远端采用与合同版本，完成必要的合并后冒烟，用 `finish` 核实分支处置并释放席位。已合并任务分支仅按工作区政策的精确条件清理，其他远端删除单独授权。报告列改动、验证或复用来源、未覆盖项、分支处置、工作区状态及席位释放。暂缓写明原因、保存位置和恢复动作。
 - 仅在 DONE 或拆卡 PR 用[台账工具](docs/development/README.md)同步进度及四份状态页。阶段、预算、拆卡、缺口归属、工时检查点和升级按[单卡计划](docs/development/planning/20261117-card-execution.md)执行。关闭目标前核对全部原 AC、必需修订验收和实际远端采用。活动 BUG 按[缺陷规则](docs/quality/BUG-MANAGEMENT.md)一事一 Issue，回归、复测原步骤并核实远端采用后按规定关闭。
 

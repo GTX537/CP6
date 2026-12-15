@@ -196,7 +196,7 @@ npm run build
 npm run e2e -- "<相关浏览器测试文件>"
 ```
 
-开发遵循 [AGENTS.md](AGENTS.md)，从已确认最新主线创建任务分支，通过 [工作区入口](docs/development/worktrees/REGISTRY.md) 登记并复用固定席位，验证、审查、正常 PR 合并后核对远端并释放席位。四仓跨主机合计最多 3 个开发席位和 1 个集成席位。活动 BUG 统一使用 [GitHub Issues](https://github.com/GTX537/CP6/issues)。
+开发遵循 [AGENTS.md](AGENTS.md)，从已确认最新主线创建任务分支，通过 [工作区入口](docs/development/worktrees/REGISTRY.md) 登记并复用固定席位，验证、审查、正常 PR 合并后核对远端并释放席位。四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。详见[两机决定](docs/development/decisions/DECISION-20261216-two-host.md)。活动 BUG 统一使用 [GitHub Issues](https://github.com/GTX537/CP6/issues)。
 
 普通 GitHub 编译/测试工作流只保留手动入口，运行需新的明确授权。推送和 PR 前仍须核对事件触发；现有正式发布门禁保留。详见 [本地验证策略](docs/devops/LOCAL-VALIDATION-POLICY.md)。
 

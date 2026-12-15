@@ -7,10 +7,10 @@ import posixpath
 import re
 import subprocess
 
-from registry_config import APPROVED_SEATS, validate_seat_ids
+from registry_config import LINUX_SEATS, validate_seat_ids
 
 
-SERVICE = re.compile(r'cp6-(?:seat|pg)@(' + '|'.join(map(re.escape, sorted(APPROVED_SEATS))) + r')\.service')
+SERVICE = re.compile(r'cp6-(?:seat|pg)@(' + '|'.join(map(re.escape, sorted(LINUX_SEATS))) + r')\.service')
 INVOCATION = re.compile(r'(?!0{32})[0-9a-f]{32}')
 CMDLINE_LIMIT = 64 * 1024
 MISSING_LINK = object()
@@ -107,7 +107,7 @@ def inside(path, root):
 
 def linux_matches(seats, proc_root=Path('/proc'), *, uid=None, owner=None, excluded=None, unit_query=None):
     # 盘点还会用目录的绝对路径作为键，检查主目录和未登记工作树的进程。
-    validate_seat_ids(key for key in seats if not posixpath.isabs(key))
+    validate_seat_ids((key for key in seats if not posixpath.isabs(key)), LINUX_SEATS)
     uid = os.getuid() if uid is None else uid
     login_cgroup = re.compile(
         rf'/user\.slice/user-{uid}\.slice/(?:session-[0-9]+\.scope|user@{uid}\.service/init\.scope)'
