@@ -292,7 +292,7 @@ class LifecycleTests(unittest.TestCase):
             manager.start('CP6', 'DEV-4', 'OTHER', 'OWNER', None, 'main', None, [])
 
     def test_windows_old_slots_are_not_dispatchable(self):
-        manager, _ = self.windows_with_old_slots()
+        manager, previous = self.windows_with_old_slots()
         before = self.state.read_bytes()
         for slot in ('DEV-1', 'INTEGRATION-1'):
             with self.subTest(slot=slot), self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
@@ -305,7 +305,13 @@ class LifecycleTests(unittest.TestCase):
             manager.finish('CP6', 'OLD', 'OWNER', self.git.head, 'merged', '验证', '复核', '报告',
                            1, None, '', '', True)
         with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
-            manager.bind('DEV-2', 'CP6.CRM', 'OWNER')
+            manager.bind('DEV-3', 'CP6.CRM', 'OWNER')
+        self.git.roots['CP6.CRM'] = 'crm'
+        if manager.active_platforms['DEV-2'] == 'windows':
+            self.assertEqual(manager.bind('DEV-2', 'CP6.CRM', 'OWNER'), previous['slots']['DEV-2'])
+        else:
+            with self.assertRaisesRegex(manage.Refusal, '^ACTIVE_PLATFORM:'):
+                manager.bind('DEV-2', 'CP6.CRM', 'OWNER')
         self.assertEqual(self.state.read_bytes(), before)
 
     def test_windows_rejects_unsafe_old_slot_without_overwriting_state(self):
