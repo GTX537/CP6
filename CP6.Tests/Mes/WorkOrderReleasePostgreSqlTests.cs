@@ -3,6 +3,7 @@ using System.Data.Common;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Plm;
@@ -415,10 +416,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         public bool Armed { get; set; }
         public int Attempts { get; private set; }
         public int SuspensionWrites { get; private set; }
+        public int SuspensionLocks { get; private set; }
 
         public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
+            if (command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal) &&
+                command.Parameters.Cast<DbParameter>().Any(p => p.Value is string key &&
+                    key.Contains("/suspend-command/", StringComparison.Ordinal)))
+                SuspensionLocks++;
             if (command.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations", StringComparison.Ordinal) &&
                 command.Parameters.Cast<DbParameter>().Any(p => p.Value is
                     "Main.Mes.WorkOrderRelease.Suspend.v1" or "Main.Mes.WorkOrderRelease.SuspendRoot.v1"))
@@ -477,54 +483,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await ReleaseCheckpoint(title);
             trace.Begin();
         }
-        var fixture = await SignedReservationSource(h, beforeFreeze: async () =>
-        {
-            foreach (var action in new[] { "release", "start", "release.suspend", "technical-copy.apply" })
-                await EngineeringAction(h, "mes-work-order", action);
-            foreach (var action in new[] { "query", "add", "edit", "policy-draft", "plan-approve", "policy-approve", "policy-control" })
-                await EngineeringAction(h, "mes-quality-inspection", action);
-            await EngineeringAction(h, "mes-planning-board", "arrange");
-            await EngineeringAction(h, "plm-controlled-document", "availability");
-            foreach (var action in new[] { "effect-manage", "effect-activate" })
-                await EngineeringAction(h, "mes-work-center", action);
-        }, validity: TimeSpan.FromHours(4));
-        await Stage("冻结基线和独立许可已签署");
-        var intent = await RegisterIntake(h, fixture);
-        var reservation = await ReserveIntake(h, fixture, intent);
-        var workOrders = IntakeOwner(h, fixture);
-        var creation = await workOrders.CreationContextAsync();
-        var original = await workOrders.CreateFromIntentAsync(new(intent, reservation.Reservation!, creation.AuthorityVersion, null), default);
-        // 第二根使用同一真实许可的剩余份额与相邻坐标，完整组的第二个缺口必须撤掉整笔下达。
-        var nextIntent = await RegisterIntake(h, fixture with
-        {
-            Request = fixture.Request with { ExecutionRequestKey = "EXEC-002", ScopeFrom = "2", ScopeTo = "4" }
-        });
-        var reservationOwner = Reservations(h, fixture);
-        var nextCommand = ReservationCommand(fixture, nextIntent);
-        nextCommand.Measures[2] = nextCommand.Measures[2] with { Maximum = "1" };
-        var nextBytes = ReservationBytes(nextCommand);
-        await reservationOwner.BindAsync(nextBytes, default);
-        var nextReservation = (await reservationOwner.ReserveAsync(nextBytes, default)).Receipt!.Reference;
-        var next = await workOrders.CreateFromIntentAsync(new(nextIntent, nextReservation, creation.AuthorityVersion, null), default);
-        if (original.WorkOrderId.CompareTo(next.WorkOrderId) > 0) (original, next) = (next, original);
-        await Stage("两根原生工单均已建单");
+        var (fixture, workOrders, original, next) = await CreateReleasePair(h, Stage);
         var snapshot = await workOrders.ReadManufacturingSnapshotAsync(original.WorkOrderId, original.SnapshotId, default);
         var occurrence = Assert.Single(snapshot.Operations);
         var root = new WorkOrderReleaseRootV1(snapshot.RootId, snapshot.Id, original.SnapshotDigest, []);
-        var (quality, qualityControl) = await RegisterWorkOrderQuality(h, fixture, root, snapshot, occurrence);
+        var (quality, qualityControl, _) = await RegisterWorkOrderQuality(h, fixture, root, snapshot, occurrence);
         await Stage("原生质量政策及目录已登记");
-        var resourceAuthority = ResourceTestAuthority(h);
-        // 固定本场景资源时钟，隔离长时间装载专业原件与真实准入的时间条件。
-        var gate = new ResourceWriteGateV1(h.Db, resourceAuthority, TestResourceSigning(), fixture.Clock);
-        var scope = await ResourceTestScope(h, resourceAuthority, gate, snapshot.Source.Site,
-            DateTimeOffset.FromUnixTimeSeconds(fixture.Scope.From.ToUnixTimeSeconds()));
-        var center = Assert.Single(occurrence.Operation.Resources);
-        var source = await gate.ReadAsync(center.Kind, center.Id);
-        await gate.RegisterDraftAsync(center.Kind, center.Id, Guid.NewGuid(), new(snapshot.Source.Site, "模拟现场设备归属"), source.WriteToken);
-        var draft = await gate.ReadAsync(center.Kind, center.Id);
-        var activation = new ResourceLifecycleCandidateV1("ACTIVATE", null, scope.Id, "模拟现场启用");
-        var activate = await gate.PrepareLifecycleAsync(center.Kind, center.Id, activation, draft.WriteToken);
-        await gate.ChangeLifecycleAsync(center.Kind, center.Id, Guid.NewGuid(), new(activation, activate.Id), draft.WriteToken);
+        var (gate, scope) = await ActivateReleaseResources(h, fixture, snapshot, occurrence);
 
         var authority = PolicyAuthority(h);
         var evidence = new SimulatedWorkOrderResourceEvidence(h,
@@ -767,7 +732,205 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             $"{DateTimeOffset.UtcNow:O} {milestone}{Environment.NewLine}");
     }
 
-    private async Task<(QualityPolicyOwnerV1 Owner, EngineeringSourceRefV1 Control)> RegisterWorkOrderQuality(Harness h,
+    // 两份快照共用同一签发方。按准确来源转交原夹具，保留租户、主体、事务及部件键检查。
+    private sealed class WorkOrderQualitySources(FinalSources first, FinalSources second)
+        : IQualityMappedSourceV1, IQualityPolicyEvidenceSourceV1
+    {
+        public string SourceOwner => first.SourceOwner;
+        private FinalSources For(EngineeringSourceRefV1 source) =>
+            source == first.Source!.SourceCut.Source ? first : second;
+
+        public Task<bool> CanReadOriginalAsync(CP6Context db, Guid actor, Guid env, string mode,
+            EngineeringSourceRefV1 reference, CancellationToken ct) =>
+            For(reference).CanReadOriginalAsync(db, actor, env, mode, reference, ct);
+
+        public Task<QualityPolicySourceCutV1?> ReadAuthorizedCurrentAsync(CP6Context db, Guid actor, Guid env,
+            string mode, EngineeringSourceRefV1 source, CancellationToken ct) =>
+            For(source).ReadAuthorizedCurrentAsync(db, actor, env, mode, source, ct);
+
+        public Task<QualityMappedSourceCutV1?> HoldMappingAsync(CP6Context db, Guid actor, Guid env, string mode,
+            EngineeringSourceRefV1 source, string partKey, CancellationToken ct) =>
+            For(source).HoldMappingAsync(db, actor, env, mode, source, partKey, ct);
+    }
+
+    [CurrentPermissionPostgresFact(Timeout = 4_500_000)]
+    public async Task Wp0804b_same_number_suspension_is_independent_of_another_roots_suspension()
+    {
+        var trace = new WorkOrderReleaseAbort();
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(), [trace, new ReleasePlans()]);
+        await h.Db.Database.OpenConnectionAsync();
+        var (fixture, workOrders, a, b) = await CreateReleasePair(h, ReleaseCheckpoint);
+        var first = await workOrders.ReadManufacturingSnapshotAsync(a.WorkOrderId, a.SnapshotId, default);
+        var second = await workOrders.ReadManufacturingSnapshotAsync(b.WorkOrderId, b.SnapshotId, default);
+        var occurrence = Assert.Single(first.Operations);
+        var op = occurrence.Operation.OccurrenceId;
+        Assert.Equal(op, Assert.Single(second.Operations).Operation.OccurrenceId);
+        var rootA = new WorkOrderReleaseRootV1(a.WorkOrderId, a.SnapshotId, a.SnapshotDigest, []);
+        var rootB = new WorkOrderReleaseRootV1(b.WorkOrderId, b.SnapshotId, b.SnapshotDigest, []);
+        var (_, control, sourceA) = await RegisterWorkOrderQuality(h, fixture, rootA, first, occurrence);
+
+        // 共用已批准的工序政策，第二根按自己的快照、工序键、成员和目录登记质量义务。
+        var origin = WorkOrderReleaseIdentityV1.Snapshot(rootB);
+        var part = WorkOrderReleaseIdentityV1.Occurrence(rootB.RootId, rootB.SnapshotId, op);
+        var members = new[] { new QualityMemberV1("模拟件三", new("0", "1"), control),
+            new QualityMemberV1("模拟件四", new("1", "2"), control) };
+        var population = sourceA.Source!.SourceCut.Population with
+        {
+            Domain = origin, MemberSet = origin, Members = members, Membership = QualityPolicyOwnerV1.Membership(members)
+        };
+        var map = Leaf(population.Binding, origin, control, part, "0", "2");
+        var sourceB = new FinalSources(h, "IPQC", origin.Owner)
+        {
+            Source = new(new(h.Tenant, ScopeEnvironment, "DEMO", origin, control, population), map, null!),
+            Change = RegisterEmpty(map, control)
+        };
+        var quality = Policies(h, fixture.Files, mappedSource: new WorkOrderQualitySources(sourceA, sourceB), familySource: sourceB);
+        await QualityNative(h, (access, ct) => quality.CommitFamilyControlAsync(h.Db, access, sourceB.Owner, sourceB.Change, ct));
+        await ReleaseCheckpoint("双根质量目录已登记");
+        var (gate, scope) = await ActivateReleaseResources(h, fixture, first, occurrence);
+        var evidence = new SimulatedWorkOrderResourceEvidence(h,
+            new("SIMULATED-WP08-04-RESOURCE", Guid.NewGuid(), "1", new string('a', 64)));
+        var release = new WorkOrderReleaseOwnerV1(h.Db, PolicyAuthority(h), workOrders, ScopeFence(h), quality, gate,
+            Documents(h, fixture.Files), [], [evidence]);
+        var now = DateTimeOffset.FromUnixTimeSeconds(fixture.Clock.GetUtcNow().ToUnixTimeSeconds());
+        async Task<Guid> ReleaseRoot(WorkOrderReleaseRootV1 root, int minutes)
+        {
+            var digest = await release.PrepareQualityAsync(new(root.RootId, root.SnapshotId, root.SnapshotDigest, op, control), default);
+            var candidate = new WorkOrderResourceCandidateV1(root.RootId, root.SnapshotId, root.SnapshotDigest, op,
+                scope.Id, scope.Version, now.AddMinutes(minutes), now.AddMinutes(minutes + 10), now.AddMinutes(8));
+            var preflight = await release.PrepareResourceAsync(candidate, default);
+            var claim = await release.ClaimResourceAsync(new(Guid.NewGuid(), preflight.Id, candidate), default);
+            var input = root with { Occurrences = [new(op, digest, claim.CommandId)] };
+            var receipt = await release.ReleaseAsync(new(Guid.NewGuid(), [input]), default);
+            Assert.Equal(root.RootId, Assert.Single(receipt.Roots).RootId);
+            return receipt.OperationId;
+        }
+
+        var x = await ReleaseRoot(rootA, 10);
+        await ReleaseCheckpoint("A 已按 X 下达");
+        var y = await ReleaseRoot(rootB, 30);
+        Assert.NotEqual(x, y);
+        await ReleaseCheckpoint("B 已按 Y 下达");
+        var same = new WorkOrderReleaseSuspendV1(x, rootA.RootId, x);
+        var other = new WorkOrderReleaseSuspendV1(x, rootB.RootId, y);
+        async Task AssertHandoffs(WorkOrderReleaseRootV1 root, Guid id, string kind)
+        {
+            var targets = await h.Db.Database.SqlQuery<string>($"""
+                SELECT target AS "Value" FROM cp6_mes_work_order_release_v1.handoffs
+                WHERE tenant_id={h.Tenant} AND root_id={root.RootId} AND snapshot_id={root.SnapshotId}
+                    AND operation_id={id} AND kind={kind} AND state='PENDING'
+                """).OrderBy(t => t).ToArrayAsync();
+            Assert.Equal(new[] { "EXEC", "MAT", "SUP" }, targets);
+        }
+
+        async Task AssertUnchanged(int writes)
+        {
+            Assert.Equal(writes, trace.SuspensionWrites);
+            Assert.Equal(0, await h.Db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_main_owner_v1.operations
+                WHERE tenant_id={h.Tenant} AND {rootA.RootId}=ANY(object_ids)
+                    AND owner IN ('Main.Mes.WorkOrderRelease.Suspend.v1','Main.Mes.WorkOrderRelease.SuspendRoot.v1')
+                """).SingleAsync());
+            await AssertHandoffs(rootA, x, "RELEASED");
+            await AssertHandoffs(rootB, y, "RELEASED");
+            if (writes > 0) await AssertHandoffs(rootB, x, "SUSPENDED");
+            Assert.Equal(writes == 0 ? 6 : 9, await h.Db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_mes_work_order_release_v1.handoffs WHERE tenant_id={h.Tenant}
+                """).SingleAsync());
+        }
+
+        async Task RejectSameNumber(string stage, int writes)
+        {
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => release.SuspendAsync(same, default));
+            output.WriteLine($"{stage} A 同号暂停返回 {error.Status} {error.Message}，累计暂停写尝试 {trace.SuspensionWrites}");
+            await AssertUnchanged(writes);
+            Assert.Equal((409, "WORK_ORDER_SUSPEND_OPERATION_CONFLICT"), (error.Status, error.Message));
+        }
+
+        await RejectSameNumber("B 预占前", 0);
+        var suspended = await release.SuspendAsync(other, default);
+        Assert.Equal((rootB.RootId, x, y, "SUSPENDED"),
+            (suspended.RootId, suspended.OperationId, suspended.ReleaseOperationId, suspended.ExecutionAdmission));
+        await AssertUnchanged(2);
+        await RejectSameNumber("B 预占后", 2);
+        Assert.Equal(1, trace.SuspensionLocks);
+        var saved = MainOwnerOperationJournalV1.Encode(suspended);
+        Assert.Equal(saved, MainOwnerOperationJournalV1.Encode(await release.OriginalSuspensionAsync(rootB.RootId, x, default)));
+        await ReleaseCheckpoint("B 预占前后 A 同号均为 409，只有 B 取得暂停命令锁并写入");
+
+        var controller = new WorkOrderController(workOrders);
+        var wrong = new WorkOrderReleaseSuspendV1(y, rootA.RootId, y);
+        var absent = await IntakeHttpDenied(controller, () => controller.SuspensionOriginal(rootA.RootId, Guid.NewGuid(), release, default));
+        Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.SuspendRelease(wrong, release, default)));
+        var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "mes-work-order");
+        Assert.True(await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "release.suspend").ExecuteDeleteAsync() > 0);
+        Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.SuspendRelease(same, release, default)));
+        Assert.Equal(saved, MainOwnerOperationJournalV1.Encode(await release.SuspendAsync(other, default)));
+        Assert.Equal(2, trace.SuspensionLocks);
+        await ReleaseCheckpoint("错下达号和仅撤暂停动作均隐藏，B 异号成功原件仍可重放");
+        Assert.True(await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "query").ExecuteDeleteAsync() > 0);
+        Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.SuspendRelease(same, release, default)));
+        Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.SuspendRelease(other, release, default)));
+        Assert.Equal(absent, await IntakeHttpDenied(controller, () => controller.SuspensionOriginal(rootB.RootId, x, release, default)));
+        await AssertUnchanged(2);
+    }
+
+    private async Task<(ReservationFixture Fixture, WorkOrderService WorkOrders, WorkOrderIntakeReceiptV1 First,
+        WorkOrderIntakeReceiptV1 Second)> CreateReleasePair(Harness h, Func<string, Task> stage)
+    {
+        var fixture = await SignedReservationSource(h, beforeFreeze: async () =>
+        {
+            foreach (var action in new[] { "release", "start", "release.suspend", "technical-copy.apply" })
+                await EngineeringAction(h, "mes-work-order", action);
+            foreach (var action in new[] { "query", "add", "edit", "policy-draft", "plan-approve", "policy-approve", "policy-control" })
+                await EngineeringAction(h, "mes-quality-inspection", action);
+            await EngineeringAction(h, "mes-planning-board", "arrange");
+            await EngineeringAction(h, "plm-controlled-document", "availability");
+            foreach (var action in new[] { "effect-manage", "effect-activate" })
+                await EngineeringAction(h, "mes-work-center", action);
+        }, validity: TimeSpan.FromHours(4));
+        await stage("冻结基线和独立许可已签署");
+        var intent = await RegisterIntake(h, fixture);
+        var reservation = await ReserveIntake(h, fixture, intent);
+        var workOrders = IntakeOwner(h, fixture);
+        var creation = await workOrders.CreationContextAsync();
+        var original = await workOrders.CreateFromIntentAsync(new(intent, reservation.Reservation!, creation.AuthorityVersion, null), default);
+        // 第二根使用同一真实许可的剩余份额与相邻坐标，完整组的第二个缺口必须撤掉整笔下达。
+        var nextIntent = await RegisterIntake(h, fixture with
+        {
+            Request = fixture.Request with { ExecutionRequestKey = "EXEC-002", ScopeFrom = "2", ScopeTo = "4" }
+        });
+        var reservationOwner = Reservations(h, fixture);
+        var nextCommand = ReservationCommand(fixture, nextIntent);
+        nextCommand.Measures[2] = nextCommand.Measures[2] with { Maximum = "1" };
+        var nextBytes = ReservationBytes(nextCommand);
+        await reservationOwner.BindAsync(nextBytes, default);
+        var nextReservation = (await reservationOwner.ReserveAsync(nextBytes, default)).Receipt!.Reference;
+        var next = await workOrders.CreateFromIntentAsync(new(nextIntent, nextReservation, creation.AuthorityVersion, null), default);
+        if (original.WorkOrderId.CompareTo(next.WorkOrderId) > 0) (original, next) = (next, original);
+        await stage("两根原生工单均已建单");
+        return (fixture, workOrders, original, next);
+    }
+
+    private async Task<(ResourceWriteGateV1 Gate, ResourceAdmissionScopeV1 Scope)> ActivateReleaseResources(Harness h,
+        ReservationFixture fixture, WorkOrderManufacturingSnapshotV1 snapshot, WorkOrderOperationOccurrenceV1 occurrence)
+    {
+        var resourceAuthority = ResourceTestAuthority(h);
+        // 固定本场景资源时钟，隔离长时间装载专业原件与真实准入的时间条件。
+        var gate = new ResourceWriteGateV1(h.Db, resourceAuthority, TestResourceSigning(), fixture.Clock);
+        var scope = await ResourceTestScope(h, resourceAuthority, gate, snapshot.Source.Site,
+            DateTimeOffset.FromUnixTimeSeconds(fixture.Scope.From.ToUnixTimeSeconds()));
+        var center = Assert.Single(occurrence.Operation.Resources);
+        var source = await gate.ReadAsync(center.Kind, center.Id);
+        await gate.RegisterDraftAsync(center.Kind, center.Id, Guid.NewGuid(), new(snapshot.Source.Site, "模拟现场设备归属"), source.WriteToken);
+        var draft = await gate.ReadAsync(center.Kind, center.Id);
+        var activation = new ResourceLifecycleCandidateV1("ACTIVATE", null, scope.Id, "模拟现场启用");
+        var activate = await gate.PrepareLifecycleAsync(center.Kind, center.Id, activation, draft.WriteToken);
+        await gate.ChangeLifecycleAsync(center.Kind, center.Id, Guid.NewGuid(), new(activation, activate.Id), draft.WriteToken);
+        return (gate, scope);
+    }
+
+    private async Task<(QualityPolicyOwnerV1 Owner, EngineeringSourceRefV1 Control, FinalSources Source)> RegisterWorkOrderQuality(Harness h,
         ReservationFixture fixture, WorkOrderReleaseRootV1 root, WorkOrderManufacturingSnapshotV1 snapshot,
         WorkOrderOperationOccurrenceV1 occurrence)
     {
@@ -817,6 +980,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var quality = Policies(h, fixture.Files, mappedSource: provider, familySource: provider);
         provider.Change = RegisterEmpty(map, document.Reference);
         await QualityNative(h, (access, token) => quality.CommitFamilyControlAsync(h.Db, access, provider.Owner, provider.Change, token));
-        return (quality, document.Reference);
+        return (quality, document.Reference, provider);
     }
 }

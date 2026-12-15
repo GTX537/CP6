@@ -2,9 +2,11 @@
 
 接续 deferred 任务 WP08-04b（服务器 state，finished_head 77b9862b）。本机 DEV-4 的登记号为 `WP08-04b-WIN`，分支为 `codex/wp08-04b-win`。原卡号、范围和验收归属不变。
 
-**B2–B5 的本卡验收通过，待独立复核。** 同根同号暂停在写决定前返回 409。实际建单和下达分别验证了缺许可、迟到批准和缺 Claim 的拒绝路径。本机 23 次正式执行全部通过，另复用服务器 M。
+**首轮独立复核未通过 B2。** 首轮本机 23 次执行均通过，另复用服务器 M，但同号暂停只验证了另一根未预占该暂停号的情形。复核发现另一根的合法暂停能使本根同一请求从 409 变为 404。R1 的复现、修正和验收结论见文末。
 
-## 范围与候选
+R1 之前的行号、补丁、构建和测试数据均对应首轮候选 `9b5c0bf0`。B3–B5 的原验证边界保留。
+
+## 首轮范围与候选
 
 - [任务定义](../../task-definitions.json) 第 15088 行起规定 B2–B5。[父卡报告](../WP08-04/DELIVERY.md) 第 384–389 行保留了这四项。B1 已由 F1 核销。直接前置 WP08-04 为 DONE，#1436 已合入 `0875d5640033078a63e50785430fa3e2fe62ff34`。父卡 R5 的 `9d3b84e3` 是该合并的祖先，四个合同文件到本机开工基线均无差异。
 - 从 `origin/main@e30d7c6c55b45e0a452f85bcc816609b8601ea4a` 合入 `origin/codex/wp08-04b@77b9862bea6efc3e2900f40f10c637747a8a79ae`，验证头 `77a026a9e14ac53aa74b543b6fec5b82b1fb76ad`，树 `87dd522686762298ad0cd7cdbf822235b77cdd6d`。
@@ -17,7 +19,7 @@
 
 1. [通知迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261212024500_MesWorkOrderReleaseV1.cs) 第 13–21 行以 `(tenant_id, root_id, operation_id, target)` 为主键，未包含 `kind`。下达已占用 EXEC、MAT、SUP 三键。见 `Mes/WorkOrderReleaseOwnerV1.cs:100–122`。读取按根、快照、操作号取三条，见 `Mes/WorkOrderReleaseOwnerV1.Control.cs:41–49`。
 2. 父卡拆卡复核在 `fbc646cb` 实走 `CoordWp0804_F2_SuspensionWithReleaseOperationIdMustNotFailAsAnUnavailableFence`。同号暂停触发 `23505 handoffs_pkey`，Owner 返回 `503 AUTHORITY_FENCE_UNAVAILABLE`。0 通过、1 失败、0 跳过。已复核 `D:/CP6-test-artifacts/WP08-04/split-verify-20261213T173604Z/trx/F2-20261213T180726815Z.trx`，SHA-256 为 `aec051891731e15d0a64d099809714d5604b9c47d8f1ea53ea8b8aa6e726740a`。同一复核目录的 `logs/F2-Test-20261213T180726815Z.json` 记录完整过滤器和退出码 1。下达、暂停和通知迁移三份产品文件从该红态到开工基线无差异。服务器另用 `bash /tmp/w4b/probe.sh` 提取基线 SQL 复现撞键，见交接 `RECEIPT.md` 第 50 行起，未另计为 Owner 测试。
-3. [暂停入口](../../../../CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.Control.cs) 第 64–99 行保留封闭输入、当前读权和原键重放。新暂停先核准确下达、动作和工单身份，再按 Guid 值比较，命中时返回 `409 WORK_ORDER_SUSPEND_OPERATION_CONFLICT`。判定在两份暂停原件和通知写入之前。P 用同一真实 Owner 重放 F2 场景，另核乱序、重试和写入次数。
+3. 首轮[暂停入口](../../../../CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.Control.cs) 第 64–99 行先查暂停原键。仅在未命中时才核准确下达、动作和工单身份，按 Guid 值比较，命中同号返回 `409 WORK_ORDER_SUSPEND_OPERATION_CONFLICT`。P 重放了 F2 的单根冲突，未覆盖另一根已占用暂停原键的分支。
 
 ## B4 同根后继的可达性
 
@@ -41,9 +43,9 @@
 | 199 · ENG-ROU-01 AC-PLM-FB01-014 | B3 反 1、正 2 | M，T:147–174，另取工序用料发生项、规则、解析、委托和根，并核冻结路线及准确工序。MATCH、REL 版本 0、同一许可错误及六项全零，R 正对照，**通过**。 |
 | 203 · WO-AC-027 | B5 反 2 | P，T:542–558，技术、质量义务和资源预检齐备，少必要 Claim，实际 Owner 返回 `409 WORK_ORDER_RESOURCE_CLAIM_REQUIRED`。SQL 查无下达决定、Root 绑定及三路通知，**通过**。 |
 | 206 · WO-AC-030 | B5 反 2 | P，T:559–599，在原请求上只补实际 Claim，完整组可下达。第二根缺 QAP 时两根均 DRAFT，错用另一根 QAP 返回 409。**通过**，多工序 UNKNOWN 与份额另验。 |
-| 207 · WO-AC-031 | B2 正 1 | P，T:413–434,581–615，乱序暂停 404。注入 40001 后整笔重试一次，共两次尝试，提交回包丢失报未知，按原键取回。原体重放成功，改体和换键均拒绝，仍只有三条下达通知，**通过**。 |
-| 211 · WO-AC-035 | B2 正 1 | P，T:616–656，大写同号两次均为 409，拦截器记录暂停写入尝试 0，SQL 核零暂停及 RELEASED 原三路，独立 EXEC 可准入。异号暂停后新执行被 `WORK_ORDER_EXECUTION_SUSPENDED` 拒绝，**通过**。 |
-| 212 · WO-AC-036 | B2 正 1 | P，T:637–657,743–760，异号暂停原键重放不增写，EXEC、MAT、SUP 各一。暂停后重复同号仍拒绝，原下达有权可查。撤权后原件与缺失子键均 404 且正文逐字节相同，**通过**。 |
+| 207 · WO-AC-031 | B2 正 1 | P，T:413–434,581–615，乱序暂停 404。注入 40001 后整笔重试一次，共两次尝试，提交回包丢失报未知，按原键取回。原体重放成功，改体和换键均拒绝，仍只有三条下达通知。跨根原键见 R1。 |
+| 211 · WO-AC-035 | B2 正 1 | P，T:616–656，无另一根预占时大写同号两次均为 409，暂停写入尝试 0，SQL 核零暂停及 RELEASED 原三路，独立 EXEC 可准入。异号暂停后新执行被 `WORK_ORDER_EXECUTION_SUSPENDED` 拒绝。跨根冲突见 R1。 |
+| 212 · WO-AC-036 | B2 正 1 | P，T:637–657,743–760，异号暂停原键重放不增写，EXEC、MAT、SUP 各一。暂停后重复同号仍拒绝，原下达有权可查。撤权后原件与缺失子键均 404 且正文逐字节相同。仅撤暂停动作及跨根原件见 R1。 |
 | 386 · 拆卡补充 | B4 正 2、反 2 | S，T:301–355，工程 3→4 后重放旧批准只得父基线，移用返回 `422 ITERATION_REVIEW_CANDIDATE_NOT_READY`，新操作 UNKNOWN，后继仍 DRAFT / NOT_REQUESTED，基线和工单快照各一。旧来源新下达 412。P，T:660–695，两槽错用前序 412，换版封止后旧键及原 QAP 重放不改变头和暂停。intake，I:282–310，原快照摘要不变，撤权后同体，**通过**。 |
 
 ### 证据边界
@@ -134,3 +136,53 @@ release 两个分区合计 8/8，覆盖权限、种子、前滚、直接授权�
 | WP08-04 → WP14-09 | PostgreSQL 旧写者兼容、真实迁移和切换演练。 |
 
 WP06-11 另接 CP22 真实来源与份额，WP05-42 接正式后验用途，WP08-05 保持原文件互斥。这三项不计入上表的 12 条边。其余原 AC 分工见[父卡全表](../WP08-04/DELIVERY.md)。本次不关闭 MES-WO-01 总目标。服务器 INTEGRATION-1 独立复核、GitHub 推送、PR、合并、远端采用、台账和席位处置由总控接续。未做真实库迁移、部署或发布。
+
+## R1 双根复验
+
+**R1 本机复验通过，待服务器独立复核。** 新增双根用例在原实现上复现 404，修正后两种顺序均返回专用 409。完整 P 通过。父卡 207、211、212 行的 B2 正 1 在本卡范围内核销。其余下游出口不变。
+
+复验期间 `origin/main` 从 `e30d7c6c` 前进到 `7a0aa370`（#1453）。新增差异限于 8 个测试宿主和认证测试相关文件，未触及本卡三条路径、产品、数据库迁移或运行器。双根和 P 均通过 Owner 和控制器夹具直接执行，不启动该认证 HTTP 宿主。R1 按派工从原候选追加提交，未合入 #1453，未在合并树上构建或复跑。
+
+### 复核结论与修正
+
+服务器 INTEGRATION-1 对 `9b5c0bf00f06a4f1a4b74f57f832522fde8b2745` 静态复核 FAIL。首轮把“早于写入”当成充分条件，漏掉了先读另一根暂停原件时的 404。下文 C 指 `CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.Control.cs`，T 指 `CP6.Tests/Mes/WorkOrderReleasePostgreSqlTests.cs`，行号均取 R1 版。
+
+- 同租户下，A 用 X 下达，B 用 Y 下达。B 可合法用 X 暂停并引用 Y。[原键迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261022061500_MainOwnerOperationsV1.cs) 第 14–21 行和 [MainOwnerOperationJournalV1](../../../../CP6.Core/Services/Integration/MainOwnerOperationJournalV1.cs) 第 36–44 行均以租户、Owner、操作号定位，未区分根。通知主键包含根，三次提交互不冲突。首轮实现先查暂停原键，A 再以 X 暂停时读到 B 的对象列表，导致同一请求由 409 变成 404。
+- C:68–80 先核 query 和工单读身份。两号相等时在暂停命令锁和暂停原键查询前调用 C:104–111，按 C:134–141 核准确下达绑定、原件和当前披露权，再核 `release.suspend` 和写身份。有权才返回 `409 WORK_ORDER_SUSPEND_OPERATION_CONFLICT`。原件披露仍经 `WorkOrderReleaseOwnerV1.cs:204–228`，内部 403／404 沿用第 231–236 行的隐藏语义。
+- C:78–101 保留异号的命令锁、已提交原件披露、正文比对和重放顺序。异号首次写入也复用同一核权函数，成功原件重放无需重新取得暂停动作权。未修改日志键、迁移、DTO、普通读取、下达或执行准入合同。
+
+### 探针与原 AC
+
+T:736–813、878–984 在同一隔离库、同租户、同一操作者下实际创建两根工单，分别准备质量义务、预检、Claim 和下达。两根使用同一签署许可的相邻份额、各自的快照和成员、互不重叠的资源时间窗。沿用测试侧模拟的质量来源与专业资源证据，质量、资源、下达、暂停和恢复均调用实际 Owner。P 与新用例共用建单和资源激活准备步骤，保留 P 的原断言。
+
+| 探针及对应 AC | 判定依据 |
+| --- | --- |
+| B 预占前后，207、211 | T:842–859 对 A 发两次同体请求，中间让 B 按 X 暂停。比较状态及业务码。T:414–431 计暂停命令锁和原件 INSERT 尝试。 |
+| 三路与原件，211、212 | T:816–840,851–858,875 核 A 暂停原件和根绑定为零，A、B 各自的 RELEASED 及 B 的 SUSPENDED 均为 EXEC、MAT、SUP 三条 PENDING。总数从 6 变为 9，回读 B 原暂停回执并逐字节对比。 |
+| 错下达号、仅撤暂停动作及异号重放，207、212 | T:861–870 用 B 的 Y 作为 A 的两个操作号，再单独撤掉暂停动作。两种拒绝均与不存在的暂停原件同体。B 仍能按 X 重放已成功的异号暂停。 |
+| 撤查询权，212 | T:871–875 在上一步后再撤 query，A 的同号申请、B 的异号重放和暂停原键读取都按 I:313–326 核 404 与 UTF-8 正文。P，T:708–725 另验单独撤 query。 |
+| 完整 P 回归，203、206、207、211、212、386 | T:471–725 覆盖缺 Claim、第二根缺 QAP、40001 重试、提交丢回包、同号零效果、异号围栏、旧副本与原 QAP 重放、工程撤回和撤权。 |
+
+### 复验命令与证据
+
+本轮证据根 W1 为 `D:/CP6-test-artifacts/WP08-04b/exec-20261215T200628Z/work`。`W1/run.ps1` 对每次构建和测试单独取锁，将下列命令分别接在 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP08-04b-R1-<步骤>` 之后执行。各次实参、退出码、时间和摘要分别保存在 `*.args.json`、`*.exit`、`*.begin`、`*.end`、`*.source.json`、`*.build.json` 和 `*.verified.json`。
+
+```powershell
+dotnet build CP6.Tests/CP6.Tests.csproj -c Release --disable-build-servers -p:UseSharedCompilation=false
+dotnet build tools/CP6.TenantStorage/CP6.TenantStorage.csproj -c Release --disable-build-servers -p:UseSharedCompilation=false
+python -X utf8 eng/development/run-cp6-tests.py --pg-bin 'C:/Program Files/PostgreSQL/18/bin' --ports 55952-55957 --jobs 1 --configuration Release --no-build --output '<W1>/<组>' --filter '<表达式>'
+```
+
+- red、green 各执行两次构建及一次 runner，步骤名为组名加 `-tests`、`-cli` 和组名本身。新用例过滤器为 `FullyQualifiedName~Wp0804b_same_number_suspension_is_independent_of_another_roots_suspension`。P 的步骤名为 `p`，过滤器为 `FullyQualifiedName~Wp0804_release_recovers_committed_original_and_keeps_execution_separate`，复用 green 的程序集。
+- 运行器显式使用本机 .NET 10、PostgreSQL 18.6 和回环端口，沿用上轮 P 的进程亲和性及 .NET 进程设置，未调整时限。对各组先列出用例。仅跑 R1 要求的双根用例和 P。R、M、S、release、intake 和 operations 沿用首轮适用范围，未计作 R1 执行。
+- 三个测试分组均从 `9b5c0bf0` 的工作树取输入。red 只有测试差异，`W1/red.patch` SHA-256 为 `75aba412bf2c5f20e073d2b09af0f795bf0c083f616006c00132ef83993ba6eb`。green 增加 C 的修正。测试源文件两次 SHA-256 同为 `b66a0c9c1e2a5e513cbc867786e28fb75c7fc5d8dce958a7207f39d080eb800d`。
+
+| 分组 | 通过/失败/跳过 | 分组秒数 | TRX 相对 W1 的路径 | SHA-256 |
+| --- | ---: | ---: | --- | --- |
+| red 原实现 | 0/1/0 | 2766.9 | `red/results/p001.trx` | `5ea856080d2f347053417e17ee5e74b9ead3aedaaa0dfd64475d60aebbcddc4d` |
+| green 修正后 | 1/0/0 | 2736.4 | `green/results/p001.trx` | `d3ac7231d76d3e6ac3d097bdffb376a9e273d16d18388608381e40b5fdf22a79` |
+| P 完整回归 | 1/0/0 | 3903.2 | `p/results/p001.trx` | `65e8c7049322ca9fc0092c2b4621cf2b008963aec3cd22261c5c9ae3800af498` |
+
+red 的 T:847,855 记录 B 预占前 A 为 409，预占后为 `404 RESOURCE_NOT_FOUND`。green 的相同两次调用均为 `409 WORK_ORDER_SUSPEND_OPERATION_CONFLICT`。首次申请和 B 提交后的累计暂停写尝试分别为 0、2，全部由 B 写入。期间暂停命令锁仅 B 取得一次。只撤 `release.suspend` 后，B 的异号重放再次取得命令锁，回执相同且未增加写入。错误下达号和撤权对照均通过。
+
+green 和 P 的两份源码、六个构建文件摘要逐项一致。相对 `9b5c0bf0` 的 `git diff --binary -- CP6.Core CP6.Tests` 与 `W1/green.patch`、`W1/p.patch` 逐字节一致，SHA-256 均为 `888802ac8466d43831efe7ffd30cdda74e1c1be09c2fb1a92d0cf54376e6dd73`。P 的 20 个检查点见 `W1/p/work/permission-consumption-p001/wp0804-release-checkpoints.log`。两个阶段的 Release 构建均为 0 错误，测试项目各有 315 条警告，CLI 各有 2 条警告。三组原件及回执保留，三个隔离库均停机并清理，未执行真实库操作。

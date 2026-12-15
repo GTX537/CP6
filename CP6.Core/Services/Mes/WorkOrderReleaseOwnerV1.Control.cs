@@ -68,6 +68,13 @@ public sealed partial class WorkOrderReleaseOwnerV1
             owner.ExecuteAsync(OperationsOwnerV1.Mes, "query", true, async (access, token) =>
             {
                 await access.RequireWorkOrderIdentity(input.RootId, token);
+                // 暂停原键不区分工单根。同号请求须先核对本根下达及动作权，不能受其他根的暂停原件影响。
+                if (input.OperationId == input.ReleaseOperationId)
+                {
+                    await RequireSuspensionAccess(access, input, token);
+                    throw Fail("WORK_ORDER_SUSPEND_OPERATION_CONFLICT", 409);
+                }
+
                 await Hold("suspend-command", input.OperationId, token);
                 var journal = Journal;
                 var prior = await journal.ReadCommitted(SuspendJournal, input.OperationId, token);
@@ -78,12 +85,7 @@ public sealed partial class WorkOrderReleaseOwnerV1
                     return original;
                 }
 
-                var release = await ReadControlledRelease(access, input.RootId, input.ReleaseOperationId, token);
-                var write = await access.ActionAsync(OperationsOwnerV1.Mes, "release.suspend", token);
-                await write.RequireWorkOrderIdentity(input.RootId, token);
-                // 下达和暂停共用同一根的三路通知键，核权后、写决定前拒绝复用下达号。
-                if (input.OperationId == input.ReleaseOperationId)
-                    throw Fail("WORK_ORDER_SUSPEND_OPERATION_CONFLICT", 409);
+                var (release, write) = await RequireSuspensionAccess(access, input, token);
                 write.AtCommit(last => write.RequireWorkOrderIdentity(input.RootId, last));
                 await Hold("root", input.RootId, token);
                 if (await journal.ReadCommitted(SuspendRootJournal, input.RootId, token) is not null)
@@ -97,6 +99,15 @@ public sealed partial class WorkOrderReleaseOwnerV1
                 await EnqueueHandoffs(input.RootId, release.SnapshotId, input.OperationId, "SUSPENDED", token);
                 return receipt;
             }, ct), ct, retryDeadlock: true));
+    }
+
+    private async Task<(WorkOrderReleaseDecisionV1 Release, OperationsAccessV1 Write)> RequireSuspensionAccess(
+        OperationsAccessV1 access, WorkOrderReleaseSuspendV1 input, CancellationToken ct)
+    {
+        var release = await ReadControlledRelease(access, input.RootId, input.ReleaseOperationId, ct);
+        var write = await access.ActionAsync(OperationsOwnerV1.Mes, "release.suspend", ct);
+        await write.RequireWorkOrderIdentity(input.RootId, ct);
+        return (release, write);
     }
 
     public Task<WorkOrderReleaseControlReceiptV1> OriginalSuspensionAsync(Guid root, Guid operation, CancellationToken ct) =>
