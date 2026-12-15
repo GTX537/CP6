@@ -195,8 +195,9 @@ class ProgressIntegrityTests(unittest.TestCase):
         view = roadmap.render(self.data)["07-detailed-tasks.md"]
         self.assertIn(
             "Main／CRM 双线并行，每线一次一卡。"
-            "CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。"
-            "并行各卡的互斥资源（`exclusive_resources`）不得重叠。", view)
+            "仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。"
+            "借位后 Main 最多 4 卡并行（等于开发席位数）。"
+            "一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。", view)
         self.assertIn("[两机席位决定](decisions/DECISION-20261216-two-host.md)", view)
 
     def test_render_single_chat_serial_preserves_existing_instructions(self):

@@ -32,7 +32,7 @@ Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及
 
 四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)
 
-`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
+`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
 
 schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，本次沿用 `linux` 映射，迁回 Windows 单独办理。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 

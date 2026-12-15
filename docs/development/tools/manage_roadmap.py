@@ -23,8 +23,9 @@ CARD_EXECUTION_MODE_LINKS = {
     "SINGLE_CHAT_SERIAL": "按[单卡串行计划](planning/20261117-card-execution.md)核对完整前置并选择下一卡。",
     "DUAL_LANE_SERIAL": (
         "Main／CRM 双线并行，每线一次一卡。"
-        "CRM 线无可开工卡时，总控可经 `bind` 将 DEV-2 借给 Main 并记日志，Main 最多 3 卡并行。"
-        "并行各卡的互斥资源（`exclusive_resources`）不得重叠。"
+        "仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。"
+        "借位后 Main 最多 4 卡并行（等于开发席位数）。"
+        "一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。"
         "核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)"
     ),
 }
