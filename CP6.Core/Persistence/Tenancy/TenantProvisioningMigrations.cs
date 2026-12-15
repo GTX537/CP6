@@ -13,12 +13,17 @@ internal sealed class TenantProvisioningMigrations
 {
     internal const string ProductVersion = "10.0.15";
     internal const string LegacyProductVersion = "8.0.30";
+    // 三项清单的开通回执保留原脚本摘要，与 EF 8 基线的两个摘要分别识别。
+    internal const int PreviousErpCount = 3;
+    internal const string PreviousHash = "268784EF8BECD367847F98EAFBE51F1348169A1E9822DB307740D7F633D83FFC";
+    internal const string PreviousErpManifestSha256 = "921F30515F6ED0E82D66DBA652BA7E96C14CFA3C8654BE73CDB0122154C74BFF";
 
     internal static IReadOnlyList<ReviewedMigration> ErpManifest { get; } = Array.AsReadOnly(new ReviewedMigration[]
     {
         new("20261002151345_PostgreSqlErpIntegrationBaselineV1", "F31A21400598DEEB179C97D1302EE94A66584F10E0EA95FFC8427EE9249FAD6F"),
         new("20261118154500_BusinessPartnerResultReadV1", "8E5C3891B5DE1FCE2B59E170A0C1DFE96596260668F099790C2208598465EAC5"),
-        new("20261120081000_CommercialProtectionV1", "8C327B8D33527D0D26A2BE26E086A1894AA7588B012AB5AE9090326F063A2E31")
+        new("20261120081000_CommercialProtectionV1", "8C327B8D33527D0D26A2BE26E086A1894AA7588B012AB5AE9090326F063A2E31"),
+        new("20261212224500_CommercialIntakeV1", "339ED64959EE93D0CE399917D0F1E4D97DB71703EA77E442FCFFA8873C35D10C")
     });
 
     internal static IReadOnlyList<ReviewedMigration> IdentityManifest { get; } = Array.AsReadOnly(new ReviewedMigration[]
@@ -29,8 +34,9 @@ internal sealed class TenantProvisioningMigrations
     internal static string ErpManifestSha256 { get; } =
         Digest(string.Join('\n', ErpManifest.Select(entry => entry.Id + " " + entry.Sha256)));
 
-    internal string ErpBaseline { get; }
-    internal string ErpExtensions { get; }
+    private readonly string[] _erpScripts;
+    internal string ErpBaseline => _erpScripts[0];
+    internal string ErpExtensionsAfter(int installedCount) => string.Concat(_erpScripts.Skip(installedCount));
     internal string IdentityBaseline { get; }
     internal string Hash { get; }
 
@@ -47,11 +53,9 @@ internal sealed class TenantProvisioningMigrations
         using var identityContext = new IdentityMessagingContext(DatabaseContextOptions.Configure(
             new DbContextOptionsBuilder<IdentityMessagingContext>(), database, generation,
             identity.MigrationsAssembly, identity.HistoryTable, identity.HistorySchema).Options);
-        var erpSql = Scripts(erpContext, ErpManifest);
-        ErpBaseline = erpSql[0];
-        ErpExtensions = string.Concat(erpSql.Skip(1));
+        _erpScripts = Scripts(erpContext, ErpManifest);
         IdentityBaseline = Scripts(identityContext, IdentityManifest)[0];
-        Hash = Digest(ErpBaseline + ErpExtensions + "\n--identity--\n" + IdentityBaseline);
+        Hash = Digest(string.Concat(_erpScripts) + "\n--identity--\n" + IdentityBaseline);
     }
 
     // 旧记录保留原摘要。EF 8 在 Windows 和 LF 下写入的两种实际脚本摘要只用于识别既有开通。
