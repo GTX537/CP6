@@ -21,6 +21,8 @@ Linux 登记中的 `@home/` 路径从运行用户家目录解析。四仓主目�
 
 两种方案下，归还席位前都须先由总控停止本席位的派发和 PostgreSQL 服务。
 
+Linux 宿主的系统服务例外仅适用于 systemd 分配的同一有效 UID 的 `/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/ssh-agent.service`。该服务不可转储，读取 `cwd` 或 `exe` 可能被拒绝。仅当 cgroup 完全匹配、链接未缺失且可读链接未指向席位时，扫描器才按此例外跳过权限拒绝。进程名和命令行不能作为豁免依据，其他无法确认归属的进程仍报 `PROCESS_SCAN_PARTIAL`。
+
 ## 过渡运行方式（例外，截止 2026-12-27）
 
 迁移期间采用方案 B。总控在 `cp6dev` 上经 `manage.sh` 登记已迁移席位，再从该席位的工作目录用 `systemd-run --user` 直接运行 `codex exec`。按用户 2026-12-14 决定（「b和本机一样，不受限」），`seat` 和需要运行测试的复核与本机 Windows 席位一致，使用 `--sandbox danger-full-access`；只做静态阅读的复核可用 `--sandbox read-only`。原定的 `workspace-write` 在 2026-12-14 DEV-2 冒烟实测中，PostgreSQL 的 Unix socket 绑定被拒，VSTest 的回环 TCP 通道未能建立，因此 B 过渡期不再使用。派工目录提供任务输入，并保存本次回执 `RECEIPT.md`。

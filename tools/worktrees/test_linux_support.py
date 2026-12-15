@@ -385,6 +385,7 @@ class LinuxProcessProbeTests(unittest.TestCase):
     SESSION = '/user.slice/user-123.slice/session-1.scope'
     USER_INIT = '/user.slice/user-123.slice/user@123.service/init.scope'
     APP_SCOPE = '/user.slice/user-123.slice/user@123.service/app.slice/worker.scope'
+    SSH_AGENT = '/user.slice/user-123.slice/user@123.service/app.slice/ssh-agent.service'
     WORKTREE = '/home/test/CP6-worktrees/dev-1'
     DISPATCH = '/home/test/CP6-test-artifacts/dispatch/DEV-2'
 
@@ -420,6 +421,64 @@ class LinuxProcessProbeTests(unittest.TestCase):
         with patch.object(scanner.os, 'readlink', side_effect=readlink):
             return scanner.linux_matches({'DEV-1': self.WORKTREE, 'DEV-2': self.DISPATCH},
                                          self.proc_root, uid=123, excluded=set())
+
+    def assert_partial(self, result):
+        self.assertEqual(result, ({'DEV-1': [], 'DEV-2': []}, [17]))
+        backend = manage.GitBackend(dict(primary_checkouts=[], slots=[dict(id='DEV-1', path=self.WORKTREE)]))
+        with patch.object(manage.sys, 'platform', 'linux'), \
+                patch.object(inventory.process_scan, 'linux_matches', return_value=result), \
+                self.assertRaisesRegex(manage.Refusal, r'^PROCESS_SCAN_PARTIAL: .*\[17\]'):
+            backend.workspace_processes(self.WORKTREE)
+
+    def test_exact_ssh_agent_cgroup_skips_permission_denied_without_cmdline(self):
+        for cwd, exe in ((self.denied, self.denied), (self.denied, '/usr/bin/worker'), ('/', self.denied)):
+            with self.subTest(cwd=cwd, exe=exe), patch.object(inventory.process_scan, 'read_cmdline') as read:
+                result = self.scan(cgroup=self.SSH_AGENT, cwd=cwd, executable=exe, name='worker')
+                self.assertEqual(result, ({'DEV-1': [], 'DEV-2': []}, []))
+                read.assert_not_called()
+
+    def test_ssh_agent_lookalikes_and_other_user_cgroups_remain_partial(self):
+        for cgroup in (
+            self.SSH_AGENT.removesuffix('.service'),
+            self.SSH_AGENT + '.evil',
+            self.SSH_AGENT + '/child',
+            self.SSH_AGENT + '/',
+            self.SSH_AGENT.replace('/app.slice/', '/app.slice//'),
+            self.SESSION + '/ssh-agent.service',
+            self.SSH_AGENT.replace('/app.slice/', '/session-7.scope/'),
+            self.SSH_AGENT.replace('123', '124'),
+            self.SSH_AGENT.replace('user@123', 'user@124'),
+            self.SSH_AGENT.replace('user-123', 'user-124'),
+        ):
+            with self.subTest(cgroup=cgroup):
+                self.assert_partial(self.scan(cgroup=cgroup, cwd=self.denied, executable=self.denied,
+                                              name='ssh-agent', arguments=b'/usr/bin/ssh-agent\0-D\0'))
+
+    def test_ssh_agent_cgroup_read_failure_remains_partial(self):
+        for error in (self.denied, self.missing, OSError(errno.EIO, '夹具读取失败')):
+            with self.subTest(error=error), patch.object(inventory.process_scan, 'read_cgroup', side_effect=error):
+                self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd=self.denied, executable=self.denied))
+
+    def test_unreadable_login_scope_does_not_get_ssh_agent_exemption(self):
+        with patch.object(inventory.process_scan, 'read_cmdline', side_effect=self.denied) as read:
+            self.assert_partial(self.scan(cgroup=self.SESSION, cwd=self.denied, executable=self.denied,
+                                          name='ssh-agent'))
+        read.assert_called_once_with(self.process / 'cmdline')
+
+    def test_ssh_agent_cgroup_keeps_readable_seat_evidence(self):
+        for cwd, exe in ((self.WORKTREE, '/usr/bin/worker'), (self.WORKTREE, self.denied),
+                         (self.denied, self.WORKTREE + '/worker')):
+            with self.subTest(cwd=cwd, exe=exe):
+                self.assertEqual(self.scan(cgroup=self.SSH_AGENT, cwd=cwd, executable=exe),
+                                 ({'DEV-1': [{'pid': 17, 'name': 'worker'}], 'DEV-2': []}, []))
+
+    def test_ssh_agent_cgroup_does_not_mask_missing_links_or_other_io_errors(self):
+        for error in (self.missing, OSError(errno.EIO, '夹具读取失败')):
+            with self.subTest(error=error):
+                self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd=error, executable=error))
+        self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd=self.denied, executable=self.missing))
+        with patch.object(inventory.process_scan, 'read_cmdline', side_effect=self.denied):
+            self.assert_partial(self.scan(cgroup=self.SSH_AGENT, cwd='/', executable='/usr/bin/worker'))
 
     def test_unreadable_login_session_without_seat_arguments_is_unrelated(self):
         for name in ('sshd-session', 'sftp-server'):
