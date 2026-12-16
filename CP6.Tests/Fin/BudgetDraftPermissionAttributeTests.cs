@@ -3,6 +3,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Fin;
 using CP6.WebApi.Controllers.Erp;
 using CP6.WebApi.Controllers.Fin;
+using CP6.WebApi.Controllers.Internal;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc.Routing;
 
@@ -10,6 +11,14 @@ namespace CP6.Tests.Fin;
 
 public sealed class BudgetDraftPermissionAttributeTests
 {
+    [Fact]
+    public void WP1113_budget_approval_service_routes_are_bound_by_verb_and_template()
+    {
+        var service = PermissionHttpEndpoints.HttpEndpoints(typeof(BudgetApprovalFactControllerV1)).ToArray();
+        PermissionHttpEndpoints.AssertHttpEndpoints(OwnerPermissionRoutes.FinBudgetApprovalService, service.Select(endpoint => endpoint.Identity));
+        Assert.All(service, endpoint => Assert.True(endpoint.AllowsAnonymous));
+    }
+
     [Fact]
     public void WP1112_budget_routes_are_registered_by_verb_and_template()
     {

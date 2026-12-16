@@ -34,12 +34,28 @@ internal sealed class BudgetDraftStoreV1(CP6Context db, Guid ledger)
     internal Task<Version?> FindVersion(Guid version, long? revision, CancellationToken ct) =>
         VersionRows(revision).SingleOrDefaultAsync(x => x.Id == version, ct);
 
+    internal Task<bool> HasSubmission(Guid version, CancellationToken ct) => db.Database.SqlQuery<bool>($"""
+        SELECT EXISTS (SELECT FROM cp6_budget_approval_v1.submissions
+            WHERE (tenant_id,ledger_id,version_id)=({Tenant},{ledger},{version})) AS "Value"
+        """).SingleAsync(ct);
+
     private IQueryable<Version> VersionRows(long? revision) => db.Database.SqlQuery<Version>($"""
         SELECT h.id AS "Id",h.root_id AS "RootId",h.version_no AS "VersionNo",r.revision AS "Revision",
-            r.maker_id AS "MakerId",r.state AS "State",r.body::text AS "Body"
+            r.maker_id AS "MakerId",CASE
+                WHEN s.id IS NULL THEN r.state
+                WHEN w.command_id IS NOT NULL THEN 'WITHDRAWN'
+                WHEN f.disposition='STALE' THEN 'STALE'
+                WHEN f.decision_id IS NOT NULL THEN convert_from(f.payload,'UTF8')::jsonb->>'decision'
+                ELSE 'PENDING_REVIEW' END AS "State",r.body::text AS "Body"
         FROM cp6_fin_budget_v1.heads h JOIN cp6_fin_budget_v1.revisions r
             ON (r.tenant_id,r.ledger_id,r.version_id)=(h.tenant_id,h.ledger_id,h.id)
             AND r.revision=coalesce({revision},h.revision)
+        LEFT JOIN cp6_budget_approval_v1.submissions s ON (s.tenant_id,s.ledger_id,s.version_id,s.revision)
+            =(r.tenant_id,r.ledger_id,r.version_id,r.revision)
+        LEFT JOIN cp6_budget_approval_v1.withdrawals w ON (w.environment_id,w.tenant_id,w.submission_id)
+            =(s.environment_id,s.tenant_id,s.id)
+        LEFT JOIN cp6_budget_approval_fact_v1.facts f ON (f.environment_id,f.tenant_id,f.submission_id)
+            =(s.environment_id,s.tenant_id,s.id) AND cp6_budget_approval_v1.is_committed(f.xmin)
         WHERE h.tenant_id={Tenant} AND h.ledger_id={ledger}
         """);
 

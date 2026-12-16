@@ -114,6 +114,7 @@ public class BudgetService : IBudgetService
     {
         var v = await _db.BudgetVersions.FindAsync(versionId);
         if (v == null) return FinResult.Fail("E-A5-VERSION-404");
+        if (await BudgetApprovalGateV1.Registered(_db, default)) return FinResult.Fail("BUDGET_OWNER_REQUIRED");
         if (v.Status != BudgetVersionStatus.Draft) return FinResult.Fail("E-A5-VERSION-002");
         if (!await _db.BudgetLines.AnyAsync(l => l.VersionId == versionId)) return FinResult.Fail("E-A5-VERSION-006");
 
@@ -147,10 +148,14 @@ public class BudgetService : IBudgetService
         }
     }
 
-    public async Task<FinResult> ActivateAsync(Guid versionId)
+    public Task<FinResult> ActivateAsync(Guid versionId) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ActivateLegacyAsync(versionId));
+
+    private async Task<FinResult> ActivateLegacyAsync(Guid versionId)
     {
         var v = await _db.BudgetVersions.FindAsync(versionId);
         if (v == null) return FinResult.Fail("E-A5-VERSION-404");
+        if (await BudgetApprovalGateV1.Registered(_db, default)) return FinResult.Fail("BUDGET_OWNER_REQUIRED");
         if (v.Status != BudgetVersionStatus.Approved) return FinResult.Fail("E-A5-VERSION-004");
         await ApplyActivationAsync(v);
         await _db.SaveChangesAsync();
@@ -164,6 +169,7 @@ public class BudgetService : IBudgetService
         if (v == null) return;
         if (v.Status == BudgetVersionStatus.Approved || v.IsActive) return;   // 幂等
         if (v.Status != BudgetVersionStatus.PendingApproval) return;
+        if (await BudgetApprovalGateV1.Registered(_db, default)) return;
         v.Status = BudgetVersionStatus.Approved;
         v.ApprovedAt = DateTime.Now; v.ApprovedBy = decidedBy;
         await ApplyActivationAsync(v);

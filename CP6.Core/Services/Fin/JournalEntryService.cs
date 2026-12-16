@@ -113,7 +113,7 @@ public class JournalEntryService : IJournalEntryService
         var guard = await BankReconGuard.CheckPostingAsync(_db, e);
         if (!guard.Ok) return guard;
 
-        var budgetGuard = await BudgetGuard.CheckPostingAsync(_db, e);   // A5 §7：手工过账预算硬控制（Block 超支拒）
+        var budgetGuard = await BudgetPostingGuardV1.Check(_db, e, manual: true);
         if (!budgetGuard.Ok) return budgetGuard;
 
         e.Status = JournalStatus.Posted;
@@ -175,6 +175,9 @@ public class JournalEntryService : IJournalEntryService
 
         var guard = await BankReconGuard.CheckPostingAsync(_db, entry);
         if (!guard.Ok) return guard;
+
+        var budgetGuard = await BudgetPostingGuardV1.Check(_db, entry, manual: false);
+        if (!budgetGuard.Ok) return budgetGuard;
 
         if (string.IsNullOrEmpty(entry.No)) entry.No = await _seq.NextAsync(SeqKey, entry.VoucherDate);
 
@@ -259,6 +262,11 @@ public class JournalEntryService : IJournalEntryService
             }).ToList(),
         };
         NormalizeLines(reversal);
+        if (autoPost)
+        {
+            var budgetGuard = await BudgetPostingGuardV1.Check(_db, reversal, manual: false);
+            if (!budgetGuard.Ok) return budgetGuard;
+        }
 
         origin.ReversedById = reversal.Id;
         origin.Status = JournalStatus.Reversed;

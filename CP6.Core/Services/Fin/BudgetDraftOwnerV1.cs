@@ -181,7 +181,8 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
         var route = discard ? "version-discard" : "version-revisions";
         return RunCommand(frame, route, command.CommandId, new { versionId, command }, async () =>
         {
-            var (row, _, body) = await Editable(frame, versionId, command.ExpectedRv, discard ? "delete" : "edit", ct);
+            var (row, _, body) = await Editable(frame, versionId, command.ExpectedRv, discard ? "delete" : "edit", ct,
+                reopen: !discard);
             return await Revise(frame, row, discard ? body : body with
                 {
                     Name = Name(command.Name),
@@ -201,7 +202,7 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
     }
 
     private async Task<(Version Row, Root Root, BudgetVersionBodyV1 Body)> Editable(Frame frame, Guid version,
-        string expected, string action, CancellationToken ct)
+        string expected, string action, CancellationToken ct, bool reopen = false)
     {
         var row = await frame.Store.FindVersion(version, null, ct) ?? throw Hidden();
         var root = await FindRoot(frame, row.RootId, ct);
@@ -209,7 +210,10 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
         await RequireAction(frame, action, ct);
         if (string.IsNullOrWhiteSpace(expected)) throw Error("BUDGET_VERSION_REQUIRED", 428);
         if (expected != Rv(row.Id, row.Revision)) throw Error("BUDGET_VERSION_STALE", 412);
-        if (row.State != "DRAFT") throw Error("BUDGET_DRAFT_REQUIRED", 409);
+        if (row.State != "DRAFT" && !(reopen && row.State is "REJECTED" or "WITHDRAWN"))
+            throw Error("BUDGET_DRAFT_REQUIRED", 409);
+        if (action == "delete" && await frame.Store.HasSubmission(row.Id, ct))
+            throw Error("BUDGET_SUBMITTED_ORIGINAL_REQUIRED", 409);
         return (row, root, body);
     }
 
@@ -220,7 +224,7 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
         var owner = frame.JournalOwner(route);
         var original = MainOwnerOperationJournalV1.Encode(input);
         await ledgers.Lock(frame.Ledger.Id, owner, command, ct);
-        if (await journal.Read(owner, command, ct) is { } prior)
+        if (await ReadBudgetCommand(owner, command, ct) is { } prior)
         {
             var recovered = await RequireOriginal(frame, route, command, prior, ct);
             if (!MainOwnerOperationJournalV1.Matches(prior, original)) throw Error("BUDGET_COMMAND_CONFLICT", 409);
@@ -235,10 +239,24 @@ public sealed partial class BudgetDraftOwnerV1(CP6Context db, IDataProtectionPro
 
     internal async Task<BudgetCommandResultV1> CommandOriginal(Frame frame, string route, Guid command, CancellationToken ct)
     {
-        if (route is not ("roots" or "versions" or "lines" or "line-discard" or "version-discard" or "version-revisions" or "imports"))
+        if (route is not ("roots" or "versions" or "lines" or "line-discard" or "version-discard" or "version-revisions" or "imports"
+            or "submit" or "withdraw" or "activate"))
             throw Hidden();
-        var entry = await journal.Read(frame.JournalOwner(route), command, ct) ?? throw Hidden();
+        var entry = await ReadBudgetCommand(frame.JournalOwner(route), command, ct) ?? throw Hidden();
         return await RequireOriginal(frame, route, command, entry, ct);
+    }
+
+    private async Task<MainOwnerOperationJournalV1.Original?> ReadBudgetCommand(string owner, Guid command, CancellationToken ct)
+    {
+        var original = await journal.Read(owner, command, ct);
+        if (original is null || !(owner.EndsWith("/submit", StringComparison.Ordinal) ||
+            owner.EndsWith("/withdraw", StringComparison.Ordinal) || owner.EndsWith("/activate", StringComparison.Ordinal)))
+            return original;
+        var committed = await db.Database.SqlQuery<bool>($"""
+            SELECT cp6_budget_approval_v1.is_committed(xmin) AS "Value" FROM cp6_main_owner_v1.operations
+            WHERE tenant_id={db.CurrentTenantId} AND owner={owner} AND operation_id={command}
+            """).SingleAsync(ct);
+        return committed ? original : throw Hidden();
     }
 
     private async Task<BudgetCommandResultV1> RequireOriginal(Frame frame, string route, Guid command,

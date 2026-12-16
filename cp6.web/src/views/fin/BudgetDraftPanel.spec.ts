@@ -2,6 +2,7 @@
 import { createApp, nextTick, type App } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import BudgetDraftPanel from './BudgetDraftPanel.vue'
+import { matchesBudgetReceipt } from './budgetDraftRecovery'
 
 const mocks = vi.hoisted(() => ({
   stamp: 'first',
@@ -14,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   file: vi.fn(),
   preview: vi.fn(),
   command: vi.fn(),
+  review: vi.fn(),
+  recover: vi.fn(),
 }))
 vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'budget-test-auth', identityStamp: () => mocks.stamp }))
 vi.mock('@/auth/browserAuthentication', () => ({ authenticationCanRead: () => mocks.reads }))
@@ -46,6 +49,8 @@ beforeEach(() => {
   mocks.options.mockResolvedValue([{ id: ledger, legalEntityKey: '模拟法人', ledgerKey: '模拟账套', currency: 'CNY' }])
   mocks.roots.mockResolvedValue([{ id: root, name: '模拟预算', fiscalYear: 2027, currency: 'CNY' }])
   mocks.versions.mockResolvedValue([head])
+  mocks.review.mockResolvedValue({ versionId: version, rv: head.rv, approval: 'DRAFT', application: 'NOT_APPLIED',
+    active: null, replaces: null, submissionId: null, decisionId: null })
   mocks.detail.mockResolvedValue({ version: head, calendar: { currency: 'CNY', periods: [{ id: period, number: 1 }] }, lines: [] })
   mocks.masters.mockResolvedValue({ accounts: [], centers: [] })
   mocks.file.mockResolvedValue({ data: { contentRef: { id: file } } })
@@ -92,6 +97,50 @@ async function requestPreview() {
   input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(mocks.preview).toHaveBeenCalledTimes(1))
 }
+
+it('WP1113 送审请求在途刷新只允许按原键查询', async () => {
+  mocks.command.mockReturnValueOnce(new Promise(() => {}))
+  await open()
+  const input = control('审批说明', 'input') as HTMLInputElement
+  input.value = '模拟送审'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  await nextTick()
+  const button = (name: string) => [...host.querySelectorAll('button')].find(item => item.textContent === name)!
+  button('冻结送审').click()
+  await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledTimes(1))
+  const record = JSON.parse(sessionStorage.getItem('cp6.fin.budget-draft.' + ledger)!)
+  expect(record).toMatchObject({ stamp: mocks.stamp, ledger, versionId: version, rolledBack: false,
+    route: 'submit', command: { reason: '模拟送审', expectedRv: head.rv } })
+  app!.unmount()
+  await open()
+  expect(button('冻结送审').disabled).toBe(true)
+  expect(button('重试原命令')).toBeUndefined()
+  button('查询原结果').click()
+  await vi.waitFor(() => expect(mocks.recover).toHaveBeenCalledWith(ledger, 'submit', record.command.commandId))
+  expect(mocks.command).toHaveBeenCalledTimes(1)
+})
+
+it('WP1113 激活回执逐字段核验，缺失或两侧都缺的身份不算成功', () => {
+  const command = { commandId: file, submissionId: previewId, decisionId: period, expectedRv: head.rv, replaces: null }
+  const intent = { command, ledger, route: 'activate', versionId: version, rootId: root, expectedRevision: 2, needsPreview: false }
+  const result = { commandId: file, route: 'activate', versionId: version.toUpperCase(), rootId: root, revision: 2,
+    submissionId: previewId, decisionId: period, receiptId: crypto.randomUUID(), appliedAt: '2026-12-16T12:00:00Z',
+    rv: head.rv, outcome: 'BUDGET_ACTIVATED' }
+  expect(matchesBudgetReceipt(intent, result)).toBe(true)
+  for (const key of ['submissionId', 'decisionId', 'commandId']) {
+    const missing = { ...command }
+    const absent = { ...result }
+    Reflect.deleteProperty(missing, key)
+    Reflect.deleteProperty(absent, key)
+    expect(matchesBudgetReceipt({ ...intent, command: missing }, absent)).toBe(false)
+    expect(matchesBudgetReceipt(intent, absent)).toBe(false)
+    expect(matchesBudgetReceipt({ ...intent, command: missing }, result)).toBe(false)
+    expect(matchesBudgetReceipt(intent, { ...result, [key]: null })).toBe(false)
+    expect(matchesBudgetReceipt(intent, { ...result, [key]: '' })).toBe(false)
+  }
+  expect(matchesBudgetReceipt(intent, { ...result, appliedAt: null })).toBe(false)
+  expect(matchesBudgetReceipt(intent, { ...result, receiptId: '' })).toBe(false)
+})
 
 it('显示逐期差异，并只以原预览、期望头和原键确认', async () => {
   await open()
