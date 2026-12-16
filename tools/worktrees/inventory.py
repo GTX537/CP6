@@ -17,11 +17,18 @@ def discovery_root(policy):
         return Path(policy['primary_checkouts'][0]['path']).anchor
     return None
 
+def windows_path_key(value, *, preserve_case=False):
+    # 也供 Git 相对路径比较，不能把相对路径展开到当前工作目录。
+    if not preserve_case:
+        value = os.path.normcase(value).casefold()
+    return value.replace('\\', '/')
+
+
 def norm(p):
     value = os.path.abspath(p)
     if os.name != 'nt':
         return value
-    value = os.path.normcase(value).replace('\\', '/').casefold()
+    value = windows_path_key(value)
     return value[4:] if value.startswith('//?/') else value
 
 

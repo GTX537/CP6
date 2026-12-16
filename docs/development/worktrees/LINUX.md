@@ -2,7 +2,7 @@
 
 以下为首次迁入服务器的历史顺序。按《DEVOPS-LINUX-03 搬迁检查单》第 2 节逐席切换，顺序为 DEV-2 → DEV-1 → INTEGRATION-1 → 总控。DEV-2 在 WP12-18 合并且 Windows 侧席位收尾后切换。DEV-1 须等用户决定 WP08-04 的处置方式，且总控确认 Windows 侧 DEV-1 已按政策收尾并释放后，才能切换：若决定合并，先核实远端已采用；若决定暂缓，先保存并回读精确的远端提交，处置好开放的 PR，再按暂缓流程释放席位。用户决定前，DEV-1 留在 Windows。两卡复核完成后迁 INTEGRATION-1。每个席位通过全部 S1–S7 冒烟检查后，才迁下一席。三席均通过冒烟且迁移准备卡第 6、7、8 项已有结论后，最后迁总控。
 
-按[两机决定](../decisions/DECISION-20261216-two-host.md)，四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 仅在 Windows 登记。DEV-2 迁回前仍由 Linux 派发，待单独的活动主机切换 PR 合入、两端同步并完成冒烟后再从 Windows 派卡。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。本机改为有条件退役，不延长下述 Linux 方案 B 例外。[统一工作区政策](POLICY.md)
+按[两机决定](../decisions/DECISION-20261216-two-host.md)，四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 和 INTEGRATION-2 仅在 Windows 登记。DEV-2 迁回前仍由 Linux 派发，待单独的活动主机切换 PR 合入、两端同步并完成冒烟后再从 Windows 派卡。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。本机改为有条件退役，不延长下述 Linux 方案 B 例外。[统一工作区政策](POLICY.md)
 
 ## 登记和端口
 
@@ -22,6 +22,31 @@ Linux 登记中的 `@home/` 路径从运行用户家目录解析。四仓主目�
 两种方案下，归还席位前都须先由总控停止本席位的派发和 PostgreSQL 服务。
 
 Linux 宿主的系统服务例外仅适用于 systemd 分配的同一有效 UID 的 `/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/ssh-agent.service`。该服务不可转储，读取 `cwd` 或 `exe` 可能被拒绝。仅当 cgroup 完全匹配、链接未缺失且可读链接未指向席位时，扫描器才按此例外跳过权限拒绝。进程名和命令行不能作为豁免依据，其他无法确认归属的进程仍报 `PROCESS_SCAN_PARTIAL`。
+
+## 开发席与复核席的构建目录
+
+查看 `status` 的 `workspace_checks`，先处理 `dirty` 和 `local_files`，再按[同席保留规则](POLICY.md#同席保留构建输出)区分两类目录。
+
+- `retained_caches` 只列仓库根下的 `cp6.web/node_modules/`。开发席与复核席均可在 `start`、`resume`、`finish` 时保留本席依赖缓存，无须补登记。接收跨机交接时也可保留接收席自己的缓存。按当前锁文件核实依赖，有变化就重新安装。缓存中的 `.env`、`*.log` 等私有文件仍报 `LOCAL_FILES`。跨仓 `bind` 发现依赖缓存会报 `RETAINED_CACHE`，先核实并保全缓存，避免移除工作树时丢失。
+- `build_outputs` 列出受跟踪项目的 `bin/Release/`、`obj/`。仅开发席成功 `finish` 后登记到 `retained_build`，供同主机、同仓、同席、同路径下一次领取复用。下一卡仍须按当前源码还原、编译并验证，不得拿旧目录执行 `--no-build`。时间戳或 SDK 可疑时，使用 `dotnet build -c Release --no-incremental` 强制重建受影响项目。复核席独立构建，复核、跨仓替换和换主机接收不得留下编译输出。未确认归属或仍需保留的文件先报告总控，不批量删除。
+
+## 跨主机续接暂缓任务
+
+下面以 Linux 开发席已按 `deferred` 释放的示例任务 BUG-999 交给 Windows DEV-4 为例。两端按[统一政策](POLICY.md#暂缓任务跨主机交接)先核对 `status`。将示例任务、仓库、Owner、席位和路径换成派工值，`head` 与 `$head` 均使用从原机回执独立核实的完整 `finished_head`。
+
+```bash
+# 原机总控在派工目录保存单卡交接单，命令成功后再通过已有可信通道交接
+~/CP6/tools/worktrees/manage.sh handoff --repository CP6 --task BUG-999 --owner COORD \
+  --head "$head" --to-slot DEV-4 > "$dispatch/handoff.json"
+```
+
+```powershell
+# 接收机总控在本机读取已核对的单卡交接单
+Get-Content -LiteralPath "$dispatch/handoff.json" -Raw -Encoding UTF8 |
+  & D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-4 --task BUG-999 --owner COORD --continue-from $head
+```
+
+反向交接时，Windows 端将 `handoff` 输出用 `Set-Content -Encoding UTF8` 写入派工目录，Linux 端用 `manage.sh start ... --continue-from "$head" < "$dispatch/handoff.json"`。交接不改变活动主机映射。若远端已变、出现开放 PR、交接方向有误或本机已有登记，停止领取并由两端总控核对，禁止覆盖原记录。已有 WP08-04b 和 WP08-04b-WIN 按原安排收尾。
 
 ## 过渡运行方式（例外，截止 2026-12-27）
 

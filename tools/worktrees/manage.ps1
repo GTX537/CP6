@@ -16,5 +16,11 @@ if (-not $taskPython) {
     }
 }
 if (-not $taskPython) { throw 'Python >=3.10 is required. Select an existing offline interpreter; no automatic install.' }
-& $taskPython -B (Join-Path $PSScriptRoot 'manage.py') @args
+$entry = Join-Path $PSScriptRoot 'manage.py'
+if ($MyInvocation.ExpectingInput) {
+    # 交接单通过管道传入，避免把 JSON 当作命令行参数重新解析。
+    $input | & $taskPython -B $entry @args
+} else {
+    & $taskPython -B $entry @args
+}
 exit $LASTEXITCODE
