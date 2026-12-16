@@ -115,3 +115,36 @@ it('切换类别后旧失败不覆盖新诊断，暂时拒绝可重新预检', a
   expect(host.textContent).toContain('缺少最后履行期')
   expect(host.textContent).not.toContain('预检请求失败')
 })
+
+const centerId = 'fc951181-4636-4e07-9189-84dce018c992'
+
+it('撤权后重新预检不保留上一次可见的成本中心', async () => {
+  await open()
+  api.post.mockResolvedValueOnce({ ...rejected(['RECOGNITION_REQUIRED']), observedCenterId: centerId })
+    .mockRejectedValueOnce({ response: { status: 404 } })
+  button('check').click()
+  await vi.waitFor(() => expect(host.textContent).toContain(centerId))
+  button('check').click()
+  await vi.waitFor(() => expect(host.textContent).toContain('对象不存在或不可见'))
+  expect(host.textContent).not.toContain(centerId)
+  expect(host.textContent).not.toContain('当日观察到的成本中心')
+})
+
+it('换账套后丢弃携带成本中心的迟到二次预检结果', async () => {
+  await open()
+  let finish!: (result: unknown) => void
+  api.post.mockResolvedValueOnce({ ...rejected(['HEAD_REQUIRED'], 428), currentHead: 'observed' })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce(rejected(['MACHINE_INTERVAL_CONFLICT']))
+  button('check').click()
+  await vi.waitFor(() => expect(api.post).toHaveBeenCalledTimes(2))
+  await set('book', second)
+  await set('category', first)
+  button('check').click()
+  await vi.waitFor(() => expect(host.textContent).toContain('同一机器对应多个有效成本中心'))
+  finish({ ...rejected(['RECOGNITION_REQUIRED']), observedCenterId: centerId })
+  await nextTick()
+  await nextTick()
+  expect(host.textContent).not.toContain(centerId)
+  expect(host.textContent).toContain('同一机器对应多个有效成本中心')
+})

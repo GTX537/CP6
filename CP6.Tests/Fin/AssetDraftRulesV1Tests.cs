@@ -178,4 +178,19 @@ public class AssetDraftRulesV1Tests
             valid with { Version = "0" }, valid with { Digest = "" }, valid with { Digest = null! } })
             Assert.False(ValidMachine(invalid, id));
     }
+
+    [Theory]
+    [InlineData("Owner")]
+    [InlineData("Kind")]
+    [InlineData("Id")]
+    [InlineData("Version")]
+    [InlineData("Digest")]
+    public void Missing_machine_reference_fields_are_not_evidence(string field)
+    {
+        var id = Guid.NewGuid();
+        var body = JsonSerializer.SerializeToNode(new ResourceSourceRefV1(
+            "Main.Mes.ResourceSource.v1", "MACHINE", id, "1", new string('a', 64)))!.AsObject();
+        Assert.True(body.Remove(field));
+        Assert.False(ValidMachine(body.Deserialize<ResourceSourceRefV1>(), id));
+    }
 }

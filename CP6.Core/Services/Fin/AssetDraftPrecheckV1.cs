@@ -29,19 +29,22 @@ internal sealed class AssetDraftPrecheckV1(CP6Context db, IamAdministrationV1 ia
                        select action.Id).AnyAsync(ct)) throw Hidden();
     }
 
-    private Task<AssetDraftResultV1> Read(Guid context, FinanceScopeV1? expected, bool card,
-        Func<Guid, CancellationToken, Task<AssetDraftResultV1>> body, CancellationToken ct, Guid? centerId = null) =>
+    private Task<AssetDraftResultV1> Read(Guid context, FinanceScopeV1? expected, AssetCardDraftV1? card,
+        Func<Guid, CancellationToken, Task<AssetDraftResultV1>> body, CancellationToken ct, Guid? observedCenterId = null) =>
         iam.ExecuteWithKnownAbortAsync(null, current, async (actor, cancel) =>
         {
             await RequireView(actor, "fin-asset-category", cancel);
-            if (card) await RequireView(actor, "fin-asset-card", cancel);
+            if (card != null) await RequireView(actor, "fin-asset-card", cancel);
             var ledger = await scope.RequireContextAsync(context, actor.UserId, cancel);
             if (expected != ledger.Scope(db.CurrentTenantId)) throw Hidden();
-            if (centerId is Guid root)
+            if (card is { MachineId: not null } or { CostCenterId: not null })
             {
-                // 先在当前账套核对根的可见性。按日选择将无有效段也归为不可用，不能用它代替子键读门。
+                // 推导前后均须有中心读权。没有唯一根时，映射诊断和观察头也受同一道读门约束。
                 await RequireView(actor, GlAccountWorkflowOwnerV1.Resource, cancel, "center-view");
-                await new GlAccountWorkflowStoreV1(db, FinanceMasterRulesV1.Center).Root(ledger.Id, root, cancel);
+                if (card.CostCenterId is Guid supplied && observedCenterId is Guid selected && supplied != selected)
+                    throw Hidden();
+                if ((observedCenterId ?? card.CostCenterId) is Guid root)
+                    await new GlAccountWorkflowStoreV1(db, FinanceMasterRulesV1.Center).Root(ledger.Id, root, cancel);
             }
             var result = await body(actor.UserId, cancel);
             if (await current(cancel) != actor.UserId ||
@@ -63,7 +66,7 @@ internal sealed class AssetDraftPrecheckV1(CP6Context db, IamAdministrationV1 ia
     }
 
     internal Task<AssetDraftResultV1> CategoryAsync(Guid context, AssetCategoryDraftV1 draft, CancellationToken ct) =>
-        Read(context, draft.Scope, false, async (actor, cancel) =>
+        Read(context, draft.Scope, null, async (actor, cancel) =>
         {
             var tree = await db.AssetCategories.AsNoTracking().Where(c => c.TenantId == db.CurrentTenantId)
                 .OrderBy(c => c.Id).ToDictionaryAsync(c => c.Id, cancel);
@@ -104,7 +107,7 @@ internal sealed class AssetDraftPrecheckV1(CP6Context db, IamAdministrationV1 ia
         return await Inspect(observed, issue);
 
         Task<AssetDraftResultV1> Inspect(Guid? center, string? reason) =>
-            Read(context, draft.Scope, true, async (actor, cancel) =>
+            Read(context, draft.Scope, draft, async (actor, cancel) =>
             {
                 var category = await db.AssetCategories.AsNoTracking().SingleOrDefaultAsync(
                     c => c.TenantId == db.CurrentTenantId && c.Id == draft.CategoryId, cancel) ?? throw Hidden();
@@ -116,6 +119,6 @@ internal sealed class AssetDraftPrecheckV1(CP6Context db, IamAdministrationV1 ia
                 var result = Card(draft, category, existing);
                 if (reason != null) return result with { Code = 422, Issues = [reason, .. result.Issues] };
                 return result with { ObservedCenterId = center };
-            }, ct, draft.CostCenterId);
+            }, ct, center);
     }
 }
