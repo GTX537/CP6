@@ -169,7 +169,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             request.Headers.TryAddWithoutValidation("Idempotency-Key", key.ToString("D"));
             using var failed = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
-            Assert.Equal("TECHNICAL_RETRY", (await FormalPartnerJson(failed)).GetProperty("code").GetString());
+            var problem = await FormalPartnerJson(failed);
+            Assert.Equal("TECHNICAL_RETRY", problem.GetProperty("code").GetString());
+            Assert.Equal("RETRY_SAME_KEY", problem.GetProperty("retry").GetString());
             await blocker.RollbackAsync();
         }
         Assert.All(await FormalCounts(h), count => Assert.Equal(0, count));
@@ -184,13 +186,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [InlineData("55P03")]
     [InlineData("57014")]
     [InlineData("40001")]
+    [InlineData("40P01")]
     [InlineData("cancel")]
     public async Task Partner_root_transient_wrapper_rolls_back_and_permits_explicit_retry(string fault)
     {
         var hook = new CommandHook();
         await using var h = await Seed(hook);
         await GrantBusinessPartnerIdentity(h);
-        await GrantPartnerActions(h, "add", "profile-query");
+        await GrantPartnerActions(h, "add", "edit", "profile-query");
         var attempts = 0;
         hook.Before = command =>
         {
@@ -211,9 +214,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("TECHNICAL_RETRY", failure.Message);
         Assert.Equal(1, attempts);
         Assert.False(await h.Db.BusinessPartners.AnyAsync());
-        Assert.Equal(request.BpCd, (await service.CreateAsync(request, null, true))!.BpCd);
+        var saved = (await service.CreateAsync(request, null, true))!;
+        Assert.Equal(request.BpCd, saved.BpCd);
         Assert.Equal(2, attempts);
-        Assert.Single(await h.Db.BusinessPartners.ToArrayAsync());
+        attempts = 0;
+        saved.BpName = "同体重试后修改";
+        var editFailure = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            service.UpdateAsync(saved.BpCd, saved, null));
+        Assert.Equal(503, editFailure.Status);
+        Assert.Equal("TECHNICAL_RETRY", editFailure.Message);
+        Assert.Equal(1, attempts);
+        Assert.Equal(request.BpName, (await h.Db.BusinessPartners.AsNoTracking().SingleAsync()).BpName);
+        Assert.Equal(saved.BpName, (await service.UpdateAsync(saved.BpCd, saved, null))!.BpName);
+        Assert.Equal(2, attempts);
+        Assert.Equal(saved.BpName, (await h.Db.BusinessPartners.AsNoTracking().SingleAsync()).BpName);
     }
 
     [CurrentPermissionPostgresFact]

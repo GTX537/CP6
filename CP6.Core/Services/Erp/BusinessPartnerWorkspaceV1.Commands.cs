@@ -89,15 +89,11 @@ public sealed partial class BusinessPartnerWorkspaceV1
 
     private static bool BindingSerializationAbort(OrderPriceCorrectionException error)
     {
-        var cause = error.InnerException;
-        if (error.Message is not ("AUTHORITY_FENCE_UNAVAILABLE" or "OPERATIONS_OUTCOME_UNKNOWN")) return false;
-        // BP Owner 将原执行失败放在首位。单独的回滚错误不能证明原提交已中止。
-        if (cause is AggregateException failures)
-        {
-            if (error.Message != "OPERATIONS_OUTCOME_UNKNOWN" || failures.InnerExceptions.Count != 2) return false;
-            cause = failures.InnerExceptions[0];
-        }
-        return cause?.GetBaseException() is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure };
+        // 只接受已回滚的语句中止或数据库明确拒绝提交的证据。其他 UNKNOWN 由调用方查原键。
+        if (error.Message == "OPERATIONS_OUTCOME_UNKNOWN")
+            return error.InnerException is OperationsOwnerV1.PartnerCommitSerializationAbort;
+        return error.Message == "TECHNICAL_RETRY" &&
+            error.InnerException?.GetBaseException() is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure };
     }
 
     private async Task<bool> IsBankBindingPreview(JsonElement body,CancellationToken ct)

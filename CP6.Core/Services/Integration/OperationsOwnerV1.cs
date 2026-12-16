@@ -299,12 +299,19 @@ public sealed partial class OperationsOwnerV1
                     }
                 throw new CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.PostingConflict(error);
             }
-            if(write && (committing || rollback!=null))throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN",503,rollback==null?error:new AggregateException(error,rollback));
-            // 执行策略会把驱动读超时包装成 InvalidOperationException。仅在已确认中止后允许调用方重试。
-            if (resource == BusinessPartner && error is not OrderPriceCorrectionException && rollback is null && !committing &&
-                (error.GetBaseException() is TimeoutException or OperationCanceledException
-                    or Npgsql.PostgresException { SqlState: "55P03" or "57014" }
-                 || IsPartnerWrite(resource, action) && error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" }))
+            if (write && (committing || rollback != null))
+            {
+                Exception cause = rollback == null ? error : new AggregateException(error, rollback);
+                // 仅数据库在 COMMIT 时明确返回的 40001 可供银行绑定判断整笔重试。
+                // 提交前丢失回滚确认时，原语句的 SQLSTATE 不能代替回滚确认。
+                if (resource == BusinessPartner && committing &&
+                    error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" })
+                    cause = new PartnerCommitSerializationAbort(cause);
+                throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN", 503, cause);
+            }
+            // 正式命令在取根之后才选动作。按实际写事务及底层错误判断，保留明确的业务拒绝。
+            if (resource == BusinessPartner && rollback is null && !committing &&
+                IsPartnerTransient(error, write && tx is not null))
                 throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, error);
             if(IsExpectedOwnerFailure(error,ct))throw;
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503,error);
@@ -315,6 +322,24 @@ public sealed partial class OperationsOwnerV1
             if(tx!=null)await tx.DisposeAsync();
         }
     }
+
+    internal sealed class PartnerCommitSerializationAbort(Exception cause)
+        : Exception("数据库拒绝提交伙伴事务，发生序列化失败。", cause);
+
+    private static bool IsPartnerTransient(Exception error, bool rolledBackWrite)
+    {
+        if (error is OrderPriceCorrectionException ownerError &&
+            (!rolledBackWrite || ownerError is not { Status: 503, Message: "AUTHORITY_FENCE_UNAVAILABLE" }))
+            return false;
+        return error.GetBaseException() switch
+        {
+            TimeoutException or OperationCanceledException => true,
+            Npgsql.PostgresException { SqlState: "55P03" or "57014" } => true,
+            Npgsql.PostgresException { SqlState: "40001" or "40P01" } => rolledBackWrite,
+            _ => false
+        };
+    }
+
     internal static string PermissionMenu(string resource) => resource switch
     {
         "order" => "erp-order",

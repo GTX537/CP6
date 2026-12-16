@@ -159,6 +159,7 @@ public sealed class BusinessPartnerWorkspaceController(BusinessPartnerWorkspaceV
                 400 or 422 => "FIX_INPUT", 412 => "REFRESH_CONTEXT",
                 409 when error.Message is "MAPPING_CONTEXT_MISMATCH" or "CORRECTION_CONTEXT_STALE" => "REFRESH_CONTEXT",
                 503 when error.Message == "OPERATIONS_OUTCOME_UNKNOWN" => "QUERY_ORIGINAL",
+                503 when error.Message == "TECHNICAL_RETRY" && Request.Headers.ContainsKey("Idempotency-Key") => "RETRY_SAME_KEY",
                 503 => "CONTACT_OWNER", _ => "NONE"
             };
             return Error(error.Status, error.Message, fields, retry);

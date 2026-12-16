@@ -117,3 +117,57 @@ HTTP 从发起到读完正文。成功请求按最近秩取 p50/p95，50 次成�
 | 采用与处置 | DEV-4 仅本地提交。已停止本卡隔离实例，按精确路径删除 PG 数据、编译输出，保留脱敏证据、脚本和 TRX | 未推送、未开 PR、未改台账，不宣称远端采用或部署。保留任务分支，交主总控独立复核、移交及席位处置。 |
 
 本卡没有任务定义依赖边或其他未完成的原 AC。重步骤见 `heavy-evidence.csv`，25 步合计持锁 2722 秒。各命令输出的等锁秒数相加为 7954 秒，包含同时排队及本卡自己持锁的时间。按秒合并重叠区间并扣除本卡持锁，净等锁约 2422 秒。未达到有效 2 小时检查点。收尾记录见 `cleanup.log`。
+
+## R1 · 正式命令的事务中止分类
+
+本节更新上轮只在固定动作上识别 40001、40P01 的结论。起点 `e3e48c9977cad73e63fd5e8c65c988b19e8972c6`，第 0 步获取 `origin/main@405b5b81f9d7215dadcdd83dcf0ab09981f36fc8` 并无冲突合并为 `77c28fd964bc5a28ca692bca77976bba899e327e`。树 `177fbe055edc0db4524a11b2a3cb99ee3e6f9369` 与 INTEGRATION-2 复核一致。R1 证据目录为 `D:/CP6-test-artifacts/PERF-AUTH-ROOT-01/exec-R1-20261216T220141Z/`。原卡没有独立台账依赖边，本轮只处理复核 B01、相应重试提示和测试。
+
+正式建档先用 `profile-query` 开启写事务，取得根后才按原命令选择最终动作。原逻辑以初始动作是否为 add/edit 决定如何处理序列化失败和死锁，导致执行策略包装后的异常越过正式控制器。R1 在 `OperationsOwnerV1.cs:283–343` 先核对事务阶段及回滚结果，再按底层异常分类。下表针对伙伴写命令。
+
+| 条件 | 返回或处理 |
+|---|---|
+| 写事务已确认回滚，底层为 40001、40P01、55P03、57014、驱动超时或取消 | HTTP 503，`code=TECHNICAL_RETRY`。带原命令键的正式请求提示 `retry=RETRY_SAME_KEY`。 |
+| 未确认回滚或提交结果未知 | HTTP 503，`OPERATIONS_OUTCOME_UNKNOWN` 和 `QUERY_ORIGINAL`，不使用失败语句的 SQLSTATE 推断回滚。 |
+| 主体已明确作出业务拒绝 | 保留原码，包括带数据库内因的 409 异体冲突。 |
+| 银行绑定资料确认 | 仅资料确认且属于本人的银行绑定变更时，已回滚的 40001 或数据库明确拒绝 COMMIT 的 40001 允许整笔重做，沿用最多三次。提交回包丢失、回滚确认丢失、40P01 均不触发此自动重试。普通资料仍保留原提交阶段 UNKNOWN 处理。 |
+
+`BusinessPartnerWorkspaceV1.Commands.cs:75–100` 通过明确的提交失败类型区分 PostgreSQL 拒绝 COMMIT 与提交前回滚确认丢失，避免从一组异常中的第一项推断可重试。`BusinessPartnerWorkspaceController.cs:157–165` 保留原 JSON 字段、状态码和其他 503 提示。新增提示值只用于带幂等键的 TECHNICAL_RETRY。现有页面按状态码保留原请求，不自动重放。无前端产品改动。
+
+未改认证策略、权限豁免、身份和权限预取、最终决定点复核、根语句、业务表组或持锁区间。按 R1 复用上轮四组测量，未重跑 p95。无超时调整、迁移、目录、Program.cs 或 OA 改动。第 0 步合入的 WP06-04 目录与迁移属于主线。PERF-BP-FENCE 边界、历史 Linux 原始证据缺口及远端采用安排不变。
+
+### 红绿与对照
+
+| 探针 | 合并树产品 | R1 产品 |
+|---|---|---|
+| 复核原件 `Verify_partner_formal_create_aborted_root` | 40001、40P01 的原始和包装四例均逸出 InvalidOperationException。55P03 对照通过 | 五例均为 503 TECHNICAL_RETRY，根与回滚各一次，六类正式原件计数全零 |
+| `Partner_transaction_formal_command_uses_confirmed_outcome_before_dynamic_action` | 11 例中 9 例失败。已回滚的 55P03 和 57014 两个对照组提示 CONTACT_OWNER，40001 丢失回滚确认仍读取预览一次 | 11/11。正式建档和资料变更都检查状态、code、retry、根、回滚和六类原件。资料变更的多层异常包含 DbUpdateException、InvalidOperationException、PostgresException。回滚确认丢失不再读取预览，已确认中止的 40001 读取一次。 |
+| `Partner_root_identical_command_key_returns_the_same_committed_receipt` | 真实 HTTP 等锁返回 TECHNICAL_RETRY，但提示 CONTACT_OWNER | 同时断言 503、TECHNICAL_RETRY、RETRY_SAME_KEY。回滚后六类原件均空，同键同体同标签并发只产生一份回执。 |
+| `Partner_root_transient_wrapper_rolls_back_and_permits_explicit_retry` | 六例均通过 | 六例保持通过，每例依次覆盖固定新增和编辑。55P03、57014、40001、40P01、驱动超时、取消均可手动整笔重试。 |
+| 主动拒绝、回滚与提交回包丢失 | 409、正式建档丢回滚确认、原 UPDATE 后失确认及提交后丢回包原有对照均通过 | 409 保留业务原码。回滚确认失败及提交回包丢失仍按 UNKNOWN 处理。另连数据库确认实际状态。 |
+| 银行绑定整笔重试 | 沿用既有专项合同 | `Supplier_bank_forward_minimum_login_proof_successor_revocation_exports_originals_and_known_abort` 通过。CheckBindingRetry 以隔离库触发器验证 COMMIT 时 40001 三次耗尽、再次同键请求中语句级 40001 后成功、同键原回执重放。普通资料对照只尝试一次。 |
+
+正式建档 40001、40P01 为控制器加真实隔离 PG 事务的语句发送前故障注入。未宣称构造物理死锁。HTTP 原键测试另用真实 Kestrel 和独立持根连接。六类原件分别为 heads、profile_revisions、relations、commands、audit、state_history。
+
+### R1 复验输入
+
+- 全部重步骤经 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 PAR-R1-<步骤>`。显式指定 DOTNET_ROOT，Release 构建保留分析器，使用 `--disable-build-servers /m:2 /nodeReuse:false -p:UseSharedCompilation=false`。仅本卡隔离 PostgreSQL 18，端口 55952–55999。筛选原件为 `filters.json`、`partner-final.ps1`，TRX 在 `trx/`，逐例核对脚本为 `verify.py`。
+- 复核探针 `Reliability.cs` SHA-256 为 `B5C6155CA2036E95C0A47EDEE97FDF5F1B8F22D8952E54DF66361F129DE4212C`。只在临时目录用 Review.targets 加入测试程序集。两次 reliability 使用相同测试 DLL，SHA-256 为 `39308753B4A002F141231878210BCE1486B9318820C3D0C7389DE3DEB0FA0D74`。绿态逐一替换、核对候选产品 DLL，证据见 `reliability-products.json`。其余绿态用正常构建程序集，未引入复核源码。
+- 候选 Core SHA-256 为 `5AD13A88A5917DFB2CB280CB9B4D98F16E6BD54FEA112AE8EE19B71E3EC679A1`，WebApi 为 `0B33718677BDB6E07415AB4B56107E4BF4DC7F9DDF61DCD5F930CD24EA169F52`，测试为 `C753564EA96BEAF9C7245EDD2C9DFA084C49763EC319B6B27E58D29C4BF146A2`。源码、修复前后程序集散列分别见 `candidate-sources.json`、`build-red-sha.txt` 和 `build-sha.txt`。
+
+- 前端 Vue 应用及 Node 配置按 `vue-tsc --build --force` 校验，退出码 0。Vite 构建通过，有既有分块大小提示。仓库预登记组件 1/1，复核方 Resume.spec.ts 副本 4/4。首次临时 Vitest 配置的 vue-router 路径不匹配，未执行用例。按本机包入口修正临时配置后通过，未改复核探针或前端产品源码。覆盖在途卸载、同身份刷新只查原键、两种 503 保留原键、真实 409 不自动重放。
+- `web.log` SHA-256 为 `3D7098C7272EB04CEF1E678F9E1BD33505CF3B6FD30BDC1DB879FBA2A59F59F7`，`resume-fixed.log` 为 `D6499BE66FC59C2F6B01E5859220C2FC8AC00334A5533AC1F5E3E9CB8C6BE30E`。真实浏览器回归沿用上轮本机脚本，用无头 Chrome 加载本轮新构建的 Vue 产物，结果见 `partner-evidence/wp04-01-browser.json`。成功回包丢失只使用一个退休键，刷新后未重复退休。
+- 绿态 7 组按完整用例名和理论参数去重为 **317 通过、0 失败、1 跳过**。r1 与 partner-final 重叠 8 项，不重复累计。catalog、permission、auth 与上轮逐案一致。partner-final 保留上轮 52 项，增加固定动作 40P01。唯一跳过为 `PGT017_verified_Sso_primary_resolves_the_same_accepted_factor_lockout`，需要本卡范围之外的跨仓 CRM 候选及观测连接。两组红态保留用于对照。
+
+| TRX | 通过 | 失败 | 跳过 | SHA-256 |
+|---|---:|---:|---:|---|
+| reliability-red.trx | 6 | 4 | 0 | `502323DD37D92B7713AA1BF0B00947581DDAAE3DDC97AFB959F54C10FE9D8466` |
+| red.trx | 10 | 10 | 0 | `2AECD6409CACF9B4CEF1D9EE90EDB45E169B932F98A8A46737EC136CB952862C` |
+| reliability.trx | 10 | 0 | 0 | `BBAD3881C40D4900F039F5A864BAE43A6CA3F8DB9A592BDFB7EF734EEF19166A` |
+| r1.trx | 20 | 0 | 0 | `9774DF28648CA9637A5CB349EBBD83016166F7AA059C83DD75A69FCF92C611A8` |
+| bank.trx | 1 | 0 | 0 | `2CA86D7E11D737C243BEA1EEB17833F8B007358C30A407DBB26200ECFD114CE1` |
+| catalog.trx | 2 | 0 | 0 | `04491493D6FA1627AC72B55B2C8684ACF5C093071FABE99D4EC9F1FF61005E62` |
+| permission.trx | 107 | 0 | 0 | `45425CF71564147EA3EF408420C333C76500FFB16D5768669EBA3A034E35C553` |
+| auth.trx | 132 | 0 | 1 | `784B1183FA9655A324BE9BE5785C384C9FCB0CE2945DCACB95902FB2AC624538` |
+| partner-final.trx | 53 | 0 | 0 | `3EE7E0D8244E2B5E9BE331AF4AE2734D601DEE239AD2BA832BB2A08AF019744D` |
+
+R1 的 16 个重步骤共持锁 1957 秒。各命令排队秒数相加为 7268 秒，按秒合并重叠队列并扣除本卡持锁后，净等锁约 3422 秒。原件见 `heavy-evidence.csv`。本轮 B01 和重试提示已闭合，独立复核及远端采用由总控处理。未推送，未开 PR、改台账、部署或运行 Actions。
