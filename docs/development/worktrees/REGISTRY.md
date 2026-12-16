@@ -10,10 +10,11 @@
 | Handoff主目录 | `D:/CP6.AI-Handoff` | COORD |
 | DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，实时绑定以 `status` 为准 | COORD |
 | DEV-4，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018`，端口 55950–55999，PG 55950，代理 55951 | COORD |
+| INTEGRATION-2，复核 | `D:/CP6-worktrees/s02-00-20261012`，端口 55500–55519，PG 55500，代理 55501 | COORD |
 
 上表列出 Windows 登记路径。是否可派工取决于活动主机映射，保留路径不授予派工权。登记 schema 3 按平台选择路径。Windows 的 `@windows/` 以登记文件所在卷为根，`@home/` 以当前用户家目录为根。Windows 操作方式和既有 schema 2 状态记录继续有效。
 
-Windows 原 INTEGRATION-1 目录 `@windows/CP6-worktrees/s02-00-20261012` 由 COORD 保留为 D6 复核席候选。在 `platforms.windows.retained_worktrees` 登记为 `retained`，不列入席位，不派工、不计入配额。仅当实际仓库为 CP6 且路径相符时，`status` 的 `actual_layout` 才按保留目录列出，仍盘点磁盘占用。
+INTEGRATION-2 仅在 Windows 登记为固定集成席位，复用原 Windows INTEGRATION-1 目录。该路径已从 `retained_worktrees` 移除，计入集成配额。在 Linux 上请求 INTEGRATION-2 返回 `ACTIVE_PLATFORM`。
 
 | Linux 用途 | 路径 |
 | --- | --- |
@@ -30,7 +31,7 @@ Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及
 
 ## 活动主机与跨主机配额
 
-四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)
+四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)
 
 `DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
 
@@ -40,14 +41,14 @@ schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动
 
 `status` 在每个席位的 `active_platform` 列显示登记值。若本机仍有非活动席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
 
-DEV-4 直接复用原 Windows DEV-1 的 CP6 工作树，不新建、不移动，同一路径不得登记给两个席位。宿主总控先核对原任务已释放、仓库和路径相符、无未完成的跨仓替换。新版工具按 `previous_slot` 识别旧 DEV-1 和 INTEGRATION-1，发现不符时以 `SLOT_STATE` 停止，先核对并处理原占用。只读 `status` 不改写状态，下一次正常持锁写入才更新席位清单，保留历史任务和 DEV-2 的原绑定。实体席位工作树缺失时会报告布局错误。
+DEV-4 和 INTEGRATION-2 分别复用原 Windows DEV-1 和 INTEGRATION-1 的 CP6 工作树，不新建、不移动，同一路径不得登记给两个席位。宿主总控先核对原任务已释放、仓库和路径相符、无未完成的跨仓替换。新版工具按 `previous_slot` 识别旧 DEV-1 和 INTEGRATION-1，发现不符时以 `SLOT_STATE` 停止，先核对并处理原占用。只读 `status` 不改写状态，下一次正常持锁写入才更新席位清单，保留历史任务和 DEV-2 的原绑定。实体席位工作树缺失时会报告布局错误。
 
 每次迁移一个席位。总控按[统一政策](POLICY.md)完成旧主机的任务收尾，停止该席位的派发与 PostgreSQL 服务，核对两端占用，再提交只改 `active_platforms` 中该席位值的小 PR。合并后先让两台主机的可信工具和登记同步到采用提交，核对两侧 `status`，再在新主机领取席位。
 
 ## 开工、状态、收尾
 
 ```powershell
-# 以下按活动主机选用。DEV-2 迁回后才在本机绑定，集成验证在服务器用 manage.sh 执行。
+# 以下按活动主机选用。DEV-2 迁回后才在本机绑定。本机 INTEGRATION-2 用 manage.ps1，服务器 INTEGRATION-1 用 manage.sh。
 # 每次开工先看实时占用、Git目录、改动和进程
 & D:/CP6/tools/worktrees/manage.ps1 status
 & D:/CP6/tools/worktrees/manage.ps1 status --capacity
