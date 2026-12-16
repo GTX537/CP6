@@ -160,6 +160,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
             var exact=await candidates.ReviewCandidates(c.Access,id,command.Candidates,true,true,t);c=c with{Candidates=exact};
             if (command.Policy == null) throw Error("POLICY_REQUIRED",422);
             var policy=await Policy(c,command.Policy,t);var registration=await Registration(t);await Reviewers(c,command.Reviewers,policy,t);
+            await ApprovalOwnerRouteCutoverService.RequireAsync(db,Environment,t);
             var round=Guid.NewGuid();var submission=Guid.NewGuid();var aggregate=Guid.NewGuid();var binding=Guid.NewGuid();var outbox=Guid.NewGuid();
             var identities=await IterationReviewIdentitiesV1.Read(db,registration,c.Iteration.Reference,policy.Reference,null,t);
             var oaRoundKey=identities.WireRound(round);
@@ -193,6 +194,7 @@ public sealed partial class IterationReviewOwnerV1(CP6Context db,OperationsOwner
                     await Policy(current,command.Policy,t);await Reviewers(current,command.Reviewers,policy,t);return true;
                 },token);
                 if(await Registration(token)!=registration)throw Error("ITERATION_REVIEW_REGISTRATION_CHANGED",412);
+                await ApprovalOwnerRouteCutoverService.RequireAsync(db,Environment,token);
             });
             return new(command.OperationId,id,"SUBMIT",new(SubmissionOwner,submission,"1",row.Digest),await c.Store.View(row,t));
         },ct);

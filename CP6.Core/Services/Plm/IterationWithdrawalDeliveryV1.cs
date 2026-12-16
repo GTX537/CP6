@@ -25,7 +25,7 @@ public sealed class IterationWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizat
     internal sealed record Grant(Guid Revision, bool Enabled, bool Query, bool Relay);
     internal sealed record AuthorityProof(Registration Registration, Grant Grant);
     internal sealed record Lease(Original Original, ApprovalWithdrawCommandV2 Envelope, ToolApprovalDeliveryRouteV1 Route,
-        AuthorityProof Authority, long Epoch, Guid Token);
+        AuthorityProof Authority, long Epoch, Guid Token, string? RoutePin = null);
     internal sealed record ReceiptResult(string Kind, string State, string Json);
     private static string Json(object value) => Encoding.UTF8.GetString(ApprovalCanonicalV2.Bytes(value));
     private static string Fingerprint(ToolApprovalDeliveryRouteV1 route) => ApprovalCanonicalV2.Hash(ApprovalCanonicalV2.Bytes(route));
@@ -70,6 +70,8 @@ public sealed class IterationWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizat
         var route = transport.Route(tenant); if (route == null) return null;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var fence = await scope.AcquireAsync(ct); await Ready(ct); var registered = await Registered(route, ct);
+        var pin = await ApprovalOwnerRouteCutoverService.DispatchPin(db, scope.EnvironmentId, ct);
+        if (pin == null) return null;
         var routeHash = Fingerprint(route);
         // The native authorization root and Scope lock serialize claims, including a first absent delivery row.
         var original = await db.Database.SqlQuery<Original>($"""
@@ -122,7 +124,7 @@ public sealed class IterationWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizat
             """, ct);
         await scope.ValidateAsync(fence, ct);
         if (await Authority(route, original.Submission, ct) != authority) throw Error("DELIVERY_AUTHORITY_CHANGED", 403);
-        await tx.CommitAsync(ct); return new(original, e, route, authority, epoch, token);
+        await tx.CommitAsync(ct); return new(original, e, route, authority, epoch, token, pin);
     }
 
     internal static ReceiptResult Receipt(byte[] bytes,ApprovalWithdrawCommandV2 e)
@@ -221,6 +223,9 @@ public sealed class IterationWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizat
                     else
                     {
                         var context=await transport.ContextAsync(lease.Route,lease.Envelope.SubmissionId,ct);
+                        if (!await ApprovalOwnerRouteCutoverService.RecheckSend(db, scope, lease.RoutePin,
+                            async () => await Authority(lease.Route, lease.Original.Submission, ct) == lease.Authority, ct))
+                            return new("OUTCOME_UNKNOWN", lease.Original.Id);
                         response=context.Status==200
                             ?await transport.SendAsync(lease.Route,lease.Envelope.SubmissionId,Context(context.Body,lease.Envelope),lease.Original.Payload,ct)
                             :context;

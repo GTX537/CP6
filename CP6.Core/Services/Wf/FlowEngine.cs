@@ -49,6 +49,7 @@ public partial class FlowEngine : IFlowEngine
     public async Task<Guid> SubmitAsync(string flowKey, Guid starterId, string varsJson, string? bizType = null,
         string? bizId = null, Guid? instanceId = null)
     {
+        ApprovalDispatcher.RequireLegacyWriter(bizType);
         var resolved = await ResolveLatestFlowVersionAsync(flowKey);
         return await StartPinnedAsync(resolved.Version.Id, starterId, varsJson,
             bizType != null && bizId != null ? new FlowBusinessRef(bizType, bizId) : null, null,
@@ -66,6 +67,7 @@ public partial class FlowEngine : IFlowEngine
         FlowBusinessRef? businessRef, FlowFormRef? formRef,
         CancellationToken ct = default, Guid? instanceId = null, bool deferFollowUps = false)
     {
+        ApprovalDispatcher.RequireLegacyWriter(businessRef?.BizType);
         var version = await _db.Wf_FlowDefVersions.AsNoTracking()
             .SingleOrDefaultAsync(x => x.Id == flowDefVersionId && x.Status == WfDefinitionVersionStatus.Published, ct)
             ?? throw new InvalidOperationException("E-WF-046");
@@ -119,6 +121,7 @@ public partial class FlowEngine : IFlowEngine
                    ?? throw new InvalidOperationException("E-WF-003");
         if (inst.StarterId != actorId) throw new InvalidOperationException("E-WF-003");        // 越权提交
         if (inst.Status != FlowInstanceStatus.Draft) throw new InvalidOperationException("E-WF-003"); // 非草稿态
+        ApprovalDispatcher.RequireLegacyWriter(inst.BizType);
 
         var schema = await LoadSchemaAsync(inst);
         var first = FirstNode(schema) ?? throw new InvalidOperationException($"流程 {inst.FlowKey} 无节点");

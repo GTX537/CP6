@@ -16,6 +16,12 @@ public class ApprovalDispatcher
 
     public ApprovalDispatcher(IEnumerable<IApprovalCallback> callbacks) => _callbacks = callbacks;
 
+    internal static void RequireLegacyWriter(string? bizType)
+    {
+        if (bizType == Plm.IterationReviewStoreV1.BizType)
+            throw new Sys.ScopeAuthorizationExceptionV1("APP_DECISION_OWNER_REQUIRED", 409);
+    }
+
     /// <summary>
     /// 实例终态分发。<paramref name="decidedBy"/> = 末一个办理人（作业务可追溯/复核人来源）。
     /// 回调与引擎共享 DbContext，调用方须在最终 SaveChanges 前调用以保证原子（回调抛异常→整体回滚）。
@@ -29,7 +35,7 @@ public class ApprovalDispatcher
         FlowEngine.RequireLegacyRuntime(inst);
         if (string.IsNullOrEmpty(inst.BizType)) return;   // OA 原生表单，无业务回调
 
-        if (inst.BizType is CP6.Core.Services.Plm.IterationReviewStoreV1.BizType or CP6.Core.Services.Plm.EngineeringDeviationRules.BizType
+        if (inst.BizType is CP6.Core.Services.Plm.EngineeringDeviationRules.BizType
             or CP6.Core.Services.Plm.DeviationClaimService.BizType)
             throw new CP6.Core.Services.Sys.ScopeAuthorizationExceptionV1("APP_DECISION_OWNER_REQUIRED", 409);
 

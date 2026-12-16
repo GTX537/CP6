@@ -159,6 +159,7 @@ public sealed class ApprovalIntakeOwnerV2(CP6Context db,ScopeAuthorizationFenceV
                 else
                 {
                     if(e.SubmissionId!=ownerProof.FrozenSubmissionId)throw Error("MISSING_EVIDENCE");
+                    if(owner==ApprovalBusinessProfileV2.IterationOwner)await ApprovalOwnerRouteCutoverService.RequireAsync(db,fence.EnvironmentId,ct);
                     selected=await Select(p,registration!,bindingId,at,ct);
                     result=new(e.SubmissionId,null,"DISPATCH_PENDING",selected.Revision,selected.Timeline,selected.FlowVersion,e.Subject,e.Policy,ApprovalBindingTimelineBuilderV2.Version(1),null,null);
                     await Add(p,service,selected,result,at,ct);status=201;
@@ -172,6 +173,7 @@ public sealed class ApprovalIntakeOwnerV2(CP6Context db,ScopeAuthorizationFenceV
             if(await Service(ct)!=service||await Registered(e,ct)!=registration)throw Error("AUTHORITY_CHANGED",403);
             if(await Business.Intake(p,ct)!=ownerProof)throw Error("AUTHORITY_CHANGED",403);
             if(selected!=null)await flows.SubmissionSource(selected.FlowKey,selected.FlowVersion,ct);
+            if(selected!=null&&owner==ApprovalBusinessProfileV2.IterationOwner)await ApprovalOwnerRouteCutoverService.RequireAsync(db,fence.EnvironmentId,ct);
             await Ready(ct);await fence.ValidateAsync(lease,ct);ct.ThrowIfCancellationRequested();committing=true;await tx.CommitAsync(ct);
             return new(status,result);
         }

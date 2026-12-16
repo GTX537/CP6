@@ -33,7 +33,7 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
     private Task<int> Execute(FormattableString sql,CancellationToken ct)=>db.Database.ExecuteSqlInterpolatedAsync(profile.SubmissionSql(sql),ct);
     internal sealed record Original(Guid Id, Guid Submission, byte[] Payload, string Digest);
     internal sealed record Lease(Original Original, ApprovalSubmitCommandV2 Envelope, ToolApprovalDeliveryRouteV1 Route,
-        Guid Registration, long Epoch, Guid Token);
+        Guid Registration, long Epoch, Guid Token, string? RoutePin = null);
     private sealed record Registration(Guid Revision, Guid Principal, string Audience, string EvidenceMode, bool Enabled);
     private static string Encode<T>(T value) => JsonSerializer.Serialize(value, ApprovalBindingOwnerV2.Json);
     private static string Fingerprint(ToolApprovalDeliveryRouteV1 r) => ApprovalCanonicalV2.Hash(ApprovalCanonicalV2.Bytes(r));
@@ -68,6 +68,9 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
         Clean(); if(tenant!=db.CurrentTenantId)throw Error("DELIVERY_SCOPE_MISMATCH",403);
         var route=transport.Route(tenant);if(route==null)return null;
         await using var tx=await db.Database.BeginTransactionAsync(ct);await Ready(ct);var registration=await Authority(route,ct);
+        var iteration=Owner==ApprovalBusinessProfileV2.IterationOwner;
+        var pin=iteration?await ApprovalOwnerRouteCutoverService.DispatchPin(db,scope.EnvironmentId,ct):null;
+        if(iteration && pin==null)return null;
         var hash=Fingerprint(route);
         // A short per-tenant transaction lock coordinates absent rows as well as existing leases.
         var lockKey="approval-delivery/"+Owner+"/"+route.Environment+"/"+tenant;
@@ -108,7 +111,7 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
             """,ct);
         if(await Authority(route,ct)!=registration)throw Error("DELIVERY_AUTHORITY_CHANGED",403);
         // If this commit acknowledgement is lost, RunAsync never sends. A later claim queries the original command.
-        await tx.CommitAsync(ct);return new(original,e,route,registration.Revision,epoch,token);
+        await tx.CommitAsync(ct);return new(original,e,route,registration.Revision,epoch,token,pin);
     }
     internal static ApprovalSubmissionAckV2 Receipt(byte[] bytes, ApprovalSubmitCommandV2 e)
     {
@@ -175,7 +178,14 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
             {
                 // Query first even on the first local attempt: a lost sender commit is never inferred from HTTP absence.
                 var response=await transport.SendAsync(lease.Route,lease.Envelope.CommandId,lease.Original.Payload,true,ct);
-                if(response.Status==404)response=await transport.SendAsync(lease.Route,lease.Envelope.CommandId,lease.Original.Payload,false,ct);
+                if(response.Status==404)
+                {
+                    if(Owner==ApprovalBusinessProfileV2.IterationOwner &&
+                        !await ApprovalOwnerRouteCutoverService.RecheckSend(db,scope,lease.RoutePin,
+                            async ()=>(await Authority(lease.Route,ct)).Revision==lease.Registration,ct))
+                        return new("OUTCOME_UNKNOWN",lease.Original.Id);
+                    response=await transport.SendAsync(lease.Route,lease.Envelope.CommandId,lease.Original.Payload,false,ct);
+                }
                 if(response.Status is 200 or 201)
                 {ack=Receipt(response.Body,lease.Envelope);state=ack.Alias==null?"RECEIVED":"DUPLICATE_OF";}
                 else if(response.Status is 202 or 429 or 503 or 504){error="RECEIVER_PENDING_OR_UNAVAILABLE";}

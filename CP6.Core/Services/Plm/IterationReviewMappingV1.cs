@@ -49,7 +49,7 @@ internal static class IterationReviewMappingV1
         var technical=manifest==null?null:new ApprovalDigestV2("sha256",manifest.Canonicalization,manifest.Digest);
         var map=new IterationReviewBindingV1(MappingSchema,"1.0.0",package.Scope,Registration(registration),binding,members.RoundId,members.IterationId,
             members.AggregateId,members.AggregateVersion,members.AggregateDigest,identities.OriginalRef("PACKAGE",packageRef),packageDigest,identities.OriginalRef("POLICY",policy.Reference),policy.Reference.Version,
-            new("sha256",ApprovalCanonicalV2.Codec,policy.Reference.Digest),technical,policy.Fact.Body.RejectDisposition,submission,"PLM_ITER_REVIEW_DECISION",oaRoundKey);
+            new("sha256",ApprovalCanonicalV2.Codec,policy.Reference.Digest),technical,policy.Fact.Body.RejectDisposition,submission,IterationReviewApplicationStoreV1.Action,oaRoundKey);
         return new(SnapshotSchema,members,map);
     }
     internal static JsonElement Engineering(IterationReviewSnapshotV1 snapshot,ApprovalRefV2 packageRef)=>JsonSerializer.SerializeToElement(new{
