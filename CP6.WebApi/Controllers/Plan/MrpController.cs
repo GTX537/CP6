@@ -1,5 +1,6 @@
 using CP6.Core.Auth;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Plan;
 using CP6.Entity.DomainModels.Erp;
 using CP6.WebApi.Filters;
@@ -50,6 +51,22 @@ public class MrpController : ControllerBase
     private IActionResult Ok2(object? data = null) => Ok(new { code = 0, message = "OK", data });
     private IActionResult Err(InvalidOperationException e) => BadRequest(new { code = 400, message = e.Message });
 
+    [HttpGet("supply/cuts/{id:guid}/{ordinal:int}")]
+    public Task<IActionResult> Supply(Guid id, int ordinal, CancellationToken ct) =>
+        SupplyReply(() => _engine.SupplyAsync(id, ordinal, ct));
+
+    [HttpGet("supply/operations/{id:guid}")]
+    public Task<IActionResult> SupplyOriginal(Guid id, [FromServices] ISupplyService supply, CancellationToken ct) =>
+        SupplyReply(() => supply.OriginalAsync(id, ct));
+
+    private async Task<IActionResult> SupplyReply<T>(Func<Task<T>> read)
+    {
+        Response.Headers.CacheControl = "no-store";
+        try { return Ok2(await read()); }
+        catch (OrderPriceCorrectionException error)
+        { return StatusCode(error.Status, new { code = error.Status, message = error.Message }); }
+    }
+
     /// <summary>运行 MRP（显式需求 或 开口受注派生）→ 返回运算批次。</summary>
     [HttpPost("run")]
     [RequirePermission("plan-mrp", "run")]
@@ -65,8 +82,13 @@ public class MrpController : ControllerBase
         if (demands.Count == 0)
             return BadRequest(new { code = 400, message = "E-PLAN-无需求: 无开口需求可运算" });
 
-        var run = await _engine.RunAsync(new MrpRunRequest(demands, dto.ScopeJson));
-        return Ok2(new { runId = run.Id, runNo = run.RunNo, status = run.Status });
+        try
+        {
+            var run = await _engine.RunAsync(new MrpRunRequest(demands, dto.ScopeJson));
+            return Ok2(new { runId = run.Id, runNo = run.RunNo, status = run.Status });
+        }
+        catch (InvalidOperationException error) when (error.Message.StartsWith("SUPPLY_UNKNOWN", StringComparison.Ordinal))
+        { return Conflict(new { code = 409, message = error.Message }); }
     }
 
     /// <summary>运算批次清单（看板用）。</summary>

@@ -6,13 +6,15 @@ using Microsoft.EntityFrameworkCore;
 namespace CP6.Core.Services.Plan;
 
 /// <inheritdoc/>
-public class SupplyService : ISupplyService
+public partial class SupplyService : ISupplyService
 {
     private readonly CP6Context _db;
+    private readonly ItemPlanningPolicyOwnerV1? _policies;
 
-    public SupplyService(CP6Context db)
+    public SupplyService(CP6Context db, ItemPlanningPolicyOwnerV1? policies = null)
     {
         _db = db;
+        _policies = policies;
     }
 
     public async Task<decimal> GetSupplyAsync(string itemCd, DateTime bucket)
@@ -20,6 +22,17 @@ public class SupplyService : ISupplyService
 
     public async Task<SupplyBreakdown> GetSupplyBreakdownAsync(string itemCd, DateTime bucket)
     {
+        // P1 没有 Site、配置或切点。已登记物料不能回退到公司汇总，旧转换也不能凭单号推定后继。
+        if (await _db.PlannedOrders.AsNoTracking().AnyAsync(p => p.ItemCd == itemCd && !p.IsDeleted
+                && p.Status == (int)PlannedOrderStatus.Converted && p.RequiredDate <= bucket)
+            || _db.Database.IsNpgsql() && await _db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM cp6_plan_supply_v1.pages
+                WHERE tenant_id={_db.CurrentTenantId} AND item_cd COLLATE "cp6_ci_as_provider_v1"={itemCd}
+                UNION ALL SELECT 1 FROM cp6_plan_supply_v1.cuts
+                WHERE tenant_id={_db.CurrentTenantId} AND item_cd COLLATE "cp6_ci_as_provider_v1"={itemCd}
+                """).AnyAsync())
+            throw new InvalidOperationException("SUPPLY_UNKNOWN：缺少准确供给切点或转换后继，已保留上次运算结果。");
+
         // ① 现库存：公司级汇总可用量（剔除召回；P1 不细分仓库位 D7）
         var onHand = await _db.Stocks.AsNoTracking()
             .Where(s => s.ProductCd == itemCd && !s.IsDeleted && !s.RecallFlag)
@@ -45,11 +58,10 @@ public class SupplyService : ISupplyService
                         && w.ProductionQty > w.CompletedQty)
             .SumAsync(w => w.ProductionQty - w.CompletedQty);
 
-        // ④ 已确认/已转单计划订单：scheduled receipt，按需求日 ≤ 日桶落桶（建议态不计）
+        // ④ 旧计划只认已确认且到期的原量。
         var firmPlanned = await _db.PlannedOrders.AsNoTracking()
             .Where(p => p.ItemCd == itemCd && !p.IsDeleted
-                        && (p.Status == (int)PlannedOrderStatus.Confirmed
-                            || p.Status == (int)PlannedOrderStatus.Converted)
+                        && p.Status == (int)PlannedOrderStatus.Confirmed
                         && p.RequiredDate <= bucket)
             .SumAsync(p => p.Qty);
 
