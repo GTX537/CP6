@@ -2,7 +2,7 @@
 
 以下为首次迁入服务器的历史顺序。按《DEVOPS-LINUX-03 搬迁检查单》第 2 节逐席切换，顺序为 DEV-2 → DEV-1 → INTEGRATION-1 → 总控。DEV-2 在 WP12-18 合并且 Windows 侧席位收尾后切换。DEV-1 须等用户决定 WP08-04 的处置方式，且总控确认 Windows 侧 DEV-1 已按政策收尾并释放后，才能切换：若决定合并，先核实远端已采用；若决定暂缓，先保存并回读精确的远端提交，处置好开放的 PR，再按暂缓流程释放席位。用户决定前，DEV-1 留在 Windows。两卡复核完成后迁 INTEGRATION-1。每个席位通过全部 S1–S7 冒烟检查后，才迁下一席。三席均通过冒烟且迁移准备卡第 6、7、8 项已有结论后，最后迁总控。
 
-按[两机决定](../decisions/DECISION-20261216-two-host.md)，四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 和 INTEGRATION-2 仅在 Windows 登记。DEV-2 迁回前仍由 Linux 派发，待单独的活动主机切换 PR 合入、两端同步并完成冒烟后再从 Windows 派卡。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。本机改为有条件退役，不延长下述 Linux 方案 B 例外。[统一工作区政策](POLICY.md)
+本机 Windows 与服务器 `cp6dev` 按[两机决定](../decisions/DECISION-20261216-two-host.md#两机长期联合开发)长期联合开发。四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 和 INTEGRATION-2 仅在 Windows 登记。DEV-2 按[活动主机登记](REGISTRY.md#活动主机与跨主机配额)派发，切换主机须单独提 PR、两端同步并完成冒烟。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。[统一工作区政策](POLICY.md)
 
 ## 登记和端口
 
@@ -23,19 +23,46 @@ Linux 登记中的 `@home/` 路径从运行用户家目录解析。四仓主目�
 
 Linux 宿主的系统服务例外仅适用于 systemd 分配的同一有效 UID 的 `/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/ssh-agent.service`。该服务不可转储，读取 `cwd` 或 `exe` 可能被拒绝。仅当 cgroup 完全匹配、链接未缺失且可读链接未指向席位时，扫描器才按此例外跳过权限拒绝。进程名和命令行不能作为豁免依据，其他无法确认归属的进程仍报 `PROCESS_SCAN_PARTIAL`。
 
-## 过渡运行方式（例外，截止 2026-12-27）
+## 开发席与复核席的构建目录
 
-迁移期间采用方案 B。总控在 `cp6dev` 上经 `manage.sh` 登记已迁移席位，再从该席位的工作目录用 `systemd-run --user` 直接运行 `codex exec`。按用户 2026-12-14 决定（「b和本机一样，不受限」），`seat` 和需要运行测试的复核与本机 Windows 席位一致，使用 `--sandbox danger-full-access`；只做静态阅读的复核可用 `--sandbox read-only`。原定的 `workspace-write` 在 2026-12-14 DEV-2 冒烟实测中，PostgreSQL 的 Unix socket 绑定被拒，VSTest 的回环 TCP 通道未能建立，因此 B 过渡期不再使用。派工目录提供任务输入，并保存本次回执 `RECEIPT.md`。
+查看 `status` 的 `workspace_checks`，先处理 `dirty` 和 `local_files`，再按[同席保留规则](POLICY.md#同席保留构建输出)区分两类目录。
 
-方案 B 缺少方案 A 的 bwrap 网络隔离、由 root 管理的可信安装和 Unix socket 出口代理。总控只使用已有且已授权的凭据，不为过渡进程开放对外监听端口（测试用回环端口见下段），并在每次派发前确认同一席位没有运行中的 Codex 进程。每个席位同一时刻只运行一个 Codex 进程。
+- `retained_caches` 只列仓库根下的 `cp6.web/node_modules/`。开发席与复核席均可在 `start`、`resume`、`finish` 时保留本席依赖缓存，无须补登记。接收跨机交接时也可保留接收席自己的缓存。按当前锁文件核实依赖，有变化就重新安装。缓存中的 `.env`、`*.log` 等私有文件仍报 `LOCAL_FILES`。跨仓 `bind` 发现依赖缓存会报 `RETAINED_CACHE`，先核实并保全缓存，避免移除工作树时丢失。
+- `build_outputs` 列出受跟踪项目的 `bin/Release/`、`obj/`。仅开发席成功 `finish` 后登记到 `retained_build`，供同主机、同仓、同席、同路径下一次领取复用。下一卡仍须按当前源码还原、编译并验证，不得拿旧目录执行 `--no-build`。时间戳或 SDK 可疑时，使用 `dotnet build -c Release --no-incremental` 强制重建受影响项目。复核席独立构建，复核、跨仓替换和换主机接收不得留下编译输出。未确认归属或仍需保留的文件先报告总控，不批量删除。
 
-`danger-full-access` 下 Codex 不受文件和网络沙箱限制，由派工卡限定操作范围，总控交付前核对：派工卡写明可写路径和禁止事项；总控交付前核对工作树差异、席位外路径和本席进程。测试用的 PostgreSQL 和 HTTP 宿主可监听 `127.0.0.1` 上本席端口区间内的端口（与本机席位一致），不得监听非回环地址，不改防火墙。VSTest、testhost 等测试工具内部握手自动分配的 `127.0.0.1` 临时端口不计入本席区间，与本机 Windows 席位一致，无需编写 LD_PRELOAD 等端口垫片；这些端口同样只能在回环地址上。「登记和端口」中 PostgreSQL 禁用 TCP、沙箱内经 Unix socket 连接的规则适用于方案 A；B 过渡期的测试监听按本段执行，继续使用同一席位保留区间。此放宽只在 B 过渡期内适用：2026-12-27 前按方案 A 收口，期满后不得继续以 `danger-full-access` 运行席位。
+## 跨主机续接暂缓任务
 
-到期前由用户以 root 安装 `/opt/cp6-seat/`，并复核 Unix socket 出口代理只放行已批准的模型服务域名。可信安装、代理复核和方案 A 实机验收均通过后，启用 A 并撤销 B 过渡例外。B 过渡期间，按用户 2026-12-14 指示，`cp6dev` 迁移账号的 `~/.codex/config.toml`（权限 600）全局设置 `approval_policy = "never"` 和 `sandbox_mode = "danger-full-access"`，与本机 Windows 席位一致，使非交互的 `codex exec` 不因审批请求中断。该文件对迁移账号下所有 Codex 会话生效，包括交互式会话。撤销 B 例外时须一并删除该文件或改为方案 A 的取值，并纳入方案 A 实机验收核对。超过 2026-12-27 的运行须采用已验收的方案 A。
+下面以 Linux 开发席已按 `deferred` 释放的示例任务 BUG-999 交给 Windows DEV-4 为例。两端按[统一政策](POLICY.md#暂缓任务跨主机交接)先核对 `status`。将示例任务、仓库、Owner、席位和路径换成派工值，`head` 与 `$head` 均使用从原机回执独立核实的完整 `finished_head`。
+
+```bash
+# 原机总控在派工目录保存单卡交接单，命令成功后再通过已有可信通道交接
+~/CP6/tools/worktrees/manage.sh handoff --repository CP6 --task BUG-999 --owner COORD \
+  --head "$head" --to-slot DEV-4 > "$dispatch/handoff.json"
+```
+
+```powershell
+# 接收机总控在本机读取已核对的单卡交接单
+Get-Content -LiteralPath "$dispatch/handoff.json" -Raw -Encoding UTF8 |
+  & D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-4 --task BUG-999 --owner COORD --continue-from $head
+```
+
+反向交接时，Windows 端将 `handoff` 输出用 `Set-Content -Encoding UTF8` 写入派工目录，Linux 端用 `manage.sh start ... --continue-from "$head" < "$dispatch/handoff.json"`。交接不改变活动主机映射。若远端已变、出现开放 PR、交接方向有误或本机已有登记，停止领取并由两端总控核对，禁止覆盖原记录。已有 WP08-04b 和 WP08-04b-WIN 按原安排收尾。
+
+## 长期运行方式
+
+2026-12-16，用户确认 `cp6dev` 长期采用方案 B。总控经 `manage.sh` 登记席位，再从该席位的工作目录用 `systemd-run --user` 直接运行 `codex exec`。开发席和需要运行测试的复核席与本机 Windows 一致，长期使用 `--sandbox danger-full-access`。只做静态阅读的复核可用 `--sandbox read-only`。派工目录提供任务输入，并保存本次回执 `RECEIPT.md`。
+
+方案 B 缺少方案 A 的 bwrap 网络隔离、由 root 管理的可信安装和 Unix socket 出口代理。总控只使用已有且已授权的凭据，不为席位进程开放对外监听端口，并在每次派发前确认同一席位没有运行中的 Codex 进程。每个席位同一时刻只运行一个 Codex 进程。
+
+`danger-full-access` 下 Codex 不受文件和网络沙箱限制。派工卡须写明可写路径和禁止事项，总控交付前核对工作树差异、席位外路径和本席进程。
+
+方案 B 下，测试用的 PostgreSQL 和 HTTP 宿主可监听 `127.0.0.1` 上本席端口区间内的端口（与本机席位一致），不得监听非回环地址，不改防火墙。VSTest、testhost 等测试工具内部握手自动分配的 `127.0.0.1` 临时端口不计入本席区间，与本机 Windows 席位一致，无需编写 LD_PRELOAD 等端口垫片。这些端口同样只能在回环地址上。「登记和端口」中 PostgreSQL 禁用 TCP、沙箱内经 Unix socket 连接的规则仅适用于方案 A。
+
+按用户 2026-12-14 指示，`cp6dev` 迁移账号的 `~/.codex/config.toml`（权限 600）全局设置 `approval_policy = "never"` 和 `sandbox_mode = "danger-full-access"`，使非交互的 `codex exec` 不因审批请求中断。该文件对迁移账号下所有 Codex 会话生效，包括交互式会话。2026-12-14 DEV-2 冒烟时，`workspace-write` 下 PostgreSQL 的 Unix socket 绑定被拒，VSTest 的回环 TCP 通道未能建立。
 
 ### cp6dev 上的 HTTP 超时复跑
 
-先看 TRX 的异常和调用栈。若首次登录在 `api/auth/login` 达到 `HttpClient.Timeout`，在本席停止编译后用 `--jobs 1` 和 `--http-timeout-seconds 60` 串行复跑。下面的例子仅用于过渡期已独占 55471–55479 的 DEV-2，其他席位须换成自己的区间。输出目录要短，给临时库的 Unix socket 留出空间。
+先看 TRX 的异常和调用栈。若首次登录在 `api/auth/login` 达到 `HttpClient.Timeout`，在本席停止编译后用 `--jobs 1` 和 `--http-timeout-seconds 60` 串行复跑。下面的例子沿用 DEV-2 在 Linux 独占 55471–55479 时的参数，复跑时须改用本席位实际登记的区间。输出目录要短，给临时库的 Unix socket 留出空间。
 
 ```bash
 root=$(mktemp -d /tmp/cp6.XXXXXX) &&
@@ -77,7 +104,7 @@ DEVOPS-LINUX-04 在 cp6dev 上用 `b2986d84` 的 Release 测试副本、PostgreS
 
 ## 方案 A 验收
 
-B 过渡授权期间（至 2026-12-27），开发和集成席位可以按本页顺序先迁，每席须通过搬迁检查单规定的全部冒烟。下列实机项目是启用方案 A 并结束 B 过渡的验收标准。
+方案 B 下迁移席位仍须逐席通过 S1–S7 冒烟。若另行决定启用方案 A，须先完成可信安装，复核 Unix socket 出口代理只放行已批准的模型服务域名，并通过下述实机验收。
 
 在 Windows 或 Linux 可先通过 `python -I -B tools/worktrees/run_tests.py` 运行席位工具单测。入口为测试子进程构造独立环境，`--scratch` 可指定临时目录。
 

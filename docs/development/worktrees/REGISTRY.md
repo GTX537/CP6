@@ -27,17 +27,17 @@ INTEGRATION-2 仅在 Windows 登记为固定集成席位，复用原 Windows INT
 | DEV-3，Main 线 | `/home/cp6/CP6-worktrees/dev-3` |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` |
 
-Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及恢复正式方案的条件见 [Linux 过渡运行方式](LINUX.md#过渡运行方式例外截止-2026-12-27)，端口仍以 [Linux 登记](LINUX.md#登记和端口)为准。
+Linux 席位长期采用[方案 B](LINUX.md#长期运行方式)，端口仍以 [Linux 登记](LINUX.md#登记和端口)为准。
 
 ## 活动主机与跨主机配额
 
 四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。主副总控共同核对两端占用，禁止一卡多席。[两机决定](../decisions/DECISION-20261216-two-host.md)
 
-`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。满额排队，超额按[统一政策](POLICY.md)申请。
+`DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。跨主机续接已暂缓的原分支时，按[交接步骤](LINUX.md#跨主机续接暂缓任务)使用 `handoff` 和 `start --continue-from`。满额排队，超额按[统一政策](POLICY.md)申请。
 
-schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，本次沿用 `linux` 映射，迁回 Windows 单独办理。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
+schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，活动主机为 `windows`。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
-`start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr` 和 `finish` 从已有任务取得编号。五个入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
+`start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr`、`finish` 和 `handoff` 从已有任务取得编号，`handoff` 另核对接收席位。各入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
 
 `status` 在每个席位的 `active_platform` 列显示登记值。若本机仍有非活动席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
 
