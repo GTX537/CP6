@@ -27,18 +27,32 @@ D8 自己名下的卡已全部完成的 25 个目标，单独显示为「部分�
 | Q2 | WP12-14b、WP12-15b | 由开发方先确定正式流程、授权登记和菜单权限，用户事后审核。 |
 | Q3 | WP10-42 | 可用模拟的 OEM 设备验收，须明确标明设备为模拟。 |
 
+### D6 已批准，本机 2+1，两机合计 4+2（2026-12-16）
+
+B、D 两项均已有结论。2026-12-16，用户在本机主总控会话确认恢复本机复核席，原话如下。
+
+> 那给本机加一个复合席位，即本机恢复为原来的状态，2+1
+
+原话中的「复合」指「复核」。治理卡 `GOV-20261216-LOCAL-REVIEW` 落实本次确认。
+
 ## R1　席位和调度
 
-四仓跨主机合计最多 4 个开发席位和 1 个集成席位，文档、总控和 Handoff 都计入。本机上限 2 开发 + 1 复核。D6 的本机复核席等 B、D 有结论后再议，目前不开设，也不增加集成额度。
+四仓跨主机合计最多 4 个开发席位和 2 个集成席位，文档、总控和 Handoff 都计入。本机上限 2 开发 + 1 复核。两台主机各设一个复核席，均计入集成配额。
 
 | 主机 | 两机分工 | 切换条件 |
 | --- | --- | --- |
-| 服务器 `cp6dev` | DEV-1、DEV-3 开发，INTEGRATION-1 统一复核 | DEV-2 迁出前仍由服务器派发该席位 |
-| 本机 Windows | DEV-4 开发，后续接回 DEV-2 | DEV-4 直接复用原 Windows DEV-1 工作树 `@windows/CP6-worktrees/wave17-dispatch-20261018`，区间 55950–55999，PG 55950，代理 55951 |
+| 服务器 `cp6dev` | DEV-1、DEV-3 开发，INTEGRATION-1 复核 | DEV-2 迁出前仍由服务器派发该席位 |
+| 本机 Windows | DEV-4 开发，后续接回 DEV-2，INTEGRATION-2 复核 | DEV-4 直接复用原 Windows DEV-1 工作树 `@windows/CP6-worktrees/wave17-dispatch-20261018`，区间 55950–55999，PG 55950，代理 55951 |
 
-Windows 不新建工作树，DEV-1 和 INTEGRATION-1 仅在 Linux 登记。原 Windows 集成目录 `@windows/CP6-worktrees/s02-00-20261012` 标为 `retained`，仅作 D6 复核席候选，不派工、不计入配额。Windows DEV-2 仍沿用 `@windows/CP6-worktrees/dev-2`。
+Windows 不新建工作树，DEV-1 和 INTEGRATION-1 仅在 Linux 登记。INTEGRATION-2 复用原 Windows 集成目录 `@windows/CP6-worktrees/s02-00-20261012`，区间 55500–55519，PG 55500，代理 55501。Windows DEV-2 仍沿用 `@windows/CP6-worktrees/dev-2`。
 
 [登记文件](../worktrees/registry.json)中的 `active_platforms` 决定唯一活动主机。本次保持 DEV-2 为 `linux`。迁回前按[登记流程](../worktrees/REGISTRY.md#活动主机与跨主机配额)核对收尾、服务停止和两端占用，另提仅改该值的小 PR。两端同步后再切换，逐席通过 S1–S7 冒烟再派卡。迁移期间不得在两台主机同时领取同一席位。
+
+### 独立复核分工
+
+优先交叉复核。本机 INTEGRATION-2 复核服务器交来的卡，服务器 INTEGRATION-1 复核本机交来的卡。任一复核席空闲时，可接手原分给另一席的卡。复核席不得复核本席刚交付的卡。
+
+本机主总控负责 INTEGRATION-2 的派工、看护和收尾。该席位的构建和测试均通过[本机重任务锁](#本机重任务锁)执行。
 
 ### CRM 线空闲时的借位例外
 
@@ -56,7 +70,7 @@ Windows 不新建工作树，DEV-1 和 INTEGRATION-1 仅在 Linux 登记。原 W
 | --- | --- | --- |
 | 排期与裁决 | 选卡、排期、拆合卡、分配预算、与用户沟通 | 执行排期，回报结果，转达裁决 |
 | 派发与值守 | 派发本机活动席位，负责本机夜间全量回归 | 派发服务器活动席位，处理回归 |
-| 复核与交付 | 交接分支、回执和验证证据 | 在服务器统一组织逐卡独立复核，负责 GitHub 推送、PR 和合并 |
+| 复核与交付 | 交接分支、回执和验证证据，组织 INTEGRATION-2 独立复核 | 组织 INTEGRATION-1 独立复核，负责 GitHub 推送、PR 和合并 |
 | 台账 | 只读核对，提出变更 | 作为 `roadmap.json` 和 `task-definitions.json` 的唯一写者，按[台账规则](../README.md)更新派生页 |
 
 两机各自保留宿主工作区登记和 OS 锁。按[工作区政策](../worktrees/POLICY.md)核对活动主机和实际占用，不复制两端的 `state.json`。
@@ -64,7 +78,7 @@ Windows 不新建工作树，DEV-1 和 INTEGRATION-1 仅在 Linux 登记。原 W
 ### 本机分支如何交给服务器
 
 1. 在 `cp6dev` 为 CP6、CP6.CRM、CP6.Platform、CP6.AI-Handoff 各设一个专用裸库 `~/handoff-git/<仓>.git`。本机通过现有 SSH 通道推送同名 `codex/<任务>` 分支到对应裸库，随回执交接完整 SHA。不开新端口，不向服务器主克隆或席位工作树直接推送，本机不配置 GitHub 写令牌。
-2. 副总控从对应裸库取回分支，核对仓库、目标、分支头与回执 SHA。交给 INTEGRATION-1 在同一 SHA 上独立复核，发现不一致立即停下核对。推送前可用 `git show`、`git diff` 只读复核。现有[席位工具](../../../tools/worktrees/manage.py)的 `saved` 只核对 `origin`，不得把裸库交接当作已保存到 GitHub 的证明。需要在集成席位检出候选时，须满足 `start --source` 的保存检查。
+2. 副总控从对应裸库取回分支，核对仓库、目标、分支头与回执 SHA。按 R1 优先交给 INTEGRATION-1 在同一 SHA 上独立复核，发现不一致立即停下核对。推送前可用 `git show`、`git diff` 只读复核。现有[席位工具](../../../tools/worktrees/manage.py)的 `saved` 只核对 `origin`，不得把裸库交接当作已保存到 GitHub 的证明。需要在集成席位检出候选时，须满足 `start --source` 的保存检查。
 3. 独立复核 PASS 后，副总控按[本地验证策略](../../devops/LOCAL-VALIDATION-POLICY.md)核对实际提交、事件、过滤、路径及依赖，再推送同一 SHA 至 GitHub 并回读。副总控创建 Draft PR，通知宿主用 `record-pr` 登记。候选变化后复核受影响部分并重新核对 SHA。远端采用及分支处置按工作区政策核实。
 
 ## R3　合并权限
@@ -81,7 +95,7 @@ Windows 不新建工作树，DEV-1 和 INTEGRATION-1 仅在 Linux 登记。原 W
 
 ### 本机重任务锁
 
-Windows 两个开发席位和夜间全量回归统一通过 `heavy-guard.ps1` 独占打开 `D:/CP6-locks/heavy.lock`。脚本主副本位于服务器 `~/CP6-test-artifacts/COORD/tools/heavy-guard.ps1`，本机使用 COORD 只读镜像中的同一脚本。
+Windows 两个开发席位、复核席 INTEGRATION-2 和夜间全量回归统一通过 `heavy-guard.ps1` 独占打开 `D:/CP6-locks/heavy.lock`。脚本主副本位于服务器 `~/CP6-test-artifacts/COORD/tools/heavy-guard.ps1`，本机使用 COORD 只读镜像中的同一脚本。
 
 与服务器 `heavy-guard.sh` 一样，锁只覆盖单次构建或测试。取锁默认排队，超时退出 75，不启动重任务。命令结束或异常退出时释放锁。脚本将任务标签、取锁和释放时间、退出码写入 `D:/CP6-locks/heavy.log`，等待与超时信息输出到标准错误。两台主机各自串行执行重任务，不跨整张卡、排期或复核持锁。
 
@@ -112,4 +126,4 @@ COORD 主副本及 AUTORUN 主日志保留在 `cp6dev`，沿用服务器备份�
 - B、D 提速措施生效后，实测服务器 H 降至每卡不超过 1.7 小时。
 - 服务器更换更快的 CPU 后，实测可独立完成每天 10 张卡。
 
-先按登记流程将本机 DEV-2、DEV-4 逐席迁回服务器或下线，由服务器接回主总控职责和夜间回归安排，本机恢复为只读镜像。退役检查单 D6 与本次复核席 D6 分开管理。D7 方案 A 的代理工作另按原安排处理。本机退役条件不延长 [Linux 方案 B 过渡例外](../worktrees/LINUX.md#过渡运行方式例外截止-2026-12-27)。
+先按登记流程将本机 DEV-2、DEV-4 逐席迁回服务器或下线，并在复核任务收尾后下线 INTEGRATION-2，由服务器接回主总控职责和夜间回归安排，本机恢复为只读镜像。退役检查单 D6 与本次复核席 D6 分开管理。D7 方案 A 的代理工作另按原安排处理。本机退役条件不延长 [Linux 方案 B 过渡例外](../worktrees/LINUX.md#过渡运行方式例外截止-2026-12-27)。

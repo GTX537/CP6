@@ -16,7 +16,7 @@
 
 [两机决定](decisions/DECISION-20261216-two-host.md)合并后，本机主总控先手动实测一次全量回归，再建立 Windows 计划任务，按北京时间每天 01:00 运行一次。用户负责夜间不关机。手动和定时运行均须核对主线 SHA、依赖和隔离环境。全量不随单卡送审或合并重复触发。
 
-本机两个开发席位、手动实测和夜间计划任务均通过 [`heavy-guard.ps1`](decisions/DECISION-20261216-two-host.md#本机重任务锁) 独占打开 `D:/CP6-locks/heavy.lock`。服务器主副本为 `~/CP6-test-artifacts/COORD/tools/heavy-guard.ps1`，Windows 使用本机 COORD 镜像。与服务器 `heavy-guard.sh` 一样，只对单次构建或测试持锁，默认排队，超时退出 75。取锁、释放和命令退出码记入 `heavy.log`。
+本机两个开发席位、复核席 INTEGRATION-2、手动实测和夜间计划任务均通过 [`heavy-guard.ps1`](decisions/DECISION-20261216-two-host.md#本机重任务锁) 独占打开 `D:/CP6-locks/heavy.lock`。服务器主副本为 `~/CP6-test-artifacts/COORD/tools/heavy-guard.ps1`，Windows 使用本机 COORD 镜像。与服务器 `heavy-guard.sh` 一样，只对单次构建或测试持锁，默认排队，超时退出 75。取锁、释放和命令退出码记入 `heavy.log`。
 
 记录实际版本、命令、环境、用例范围、失败与跳过、日志和 TRX，同步至服务器 COORD。未运行或锁超时记为 `NOT_RUN`。发现回归立即暂停相关下游开工，副总控定位受影响提交，先修复或经受保护 PR 回退，按原失败步骤和受影响范围复验通过后恢复。生产操作和 Actions 仍须逐次授权。
 
