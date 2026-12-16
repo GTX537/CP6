@@ -11,7 +11,7 @@ using static CP6.Core.Services.Fin.BudgetDraftRulesV1;
 
 namespace CP6.Core.Services.Fin;
 
-internal static class BudgetPostingGuardV1
+internal static partial class BudgetPostingGuardV1
 {
     private sealed record Binding(Guid Account, Guid Ledger, Guid Root, Guid Version, string Digest, int Type);
     private sealed record Policy(Guid Id, Guid Root, long Version, string Body, string Original, string Reference);
@@ -40,8 +40,8 @@ internal static class BudgetPostingGuardV1
             """).ToArrayAsync();
     }
 
-    private static async Task<(Policy Policy, FinancePolicyGuardV1 Requirement)?> CurrentPolicy(
-        CP6Context db, Guid ledger, VoucherSource source, DateOnly date)
+    private static async Task<(Policy Policy, FinancePolicyGuardV1 Requirement)?> PolicyFor(
+        CP6Context db, Guid ledger, VoucherSource source, DateOnly date, Guid? historicalId = null)
     {
         var eventType = "LEGACY_GL_" + source.ToString().ToUpperInvariant();
         var rows = await db.Database.SqlQuery<Policy>($"""
@@ -51,7 +51,8 @@ internal static class BudgetPostingGuardV1
             JOIN cp6_fin_policy_v1.originals o USING(tenant_id,ledger_id,id)
             JOIN cp6_fin_mfg_v1.ledgers l ON (l.tenant_id,l.id)=(v.tenant_id,v.ledger_id)
             WHERE v.tenant_id={db.CurrentTenantId} AND v.ledger_id={ledger} AND v.kind='ACCOUNTING_POLICY'
-              AND c.state='PUBLISHED' AND v.valid_from<={date} AND (v.to_exclusive IS NULL OR v.to_exclusive>{date})
+              AND (({historicalId.HasValue} AND v.id={historicalId}) OR (NOT {historicalId.HasValue} AND c.state='PUBLISHED'))
+              AND v.valid_from<={date} AND (v.to_exclusive IS NULL OR v.to_exclusive>{date})
               AND v.body->'eventTypes' ? {eventType} AND l.enabled AND l.mode='REAL'
               AND v.body->>'baseCurrency'=l.currency
               AND o.original::jsonb->'scope'->>'tenantId'=v.tenant_id::text
@@ -85,7 +86,10 @@ internal static class BudgetPostingGuardV1
             FinancePolicyValuesV1.Key(value.Purpose) && FinancePolicyValuesV1.Hash(value.Digest);
     }
 
-    internal static async Task<FinResult> Check(CP6Context db, JournalEntry entry, bool manual)
+    internal static async Task<FinResult> Check(CP6Context db, JournalEntry entry, bool manual,
+        FinBizEvent? generated = null, PostingRule? rule = null,
+        PeriodCloseService.AdmittedJournalEffect? admitted = null, bool creatingMirror = false,
+        JournalEntryService? writer = null)
     {
         if (!await BudgetApprovalGateV1.Registered(db, default))
             return manual ? await BudgetGuard.CheckPostingAsync(db, entry) : FinResult.Pass();
@@ -102,11 +106,18 @@ internal static class BudgetPostingGuardV1
         if (mappings.Length != ids.Length || mappings.Select(row => row.Account).Distinct().Count() != ids.Length ||
             mappings.Select(row => row.Ledger).Distinct().ToArray() is not [var ledger])
             return FinResult.Fail("BUDGET_LEGACY_SCOPE_UNPROVEN");
-        await FinancePolicyOwnerV1.LockBudgetPolicy(db, default);
-        if (await CurrentPolicy(db, ledger, entry.Source, date) is not { } policy)
-            return FinResult.Fail("BUDGET_ACCOUNTING_POLICY_UNPROVEN");
         var reverse = entry.ReverseOfId;
-        if (entry.Source == VoucherSource.Reversal != reverse.HasValue) return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
+        if (entry.ReversedById != null || reverse.HasValue != (entry.Source == VoucherSource.Reversal)
+            || reverse.HasValue && !manual && !creatingMirror)
+            return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
+        if (manual && entry.AutoPosted) return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
+        var origin = reverse.HasValue ? BudgetPostingSourceV1.Mirror(entry)
+            : manual ? BudgetPostingSourceV1.Manual(entry)
+            : await BudgetPostingSourceV1.Automatic(db, entry, period, generated, rule, admitted, writer);
+        if (origin is null || !origin.Matches(entry)) return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
+        await FinancePolicyOwnerV1.LockBudgetPolicy(db, default);
+        if (await PolicyFor(db, ledger, origin.Source, date) is not { } policy)
+            return FinResult.Fail("BUDGET_ACCOUNTING_POLICY_UNPROVEN");
         Guid? submission = null;
         List<Match> matches = [];
         if (policy.Requirement.Applicability == "REQUIRED")
@@ -130,11 +141,15 @@ internal static class BudgetPostingGuardV1
             if (body.Calendar.CalendarId != root.CalendarId || !body.Calendar.Periods.Contains(new BudgetCalendarPeriodV1(
                 period.Id, period.PeriodNo, DateOnly.FromDateTime(period.PeriodStart), DateOnly.FromDateTime(period.PeriodEnd))))
                 return FinResult.Fail("BUDGET_CALENDAR_UNPROVEN");
+            if (reverse.HasValue && await VerifiedOrigin(db, ledger, entry, creatingMirror) is null)
+                return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
             var result = await Evaluate(db, entry, period, body, mappings, matches);
             if (!result.Ok) return result;
             await BudgetApprovalGateV1.AdvanceFence(db, ledger, root.Id, default);
         }
-        var payload = MainOwnerOperationJournalV1.Encode(new { entry.Id, entry.Source, entry.PeriodId, reverse,
+        else if (reverse.HasValue && await VerifiedOrigin(db, ledger, entry, creatingMirror) is null)
+            return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
+        var payload = MainOwnerOperationJournalV1.Encode(new { entry.Id, entry.Source, entry.PeriodId, reverse, Origin = origin,
             ledger, legs = Legs(entry), mappings, policy.Policy.Reference, policy.Requirement, submission, matches });
         var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_budget_approval_v1.postings(tenant_id,ledger_id,journal_id,period_id,reversal_of,
@@ -152,16 +167,6 @@ internal static class BudgetPostingGuardV1
         var account = bindings.ToDictionary(item => item.Account);
         var financial = bindings.Where(item => item.Type is (int)AccountType.Expense or (int)AccountType.Revenue)
             .Select(item => item.Account).ToArray();
-        if (entry.ReverseOfId is Guid origin)
-        {
-            var source = await db.JournalEntries.AsNoTracking().Include(item => item.Lines)
-                .SingleOrDefaultAsync(item => item.Id == origin);
-            if (source is null || source.ReverseOfId != null ||
-                !(source.Status == JournalStatus.Posted && source.ReversedById == null ||
-                  source.Status == JournalStatus.Reversed && source.ReversedById == entry.Id) ||
-                !Legs(source).Select(line => line with { Debit = line.Credit, Credit = line.Debit }).SequenceEqual(Legs(entry)))
-                return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
-        }
         var amounts = new Dictionary<Guid, BigInteger>();
         foreach (var leg in Legs(entry).Where(leg => financial.Contains(leg.Account)))
         {
@@ -175,22 +180,28 @@ internal static class BudgetPostingGuardV1
         if (entry.ReverseOfId is null && amounts.Values.Any(amount => amount.Sign < 0))
             return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
         var periods = body.Calendar.Periods.Where(row => row.Number <= period.PeriodNo).Select(row => row.Id).ToArray();
-        var history = await (from line in db.JournalLines.AsNoTracking()
-            join journal in db.JournalEntries.AsNoTracking() on line.EntryId equals journal.Id
-            where (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
-                && periods.Contains(journal.PeriodId) && financial.Contains(line.AccountId)
-            select new { journal.Id, journal.PeriodId, journal.ReverseOfId, line.AccountId, line.CostCenterId,
-                line.CostObjectType, line.CostObjectId, line.Debit, line.Credit }).ToArrayAsync();
+        var history = await db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
+            .Where(journal => (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
+                && periods.Contains(journal.PeriodId) && journal.Lines.Any(line => financial.Contains(line.AccountId)))
+            .ToArrayAsync();
         if (history.Any(item => item.Id == entry.Id)) return FinResult.Fail("BUDGET_POSTING_CONFLICT");
         var used = new Dictionary<Guid, BigInteger>();
         foreach (var row in history)
         {
-            var leg = new Leg(row.AccountId, row.CostCenterId, row.CostObjectType, row.CostObjectId, row.Debit, row.Credit);
-            var mapping = account[leg.Account];
-            var selected = Select(leg, mapping);
-            if (selected is null) return FinResult.Fail("BUDGET_BUCKET_UNPROVEN");
-            if ((selected.ControlBasis ?? body.DefaultControlBasis) == "PERIOD" && row.PeriodId != entry.PeriodId) continue;
-            used[selected.Id] = used.GetValueOrDefault(selected.Id) + Net(leg, mapping);
+            var byBucket = new Dictionary<Guid, BigInteger>();
+            foreach (var leg in Legs(row).Where(leg => financial.Contains(leg.Account)))
+            {
+                var mapping = account[leg.Account];
+                var selected = Select(leg, mapping);
+                if (selected is null) return FinResult.Fail("BUDGET_BUCKET_UNPROVEN");
+                if ((selected.ControlBasis ?? body.DefaultControlBasis) == "PERIOD" && row.PeriodId != entry.PeriodId) continue;
+                byBucket[selected.Id] = byBucket.GetValueOrDefault(selected.Id) + Net(leg, mapping);
+            }
+            var releases = byBucket.Values.Any(value => value.Sign < 0)
+                ? await CanRelease(db, bindings[0].Ledger, row) : false;
+            if (releases is null) return FinResult.Fail("BUDGET_HISTORY_UNPROVEN");
+            foreach (var (bucket, amount) in byBucket)
+                if (amount.Sign >= 0 || releases.Value) used[bucket] = used.GetValueOrDefault(bucket) + amount;
         }
         foreach (var line in body.Lines.Where(line => amounts.ContainsKey(line.Id)).OrderBy(line => line.Id))
         {

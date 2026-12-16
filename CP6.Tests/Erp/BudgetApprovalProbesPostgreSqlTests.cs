@@ -111,6 +111,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             VoucherDate = BudgetApprovalDate.ToDateTime(TimeOnly.MinValue),
             Lines = [new() { AccountId = accounts["SIM-A"], Debit = 60 }, new() { AccountId = accounts["SIM-CASH"], Credit = 60 }],
         };
+        await AddBudgetInvoiceOriginal(db, entry, accounts["SIM-CASH"]);
         var intent = new BudgetActivationV1(Guid.NewGuid(), fixture.Original.SubmissionId, decision.Value.DecisionId,
             fixture.Pending.Rv!, null, "同一根两种参与顺序");
         await using var writer = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId = harness.Tenant });

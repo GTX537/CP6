@@ -30,14 +30,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """);
     }
 
-    private static async Task<Guid> PublishBudgetPolicy(Harness harness, BudgetApprovalFixture fixture, string applicable)
+    private static Task<Guid> PublishBudgetPolicy(Harness harness, BudgetApprovalFixture fixture, string applicable,
+        params string[] events) => PublishBudgetPolicyOriginal(harness, fixture, applicable, events);
+
+    private static async Task<Guid> PublishBudgetPolicyOriginal(Harness harness, BudgetApprovalFixture fixture, string applicable,
+        string[] events, Action<JsonObject>? adjustReference = null)
     {
         var id = Guid.NewGuid();
         var maker = Guid.NewGuid();
         var qualification = Guid.NewGuid();
         var scope = new FinanceScopeV1(ScopeEnvironment.ToString("D"), harness.Tenant, "SIMULATED-BUDGET-LEGAL", "SIMULATED-BUDGET-LEDGER", "REAL");
         var basis = new CostPolicyRefV1("SIMULATED", "BUDGET", "1", new('f', 64), "BUDGET_POLICY");
-        var policy = new FinanceAccountingPolicyInputV1(["LEGACY_GL_AP","LEGACY_GL_MANUAL","LEGACY_GL_REVERSAL"],
+        var policy = new FinanceAccountingPolicyInputV1(events.Length == 0 ? ["LEGACY_GL_AP","LEGACY_GL_MANUAL","LEGACY_GL_REVERSAL"] : events,
             new(BudgetApprovalDate, null), "SIMULATED", "CN-GAAP", 2, "CNY", 2, 8, "HALF_UP", "LINE", "NO_EFFECT",
             "OA_DECISION", fixture.Original.Policy, [], [new("BUDGET", "SIMULATED", basis, applicable, basis)], basis, basis);
         var options = FinancePolicyValuesV1.Wire;
@@ -52,8 +56,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             ..ApprovalCanonicalV2.Bytes(new { id, version = "1", content = original })]);
         var reference = new CostPolicyRefV1("FinancePolicy", id.ToString("D"), "1", hash, "ACCOUNTING_POLICY");
         original["ref"] = JsonSerializer.SerializeToNode(reference, options);
+        adjustReference?.Invoke(original["ref"]!.AsObject());
         var encoded = original.ToJsonString(options);
-        var referenceJson = JsonSerializer.Serialize(reference, options);
+        var referenceJson = original["ref"]!.ToJsonString(options);
         await harness.Db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_fin_policy_v1.versions(tenant_id,ledger_id,id,root_id,version,kind,maker,body,evidence,reason,valid_from)
             VALUES ({harness.Tenant},{fixture.Ledger},{id},{id},1,'ACCOUNTING_POLICY',{maker},CAST({json} AS jsonb),
@@ -113,6 +118,34 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """).SingleAsync());
     }
 
+    private static async Task AddBudgetInvoiceOriginal(CP6Context db, JournalEntry entry, Guid cash)
+    {
+        var credit = entry.Lines.Single(line => line.AccountId == cash).Debit > 0;
+        var kind = credit ? "AP.CreditMemo" : "AP.InvoicePosted";
+        if (!await db.PostingRules.AnyAsync(row => row.EventType == kind))
+            db.PostingRules.Add(new PostingRule
+            {
+                EventType = kind, VoucherSource = VoucherSource.AP, Name = "隔离模拟 AP 来源规则",
+                Lines = [
+                    new() { LineNo = 1, Source = RuleLineSource.DocumentLines, LineAccountField = "ExpenseAccountId",
+                        Side = credit ? PostingSide.Credit : PostingSide.Debit, LineAmountField = "Amount" },
+                    new() { LineNo = 2, Source = RuleLineSource.FixedRole, AccountRole = "SIM-CASH", AmountField = "GrossAmount",
+                        Side = credit ? PostingSide.Debit : PostingSide.Credit, FallbackAccountId = cash },
+                ],
+            });
+        var total = entry.Lines.Sum(line => line.Debit);
+        var invoice = new ApInvoice
+        {
+            No = Guid.NewGuid().ToString("N")[..24], InvoiceDate = entry.VoucherDate, DueDate = entry.VoucherDate,
+            SupplierId = "SIMULATED", IsCreditMemo = credit, NetAmount = total, GrossAmount = total,
+            Lines = entry.Lines.Where(line => line.AccountId != cash).Select((line, index) => new ApInvoiceLine
+                { LineNo = index + 1, ExpenseAccountId = line.AccountId, Amount = line.Debit + line.Credit }).ToList(),
+        };
+        db.ApInvoices.Add(invoice);
+        await db.SaveChangesAsync();
+        entry.SourceDocNo = invoice.No;
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP1113_second_bucket_or_split_debit_exceeds_limit_and_neither_evidence_nor_voucher_survives()
     {
@@ -139,6 +172,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     new() { AccountId = accounts["SIM-B"], Debit = 60 },
                     new() { AccountId = accounts["SIM-CASH"], Credit = 180 }],
             };
+            await AddBudgetInvoiceOriginal(db, entry, accounts["SIM-CASH"]);
             var result = await writer.AutoPostAsync(entry);
             Assert.Equal("E-A5-BUDGET-EXCEEDED", result.Code);
             Assert.False(await db.JournalEntries.AnyAsync(row => row.Id == entry.Id));
@@ -158,9 +192,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var accounts = await harness.Db.GlAccounts.Where(row => row.Code == "SIM-A" || row.Code == "SIM-CASH")
             .ToDictionaryAsync(row => row.Code, row => row.Id);
         var entry = Entry();
+        await AddBudgetInvoiceOriginal(harness.Db, entry, accounts["SIM-CASH"]);
         Assert.Equal("BUDGET_ACCOUNTING_POLICY_UNPROVEN", (await Service(harness.Db).AutoPostAsync(entry)).Code);
         await PublishBudgetPolicy(harness, fixture, "REQUIRED");
-        Assert.Equal("BUDGET_ACTIVE_UNPROVEN", (await Service(harness.Db).AutoPostAsync(Entry())).Code);
+        var withoutActive = Entry();
+        await AddBudgetInvoiceOriginal(harness.Db, withoutActive, accounts["SIM-CASH"]);
+        Assert.Equal("BUDGET_ACTIVE_UNPROVEN", (await Service(harness.Db).AutoPostAsync(withoutActive)).Code);
         var decision = await BudgetVote(harness, fixture, "approve");
         await DeliverBudgetDecision(harness, fixture);
         await ApplyBudget(harness, fixture, new(Guid.NewGuid(), fixture.Original.SubmissionId, decision.Value.DecisionId,
@@ -173,6 +210,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         fake.Lines[0].Credit = 60;
         fake.Lines[1].Debit = 60;
         fake.Lines[1].Credit = 0;
+        await AddBudgetInvoiceOriginal(harness.Db, fake, accounts["SIM-CASH"]);
         Assert.Equal("BUDGET_MIRROR_UNPROVEN", (await Service(harness.Db).AutoPostAsync(fake)).Code);
         Assert.True((await Service(harness.Db).ReverseAsync(winner.Id, "SIMULATED", "模拟红冲", true)).Ok);
         Assert.True((await Post()).Result.Ok);
@@ -181,6 +219,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             await using var db = server.Context(new TenantContext { CurrentTenantId = harness.Tenant });
             var journal = Entry();
+            await AddBudgetInvoiceOriginal(db, journal, accounts["SIM-CASH"]);
             var result = await Service(db).AutoPostAsync(journal);
             return (journal.Id, result);
         }

@@ -181,3 +181,123 @@ adjacent-down : FullyQualifiedName~WP1113_original_OA_routes_grants_and_receipt_
 ## 交接基线
 
 2026-12-16 16:54 UTC 复核发现 main 前进至 `35f8e01d486ef3419fceebc9cc2a92d1ca33f41e`（#1460 WP13-01）。从派工基线到该提交的文件与本卡仅 `IdentityDirectoryCoreCatalogV1.json` 重叠。新迁移 `20261216004000_SpaceSourceIdentitiesV1` 排在本卡之前。本卡不自行合并或改写基线；总控按合并顺序处理目录，在合并树重生成并复跑双门及相邻 Down。此处的测试结果只对派工基线上的候选负责。
+
+## R1：来源准入与历史释放（D5 第 1 轮）
+
+本节取代初交记录中 BUD-19、BUD-20、BUD-21 的本卡结论和目录交接说明。初交 `ce0fa019d9e0eda7d29b25774061667a3c987945` 被独立静态复核退回，原因是混合政策的无证明负向会恢复额度、手工来源字段会选择错误政策。返工沿用 DEV-4 和 `codex/wp11-13`。
+
+- 第一次核实 main 为 `35f8e01d486ef3419fceebc9cc2a92d1ca33f41e`，合并提交 `1cb63fd61a7b996fee321a66d40c03d775a22941`。随后 #1461、#1462 进入 main，复核 `405b5b81f9d7215dadcdd83dcf0ab09981f36fc8` 并再次合入，合并提交 `1adbfa65f99c1044ac2569d6bdf8f5cbea4440e2`。两次只在 Core 目录尾部冲突，最终顺序为 SpaceSourceIdentitiesV1、SupplyCutV1、BudgetApprovalV1。没有更改 OA、旧迁移、触发器、权限或台账。
+- 两次均以 MAIN-HEALTH-05 R2 生成目录。按 Git 行尾规则比较，生成文件与对应树的 blob 分别为 `fe31310cf2b3d251be82509468ac50ad6e92e66d` 和 `467b395977c0922ea3963865796aa78e708eb083`。两次独立依赖基线的 SHA-256 均为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。
+- 本轮测试树（未含本节报告）`7332dd74b5aae15ac105ee7c375fd4fe8c94a2b1`。首轮红态是在第一次合并后的原产品实现上运行；第一次修复构建在第二次合并前完成，单列为阶段证据。最终计数只取第二次合并构建后的结果。
+
+### 两项修复
+
+1. **B01。** `BudgetPostingGuardV1.cs:164` 在既有根锁内，按原票、预算桶和会计期间合并同票分录。正向仍取 GL；普通无反向关系的净负数不抵减，不能跨凭证抵消。只有已实际过账的镜像才能产生释放。两侧分别回读历史 policy_id 对应的批准政策、原事件、适用性、凭证及其已提交的 postings 证明。原件非 REQUIRED、镜像为 NA 均不能释放。自称镜像却无法证明原件时拒绝新效果，不用当前政策补历史。
+2. **镜像关系。** `BudgetPostingGuardV1.History.cs:26` 核对租户/账套、凭证、期间、政策批准原件、引用、摘要、实际分录和来源。核对借贷互换的完整行多重集、来源单号、双方状态及反向唯一性。自动红冲只在 ReverseCore 创建期间允许原票尚为 Posted，待复核红冲必须已有原票反向引用。历史要求原票 Reversed、镜像 Posted，原票和镜像按各自日期且各算一次。postings 不作为第二份金额。注册前没有证明的历史不授予负向释放权。
+3. **B02。** `JournalEntryService.cs:52` 在登记后把新建手工稿归为 Manual，清除外部自动和红冲标记。送复核再查一次，最终门按入口选择来源，不接受自称自动的存量待复核稿。真实反向由独立镜像检查处理。未登记仍用旧手工预算检查与旧自动路径，不扩旧 DTO。
+4. **自动入口。** `AutoVoucherEngine.cs:103` 传递实际事件和选中的规则，`BudgetPostingSourceV1.cs:33` 核对租户、事件、规则、日期和来源单号；AP 发票回读原票，核开票方向、金额及明细。直接自动入口不以单号单独定性，结账复用原已消费的准入对象。没有可证明的来源时不授予 NA。旧 AP 模拟夹具补齐原件、规则和单号，缺 Active 场景把 inline Entry() 改为有同一前置的变量，原失败码和断言含义不变。
+5. **边界。** 本卡未开放控制退休、未来 GL 逐腿过账或完整历史比较，未签发真实业务资格，也未切换存量账套。原范围的其他验收和五条后继边见上文。实际部署需确认原票可回读和政策已登记；本轮新增业务正例集中在 AP 和手工来源，不把未逐个实跑的其他来源称为已完成全链验收。
+
+### R1 探针
+
+A = `CP6.Tests/Erp/BudgetPostingR1PostgreSqlTests.cs`，P = `CP6.Tests/Erp/BudgetPostingR1ProbesPostgreSqlTests.cs`，E = `CP6.Tests/Erp/BudgetPostingR1EvidencePostgreSqlTests.cs`。初次 9 项中 7 红，正向/兼容两项原本即绿。另两项后加，不虚构红态。
+
+| 位置 / 测试名 | 初始 red → green1 → 最终 final-r1 | 覆盖 |
+| --- | --- | --- |
+| P:60 `WP1113R1_B01_B02_reviewed_mirror_releases_once_replay_and_competing_AP_conserve_quota` | 通过 → 通过 → 通过 | 人工红冲在复核前不释放；复核、重复请求、重复红冲、双连接竞争后只消费一次。 |
+| P:46 `WP1113R1_B01_exempt_reversal_does_not_release_a_required_charge` | 失败 → 通过 → 通过 | 即使业务红冲真实，NA 镜像也不释放 REQUIRED 消耗。 |
+| E:10 `WP1113R1_B01_mirror_keeps_its_own_period_and_original_policy_after_republication` | 未运行 → 通过 → 通过 | 原票 1 月、镜像 2 月，替换政策后仍按原政策与真实期间计量。 |
+| A:84 `WP1113R1_B01_mixed_60_negative_60_60_refuses_last_AP_without_residue` | 失败 → 通过 → 通过 | AP 60、手工 NA −60、AP 60：末笔超额且保留发票草稿，无凭证或额外占用。 |
+| P:22 `WP1113R1_B01_old_unproven_negative_and_split_NA_rows_never_restore_capacity` | 失败 → 通过 → 通过 | 无证明旧贷方、同一 NA 票分拆借贷均不补额度。 |
+| P:114 `WP1113R1_B02_automatic_document_number_and_AP_label_alone_cannot_choose_NA` | 失败 → 通过 → 通过 | 借用真实小额发票单号的 120 自动凭证无原业务证明。 |
+| A:123 `WP1113R1_B02_existing_pending_AP_and_raw_auto_are_not_origin_evidence` | 失败 → 通过 → 通过 | 已存待复核稿自报 AP、裸自动输入均不授权新效果。 |
+| P:93 `WP1113R1_B02_false_pending_reversal_without_origin_backlink_cannot_use_NA` | 失败 → 通过 → 通过 | 没有原票反向引用的待复核镜像即使选到 NA 也被拒绝。 |
+| E:43 `WP1113R1_B02_invalid_policy_owner_id_version_or_digest_never_establishes_NA` | 未运行 → 通过 → 通过 | 四个政策引用字段各做缺失、null、空串、错值，16 组全拒。 |
+| A:101 `WP1113R1_B02_manual_120_claiming_AP_is_not_exempt_but_real_AP_is` | 失败 → 通过 → 通过 | 手工 120 填 AP、真实单号和自动标记仍拒绝，真实 AP 发票按 NA 通过。 |
+| P:129 `WP1113R1_B02_unregistered_manual_path_keeps_prior_source_and_behavior` | 通过 → 通过 → 通过 | 未登记租户沿用旧来源、单号和流程，不新增预算占用。 |
+
+### 最终覆盖与原件
+
+证据根 `D:/CP6-test-artifacts/WP11-13/exec-20261216T191132Z/`。以 TRX 的 UnitTestResult.testName 对照初交证据根 `D:/CP6-test-artifacts/WP11-13/exec-20261216T145622Z/` 的 final-gates、final-fin、final-oa、final-budget、final-probes、adjacent-down 绿色名单。在第二次合并的构建上，catalog2、reg-budget、reg-fin、final-oa、final-permissions、final-r1 共 243 次通过、失败 0、跳过 0。WP1115 服务路由在两个筛选器中重复一次，按名称去重后 **242 项通过 = 原 231 项（含 WP1113 原 19 项）+ R1 新增 11 项**。原名遗漏 0，7 项红态全部关闭。reg-budget 的预列举在第二次合入前完成，实际运行在 generate2-build 成功后；两次合入没有改动该组源文件。没有把验收前的临时组加进最终计数。
+
+| 阶段 | 通过/失败/跳过 | 相对路径及 SHA-256 |
+| --- | --- | --- |
+| generate | 1/0/0 | `generate/tests.trx` · `0cd36b0811ec1d9b2464449f0c988f501b10322fd2de8e23f6a981e6192dd5c9` |
+| catalog | 2/0/0 | `catalog/tests.trx` · `ad6e9545ab4be3c61a81938ecfa83538c880ccbb4b52949d76aa2fcca7e446e3` |
+| red | 2/7/0 | `red/tests.trx` · `b9e27c350ec8e3ac501e4cf94c257b630f72f37cd59f3124edc12bee13d60bb4` |
+| green1 | 15/0/0 | `green1/tests.trx` · `03453c50d65c6072e5539b69804cd3d68ce97013c32d03863177979db3500a75` |
+| reg-permissions | 46/0/0 | `reg-permissions/tests.trx` · `3b6935edd1ecb4370a8e1c12e79067064d5a604b4dfc154c59c798d5795ba52e` |
+| reg-oa | 48/0/0 | `reg-oa/tests.trx` · `1018e8e4295d08b72630f88f87f83ee8679439494b4f0516ec3b9af823eb012d` |
+| generate2 | 1/0/0 | `generate2/tests.trx` · `31ce0352d87b47d9d1a1a7de96b1f4bfc3ee559ee7a53f48da913eb374efed65` |
+| catalog2 | 2/0/0 | `catalog2/tests.trx` · `ddab0d008d223cb549290312d1575669c6134b400d2b73e680de87ea3e3daca2` |
+| reg-budget | 14/0/0 | `reg-budget/tests.trx` · `211e78b491b7b1c114e8fd5ecf10a590fb5fceec09dcb789ed3abcfca905897c` |
+| reg-fin | 118/0/0 | `reg-fin/tests.trx` · `b78e6e4945a463bdb67a6f6414e4fafdd6f97f2d199ad1b01be6b8885326f581` |
+| final-oa | 48/0/0 | `final-oa/tests.trx` · `a99b59511c24ea7e4144ea6ea36dcde9a4670cbe5eb83ea7092d303d75fdb2e5` |
+| final-permissions | 46/0/0 | `final-permissions/tests.trx` · `246697831ca5f149d0f7242b4a1ee7a94b3b0ec6bed8bcaabfba59190ec8d323` |
+| final-r1 | 15/0/0 | `final-r1/tests.trx` · `61c6b5aa2b83fff67d64d4122438536460047933071344b9efac67a60d07c1d6` |
+
+- `generate2` 的新目录文件 SHA-256 为 `13efa9dc5fd2050567c71639fb112879be5937ae4f455327110cfbe3ceffdf42`（LF）。用新的 PostgreSQL 根单独运行 `Reviewed_catalog_matches_packaged_migrations`、`Identity_dependencies_match_the_reviewed_definitions`，两项均通过。相邻 Down 由 reg-budget 重跑。
+- 前端没有改动，仍重跑两份预算 Vitest 11/11 和 `vue-tsc --build --force`（退出 0）。组合树 `vitest2.log` SHA-256 为 `51b8254d0c46e745e080f41678b8a42ce7a7483344d68f7f8f2cd04892b76657`。原 19 项中的 Chrome 和实际 Main HTTP 场景也已通过，`reg-budget/result.json` SHA-256 为 `b5f325286177d250c76625719527b853142fa06827f46a5a686159911e12ceea`，预算独立激活一次 POST 200。另存 `oa.png`、`before.png`、`active.png`。
+- 各重步骤均由 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP11-13-R1-<步骤> <命令...>` 独占执行。复现用证据根 `work/run.ps1 <新步骤名> '<筛选>' -Build`，设置 DOTNET_ROOT，关闭构建服务器，先 --list-tests 再运行，每组 PG 目录独立。重复用同一构建时去掉 -Build；生成目录传 -Generate，只选生成入口。DEV-4 端口 PG 55952，Vite 55961，实际 Main HTTP 55962–55999。前端命令在 cp6.web 运行，也分别经重锁。未运行全量、Actions、真实库操作、部署或其他席位任务。
+
+```text
+generate / generate2 : FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations
+catalog / catalog2 : FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Reviewed_catalog_matches_packaged_migrations|FullyQualifiedName~IdentityDirectoryCoreCatalogPostgresTests.Identity_dependencies_match_the_reviewed_definitions
+red : FullyQualifiedName~WP1113R1_
+green1 / final-r1 : FullyQualifiedName~WP1113R1_|FullyQualifiedName~WP1113_two_automatic|FullyQualifiedName~WP1113_second_bucket|FullyQualifiedName~WP1113_participants_reverse_order|FullyQualifiedName~WP1113_registered_automatic_post
+reg-fin : (FullyQualifiedName~Fin.Budget|FullyQualifiedName~Fin.JournalEntryServiceTests|FullyQualifiedName~Fin.JournalApprovalIntegrationTests|FullyQualifiedName~Fin.JournalReversalTests|FullyQualifiedName~Fin.AutoVoucherEngineTests|FullyQualifiedName~PGT017_budget_|FullyQualifiedName~W699_native_finance_policy|FullyQualifiedName~WP1112_)&FullyQualifiedName!~SqlServer&FullyQualifiedName!~Sqlite&FullyQualifiedName!~WP1113&FullyQualifiedName!~BudgetDraftPermissionAttributeTests&FullyQualifiedName!~PGT017_budget_native_start_defers
+reg-budget : FullyQualifiedName~WP1113_&FullyQualifiedName!~BudgetDraftPermissionAttributeTests&FullyQualifiedName!~WP1113_two_automatic&FullyQualifiedName!~WP1113_second_bucket&FullyQualifiedName!~WP1113_participants_reverse_order&FullyQualifiedName!~WP1113_registered_automatic_post
+reg-oa / final-oa : (FullyQualifiedName~WP1115_|FullyQualifiedName~App_receipt_|FullyQualifiedName~App_intake_|FullyQualifiedName~App_decision_|FullyQualifiedName~Decision_delivery_|FullyQualifiedName~Receipt_recovery_)&FullyQualifiedName!~_http&FullyQualifiedName!~_tls&FullyQualifiedName!~_c02
+reg-permissions / final-permissions : FullyQualifiedName~Fin.BudgetDraftPermissionAttributeTests|FullyQualifiedName~Fin.GlJournalPermissionAttributeTests|FullyQualifiedName~OawfPermissionAttributeTests|FullyQualifiedName~OawfPermissionSeedTests|FullyQualifiedName~ErpPermissionAttributeTests|FullyQualifiedName~ErpPermissionSeedTests|FullyQualifiedName~WmsPermissionAttributeTests|FullyQualifiedName~MesPermissionAttributeTests|FullyQualifiedName~MesPermissionSeedTests
+vitest / vitest2 : node node_modules/vitest/vitest.mjs run src/views/fin/BudgetDraftPanel.spec.ts src/views/fin/BudgetEditView.draft.spec.ts
+tsc / tsc2 : node node_modules/vue-tsc/bin/vue-tsc.js --build --force
+```
+
+### R1 自查 A–H
+
+以下位置相对仓根。G 为 `CP6.Core/Services/Fin/BudgetPostingGuardV1.cs`，H 为 `BudgetPostingGuardV1.History.cs`，S 为 `JournalEntryService.cs`，O 为 `BudgetPostingSourceV1.cs`，U 为 `CP6.Tests/Erp/BudgetApprovalProbesPostgreSqlTests.cs`。A/P/E 为下列 R1 探针的测试文件，具体方法名和红绿结果见探针表。
+
+| 项 | 证据、结果与边界 |
+| --- | --- |
+| A1 | U:31 `WP1113_missing_children_and_existing_revoked_approval_have_identical_404_bytes`，重跑真实查询与读门错误字节对照。本轮不增读端点。 |
+| A2 | `BudgetDraftOwnerV1.cs:249`、U:31，原键不存在及非本人同体；无新的原结果路由。 |
+| A3 | N/A：本轮没有新读入口。业务原件只在预算最终门内部取证，不向调用方披露。 |
+| A4 | N/A：未改权限豁免或路由；重新执行权限反射及种子组。 |
+| B1 | S:52、:94，G:89，P:129 `WP1113R1_B02_unregistered_manual_path_keeps_prior_source_and_behavior`。原未登记提供者分支与来源值保留。 |
+| B2 | N/A：未改请求 DTO、路由和序列化，无新请求字段。未单独启动旧程序做请求重放。 |
+| B3 | A:84、:101、:123。R1 B01/B02 要求改变已登记的历史负向记账、制单来源及最终政策准入。 |
+| C1 | G:43、H:26、:72，关系按 Guid 值和数据库 UUID 比较，政策引用按原 FinancePolicy 引用合同核对。 |
+| C2 | `BudgetDraftPermissionAttributeTests.cs` 原封闭输入测试；不改变公开的 Guid 解析与 RowVersion 格式。 |
+| C3 | `BudgetPostingPostgreSqlTests.cs` 的 WP1113_legacy_callback 大写 D 格式预算版本，前端激活匹配大写版本。 |
+| D1 | N/A：本轮不新增表、函数或授权。原迁移 ACL 回归 WP1113_original_OA_routes。 |
+| D2 | N/A：不新增授权，原迁移仅版本角色的结果读权反例重跑。 |
+| D3 | N/A：不调整角色，原 PUBLIC、纯成员、撤组探针重跑。 |
+| D4 | 只解决目录顺序，保留原迁移。单独重放目录和两个门；WP1113_original_OA_routes 验相邻前版和 Down。 |
+| E1 | N/A：未改页面。BudgetDraftPanel.spec.ts:101 同身份刷新与原键回归。 |
+| E2 | N/A：未改重试交互；`budgetDraftRecovery.ts:128` 保留同体重试和在途防重。 |
+| E3 | N/A：未改请求状态；`BudgetDraftPanel.vue:463` 原撤权后迟到回读测试重跑。 |
+| E4 | N/A：无新增草稿替换入口；`BudgetDraftPanel.vue:493` 切换与改稿用例保留。 |
+| E5 | N/A：本轮仅后端准入，未改前端结果分类；原组件错误分支及旧审批拒绝测试重跑。 |
+| E6 | N/A：不新增前端回执字段。`budgetDraftRecovery.ts:32` 原双缺与单缺规格重跑；后端政策引用另有 E:43 的变异矩阵。 |
+| F1 | G:89、A:84，复核及自动过账沿外层事务，不自行提交。未通过的 AP 发票仍为草稿，末票及占用为零。 |
+| F2 | P:60 重复复核、重复红冲、同发票重放不多写。原 WP1113_approval_does_not_activate 注入提交丢回包，IAM 既有 40001 与预算命令 40P01 处理未改。本轮未注入额外死锁。 |
+| F3 | WP1113_second_bucket_or_split_debit 与 P:22，在凭证内按桶净计，多桶任一失败不写凭证或占用。 |
+| G1 | 反查 task-definitions 直接依赖仍为 WP11-16、WP11-48、WP14-06、WP14-08、WP14-09，沿用报告的逐边剩余出口。 |
+| G2 | A:84、:101 实际调用 ApInvoiceService、自动引擎、JournalEntryService 和 PG；不以未来 GL 逐腿实现代替本轮验证。 |
+| H1 | H:26–37 限定已提交的历史证明；U:180 双连接旧 cut、U:196 保存点内决定不能授权使用。本轮不新增提交水位。 |
+| H2 | U:31 缺子键和撤权 404 同体。R1 不改读入口。 |
+| H3 | U:77、:95，同一事务两序及保存点后计数；G:128 根内处理，历史校验不再取根锁。 |
+| H4 | U:220 同修订跨版本 RV 被拒；R1 不增标签。 |
+| H5 | `BudgetApprovalPostgreSqlTests.cs:404` 后版先到、缺口、补链闭合回归，未扩改 OA。 |
+| H6 | A:84、P:22、:46、:60、E:10。负向必须按票、桶、期间和唯一合法镜像证明；原票和镜像分别入账，postings 仅作证明。没有第二异步用量目录。 |
+| H7 | N/A：CODE 返工，不是 DESIGN 卡。 |
+
+### 12-16 五项附加自查
+
+| 项 | 证据及结论 |
+| --- | --- |
+| 1 保存点与暂存原件 | U:95、:180、:196。四个时点（保存点内、释放未提交、回滚到保存点、外层回滚）均不以暂存命令授权新效果。历史证明按数据库已提交性读取，不添加内存成功标志。 |
+| 2 跨 Owner 引用 | G:43、H:26、E:43 `WP1113R1_B02_invalid_policy_owner_id_version_or_digest_never_establishes_NA`：owner、id、version、digest 各做缺失、null、空串和错误值共 16 种，均不能得到 NA。 |
+| 3 同根重复锁 | U:95 `WP1113_participants_reverse_order_lock_once_and_pending_activation_has_no_spendable_quota`。激活先和过账先分别计数，两序各取一次，保存点回滚后累计 2 次。 |
+| 4 刷新在途 | 前端 WP1113 送审请求在途刷新用例：未完成卸载后重新挂载，原键查回，不再次发写请求。 |
+| 5 409 与终态 | 预算不足、依据缺失不写成功或永久冲突；A:84、P:60 首次余额不足，镜像实际过账后才允许新竞争。审批应用既有 BLOCKED→APPLIED 补链重跑。 |

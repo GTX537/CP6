@@ -100,8 +100,8 @@ public class AutoVoucherEngine : IAutoVoucherEngine
         }
 
         // —— Step 4 直过（AutoPostAsync 内含借贷恒等 + 锁期，配错的规则在此被拦）——
-        if (legacySubcontractDate && _journal is JournalEntryService journal)
-            return await journal.AutoPostSubcontractCostAsync(entry);
+        if (_journal is JournalEntryService journal)
+            return await journal.AutoPostGeneratedAsync(entry, evt, rule, legacySubcontractDate);
         return await _journal.AutoPostAsync(entry);
     }
 
