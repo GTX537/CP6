@@ -21,6 +21,7 @@ public sealed record ApprovalOwnerRouteReceipt(Guid CommandId, Guid BindingId, G
 internal static class ApprovalOwnerRouteCutoverService
 {
     internal const string Operation = "OWNER_ROUTE";
+    internal const string PausedCode = "ITERATION_REVIEW_ROUTE_PAUSED";
     internal static readonly ApprovalBusinessProfileV2 Iteration = ApprovalBusinessProfileV2.For(ApprovalBusinessProfileV2.IterationOwner);
     internal sealed record Registration(Guid? Binding, string? BoundOwner, Guid? BoundRevision, Guid Revision,
         Guid Principal, string Audience, string Schema, string Fields, string Route, string Mode, bool Enabled)
@@ -101,7 +102,7 @@ internal static class ApprovalOwnerRouteCutoverService
 
     internal static async Task RequireAsync(CP6Context db, Guid environment, CancellationToken ct)
     {
-        if (!await AllowsAsync(db, environment, ct)) throw new ScopeAuthorizationExceptionV1("ITERATION_REVIEW_ROUTE_PAUSED", 409);
+        if (!await AllowsAsync(db, environment, ct)) throw new ScopeAuthorizationExceptionV1(PausedCode, 409);
     }
 }
 

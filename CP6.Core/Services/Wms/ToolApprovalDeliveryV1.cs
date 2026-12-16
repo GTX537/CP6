@@ -167,6 +167,17 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
         if(await Authority(r,ct)!=registration)throw Error("DELIVERY_AUTHORITY_CHANGED",403);
         await tx.CommitAsync(ct);return state;
     }
+    private static bool IsIterationPause(byte[] body)
+    {
+        try
+        {
+            using var document=WorkflowCommandJsonV1.Parse(body);
+            var root=document.RootElement;
+            return root.ValueKind==JsonValueKind.Object && root.TryGetProperty("code",out var code)
+                && code.ValueKind==JsonValueKind.String && code.ValueEquals(ApprovalOwnerRouteCutoverService.PausedCode);
+        }
+        catch(JsonException){return false;}
+    }
     public async Task<ToolApprovalDeliveryRunV1> RunAsync(Guid tenant,CancellationToken ct=default)
     {
         Lease? lease=null;
@@ -178,7 +189,8 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
             {
                 // Query first even on the first local attempt: a lost sender commit is never inferred from HTTP absence.
                 var response=await transport.SendAsync(lease.Route,lease.Envelope.CommandId,lease.Original.Payload,true,ct);
-                if(response.Status==404)
+                var posted=response.Status==404;
+                if(posted)
                 {
                     if(Owner==ApprovalBusinessProfileV2.IterationOwner &&
                         !await ApprovalOwnerRouteCutoverService.RecheckSend(db,scope,lease.RoutePin,
@@ -188,6 +200,8 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
                 }
                 if(response.Status is 200 or 201)
                 {ack=Receipt(response.Body,lease.Envelope);state=ack.Alias==null?"RECEIVED":"DUPLICATE_OF";}
+                else if(posted && Owner==ApprovalBusinessProfileV2.IterationOwner && response.Status==409 && IsIterationPause(response.Body))
+                {error=ApprovalOwnerRouteCutoverService.PausedCode;}
                 else if(response.Status is 202 or 429 or 503 or 504){error="RECEIVER_PENDING_OR_UNAVAILABLE";}
                 else {state=response.Status==409?"CONFLICT":"BLOCKED";error="RECEIVER_HTTP_"+response.Status;}
             }

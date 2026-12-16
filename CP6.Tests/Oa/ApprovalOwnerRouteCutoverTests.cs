@@ -312,16 +312,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var scope = ScopeFence(harness);
         await using var transaction = await harness.Db.Database.BeginTransactionAsync();
         await transaction.CreateSavepointAsync("before_root");
-        async Task Admit()
+        async Task Admit(bool pinFirst)
         {
             await scope.AcquireAsync();
+            if (pinFirst) Assert.NotNull(await ApprovalOwnerRouteCutoverService.DispatchPin(harness.Db, ScopeEnvironment, default));
             await ApprovalOwnerRouteCutoverService.RequireAsync(harness.Db, ScopeEnvironment, default);
-            Assert.NotNull(await ApprovalOwnerRouteCutoverService.DispatchPin(harness.Db, ScopeEnvironment, default));
+            if (!pinFirst) Assert.NotNull(await ApprovalOwnerRouteCutoverService.DispatchPin(harness.Db, ScopeEnvironment, default));
         }
-        await Admit();
+        await Admit(false);
         Assert.Equal(1, locks);
         await transaction.RollbackToSavepointAsync("before_root");
-        await Admit();
+        await Admit(true);
         Assert.Equal(2, locks);
     }
 
