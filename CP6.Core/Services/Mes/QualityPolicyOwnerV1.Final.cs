@@ -84,7 +84,7 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     private async Task<FinalGuard> BeginGuard(OperationsAccessV1 access, Mapped selected, QualityEffectIdentityV1 effect,
-        string businessDigest, CancellationToken ct,QualityStockAdmissionV1? admission=null)
+        string businessDigest, CancellationToken ct,QualityStockAdmissionV1? admission=null, bool iqcCurrent=false)
     {
         var context = selected.Context ?? throw Error(selected.Resolution.Reason ?? "FAMILY_CURRENT_UNAVAILABLE");
         if (!EngineeringProductValuesV1.ValidDigest(businessDigest) || !EngineeringProductValuesV1.ValidText(effect.OwnerIntentKey, 256) ||
@@ -96,13 +96,15 @@ public sealed partial class QualityPolicyOwnerV1
             "QUALITY_SKIP_APPLICATION" => selected.Resolution.Mode is "NONE" or "EXEMPT" && selected.Resolution.Ground != null,
             // IQC 后继的普通库存应用需要专业当前处置，由登记消费者的完整成功结果证明。
             "ORDINARY_STOCK_USE" => selected.Resolution.Mode == "REQUIRED" && context.FamilyId != null,
+            "QUALITY_APPLY" => iqcCurrent && admission != null && selected.Resolution.Mode == "REQUIRED" && context.FamilyId != null,
             _ => false
         };
         if (!allowed) throw Error("QAP_EFFECT_NOT_AUTHORIZED");
         if (effect.Kind == "ORDINARY_STOCK_USE")
         {
             var cut = await ReadDirectory(access,new(context.Mapping.Domain,context.Mapping.Stage), context.DirectoryRevision, ct);
-            if (admission == null || !cut.Heads.Any(h => h.FamilyId == context.FamilyId && h.State == "DISPOSED" && h.Disposition == admission.Disposition &&
+            if (admission == null || admission.Disposition.Owner == Wms.IqcQualityNoticeV1.Owner && !iqcCurrent ||
+                !cut.Heads.Any(h => h.FamilyId == context.FamilyId && (h.State == "DISPOSED" || iqcCurrent && h.State == "OPEN") && h.Disposition == admission.Disposition &&
                   Covers(h.Ranges,context.CanonicalRanges)) ||
                 HasOpen(cut,context.CanonicalRanges))
                 throw Error("FAMILY_OBLIGATION_OPEN");
@@ -149,7 +151,8 @@ public sealed partial class QualityPolicyOwnerV1
         var readers = resultReaders.Where(r => r.Consumer == effect.Consumer).Take(2).ToArray();
         if (effect.Consumer == InspectionConsumer || readers.Length != 1 ||
             readers[0].EffectContract is not ("QA-POL-01/R1" or "QA-IQC-01/R5") ||
-            effect.Kind == "ORDINARY_STOCK_USE" && (readers[0].EffectContract != "QA-IQC-01/R5" || readers[0] is not IQualityOrdinaryStockCurrentV1))
+            effect.Kind is "ORDINARY_STOCK_USE" or "QUALITY_APPLY" &&
+            (readers[0].EffectContract != "QA-IQC-01/R5" || readers[0] is not IQualityOrdinaryStockCurrentV1))
             throw Error("OWNER_PROTOCOL_NOT_READY");
         async Task Check(CancellationToken token)
         {
@@ -161,14 +164,18 @@ public sealed partial class QualityPolicyOwnerV1
     }
 
     private async Task<QualityStockAdmissionV1?> HoldStockAdmission(OperationsAccessV1 caller,QualityEffectIdentityV1 effect,
-        QualityRangeV1[] local,CancellationToken ct)
+        QualityRangeV1[] local,CancellationToken ct, bool iqcApplication = false)
     {
-        if (effect.Kind != "ORDINARY_STOCK_USE")
+        if (iqcApplication)
+        {
+            if (effect.Kind != "QUALITY_APPLY" || effect.StockAction != null) throw Error("QAP_EFFECT_NOT_AUTHORIZED");
+        }
+        else if (effect.Kind != "ORDINARY_STOCK_USE")
         {
             if (effect.StockAction != null) throw Error("QAP_COMMAND_INVALID",400);
             return null;
         }
-        if (effect.StockAction is not ("RESERVE" or "ALLOCATE" or "PICK" or "SHIP" or "CONSUME" or "MOVE_OUT"))
+        else if (effect.StockAction is not ("RESERVE" or "ALLOCATE" or "PICK" or "SHIP" or "CONSUME" or "MOVE_OUT"))
             throw Error("QAP_EFFECT_NOT_AUTHORIZED");
         var producer=resultReaders.OfType<IQualityOrdinaryStockCurrentV1>().Single(r=>r.Consumer==effect.Consumer);
         var cut=await producer.HoldStockAdmissionAsync(db,caller.ActorId,fence.EnvironmentId,runtime.EvidenceMode,effect,local,ct);

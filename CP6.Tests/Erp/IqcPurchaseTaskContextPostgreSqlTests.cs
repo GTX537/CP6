@@ -240,7 +240,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         private static QualityPolicyOwnerV1 IqcPolicyOwner(Harness h, QualityFixture professional, GoodsReceiptProviderV1 provider,
-            IqcFamilyEvidence? family = null, IQualityConsumerResultSourceV1? result = null)
+            IqcFamilyEvidence? family = null, IQualityConsumerResultSourceV1? result = null,
+            IQualityConsumerResultSourceV1? stockResult = null)
         {
             var owner = PolicyAuthority(h);
             var fence = ScopeFence(h);
@@ -249,7 +250,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 new(h.Db, owner, fence, baseline, new("REAL")), Documents(h, professional.Files),
                 technicalAuthorities: [new SimulatedMasterNa("REAL")], populationSources: [provider],
                 evidenceSources: family == null ? [] : [family], familySources: family == null ? [] : [family],
-                consumerResults: result == null ? [] : [result]);
+                consumerResults: result == null ? [] : stockResult == null ? [result] : [result, stockResult]);
         }
 
         private static async Task<(int Contexts, int Directories, int Events)> RegistrationCounts(Harness h) => (

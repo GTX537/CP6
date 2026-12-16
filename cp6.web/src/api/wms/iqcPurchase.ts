@@ -70,7 +70,7 @@ export interface IqcTask {
   unit: IqcUnit
   etag: string
   revision: number
-  executionState: 'CREATED' | 'ASSIGNED' | 'IN_PROGRESS' | 'AWAITING_REVIEW' | 'CANCELLED'
+  executionState: 'CREATED' | 'ASSIGNED' | 'IN_PROGRESS' | 'AWAITING_REVIEW' | 'DISPOSITION_RECORDED' | 'CANCELLED'
   assignee: string | null
   program: { requirements: { requirementId: string; method: IqcRef; valueKind: string; unit: IqcUnit | null; observationCodes: string[]; retest: object | null }[] }
   snapshot: IqcSnapshot
@@ -88,6 +88,9 @@ export const iqcPaths = {
   SUBMIT: 'submissions',
   EPISODE: 'episodes',
   RULING: 'rulings',
+  FREEZE: 'disposition/packets',
+  REVIEW_PACKET: 'disposition/reviews',
+  DECIDE: 'disposition/decisions',
 } as const
 
 export type IqcAction = keyof typeof iqcPaths
@@ -96,6 +99,7 @@ const root = '/wms/qc-inspection/purchase/v1'
 const config = { handleErrorLocally: true, headers: { Accept: 'application/json' } }
 
 export const iqcPurchase = {
+  disposition: (id: string) => http.get<unknown, IqcDisposition>(`${root}/tasks/${encodeURIComponent(id)}/disposition`, config),
   sites: () => http.get<unknown, string[]>(`${root}/sites`, config),
   discover: (params: { site: string; supplier?: string; item?: string; cursor?: string }) =>
     http.get<unknown, { items: IqcLeaf[]; nextCursor: string | null }>(`${root}/sources`, { ...config, params }),
@@ -112,4 +116,25 @@ export const iqcPurchase = {
       body,
       { ...config, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key, ...(tag ? { 'If-Match': tag } : {}) } },
     ),
+}
+
+export interface IqcSegment { from: string; to: string; quality: 'ACCEPTED' | 'REJECTED' | 'HOLD' | 'PENDING' }
+export interface IqcDisposition {
+  taskId: string
+  taskRevision: number
+  revision: number
+  etag: string
+  state: string
+  packet: { id: string; digest: string; kind: string; reason: string; author: string; partition: IqcSegment[]
+    snapshotRef: string; useDigest: string; scopeTag: string; directoryRevision: number } | null
+  currentDisposition: IqcRef | null
+  correctedScope: { effective: { from: string; to: string }[]; excluded: { from: string; to: string }[] } | null
+  reviewReason: string | null
+  lastDecision: { reference: IqcRef; sequence: number; partition: IqcSegment[] } | null
+  gr: { state: string; key: string | null; applicationId: string | null }
+  stock: { state: string; key: string | null; applicationId: string | null }
+  available: string | null
+  uses: number
+  impacts: number
+  ranges: { from: string; to: string }[]
 }

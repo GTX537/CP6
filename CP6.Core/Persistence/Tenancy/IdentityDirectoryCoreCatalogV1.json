@@ -3596,6 +3596,7 @@
     "20261212015000_EstimateCalculationV2",
     "20261212024500_MesWorkOrderReleaseV1",
     "20261212224700_CommercialIntakeAuthorityV1",
-    "20261213140000_OaConnectorFailureRecoveryV1"
+    "20261213140000_OaConnectorFailureRecoveryV1",
+    "20261216005000_IqcDispositionV1"
   ]
 }
