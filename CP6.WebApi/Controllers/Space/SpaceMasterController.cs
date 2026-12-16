@@ -16,7 +16,7 @@ namespace CP6.WebApi.Controllers.Space;
 [ApiController]
 [Route("api/space")]
 [Authorize]
-public class SpaceMasterController : ControllerBase
+public partial class SpaceMasterController : ControllerBase
 {
     private readonly ISpaceMasterService _svc;
     public SpaceMasterController(ISpaceMasterService svc) => _svc = svc;

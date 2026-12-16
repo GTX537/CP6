@@ -27,9 +27,11 @@
       <template #col-_action="{ row }">
         <el-button v-permission="'space-site:edit'" link type="primary" size="small" @click="openEdit(row)">{{ t('space.common.edit') }}</el-button>
         <el-button link type="primary" size="small" @click="gotoFloor(row)">{{ t('space.site.floors') }}</el-button>
+        <el-button v-if="row.id" link type="primary" size="small" :data-source-catalogue="row.id" @click="sources?.open(row.id)">位置映射</el-button>
         <el-button v-permission="'space-site:delete'" link type="danger" size="small" @click="onDelete(row)">{{ t('space.common.delete') }}</el-button>
       </template>
     </CpListPage>
+    <SpaceSourceCatalogue ref="sources" />
 
     <CpFormDialog
       v-model="dialogVisible"
@@ -70,6 +72,7 @@ import CpListPage, { type ListColumn, type ListFetch, type ListPageExpose } from
 import { type FilterField } from '@/components/templates/CpFilterBar.vue'
 import CpFormDialog from '@/components/templates/CpFormDialog.vue'
 import { siteApi } from '@/api/space/site'
+import SpaceSourceCatalogue from './SpaceSourceCatalogue.vue'
 import type { SiteVO } from '@/types/space/scene'
 
 const { t } = useI18n()
@@ -78,7 +81,8 @@ const router = useRouter()
 const total = ref<number>()
 // in-place 变更后命令式刷新（保留当前筛选/页码）
 const listRef = ref<ListPageExpose | null>(null)
-function reloadList() { listRef.value?.reload() }
+const sources = ref<InstanceType<typeof SpaceSourceCatalogue>>()
+function reloadList() { sources.value?.close(); listRef.value?.reload() }
 
 const columns = computed<ListColumn<SiteVO>[]>(() => [
   { prop: 'siteCode', label: t('space.site.fld.code'), width: 160, kind: 'mono' },
@@ -89,7 +93,7 @@ const columns = computed<ListColumn<SiteVO>[]>(() => [
     map: (v) => (v
       ? { label: t('space.common.enabled'), tone: 'ok' }
       : { label: t('space.common.disabled'), tone: 'muted' }) },
-  { prop: '_action', label: t('space.common.action'), width: 200, fixed: 'right' },
+  { prop: '_action', label: t('space.common.action'), width: 278, fixed: 'right' },
 ])
 
 const filterLabels = computed(() => ({
