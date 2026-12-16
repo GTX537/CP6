@@ -146,6 +146,32 @@ class RegistryTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, message):
                             manage.registry_config.load(fixture, platform=platform)
 
+    def test_cross_platform_port_ranges_include_inactive_registrations(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        source = path.read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for slot, first, last, error in (
+                    ('DEV-2', 55471, 55479, None), ('DEV-2', 55473, 55478, None),
+                    ('DEV-2', 55470, 55479, None), ('DEV-2', 55470, 55477, '包含'),
+                    ('DEV-2', 55700, 55710, '包含'), ('INTEGRATION-2', 55480, 55499, '区间重叠'),
+                    ('INTEGRATION-2', 55499, 55510, '区间重叠'), ('INTEGRATION-2', 55500, 55510, None)):
+                registry = json.loads(source)
+                windows = {seat['id']: seat for seat in registry['platforms']['windows']['slots']}
+                windows[slot].update(port_range=[first, last], pg_port=first, proxy_port=last)
+                fixture.write_text(json.dumps(registry), encoding='utf-8')
+                for platform in ('windows', 'linux'):
+                    with self.subTest(platform=platform, slot=slot, first=first, last=last):
+                        if error:
+                            with self.assertRaisesRegex(ValueError, error):
+                                manage.registry_config.load(fixture, platform=platform)
+                        else:
+                            policy = manage.registry_config.load(fixture, platform=platform)
+                            self.assertEqual(policy['active_platforms']['DEV-2'], 'windows')
+                            if platform == 'windows':
+                                seat = manage.registry_config.registered_seat(policy, slot)
+                                self.assertEqual(seat['port_range'], [first, last])
+
     def test_windows_rejects_three_active_development_seats_within_global_quota(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         registry = json.loads(path.read_text(encoding='utf-8'))

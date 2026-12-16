@@ -67,6 +67,22 @@ def validate_windows_paths(layout):
         seen.update(paths)
 
 
+def validate_cross_platform_ports(windows_slots, linux_slots):
+    for windows in windows_slots:
+        if 'port_range' not in windows:
+            continue
+        first, last = windows['port_range']
+        for linux in linux_slots:
+            if 'port_range' not in linux:
+                continue
+            lower, upper = linux['port_range']
+            if windows['id'] == linux['id']:
+                if not (first <= lower <= upper <= last or lower <= first <= last <= upper):
+                    raise ValueError(f"{windows['id']} 两端端口区间须相同或一端包含另一端")
+            elif first <= upper and lower <= last:
+                raise ValueError(f"跨平台席位端口区间重叠：Windows {windows['id']}、Linux {linux['id']}")
+
+
 def load(path, *, platform=None, home=None, windows_root=None):
     path = Path(path)
     registry = json.loads(path.read_text(encoding='utf-8-sig'))
@@ -122,6 +138,7 @@ def load(path, *, platform=None, home=None, windows_root=None):
     validate_ports((slot for slot in windows_slots
                     if slot['id'] == 'DEV-4' or {'port_range', 'pg_port', 'proxy_port'}.intersection(slot)),
                    windows=True)
+    validate_cross_platform_ports(windows_slots, linux_slots)
 
     roots = {'@home': home if home is not None else Path.home()}
     if platform == 'windows':

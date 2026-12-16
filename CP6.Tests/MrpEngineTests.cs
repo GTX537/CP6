@@ -24,6 +24,25 @@ public class MrpEngineTests
 
     private static readonly DateTime Need = new(2026, 7, 1);
 
+    [Fact]
+    public async Task SupplyCut_legacy_converted_stub_is_unknown_before_retiring_suggestions()
+    {
+        var engine = CreateEngine(out var db);
+        var old = new Plan_PlannedOrder { ItemCd = "A", Qty = 4, RequiredDate = Need };
+        db.PlannedOrders.AddRange(old, new Plan_PlannedOrder
+        {
+            ItemCd = "A", Qty = 10, RequiredDate = Need,
+            Status = (int)PlannedOrderStatus.Converted, ConvertedDocNo = "PR-STUB-A"
+        });
+        await db.SaveChangesAsync();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            engine.RunAsync(Req(new MrpDemand("A", 12, Need, "SO"))));
+        Assert.Contains("UNKNOWN", error.Message);
+        Assert.False(old.IsDeleted);
+        Assert.Empty(await db.MrpRuns.ToListAsync());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new SupplyService(db).GetSupplyAsync("A", Need));
+    }
+
     // ── 主数据 seed 帮手 ──
     private static void AddProductSpec(CP6.Core.EFDbContext.CP6Context db, string productCd, decimal w, decimal f, string flute)
         => db.ProductMasters.Add(new ProductMaster { ProductCd = productCd, SheetDimW = w, SheetDimF = f, SheetFlute = flute });

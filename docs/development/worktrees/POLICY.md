@@ -21,7 +21,7 @@
 
 ## Linux 迁移与运行边界
 
-Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。Windows INTEGRATION-2 复用原 Windows INTEGRATION-1 目录，计入集成配额。两机优先交叉复核，复核席不得复核本席刚交付的卡。DEV-1 和 INTEGRATION-1 只在 Linux 登记。DEV-2 从 Linux 迁回 Windows 须按[登记说明](REGISTRY.md#活动主机与跨主机配额)单独切换。
+Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。Windows INTEGRATION-2 复用原 Windows INTEGRATION-1 目录，计入集成配额。两机优先交叉复核，复核席不得复核本席刚交付的卡。DEV-1 和 INTEGRATION-1 只在 Linux 登记。DEV-2 当前由 Windows 派发，Linux 保留登记；变更活动主机按[登记说明](REGISTRY.md#活动主机与跨主机配额)单独切换。
 
 本机 Windows 与服务器 `cp6dev` 按[两机决定](../decisions/DECISION-20261216-two-host.md#两机长期联合开发)长期联合开发。两机 Codex 长期使用 `danger-full-access`，操作范围以派工卡为准。Linux 席位按[长期运行方式](LINUX.md#长期运行方式)执行方案 B，遵守本页的登记、配额与并发规则。
 
@@ -49,6 +49,14 @@ Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。Windows INTEGRATIO
 `bin/Debug/`、其他位置的 `node_modules/`、未被忽略的未跟踪文件、已跟踪改动和其他忽略项均阻止切换，报 `LOCAL_FILES`。即使在上述依赖或编译目录内，`.env` 及其变体、`*.user`、TRX、`*.log`、`pgdata`、`PG_VERSION`、`appsettings.Local.json` 和 `appsettings.*.local.json` 仍阻止复用。保留证据和用户文件，由总控核实后定向处置，脚本不删除文件。进程和远端保存检查保持生效。
 
 每张卡都从当前源码正常还原并构建 Release，不能凭旧目录使用 `--no-build` 或跳过还原。Git 切换基线会重写内容变化的源码，MSBuild 根据目标的输入、输出时间戳及生成的输入清单决定是否重跑编译。提交 SHA 本身不保证重编。时钟回拨、保留旧时间戳复制、SDK 或生成规则变化、无法确认输入完整时，用 `dotnet build -c Release --no-incremental` 重建受影响项目，必要时核实并清掉旧输出后再建。前端按当前锁文件核实依赖，变化时重新安装。
+
+## 暂缓任务本机换席
+
+1. 仅原 Owner 可用 `resume --to-slot` 续接已按 `deferred` 释放、未交接的任务。总控先对照两机 `status`、额度、互斥资源和借位条件。原席和新席须在同一活动主机、已绑定同仓、均为空闲且已分离的开发席位，不得有未完成的 `bind`。禁止与集成席互换。跨主机另走 `handoff`。
+2. 停止原席实例和相关进程，核实所有隔离实例目录为空或已移除。外部目录由总控按[命令示例](REGISTRY.md#本机换席续接)完整申报，工具不能发现未申报的自选路径。Linux 另查登记数据根下原席的 `pgdata` 和 `socket`。工具检查原席完整端口区间的 TCP、UDP 监听（Windows 用 PowerShell，Linux 需 `ss`），查不清则停止。不得自动删除或迁移任何文件。
+3. 锁内复核两席工作树、配额、占用及原保存证明。原席有 `LOCAL_FILES` 时停止；已登记的原席编译输出只留原处。新席即使有 `retained_build` 也不能带 `bin`、`obj` 续接，须从原分支重新还原和构建。任务 SHA 必须与 `origin` 同名分支一致，本地同名分支若存在也须一致，且不能在别处检出。
+4. 工具只在新席登记 `resuming`，检出后再次核对实时远端和新席工作树，确认一致才转为 `active`。中断或复核不符时保留新席占用和 `switch_pending`。由总控核实并恢复原分支和提交后，在新席以原 SHA 执行普通 `resume` 复核，不重放检出。复核前禁止登记 PR、交接或收尾。
+5. `status` 的任务记录和 `finish` 回执保留来源 `previous_slot` 及 UTC 切换时间 `resumed_at`。工作树和三项端口取新席的实际绑定与登记。`merged` 仍核实采用并处置分支，`deferred` 仍须保存远端分支后释放。续跑通知必须明确新路径、新端口及旧 `/tmp` 证据能否复用。
 
 ## 暂缓任务跨主机交接
 
