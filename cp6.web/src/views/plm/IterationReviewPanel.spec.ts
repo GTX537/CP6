@@ -79,6 +79,13 @@ it('超限响应丢失后只用同一迭代原键的确定拒绝清理待恢复�
   expect(view!.text()).toContain('送审快照超过上限，原操作已拒绝')
   expect(api.submit).toHaveBeenCalledTimes(1)
 })
+it('切换停写是写入前拒绝，提示恢复条件且不要求查询原决定', async () => {
+  api.submit.mockRejectedValueOnce({ response: { status: 409, data: { message: 'ITERATION_REVIEW_ROUTE_PAUSED' } } })
+  await start(); await submit()
+  expect(view!.text()).toContain('审批路由已暂停，未发起送审。请在管理员恢复后重新读取迭代。')
+  expect(view!.text()).not.toContain('查询原评审操作')
+  expect(pendingIterationReview(scope)).toBeNull()
+})
 it('收到送审超限的 422 后清除原键', async () => {
   api.submit.mockRejectedValueOnce({ response: { status: 422, data: { message: 'ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE' } } })
   await start(); await submit()
