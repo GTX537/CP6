@@ -13,20 +13,24 @@ public sealed partial class SpaceSourceIdentityService
     private sealed class Entry
     {
         public Guid Source { get; init; }
+        public Guid Operation { get; init; }
+        public bool Committed { get; init; }
         public long Sequence { get; init; }
         public long? Revision { get; init; }
         public byte[] Body { get; init; } = [];
     }
 
-    private IQueryable<Entry> Originals(Guid site) => db.Database.SqlQuery<Entry>($"""
+    private IQueryable<Entry> Originals(Guid site) => Observations(site).Where(x => x.Committed);
+
+    private IQueryable<Entry> Observations(Guid site) => db.Database.SqlQuery<Entry>($"""
         SELECT i.source_id AS "Source", i.observation_no AS "Sequence", i.source_revision AS "Revision",
+               i.operation_id AS "Operation", i.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned() AS "Committed",
                o.result_bytes AS "Body"
         FROM cp6_space_source_v1.observations i
         JOIN cp6_main_owner_v1.operations o ON o.tenant_id=i.tenant_id AND o.operation_id=i.operation_id
           AND o.owner={Owner} AND o.contract={Contract} AND o.state='COMMITTED'
           AND o.object_ids=ARRAY[i.site_id,i.source_id]
         WHERE i.tenant_id={Tenant} AND i.site_id={site}
-          AND i.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
         """);
 
     private SpaceSourceItemV1 Decode(byte[] body, Guid site, Guid source)
@@ -57,9 +61,12 @@ public sealed partial class SpaceSourceIdentityService
         return Positive(item.SourceLocationRevision) == revision ? item : throw Hidden();
     }
 
-    private Task<LocationAdoptionDecisionV1?> DecisionAsync(OperationsAccessV1 access, EngineeringSourceRefV1 reference,
-        bool current, CancellationToken ct) =>
-        ((ILocationAdoptionDecisionsV1)targets).ReadOwnedAsync(access, reference, current, ct);
+    private async Task<LocationAdoptionDecisionV1?> DecisionAsync(OperationsAccessV1 access, EngineeringSourceRefV1 reference,
+        bool current, CancellationToken ct)
+    {
+        if (current) await CompleteEvidenceLocksAsync(ct);
+        return await ((ILocationAdoptionDecisionsV1)targets).ReadOwnedAsync(access, reference, current, ct);
+    }
 
     private async Task<SpaceSourceMappingV1> MappingAsync(OperationsAccessV1 access, Guid site, Guid source,
         EngineeringSourceRefV1 reference, CancellationToken ct)
@@ -78,13 +85,23 @@ public sealed partial class SpaceSourceIdentityService
             await MappingAsync(access, item.Site.Id, item.SourceLocationId, mapping.Decision, ct) != mapping) throw Hidden();
     }
 
-    private async Task<SpaceSourceItemV1> RecoverAsync(OperationsAccessV1 access, Guid site, Guid source,
-        Original original, CancellationToken ct)
+    private async Task<SpaceSourceItemV1?> RecoverAsync(OperationsAccessV1 access, Guid site, Guid source,
+        Guid operation, CancellationToken ct, byte[]? replay = null)
     {
+        var original = await new MainOwnerOperationJournalV1(db).Read(Owner, operation, ct);
+        if (original == null) return null;
         if (original.Actor != access.ActorId || original.Contract != Contract || original.State != "COMMITTED"
             || !original.Objects.SequenceEqual([site, source])) throw Hidden();
+        // 保存点子事务的 xmin 不能证明外层已提交。与准确修订共用观察的顶层事务标识。
+        var committed = await Observations(site).Where(x => x.Source == source && x.Operation == operation)
+            .Select(x => (bool?)x.Committed).SingleOrDefaultAsync(ct);
+        if (committed == null) throw Hidden();
+        if (!committed.Value)
+            throw replay == null ? Hidden() : new OrderPriceCorrectionException("SPACE_SOURCE_UNCOMMITTED", 409);
         var record = Decode(original.Result, site, source);
         await DiscloseAsync(access, record, ct);
+        if (replay != null && !Matches(original, replay))
+            throw new OrderPriceCorrectionException("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
         return record;
     }
 
@@ -101,15 +118,9 @@ public sealed partial class SpaceSourceIdentityService
         var site = input.SiteId;
         var source = input.SourceLocationId;
         var reference = await SiteAsync(access, site, ct);
-        var journal = new MainOwnerOperationJournalV1(db);
         var bytes = Encode(input);
-        var original = await journal.ReadCommitted(Owner, input.OperationId, ct);
-        if (original != null)
-        {
-            var recovered = await RecoverAsync(access, site, source, original, ct);
-            if (!Matches(original, bytes)) throw new OrderPriceCorrectionException("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
-            return recovered;
-        }
+        var recovered = await RecoverAsync(access, site, source, input.OperationId, ct, bytes);
+        if (recovered != null) return recovered;
         await access.ActionAsync(OperationsOwnerV1.PhysicalSite, "edit", ct);
         SpaceSourceMappingV1? mapping = null;
         if (input.Decision != null)
@@ -141,7 +152,7 @@ public sealed partial class SpaceSourceIdentityService
             PreviousDigest = input.PreviousDigest, Mapping = mapping,
             MappingState = mapping == null ? "MAPPING_UNPROVEN" : "RECORDED"
         };
-        await journal.Store(Owner, Contract, input.OperationId, access.ActorId, bytes, record, [site, source],
+        await new MainOwnerOperationJournalV1(db).Store(Owner, Contract, input.OperationId, access.ActorId, bytes, record, [site, source],
             new { site, source, input.NativeLocator, input.ItemDigest, input.Revision, input.Decision }, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_space_source_v1.observations

@@ -48,9 +48,9 @@
 
 | 对象 | 比较条件 | 缺字段处理 |
 | --- | --- | --- |
-| 目录响应 | 站点、页号、源 UUID、返回租户一致性、唯一成员和请求序号 | 标识、摘要、状态或版本形状不完整时不显示决定。明确未证允许无映射。 |
-| 原件复核 | 双侧 Site、Tenant、Floor、S、B、L、Target、仓库、源修订、内容摘要、模式及决定身份和版本 | 双侧各自校验必需字段、非空 UUID、摘要及正 int64 字符串，任一缺失就清空，不能以同缺匹配。 |
-| 写入回执 | 无浏览器写请求。内部原键按 Actor、合同、Site、S、原输入摘要与完整字节比较。 | 无原件或不可读同体隐藏。原件可读后才报告同键异体。 |
+| 目录响应 | 按当前身份、站点、请求序号和页号接收，核对每行租户、源 UUID 和唯一性。Site 的 `owner` 固定为 `Main.Space.PhysicalSiteIdentity.v1`。 | R1 起要求 Site 的 `id`、`version`、`digest`、`owner` 都是自有属性，值有效且非空。任一行引用不合格则清空目录。明确未证时允许无映射。 |
+| 原件复核 | 按当前请求核对双方 Tenant、Floor、S、B、L、Target、仓库、源修订、内容摘要及模式。Site 和 WMS 决定各自逐字段比较 `id`、`version`、`digest`、`owner`，决定 Owner 固定为 `Main.Wms.SpaceTargetMapping.v1`。 | 首轮遗漏 Site Owner。R1 两侧分别用 `Object.hasOwn` 和值校验，缺失、继承、空串、null、undefined、错 Owner 或不匹配均不显示一致。迟到结果不覆盖新目录。 |
+| 写入回执 | 无浏览器写请求。内部原键按租户、Actor、合同、Site、S 和操作键核对已提交观察，再复核披露权、原输入摘要与完整字节。 | 无对应观察或不可读同体隐藏。暂存重放返回 `SPACE_SOURCE_UNCOMMITTED`，不写终态。可读且已提交后才报告同键异体。 |
 
 ## 原验收与剩余出口
 
@@ -153,3 +153,65 @@ python -X utf8 "$b/step.py" webCandidate tsc node node_modules/vue-tsc/bin/vue-t
 ## 交接
 
 16 个产品及测试文件以外只加入本报告。未触碰并行卡的 WarehouseDraftV1、fence 扫描、Program.cs、审批派发或台账文件。工作区及分支保持登记，待主总控交接。提交、工作流双侧检查、清理和计时原件见本卡外置回执。
+
+## R1 独立复核返工
+
+首轮候选 `97b74b617af8ccf35788bdd38c309e6682ff2201`。本轮 `git fetch origin` 核实 `main` 为 `ca054cca224d07c97408758a4d20a6a8ac92b6b0`，以 `merge --no-ff` 合入得到 `fcd3e80925db71ebb4a0bdffaa93a9742b7a82a5`，无冲突。迁移名目录自动合并成功，未新增迁移或改写目录。以下结果取自该合并基础，首轮记录仅保留为历史。候选产品和测试树为 `e97b38b2cca85273135601f072d5e6b17787e28f`，最终提交只再更新本报告。
+
+### 三项修正和探针
+
+| 复核项 | 合并后、修复前 | 修复与复验 |
+| --- | --- | --- |
+| H1、F2 `replay_inside_savepoint`、`replay_after_savepoint_release`、`replay_requires_observation_for_exact_operation` | `redFinal` 三项失败。保存点存续和已释放时同键重放均返回暂存结果。只有日志、另一个操作有相同源与修订的观察时也能查回。 | SPACE Store 先识别同租户同 Owner 的原键，核对 Actor、合同、状态和对象，再匹配同一 Site、S 和操作键的观察。与准确修订共用 `recorded_xact` 对顶层事务的判定。没有对应观察时隐藏。暂存时同体和异体均报临时 `409 SPACE_SOURCE_UNCOMMITTED`，不写拒绝结果。第二连接看不到日志和观察。回滚至保存点后可重用原键，外层回滚后查不到原件。真正提交后同体恢复，异体经披露门才报 `409 ORIGINAL_OPERATION_INPUT_CONFLICT`。三项转绿。 |
+| E3、E6 `SpaceSourceCatalogue.spec.ts` | `redWeb` 中字段参数化用例四项和组件一项失败。首轮正例也缺物理站点 Owner。 | 见上文比较盘点。补正例和双侧缺、单侧缺、继承、空值、错 Owner、不同引用反例。组件在目录或复核收到错误引用时清空。切站点后迟到的成功和失败均丢弃。`greenWeb` 三份规格通过。 |
+| H3 `source_then_approved_mapping`、`approved_mapping_then_source` | `redFinal` 中先取源时 Site/Floor 请求 1/2，反序对照 1/1。 | 先取源时，核对当前 PostgreSQL 连接持有的 Floor、Location 实锁，按 WP10-49 顺序只补缺少的 Bin、草稿位置、控制表 SHARE 锁。五表齐备后复用 `HoldEvidence` 的事务局部登记，保留已有标记。先核 WMS 时沿用原组锁，SPACE 复用两把源锁。两序都进入 WMS 实际当前性复核。两序首次 Site/Floor/Location 均 1/1/1，回滚到保存点后累计 2/2/2。先源的第二次预持 Bin，未重复申请。两次均从 `pg_locks` 核对五表实际持锁。 |
+
+锁登记沿用 `SpaceTargetDefinitionService.Evidence.cs` 的 WP10-49 表集合、次序和 `cp6.wms_space_target_v1_evidence_held`。该实现与已交付版本耦合，若 Owner 改变协议须同步复核。WMS 的 CREATE 路径另经 `LocationDraftOwnerV1.ContextOwnedAsync` 独立申请仓库与 `cp6_location_draft_v1.locations` 共同围栏。`redDetail` 初版把这次也并入证据组，先 WMS 时草稿位置请求为 2。最终探针另断言该条 SQL 每次恰好一次。因此草稿位置的全部 SQL 请求仍为首次 2、回滚重取累计 4。此项交 WMS Owner 评估。未改 WMS、共用 Journal 或其他 Owner，也没有跳过决定读取、签发采纳或写库存。
+
+### R1 验证方法和结果
+
+依据[按变更影响验证](../../verification-by-impact.md)复验原件、同事务重入、原生锁与 WMS 决定、权限及界面。`confirm` 包含本卡原 13 项和新增 5 项。另五组沿用首轮过滤器并逐组比对发现清单，覆盖 WP10-49 及旧发布、旧主数据及 B 消费、Core 目录、权限反射、权限种子。WMS 取相同清单的整组复验，最终六组共 **290 通过、0 失败、0 跳过**。`concurrent_same_operation_retries_40001_and_recovers_lost_commit_once` 复验整笔重试、COMMIT 回包丢失与原键恢复。`red` 第一次发现为空，未跑测试。`probes` 和 `redDetail` 为诊断轮次，前者内层断言被 Authority 包装，后者展开错误。功能红态以 `redFinal` 为准，诊断和红态不计入最终通过数。
+
+WMS 组首次 `final-wms` 通过 15 项、失败 1 项。`LegacyPublish_zone_scope_and_empty_batch_keep_the_public_contract` 在 `LocationPublishPostgreSqlTests.Behavior.cs:16` 启动 Main API 时退出，未到业务断言。`final-wms/startup-masked.txt` 记录 Kestrel `Socket.Bind` 报 10013。该次拒绝绑定的具体系统原因未证实。确认席位端口空闲后，未改产品、夹具、端口或断言，`wmsRecheck` 同一 Release 产物、同一过滤器和全部 16 项清单复跑通过。首次失败保留，计数不累加。
+
+本轮原件根目录为 `D:/CP6-test-artifacts/WP13-01/exec-20261216T111540Z`。相对路径见下表。`steps.tsv` 记录实际命令、时间、等锁及日志哈希，`TRX-SHA256.tsv` 和 `redFinal/summary.tsv`、`confirm/summary.tsv` 记录计数及探针结果。Release 构建日志 `confirm/build.log` 的 SHA-256 为 `f5d34a96e13fc247f8eb05b0610c51569abd1e2608b5ac90c1dfe0abca9f3359`。下列脚本由 `step.py` 对每次构建、发现、测试和前端检查分别执行 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP13-01-R1-<组>-<步骤> <命令>`，显式设置 DOTNET_ROOT、禁用构建服务器并限定超时。重放须另设隔离证据根目录，保留原件。
+
+```powershell
+$r = 'D:/CP6-test-artifacts/WP13-01/exec-20261216T111540Z'
+# 红态在合并头仅加入本轮探针后执行。复现时将上述脚本复制到新的隔离根并将 $r 指向该根。
+python -X utf8 "$r/step.py" redFinal build
+pwsh -NoProfile -File "$r/group.ps1" redFinal 'FullyQualifiedName~.SpaceSourceIdentity_replay_|FullyQualifiedName~.SpaceSourceIdentity_source_then_|FullyQualifiedName~.SpaceSourceIdentity_approved_mapping_then_' '\.SpaceSourceIdentity_(replay_|source_then_|approved_mapping_then_)'
+# 在 cp6.web 下执行前端红态
+python -X utf8 "$r/step.py" redWeb vitest node node_modules/vitest/vitest.mjs run src/views/space/master/__tests__/SpaceSourceCatalogue.spec.ts --maxWorkers=1
+# 修复后在仓库根目录执行后端复验
+python -X utf8 "$r/step.py" confirm build
+pwsh -NoProfile -File "$r/group.ps1" confirm 'FullyQualifiedName~.SpaceSourceIdentity_' '\.SpaceSourceIdentity_'
+pwsh -NoProfile -File "$r/final.ps1"
+pwsh -NoProfile -File "$r/group.ps1" wmsRecheck 'FullyQualifiedName~.SpaceTargetDefinition_|FullyQualifiedName~.LegacyPublish_' '\.(SpaceTargetDefinition_|LegacyPublish_)'
+# 以下命令在 cp6.web 目录执行
+python -X utf8 "$r/step.py" greenWeb vitest node node_modules/vitest/vitest.mjs run src/views/space/master/__tests__/SpaceSourceCatalogue.spec.ts src/views/space/master/__tests__/SpaceSiteView.spec.ts src/views/wms/LocationListView.spaceTargets.spec.ts --maxWorkers=1
+python -X utf8 "$r/step.py" greenWeb tsc node node_modules/vue-tsc/bin/vue-tsc.js --build --force
+```
+
+| 运行组 | 通过/失败/跳过 | TRX | SHA-256 |
+| --- | --- | --- | --- |
+| probes | 0/4/0 | `probes/tests.trx` | `7666115102f8e4887b9d938a3049cb27a19bb82672adc7f955ce99b18604d847` |
+| redDetail | 0/5/0 | `redDetail/tests.trx` | `41724958ebc0b27ee7856ab877b821624558c3cf3f026a0bad53904aec9e5894` |
+| redFinal | 1/4/0 | `redFinal/tests.trx` | `4877f218dd7a17260a218c0ff57f622f054b2dff1b762edb194c6c580e337fb1` |
+| confirm | 18/0/0 | `confirm/tests.trx` | `4179947c9e8b2222c4740310f683cdf0a7b49859a63ca501326cc9ed254ce822` |
+| final-wms | 15/1/0 | `final-wms/tests.trx` | `d3caf94aa51852475b0041cb5b196a4ba80c4e30a9d14837f3bdce98c8f55541` |
+| wmsRecheck | 16/0/0 | `wmsRecheck/tests.trx` | `70416aa7c70ebb9b31aceca55128cf280b9ddfc488544aaa5168ddaa8bfd0f52` |
+| final-legacy | 84/0/0 | `final-legacy/tests.trx` | `e0e6d25977e47e4691dfeb6167f0e50b408735e70848ace74234e74b9f6fed2b` |
+| final-catalog | 5/0/0 | `final-catalog/tests.trx` | `3250a6f1e27e8c46a3faec7de744742cfae5ac287a38ef4a3acc0c6c6b839a58` |
+| final-reflection | 76/0/0 | `final-reflection/tests.trx` | `abbee0d76d7060ac83dcc4c5f06923c360a3295eba10e27905f613ce9df3d6d1` |
+| final-seed | 91/0/0 | `final-seed/tests.trx` | `ada62a00551da65f3e336c7e59814fc24bd46752c332066e4628e702ff1d96f6` |
+
+| 前端日志 | 结果 | SHA-256 |
+| --- | --- | --- |
+| `redWeb/vitest.log` | 4 通过、5 失败 | `4da2e04da2f74ef126d0b6fba0cedff0bd3f0473a21e54f3578a561c8ceef469` |
+| `greenWeb/vitest.log` | 16 通过、0 失败、0 跳过 | `15bbec7fb792adf7860035bad44ecc8015403e2e55c57c09e4c98f9744666fcc` |
+| `greenWeb/tsc.log` | 类型构建退出 0 | `29ee722e81380d8bd2b0909758bb017020abd63075f70340b68ddcbe42af876b` |
+
+PostgreSQL 18 和 Main HTTP 以隔离合成数据实测。用 `confirm` 两份 HTTP 返回值在 Vite 挂载真实 `SpaceSiteView`，由 Chromium 点击。`legacy.png` 记录旧空仓库、31 字符原码与未证映射，`approved.png` 记录准确修订与一致决定。`wrong.png`、`missing.png`、`denied.png` 分别回放复核错 Owner、目录缺 Owner、复核 404，均清空旧决定。见 `browser-requests.txt`、`browser-hashes.json`。两次页面回放的请求及文本相同，功能断言均通过。两轮 `browse stop` 均因连接断开退出 1，未记为整条命令成功。另以停止信号关闭 Vite，实查进程已退出、55478 和 55479 无监听，见 `browser/stop-verified.json` 和 `browserRefresh/stop-verified.json`。浏览器未直连登录会话，未验证楼层导航或完整前端打包。
+
+R1 未改变上文原 AC 分母、两项细化和七条直接依赖边。未运行夜间全量、真实存量迁移、冻结发布、WMS 实际采纳、远端采用或生产操作。共用 Journal 的其他 Owner 保存点路径留待另卡。分支仅在 DEV-2 本地提交，等待总控交接及独立复核。

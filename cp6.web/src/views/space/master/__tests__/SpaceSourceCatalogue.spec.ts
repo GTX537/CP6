@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import http from '@/api/http'
+import { sameApproval, type Source } from '@/types/space/sourceIdentity'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 import SpaceSiteView from '../SpaceSiteView.vue'
 
@@ -12,7 +13,7 @@ const second = 'bb000000-1111-4444-8888-111111111111'
 const source = 'cc000000-1111-4444-8888-111111111111'
 const anchor = 'dd000000-1111-4444-8888-111111111111'
 const row = {
-  site: { id: site, version: '2', digest: 'b'.repeat(64) }, tenantId: anchor, itemDigest: 'c'.repeat(64),
+  site: { owner: 'Main.Space.PhysicalSiteIdentity.v1', id: site, version: '2', digest: 'b'.repeat(64) }, tenantId: anchor, itemDigest: 'c'.repeat(64),
   sourceLocationId: source, floorId: second, floorCode: 'F1', locationCode: 'X'.repeat(31),
   publishVersion: '42', status: 1, nativeEtag: 'AQIDBAUGBwg=', sourceLocationRevision: null,
   publicationEligible: false, mappingState: 'MAPPING_UNPROVEN', mapping: null,
@@ -108,6 +109,75 @@ describe('站点页的位置来源与正式映射', () => {
     await flushPromises()
     expect(view.text()).not.toContain(anchor)
     expect(view.text()).not.toContain(row.locationCode)
+    view.unmount()
+  })
+
+  it.each(['owner', 'id', 'version', 'digest'] as const)('Site 引用 %s 必须为双方自有且有效的字段', field => {
+    const original = pinned as Source
+    const missing: Partial<Source['site']> = { ...row.site }
+    delete missing[field]
+    const inherited = Object.assign(Object.create({ [field]: row.site[field] }), missing)
+    const wrong = { owner: mapping.decision.owner, id: second, version: '3', digest: 'd'.repeat(64) }
+    for (const siteRef of [missing, inherited, ...['', null, undefined].map(value => ({ ...row.site, [field]: value }))]) {
+      const broken = { ...original, site: siteRef } as Source
+      expect(sameApproval(broken, original, site)).toBe(false)
+      expect(sameApproval(original, broken, site)).toBe(false)
+      expect(sameApproval(broken, broken, site)).toBe(false)
+    }
+    const different = { ...original, site: { ...row.site, [field]: wrong[field] } }
+    expect(sameApproval(original, different, site)).toBe(false)
+    expect(sameApproval(different, original, site)).toBe(false)
+    if (field === 'owner') expect(sameApproval(different, different, site)).toBe(false)
+  })
+
+  it('目录和复核都拒绝缺失、空值及错误的物理站点 Owner，清除旧决定', async () => {
+    const view = await render()
+    const open = view.get('.el-table__row [data-source-catalogue]')
+    const { id, version, digest } = row.site
+    const missing = { id, version, digest }
+    for (const siteRef of [missing, ...['', null, mapping.decision.owner].map(owner => ({ ...missing, owner }))]) {
+      const broken = { ...pinned, site: siteRef }
+      vi.mocked(http.get).mockResolvedValueOnce(directory(broken))
+      await open.trigger('click')
+      await flushPromises()
+      expect(view.text()).toContain('无法读取')
+      expect(view.text()).not.toContain(anchor)
+      expect(view.find('article el-button').exists()).toBe(false)
+      vi.mocked(http.get).mockResolvedValueOnce(directory(pinned))
+      await open.trigger('click')
+      await flushPromises()
+      vi.mocked(http.get).mockResolvedValueOnce({ code: 0, data: broken })
+      await view.get('article el-button').trigger('click')
+      await flushPromises()
+      expect(view.text()).toContain('无法读取原修订')
+      expect(view.text()).not.toContain('当前决定与原件一致')
+      expect(view.text()).not.toContain(anchor)
+    }
+    view.unmount()
+  })
+
+  it('切站点后，迟到的复核成功或拒绝均不覆盖新目录', async () => {
+    const view = await render()
+    const buttons = view.findAll('.el-table__row [data-source-catalogue]')
+    for (const success of [true, false]) {
+      vi.mocked(http.get).mockResolvedValueOnce(directory(pinned))
+      await buttons[0]!.trigger('click')
+      await flushPromises()
+      let finish!: () => void
+      vi.mocked(http.get).mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => success ? resolve({ code: 0, data: pinned }) : reject(new Error())
+      }))
+      await view.get('article el-button').trigger('click')
+      vi.mocked(http.get).mockResolvedValueOnce(directory({ ...row, site: { ...row.site, id: second } }, second))
+      await buttons[1]!.trigger('click')
+      await flushPromises()
+      finish()
+      await flushPromises()
+      expect(view.text()).toContain('映射未证')
+      expect(view.text()).not.toContain('无法读取原修订')
+      expect(view.text()).not.toContain('当前决定与原件一致')
+      expect(view.text()).not.toContain(anchor)
+    }
     view.unmount()
   })
 

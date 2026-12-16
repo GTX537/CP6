@@ -72,18 +72,44 @@ public sealed partial class SpaceSourceIdentityService(
         return reference;
     }
 
+    // 正式决定复核和源读取共用本连接的实锁，回滚到保存点后重查。
+    private Task<bool> NativeHeldAsync(CancellationToken ct) => db.Database.SqlQueryRaw<bool>("""
+        SELECT count(DISTINCT relation)=2 AS "Value" FROM pg_catalog.pg_locks
+        WHERE pid=pg_backend_pid() AND locktype='relation' AND granted AND mode='ShareLock'
+          AND relation IN ('public."Space_Floor"'::regclass,'public."Space_Location"'::regclass)
+        """).SingleAsync(ct);
+
     private async Task HoldNativeAsync(CancellationToken ct)
     {
-        // 正式决定复核已按 WP10-49 顺序持有这两张表。看本连接实际持锁，保存点回滚后自然失效。
-        var held = await db.Database.SqlQueryRaw<bool>("""
-            SELECT count(DISTINCT relation)=2 AS "Value" FROM pg_catalog.pg_locks
-            WHERE pid=pg_backend_pid() AND locktype='relation' AND granted AND mode='ShareLock'
-              AND relation IN ('public."Space_Floor"'::regclass,'public."Space_Location"'::regclass)
-            """).SingleAsync(ct);
-        if (!held)
+        if (!await NativeHeldAsync(ct))
             await db.Database.ExecuteSqlRawAsync("""
                 LOCK TABLE public."Space_Floor", public."Space_Location" IN SHARE MODE
                 """, ct);
+    }
+
+    private async Task CompleteEvidenceLocksAsync(CancellationToken ct)
+    {
+        if (!await NativeHeldAsync(ct)) return; // 先复核决定时仍由 WP10-49 取得整组锁。
+        var held = await db.Database.SqlQueryRaw<string>("""
+            SELECT c.relname::text AS "Value" FROM pg_catalog.pg_locks l
+            JOIN pg_catalog.pg_class c ON c.oid=l.relation
+            WHERE l.pid=pg_backend_pid() AND l.locktype='relation' AND l.granted AND l.mode='ShareLock'
+              AND l.relation IN ('public."T_WmsBin"'::regclass,'cp6_location_draft_v1.locations'::regclass,
+                  'cp6_location_control_v1.controls'::regclass)
+            """).ToArrayAsync(ct);
+        if (!held.Contains("T_WmsBin"))
+            await db.Database.ExecuteSqlRawAsync("""LOCK TABLE public."T_WmsBin" IN SHARE MODE""", ct);
+        if (!held.Contains("locations"))
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_location_draft_v1.locations IN SHARE MODE", ct);
+        if (!held.Contains("controls"))
+            await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_location_control_v1.controls IN SHARE MODE", ct);
+
+        // 与 WP10-49 HoldEvidence 共用事务局部登记。五把实锁齐备后才登记，保留已固定的采用标记。
+        const string stamp = "cp6.wms_space_target_v1_evidence_held";
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT pg_catalog.set_config({stamp}, {Guid.NewGuid().ToString("N")}, true)
+            WHERE coalesce(pg_catalog.current_setting({stamp}, true), '')=''
+            """, ct);
     }
 
     private async Task RequireCommittedNative(CancellationToken ct)
@@ -174,7 +200,6 @@ public sealed partial class SpaceSourceIdentityService(
         Execute(false, async (access, t) =>
         {
             await HoldSourceAsync(access, site, t);
-            var original = await new MainOwnerOperationJournalV1(db).ReadCommitted(Owner, operation, t) ?? throw Hidden();
-            return await RecoverAsync(access, site, source, original, t);
+            return await RecoverAsync(access, site, source, operation, t) ?? throw Hidden();
         }, ct);
 }
