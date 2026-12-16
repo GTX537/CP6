@@ -60,6 +60,24 @@ Get-Content -LiteralPath "$dispatch/handoff.json" -Raw -Encoding UTF8 |
 
 按用户 2026-12-14 指示，`cp6dev` 迁移账号的 `~/.codex/config.toml`（权限 600）全局设置 `approval_policy = "never"` 和 `sandbox_mode = "danger-full-access"`，使非交互的 `codex exec` 不因审批请求中断。该文件对迁移账号下所有 Codex 会话生效，包括交互式会话。2026-12-14 DEV-2 冒烟时，`workspace-write` 下 PostgreSQL 的 Unix socket 绑定被拒，VSTest 的回环 TCP 通道未能建立。
 
+### Codex 入口与参数
+
+`verification` 是 `manage.py` 为集成席记录的验证类型，不是 `linux_seat.py` 的派发模式。生命周期工具只管登记和 Git，不启动 Codex。下表区分脚本实际生成的命令与总控直接启动的方案 B；`…` 表示该次生命周期或派工参数。
+
+| 入口 | 模式 | 实际命令或行为 | 沙盒 | 审批 |
+| --- | --- | --- | --- | --- |
+| Windows `manage.ps1` | 开发、`verification` 及其他子命令 | `& $taskPython -B $entry @args`，有管道时转发标准输入给 `manage.py` | 不传 | 不传 |
+| Windows `manage.py`、Linux `manage.sh` → `manage.py` | 开发席 | `python -B manage.py start …` 或 `resume …`，检出任务分支，不生成 Codex 命令 | 不传 | 不传 |
+| 同上 | `verification` | `python -B manage.py start … --source <SHA>`，分离检出；省略 `--source` 时取目标提交 | 不传 | 不传 |
+| 同上 | `status`、`bind`、`handoff`、`record-pr`、`finish` | `python -B manage.py <子命令> …`，无 Codex 子进程 | 不传 | 不传 |
+| Linux 方案 A `linux_seat.py` | `seat` | `/cp6/codex --ask-for-approval never exec --sandbox workspace-write --skip-git-repo-check --output-last-message /result/RECEIPT.md -` | `workspace-write` | `never` |
+| Linux 方案 A `linux_seat.py` | `review` | `/cp6/codex --ask-for-approval never exec --sandbox read-only --skip-git-repo-check --output-last-message /result/RECEIPT.md -` | `read-only` | `never` |
+| Linux 方案 A `linux_seat.py` | `verification` 或其他值 | 派发请求校验拒绝，不生成命令 | 不适用 | 不适用 |
+| Linux 方案 B，总控直接启动 | 开发或需运行测试的复核 | `systemd-run --user … codex exec --sandbox danger-full-access …` | `danger-full-access` | 账号配置 `never` |
+| Linux 方案 B，总控直接启动 | 仅静态复核 | 可用 `systemd-run --user … codex exec --sandbox read-only …` | 可选 `read-only` | 账号配置 `never` |
+
+Windows 总控也在登记后另行启动 `codex exec --sandbox danger-full-access …`，审批不由 `manage.ps1` 或 `manage.py` 设置。Linux 长期运行的方案 B 不经过方案 A 的 bwrap 入口，不能据此放宽方案 A 的权限。
+
 ### cp6dev 上的 HTTP 超时复跑
 
 先看 TRX 的异常和调用栈。若首次登录在 `api/auth/login` 达到 `HttpClient.Timeout`，在本席停止编译后用 `--jobs 1` 和 `--http-timeout-seconds 60` 串行复跑。下面的例子沿用 DEV-2 在 Linux 独占 55471–55479 时的参数，复跑时须改用本席位实际登记的区间。输出目录要短，给临时库的 Unix socket 留出空间。

@@ -8,7 +8,7 @@
 | CRM主目录 | `D:/CP6.CRM` | COORD |
 | Platform主目录 | `D:/CP6/CP6.Platform` | COORD |
 | Handoff主目录 | `D:/CP6.AI-Handoff` | COORD |
-| DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，实时绑定以 `status` 为准 | COORD |
+| DEV-2，CRM 线 | `D:/CP6-worktrees/dev-2`，端口 55471–55479，PG 55471，代理 55472；实时绑定以 `status` 为准 | COORD |
 | DEV-4，Main 线 | `D:/CP6-worktrees/wave17-dispatch-20261018`，端口 55950–55999，PG 55950，代理 55951 | COORD |
 | INTEGRATION-2，复核 | `D:/CP6-worktrees/s02-00-20261012`，端口 55500–55519，PG 55500，代理 55501 | COORD |
 
@@ -35,9 +35,11 @@ Linux 席位长期采用[方案 B](LINUX.md#长期运行方式)，端口仍以 [
 
 `DUAL_LANE_SERIAL` 下 Main 用 DEV-1、DEV-3、DEV-4，CRM 用 DEV-2，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。实际写入任务须经 `start` 领取。跨主机续接已暂缓的原分支时，按[交接步骤](LINUX.md#跨主机续接暂缓任务)使用 `handoff` 和 `start --continue-from`。满额排队，超额按[统一政策](POLICY.md)申请。
 
-schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，活动主机为 `windows`。Windows 旧席位可以保留尚未分配端口的登记，DEV-4 和已配端口的席位必须登记完整区间及 PG、代理端口。区间不得重叠或包含 5432。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
+schema 3 的顶层 `active_platforms` 为每个固定席位指定唯一的活动主机，值使用小写 `windows` 或 `linux`。DEV-1、DEV-3 和 INTEGRATION-1 只在 Linux 登记，DEV-4 只在 Windows 登记。DEV-2 在两端保留路径，活动主机为 `windows`。旧登记缺少整个 `active_platforms` 时按 `windows` 处理，以保留既有 Windows 席位并避免 Linux 自动取得席位。映射须覆盖全部固定席位，且席位须在其活动主机上有路径登记，缺项或无效值返回 `ACTIVE_PLATFORM_CONFIG`。
 
-`start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr`、`finish` 和 `handoff` 从已有任务取得编号，`handoff` 另核对接收席位。各入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
+加载时核对两端所有已登记的端口，含非活动主机。不同席位的闭区间不能相交，共用端点也算重叠。同一编号在两端的区间须相同或一端完全包含另一端，实际只用活动主机登记的区间、PG 和代理端口。Windows 旧席位可以尚未分配端口；DEV-4 和已配端口的席位必须完整登记，Windows 区间不得包含 5432。
+
+`start` 和 `bind` 使用指定的席位编号，`resume`、`record-pr`、`finish` 和 `handoff` 从已有任务取得编号，`resume --to-slot` 和 `handoff` 另核对接收席位。各入口先查全局 `active_platforms`。未知编号（如 DEV-5）返回 `SLOT`。已登记但活动主机在另一端时，即使没有本机路径也返回 `ACTIVE_PLATFORM`。Linux 上请求 DEV-4 即属此例。Windows 已退役的 DEV-1 和 INTEGRATION-1 仍在 Linux 活动，因此在 Windows 上请求这两个编号也返回 `ACTIVE_PLATFORM`。只有在活动主机上才继续核对本机席位状态与路径。
 
 `status` 在每个席位的 `active_platform` 列显示登记值。若本机仍有非活动席位的登记任务或未完成的跨仓替换，`status` 在该席位下显示 `active_platform_error`，供总控核对。每台主机的状态只记录本机占用，活动主机以版本化登记为准。
 
@@ -48,7 +50,7 @@ DEV-4 和 INTEGRATION-2 分别复用原 Windows DEV-1 和 INTEGRATION-1 的 CP6 
 ## 开工、状态、收尾
 
 ```powershell
-# 以下按活动主机选用。DEV-2 迁回后才在本机绑定。本机 INTEGRATION-2 用 manage.ps1，服务器 INTEGRATION-1 用 manage.sh。
+# 按活动主机选用。本机 DEV-2、DEV-4 和 INTEGRATION-2 用 manage.ps1，服务器席位用 manage.sh。
 # 每次开工先看实时占用、Git目录、改动和进程
 & D:/CP6/tools/worktrees/manage.ps1 status
 & D:/CP6/tools/worktrees/manage.ps1 status --capacity
@@ -79,6 +81,22 @@ finish成功返回分支处置、目录状态和席位释放；失败保留占�
 每台主机的实时记录位于本机 CP6 Git 公共目录下的 `cp6-workspaces/state.json`。Windows 登记位置为 `D:/CP6/.git/cp6-workspaces/state.json`。OS 锁及原子替换保护本机四仓共同领取，禁止清空或复制来抢占。`--registry` 仅供候选验证或经审查的策略变更，状态仍由配置中的 CP6 主目录确定。验证候选工具时使用隔离的临时状态。任务记录含 PR、保存证明、原因和下一步。PR 在创建前为 null，由 `record-pr` 登记，`finish` 再次核实。
 
 两平台的普通 `status` 仅读取登记，不创建状态文件、锁文件或目录。`--capacity` 额外扫描大小，`--output` 写指定报告。`start` 与 `finish` 会更新目标引用以核实远端。[inventory.py](../../../tools/worktrees/inventory.py)可通过 `--output <报告.json>` 出具详细盘点，它向已核实的 origin 查询已发布引用。没有 Git 元数据的目录仍需人工核实来源。
+
+## 本机换席续接
+
+不带 `--to-slot` 的 `resume` 仍在原席续接。换席前按[换席准入](POLICY.md#暂缓任务本机换席)核实两端占用、实例和保存证明。例如 BUG-999 在 Windows DEV-2 暂缓，原席仍绑定 CP6，改由空闲且已绑定 CP6 的 DEV-4 续接：
+
+```powershell
+& D:/CP6/tools/worktrees/manage.ps1 resume --repository CP6 --task BUG-999 --owner COORD --head $head --reason '原阻塞已解除，改由 DEV-4 续接' --to-slot DEV-4 --old-instance-dir $oldData
+```
+
+`$head` 是暂缓时回读的完整任务 SHA。按原派工和运行记录逐个传 `--old-instance-dir <绝对路径>`，例如测试运行输出下各分区及恢复副本的实际 `data` 目录，不传整个证据目录。只有确认未使用外部隔离实例才改传 `--no-old-instance`。Linux 用 `manage.sh` 和同样的参数，在本机两个活动开发席之间换席。
+
+Codex 会话可能记住旧工作树和 `/tmp` 路径。总控须把以下三项写入续跑派工卡并通知执行方，不能让执行方沿用旧会话猜测：
+
+1. 新席位及 `workspace` 的绝对路径，切换到此目录后再执行。
+2. 新席位的 `port_range`、`pg_port`、`proxy_port`。本例为 55950–55999、55950、55951。
+3. 旧 `/tmp` 证据是否仍可用。可用时列出已核实的路径与适用范围；不可用时列出重取或复跑步骤。
 
 ## 容量提醒
 

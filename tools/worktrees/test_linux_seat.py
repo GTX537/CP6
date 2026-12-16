@@ -115,7 +115,7 @@ class LinuxSeatTests(unittest.TestCase):
         sentinel = self.run / 'result.must-stay'
         sentinel.write_text('preserved')
         original = self.request.copy()
-        for request in ({'task': '../CARD-42'}, {'mode': 'unknown'}, {'dispatch': str(self.other)},
+        for request in ({'task': '../CARD-42'}, {'mode': 'unknown'}, {'mode': 'verification'}, {'dispatch': str(self.other)},
                         {'dispatch': str(self.repo)}, {'dispatch': str(self.run.parent / '..' / 'other')}):
             with self.subTest(request=request):
                 self.request = {**original, **request}
@@ -135,7 +135,7 @@ class LinuxSeatTests(unittest.TestCase):
     def test_only_seat_and_results_can_map_to_host_writes(self):
         import linux_seat
         paths = self.fixture_mounts()
-        for mode in ('seat', 'review'):
+        for mode, sandbox in (('seat', 'workspace-write'), ('review', 'read-only')):
             self.request['mode'] = mode
             plan = self.plan()
             args = linux_seat.sandbox_arguments(plan, paths)
@@ -154,9 +154,9 @@ class LinuxSeatTests(unittest.TestCase):
             self.assertEqual(env['CODEX_HOME'], '/cp6/home/.codex')
             self.assertEqual(env['PGPORT'], '55440')
             self.assertNotIn('SSH_AUTH_SOCK', env)
-            cli = linux_seat.codex_arguments(plan.mode)
-            self.assertIn(cli[cli.index('--sandbox') + 1], {'workspace-write', 'read-only'})
-            self.assertNotIn('--dangerously-bypass-approvals-and-sandbox', cli)
+            self.assertEqual(linux_seat.codex_arguments(plan.mode), [
+                '/cp6/codex', '--ask-for-approval', 'never', 'exec', '--sandbox', sandbox,
+                '--skip-git-repo-check', '--output-last-message', '/result/RECEIPT.md', '-'])
 
     def test_proxy_exposes_only_registered_socket_and_local_port(self):
         import linux_seat
