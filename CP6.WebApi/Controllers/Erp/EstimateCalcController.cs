@@ -244,10 +244,10 @@ public class EstimateCalcController : LocalizedControllerBase
     public async Task<IActionResult> RecoverDraftCommand([FromServices] EstimateSheetPriceOwnerV2 owner, Guid key,
         CancellationToken ct)
     {
-        var (receipt, etag) = await owner.RecoverDraftOrCalculationAsync(key, ct);
+        var (receipt, etag, versionIntentDigest) = await owner.RecoverEstimateCommandAsync(key, ct);
         Response.Headers.ETag = etag;
         if (receipt is EstimateVersionReceiptV2)
-            return Ok(new { code = 0, data = receipt, receiptSchemaVersion = "EST-CMD/2" });
+            return Ok(new { code = 0, data = receipt, receiptSchemaVersion = "EST-CMD/2", versionIntentDigest });
         return Ok(new { code = 0, data = receipt });
     }
 

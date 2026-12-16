@@ -166,11 +166,11 @@ GAC40 的 A13 门和真实 Main 联验分开记录。WP14-06 与 WP14-02 共享�
 | 入口 | 匹配依据 | 缺字段处理 |
 | --- | --- | --- |
 | 封存预览 | 当前身份、请求序号、根、Run、模型、来源假设、结构披露 | 计划或披露、摘要、日期、必需数组缺失时不显示确认 |
-| 封存和 A19 | identityStamp、原键、原正文、草稿强标签、Run、计划与披露摘要、版本及控制 | 双侧 Object.hasOwn、非空及正安全整数检查，不匹配保留原命令 |
-| 撤回和 A19 | 根、准确版本号和摘要、ETag、预期控制修订、当前操作 | 缺失不接受，已确定旧标签拒绝清空列表 |
+| 封存和 A19 | identityStamp、原键、原正文、草稿强标签、Run、计划与披露摘要、版本及控制。A19 另核含理由和全部假设的完整请求指纹 | 双侧 Object.hasOwn、非空和正安全整数检查。缺指纹、错键、原正文破损或回执不完整均不接受，同键且指纹明确不同则拒绝 |
+| 撤回和 A19 | 根、准确版本号和摘要、ETag、预期控制修订、当前操作。A19 另核含理由和目标版本的完整请求指纹 | 同上。旧控制标签被明确拒绝后清空列表，归档失败时保留内存拒绝和重试归档入口 |
 | 列表 | 当前请求、根、各版本和强标签 | 非完整列表不提供撤回操作 |
 
-确认前不分配命令键。改稿、取消、预览说明变化、切换修订或 Run、选择撤回、重读列表和切换身份均经 `resetDraft` 或 `reset` 作废旧预览与请求序号。卸载时断开原面板观察，未知命令保留在原槽位。回执核实、明确输入拒绝、显式放弃回滚或重新发起异体请求均经 `replace` 核对原记录并使旧键失效。换身份时清除旧身份记录。重试、原命令查回和拒绝分流详见 R1。
+确认前不分配命令键。改稿、取消、预览说明变化、切换修订或 Run、选择撤回、重读列表和切换身份均经 `resetDraft` 或 `reset` 作废旧预览与请求序号。卸载时断开原面板观察，未知命令保留在原槽位。回执核实、明确输入拒绝、显式放弃回滚或重新发起异体请求均经 `replace` 核对原记录并使旧键失效。换身份时清除旧身份记录。R2 的 `archiveRejection` 与 `replace` 共用 `exchangeVersion` 复核槽位，归档不产生业务写入。详见文末 R2。
 
 ## 初次交付验证记录
 
@@ -279,3 +279,54 @@ permission = FullyQualifiedName~PermissionAttributeTests|FullyQualifiedName~Perm
 | `union2/results/p002.trx` | IdentityDirectoryCoreCatalogPostgres | 5 / 0 / 0 | `679bba72eae92856e64fa843781eb5944ebcdd3965406e899b6f886e8e9a85fa` |
 | `union2/results/p003.trx` | TenantManagementPostgres | 4 / 0 / 0 | `12e19b668541b1cb3c42c56e617b3492c6ad3c515a48d153567f7f5c4b6e520d` |
 | `union2/results/p004.trx` | order-001 | 44 / 0 / 0 | `1bfd3708571179bec0385bd7240a7811d6c4549ee19fc60c133f292dc6e29202` |
+
+## R2 异体原件与拒绝归档
+
+本轮从 `98d772f40ae32b44d2bbfe2296dbc93fb4430621` 开始。先只增加测试，在该版产品代码上复现，再合入实际 `origin/main@405b5b81f9d7215dadcdd83dcf0ab09981f36fc8`。合并提交 `0847cddde3b97d60de2e284058ff09b622a85016`。候选 29 条路径与上游 78 条路径只在 Core 目录末尾相交。除该文件外已逐侧核对索引与各自原提交一致。
+
+### 目录同步
+
+- `20261216004000_SpaceSourceIdentitiesV1`、`20261216020000_EstimateVersionV2`、`20261216035500_SupplyCutV1` 按迁移时间排列。相对新主线只加本卡一项。没有修改迁移或表结构。
+- 按 MAIN-HEALTH-05 R2 在 PostgreSQL 18 重放打包 Core 与 IdentityPriority，只在 generate 设置 CP6_CORE_REVIEW_OUTPUT。生成文件与手工合并及 Git 暂存字节完全相同，SHA-256 为 `32aca1db2cd47365cf3df4575554389608cd8dca299d1ff97b23f5e68a408019`。351 项迁移、764 个函数、2481 个触发器。身份依赖原件不变，SHA-256 为 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。旧口径整库摘要 `7fd50773d4f85c1440da2f110dd4f5462f260999f87406cb887b0f786f46d7f2`。关闭生成开关后目录与身份依赖专项 2/2 通过。
+
+### A19 完整请求指纹
+
+选用服务端返回可验证摘要。既有日志包含规范正文摘要和原命令目标，读门核实后可直接使用，无须在 GET 中传递业务理由、确认集或长正文。EstimateCalculationOwnerV2 的 RecoverEstimateCommandAsync 与旧服务方法走同一 DraftAccess。EstimateVersionReadsV2 复核本人、合同、已提交状态、当前及历史草稿、版本、Run、控制与回执，再从原输入取正文摘要。按原操作和原决定还原当时强标签，复用写端 VersionInput 与日志 Matches 校验完整字节和哈希。若原件不可信则拒绝签发摘要。EstimateCalcController 只在版本 GET 的外层增加 `versionIntentDigest`。原 data、receiptHash、ETag、草稿与计算响应以及原请求合同保持兼容。
+
+1. 保留本地 JSON 原正文的 SHA-256，重试和查询时用于检测正文变动。完整指纹另按 CommercialCanonicalV1 计算，使用 UTF-8、域名后换行、按序号排序的属性名、原数组顺序、规范 UUID 和毫秒 UTC。封存的确认集、计划、修订、披露、理由及撤回的版本、控制修订、动作、理由均进入 `EST-VERSION-COMMAND-2`。
+2. `EST-VERSION-RECOVERY-2` 覆盖 commandKey、operation、id、number、etag 和上一步的 hash。封存的 number 为 null，撤回取准确版本号。前端 verifyVersionQuery 先核正文完整性和回执原键，指纹一致后仍由 matchesVersionReceipt 核准业务字段。未附指纹的旧服务响应不能清掉 UNKNOWN。技术回滚的查询证明仍为组件模拟分支，当前真实 A19 不签发无效果证明。
+3. 同页以查询发起时是否有原写在途为准。若有，查询不能结算命令或开放重试。写先到时，拒绝使旧查询的序号失效，成功由重挂者重新查证。整页刷新后没有原 Promise，仍须查到同键完整指纹。POST 明确异体或同键已提交指纹不同均进入 REJECTED。只允许用户显式重新发起并再次确认才生成新键。404 和不明结果维持 UNKNOWN，LOCK_BUSY 保持原键原体，明确 TECHNICAL_RETRY 允许原键重试。
+4. 仅拒绝归档失败时按原槽及完整快照保留内存拒绝。同页再挂仍显示拒绝，旧查询即使返回也不能清槽。重试归档只替换原记录，若用户已换键则重新读取，无业务请求。此时整页刷新会丢失内存提示，持久化的 UNKNOWN 仍须按 A19 完整指纹核实。没有引入跨标签页互斥。
+
+### 红态与对照
+
+- 本轮证据根为 `D:/CP6-test-artifacts/WP04-09/exec-r2-20261216T220804Z`。旧树仅改变测试，见 tests-red.patch、all-tests-red.patch 和 tests-verify.patch。后两份字节一致。api-red 真实 PostgreSQL 和 HTTP 取得 200 原件但缺少完整请求指纹。web-red 的 7 个新增反例均失败，web-red2 补齐活动面板两条归档异常后为 9 失败、19 通过。原版封存和撤回均会先展示旧成功并清掉槽位。单次归档失败还可能造成活动面板只剩查询，或重挂观察者重复归档。
+- web-green 的 EstimateVersionPanel.spec.ts 共 32/32。封存、撤回分别复验查询先到、只剩 UNKNOWN、缺指纹与错键、同体成功、连续重挂、正文变化、404、迟到成功和回滚重试。另验 POST 与 A19 归档失败、切换命令后重试归档、先拒绝后旧查询、卸载空档与身份切换。
+
+### R2 命令、范围及浏览器
+
+- 每次运行都经 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP04-09-R2-<步骤> <命令及参数>`。精确参数保留于 web.ps1、live.ps1、backend.ps1、discover.ps1、final-plan.json 和各组 args.json。等锁、退出码与提交后核验见本机 RECEIPT-R2.md。
+- 在 cp6.web 执行 `node node_modules/vitest/vitest.mjs run src/views/erp/estimate/ --reporter=verbose`，web-final 三份规格共 39/39。红态和组件专项将路径换为 `src/views/erp/estimate/EstimateVersionPanel.spec.ts`。既有来源详情规格仍有 el-button 解析警告。`node node_modules/vue-tsc/bin/vue-tsc.js --build --force` 退出 0，证据为 tsc-final.exit 与重任务退出记录。
+- 真实 Chrome 159.0.8154.59 挂载版本面板，以合成身份和传输适配器转发原请求到真实 Main HTTP 与隔离 PostgreSQL。封存和撤回各三组。V1 的 409 暂扣，重挂后先查到 200，仍显示待确认，放行 409 后拒绝。V2 暂扣 409 后整页刷新，A19 识别仅理由不同的旧回执，仍拒绝。两个场景再刷新后只允许显式重开。V3 暂扣同体 200，刷新后 A19 核实并展示成功。监听状态文案，异体未出现短暂成功，未增加面板业务写入。合计 22 次 HTTP，含夹具 4 笔原写、6 笔预览或列表、面板 6 笔写、6 次 A19。控制历史 6 行、页面错误 0。已核对 live1-steps.log、live1-browser.log 与 8 张截图。未覆盖整站登录。派工目录复现包 `exec-r2-browser.zip` 的 SHA-256 为 `11d61ecc8b1ace5b08792bca018b84d2ca5f52d11e331f81b52386691f859a2e`。
+- 仓根执行 `python -X utf8 eng/development/run-cp6-tests.py --output <证据根>/<步骤> --pg-bin "C:/Program Files/PostgreSQL/18/bin" --ports 55471-55479 --jobs 1 --configuration Release --filter "<表达式>"`。用例先发现后运行。生成器与目录守卫的过滤器见 generate.args.json、catalog.args.json。live1 仅在测试项目临时加载仓外浏览器探针。去掉探针后 api-green 重新构建 Release，测试项目和 CLI 分别 237 和 1 个警告，零错误。EstimateVersion_WP0409_http_recovery_proves_full_seal_and_withdraw_intents 专项由 0/1 转为 1/1，验证真实 GET 摘要与理由、操作、版本号、标签、确认集或键发生变化的差异。
+- 发现在同一 Release 程序集上逐组执行 `dotnet test CP6.Tests/CP6.Tests.csproj -c Release --disable-build-servers --no-build --no-restore --list-tests --filter "<表达式>"`，附单线程设置。首次 discover 独立列举漏配隔离夹具，TenantManagementPostgresTheory 将 scope 2、3、4 合成一行，Owner 只有 43 项，未据此开跑。按正式 runner 补齐夹具配置后重新执行 listed 四组。Owner 45、迁移 5、Core 5、权限 150，原 204 项按方法和参数化次数均无缺失。原 44 项 Owner 已含保存点，新增一项 HTTP，合计 205。以下四个表达式各加圆括号，以 `|` 连接。正式 union 复用 api-green 的无探针构建，指定 `--no-build`，各分区独立再发现并核对 TRX。目录两项及 HTTP 专项已计入并集，浏览器和生成器单列。
+- 正式并集 205/205 通过，零失败、零跳过。178 个方法的逐组发现与分区计数一致。最终 TRX 按显示名及重复次数对比 R1 union2，204/204 项均在，另增完整指纹 HTTP 一项。运行器实际分区为 151、5、4、45，按测试集合分配，与上面的业务过滤组一一核对后取并集。详见 discovery.json、union/partitions.json、union/summary.json、trx-check.json。本轮未跑整仓全量回归。
+
+```text
+owner = (FullyQualifiedName~.EstimateVersion_WP0409_|FullyQualifiedName~.EstimateDraft_WP0407_|FullyQualifiedName~.EstimateCalc2_WP0408_|FullyQualifiedName~.EstimateCalc2_R1_|FullyQualifiedName~.WP0406_|FullyQualifiedName~.Commercial_product_identity_)&FullyQualifiedName!~_browser_live&FullyQualifiedName!~_forward_
+migration = FullyQualifiedName~.EstimateDraft_migration_|FullyQualifiedName~.WP0406_forward_migration|FullyQualifiedName~.EstimateCalc2_WP0408_forward_|FullyQualifiedName~.EstimateVersion_WP0409_forward_|FullyQualifiedName~.Commercial_product_identity_forward_migration
+core = FullyQualifiedName~.IdentityDirectoryCoreCatalog
+permission = FullyQualifiedName~PermissionAttributeTests|FullyQualifiedName~PermissionSeedTests|FullyQualifiedName~.PermissionSeedInterlockTests.|FullyQualifiedName~.EstimateDraftPermissionRoutesTests.
+```
+
+| TRX 相对路径 | 通过 / 失败 / 跳过 | SHA-256 |
+| --- | --- | --- |
+| `api-red/results/p001.trx` | 0 / 1 / 0 | `f7c6629086e06a29a93a3b7229ee021fefc741283186bf27eb8243b4431c923b` |
+| `generate/results/p001.trx` | 1 / 0 / 0 | `650de2a2c2db28ce7f02b29ef8a03858e57ff260ca6afab645a423a38ef338ad` |
+| `catalog/results/p001.trx` | 2 / 0 / 0 | `87161f2d66eda15c43aab03af78f5c2f647ee56691215ad2955278c52c6932a9` |
+| `live1/results/p001.trx` | 1 / 0 / 0 | `4be30dc242904341d196f79f2063c3edb7e82de32c70c26b2632e8e9b79450b5` |
+| `api-green/results/p001.trx` | 1 / 0 / 0 | `cc00358ae8d9ac183e7bc2901ce3ab0b2eb0e2bd1cca5d8384eccf1eea718c34` |
+| `union/results/p001.trx` | 151 / 0 / 0 | `f12d0f39db81058077dffbdd99234b1d674e8804be95bdd1ed8c649dc5ffeb92` |
+| `union/results/p002.trx` | 5 / 0 / 0 | `d8af4c94bb1fd659eb2b1948b44080efa3879079b8eb807a982efc6f77911b4b` |
+| `union/results/p003.trx` | 4 / 0 / 0 | `7bbd511c51f2adf4ad7425c2befa596c1ca07365cb13371eb7ed433c47f216d2` |
+| `union/results/p004.trx` | 45 / 0 / 0 | `a38074c83fa897be417ded4da79ea556849fd87e945b12d18e9a03fa118bc495` |

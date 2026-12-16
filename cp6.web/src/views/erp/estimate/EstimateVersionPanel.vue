@@ -4,7 +4,11 @@
     <p>{{ t('封存仅记录测算依据。报价、工程和生产仍需分别批准。') }}</p>
     <div v-if="intent && phase === 'REJECTED'">
       {{ t('原命令键已用于其他请求，本次操作已拒绝。') }}
-      <button v-if="canEdit" data-test="restart" @click="revise">{{ t('使用新键重新发起请求') }}</button>
+      <template v-if="archiveSource">
+        {{ t('拒绝结果尚未保存，请重试归档。') }}
+        <button data-test="archive" @click="retryArchive">{{ t('重试归档') }}</button>
+      </template>
+      <button v-else-if="canEdit" data-test="restart" @click="revise">{{ t('使用新键重新发起请求') }}</button>
     </div>
     <div v-else-if="intent">
       {{ phase === 'ROLLED_BACK' ? t('已确认回滚') : phase === 'RETRYABLE' ? t('暂时无法写入，可按原命令重试') : t('有待确认的版本命令') }}
@@ -55,7 +59,8 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { calculationUuid, normalizeEstimateTag, type CalculationHead, type CalculationRun } from './estimateCalculationRecovery'
 import {
-  attemptPhase, confirmsNoEffect, matchesPreview, matchesVersionReceipt, pendingWrite, sendVersionWrite,
+  archiveRejection, attemptPhase, discardVersionSlot, exchangeVersion, matchesPreview, matchesVersionReceipt, needsArchive,
+  pendingWrite, sendVersionWrite, verifyVersionQuery,
   summaries, versionBodyDigest, versionIntent, versionRefusal, type VersionIntent, type Summary, type Preview,
   type VersionResponse, type VersionAttempt,
 } from './estimateVersionRecovery'
@@ -65,6 +70,7 @@ const { t } = useI18n()
 const purpose = ref(''), reason = ref(''), ack = ref(false), busy = ref(false), message = ref('')
 const preview = ref<Preview>(), selected = ref<Summary>(), items = ref<Summary[]>([])
 const intent = shallowRef<VersionIntent>()
+const archiveSource = shallowRef<VersionIntent>()
 const phase = computed(() => intent.value && attemptPhase(intent.value))
 const canRetry = computed(() => phase.value === 'ROLLED_BACK' || phase.value === 'RETRYABLE')
 let stamp = '', slot = '', path = '', seq = 0
@@ -86,10 +92,11 @@ function reset() {
   items.value = []
   purpose.value = ''
   intent.value = undefined
+  archiveSource.value = undefined
   const id = calculationUuid(props.head.estimateId)
   try {
     if (stamp && stamp !== identityStamp() && slot && JSON.parse(sessionStorage.getItem(slot) || 'null')?.identityStamp === stamp)
-      sessionStorage.removeItem(slot)
+      discardVersionSlot(slot)
     stamp = identityStamp()
     slot = id ? 'cp6.estimate.version:' + id : ''
     path = '/main/v2/estimates/' + id
@@ -98,11 +105,12 @@ function reset() {
     if (!saved) return
     const value: unknown = JSON.parse(saved)
     if (versionIntent(value,id,stamp)) {
+      if (needsArchive(slot,value)) { showRejection(value,true); return }
       intent.value = value
       const job = pendingWrite(value)
       if (job) void observe(value,job,true)
     } else if (value && typeof value === 'object' && 'identityStamp' in value && value.identityStamp !== stamp) {
-      sessionStorage.removeItem(slot)
+      discardVersionSlot(slot)
     } else message.value = t('版本恢复记录不完整，已暂停提交')
   } catch { message.value = t('无法读取版本恢复记录') }
 }
@@ -111,15 +119,27 @@ function active(i: VersionIntent) {
   return intent.value === i && authenticationCanRead() && stamp === identityStamp() &&
     versionIntent(i,props.head.estimateId,stamp)
 }
-function exchange(target: string, previous: VersionIntent | undefined, next?: VersionIntent) {
-  if (sessionStorage.getItem(target) !== (previous ? JSON.stringify(previous) : null)) return false
-  if (next) sessionStorage.setItem(target,JSON.stringify(next))
-  else sessionStorage.removeItem(target)
-  return true
+function showRejection(i: VersionIntent, pending: boolean) {
+  resetDraft()
+  archiveSource.value = pending ? i : undefined
+  intent.value = { ...i, phase: 'REJECTED' } as VersionAttempt
+}
+function rejectCommand(i: VersionIntent, target: string) {
+  const result = archiveRejection(target,i)
+  if (!active(i)) return
+  if (result === 'STALE') reset()
+  else showRejection(i,result === 'PENDING')
+}
+function retryArchive() {
+  const source = archiveSource.value
+  if (!source || !intent.value || !active(intent.value)) return
+  const result = archiveRejection(slot,source,true)
+  if (result === 'STALE') reset()
+  else if (result === 'SAVED') archiveSource.value = undefined
 }
 function replace(previous: VersionIntent | undefined, next?: VersionIntent) {
   try {
-    if (!exchange(slot,previous,next)) {
+    if (!exchangeVersion(slot,previous,next)) {
       reset()
       return false
     }
@@ -129,7 +149,7 @@ function replace(previous: VersionIntent | undefined, next?: VersionIntent) {
 }
 function revise() {
   const i = intent.value
-  if (!i || !props.canEdit || busy.value || !active(i) || !['ROLLED_BACK','REJECTED'].includes(attemptPhase(i))) return
+  if (!i || archiveSource.value || !props.canEdit || busy.value || !active(i) || !['ROLLED_BACK','REJECTED'].includes(attemptPhase(i))) return
   if (replace(i)) resetDraft()
 }
 async function execute(job: () => Promise<VersionResponse>, apply: (result: unknown) => void) {
@@ -222,10 +242,15 @@ async function observe(i: VersionIntent, job: Promise<VersionResponse>, reopened
     const response = isAxiosError(e) ? e.response : undefined
     const code = response?.data?.message
     const refusal = versionRefusal(response?.status,code)
+    if (refusal === 'REJECTED') {
+      if (active(i) || (!reopened && authenticationCanRead() && identityStamp() === i.identityStamp))
+        rejectCommand(i,target)
+      return
+    }
     if (!active(i)) {
       // 卸载到重挂之间收到明确拒绝时，只允许原请求更新仍未被替换的同身份记录。
       if (!reopened && refusal !== 'UNKNOWN' && authenticationCanRead() && identityStamp() === i.identityStamp) {
-        try { exchange(target,i,refusal === 'INVALID' ? undefined : { ...i, phase: refusal } as VersionAttempt) }
+        try { exchangeVersion(target,i,refusal === 'INVALID' ? undefined : { ...i, phase: refusal } as VersionAttempt) }
         catch { /* 存储不可用时保留原 UNKNOWN，重挂后仍需查证。 */ }
       }
       return
@@ -248,12 +273,22 @@ async function observe(i: VersionIntent, job: Promise<VersionResponse>, reopened
 function recover() {
   const i = intent.value
   if (!i || !active(i) || phase.value !== 'UNKNOWN') return
-  void execute(() => http.get('/main/v2/estimates/commands/' + i.commandKey), data => {
+  // 以查询发起时为准。若与原写并发，连已提交的同键回执也不替代这次写的结论。
+  const waiting = pendingWrite(i)
+  let verdict: Awaited<ReturnType<typeof verifyVersionQuery>> = 'UNKNOWN'
+  void execute(async () => {
+    const response = await http.get<unknown,VersionResponse>('/main/v2/estimates/commands/' + i.commandKey)
+    if (!waiting && response?.code === 0) verdict = await verifyVersionQuery(response,i)
+    return response
+  }, data => {
     if (!active(i)) return
-    if (!pendingWrite(i) && confirmsNoEffect(data,i)) {
+    if (waiting) { message.value = t('查询时原命令仍在途，请等待写入结果或稍后再查'); return }
+    if (verdict === 'REJECTED') { rejectCommand(i,slot); return }
+    if (verdict === 'ROLLED_BACK') {
       replace(i,{ ...i, phase: 'ROLLED_BACK' } as VersionAttempt)
       return
     }
+    if (verdict !== 'MATCH') { message.value = t('原命令指纹未能核实，请稍后查询'); return }
     accept(i,data)
   })
 }

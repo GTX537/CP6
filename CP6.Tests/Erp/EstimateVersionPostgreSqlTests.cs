@@ -3,6 +3,7 @@ using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.ErpIntegration;
 using CP6.Tests.Platform;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -52,6 +53,65 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await owner.BindDraftSourceAsync(id, Guid.NewGuid(), (await Draft()).ETag,
                 new(lookup.Context, lookup.Candidate.CandidateId, null));
             return (await Draft()).Bindings.Single(x => x.Kind == kind).Reference;
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task EstimateVersion_WP0409_http_recovery_proves_full_seal_and_withdraw_intents()
+    {
+        await using var h = await Seed();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddScoped(_ => server.Context(new TenantContext { CurrentTenantId = h.Tenant }));
+        services.AddDataProtection().PersistKeysToDbContext<CP6Context>().SetApplicationName("CP6");
+        await using var provider = services.BuildServiceProvider();
+        var f = await PrepareEstimateSheetPrices(h, provider.GetRequiredService<IDataProtectionProvider>(), materialCount: 1);
+        var (draft, run) = await SealSource(f);
+        var id = draft.EstimateId;
+        var seal = (await PrepareSeal(f.Estimate, draft, run, "核对回执")) with { Reason = "理由甲 \"一\"\\二" };
+        var key = Guid.NewGuid();
+        var first = (await f.Estimate.SealAsync(id, key, draft.ETag, seal)).Receipt;
+        var other = seal with { Reason = "理由乙" };
+        Assert.Equal("KEY_REUSED_WITH_DIFFERENT_INTENT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            f.Estimate.SealAsync(id, key, draft.ETag, other))).Message);
+        var withdraw = new EstimateWithdrawV2(first.Version, 1, "WITHDRAW", "撤回甲");
+        var withdrawKey = Guid.NewGuid();
+        var tag = first.Control.ETag;
+        var second = (await f.Estimate.WithdrawAsync(id, 1, withdrawKey, tag, withdraw)).Receipt;
+        var changed = withdraw with { Reason = "撤回乙" };
+        Assert.Equal("KEY_REUSED_WITH_DIFFERENT_INTENT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            f.Estimate.WithdrawAsync(id, 1, withdrawKey, tag, changed))).Message);
+
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
+            new Dictionary<string, string> { ["ASPNETCORE_URLS"] = OwnedHttpPort.Url(55475) });
+        var auth = await Login(host, h);
+        var sealProof = await Proof(first);
+        var withdrawProof = await Proof(second);
+        Assert.Equal(Expected(key, "SEAL", null, draft.ETag, seal), sealProof);
+        Assert.NotEqual(Expected(key, "SEAL", null, draft.ETag, other), sealProof);
+        Assert.NotEqual(Expected(key, "SEAL", null, tag, seal), sealProof);
+        Assert.NotEqual(Expected(key, "SEAL", null, draft.ETag, seal with { AcknowledgedAssumptions = [] }), sealProof);
+        Assert.Equal(Expected(withdrawKey, "WITHDRAW", 1, tag, withdraw), withdrawProof);
+        Assert.NotEqual(Expected(withdrawKey, "WITHDRAW", 1, tag, changed), withdrawProof);
+        Assert.NotEqual(Expected(withdrawKey, "WITHDRAW", 2, tag, withdraw), withdrawProof);
+        Assert.NotEqual(Expected(withdrawKey, "SEAL", 1, tag, withdraw), withdrawProof);
+        Assert.NotEqual(Expected(key, "WITHDRAW", 1, tag, withdraw), withdrawProof);
+
+        string Expected<T>(Guid commandKey, string operation, long? number, string etag, T body) =>
+            CommercialCanonicalV1.Digest("EST-VERSION-RECOVERY-2", new { commandKey, operation, id, number, etag,
+                hash = CommercialCanonicalV1.Digest("EST-VERSION-COMMAND-2", body) });
+
+        async Task<string> Proof(EstimateVersionReceiptV2 receipt)
+        {
+            using var request = OperationsRequest(auth, HttpMethod.Get,
+                $"/api/main/v2/estimates/commands/{receipt.CommandKey.ToString("D").ToUpperInvariant()}");
+            using var response = await host.Send(request);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync());
+            var envelope = doc.RootElement;
+            Assert.Equal(receipt.ReceiptHash, envelope.GetProperty("data").GetProperty("receiptHash").GetString());
+            Assert.True(envelope.TryGetProperty("versionIntentDigest", out var proof), "A19 缺少完整请求指纹");
+            return Assert.IsType<string>(proof.GetString());
         }
     }
 

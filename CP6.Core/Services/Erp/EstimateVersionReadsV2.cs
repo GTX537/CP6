@@ -14,12 +14,40 @@ public sealed partial class EstimateSheetPriceOwnerV2
     private sealed record VersionEffect(EstimateVersionOriginalV2 Data, EstimateControlV2 Control, string Outcome,
         EstimateSealPlanV2? Plan, string Reason);
 
+    private static byte[] VersionInput(string operation, Guid id, long? number, string? etag, string hash) =>
+        Encode(new { operation, id, number, etag, hash });
+
+    // A19 仅在原件和当前读门都已核实后调用。沿用写端原有字节格式，既有回执无需重写。
+    private static string VersionIntentDigest(Original original, EstimateVersionReceiptV2 receipt)
+    {
+        if (original.Input is null) throw EstimateVersionStoreV2.Corrupt();
+        var operation = receipt.Operation;
+        var id = receipt.EstimateId;
+        long? number = operation == "WITHDRAW" ? receipt.Version.VersionNo : null;
+        var etag = operation switch
+        {
+            "SEAL" => $"\"EST-DRAFT:{id:D}:{receipt.DraftRevision}\"",
+            "WITHDRAW" => Tag(receipt.Version, receipt.Control.ControlRevision - (receipt.Outcome == "APPLIED" ? 1 : 0)),
+            _ => throw EstimateVersionStoreV2.Corrupt()
+        };
+        try
+        {
+            using var doc = JsonDocument.Parse(original.Input);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("hash", out var value) ||
+                value.ValueKind != JsonValueKind.String || value.GetString() is not { } hash ||
+                !SheetPriceProfileCatalogV1.Digest(hash) || !Matches(original,VersionInput(operation,id,number,etag,hash)))
+                throw EstimateVersionStoreV2.Corrupt();
+            return CommercialCanonicalV1.Digest("EST-VERSION-RECOVERY-2", new { receipt.CommandKey, operation, id, number, etag, hash });
+        }
+        catch (JsonException error) { throw new OrderPriceCorrectionException("EST_VERSION_ORIGINAL_UNPROVEN",503,error); }
+    }
+
     private Task<EstimateVersionDecisionV2> VersionCommand<T>(Guid id,Guid key,string? etag,string operation,long? number,T request,
         Func<OperationsAccessV1,OperationsAccessV1,EstimateFullDraftV2,T,CancellationToken,Task<VersionEffect>> decide,CancellationToken ct)
     {
         if (key == Guid.Empty) throw Failure("EST_DRAFT_COMMAND_KEY_REQUIRED",400);
         var intent = OperationsOwnerV1.Freeze(request);
-        var input = Encode(new { operation, id, number, etag, hash = CommercialCanonicalV1.Digest("EST-VERSION-COMMAND-2",intent) });
+        var input = VersionInput(operation,id,number,etag,CommercialCanonicalV1.Digest("EST-VERSION-COMMAND-2",intent));
         return Retry(() => DraftAccess<EstimateVersionDecisionV2>(true,async (access,read,token) =>
         {
             await prices.LockEstimateCommand(key,token);

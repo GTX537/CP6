@@ -21,7 +21,7 @@ export type VersionAttempt = VersionIntent & {
   phase: 'UNKNOWN' | 'ROLLED_BACK' | 'RETRYABLE' | 'REJECTED'
   bodyDigest: string; sentAt: number
 }
-export type VersionResponse = { code: number; data: unknown }
+export type VersionResponse = { code: number; data: unknown; versionIntentDigest?: unknown }
 
 // 只共享当前页实际发出的这一次请求。刷新丢失 Promise 时，持久化的 UNKNOWN 仍然只能查回。
 const pending = new Map<string, Promise<VersionResponse>>()
@@ -33,16 +33,78 @@ export function sendVersionWrite(i: VersionAttempt, send: () => Promise<VersionR
   return job
 }
 
-export async function versionBodyDigest(i: VersionIntent) {
-  const bytes = new TextEncoder().encode(JSON.stringify(i.body))
+async function sha256(text: string) {
+  const bytes = new TextEncoder().encode(text)
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return Array.from(hash, b => b.toString(16).padStart(2,'0')).join('')
 }
 
+export function versionBodyDigest(i: VersionIntent) {
+  return sha256(JSON.stringify(i.body))
+}
+
+// 对齐 CommercialCanonicalV1。版本 DTO 仅含字符串、安全整数、数组和对象，
+// UUID 按 Guid 值写出，属性按序号排序，确认数组保留原顺序。
+function canonicalDigest(domain: string, data: object) {
+  const json = JSON.stringify(data, (name, value: unknown) => {
+    if (name === 'estimateId' || name === 'bindingId' || name === 'planId') return calculationUuid(value)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key,(value as Row)[key]]))
+  })
+  return sha256(domain + '\n' + json)
+}
+
+export async function verifyVersionQuery(response: VersionResponse, i: VersionIntent) {
+  if ('bodyDigest' in i && i.bodyDigest !== await versionBodyDigest(i)) return 'UNKNOWN'
+  const r = response.data
+  if (confirmsNoEffect(r,i)) return 'ROLLED_BACK'
+  if (!fields(response,'versionIntentDigest') || !digest(response.versionIntentDigest) ||
+      !fields(r,'commandKey','operation','estimateId','receiptHash') || !sameId(r.commandKey,i.commandKey) ||
+      !calculationUuid(r.estimateId) || !digest(r.receiptHash) || (r.operation !== 'SEAL' && r.operation !== 'WITHDRAW')) return 'UNKNOWN'
+  const hash = await canonicalDigest('EST-VERSION-COMMAND-2',i.body)
+  const proof = await canonicalDigest('EST-VERSION-RECOVERY-2',{
+    commandKey: calculationUuid(i.commandKey), operation: i.operation, id: calculationUuid(i.estimateId),
+    number: i.operation === 'WITHDRAW' ? i.body.version.versionNo : null, etag: i.etag, hash,
+  })
+  return proof === response.versionIntentDigest ? 'MATCH' : 'REJECTED'
+}
+
+// 仅在归档失败时保留原槽快照。重挂或多个观察者共享同一次拒绝，其他命令不能继承它。
+const unarchived = new Map<string,string>()
+export function discardVersionSlot(slot: string) {
+  unarchived.delete(slot)
+  sessionStorage.removeItem(slot)
+}
+export function needsArchive(slot: string, i: VersionIntent) {
+  return unarchived.get(slot) === JSON.stringify(i)
+}
+export function exchangeVersion(slot: string, previous: VersionIntent | undefined, next?: VersionIntent) {
+  const saved = sessionStorage.getItem(slot)
+  if (saved !== (previous ? JSON.stringify(previous) : null)) return false
+  if (saved && unarchived.get(slot) === saved && attemptPhase(next) !== 'REJECTED') return false
+  if (next) {
+    sessionStorage.setItem(slot,JSON.stringify(next))
+    unarchived.delete(slot)
+  } else discardVersionSlot(slot)
+  return true
+}
+export function archiveRejection(slot: string, i: VersionIntent, retry = false) {
+  if (!retry && needsArchive(slot,i)) return 'PENDING'
+  try {
+    if (exchangeVersion(slot,i,{ ...i, phase: 'REJECTED' } as VersionAttempt)) return 'SAVED'
+    if (needsArchive(slot,i)) unarchived.delete(slot)
+    return 'STALE'
+  } catch {
+    unarchived.set(slot,JSON.stringify(i))
+    return 'PENDING'
+  }
+}
+
 // 旧记录无阶段标记，只能查询。缺时间或摘要的状态不能作为发起写入的依据。
 export function attemptPhase(i: unknown): VersionAttempt['phase'] {
+  if (fields(i,'phase') && i.phase === 'REJECTED') return 'REJECTED'
   if (fields(i,'phase','bodyDigest','sentAt') && digest(i.bodyDigest) && positive(i.sentAt) &&
-    (i.phase === 'ROLLED_BACK' || i.phase === 'RETRYABLE' || i.phase === 'REJECTED')) return i.phase
+    (i.phase === 'ROLLED_BACK' || i.phase === 'RETRYABLE')) return i.phase
   return 'UNKNOWN'
 }
 
