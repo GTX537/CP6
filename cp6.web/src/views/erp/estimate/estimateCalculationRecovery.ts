@@ -96,6 +96,14 @@ export function calculationUuid(value: unknown) {
     && value !== '00000000-0000-0000-0000-000000000000' ? value.toLowerCase() : undefined
 }
 
+// Main 默认把 ETag 写成 eTag。只适配同一字段的两种拼写，冲突时拒绝整个对象。
+export function normalizeEstimateTag(value: unknown): unknown {
+  if (!object(value) || !Object.hasOwn(value, 'eTag')) return value
+  if (!text(value.eTag) || (Object.hasOwn(value,'etag') && value.etag !== value.eTag)) return undefined
+  const { eTag, ...other } = value
+  return { ...other, etag: eTag }
+}
+
 function sha(value: unknown) {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 }

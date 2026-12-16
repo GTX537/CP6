@@ -37,7 +37,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
             }
 
             var (row, draft) = await ReadFull(access, read, estimateId, null, token);
-            if (await ReadDraftCommand(access, read, key, token) is not null || await Load(access, read, key, token) is not null)
+            if (await ReadDraftCommand(access, read, key, token) is not null || await Load(access, read, key, token) is not null ||
+                await ReadVersionCommand(access, read, key, token) is not null)
                 throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
             var write = await access.ActionAsync(Resource, "edit", token);
             if (!await write.CanAccessEstimateDraft(row.Creator, row.DepartmentId, token)) throw Missing();
@@ -104,6 +105,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
                 return (draft.Receipt, draft.Receipt.ETag);
             if (await ReadCalculationCommand(access, read, key, token) is { } calc)
                 return (calc.Receipt, calc.Receipt.ETag);
+            if (await ReadVersionCommand(access, read, key, token) is { } version)
+                return (version.Receipt, version.Receipt.Control.ETag);
             throw Missing();
         }, ct);
 
