@@ -24,14 +24,15 @@ using Microsoft.IdentityModel.Tokens;
 namespace CP6.Tests.Platform;
 
 [Collection("TenantManagementPostgres")]
-public sealed partial class AuthenticationStatePostgreSqlTests(TenantManagementPostgresFixture server)
+public sealed partial class AuthenticationStatePostgreSqlTests(TenantManagementPostgresFixture server,
+    AuthenticationApiClassFixture api) : IClassFixture<AuthenticationApiClassFixture>
 {
     [CurrentPermissionPostgresFact]
     public async Task Actual_Program_rejects_old_access_after_password_change()
     {
         var user = await Seed();
         await using var db = server.Context(new TenantContext { CurrentTenantId = user.TenantId });
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         var token = await host.LoginToken(user);
         using (var valid = await host.Profile(token)) Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
         await db.Sys_Users.Where(x => x.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Password, "changed"));
@@ -46,7 +47,7 @@ public sealed partial class AuthenticationStatePostgreSqlTests(TenantManagementP
         await using var db = server.Context(tenant);
         const string password = "Original1!Pwd";
         await db.Sys_Users.Where(x => x.Id == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Password, new BCryptPasswordHasher(4).Hash(password)));
-        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var host = await api.OpenClientAsync();
         var login = new { user.UserName, Password = password, TenantCode = "auth_" + user.TenantId.ToString("N") };
         using var web = await host.Send(new HttpRequestMessage(HttpMethod.Post, "api/auth/login") { Content = JsonContent.Create(login) });
         Assert.Equal(HttpStatusCode.OK, web.StatusCode);
@@ -95,7 +96,7 @@ public sealed partial class AuthenticationStatePostgreSqlTests(TenantManagementP
     public async Task Actual_Program_requires_original_proof_and_current_enabled_tenant_and_account()
     {
         var user = await Seed(); var tenant = new TenantContext { CurrentTenantId = user.TenantId };
-        await using var db = server.Context(tenant); await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
+        await using var db = server.Context(tenant); await using var host = await api.OpenClientAsync();
         using (var noProof = await host.Profile(host.Token(user, ""))) Assert.Equal(HttpStatusCode.Unauthorized, noProof.StatusCode);
         var token = await host.LoginToken(user);
         await db.Sys_Tenants.Where(x => x.Id == user.TenantId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Enable, false));
@@ -230,11 +231,11 @@ public sealed partial class AuthenticationStatePostgreSqlTests(TenantManagementP
     }
 }
 
-// Starts the actual Program, routes, authentication events and middleware against this run's owned PG database.
-// No existing appsettings/DEV process or port is used. The child process is always stopped on disposal.
-internal sealed class AuthenticationApiProcess(Process process, HttpClient client, string secret, Action saveLog) : IAsyncDisposable
+internal class AuthenticationApiClient(int processId, Func<HttpClient> createClient, string secret) : IAsyncDisposable
 {
-    internal int ProcessId => process.Id;
+    private readonly HttpClient client = createClient();
+    internal int ProcessId => processId;
+    internal AuthenticationApiClient NewClient() => new(processId, createClient, secret);
     internal Uri Origin => client.BaseAddress!;
     internal Task<HttpResponseMessage> Send(HttpRequestMessage request, CancellationToken ct = default) => client.SendAsync(request, ct);
     internal Task<HttpResponseMessage> SendHeaders(HttpRequestMessage request, CancellationToken ct = default) =>
@@ -265,6 +266,18 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client.SendAsync(request);
     }
+
+    public virtual ValueTask DisposeAsync()
+    {
+        client.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}
+
+// 独立启动真实 Program 的调用方仍拥有子进程。类夹具只借出客户端，不交出进程控制权。
+internal sealed class AuthenticationApiProcess(Process process, Func<HttpClient> createClient, string secret, Action saveLog)
+    : AuthenticationApiClient(process.Id, createClient, secret)
+{
     internal static async Task<AuthenticationApiProcess> Start(string connection, IReadOnlyDictionary<string,string>? environment = null,
         bool allowAutoRedirect = true, string? serverCertificateThumbprint = null, TimeSpan? requestTimeout = null)
     {
@@ -308,13 +321,17 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
             if (!child.Start()) throw new InvalidOperationException("Owned API failed to start.");
             child.BeginOutputReadLine(); child.BeginErrorReadLine();
             var url = await ready.Task.WaitAsync(TimeSpan.FromSeconds(40));
-            var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = allowAutoRedirect };
-            if (serverCertificateThumbprint is not null)
-                handler.ServerCertificateCustomValidationCallback = (request, certificate, _, _) =>
-                    request.RequestUri is { IsLoopback: true, Scheme: "https" } && certificate?.Thumbprint == serverCertificateThumbprint;
-            // 为并行测试中的首次登录冷启动留出预算，调用方仍可显式指定超时。
-            return new AuthenticationApiProcess(child, new HttpClient(handler)
-                { BaseAddress = new Uri(url), Timeout = requestTimeout ?? OwnedTestTimeout.Get(OwnedTestTimeout.HttpSeconds, 30) }, secret,
+            var origin = new Uri(url);
+            var timeout = requestTimeout ?? OwnedTestTimeout.Get(OwnedTestTimeout.HttpSeconds, 30);
+            HttpClient CreateClient()
+            {
+                var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = allowAutoRedirect };
+                if (serverCertificateThumbprint is not null)
+                    handler.ServerCertificateCustomValidationCallback = (request, certificate, _, _) =>
+                        request.RequestUri is { IsLoopback: true, Scheme: "https" } && certificate?.Thumbprint == serverCertificateThumbprint;
+                return new HttpClient(handler) { BaseAddress = origin, Timeout = timeout };
+            }
+            return new AuthenticationApiProcess(child, CreateClient, secret,
                 () => { lock(log) File.WriteAllText(Path.Combine(directory, "runtime.log"), log.ToString()); });
         }
         catch
@@ -357,9 +374,9 @@ internal sealed class AuthenticationApiProcess(Process process, HttpClient clien
         if (!process.HasExited) process.Kill(entireProcessTree: true);
         await process.WaitForExitAsync();
     }
-    public async ValueTask DisposeAsync()
+    public override async ValueTask DisposeAsync()
     {
-        client.Dispose(); await StopAsync(); process.Dispose();
+        await base.DisposeAsync(); await StopAsync(); process.Dispose();
         saveLog();
     }
 }

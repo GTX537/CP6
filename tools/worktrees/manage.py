@@ -20,6 +20,9 @@ import inventory
 import registry_config
 
 
+WEB_CACHE = 'cp6.web/node_modules/'
+
+
 class Refusal(RuntimeError):
     def __init__(self, code, message):
         self.code = code
@@ -33,6 +36,23 @@ def require(ok, code, message):
 
 def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def check_deferred(record, repository, task, owner, head, target):
+    require(isinstance(record, dict), 'DISPOSITION', '需要原机的单卡交接记录')
+    require(owner.strip() and record.get('owner') == owner, 'OWNER', '须由原任务负责人续接')
+    require(re.fullmatch('[0-9a-f]{40}', head) and record.get('finished_head') == head,
+            'HEAD_CHANGED', '请核对暂缓时保存的完整提交')
+    branch = 'codex/' + task.lower()
+    require(record.get('repository') == repository and record.get('task') == task
+            and record.get('branch') == branch and record.get('target') == target
+            and record.get('status') == record.get('outcome') == 'deferred'
+            and record.get('branch_disposition') == 'retained-remote' and record.get('seat_released') is True
+            and record.get('proof') == dict(method='saved-remote-branch', ref=branch, head=head)
+            and isinstance(record.get('base'), str) and re.fullmatch('[0-9a-f]{40}', record['base'])
+            and isinstance(record.get('dependencies'), list)
+            and all(isinstance(d, str) and d for d in record['dependencies']),
+            'DISPOSITION', '原任务、暂缓状态或远端保存证明不符')
 
 
 @contextlib.contextmanager
@@ -154,11 +174,25 @@ class Manager:
             require(len(matches) == 1 and matches[0]['repository'] == s['repository'], 'REPOSITORY', f'invalid seat: {s["id"]}')
         return rows
 
-    def clean(self, path):
-        ws = self.git.workspace(path)
-        require(not ws['dirty'] and not ws['local_files'], 'LOCAL_FILES',
-                f'preserve/resolve before switching: {ws["dirty"][:8]} {ws["local_files"][:8]}')
+    def build_scope(self, seat):
+        return dict(platform=self.platform, slot=seat['id'], repository=seat['repository'], path=seat['path'])
+
+    def clean(self, seat, *, reuse=False, finishing=False, replacing=False):
+        ws = self.git.workspace(seat['path'])
+        blocked = ws.get('build_outputs', [])
+        if seat['kind'] == 'development' and ws['repository'] == seat['repository']:
+            if finishing:
+                blocked = []
+            elif reuse:
+                saved = seat.get('retained_build', {})
+                if saved.get('scope') == self.build_scope(seat):
+                    blocked = [root for root in blocked if root not in saved['roots']]
+        files = ws['local_files'] + blocked
+        require(not ws['dirty'] and not files, 'LOCAL_FILES',
+                f'切换前请先保存或处理本地文件：{ws["dirty"][:8]} {files[:8]}')
         require(not ws['processes'], 'PROCESSES', f'stop only task-owned processes first: {ws["processes"]}')
+        if replacing:
+            require(not ws.get('retained_caches'), 'RETAINED_CACHE', '移除工作树前请先核对并保全本席依赖缓存')
         return ws
 
     def active_platform_message(self, slot):
@@ -173,9 +207,9 @@ class Manager:
         seat = state['slots'][slot]
         registered = self.registered_slots[slot]
         paths = {Path(registered[key]).resolve() for key in ('path', 'replacement_path') if key in registered}
-        require(seat['id'] == slot and Path(seat['path']).resolve() in paths
+        require(seat['id'] == slot and seat.get('kind') == registered['kind'] and Path(seat['path']).resolve() in paths
                 and Path(seat.get('replacement_path', seat['path'])).resolve() in paths,
-                'SLOT_STATE', f'{slot} 的本机状态与固定席位路径登记不一致')
+                'SLOT_STATE', f'{slot} 的本机状态与固定席位类型或路径不一致')
         return seat
 
     def _admit_task(self, key):
@@ -185,7 +219,32 @@ class Manager:
         seat = self.admission_seat(state, record['slot'])
         return state, record, seat
 
-    def start(self, repository, slot, task, owner, branch, target, baseline, dependencies, source=None):
+    def handoff_route(self, previous, destination):
+        hosts = self.active_platforms
+        require(all(isinstance(s, str) and s.startswith('DEV-') and s in hosts for s in (previous, destination))
+                and hosts[previous] != hosts[destination], 'DISPOSITION', '交接双方须为不同主机上的活动开发席位')
+        return dict(from_platform=hosts[previous], to_platform=hosts[destination], to_slot=destination)
+
+    def handoff(self, repository, task, owner, head, to_slot):
+        # 只在原机执行。锁内标记交接，防止导出后又在原机领取。
+        with exclusive(self.path.with_suffix('.lock')):
+            key = repository + ':' + task
+            state, record, seat = self._admit_task(key)
+            check_deferred(record, repository, task, owner, head, self.git.default_target(repository))
+            require(seat['kind'] == 'development' and seat['task'] != key, 'SLOT', '原开发席位尚未释放此任务')
+            route = self.handoff_route(record['slot'], to_slot)
+            if 'handed_off' in record:
+                require(record['handed_off'] == route, 'HANDED_OFF', '已交接到其他席位，请两端总控核对')
+            else:
+                record.update(handed_off=route, next_action=f'由 {route["to_platform"]} 的 {to_slot} 从原分支续接',
+                              updated_at=now())
+                self.write(state)
+            return {field: record[field] for field in (
+                'task', 'repository', 'owner', 'branch', 'slot', 'target', 'base', 'dependencies',
+                'status', 'outcome', 'branch_disposition', 'seat_released', 'finished_head', 'proof', 'handed_off')}
+
+    def start(self, repository, slot, task, owner, branch, target, baseline, dependencies, source=None,
+              *, continuation=None):
         require(bool(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{1,79}', task)), 'TASK', 'use a stable task ID')
         branch = branch or 'codex/' + task.lower()
         require(branch == 'codex/' + task.lower(), 'TASK_BRANCH', 'one canonical branch per task/repository')
@@ -198,19 +257,33 @@ class Manager:
             require(not source or verification, 'SOURCE', 'source is only for detached integration verification')
             require(seat['repository'] == repository, 'REPOSITORY', 'replace the free seat before cross-repository work')
             require(not seat['task'], 'OCCUPIED', str(seat['task']))
+            require(not seat.get('replacement'), 'INTERRUPTED_BIND', '请先核对未完成的换仓')
             require(key not in state['tasks'], 'EXISTING_TASK', 'use resume; do not create another task branch')
-            ws = self.clean(seat['path'])
+            if continuation is not None:
+                head, ticket = continuation
+                check_deferred(ticket, repository, task, owner, head, target)
+                previous = ticket.get('slot')
+                require(not verification and not dependencies
+                        and ticket.get('handed_off') == self.handoff_route(previous, slot),
+                        'DISPOSITION', '须按原交接方向、开发席位和依赖续接')
+                dependencies = ticket['dependencies']
+            ws = self.clean(seat, reuse=continuation is None)
             require(ws['repository'] == repository, 'REPOSITORY', seat['path'])
             base = self.git.target(repository, target)
             require(baseline is None or baseline == base, 'BASELINE', f'actual target is {base}')
             require(self.git.saved(repository, ws['head']), 'UNSAVED_HEAD', ws['head'])
             local, remote = self.git.tips(repository)
-            duplicates = [b for b in set(local) | set(remote) if b == branch or b.startswith(branch + '-') or b.startswith(branch + '/')]
-            if not verification:
-                require(not duplicates and not self.git.prs(repository, branch), 'DUPLICATE_BRANCH', str(duplicates))
+            duplicates = {b for b in set(local) | set(remote) if b == branch or b.startswith((branch + '-', branch + '/'))}
+            if continuation is not None:
+                require(remote.get(branch) == head, 'REMOTE_CHANGED', '远端分支与暂缓提交不一致')
+                require(branch not in local and duplicates == {branch}, 'DUPLICATE_BRANCH', str(sorted(duplicates)))
+                require(self.git.prs(repository, branch, state='open') == [], 'OPEN_PR', '请先处置开放的 PR')
+                self.git.fetch_deferred(repository, branch, head)
+            elif not verification:
+                require(not duplicates and not self.git.prs(repository, branch), 'DUPLICATE_BRANCH', str(sorted(duplicates)))
             source = source or base
             require(bool(re.fullmatch('[0-9a-f]{40}', source)) and (source == base or self.git.saved(repository, source)), 'UNSAVED_HEAD', source)
-            current = self.clean(seat['path'])
+            current = self.clean(seat, reuse=continuation is None)
             require(current['head'] == ws['head'] and current['branch'] == ws['branch'],
                     'HEAD_CHANGED', 'workspace changed during admission; inspect it before retrying')
             record = dict(task=task, repository=repository, owner=owner, branch=branch, workspace=seat['path'],
@@ -218,10 +291,14 @@ class Manager:
                           close_conditions='validation + review + saved disposition + processes stopped + branch/PR disposal + release',
                           created_at=now(), updated_at=now())
             if verification: record.update(branch=None, mode='verification', source=source)
+            if continuation is not None:
+                record.update(status='resuming', base=ticket['base'], continued_from=dict(
+                    platform=self.active_platforms[previous], slot=previous, finished_head=head, target_head=base))
+            seat.pop('retained_build', None)
             state['tasks'][key] = record; seat['task'] = key; self.write(state)
             # A crash here keeps the starting lease. Never automatically expire or steal it.
             if verification: self.git.detach(seat['path'], source)
-            else: self.git.checkout(seat['path'], branch, base)
+            else: self.git.checkout(seat['path'], branch, head if continuation is not None else base)
             record['status'] = 'active'; self.write(state)
             return record
 
@@ -260,9 +337,10 @@ class Manager:
             state, record, seat = self._admit_task(key)
             self.layout(state)
             require(record['owner'] == owner, 'OWNER', 'coordinate an explicit handoff; no automatic takeover')
+            require('handed_off' not in record, 'HANDED_OFF', '原任务已交接，请按登记的接收席位续接')
             require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
             if record.get('mode') == 'verification':
-                ws = self.git.workspace(seat['path'])
+                ws = self.clean(seat)
                 require(seat['task'] == key and not ws['branch'] and ws['head'] == head == record['source'],
                         'HEAD_CHANGED', 'inspect interrupted verification before resuming')
                 record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
@@ -271,12 +349,16 @@ class Manager:
             require(local.get(record['branch'], remote.get(record['branch'])) == head, 'HEAD_CHANGED', 'review actual saved branch')
             if seat['task'] is None:
                 require(record['status'] == 'deferred', 'CLOSED', 'completed/cancelled tasks cannot silently restart')
-                ws = self.clean(seat['path'])
+                ws = self.clean(seat, reuse=True)
                 require(self.git.saved(repository, ws['head']), 'UNSAVED_HEAD', ws['head'])
+                seat.pop('retained_build', None)
                 seat['task'] = key; record['status'] = 'resuming'; self.write(state)
                 self.git.resume_branch(seat['path'], record['branch'], head)
             else:
                 ws = self.git.workspace(seat['path'])
+                # 继续本席未完成的开发时允许保留改动，依赖目录里的私有文件仍须先处置。
+                private = [name for name in ws['local_files'] if in_web_cache(name, self.platform)]
+                require(not private, 'LOCAL_FILES', f'请先处理依赖缓存中的本地文件：{private[:8]}')
                 require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
             record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
             return record
@@ -290,8 +372,8 @@ class Manager:
             state, r, seat = self._admit_task(key)
             self.layout(state)
             require(r['owner'] == owner and seat['task'] == key, 'OWNER', 'not the current task lease')
-            ws = self.clean(seat['path'])
             verification = r.get('mode') == 'verification'
+            ws = self.clean(seat, finishing=not verification)
             require((ws['branch'] == (r['branch'] or '') and ws['head'] == head) or
                     (r['status'] == 'closing' and not ws['branch'] and r.get('finished_head') == head),
                     'HEAD_CHANGED', 'finish must name the exact reviewed task head')
@@ -319,11 +401,13 @@ class Manager:
                      report=report, pr=pr, proof=proof, reason=reason, next_action=next_action, updated_at=now())
             self.write(state)
             self.git.detach(seat['path'], target)
-            self.clean(seat['path'])
+            detached = self.clean(seat, finishing=not verification)
             if outcome == 'merged':
                 self.git.delete_branch(r, head)
             r.update(status=outcome, branch_disposition='no-task-branch' if verification else ('deleted-local-and-remote' if outcome == 'merged' else 'retained-remote'),
                      workspace_status='fixed-seat-detached-for-reuse', seat_released=True, updated_at=now())
+            if detached.get('build_outputs'):
+                seat['retained_build'] = dict(scope=self.build_scope(seat), roots=detached['build_outputs'])
             seat['task'] = None; self.write(state)
             return r
 
@@ -337,14 +421,13 @@ class Manager:
             require(repository in self.git.roots, 'REPOSITORY', repository)
             if seat['repository'] == repository:
                 return seat
-            ws = self.clean(seat['path'])
-            require(not ws.get('retained_caches'), 'RETAINED_CACHE', 'inspect and preserve reusable caches before removing a seat')
+            ws = self.clean(seat, replacing=True)
             require(self.git.saved(seat['repository'], ws['head']), 'UNSAVED_HEAD', ws['head'])
             newpath = seat.get('replacement_path', seat['path'])
             require(inventory.norm(newpath) == inventory.norm(seat['path']) or not Path(newpath).exists(),
                     'PATH_EXISTS', newpath)
             base = self.git.target(repository, self.git.default_target(repository))
-            current = self.clean(seat['path'])
+            current = self.clean(seat, replacing=True)
             require(current['head'] == ws['head'] and current['branch'] == ws['branch'],
                     'HEAD_CHANGED', 'workspace changed during replacement checks')
             old = dict(seat)
@@ -352,9 +435,55 @@ class Manager:
             self.write(state)
             # Normal remove only. No force, recursive shell delete, copying or transient extra seat.
             self.git.replace(old, repository, newpath, base)
+            seat.pop('retained_build', None)
             seat.update(repository=repository, path=newpath, owner=owner, task=None)
             seat.pop('replacement'); self.write(state)
             return seat
+
+
+def in_web_cache(name, platform):
+    if platform == 'windows':
+        name = inventory.windows_path_key(name)
+    return name.startswith(WEB_CACHE)
+
+
+def ignored_files(path, platform=None):
+    # bin/ 常被 Git 折叠成一项。逐文件核对，不能让 Release 掩盖 Debug 或本地配置。
+    ignored = inventory.git(path, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z')
+    if not ignored:
+        return [], [], []
+    projects = inventory.git(path, 'ls-files', '-z', '--', '*.csproj', '*.fsproj', '*.vbproj')
+    roots = []
+    for project in projects.split('\0'):
+        if project:
+            parent, slash, _ = project.rpartition('/')
+            parent += slash
+            roots.extend((parent + 'bin/Release/', parent + 'obj/'))
+    # 按路径分量拦截 .env 前缀、本地和生产配置及其备份，避免误拦 dotenv 等正常依赖。
+    private = re.compile(r'(?:^|/)(?:\.env[^/]*|[^/]*\.user(?:[.~_-][^/]*)?|'
+                         r'appsettings\.(?:(?:[^/]*\.)?local|production)\.json[^/]*|'
+                         r'[^/]*\.(?:trx|log)|pgdata|PG_VERSION)(?:/|$)', re.I)
+    files, caches, outputs = [], set(), set()
+    for name in ignored.split('\0'):
+        if not name:
+            continue
+        parts = inventory.windows_path_key(name, preserve_case=True) if platform == 'windows' else name
+        if parts.endswith('/') or private.search(parts):
+            files.append(name)
+        elif in_web_cache(name, platform):
+            # 全大写的末级目录沿用基线拒绝，恢复时也按缓存归属检查。
+            if parts.split('/', 2)[1] == 'NODE_MODULES':
+                files.append(name)
+            else:
+                caches.add(WEB_CACHE)
+        else:
+            # 编译目录只用 Git 原始路径精确匹配。
+            root = next((root for root in roots if name.startswith(root)), None)
+            if root:
+                outputs.add(root)
+            else:
+                files.append(name)
+    return files, sorted(caches), sorted(outputs)
 
 
 class GitBackend:
@@ -384,15 +513,12 @@ class GitBackend:
     def workspace(self, path):
         require(not Path(path).is_symlink() and not getattr(Path(path), 'is_junction', lambda: False)(), 'LINK', path)
         origin = inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin'))
-        ignored = inventory.git(path, 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z').split('\0')
-        # Only dependency caches are retained by default. Unknown ignored config/output blocks reuse.
-        caches = [x for x in ignored if x and x.rstrip('/').split('/')[-1] == 'node_modules']
-        ignored = [x for x in ignored if x and x not in caches]
+        ignored, caches, outputs = ignored_files(path, self.policy['current_platform'])
         process = self.workspace_processes(path)
         return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
                     branch=inventory.git(path, 'branch', '--show-current'),
                     dirty=[x for x in inventory.git(path, 'status', '--porcelain=v1', '-z', '--untracked-files=all').split('\0') if x],
-                    local_files=ignored, retained_caches=caches, processes=process)
+                    local_files=ignored, retained_caches=caches, build_outputs=outputs, processes=process)
 
     def workspace_processes(self, path):
         if sys.platform == 'linux':
@@ -439,8 +565,13 @@ class GitBackend:
         require(r.returncode == 0, 'GITHUB', r.stderr[:400])
         return json.loads(r.stdout or 'null')
 
-    def prs(self, repo, branch):
-        return self.gh(repo, 'pr', 'list', '--head', branch, '--state', 'all', '--limit', '100', '--json', 'number,state,headRefName,headRefOid,baseRefName,url')
+    def prs(self, repo, branch, *, state='all'):
+        return self.gh(repo, 'pr', 'list', '--head', branch, '--state', state, '--limit', '100', '--json', 'number,state,headRefName,headRefOid,baseRefName,url')
+
+    def fetch_deferred(self, repo, branch, head):
+        root = self.roots[repo]
+        inventory.git(root, 'fetch', '--no-tags', 'origin', 'refs/heads/' + branch)
+        require(inventory.git(root, 'rev-parse', 'FETCH_HEAD') == head, 'REMOTE_CHANGED', '交接期间远端分支已变化')
 
     def checkout(self, path, branch, base):
         inventory.git(path, 'switch', '--no-track', '-c', branch, base)
@@ -565,11 +696,15 @@ def main():
     record = sub.add_parser('record-pr')
     for flag in ('repository','task','owner'): record.add_argument('--'+flag, required=True)
     record.add_argument('--pr', type=int, required=True)
-    for name in ('start','resume','finish'):
+    for name in ('start','resume','finish','handoff'):
         s = sub.add_parser(name)
         for flag in ('repository','task','owner'): s.add_argument('--'+flag, required=True)
         if name == 'start':
             s.add_argument('--slot', required=True); s.add_argument('--branch'); s.add_argument('--target'); s.add_argument('--baseline'); s.add_argument('--depends-on', action='append', default=[]); s.add_argument('--source')
+            s.add_argument('--continue-from', metavar='SHA', help='核对暂缓提交，从标准输入读取原机 handoff 输出')
+        elif name == 'handoff':
+            s.add_argument('--head', required=True)
+            s.add_argument('--to-slot', required=True)
         else:
             s.add_argument('--head', required=True); s.add_argument('--reason', default='')
         if name == 'finish':
@@ -592,13 +727,17 @@ def main():
         if a.capacity: result['capacity'] = capacity(policy, result)
         if a.output: Path(a.output).write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     elif a.command == 'start':
-        result = mgr.start(a.repository, a.slot, a.task, a.owner, a.branch, a.target or git.default_target(a.repository), a.baseline, a.depends_on, a.source)
+        continuation = (a.continue_from, json.load(sys.stdin.buffer)) if a.continue_from is not None else None
+        result = mgr.start(a.repository, a.slot, a.task, a.owner, a.branch, a.target or git.default_target(a.repository),
+                           a.baseline, a.depends_on, a.source, continuation=continuation)
+    elif a.command == 'handoff':
+        result = mgr.handoff(a.repository, a.task, a.owner, a.head, a.to_slot)
     elif a.command == 'resume': result = mgr.resume(a.repository, a.task, a.owner, a.head, a.reason)
     elif a.command == 'bind': result = mgr.bind(a.slot, a.repository, a.owner)
     elif a.command == 'record-pr': result = mgr.record_pr(a.repository, a.task, a.owner, a.pr)
     else:
         result = mgr.finish(a.repository, a.task, a.owner, a.head, a.outcome, a.validation, a.review, a.report, a.pr, a.adopted_commit, a.reason, a.next_action, a.dependencies_reviewed)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    print(json.dumps(result, ensure_ascii=a.command == 'handoff', indent=2))
 
 
 if __name__ == '__main__':
