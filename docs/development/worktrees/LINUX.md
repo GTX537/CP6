@@ -23,6 +23,31 @@ Linux 登记中的 `@home/` 路径从运行用户家目录解析。四仓主目�
 
 Linux 宿主的系统服务例外仅适用于 systemd 分配的同一有效 UID 的 `/user.slice/user-<uid>.slice/user@<uid>.service/app.slice/ssh-agent.service`。该服务不可转储，读取 `cwd` 或 `exe` 可能被拒绝。仅当 cgroup 完全匹配、链接未缺失且可读链接未指向席位时，扫描器才按此例外跳过权限拒绝。进程名和命令行不能作为豁免依据，其他无法确认归属的进程仍报 `PROCESS_SCAN_PARTIAL`。
 
+## 开发席与复核席的构建目录
+
+查看 `status` 的 `workspace_checks`，先处理 `dirty` 和 `local_files`，再按[同席保留规则](POLICY.md#同席保留构建输出)区分两类目录。
+
+- `retained_caches` 只列仓库根下的 `cp6.web/node_modules/`。开发席与复核席均可在 `start`、`resume`、`finish` 时保留本席依赖缓存，无须补登记。接收跨机交接时也可保留接收席自己的缓存。按当前锁文件核实依赖，有变化就重新安装。缓存中的 `.env`、`*.log` 等私有文件仍报 `LOCAL_FILES`。跨仓 `bind` 发现依赖缓存会报 `RETAINED_CACHE`，先核实并保全缓存，避免移除工作树时丢失。
+- `build_outputs` 列出受跟踪项目的 `bin/Release/`、`obj/`。仅开发席成功 `finish` 后登记到 `retained_build`，供同主机、同仓、同席、同路径下一次领取复用。下一卡仍须按当前源码还原、编译并验证，不得拿旧目录执行 `--no-build`。时间戳或 SDK 可疑时，使用 `dotnet build -c Release --no-incremental` 强制重建受影响项目。复核席独立构建，复核、跨仓替换和换主机接收不得留下编译输出。未确认归属或仍需保留的文件先报告总控，不批量删除。
+
+## 跨主机续接暂缓任务
+
+下面以 Linux 开发席已按 `deferred` 释放的示例任务 BUG-999 交给 Windows DEV-4 为例。两端按[统一政策](POLICY.md#暂缓任务跨主机交接)先核对 `status`。将示例任务、仓库、Owner、席位和路径换成派工值，`head` 与 `$head` 均使用从原机回执独立核实的完整 `finished_head`。
+
+```bash
+# 原机总控在派工目录保存单卡交接单，命令成功后再通过已有可信通道交接
+~/CP6/tools/worktrees/manage.sh handoff --repository CP6 --task BUG-999 --owner COORD \
+  --head "$head" --to-slot DEV-4 > "$dispatch/handoff.json"
+```
+
+```powershell
+# 接收机总控在本机读取已核对的单卡交接单
+Get-Content -LiteralPath "$dispatch/handoff.json" -Raw -Encoding UTF8 |
+  & D:/CP6/tools/worktrees/manage.ps1 start --repository CP6 --slot DEV-4 --task BUG-999 --owner COORD --continue-from $head
+```
+
+反向交接时，Windows 端将 `handoff` 输出用 `Set-Content -Encoding UTF8` 写入派工目录，Linux 端用 `manage.sh start ... --continue-from "$head" < "$dispatch/handoff.json"`。交接不改变活动主机映射。若远端已变、出现开放 PR、交接方向有误或本机已有登记，停止领取并由两端总控核对，禁止覆盖原记录。已有 WP08-04b 和 WP08-04b-WIN 按原安排收尾。
+
 ## 过渡运行方式（例外，截止 2026-12-27）
 
 迁移期间采用方案 B。总控在 `cp6dev` 上经 `manage.sh` 登记已迁移席位，再从该席位的工作目录用 `systemd-run --user` 直接运行 `codex exec`。按用户 2026-12-14 决定（「b和本机一样，不受限」），`seat` 和需要运行测试的复核与本机 Windows 席位一致，使用 `--sandbox danger-full-access`；只做静态阅读的复核可用 `--sandbox read-only`。原定的 `workspace-write` 在 2026-12-14 DEV-2 冒烟实测中，PostgreSQL 的 Unix socket 绑定被拒，VSTest 的回环 TCP 通道未能建立，因此 B 过渡期不再使用。派工目录提供任务输入，并保存本次回执 `RECEIPT.md`。
