@@ -2,7 +2,7 @@
 
 以下为首次迁入服务器的历史顺序。按《DEVOPS-LINUX-03 搬迁检查单》第 2 节逐席切换，顺序为 DEV-2 → DEV-1 → INTEGRATION-1 → 总控。DEV-2 在 WP12-18 合并且 Windows 侧席位收尾后切换。DEV-1 须等用户决定 WP08-04 的处置方式，且总控确认 Windows 侧 DEV-1 已按政策收尾并释放后，才能切换：若决定合并，先核实远端已采用；若决定暂缓，先保存并回读精确的远端提交，处置好开放的 PR，再按暂缓流程释放席位。用户决定前，DEV-1 留在 Windows。两卡复核完成后迁 INTEGRATION-1。每个席位通过全部 S1–S7 冒烟检查后，才迁下一席。三席均通过冒烟且迁移准备卡第 6、7、8 项已有结论后，最后迁总控。
 
-按[两机决定](../decisions/DECISION-20261216-two-host.md)，四仓跨主机合计最多 4 个开发席位和 1 个集成席位。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 仅在 Windows 登记。DEV-2 迁回前仍由 Linux 派发，待单独的活动主机切换 PR 合入、两端同步并完成冒烟后再从 Windows 派卡。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。本机改为有条件退役，不延长下述 Linux 方案 B 例外。[统一工作区政策](POLICY.md)
+按[两机决定](../decisions/DECISION-20261216-two-host.md)，四仓跨主机合计最多 4 个开发席位和 2 个集成席位。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。服务器负责 DEV-1、DEV-3 和 INTEGRATION-1。DEV-4 和 INTEGRATION-2 仅在 Windows 登记。DEV-2 迁回前仍由 Linux 派发，待单独的活动主机切换 PR 合入、两端同步并完成冒烟后再从 Windows 派卡。主副总控按 `DUAL_LANE_SERIAL` 共同核对卡号、占用和互斥资源。本机改为有条件退役，不延长下述 Linux 方案 B 例外。[统一工作区政策](POLICY.md)
 
 ## 登记和端口
 

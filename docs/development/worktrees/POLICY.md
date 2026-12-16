@@ -4,7 +4,7 @@
 
 ## 配额和任务
 
-- 经 origin 核实的 GTX537/CP6、CP6.CRM、CP6.Platform、CP6.AI-Handoff 各保留一个主目录。四仓跨主机合计最多 4 个开发席位和 1 个集成席位，文档、总控和 Handoff 同样计入。本机上限 2 开发 + 1 复核，D6 复核席待 B、D 结论，暂不开设。固定席位有用途和 COORD 负责人，实时任务负责人由开工记录指定。
+- 经 origin 核实的 GTX537/CP6、CP6.CRM、CP6.Platform、CP6.AI-Handoff 各保留一个主目录。四仓跨主机合计最多 4 个开发席位和 2 个集成席位，文档、总控和 Handoff 同样计入。本机上限 2 开发 + 1 复核，复核席为 INTEGRATION-2。固定席位有用途和 COORD 负责人，实时任务负责人由开工记录指定。
 - `DUAL_LANE_SERIAL` 由 DEV-1、DEV-3、DEV-4 承担 Main，DEV-2 承担 CRM，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。主副总控在开工前对照两端占用、卡号与资源。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。
 - 先查看状态，优先复用，满额排队。新对话、重试、修复、评审或任务拆分均不构成新增 worktree、clone、源码副本的理由。只读审查用 `git show/diff`。跨仓替换使用 `bind`：旧席位安全释放并正常移除后才为对应仓库创建新席位，不能在错误仓库工作。
 - 超额必须先向用户说明必要性、预计占用、期限和回收条件并取得明确授权；本脚本默认不提供绕过开关。正常额度内分配/复用/收尾直接执行，无须重复询问。例外临时席位由总控登记授权并管理，结束后正常 `git worktree remove`，不得长期转为额外固定席位。
@@ -21,7 +21,7 @@
 
 ## Linux 迁移与运行边界
 
-Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。原 Windows INTEGRATION-1 目录登记为 `retained`，仅作 D6 候选，不派工、不计入配额。DEV-1 和 INTEGRATION-1 只在 Linux 登记。DEV-2 从 Linux 迁回 Windows 须按[登记说明](REGISTRY.md#活动主机与跨主机配额)单独切换。
+Windows DEV-4 复用原 Windows DEV-1 工作树，不新建。Windows INTEGRATION-2 复用原 Windows INTEGRATION-1 目录，计入集成配额。两机优先交叉复核，复核席不得复核本席刚交付的卡。DEV-1 和 INTEGRATION-1 只在 Linux 登记。DEV-2 从 Linux 迁回 Windows 须按[登记说明](REGISTRY.md#活动主机与跨主机配额)单独切换。
 
 本机有条件退役与 Linux 方案 B 的截止日分别管理。此前的独立授权范围是在 `cp6dev` 用一个复核席位做 3–5 次复核并与 Windows 对照。复核试点通过后，用户已另行授权按 [B 过渡运行方式](LINUX.md#过渡运行方式例外截止-2026-12-27)逐席迁移开发和集成席位，例外截止 2026-12-27。
 
