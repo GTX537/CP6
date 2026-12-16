@@ -107,7 +107,7 @@ pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP06-04-<步骤> pwsh -
 
 ## R1 跨窗口原生事实冲突（B01）
 
-复核探针 P1 对应 PS-R02-TC-016。初交从 `67469847` 开工，R1 在 `1eac7f6cf6ad85dbedccf45d3e6568ae0c219ab9` 上执行 `git fetch origin`，合入已核实的 `origin/main`（`ca054cca224d07c97408758a4d20a6a8ac92b6b0`）。无冲突的本地合并提交为 `1e36f029058f0e0039c6893fac66ed66342218b0`。原 136 项、两项修订及七条下游边沿用下表，保持真实来源未采用的边界。
+复核探针 P1 对应 PS-R02-TC-016。初交从 `67469847` 开工，R1 在 `1eac7f6cf6ad85dbedccf45d3e6568ae0c219ab9` 上执行 `git fetch origin`，合入已核实的 `origin/main`（`ca054cca224d07c97408758a4d20a6a8ac92b6b0`）。无冲突的本地合并提交为 `1e36f029058f0e0039c6893fac66ed66342218b0`。本轮验证对应代码提交 `564a6198ba101c2ecefda7b2ac214a26069b53de`。已核对原 136 项和七条下游边。两项修订仍为 NOT_RUN／FENCED，真实来源仍未采用。
 
 - `native_facts` 以 `(tenant_id, owner, object_id, line_id, version)` 为主键，首次成功登记后保留原生正文。规范摘要仅取 `SupplyFactV1`，保留业务字段，统一等值十进制写法与 UTC 时刻。查询窗口、页号、水位和接收时间不参与摘要。缺少有效版本的行只随原页保留，投影继续报版本缺口。
 - `pages` 仍按窗口留存完整输入。`page_facts` 记录原生键、观察摘要、来源页和冲突标志。按原生键排序批量插入，唯一约束裁决并发。后续语句在 READ COMMITTED 下读取胜出原件并记录差异。页内重复、同一事务已登记的原件无须再次争用。保存点回滚后可重新登记。所有写入随原有授权事务、回执和审计一次提交。
@@ -120,11 +120,11 @@ pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP06-04-<步骤> pwsh -
 
 | 探针短名 | 红态与复验 |
 | --- | --- |
-| `R1_P1_different_bodies`、`R1_conflict_invalidates` | 只将 Until 从第 10 天改为第 9 天，旧实现两视图分别给出 COMPLETE 80 和 100，旧页仍 CURRENT。修复后交换窗口顺序、两视图和第三窗口均为未知。历史页完整序列化结果仅 Current 改变，无关行仍 CURRENT。同一前沿换键被拒。 |
+| `R1_P1_different_bodies`、`R1_conflict_invalidates` | 只将 Until 从第 10 天改为第 9 天，旧实现在 MRP 和 ATP 均给出长窗 COMPLETE 80、短窗 COMPLETE 100，旧页仍 CURRENT。修复后交换窗口顺序、两视图和第三窗口均为未知。历史页完整序列化结果仅 Current 改变，无关行仍 CURRENT。同一前沿换键被拒。 |
 | `R1_equivalent_body`、`H5_later_page_first` | 不同十进制位数和时区的等值正文在旧同窗回放误判。现两窗、同窗补页均为 80。原同窗异体、断链和补链回归通过。 |
 | `R1_concurrent_windows`、`R1_contender_waits`、`R1_native_primary_key` | 旧实现未等待，未辨认冲突，缺少原件表。现两连接直接观察 `pg_blocking_pids`，80 先占时 100 只作为异体留证。并发服务入口仅有一份原件、两份观察摘要。五字段任一变化可独立登记，重复键报 23505。 |
 | `R1_H1_uncommitted`、`R1_H3_unique_root_once` | 旧实现未记录冲突，唯一键登记计数为 0。现覆盖保存点未释放、已释放外层未提交、回滚到保存点、外层回滚及晚提交。两种顺序下每根登记语句均一次，回滚后再登记累计两次。 |
-| `R1_same_native_tuple`、`R1_parent_requires`、`H2_http_hidden` | 跨租户同键 80 和 100 各自成立。父引用缺失、空或 null Owner、错 Owner、对象、行和版本均不成立。新增用例中的前两项红态即通过。H2 在合并树逐字节比较隐藏与缺失响应。 |
+| `R1_same_native_tuple`、`R1_parent_requires`、`H2_http_hidden` | 跨租户同键 80 和 100 各自成立。父引用缺失、空或 null Owner、错 Owner、对象、行和版本均不成立。跨租户和父引用两项在原候选已通过。H2 在合并树逐字节比较隐藏与缺失响应。 |
 
 每个重步骤使用 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP06-04-<步骤> pwsh -NoProfile -File <证据根>/work/timeout.ps1 <命令及参数>`，超时 1800 秒。复跑请使用独立证据目录。红态命令和用例预检见 `r1-red2*.command`。合并树每组实参见 `r1-merged-*.command.json`，分区、用例预检、计数和退出值见组目录下的 `partitions.json`、`logs/`、`summary.json` 及根目录的 `.end.json`。
 
