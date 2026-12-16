@@ -57,6 +57,7 @@ public partial class FlowEngine
 
     internal static void RequireLegacyRuntime(Wf_FlowInstance instance)
     {
+        ApprovalDispatcher.RequireLegacyWriter(instance.BizType);
         if (instance.Creator == ApprovalRuntimeV2)
             throw new ScopeAuthorizationExceptionV1("APP_DECISION_OWNER_REQUIRED", 409);
         if (instance.Creator == PersonalFormRuntimeV2)

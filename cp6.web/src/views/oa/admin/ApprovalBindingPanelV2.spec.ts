@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { approvalBindingApi as api, type BindingView } from '@/api/oa/approvalBinding'
 import { AUTH_EVENT, clearTabIdentity, newEpoch } from '@/auth/identity'
 import Panel from './ApprovalBindingPanelV2.vue'
-vi.mock('@/api/oa/approvalBinding', () => ({ approvalBindingApi: { capabilities: vi.fn(), options: vi.fn(), list: vi.fn(), history: vi.fn(), timeline: vi.fn(), execute: vi.fn(), original: vi.fn() } }))
+vi.mock('@/api/oa/approvalBinding', () => ({ approvalBindingApi: { capabilities: vi.fn(), options: vi.fn(), list: vi.fn(), history: vi.fn(), timeline: vi.fn(), execute: vi.fn(), original: vi.fn(), ownerRoute: vi.fn() } }))
 const row: BindingView = { bindingId: 'binding', revisionId: 'revision', revision: 1, state: 'ACTIVE', owner: 'Registered Owner', rowVersion: 'AAAAAAAAAAE=', createdBy: 'actor', createdAt: '2026-10-27T01:00:00.000Z', timelineRevisionId: 'timeline', effectiveInterval: null,
   scheduledIntervals: [{ from: '2026-12-01T00:00:00.000Z', to: null, revisionId: 'future-revision', state: 'ACTIVE' }], commandId: 'original', bizType: 'TOOL', subjectKind: 'DISPOSE', selectionMode: 'EXACT_PINNED', flowKey: 'approval', flowDefVersionId: 'version', effectiveFrom: '2026-10-27T01:00:00.000Z', effectiveTo: null, ruleMode: 'EXCLUSIVE_MATCH', rules: [], detailRoute: '/tools/{bizId}', remark: 'kept' }
 const wrappers: ReturnType<typeof mount>[] = [], state = (w: any): any => w.vm.$.setupState
@@ -16,6 +16,52 @@ beforeEach(() => {
   vi.mocked(api.list).mockResolvedValue({ items: [row], nextCursor: null }); vi.mocked(api.execute).mockRejectedValue({ response: { status: 504 } })
 })
 afterEach(() => { wrappers.forEach(w => w.unmount()); wrappers.length = 0 })
+const iteration = { ...row, bindingId: 'b3e01290-1fc2-4c23-b100-57c826d97588', revisionId: 'a6972f96-0f81-4371-a58f-1d4220905792',
+  timelineRevisionId: 'd672b667-b192-49d0-8828-fb8b35bdab8d', owner: 'Main.Plm.EngineeringIteration.v1', bizType: 'PLM_ITER_REVIEW', subjectKind: 'PLM_ITER_REVIEW' }
+const route = { bindingId: iteration.bindingId.toUpperCase(), revisionId: iteration.revisionId, timelineRevisionId: iteration.timelineRevisionId,
+  owner: iteration.owner, bizType: iteration.bizType, subjectKind: iteration.subjectKind, state: 'PAUSED', primaryWriter: 'NONE',
+  unverifiedLegacy: 2, pendingLegacy: 1, pinnedSubmissions: 4, pendingDecisions: 3, sequence: 5, etag: '"proof"',
+  pendingSubmissions: 2, pendingWithdrawals: 1, pendingReceipts: 4, batchId: iteration.revisionId, watermark: 'a'.repeat(64) }
+it('通过实际按钮显示原链与隔离水位；切换身份不能恢复旧诊断', async () => {
+  vi.mocked(api.list).mockResolvedValue({ items: [iteration], nextCursor: null })
+  vi.mocked(api.ownerRoute).mockResolvedValue(route)
+  const wrapper = setup(); await state(wrapper).load()
+  const button = wrapper.findAll('button').find(item => item.text() === '路由诊断')!
+  await button.trigger('click'); await flushPromises()
+  expect(wrapper.text()).toContain('已暂停'); expect(wrapper.text()).toContain('未核实旧实例：2')
+  expect(wrapper.text()).toContain('待确认回执：4')
+  expect(wrapper.text()).toContain(route.watermark)
+  let finish!: (value: typeof route) => void
+  vi.mocked(api.ownerRoute).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  await button.trigger('click'); window.dispatchEvent(new Event(AUTH_EVENT)); finish(route); await flushPromises()
+  expect(wrapper.text()).not.toContain('未核实旧实例'); expect(wrapper.text()).not.toContain(iteration.owner)
+})
+it.each(['成功', '失败'])('切换页签后丢弃迟到的诊断%s响应，不清空原绑定', async outcome => {
+  vi.mocked(api.list).mockResolvedValue({ items: [iteration], nextCursor: null })
+  let finish!: () => void
+  vi.mocked(api.ownerRoute).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => outcome === '成功' ? resolve(route) : reject({ response: { status: 404 } })
+  }))
+  const wrapper = setup(); await state(wrapper).load()
+  await wrapper.findAll('button').find(item => item.text() === '路由诊断')!.trigger('click')
+  await wrapper.setProps({ active: false }); await wrapper.setProps({ active: true })
+  finish(); await flushPromises()
+  expect(wrapper.text()).not.toContain('未核实旧实例')
+  expect(wrapper.text()).toContain(iteration.owner)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+it.each(['两侧同缺', '单侧缺', '错误主体', '非有限计数', '缺批次', '空水位'])('拒绝诊断错配：%s', async scenario => {
+  const target: any = { ...iteration }, response: any = { ...route }
+  if (scenario === '两侧同缺') delete target.revisionId
+  if (scenario.endsWith('缺')) delete response.revisionId
+  if (scenario === '错误主体') response.subjectKind = 'OTHER'
+  if (scenario === '非有限计数') response.pendingLegacy = Infinity
+  if (scenario === '缺批次') delete response.batchId
+  if (scenario === '空水位') response.watermark = ''
+  vi.mocked(api.ownerRoute).mockResolvedValue(response)
+  const wrapper = setup(); await state(wrapper).readRoute(target)
+  expect(wrapper.text()).not.toContain('未核实旧实例'); expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+})
 it('edits a registered binding with its own CAS and closed body, keeping Owner out of input', async () => {
   const w = setup(); await state(w).load(); state(w).edit(row); state(w).from = '2026-12-02T10:00:00'; await state(w).save()
   const intent = vi.mocked(api.execute).mock.calls[0]![0]

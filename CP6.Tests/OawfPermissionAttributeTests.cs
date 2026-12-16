@@ -117,7 +117,8 @@ public class OawfPermissionAttributeTests
     {
         // 历史分页与连接器恢复由各自 Owner 按请求复核准确范围和权限。
         var ownerRoutes = OwnerPermissionRoutes.CheckedMethods(OawfControllers,
-            [("POST", "/api/oa/query/history/search"), ("POST", "/api/oa/conn/v1/jobs/{id:guid}/recoveries")]);
+            [("POST", "/api/oa/query/history/search"), ("POST", "/api/oa/conn/v1/jobs/{id:guid}/recoveries"),
+             ("POST", "/api/oa/app/v2/bindings/{id:guid}/owner-route")]);
         var offenders = new List<string>();
         var boundaryHit = new HashSet<string>();
         var retiredHit = new HashSet<string>();

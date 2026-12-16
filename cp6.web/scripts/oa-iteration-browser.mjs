@@ -5,7 +5,9 @@ import { appendFileSync } from 'node:fs'
 import path from 'node:path'
 
 const output = process.env.CP6_OA_BROWSER_RESULTS, mode = process.env.CP6_OA_BROWSER_MODE
-if (!output || !['application', 'withdrawal', 'history'].includes(mode)) throw new Error('ITERATION_BROWSER_ENVIRONMENT_REQUIRED')
+if (!output || !['application', 'withdrawal', 'history', 'route'].includes(mode)) throw new Error('ITERATION_BROWSER_ENVIRONMENT_REQUIRED')
+const port = mode === 'route' ? Number(process.env.CP6_OA_ROUTE_BROWSER_PORT) : 0
+if (mode === 'route' && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error('OWNED_BROWSER_PORT_REQUIRED')
 await mkdir(output, { recursive: true })
 let server, browser, page
 const steps = [], errors = [], failures = []
@@ -27,7 +29,7 @@ function currentPage(value) {
   })
 }
 try {
-  server = await createServer({ root: process.cwd(), server: { host: '127.0.0.1', port: 0, strictPort: true, fs: { allow: [process.cwd(), await realpath('node_modules')] } }, logLevel: 'error' })
+  server = await createServer({ root: process.cwd(), server: { host: '127.0.0.1', port, strictPort: true, fs: { allow: [process.cwd(), await realpath('node_modules')] } }, logLevel: 'error' })
   await server.listen(); const origin = `http://127.0.0.1:${server.httpServer.address().port}`
   browser = await chromium.launch({ channel: 'chrome', headless: true })
   async function login(name) {
@@ -52,6 +54,33 @@ try {
   }
   async function history() {
     await login('price-owner')
+    if (mode === 'route') {
+      await page.goto(origin + '/oa/flow-admin')
+      await page.getByRole('tab', { name: '审批业务绑定', exact: true }).click()
+      await page.getByRole('button', { name: '读取绑定', exact: true }).click()
+      const row = page.locator('.binding li').filter({ hasText: 'PLM_ITER_REVIEW' })
+      const [response] = await Promise.all([
+        page.waitForResponse(value => new URL(value.url()).pathname.endsWith('/owner-route')),
+        row.getByRole('button', { name: '路由诊断', exact: true }).click(),
+      ])
+      expect(response.status()).toBe(200)
+      const route = await response.json()
+      const panel = row.getByRole('region', { name: '审批路由诊断' })
+      await expect(panel).toContainText('已暂停')
+      await expect(panel).toContainText('写入路径：已停写')
+      await expect(panel).toContainText(route.timelineRevisionId)
+      await expect(panel).toContainText('原版本固定的提交：1')
+      await panel.scrollIntoViewIfNeeded()
+      const diagnostic = await panel.evaluate(element => {
+        const copy = element.cloneNode(true)
+        for (const name of ['overflow-wrap', 'background-color', 'color', 'padding', 'font-family', 'border-inline-start'])
+          copy.style.setProperty(name, getComputedStyle(element).getPropertyValue(name))
+        return copy.outerHTML
+      })
+      await writeFile(path.join(output, 'diagnostic.html'), '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>审批路由诊断</title>' + diagnostic + '</html>')
+      step('读取真实迭代绑定，核对暂停状态、时间线和存量提交')
+      return route
+    }
     await review()
     const seen = []
     for (const round of JSON.parse(process.env.CP6_OA_BROWSER_ROUNDS)) {
@@ -127,9 +156,9 @@ try {
     }
     return accepted
   }
-  const accepted = mode === 'history' ? await history() : await reauthorize()
+  const accepted = mode === 'history' || mode === 'route' ? await history() : await reauthorize()
   expect(errors).toEqual([])
-  await page.screenshot({ path: path.join(output, 'reauthorized.png'), fullPage: true })
+  await page.screenshot({ path: path.join(output, mode === 'route' ? 'owner-route.png' : 'reauthorized.png'), fullPage: true })
   await writeFile(path.join(output, 'result.json'), JSON.stringify({ result: 'PASS', mode, steps, accepted, pageErrors: errors, responseFailures: failures, internalApiMocked: false }, null, 2))
   process.stdout.write('PASS actual iteration browser ' + mode + '\n')
 } catch (error) {

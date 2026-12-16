@@ -13,6 +13,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record IterationDecisionFixture(IterationReviewFixture Source,Guid Submission,IntakeAuthority Service);
     private async Task<IterationDecisionFixture> IterationDecisionSetup(Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,Guid? additionalProjectMember=null,Func<IterationFixture,Guid[]>? selectReviewers=null, CheckFixture? source=null)
     {
+        var (fixture,flows,receiveAt)=await PrepareIterationDecision(h,rejectDisposition,beforeCheck,subflow,subflowSchema,additionalProjectMember,source);
+        var service=new IntakeAuthority(new(ScopeEnvironment,h.Tenant,fixture.Principal,"iteration-owner","CP6.Services","test-registration",true,"DEMO"));
+        return await SubmitIterationDecision(h,fixture,service,flows,receiveAt,selectReviewers?.Invoke(fixture.Iteration));
+    }
+    private async Task<(IterationReviewFixture Fixture,FlowAuthoringOwnerV2 Flows,DateTimeOffset ReceiveAt)> PrepareIterationDecision(
+        Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,
+        Guid? additionalProjectMember=null,CheckFixture? source=null)
+    {
         var f=await IterationReviewSetup(h,1,async iteration=>{
             foreach(var action in new[]{"review-apply","review-withdraw","review-issue","review-issue-verify","review-issue-degrade"})await EngineeringAction(h,"plm-engineering-iteration",action);
             h.Db.Sys_Roles.Add(new(){RoleId=76,RoleName="Iteration FLOW reviewer"});await h.Db.SaveChangesAsync();
@@ -33,8 +41,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var edit=await flows.SaveAsync("binding-flow",AuthoringCommand("iteration-decision-flow",draft.ResourceVersion,"iteration professional",runtimeSchema));
         var published=await flows.PublishAsync("binding-flow",PublicationCommand(await Preview(flows,"binding-flow",edit),"iteration-decision-publish"));
         var at=BindingTime();await binding.SaveAsync(null,null,BindingBytes(BindingInput(published.Result!.Publication!.VersionId,at) with{BizType="PLM_ITER_REVIEW",SubjectKind="PLM_ITER_REVIEW",DetailRoute="/plm/engineering-iteration/{bizId}"}));
-        var service=new IntakeAuthority(new(ScopeEnvironment,h.Tenant,f.Principal,"iteration-owner","CP6.Services","test-registration",true,"DEMO"));
-        return await SubmitIterationDecision(h,f,service,flows,at.AddSeconds(1),selectReviewers?.Invoke(f.Iteration));
+        return (f,flows,at.AddSeconds(1));
     }
     private static async Task<IterationDecisionFixture> SubmitIterationDecision(Harness h,IterationReviewFixture f,
         IntakeAuthority service,FlowAuthoringOwnerV2 flows,DateTimeOffset receiveAt,Guid[]? reviewers=null)

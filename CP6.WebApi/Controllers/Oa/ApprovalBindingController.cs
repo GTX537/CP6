@@ -21,6 +21,14 @@ public sealed class ApprovalBindingController(ApprovalBindingOwnerV2 owner) : Co
     public Task<IActionResult> Timeline(Guid id, Guid timeline, CancellationToken ct) => Run(async () => await owner.TimelineAsync(id, timeline, ct));
     [HttpGet("commands/{id:guid}")]
     public Task<IActionResult> Original(Guid id, CancellationToken ct) => Run(async () => await owner.CommandAsync(id, ct));
+    [HttpGet("bindings/{id:guid}/owner-route")]
+    public Task<IActionResult> OwnerRoute(Guid id, CancellationToken ct) => Run(async () => await owner.OwnerRouteAsync(id, ct), route: true);
+    [HttpGet("bindings/{id:guid}/owner-route/commands/{command:guid}")]
+    public Task<IActionResult> RouteOriginal(Guid id, Guid command, CancellationToken ct) =>
+        Run(async () => await owner.OwnerRouteOriginalAsync(id, command, ct), route: true);
+    [HttpPost("bindings/{id:guid}/owner-route"), RequestSizeLimit(1024 * 1024)]
+    public Task<IActionResult> ChangeRoute(Guid id, CancellationToken ct) => Run(async () =>
+        await owner.ChangeOwnerRouteAsync(id, Request.Headers.IfMatch.Count == 0 ? null : Request.Headers.IfMatch.ToString(), await Raw(ct), ct), route: true);
     [HttpPost("bindings"), RequestSizeLimit(1024 * 1024)]
     public Task<IActionResult> Create(CancellationToken ct) => Run(async () => await owner.SaveAsync(null, null, await Raw(ct), ct), 201);
     [HttpPost("bindings/{id:guid}/revisions"), RequestSizeLimit(1024 * 1024)]
@@ -37,9 +45,11 @@ public sealed class ApprovalBindingController(ApprovalBindingOwnerV2 owner) : Co
         }
         return body.ToArray();
     }
-    private async Task<IActionResult> Run(Func<Task<object>> action, int status = 200)
+    private async Task<IActionResult> Run(Func<Task<object>> action, int status = 200, bool route = false)
     {
         try { return new ContentResult { StatusCode = status, ContentType = "application/json; charset=utf-8", Content = ApprovalBindingOwnerV2.Serialize(await action()) }; }
+        catch (ScopeAuthorizationExceptionV1 error) when (route && error.Status is 403 or 404)
+        { return new ContentResult { StatusCode = 404, ContentType = "application/json; charset=utf-8", Content = "{\"code\":\"RESOURCE_NOT_FOUND\"}" }; }
         catch (ScopeAuthorizationExceptionV1 e) { return Failure(e.Status, e.Message); }
         catch (Exception e) when (e is Npgsql.NpgsqlException or CurrentPermissionUnavailableException) { return Failure(503, "AUTHORITY_UNAVAILABLE"); }
     }

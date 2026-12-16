@@ -27,6 +27,7 @@ public class ApprovalService : IApprovalService
         if (string.IsNullOrWhiteSpace(bizType)) throw new InvalidOperationException("bizType 必填");
         if (string.IsNullOrWhiteSpace(bizId)) throw new InvalidOperationException("bizId 必填");
         if (starterId == Guid.Empty) throw new InvalidOperationException("E-PUR-057");
+        ApprovalDispatcher.RequireLegacyWriter(bizType);
 
         var binding = await _db.Wf_ApprovalBindings.FirstOrDefaultAsync(b => b.BizType == bizType && b.Enable)
                       ?? throw new InvalidOperationException("E-WF-031");
