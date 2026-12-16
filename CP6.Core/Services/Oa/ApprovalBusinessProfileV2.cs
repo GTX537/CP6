@@ -32,8 +32,8 @@ public sealed class ApprovalBusinessProfileV2
     public string SubjectKind=>Owner==GlOwner?glKind:Owner==ToolOwner?"TOOL_DISPOSITION_REQUEST":Owner==DocumentOwner?"DOCUMENT_REVISION":Owner==IterationOwner?"PLM_ITER_REVIEW":Owner==LocationRuleOwner?"LOCATION_RULE_PROPOSAL":"REQUIREMENT_SET_REVISION";
     public string DecisionRoute=>Owner==GlOwner?GlDecisionRoute:Owner==ToolOwner?"/internal/wms/approval-results/v2":Owner==DocumentOwner?"/internal/plm/document-review-results/v1":Owner==IterationOwner?"/internal/plm/iteration-review-results/v1":Owner==LocationRuleOwner?"/internal/wms/location-rule-review-results/v1":"/internal/plm/requirement-set-review-results/v1";
     public string ApplicationRoute=>Owner==GlOwner?GlApplicationRoute:Owner==ToolOwner?"/internal/wms/approval-application-streams/":Owner==DocumentOwner?"/internal/plm/document-review-application-streams/v1/":Owner==IterationOwner?"/internal/plm/iteration-review-application-streams/v1/":Owner==LocationRuleOwner?"/internal/wms/location-rule-review-binding-streams/v1/":"/internal/plm/requirement-set-review-application-streams/v1/";
-    internal string ApplicationUnit(ApprovalSubjectV2 subject)=>Owner==GlOwner?subject.SubjectKind:Owner==IterationOwner?"PLM_ITER_REVIEW_DECISION":subject.SubjectId;
-    internal string ApplicationAction=>Owner==IterationOwner?"PLM_ITER_REVIEW_DECISION":BizType;
+    internal string ApplicationUnit(ApprovalSubjectV2 subject)=>Owner==GlOwner?subject.SubjectKind:Owner==IterationOwner?ApplicationAction:subject.SubjectId;
+    internal string ApplicationAction=>Owner==IterationOwner?Plm.IterationReviewApplicationStoreV1.Action:BizType;
     private ApprovalBusinessProfileV2(string owner, string glKind = GlJournalKind)
     {
         Owner = owner;

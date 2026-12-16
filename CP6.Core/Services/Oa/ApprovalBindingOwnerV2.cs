@@ -13,7 +13,7 @@ using Microsoft.EntityFrameworkCore;
 namespace CP6.Core.Services.Oa;
 
 /// <summary>OA-APP Tx B only. Configuration is not a submission, engine start, decision or business application.</summary>
-public sealed class ApprovalBindingOwnerV2
+public sealed partial class ApprovalBindingOwnerV2
 {
     public const string Resource = "approval-binding", Menu = "oa-flow-admin", ReadAction = "oa.app.binding.read", ConfigureAction = "oa.app.binding.configure";
     public static readonly string[] Fields = ["Configuration"];
@@ -187,13 +187,17 @@ public sealed class ApprovalBindingOwnerV2
     {
         Entry();await using var tx=await db.Database.BeginTransactionAsync(ct);await Root(ct);var actor=await Actor(ct);await FieldsPermission(actor,false,ct);
         var original=await Original(actor.UserId,command,ct)??throw Error("RESOURCE_NOT_FOUND",404);var head=await HeadFor(actor,original.BindingId,ct);
-        await CompleteRead(actor,ct,[head]);Clock();return JsonSerializer.Deserialize<ApprovalBindingResultV2>(original.ResultJson,Json)!;
+        await CompleteRead(actor,ct,[head]);Clock();
+        if(original.Operation==RouteOperation)throw Error("RESOURCE_NOT_FOUND",404);
+        return JsonSerializer.Deserialize<ApprovalBindingResultV2>(original.ResultJson,Json)!;
     }
     public async Task<object> CommandAsync(Guid command,CancellationToken ct=default)
     {
         Entry();await using var tx=await db.Database.BeginTransactionAsync(ct);await Root(ct);var actor=await Actor(ct);await FieldsPermission(actor,false,ct);
         var row=await Original(actor.UserId,command,ct)??throw Error("RESOURCE_NOT_FOUND",404);var head=await HeadFor(actor,row.BindingId,ct);
-        await CompleteRead(actor,ct,[head]);Clock();var original=JsonSerializer.Deserialize<ApprovalBindingResultV2>(row.ResultJson,Json)!;
+        await CompleteRead(actor,ct,[head]);Clock();
+        if(row.Operation==RouteOperation)throw Error("RESOURCE_NOT_FOUND",404);
+        var original=JsonSerializer.Deserialize<ApprovalBindingResultV2>(row.ResultJson,Json)!;
         return new { commandId=command,state="COMPLETED",targetType="BINDING",targetId=original.Result.BindingId,
             resultRef=new { owner="Main Workflow",id=original.Result.TimelineRevisionId.ToString("D"),version=original.Result.RowVersion },
             errorCode=(string?)null,recordedAt=row.At };

@@ -66,6 +66,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import i18n from '@/i18n'
 import type { EngineeringIterationScope, EngineeringIterationSnapshot } from '@/api/plm/engineeringIteration'
 import { iterationReviewApi as api, type ReviewContext, type ReviewDetail, type ReviewRequirement } from '@/api/plm/iterationReview'
 import { requirementSetResponse as response } from '@/auth/requirementSetRecovery'
@@ -120,7 +121,16 @@ async function run(action: (check: () => void) => Promise<void>) {
   const check = () => { requireIdentity(stamp); if (!live || generation !== current || !can('query') || !authenticationCanRead() || props.iteration.reference.id !== id || JSON.stringify(props.scope) !== scope) throw new Error('当前迭代或身份已变化。') }
   busy.value = true; error.value = notice.value = ''
   try { check(); syncPending(); await action(check); check(); syncPending() }
-  catch (e) { if (live && generation === current) { context.value = detail.value = null; roles.value = []; reviewers.value = []; error.value = e instanceof Error ? e.message : '迭代送审失败。'; try { syncPending() } catch { error.value = '评审原操作记录异常，请保留记录。' } } }
+  catch (failure) {
+    if (live && generation === current) {
+      context.value = detail.value = null; roles.value = []; reviewers.value = []
+      const response = (failure as { response?: { status?: number; data?: { message?: string } } })?.response
+      error.value = response?.status === 409 && response.data?.message === 'ITERATION_REVIEW_ROUTE_PAUSED'
+        ? i18n.global.t('ITERATION_REVIEW_ROUTE_PAUSED', '审批路由已暂停，未发起送审。请在管理员恢复后重新读取迭代。')
+        : failure instanceof Error ? failure.message : '迭代送审失败。'
+      try { syncPending() } catch { error.value = '评审原操作记录异常，请保留记录。' }
+    }
+  }
   finally { if (generation === current) busy.value = false }
 }
 async function load(check: () => void) { detail.value = null; const value = response(await api.context(props.iteration.reference.id)); check(); if (!mayRead(value.requiredReadActions) || value.iterationId !== props.iteration.reference.id || value.iteration.tenantId !== props.scope.tenantId) throw new Error('评审来源与当前迭代不一致。'); context.value = value }

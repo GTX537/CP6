@@ -8,11 +8,14 @@ public readonly record struct SupplyBreakdown(decimal OnHand, decimal InTransit,
 }
 
 /// <summary>
-/// MRP 供给汇总服务（MRP P1 · spec §5.1）。
-/// 汇总四源：WMS 现库存 + 在途(采购未到) + 在制(已下达工单) + 已确认/已转单计划订单(scheduled receipt)。
+/// 准确切点提供者。仅旧 P1 兼容入口允许按物料取公司级汇总。
 /// </summary>
 public interface ISupplyService
 {
+    Task<SupplyPageV1> ReadMrpAsync(Guid cutId, int ordinal, CancellationToken ct = default);
+    Task<SupplyPageV1> ReadAtpAsync(Guid cutId, int ordinal, CancellationToken ct = default);
+    Task<SupplyReceiptV1> OriginalAsync(Guid operation, CancellationToken ct = default);
+
     /// <summary>取某品目截至日桶的供给分解。</summary>
     Task<SupplyBreakdown> GetSupplyBreakdownAsync(string itemCd, DateTime bucket);
 

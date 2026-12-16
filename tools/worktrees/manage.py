@@ -55,6 +55,50 @@ def check_deferred(record, repository, task, owner, head, target):
             'DISPOSITION', '原任务、暂缓状态或远端保存证明不符')
 
 
+def check_instances(policy, slot, old_instance_dirs):
+    require(old_instance_dirs is not None, 'INSTANCE_DIR', '换席须列出原隔离实例目录，未使用实例须明确声明')
+    directories = [Path(path) for path in old_instance_dirs]
+    if policy['current_platform'] == 'linux' and 'linux_runtime' in policy:
+        root = Path(policy['linux_runtime']['data']) / slot
+        directories.extend((root / 'pgdata', root / 'socket'))
+    for directory in directories:
+        require(directory.is_absolute() and directory.resolve() == directory and not directory.is_symlink(),
+                'INSTANCE_DIR', f'请核实原隔离实例的绝对路径，不得使用链接：{directory}')
+        try:
+            with os.scandir(directory) as entries:
+                require(next(entries, None) is None, 'INSTANCE_DIR', f'原隔离实例目录尚未清空：{directory}')
+        except FileNotFoundError:
+            continue
+
+
+def check_listeners(platform, ports):
+    first, last = ports
+    if platform == 'windows':
+        script = ("$ErrorActionPreference='Stop'; "
+                  "$network=[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(); "
+                  "$endpoints=@($network.GetActiveTcpListeners(); $network.GetActiveUdpListeners()); "
+                  "ConvertTo-Json -Compress -InputObject @($endpoints | ForEach-Object { $_.Port })")
+        command = ['powershell', '-NoProfile', '-NonInteractive', '-Command', script]
+    else:
+        command = ['ss', '-H', '-lnut', f'( sport >= :{first} and sport <= :{last} )']
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Refusal('LISTENER_SCAN', '无法运行原席位监听检查，请核对宿主工具和权限') from error
+    require(result.returncode == 0, 'LISTENER_SCAN', '无法核实原席位端口监听状态')
+    if platform == 'windows':
+        try:
+            listeners = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise Refusal('LISTENER_SCAN', '原席位监听扫描结果无效') from error
+        require(isinstance(listeners, list) and all(type(port) is int for port in listeners),
+                'LISTENER_SCAN', '原席位监听扫描结果无效')
+        busy = any(first <= port <= last for port in listeners)
+    else:
+        busy = bool(result.stdout.strip())
+    require(not busy, 'LISTENERS', f'原席位端口区间 {first}–{last} 仍有监听')
+
+
 @contextlib.contextmanager
 def exclusive(path, *, create=True):
     if create:
@@ -212,12 +256,42 @@ class Manager:
                 'SLOT_STATE', f'{slot} 的本机状态与固定席位类型或路径不一致')
         return seat
 
-    def _admit_task(self, key):
+    def _admit_task(self, key, *, resuming=False):
         state = self._read_state()
         require(key in state['tasks'], 'TASK', key)
         record = state['tasks'][key]
         seat = self.admission_seat(state, record['slot'])
+        require(resuming or not record.get('switch_pending'), 'SWITCH_PENDING', '换席检出尚未核实，请先在新席位续接')
         return state, record, seat
+
+    def _admit_activation(self, state, key, seat, *, previous=None, resuming=False):
+        # 调用方持有同一把状态锁。换席中断后原席可接别的卡，待核实占用仍须跨仓互斥。
+        self.layout(state)
+        repository, task = key.split(':', 1)
+        seats = (seat,) if previous is None else (previous, seat)
+        slots = {s['id'] for s in seats}
+        require(all(s['repository'] == repository for s in seats), 'REPOSITORY', '请先核对任务与席位的仓库绑定')
+        require(not any(s.get('replacement') for s in seats), 'INTERRUPTED_BIND', '请先核对未完成的换仓')
+        if resuming:
+            record = state['tasks'][key]
+            require(record.get('repository') == repository, 'REPOSITORY', '任务记录与仓库不符')
+            require(record.get('task') == task and inventory.norm(record['workspace']) == inventory.norm(seat['path']),
+                    'SLOT_STATE', '任务编号或工作目录与续接席位不符')
+
+        # 分别检查席位指针和任务记录，任一方残留都不能当作已释放。
+        for slot, binding in state['slots'].items():
+            pointer = binding['task']
+            if pointer is None or (resuming and binding is seat and pointer == key):
+                continue
+            require(slot not in slots and pointer.partition(':')[2] != task,
+                    'OCCUPIED', f'请先核对 {slot} 的占用：{pointer}')
+        for other_key, other in state['tasks'].items():
+            if other_key == key:
+                continue
+            if other.get('slot') in slots or other.get('task') == task or other_key.partition(':')[2] == task:
+                require(other.get('seat_released') is True and not other.get('switch_pending')
+                        and other.get('status') in ('merged', 'deferred', 'cancelled', 'superseded', 'verified'),
+                        'OCCUPIED', f'请先核对任务占用：{other_key}')
 
     def handoff_route(self, previous, destination):
         hosts = self.active_platforms
@@ -252,12 +326,9 @@ class Manager:
         with exclusive(self.path.with_suffix('.lock')):
             state = self._read_state()
             seat = self.admission_seat(state, slot)
-            self.layout(state)
+            self._admit_activation(state, key, seat)
             verification = seat['kind'] == 'integration'
             require(not source or verification, 'SOURCE', 'source is only for detached integration verification')
-            require(seat['repository'] == repository, 'REPOSITORY', 'replace the free seat before cross-repository work')
-            require(not seat['task'], 'OCCUPIED', str(seat['task']))
-            require(not seat.get('replacement'), 'INTERRUPTED_BIND', '请先核对未完成的换仓')
             require(key not in state['tasks'], 'EXISTING_TASK', 'use resume; do not create another task branch')
             if continuation is not None:
                 head, ticket = continuation
@@ -330,36 +401,96 @@ class Manager:
             r.update(pr=pr, pr_url=p['url'], updated_at=now()); self.write(state)
             return r
 
-    def resume(self, repository, task, owner, head, reason):
+    def _checkout_deferred(self, state, key, seat, head):
+        record = state['tasks'][key]
+        seat.pop('retained_build', None)
+        seat['task'] = key
+        record.update(status='resuming', seat_released=False)
+        self.write(state)
+        self.git.resume_branch(seat['path'], record['branch'], head)
+
+    def _check_switch_head(self, record, head):
+        branch = record['branch']
+        local, remote = self.git.tips(record['repository'])
+        require(head == record['finished_head'] and local.get(branch, head) == head,
+                'HEAD_CHANGED', '本地分支或指定提交与暂缓提交不一致')
+        require(remote.get(branch) == head, 'REMOTE_CHANGED', '远端分支与暂缓提交不一致')
+
+    def _switch_seat(self, state, key, previous, destination, head, reason, old_instance_dirs):
+        record = state['tasks'][key]
+        repository, task = key.split(':', 1)
+        seats = (previous, destination)
+        require(all(seat['kind'] == 'development' and seat['id'].startswith('DEV-') for seat in seats)
+                and record.get('mode') != 'verification', 'SLOT', '只有开发席位之间可以换席续接')
+        check_deferred(record, repository, task, record['owner'], head, self.git.default_target(repository))
+        self._admit_activation(state, key, destination, previous=previous)
+        require(inventory.norm(record['workspace']) == inventory.norm(previous['path']),
+                'SLOT_STATE', '原任务目录与原席位不符')
+        source, target = (self.registered_slots[seat['id']] for seat in seats)
+        registry_config.validate_ports((source, target), windows=self.platform == 'windows')
+
+        def inspect():
+            workspaces = (self.clean(destination), self.clean(previous, reuse=True))
+            require(all(workspace['repository'] == repository for workspace in workspaces),
+                    'REPOSITORY', '换席工作树与登记仓库不符')
+            require(not any(workspace['branch'] for workspace in workspaces), 'OCCUPIED', '换席前两棵工作树须已分离')
+            return tuple(workspace['head'] for workspace in workspaces)
+
+        heads = inspect()
+        require(self.git.saved(repository, heads[0]), 'UNSAVED_HEAD', heads[0])
+        self._check_switch_head(record, head)
+        require(not self.git.branch_in_use(repository, record['branch']), 'OCCUPIED', '任务分支已被其他工作树检出')
+        check_instances(self.policy, previous['id'], old_instance_dirs)
+        check_listeners(self.platform, source['port_range'])
+        # 外部扫描期间工作树可能变化，写入占用前复查两席，最后检查原席。
+        require(inspect() == heads, 'HEAD_CHANGED', '换席检查期间工作树提交发生变化')
+        resources = {field: target[field] for field in ('port_range', 'pg_port', 'proxy_port')}
+        destination.update(resources)
+        record.pop('workspace_status', None)
+        record.update(resources, previous_slot=previous['id'], resumed_at=now(), slot=destination['id'],
+                      workspace=destination['path'], switch_pending=True, resume_reason=reason)
+        self._checkout_deferred(state, key, destination, head)
+
+    def resume(self, repository, task, owner, head, reason, *, to_slot=None, old_instance_dirs=None):
         require(bool(reason), 'REASON', 'record why this interrupted/blocked task resumes')
         with exclusive(self.path.with_suffix('.lock')):
             key = repository + ':' + task
-            state, record, seat = self._admit_task(key)
-            self.layout(state)
+            state, record, seat = self._admit_task(key, resuming=True)
+            destination = self.admission_seat(state, to_slot) if to_slot is not None else None
             require(record['owner'] == owner, 'OWNER', 'coordinate an explicit handoff; no automatic takeover')
             require('handed_off' not in record, 'HANDED_OFF', '原任务已交接，请按登记的接收席位续接')
-            require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
-            if record.get('mode') == 'verification':
+            if destination is not None and destination is not seat:
+                self._switch_seat(state, key, seat, destination, head, reason, old_instance_dirs)
+                seat = destination
+            else:
+                require(old_instance_dirs is None, 'SLOT', '原实例声明仅用于换席续接')
+                self._admit_activation(state, key, seat, resuming=True)
+            if record.get('switch_pending'):
+                require(record['status'] == 'resuming' and seat['task'] == key and record.get('seat_released') is False,
+                        'OCCUPIED', '换席占用记录不符')
+                self._check_switch_head(record, head)
+                current = self.clean(seat)
+                require(current['repository'] == repository and current['branch'] == record['branch']
+                        and current['head'] == head, 'HEAD_CHANGED', '换席检出与暂缓分支或提交不符，请核对新席位')
+                del record['switch_pending']
+            elif record.get('mode') == 'verification':
                 ws = self.clean(seat)
                 require(seat['task'] == key and not ws['branch'] and ws['head'] == head == record['source'],
                         'HEAD_CHANGED', 'inspect interrupted verification before resuming')
-                record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
-                return record
-            local, remote = self.git.tips(repository)
-            require(local.get(record['branch'], remote.get(record['branch'])) == head, 'HEAD_CHANGED', 'review actual saved branch')
-            if seat['task'] is None:
-                require(record['status'] == 'deferred', 'CLOSED', 'completed/cancelled tasks cannot silently restart')
-                ws = self.clean(seat, reuse=True)
-                require(self.git.saved(repository, ws['head']), 'UNSAVED_HEAD', ws['head'])
-                seat.pop('retained_build', None)
-                seat['task'] = key; record['status'] = 'resuming'; self.write(state)
-                self.git.resume_branch(seat['path'], record['branch'], head)
             else:
-                ws = self.git.workspace(seat['path'])
-                # 继续本席未完成的开发时允许保留改动，依赖目录里的私有文件仍须先处置。
-                private = [name for name in ws['local_files'] if in_web_cache(name, self.platform)]
-                require(not private, 'LOCAL_FILES', f'请先处理依赖缓存中的本地文件：{private[:8]}')
-                require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
+                local, remote = self.git.tips(repository)
+                require(local.get(record['branch'], remote.get(record['branch'])) == head, 'HEAD_CHANGED', 'review actual saved branch')
+                if seat['task'] is None:
+                    require(record['status'] == 'deferred', 'CLOSED', 'completed/cancelled tasks cannot silently restart')
+                    ws = self.clean(seat, reuse=True)
+                    require(self.git.saved(repository, ws['head']), 'UNSAVED_HEAD', ws['head'])
+                    self._checkout_deferred(state, key, seat, head)
+                else:
+                    ws = self.git.workspace(seat['path'])
+                    # 继续本席未完成的开发时允许保留改动，依赖目录里的私有文件仍须先处置。
+                    private = [name for name in ws['local_files'] if in_web_cache(name, self.platform)]
+                    require(not private, 'LOCAL_FILES', f'请先处理依赖缓存中的本地文件：{private[:8]}')
+                    require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
             record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
             return record
 
@@ -582,6 +713,9 @@ class GitBackend:
         require(inventory.git(path, 'rev-parse', 'refs/heads/'+branch) == head, 'HEAD_CHANGED', branch)
         inventory.git(path, 'switch', branch)
 
+    def branch_in_use(self, repository, branch):
+        return any(tree.get('branch') == 'refs/heads/' + branch for tree in inventory.registered(self.roots[repository]))
+
     def adoption(self, task, head, pr, adopted_commit):
         root = self.roots[task['repository']]; target = self.target(task['repository'], task['target'])
         require(pr is not None, 'PR', 'normal reviewed PR required; no direct-main bypass')
@@ -707,6 +841,13 @@ def main():
             s.add_argument('--to-slot', required=True)
         else:
             s.add_argument('--head', required=True); s.add_argument('--reason', default='')
+        if name == 'resume':
+            s.add_argument('--to-slot', help='从暂缓记录换到本机同仓的空闲开发席位')
+            instances = s.add_mutually_exclusive_group()
+            instances.add_argument('--old-instance-dir', dest='old_instance_dirs', action='append', type=Path,
+                                   help='原席位外部隔离实例的绝对目录，可重复指定')
+            instances.add_argument('--no-old-instance', dest='old_instance_dirs', action='store_const', const=(),
+                                   help='确认本任务未使用外部隔离实例')
         if name == 'finish':
             s.add_argument('--outcome', choices=['merged','deferred','cancelled','superseded','verified'], required=True)
             for flag in ('validation','review','report'): s.add_argument('--'+flag, required=True)
@@ -732,7 +873,9 @@ def main():
                            a.baseline, a.depends_on, a.source, continuation=continuation)
     elif a.command == 'handoff':
         result = mgr.handoff(a.repository, a.task, a.owner, a.head, a.to_slot)
-    elif a.command == 'resume': result = mgr.resume(a.repository, a.task, a.owner, a.head, a.reason)
+    elif a.command == 'resume':
+        result = mgr.resume(a.repository, a.task, a.owner, a.head, a.reason,
+                            to_slot=a.to_slot, old_instance_dirs=a.old_instance_dirs)
     elif a.command == 'bind': result = mgr.bind(a.slot, a.repository, a.owner)
     elif a.command == 'record-pr': result = mgr.record_pr(a.repository, a.task, a.owner, a.pr)
     else:

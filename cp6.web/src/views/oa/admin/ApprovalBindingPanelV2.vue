@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AUTH_EVENT, identityStamp, requireIdentity } from '@/auth/identity'
-import { approvalBindingApi as api, type BindingView, type BindingOptions, type BindingWrite, type BindingIntent, type BindingTimeline } from '@/api/oa/approvalBinding'
+import { approvalBindingApi as api, type BindingView, type BindingOptions, type BindingWrite, type BindingIntent, type BindingTimeline, type OwnerRouteView } from '@/api/oa/approvalBinding'
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
+const route = ref<OwnerRouteView>()
+let routeGeneration = 0
+watch(() => props.active, () => { routeGeneration++; route.value = undefined }, { flush: 'sync' })
+const routeStates: Record<string, string> = { ORIGINAL: '沿用原持久链，未登记切换', PREPARED: '已停写，待核对启用', ACTIVE: '持久路由已启用', PAUSED: '已暂停', QUARANTINED: '已隔离，须重新核对', UNMIGRATED: '未迁移，保留原入口' }
+const writers: Record<string, string> = { NONE: '已停写', PERSISTENT: '持久交付', LEGACY: '原同步回调', ORIGINAL: '原业务入口' }
 const rows = ref<BindingView[]>([]), history = ref<BindingView[]>([]), options = ref<BindingOptions>(), timeline = ref<BindingTimeline>()
 const pending = ref<BindingIntent>(), selected = ref<BindingView>(), form = ref<BindingWrite>(), canConfigure = ref(false)
 const busy = ref(false), error = ref(''), message = ref(''), reason = ref(''), typeIndex = ref(''), from = ref(''), until = ref(''), nextCursor = ref<string | null>(null), historyCursor = ref<string | null>(null)
@@ -10,11 +16,13 @@ const flowKeys = computed(() => [...new Set(options.value?.flowVersions.map(v =>
 let live = true, generation = 0, controller: AbortController | undefined
 function remember() { if (pending.value) sessionStorage.setItem(cache, JSON.stringify({ identity: identityStamp(), pending: pending.value })); else sessionStorage.removeItem(cache) }
 function clear() {
+  route.value = undefined
   generation++; controller?.abort(); rows.value = []; history.value = []; timeline.value = undefined; options.value = undefined
   pending.value = undefined; selected.value = undefined; form.value = undefined; canConfigure.value = false; error.value = ''; message.value = ''; reason.value = ''; from.value = ''; until.value = ''; typeIndex.value = ''; busy.value = false; remember()
 }
 async function run(action: (check: () => void, signal: AbortSignal) => Promise<void>, querying = false) {
   if (busy.value) return
+  route.value = undefined
   const identity = identityStamp(), request = generation; controller = new AbortController(); busy.value = true; error.value = ''
   const check = () => { requireIdentity(identity); if (!live || generation !== request) throw new Error('STALE') }
   try { await action(check, controller.signal); check() }
@@ -41,6 +49,7 @@ function load(cursor: string | null = null) {
 const local = (utc: string) => { const d = new Date(utc); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19) }
 function edit(row?: BindingView) {
   if (locked.value || !canConfigure.value) return
+  route.value = undefined
   selected.value = row; reason.value = ''; history.value = []; timeline.value = undefined
   form.value = row ? { commandId: '', bizType: row.bizType, subjectKind: row.subjectKind, selectionMode: row.selectionMode, flowKey: row.flowKey, flowDefVersionId: row.flowDefVersionId,
     effectiveFrom: '', effectiveTo: null, ruleMode: row.ruleMode, rules: structuredClone(JSON.parse(JSON.stringify(row.rules))), detailRoute: row.detailRoute, remark: row.remark }
@@ -82,6 +91,38 @@ function recover() {
     else message.value = '原命令尚未完成，请保留原意图继续查询。'
   }, true)
 }
+function matchesRoute(row: BindingView, result: OwnerRouteView) {
+  const ids = ['bindingId', 'revisionId', 'timelineRevisionId'] as const
+  const keys = ['owner', 'bizType', 'subjectKind'] as const
+  const counters = ['sequence', 'unverifiedLegacy', 'pendingLegacy', 'pinnedSubmissions', 'pendingDecisions',
+    'pendingSubmissions', 'pendingWithdrawals', 'pendingReceipts'] as const
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+  return !!result && [row, result].every(value => ids.every(key => Object.hasOwn(value, key) && typeof value[key] === 'string' && uuid.test(value[key]))
+    && keys.every(key => Object.hasOwn(value, key) && typeof value[key] === 'string' && !!value[key].trim()))
+    && ids.every(key => row[key].toLowerCase() === result[key].toLowerCase()) && keys.every(key => row[key] === result[key])
+    && counters.every(key => Object.hasOwn(result, key) && Number.isSafeInteger(result[key]) && result[key] >= 0)
+    && Object.hasOwn(result, 'batchId') && (result.sequence === 0 ? result.batchId === null : typeof result.batchId === 'string' && uuid.test(result.batchId))
+    && Object.hasOwn(result, 'watermark') && typeof result.watermark === 'string' && /^[a-f0-9]{64}$/.test(result.watermark)
+    && Object.hasOwn(result, 'state') && typeof result.state === 'string' && Object.hasOwn(routeStates, result.state)
+    && Object.hasOwn(result, 'primaryWriter') && typeof result.primaryWriter === 'string' && Object.hasOwn(writers, result.primaryWriter)
+}
+function readRoute(row: BindingView) {
+  if (locked.value || !props.active) return
+  const request = ++routeGeneration
+  return run(async (check, signal) => {
+    try {
+      const result = await api.ownerRoute(row.bindingId, signal); check()
+      if (request !== routeGeneration) return
+      if (!matchesRoute(row, result)) { error.value = '路由与当前绑定不一致，请重新读取绑定。'; return }
+      route.value = result
+    } catch (failure: any) {
+      check()
+      if (request !== routeGeneration) return
+      if ([401, 403, 404].includes(failure?.response?.status)) clear()
+      error.value = '无法读取当前路由，请重新读取绑定。'
+    }
+  })
+}
 function readHistory(row: BindingView, cursor: string | null = null) {
   if (locked.value) return
   return run(async (check, signal) => { const result = await api.history(row.bindingId, cursor, signal); check(); selected.value = row; history.value = result.items; historyCursor.value = result.nextCursor; form.value = undefined })
@@ -103,13 +144,27 @@ onBeforeUnmount(() => { live = false; generation++; controller?.abort(); window.
 </script>
 <template>
   <section class="binding" aria-label="审批业务绑定">
-    <h3>审批业务绑定</h3><p>配置业务审批的流程选择和生效排程。审批发起尚未接入，保存配置不会启动审批。</p>
+    <h3>审批业务绑定</h3><p>配置业务审批的流程选择和生效排程。本页的审批发起尚未接入，保存配置不会启动审批或切换写入路径。</p>
     <p v-if="error" role="alert">{{ error }}</p><p v-if="message" role="status">{{ message }}</p>
     <button :disabled="locked" @click="load()">读取绑定</button><button v-if="canConfigure" :disabled="locked || !options?.businessTypes.length" @click="edit()">新增绑定</button>
     <template v-if="pending"><button :disabled="busy" @click="recover">查询原命令</button><button :disabled="busy" @click="retry">以原意图重试</button></template>
     <p v-if="options && !options.businessTypes.length">尚无已登记的业务 Owner，请先完成该业务的可信登记。</p>
     <ul><li v-for="row in rows" :key="row.bindingId">{{ row.bizType }} / {{ row.subjectKind }} · {{ row.owner }} · {{ row.state }}
       <button v-if="canConfigure" :disabled="locked" @click="edit(row)">修订或停用</button><button :disabled="locked" @click="readHistory(row)">历史修订</button><button :disabled="locked" @click="readTimeline(row)">当前时间线</button>
+      <button :disabled="locked" @click="readRoute(row)">路由诊断</button>
+      <section v-if="route && matchesRoute(row, route)" class="owner-route" aria-label="审批路由诊断">
+        <h4>{{ routeStates[route.state] }}</h4>
+        <p>写入路径：{{ writers[route.primaryWriter] }} · 切换序号：{{ route.sequence }}</p>
+        <p>当前修订的默认流程：{{ row.flowKey }} · {{ row.flowDefVersionId ?? '送审时解析发布版本' }}</p>
+        <p>绑定修订：{{ route.revisionId }} · 时间线：{{ route.timelineRevisionId }}</p>
+        <p v-if="route.batchId">切换批次：{{ route.batchId }}</p>
+        <p>当前核对水位：<code>{{ route.watermark }}</code></p>
+        <p v-if="route.state !== 'UNMIGRATED'">未核实旧实例：{{ route.unverifiedLegacy }} · 其中未决：{{ route.pendingLegacy }}</p>
+        <p>原版本固定的提交：{{ route.pinnedSubmissions }} · 未确认交付的决定：{{ route.pendingDecisions }}</p>
+        <p v-if="route.state !== 'UNMIGRATED'">待确认送审：{{ route.pendingSubmissions }} · 待确认撤回：{{ route.pendingWithdrawals }} · 待确认回执：{{ route.pendingReceipts }}</p>
+        <p v-else>该业务未接入切换，旧实例和业务队列请到原业务入口核对。</p>
+        <p>引擎终态和审批通过不代表业务已应用。运输接收后，仍须核对业务回执。</p>
+      </section>
     </li></ul><button v-if="nextCursor" :disabled="locked" @click="load(nextCursor)">下一页绑定</button>
     <div v-if="form">
       <label>业务类型<select v-model="typeIndex" :disabled="locked || !!selected" @change="chooseType"><option value="">请选择已登记业务</option><option v-for="(t, i) in options?.businessTypes" :key="i" :value="String(i)">{{ t.bizType }} / {{ t.subjectKinds.join(', ') }} · {{ t.owner }}</option></select></label>
@@ -138,5 +193,8 @@ onBeforeUnmount(() => { live = false; generation++; controller?.abort(); window.
   </section>
 </template>
 <style scoped>
+.owner-route { margin: 8px 0 16px; padding: 12px 16px; background: #f4f8fb; border-inline-start: 3px solid #168486; overflow-wrap: anywhere; }
+.owner-route h4 { margin: 0 0 8px; }
+.owner-route p { margin: 5px 0; line-height: 1.55; }
 .binding { padding: 16px; border: 1px solid #dbe3ed; border-radius: 8px; background: white; } button { margin: 4px; padding: 8px 12px; } label { display: grid; max-width: 680px; gap: 6px; margin: 12px 0; } textarea { min-height: 60px; } fieldset { margin: 12px 0; } [role=alert] { color: #a63727; } li { margin: 8px 0; }
 </style>

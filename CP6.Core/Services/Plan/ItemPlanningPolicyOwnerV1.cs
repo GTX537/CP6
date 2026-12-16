@@ -23,12 +23,55 @@ public sealed class ItemPlanningPolicyOwnerV1(CP6Context db, IamAdministrationV1
     private readonly ItemPlanningPolicyStoreV1 store = new(db);
     private readonly MainOwnerOperationJournalV1 journal = new(db);
 
-    private sealed record Frame(UserPermissionContext Actor, ItemPlanningPolicySourcesV1 Sources)
+    internal sealed record Frame(UserPermissionContext Actor, ItemPlanningPolicySourcesV1 Sources)
     {
         public string? Action { get; set; }
     }
 
     private static string Owner(Guid actor) => $"PLAN_POLICY/{actor:N}";
+
+    // SUP 与普通策略读取共用来源对象、字段、最终撤权门及同一个 Main 事务。
+    internal Task<T> WithSupply<T>(CP6Context context, Func<Frame, CancellationToken, Task<T>> read, CancellationToken ct)
+    {
+        if (!ReferenceEquals(context, db)) throw Error("SUPPLY_STORE_UNAVAILABLE", 503);
+        return Execute(async (frame, cancellation) =>
+        {
+            await RequireSupply(frame.Actor, cancellation);
+            var value = await read(frame, cancellation);
+            await RequireSupply(await PostgreSqlPermissionReader.ReadAsync(db, frame.Actor.UserId, cancellation), cancellation);
+            return value;
+        }, ct);
+    }
+
+    private async Task RequireSupply(UserPermissionContext actor, CancellationToken ct)
+    {
+        const string resource = "plan-mrp";
+        if (!actor.MenuKeys.Contains(resource) || !actor.ActionKeys.Contains("plan-mrp:run")
+            || actor.DataScopes.GetValueOrDefault(resource, 5) != 5
+            || actor.FieldPerms.TryGetValue(resource, out var fields) && fields.Values.Any(value => value is not (1 or 2))
+            || !await (from menu in db.Sys_Menus.AsNoTracking()
+                       join action in db.Sys_MenuActions.AsNoTracking() on menu.MenuId equals action.MenuId
+                       where menu.MenuKey == resource && menu.Enable && action.ActionCode == "run"
+                       select action.Id).AnyAsync(ct))
+            throw Error(NotVisible, 404);
+    }
+
+    internal async Task<(string ItemCd, int Scale, bool Current)> SupplyBasis(Frame frame, SupplyWindowV1 window,
+        bool writing, CancellationToken ct)
+    {
+        if (window.TenantId != db.CurrentTenantId) throw Error(NotVisible, 404);
+        var version = (await Visible(frame, window.PolicyVersion, ct)).Version();
+        if (version.State != "FROZEN" || version.Content.Scope != window.Scope) throw Error(NotVisible, 404);
+        var scope = ScopeKey(window.Scope);
+        await store.LockScope(scope, false, ct);
+        var point = new ItemPlanningPolicyPointV1(window.Scope, window.At);
+        var resolution = await Resolve(frame, scope, point, ct);
+        var current = resolution.Version?.Id == window.PolicyVersion && resolution.Control == window.Control
+            && (resolution.EffectiveUntil == null || window.Until <= resolution.EffectiveUntil);
+        if (writing && !current) throw Error("SUPPLY_POLICY_STALE", 409);
+        var source = await frame.Sources.Read(window.Scope, false, ct);
+        return (version.ItemCd, source.QuantityScale, current);
+    }
 
     public Task<ItemPlanningPolicyBasisV1[]> Choices(Guid productId, string version, CancellationToken ct) =>
         Execute((frame, token) => frame.Sources.Choices(productId, version, token), ct);

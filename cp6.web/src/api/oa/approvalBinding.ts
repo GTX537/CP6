@@ -14,12 +14,18 @@ export interface BindingOptions {
   businessTypes: { bizType: string; owner: string; subjectKinds: string[]; snapshotSchema: string }[]
   flowVersions: { flowKey: string; versionId: string; version: string; status: 'Published'; headEnabled: boolean }[]; asOf: string
 }
+export interface OwnerRouteView extends Pick<BindingView, 'bindingId' | 'revisionId' | 'timelineRevisionId' | 'owner' | 'bizType' | 'subjectKind'> {
+  state: string; primaryWriter: string; sequence: number; etag: string
+  unverifiedLegacy: number; pendingLegacy: number; pinnedSubmissions: number; pendingDecisions: number
+  pendingSubmissions: number; pendingWithdrawals: number; pendingReceipts: number; batchId: string | null; watermark: string
+}
 export interface BindingIntent { bindingId: string | null; etag: string | null; operation: 'SAVE' | 'DISABLE'; command: BindingWrite | { commandId: string; reason: string } }
 export interface BindingResult { commandId: string; state: string; result: BindingView; queryRef: string }
 export interface BindingQuery { commandId: string; state: string; targetType: string; targetId: string; resultRef: { owner: string; id: string; version: string } | null; errorCode: string | null; recordedAt: string }
 export interface BindingTimeline { timelineRevisionId: string; bindingId: string; timelineNo: string; previousTimelineRevisionId: string | null; publishedAt: string; publishedBy: string; intervals: BindingInterval[] }
 const root = '/oa/app/v2', data = <T>(v: any): T => v?.data ?? v
 export const approvalBindingApi = {
+  ownerRoute: async (id: string, signal: AbortSignal) => data<OwnerRouteView>(await http.get(root + `/bindings/${encodeURIComponent(id)}/owner-route`, { signal })),
   capabilities: async (signal?: AbortSignal) => data<{ schema: string; bindingRead: boolean; bindingConfigure: boolean }>(await http.get(root + '/capabilities', { signal })),
   options: async (signal?: AbortSignal) => data<BindingOptions>(await http.get(root + '/binding-options', { signal })),
   list: async (cursor: string | null, signal?: AbortSignal) => data<{ items: BindingView[]; nextCursor: string | null }>(await http.get(root + '/bindings', { params: { cursor }, signal })),

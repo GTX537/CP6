@@ -35,7 +35,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task Tool_delivery_actual_C02_token_endpoint_HTTP_intake_lost_ACK_and_read_only_recovery()
     {
         await using var h=await Seed();var f=await IntakeSetup(h);var e=IntakeBody(f);
-        var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);listener.Start();var port=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
+        var port=SubmissionTlsPort();
         var origin="https://127.0.0.1:"+port;const string secret="explicit isolated delivery fixture secret";
         using var rsa=RSA.Create(2048);var key=new RsaSecurityKey(rsa.ExportParameters(false)){KeyId="app-fixture"};
         var certificateRequest=new CertificateRequest("CN=owned-W178-Main",rsa,HashAlgorithmName.SHA256,RSASignaturePadding.Pkcs1);
