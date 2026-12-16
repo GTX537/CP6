@@ -72,10 +72,9 @@ public partial class BusinessPartnerService
         {
             access.RequireBusinessPartnerCreation();
             if (!access.BusinessPartnerNameWritable) throw new OrderPriceCorrectionException("FIELD_WRITE_FORBIDDEN", 403);
-            var query = await access.BusinessPartnerReadbackAsync(ct);
             if (_workspace is not null) await _workspace.RequireLegacyCreateAsync(input.BaseCd, ct);
             var saved = await CreateCoreAsync(input, access.Actor, preRegister, reserveDeletedCode: true, ct);
-            return query == null ? null : ToDto(saved, query.BusinessPartnerNameReadable);
+            return access.CanReadBusinessPartnerProfile ? ToDto(saved, access.BusinessPartnerNameReadable) : null;
         });
     }
 
@@ -94,16 +93,16 @@ public partial class BusinessPartnerService
             if (_workspace is not null) await _workspace.RequireLegacyEditAsync(row, input.BaseCd, ct);
             if (!string.Equals(input.BpCd, row.BpCd, StringComparison.Ordinal))
                 throw new OrderPriceCorrectionException("BUSINESS_PARTNER_CODE_IMMUTABLE", 400);
-            var query = await access.BusinessPartnerReadbackAsync(ct);
             if (input.BpName == null)
                 input.BpName = row.BpName;
             else if (!access.BusinessPartnerNameWritable &&
-                (query?.BusinessPartnerNameReadable != true || !string.Equals(input.BpName, row.BpName, StringComparison.Ordinal)))
+                (!access.CanReadBusinessPartnerProfile || !access.BusinessPartnerNameReadable ||
+                    !string.Equals(input.BpName, row.BpName, StringComparison.Ordinal)))
                 throw new OrderPriceCorrectionException("FIELD_WRITE_FORBIDDEN", 403);
 
             await UpdateCoreAsync(row, input, access.Actor, ct);
             // 同一资源的写入与回读共用已授权对象，更新不会改变对象标识或归属。
-            return query == null ? null : ToDto(row, query.BusinessPartnerNameReadable);
+            return access.CanReadBusinessPartnerProfile ? ToDto(row, access.BusinessPartnerNameReadable) : null;
         });
     }
 
