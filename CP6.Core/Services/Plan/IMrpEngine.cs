@@ -14,6 +14,9 @@ public record MrpRunRequest(IReadOnlyList<MrpDemand> Demands, string? ScopeJson 
 /// </summary>
 public interface IMrpEngine
 {
+    /// <summary>只读解释准确来源，不产生批次、建议或预留。</summary>
+    Task<SupplyPageV1> SupplyAsync(Guid cutId, int ordinal, CancellationToken ct = default);
+
     /// <summary>执行一次 regenerative MRP 运算，落 计划订单/净需求/Pegging，返回运算批次。</summary>
     Task<Plan_MrpRun> RunAsync(MrpRunRequest request);
 }

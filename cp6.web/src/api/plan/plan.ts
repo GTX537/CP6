@@ -5,8 +5,47 @@ import type {
 
 // 计划中台 API（/api/plan）。http 拦截器已返 body：{ code, message, data }，调用方取 res.data。
 
-/** MRP 运算 /api/plan/mrp（运行 + 计划订单/净需求钻取 + 确认/转单/忽略） */
+export interface SupplyReceipt {
+  operationId: string
+  id: string
+  kind: string
+  state: string
+  policyVersion: string
+  digest: string
+}
+
+export interface SupplyPage {
+  cutId: string
+  ordinal: number
+  pageCount: number
+  pageDigest: string
+  cutDigest: string
+  itemCd: string
+  view: string
+  state: string
+  current: string
+  adoption: string
+  total: string | null
+  reasons: string[]
+  window: { scope: { site: { id: string }, unit: { id: string }, activity: string, purpose: string },
+    policyVersion: string, at: string, until: string }
+  watermarks: { owner: string, watermark: number, pages: number, expected: number }[]
+  sourcePages: { owner: string, watermark: number, ordinal: number, count: number, digest: string, queryId: string }[]
+  rows: { remaining: string, eligible: string, receivedAt: string,
+    replaces: { stage: string, native: { lineId: string, version: number } }[],
+    fact: { native: { owner: string, objectId: string, lineId: string, version: number }, stage: string,
+      lineage: string, quantity: string, eligibility: string, occurredAt: string, recordedAt: string,
+      availableAt: string, transferProof?: string, pegging?: { demandId: string, quantity: string } } }[]
+}
+
 export const mrpApi = {
+  supply(id: string, ordinal: number) {
+    return http.get<unknown, ApiResp<SupplyPage>>(`/plan/mrp/supply/cuts/${id}/${ordinal}`)
+  },
+  original(id: string) {
+    return http.get<unknown, ApiResp<SupplyReceipt>>(
+      `/plan/mrp/supply/operations/${id}`)
+  },
   run(req: MrpRunRequest) {
     return http.post<any, ApiResp<{ runId: string; runNo: string; status: number }>>('/plan/mrp/run', req)
   },
