@@ -28,7 +28,7 @@
 1. 以现有 `oa-flow-admin` 的绑定读权读取 `GET /api/oa/app/v2/bindings/{id}/owner-route`，核对绑定版本、队列、旧实例、水位和 `etag`。非 ITER 仅 UNMIGRATED，未接入的队列不能读作零。ORIGINAL 表示 WP05 已交付的持久路由尚无切换批次，绝非同步回调回退口。配置绑定不会执行切换。
 2. 在证明旧执行版本已下线、旧入口已封、旧绑定已停后，配置者携单个强 If-Match POST 同路径，封闭正文仅 commandId（小写 D）、action、reason。PREPARE 落停写记录，服务端生成批次。不能在未提交事务或保存点里用新证据提前放行。当前序号是原生根串行的后继，不是时间戳。旧实例只有可追溯来源，不冒充有应用关联；未决、未知状态或旧绑定仍在，禁止激活。
 3. 再读核对同一批次，使用新键 ACTIVATE。须有已提交 PREPARED、准确登记、无旧写者、存量水位不变。变化时重新核对并 PREPARE，不得覆盖旧收据。新提交仍按原绑定区间解析，旧提交始终用原版本；终态、送达与应用不相互推导。
-4. 回退只用 PAUSE，停新送审和领取、发送，保留已准入工作及既成业务事实；已发出的远程请求不能撤销，允许原确认和只读补链。网络外呼不持数据库事务；查询后、发送前重新核对当前身份、权限和领取时的切换批次。暂停期间不会把未知改成失败或重造命令。恢复须重新 PREPARE、核对、ACTIVATE，永不恢复同步写入。
+4. 回退只用 PAUSE，阻止新送审和后续领取，保留已准入工作、原确认和只读补链。查询后、发送前复核身份、权限和领取批次，复核未通过不发 POST。复核事务结束后不跨 HTTP 持锁，不能撤销在途请求：若此时暂停、OA 尚未受理，ITER 送审 POST 的 409 `ITERATION_REVIEW_ROUTE_PAUSED` 保留 `OUTCOME_UNKNOWN` 和原错误码；真实同键异体仍是 `CONFLICT`。重新 PREPARE、核对、ACTIVATE 后，到期领取原命令，先查原键，仅在 404 且复核通过时重送原字节，不恢复同步写入。此处在途暂停的处理由 R1 补齐，首轮只验证了发送前停发。
 5. 失联时先 GET 同路径下 `commands/{commandId}`，或按原键、原标签和原正文重试。原键域为绑定已有租户、环境、操作者、命令；跨操作或异体 409，确定 40001 最多三次整笔重试，提交结果未知 504。404 不表示可换键。现有绑定命令读口不将切换结果强转成绑定写回执。
 
 旧进程下线的运维核验不能由本机 PostgreSQL 证明；本卡证明的是候选版本旧写入路径封闭和隔离库内切换，不代表在运行的历史二进制已被替换。真实库切换、部署、发包、Actions 均未执行。
@@ -249,3 +249,49 @@
 - 未变更 Program.cs、台账或工作流。后端及定向测试 `f546d7fd738ba88912791cbb1196ab158c10d839`；界面与浏览器适配 `a5c84af1562851095df2e4d974abe8a1cc568bf6`。两次提交后分别核实 origin、fetch main 并执行 `node scripts/check-workflows.mjs`，两侧各 13 份，12 手动、1 仅标签，普通分支及 PR 无触发；actions 和 buildx 依赖无变化。最终文档提交 SHA、树与复核见回执。
 - 续派维持 e30d7c6c，不合入 `7a0aa37057d2a467075159fb6384085a7c79bef1` 仅测试宿主的 8 处变更，不冒称已在合入后目标验证。仅本地提交，不推送、不开 PR、不执行 finish；保留 DEV-2 交主总控。
 - 测试后已核实席位段无监听、各 PG 数据目录无运行标记。执行环境拒绝递归删除，未绕过；本卡编译输出和 PG 目录尚待宿主按回执清单清理。保留证据根的 logs、trx、browser-routes、两份兼容对照及验证脚本。
+
+## R1：恢复在途被暂停的 ITER 送审
+
+首轮的 `Wp1212_pause_between_query_and_post` 在查询后、发送复核前暂停，无法证明复核结束后的行为。按 R1 从首轮头 `34a03fa8` 合入已核实的 `origin/main@8420fb08828663a6928276842e0d46b16134755d`，合并提交 `01e3a4c93e01c22b3666e48ef7193f19ca2e7019`，无冲突。以下证据替代首轮关于在途暂停及合并后验证的结论，不改首轮原始记录。
+
+### 原因与边界
+
+- 领取已提交 `OUTCOME_UNKNOWN`，`RecheckSend` 结束事务才发 POST。若配置者此时提交 PAUSE，`ApprovalIntakeOwnerV2.cs:162` 或 `:176` 拒绝新受理，回滚后由 `ApprovalIntakeControllerV2.cs:33`、`:39` 返回 409 和顶层 `code`。旧 worker 把该拒绝写成 `CONFLICT / RECEIVER_HTTP_409`。领取 SQL 排除冲突，`20261029231000_IterationReviewDeliveryV1` 保护终态，重新激活也无法取回原任务。
+- 必须改共用 `ToolApprovalDeliveryV1.cs:170`、`:191`、`:203`：`IterationReviewDeliveryV1.cs:13` 直接委托它领取、判响应并提交，外层拿到的是已持久化的结果，无法在外层安全还原。只在原键查询 404 后实际 POST、受信 profile 为 ITER、HTTP 409、严格 JSON 顶层字符串 `code` 精确等于 `ApprovalOwnerRouteCutoverService.PausedCode` 时保留 `OUTCOME_UNKNOWN`，记录该码。此常量与 OA 拒绝端共用，既不匹配消息文本，也不把任意 409 解释为可重试。其他 profile、查询、真实异体及无法识别的 409 沿原冲突路径。
+- 原 `FinishAsync` 仍复核登记、按租约和 epoch 条件更新、写尝试结果并提交；下次到期重新领取，先查原键再按当前许可决定是否发送。未扩大事务，没有跨 HTTP 持锁、改触发器、增加状态、补造业务原件或自动改写已存在的冲突终态。本变更防止新误判，不凭历史 `RECEIVER_HTTP_409` 猜测旧冲突成因。
+
+### 可复现探针
+
+`CP6.Tests/Oa/ApprovalOwnerRouteDeliveryTests.cs` 使用隔离 PG。`IterationReviewApplicationPostgreSqlTests.cs` 抽出冻结前的真实授权、流程与绑定准备；`IterationReviewSubmissionHttpPostgreSqlTests.cs` 抽出原 C02/TLS 宿主，复用真实 OA 控制器及传输。它与 `ToolApprovalDeliveryHttpPostgreSqlTests.cs` 用主线 `OwnedHttpPort` 选择登记端口，未配置席位时才沿用旧端口策略。保留既有断言。`ApprovalOwnerRouteCutoverTests.cs:300` 追加反序探针，不改变锁实现。
+
+| 用例（省略 Wp1212_r1_） | 判据 |
+|---|---|
+| pause_after_post_before_intake_resumes_original_once | 两个不同 PG 后端。真实 GET 404，首次 POST 进入宿主、OA 受理前验证 worker 无事务且已领取，再由第二连接提交 PAUSE。将真实 409 原样返回，旁路连接读 delivery、结果和空原件；只推进到期时间，暂停不发。重新 PREPARE、ACTIVATE 后同键同字节 GET 404 → POST 201，原件与 pin 各一，FLOW 启动一次，重复决定和应用只留一条应用回执及 REVIEW_APPROVED。 |
+| real_command_payload_conflict_stays_terminal | 在 POST 交错点真实受理原件，再以同键改 Reason，真实 `COMMAND_PAYLOAD_CONFLICT` 仍落 `CONFLICT / RECEIVER_HTTP_409`，不可再领且原件不变。 |
+| non_iteration_post_with_pause_code_stays_conflict、pause_code_on_query_is_not_a_retryable_post | 模拟 WMS POST 和 ITER GET 同码拒绝，真实 PG worker 都保持冲突，后者不发 POST。 |
+| original_receipt_requires_exact_owner_id_version_and_digest | 用真实回执作正例，逐一移除、置空、置 null 或错填 businessOwner、subjectId、businessRevision、contentDigest，16 例均应拒绝。 |
+
+### R1 验证
+
+依据 `docs/development/verification-by-impact.md:3`、`:8`、`:10` 至 `:13`，覆盖本卡前缀、共享投递、ITER 业务恢复、其他 profile 和指定会签用例，不跑全量。证据根 `D:/CP6-test-artifacts/WP12-12/exec-20261216T075557Z`。脚本 `timed.ps1` → `verify.ps1`，每次单独由 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP12-12-<组>-<阶段> <命令>` 加锁限时，显式 DOTNET_ROOT。PG18 55471/55472、HTTP 55473–55478、浏览器 55479。构建及测试参数沿用本文首轮验证命令，Release、禁用构建服务器，候选 `/t:Rebuild` 0 错误、314 警告。每组先 `--list-tests` 后同程序集、同过滤器 `--no-build --no-restore` 测试，精确命令参数与证据摘要见脚本和 `logs/<组>-{list,test}.json`。
+
+修复前只加测试，产品代码为上述合并头，`FullyQualifiedName~Wp1212_r1_` 在 P:151（P 为上述新增探针文件）实得 `CONFLICT` 而不是 `OUTCOME_UNKNOWN`，此前已断言真实 409 暂停码。四个反例首次即绿，不伪称曾红。红态测试程序集 SHA-256 `466B5EE2FCFCBC5B516EE10994F020FA4475DBA94E4CA22B68D3D8D55CC33BB1`，候选 `39A257A030D4F28701B478D298423EB370BFD1C3BAA8096854C2E720AFA5671F`。
+
+| TRX（相对证据根） | 输入及组别 | 通过 / 失败 / 跳过 | SHA-256 |
+|---|---|---|---|
+| `trx/r1red.trx` | 合并头加探针，R1 | 4 / 1 / 0 | `CE6DB992C477AD37A5460EAA0141D1413ACBD87E10A6BDDA0755032C49F1DD78` |
+| `trx/r1green.trx` | 修复后，同一过滤器 | 5 / 0 / 0 | `FABC4B0DCC4DF7B401CC8C0F8A669FEDB7273D15356EE34FFFEC9DECB615A8F7` |
+| `trx/r1routes.trx` | 候选，`FullyQualifiedName~Wp1212_` | 18 / 0 / 0 | `1DBE877329DFE68B92BA43981A42264FBAC718DCD0CE069202E65361DC342C27` |
+| `trx/r1delivery.trx` | 候选，共用投递及恢复 | 27 / 0 / 0 | `0E7808B7CA211511185A79BB1DAD51EF71E584ECD8587FF5FB8ED1A936F19852` |
+| `trx/r1fb.trx` | 候选，`FullyQualifiedName~Wp0520_fb01_011` | 0 / 1 / 0 | `FD746591E250E00021DDB0EEA5EACBE93D7045EC05C5625F88247F8CC14C9317` |
+| `trx/r1control.trx` | 独立主线，同一会签过滤器 | 0 / 1 / 0 | `994461DFAF4603D90AA096AC7BE9D1B58D33FE300EC91AA364DF110F0081D265` |
+
+候选代码提交 `e4448729a5c7fc70ec6bad8f5d895736ff0fdab2`。R1 五例已含在本卡组中，去重后候选共 46 例，45 通过、1 基线同指纹失败、0 跳过。H1–H5 均通过，包括同根正反序与保存点回滚重取。发送前暂停与在途拒绝分别验证，未将一个窗口的结果代替另一个。实际浏览器 `browser-routes/result.json` 为 PASS，`browser-routes/owner-route.png` SHA-256 `84AAC54F4B6171ADC471D80D032B0F1C55EDFE5A7B27C01E9047A3938D257B7F`；`closed-r1routes.json` SHA-256 `EF4BFF15989FF2064D72C1CA2679AD70BDFE63BD2BB72561E3A21E5B00A45B0D`，与首轮旧主线重放一致。
+
+共用投递组过滤器为 `(FullyQualifiedName~Tool_delivery_|FullyQualifiedName~IterationReview_|FullyQualifiedName~ToolApprovalDelivery|FullyQualifiedName~IterationReviewDelivery|FullyQualifiedName~IterationApplication_|FullyQualifiedName~IterationWithdrawal_|FullyQualifiedName~WP1115_same_outbox)&FullyQualifiedName!~IterationWithdrawal_actual_C02_TLS`。覆盖 WMS 和 ITER 实际 TLS 送审。撤回 `IterationWithdrawal_actual_C02_TLS` 及非目标的文档、需求集、位置送审动态端口宿主未跑，原因是席位并行禁止端口 0；不计通过。前端组件及权限专项沿用首轮证据，R1 未改对应入口，未重跑。
+
+### 会签失败的独立对照
+
+代码提交后再次核实 `origin/main@ca054cca224d07c97408758a4d20a6a8ac92b6b0`，相对合并基线仅 5 份治理文档变化。`control.ps1` 从该提交独立归档到 `work/control`，逐文件核对 5,618 个 Git 原件（`logs/control-inputs.txt` SHA-256 `C4F9AF795BB17F83108EB56172573E8DBCF91E3343B02C0F8128EB45CC755442`）。独立 Release 重建 0 错误、314 警告，测试程序集 SHA-256 `2150FD9BC1D7D1AFD956F70FEE685EA1FED6CC7BBC8CDB13133EF976EE789CC5`，另起隔离 PG，非复用候选程序集。
+
+两边均通过提交人经理拒绝及无写入断言，在独立会签人签署处失败。`logs/r1fb-test.log:9`、`:11`、`:18` 指向工作树，`logs/r1control-test.log` 同行指向独立归档；均为 `Wp0520IterationDecisionPostgreSqlTests.cs:62` 调用、`IterationCandidateService.Reviews.cs:27` 抛出 `OrderPriceCorrectionException: ITERATION_REVIEW_CANDIDATE_NOT_READY`。与首轮同指纹，独立主线可复现，判为基线既有失败，不计通过、不推断根因、不修改会签逻辑或放松断言。原 AC、修订映射及 WP14-07/08/09 剩余出口不变。验证后已删除本轮编译输出、独立归档副本和六组 PG 临时目录，保留脚本、日志、TRX 和浏览器原件。
