@@ -2,6 +2,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Space;
+using CP6.Core.Services.Wms;
 
 namespace CP6.Core.Services.Mes;
 
@@ -66,6 +67,11 @@ public sealed partial class QualityPolicyOwnerV1
         Task<OperationsAccessV1> Reader(string resource) => access.SourceAsync(resource,ct);
         switch (r.Owner)
         {
+            case IqcQualityNoticeV1.Owner:
+                if (runtime.EvidenceMode != "REAL" ||
+                    resultReaders.OfType<IqcQualityResultReaderV1>().SingleOrDefault() is not { } iqc ||
+                    !await iqc.ReadDecision(access, fence.EnvironmentId, r, ct)) throw Hidden();
+                return;
             case ControlledDocumentValuesV1.Owner:
                 await documents.ReviewSource(await Reader(OperationsOwnerV1.ControlledDocument),r,false,ct,fence.EnvironmentId.ToString("D"));
                 return;

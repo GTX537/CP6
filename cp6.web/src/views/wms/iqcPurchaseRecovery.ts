@@ -15,6 +15,21 @@ export interface IqcAttempt {
 
 const storageKey = 'cp6-iqc-purchase-attempt-v1'
 
+// 只有本次明确未写入，才允许放弃原意图。未知的代理或锁冲突响应继续查原键。
+const rejectedConflicts = new Set([
+  'IQC_COMMAND_CONFLICT', 'IQC_SOURCE_SCOPE_CHANGED', 'IQC_RECEIPT_QUALITY_SCOPE_CHANGED', 'IQC_PROGRAM_CHANGED',
+  'IQC_TASK_BASIS_CHANGED', 'IQC_TASK_STATE_CHANGED', 'IQC_TASK_NOT_EXECUTING', 'IQC_OBSERVATION_SET_CHANGED',
+  'IQC_QUALIFICATION_CHANGED', 'IQC_PROFESSIONAL_EVIDENCE_CHANGED', 'IQC_SLOT_HEAD_CHANGED', 'IQC_SAMPLE_ALREADY_TAKEN',
+  'SLOT_ALREADY_OBSERVED', 'IQC_RETEST_INCOMPLETE', 'IQC_WITHDRAWAL_REQUIRED', 'CONTENT_APPROVAL_STALE', 'STALE_FAMILY_PROOF',
+])
+
+export function afterIqcFailure(status?: number, code?: string): IqcAttempt['recovery'] | null {
+  if (status === 503 && code === 'TECHNICAL_RETRY' || status === 409 && code === 'IQC_CONTENT_APPROVAL_REQUIRED')
+    return 'TECHNICAL_RETRY'
+  if (status === 409) return code && rejectedConflicts.has(code) ? null : 'UNKNOWN'
+  return status && [400, 403, 404, 412, 422].includes(status) && code ? null : 'UNKNOWN'
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -51,7 +66,36 @@ export function matchIqcReceipt(attempt: unknown, response: unknown): string | n
       receipt !== id(response, 'receiptId') || part !== id(response, 'partId') ||
       !Object.hasOwn(response, 'revision') || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1 ||
       !/^[0-9a-f]{64}$/.test(text(response, 'observationSnapshotRef') ?? '')) return null
-  if (action === 'REGISTER') {
+  if (action === 'FREEZE' || action === 'REVIEW_PACKET' || action === 'DECIDE') {
+    if (id(attempt, 'taskId') !== task || !Object.hasOwn(response, 'disposition') || !record(response.disposition)) return null
+    const detail = response.disposition
+    let input: unknown
+    try { input = JSON.parse(text(attempt, 'body') ?? '') } catch { return null }
+    if (!record(input) || !Object.hasOwn(input, 'expectedRevision') || !Object.hasOwn(detail, 'revision') ||
+      typeof input.expectedRevision !== 'number' || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 ||
+      !Number.isSafeInteger(detail.revision) || detail.revision !== input.expectedRevision + 1) return null
+    const packet = id(detail, 'packetId')
+    const digest = text(detail, 'packetDigest')
+    if (!packet || !digest || !/^[0-9a-f]{64}$/.test(digest)) return null
+    const state = text(response, 'state')
+    if (action === 'FREEZE') {
+      if (state !== 'FROZEN' || text(input, 'observationSnapshotRef') !== text(response, 'observationSnapshotRef')) return null
+    } else {
+      if (packet !== id(input, 'packetId') || digest !== text(input, 'packetDigest')) return null
+      if (action === 'REVIEW_PACKET') {
+        if (!state || !['APPROVED', 'RETURNED', 'REJECTED'].includes(state) || text(input, 'outcome') !== state) return null
+      } else if (state === 'TRANSFERRED') {
+        if (text(input, 'kind') !== 'TRANSFER' ||
+          ['grKey', 'stockKey', 'decisionId', 'sequence'].some(field => detail[field] != null)) return null
+      } else {
+        const gr = id(detail, 'grKey'), stock = id(detail, 'stockKey')
+        if (!['FULL_SNAPSHOT', 'DELTA', 'WITHDRAW'].includes(text(input, 'kind') ?? '') ||
+          state !== 'DECIDED' || !gr || !stock || gr === stock || !id(detail, 'decisionId') ||
+          !Object.hasOwn(detail, 'sequence') || typeof detail.sequence !== 'number' ||
+          !Number.isSafeInteger(detail.sequence) || detail.sequence <= 0) return null
+      }
+    }
+  } else if (action === 'REGISTER') {
     if (!Object.hasOwn(attempt, 'taskId') || attempt.taskId !== null || text(response, 'state') !== 'CREATED') return null
   } else {
     const expectedStates: Partial<Record<IqcAction, string>> = { ASSIGN: 'ASSIGNED', START: 'IN_PROGRESS', CANCEL: 'CANCELLED' }

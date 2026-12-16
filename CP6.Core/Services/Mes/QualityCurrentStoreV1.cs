@@ -118,6 +118,19 @@ internal sealed class QualityCurrentStoreV1(CP6Context db, Guid environment, str
             WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode={mode} AND use_key={UseKey(effect)}
             """).SingleOrDefaultAsync(ct);
 
+    // 最终点在原连接核对实际写入。正文同时绑定效果、业务摘要、双坐标、决定和消费结果原件。
+    internal Task<bool> MatchesUse(QualityUseFactV1 fact, Guid actor, CancellationToken ct)
+    {
+        var body = QualityPolicyEvidenceV1.Encode(fact);
+        return db.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM cp6_quality_policy_v1.effect_uses
+            WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND mode={mode}
+              AND use_key={UseKey(fact.Effect)} AND source_scope={UseScope(fact.Effect)} AND actor_id={actor}
+              AND guard_digest={fact.GuardDigest} AND resolution_digest={fact.Guard.ResolutionDigest}
+              AND digest={MainOwnerOperationJournalV1.Digest(body)} AND body={body}
+            """).AnyAsync(ct);
+    }
+
     internal Task<List<Original>> UsesForSource(QualityEffectIdentityV1 effect,CancellationToken ct) =>
         db.Database.SqlQuery<Original>($"""
             SELECT body AS "Body",digest AS "Digest" FROM cp6_quality_policy_v1.effect_uses

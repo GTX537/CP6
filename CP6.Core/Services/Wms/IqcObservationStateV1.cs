@@ -259,7 +259,7 @@ internal sealed class IqcObservationStateV1(IqcFrozenTaskV1 task, IReadOnlyList<
         }) };
     }
 
-    private static bool RulingCovers(IqcEpisodeV1 episode, IqcRulingV1 ruling, IqcSlotEntryV1[] slots)
+    internal static bool RulingCovers(IqcEpisodeV1 episode, IqcRulingV1 ruling, IqcSlotEntryV1[] slots)
     {
         var group = slots.Where(s => s.Slot.Id == episode.BaseSlotId || s.Slot.EpisodeId == episode.Id).ToArray();
         return group.SelectMany(s => s.History).Select(m => m.Reference).SequenceEqual(ruling.ConsideredMeasurements)

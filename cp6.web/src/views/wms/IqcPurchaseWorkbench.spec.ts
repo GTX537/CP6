@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { AUTH_EVENT } from '@/auth/identity'
 import type { IqcTask } from '@/api/wms/iqcPurchase'
-import { readIqcAttempt } from './iqcPurchaseRecovery'
+import { readIqcAttempt, writeIqcAttempt, type IqcAttempt } from './iqcPurchaseRecovery'
 import Workbench from './IqcPurchaseWorkbench.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'simulated-iqc-identity', identityStamp: () => mocks.identity }))
 vi.mock('@/api/wms/iqcPurchase', () => ({
-  iqcPaths: { REGISTER: 'tasks', START: 'start', CANCEL: 'cancellations', ASSIGN: 'assignments' },
+  iqcPaths: { REGISTER: 'tasks', START: 'start', CANCEL: 'cancellations', ASSIGN: 'assignments', DECIDE: 'decisions' },
   iqcPurchase: mocks.api,
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (_: string, fallback: string) => fallback }) }))
@@ -40,7 +40,7 @@ function render() {
         ElInput: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
           template: '<input :disabled="disabled" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
         ElTag: { template: '<span><slot /></span>' },
-        ElOption: true, ElSelect: true, ElTable: true,
+        ElOption: true, ElSelect: true, ElTable: true, ElTableColumn: true,
       },
     },
   })
@@ -96,6 +96,93 @@ describe('采购来料执行工作台', () => {
     expect(readIqcAttempt()).toBeNull()
     expect(wrapper.text()).toContain('执行中')
   })
+
+  function rolledBackDecision(): IqcAttempt {
+    const command: IqcAttempt = { stamp: mocks.identity, action: 'DECIDE', key: crypto.randomUUID(), taskId, receiptId, partId,
+      etag: '"隔离处置强标签"', recovery: 'TECHNICAL_RETRY',
+      body: JSON.stringify({ expectedRevision: 2, packetId: secondId, packetDigest: digest, kind: 'FULL_SNAPSHOT' }) }
+    writeIqcAttempt(command)
+    return command
+  }
+
+  it('首次发送前已同步保存同一份未证请求', async () => {
+    mocks.api.task.mockResolvedValueOnce(taskView())
+    let persisted: IqcAttempt | null = null
+    mocks.api.send.mockImplementationOnce(() => {
+      persisted = readIqcAttempt()
+      return new Promise(() => {})
+    })
+    const wrapper = render()
+    await flushPromises()
+    await open(wrapper, taskId)
+    await button(wrapper, '开始执行').trigger('click')
+    await wrapper.get('form input').setValue('首发说明')
+    await wrapper.get('form').trigger('submit')
+    const [action, task, key, etag, body] = mocks.api.send.mock.calls[0]!
+    expect(persisted).toEqual({ action, taskId: task, key, etag, body, stamp: mocks.identity, receiptId, partId, recovery: 'UNKNOWN' })
+  })
+
+  it('无法同步保存未证状态时不重发，原回滚请求仍可恢复', async () => {
+    const command = rolledBackDecision()
+    const wrapper = render()
+    const save = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('空间不足') })
+    try {
+      await button(wrapper, '按原键重试').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('无法保存原请求，未发送')
+      expect(mocks.api.send).not.toHaveBeenCalled()
+      expect(readIqcAttempt()).toEqual(command)
+    } finally { save.mockRestore() }
+  })
+
+  it('决定重试在途刷新仅查原键，迟到的回滚不能覆盖新实例查回的决定', async () => {
+    const command = rolledBackDecision()
+    let reject!: (failure: unknown) => void
+    let persisted: IqcAttempt | null = null
+    mocks.api.send.mockImplementationOnce(() => {
+      persisted = readIqcAttempt()
+      return new Promise((_, fail) => { reject = fail })
+    })
+    const first = render()
+    await button(first, '按原键重试').trigger('click')
+    first.unmount()
+    const refreshed = render()
+    await flushPromises()
+    expect(persisted).toEqual({ ...command, recovery: 'UNKNOWN' })
+    expect(mocks.api.send).toHaveBeenCalledWith('DECIDE', taskId, command.key, command.etag, command.body)
+    expect(refreshed.text()).not.toMatch(/修改后重新提交|按原键重试/)
+    mocks.api.result.mockResolvedValueOnce({ action: 'DECIDE', requestKey: command.key, taskId, receiptId, partId,
+      revision: 2, state: 'DECIDED', observationSnapshotRef: digest, disposition: { revision: 3, packetId: secondId,
+        packetDigest: digest, decisionId: crypto.randomUUID(), sequence: 1, grKey: crypto.randomUUID(), stockKey: crypto.randomUUID() } })
+    mocks.api.task.mockResolvedValueOnce(taskView(taskId, 'DISPOSITION_RECORDED'))
+    await button(refreshed, '查询原结果').trigger('click')
+    await flushPromises()
+    reject({ response: { status: 503, data: { code: 'TECHNICAL_RETRY' } } })
+    await flushPromises()
+    expect(mocks.api.result).toHaveBeenCalledWith(command.key)
+    expect(mocks.api.send).toHaveBeenCalledTimes(1)
+    expect(refreshed.text()).toContain('已记录专业决定')
+    expect(readIqcAttempt()).toBeNull()
+  })
+
+  it.each(['LOCK_CONFLICT', 'PAUSED', 'IQC_COMMAND_CONFLICT', 'IQC_CONTENT_APPROVAL_REQUIRED'])(
+    '409 %s 按是否明确拒绝区分未证、异体和可恢复的批准缺失', async code => {
+      const command = rolledBackDecision()
+      mocks.api.send.mockRejectedValueOnce({ response: { status: 409, data: { code } } })
+      const wrapper = render()
+      await button(wrapper, '按原键重试').trigger('click')
+      await flushPromises()
+      if (code === 'IQC_COMMAND_CONFLICT') {
+        expect(wrapper.text()).toContain('原请求键已绑定其他命令')
+        expect(readIqcAttempt()).toBeNull()
+      } else if (code === 'IQC_CONTENT_APPROVAL_REQUIRED') {
+        expect(readIqcAttempt()).toEqual(command)
+        expect(wrapper.text()).toContain('按原键重试')
+      } else {
+        expect(readIqcAttempt()).toEqual({ ...command, recovery: 'UNKNOWN' })
+        expect(wrapper.text()).toContain('查询原结果')
+      }
+    })
 
   it('迟到的历史和原键回执无法应用到新对象或新身份', async () => {
     let acceptFirst!: (value: unknown) => void
