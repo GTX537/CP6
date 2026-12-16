@@ -99,3 +99,70 @@ export interface AssetDisposal {
   status?: number
   reason?: string
 }
+
+// V1 只读预检。金额、残值率和工作量全程保留输入文本。
+export type AssetDraftBookV1 = Pick<import('@/api/fin/glAccountWorkflow').GlChoice, 'contextToken' | 'scope'>
+interface AssetDraftBaseV1 {
+  scope: AssetDraftBookV1['scope']
+  expectedHead?: string
+  id?: string
+  method?: number
+  lifeMonths?: number
+  salvageRate?: string
+}
+export interface AssetCategoryDraftV1 extends AssetDraftBaseV1 {
+  parentId?: string
+}
+type AssetFieldMode = 'UNSET' | 'INHERIT' | 'OVERRIDE'
+export interface AssetCardDraftV1 extends AssetDraftBaseV1 {
+  categoryId: string
+  assetNo?: string
+  changeKind?: 'METADATA' | 'FINANCIAL'
+  location?: string
+  custodian?: string
+  remarks?: string
+  registration?: 'NEW_REGISTER' | 'OPENING_IMPORT'
+  acquisitionDate?: string
+  originalValue?: string
+  currency?: string
+  methodMode?: AssetFieldMode
+  lifeMode?: AssetFieldMode
+  salvageMode?: 'UNSET' | 'INHERIT' | 'RATE' | 'AMOUNT'
+  salvageAmount?: string
+  totalWorkload?: string
+  workloadUnit?: string
+  expenseAccountId?: string
+  expenseMode?: 'INHERIT' | 'OVERRIDE'
+  machineId?: string
+  costCenterId?: string
+  effectiveDate?: string
+  calendarId?: string
+  startPolicyId?: string
+  recognition?: { kind: 'RECOGNITION_FACT' | 'NO_NEW_ACCOUNTING_POLICY'; locator: string }
+  opening?: {
+    asOf?: string
+    accumulated?: string
+    fulfilledPeriods?: number
+    lastPeriod?: string
+    bookLocator?: string
+    reviewLocator?: string
+    fulfillmentLocator?: string
+    accumulatedWorkload?: string
+    workloadLocator?: string
+    legacyVoucherNo?: string
+  }
+}
+export interface AssetDraftResultV1 {
+  code: 409 | 412 | 422 | 428 | 503
+  issues: string[]
+  isExecutionPermit: false
+  canPublish: false
+  canActivate: false
+  currentHead?: string | null
+  method?: number | null
+  lifeMonths?: number | null
+  salvageRate?: string | null
+  salvageAmount?: string | null
+  history?: 'LEGACY_UNPROVEN' | null
+  observedCenterId?: string | null
+}
