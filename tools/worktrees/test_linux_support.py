@@ -41,12 +41,15 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual({s['id']: s['path'] for s in windows['slots']}, {
             'DEV-4': 'D:/CP6-worktrees/wave17-dispatch-20261018',
             'DEV-2': 'D:/CP6-worktrees/dev-2',
+            'INTEGRATION-2': 'D:/CP6-worktrees/s02-00-20261012',
         })
-        self.assertEqual(len(windows['retained_worktrees']), 1)
-        retained = windows['retained_worktrees'][0]
-        self.assertEqual(retained['path'], 'D:/CP6-worktrees/s02-00-20261012')
-        self.assertEqual((retained['status'], retained['repository']), ('retained', 'CP6'))
-        self.assertNotIn('id', retained)
+        self.assertEqual(windows['retained_worktrees'], [])
+        review = manage.registry_config.registered_seat(windows, 'INTEGRATION-2')
+        self.assertEqual((review['status'], review['repository'], review['kind']), ('fixed', 'CP6', 'integration'))
+        self.assertEqual(review['previous_slot'], 'INTEGRATION-1')
+        self.assertEqual(review['port_range'], [55500, 55519])
+        self.assertEqual((review['pg_port'], review['proxy_port']), (55500, 55501))
+        self.assertNotIn('INTEGRATION-2', {seat['id'] for seat in linux['slots']})
         self.assertNotIn('retained_worktrees', linux)
         self.assertEqual(linux['primary_checkouts'][0]['path'], '/home/test/CP6')
         self.assertEqual(linux['slots'][0]['path'], '/home/test/CP6-worktrees/dev-1')
@@ -59,7 +62,8 @@ class RegistryTests(unittest.TestCase):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         expected = json.loads(path.read_text(encoding='utf-8')).get('active_platforms')
         self.assertIsInstance(expected, dict)
-        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'DEV-3', 'DEV-4', 'INTEGRATION-1'})
+        self.assertEqual(set(expected), {'DEV-1', 'DEV-2', 'DEV-3', 'DEV-4', 'INTEGRATION-1', 'INTEGRATION-2'})
+        self.assertEqual(expected['INTEGRATION-2'], 'windows')
         for platform in ('windows', 'linux'):
             with self.subTest(platform=platform):
                 policy = manage.registry_config.load(path, platform=platform)
@@ -84,7 +88,7 @@ class RegistryTests(unittest.TestCase):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         windows = manage.registry_config.load(path, platform='windows', windows_root=PureWindowsPath('D:/'))
         self.assertEqual(windows['limits']['development_worktrees'], 4)
-        self.assertEqual(windows['limits']['integration_worktrees'], 1)
+        self.assertEqual(windows['limits']['integration_worktrees'], 2)
         self.assertEqual(windows['active_platforms']['DEV-4'], 'windows')
         fourth = manage.registry_config.registered_seat(windows, 'DEV-4')
         self.assertEqual((fourth['kind'], fourth['repository']), ('development', 'CP6'))
@@ -97,9 +101,32 @@ class RegistryTests(unittest.TestCase):
     def test_legacy_registry_cannot_admit_dev4_without_platform_and_port_checks(self):
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
-            fixture.write_text(json.dumps(dict(schema_version=2, slots=[dict(id='DEV-4')])), encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
-                manage.registry_config.load(fixture, platform='windows')
+            for slot in ('DEV-4', 'INTEGRATION-2'):
+                fixture.write_text(json.dumps(dict(schema_version=2, slots=[dict(id=slot)])), encoding='utf-8')
+                with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, '未经批准的席位编号'):
+                    manage.registry_config.load(fixture, platform='windows')
+
+    def test_second_integration_seat_requires_windows_and_two_global_slots(self):
+        path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
+        registry = json.loads(path.read_text(encoding='utf-8'))
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / 'registry.json'
+            for platform, slot in (('linux', 'INTEGRATION-1'), ('windows', 'INTEGRATION-2')):
+                policy = manage.registry_config.load(path, platform=platform)
+                self.assertEqual(policy['limits']['integration_worktrees'], 2)
+                self.assertEqual([s['id'] for s in policy['slots'] if s['kind'] == 'integration'], [slot])
+            registry['limits']['integration_worktrees'] = 1
+            fixture.write_text(json.dumps(registry), encoding='utf-8')
+            for platform in ('windows', 'linux'):
+                with self.assertRaisesRegex(ValueError, '^QUOTA: 固定 integration'):
+                    manage.registry_config.load(fixture, platform=platform)
+            registry['limits']['integration_worktrees'] = 2
+            registry['platforms']['linux']['slots'].append(dict(id='INTEGRATION-2', kind='integration'))
+            registry['active_platforms']['INTEGRATION-2'] = 'linux'
+            fixture.write_text(json.dumps(registry), encoding='utf-8')
+            for platform in ('windows', 'linux'):
+                with self.assertRaisesRegex(ValueError, '^POLICY: .*INTEGRATION-2'):
+                    manage.registry_config.load(fixture, platform=platform)
 
     def test_windows_rejects_incomplete_overlapping_or_default_postgres_ports(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
@@ -138,8 +165,11 @@ class RegistryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
             for field, destination in (('path', 'WAVE17-dispatch-20261018'),
-                                       ('replacement_path', 'S02-00-20261012')):
+                                       ('replacement_path', 'S02-00-20261012'),
+                                       ('replacement_path', 'RETAINED')):
                 registry = json.loads(source)
+                registry['platforms']['windows']['retained_worktrees'] = [
+                    dict(path='@windows/CP6-worktrees/retained', status='retained', repository='CP6')]
                 slots = {s['id']: s for s in registry['platforms']['windows']['slots']}
                 slots['DEV-2'][field] = f'@windows/CP6-worktrees/{destination}'
                 fixture.write_text(json.dumps(registry), encoding='utf-8')
@@ -152,7 +182,7 @@ class RegistryTests(unittest.TestCase):
         source = path.read_text(encoding='utf-8')
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
-            for slot_id, kind in (('DEV-5', 'development'), ('INTEGRATION-2', 'integration')):
+            for slot_id, kind in (('DEV-5', 'development'), ('INTEGRATION-3', 'integration')):
                 with self.subTest(slot=slot_id):
                     registry = json.loads(source)
                     registry['active_platforms'][slot_id] = 'windows'
@@ -189,7 +219,7 @@ class RegistryTests(unittest.TestCase):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
         registry = json.loads(path.read_text(encoding='utf-8'))
         valid = {'DEV-1': 'linux', 'DEV-2': 'windows', 'DEV-3': 'linux', 'DEV-4': 'windows',
-                 'INTEGRATION-1': 'linux'}
+                 'INTEGRATION-1': 'linux', 'INTEGRATION-2': 'windows'}
         with tempfile.TemporaryDirectory() as temp:
             fixture = Path(temp) / 'registry.json'
             fixture.write_text(json.dumps(dict(registry, active_platforms=valid)), encoding='utf-8')
@@ -199,7 +229,8 @@ class RegistryTests(unittest.TestCase):
                 ('缺席位', {'DEV-1': 'linux'}),
                 ('未知席位', dict(valid, UNKNOWN='linux')),
                 ('原开发席不再登记 Windows 路径', {**valid, 'DEV-1': 'windows'}),
-                ('保留目录不能启用复核席', {**valid, 'INTEGRATION-1': 'windows'}),
+                ('原复核席不再登记 Windows 路径', {**valid, 'INTEGRATION-1': 'windows'}),
+                ('本机复核席未登记 Linux 路径', {**valid, 'INTEGRATION-2': 'linux'}),
                 ('仅 Linux 登记的席位转为 Windows', {**valid, 'DEV-3': 'windows'}),
                 ('仅 Windows 登记的席位转为 Linux', {**valid, 'DEV-4': 'linux'}),
                 ('非法值', {**valid, 'DEV-1': 'darwin'}),
