@@ -29,6 +29,9 @@ public class MrpEngine : IMrpEngine
         _policy = policy;
     }
 
+    public Task<SupplyPageV1> SupplyAsync(Guid cutId, int ordinal, CancellationToken ct = default) =>
+        _supply.ReadMrpAsync(cutId, ordinal, ct);
+
     /// <summary>毛需求累加器：逐层 net 前把各上层贡献汇齐到此（防共用料重复 netting）。</summary>
     private sealed class DemandAccum
     {
@@ -39,31 +42,8 @@ public class MrpEngine : IMrpEngine
 
     public async Task<Plan_MrpRun> RunAsync(MrpRunRequest request)
     {
-        // ── 0. 建运算批次（采番） ──
-        var (runNo, _) = await DocNumber.NextAsync(_db, "MRP");
-        var run = new Plan_MrpRun
-        {
-            RunNo = runNo,
-            RunAt = DateTime.Now,
-            ScopeJson = request.ScopeJson,
-            Status = (int)MrpRunStatus.Running,
-        };
-        _db.MrpRuns.Add(run);
-
-        // ── 1. 复算存活：建议态计划订单作废重生（已确认/已转单保留并当供给）──
-        var staleSuggested = await _db.PlannedOrders
-            .Where(o => !o.IsDeleted && o.Status == (int)PlannedOrderStatus.Suggested)
-            .ToListAsync();
-        if (staleSuggested.Count > 0)
-        {
-            var staleIds = staleSuggested.Select(o => o.Id).ToHashSet();
-            foreach (var o in staleSuggested) o.IsDeleted = true;
-            var stalePegs = await _db.Peggings
-                .Where(p => !p.IsDeleted && staleIds.Contains(p.PlannedOrderId))
-                .ToListAsync();
-            foreach (var p in stalePegs) p.IsDeleted = true;
-        }
-        await _db.SaveChangesAsync();   // 落运算批次（取 Id）+ 旧建议作废
+        // 先完成全部层级的只读试算。任一子料缺准确供给时，旧批次、建议和关联均不变。
+        var requirements = new List<Plan_NetRequirement>();
 
         // ── 2. 载入主数据：BOM / 规格 / 段成率，算低层码 ──
         var allBom = await _db.ProductMaterials.AsNoTracking().Where(m => !m.IsDeleted).ToListAsync();
@@ -119,9 +99,8 @@ public class MrpEngine : IMrpEngine
                 var net = a.Gross - sup.Total - pol.SafetyStock;
                 if (net < 0) net = 0;
 
-                _db.NetRequirements.Add(new Plan_NetRequirement
+                requirements.Add(new Plan_NetRequirement
                 {
-                    MrpRunId = run.Id,
                     ItemCd = item,
                     Bucket = bucket,
                     Gross = a.Gross,
@@ -142,7 +121,6 @@ public class MrpEngine : IMrpEngine
 
                 var po = new Plan_PlannedOrder
                 {
-                    MrpRunId = run.Id,
                     Type = (int)(isMake ? PlannedOrderType.Production : PlannedOrderType.Purchase),
                     ItemCd = item,
                     Qty = qty,
@@ -150,7 +128,6 @@ public class MrpEngine : IMrpEngine
                     ReleaseDate = releaseDate,
                     Status = (int)PlannedOrderStatus.Suggested,
                 };
-                _db.PlannedOrders.Add(po);
                 poPeggings.Add((po, new List<(int, string?, decimal)>(a.Peggings)));
 
                 // ── 展开下层：仅自制件且有 BOM 行（采购件买入不展开）──
@@ -170,7 +147,33 @@ public class MrpEngine : IMrpEngine
             }
         }
 
-        await _db.SaveChangesAsync();   // 落计划订单 + 净需求（po.Id 生成）
+        var (runNo, _) = await DocNumber.NextAsync(_db, "MRP");
+        var run = new Plan_MrpRun
+        {
+            RunNo = runNo, RunAt = DateTime.Now, ScopeJson = request.ScopeJson, Status = (int)MrpRunStatus.Running,
+        };
+        _db.MrpRuns.Add(run);
+        var staleSuggested = await _db.PlannedOrders
+            .Where(o => !o.IsDeleted && o.Status == (int)PlannedOrderStatus.Suggested)
+            .ToListAsync();
+        if (staleSuggested.Count > 0)
+        {
+            var staleIds = staleSuggested.Select(o => o.Id).ToHashSet();
+            foreach (var o in staleSuggested) o.IsDeleted = true;
+            var stalePegs = await _db.Peggings
+                .Where(p => !p.IsDeleted && staleIds.Contains(p.PlannedOrderId))
+                .ToListAsync();
+            foreach (var p in stalePegs) p.IsDeleted = true;
+        }
+        await _db.SaveChangesAsync();
+        foreach (var requirement in requirements) requirement.MrpRunId = run.Id;
+        _db.NetRequirements.AddRange(requirements);
+        foreach (var (po, _) in poPeggings)
+        {
+            po.MrpRunId = run.Id;
+            _db.PlannedOrders.Add(po);
+        }
+        await _db.SaveChangesAsync();
 
         // ── 5. 落 Pegging（钉住来源）──
         foreach (var (po, pegs) in poPeggings)

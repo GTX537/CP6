@@ -5,6 +5,8 @@
       <span class="subtitle">{{ t('净需求') }} · {{ t('计划订单') }} · {{ t('转单') }}</span>
     </div>
 
+    <MrpSupply />
+
     <el-card shadow="never">
       <div class="table-toolbar">
         <el-button v-permission="'plan-mrp:run'" type="primary" size="small" :loading="running" @click="runMrp">{{ t('按开口受注运算') }}</el-button>
@@ -71,6 +73,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mrpApi } from '@/api/plan/plan'
+import MrpSupply from './MrpSupply.vue'
 import type { MrpRun, PlannedOrder, NetRequirement } from '@/types/plan/plan'
 
 const { t } = useI18n()

@@ -3597,6 +3597,7 @@
     "20261212024500_MesWorkOrderReleaseV1",
     "20261212224700_CommercialIntakeAuthorityV1",
     "20261213140000_OaConnectorFailureRecoveryV1",
-    "20261216004000_SpaceSourceIdentitiesV1"
+    "20261216004000_SpaceSourceIdentitiesV1",
+    "20261216035500_SupplyCutV1"
   ]
 }
