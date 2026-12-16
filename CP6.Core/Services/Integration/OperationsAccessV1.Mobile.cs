@@ -15,6 +15,14 @@ internal sealed partial class OperationsAccessV1
             var ids = StandaloneDepartmentScopeV1.Objects(db, authority, "mobile-task");
             rows = rows.Where(t => ids.Contains(t.Id));
         }
+        var locations = MobileLocations();
+        // The task's display AreaCd and a source display number do not establish authority.
+        return rows.Where(t => locations.Any(l => l.WarehouseCd == t.WarehouseCd && l.LocationCd == t.FromLocationCd)
+            && locations.Any(l => l.WarehouseCd == t.WarehouseCd && l.LocationCd == t.ToLocationCd));
+    }
+
+    private IQueryable<Location> MobileLocations()
+    {
         var locations = db.Locations.AsNoTracking().Where(l => !l.IsDeleted);
         if (!authority.Actor.RoleIds.Contains(1))
         {
@@ -22,9 +30,7 @@ internal sealed partial class OperationsAccessV1
             locations = locations.Where(l => grants.Any(g => (g.WarehouseCd == "*" || g.WarehouseCd == l.WarehouseCd)
                 && (g.AreaCd == null || g.AreaCd == "" || g.AreaCd == "*" || g.AreaCd == l.AreaCd)));
         }
-        // The task's display AreaCd and a source display number do not establish authority.
-        return rows.Where(t => locations.Any(l => l.WarehouseCd == t.WarehouseCd && l.LocationCd == t.FromLocationCd)
-            && locations.Any(l => l.WarehouseCd == t.WarehouseCd && l.LocationCd == t.ToLocationCd));
+        return locations;
     }
 
     internal async Task<MobileTask> RequireMobileTask(string number, int? version, CancellationToken ct)

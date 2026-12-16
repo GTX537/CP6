@@ -19,6 +19,44 @@ public sealed class MobileTasksV2Controller : ControllerBase
 
     private string? CurrentUser => User.Identity?.Name;
 
+    // 所有操作先过同一披露门，写动作在 Owner 事务内按封闭信封单独复核。
+    [HttpGet("work-tasks")]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public Task<IReadOnlyList<MobileWorkTaskV3>> WorkList(CancellationToken ct, int page = 1, bool openOnly = true)
+        => _service.ListWorkAsync(page, openOnly, ct);
+
+    [HttpGet("work-tasks/{taskId:guid}")]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public Task<MobileWorkTaskV3> Work(Guid taskId, CancellationToken ct) => _service.WorkAsync(taskId, ct);
+
+    [HttpGet("work-tasks/{taskId:guid}/scan-profile")]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public async Task<MobileScanProfileV3> WorkProfile(Guid taskId, CancellationToken ct)
+        => (await _service.WorkAsync(taskId, ct)).Profile;
+
+    [HttpGet("work-tasks/{taskId:guid}/copies/{copyId:guid}")]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public Task<MobileCopyV3> WorkCopy(Guid taskId, Guid copyId, CancellationToken ct)
+        => _service.WorkCopyAsync(taskId, copyId, ct);
+
+    [HttpGet("work-tasks/operations/{operationId:guid}/outcome")]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public Task<MobileOutcomeV3> WorkOutcome(Guid operationId, CancellationToken ct)
+        => _service.WorkOutcomeAsync(operationId, ct);
+
+    [HttpGet("work-tasks/operations/{operationId:guid}")]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public Task<MobileWorkReceiptV3> WorkOriginal(Guid operationId, CancellationToken ct)
+        => _service.WorkOriginalAsync(operationId, ct);
+
+    [HttpPost("work-tasks")]
+    [HttpPost("work-tasks/{taskId:guid}")]
+    [RequestSizeLimit(65536)]
+    [RequirePermission("wms-mobile", "view", HideDeniedResource = true)]
+    public Task<MobileWorkReceiptV3> WorkCommand([FromRoute] Guid? taskId, [FromBody] System.Text.Json.JsonElement command,
+        [FromHeader(Name = "X-Mobile-Signature")] string? signature, CancellationToken ct)
+        => _service.ExecuteWorkAsync(taskId, command, signature, ct);
+
     [HttpGet("capabilities")]
     [RequirePermission("wms-mobile", "view")]
     public Task<MobileTaskCapabilitiesV1> Capabilities(CancellationToken ct) => _service.GetCapabilitiesAsync(ct);

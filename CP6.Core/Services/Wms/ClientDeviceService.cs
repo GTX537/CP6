@@ -402,7 +402,7 @@ public sealed partial class ClientDeviceService : IClientDeviceService
             new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) }, ct);
     }
 
-    private static bool VerifyRsa(string pem, byte[] data, byte[] signature)
+    internal static bool VerifyRsa(string pem, byte[] data, byte[] signature)
     {
         try
         {
@@ -417,7 +417,7 @@ public sealed partial class ClientDeviceService : IClientDeviceService
         }
     }
 
-    private static bool VerifyEcdsa(string pem, byte[] data, byte[] signature)
+    internal static bool VerifyEcdsa(string pem, byte[] data, byte[] signature)
     {
         try
         {

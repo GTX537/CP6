@@ -1,6 +1,6 @@
 namespace CP6.Core.Services.Wms;
 
-public interface IMobileTaskV2Service
+public interface IMobileTaskV2Service : IMobileWorkV3
 {
     Task<MobileTaskCapabilitiesV1> GetCapabilitiesAsync(CancellationToken ct = default);
     Task<PagedResult<MobileTaskV2Dto>> GetTasksAsync(MobileTaskV2Query query, CancellationToken ct = default);
@@ -45,5 +45,7 @@ public interface IMobileTaskV2Service
 public sealed record MobileTaskCapabilitiesV1(bool WritesAvailable, string Status)
 {
     public string ReadContract => "MOBILE-LEGACY-READ-1";
+    public string? WorkContract { get; init; }
+    public bool QuantityDispatchAvailable => false;
     public bool HistoricalResultsVerified => false;
 }
