@@ -128,7 +128,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_real_registry_routes_remote_and_unknown_slots_before_local_access(self):
         registry = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
-        for host, remote, slots in (('linux', 'windows', ('DEV-4',)),
+        for host, remote, slots in (('linux', 'windows', ('DEV-4', 'INTEGRATION-2')),
                                     ('windows', 'linux', ('DEV-1', 'DEV-3', 'INTEGRATION-1'))):
             policy = manage.registry_config.load(registry, platform=host, home=self.state.parent,
                                                  windows_root=self.state.parent)
@@ -257,14 +257,28 @@ class LifecycleTests(unittest.TestCase):
 
     def windows_with_old_slots(self):
         path = Path(manage.__file__).resolve().parents[2] / 'docs/development/worktrees/registry.json'
-        policy = manage.registry_config.load(path, platform='windows', windows_root=self.state.parent)
+        # 还原复核目录仅保留、尚未启用 INTEGRATION-2 时的登记。
+        registry = json.loads(path.read_text(encoding='utf-8'))
+        windows = registry['platforms']['windows']
+        review = next(s for s in windows['slots'] if s['id'] == 'INTEGRATION-2')
+        windows['slots'].remove(review)
+        del registry['active_platforms']['INTEGRATION-2']
+        windows['retained_worktrees'] = [dict(path=review['path'], repository=review['repository'],
+                                              previous_slot=review['previous_slot'], status='retained')]
+        fixture = self.state.with_name('registry.json')
+        fixture.write_text(json.dumps(registry), encoding='utf-8')
+        policy = manage.registry_config.load(fixture, platform='windows', windows_root=self.state.parent)
+        retained, = policy['retained_worktrees']
+        self.assertEqual(Path(retained['path']), self.state.parent / 'CP6-worktrees/s02-00-20261012')
+        self.assertEqual((retained['status'], retained['repository']), ('retained', 'CP6'))
+        self.assertNotIn('id', retained)
         manager = manage.Manager(policy, self.state, self.git)
         previous = manager.read()
         old_path = previous['slots'].pop('DEV-4')['path']
         previous['slots']['DEV-1'] = dict(id='DEV-1', path=old_path, repository='CP6',
                                           kind='development', task=None)
         previous['slots']['INTEGRATION-1'] = dict(id='INTEGRATION-1', repository='CP6', kind='integration',
-                                                  path=policy['retained_worktrees'][0]['path'], task=None)
+                                                  path=retained['path'], task=None)
         previous['slots']['DEV-2']['repository'] = 'CP6.CRM'
         previous['tasks']['CP6:OLD'] = dict(slot='DEV-1', status='merged', owner='OWNER', seat_released=True)
         manager.write(previous)
