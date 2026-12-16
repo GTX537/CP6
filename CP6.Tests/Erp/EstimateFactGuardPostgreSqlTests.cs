@@ -51,12 +51,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             {
                 var tx = db.Database.CurrentTransaction!;
                 await tx.CreateSavepointAsync("without_version",token);
+                // 产品采用与撤回共用的根门先行，再由事实守卫触达同根。回滚后交换次序。
+                await peerPrice.LockEstimateDraft(id,token);
+                Assert.Equal(1,await Calls());
                 await peer.HoldEstimateFacts(access,request,token);
                 await peer.HoldEstimateFacts(access,request with { GuardRequestId = Guid.NewGuid() },token);
                 Assert.Equal(1,await Calls());
                 await tx.RollbackToSavepointAsync("without_version",token);
                 Assert.Equal(0,await Calls());
                 await peer.HoldEstimateFacts(access,request with { GuardRequestId = Guid.NewGuid() },token);
+                Assert.Equal(1,await Calls());
+                await peerPrice.LockEstimateDraft(id,token);
                 Assert.Equal(1,await Calls());
                 return true;
 
@@ -89,6 +94,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             { ActorPolicyRef = a.ReadScopeVersion, GuardRequestId = Guid.NewGuid() }),default,true);
         Assert.Equal("HELD",(await Hold(request)).Status);
         foreach (var bad in new[] { request with { Purpose = "QUOTE_BASIS" },
+            request with { ExpectedQtnHead = null! },
+            request with { ExpectedQtnHead = request.ExpectedQtnHead with { Owner = "" } },
+            request with { ExpectedQtnHead = request.ExpectedQtnHead with { Id = null! } },
+            request with { ExpectedQtnHead = request.ExpectedQtnHead with { Version = "" } },
+            request with { ExpectedQtnHead = request.ExpectedQtnHead with { Digest = "" } },
             request with { Subject = subject with { QuoteRef = subject.QuoteRef with { QuoteVersion = "" } } },
             request with { Subject = subject with { FormatRef = subject.FormatRef with { Revision = "" } } },
             request with { Purpose = "PRODUCT_REFERENCE" },request with { RequiredFieldPaths = [] },

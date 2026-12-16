@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createHash, randomUUID } from 'node:crypto'
 import { createI18n } from 'vue-i18n'
 import { normalizeEstimateTag } from './estimateCalculationRecovery'
 import EstimateCalculationPanel from './EstimateCalculationPanel.vue'
@@ -70,7 +71,206 @@ describe('版本封存与原键恢复', () => {
     expect(matchesVersionReceipt({ ...receipt, receiptHash: '' },intent)).toBe(false)
     expect(matchesVersionReceipt({ ...receipt, estimateId: runId },intent)).toBe(false)
   })
-  beforeEach(() => { sessionStorage.clear(); mocks.stamp = '身份甲'; mocks.post.mockReset(); mocks.get.mockReset() })
+  beforeEach(() => {
+    sessionStorage.clear(); mocks.stamp = '身份甲'; mocks.post.mockReset(); mocks.get.mockReset()
+    vi.stubGlobal('crypto', { randomUUID, subtle: { digest: async (name: string, bytes: Uint8Array) =>
+      createHash(name).update(bytes).digest() } })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  const slot = `cp6.estimate.version:${estimateId}`
+  const saved = () => JSON.parse(sessionStorage.getItem(slot) ?? 'null')
+  const failure = (status: number, message: string) => ({ isAxiosError: true, response: { status, data: { message } } })
+  const query = async (vm: ReturnType<typeof panel>) => {
+    await vm.get('[data-test="query"]').trigger('click')
+    await flushPromises()
+  }
+  function original(i: VersionIntent) {
+    const seal = i.operation === 'SEAL'
+    return { code: 0, data: { commandKey: i.commandKey, estimateId, operation: i.operation, outcome: 'APPLIED',
+      draftRevision: 2, run: reference, version, receiptHash: digest, planDigest: digest, disclosureDigest: digest,
+      control: { version, state: seal ? 'AVAILABLE' : 'WITHDRAWN', controlRevision: seal ? 1 : 2,
+        eTag: `"EST-CONTROL:${estimateId}:1:${seal ? 1 : 2}"` } } }
+  }
+  async function startWrite(operation: 'SEAL' | 'WITHDRAW', send: () => Promise<unknown>) {
+    const vm = operation === 'SEAL' ? await calculate() : panel()
+    const button = (text: string) => vm.findAll('.versions button').find(b => b.text() === text)!
+    if (operation === 'SEAL') {
+      mocks.post.mockResolvedValueOnce({ code: 0, data: preview })
+      await button('封存预览').trigger('click'); await flushPromises()
+      await vm.get('[data-test="ack"]').setValue(true)
+      await vm.get('[data-test="reason"]').setValue('保存依据')
+    } else {
+      mocks.post.mockResolvedValueOnce({ code: 0, data: { items: [{ reference: version, state: 'AVAILABLE',
+        purposeNote: '原依据', controlRevision: 1, etag: `"EST-CONTROL:${estimateId}:1:1"` }] } })
+      await button('查看历史版本').trigger('click'); await flushPromises()
+      await button('撤回版本').trigger('click'); await vm.get('.versions input').setValue('停止使用')
+    }
+    mocks.post.mockImplementationOnce(send)
+    await button(operation === 'SEAL' ? '确认封存' : '确认撤回').trigger('click'); await flushPromises()
+    return vm
+  }
+  for (const operation of ['SEAL','WITHDRAW'] as const) {
+    it(`${operation} 在途重挂只查 A19，404 未见仍未知，迟到成功与原回执仅收敛一次`, async () => {
+      let resolve!: (value: unknown) => void
+      const pending = new Promise(r => { resolve = r })
+      const vm = await startWrite(operation, () => pending)
+      const i = saved(), count = mocks.post.mock.calls.length
+      vm.unmount()
+      const second = panel()
+      expect(second.find('[data-test="retry"]').exists()).toBe(false)
+      expect(second.find('[data-test="revise"]').exists()).toBe(false)
+      mocks.get.mockRejectedValueOnce(failure(404,'NOT_FOUND'))
+      await query(second)
+      expect(mocks.get.mock.calls[0]![0]).toBe('/main/v2/estimates/commands/' + i.commandKey)
+      expect(saved()).toEqual(i)
+      expect(second.text()).not.toContain('按原命令重试')
+      mocks.get.mockResolvedValueOnce(original(i))
+      resolve(original(i)); await flushPromises()
+      expect(second.text()).toContain(operation === 'SEAL' ? 'V1 · 已封存' : 'V1 · 已撤回')
+      expect(saved()).toBeNull()
+      expect(mocks.post).toHaveBeenCalledTimes(count)
+      second.unmount()
+    })
+    it(`${operation} 发送前同步保存 UNKNOWN，显式无效果证明才允许原键原体重试`, async () => {
+      let before, retryBefore
+      const vm = await startWrite(operation, async () => { before = saved(); throw failure(503,'COMMIT_UNKNOWN') })
+      const first = mocks.post.mock.calls.at(-1)!, i = saved()
+      expect(before).toMatchObject({ phase: 'UNKNOWN', identityStamp: '身份甲', operation, body: first[1],
+        commandKey: first[2].headers['Idempotency-Key'], etag: first[2].headers['If-Match'],
+        bodyDigest: createHash('sha256').update(JSON.stringify(first[1])).digest('hex'), sentAt: expect.any(Number) })
+      expect(i.sentAt).toBeGreaterThan(0)
+      const proof = { commandKey: i.commandKey, estimateId, operation, bodyDigest: i.bodyDigest, etag: i.etag,
+        state: 'ROLLED_BACK', noEffectProven: true }
+      for (const bad of [{ noEffectProven: false },{ state: 'IN_FLIGHT' },{ bodyDigest: 'b'.repeat(64) },
+        { commandKey: runId },{ etag: '' },{ operation: null },{ estimateId: undefined }]) {
+        mocks.get.mockResolvedValueOnce({ code: 0, data: { ...proof, ...bad } }); await query(vm)
+        expect(vm.text()).not.toContain('按原命令重试')
+      }
+      mocks.get.mockResolvedValueOnce({ code: 0, data: proof }); await query(vm)
+      vm.unmount()
+      const second = panel()
+      mocks.post.mockImplementationOnce(async () => { retryBefore = saved(); return original(i) })
+      await second.get('[data-test="retry"]').trigger('click'); await flushPromises()
+      expect(retryBefore).toMatchObject({ phase: 'UNKNOWN', commandKey: i.commandKey, bodyDigest: i.bodyDigest })
+      expect(mocks.post.mock.calls.at(-1)).toEqual(first)
+      expect(saved()).toBeNull()
+      second.unmount()
+    })
+  }
+  it('重挂后的异体拒绝使在途查询失效，迟到原件不能覆盖终态', async () => {
+    let reject!: (error: unknown) => void, resolve!: (result: unknown) => void
+    const vm = await startWrite('WITHDRAW', () => new Promise((_,r) => { reject = r }))
+    const i = saved()
+    vm.unmount()
+    const second = panel()
+    mocks.get.mockReturnValueOnce(new Promise(r => { resolve = r }))
+    await query(second)
+    reject(failure(409,'KEY_REUSED_WITH_DIFFERENT_INTENT')); await flushPromises()
+    resolve(original(i)); await flushPromises()
+    expect(saved()).toEqual({ ...i, phase: 'REJECTED' })
+    expect(second.find('[data-test="restart"]').exists()).toBe(true)
+    expect(second.text()).not.toContain('V1 · 已撤回')
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+    second.unmount()
+  })
+  it('旧记录只查原键，已准重试的正文与摘要不符时不发送', async () => {
+    const vm = await startWrite('WITHDRAW', async () => { throw failure(409,'LOCK_BUSY') })
+    const i = saved()
+    vm.unmount()
+    const { phase: _phase, bodyDigest: _digest, sentAt: _sent, ...legacy } = i
+    sessionStorage.setItem(slot,JSON.stringify(legacy))
+    const old = panel()
+    expect(old.find('[data-test="query"]').exists()).toBe(true)
+    expect(old.find('[data-test="retry"]').exists()).toBe(false)
+    old.unmount()
+    sessionStorage.setItem(slot,JSON.stringify({ ...i, body: { ...i.body, reason: '非原正文' } }))
+    const second = panel()
+    await second.get('[data-test="retry"]').trigger('click'); await flushPromises()
+    expect(second.text()).toContain('原命令正文摘要不符')
+    expect(mocks.post).toHaveBeenCalledTimes(2)
+    second.unmount()
+  })
+  it('卸载空档收到明确异体拒绝，再重挂也不进入查询循环', async () => {
+    let reject!: (error: unknown) => void
+    const vm = await startWrite('WITHDRAW', () => new Promise((_,r) => { reject = r }))
+    vm.unmount()
+    reject(failure(409,'KEY_REUSED_WITH_DIFFERENT_INTENT')); await flushPromises()
+    const second = panel()
+    expect(second.find('[data-test="restart"]').exists()).toBe(true)
+    expect(second.find('[data-test="query"]').exists()).toBe(false)
+    expect(second.find('[data-test="retry"]').exists()).toBe(false)
+    expect(mocks.get).not.toHaveBeenCalled()
+    second.unmount()
+  })
+  it('旧请求迟到拒绝不能覆盖已换身份的新记录', async () => {
+    let reject!: (error: unknown) => void
+    const vm = await startWrite('WITHDRAW', () => new Promise((_,r) => { reject = r }))
+    vm.unmount()
+    const other = { ...saved(), identityStamp: '身份乙', commandKey: runId }
+    mocks.stamp = '身份乙'
+    sessionStorage.setItem(slot,JSON.stringify(other))
+    reject(failure(409,'KEY_REUSED_WITH_DIFFERENT_INTENT')); await flushPromises()
+    expect(saved()).toEqual(other)
+  })
+  it('恢复记录写入失败时不发送撤回', async () => {
+    const save = vi.spyOn(Storage.prototype,'setItem').mockImplementation(() => { throw new Error('存储空间不足') })
+    try {
+      const vm = await startWrite('WITHDRAW', async () => { throw new Error('不得提交') })
+      expect(mocks.post).toHaveBeenCalledTimes(1)
+      expect(vm.text()).toContain('无法更新恢复记录')
+      expect(saved()).toBeNull()
+      vm.unmount()
+    } finally { save.mockRestore() }
+  })
+  it('409 异体明确终止，须用户重新发起并确认才分配新键', async () => {
+    const vm = await startWrite('SEAL',async () => { throw failure(409,'KEY_REUSED_WITH_DIFFERENT_INTENT') })
+    const first = mocks.post.mock.calls.at(-1)!
+    expect(vm.text()).toContain('原命令键已用于其他请求')
+    expect(vm.text()).not.toContain('查询原命令')
+    expect(vm.text()).not.toContain('按原命令重试')
+    await vm.get('[data-test="restart"]').trigger('click')
+    expect(mocks.post).toHaveBeenCalledTimes(3)
+    expect(saved()).toBeNull()
+    mocks.post.mockResolvedValueOnce({ code: 0, data: preview })
+    await vm.get('[data-test="preview"]').trigger('click'); await flushPromises()
+    await vm.get('[data-test="reason"]').setValue('重新确认')
+    await vm.get('[data-test="ack"]').setValue(true)
+    mocks.post.mockRejectedValueOnce(new Error('断连'))
+    await vm.get('[data-test="seal"]').trigger('click'); await flushPromises()
+    expect(saved().commandKey).not.toBe(first[2].headers['Idempotency-Key'])
+    expect(mocks.get).not.toHaveBeenCalled()
+    vm.unmount()
+  })
+  it('409 暂时拒绝可重挂同键重试，断连后重新进入未知', async () => {
+    const vm = await startWrite('WITHDRAW',async () => { throw failure(409,'LOCK_BUSY') })
+    const first = mocks.post.mock.calls.at(-1)!
+    vm.unmount()
+    const second = panel()
+    expect(second.text()).toContain('暂时')
+    expect(second.find('[data-test="revise"]').exists()).toBe(false)
+    mocks.post.mockRejectedValueOnce(new Error('断连'))
+    await second.get('[data-test="retry"]').trigger('click'); await flushPromises()
+    expect(mocks.post.mock.calls.at(-1)).toEqual(first)
+    expect(saved().phase).toBe('UNKNOWN')
+    expect(second.text()).not.toContain('按原命令重试')
+    second.unmount()
+  })
+  it('未知 409、查询自身回滚、异类回执均不放行，查到原件后不再写', async () => {
+    const vm = await startWrite('SEAL',async () => { throw failure(409,'UNRECOGNIZED') })
+    const i = saved()
+    mocks.get.mockRejectedValueOnce(failure(503,'TECHNICAL_RETRY'))
+    mocks.get.mockResolvedValueOnce({ code: 0, data: { ...original(i).data, operation: 'SAVE' } })
+    for (let n = 0; n < 2; ++n) {
+      await query(vm)
+      expect(vm.text()).not.toContain('按原命令重试')
+      expect(saved()).toEqual(i)
+    }
+    mocks.get.mockResolvedValueOnce(original(i)); await query(vm)
+    expect(vm.text()).toContain('V1 · 已封存')
+    expect(saved()).toBeNull()
+    expect(mocks.post).toHaveBeenCalledTimes(3)
+    vm.unmount()
+  })
   it('先确认，再提交，未知重开同键同体，换身份丢弃', async () => {
     const vm = await calculate()
     mocks.post.mockResolvedValueOnce({ code: 0, data: preview })
@@ -86,6 +286,9 @@ describe('版本封存与原键恢复', () => {
     expect(call[1].acknowledgedDisclosureDigest).toBe(digest)
     vm.unmount()
     const second = panel()
+    expect(second.find('[data-test="retry"]').exists()).toBe(false)
+    mocks.get.mockResolvedValueOnce({ code: 0, data: { ...saved(), state: 'ROLLED_BACK', noEffectProven: true } })
+    await query(second)
     mocks.post.mockRejectedValueOnce(new Error('断连'))
     await second.get('[data-test="retry"]').trigger('click')
     await flushPromises()

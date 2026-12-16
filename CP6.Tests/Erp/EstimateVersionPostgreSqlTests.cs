@@ -75,9 +75,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var disclosure = preview.GetProperty("disclosure").GetProperty("digest").GetString();
         var confirmations = preview.GetProperty("requiredAssumptionAcknowledgements");
         Assert.Equal(1, confirmations.GetArrayLength());
-        object Input(object assumptions, string? digest) => new { expectedDraftRevision = draft.DraftRevision,
+        object Input(object assumptions, string? digest, string reason = "记录估算依据") => new { expectedDraftRevision = draft.DraftRevision,
             plan = preview.GetProperty("plan"), acknowledgedAssumptions = assumptions,
-            acknowledgedDisclosureDigest = digest, reason = "记录估算依据" };
+            acknowledgedDisclosureDigest = digest, reason };
         var seal = Input(confirmations, disclosure);
         await Post("/versions", Input(Array.Empty<object>(), disclosure), Guid.NewGuid(), draft.ETag, 422);
         await Post("/versions", Input(confirmations, new string('0',64)), Guid.NewGuid(), draft.ETag, 422);
@@ -87,6 +87,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("APPLIED", created.GetProperty("outcome").GetString());
         var version = created.GetProperty("version");
         Assert.Equal(1, version.GetProperty("versionNo").GetInt32());
+        await Post("/versions", Input(confirmations, disclosure, "同键不同正文"), key, draft.ETag, 409);
         Assert.Equal(created.GetRawText(), (await Post("/versions", seal, key, draft.ETag)).GetRawText());
         var repeated = await Post("/versions", seal, Guid.NewGuid(), draft.ETag);
         Assert.Equal("NO_CHANGE", repeated.GetProperty("outcome").GetString());
@@ -125,6 +126,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             using var response = await host.Send(request);
             var bytes = await response.Content.ReadAsByteArrayAsync();
             Assert.True((int)response.StatusCode == status, $"{tail} 预期 {status}，实际 {(int)response.StatusCode}，{ReadErrorCode(bytes)}");
+            if (status == 409) Assert.Equal("KEY_REUSED_WITH_DIFFERENT_INTENT",JsonDocument.Parse(bytes).RootElement.GetProperty("message").GetString());
             return status == 200 ? JsonDocument.Parse(bytes).RootElement.GetProperty("data").Clone() : default;
         }
         async Task<JsonElement> Read(string uri)

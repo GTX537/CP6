@@ -17,6 +17,53 @@ export type VersionIntent = {
   acknowledgedAssumptions: Binding[]; acknowledgedDisclosureDigest: string; reason: string } } |
   { operation: 'WITHDRAW'; body: { action: 'WITHDRAW'; version: Ref; expectedControlRevision: number; reason: string } })
 export type Receipt = { version: Ref; outcome: 'APPLIED' | 'NO_CHANGE'; operation: 'SEAL' | 'WITHDRAW' }
+export type VersionAttempt = VersionIntent & {
+  phase: 'UNKNOWN' | 'ROLLED_BACK' | 'RETRYABLE' | 'REJECTED'
+  bodyDigest: string; sentAt: number
+}
+export type VersionResponse = { code: number; data: unknown }
+
+// 只共享当前页实际发出的这一次请求。刷新丢失 Promise 时，持久化的 UNKNOWN 仍然只能查回。
+const pending = new Map<string, Promise<VersionResponse>>()
+export function pendingWrite(i: VersionIntent) { return pending.get(JSON.stringify(i)) }
+export function sendVersionWrite(i: VersionAttempt, send: () => Promise<VersionResponse>) {
+  const key = JSON.stringify(i)
+  const job = send().finally(() => pending.delete(key))
+  pending.set(key, job)
+  return job
+}
+
+export async function versionBodyDigest(i: VersionIntent) {
+  const bytes = new TextEncoder().encode(JSON.stringify(i.body))
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  return Array.from(hash, b => b.toString(16).padStart(2,'0')).join('')
+}
+
+// 旧记录无阶段标记，只能查询。缺时间或摘要的状态不能作为发起写入的依据。
+export function attemptPhase(i: unknown): VersionAttempt['phase'] {
+  if (fields(i,'phase','bodyDigest','sentAt') && digest(i.bodyDigest) && positive(i.sentAt) &&
+    (i.phase === 'ROLLED_BACK' || i.phase === 'RETRYABLE' || i.phase === 'REJECTED')) return i.phase
+  return 'UNKNOWN'
+}
+
+export function confirmsNoEffect(data: unknown, i: VersionIntent & { bodyDigest?: string; sentAt?: number }) {
+  return fields(i,'bodyDigest','sentAt') && digest(i.bodyDigest) && positive(i.sentAt) &&
+    fields(data,'commandKey','estimateId','operation','etag','bodyDigest','state','noEffectProven') &&
+    data.noEffectProven === true && (data.state === 'ROLLED_BACK' || data.state === 'NOT_COMMITTED') &&
+    sameId(data.commandKey,i.commandKey) && sameId(data.estimateId,i.estimateId) &&
+    data.operation === i.operation && data.etag === i.etag && data.bodyDigest === i.bodyDigest
+}
+
+// 仅解释写请求本身的 Owner 错误。查询失败只说明查询未完成。
+export function versionRefusal(status: number | undefined, code: unknown) {
+  if (status === 409 && code === 'KEY_REUSED_WITH_DIFFERENT_INTENT') return 'REJECTED'
+  if ((status === 503 || status === 409) && code === 'TECHNICAL_RETRY') return 'ROLLED_BACK'
+  if ((status === 409 || status === 503) && (code === 'LOCK_BUSY' || code === 'RETRYABLE' || code === 'OWNER_PAUSED'))
+    return 'RETRYABLE'
+  if (code === 'COMMIT_UNKNOWN') return 'UNKNOWN'
+  if (status && [400,412,422,428].includes(status)) return 'INVALID'
+  return 'UNKNOWN'
+}
 
 type Row = Record<string, unknown>
 function fields(value: unknown, ...names: string[]): value is Row {

@@ -2,7 +2,7 @@
 
 ## 范围和授权边界
 
-派工由本机主总控在 DEV-2 完成，分支 `codex/wp04-09`。固定基线 `origin/main@7a0aa37057d2a467075159fb6384085a7c79bef1`。直接前置 WP02-10、WP02-13、WP04-08 与递归前置共 47 项均为 DONE，另核 WP02-13b 已完成。开工时无同名远端分支或打开的 PR。互斥资源是 Main 估算 Owner、EstimateCalcService、EstimateCalcView 和 EstimateCalcController，未触及保留的 Program.cs 或 OA。没有跨主机操作、发布、真实库变更或台账写入。
+派工由本机主总控在 DEV-2 完成，分支 `codex/wp04-09`。初次开工基线 `origin/main@7a0aa37057d2a467075159fb6384085a7c79bef1`。直接前置 WP02-10、WP02-13、WP04-08 与递归前置共 47 项均为 DONE，另核 WP02-13b 已完成。开工时无同名远端分支或打开的 PR。互斥资源是 Main 估算 Owner、EstimateCalcService、EstimateCalcView 和 EstimateCalcController，未触及保留的 Program.cs 或 OA。没有跨主机操作、发布、真实库变更或台账写入。
 
 按[原卡](../../task-plans/WP04.md#wp04-09)、[原验收交接](../WP04-08/AC-CROSSWALK.md)和[估算主文](../../../design-handbook/modules/ERP-EST-01.md)执行。本地证据根为 `D:/CP6-test-artifacts/WP04-09/exec-20261216T014836Z`。入口判定已写入 `entry.txt`。
 
@@ -170,9 +170,9 @@ GAC40 的 A13 门和真实 Main 联验分开记录。WP14-06 与 WP14-02 共享�
 | 撤回和 A19 | 根、准确版本号和摘要、ETag、预期控制修订、当前操作 | 缺失不接受，已确定旧标签拒绝清空列表 |
 | 列表 | 当前请求、根、各版本和强标签 | 非完整列表不提供撤回操作 |
 
-改稿、取消、预览说明变化、切换修订或 Run、选撤回、重读列表、切换身份、离开页面均经 resetDraft、reset 或 clear 使在途结果失效。未知保留原命令。确认回滚允许原键重试或显式放弃后修改。字段处理见 estimateVersionRecovery.ts。
+确认前不分配命令键。改稿、取消、预览说明变化、切换修订或 Run、选择撤回、重读列表和切换身份均经 `resetDraft` 或 `reset` 作废旧预览与请求序号。卸载时断开原面板观察，未知命令保留在原槽位。回执核实、明确输入拒绝、显式放弃回滚或重新发起异体请求均经 `replace` 核对原记录并使旧键失效。换身份时清除旧身份记录。重试、原命令查回和拒绝分流详见 R1。
 
-## 验证记录
+## 初次交付验证记录
 
 ### 验证命令与证据
 
@@ -229,3 +229,53 @@ GAC40 的 A13 门和真实 Main 联验分开记录。WP14-06 与 WP14-02 共享�
 ### 分支与集成
 
 候选只在本地任务分支提交。轨迹见仓外 RECEIPT.md 和 workflows.json。未推送、未发起 PR、未合并、未运行远端工作流，未执行 finish。交付复核及正式采用由总控按双机分工接续。
+
+## R1 写入恢复和复核证据
+
+初交付 `c116d584ea7d26e8d7df4f47f86243efeef23b9e` 收到两个前端阻断项。取回主线 `ca054cca224d07c97408758a4d20a6a8ac92b6b0` 后执行 `merge --no-ff`，得到 `be204a2cc0d10e0e062cfd48e38199e84f5b0679`。无冲突，当时目录不含 `20261216035500_SupplyCutV1`。R1 仅改版本面板、恢复函数、三份后端测试、本组件测试及本报告。后端产品、迁移、目录、OA 与共享夹具没有 R1 改动。
+
+### 原命令的发送与恢复
+
+| 场景 | 裁决和操作入口 | 缺字段处理 |
+| --- | --- | --- |
+| 首次封存、撤回或已准重试 | `write` 冻结正文并计算 SHA-256，复核当前序号、身份和编辑权。先在 sessionStorage 同步写入同身份、同根、原键、操作、正文、强标签、摘要、毫秒时间和 UNKNOWN，再调用 POST。 | 记录不完整、重试正文摘要不一致、持久化失败或原槽已变化时不发送。 |
+| 同身份重开或查询未命中 | UNKNOWN 只呈现 A19 查询。旧 POST 迟到成功在重挂面板触发重新查询，匹配后显示原件并清记录。换身份、换根或已被替换的记录不能接收旧结果。 | 旧格式缺阶段或元数据只准查询。404、断连、异类回执或未识别的 409 保留 UNKNOWN。 |
+| 确认回滚 | 原 POST 返回 TECHNICAL_RETRY，或在本页原请求已结束后，查询给出同键、同根、同操作、同标签、同摘要的明确无效果证明，才转入 ROLLED_BACK。可同键同体重试，或显式放弃后改稿。 | 缺少积极证明、`noEffectProven` 不为 true 或仅有 IN_FLIGHT 均不放行。查询自身失败不代表原写已回滚。 |
+| 暂时拒绝和确定异体 | LOCK_BUSY 等暂时拒绝保留原命令，只准同键同体重试。写端 409 KEY_REUSED_WITH_DIFFERENT_INTENT 归档为 REJECTED，刷新后仍不可重试或查询，用户显式重新发起并再确认才换键。 | 无明确写端码不按异体或锁冲突处理。旧强标签等明确输入拒绝提示重新读取。 |
+
+`EstimateCalculationOwnerV2.cs:101–111` 的实际 A19 只返回可读的已提交原件或同体 404。`ERP-EST-01.md:316` 禁止把“暂未观察到”推导为无效果。带 `ROLLED_BACK` 或 `NOT_COMMITTED` 的肯定查询结果仅在组件测试中构造，当前服务未发出。实际 `TECHNICAL_RETRY` 来自写端。`EstimateVersionReadsV2.cs:24–35` 已有独立异体码，由 `EstimateVersionPostgreSqlTests.cs:90,129` 验证 HTTP 状态和正文。本次没有新增 A19 响应或放宽读门。
+
+### 探针和运行边界
+
+- `EstimateVersionPanel.spec.ts:113–159` 分别挂起封存和撤回，卸载后重挂，404 保留，迟到成功查回，原写计数不变。两操作均核发送前的摘要与请求头，伪证明不放行，明确证明后原键、正文和强标签逐项相等。`:160–273` 覆盖旧查询迟到、旧格式、篡改正文、卸载空档、换身份、存储失败、异体、暂拒和未知。`:274–366` 保留确认、编辑、切根及旧 ETag 场景。
+- `EstimateVersionTransactionsPostgreSqlTests.cs:21–67` 在同一事务的保存点写入第二份日志，未释放、回滚到保存点、重写并释放三个时点均断言公开查回拒绝嵌套事务，第二连接只看见先前提交的原件。外层回滚后两连接查回均为 404。同连接底层 Read 依次可见、不可见、可见。`MainOwnerOperationJournalV1.cs:36–44` 只过滤当前顶层事务号，不能独自证明同连接排除了子事务行。公开入口依赖 `OperationsOwnerV1.cs:193–216` 的事务边界。
+- `EstimateVersionTransactionsPostgreSqlTests.cs:158–185` 核 Main.Product 原消费者的 ID、版本、摘要和 Owner。缺字段、空、null、错误 Owner 等均拒绝并核对无新增采用。`EstimateFactGuardPostgreSqlTests.cs:45–71,96–107,118–130` 以真实根锁入口及事实守卫互换顺序，计数 1→1→1，保存点回滚为 0，逆序 1→1。关系、明细和 QTN 头仍是合成输入，结构反例仅证明 EST 一侧，正式关系真实性与双守卫仍见上表后继。
+- Chrome 158.0.8127.109 在真实版本组件挂起 V1 撤回，重挂并查 A19 得 404，原 POST 放行后得到 200，再查 A19 为 200 且显示原件。V2 故意使用其封存键，写端 409，页面刷新仍为明确拒绝，显式重新发起后新键成功。含三个列表请求的实际状态序列为 200、404、200、200、200、409、200、200。控制历史 4 行，页面错误 0。测试身份、宿主和传输适配由仓外夹具提供，业务请求由隔离 Main HTTP 和 PostgreSQL 处理，未测整站登录。复现包为派工目录 `exec-r1-browser.zip`，摘要 `152442e6f7f003381f0461ebb5602b7726e7aa01df4005ccb274e3f3353c1d80`。
+
+### R1 命令和计数
+
+证据根为 `D:/CP6-test-artifacts/WP04-09/exec-r1-20261216T133106Z`。每个运行单独经过 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP04-09-R1-<步骤> <命令及参数>`。Web 工作目录为 `cp6.web`。后端在仓根执行，显式指定 DOTNET_ROOT。`*.args.json`、`final-plan.json`、各组 `partitions.json`、`logs`、`summary.json`、`trx-check.json` 与 `evidence.sha256` 保留参数、分组、复核和文件摘要。未执行全量回归或远端 Actions。
+
+- `node node_modules/vitest/vitest.mjs run src/views/erp/estimate/EstimateVersionPanel.spec.ts --reporter=verbose` 在 `web-red` 为 8 失败、6 通过，`web-green` 为 14 通过。卸载空档专项 `web-gap-red` 为 1 失败、16 通过，修复并加两项竞态检查后 `web-gap-green` 为 19 通过。`web-final` 使用同一命令把路径换为 `src/views/erp/estimate/`，三份 spec 共 26/26。既有 EstimateDraftSourceDetails.spec.ts 仍有 el-button 组件解析警告。`node node_modules/vue-tsc/bin/vue-tsc.js --build --force` 首次 `tsc1` 出现 TS2339，细化旧记录和新元数据的类型收窄后 `tsc-final` 退出 0。
+- `python -X utf8 eng/development/run-cp6-tests.py --output <证据根>/<步骤> --pg-bin "C:/Program Files/PostgreSQL/18/bin" --ports 55471-55479 --jobs 1 --configuration Release --filter "<表达式>"`。runner 禁用构建服务器与共享编译，每组先列后跑。`catalog` 单独运行 `FullyQualifiedName~Reviewed_catalog_matches_packaged_migrations|FullyQualifiedName~Identity_dependencies_match_the_reviewed_definitions`。`live1` 使用仓外 `Browser.targets`，过滤式见 `live1.args.json`，浏览器和修正后保存点探针各一项。
+- 正式 `union` 与 `union2` 的表达式为下列四组各加圆括号，以 `|` 连接。初次 `union` 仅新增保存点探针失败，跨连接 A19 在授权根等待超时。改为外层事务中用独立读事务观测日志，事务外再执行公开查回。去掉浏览器夹具后 `union2` 重新构建，测试项目 237 个警告、CLI 1 个警告，均零错误。逐名含重复次数匹配初交付 43 项 Owner、5 项迁移、5 项 Core、150 项权限。原 203 项加 1 项保存点为 204/204，零跳过。指定目录两项已包含在 Core，单独运行另记，浏览器探针独立计算。
+
+```text
+owner = (FullyQualifiedName~.EstimateVersion_WP0409_|FullyQualifiedName~.EstimateDraft_WP0407_|FullyQualifiedName~.EstimateCalc2_WP0408_|FullyQualifiedName~.EstimateCalc2_R1_|FullyQualifiedName~.WP0406_|FullyQualifiedName~.Commercial_product_identity_)&FullyQualifiedName!~_browser_live&FullyQualifiedName!~_forward_
+migration = FullyQualifiedName~.EstimateDraft_migration_|FullyQualifiedName~.WP0406_forward_migration|FullyQualifiedName~.EstimateCalc2_WP0408_forward_|FullyQualifiedName~.EstimateVersion_WP0409_forward_|FullyQualifiedName~.Commercial_product_identity_forward_migration
+core = FullyQualifiedName~.IdentityDirectoryCoreCatalog
+permission = FullyQualifiedName~PermissionAttributeTests|FullyQualifiedName~PermissionSeedTests|FullyQualifiedName~.PermissionSeedInterlockTests.|FullyQualifiedName~.EstimateDraftPermissionRoutesTests.
+```
+
+| TRX 相对路径 | 分区 | 通过 / 失败 / 跳过 | SHA-256 |
+| --- | --- | --- | --- |
+| `catalog/results/p001.trx` | IdentityDirectoryCoreCatalogPostgres | 2 / 0 / 0 | `cf44493f6e7d89c3c72680f3282e3446190dcabf348e0d093497ffed2f59c9f2` |
+| `union/results/p001.trx` | other | 151 / 0 / 0 | `a0530ab49d9fc8d08e36e103fda168382facf43082e9f3c3f32ec67833800d94` |
+| `union/results/p002.trx` | IdentityDirectoryCoreCatalogPostgres | 5 / 0 / 0 | `fcd84c3fc02e12a64a38e295f3e2720919df3658f5a5f40a734f06cbf87efa79` |
+| `union/results/p003.trx` | TenantManagementPostgres | 4 / 0 / 0 | `08a96804f322d3de27366bd0530d1d0c4922b6c4b2061d762ad3f0e86d04fd03` |
+| `union/results/p004.trx` | order-001 | 43 / 1 / 0 | `a3b5491a1827c2b875ee9edb652a9e3bfe78f759e773d7e6683f4887ce685cb1` |
+| `live1/results/p001.trx` | order-001 | 2 / 0 / 0 | `ea2d85b6aab192ca36ea0bb77c72cba22bc6d67c836368d95f56bef94a8c2a74` |
+| `union2/results/p001.trx` | other | 151 / 0 / 0 | `60ea3c9325b9a5d1da785c7c7ea5da2204cb3fd1156caf7ef7a7b51c198bff8c` |
+| `union2/results/p002.trx` | IdentityDirectoryCoreCatalogPostgres | 5 / 0 / 0 | `679bba72eae92856e64fa843781eb5944ebcdd3965406e899b6f886e8e9a85fa` |
+| `union2/results/p003.trx` | TenantManagementPostgres | 4 / 0 / 0 | `12e19b668541b1cb3c42c56e617b3492c6ad3c515a48d153567f7f5c4b6e520d` |
+| `union2/results/p004.trx` | order-001 | 44 / 0 / 0 | `1bfd3708571179bec0385bd7240a7811d6c4549ee19fc60c133f292dc6e29202` |

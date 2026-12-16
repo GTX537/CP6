@@ -2,11 +2,15 @@
   <section class="versions">
     <h3>{{ t('估算版本') }}</h3>
     <p>{{ t('封存仅记录测算依据。报价、工程和生产仍需分别批准。') }}</p>
-    <div v-if="intent">
-      {{ t('有待确认的版本命令') }}
-      <button :disabled="busy" @click="submit(true)">{{ t('查询原命令') }}</button>
-      <button v-if="canEdit" data-test="retry" :disabled="busy" @click="submit(false)">{{ t('按原命令重试') }}</button>
-      <button v-if="canEdit && rolledBack" data-test="revise" :disabled="busy" @click="clear(intent)">{{ t('放弃已回滚的命令并修改') }}</button>
+    <div v-if="intent && phase === 'REJECTED'">
+      {{ t('原命令键已用于其他请求，本次操作已拒绝。') }}
+      <button v-if="canEdit" data-test="restart" @click="revise">{{ t('使用新键重新发起请求') }}</button>
+    </div>
+    <div v-else-if="intent">
+      {{ phase === 'ROLLED_BACK' ? t('已确认回滚') : phase === 'RETRYABLE' ? t('暂时无法写入，可按原命令重试') : t('有待确认的版本命令') }}
+      <button v-if="phase === 'UNKNOWN'" data-test="query" :disabled="busy" @click="recover">{{ t('查询原命令') }}</button>
+      <button v-if="canEdit && canRetry" data-test="retry" :disabled="busy" @click="retry">{{ t('按原命令重试') }}</button>
+      <button v-if="canEdit && phase === 'ROLLED_BACK'" data-test="revise" :disabled="busy" @click="revise">{{ t('放弃已回滚的命令并修改') }}</button>
     </div>
     <template v-else-if="canEdit && run && !selected">
       <div>
@@ -43,20 +47,26 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isAxiosError } from 'axios'
 import http from '@/api/http'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { calculationUuid, normalizeEstimateTag, type CalculationHead, type CalculationRun } from './estimateCalculationRecovery'
-import { matchesPreview, matchesVersionReceipt, summaries, versionIntent, type VersionIntent, type Summary, type Preview } from './estimateVersionRecovery'
+import {
+  attemptPhase, confirmsNoEffect, matchesPreview, matchesVersionReceipt, pendingWrite, sendVersionWrite,
+  summaries, versionBodyDigest, versionIntent, versionRefusal, type VersionIntent, type Summary, type Preview,
+  type VersionResponse, type VersionAttempt,
+} from './estimateVersionRecovery'
 
 const props = defineProps<{ head: CalculationHead; canEdit: boolean; run?: CalculationRun }>()
 const { t } = useI18n()
 const purpose = ref(''), reason = ref(''), ack = ref(false), busy = ref(false), message = ref('')
-const preview = ref<Preview>(), selected = ref<Summary>(), items = ref<Summary[]>([]), intent = ref<VersionIntent>()
-const rolledBack = ref(false)
+const preview = ref<Preview>(), selected = ref<Summary>(), items = ref<Summary[]>([])
+const intent = shallowRef<VersionIntent>()
+const phase = computed(() => intent.value && attemptPhase(intent.value))
+const canRetry = computed(() => phase.value === 'ROLLED_BACK' || phase.value === 'RETRYABLE')
 let stamp = '', slot = '', path = '', seq = 0
 const errors: Record<string,string> = {
   EST_DRAFT_STALE: '草稿已变更，请刷新后重新计算', RUN_NOT_CURRENT: '请先计算当前草稿',
@@ -68,7 +78,6 @@ const errors: Record<string,string> = {
 function resetDraft() {
   ++seq
   busy.value = ack.value = false
-  rolledBack.value = false
   preview.value = selected.value = undefined
   reason.value = message.value = ''
 }
@@ -88,23 +97,46 @@ function reset() {
     const saved = sessionStorage.getItem(slot)
     if (!saved) return
     const value: unknown = JSON.parse(saved)
-    if (versionIntent(value,id,stamp)) intent.value = value
-    else sessionStorage.removeItem(slot)
+    if (versionIntent(value,id,stamp)) {
+      intent.value = value
+      const job = pendingWrite(value)
+      if (job) void observe(value,job,true)
+    } else if (value && typeof value === 'object' && 'identityStamp' in value && value.identityStamp !== stamp) {
+      sessionStorage.removeItem(slot)
+    } else message.value = t('版本恢复记录不完整，已暂停提交')
   } catch { message.value = t('无法读取版本恢复记录') }
 }
 function choose(item: Summary) { resetDraft(); selected.value = item }
-function clear(i: VersionIntent) {
-  if (sessionStorage.getItem(slot) === JSON.stringify(i)) sessionStorage.removeItem(slot)
-  intent.value = undefined
-  resetDraft()
+function active(i: VersionIntent) {
+  return intent.value === i && authenticationCanRead() && stamp === identityStamp() &&
+    versionIntent(i,props.head.estimateId,stamp)
 }
-type Response = { code: number; data: unknown }
-async function execute(job: () => Promise<Response>, apply: (result: unknown) => void, writing?: VersionIntent) {
+function exchange(target: string, previous: VersionIntent | undefined, next?: VersionIntent) {
+  if (sessionStorage.getItem(target) !== (previous ? JSON.stringify(previous) : null)) return false
+  if (next) sessionStorage.setItem(target,JSON.stringify(next))
+  else sessionStorage.removeItem(target)
+  return true
+}
+function replace(previous: VersionIntent | undefined, next?: VersionIntent) {
+  try {
+    if (!exchange(slot,previous,next)) {
+      reset()
+      return false
+    }
+    intent.value = next
+    return true
+  } catch { message.value = t('无法更新恢复记录，已暂停操作'); return false }
+}
+function revise() {
+  const i = intent.value
+  if (!i || !props.canEdit || busy.value || !active(i) || !['ROLLED_BACK','REJECTED'].includes(attemptPhase(i))) return
+  if (replace(i)) resetDraft()
+}
+async function execute(job: () => Promise<VersionResponse>, apply: (result: unknown) => void) {
   if (busy.value || !slot || !authenticationCanRead() || stamp !== identityStamp()) return
   const current = ++seq
   const matches = () => current === seq && stamp === identityStamp() && authenticationCanRead()
   busy.value = true
-  rolledBack.value = false
   message.value = ''
   try {
     const response = await job()
@@ -113,10 +145,9 @@ async function execute(job: () => Promise<Response>, apply: (result: unknown) =>
     if (!matches()) return
     const response = isAxiosError(e) ? e.response : undefined
     const code = response?.data?.message
-    rolledBack.value = !!writing && response?.status === 503 && code === 'TECHNICAL_RETRY'
     if (response && [403,404,412].includes(response.status)) items.value = []
-    if (writing && response && [400,412,422,428].includes(response.status)) clear(writing)
-    message.value = t(errors[code] ?? (intent.value ? '结果待确认，请查询原命令' : '操作未完成，请重新读取并核实权限'))
+    message.value = intent.value ? t('尚未查到可核实的结果，请稍后查询原命令') :
+      t(errors[code] ?? '操作未完成，请重新读取并核实权限')
   } finally { if (matches()) busy.value = false }
 }
 function prepare() {
@@ -153,32 +184,94 @@ function start() {
       plan: p.plan, acknowledgedAssumptions: p.requiredAssumptionAcknowledgements,
       acknowledgedDisclosureDigest: p.disclosure.digest, reason: reason.value } }
   else return
-  if (!versionIntent(i,props.head.estimateId,stamp)) return
-  try { sessionStorage.setItem(slot,JSON.stringify(i)) }
-  catch { message.value = t('无法保存恢复记录，尚未提交'); return }
-  intent.value = i
-  submit(false)
+  void write(i)
 }
-function submit(query: boolean) {
+function retry() {
   const i = intent.value
-  if (!i || (!props.canEdit && !query) || !versionIntent(i,props.head.estimateId,stamp)) return
-  const tail = i.operation === 'SEAL' ? '/versions' : '/versions/' + i.body.version.versionNo + '/control'
-  void execute(() => query ? http.get('/main/v2/estimates/commands/' + i.commandKey) :
-    http.post(path + tail,i.body,{ headers: { 'If-Match': i.etag, 'Idempotency-Key': i.commandKey } }), data => {
-    if (data && typeof data === 'object' && 'control' in data)
-      data = { ...data, control: normalizeEstimateTag(data.control) }
-    if (intent.value?.commandKey !== i.commandKey || !matchesVersionReceipt(data,i)) {
-      message.value = t('回执未能核实，请查询原命令'); return
+  if (i && active(i) && canRetry.value) void write(i)
+}
+async function write(i: VersionIntent) {
+  const prior = intent.value
+  if (busy.value || !props.canEdit || !slot || !authenticationCanRead() || stamp !== identityStamp() ||
+    !versionIntent(i,props.head.estimateId,stamp) || (prior && (prior !== i || !canRetry.value))) return
+  const current = ++seq
+  busy.value = true
+  message.value = ''
+  try {
+    const snapshot: VersionIntent = JSON.parse(JSON.stringify(i))
+    const bodyDigest = await versionBodyDigest(snapshot)
+    if (seq !== current || stamp !== identityStamp() || !authenticationCanRead() || !props.canEdit) return
+    if (prior && (!('bodyDigest' in prior) || prior.bodyDigest !== bodyDigest)) {
+      message.value = t('原命令正文摘要不符，已暂停重试'); return
     }
-    clear(i)
-    items.value = []
-    message.value = 'V' + data.version.versionNo + ' · ' + t(data.outcome === 'NO_CHANGE' ? '无变更' : i.operation === 'SEAL' ? '已封存' : '已撤回')
-  }, query ? undefined : i)
+    const attempt: VersionAttempt = { ...snapshot, phase: 'UNKNOWN', bodyDigest, sentAt: Date.now() }
+    const tail = attempt.operation === 'SEAL' ? '/versions' : '/versions/' + attempt.body.version.versionNo + '/control'
+    if (!replace(prior,attempt)) return
+    const job = sendVersionWrite(attempt, () => http.post(path + tail,attempt.body,
+      { headers: { 'If-Match': attempt.etag, 'Idempotency-Key': attempt.commandKey } }))
+    await observe(attempt,job,false)
+  } catch {
+    if (seq === current) message.value = intent.value === prior ? t('无法准备恢复记录，尚未提交') : t('结果待确认，请查询原命令')
+  } finally { if (seq === current) busy.value = false }
+}
+async function observe(i: VersionIntent, job: Promise<VersionResponse>, reopened: boolean) {
+  const target = slot
+  let result: VersionResponse
+  try { result = await job }
+  catch (e) {
+    const response = isAxiosError(e) ? e.response : undefined
+    const code = response?.data?.message
+    const refusal = versionRefusal(response?.status,code)
+    if (!active(i)) {
+      // 卸载到重挂之间收到明确拒绝时，只允许原请求更新仍未被替换的同身份记录。
+      if (!reopened && refusal !== 'UNKNOWN' && authenticationCanRead() && identityStamp() === i.identityStamp) {
+        try { exchange(target,i,refusal === 'INVALID' ? undefined : { ...i, phase: refusal } as VersionAttempt) }
+        catch { /* 存储不可用时保留原 UNKNOWN，重挂后仍需查证。 */ }
+      }
+      return
+    }
+    if (response && [403,404,412].includes(response.status)) items.value = []
+    if (refusal === 'UNKNOWN') { message.value = t('结果待确认，请查询原命令'); return }
+    if (!replace(i,refusal === 'INVALID' ? undefined : { ...i, phase: refusal } as VersionAttempt)) return
+    resetDraft()
+    if (refusal === 'INVALID') message.value = t(errors[code] ?? '本次操作被拒绝，请核实输入后重新发起')
+    return
+  }
+  if (!active(i)) return
+  if (reopened) {
+    // 迟到回包只触发当前面板重新查证，失权或已切换命令时不展示旧响应。
+    ++seq
+    busy.value = false
+    recover()
+  } else accept(i,result?.code === 0 ? result.data : undefined)
+}
+function recover() {
+  const i = intent.value
+  if (!i || !active(i) || phase.value !== 'UNKNOWN') return
+  void execute(() => http.get('/main/v2/estimates/commands/' + i.commandKey), data => {
+    if (!active(i)) return
+    if (!pendingWrite(i) && confirmsNoEffect(data,i)) {
+      replace(i,{ ...i, phase: 'ROLLED_BACK' } as VersionAttempt)
+      return
+    }
+    accept(i,data)
+  })
+}
+function accept(i: VersionIntent, data: unknown) {
+  if (data && typeof data === 'object' && 'control' in data)
+    data = { ...data, control: normalizeEstimateTag(data.control) }
+  if (!matchesVersionReceipt(data,i)) {
+    message.value = t('回执未能核实，请查询原命令'); return
+  }
+  if (!replace(i)) return
+  resetDraft()
+  items.value = []
+  message.value = 'V' + data.version.versionNo + ' · ' + t(data.outcome === 'NO_CHANGE' ? '无变更' : i.operation === 'SEAL' ? '已封存' : '已撤回')
 }
 watch(purpose,resetDraft,{ flush: 'sync' })
 watch(() => [props.head,props.run,props.canEdit],reset,{ immediate: true, flush: 'sync' })
 onMounted(() => window.addEventListener(AUTH_EVENT,reset))
-onBeforeUnmount(() => { ++seq; window.removeEventListener(AUTH_EVENT,reset) })
+onBeforeUnmount(() => { ++seq; intent.value = undefined; window.removeEventListener(AUTH_EVENT,reset) })
 </script>
 <style scoped>
 .versions { display: grid; gap: 12px; justify-items: start; border-top: 1px solid var(--el-border-color); padding-top: 16px; }

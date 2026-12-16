@@ -1,8 +1,10 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 
 namespace CP6.Tests.Erp;
 
@@ -13,6 +15,56 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         var view = await owner.PreviewSealAsync(draft.EstimateId, new(draft.DraftRevision, run.Reference, purpose));
         return new(draft.DraftRevision, view.Plan, view.RequiredAssumptionAcknowledgements, view.Disclosure.Digest, "隔离核对");
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task EstimateVersion_WP0409_journal_savepoints_never_recover_uncommitted_receipt()
+    {
+        await using var h = await Seed();
+        var f = await PrepareEstimateSheetPrices(h,materialCount: 1);
+        var (draft,run) = await SealSource(f);
+        var input = await PrepareSeal(f.Estimate,draft,run,"原键查回");
+        var actual = (await f.Estimate.SealAsync(draft.EstimateId,Guid.NewGuid(),draft.ETag,input)).Receipt;
+        var key = Guid.NewGuid();
+        var staged = actual with { CommandKey = key };
+        staged = staged with { ReceiptHash = EstimateVersionRulesV2.HashWithout("EST-CMD-2",staged,"receiptHash") };
+        const string owner = "Main.Erp.EstimateVersion.v2";
+        var journal = new MainOwnerOperationJournalV1(h.Db);
+        await using var reader = server.ContextForDatabase(TenantManagementPostgresFixture.Database,
+            new TenantContext { CurrentTenantId = h.Tenant });
+        var peer = new EstimateSheetPriceOwnerV2(reader,f.SourceFixture.Owner(reader),f.SourceFixture.Protection,TimeProvider.System);
+        Assert.Equal(actual,(await peer.RecoverDraftOrCalculationAsync(actual.CommandKey)).Receipt);
+        await using (var tx = await h.Db.Database.BeginTransactionAsync())
+        {
+            var source = Assert.IsType<MainOwnerOperationJournalV1.Original>(await journal.Read(owner,actual.CommandKey,default));
+            Task Stage() => journal.Store(owner,source.Contract,key,source.Actor,source.Input,staged,source.Objects,new { key },default);
+            await tx.CreateSavepointAsync("before_receipt");
+            await Stage();
+            await Check(true);
+            await tx.RollbackToSavepointAsync("before_receipt");
+            await Check(false);
+            await Stage();
+            await tx.ReleaseSavepointAsync("before_receipt");
+            await Check(true);
+            await tx.RollbackAsync();
+        }
+        await Missing(f.Estimate);
+        await Missing(peer);
+
+        async Task Check(bool exists)
+        {
+            // 同连接原始行可见不等于已提交。公开恢复入口必须拒绝嵌套调用，独立连接只能看到缺失。
+            Assert.Equal(exists,await journal.Read(owner,key,default) != null);
+            Assert.Equal("AUTHORITY_FENCE_UNAVAILABLE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                f.Estimate.RecoverDraftOrCalculationAsync(key))).Message);
+            // 此时跨连接 A19 会等待授权根的共享锁。直接在第二个读事务核对日志快照，外层结束后再查 A19。
+            await using var observation = await reader.Database.BeginTransactionAsync();
+            var observed = new MainOwnerOperationJournalV1(reader);
+            Assert.NotNull(await observed.ReadCommitted(owner,actual.CommandKey,default));
+            Assert.Null(await observed.ReadCommitted(owner,key,default));
+        }
+        async Task Missing(EstimateSheetPriceOwnerV2 service) => Assert.Equal(404,
+            (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => service.RecoverDraftOrCalculationAsync(key))).Status);
     }
 
     [CurrentPermissionPostgresFact]
@@ -103,11 +155,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("VERSION_WITHDRAWN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
             owner.AdoptForProductAsync(next))).Message);
         next = next with { Version = second.Version };
+        Assert.Equal("Main.Product",prior.Consumer.Owner);
+        var c = prior.Consumer;
+        var missingOwner = JsonSerializer.Deserialize<EstimatePriceSourceRefV2>(
+            JsonSerializer.Serialize(new { c.Id,c.Version,c.Digest,c.Purpose }))!;
         foreach (var wrong in new[] { correction with { OriginalReferenceId = Guid.NewGuid() },
             correction with { ExpectedOriginalReceiptDigest = new string('0',64) },
-            correction with { OriginalConsumer = prior.Consumer with { Owner = "Main.QTN" } } })
+            correction with { OriginalConsumer = null! }, correction with { OriginalConsumer = missingOwner },
+            correction with { OriginalConsumer = c with { Id = "" } },
+            correction with { OriginalConsumer = c with { Id = Guid.NewGuid().ToString("D") } },
+            correction with { OriginalConsumer = c with { Version = null! } },
+            correction with { OriginalConsumer = c with { Version = c.Version + "0" } },
+            correction with { OriginalConsumer = c with { Digest = "" } },
+            correction with { OriginalConsumer = c with { Digest = new string('0',64) } },
+            correction with { OriginalConsumer = c with { Owner = "Main.QTN" } } })
         {
-            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.AdoptForProductAsync(next with { Correction = wrong }));
+            Assert.Equal("EST_CORRECTION_MISMATCH",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                owner.AdoptForProductAsync(next with { Correction = wrong }))).Message);
             await Counts(1,0);
         }
         var success = await owner.AdoptForProductAsync(next with
