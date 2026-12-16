@@ -17,6 +17,7 @@ class SeatTests(unittest.TestCase):
     outputs = ('src/App/bin/Release/net10.0/App.dll', 'src/App/obj/Release/net10.0/App.dll',
                'src/App/obj/project.assets.json', 'src/App/obj/App.csproj.nuget.g.props')
     web_cache = 'cp6.web/node_modules/pkg/index.js'
+    web_manifest = 'cp6.web/package.json'
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -28,8 +29,8 @@ class SeatTests(unittest.TestCase):
         inventory.git(self.root, 'init', '-b', 'main', str(seed))
         self.put(seed, '.gitignore', 'bin/\nobj/\nnode_modules/\n.env*\n*.user\n*.trx\n*.log\npgdata/\n*.local.json\n')
         self.put(seed, 'src/App/App.csproj', '<Project />')
-        self.put(seed, 'cp6.web/package.json', '{}')
-        inventory.git(seed, 'add', '--', '.gitignore', 'src/App/App.csproj', 'cp6.web/package.json')
+        self.put(seed, self.web_manifest, '{}')
+        inventory.git(seed, 'add', '--', '.gitignore', 'src/App/App.csproj', self.web_manifest)
         self.commit(seed, '初始提交')
         inventory.git(seed, 'push', str(self.origin), 'main')
         self.patch(inventory, 'repository', side_effect=lambda url: 'CP6' if Path(url) == self.origin else None)
@@ -85,8 +86,6 @@ class SeatTests(unittest.TestCase):
         inventory.git(seat, 'push', 'origin', 'codex/card-1')
         return inventory.git(seat, 'rev-parse', 'HEAD')
 
-
-class BuildOutputTests(SeatTests):
     def assert_private_file_blocked(self, manager, seat, name, operation):
         file = self.put(seat, name, '测试占位')
         before = manager.path.read_bytes() if manager.path.exists() else None
@@ -101,6 +100,84 @@ class BuildOutputTests(SeatTests):
         finally:
             file.unlink()
 
+
+class WindowsCacheTests(SeatTests):
+    # 索引和磁盘的拼写一致，避免把目录改名产生的脏树当成缓存拒绝。
+    web_manifest = 'CP6.WEB/package.json'
+    package = 'CP6.WEB/node_modules/dotenv/'
+
+    def setUp(self):
+        super().setUp()
+        self.manager, self.seat = self.host('windows', 'DEV-4')
+        inventory.git(self.seat, 'config', 'core.ignorecase', 'true')
+
+    def test_windows_cache_start(self):
+        linux, other = self.host()
+        self.assert_private_file_blocked(linux, other, self.package + 'lib/env.js', lambda: self.start(linux))
+        dep = self.put(self.seat, self.package + 'lib/env.js')
+        self.assert_private_file_blocked(self.manager, self.seat, self.package + '.env-local',
+                                         lambda: self.start(self.manager, slot='DEV-4'))
+        self.assertEqual(self.start(self.manager, slot='DEV-4')['status'], 'active')
+        self.assertEqual(self.manager.git.workspace(self.seat)['retained_caches'], ['cp6.web/node_modules/'])
+        self.assertTrue(dep.exists())
+
+    def test_windows_cache_interrupted_resume(self):
+        head = self.start(self.manager, slot='DEV-4')['base']
+        dep = self.put(self.seat, self.package + 'lib/env.js')
+        draft = self.put(self.seat, 'unfinished.cs')
+
+        def resume():
+            return self.manager.resume('CP6', 'CARD-1', 'OWNER', head, '继续开发')
+
+        for name in ('.ENV-DEV', 'appsettings.Dev.Local.json~'):
+            with self.subTest(name=name):
+                self.assert_private_file_blocked(self.manager, self.seat, self.package + name, resume)
+        self.assertEqual(resume()['status'], 'active')
+        self.assertTrue(dep.exists() and draft.exists())
+
+    def test_windows_cache_finish_and_deferred_resume(self):
+        head = self.start(self.manager, slot='DEV-4')['base']
+        inventory.git(self.seat, 'push', 'origin', 'codex/card-1')
+        dep = self.put(self.seat, self.package + 'lib/env.js')
+        self.assert_private_file_blocked(self.manager, self.seat, self.package + '.env~',
+                                         lambda: self.defer(self.manager, head))
+        self.assertTrue(self.defer(self.manager, head)['seat_released'])
+        self.assertNotIn('retained_build', self.manager.read()['slots']['DEV-4'])
+
+        def resume():
+            return self.manager.resume('CP6', 'CARD-1', 'OWNER', head, '继续暂缓分支')
+
+        self.assert_private_file_blocked(self.manager, self.seat, self.package + '.envrc', resume)
+        self.assertEqual(resume()['status'], 'active')
+        self.assertTrue(dep.exists())
+
+    def test_windows_cache_separators_and_exact_roots(self):
+        # 直接注入 Git 的 NUL 字段，分隔符边界不依赖测试宿主的文件系统。
+        git = inventory.git
+
+        def fields(path, *args, **kwargs):
+            if '--ignored' in args:
+                return name + '\0'
+            return git(path, *args, **kwargs)
+
+        binding = self.manager.read()['slots']['DEV-4']
+        with patch.object(inventory, 'git', side_effect=fields):
+            for name in (r'Cp6.Web\node_modules\dotenv\lib\env.js', r'cp6.web/Node_Modules\pkg/a.js',
+                         'cp6.web/node_modules/pkg/secrets.json'):
+                with self.subTest(name=name):
+                    ws = self.manager.clean(binding)
+                    self.assertEqual(ws['retained_caches'], ['cp6.web/node_modules/'])
+            for name in (r'src/App/obj/sub\.env-x', r'cp6.web/node_modules/pkg\.env-local',
+                         r'CP6.WEB\node_modules/pkg\appsettings.Local.json~', 'CP6.WEB/NODE_MODULES/pkg/a.js',
+                         'CP6.WEB/node_modules-old/a.js', 'CP6.WEB2/node_modules/a.js', 'src/App/OBJ/a',
+                         'src/App/bin/release/a', r'src\App\obj\a'):
+                with self.subTest(name=name):
+                    with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:') as refused:
+                        self.manager.clean(binding, finishing=True)
+                    self.assertIn(repr(name), str(refused.exception))
+
+
+class BuildOutputTests(SeatTests):
     def test_finish_and_next_start_keep_same_seat_outputs(self):
         manager, seat = self.host()
         head = self.develop(manager, seat)
@@ -197,6 +274,9 @@ class BuildOutputTests(SeatTests):
         for root in ('cp6.web/node_modules/pkg/', 'src/App/obj/', 'src/App/bin/Release/'):
             for variant in ('.env~', '.env-local', '.env_production', '.envrc', '.env-prod', '.ENV-DEV',
                             '.env-private/config.json', 'appsettings.Local.json~', 'AppSettings.Dev.LOCAL.JSON.bak',
+                            'appsettings.Production.json', 'appsettings.Production.json.orig',
+                            'appsettings.Production.json~', 'appsettings.Production.json.bak',
+                            'AppSettings.PRODUCTION.JSON.orig/config.json',
                             'App.csproj.user.bak', 'App.USER~'):
                 with self.subTest(root=root, variant=variant):
                     self.assert_private_file_blocked(manager, seat, root + variant,

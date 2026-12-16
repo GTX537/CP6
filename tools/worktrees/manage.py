@@ -357,7 +357,7 @@ class Manager:
             else:
                 ws = self.git.workspace(seat['path'])
                 # 继续本席未完成的开发时允许保留改动，依赖目录里的私有文件仍须先处置。
-                private = [name for name in ws['local_files'] if name.startswith(WEB_CACHE)]
+                private = [name for name in ws['local_files'] if in_web_cache(name, self.platform)]
                 require(not private, 'LOCAL_FILES', f'请先处理依赖缓存中的本地文件：{private[:8]}')
                 require(ws['head'] == head and ws['branch'] == record['branch'], 'HEAD_CHANGED', 'inspect interrupted checkout first')
             record.update(status='active', resume_reason=reason, updated_at=now()); self.write(state)
@@ -441,33 +441,48 @@ class Manager:
             return seat
 
 
-def ignored_files(path):
+def in_web_cache(name, platform):
+    if platform == 'windows':
+        name = inventory.windows_path_key(name)
+    return name.startswith(WEB_CACHE)
+
+
+def ignored_files(path, platform=None):
     # bin/ 常被 Git 折叠成一项。逐文件核对，不能让 Release 掩盖 Debug 或本地配置。
     ignored = inventory.git(path, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z')
     if not ignored:
         return [], [], []
     projects = inventory.git(path, 'ls-files', '-z', '--', '*.csproj', '*.fsproj', '*.vbproj')
-    roots = [WEB_CACHE]
+    roots = []
     for project in projects.split('\0'):
         if project:
             parent, slash, _ = project.rpartition('/')
             parent += slash
             roots.extend((parent + 'bin/Release/', parent + 'obj/'))
-    # 按路径分量拦截 .env 前缀和本地配置备份，避免误拦 dotenv 等正常依赖。
+    # 按路径分量拦截 .env 前缀、本地和生产配置及其备份，避免误拦 dotenv 等正常依赖。
     private = re.compile(r'(?:^|/)(?:\.env[^/]*|[^/]*\.user(?:[.~_-][^/]*)?|'
-                         r'appsettings(?:\.[^/]*)?\.local\.json[^/]*|'
+                         r'appsettings\.(?:(?:[^/]*\.)?local|production)\.json[^/]*|'
                          r'[^/]*\.(?:trx|log)|pgdata|PG_VERSION)(?:/|$)', re.I)
     files, caches, outputs = [], set(), set()
     for name in ignored.split('\0'):
         if not name:
             continue
-        root = next((root for root in roots if name.startswith(root)), None)
-        if not root or name.endswith('/') or private.search(name):
+        parts = inventory.windows_path_key(name, preserve_case=True) if platform == 'windows' else name
+        if parts.endswith('/') or private.search(parts):
             files.append(name)
-        elif root == WEB_CACHE:
-            caches.add(root)
+        elif in_web_cache(name, platform):
+            # 全大写的末级目录沿用基线拒绝，恢复时也按缓存归属检查。
+            if parts.split('/', 2)[1] == 'NODE_MODULES':
+                files.append(name)
+            else:
+                caches.add(WEB_CACHE)
         else:
-            outputs.add(root)
+            # 编译目录只用 Git 原始路径精确匹配。
+            root = next((root for root in roots if name.startswith(root)), None)
+            if root:
+                outputs.add(root)
+            else:
+                files.append(name)
     return files, sorted(caches), sorted(outputs)
 
 
@@ -498,7 +513,7 @@ class GitBackend:
     def workspace(self, path):
         require(not Path(path).is_symlink() and not getattr(Path(path), 'is_junction', lambda: False)(), 'LINK', path)
         origin = inventory.repository(inventory.git(path, 'remote', 'get-url', 'origin'))
-        ignored, caches, outputs = ignored_files(path)
+        ignored, caches, outputs = ignored_files(path, self.policy['current_platform'])
         process = self.workspace_processes(path)
         return dict(repository=origin, head=inventory.git(path, 'rev-parse', 'HEAD'),
                     branch=inventory.git(path, 'branch', '--show-current'),
