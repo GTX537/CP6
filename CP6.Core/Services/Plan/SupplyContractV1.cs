@@ -24,7 +24,8 @@ internal sealed record SupplySourcePageV1(SupplyWindowV1 Window, string Owner, G
     int Ordinal, int Count, SupplyFactV1[] Facts);
 
 internal sealed record SupplyCaptureV1(Guid OperationId, SupplyWindowV1 Window, int PageSize);
-internal sealed record SupplyObservationV1(SupplySourcePageV1 Page, DateTimeOffset ReceivedAt, string Digest);
+internal sealed record SupplyObservationV1(SupplySourcePageV1 Page, DateTimeOffset ReceivedAt, string Digest,
+    bool NativeConflict = false);
 
 public sealed record SupplyReceiptV1(Guid OperationId, Guid Id, string Kind, string State, Guid PolicyVersion, string Digest);
 public sealed record SupplyWatermarkV1(string Owner, long Watermark, int Pages, int Expected, Guid? QueryId);

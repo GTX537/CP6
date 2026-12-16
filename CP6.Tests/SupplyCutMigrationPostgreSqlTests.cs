@@ -11,6 +11,31 @@ namespace CP6.Tests;
 public sealed class SupplyCutMigrationPostgreSqlTests(TenantManagementPostgresFixture server)
 {
     [CurrentPermissionPostgresFact]
+    public async Task SupplyCut_R1_native_primary_key_enforces_one_original_per_tenant_owner_object_line_version()
+    {
+        var tenant = Guid.NewGuid();
+        await using var db = server.Context(new TenantContext { CurrentTenantId = tenant });
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var id = Guid.NewGuid();
+        var line = Guid.NewGuid();
+        Task<int> Insert(Guid company, string owner, Guid document, Guid row, int version, string body) =>
+            db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_plan_supply_v1.native_facts(tenant_id,owner,object_id,line_id,version,body,digest)
+                VALUES ({company},{owner},{document},{row},{version},convert_to({body},'UTF8'),
+                        encode(sha256(convert_to({body},'UTF8')),'hex'))
+                """);
+        Assert.Equal(1, await Insert(tenant, "WMS", id, line, 1, "80"));
+        Assert.Equal(1, await Insert(Guid.NewGuid(), "WMS", id, line, 1, "100"));
+        Assert.Equal(1, await Insert(tenant, "PUR", id, line, 1, "100"));
+        Assert.Equal(1, await Insert(tenant, "WMS", Guid.NewGuid(), line, 1, "100"));
+        Assert.Equal(1, await Insert(tenant, "WMS", id, Guid.NewGuid(), 1, "100"));
+        Assert.Equal(1, await Insert(tenant, "WMS", id, line, 2, "100"));
+        var duplicate = await Assert.ThrowsAsync<PostgresException>(() => Insert(tenant, "WMS", id, line, 1, "100"));
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, duplicate.SqlState);
+        await tx.RollbackAsync();
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task SupplyCut_forward_only_run_acl_direct_grantee_and_revocation()
     {
         var isolated = await server.CreateIsolatedDatabaseAsync("20261213140000_OaConnectorFailureRecoveryV1");
@@ -52,7 +77,7 @@ public sealed class SupplyCutMigrationPostgreSqlTests(TenantManagementPostgresFi
             SELECT count(*) FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
             WHERE n.nspname='cp6_plan_supply_v1' AND a.grantee IN (0,'{member}'::regrole,'{master}'::regrole,'{noSchema}'::regrole)
             """));
-        foreach (var table in new[] { "pages", "cuts" })
+        foreach (var table in new[] { "pages", "cuts", "native_facts", "page_facts" })
         {
             var name = "cp6_plan_supply_v1." + table;
             Assert.Equal(0L, await Sql($"""

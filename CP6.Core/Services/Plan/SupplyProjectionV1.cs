@@ -17,6 +17,7 @@ internal static class SupplyProjectionV1
     internal static SupplyCutV1 Create(SupplyCaptureV1 command, string item, int scale, SupplyObservationV1[] observations)
     {
         var reasons = new SortedSet<string>(StringComparer.Ordinal);
+        if (observations.Any(o => o.NativeConflict)) reasons.Add("NATIVE_CONFLICT");
         var marks = new List<SupplyWatermarkV1>();
         foreach (var owner in Owners)
         {
@@ -50,7 +51,7 @@ internal static class SupplyProjectionV1
             var version = 1;
             foreach (var revision in source.GroupBy(e => e.Fact.Native.Version).OrderBy(g => g.Key))
             {
-                if (revision.Select(e => Hash(e.Fact)).Distinct().Skip(1).Any()) reasons.Add("NATIVE_CONFLICT");
+                if (revision.Select(e => NativeDigest(e.Fact)).Distinct().Skip(1).Any()) reasons.Add("NATIVE_CONFLICT");
                 var entry = revision.MinBy(e => e.ReceivedAt)!;
                 var fact = entry.Fact;
                 if (revision.Key != version++ || fact.Previous != previous?.Fact.Native) reasons.Add("VERSION_GAP");
@@ -133,7 +134,8 @@ internal static class SupplyProjectionV1
             .Select(o => new SupplyPageRefV1(o.Page.Owner, o.Page.Watermark, o.Page.QueryId, o.Page.Ordinal,
                 o.Page.Count, o.Digest, o.ReceivedAt)).ToArray();
         // 来源原量始终留在事实账。代表不唯一时不输出任何可被误用的候选。
-        return new(Guid.NewGuid(), command.Window, item, command.PageSize, Frontier(observations.Select(o => o.Digest)),
+        return new(Guid.NewGuid(), command.Window, item, command.PageSize,
+            Frontier(observations.Select(o => FrontierEntry(o.Digest, o.NativeConflict))),
             marks.ToArray(), inputs, reasons.Count == 0 ? rows.ToArray() : [], reasons.ToArray());
 
         bool Exact(decimal value) => value is >= 0 and <= 9999999999999999m && decimal.Round(value, Math.Min(8, scale)) == value;

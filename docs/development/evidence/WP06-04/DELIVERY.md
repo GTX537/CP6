@@ -1,6 +1,6 @@
 # WP06-04 供给来源账、互斥代表与固定切点
 
-## 开工核对与不变量
+## 初交开工核对与不变量
 
 Main 的 DEV-4 从 `6746984739fad28174e7260e06d39641c8f06a0e` 开工。远端 main 与本地 HEAD 一致，无同名远端分支及在途 PR。S01-02、S01-05、S02-00、WP02-10、WP02-13、WP02-13b、WP06-01 均为 DONE。已核对派工卡列出的并行范围，无独占资源交集。
 
@@ -16,7 +16,7 @@ Main 的 DEV-4 从 `6746984739fad28174e7260e06d39641c8f06a0e` 开工。远端 ma
 | 入口 | 授权、计量和恢复 |
 | --- | --- |
 | `SupplyService.ReceiveAsync` | 仅 Core 内部适配器。可信租户的准确策略窗口下按 PLAN、PUR、MES、WMS 分源追加原页。保存查询身份、水位、页号、总页数、原生对象及行、版本、原量、单位、发生／记录／接收时间。原生版本前驱与跨阶段份额前驱分开。普通 HTTP 没有提交业务事实的入口。 |
-| `SupplyService.CaptureAsync` | 与收页使用相同范围锁。水位从 1 连续，每个水位固定查询身份和完整页序。非本事务且在 PostgreSQL 快照内可见的页才进入切点。按来源页摘要集合确定前沿，同一前沿不换键重建。 |
+| `SupplyService.CaptureAsync` | 与收页使用相同范围锁。水位从 1 连续，每个水位固定查询身份和完整页序。非本事务且在 PostgreSQL 快照内可见的页才进入切点。按来源页摘要和各页已提交的原生冲突标志确定前沿，同一前沿不换键重建。 |
 | `ISupplyService.ReadMrpAsync`、`ReadAtpAsync` | MRP 解释合格 Firm 和真实后继。ATP 从同一切点排除 Firm。PR 只保留原量，保护量只扣一次。两视图独立，禁止相加。快照结果与当前适用性分列，采用状态为 UNPROVEN，执行许可恒为假。 |
 | `GET /api/plan/mrp/supply/cuts/{id:guid}/{ordinal:int}` | 经 MrpEngine 读 MRP 固定页。页码从 1 开始，同一切点不允许重设页大小。翻页和历史重读都检查当前权限。 |
 | `GET /api/plan/mrp/supply/operations/{id:guid}` | 原主体复查原页或切点回执。菜单、动作、数据范围、字段和原对象读门在披露、冲突及陈旧结论前执行。未命中、不可见、越界页统一 404，禁止缓存。 |
@@ -51,7 +51,7 @@ Main 的 DEV-4 从 `6746984739fad28174e7260e06d39641c8f06a0e` 开工。远端 ma
 
 DR-PLAN-IF-002::PLAN-IF-002-POS 和 DR-PLAN-IF-002::PLAN-IF-002-NEG 均保留 NOT_RUN／FENCED。当前供给端只提供准确范围和可追溯原页。WP06-05 → WP06-06 还要核五载体、实例 schema pin 和全写者最终门。WP06-08 的正式 Seal、WP06-09 的原子发布及 WP06-11 的真实转换均未由本卡启用。
 
-## 验收与对抗探针
+## 初交验收与对抗探针
 
 以下短名与 CP6.Tests 中的用例名逐一对应。集成夹具使用合成租户、策略、来源页和授权。实际事务、权限读取、EF、Main HTTP 及最终决定点均在本机执行。单独保留未迁入新表的失败构建与后继复验，未把缺表失败视为各条业务分支已独立复现。
 
@@ -65,9 +65,9 @@ DR-PLAN-IF-002::PLAN-IF-002-POS 和 DR-PLAN-IF-002::PLAN-IF-002-NEG 均保留 NO
 | R | SupplyCut_H2_http_hidden_missing_child_original_cross_tenant_and_revoked_are_identical。Main 实际 HTTP 比较不存在的切点、页、原操作、跨租户、停用菜单、字段与范围限制和撤销动作。原件恢复后响应相同，同键异体也先核披露。 | source-red 缺表。candidate-probe 在跨租户夹具返回原用户后复用失效请求导致 503。按新请求重新绑定原主体，保留原断言并增补字段与范围，final-supply 通过。 |
 | J | SupplyCut_same_intent_serialization_and_lost_commit_recovery、SupplyCut_journal_failure_rolls_back_page_deadlock_retries_original_and_final_gate_rejects。40001、40P01、COMMIT 丢包、异体、换键、日志失败整笔回滚、写后撤销菜单，原件仍在。 | source-red 缺表。candidate-probe 的丢包测试同样复用失效测试上下文。新请求同键查询后 final-supply 通过。 |
 | D | SupplyCut_forward_only_run_acl_direct_grantee_and_revocation。从前一迁移前滚、旧原件摘要、直接角色、撤组、最小权限。 | schema-red 缺表，candidate-migration 和 final-supply 通过。 |
-| H3、H4、H7 | 不新增重复锁根参加者、ETag／If-Match 或设计卡。不可嵌套的独立事务按意图、窗口各取一次咨询锁，复用原策略来源门。 | 不适用。另由 S 验证双连接竞争和策略控制变化。 |
+| H3、H4、H7 | 初交无重复锁根参加者、ETag／If-Match 或设计卡。R1 的 H3 见本轮双顺序探针。不可嵌套的独立事务按意图、窗口各取一次咨询锁，复用原策略来源门。 | 不适用。另由 S 验证双连接竞争和策略控制变化。 |
 
-## 验证命令与原件
+## 初交验证命令与原件
 
 证据根目录为 `D:/CP6-test-artifacts/WP06-04/exec-20261216T034148Z`。以下 TRX 均位于其 `trx/` 子目录。对应命令、用例预检及输出分别保存在同名 `.command`、`-list.log` 和 `.log` 文件。保留 `work/check.ps1`、`work/timeout.ps1`、`work/final.ps1`、`heavy.log` 与 `summary.txt`。各组按 verification-by-impact 选取供给、策略、转换、MRP、权限、迁移及目录，未跑夜间全量或 Actions。PostgreSQL 18 使用 55952，Main HTTP 限 55960–55989，Vite 55994，gstack 55995。
 
@@ -104,6 +104,58 @@ pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP06-04-<步骤> pwsh -
 前端定向命令为 `node node_modules/vitest/vitest.mjs run src/views/plan/MrpSupply.spec.ts`，测试根为 cp6.web。vitest-red.log 为 3 项缺入口，vitest-original-red.log 和 vitest-bind-red.log 分别复现空白状态及摘要错配。后两轮各由 3/4 转 4/4。最终 `node node_modules/vitest/vitest.mjs run src/views/plan` 两个文件 9/9，`final-frontend.log` SHA-256 为 `63d1e96dfcbf0b85742e5f9886eadc688c77ec9c3d3d2c4a5ee71631d357eeb5`。vue-tsc 强制构建退出 0。
 
 真实 Main HTTP 用合成租户登录，H2 保存 `browser-final-supply/` 的原结果和两页响应。gstack Chromium 在独立 Vite 夹具加载实际 MrpBoardView、组件及 API 路径，传输层重放上述响应，未连接生产或复用真人会话。大写原操作键读取、翻页展开、切换为大写切点直接重读均成功。WO 15、Firm 10、总量 25，第一页和第二页分别与实际响应摘要一致。截图为 `mrp-1.png`、`mrp-2.png`、`replay.png`，缺键路径另见 `missing.png`。浏览器与 Main HTTP 分段实测，未声称完整登录后的生产站点联调。
+
+## R1 跨窗口原生事实冲突（B01）
+
+复核探针 P1 对应 PS-R02-TC-016。初交从 `67469847` 开工，R1 在 `1eac7f6cf6ad85dbedccf45d3e6568ae0c219ab9` 上执行 `git fetch origin`，合入已核实的 `origin/main`（`ca054cca224d07c97408758a4d20a6a8ac92b6b0`）。无冲突的本地合并提交为 `1e36f029058f0e0039c6893fac66ed66342218b0`。原 136 项、两项修订及七条下游边沿用下表，保持真实来源未采用的边界。
+
+- `native_facts` 以 `(tenant_id, owner, object_id, line_id, version)` 为主键，首次成功登记后保留原生正文。规范摘要仅取 `SupplyFactV1`，保留业务字段，统一等值十进制写法与 UTC 时刻。查询窗口、页号、水位和接收时间不参与摘要。缺少有效版本的行只随原页保留，投影继续报版本缺口。
+- `pages` 仍按窗口留存完整输入。`page_facts` 记录原生键、观察摘要、来源页和冲突标志。按原生键排序批量插入，唯一约束裁决并发。后续语句在 READ COMMITTED 下读取胜出原件并记录差异。页内重复、同一事务已登记的原件无须再次争用。保存点回滚后可重新登记。所有写入随原有授权事务、回执和审计一次提交。
+- 捕获和当前性回读均以同一条可见页查询按原生键跨窗口检查冲突。页和冲突都排除本事务及快照之后的提交。每页是否命中冲突参与前沿，原页摘要不改。只对命中原生版本的窗口生效，后续新切点均为 `UNKNOWN`，带 `NATIVE_CONFLICT`，总量为 null 且无候选行。历史页仅允许当前性转为 `STALE`，原量、成员、原摘要和原回执不变。
+- 就地更新待合并的 `20261216035500_SupplyCutV1`，四张表均跟随 `Plan_MrpRun` 直接授权。重新生成 Core 目录后仅换行符不同，身份依赖逐字节相等，未新增迁移或改写目录。对照见 `catalog-comparison.json`。已用过旧草案迁移的隔离库须重新建库，本卡未操作真实库。
+
+### R1 探针和验证原件
+
+证据根目录为 `D:/CP6-test-artifacts/WP06-04/exec-20261216T100848Z`。`red-inputs.json` 保留两个 `git archive` 的提交标识和新增测试文件摘要，红态探针另存于 `work/red-tests/`。原候选的隔离副本只加针对本轮的测试。红态 11 项中 8 项失败，跨租户、父项字段反例和旧同窗异体用例原本就通过。首次归档漏带菜单资源导致的编译失败单列，补入相同提交的前端资源后取得业务红态。首次合并树写入脚本因本机 Python 版本不支持 `Path.write_text` 的 `newline` 参数而中断，随之启动的 `r1-final-tests` 构建不计验收，后续用 `r1-merged` 独立重建。
+
+| 探针短名 | 红态与复验 |
+| --- | --- |
+| `R1_P1_different_bodies`、`R1_conflict_invalidates` | 只将 Until 从第 10 天改为第 9 天，旧实现两视图分别给出 COMPLETE 80 和 100，旧页仍 CURRENT。修复后交换窗口顺序、两视图和第三窗口均为未知。历史页完整序列化结果仅 Current 改变，无关行仍 CURRENT。同一前沿换键被拒。 |
+| `R1_equivalent_body`、`H5_later_page_first` | 不同十进制位数和时区的等值正文在旧同窗回放误判。现两窗、同窗补页均为 80。原同窗异体、断链和补链回归通过。 |
+| `R1_concurrent_windows`、`R1_contender_waits`、`R1_native_primary_key` | 旧实现未等待，未辨认冲突，缺少原件表。现两连接直接观察 `pg_blocking_pids`，80 先占时 100 只作为异体留证。并发服务入口仅有一份原件、两份观察摘要。五字段任一变化可独立登记，重复键报 23505。 |
+| `R1_H1_uncommitted`、`R1_H3_unique_root_once` | 旧实现未记录冲突，唯一键登记计数为 0。现覆盖保存点未释放、已释放外层未提交、回滚到保存点、外层回滚及晚提交。两种顺序下每根登记语句均一次，回滚后再登记累计两次。 |
+| `R1_same_native_tuple`、`R1_parent_requires`、`H2_http_hidden` | 跨租户同键 80 和 100 各自成立。父引用缺失、空或 null Owner、错 Owner、对象、行和版本均不成立。新增用例中的前两项红态即通过。H2 在合并树逐字节比较隐藏与缺失响应。 |
+
+每个重步骤使用 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP06-04-<步骤> pwsh -NoProfile -File <证据根>/work/timeout.ps1 <命令及参数>`，超时 1800 秒。复跑请使用独立证据目录。红态命令和用例预检见 `r1-red2*.command`。合并树每组实参见 `r1-merged-*.command.json`，分区、用例预检、计数和退出值见组目录下的 `partitions.json`、`logs/`、`summary.json` 及根目录的 `.end.json`。
+
+```powershell
+# 在原候选隔离副本中加入本轮探针，脚本内逐步取锁
+& "$w/check.ps1" r1-red2 'FullyQualifiedName~SupplyCut_R1_|FullyQualifiedName~SupplyCut_H5_later_page_first' red
+# 在合入主线的候选根目录运行，$w 为证据根下的 work 目录
+& "$w/run.ps1" r1-merged
+# run.ps1 对每组使用下列参数，由 heavy-guard 和 timeout 包装
+# python -X utf8 eng/development/run-cp6-tests.py --pg-bin 'C:/Program Files/PostgreSQL/18/bin' --ports 55952-55999 --jobs 1 --configuration Release --timeout-seconds 1800 --no-build --filter <组过滤式> --output <组目录>
+```
+
+| TRX 相对路径 | 总数 | 通过 | 失败 | 跳过 | SHA-256 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `trx/r1-red2.trx` | 11 | 3 | 8 | 0 | 50727caa728012e6263db87ec6e453b4561d893e2ca4ca386866e8783969c4c0 |
+| `r1-merged-generate/results/p001.trx` | 1 | 1 | 0 | 0 | 24552874e1a5a3d51509d8f41832dfdcda85bf47b7e950b0ae72f0daeac85266 |
+| `r1-merged-acl/results/p001.trx` | 157 | 157 | 0 | 0 | b65be406dfc261187bf01a32028db7b6ee2226eb4a115188fad2b819a78af40b |
+| `r1-merged-catalog/results/p001.trx` | 5 | 5 | 0 | 0 | 4784406bc18aac5e803716477db572a7c9b9a17dda6e666bf50118801c0871a0 |
+| `r1-merged-directory/results/p001.trx` | 5 | 5 | 0 | 0 | b7e67dcb18b1142f007fb04e1648f795375f19d3af67661c22985db41ea346e8 |
+| `r1-merged-policy/results/p001.trx` | 8 | 8 | 0 | 0 | e6668c7fbb4c40eb077af81e398aba9411d54afe51c1d56378d9dd292be6166a |
+| `r1-merged-policy/results/p002.trx` | 1 | 1 | 0 | 0 | 5aeadbaa3a3bb2776d43848a4c2b618d3131726cf7bb02519f29fa070029ab16 |
+| `r1-merged-policy/results/p003.trx` | 9 | 9 | 0 | 0 | 0d958961f106336ac05ce595b3d24b10f776ecef4fc056991d5e18476ebfc5db |
+| `r1-merged-supply/results/p001.trx` | 20 | 20 | 0 | 0 | ec5a2d35ff5307b93830d493ad008bcd6f703c18781d8fc8ae5df4f798b10aa1 |
+| `r1-merged-supply/results/p002.trx` | 2 | 2 | 0 | 0 | c2893a0a23bfae595f961d3a285fc0b38ce8811ae87c39fe5f1200942dade32f |
+| `r1-merged-supply/results/p003.trx` | 20 | 20 | 0 | 0 | 21fb42d1ed49fffbc5a8503777f65660a2e8e1dbde1ed8af21b0d1e7a44941dd |
+
+R1 的五组结果为 acl 157、catalog 5、directory 5、policy 18、supply 42，合计 227 通过、0 失败、0 跳过。`suite-comparison.json` 按名称核对初交 217 项均在，新增 10 项。supply 的 p002 包含五字段唯一约束和前滚授权两项迁移测试。目录生成器 1 项不重复计入。Release 构建 CP6.Tests 和 CP6.TenantStorage 各为 0 错误，分别有 315 和 2 条警告，本轮改动文件无编译警告。按影响验证，未运行夜间全量、Actions 或真实库迁移。
+
+`cp6.web` 下 `node node_modules/vitest/vitest.mjs run src/views/plan` 两个文件 10/10，`r1-merged-frontend.log` SHA-256 为 `ecf76bfb34b1e8244380d8a151dba72225ba94295a928672b2025399c5d8dda0`。`node node_modules/vue-tsc/bin/vue-tsc.js --build --force` 退出 0。新增用例在原件请求未完成时卸载并以同身份重挂，再次按原键查询先遇临时 409 后获得 `NATIVE_CONFLICT`。迟到成功不覆盖未知量。供给页只发 GET，写前持久化不适用。
+
+本轮 Main HTTP 的 H2 测试导出合成数据。`work/browser.ps1` 通过重任务锁运行 `work/ui.mjs`。独立 Vite 夹具在 127.0.0.1 的 55994 端口重放响应，Chromium 实际操作 MRP 看板，按大写原操作键查询、翻页、按大写切点重读和缺键清空均通过。两页候选总量均为 25，摘要逐页匹配。6 次供给请求均为 GET。`browser-r1-merged/` 保留响应和 4 张截图，`r1-browser.log` SHA-256 为 `c86ba31bf4b5679be82cd5abbdbd34acb464c872949cceea5a3537b4cd6eeb7c`。未做同一浏览器登录整站联调。
 
 ## 136 条原验收覆盖表
 
@@ -170,7 +222,7 @@ pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP06-04-<步骤> pwsh -
 | PS-R02-TC-013 | 正式Demand/策略准确，必要Owner集合声明且各源有覆盖凭证 | 部分 S、W。完整空源与缺证分开。必要源动态闭包、确定短缺和全部就绪门留 WP06-05、WP06-08。 |
 | PS-R02-TC-014 | WMS返回有效范围，必要MES来源不可达 | 部分 S、W。完整空源与缺证分开。必要源动态闭包、确定短缺和全部就绪门留 WP06-05、WP06-08。 |
 | PS-R02-TC-015 | 原Owner累计快照v1=80，合法后继v2=100 | 部分 S、J。同体重放、异体隔离、累计版与独立增量。真实来源采用归 WP06-05。 |
-| PS-R02-TC-016 | 已有同Owner/FactId/Version载荷80 | 部分 S、J。同体重放、异体隔离、累计版与独立增量。真实来源采用归 WP06-05。 |
+| PS-R02-TC-016 | 已有同Owner/FactId/Version载荷80 | 部分 S、J、R1 P1。跨窗口同体只计一次，80 与 100 同版异体留证。两视图新切点 UNKNOWN 且无总量，历史原页保留。并发、逆序和租户隔离通过。真实来源采用归 WP06-05。 |
 | PS-R02-TC-017 | Firm100，真实有资格PO转60、其中实收30且准确映射 | 部分 P、F。100 分成 40、30、20、10，候选 90。真实收货映射归 WP06-05、WP14-04。 |
 | PS-R02-TC-018 | 收货30已到、采购仍报旧余量100，缺转移关系证明 | 部分 F。迟到、缺证明和重叠保持未知，完整后继才扣减。真实目录归 WP06-05。 |
 | PS-R02-TC-019 | 本活动有据不要求某检验，其余必要条件充分且未受控 | 部分 P。按已分割互斥份额保留拒收与未知。多标签交集、专业必要性和真实质量证据留 WP06-05。 |

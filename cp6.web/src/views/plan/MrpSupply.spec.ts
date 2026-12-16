@@ -104,3 +104,28 @@ it('原键与结果同时缺失、单侧缺失、空值或非有限页码均不�
     expect(wrapper.text()).not.toContain(page.total)
   }
 })
+
+it('在途原件查询卸载后不自动续发，临时拒绝后可按原键重查冲突', async () => {
+  const input = open()
+  await input.setValue(id)
+  let finish!: () => void
+  api.supply.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ data: page }) }))
+  await search()
+  wrapper.unmount()
+  const next = open()
+  await flushPromises()
+  expect(api.supply).toHaveBeenCalledTimes(1)
+  await next.setValue(id)
+  api.supply.mockRejectedValueOnce({ response: { status: 409 } })
+  await search()
+  expect(wrapper.text()).toContain('请按原键查询')
+  expect((next.element as HTMLInputElement).value).toBe(id)
+  api.supply.mockResolvedValueOnce({ data: { ...page, state: 'UNKNOWN', total: null, reasons: ['NATIVE_CONFLICT'] } })
+  await search()
+  finish()
+  await flushPromises()
+  expect(api.supply.mock.calls).toEqual([[id, 1], [id, 1], [id, 1]])
+  expect(wrapper.text()).toContain('NATIVE_CONFLICT')
+  expect(wrapper.text()).toContain('截至地平线的候选量 未知')
+  expect(wrapper.text()).not.toContain(page.total)
+})

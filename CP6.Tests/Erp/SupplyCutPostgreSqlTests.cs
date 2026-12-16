@@ -184,24 +184,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var originalPath = $"{SupplyPath}/operations/{operation:D}";
         await using var host = await StartCatalogue(h);
         var session = await Login(host, h);
-        async Task<string> Get(string path, HttpStatusCode status = HttpStatusCode.NotFound)
+        async Task<byte[]> Get(string path, HttpStatusCode status = HttpStatusCode.NotFound)
         {
             using var response = await host.Send(OperationsRequest(session, HttpMethod.Get, path));
             Assert.Equal(status, response.StatusCode);
             Assert.True(response.Headers.CacheControl?.NoStore);
-            return await response.Content.ReadAsStringAsync();
+            return await response.Content.ReadAsByteArrayAsync();
         }
         var first = await Get(pagePath, HttpStatusCode.OK);
-        Assert.Contains(cut.Id.ToString("D"), first);
+        Assert.Contains(cut.Id.ToString("D"), System.Text.Encoding.UTF8.GetString(first));
         var original = await Get(originalPath, HttpStatusCode.OK);
-        Assert.Contains(operation.ToString("D"), original);
+        Assert.Contains(operation.ToString("D"), System.Text.Encoding.UTF8.GetString(original));
         if (Environment.GetEnvironmentVariable("CP6_SUPPLY_BROWSER_DIR") is { Length: > 0 } folder)
         {
             Directory.CreateDirectory(folder);
-            await File.WriteAllTextAsync(Path.Combine(folder, $"cuts_{cut.Id:D}_1.json"), first);
-            await File.WriteAllTextAsync(Path.Combine(folder, $"cuts_{cut.Id:D}_2.json"),
+            await File.WriteAllBytesAsync(Path.Combine(folder, $"cuts_{cut.Id:D}_1.json"), first);
+            await File.WriteAllBytesAsync(Path.Combine(folder, $"cuts_{cut.Id:D}_2.json"),
                 await Get($"{SupplyPath}/cuts/{cut.Id:D}/2", HttpStatusCode.OK));
-            await File.WriteAllTextAsync(Path.Combine(folder, $"operations_{operation:D}.json"), original);
+            await File.WriteAllBytesAsync(Path.Combine(folder, $"operations_{operation:D}.json"), original);
         }
         var missing = await Get($"{SupplyPath}/cuts/{Guid.NewGuid():D}/1");
         Assert.Equal(missing, await Get($"{SupplyPath}/cuts/{cut.Id:D}/3"));
