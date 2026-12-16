@@ -1,4 +1,5 @@
 """Lifecycle behavior, including real OS lock contention; no product checkout is created."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import datetime
 import importlib.util
@@ -7,6 +8,7 @@ import json
 import multiprocessing
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
@@ -487,7 +489,7 @@ class LifecycleTests(unittest.TestCase):
 
 
 class SeatSwitchGitTests(test_build_resume.SeatTests):
-    def test_cli_switch_checks_out_saved_head_and_keeps_audit_through_finish(self):
+    def switch_host(self):
         manager, old = self.host('windows', 'DEV-4')
         primary = manager.git.roots['CP6']
         new = old.parent / 'DEV-2'
@@ -498,6 +500,33 @@ class SeatSwitchGitTests(test_build_resume.SeatTests):
                                     port_range=[55471, 55479], pg_port=55471, proxy_port=55472))
         policy['active_platforms'] = {'DEV-4': 'windows', 'DEV-2': 'windows'}
         manager = manage.Manager(policy, manager.path, manager.git)
+        return manager, old, new
+
+    def test_ignored_file_during_listener_scan(self):
+        manager, old, new = self.switch_host()
+        head = self.start(manager, slot='DEV-4')['base']
+        inventory.git(old, 'push', 'origin', 'codex/card-1')
+        self.defer(manager, head)
+        before = manager.path.read_bytes()
+
+        def switch():
+            return manager.resume('CP6', 'CARD-1', 'OWNER', head, '继续', to_slot='DEV-2', old_instance_dirs=())
+
+        with patch.object(manage, 'check_listeners', side_effect=lambda *_: self.put(old, 'late.log')), \
+                patch.object(manager.git, 'resume_branch', wraps=manager.git.resume_branch) as checkout:
+            with self.assertRaisesRegex(manage.Refusal, '^LOCAL_FILES:'):
+                switch()
+            self.assertEqual(manager.path.read_bytes(), before)
+            checkout.assert_not_called()
+        self.assertEqual(inventory.git(new, 'branch', '--show-current'), '')
+        self.assertEqual((old / 'late.log').read_text(encoding='utf-8'), '产物')
+        (old / 'late.log').unlink()
+        with patch.object(manage, 'check_listeners'):
+            self.assertEqual(switch()['status'], 'active')
+
+    def test_cli_switch_checks_out_saved_head_and_keeps_audit_through_finish(self):
+        manager, old, new = self.switch_host()
+        policy = manager.policy
         self.start(manager, slot='DEV-4')
         self.put(old, 'src/App/Program.cs', 'class App {}')
         inventory.git(old, 'add', '--', 'src/App/Program.cs')
@@ -626,6 +655,139 @@ class SeatSwitchTests(unittest.TestCase):
     def test_switch_rejects_duplicate_task_on_another_seat(self):
         self.state['tasks']['CP6.CRM:CARD-1'] = dict(slot='INTEGRATION-2', status='active', task='CARD-1')
         self.reject('OCCUPIED')
+
+    def test_switch_rechecks_both_worktrees_after_listener_scan(self):
+        workspace = self.git.workspace
+        for slot in ('DEV-4', 'DEV-2'):
+            for fields, code in ((dict(processes=[123]), 'PROCESSES'), (dict(head='b' * 40), 'HEAD_CHANGED'),
+                                 (dict(branch='busy'), 'OCCUPIED'), (dict(local_files=['late.log']), 'LOCAL_FILES')):
+                self.listeners.reset_mock()
+                self.git.resume_branch.reset_mock()
+                self.git.current = ''
+
+                def inspect(path):
+                    changed = self.listeners.called and path == self.slots[slot]['path']
+                    return workspace(path) | (fields if changed else {})
+
+                with self.subTest(slot=slot, fields=fields), patch.object(self.git, 'workspace', side_effect=inspect):
+                    self.reject(code)
+
+    def pending_switch(self):
+        def move_origin(path, branch, head):
+            self.git.checkout(path, branch, head)
+            self.git.remote[branch] = 'b' * 40
+
+        self.git.resume_branch.side_effect = move_origin
+        with self.assertRaisesRegex(manage.Refusal, '^REMOTE_CHANGED:'):
+            self.switch()
+        self.git.remote[self.branch] = self.head
+        self.assertTrue(self.manager.read()['tasks']['CP6:CARD-1']['switch_pending'])
+
+    def retry(self):
+        return self.manager.resume('CP6', 'CARD-1', 'OWNER', self.head, '核实后重试')
+
+    def test_pending_retry_duplicate(self):
+        self.pending_switch()
+        pending = self.manager.read()
+        other = 'CP6.CRM:CARD-1'
+        # 模拟等待期间另一席已抢先激活，以及记录和指针只有一方留存的情形。
+        for pointer, record in ((other, True), (None, True), (other, False), ('CP6:CARD-1', False)):
+            state = self.manager.read()
+            state['slots']['DEV-4'].update(repository='CP6.CRM', task=pointer)
+            if record:
+                state['tasks'][other] = dict(slot='DEV-4', repository='CP6.CRM', task='CARD-1', status='active')
+            self.manager.write(state)
+            before = self.manager.path.read_bytes()
+            with self.subTest(pointer=pointer, record=record):
+                with self.assertRaisesRegex(manage.Refusal, '^OCCUPIED:'):
+                    self.retry()
+                self.assertEqual(self.manager.path.read_bytes(), before)
+            self.manager.write(pending)
+        self.assertEqual(self.retry()['status'], 'active')
+        self.git.resume_branch.assert_called_once()
+
+    def test_pending_rechecks_quota_binding_and_own_lease(self):
+        self.pending_switch()
+        state = self.manager.read()
+        seat = state['slots']['DEV-2']
+        record = state['tasks']['CP6:CARD-1']
+        for target, fields, code in ((seat, dict(replacement={'repository': 'CP6.CRM'}), 'INTERRUPTED_BIND'),
+                                     (seat, dict(repository='CP6.CRM'), 'REPOSITORY'),
+                                     (seat, dict(task=None), 'OCCUPIED'),
+                                     (record, dict(seat_released=True), 'OCCUPIED'),
+                                     (record, dict(repository='CP6.CRM'), 'REPOSITORY'),
+                                     (record, dict(status='active'), 'OCCUPIED')):
+            with self.subTest(fields=fields), patch.dict(target, fields):
+                self.manager.write(state)
+                before = self.manager.path.read_bytes()
+                with self.assertRaisesRegex(manage.Refusal, '^' + code + ':'):
+                    self.retry()
+                self.assertEqual(self.manager.path.read_bytes(), before)
+        self.manager.write(state)
+        before = self.manager.path.read_bytes()
+        with patch.object(self.git, 'extra', 1), self.assertRaisesRegex(manage.Refusal, '^QUOTA:'):
+            self.retry()
+        self.assertEqual(self.manager.path.read_bytes(), before)
+        self.git.resume_branch.assert_called_once()
+
+    def competing_manager(self):
+        # 旧席已归还 CRM，两个管理器共享同一个状态文件，各自只看本仓的 Git。
+        state = self.manager.read()
+        state['slots']['DEV-4']['repository'] = 'CP6.CRM'
+        self.manager.write(state)
+        git = FakeGit()
+        workspace = git.workspace
+        git.workspace = lambda path: workspace(path) | dict(repository='CP6.CRM')
+        git.resume_branch = Mock(side_effect=git.checkout)
+        return manage.Manager(self.manager.policy, self.manager.path, git)
+
+    def test_pending_retry_races_cross_repository_start(self):
+        self.pending_switch()
+        other = self.competing_manager()
+        gate = threading.Barrier(2, timeout=10)
+
+        def claim(action):
+            gate.wait()
+            try:
+                return action()['status']
+            except manage.Refusal as error:
+                return error.code
+
+        def start(task='CARD-1'):
+            return other.start('CP6.CRM', 'DEV-4', task, 'OTHER', None, 'main', None, [])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(claim, (start, self.retry))), ['OCCUPIED', 'active'])
+        self.assertNotIn('CP6.CRM:CARD-1', self.manager.read()['tasks'])
+        self.assertEqual(start('CARD-2')['status'], 'active')
+        self.assertEqual(self.retry()['status'], 'active')
+        self.git.resume_branch.assert_called_once()
+
+    def test_competing_resume_checks_one_lock_in_either_order(self):
+        self.pending_switch()
+        other = self.competing_manager()
+        other.git.remote[self.branch] = self.head
+        state = self.manager.read()
+        state['tasks']['CP6.CRM:CARD-1'] = dict(self.record, repository='CP6.CRM')
+
+        def resume_other():
+            return other.resume('CP6.CRM', 'CARD-1', 'OWNER', self.head, '原席续接')
+
+        for actions in ((resume_other, self.retry), (self.retry, resume_other)):
+            self.manager.write(state)
+            for action in actions:
+                before = self.manager.path.read_bytes()
+                with self.subTest(first=actions[0].__name__, action=action.__name__), \
+                        patch.object(manage, 'exclusive', wraps=manage.exclusive) as lock:
+                    if action == resume_other:
+                        with self.assertRaisesRegex(manage.Refusal, '^OCCUPIED:'):
+                            action()
+                        self.assertEqual(self.manager.path.read_bytes(), before)
+                    else:
+                        self.assertEqual(action()['status'], 'active')
+                    lock.assert_called_once_with(self.manager.path.with_suffix('.lock'))
+        self.git.resume_branch.assert_called_once()
+        other.git.resume_branch.assert_not_called()
 
     def test_switch_rejects_local_files_processes_and_even_registered_target_build(self):
         workspace = self.git.workspace

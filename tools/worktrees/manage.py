@@ -264,6 +264,35 @@ class Manager:
         require(resuming or not record.get('switch_pending'), 'SWITCH_PENDING', '换席检出尚未核实，请先在新席位续接')
         return state, record, seat
 
+    def _admit_activation(self, state, key, seat, *, previous=None, resuming=False):
+        # 调用方持有同一把状态锁。换席中断后原席可接别的卡，待核实占用仍须跨仓互斥。
+        self.layout(state)
+        repository, task = key.split(':', 1)
+        seats = (seat,) if previous is None else (previous, seat)
+        slots = {s['id'] for s in seats}
+        require(all(s['repository'] == repository for s in seats), 'REPOSITORY', '请先核对任务与席位的仓库绑定')
+        require(not any(s.get('replacement') for s in seats), 'INTERRUPTED_BIND', '请先核对未完成的换仓')
+        if resuming:
+            record = state['tasks'][key]
+            require(record.get('repository') == repository, 'REPOSITORY', '任务记录与仓库不符')
+            require(record.get('task') == task and inventory.norm(record['workspace']) == inventory.norm(seat['path']),
+                    'SLOT_STATE', '任务编号或工作目录与续接席位不符')
+
+        # 分别检查席位指针和任务记录，任一方残留都不能当作已释放。
+        for slot, binding in state['slots'].items():
+            pointer = binding['task']
+            if pointer is None or (resuming and binding is seat and pointer == key):
+                continue
+            require(slot not in slots and pointer.partition(':')[2] != task,
+                    'OCCUPIED', f'请先核对 {slot} 的占用：{pointer}')
+        for other_key, other in state['tasks'].items():
+            if other_key == key:
+                continue
+            if other.get('slot') in slots or other.get('task') == task or other_key.partition(':')[2] == task:
+                require(other.get('seat_released') is True and not other.get('switch_pending')
+                        and other.get('status') in ('merged', 'deferred', 'cancelled', 'superseded', 'verified'),
+                        'OCCUPIED', f'请先核对任务占用：{other_key}')
+
     def handoff_route(self, previous, destination):
         hosts = self.active_platforms
         require(all(isinstance(s, str) and s.startswith('DEV-') and s in hosts for s in (previous, destination))
@@ -297,12 +326,9 @@ class Manager:
         with exclusive(self.path.with_suffix('.lock')):
             state = self._read_state()
             seat = self.admission_seat(state, slot)
-            self.layout(state)
+            self._admit_activation(state, key, seat)
             verification = seat['kind'] == 'integration'
             require(not source or verification, 'SOURCE', 'source is only for detached integration verification')
-            require(seat['repository'] == repository, 'REPOSITORY', 'replace the free seat before cross-repository work')
-            require(not seat['task'], 'OCCUPIED', str(seat['task']))
-            require(not seat.get('replacement'), 'INTERRUPTED_BIND', '请先核对未完成的换仓')
             require(key not in state['tasks'], 'EXISTING_TASK', 'use resume; do not create another task branch')
             if continuation is not None:
                 head, ticket = continuation
@@ -379,7 +405,7 @@ class Manager:
         record = state['tasks'][key]
         seat.pop('retained_build', None)
         seat['task'] = key
-        record['status'] = 'resuming'
+        record.update(status='resuming', seat_released=False)
         self.write(state)
         self.git.resume_branch(seat['path'], record['branch'], head)
 
@@ -397,40 +423,32 @@ class Manager:
         require(all(seat['kind'] == 'development' and seat['id'].startswith('DEV-') for seat in seats)
                 and record.get('mode') != 'verification', 'SLOT', '只有开发席位之间可以换席续接')
         check_deferred(record, repository, task, record['owner'], head, self.git.default_target(repository))
-        require(all(seat['repository'] == repository for seat in seats), 'REPOSITORY', '换席须在同一仓库内进行')
+        self._admit_activation(state, key, destination, previous=previous)
         require(inventory.norm(record['workspace']) == inventory.norm(previous['path']),
                 'SLOT_STATE', '原任务目录与原席位不符')
-        require(not any(seat.get('replacement') for seat in seats), 'INTERRUPTED_BIND', '请先核对未完成的换仓')
-        slots = {previous['id'], destination['id']}
-        related = (other for other in state['tasks'].values()
-                   if other.get('slot') in slots or other.get('task') == task)
-        require(all(seat['task'] is None for seat in seats)
-                and not any(seat['task'] == key for seat in state['slots'].values())
-                and all(other.get('seat_released') is True and other.get('status') in
-                        ('merged', 'deferred', 'cancelled', 'superseded', 'verified') for other in related),
-                'OCCUPIED', '请先核对原席位、目标席位及任务的占用')
         source, target = (self.registered_slots[seat['id']] for seat in seats)
         registry_config.validate_ports((source, target), windows=self.platform == 'windows')
 
         def inspect():
-            workspaces = (self.clean(previous, reuse=True), self.clean(destination))
+            workspaces = (self.clean(destination), self.clean(previous, reuse=True))
             require(all(workspace['repository'] == repository for workspace in workspaces),
                     'REPOSITORY', '换席工作树与登记仓库不符')
             require(not any(workspace['branch'] for workspace in workspaces), 'OCCUPIED', '换席前两棵工作树须已分离')
             return tuple(workspace['head'] for workspace in workspaces)
 
         heads = inspect()
-        require(self.git.saved(repository, heads[1]), 'UNSAVED_HEAD', heads[1])
+        require(self.git.saved(repository, heads[0]), 'UNSAVED_HEAD', heads[0])
         self._check_switch_head(record, head)
         require(not self.git.branch_in_use(repository, record['branch']), 'OCCUPIED', '任务分支已被其他工作树检出')
-        require(inspect() == heads, 'HEAD_CHANGED', '换席检查期间工作树提交发生变化')
         check_instances(self.policy, previous['id'], old_instance_dirs)
         check_listeners(self.platform, source['port_range'])
+        # 外部扫描期间工作树可能变化，写入占用前复查两席，最后检查原席。
+        require(inspect() == heads, 'HEAD_CHANGED', '换席检查期间工作树提交发生变化')
         resources = {field: target[field] for field in ('port_range', 'pg_port', 'proxy_port')}
         destination.update(resources)
         record.pop('workspace_status', None)
         record.update(resources, previous_slot=previous['id'], resumed_at=now(), slot=destination['id'],
-                      workspace=destination['path'], seat_released=False, switch_pending=True, resume_reason=reason)
+                      workspace=destination['path'], switch_pending=True, resume_reason=reason)
         self._checkout_deferred(state, key, destination, head)
 
     def resume(self, repository, task, owner, head, reason, *, to_slot=None, old_instance_dirs=None):
@@ -439,7 +457,6 @@ class Manager:
             key = repository + ':' + task
             state, record, seat = self._admit_task(key, resuming=True)
             destination = self.admission_seat(state, to_slot) if to_slot is not None else None
-            self.layout(state)
             require(record['owner'] == owner, 'OWNER', 'coordinate an explicit handoff; no automatic takeover')
             require('handed_off' not in record, 'HANDED_OFF', '原任务已交接，请按登记的接收席位续接')
             if destination is not None and destination is not seat:
@@ -447,9 +464,10 @@ class Manager:
                 seat = destination
             else:
                 require(old_instance_dirs is None, 'SLOT', '原实例声明仅用于换席续接')
-            require(seat['task'] in (None, key) and seat['repository'] == repository, 'OCCUPIED', 'seat changed or occupied')
+                self._admit_activation(state, key, seat, resuming=True)
             if record.get('switch_pending'):
-                require(record['status'] == 'resuming' and seat['task'] == key, 'OCCUPIED', '换席占用记录不符')
+                require(record['status'] == 'resuming' and seat['task'] == key and record.get('seat_released') is False,
+                        'OCCUPIED', '换席占用记录不符')
                 self._check_switch_head(record, head)
                 current = self.clean(seat)
                 require(current['repository'] == repository and current['branch'] == record['branch']
