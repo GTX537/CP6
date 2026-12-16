@@ -1,12 +1,19 @@
 """Lifecycle behavior, including real OS lock contention; no product checkout is created."""
+from contextlib import redirect_stdout
+import datetime
 import importlib.util
+import io
 import json
 import multiprocessing
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from types import SimpleNamespace
 from pathlib import Path
+
+import inventory
+import test_build_resume
 
 if importlib.util.find_spec('manage'):
     import manage
@@ -477,6 +484,282 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(r['branch_disposition'],'no-task-branch')
         self.assertIsNone(self.manager.status()['slots']['INTEGRATION-1']['task'])
         self.assertFalse(self.git.deleted)
+
+
+class SeatSwitchGitTests(test_build_resume.SeatTests):
+    def test_cli_switch_checks_out_saved_head_and_keeps_audit_through_finish(self):
+        manager, old = self.host('windows', 'DEV-4')
+        primary = manager.git.roots['CP6']
+        new = old.parent / 'DEV-2'
+        inventory.git(primary, 'worktree', 'add', '--detach', str(new), 'main')
+        policy = manager.policy
+        policy['slots'][0].update(port_range=[55950, 55999], pg_port=55950, proxy_port=55951)
+        policy['slots'].append(dict(id='DEV-2', path=str(new), kind='development', repository='CP6',
+                                    port_range=[55471, 55479], pg_port=55471, proxy_port=55472))
+        policy['active_platforms'] = {'DEV-4': 'windows', 'DEV-2': 'windows'}
+        manager = manage.Manager(policy, manager.path, manager.git)
+        self.start(manager, slot='DEV-4')
+        self.put(old, 'src/App/Program.cs', 'class App {}')
+        inventory.git(old, 'add', '--', 'src/App/Program.cs')
+        self.commit(old, '暂缓前的本地开发')
+        inventory.git(old, 'push', 'origin', 'codex/card-1')
+        head = inventory.git(old, 'rev-parse', 'HEAD')
+        outputs = [self.put(old, name) for name in self.outputs]
+        self.defer(manager, head)
+        state = manager.read()
+        state['slots']['DEV-2'].update(port_range=[55950, 55999], pg_port=55950, proxy_port=55951)
+        manager.write(state)
+        registry = self.root / 'registry.json'
+        registry.write_text(json.dumps(dict(schema_version=3, limits=policy['limits'],
+                            active_platforms=policy['active_platforms'], platforms={'windows': policy})), encoding='utf-8')
+        args = ['manage.py', '--registry', str(registry), 'resume', '--repository', 'CP6', '--task', 'CARD-1',
+                '--owner', 'OWNER', '--head', head, '--reason', '原阻塞已解除', '--to-slot', 'DEV-2',
+                '--old-instance-dir', str(self.root / 'previous-pgdata')]
+        load = manage.registry_config.load
+        output = io.StringIO()
+        with patch.object(sys, 'argv', args), redirect_stdout(output), \
+                patch.object(manage.registry_config, 'load', side_effect=lambda path: load(path, platform='windows')), \
+                patch.object(manage, 'check_listeners', create=True) as listeners:
+            manage.main()
+        listeners.assert_called_with('windows', [55950, 55999])
+        result = json.loads(output.getvalue())
+        state = manager.status()
+        self.assertEqual(state['tasks']['CP6:CARD-1'], result)
+        self.assertEqual((result['slot'], result['workspace'], result['status']), ('DEV-2', str(new), 'active'))
+        self.assertFalse(result['seat_released'])
+        self.assertEqual(result['previous_slot'], 'DEV-4')
+        self.assertIsNotNone(datetime.datetime.fromisoformat(result['resumed_at']).tzinfo)
+        for entry in (result, state['slots']['DEV-2']):
+            self.assertEqual((entry['port_range'], entry['pg_port'], entry['proxy_port']), ([55471, 55479], 55471, 55472))
+        self.assertIsNone(state['slots']['DEV-4']['task'])
+        self.assertEqual(state['slots']['DEV-2']['task'], 'CP6:CARD-1')
+        self.assertEqual(inventory.git(new, 'rev-parse', 'HEAD'), head)
+        self.assertEqual(inventory.git(new, 'branch', '--show-current'), 'codex/card-1')
+        self.assertEqual(inventory.git(old, 'branch', '--show-current'), '')
+        self.assertTrue(all(path.exists() and not (new / path.relative_to(old)).exists() for path in outputs))
+        finished = self.defer(manager, head)
+        self.assertEqual((finished['previous_slot'], finished['resumed_at']), ('DEV-4', result['resumed_at']))
+        self.assertTrue(finished['seat_released'])
+        self.assertEqual(finished['branch_disposition'], 'retained-remote')
+
+
+class SeatSwitchTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.instance = self.root / 'pgdata'
+        self.instance.mkdir()
+        self.git = FakeGit()
+        self.git.default_target = Mock(return_value='main')
+        self.git.branch_in_use = Mock(return_value=False)
+        self.git.resume_branch = Mock(side_effect=self.git.checkout)
+        slots = [dict(id=slot, path=str(self.root / slot), repository='CP6', kind=kind,
+                      port_range=[port, port + 9], pg_port=port, proxy_port=port + 1)
+                 for slot, kind, port in [('DEV-4', 'development', 55950), ('DEV-2', 'development', 55471),
+                                          ('INTEGRATION-2', 'integration', 55500)]]
+        policy = dict(slots=slots, current_platform='windows', limits=dict(development_worktrees=2, integration_worktrees=1),
+                      active_platforms={seat['id']: 'windows' for seat in slots} | {'DEV-3': 'linux'})
+        self.manager = manage.Manager(policy, self.root / 'state.json', self.git)
+        self.manager.start('CP6', 'DEV-4', 'CARD-1', 'OWNER', None, 'main', None, [])
+        self.head = self.git.head
+        self.branch = 'codex/card-1'
+        self.git.remote[self.branch] = self.head
+        self.finish('deferred')
+        self.state = self.manager.read()
+        self.record = self.state['tasks']['CP6:CARD-1']
+        self.slots = self.state['slots']
+        listeners = patch.object(manage, 'check_listeners', create=True)
+        self.listeners = listeners.start()
+        self.addCleanup(listeners.stop)
+
+    def finish(self, outcome):
+        return self.manager.finish('CP6', 'CARD-1', 'OWNER', self.head, outcome, '验证', '复核', '报告', 1, None,
+                                   '等待决定', '继续原分支', True)
+
+    def switch(self, slot='DEV-2', dirs=()):
+        return self.manager.resume('CP6', 'CARD-1', 'OWNER', self.head, '继续', to_slot=slot, old_instance_dirs=dirs)
+
+    def reject(self, code, **kwargs):
+        self.manager.write(self.state)
+        before = self.manager.path.read_bytes()
+        with self.assertRaisesRegex(manage.Refusal, '^' + code + ':'):
+            self.switch(**kwargs)
+        self.assertEqual(self.manager.path.read_bytes(), before)
+        self.git.resume_branch.assert_not_called()
+
+    def test_switch_rejects_wrong_platform_repository_and_both_integration_directions(self):
+        self.reject('ACTIVE_PLATFORM', slot='DEV-3')
+        self.reject('SLOT', slot='dev-2')
+        self.reject('SLOT', slot='INTEGRATION-2')
+        self.slots['DEV-2']['repository'] = 'CP6.CRM'
+        self.reject('REPOSITORY')
+        self.slots['DEV-2']['repository'] = 'CP6'
+        self.record.update(slot='INTEGRATION-2', mode='verification', workspace=self.slots['INTEGRATION-2']['path'])
+        self.reject('SLOT')
+
+    def test_switch_requires_released_deferred_proof(self):
+        for field, value in (('status', 'active'), ('outcome', 'merged'), ('seat_released', False),
+                             ('proof', {}), ('branch', 'codex/other'), ('finished_head', 'b' * 40)):
+            with self.subTest(field=field), patch.dict(self.record, {field: value}):
+                self.reject('HEAD_CHANGED' if field == 'finished_head' else 'DISPOSITION')
+        self.record['handed_off'] = {'to_slot': 'DEV-3'}
+        self.reject('HANDED_OFF')
+
+    def test_switch_rejects_occupied_replacing_duplicate_and_over_quota(self):
+        for slot in ('DEV-4', 'DEV-2'):
+            with patch.dict(self.slots[slot], task='CP6:BUSY'):
+                self.reject('OCCUPIED')
+            with patch.dict(self.slots[slot], replacement={'repository': 'CP6.CRM'}):
+                self.reject('INTERRUPTED_BIND')
+        with patch.dict(self.slots['INTEGRATION-2'], task='CP6:CARD-1'):
+            self.reject('OCCUPIED')
+        with patch.dict(self.state['tasks'], {'CP6:BUSY': dict(slot='DEV-2', status='active')}):
+            self.reject('OCCUPIED')
+        self.git.extra = 1
+        self.reject('QUOTA')
+
+    def test_switch_rejects_inconsistent_release(self):
+        self.state['tasks']['CP6:OLD'] = dict(slot='DEV-2', status='deferred', seat_released=False)
+        self.reject('OCCUPIED')
+
+    def test_switch_rejects_duplicate_task_on_another_seat(self):
+        self.state['tasks']['CP6.CRM:CARD-1'] = dict(slot='INTEGRATION-2', status='active', task='CARD-1')
+        self.reject('OCCUPIED')
+
+    def test_switch_rejects_local_files_processes_and_even_registered_target_build(self):
+        workspace = self.git.workspace
+        for slot, fields, code in [('DEV-4', dict(local_files=['old.log']), 'LOCAL_FILES'),
+                                   ('DEV-4', dict(dirty=[' M old']), 'LOCAL_FILES'),
+                                   ('DEV-4', dict(processes=[123]), 'PROCESSES'),
+                                   ('DEV-2', dict(build_outputs=['src/App/obj/']), 'LOCAL_FILES')]:
+            seat = self.slots[slot]
+            seat['retained_build'] = dict(scope=self.manager.build_scope(seat), roots=['src/App/obj/'])
+            with self.subTest(slot=slot, fields=fields), patch.object(self.git, 'workspace', side_effect=lambda path:
+                    workspace(path) | (fields if path == seat['path'] else {})):
+                self.reject(code)
+
+    def test_switch_rechecks_remote_local_and_checked_out_branch(self):
+        self.git.remote.clear()
+        self.reject('REMOTE_CHANGED')
+        self.git.remote[self.branch] = 'b' * 40
+        self.reject('REMOTE_CHANGED')
+        self.git.remote[self.branch] = self.head
+        self.git.locals[self.branch] = 'b' * 40
+        self.reject('HEAD_CHANGED')
+        self.git.locals.clear()
+        self.git.branch_in_use.return_value = True
+        self.reject('OCCUPIED')
+
+    def test_switch_requires_empty_instances_and_no_old_listeners_then_allows_retry(self):
+        self.reject('INSTANCE_DIR', dirs=None)
+        self.reject('INSTANCE_DIR', dirs=['relative'])
+        residue = self.instance / 'PG_VERSION'
+        residue.write_text('18', encoding='utf-8')
+        self.reject('INSTANCE_DIR', dirs=[self.root / 'gone', self.instance])
+        self.assertTrue(residue.exists())
+        residue.unlink()
+        self.listeners.side_effect = manage.Refusal('LISTENERS', '旧席仍在监听')
+        self.reject('LISTENERS', dirs=[self.instance])
+        self.listeners.assert_called_with('windows', [55950, 55959])
+        self.listeners.side_effect = None
+        self.git.locals.clear()
+        self.assertEqual(self.switch(dirs=[self.instance])['status'], 'active')
+        self.git.adopted = True
+        result = self.finish('merged')
+        self.assertEqual((result['previous_slot'], result['branch_disposition']), ('DEV-4', 'deleted-local-and-remote'))
+        self.assertTrue(result['seat_released'])
+
+    def test_switch_detects_late_local_file_and_preserves_interrupted_lease(self):
+        def change_during_lookup(repository):
+            self.git.ignored.append('late.log')
+            return self.git.locals, self.git.remote
+
+        with patch.object(self.git, 'tips', side_effect=change_during_lookup):
+            self.reject('LOCAL_FILES')
+        self.git.ignored.clear()
+        self.git.resume_branch.side_effect = RuntimeError('检出中断')
+        with self.assertRaisesRegex(RuntimeError, '检出中断'):
+            self.switch()
+        state = self.manager.status()
+        self.assertEqual(state['tasks']['CP6:CARD-1']['status'], 'resuming')
+        self.assertFalse(state['tasks']['CP6:CARD-1']['seat_released'])
+        self.assertIsNone(state['slots']['DEV-4']['task'])
+        self.assertEqual(state['slots']['DEV-2']['task'], 'CP6:CARD-1')
+
+    def test_switch_keeps_lease_if_origin_moves_during_checkout_and_rechecks_on_retry(self):
+        def move_origin(path, branch, head):
+            self.git.checkout(path, branch, head)
+            self.git.remote[branch] = 'b' * 40
+
+        self.git.resume_branch.side_effect = move_origin
+        with self.assertRaisesRegex(manage.Refusal, '^REMOTE_CHANGED:'):
+            self.switch()
+        state = self.manager.status()
+        pending = state['tasks']['CP6:CARD-1']
+        self.assertEqual((pending['slot'], pending['previous_slot'], pending['status']), ('DEV-2', 'DEV-4', 'resuming'))
+        self.assertEqual(pending['resume_reason'], '继续')
+        self.assertNotIn('workspace_status', pending)
+        self.assertEqual(state['slots']['DEV-2']['task'], 'CP6:CARD-1')
+        self.git.gh = Mock(return_value=dict(headRefName=self.branch, headRefOid=self.head, baseRefName='main',
+                                             url='https://example.test/1'))
+        with self.subTest(action='record-pr'), self.assertRaisesRegex(manage.Refusal, '^SWITCH_PENDING:'):
+            self.manager.record_pr('CP6', 'CARD-1', 'OWNER', 1)
+        with self.subTest(action='finish'), self.assertRaisesRegex(manage.Refusal, '^SWITCH_PENDING:'):
+            self.finish('deferred')
+        self.git.gh.assert_not_called()
+        args = ('CP6', 'CARD-1', 'OWNER', self.head, '核对检出后恢复')
+        with self.assertRaisesRegex(manage.Refusal, '^REMOTE_CHANGED:'):
+            self.manager.resume(*args)
+        self.git.remote[self.branch] = self.head
+        self.assertEqual(self.manager.resume(*args)['status'], 'active')
+        self.git.resume_branch.assert_called_once()
+
+    def test_switch_rejects_wrong_checkout_before_activation(self):
+        self.git.resume_branch.side_effect = lambda path, branch, head: self.git.checkout(path, branch, 'b' * 40)
+        with self.assertRaisesRegex(manage.Refusal, '^HEAD_CHANGED:'):
+            self.switch()
+        self.assertEqual(self.manager.status()['tasks']['CP6:CARD-1']['status'], 'resuming')
+
+
+class SeatResourceTests(unittest.TestCase):
+    def test_switch_checks_registered_linux_data_and_socket_even_without_external_instances(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            policy = dict(current_platform='linux', linux_runtime=dict(data=str(root)))
+            for name in ('pgdata', 'socket'):
+                directory = root / 'DEV-3' / name
+                directory.mkdir(parents=True)
+                residue = directory / 'residue'
+                residue.touch()
+                with self.assertRaisesRegex(manage.Refusal, '^INSTANCE_DIR:'):
+                    manage.check_instances(policy, 'DEV-3', [])
+                residue.unlink()
+            manage.check_instances(policy, 'DEV-3', [])
+
+    def test_switch_listener_scan_includes_both_endpoints_and_fails_closed(self):
+        for platform, clear, busy in [('windows', '[55949,56000]', ('[55950]', '[55999]')),
+                                      ('linux', '', ('tcp LISTEN 0 1 [::]:55950 [::]:*', 'udp UNCONN 0 0 *:55999 *:*'))]:
+            with self.subTest(platform=platform), patch.object(manage.subprocess, 'run') as run:
+                run.return_value = SimpleNamespace(returncode=0, stdout=clear)
+                manage.check_listeners(platform, [55950, 55999])
+                command = run.call_args.args[0]
+                if platform == 'linux':
+                    self.assertIn('sport >= :55950', ' '.join(command))
+                    self.assertIn('sport <= :55999', ' '.join(command))
+                else:
+                    self.assertIn('GetActiveTcpListeners', command[-1])
+                    self.assertIn('GetActiveUdpListeners', command[-1])
+                for output in busy:
+                    run.return_value.stdout = output
+                    with self.assertRaisesRegex(manage.Refusal, '^LISTENERS:'):
+                        manage.check_listeners(platform, [55950, 55999])
+                run.return_value = SimpleNamespace(returncode=1, stdout='')
+                with self.assertRaisesRegex(manage.Refusal, '^LISTENER_SCAN:'):
+                    manage.check_listeners(platform, [55950, 55999])
+                run.side_effect = FileNotFoundError(command[0])
+                with self.assertRaisesRegex(manage.Refusal, '^LISTENER_SCAN:'):
+                    manage.check_listeners(platform, [55950, 55999])
 
 
 class GitSafetyTests(unittest.TestCase):
