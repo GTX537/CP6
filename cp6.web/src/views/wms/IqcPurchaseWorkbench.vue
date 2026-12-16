@@ -157,7 +157,7 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { iqcPurchase, type IqcAction, type IqcLeaf, type IqcRef, type IqcSlotEntry, type IqcTask } from '@/api/wms/iqcPurchase'
 import IqcReferenceFields from './IqcReferenceFields.vue'
 import IqcDispositionPanel from './IqcDispositionPanel.vue'
-import { iqcId, matchIqcReceipt, readIqcAttempt, sameIqcId, writeIqcAttempt, type IqcAttempt } from './iqcPurchaseRecovery'
+import { afterIqcFailure, iqcId, matchIqcReceipt, readIqcAttempt, sameIqcId, writeIqcAttempt, type IqcAttempt } from './iqcPurchaseRecovery'
 
 const { t } = useI18n()
 const sites = ref<string[]>([]), site = ref(''), supplier = ref(''), item = ref('')
@@ -235,6 +235,11 @@ function resetDraft() {
 
 function clearConfirmed() {
   if (attempt.value?.recovery !== 'TECHNICAL_RETRY' || busy.value) return
+  const saved = readIqcAttempt()
+  if (saved?.recovery !== 'TECHNICAL_RETRY' || !sameIqcId(saved.key, attempt.value.key)) {
+    attempt.value = saved
+    return
+  }
   attempt.value = null
   writeIqcAttempt(null)
   message.value = ''
@@ -382,8 +387,6 @@ async function begin(action: IqcAction, receiptId: string, partId: string, body:
   const command: IqcAttempt = { stamp, key: crypto.randomUUID(), action, receiptId, partId,
     taskId: action === 'REGISTER' ? null : task.value?.id ?? null,
     etag: action === 'REGISTER' ? null : tag ?? task.value?.etag ?? null, body: JSON.stringify(body), recovery: 'UNKNOWN' }
-  writeIqcAttempt(command)
-  attempt.value = command
   await finish(command, false)
 }
 
@@ -397,6 +400,16 @@ async function recover() {
 
 async function finish(command: IqcAttempt, lookup: boolean) {
   if (busy.value || command.stamp !== identityStamp()) return
+  if (!lookup) {
+    // 首发与重试共用发送点。先同步保存本次未证状态，存储失败时不发请求。
+    const sending: IqcAttempt = { ...command, recovery: 'UNKNOWN' }
+    try { writeIqcAttempt(sending) }
+    catch {
+      message.value = t('wms.iqc.error.storage', '无法保存原请求，未发送。请检查浏览器存储后重试。')
+      return
+    }
+    attempt.value = sending
+  }
   busy.value = true
   message.value = ''
   const id = ++serial, identity = stamp
@@ -420,9 +433,8 @@ async function finish(command: IqcAttempt, lookup: boolean) {
     if (!current(id, identity)) return
     const response = presentError(error)
     if (!lookup && relevant()) {
-      if (response?.data?.code === 'TECHNICAL_RETRY') attempt.value = { ...command, recovery: 'TECHNICAL_RETRY' }
-      else if (response?.status && [400, 403, 404, 409, 412, 422].includes(response.status)) attempt.value = null
-      else attempt.value = { ...command, recovery: 'UNKNOWN' }
+      const recovery = afterIqcFailure(response?.status, response?.data?.code)
+      attempt.value = recovery ? { ...command, recovery } : null
       writeIqcAttempt(attempt.value)
     }
   } finally { if (current(id, identity)) busy.value = false }

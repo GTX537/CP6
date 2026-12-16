@@ -56,7 +56,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await using var f = await SubmittedLeaf();
             var h = f.Purchase.H;
             var successor = IqcEvidenceV1.Digest(new { f.Task.Id, basis = "隔离复检" });
+            var twenty = await Freeze(f, "TRANSFER", [new("0", "40", "PENDING")], [new("0", "20")], successor);
+            await f.Reviewer.ReviewPacketAsync(Guid.NewGuid(), f.Task.Id, twenty.Etag,
+                new(twenty.Revision, twenty.Packet!.Id, twenty.Packet.Digest, "RETURNED", "核对承接数量"), default);
             var frozen = await Freeze(f, "TRANSFER", [new("0", "40", "PENDING")], [new("0", "10")], successor);
+            Assert.Equal(twenty.Packet.Partition, frozen.Packet!.Partition);
+            foreach (var (packet, end) in new[] { (twenty.Packet, "20"), (frozen.Packet, "10") })
+            {
+                Assert.Equal(successor, packet.Successor);
+                Assert.Equal(new QualityRangeV1("0", end), Assert.Single(packet.DeclaredRanges));
+                Assert.Equal(f.Task.Context.FamilyId, packet.Transfer!.FamilyId);
+                Assert.Equal(new QualityRangeV1("0", "40"), Assert.Single(packet.Transfer.OpenRanges));
+                Assert.Equal(new QualityRangeV1(end, "40"), Assert.Single(packet.Transfer.RetainedRanges));
+            }
             var approved = await Approve(f, frozen);
             var altered = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => f.Reviewer.DecideAsync(Guid.NewGuid(),
                 f.Task.Id, approved.Etag, new(approved.Revision, approved.Packet!.Id, new string('b', 64), "TRANSFER"), default));

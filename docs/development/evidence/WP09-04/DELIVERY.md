@@ -31,6 +31,8 @@
 | 冻结 | 原快照、下一处置版、冻结包 ID 和摘要 | 缺任何一侧均保留查询，不用空值比较。 |
 | 独立审核 | 双侧包 ID、摘要、原审核意图和落库结论 | 未给审核结论、单侧缺或两侧同缺均拒绝。 |
 | 执行 | 双侧包 ID、摘要、版本、操作种类、决定 ID、正序号、不同的 GR 和 Stock 键 | 普通决定缺任一键均拒绝。转移只接受 TRANSFERRED 且不得夹带决定或两腿键。 |
+| 处置投影（R1） | `currentDisposition` 与 `lastDecision.reference` 均须属于 `QA-IQC`，逐项比较 UUID、序号对应的版本和原摘要。两腿分别匹配原决定的 GR、Stock 键与当前服务提供的状态 | 双缺、单缺、空值、错 Owner、同键、伪应用或状态错位均清空旧投影。失效后的原件只供追溯。 |
+| 转移审核（R1） | 原任务族、接收族、开放段、转出段和保留段。全待定展示分区覆盖原叶，转出和保留互斥且合计覆盖开放义务 | 缺声明、缺族、无保留字段、重叠、缺口或越界均不提供批准和执行。明确的空余段只允许全部转出。 |
 
 恢复记录按 identityStamp 保存原键、强标签和原正文。UNKNOWN 时只查原件，确认回滚可重发同体。开始编辑、选槽、移除或追加分段、恢复全待定、返回来源、切换任务、换身份与确定成功后的重读都不沿用旧草稿键。未决请求锁定编辑，只有显式放弃确认回滚的原稿才可产生新意图。审核退回与写入前的拒绝分开显示。
 
@@ -265,3 +267,63 @@ WP09-03 的已用快照撤销、影响、部分分区更正、同快照未改段
 本卡仅提交本地候选，不更新台账、推送、开 PR、合并或释放席位。未核实远端采用及生产切换。最终 SHA、工作树状态、运行时长与主总控交接见派工目录 `RECEIPT.md`。
 
 交付前复核 `origin/main@6746984739fad28174e7260e06d39641c8f06a0e`，相对派工基线只有 #1454 复核席位与工作区治理的 12 个文件变化，与本卡 37 个文件无交集，未更改产品、测试工程、工作流或锁定依赖。WP04-09 的独占资源与本卡也无交集。保留派工分支原基线，不在执行席合并上游或改写历史。
+
+## R1 独立复核返工
+
+首轮记录保留作历史证据。本轮从 `2b62d7f847b0b6403188af54e8589c0e65c5a5dd` 续接。按 R1 授权执行 `git fetch origin`，再以 `git -c user.name=CP6-EXEC -c user.email=cp6-exec@local merge --no-ff origin/main` 合入 `8420fb08828663a6928276842e0d46b16134755d`，合并提交 `d5a1b18120d3c68cca3f7df0b47984ed69a04f69`。没有冲突和新增迁移。目录无须重新生成。`guards` 实跑 `Reviewed_catalog_matches_packaged_migrations` 和 `Identity_dependencies_match_the_reviewed_definitions`，均通过。
+
+### 问题与证据
+
+| 项 | 修订、拒绝边界和探针 |
+| --- | --- |
+| 1 · 保存点回滚后丢失 IF04 两份 Use | 在 IF03 登记最终检查。`QualityPolicyOwnerV1.Final` 保留预期原件，提交前在原连接复核事务、guard、QAP 正文和摘要、原 Stock 登记结果。`IqcInspectionOwnerV1.Final` 复核当前决定、观察以及 IQC 索引。两份查询按租户、环境、业务键和各自原件定位，索引另核任务、决定和顶层事务号。普通历史 `Uses` 继续排除本事务。`Wp0904_IF04_final` 先写 Stock 再建保存点，红态 `ROLLBACK_USE`、`SECOND_FAILED`、`NO_QAP`、`NO_IQC` 全部漏过。修订后四种均由最终门拒绝，完整写入后外层回滚三处均空，释放保存点并提交时三处均可查。`green-if04` 4/4，另含 H1、H3、H6。 |
+| 2 · 重试在途刷新丢键 | `IqcPurchaseWorkbench.finish` 在每次首发或重试前同步保存 UNKNOWN，保持原身份、键、JSON 和强标签。保存失败不发送。仅明确回滚允许修改，放弃前复核存储。已卸载实例的迟到响应无效。`IqcPurchaseWorkbench.spec.ts` 在 DECIDE 的 Promise 未完成时卸载并重挂，断言一次 POST、仅按原键 GET，查回后忽略旧回滚。暂时或不明 409 保留原键，明确缺审批可恢复，真实异体冲突单独处理。 |
+| 3 · 不完整决定被展示成当前决定 | `iqcDispositionView.ts` 校验自有字段、非空、非零 UUID、版本和摘要、任务修订、当前状态、历史引用与两条交接腿。运输键按 Guid 比较。`IqcDispositionPanel.spec.ts` 对已有正常投影逐一注入 19 种异常，含单侧缺、双侧缺、空串、null、同错 PUR_GR、异版及错腿，均清投影和控件。大小写不同的有效 UUID 和重开后的历史追溯各有正例。 |
+| 4 · 全待定分区掩盖真实承接范围 | `IqcPartitionV1.TransferScope` 从原族的开放义务计算保留段。冻结摘要包括原族、开放范围和保留段，复核与 QAP 执行时重算，转出和接收仍取 `DeclaredRanges`、`Successor`。非转移包省略新字段，旧转移包缺依据时须重新冻结。`H6_transfer` 冻结同一待定分区的 20 和 10 两份 DTO，核实真实族、余段、错摘要拒绝及执行后未结总量 40。组件分别验证送审和执行页面、全部转出、非连续开放段与八位小数，还覆盖资料不全时关闭操作。 |
+| 采购组隔离 | 首轮 `purchase2` 为 11/12。`GoodsReceiptProviderInboundPostgreSqlTests.cs` 将 receipts 数量断言限定为本租户、到货和采购单，保留同体重放、换键仍命中同一 ResourceId 和仅一条收货的断言。未改 GR 产品查询。R1 原过滤串在同一隔离根跑完 12/12。 |
+
+### R1 验证方法
+
+原件根 `D:/CP6-test-artifacts/WP09-04/exec-20261216T075612Z`。按变更影响复跑处置、权限、目录、采购、原 IQC 与 QAP 最终门、前端四份规格及隔离浏览器。未跑全量。`run.ps1` 将每一步分别交给下列锁命令，预列也独立取锁。`step.ps1` 显式设置 DOTNET_ROOT、PG 55952/55953、HTTP 55958–55987、隔离目录和超时。浏览器控制端口 55997。构建保留分析器。每组先 `--list-tests`，名单非空、过滤器及组件哈希一致才实跑。各阶段实际参数、UTC、退出码在 `logs/<步骤>.json`，预列后缀为 `-list`。
+
+```powershell
+pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP09-04-r1-<步骤> pwsh -NoProfile -File "$r/step.ps1" <步骤> <类型> <过滤器>
+dotnet build CP6.Tests/CP6.Tests.csproj -c Release --artifacts-path "$r/work/build" -m:1 --disable-build-servers -p:BuildInParallel=false -p:UseSharedCompilation=false -p:RestoreLockedMode=true -nodeReuse:false -clp:ErrorsOnly
+dotnet test "$r/work/build/bin/CP6.Tests/release/CP6.Tests.dll" --filter $filter --list-tests
+dotnet test "$r/work/build/bin/CP6.Tests/release/CP6.Tests.dll" --filter $filter --logger "trx;LogFileName=$name.trx" --results-directory "$r/trx" -- RunConfiguration.MaxCpuCount=1 xUnit.ParallelizeTestCollections=false
+```
+
+以上第二至四行是锁内展开的子命令。`green-build` 的 Release 测试程序集 SHA-256 为 `550c716637fd9610ab7c8b822dd3103075a2f84d42a5ce9b5a4da2f7051516f5`。`red-if04` 的旧实现仅筛 `FullyQualifiedName~Wp0904_IF04_final`。`green-if04` 另并入 `Wp0904_H6_transfer`、`Wp0904_H1_`、`Wp0904_H3_`。其他组沿用首轮同名过滤串，见各组 JSON。
+
+前端锁内子命令为 `node node_modules/vitest/vitest.mjs run --maxWorkers=2` 加 `src/views/wms/` 下的规格文件。`red-web` 首跑 33 项有 29 项失败，包含共享模拟响应污染。每例重置模拟后，旧实现 `red-panel` 的 `IqcPurchaseWorkbench.spec.ts` 和 `IqcDispositionPanel.spec.ts` 仍有 27/33 失败，分别为在途 1、409 分类 3、错误投影 19、转移显示 2、缺字段 2。`web-green` 增加 `iqcPurchaseRecovery.spec.ts`、`iqcDispositionRecovery.spec.ts` 后 41/41。补充边界探针后 `web-final` 45/45。`tsc-final` 的 `node node_modules/vue-tsc/bin/vue-tsc.js --build --force` 和 `site-final` 的 `node "$r/browser-build.mjs"` 退出码均为 0。
+
+### R1 后端原件
+
+下表保留故障注入的失败原件。修复后 8 组共执行 249 次，按完整用例名去重为 237 项，全部通过，无跳过。`check4`、`green-if04`、`browser2` 与 `new2` 有重复，`guards` 与 `purchase2` 另共享 1 项。`verify.py` 核实各组预列、TRX 名单、程序集与哈希，`executions.tsv` 保留执行顺序，`adopted-test-names.txt` 列每个用例的全部组别。`red-green.tsv` 核对首轮 `red`、`red2`、`flow2`、`added-red`、`new`、`purchase2` 和本轮 `red-if04` 的每一个失败名，均有本轮绿态。`verified.log` 另核对 128 个验收编号、10 个运行项与 8 条下游边。
+
+| 相对路径 | 总数/通过/失败/未执行 | 退出码 | SHA-256 |
+| --- | --- | --- | --- |
+| `trx/red-if04.trx` | 1/0/1/0 | 1 | `3d4e85e7cdef533230f8bfba11165c14ecee7c237214cdfdebcff63c50fa3aba` |
+| `trx/green-if04.trx` | 4/4/0/0 | 0 | `711b7c97fa841b751cf058fd10cf81d76d06be92611c31e3dff028e4a41e159c` |
+| `trx/purchase2.trx` | 12/12/0/0 | 0 | `b2af74c2f393177451b01146a1c29bbbc9423762b0041d827f8ff09d3ecbe8a5` |
+| `trx/guards.trx` | 154/154/0/0 | 0 | `fadd11785913334e4dd5d6d791e5ccc22a1bf3a088fc2eea591efb43ae928be2` |
+| `trx/new2.trx` | 14/14/0/0 | 0 | `debc7a8d99cade408250a59c7d800503785fe7a91bb1f708ea0b6677cf90a73e` |
+| `trx/check4.trx` | 6/6/0/0 | 0 | `51eb0f4bb1a51bbbd2ee8d1a9dc7db0c7bc891d4ed387af9808270f3818840b2` |
+| `trx/qap.trx` | 30/30/0/0 | 0 | `da90bc8363da502bc433d38f9d7a8ec4a7f8d2971e9844dbe07e7f773061c5e0` |
+| `trx/iqc.trx` | 28/28/0/0 | 0 | `104997f73b11b765d0b2551afd5fcb2a9c2686a985a3549a169769af20f67052` |
+| `trx/browser2.trx` | 1/1/0/0 | 0 | `b7488e18721c36b50cdc4491da43b9b5581a3e508e2540363757b3280266315c` |
+
+### R1 真实浏览器与边界
+
+`browser2` 在 `127.0.0.1:55958` 的隔离 Kestrel 宿主上使用 Main 控制器、PostgreSQL 和实际 Vue 工作台。身份为两位合成人员，隔离入口按角色选择已建权限的服务。首次由测试夹具冻结，第二次由 `transfer.ps1` 经同一任务的 HTTP 接口冻结。两份包的观察快照、原族、接收族以及 `[0,40)` 待定分区相同，包摘要不同。审核员在浏览器核对两组区间后逐份退回。`screen.ps1` 与 `browser/actions.log` 记录按钮操作，`browser/transfer10.json`、`browser/transfer20.json` 和 `browser/decided.json` 留存接口回读。全部七张截图摘要见 `browser/screenshots.sha256`。
+
+| 浏览器证据 | 观察结果 | 截图 SHA-256 |
+| --- | --- | --- |
+| `browser/01-transfer10.png` | 原族、接收族、转出 `[0,10)`、保留 `[10,40)` 与 HTTP 一致 | `acfb1329d26994581925d9fb296fd121f1572951890db94eb6c28850ee247909` |
+| `browser/02-transfer20.png` | 同一任务转出 `[0,20)`，保留 `[20,40)`，两腿均尚未交接 | `5326f9493be841376156a5824b512152d58ac02686e2818279ad18768df74004` |
+| `browser/03-partition.png` 至 `06-approved.png` | 编制人送审 39 件接受、1 件拒绝，自批被拒。独立人员核实原分区后批准，尚待执行 | `05-self-denied.png` 为 `fdbde609e3f938205ef9d9bb1903232c07a141d83a634a43f71ddb6ea6fc8d17` |
+| `browser/07-pending.png` | 执行后专业已决定，序号 1。两条 Guid 各自匹配原决定，GR 与 Stock 均待应用，普通可用量未证 | `daa319eee581a1e78d8aed14de946c3af2a6735eb264c08b36af5c2177bd2334` |
+
+浏览器只审核并退回两份转移，实际转移与守恒由 `H6_transfer` 在 PostgreSQL 验证。交互结束后浏览器停止客户端报连接已断，复查 55952–55999 无监听。宿主继续完成隐藏子键、撤权和菜单复原校验，`browser2` 通过。
+
+专业证据与库存原结果采用隔离端口，真实应用仍归 WP07-07 与 WP10-46。完整 I49 跨周期复用和 COUNT_TABLE 推断仍未证。复核另提的两处边界也保留。既有 IN 接收参加者在释放保存点后同事务重入可读自身暂存 RECEIVED，须等外层提交才能向外确认，H5 未覆盖该次序。DISCRETE 的 HOLD、PENDING 及转出端点未做逐成员整点核验，连续量小数测试不证明离散端点合法。原 AC 和下游表的未证项仍按原归属跟进。

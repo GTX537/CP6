@@ -85,6 +85,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var path = $"{prefix}/tasks/{id:D}/disposition";
             if (root != null)
             {
+                // 浏览器先核对一份真实转移包并退回，再走完整决定与双交接。
+                var transfer = await Freeze(f, "TRANSFER", [new("0", "40", "PENDING")], [new("0", "10")],
+                    IqcEvidenceV1.Digest(new { id, basis = "隔离复检" }));
+                Assert.Equal("FROZEN", transfer.State);
                 await File.WriteAllTextAsync(Path.Combine(root, "ready.json"), JsonSerializer.Serialize(new { url, id }));
                 using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(12));
                 while (!File.Exists(Path.Combine(root, "continue"))) await Task.Delay(500, deadline.Token);

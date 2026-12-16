@@ -60,13 +60,14 @@ public sealed partial class QualityPolicyOwnerV1
         QualityFamilyHeadV1[] changes;
         if (transfer != null)
         {
-            if (transfer.Kind != "TRANSFER" || transfer.Successor is not { } successor || head.State != "OPEN" ||
-                cut.Heads.Any(h => h.FamilyId == successor) || head.Obligations.Count(o => o.State == "OPEN") != 1)
+            if (transfer.Kind != "TRANSFER" || transfer.Successor is not { } successor || transfer.Transfer == null ||
+                cut.Heads.Any(h => h.FamilyId == successor))
                 throw Error("FAMILY_TRANSFER_INCOMPLETE");
+            var scope = IqcPartitionV1.TransferScope(head, transfer.DeclaredRanges);
+            if (Digest(scope) != Digest(transfer.Transfer)) throw Error("FAMILY_TRANSFER_INCOMPLETE");
             var original = head.Obligations.Single(o => o.State == "OPEN");
             var moved = Normalize(transfer.DeclaredRanges);
-            if (!Covers(original.Ranges, moved)) throw Error("FAMILY_TRANSFER_INCOMPLETE");
-            var retained = IqcPartitionV1.Except(original.Ranges, moved);
+            var retained = scope.RetainedRanges;
             var obligations = head.Obligations.Where(o => o.State != "OPEN").Append(original with
                 { State = "TRANSFERRED", Ranges = moved, Successors = [successor] }).ToList();
             if (retained.Length > 0) obligations.Add(original with { Id = $"{transfer.Id:D}/retained", Ranges = retained });

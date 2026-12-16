@@ -15,6 +15,21 @@ export interface IqcAttempt {
 
 const storageKey = 'cp6-iqc-purchase-attempt-v1'
 
+// 只有本次明确未写入，才允许放弃原意图。未知的代理或锁冲突响应继续查原键。
+const rejectedConflicts = new Set([
+  'IQC_COMMAND_CONFLICT', 'IQC_SOURCE_SCOPE_CHANGED', 'IQC_RECEIPT_QUALITY_SCOPE_CHANGED', 'IQC_PROGRAM_CHANGED',
+  'IQC_TASK_BASIS_CHANGED', 'IQC_TASK_STATE_CHANGED', 'IQC_TASK_NOT_EXECUTING', 'IQC_OBSERVATION_SET_CHANGED',
+  'IQC_QUALIFICATION_CHANGED', 'IQC_PROFESSIONAL_EVIDENCE_CHANGED', 'IQC_SLOT_HEAD_CHANGED', 'IQC_SAMPLE_ALREADY_TAKEN',
+  'SLOT_ALREADY_OBSERVED', 'IQC_RETEST_INCOMPLETE', 'IQC_WITHDRAWAL_REQUIRED', 'CONTENT_APPROVAL_STALE', 'STALE_FAMILY_PROOF',
+])
+
+export function afterIqcFailure(status?: number, code?: string): IqcAttempt['recovery'] | null {
+  if (status === 503 && code === 'TECHNICAL_RETRY' || status === 409 && code === 'IQC_CONTENT_APPROVAL_REQUIRED')
+    return 'TECHNICAL_RETRY'
+  if (status === 409) return code && rejectedConflicts.has(code) ? null : 'UNKNOWN'
+  return status && [400, 403, 404, 412, 422].includes(status) && code ? null : 'UNKNOWN'
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }

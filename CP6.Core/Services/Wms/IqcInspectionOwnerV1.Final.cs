@@ -12,7 +12,11 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV1
 {
-    internal sealed record StockGuard(Guid TaskId, EngineeringSourceRefV1 Decision, QualityPolicyOwnerV1.FinalGuard Policy);
+    internal sealed record StockGuard(Guid TaskId, EngineeringSourceRefV1 Decision, QualityPolicyOwnerV1.FinalGuard Policy)
+    {
+        internal IqcEffectUseV1 Index(QualityUseFactV1 fact) => new(fact.Guard.UseKey, Decision, fact.Effect,
+            fact.Result.LocalRanges, fact.Result.OriginalResults, fact.GuardDigest);
+    }
 
     // IF03 由原库存事务在持有原来源叶和 Scope 后进入。没有正式应用、专业当前决定或原结果端口时禁止普通使用。
     internal async Task<StockGuard> FinalCurrentGuardAsync(CP6Context transaction, OperationsAccessV1 caller,
@@ -58,14 +62,17 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
             .SelectMany(h => h.Obligations).Any(o => o.State == "OPEN" && QualityEffectCoordinatesV1.Intersects(o.Ranges, canonical)))
             throw Invalid("IQC_CURRENT_BLOCKED", 409);
         var policy = await quality.BeginIqcStockUseAsync(caller, current.Admission, stock, canonical, businessDigest, ct);
+        var guard = new StockGuard(id, entry.Decision.Reference, policy);
         reader.AtCommit(async t =>
         {
             var latest = await Dispositions.Read(id, t);
             var observations = await Store.Read(current.Task, t);
             if (latest.Application?.Decision?.Reference != stock.Disposition || observations.Snapshot().Digest != entry.Packet.SnapshotRef)
                 throw Invalid("IQC_CURRENT_BLOCKED", 409);
+            if (policy.ExpectedUse is not { } fact || !await Dispositions.MatchesWrittenUse(id, guard.Index(fact), t))
+                throw Invalid("CONSUMER_RESULT_REQUIRED");
         });
-        return new(id, entry.Decision.Reference, policy);
+        return guard;
     }
 
     internal async Task RecordEffectUseAsync(CP6Context transaction, OperationsAccessV1 caller, StockGuard guard, CancellationToken ct)
@@ -75,8 +82,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
             await Dispositions.DecisionTask(guard.Decision.Id, ct) != guard.TaskId)
             throw Invalid("IQC_OWNER_CONTEXT_UNAVAILABLE", 503);
         var fact = await quality.RecordUseAsync(db, caller, guard.Policy, ct);
-        await Dispositions.Record(guard.TaskId, new(fact.Guard.UseKey, guard.Decision, fact.Effect,
-            fact.Result.LocalRanges, fact.Result.OriginalResults, fact.GuardDigest), ct);
+        await Dispositions.Record(guard.TaskId, guard.Index(fact), ct);
     }
 
     async Task<PurchaseQualityNoticeOriginalV1?> IPurchaseQualityNoticeSourceV1.HoldReadableOriginalAsync(

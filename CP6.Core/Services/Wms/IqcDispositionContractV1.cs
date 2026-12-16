@@ -24,10 +24,13 @@ public sealed record IqcDecideInputV1(long ExpectedRevision, Guid PacketId, stri
 public sealed record IqcDispositionReceiptV1(long Revision, Guid PacketId, string PacketDigest, Guid? DecisionId,
     long? Sequence, Guid? GrKey, Guid? StockKey);
 
+public sealed record IqcTransferScopeV1(string FamilyId, QualityRangeV1[] OpenRanges, QualityRangeV1[] RetainedRanges);
+
 public sealed record IqcPacketV1(Guid Id, Guid TaskId, Guid Author, long TaskRevision, string Kind, string Reason,
     string SnapshotRef, string ScopeTag, string BasisDigest, long DirectoryRevision, string DirectoryDigest,
     string FamilyHeadDigest, string UseDigest, EngineeringSourceRefV1? Previous, IqcSegmentV1[] Partition,
-    QualityRangeV1[] DeclaredRanges, string? Successor, EngineeringSourceRefV1 Authority, string Digest);
+    QualityRangeV1[] DeclaredRanges, string? Successor, EngineeringSourceRefV1 Authority, string Digest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcTransferScopeV1? Transfer = null);
 
 public sealed record IqcLegV1(string State, Guid? Key, Guid? ApplicationId);
 public sealed record IqcDispositionViewV1(Guid TaskId, long TaskRevision, long Revision, string Etag, string State,

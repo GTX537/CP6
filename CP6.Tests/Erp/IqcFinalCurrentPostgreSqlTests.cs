@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
@@ -8,6 +9,7 @@ using CP6.Core.Services.Plm;
 using CP6.Core.Services.Wms;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace CP6.Tests.Erp;
 
@@ -42,6 +44,82 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 return new(JsonSerializer.Deserialize<QualityConsumerProofV1>(row.Result)!, db.Database.CurrentTransaction!,
                     h.Tenant, environment, mode);
             }
+        }
+
+        private sealed class MissingUse : DbCommandInterceptor
+        {
+            internal string? Scenario;
+
+            public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+                CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+            {
+                var iqc = command.CommandText.Contains("INSERT INTO cp6_wms_iqc_v1.effect_uses", StringComparison.Ordinal);
+                if (iqc && Scenario == "SECOND_FAILED") throw new IOException("隔离探针第二份使用索引失败");
+                if (iqc && Scenario == "NO_IQC" || Scenario == "NO_QAP" &&
+                    command.CommandText.Contains("INSERT INTO cp6_quality_policy_v1.effect_uses", StringComparison.Ordinal))
+                    return ValueTask.FromResult(InterceptionResult<int>.SuppressWithResult(1));
+                return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task Wp0904_IF04_final_requires_both_actual_uses_after_savepoint_or_second_failure()
+        {
+            var probe = new MissingUse();
+            await using var f = await SubmittedLeaf(true, probe);
+            var h = f.Purchase.H;
+            var id = f.Task.Id;
+            await Decide(f, await Approve(f, await Freeze(f)));
+            var original = f.Stock.Decision = (await f.Author.DispositionAsync(id, default)).CurrentDisposition!;
+            var journal = new MainOwnerOperationJournalV1(h.Db);
+            var index = new IqcDispositionStoreV1(h.Db, ScopeEnvironment);
+            var policy = new QualityCurrentStoreV1(h.Db, ScopeEnvironment, "REAL");
+            var escaped = new List<string>();
+            foreach (var scenario in new[] { "ROLLBACK_USE", "SECOND_FAILED", "NO_QAP", "NO_IQC", "OUTER_ROLLBACK", "RELEASE" })
+            {
+                var key = Guid.NewGuid();
+                var effect = new QualityEffectIdentityV1(f.Stock.Consumer, key.ToString("D"), "ORDINARY_STOCK_USE",
+                    f.Task.Source, f.Task.Part.ToString("D"), "RESERVE");
+                var digest = IqcEvidenceV1.Digest(effect);
+                QualityRangeV1[] local = [new("1", "2")];
+                var valid = scenario is "OUTER_ROLLBACK" or "RELEASE";
+                await using (var tx = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted))
+                {
+                    var lease = await ScopeFence(h).AcquireAsync(default);
+                    var access = await Read(h, f.Authority);
+                    var guard = await f.Author.FinalCurrentGuardAsync(h.Db, access, lease, id, effect, local, digest, default);
+                    var proof = new QualityConsumerProofV1(effect, digest, f.Task.Context.Mapping.LocalUnit, local, local,
+                        [new(effect.Consumer, key, "1", digest)]);
+                    await journal.Store(effect.Consumer, "SIMULATED", key, h.User, IqcEvidenceV1.Encode(effect), proof,
+                        [id], new { original }, default);
+                    await tx.CreateSavepointAsync("before_use");
+                    probe.Scenario = scenario;
+                    Task Write() => f.Author.RecordEffectUseAsync(h.Db, access, guard, default);
+                    if (scenario == "SECOND_FAILED") await Assert.ThrowsAsync<IOException>(Write);
+                    else await Write();
+                    probe.Scenario = null;
+                    Assert.Null(await journal.ReadCommitted(effect.Consumer, key, default));
+                    Assert.Empty(await index.Uses(id, default));
+                    if (scenario is "ROLLBACK_USE" or "SECOND_FAILED") await tx.RollbackToSavepointAsync("before_use");
+                    await tx.ReleaseSavepointAsync("before_use");
+                    Assert.NotNull(await journal.Read(effect.Consumer, key, default));
+                    Assert.Null(await journal.ReadCommitted(effect.Consumer, key, default));
+                    Assert.Empty(await index.Uses(id, default));
+                    var rejection = await Record.ExceptionAsync(() => f.Authority.ValidateFinalAuthorityAsync(access, h.User, default));
+                    if (valid) Assert.Null(rejection);
+                    else if (rejection == null) escaped.Add(scenario);
+                    else Assert.Equal("CONSUMER_RESULT_REQUIRED", Assert.IsType<OrderPriceCorrectionException>(rejection).Message);
+                    if (scenario == "RELEASE") await tx.CommitAsync();
+                    else await tx.RollbackAsync();
+                }
+                await using var check = await h.Db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+                var committed = scenario == "RELEASE";
+                Assert.Equal(committed, await journal.ReadCommitted(effect.Consumer, key, default) != null);
+                Assert.Equal(committed, await policy.Use(effect, default) != null);
+                Assert.Equal(committed, (await index.Uses(id, default)).Any(u => u.UseKey == QualityCurrentStoreV1.UseKey(effect)));
+                await check.RollbackAsync();
+            }
+            Assert.Empty(escaped);
         }
 
         [CurrentPermissionPostgresFact]

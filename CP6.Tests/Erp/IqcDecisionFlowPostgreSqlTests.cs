@@ -141,8 +141,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await store.Append(item with { Revision = 2, Id = Guid.NewGuid(), State = "APPROVED" }, default);
                 Assert.Equal("FROZEN", (await store.Read(id, default)).State);
                 await tx.RollbackToSavepointAsync("before_review");
+                Assert.Equal("FROZEN", (await store.Read(id, default)).State);
+                await store.Append(item with { Revision = 2, Id = Guid.NewGuid(), State = "APPROVED" }, default);
+                await tx.ReleaseSavepointAsync("before_review");
+                Assert.Equal("FROZEN", (await store.Read(id, default)).State);
+                Assert.Equal("FROZEN", (await prior.Read(id, default)).State);
                 await tx.RollbackAsync();
             }
+            Assert.Equal("FROZEN", (await f.Author.DispositionAsync(id, default)).State);
             Assert.Equal("APPROVED", (await Approve(f, frozen)).State);
             Assert.Equal("FROZEN", (await prior.Read(id, default)).State);
             await old.RollbackAsync();

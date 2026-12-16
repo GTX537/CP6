@@ -72,6 +72,19 @@ internal sealed class IqcDispositionStoreV1(CP6Context db, Guid environment)
         return rows.Select(IqcInspectionStoreV1.Decode<IqcEffectUseV1>).ToArray();
     }
 
+    // 普通 Uses 只读已提交历史。IF04 写后复验只接受当前顶层事务仍持有的这一份原件。
+    internal Task<bool> MatchesWrittenUse(Guid task, IqcEffectUseV1 use, CancellationToken ct)
+    {
+        var body = IqcEvidenceV1.Encode(use);
+        return db.Database.SqlQuery<int>($"""
+            SELECT 1 AS "Value" FROM cp6_wms_iqc_v1.effect_uses
+            WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND task_id={task}
+              AND decision_id={use.Decision.Id} AND use_key={use.UseKey}
+              AND writer_xid=pg_catalog.pg_current_xact_id_if_assigned()
+              AND digest={MainOwnerOperationJournalV1.Digest(body)} AND body={body}
+            """).AnyAsync(ct);
+    }
+
     internal Task Record(Guid task, IqcEffectUseV1 use, CancellationToken ct)
     {
         var bytes = IqcEvidenceV1.Encode(use);

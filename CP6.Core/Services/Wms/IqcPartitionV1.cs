@@ -61,6 +61,16 @@ internal static class IqcPartitionV1
         if (!Ranges(segments.Select(s => s.Range).ToArray()).SequenceEqual(allowed)) throw Error("RANGE_GAP");
     }
 
+    // 转移只拆原族当前的开放义务。全待定展示分区可能还包含非开放段。
+    internal static IqcTransferScopeV1 TransferScope(QualityFamilyHeadV1 head, QualityRangeV1[] declared)
+    {
+        if (head.State != "OPEN" || head.Obligations.Count(o => o.State == "OPEN") != 1)
+            throw Error("FAMILY_TRANSFER_INCOMPLETE");
+        var open = Normalize(head.Obligations.Single(o => o.State == "OPEN").Ranges);
+        if (!Covers(open, declared)) throw Error("FAMILY_TRANSFER_INCOMPLETE");
+        return new(head.FamilyId, open, Except(open, declared));
+    }
+
     internal static QualityRangeV1[] Except(QualityRangeV1[] source, QualityRangeV1[] excluded)
     {
         if (excluded.Length == 0) return Normalize(source);

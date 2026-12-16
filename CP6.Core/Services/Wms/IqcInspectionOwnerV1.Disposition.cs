@@ -140,8 +140,14 @@ public sealed partial class IqcInspectionOwnerV1
             packet.BasisDigest != IqcEvidenceV1.Digest(current.Task) ||
             packet.DirectoryRevision != current.Admission.Family.Revision ||
             packet.DirectoryDigest != Digest(current.Admission.Family) || packet.FamilyHeadDigest != Digest(current.Head) ||
+            packet.Kind == "TRANSFER" && (packet.Transfer == null ||
+                !EqualsTransfer(packet.Transfer, IqcPartitionV1.TransferScope(current.Head, packet.DeclaredRanges))) ||
             packet.UseDigest != IqcEvidenceV1.Digest(current.Uses) || packet.Previous != current.History.LastDecision?.Reference)
             throw Invalid("CONTENT_APPROVAL_STALE", 409);
         return packet;
     }
+
+    private static bool EqualsTransfer(IqcTransferScopeV1 frozen, IqcTransferScopeV1 current) =>
+        frozen.FamilyId == current.FamilyId && frozen.OpenRanges.SequenceEqual(current.OpenRanges) &&
+        frozen.RetainedRanges.SequenceEqual(current.RetainedRanges);
 }

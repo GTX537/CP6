@@ -34,6 +34,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(1, sql.Roots[address]);
         await tx.RollbackToSavepointAsync("before_iqc");
         await second.HoldTask(part, default);
+        await first.HoldTask(part, default);
         Assert.Equal(2, sql.Roots[address]);
         await tx.RollbackAsync();
     }

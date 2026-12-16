@@ -18,7 +18,8 @@ public sealed partial class IqcInspectionOwnerV1
                 input.Reason, current.Snapshot.Digest, current.Task.ScopeTag, IqcEvidenceV1.Digest(current.Task),
                 current.Admission.Family.Revision, Digest(current.Admission.Family), Digest(current.Head),
                 IqcEvidenceV1.Digest(current.Uses), current.History.LastDecision?.Reference, partition,
-                input.DeclaredRanges, input.Successor, current.Cut.Authority, "");
+                input.DeclaredRanges, input.Successor, current.Cut.Authority, "",
+                input.Kind == "TRANSFER" ? IqcPartitionV1.TransferScope(current.Head, input.DeclaredRanges) : null);
             packet = packet with { Digest = PacketDigest(packet) };
             return await CommitDisposition(current, reader, key, "FREEZE", bytes, "FROZEN", packet, null, null, t);
         }, ct);

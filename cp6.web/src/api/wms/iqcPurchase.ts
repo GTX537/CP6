@@ -71,6 +71,7 @@ export interface IqcTask {
   etag: string
   revision: number
   executionState: 'CREATED' | 'ASSIGNED' | 'IN_PROGRESS' | 'AWAITING_REVIEW' | 'DISPOSITION_RECORDED' | 'CANCELLED'
+  policyContext: { familyId: string | null }
   assignee: string | null
   program: { requirements: { requirementId: string; method: IqcRef; valueKind: string; unit: IqcUnit | null; observationCodes: string[]; retest: object | null }[] }
   snapshot: IqcSnapshot
@@ -118,23 +119,26 @@ export const iqcPurchase = {
     ),
 }
 
-export interface IqcSegment { from: string; to: string; quality: 'ACCEPTED' | 'REJECTED' | 'HOLD' | 'PENDING' }
+export interface IqcRange { from: string; to: string }
+export interface IqcSegment extends IqcRange { quality: 'ACCEPTED' | 'REJECTED' | 'HOLD' | 'PENDING' }
 export interface IqcDisposition {
   taskId: string
   taskRevision: number
   revision: number
   etag: string
   state: string
-  packet: { id: string; digest: string; kind: string; reason: string; author: string; partition: IqcSegment[]
+  packet: { id: string; taskId: string; taskRevision: number; digest: string; kind: string; reason: string; author: string; partition: IqcSegment[]
+    declaredRanges: IqcRange[]; successor: string | null
+    transfer?: { familyId: string; openRanges: IqcRange[]; retainedRanges: IqcRange[] }
     snapshotRef: string; useDigest: string; scopeTag: string; directoryRevision: number } | null
   currentDisposition: IqcRef | null
   correctedScope: { effective: { from: string; to: string }[]; excluded: { from: string; to: string }[] } | null
   reviewReason: string | null
-  lastDecision: { reference: IqcRef; sequence: number; partition: IqcSegment[] } | null
+  lastDecision: { reference: IqcRef; sequence: number; partition: IqcSegment[]; grKey: string; stockKey: string } | null
   gr: { state: string; key: string | null; applicationId: string | null }
   stock: { state: string; key: string | null; applicationId: string | null }
   available: string | null
   uses: number
   impacts: number
-  ranges: { from: string; to: string }[]
+  ranges: IqcRange[]
 }

@@ -21,7 +21,7 @@ public sealed partial class QualityPolicyOwnerV1
         internal required Mapped Decision { get; init; }
         internal required QualityGuardOriginalV1 Original { get; init; }
         internal EngineeringSourceRefV1[]? StockOriginals { get; init; }
-        internal bool Recorded { get; set; }
+        internal QualityUseFactV1? ExpectedUse { get; set; }
     }
 
     internal async Task<QualityUseFactV1?> OriginalUseAsync(CP6Context transaction, OperationsAccessV1 caller,
@@ -122,7 +122,16 @@ public sealed partial class QualityPolicyOwnerV1
                 Digest(context),Digest(new {context,resolution=selected.Resolution}),context.DirectoryDigest,businessDigest,
                 selected.Resolution.Mode=="REQUIRED"?"REQUIRES_INSPECTION":"EXPLICIT_SKIP"),
             StockOriginals=admission?.Evidence.Append(admission.Disposition).Distinct().ToArray() };
-        access.AtCommit(_ => guard.Recorded ? Task.CompletedTask : throw Error("CONSUMER_RESULT_REQUIRED"));
+        access.AtCommit(async t =>
+        {
+            var store = CurrentStore();
+            if (!ReferenceEquals(guard.Transaction, store.Transaction()) || guard.ExpectedUse is not { } use ||
+                use.Guard != guard.Original || use.GuardDigest != Digest(guard.Original) ||
+                !await store.MatchesUse(use, guard.Actor, t))
+                throw Error("CONSUMER_RESULT_REQUIRED");
+            if (iqcCurrent && (await RegisteredResult(access, effect, t) is not { } result || Digest(result) != Digest(use.Result)))
+                throw Error("CONSUMER_RESULT_REQUIRED");
+        });
         return guard;
     }
 
@@ -281,7 +290,7 @@ public sealed partial class QualityPolicyOwnerV1
         CancellationToken ct)
     {
         var store = CurrentStore();
-        if (!ReferenceEquals(guard.Transaction,store.Transaction()) || guard.Actor != caller.ActorId || guard.Recorded)
+        if (!ReferenceEquals(guard.Transaction,store.Transaction()) || guard.Actor != caller.ActorId || guard.ExpectedUse != null)
             throw Error("QUALITY_POLICY_CONTEXT_UNAVAILABLE",503);
         var context = guard.Decision.Context!;
         if (result.Effect != guard.Effect || result.BusinessDigest != guard.BusinessDigest || result.Unit != context.Mapping.LocalUnit ||
@@ -291,7 +300,7 @@ public sealed partial class QualityPolicyOwnerV1
         var use = new QualityUseFactV1(guard.Effect,guard.BusinessDigest,guard.Decision.Resolution,context,result,guard.Original,
             Digest(guard.Original),clock.GetUtcNow(),guard.StockOriginals);
         await store.Append(use,caller.ActorId,ct);
-        guard.Recorded = true;
+        guard.ExpectedUse = use;
         return use;
     }
 

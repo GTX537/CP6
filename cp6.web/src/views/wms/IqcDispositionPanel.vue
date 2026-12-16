@@ -4,6 +4,7 @@
       <strong>{{ t('wms.iqc.disposition', '专业处置') }}</strong>
       <button type="button" :disabled="locked || loading" @click="load">{{ t('wms.iqc.refresh', '读取处置及交接') }}</button>
     </header>
+    <p v-if="untrusted" role="alert">{{ t('wms.iqc.untrusted', '处置资料不完整或与任务不符，请重新读取任务和处置。') }}</p>
     <template v-if="view">
       <dl>
         <div><dt>{{ t('wms.iqc.professional', '专业决定') }}</dt>
@@ -26,6 +27,17 @@
       <article v-if="view.packet && ['FROZEN', 'APPROVED'].includes(view.state)">
         <strong>{{ label(view.state) }} · {{ label(view.packet.kind) }}</strong> · {{ view.packet.reason }}
         <p>{{ t('wms.iqc.author', '编制人') }} {{ view.packet.author }}</p>
+        <dl v-if="view.packet.kind === 'TRANSFER' && view.packet.transfer" class="transfer">
+          <div><dt>{{ t('wms.iqc.sourceFamily', '原检验族') }}</dt><dd>{{ view.packet.transfer.familyId }}</dd></div>
+          <div><dt>{{ t('wms.iqc.successor', '接收检验族') }}</dt><dd>{{ view.packet.successor }}</dd></div>
+          <div><dt>{{ t('wms.iqc.movedRanges', '转出区间') }}</dt>
+            <dd v-for="r in view.packet.declaredRanges" :key="r.from">[{{ r.from }}, {{ r.to }})</dd>
+          </div>
+          <div><dt>{{ t('wms.iqc.retainedRanges', '保留区间') }}</dt>
+            <dd v-for="r in view.packet.transfer.retainedRanges" :key="r.from">[{{ r.from }}, {{ r.to }})</dd>
+            <dd v-if="!view.packet.transfer.retainedRanges.length">{{ t('wms.iqc.noneRetained', '无，全部转出') }}</dd>
+          </div>
+        </dl>
         <p v-for="s in view.packet.partition" :key="s.from">[{{ s.from }}, {{ s.to }}) {{ label(s.quality) }}</p>
         <small>{{ t('wms.iqc.packetDigest', '冻结包摘要') }} {{ view.packet.digest }}</small>
         <small>{{ t('wms.iqc.snapshot', '完整观察快照') }} {{ view.packet.snapshotRef }}</small>
@@ -76,11 +88,13 @@ import { useI18n } from 'vue-i18n'
 import { identityStamp } from '@/auth/identity'
 import { iqcPurchase, type IqcAction, type IqcTask, type IqcDisposition, type IqcSegment } from '@/api/wms/iqcPurchase'
 import { sameIqcId } from './iqcPurchaseRecovery'
+import { trustedIqcDisposition } from './iqcDispositionView'
 
 const props = defineProps<{ task: IqcTask; locked: boolean }>()
 const emit = defineEmits<{ submit: [action: IqcAction, body: unknown, tag: string]; error: [error: unknown] }>()
 const { t } = useI18n()
 const view = ref<IqcDisposition>(), loading = ref(false), reason = ref(''), segments = ref<IqcSegment[]>([])
+const untrusted = ref(false)
 let serial = 0
 const ready = computed(() => ['AWAITING_REVIEW', 'DISPOSITION_RECORDED'].includes(props.task.executionState) &&
   props.task.submission?.digest === props.task.snapshot.digest && ['FAIL', 'REVIEWED'].includes(props.task.snapshot.state))
@@ -102,9 +116,16 @@ async function load() {
   const id = ++serial, stamp = identityStamp(), task = props.task
   const current = () => serial === id && stamp === identityStamp() && sameIqcId(task.id, props.task.id) && !props.locked
   loading.value = true
+  untrusted.value = false
   try {
     const data = await iqcPurchase.disposition(task.id)
-    if (!current() || !sameIqcId(data.taskId, task.id) || data.taskRevision !== task.revision) return
+    if (!current()) return
+    if (!trustedIqcDisposition(data, task)) {
+      view.value = undefined
+      untrusted.value = true
+      reset()
+      return
+    }
     view.value = data
     reset()
   } catch (error) { if (current()) { view.value = undefined; emit('error', error) } }
@@ -125,7 +146,7 @@ function decide() { emit('submit', 'DECIDE', { ...packet(), kind: view.value!.pa
 watch([() => props.task, () => props.locked], ([task, locked], [previous]) => {
   ++serial
   loading.value = false
-  if (task !== previous) { view.value = undefined; reset() }
+  if (task !== previous) { view.value = undefined; untrusted.value = false; reset() }
   if (!locked && !view.value && task.submission) void load()
 }, { immediate: true })
 onBeforeUnmount(() => { serial++ })
@@ -141,6 +162,8 @@ button, input, select { font: inherit; color: inherit; padding: .45rem .65rem; b
 button:enabled { cursor: pointer; color: var(--el-color-primary); }
 :disabled { opacity: .65; }
 dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .75rem; }
+.transfer { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: .75rem; background: var(--el-fill-color-light); }
+.transfer dd { font-variant-numeric: tabular-nums; }
 dt, small { display: block; color: var(--el-text-color-secondary); }
 dd { margin: .25rem 0; font-weight: 600; }
 </style>
