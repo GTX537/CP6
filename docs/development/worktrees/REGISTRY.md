@@ -27,7 +27,7 @@ INTEGRATION-2 仅在 Windows 登记为固定集成席位，复用原 Windows INT
 | DEV-3，Main 线 | `/home/cp6/CP6-worktrees/dev-3` |
 | INTEGRATION-1 | `~/CP6-worktrees/integration-1` |
 
-Linux 席位迁移期间，方案 B 的例外截止 2026-12-27。运行方式及恢复正式方案的条件见 [Linux 过渡运行方式](LINUX.md#过渡运行方式例外截止-2026-12-27)，端口仍以 [Linux 登记](LINUX.md#登记和端口)为准。
+Linux 席位长期采用[方案 B](LINUX.md#长期运行方式)，端口仍以 [Linux 登记](LINUX.md#登记和端口)为准。
 
 ## 活动主机与跨主机配额
 
