@@ -10,7 +10,11 @@ public sealed partial class MobileTaskV2Service
     public Task<MobileTaskCapabilitiesV1> GetCapabilitiesAsync(CancellationToken ct = default) => !_db.Database.IsNpgsql()
         ? Task.FromResult(new MobileTaskCapabilitiesV1(true, "LEGACY"))
         : Owner.ExecuteAsync(OperationsOwnerV1.Mobile, "view", false, (_, _) =>
-            Task.FromResult(new MobileTaskCapabilitiesV1(false, "MOBILE_OWNER_ADOPTION_UNPROVEN")), ct);
+            Task.FromResult(new MobileTaskCapabilitiesV1(false, "MOBILE_OWNER_ADOPTION_UNPROVEN")
+            {
+                // WritesAvailable 仅描述原 V2 路由。新命令必须显式选择独立信封。
+                WorkContract = MobileWorkProtocolV3.Contract
+            }), ct);
 
     public Task<PagedResult<MobileTaskV2Dto>> GetTasksAsync(MobileTaskV2Query query, CancellationToken ct = default)
     {
