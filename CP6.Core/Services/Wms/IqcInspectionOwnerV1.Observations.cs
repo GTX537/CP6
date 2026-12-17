@@ -142,7 +142,7 @@ public sealed partial class IqcInspectionOwnerV1
                     program = await HoldProgram(reader, held, policy, t);
                     foreach (var request in proposed.Evidence) evidence.Add(await HoldAction(reader, request, t));
                 }
-            }, token);
+            }, token, familyWriter: action is not ("ASSIGN" or "START" or "SUBMIT"));
             await Store.HoldTask(locator.Part, token);
             var task = TaskFrom(await Store.TaskAsync(taskId, token) ?? throw Hidden());
             var current = await Store.Read(task, token);
@@ -156,6 +156,8 @@ public sealed partial class IqcInspectionOwnerV1
                 await Store.Append(taskId, reader.ActorId, key, action == "MEASURE_BATCH" ? "MEASURE" : action,
                     current.Revision + 1, effect, token);
                 current = current.Append(effect);
+                if (action is not ("ASSIGN" or "START" or "SUBMIT"))
+                    await ReopenAfterChange(reader, context, task, current, action, key, token);
                 if (effect.Transition is { } transition)
                     return await Save(key, action, reader, bytes, task, current, transition.State, token);
             }

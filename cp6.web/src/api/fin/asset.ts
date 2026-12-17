@@ -2,7 +2,7 @@ import http from '../http'
 import type { ApiResp } from '@/types/fin/fin'
 import type {
   AssetCategory, AssetCard, DepreciationEntryDto, DepreciationScheduleRow,
-  DepreciationRun, AssetDisposal,
+  DepreciationRun, AssetDisposal, AssetDraftBookV1, AssetCategoryDraftV1, AssetCardDraftV1, AssetDraftResultV1,
 } from '@/types/fin/asset'
 
 // A3 固定资产 API（/api/fin/asset-*）。http 拦截器已返 body，调用方取 res.data。
@@ -59,5 +59,20 @@ export const assetDisposalApi = {
   confirm(id: string) { return http.post<any, ApiResp<unknown>>(`/fin/asset-disposal/${id}/confirm`, null) },
   reverse(id: string, reason: string) {
     return http.post<any, ApiResp<unknown>>(`/fin/asset-disposal/${id}/reverse`, { reason })
+  },
+}
+
+// 现有专业中心提供受权账套。预检只消费诊断，所有业务拒绝交由当前页面处理。
+const draftRead = { handleErrorLocally: true, headers: {} }
+export const assetDraftApiV1 = {
+  books: () => http.get<unknown, { choices: AssetDraftBookV1[] }>('/fin/center/owner-v1/options', draftRead),
+  categories: () => http.get<unknown, ApiResp<AssetCategory[]>>('/fin/asset-category', draftRead),
+  check(kind: 'category' | 'card', context: string, data: AssetCategoryDraftV1 | AssetCardDraftV1) {
+    const config = {
+      headers: { 'X-Finance-Context': context },
+      handleErrorLocally: true,
+      validateStatus: (status: number) => [409, 412, 422, 428, 503].includes(status),
+    }
+    return http.post<unknown, AssetDraftResultV1>(`/fin/asset-draft/v1/${kind}/precheck`, data, config)
   },
 }

@@ -58,10 +58,12 @@
         <el-tag>{{ label(task.snapshot.state) }}</el-tag>
         <el-button v-if="task.executionState === 'CREATED' || task.executionState === 'ASSIGNED'" :disabled="locked" @click="edit('ASSIGN')">{{ t('wms.iqc.assign', '分派检验员') }}</el-button>
         <el-button v-if="task.executionState === 'ASSIGNED'" :disabled="locked" @click="edit('START')">{{ t('wms.iqc.start', '开始执行') }}</el-button>
-        <el-button v-if="executing" :disabled="locked" @click="submitSnapshot">{{ t('wms.iqc.submit', '提交完整观察快照') }}</el-button>
-        <el-button v-if="task.executionState !== 'CANCELLED'" :disabled="locked" @click="edit('CANCEL')">{{ t('wms.iqc.cancelExecution', '取消本次执行') }}</el-button>
+        <el-button v-if="executing && task.executionState !== 'DISPOSITION_RECORDED'" :disabled="locked" @click="submitSnapshot">{{ t('wms.iqc.submit', '提交完整观察快照') }}</el-button>
+        <el-button v-if="!['CANCELLED', 'DISPOSITION_RECORDED'].includes(task.executionState)" :disabled="locked" @click="edit('CANCEL')">{{ t('wms.iqc.cancelExecution', '取消本次执行') }}</el-button>
         <span v-if="task.submission">{{ t('wms.iqc.submitted', '已提交') }} {{ task.submission.verifiedSlots }} / {{ task.submission.totalSlots }}</span>
       </div>
+      <IqcDispositionPanel :task="task" :locked="locked" @error="presentError"
+        @submit="(action, body, tag) => task && begin(action, task.receiptId, task.partId, body, tag)" />
       <form v-if="editingExecution" class="iqc-toolbar" @submit.prevent="saveExecution">
         <label v-if="editing === 'ASSIGN'">{{ t('wms.iqc.assigneeId', '检验员编号') }}
           <el-input v-model="assigneeDraft" :disabled="locked" />
@@ -154,7 +156,8 @@ import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { iqcPurchase, type IqcAction, type IqcLeaf, type IqcRef, type IqcSlotEntry, type IqcTask } from '@/api/wms/iqcPurchase'
 import IqcReferenceFields from './IqcReferenceFields.vue'
-import { iqcId, matchIqcReceipt, readIqcAttempt, sameIqcId, writeIqcAttempt, type IqcAttempt } from './iqcPurchaseRecovery'
+import IqcDispositionPanel from './IqcDispositionPanel.vue'
+import { afterIqcFailure, iqcId, matchIqcReceipt, readIqcAttempt, sameIqcId, writeIqcAttempt, type IqcAttempt } from './iqcPurchaseRecovery'
 
 const { t } = useI18n()
 const sites = ref<string[]>([]), site = ref(''), supplier = ref(''), item = ref('')
@@ -167,7 +170,7 @@ const slot = computed(() => task.value?.snapshot.slotEntries.find(s => sameIqcId
 const rule = computed(() => task.value?.program.requirements.find(r => r.requirementId === slot.value?.slot.requirementId))
 const editing = ref<IqcAction>(), value = ref(''), reason = ref(''), seal = ref(''), occurred = ref(''), disposition = ref('VERIFIED')
 const assigneeDraft = ref('')
-const executing = computed(() => task.value?.executionState === 'IN_PROGRESS' || task.value?.executionState === 'AWAITING_REVIEW')
+const executing = computed(() => ['IN_PROGRESS', 'AWAITING_REVIEW', 'DISPOSITION_RECORDED'].includes(task.value?.executionState ?? ''))
 const editingExecution = computed(() => editing.value === 'ASSIGN' || editing.value === 'START' || editing.value === 'CANCEL')
 const emptyRef = (): IqcRef => ({ owner: '', id: '', version: '', digest: '' })
 const scan = ref(emptyRef()), place = ref(emptyRef()), equipment = ref(emptyRef()), approval = ref(emptyRef()), invalidity = ref(emptyRef())
@@ -177,7 +180,8 @@ let stamp = identityStamp(), serial = 0, alive = true
 function label(value: string) {
   const labels: Record<string, string> = { INCOMPLETE: '证据未齐', INCONCLUSIVE: '待裁决', REVIEWED: '观察已复核',
     RETURN: '退回', VERIFIED: '已核实', PASS: '符合', FAIL: '不符合', UNKNOWN: '未证',
-    CREATED: '已建立', ASSIGNED: '已分派', IN_PROGRESS: '执行中', AWAITING_REVIEW: '待复核', CANCELLED: '执行已取消' }
+    CREATED: '已建立', ASSIGNED: '已分派', IN_PROGRESS: '执行中', AWAITING_REVIEW: '待复核',
+    DISPOSITION_RECORDED: '已记录专业决定', CANCELLED: '执行已取消' }
   return t(`wms.iqc.state.${value}`, labels[value] ?? value)
 }
 
@@ -201,6 +205,16 @@ function presentError(error: unknown) {
     IQC_OBSERVATION_SET_CHANGED: '观察集已更新，请重新读取完整快照。',
     IQC_PROFESSIONAL_PROGRAM_NOT_READY: '原检验计划所需的专业观察程序尚未就绪。',
     IQC_COMMAND_CONFLICT: '原请求键已绑定其他命令。',
+    IQC_RESULT_INCOMPLETE: '仍有未核实或待裁决的观察，请补全后重新提交。',
+    IQC_DISPOSITION_CHANGED: '处置版本已变化，请重新读取后核对分区。',
+    IQC_CONTENT_APPROVAL_REQUIRED: '未取得当前独立批准，请重新送审。',
+    IQC_WITHDRAWAL_REQUIRED: '已有专业决定，请提交独立撤回申请。',
+    CONTENT_APPROVAL_STALE: '原审批依据已变化，请重读当前观察及处置。',
+    IQC_PARTITION_UNPROVEN: '处置与已核实的测量结果不一致，请逐段核对。',
+    RANGE_GAP: '分区有遗漏，请补全有效范围。',
+    RANGE_OVERLAP: '分区重叠，请核对起止坐标。',
+    CROSSES_VOID: '分区跨过已作废范围，请分段填写。',
+    RANGE_OUTSIDE_SCOPE: '分区超出原范围，请重新核对。',
   }
   message.value = code ? t(`wms.iqc.error.${code}`, labels[code] ?? `操作未完成（${code}）。`)
     : t('wms.iqc.error.unavailable', '暂时无法取得响应，请核对原请求结果。')
@@ -221,6 +235,11 @@ function resetDraft() {
 
 function clearConfirmed() {
   if (attempt.value?.recovery !== 'TECHNICAL_RETRY' || busy.value) return
+  const saved = readIqcAttempt()
+  if (saved?.recovery !== 'TECHNICAL_RETRY' || !sameIqcId(saved.key, attempt.value.key)) {
+    attempt.value = saved
+    return
+  }
   attempt.value = null
   writeIqcAttempt(null)
   message.value = ''
@@ -363,13 +382,11 @@ function saveEdit() {
   if (payload) void begin(action, view.receiptId, view.partId, payload)
 }
 
-async function begin(action: IqcAction, receiptId: string, partId: string, body: unknown) {
+async function begin(action: IqcAction, receiptId: string, partId: string, body: unknown, tag?: string) {
   if (locked.value || !iqcId(receiptId) || !iqcId(partId)) return
   const command: IqcAttempt = { stamp, key: crypto.randomUUID(), action, receiptId, partId,
     taskId: action === 'REGISTER' ? null : task.value?.id ?? null,
-    etag: action === 'REGISTER' ? null : task.value?.etag ?? null, body: JSON.stringify(body), recovery: 'UNKNOWN' }
-  writeIqcAttempt(command)
-  attempt.value = command
+    etag: action === 'REGISTER' ? null : tag ?? task.value?.etag ?? null, body: JSON.stringify(body), recovery: 'UNKNOWN' }
   await finish(command, false)
 }
 
@@ -383,6 +400,16 @@ async function recover() {
 
 async function finish(command: IqcAttempt, lookup: boolean) {
   if (busy.value || command.stamp !== identityStamp()) return
+  if (!lookup) {
+    // 首发与重试共用发送点。先同步保存本次未证状态，存储失败时不发请求。
+    const sending: IqcAttempt = { ...command, recovery: 'UNKNOWN' }
+    try { writeIqcAttempt(sending) }
+    catch {
+      message.value = t('wms.iqc.error.storage', '无法保存原请求，未发送。请检查浏览器存储后重试。')
+      return
+    }
+    attempt.value = sending
+  }
   busy.value = true
   message.value = ''
   const id = ++serial, identity = stamp
@@ -406,9 +433,8 @@ async function finish(command: IqcAttempt, lookup: boolean) {
     if (!current(id, identity)) return
     const response = presentError(error)
     if (!lookup && relevant()) {
-      if (response?.data?.code === 'TECHNICAL_RETRY') attempt.value = { ...command, recovery: 'TECHNICAL_RETRY' }
-      else if (response?.status && [400, 403, 404, 409, 412, 422].includes(response.status)) attempt.value = null
-      else attempt.value = { ...command, recovery: 'UNKNOWN' }
+      const recovery = afterIqcFailure(response?.status, response?.data?.code)
+      attempt.value = recovery ? { ...command, recovery } : null
       writeIqcAttempt(attempt.value)
     }
   } finally { if (current(id, identity)) busy.value = false }
