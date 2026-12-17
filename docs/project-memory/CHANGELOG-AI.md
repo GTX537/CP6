@@ -3,6 +3,11 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP09-04 IQC独立决定、GR/Stock双交接与当前屏障](../development/evidence/WP09-04/DELIVERY.md)（DONE），核对时间 `2026-12-17T01:38:25.677735+00:00`。
+- [WP06-04 供给来源账、互斥代表与固定cut提供者](../development/evidence/WP06-04/DELIVERY.md)（DONE），核对时间 `2026-12-16T19:34:52.839545+00:00`。
+- [WP13-01 空间源身份与正式WMS映射目录](../development/evidence/WP13-01/DELIVERY.md)（DONE），核对时间 `2026-12-16T16:37:04.583440+00:00`。
+- [WP12-12 既有审批Owner路由迁移与单一写者切换](../development/evidence/WP12-12/DELIVERY.md)（DONE），核对时间 `2026-12-16T13:28:59.850522+00:00`。
+- [WP08-04b 工单下达与当前执行准入剩余验收](../development/evidence/WP08-04b/DELIVERY.md)（DONE），核对时间 `2026-12-16T07:14:14Z`。
 - [WP08-04 WO下达与当前执行准入](../development/evidence/WP08-04/DELIVERY.md)（拆卡，余项 WP08-04b），核对时间 `2026-12-14T03:16:34.432+00:00`。
 - [WP12-18 连接器终态失败、错误边与原键恢复](../development/evidence/WP12-18/DELIVERY.md)（DONE），核对时间 `2026-12-13T19:37:47.643273+00:00`。
 - [WP03-25 商业交接投递重试与安全原键查询](https://github.com/GTX537/CP6.CRM/blob/e2fddb15881deb985c0694d070621782a6efbe86/docs/development/evidence/WP03-25/DELIVERY.md)（DONE），核对时间 `2026-12-13T10:25:55.4149309+00:00`。
