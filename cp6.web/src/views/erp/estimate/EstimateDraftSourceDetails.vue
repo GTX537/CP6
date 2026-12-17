@@ -60,7 +60,7 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { usePermissionStore } from '@/stores/permission'
 import EstimateCalculationPanel from './EstimateCalculationPanel.vue'
-import { matchesCalculationHead, type CalculationHead } from './estimateCalculationRecovery'
+import { matchesCalculationHead, normalizeEstimateTag, type CalculationHead } from './estimateCalculationRecovery'
 
 interface SourceReference { owner: string; id: string; version: string }
 interface Binding {
@@ -191,7 +191,8 @@ async function load() {
       return
     }
     draft.value = result.data
-    if (matchesCalculationHead(result.calculation, id, result.data.draftRevision)) calculation.value = result.calculation
+    const head = normalizeEstimateTag(result.calculation)
+    if (matchesCalculationHead(head, id, result.data.draftRevision)) calculation.value = head
   } catch (failure) {
     if (applies()) error.value = isAxiosError(failure) && failure.response?.status === 404
       ? '估算不存在或当前不可读取' : '读取估算来源失败，请刷新后重试'

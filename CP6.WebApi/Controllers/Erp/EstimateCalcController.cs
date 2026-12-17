@@ -244,8 +244,10 @@ public class EstimateCalcController : LocalizedControllerBase
     public async Task<IActionResult> RecoverDraftCommand([FromServices] EstimateSheetPriceOwnerV2 owner, Guid key,
         CancellationToken ct)
     {
-        var (receipt, etag) = await owner.RecoverDraftOrCalculationAsync(key, ct);
+        var (receipt, etag, versionIntentDigest) = await owner.RecoverEstimateCommandAsync(key, ct);
         Response.Headers.ETag = etag;
+        if (receipt is EstimateVersionReceiptV2)
+            return Ok(new { code = 0, data = receipt, receiptSchemaVersion = "EST-CMD/2", versionIntentDigest });
         return Ok(new { code = 0, data = receipt });
     }
 
@@ -267,6 +269,53 @@ public class EstimateCalcController : LocalizedControllerBase
         {
             code = 0, data = await owner.ReadCalculationAsync(id, runId, ct)
         });
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/seal-preview")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(16_384)]
+    public async Task<IActionResult> PreviewSeal([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => Ok(new
+        {
+            code = 0, data = await owner.PreviewSealAsync(id, EstimateSheetPriceRequestV2.Read<EstimateSealPreviewV2>(request), ct)
+        });
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/versions")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(262_144)]
+    public async Task<IActionResult> Seal([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => VersionReceipt(await owner.SealAsync(id,
+            DraftKey(), DraftETag(), EstimateSheetPriceRequestV2.Read<EstimateSealV2>(request), ct));
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/versions/query")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> Versions([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id,
+        [FromBody] JsonElement request, CancellationToken ct) => Ok(new
+        {
+            code = 0, data = await owner.QueryVersionsAsync(id, EstimateSheetPriceRequestV2.Read<EstimateVersionQueryV2>(request), ct)
+        });
+
+    [HttpGet("~/api/main/v2/estimates/{id:guid}/versions/{versionNo:long}")]
+    [OrderOwnerResult]
+    public async Task<IActionResult> ReadVersion([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id, long versionNo,
+        CancellationToken ct)
+    {
+        var result = await owner.ReadVersionAsync(id, versionNo, ct);
+        Response.Headers.ETag = result.Control.ETag;
+        return Ok(new { code = 0, data = result });
+    }
+
+    [HttpPost("~/api/main/v2/estimates/{id:guid}/versions/{versionNo:long}/control")]
+    [OrderOwnerResult]
+    [RequestSizeLimit(16_384)]
+    public async Task<IActionResult> WithdrawVersion([FromServices] EstimateSheetPriceOwnerV2 owner, Guid id, long versionNo,
+        [FromBody] JsonElement request, CancellationToken ct) => VersionReceipt(await owner.WithdrawAsync(id, versionNo,
+            DraftKey(), DraftETag(), EstimateSheetPriceRequestV2.Read<EstimateWithdrawV2>(request), ct));
+
+    private IActionResult VersionReceipt(EstimateVersionDecisionV2 result)
+    {
+        Response.Headers.ETag = result.Receipt.Control.ETag;
+        return Ok(new { code = 0, data = result.Receipt, result.Replayed, receiptSchemaVersion = "EST-CMD/2" });
+    }
 
     private string? DraftETag() => Request.Headers.IfMatch.Count == 1 ? Request.Headers.IfMatch[0] : null;
 
