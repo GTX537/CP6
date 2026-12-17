@@ -947,6 +947,8 @@
     {"name":"immutable","type":58,"table":"intents","schema":"cp6_mes_execution_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_mes_execution_v1","definitionSha256":"a3ee8f7d6bf03ee365f3a230462cf0491f241f71e39bcde934d6f94575e6b4de","functionArguments":""},
     {"name":"keep_original","type":58,"table":"copy_applications","schema":"cp6_mes_work_order_release_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"01a7c7e165010aa02ff83602dc105e0ff044bc15d3162280e335d678eb12f3d6","functionArguments":""},
     {"name":"keep_original","type":58,"table":"handoffs","schema":"cp6_mes_work_order_release_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0d4eca2d00ae3abe906ae5aa4bd1805a617cea75db5608e6c1a06180bb0b286f","functionArguments":""},
+    {"name":"authority_gate","type":6,"table":"entries","schema":"cp6_mobile_work_v3","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"3900eb415c361f919300b30faa4c228883e5820edd34dfe3333644a730fc76c2","functionArguments":""},
+    {"name":"immutable","type":58,"table":"entries","schema":"cp6_mobile_work_v3","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"b38eb06babb3fa7f9c3f52520e9025c4df0bdfaf41a60f1211a9e6f7a1db8794","functionArguments":""},
     {"name":"app_add_sign_links_fact","type":7,"table":"app_add_sign_links","schema":"cp6_native_tasks_v2","enabled":"O","argumentsHex":"","functionName":"operation_fact","argumentCount":0,"functionSchema":"cp6_native_tasks_v2","definitionSha256":"703d951121284acdc9215611447c888aa6dc59ccb809b92301775685e1151221","functionArguments":""},
     {"name":"app_add_sign_links_immutable","type":58,"table":"app_add_sign_links","schema":"cp6_native_tasks_v2","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"6ce17052eb23bcd68eabdc974326c20531544e4d53375dc251bb09966d0584d7","functionArguments":""},
     {"name":"app_add_sign_links_root","type":6,"table":"app_add_sign_links","schema":"cp6_native_tasks_v2","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"1c7dbc997d2123da048da2bcf80493ea86a911791ec4740a69f066e9059841c8","functionArguments":""},
@@ -3600,6 +3602,7 @@
     "20261216004000_SpaceSourceIdentitiesV1",
     "20261216005000_IqcDispositionV1",
     "20261216020000_EstimateVersionV2",
-    "20261216035500_SupplyCutV1"
+    "20261216035500_SupplyCutV1",
+    "20261216042700_MobileWorkV3"
   ]
 }
