@@ -10,6 +10,9 @@
     <aside v-if="pending">
       <code>{{ pending.body.operationId }}</code>
       <template v-if="pending.state === 'RETRY'">
+        <span v-if="pending.reason === 'FILE_CONTENT_NOT_AVAILABLE'" role="status">
+          {{ t('文件内容暂不可用，操作已回滚。限制解除后可按原意图重试。') }}
+        </span>
         <button data-work-retry :disabled="busy" @click="submit(pending.body)">按原意图重试</button>
         <button :disabled="busy" @click="clearDraft">放弃已回滚的草稿</button>
       </template>
@@ -98,7 +101,7 @@ const selected = ref<WorkTask>(), previous = ref(''), fileId = ref('')
 const mode = ref<'adopt-copy' | 'replace-copy' | 'seal-copy'>('adopt-copy')
 const blank = () => ({ kind: 'MOVE' as 'MOVE' | 'LABEL', warehouseCd: '', from: '', to: '', product: '', quantity: '', uom: '', purpose: '', labelOperationId: '' })
 const draft = reactive(blank())
-type Recovery = { stamp: string; state: 'UNKNOWN' | 'RETRY'; body: WorkCommand }
+type Recovery = { stamp: string; state: 'UNKNOWN' | 'RETRY'; body: WorkCommand; reason?: 'FILE_CONTENT_NOT_AVAILABLE' }
 const pending = ref<Recovery>()
 let stamp = identityStamp(), sequence = 0, alive = true
 const current = (ticket: number) => alive && ticket === sequence && identityStamp() === stamp && can('view')
@@ -143,8 +146,8 @@ async function load(next: number) {
     if (current(ticket)) { receipt.value = undefined; message.value = t('无法读取当前范围的作业，请刷新。') }
   }
 }
-function persist(body: WorkCommand, state: Recovery['state']) {
-  const next = { stamp, state, body }
+function persist(body: WorkCommand, state: Recovery['state'], reason?: Recovery['reason']) {
+  const next = { stamp, state, body, reason }
   sessionStorage.setItem(storage, JSON.stringify(next))
   pending.value = next
 }
@@ -167,7 +170,10 @@ async function exchange(body: WorkCommand, query: boolean) {
   } catch (error: any) {
     if (!current(ticket)) return
     const status = error?.response?.status, code = error?.response?.data?.message
-    if (!query && ((status === 503 && code === 'TECHNICAL_RETRY') || (status === 409 && ['WORK_PAUSED', 'LOCATION_OPERATION_BLOCKED'].includes(code)))) {
+    if (!query && status === 409 && code === 'FILE_CONTENT_NOT_AVAILABLE'
+        && (body.action === 'adopt-copy' || body.action === 'replace-copy')) {
+      persist(body, 'RETRY', code)
+    } else if (!query && ((status === 503 && code === 'TECHNICAL_RETRY') || (status === 409 && ['WORK_PAUSED', 'LOCATION_OPERATION_BLOCKED'].includes(code)))) {
       persist(body, 'RETRY')
       message.value = t('操作已回滚。限制解除后可按原意图重试。')
     } else if (!query && (status === 400 || status === 409 && ['WORK_STALE', 'WORK_CLOSED', 'WORK_SOURCE_ALREADY_BOUND', 'WORK_FILE_CHANGED', 'WORK_COPY_CHANGED', 'WORK_COPY_ID_USED', 'WORK_NOT_PENDING'].includes(code))) {

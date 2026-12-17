@@ -133,13 +133,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    [TenantManagementPostgresTheory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task MobileWork_copy_exact_bytes_replacement_seal_replay_and_shared_file_lock(bool reverse)
+    private static async Task<(MobileTaskV2Service Service, OperationsOwnerV1 Authority, FileContentOwnerV1 Files,
+        FileContentSnapshotV1 Old, FileContentSnapshotV1 Fresh)> PrepareWorkCopies(Harness h)
     {
-        var probe = new WorkSourceProbe();
-        await using var h = await Seed(probe);
         byte[] bytes = [97, 98, 99];
         var input = await ContentInput(h, bytes);
         var store = new ContentStore();
@@ -169,6 +165,71 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var files = new FileContentOwnerV1(h.Db, authority, store, scanner);
         var service = new MobileTaskV2Service(h.Db, Mock.Of<IWmsSequenceService>(), Mock.Of<IStockMovementService>(),
             new FixedWmsAccessScopeProvider(WmsAccessScope.All), owner: authority, workFiles: files);
+        return (service, authority, files, old, fresh);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task MobileWork_copy_hold_rolls_back_before_append_and_release_retries_each_key_once()
+    {
+        await using var h = await Seed();
+        var (service, _, files, old, fresh) = await PrepareWorkCopies(h);
+        var task = (await service.ExecuteWorkAsync(null, WorkBody(WorkCreate(Guid.NewGuid(), Guid.NewGuid())), null)).Task;
+        var entries = new MobileWorkStoreV3(h.Db).Entries();
+        Guid? previous = null;
+        foreach (var snapshot in new[] { old, fresh })
+        {
+            var operation = Guid.NewGuid();
+            var copyId = Guid.NewGuid();
+            var body = WorkBody(new MobileWorkCommandV3(MobileWorkProtocolV3.Contract, operation,
+                previous == null ? "adopt-copy" : "replace-copy", task.Id, task.Tag, task.ExecutionId, task.ExecutionVersion,
+                Copy: new(copyId, snapshot.ContentRef, previous)));
+            Task<MobileWorkReceiptV3> Submit() => service.ExecuteWorkAsync(task.Id, body, null);
+            Assert.Equal("AVAILABLE", snapshot.Availability);
+            await files.CommandAsync(ContentCommand(snapshot, "HOLD"));
+            var held = await files.ReadAsync(snapshot.ContentRef.Id);
+            Assert.Equal("HELD", held.Availability);
+            var refusal = await Assert.ThrowsAsync<OrderPriceCorrectionException>(Submit);
+            Assert.Equal(409, refusal.Status);
+            Assert.Equal("FILE_CONTENT_NOT_AVAILABLE", refusal.Message);
+            Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => service.WorkOriginalAsync(operation))).Status);
+            Assert.False(await entries.AnyAsync(x => x.Operation == operation || x.CopyId == copyId));
+            Assert.False(await h.Db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM cp6_main_owner_v1.operations
+                WHERE tenant_id={h.Tenant} AND owner={MobileWorkProtocolV3.Owner} AND operation_id={operation}
+                """).AnyAsync());
+            Assert.Equal(task.Tag, (await service.WorkAsync(task.Id)).Tag);
+            if (previous is Guid active)
+                Assert.Equal("ACTIVE", (await service.WorkCopyAsync(task.Id, active)).Status);
+
+            await files.CommandAsync(ContentCommand(held, "RELEASE"));
+            var result = await Submit();
+            Assert.Equal(previous == null ? "COPY_ADOPTED" : "COPY_REPLACED", result.Outcome);
+            Assert.Equal(WorkBody(result).GetRawText(), WorkBody(await Submit()).GetRawText());
+            Assert.Equal(WorkBody(result).GetRawText(), WorkBody(await service.WorkOriginalAsync(operation)).GetRawText());
+            Assert.Equal(task.Revision + 1, result.Task.Revision);
+            Assert.Equal("ACTIVE", (await service.WorkCopyAsync(task.Id, copyId)).Status);
+            Assert.Single(await entries.Where(x => x.Operation == operation || x.CopyId == copyId).ToArrayAsync());
+            if (previous is Guid replaced)
+            {
+                var sealedCopy = await service.WorkCopyAsync(task.Id, replaced);
+                Assert.Equal("SEALED", sealedCopy.Status);
+                Assert.Equal(operation, sealedCopy.SealedBy);
+                Assert.Equal(operation, (await entries.SingleAsync(x => x.Seals == replaced)).Operation);
+            }
+            previous = copyId;
+            task = result.Task;
+        }
+        Assert.Equal(3, await entries.CountAsync());
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MobileWork_copy_exact_bytes_replacement_seal_replay_and_shared_file_lock(bool reverse)
+    {
+        var probe = new WorkSourceProbe();
+        await using var h = await Seed(probe);
+        var (service, authority, files, old, fresh) = await PrepareWorkCopies(h);
         var start = await service.ExecuteWorkAsync(null, WorkBody(WorkCreate(Guid.NewGuid(), Guid.NewGuid())), null);
         var task = start.Task;
         MobileWorkCommandV3 Copy(string action, MobileCopyInputV3 copy) => new(MobileWorkProtocolV3.Contract,
@@ -203,8 +264,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var tx = h.Db.Database.CurrentTransaction!;
             await tx.CreateSavepointAsync("probe", token);
             probe.FileLocks = 0;
-            Task Read() => files.ReadOwnedAsync(a, input.FileId, token);
-            Task Verify() => files.ReadPriceOriginalAsync(a, next.FileId, token);
+            Task Read() => files.ReadOwnedAsync(a, old.ContentRef.Id, token);
+            Task Verify() => files.ReadPriceOriginalAsync(a, fresh.ContentRef.Id, token);
             await (reverse ? Read() : Verify());
             await (reverse ? Verify() : Read());
             Assert.Equal(1, probe.FileLocks);

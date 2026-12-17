@@ -21,7 +21,25 @@
 - MOVE 的 `scan` 对象含 `clientScanNo`、`profileDigest`、`step`、`raw`、`inputKind`。依次按 FROM、PRODUCT、TO 原值扫描，QUANTITY 显式手填。当前解析版只接受精确原值，拒绝超长、复合码部分匹配或隐式换算。`completion` 必须带同一执行完整有序的 `acceptedScanRefs`、`profileDigest`、`quantity`。标签无数量，步骤集合为空。
 - `adopt-copy`、`replace-copy`、`seal-copy` 使用分派权。传入 `copy.copyId` 及 FILE 返回的完整 `copy.content`。替换还传原副本 ID `copy.replaces`。旧副本封止和新副本采用共一个决定。封止命令传当前副本 ID 和原内容引用。用 `GET /{taskId}/copies/{copyId}` 读当前资格。只改变任务资料，不构成纸本去向、库存或质量放行证据。
 - `GET /operations/{operationId}` 返回当时的原回执；`GET /operations/{operationId}/outcome` 返回完成意图的原 Owner 键、输入摘要、执行、业务根和已知结果。缺原生适配时 `REQUIRED_FENCED`、零派发。已有打印受理时只能查原键，迟到的网关回执可改变查询观察，原回执字节保留。V2 没有写前设备 submissionKey 及物理确认原件，不能补造或自动重印。
-- 409 的 `WORK_OPERATION_CONFLICT` 表示同键异体。`WORK_PAUSED`、`LOCATION_OPERATION_BLOCKED` 和 503 `TECHNICAL_RETRY` 属于已确认未提交的本次尝试。传输中断、未知提交或查询未命中均不得换键重投。Web 在发送前按身份保存原正文，切换身份清理，重挂只查原操作。
+
+## Web 恢复和回执比较
+
+每次 POST 前（包括重试）同步保存 `identityStamp`、原键、完整正文和其中的强标签，状态为 `UNKNOWN`。同身份重挂时只查该键。传输中断、503 提交未知、409 `WORK_OPERATION_CONFLICT`（同键异体）、未识别的冲突或查询 404 都不能证明已回滚。查询返回的拒绝也不能开放重试。卸载、请求序号和身份检查阻止旧响应覆盖当前状态。
+
+采用和替换的 POST 收到 409 `FILE_CONTENT_NOT_AVAILABLE` 时，新文件的使用资格检查已拒绝，事务已回滚，原副本未封止。保存拒绝原因和原意图，重挂仍显示原因，限制解除后可按原键同体重试，也可明确放弃。409 `WORK_PAUSED`、`LOCATION_OPERATION_BLOCKED` 和 503 `TECHNICAL_RETRY` 沿用已有回滚重试规则。提交或回滚不确定时服务返回 503 `OPERATIONS_OUTCOME_UNKNOWN`，不得据此重投。
+
+组件的 `clearDraft` 统一清理键、待恢复正文、分派或暂停输入、作业草稿和副本表单。入口为匹配原回执、放弃已回滚草稿、确认未写入的参数或版本拒绝、打印管理命令被拒、身份切换或重挂时身份不符。打开、关闭副本表单和切页只重置尚未发送的输入，不能替换待恢复意图。放弃后重新提交使用新键。
+
+下表对应 `mobileWork.ts` 的 `matchesWorkReceipt` 和 `matchesFile`。比较失败时不显示为成功，不清除原键。
+
+| 比较对象 | 必需字段与匹配规则 | 缺字段处理 |
+|---|---|---|
+| 通用 | `operationId` 按非零 UUID 值比较，`action` 一致。结果任务的 `tag` 必须符合 MW3 格式且绑定结果任务 `id` | 两侧均要求自有非空字段，任务对象缺失、UUID 非法或标签残缺均拒绝 |
+| 创建 | `sourceLine` 按非零 UUID 值比较。`kind/scopeVersion/warehouseCd/from/to` 逐项相同，MOVE 还比 `product/quantity/uom`，LABEL 还比 `labelOperationId/purpose`。结果须为 `RECORDED` | 任一侧无来源对象、缺对应种类的必需字段或值为空均拒绝 |
+| 已有任务 | `taskId` 匹配任务 `id`，`expectedTag` 原串相同且绑定该任务。`executionId` 按 D 形 UUID 值比较，仅此字段允许未领取的全零哨兵。`executionVersion` 为相同的安全整数 | 单侧或两侧同缺、空值、非法 UUID、非有限数均拒绝，版本 0 有效 |
+| 分派、暂停、取消 | 结果为 `RECORDED`。分派比 `assignedTo`，暂停和取消分别要求 `PAUSED` 和 `CANCELLED` | 分派双方均需自有非空值，结果缺决定或所需状态即拒绝 |
+| 副本 | `copy.taskId` 匹配请求目标，`copyId` 和替换时的 `replaces` 按非零 UUID 值比较。采用、替换要求 `ACTIVE` 和对应 `COPY_ADOPTED/COPY_REPLACED`，封止要求 `SEALED` 和 `COPY_SEALED` | 缺副本、必需标识、决定或状态即拒绝，替换双方同缺原副本也拒绝 |
+| FILE 引用 | 双方 `id` 按非零 UUID 值比较，`owner` 固定为 `Main.File.Content.v1`，`version` 为 `1`，`hashAlgorithm` 为 `SHA256`，`digest` 为 64 位小写十六进制，逐项比对摘要、`byteLength` 和 `mediaType` | 逐项检查自有字段。任一侧缺失、null、空串、非正安全整数长度或双方同错 Owner 均拒绝 |
 
 ## 仍待采用
 

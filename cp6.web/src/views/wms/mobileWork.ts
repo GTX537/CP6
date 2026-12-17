@@ -52,9 +52,12 @@ function field(x: Fields, name: string) {
   const value = x[name]
   return Object.hasOwn(x, name) && typeof value === 'string' && value.trim() ? value : undefined
 }
-export function workId(x: unknown) {
+function uuid(x: unknown) {
   return typeof x === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x)
-    && x !== '00000000-0000-0000-0000-000000000000' ? x.toLowerCase() : undefined
+    ? x.toLowerCase() : undefined
+}
+export function workId(x: unknown) {
+  return x === '00000000-0000-0000-0000-000000000000' ? undefined : uuid(x)
 }
 function tagFor(value: unknown, id: unknown) {
   if (typeof value !== 'string') return false
@@ -66,7 +69,10 @@ function same(a: Fields, b: Fields, key: string, other = key) {
   return !!field(a, key) && field(a, key) === field(b, other)
 }
 function sameId(a: Fields, b: Fields, key: string, other = key) {
-  return !!workId(field(a, key)) && workId(field(a, key)) === workId(field(b, other))
+  // 仅未领取的执行 ID 允许使用全零 UUID。
+  const normalize = key === 'executionId' ? uuid : workId
+  const left = normalize(field(a, key))
+  return !!left && left === normalize(field(b, other))
 }
 export function matchesFile(a: unknown, b: unknown) {
   return object(a) && object(b) && sameId(a, b, 'id') && a.owner === 'Main.File.Content.v1'
@@ -89,7 +95,7 @@ export function matchesWorkReceipt(body: unknown, result: unknown): result is Wo
   if (!sameId(body, task, 'taskId', 'id') || !same(body, result, 'expectedTag')
       || !tagFor(body.expectedTag, body.taskId) || !Object.hasOwn(body, 'executionVersion') || !Object.hasOwn(task, 'executionVersion')
       || !Number.isSafeInteger(body.executionVersion) || body.executionVersion !== task.executionVersion
-      || !same(body, task, 'executionId')) return false
+      || !sameId(body, task, 'executionId')) return false
   switch (body.action) {
     case 'assign': return result.outcome === 'RECORDED' && same(body, task, 'assignedTo')
     case 'pause': return result.outcome === 'RECORDED' && task.status === 'PAUSED'
