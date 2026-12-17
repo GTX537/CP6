@@ -74,7 +74,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [OaNativeBrowserPostgresFact]
     public async Task NativeBrowser_actual_iteration_application_reauthorization_has_continuous_PostgreSQL_receipts()
     {
-        await using var h=await Seed();var f=await IterationDecisionSetup(h);await EngineeringAction(h,"plm-engineering-iteration","review-delegate");
+        await using var h = await Seed();
+        // 在技术检查前登记浏览器入口和委托动作，实际业务委托仍由浏览器办理。
+        var f = await IterationDecisionSetup(h, beforeCheck: async () =>
+        {
+            await EngineeringAction(h, "plm-engineering-iteration", "review-delegate");
+            await h.Db.Sys_Menus.Where(x=>x.MenuKey=="plm-engineering-iteration").ExecuteUpdateAsync(x=>x.SetProperty(m=>m.RoutePath,"/plm/engineering-iteration"));
+            var menu=await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey=="plm-engineering-iteration");
+            if(!await h.Db.Sys_RoleMenus.AnyAsync(x=>x.MenuId==menu.MenuId&&x.RoleId==72))h.Db.Sys_RoleMenus.Add(new(){MenuId=menu.MenuId,RoleId=72});
+            await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
+        });
         var id=f.Source.Context.IterationId;var owner=IterationReviews(h,f.Source.Files);var issues=await owner.IssuesAsync(id);var issueId=Guid.NewGuid();
         await owner.IssueAsync(id,issues.Etag,new(Guid.NewGuid(),f.Submission,issueId,"CREATE",null,"Browser clarification",new("PROCESS",null,null),h.User,new(2026,11,3),null,"Blocking clarification"));
         await IterationVote(h,f);var receiver=await IterationReceiver(h,f);FactAck(await receiver.Receiver.ReceiveAsync(receiver.Payload));
@@ -85,10 +94,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await verifier.IssueAsync(id,issues.Etag,new(Guid.NewGuid(),f.Submission,issueId,"VERIFY",2,"Independent verification",null,null,null,null,"Verified exact response"));
         var actor=await IterationDelegateActor(h,f);var password=new BCryptPasswordHasher(4).Hash("Price1!Password");
         await h.Db.Sys_Users.Where(x=>x.Id==actor.User).ExecuteUpdateAsync(x=>x.SetProperty(u=>u.Password,password));
-        await h.Db.Sys_Menus.Where(x=>x.MenuKey=="plm-engineering-iteration").ExecuteUpdateAsync(x=>x.SetProperty(m=>m.RoutePath,"/plm/engineering-iteration"));
-        var menu=await h.Db.Sys_Menus.SingleAsync(x=>x.MenuKey=="plm-engineering-iteration");
-        if(!await h.Db.Sys_RoleMenus.AnyAsync(x=>x.MenuId==menu.MenuId&&x.RoleId==72))h.Db.Sys_RoleMenus.Add(new(){MenuId=menu.MenuId,RoleId=72});
-        await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
         var settings=await DocumentHostSettings(f.Source.Files);settings["RequirementEvaluation__EvidenceMode"]="DEMO";settings["QualitySpecification__EvidenceMode"]="DEMO";
         using var browser=await BrowserScenario(h,actor.User,"oa-iteration-browser.mjs","iteration-application-browser",settings,new(){
             ["CP6_OA_BROWSER_ITERATION"]=id.ToString("D"),["CP6_OA_BROWSER_SUBMISSION"]=f.Submission.ToString("D"),["CP6_OA_BROWSER_MODE"]="application",

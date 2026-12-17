@@ -21,6 +21,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             beforeCheck: async () => {
                 await h.Db.Sys_Users.Where(u => u.Id == cosigner).ExecuteUpdateAsync(u => u.SetProperty(p => p.RoleId, 76));
                 await TaskPermission(h, cosigner);
+                // 先登记管理委托所需的菜单权限，避免送审后改变提出人的授权版本。实际委托仍在送审后创建。
+                await GrantManagement(h);
             }, selectReviewers: iteration => [iteration.Reviewer, cosigner]);
         var reviewer = f.Source.Iteration.Reviewer;
         var iterationId = f.Source.Context.IterationId;
