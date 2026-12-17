@@ -57,8 +57,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private async Task<ReservationFixture> SignedReservationSource(Harness h, Func<Task>? beforeFreeze = null, TimeSpan? validity = null)
     {
         // 同一测试会话准备签署来源。各 Owner 仍自行开始并结束事务，竞争方保留独立连接。
-        await h.Db.Database.OpenConnectionAsync();
-        try
+        await using (await ReviewSession.OpenAsync(h))
         {
             var meterOwner = Guid.NewGuid();
             h.Db.Sys_Users.Add(new() { Id = meterOwner, UserName = "预约计量签认人", Password = "SIMULATED", RoleId = 72 });
@@ -102,10 +101,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var request = new ExecutionIntentRequest("EXEC-001", new(h.Tenant, h.User, ScopeEnvironment, "DEMO"), scope.DispatchId,
                 dispatch.DispatchDigest, trial.Baseline, trial.TechnicalManifestDigest, site, trial.Purpose, "0", "2", primary.Meter.Unit);
             return new(files, clock, scope, signed, request);
-        }
-        finally
-        {
-            await h.Db.Database.CloseConnectionAsync();
         }
     }
 

@@ -10,12 +10,16 @@ using Microsoft.EntityFrameworkCore;
 namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private sealed record IterationDecisionFixture(IterationReviewFixture Source,Guid Submission,IntakeAuthority Service);
+    private sealed record IterationDecisionFixture(IterationReviewFixture Source,Guid Submission,IntakeAuthority Service)
+    {
+        internal IterationReviewSubmissionV1? Submitted { get; init; }
+    }
     private async Task<IterationDecisionFixture> IterationDecisionSetup(Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,Guid? additionalProjectMember=null,Func<IterationFixture,Guid[]>? selectReviewers=null, CheckFixture? source=null)
     {
+        await using var session = await ReviewSession.OpenAsync(h);
         var (fixture,flows,receiveAt)=await PrepareIterationDecision(h,rejectDisposition,beforeCheck,subflow,subflowSchema,additionalProjectMember,source);
         var service=new IntakeAuthority(new(ScopeEnvironment,h.Tenant,fixture.Principal,"iteration-owner","CP6.Services","test-registration",true,"DEMO"));
-        return await SubmitIterationDecision(h,fixture,service,flows,receiveAt,selectReviewers?.Invoke(fixture.Iteration));
+        return await SubmitIterationDecision(h,fixture,service,flows,receiveAt,selectReviewers?.Invoke(fixture.Iteration), refreshContext: false);
     }
     private async Task<(IterationReviewFixture Fixture,FlowAuthoringOwnerV2 Flows,DateTimeOffset ReceiveAt)> PrepareIterationDecision(
         Harness h,string rejectDisposition="RETURN",Func<Task>? beforeCheck=null,bool subflow=false,string? subflowSchema=null,
@@ -44,16 +48,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return (f,flows,at.AddSeconds(1));
     }
     private static async Task<IterationDecisionFixture> SubmitIterationDecision(Harness h,IterationReviewFixture f,
-        IntakeAuthority service,FlowAuthoringOwnerV2 flows,DateTimeOffset receiveAt,Guid[]? reviewers=null)
+        IntakeAuthority service,FlowAuthoringOwnerV2 flows,DateTimeOffset receiveAt,Guid[]? reviewers=null, bool refreshContext=true)
     {
-        var owner=IterationReviews(h,f.Files);f=f with{Context=await owner.ContextAsync(f.Context.IterationId)};
+        // 新建夹具已在策略写入后取得完整上下文。重提、后继轮次仍须按最新 ETag 取值。
+        var owner=IterationReviews(h,f.Files);
+        if (refreshContext) f = f with { Context = await owner.ContextAsync(f.Context.IterationId) };
         var command=IterationSubmit(f);
         if(reviewers!=null)command=command with {Reviewers=reviewers};
         var result=await owner.SubmitAsync(f.Context.IterationId,f.Context.Etag,command);var submission=result.Submission!.SubmissionId;
         var bytes=await h.Db.Database.SqlQuery<byte[]>($"SELECT payload AS \"Value\" FROM cp6_iteration_review_v1.outbox WHERE tenant_id={h.Tenant} AND submission_id={submission}").SingleAsync();
         var intake=new ApprovalIntakeOwnerV2(h.Db,ScopeFence(h),service,ToolApproval(h),flows,new(ToolApproval(h),null,null,owner)){ReceiveClock=()=>receiveAt};
         await intake.SubmitAsync(bytes);Assert.Equal("RUNNING",(await Starter(h).RunAsync(h.Tenant)).State);h.Db.ChangeTracker.Clear();
-        return new(f,submission,service);
+        return new(f,submission,service) { Submitted = result.Submission };
     }
     private static async Task<ApprovalTaskDecisionResultV2> IterationVote(Harness h,IterationDecisionFixture f,string decision="approve")
     {

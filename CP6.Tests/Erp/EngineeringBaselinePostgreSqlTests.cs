@@ -16,6 +16,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record BaselineFixture(IterationDecisionFixture Review,EngineeringFreezeCommandV1 Command);
     private async Task<BaselineFixture> BaselineSetup(Harness h,bool apply=true,Func<Task>? beforeCheck=null,Guid? additionalProjectMember=null, CheckFixture? source=null)
     {
+        await using var session = await ReviewSession.OpenAsync(h);
         BaselineTrace("setup-start");var f=await IterationDecisionSetup(h,beforeCheck:async()=>{
             foreach(var action in new[]{"query","freeze","cancel","successor"})await EngineeringAction(h,"plm-engineering-baseline",action);
             h.Db.Sys_RoleDataScopes.Add(new(){RoleId=72,ResourceKey="plm-engineering-baseline",ScopeType=5});
@@ -29,10 +30,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         BaselineTrace("setup-native-ready");await IterationVote(h,f);var receiver=await IterationReceiver(h,f);FactAck(await receiver.Receiver.ReceiveAsync(receiver.Payload));
         var reviews=IterationReviews(h,f.Source.Files);var context=await reviews.ApplicationAsync(f.Source.Context.IterationId,f.Submission);
         BaselineTrace("setup-decision-received");var receipt=apply?(await reviews.ApplyAsync(f.Source.Context.IterationId,context.Etag,new(Guid.NewGuid(),f.Submission,null,"Apply actual native review before freeze"))).Receipt.ReceiptId:Guid.NewGuid();
-        BaselineTrace("setup-applied");var detail=await reviews.SubmissionAsync(f.Source.Context.IterationId,f.Submission);var candidate=detail.Package.Candidates.Single();var check=f.Source.Check.Original;
-        return new(f,new(Guid.NewGuid(),f.Source.Context.IterationId,candidate.Reference,f.Submission,detail.Submission.RoundId,receipt,
+        BaselineTrace("setup-applied");
+        // 用正式送审回执和当次送审的唯一候选组装冻结请求。冻结入口仍独立复核全部原件。
+        var submitted = Assert.IsType<IterationReviewSubmissionV1>(f.Submitted);
+        Assert.Equal(f.Submission, submitted.SubmissionId);
+        var candidate = Assert.Single(f.Source.Context.Candidates);
+        var check = f.Source.Check.Original;
+        return new(f,new(Guid.NewGuid(),f.Source.Context.IterationId,candidate.Reference,f.Submission,submitted.RoundId,receipt,
             check.Command.Revision,check.Command.Candidate,check.Command.ExpectedEtag,check.Input.Configuration!.Reference,f.Source.Check.Reference,
-            check.Manifest!.Digest,detail.Submission.Package.Digest,"Freeze accurately reviewed engineering candidate"));
+            check.Manifest!.Digest,submitted.Package.Digest,"Freeze accurately reviewed engineering candidate"));
     }
     private Task<int> BaselineCount(Harness h,string table)=>h.Db.Database.SqlQueryRaw<int>("SELECT count(*)::integer AS \"Value\" FROM cp6_engineering_baseline_v1."+table+" WHERE tenant_id={0}",h.Tenant).SingleAsync();
     [CurrentPermissionPostgresFact]

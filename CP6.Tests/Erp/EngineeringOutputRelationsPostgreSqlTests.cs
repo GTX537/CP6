@@ -33,8 +33,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private sealed record OutputFixture(QualityFixture Quality,EngineeringOutputRelationsCommandV1 Create,EngineeringManufacturingSnapshotV1 Manufacturing,ConfigurationRuleSnapshotV1 Policy);
     private async Task<OutputFixture> OutputSetup(Harness h, Func<EngineeringRevisionSnapshotV1, RoutingOperationV1, Task<RoutingOperationV1>>? configureStep = null, bool singleOperation = false, bool singleOutput = false)
     {
-        var f=await QualitySetup(h,sourceOnly:singleOutput);var mainSpec=await QualityApprove(h,f);var inputProduct=await MakeEngineering(h);
-        var inputSpec=await QualityApprove(h,f with{Create=f.Create with{OperationId=Guid.NewGuid(),SpecificationId=Guid.NewGuid(),Body=f.Create.Body! with{Product=inputProduct.Reference,Name="Independent input material specification"}}});
+        var f=await QualitySetup(h,sourceOnly:singleOutput);var mainSpec=await QualityApprove(h,f);
+        // 单工序夹具的两张 BOM 都没有投入行，只给实际的投入物建立产品和独立批准规格。
+        EngineeringProductRefV1? inputProduct = null;
+        EngineeringSourceRefV1? inputSpec = null;
+        if (!singleOperation)
+        {
+            inputProduct = (await MakeEngineering(h)).Reference;
+            var createInput = f.Create with
+            {
+                OperationId = Guid.NewGuid(), SpecificationId = Guid.NewGuid(),
+                Body = f.Create.Body! with { Product = inputProduct, Name = "Independent input material specification" }
+            };
+            inputSpec = (await QualityApprove(h, f with { Create = createInput })).Version.Reference;
+        }
         foreach(var key in new[]{"plm-engineering-output-relations","plm-engineering-manufacturing","plm-engineering-bom","plm-engineering-routing"})
         {
             foreach(var action in key=="plm-engineering-output-relations"?new[]{"query","add","edit","review-policy","qualify","withdraw"}:new[]{"query","add","edit"})await EngineeringAction(h,key,action);
@@ -65,9 +77,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if (configureStep != null) first = await configureStep(parent, first);
         route=route with{Body=route.Body with{SiteRef=site,Operations=singleOperation ? [first] : [first,first with{OccurrenceId=Guid.NewGuid(),SemanticOrder=20,DependsOn=[first.OccurrenceId]}]}};
         await Routings(h).CommandAsync(route);var routing=await Routings(h).ReadAsync(route.RoutingId);
-        var eb=BomCreate(parent);eb=eb with{Body=eb.Body with{SiteRef=site,Occurrences=[eb.Body.Occurrences[0] with{ItemRef=new(inputProduct.Reference.Owner,inputProduct.Reference.Id,inputProduct.Reference.Version,inputProduct.Reference.Digest),UnitRef=unit.Reference}]}};
-        var row=eb.Body.Occurrences[0];
-        if (singleOperation) eb = eb with { Body = eb.Body with { Occurrences = [] } };
+        var eb = BomCreate(parent);
+        var row = eb.Body.Occurrences[0];
+        if (inputProduct != null)
+            row = row with { ItemRef = new(inputProduct.Owner, inputProduct.Id, inputProduct.Version, inputProduct.Digest), UnitRef = unit.Reference };
+        eb = eb with { Body = eb.Body with { SiteRef = site, Occurrences = singleOperation ? [] : [row] } };
         await Boms(h).CommandAsync(eb);var ebom=await Boms(h).ReadAsync(eb.BomId);
         var mb=BomCreate(parent);mb=mb with{Body=mb.Body with{Kind="MBOM",SiteRef=site,RoutingRef=routing.Reference,Occurrences=singleOperation ? [] : [row,row with{OccurrenceId=Guid.NewGuid(),Path="right",SemanticOrder=20}]}};
         await Boms(h).CommandAsync(mb);var mbom=await Boms(h).ReadAsync(mb.BomId);var ids=mbom.Body.Occurrences.Select(x=>x.OccurrenceId).ToArray();
@@ -78,18 +92,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new("Exact manufacturing",parent.Reference,product.Reference,parent.Draft.Configuration!.Reference,ebom.Reference,mbom.Reference,routing.Reference,site,
                 singleOperation ? [] : [new(Guid.NewGuid(),"MAP",ebom.Body.Occurrences.Select(x=>x.OccurrenceId).ToArray(),ids,routing.Body.Operations.Select(x=>x.OccurrenceId).ToArray(),"Split exact input positions","Exact rational quantity basis")],outputs),"Author native complete relationship");
         await Manufacturing(h).CommandAsync(manufacturing);var native=await Manufacturing(h).ReadAsync(manufacturing.ManufacturingId);
-        var body=new EngineeringOutputRelationsBodyV1("Complete outputs",native.Reference,ids.Select(x=>new OutputInputProofV1(x,inputSpec.Version.Reference)).ToArray(),
+        var body=new EngineeringOutputRelationsBodyV1("Complete outputs",native.Reference,ids.Select(x=>new OutputInputProofV1(x,inputSpec!)).ToArray(),
             outputs.Select(x=>new OutputOccurrenceProofV1(x.OutputOccurrenceId,mainSpec.Version.Reference,f.Document.Reference,singleOperation ? f.Document.Reference : null)).ToArray());
         return new(f,new(Guid.NewGuid(),Guid.NewGuid(),"CREATE",null,"Bind real specifications and evidence",body),native,policy);
     }
     private static EngineeringOutputRelationsCommandV1 OutputCommand(OutputRelationsViewV1 view,string action)=>new(Guid.NewGuid(),view.Version.Reference.Id,action,view.Etag,"Confirm exact complete relations and quantity basis");
-    private static async Task<OutputRelationsViewV1> OutputQualified(Harness h,OutputFixture f)
+    private static async Task<OutputRelationsViewV1> OutputReadyForQualification(Harness h,OutputFixture f)
     {
         var owner=Outputs(h,f.Quality.Files);await owner.CommandAsync(f.Create);var view=await owner.ReadAsync(f.Create.RelationId);
         await owner.CommandAsync(OutputCommand(view,"POLICY") with{Policy=new(74,DateTimeOffset.UtcNow.AddHours(-1),DateTimeOffset.UtcNow.AddDays(1),"Independent engineering professional")});
         view=await owner.ReadAsync(f.Create.RelationId);Assert.Equal(new[]{"OUTPUT_RELATIONS_QUALIFICATION_REQUIRED"},view.Missing);
+        return view;
+    }
+    private static async Task<OutputRelationsViewV1> OutputQualified(Harness h,OutputFixture f)
+    {
+        await OutputReadyForQualification(h, f);
         var reviewer=Outputs(DecisionActor(h,f.Quality.First),f.Quality.Files);await reviewer.CommandAsync(OutputCommand(await reviewer.ReadAsync(f.Create.RelationId),"QUALIFY"));
-        return await owner.ReadAsync(f.Create.RelationId);
+        return await Outputs(h, f.Quality.Files).ReadAsync(f.Create.RelationId);
     }
     [CurrentPermissionPostgresFact]
     public async Task OutputRelations_complete_native_graph_repeated_product_exact_wire_and_professional_currentness()

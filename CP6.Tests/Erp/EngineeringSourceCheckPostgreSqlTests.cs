@@ -22,9 +22,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static EngineeringSourceCheckService Checks(Harness h, ContentStore files) => new(h.Db, CheckAuthority(h), Documents(h, files), Specifications(h, files));
     private sealed record CheckFixture(ContentStore Files, EngineeringSourceCheckCommandV1 Command, ConfigurationRuleSnapshotV1 Policy,
         Func<Task<EngineeringSourceCheckCommandV1>>? ConfirmAfterGrants = null);
-    private async Task<CheckFixture> CheckSetup(Harness h)
+    private async Task<CheckFixture> CheckSetup(Harness h, bool sourceOnly = false)
     {
-        var q = await QualitySetup(h); var quality = await QualityApprove(h, q); await GrantConfiguration(h);
+        var q = await QualitySetup(h, sourceOnly); var quality = await QualityApprove(h, q); await GrantConfiguration(h);
         var product = await Engineering(h).ReadAsync(q.Document.Body.ProductRef.Id, null);
         var rules = ConfigurationRules(h); var create = await NewConfiguration(rules, product.Reference);
         create = create with { Body = create.Body! with

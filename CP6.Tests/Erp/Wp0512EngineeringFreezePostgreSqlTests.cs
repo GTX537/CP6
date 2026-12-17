@@ -17,17 +17,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(CheckFixture Source, EngineeringRevisionSnapshotV1 Revision)> InternalFreezeSource(Harness h, bool toolFreeSingleOperation, bool singleOutput = false)
     {
-        var (_, revision, route, _, _, input, files) = await PrepareToolOperationCheck(h, toolFreeSingleOperation, singleOutput);
-
-        var policy = await ConfigurationRules(h).ReadAsync(input.Policy.Id, null);
-        var source = new CheckFixture(files, input, policy, async () =>
+        await using var session = await ReviewSession.OpenAsync(h);
+        var (_, revision, route, _, _, input, outputFixture) = await PrepareToolOperationCheck(
+            h, toolFreeSingleOperation, singleOutput, deferQualification: true);
+        var quality = outputFixture.Quality;
+        var source = new CheckFixture(quality.Files, input, outputFixture.Policy, async () =>
         {
-            // 新增评审角色使先前的专业确认失效。由原专业人按当前授权重核同一关系版本。
-            var relations = Outputs(h, files);
-            var prior = await relations.ReadAsync(input.OutputRelations!.Id);
-            var qualifier = Outputs(DecisionActor(h, prior.Qualification!.Body.ActorId), files);
-            await relations.CommandAsync(OutputCommand(prior, "WITHDRAW"));
-            await qualifier.CommandAsync(OutputCommand(await qualifier.ReadAsync(prior.Version.Reference.Id), "QUALIFY"));
+            // 角色全部登记后才由原专业人确认，避免先签署一份注定失效的确认再撤回。
+            var qualifier = Outputs(DecisionActor(h, quality.First), quality.Files);
+            var current = await qualifier.ReadAsync(input.OutputRelations!.Id);
+            Assert.Equal(input.OutputRelations, current.Version.Reference);
+            await qualifier.CommandAsync(OutputCommand(current, "QUALIFY"));
             if (toolFreeSingleOperation) return input;
             var physical = await ToolInstances(h).ReadAsync(await SeedToolInstance(h));
             var link = await ConfirmOperationScope(h, physical, Assert.Single(route.Body.Operations[0].Tools),

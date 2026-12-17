@@ -11,7 +11,8 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private async Task<(EngineeringRevisionOwnerV1, EngineeringRevisionSnapshotV1, EngineeringRoutingSnapshotV1,
-        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, ContentStore)> PrepareToolOperationCheck(Harness h, bool toolFreeSingleOperation = false, bool singleOutput = false)
+        EngineeringSourceCheckService, OperationsOwnerV1, EngineeringSourceCheckCommandV1, OutputFixture)> PrepareToolOperationCheck(
+            Harness h, bool toolFreeSingleOperation = false, bool singleOutput = false, bool deferQualification = false)
     {
         var f = await OutputSetup(h, async (parent, step) =>
         {
@@ -48,7 +49,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return step with { Tools = [spec.Specification!.Reference], Resources = [input.Body.Source], ResourceCapabilities = [catalogue.Reference] };
         }, singleOperation: toolFreeSingleOperation, singleOutput: singleOutput);
         var relationOwner = Outputs(h, f.Quality.Files);
-        var relation = await OutputQualified(h, f);
+        var relation = deferQualification ? await OutputReadyForQualification(h, f) : await OutputQualified(h, f);
         var revisionOwner = new EngineeringRevisionOwnerV1(h.Db, OutputAuthority(h), Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files));
         var revision = await revisionOwner.ReadAsync(f.Manufacturing.Body.RevisionOrigin.Id, null);
         var sources = new[] { ("EBOM", f.Manufacturing.Body.EbomRef), ("MBOM", f.Manufacturing.Body.MbomRef), ("ROUTING", f.Manufacturing.Body.RoutingRef) };
@@ -62,7 +63,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             f.Policy.Reference, "合成完整自制技术包", relation.Version.Reference, operations);
         var authority = OutputAuthority(h, toolInstances: true);
         var checks = new EngineeringSourceCheckService(h.Db, authority, Documents(h, f.Quality.Files), Specifications(h, f.Quality.Files), relationOwner);
-        return (revisionOwner, revision, route, checks, authority, command, f.Quality.Files);
+        return (revisionOwner, revision, route, checks, authority, command, f);
     }
 
     private static string ScopeJson<T>(T scope) => System.Text.Json.JsonSerializer.Serialize(scope, EngineeringProductStoreV1.Json);

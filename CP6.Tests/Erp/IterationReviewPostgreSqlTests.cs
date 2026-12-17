@@ -20,14 +20,36 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var checks=new EngineeringSourceCheckService(h.Db,authority,Documents(h,files),Specifications(h,files),Outputs(h,files));
         return new(h.Db,authority,ScopeFence(h),iterations,new(h.Db,authority,iterations,checks,ScopeFence(h)));
     }
+    // 同一用例只复用打开的物理连接与参数化执行计划。每次授权和来源复核都重新执行，
+    // 事务仍由原 Owner 管理。嵌套调用或调用方已经打开的连接由外层负责关闭。
+    private sealed class ReviewSession(Harness h) : IAsyncDisposable
+    {
+        internal static async Task<ReviewSession?> OpenAsync(Harness h)
+        {
+            var db = h.Db.Database;
+            var connection = db.GetDbConnection();
+            if (connection.State != System.Data.ConnectionState.Closed) return null;
+            connection.ConnectionString = new NpgsqlConnectionStringBuilder(db.GetConnectionString())
+            {
+                MaxAutoPrepare = 512,
+                AutoPrepareMinUsages = 2
+            }.ConnectionString;
+            await db.OpenConnectionAsync();
+            return new(h);
+        }
+
+        public async ValueTask DisposeAsync() => await h.Db.Database.CloseConnectionAsync();
+    }
+
     private sealed record IterationReviewFixture(ContentStore Files,IterationFixture Iteration,EngineeringCheckViewV1 Check,
         IterationCandidateService Candidates,IterationCandidateCommandV1 Candidate,IterationReviewContextV1 Context,Guid Principal);
     private async Task<IterationReviewFixture> IterationReviewSetup(Harness h,int count=2,Func<IterationFixture,Task>? beforeCheck=null,string rejectDisposition="RETURN",Guid? additionalProjectMember=null,bool configurePolicy=true, CheckFixture? source=null)
     {
-        var f=source ?? await CheckSetup(h);var checkAuthority=CandidateAuthority(h);
+        await using var session = await ReviewSession.OpenAsync(h);
+        // 评审只引用受控原件。需要派生预览的文档用例仍由原夹具准备。
+        var f=source ?? await CheckSetup(h, sourceOnly: true);var checkAuthority=CandidateAuthority(h);
         var checks=new EngineeringSourceCheckService(h.Db,checkAuthority,Documents(h,f.Files),Specifications(h,f.Files),Outputs(h,f.Files));
-        var revision=await new EngineeringRevisionOwnerV1(h.Db,checkAuthority,Documents(h,f.Files),Specifications(h,f.Files)).ReadAsync(f.Command.Revision.Id,null);
-        var iteration=await IterationSetup(h,f.Files,revision.Draft.ProductRef,reuseBinding:true,additionalProjectMember:additionalProjectMember);
+        var iteration=await IterationSetup(h,f.Files,f.Policy.Body.ProductRef,reuseBinding:true,additionalProjectMember:additionalProjectMember);
         foreach(var action in new[]{"candidate-write","review-policy","review-submit","review-decide"})await EngineeringAction(h,"plm-engineering-iteration",action);
         if(beforeCheck!=null)await beforeCheck(iteration);
         // Check only after all native inputs and permission registrations are established.
@@ -56,7 +78,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             VALUES({h.Tenant},{ScopeEnvironment},'PLM_ITER_REVIEW','PLM_ITER_REVIEW','Main.Plm.EngineeringIteration.v1',{Guid.NewGuid()},
               'ITER-OA-SNAPSHOT/1','[]',true,{principal},'CP6.Services','/internal/plm/iteration-review-results/v1','DEMO')
             """);
-        return new(f.Files,iteration,check,candidates,c,await o.ContextAsync(work.Reference.Id),principal);
+        if (configurePolicy) context = await o.ContextAsync(work.Reference.Id);
+        return new(f.Files,iteration,check,candidates,c,context,principal);
     }
     private static IterationReviewSubmitV1 IterationSubmit(IterationReviewFixture f)=>new(Guid.NewGuid(),f.Context.Iteration.Reference,f.Context.Iteration.Etag,
         f.Context.Iteration.Body.Iteration!.InputVersion,f.Context.Candidates.Select(x=>x.Reference).ToArray(),f.Context.Policies.Last().Reference,
