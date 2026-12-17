@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-04 WO下达与当前执行准入](../development/evidence/WP08-04/DELIVERY.md)（拆卡，余项 WP08-04b），核对时间 `2026-12-14T03:16:34.432+00:00`。
+- [WP09-04 IQC独立决定、GR/Stock双交接与当前屏障](../development/evidence/WP09-04/DELIVERY.md)（DONE），核对时间 `2026-12-17T01:38:25.677735+00:00`。
 
 ### 已关闭目标
 

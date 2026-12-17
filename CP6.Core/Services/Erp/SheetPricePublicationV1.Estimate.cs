@@ -62,7 +62,8 @@ public sealed partial class SheetPricePublicationV1
 
     private static bool HideOwnerFailure(OrderPriceCorrectionException error, bool fullDraft) =>
         Hidden(error) && !(fullDraft && error.Status == 412 &&
-            error.Message is "EST_DRAFT_STALE" or "EST_CONTEXT_STALE" or "EST_SOURCE_STALE");
+            error.Message is "EST_DRAFT_STALE" or "EST_CONTEXT_STALE" or "EST_SOURCE_STALE" or
+                "EST_CONTROL_STALE" or "RUN_NOT_CURRENT" or "CONTEXT_STALE" or "PRODUCT_REFERENCE_STALE");
 
     private sealed record EstimateCandidate(SheetPriceVersionV1 Price,
         EstimateSheetPriceStoreV2.PolicyRow Policy, SheetPriceControlV1 Control, EstimatePriceRateV2 Rate);
