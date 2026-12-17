@@ -150,6 +150,7 @@ public sealed partial class GoodsReceiptProviderV1
             var successor = ValidateVoid(receipt, view.Scope, evidence.Scope, domainMaxima);
             var revision = evidence.BaseScope + 1;
             var saved = new StoredVoid(CanonicalReference(input.Correction), successor);
+            await IqcSourceBarrierV1.ReopenAsync(db, actor, receipt, view.Scope, successor, saved.Correction, revision, token);
             await store.AddFact(receiptId, "VOID", revision, saved, token);
             return Result(key, "VOID", receiptId, View(receipt, [.. facts, new("VOID", revision, Serialize(saved))]));
         }, ct);

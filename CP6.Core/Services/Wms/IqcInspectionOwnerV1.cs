@@ -112,7 +112,10 @@ public sealed partial class IqcInspectionOwnerV1
     {
         var original = await DisclosedTask(reader, gate, task, token);
         var state = await Store.Read(original, token);
-        return await View(reader, original, state, token);
+        var view = await View(reader, original, state, token);
+        if (state.Submission == null) return view;
+        var decisions = await ReadDispositionHistory(reader, original, token);
+        return decisions.Current == null ? view : view with { ExecutionState = "DISPOSITION_RECORDED" };
     }, ct);
 
     public Task<IqcTaskReceiptV1> QueryAsync(Guid key, CancellationToken ct) =>
@@ -121,7 +124,8 @@ public sealed partial class IqcInspectionOwnerV1
     private async Task<IqcTaskReceiptV1> Original(Guid key, OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
         byte[]? input, CancellationToken ct)
     {
-        var saved = await Journal.Read(JournalOwner(reader.ActorId), key, ct) ?? throw Hidden();
+        RequireTaskScope(gate);
+        var saved = await Journal.ReadCommitted(JournalOwner(reader.ActorId), key, ct) ?? throw Hidden();
         if (saved.Actor != reader.ActorId || saved.Contract != Protocol || saved.State != "COMMITTED" ||
             saved.Objects is not [var taskId] || saved.Input == null || saved.Digest != MainOwnerOperationJournalV1.Digest(saved.Input))
             throw Hidden();
@@ -135,6 +139,13 @@ public sealed partial class IqcInspectionOwnerV1
         if (state.Revision != receipt.Revision || state.Snapshot().Digest != receipt.ObservationSnapshotRef) throw Hidden();
         if (receipt.Action == "SUBMIT" && (receipt.Submission == null || state.Submission == null ||
             IqcEvidenceV1.Digest(receipt.Submission) != IqcEvidenceV1.Digest(state.Submission))) throw Hidden();
+        if (receipt.Disposition is { } detail)
+        {
+            var history = await ReadDispositionHistory(reader, task, ct, detail.Revision);
+            if (history.Latest is not { } item || item.Actor != reader.ActorId ||
+                (item.State == "WITHDRAWN" ? "DECIDED" : item.State) != receipt.State ||
+                Detail(item) != detail) throw Hidden();
+        }
         if (input != null && !MainOwnerOperationJournalV1.Matches(saved, input)) throw Invalid("IQC_COMMAND_CONFLICT", 409);
         return receipt;
     }
@@ -170,11 +181,8 @@ public sealed partial class IqcInspectionOwnerV1
         return task;
     }
 
-    private async Task<IqcTaskViewV1> View(OperationsAccessV1 reader, IqcFrozenTaskV1 task, IqcObservationStateV1 state,
-        CancellationToken ct)
-    {
-        var snapshot = state.Snapshot();
-        var evidence = task.Context.PopulationEvidence.Append(task.Program.Reference)
+    internal static EngineeringSourceRefV1[] TaskEvidence(IqcFrozenTaskV1 task, IqcObservationStateV1 state,
+        IqcObservationSnapshotV1 snapshot) => task.Context.PopulationEvidence.Append(task.Program.Reference)
             .Concat(task.Program.Requirements.SelectMany(r => new[] { r.Method, r.Standard, r.Retest?.Reference, r.PointTemplate }
                 .OfType<EngineeringSourceRefV1>().Concat((r.ApprovedPoints ?? []).Select(p => p.Evidence))))
             .Concat(snapshot.SlotEntries.SelectMany(s => s.Sample == null ? [] : new[] { s.Sample.Scan, s.Sample.Location }))
@@ -184,6 +192,12 @@ public sealed partial class IqcInspectionOwnerV1
             .Concat(snapshot.Rulings.SelectMany(r => new[] { r.Approval, r.InvalidityProof }.OfType<EngineeringSourceRefV1>()))
             .Concat(state.Transitions.SelectMany(t => t.Authorities))
             .Distinct().ToArray();
+
+    private async Task<IqcTaskViewV1> View(OperationsAccessV1 reader, IqcFrozenTaskV1 task, IqcObservationStateV1 state,
+        CancellationToken ct)
+    {
+        var snapshot = state.Snapshot();
+        var evidence = TaskEvidence(task, state, snapshot);
         if (professional == null || !await professional.CanReadAsync(db, reader.ActorId, task.Environment, evidence, ct))
             throw Hidden();
         return new(task.Id, task.Receipt, task.Part, task.Source, task.Site, task.Quantity, task.Unit,
@@ -247,8 +261,8 @@ public sealed partial class IqcInspectionOwnerV1
 
     private Task<QualityPolicyOwnerV1.EnlistedPurchaseAdmission> Enlist(OperationsAccessV1 reader,
         IqcPurchaseSourceV1.Held held, bool register, Func<QualityPolicyResolutionV1, CancellationToken, Task> hold,
-        CancellationToken ct) => quality.EnlistPurchaseAdmissionAsync(db, reader, held.Admission,
-            held.Basis.Population.Source, held.Basis.Population.Control, held.Leaf.Part.Source, held.Leaf.Part.Id, null, register, ct, hold);
+        CancellationToken ct, bool familyWriter = false) => quality.EnlistPurchaseAdmissionAsync(db, reader, held.Admission,
+            held.Basis.Population.Source, held.Basis.Population.Control, held.Leaf.Part.Source, held.Leaf.Part.Id, null, register, ct, hold, familyWriter);
 
     private async Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, IqcPurchaseSourceV1.Held held,
         QualityPolicyResolutionV1 policy, CancellationToken ct)
@@ -287,10 +301,10 @@ public sealed partial class IqcInspectionOwnerV1
     }
 
     private async Task<IqcTaskReceiptV1> Save(Guid key, string action, OperationsAccessV1 reader, byte[] bytes,
-        IqcFrozenTaskV1 task, IqcObservationStateV1 state, string result, CancellationToken ct)
+        IqcFrozenTaskV1 task, IqcObservationStateV1 state, string result, CancellationToken ct, IqcDispositionReceiptV1? detail = null)
     {
         var receipt = new IqcTaskReceiptV1(key, action, result, task.Receipt, task.Part, task.Id, state.Revision,
-            state.Snapshot().Digest, action == "SUBMIT" ? state.Submission : null);
+            state.Snapshot().Digest, action == "SUBMIT" ? state.Submission : null, detail);
         await Journal.Store(JournalOwner(reader.ActorId), Protocol, key, reader.ActorId, bytes, receipt, [task.Id],
             new { action, task = task.Id, family = task.Context.FamilyId, receipt.Revision, receipt.ObservationSnapshotRef }, ct);
         return receipt;
@@ -303,7 +317,7 @@ public sealed partial class IqcInspectionOwnerV1
             throw Invalid("IQC_OWNER_CONTEXT_UNAVAILABLE", 503);
     }
 
-    private static void RequireTaskScope(OperationsOwnerV1.Authority gate, IqcFrozenTaskV1? task = null, Guid? assignee = null)
+    internal static void RequireTaskScope(OperationsOwnerV1.Authority gate, IqcFrozenTaskV1? task = null, Guid? assignee = null)
     {
         if (gate.Scope is not (1 or 5) ||
             gate.Scope == 1 && task != null && gate.Actor.UserId != task.Actor && gate.Actor.UserId != assignee)
