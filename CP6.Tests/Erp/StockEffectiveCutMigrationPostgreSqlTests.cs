@@ -132,11 +132,6 @@ public sealed class StockEffectiveCutMigrationPostgreSqlTests(TenantManagementPo
     [CurrentPermissionPostgresFact]
     public async Task StockEffectiveCut_RW1_inbound_uuid_requires_unique_values_preserving_the_original_leg_key()
     {
-        var database = await server.CreateIsolatedDatabaseAsync("20261213140000_OaConnectorFailureRecoveryV1");
-        var tenant = Guid.NewGuid();
-        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
-        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
-        var plan = Guid.NewGuid();
         const string first = "abcdef01-2345-4678-9123-abcdef012345";
         const string second = "abcdef02-2345-4678-9123-abcdef012345";
         const string ambiguousLeg = "abcdef03-2345-4678-9123-abcdef012345";
@@ -145,6 +140,66 @@ public sealed class StockEffectiveCutMigrationPostgreSqlTests(TenantManagementPo
         var keys = new[] { first.ToUpperInvariant(), Guid.Parse(second).ToString("N"),
             ambiguousLeg, ambiguousLeg.ToUpperInvariant(), ambiguousInput, invalid };
         var inputs = new[] { first, second, ambiguousLeg, ambiguousInput, ambiguousInput.ToUpperInvariant(), invalid };
+        await AssertInboundUpgrade(inputs, keys, [keys[0], keys[1]]);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task VR2_Guid_P_accepted_by_inbound_binding_must_survive_EF_upgrade()
+    {
+        const string input = "7eaab72b-2eda-4e49-9e33-a79294cc735f";
+        var leg = Guid.Parse(input).ToString("P").ToUpperInvariant();
+        Assert.True(Guid.TryParse(leg, out var parsed) && parsed == Guid.Parse(input));
+        await AssertInboundUpgrade([input], [leg], [leg]);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task VR2_D_and_P_do_not_prove_a_unique_legacy_line()
+    {
+        var duplicateLeg = Guid.NewGuid();
+        var duplicateInput = Guid.NewGuid();
+        await AssertInboundUpgrade(
+            [duplicateLeg.ToString(), duplicateInput.ToString(), duplicateInput.ToString("P")],
+            [duplicateLeg.ToString(), duplicateLeg.ToString("P"), duplicateInput.ToString()], []);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task VR2_invalid_DotNet_key_is_not_proof()
+    {
+        const string invalid = "abcd-ef01-2345-4678-9123-abcd-ef01-2345";
+        Assert.False(Guid.TryParse(invalid, out _));
+        await AssertInboundUpgrade(
+            ["abcdef01-2345-4678-9123-abcdef012345", "abcd-ef02-2345-4678-9123-abcd-ef01-2345"],
+            [invalid, "abcdef02-2345-4678-9123-abcdef012345"], []);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task VR2_inbound_binding_respects_spelling_whitespace_and_manifest_limits()
+    {
+        var padded = "\u00a0 " + Guid.NewGuid().ToString("B") + "\u3000";
+        var paddedInput = "\u2007" + Guid.NewGuid().ToString("P") + "\u202f";
+        var canonicalLeg = Guid.Parse(paddedInput).ToString("N");
+        const string prefixed = "(+bcdef02-0x45-4678-9123-abcdef012345)";
+        const string compact = "{0x1,0x2,0x3,{0x4,0x5,0x6,0x7,0x8,0x9,0xa,0xb}}";
+        var mismatched = Guid.NewGuid();
+        var wrappedN = Guid.NewGuid();
+        var control = Guid.NewGuid();
+        var tooLong = Guid.NewGuid();
+        var empty = Guid.Empty.ToString();
+        await AssertInboundUpgrade(
+            [Guid.Parse(padded).ToString(), paddedInput, Guid.Parse(prefixed).ToString(), Guid.Parse(compact).ToString(),
+                mismatched.ToString(), wrappedN.ToString(), control.ToString(), tooLong.ToString(), empty],
+            [padded, canonicalLeg, prefixed, compact, $"({mismatched}}}", $"{{{wrappedN:N}}}", $"\t{control}",
+                new string(' ', 29) + tooLong, empty],
+            [padded, canonicalLeg, prefixed, compact]);
+    }
+
+    private async Task AssertInboundUpgrade(string[] inputs, string[] keys, string[] expected)
+    {
+        var database = await server.CreateIsolatedDatabaseAsync("20261213140000_OaConnectorFailureRecoveryV1");
+        var tenant = Guid.NewGuid();
+        await using var db = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = tenant });
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        var plan = Guid.NewGuid();
         var at = DateTimeOffset.UnixEpoch.AddTicks(1);
         var body = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -169,8 +224,8 @@ public sealed class StockEffectiveCutMigrationPostgreSqlTests(TenantManagementPo
             WHERE tenant_id={tenant} AND terminal_id={plan} AND effective_utc_ticks={at.UtcTicks}
             """).ToArrayAsync();
         Assert.Equal(original, await Fingerprint(connection, tenant));
-        Assert.Equal(keys.Take(2).Order(StringComparer.Ordinal), rows.Order(StringComparer.Ordinal));
-        Assert.Equal(2, await db.Database.SqlQuery<int>($"""
+        Assert.Equal(expected.Order(StringComparer.Ordinal), rows.Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Length, await db.Database.SqlQuery<int>($"""
             SELECT count(*)::integer AS "Value" FROM cp6_stock_posting_v1.line_effects WHERE tenant_id={tenant}
             """).SingleAsync());
     }

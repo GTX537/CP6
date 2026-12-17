@@ -57,6 +57,39 @@ public sealed class StockLineEffectsV1 : Migration
           RETURN CASE WHEN n BETWEEN 1 AND 3155378975999999999 THEN n END;
         EXCEPTION WHEN data_exception THEN RETURN NULL;
         END $ticks$;
+        CREATE FUNCTION pg_temp.stock_inbound_guid(raw_key text) RETURNS uuid LANGUAGE plpgsql IMMUTABLE STRICT AS $guid$
+        DECLARE
+          spaces constant text := U&'\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000';
+          spelling text COLLATE "C";
+          parts text[];
+          digits text COLLATE "C";
+          part_width integer;
+        BEGIN
+          IF length(raw_key) NOT BETWEEN 32 AND 64 THEN RETURN NULL; END IF;
+          spelling := btrim(raw_key,spaces);
+          IF length(spelling)=38 AND (left(spelling,1)||right(spelling,1)) IN ('()','{}') THEN
+            spelling := substr(spelling,2,36);
+          END IF;
+          IF length(spelling)=36 AND spelling ~ '[+xX]' THEN
+            spelling := regexp_replace(spelling,'(^|-)([+]?)0[xX]','\1\200','g');
+            spelling := regexp_replace(spelling,'(^|-)[+]','\10','g');
+          ELSIF spelling LIKE '{%,%}' THEN
+            spelling := translate(spelling,spaces,'');
+            IF spelling !~ '^[{](0[xX][^,{}]+,){3}[{](0[xX][^,{}]+,){7}0[xX][^,{}]+[}][}]$' THEN RETURN NULL; END IF;
+            parts := string_to_array(translate(spelling,'{}',''),',');
+            spelling := '';
+            FOR part_index IN 1..11 LOOP
+              digits := ltrim(regexp_replace(parts[part_index],'^0[xX][+]?(0[xX])?',''),'0');
+              IF digits !~ '^[0-9A-Fa-f]{0,8}$' OR (part_index>3 AND length(digits)>2) THEN RETURN NULL; END IF;
+              part_width := CASE WHEN part_index=1 THEN 8 WHEN part_index<=3 THEN 4 ELSE 2 END;
+              spelling := spelling || lpad(right(digits,part_width),part_width,'0');
+            END LOOP;
+          END IF;
+          IF spelling ~ '^([0-9A-Fa-f]{32}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$' THEN
+            RETURN nullif(spelling::uuid,'00000000-0000-0000-0000-000000000000'::uuid);
+          END IF;
+          RETURN NULL;
+        END $guid$;
 
         WITH documents AS MATERIALIZED (
           SELECT r.tenant_id,r.owner AS terminal_owner,r.terminal_id,pg_temp.stock_body(r.original_intent) AS doc
@@ -67,15 +100,15 @@ public sealed class StockLineEffectsV1 : Migration
           WHERE w.state='APPLIED'
         ), inbound_inputs AS (
           SELECT p.tenant_id,p.plan_id,
-            CASE WHEN pg_input_is_valid(i->>'lineId','uuid') THEN (i->>'lineId')::uuid END AS line_id,
+            pg_temp.stock_inbound_guid(i->>'lineId') AS line_id,
             pg_temp.stock_ticks(i->>'occurredAt') AS ticks
           FROM cp6_stock_return_v1.plans p CROSS JOIN LATERAL (SELECT pg_temp.stock_body(p.body) AS doc) d
           CROSS JOIN LATERAL jsonb_path_query(d.doc,'strict $.lines[*].line.input','{}',true) i
           WHERE d.doc->>'sourceContract'='STK-QUANTITY-SOURCE/1'
-            AND CASE WHEN pg_input_is_valid(d.doc->>'id','uuid') THEN (d.doc->>'id')::uuid END=p.plan_id
+            AND pg_temp.stock_inbound_guid(d.doc->>'id')=p.plan_id
         ), inbound_legs AS (
           SELECT tenant_id,terminal_id AS plan_id,line_key,
-            CASE WHEN pg_input_is_valid(line_key,'uuid') THEN line_key::uuid END AS line_id
+            pg_temp.stock_inbound_guid(line_key) AS line_id
           FROM cp6_stock_posting_v1.legs WHERE terminal_owner='WMS-IN-01' AND ordinal=0
         ), evidence AS (
           SELECT d.tenant_id,d.terminal_owner,d.terminal_id,part->>'clientLineKey' AS line_key,
@@ -91,7 +124,6 @@ public sealed class StockLineEffectsV1 : Migration
           -- 唯一命中时保留原腿文本，不能改变外键和账腿身份。
           SELECT tenant_id,'WMS-IN-01',plan_id,min(line_key),min(ticks)
           FROM inbound_inputs JOIN inbound_legs USING(tenant_id,plan_id,line_id)
-          WHERE line_id<>'00000000-0000-0000-0000-000000000000'::uuid
           GROUP BY tenant_id,plan_id,line_id HAVING count(*)=1
         )
         INSERT INTO cp6_stock_posting_v1.line_effects(tenant_id,terminal_owner,terminal_id,line_key,effective_utc_ticks)
@@ -158,6 +190,7 @@ public sealed class StockLineEffectsV1 : Migration
               )
             FROM sides
           );
+        DROP FUNCTION pg_temp.stock_inbound_guid(text);
         DROP FUNCTION pg_temp.stock_ticks(text);
         DROP FUNCTION pg_temp.stock_body(bytea);
         CREATE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON cp6_stock_posting_v1.line_effects
