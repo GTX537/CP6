@@ -7,8 +7,30 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Wms;
 
-internal sealed class IqcQualityResultReaderV1(CP6Context db, OperationsOwnerV1 owner) : IQualityConsumerResultSourceV1
+internal sealed class IqcQualityResultReaderV1(CP6Context db, OperationsOwnerV1 owner,
+    IEnumerable<IIqcProfessionalSourceV1>? professionals = null) : IQualityConsumerResultSourceV1
 {
+    internal async Task<bool> ReadDecision(OperationsAccessV1 access, Guid environment,
+        CP6.Core.Services.Plm.EngineeringSourceRefV1 reference, CancellationToken ct)
+    {
+        if (!access.OwnsContext(db) || reference.Owner != IqcQualityNoticeV1.Owner ||
+            professionals?.SingleOrDefault() is not { } professional) return false;
+        var reader = await access.SourceAsync(OperationsOwnerV1.InboundQc, ct);
+        var authority = await owner.AuthorityAsync(OperationsOwnerV1.InboundQc, "query", ct);
+        if (authority.Actor.UserId != reader.ActorId) return false;
+        IqcInspectionOwnerV1.RequireTaskScope(authority);
+        var store = new IqcDispositionStoreV1(db, environment);
+        if (await store.DecisionTask(reference.Id, ct) is not { } id) return false;
+        var tasks = new IqcInspectionStoreV1(db, environment);
+        if (await tasks.TaskAsync(id, ct) is not { } row) return false;
+        var task = IqcInspectionStoreV1.Decode<IqcFrozenTaskV1>(row);
+        var state = await tasks.Read(task, ct);
+        IqcInspectionOwnerV1.RequireTaskScope(authority, task, state.Assignee);
+        var history = await store.Read(id, ct);
+        return history.Contains(reference) && await professional.CanReadAsync(db, reader.ActorId, environment,
+            history.Authorities.Concat(IqcInspectionOwnerV1.TaskEvidence(task, state, state.Snapshot())).Distinct().ToArray(), ct);
+    }
+
     public string Consumer => IqcInspectionOwnerV1.Protocol;
     public string EffectContract => "QA-IQC-01/R5";
 

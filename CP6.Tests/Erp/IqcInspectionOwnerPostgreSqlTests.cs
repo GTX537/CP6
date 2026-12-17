@@ -336,7 +336,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var inlet = new InboundService(h.Db, sequence, stock, owner: authority, receiptSources: new([gr])).ReceiptProtocol;
             simulation.AdditionalReader = reviewer.User;
             return new(h.Db, authority, ScopeFence(reviewer), gr, inlet,
-                IqcPolicyOwner(reviewer, professional, gr, family), simulation);
+                IqcPolicyOwner(reviewer, professional, gr, family, new IqcQualityResultReaderV1(h.Db, authority, [simulation])), simulation);
         }
 
         private sealed class IqcLostCommitReply : DbTransactionInterceptor
@@ -372,6 +372,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             internal bool ChangeFinalOnce;
             internal bool ChangedReviewAuthority;
+            internal bool ChangedDecisionAuthority;
+            internal bool HideDisposition;
             internal Guid? AdditionalReader;
             private bool pendingFinal;
 
@@ -401,6 +403,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Same(h.Db, db);
                 Assert.Equal(ScopeEnvironment, environment);
                 Assert.Equal(source, request.Program);
+                if (request.Action is "REVIEW_PACKET" or "DECIDE" or "FINAL_CURRENT")
+                    return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
+                        request.InputDigest, source, h.User, AdditionalReader, !ChangedDecisionAuthority, null, null));
                 if (request.Action is "ASSIGN" or "START")
                     return Task.FromResult<IqcProfessionalCutV1?>(new(h.Tenant, environment, actor, db.Database.CurrentTransaction!,
                         request.InputDigest, source, null, null, request.QualificationSubject == h.User, null, null));
@@ -418,7 +423,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
             public Task<bool> CanReadAsync(CP6Context db, Guid actor, Guid environment, EngineeringSourceRefV1[] references,
                 CancellationToken ct) => Task.FromResult(ReferenceEquals(h.Db, db) && environment == ScopeEnvironment &&
-                    (actor == h.User || actor == AdditionalReader));
+                    !HideDisposition && (actor == h.User || actor == AdditionalReader));
         }
     }
 }
