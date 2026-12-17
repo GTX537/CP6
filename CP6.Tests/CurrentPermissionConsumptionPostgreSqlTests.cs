@@ -192,12 +192,28 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
         return new CP6Context(options.Options, new TenantContext { CurrentTenantId = tenant });
     }
 
-    internal async Task<string> CreateTables(Guid tenant)
+    private string[]? _permissionTableSql;
+
+    internal async Task<string> CreateTables(Guid tenant, bool useTemplate = true)
     {
         var databaseName = "permission_" + Guid.NewGuid().ToString("N");
-        await using var connection = await OpenOwnerAsync();
-        await Sql(connection, $"CREATE DATABASE {databaseName}");
-        await using var db = Context(tenant, databaseName);
+        var copy = useTemplate && PostgresTemplate.Enabled;
+        var commands = copy
+            ? LazyInitializer.EnsureInitialized(ref _permissionTableSql, () => PermissionTableSql(tenant))
+            : PermissionTableSql(tenant);
+        await PostgresTemplate.CreateAsync(this, databaseName, copy ? PostgresTemplate.Name("permission", commands) : null,
+            async target =>
+            {
+                await using var db = Context(tenant, target);
+                foreach (var command in commands)
+                    await db.Database.ExecuteSqlRawAsync(command);
+            });
+        return databaseName;
+    }
+
+    private string[] PermissionTableSql(Guid tenant)
+    {
+        using var db = Context(tenant, Database);
         var model = db.GetService<IDesignTimeModel>().Model;
         Type[] types = [typeof(Sys_User), typeof(Sys_Role), typeof(Sys_UserRole), typeof(Sys_Menu),
             typeof(Sys_RoleMenu), typeof(Sys_RoleAction), typeof(Sys_Dept), typeof(Sys_RoleDataScope), typeof(Sys_RoleFieldPerm),
@@ -205,9 +221,8 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
         var names = types.Select(t => model.FindEntityType(t)!.GetTableName()).ToHashSet();
         var operations = db.GetService<IMigrationsModelDiffer>().GetDifferences(null, model.GetRelationalModel())
             .OfType<CreateTableOperation>().Where(o => names.Contains(o.Name)).Cast<MigrationOperation>().ToArray();
-        foreach (var command in db.GetService<IMigrationsSqlGenerator>().Generate(operations, model))
-            await db.Database.ExecuteSqlRawAsync(command.CommandText);
-        return databaseName;
+        return db.GetService<IMigrationsSqlGenerator>().Generate(operations, model)
+            .Select(command => command.CommandText).ToArray();
     }
 
     internal async Task<CurrentPermissionPostgresFixture> StartRestorePeerAsync()
@@ -222,6 +237,14 @@ public sealed class CurrentPermissionPostgresFixture : IAsyncLifetime
         var peer = new CurrentPermissionPostgresFixture(Path.Combine(_root, "permission-consumption-restore-peer"), port);
         await peer.InitializeAsync();
         return peer;
+    }
+
+    internal async Task<string> DumpForComparisonAsync(string database, bool schemaOnly)
+    {
+        var dump = Path.Combine(_root, $"{database}.{(schemaOnly ? "schema" : "data")}.sql");
+        await RunAsync("pg_dump", ["-w", "-h", "127.0.0.1", "-p", _port.ToString(), "-U", "fixture_owner",
+            schemaOnly ? "--schema-only" : "--data-only", "--restrict-key=CP6Comparison", "-f", dump, "-d", database], authenticate: true);
+        return await File.ReadAllTextAsync(dump);
     }
 
     internal async Task<string> DumpForRestoreAsync(string database)
