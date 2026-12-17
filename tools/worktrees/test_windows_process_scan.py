@@ -33,6 +33,65 @@ class WindowsProcessTests(unittest.TestCase):
                 patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, snapshot)):
             return self.backend.workspace_processes(root)
 
+    def assert_paths(self, command, expected, *, root='D:/Work Trees/dev-2', name='git.exe'):
+        row = process(command, name)
+        managed = self.scan(row, root=root)
+        refs, mentions = inventory.windows_process_scan.matches(root, [row])
+        self.assertEqual((len(managed), len(refs), len(mentions)), (expected, expected, 0))
+        self.assertNotIn('command_line', str(refs))
+
+    def test_quoted_parent(self):
+        self.assert_paths('git -C "D:/Work Trees"/dev-2 status', 1)
+
+    def test_quoted_segment(self):
+        self.assert_paths(r'git -C D:/"Work Trees"\DEV-2 status', 1)
+
+    def test_joined_slashes(self):
+        self.assert_paths('git -C "D:/Work Trees//dev-2" status', 1)
+
+    def test_dot_segment(self):
+        self.assert_paths('git -C "D:/Work Trees/./dev-2" status', 1)
+
+    def test_whole_quoted(self):
+        self.assert_paths('git -C "D:/Work Trees/dev-2" status', 1)
+
+    def test_normalized_siblings(self):
+        for sibling in ('dev-2-old', 'dev-20'):
+            for path in ('"D:/Work Trees"/{}', 'D:/"Work Trees"\\{}', '"D:/Work Trees//{}"',
+                         '"D:/Work Trees/./{}"', '"D:/Work Trees/{}"'):
+                with self.subTest(path=path, sibling=sibling):
+                    self.assert_paths(f'git -C {path.format(sibling)} status', 0)
+
+    def test_quoted_root_with_joined_sibling_suffix(self):
+        for suffix in ('-old', '0'):
+            with self.subTest(suffix=suffix):
+                self.assert_paths(f'git -C "D:/Work Trees/dev-2"{suffix} status', 0)
+
+    def test_separate_and_attached_work_paths(self):
+        for option in ('-C', '--cwd', '-D', '--project', '--prefix'):
+            for separator in (' ', '='):
+                with self.subTest(option=option, separator=separator):
+                    self.assert_paths(f'tool {option}{separator}"D:/Work Trees/./DEV-2/src"', 1, name='tool.exe')
+
+    def test_positional_project_and_separate_arguments(self):
+        self.assert_paths(r'dotnet test D:/"Work Trees"\./dev-2\项目.csproj', 1, name='dotnet.exe')
+        self.assert_paths('git -C "D:/Work Trees" "/dev-2" status', 0)
+        self.assert_paths('git -C "D:/Work Trees/./dev-2-old" "../dev-2"', 0)
+
+    def test_work_argument_beats_literal_mention(self):
+        command = f'bash -lc "echo {ROOT} && git -C D:/临时席位/./dev-2 status"'
+        self.assert_paths(command, 1, root=ROOT, name='bash.exe')
+        self.assertEqual(self.notes.getvalue(), '')
+
+    def test_normalized_script_path_with_unverified_statement(self):
+        command = 'bash -lc "echo D:/临时席位/./dev-2 && other | sh"'
+        self.assert_paths(command, 1, root=ROOT, name='bash.exe')
+
+    def test_windows_escaped_quotes_and_trailing_slashes(self):
+        program = r'"C:\Program Files\Git\git.exe"'
+        self.assert_paths(program + r' -C "D:/Work Trees/./dev-2\\" status', 1)
+        self.assert_paths(program + r' -C "D:/Work Trees/./dev-2\"-old" status', 0)
+
     def test_sibling_suffix_is_not_a_path_boundary(self):
         for suffix in ('-old', 'x', '_2', '.bak', '旧'):
             with self.subTest(suffix=suffix):

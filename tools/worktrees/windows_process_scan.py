@@ -46,27 +46,77 @@ def _key(value):
     return (value or '').replace('\\', '/').casefold()
 
 
-def _literal_output(name, command, path):
-    # 只识别完整的简单脚本。不能把任意引号、包装进程或第一个 echo 当成整行豁免。
+def _path_key(value):
+    return _key(ntpath.normpath(value)).removeprefix('//?/')
+
+
+def _windows_arguments(command):
+    # CommandLineToArgvW 单独处理程序名。其余参数允许引号片段与普通文字相接。
+    program = re.match(r'"([^"]*)"?|[^ \t]*', command)
+    yield program[1] if program[1] is not None else program[0]
+    parts = []
+    quoted = False
+    for match in re.finditer(r'(\\*)("+)|[ \t]+|[^\\" \t]+|\\+', command[program.end():]):
+        word = match[0]
+        if match[2]:
+            # 引号前的反斜杠每对还原为一个，奇数时首个引号为字面量。
+            pairs, escaped = divmod(len(match[1]), 2)
+            parts.append('\\' * pairs + '"' * escaped)
+            # 连续引号计入已有的开引号。每三个产生一个字面引号，余一个时仍在引号内。
+            literals, remainder = divmod(len(match[2]) - escaped + int(quoted), 3)
+            parts.append('"' * literals)
+            quoted = remainder == 1
+        elif not quoted and word[0] in ' \t':
+            if parts:
+                yield ''.join(parts)
+                parts.clear()
+        else:
+            parts.append(word)
+    if parts:
+        yield ''.join(parts)
+
+
+def _has_path_argument(command, root):
+    for argument in _windows_arguments(command):
+        # 独立选项值和位置参数都按完整路径检查，连写选项只取等号右侧。
+        if argument.startswith('-') and '=' in argument:
+            argument = argument.partition('=')[2]
+        if ntpath.isabs(argument):
+            key = _path_key(argument)
+            if key == root or key.startswith(root + '/'):
+                return True
+    return False
+
+
+def _command_use(name, command, root, path):
+    # 明确的路径参数优先。脚本仍保留原文检查，不能将整行按路径折叠。
+    if _has_path_argument(command, root):
+        return '占用'
+    raw = '占用' if path.search(_key(command)) else None
     if name.casefold() not in {'bash.exe', 'sh.exe'}:
-        return False
+        return raw
     wrapper = re.fullmatch(r'("[^"]+"|[^\s"]+)[ \t]+-l?c[ \t]+"([^"\r\n]+)"', command)
     if not wrapper:
-        return False
+        return raw
     shell, script = wrapper.groups()
     if ntpath.basename(shell.strip('"')).casefold() not in {name.casefold(), name[:-4].casefold()} \
             or path.search(_key(shell)):
-        return False
+        return raw
+    # 逐句检查，避免前面的 echo 掩盖后续工作路径。
+    literal = True
+    mentioned = False
     for statement in re.split(r';|&&', script):
         statement = statement.strip(' \t')
-        if not path.search(_key(statement)):
+        if not path.search(_key(statement)) and not _has_path_argument(statement, root):
             if not re.fullmatch(r'[\w./: -]+', statement):
-                return False
+                literal = False
             continue
-        # 限于普通文字，不解释变量、命令替换、通配、重定向和管道。
+        mentioned = True
         if not re.fullmatch(r"(?:echo|printf '%s\\n') +(?:'[\w./: -]+'|[\w./: -]+)", statement):
-            return False
-    return True
+            return '占用'
+    if not mentioned:
+        return raw
+    return '提及' if literal else '占用'
 
 
 _SAFE_WORD = re.compile(
@@ -92,8 +142,9 @@ def _preview(command, root, name):
 
 
 def matches(root, rows, *, lifecycle=False):
-    root = _key(ntpath.normpath(root)).removeprefix('//?/')
-    path = re.compile(re.escape(root) + r'''(?=$|[/\s"',;:=&|<>()])''')
+    root = _path_key(root)
+    # 原文中的双引号若紧接目录名后缀，仍是同一参数，如 ".../dev-2"-old。
+    path = re.compile(re.escape(root) + r'''(?=$|[/\s',;:=&|<>()]|"(?![\w.-]))''')
     excluded = _ancestors(rows) if lifecycle else set()
     blocked, mentions = [], []
     for row in rows:
@@ -104,12 +155,13 @@ def matches(root, rows, *, lifecycle=False):
         item = dict(pid=row['ProcessId'], parent_pid=row['ParentProcessId'], name=row['Name'])
         if executable == root or executable.startswith(root + '/'):
             item['reason'] = '可执行文件位于工作树内'
-        elif not path.search(_key(command)):
-            continue
-        elif _literal_output(row['Name'], command, path):
-            mentions.append(dict(item, reason='仅文本提及工作树路径（输出文字）'))
-            continue
         else:
+            use = _command_use(row['Name'], command, root, path)
+            if use is None:
+                continue
+            if use == '提及':
+                mentions.append(dict(item, reason='仅文本提及工作树路径（输出文字）'))
+                continue
             item['reason'] = '命令行引用工作树路径'
         if lifecycle:
             item['command_line'] = _preview(command, root, row['Name'])
