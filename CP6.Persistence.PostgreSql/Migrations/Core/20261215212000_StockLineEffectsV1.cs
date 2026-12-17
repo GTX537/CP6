@@ -65,6 +65,18 @@ public sealed class StockLineEffectsV1 : Migration
           SELECT w.tenant_id,d.body#>>'{definition,owner}',w.work_id,d.body->'stock'
           FROM cp6_return_disposition_v2.works w CROSS JOIN LATERAL (SELECT pg_temp.stock_body(w.body) AS body) d
           WHERE w.state='APPLIED'
+        ), inbound_inputs AS (
+          SELECT p.tenant_id,p.plan_id,
+            CASE WHEN pg_input_is_valid(i->>'lineId','uuid') THEN (i->>'lineId')::uuid END AS line_id,
+            pg_temp.stock_ticks(i->>'occurredAt') AS ticks
+          FROM cp6_stock_return_v1.plans p CROSS JOIN LATERAL (SELECT pg_temp.stock_body(p.body) AS doc) d
+          CROSS JOIN LATERAL jsonb_path_query(d.doc,'strict $.lines[*].line.input','{}',true) i
+          WHERE d.doc->>'sourceContract'='STK-QUANTITY-SOURCE/1'
+            AND CASE WHEN pg_input_is_valid(d.doc->>'id','uuid') THEN (d.doc->>'id')::uuid END=p.plan_id
+        ), inbound_legs AS (
+          SELECT tenant_id,terminal_id AS plan_id,line_key,
+            CASE WHEN pg_input_is_valid(line_key,'uuid') THEN line_key::uuid END AS line_id
+          FROM cp6_stock_posting_v1.legs WHERE terminal_owner='WMS-IN-01' AND ordinal=0
         ), evidence AS (
           SELECT d.tenant_id,d.terminal_owner,d.terminal_id,part->>'clientLineKey' AS line_key,
             pg_temp.stock_ticks(d.doc#>>'{manifest,occurredAt}') AS ticks
@@ -72,16 +84,15 @@ public sealed class StockLineEffectsV1 : Migration
           CROSS JOIN LATERAL jsonb_path_query(d.doc,'strict $.manifest.parts[*]', '{}',true) part
           JOIN LATERAL jsonb_path_query(d.doc,'strict $.request.data.lines[*]', '{}',true) line
             ON line->>'clientLineKey'=part->>'clientLineKey'
-          WHERE d.doc#>>'{manifest,schema}'='STK-SOURCE-EXECUTION-1'
+          WHERE d.terminal_owner<>'WMS-IN-01' AND d.doc#>>'{manifest,schema}'='STK-SOURCE-EXECUTION-1'
             AND pg_temp.stock_ticks(d.doc#>>'{manifest,occurredAt}')=pg_temp.stock_ticks(d.doc#>>'{request,occurredAt}')
           UNION ALL
-          SELECT p.tenant_id,'WMS-IN-01',p.plan_id,
-            CASE WHEN pg_input_is_valid(i->>'lineId','uuid') THEN (i->>'lineId')::uuid::text END,
-            pg_temp.stock_ticks(i->>'occurredAt')
-          FROM cp6_stock_return_v1.plans p CROSS JOIN LATERAL (SELECT pg_temp.stock_body(p.body) AS doc) d
-          CROSS JOIN LATERAL jsonb_path_query(d.doc,'strict $.lines[*].line.input','{}',true) i
-          WHERE d.doc->>'sourceContract'='STK-QUANTITY-SOURCE/1'
-            AND CASE WHEN pg_input_is_valid(d.doc->>'id','uuid') THEN (d.doc->>'id')::uuid END=p.plan_id
+          -- 仅 WMS-IN 用 UUID 值联接。两侧任一有同值多行就无法唯一绑定，成对腿只计序号 0。
+          -- 唯一命中时保留原腿文本，不能改变外键和账腿身份。
+          SELECT tenant_id,'WMS-IN-01',plan_id,min(line_key),min(ticks)
+          FROM inbound_inputs JOIN inbound_legs USING(tenant_id,plan_id,line_id)
+          WHERE line_id<>'00000000-0000-0000-0000-000000000000'::uuid
+          GROUP BY tenant_id,plan_id,line_id HAVING count(*)=1
         )
         INSERT INTO cp6_stock_posting_v1.line_effects(tenant_id,terminal_owner,terminal_id,line_key,effective_utc_ticks)
           SELECT tenant_id,terminal_owner,terminal_id,line_key,min(ticks)
@@ -117,13 +128,36 @@ public sealed class StockLineEffectsV1 : Migration
           AND t.ids=ARRAY(SELECT x.movement_id FROM cp6_stock_posting_v1.legs x
             WHERE (x.tenant_id,x.terminal_owner,x.terminal_id,x.line_key)=(o.tenant_id,o.terminal_owner,o.terminal_id,o.line_key)
               AND x.movement_id IS NOT NULL ORDER BY 1)
-          AND (SELECT count(DISTINCT r.ordinal)=2 AND sum(r.range_to-r.range_from)=-2*l.delta
-                AND bool_and(EXISTS(SELECT FROM cp6_stock_posting_v1.root_legs a
-                  WHERE (a.tenant_id,a.terminal_owner,a.terminal_id,a.line_key)=(o.tenant_id,o.terminal_owner,o.terminal_id,o.line_key)
-                    AND a.ordinal=1-r.ordinal AND a.root_id=r.root_id AND a.account_digest=r.account_digest
-                    AND a.range_from<=r.range_from AND a.range_to>=r.range_to))
-              FROM cp6_stock_posting_v1.root_legs r WHERE (r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key)=
-                (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key));
+          AND (
+            -- 只核本租户已定位的原行和纠正行。先按腿、根和账户合并相邻半开段，
+            -- 保留原段长度，以免并集掩盖同一份区间被重复记量。
+            WITH coverage AS MATERIALIZED (
+              SELECT k.inverse,r.ordinal,r.root_id,r.account_digest,
+                range_agg(numrange(r.range_from,r.range_to,'[)')) AS spans,
+                sum(r.range_to-r.range_from) AS amount
+              FROM (VALUES (false,o.terminal_owner,o.terminal_id,o.line_key),
+                           (true,l.terminal_owner,l.terminal_id,l.line_key)) k(inverse,owner,id,line_key)
+              JOIN cp6_stock_posting_v1.root_legs r ON (r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key)=
+                (t.tenant_id,k.owner,k.id,k.line_key)
+              GROUP BY k.inverse,r.ordinal,r.root_id,r.account_digest
+            ), sides AS (
+              SELECT inverse,ordinal,sum(amount) AS amount,count(DISTINCT account_digest) AS accounts
+              FROM coverage GROUP BY inverse,ordinal
+            )
+            SELECT count(*)=4
+              AND bool_and(accounts=1 AND amount=CASE WHEN inverse THEN -l.delta ELSE abs(o.delta) END)
+              AND NOT EXISTS (
+                SELECT FROM coverage c
+                LEFT JOIN coverage partner ON partner.inverse=c.inverse AND partner.ordinal=1-c.ordinal
+                  AND partner.root_id=c.root_id
+                LEFT JOIN coverage original ON c.inverse AND NOT original.inverse AND original.ordinal=1-c.ordinal
+                  AND original.root_id=c.root_id AND original.account_digest=c.account_digest
+                WHERE c.amount<>(SELECT sum(upper(span)-lower(span)) FROM unnest(c.spans) span)
+                   OR partner.spans IS DISTINCT FROM c.spans
+                   OR (c.inverse AND (original.spans IS NULL OR NOT (original.spans @> c.spans)))
+              )
+            FROM sides
+          );
         DROP FUNCTION pg_temp.stock_ticks(text);
         DROP FUNCTION pg_temp.stock_body(bytea);
         CREATE TRIGGER immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON cp6_stock_posting_v1.line_effects

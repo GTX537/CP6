@@ -337,4 +337,129 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             reads.ReadExactSourceCutAsync(after.Manifest.CutId, after.Manifest.AnchorPoolId, mixed));
         Assert.Equal((409, "INCONSISTENT_CUT"), (rejected.Status, rejected.Message));
     }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockEffectiveCut_RW1_adjacent_claim_spends_and_whole_reversal_restate_identically_after_migration()
+    {
+        // 在独立旧库临时安装同一版数量证据表供正式写端生成对照，不改迁移历史。
+        var database = await server.CreateIsolatedDatabaseAsync("20261213140000_OaConnectorFailureRecoveryV1");
+        await using var connection = await server.LocalCluster.OpenOwnerAsync(database);
+        var migration = new CP6.Persistence.PostgreSql.Migrations.Core.StockLineEffectsV1();
+        var sql = Assert.IsType<Microsoft.EntityFrameworkCore.Migrations.Operations.SqlOperation>(Assert.Single(migration.UpOperations));
+        await using (var install = new Npgsql.NpgsqlCommand(sql.Sql, connection))
+            await install.ExecuteNonQueryAsync();
+        await using var h = await SeedForDatabase(database);
+        var f = await PhysicalReturnSetup(h, originalRoot: false, quantity: 100m);
+        await EngineeringAction(h, "wms-stock", "edit");
+        if (!await h.Db.Database.SqlQueryRaw<bool>(
+            """SELECT EXISTS(SELECT FROM cp6_scope_authorization_v1.environment) AS "Value" """).SingleAsync())
+            await RegisterScope(h);
+        var owner = FormalRmaAuthority(h);
+        var stock = new StockMovementService(h.Db, new WmsSequenceService(h.Db), owner: owner);
+        var source = new SimulatedQuantitySource();
+        var sandbox = Guid.NewGuid();
+        var dimensions = f.Case.Dimensions;
+        var unit = dimensions.BaseUomRef;
+        var product = await h.Db.OutboundOrderDetails.Where(d => d.Id == Guid.Parse(f.Case.ShipmentLineId))
+            .Select(d => d.ProductCd).SingleAsync();
+        var warehouse = await h.Db.Warehouses.Where(w => w.WarehouseCd == "W01").Select(w => w.Id).SingleAsync();
+        var location = await h.Db.Locations.Where(l => l.WarehouseCd == "W01" && l.LocationCd == "RMA-Q")
+            .Select(l => l.Id).SingleAsync();
+        var here = new ReturnStockPlaceV1("LOCATION", warehouse, location);
+        var at = new DateTimeOffset(2025, 2, 1, 0, 0, 0, TimeSpan.FromHours(8)).AddTicks(-1);
+        FulfilmentRefV1 Proof(string name) => new(source.Producer, name, "1", RmaFormalStoreV1.Digest(name));
+        async Task<(ReturnStockPlanRefV1 Plan, ReturnStockResponseV1 Posted)> Post(StockControlReceiptV1? grant = null)
+        {
+            var id = Guid.NewGuid();
+            var key = id.ToString("D");
+            var kind = grant == null ? "RECEIPT" : "CONSUME";
+            var amount = grant == null ? "100" : "20";
+            var wire = new ReturnStockWireSourceV1(source.Producer, "APPROVED", key, "1", key, "1");
+            var authority = Proof(key);
+            var allowance = Proof(key + "/allowance");
+            var use = new ReturnStockUseV1(StockPostingManifestV1.Action(kind), dimensions.OriginPurposeRef, null, null);
+            var sourceUse = new ReturnStockSourceUseV1(wire, allowance, unit, null);
+            StockPostingClaimV1[] claims = [];
+            object line;
+            if (grant == null)
+                line = new { clientLineKey = key, dimensions, destination = here, inputQuantity = amount, sourceUse,
+                    qualityBasis = new ReturnStockQualityV1("EXPLICIT_SKIP", Proof("qa")) };
+            else
+            {
+                var binding = Assert.Single(grant.Changes);
+                var grantRoot = binding.Span.RootId;
+                ReturnStockSpanV1[] spans = [new(grantRoot, "0", "10"), new(grantRoot, "10", "20")];
+                claims = [new(grant.Subject, binding.Control.Binding, "1", spans, "RESERVED")];
+                line = new { clientLineKey = key, spans, sourcePlace = here, inputQuantity = amount, sourceUse,
+                    destination = new { kind = "CONSUMED", consumptionRef = Proof("consume") },
+                    reservationMode = "CONSUME_OWN_CLAIM", freeIssueAuthority = (FulfilmentRefV1?)null,
+                    claimSpends = new[] { new { claimId = grant.Subject, bindingId = binding.Control.Binding,
+                        expectedClaimRevision = "1", spans } } };
+            }
+            var part = new ReturnStockPartV1(key, wire, new(source.Producer, key, kind), amount, unit, amount, unit,
+                allowance, StockPostingBusinessV1.Line(line));
+            var manifest = new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1", wire, kind, use.Action,
+                grant == null ? at.AddDays(-1) : at, [part], authority, new("SIMULATED-SITE", Proof("site"), Proof("site").Digest));
+            var input = new ReturnStockPlanRequestV1(wire, Proof("manifest") with { Digest = RmaFormalStoreV1.Digest(manifest) },
+                manifest.OccurredAt, use, grant?.Pools ?? [], JsonSerializer.SerializeToElement(new { kind, lines = new[] { line } }, RmaJson),
+                "已批准的相邻段库存过账");
+            var plan = new ReturnStockPlanRefV1(id, "1", RmaFormalStoreV1.Digest(input));
+            source.Plans.Add(id, new(new(h.Tenant, h.User, ScopeEnvironment, "DEMO", null!, sandbox), plan,
+                new(source.Producer, key), manifest, input, authority,
+                [new(key, dimensions, product, dimensions.Lot.LotCode ?? "", null, allowance, unit, amount, use,
+                    Proof("purpose"), Proof("qa"), "RELEASED", null, null, claims,
+                    [new(warehouse, location, dimensions.SiteId, Proof("site"))])], new Dictionary<FulfilmentRefV1, StockPostingConversionV1>()));
+            var result = await owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true,
+                (access, ct) => stock.PostSourceWithinOwnerAsync(access, source, plan, id, ct), default);
+            return (plan, result);
+        }
+
+        var arrival = await Post();
+        var root = Assert.Single(arrival.Posted.Result!.Roots).RootId;
+        var grant = await ReservePostedRange(h, dimensions, "0", "20", postedRoot: root);
+        var pool = Assert.Single(grant.Pools).PoolId;
+        var issue = await Post(grant);
+        var issued = Assert.Single(issue.Posted.Result!.RelatedMovementIds);
+        var reads = new StockOperationsService(h.Db, owner, null, new StockCutRestrictionFixture(root));
+        Task<StockSourcePageV1> Capture() => reads.CaptureSourceCutAsync(new(Guid.NewGuid(), [pool],
+            new("CONSUME", new("RETURN", "1"), null, null), Evaluation: "EFFECTIVE_RESTATED", EffectiveAt: at));
+        var before = await Capture();
+        Assert.Equal("80.00000000", before.Facts.Single(x => x.Pool != null).Pool!.BookPhysical);
+        var locator = new StockSourceCanonicalV1(source.Producer, "相邻耗用整段纠正");
+        var command = Guid.NewGuid();
+        source.ClaimCorrection = new(locator, command, issue.Plan, issue.Posted.OperationId, issued, grant.Subject,
+            Assert.Single(grant.Changes).Control.Binding, 2, Assert.Single(issue.Posted.Result.PoolVersions),
+            new(root, "0", "20"), Proof("已审批纠正"), Proof("恢复原预留"), Proof("来源执行已闭合"));
+        var restored = await owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true,
+            (access, ct) => stock.ApplyClaimCorrectionWithinOwnerAsync(access, source, locator, command, ct), default);
+        var reversed = Assert.Single(restored.Result!.RelatedMovementIds);
+        var live = await Capture();
+        Assert.Equal("100.00000000", live.Facts.Single(x => x.Pool != null).Pool!.BookPhysical);
+        Assert.Equal(2, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_stock_posting_v1.claim_spends
+            WHERE tenant_id={h.Tenant} AND terminal_id={issue.Posted.OperationId}
+            """).SingleAsync());
+        var originals = await StockEffectiveCutMigrationPostgreSqlTests.Fingerprint(connection, h.Tenant);
+        // 保留新写结果，移走对照表后由 EF 对相同的旧原件前滚两次。
+        await h.Db.Database.ExecuteSqlRawAsync("""
+            CREATE SCHEMA stock_effects_comparison;
+            ALTER TABLE cp6_stock_posting_v1.line_effects SET SCHEMA stock_effects_comparison
+            """);
+        await h.Db.Database.MigrateAsync();
+        await h.Db.Database.MigrateAsync();
+        Assert.Equal(originals, await StockEffectiveCutMigrationPostgreSqlTests.Fingerprint(connection, h.Tenant));
+        var rebuilt = await Capture();
+        Assert.Equal("100.00000000", rebuilt.Facts.Single(x => x.Pool != null).Pool!.BookPhysical);
+        Assert.Equal(live.Manifest.NativeFrontier, rebuilt.Manifest.NativeFrontier);
+        Assert.Equal(live.Manifest.ContentDigest, rebuilt.Manifest.ContentDigest);
+        var original = rebuilt.Facts.Single(fact => fact.Movement?.MovementId == issued).Movement!;
+        var inverse = rebuilt.Facts.Single(fact => fact.Movement?.MovementId == reversed).Movement!;
+        Assert.Equal(2, original.RootRanges.Length);
+        Assert.Single(inverse.RootRanges);
+        Assert.Equal(at, inverse.EffectiveAt);
+        Assert.NotNull(original.LegId);
+        Assert.Equal(original.LegId, inverse.ReversesLegId);
+        Assert.Equal(live.Facts.Single(fact => fact.Movement?.MovementId == issued).Movement!.LegId, original.LegId);
+        Assert.Equal(before.Digest, (await reads.ReadSourceCutAsync(before.Manifest.CutId, pool)).Digest);
+    }
 }
