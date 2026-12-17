@@ -12,9 +12,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private static JournalEntryService Writer(CP6Context db) => new(db, new FiscalPeriodService(db, 1), new FinSequenceService(db));
 
-    private async Task<PostingBook> MixedPolicies(Harness harness, bool exemptAp = false, bool exemptMirror = false)
+    private async Task<PostingBook> MixedPolicies(Harness harness, bool exemptAp = false, bool exemptMirror = false, bool ytd = false)
     {
-        var fixture = await SetupBudgetApproval(harness);
+        var fixture = await SetupBudgetApproval(harness, ytd: ytd);
         await BindBudgetAccounts(harness, fixture);
         var db = harness.Db;
         var accounts = await db.GlAccounts.Where(row => row.Code == "SIM-A" || row.Code == "SIM-CASH")

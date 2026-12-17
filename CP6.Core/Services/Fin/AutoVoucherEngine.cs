@@ -53,7 +53,27 @@ public class AutoVoucherEngine : IAutoVoucherEngine
             SourceDocNo = evt.SourceDocNo,
             Description = evt.Description,
         };
+        var populated = await PopulateAsync(entry, evt, rule, verify: false);
+        if (!populated.Ok) return populated;
 
+        if (_journal is JournalEntryService journal)
+            return await journal.AutoPostGeneratedAsync(entry, evt, rule, legacySubcontractDate);
+        return await _journal.AutoPostAsync(entry);
+    }
+
+    internal async Task<bool> MatchesEffectAsync(JournalEntry entry, FinBizEvent original, PostingRule rule)
+    {
+        var expected = new JournalEntry();
+        if (!(await PopulateAsync(expected, original, rule, verify: true)).Ok) return false;
+        return expected.Lines.Select(Effect).SequenceEqual(entry.Lines.Select(Effect));
+
+        static (Guid, decimal, decimal, string?, Guid?, string?, string?, string?, decimal?, decimal?) Effect(JournalLine line) =>
+            (line.AccountId, line.Debit, line.Credit, line.PartnerId, line.CostCenterId, line.CostObjectType,
+                line.CostObjectId, line.CurrencyCd, line.FxRate, line.OrigAmount);
+    }
+
+    private async Task<FinResult> PopulateAsync(JournalEntry entry, FinBizEvent evt, PostingRule rule, bool verify)
+    {
         var rate = evt.EffectiveRate;          // 本位币=1，外币取记账汇率（F2-D1）
         var isFx = !evt.IsBaseCurrency;
 
@@ -61,7 +81,7 @@ public class AutoVoucherEngine : IAutoVoucherEngine
         {
             if (rl.Source == RuleLineSource.FixedRole)
             {
-                var accId = await ResolveRoleAsync(rl.AccountRole) ?? rl.FallbackAccountId;
+                var accId = await ResolveRoleAsync(rl.AccountRole, verify) ?? rl.FallbackAccountId;
                 if (accId is not Guid aid) return FinResult.Fail("E-FIN-141", rl.AccountRole ?? "");
 
                 var orig = evt.GetAmount(rl.AmountField);
@@ -99,17 +119,15 @@ public class AutoVoucherEngine : IAutoVoucherEngine
             }
         }
 
-        // —— Step 4 直过（AutoPostAsync 内含借贷恒等 + 锁期，配错的规则在此被拦）——
-        if (_journal is JournalEntryService journal)
-            return await journal.AutoPostGeneratedAsync(entry, evt, rule, legacySubcontractDate);
-        return await _journal.AutoPostAsync(entry);
+        return FinResult.Pass();
     }
 
     /// <summary>按角色锚点取启用科目 Id（自动凭证换模板包零改动）。</summary>
-    private async Task<Guid?> ResolveRoleAsync(string? role)
+    private async Task<Guid?> ResolveRoleAsync(string? role, bool verify)
     {
         if (string.IsNullOrEmpty(role)) return null;
-        var acc = await _db.GlAccounts.FirstOrDefaultAsync(a => a.Role == role && a.IsActive);
+        var accounts = verify ? _db.GlAccounts.AsNoTracking() : _db.GlAccounts.AsQueryable();
+        var acc = await accounts.FirstOrDefaultAsync(a => a.Role == role && a.IsActive);
         return acc?.Id;
     }
 

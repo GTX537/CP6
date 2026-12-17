@@ -63,9 +63,9 @@
 | BUD-16 | `BudgetApprovalGateV1.ValidateBuckets` 拒同桶、同级交叉；运行不接受不明维度或多义映射。没有为未登记真实成本对象源伪造准确身份。 |
 | BUD-17 | 历史比较 UNBUDGETED 留 WP11-48；本卡 REQUIRED 没有可证额度时不放行。 |
 | BUD-18 | 比较端零预算、缺预算与比率留 WP11-48。 |
-| BUD-19 | WP1113_two_automatic_sixties：剩 100 双 60 只有一笔入账，同桶先合并，预检不是凭证。 |
-| BUD-20 | WP1113_registered_automatic_post 和 WP1113_legacy_callback：自动与手工必须取政策，NA 保存原政策引用；真实镜像经同一门。 |
-| BUD-21 | 历史跨期镜像归 WP11-48，当前守门按期间记录两侧。本卡未改变旧红冲凭证日期约定。 |
+| BUD-19 | WP1113_two_automatic_sixties 及 R2 B03：剩 100 双 60 只有一笔入账，YTD 补记逐期核对到年末，同桶先合并，预检不是凭证。 |
+| BUD-20 | WP1113_registered_automatic_post、WP1113_legacy_callback 及 R2 B02：自动与手工必须取政策，NA 保存原政策引用；真实镜像经同一门。见 R2 来源矩阵，收付款及外注尚缺已登记正向准入。 |
+| BUD-21 | R2 B03/B04：当前守门按原票与镜像各自的记账期计量，不支持对镜像再次发起红冲。历史比较归 WP11-48，未改变旧红冲凭证日期约定。 |
 | BUD-22 | 未登记保持原逻辑；已登记但旧账套不可证时拒绝新效果，WP1113_registered_automatic_post。真实迁移演练留 WP14-09。 |
 | BUD-23 | 预算页身份、请求代次和账套票据；BudgetDraftPanel.spec 撤权迟到响应和刷新原键；跨域撤权演练留 WP14-08。 |
 | BUD-24 | WP1113_budget_profile_is_exact 拒绝 BUDGET_CONTROL 与普通内容审批混用。没有提供用版本批准关闭控制的命令，不声称已实装独立退休控制流程。 |
@@ -301,3 +301,75 @@ tsc / tsc2 : node node_modules/vue-tsc/bin/vue-tsc.js --build --force
 | 3 同根重复锁 | U:95 `WP1113_participants_reverse_order_lock_once_and_pending_activation_has_no_spendable_quota`。激活先和过账先分别计数，两序各取一次，保存点回滚后累计 2 次。 |
 | 4 刷新在途 | 前端 WP1113 送审请求在途刷新用例：未完成卸载后重新挂载，原键查回，不再次发写请求。 |
 | 5 409 与终态 | 预算不足、依据缺失不写成功或永久冲突；A:84、P:60 首次余额不足，镜像实际过账后才允许新竞争。审批应用既有 BLOCKED→APPLIED 补链重跑。 |
+
+## R2：倒序补记、红冲资格与自动原件
+
+从 `dbc115e06952367ff3a5d4affeac17d86ef91f77` 普通合并 `origin/main@96d31967486a3a549d20850cc40bf1def894df8a`，合并提交 `68f739e0da5352fb8186a7f6e327d7b1b39377a1`。只解 Core 目录冲突，实际链为 004000 → 005000 IqcDispositionV1 → 035500 SupplyCutV1 → 150000 BudgetApprovalV1；未插入远端没有的 020000。未改迁移、依赖、OA、前端、台账。R2 更新原 AC BUD-19/20/21；其余 21 项及五条直接下游边仍按前表分工。R2 结论优先于 R1 对生成事件的描述。
+
+- B03：`BudgetPostingGuardV1.cs:164` 在原预算根锁内按票、桶、期间归集，日期须落在对应冻结期间。原票即使变为 Reversed 仍计入；仅已证实的已过账镜像按镜像所在期释放。正向 YTD 从年初累加历史及限额，在本期到年末的每一个截止点各比较一次“原累计 + 本票净额”，不把本票重复累加；PERIOD 只看当期。任一 BLOCK 超额即退出，不写 postings 或凭证。匹配证据带截止期间 ID。
+- B04：`JournalEntryService.cs:233` 在已登记分支按租户和原票 ID 取行锁，`BudgetPostingGuardV1.History.cs:72` 以不跟踪查询重读，手工和自动共用原票资格、镜像逐行反向、已提交原证、唯一性及互指检查。通过前不取号、不写草稿、不改原票。复核与自动最终写入继续核政策；已登记不允许对镜像再冲。未登记不加原票锁或新限制。
+- B02：`BudgetPostingSourceV1.cs:10` 将原件 `Id` 与 `RuleId` 分开，摘要绑定行号、科目、借贷、维度、往来方、币种、汇率和原币额。`BudgetPostingSourceV1.Originals.cs:11` 在登记范围回读当前租户启用的规则与规则行，`AutoVoucherEngine.cs:64` 复用生成逻辑，按查证后的事件复算并逐行比较；不是按传入的模板 ID 认领原业务。原件、效果或规则不可证时，在取 NA 前拒绝，不落凭证或占用。未登记不进入新逻辑。没有改造其他 Owner 的独占入口。
+
+### R2 生成事件逐类核对
+
+| 事件 | 原件和效果 | 覆盖或未完成项 |
+| --- | --- | --- |
+| AP.InvoicePosted | `Fin_ApInvoice` 草稿和行，租户、单号、日期、正向、供应商、币种汇率、总额税额、费用科目/中心/金额多重集，按当前规则复算 | 真实 AP NA、原件 ID 和独立规则 ID；直接 AP 仍核拆行和对方科目 |
+| AP.CreditMemo | 同 AP，以原票 IsCreditMemo 选择贷项方向 | 同一检查；未另跑真实贷项成功用例 |
+| AR.Revenue | `Fin_ArInvoice` 草稿有明细，核租户、单号、日期、方向、客户、币种汇率、净额税额总额，复算效果 | 真实 AR 过账，缺票拒绝 |
+| AR.CreditMemo | 同 AR，以原票 IsCreditMemo 选择红字 | 缺票拒绝，未另跑真实贷项成功用例 |
+| AR.Cogs | 同 AR 草稿，未挂成本凭证，CostAmount 正数且与唯一金额一致，限定本位币、无额外维度，复算效果 | 真实 AR 成本 NA；缺票、金额、方向、日期、分录不符 |
+| AR.CogsReversal | 同成本，以原票 IsCreditMemo 选择回冲 | 非红字原票不能回冲 |
+| Inventory.Received | `T_StockTransaction` 同租户未删除、单号、日期，IN + INBOUND | PG 保存精度和 WMS 暂存原值交叉核对后按原精度计价 |
+| Inventory.Scrapped | 同库存，SCRAP | 缺原件拒绝 |
+| Inventory.AdjustGain | 同库存，ADJ + STOCKTAKE，数量为正 | 负调整冒充盘盈拒绝 |
+| Inventory.AdjustLoss | 同库存，ADJ + STOCKTAKE，数量为负 | 方向和金额错拒绝；真实库存行按数量乘单价、离零舍入两位后取绝对值 |
+| AP.Payment | `PaymentService.cs:41` 先生成、后 Add 付款原单，当前没有可回读原件 | 已登记拒绝。需扩准该入口，核付款 ID、银行科目、金额、日期、供应商及效果，原件与凭证同事务提交 |
+| AP.Prepayment | 同付款，须由原件 IsPrepayment 证明方向 | 已登记拒绝，需同一付款入口扩准 |
+| AR.Receipt | `ReceiptService.cs:41` 先生成、后 Add 收款原单 | 已登记拒绝。需扩准该入口，核收款 ID、银行科目、金额、日期、客户及效果，原件与凭证同事务提交 |
+| AR.Advance | 同收款，须由原件 IsAdvance 证明方向 | 已登记拒绝，需同一收款入口扩准 |
+| Subcontract.CostPosted | `SubcontractService.cs:142` 按本次完工量、行单价和支给材料计算；`Pur/Contracts/FinCostServiceAdapter.cs:28` 未传完工量及行 ID | 已登记拒绝。需扩准适配器，绑定 PO 行 ID、完工量、日期与本次总成本，在同事务复核单价、材料明细和分录 |
+
+后五类不是已完成的正向接入。缺证一律拒绝会阻断已登记账套相应的正常新过账；不能用模板、推算出的数量或调用栈冒充原件。需总控裁定扩准或拆卡，不能把拒绝反例当作业务成功。未登记旧入口和已存在凭证的幂等短路不产生新效果。
+
+### R2 探针与复现
+
+证据根 `D:/CP6-test-artifacts/WP11-13/exec-20261217T081607Z/`。红态按第 0 步在合并提交上只加测试，未另建 dbc115e0 工作树。`git diff --name-only dbc115e0 68f739e0 -- CP6.Core/Services/Fin` 仅三个 AssetDraft 文件，本轮被测产品文件与 dbc115e0 完全相同；合并后的迁移目录和其他依赖不冒充未合入时的树。红态原件为 `red/test.log` 和 `red/tests.trx`。测试名共同前缀 `CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.WP1113R2_`，下表行号相对 `CP6.Tests/Erp/`，T、B、I 分别为 `BudgetPostingR2PostgreSqlTests.cs`、`BudgetPostingR2SourcePostgreSqlTests.cs`、`BudgetPostingR2InventoryPostgreSqlTests.cs`。
+
+| 探针位置 / 方法名后缀 | red → green → final | 数据库断言 |
+| --- | --- | --- |
+| T:13、19 B03_january_then_february_only_one_AP_posts、B03_january_holds_root_february_waits | 通过 → 通过 → 通过 | 正序对照；第二张仍草稿，仅原票一张和一笔占用 |
+| T:16、22 B03_february_then_january_only_one_AP_posts、B03_february_holds_root_january_waits | 失败 → 通过 → 通过 | 倒序不再放行；两种竞争用 T:42 两连接和 pg_blocking_pids 确认等待后放锁 |
+| T:75 B03_later_release_cannot_mask_intermediate_YTD_excess | 失败 → 通过 → 通过 | 三月镜像不能冲抵二月底的超额；三月仍可记 100 |
+| T:98 B04_posted_mirror_cannot_be_reversed_again_and_full_amount_is_available | 失败 → 通过 → 通过 | 手工和自动二次红冲均拒绝，镜像 Posted、互指不改，无新待复核或占用，再入 100 成功 |
+| T:148 B04_two_manual_reversals_wait_and_only_one_draft_wins | 失败 → 通过 → 通过 | 旧版第二连接报 23505；现正常拒绝，只有一份互指的待审稿 |
+| T:123 B04_unregistered_reversal_retains_legacy_review_behavior | 未跑 → 通过 → 通过 | 追加兼容对照，未登记仍允许发起旧复核，不写预算占用 |
+| B:45、48、51、54、57 B02_missing_AR_invoice_cannot_claim_cost_NA、B02_wrong_cost_cannot_claim_cost_NA、B02_wrong_direction_cannot_claim_cost_NA、B02_wrong_date_cannot_claim_cost_NA、B02_wrong_effect_cannot_claim_cost_NA | 5 失败 → 5 通过 → 5 通过 | 逐例拒绝，原应收仍为草稿，凭证和 postings 均为零 |
+| B:87 B02_real_AR_cost_and_AP_under_NA_bind_distinct_rule_and_document_ids | 失败 → 通过 → 通过 | 原为模板 ID；现 AR 收入、成本及 AP 合计三份 NA，逐份核原件 ID、类型和规则 ID |
+| B:116 B02_template_alone_is_not_an_original_for_any_other_event | 失败 → 通过 → 通过 | 其余 11 类缺票模板矩阵均拒绝 |
+| I:44 B02_inventory_requires_stock_direction_and_valuation_before_NA | 失败 → 通过 → 通过 | 错方向、错金额不写，真实盘亏原件 ID 一致 |
+| I:13 B02_stock_move_uses_original_precision_not_rounded_unit_price | 未跑 → 通过 → 通过 | 追加精度对照，单价 0.120049 落库 0.1200，1000 件按原值记 120.05 |
+
+运行 `pwsh -NoProfile -File <证据根>/work/run.ps1 <red或green或final> 'FullyQualifiedName~WP1113R2_' -Build`。green 后将手写文件由 `.Generated.cs` 更名为 `.Originals.cs` 以免误认自动生成，并显式拒绝空库存映射，final 重新构建。余组 `work/groups.ps1` 逐项取本报告 R1 筛选式，`generate` 用 `-Generate`，独立 `catalog` 跑两门，`green1` 跑 R1 核心，另跑 `reg-fin`、`reg-budget`、`reg-oa`、`reg-permissions`。每步经 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP11-13-R2-<步骤>`，先 `--list-tests` 后 `--no-build --no-restore`，PG18 55952 独立数据目录，Vite 55961，Main 55962–55999。未调用全量、远程 Actions 或真实库。
+
+- `generate/IdentityDirectoryCoreCatalogV1.json` SHA-256 `7560c8ef9604dbd89fcba4e63fb7f6a71a701ec49065c8854cc71edfdf4ed85b`，`generate/IdentityDirectoryDependenciesV1.json` SHA-256 `0155b8975907d4dd25a70e396a1e70e90552299aa16c2638a32480e504c338dd`。`git hash-object --no-filters` 与仓内 LF blob 逐个相同，身份依赖相对 main 无差异。目录两门、相邻前滚和 Down 都通过。
+- `work/web.ps1 vitest` 两文件 11/11，`vitest.log` SHA-256 `660ea54917da2dd95fd6ead3de856bf666b773854f20c938b2f7fcdf93f1420d`。`work/web.ps1 tsc` 执行 `vue-tsc --build --force` 返回 0。`BudgetBrowserPostgreSqlTests.cs:13` 真实 Main HTTP + Chrome 通过，数据库激活一次；`work/permission-consumption-reg-budget/budget-browser/result.json` SHA-256 `30b265636af3a4f197077f6aa002a61acb0f80de48bd495ff8e713876947fd8d`，同处保留 `before.png`、`oa.png`、`active.png`。
+
+### R2 验证汇总
+
+初交及 R1 的 23 份 TRX 并集与 `WP11-13-VERIFY-R1/191132-names.txt` 均为 242 个用例名。`work/report.ps1 -Final final` 核对本次 catalog、green1、reg-budget、reg-fin、reg-oa、reg-permissions 六组共 243 次，去重 242，缺 0、多 0。加 final 的 17 项合计 259 个不同用例通过，13 个失败反例没有遗留。生成器另计；不重复计入 red、green 或前端。表内为通过/失败/跳过，路径相对本轮证据根。
+
+| 组 | 计数 | TRX 与 SHA-256 |
+| --- | --- | --- |
+| catalog | 2/0/0 | `catalog/tests.trx` · `e7808ecac185ea94b0d7666af2a15f01d32fb270564908d8d0aef6ea1e8a65c8` |
+| final | 17/0/0 | `final/tests.trx` · `c99c183d5d1f394ac4217dd02dbd357360c3d0f5b11e02af5afcbad03b4d85e0` |
+| generate | 1/0/0 | `generate/tests.trx` · `a3e8750af78649e296151d4818b7cf15d49b9fa70a0acdf92ede3b0d2a4f8f6b` |
+| green | 17/0/0 | `green/tests.trx` · `03b2bb18bad45446124b4914db999e9b997f4346edc0c9f2a7373cdee23de8ee` |
+| green1 | 15/0/0 | `green1/tests.trx` · `b1621ee40007f0c05e1a04aea7aec1b5e35609bd0a5f1b8626c61b153d82debc` |
+| red | 2/13/0 | `red/tests.trx` · `99ad9642efc5f2952297f684fa07c64789095607879235242d50d8820fd04bf5` |
+| reg-budget | 14/0/0 | `reg-budget/tests.trx` · `1f7dd54611f4d02f4edc49bff2644a2ed7cd3ccdbfc4e7dd6fa4239c0a723d4e` |
+| reg-fin | 118/0/0 | `reg-fin/tests.trx` · `f73f380e40e8b666aafbb14be464c32dc237f5c6a9d2807b5a6d8cece7222df9` |
+| reg-oa | 48/0/0 | `reg-oa/tests.trx` · `d7ad6fe6883fd8c9a7b6b3cac9612e4d15e31cf7b3dc193cf23ab8fcff166809` |
+| reg-permissions | 46/0/0 | `reg-permissions/tests.trx` · `df876daa40f95991fa1134d02cf1d6318d43b1b8f2575b8c9baff5bb1ec0bd74` |
+
+锁等待按各 guard 输出合计 19,267 秒，并发等待按秒取并集 11,160 秒，扣除本卡同时持锁执行的秒数，净等锁 8,672 秒（含清理等待 266 秒）。保留各步日志、TRX、重放文件及浏览器证据。9 个临时 PG 数据目录与隔离构建目录已清理，55952–55999 无监听。B02 未完成的五类及最小扩准见 R2 事件表，不能按整卡通过交接。

@@ -1,3 +1,4 @@
+using System.Globalization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
@@ -6,23 +7,31 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Fin;
 
-internal sealed record BudgetPostingSourceV1(string Owner, Guid Id, string Version, string Digest,
-    VoucherSource Source, string Kind, string? Document, DateOnly Date)
+internal sealed partial record BudgetPostingSourceV1(string Owner, Guid Id, string Version, string Digest,
+    VoucherSource Source, string Kind, string? Document, DateOnly Date, Guid? RuleId)
 {
     private const string Contract = "budget.gl-origin/1";
 
-    private static BudgetPostingSourceV1 Bind(JournalEntry entry, Guid id, VoucherSource source, string kind)
+    private static BudgetPostingSourceV1 Bind(JournalEntry entry, Guid id, VoucherSource source, string kind, Guid? ruleId = null)
     {
         var date = DateOnly.FromDateTime(entry.VoucherDate);
         var digest = MainOwnerOperationJournalV1.Digest(MainOwnerOperationJournalV1.Encode(new
         {
-            sourceId = id, source, kind, journalId = entry.Id, entry.SourceDocNo, date, entry.PeriodId, entry.ReverseOfId,
+            sourceId = id, ruleId, source, kind, journalId = entry.Id, entry.SourceDocNo, date, entry.PeriodId, entry.ReverseOfId,
+            effect = entry.Lines.OrderBy(line => line.LineNo).Select(line => new
+            {
+                line.LineNo, line.AccountId, line.CostCenterId, line.CostObjectType, line.CostObjectId, line.PartnerId,
+                line.CurrencyCd, debit = Exact(line.Debit), credit = Exact(line.Credit),
+                rate = Exact(line.FxRate), original = Exact(line.OrigAmount),
+            }),
         }));
-        return new("Main Finance", id, Contract, digest, source, kind, entry.SourceDocNo, date);
+        return new("Main Finance", id, Contract, digest, source, kind, entry.SourceDocNo, date, ruleId);
+
+        static string? Exact(decimal? value) => value?.ToString("G29", CultureInfo.InvariantCulture);
     }
 
     internal bool Matches(JournalEntry entry) => Id != Guid.Empty && Source == entry.Source &&
-        !string.IsNullOrWhiteSpace(Kind) && this == Bind(entry, Id, Source, Kind);
+        RuleId != Guid.Empty && !string.IsNullOrWhiteSpace(Kind) && this == Bind(entry, Id, Source, Kind, RuleId);
 
     internal static BudgetPostingSourceV1 Manual(JournalEntry entry) =>
         Bind(entry, entry.Id, VoucherSource.Manual, "MANUAL");
@@ -45,18 +54,20 @@ internal sealed record BudgetPostingSourceV1(string Owner, Guid Id, string Versi
                 rule.EventType != generated.EventType || rule.VoucherSource != generated.Source ||
                 generated.SourceDocNo != entry.SourceDocNo || generated.BizDate != entry.VoucherDate ||
                 generated.Source != entry.Source) return null;
-            var source = generated.EventType switch
+            if (writer is null || generated.CostCenterId != null || generated.HeaderGuids.Count != 0) return null;
+            var current = await LoadRule(db, rule.Id, generated.EventType, generated.Source);
+            if (current is null) return null;
+            var origin = (generated.Source, generated.EventType) switch
             {
-                "AP.InvoicePosted" or "AP.CreditMemo" or "AP.Payment" or "AP.Prepayment" => VoucherSource.AP,
-                "AR.Revenue" or "AR.CreditMemo" or "AR.Receipt" or "AR.Advance" => VoucherSource.AR,
-                "AR.Cogs" or "AR.CogsReversal" or "Subcontract.CostPosted" => VoucherSource.Cost,
-                "Inventory.Received" or "Inventory.Scrapped" or "Inventory.AdjustGain" or "Inventory.AdjustLoss" => VoucherSource.Inventory,
-                _ => VoucherSource.Manual,
+                (VoucherSource.AP, "AP.InvoicePosted" or "AP.CreditMemo") => await Invoice(db, entry, generated, current.Id),
+                (VoucherSource.AR, "AR.Revenue" or "AR.CreditMemo") or
+                (VoucherSource.Cost, "AR.Cogs" or "AR.CogsReversal") => await Receivable(db, entry, generated, current.Id),
+                (VoucherSource.Inventory, "Inventory.Received" or "Inventory.Scrapped" or "Inventory.AdjustGain" or
+                    "Inventory.AdjustLoss") => await Inventory(db, entry, generated, current.Id),
+                _ => null,
             };
-            if (source == VoucherSource.Manual || source != rule.VoucherSource) return null;
-            if (generated.EventType is "AP.InvoicePosted" or "AP.CreditMemo")
-                return await Invoice(db, entry, generated);
-            return Bind(entry, rule.Id, source, generated.EventType);
+            return origin is not null && await new AutoVoucherEngine(db, writer).MatchesEffectAsync(entry, generated, current)
+                ? origin : null;
         }
 
         var document = entry.SourceDocNo;
@@ -137,18 +148,26 @@ internal sealed record BudgetPostingSourceV1(string Owner, Guid Id, string Versi
                 entry.Lines.Select(line => (line.AccountId, line.PartnerId, line.Debit, line.Credit)).Order());
     }
 
-    private static async Task<BudgetPostingSourceV1?> Invoice(CP6Context db, JournalEntry entry, FinBizEvent? generated)
+    private static async Task<BudgetPostingSourceV1?> Invoice(CP6Context db, JournalEntry entry, FinBizEvent? generated,
+        Guid? ruleId = null)
     {
         var invoices = await db.ApInvoices.FromSqlInterpolated($"""
-            SELECT * FROM public."Fin_ApInvoice" WHERE "TenantId"={db.CurrentTenantId} AND "No"={entry.SourceDocNo} FOR SHARE
-            """).AsNoTracking().Include(row => row.Lines).ToArrayAsync();
+            SELECT * FROM public."Fin_ApInvoice" WHERE "TenantId"={db.CurrentTenantId} AND "No"={entry.SourceDocNo} FOR UPDATE
+            """).AsNoTracking().ToArrayAsync();
         if (invoices is not [var invoice] || invoice.Status != ApInvoiceStatus.Draft || invoice.JournalEntryId != null ||
-            invoice.InvoiceDate != entry.VoucherDate || invoice.Lines.Count == 0) return null;
+            invoice.InvoiceDate != entry.VoucherDate) return null;
+        invoice.Lines = await db.ApInvoiceLines.FromSqlInterpolated($"""
+            SELECT * FROM public."Fin_ApInvoiceLine" WHERE "TenantId"={db.CurrentTenantId} AND "InvoiceId"={invoice.Id} FOR SHARE
+            """).AsNoTracking().ToListAsync();
+        if (invoice.Lines.Count == 0) return null;
         var kind = invoice.IsCreditMemo ? "AP.CreditMemo" : "AP.InvoicePosted";
         if (generated is not null)
         {
             if (generated.EventType != kind || generated.PartnerId != invoice.SupplierId ||
-                generated.CurrencyCd != invoice.CurrencyCd || generated.EffectiveRate != (generated.IsBaseCurrency ? 1m : invoice.FxRate) ||
+                generated.CurrencyCd != invoice.CurrencyCd || generated.FxRate != (string.IsNullOrEmpty(invoice.CurrencyCd) ? (decimal?)null : invoice.FxRate) ||
+                generated.HeaderAmounts.Count != 2 || !generated.HeaderAmounts.ContainsKey("GrossAmount") ||
+                !generated.HeaderAmounts.ContainsKey("TaxAmount") || generated.DocLines.Any(line => line.Guids.Count != 1 ||
+                    line.Amounts.Count != 1 || !line.Amounts.ContainsKey("Amount")) ||
                 generated.GetAmount("GrossAmount") != invoice.GrossAmount || generated.GetAmount("TaxAmount") != invoice.TaxAmount ||
                 !generated.DocLines.Select(line => (line.GetGuid("ExpenseAccountId"), line.CostCenterId, line.GetAmount("Amount")))
                     .Order().SequenceEqual(invoice.Lines.Select(line => ((Guid?)line.ExpenseAccountId, line.CostCenterId, line.Amount)).Order()))
@@ -161,15 +180,17 @@ internal sealed record BudgetPostingSourceV1(string Owner, Guid Id, string Versi
             var control = await db.PostingRules.AsNoTracking().Where(row => row.IsActive && row.EventType == kind &&
                     row.VoucherSource == VoucherSource.AP).SelectMany(row => row.Lines)
                 .Where(line => line.Source == RuleLineSource.FixedRole && line.AmountField == "GrossAmount")
-                .Select(line => line.FallbackAccountId).ToArrayAsync();
+                .Select(line => new { line.RuleId, line.FallbackAccountId }).ToArrayAsync();
             var counterpart = entry.Lines.Where(line => invoice.IsCreditMemo ? line.Debit > 0 : line.Credit > 0).ToArray();
-            if (control is not [Guid account] || counterpart is not [var total] || total.AccountId != account ||
+            if (control is not [{ RuleId: var identity, FallbackAccountId: Guid account }] ||
+                counterpart is not [var total] || total.AccountId != account ||
                 total.Credit + total.Debit != invoice.GrossAmount) return null;
+            ruleId = identity;
             var lines = entry.Lines.Where(line => line != total)
                 .Select(line => (line.AccountId, line.CostCenterId, line.Debit + line.Credit)).Order();
             if (!lines.SequenceEqual(invoice.Lines.Select(line => (line.ExpenseAccountId, line.CostCenterId, line.Amount)).Order()))
                 return null;
         }
-        return Bind(entry, invoice.Id, VoucherSource.AP, kind);
+        return Bind(entry, invoice.Id, VoucherSource.AP, kind, ruleId);
     }
 }

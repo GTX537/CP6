@@ -232,6 +232,15 @@ public class JournalEntryService : IJournalEntryService
 
     private async Task<FinResult> ReverseCoreAsync(Guid entryId, string makerId, string reason, bool autoPost, Guid? makerUserId)
     {
+        var registered = await BudgetApprovalGateV1.Registered(_db, default);
+        if (registered)
+        {
+            var locked = await _db.Database.SqlQuery<Guid>($"""
+                SELECT "Id" AS "Value" FROM public."Fin_JournalEntry"
+                WHERE "TenantId"={_db.CurrentTenantId} AND "Id"={entryId} FOR UPDATE
+                """).ToArrayAsync();
+            if (locked.Length != 1) return FinResult.Fail("E-FIN-130");
+        }
         var origin = await GetAsync(entryId);
         if (origin == null) return FinResult.Fail("E-FIN-130");
         if (origin.Status != JournalStatus.Posted) return FinResult.Fail("E-FIN-120");   // 只有已过账可红冲
@@ -246,7 +255,7 @@ public class JournalEntryService : IJournalEntryService
             Id = Guid.NewGuid(),
             VoucherDate = origin.VoucherDate,
             PeriodId = origin.PeriodId,
-            No = await _seq.NextAsync(SeqKey, origin.VoucherDate),
+            No = registered ? string.Empty : await _seq.NextAsync(SeqKey, origin.VoucherDate),
             Source = VoucherSource.Reversal,
             SourceDocNo = origin.No,
             ReverseOfId = origin.Id,
@@ -276,12 +285,15 @@ public class JournalEntryService : IJournalEntryService
             }).ToList(),
         };
         NormalizeLines(reversal);
+        if (registered && !await BudgetPostingGuardV1.CanStartReversal(_db, reversal))
+            return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
         if (autoPost)
         {
             var budgetGuard = await BudgetPostingGuardV1.Check(_db, reversal, manual: false, creatingMirror: true);
             if (!budgetGuard.Ok) return budgetGuard;
         }
 
+        if (registered) reversal.No = await _seq.NextAsync(SeqKey, origin.VoucherDate);
         origin.ReversedById = reversal.Id;
         origin.Status = JournalStatus.Reversed;
         origin.ModifyDate = now;

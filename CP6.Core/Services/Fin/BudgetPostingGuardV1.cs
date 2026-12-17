@@ -15,7 +15,7 @@ internal static partial class BudgetPostingGuardV1
 {
     private sealed record Binding(Guid Account, Guid Ledger, Guid Root, Guid Version, string Digest, int Type);
     private sealed record Policy(Guid Id, Guid Root, long Version, string Body, string Original, string Reference);
-    private sealed record Match(Guid Id, string Mode, string Basis, string Limit, string Used, string Incoming, bool Exceeded);
+    private sealed record Match(Guid Id, Guid PeriodId, string Mode, string Basis, string Limit, string Used, string Incoming, bool Exceeded);
     private sealed record Leg(Guid Account, Guid? Center, string? ObjectType, string? ObjectId, decimal Debit, decimal Credit);
     private static Leg[] Legs(JournalEntry entry) => entry.Lines.OrderBy(line => line.LineNo)
         .Select(line => new Leg(line.AccountId, line.CostCenterId, line.CostObjectType, line.CostObjectId, line.Debit, line.Credit)).ToArray();
@@ -179,21 +179,30 @@ internal static partial class BudgetPostingGuardV1
         }
         if (entry.ReverseOfId is null && amounts.Values.Any(amount => amount.Sign < 0))
             return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
-        var periods = body.Calendar.Periods.Where(row => row.Number <= period.PeriodNo).Select(row => row.Id).ToArray();
+        var affected = body.Lines.Where(line => amounts.ContainsKey(line.Id)).OrderBy(line => line.Id).ToArray();
+        var forward = affected.Where(line => (line.ControlBasis ?? body.DefaultControlBasis) == "YTD" &&
+            amounts[line.Id].Sign > 0).Select(line => line.Id).ToHashSet();
+        var calendar = body.Calendar.Periods.Where(row => row.Number <= period.PeriodNo || forward.Count != 0)
+            .OrderBy(row => row.Number).ToArray();
+        var periods = calendar.Select(row => row.Id).ToArray();
         var history = await db.JournalEntries.AsNoTracking().Include(journal => journal.Lines)
             .Where(journal => (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                 && periods.Contains(journal.PeriodId) && journal.Lines.Any(line => financial.Contains(line.AccountId)))
             .ToArrayAsync();
         if (history.Any(item => item.Id == entry.Id)) return FinResult.Fail("BUDGET_POSTING_CONFLICT");
-        var used = new Dictionary<Guid, BigInteger>();
+        var used = new Dictionary<(Guid Bucket, Guid Period), BigInteger>();
         foreach (var row in history)
         {
+            var booked = calendar.Single(item => item.Id == row.PeriodId);
+            var date = DateOnly.FromDateTime(row.VoucherDate);
+            if (date < booked.Start || date > booked.End) return FinResult.Fail("BUDGET_CALENDAR_UNPROVEN");
             var byBucket = new Dictionary<Guid, BigInteger>();
             foreach (var leg in Legs(row).Where(leg => financial.Contains(leg.Account)))
             {
                 var mapping = account[leg.Account];
                 var selected = Select(leg, mapping);
                 if (selected is null) return FinResult.Fail("BUDGET_BUCKET_UNPROVEN");
+                if (booked.Number > period.PeriodNo && !forward.Contains(selected.Id)) continue;
                 if ((selected.ControlBasis ?? body.DefaultControlBasis) == "PERIOD" && row.PeriodId != entry.PeriodId) continue;
                 byBucket[selected.Id] = byBucket.GetValueOrDefault(selected.Id) + Net(leg, mapping);
             }
@@ -201,21 +210,32 @@ internal static partial class BudgetPostingGuardV1
                 ? await CanRelease(db, bindings[0].Ledger, row) : false;
             if (releases is null) return FinResult.Fail("BUDGET_HISTORY_UNPROVEN");
             foreach (var (bucket, amount) in byBucket)
-                if (amount.Sign >= 0 || releases.Value) used[bucket] = used.GetValueOrDefault(bucket) + amount;
+            {
+                var key = (bucket, row.PeriodId);
+                if (amount.Sign >= 0 || releases.Value) used[key] = used.GetValueOrDefault(key) + amount;
+            }
         }
-        foreach (var line in body.Lines.Where(line => amounts.ContainsKey(line.Id)).OrderBy(line => line.Id))
+        foreach (var line in affected)
         {
             var basis = line.ControlBasis ?? body.DefaultControlBasis;
             var mode = line.ControlMode ?? body.DefaultControlMode;
-            var limit = Total(line.PeriodAmounts.Where(item => basis == "PERIOD"
-                ? item.PeriodId == entry.PeriodId : periods.Contains(item.PeriodId)).Select(item => item.Value), body.Policy);
             var incoming = amounts[line.Id];
-            var prior = used.GetValueOrDefault(line.Id);
-            var exceeded = prior + incoming > limit;
-            matches.Add(new(line.Id, mode, basis, ActualMoney(limit), ActualMoney(prior), ActualMoney(incoming), exceeded));
-            if (mode == "BLOCK" && exceeded && incoming.Sign > 0)
-                return FinResult.Fail("E-A5-BUDGET-EXCEEDED", line.Id, ActualMoney(limit), ActualMoney(prior),
-                    ActualMoney(incoming), ActualMoney(prior + incoming - limit));
+            var limits = line.PeriodAmounts.ToDictionary(item => item.PeriodId, item => Amount(item.Value, body.Policy));
+            var limit = BigInteger.Zero;
+            var prior = BigInteger.Zero;
+            foreach (var check in calendar)
+            {
+                if (basis == "PERIOD" && check.Id != entry.PeriodId) continue;
+                if (check.Number > period.PeriodNo && !forward.Contains(line.Id)) break;
+                limit += limits[check.Id];
+                prior += used.GetValueOrDefault((line.Id, check.Id));
+                if (check.Number < period.PeriodNo) continue;
+                var exceeded = prior + incoming > limit;
+                matches.Add(new(line.Id, check.Id, mode, basis, ActualMoney(limit), ActualMoney(prior), ActualMoney(incoming), exceeded));
+                if (mode == "BLOCK" && exceeded && incoming.Sign > 0)
+                    return FinResult.Fail("E-A5-BUDGET-EXCEEDED", line.Id, ActualMoney(limit), ActualMoney(prior),
+                        ActualMoney(incoming), ActualMoney(prior + incoming - limit));
+            }
         }
         return FinResult.Pass();
 

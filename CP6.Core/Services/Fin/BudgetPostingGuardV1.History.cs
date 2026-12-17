@@ -69,6 +69,16 @@ internal static partial class BudgetPostingGuardV1
                 line.PartnerId, line.CurrencyCd, line.FxRate, line.OrigAmount);
     }
 
+    internal static async Task<bool> CanStartReversal(CP6Context db, JournalEntry mirror)
+    {
+        var ledgers = await db.Database.SqlQuery<Guid>($"""
+            SELECT ledger_id AS "Value" FROM cp6_budget_approval_v1.postings
+            WHERE tenant_id={db.CurrentTenantId} AND journal_id={mirror.ReverseOfId}
+              AND cp6_budget_approval_v1.is_committed(xmin)
+            """).ToArrayAsync();
+        return ledgers is [var ledger] && await VerifiedOrigin(db, ledger, mirror, creating: true) is not null;
+    }
+
     private static async Task<bool?> VerifiedOrigin(CP6Context db, Guid ledger, JournalEntry mirror, bool creating)
     {
         var source = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
@@ -76,7 +86,8 @@ internal static partial class BudgetPostingGuardV1
         if (source is null || !Mirrors(source, mirror)) return null;
         if (creating)
         {
-            if (source.Status != JournalStatus.Posted || source.ReversedById != null) return null;
+            if (source.Status != JournalStatus.Posted || source.ReversedById != null ||
+                source.PeriodId != mirror.PeriodId || source.VoucherDate != mirror.VoucherDate) return null;
         }
         else if (source.Status != JournalStatus.Reversed || source.ReversedById != mirror.Id) return null;
         if (await db.JournalEntries.AsNoTracking().AnyAsync(row => row.ReverseOfId == source.Id && row.Id != mirror.Id &&

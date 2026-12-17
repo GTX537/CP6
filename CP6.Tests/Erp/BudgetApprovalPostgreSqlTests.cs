@@ -52,7 +52,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return new(db, BudgetApprovalProtection, new(db, permission), masters, null!, [], []);
     }
 
-    private async Task<BudgetApprovalFixture> SetupBudgetApproval(Harness h, bool secondExpense = false)
+    private async Task<BudgetApprovalFixture> SetupBudgetApproval(Harness h, bool secondExpense = false, bool ytd = false)
     {
         var (binding, flows, initial) = await PrepareBinding(h);
         var reviewer = Guid.NewGuid();
@@ -139,8 +139,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var frame = await owner.Open(actor, ledger, scope.EnvironmentId, default);
             var approved = await owner.CreationContext(frame, 2027, default);
             var budgetPolicy = new BudgetPlanningPolicyV1(scope, "CNY", 2, "HALF_UP", false, policyDigest);
-            var line = BudgetDraftRulesV1.Line(Guid.NewGuid(), new(account, null, null), new("EVEN", "1200.00"),
-                calendar.Periods, null, budgetPolicy, "BLOCK", "PERIOD");
+            var spread = ytd ? new BudgetSpreadInputV1("MANUAL", PeriodAmounts: calendar.Periods.Select((id, index) =>
+                new BudgetPeriodValueV1(id, index == 0 ? "100.00" : "0.00")).ToArray()) : new("EVEN", "1200.00");
+            var line = BudgetDraftRulesV1.Line(Guid.NewGuid(), new(account, null, null), spread,
+                calendar.Periods, null, budgetPolicy, "BLOCK", ytd ? "YTD" : "PERIOD");
             var lines = new List<BudgetDraftLineV1> { line };
             if (secondExpense)
             {
