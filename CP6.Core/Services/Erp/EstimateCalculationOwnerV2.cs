@@ -37,7 +37,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
             }
 
             var (row, draft) = await ReadFull(access, read, estimateId, null, token);
-            if (await ReadDraftCommand(access, read, key, token) is not null || await Load(access, read, key, token) is not null)
+            if (await ReadDraftCommand(access, read, key, token) is not null || await Load(access, read, key, token) is not null ||
+                await ReadVersionCommand(access, read, key, token) is not null)
                 throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
             var write = await access.ActionAsync(Resource, "edit", token);
             if (!await write.CanAccessEstimateDraft(row.Creator, row.DepartmentId, token)) throw Missing();
@@ -97,13 +98,22 @@ public sealed partial class EstimateSheetPriceOwnerV2
     public Task<EstimateCalculationRunV2> ReadCalculationAsync(Guid estimateId, Guid runId, CancellationToken ct = default) =>
         DraftAccess(false, (access, read, token) => LoadCalculationRun(access, read, estimateId, runId, token), ct);
 
-    public Task<(object Receipt, string ETag)> RecoverDraftOrCalculationAsync(Guid key, CancellationToken ct = default) =>
-        DraftAccess<(object, string)>(false, async (access, read, token) =>
+    public async Task<(object Receipt, string ETag)> RecoverDraftOrCalculationAsync(Guid key, CancellationToken ct = default)
+    {
+        var (receipt, etag, _) = await RecoverEstimateCommandAsync(key, ct);
+        return (receipt, etag);
+    }
+
+    public Task<(object Receipt, string ETag, string? VersionIntentDigest)> RecoverEstimateCommandAsync(
+        Guid key, CancellationToken ct = default) =>
+        DraftAccess<(object, string, string?)>(false, async (access, read, token) =>
         {
             if (await ReadDraftCommand(access, read, key, token) is { } draft)
-                return (draft.Receipt, draft.Receipt.ETag);
+                return (draft.Receipt, draft.Receipt.ETag, null);
             if (await ReadCalculationCommand(access, read, key, token) is { } calc)
-                return (calc.Receipt, calc.Receipt.ETag);
+                return (calc.Receipt, calc.Receipt.ETag, null);
+            if (await ReadVersionCommand(access, read, key, token) is { } version)
+                return (version.Receipt, version.Receipt.Control.ETag, VersionIntentDigest(version.Original,version.Receipt));
             throw Missing();
         }, ct);
 

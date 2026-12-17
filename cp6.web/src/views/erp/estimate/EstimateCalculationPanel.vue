@@ -63,18 +63,20 @@
         </div>
       </details>
     </template>
+    <EstimateVersionPanel :head="head" :can-edit="canEdit" :run="run" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import EstimateVersionPanel from './EstimateVersionPanel.vue'
 import { isAxiosError } from 'axios'
 import http from '@/api/http'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import {
-  matchesCalculationIntent, matchesCalculationReceipt, matchesCalculationRun,
+  matchesCalculationIntent, matchesCalculationReceipt, matchesCalculationRun, normalizeEstimateTag,
   type CalculationHead, type CalculationIntent, type CalculationRun,
 } from './estimateCalculationRecovery'
 
@@ -183,16 +185,17 @@ async function submit(recover: boolean) {
       const original = await http.get<unknown, { code: number; data?: unknown }>(
         `/main/v2/estimates/commands/${submitted.commandKey}`, { signal: active.signal })
       if (!applies()) return
-      if (original?.code === 0 && matchesCalculationReceipt(original.data, submitted)) {
-        receipt = original.data
+      const prior = normalizeEstimateTag(original?.data)
+      if (original?.code === 0 && matchesCalculationReceipt(prior, submitted)) {
+        receipt = prior
         const result = await http.get<unknown, { code: number; data?: unknown }>(
-          `${path}/${original.data.reference.runId}`, { signal: active.signal })
+          `${path}/${prior.reference.runId}`, { signal: active.signal })
         if (result?.code === 0) data = result.data
       }
     } else {
       const response = await http.post<unknown, { code: number; data?: unknown; receipt?: unknown }>(
         path, submitted.body, { headers: { 'Idempotency-Key': submitted.commandKey, 'If-Match': submitted.etag }, signal: active.signal })
-      if (response?.code === 0) { receipt = response.receipt; data = response.data }
+      if (response?.code === 0) { receipt = normalizeEstimateTag(response.receipt); data = response.data }
     }
     if (!applies()) return
     if (!matchesCalculationReceipt(receipt, submitted) || !matchesCalculationRun(data, receipt)) {

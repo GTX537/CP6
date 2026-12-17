@@ -113,7 +113,8 @@ public sealed partial class EstimateSheetPriceOwnerV2(CP6Context db, SheetPriceP
                 head = await store.ReadDraft(original.EstimateId, null, token) ?? throw Missing();
             }
             var draft = await ReadDraftOriginal(access, read, head, original.EstimateId, token);
-            if (draftDecision is not null || calculationDecision is not null)
+            if (draftDecision is not null || calculationDecision is not null ||
+                await ReadVersionCommand(access, read, commandKey, token) is not null)
                 throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
             foreach (var line in original.Materials)
                 RequireDraftScope(draft, line.Lookup);
