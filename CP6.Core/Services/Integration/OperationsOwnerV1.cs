@@ -302,10 +302,7 @@ public sealed partial class OperationsOwnerV1
             if (write && (committing || rollback != null))
             {
                 Exception cause = rollback == null ? error : new AggregateException(error, rollback);
-                // 仅数据库在 COMMIT 时明确返回的 40001 可供银行绑定判断整笔重试。
-                // 提交前丢失回滚确认时，原语句的 SQLSTATE 不能代替回滚确认。
-                if (resource == BusinessPartner && committing &&
-                    error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" })
+                if (resource == BusinessPartner && committing && IsDirectPartnerCommitAbort(error))
                     cause = new PartnerCommitSerializationAbort(cause);
                 throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN", 503, cause);
             }
@@ -325,6 +322,38 @@ public sealed partial class OperationsOwnerV1
 
     internal sealed class PartnerCommitSerializationAbort(Exception cause)
         : Exception("数据库拒绝提交伙伴事务，发生序列化失败。", cause);
+
+    private static bool IsDirectPartnerCommitAbort(Exception error)
+    {
+        // COMMIT 的回包丢失不能由内层 SQLSTATE 或后续回滚判定。任何包装都保留 UNKNOWN。
+        if (error is not Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure })
+            return false;
+
+        // EF 的提交后回调也能直接抛出服务端 40001（例如另一条 SQL 失败）。
+        // 只接受 Npgsql 事务直接返回 EF 事务、再返回本 Owner 的异常。中间出现回调、
+        // 类型信息缺失或驱动调用路径改变时均不重放。仅在异常路径检查，不读取栈文本。
+        var driverTransaction = false;
+        var efTransaction = false;
+        var frames = new System.Diagnostics.StackTrace(error, false).GetFrames();
+        foreach (var frame in frames)
+        {
+            var type = frame.GetMethod()?.DeclaringType;
+            if (type is null) return false;
+            if (type.Assembly == typeof(object).Assembly) continue;
+            if (typeof(System.Runtime.CompilerServices.IAsyncStateMachine).IsAssignableFrom(type))
+                type = type.DeclaringType;
+            if (type == typeof(OperationsOwnerV1)) return efTransaction && frame == frames[^1];
+            if (type == typeof(RelationalTransaction))
+            {
+                if (!driverTransaction) return false;
+                efTransaction = true;
+                continue;
+            }
+            if (efTransaction || type?.Assembly != typeof(Npgsql.NpgsqlTransaction).Assembly) return false;
+            if (type == typeof(Npgsql.NpgsqlTransaction)) driverTransaction = true;
+        }
+        return false;
+    }
 
     private static bool IsPartnerTransient(Exception error, bool rolledBackWrite)
     {

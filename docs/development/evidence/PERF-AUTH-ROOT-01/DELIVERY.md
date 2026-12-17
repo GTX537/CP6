@@ -171,3 +171,61 @@ HTTP 从发起到读完正文。成功请求按最近秩取 p50/p95，50 次成�
 | partner-final.trx | 53 | 0 | 0 | `3EE7E0D8244E2B5E9BE331AF4AE2734D601DEE239AD2BA832BB2A08AF019744D` |
 
 R1 的 16 个重步骤共持锁 1957 秒。各命令排队秒数相加为 7268 秒，按秒合并重叠队列并扣除本卡持锁后，净等锁约 3422 秒。原件见 `heavy-evidence.csv`。本轮 B01 和重试提示已闭合，独立复核及远端采用由总控处理。未推送，未开 PR、改台账、部署或运行 Actions。
+
+## R2 · 银行绑定提交结果的判定
+
+R2 修复 B02，替代 R1 中仅凭提交阶段和最内层 40001 判断数据库拒绝的实现。R1 的 B01、授权、预取、根语句、业务锁、决定点和超时保持不变。本轮没有改变持锁区间，按返工卡不重测 p95。原 AC 的剩余出口仍为 PERF-BP-FENCE、跨仓专用夹具、历史 Linux 证据缺口及总控负责的远端采用。
+
+- 起点为 `e6a6e6e405567dd21170a683d7d3c03f423545ab`。第 0 步获取并无冲突合入 `origin/main@a7e60fbbe914d3673c45dddeff4410265a661c76`，合并提交 `8d14c483d891b4360560f5b2e6ae85c019ee2c0c`，树 `b3913c01c47b310486b23b723d81fae7fb540e8f`。R2 只改 OperationsOwnerV1.cs、BusinessPartnerTransactionFailurePostgreSqlTests.cs 和本报告。
+- 本轮证据相对 `D:/CP6-test-artifacts/PERF-AUTH-ROOT-01/exec-R2-20261217T040244Z/`。红态另从起点树 `c964bd1ef34c66f7e79519921b57ee7e97f2448a` 导出临时副本。仅叠加新测试和复核测试，产品保持 e6a6e6e4。绿态全部从合并后工作树构建。复核原件 Extra.cs 和 Reliability.cs 与独立复核的 latest 副本散列相同，只在临时构建中引用。
+- 复核的 io-40001 红态是一次提交完成后回调抛出 IOException，内含模拟 40001。原逻辑丢失外层语义，发起第二个事务。两次均由独立连接证实 committed，调用端误收到成功。R2 还验证了回调直接抛出同型异常、包装异常以及在独立连接执行另一条真实 SQL 产生 40001，三者都会在原版触发错误重入。
+
+### 判定边界
+
+`OperationsOwnerV1.cs:302–307,326–356` 仅检查原始提交异常，要求直接的 PostgresException 40001。没有放行任何包装。只有直接异常仍不够，因为提交后回调也可以抛出同型的数据库错误。异常分支用 CLR 栈帧的声明类型核实 NpgsqlTransaction → EF RelationalTransaction → 当前 OperationsOwnerV1 的直接返回路径，识别异步状态机所属类型。既不匹配错误文案，也不读取栈文本。回调介入、类型信息缺失、非本次提交的错误或路径不符均不生成重试标记。驱动、EF 或运行时升级若改变这些帧，可能减少自动重试，调用方将得到 UNKNOWN 并按原键查回。升级时须复验真实延迟触发器。
+
+事后回滚只用于原有清理及错误留存，不能证明提交失败。语句阶段仍由已确认回滚的原规则处理 40001、40P01、55P03、57014、超时和取消。银行绑定只对本人预览的已知序列化中止整笔重试，最多三次。未知结果保持 `503 OPERATIONS_OUTCOME_UNKNOWN / QUERY_ORIGINAL`。真实拒绝与明确回滚继续区分。
+
+### 反例与证明范围
+
+`BusinessPartnerTransactionFailurePostgreSqlTests.cs:107–240` 使用真实隔离库、实际 Owner、银行绑定重试循环、本人受保护预览和控制器结果映射。测试把业务体替换为读取事务号，在提交成功回调注入异常，或在提交前中止并丢失回滚确认。独立连接通过 `pg_xact_status` 查询每个事务，不用异常、内存标记或回滚尝试反推结果。该组证明调用次数和结果分类，不声称发生物理断网或重复落账。实际绑定落库与真实 HTTP 由单独回归验证。
+
+| 案例 | e6a6e6e4 红态 | R2 实测 |
+|---|---|---|
+| 复核原件与仓库用例的 io-40001 | 各执行两次，两个 committed，误报成功 | 各仅一次 committed，UNKNOWN |
+| 单独 IOException、内含 40P01、双子项 AggregateException | 均已正确处理 | 保持一次 committed，UNKNOWN |
+| callback-wrapper、callback-direct、callback-command | 各两次 committed，误报成功 | 各一次 committed，UNKNOWN，不读取重试预览 |
+| rollback-lost 配 40001 | 已确认实际 aborted，但调用端丢失确认 | 保持一次 aborted，UNKNOWN，不读取重试预览 |
+| 本人银行变更的已确认语句中止和服务端 COMMIT 拒绝 | 沿用既有正向合同 | Extra 及 bank 组验证三次上限、非本人不自动重做、无残留、原键重试和回执一致 |
+
+### 验证输入和复验方法
+
+- 每个重步骤独立经 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 PAR-R2-<步骤>`，显式设置 DOTNET_ROOT。构建使用 Release、`--disable-build-servers /m:2 /nodeReuse:false -p:UseSharedCompilation=false`，保留分析器。测试用本机 PostgreSQL 18 新建隔离实例，只使用 DEV-4 的 55952–55999。原筛选式在 `filters.json`、`partner-final.ps1`，红态和复核额外测试通过 `Review.targets` 在临时构建中引用原件。正式回归卸下这些额外测试后只重建测试项目。
+- 原件 Extra.cs 的 SHA-256 为 `1C220A50F415B1C50F765030F5F16ACE3040BE14303336A10DD8AF4721C3AECF`，Reliability.cs 为 `B5C6155CA2036E95C0A47EDEE97FDF5F1B8F22D8952E54DF66361F129DE4212C`。仓库新增用例所在源文件红绿两次散列均为 `D7DBE51B7FBCCB080D1AC55C0F7FAA4C46BD165D5CAB7601F0EB6F46471C6EBE`。
+- 复核构建和正常构建的 Core、WebApi、PostgreSQL 产品程序集逐份 SHA-256 一致，见 `review-assemblies.json` 和 `normal-assemblies.json`。Core 为 `BFE30782F205C17BEEC7ACFF8AD740C78B64197D8E0A94480DB942EEF4C13ABC`。红态产品见 `red-assemblies.txt`。两次测试程序集分别为 `E573153E57A19DE3DC7CFF0B98D5E3F8F92E2BCA8CBCC1C0DB6148F4C0B8F1C2` 和 `D8B4CC5775EA2571D54D030EC9BC6805D5BC7E96452EEF37EAEAB5C17BE26C70`。Extra、Reliability 和真实供方银行专项运行于带复核用例的合并树构建，其余候选组运行于正常构建。
+- 红态共 12 项，7 通过、5 失败。包括复核原件提交组 4 项和新增组 8 项，io-40001 的两种测试入口分别计入。红态失败现场在 `red.log` 第 9–76 行及 `trx/red.trx`。绿态 Extra 共 12 项，含相同 4 个提交用例。仓库新增 8 项均通过，7 个提交后异常各一笔 committed，回滚确认丢失一笔 aborted，8 项均未读取重试预览，控制器返回 503 和 QUERY_ORIGINAL。
+- 前端 Vitest 旧预登记 1/1，独立复核 Resume 4/4，覆盖同身份刷新只查原键、两种 503 保留键和真实 409 不自动重放。vue-tsc --build --force 及 Vite 退出 0，Vite 有分块大小提示。详见 `web.log`、`resume.log`、`type.log`、`vite.log` 和 `heavy-evidence.csv`。未修改前端源代码。
+
+### 结果、去重和未覆盖项
+
+R1 七组按原筛选复验，使用认证组同输入复跑结果后，逐案名称、理论参数、状态和重复次数均与 R1 一致。七组 325 条通过记录，剔除 r1 与 partner-final 重叠的 8 项，合计 **317 通过、0 失败、1 跳过**。首轮 10 个复核原件已包含在这七组的 reliability 内。另有 Extra 12 项和仓库 R2 新增 8 项，总计 **337 通过、0 失败、1 跳过**。这是按不同测试名和参数计算的数量，其中独立探针和仓库用例有相同场景。红态和复跑不重复累计。
+
+- 认证组首次 131/1/1。既有 `AuthenticationStatePostgreSqlTests.cs:112–130` 并发轮换对照 `family=false` 预期 E-SEC-007，实得 E-SEC-008，见 `auth.log:7–16`。该用例直接调用认证服务，未经过伙伴写入。没有修改代码、程序集、过滤式或超时。另起隔离 PG 整组复跑 132/0/1，两个 family 取值都通过。首次差异未复现，原因未确定，保留首次 TRX，不宣称该并发问题已修复。
+- 唯一跳过为 `PGT017_verified_Sso_primary_resolves_the_same_accepted_factor_lockout`，需要独立 CRM 候选和观测连接，与 R1 一致。没有把它计作通过。catalog 实跑打包迁移及身份依赖两项，伙伴 53 项包含真实 Chrome、Main HTTP 和 Unicode 15。浏览器丢失退休成功响应后只用了一个命令键，刷新未重复退休，原件在 `partner-evidence/`。
+- `verify.py` 核对每份 TRX 的逐项结果、重复次数和计数，复核原件 Extra 逐项对照 INTEGRATION-2 最新复核组。原始数据在 `trx/`，汇总见 `verified.txt`。web.log 的 SHA-256 为 `8EEDF6C549DDCB3DF7E367C75E934F08D91A1B263C13856BFFAA29DDC21E0AF4`，resume.log 为 `A9470CDF2AD8EB9CE884BBDDE65716C70B82186EA6B77615F3E399357C5F7375`。
+
+| TRX | 通过 | 失败 | 跳过 | SHA-256 |
+|---|---:|---:|---:|---|
+| red.trx | 7 | 5 | 0 | `A35270B65E2343C6EA2FA28EE1EBA22950ADA5CF881BEAB55D9D1F03A9D7BB1C` |
+| r2.trx | 8 | 0 | 0 | `563EB1BB1B25D2A7F9533C1D85071E9563BA0E837F54283ED543D5FF3102626F` |
+| extra.trx | 12 | 0 | 0 | `4EABDCE15675F58881F253BC772FE3609CB3505C2AD14E9F81A9394A1454BAD7` |
+| auth-repeat.trx | 132 | 0 | 1 | `7E4A8CEC3B6B1C711BEE0FEA9D12B05FBC652E6EB9074308585C7587B1ADDDAE` |
+| catalog.trx | 2 | 0 | 0 | `05438FF8F39EA926C9EDC23155CB898293233F68A4CBB5758AF5A7C562611E90` |
+| permission.trx | 107 | 0 | 0 | `705592D27A1A39CB344D776B0031C53322FDE779CBA1A70790D0768856123425` |
+| auth.trx | 131 | 1 | 1 | `A15B6045BCA32E54514644DFD27C062FA4B92261289A7D93677A2878430BBB56` |
+| partner-final.trx | 53 | 0 | 0 | `B9283D2C274A6C1EA26945A093FFBC05709DD74D6139992B0D92EE0A3F3A39EE` |
+| reliability.trx | 10 | 0 | 0 | `1C11DD3BC18EFCBAB903B5E1A35596292C9CDBE4ADE3ED0A1E80224CF6B5D7F8` |
+| r1.trx | 20 | 0 | 0 | `201CA90E1668B52D8D633B2E97525A2F8DF844A4BE6EA3654A7EB6BCE7E7AA89` |
+| bank.trx | 1 | 0 | 0 | `F225FF202D3ADD0189C8B350BCBE5367BBC649B893D83585B3704F3F04A9C4AB` |
+
+18 个重步骤共持锁 2539 秒。每个命令排队时间相加为 12262 秒，按秒合并重叠区间为 9794 秒，再扣除本卡自己持锁的重叠时间，净等锁约 9135 秒。明细见 `heavy-evidence.csv`。本轮没有推送、开 PR、改台账、执行 Actions 或自行释放席位。B02 交总控安排最后独立复核。

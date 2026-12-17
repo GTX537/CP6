@@ -1,5 +1,7 @@
 using System.Data.Common;
+using System.Reflection;
 using System.Text.Json;
+using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Tests.Platform;
 using CP6.WebApi.Controllers.Erp;
@@ -8,6 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Npgsql;
+using PartnerHttpResult = CP6.Core.Services.Erp.BusinessPartnerWorkspaceV1.HttpResult;
 
 namespace CP6.Tests.Erp;
 
@@ -99,5 +102,140 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             PartnerAuthority(h).ExecuteAsync<bool>(PartnerResource, "add", true, (_, _) => throw rejected));
         Assert.Same(rejected, error);
         Assert.Empty(await h.Db.BusinessPartners.AsNoTracking().ToArrayAsync());
+    }
+
+    private sealed class PartnerCommitReplyProbe : DbTransactionInterceptor
+    {
+        public Func<Task>? AfterCommit { get; set; }
+        public int Hits { get; private set; }
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (AfterCommit is not { } fail) return Task.CompletedTask;
+            AfterCommit = null;
+            Hits++;
+            return fail();
+        }
+    }
+
+    // 用当前主体、真实资料版本与隔离库银行根构造可触发绑定重试的预览。完整绑定另由供方银行专项验证。
+    private async Task<JsonElement> PartnerBindingPreview(Harness h, IDataProtectionProvider protection)
+    {
+        await ProvisionWorkspace(h);
+        var partner = await CreateUsePartner(h, protection);
+        var actors = await SeedGlBoard(h, "r2", "supplier-bank", UseLegal);
+        var id = Guid.NewGuid();
+        var bank = Guid.NewGuid();
+        var digest = new string('a', 64);
+        var original = UseElement(new
+        {
+            bpId = partner.Id, expectedRevision = "1", changes = Array.Empty<object>(), relationChanges = Array.Empty<object>(),
+            financeLinkChanges = new[] { new { kind = "PAYMENT_BANK", reference = new
+            {
+                owner = "FIN-MASTER", id = bank, version = Guid.NewGuid(), digest, purpose = "BP_PAYMENT_BANK_REFERENCE"
+            } } },
+            reason = "模拟本人银行绑定"
+        });
+        var cipher = protection.CreateProtector(BusinessPartnerWorkspaceV1.ProfileOwner, h.Tenant.ToString("D"),
+            "preview", id.ToString("D")).Protect(JsonSerializer.SerializeToUtf8Bytes(original));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_fin_gl_v1.roots(tenant_id,ledger_id,id,code,master_kind)
+              VALUES({h.Tenant},{actors.Ledger},{bank},'SIM-R2','SUPPLIER_BANK');
+            INSERT INTO main_bp.previews(tenant_id,preview_id,actor_id,legal_entity_key,scope_revision,operation,
+                permission_version,intent_hash,source_hash,candidate_hash,protected_body,bp_id,expires_at,can_apply)
+              VALUES({h.Tenant},{id},{h.User},{UseLegal},1,'PROFILE_APPLY','sim',{digest},{digest},{digest},
+                     {cipher},{partner.Id},clock_timestamp()+interval '10 minutes',true)
+            """);
+        h.Db.ChangeTracker.Clear();
+        return UseElement(new { preview = new { previewId = id } });
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData("io-40001")]
+    [InlineData("io")]
+    [InlineData("io-40P01")]
+    [InlineData("aggregate")]
+    [InlineData("callback-wrapper")]
+    [InlineData("callback-direct")]
+    [InlineData("callback-command")]
+    [InlineData("rollback-lost")]
+    public async Task Partner_commit_boundary_unknown_never_repeats_bank_dispatch(string mode)
+    {
+        var commit = new PartnerCommitReplyProbe();
+        var rollback = new PartnerRollbackProbe(mode == "rollback-lost");
+        var hook = new CommandHook();
+        await using var h = await Seed(commit, rollback, hook);
+        var protection = new EphemeralDataProtectionProvider();
+        var body = await PartnerBindingPreview(h, protection);
+        var workspace = UseWorkspace(h, h.Db, protection);
+        var owner = OwnedUseAuthority(h, h.Db);
+        var controller = new BusinessPartnerWorkspaceController(workspace)
+        {
+            ControllerContext = new ControllerContext { HttpContext = h.Http }
+        };
+        h.Http.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("D");
+        await using var observer = server.Context(new TenantContext { CurrentTenantId = h.Tenant });
+        await observer.Database.OpenConnectionAsync();
+        var xids = new List<string>();
+        var previews = 0;
+        string? callbackState = null;
+        var priorRollbacks = rollback.Count;
+        hook.Before = command =>
+        {
+            if (command.CommandText.Contains("FROM main_bp.previews")) previews++;
+            return Task.CompletedTask;
+        };
+        static PostgresException Sql(string state) => new("模拟数据库诊断", "ERROR", "ERROR", state);
+        commit.AfterCommit = async () =>
+        {
+            if (mode == "callback-command")
+            {
+                // 另一连接的真实服务端错误不能证明本次提交失败。
+                await using var other = observer.Database.GetDbConnection().CreateCommand();
+                other.CommandText = "DO $$ BEGIN RAISE EXCEPTION '模拟回调语句失败' USING ERRCODE='40001'; END $$";
+                try { await other.ExecuteNonQueryAsync(); }
+                catch (PostgresException error) { callbackState = error.SqlState; throw; }
+                throw new InvalidOperationException("预期回调语句失败");
+            }
+            throw mode switch
+            {
+                "io" => new IOException("提交回包丢失"),
+                "io-40001" => new IOException("提交回包丢失", Sql("40001")),
+                "io-40P01" => new IOException("提交回包丢失", Sql("40P01")),
+                "aggregate" => new AggregateException(Sql("40001"), new IOException("提交回包丢失")),
+                "callback-wrapper" => new InvalidOperationException("提交回调失败", Sql("40001")),
+                "callback-direct" => Sql("40001"),
+                _ => new InvalidOperationException("不应到达提交后回调")
+            };
+        };
+        // 只替换业务体以观察每个真实事务，保留 Owner、银行重试判断和控制器响应映射。
+        Task<PartnerHttpResult> Execute() => owner.ExecuteAsync(PartnerResource, "profile-query", true, async (_, ct) =>
+        {
+            xids.Add(await h.Db.Database.SqlQueryRaw<string>("""SELECT pg_current_xact_id()::text AS "Value" """).SingleAsync(ct));
+            if (mode == "rollback-lost") throw Sql("40001");
+            return new PartnerHttpResult(new { observed = true });
+        });
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var apply = typeof(BusinessPartnerWorkspaceV1).GetMethod("ApplyWithBankRetry", flags)!
+            .CreateDelegate<Func<JsonElement, Func<Task<PartnerHttpResult>>, CancellationToken, Task<PartnerHttpResult>>>(workspace);
+        var run = typeof(BusinessPartnerWorkspaceController).GetMethod("Run", flags)!
+            .CreateDelegate<Func<Func<Task<PartnerHttpResult>>, Task<IActionResult>>>(controller);
+        var response = await run(() => apply(body, Execute, default));
+        var states = new List<string>();
+        foreach (var xid in xids)
+            states.Add(await observer.Database.SqlQuery<string>($"""SELECT pg_xact_status({xid}::xid8) AS "Value" """).SingleAsync());
+        var result = Assert.IsType<JsonResult>(response);
+        var problem = UseElement(result.Value);
+        var code = problem.TryGetProperty("code", out var errorCode) ? errorCode.GetString() : "SUCCESS";
+        output.WriteLine($"mode={mode} calls={xids.Count} tx={string.Join(',', states)} previews={previews} code={code}");
+        if (mode == "callback-command") Assert.Equal("40001", callbackState);
+        Assert.Equal(mode == "rollback-lost" ? 0 : 1, commit.Hits);
+        if (mode == "rollback-lost") Assert.Equal(priorRollbacks + 1, rollback.Count);
+        Assert.Equal(mode == "rollback-lost" ? "aborted" : "committed", Assert.Single(states));
+        Assert.Equal(0, previews);
+        Assert.Equal(503, result.StatusCode);
+        Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", code);
+        Assert.Equal("QUERY_ORIGINAL", problem.GetProperty("retry").GetString());
     }
 }
