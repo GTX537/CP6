@@ -1,5 +1,6 @@
 <template>
   <div class="task-page">
+    <MobileWork v-if="workAvailable" :key="intent.epoch.value" />
     <el-card shadow="never">
       <div class="toolbar">
         <div>
@@ -17,7 +18,7 @@
         </div>
       </div>
 
-      <el-alert v-if="!writesAvailable" title="Historical MOVE records are read-only; task execution is not enabled." type="info" :closable="false" />
+      <el-alert v-if="!writesAvailable" title="历史 MOVE 记录只读。" type="info" :closable="false" />
       <el-alert v-if="readError" :title="readError" type="error" :closable="false" />
       <el-alert v-if="intent.error.value" :title="intent.error.value" type="warning" :closable="false" />
       <el-form inline class="filters" @submit.prevent>
@@ -140,7 +141,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -152,6 +153,8 @@ import { usePermissionStore } from '@/stores/permission'
 import WmsProductionConsole from './WmsProductionConsole.vue'
 import type { CreateMoveTaskRequest, MobileTask, MobileTaskEvent, MobileTaskQuery } from '@/types/wms/wms'
 
+const MobileWork = defineAsyncComponent(() => import('./MobileWork.vue'))
+const workAvailable = ref(false)
 const { t } = useI18n(), permission = usePermissionStore()
 const loading = ref(false), realtimeOnline = ref(false), writesAvailable = ref(false), readError = ref('')
 const tasks = ref<MobileTask[]>([]), total = ref(0), selected = ref<MobileTask>(), eventHistory = ref<MobileTaskEvent[]>([])
@@ -162,7 +165,7 @@ const createForm = reactive<CreateMoveTaskRequest>(blank())
 let readSequence = 0, reloadRequired = false
 function clearRead() { tasks.value = []; total.value = 0; selected.value = undefined; eventHistory.value = []; detailVisible.value = false; writesAvailable.value = false }
 const intent = useOperationsIntent(() => {
-  readSequence++; reloadRequired = true; clearRead(); loading.value = false; readError.value = 'Identity changed; refresh the current scope.'
+  readSequence++; workAvailable.value = false; reloadRequired = true; clearRead(); loading.value = false; readError.value = 'Identity changed; refresh the current scope.'
   createVisible.value = false; productionVisible.value = false; Object.assign(createForm, blank()); realtimeOnline.value = false
 })
 const permitted = (action: string) => permission.loaded && permission.has(`wms-mobile:${action}`)
@@ -191,8 +194,9 @@ async function reload() {
     if (!current() || !permitted('view')) throw new Error('Stale task read.')
     if (!Array.isArray(result?.items) || !Number.isSafeInteger(result.total) || result.total < 0) throw new Error('Task data could not be read.')
     tasks.value = result.items; total.value = result.total; writesAvailable.value = capability.writesAvailable
+    workAvailable.value = capability.workContract === 'S1-WMS-MOBILE-3'
   } catch (error) {
-    if (current()) { clearRead(); createVisible.value = false; readError.value = 'Tasks could not be read; refresh to check current access.' }
+    if (current()) { workAvailable.value = false; clearRead(); createVisible.value = false; readError.value = 'Tasks could not be read; refresh to check current access.' }
     throw error instanceof Error ? error : new Error('Task read unavailable.')
   } finally { if (current()) loading.value = false }
 }
