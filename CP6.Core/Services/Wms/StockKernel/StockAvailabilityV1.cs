@@ -43,7 +43,7 @@ internal static class StockAvailabilityProjectionV1
 {
     private enum Coverage { Physical, Claim, Hold, Quality, Recall, Stocktake, Technical, Location }
     private sealed record Point(BigInteger At, Coverage Coverage, int Change);
-    private sealed record Located(Guid Pool, Guid Root, decimal Start, decimal End, long Balance);
+    internal sealed record Located(Guid Pool, Guid Root, decimal Start, decimal End, long Balance, bool MissingTime);
 
     internal static StockAvailabilityV1 Unknown(Guid pool, string reason)
         => new(pool, "UNKNOWN", null, null, null, null, null, null, reason);
@@ -102,7 +102,8 @@ internal static class StockAvailabilityProjectionV1
             availability.Status == "COMPLETE" ? coverage : []);
     }
 
-    private static Task<Located[]> Physical(CP6Context db, Guid pool, StockCommittedCutV1 cut, CancellationToken ct)
+    internal static Task<Located[]> Physical(CP6Context db, Guid pool, StockCommittedCutV1 cut, CancellationToken ct,
+        long? through = null)
     {
         var snapshot = cut.For(db);
         return db.Database.SqlQuery<Located>($"""
@@ -116,25 +117,32 @@ internal static class StockAvailabilityProjectionV1
                 AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
                 AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
             ), edges AS (
-              SELECT w.pool_id,r.root_id,p.coordinate,sum(p.change) AS step
+              SELECT w.pool_id,r.root_id,p.coordinate,sum(p.change) AS step,
+                bool_or({through}::bigint IS NOT NULL AND f.effective_utc_ticks IS NULL) AS missing
               FROM target_roots t
               JOIN cp6_stock_posting_v1.root_legs r USING(root_id)
               JOIN cp6_stock_posting_v1.legs l USING(tenant_id,terminal_owner,terminal_id,line_key,ordinal)
               JOIN cp6_stock_posting_v1.pool_writes w USING(tenant_id,movement_id)
               JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+              LEFT JOIN cp6_stock_posting_v1.line_effects f ON {through}::bigint IS NOT NULL
+                AND (f.tenant_id,f.terminal_owner,f.terminal_id,f.line_key)=(r.tenant_id,r.terminal_owner,r.terminal_id,r.line_key)
+                AND f.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                AND pg_visible_in_snapshot(f.writer_xid,{snapshot}::pg_snapshot)
               CROSS JOIN LATERAL (VALUES
                 (r.range_from, CASE WHEN r.ordinal=0 THEN -1 ELSE 1 END),
                 (r.range_to, CASE WHEN r.ordinal=0 THEN 1 ELSE -1 END)) p(coordinate,change)
               WHERE r.tenant_id={db.CurrentTenantId}
+                AND (f.effective_utc_ticks IS NULL OR f.effective_utc_ticks<={through}::bigint)
                 AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
                 AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
               GROUP BY w.pool_id,r.root_id,p.coordinate
             ), segments AS (
-              SELECT pool_id,root_id,coordinate,lead(coordinate) OVER w AS next_coordinate,sum(step) OVER w AS balance
+              SELECT pool_id,root_id,coordinate,lead(coordinate) OVER w AS next_coordinate,sum(step) OVER w AS balance,
+                bool_or(missing) OVER (PARTITION BY root_id) AS missing_time
               FROM edges WINDOW w AS (PARTITION BY pool_id,root_id ORDER BY coordinate)
             )
-            SELECT pool_id AS "Pool",root_id AS "Root",coordinate AS "Start",next_coordinate AS "End",balance::bigint AS "Balance"
-            FROM segments WHERE balance<>0 AND next_coordinate IS NOT NULL
+            SELECT pool_id AS "Pool",root_id AS "Root",coordinate AS "Start",next_coordinate AS "End",balance::bigint AS "Balance",missing_time AS "MissingTime"
+            FROM segments WHERE (balance<>0 OR missing_time) AND next_coordinate IS NOT NULL
             """).ToArrayAsync(ct);
     }
 

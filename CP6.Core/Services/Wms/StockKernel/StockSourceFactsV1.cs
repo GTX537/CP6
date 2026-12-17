@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Core.Services.Wms.StockKernel;
 
-internal static class StockSourceFactsV1
+internal static partial class StockSourceFactsV1
 {
     internal const int Limit = 20_000;
     private const string PendingBookUnproven = "STOCK_BOOK_PENDING_UNPROVEN";
@@ -15,23 +15,17 @@ internal static class StockSourceFactsV1
     private sealed record MovementRow(Guid PoolId, Guid Id, long Sequence, byte[] RowVersion, Guid OriginalId,
         string OriginalOwner, string Producer, string ExecutionKey, string WriteKind, string ResultDigest,
         string DimensionDigest, string? LineKey, int? Ordinal, string? LegKind, decimal? Quantity, string? UnitDigest,
-        DateTime TransactionAt, decimal? Price);
+        DateTime TransactionAt, decimal? Price, bool Physical, string? OppositeKind, decimal? OppositeQuantity,
+        long? Ticks, string? PriorOwner, Guid? PriorId, string? PriorLine, long? PriorTicks);
     private sealed record RootRow(Guid RootId, Guid OriginalId, string OriginalOwner, string LineKey, byte[] Dimensions, byte[] Source);
     private sealed record RelatedMovement(Guid Id, Guid PoolId);
     private sealed record ClaimPool(Guid ClaimId, Guid PoolId);
-    private sealed record MovementRange(Guid MovementId, Guid RootId, decimal Start, decimal End);
+    private sealed record MovementRange(Guid MovementId, int Ordinal, Guid RootId, decimal Start, decimal End, string Account);
 
     internal static async Task<Dataset> Read(CP6Context db, OperationsAccessV1 reader,
         StockCommittedCutV1 cut, StockCommittedCutV1.PoolRow[] pools, StockSourceCutRequestV1 request,
         IStockRestrictionCutSourceV1? provider, bool allowUnexplainedBook, CancellationToken ct)
     {
-        if (request.Evaluation != "CURRENT")
-        {
-            const string reason = "STOCK_EFFECTIVE_CUT_UNPROVEN";
-            return new(pools.OrderBy(pool => pool.Id).Select(pool => new StockSourceFactV1(pool.Id, "POOL", Pool:
-                PoolFact(pool, null, "UNKNOWN", StockAvailabilityProjectionV1.Unknown(pool.Id, reason))))
-                .ToArray(), [], reason, request.PoolIds, [], []);
-        }
         var snapshot = cut.For(db);
         var movements = await ReadMovements(db, request.PoolIds, snapshot, reader.PriceReadable, ct);
         if (movements.Length > Limit) return Gap(request.PoolIds, "STOCK_SOURCE_LIMIT");
@@ -43,9 +37,11 @@ internal static class StockSourceFactsV1
         var related = await db.Database.SqlQuery<RelatedMovement>($"""
             SELECT w.movement_id AS "Id",w.pool_id AS "PoolId"
             FROM cp6_stock_posting_v1.pool_writes w
-            JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(w.tenant_id,w.owner,w.original_id)
+            LEFT JOIN cp6_stock_posting_v1.legs l ON (l.tenant_id,l.movement_id)=(w.tenant_id,w.movement_id)
+            JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_id)=(w.tenant_id,w.original_id)
+              AND e.terminal_owner=CASE WHEN w.owner='WMS_DISPOSITION' THEN l.terminal_owner ELSE w.owner END
             JOIN unnest({originalOwners},{originalIds}) o(owner,original_id)
-              ON (o.owner,o.original_id)=(w.owner,w.original_id)
+              ON (o.owner,o.original_id)=(e.terminal_owner,e.terminal_id)
             WHERE w.tenant_id={db.CurrentTenantId}
               AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
               AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)
@@ -54,16 +50,18 @@ internal static class StockSourceFactsV1
 
         var movementIds = movements.Select(m => m.Id).ToArray();
         var ranges = await db.Database.SqlQuery<MovementRange>($"""
-            SELECT l.movement_id AS "MovementId",r.root_id AS "RootId",r.range_from AS "Start",r.range_to AS "End"
+            SELECT l.movement_id AS "MovementId",r.ordinal AS "Ordinal",r.root_id AS "RootId",r.range_from AS "Start",
+              r.range_to AS "End",r.account_digest AS "Account"
             FROM cp6_stock_posting_v1.root_legs r
-            JOIN cp6_stock_posting_v1.legs l USING (tenant_id,terminal_owner,terminal_id,line_key,ordinal)
+            JOIN cp6_stock_posting_v1.legs l USING (tenant_id,terminal_owner,terminal_id,line_key)
             WHERE r.tenant_id={db.CurrentTenantId} AND l.movement_id=ANY({movementIds})
             """).Take(Limit + 1).ToArrayAsync(ct);
         if (ranges.Length > Limit) return Gap(request.PoolIds, "STOCK_SOURCE_LIMIT");
         var rangesByMovement = ranges.ToLookup(r => r.MovementId);
-        var movementsByPool = movements.ToLookup(m => m.PoolId);
-
-        var claims = await ReadClaimIds(db, request.PoolIds, snapshot, ct);
+        var movementsByPool = movements.Select(m => Explain(db.CurrentTenantId, m, rangesByMovement[m.Id]))
+            .ToLookup(m => m.Row.PoolId);
+        var restating = request.Evaluation != "CURRENT";
+        var claims = restating ? [] : await ReadClaimIds(db, request.PoolIds, snapshot, ct);
         if (claims.Length > Limit) return Gap(request.PoolIds, "STOCK_SOURCE_LIMIT");
         var disclosurePools = request.PoolIds.Concat(related.Select(m => m.PoolId)).ToHashSet();
         var disclosureMovements = movementIds.Concat(related.Select(m => m.Id)).Concat(legacy)
@@ -75,10 +73,26 @@ internal static class StockSourceFactsV1
 
         foreach (var pool in pools.OrderBy(p => p.Id))
         {
-            var originalMovements = movementsByPool[pool.Id].OrderBy(m => m.Sequence).ToArray();
-            var last = originalMovements.LastOrDefault();
+            var originalMovements = movementsByPool[pool.Id].OrderBy(m => m.Row.Sequence).ToArray();
+            var last = originalMovements.LastOrDefault()?.Row;
             frontiers.Add(new(pool.Id, last?.Sequence.ToString(CultureInfo.InvariantCulture), last?.Id,
                 last is null ? null : Convert.ToBase64String(last.RowVersion)));
+
+            // 知识向量先于业务日期筛选。即使最新流水在业务日之后，仍必须保留它的原生水位。
+            if (request.Evaluation == "PLANNED")
+            {
+                const string planningGap = "STOCK_EFFECTIVE_CUT_UNPROVEN";
+                facts.Add(new(pool.Id, "POOL", Pool: PoolFact(pool, null, "UNKNOWN",
+                    StockAvailabilityProjectionV1.Unknown(pool.Id, planningGap))));
+                gap ??= planningGap;
+                continue;
+            }
+            if (restating)
+            {
+                var reason = await Restate(db, cut, pool, originalMovements, request.EffectiveAt!.Value, facts, ct);
+                gap ??= reason;
+                continue;
+            }
 
             var use = request.RequestedUse;
             var question = new StockAvailabilityQuestionV1(pool.Id, use?.Action ?? "", use?.PurposeRef.Id ?? "", use);
@@ -96,11 +110,11 @@ internal static class StockSourceFactsV1
                 availability = StockAvailabilityProjectionV1.Unknown(pool.Id, "STOCK_NATIVE_SOURCE_HEAD_UNPROVEN");
 
             var rootIds = inspection.Slices.Select(s => s.Span.RootId)
-                .Concat(originalMovements.SelectMany(m => rangesByMovement[m.Id]).Select(r => r.RootId))
+                .Concat(originalMovements.SelectMany(m => m.Native.RootRanges).Select(r => r.RootId))
                 .Distinct().Order().ToArray();
             var roots = await ReadRoots(db, rootIds, snapshot, ct);
             var units = roots.Select(root => root.Dimensions.BaseUomRef).Distinct().ToArray();
-            var unexplained = pool.UnexplainedMovements is { Length: > 0 };
+            var unexplained = pool.UnexplainedMovements is { Length: > 0 } || originalMovements.Any(m => !m.Balanced);
             if (roots.Length != rootIds.Length || last is null || units.Length > 1 || unexplained)
                 availability = StockAvailabilityProjectionV1.Unknown(pool.Id, "STOCK_NATIVE_HISTORY_UNPROVEN");
             // 旧账面余额与原生区间不一致时，仅披露已证实原件，不能把兼容余额作为完整数量。
@@ -119,7 +133,7 @@ internal static class StockSourceFactsV1
             facts.AddRange(roots.Select(root => new StockSourceFactV1(pool.Id, "ROOT", Root: root)));
             facts.AddRange(inspection.Slices.Select(slice => new StockSourceFactV1(pool.Id, "SLICE", Slice: slice)));
             foreach (var movement in originalMovements)
-                facts.Add(new(pool.Id, "MOVEMENT", Movement: ToMovement(movement, rangesByMovement[movement.Id])));
+                movement.AppendTo(facts);
             if (availability.Status != "COMPLETE") continue;
             foreach (var item in coverage.OrderBy(c => c.Kind))
             {
@@ -175,13 +189,6 @@ internal static class StockSourceFactsV1
         !string.IsNullOrWhiteSpace(source.Schema) && !string.IsNullOrWhiteSpace(source.DigestDomain) &&
         !string.IsNullOrWhiteSpace(source.Stream) && !string.IsNullOrWhiteSpace(source.Frontier);
 
-    private static StockSourceMovementV1 ToMovement(MovementRow row, IEnumerable<MovementRange> ranges) =>
-        new(row.Id, row.Sequence.ToString(CultureInfo.InvariantCulture), row.OriginalId, row.OriginalOwner, row.Producer,
-            row.ExecutionKey, row.WriteKind, row.ResultDigest, row.DimensionDigest, row.LineKey, row.Ordinal, row.LegKind,
-            row.Quantity.HasValue ? Text(row.Quantity.Value) : null, row.UnitDigest, row.TransactionAt,
-            row.Price?.ToString(CultureInfo.InvariantCulture), ranges
-                .OrderBy(r => r.RootId).ThenBy(r => r.Start).Select(r => new ReturnStockSpanV1(r.RootId, Text(r.Start), Text(r.End))).ToArray());
-
     private static Task<MovementRow[]> ReadMovements(CP6Context db, Guid[] pools, string snapshot, bool priceReadable, CancellationToken ct) =>
         db.Database.SqlQuery<MovementRow>($"""
             SELECT w.pool_id AS "PoolId",t."Id" AS "Id",s.sequence AS "Sequence",w.row_version AS "RowVersion",
@@ -189,12 +196,28 @@ internal static class StockSourceFactsV1
                 e.execution_key AS "ExecutionKey",e.write_kind AS "WriteKind",e.result_digest AS "ResultDigest",
                 w.dimension_digest AS "DimensionDigest",l.line_key AS "LineKey",l.ordinal AS "Ordinal",
                 l.kind AS "LegKind",l.delta AS "Quantity",l.unit_digest AS "UnitDigest",t."TxnDateTime" AS "TransactionAt",
-                CASE WHEN {priceReadable} THEN t."UnitPrice" END AS "Price"
+                CASE WHEN {priceReadable} THEN t."UnitPrice" END AS "Price",t."TxnType" NOT IN ('RSV','UNRSV') AS "Physical",
+                other.kind AS "OppositeKind", other.delta AS "OppositeQuantity", f.effective_utc_ticks AS "Ticks",
+                f.reverses_owner AS "PriorOwner", f.reverses_id AS "PriorId", f.reverses_line_key AS "PriorLine",
+                prior.effective_utc_ticks AS "PriorTicks"
             FROM cp6_stock_posting_v1.pool_writes w
-            JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(w.tenant_id,w.owner,w.original_id)
+            LEFT JOIN cp6_stock_posting_v1.legs l ON (l.tenant_id,l.movement_id,l.terminal_id)=(w.tenant_id,w.movement_id,w.original_id)
+            JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_id)=(w.tenant_id,w.original_id)
+              AND e.terminal_owner=CASE WHEN w.owner='WMS_DISPOSITION' THEN l.terminal_owner ELSE w.owner END
             JOIN cp6_stock_return_v1.movement_sequences s ON (s.tenant_id,s.pool_id,s.movement_id)=(w.tenant_id,w.pool_id,w.movement_id)
             JOIN public."T_StockTransaction" t ON (t."TenantId",t."Id")=(w.tenant_id,w.movement_id)
-            LEFT JOIN cp6_stock_posting_v1.legs l ON (l.tenant_id,l.movement_id)=(w.tenant_id,w.movement_id)
+            LEFT JOIN cp6_stock_posting_v1.legs other ON
+              (other.tenant_id,other.terminal_owner,other.terminal_id,other.line_key,other.ordinal)=
+              (l.tenant_id,e.terminal_owner,l.terminal_id,l.line_key,l.opposite)
+            LEFT JOIN cp6_stock_posting_v1.line_effects f ON (f.tenant_id,f.terminal_owner,f.terminal_id,f.line_key)=
+              (l.tenant_id,e.terminal_owner,l.terminal_id,l.line_key)
+              AND f.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(f.writer_xid,{snapshot}::pg_snapshot)
+            LEFT JOIN cp6_stock_posting_v1.line_effects prior ON
+              (prior.tenant_id,prior.terminal_owner,prior.terminal_id,prior.line_key)=
+              (f.tenant_id,f.reverses_owner,f.reverses_id,f.reverses_line_key)
+              AND prior.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(prior.writer_xid,{snapshot}::pg_snapshot)
             WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id=ANY({pools})
               AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
               AND pg_visible_in_snapshot(e.writer_xid,{snapshot}::pg_snapshot)

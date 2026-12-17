@@ -47,8 +47,9 @@ internal sealed class StockCommittedCutV1
                             WHEN t."TxnType"='OUT' THEN -t."Qty" ELSE t."Qty" END) AS "Physical",
                    sum(w.allocated_delta) AS "Allocated"
             FROM cp6_stock_posting_v1.pool_writes w
-            JOIN cp6_stock_posting_v1.executions e
-              ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(w.tenant_id,w.owner,w.original_id)
+            LEFT JOIN cp6_stock_posting_v1.legs l ON (l.tenant_id,l.movement_id)=(w.tenant_id,w.movement_id)
+            JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_id)=(w.tenant_id,w.original_id)
+              AND e.terminal_owner=CASE WHEN w.owner='WMS_DISPOSITION' THEN l.terminal_owner ELSE w.owner END
             JOIN public."T_StockTransaction" t ON (t."TenantId",t."Id")=(w.tenant_id,w.movement_id)
             WHERE w.tenant_id={db.CurrentTenantId} AND w.pool_id=ANY({poolIds})
               AND e.writer_xid=pg_current_xact_id_if_assigned()
@@ -66,7 +67,9 @@ internal sealed class StockCommittedCutV1
                     (p."TenantId",p."WarehouseCd",p."LocationCd",p."ProductCd",p."LotNo") AND NOT t."IsDeleted"
                 AND NOT EXISTS (
                   SELECT FROM cp6_stock_posting_v1.pool_writes w
-                  JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_owner,e.terminal_id)=(w.tenant_id,w.owner,w.original_id)
+                  LEFT JOIN cp6_stock_posting_v1.legs l ON (l.tenant_id,l.movement_id)=(w.tenant_id,w.movement_id)
+                  JOIN cp6_stock_posting_v1.executions e ON (e.tenant_id,e.terminal_id)=(w.tenant_id,w.original_id)
+                    AND e.terminal_owner=CASE WHEN w.owner='WMS_DISPOSITION' THEN l.terminal_owner ELSE w.owner END
                   JOIN cp6_stock_return_v1.movement_sequences s ON (s.tenant_id,s.pool_id,s.movement_id)=(w.tenant_id,w.pool_id,w.movement_id)
                   WHERE (w.tenant_id,w.pool_id,w.movement_id)=(p."TenantId",p."Id",t."Id")
                 )
