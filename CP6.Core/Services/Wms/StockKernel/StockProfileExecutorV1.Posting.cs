@@ -10,7 +10,7 @@ namespace CP6.Core.Services.Wms.StockKernel;
 internal static partial class StockProfileRegistryV1
 {
     internal static readonly string[] PostingTables =
-        ["cp6_stock_posting_v1.action_results","cp6_stock_posting_v1.aliases","cp6_stock_posting_v1.claim_spends","cp6_stock_posting_v1.command_keys","cp6_stock_posting_v1.control_ranges","cp6_stock_posting_v1.executions","cp6_stock_posting_v1.legs","cp6_stock_posting_v1.outbox","cp6_stock_posting_v1.pool_writes","cp6_stock_posting_v1.resolved_ranges","cp6_stock_posting_v1.results","cp6_stock_posting_v1.root_identities","cp6_stock_posting_v1.root_legs","cp6_stock_posting_v1.source_uses"];
+        ["cp6_stock_posting_v1.action_results","cp6_stock_posting_v1.aliases","cp6_stock_posting_v1.claim_spends","cp6_stock_posting_v1.command_keys","cp6_stock_posting_v1.control_ranges","cp6_stock_posting_v1.executions","cp6_stock_posting_v1.legs","cp6_stock_posting_v1.line_effects","cp6_stock_posting_v1.outbox","cp6_stock_posting_v1.pool_writes","cp6_stock_posting_v1.resolved_ranges","cp6_stock_posting_v1.results","cp6_stock_posting_v1.root_identities","cp6_stock_posting_v1.root_legs","cp6_stock_posting_v1.source_uses"];
 }
 
 internal static partial class StockProfileSourceV1
@@ -37,6 +37,7 @@ internal static partial class StockProfileSourceV1
                 ('legs','tenant_id,terminal_owner,terminal_id,line_key,ordinal'),
                 ('legs','tenant_id,terminal_owner,terminal_id,line_key,ordinal,delta,unit_digest'),
                 ('legs','tenant_id,movement_id'),
+                ('line_effects','tenant_id,terminal_owner,terminal_id,line_key'),
                 ('root_legs','tenant_id,terminal_owner,terminal_id,line_key,ordinal,root_id,range_from'),
                 ('root_identities','tenant_id,root_id'),
                 ('command_keys','tenant_id,command_id'),

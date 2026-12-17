@@ -163,8 +163,7 @@ public sealed partial class EstimateSheetPriceOwnerV2
             {
                 if (version.VersionNo is < 1 or > MaximumRevision || !SheetPriceProfileCatalogV1.Digest(version.Digest))
                     throw Invalid("EST_COPY_SOURCE_REQUIRED");
-                if (draftOriginals is null) throw Missing();
-                original = await draftOriginals.SealedVersion(access, head, version, token);
+                original = await CopyVersion(access, read, head, version, token);
                 if (original.EstimateId != id || original.LegalEntityKey != head.LegalEntityKey ||
                     original.BaseCd != head.BaseCd) throw Missing();
                 await RequireDraftDisclosure(access, original, token);
@@ -248,7 +247,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
                 return decided.Receipt;
             }
             if (await Load(access, read, key, token) is not null ||
-                await ReadCalculationCommand(access, read, key, token) is not null)
+                await ReadCalculationCommand(access, read, key, token) is not null ||
+                await ReadVersionCommand(access, read, key, token) is not null)
             {
                 if (id is Guid requested) await ReadFull(access, read, requested, null, token);
                 throw Failure("KEY_REUSED_WITH_DIFFERENT_INTENT");
@@ -307,8 +307,7 @@ public sealed partial class EstimateSheetPriceOwnerV2
             await store.RequireFullMetadata(parentDraft, ct);
             if (parent.Version is { } version)
             {
-                if (draftOriginals is null) throw Missing();
-                parentDraft = await draftOriginals.SealedVersion(access, parentDraft, version, ct);
+                parentDraft = await CopyVersion(access, read, parentDraft, version, ct);
                 if (parentDraft.EstimateId != parent.EstimateId || parentDraft.DraftRevision != parent.DraftRevision)
                     throw Missing();
             }
