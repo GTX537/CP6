@@ -6,7 +6,8 @@ using Microsoft.Extensions.Options;
 using static CP6.Core.Services.Mes.Scheduling.SchedulingValuesV1;
 namespace CP6.Core.Services.Mes.Scheduling;
 
-public sealed partial class SchedulingOwnerV1(CP6Context db,OperationsOwnerV1 owner,ScopeAuthorizationFenceV1 scope,IOptions<SchedulingSimulationOptionsV1> simulation)
+public sealed partial class SchedulingOwnerV1(CP6Context db,OperationsOwnerV1 owner,ScopeAuthorizationFenceV1 scope,IOptions<SchedulingSimulationOptionsV1> simulation,
+    IWorkOrderService? workOrders = null)
 {
     private OperationsOwnerV1 Authority=>owner.Owns(db)&&scope.Owns(db)?owner:throw Error("AUTHORITY_FENCE_UNAVAILABLE",503);
     private SchedulingStoreV1 Store=>new(db,scope.EnvironmentId);

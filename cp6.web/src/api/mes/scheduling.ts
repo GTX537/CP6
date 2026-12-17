@@ -11,8 +11,65 @@ export interface SchedPlan { planId: string; revision: string; digest: string; e
 export interface SchedApply { commandId: string; planId: string; expectedPlanRevision: string; expectedPlanDigest: string; reason: string }
 export interface SchedReply { commandId: string; outcome: string; workId: string; replayed: boolean; result: { applicationRef: SchedRef; oldWoExpected: WoExpected; newWoExpected: WoExpected; ownTransitionRef: SchedRef; operationResults: { operationId: string; oldScheduleRevision: string; newScheduleRevision: string; acceptedInterval: SchedInterval }[] } }
 export interface SchedWork { workId: string; planId: string; state: string; originalCommandId: string | null; payloadDigest: string | null; rootApplyGroup: SchedPlan['rootApplyGroup']; result: SchedReply['result'] | null; canInferNoEffect: false; asOf: string }
+export interface WorkOrderScheduleOperation {
+  occurrenceId: string
+  processCode: string
+  name: string
+  routeSortOrder: number
+  dependsOn: string[]
+  resources: (SchedRef & { kind: string })[]
+  executionState: string
+  plannedInterval: SchedInterval | null
+  actualInterval: SchedInterval | null
+  plannedStartLocal: string | null
+  plannedEndLocal: string | null
+  actualStartLocal: string | null
+  actualEndLocal: string | null
+  plannedReason: string | null
+  actualReason: string | null
+  goodQty: string | null
+  defectQty: string | null
+}
+export interface ScheduleWorkOrder {
+  rootId: string
+  workOrderNo: string
+  snapshotRef: SchedRef
+  priority: string
+  quantity: string
+  unit: string
+  operations: WorkOrderScheduleOperation[]
+}
+export interface WorkOrderCapture {
+  captureId: string
+  siteRef: SchedRef
+  roots: ScheduleWorkOrder[]
+  expiresAt: string
+}
+export interface WorkOrderIntent {
+  commandId: string
+  captureId: string
+  reason: string
+  window: SchedInterval | null
+  estimateMinutes: number | null
+  roots: { rootId: string; snapshotRef: SchedRef; priority: string; changes: { occurrenceId: string; interval: SchedInterval }[] }[]
+}
+export interface WorkOrderCandidate {
+  commandId: string
+  input: WorkOrderIntent
+  capture: WorkOrderCapture
+  groups: { rootId: string; snapshotRef: SchedRef; priority: string; gates: string[]; envelope: SchedInterval | null
+    items: { occurrenceId: string; rank: number; proposedInterval: SchedInterval | null; basis: string; reasons: string[] }[] }[]
+  queues: { resource: SchedRef & { kind: string }; positions: { occurrenceKey: string; ordinal: number }[]; completeForWrite: false }[]
+  eligible: false
+  canStart: false
+  manifestDigest: string
+}
 const root = '/mes/scheduling'
 export const schedulingApi = {
+  workOrderCapture: (ids: string[]) => http.get<WorkOrderCapture>(`${root}/work-order-captures`,
+    { params: new URLSearchParams(ids.map(id => ['rootIds', id])), timeout: 60000 }).then(r => r.data),
+  freezeCandidate: (body: WorkOrderIntent) => http.post<WorkOrderCandidate>(`${root}/work-order-candidates`, body, { timeout: 60000 }).then(r => r.data),
+  workOrderCandidate: (key: string) => http.get<WorkOrderCandidate>(`${root}/work-order-candidates/${key}`, { timeout: 60000 }).then(r => r.data),
   context: () => http.get<SchedContext>(`${root}/context`).then(r => r.data),
   capture: (id: string) => http.get<SchedCapture>(`${root}/roots/${id}/capture`).then(r => r.data),
   prepare: (body: SchedChange) => http.post<SchedPlan>(`${root}/change-plans`, body).then(r => r.data),

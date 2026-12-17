@@ -96,20 +96,23 @@ public partial class WorkOrderService
             ProductName = product.Name,
             ProductionQty = quantity,
             Status = WorkOrderStatus.Draft,
-            Processes = occurrences.Select((o, index) => new WorkOrderProcessDto
-            {
-                ProcessCd = o.Operation.ProcessCode,
-                TaskCd = (index + 1).ToString(CultureInfo.InvariantCulture),
-                ProcessName = o.Operation.Name,
-                SortOrder = o.Operation.SemanticOrder,
-                PlanQty = quantity
-            }).ToList()
+            Processes = ProjectIntakeProcesses(occurrences, quantity)
         };
         var snapshot = new WorkOrderManufacturingSnapshotV1(Guid.NewGuid(), intent.Identity.ReservedRoot, cut.Snapshot,
             request, reservation, deviation, revision, Ref(reservation.Configuration), baseline.OriginalJson,
             occurrences, materialBindings.ToArray());
         return (snapshot, header);
     }
+
+    private static List<WorkOrderProcessDto> ProjectIntakeProcesses(WorkOrderOperationOccurrenceV1[] occurrences, decimal quantity) =>
+        occurrences.Select((o, index) => new WorkOrderProcessDto
+        {
+            ProcessCd = o.Operation.ProcessCode,
+            TaskCd = (index + 1).ToString(CultureInfo.InvariantCulture),
+            ProcessName = o.Operation.Name,
+            SortOrder = o.Operation.SemanticOrder,
+            PlanQty = quantity
+        }).ToList();
 
     private Task<SubstitutionResolutionV1> ResolveIntakeSubstitution(OperationsAccessV1 access,
         EngineeringSourceCutV1 cut, EngineeringSourceRefV1 site, EngineeringSourceRefV1 bom,

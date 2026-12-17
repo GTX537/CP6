@@ -48,9 +48,11 @@
       <template v-if="detail.completeForRoot"><p>完整工单版本 {{ detail.operation.woExpected?.revision }} · 操作计划版本 {{ detail.operation.scheduleRevision }}</p><ul><li v-for="o in detail.rootScheduleContext?.operations" :key="o.operationId">{{ o.processLabel }} · {{ o.occurrenceRef.id }} · {{ range(o.interval) }}</li></ul></template>
       <p v-else>历史参考资料，只读。</p>
     </section>
+    <SchedulingWorkOrderPanel />
   </section>
 </template>
 <script setup lang="ts">
+import SchedulingWorkOrderPanel from './SchedulingWorkOrderPanel.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import SchedulingTimePanel from './SchedulingTimePanel.vue'
