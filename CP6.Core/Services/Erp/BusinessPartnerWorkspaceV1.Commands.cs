@@ -91,7 +91,7 @@ public sealed partial class BusinessPartnerWorkspaceV1
     {
         // 只接受已回滚的语句中止或数据库明确拒绝提交的证据。其他 UNKNOWN 由调用方查原键。
         if (error.Message == "OPERATIONS_OUTCOME_UNKNOWN")
-            return error.InnerException is OperationsOwnerV1.PartnerCommitSerializationAbort;
+            return error.InnerException is OperationsOwnerV1.PartnerCommitFailure { SerializationRejected: true };
         return error.Message == "TECHNICAL_RETRY" &&
             error.InnerException?.GetBaseException() is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure };
     }

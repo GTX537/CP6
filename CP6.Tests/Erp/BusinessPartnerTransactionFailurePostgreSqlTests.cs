@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 using PartnerHttpResult = CP6.Core.Services.Erp.BusinessPartnerWorkspaceV1.HttpResult;
 
@@ -108,10 +109,28 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         public Func<Task>? AfterCommit { get; set; }
         public int Hits { get; private set; }
+        public bool RejectBeforeCommit { get; set; }
+        public List<(string Phase, DbTransaction Transaction, Guid Id)> Events { get; } = [];
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
+            TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            Events.Add(("before", transaction, eventData.TransactionId));
+            if (RejectBeforeCommit) throw new PostgresException("模拟提交前回调失败", "ERROR", "ERROR", "40001");
+            return new(result);
+        }
+
+        public override Task TransactionFailedAsync(DbTransaction transaction, TransactionErrorEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Action == "Commit") Events.Add(("error", transaction, eventData.TransactionId));
+            return Task.CompletedTask;
+        }
 
         public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
             CancellationToken cancellationToken = default)
         {
+            Events.Add(("after", transaction, eventData.TransactionId));
             if (AfterCommit is not { } fail) return Task.CompletedTask;
             AfterCommit = null;
             Hits++;
@@ -216,12 +235,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if (mode == "rollback-lost") throw Sql("40001");
             return new PartnerHttpResult(new { observed = true });
         });
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var apply = typeof(BusinessPartnerWorkspaceV1).GetMethod("ApplyWithBankRetry", flags)!
-            .CreateDelegate<Func<JsonElement, Func<Task<PartnerHttpResult>>, CancellationToken, Task<PartnerHttpResult>>>(workspace);
-        var run = typeof(BusinessPartnerWorkspaceController).GetMethod("Run", flags)!
-            .CreateDelegate<Func<Func<Task<PartnerHttpResult>>, Task<IActionResult>>>(controller);
-        var response = await run(() => apply(body, Execute, default));
+        var response = await RunPartnerBinding(controller, workspace, body, Execute);
         var states = new List<string>();
         foreach (var xid in xids)
             states.Add(await observer.Database.SqlQuery<string>($"""SELECT pg_xact_status({xid}::xid8) AS "Value" """).SingleAsync());
@@ -237,5 +251,121 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(503, result.StatusCode);
         Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", code);
         Assert.Equal("QUERY_ORIGINAL", problem.GetProperty("retry").GetString());
+    }
+
+    private static Task<IActionResult> RunPartnerBinding(BusinessPartnerWorkspaceController controller,
+        BusinessPartnerWorkspaceV1 workspace, JsonElement body, Func<Task<PartnerHttpResult>> execute)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var apply = typeof(BusinessPartnerWorkspaceV1).GetMethod("ApplyWithBankRetry", flags)!
+            .CreateDelegate<Func<JsonElement, Func<Task<PartnerHttpResult>>, CancellationToken, Task<PartnerHttpResult>>>(workspace);
+        var run = typeof(BusinessPartnerWorkspaceController).GetMethod("Run", flags)!
+            .CreateDelegate<Func<Func<Task<PartnerHttpResult>>, Task<IActionResult>>>(controller);
+        return run(() => apply(body, execute, default));
+    }
+
+    [TenantManagementPostgresTheory]
+    [InlineData("forward-npgsql")]
+    [InlineData("forward-ef")]
+    [InlineData("before-40001")]
+    [InlineData("own-commit")]
+    [InlineData("own-limit")]
+    public async Task Partner_commit_boundary_retries_only_the_current_driver_commit(string mode)
+    {
+        const string rejectAtCommit = """
+            CREATE TEMP TABLE partner_commit_probe(i int) ON COMMIT DROP;
+            CREATE FUNCTION pg_temp.reject_partner_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+              BEGIN RAISE EXCEPTION '模拟提交被拒绝' USING ERRCODE='40001'; END $$;
+            CREATE CONSTRAINT TRIGGER reject_partner_commit AFTER INSERT ON partner_commit_probe
+              DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_partner_commit();
+            INSERT INTO partner_commit_probe VALUES(1);
+            """;
+        const string xidSql = """SELECT pg_current_xact_id()::text AS "Value" """;
+        var probe = new PartnerCommitReplyProbe();
+        var hook = new CommandHook();
+        await using var h = await Seed(probe, hook);
+        var protection = new EphemeralDataProtectionProvider();
+        var body = await PartnerBindingPreview(h, protection);
+        var workspace = UseWorkspace(h, h.Db, protection);
+        var owner = OwnedUseAuthority(h, h.Db);
+        var controller = new BusinessPartnerWorkspaceController(workspace)
+        {
+            ControllerContext = new ControllerContext { HttpContext = h.Http }
+        };
+        h.Http.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("D");
+        var tenant = new TenantContext { CurrentTenantId = h.Tenant };
+        await using var observer = server.Context(tenant);
+        await observer.Database.OpenConnectionAsync();
+        await using var other = server.Context(tenant);
+        var forward = mode is "forward-npgsql" or "forward-ef";
+        await using var foreign = forward ? await other.Database.BeginTransactionAsync() : null;
+        string? foreignId = null;
+        Task? forwarded = null;
+        if (foreign != null)
+        {
+            foreignId = await other.Database.SqlQueryRaw<string>(xidSql).SingleAsync();
+            await other.Database.ExecuteSqlRawAsync(rejectAtCommit);
+            // 原样返回另一笔提交的任务，不通过 await 或包装异常改变传播路径。
+            probe.AfterCommit = () => forwarded = mode == "forward-npgsql"
+                ? foreign.GetDbTransaction().CommitAsync() : foreign.CommitAsync();
+        }
+        probe.Events.Clear();
+        probe.RejectBeforeCommit = mode == "before-40001";
+        var previews = 0;
+        hook.Before = command =>
+        {
+            if (command.CommandText.Contains("FROM main_bp.previews")) previews++;
+            return Task.CompletedTask;
+        };
+        var ids = new List<string>();
+        var attempts = new List<(DbTransaction Native, Guid Id)>();
+        Task<PartnerHttpResult> Execute() => owner.ExecuteAsync(PartnerResource, "profile-query", true, async (_, ct) =>
+        {
+            var current = h.Db.Database.CurrentTransaction!;
+            attempts.Add((current.GetDbTransaction(), current.TransactionId));
+            ids.Add(await h.Db.Database.SqlQueryRaw<string>(xidSql).SingleAsync(ct));
+            if (mode == "own-limit" || mode == "own-commit" && ids.Count == 1)
+                await h.Db.Database.ExecuteSqlRawAsync(rejectAtCommit, ct);
+            return new PartnerHttpResult(new { observed = true });
+        });
+        var response = Assert.IsType<JsonResult>(await RunPartnerBinding(controller, workspace, body, Execute));
+        var result = UseElement(response.Value);
+        Task<string> State(string xid) => observer.Database.SqlQuery<string>(
+            $"""SELECT pg_xact_status({xid}::xid8) AS "Value" """).SingleAsync();
+        var states = new List<string>();
+        foreach (var id in ids) states.Add(await State(id));
+        if (foreignId != null)
+        {
+            Assert.DoesNotContain(foreignId, ids);
+            Assert.Equal("aborted", await State(foreignId));
+            Assert.Equal("40001", Assert.IsType<PostgresException>(forwarded?.Exception?.InnerException).SqlState);
+        }
+        var code = result.TryGetProperty("code", out var value) ? value.GetString() : "SUCCESS";
+        var retry = result.TryGetProperty("retry", out var hint) ? hint.GetString() : "NONE";
+        output.WriteLine($"mode={mode} calls={attempts.Count} tx={string.Join(',', states)} previews={previews} status={response.StatusCode ?? 200} code={code} retry={retry}");
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Equal(forward ? 1 : 0, probe.Hits);
+        Assert.Null(h.Db.Database.CurrentTransaction);
+        Assert.Equal(System.Data.ConnectionState.Closed, h.Db.Database.GetDbConnection().State);
+        Assert.Equal(attempts.Select(x => x.Id), probe.Events.Where(e => e.Phase == "before").Select(e => e.Id));
+        Assert.All(probe.Events, e => Assert.Same(Assert.Single(attempts, x => x.Id == e.Id).Native, e.Transaction));
+        if (mode == "own-commit")
+        {
+            Assert.Equal(new[] { "aborted", "committed" }, states);
+            Assert.Equal(new[] { "before", "error", "before", "after" }, probe.Events.Select(e => e.Phase));
+            Assert.Equal(1, previews);
+            Assert.Equal(200, response.StatusCode ?? 200);
+            Assert.True(result.GetProperty("observed").GetBoolean());
+            return;
+        }
+        var exhausted = mode == "own-limit";
+        Assert.Equal(exhausted ? 3 : 1, attempts.Count);
+        Assert.All(states, state => Assert.Equal(forward ? "committed" : "aborted", state));
+        Assert.Equal(exhausted ? 1 : 0, previews);
+        Assert.Equal(503, response.StatusCode);
+        Assert.Equal(exhausted ? "TECHNICAL_RETRY" : "OPERATIONS_OUTCOME_UNKNOWN", code);
+        Assert.Equal(exhausted ? "RETRY_SAME_KEY" : "QUERY_ORIGINAL", retry);
+        Assert.Equal(forward ? new[] { "before", "after", "error" } :
+            Enumerable.Repeat(new[] { "before", "error" }, attempts.Count).SelectMany(x => x), probe.Events.Select(e => e.Phase));
     }
 }

@@ -229,3 +229,25 @@ R1 七组按原筛选复验，使用认证组同输入复跑结果后，逐案�
 | bank.trx | 1 | 0 | 0 | `F225FF202D3ADD0189C8B350BCBE5367BBC649B893D83585B3704F3F04A9C4AB` |
 
 18 个重步骤共持锁 2539 秒。每个命令排队时间相加为 12262 秒，按秒合并重叠区间为 9794 秒，再扣除本卡自己持锁的重叠时间，净等锁约 9135 秒。明细见 `heavy-evidence.csv`。本轮没有推送、开 PR、改台账、执行 Actions 或自行释放席位。B02 交总控安排最后独立复核。
+
+## R3 · 按本次驱动提交的实际结果判定（BLOCKED，未验证）
+
+R3 经用户追加授权，只处理 B02 尾项。起点 `7d26720b8e90a18aff31b556a75de2ff4c9d065e`，获取并普通合入 `origin/main@d0471ead0bad4657f3b0c86c30370b868729b9c4`，合并提交 `44668ed07a050c74c400b14f290bc1e570789055`。合并树 `63db32a2ea66ad8681723d17c3aeeaa4f48c88dc` 与 INTEGRATION-2 复核树一致。
+
+复核在同一合并树上确认，提交后回调直接转交另一连接的 Npgsql 或 EF 提交任务时，旧实现把另一笔事务的 40001 算作本次拒绝。两种情况均观察到本次业务事务两次 committed、读取一次预览、调用方收到成功。见 `D:/CP6-test-artifacts/PERF-AUTH-ROOT-01-VERIFY-R2/boundary/logs/p001.test.log` 第 18、36 行。这是复核的历史失败证据。
+
+本轮删除栈帧判断。伙伴写入沿用 EF 事务事件的提交前、抑制、提交后及错误通知，原 Owner 负责跟踪清理、回滚和释放。只在提交前回调结束后核对当前 EF 事务、绑定的 NpgsqlTransaction 实例及连接，且只在该实例的 CommitAsync 调用内记录直接返回的 40001。标记限于本次执行，外层核对异常对象身份。提交前后回调、其他连接、包装异常或事后回滚均不能提供此证据。语句阶段确认回滚的分类、本人预览和三次上限不变。参照 [EF Core 10.0.15 的提交与释放流程](https://github.com/dotnet/efcore/blob/v10.0.15/src/EFCore.Relational/Storage/RelationalTransaction.cs#L149-L191)，升级 EF 时应核对事件及清理约定。
+
+新增 `Partner_commit_boundary_retries_only_the_current_driver_commit` 五例。forward-npgsql 与 forward-ef 由第三连接核对两边的 pg_xact_status，要求业务只提交一次、回调事务中止、不读取预览，并返回 503 UNKNOWN 和 QUERY_ORIGINAL。before-40001 检查提交前回调失败。own-commit 通过延迟触发器使本次首次提交失败，要求第二次成功。own-limit 检查三次上限。测试一并核对事件顺序、事务实例、事务 ID 和连接释放。未改授权、预取、最终复核、根语句、持锁区间或超时。未改前端、迁移和目录。
+
+证据目录为 `D:/CP6-test-artifacts/PERF-AUTH-ROOT-01/exec-R3-20261217T133719Z/`。按本轮必要测试口径，修复前只选 5 个新增用例，候选只选 BusinessPartnerTransactionFailurePostgreSqlTests.cs 的 25 例和 BusinessPartnerAuthenticationRootPostgreSqlTests.cs 的 16 例。两个文件均属同一分部类，按文件内的方法筛选。旧 337 项、前端、浏览器、目录和性能组不在本轮范围。
+
+**验证阻塞。** 首次红态构建经 heavy-guard 排队 7200 秒，之后按剩余墙钟预算分别限时等待 5500、660、85 秒，全部退出 75。合计净等锁 13445 秒，持锁 0 秒，未实际启动 dotnet。仅调整守卫排队上限，未更改应用或测试超时。见 red-build.log、red-build-run.log、red-build-last.log、red-window.log、heavy-evidence.csv 和 wait-times.json。最后一个持锁标签为 PGT-rest。未干预其他席位。
+
+| 输入 | 实跑 | 状态 |
+|---|---:|---|
+| 7d26720b 红态，仅新增五例 | 0/5 | NOT_RUN，未取得构建锁 |
+| 合并树候选，事务故障文件 | 0/25 | NOT_RUN |
+| 合并树候选，认证根文件 | 0/16 | NOT_RUN |
+
+没有本轮 TRX。静态核对了允许文件、红态产品原件、两边新增测试文件一致性、筛选式及差异格式。编译、转交反例、真实服务端正例、三次上限、回调和释放行为均未在本轮实际验证。此前的复核失败不计为本轮测试，不能据本节宣布 B02 已闭合。红态临时导出已清理，无本轮 PostgreSQL 实例或编译输出，端口 55952–55999 无监听。待主总控安排可持锁的续验窗口，按证据目录 RESUME.md 先完成新增红态，再按同一输入一次执行两文件回归。未推送，未开 PR 或改台账。

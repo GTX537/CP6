@@ -5,6 +5,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Sys;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -224,6 +225,7 @@ public sealed partial class OperationsOwnerV1
         var retained=quantityWriter || serializablePurchaseReceipt ? db.ChangeTracker.Entries().ToDictionary(e=>e.Entity,e=>e.CurrentValues.Clone(),
             ReferenceEqualityComparer.Instance) : null;
         IDbContextTransaction? tx=null;var committing=false;
+        Npgsql.PostgresException? partnerCommitRejection = null;
         try
         {
             // 正式伙伴导出在一个 PostgreSQL 快照中完成授权、筛选和读取。
@@ -278,7 +280,13 @@ public sealed partial class OperationsOwnerV1
                     RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
                 await RequireResourceFactSessionAsync(session, ct);
             }
-            ct.ThrowIfCancellationRequested();committing=true;await tx.CommitAsync(ct);return result;
+            ct.ThrowIfCancellationRequested();
+            committing = true;
+            if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)
+                await CommitPartnerAsync(tx, native, rejected => partnerCommitRejection = rejected, ct);
+            else
+                await tx.CommitAsync(ct);
+            return result;
         }
         catch(Exception error)
         {
@@ -302,8 +310,8 @@ public sealed partial class OperationsOwnerV1
             if (write && (committing || rollback != null))
             {
                 Exception cause = rollback == null ? error : new AggregateException(error, rollback);
-                if (resource == BusinessPartner && committing && IsDirectPartnerCommitAbort(error))
-                    cause = new PartnerCommitSerializationAbort(cause);
+                if (resource == BusinessPartner && committing)
+                    cause = new PartnerCommitFailure(cause, ReferenceEquals(error, partnerCommitRejection));
                 throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN", 503, cause);
             }
             // 正式命令在取根之后才选动作。按实际写事务及底层错误判断，保留明确的业务拒绝。
@@ -320,39 +328,45 @@ public sealed partial class OperationsOwnerV1
         }
     }
 
-    internal sealed class PartnerCommitSerializationAbort(Exception cause)
-        : Exception("数据库拒绝提交伙伴事务，发生序列化失败。", cause);
-
-    private static bool IsDirectPartnerCommitAbort(Exception error)
+    internal sealed class PartnerCommitFailure(Exception cause, bool rejectedByDriver)
+        : Exception("伙伴事务提交未正常完成。", cause)
     {
-        // COMMIT 的回包丢失不能由内层 SQLSTATE 或后续回滚判定。任何包装都保留 UNKNOWN。
-        if (error is not Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.SerializationFailure })
-            return false;
+        internal bool SerializationRejected { get; } = rejectedByDriver;
+    }
 
-        // EF 的提交后回调也能直接抛出服务端 40001（例如另一条 SQL 失败）。
-        // 只接受 Npgsql 事务直接返回 EF 事务、再返回本 Owner 的异常。中间出现回调、
-        // 类型信息缺失或驱动调用路径改变时均不重放。仅在异常路径检查，不读取栈文本。
-        var driverTransaction = false;
-        var efTransaction = false;
-        var frames = new System.Diagnostics.StackTrace(error, false).GetFrames();
-        foreach (var frame in frames)
+    // 保留 EF 的提交拦截、抑制和错误通知。原事务仍由外层 finally 释放并清除连接上的当前事务。
+    private async Task CommitPartnerAsync(IDbContextTransaction tx, Npgsql.NpgsqlTransaction native,
+        Action<Npgsql.PostgresException> recordRejection, CancellationToken ct)
+    {
+        var connection = db.GetService<IRelationalConnection>();
+        var logger = db.GetService<IDiagnosticsLogger<DbLoggerCategory.Database.Transaction>>();
+        var started = DateTimeOffset.UtcNow;
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
         {
-            var type = frame.GetMethod()?.DeclaringType;
-            if (type is null) return false;
-            if (type.Assembly == typeof(object).Assembly) continue;
-            if (typeof(System.Runtime.CompilerServices.IAsyncStateMachine).IsAssignableFrom(type))
-                type = type.DeclaringType;
-            if (type == typeof(OperationsOwnerV1)) return efTransaction && frame == frames[^1];
-            if (type == typeof(RelationalTransaction))
+            var intercept = await logger.TransactionCommittingAsync(connection, native, tx.TransactionId, started, ct);
+            if (!intercept.IsSuppressed)
             {
-                if (!driverTransaction) return false;
-                efTransaction = true;
-                continue;
+                if (!ReferenceEquals(connection.CurrentTransaction, tx) ||
+                    !ReferenceEquals(tx.GetDbTransaction(), native) || !ReferenceEquals(native.Connection, connection.DbConnection))
+                    throw new InvalidOperationException("伙伴事务在提交前已切换。");
+                // 只有此调用直接抛出的服务端拒绝才能登记。回调即使转交另一笔提交的任务也不在此范围内。
+                try { await native.CommitAsync(ct); }
+                catch (Npgsql.PostgresException rejection) when (rejection.SqlState == Npgsql.PostgresErrorCodes.SerializationFailure)
+                {
+                    recordRejection(rejection);
+                    throw;
+                }
             }
-            if (efTransaction || type?.Assembly != typeof(Npgsql.NpgsqlTransaction).Assembly) return false;
-            if (type == typeof(Npgsql.NpgsqlTransaction)) driverTransaction = true;
+            await logger.TransactionCommittedAsync(connection, native, tx.TransactionId, started,
+                System.Diagnostics.Stopwatch.GetElapsedTime(timestamp), ct);
         }
-        return false;
+        catch (Exception error)
+        {
+            await logger.TransactionErrorAsync(connection, native, tx.TransactionId, "Commit", error, started,
+                System.Diagnostics.Stopwatch.GetElapsedTime(timestamp), ct);
+            throw;
+        }
     }
 
     private static bool IsPartnerTransient(Exception error, bool rolledBackWrite)
