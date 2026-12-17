@@ -13,12 +13,13 @@ public sealed partial class QualityPolicyOwnerV1
     internal sealed record PurchaseAdmissionEvidence(PurchaseQualityBasisV1 Commercial, QualityMappedSourceCutV1 Mapped,
         QualityPolicySourceCutV1 Population);
 
-    internal sealed record EnlistedPurchaseAdmission(PurchaseAdmissionEvidence Evidence, Mapped Selection);
+    internal sealed record EnlistedPurchaseAdmission(PurchaseAdmissionEvidence Evidence, Mapped Selection,
+        QualityFamilyCutV1 Family, bool FamilyWriter);
 
     internal async Task<EnlistedPurchaseAdmission> EnlistPurchaseAdmissionAsync(CP6Context transaction, OperationsAccessV1 caller,
         GoodsReceiptProviderV1.ReceiptAdmission admission, EngineeringSourceRefV1 source, EngineeringSourceRefV1 expectedControl,
         ReturnStockWireSourceV1 receiptSource, Guid part, string? expectedContext, bool registerRequired, CancellationToken ct,
-        Func<QualityPolicyResolutionV1, CancellationToken, Task>? holdInspectionEvidence = null)
+        Func<QualityPolicyResolutionV1, CancellationToken, Task>? holdInspectionEvidence = null, bool familyWriter = false)
     {
         RequireParticipant(transaction, caller);
         CurrentStore().RequireSourcePrefix();
@@ -56,8 +57,10 @@ public sealed partial class QualityPolicyOwnerV1
         var writer = registerRequired ? await caller.ActionAsync(OperationsOwnerV1.Quality, "add", ct) : reader;
         var plan = await PlanMapping(writer, original.Population.Population, mapping, [new("0", mapping.LocalExtent)], ct);
         if (holdInspectionEvidence != null) await holdInspectionEvidence(plan.Resolution, ct);
+        // 处置和观察更正预取目录的最强模式，不在任务头之后升级共享锁。
+        if (familyWriter) await CurrentStore().HoldDirectory(plan.Cut.Key, true, ct);
         var selected = await DecideMapping(writer, plan, expectedContext, registerRequired, ct);
-        return new(original, selected);
+        return new(original, selected, plan.Cut, familyWriter);
 
         async Task<PurchaseAdmissionEvidence> Read(OperationsAccessV1 access, CancellationToken cancellation)
         {

@@ -50,7 +50,8 @@ public sealed record IqcRulingInputV1(Guid EpisodeId, string ObservationSnapshot
 
 public sealed record IqcTaskReceiptV1(Guid RequestKey, string Action, string State, Guid ReceiptId, Guid PartId,
     Guid? TaskId, long Revision, string? ObservationSnapshotRef,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcObservationSnapshotV1? Submission = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcObservationSnapshotV1? Submission = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IqcDispositionReceiptV1? Disposition = null);
 
 public sealed record IqcSampleV1(Guid Id, string MemberId, string Point, Guid Collector, DateTimeOffset TakenAt,
     EngineeringSourceRefV1 MemberEvidence, EngineeringSourceRefV1 Scan, EngineeringSourceRefV1 Location, string? Seal);
