@@ -17,12 +17,12 @@ internal static class WorkSlotClaimGates
         await fixture.VerifyOwnerAsync();
         await using var space = Space(fixture, Guid.NewGuid(), new FixtureClock(FixtureNow));
         var available = space.Database.GetMigrations().ToArray();
-        ProbeAssert.Require(available.Length == (fixture.IsPostgreSql ? 1 : 47)
+        ProbeAssert.Require(available.Length == (fixture.IsPostgreSql ? 2 : 47)
                 && available[0] == (fixture.IsPostgreSql
                     ? "20261002161945_PostgreSqlSpaceBaselineV1"
                     : "20260726064940_SpaceE01S01ModelVersionBaseline")
                 && available[^1] == (fixture.IsPostgreSql
-                    ? "20261002161945_PostgreSqlSpaceBaselineV1"
+                    ? "20261216030100_SpaceWarehouseFencesV1"
                     : "20260827053057_SpaceV1UnifiedDraftCreation"),
             "Only the known production Space migration chain may be installed for work-slot gates.");
         var before = (await space.Database.GetAppliedMigrationsAsync()).ToArray();

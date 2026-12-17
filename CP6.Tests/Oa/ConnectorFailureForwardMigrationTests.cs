@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace CP6.Tests.Erp;
 
@@ -62,7 +64,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             GRANT SELECT ON cp6_oa_conn_v1.versions TO wp1218_catalog_only;
             ALTER DEFAULT PRIVILEGES IN SCHEMA cp6_oa_conn_v1 GRANT SELECT ON TABLES TO PUBLIC;
             """);
-        await h.Db.Database.MigrateAsync();
+        await h.Db.GetService<IMigrator>().MigrateAsync(candidate);
         Assert.Equal(before.Append(candidate), await h.Db.Database.GetAppliedMigrationsAsync());
         Assert.Equal(original, await FailureMigrationFacts(h, job.Id));
         foreach (var sample in original)
