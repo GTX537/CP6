@@ -145,7 +145,7 @@ it('在途替换卸载后，原页面迟到的文件拒绝不能放开新页面�
   expect(http.get).toHaveBeenLastCalledWith(expect.stringContaining('/operations/' + body.operationId))
   expect(sessionStorage.getItem(storage)).toBe(raw)
   expect(view!.find('[data-work-retry]').exists()).toBe(false)
-  expect(view!.get('[data-work-recover]').exists()).toBe(true)
+  expect(view!.get('[data-work-recover]').text()).toBe('按原键查询')
   expect(http.post).toHaveBeenCalledTimes(1)
 })
 
@@ -153,7 +153,7 @@ it('分派收到同名文件拒绝不能推断已回滚', async () => {
   http.post.mockRejectedValueOnce(fileRefusal)
   await assign()
   expect(JSON.parse(sessionStorage.getItem(storage)!).state).toBe('UNKNOWN')
-  expect(view!.get('[data-work-recover]').exists()).toBe(true)
+  expect(view!.get('[data-work-recover]').text()).toBe('按原键查询')
   expect(view!.find('[data-work-retry]').exists()).toBe(false)
 })
 
