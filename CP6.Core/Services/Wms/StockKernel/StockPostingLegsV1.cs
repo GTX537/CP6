@@ -6,8 +6,10 @@ using Microsoft.EntityFrameworkCore;
 namespace CP6.Core.Services.Wms.StockKernel;
 
 internal sealed record StockPostingLegV1(string Kind,Guid? Warehouse,Guid? Location,FulfilmentRefV1? Basis,decimal Delta);
+internal sealed record StockPostingLineRefV1(string Owner, Guid Operation, string Line);
 internal sealed record StockPostingLineEffectV1(string LineKey,ReturnStockOccurrenceV1 Leaf,ReturnStockCodeV1 Unit,
-    ReturnStockSpanV1[] Spans,StockPostingLegV1 From,StockPostingLegV1 To);
+    ReturnStockSpanV1[] Spans,StockPostingLegV1 From,StockPostingLegV1 To,
+    long? EffectiveUtcTicks, StockPostingLineRefV1? Reverses = null);
 
 // 只有库位腿落原生库存表；外部、在途、消耗及盘盈亏对方仍作为原账组的一条腿保留。
 internal static class StockPostingLegsV1
@@ -51,7 +53,8 @@ internal static class StockPostingLegsV1
             }
             var spans=line.TryGetProperty("spans",out var selected)
                 ? selected.Deserialize<ReturnStockSpanV1[]>(RmaFormalStoreV1.Json)! : [];
-            effects.Add(new(key,part.Occurrence,part.BaseUomRef,spans,from,to));
+            effects.Add(new(key,part.Occurrence,part.BaseUomRef,spans,from,to,
+                manifest.OccurredAt == default ? null : manifest.OccurredAt.UtcTicks));
         }
         return effects.ToArray();
     }
@@ -116,7 +119,7 @@ internal static class StockPostingLegsV1
 
     private sealed record OriginalLeg(ReturnStockOccurrenceV1 Leaf, ReturnStockCodeV1 Unit, StockPostingLegV1 Leg,
         ReturnStockSpanV1[] Spans);
-    private sealed record ReverseLeg(byte[] Body, Guid? Movement, string Owner, Guid Operation, string Line);
+    private sealed record ReverseLeg(byte[] Body, Guid? Movement, string Owner, Guid Operation, string Line, long? EffectiveUtcTicks);
     private sealed record SelectedSpend(Guid Claim, Guid Binding, decimal Start, decimal End);
 
     internal static async Task<StockPostingLineEffectV1> Reverse(CP6Context db, Guid[] movementIds,
@@ -126,9 +129,13 @@ internal static class StockPostingLegsV1
         var committed = await StockCommittedCutV1.Capture(db, ct);
         var rows = await db.Database.SqlQuery<ReverseLeg>($"""
             SELECT l.body AS "Body", l.movement_id AS "Movement", l.terminal_owner AS "Owner",
-                l.terminal_id AS "Operation", l.line_key AS "Line"
+                l.terminal_id AS "Operation", l.line_key AS "Line", f.effective_utc_ticks AS "EffectiveUtcTicks"
             FROM cp6_stock_posting_v1.legs l
             JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            LEFT JOIN cp6_stock_posting_v1.line_effects f ON
+              (f.tenant_id,f.terminal_owner,f.terminal_id,f.line_key)=(l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key)
+              AND f.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(f.writer_xid,{committed.For(db)}::pg_snapshot)
             WHERE l.tenant_id={db.CurrentTenantId} AND EXISTS(
                 SELECT FROM cp6_stock_posting_v1.legs m WHERE (m.tenant_id,m.terminal_owner,m.terminal_id,m.line_key)=
                     (l.tenant_id,l.terminal_owner,l.terminal_id,l.line_key) AND m.movement_id=ANY({movementIds}))
@@ -175,7 +182,8 @@ internal static class StockPostingLegsV1
         }
         var amount=spans.Sum(s=>StockRmaPostingV1.Number(s.To)-StockRmaPostingV1.Number(s.From));
         var inverse=new StockPostingLineEffectV1(correction.OccurrenceKey,correction,after.Unit,spans,
-            after.Leg with { Delta=-amount },before.Leg with { Delta=amount });
+            after.Leg with { Delta=-amount },before.Leg with { Delta=amount },rows[0].EffectiveUtcTicks,
+            new(rows[0].Owner,rows[0].Operation,rows[0].Line));
         await RequireHeld(db,inverse,ct,committed);
         await RequireHeld(db,inverse,ct);
         return inverse;
@@ -221,5 +229,25 @@ internal static class StockPostingLegsV1
                       {StockRmaPostingV1.Number(span.From)},{StockRmaPostingV1.Number(span.To)},{Account(leg)})
                     """,ct);
         }
+
+        var ticks = effect.EffectiveUtcTicks;
+        if (original.Owner == "WMS-IN-01")
+        {
+            // 退货清单的时间是工作登记时点。同一计划的各收货行可以有不同的实际发生时间。
+            var lineId = Guid.Parse(effect.LineKey);
+            var occurred = await db.Database.SqlQuery<string>($"""
+                SELECT i->>'occurredAt' AS "Value" FROM cp6_stock_return_v1.plans p
+                CROSS JOIN LATERAL jsonb_path_query(convert_from(p.body,'UTF8')::jsonb,'$.lines[*].line.input') i
+                WHERE p.tenant_id={db.CurrentTenantId} AND p.plan_id={original.Id} AND (i->>'lineId')::uuid={lineId}
+                """).SingleAsync(ct);
+            ticks = DateTimeOffset.Parse(occurred, System.Globalization.CultureInfo.InvariantCulture).UtcTicks;
+        }
+        var prior = effect.Reverses;
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_stock_posting_v1.line_effects(tenant_id,terminal_owner,terminal_id,line_key,
+                effective_utc_ticks,reverses_owner,reverses_id,reverses_line_key)
+            VALUES({db.CurrentTenantId},{original.Owner},{original.Id},{effect.LineKey},
+                {ticks},{prior?.Owner},{prior?.Operation},{prior?.Line})
+            """,ct);
     }
 }
