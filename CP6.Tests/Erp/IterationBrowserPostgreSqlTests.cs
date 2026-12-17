@@ -75,8 +75,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task NativeBrowser_actual_iteration_application_reauthorization_has_continuous_PostgreSQL_receipts()
     {
         await using var h = await Seed();
+        // 本场景要求业务委托人在送审后重新登录。登录会更新身份版本，技术检查由另一位有权限的工程人员完成。
+        var engineer = await GrantDelegate(h, "iteration-check-engineer");
+        var source = await CheckSetup(h, sourceOnly: true);
         // 在技术检查前登记浏览器入口和委托动作，实际业务委托仍由浏览器办理。
-        var f = await IterationDecisionSetup(h, beforeCheck: async () =>
+        var f = await IterationDecisionSetup(h, source: source with { CheckAuthor = engineer }, beforeCheck: async () =>
         {
             await EngineeringAction(h, "plm-engineering-iteration", "review-delegate");
             await h.Db.Sys_Menus.Where(x=>x.MenuKey=="plm-engineering-iteration").ExecuteUpdateAsync(x=>x.SetProperty(m=>m.RoutePath,"/plm/engineering-iteration"));
@@ -84,6 +87,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             if(!await h.Db.Sys_RoleMenus.AnyAsync(x=>x.MenuId==menu.MenuId&&x.RoleId==72))h.Db.Sys_RoleMenus.Add(new(){MenuId=menu.MenuId,RoleId=72});
             await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
         });
+        Assert.NotEqual(h.User, engineer);
+        Assert.Equal(engineer, f.Source.Check.Original.ActorId);
         var id=f.Source.Context.IterationId;var owner=IterationReviews(h,f.Source.Files);var issues=await owner.IssuesAsync(id);var issueId=Guid.NewGuid();
         await owner.IssueAsync(id,issues.Etag,new(Guid.NewGuid(),f.Submission,issueId,"CREATE",null,"Browser clarification",new("PROCESS",null,null),h.User,new(2026,11,3),null,"Blocking clarification"));
         await IterationVote(h,f);var receiver=await IterationReceiver(h,f);FactAck(await receiver.Receiver.ReceiveAsync(receiver.Payload));

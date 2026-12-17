@@ -21,7 +21,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
     private static EngineeringSourceCheckService Checks(Harness h, ContentStore files) => new(h.Db, CheckAuthority(h), Documents(h, files), Specifications(h, files));
     private sealed record CheckFixture(ContentStore Files, EngineeringSourceCheckCommandV1 Command, ConfigurationRuleSnapshotV1 Policy,
-        Func<Task<EngineeringSourceCheckCommandV1>>? ConfirmAfterGrants = null);
+        Func<Task<EngineeringSourceCheckCommandV1>>? ConfirmAfterGrants = null, Guid? CheckAuthor = null);
     private async Task<CheckFixture> CheckSetup(Harness h, bool sourceOnly = false)
     {
         var q = await QualitySetup(h, sourceOnly); var quality = await QualityApprove(h, q); await GrantConfiguration(h);

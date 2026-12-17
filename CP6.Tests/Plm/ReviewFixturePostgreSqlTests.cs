@@ -1,9 +1,33 @@
+using CP6.Tests.Platform;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    [CurrentPermissionPostgresFact]
+    public async Task PlmReviewFixture_signing_in_as_the_check_author_invalidates_the_checked_candidate()
+    {
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        var review = await IterationReviewSetup(h, 1);
+        var owner = IterationReviews(h, review.Files);
+        var id = review.Context.IterationId;
+        Assert.Equal(h.User, review.Check.Original.ActorId);
+        Assert.Equal("UNCHANGED", Assert.Single(review.Context.Candidates).SourceDrift);
+        var settings = await DocumentHostSettings(review.Files);
+        settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
+        settings["QualitySpecification__EvidenceMode"] = "DEMO";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings);
+        await Login(host, h);
+        var current = await owner.ContextAsync(id);
+        var candidate = Assert.Single(current.Candidates);
+        Assert.Equal("CHANGED", candidate.SourceDrift);
+        Assert.Contains("AUTHORITY_CHANGED", candidate.Findings);
+        Assert.Equal("ITERATION_REVIEW_CANDIDATE_NOT_READY",
+            await Denied(() => owner.SubmitAsync(id, current.Etag, IterationSubmit(review)), 422));
+        Assert.Empty((await owner.ContextAsync(id)).Submissions);
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task PlmReviewFixture_single_original_still_requires_current_quality_access()
     {

@@ -54,7 +54,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         if(beforeCheck!=null)await beforeCheck(iteration);
         // Check only after all native inputs and permission registrations are established.
         var input = f.ConfirmAfterGrants == null ? f.Command : await f.ConfirmAfterGrants();
-        var checkResult=await checks.CheckAsync(input);var check=await checks.ReadAsync(checkResult.CheckRunId);Assert.True(check.Original.State == "PASS", string.Join("\n", check.Original.Items.Where(row => row.State is "BLOCK" or "UNKNOWN")));
+        var writer = checks;
+        if (f.CheckAuthor is Guid author)
+        {
+            var engineer = DecisionActor(h, author);
+            writer = new(h.Db, CandidateAuthority(engineer), Documents(engineer, f.Files),
+                Specifications(engineer, f.Files), Outputs(engineer, f.Files));
+        }
+        var checkResult=await writer.CheckAsync(input);var check=await checks.ReadAsync(checkResult.CheckRunId);Assert.True(check.Original.State == "PASS", string.Join("\n", check.Original.Items.Where(row => row.State is "BLOCK" or "UNKNOWN")));
         var iterations=Iterations(h,f.Files);var work=await IterationWrite(iterations,IterationChange(iteration.Iteration,"SAVE_TASK") with{Task=IterationTask(h,iteration.Reviewer)});
         work=await IterationWrite(iterations,IterationChange(work,"START"));iteration=iteration with{Iteration=work};
         var candidates=new IterationCandidateService(h.Db,checkAuthority,iterations,checks,ScopeFence(h));
