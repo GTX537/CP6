@@ -95,7 +95,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(forty.Original.GetRawText(), (await owner.RegisterReceiptAsync(fortyKey, fortyInput, default)).Original.GetRawText());
         var rekeyed = await owner.RegisterReceiptAsync(Guid.NewGuid(), fortyInput, default);
         Assert.Equal(forty.ResourceId, rekeyed.ResourceId);
-        Assert.Equal(1, await h.Db.Database.SqlQueryRaw<int>("""SELECT count(*)::int AS "Value" FROM cp6_pur_gr_v1.receipts""").SingleAsync());
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_pur_gr_v1.receipts
+            WHERE tenant_id={h.Tenant} AND arrival_id={arrivalId} AND po_id={poId}
+            """).SingleAsync());
 
         var invalid = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.RegisterReceiptAsync(Guid.NewGuid(),
             Intent(Line("1", "40", "80"), Line("2", "0", "21")), default));
