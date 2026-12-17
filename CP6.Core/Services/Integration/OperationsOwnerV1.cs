@@ -5,6 +5,7 @@ using CP6.Core.Services.Erp;
 using CP6.Core.Services.Sys;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -56,8 +57,19 @@ public sealed partial class OperationsOwnerV1
     {this.db=db;this.http=http;this.currentActor=currentActor;this.catalog=catalog;this.completionSessions=completionSessions;}
     internal bool Owns(CP6Context context)=>ReferenceEquals(db,context);
     internal static T Freeze<T>(T input)=>JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(input))!;
+    internal sealed record PartnerWriteGrant(Guid? CatalogRevision, bool CanReadProfile);
     internal sealed record Authority(string Resource,string Action,UserPermissionContext Actor,FieldPermissionSourceV1 Source,
-        FieldPermissionDecisionV1 Fields,int Scope,string OrganizationVersion);
+        FieldPermissionDecisionV1 Fields,int Scope,string OrganizationVersion, PartnerWriteGrant? PartnerWrite = null);
+
+    private static bool IsPartnerWrite(string resource, string action)
+        => resource == BusinessPartner && action is "add" or "edit";
+
+    // 角色版本覆盖角色动作、字段和范围。菜单动作本身的撤销再恢复由独立的目录版本识别。
+    private Task<Guid?> PartnerCatalogRevisionAsync(CancellationToken ct) =>
+        db.Database.SqlQuery<Guid?>($"""
+            SELECT revision AS "Value" FROM cp6_authentication_v1.identity_admission_revisions
+            WHERE tenant_id={db.CurrentTenantId} AND object_key='permission-catalog'
+            """).SingleOrDefaultAsync(ct);
 
     internal async Task<Authority> AuthorityAsync(string resource,string action,CancellationToken ct)
     {
@@ -123,6 +135,8 @@ public sealed partial class OperationsOwnerV1
     {
         var definition=catalog();
         if(!definition.IsSealed || !definition.Scopes.TryGetValue(resource,out var scope))throw new CurrentPermissionUnavailableException();
+        var partnerWrite = IsPartnerWrite(resource, action);
+        var catalogRevision = partnerWrite ? await PartnerCatalogRevisionAsync(ct) : null;
         var reader=new CurrentFieldPermissionSourceReaderV1(db,http,()=>definition);
         var source=storedDecision?await reader.ReadTrustedSubjectAsync(resource,subject,ct):await reader.ReadAsync(resource,ct);
         var expected=resource == Plm.ReleaseUsePolicy.Resource ? Plm.ReleaseUsePolicy.Fields : resource == Plm.EngineeringDeviationRules.Resource ? Plm.EngineeringDeviationRules.Fields : CP6.Core.Services.Wms.ReturnDispositionOwnersV2.ContainsResource(resource)?Array.Empty<string>():resource==LocationRule?CP6.Core.Services.Wms.LocationRuleValuesV1.Fields:resource==EngineeringIteration?new[]{"Inputs","Metadata","Tasks"}:resource==RequirementSet?new[]{"Members","Scope"}:resource==EngineeringRequirement?new[]{"Definition","Source"}:resource==QualitySpecification?new[]{"Metadata","Requirements"}:resource==ControlledDocument?new[]{"Content","Metadata"}:resource==FileContent?new[]{"Content","FileName"}:resource==BusinessPartner?BusinessPartnerWorkspaceV1.PermissionFields.Select(f=>f.Name).ToArray():resource==ToolInstance?new[]{"CustomerCd","CustomerName","MadeCost","ProductCd","ProductName","Remarks"}:resource==Sample?new[]{"CustomerCd","CustomerName","LentTo","ProductCd","ProductName","Remarks"}:resource==Packaging?new[]{"CarrierCd","Remarks","TrackingNo"}:resource==Routing?new[]{"CustomerCd","ProductCdPrefix","Remarks","RuleName"}:resource==Warehouse?new[]{"AddressText","ManagerCd","Remarks","WarehouseName"}:resource==Location?new[]{"Barcode","LocationName"}:resource==ReportCenter?new[]{"OperatorCd","OwnerCd","Remark"}:resource==Kitting?new[]{"ComponentName","ExecutedTxnNos","KitName","OperatorCd","Remarks"}:resource==Vmi?new[]{"BillingAmount","CustomerName","DailyStorageRate","Remarks"}:resource==Slotting?new[]{"ApproverCd","RecommendationsJson","Remarks"}:resource==CrossDock?new[]{"CustomerCd","OperatorCd","Remarks","SupplierCd"}:resource==LotTrace?new[]{"CustomerName","OperatorCd","Remark","SupplierName"}:resource==MaterialShortage?new[]{"Remark"}:resource is Outbound or Inbound or Receipt or Stock or SheetPricePreflightV1.Resource?new[]{"UnitPrice"}:
@@ -145,8 +159,9 @@ public sealed partial class OperationsOwnerV1
         bool Can(string key) => actor.ActionKeys.Contains(menu + ":" + key) && actions.Contains(key, StringComparer.Ordinal);
         var partnerExport = resource == BusinessPartner && action == "export";
         var partnerProfile = resource == BusinessPartner && action == BusinessPartnerProfileQuery;
-        if (!Can(action) || (partnerProfile || partnerExport) && !Can("query")
-            || partnerExport && !Can(BusinessPartnerProfileQuery))
+        // 写入和档案回读使用同一组字段、角色、菜单动作与范围。每个决定点均从当前原件重新求值。
+        bool CanReadProfile() => Can("query") && Can(BusinessPartnerProfileQuery);
+        if (!Can(action) || (partnerProfile || partnerExport) && !CanReadProfile())
             throw new OrderPriceCorrectionException("ACTION_FORBIDDEN",403);
         var type=actor.DataScopes.GetValueOrDefault(resource,scope.Default);
         if(!scope.Supports.Contains(type) || type is <1 or >5 || type is 2 or 3 && actor.DeptId==null)
@@ -164,7 +179,8 @@ public sealed partial class OperationsOwnerV1
             FieldPermissionCheckV1.NotApplicable,FieldPermissionCheckV1.NotApplicable,FieldPermissionCheckV1.Allowed,FieldPermissionCheckV1.Allowed)));
         var decision=source.Evaluate(source.Versions(Mapping),Mapping,mappings,constraints);
         if(!decision.IsAvailable)throw new CurrentPermissionUnavailableException();
-        return new(resource,action,actor,source,decision,type,await StandaloneDepartmentScopeV1.Version(organizationContext??db,ct));
+        return new(resource,action,actor,source,decision,type,await StandaloneDepartmentScopeV1.Version(organizationContext??db,ct),
+            partnerWrite ? new PartnerWriteGrant(catalogRevision, CanReadProfile()) : null);
     }
 
     internal async Task<T> ExecuteAsync<T>(string resource,string action,bool write,
@@ -209,6 +225,7 @@ public sealed partial class OperationsOwnerV1
         var retained=quantityWriter || serializablePurchaseReceipt ? db.ChangeTracker.Entries().ToDictionary(e=>e.Entity,e=>e.CurrentValues.Clone(),
             ReferenceEqualityComparer.Instance) : null;
         IDbContextTransaction? tx=null;var committing=false;
+        Npgsql.PostgresException? partnerCommitRejection = null;
         try
         {
             // 正式伙伴导出在一个 PostgreSQL 快照中完成授权、筛选和读取。
@@ -216,10 +233,16 @@ public sealed partial class OperationsOwnerV1
                 ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted,ct);
             if (resource == SheetPricePreflightV1.Resource) SheetPriceSourceFenceV1.Enable(db);
             var bpScopeGate = resource == BusinessPartner && await BpUseScopeGate.IsCutoverAsync(db, ct);
+            // 只预取未切换的固定动作。原键恢复、动态动作和委托仍在原有围栏内选取动作。
+            var prefetch = write && !bpScopeGate && IsPartnerWrite(resource, action) &&
+                actionAtFence is null && scopedActionAtFence is null && delegation is null
+                ? await AuthorityAsync(resource, action, ct) : null;
             if (bpScopeGate)
                 await BpUseScopeGate.HoldIamAsync(db, ct);
             else if(readOnlyAuthorityFence) await HoldReadAuthorityFenceAsync(db,ct);
             else await AuthenticationCompletionGateV1.AcquireAsync(db,ct);
+            if (prefetch is not null && await BpUseScopeGate.IsCutoverAsync(db, ct))
+                throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503);
             if (!bpScopeGate) await LockGraph(write,ct,resource);
             if (resource == EngineeringBaseline)
                 await CP6.Core.Services.Plm.EngineeringBaselineSourceFenceV1.Begin(db, ct);
@@ -234,6 +257,8 @@ public sealed partial class OperationsOwnerV1
             var subject = session?.Subject ?? await currentActor(ct);
             if(scopedActionAtFence!=null)selectedAction=await scopedActionAtFence(subject,ct);
             var authority=await AuthorityCoreAsync(delegation?.Resource??resource,delegation?.Action??selectedAction,subject,session != null,ct);
+            // 预取只能使旧意图失效。业务体和审计使用锁内重新认证后的权限，提交前仍走完整终检。
+            if (prefetch is not null) RequireUnchangedAuthority(prefetch, authority);
             var access=new OperationsAccessV1(db,this,authority,storedSubjectSource:session == null ? null :
                 (related, operation, t) => AuthorityCoreAsync(related, operation, subject, true, t)){HoldsWriteFence=write};
             if(delegation!=null)
@@ -255,7 +280,13 @@ public sealed partial class OperationsOwnerV1
                     RequireUnchangedAuthority(initial, await AuthorityCoreAsync(initial.Resource, initial.Action, subject, true, ct));
                 await RequireResourceFactSessionAsync(session, ct);
             }
-            ct.ThrowIfCancellationRequested();committing=true;await tx.CommitAsync(ct);return result;
+            ct.ThrowIfCancellationRequested();
+            committing = true;
+            if (write && resource == BusinessPartner && tx.GetDbTransaction() is Npgsql.NpgsqlTransaction native)
+                await CommitPartnerAsync(tx, native, rejected => partnerCommitRejection = rejected, ct);
+            else
+                await tx.CommitAsync(ct);
+            return result;
         }
         catch(Exception error)
         {
@@ -276,7 +307,17 @@ public sealed partial class OperationsOwnerV1
                     }
                 throw new CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.PostingConflict(error);
             }
-            if(write && (committing || rollback!=null))throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN",503,rollback==null?error:new AggregateException(error,rollback));
+            if (write && (committing || rollback != null))
+            {
+                Exception cause = rollback == null ? error : new AggregateException(error, rollback);
+                if (resource == BusinessPartner && committing)
+                    cause = new PartnerCommitFailure(cause, ReferenceEquals(error, partnerCommitRejection));
+                throw new OrderPriceCorrectionException("OPERATIONS_OUTCOME_UNKNOWN", 503, cause);
+            }
+            // 正式命令在取根之后才选动作。按实际写事务及底层错误判断，保留明确的业务拒绝。
+            if (resource == BusinessPartner && rollback is null && !committing &&
+                IsPartnerTransient(error, write && tx is not null))
+                throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, error);
             if(IsExpectedOwnerFailure(error,ct))throw;
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503,error);
         }
@@ -286,6 +327,62 @@ public sealed partial class OperationsOwnerV1
             if(tx!=null)await tx.DisposeAsync();
         }
     }
+
+    internal sealed class PartnerCommitFailure(Exception cause, bool rejectedByDriver)
+        : Exception("伙伴事务提交未正常完成。", cause)
+    {
+        internal bool SerializationRejected { get; } = rejectedByDriver;
+    }
+
+    // 保留 EF 的提交拦截、抑制和错误通知。原事务仍由外层 finally 释放并清除连接上的当前事务。
+    private async Task CommitPartnerAsync(IDbContextTransaction tx, Npgsql.NpgsqlTransaction native,
+        Action<Npgsql.PostgresException> recordRejection, CancellationToken ct)
+    {
+        var connection = db.GetService<IRelationalConnection>();
+        var logger = db.GetService<IDiagnosticsLogger<DbLoggerCategory.Database.Transaction>>();
+        var started = DateTimeOffset.UtcNow;
+        var timestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            var intercept = await logger.TransactionCommittingAsync(connection, native, tx.TransactionId, started, ct);
+            if (!intercept.IsSuppressed)
+            {
+                if (!ReferenceEquals(connection.CurrentTransaction, tx) ||
+                    !ReferenceEquals(tx.GetDbTransaction(), native) || !ReferenceEquals(native.Connection, connection.DbConnection))
+                    throw new InvalidOperationException("伙伴事务在提交前已切换。");
+                // 只有此调用直接抛出的服务端拒绝才能登记。回调即使转交另一笔提交的任务也不在此范围内。
+                try { await native.CommitAsync(ct); }
+                catch (Npgsql.PostgresException rejection) when (rejection.SqlState == Npgsql.PostgresErrorCodes.SerializationFailure)
+                {
+                    recordRejection(rejection);
+                    throw;
+                }
+            }
+            await logger.TransactionCommittedAsync(connection, native, tx.TransactionId, started,
+                System.Diagnostics.Stopwatch.GetElapsedTime(timestamp), ct);
+        }
+        catch (Exception error)
+        {
+            await logger.TransactionErrorAsync(connection, native, tx.TransactionId, "Commit", error, started,
+                System.Diagnostics.Stopwatch.GetElapsedTime(timestamp), ct);
+            throw;
+        }
+    }
+
+    private static bool IsPartnerTransient(Exception error, bool rolledBackWrite)
+    {
+        if (error is OrderPriceCorrectionException ownerError &&
+            (!rolledBackWrite || ownerError is not { Status: 503, Message: "AUTHORITY_FENCE_UNAVAILABLE" }))
+            return false;
+        return error.GetBaseException() switch
+        {
+            TimeoutException or OperationCanceledException => true,
+            Npgsql.PostgresException { SqlState: "55P03" or "57014" } => true,
+            Npgsql.PostgresException { SqlState: "40001" or "40P01" } => rolledBackWrite,
+            _ => false
+        };
+    }
+
     internal static string PermissionMenu(string resource) => resource switch
     {
         "order" => "erp-order",
@@ -331,7 +428,8 @@ public sealed partial class OperationsOwnerV1
     {
         if(final.Source.SubjectId!=initial.Source.SubjectId || final.Source.SourcePermissionVersion!=initial.Source.SourcePermissionVersion
             || final.Source.RegistryVersion!=initial.Source.RegistryVersion || final.Scope!=initial.Scope
-            || final.OrganizationVersion!=initial.OrganizationVersion || final.Source.TenantExpiresAt<=DateTime.Now)
+            || final.OrganizationVersion!=initial.OrganizationVersion || final.Source.TenantExpiresAt<=DateTime.Now
+            || final.PartnerWrite != initial.PartnerWrite)
             throw new OrderPriceCorrectionException("AUTHORITY_CHANGED",403);
     }
     internal static bool IsExpectedOwnerFailure(Exception error,CancellationToken ct)
