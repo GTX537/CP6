@@ -190,12 +190,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var original = (await service.CreateAsync(PartnerInput("BP-ATOMIC", "原名称"), null))!;
         var id = await h.Db.BusinessPartners.Select(x => x.Id).SingleAsync();
         var identity = await Partners(h).ReadAsync(id);
-        var reads = 0;
+        // 故障锚定已写入、尚未提交的窗口，避免把查询次数当成最终决定点。
+        var updated = false;
+        var injected = false;
+        hook.After = command =>
+        {
+            if (command.CommandText.Contains("UPDATE \"T_WebBusinessPartner\"")) updated = true;
+            return Task.CompletedTask;
+        };
         hook.Before = command =>
         {
-            if (command.CommandText.Contains("WITH field_subject") &&
-                Equals(command.Parameters["field_resource"].Value, PartnerResource) && ++reads == 4)
+            if (updated && command.CommandText.Contains("WITH field_subject") &&
+                Equals(command.Parameters["field_resource"].Value, PartnerResource))
+            {
+                injected = true;
                 throw new IOException("档案回读最终权限检查失败");
+            }
             return Task.CompletedTask;
         };
         try
@@ -205,8 +215,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 () => service.UpdateAsync(original.BpCd, original, "不可信请求主体"));
             Assert.Equal("AUTHORITY_FENCE_UNAVAILABLE", error.Message);
         }
-        finally { hook.Before = null; }
-        Assert.Equal(4, reads);
+        finally { hook.Before = hook.After = null; }
+        Assert.True(injected);
         Assert.Equal("原名称", (await service.GetByCdAsync(original.BpCd))!.BpName);
         Assert.Equal(identity.Reference, (await Partners(h).ReadAsync(id)).Reference);
     }

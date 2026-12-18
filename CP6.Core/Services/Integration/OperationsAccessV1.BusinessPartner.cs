@@ -30,8 +30,7 @@ internal sealed partial class OperationsAccessV1
     internal bool BusinessPartnerNameWritable => authority.Fields.Fields["BpName"].CanWrite;
     internal bool BusinessPartnerNameExportable => authority.Fields.Fields["BpName"].CanExport;
 
-    internal Task<OperationsAccessV1?> BusinessPartnerReadbackAsync(CancellationToken ct)
-        => LinkedSource(OperationsOwnerV1.BusinessPartner, ct, OperationsOwnerV1.BusinessPartnerProfileQuery);
+    internal bool CanReadBusinessPartnerProfile => authority.PartnerWrite?.CanReadProfile == true;
 
     internal void RequireBusinessPartnerCreation()
     {

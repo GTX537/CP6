@@ -947,6 +947,8 @@
     {"name":"immutable","type":58,"table":"intents","schema":"cp6_mes_execution_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_mes_execution_v1","definitionSha256":"a3ee8f7d6bf03ee365f3a230462cf0491f241f71e39bcde934d6f94575e6b4de","functionArguments":""},
     {"name":"keep_original","type":58,"table":"copy_applications","schema":"cp6_mes_work_order_release_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"01a7c7e165010aa02ff83602dc105e0ff044bc15d3162280e335d678eb12f3d6","functionArguments":""},
     {"name":"keep_original","type":58,"table":"handoffs","schema":"cp6_mes_work_order_release_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0d4eca2d00ae3abe906ae5aa4bd1805a617cea75db5608e6c1a06180bb0b286f","functionArguments":""},
+    {"name":"authority_gate","type":6,"table":"entries","schema":"cp6_mobile_work_v3","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"3900eb415c361f919300b30faa4c228883e5820edd34dfe3333644a730fc76c2","functionArguments":""},
+    {"name":"immutable","type":58,"table":"entries","schema":"cp6_mobile_work_v3","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"b38eb06babb3fa7f9c3f52520e9025c4df0bdfaf41a60f1211a9e6f7a1db8794","functionArguments":""},
     {"name":"app_add_sign_links_fact","type":7,"table":"app_add_sign_links","schema":"cp6_native_tasks_v2","enabled":"O","argumentsHex":"","functionName":"operation_fact","argumentCount":0,"functionSchema":"cp6_native_tasks_v2","definitionSha256":"703d951121284acdc9215611447c888aa6dc59ccb809b92301775685e1151221","functionArguments":""},
     {"name":"app_add_sign_links_immutable","type":58,"table":"app_add_sign_links","schema":"cp6_native_tasks_v2","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"6ce17052eb23bcd68eabdc974326c20531544e4d53375dc251bb09966d0584d7","functionArguments":""},
     {"name":"app_add_sign_links_root","type":6,"table":"app_add_sign_links","schema":"cp6_native_tasks_v2","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"1c7dbc997d2123da048da2bcf80493ea86a911791ec4740a69f066e9059841c8","functionArguments":""},
@@ -2821,7 +2823,7 @@
     {"kind":"f","name":"native_guard","owner":"installer","schema":"cp6_location_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"cd16fcff760c0179bf7e0b2d0f7c822030b19078316460b943accb146348f3d1"},
     {"kind":"f","name":"original","owner":"installer","schema":"cp6_location_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"c132485e265267b7ef7bb7ef93aae5427b3a210ab089035133e00297407ccf1c"},
     {"kind":"f","name":"protect","owner":"installer","schema":"cp6_location_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"995b12de5ffb174b18d52136730edc987b9babfbba2d852cae2ac2d1568a9095"},
-    {"kind":"f","name":"ready","owner":"installer","schema":"cp6_location_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"997dd40fbebeda3c808b70a79896285d70f80e3fe45ec356cf1625688107bff8"},
+    {"kind":"f","name":"ready","owner":"installer","schema":"cp6_location_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"359f227cc5457b24d698618ac63278259677fc21acac430c8bc52ecc063ec6f1"},
     {"kind":"f","name":"reserve_code","owner":"installer","schema":"cp6_location_draft_v1","arguments":"tenant uuid, code text","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"2bb4e3e120cf69f79da5ab25dc9a5da7520c008fca01e1bc1d4708e5106be739"},
     {"kind":"f","name":"unscoped_use","owner":"installer","schema":"cp6_location_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"d4546af8d9d939a3d59e2b2483365614453e83b9d0837d6ff4d43190a9122282"},
     {"kind":"f","name":"advance","owner":"installer","schema":"cp6_location_hierarchy_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"1b5cd80c5dc6aeb2bb8d523197c484233258868634bca2d220e3fa62a20a48a0"},
@@ -3213,7 +3215,7 @@
     {"kind":"f","name":"name_original","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"6306c91968c0bef319c5b3e18f40f3b6055dba190a1bec742f7acf350f0c3d03"},
     {"kind":"f","name":"original","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"21368ced6fd81bf1955674922b8952e29f7436ab5fd2a8d2c608181425abd286"},
     {"kind":"f","name":"protect","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"71d7f902d93c7e9a56765a9ccdeba266a28f67c894b4212d6b1a63a516429370"},
-    {"kind":"f","name":"reserve_code","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"tenant uuid, code text","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"c48888cb9a5720abc6e6518445247542a20f52b39856d4c559c32db7f0fc2737"},
+    {"kind":"f","name":"reserve_code","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"tenant uuid, code text","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"09b9101d680f5ae9bd3ddde5953f61d53d70e5b2394a6cc72813dd350b419330"},
     {"kind":"f","name":"use_guard","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"bd5c9098e7dbc0267aea66162f759643a499f6a8e0fdeac320c2497f6c72df79"},
     {"kind":"f","name":"warehouse_change","owner":"installer","schema":"cp6_warehouse_draft_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"796fc7d6fec637bd479f01cc81af82f555abfc2a821309aa161c639ad1233773"},
     {"kind":"f","name":"require_append","owner":"installer","schema":"cp6_wms_iqc_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"df243270f824a3a04a12ac25041a52e717b85d7a0c24c62d54f18feca01bae8a"},
@@ -3608,7 +3610,9 @@
     "20261216004000_SpaceSourceIdentitiesV1",
     "20261216005000_IqcDispositionV1",
     "20261216020000_EstimateVersionV2",
+    "20261216030000_WarehouseSpaceFencesV1",
     "20261216035500_SupplyCutV1",
+    "20261216042700_MobileWorkV3",
     "20261216150000_BudgetApprovalV1"
   ]
 }

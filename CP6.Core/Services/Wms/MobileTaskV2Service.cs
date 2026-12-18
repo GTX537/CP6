@@ -1,4 +1,6 @@
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Pub;
+using Microsoft.AspNetCore.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
@@ -20,6 +22,8 @@ public sealed partial class MobileTaskV2Service : IMobileTaskV2Service
         new(JsonSerializerDefaults.Web);
 
     private readonly OperationsOwnerV1? _owner;
+    private readonly IHttpContextAccessor? _workHttp;
+    private readonly FileContentOwnerV1? _workFiles;
     private readonly CP6Context _db;
     private readonly IWmsSequenceService _sequence;
     private readonly IStockMovementService _stock;
@@ -31,8 +35,11 @@ public sealed partial class MobileTaskV2Service : IMobileTaskV2Service
         IWmsSequenceService sequence,
         IStockMovementService stock,
         IWmsAccessScopeProvider accessScopes,
-        IMobileTaskNotifier? notifier = null, OperationsOwnerV1? owner = null)
+        IMobileTaskNotifier? notifier = null, OperationsOwnerV1? owner = null,
+        IHttpContextAccessor? workHttp = null, FileContentOwnerV1? workFiles = null)
     {
+        _workHttp = workHttp;
+        _workFiles = workFiles;
         _owner = owner;
         _db = db;
         _sequence = sequence;
