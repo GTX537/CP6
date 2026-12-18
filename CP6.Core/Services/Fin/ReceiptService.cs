@@ -35,9 +35,9 @@ public class ReceiptService : IReceiptService
     }
 
     public Task<FinResult> ReceiveAsync(Receipt receipt, string user) =>
-        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => ReceiveCoreAsync(receipt, user));
+        BudgetPostingSourceV1.WriteCash(_db, registered => ReceiveCoreAsync(receipt, user, registered));
 
-    private async Task<FinResult> ReceiveCoreAsync(Receipt receipt, string user)
+    private async Task<FinResult> ReceiveCoreAsync(Receipt receipt, string user, bool registered)
     {
         var bank = await _db.BankAccounts.FirstOrDefaultAsync(b => b.Id == receipt.BankAccountId);
         if (bank == null) return FinResult.Fail("E-FIN-310");
@@ -62,6 +62,13 @@ public class ReceiptService : IReceiptService
         };
         evt.HeaderAmounts["Amount"] = receipt.Amount;
         evt.HeaderGuids["BankGlAccountId"] = bank.GlAccountId;
+        if (registered)
+        {
+            evt.HeaderGuids["ReceiptId"] = receipt.Id;
+            receipt.JournalEntryId = null;
+            _db.Receipts.Add(receipt);
+            await _db.SaveChangesAsync();
+        }
 
         var r = await _engine.GenerateAsync(evt);
         if (!r.Ok) return r;
@@ -70,8 +77,9 @@ public class ReceiptService : IReceiptService
             j.Source == VoucherSource.AR && j.SourceDocNo == receipt.No && j.Status == JournalStatus.Posted);
         var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, receipt.ReceiptDate);
         if (!admission.Ok) return admission;
+        if (registered && entry is null) return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
         receipt.JournalEntryId = entry?.Id;
-        _db.Receipts.Add(receipt);
+        if (!registered) _db.Receipts.Add(receipt);
         await _db.SaveChangesAsync();
         return FinResult.Pass();
     }

@@ -8,6 +8,77 @@ namespace CP6.Core.Services.Fin;
 
 internal sealed partial record BudgetPostingSourceV1
 {
+    internal static Task<FinResult> WriteCash(CP6Context db, Func<bool, Task<FinResult>> write)
+    {
+        var outer = db.Database.CurrentTransaction;
+        return FiscalPeriodWriteGateV1.InTransactionAsync(db, async () =>
+        {
+            var registered = await BudgetApprovalGateV1.Registered(db, default);
+            if (!registered || outer is null) return await write(registered);
+
+            const string savepoint = "budget_cash_post";
+            await outer.CreateSavepointAsync(savepoint);
+            var result = await write(true);
+            if (!result.Ok)
+            {
+                await outer.RollbackToSavepointAsync(savepoint);
+                db.ChangeTracker.Clear();
+            }
+            await outer.ReleaseSavepointAsync(savepoint);
+            return result;
+        });
+    }
+
+    private static async Task<BudgetPostingSourceV1?> Cash(CP6Context db, JournalEntry entry, FinBizEvent generated, Guid ruleId)
+    {
+        var payment = entry.Source == VoucherSource.AP;
+        if (generated.HeaderGuids.Count != 2 || generated.GetGuid(payment ? "PaymentId" : "ReceiptId") is not Guid id ||
+            id == Guid.Empty || generated.GetGuid("BankGlAccountId") is not Guid account || account == Guid.Empty ||
+            generated.HeaderAmounts.Count != 1 || !generated.HeaderAmounts.TryGetValue("Amount", out var amount) ||
+            amount <= 0 || generated.DocLines.Count != 0 || string.IsNullOrWhiteSpace(generated.PartnerId)) return null;
+
+        Guid bank;
+        if (payment)
+        {
+            var original = await db.Payments.FromSqlInterpolated($"""
+                SELECT * FROM public."Fin_Payment" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={id}
+                  AND NOT cp6_budget_approval_v1.is_committed(xmin) FOR UPDATE
+                """).AsNoTracking().SingleOrDefaultAsync();
+            if (original is not { Status: PaymentStatus.Posted, JournalEntryId: null } ||
+                generated.EventType != (original.IsPrepayment ? "AP.Prepayment" : "AP.Payment") ||
+                !Matches(original.No, original.PayDate, original.SupplierId, original.Amount, original.CurrencyCd, original.FxRate))
+                return null;
+            bank = original.BankAccountId;
+        }
+        else
+        {
+            var original = await db.Receipts.FromSqlInterpolated($"""
+                SELECT * FROM public."Fin_Receipt" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={id}
+                  AND NOT cp6_budget_approval_v1.is_committed(xmin) FOR UPDATE
+                """).AsNoTracking().SingleOrDefaultAsync();
+            if (original is not { Status: ReceiptStatus.Posted, JournalEntryId: null } ||
+                generated.EventType != (original.IsAdvance ? "AR.Advance" : "AR.Receipt") ||
+                !Matches(original.No, original.ReceiptDate, original.CustomerId, original.Amount, original.CurrencyCd, original.FxRate))
+                return null;
+            bank = original.BankAccountId;
+        }
+
+        var bankAccount = await db.BankAccounts.FromSqlInterpolated($"""
+            SELECT * FROM public."Fin_BankAccount" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={bank} FOR SHARE
+            """).AsNoTracking().SingleOrDefaultAsync();
+        var total = decimal.Round(amount * generated.EffectiveRate, 2, MidpointRounding.AwayFromZero);
+        if (bankAccount?.GlAccountId != account || entry.Lines.Count != 2 ||
+            !entry.Lines.Any(line => line.AccountId == account && (payment ? line.Credit : line.Debit) == total) ||
+            !entry.Lines.Any(line => line.AccountId != account && line.PartnerId == generated.PartnerId &&
+                (payment ? line.Debit : line.Credit) == total)) return null;
+        return Bind(entry, id, entry.Source, generated.EventType, ruleId);
+
+        bool Matches(string number, DateTime date, string partner, decimal value, string? currency, decimal rate) =>
+            number == entry.SourceDocNo && date == entry.VoucherDate && partner == generated.PartnerId &&
+            value == amount && currency == generated.CurrencyCd &&
+            generated.FxRate == (string.IsNullOrEmpty(currency) ? (decimal?)null : rate);
+    }
+
     private static async Task<PostingRule?> LoadRule(CP6Context db, Guid id, string kind, VoucherSource source)
     {
         var rule = await db.PostingRules.FromSqlInterpolated($"""

@@ -14,6 +14,8 @@ public interface IFinCostService
 /// <summary>外注成品成本入账请求（采购形状，由适配器映射到财务成本契约）。</summary>
 public class SubcontractCostDto
 {
+    internal SubcontractService.CostAdmission? Admission { get; init; }
+
     /// <summary>外注采购订单号</summary>
     public string PoNo { get; set; } = string.Empty;
 

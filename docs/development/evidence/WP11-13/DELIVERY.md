@@ -64,7 +64,7 @@
 | BUD-17 | 历史比较 UNBUDGETED 留 WP11-48；本卡 REQUIRED 没有可证额度时不放行。 |
 | BUD-18 | 比较端零预算、缺预算与比率留 WP11-48。 |
 | BUD-19 | WP1113_two_automatic_sixties 及 R2 B03：剩 100 双 60 只有一笔入账，YTD 补记逐期核对到年末，同桶先合并，预检不是凭证。 |
-| BUD-20 | WP1113_registered_automatic_post、WP1113_legacy_callback 及 R2 B02：自动与手工必须取政策，NA 保存原政策引用；真实镜像经同一门。见 R2 来源矩阵，收付款及外注尚缺已登记正向准入。 |
+| BUD-20 | WP1113_registered_automatic_post、WP1113_legacy_callback 及 R2 B02：自动与手工必须取政策，NA 保存原政策引用；真实镜像经同一门。R3 补齐收付款、外注五类已登记原件和正向过账，见 R3 事件表。 |
 | BUD-21 | R2 B03/B04：当前守门按原票与镜像各自的记账期计量，不支持对镜像再次发起红冲。历史比较归 WP11-48，未改变旧红冲凭证日期约定。 |
 | BUD-22 | 未登记保持原逻辑；已登记但旧账套不可证时拒绝新效果，WP1113_registered_automatic_post。真实迁移演练留 WP14-09。 |
 | BUD-23 | 预算页身份、请求代次和账套票据；BudgetDraftPanel.spec 撤权迟到响应和刷新原键；跨域撤权演练留 WP14-08。 |
@@ -373,3 +373,29 @@ tsc / tsc2 : node node_modules/vue-tsc/bin/vue-tsc.js --build --force
 | reg-permissions | 46/0/0 | `reg-permissions/tests.trx` · `df876daa40f95991fa1134d02cf1d6318d43b1b8f2575b8c9baff5bb1ec0bd74` |
 
 锁等待按各 guard 输出合计 19,267 秒，并发等待按秒取并集 11,160 秒，扣除本卡同时持锁执行的秒数，净等锁 8,672 秒（含清理等待 266 秒）。保留各步日志、TRX、重放文件及浏览器证据。9 个临时 PG 数据目录与隔离构建目录已清理，55952–55999 无监听。B02 未完成的五类及最小扩准见 R2 事件表，不能按整卡通过交接。
+
+## R3：已登记账套的收付款与外注成本
+
+本节取代 R2 事件表最后五行及其阻塞结论。原 AC BUD-20 的正向缺口按 R3 扩准处理；其他事件、B03、B04、审批、迁移、HTTP 请求与前端不变。剩余出口仍为前表的五条依赖边。从 `4773a01c182ef2173328e86490b6ab3f37e537b4` 普通合入 `origin/main@602e6c37b3c534254d9a9e40bcab9fb2a19f0894`，合并提交 `e833cf6d22cc17c66c6cb24b47785ca44529c017`。只解 Core 目录冲突，顺序为 004000 → 005000 → 020000 EstimateVersionV2 → 035500 SupplyCutV1 → 150000 BudgetApprovalV1。
+
+| 事件 | 新过账依据 | 拒绝探针 |
+| --- | --- | --- |
+| AP.Payment | `PaymentService.cs:65` 同事务先写付款原单，以 PaymentId 回读，IsPrepayment 为假；借供应商往来、贷银行 | 冒充预付、换供应商 |
+| AP.Prepayment | 同一入口，原件 IsPrepayment 为真，采用预付规则 | 改金额、换原单 ID |
+| AR.Receipt | `ReceiptService.cs:65` 同事务先写收款原单，以 ReceiptId 回读，IsAdvance 为假；借银行、贷客户往来 | 冒充预收、改日期 |
+| AR.Advance | 同一入口，原件 IsAdvance 为真，采用预收规则 | 换银行科目、改汇率 |
+| Subcontract.CostPosted | `SubcontractService.cs:207`、`FinCostServiceAdapter.cs:27`，同租户、上下文和事务内绑定 PO 行 ID、单号、行号、成品、业务入口实参完工量、本地记账日期、单价和材料集合，重算加工费、材料及总成本 | 同改完工量和成本、改单价、等额换材料明细、改总额、互换借贷科目 |
+
+- `BudgetPostingSourceV1.Originals.cs:11` 收付款遇外层事务设保存点，业务拒绝撤销本笔采番与原单。回读仅接受本事务可见、尚未提交且未关联凭证的 Posted 原单；核单号、日期、往来方、原币金额、币种、汇率和银行账户对应科目。成功才回填凭证 ID。未登记仍在生成后写原单。
+- 外注先锁 PO 头、行，再按 ID 锁材料；登记材料与核算共用 PO 行锁，防漏新增。最终按行 ID 重读，逐项核材料 ID、物料、数量和单价。完工量取本次原始命令而非计划量；不增加完工凭证表。未登记不启用上述原件校验，适配器沿用原日期来源。三入口复用外层事务，无外层才由共同写门提交。原引擎已过账幂等短路不变。
+- `BudgetPostingSourceV1.cs:59` 仅对四种收付款开放受核实的头部 ID；外注只接受本次有效的采购准入。五类均在取政策之前核原件，按持锁回读的当前规则复算分录，原件 ID 与 RuleId 分开保存，不能以 NA 跳过。
+- 证据根 `D:/CP6-test-artifacts/WP11-13/exec-20261217T225751Z/`。新增反例在合并提交只加测试后运行：`work/run.ps1 red 'FullyQualifiedName~WP1113R3_' -Build`，0 通过、18 失败、0 跳过；四种收付款正例报 BUDGET_SOURCE_UNPROVEN，外注正例报 E-PUR-078，八例未见前置原单，五例外注未见外层事务。修复后同筛选式 `cash-cost` 18/18 通过，见各组 `test.log` 与 `tests.trx`。
+- `BudgetPostingR3CashPostgreSqlTests.cs:87` 四种业务以 40 × 1.5 占用 60，限额 100 再记 60 整笔拒绝，重放无重复。第 132 行八例故意提交外层事务仍无原单、凭证或占用。`BudgetPostingR3SubcontractPostgreSqlTests.cs:90` 完工 4 × 10 加材料 2 × 10，只占用一次 60；第 115 行五例拒绝并核对回滚。均使用隔离 PG18 与实际引擎；单价和材料由同事务数据库变更注入。
+
+### R3 必要回归
+
+按 12 月 17 日口径，红态和修复后的两个不同代码版本各构建一次，构建禁用服务器并用隔离输出；所有重步骤均预设 `HEAVY_WAIT=14400`，经 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP11-13-R3-<组>-<步骤>`。每个测试组以 `dotnet test CP6.Tests/CP6.Tests.csproj --no-build --no-restore` 执行，限时 900 秒。命令和完整筛选式在证据根的 `work/run.ps1`、`work/groups.ps1`。修复后 195 次通过、0 失败、0 跳过；生成器与目录检查复用一个测试名，去重 194 项。
+
+- 新增 18，服务组 73（收付款、核销、外注、采购对账、成本适配器、自动凭证、预算守门），预算过账 33（原 31 项及登记映射、同根锁），PGT017 应付 28、应收 39。对应目录为 `cash-cost`、`services`、`budget`、`ap`、`ar`。
+- `generate` 1、`catalog` 2、`forward` 1。PG18 生成的 Core 目录、身份依赖分别与提交的 LF blob `1c3518a746ca020cddfc443adf239d8327a63833`、`052222c587e9b08a181b1af805e5ae4207798b27` 逐字节一致（`git hash-object --no-filters`，非 Windows 工作副本换行）。相邻版前滚与 Down 通过。
+- 本轮未改变前端、OA、迁移或公开请求，不重跑旧 23 份 TRX、浏览器、前端或全量。没有超 15 分钟的单组。全量留给夜间任务；未触碰真实库或触发 Actions。

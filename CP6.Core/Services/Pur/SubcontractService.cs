@@ -1,4 +1,5 @@
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Fin;
 using CP6.Core.Services.Pur.Contracts;
 using CP6.Entity.DomainModels.Pur;
 using Microsoft.EntityFrameworkCore;
@@ -14,22 +15,84 @@ public class SubcontractService : ISubcontractService
     private readonly IWmsIssueService _wmsIssue;
     private readonly IFinCostService _finCost;
 
-    public SubcontractService(CP6Context db, IWmsIssueService wmsIssue, IFinCostService finCost)
+    private readonly TimeProvider _clock;
+    private SubcontractCostDto? _currentCost;
+
+    private static Task<PurchaseOrder?> LockOrder(CP6Context db, string number) =>
+        db.PurchaseOrders.FromSqlInterpolated($"""
+            SELECT * FROM public."Pur_PurchaseOrder"
+            WHERE "TenantId"={db.CurrentTenantId} AND "PoNo"={number} AND NOT "IsDeleted" FOR SHARE
+            """).AsNoTracking().SingleOrDefaultAsync();
+
+    private static Task<PurchaseOrderLine?> LockLine(CP6Context db, string number, int line) =>
+        db.PurchaseOrderLines.FromSqlInterpolated($"""
+            SELECT * FROM public."Pur_PurchaseOrderLine" WHERE "TenantId"={db.CurrentTenantId}
+              AND "PoNo"={number} AND "LineNo"={line} AND NOT "IsDeleted" AND "Status"<>9 FOR UPDATE
+            """).AsNoTracking().SingleOrDefaultAsync();
+
+    private static Task<List<PoConsignMaterial>> LockConsigns(CP6Context db, string number, int line) =>
+        db.PoConsignMaterials.FromSqlInterpolated($"""
+            SELECT * FROM public."Pur_PoConsignMaterial" WHERE "TenantId"={db.CurrentTenantId}
+              AND "PoNo"={number} AND "LineNo"={line} AND NOT "IsDeleted" ORDER BY "Id" FOR SHARE
+            """).AsNoTracking().ToListAsync();
+
+    internal sealed class CostAdmission(SubcontractService owner, PurchaseOrderLine line,
+        List<PoConsignMaterial> materials, decimal quantity, DateTime date)
+    {
+        private readonly Guid _tenant = owner._db.CurrentTenantId;
+        private readonly Guid? _transaction = owner._db.Database.CurrentTransaction?.TransactionId;
+
+        internal DateTime Date { get; } = date;
+        internal Guid LineId => line.Id;
+        internal decimal Quantity => quantity;
+
+        internal async Task<bool> Verify(CP6Context db, SubcontractCostDto dto)
+        {
+            if (!ReferenceEquals(owner._currentCost, dto) || !ReferenceEquals(owner._db, db) ||
+                db.CurrentTenantId != _tenant || _transaction is null || db.Database.CurrentTransaction?.TransactionId != _transaction ||
+                dto.PoNo != line.PoNo || dto.LineNo != line.LineNo || dto.FinishedItemId != line.ItemId ||
+                dto.FinishedQty != quantity || quantity <= 0) return false;
+
+            var current = await db.PurchaseOrderLines.AsNoTracking().SingleOrDefaultAsync(row =>
+                row.TenantId == _tenant && row.Id == line.Id && !row.IsDeleted && row.Status != 9);
+            if (current is null || current.PoNo != line.PoNo || current.LineNo != line.LineNo ||
+                current.ItemId != line.ItemId || current.UnitPrice != line.UnitPrice ||
+                !await db.PurchaseOrders.AsNoTracking().AnyAsync(row => row.TenantId == _tenant &&
+                    row.PoNo == line.PoNo && !row.IsDeleted && row.Type == SubcontractPoType)) return false;
+            var rows = await db.PoConsignMaterials.AsNoTracking().Where(row => row.TenantId == _tenant &&
+                row.PoNo == line.PoNo && row.LineNo == line.LineNo && !row.IsDeleted).ToArrayAsync();
+            if (!rows.Select(Detail).Order().SequenceEqual(materials.Select(Detail).Order())) return false;
+            var processing = current.UnitPrice * quantity;
+            var consign = rows.Sum(row => row.ConsignQty * row.ConsignUnitCost);
+            return dto.ProcessingFee == processing && dto.ConsignCost == consign && dto.FinishedCost == processing + consign;
+
+            static (Guid, string, decimal, decimal) Detail(PoConsignMaterial row) =>
+                (row.Id, row.ConsignItemId, row.ConsignQty, row.ConsignUnitCost);
+        }
+    }
+
+    public SubcontractService(CP6Context db, IWmsIssueService wmsIssue, IFinCostService finCost, TimeProvider? clock = null)
     {
         _db = db;
         _wmsIssue = wmsIssue;
         _finCost = finCost;
+        _clock = clock ?? TimeProvider.System;
     }
 
     /// <inheritdoc />
-    public async Task<List<PoConsignMaterial>> AddConsignAsync(string poNo, int lineNo, IEnumerable<ConsignMaterialDto> items, string? userName)
+    public Task<List<PoConsignMaterial>> AddConsignAsync(string poNo, int lineNo, IEnumerable<ConsignMaterialDto> items, string? userName) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => AddConsignCore(poNo, lineNo, items, userName), _ => true);
+
+    private async Task<List<PoConsignMaterial>> AddConsignCore(string poNo, int lineNo, IEnumerable<ConsignMaterialDto> items,
+        string? userName)
     {
         var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.PoNo == poNo && !p.IsDeleted)
                  ?? throw new InvalidOperationException("E-PUR-071");   // 外注 PO 不存在
         if (po.Type != SubcontractPoType) throw new InvalidOperationException("E-PUR-072"); // 非外注 PO（Type≠2）
 
-        var lineExists = await _db.PurchaseOrderLines
-            .AnyAsync(l => l.PoNo == poNo && l.LineNo == lineNo && !l.IsDeleted && l.Status != 9);
+        var lineExists = await BudgetApprovalGateV1.Registered(_db, default)
+            ? await LockLine(_db, poNo, lineNo) is not null
+            : await _db.PurchaseOrderLines.AnyAsync(l => l.PoNo == poNo && l.LineNo == lineNo && !l.IsDeleted && l.Status != 9);
         if (!lineExists) throw new InvalidOperationException("E-PUR-073");  // 外注成品行不存在
 
         var now = DateTime.Now;
@@ -141,36 +204,46 @@ public class SubcontractService : ISubcontractService
     }
 
     /// <inheritdoc />
-    public async Task<SubcontractCostResult> CalcFinishedCostAsync(string poNo, int lineNo, decimal finishedQty, string? userName)
+    public Task<SubcontractCostResult> CalcFinishedCostAsync(string poNo, int lineNo, decimal finishedQty, string? userName) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => CalcFinishedCostCore(poNo, lineNo, finishedQty, userName), _ => true);
+
+    private async Task<SubcontractCostResult> CalcFinishedCostCore(string poNo, int lineNo, decimal finishedQty, string? userName)
     {
         if (finishedQty <= 0) throw new InvalidOperationException("E-PUR-077"); // 成品数量须>0
 
-        var po = await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.PoNo == poNo && !p.IsDeleted)
-                 ?? throw new InvalidOperationException("E-PUR-071");   // 外注 PO 不存在
-        if (po.Type != SubcontractPoType) throw new InvalidOperationException("E-PUR-072"); // 非外注 PO（Type≠2）
+        var registered = await BudgetApprovalGateV1.Registered(_db, default);
+        var po = registered ? await LockOrder(_db, poNo)
+            : await _db.PurchaseOrders.FirstOrDefaultAsync(p => p.PoNo == poNo && !p.IsDeleted);
+        if (po is null) throw new InvalidOperationException("E-PUR-071");
+        if (po.Type != SubcontractPoType) throw new InvalidOperationException("E-PUR-072");
 
-        var poLine = await _db.PurchaseOrderLines
-            .FirstOrDefaultAsync(l => l.PoNo == poNo && l.LineNo == lineNo && !l.IsDeleted && l.Status != 9)
-            ?? throw new InvalidOperationException("E-PUR-073");        // 外注成品行不存在
+        var poLine = registered ? await LockLine(_db, po.PoNo, lineNo)
+            : await _db.PurchaseOrderLines.FirstOrDefaultAsync(l => l.PoNo == poNo && l.LineNo == lineNo && !l.IsDeleted && l.Status != 9);
+        if (poLine is null) throw new InvalidOperationException("E-PUR-073");
 
-        var consigns = await _db.PoConsignMaterials
-            .Where(c => c.PoNo == poNo && c.LineNo == lineNo && !c.IsDeleted).ToListAsync();
+        var consigns = registered ? await LockConsigns(_db, po.PoNo, lineNo)
+            : await _db.PoConsignMaterials.Where(c => c.PoNo == poNo && c.LineNo == lineNo && !c.IsDeleted).ToListAsync();
 
         var processingFee = poLine.UnitPrice * finishedQty;                 // ① 加工费（PO 行单价 × 成品数）
         var consignCost = consigns.Sum(c => c.ConsignQty * c.ConsignUnitCost); // ② 支給材成本（并入非另付）
         var finishedCost = processingFee + consignCost;                    // 成品成本 = 加工费 + 支給材成本
 
-        var posted = await _finCost.PostSubcontractCostAsync(new SubcontractCostDto
+        var request = new SubcontractCostDto
         {
-            PoNo = poNo,
+            Admission = registered ? new CostAdmission(this, poLine, consigns, finishedQty, _clock.GetLocalNow().DateTime) : null,
+            PoNo = registered ? po.PoNo : poNo,
             LineNo = lineNo,
             FinishedItemId = poLine.ItemId,
             FinishedQty = finishedQty,
             ProcessingFee = processingFee,
             ConsignCost = consignCost,
             FinishedCost = finishedCost,
-        }, userName);
-        if (!posted.Ok) throw new InvalidOperationException("E-PUR-078"); // 财务成本入账失败
+        };
+        FinCostResult posted;
+        _currentCost = request;
+        try { posted = await _finCost.PostSubcontractCostAsync(request, userName); }
+        finally { _currentCost = null; }
+        if (!posted.Ok) throw new InvalidOperationException("E-PUR-078");
 
         return new SubcontractCostResult
         {

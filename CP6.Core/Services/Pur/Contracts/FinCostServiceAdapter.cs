@@ -24,17 +24,28 @@ public class FinCostServiceAdapter : IFinCostService
 
     private const string SubcontractCostEvent = "Subcontract.CostPosted";   // 对应 PostingRuleSeed 同名规则
 
+    internal sealed class CostEvent(SubcontractCostDto request) : FinBizEvent
+    {
+        internal Guid? LineId { get; } = request.Admission?.LineId;
+        internal decimal FinishedQty { get; } = request.FinishedQty;
+
+        internal async Task<bool> Verify(CP6Context db) =>
+            request.Admission is { } basis && LineId == basis.LineId && FinishedQty == basis.Quantity &&
+            BizDate == basis.Date && SourceDocNo == $"SC-{request.PoNo}-{request.LineNo}" &&
+            GetAmount("Amount") == request.FinishedCost && await basis.Verify(db, request);
+    }
+
     /// <inheritdoc />
     public async Task<FinCostResult> PostSubcontractCostAsync(SubcontractCostDto dto, string? operatorId)
     {
         var sourceDocNo = $"SC-{dto.PoNo}-{dto.LineNo}";   // 幂等键 (Cost, SC-{Po}-{Line})
 
-        var evt = new FinBizEvent
+        var evt = new CostEvent(dto)
         {
             EventType = SubcontractCostEvent,
             Source = VoucherSource.Cost,
             SourceDocNo = sourceDocNo,
-            BizDate = DateTime.Now,
+            BizDate = dto.Admission?.Date ?? DateTime.Now,
             Description = $"外注成品成本入账 {dto.PoNo}-{dto.LineNo}",
         };
         evt.HeaderAmounts["Amount"] = dto.FinishedCost;    // 借 FG / 贷 INVENTORY = 成品成本（加工费+支給材并入）

@@ -2,6 +2,7 @@ using System.Globalization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Pur.Contracts;
 using CP6.Entity.DomainModels.Fin;
 using Microsoft.EntityFrameworkCore;
 
@@ -54,11 +55,20 @@ internal sealed partial record BudgetPostingSourceV1(string Owner, Guid Id, stri
                 rule.EventType != generated.EventType || rule.VoucherSource != generated.Source ||
                 generated.SourceDocNo != entry.SourceDocNo || generated.BizDate != entry.VoucherDate ||
                 generated.Source != entry.Source) return null;
-            if (writer is null || generated.CostCenterId != null || generated.HeaderGuids.Count != 0) return null;
+            if (writer is null || generated.CostCenterId != null) return null;
+            var cash = (generated.Source, generated.EventType) is (VoucherSource.AP, "AP.Payment" or "AP.Prepayment")
+                or (VoucherSource.AR, "AR.Receipt" or "AR.Advance");
+            if (!cash && generated.HeaderGuids.Count != 0) return null;
             var current = await LoadRule(db, rule.Id, generated.EventType, generated.Source);
             if (current is null) return null;
             var origin = (generated.Source, generated.EventType) switch
             {
+                _ when cash => await Cash(db, entry, generated, current.Id),
+                (VoucherSource.Cost, "Subcontract.CostPosted") when generated is FinCostServiceAdapter.CostEvent cost &&
+                    cost.LineId is Guid lineId && SingleAmount(cost, cost.GetAmount("Amount")) && await cost.Verify(db) &&
+                    entry.Lines.Count == 2 && entry.Lines.Sum(line => line.Debit) ==
+                        decimal.Round(cost.GetAmount("Amount"), 2, MidpointRounding.AwayFromZero)
+                    => Bind(entry, lineId, entry.Source, cost.EventType, current.Id),
                 (VoucherSource.AP, "AP.InvoicePosted" or "AP.CreditMemo") => await Invoice(db, entry, generated, current.Id),
                 (VoucherSource.AR, "AR.Revenue" or "AR.CreditMemo") or
                 (VoucherSource.Cost, "AR.Cogs" or "AR.CogsReversal") => await Receivable(db, entry, generated, current.Id),

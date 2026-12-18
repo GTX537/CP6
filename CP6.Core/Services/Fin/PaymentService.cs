@@ -35,9 +35,9 @@ public class PaymentService : IPaymentService
     }
 
     public Task<FinResult> PayAsync(Payment payment, string user) =>
-        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => PayCoreAsync(payment, user));
+        BudgetPostingSourceV1.WriteCash(_db, registered => PayCoreAsync(payment, user, registered));
 
-    private async Task<FinResult> PayCoreAsync(Payment payment, string user)
+    private async Task<FinResult> PayCoreAsync(Payment payment, string user, bool registered)
     {
         var bank = await _db.BankAccounts.FirstOrDefaultAsync(b => b.Id == payment.BankAccountId);
         if (bank == null) return FinResult.Fail("E-FIN-210");
@@ -62,6 +62,13 @@ public class PaymentService : IPaymentService
         };
         evt.HeaderAmounts["Amount"] = payment.Amount;
         evt.HeaderGuids["BankGlAccountId"] = bank.GlAccountId;
+        if (registered)
+        {
+            evt.HeaderGuids["PaymentId"] = payment.Id;
+            payment.JournalEntryId = null;
+            _db.Payments.Add(payment);
+            await _db.SaveChangesAsync();
+        }
 
         var r = await _engine.GenerateAsync(evt);
         if (!r.Ok) return r;
@@ -70,8 +77,9 @@ public class PaymentService : IPaymentService
             j.Source == VoucherSource.AP && j.SourceDocNo == payment.No && j.Status == JournalStatus.Posted);
         var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, payment.PayDate);
         if (!admission.Ok) return admission;
+        if (registered && entry is null) return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
         payment.JournalEntryId = entry?.Id;
-        _db.Payments.Add(payment);
+        if (!registered) _db.Payments.Add(payment);
         await _db.SaveChangesAsync();
         return FinResult.Pass();
     }
