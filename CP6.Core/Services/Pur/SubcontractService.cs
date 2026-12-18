@@ -58,13 +58,14 @@ public class SubcontractService : ISubcontractService
             string.Equals(number?.TrimEnd(' '), line.PoNo.TrimEnd(' '), StringComparison.OrdinalIgnoreCase);
     }
 
-    internal sealed class CostAdmission(SubcontractService owner, Guid orderId, PurchaseOrderLine line,
+    internal sealed class CostAdmission(SubcontractService owner, PurchaseOrder order, PurchaseOrderLine line,
         List<PoConsignMaterial> materials, decimal quantity, DateTime date)
     {
         private readonly Guid _tenant = owner._db.CurrentTenantId;
         private readonly Guid? _transaction = owner._db.Database.CurrentTransaction?.TransactionId;
 
-        internal DateTime Date { get; } = date;
+        internal BudgetPostingGuardV1.SubcontractPosting? Posting { get; set; }
+        internal DateTime Date { get; } = date.AddTicks(-(date.Ticks % TimeSpan.TicksPerMicrosecond));
         internal Guid LineId => line.Id;
         internal decimal Quantity => quantity;
 
@@ -73,20 +74,29 @@ public class SubcontractService : ISubcontractService
             if (!ReferenceEquals(owner._currentCost, dto) || !ReferenceEquals(owner._db, db) ||
                 db.CurrentTenantId != _tenant || _transaction is null || db.Database.CurrentTransaction?.TransactionId != _transaction ||
                 dto.PoNo != line.PoNo || dto.LineNo != line.LineNo || dto.FinishedItemId != line.ItemId ||
-                dto.FinishedQty != quantity || quantity <= 0 || PendingCostInputs(db, orderId, line, materials)) return false;
+                dto.FinishedQty != quantity || quantity <= 0 || PendingCostInputs(db, order.Id, line, materials)) return false;
 
             var current = await db.PurchaseOrderLines.AsNoTracking().SingleOrDefaultAsync(row =>
                 row.TenantId == _tenant && row.Id == line.Id && !row.IsDeleted && row.Status != 9);
-            if (current is null || current.PoNo != line.PoNo || current.LineNo != line.LineNo ||
+            var header = await db.PurchaseOrders.AsNoTracking().SingleOrDefaultAsync(row =>
+                row.TenantId == _tenant && row.Id == order.Id && !row.IsDeleted && row.Type == SubcontractPoType);
+            if (header is null || header.PoNo != order.PoNo || header.SupplierId != order.SupplierId ||
+                header.CurrencyCd != order.CurrencyCd || header.FxRate != order.FxRate ||
+                !SameVersion(header.RowVersion, order.RowVersion) ||
+                current is null || current.PoNo != line.PoNo || current.LineNo != line.LineNo ||
                 current.ItemId != line.ItemId || current.UnitPrice != line.UnitPrice ||
-                !await db.PurchaseOrders.AsNoTracking().AnyAsync(row => row.TenantId == _tenant &&
-                    row.Id == orderId && row.PoNo == line.PoNo && !row.IsDeleted && row.Type == SubcontractPoType)) return false;
+                !SameVersion(current.RowVersion, line.RowVersion)) return false;
             var rows = await db.PoConsignMaterials.AsNoTracking().Where(row => row.TenantId == _tenant &&
                 row.PoNo == line.PoNo && row.LineNo == line.LineNo && !row.IsDeleted).ToArrayAsync();
-            if (!rows.Select(Detail).Order().SequenceEqual(materials.Select(Detail).Order())) return false;
+            if (rows.Length != materials.Count || !rows.OrderBy(row => row.Id).Zip(materials.OrderBy(row => row.Id))
+                .All(pair => Detail(pair.First) == Detail(pair.Second) &&
+                    SameVersion(pair.First.RowVersion, pair.Second.RowVersion))) return false;
             var processing = current.UnitPrice * quantity;
             var consign = rows.Sum(row => row.ConsignQty * row.ConsignUnitCost);
             return dto.ProcessingFee == processing && dto.ConsignCost == consign && dto.FinishedCost == processing + consign;
+
+            static bool SameVersion(byte[]? current, byte[]? locked) =>
+                locked is { Length: > 0 } && current.AsSpan().SequenceEqual(locked);
 
             static (Guid, string, decimal, decimal) Detail(PoConsignMaterial row) =>
                 (row.Id, row.ConsignItemId, row.ConsignQty, row.ConsignUnitCost);
@@ -253,7 +263,7 @@ public class SubcontractService : ISubcontractService
 
         var request = new SubcontractCostDto
         {
-            Admission = registered ? new CostAdmission(this, po.Id, poLine, consigns, finishedQty, _clock.GetLocalNow().DateTime) : null,
+            Admission = registered ? new CostAdmission(this, po, poLine, consigns, finishedQty, _clock.GetLocalNow().DateTime) : null,
             PoNo = registered ? po.PoNo : poNo,
             LineNo = lineNo,
             FinishedItemId = poLine.ItemId,
@@ -264,7 +274,12 @@ public class SubcontractService : ISubcontractService
         };
         FinCostResult posted;
         _currentCost = request;
-        try { posted = await _finCost.PostSubcontractCostAsync(request, userName); }
+        try
+        {
+            posted = request.Admission is { } admission
+                ? await PostRegisteredCost(request, admission, userName)
+                : await _finCost.PostSubcontractCostAsync(request, userName);
+        }
         finally { _currentCost = null; }
         if (!posted.Ok) throw new InvalidOperationException("E-PUR-078");
 
@@ -275,6 +290,50 @@ public class SubcontractService : ISubcontractService
             FinishedCost = finishedCost,
             CostVoucherNo = posted.CostVoucherNo,
         };
+    }
+
+    private async Task<FinCostResult> PostRegisteredCost(SubcontractCostDto request, CostAdmission admission, string? userName)
+    {
+        var transaction = _db.Database.CurrentTransaction!;
+        const string point = "subcontract_cost_post";
+        var previous = await FinCostServiceAdapter.ExistingVoucher(_db, request);
+        var snapshot = _db.ChangeTracker.Entries().ToDictionary(entry => entry.Entity, entry => new
+        {
+            entry.State,
+            Current = entry.CurrentValues.Clone(),
+            Original = entry.OriginalValues.Clone(),
+            Modified = entry.Properties.Where(property => property.IsModified).Select(property => property.Metadata.Name).ToArray(),
+        }, ReferenceEqualityComparer.Instance);
+
+        await transaction.CreateSavepointAsync(point);
+        var accepted = false;
+        try
+        {
+            var posted = await _finCost.PostSubcontractCostAsync(request, userName);
+            accepted = posted.Ok && await admission.Verify(_db, request) &&
+                await FinCostServiceAdapter.VerifySaved(_db, request, previous, posted.CostVoucherNo);
+            return accepted ? posted : FinCostResult.Fail("E-PUR-078");
+        }
+        finally
+        {
+            if (!accepted)
+            {
+                await transaction.RollbackToSavepointAsync(point);
+                foreach (var entry in _db.ChangeTracker.Entries().ToArray())
+                    if (!snapshot.ContainsKey(entry.Entity)) entry.State = EntityState.Detached;
+                foreach (var (entity, saved) in snapshot)
+                {
+                    var entry = _db.Entry(entity);
+                    entry.CurrentValues.SetValues(saved.Current);
+                    entry.OriginalValues.SetValues(saved.Original);
+                    entry.State = saved.State;
+                    if (saved.State == EntityState.Modified)
+                        foreach (var property in entry.Properties)
+                            property.IsModified = saved.Modified.Contains(property.Metadata.Name, StringComparer.Ordinal);
+                }
+            }
+            await transaction.ReleaseSavepointAsync(point);
+        }
     }
 
     /// <inheritdoc />

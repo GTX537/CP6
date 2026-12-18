@@ -158,11 +158,14 @@ internal static partial class BudgetPostingGuardV1
                 {policy.Requirement.Applicability},{submission},{payload},{MainOwnerOperationJournalV1.Digest(payload)})
             ON CONFLICT DO NOTHING
             """);
+        if (inserted == 1 && generated is Pur.Contracts.FinCostServiceAdapter.CostEvent { Admission: { } cost })
+            cost.Posting = new SubcontractPosting(entry.Id, ledger, policy.Policy.Id, submission, origin,
+                MainOwnerOperationJournalV1.Digest(payload));
         return inserted == 1 ? FinResult.Pass() : FinResult.Fail("BUDGET_POSTING_CONFLICT");
     }
 
     private static async Task<FinResult> Evaluate(CP6Context db, JournalEntry entry, FiscalPeriod period,
-        BudgetVersionBodyV1 body, Binding[] bindings, List<Match> matches)
+        BudgetVersionBodyV1 body, Binding[] bindings, List<Match> matches, SubcontractPosting? savedCost = null)
     {
         var account = bindings.ToDictionary(item => item.Account);
         var financial = bindings.Where(item => item.Type is (int)AccountType.Expense or (int)AccountType.Revenue)
@@ -189,6 +192,7 @@ internal static partial class BudgetPostingGuardV1
             .Where(journal => (journal.Status == JournalStatus.Posted || journal.Status == JournalStatus.Reversed)
                 && periods.Contains(journal.PeriodId) && journal.Lines.Any(line => financial.Contains(line.AccountId)))
             .ToArrayAsync();
+        if (savedCost != null) history = history.Where(item => item.Id != savedCost.Journal).ToArray();
         if (history.Any(item => item.Id == entry.Id)) return FinResult.Fail("BUDGET_POSTING_CONFLICT");
         var used = new Dictionary<(Guid Bucket, Guid Period), BigInteger>();
         foreach (var row in history)
