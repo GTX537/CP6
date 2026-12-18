@@ -43,6 +43,12 @@ public class ReceiptService : IReceiptService
         if (bank == null) return FinResult.Fail("E-FIN-310");
         if (_db.Database.IsNpgsql()) receipt.TenantId = _db.CurrentTenantId;
         receipt.Id = receipt.Id == Guid.Empty ? Guid.NewGuid() : receipt.Id;
+        if (registered)
+        {
+            if (BudgetPostingSourceV1.PendingCash(_db, VoucherSource.AR, receipt.Id, bank.Id))
+                return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
+            receipt.ReceiptDate = BudgetPostingSourceV1.CashDate(receipt.ReceiptDate);
+        }
         receipt.No = await _seq.NextAsync(SeqKey, receipt.ReceiptDate);
         if (receipt.FxRate <= 0m) receipt.FxRate = 1m;
         receipt.Status = ReceiptStatus.Posted;
@@ -61,7 +67,9 @@ public class ReceiptService : IReceiptService
             FxRate = string.IsNullOrEmpty(receipt.CurrencyCd) ? null : receipt.FxRate,
         };
         evt.HeaderAmounts["Amount"] = receipt.Amount;
-        evt.HeaderGuids["BankGlAccountId"] = bank.GlAccountId;
+        var bankGl = bank.GlAccountId;
+        evt.HeaderGuids["BankGlAccountId"] = bankGl;
+        var original = registered ? BudgetPostingSourceV1.CashOriginal.From(receipt) : null;
         if (registered)
         {
             evt.HeaderGuids["ReceiptId"] = receipt.Id;
@@ -77,10 +85,14 @@ public class ReceiptService : IReceiptService
             j.Source == VoucherSource.AR && j.SourceDocNo == receipt.No && j.Status == JournalStatus.Posted);
         var admission = await FiscalPeriodWriteGateV1.CheckDateAsync(_db, receipt.ReceiptDate);
         if (!admission.Ok) return admission;
-        if (registered && entry is null) return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
+        if (original != null && (entry is null ||
+            BudgetPostingSourceV1.PendingCash(_db, original.Source, original.Id, original.Bank, entry.Id)))
+            return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
         receipt.JournalEntryId = entry?.Id;
         if (!registered) _db.Receipts.Add(receipt);
         await _db.SaveChangesAsync();
+        if (original != null && !await original.MatchesSaved(_db, entry!.Id, bankGl))
+            return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
         return FinResult.Pass();
     }
 

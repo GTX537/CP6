@@ -44,19 +44,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private static Task<FinResult> WriteCash(CP6Context db, IAutoVoucherEngine engine, BankAccount bank,
-        string kind, Guid id, decimal amount = 40m)
+        string kind, Guid id, decimal amount = 40m, DateTime? date = null, string? currency = "USD")
     {
         var sequence = new FinSequenceService(db);
         if (kind.StartsWith("AP.", StringComparison.Ordinal))
             return new PaymentService(db, engine, Writer(db), sequence).PayAsync(new Payment
             {
-                Id = id, SupplierId = "SIM-PARTNER", BankAccountId = bank.Id, PayDate = CashPostingDate,
-                CurrencyCd = "USD", FxRate = 1.5m, Amount = amount, IsPrepayment = kind == "AP.Prepayment",
+                Id = id, SupplierId = "SIM-PARTNER", BankAccountId = bank.Id, PayDate = date ?? CashPostingDate,
+                CurrencyCd = currency, FxRate = currency == "USD" ? 1.5m : 1m, Amount = amount, IsPrepayment = kind == "AP.Prepayment",
             }, "SIMULATED");
         return new ReceiptService(db, engine, Writer(db), sequence).ReceiveAsync(new Receipt
         {
-            Id = id, CustomerId = "SIM-PARTNER", BankAccountId = bank.Id, ReceiptDate = CashPostingDate,
-            CurrencyCd = "USD", FxRate = 1.5m, Amount = amount, IsAdvance = kind == "AR.Advance",
+            Id = id, CustomerId = "SIM-PARTNER", BankAccountId = bank.Id, ReceiptDate = date ?? CashPostingDate,
+            CurrencyCd = currency, FxRate = currency == "USD" ? 1.5m : 1m, Amount = amount, IsAdvance = kind == "AR.Advance",
         }, "SIMULATED");
     }
 

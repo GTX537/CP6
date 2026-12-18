@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Entity.DomainModels.Erp;
 using CP6.Entity.DomainModels.Fin;
 using CP6.Entity.DomainModels.Integration;
 using Microsoft.EntityFrameworkCore;
@@ -29,6 +30,82 @@ internal sealed partial record BudgetPostingSourceV1
         });
     }
 
+    internal static DateTime CashDate(DateTime value) => value.AddTicks(-(value.Ticks % TimeSpan.TicksPerMicrosecond));
+
+    internal static bool PendingCash(CP6Context db, VoucherSource source, Guid id, Guid bank, Guid? journal = null)
+    {
+        if (!db.ChangeTracker.AutoDetectChangesEnabled) db.ChangeTracker.DetectChanges();
+        return db.ChangeTracker.Entries().Any(tracked =>
+            tracked.State is EntityState.Added or EntityState.Modified or EntityState.Deleted &&
+            (tracked.Entity switch
+            {
+                Payment row => source == VoucherSource.AP && row.Id == id,
+                Receipt row => source == VoucherSource.AR && row.Id == id,
+                BankAccount row => row.Id == bank,
+                JournalEntry row => row.Id == journal,
+                JournalLine row => row.EntryId == journal ||
+                    tracked.OriginalValues.GetValue<Guid>(nameof(JournalLine.EntryId)) == journal,
+                _ => false,
+            }));
+    }
+
+    internal sealed record CashOriginal(Guid Id, VoucherSource Source, string Kind, string Number, DateTime Date,
+        Guid Bank, string Partner, decimal Amount, string? Currency, decimal Rate, decimal Settled, PaymentMethod Method)
+    {
+        internal static CashOriginal From(Payment row) => new(row.Id, VoucherSource.AP,
+            row.IsPrepayment ? "AP.Prepayment" : "AP.Payment", row.No, row.PayDate, row.BankAccountId,
+            row.SupplierId, row.Amount, row.CurrencyCd, row.FxRate, row.SettledAmount, row.Method);
+
+        internal static CashOriginal From(Receipt row) => new(row.Id, VoucherSource.AR,
+            row.IsAdvance ? "AR.Advance" : "AR.Receipt", row.No, row.ReceiptDate, row.BankAccountId,
+            row.CustomerId, row.Amount, row.CurrencyCd, row.FxRate, row.SettledAmount, row.Method);
+
+        internal bool MatchesJournal(JournalEntry entry, Guid account)
+        {
+            var payment = Source == VoucherSource.AP;
+            var foreign = !FxConstants.IsBase(Currency);
+            var total = decimal.Round(Amount * (foreign ? Rate : 1m), 2, MidpointRounding.AwayFromZero);
+            return entry.Source == Source && entry.SourceDocNo == Number && entry.VoucherDate == Date &&
+                entry.Lines.Count == 2 && entry.Lines.All(line =>
+                    line.CurrencyCd == (foreign ? Currency : null) && line.FxRate == (foreign ? Rate : (decimal?)null) &&
+                    line.OrigAmount == (foreign ? Amount : (decimal?)null)) &&
+                entry.Lines.Any(line => line.AccountId == account &&
+                    (line.Debit, line.Credit) == (payment ? (0m, total) : (total, 0m))) &&
+                entry.Lines.Any(line => line.AccountId != account && line.PartnerId == Partner &&
+                    (line.Debit, line.Credit) == (payment ? (total, 0m) : (0m, total)));
+        }
+
+        internal async Task<bool> MatchesSaved(CP6Context db, Guid journalId, Guid account)
+        {
+            if (PendingCash(db, Source, Id, Bank, journalId) ||
+                await ReadCash(db, Source, Id, journalId) != this) return false;
+            var journal = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
+                .SingleOrDefaultAsync(row => row.TenantId == db.CurrentTenantId && row.Id == journalId);
+            return journal is { Status: JournalStatus.Posted, AutoPosted: true } && MatchesJournal(journal, account) &&
+                await db.BankAccounts.AsNoTracking().AnyAsync(row => row.TenantId == db.CurrentTenantId &&
+                    row.Id == Bank && row.GlAccountId == account);
+        }
+    }
+
+    private static async Task<CashOriginal?> ReadCash(CP6Context db, VoucherSource source, Guid id, Guid? journalId)
+    {
+        if (source == VoucherSource.AP)
+        {
+            var payment = await db.Payments.FromSqlInterpolated($"""
+                SELECT * FROM public."Fin_Payment" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={id}
+                  AND NOT cp6_budget_approval_v1.is_committed(xmin) FOR UPDATE
+                """).AsNoTracking().SingleOrDefaultAsync();
+            return payment is { Status: PaymentStatus.Posted } && payment.JournalEntryId == journalId
+                ? CashOriginal.From(payment) : null;
+        }
+        var receipt = await db.Receipts.FromSqlInterpolated($"""
+            SELECT * FROM public."Fin_Receipt" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={id}
+              AND NOT cp6_budget_approval_v1.is_committed(xmin) FOR UPDATE
+            """).AsNoTracking().SingleOrDefaultAsync();
+        return receipt is { Status: ReceiptStatus.Posted } && receipt.JournalEntryId == journalId
+            ? CashOriginal.From(receipt) : null;
+    }
+
     private static async Task<BudgetPostingSourceV1?> Cash(CP6Context db, JournalEntry entry, FinBizEvent generated, Guid ruleId)
     {
         var payment = entry.Source == VoucherSource.AP;
@@ -37,46 +114,17 @@ internal sealed partial record BudgetPostingSourceV1
             generated.HeaderAmounts.Count != 1 || !generated.HeaderAmounts.TryGetValue("Amount", out var amount) ||
             amount <= 0 || generated.DocLines.Count != 0 || string.IsNullOrWhiteSpace(generated.PartnerId)) return null;
 
-        Guid bank;
-        if (payment)
-        {
-            var original = await db.Payments.FromSqlInterpolated($"""
-                SELECT * FROM public."Fin_Payment" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={id}
-                  AND NOT cp6_budget_approval_v1.is_committed(xmin) FOR UPDATE
-                """).AsNoTracking().SingleOrDefaultAsync();
-            if (original is not { Status: PaymentStatus.Posted, JournalEntryId: null } ||
-                generated.EventType != (original.IsPrepayment ? "AP.Prepayment" : "AP.Payment") ||
-                !Matches(original.No, original.PayDate, original.SupplierId, original.Amount, original.CurrencyCd, original.FxRate))
-                return null;
-            bank = original.BankAccountId;
-        }
-        else
-        {
-            var original = await db.Receipts.FromSqlInterpolated($"""
-                SELECT * FROM public."Fin_Receipt" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={id}
-                  AND NOT cp6_budget_approval_v1.is_committed(xmin) FOR UPDATE
-                """).AsNoTracking().SingleOrDefaultAsync();
-            if (original is not { Status: ReceiptStatus.Posted, JournalEntryId: null } ||
-                generated.EventType != (original.IsAdvance ? "AR.Advance" : "AR.Receipt") ||
-                !Matches(original.No, original.ReceiptDate, original.CustomerId, original.Amount, original.CurrencyCd, original.FxRate))
-                return null;
-            bank = original.BankAccountId;
-        }
+        var original = await ReadCash(db, entry.Source, id, null);
+        if (original is null || PendingCash(db, entry.Source, id, original.Bank, entry.Id) ||
+            original.Kind != generated.EventType || original.Partner != generated.PartnerId ||
+            original.Amount != amount || original.Currency != generated.CurrencyCd ||
+            generated.FxRate != (string.IsNullOrEmpty(original.Currency) ? (decimal?)null : original.Rate) ||
+            !original.MatchesJournal(entry, account)) return null;
 
         var bankAccount = await db.BankAccounts.FromSqlInterpolated($"""
-            SELECT * FROM public."Fin_BankAccount" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={bank} FOR SHARE
+            SELECT * FROM public."Fin_BankAccount" WHERE "TenantId"={db.CurrentTenantId} AND "Id"={original.Bank} FOR SHARE
             """).AsNoTracking().SingleOrDefaultAsync();
-        var total = decimal.Round(amount * generated.EffectiveRate, 2, MidpointRounding.AwayFromZero);
-        if (bankAccount?.GlAccountId != account || entry.Lines.Count != 2 ||
-            !entry.Lines.Any(line => line.AccountId == account && (payment ? line.Credit : line.Debit) == total) ||
-            !entry.Lines.Any(line => line.AccountId != account && line.PartnerId == generated.PartnerId &&
-                (payment ? line.Debit : line.Credit) == total)) return null;
-        return Bind(entry, id, entry.Source, generated.EventType, ruleId);
-
-        bool Matches(string number, DateTime date, string partner, decimal value, string? currency, decimal rate) =>
-            number == entry.SourceDocNo && date == entry.VoucherDate && partner == generated.PartnerId &&
-            value == amount && currency == generated.CurrencyCd &&
-            generated.FxRate == (string.IsNullOrEmpty(currency) ? (decimal?)null : rate);
+        return bankAccount?.GlAccountId == account ? Bind(entry, id, entry.Source, generated.EventType, ruleId) : null;
     }
 
     private static async Task<PostingRule?> LoadRule(CP6Context db, Guid id, string kind, VoucherSource source)

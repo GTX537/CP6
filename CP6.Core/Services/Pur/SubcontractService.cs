@@ -36,7 +36,29 @@ public class SubcontractService : ISubcontractService
               AND "PoNo"={number} AND "LineNo"={line} AND NOT "IsDeleted" ORDER BY "Id" FOR SHARE
             """).AsNoTracking().ToListAsync();
 
-    internal sealed class CostAdmission(SubcontractService owner, PurchaseOrderLine line,
+    private static bool PendingCostInputs(CP6Context db, Guid orderId, PurchaseOrderLine line,
+        IReadOnlyList<PoConsignMaterial> materials)
+    {
+        if (!db.ChangeTracker.AutoDetectChangesEnabled) db.ChangeTracker.DetectChanges();
+        foreach (var tracked in db.ChangeTracker.Entries())
+        {
+            if (tracked.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted)) continue;
+            if (tracked.Entity is PurchaseOrder order &&
+                (order.Id == orderId || SameOrder(order.PoNo, order.TenantId))) return true;
+            if (tracked.Entity is PurchaseOrderLine product &&
+                (product.Id == line.Id || product.LineNo == line.LineNo && SameOrder(product.PoNo, product.TenantId)))
+                return true;
+            if (tracked.Entity is PoConsignMaterial material &&
+                (materials.Any(row => row.Id == material.Id) ||
+                 material.LineNo == line.LineNo && SameOrder(material.PoNo, material.TenantId))) return true;
+        }
+        return false;
+
+        bool SameOrder(string number, Guid tenant) => (tenant == db.CurrentTenantId || tenant == Guid.Empty) &&
+            string.Equals(number?.TrimEnd(' '), line.PoNo.TrimEnd(' '), StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal sealed class CostAdmission(SubcontractService owner, Guid orderId, PurchaseOrderLine line,
         List<PoConsignMaterial> materials, decimal quantity, DateTime date)
     {
         private readonly Guid _tenant = owner._db.CurrentTenantId;
@@ -51,14 +73,14 @@ public class SubcontractService : ISubcontractService
             if (!ReferenceEquals(owner._currentCost, dto) || !ReferenceEquals(owner._db, db) ||
                 db.CurrentTenantId != _tenant || _transaction is null || db.Database.CurrentTransaction?.TransactionId != _transaction ||
                 dto.PoNo != line.PoNo || dto.LineNo != line.LineNo || dto.FinishedItemId != line.ItemId ||
-                dto.FinishedQty != quantity || quantity <= 0) return false;
+                dto.FinishedQty != quantity || quantity <= 0 || PendingCostInputs(db, orderId, line, materials)) return false;
 
             var current = await db.PurchaseOrderLines.AsNoTracking().SingleOrDefaultAsync(row =>
                 row.TenantId == _tenant && row.Id == line.Id && !row.IsDeleted && row.Status != 9);
             if (current is null || current.PoNo != line.PoNo || current.LineNo != line.LineNo ||
                 current.ItemId != line.ItemId || current.UnitPrice != line.UnitPrice ||
                 !await db.PurchaseOrders.AsNoTracking().AnyAsync(row => row.TenantId == _tenant &&
-                    row.PoNo == line.PoNo && !row.IsDeleted && row.Type == SubcontractPoType)) return false;
+                    row.Id == orderId && row.PoNo == line.PoNo && !row.IsDeleted && row.Type == SubcontractPoType)) return false;
             var rows = await db.PoConsignMaterials.AsNoTracking().Where(row => row.TenantId == _tenant &&
                 row.PoNo == line.PoNo && row.LineNo == line.LineNo && !row.IsDeleted).ToArrayAsync();
             if (!rows.Select(Detail).Order().SequenceEqual(materials.Select(Detail).Order())) return false;
@@ -223,6 +245,7 @@ public class SubcontractService : ISubcontractService
 
         var consigns = registered ? await LockConsigns(_db, po.PoNo, lineNo)
             : await _db.PoConsignMaterials.Where(c => c.PoNo == poNo && c.LineNo == lineNo && !c.IsDeleted).ToListAsync();
+        if (registered && PendingCostInputs(_db, po.Id, poLine, consigns)) throw new InvalidOperationException("E-PUR-078");
 
         var processingFee = poLine.UnitPrice * finishedQty;                 // ① 加工费（PO 行单价 × 成品数）
         var consignCost = consigns.Sum(c => c.ConsignQty * c.ConsignUnitCost); // ② 支給材成本（并入非另付）
@@ -230,7 +253,7 @@ public class SubcontractService : ISubcontractService
 
         var request = new SubcontractCostDto
         {
-            Admission = registered ? new CostAdmission(this, poLine, consigns, finishedQty, _clock.GetLocalNow().DateTime) : null,
+            Admission = registered ? new CostAdmission(this, po.Id, poLine, consigns, finishedQty, _clock.GetLocalNow().DateTime) : null,
             PoNo = registered ? po.PoNo : poNo,
             LineNo = lineNo,
             FinishedItemId = poLine.ItemId,

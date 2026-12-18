@@ -399,3 +399,9 @@ tsc / tsc2 : node node_modules/vue-tsc/bin/vue-tsc.js --build --force
 - 新增 18，服务组 73（收付款、核销、外注、采购对账、成本适配器、自动凭证、预算守门），预算过账 33（原 31 项及登记映射、同根锁），PGT017 应付 28、应收 39。对应目录为 `cash-cost`、`services`、`budget`、`ap`、`ar`。
 - `generate` 1、`catalog` 2、`forward` 1。PG18 生成的 Core 目录、身份依赖分别与提交的 LF blob `1c3518a746ca020cddfc443adf239d8327a63833`、`052222c587e9b08a181b1af805e5ae4207798b27` 逐字节一致（`git hash-object --no-filters`，非 Windows 工作副本换行）。相邻版前滚与 Down 通过。
 - 本轮未改变前端、OA、迁移或公开请求，不重跑旧 23 份 TRX、浏览器、前端或全量。没有超 15 分钟的单组。全量留给夜间任务；未触碰真实库或触发 Actions。
+
+## R4：防止同一上下文把待写值与旧凭证一起提交
+
+本节补充 R3 的五类登记准入，不改变未登记账套、公开合同或取号实现。仅在登记分支，付款和收款在取号前将业务时间截到 PostgreSQL 微秒精度，原单、事件和凭证均精确比对该值。共同核验拒绝本笔原单、银行账户和凭证相关的待写项。凭证关联保存后、退出保存点或自有事务前，重新读库核实原单、关联、银行科目、往来方、日期、借贷、原币和汇率；本位币沿用不填外币分录字段的合同。拒绝走原有回滚路径。外注在锁住 PO、行和材料后及财务复核时检查相关跟踪项，按原行 ID 及当前归属识别移出、移入和新增的材料，拒绝时不替调用方保存。
+
+本轮证据根 `D:/CP6-test-artifacts/WP11-13/exec-20261218T144753Z/`。新增筛选 `FullyQualifiedName~CP6.Tests.Erp.OrderPriceCorrectionPostgreSqlTests.WP1113R4_`：`BudgetPostingR4CashPostgreSqlTests.cs` 覆盖四类原单跟踪改写、关联保存后的库内变化、独立提交回读、七位小数、相邻微秒与错日；`BudgetPostingR4SubcontractPostgreSqlTests.cs` 覆盖外层提交及回滚和头、行、材料待写。初次付款保存后探针改已过账分录被原触发器 E-FIN-160 拒绝，改用凭证头时间差一微秒验证最终回读，不计作同条件红转绿。原 AC 其余出口沿用前表；同月取号竞争不在本轮范围。
