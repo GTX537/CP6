@@ -18,6 +18,7 @@ import time
 sys.dont_write_bytecode = True
 import inventory
 import registry_config
+import windows_process_scan
 
 
 WEB_CACHE = 'cp6.web/node_modules/'
@@ -234,7 +235,7 @@ class Manager:
         files = ws['local_files'] + blocked
         require(not ws['dirty'] and not files, 'LOCAL_FILES',
                 f'切换前请先保存或处理本地文件：{ws["dirty"][:8]} {files[:8]}')
-        require(not ws['processes'], 'PROCESSES', f'stop only task-owned processes first: {ws["processes"]}')
+        require(not ws['processes'], 'PROCESSES', f'请先核实并仅停止本任务的进程：{ws["processes"]}')
         if replacing:
             require(not ws.get('retained_caches'), 'RETAINED_CACHE', '移除工作树前请先核对并保全本席依赖缓存')
         return ws
@@ -659,15 +660,12 @@ class GitBackend:
             require(not errors, 'PROCESS_SCAN_PARTIAL', f'无法确认 Linux 进程归属，PID：{errors[:16]}')
             return rows[slot]
         require(os.name == 'nt', 'PROCESS_SCAN', '当前平台没有席位进程扫描实现')
-        code = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress'
-        p = subprocess.run(['powershell', '-NoProfile', '-Command', code], capture_output=True, text=True, encoding='utf-8', timeout=60)
-        require(p.returncode == 0, 'PROCESS_SCAN', 'could not inspect processes')
-        rows = json.loads(p.stdout or '[]'); rows = rows if isinstance(rows, list) else [rows]
-        byid = {x['ProcessId']: x for x in rows}; excluded = {os.getpid()}; cur = os.getpid()
-        while cur in byid and byid[cur]['ParentProcessId'] not in excluded:
-            cur = byid[cur]['ParentProcessId']; excluded.add(cur)
-        return [dict(pid=x['ProcessId'], name=x['Name']) for x in rows if x['ProcessId'] not in excluded
-                and inventory.norm(path) in ((x.get('CommandLine') or '')+' '+(x.get('ExecutablePath') or '')).replace('\\','/').casefold()]
+        rows, error = inventory.processes()
+        require(not error, 'PROCESS_SCAN', error)
+        blocked, mentions = windows_process_scan.matches(path, rows, lifecycle=True)
+        for mention in mentions:
+            print(f'进程放行：{mention}', file=sys.stderr)
+        return blocked
 
     def target(self, repo, target):
         require(target == self.default_target(repo), 'TARGET', 'use the registered target; changes need coordinator review')

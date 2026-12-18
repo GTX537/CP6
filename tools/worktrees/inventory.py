@@ -9,6 +9,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 import process_scan
 import registry_config
+import windows_process_scan
 
 ALLOWED = {'cp6': 'CP6', 'cp6.crm': 'CP6.CRM', 'cp6.platform': 'CP6.Platform', 'cp6.ai-handoff': 'CP6.AI-Handoff'}
 
@@ -130,10 +131,15 @@ def unregistered_candidates(containers, records):
                 result.append(dict(path=str(p),classification='unregistered-scan-error',error=str(e)))
     return result
 def processes():
-    if os.name!='nt':return [],'not available on this platform'
-    r=subprocess.run(['powershell','-NoProfile','-Command','Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine,ExecutablePath | ConvertTo-Json -Compress'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=60)
-    if r.returncode:return [],'process query failed'
-    return json.loads(r.stdout or '[]'),None
+    if os.name != 'nt':
+        return [], '当前平台没有 Windows 进程扫描实现'
+    try:
+        return windows_process_scan.query(), None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # 异常和诊断流可能包含命令行，不回显原始输出。
+        return [], '无法获取完整的 Windows 进程快照'
+
+
 def inspect(record, allroots, refs, process_list, active_paths, linux_processes=None):
     r=dict(record);r['registered_head']=r.pop('HEAD',None);p=Path(r['path']);r['errors']=[]
     if not p.exists():return dict(r,classification='missing-registration',reason='directory absent; prune is metadata-only',logical_bytes=0)
@@ -160,9 +166,10 @@ def inspect(record, allroots, refs, process_list, active_paths, linux_processes=
         r['agents_files']=[str(f) for f in [p/'AGENTS.md',*(parent/'AGENTS.md' for parent in p.parents)] if f.is_file()]
     except (RuntimeError,OSError,AssertionError,subprocess.TimeoutExpired) as e:r['errors'].append(str(e))
     needle=norm(p)
-    r['process_refs']=[{'pid':x['ProcessId'],'name':x['Name']} for x in process_list if needle in str(x.get('CommandLine') or '').replace('\\','/').casefold() or needle in str(x.get('ExecutablePath') or '').replace('\\','/').casefold()]
     if linux_processes is not None:
         r['process_refs'] = linux_processes.get(needle, [])
+    else:
+        r['process_refs'], r['process_mentions'] = windows_process_scan.matches(needle, process_list)
     if r['is_primary']:r.update(classification='primary-retain',reason='primary checkout; never remove')
     elif norm(p) in active_paths or r['process_refs']:r.update(classification='in-use',reason='explicit retained/active path or process reference')
     elif r['errors'] or r['scan_errors'] or r.get('remote_probe_error'):r.update(classification='manual-review',reason='inspection or remote verification incomplete')
