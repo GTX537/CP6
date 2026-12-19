@@ -13,6 +13,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace CP6.Tests.Platform;
 
@@ -23,28 +24,42 @@ public sealed class FoundationIntegrationPostgreSqlTests(TenantManagementPostgre
     public async Task Http_role_changes_update_current_permissions_and_identity_atomically_across_tenants()
     {
         var a = Guid.NewGuid(); var b = Guid.NewGuid(); var runtime = Runtime(a, b);
-        await using (var db = server.Context(new TenantContext()))
+        // 同一集合共用菜单表，按业务键复用其他用例或前一个租户准备的菜单。
+        async Task<int> MenuId(Sys_Menu menu)
         {
-            db.Sys_Menus.AddRange(new Sys_Menu { MenuId = 72004, MenuKey = "role", MenuName = "Roles" },
-                new Sys_Menu { MenuId = 72005, MenuKey = "crm-foundation", MenuName = "CRM fixture" });
+            await using var db = server.Context(new TenantContext());
+            var existing = await db.Sys_Menus.SingleOrDefaultAsync(x => x.MenuKey == menu.MenuKey);
+            if (existing is not null) return existing.MenuId;
+            db.Sys_Menus.Add(menu);
             await db.SaveChangesAsync();
+            return menu.MenuId;
         }
-        async Task<(Guid Reader, Guid Editor)> Seed(Guid tenant)
+        async Task<(Guid Reader, Sys_User Editor)> Seed(Guid tenant)
         {
-            await using var db = server.Context(new TenantContext { CurrentTenantId = tenant }, runtime);
+            var roleMenuId = await MenuId(new Sys_Menu { MenuId = 72004, MenuKey = "role", MenuName = "Roles" });
+            var crmMenuId = await MenuId(new Sys_Menu { MenuId = 72005, MenuKey = "crm-foundation", MenuName = "CRM fixture" });
+            var context = new TenantContext { CurrentTenantId = tenant };
+            await using var db = server.Context(context, runtime);
             db.Sys_Tenants.Add(new Sys_Tenant { Id = tenant, TenantCode = tenant.ToString("N"), TenantName = "tenant" });
             db.Sys_Roles.AddRange(new Sys_Role { RoleId = 10, RoleName = "reader" }, new Sys_Role { RoleId = 20, RoleName = "editor" });
             var reader = new Sys_User { UserName = "reader", Password = "fixture-only", RoleId = 10 };
-            var editor = new Sys_User { UserName = "editor", Password = "fixture-only", RoleId = 20 };
+            var editor = new Sys_User { UserName = "editor", Password = new BCryptPasswordHasher(4).Hash(AuthenticationFixtureSessionV1.Password), RoleId = 20 };
             db.Sys_Users.AddRange(reader, editor);
-            db.Sys_RoleActions.AddRange(new Sys_RoleAction { RoleId = 10, MenuId = 72004, ActionCode = "query" },
-                new Sys_RoleAction { RoleId = 10, MenuId = 72005, ActionCode = "read" },
-                new Sys_RoleAction { RoleId = 20, MenuId = 72004, ActionCode = "edit" });
-            await db.SaveChangesAsync(); return (reader.Id, editor.Id);
+            db.Sys_RoleActions.AddRange(new Sys_RoleAction { RoleId = 10, MenuId = roleMenuId, ActionCode = "query" },
+                new Sys_RoleAction { RoleId = 10, MenuId = crmMenuId, ActionCode = "read" },
+                new Sys_RoleAction { RoleId = 20, MenuId = roleMenuId, ActionCode = "query" },
+                new Sys_RoleAction { RoleId = 20, MenuId = roleMenuId, ActionCode = "edit" });
+            await db.SaveChangesAsync();
+            if (tenant == a)
+                await AuthenticationFixtureSessionV1.IssueAsync(db, new RefreshTokenService(db,
+                    Options.Create(new SecurityOptions()), context), editor, jti: editor.Id.ToString());
+            return (reader.Id, editor);
         }
         var usersA = await Seed(a); var usersB = await Seed(b);
         await using var host = await TenantManagementHttpHost.Start(server, runtime, includeRoles: true);
-        var readerA = host.Token(usersA.Reader, a, platform: false); var editorA = host.Token(usersA.Editor, a, platform: false);
+        var readerA = host.Token(usersA.Reader, a, platform: false);
+        var editorA = host.Token(usersA.Editor.Id, a, platform: false,
+            authenticationVersion: AuthSessionVersion.For(usersA.Editor), jti: usersA.Editor.Id.ToString());
         var readerB = host.Token(usersB.Reader, b, platform: false);
         // This old unversioned allow must never authorize a later request after role revocation.
         await host.Services.GetRequiredService<IDistributedCache>().SetStringAsync($"perm-ctx:{usersA.Reader}",
@@ -58,25 +73,53 @@ public sealed class FoundationIntegrationPostgreSqlTests(TenantManagementPostgre
             var rows = body.RootElement.GetProperty("rows").EnumerateArray().ToArray();
             Assert.Equal(2, rows.Length); Assert.All(rows, row => Assert.Equal(tenant, row.GetProperty("tenantId").GetGuid()));
         }
-        object Role(bool enabled) => new { RoleId = 10, RoleName = "reader", Enable = enabled, TenantId = b };
+        async Task<object> Role(bool enabled, int versionRoleId = 10)
+        {
+            using var response = await Send(host, editorA, HttpMethod.Get, "api/iam/roles/editor");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var editor = (await response.Content.ReadFromJsonAsync<IamRoleEditorV1>())!;
+            Assert.Equal(a, editor.TenantId);
+            var versionSource = Assert.Single(editor.Roles, x => x.RoleId == versionRoleId);
+            return new
+            {
+                OperationId = Guid.NewGuid(), RoleId = 10, RoleName = "reader", Enable = enabled, TenantId = b,
+                ExpectedVersion = versionSource.Version, ExpectedReferencesVersion = editor.ReferencesVersion,
+                Reason = "验证角色权限与身份同步"
+            };
+        }
         await Get(readerA, a, HttpStatusCode.OK); await Get(readerB, b, HttpStatusCode.OK);
-        using (var response = await Send(host, editorA, HttpMethod.Put, "api/role", Role(false)))
+        var beforeLegacy = await State(a);
+        using (var legacy = await Send(host, editorA, HttpMethod.Put, "api/role",
+            new { RoleId = 10, RoleName = "reader", Enable = false, TenantId = b }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, legacy.StatusCode);
+            using var body = JsonDocument.Parse(await legacy.Content.ReadAsStringAsync());
+            Assert.Equal("IAM_VERSIONED_ROLE_COMMAND_REQUIRED", body.RootElement.GetProperty("code").GetString());
+            Assert.Equal("/api/iam/roles", body.RootElement.GetProperty("endpoint").GetString());
+        }
+        Assert.Equal(beforeLegacy, await State(a));
+        const string update = "api/iam/roles/10";
+        using (var mismatch = await Send(host, editorA, HttpMethod.Put, update, await Role(false, versionRoleId: 20)))
+            Assert.Equal(HttpStatusCode.PreconditionFailed, mismatch.StatusCode);
+        Assert.Equal(beforeLegacy, await State(a));
+        using (var response = await Send(host, editorA, HttpMethod.Put, update, await Role(false)))
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await Get(readerA, a, HttpStatusCode.Forbidden); await Get(readerB, b, HttpStatusCode.OK);
         await Get(host.Token(usersA.Reader, b, platform: false), b, HttpStatusCode.Forbidden);
         await AssertAggregate(a, "permission:role:10", 2, false, runtime);
         await AssertAggregate(b, "permission:role:10", 1, true, runtime);
 
+        var enable = await Role(true);
         var before = await State(a); var constraint = "reject_role_" + a.ToString("N");
         await Ddl($"ALTER TABLE crm_identity.\"Cp6_OutboxMessage\" ADD CONSTRAINT {constraint} CHECK (\"TenantId\" <> '{a:D}'::uuid) NOT VALID");
         try
         {
-            using var response = await Send(host, editorA, HttpMethod.Put, "api/role", Role(true));
+            using var response = await Send(host, editorA, HttpMethod.Put, update, enable);
             Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
             Assert.Equal(before, await State(a)); await Get(readerA, a, HttpStatusCode.Forbidden);
         }
         finally { await Ddl($"ALTER TABLE crm_identity.\"Cp6_OutboxMessage\" DROP CONSTRAINT {constraint}"); }
-        using (var response = await Send(host, editorA, HttpMethod.Put, "api/role", Role(true)))
+        using (var response = await Send(host, editorA, HttpMethod.Put, update, enable))
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await Get(readerA, a, HttpStatusCode.OK);
         await AssertAggregate(a, "permission:role:10", 3, true, runtime);
