@@ -3,6 +3,9 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-13 预算审批独立激活与所有过账共同Guard](../development/evidence/WP11-13/DELIVERY.md)（DONE），核对时间 `2026-12-19T11:31:17.835489+00:00`。
+- [WP10-09 移动作业信封、扫码指令与标签任务基础](../development/evidence/WP10-09/DELIVERY.md)（DONE），核对时间 `2026-12-17T23:04:36.383067+00:00`。
+- [WP04-09 估算封存、控制与QTN实际采用](../development/evidence/WP04-09/DELIVERY.md)（DONE），核对时间 `2026-12-17T11:03:34.817370+00:00`。
 - [WP09-04 IQC独立决定、GR/Stock双交接与当前屏障](../development/evidence/WP09-04/DELIVERY.md)（DONE），核对时间 `2026-12-17T01:38:25.677735+00:00`。
 - [WP06-04 供给来源账、互斥代表与固定cut提供者](../development/evidence/WP06-04/DELIVERY.md)（DONE），核对时间 `2026-12-16T19:34:52.839545+00:00`。
 - [WP13-01 空间源身份与正式WMS映射目录](../development/evidence/WP13-01/DELIVERY.md)（DONE），核对时间 `2026-12-16T16:37:04.583440+00:00`。
