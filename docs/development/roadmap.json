@@ -184876,6 +184876,11 @@
       "at": "2026-12-19T12:03:24+00:00",
       "evidence": "docs/development/evidence/WP11-13/DELIVERY.md",
       "change": "LEDGER-SWEEP-20261219 按各卡原交付报告、历轮执行与独立复核回执及合并记录，补登 WP04-09 #1473、WP10-09 #1475、WP11-13 #1468 为 DONE。目录同步随原卡计入；WP11-13 保留授权追加轮、R6 排锁退出和同头续验 24/24、独立复核 8/8。净增约 52351.332 秒，跨 408 小时检查点，未增预算或缓冲。接续估算、价格和预算未验出口，目标交付及修订验收不变。"
+    },
+    {
+      "at": "2026-12-19T14:05:25+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/445",
+      "change": "按 Handoff #445 登记 WP05-62（Main WP05，跨 Owner 补充，M），仅提供 ERP-QTN-01 的 I07 报价技术适用性裁定及同事务复核，作为 WP04-10 直接前置。WP05-03 历史结余一次划拨 14400 秒，余 874.801 秒；原工时、375 张原卡、2052 小时卡池和 2503.55 小时总额不变。仅登记，未交付、未接入，不改变目标归属、状态或验收。"
     }
   ],
   "implementation_assessment": {
@@ -218045,7 +218050,8 @@
         "WP04-09",
         "WP11-04",
         "WP11-10",
-        "WP12-07"
+        "WP12-07",
+        "WP05-62"
       ],
       "exclusive_resources": [
         "Main:erp-qtn-owner",
@@ -225553,6 +225559,49 @@
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ]
+    },
+    {
+      "id": "WP05-62",
+      "package_id": "WP05",
+      "title": "报价用途的工程技术适用性裁定与同事务复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-QTN-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP05-02",
+        "WP05-03",
+        "WP05-11",
+        "WP05-12",
+        "WP05-13"
+      ],
+      "exclusive_resources": [
+        "Main:engineering-quote-owner",
+        "Main:engineering-product",
+        "Main:engineering-baseline",
+        "Main:engineering-requirements"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP05.md",
+      "card_anchor": "wp05-62",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "逐项核实 Main 直接前置及其全部拆分余卡已完整 DONE、采用提交与合同版本可追溯，确认工程 Owner 互斥资源窗口。",
+        "对照 ERP-QTN-01 的 I07 和 AC-QTN-194 至 197，核准真实工程原件、政策与当前头写门、当前读权和同事务锁序；缺证不得靠报价自证、默认不适用或模拟提供者放行。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP06-01",
@@ -324675,7 +324724,8 @@
           "WP02-33",
           "WP11-67",
           "WP07-16",
-          "WP10-53"
+          "WP10-53",
+          "WP05-62"
         ],
         "主线健康补充": [
           "WP11-68"
@@ -325107,6 +325157,16 @@
             "commit": "4aaecce025c78889d56ad813a2a00638d78a979b",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP11-68/replies/20261211T013000Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/441"
+          }
+        },
+        {
+          "source_task_id": "WP05-03",
+          "target_task_id": "WP05-62",
+          "seconds": 14400,
+          "decision": {
+            "commit": "2263939dbf370f938b0941237c6fe40294e912e1",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP05-62/replies/20261219T132410Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/445"
           }
         }
       ],

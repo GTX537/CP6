@@ -8,7 +8,7 @@
 | WP02 公共平台与系统基础 | 53 | 20 | [查看卡片](../../docs/development/task-plans/WP02.md) |
 | WP03 CRM客户经营 | 33 | 7 | [查看卡片](../../docs/development/task-plans/WP03.md) |
 | WP04 商业交易与订单 | 39 | 8 | [查看卡片](../../docs/development/task-plans/WP04.md) |
-| WP05 工程与产品生命周期 | 44 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
+| WP05 工程与产品生命周期 | 45 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
 | WP08 制造执行 | 19 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
