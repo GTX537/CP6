@@ -5721,7 +5721,8 @@
         "WP04-09",
         "WP11-04",
         "WP11-10",
-        "WP12-07"
+        "WP12-07",
+        "WP05-62"
       ],
       "external_prerequisites": [
         "WP02：Main当前授权、可信scope、共享Owner事务/最终fence、原结果账和持久消息",
@@ -5777,6 +5778,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "I07 EngineeringQuoteOwner 报价用途的真实工程裁定和同事务复核",
+          "task_ids": [
+            "WP05-62"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "提供者及其余卡完整 DONE 后，报价方采用准确合同，按原范围在 Q13 最终事务复核；无 CRM、无 EST 的 SERVICE 也不得自行裁定不适用。登记不代表接入或封存通过。"
         }
       ],
       "source_refs": [
@@ -12270,6 +12279,131 @@
         "docs/design-handbook/remediation/assets/shared-consumers/validation.json",
         "docs/design-handbook/modules/PLM-REL-01.md"
       ]
+    },
+    {
+      "id": "WP05-62",
+      "package_id": "WP05",
+      "title": "报价用途的工程技术适用性裁定与同事务复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "ERP-QTN-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP05-02",
+        "WP05-03",
+        "WP05-11",
+        "WP05-12",
+        "WP05-13"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "工程方仅为 ERP-QTN-01 提供 I07 EngineeringQuoteOwner 准确查询与最终复核。按可信租户、当前主体和范围、本次报价用途及准确产品或服务规格，返回工程 Owner 的版本化裁定及可追溯依据。",
+        "分别核定本次报价必须满足的技术验证和政策允许保留的未来制造条件；逐项关联真实原件、政策版本、判据、结果与有效期。无 CRM、无 EST 的 SERVICE 同样须由工程方明确裁定制造资料是否适用。",
+        "提供同 PostgreSQL 库、同连接、同一调用方原生事务的准入参加口。按既有锁序保护决定和来源写门，锁齐后重读已提交的原件、当前头与授权，在最终决定点重核时效并持锁到外层提交或回滚，不自行提交。"
+      ],
+      "outputs": [
+        "可供 WP04-10 调用的 I07 合同、真实工程 Owner 实现与注册，保留准确业务规格、政策和裁定的 Owner、标识、版本、摘要、有效范围、证据及换版或撤回历史。",
+        "当前必需项和未来条件分列的报价用途结果、拒绝依据及同事务复核入口；提供隔离 PostgreSQL 正反例、并发复核与外层回滚证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Plm/EngineeringMappingContractV1.cs",
+        "CP6.Core/Services/Plm/EngineeringRevisionContractV1.cs",
+        "CP6.Core/Services/Plm/EngineeringSourceCheckService.cs",
+        "CP6.Core/Services/Plm/EngineeringBaselineContractV1.cs",
+        "CP6.Core/Services/Plm/EngineeringRequirementContractV1.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Plm/EngineeringQuoteOwnerV1.cs",
+        "CP6.Tests/Plm/EngineeringQuoteOwnerPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-QTN-194、AC-QTN-195：无 CRM、真实政策允许无 EST 的 SERVICE，可查到并同事务复核工程业务规格、准确政策版本和明确的 NOT_APPLICABLE 原件。不造 BOM、Baseline、零成本、H06 或 ESTUsage；不免除报价方客户、价格、单位、税和独立 BP 门。",
+        "AC-QTN-196：CUSTOM_MAKE 的本次必需 LOAD_TEST 有准确 PASS 原证据，未来制造条件明确且政策允许时，仅可返回限定的报价工程依据，isManufacturingPermit=false，不表示整单可封存。",
+        "准确裁定在外层事务中复核成功时保护持续至事务结束；并发换版、撤回与复核按共同写门排序。原件可按当前读权追溯，外层回滚不留孤立采用效果。"
+      ],
+      "acceptance_negative": [
+        "AC-QTN-197：本次必需 LOAD_TEST 为 FAIL 时拒绝 REQUIRED_CURRENT_LOAD_TEST_FAILED，保留失败原证据，不得后置为未来条件。缺证、未证、过期或错用预检、冻结状态一律不能当作 PASS。",
+        "SERVICE 仅有类别、无真实业务规格、缺准确政策版本或缺 Owner 明确不适用原件，均不能默认 NOT_APPLICABLE；报价方自填结论及 EST 用途豁免无效。",
+        "查询后撤回、换版、过期、权限撤销，或租户、范围、用途、原件标识、版本、摘要或 Owner 不符，旧结果不得供新封存使用；不得静默换源，不泄露不可读原件，不授予制造许可。"
+      ],
+      "exclusive_resources": [
+        "Main:engineering-quote-owner",
+        "Main:engineering-product",
+        "Main:engineering-baseline",
+        "Main:engineering-requirements"
+      ],
+      "notes": "跨 Owner 补充卡，非拆分余卡。只承担工程提供方；WP04 保留 ERP-QTN-01 主体核销。WP04-10 负责报价侧采用、保存、评审、审批应用及 Q13，签发等仍走原后继。不得扩展为完整验证体系、设计确认或制造授权。依据 ERP-QTN-01 正文第 29、37、188、289–293、332–334、417 行和 commercial-finance.json 第 17183–17232 行（原 AC-QTN-194 至 197，原文第 60149–60152 行）。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "Main 严格结构、原生引用及 PostgreSQL 租户布局",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "固定准确来源与范围，不以空值、默认值或跨租户映射替代原件。"
+        },
+        {
+          "requirement": "Main 当前授权、共同事务、原结果与审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实全部拆分余卡和采用版本；复用现行授权围栏、Owner 锁序和调用方事务。"
+        },
+        {
+          "requirement": "工程身份映射与修订快照",
+          "task_ids": [
+            "WP05-02",
+            "WP05-03"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按适用分支固定工程产品、经营映射和修订、配置的准确版本与摘要；不要求 SERVICE 虚构制造资料。"
+        },
+        {
+          "requirement": "工程源证明与基线原件",
+          "task_ids": [
+            "WP05-11",
+            "WP05-12"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "引用工程检查或冻结基线时核实原件及当前头，技术预检或 FROZEN 本身不证明本次报价条件通过。"
+        },
+        {
+          "requirement": "业务规格来源和可评价判据",
+          "task_ids": [
+            "WP05-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核实工程原件、版本、范围与逐项必要性；需求草案不代替验证结论。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/ERP-QTN-01.md",
+        "docs/development/assessments/20261011/catalogs/commercial-finance.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP05-02/DELIVERY.md",
+        "docs/development/evidence/WP05-03/DELIVERY.md",
+        "docs/development/evidence/WP05-11/DELIVERY.md",
+        "docs/development/evidence/WP05-12/DELIVERY.md",
+        "docs/development/evidence/WP05-13/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "2263939dbf370f938b0941237c6fe40294e912e1",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP05-62/replies/20261219T132410Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/445"
+      }
     },
     {
       "id": "WP06-01",
