@@ -49,6 +49,14 @@ public class JournalEntryService : IJournalEntryService
             var admission = FiscalPeriodWriteGateV1.Check(period, entry.VoucherDate,
                 FiscalPeriodWriteGateV1.Purpose.LegacyJournalDraftSubmission);
             if (!admission.Ok) return admission;
+            if (await BudgetApprovalGateV1.Registered(_db, default))
+            {
+                entry.Source = VoucherSource.Manual;
+                entry.SourceDocNo = null;
+                entry.AutoPosted = false;
+                entry.ReverseOfId = null;
+                entry.ReversedById = null;
+            }
             await SaveDraftAsync(entry, makerId, makerUserId, period!.Id);
             return FinResult.Pass();
         });
@@ -83,6 +91,9 @@ public class JournalEntryService : IJournalEntryService
         var e = await GetAsync(entryId);
         if (e == null) return FinResult.Fail("E-FIN-130");
         if (e.Status != JournalStatus.Draft) return FinResult.Fail("E-FIN-114");
+        if (await BudgetApprovalGateV1.Registered(_db, default) &&
+            (e.Source != VoucherSource.Manual || e.AutoPosted || e.ReverseOfId != null || e.ReversedById != null))
+            return FinResult.Fail("BUDGET_SOURCE_UNPROVEN");
         var admission = await CheckExistingPeriodAsync(e, FiscalPeriodWriteGateV1.Purpose.LegacyJournalDraftSubmission);
         if (!admission.Ok) return admission;
 
@@ -113,7 +124,7 @@ public class JournalEntryService : IJournalEntryService
         var guard = await BankReconGuard.CheckPostingAsync(_db, e);
         if (!guard.Ok) return guard;
 
-        var budgetGuard = await BudgetGuard.CheckPostingAsync(_db, e);   // A5 §7：手工过账预算硬控制（Block 超支拒）
+        var budgetGuard = await BudgetPostingGuardV1.Check(_db, e, manual: true);
         if (!budgetGuard.Ok) return budgetGuard;
 
         e.Status = JournalStatus.Posted;
@@ -143,15 +154,17 @@ public class JournalEntryService : IJournalEntryService
     public Task<FinResult> AutoPostAsync(JournalEntry entry) =>
         FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => AutoPostCoreAsync(entry, null));
 
-    internal Task<FinResult> AutoPostSubcontractCostAsync(JournalEntry entry) =>
-        FiscalPeriodWriteGateV1.InTransactionAsync(_db,
-            () => AutoPostCoreAsync(entry, null, FiscalPeriodWriteGateV1.Purpose.LegacySubcontractCostDate));
+    internal Task<FinResult> AutoPostGeneratedAsync(JournalEntry entry, FinBizEvent original, PostingRule rule, bool subcontract) =>
+        FiscalPeriodWriteGateV1.InTransactionAsync(_db, () => AutoPostCoreAsync(entry, null, subcontract
+            ? FiscalPeriodWriteGateV1.Purpose.LegacySubcontractCostDate
+            : FiscalPeriodWriteGateV1.Purpose.Ordinary, original, rule));
 
     internal Task<FinResult> AutoPostAdmittedAsync(JournalEntry entry, PeriodCloseService.AdmittedJournalEffect effect) =>
         AutoPostCoreAsync(entry, effect);
 
     private async Task<FinResult> AutoPostCoreAsync(JournalEntry entry, PeriodCloseService.AdmittedJournalEffect? effect,
-        FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary)
+        FiscalPeriodWriteGateV1.Purpose purpose = FiscalPeriodWriteGateV1.Purpose.Ordinary,
+        FinBizEvent? original = null, PostingRule? rule = null)
     {
         if (entry.Source == VoucherSource.Manual) return FinResult.Fail("E-FIN-113");  // 手工不可直过
         if (!Enum.IsDefined(entry.Source)) return FinResult.Fail("GL_SOURCE_CONTRACT_UNPROVEN");
@@ -175,6 +188,10 @@ public class JournalEntryService : IJournalEntryService
 
         var guard = await BankReconGuard.CheckPostingAsync(_db, entry);
         if (!guard.Ok) return guard;
+
+        var budgetGuard = await BudgetPostingGuardV1.Check(_db, entry, manual: false,
+            generated: original, rule: rule, admitted: effect, writer: this);
+        if (!budgetGuard.Ok) return budgetGuard;
 
         if (string.IsNullOrEmpty(entry.No)) entry.No = await _seq.NextAsync(SeqKey, entry.VoucherDate);
 
@@ -215,6 +232,15 @@ public class JournalEntryService : IJournalEntryService
 
     private async Task<FinResult> ReverseCoreAsync(Guid entryId, string makerId, string reason, bool autoPost, Guid? makerUserId)
     {
+        var registered = await BudgetApprovalGateV1.Registered(_db, default);
+        if (registered)
+        {
+            var locked = await _db.Database.SqlQuery<Guid>($"""
+                SELECT "Id" AS "Value" FROM public."Fin_JournalEntry"
+                WHERE "TenantId"={_db.CurrentTenantId} AND "Id"={entryId} FOR UPDATE
+                """).ToArrayAsync();
+            if (locked.Length != 1) return FinResult.Fail("E-FIN-130");
+        }
         var origin = await GetAsync(entryId);
         if (origin == null) return FinResult.Fail("E-FIN-130");
         if (origin.Status != JournalStatus.Posted) return FinResult.Fail("E-FIN-120");   // 只有已过账可红冲
@@ -229,7 +255,7 @@ public class JournalEntryService : IJournalEntryService
             Id = Guid.NewGuid(),
             VoucherDate = origin.VoucherDate,
             PeriodId = origin.PeriodId,
-            No = await _seq.NextAsync(SeqKey, origin.VoucherDate),
+            No = registered ? string.Empty : await _seq.NextAsync(SeqKey, origin.VoucherDate),
             Source = VoucherSource.Reversal,
             SourceDocNo = origin.No,
             ReverseOfId = origin.Id,
@@ -259,7 +285,15 @@ public class JournalEntryService : IJournalEntryService
             }).ToList(),
         };
         NormalizeLines(reversal);
+        if (registered && !await BudgetPostingGuardV1.CanStartReversal(_db, reversal))
+            return FinResult.Fail("BUDGET_MIRROR_UNPROVEN");
+        if (autoPost)
+        {
+            var budgetGuard = await BudgetPostingGuardV1.Check(_db, reversal, manual: false, creatingMirror: true);
+            if (!budgetGuard.Ok) return budgetGuard;
+        }
 
+        if (registered) reversal.No = await _seq.NextAsync(SeqKey, origin.VoucherDate);
         origin.ReversedById = reversal.Id;
         origin.Status = JournalStatus.Reversed;
         origin.ModifyDate = now;

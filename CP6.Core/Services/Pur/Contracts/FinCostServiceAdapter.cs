@@ -24,17 +24,79 @@ public class FinCostServiceAdapter : IFinCostService
 
     private const string SubcontractCostEvent = "Subcontract.CostPosted";   // 对应 PostingRuleSeed 同名规则
 
+    internal sealed class CostEvent(SubcontractCostDto request) : FinBizEvent
+    {
+        internal SubcontractService.CostAdmission? Admission => request.Admission;
+        internal Guid? LineId { get; } = request.Admission?.LineId;
+        internal decimal FinishedQty { get; } = request.FinishedQty;
+
+        internal async Task<bool> Verify(CP6Context db) =>
+            request.Admission is { } basis && LineId == basis.LineId && FinishedQty == basis.Quantity &&
+            BizDate == basis.Date && SourceDocNo == $"SC-{request.PoNo}-{request.LineNo}" &&
+            GetAmount("Amount") == request.FinishedCost && await basis.Verify(db, request);
+    }
+
+    private static string Document(SubcontractCostDto request) => $"SC-{request.PoNo}-{request.LineNo}";
+
+    internal static Task<Guid?> ExistingVoucher(CP6Context db, SubcontractCostDto request)
+    {
+        var document = Document(request);
+        return db.JournalEntries.AsNoTracking().Where(row => row.TenantId == db.CurrentTenantId &&
+            row.Source == VoucherSource.Cost && row.SourceDocNo == document && row.Status == JournalStatus.Posted)
+            .Select(row => (Guid?)row.Id).SingleOrDefaultAsync();
+    }
+
+    internal static async Task<JournalEntry?> VerifiedVoucher(CP6Context db, SubcontractCostDto request, Guid? previous, string? voucher)
+    {
+        if (request.Admission is not { } basis || string.IsNullOrWhiteSpace(voucher)) return null;
+        var document = Document(request);
+        var journal = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
+            .SingleOrDefaultAsync(row => row.TenantId == db.CurrentTenantId && row.Source == VoucherSource.Cost &&
+                row.SourceDocNo == document && row.Status == JournalStatus.Posted);
+        if (journal is null || journal.No != voucher || journal.SourceDocNo != document ||
+            PendingEffect(db, journal, basis.Posting?.Origin.RuleId)) return null;
+        if (previous.HasValue) return previous == journal.Id && basis.Posting is null ? journal : null;
+
+        var total = decimal.Round(request.FinishedCost, 2, MidpointRounding.AwayFromZero);
+        var verified = basis.Posting is { } proof && proof.Origin.Id == basis.LineId &&
+            proof.Origin.Kind == SubcontractCostEvent && journal.VoucherDate == basis.Date &&
+            journal.AutoPosted && journal.ReverseOfId == null && journal.ReversedById == null &&
+            journal.Lines.Count == 2 && journal.Lines.All(row => row.TenantId == db.CurrentTenantId &&
+                row.EntryId == journal.Id) && journal.Lines.Sum(row => row.Debit) == total &&
+            journal.Lines.Sum(row => row.Credit) == total && await proof.VerifySaved(db, journal);
+        return verified ? journal : null;
+    }
+
+    internal static bool PendingEffect(CP6Context db, JournalEntry journal, Guid? rule)
+    {
+        if (!db.ChangeTracker.AutoDetectChangesEnabled) db.ChangeTracker.DetectChanges();
+        return db.ChangeTracker.Entries().Any(tracked =>
+            tracked.State is EntityState.Added or EntityState.Modified or EntityState.Deleted &&
+            (tracked.Entity switch
+            {
+                JournalEntry row => row.Id == journal.Id ||
+                    row.Source == VoucherSource.Cost && row.SourceDocNo == journal.SourceDocNo,
+                JournalLine row => row.EntryId == journal.Id || journal.Lines.Any(line => line.Id == row.Id),
+                PostingRule row => row.Id == rule || row.EventType == SubcontractCostEvent,
+                PostingRuleLine row => row.RuleId == rule,
+                GlAccount row => journal.Lines.Any(line => line.AccountId == row.Id),
+                FiscalPeriod row => row.Id == journal.PeriodId,
+                FinSequence row => row.SeqKey == "GL" && row.SeqDate == journal.VoucherDate.ToString("yyyy-MM"),
+                _ => false,
+            }));
+    }
+
     /// <inheritdoc />
     public async Task<FinCostResult> PostSubcontractCostAsync(SubcontractCostDto dto, string? operatorId)
     {
-        var sourceDocNo = $"SC-{dto.PoNo}-{dto.LineNo}";   // 幂等键 (Cost, SC-{Po}-{Line})
+        var sourceDocNo = Document(dto);
 
-        var evt = new FinBizEvent
+        var evt = new CostEvent(dto)
         {
             EventType = SubcontractCostEvent,
             Source = VoucherSource.Cost,
             SourceDocNo = sourceDocNo,
-            BizDate = DateTime.Now,
+            BizDate = dto.Admission?.Date ?? DateTime.Now,
             Description = $"外注成品成本入账 {dto.PoNo}-{dto.LineNo}",
         };
         evt.HeaderAmounts["Amount"] = dto.FinishedCost;    // 借 FG / 贷 INVENTORY = 成品成本（加工费+支給材并入）

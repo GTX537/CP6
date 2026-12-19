@@ -358,9 +358,12 @@ public sealed class FinancePolicyOwnerV1(CP6Context db, OperationsOwnerV1 author
             SELECT actor AS "Actor",route AS "Route",request AS "Request",result AS "Result"
             FROM cp6_fin_policy_v1.commands WHERE (tenant_id,ledger_id,command_id)=({db.CurrentTenantId},{ledger},{id})
             """).SingleOrDefaultAsync(ct);
-    private Task Gate(bool write, CancellationToken ct) => db.Database.ExecuteSqlRawAsync(write
-        ? "LOCK TABLE cp6_fin_policy_v1.controls IN SHARE ROW EXCLUSIVE MODE"
-        : "LOCK TABLE cp6_fin_policy_v1.controls IN SHARE MODE", ct);
+    private Task Gate(bool write, CancellationToken ct) => write
+        ? db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_fin_policy_v1.controls IN SHARE ROW EXCLUSIVE MODE", ct)
+        : LockBudgetPolicy(db, ct);
+
+    internal static Task LockBudgetPolicy(CP6Context context, CancellationToken ct) =>
+        context.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_fin_policy_v1.controls IN SHARE MODE", ct);
     private static string Seq(long value) => value.ToString(CultureInfo.InvariantCulture);
     private static JsonElement Element(string json)
     { using var parsed = JsonDocument.Parse(json); return parsed.RootElement.Clone(); }

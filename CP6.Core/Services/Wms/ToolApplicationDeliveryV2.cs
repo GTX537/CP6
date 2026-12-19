@@ -24,10 +24,13 @@ public sealed class ToolApplicationDeliveryV2(CP6Context db, ScopeAuthorizationF
     string businessOwner = ApprovalBusinessProfileV2.ToolOwner)
 {
     public const string Producer = "Main.Wms.ToolDisposition.v1";
-    private readonly string producer = businessOwner is Producer or ApprovalBusinessProfileV2.GlOwner
+    private readonly string producer = businessOwner is Producer or ApprovalBusinessProfileV2.GlOwner or ApprovalBusinessProfileV2.BudgetOwner
         ? businessOwner : throw new ArgumentOutOfRangeException(nameof(businessOwner));
 
     private string NativeSql(string sql) => producer == Producer ? sql
+        : producer == ApprovalBusinessProfileV2.BudgetOwner
+        ? sql.Replace("cp6_tool_application_v2", "cp6_budget_approval_application_v1", StringComparison.Ordinal)
+             .Replace("cp6_tool_application_delivery_v2", "cp6_budget_approval_receipt_delivery_v1", StringComparison.Ordinal)
         : sql.Replace("cp6_tool_application_v2", "cp6_gl_approval_application_v1", StringComparison.Ordinal)
              .Replace("cp6_tool_application_delivery_v2", "cp6_gl_approval_receipt_delivery_v1", StringComparison.Ordinal);
 

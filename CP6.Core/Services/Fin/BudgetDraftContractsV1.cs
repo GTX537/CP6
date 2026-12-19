@@ -34,7 +34,11 @@ public sealed record BudgetImportConfirmV1(Guid CommandId, Guid PreviewId, strin
 
 public sealed record BudgetCommandResultV1(Guid CommandId, string Route, Guid RootId, Guid? VersionId, long? Revision,
     Guid? PreviewId, int Inserted = 0, int Updated = 0, int Unchanged = 0, string Outcome = "COMMITTED",
-    string? Rv = null, string? PreviousRv = null);
+    string? Rv = null, string? PreviousRv = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? SubmissionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? DecisionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? ReceiptId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? AppliedAt = null);
 public sealed record BudgetImportRowV1(int RowNumber, string Action, string? Issue, BudgetDraftLineV1? Before, BudgetDraftLineV1? After);
 public sealed record BudgetImportPreviewV1(Guid PreviewId, Guid VersionId, string ExpectedRv,
     DateTimeOffset ExpiresAt, bool Ready, BudgetImportRowV1[] Rows, string TotalBefore, string TotalAfter);

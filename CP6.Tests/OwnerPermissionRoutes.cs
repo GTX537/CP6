@@ -454,8 +454,20 @@ internal static class OwnerPermissionRoutes
     ];
 
     // 版本创建、明细和原键恢复在涉及实际复制原件时，由 Owner 另核预算报告动作。
+    internal static readonly HashSet<HttpIdentity> FinBudgetApprovalService =
+    [
+        ("POST", "/internal/finance-budget/approval-results/v2"),
+        ("GET", "/internal/finance-budget/approval-results/v2/{eventId:guid}"),
+        ("GET", "/internal/finance-budget/approval-application-streams/{stream:guid}/result"),
+        ("GET", "/internal/finance-budget/approval-application-streams/{stream:guid}/receipts"),
+    ];
+
     internal static readonly HashSet<HttpIdentity> FinBudgetDraftOwner =
     [
+        ("GET", "/api/fin/budget/v1/versions/{version:guid}/approval"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/submit"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/withdraw"),
+        ("POST", "/api/fin/budget/v1/versions/{version:guid}/activate"),
         ("GET", "/api/fin/budget/v1/options"),
         ("GET", "/api/fin/budget/v1/creation-contexts"),
         ("GET", "/api/fin/budget/v1/budgets"),

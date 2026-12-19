@@ -32,9 +32,17 @@ export interface BudgetImportPreview {
   rows: BudgetImportRow[]; totalBefore: string; totalAfter: string
 }
 export type BudgetRoute = 'roots' | 'versions' | 'lines' | 'line-discard' | 'version-discard' | 'version-revisions' | 'imports'
+  | 'submit' | 'withdraw' | 'activate'
+export interface BudgetReview {
+  versionId: string; rv: string; submissionId: string | null; decisionId: string | null
+  approval: string; application: string; active: string | null; replaces: string | null
+  receiptId: string | null; appliedAt: string | null
+}
 export interface BudgetReceipt {
   commandId: string; route: BudgetRoute; rootId: string; versionId: string | null; revision: number | null
   previewId: string | null; inserted: number; updated: number; unchanged: number; outcome: 'COMMITTED' | 'NO_CHANGE'
+    | 'PENDING_REVIEW' | 'WITHDRAW_PENDING' | 'STALE' | 'BUDGET_ACTIVATED' | 'BUDGET_REJECTED' | 'BUDGET_WITHDRAWN' | 'BUDGET_APPROVAL_POLICY_STALE'
+  submissionId?: string; decisionId?: string; receiptId?: string; appliedAt?: string
   rv: string | null; previousRv: string | null
 }
 export type BudgetCommandReply = BudgetReceipt | { kind: 'OUTCOME_UNKNOWN'; commandId: string; route: BudgetRoute; queryPath: string }
@@ -54,6 +62,7 @@ export const budgetDraftApi = {
     http.get<unknown, BudgetCalendar>(base + '/creation-contexts', { ...scope(ledger), params: { fiscalYear } }),
   versions: (ledger: string, root: string) => http.get<unknown, BudgetVersion[]>(base + '/budgets/' + root + '/versions', scope(ledger)),
   detail: (ledger: string, version: string) => http.get<unknown, BudgetDetail>(base + '/versions/' + version + '/context', scope(ledger)),
+  review: (ledger: string, version: string) => http.get<unknown, BudgetReview>(base + '/versions/' + version + '/approval', scope(ledger)),
   masters: (ledger: string) => http.get<unknown, BudgetMasterChoices>(base + '/master-selections', scope(ledger)),
   template: (ledger: string, version: string) => http.get<unknown, Blob>(
     base + '/import-template', { ...scope(ledger), params: { versionId: version }, responseType: 'blob' }),

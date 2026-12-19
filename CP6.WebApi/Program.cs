@@ -898,6 +898,17 @@ if (new[] { "GlApprovalSubmissionDelivery", "GlApprovalDecisionDelivery", "GlApp
         "GlApprovalWithdrawalDelivery" }
     .Any(section => builder.Configuration.GetValue<bool>($"{section}:Enabled")))
     builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.GlApprovalWorkerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.BudgetApprovalEvidenceV1>();
+builder.Services.AddScoped(sp => new CP6.Core.Services.Fin.BudgetApprovalFactReceiverV1(sp.GetRequiredService<CP6Context>(),
+    sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
+    sp.GetRequiredService<CP6.WebApi.Services.ApprovalFactReceiverServiceAuthorityV2>(),
+    sp.GetRequiredService<CP6.Core.Services.Oa.ApprovalDecisionSourceV2>(),
+    sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+builder.Services.AddSingleton<CP6.WebApi.BackgroundServices.BudgetApprovalTransportsV1>();
+if (new[] { "BudgetApprovalSubmissionDelivery", "BudgetApprovalDecisionDelivery", "BudgetApprovalReceiptDelivery", "BudgetApprovalReceiptRecovery",
+        "BudgetApprovalWithdrawalDelivery" }
+    .Any(section => builder.Configuration.GetValue<bool>($"{section}:Enabled")))
+    builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.BudgetApprovalWorkerV1>();
 builder.Services.AddScoped(sp => new CP6.Core.Services.Wms.ToolApprovalFactReceiverV2(sp.GetRequiredService<CP6Context>(),
     sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
     sp.GetRequiredService<CP6.WebApi.Services.ApprovalFactReceiverServiceAuthorityV2>(), sp.GetRequiredService<CP6.Core.Services.Oa.ApprovalDecisionSourceV2>(),

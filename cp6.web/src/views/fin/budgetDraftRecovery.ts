@@ -22,7 +22,8 @@ const prefix = 'cp6.fin.budget-draft.'
 const records = shallowReactive(new Map<string, BudgetIntent>())
 const revision = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 const isRv = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(value)
-const routes: BudgetRoute[] = ['roots', 'versions', 'lines', 'line-discard', 'version-discard', 'version-revisions', 'imports']
+const routes: BudgetRoute[] = ['roots', 'versions', 'lines', 'line-discard', 'version-discard', 'version-revisions', 'imports',
+  'submit', 'withdraw', 'activate']
 
 function own(value: unknown, key: string): unknown {
   if (value && typeof value === 'object' && Object.hasOwn(value, key)) return Reflect.get(value, key)
@@ -37,6 +38,26 @@ export function matchesBudgetReceipt(intent: unknown, result: unknown): result i
       || route !== own(result, 'route') || !root || (expectedRoot !== null && glUuid(expectedRoot) !== root)) return false
 
   const outcome = own(result, 'outcome')
+  if (route === 'submit' || route === 'withdraw' || route === 'activate') {
+    const input = own(intent, 'command')
+    const version = glUuid(own(intent, 'versionId'))
+    const expected = own(intent, 'expectedRevision')
+    const head = own(input, 'expectedRv')
+    const rv = own(result, 'rv')
+    const submission = glUuid(own(result, 'submissionId'))
+    if (!glUuid(expectedRoot) || !version || version !== glUuid(own(result, 'versionId')) || !revision(expected)
+      || !isRv(head) || !isRv(rv) || !submission) return false
+    if (route === 'submit') return outcome === 'PENDING_REVIEW' && head === own(result, 'previousRv') &&
+      rv !== head && own(result, 'revision') === expected + 1
+    if (head !== rv || expected !== own(result, 'revision') || glUuid(own(input, 'submissionId')) !== submission) return false
+    if (route === 'withdraw') return outcome === 'WITHDRAW_PENDING'
+    const decision = glUuid(own(input, 'decisionId'))
+    if (!decision || decision !== glUuid(own(result, 'decisionId')) || !glUuid(own(result, 'receiptId'))) return false
+    if (outcome === 'STALE' || outcome === 'BUDGET_APPROVAL_POLICY_STALE') return true
+    const applied = own(result, 'appliedAt')
+    return typeof applied === 'string' && Number.isFinite(Date.parse(applied)) &&
+      (outcome === 'BUDGET_ACTIVATED' || outcome === 'BUDGET_REJECTED' || outcome === 'BUDGET_WITHDRAWN')
+  }
   if (outcome !== 'COMMITTED' && !(route === 'imports' && outcome === 'NO_CHANGE')) return false
   if (route === 'roots') return expectedRoot === null
 
@@ -102,6 +123,14 @@ export function finishBudgetCommand(record: BudgetIntent) {
   if (!isCurrentBudget(record)) return
   sessionStorage.removeItem(prefix + record.ledger)
   records.delete(record.ledger)
+}
+
+export function retryBudgetCommand(record: BudgetIntent) {
+  if (!record.rolledBack || !isCurrentBudget(record)) return
+  const pending = { ...record, rolledBack: false }
+  sessionStorage.setItem(prefix + pending.ledger, JSON.stringify(pending))
+  records.set(pending.ledger, pending)
+  return pending
 }
 
 export function markBudgetRollback(record: BudgetIntent) {

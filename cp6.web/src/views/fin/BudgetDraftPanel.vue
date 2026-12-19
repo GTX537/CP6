@@ -54,6 +54,25 @@
         :locked="locked" :name="versionName" @attach="createFromActual" @replaced="replaceBudgetInput(ledger)" />
 
       <template v-if="detail">
+        <fieldset v-if="review" class="controls">
+          <legend>{{ t('预算审批与生效') }}</legend>
+          <span>{{ t('审批状态') }}：{{ t(budgetMessage(review.approval)) }}</span>
+          <span>{{ t('应用回执') }}：{{ t(budgetMessage(review.application)) }}</span>
+          <span v-if="review.submissionId && review.active === review.submissionId">{{ t('当前生效版') }}</span>
+          <span v-else-if="review.appliedAt">{{ t('应用时间') }}：{{ review.appliedAt }}</span>
+          <button type="button" :disabled="busy" @click="selectVersion">{{ t('刷新状态') }}</button>
+          <label>{{ t('审批说明') }}<input v-model.trim="reason" maxlength="500" :disabled="locked"></label>
+          <button v-if="isDraft" v-permission="'fin-budget:submit'" type="button"
+            :disabled="locked || !reason" @click="reviewCommand('submit')">{{ t('冻结送审') }}</button>
+          <button v-if="review.submissionId && ['PENDING_REVIEW', 'APPROVED'].includes(review.approval) && review.application !== 'APPLIED'"
+            v-permission="'fin-budget:review-withdraw'" type="button" :disabled="locked || !reason"
+            @click="reviewCommand('withdraw')">{{ t('撤回送审') }}</button>
+          <button v-if="review.decisionId && !['APPLIED', 'STALE'].includes(review.application)"
+            v-permission="'fin-budget:activate'" type="button" :disabled="locked || !reason"
+            @click="reviewCommand('activate')">{{ t(review.approval === 'APPROVED' ? '独立激活' : '记录决定回执') }}</button>
+          <button v-if="['REJECTED', 'WITHDRAWN'].includes(review.approval)" v-permission="'fin-budget:edit'" type="button"
+            :disabled="locked" @click="reopen">{{ t('修订为新草稿') }}</button>
+        </fieldset>
         <table>
           <thead><tr><th>{{ t('预算行') }}</th><th>{{ t('年度金额') }}</th><th>{{ t('期间金额') }}</th><th>{{ t('操作') }}</th></tr></thead>
           <tbody>
@@ -161,14 +180,14 @@ import { fileContentApi } from '@/api/pub/fileContent'
 import {
   budgetDraftApi as api, type BudgetCalendar, type BudgetDetail, type BudgetImportPreview,
   type BudgetLedger, type BudgetLine, type BudgetMasterChoice, type BudgetMasterChoices,
-  type BudgetRoot, type BudgetRoute, type BudgetSpread, type BudgetVersion,
+  type BudgetReview, type BudgetRoot, type BudgetRoute, type BudgetSpread, type BudgetVersion,
 } from '@/api/fin/budgetDraft'
 import { glUuid } from './glJournalDraft'
 import BudgetActualCopyPanel from './BudgetActualCopyPanel.vue'
 import { budgetMessage } from './budgetDraftMessages'
 import {
   beginBudgetCommand, finishBudgetCommand, forgetBudgetAuthority, isCurrentBudget, markBudgetRollback,
-  matchesBudgetReceipt, pendingBudget, replaceBudgetInput, type BudgetIntent,
+  matchesBudgetReceipt, pendingBudget, replaceBudgetInput, retryBudgetCommand, type BudgetIntent,
 } from './budgetDraftRecovery'
 
 const { t } = useI18n()
@@ -179,6 +198,8 @@ const rootId = ref('')
 const versions = ref<BudgetVersion[]>([])
 const versionId = ref('')
 const detail = ref<BudgetDetail>()
+const review = ref<BudgetReview>()
+const reason = ref('')
 const masters = ref<BudgetMasterChoices>({ accounts: [], centers: [] })
 const year = ref(new Date().getFullYear())
 const rootName = ref('')
@@ -246,6 +267,8 @@ function resetLine() {
 }
 
 function resetVersion() {
+  review.value = undefined
+  reason.value = ''
   detail.value = undefined
   masters.value = { accounts: [], centers: [] }
   preview.value = undefined
@@ -290,12 +313,36 @@ async function selectVersion() {
   resetVersion()
   if (versionId.value) await run(async value => {
     const selected = await api.detail(value.ledger, value.version)
-    return { selected, choices: await api.masters(value.ledger) }
-  }, ({ selected, choices }) => {
+    return { selected, choices: await api.masters(value.ledger), status: await api.review(value.ledger, value.version) }
+  }, ({ selected, choices, status }) => {
+    if (!glUuid(versionId.value) || glUuid(selected.version.id) !== glUuid(versionId.value) ||
+        glUuid(selected.version.rootId) !== glUuid(rootId.value) || !status?.rv || status.rv !== selected.version.rv ||
+        glUuid(status.versionId) !== glUuid(versionId.value)) {
+      message.value = t(budgetMessage('BUDGET_VERSION_STALE'))
+      return
+    }
+    review.value = status
     detail.value = selected
     masters.value = choices
     resetLine()
   })
+}
+
+async function reopen() {
+  const version = detail.value?.version
+  if (!version || locked.value) return
+  await submit('version-revisions', '/versions/' + version.id + '/revisions', { expectedRv: version.rv, name: version.name })
+}
+
+async function reviewCommand(route: 'submit' | 'withdraw' | 'activate') {
+  const status = review.value
+  if (!status || locked.value || !reason.value || status.rv !== detail.value?.version.rv) return
+  const body = { expectedRv: status.rv, reason: reason.value }
+  if (route !== 'submit' && !glUuid(status.submissionId)) return
+  if (route === 'activate' && (!glUuid(status.decisionId) || !(status.replaces === null || glUuid(status.replaces)))) return
+  await submit(route, '/versions/' + versionId.value + '/' + route, route === 'submit' ? body :
+    route === 'withdraw' ? { ...body, submissionId: status.submissionId } :
+      { ...body, submissionId: status.submissionId, decisionId: status.decisionId, replaces: status.replaces })
 }
 
 async function createRoot() {
@@ -433,15 +480,18 @@ async function send(record: BudgetIntent, lookup = false) {
       await selectRoot(result.versionId ?? '')
     } else if (versionId.value === result.versionId) await selectVersion()
     if (record.stamp === identityStamp() && record.ledger === ledger.value && authenticationCanRead())
-      message.value = t(result.outcome === 'NO_CHANGE' ? '没有变更' : '保存成功')
+      message.value = t(result.outcome === 'COMMITTED' ? '保存成功' : budgetMessage(result.outcome))
   })
 }
 
 const recover = async () => { if (pending.value) await send(pending.value, true) }
-const retry = async () => { if (pending.value?.rolledBack) await send(pending.value) }
+const retry = async () => {
+  const record = pending.value && retryBudgetCommand(pending.value)
+  if (record) await send(record)
+}
 
 watch([rootName, year, versionName, approvedId, defaultMode, defaultBasis, accountId, centerId, spread, annual, periodInput, memo,
-  controlMode, controlBasis, editing],
+  controlMode, controlBasis, editing, reason],
   () => replaceBudgetInput(ledger.value), { deep: true, flush: 'sync' })
 watch([fileId, mode], () => {
   preview.value = undefined

@@ -136,6 +136,36 @@ public sealed class BudgetDraftControllerV1(BudgetDraftOwnerV1 owner, IamAdminis
     public Task<IActionResult> MappingOriginal([FromHeader(Name = LedgerHeader)] Guid ledger, Guid root, Guid mapping) =>
         InScope(ledger, async (frame, ct) => Ok(await owner.MappingOriginalView(frame, root, mapping, ct)));
 
+    private Guid ApprovalEnvironment => HttpContext.RequestServices.GetRequiredService<ScopeAuthorizationFenceV1>().EnvironmentId;
+
+    [HttpGet("versions/{version:guid}/approval")]
+    public Task<IActionResult> Review([FromHeader(Name = LedgerHeader)] Guid ledger, Guid version) =>
+        InScope(ledger, async (frame, ct) => Ok(await owner.Review(frame, ApprovalEnvironment, version, ct)));
+
+    [HttpPost("versions/{version:guid}/submit"), RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> Submit([FromHeader(Name = LedgerHeader)] Guid ledger, Guid version, [FromBody] JsonElement body)
+    {
+        var command = Parse<BudgetSubmitV1>(body);
+        return InScope(ledger, async (frame, ct) => Ok(await owner.Submit(frame, ApprovalEnvironment, version, command, ct)),
+            "submit", command.CommandId);
+    }
+
+    [HttpPost("versions/{version:guid}/withdraw"), RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> Withdraw([FromHeader(Name = LedgerHeader)] Guid ledger, Guid version, [FromBody] JsonElement body)
+    {
+        var command = Parse<BudgetWithdrawV1>(body);
+        return InScope(ledger, async (frame, ct) => Ok(await owner.Withdraw(frame, ApprovalEnvironment, version, command, ct)),
+            "withdraw", command.CommandId);
+    }
+
+    [HttpPost("versions/{version:guid}/activate"), RequestSizeLimit(RequestLimit)]
+    public Task<IActionResult> Activate([FromHeader(Name = LedgerHeader)] Guid ledger, Guid version, [FromBody] JsonElement body)
+    {
+        var command = Parse<BudgetActivationV1>(body);
+        return InScope(ledger, async (frame, ct) => Ok(await owner.Apply(frame, ApprovalEnvironment, version, command, ct)),
+            "activate", command.CommandId);
+    }
+
     [HttpGet("commands/{route}/{id:guid}")]
     public Task<IActionResult> CommandOriginal([FromHeader(Name = LedgerHeader)] Guid ledger, string route, Guid id) =>
         InScope(ledger, async (frame, ct) => Ok(await owner.CommandOriginal(frame, route, id, ct)));
@@ -202,6 +232,11 @@ public sealed class BudgetDraftControllerV1(BudgetDraftOwnerV1 owner, IamAdminis
                         return result;
                     }, HttpContext.RequestAborted, IsolationLevel.Serializable);
                 }
+                catch (Exception error) when (route is "submit" or "activate" or "withdraw" &&
+                    CP6.Core.Persistence.DatabaseFailureClassifier.Classify(error).SqlState == PostgresErrorCodes.DeadlockDetected)
+                {
+                    if (attempt == 3) throw new IamAdministrationExceptionV1(503, "TECHNICAL_RETRY");
+                }
                 catch (PostgresException error) when (command is not null && error is
                     { SqlState: PostgresErrorCodes.UniqueViolation, SchemaName: "cp6_main_owner_v1",
                         TableName: "operations", ConstraintName: "operations_pkey" })
@@ -221,6 +256,14 @@ public sealed class BudgetDraftControllerV1(BudgetDraftOwnerV1 owner, IamAdminis
             throw BudgetDraftRulesV1.Hidden();
         }
         catch (IamAdministrationExceptionV1 error)
+        {
+            return StatusCode(error.Status, new { code = error.Status, message = error.Message });
+        }
+        catch (ScopeAuthorizationExceptionV1 error) when (error.Status == 404)
+        {
+            throw BudgetDraftRulesV1.Hidden();
+        }
+        catch (ScopeAuthorizationExceptionV1 error)
         {
             return StatusCode(error.Status, new { code = error.Status, message = error.Message });
         }

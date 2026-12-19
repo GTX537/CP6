@@ -21,11 +21,15 @@ public sealed class ToolWithdrawalDeliveryV1(CP6Context db, ScopeAuthorizationFe
     string businessOwner = ApprovalBusinessProfileV2.ToolOwner)
 {
     public const string Producer = "Main.Wms.ToolDisposition.v1";
-    private readonly string producer = businessOwner is Producer or ApprovalBusinessProfileV2.GlOwner
+    private readonly string producer = businessOwner is Producer or ApprovalBusinessProfileV2.GlOwner or ApprovalBusinessProfileV2.BudgetOwner
         ? businessOwner : throw new ArgumentOutOfRangeException(nameof(businessOwner));
-    private string FactOwner => producer == Producer ? "Main.Wms.ToolWithdrawal.v1" : ApprovalBusinessProfileV2.GlWithdrawalOwner;
+    private string FactOwner => producer == ApprovalBusinessProfileV2.BudgetOwner ? ApprovalBusinessProfileV2.BudgetWithdrawalOwner
+        : producer == Producer ? "Main.Wms.ToolWithdrawal.v1" : ApprovalBusinessProfileV2.GlWithdrawalOwner;
 
     private string NativeSql(string sql) => producer == Producer ? sql
+        : producer == ApprovalBusinessProfileV2.BudgetOwner
+        ? sql.Replace("cp6_tool_approval_control_v1", "cp6_budget_approval_v1", StringComparison.Ordinal)
+             .Replace("cp6_tool_withdrawal_delivery_v1", "cp6_budget_approval_withdraw_delivery_v1", StringComparison.Ordinal)
         : sql.Replace("cp6_tool_approval_control_v1", "cp6_gl_approval_v1", StringComparison.Ordinal)
              .Replace("cp6_tool_withdrawal_delivery_v1", "cp6_gl_approval_withdraw_delivery_v1", StringComparison.Ordinal);
 
