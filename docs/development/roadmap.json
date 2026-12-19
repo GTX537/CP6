@@ -184881,6 +184881,11 @@
       "at": "2026-12-19T14:05:25+00:00",
       "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/445",
       "change": "按 Handoff #445 登记 WP05-62（Main WP05，跨 Owner 补充，M），仅提供 ERP-QTN-01 的 I07 报价技术适用性裁定及同事务复核，作为 WP04-10 直接前置。WP05-03 历史结余一次划拨 14400 秒，余 874.801 秒；原工时、375 张原卡、2052 小时卡池和 2503.55 小时总额不变。仅登记，未交付、未接入，不改变目标归属、状态或验收。"
+    },
+    {
+      "at": "2026-12-19T16:40:55+00:00",
+      "evidence": "docs/development/evidence/WP05-62/DELIVERY.md",
+      "change": "在 #1481 同一 PR 登记 WP05-62 补充卡 DONE，仅交付 I07 工程裁定和同事务复核。开发与独立复核分别通过 11/11，按 #445 原划拨计开发 4456 秒。ERP-QTN-01、AC-QTN-194 至 197 整体验收和修订状态不变，整单接入由 WP04-10 承接。产品和台账一同合入受保护 main 并由总控核实包含关系后生效。"
     }
   ],
   "implementation_assessment": {
@@ -225589,19 +225594,117 @@
         "Main:engineering-requirements"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP05.md",
       "card_anchor": "wp05-62",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp05-62-impl",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-19T14:28:10.214753+00:00",
+        "baseline_sha": "ea981fffdef612bcd5864acee51ccaa2fe4bebb4",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP05-62-IMPL/CARD.md",
+          "sha256": "40cb5cd67777029ded436150b9010ea816abc467cedd26ce31e0a799d02cfaa1"
+        },
+        "continuation": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP05-62-IMPL/CONTINUE-C1.md",
+          "sha256": "87874a2307d14b0b2ffee1b9256798f3f122b784449f5666619d9cbc5f4bdb2c"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP05-62-IMPL/CONTINUE-LEDGER.md",
+          "sha256": "1da1b87f9c426e38a30a8f63a81ef1758a62c2d029860d7f26c1e8d26b3fecf7",
+          "scope": "本机主总控按用户授权委托原席在 #1481 同步台账，见 D:/CP6-test-artifacts/COORD/AUTORUN-20261126.md:2883、2903、2907–2918。Handoff #445 仅为补卡和预算决定，沿用已登记的 WP05-03 划拨，不重复划拨。"
+        },
+        "entry_evidence": "docs/development/evidence/WP05-62/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP05-62/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 借用 DEV-2，WP05-62-IMPL 仅为派工标识。十个直接前置和拆分余卡 WP02-13b 均 DONE，采用提交均为基线祖先。工程方按可信租户、当前主体、范围、报价用途和准确规格提供版本化政策、裁定、历史及同连接同事务最终复核。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP05-62/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP05-62-IMPL/RECEIPT.md",
+          "sha256": "bbab9828b3bccd37304365cf9e703b14a23db71c19f411a0834ed8319aded84d",
+          "source_sha": "741639e5157b587fa5958bf493a903e7dc38fae9",
+          "source_tree": "abcd12ae841036aff5d121ffaa6ace1a74c22685",
+          "command": "十项目 dotnet build Release；同一构建 dotnet test --no-build --no-restore，EngineeringQuote_ 及工程基线、映射直接回归。",
+          "environment": "DEV-2，Windows，隔离 PostgreSQL 18，合成租户与 DEMO 数据。",
+          "observed_at": "2026-12-19T15:42:46.3943740Z",
+          "scope": "构建 0 错误。首次 results/quote.trx 的 11 项因夹具目录前缀检查初始化失败，未进入业务。只改仓外目录后 results/pg1.trx 新增 9 项、直接回归 2 项，11/11 通过，0 失败、0 跳过。SERVICE 须有准确规格、政策和明确不适用原件；CUSTOM_MAKE 区分本次静载与未来条件，必需项失败拒绝且保留证据，不授制造许可。另验撤权、换版、暂存、持锁、外层回滚、40001 整笔重试与丢回包恢复。",
+          "result": "PASS",
+          "test_result": {
+            "path": "D:/CP6-test-artifacts/WP05-62/exec-20261219T142831Z/results/pg1.trx",
+            "sha256": "b437d78be668b691aac473881f86b6485ee178d0ded43b99ef300e10552483f7"
+          }
+        },
+        {
+          "path": "docs/development/evidence/WP05-62/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/INTEGRATION-2/WP05-62-IMPL-VERIFY/RECEIPT.md",
+          "sha256": "e8ab40519bb19556339302a00b73bee3a2e0b7798413474142b2da15b5592020",
+          "source_sha": "741639e5157b587fa5958bf493a903e7dc38fae9",
+          "source_tree": "abcd12ae841036aff5d121ffaa6ace1a74c22685",
+          "command": "独立比对 8 个文件与候选树，十项目 Release 构建，run-cp6-tests.py --no-build --jobs 1 定向复核。",
+          "environment": "INTEGRATION-2，Windows，隔离 PostgreSQL 18，DEMO 模拟数据。",
+          "observed_at": "2026-12-19T16:14:27.4572617Z",
+          "scope": "首次 pg/summary.json 记录 55511 不可用，端口预检失败，未开测。改用 55500–55507，复用构建，候选 9 项及独立的确认权与关联产品读权分离、规格换版等待及旧依据失效 2 项，11/11 通过，0 失败、0 跳过。仅复核工程提供方；未跑真实环境、完整 DI 宿主、HTTP、全部权限及类型组合、全量、Actions 或部署。",
+          "result": "PASS",
+          "review_conclusion": "PASS",
+          "test_result": {
+            "path": "D:/CP6-test-artifacts/WP05-62-IMPL-VERIFY/pg1/results/p001.trx",
+            "sha256": "de3d959ae880ea6dfdbfcbe9122e2ba1792a636cce2779dc6d2e4f1c8476510d"
+          }
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP05-62/DELIVERY.md",
+        "source_sha": "741639e5157b587fa5958bf493a903e7dc38fae9",
+        "remote_main_sha": "741639e5157b587fa5958bf493a903e7dc38fae9",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1481",
+        "scope": "remote_main_sha 仅标识 #1481 必须包含的产品祖先，不是已采用的远端合并提交。产品和台账一同合入受保护 main 且总控核实远端同时包含两提交后，本卡 DONE 方生效。仅覆盖 AC-QTN-194 至 197 的 I07 工程部分，不代表四项整体执行或 ERP-QTN-01 关闭。政策按产品、裁定按报价各一个现行头，主体含行及正文摘要。除认证根外，末次 I07 复核前不得插占位行或执行其他业务 DML。唯一直接后继 WP04-10 须先持所需键及范围门、规划来源锁，联验多行整单、报价动作商业授权、其他 Owner 来源组合、审批、Q13、持门后最终事务写入及整单重试。"
+      },
       "entry_conditions": [
         "逐项核实 Main 直接前置及其全部拆分余卡已完整 DONE、采用提交与合同版本可追溯，确认工程 Owner 互斥资源窗口。",
         "对照 ERP-QTN-01 的 I07 和 AC-QTN-194 至 197，核准真实工程原件、政策与当前头写门、当前读权和同事务锁序；缺证不得靠报价自证、默认不适用或模拟提供者放行。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP05-62/DELIVERY.md",
+        "started_at": "2026-12-19T14:28:31.2332529Z",
+        "official_started_at": "2026-12-19T14:28:10.214753+00:00",
+        "technical_verified_at": "2026-12-19T15:42:46.3943740Z",
+        "verified_at": "2026-12-19T16:14:27.4572617Z",
+        "effective_seconds": 4456,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-07",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP05-02",
+          "WP05-03",
+          "WP05-11",
+          "WP05-12",
+          "WP05-13"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP05-62-IMPL/run.start",
+          "sha256": "8b548c6371f0d9d9b2e4c39bde4ac1f94ba78b9c20e3d49349fc3bd963f63b11",
+          "scope": "领取时间据 CONTINUE-LEDGER.md:8。自 CLI 首起至开发回执 RECEIPT.md:7 截止，4455.1611211 秒向上取整为 4456 秒，含断连及同轮 C1，等锁 0 秒。低于 7200 秒检查点，原额度余 9944 秒。排锁、独立复核及台账登记不另计卡池。"
+        }
+      }
     },
     {
       "id": "WP06-01",
@@ -324339,7 +324442,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1502412.532,
+      "effective_seconds": 1506868.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -324494,7 +324597,8 @@
         "WP09-04",
         "WP04-09",
         "WP10-09",
-        "WP11-13"
+        "WP11-13",
+        "WP05-62"
       ],
       "closed_targets": [
         "OA-DEF-01",
