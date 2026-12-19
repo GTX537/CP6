@@ -4,8 +4,6 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using CP6.Core.EFDbContext;
-using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Platform;
 using CP6.Core.Services.Sys;
@@ -383,17 +381,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         const string baseline = "20261110020400_IamMembershipRoleTenantReferenceV1";
         const string latest = "20261110080000_DeviceHeartbeatNonceV1";
         var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
-        await using var template = server.Context(tenant);
-        var connection = new NpgsqlConnectionStringBuilder(template.Database.GetConnectionString())
-            { Database = "device_upgrade_" + Guid.NewGuid().ToString("N") };
-        // This database is evidence in this run's owned, ephemeral PostgreSQL cluster.
-        await template.Database.ExecuteSqlRawAsync("CREATE DATABASE " + connection.Database);
-        var database = new DatabaseOptions(DatabaseProvider.PostgreSql);
-        var profile = DatabaseMigrationProfile.For(database, DatabaseContextKind.Core);
-        var options = DatabaseContextOptions.Configure(new DbContextOptionsBuilder<CP6Context>(), database, connection.ConnectionString,
-            profile.MigrationsAssembly, profile.HistoryTable, profile.HistorySchema).Options;
-        await using var db = new CP6Context(options, tenant); db.Database.SetCommandTimeout(60);
-        var migrator = db.GetService<IMigrator>(); await migrator.MigrateAsync(baseline);
+        // 现行登录依赖后续的身份封存表、审计列及会话撤销列。先在独立库通过真实宿主取得登录原件。
+        var history = "device_upgrade_" + Guid.NewGuid().ToString("N");
+        await using var owner = await server.LocalCluster.OpenOwnerAsync("postgres");
+        await CurrentPermissionPostgresFixture.Sql(owner, $"CREATE DATABASE {history}");
+        await using var legacy = server.ContextForDatabase(history, tenant);
+        await legacy.GetService<IMigrator>().MigrateAsync(baseline);
+        var loginDatabase = await server.CreateIsolatedDatabaseAsync();
+        await using var db = server.ContextForDatabase(loginDatabase, tenant);
         using var key = RSA.Create(2048);
         db.Sys_Tenants.Add(new() { Id = tenant.CurrentTenantId, TenantCode = tenant.CurrentTenantId.ToString("N"), TenantName = "Owned device upgrade" });
         db.Sys_Roles.Add(new() { RoleId = 72, RoleName = "Existing device user" });
@@ -402,24 +397,95 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             WarehouseCd = "W1", AreaCd = "A", AppVersion = "1.0.0", ActivatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow,
             DeviceMode = ClientDeviceMode.Shared });
         await db.SaveChangesAsync(); db.ChangeTracker.Clear();
-        await using var host = await AuthenticationApiProcess.Start(connection.ConnectionString);
+        await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!);
         var oldSession = await DeviceNativeLogin(host, tenant.CurrentTenantId, "D1");
         using var beforeProfile = await host.Profile(oldSession.AccessToken); Assert.Equal(HttpStatusCode.OK, beforeProfile.StatusCode);
+        var issuedRevision = await RegistrationRevision();
+        await SeedUpgradeAsync();
+        // 两库均为本例新建且不使用连接池。保留同一宿主及签发上下文，后续连接只访问真实升级库。
+        await CurrentPermissionPostgresFixture.Sql(owner, $"""
+            ALTER DATABASE {loginDatabase} RENAME TO {loginDatabase}_issued;
+            ALTER DATABASE {history} RENAME TO {loginDatabase};
+            """);
+        Assert.Equal(baseline, (await db.Database.GetAppliedMigrationsAsync()).Last());
+        Assert.True(await db.Database.SqlQuery<bool>($"""
+            SELECT to_regclass('cp6_authentication_v1.device_heartbeat_nonces') IS NULL
+               AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'public."Sys_FieldAuditLogs"'::regclass
+                               AND attname = 'AuditAtUtc' AND NOT attisdropped) AS "Value"
+            """).SingleAsync());
         var before = await BusinessRow(); var previous = await RegistrationRevision();
-        await migrator.MigrateAsync();
+        Assert.Equal(issuedRevision, previous);
+        var store = new AuthenticationInteractionStoreV1(db);
+        var refreshHash = AuthenticationInteractionStoreV1.Hash(oldSession.RefreshToken);
+        var receipt = await store.ReadSessionByRefreshAsync(refreshHash);
+        Assert.NotNull(receipt);
+        var authority = new AuthenticationSessionAuthorityV1(db, new AuthenticationPolicyServiceV1(db,
+            Microsoft.Extensions.Options.Options.Create(new SecurityOptions())));
+        await authority.ValidateAsync(receipt, await db.Sys_Users.AsNoTracking().SingleAsync(), refresh: false);
+        await db.GetService<IMigrator>().MigrateAsync();
         Assert.Contains(latest, await db.Database.GetAppliedMigrationsAsync());
         using var rejected = await host.Profile(oldSession.AccessToken);
         var after = await BusinessRow(); var current = await RegistrationRevision();
         var nonces = await db.Database.SqlQuery<bool>($"SELECT to_regclass('cp6_authentication_v1.device_heartbeat_nonces') IS NOT NULL AS \"Value\"").SingleAsync();
-        // Persist the pre-refresh comparison: a legal fresh login itself changes device full-auth fields.
-        await DeviceEvidence("device-upgrade.json", new { Database = connection.Database, Baseline = baseline, Latest = latest,
+        // 新登录会更新设备完整认证字段，先保存前滚对照。
+        await DeviceEvidence("device-upgrade.json", new { Database = loginDatabase, Baseline = baseline, Latest = latest,
             Before = before, After = after, PreviousRevision = previous, CurrentRevision = current, NonceTable = nonces,
-            OldSessionStatus = (int)rejected.StatusCode });
+            BeforeSessionStatus = (int)beforeProfile.StatusCode, OldSessionStatus = (int)rejected.StatusCode });
         Assert.Equal(before, after); Assert.NotEqual(previous, current); Assert.True(nonces);
         Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+        var accessId = await db.Database.SqlQuery<string>($"""
+            SELECT access_jti AS "Value" FROM cp6_authentication_v1.access_sessions WHERE refresh_hash = {refreshHash}
+            """).SingleAsync();
+        var preserved = await store.ReadSessionAsync(accessId);
+        Assert.NotNull(preserved);
+        Assert.False(preserved.Rejected);
+        Assert.Equal(AuthenticationInteractionStoreV1.Hash(receipt.Evidence), AuthenticationInteractionStoreV1.Hash(preserved.Evidence));
+        var denied = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            new AuthenticationDeviceAuthorityV1(db).ValidateAsync(preserved.Parse(), default));
+        Assert.Equal("REAUTH_REQUIRED", denied.Message);
         var fresh = await DeviceNativeLogin(host, tenant.CurrentTenantId, "D1");
         using var restored = await host.Profile(fresh.AccessToken); Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
         await DeviceEvidence("device-upgrade-login.json", new { FreshSessionStatus = (int)restored.StatusCode });
+
+        async Task SeedUpgradeAsync()
+        {
+            // 按旧表列在两个专用库间传递本租户的模拟原件，保留约束和触发器。
+            await using var source = await server.LocalCluster.OpenOwnerAsync(loginDatabase);
+            await using var target = await server.LocalCluster.OpenOwnerAsync(history);
+            await using var seed = await target.BeginTransactionAsync();
+            var tenantId = tenant.CurrentTenantId;
+            await CopyAsync("public.\"Sys_Tenants\"", $"\"Id\" = '{tenantId}'");
+            foreach (var table in new[] { "Sys_Roles", "Sys_Users", "T_ClientDevice", "Sys_RefreshTokens", "Sys_FieldAuditLogs", "Sys_SecurityLogs" })
+                await CopyAsync($"public.\"{table}\"", $"\"TenantId\" = '{tenantId}'");
+            var completion = $"SELECT completion_id FROM cp6_authentication_v1.shared_windows WHERE tenant_id = '{tenantId}' AND device_id = 'D1'";
+            await CopyAsync("cp6_authentication_v1.interactions", $"completion_id IN ({completion})");
+            await CopyAsync("cp6_authentication_v1.session_evidence", $"completion_id IN ({completion})");
+            await CopyAsync("cp6_authentication_v1.access_sessions",
+                $"refresh_hash IN (SELECT refresh_hash FROM cp6_authentication_v1.session_evidence WHERE completion_id IN ({completion}))");
+            await CopyAsync("cp6_authentication_v1.shared_windows", $"tenant_id = '{tenantId}' AND device_id = 'D1'");
+            // 插入设备时旧触发器会分配新版本。历史原件必须保留实际签发时的登记版本。
+            await using var registration = new NpgsqlCommand("""
+                UPDATE cp6_authentication_v1.device_versions SET revision = $1
+                WHERE tenant_id = $2 AND device_id = 'D1'
+                """, target, seed);
+            registration.Parameters.AddWithValue(issuedRevision);
+            registration.Parameters.AddWithValue(tenantId);
+            Assert.Equal(1, await registration.ExecuteNonQueryAsync());
+            await seed.CommitAsync();
+
+            async Task CopyAsync(string table, string predicate)
+            {
+                await using var columns = new NpgsqlCommand("""
+                    SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum)
+                    FROM pg_attribute WHERE attrelid = to_regclass($1) AND attnum > 0 AND NOT attisdropped
+                    """, target, seed);
+                columns.Parameters.AddWithValue(table);
+                var names = Assert.IsType<string>(await columns.ExecuteScalarAsync());
+                await using var read = await source.BeginRawBinaryCopyAsync($"COPY (SELECT {names} FROM {table} WHERE {predicate}) TO STDOUT (FORMAT BINARY)");
+                await using var write = await target.BeginRawBinaryCopyAsync($"COPY {table} ({names}) FROM STDIN (FORMAT BINARY)");
+                await read.CopyToAsync(write);
+            }
+        }
 
         Task<string> BusinessRow() => db.Database.SqlQuery<string>($"SELECT to_jsonb(d)::text AS \"Value\" FROM public.\"T_ClientDevice\" d WHERE d.\"TenantId\"={tenant.CurrentTenantId} AND d.\"DeviceId\"='D1'").SingleAsync();
         Task<Guid> RegistrationRevision() => db.Database.SqlQuery<Guid>($"SELECT revision AS \"Value\" FROM cp6_authentication_v1.device_versions WHERE tenant_id={tenant.CurrentTenantId} AND device_id='D1'").SingleAsync();
