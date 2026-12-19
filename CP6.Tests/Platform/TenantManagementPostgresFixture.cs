@@ -14,6 +14,7 @@ using CP6.WebApi.Controllers.Platform;
 using CP6.WebApi.Controllers.Sys;
 using CP6.WebApi.Middleware;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -143,6 +144,15 @@ internal sealed class TenantManagementHttpHost(WebApplication app, HttpClient cl
             services.AddScoped<ICurrentPermissionContext, CurrentPermissionContext>();
             services.AddScoped<IPermissionService, PermissionService>();
         }
+        if (includeRoles)
+        {
+            services.AddDataProtection().UseEphemeralDataProtectionProvider();
+            services.AddScoped<AuthenticationPolicyServiceV1>();
+            services.AddScoped<IamAdministrationV1>();
+            services.AddScoped<IamRoleAdministrationV1>();
+        }
+        if (includeRoles || includeImpersonation)
+            services.AddScoped<ITokenBlacklistService, CacheTokenBlacklistService>();
         if (includePlatformAdmins)
         {
             services.AddScoped<ISecurityAuditService, SecurityAuditService>();
@@ -153,7 +163,6 @@ internal sealed class TenantManagementHttpHost(WebApplication app, HttpClient cl
         }
         if (includeImpersonation)
         {
-            services.AddScoped<ITokenBlacklistService, CacheTokenBlacklistService>();
             services.AddScoped<ISecurityAuditService, SecurityAuditService>();
             services.AddScoped<IAuthCookieWriter, AuthCookieWriter>();
             services.AddScoped<IImpersonationService, ImpersonationService>();
@@ -201,7 +210,7 @@ internal sealed class TenantManagementHttpHost(WebApplication app, HttpClient cl
         public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
         {
             foreach (var controller in feature.Controllers.Where(x => x.AsType() != typeof(TenantController)
-                && (!includeRoles || x.AsType() != typeof(RoleController))
+                && (!includeRoles || (x.AsType() != typeof(RoleController) && x.AsType() != typeof(IamRoleController)))
                 && (!includeImpersonation || x.AsType() != typeof(ImpersonationController))
                 && (!includePlatformAdmins || (x.AsType() != typeof(PlatformAdminController) && x.AsType() != typeof(UserController)))).ToArray())
                 feature.Controllers.Remove(controller);
