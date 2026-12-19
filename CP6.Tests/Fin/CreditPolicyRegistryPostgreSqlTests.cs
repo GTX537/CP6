@@ -376,7 +376,8 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests(TenantManagement
         await db.SaveChangesAsync();
         await using var host = await AuthenticationApiProcess.Start(db.Database.GetConnectionString()!,
             new Dictionary<string, string> { ["FinanceCosting__EnvironmentId"] = setup.Target.EnvironmentId });
-        Assert.InRange(host.Origin.Port, 55474, 55479);
+        var range = Environment.GetEnvironmentVariable("CP6_TEST_OWNED_HTTP_PORTS");
+        Assert.True(IsCreditHttpOrigin(host.Origin, range), $"信用政策 HTTP 回环地址 {host.Origin} 不符合端口分配：{range}。");
         using var login = await host.Send(new(HttpMethod.Post, "api/auth/login")
         {
             Content = JsonContent.Create(new { actor.UserName, Password = simulatedSecret, TenantCode = setup.Target.TenantId.ToString("N") })
@@ -434,6 +435,32 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests(TenantManagement
             request.Headers.Add("X-Finance-Context", setup.ContextId.ToString("D"));
             return await host.Send(request);
         }
+    }
+
+    [Theory]
+    [InlineData("55955-55958", "http://127.0.0.1:55955", true)]
+    [InlineData("55955-55958", "http://127.0.0.1:55958", true)]
+    [InlineData("55955-55958", "http://127.0.0.1:55954", false)]
+    [InlineData("55955-55958", "http://127.0.0.1:55959", false)]
+    [InlineData("55955-55958", "http://0.0.0.0:55955", false)]
+    [InlineData("55955-65536", "http://127.0.0.1:55955", false)]
+    [InlineData(null, "http://127.0.0.1:55955", true)]
+    [InlineData("", "http://127.0.0.1:0", false)]
+    public void WP1105_credit_http_origin_requires_an_assigned_loopback_port(string? range, string url, bool expected)
+    {
+        Assert.Equal(expected, IsCreditHttpOrigin(new Uri(url), range));
+    }
+
+    private static bool IsCreditHttpOrigin(Uri origin, string? range)
+    {
+        if (origin.Scheme != Uri.UriSchemeHttp || !origin.IsLoopback)
+            return false;
+        if (string.IsNullOrEmpty(range))
+            return origin.Port is >= 1 and <= 65535;
+
+        return range.Split('-') is [var lower, var upper]
+            && int.TryParse(lower, out var first) && int.TryParse(upper, out var last)
+            && 1024 <= first && first <= origin.Port && origin.Port <= last && last <= 65535;
     }
 
     [CurrentPermissionPostgresFact]
