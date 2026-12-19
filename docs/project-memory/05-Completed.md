@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-13 预算审批独立激活与所有过账共同Guard](../development/evidence/WP11-13/DELIVERY.md)（DONE），核对时间 `2026-12-19T11:31:17.835489+00:00`。
+- [WP05-62 报价用途的工程技术适用性裁定与同事务复核](../development/evidence/WP05-62/DELIVERY.md)（DONE），核对时间 `2026-12-19T16:14:27.4572617Z`。
 
 ### 已关闭目标
 
