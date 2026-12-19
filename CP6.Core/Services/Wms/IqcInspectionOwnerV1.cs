@@ -43,6 +43,11 @@ public sealed partial class IqcInspectionOwnerV1
     public static void Register(IServiceCollection services)
     {
         services.AddScoped<IQualityConsumerResultSourceV1, IqcQualityResultReaderV1>();
+        services.AddScoped<IQualityConsumerResultSourceV1, StockIqcResultSourceV1>();
+        services.AddScoped<StockIqcApplicationV1>();
+        services.AddScoped(sp => new StockKernel.StockIqcUseV1(sp.GetRequiredService<CP6Context>(),
+            sp.GetRequiredService<ScopeAuthorizationFenceV1>(), sp.GetRequiredService<IqcInspectionOwnerV1>(),
+            sp.GetService<StockKernel.IStockNonQualityRestrictionsV1>()));
         services.AddScoped(sp => new IqcInspectionOwnerV1(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<ScopeAuthorizationFenceV1>(),
             sp.GetRequiredService<GoodsReceiptProviderV1>(),

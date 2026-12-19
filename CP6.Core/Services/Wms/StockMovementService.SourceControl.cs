@@ -37,7 +37,8 @@ public partial class StockMovementService
     }
 
     internal async Task<StockControlReceiptV1> ApplySourceActionWithinOwnerAsync(OperationsAccessV1 parent,IStockControlSourceV1 provider,
-        StockSourceCanonicalV1 locator,StockActionInputV1 request,Guid command,CancellationToken ct)
+        StockSourceCanonicalV1 locator,StockActionInputV1 request,Guid command,CancellationToken ct,
+        StockIqcUseV1? purchaseQuality = null)
     {
         RequireParentTransaction();
         if (command==Guid.Empty) throw Error("VALIDATION_FAILED",400);
@@ -61,6 +62,7 @@ public partial class StockMovementService
         var cut=StockQuantityControlV1.Cut(_db,access,admitted,request,locator);
         if (cut.BusinessDigest!=frozen.BusinessDigest || cut.Authority!=frozen.Authority || cut.ScopeDigest!=frozen.ScopeDigest ||
             plan.Subject!=admitted.Subject) throw Error("ACTION_DEFINITION_MISMATCH",409);
+        var quality = purchaseQuality == null ? null : await purchaseQuality.ForControl(reader, admitted, request, cut, command, ct);
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],Visible,ct)).Single();
         if (participant.Original is {} observed)
         {
@@ -87,7 +89,7 @@ public partial class StockMovementService
         var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct,committed);
         var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,committed,ct);
         await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db,
-            changes.Where(change=>change.Change>0 && change.Control.State!="HOLD")
+            changes.Where(change=>change.Change>0 && change.Control.State!="HOLD" && change.Span.RootId != quality?.Root)
                 .Select(change=>change.Span.RootId).Distinct().ToArray(),committed,ct);
         var deltas=new Dictionary<Guid,decimal>();
         var newUsePools=new HashSet<Guid>();
@@ -159,6 +161,7 @@ public partial class StockMovementService
             await StockClaimBalanceV1.RequireConserved(_db,admitted.Subject,ct);
         await participant.BindCommand(command,result,ct);
         await participant.Enqueue("STOCK_ACTION_APPLIED",result,Encode(receipt),ct);
+        if (quality != null) await quality.Record(reader, ct);
         if (await StockQuantityControlV1.Read(_db,reader,provider,result,ct)==null) throw StockBirthDisclosureV1.Hidden();
         access.AtCommit(t=>provider.RequireFinalAsync(_db,access,admitted,receipt,t));
         return receipt;

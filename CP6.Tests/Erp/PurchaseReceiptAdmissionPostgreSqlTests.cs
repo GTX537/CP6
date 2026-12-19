@@ -908,11 +908,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
             params IInterceptor[] interceptors) => CreatePurchaseWithFinance(financeKind, prepareProfessional, null, interceptors);
 
-        private async Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
+        private Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            params IInterceptor[] interceptors) =>
+            CreateReceiptLeaf(TenantManagementPostgresFixture.Database, "40", financeKind, prepareProfessional, beforeReceipt, interceptors);
+
+        private async Task<Purchase> CreateReceiptLeaf(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
             params IInterceptor[] interceptors)
         {
-            var h = await fixtures.Seed(interceptors);
+            var h = await fixtures.SeedForDatabase(database, interceptors);
             try
             {
                 var physical = await fixtures.PhysicalReturnSetup(h, false);
@@ -954,7 +959,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 if (beforeReceipt != null) await beforeReceipt(h, gr, inlet);
                 var arrival = await gr.RegisterArrivalAsync(Guid.NewGuid(), new(order.Order, eventRef), default);
                 var registered = await gr.RegisterReceiptAsync(Guid.NewGuid(), new(arrival.ResourceId, order.Revision,
-                    [new("1", order.Line, order.Schedule, order.Portion, new("0", "40"))]), default);
+                    [new("1", order.Line, order.Schedule, order.Portion, new("0", receiptEnd))]), default);
                 await gr.IssueGrantAsync(Guid.NewGuid(), registered.ResourceId, new(proof), default);
                 var view = await gr.ReadReceiptAsync(registered.ResourceId, default);
 

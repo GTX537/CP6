@@ -80,13 +80,14 @@ public sealed partial class IqcInspectionOwnerV1
 
     private async Task<CurrentDisposition> HoldDisposition(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
         ScopeAuthorizationLeaseV1 lease, Guid id, string action, string? tag, long? expected,
-        object command, CancellationToken ct)
+        object command, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null)
     {
         RequireTaskScope(gate);
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
-        var held = await Hold(reader, lease, task.Receipt, task.Part, ct);
+        var held = await IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound,
+            task.Receipt, task.Part, ct, participant);
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         _ = await View(reader, task, observed, ct);
         var history = await ReadDispositionHistory(reader, task, ct);

@@ -21,7 +21,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
     // IF03 由原库存事务在持有原来源叶和 Scope 后进入。没有正式应用、专业当前决定或原结果端口时禁止普通使用。
     internal async Task<StockGuard> FinalCurrentGuardAsync(CP6Context transaction, OperationsAccessV1 caller,
         ScopeAuthorizationLeaseV1 lease, Guid id, QualityEffectIdentityV1 effect, QualityRangeV1[] local,
-        string businessDigest, CancellationToken ct)
+        string businessDigest, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null)
     {
         if (!ReferenceEquals(db, transaction) || !caller.OwnsContext(db) || !scope.Owns(db) ||
             db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
@@ -36,7 +36,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
         effect = effect with { Source = source, PartKey = part.ToString("D") };
         var stock = await quality.HoldIqcStockWriterAsync(caller, effect, local, ct);
         var current = await HoldDisposition(reader, gate, lease, id, "FINAL_CURRENT", null, null,
-            new { effect, local, businessDigest }, ct);
+            new { effect, local, businessDigest }, ct, participant);
         var entry = effect.Kind == "QUALITY_APPLY" ? current.History.Application : current.History.Current;
         if (entry?.Decision == null || entry.Packet == null || entry.Review == null ||
             entry.Decision.Reference != stock.Disposition || entry.Packet.SnapshotRef != current.Snapshot.Digest ||

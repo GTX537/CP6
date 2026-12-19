@@ -21,14 +21,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             public ValueTask DisposeAsync() => Purchase.DisposeAsync();
         }
 
-        private async Task<DecisionFixture> SubmittedLeaf(bool complete = true, params IInterceptor[] probes)
+        private Task<DecisionFixture> SubmittedLeaf(bool complete = true, params IInterceptor[] probes) =>
+            SubmitReceiptLeaf(CP6.Tests.Platform.TenantManagementPostgresFixture.Database, "40", complete, null, probes);
+
+        private async Task<DecisionFixture> SubmitReceiptLeaf(string database, string receiptEnd, bool complete,
+            Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, params IInterceptor[] probes)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
-            var purchase = await CreatePurchaseWithProfessional(false, async h =>
+            var purchase = await CreateReceiptLeaf(database, receiptEnd, null, async h =>
             {
                 professional = await fixtures.QualitySetup(h);
-            }, [commit, ..probes]);
+            }, null, [commit, ..probes]);
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);
@@ -53,7 +57,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 { AdditionalReader = professional.First };
             var simulation = new SimulatedIqcObservations(h, document);
             var stock = new IqcStockFixture(h);
-            var qap = IqcPolicyOwner(h, professional, purchase.Gr, family, new IqcQualityResultReaderV1(h.Db, authority, [simulation]), stock);
+            var qap = IqcPolicyOwner(h, professional, purchase.Gr, family, new IqcQualityResultReaderV1(h.Db, authority, [simulation]),
+                stockSource?.Invoke(h, authority) ?? stock);
             await QualityNative(h, (access, ct) => qap.CommitFamilyControlAsync(h.Db, access, family.Owner, family.Registration, ct));
             var iqc = new IqcInspectionOwnerV1(h.Db, authority, ScopeFence(h), purchase.Gr, purchase.Inbound, qap, simulation);
             var candidate = Assert.Single((await iqc.DiscoverAsync(new("SIM-GR-SITE", null, null), default)).Items);
@@ -65,19 +70,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await iqc.StartAsync(Guid.NewGuid(), id, view.Etag, new(view.Revision, "核准抽样程序"), default);
             var store = new IqcInspectionStoreV1(h.Db, ScopeEnvironment);
             var task = IqcInspectionStoreV1.Decode<IqcFrozenTaskV1>((await store.TaskAsync(id, default))!);
-            // 合成四十份观察，逐槽走原状态机，专业送审、处置和最终门走真实 Owner。
             await using (var tx = await h.Db.Database.BeginTransactionAsync())
             {
                 var state = await store.Read(task, default);
                 var now = DateTimeOffset.UtcNow.AddSeconds(-1);
                 var proof = new IqcProfessionalCutV1(h.Tenant, ScopeEnvironment, h.User, tx, document.Digest,
                     document, null, null, true, null, null);
-                foreach (var slot in task.BaseSlots.Take(complete ? 40 : 39))
+                foreach (var slot in task.BaseSlots.Take(task.BaseSlots.Length - (complete ? 0 : 1)))
                 {
                     var sample = state.TakeSample(state.Slot(slot.Id), new(slot.Id, now, document, document, null), h.User);
                     await Append("SAMPLE", sample, h.User);
                     var input = new IqcMeasurementInputV1(slot.Id, sample.Sample!.Id, 0, null, null, now, document,
-                        document, document, [], "CATEGORICAL", slot.MemberRange!.From == "39" ? "MISMATCH" : "MATCH", null, null, null);
+                        document, document, [], "CATEGORICAL", slot.MemberRange!.To == receiptEnd
+                            ? "MISMATCH" : "MATCH", null, null, null);
                     var measurement = state.Measure(state.Slot(slot.Id), input, h.User, proof);
                     await Append("MEASURE", measurement, h.User);
                     var review = state.Review(state.Slot(slot.Id), new(slot.Id, measurement.Measurement!.Reference, "VERIFIED",

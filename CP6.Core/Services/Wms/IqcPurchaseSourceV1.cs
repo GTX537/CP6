@@ -13,13 +13,13 @@ internal static class IqcPurchaseSourceV1
 
     internal static async Task<Held> HoldAsync(CP6Context db, OperationsAccessV1 reader, ScopeAuthorizationFenceV1 fence,
         ScopeAuthorizationLeaseV1 lease, GoodsReceiptProviderV1 purchase, InboundReceiptProtocolV1 inbound,
-        Guid receipt, Guid part, CancellationToken ct)
+        Guid receipt, Guid part, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null)
     {
         if (!reader.OwnsContext(db)) throw Hidden();
         try
         {
             var admission = await purchase.HoldReceiptForAdmissionAsync(reader, fence, lease, receipt, ct);
-            var result = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct);
+            var result = await inbound.HoldPostedPurchaseForAdmissionAsync(reader, purchase, admission, ct, participant);
             if (result is not { Status: "POSTED", RequestRef: { } original,
                 StockResult: { Status: "SUCCEEDED", CommitKnowledge: "COMMITTED", Simulation: false, Result.Roots: { } roots } stock })
                 throw Hidden();
