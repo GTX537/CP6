@@ -17,7 +17,8 @@ public sealed record ApprovalReceiptProjectionV2(Guid ReceiptStreamId, string Hi
 
 /// <summary>Workflow TxR: current service authority, native Submission, stream projection, then Inbox.
 /// Receipt history is separate from the immutable decision ACK. This never executes Owner business effects.</summary>
-public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorizationFenceV1 scope, IApprovalServiceAuthorityV2 authority)
+public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorizationFenceV1 scope, IApprovalServiceAuthorityV2 authority,
+    Erp.QuoteApprovalParticipantV1? quotes = null)
 {
     public const string Route = "/internal/oa/app/v2/application-receipts";
     public const string QueryRoute = "/internal/oa/app/v2/application-receipt-ingestions/";
@@ -53,7 +54,7 @@ public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorization
             SELECT owner AS "Owner",revision AS "Revision",enabled AS "Enabled",can_receive AS "Receive",can_query AS "Query",evidence_mode AS "Mode"
             FROM cp6_approval_receipt_v2.registrations WHERE environment_id={s.Environment} AND tenant_id={s.Tenant} AND principal_id={s.Principal}
             """).SingleOrDefaultAsync(ct);
-        if (r == null || !r.Enabled || !r.Query || r.Owner is not (ApprovalBusinessProfileV2.ToolOwner or ApprovalBusinessProfileV2.DocumentOwner or ApprovalBusinessProfileV2.RequirementSetOwner or ApprovalBusinessProfileV2.IterationOwner or ApprovalBusinessProfileV2.LocationRuleOwner or ApprovalBusinessProfileV2.GlOwner or ApprovalBusinessProfileV2.BudgetOwner) || r.Mode != s.EvidenceMode) throw Error("PRODUCER_NOT_ALLOWED", 403);
+        if (r == null || !r.Enabled || !r.Query || r.Owner is not (ApprovalBusinessProfileV2.ToolOwner or ApprovalBusinessProfileV2.DocumentOwner or ApprovalBusinessProfileV2.RequirementSetOwner or ApprovalBusinessProfileV2.IterationOwner or ApprovalBusinessProfileV2.LocationRuleOwner or ApprovalBusinessProfileV2.GlOwner or ApprovalBusinessProfileV2.BudgetOwner or ApprovalBusinessProfileV2.QuoteOwner) || r.Mode != s.EvidenceMode) throw Error("PRODUCER_NOT_ALLOWED", 403);
         if(r.Owner==ApprovalBusinessProfileV2.DocumentOwner
             && !await db.Database.SqlQueryRaw<bool>("SELECT cp6_document_review_application_v1.ready() AS \"Value\"").SingleAsync(ct))
             throw Error("RECEIPT_SOURCE_UNAVAILABLE");
@@ -159,6 +160,11 @@ public sealed class ApprovalReceiptIngestionV2(CP6Context db, ScopeAuthorization
         if (decision.Value.Subject != e.Subject || decision.Value.PayloadDigest != e.DecisionPayloadDigest || decision.Value.ConsumerOwner != e.ProducerOwner)
             return "RECEIPT_DECISION_CONFLICT";
         // Closed registered native business provider: original bytes prove provenance without entering or locking the Owner transaction.
+        if (e.ProducerOwner == ApprovalBusinessProfileV2.QuoteOwner)
+        {
+            if (quotes == null) throw Error("RECEIPT_SOURCE_UNAVAILABLE");
+            return await quotes.MatchesApplication(db, e, canonical, mode, ct) ? null : "RECEIPT_SOURCE_CONFLICT";
+        }
         var original = await db.Database.SqlQuery<byte[]>(ApprovalBusinessProfileV2.For(e.ProducerOwner).FactSql($"""
             SELECT payload AS "Value" FROM cp6_tool_application_v2.receipts
             WHERE environment_id={scope.EnvironmentId} AND tenant_id={db.CurrentTenantId} AND id={e.ReceiptId} AND event_id={e.ReceiptEventId}
