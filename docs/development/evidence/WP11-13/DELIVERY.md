@@ -415,3 +415,12 @@ tsc / tsc2 : node node_modules/vue-tsc/bin/vue-tsc.js --build --force
 - 红态复用 `D:/CP6-test-artifacts/WP11-13-VERIFY-R3/funds/results/p001.trx` 的 INT2_VR3_PO_first_financial_save_must_not_mix_costs：行单价 20.01、外层提交，原件 100.04；材料单价 30.01、外层回滚，回滚前原件 100.02。两者原 GL 借方均为 60、证明 1 条、限额 100，均未按预期拒绝。仅证明隔离服务层情形，不推断 HTTP 可触发。
 - `BudgetPostingR5SubcontractPostgreSqlTests.cs:68` 移植上述两参及交叉两参，核服务拒绝、外层结束前已恢复、先存标记、再次保存及新上下文零残留。第 104 行覆盖自有事务下保存后材料待写、凭证日期和证明错配；第 144 行覆盖同一外层重试取锁、未提交不可见、重放仅一笔。8 项均通过，只有原两参有同场景红态。
 - 证据 `D:/CP6-test-artifacts/WP11-13/exec-r5-20261218T155451Z/`，`work/run.ps1` 保存筛选与命令。十项目 Release 构建一次，0 错误；隔离 PG18 及直接相关外注回归使用 --no-build，`results/cost.trx` 去重 30 通过、0 失败、0 跳过（R5 8、R4 8、R3 6、采购成本服务 5、适配器 3）。无其他组、真实库或 Actions。
+
+## R6：登记外注在最后一次异步核验后同步检查待写项
+
+本轮仅修 BUD-20。R5 的采购待写检查早于预算证明回读，期间同一上下文仍可能产生变化，随外层后续保存入库。起点 `ebb48e58d9212d296a64a068e03333d8a2caeec0`。不改未登记路径、公开合同、共同预算门、取号或其他领域；其余 AC 及五条后继出口沿用前表。
+
+- `CP6.Core/Services/Pur/Contracts/FinCostServiceAdapter.cs:49` 仅在原异步核验通过后返回已核对的不跟踪凭证和分录。原幂等分支仍按已有凭证身份判定。`CP6.Core/Services/Pur/SubcontractService.cs:315` 在判成功前复用锁定的 PO 头、行、材料快照及该凭证，依次同步检查采购和财务待写项，中间不再异步读库。关闭自动检测时显式检测，不改变调用方配置。有差异则沿用 R5 保存点回滚、跟踪恢复与 E-PUR-078。
+- 上轮 `D:/CP6-test-artifacts/WP11-13-VERIFY-R4/funds/results/p001.trx` 中 INT2_VR4_cost_late_change_cannot_join_outer_save 的 proof-read 失败：提交后实际成本 100.02，借贷及预算计入额 60，限额 100；voucher-save 是通过对照。仅为隔离服务层模拟，不推断 HTTP 可触发。
+- `CP6.Tests/Erp/BudgetPostingR6SubcontractPostgreSqlTests.cs:74` 移植两种时点并补测证明回读时的材料、头、产品行、凭证和分录变化，含关闭自动检测。断言拒绝后跟踪和库内原值恢复、先存标记保留；随后仅新增另一标记并保存、提交，新上下文核对两标记和本笔零残留。本轮证据根 `D:/CP6-test-artifacts/WP11-13/exec-r6-20261219T021004Z/`。
+- 本轮阻塞：`build-guard.log:3` 记录 NIGHTLY 占锁，排队 7,866 秒超时（退出码 75）；未启动 Release 构建或测试，未启动本卡 PG。复用上轮红态仅说明缺陷，不证明候选通过。静态差异检查通过；待总控协调重锁并安排验证。

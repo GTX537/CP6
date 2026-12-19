@@ -46,27 +46,28 @@ public class FinCostServiceAdapter : IFinCostService
             .Select(row => (Guid?)row.Id).SingleOrDefaultAsync();
     }
 
-    internal static async Task<bool> VerifySaved(CP6Context db, SubcontractCostDto request, Guid? previous, string? voucher)
+    internal static async Task<JournalEntry?> VerifiedVoucher(CP6Context db, SubcontractCostDto request, Guid? previous, string? voucher)
     {
-        if (request.Admission is not { } basis || string.IsNullOrWhiteSpace(voucher)) return false;
+        if (request.Admission is not { } basis || string.IsNullOrWhiteSpace(voucher)) return null;
         var document = Document(request);
         var journal = await db.JournalEntries.AsNoTracking().Include(row => row.Lines)
             .SingleOrDefaultAsync(row => row.TenantId == db.CurrentTenantId && row.Source == VoucherSource.Cost &&
                 row.SourceDocNo == document && row.Status == JournalStatus.Posted);
         if (journal is null || journal.No != voucher || journal.SourceDocNo != document ||
-            PendingEffect(db, journal, basis.Posting?.Origin.RuleId)) return false;
-        if (previous.HasValue) return previous == journal.Id && basis.Posting is null;
+            PendingEffect(db, journal, basis.Posting?.Origin.RuleId)) return null;
+        if (previous.HasValue) return previous == journal.Id && basis.Posting is null ? journal : null;
 
         var total = decimal.Round(request.FinishedCost, 2, MidpointRounding.AwayFromZero);
-        return basis.Posting is { } proof && proof.Origin.Id == basis.LineId &&
+        var verified = basis.Posting is { } proof && proof.Origin.Id == basis.LineId &&
             proof.Origin.Kind == SubcontractCostEvent && journal.VoucherDate == basis.Date &&
             journal.AutoPosted && journal.ReverseOfId == null && journal.ReversedById == null &&
             journal.Lines.Count == 2 && journal.Lines.All(row => row.TenantId == db.CurrentTenantId &&
                 row.EntryId == journal.Id) && journal.Lines.Sum(row => row.Debit) == total &&
             journal.Lines.Sum(row => row.Credit) == total && await proof.VerifySaved(db, journal);
+        return verified ? journal : null;
     }
 
-    private static bool PendingEffect(CP6Context db, JournalEntry journal, Guid? rule)
+    internal static bool PendingEffect(CP6Context db, JournalEntry journal, Guid? rule)
     {
         if (!db.ChangeTracker.AutoDetectChangesEnabled) db.ChangeTracker.DetectChanges();
         return db.ChangeTracker.Entries().Any(tracked =>

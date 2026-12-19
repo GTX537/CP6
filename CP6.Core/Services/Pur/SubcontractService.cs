@@ -68,13 +68,14 @@ public class SubcontractService : ISubcontractService
         internal DateTime Date { get; } = date.AddTicks(-(date.Ticks % TimeSpan.TicksPerMicrosecond));
         internal Guid LineId => line.Id;
         internal decimal Quantity => quantity;
+        internal bool HasPendingInputs(CP6Context db) => PendingCostInputs(db, order.Id, line, materials);
 
         internal async Task<bool> Verify(CP6Context db, SubcontractCostDto dto)
         {
             if (!ReferenceEquals(owner._currentCost, dto) || !ReferenceEquals(owner._db, db) ||
                 db.CurrentTenantId != _tenant || _transaction is null || db.Database.CurrentTransaction?.TransactionId != _transaction ||
                 dto.PoNo != line.PoNo || dto.LineNo != line.LineNo || dto.FinishedItemId != line.ItemId ||
-                dto.FinishedQty != quantity || quantity <= 0 || PendingCostInputs(db, order.Id, line, materials)) return false;
+                dto.FinishedQty != quantity || quantity <= 0 || HasPendingInputs(db)) return false;
 
             var current = await db.PurchaseOrderLines.AsNoTracking().SingleOrDefaultAsync(row =>
                 row.TenantId == _tenant && row.Id == line.Id && !row.IsDeleted && row.Status != 9);
@@ -310,8 +311,10 @@ public class SubcontractService : ISubcontractService
         try
         {
             var posted = await _finCost.PostSubcontractCostAsync(request, userName);
-            accepted = posted.Ok && await admission.Verify(_db, request) &&
-                await FinCostServiceAdapter.VerifySaved(_db, request, previous, posted.CostVoucherNo);
+            if (!posted.Ok || !await admission.Verify(_db, request)) return FinCostResult.Fail("E-PUR-078");
+            var journal = await FinCostServiceAdapter.VerifiedVoucher(_db, request, previous, posted.CostVoucherNo);
+            accepted = journal is not null && !admission.HasPendingInputs(_db) &&
+                !FinCostServiceAdapter.PendingEffect(_db, journal, admission.Posting?.Origin.RuleId);
             return accepted ? posted : FinCostResult.Fail("E-PUR-078");
         }
         finally
