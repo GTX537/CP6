@@ -447,6 +447,7 @@ public sealed partial class OperationsOwnerV1
             && (resource==Receipt && action=="post" || resource==Production && action=="backflush");
     private static bool IsBusiness(string name)=>BusinessTables.Contains(name) || name is "PlateMoldStock" or "RmaHeader" or "RmaDetail" or "ReplenishOrder" or "MobileTask" or "MobileTaskEvent" or "MobileTaskScanLog" or "TaskCommandReceipt" or "WorkCenter" or "ProcessCostRate" or "CrossDockOrder" or "SlottingPlan" or "VmiBilling" or "KitMaster" or "KitMasterComponent" or "KitOrder" or "SampleStock";
     internal Task LockAuditMachineGraphAsync(CancellationToken ct) => LockGraph(false, ct, Machine);
+    internal Task LockEngineeringQuoteGraphAsync(CancellationToken ct) => LockGraph(false, ct, EngineeringProduct);
 
     private async Task LockGraph(bool write,CancellationToken ct,string? resource=null)
     {
