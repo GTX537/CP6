@@ -11,7 +11,7 @@ namespace CP6.Core.Services.Mes;
 public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
 {
     internal const string IntakeJournal = "Main.Mes.WorkOrderIntake.v1";
-    private const string SnapshotJournal = "Main.Mes.WorkOrderSnapshot.v1";
+    internal const string SnapshotJournal = "Main.Mes.WorkOrderSnapshot.v1";
 
     private ScopeAuthorizationFenceV1 IntakeFence => _intakeFence is { } fence && fence.Owns(_db)
         ? fence : throw IntakeError("AUTHORITY_FENCE_UNAVAILABLE", 503);
@@ -68,7 +68,7 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
                 var lease = await fence.AcquireAsync(token);
                 var view = await ExecutionIntents.ReadOriginalAsync(_db, lease, request.Intent, token);
                 if (view.Original!.ActorId != access.ActorId) throw IntakeMissing();
-                var original = await journal.Read(IntakeJournal, root, token);
+                var original = await journal.ReadCommitted(IntakeJournal, root, token);
                 if (original != null)
                 {
                     var receipt = await DiscloseIntake(access, journal, original, view, token);
@@ -103,7 +103,7 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
                     return Task.CompletedTask;
                 });
                 return await WriteIntake(access, writeAccess, ticket, journal, input, admission.Intent,
-                    details.Snapshot, details.Header, source, token);
+                    details.Snapshot, details.Header, source, lease, sourcePortion, token);
             }, ct), ct, retryDeadlock: true));
     }
 
@@ -123,11 +123,13 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
         return await _intakeClaims.HoldForAdmissionAsync(_db, lease, expected, seals, ct);
     }
 
-    private async Task<WorkOrderIntakeReceiptV1> WriteIntake(OperationsAccessV1 access, OperationsAccessV1 writeAccess,
+    internal async Task<WorkOrderIntakeReceiptV1> WriteIntake(OperationsAccessV1 access, OperationsAccessV1 writeAccess,
         OperationsAccessV1.NewWorkOrderBinding ticket, MainOwnerOperationJournalV1 journal, byte[] input,
         ExecutionIntentOriginal intent, WorkOrderManufacturingSnapshotV1 snapshot, WorkOrderDto header,
-        Cp22WorkOrderAdmissionV1? source, CancellationToken ct)
+        Cp22WorkOrderAdmissionV1? source, ScopeAuthorizationLeaseV1 lease, Guid? portion, CancellationToken ct)
     {
+        var lines = await PrepareObligations(access, ticket, intent, snapshot, lease, portion, ct);
+        if (lines.Length != 0) snapshot = snapshot with { MaterialLines = lines };
         var number = await CreateCoreAsync(header, access.Actor, owned: true, creationId: ticket.Id);
         await writeAccess.CompleteWorkOrderCreation(ticket, ct);
         var identity = intent.Identity;
@@ -142,6 +144,13 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
             intent.RequestBytes, new WorkOrderCreationResultV1(ticket.Id, ticket.Id, number, ticket.Department),
             [ticket.Id], new { action = "bind-work-order", identity, receipt.SnapshotId }, ct);
         if (source != null) await source.RecordCreatedAsync(receipt, ct);
+        if (lines.Length != 0)
+        {
+            var transfers = new List<MaterialTransitionV1>();
+            foreach (var line in lines)
+                transfers.Add(await MaterialLedgerV1.Create(_db, access, receipt, snapshot, line, ct));
+            await _materialPlans!.RecordTransfersAsync(_db, lease, receipt, OperationsOwnerV1.Freeze(transfers.ToArray()), ct);
+        }
         await access.RequireWorkOrderIdentity(ticket.Id, ct);
         access.AtCommit(t => access.RequireWorkOrderIdentity(ticket.Id, t));
         return receipt;
@@ -191,6 +200,15 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
         var receipt = DecodeIntake(row, rootId, access.ActorId);
         if (receipt.SnapshotId != snapshotId) throw IntakeMissing();
         var snapshot = await ReadIntakeSnapshot(journal, receipt, access.ActorId, token, committedOnly);
+        await CheckIntakeSources(access, receipt, snapshot, token);
+        access.AtCommit(t => access.RequireWorkOrderIdentity(rootId, t));
+        return (receipt, snapshot);
+    }
+
+    internal async Task CheckIntakeSources(OperationsAccessV1 access, WorkOrderIntakeReceiptV1 receipt,
+        WorkOrderManufacturingSnapshotV1 snapshot, CancellationToken token)
+    {
+        if (!access.OwnsContext(_db)) throw IntakeMissing();
         var lease = await IntakeFence.AcquireAsync(token);
         var reservation = await IntakeReservations.ReadOriginalAsync(_db, lease, receipt.Intent, token);
         if (reservation.Receipt?.Reference != snapshot.Reservation.Reference) throw IntakeMissing();
@@ -201,8 +219,6 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
                 throw IntakeMissing();
         }
         await IntakeBaselines.Source(access, snapshot.Source.Baseline, current: false, token);
-        access.AtCommit(t => access.RequireWorkOrderIdentity(rootId, t));
-        return (receipt, snapshot);
     }
 
     internal async Task<ReleaseUseScope> HoldReleasedIntakeWithinOwner(OperationsAccessV1 access, ScopeAuthorizationLeaseV1 lease,
@@ -244,7 +260,7 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
         }
     }
 
-    private static WorkOrderIntakeReceiptV1 DecodeIntake(MainOwnerOperationJournalV1.Original row, Guid root, Guid actor)
+    internal static WorkOrderIntakeReceiptV1 DecodeIntake(MainOwnerOperationJournalV1.Original row, Guid root, Guid actor)
     {
         if (row.Actor != actor) throw IntakeMissing();
         var receipt = JsonSerializer.Deserialize<WorkOrderIntakeReceiptV1>(row.Result);
@@ -254,7 +270,7 @@ public partial class WorkOrderService : IWorkOrderIntakeOperationsV1
         return receipt;
     }
 
-    private static async Task<WorkOrderManufacturingSnapshotV1> ReadIntakeSnapshot(MainOwnerOperationJournalV1 journal,
+    internal static async Task<WorkOrderManufacturingSnapshotV1> ReadIntakeSnapshot(MainOwnerOperationJournalV1 journal,
         WorkOrderIntakeReceiptV1 receipt, Guid actor, CancellationToken ct, bool committedOnly = false)
     {
         var row = committedOnly
