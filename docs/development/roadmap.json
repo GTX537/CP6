@@ -140851,8 +140851,12 @@
             "gap": "库存价值 Owner 原源日期、完整应计和应用水位，C02、C19、C25、C28。"
           },
           {
-            "owner_task_id": "WP11-52",
-            "gap": "资产工作量、折旧义务 Manifest 和真实应用状态，C04、C19–C25。"
+            "owner_task_id": "WP11-53",
+            "gap": "C04、C19–C25。承接 WP11-52 激活后的期间工作量、全卡折旧义务 Manifest、唯一占用和 GL 逐腿完成后的真实源应用状态。"
+          },
+          {
+            "owner_task_id": "WP11-55",
+            "gap": "C04、C19–C25。关账时逐卡逐期枚举折旧义务、缺量、占用、未应用和有证零履行，核对反向及后继对当前余额的影响。"
           },
           {
             "owner_task_id": "WP11-56",
@@ -140879,7 +140883,12 @@
             "gap": "真实历史日历、期初、下期预建、回退及采用演练，C01、C03、C11、C26、C27。"
           }
         ],
-        "classification": "BUSINESS"
+        "classification": "BUSINESS",
+        "gap_reconciliation": {
+          "at": "2026-12-20T13:54:32.251764+00:00",
+          "report": "docs/development/evidence/WP11-52/DELIVERY.md",
+          "scope": "仅接续 WP11-08/DELIVERY.md 第 98 行原交给 WP11-52 的资产出口。依本卡报告第 43–60 行和 WP11-53、WP11-55 任务定义，源激活与期初余额已有证据，期间折旧和关账核对仍待后续完成。保留原审查、五项缺口及全部验收状态。"
+        }
       }
     },
     {
@@ -184922,6 +184931,11 @@
       "at": "2026-12-20T11:14:21.840603+00:00",
       "evidence": "docs/development/evidence/WP11-07/DELIVERY.md",
       "change": "在 #1488 同一 PR 登记 WP11-07 信用预留、特批及销售与应收最终参加 DONE。首审五处不符经 R1 修正，接合树独立复核信用 9/9、目录 2/2，原五项均通过。开发计 7938 秒。FIN-CREDIT-01 保留五项缺口，ERP-ORD-01 的 G03 仍待销售采用。受保护合入 main 并回读产品与台账后生效，届时预计 199/403，完整目标 11/125、修订运行 15/247 不变。"
+    },
+    {
+      "at": "2026-12-20T13:54:32.251764+00:00",
+      "evidence": "docs/development/evidence/WP11-52/DELIVERY.md",
+      "change": "在 #1490 同一 PR 登记 WP11-52 资产类别和卡片受控激活 DONE。首审四处静态不符已在 R1 修正，开发 PostgreSQL 7/7、组件 32/32，独立增量复核实跑换版 1/1，重复用例不累加。开发计上界 7617 秒。旧长组 64 项未验证。FIN-ASSET-01 保持开放，FIN-CLOSE-01 的资产折旧及关账义务转由 WP11-53、WP11-55 接续。产品与台账随本 PR 受保护合入 main 并经回读确认后生效，届时预计 200/403，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -243707,21 +243721,237 @@
         "file:Main:CP6.WebApi/Controllers/Fin/AssetDepreciationController.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-52",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp11-52",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-20T02:01:57.564622+00:00",
+        "baseline_sha": "75902bec68e7b64a26810636254cf6323cadf2e4",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/CARD.md",
+          "sha256": "7e8afbc68401b3cd387d25582616d157f78d9d7cbf5dd04393539f3f0e48eeaa"
+        },
+        "precheck": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/PRECHECK.md",
+          "sha256": "316e86b7d250255c4d741a12bf5990a4cb9656a72b94d2cbce01c247aa2d92f7"
+        },
+        "continuation": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/AFTER-PAUSE.md",
+          "sha256": "3a1196003a08c9f074b46f723835b9b664c1f1d11b5c92bcf32d318dc6ec8b05"
+        },
+        "integration": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/INTEGRATE.md",
+          "sha256": "3c4c2e1c648209bea405206b5491a4ce66b73fa5d0bf357711a4b7dfb6343acd"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/R1.md",
+          "sha256": "903587bce763cf6fd39f2bc21159d04690263fab6a3df216a5cef06f33a37475"
+        },
+        "rework_continuation": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/R1-CONTINUE.md",
+          "sha256": "3a1f9b6809d37659a95164e0291715d6fde9c5bc9165220dc38f9307f8880de7"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/LEDGER.md",
+          "sha256": "b495e1b99d9261c2190341773b9ce7a1c933feef7c32cb8625d580a0d1bfb4f2",
+          "scope": "本机主总控委托 DEV-2 在独立复核通过后为 #1490 追加一次台账与生成文档提交。保留分支，由总控办理受保护合入及远端回读。"
+        },
+        "entry_evidence": "docs/development/evidence/WP11-52/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-52/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "DEV-2 借位 Main。六个直接前置、WP02-13 的余卡 WP02-13b 均完整 DONE，另核 WP12-12。八卡的来源和采用提交均为开工基线祖先。按当前授权和账套处理类别树发布、卡片固定身份及显式覆盖、机器与成本中心唯一映射、认可事实或有据无新账务、独立历史期初、预览与送审。OA 决定入箱后独立应用，激活和余额同事务，只写资产源事实，不自动新增取得 GL 或现金。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-52/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP11-52/RECEIPT.md",
+          "sha256": "97f65a74abc7b5734570eafde5e23e0a7c9278bada8a8a87dc1cdf58a493d7f8",
+          "source_sha": "56baf32c768bcd58d6c297df3cc3090014cef225",
+          "source_tree": "0983b786183be805d36e2e44a1e66f6ec8de824d",
+          "command": "十项目 Release 构建，run-cp6-tests.py --no-build 定向 probe2、final-pg 和旧 PUT，Vitest、vue-tsc 及隔离页面回放。",
+          "environment": "DEV-2。Windows，隔离 PostgreSQL 18。DEMO 登记，模拟租户、人员、账套、机器及目录数据、政策、业务来源、历史底稿和本地传输。实际执行 IAM、Machine、FM15、期间门、资产及 OA 绑定、任务决定、入箱和独立应用代码。页面用模拟身份及 HTTP 回放测试原件。",
+          "observed_at": "2026-12-20T07:53:36Z",
+          "scope": "首轮仅按 DELIVERY.md 第 64–82 行的实际分组去重。接续构建 315 警告、0 错误。后端共 36 项有证据，含原 final-pg 的旧服务 17、目录 2、迁移与精度 5，以及 probe2 未受影响的 3 项和接续旧登记及 PUT 的 9 项。组件 21/21，类型检查退出 0。首次浏览器回放早于匹配补强。中断和超时另列，未判整组通过，首审发现的四项需 R1 复验。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-52/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP11-52/RECEIPT-R1.md",
+          "sha256": "818a63f79f950bbd2af08b0794f2cc66110d84c2c9697b9edc7d88eb11524acd",
+          "source_sha": "c29310108afc9cdbbe934fd48d3f4f0c73509ba6",
+          "source_tree": "6522db4aab6030e9ef446585fc4bc0a18d202a30",
+          "command": "dotnet build Asset.slnx -c Release /m:2，run-cp6-tests.py --no-build --jobs 1 --timeout-seconds 900，Vitest AssetActivation.spec.ts、vue-tsc --build、browser.mjs。",
+          "environment": "DEV-2。Windows，隔离 PostgreSQL 18。DEMO 登记，模拟租户、人员、账套、机器及目录数据、政策、业务来源、历史底稿和本地传输。实际执行 IAM、Machine、FM15、期间门、资产及 OA 绑定、任务决定、入箱和独立应用代码。页面用模拟身份及 HTTP 回放测试原件。",
+          "observed_at": "2026-12-20T13:20:32.2005418Z",
+          "scope": "R1 回执第 16–38 行。接合头加工作区修正编译，10 份受测输入与产品提交一致。十项目离线构建 315 警告、0 错误。pg/summary.json 目录 2/2、前滚 1/1、资产 4/4，共 7/7，无失败或跳过。正常审批、临时阻断恢复、换版失效与重审、撤回、同体读门和保存点在内。web.log 组件 32/32，type.time 退出 0。一次隔离 Chrome 回放对照 asset-reissue.json，三态原键查询没有卡片写入，拦截零工作量和非法科目，改正后模拟写入一次。旧服务 17 项、旧登记及 PUT 9 项仅复用，不并入 7 项。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-52/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-52/WP11-52-VERIFY-R1/RECEIPT.md",
+          "sha256": "28f0fb22e0620fc68ca3e57d963d135813499a4f0ab541cde384ac472b310955",
+          "source_sha": "c29310108afc9cdbbe934fd48d3f4f0c73509ba6",
+          "source_tree": "6522db4aab6030e9ef446585fc4bc0a18d202a30",
+          "command": "分离产品树执行十项目 Release 构建，run-cp6-tests.py --no-build --jobs 1 --timeout-seconds 900 仅选 WP1152_category_change_invalidates_old_approval_and_same_card_reenters_review，独立核对原件。",
+          "environment": "INTEGRATION-2。Windows，隔离 PostgreSQL 18。DEMO 登记，模拟租户、人员、账套、机器及目录数据、政策、业务来源、历史底稿和本地传输。实际执行 IAM、Machine、FM15、期间门、资产及 OA 绑定、任务决定、入箱和独立应用代码。未另跑前端或浏览器。",
+          "observed_at": "2026-12-20T13:47:42Z",
+          "scope": "独立增量复核回执第 18–29、76–81 行。构建 315 警告、0 错误。实跑换版 1/1，失败 0、跳过 0。类别先由 v3 发布到 v6，旧批准应用为 STALE，未写用途、激活和余额。失效、驳回、撤回三态资料首响与原键复读相符。原卡修订重审后旧前驱 HEAD_STALE，只有新决定激活，余额一行，原值与净值均为 CNY 12000.00000001，显式零残值。四项原问题均已消除。核对开发 10 份输入及三份 TRX，换版与开发 7 项重合。其余复用开发组件 32/32、类型检查、一次浏览器回放及未变旧入口证据，未重复累加。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-52/DELIVERY.md",
+        "source_sha": "c29310108afc9cdbbe934fd48d3f4f0c73509ba6",
+        "remote_main_sha": "c29310108afc9cdbbe934fd48d3f4f0c73509ba6",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1490",
+        "scope": "两处 SHA 均为 #1490 已推送并通过独立复核的产品祖先。remote_main_sha 只标识受保护 main 须包含的提交。产品和台账随同一 PR 合入后，须由总控回读远端确认两提交均被包含，届时本卡 DONE 才生效。当前尚未确认合并或实际采用。只交付资产类别和卡片受控激活，FIN-ASSET-01 保持开放。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "WP08：实际Machine与工作量Owner",
         "WP12：类别/卡片独立复核",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-52/DELIVERY.md",
+        "started_at": "2026-12-20T02:02:46.3800353Z",
+        "official_started_at": "2026-12-20T02:01:57.564622+00:00",
+        "technical_verified_at": "2026-12-20T13:20:32.2005418Z",
+        "verified_at": "2026-12-20T13:47:42Z",
+        "effective_seconds": 7617,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP08-16",
+          "WP11-04",
+          "WP11-08",
+          "WP12-07",
+          "WP12-12"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/RECEIPT-R1.md",
+          "sha256": "818a63f79f950bbd2af08b0794f2cc66110d84c2c9697b9edc7d88eb11524acd",
+          "scope": "首轮回执第 86 行及接合回执第 105 行，3793 + 1625 + 313 = 5731 秒。R1 于 2026-12-20T11:32:32.574621Z 启动，按 R1 回执第 93–94 行，接续前上界 6400 秒已含前述 5731 秒。13:00:16.107820Z 接续至 13:20:32.2005418Z 加 1217 秒，开发合计上界 7617 秒，原额度余 6783 秒。checkpoint.txt 第 8 行已记 7200 秒检查点。用户暂停不计，排锁与实作重叠不扣，复用不重复计费。原 R1 墙钟截止 2026-12-20T15:32:32Z，未开 R2。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1118,
+          "r1_effective_seconds": 1499,
+          "total_effective_seconds": 2617,
+          "scope": "首审回执第 138 行计 1118 秒。独立 R1 回执第 81 行从 13:22:29.566731Z 到 13:47:28.2145083Z 落笔取整 1499 秒，正式回执截止 13:47:42Z。两次复核单列，不计入开发卡池。至增量复核落笔，开发与两审合计上界 10234 秒。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-20T13:48:15.330877Z",
+          "as_of": "2026-12-20T13:54:32.251764+00:00",
+          "elapsed_seconds": 377,
+          "scope": "本轮首次启动到台账落笔按秒向上取整。生成、核查和提交后的累计时间另见 RECEIPT-LEDGER.md，台账时间单列，不计入开发卡池。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮开发与中断接续",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/RECEIPT.md",
+              "sha256": "97f65a74abc7b5734570eafde5e23e0a7c9278bada8a8a87dc1cdf58a493d7f8"
+            },
+            "tested_commit": "56baf32c768bcd58d6c297df3cc3090014cef225",
+            "tested_tree": "0983b786183be805d36e2e44a1e66f6ec8de824d",
+            "observed_at": "2026-12-20T07:53:36Z",
+            "result": "PASS",
+            "scope": "仅指已验证的定向范围。首次守恒断言误加残值、迁移夹具结果格式错误、页面回放身份隔离及组件换身份失败均已修正。接续修复旧 PUT 省略财务字段误拒、冻结依据与对象失配仍被接受及用例卸载异常。final-pg/p004 中断，p005 未启动。另选 71 项在 900 秒超时，无 TRX，仅 7 项后来有 PUT 证据。余 35 项 PGT017、4 项机器预检和 25 项审批投递共 64 项未验证，保留 nightly-remaining.txt 供夜间全量核对。"
+          },
+          {
+            "stage": "首次接合",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/RECEIPT-INTEGRATE.md",
+              "sha256": "e9533ec2e48428d85dafec59c5b4c03d3f51832fc87b3dca24866984b567bd68"
+            },
+            "tested_commit": "0533fbeb6ac7e1809213fba0ccc5367b192db198",
+            "tested_tree": "6861218e0b59a25e58fb738c07ed3389b29e225d",
+            "observed_at": "2026-12-20T09:31:02.228Z",
+            "result": "REUSED",
+            "scope": "接入主线 f935a0fe6409a9f458c9569e1ae663e7da325587。核对目录和 Program.cs 两侧增量，只复用原输入，未重新构建或测试。"
+          },
+          {
+            "stage": "WP11-52-VERIFY",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-52/WP11-52-VERIFY/RECEIPT.md",
+              "sha256": "588cd269a32a8ad05349c1f5d0006a683b14a2a202ea1b442e1ff0e640ba45d9"
+            },
+            "tested_commit": "0533fbeb6ac7e1809213fba0ccc5367b192db198",
+            "tested_tree": "6861218e0b59a25e58fb738c07ed3389b29e225d",
+            "observed_at": "2026-12-20T09:51:14.541Z",
+            "result": "FAIL",
+            "scope": "首审回执第 9–14、26–30 行。首次端口不可用，未启动测试。复用构建改端口，隔离目录 2、迁移与精度 5、资产 5 共 12/12。静态推演发现四处不符。类别换版后旧批准卡在 SUBMITTED，驳回、撤回、失效的资料回执无法确认，非法科目进入 UNKNOWN，显式工作量法两侧同缺必填项仍被接受。未将静态发现记作动态失败。"
+          },
+          {
+            "stage": "R1 接合与修正",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP11-52/RECEIPT-R1.md",
+              "sha256": "818a63f79f950bbd2af08b0794f2cc66110d84c2c9697b9edc7d88eb11524acd"
+            },
+            "tested_commit": "c29310108afc9cdbbe934fd48d3f4f0c73509ba6",
+            "tested_tree": "6522db4aab6030e9ef446585fc4bc0a18d202a30",
+            "observed_at": "2026-12-20T13:20:32.2005418Z",
+            "result": "PASS",
+            "scope": "接合 d6dff098ba209428bb8c24307c9b37da6220c218 的第二父为 90375761cc6723bdc5576fd24b31fedca36809a9。保留双方目录和 Program.cs 增量。修正前 web-red.log 8 项失败、22 项跳过，后端换版旧路径仅静核。换版后追加 STALE 和失效版本，同卡修订后须重新送审。三态资料按原状态和前驱确认，科目在生成命令前校验并规范化，显式工作量法逐侧校验正总量及非空单位。重审、原键恢复与页面验证见 R1 回执第 20–36 行。"
+          },
+          {
+            "stage": "WP11-52-VERIFY-R1",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-52/WP11-52-VERIFY-R1/RECEIPT.md",
+              "sha256": "28f0fb22e0620fc68ca3e57d963d135813499a4f0ab541cde384ac472b310955"
+            },
+            "tested_commit": "c29310108afc9cdbbe934fd48d3f4f0c73509ba6",
+            "tested_tree": "6522db4aab6030e9ef446585fc4bc0a18d202a30",
+            "observed_at": "2026-12-20T13:47:42Z",
+            "result": "PASS",
+            "scope": "按正式回执核对四条原路径，独立实跑一个换版用例。原件、复用输入和未覆盖范围见独立复核回执第 18–29、74–81 行。"
+          }
+        ],
+        "rework_rounds": 1,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP11-52/DELIVERY.md",
+          "inventory_count": 32,
+          "original_ac_count": 32,
+          "supplemental_count": 0,
+          "revision_count": 4,
+          "scope": "按 commercial-finance.json /targets/27、报告第 37–60、84–98 行、首审第 45–85 行及增量复核第 76–77 行逐项对照。ASSET-01 至 08、30、31 有本卡局部证据。ASSET-09 至 29、32 及四条修订保留后续验收。32 项原 AC 和 4 项修订整例均维持 NOT_RUN。登记字段校验不证明期间折旧算法通过。",
+          "applicable": [
+            "ASSET-01 互设父级竞争仅一方发布，已引用类别退役后回读仅静核。ASSET-02 明确继承和覆盖，CNY 八位金额及显式零残值有证据。ASSET-03 实跑唯一映射，多映射拒绝且不取首条、跨账套拒绝仅静核，完整 Plan 留 WP11-53。",
+            "ASSET-04 旧在用卡省略财务字段保留原值，显式变更拒绝，三态资料恢复已复验。冻结分录及后继调整留 WP11-53、WP11-55。ASSET-05 缺依据阻断，有证无新账务走 NO_NEW_ACCOUNTING_POLICY，未自动产生取得 GL，现金路径静核。RECOGNITION_FACT 仅静核，实际权属与资金留 WP14-06。",
+            "ASSET-06 已履行两期的独立期初使用既有 FM15 回执，撤销历史依据返回 LEGACY_UNPROVEN，不补签。缺末期、超额、缺原回执未逐支实跑。ASSET-07 并发及换版重审仅一份激活余额。ASSET-08 采用批准日历第三期，非月历和无批准政策拒绝仅静核。",
+            "ASSET-30 自审拒绝、撤权同体和迟到响应有证据。ASSET-31 首审发现的恢复问题已修正，另证提交丢回包、同键回放及异体冲突。不同路由同命令号分别成功未实跑，代理、跨域撤权和恢复留 WP14-08。"
+          ],
+          "deferred": [
+            "ASSET-09 至 16 由 WP11-53 验四法、期间工作量、清单、唯一 Claim、复核失效、逐腿 GL 及全卡原子应用，15 的恢复与 WP14-08 联验。ASSET-17、18、32 由 WP11-53、WP11-55 和 WP14-06 验关账义务、竞争及有证零履行。",
+            "ASSET-19 至 23 由 WP11-54 验最终折旧、普通运行复用、独占占用、账户与处置分量，23 与 WP14-06 联验。ASSET-24 至 29 由 WP11-55 验后继、镜像、更正、逆向和期间锁，28 涉及 WP11-54，29 与 WP14-06 联验。"
+          ],
+          "revision_exits": [
+            "OPS-IF-031-POS 由 WP11-53、WP14-06 核货币和工作量基础、未舍入率及用途守恒。",
+            "OPS-IF-031-NEG 由 WP11-53、WP14-06 核缺量或未登记时不得造值、重复分摊。",
+            "OPS-IF-033-POS 由 WP11-54、WP11-55 核当前链、历史履行、合法复用及专属归属。",
+            "OPS-IF-033-NEG 由 WP11-54、WP11-55 和 WP14-06 核缺镜像阻断、不重造且不反向借用批次。"
+          ]
+        },
+        "remaining_scope": "报告第 16–23、37–60 行。直接后继 WP11-53 接续折旧、工作量、期间占用与源应用，WP14-06 联验财务原义务、资金和关账，WP14-08 联验跨域撤权、未知提交与迟到恢复，WP14-09 在隔离副本演练迁移、旧写者切换和兼容回退。WP11-54、WP11-55 经折旧链间接承接处置、逆向及关账义务。旧长组 64 项未验证。未做全量回归、真实外部投递、正式业务审批、真实资金凭证、真实库迁移、生产切换、部署或合并后冒烟。"
+      }
     },
     {
       "id": "WP11-53",
@@ -325199,7 +325429,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1536592.532,
+      "effective_seconds": 1544209.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -325359,7 +325589,8 @@
         "WP10-07",
         "WP08-05",
         "WP11-35",
-        "WP11-07"
+        "WP11-07",
+        "WP11-52"
       ],
       "closed_targets": [
         "OA-DEF-01",

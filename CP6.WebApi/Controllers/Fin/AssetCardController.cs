@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using CP6.Core.Auth;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Fin;
@@ -5,6 +7,7 @@ using CP6.Entity.DomainModels.Fin;
 using CP6.WebApi.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.WebApi.Controllers.Fin;
@@ -43,6 +46,7 @@ public class AssetCardController : ControllerBase
     [CurrentWriteAuthority(RollbackOnFailure = true)]
     public async Task<IActionResult> Create([FromBody] AssetCard card)
     {
+        if (await AssetControlGateV1.Registered(_db)) return StatusCode(410, new { code = 410, message = AssetControlGateV1.Required });
         var cat = await _db.AssetCategories.FindAsync(card.CategoryId);
         if (cat == null) return Fin(FinResult.Fail("FA001"));
         if (_db.Database.IsNpgsql())
@@ -68,18 +72,60 @@ public class AssetCardController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [BufferAssetUpdate]
     [RequirePermission("fin-asset-card", "edit")]
     [CurrentWriteAuthority(RollbackOnFailure = true)]
     public async Task<IActionResult> Update(Guid id, [FromBody] AssetCard card)
     {
+        if (await AssetControlGateV1.Registered(_db)) return StatusCode(410, new { code = 410, message = AssetControlGateV1.Required });
         var e = await _db.AssetCards.FindAsync(id);
         if (e == null) return Fin(FinResult.Fail("FA006"));
         if (_db.Database.IsNpgsql() && !await HasValidNewLinksAsync(card, e)) return Fin(FinResult.Fail("FA001"));
-        e.CostCenterId = card.CostCenterId; e.MachineId = card.MachineId; e.DeptId = card.DeptId;
+        if (e.Status == AssetStatus.Draft)
+        {
+            e.CostCenterId = card.CostCenterId; e.MachineId = card.MachineId; e.DeptId = card.DeptId;
+            e.DeprecExpenseAccountId = card.DeprecExpenseAccountId;
+        }
+        else if (await ChangesFinancialFields(card, e))
+            return Conflict(new { code = 409, message = "FINANCIAL_REVISION_REQUIRED" });
         e.Custodian = card.Custodian; e.Location = card.Location; e.Remarks = card.Remarks;
-        e.DeprecExpenseAccountId = card.DeprecExpenseAccountId;
         await _db.SaveChangesAsync();
         return Ok2();
+    }
+
+    // 沿用原 MVC 绑定和验证。仅在非草稿更新时回读字段名，区分省略、显式零和显式清空。
+    private sealed class BufferAssetUpdateAttribute : Attribute, IResourceFilter
+    {
+        public void OnResourceExecuting(ResourceExecutingContext context) => context.HttpContext.Request.EnableBuffering();
+        public void OnResourceExecuted(ResourceExecutedContext context) { }
+    }
+
+    private async Task<bool> ChangesFinancialFields(AssetCard input, AssetCard current)
+    {
+        Request.Body.Position = 0;
+        using var reader = new StreamReader(Request.Body, Request.GetTypedHeaders().ContentType?.Encoding ?? Encoding.UTF8,
+            leaveOpen: true);
+        using var json = JsonDocument.Parse(await reader.ReadToEndAsync(HttpContext.RequestAborted));
+        var fields = json.RootElement.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Changed<T>(string name, T next, T old) => fields.Contains(name) && !EqualityComparer<T>.Default.Equals(next, old);
+        return Changed(nameof(input.CostCenterId), input.CostCenterId, current.CostCenterId)
+            || Changed(nameof(input.MachineId), input.MachineId, current.MachineId)
+            || Changed(nameof(input.DeptId), input.DeptId, current.DeptId)
+            || Changed(nameof(input.DeprecExpenseAccountId), input.DeprecExpenseAccountId, current.DeprecExpenseAccountId)
+            || Changed(nameof(input.Method), input.Method, current.Method)
+            || Changed(nameof(input.OriginalValue), input.OriginalValue, current.OriginalValue)
+            || Changed(nameof(input.CategoryId), input.CategoryId, current.CategoryId)
+            || Changed(nameof(input.UsefulLifeMonths), input.UsefulLifeMonths, current.UsefulLifeMonths)
+            || Changed(nameof(input.SalvageValue), input.SalvageValue, current.SalvageValue)
+            || Changed(nameof(input.SalvageRate), input.SalvageRate, current.SalvageRate)
+            || Changed(nameof(input.TotalWorkload), input.TotalWorkload, current.TotalWorkload)
+            || Changed(nameof(input.WorkloadUnit), input.WorkloadUnit, current.WorkloadUnit)
+            || Changed(nameof(input.AcquisitionDate), input.AcquisitionDate, current.AcquisitionDate)
+            || Changed(nameof(input.DepreciationStartPeriod), input.DepreciationStartPeriod, current.DepreciationStartPeriod)
+            || Changed(nameof(input.IsOpeningImport), input.IsOpeningImport, current.IsOpeningImport)
+            || Changed(nameof(input.AccumulatedDepreciation), input.AccumulatedDepreciation, current.AccumulatedDepreciation)
+            || Changed(nameof(input.DepreciatedPeriods), input.DepreciatedPeriods, current.DepreciatedPeriods)
+            || Changed(nameof(input.Status), input.Status, current.Status);
     }
 
     [HttpPost("{id}/activate")]
@@ -87,6 +133,7 @@ public class AssetCardController : ControllerBase
     [CurrentWriteAuthority(RollbackOnFailure = true)]
     public async Task<IActionResult> Activate(Guid id)
     {
+        if (await AssetControlGateV1.Registered(_db)) return StatusCode(410, new { code = 410, message = AssetControlGateV1.Required });
         var e = await _db.AssetCards.FindAsync(id);
         if (e == null) return Fin(FinResult.Fail("FA006"));
         if (e.Status != AssetStatus.Draft) return Fin(FinResult.Fail("FA009"));

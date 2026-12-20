@@ -5,6 +5,7 @@
       <span class="subtitle">{{ t('资产分类与默认折旧规则（科目锚点）') }}</span>
     </div>
 
+    <AssetControlPanelV1 :category="true" />
     <AssetDraftPanelV1 category />
 
     <el-card shadow="never">
@@ -80,6 +81,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, reactive } from 'vue'
+import AssetControlPanelV1 from './AssetControlPanelV1.vue'
 import AssetDraftPanelV1 from './AssetDraftPanelV1.vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'

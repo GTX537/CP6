@@ -44,6 +44,7 @@ public sealed class AssetDisposalService : IAssetDisposalService
 
     private async Task<FinResult> CreateCoreAsync(AssetDisposal d)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var card = await _db.AssetCards.FindAsync(d.AssetCardId);
         if (card == null) return FinResult.Fail("FA006");
         if (card.Status is not (AssetStatus.InUse or AssetStatus.FullyDepreciated)) return FinResult.Fail("FA002");
@@ -133,6 +134,7 @@ public sealed class AssetDisposalService : IAssetDisposalService
 
     private async Task<FinResult> ConfirmCoreAsync(Guid id, string userId)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var d = await _db.AssetDisposals.FindAsync(id);
         if (d == null) return FinResult.Fail("FA006");
         if (d.Status != AssetDisposalStatus.Draft) return FinResult.Fail("FA009");
@@ -181,6 +183,7 @@ public sealed class AssetDisposalService : IAssetDisposalService
 
     private async Task<FinResult> ReverseCoreAsync(Guid id, string userId, string reason)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var d = await _db.AssetDisposals.FindAsync(id);
         if (d == null) return FinResult.Fail("FA006");
         if (d.Status != AssetDisposalStatus.Confirmed) return FinResult.Fail("FA009");
