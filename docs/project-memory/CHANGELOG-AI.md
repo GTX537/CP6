@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-07 库存预留请求、Backing与Allocation](../development/evidence/WP10-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T08:10:34Z`。
 - [WP05-62 报价用途的工程技术适用性裁定与同事务复核](../development/evidence/WP05-62/DELIVERY.md)（DONE），核对时间 `2026-12-19T16:14:27.4572617Z`。
 - [WP11-13 预算审批独立激活与所有过账共同Guard](../development/evidence/WP11-13/DELIVERY.md)（DONE），核对时间 `2026-12-19T11:31:17.835489+00:00`。
 - [WP10-09 移动作业信封、扫码指令与标签任务基础](../development/evidence/WP10-09/DELIVERY.md)（DONE），核对时间 `2026-12-17T23:04:36.383067+00:00`。
