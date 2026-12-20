@@ -43,3 +43,11 @@ C1 验证目录为 `D:/CP6-test-artifacts/WP10-07/c1-20261219T230231Z/`，使用
 - `pg2` 定向 34 项全部通过，无跳过。包含本卡 18 项、WMS 权限 3 项、目录 2 项、库存原生提交观察与事务锁 4 项、其他直接关联的库存及路由回归 7 项。首轮 C1 的两条红态见 `pg1`。修正产品版本反例、缺字段错误码后均已转绿。
 - 最终复查补足登记阶段序列化失败的整笔重试及已接受请求再次登记的状态，清理控制器成员命名告警。最终 `build5.log` 为十项目 Release，315 个警告、0 个错误，未见本卡新增源码告警。受影响的 `pg3` 单独复验 9 项通过，与上面 34 项不重复累加。
 - `spec3.log` 中本页和旧路由组件 14 项全过，`type1.log` 的 vue-tsc 退出 0。浏览器用真实组件和隔离模拟回包验证两位候选、提交中刷新、只查原结果和单次发送，见 `browser/pending.log`、`browser/recovered.log` 与两张截图。未执行真实部署或生产环境验收。
+
+## 共享迁移目录接合
+
+C1 提交 `d3388a081db8c26e1c0db0b7da47a4d3a8774169` 时，共享目录仍由主控串行协调，上述仓外嵌入记录保留。本次按 CATALOG 派工，将 C1 官方工具生成的完整文件写入 `CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json`。入仓内容的 SHA-256 为 `A89721F5A6D2CB1ABD2FDF1E6B398AD71314C5A9BB46751D9DD64AFB3112AC03`。
+
+与已核主线 `75902bec68e7b64a26810636254cf6323cadf2e4` 相比，目录仅新增迁移 `20261219231000_StockReservationsV1` 及 `cp6_reservation_v1` 的 8 个触发器。`commands`、`demand_map`、`entries`、`outbox` 各增加 `authority_gate` 和 `immutable`。迁移由 356 条增至 357 条，触发器由 2484 个增至 2492 个，770 个函数均未变化。去掉新增条目及对应分隔逗号后可逐字节还原主线目录。此次未改迁移 SQL、授权、身份依赖或业务代码。
+
+复用 C1 的 `pg2/results/p002.trx`。PostgreSQL 18.6 上的 `Reviewed_catalog_matches_packaged_migrations` 与 `Identity_dependencies_match_the_reviewed_definitions` 均通过，0 失败、0 跳过。已核对生成原件、C1 的 `Review.targets`、项目资源逻辑名、保留程序集中的目录与身份依赖字节、迁移及门禁源码和 TRX 摘要。此次只将相同资源从仓外接入仓内，未重跑构建或测试。实际合并树由独立复核席验证。
