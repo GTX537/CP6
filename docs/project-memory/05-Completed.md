@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-05 材料义务账与MAT-MRP-RESIDUAL只读提供者](../development/evidence/WP08-05/DELIVERY.md)（DONE），核对时间 `2026-12-20T09:04:33.9804910Z`。
+- [WP11-35 库存价值来源、所有权与收货价值](../development/evidence/WP11-35/DELIVERY.md)（DONE），核对时间 `2026-12-20T10:07:02Z`。
 
 ### 已关闭目标
 

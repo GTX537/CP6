@@ -14,6 +14,8 @@ public static class FinCostViewSeed
         var actions = new[]
         {
             ("view", "查看成本单"), ("rate-draft", "制订费率"), ("rate-review", "专业复核"), ("rate-release", "发布费率"),
+            ("inventory-read", "读取库存收货价值与原结果"), ("inventory-register", "登记库存价值来源"),
+            ("inventory-value", "确认库存收货价值"),
             ("qualification-admin", "签发或撤销财务专业资格"), ("center-submit", "登记工序成本中心版本"),
             ("center-review", "复核工序成本中心版本"), ("center-release", "发布工序成本中心版本"),
             ("basis-submit", "登记标准成本依据"), ("basis-review", "独立复核标准成本依据"),

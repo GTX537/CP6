@@ -1311,6 +1311,7 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.IWmsDashboardService, CP6.Core.
 builder.Services.AddScoped<CP6.Core.Services.Wms.IExpiryService, CP6.Core.Services.Wms.ExpiryService>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.IQcInspectionService, CP6.Core.Services.Wms.QcInspectionService>();
 CP6.Core.Services.Wms.IqcInspectionOwnerV1.Register(builder.Services);
+CP6.Core.Services.Fin.InventoryValuation.InventoryValuationOwnerV1.Register(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Wms.IRmaService, CP6.Core.Services.Wms.RmaService>();
 
 // 4.14 WMS SignalR 通知（依存逆転 — Core は IWmsNotifier のみ依存、SignalR 実装は WebApi 層）
