@@ -14,6 +14,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private async Task<Harness> FeatureQuerySeed()
     {
         var h=await FeatureRequestSeed();
+        h.Db.WmsRoleScopes.Add(new(){RoleId=72,WarehouseCd="W2",AreaCd="*"});
         h.Db.Warehouses.AddRange(new(){WarehouseCd="W2",WarehouseName="SIM second"},new(){WarehouseCd="DELETED",WarehouseName="SIM deleted configuration"});
         h.Db.WmsFeatureFlags.AddRange(new(){WarehouseCd="W1",ProductionMoveEnabled=false,SerialLpnEnabled=false,ScanRetentionDays=365},
             new(){WarehouseCd="W2",ProductionMoveEnabled=true,SerialLpnEnabled=false,ScanRetentionDays=180},

@@ -134,24 +134,23 @@ async function installApiFixtures(
       return
     }
 
-    if (pathname === '/api/v2/admin/wms-feature-changes' && request.method() === 'POST') {
+    // 仅模拟前端传输，业务批准和实际写入另由隔离 PostgreSQL 验证。
+    if (pathname === '/api/wms/controls/features/PILOT-WH') {
+      const reference = { owner: 'WMS-CTRL-01', id: 'SIMULATED', version: '1', digest: 'a'.repeat(64) }
+      await route.fulfill({ json: { warehouseCd: 'PILOT-WH', effectiveRevision: 'rollout-v1',
+        targetKey: 'warehouse/SIMULATED/feature-changes', warehouseRef: { ...reference, owner: 'WMS-MASTER-01' },
+        contextRef: reference, featurePolicyRef: reference,
+        effectiveValues: { productionMoveEnabled: true, serialLpnEnabled: true, scanRetentionDays: 180 } } })
+      return
+    }
+    if (pathname === '/api/wms/controls/feature-changes' && request.method() === 'POST') {
       const body = request.postDataJSON() as Record<string, unknown>
       capturedMutations.push({ path: pathname, body })
-      await route.fulfill({
-        status: 202,
-        json: {
-          changeId: 'feature-change-1',
-          approvalInstanceId: 'approval-1',
-          status: 'PENDING',
-          change: {
-            id: 'feature-change-1',
-            flowInstanceId: 'approval-1',
-            status: 'PENDING',
-            requestedAtUtc: '2030-01-01T00:00:00Z',
-            ...body,
-          },
-        },
-      })
+      await route.abort('failed')
+      return
+    }
+    if (pathname.startsWith('/api/wms/controls/operations/')) {
+      await route.fulfill({ status: 404, json: { message: 'RESOURCE_NOT_FOUND' } })
       return
     }
 
@@ -308,42 +307,43 @@ function formInput(dialog: Locator, label: string) {
   return dialog.locator('.el-form-item', { hasText: label }).locator('input').first()
 }
 
-test('submits warehouse feature changes through OA approval without direct switches', async ({ page }) => {
+test('WP1025 原申请失联后重开控制台只查原键', async ({ page }) => {
   const capturedMutations: CapturedMutation[] = []
   await installApiFixtures(page, [], capturedMutations)
-
-  await page.goto('/wms/mobile-task')
-  await page.getByRole('button', { name: 'Production console' }).click()
-  const productionDialog = page.getByRole('dialog', { name: 'WMS production console' })
-  await expect(productionDialog.getByText(
-    'Every change requires OA approval by a different person.',
-    { exact: false },
-  )).toBeVisible()
-  await expect(productionDialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
-  await productionDialog.getByRole('button', { name: 'Request change' }).click()
-
-  const changeDialog = page.getByRole('dialog', { name: 'Request production feature change' })
-  await changeDialog.locator('.el-form-item', { hasText: 'Serial / LPN' })
-    .locator('.el-switch').click()
-  await changeDialog.locator('.el-form-item', { hasText: 'Reason' })
-    .locator('textarea').fill('Controlled R2B stop')
-  await formInput(changeDialog, 'External change ticket').fill('CHG-200')
-  await changeDialog.getByRole('button', { name: 'Submit for OA approval' }).click()
-
-  await expect.poll(() => capturedMutations.length).toBe(1)
-  expect(capturedMutations[0]).toMatchObject({
-    path: '/api/v2/admin/wms-feature-changes',
-    body: {
-      operationId: expect.any(String),
-      warehouseCd: 'PILOT-WH',
-      productionMoveEnabled: true,
-      serialLpnEnabled: false,
-      scanRetentionDays: 180,
-      rowVersion: 'rollout-v1',
-      reason: 'Controlled R2B stop',
-      changeTicket: 'CHG-200',
-    },
+  // 隔离浏览器只模拟公开界面状态，所有请求仍由本用例的本地夹具接收。
+  await page.addInitScript(() => {
+    const epoch = 'SIMULATED-WP10-25'
+    localStorage.setItem('cp6_auth_epoch', epoch)
+    localStorage.setItem('userName', 'SIMULATED-WMS')
+    localStorage.setItem('cp6_browser_auth_v1', JSON.stringify({ version: 1, epoch, phase: 'active' }))
   })
+  await page.route('**/api/dashboard/scoped-v1/navigation', route => route.fulfill({ json: {
+    menuVersion: 'SIMULATED-1', policyVersion: 'SIMULATED-1', actionKeys: permissions,
+    menus: [{ id: 461, menuName: 'Mobile Task', routePath: '/wms/mobile-task', parentId: null, orderNo: 1 }],
+  } }))
+  await page.goto('/wms/mobile-task')
+  const open = page.getByRole('button', { name: 'Production console' })
+  await open.click()
+  const dialog = page.getByRole('dialog', { name: 'WMS production console' })
+  await dialog.locator('[data-warehouse]').fill('PILOT-WH')
+  await dialog.locator('[data-load]').click()
+  await dialog.locator('[data-serial]').uncheck()
+  await dialog.locator('[data-reason]').fill('模拟关闭')
+  await dialog.locator('[data-ticket]').fill('CHG-200')
+  await dialog.locator('[data-create]').click()
+  await expect(dialog.locator('[data-recover]')).toBeEnabled()
+  expect(capturedMutations[0]).toMatchObject({
+    path: '/api/wms/controls/feature-changes',
+    body: { operationId: expect.any(String), expectedRevision: null, targetKey: 'warehouse/SIMULATED/feature-changes',
+      body: { warehouseCd: 'PILOT-WH', baseRevision: 'rollout-v1', reason: '模拟关闭', changeTicket: 'CHG-200',
+        targetValues: { productionMoveEnabled: true, serialLpnEnabled: false, scanRetentionDays: 180 } } },
+  })
+  await dialog.locator('.el-dialog__headerbtn').first().click()
+  const query = page.waitForRequest(r => r.url().includes('/controls/operations/' + capturedMutations[0]!.body.operationId))
+  await open.click()
+  expect((await query).method()).toBe('GET')
+  await expect(dialog.locator('[data-create]')).toHaveCount(0)
+  expect(capturedMutations).toHaveLength(1)
 })
 
 test('provisions Android scanner settings in a one-time activation QR', async ({ page }) => {
