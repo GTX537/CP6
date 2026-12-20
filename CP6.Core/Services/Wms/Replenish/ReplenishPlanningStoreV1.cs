@@ -14,6 +14,10 @@ internal sealed class ReplenishPlanningStoreV1(CP6Context db,Guid environment)
         db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_replenish_v1.current_observations,cp6_replenish_v1.documents IN "+
             (write?"SHARE ROW EXCLUSIVE":"SHARE")+" MODE",ct);
     internal static T Decode<T>(byte[] body)=>JsonSerializer.Deserialize<T>(body,RepJson)!;
+    internal Task<bool> HasObservation(string scopeKey,CancellationToken ct) => db.Database.SqlQuery<bool>($"""
+        SELECT EXISTS(SELECT FROM cp6_replenish_v1.current_observations
+          WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND scope_key={scopeKey}) AS "Value"
+        """).SingleAsync(ct);
     internal IQueryable<Document> Documents()=>db.Database.SqlQuery<Document>($"""
         SELECT id AS "Id",kind AS "Kind",creator_id AS "CreatorId",department_id AS "DepartmentId",scope_key AS "ScopeKey",body AS "Body"
         FROM cp6_replenish_v1.documents WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment}
@@ -39,8 +43,13 @@ internal sealed class ReplenishPlanningStoreV1(CP6Context db,Guid environment)
             """,ct);
     }
     internal Task<SavedCommand?> Command(Guid actor,string key,CancellationToken ct)=>db.Database.SqlQuery<SavedCommand>($"""
-        SELECT action AS "Action",input_digest AS "InputDigest",result_id AS "ResultId",result_body AS "Body" FROM cp6_replenish_v1.commands
+        SELECT action AS "Action",input_digest AS "InputDigest",result_id AS "ResultId",result_body AS "Body" FROM cp6_replenish_v1.commands c
+        CROSS JOIN LATERAL (SELECT pg_current_xact_id_if_assigned() AS xid) self
+        CROSS JOIN LATERAL (SELECT mod(c.xmin::text::numeric-(self.xid::xid)::text::numeric+4294967296,4294967296) AS delta) epoch
         WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND actor_id={actor} AND command_key={key}
+          AND CASE WHEN c.action<>'generate' OR self.xid IS NULL OR epoch.delta>=2147483648 OR c.xmin::text::numeric<3 THEN true
+                   WHEN self.xid::text::numeric+epoch.delta>=pg_snapshot_xmax(pg_current_snapshot())::text::numeric THEN false
+                   ELSE pg_xact_status((self.xid::text::numeric+epoch.delta)::text::xid8)='committed' END
         """).SingleOrDefaultAsync(ct);
     internal async Task SaveCommand(Guid actor,string key,string action,string digest,Guid result,object resultBody,CancellationToken ct)
         =>await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -76,6 +85,8 @@ internal sealed class ReplenishPlanningStoreV1(CP6Context db,Guid environment)
             WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND scope_key={key} AND cut_key={cut}
             """).SingleOrDefaultAsync(ct);
         if(old!=null){if(!old.AsSpan().SequenceEqual(body))throw Error("REP_SOURCE_CUT_CONFLICT",409);return;}
+        if (observation.DataKind == "SIMULATED" && await HasObservation(key,ct) &&
+            (await Observation(key,ct)).DataKind != "SIMULATED") throw Error("REP_BASIS_CONFLICT",409);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_replenish_v1.observations(tenant_id,environment_id,scope_key,cut_key,body)
             VALUES({db.CurrentTenantId},{environment},{key},{cut},{body});
