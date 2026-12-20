@@ -637,6 +637,8 @@ public sealed class EfSpaceJobLeaseStore :
         {
             return;
         }
+        // 失败诊断属于作业。冻结后不能为同步终态而改写旧 Run，也不能从尝试耗尽推断无效果。
+        if (await SkipGenerationProjectionAsync(job, run, cancellationToken)) return;
         run.MarkFailed(
             job.LastErrorCode ?? SpaceErrorCodes.JobProcessorFailed,
             job.LastErrorSummary ??
@@ -721,6 +723,14 @@ public sealed class EfSpaceJobLeaseStore :
                 previous?.EventHash));
     }
 
+    private async Task<bool> SkipGenerationProjectionAsync(SpaceJob job, SpaceGenerationRun run, CancellationToken ct)
+    {
+        if (job.LastErrorCode is SpaceFrozenWriteGate.Frozen or "SPACE_ARTIFACT_COMMIT_UNKNOWN" or SpaceErrorCodes.AiApplyResultUnknown ||
+            await SpaceFrozenWriteGate.IsFrozenAsync(_context, run.ModelVersionId, ct)) return true;
+        return await _context.JobAttempts.AsNoTracking().AnyAsync(attempt => attempt.JobId == job.Id &&
+            (attempt.ErrorCode == "SPACE_ARTIFACT_COMMIT_UNKNOWN" || attempt.ErrorCode == SpaceErrorCodes.AiApplyResultUnknown), ct);
+    }
+
     private async Task SyncCancelledGenerationRunAsync(
         SpaceJob job,
         DateTime nowUtc,
@@ -740,6 +750,7 @@ public sealed class EfSpaceJobLeaseStore :
         {
             return;
         }
+        if (await SkipGenerationProjectionAsync(job, run, cancellationToken)) return;
         run.CompleteCancellation(nowUtc);
         var proposals = await _context.GenerationProposals
             .Where(item => item.RunId == run.Id)
@@ -795,7 +806,7 @@ public sealed class EfSpaceJobLeaseStore :
             job.RowVersion.ToArray(),
             job.CancellationRequestedAtUtc.HasValue,
             job.ProgressDone,
-            job.ProgressTotal);
+            job.ProgressTotal) { LeaseRevision = job.LeaseRevision };
 
     private static SpaceJobLease RefreshLease(
         SpaceJobLease lease,
@@ -803,6 +814,7 @@ public sealed class EfSpaceJobLeaseStore :
         lease with
         {
             LockExpiresAtUtc = job.LockExpiresAtUtc!.Value,
+            LeaseRevision = job.LeaseRevision,
             RowVersion = job.RowVersion.ToArray(),
             CancellationRequested =
                 job.CancellationRequestedAtUtc.HasValue,

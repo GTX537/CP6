@@ -95,6 +95,15 @@ public sealed class SpaceExcelPreflightService(
             throw Invalid(
                 "Source, mapping profile and positive mapping version are required.");
         }
+        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
+        {
+            if (!await context.Sources.AsNoTracking().AnyAsync(x => x.Id == sourceId && x.ModelVersionId == versionId, cancellationToken))
+                throw NotFound();
+            await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
+            var frozenOperation = $"excel-preflight:{sourceId:N}";
+            return await ReadReplayAsync(frozenOperation, IdempotencyKeyHash(frozenOperation, idempotencyKey),
+                Hash(JsonSerializer.Serialize(request, JsonOptions)), cancellationToken) ?? throw SpaceFrozenWriteGate.Rejected();
+        }
         await LoadWritableVersionAsync(versionId, cancellationToken);
         var profile = await mappings.GetProfileAsync(
             request.MappingProfileId,
@@ -454,6 +463,7 @@ public sealed class SpaceExcelPreflightService(
         if (result is null)
             throw NotFound();
         EnsureWritable(result.Model);
+        await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         if (result.Version.Status != SpaceVersionStatus.Draft)
         {
             throw new SpaceProblemException(

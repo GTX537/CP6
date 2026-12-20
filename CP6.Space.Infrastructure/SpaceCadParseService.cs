@@ -95,6 +95,12 @@ public sealed class SpaceCadParseService(
         var operation = $"cad-parse:{sourceId:N}";
         var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
         var requestHash = Hash(JsonSerializer.Serialize(request, JsonOptions));
+        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
+        {
+            if (!await context.Sources.AsNoTracking().AnyAsync(x => x.Id == sourceId && x.ModelVersionId == versionId, cancellationToken))
+                throw NotFound();
+            await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
+        }
         var replay = await ReadReplayAsync<StartSpaceCadParseResponse>(
             operation,
             keyHash,
@@ -1322,7 +1328,8 @@ public sealed class SpaceCadParseService(
                           JsonOptions)
                       ?? throw new InvalidDataException(
                           "The CAD command batch response is invalid.");
-        if (currentVersion.ContentRevision != applied.VersionContentRevision)
+        var frozen = await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken);
+        if (!frozen && currentVersion.ContentRevision != applied.VersionContentRevision)
         {
             throw new SpaceProblemException(
                 SpaceErrorCodes.ParseChangesetStale,
@@ -1337,7 +1344,7 @@ public sealed class SpaceCadParseService(
             .Select(item => (long?)item.Revision)
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw NotFound();
-        if (floorRevision != applied.FloorRevision)
+        if (!frozen && floorRevision != applied.FloorRevision)
         {
             throw new SpaceProblemException(
                 SpaceErrorCodes.FloorRevisionConflict,
@@ -1379,18 +1386,17 @@ public sealed class SpaceCadParseService(
             var currentVersion = await LoadWritableVersionSnapshotAsync(
                 versionId,
                 cancellationToken);
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                floorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
+            var frozen = await SpaceFrozenWriteGate.FrozenReplayAsync(context, versionId, writeAuthority, cancellationToken);
+            if (!frozen)
+                await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
             var replay = await ReadCadApplyReplayAsync(
                 versionId,
                 currentVersion,
                 request,
                 applyFingerprint,
                 cancellationToken);
+            if (frozen && replay is null) throw SpaceFrozenWriteGate.Rejected();
+            if (frozen) await writeAuthority!.ConfirmSessionAsync(context, cancellationToken);
             if (transaction is not null)
                 await transaction.CommitAsync(cancellationToken);
             return replay;
@@ -1522,6 +1528,7 @@ public sealed class SpaceCadParseService(
         var operation = $"cad-parse-retry:{jobId:N}";
         var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
         var requestHash = Hash($"{versionId:N}\n{sourceId:N}\n{jobId:N}");
+        await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
         var replay = await ReadReplayAsync<SpaceCadParseActionResponse>(
             operation,
             keyHash,
@@ -1557,6 +1564,7 @@ public sealed class SpaceCadParseService(
                 tracked: true,
                 cancellationToken);
             access.EnsureSiteAccess(input.Model.SiteId, write: true);
+            await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
             var enqueue = Enqueue(
                 input.Payload,
                 input.Job.InputHash,
@@ -1700,6 +1708,7 @@ public sealed class SpaceCadParseService(
             throw NotFound();
         EnsureReadable(result.model);
         access.EnsureSiteAccess(result.model.SiteId, write: true);
+        await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         if (result.version.Status != SpaceVersionStatus.Draft)
         {
             throw new SpaceProblemException(
@@ -1725,7 +1734,7 @@ public sealed class SpaceCadParseService(
             throw NotFound();
         EnsureReadable(result.model);
         access.EnsureSiteAccess(result.model.SiteId, write: true);
-        if (result.version.Status != SpaceVersionStatus.Draft)
+        if (result.version.Status != SpaceVersionStatus.Draft && !await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
         {
             throw new SpaceProblemException(
                 SpaceErrorCodes.VersionStateInvalid,

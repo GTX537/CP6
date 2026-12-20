@@ -45,6 +45,10 @@ internal sealed class SpaceDesignWriteAuthority(
             if (requiredPermission is not null)
             {
                 var current = await services.GetRequiredService<ICurrentPermissionContext>().GetAsync();
+                if (requiredPermission == "space:model:read" &&
+                    !await (from a in core.Sys_MenuActions.AsNoTracking() join m in core.Sys_Menus on a.MenuId equals m.MenuId
+                            where m.Enable && m.MenuKey == "space" && a.ActionCode == "model:read" select a).AnyAsync(ct))
+                    throw new SpaceProblemException(SpaceErrorCodes.PermissionDenied, 403, "当前无法披露该设计版本。");
                 if (!current.ActionKeys.Contains(requiredPermission) ||
                     (additionalPermission is not null && !current.ActionKeys.Contains(additionalPermission)))
                     throw new SpaceProblemException(SpaceErrorCodes.PermissionDenied, 403,

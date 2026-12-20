@@ -16,7 +16,8 @@ public sealed class SpaceAiGenerationRunService(
     ISpaceDesignAccessEvaluator access,
     ISpaceClock clock,
     ISpaceAiTenantPolicySource policySource,
-    ISpaceAiRunRecoveryService recovery) : ISpaceAiGenerationRunService
+    ISpaceAiRunRecoveryService recovery,
+    ISpaceDesignWriteAuthority? writeAuthority = null) : ISpaceAiGenerationRunService
 {
     private const string CreateOperation = "space.ai-generation-run.create";
     private static readonly JsonSerializerOptions JsonOptions =
@@ -32,6 +33,7 @@ public sealed class SpaceAiGenerationRunService(
         ArgumentNullException.ThrowIfNull(request);
         RequireInternalTenant();
         ValidateRequest(versionId, request);
+        await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
         var mode = NormalizeMode(request.Mode, request.BasedOnRunId.HasValue);
         var expectedVersion = NormalizeRowVersion(expectedVersionRowVersion);
 
@@ -347,6 +349,7 @@ public sealed class SpaceAiGenerationRunService(
             "The model was not found.",
             "refresh-model");
         access.EnsureSiteAccess(model.SiteId, write: true);
+        await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         EnsureExpectedVersion(version, expectedVersionRowVersion);
         if (version.Status != SpaceVersionStatus.Draft ||
             version.ContentRevision != request.ExpectedContentRevision)
@@ -736,15 +739,13 @@ public sealed class SpaceAiGenerationRunService(
     private async Task<IDbContextTransaction?> BeginTransactionAsync(
         CancellationToken cancellationToken) =>
         context.Database.IsRelational()
-            ? await context.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken)
+            ? await SpaceDesignWriteTransaction.BeginForPermissionAsync(context, writeAuthority, "space:model:generate-ai", cancellationToken)
             : null;
 
-    private static Task CommitAsync(
+    private Task CommitAsync(
         IDbContextTransaction? transaction,
         CancellationToken cancellationToken) =>
-        transaction?.CommitAsync(cancellationToken) ?? Task.CompletedTask;
+        transaction == null ? Task.CompletedTask : SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
 
     private static async Task RollbackAsync(
         IDbContextTransaction? transaction)

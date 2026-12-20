@@ -286,6 +286,7 @@ public sealed class SpaceDesignV1Service :
     {
         var model = await FindModelByVersionAsync(versionId, cancellationToken);
         EnsureWritable(model);
+        await SpaceFrozenWriteGate.DiscloseAsync(_context, versionId, _writeAuthority, cancellationToken);
 
         var normalizedRequest = new CreateSpaceFloorRequest(
             RequireText(request.FloorCode, 100, "floorCode"),
@@ -346,6 +347,7 @@ public sealed class SpaceDesignV1Service :
                 return replay;
             }
 
+            await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
             var version = await _context.Versions
                               .SingleOrDefaultAsync(
                                   candidate => candidate.Id == versionId,
@@ -747,12 +749,8 @@ public sealed class SpaceDesignV1Service :
 
         var model = await FindModelByVersionAsync(versionId, cancellationToken);
         EnsureWritable(model);
-        await EnsureActiveEditLeaseAsync(
-            versionId,
-            floorLogicalId,
-            request.LeaseId,
-            request.ClientInstanceId,
-            cancellationToken);
+        if (!await SpaceFrozenWriteGate.IsFrozenAsync(_context, versionId, cancellationToken))
+            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
         var requestHash = Hash(
             $"{versionId:D}\n{floorLogicalId:D}\n" +
             JsonSerializer.Serialize(request, JsonOptions));
@@ -760,6 +758,17 @@ public sealed class SpaceDesignV1Service :
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
+            if (await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken))
+            {
+                if (!await _context.ElementCommandBatches.AsNoTracking().AnyAsync(x =>
+                    x.Id == request.CommandBatchId && x.ModelVersionId == versionId &&
+                    x.FloorLogicalId == floorLogicalId && x.AppliedBy == _execution.ActorId, cancellationToken))
+                    throw SpaceFrozenWriteGate.Rejected();
+                var saved = await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, cancellationToken)
+                    ?? throw SpaceFrozenWriteGate.Rejected();
+                await CommitModelEditAsync(transaction, cancellationToken);
+                return saved;
+            }
             await AcquireFloorEditLockAsync(
                 versionId,
                 floorLogicalId,
@@ -1273,12 +1282,8 @@ public sealed class SpaceDesignV1Service :
 
         var model = await FindModelByVersionAsync(versionId, cancellationToken);
         EnsureWritable(model);
-        await EnsureActiveEditLeaseAsync(
-            versionId,
-            floorLogicalId,
-            request.LeaseId,
-            request.ClientInstanceId,
-            cancellationToken);
+        if (!await SpaceFrozenWriteGate.IsFrozenAsync(_context, versionId, cancellationToken))
+            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
         var serializedRequest = JsonSerializer.Serialize(request, JsonOptions);
         var requestHash = Hash(requestHashBinding is null
             ? $"layout\n{versionId:D}\n{floorLogicalId:D}\n{serializedRequest}"
@@ -1288,6 +1293,17 @@ public sealed class SpaceDesignV1Service :
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
+            if (await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken))
+            {
+                if (!await _context.ElementCommandBatches.AsNoTracking().AnyAsync(x =>
+                    x.Id == request.CommandBatchId && x.ModelVersionId == versionId &&
+                    x.FloorLogicalId == floorLogicalId && x.AppliedBy == _execution.ActorId, cancellationToken))
+                    throw SpaceFrozenWriteGate.Rejected();
+                var saved = await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, cancellationToken)
+                    ?? throw SpaceFrozenWriteGate.Rejected();
+                await CommitModelEditAsync(transaction, cancellationToken);
+                return saved;
+            }
             await AcquireFloorEditLockAsync(
                 versionId,
                 floorLogicalId,
@@ -2089,6 +2105,17 @@ public sealed class SpaceDesignV1Service :
         {
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
+            if (await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken))
+            {
+                if (!await _context.ElementCommandBatches.AsNoTracking().AnyAsync(x =>
+                    x.Id == request.CommandBatchId && x.ModelVersionId == versionId &&
+                    x.FloorLogicalId == floorLogicalId && x.AppliedBy == _execution.ActorId, cancellationToken))
+                    throw SpaceFrozenWriteGate.Rejected();
+                var saved = await ReadLocationCodingReplayAsync(request.CommandBatchId, requestHash, cancellationToken)
+                    ?? throw SpaceFrozenWriteGate.Rejected();
+                await CommitModelEditAsync(transaction, cancellationToken);
+                return saved;
+            }
             await AcquireFloorEditLockAsync(
                 versionId,
                 floorLogicalId,
@@ -2977,12 +3004,8 @@ public sealed class SpaceDesignV1Service :
         EnsureInternalEditor();
         var model = await FindModelByVersionAsync(versionId, cancellationToken);
         EnsureWritable(model);
-        await EnsureActiveEditLeaseAsync(
-            versionId,
-            floorLogicalId,
-            request.LeaseId,
-            request.ClientInstanceId,
-            cancellationToken);
+        if (!await SpaceFrozenWriteGate.IsFrozenAsync(_context, versionId, cancellationToken))
+            await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
 
         if (request.SchemaVersion != SpaceWarehouseTemplateContract.SchemaVersion)
         {
@@ -3711,6 +3734,7 @@ public sealed class SpaceDesignV1Service :
             versionId,
             cancellationToken);
         EnsureWritable(model);
+        await SpaceFrozenWriteGate.DiscloseAsync(_context, versionId, _writeAuthority, cancellationToken);
 
         if (request.FileId == Guid.Empty)
             throw Invalid("fileId", "A scanned file is required.");
@@ -3758,6 +3782,7 @@ public sealed class SpaceDesignV1Service :
                 return concurrentReplay;
             }
 
+            await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
             var version = await _context.Versions
                               .SingleOrDefaultAsync(
                                   candidate => candidate.Id == versionId,
@@ -3874,6 +3899,7 @@ public sealed class SpaceDesignV1Service :
             versionId,
             cancellationToken);
         EnsureWritable(model);
+        await SpaceFrozenWriteGate.DiscloseAsync(_context, versionId, _writeAuthority, cancellationToken);
         if (request.ExpectedContentRevision < 0)
         {
             throw Invalid(
@@ -3928,6 +3954,7 @@ public sealed class SpaceDesignV1Service :
                          ?? throw NotFound(
                              SpaceErrorCodes.SourceNotFound,
                              "Space source");
+            await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
             if (version.Status != SpaceVersionStatus.Draft ||
                 version.Purpose != SpaceModelVersionPurpose.Production)
             {

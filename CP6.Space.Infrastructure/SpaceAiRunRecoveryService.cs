@@ -15,7 +15,8 @@ public sealed class SpaceAiRunRecoveryService(
     ISpaceExecutionContext execution,
     ISpaceDesignAccessEvaluator access,
     ISpaceClock clock,
-    ISpaceAiLockedFactService lockedFacts) : ISpaceAiRunRecoveryService
+    ISpaceAiLockedFactService lockedFacts,
+    ISpaceDesignWriteAuthority? writeAuthority = null) : ISpaceAiRunRecoveryService
 {
     private const string CancelOperation = "space.ai-generation-run.cancel";
     private const string RetryOperation = "space.ai-generation-run.retry";
@@ -110,6 +111,7 @@ public sealed class SpaceAiRunRecoveryService(
             new { versionId, request, mode },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(RecoverOperation, idempotencyKey);
+        await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
         var replay = await ReadReplayAsync(
             RecoverOperation,
             keyHash,
@@ -150,6 +152,7 @@ public sealed class SpaceAiRunRecoveryService(
                     "refresh-generation-run");
             }
 
+            await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
             var version = await context.Versions.SingleOrDefaultAsync(
                 item => item.Id == versionId,
                 cancellationToken) ?? throw RunNotFound();
@@ -313,6 +316,10 @@ public sealed class SpaceAiRunRecoveryService(
             new { runId, request },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
+        var target = await context.GenerationRuns.AsNoTracking().SingleOrDefaultAsync(x => x.Id == runId, cancellationToken)
+            ?? throw RunNotFound();
+        access.EnsureSiteAccess(target.SiteId, write: false);
+        await SpaceFrozenWriteGate.DiscloseAsync(context, target.ModelVersionId, writeAuthority, cancellationToken);
         var replay = await ReadReplayAsync(
             operation,
             keyHash,
@@ -322,7 +329,7 @@ public sealed class SpaceAiRunRecoveryService(
             return replay;
 
         await using var transaction = await BeginTransactionAsync(
-            cancellationToken);
+            cancellationToken, operation == ReconcileOperation);
         try
         {
             var run = await LoadRunForUpdateAsync(runId, cancellationToken);
@@ -336,6 +343,7 @@ public sealed class SpaceAiRunRecoveryService(
                 await CommitAsync(transaction, cancellationToken);
                 return concurrentReplay;
             }
+            await SpaceFrozenWriteGate.CheckAsync(context, run.ModelVersionId, cancellationToken);
             EnsureExpectedRowVersion(run, request.ExpectedRunRowVersion);
 
             var job = await LoadCurrentJobAsync(run, cancellationToken);
@@ -528,6 +536,11 @@ public sealed class SpaceAiRunRecoveryService(
             await ObsoleteProposalsAsync(run.Id, cancellationToken);
             return;
         }
+        if (job.LastErrorCode?.Contains("UNKNOWN", StringComparison.Ordinal) == true ||
+            job.Status == SpaceJobStatus.Succeeded ||
+            await context.JobAttempts.AsNoTracking().AnyAsync(a => a.JobId == job.Id &&
+                a.ErrorCode != null && a.ErrorCode.Contains("UNKNOWN"), cancellationToken))
+            throw Problem(SpaceErrorCodes.AiApplyResultUnknown, 409, "应用结果尚未确认，请按原作业查回。", "escalate-apply-reconciliation");
         if (string.Equals(
                 job.LastErrorCode,
                 SpaceErrorCodes.AiRunStale,
@@ -543,12 +556,6 @@ public sealed class SpaceAiRunRecoveryService(
                 job.LastErrorSummary ??
                     "The atomic AI Apply failed without changing Draft.");
             return;
-        }
-        if (job.Status == SpaceJobStatus.Succeeded)
-        {
-            run.MarkFailed(
-                SpaceErrorCodes.AiApplyResultUnknown,
-                "The Apply Job completed without an authoritative command batch.");
         }
     }
 
@@ -845,17 +852,17 @@ public sealed class SpaceAiRunRecoveryService(
     }
 
     private async Task<IDbContextTransaction?> BeginTransactionAsync(
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken, bool reconcile = false) =>
         context.Database.IsRelational()
-            ? await context.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken)
+            ? await SpaceDesignWriteTransaction.BeginForPermissionAsync(context, writeAuthority,
+                reconcile ? "space:model:review-ai" : "space:model:generate-ai", cancellationToken,
+                reconcile ? SpaceDesignWriteTransaction.ModelEditPermission : null)
             : null;
 
-    private static Task CommitAsync(
+    private Task CommitAsync(
         IDbContextTransaction? transaction,
         CancellationToken cancellationToken) =>
-        transaction?.CommitAsync(cancellationToken) ?? Task.CompletedTask;
+        transaction == null ? Task.CompletedTask : SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
 
     private async Task RollbackAsync(
         IDbContextTransaction? transaction)

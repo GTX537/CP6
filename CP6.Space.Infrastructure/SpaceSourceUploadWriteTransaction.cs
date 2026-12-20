@@ -51,6 +51,7 @@ internal sealed class SpaceSourceUploadWriteTransaction(
         if (source is not null && source.State != SpaceSourceState.Scanning)
             return (source, true);
 
+        await SpaceFrozenWriteGate.CheckAsync(context, version.Id, cancellationToken);
         var currentFile = uploadedFile;
         if (postgres)
         {

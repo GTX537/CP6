@@ -407,6 +407,7 @@ public sealed class SpaceEditLeaseService(
                 recoveryAction: "use-legacy-api");
         }
         access.EnsureSiteAccess(scope.Model.SiteId, write);
+        if (write && requireDraft) await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         if (requireDraft && scope.Version.Status != SpaceVersionStatus.Draft)
         {
             throw new SpaceProblemException(
