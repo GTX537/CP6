@@ -910,7 +910,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private async Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
-            params IInterceptor[] interceptors)
+            params IInterceptor[] interceptors) =>
+            await CreatePurchaseFixture(financeKind, prepareProfessional, beforeReceipt, false, interceptors);
+
+        private async Task<Purchase> CreatePurchaseFixture(string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            bool inventory, params IInterceptor[] interceptors)
         {
             var h = await fixtures.Seed(interceptors);
             try
@@ -946,6 +951,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     catalog.RegisterScope(menu, menu, [1, 2, 3, 4, 5], 5);
                     catalog.RegisterFields(menu, [new("UnitPrice", "单价")]);
                 }
+                if (inventory)
+                {
+                    catalog.RegisterScope("fin-cost", "财务成本单", [5], 5);
+                    catalog.RegisterFields("fin-cost", []);
+                }
                 catalog.Seal();
                 var (access, po, gr) = Owners(h, h.Db, catalog, professional);
                 var sequence = new WmsSequenceService(h.Db);
@@ -954,7 +964,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 if (beforeReceipt != null) await beforeReceipt(h, gr, inlet);
                 var arrival = await gr.RegisterArrivalAsync(Guid.NewGuid(), new(order.Order, eventRef), default);
                 var registered = await gr.RegisterReceiptAsync(Guid.NewGuid(), new(arrival.ResourceId, order.Revision,
-                    [new("1", order.Line, order.Schedule, order.Portion, new("0", "40"))]), default);
+                    inventory
+                        ? [new("1", order.Line, order.Schedule, order.Portion, new("0", "19")),
+                           new("1", order.Line, order.Schedule, order.Portion, new("19", "79"))]
+                        : [new("1", order.Line, order.Schedule, order.Portion, new("0", "40"))]), default);
                 await gr.IssueGrantAsync(Guid.NewGuid(), registered.ResourceId, new(proof), default);
                 var view = await gr.ReadReceiptAsync(registered.ResourceId, default);
 

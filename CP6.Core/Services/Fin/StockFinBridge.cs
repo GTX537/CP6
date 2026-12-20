@@ -61,9 +61,14 @@ public partial class StockFinBridge : BridgeHookBase, IStockFinBridge
         }
     }
 
+    // 正式来源过账由 Stock 唯一执行账与 FIN-INV 逐叶核对。禁止用另传的 INBOUND 类型重走旧暂估。
+    internal static bool IsSourcePosting(StockTransaction txn) =>
+        txn.RelatedType == "STOCK-POSTING" && Guid.TryParse(txn.RelatedNo, out var id) && id != Guid.Empty;
+
     private static (FinBizEvent? Posting, string? SkipReason) StockPosting(
         StockTransaction txn, string relatedType, decimal qty, decimal? unitPrice)
     {
+        if (IsSourcePosting(txn)) return (null, "来源过账由专业价值账处理，旧凭证桥不确认价值");
         var (eventType, skipReason) = Resolve(txn.TxnType, relatedType, qty);
         if (eventType is null) return (null, skipReason);
         if (unitPrice is not decimal unit) return (null, "单价缺失，无法计价过账");

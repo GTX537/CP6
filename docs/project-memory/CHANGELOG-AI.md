@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-35 库存价值来源、所有权与收货价值](../development/evidence/WP11-35/DELIVERY.md)（DONE），核对时间 `2026-12-20T10:07:02Z`。
 - [WP08-05 材料义务账与MAT-MRP-RESIDUAL只读提供者](../development/evidence/WP08-05/DELIVERY.md)（DONE），核对时间 `2026-12-20T09:04:33.9804910Z`。
 - [WP10-07 库存预留请求、Backing与Allocation](../development/evidence/WP10-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T08:10:34Z`。
 - [WP05-62 报价用途的工程技术适用性裁定与同事务复核](../development/evidence/WP05-62/DELIVERY.md)（DONE），核对时间 `2026-12-19T16:14:27.4572617Z`。
