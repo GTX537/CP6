@@ -34,6 +34,7 @@ public class AssetCategoryController : ControllerBase
     [CurrentWriteAuthority]
     public async Task<IActionResult> Create([FromBody] AssetCategory c)
     {
+        if (await AssetControlGateV1.Registered(_db)) return StatusCode(410, new { code = 410, message = AssetControlGateV1.Required });
         c.Id = Guid.NewGuid();
         _db.AssetCategories.Add(c);
         await _db.SaveChangesAsync();
@@ -45,6 +46,7 @@ public class AssetCategoryController : ControllerBase
     [CurrentWriteAuthority]
     public async Task<IActionResult> Update(Guid id, [FromBody] AssetCategory c)
     {
+        if (await AssetControlGateV1.Registered(_db)) return StatusCode(410, new { code = 410, message = AssetControlGateV1.Required });
         var e = await _db.AssetCategories.FindAsync(id);
         if (e == null) return Fin(FinResult.Fail("FA006"));
         e.Name = c.Name; e.ParentId = c.ParentId; e.Level = c.Level;
@@ -64,6 +66,7 @@ public class AssetCategoryController : ControllerBase
     [CurrentWriteAuthority]
     public async Task<IActionResult> Delete(Guid id)
     {
+        if (await AssetControlGateV1.Registered(_db)) return StatusCode(410, new { code = 410, message = AssetControlGateV1.Required });
         if (await _db.AssetCategories.AnyAsync(x => x.ParentId == id)
             || await _db.AssetCards.AnyAsync(x => x.CategoryId == id))
             return Fin(FinResult.Fail("FA012"));

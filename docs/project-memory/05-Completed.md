@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-07 信用预留、特批与Sales AR最终参与](../development/evidence/WP11-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T11:06:10.8618551Z`。
+- [WP11-52 资产类别和卡片受控激活](../development/evidence/WP11-52/DELIVERY.md)（DONE），核对时间 `2026-12-20T13:47:42Z`。
 
 ### 已关闭目标
 

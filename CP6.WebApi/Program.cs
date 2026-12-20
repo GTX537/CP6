@@ -912,6 +912,18 @@ if (new[] { "BudgetApprovalSubmissionDelivery", "BudgetApprovalDecisionDelivery"
         "BudgetApprovalWithdrawalDelivery" }
     .Any(section => builder.Configuration.GetValue<bool>($"{section}:Enabled")))
     builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.BudgetApprovalWorkerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.AssetControlOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.AssetApprovalEvidenceV1>();
+builder.Services.AddScoped(sp => new CP6.Core.Services.Fin.AssetApprovalFactReceiverV1(sp.GetRequiredService<CP6Context>(),
+    sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
+    sp.GetRequiredService<CP6.WebApi.Services.ApprovalFactReceiverServiceAuthorityV2>(),
+    sp.GetRequiredService<CP6.Core.Services.Oa.ApprovalDecisionSourceV2>(),
+    sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+builder.Services.AddSingleton<CP6.WebApi.BackgroundServices.AssetApprovalTransportsV1>();
+if (new[] { "AssetApprovalSubmissionDelivery", "AssetApprovalDecisionDelivery", "AssetApprovalReceiptDelivery", "AssetApprovalReceiptRecovery",
+        "AssetApprovalWithdrawalDelivery" }
+    .Any(section => builder.Configuration.GetValue<bool>($"{section}:Enabled")))
+    builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.AssetApprovalWorkerV1>();
 builder.Services.AddScoped(sp => new CP6.Core.Services.Wms.ToolApprovalFactReceiverV2(sp.GetRequiredService<CP6Context>(),
     sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
     sp.GetRequiredService<CP6.WebApi.Services.ApprovalFactReceiverServiceAuthorityV2>(), sp.GetRequiredService<CP6.Core.Services.Oa.ApprovalDecisionSourceV2>(),
@@ -2470,6 +2482,7 @@ using (var scope = app.Services.CreateScope())
         CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
         CP6.Persistence.PostgreSql.GlJournalPermissionSeedV1.EnsureDeclared(db);
         CP6.Persistence.PostgreSql.BudgetReportPermissionSeedV1.EnsureDeclared(db);
+        CP6.Persistence.PostgreSql.AssetPermissionSeedV1.EnsureDeclared(db);
     }
 
     // S 类认证加固（T8）：安全审计日志菜单（114，挂"系统管理"100 组）+ admin 授权 + query 操作权限点。
