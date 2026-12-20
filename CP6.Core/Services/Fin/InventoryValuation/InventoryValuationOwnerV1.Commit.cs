@@ -41,7 +41,9 @@ public sealed partial class InventoryValuationOwnerV1
                 INSERT INTO cp6_fin_inv_v1.current_heads AS h(tenant_id,ledger_id,part_id,revision,head_digest,balance_version)
                 VALUES({Tenant},{p.LedgerId},{p.PartId},{revision},{frame.Head},1)
                 ON CONFLICT(tenant_id,ledger_id,part_id) DO UPDATE SET revision=EXCLUDED.revision,head_digest=EXCLUDED.head_digest
-                WHERE h.balance_version=1 AND h.revision={frame.Current?.Revision ?? -1} AND h.revision<EXCLUDED.revision
+                WHERE h.balance_version=1 AND h.revision={frame.Current?.Revision ?? -1}
+                  AND h.head_digest={frame.Current?.Head} AND h.revision<=EXCLUDED.revision
+                  AND h.head_digest<>EXCLUDED.head_digest
                 """, ct) != 1) throw Stale("INV_GATE_PORTION_NOT_CURRENT");
             if (p.Reason != null && p.Reason != "PENDING_MISSING_VALUE")
             {

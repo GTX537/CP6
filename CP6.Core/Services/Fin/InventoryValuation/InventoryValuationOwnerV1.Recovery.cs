@@ -32,7 +32,11 @@ public sealed partial class InventoryValuationOwnerV1
     }
 
     private Task<JsonElement> Read(Guid command, JsonElement? scope, string? operation, JsonElement? replay,
-        bool query, CancellationToken ct) => Transaction(true, async session =>
+        bool query, CancellationToken ct) => Transaction(true, session =>
+            ReadWithin(session, command, scope, operation, replay, query, ct), ct);
+
+    private async Task<JsonElement> ReadWithin(Session session, Guid command, JsonElement? scope, string? operation,
+        JsonElement? replay, bool query, CancellationToken ct)
     {
         var ledgers = session.Books.Select(b => b.Id).ToArray();
         var row = await db.Database.SqlQuery<Stored>($"""
@@ -92,5 +96,51 @@ public sealed partial class InventoryValuationOwnerV1
             throw Corrupt();
         return query ? Element(new { status = "COMMITTED", bindingDigest = row.Binding, receipt }) :
             Element(new { kind = "TERMINAL", result, receipt, invocation = Invocation(true) });
-    }, ct);
+    }
+
+    private sealed record HistoryRow(Guid Command, string Binding, byte[] Body, byte[]? Candidate);
+
+    private async Task<InventoryReceiptHistoryV1?> ReceiptHistory(Session session, InventoryPreparationV1 p,
+        Current current, InventoryScopeV1 scope, Guid actor, CancellationToken ct)
+    {
+        if (session.Actor != actor) throw Hidden();
+        session.Ledger(p.LedgerId);
+        var operation = current.Effect.HasValue ? "INV-C02" : "INV-C01";
+        var row = await db.Database.SqlQuery<HistoryRow>($"""
+            SELECT c.command_id AS "Command",c.binding_digest AS "Binding",c.original AS "Body",
+              l.grni_candidate AS "Candidate"
+            FROM cp6_fin_inv_v1.commands c
+            LEFT JOIN cp6_fin_inv_v1.layers l ON (l.tenant_id,l.ledger_id,l.uow_id)=(c.tenant_id,c.ledger_id,c.uow_id)
+              AND l.effect_id={current.Effect}
+            WHERE c.tenant_id={Tenant} AND c.ledger_id={p.LedgerId} AND c.receipt_id={p.ReceiptId}
+              AND c.part_id={p.PartId} AND c.uow_id={current.Uow} AND c.operation={operation}
+              AND c.actor_id={session.Actor} AND c.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+            """).SingleOrDefaultAsync(ct);
+        // 沿用原键的本人披露限制，其他经办人仍可按当前授予的动作续办。
+        if (row == null) return null;
+        var request = JsonSerializer.Deserialize<JsonElement>(row.Body);
+        var outcome = await ReadWithin(session, row.Command, Element(scope), operation, request, false, ct);
+        var title = request.GetProperty("ownership");
+        if (!JsonElement.DeepEquals(request.GetProperty("portion"), p.Portion) ||
+            !JsonElement.DeepEquals(title, JsonSerializer.Deserialize<JsonElement>(current.Ownership))) throw Corrupt();
+        var titleRef = Ref(Owner, title.GetProperty("snapshotId").GetString()!,
+            current.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture), title);
+        JsonElement? candidate = null;
+        if (current.Effect is { } effect)
+        {
+            var grni = JsonSerializer.Deserialize<JsonElement>(row.Candidate ?? throw Corrupt());
+            var result = outcome.GetProperty("result");
+            var lines = result.GetProperty("lines");
+            if (result.GetProperty("effectId").GetGuid() != effect || result.GetProperty("uowId").GetGuid() != current.Uow ||
+                lines.GetArrayLength() != 1 || lines[0].GetProperty("lineKey").GetGuid() != p.PartId ||
+                grni.GetProperty("kind").GetString() != "GRNI_CANDIDATE" || grni.GetProperty("effectId").GetGuid() != effect ||
+                grni.GetProperty("uowId").GetGuid() != current.Uow ||
+                grni.GetProperty("layerId").GetGuid() != lines[0].GetProperty("layerRef").GetProperty("id").GetGuid() ||
+                !JsonElement.DeepEquals(grni.GetProperty("amount"), lines[0].GetProperty("roundedAmount")) ||
+                !JsonElement.DeepEquals(grni.GetProperty("portionRef"), Element(p.PortionRef)) ||
+                !JsonElement.DeepEquals(grni.GetProperty("sourceRef"), Element(p.SourceFactRef))) throw Corrupt();
+            candidate = grni;
+        }
+        return new(operation, row.Binding, request, titleRef, outcome, candidate);
+    }
 }

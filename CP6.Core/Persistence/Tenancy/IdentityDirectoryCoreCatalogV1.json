@@ -3626,6 +3626,7 @@
     "20261216150000_BudgetApprovalV1",
     "20261219231000_StockReservationsV1",
     "20261220011100_InventoryValuationV1",
-    "20261220024500_ReservationCreateSuccessorsV1"
+    "20261220024500_ReservationCreateSuccessorsV1",
+    "20261220084000_InventoryObservationCutsV1"
   ]
 }

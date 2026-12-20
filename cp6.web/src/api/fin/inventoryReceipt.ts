@@ -6,6 +6,35 @@ const local: AxiosRequestConfig & { handleErrorLocally: true } = { handleErrorLo
 
 export interface InventoryBook { id: string; legalEntityKey: string; ledgerKey: string }
 export interface InventoryQuery { commandId: string; scope: Record<string, string> }
+interface Quantity { value: string; uom: string }
+interface Money { amount: string; currency: string; scale: number }
+interface Portion {
+  portionId: string
+  sourceFactRef: unknown
+  sourceQuantity: Quantity
+  baseQuantity: Quantity
+  conversion: { ratio: { numerator: string; denominator: string } }
+}
+interface Ownership { assetRecognitionState: string; legalOwner: string; inventoryOwner: string; riskOfLoss: string }
+interface ReceiptRequest {
+  binding: InventoryQuery & { route: string; createdAt: string }
+  portion: Portion
+  sourceAmount?: Money
+  ownership: Ownership
+}
+interface ReceiptHistory {
+  operation: 'INV-C01' | 'INV-C02'
+  request: ReceiptRequest
+  ownershipSnapshotRef: unknown
+  bindingDigest: string
+  outcome: {
+    kind: 'PENDING' | 'TERMINAL'
+    work?: { workId: string }
+    receipt?: { receiptId: string; terminalAt: string }
+    result?: { resultId?: string; lines?: { unitValue: Money; rawAmount: string; roundedAmount: Money }[] }
+  }
+  grniCandidate: { amount: Money; layerId: string } | null
+}
 export interface InventoryPreparation {
   ledgerId: string
   receiptId: string
@@ -18,12 +47,10 @@ export interface InventoryPreparation {
   occurredAt: string
   knowledgeAt: string
   operation: 'INV-C01' | 'INV-C02' | null
-  request: {
-    binding: InventoryQuery & { route: string }
-    portion: { portionId: string; sourceFactRef: unknown }
-    sourceAmount?: { amount: string; currency: string }
-    ownership?: { assetRecognitionState: string }
-  } | null
+  request: ReceiptRequest | null
+  ownership: Ownership
+  portion: Portion
+  history?: ReceiptHistory | null
   reason: string | null
   state: string
   bindingDigest: string | null

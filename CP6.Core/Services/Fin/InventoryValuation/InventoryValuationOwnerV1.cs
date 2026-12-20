@@ -115,8 +115,9 @@ public sealed partial class InventoryValuationOwnerV1
     private sealed record Preparation(Guid Ledger, Guid Receipt, Guid Part, DateTimeOffset At, string Cut, string Digest);
     private sealed record Cut(string Snapshot, DateTimeOffset At);
 
-    public Task<InventoryPreparationV1> PrepareAsync(Guid ledger, Guid receipt, Guid part, CancellationToken ct) =>
-        Transaction(false, async s =>
+    public async Task<InventoryPreparationV1> PrepareAsync(Guid ledger, Guid receipt, Guid part, CancellationToken ct)
+    {
+        var (prepared, current, scope, actor) = await Transaction(false, async s =>
         {
             var book = s.Ledger(ledger);
             var source = await HoldSource(s, book, receipt, part, ct);
@@ -124,7 +125,7 @@ public sealed partial class InventoryValuationOwnerV1
             var cut = await db.Database.SqlQueryRaw<Cut>("""
                 SELECT pg_current_snapshot()::text AS "Snapshot",clock_timestamp() AS "At"
                 """).SingleAsync(ct);
-            var frame = await Resolve(s, book, source, cut, command, ct);
+            var frame = await Resolve(s, book, source, cut, command, ct, preparing: true);
             var result = frame.Preparation;
             if (result.Operation != null)
             {
@@ -136,8 +137,13 @@ public sealed partial class InventoryValuationOwnerV1
                     VALUES({Tenant},{ledger},{receipt},{part},{s.Actor},{command},{cut.At},{cut.Snapshot}::pg_snapshot,{result.BindingDigest})
                     """, ct);
             }
-            return result;
+            return (result, frame.Current, source.Scope, s.Actor);
         }, ct);
+        if (current == null) return prepared;
+        // 原件必须参加独立的历史披露事务。用观察或效果的原 UoW 定位，不能按时间取最后一条重放。
+        var history = await Transaction(true, s => ReceiptHistory(s, prepared, current, scope, actor, ct), ct);
+        return prepared with { History = history };
+    }
 
     private static string Action(string operation) => operation switch
     {

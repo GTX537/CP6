@@ -137,6 +137,133 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task WP1135_Expiry_without_value_and_same_revision_crossing_keep_original_observations()
+        {
+            await using var s = await RealReceipts();
+            var cut = DateTimeOffset.UtcNow.AddSeconds(6);
+            await Supply(s, 0, 1, "1.00", expiresAt: cut);
+            await Supply(s, 1, 1, "5.00", recordedAt: cut);
+            var first = await s.Prepare(0);
+            Assert.Null(first.Reason);
+            var registration = await Send(s, first);
+            var staleValue = await s.Prepare(0);
+            Assert.Equal("INV-C02", staleValue.Operation);
+            var waiting = await s.Prepare(1);
+            Assert.Equal("OWNERSHIP_UNPROVEN", waiting.Reason);
+            var work = await Send(s, waiting);
+            Assert.Equal("PENDING", work.GetProperty("kind").GetString());
+            Assert.True(waiting.KnowledgeAt < cut);
+            var delay = cut - DateTimeOffset.UtcNow;
+            if (delay > TimeSpan.Zero) await Task.Delay(delay + TimeSpan.FromMilliseconds(50));
+
+            var expired = await s.Prepare(0);
+            Assert.True(expired.KnowledgeAt >= cut);
+            Assert.Equal("PENDING", expired.State);
+            Assert.Equal("OWNERSHIP_UNPROVEN", expired.Reason);
+            Assert.Null(expired.EffectId);
+            Assert.Null(expired.Request);
+            Assert.Equal("INV-C01", expired.History!.Operation);
+            Assert.Null(expired.History.GrniCandidate);
+            Assert.Equal(registration.GetProperty("receipt").GetRawText(), expired.History.Outcome.GetProperty("receipt").GetRawText());
+            Assert.Equal("RECOGNIZED", expired.History.Request.GetProperty("ownership").GetProperty("assetRecognitionState").GetString());
+            Assert.Equal("PENDING_EVIDENCE", expired.Ownership.GetProperty("assetRecognitionState").GetString());
+            Assert.Equal(409, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Send(s, staleValue))).Status);
+
+            var next = await s.Prepare(1);
+            Assert.Equal("INV-C01", next.Operation);
+            Assert.Null(next.Reason);
+            Assert.Equal(waiting.PortionRef, next.PortionRef);
+            Assert.Equal(waiting.OwnershipSnapshotRef.Version, next.OwnershipSnapshotRef.Version);
+            Assert.NotEqual(waiting.OwnershipSnapshotRef.Id, next.OwnershipSnapshotRef.Id);
+            Assert.True(JsonElement.DeepEquals(work, next.History!.Outcome));
+            var competing = await s.Prepare(1);
+            await Send(s, next);
+            Assert.Equal(409, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Send(s, competing))).Status);
+            var ready = await s.Prepare(1);
+            Assert.Equal("INV-C02", ready.Operation);
+            Assert.Equal(next.OwnershipSnapshotRef, ready.OwnershipSnapshotRef);
+            var value = await Send(s, ready);
+            Assert.Equal("300.00", value.GetProperty("result").GetProperty("lines")[0].GetProperty("roundedAmount").GetProperty("amount").GetString());
+            Assert.True(JsonElement.DeepEquals(work, await s.Owner.OriginalAsync(Query(Request(waiting)), default)));
+            Assert.True(await s.H.Db.Database.SqlQuery<bool>($"""
+                SELECT count(*)=2 AND count(DISTINCT evidence)=1 AND count(DISTINCT observed_at)=2
+                  AND count(DISTINCT head_digest)=2 AND count(DISTINCT uow_id)=2 AS "Value"
+                FROM cp6_fin_inv_v1.observations WHERE tenant_id={s.H.Tenant} AND ledger_id={s.Ledger}
+                  AND part_id={s.Part(1)} AND revision=1
+                """).SingleAsync());
+            Assert.Equal(1, await s.H.Db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_fin_inv_v1.effects WHERE tenant_id={s.H.Tenant}
+                """).SingleAsync());
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1135_Reopen_reads_exact_value_and_GRNI_after_withdrawal_under_current_authority()
+        {
+            await using var s = await RealReceipts();
+            await Supply(s, 1, 1, "5.00");
+            await Send(s, await s.Prepare(1));
+            var prepared = await s.Prepare(1);
+            var posted = await Send(s, prepared);
+            var original = await s.Owner.OriginalAsync(Query(Request(prepared)), default);
+            await using var other = server.Context(new TenantContext { CurrentTenantId = s.H.Tenant });
+            var cold = s.Other(other);
+            Task<InventoryPreparationV1> Reopen() => cold.PrepareAsync(s.Ledger, s.Gr, s.Part(1), default);
+            var before = await Reopen();
+            Assert.Equal("APPLIED", before.State);
+            CheckOriginal(before);
+            await Supply(s, 1, 2, "99.00", revoked: true);
+            var after = await Reopen();
+            Assert.Equal("CORRECTION_PENDING", after.State);
+            Assert.Equal("PENDING_EVIDENCE", after.Ownership.GetProperty("assetRecognitionState").GetString());
+            CheckOriginal(after);
+            await s.H.Db.FiscalPeriods.Where(x => x.TenantId == s.H.Tenant)
+                .ExecuteUpdateAsync(x => x.SetProperty(p => p.Status, CP6.Entity.DomainModels.Fin.PeriodStatus.Closed));
+            CheckOriginal(await Reopen());
+            Assert.Equal("INV_GATE_PERIOD_NOT_OPEN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => s.Prepare(0))).Message);
+            Assert.Equal(1, await s.H.Db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_fin_inv_v1.effects WHERE tenant_id={s.H.Tenant}
+                """).SingleAsync());
+            var hidden = await Denied(() => cold.PrepareAsync(s.Ledger, s.Gr, Guid.NewGuid(), default));
+            Assert.Equal(hidden, await Denied(() => cold.PrepareAsync(Guid.NewGuid(), s.Gr, s.Part(1), default)));
+            s.Purchase.Professional.Disclose = false;
+            Assert.Equal(hidden, await Denied(Reopen));
+            s.Purchase.Professional.Disclose = true;
+            await s.H.Db.Sys_RoleActions.Where(a => a.ActionCode == "inventory-read" && a.TenantId == s.H.Tenant)
+                .ExecuteUpdateAsync(x => x.SetProperty(a => a.ActionCode, "inventory-read-retired"));
+            Assert.Equal(hidden, await Denied(Reopen));
+
+            void CheckOriginal(InventoryPreparationV1 current)
+            {
+                Assert.Null(current.Request);
+                Assert.Null(current.Operation);
+                var history = current.History!;
+                Assert.Equal("INV-C02", history.Operation);
+                Assert.Equal(prepared.BindingDigest, history.BindingDigest);
+                Assert.True(JsonElement.DeepEquals(Request(prepared), history.Request));
+                Assert.True(JsonElement.DeepEquals(original, history.Outcome));
+                Assert.Equal(posted.GetProperty("receipt").GetRawText(), history.Outcome.GetProperty("receipt").GetRawText());
+                var result = history.Outcome.GetProperty("result");
+                Assert.Equal(current.EffectId, result.GetProperty("effectId").GetGuid());
+                Assert.Equal(s.Part(1), result.GetProperty("portionKey").GetGuid());
+                var line = result.GetProperty("lines")[0];
+                Assert.Equal("5.00", line.GetProperty("unitValue").GetProperty("amount").GetString());
+                Assert.Equal("300", line.GetProperty("rawAmount").GetString());
+                Assert.Equal("300.00", line.GetProperty("roundedAmount").GetProperty("amount").GetString());
+                var candidate = history.GrniCandidate!.Value;
+                Assert.Equal("GRNI_CANDIDATE", candidate.GetProperty("kind").GetString());
+                Assert.Equal(current.EffectId, candidate.GetProperty("effectId").GetGuid());
+                Assert.True(JsonElement.DeepEquals(line.GetProperty("roundedAmount"), candidate.GetProperty("amount")));
+                Assert.Equal("RECOGNIZED", history.Request.GetProperty("ownership").GetProperty("assetRecognitionState").GetString());
+                var conversion = history.Request.GetProperty("portion").GetProperty("conversion");
+                Assert.Equal("60.00000000", conversion.GetProperty("sourceQuantity").GetString());
+                Assert.Equal("60", conversion.GetProperty("baseQuantity").GetString());
+                Assert.Equal("EA", conversion.GetProperty("baseUom").GetString());
+                Assert.Equal("1", conversion.GetProperty("ratio").GetProperty("numerator").GetString());
+                Assert.Equal("1", conversion.GetProperty("ratio").GetProperty("denominator").GetString());
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task WP1135_Cut_rejects_late_approval_and_rechecks_current_before_effect()
         {
             await using var s = await RealReceipts();

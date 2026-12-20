@@ -67,7 +67,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         // 仅在隔离 PG 原件库写专业来源，物权和价值判断由正式入口执行。
         private static async Task Supply(Scenario s, int index, int revision, string? unit = Unit, int transferDays = 0,
-            bool revoked = false, int recordedDays = -1, bool conflict = false, bool stale = false)
+            bool revoked = false, int recordedDays = -1, bool conflict = false, bool stale = false,
+            DateTimeOffset? recordedAt = null, DateTimeOffset? expiresAt = null)
         {
             var part = s.Purchase.Receipt.Parts[index];
             var stock = s.Posted.StockResult!;
@@ -85,8 +86,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var at = DateTimeOffset.UnixEpoch;
             var epoch = revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var transfer = new TitleTransferV1(at.AddDays(transferDays), "SIM-GR-LEGAL", "SIM-GR-LEGAL", "BUYER", revoked);
-            var input = new InventoryEvidenceV1(binding, revision, stale ? revision + 1 : revision, now.AddDays(recordedDays),
-                at.AddDays(-2), now.AddDays(1), "QUALIFIED", [transfer, .. conflict ? new[] { transfer with { LegalOwner = "SELLER" } } : []],
+            var input = new InventoryEvidenceV1(binding, revision, stale ? revision + 1 : revision, recordedAt ?? now.AddDays(recordedDays),
+                at.AddDays(-2), expiresAt ?? now.AddDays(1), "QUALIFIED", [transfer, .. conflict ? new[] { transfer with { LegalOwner = "SELLER" } } : []],
                 new("SIM-RECEIPT", epoch, "CNY", 2, "HALF_EVEN", "APPROVED", "FIFO", "EXPLICIT_LINE"),
                 unit == null ? null : new($"SIM-PRICE/{part.Id:D}", epoch, "APPROVED", unit, part.Unit.Id, "CNY"));
             var bytes = InventoryWireV1.Bytes(input);
@@ -189,8 +190,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     // 本地浏览器只回放本次隔离库真实提交及原键读取的响应。文件不得覆盖或进入应用发布目录。
                     Assert.True(Path.IsPathFullyQualified(directory) && Directory.Exists(directory));
                     await using var file = new FileStream(Path.Combine(directory, "receipt-replay.json"), FileMode.CreateNew);
+                    var applied = await controller.Prepare(s.Gr, s.Part(index), s.Ledger, default);
                     await JsonSerializer.SerializeAsync(file, new { books = await controller.Ledgers(default),
-                        prepared, committed, original }, InventoryWireV1.WireOptions);
+                        prepared, committed, original, applied }, InventoryWireV1.WireOptions);
                 }
             }
             Assert.Equal(2, results.Distinct().Count());

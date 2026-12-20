@@ -42,6 +42,22 @@ public sealed class InventoryValuationMigrationPostgreSqlTests(TenantManagementP
         Assert.True(before.Length >= 2);
         await db.GetService<IMigrator>().MigrateAsync(target);
         Assert.Equal(before, await Originals());
+        // 在旧主键下落一份待证观察和指向它的头，再前滚验证原件及其关联不变。
+        await Execute("""
+            WITH src AS (
+              INSERT INTO cp6_fin_inv_v1.sources VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),
+                gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),repeat('a',64),repeat('b',64),
+                'source','portion','lineage','60') RETURNING tenant_id,ledger_id,part_id
+            ), obs AS (
+              INSERT INTO cp6_fin_inv_v1.observations
+                SELECT *,1,pg_current_snapshot(),clock_timestamp(),repeat('c',64),'pending','proof','OWNERSHIP_UNPROVEN',gen_random_uuid()
+                FROM src RETURNING tenant_id,ledger_id,part_id,revision,head_digest
+            ) INSERT INTO cp6_fin_inv_v1.current_heads SELECT *,1 FROM obs;
+            """);
+        var observation = await Observation();
+        await db.GetService<IMigrator>().MigrateAsync("20261220084000_InventoryObservationCutsV1");
+        Assert.Equal(observation, await Observation());
+        Assert.Equal(before, await Originals());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""
             WITH acl AS (
               SELECT a.grantee FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
@@ -73,6 +89,11 @@ public sealed class InventoryValuationMigrationPostgreSqlTests(TenantManagementP
         }
         finally { await Execute("RESET ROLE"); }
 
+        Task<string> Observation() => db.Database.SqlQueryRaw<string>("""
+            SELECT encode(sha256(convert_to(to_jsonb(o)::text,'UTF8')),'hex') AS "Value"
+            FROM cp6_fin_inv_v1.observations o JOIN cp6_fin_inv_v1.current_heads h
+              USING(tenant_id,ledger_id,part_id,revision,head_digest)
+            """).SingleAsync();
         Task<string[]> Originals() => db.Database.SqlQueryRaw<string>("""
             SELECT encode(sha256(convert_to(to_jsonb(o)::text,'UTF8')),'hex') AS "Value"
             FROM cp6_main_owner_v1.operations o ORDER BY o.operation_id

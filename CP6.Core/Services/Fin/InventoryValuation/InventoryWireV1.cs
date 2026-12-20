@@ -14,7 +14,11 @@ namespace CP6.Core.Services.Fin.InventoryValuation;
 public sealed record InventoryPreparationV1(Guid LedgerId, Guid ReceiptId, Guid PartId, Guid MovementId,
     Guid StockRoot, string Item, string Quantity, string Uom, DateTimeOffset OccurredAt, DateTimeOffset KnowledgeAt,
     string State, string? Reason, string? Operation, JsonElement? Request, string? BindingDigest, Guid? EffectId,
-    FulfilmentRefV1 SourceFactRef, FulfilmentRefV1 OwnershipSnapshotRef, FulfilmentRefV1 PortionRef);
+    FulfilmentRefV1 SourceFactRef, FulfilmentRefV1 OwnershipSnapshotRef, FulfilmentRefV1 PortionRef,
+    JsonElement Portion, JsonElement Ownership, InventoryReceiptHistoryV1? History = null);
+
+public sealed record InventoryReceiptHistoryV1(string Operation, string BindingDigest, JsonElement Request,
+    FulfilmentRefV1 OwnershipSnapshotRef, JsonElement Outcome, JsonElement? GrniCandidate);
 
 internal sealed record ReceiptEvidenceTargetV1(Guid Tenant, Guid Environment, Guid Ledger, Guid Receipt, Guid Part,
     Guid PoRevision, Guid PoLine, Guid Schedule, Guid Portion, Guid StockOperation, Guid StockRoot,

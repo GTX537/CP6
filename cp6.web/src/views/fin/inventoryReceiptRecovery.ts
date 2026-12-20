@@ -64,6 +64,73 @@ export function matchOriginal(prep: unknown, response: unknown) {
     sameDigest(text(field(prep.request, 'basis'), 'basisDigest'), text(result, 'basisDigest'))
 }
 
+export function matchWaiting(prep: unknown, reply: unknown) {
+  const work = field(reply, 'work'), epoch = field(work, 'writerEpoch')
+  return text(reply, 'kind') === 'PENDING' && validIntent(prep) && prep.operation === 'INV-C01' &&
+    uuid(text(work, 'originalCommandId')) === uuid(prep.request!.binding.commandId) &&
+    text(work, 'kind') === prep.operation && !!uuid(text(work, 'workId')) && !!text(work, 'checkpoint') &&
+    typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch > 0 && text(work, 'state') === 'WAITING_DEPENDENCY'
+}
+
+function sameFields(a: unknown, b: unknown, names: string[]) {
+  return names.every(name => !!text(a, name) && text(a, name) === text(b, name))
+}
+function sameMoney(a: unknown, b: unknown) {
+  const scale = field(a, 'scale')
+  return typeof scale === 'number' && Number.isSafeInteger(scale) && scale >= 0 && scale <= 8 &&
+    scale === field(b, 'scale') && sameFields(a, b, ['amount', 'currency'])
+}
+export function matchHistory(p: InventoryPreparation) {
+  const h = p.history
+  if (!h) return true
+  const original = { ...p, operation: h.operation, request: h.request, bindingDigest: h.bindingDigest,
+    ownershipSnapshotRef: h.ownershipSnapshotRef }
+  if (!validIntent(original) || !sameId(text(p.portion, 'portionId'), p.partId)) return false
+  const portion = h.request.portion
+  if (!Number.isFinite(Date.parse(text(h.request.binding, 'createdAt'))) ||
+      !sameRef(p.portion.sourceFactRef, portion.sourceFactRef, 'WMS-STOCK-01') ||
+      !sameFields(p.portion.sourceQuantity, portion.sourceQuantity, ['value', 'uom']) ||
+      !sameFields(p.portion.baseQuantity, portion.baseQuantity, ['value', 'uom']) ||
+      !sameFields(p.portion.conversion?.ratio, portion.conversion?.ratio, ['numerator', 'denominator']) ||
+      !text(h.request.ownership, 'assetRecognitionState')) return false
+  if (h.operation === 'INV-C01') {
+    return !p.effectId && !h.grniCandidate && (matchWaiting(original, h.outcome) || matchOriginal(original, h.outcome))
+  }
+  if (!uuid(p.effectId) || p.operation || p.request || !matchOriginal(original, h.outcome)) return false
+  const { result, receipt } = h.outcome
+  const candidate = h.grniCandidate
+  const lines = result?.lines
+  if (!Array.isArray(lines) || lines.length !== 1 || !candidate) return false
+  const line = lines[0], layer = field(line, 'layerRef')
+  if (!line || text(h.request.ownership, 'assetRecognitionState') !== 'RECOGNIZED' ||
+      !text(h.request.ownership, 'legalOwner') || text(h.request.ownership, 'riskOfLoss') !== 'BUYER') return false
+  return sameId(p.effectId, text(result, 'effectId')) && sameId(p.effectId, text(candidate, 'effectId')) &&
+    sameId(p.partId, text(line, 'lineKey')) && sameFields(field(line, 'quantity'), portion.baseQuantity, ['value', 'uom']) &&
+    sameId(text(receipt, 'uowId'), text(result, 'uowId')) && sameId(text(result, 'uowId'), text(candidate, 'uowId')) &&
+    text(candidate, 'kind') === 'GRNI_CANDIDATE' && text(layer, 'owner') === owner && text(layer, 'version') === '1' &&
+    /^[a-f0-9]{64}$/.test(text(layer, 'digest')) && !!uuid(text(layer, 'id')) && sameId(text(layer, 'id'), text(candidate, 'layerId')) &&
+    sameRef(p.sourceFactRef, field(candidate, 'sourceRef'), owner) && sameRef(p.portionRef, field(candidate, 'portionRef'), owner) &&
+    !!text(line, 'rawAmount') && text(line, 'rawAmount') === text(h.request.sourceAmount, 'amount') &&
+    !!text(line.unitValue, 'amount') && sameFields(line.unitValue, line.roundedAmount, ['currency']) &&
+    sameFields(h.request.sourceAmount, line.roundedAmount, ['currency']) && sameMoney(line.roundedAmount, candidate.amount)
+}
+
+// 终态只记定位信息。重进必须从当前授权的服务重新取得历史原件。
+const locatorSlot = 'cp6_inventory_effect_locator_v1'
+export function locateEffect(prep: InventoryPreparation, effectId: string) {
+  const { ledgerId, receiptId, partId } = prep
+  sessionStorage.setItem(locatorSlot, JSON.stringify({ stamp: identityStamp(), ledgerId, receiptId, partId, effectId }))
+}
+export function forgetLocator() { sessionStorage.removeItem(locatorSlot) }
+export function readLocator() {
+  const raw = sessionStorage.getItem(locatorSlot)
+  if (!raw) return
+  const value: unknown = JSON.parse(raw)
+  if (field(value, 'stamp') !== identityStamp()) { forgetLocator(); return }
+  const [ledgerId, receiptId, partId, effectId] = ['ledgerId', 'receiptId', 'partId', 'effectId'].map(k => uuid(text(value, k)))
+  if (ledgerId && receiptId && partId && effectId) return { ledgerId, receiptId, partId, effectId }
+}
+
 export function readRecovery(): Recovery | null {
   const raw = sessionStorage.getItem(slot)
   if (!raw) return null
@@ -74,7 +141,7 @@ export function readRecovery(): Recovery | null {
   return value
 }
 export function remember(prepared: InventoryPreparation, retry: boolean, waiting = false) {
-  const value = { prepared, retry, waiting, stamp: identityStamp() }
+  const value = { prepared: { ...prepared, history: undefined }, retry, waiting, stamp: identityStamp() }
   sessionStorage.setItem(slot, JSON.stringify(value))
   return value
 }
