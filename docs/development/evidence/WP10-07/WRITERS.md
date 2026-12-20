@@ -21,3 +21,9 @@
 ## C1 变更
 
 新增消费者为 ReservationOwnerV1.cs 内的 Commit。它只从已登记动作和冻结准备进入 StockMovementService.SourceControl.cs。StockReservationPoolV1.cs 复核逻辑数量域、真实行、根与版本。Stock 仍是数量唯一写者。ReservationStoreV1.cs 追加原件、需求映射和消息，不维护另一份库存余额。库存新用要求专业来源出具当前独占范围依据。原路由控制器通过独立文件挂载绝对路径，不复用旧仓库回退。生产没有本卡模拟提供者。
+
+## 启动操作目录和授权写者
+
+- Program.cs 第 1988、2006–2007 行依次运行 WmsMenuSeed、WmsPermissionSeed 和 WmsStandardRoleSeed。WmsMenuSeed.cs 第 44 行固定菜单 403 为 `wms-stock`。WmsPermissionSeed.cs 的 OwnerActions 逐租户只补缺少的 Sys_MenuAction。原有 Actions 及其默认角色登记分支不变。WmsStandardRoleSeed.cs 第 17、64–90 行的标准角色仅绑定移动菜单 461。
+- IamRolePolicyAdministrationV1.cs 第 98–112 行读取当前租户的菜单和操作选项，第 114–129 行另行验证并保存角色选择。IamMenuActionAdministrationV1.cs 第 18–55 行可由有权人员按当前目录版本维护定义，不会为新租户自动填入缺失的库存操作。原有名称、排序和明确授权不被启动种子替换。
+- PostgreSqlPermissionReader.cs 第 37–44、57–63 行按当前主角色及附加角色取操作并集。OperationsOwnerV1.cs 第 156–165 行还要求启用菜单上的对应操作定义。若本次新增操作已有孤立角色记录，自动补定义可能改变其实际效力。WmsPermissionSeed.cs 第 153–163 行保留此类未定义状态，交由既有 IAM 流程显式核对。未创建任何新的库存写入入口、授权旁路或外部提供者。

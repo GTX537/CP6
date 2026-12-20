@@ -51,3 +51,23 @@ C1 提交 `d3388a081db8c26e1c0db0b7da47a4d3a8774169` 时，共享目录仍由主
 与已核主线 `75902bec68e7b64a26810636254cf6323cadf2e4` 相比，目录仅新增迁移 `20261219231000_StockReservationsV1` 及 `cp6_reservation_v1` 的 8 个触发器。`commands`、`demand_map`、`entries`、`outbox` 各增加 `authority_gate` 和 `immutable`。迁移由 356 条增至 357 条，触发器由 2484 个增至 2492 个，770 个函数均未变化。去掉新增条目及对应分隔逗号后可逐字节还原主线目录。此次未改迁移 SQL、授权、身份依赖或业务代码。
 
 复用 C1 的 `pg2/results/p002.trx`。PostgreSQL 18.6 上的 `Reviewed_catalog_matches_packaged_migrations` 与 `Identity_dependencies_match_the_reviewed_definitions` 均通过，0 失败、0 跳过。已核对生成原件、C1 的 `Review.targets`、项目资源逻辑名、保留程序集中的目录与身份依赖字节、迁移及门禁源码和 TRX 摘要。此次只将相同资源从仓外接入仓内，未重跑构建或测试。实际合并树由独立复核席验证。
+
+## WMS 操作目录接合
+
+MENU 接续基于 `866ab6a574c58bc8dc3474dff45cd48474501e5c`。原业务用例在 ReservationOwnerPostgreSqlTests.cs 第 122–126 行显式配置操作，不能证明新租户的默认目录完整。核实菜单 403 已登记读取库存，但缺七项预留操作及真实 Stock 新效果所需的写入操作。本次仅补 OwnerActions 可选定义。管理员及标准角色的默认授权集合未增加这些操作，实际授权仍须走既有 IAM 流程。
+
+|wms-stock 操作|中文操作名|使用位置与本次结果|
+|---|---|---|
+|rsv-read|读取库存预留|ReservationOwnerV1.cs 第 33–36 行和 OutboundRoutingView.vue 第 6 行，登记为可选操作|
+|rsv-operation-read|查询预留操作原结果|ReservationOwnerV1.cs 第 35–36、106、280 行，登记为可选操作|
+|rsv-register|登记库存预留请求|ReservationViewsV1.cs 第 81–84 行及 ReservationOwnerV1.cs 第 169 行，登记为可选操作|
+|rsv-plan|制定库存预留方案|ReservationOwnerV1.cs 第 196、218 行，登记为可选操作|
+|rsv-prepare|冻结库存预留方案|ReservationOwnerV1.cs 第 258 行，登记为可选操作|
+|rsv-commit|提交库存预留与背书|ReservationOwnerV1.cs 第 288 行，登记为可选操作|
+|rsv-allocate|分配已背书库存|ReservationOwnerV1.cs 第 196、219、259、288 行，登记为可选操作|
+|query|读取库存|WmsPermissionSeed.cs 第 127 行已有定义，沿用且不重复登记|
+|edit|执行库存写入|StockMovementService.SourceControl.cs 第 59 行在新增效果前要求此动作，补入库存共享操作目录|
+
+既有操作的名称、排序和授权均保留。对于只有角色记录、没有操作定义的历史异常，自动补定义会使原未通过的 Stock 权限检查生效，因此这八个新增项遇到该情形时保持原状。原有配置入口和判定依据见 [写者台账](WRITERS.md)。未改预留业务、前端、共享迁移目录或提供者接线。
+
+本次在十项目 Release 构建后定向执行 3 项，3 通过、0 失败、0 跳过。新增 `WP1007_stock_actions_are_selectable_per_tenant_without_implicit_grants_or_restart_changes` 在隔离 PostgreSQL 18 中用实际启动种子处理三个租户，按原 IAM 测试会话读取授权编辑器。新租户的九个必要选项各一条，两个附加角色聚合后未获得这些权限。重复启动不重建定义、不改变已有名称、排序、授权或缺定义的异常记录。既有 WMS 权限登记检查和查询幂等用例同时通过。输入和结果见 `D:/CP6-test-artifacts/WP10-07/menu-20261220T001421Z/` 下的 seed-before.json、seed-after.json、build-verified.json 和 pg2/summary.json。C1 业务与目录结果按原边界复用，生产授权和专业提供者采用仍分开核实。
