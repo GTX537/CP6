@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-62 报价用途的工程技术适用性裁定与同事务复核](../development/evidence/WP05-62/DELIVERY.md)（DONE），核对时间 `2026-12-19T16:14:27.4572617Z`。
+- [WP10-07 库存预留请求、Backing与Allocation](../development/evidence/WP10-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T08:10:34Z`。
 
 ### 已关闭目标
 
