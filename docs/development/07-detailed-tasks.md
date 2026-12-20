@@ -2,13 +2,13 @@
 
 台账日期：2026-12-20。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 403 项，已交付 197 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 403 项，已交付 198 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)
 
 原 375 卡及其全部出口保留；已登记 15 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 172/375；完整 DONE 169/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 13/13，沿用原卡池内划拨。
+原号 DONE 173/375；完整 DONE 170/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 13/13，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -383,7 +383,7 @@
 | [WP11-32 应收退货贷项与库存价值独立协调](../../docs/development/task-plans/WP11.md#wp11-32) | Main | 待安排 | WP02-10, WP02-13, WP04-27, WP09-12, WP10-22, WP11-27, WP11-31, WP11-44 | CODE / L | 未领取 |
 | [WP11-33 应收退款授权、资金事实与撤销恢复](../../docs/development/task-plans/WP11.md#wp11-33) | Main | 待安排 | WP02-10, WP02-13, WP11-29, WP11-32, WP11-64, WP12-19 | CODE / L | 未领取 |
 | [WP11-34 应收历史账龄、清算与GL全量对账](../../docs/development/task-plans/WP11.md#wp11-34) | Main | 待安排 | WP02-10, WP02-13, WP11-17, WP11-27, WP11-30, WP11-32 | CODE / M | 未领取 |
-| [WP11-35 库存价值来源、所有权与收货价值](../../docs/development/task-plans/WP11.md#wp11-35) | Main | 待安排 | S01-04, S01-10, WP02-10, WP02-13, WP07-06, WP10-03, WP10-14, WP11-04, WP11-08 | CODE / L | 未领取 |
+| [WP11-35 库存价值来源、所有权与收货价值](../../docs/development/task-plans/WP11.md#wp11-35) | Main | 已交付 | S01-04, S01-10, WP02-10, WP02-13, WP07-06, WP10-03, WP10-14, WP11-04, WP11-08 | CODE / L | CP6-EXEC |
 | [WP11-36 FIFO移动平均标准和个别计价](../../docs/development/task-plans/WP11.md#wp11-36) | Main | 待安排 | WP02-10, WP02-13, WP11-35 | CODE / L | 未领取 |
 | [WP11-37 库存GRNI与AP清算价值采用](../../docs/development/task-plans/WP11.md#wp11-37) | Main | 待安排 | WP02-10, WP02-13, WP07-14, WP11-19, WP11-36 | CODE / M | 未领取 |
 | [WP11-38 出库层消耗与唯一COGS来源](../../docs/development/task-plans/WP11.md#wp11-38) | Main | 待安排 | WP02-10, WP02-13, WP10-19, WP10-52, WP11-16, WP11-36 | CODE / L | 未领取 |
