@@ -26,6 +26,103 @@ beforeEach(() => { vi.stubGlobal('crypto',webcrypto); sessionStorage.clear(); vi
 afterEach(() => { view.unmount(); sessionStorage.clear(); vi.unstubAllGlobals() })
 
 describe('预留工作区', () => {
+  it.each([['RESTRICTED','ROUTE_POLICY_EXPIRED'],['UNKNOWN','ROUTE_POLICY_UNAVAILABLE']])(
+    '路由不可用时保留待分配量但禁用新分配 %s',async (validity,code)=>{
+      const reservationId=crypto.randomUUID()
+      const controls=view.findAll('details input')
+      await controls[0]!.setValue(source.producer)
+      await controls[1]!.setValue(source.reservationRequestId)
+      api.send.mockResolvedValueOnce({...original,reservationId})
+      api.get.mockResolvedValueOnce({reservationId,requestId,claimId:crypto.randomUUID(),claimRevision:'1',
+        current:{evaluatedAction:'ALLOCATE',validity,reasonCodes:[code]},bindings:[],
+        amounts:{reservedUnallocated:'30.00000000',openBacked:'30.00000000'}})
+      await view.get('details button').trigger('click')
+      await flushPromises()
+      await view.get('[data-field="reason"]').setValue('复验')
+      await view.get('input[inputmode="decimal"]').setValue('30')
+      expect(view.text()).toContain(code)
+      expect(view.text()).toContain('待分配30')
+      expect(view.get('[data-op="allocate"]').attributes('disabled')).toBeDefined()
+      expect(api.send).toHaveBeenCalledTimes(1)
+    })
+
+  const actionId='bb000000-0000-4000-8000-000000000001'
+  const identity={locator:{producer:'WMS-RSV',executionKey:'rsv-action/'+actionId},writeKind:'CLAIM_CREATE',
+    businessSchema:'STK-ACTION-EFFECT-1',businessDigest:'b'.repeat(64)}
+  const rejected={actionId,requestId,identity,status:'REJECTED_FINAL',resultCode:'POOL_STALE',
+    commitKnowledge:'NO_NEW_EFFECT',stockOperationId:null,stockResult:null,
+    rsvReceipt:{owner:'WMS-RSV',id:'bb000000-0000-4000-8000-000000000002',version:'1'},simulation:false}
+  async function ready() {
+    await loadSource()
+    api.send.mockResolvedValueOnce(original)
+    await view.get('[data-op="register"]').trigger('click')
+    await vi.waitFor(()=>expect(view.text()).toContain(requestId))
+    await view.get('[data-field="reason"]').setValue('建立库存承诺')
+    const draft={actionId,requestId,revision:'1',kind:'CREATE_CLAIM',state:'DRAFT',draftInput:{reason:'建立库存承诺'}}
+    const planRef={id:crypto.randomUUID(),version:'1',digest:'b'.repeat(64)}
+    const intentRef={...planRef,id:crypto.randomUUID()}
+    api.send.mockResolvedValueOnce(draft)
+    await view.get('[data-op="create"]').trigger('click')
+    await vi.waitFor(()=>expect(view.find('[data-op="plan"]').exists()).toBe(true))
+    api.send.mockResolvedValueOnce({...draft,planRef,candidates:[],selectedSpans:[],canPrepare:true})
+    await view.get('[data-op="plan"]').trigger('click')
+    await vi.waitFor(()=>expect(view.find('[data-op="prepare"]').exists()).toBe(true))
+    api.send.mockResolvedValueOnce({...draft,identity,selectedPlanRef:planRef,simulation:false,
+      stockPreparation:{identity,intentRef,input:{backing:[{}],grantedQuantity:'30'}},
+      nextCommand:{method:'POST',path:'/api/wms/reservations/v1/actions/'+actionId+'/commit',
+        body:{intentRef,reason:'建立库存承诺'}}})
+    await view.get('[data-op="prepare"]').trigger('click')
+    await vi.waitFor(()=>expect(view.find('[data-op="commit"]').exists()).toBe(true))
+  }
+
+  it('暂时冲突不能建立后继，已确认终态才允许手工创建并核对前驱',async ()=>{
+    await ready()
+    const data={identity,code:'POOL_STALE',commitKnowledge:'NO_NEW_EFFECT'}
+    api.send.mockRejectedValueOnce({response:{status:409,data}})
+    await view.get('[data-op="commit"]').trigger('click')
+    await vi.waitFor(()=>expect(view.text()).toContain('POOL_STALE'))
+    expect(view.find('[data-op="successor"]').exists()).toBe(false)
+    const first=api.send.mock.calls.at(-1)
+    api.send.mockRejectedValueOnce({response:{status:409,data:{...data,recovery:{action:'CREATE_SUCCESSOR'}}}})
+    await view.get('[data-op="commit"]').trigger('click')
+    await vi.waitFor(()=>expect(view.find('[data-op="successor"]').exists()).toBe(true))
+    expect(api.send.mock.calls.at(-1)).toEqual(first)
+    expect(view.find('[data-op="commit"]').exists()).toBe(false)
+    expect(api.send).toHaveBeenCalledTimes(7)
+    const next=crypto.randomUUID()
+    api.send.mockResolvedValueOnce({requestId,kind:'CREATE_CLAIM',actionId:next,successorOf:actionId,state:'DRAFT',revision:'1'})
+    await view.get('[data-field="changeReason"]').setValue('依当前余量重新选择')
+    await view.get('[data-op="successor"]').trigger('click')
+    await vi.waitFor(()=>expect(view.text()).toContain(next))
+    expect(api.send.mock.calls.at(-1)?.[0]).toBe('action-drafts')
+    expect(api.send.mock.calls.at(-1)?.[1]).toMatchObject({requestId,reason:'依当前余量重新选择'})
+    expect(view.find('[data-op="plan"]').exists()).toBe(true)
+    expect(api.send).toHaveBeenCalledTimes(8)
+  })
+
+  it('提交中刷新只查原键，未观察和错执行身份均不能开放后继',async ()=>{
+    await ready()
+    api.send.mockReturnValueOnce(new Promise(()=>{}))
+    await view.get('[data-op="commit"]').trigger('click')
+    await vi.waitFor(()=>expect(api.send).toHaveBeenCalledTimes(6))
+    const originalKey=api.send.mock.calls.at(-1)?.[2]
+    view.unmount();render()
+    for(const data of [{lookupStatus:'NOT_OBSERVED',canInferNoEffect:false},
+      {lookupStatus:'FOUND',result:{...rejected,actionId:crypto.randomUUID()}},
+      {lookupStatus:'FOUND',result:{...rejected,identity:{...identity,businessDigest:'f'.repeat(64)}}}]){
+      api.send.mockResolvedValueOnce(data)
+      await view.get('[data-op="recover"]').trigger('click')
+      await flushPromises()
+      expect(view.find('[data-op="successor"]').exists()).toBe(false)
+      expect(api.send.mock.calls.at(-1)).toEqual(['operations/lookup',{identity,commandKey:originalKey}])
+    }
+    api.send.mockResolvedValueOnce({lookupStatus:'FOUND',result:rejected})
+    await view.get('[data-op="recover"]').trigger('click')
+    await flushPromises()
+    expect(view.find('[data-op="successor"]').exists()).toBe(true)
+    expect(api.send.mock.calls.filter(c=>c[0].endsWith('/commit'))).toHaveLength(1)
+  })
+
   it('登记在途重挂载后只查原键，身份切换丢弃恢复记录', async () => {
     await loadSource()
     let complete!: (r: unknown) => void

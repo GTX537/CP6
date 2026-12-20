@@ -13,7 +13,7 @@ namespace CP6.Core.Services.Wms.Reservations;
 internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access)
 {
     internal sealed record Entry(Guid Id,Guid RequestId,Guid? ActionId,string Step,string? Kind,
-        Guid? ReservationId,long? Revision,byte[] Body,string? Producer,string? SourceId)
+        Guid? ReservationId,long? Revision,byte[] Body,string? Producer,string? SourceId,Guid? SuccessorOf)
     {
         internal T Value<T>()=>JsonSerializer.Deserialize<T>(Body,RmaFormalStoreV1.Json)??throw Error("SOURCE_MAPPING_INCONSISTENT",409);
     }
@@ -23,13 +23,17 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
     private Guid Tenant=>db.CurrentTenantId;
     internal IQueryable<Entry> Entries=>db.Database.SqlQuery<Entry>($"""
         SELECT id AS "Id",request_id AS "RequestId",action_id AS "ActionId",step AS "Step",kind AS "Kind",
-          reservation_id AS "ReservationId",revision AS "Revision",body AS "Body",producer AS "Producer",source_id AS "SourceId"
+          reservation_id AS "ReservationId",revision AS "Revision",body AS "Body",producer AS "Producer",source_id AS "SourceId",
+          successor_of AS "SuccessorOf"
         FROM cp6_reservation_v1.entries WHERE tenant_id={Tenant} AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
         """);
     internal Task<Entry?> Action(Guid action,string step,CancellationToken ct)=>
         Entries.SingleOrDefaultAsync(x=>x.ActionId==action && x.Step==step,ct);
     internal async Task<Entry> Get(Guid id,string step,CancellationToken ct)=>
-        await Entries.SingleOrDefaultAsync(e=>e.Id==id && e.Step==step,ct)??throw Hidden();
+        await Entries.SingleOrDefaultAsync(e=>e.Id==id && (e.Step==step || step=="draft" && e.Step=="successor"),ct)??throw Hidden();
+    internal Task<Entry?> CurrentCreation(Guid request,CancellationToken ct)=>
+        Entries.SingleOrDefaultAsync(e=>e.RequestId==request && e.Kind==Create &&
+            (e.Step=="draft" || e.Step=="successor") && !Entries.Any(next=>next.SuccessorOf==e.Id),ct);
     internal async Task<RsvRequest> Request(Guid request,CancellationToken ct)=>(await Get(request,"register",ct)).Value<RsvRequest>();
     internal async Task<RsvEffect?> Latest(Guid request,CancellationToken ct)=>
         (await Entries.Where(e=>e.RequestId==request && e.Step=="commit").OrderByDescending(e=>e.Revision).FirstOrDefaultAsync(ct))?.Value<RsvEffect>();
@@ -90,6 +94,8 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
     {
         var s=request.Source;
         var registration=step=="register";
+        var predecessor=step=="draft"?action?.SuccessorOf:null;
+        if(predecessor!=null)step="successor";
         var outcome=effect!=null && action!.Kind==Create;
         decimal? left=registration||outcome?Qty(s.DemandShare.Range.From):null;
         decimal? right=registration?Qty(s.DemandShare.Range.To):outcome?effect!.Map.Max(x=>Qty(x.Demand.To)):null;
@@ -97,11 +103,11 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_reservation_v1.entries
              (tenant_id,id,request_id,action_id,environment_id,actor_id,mode,step,kind,producer,source_id,demand,grant_id,
-              demand_from,demand_to,reservation_id,claim_id,stock_id,revision,body)
+              demand_from,demand_to,reservation_id,claim_id,stock_id,revision,body,successor_of)
             VALUES({Tenant},{id},{request.Id},{action?.Id},{request.Environment},{access.ActorId},{request.Mode},{step},
               {action?.Kind},{(registration?s.Producer:null)},{(registration?s.ReservationRequestId:null)},{Demand(s)},{Grant(s)},
               {left},{right},{effect?.ReservationId??action?.ReservationId},{action?.ClaimId},
-              {effect?.Stock.Operation},{effect?.Stock.Revision},{bytes})
+              {effect?.Stock.Operation},{effect?.Stock.Revision},{bytes},{predecessor})
             """,ct);
         if(effect==null)return;
         for(var i=0;i<effect.Map.Length;i++)

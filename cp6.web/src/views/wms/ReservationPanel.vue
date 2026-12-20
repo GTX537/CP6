@@ -14,6 +14,13 @@ const { t } = useI18n({useScope:'local',messages:{'zh-CN':{
   REQUEST_CONTENT_CONFLICT:'同一来源编号的正文已改变，请核对原件。',
   STOCK_POOL_VERSION_CONFLICT:'库存行版本已变化，请核对原方案。',
   POOL_STALE:'库存或准入依据已变化，本次未提交。',
+  CREATE_REJECTED_FINAL:'原库存方案已终止，没有占用库存。可为原请求另建后继草案。',
+  ROUTE_POLICY_EXPIRED:'当前路由已过期，不能新分配。已背书数量保留。',
+  ROUTE_POLICY_UNAVAILABLE:'缺少有效路由依据，暂不能分配。',
+  ROUTE_POLICY_INACTIVE:'当前路由已停用，不能新分配。',
+  ROUTE_POLICY_NOT_STARTED:'当前路由尚未生效，不能新分配。',
+  ROUTE_INPUT_UNKNOWN:'路由条件缺少依据，暂不能分配。',
+  NO_ROUTE:'没有符合条件的分配路线。',
   TECHNICAL_RETRY:'事务已回滚，可按原键重试。',
   RESULT_UNKNOWN:'尚未确认结果，请查询原操作。',
   RESULT_MISMATCH:'回执不匹配，已保留原操作。',
@@ -26,7 +33,10 @@ const { t } = useI18n({useScope:'local',messages:{'zh-CN':{
 const note = computed(() => d.error || d.plan?.blockingReasons?.[0] || '')
 const labels: Record<string,string> = {CREATE_CLAIM:'建立承诺', BACK_CLAIM:'实存背书', ALLOCATE_CLAIM:'分配已有占用'}
 const unavailable = computed(() => d.busy || !!d.pending)
-const available = computed(() => d.reservation?.current?.validity === 'VALID')
+const available = computed(() => d.reservation?.current?.evaluatedAction === 'ALLOCATE' &&
+  d.reservation.current.validity === 'VALID' && d.reservation.current.reasonCodes?.length === 0)
+const allocationBlocked = computed(() => (d.action?.kind === 'ALLOCATE_CLAIM' ||
+  d.prepared?.kind === 'ALLOCATE_CLAIM') && !available.value)
 const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/,'') : '未知'
 </script>
 
@@ -44,7 +54,7 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
       <button :disabled="d.busy" data-op="recover" @click="d.recover">查询原操作</button>
     </div>
     <template v-else>
-      <form v-if="!d.request && !d.action && !d.prepared && !d.result && !d.reservation" @submit.prevent="d.load">
+      <form v-if="!d.request && !d.action && !d.prepared && !d.result && !d.reservation && !d.rejected" @submit.prevent="d.load">
         <p>填写正式 H17 请求的引用。登记后不会扣减可用库存。</p>
         <div class="row">
           <label>来源 Owner<input data-field="owner" v-model.trim="d.form.owner" @input="d.reset" required /></label>
@@ -72,6 +82,7 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
       <button v-if="d.request?.reservationId || d.result?.reservationId" :disabled="d.busy" @click="d.refresh">刷新预留详情</button>
       <template v-if="d.reservation">
         <p>预留 {{ d.reservation.reservationId }} · 当前效力 {{ d.reservation.current.validity }} {{ d.reservation.current.reasonCodes?.join('、') }}</p>
+        <p v-for="code in d.reservation.current.reasonCodes" :key="code">{{ t(code, '请核对当前准入依据。') }}</p>
         <dl>
           <div v-for="(name, key) in { granted:'原接受',unbacked:'尚未背书',openBacked:'实存占用',reservedUnallocated:'待分配',allocatedUnpicked:'已分配',consumedNet:'已耗',releasedNet:'已释放' }" :key="key">
             <dt>{{ name }}</dt><dd>{{ display(d.reservation.amounts[key]) }}</dd>
@@ -81,21 +92,27 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
           {{ b.lotId || '不跟批' }} · 库位 {{ b.locationId }} · {{ b.state }} · {{ b.allocationId || '尚未分配' }}
         </p>
       </template>
-      <div v-if="!d.action && !d.prepared && (d.request || d.reservation)" class="row">
-        <label>操作原因<input v-model.trim="d.form.reason" @input="d.edit" maxlength="1000" /></label>
+      <div v-if="d.rejected" class="row">
+        <span>已拒绝的原动作 {{ d.rejected.actionId }} · 未新增占用</span>
+        <label>重新规划原因<input data-field="changeReason" v-model.trim="d.form.reason" @input="d.edit" maxlength="1000" /></label>
+        <button data-op="successor" :disabled="d.busy || !d.form.reason" @click="d.draft('CREATE_CLAIM')">关联原动作并新建草案</button>
+      </div>
+      <div v-else-if="!d.action && !d.prepared && (d.request || d.reservation)" class="row">
+        <label>操作原因<input data-field="reason" v-model.trim="d.form.reason" @input="d.edit" maxlength="1000" /></label>
         <button v-if="d.request && !d.request.reservationId && !d.result" data-op="create" :disabled="d.busy || !d.form.reason" @click="d.draft('CREATE_CLAIM')">建立承诺草案</button>
         <template v-if="d.reservation">
           <label>本次数量<input inputmode="decimal" v-model.trim="d.form.quantity" @input="d.edit" /></label>
           <button :disabled="!available || d.busy || !d.form.reason || !d.form.quantity || display(d.reservation.amounts.unbacked)==='0'" @click="d.draft('BACK_CLAIM')">背书草案</button>
-          <button :disabled="!available || d.busy || !d.form.reason || !d.form.quantity || display(d.reservation.amounts.reservedUnallocated)==='0'" @click="d.draft('ALLOCATE_CLAIM')">分配草案</button>
+          <button data-op="allocate" :disabled="!available || d.busy || !d.form.reason || !d.form.quantity || display(d.reservation.amounts.reservedUnallocated)==='0'" @click="d.draft('ALLOCATE_CLAIM')">分配草案</button>
         </template>
       </div>
       <template v-if="d.action && !d.prepared">
         <p>{{ labels[d.action.kind] }} · 动作 {{ d.action.actionId }}</p>
+        <p v-if="d.action.successorOf">原动作 {{ d.action.successorOf }} 已终止，请重新核对当前候选。</p>
         <label>手选区间（可选，按批准的 Root 区间 JSON 数组填写）
           <textarea v-model.trim="d.form.manual" :disabled="d.busy" @input="d.edit(); d.plan=undefined; d.form.approval=''" />
         </label>
-        <button data-op="plan" :disabled="d.busy" @click="d.choose">生成候选方案</button>
+        <button data-op="plan" :disabled="d.busy || allocationBlocked" @click="d.choose">生成候选方案</button>
         <template v-if="d.plan">
           <p>方案 {{ d.plan.planRef.digest }} · 已选 {{ display(d.plan.selectedBaseQuantity) }} · 缺口 {{ display(d.plan.unfilledQuantity) }}</p>
           <div class="scroll" v-if="d.plan.candidates.length">
@@ -108,7 +125,7 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
             </table>
           </div>
           <label v-if="d.form.manual">本方案手选批准原文（JSON）<textarea v-model.trim="d.form.approval" @input="d.edit" /></label>
-          <button data-op="prepare" :disabled="d.busy || !d.plan.canPrepare || (!!d.form.manual && !d.form.approval)" @click="d.prepare">冻结方案，不扣库存</button>
+          <button data-op="prepare" :disabled="d.busy || allocationBlocked || !d.plan.canPrepare || (!!d.form.manual && !d.form.approval)" @click="d.prepare">冻结方案，不扣库存</button>
         </template>
       </template>
       <template v-if="d.prepared">
@@ -116,7 +133,7 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
         <p v-if="d.prepared.kind==='ALLOCATE_CLAIM'">本次仅分配原占用 {{ display(d.prepared.stockPreparation.input.quantity) }}，不再扣减库存。</p>
         <p v-else-if="d.prepared.stockPreparation.input.backing?.length===0">逻辑承诺 {{ display(d.prepared.stockPreparation.input.grantedQuantity) }}，尚未占用实货。</p>
         <p v-else>本次新增实存占用 {{ display(d.prepared.stockPreparation.input.quantity ?? d.prepared.stockPreparation.input.grantedQuantity) }}。分配需单独操作。</p>
-        <button data-op="commit" :disabled="d.busy" @click="d.commit">确认{{ labels[d.prepared.kind] }}</button>
+        <button data-op="commit" :disabled="d.busy || allocationBlocked" @click="d.commit">确认{{ labels[d.prepared.kind] }}</button>
       </template>
     </template>
   </section>

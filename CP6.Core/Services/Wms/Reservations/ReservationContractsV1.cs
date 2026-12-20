@@ -60,7 +60,9 @@ internal interface IReservationAuthorityV1 : IStockRestrictionSourceV1
 internal sealed record RsvRequest(Guid Id,Guid Environment,string Mode,FulfilmentRefV1 Reference,
     RsvSource Source,ReturnStockScopeV1 Scope,RsvGrant Grant);
 internal sealed record RsvAction(Guid Id,Guid RequestId,Guid? ReservationId,Guid ClaimId,string Kind,
-    string Quantity,string Reason,Guid Actor,JsonElement Input);
+    string Quantity,string Reason,Guid Actor,JsonElement Input,Guid? SuccessorOf=null);
+internal sealed record RsvRejection(Guid ActionId,ReturnStockPlanRefV1 Intent,RsvIdentity Identity,
+    ReturnStockPoolVersionV1 Expected,ReturnStockPoolVersionV1 Observed,JsonElement Result);
 internal sealed record RsvPlanInput(Guid ClientPlanKey,string ExpectedActionRevision,string? ExpectedClaimRevision,
     FulfilmentRefV1? PolicyRef,ReturnStockSpanV1[]? ManualSelection);
 internal sealed record RsvCandidate(string CandidateKey,Guid WarehouseId,Guid LocationId,string? LotId,

@@ -131,3 +131,13 @@
 |RSV-TC-094|3941|解释变更|局部实测|隔离|相同数量状态下变更选择器或当前门使原方案失效。未实现完整投影修复。|
 |RSV-TC-095|3942|旧入口双写|NOT_RUN|—|已静态盘点旧写者，未做真实切换。|
 |RSV-TC-096|3943|SC14分批履约|NOT_RUN|—|涉及全 Use、消费、释放、重绑、取消或到期处置，按 WP10-08 适用范围和下游继续。|
+
+## #1487 独立复核后的 R1 增量
+
+上表保留原轮结果。本节仅更新三项相关断言，不累计重复分组或提升整个目标。原复核 `WP10-07-VERIFY/pg/results/p003.trx` 的三个失败见第 14–17、34–37、46–49 行。R1 原样编入复核探针，并在 ReservationRevisionPostgreSqlTests.cs 中加入以下加强断言。
+
+|原断言|R1 探针（均以 WP1007_R1_ 开头）|本次边界|
+|---|---|---|
+|补记 `RSV-TC-067`|committed_Stock_locator_resolves_the_same_operation|提交、原键及别名重放、RO01 和同事务 RSV Outbox 使用同一库存 command_id，库存账可定位同一个 operationId。外层键仍用于 RSV 查回。另复验原提交丢确认用例。|
+|补记 `RSV-TC-046`|current_allocation_after_route_expiry_preserves_backing|保留原 H17，两位各 15 已背书。当前路由过期时分配规划拒绝，详情给 RESTRICTED 及过期原因，缺策略或截止依据时给 UNKNOWN，原接受和回执不变。未切换生产路由策略。|
+|补记 `RSV-TC-080`|stale_competing_create_can_plan_a_successor_for_remaining_stock、transient_or_unobserved_is_not_a_rejection_and_lost_ack_recovers_the_decision|40+60 库存，先冻结 B，A 先取得 30，B 旧案因池版本过时终止。未确认不得另领；有权人员明确创建后继后重新选择、提交 30，合计占用 60。原拒绝可查且不复活。覆盖竞争后仍有足量的情形，未模拟新的补货业务。|

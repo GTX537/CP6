@@ -3622,6 +3622,7 @@
     "20261216035500_SupplyCutV1",
     "20261216042700_MobileWorkV3",
     "20261216150000_BudgetApprovalV1",
-    "20261219231000_StockReservationsV1"
+    "20261219231000_StockReservationsV1",
+    "20261220024500_ReservationCreateSuccessorsV1"
   ]
 }

@@ -9,10 +9,26 @@ namespace CP6.Core.Services.Wms.Reservations;
 
 internal static class ReservationPlannerV1
 {
+    internal sealed record RouteCheck(Guid[] Order,string? Reason,bool Unknown=false);
+
     internal static Guid[] Warehouses(RsvSource s,RsvEvidence e,RsvRoute policy,DateTimeOffset now)
     {
-        if(!policy.Active || !Ref(policy.Reference) || policy.Domain!=s.PolicyDomainRef || !Version(policy.SelectorRevision) ||
-           !Valid(policy.Validity,now) || policy.Method is not ("FEFO" or "FIFO") ||
+        var check=CurrentRoute(s,e,policy,now);
+        if(check.Reason!=null)
+            throw check.Reason switch
+            {
+                "NO_ROUTE"=>Error("NO_ROUTE"),
+                "ROUTE_INPUT_UNKNOWN"=>Error("ROUTE_INPUT_UNKNOWN",409),
+                _=>Error("ROUTE_POLICY_UNAVAILABLE",409)
+            };
+        return check.Order;
+    }
+
+    // 详情和计划使用同一当前选择器、有效区间与首条匹配规则。历史读取保留具体限制原因。
+    internal static RouteCheck CurrentRoute(RsvSource s,RsvEvidence e,RsvRoute? policy,DateTimeOffset now)
+    {
+        if(policy==null || !Ref(policy.Reference) || policy.Domain!=s.PolicyDomainRef || !Version(policy.SelectorRevision) ||
+           policy.Method is not ("FEFO" or "FIFO") ||
            policy.WarehouseMode is not ("SINGLE_WAREHOUSE" or "MULTI_WAREHOUSE") ||
            policy.LotMode is not ("SINGLE_LOT" or "MULTI_LOT") || policy.ManualMode is not ("WITH_APPROVAL" or "DISABLED") ||
            policy.Fallback is not ("NEVER" or "NO_MATCH_ONLY" or "AFTER_INSUFFICIENT") ||
@@ -20,7 +36,13 @@ internal static class ReservationPlannerV1
            policy.Rules==null || policy.Rules.DistinctBy(x=>x.Rank).Count()!=policy.Rules.Length ||
            policy.Rules.Any(x=>x.Rank<1 || x.WarehouseIds is not {Length:>0} || x.WarehouseIds.Contains(Guid.Empty) ||
                x.Customers?.Length==0 || x.Products?.Length==0 || x.Uses?.Length==0) || policy.FallbackWarehouses==null)
-            throw Error("ROUTE_POLICY_UNAVAILABLE",409);
+            return new([],"ROUTE_POLICY_UNAVAILABLE",true);
+        var window=policy.Validity;
+        if(window==null || !Ref(window.BasisRef) || window.ValidFrom==default ||
+            !(window.Kind=="NO_END" && window.ValidTo==null || window.Kind=="FINITE" && window.ValidTo>window.ValidFrom))
+            return new([],"ROUTE_POLICY_UNAVAILABLE",true);
+        if(!policy.Active)return new([],"ROUTE_POLICY_INACTIVE");
+        if(!Valid(window,now))return new([],window.ValidFrom>now?"ROUTE_POLICY_NOT_STARTED":"ROUTE_POLICY_EXPIRED");
         Guid[]? matched=null;
         foreach(var rule in policy.Rules.OrderBy(x=>x.Rank))
         {
@@ -30,16 +52,20 @@ internal static class ReservationPlannerV1
             if(rule.Prefix is {} prefix)
             {
                 if(!Named(prefix) || !Ref(rule.CodePolicy) || rule.CodePolicy!=e.CodePolicy || !Named(e.ProductCode))
-                    throw Error("ROUTE_INPUT_UNKNOWN",409);
+                    return new([],"ROUTE_INPUT_UNKNOWN",true);
                 if(!e.ProductCode!.StartsWith(prefix,StringComparison.Ordinal))continue;
             }
             matched=rule.WarehouseIds;
             break;
         }
         var choices=matched??(policy.Fallback=="NO_MATCH_ONLY"?policy.FallbackWarehouses:[]);
-        if(choices.Length==0)throw Error("NO_ROUTE");
-        return choices.Where(s.WarehouseIds.Contains).Distinct().ToArray();
+        if(choices.Length==0)return new([],"NO_ROUTE");
+        return new(choices.Where(s.WarehouseIds.Contains).Distinct().ToArray(),null);
     }
+
+    internal static RsvDependency RouteDependency(RsvSource s,RsvEvidence e,RsvRoute route,Guid[] order) =>
+        new("ROUTE",route.Reference.Id,route.SelectorRevision,
+            Hash("RSV-ROUTE-1",new {route,order,e.ProductCode,e.CodePolicy,s.Customer,s.OutboundUse}));
 
     internal static async Task<RsvPlan> Build(CP6Context db,OperationsAccessV1 access,IReservationAuthorityV1 source,
         RsvRequest r,RsvAction action,RsvPlanInput input,Guid id,RsvEvidence e,DateTimeOffset now,
@@ -89,9 +115,9 @@ internal static class ReservationPlannerV1
                 order=order.Concat(route.FallbackWarehouses.Where(s.WarehouseIds.Contains)).Distinct().ToArray();
                 (candidates,selected,block)=Choose(gathered,action,s,route,order,null);
             }
-            var trace=Hash("RSV-ROUTE-1",new {route,order,e.ProductCode,e.CodePolicy,s.Customer,s.OutboundUse});
-            decision=new(Owner,"route/"+action.Id.ToString("D"),route.SelectorRevision,trace);
-            dependencies.Add(new("ROUTE",route.Reference.Id,route.SelectorRevision,trace));
+            var dependency=RouteDependency(s,e,route,order);
+            decision=new(Owner,"route/"+action.Id.ToString("D"),route.SelectorRevision,dependency.Digest);
+            dependencies.Add(dependency);
         }
         var granted=action.Kind!=Create?Zero:logical?action.Quantity:Text(selected.Sum(Size));
         var frozen=new {schema="RSV-FROZEN-PLAN-1",actionId=action.Id,actionRevision="1",action.Kind,action.RequestId,

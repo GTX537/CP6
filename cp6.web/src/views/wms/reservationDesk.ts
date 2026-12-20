@@ -7,7 +7,7 @@ type Step = 'register' | 'draft' | 'plan' | 'prepare' | 'commit'
 type Pending = {
   stamp: string; step: Step; key: string; hash: string; actionId?: string; requestId?: string
   producer?: string; reservationRequestId?: string; clientActionKey?: string; identity?: Data
-  sourceRef?: Data; planRef?: Data; kind?: string
+  sourceRef?: Data; planRef?: Data; kind?: string; successorOf?: string
 }
 const slot = 'cp6.rsv.unknown.v1'
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
@@ -52,12 +52,15 @@ export function useReservationDesk() {
   const form = reactive({owner:'',id:'',version:'',digest:'',producer:'',number:'',reason:'',quantity:'',approval:'',manual:''})
   const source = ref<Data>(), request = ref<Data>(), reservation = ref<Data>(), action = ref<Data>(), plan = ref<Data>()
   const prepared = ref<Data>(), result = ref<Data>(), error = ref(''), busy = ref(false)
+  const rejected = ref<Data>()
+  let commitKey: ReturnType<typeof crypto.randomUUID> | undefined
   const pending = ref<Pending | null>(restore())
   const retry = ref<(() => Promise<void>)>()
   let epoch = 0, stamp = identityStamp(), alive = true
   const active = (n: number) => alive && n === epoch && stamp === identityStamp()
   function clearAction() {
     action.value = plan.value = prepared.value = undefined
+    rejected.value = undefined; commitKey = undefined
     form.manual = form.approval = form.quantity = form.reason = ''
     retry.value = undefined
   }
@@ -119,9 +122,9 @@ export function useReservationDesk() {
     if (request.value?.reservationId) await refresh()
   }
   async function refresh() {
-    const id = result.value?.reservationId ?? request.value?.reservationId
+    const id = result.value?.reservationId ?? request.value?.reservationId ?? prepared.value?.reservationId ?? action.value?.reservationId
     if (!sameIdentifier(id,id)) return
-    const req = request.value?.requestId ?? result.value?.requestId
+    const req = request.value?.requestId ?? result.value?.requestId ?? prepared.value?.requestId ?? action.value?.requestId
     reservation.value = undefined
     await read(()=>api.get(id),x=>{
       requireMatch(sameIdentifier(x.reservationId,id) && sameIdentifier(req,x.requestId) &&
@@ -129,12 +132,25 @@ export function useReservationDesk() {
       reservation.value = x
     })
   }
+  function rejectPlan(p: Pending) {
+    clearAction()
+    rejected.value = { actionId:p.actionId, requestId:p.requestId }
+    error.value = 'CREATE_REJECTED_FINAL'
+  }
+  function rejectionMatches(p: Pending, identity: Data | undefined) {
+    return p.step==='commit' && sameIdentifier(p.actionId,p.actionId) && sameIdentifier(p.requestId,p.requestId) &&
+      sameIdentity(p.identity,identity) && identity?.writeKind==='CLAIM_CREATE' &&
+      identity.locator.executionKey==='rsv-action/'+p.actionId
+  }
   function accept(p: Pending, x: Data) {
     if (p.step === 'register') {
       requireMatch(matchesReference(p.sourceRef,x.sourceRef) && same(p,x.source,['producer','reservationRequestId']))
       setRequest(x)
     } else if (p.step === 'draft') {
       requireMatch(sameIdentifier(p.requestId,x.requestId) && sameIdentifier(x.actionId,x.actionId) && same(p,x,['kind']))
+      if (p.successorOf) requireMatch(sameIdentifier(p.successorOf,x.successorOf) &&
+        !sameIdentifier(p.successorOf,x.actionId) && x.state==='DRAFT')
+      rejected.value=undefined; commitKey=undefined
       action.value = x; plan.value = prepared.value = undefined
     } else if (p.step === 'plan') {
       requireMatch(sameIdentifier(p.actionId,x.actionId) && sameIdentifier(p.requestId,x.requestId) && same(p,x,['kind']) &&
@@ -146,7 +162,14 @@ export function useReservationDesk() {
         x.nextCommand.method === 'POST' && x.nextCommand.path === '/api/wms/reservations/v1/actions/'+p.actionId+'/commit' &&
         sameIdentity(x.identity,x.stockPreparation.identity) && x.identity.locator.executionKey === 'rsv-action/'+p.actionId &&
         present(x.nextCommand.body,'reason') && x.simulation === false)
-      prepared.value = x
+      prepared.value = x; commitKey=undefined
+    } else if (x.status==='REJECTED_FINAL') {
+      requireMatch(rejectionMatches(p,x.identity) && sameIdentifier(p.actionId,x.actionId) &&
+        sameIdentifier(p.requestId,x.requestId) && x.resultCode==='POOL_STALE' &&
+        x.commitKnowledge==='NO_NEW_EFFECT' && x.stockOperationId===null && x.stockResult===null &&
+        x.rsvReceipt?.owner==='WMS-RSV' && present(x.rsvReceipt,'id') && present(x.rsvReceipt,'version') &&
+        x.simulation===false)
+      rejectPlan(p)
     } else {
       requireMatch(sameIdentifier(p.actionId,x.actionId) && sameIdentifier(p.requestId,x.requestId) &&
         sameIdentity(p.identity,x.identity) && x.status === 'SUCCEEDED' && x.commitKnowledge === 'COMMITTED' &&
@@ -177,17 +200,28 @@ export function useReservationDesk() {
       if (!active(n) || pending.value?.key!==key) return
       accept(p,x)
       finish(p)
-      if (step==='commit') await refresh()
+      if (step==='commit' && !rejected.value) await refresh()
     } catch(e: any) {
       if(!active(n))return
       const code=reason(e)
       if(!sending) { error.value='STORAGE_UNAVAILABLE'; return }
       const problem=e?.response?.data
+      if(problem?.recovery?.action==='CREATE_SUCCESSOR') {
+        const p=pending.value
+        if(!p || p.key!==key || e.response.status!==409 || code!=='POOL_STALE' ||
+          problem.commitKnowledge!=='NO_NEW_EFFECT' || !rejectionMatches(p,problem.identity)) {
+          error.value='RESULT_MISMATCH'; return
+        }
+        rejectPlan(p); finish(p); return
+      }
       if (problem?.commitKnowledge==='NO_NEW_EFFECT' && pending.value?.key===key) {
         finish(pending.value)
         if(code==='TECHNICAL_RETRY') retry.value=()=>send(step,path,JSON.parse(raw),extra,key)
       }
       error.value=code
+      if(code==='ROUTE_POLICY_UNAVAILABLE' && !pending.value && reservation.value) {
+        await refresh()
+      }
     } finally { if(active(n))busy.value=false }
   }
 
@@ -210,13 +244,14 @@ export function useReservationDesk() {
       }
       if(!active(n) || pending.value?.key!==p.key) return
       accept(p,data); finish(p)
-      if(p.step==='commit') await refresh()
+      if(p.step==='commit' && !rejected.value) await refresh()
       else if(p.step==='plan' || p.step==='prepare') {
         await read(()=>api.get('actions/'+p.actionId),x=>{
           requireMatch(sameIdentifier(x.actionId,p.actionId) && sameIdentifier(x.requestId,p.requestId))
           action.value=x
         })
       }
+      if(p.step!=='commit' && (action.value?.reservationId || prepared.value?.reservationId)) await refresh()
     } catch(e) { if(active(n))error.value=reason(e) }
     finally { if(active(n))busy.value=false }
   }
@@ -226,9 +261,10 @@ export function useReservationDesk() {
       {sourceRef:s.reference,producer:s.request.producer,reservationRequestId:s.request.reservationRequestId})
   }
   function draft(kind: string) {
-    const clientActionKey=crypto.randomUUID(), requestId=request.value?.requestId ?? reservation.value?.requestId
+    const clientActionKey=crypto.randomUUID(), requestId=rejected.value?.requestId ?? request.value?.requestId ?? reservation.value?.requestId
     const target=kind==='CREATE_CLAIM'?{requestId}:{reservationId:reservation.value?.reservationId,quantity:form.quantity}
-    return send('draft','action-drafts',{kind,...target,clientActionKey,reason:form.reason},{requestId,clientActionKey,kind})
+    return send('draft','action-drafts',{kind,...target,clientActionKey,reason:form.reason},
+      {requestId,clientActionKey,kind,successorOf:rejected.value?.actionId})
   }
   function choose() {
     const a=action.value!
@@ -249,10 +285,11 @@ export function useReservationDesk() {
   }
   function commit() {
     const p=prepared.value!
+    commitKey ??= crypto.randomUUID()
     return send('commit','actions/'+p.actionId+'/commit',p.nextCommand.body,
-      {requestId:p.requestId,actionId:p.actionId,identity:p.identity})
+      {requestId:p.requestId,actionId:p.actionId,identity:p.identity},commitKey)
   }
   function edit() { if (!pending.value) {retry.value=undefined; error.value=''} }
-  return reactive({form,source,request,reservation,action,plan,prepared,result,error,busy,pending,retry,
+  return reactive({form,source,request,reservation,action,plan,prepared,result,rejected,error,busy,pending,retry,
     load,find,register,draft,choose,prepare,commit,refresh,recover,reset,edit})
 }

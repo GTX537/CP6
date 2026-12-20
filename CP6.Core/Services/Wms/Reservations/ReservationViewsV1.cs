@@ -19,9 +19,11 @@ internal sealed partial class ReservationSessionV1
             state=outcome?.GetProperty("state").GetString()??"REGISTERED",reservationId=effect?.ReservationId,
             outcome,current=(object?)null,r.Scope,allowedActions=Array.Empty<object>(),simulation=false });
     }
-    private static JsonElement DraftView(RsvRequest r,RsvAction a,RsvPreparation? prepared,RsvEffect? result)=>
-        Element(new {actionId=a.Id,revision=result!=null?"4":prepared!=null?"3":"1",a.Kind,a.RequestId,a.ReservationId,
-            draftInput=a.Input,state=result!=null?"SUCCEEDED":prepared!=null?"PREPARED":"DRAFT",
+    private static JsonElement DraftView(RsvRequest r,RsvAction a,RsvPreparation? prepared,RsvEffect? result,
+        RsvRejection? refusal=null)=>
+        Element(new {actionId=a.Id,revision=result!=null || refusal!=null?"4":prepared!=null?"3":"1",a.Kind,a.RequestId,a.ReservationId,
+            a.SuccessorOf,draftInput=a.Input,state=refusal!=null?"REJECTED_FINAL":result!=null?"SUCCEEDED":prepared!=null?"PREPARED":"DRAFT",
+            resultCode=refusal==null?null:"POOL_STALE",
             selectedPlanRef=prepared?.Plan.PlanRef,identity=prepared?.Identity,sourceActionRef=prepared?.Definition.ActionRef,
             r.Scope,allowedActions=Array.Empty<object>(),simulation=false});
     private static JsonElement PlanView(RsvAction a,RsvPlan p)=>Element(new {p.PlanRef,actionId=a.Id,actionRevision="1",a.Kind,
@@ -130,7 +132,8 @@ internal sealed partial class ReservationSessionV1
                 if(prepared!=null)await CheckMembers(prepared.Plan.Pool);
                 var done=(await store.Action(a.Id,"commit",ct))?.Value<RsvEffect>();
                 if(done!=null)await RequireStockOriginal(r,done);
-                return DraftView(r,a,prepared,done);
+                var rejected=await store.Action(a.Id,"reject",ct);
+                return DraftView(r,a,prepared,done,rejected==null?null:await ReadRejection(rejected));
             }
             case "planRead":
             {
@@ -167,11 +170,16 @@ internal sealed partial class ReservationSessionV1
                     var hit=await store.Find(Id(Body,"commandKey"),ct);
                     if(hit!=null && (hit.ActorId!=access.ActorId || hit.Step!="commit" || hit.Target!=id))throw Hidden();
                 }
+                if(await store.Action(id,"reject",ct) is {} rejected)
+                {
+                    var refusal=await ReadRejection(rejected);
+                    return Element(new {lookupStatus="FOUND",refusal.Result,observedAt=await Now(ct)});
+                }
                 var effect=(await store.Action(id,"commit",ct))?.Value<RsvEffect>();
                 if(effect==null)return Element(new {lookupStatus="NOT_OBSERVED",identity,commitKnowledge="UNKNOWN",
                     canInferNoEffect=false,observedAt=await Now(ct)});
                 await RequireStockOriginal(r,effect);
-                return Element(new {lookupStatus="FOUND",effect.Result,observedAt=await Now(ct)});
+                return Element(new {lookupStatus="FOUND",result=WithStockCommand(effect.Result,effect.Stock),observedAt=await Now(ct)});
             }
             default:throw Invalid();
         }
@@ -195,6 +203,14 @@ internal sealed partial class ReservationSessionV1
         var bindings=new List<object>();
         var reasons=new HashSet<string>();
         var now=await Now(ct);
+        var route=ReservationPlannerV1.CurrentRoute(r.Source,e,e.Route,now);
+        var dependencies=new List<RsvDependency>
+        {
+            new("POOL",pool.Version.PoolId.ToString("D"),pool.Version.Revision,Digest(pool))
+        };
+        if(route.Reason!=null)reasons.Add(route.Reason);
+        if(e.Route is {} policy && Ref(policy.Reference) && Version(policy.SelectorRevision))
+            dependencies.Add(ReservationPlannerV1.RouteDependency(r.Source,e,policy,route.Order));
         if(!Valid(r.Source.Validity,now))reasons.Add("REQUEST_EXPIRED");
         if(!e.Active || !e.Complete || !e.KernelExclusive || e.SimulationEligibilityChange || e.SimulationStockReceipt ||
             Digest(e.Request)!=Digest(r.Source))reasons.Add("SOURCE_UNKNOWN");
@@ -205,6 +221,9 @@ internal sealed partial class ReservationSessionV1
             var span=m.Span!;
             var positions=await StockControlRangesV1.Located(db,span,ct);
             var row=pool.Members.SingleOrDefault(x=>positions.ContainsKey(x.RowId))??throw Hidden();
+            if(m.Allocation==null && route.Reason==null && !route.Order.Contains(row.WarehouseId) &&
+                !(e.Route!.Fallback=="AFTER_INSUFFICIENT" && e.Route.FallbackWarehouses.Contains(row.WarehouseId)
+                    && r.Source.WarehouseIds.Contains(row.WarehouseId)))reasons.Add("NO_ROUTE");
             var proof=e.Eligibility.SingleOrDefault(x=>x.Root==span.RootId && x.Row==row.RowId);
             if(row.Blocked || proof==null || !proof.LocationReady)reasons.Add("MASTER_BLOCKED");
             if(proof?.Quality!="ACCEPTED")reasons.Add("QUALITY_BLOCKED");
@@ -226,9 +245,9 @@ internal sealed partial class ReservationSessionV1
             amounts=new {granted=Text(balance.Granted),unbacked=Text(balance.Unbacked),openBacked=Text(balance.OpenBacked),
                 reservedUnallocated=Text(balance.ReservedUnallocated),allocatedUnpicked=Text(balance.AllocatedUnpicked),
                 pickedNotIssued=Text(balance.PickedNotIssued),consumedNet=Text(balance.ConsumedNet),releasedNet=Text(balance.ReleasedNet)},
-            bindings,poolVersions=new[]{pool.Version},current=new {validity=reasons.Contains("SOURCE_UNKNOWN")?"UNKNOWN":
+            bindings,poolVersions=new[]{pool.Version},current=new {validity=route.Unknown || reasons.Contains("SOURCE_UNKNOWN")?"UNKNOWN":
                 reasons.Count==0?"VALID":"RESTRICTED",reasonCodes=reasons.ToArray(),evaluatedAction="ALLOCATE",evaluatedAt=now,
-                dependencies=new[]{new RsvDependency("POOL",pool.Version.PoolId.ToString("D"),pool.Version.Revision,Digest(pool))},
+                dependencies,
                 claimRevision=revision,requiresFinalRecheck=true},allocationTraceRefs=latest.Stock.Kind=="CLAIM_ALLOCATE"?
                     new[]{latest.Stock.Authority}:Array.Empty<FulfilmentRefV1>(),
             downstreamUseCoverage=new {state="UNKNOWN",reasons=new[]{"USE_COVERAGE_UNPROVEN"}},dispositionState="NONE",

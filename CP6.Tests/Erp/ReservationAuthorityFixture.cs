@@ -28,6 +28,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal bool SimulationChange {get;set;}
         internal bool SimulationReceipt {get;set;}
         internal bool MissingProof {get;set;}
+        internal bool MissingRoute {get;set;}
         internal string RequestNo {get;set;}="R1";
         internal string Quantity {get;set;}="30";
         internal string Ceiling {get;set;}="100";
@@ -77,7 +78,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var route=new RsvRoute(Proof("route"),s.PolicyDomainRef,Selector,Validity,"FEFO","MULTI_WAREHOUSE",
                 "SINGLE_LOT","WITH_APPROVAL",[new(1,[warehouse],null,null,null,null,null)],"NEVER",[],0,Proof("shelf"),true);
             return new(db,db.Database.CurrentTransaction,h.Tenant,actor.ActorId,ScopeEnvironment,"DEMO",source,s,grant,
-                s.SourceControlRef,Scope,Proof("kernel"),Readable,Active,Complete,true,false,true,true,null,route,
+                s.SourceControlRef,Scope,Proof("kernel"),Readable,Active,Complete,true,false,true,true,null,MissingRoute?null:route,
                 "SIM-P",null,eligibility,approval==Approval?.Snapshot.ApprovalRef?Approval:null,SimulationChange,SimulationReceipt);
         }
 

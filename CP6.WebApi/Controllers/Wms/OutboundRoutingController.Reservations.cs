@@ -65,11 +65,12 @@ public partial class OutboundRoutingController
             if(e.Status==404)return NotFound(new {code=404,message="RESOURCE_NOT_FOUND"});
             var unknown=e.Message is "OPERATIONS_OUTCOME_UNKNOWN" or "INTEGRITY_RECONCILIATION_REQUIRED";
             var code=unknown?"RESULT_UNKNOWN":e.Message;
+            var decision=e.Data["decision"] is JsonElement value?(JsonElement?)value:null;
             return StatusCode(e.Status,new {type="urn:cp6:wms:rsv:"+code,title="预留操作未完成",status=e.Status,code,
-                detail=unknown?"结果未确认，请按原意图查询。":"请核对来源、操作范围和当前状态。",
-                correlationId=HttpContext.TraceIdentifier,identity=(object?)null,commitKnowledge=unknown?"UNKNOWN":"NO_NEW_EFFECT",
+                detail=unknown?"结果未确认，请按原意图查询。":decision!=null?"原方案已终止，未占用库存。可为原请求另建后继草案。":"请核对来源、操作范围和当前状态。",
+                correlationId=HttpContext.TraceIdentifier,identity=decision?.GetProperty("identity"),commitKnowledge=unknown?"UNKNOWN":"NO_NEW_EFFECT",
                 fieldErrors=e.Status==400?new[]{new {path=e.Data["path"] as string??"body",code}}:[],
-                recovery=new { action=unknown?"LOOKUP_ORIGINAL":"CHECK_INPUT",canRetrySameCommand=code=="TECHNICAL_RETRY"}});
+                recovery=new { action=unknown?"LOOKUP_ORIGINAL":decision!=null?"CREATE_SUCCESSOR":"CHECK_INPUT",canRetrySameCommand=code=="TECHNICAL_RETRY"}});
         }
     }
 }

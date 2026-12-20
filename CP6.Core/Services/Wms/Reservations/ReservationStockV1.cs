@@ -152,7 +152,7 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
     internal static Exception Inconsistent()=>Error("SOURCE_MAPPING_INCONSISTENT",409);
 
     internal static RsvEffect Effect(RsvRequest r,RsvAction action,RsvPreparation prep,
-        StockControlReceiptV1 stock,RsvEffect? prior,Guid key)
+        StockControlReceiptV1 stock,RsvEffect? prior)
     {
         var map=Map(r,action,prep,stock,prior);
         var reservationId=action.ReservationId??Guid.NewGuid();
@@ -165,7 +165,7 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
                 long.Parse(prep.Plan.Pool.Members.Single(m=>m.RowId==p.PoolId).Revision,CultureInfo.InvariantCulture)));
         var result=new ReturnStockResultV1(original,null,stock.Subject,null,null,null,[],null,null,[],[],
             [new(v.PoolId,version.ToString(CultureInfo.InvariantCulture))],stock.EffectDigest);
-        var stockResult=new ReturnStockResponseV1(stock.Operation,new(locator.Producer,locator.ExecutionKey,key),
+        var stockResult=new ReturnStockResponseV1(stock.Operation,new(locator.Producer,locator.ExecutionKey,stock.Command),
             "SUCCEEDED","COMMITTED",result,"OK",false,[],[],"1",[],true,false);
         var requested=Qty(r.Source.RequestedBaseQuantity);
         var accepted=Qty(prep.Plan.Granted);

@@ -30,13 +30,17 @@ public sealed class ReservationOwnerV1
         var input=new RsvCommand(command,operation,target,body.Clone());
         try
         {
-            return await owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",write,async (access,t)=>{
+            var result=await owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",write,async (access,t)=>{
                 await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-read",t);
                 if(operation is "lookup" or "action" or "actionLookup" or "restore" or "recover")
                     await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",t);
                 if(authority==null)throw write || operation=="source"?Error("SOURCE_UNKNOWN",422):Hidden();
                 return await new ReservationSessionV1(db,access,stock,authority,input,t).Execute(write);
             },ct);
+            // 先让外层提交拒绝原件，再按既有 409 合同返回。提交确认丢失仍走原键查询。
+            if(operation=="commit" && result.GetProperty("status").GetString()=="REJECTED_FINAL")
+                throw new OrderPriceCorrectionException("POOL_STALE",409){Data={["decision"]=result}};
+            return result;
         }
         catch(OrderPriceCorrectionException ex) when(ex.Status is 403 or 404 && ex.Message!="APPROVAL_AUTHORITY_INVALID")
         { throw Hidden(); }
@@ -105,16 +109,20 @@ internal sealed partial class ReservationSessionV1
     {
         await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
         if(hit.ActorId!=access.ActorId)throw Hidden();
-        var entry=await store.Get(hit.EntryId,hit.Step,ct);
+        var entry=hit.Step=="commit"
+            ? await store.Entries.SingleOrDefaultAsync(e=>e.Id==hit.EntryId && (e.Step=="commit" || e.Step=="reject"),ct)??throw Hidden()
+            : await store.Get(hit.EntryId,hit.Step,ct);
         var request=await store.Request(entry.RequestId,ct);
         await Disclose(request);
         if(entry.Step=="commit")await RequireStockOriginal(request,entry.Value<RsvEffect>());
+        if(entry.Step=="reject")await ReadRejection(entry);
         if(entry.Step is "prepare" or "plan")
         {
             var plan=entry.Step=="prepare"?entry.Value<RsvPreparation>().Plan:entry.Value<RsvPlan>();
             await CheckMembers(plan.Pool);
         }
         var original=await store.Original(hit,restoring?null:cmd,ct);
+        if(entry.Step=="commit")original=WithStockCommand(original,entry.Value<RsvEffect>().Stock);
         if(!restoring && cmd.Key!=hit.CommandId)return await store.Record(cmd,request,hit.EntryId,null,original,ct);
         return original;
     }
@@ -183,20 +191,32 @@ internal sealed partial class ReservationSessionV1
         var r=await store.Request(created?.RequestId??Id(Body,"requestId"),ct);
         await Disclose(r);
         var reason=String(Body,"reason");
-        if(kind==Create && await store.Entries.SingleOrDefaultAsync(x=>x.RequestId==r.Id && x.Step=="draft" && x.Kind==Create,ct) is {} existing)
+        RsvAction? predecessor=null;
+        if(kind==Create && await store.CurrentCreation(r.Id,ct) is {} existing)
         {
             var draft=existing.Value<RsvAction>();
-            if(draft.Reason!=reason)throw Error("ACTION_CONTENT_CONFLICT",409);
             var prepared=(await store.Action(draft.Id,"prepare",ct))?.Value<RsvPreparation>();
             if(prepared!=null)await CheckMembers(prepared.Plan.Pool);
-            var result=(await store.Action(draft.Id,"commit",ct))?.Value<RsvEffect>();
-            if(result!=null)await RequireStockOriginal(r,result);
-            return await store.Record(cmd,r,draft.Id,client,DraftView(r,draft,prepared,result),ct);
+            if(await store.Action(draft.Id,"reject",ct) is {} rejection)
+            {
+                // 只有新的 RA01 草案请求能推进已拒绝的叶节点。原键在 Execute 中已先回放。
+                await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
+                await ReadRejection(rejection);
+                if(await store.Created(r.Id,ct)!=null)throw ReservationStockV1.Inconsistent();
+                predecessor=draft;
+            }
+            else
+            {
+                if(draft.Reason!=reason)throw Error("ACTION_CONTENT_CONFLICT",409);
+                var result=(await store.Action(draft.Id,"commit",ct))?.Value<RsvEffect>();
+                if(result!=null)await RequireStockOriginal(r,result);
+                return await store.Record(cmd,r,draft.Id,client,DraftView(r,draft,prepared,result),ct);
+            }
         }
         await Authorize(r,kind==Allocate?"rsv-allocate":"rsv-plan");
         var quantity=kind==Create?Qty(r.Source.RequestedBaseQuantity):Qty(String(Body,"quantity"),true);
-        var action=new RsvAction(Guid.NewGuid(),r.Id,reservation,created?.Value<RsvEffect>().Stock.Subject??Guid.NewGuid(),
-            kind,Text(quantity),reason,access.ActorId,Body);
+        var action=new RsvAction(Guid.NewGuid(),r.Id,reservation,predecessor?.ClaimId??created?.Value<RsvEffect>().Stock.Subject??Guid.NewGuid(),
+            kind,Text(quantity),reason,access.ActorId,Body,predecessor?.Id);
         await store.Add(r,action.Id,"draft",action,ct,action);
         return await store.Record(cmd,r,action.Id,client,DraftView(r,action,null,null),ct);
     }
@@ -244,6 +264,7 @@ internal sealed partial class ReservationSessionV1
         if(saved.ActionId!=a.Id)throw Hidden();
         var plan=saved.Value<RsvPlan>();
         await CheckMembers(plan.Pool);
+        if(await store.Action(a.Id,"reject",ct)!=null)throw Error("ACTION_REVISION_STALE",412);
         if(reference!=plan.PlanRef || String(Body,"expectedActionRevision")!="1")throw Error("ACTION_REVISION_STALE",412);
         var reason=String(Body,"reason");
         var raw=Body.GetProperty("manualSelectionApproval");
@@ -275,12 +296,18 @@ internal sealed partial class ReservationSessionV1
         var p=entry.Value<RsvPreparation>();
         await CheckMembers(p.Plan.Pool);
         if(intent!=p.Intent || p.Reason!=String(Body,"reason"))throw Error("ACTION_CONTENT_CONFLICT",409);
+        if(await store.Action(a.Id,"reject",ct) is {} rejected)
+        {
+            await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
+            var refusal=await ReadRejection(rejected);
+            return await store.Record(cmd,r,rejected.Id,null,refusal.Result,ct);
+        }
         if(await store.Action(a.Id,"commit",ct) is {} complete)
         {
             await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
             var effect=complete.Value<RsvEffect>();
             await RequireStockOriginal(r,effect);
-            return await store.Record(cmd,r,complete.Id,null,effect.Result,ct);
+            return await store.Record(cmd,r,complete.Id,null,WithStockCommand(effect.Result,effect.Stock),ct);
         }
         if(p.ApprovalDigest!=(p.Approval==null?null:Hash("RSV-MANUAL-APPROVAL-1",p.Approval)) ||
            p.Intent.Digest!=Hash("STK-FROZEN-INTENT-1",new {definition=p.Definition,stock=p.StockRequest,p.Plan.Pool}))
@@ -302,6 +329,7 @@ internal sealed partial class ReservationSessionV1
         {
             if(prior!=null)throw Error("ACTION_CONTENT_CONFLICT",409);
             await store.Budget(r,ct);
+            if(await RejectSupersededPool(r,a,p,cut,source) is {} decision)return decision;
         }
         else
         {
@@ -310,7 +338,7 @@ internal sealed partial class ReservationSessionV1
             await CheckMap(prior,ct);
         }
         var receipt=await stock.ApplySourceActionWithinOwnerAsync(access,source,p.Identity.Locator,p.StockRequest,p.Command,ct);
-        var applied=ReservationStockV1.Effect(r,a,p,receipt,prior,cmd.Key);
+        var applied=ReservationStockV1.Effect(r,a,p,receipt,prior);
         var id=Guid.Parse(applied.Receipt.Id);
         await store.Add(r,id,"commit",applied,ct,a,applied);
         return await store.Record(cmd,r,id,null,applied.Result,ct);
