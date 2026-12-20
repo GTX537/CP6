@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-35 库存价值来源、所有权与收货价值](../development/evidence/WP11-35/DELIVERY.md)（DONE），核对时间 `2026-12-20T10:07:02Z`。
+- [WP11-07 信用预留、特批与Sales AR最终参与](../development/evidence/WP11-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T11:06:10.8618551Z`。
 
 ### 已关闭目标
 
