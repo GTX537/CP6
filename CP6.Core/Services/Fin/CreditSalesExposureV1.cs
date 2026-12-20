@@ -28,7 +28,8 @@ internal sealed class CreditSalesExposureV1(CP6Context db, OrderReadOwnerV1 read
     private const int MaximumOrders = 2_000;
     private const int MaximumSchedules = 20_000;
 
-    internal Task<CreditSalesInventoryV1> Inventory(string customer, Guid actor, CancellationToken ct, CreditSalesOrderV1? alreadyRead = null) =>
+    internal Task<CreditSalesInventoryV1> Inventory(string customer, Guid actor, CancellationToken ct, CreditSalesOrderV1? alreadyRead = null,
+        bool shared = false, Guid? exclusiveOrder = null) =>
         read.ParticipateOrderReadAsync(async (access, token) =>
         {
             RequireRead(access, actor);
@@ -43,7 +44,7 @@ internal sealed class CreditSalesExposureV1(CP6Context db, OrderReadOwnerV1 read
             var remaining = MaximumSchedules;
             foreach (var id in ids)
             {
-                var order = alreadyRead is not null && alreadyRead.OrderId == id ? alreadyRead : await ReadOrder(access, id, remaining, token);
+                var order = alreadyRead is not null && alreadyRead.OrderId == id ? alreadyRead : await ReadOrder(access, id, remaining, token, shared && id != exclusiveOrder);
                 if (order.Schedules.Length > remaining) throw Error("SALES_EXPOSURE_REPORT_LIMIT");
                 remaining -= order.Schedules.Length;
                 orders.Add(order);
@@ -65,10 +66,10 @@ internal sealed class CreditSalesExposureV1(CP6Context db, OrderReadOwnerV1 read
     }
 
     private async Task<CreditSalesOrderV1> ReadOrder(OrderReadOwnerV1.Access access, Guid id, int maximumSchedules,
-        CancellationToken ct)
+        CancellationToken ct, bool shared = false)
     {
         if (!await access.Headers.AnyAsync(order => order.Id == id, ct)) throw GlSourceWireV1.Hidden();
-        await OrderSourceFacts.LockNative(db, id, ct);
+        await OrderSourceFacts.LockNative(db, id, ct, shared);
         var order = await OrderSourceFacts.ReadNative(db, id, ct) ?? throw GlSourceWireV1.Hidden();
         var lines = order.Lines.Where(line => !line.Deleted).ToArray();
         var lineIds = lines.Select(line => line.Id).ToArray();

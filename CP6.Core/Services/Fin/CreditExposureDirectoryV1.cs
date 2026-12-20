@@ -16,9 +16,16 @@ internal sealed record CreditReservationRevisionV1(Guid Id, Guid ReservationId, 
     Guid LineageId, Guid LineageRevisionId, string Status, bool Countable, string Currency, string TargetAmount,
     string Delta, CreditRefV1 SourceRef);
 
+internal sealed record CreditScheduleTargetV1(CreditSalesScheduleV1 Schedule, CreditMoneyV1 Target);
+
 internal sealed record CreditExposureDirectoryBodyV1(CreditScopeV1 Scope, Guid PartnerId, long Revision,
     DateOnly AsOf, string SourceAsOf, string SalesInventoryDigest, CreditLineageRevisionV1[] Lineages,
-    CreditReservationRevisionV1[] Reservations);
+    CreditReservationRevisionV1[] Reservations)
+{
+    // 逐交期目标随原目录的两份证明一并核证。旧目录未提供此字段时保留原字节。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CreditScheduleTargetV1[]? SalesTargets { get; init; }
+}
 
 internal sealed record CreditExposureDirectorySnapshotV1(CreditExposureDirectoryBodyV1 Body, string Digest,
     CreditRefV1 SalesProof, CreditRefV1 CreditProof);

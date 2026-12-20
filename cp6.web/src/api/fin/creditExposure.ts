@@ -53,7 +53,7 @@ export function exposureObservation(response: unknown, expectedPartner: unknown)
   return { sourceAsOf, arBooked: ar.decimal, unbilled: unbilled.decimal, reserved: reserved.decimal, total: total.decimal, currency: total.currency }
 }
 
-export async function readOrderCreditExposure(context: string, legal: string, customer: string, signal: AbortSignal) {
+export async function readOrderCreditExposure(context: string, legal: string, customer: string, signal: AbortSignal, action = 'ORDER_CREATE') {
   const config = { signal, handleErrorLocally: true }
   const partners = await http.post<unknown, { items?: unknown[] }>('/main/v1/bp/query', {
     filter: { legalEntityKey: legal, bpCd: customer, name: null, rolesAny: [], registrations: [], lifecycles: [],
@@ -65,7 +65,7 @@ export async function readOrderCreditExposure(context: string, legal: string, cu
     .filter(bp => field(bp, 'bpCd') === customer && field(bp, 'legalEntityKey') === legal)
   const id = matches.length === 1 ? canonicalId(field(matches[0], 'bpId')) : undefined
   if (!id) return 'UNKNOWN'
-  const request = { ...config, params: { action: 'ORDER_CREATE' }, headers: { 'X-Finance-Context': context } }
+  const request = { ...config, params: { action }, headers: { 'X-Finance-Context': context } }
   const response = await http.get<unknown, unknown>(`/fin/credit/v1/partners/${id}/credit-context`, request)
   return exposureObservation(response, id)
 }

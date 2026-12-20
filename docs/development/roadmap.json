@@ -36737,11 +36737,7 @@
           },
           {
             "owner_task_id": "WP04-20",
-            "gap": "OD-R02-AC-029/030、OD-R03-AC-062/067：Sales 真交期、旧谱系退休、精确转移、当前控制、原组恢复与信用锁序采用；G01–G04 仍 UNPROVEN。直接依赖 WP04-19、WP06-02。"
-          },
-          {
-            "owner_task_id": "WP11-07",
-            "gap": "OD-R02-AC-030、OD-R03-AC-067：信用互斥归属、预留、同一 Cut 及 C04 两路锁序的实际同序或隔离；与 WP04-20 联验 G03，仍 UNPROVEN。"
+            "gap": "OD-R02-AC-029/030、OD-R03-AC-062/067：Sales 真交期、旧谱系退休、精确转移、当前控制、原组恢复与信用锁序采用；G01–G04 仍 UNPROVEN。直接依赖 WP04-19、WP06-02。 依 WP04-19/DELIVERY.md 第 56、105 行，OD-R02-AC-030、OD-R03-AC-067 的 G03 仍须在真实销售后继启用时核信用互斥归属、预留、同一 Cut 和 C04 两路实际同序或隔离。WP11-07 的 X39 路径证据未覆盖该联验。"
           }
         ],
         "remaining_scope": "其他未完成目标验收由既有目标覆盖卡和相关 WP14 闭环继续核对；本次不新增卡定义或变更其他目标。 WP04-19 的原 AC 运行 NOT_RUN、G01–G05 UNPROVEN；实际发布部署采用需独立授权，无责任卡，须总控／用户另行授权立卡。",
@@ -36752,9 +36748,14 @@
           }
         ],
         "gap_reconciliation": {
-          "at": "2026-12-07T11:14:33.492255+00:00",
-          "report": "docs/development/evidence/WP04-19/DELIVERY.md",
-          "scope": "按 WP04-19 两条直接消费边、五项未证运行门及实际发布部署采用无责任卡的原文补记剩余出口；保留此前目标审查时间和原 AC／必需修订计数，不把卡级设计通过计为目标运行通过。"
+          "at": "2026-12-20T11:14:21.840603+00:00",
+          "report": "docs/development/evidence/WP11-07/DELIVERY.md",
+          "scope": "仅将 WP11-07 提供信用参加后未证的 G03 销售采用并回原 WP04-20 出口。保留既有依赖、原审查和未证状态，不新增验收或责任卡。",
+          "previous": {
+            "at": "2026-12-07T11:14:33.492255+00:00",
+            "report": "docs/development/evidence/WP04-19/DELIVERY.md",
+            "scope": "按 WP04-19 两条直接消费边、五项未证运行门及实际发布部署采用无责任卡的原文补记剩余出口；保留此前目标审查时间和原 AC／必需修订计数，不把卡级设计通过计为目标运行通过。"
+          }
         }
       }
     },
@@ -45230,54 +45231,69 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP11-07",
-            "gap": "原 AC 01-03～01-08、01-15～01-19、02-01/02-05/04-13/04-20，R1-04、R1-10～R1-13、R1-15～R1-19 及 X22～26、X40～44：采用三类计量、目录证明和 C05，完成实际 BP I02、C06/C07–C12 的预留分支、业务终态和特批，Sales/AR 最终同事务、完整锁序、旧 writer 围栏及真实预留转移；实际消费 Credit 到 GL 类型与可逆身份绑定。"
+            "owner_task_id": "WP04-16",
+            "gap": "原 AC 01-08、01-16、02-02～02-04、02-11～02-17、02-19、04-01～04-03、04-05、04-07～04-08、04-17～04-18、R1-04～R1-05、R1-07～R1-08、R1-18。以真实审批包、报价分配或直接来源完成销售确认与 H08。终核 BP I02、技术资格和交期，在同一事务验证竞争两种顺序、预留到订单的唯一转移、替换与终态、发运前复核和取消恢复，未知确认只查原键。含 X22 销售段和 X39 正式确认锁序。"
+          },
+          {
+            "owner_task_id": "WP11-27",
+            "gap": "原 AC 02-18、04-06、04-09～04-10。用独立 FinancePlan、收入事件和 GL 完成原件联验发票过账。X22 应收段须在 AR 最终事务将未开票本金一次转为 AR_OPEN，连同余额、来源前沿、原结果和 Outbox 同交。验证参加失败全回滚及 GL 已完成后仅补本域应用。"
           },
           {
             "owner_task_id": "WP14-06",
-            "gap": "原 AC 01-03～01-08、01-10～01-19，R1-01～R1-03、R1-15～R1-19 及 X13～14、X34～36：以真实适用角色、资金及贷项业务、正式额度、跨币种 FX 原件、完整报价或直接来源与精确净额完成 Sales/AR 联验；使用实际专业政策、批准者、平台及 GL alias，分别证明 Credit PASS、GL Completion、资金、源 Owner Apply 和物理完成。"
+            "gap": "原 AC 01-01～01-07、01-10～01-14、01-17、01-19～01-20、02-01、02-06、03-01～03-04、03-06～03-10、03-13、03-17、03-19～03-20、R1-01～R1-03、R1-14～R1-17。按正式角色、批准者、政策、双证目录、额度和准确净额联验特批及限制、分页切点、资金、贷项、纠正与跨币种 FX（X13–14、X34–36）。逐 Owner 区分信用决定、GL 完成、资金、源域应用和物理效果。以实际财务链核 OPS-IF-001 可逆身份、002 金额、042 信用请求原件及拒绝零效果的正反向量，042 的目录文字差异另报主控。"
           },
           {
             "owner_task_id": "WP14-08",
-            "gap": "原 AC 01-15～01-19、02-01/02-05/04-13/04-20，R1-10～R1-13、R1-15～R1-19 及 X23～26：以精确产物联验真实多域撤权、回包丢失、迟到原件、ATP 观察及消费者按原键恢复。"
+            "gap": "原 AC 01-09、01-15、01-18、02-05、02-07～02-10、02-20、03-05、03-11～03-12、03-14～03-16、03-18、04-04、04-11～04-16、04-20、R1-06、R1-09～R1-13、R1-19。以准确产物核对跨域冻结、审批撤权与竞争、过时切点、字段披露、未知提交、迟到和原键恢复（X23–26）。核 ATP 仅观察、部分发运 10/25 与无供给副作用。缺键和撤权的本地 404 同体不替代原例的 403 或部分遮罩判据。"
           },
           {
             "owner_task_id": "WP14-09",
-            "gap": "原 AC 01-10～01-14、R1-04、R1-01～R1-03 及 X13～14、X22、X34～36、X40～44：核验实际历史全量采用、真实写者完整证明和历史数据规模；经单独批准演练真实库前滚、旧 writer/PrimaryWriter 切换、接口部署绑定与前向恢复，并核对实际租户授权和资产版本。"
+            "gap": "原 AC 04-19、R1-20～R1-24。在独占测试副本核对历史订单及逐交期采用、原件和墓碑、租户授权、资产版本与写者清单。联验实际规模下目录和余额守恒、排空与新旧写者互斥、切换丢回包、允许或禁止回退及前向恢复（X40–44）。真实库迁移、生产切换另需独立批准。"
           }
         ],
         "classification": "BUSINESS",
         "new_product_execution": true,
         "review_time_recorded_with": "FIN-MASTER-01",
         "gap_reconciliation": {
-          "at": "2026-12-07T09:34:02.071642+00:00",
-          "report": "docs/development/evidence/WP11-06/DELIVERY.md",
-          "scope": "按 WP11-06 DELIVERY 的原 AC 剩余出口和四条直接依赖边逐条归属；保留原目标审查时间、104 项原 AC 和 6 项必需修订的原有计数。",
+          "at": "2026-12-20T11:14:21.840603+00:00",
+          "report": "docs/development/evidence/WP11-07/DELIVERY.md",
+          "scope": "末张主体卡按 AC.md、原目录、既有审查和五条直接依赖边逐项核对。104 项按主要剩余验收责任分列 26、4、37、31、6 项，各列一次。原计量、I02、C05、预留、特批、实际锁、同事务参加及旧写者围栏已有隔离证据，专业来源与外围回调仍需正式联验。原审查时间和计数保留。",
+          "adoption": "WP11-05、WP11-06、WP11-65 的交付及采用提交已在开工基线。WP11-07 的产品祖先已在本地核实的任务远端引用，尚未进入本地主线引用。待 #1488 受保护合入并回读产品和台账。主体卡齐备仅列部分完成，目标不关闭。",
+          "revision_boundary": "OPS-IF-042 正反项在 08-acceptance-catalog.json 与 AC.md 第 118–119 行写作 MAT，消费者为 FIN-CREDIT-01。operations-fixtures/bounded-patches.json 第 178–193 行指向 FIN-CREDIT-R4-SCHEMA-VECTORS.json，仅改第二向量的 422 为 400 说明。WP11-05/DELIVERY.md 第 158–159 行指向 C06。H 只验证本入口拒绝 /limit，不证明冻结向量、零副作用或 MAT 已运行。文字差异交主控核对，保留两项 NOT_RUN，不更改原合同。",
           "previous": {
-            "at": "2026-12-07T01:48:19.289242+00:00",
-            "report": "docs/development/evidence/WP11-05/DELIVERY.md",
-            "scope": "按 WP11-05 剩余出口及 WP11-06、WP14-06/08/09 直接依赖边，连同 WP11-07 下游消费逐条归属；保留原目标审查时间和原 AC/修订计数，不将卡级通过计为目标通过。"
+            "at": "2026-12-07T09:34:02.071642+00:00",
+            "report": "docs/development/evidence/WP11-06/DELIVERY.md",
+            "scope": "按 WP11-06 DELIVERY 的原 AC 剩余出口和四条直接依赖边逐条归属；保留原目标审查时间、104 项原 AC 和 6 项必需修订的原有计数。",
+            "previous": {
+              "at": "2026-12-07T01:48:19.289242+00:00",
+              "report": "docs/development/evidence/WP11-05/DELIVERY.md",
+              "scope": "按 WP11-05 剩余出口及 WP11-06、WP14-06/08/09 直接依赖边，连同 WP11-07 下游消费逐条归属；保留原目标审查时间和原 AC/修订计数，不将卡级通过计为目标通过。"
+            }
           }
         },
         "remaining_exits": [
           {
-            "owner_task_id": "WP11-07",
-            "gap": "原 AC 01-03～01-08、01-15～01-19、02-01/02-05/04-13/04-20，R1-04、R1-10～R1-13、R1-15～R1-19 及 X22～26、X40～44：采用三类计量、目录证明和 C05，完成实际 BP I02、C06/C07–C12 的预留分支、业务终态和特批，Sales/AR 最终同事务、完整锁序、旧 writer 围栏及真实预留转移；实际消费 Credit 到 GL 类型与可逆身份绑定。"
+            "owner_task_id": "WP04-16",
+            "gap": "原 AC 01-08、01-16、02-02～02-04、02-11～02-17、02-19、04-01～04-03、04-05、04-07～04-08、04-17～04-18、R1-04～R1-05、R1-07～R1-08、R1-18。以真实审批包、报价分配或直接来源完成销售确认与 H08。终核 BP I02、技术资格和交期，在同一事务验证竞争两种顺序、预留到订单的唯一转移、替换与终态、发运前复核和取消恢复，未知确认只查原键。含 X22 销售段和 X39 正式确认锁序。"
+          },
+          {
+            "owner_task_id": "WP11-27",
+            "gap": "原 AC 02-18、04-06、04-09～04-10。用独立 FinancePlan、收入事件和 GL 完成原件联验发票过账。X22 应收段须在 AR 最终事务将未开票本金一次转为 AR_OPEN，连同余额、来源前沿、原结果和 Outbox 同交。验证参加失败全回滚及 GL 已完成后仅补本域应用。"
           },
           {
             "owner_task_id": "WP14-06",
-            "gap": "原 AC 01-03～01-08、01-10～01-19，R1-01～R1-03、R1-15～R1-19 及 X13～14、X34～36：以真实适用角色、资金及贷项业务、正式额度、跨币种 FX 原件、完整报价或直接来源与精确净额完成 Sales/AR 联验；使用实际专业政策、批准者、平台及 GL alias，分别证明 Credit PASS、GL Completion、资金、源 Owner Apply 和物理完成。"
+            "gap": "原 AC 01-01～01-07、01-10～01-14、01-17、01-19～01-20、02-01、02-06、03-01～03-04、03-06～03-10、03-13、03-17、03-19～03-20、R1-01～R1-03、R1-14～R1-17。按正式角色、批准者、政策、双证目录、额度和准确净额联验特批及限制、分页切点、资金、贷项、纠正与跨币种 FX（X13–14、X34–36）。逐 Owner 区分信用决定、GL 完成、资金、源域应用和物理效果。以实际财务链核 OPS-IF-001 可逆身份、002 金额、042 信用请求原件及拒绝零效果的正反向量，042 的目录文字差异另报主控。"
           },
           {
             "owner_task_id": "WP14-08",
-            "gap": "原 AC 01-15～01-19、02-01/02-05/04-13/04-20，R1-10～R1-13、R1-15～R1-19 及 X23～26：以精确产物联验真实多域撤权、回包丢失、迟到原件、ATP 观察及消费者按原键恢复。"
+            "gap": "原 AC 01-09、01-15、01-18、02-05、02-07～02-10、02-20、03-05、03-11～03-12、03-14～03-16、03-18、04-04、04-11～04-16、04-20、R1-06、R1-09～R1-13、R1-19。以准确产物核对跨域冻结、审批撤权与竞争、过时切点、字段披露、未知提交、迟到和原键恢复（X23–26）。核 ATP 仅观察、部分发运 10/25 与无供给副作用。缺键和撤权的本地 404 同体不替代原例的 403 或部分遮罩判据。"
           },
           {
             "owner_task_id": "WP14-09",
-            "gap": "原 AC 01-10～01-14、R1-04、R1-01～R1-03 及 X13～14、X22、X34～36、X40～44：核验实际历史全量采用、真实写者完整证明和历史数据规模；经单独批准演练真实库前滚、旧 writer/PrimaryWriter 切换、接口部署绑定与前向恢复，并核对实际租户授权和资产版本。"
+            "gap": "原 AC 04-19、R1-20～R1-24。在独占测试副本核对历史订单及逐交期采用、原件和墓碑、租户授权、资产版本与写者清单。联验实际规模下目录和余额守恒、排空与新旧写者互斥、切换丢回包、允许或禁止回退及前向恢复（X40–44）。真实库迁移、生产切换另需独立批准。"
           }
         ],
-        "remaining_scope": "其他未完成目标原验收与必需修订继续由既有目标覆盖卡和相关 WP14 闭环核对；本次不新增卡定义，不将卡级证据计为目标级通过。"
+        "remaining_scope": "按上述五项核实完整原验收、必需修订和实际采用。专业输入、隔离实跑和真实外部效果分别取证。原 104 项、6 项修订均未登记目标级通过。"
       }
     },
     {
@@ -184896,6 +184912,16 @@
       "at": "2026-12-20T09:11:54.402656+00:00",
       "evidence": "docs/development/evidence/WP08-05/DELIVERY.md",
       "change": "在 #1486 同一 PR 登记 WP08-05 材料义务账与 MAT-MRP-RESIDUAL 只读提供者 DONE。保留工程送审两次 422，初审三项经 R1 修正，独立增量复核 6/6、回执 32/32。开发计 7138 秒。候选登记 197/403，MES-MAT-01、MES-WO-01 保持开放。WO-AC-079／17.1 由 WP14-08 联同 WO、FILE 验证，WO-AC-008 留 WP08-18。完整目标 11/125、修订运行 15/247 不变。产品与台账受保护合入并回读确认后生效。"
+    },
+    {
+      "at": "2026-12-20T10:14:01.957106+00:00",
+      "evidence": "docs/development/evidence/WP11-35/DELIVERY.md",
+      "change": "在 #1489 同一 PR 登记 WP11-35 收货权属、逐行计价与原结果恢复 DONE。首审两项静态不符经 R1 修正，最终树独立增量复核业务 2/2、目录 2/2。开发计 6070 秒。合入后预计 198/403，FIN-INV-01 保持开放，完整目标 11/125、修订运行 15/247 不变。产品与台账受保护合入 main 并回读确认后生效。"
+    },
+    {
+      "at": "2026-12-20T11:14:21.840603+00:00",
+      "evidence": "docs/development/evidence/WP11-07/DELIVERY.md",
+      "change": "在 #1488 同一 PR 登记 WP11-07 信用预留、特批及销售与应收最终参加 DONE。首审五处不符经 R1 修正，接合树独立复核信用 9/9、目录 2/2，原五项均通过。开发计 7938 秒。FIN-CREDIT-01 保留五项缺口，ERP-ORD-01 的 G03 仍待销售采用。受保护合入 main 并回读产品与台账后生效，届时预计 199/403，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -240001,19 +240027,196 @@
         "file:Main:CP6.WebApi/Controllers/Fin/CreditControlController.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-07",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp11-07",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-20T00:16:25.454957+00:00",
+        "baseline_sha": "75902bec68e7b64a26810636254cf6323cadf2e4",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/CARD.md",
+          "sha256": "58020068a09779f747cfa8979e41b16678ff8135b0fb987e623ddb438b086747"
+        },
+        "precheck": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/PRECHECK.md",
+          "sha256": "50ca6abd2f9e95af624eb1455d120b57bcda27a0a8f0146ce30c30ca10f31214"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/R1.md",
+          "sha256": "22b2f63585b9e785c8d7ea4d14d53fd203e89481fa5f2ff5dcce500777a5a188"
+        },
+        "integration": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/INTEGRATE.md",
+          "sha256": "0ba5e55cd3cf05af23124cbcba24ccd6a655c7bbb041eee65ad969512e64bd07"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/LEDGER.md",
+          "sha256": "cf0e9fb1dfb606d2f2ba64a539e21124983f013c24667d2f0fcf5da0a4c931f9",
+          "scope": "本机主总控委托原席在产品复核通过后向 #1488 追加一次台账与生成文档提交。保留分支，受保护合入和远端回读由总控办理。"
+        },
+        "entry_evidence": "docs/development/evidence/WP11-07/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-07/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "DEV-2 借位 Main。直接前置 WP02-10、WP02-13（含余卡 WP02-13b）、WP11-06 均完整 DONE，另核 WP11-05、WP11-65。六卡的交付及采用提交均在开工基线内。C06 按 15 类锁重算额度，处理预留、特批与原结果。销售消费和减值、应收最终参加共用外层事务，按主体、行和交期核证目标，互斥转入 AR_OPEN，保留 FinanceReceipt 和启用、回退约束。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-07/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP11-07/RECEIPT.md",
+          "sha256": "57812914610d11bf0f0a83a50de98a7a116551e51a3c9c0420e589146e432910",
+          "source_sha": "c33a852cd01460e1886cdcb28965571818c65619",
+          "source_tree": "865f9be8348c8ae9f0b4c6c783934601435b88fe",
+          "command": "十项目 Release 构建，run-cp6-tests.py 定向 final，Vitest、vue-tsc 和本地失联刷新回放。",
+          "environment": "DEV-2。Windows，隔离 PostgreSQL 18。账套、角色、伙伴、专业销售目录、特批证明、Sales 和 AR 外围回调及页面传输为模拟输入。实际执行授权、BP I02、政策与双证核算、信用原账、外层事务、AR 发布、可逆绑定和 Outbox 持久化。",
+          "observed_at": "2026-12-20T01:40:06Z",
+          "scope": "首轮开发范围见 DELIVERY.md 第 124–138 行。构建 319 警告、0 错误。后端 42/42，含路由 1、目录 2、信用及迁移 34、订单与 BP 5，无跳过。最终面板 7/7，沿用相邻敞口 5 项，类型检查退出 0。失联刷新一次写、一次按原键查，未命中保留待确认。未证明历史回执的当前资格，首审另有五项不符。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-07/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP11-07/RECEIPT-R1.md",
+          "sha256": "1625495f34a197472d9104300e7ace73097b62e0733bbcd4436801913f4ef57e",
+          "source_sha": "0299f2a0a95aa1976673fa6af8a1e2b2333e28fd",
+          "source_tree": "96cbc923a899c378d8292462ae4c7bac575ff782",
+          "command": "十项目 Release 构建，run-cp6-tests.py 定向 pg、bp，Vitest 面板和两组原件，vue-tsc、浏览器回放。",
+          "environment": "DEV-2。Windows，隔离 PostgreSQL 18。账套、角色、伙伴、专业销售目录、特批证明、Sales 和 AR 外围回调及页面传输为模拟输入。实际执行授权、BP I02、政策与双证核算、信用原账、外层事务、AR 发布、可逆绑定和 Outbox 持久化。",
+          "observed_at": "2026-12-20T10:28:03Z",
+          "scope": "R1 回执第 20–38 行。315 警告、0 错误。后端 24/24（目录 5、信用及前滚 17、BP 冻结顺序 2），无跳过。面板 18/18。交叉复验 10/10，首审和 R1 原件各 5 项。最终类型检查和浏览器回放退出 0。C05、C06、C13、C07 依次调用，历史 RESERVED、当前 SUPERSEDED，无释放按钮。运行时 HEAD 为首次接合头，修正文件已就位，按提交对象与差异摘要复核输入。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-07/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-07/WP11-07-VERIFY-R1/RECEIPT.md",
+          "sha256": "d087bbda86e9c727027837408bb181bb1bef0d3c5beef0686936229f6fb7ed02",
+          "source_sha": "a204769f32c2351dbbe7f570983302bfa99519ea",
+          "source_tree": "b64794ae309f22a1baa7fbdbbfeee224b4c19fe3",
+          "command": "接合树十项目 Release 独立构建，run-cp6-tests.py --no-build 两组，Vitest Recovery.spec.ts。",
+          "environment": "INTEGRATION-2。Windows，隔离 PostgreSQL 18。账套、角色、伙伴、专业销售目录、特批证明、Sales 和 AR 外围回调及页面传输为模拟输入。实际执行授权、BP I02、政策与双证核算、信用原账、外层事务、AR 发布、可逆绑定和 Outbox 持久化。",
+          "observed_at": "2026-12-20T11:06:10.8618551Z",
+          "scope": "独立增量复核第 28–97 行。315 警告、0 错误。实跑 11/11，信用 9、目录 2，无失败或跳过。另跑组件 1 例，八种异常均保留待确认，合法对照补读原评估和当前预留，无重复写。逐交期对调在回调前拒绝，正确 11、14 可按原键读回。四条下游路径实核锁序和模式，替换前 8/32 与扣除后 0/24 的快照各有独立引用。历史与当前资格分开，七种误收消除。五项阻断均已通过复验。其余未变路径按原回执复用，未再跑全站类型检查或浏览器。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-07/DELIVERY.md",
+        "source_sha": "a204769f32c2351dbbe7f570983302bfa99519ea",
+        "remote_main_sha": "a204769f32c2351dbbe7f570983302bfa99519ea",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1488",
+        "scope": "两处 SHA 均指 #1488 已推送且经独立复核的产品祖先。remote_main_sha 仅标记主线须包含的提交。尚未确认远端合并，产品和台账随同一 PR 受保护合入 main 并经总控回读确认同时包含两提交后，本卡 DONE 才生效。仅覆盖信用预留、特批、销售与应收最终参加及切换约束。FIN-CREDIT-01 保持开放，未确认目标整体验收或生产采用。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-07/DELIVERY.md",
+        "started_at": "2026-12-20T00:17:11.4298359Z",
+        "official_started_at": "2026-12-20T00:16:25.454957+00:00",
+        "technical_verified_at": "2026-12-20T10:48:58.895010Z",
+        "verified_at": "2026-12-20T11:06:10.8618551Z",
+        "effective_seconds": 7938,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP11-05",
+          "WP11-06",
+          "WP11-65"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/RECEIPT-INTEGRATE.md",
+          "sha256": "0cfc2f60b5784efdd7dcb10fdc61ae3e2ff9b05eeeb6bdb084c9a33bca45dcd1",
+          "scope": "接合回执第 120–123 行。初次 4805 秒、R1 2011 秒，已含两段收尾差额共 20 秒。接合 1122 秒，开发有效上界共 7938 秒。首轮已扣纯等锁 180 秒，R1 排锁 85 秒与工作重叠不扣。原有效额度余 20862 秒，未达 4 小时检查点。原墙钟截止 2026-12-20T12:17:11Z。轮间等复核与调度不计开发，复用不重复计费，未开 R2。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1033,
+          "r1_effective_seconds": 928,
+          "total_effective_seconds": 1961,
+          "scope": "首审回执第 109 行及增量复核回执第 154–156 行。按各自计时截止点取上界，排锁与静态核对重叠，独立复核单列，不计入开发。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-20T11:06:52.868954Z",
+          "as_of": "2026-12-20T11:14:21.840603+00:00",
+          "elapsed_seconds": 449,
+          "scope": "本轮首次启动到台账登记时向上取整。生成、核查、提交后的累计时间见 RECEIPT-LEDGER.md，不另计卡池。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮开发",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/RECEIPT.md",
+              "sha256": "57812914610d11bf0f0a83a50de98a7a116551e51a3c9c0420e589146e432910"
+            },
+            "tested_commit": "c33a852cd01460e1886cdcb28965571818c65619",
+            "tested_tree": "865f9be8348c8ae9f0b4c6c783934601435b88fe",
+            "observed_at": "2026-12-20T01:40:06Z",
+            "result": "PASS",
+            "scope": "仅指首轮定向验证。pg1 的 Outbox 外键缺两列唯一键，pg2 的模拟角色被 BP 拒绝，pg3 暴露保存点事务号、原字节拆读与自审错误。修正后 pg4 对应 4 项通过，最终组及类型检查见首轮证据。早期失败保留。"
+          },
+          {
+            "stage": "WP11-07-VERIFY",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-07/WP11-07-VERIFY/RECEIPT.md",
+              "sha256": "ae7c22bad68936ddbe18788ee4bc80be270b20008a9a56b4252ba7dc165690db"
+            },
+            "tested_commit": "c33a852cd01460e1886cdcb28965571818c65619",
+            "tested_tree": "865f9be8348c8ae9f0b4c6c783934601435b88fe",
+            "observed_at": "2026-12-20T01:59:48Z",
+            "result": "FAIL",
+            "scope": "首审回执第 13–54 行。后端 11/13，独立 V1、V2 失败，页面原 7 项通过，独立 2/4。五处不符为逐交期目标调换仍提交，C06 谱系和销售消费例外锁模式偏差，替换扣除前后快照共用摘要，页面误将历史预留视为当前可释放，八个异常回执误收七个。锁模式部分据静态核对，快照据原件比对。"
+          },
+          {
+            "stage": "R1",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/RECEIPT-R1.md",
+              "sha256": "1625495f34a197472d9104300e7ace73097b62e0733bbcd4436801913f4ef57e"
+            },
+            "tested_commit": "0299f2a0a95aa1976673fa6af8a1e2b2333e28fd",
+            "tested_tree": "96cbc923a899c378d8292462ae4c7bac575ff782",
+            "observed_at": "2026-12-20T10:28:03Z",
+            "result": "PASS",
+            "scope": "接入 f935a0fe6409a9f458c9569e1ae663e7da325587 后修正五项。双证逐交期重算，锁齐再读目录，扣除视图另算摘要，重读 C07 或 C12，按 C05 和原分配核对回执。保留模拟键类型推断和根评估标识、特批使用次数两条反例的失败记录，最终通过。"
+          },
+          {
+            "stage": "INTEGRATE",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP11-07/RECEIPT-INTEGRATE.md",
+              "sha256": "0cfc2f60b5784efdd7dcb10fdc61ae3e2ff9b05eeeb6bdb084c9a33bca45dcd1"
+            },
+            "tested_commit": "a204769f32c2351dbbe7f570983302bfa99519ea",
+            "tested_tree": "b64794ae309f22a1baa7fbdbbfeee224b4c19fe3",
+            "observed_at": "2026-12-20T10:48:58.895010Z",
+            "result": "REUSED",
+            "scope": "第二父为主线 e70350fe862c933e3bf8339fafd54010c0cb67cf。第一父独有 31、主线独有 30 个文件均保留，三处共用登记核对两侧并集，Core 目录 2506 个触发器、774 个函数、362 条迁移。本阶段仅静态核对和复用，无构建测试。接合树实跑见独立增量复核。"
+          }
+        ],
+        "rework_rounds": 1,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP11-07/AC.md",
+          "inventory_count": 104,
+          "original_ac_count": 104,
+          "supplemental_count": 0,
+          "revision_count": 6,
+          "scope": "AC.md 第 7–110 行对齐 commercial-finance.json /targets/12/cases。四组各 20 条和 R1 的 24 条，直接适用 71、前置合同 24、外部 9。两笔 80 争 100 仅一笔成功，25 增至 32 只占 7，正常发运增量 0。未知提交按原键恢复，释放只退预留，第二交期失败整笔回滚，订单 25 转 AR 25 仅计一次。未穷尽调度、权限与外部原件。第 116–121 行六条修订中，OPS-IF-001 有可逆绑定局部证据，002 有准确金额正反例，042 的信用入口仅核自身 400 和字段路径，未按原向量完成整例。104 项和 6 项均保留 NOT_RUN。"
+        },
+        "remaining_scope": "DELIVERY.md 第 78–86 行与五条直接后继相符。正式销售确认归 WP04-16，应收过账归 WP11-27，财务原件和准确金额联验归 WP14-06，跨域撤权及原键恢复归 WP14-08，历史写者与切换演练归 WP14-09。逐项范围见 FIN-CREDIT-01 的 completion_audit。未执行正式审批、全量历史、统计时延、全量回归、真实库迁移、生产切换及对外投递。"
+      }
     },
     {
       "id": "WP11-08",
@@ -242304,20 +242507,201 @@
         "file:Main:CP6.Core/Services/Fin/StockFinBridge.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-35",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp11-35",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-20T01:00:07.188143+00:00",
+        "baseline_sha": "75902bec68e7b64a26810636254cf6323cadf2e4",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/CARD.md",
+          "sha256": "b636afc4613bbc78127f75406d969dcf886396004a7fcbe74121d8e7a814b51f"
+        },
+        "precheck": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/PRECHECK.md",
+          "sha256": "0a9e56ddc67252eaa8c5c3e5c31820829db3c2106db324f5b38594afc4b346f1"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/R1.md",
+          "sha256": "21a2699a714d96fcdab5a8af0487377d76adf80e9df01fab427011ac83186bf0"
+        },
+        "integration": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/INTEGRATE.md",
+          "sha256": "0f052e5e956a7c68351a11b52b586d3ee0587399fd10838a577905ae5c7c9a8d"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/LEDGER.md",
+          "sha256": "31a96b3309cd2624c4ed2d3d891dbaf47fdf15101c2a9a07dbf034885f219fe9",
+          "scope": "本机主总控委托原席在产品复核通过后，向 #1489 追加一次台账与派生文档提交。保留分支，受保护合入和远端回读由总控办理。"
+        },
+        "entry_evidence": "docs/development/evidence/WP11-35/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-35/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "九项直接前置和 WP02-13b 均 DONE，十组交付与采用提交均可从开工基线到达。仅核 R10 收货段。C01 按实际发生时间和知识切点核来源、当前资格与权属。C02 按实收行、原份额预算、获批单价及政策计价。效果、行、头、原层、GRNI 候选、命令、终态和本地检查点同交，支持这两类命令的原键恢复与 C09 复看。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-35/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT.md",
+          "sha256": "426ea32d4d7d8b6c6b72fa885bf81f16cd4ad9e2357bf72bc907985457a37f40",
+          "source_sha": "678d51a70a0d1bd0fb60e6f31480a85659a7b32e",
+          "source_tree": "a307f5406c95d04d47916618d06ba5f00846c6c1",
+          "command": "十项目 dotnet build Release，dotnet test --no-build 定向 final-receipt、final-catalog，Vitest、vue-tsc 和本地浏览器回放。",
+          "environment": "DEV-4，Windows，隔离 PostgreSQL 18.6。采购商业根由夹具入库，调用真实采购、GR、IN、Stock 和财务服务。专业到货、质量、库位、批准日历、外部权属、价格和政策使用标注模拟输入。计价结果由服务计算。浏览器模拟身份和 HTTP，回放隔离库原响应。",
+          "observed_at": "2026-12-20T02:11:18Z",
+          "scope": "首轮开发回执第 7–25 行。构建 319 警告、0 错误。后端 12/12（本卡 7、采购准入两种原件、双批收货及旧桥两项），两项目录 2/2，组件 7/7，均无跳过。类型检查退出 0。在途刷新后写入、查原键和查详情各一次。后续待定键修正由组件及类型检查覆盖。R10 仅核 C02Request、C02Outcome、C09Result 的结构子集。同 SKU 两行各保来源，90 位整数及 18 位小数单价原文保留，缺价、无据零价或权属未证均待定。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-35/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT-R1.md",
+          "sha256": "f21ba6dc1845ae6c189d53f7cb5f0d839dfc9c9ff6ddc8f914401e1f53019988",
+          "source_sha": "ec733b07de84655e6483e04492e2718191ed9c7e",
+          "source_tree": "f15e4d13eaded8efe2886532968be279f837bd1f",
+          "command": "十项目离线 Release 构建，dotnet test --no-build --no-restore 筛选 WP1135_ 及两项目录，Vitest、vue-tsc、reopen.mjs。",
+          "environment": "DEV-4，Windows，隔离 PostgreSQL 18.6。采购商业根由夹具入库，调用真实采购、GR、IN、Stock 和财务服务。专业到货、质量、库位、批准日历、外部权属、价格和政策使用标注模拟输入。计价结果由服务计算。浏览器模拟身份和 HTTP，回放隔离库原响应。",
+          "observed_at": "2026-12-20T09:00:47.0981244Z",
+          "scope": "R1 回执第 19–44 行。315 警告、0 错误，业务及前滚 9/9，目录与依赖 2/2，页面 12/12，均无跳过，类型检查和回放退出 0。新增到期、同版跨切点续办和历史重读验证。浏览器核对三次、计价一次、命令查询及详情各一次，重查与刷新均无写按钮。到期、撤回的页面断言来自组件。原采购准入与旧桥独立组沿用首轮证据，仅在本卡用例复验旧桥跳过正式来源。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-35/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-35/WP11-35-VERIFY-R1/RECEIPT.md",
+          "sha256": "2ffb99d682d6c1baf7bba138931cf544118b5bc8954db8600cd7c71914d70f72",
+          "source_sha": "2db66edefdb05500489e9b80e8cf30745a564343",
+          "source_tree": "e8d5d9af5ce2277619f12eea5caa6e2110f0c1e9",
+          "command": "最终树独立构建十项目 Release，dotnet test --no-build --no-restore 分组串行执行后继观察与原值复看两例、实际安装目录与依赖两例。",
+          "environment": "INTEGRATION-2，Windows，隔离 PostgreSQL 18.6。采用与 R1 相同的专业输入模拟边界，复核实际业务原件。",
+          "observed_at": "2026-12-20T10:07:02Z",
+          "scope": "独立增量复核 PASS，见复核回执第 17–45、55–63 行。315 警告、0 错误。实跑 X、Y 2/2 及最终目录 2/2，均无失败或跳过。到期未计价仍待证，同版首次满足可续办，原待证工作保留。已计价后撤回的 99.00 输入不覆盖原值，关期可按当前读权复看。60 EA × 1/1 × 5.00 CNY 得原额 300，确认 300.00，GRNI 候选与确认额同一效果，只计一次。其余 7 项含旧快照前滚、页面 12 项、类型与浏览器复用 R1，旧桥两项复用首轮，仅证旧路径。复用与增量不叠加。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-35/DELIVERY.md",
+        "source_sha": "2db66edefdb05500489e9b80e8cf30745a564343",
+        "remote_main_sha": "2db66edefdb05500489e9b80e8cf30745a564343",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1489",
+        "scope": "两个 SHA 均为 #1489 已推送的产品祖先。remote_main_sha 仅标记主线须包含的提交，尚未确认远端合并。待产品和台账随同一 PR 受保护合入 main，经总控回读核实两提交均已包含后，本卡 DONE 才生效。仅交付 C01、C02 本币逐叶收货价值和本地原结果查询。FIN-INV-01 保持开放，未确认整体验收或生产采用。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "WP07/WP10：收货商业事实、真实Stock Receipt与所有权转移证据",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-35/DELIVERY.md",
+        "started_at": "2026-12-20T01:00:53.3040298Z",
+        "official_started_at": "2026-12-20T01:00:07.188143+00:00",
+        "technical_verified_at": "2026-12-20T09:33:07.6149910Z",
+        "verified_at": "2026-12-20T10:07:02Z",
+        "effective_seconds": 6070,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-04",
+          "S01-10",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP07-06",
+          "WP10-03",
+          "WP10-14",
+          "WP11-04",
+          "WP11-08"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT-INTEGRATE.md",
+          "sha256": "abacb9dae7ac97535ed9787bd13e3fab2404106cf86c59b336dd771708840ae4",
+          "scope": "接合回执第 132–136 行。首轮 4065 秒及 R1 1490 秒均为上界，已扣可确认的纯等锁 160 和 10 秒。两轮收尾 14 和 11 秒、主线接合 490 秒已计入，合计上界 6070 秒。原有效额度余 22730 秒，未达 4 小时检查点，原墙钟截止 2026-12-20T13:00:53Z。调度、排队、独立复核及台账不计入开发，重叠工作和复用不重复计费。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1211,
+          "r1_effective_seconds": 781,
+          "total_effective_seconds": 1992,
+          "scope": "首轮复核回执第 101 行含中断，排锁与静态核对重叠，保守取墙钟上界。增量复核回执第 108 行核至 10:06:50.8663015Z。两轮按回执核算点单列，最终 PASS 时间据 LEDGER.md 第 8 行。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-20T10:07:33.614523Z",
+          "as_of": "2026-12-20T10:14:01.957106+00:00",
+          "elapsed_seconds": 389,
+          "scope": "本轮首次启动至台账写入的墙钟秒数向上取整，生成、核对及提交后的累计时间见 RECEIPT-LEDGER.md。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮开发",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT.md",
+              "sha256": "426ea32d4d7d8b6c6b72fa885bf81f16cd4ad9e2357bf72bc907985457a37f40"
+            },
+            "tested_commit": "678d51a70a0d1bd0fb60e6f31480a85659a7b32e",
+            "tested_tree": "a307f5406c95d04d47916618d06ba5f00846c6c1",
+            "observed_at": "2026-12-20T02:11:18Z",
+            "result": "PASS",
+            "scope": "修正前 red 缺价值表，pg-owner 外键 42830，pg-owner3 为 7/8，提交前撤权先报 409。补全含摘要的外键，调整最终披露检查顺序，复验同体 404 和回滚。前端包装未解析 Vitest，改用本树 Node 入口。待定时刷新丢原键由 waiting-red 复现，修正后 waiting-green 7/7。首轮通过范围见 validation_evidence。"
+          },
+          {
+            "stage": "WP11-35-VERIFY",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-35/WP11-35-VERIFY/RECEIPT.md",
+              "sha256": "f471390a9942ee4a2faeab07eb381424a29e85cdbb4c059cfb4e5ab2d02c5b22"
+            },
+            "tested_commit": "678d51a70a0d1bd0fb60e6f31480a85659a7b32e",
+            "tested_tree": "a307f5406c95d04d47916618d06ba5f00846c6c1",
+            "observed_at": "2026-12-20T02:33:56Z",
+            "result": "FAIL",
+            "scope": "初次构建中断无成功退出证据，续接增量构建成功。首组 3/5，旧桥两项因宿主路径缺失失败，补运行路径后仅复跑该两项 2/2，目录 2/2。独立复算采用 amounts-verified，原草稿作废。首审第 7–11 行静态发现两项业务不符。未计价到期误提示历史更正，同版跨切点不能续办。已计价行重查或刷新无法复看原金额与候选。两项均无当时的后端运行红态。"
+          },
+          {
+            "stage": "R1",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT-R1.md",
+              "sha256": "f21ba6dc1845ae6c189d53f7cb5f0d839dfc9c9ff6ddc8f914401e1f53019988"
+            },
+            "tested_commit": "ec733b07de84655e6483e04492e2718191ed9c7e",
+            "tested_tree": "f15e4d13eaded8efe2886532968be279f837bd1f",
+            "observed_at": "2026-12-20T09:00:47.0981244Z",
+            "result": "PASS",
+            "scope": "经 7f9173a657ef0ed4f19cd5e4e4abff898a811d40 接入主线，保留双方目录。前滚增加观察切点，按未用份额追加同版观察，分列当前权属和原效果。页面新增场景修正前 4 失败、7 未选，到期和同版续办拆开后 12/12。新后端用例 X、Y 通过，未在旧合同上补造运行失败。"
+          },
+          {
+            "stage": "INTEGRATE",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-35/RECEIPT-INTEGRATE.md",
+              "sha256": "abacb9dae7ac97535ed9787bd13e3fab2404106cf86c59b336dd771708840ae4"
+            },
+            "tested_commit": "2db66edefdb05500489e9b80e8cf30745a564343",
+            "tested_tree": "e8d5d9af5ce2277619f12eea5caa6e2110f0c1e9",
+            "observed_at": "2026-12-20T09:33:07.6149910Z",
+            "result": "REUSED",
+            "scope": "接入主线 f935a0fe6409a9f458c9569e1ae663e7da325587。本卡独有 25 个文件保持一致，共用 Program.cs 与身份目录保留两侧登记，静态核对触发器 2499、函数 772、迁移 361。该阶段未构建或执行测试，最终树的实际安装与增量验证另见独立复核。"
+          }
+        ],
+        "rework_rounds": 1,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP11-35/AC.md",
+          "inventory_count": 492,
+          "original_ac_count": 102,
+          "supplemental_count": 390,
+          "revision_count": 18,
+          "scope": "AC.md 第 7–498 行逐项对应清单。102 条原 AC 中 37 条仅核收货部分，48 条其他 SPEC 和 17 条跨域整例未运行。390 条补充中，SC12 仅收货段，4 条份额与向量篡改、1 条 C01 拒绝恢复及 18 条冷查变异有局部证据，10 条权限向量未逐字执行，22 条复用 WP02 入口且未逐值运行。其余 334 条涉及其他命令、算法、采用、连续场景或后继资格，未运行。第 504–521 行的 18 条修订中，OPS-IF-029、038、039、030 正反共 8 条仅有局部证据，017、026、040、041、049 正反共 10 条未运行。492 项与 18 条修订的整例状态均保留 NOT_RUN。"
+        },
+        "remaining_scope": "DELIVERY.md 第 41–52 行六条直接后继。WP04-22 采用原价值、当前状态与完整切点，WP11-36 接计价算法、层消耗、合法零、临时价值和分摊，WP11-63 接 H30 绑定与独占资格，WP14-06 接财务义务、退货纠正和关账，WP14-08 接跨域撤权、迟到、UNKNOWN 和恢复，WP14-09 接旧写者、迁移、切换与回退演练。另留 WP11-37 清算、WP11-38 发货价值、WP11-43 成本结果、WP11-44 冲正、WP11-45 全命令恢复与对账。WMS-STOCK-01 跨域整例仍归 WP14-08，FIN-CLOSE-01 完整应计与应用水位仍须 WP11-56、WP14-06 联验。未验真实专业签发、全部上游审批、多币种、完整 HTTP 与耗时矩阵、全量回归、GL、资金和生产启用。"
+      }
     },
     {
       "id": "WP11-36",
@@ -324815,7 +325199,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1522584.532,
+      "effective_seconds": 1536592.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -324973,7 +325357,9 @@
         "WP11-13",
         "WP05-62",
         "WP10-07",
-        "WP08-05"
+        "WP08-05",
+        "WP11-35",
+        "WP11-07"
       ],
       "closed_targets": [
         "OA-DEF-01",
