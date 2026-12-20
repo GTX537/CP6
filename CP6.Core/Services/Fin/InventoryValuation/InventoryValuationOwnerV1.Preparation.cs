@@ -16,7 +16,7 @@ public sealed partial class InventoryValuationOwnerV1
     private sealed record Frame(Physical Physical, Cut Cut, Current? Current, Input? Input, InventoryEvidenceV1? Evidence,
         string Head, string Pool, long PoolVersion, JsonElement Source, JsonElement Portion, JsonElement Ownership,
         FulfilmentRefV1 SourceRef, FulfilmentRefV1 PortionRef, FulfilmentRefV1 OwnershipRef,
-        InventoryPreparationV1 Preparation, string Core, string? Raw, string? Final);
+        InventoryPreparationV1 Preparation, string Core, string? Raw, string? Final, PoolState? HeldPool);
 
     private async Task<Frame> Resolve(Session session, ManufacturingFinanceScopeV1.LedgerRow book, Physical physical,
         Cut cut, Guid command, CancellationToken ct, bool preparing = false)
@@ -43,7 +43,7 @@ public sealed partial class InventoryValuationOwnerV1
         catch (JsonException) { throw Stale("SOURCE_LINEAGE_CONFLICT"); }
         var revision = input?.Revision ?? 0;
         var reason = Assess(physical, proof, revision, cut.At);
-        var owned = reason is null or "POLICY_UNPROVEN" or "PENDING_MISSING_VALUE";
+        var owned = reason is null or "POLICY_UNPROVEN" or "PENDING_MISSING_VALUE" or "MISSING_VALUE_BLOCKED";
         var sameRevision = current != null && current.Revision == revision;
         if (sameRevision && !current!.Evidence.AsSpan().SequenceEqual(input?.Original))
             throw Stale("SOURCE_LINEAGE_CONFLICT");
@@ -107,6 +107,7 @@ public sealed partial class InventoryValuationOwnerV1
             dimensions.lotKey, dimensions.revisionKey, dimensions.ownershipKey, baseUom = baseUnit, book.Currency };
         var pool = Hash(poolKey);
         // 已有价值的复看不创建写准备。执行和异键收敛仍须通过原期间门。
+        PoolState? heldPool = null;
         if (preparing && current?.Effect != null)
             return Project(null, null, null, null, 0);
         var date = leaf.OccurredAt.UtcDateTime.Date;
@@ -115,10 +116,8 @@ public sealed partial class InventoryValuationOwnerV1
         var periodVersion = await db.Database.SqlQueryRaw<string>("""
             SELECT xmin::text AS "Value" FROM public."Fin_FiscalPeriod" WHERE "Id"={0} AND "TenantId"={1}
             """, period!.Id, Tenant).SingleAsync(ct);
-        var poolVersion = await db.Database.SqlQuery<long>($"""
-            SELECT coalesce(max(pool_revision),0) AS "Value" FROM cp6_fin_inv_v1.effects
-            WHERE tenant_id={Tenant} AND ledger_id={book.Id} AND pool_key={pool}
-            """).SingleAsync(ct);
+        heldPool = await HoldPool(book.Id, pool, ct);
+        var poolVersion = heldPool.Version;
         var expected = new
         {
             sourceVersion = "1", sourceHeadDigest = head, portionVersion = "1",
@@ -138,23 +137,31 @@ public sealed partial class InventoryValuationOwnerV1
         else if (current?.Effect == null && current?.Head == head && reason == null)
         {
             var policy = proof!.Policy;
-            var price = proof.Price!;
+            var price = proof.EffectivePrice(baseUnit, cut.At)!;
             var value = Decimal(price.UnitValue).Multiply(InventoryDecimal.Parse(target.BaseQuantity, InventoryDecimalProfile.NonNegativeQty12).Value);
             if (value.Scale > 18) throw Stale("CALCULATION_SCALE_EXCEEDED");
             raw = value.ToString();
             final = Amount(value, policy.Scale, policy.Rounding);
+            var rounding = new { mode = policy.Rounding, currencyScale = policy.Scale, calculationScale = 18,
+                residueRule = "ABS_REMAINDER_DESC_THEN_LAYER_ORDER_THEN_LINE_KEY" };
+            var missingValue = proof.Missing?.Wire(proof) ?? new { kind = "PENDING" };
+            var provisional = proof.Missing?.Provisional?.Wire(policy.Scale) ?? new { kind = "DISABLED" };
             var basis = Sealed(new
             {
                 policyId = policy.Id, policyVersion = policy.Version, policy.Currency, fxRef = (object?)null,
                 priceOrCostRef = Ref("MAIN-FINANCE", price.Id, price.Version, new { target, price }),
                 policy.AllocationBasis, effectiveAt = leaf.OccurredAt,
-                methodBasis = new
+                methodBasis = policy.Method == "MOVING_AVERAGE" ? (object)new
+                {
+                    policy.Method, poolRef = new FulfilmentRefV1(Owner, pool, poolVersion.ToString(CultureInfo.InvariantCulture), heldPool.Digest),
+                    expectedPoolRevision = poolVersion, divisionRule = "EXACT_RATIONAL_THEN_QUANTIZE_HALF_EVEN_18",
+                    calculationScale = 18, carryRule = "PERSIST_EXACT_NUMERATOR_DENOMINATOR_AND_UNROUNDED_VALUE_DELTA",
+                    negativeRule = "BLOCK", missingValue, provisional, rounding
+                } : new
                 {
                     policy.Method, layerOrder = new[] { "AvailableAt", "OccurredAt", "SourceOwner", "SourceType", "SourceId",
                         "SourceLineId", "SourceVersion", "LayerId" }, negativeRule = "BLOCK",
-                    missingValue = new { kind = "PENDING" }, provisional = new { kind = "DISABLED" },
-                    rounding = new { mode = policy.Rounding, currencyScale = policy.Scale, calculationScale = 18,
-                        residueRule = "ABS_REMAINDER_DESC_THEN_LAYER_ORDER_THEN_LINE_KEY" }
+                    missingValue, provisional, rounding
                 }
             }, "basisDigest");
             operation = "INV-C02";
@@ -168,14 +175,15 @@ public sealed partial class InventoryValuationOwnerV1
             var issue = reason;
             if (action == null && current?.Head != head && issue == null)
                 issue = current?.Effect != null ? "CORRECTION_PENDING" : "SOURCE_HEAD_STALE";
-            var state = current?.Effect != null ? issue == null ? "APPLIED" : "CORRECTION_PENDING" :
-                issue == null ? "READY" : "PENDING";
+            var valuedState = proof?.Missing?.Provisional == null ? "APPLIED" : "PROVISIONAL";
+            var state = current?.Effect != null ? issue == null ? valuedState : "CORRECTION_PENDING" :
+                issue == null ? "READY" : issue == "MISSING_VALUE_BLOCKED" ? "BLOCKED" : "PENDING";
             var preparation = new InventoryPreparationV1(book.Id, target.Receipt, part, physical.Movement, target.StockRoot,
                 leaf.Part.Item, target.BaseQuantity, baseUnit, leaf.OccurredAt, cut.At, state, issue, action, request,
                 request.HasValue ? Hash(request.Value.GetProperty("binding")) : null, current?.Effect,
                 sourceRef, ownershipRef, portionRef, portion, ownership);
             return new(physical, cut, current, input, proof, head, pool, poolRevision, source, portion, ownership,
-                sourceRef, portionRef, ownershipRef, preparation, coreDigest, originalAmount, roundedAmount);
+                sourceRef, portionRef, ownershipRef, preparation, coreDigest, originalAmount, roundedAmount, heldPool);
         }
     }
 }

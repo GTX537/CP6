@@ -184936,6 +184936,11 @@
       "at": "2026-12-20T13:54:32.251764+00:00",
       "evidence": "docs/development/evidence/WP11-52/DELIVERY.md",
       "change": "在 #1490 同一 PR 登记 WP11-52 资产类别和卡片受控激活 DONE。首审四处静态不符已在 R1 修正，开发 PostgreSQL 7/7、组件 32/32，独立增量复核实跑换版 1/1，重复用例不累加。开发计上界 7617 秒。旧长组 64 项未验证。FIN-ASSET-01 保持开放，FIN-CLOSE-01 的资产折旧及关账义务转由 WP11-53、WP11-55 接续。产品与台账随本 PR 受保护合入 main 并经回读确认后生效，届时预计 200/403，完整目标 11/125、修订运行 15/247 不变。"
+    },
+    {
+      "at": "2026-12-20T15:18:07.585180+00:00",
+      "evidence": "docs/development/evidence/WP11-36/DELIVERY.md",
+      "change": "在 #1491 同一 PR 登记 WP11-36 库存层计量 DONE。首审选层舍入、待证恢复和回执同缺三项经 R1 修正，R1 发现的外币运费汇率误判经 R2 限定修正，独立增量复核 4 项通过。首轮浏览器失败保留，R1 单次 FIFO 回放通过，R2 额外点击未执行。开发上界 7536 秒，复核及台账单列。产品与台账受保护合入 main 并回读确认后生效，届时预计 201/403。FIN-INV-01 开放，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -242737,20 +242742,305 @@
         "file:Main:CP6.Core/Services/Fin/StockFinBridge.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP11.md",
       "card_anchor": "wp11-36",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp11-36",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-20T10:32:07.480759+00:00",
+        "baseline_sha": "e70350fe862c933e3bf8339fafd54010c0cb67cf",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/CARD.md",
+          "sha256": "110849ee5bc6b25a44ff6817dc35e544287582bceb06daae168daf28ad4e9e74"
+        },
+        "precheck": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/PRECHECK.md",
+          "sha256": "32b3a824014bf74fc563c040ba7e829ed02d9a1acf04a4855ab7084a035d42e5"
+        },
+        "integration": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/INTEGRATE.md",
+          "sha256": "0f558e8c7f1eff5f0ff9d7ef4613d4323b3c79566473a8738befdd33e1d5e384"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/R1.md",
+          "sha256": "a29f5f42e32aa985834464106cf5a5938181e93f2ef83ae3fd770f31ad1692c7"
+        },
+        "rework_integration": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/R1-INTEGRATE.md",
+          "sha256": "989f5f4b9c5c860b8586dc2cea7708204b257e7255d3e4d4291bb2d082c224be"
+        },
+        "rework_r2": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/R2.md",
+          "sha256": "1dec0cf07e97cd53094a743408a161d079cc409218f3f721afa442e02b7952ff"
+        },
+        "rework_r2_continuation": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/R2-FINISH.md",
+          "sha256": "ca9ba0cc7c15161f57b20bcd800bd3cdb542f8b6f4d4163c4e9143e96ab61624"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/LEDGER.md",
+          "sha256": "44362d35cf905088223f2361b5044171707339556bbfc8c3aebb144cff085154",
+          "scope": "本机主总控按当前用户授权委托原席在产品复核通过后为 #1491 追加一次台账和生成文档提交。保留分支，受保护合入和远端回读由总控接续。"
+        },
+        "entry_evidence": "docs/development/evidence/WP11-36/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP11-36/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "三个直接前置和 WP02-13 的余卡 WP02-13b 均 DONE，来源与采用提交均为开工基线祖先。交付 FIFO 稳定层序和消耗、移动平均整池锁和精确余数、批准标准成本及差异、个别计价完整无重叠份额、缺层禁止或待证、批准暂估和合法零、运税费及尾差分配，含原键恢复与页面。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP11-36/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT.md",
+          "sha256": "141d79863615e34020fe906a618e33dd0fa239afb4972ea55fcf33e1683c5488",
+          "source_sha": "998cc4a25b81bf54fcb8137957bc5fd9cfadc863",
+          "source_tree": "3c260a7d8054c37f3a0c15e8407903273e0f8771",
+          "command": "十项目 Release 构建，dotnet test --no-build 定向分组，Vitest 和 vue-tsc --build。",
+          "environment": "DEV-4，Windows，隔离 PostgreSQL 18。实际执行 Main 授权、期间门、原生事务、GR、IN、Stock、C02、计量、操作账和出站。采购、质量等上游夹具及专业政策、权属、价格、汇率、零价和暂估批准、标准、业务号模拟。",
+          "observed_at": "2026-12-20T11:30:05.3506052Z",
+          "scope": "DELIVERY.md 第 43–63、81–86 行。构建 315 警告、0 错误。按用例和参数去重，后端 30 项通过，含本卡 14、前滚 1、目录 2、收货及旧桥 13。组件去重 20 项通过，类型检查退出 0。仅限当轮分组，不含失败的浏览器整例。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-36/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R1.md",
+          "sha256": "ba6bad6d295570ef2e301c8f1afa106e33e000cdd9145552af29c9af91b91022",
+          "source_sha": "f24d29add3278e55f32b8c1fbbb003beaa845fe8",
+          "source_tree": "eeffd3d928145b8de229244ce27a2c1abb8d28ee",
+          "command": "十项目离线 Release 构建，run-cp6-tests.py --no-build --jobs 1，Vitest 计量面板、vue-tsc --build 与 replay.mjs。",
+          "environment": "DEV-4，Windows，隔离 PostgreSQL 18。实际执行 Main 授权、期间门、原生事务、GR、IN、Stock、C02、计量、操作账和出站。采购、质量等上游夹具及专业政策、权属、价格、汇率、零价和暂估批准、标准、业务号模拟。 页面使用模拟身份和 HTTP。",
+          "observed_at": "2026-12-20T14:02:04.5004925Z",
+          "scope": "DELIVERY.md 第 98–101 行。构建 315 警告、0 错误，定向算法和事务 13/13，最终组件 11/11，类型检查退出 0。一次 FIFO 浏览器回放分表核对 38.00、300.00 和合计 338.00，刷新只查一次原键，撤回后显示等待更正。回放早于条件字段补强，未验多位汇率。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-36/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R2.md",
+          "sha256": "e60dd203c22103c060d87460c5ede1d6cc02f04781be4c75969705b3539743d0",
+          "source_sha": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+          "source_tree": "524d1ada4eae3cfad255b38335e8ed3ee156481f",
+          "command": "Vitest InventoryMeasurementPanel.spec.ts 与原例回放，vue-tsc --build。",
+          "environment": "DEV-4，Windows，Vitest 与 jsdom，使用正式计价样本和隔离库原件，外层身份、传输及外币回执模拟。",
+          "observed_at": "2026-12-20T14:54:18.3938769Z",
+          "scope": "DELIVERY.md 第 107–115 行。组件 17/17，原例回放 7/7，类型检查退出 0。模拟确认覆盖费用、总计、请求与效果。大整数末位不符保留未知，完整结果才确认，一写两查。原例覆盖四组金额、同缺和单缺、原键及迟到响应。未新增浏览器，额外点击未执行。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP11-36/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-36/WP11-36-VERIFY-R2/RECEIPT.md",
+          "sha256": "372dc40545b19ef6a517b4161e1f7d04459821ed9a598cd674845732096026f1",
+          "source_sha": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+          "source_tree": "524d1ada4eae3cfad255b38335e8ed3ee156481f",
+          "command": "按原断言使用 Vitest 定向回放多位汇率与异常分子分母用例。",
+          "environment": "INTEGRATION-2，Windows，Vitest 与 jsdom，使用正式计价样本和隔离库原件，外层身份、传输及外币回执模拟。",
+          "observed_at": "2026-12-20T15:11:49.9507398Z",
+          "scope": "独立复核 amount.log 与 panel.log 共实跑 4 项通过，20 项未选不计。71/10、11/1、1/10 分别为 106.00、145.00、36.00 CNY，试算金额及完整回执匹配，确认操作可见，未点击。分子、分母各 18 种异常均拒绝。7/1 的 105.00、组件 17/17、原例 7/7、类型检查及前轮后端 5/5 仅复用，不累加。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP11-36/DELIVERY.md",
+        "source_sha": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+        "remote_main_sha": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1491",
+        "scope": "两处 SHA 均指 #1491 已推送并经独立复核的产品祖先。remote_main_sha 仅标识受保护 main 必须包含的提交。产品与本次台账随同一 PR 合入且总控回读远端确认两提交均被包含后，本卡 DONE 才生效。尚未确认合并或实际采用。仅交付库存层计量，FIN-INV-01 保持开放。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main当前授权/完整Scope、PostgreSQL原生UoW共同锁序与最终fence、原键/UNKNOWN恢复、可靠Outbox",
         "专业Owner：真实计价/临时层/合法零/舍入政策",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP11-36/DELIVERY.md",
+        "started_at": "2026-12-20T10:32:49.149228Z",
+        "official_started_at": "2026-12-20T10:32:07.480759+00:00",
+        "technical_verified_at": "2026-12-20T14:54:18.3938769Z",
+        "verified_at": "2026-12-20T15:11:49.9507398Z",
+        "effective_seconds": 7536,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP11-35"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R2.md",
+          "sha256": "e60dd203c22103c060d87460c5ede1d6cc02f04781be4c75969705b3539743d0",
+          "scope": "据 R2 回执第 94–105 行，原执行 3447、首次接合 1275、R1 1501、R1 接合 522、R2 中断前 397、同轮接续 394 秒，合计开发上界 7536 秒。原 R2 等锁未扣，间隔仅计墙钟，复用未重复计费。原额度余 21264 秒，未到 14400 秒检查点。原墙钟截止 2026-12-20T22:32:49Z，未增加返工轮次或预算。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1032,
+          "r1_effective_seconds": 947,
+          "r2_effective_seconds": 971,
+          "total_effective_seconds": 2950,
+          "scope": "据 WP11-36-VERIFY-R2 回执第 74–75 行。首审和 R1 按各自进程结束计，R2 自 14:55:39.017280Z 至回执计时点 15:11:49.9507398Z。含并行核对时的等锁，复核上界 2950 秒单列，不计入开发卡池。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-20T15:12:33.385384Z",
+          "as_of": "2026-12-20T15:18:07.585180+00:00",
+          "elapsed_seconds": 335,
+          "scope": "本轮首次启动至台账落笔向上取整。生成、核对及提交后的计时见 RECEIPT-LEDGER.md，台账时间单列，不计入开发卡池。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮开发",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT.md",
+              "sha256": "141d79863615e34020fe906a618e33dd0fa239afb4972ea55fcf33e1683c5488"
+            },
+            "tested_commit": "998cc4a25b81bf54fcb8137957bc5fd9cfadc863",
+            "tested_tree": "3c260a7d8054c37f3a0c15e8407903273e0f8771",
+            "observed_at": "2026-12-20T11:30:05.3506052Z",
+            "result": "PASS",
+            "scope": "仅限已通过分组。原夹具分池、三次结转少一分、类型不兼容及外币参数未启动均有修正和补验。首轮浏览器失败另列。"
+          },
+          {
+            "stage": "首轮浏览器",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT.md",
+              "sha256": "141d79863615e34020fe906a618e33dd0fa239afb4972ea55fcf33e1683c5488"
+            },
+            "tested_commit": "998cc4a25b81bf54fcb8137957bc5fd9cfadc863",
+            "tested_tree": "3c260a7d8054c37f3a0c15e8407903273e0f8771",
+            "observed_at": "2026-12-20T11:30:05.3506052Z",
+            "result": "FAIL",
+            "scope": "DELIVERY.md 第 63、86 行。原键请求返回 200 后，选择器同时命中两表，脚本退出 1。金额及撤回重查断言未完成，组件补证未改变本次失败。"
+          },
+          {
+            "stage": "首次接合",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-INTEGRATE.md",
+              "sha256": "b908ae0b1ce4f8f489d904314949537e61fd4d3c6c6bba5eb9825b3b0e2f1355"
+            },
+            "tested_commit": "55c5dbcaa5661ee3e3f2fb11d71b06621da04b70",
+            "tested_tree": "91404cec68279949a649c9b419a48876d6af0073",
+            "observed_at": "2026-12-20T11:54:10.1033961Z",
+            "result": "REUSED",
+            "scope": "接入主线 90375761cc6723bdc5576fd24b31fedca36809a9。仅核目录、版本及原输入，不计合并树实跑。"
+          },
+          {
+            "stage": "WP11-36-VERIFY",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-36/WP11-36-VERIFY/RECEIPT.md",
+              "sha256": "e9ffcd1e0f0ebfd47a2b2a1ce0bb02a472d1a11597ffc591c35ea04bc8cfea14"
+            },
+            "tested_commit": "55c5dbcaa5661ee3e3f2fb11d71b06621da04b70",
+            "tested_tree": "91404cec68279949a649c9b419a48876d6af0073",
+            "observed_at": "2026-12-20T13:18:56.8868093Z",
+            "result": "FAIL",
+            "scope": "首审第 15–49、62 行。正式算法只取 A 原额 1.004，未来 B 为 1.004 时误计 1.01。缺层实跑仅见 PENDING 试算，静核缺登记、检查点和原键续办。组件对 ranges、beforeQty、deltaUnroundedValue、rowVersion 各自两侧同缺均误认，1 通过、1 失败。后端 14 项通过后保留目录钩子报错，仅续跑两项目录和一项前滚，3 项通过。"
+          },
+          {
+            "stage": "R1 修正",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R1.md",
+              "sha256": "ba6bad6d295570ef2e301c8f1afa106e33e000cdd9145552af29c9af91b91022"
+            },
+            "tested_commit": "f24d29add3278e55f32b8c1fbbb003beaa845fe8",
+            "tested_tree": "eeffd3d928145b8de229244ce27a2c1abb8d28ee",
+            "observed_at": "2026-12-20T14:02:04.5004925Z",
+            "result": "PASS",
+            "scope": "按本次选中层原额舍入，待证登记保护业务号和份额，迟到原件补齐后用新命令接续。四字段逐侧检查，缺标准、责任人、费用行的新增反例也已转绿。复用未改的收货、旧桥、原迁移和目录，不叠加计数。"
+          },
+          {
+            "stage": "R1 接合",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R1-INTEGRATE.md",
+              "sha256": "206d2644040dafbe48052cd2d2c25b406515854f13cec20e8338222e6e1fda3a"
+            },
+            "tested_commit": "b15d54076e081a08b6466aadd6ac72c5d6647ced",
+            "tested_tree": "85a1fa8e6dea837b683db71b3399499841e1930e",
+            "observed_at": "2026-12-20T14:19:48.3445201Z",
+            "result": "REUSED",
+            "scope": "接入主线 9b3b588f6a2e85c27b2ff0b09fac47fa9fc18126，保留两侧目录增量。仅静核，合并树的目录和迁移由独立复核实测。"
+          },
+          {
+            "stage": "WP11-36-VERIFY-R1",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-36/WP11-36-VERIFY-R1/RECEIPT.md",
+              "sha256": "7ae47bb5be4c3667b155da8b8af32fe8890cf41428fdc3ed34ad0a6007fac726"
+            },
+            "tested_commit": "b15d54076e081a08b6466aadd6ac72c5d6647ced",
+            "tested_tree": "85a1fa8e6dea837b683db71b3399499841e1930e",
+            "observed_at": "2026-12-20T14:36:50.7254298Z",
+            "result": "FAIL",
+            "scope": "复核第 7–20、35–60 行。原三处已消除。只取 A 确认 1.00，待证可按原键恢复，迟到 60 件补齐后一次计量 338.00，四项单缺和同缺均拒绝。构建 315 警告、0 错误，待证、指定层、两项目录和前滚 5/5。组件 4 通过、3 失败，同一汇率校验缺陷拒绝 71/10、11/1、1/10，对照 7/1 通过。"
+          },
+          {
+            "stage": "R2 限定修正及中断接续",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R2.md",
+              "sha256": "e60dd203c22103c060d87460c5ede1d6cc02f04781be4c75969705b3539743d0"
+            },
+            "tested_commit": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+            "tested_tree": "524d1ada4eae3cfad255b38335e8ed3ee156481f",
+            "observed_at": "2026-12-20T14:54:18.3938769Z",
+            "result": "PASS",
+            "scope": "仅按用户批准修正外币运费汇率正整数原文校验。先有 5 失败、1 通过、11 未选，含多位数被拒和字母 d 被接受。修正后验证见本卡证据。因系统中断，新会话只核原件、补报告、提交和回执，未开启第三轮。"
+          },
+          {
+            "stage": "R2 额外点击流程",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP11-36/RECEIPT-R2.md",
+              "sha256": "e60dd203c22103c060d87460c5ede1d6cc02f04781be4c75969705b3539743d0"
+            },
+            "tested_commit": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+            "tested_tree": "524d1ada4eae3cfad255b38335e8ed3ee156481f",
+            "observed_at": "2026-12-20T14:54:18.3938769Z",
+            "result": "NOT_RUN",
+            "scope": "steps.log 第 9 行、flow.log 第 1–2 行只有启动和等锁记录。未见获得重锁或完成，额外点击未执行，未重试。"
+          },
+          {
+            "stage": "WP11-36-VERIFY-R2",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP11-36/WP11-36-VERIFY-R2/RECEIPT.md",
+              "sha256": "372dc40545b19ef6a517b4161e1f7d04459821ed9a598cd674845732096026f1"
+            },
+            "tested_commit": "6d17553f22ed65842bfbe1643c6a2cd5dacf82d7",
+            "tested_tree": "524d1ada4eae3cfad255b38335e8ed3ee156481f",
+            "observed_at": "2026-12-20T15:11:49.9507398Z",
+            "result": "PASS",
+            "scope": "复核第 19–31 行。独立增量仅验汇率。七份输入摘要相同，前端原始字节一致性未认定，按候选检出实跑原三组失败项及异常格式。结合 R1 对首审三处的复验及未改输入的既有证据，原阻断全部消除。"
+          }
+        ],
+        "rework_rounds": 2,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP11-36/AC.md",
+          "inventory_count": 492,
+          "original_ac_count": 102,
+          "supplemental_count": 390,
+          "revision_count": 18,
+          "scope": "AC.md 第 7–498 行按序对照 commercial-finance.json 的 /targets/21/cases，第 504–521 行对应全部修订。按本卡实测、原件复用和未覆盖分列，详见 DELIVERY.md 第 43–115 行。492 项与 18 条修订的整例状态均维持 NOT_RUN。下标从 0 起，局部证据不折算为整例通过。",
+          "applicable": [
+            "原 AC 下标 0–23 核 C01、C02 收货和计量，24–71 仅核 C03 至 C06 共用计量段。X03、08、09、13–24、26、28、29 有局部实测或复用。重点核 X14 汇率及精度、X19–24 四法与缺值。清池量值双零且均价及余数为空，按所选层舍入，末份保留原额，缺层不半成，拒绝零分母、暂估与合法零并用、未来入库回补。",
+            "补充 390 项中，102、103 仅 SC12 收货和 SC14 计量。108–112、131–132、157–181、374–379、381、400–410 共 50 项有算法、语义或关系校验局部证据。194–205、328–335、415–428 共 34 项复用收货门并核授权和原键，未逐条重放独立封套变异。372–373、380、382–399 共 21 项复用并回归份额来源及 C01 冷查和 18 个变异。"
+          ],
+          "deferred": [
+            "C03–C06 的完整清算、发货、成本采用及对账留 WP11-37、WP11-38、WP11-43、WP11-45。X01、02、04–07、10–12、25、27 未运行，X30 保留原状态。冲正及后继写入、租约接管与真实切换仍待验。",
+            "其余 283 项补充未运行，含退货、对账、H30 资格与恢复及其他命令的完整授权和语义反例。未逐字执行全部原始样本、关系表变异或全命令恢复。"
+          ],
+          "revision_exits": [
+            "OPS-IF-029、038、039、030 正反共 8 条仅有局部证据，分别核冷查、页面状态与原因、收货绑定、精确金额及空池。全命令恢复留 WP11-45，完整页面 schema 未跑，C03 留 WP11-37。",
+            "OPS-IF-017、026、040、041、049 正反共 10 条未运行。退回后继及 H30 资格留 WP11-44、WP11-63，AR 与 COGS 退出留 WP11-38，逆向消耗留 WP11-44，AP 更正留 WP11-37、WP11-44。"
+          ]
+        },
+        "remaining_scope": "DELIVERY.md 第 65–79 行。七个直接后继为 WP11-37 接 C03 的 GRNI 与 AP 价税汇差清算，WP11-38 接 C04 发货及唯一 COGS，WP11-40 接材料、工时及产出归集和实际成本，WP11-43 接 C05 的 FG/WIP 价值采用，WP14-06 接财务原义务、退货纠正与关账，WP14-08 接跨域撤权、迟到、未知与恢复，WP14-09 接旧写者切换、迁移兼容与回退演练。间接由 WP11-44 接逆向和后继更正、WP11-45 接全命令恢复及对账、WP11-63 接 H30 资格。专业政策等输入模拟，未验真实外币写入、生产提供者、跨仓采用、真实发货、GL、AP、全量回归、真实库迁移、环境切换、部署或合并后冒烟。"
+      }
     },
     {
       "id": "WP11-37",
@@ -325429,7 +325719,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1544209.532,
+      "effective_seconds": 1551745.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -325590,7 +325880,8 @@
         "WP08-05",
         "WP11-35",
         "WP11-07",
-        "WP11-52"
+        "WP11-52",
+        "WP11-36"
       ],
       "closed_targets": [
         "OA-DEF-01",

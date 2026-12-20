@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-52 资产类别和卡片受控激活](../development/evidence/WP11-52/DELIVERY.md)（DONE），核对时间 `2026-12-20T13:47:42Z`。
+- [WP11-36 FIFO移动平均标准和个别计价](../development/evidence/WP11-36/DELIVERY.md)（DONE），核对时间 `2026-12-20T15:11:49.9507398Z`。
 
 ### 已关闭目标
 

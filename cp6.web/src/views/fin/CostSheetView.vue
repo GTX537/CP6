@@ -6,6 +6,7 @@
     </div>
 
     <InventoryReceiptPanel v-if="permission.loaded && permission.has('fin-cost:inventory-read') && !maintenance" />
+    <InventoryMeasurementPanel v-if="permission.loaded && permission.has('fin-cost:inventory-read') && !maintenance" />
     <nav v-if="canMaintain" class="table-toolbar" aria-label="成本核算工作区">
       <el-button :type="maintenance ? 'default' : 'primary'" :aria-pressed="!maintenance" @click="maintenance = false">实际归集</el-button>
       <el-button :type="maintenance ? 'primary' : 'default'" :aria-pressed="maintenance" @click="openMaintenance">制造成本维护</el-button>
@@ -143,6 +144,7 @@ import { usePermissionStore } from '@/stores/permission'
 import { COST_SHEET_STATUS_LABEL, COST_SHEET_STATUS_TAG, COST_ELEMENT_LABEL, type CostSheet } from '@/types/fin/fin'
 import ManufacturingCostWorkspace from './ManufacturingCostWorkspace.vue'
 import InventoryReceiptPanel from './InventoryReceiptPanel.vue'
+import InventoryMeasurementPanel from './InventoryMeasurementPanel.vue'
 
 const { t } = useI18n()
 const permission = usePermissionStore()

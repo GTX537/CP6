@@ -4,6 +4,7 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Fin.InventoryValuation.InventoryWireV1;
+using static CP6.Core.Services.Fin.InventoryValuation.InventoryMathV1;
 
 namespace CP6.Core.Services.Fin.InventoryValuation;
 
@@ -63,7 +64,8 @@ public sealed partial class InventoryValuationOwnerV1
             return await Save(session, frame, command, body, uow, result, receipt, null, ct);
         }
 
-        if (p.Reason != null || frame.Evidence?.Price == null || frame.Raw == null || frame.Final == null)
+        if (p.Reason != null || frame.Evidence?.EffectivePrice(p.Uom, terminalAt) is not { } price ||
+            frame.Raw == null || frame.Final == null || frame.HeldPool == null)
             throw Stale("INV_GATE_OWNERSHIP_NOT_CURRENT");
         if (await db.Database.ExecuteSqlInterpolatedAsync($"""
             UPDATE cp6_fin_inv_v1.current_heads SET balance_version=2
@@ -71,7 +73,12 @@ public sealed partial class InventoryValuationOwnerV1
               AND revision={revision} AND head_digest={frame.Head}
             """, ct) != 1) throw Stale("INV_GATE_PORTION_NOT_CURRENT");
         var policy = frame.Evidence.Policy;
-        var unit = new InventoryMoneyV1(frame.Evidence.Price.UnitValue, policy.Currency, policy.Scale);
+        var unit = new InventoryMoneyV1(price.UnitValue, policy.Currency, policy.Scale);
+        var before = frame.HeldPool.Balance;
+        var after = before.Move(Qty(p.Quantity), Money(frame.Raw));
+        var snapshot = after.Snapshot(frame.Pool, frame.PoolVersion + 1, before);
+        var zero = frame.Evidence.Missing?.Zero;
+        var advance = frame.Evidence.Missing?.Provisional;
         var amount = new InventoryMoneyV1(frame.Final, policy.Currency, policy.Scale);
         var quantity = new { value = p.Quantity, uom = p.Uom };
         var layerId = Guid.NewGuid();
@@ -82,7 +89,8 @@ public sealed partial class InventoryValuationOwnerV1
         var layer = Sealed(new { layerId, poolId = frame.Pool, layerVersion = 1, sourcePortionRef = frame.PortionRef,
             ownershipRef = frame.OwnershipRef, availableAt = p.OccurredAt, p.OccurredAt, originalQty = quantity,
             availableQty = quantity, unitValue = unit, unroundedOriginalValue = frame.Raw, policy.Currency,
-            provisionalRef = (object?)null, zeroEvidenceRef = (object?)null });
+            provisionalRef = advance == null ? null : Ref("MAIN-FINANCE", advance.Approval.Id, advance.Approval.Version, new { target, advance }),
+            zeroEvidenceRef = zero == null ? null : Ref("MAIN-FINANCE", zero.Authority.Id, zero.Authority.Version, new { target, zero }) });
         var line = new { lineKey = p.PartId, quantity, unitValue = unit, rawAmount = frame.Raw, roundedAmount = amount,
             layerRef = Ref(Owner, Id(layerId), "1", layer) };
         var trace = new { traceId = Guid.NewGuid(), policy.Currency, policy.Scale, mode = policy.Rounding, rawTotal = frame.Raw,
@@ -94,7 +102,7 @@ public sealed partial class InventoryValuationOwnerV1
             resultId = Guid.NewGuid(), effectId, stableEffectKey, effectKind, sourceBusinessCoreDigest = frame.Core,
             portionKey = p.PartId, purpose, basisDigest = basis.GetProperty("basisDigest"), lines = new[] { line },
             layerConsumptions = Array.Empty<object>(), poolRevisionRef = Ref(Owner, frame.Pool,
-                (frame.PoolVersion + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), new { effectId, frame.Pool, layerId }),
+                (frame.PoolVersion + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), snapshot),
             roundingTraceRef = Ref(Owner, Id(trace.traceId), "1", trace), uowId = uow, terminalAt, adoptionMode = "NONE"
         }, "resultDigest");
         var digest = value.GetProperty("resultDigest").GetString()!;
@@ -107,13 +115,15 @@ public sealed partial class InventoryValuationOwnerV1
             VALUES({Tenant},{p.LedgerId},{effectId},{uow},{p.PartId},{revision},{frame.Head},{stableEffectKey},{frame.Pool},
               {frame.PoolVersion + 1},{Bytes(basis)},{Bytes(value)},{digest});
             INSERT INTO cp6_fin_inv_v1.lines
-              (tenant_id,ledger_id,effect_id,uow_id,unit_wire,unit_digits,unit_scale,raw_wire,raw_digits,raw_scale,final_wire,currency,rounding_trace,line)
+              (tenant_id,ledger_id,effect_id,uow_id,unit_wire,unit_digits,unit_scale,raw_wire,raw_digits,raw_scale,final_wire,currency,rounding_trace,line,zero_proof)
             VALUES({Tenant},{p.LedgerId},{effectId},{uow},{unit.Amount},{units},{precision},{frame.Raw},{rawDigits},{scale},
-              {frame.Final},{policy.Currency},{Bytes(trace)},{Bytes(line)});
-            INSERT INTO cp6_fin_inv_v1.heads(tenant_id,ledger_id,effect_id,uow_id) VALUES({Tenant},{p.LedgerId},{effectId},{uow});
+              {frame.Final},{policy.Currency},{Bytes(trace)},{Bytes(line)},{(zero == null ? null : Bytes(zero))});
+            INSERT INTO cp6_fin_inv_v1.heads(tenant_id,ledger_id,effect_id,uow_id,state)
+            VALUES({Tenant},{p.LedgerId},{effectId},{uow},{(advance == null ? "APPLIED" : "PROVISIONAL")});
             INSERT INTO cp6_fin_inv_v1.layers VALUES({Tenant},{p.LedgerId},{effectId},{uow},{layerId},{Bytes(layer)},{Bytes(candidate)});
             INSERT INTO cp6_fin_inv_v1.outbox VALUES({Tenant},{p.LedgerId},{effectId},{uow},{Bytes(candidate)});
             """, ct);
+        await AdvancePool(p.LedgerId, snapshot, after, uow, ct);
         return await SaveValue(session, frame, command, body, uow, value, effectId, terminalAt, ct);
     }
 
@@ -184,7 +194,8 @@ public sealed partial class InventoryValuationOwnerV1
             var last = await Latest(frame.Physical.Target, frame.Cut, t);
             if (last?.Revision != frame.Input?.Revision || last != null &&
                 (!last.WithinCut || !last.Original.AsSpan().SequenceEqual(frame.Input!.Original)) ||
-                frame.Evidence != null && frame.Evidence.ExpiresAt <= await Now(t) && p.Reason == null)
+                frame.Evidence != null && frame.Evidence.ExpiresAt <= await Now(t) && p.Reason == null ||
+                effect != null && frame.Evidence?.EffectivePrice(p.Uom, await Now(t)) == null)
                 throw Stale("INV_GATE_OWNERSHIP_NOT_CURRENT");
         });
         return receipt == null ? durable : Element(new { kind = "TERMINAL", result, receipt, invocation = Invocation(false) });

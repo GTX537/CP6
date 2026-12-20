@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP11-36 FIFO移动平均标准和个别计价](../development/evidence/WP11-36/DELIVERY.md)（DONE），核对时间 `2026-12-20T15:11:49.9507398Z`。
 - [WP11-52 资产类别和卡片受控激活](../development/evidence/WP11-52/DELIVERY.md)（DONE），核对时间 `2026-12-20T13:47:42Z`。
 - [WP11-07 信用预留、特批与Sales AR最终参与](../development/evidence/WP11-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T11:06:10.8618551Z`。
 - [WP11-35 库存价值来源、所有权与收货价值](../development/evidence/WP11-35/DELIVERY.md)（DONE），核对时间 `2026-12-20T10:07:02Z`。

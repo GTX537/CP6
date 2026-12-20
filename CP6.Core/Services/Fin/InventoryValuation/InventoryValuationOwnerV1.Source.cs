@@ -114,8 +114,14 @@ public sealed partial class InventoryValuationOwnerV1
         var policy = input.Policy;
         if (!IsId(policy.Id) || !IsId(policy.Version) || policy.Approval != "APPROVED" ||
             policy.Currency != physical.Line.Commercial.Currency || policy.Scale is < 0 or > 8 ||
-            policy.Rounding is not ("HALF_EVEN" or "HALF_UP") || policy.Method != "FIFO" ||
+            policy.Rounding is not ("HALF_EVEN" or "HALF_UP") || policy.Method is not ("FIFO" or "MOVING_AVERAGE") ||
             policy.AllocationBasis != "EXPLICIT_LINE") return "POLICY_UNPROVEN";
+        if (input.Missing is { } missing)
+        {
+            if (missing.Kind is "BLOCK" or "PENDING" && missing.Provisional == null && missing.Zero == null)
+                return missing.Kind == "BLOCK" ? "MISSING_VALUE_BLOCKED" : "PENDING_MISSING_VALUE";
+            return input.EffectivePrice(physical.Line.Manifest.BaseUomRef.Id, at) == null ? "POLICY_UNPROVEN" : null;
+        }
         if (input.Price is not { Approval: "APPROVED" } price || !IsId(price.Id) || !IsId(price.Version) ||
             price.Currency != policy.Currency || price.Unit != physical.Line.Manifest.BaseUomRef.Id)
             return "PENDING_MISSING_VALUE";

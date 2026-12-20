@@ -567,6 +567,7 @@
     {"name":"fm_scope_writer","type":31,"table":"versions","schema":"cp6_fin_gl_v1","enabled":"O","argumentsHex":"","functionName":"master_scope_writer","argumentCount":0,"functionSchema":"cp6_fin_gl_v1","definitionSha256":"a0931cc37028cc1f043c1da8edfdbe3e59cae3dc3a8e53471cb304959a7ebc07","functionArguments":""},
     {"name":"gl_immutable","type":58,"table":"versions","schema":"cp6_fin_gl_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"7a6abf9c63d26a9de27f6da164c2c2bd2014d1ff9213b222e5390af1e1b89400","functionArguments":""},
     {"name":"pin_input","type":7,"table":"inputs","schema":"cp6_fin_inv_v1","enabled":"O","argumentsHex":"","functionName":"pin_input","argumentCount":0,"functionSchema":"cp6_fin_inv_v1","definitionSha256":"57efb386072957654fab104d582448c526f644dae941dabdc32a2173efb1838c","functionArguments":""},
+    {"name":"pin_measure","type":7,"table":"measure_inputs","schema":"cp6_fin_inv_v1","enabled":"O","argumentsHex":"","functionName":"pin_measure","argumentCount":0,"functionSchema":"cp6_fin_inv_v1","definitionSha256":"cf674faa846d14f7f53ce6e1a0af8b55c8e58e1196e302baca9bb26a5d8c921e","functionArguments":""},
     {"name":"immutable","type":58,"table":"allocations","schema":"cp6_fin_journal_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"e492687b54ec44bd8a9516b3a9bd77b750c794802409a713682aca6aa0e157f4","functionArguments":""},
     {"name":"immutable","type":58,"table":"commands","schema":"cp6_fin_journal_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"1008e667501c7bb9d3b78462249c393e7a6700b69f220d0f1244c6b68bcb5903","functionArguments":""},
     {"name":"immutable","type":58,"table":"events","schema":"cp6_fin_journal_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_main_owner_v1","definitionSha256":"5285348e450102503223fc97024426a3b37b2b55cde0dd7d9ba1b20fe2b00703","functionArguments":""},
@@ -2749,6 +2750,7 @@
     {"kind":"f","name":"require_use_transaction","owner":"installer","schema":"cp6_fin_gl_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"fcb5731ff94b8ad1fa4d5353a4527ae6cc6f3ab89793ff0bb65d8cb2211c0834"},
     {"kind":"f","name":"revise_policy","owner":"installer","schema":"cp6_fin_gl_v1","arguments":"","nonOwnerAcl":[{"public":true,"grantee":"PUBLIC","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":false,"definitionSha256":"542a9980ab5b124343c78c25a998e5748718a64cae62ade9fd08185239e5d90a"},
     {"kind":"f","name":"pin_input","owner":"installer","schema":"cp6_fin_inv_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"208ccbc82bc489cf7b0bf12d10f99d60c1c2a8e9e0f08a91fda15ba80fcb8fb6"},
+    {"kind":"f","name":"pin_measure","owner":"installer","schema":"cp6_fin_inv_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"9489a6983a40fa9d220743ab39b0e28b41a3ca61325d2d45b888573ee81bd7dd"},
     {"kind":"f","name":"guard_legacy_journal","owner":"installer","schema":"cp6_fin_journal_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"0c7e660fea32f6be1b692aba8adcb8ec3fca415e350f558d8c45308ae0093a36"},
     {"kind":"f","name":"bind_native_standard_command","owner":"installer","schema":"cp6_fin_mfg_v1","arguments":"","nonOwnerAcl":[{"public":true,"grantee":"PUBLIC","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":false,"definitionSha256":"b76ac0e12141c1c0644565f3010dcd7bd0c0f9aea5a0b39ee51198d7987b760a"},
     {"kind":"f","name":"complete_center_use","owner":"installer","schema":"cp6_fin_mfg_v1","arguments":"","nonOwnerAcl":[{"public":true,"grantee":"PUBLIC","grantable":false,"privilege":"EXECUTE"}],"securityDefiner":false,"definitionSha256":"6544cb0cd22ddb84454cd7309a6bb8584afc9073146f2b9526cd0ec21f55b71a"},
@@ -3659,6 +3661,7 @@
     "20261220021000_AssetActivationV1",
     "20261220024500_ReservationCreateSuccessorsV1",
     "20261220084000_InventoryObservationCutsV1",
+    "20261220104600_InventoryMeasurementV1",
     "20261220142000_MesProductionExecutionV1"
   ]
 }

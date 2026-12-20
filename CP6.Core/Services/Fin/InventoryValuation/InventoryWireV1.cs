@@ -29,7 +29,12 @@ internal sealed record ReceiptPolicyV1(string Id, string Version, string Currenc
 internal sealed record ReceiptPriceV1(string Id, string Version, string Approval, string UnitValue, string Unit, string Currency);
 internal sealed record InventoryEvidenceV1(ReceiptEvidenceTargetV1 Target, long Revision, long CurrentRevision,
     DateTimeOffset RecordedAt, DateTimeOffset EffectiveFrom, DateTimeOffset ExpiresAt, string Qualification,
-    TitleTransferV1[] Transfers, ReceiptPolicyV1 Policy, ReceiptPriceV1? Price);
+    TitleTransferV1[] Transfers, ReceiptPolicyV1 Policy, ReceiptPriceV1? Price,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MissingCostV1? Missing = null)
+{
+    internal ReceiptPriceV1? EffectivePrice(string unit, DateTimeOffset at) =>
+        Missing == null ? Price : Missing.Resolve(this, unit, at);
+}
 internal sealed record InventoryScopeV1(string TenantKey, string CompanyKey, string LedgerKey, string SiteKey);
 internal sealed record InventoryMoneyV1(string Amount, string Currency, int Scale);
 

@@ -911,11 +911,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private async Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
             params IInterceptor[] interceptors) =>
-            await CreatePurchaseFixture(financeKind, prepareProfessional, beforeReceipt, false, interceptors);
+            await CreatePurchaseFixture(financeKind, prepareProfessional, beforeReceipt, false, false, interceptors);
 
         private async Task<Purchase> CreatePurchaseFixture(string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
-            bool inventory, params IInterceptor[] interceptors)
+            bool inventory, bool sameLot, params IInterceptor[] interceptors)
         {
             var h = await fixtures.Seed(interceptors);
             try
@@ -940,7 +940,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var professional = new GrProfessionalFixture(new(Guid.Empty, eventRef, eventRef.Owner, "隔离库来货事件", order.Order,
                     order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", item, "100", dim.BaseUomRef)]),
                     proof, dim, new("LOCATION", warehouse.Id, location.Id))
-                    { HasQuality = true, RequiresInspection = prepareProfessional != null };
+                    { HasQuality = true, RequiresInspection = prepareProfessional != null, SameInventoryLot = sameLot };
                 var catalog = new AuthorizationCatalogStoreV1();
                 catalog.RegisterScope("pur-po", "采购订单", [1, 2, 3, 4, 5], 1);
                 catalog.RegisterFields("pur-po", PurchaseOrderCommercialOwner.PermissionFields);
