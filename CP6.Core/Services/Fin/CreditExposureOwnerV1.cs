@@ -52,7 +52,9 @@ public sealed record OrderCreditContextV1(CreditEvaluationSubjectV1? Subject, Cr
 /// <summary>在同一 Main 原生快照内读取信用敞口并持久保存只观察的评估。</summary>
 public sealed partial class CreditExposureOwnerV1(CP6Context db, IamAdministrationV1 iam, OperationsOwnerV1 operations,
     ManufacturingFinanceScopeV1 finance, CreditPolicyOwnerV1 policies, BusinessPartnerFinanceReferenceReader partnerFinance,
-    OrderReadOwnerV1 orderRead, IArSourceReader ar, TimeProvider clock)
+    OrderReadOwnerV1 orderRead, IArSourceReader ar, TimeProvider clock,
+    Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
+    BusinessPartnerMappingAuthorityV1? mappingAuthority = null)
 {
     internal const string ExposureAction = "credit-exposure-read";
     internal const string EvaluateAction = "credit-evaluate";
@@ -150,15 +152,16 @@ public sealed partial class CreditExposureOwnerV1(CP6Context db, IamAdministrati
     }
 
     private async Task<Cut> ReadCut(ManufacturingFinanceScopeV1.LedgerRow ledger, Partner partner,
-        CreditSalesInventoryV1 inventory, CreditPolicyVersionV1? policy, Guid actor, DateTimeOffset asOf, CancellationToken ct)
+        CreditSalesInventoryV1 inventory, CreditPolicyVersionV1? policy, Guid actor, DateTimeOffset asOf, CancellationToken ct, bool held = false)
     {
         var target = await store.LockReadableLedger(ledger.Id, actor, ct);
-        await HoldPartner(ledger.Id, partner.Id, ct);
+        if (!held) await HoldPartner(ledger.Id, partner.Id, ct);
         var day = asOf.UtcDateTime.Date == clock.GetUtcNow().UtcDateTime.Date
             ? ledger.BusinessDate : DateOnly.FromDateTime(asOf.UtcDateTime);
         var original = await ar.ReadInUowAsync(target.Scope(db.CurrentTenantId), actor, new(day), ct);
         if (policy is null) return new(Unknown("POLICY_UNAVAILABLE"), original, null);
         var directory = await directories.Read(ledger.Id, partner.Id, policy.Scope, day, inventory, clock.GetUtcNow(), ct);
+        directory = await bookings.IncludeChanges(ledger.Id, directory, ct);
         var rules = policy.ExposureRules.ToDictionary(rule => rule.Kind, StringComparer.Ordinal);
         var booked = CreditExposureArV1.Measure(original, partner.Key, policy.PolicyCurrency, rules);
         if (booked.Booked is null) return new(Unknown(booked.Reason!), original, directory);
@@ -223,7 +226,7 @@ public sealed partial class CreditExposureOwnerV1(CP6Context db, IamAdministrati
             }, ct, IsolationLevel.Serializable);
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404
-            && error.Message != "CREDIT_WRITE_DENIED")
+            && error.Message is not ("CREDIT_WRITE_DENIED" or "EXCEPTION_DECIDE_DENIED"))
         {
             if (error.Status == 404 && error.Message == "NOT_FOUND_OR_NOT_VISIBLE") throw;
             throw new OrderPriceCorrectionException("NOT_FOUND_OR_NOT_VISIBLE", 404, error);

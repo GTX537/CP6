@@ -23,12 +23,26 @@ public static class FinCostViewSeed
             ("policy-submit", "登记成本政策"), ("policy-review", "复核成本政策"), ("policy-release", "发布成本政策"),
             ("rate-basis-submit", "登记费率依据"), ("rate-basis-review", "复核费率依据"), ("rate-basis-release", "发布费率依据"),
             ("credit-exposure-read", "读取信用敞口"), ("credit-evaluate", "观察信用评估"), ("credit-result-read", "读取原信用评估"),
+            ("credit-options-read", "读取信用选项"), ("credit-reserve", "信用预留与释放"), ("credit-exception-request", "申请信用特批"),
+            ("credit-exception-decide", "决定与撤销信用特批"), ("credit-cutover", "管理信用写入切换"),
+            ("credit-final", "参加信用最终动作"),
         };
         foreach (var (code, name) in actions)
         {
             var existing = db.Sys_MenuActions.IgnoreQueryFilters().Where(a => a.ActionCode == code)
                 .Select(a => new { a.TenantId, a.MenuId }).ToHashSet();
             foreach (var entry in targets.Where(e => !existing.Contains(e)))
+                db.Sys_MenuActions.Add(new() { TenantId = entry.TenantId, MenuId = entry.MenuId, ActionCode = code, ActionName = name });
+        }
+        // 只登记销售侧独立动作。既有角色不因信用入口上线而获得确认或发运权。
+        var orders = (from tenant in db.Sys_Tenants
+            from menu in db.Sys_Menus where menu.MenuKey == "erp-order"
+            select new { TenantId = tenant.Id, menu.MenuId }).ToList();
+        foreach (var (code, name) in new[] { ("confirm", "确认销售订单"), ("release", "释放销售订单"), ("ship", "授权发运") })
+        {
+            var existing = db.Sys_MenuActions.IgnoreQueryFilters().Where(a => a.ActionCode == code)
+                .Select(a => new { a.TenantId, a.MenuId }).ToHashSet();
+            foreach (var entry in orders.Where(e => !existing.Contains(e)))
                 db.Sys_MenuActions.Add(new() { TenantId = entry.TenantId, MenuId = entry.MenuId, ActionCode = code, ActionName = name });
         }
         db.SaveChanges();
