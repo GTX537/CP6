@@ -16,7 +16,7 @@ namespace CP6.WebApi.Controllers.Wms;
 [OrderOwnerResult]
 [Route("api/wms/outbound-routing")]
 [Authorize]
-public class OutboundRoutingController : ControllerBase
+public partial class OutboundRoutingController : ControllerBase
 {
     private readonly IOutboundRoutingService _svc;
 

@@ -3,6 +3,7 @@
     <template #actions><el-button :disabled="!canRead" :loading="loading" @click="refresh">再取得</el-button></template>
     <el-alert type="info" :closable="false" title="現在参照できる既存のルールを表示します。正式なルート方針の承認・有効化・候補プレビューは、連携の準備が整うまで利用できません。" />
     <p v-if="!canRead" role="status">ルーティングと倉庫の参照権限が必要です。</p>
+    <ReservationPanel v-if="permission.loaded && permission.has('wms-stock:rsv-read') && permission.has('wms-stock:query')" />
     <div class="filters">
       <label>引当先倉庫
         <el-select v-model="warehouseId" clearable filterable remote :remote-method="loadWarehouses" :loading="warehouseLoading" :disabled="!canRead" aria-label="引当先倉庫">
@@ -41,6 +42,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import ReservationPanel from './ReservationPanel.vue'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
 import { usePermissionStore } from '@/stores/permission'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'

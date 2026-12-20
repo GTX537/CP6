@@ -1260,6 +1260,9 @@ builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IMesSequenceService, CP6.Core.Services.Mes.MesSequenceService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Services.Mes.WorkOrderService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderReleaseOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.MaterialObligationOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IMaterialResidualReaderV1>(
+    sp => sp.GetRequiredService<CP6.Core.Services.Mes.MaterialObligationOwnerV1>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.IBackflushService, CP6.Core.Services.Mes.BackflushService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionResultService, CP6.Core.Services.Mes.ProductionResultService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualityInspectionService>();
