@@ -54,6 +54,24 @@ public partial class WorkOrderService
             Pin(check, manufacturing.RoutingRef, "cp6_engineering_routing_v1").OriginalJson).Body;
         var bom = DecodeFrozen<EngineeringBomStoredV1>(
             Pin(check, manufacturing.MbomRef, "cp6_engineering_bom_v1").OriginalJson).Body;
+        var product = DecodeFrozen<EngineeringProductStoredV1>(
+            Pin(check, Ref(reservation.Technical.Product), "cp6_engineering_product_v1").OriginalJson).Product;
+        return await AssembleIntake(intent, reservation, deviation, revision, cut.Snapshot, baseline.OriginalJson,
+            manufacturing, route, bom, relation.Body.Inputs, uses, product, substitutions,
+            (occurrence, selection) => ResolveIntakeSubstitution(access, cut, request.Site, manufacturing.MbomRef,
+                frozen, occurrence, selection, ct));
+    }
+
+    // 上游给出已固定的工程组成和专业解析。材料发生、消耗点、工序和快照身份由 WO 构造。
+    internal static async Task<(WorkOrderManufacturingSnapshotV1 Snapshot, WorkOrderDto Header)> AssembleIntake(
+        ExecutionIntentOriginal intent, ReleaseReservationReceipt reservation, DeviationClaimReceipt? deviation,
+        EngineeringSourceRefV1 revision, string engineeringCut, string baselineOriginal,
+        EngineeringManufacturingBodyV1 manufacturing, EngineeringRoutingBodyV1 route, EngineeringBomBodyV1 bom,
+        OutputInputProofV1[] specifications, EngineeringCheckOperationInputV1[] uses, EngineeringProductInputV1 product,
+        WorkOrderSubstitutionSelectionV1[] substitutions,
+        Func<BomOccurrenceV1, WorkOrderSubstitutionSelectionV1, Task<SubstitutionResolutionV1>> resolve)
+    {
+        var request = intent.Request;
         var reviewed = uses.ToDictionary(use => (use.Routing, use.OccurrenceId));
         var occurrences = route.Operations.Where(op => op.Applicability == "APPLIES").OrderBy(op => op.SemanticOrder)
             .Select(op => new WorkOrderOperationOccurrenceV1(manufacturing.RoutingRef, op,
@@ -75,16 +93,18 @@ public partial class WorkOrderService
                 || occurrence.RoutingOccurrenceId is { } operation && !mapping.Contains(operation))
                 throw IntakeError("WORK_ORDER_MATERIAL_BINDING_UNPROVEN", 409);
             var resolution = selected.Remove(occurrence.OccurrenceId, out var selection)
-                ? await ResolveIntakeSubstitution(access, cut, request.Site, manufacturing.MbomRef, frozen, occurrence, selection, ct)
+                ? await resolve(occurrence, selection)
                 : null;
             if (resolution == null && !string.IsNullOrEmpty(occurrence.SubstitutionRequirement))
                 throw IntakeError("WORK_ORDER_SUBSTITUTION_REQUIRED", 409);
-            materialBindings.Add(new(manufacturing.MbomRef, occurrence, mapping, resolution));
+            var spec = specifications.SingleOrDefault(x => x.OccurrenceId == occurrence.OccurrenceId);
+            if (spec is null || mapping.Length == 0 || manufacturing.SiteRef != request.Site || bom.SiteRef != request.Site
+                || bom.RoutingRef != manufacturing.RoutingRef || route.SiteRef != request.Site)
+                throw IntakeError("WORK_ORDER_MATERIAL_BINDING_UNPROVEN", 409);
+            materialBindings.Add(new(manufacturing.MbomRef, occurrence, mapping, resolution, spec.Specification));
         }
         if (selected.Count > 0) throw IntakeError("WORK_ORDER_MATERIAL_BINDING_UNPROVEN", 409);
 
-        var product = DecodeFrozen<EngineeringProductStoredV1>(
-            Pin(check, Ref(reservation.Technical.Product), "cp6_engineering_product_v1").OriginalJson).Product;
         if (product.Code.Length > 20 || product.Name.Length > 100
             || occurrences.Any(o => o.Operation.ProcessCode.Length > 10 || o.Operation.Name.Length > 100))
             throw IntakeError("WORK_ORDER_PROJECTION_UNAVAILABLE", 409);
@@ -105,8 +125,8 @@ public partial class WorkOrderService
                 PlanQty = quantity
             }).ToList()
         };
-        var snapshot = new WorkOrderManufacturingSnapshotV1(Guid.NewGuid(), intent.Identity.ReservedRoot, cut.Snapshot,
-            request, reservation, deviation, revision, Ref(reservation.Configuration), baseline.OriginalJson,
+        var snapshot = new WorkOrderManufacturingSnapshotV1(Guid.NewGuid(), intent.Identity.ReservedRoot, engineeringCut,
+            request, reservation, deviation, revision, Ref(reservation.Configuration), baselineOriginal,
             occurrences, materialBindings.ToArray());
         return (snapshot, header);
     }

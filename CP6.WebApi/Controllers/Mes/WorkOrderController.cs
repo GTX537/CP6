@@ -67,6 +67,47 @@ public class WorkOrderController : ControllerBase
     private IWorkOrderIntakeOperationsV1 Intake => _service as IWorkOrderIntakeOperationsV1
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
 
+    [HttpGet("intake/{rootId:guid}/snapshots/{snapshotId:guid}/materials")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> MaterialResponsibilities(Guid rootId, Guid snapshotId,
+        [FromServices] MaterialObligationOwnerV1 materials, CancellationToken ct)
+    {
+        try { return Ok(new { code = 0, data = await materials.ListAsync(rootId, snapshotId, ct) }); }
+        catch (CP6.Core.Services.Erp.OrderPriceCorrectionException e) when (e.Status == 404)
+        { return NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" }); }
+    }
+
+    [HttpPost("/internal/mes/material-obligations/{materialObligationId}/mrp-basis/v1/read")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    [MaterialProblem, RequestSizeLimit(524288), Consumes("application/json")]
+    public Task<IActionResult> ReadMaterialResidual(string materialObligationId,
+        [FromServices] IMaterialResidualReaderV1 materials, CancellationToken ct) =>
+        MaterialResult(materialObligationId, async id => await materials.ReadAsync(id,
+            MaterialObligationOwnerV1.Parse<MaterialReadRequestV1>(await ExecutionRequestBytes(ct)), ct));
+
+    [HttpGet("/internal/mes/material-obligations/{materialObligationId}/mrp-basis/v1/reads/{requestKey}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    [MaterialProblem]
+    public Task<IActionResult> ReadOriginalMaterialResidual(string materialObligationId, string requestKey,
+        [FromServices] IMaterialResidualReaderV1 materials, CancellationToken ct) =>
+        MaterialResult(materialObligationId, id => materials.OriginalAsync(id, requestKey, ct));
+
+    [HttpPost("/internal/mes/material/v1/materials/{id}/remaining-basis")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    [MaterialProblem, RequestSizeLimit(524288), Consumes("application/json")]
+    public Task<IActionResult> RemainingMaterialBasis(string id, [FromServices] IMaterialResidualReaderV1 materials, CancellationToken ct) =>
+        MaterialResult(id, async obligation => await materials.RemainingAsync(obligation,
+            MaterialObligationOwnerV1.Parse<MaterialBasisRequestV1>(await ExecutionRequestBytes(ct)), ct));
+
+    private async Task<IActionResult> MaterialResult<T>(string rawId, Func<Guid, Task<T>> read)
+    {
+        if (!Guid.TryParseExact(rawId, "D", out var id) || id.ToString("D") != rawId)
+            return MaterialProblemAttribute.Problem(400, "INVALID_WIRE", HttpContext?.TraceIdentifier);
+        try { return new JsonResult(await read(id), MaterialProblemAttribute.Wire); }
+        catch (CP6.Core.Services.Erp.OrderPriceCorrectionException error)
+        { return MaterialProblemAttribute.Problem(error.Status, error.Message, HttpContext?.TraceIdentifier); }
+    }
+
     // 当前读权和建单权限由同一事务内的工单 Owner 决定。
     [HttpPost("execution-intents/intake")]
     [RequestSizeLimit(65536)]
