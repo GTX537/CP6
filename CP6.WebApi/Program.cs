@@ -526,6 +526,9 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.ICreditControlService, CP6.Core
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditGlRegistryV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditPolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditExposureOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.SalesCreditParticipant>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.SalesExposureReductionParticipant>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.FinArFinalPostParticipant>();
 builder.Services.AddScoped<CP6.Core.Services.Integration.IFinBridgeHook, CP6.Core.Services.Fin.FinBridgeHook>(); // F2-D4 出货→AR 自动开票/红冲（Phase6 桥，WMS|FIN 路由）
 // F1 波0 Task 0.2：库存移动→Fin 自动过账桥（采购入库/盘盈亏/报废，VoucherSource.Inventory）。
 // appsettings.json の StockFinBridge:Enabled で切替（既定 true）。false の場合は no-op に置換。

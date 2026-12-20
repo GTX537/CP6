@@ -74,6 +74,7 @@
         <label>订单汇率选择 <input v-model.trim="fxSelection" :disabled="saving || (pendingFx && !pendingFx.retryConfirmed)" /></label>
       </div>
       <p v-if="fxNotice" role="alert">{{ fxNotice }}</p>
+      <CreditBookingPanel :number="store.order.webOrderNo" :draft-revision="store.draftRevision" />
       <p v-if="creditPolicyNotice" role="status" class="credit-policy-notice">{{ creditPolicyNotice }}</p>
       <p v-if="creditExposureNotice" role="status" class="credit-exposure-notice">{{ creditExposureNotice }}</p>
       <div v-if="pendingFx" role="status">
@@ -108,6 +109,7 @@ import { readOrderCreditExposure, type ExposureObservation } from '@/api/fin/cre
 import { creditPolicyMessages } from './order/creditPolicyMessages'
 import { creditExposureMessages } from './order/creditExposureMessages'
 import { salesDraftMessages } from './order/salesDraftMessages'
+import CreditBookingPanel from './order/CreditBookingPanel.vue'
 import SalesOrderDraftPanel from './order/SalesOrderDraftPanel.vue'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { createRecoveryBackoff } from '@/auth/financeOperationRecovery'

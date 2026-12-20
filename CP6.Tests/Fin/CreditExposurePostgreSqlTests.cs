@@ -310,15 +310,20 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
         var bp = new BusinessPartnerFinanceReferenceReader(db, operations, finance);
         var policy = new CreditPolicyOwnerV1(db, iam, http, finance, Registry(db), bp, TimeProvider.System);
         return new(db, iam, operations, finance, policy, bp, new OrderReadOwnerV1(db, http, actor, catalog.Capture),
-            new ArSourceReader(db, permissions, creditProtection), TimeProvider.System);
+            new ArSourceReader(db, permissions, creditProtection), TimeProvider.System, creditProtection);
     }
 
-    private static (HttpContextAccessor Http, Func<CancellationToken, Task<Guid>> Actor, AuthorizationCatalogStoreV1 Catalog)
+    private sealed class ExposureRequest : IHttpContextAccessor
+    {
+        public HttpContext? HttpContext { get; set; }
+    }
+
+    private static (IHttpContextAccessor Http, Func<CancellationToken, Task<Guid>> Actor, AuthorizationCatalogStoreV1 Catalog)
         ExposureAuthorization(Fixture setup)
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             [new(ClaimTypes.NameIdentifier, setup.Actor.ToString("D")), new("tenant_id", setup.Target.TenantId.ToString("D"))], "SIMULATED"));
-        var http = new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = principal } };
+        var http = new ExposureRequest { HttpContext = new DefaultHttpContext { User = principal } };
         var catalog = new AuthorizationCatalogStoreV1();
         catalog.RegisterScope("order", "隔离模拟订单范围", [1, 2, 3, 4, 5], 5);
         catalog.RegisterFields("order", [new("UnitPrice", "价格"), new("Amount", "金额")]);
@@ -330,13 +335,15 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
         return (http, _ => Task.FromResult(setup.Actor), catalog);
     }
 
-    private async Task<(Guid Partner, Guid Order, CreditSalesInventoryV1 Inventory)> SeedCreditExposure(Fixture setup)
+    private async Task<(Guid Partner, Guid Order, CreditSalesInventoryV1 Inventory)> SeedCreditExposure(Fixture setup, int? bookingAmount = null, bool second = false, string amount = "100", int schedules = 1)
     {
         await using var db = Context(setup);
         await Grant("fin-cost", [CreditExposureOwnerV1.ExposureAction, CreditExposureOwnerV1.EvaluateAction, CreditExposureOwnerV1.ResultAction]);
-        await Grant("erp-order", ["query"]);
+        if (bookingAmount.HasValue)
+            await Grant("fin-cost", ["credit-options-read", "credit-reserve", "credit-exception-request", "credit-exception-decide", "credit-cutover", "credit-final"]);
+        await Grant("erp-order", bookingAmount.HasValue ? ["query", "add", "edit", "confirm", "release", "ship", "cancel"] : ["query"]);
         await Grant(OperationsOwnerV1.BusinessPartner, ["query", BusinessPartnerFinanceReferenceReader.ReadAction]);
-        await Grant("fin-ar-invoice", []);
+        await Grant("fin-ar-invoice", bookingAmount.HasValue ? ["post"] : []);
         await Grant("fin-ar-receipt", []);
         // 实际 WebApi 对订单及伙伴的默认范围较窄，隔离执行主体显式取得可核证的完整范围。
         foreach (var resource in new[] { "order", OperationsOwnerV1.BusinessPartner })
@@ -356,15 +363,24 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
         var line = new OrderDetail
         {
             Id = Guid.NewGuid(), WebOrderNo = order.WebOrderNo, WebOrderDetailNo = 1, ProductCd = "SIM",
-            Quantity = 2, QtyUnit = "PCS", Amount = 55, RowVersion = [2], Creator = "模拟信用"
+            Quantity = bookingAmount.HasValue ? schedules : 2, QtyUnit = "PCS", Amount = bookingAmount ?? 55, RowVersion = [2], Creator = "模拟信用"
         };
+        if (bookingAmount.HasValue)
+        {
+            // 本夹具只登记销售与应收角色，清除实体为采购表单预置的字典选项。
+            partner.PurchaseFractionDiv = partner.PurchaseTaxFractionDiv = partner.PurchaseTaxCd = null;
+            partner.SupplierCalendarCd = partner.SupplyConsignDiv = partner.PurchaseLotSplitDiv = partner.PurchasePostingDiv = null;
+            partner.AccountsReceivableFlg = partner.BillingFlg = partner.ReceiptFlg = true;
+            partner.CurrencyCd = "CNY";
+            partner.SalesStaffCd = partner.BusinessStaffCd = "SIM";
+        }
         db.BusinessPartners.Add(partner);
         db.Orders.Add(order);
         db.OrderDetails.Add(line);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
 
-        const string owner = "FIN-CREDIT", purpose = "BP_CREDIT_MASTER_REFERENCE", version = "SIMULATED/1", amount = "100";
+        const string owner = "FIN-CREDIT", purpose = "BP_CREDIT_MASTER_REFERENCE", version = "SIMULATED/1";
         var source = Guid.NewGuid().ToString("D");
         var envelope = JsonSerializer.Serialize(new
             { simulated = true, owner, id = source, version, purpose, bp = partner.Id, currency = "CNY", limit = amount });
@@ -380,11 +396,23 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
             VALUES ({setup.Target.TenantId},{partner.Id},1,{BusinessPartnerFinanceReferenceReader.CreditMaster},{setup.Ledger},
                 {owner},{source},{version},{digest},{purpose});
             """);
-        await using (var transaction = await db.Database.BeginTransactionAsync())
+        for (var number = 0; number < (second ? 2 : 1); number++)
         {
+            if (number > 0)
+            {
+                order.Id = Guid.NewGuid();
+                order.WebOrderNo += "B";
+                line.Id = Guid.NewGuid();
+                line.WebOrderNo = order.WebOrderNo;
+                db.Orders.Add(order);
+                db.OrderDetails.Add(line);
+                await db.SaveChangesAsync();
+                db.ChangeTracker.Clear();
+            }
+            await using var transaction = await db.Database.BeginTransactionAsync();
             var native = (await OrderSourceFacts.ReadNative(db, order.Id, default))!;
             var participant = new OrderSourceParticipant(db);
-            for (var index = 1; index <= 2; index++)
+            for (var index = 1; index <= (bookingAmount.HasValue ? schedules : 2); index++)
             {
                 var scope = new OrderSourceScope(order.Id, line.Id, "1", Guid.NewGuid().ToString("D"));
                 var uom = new { owner = "SIMULATED", contractId = "UOM", contractVersion = "1", evidenceId = "PCS",
@@ -392,7 +420,7 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
                 var schedule = Bytes(new { scheduleId = scope.ScheduleId, orderLineId = line.Id,
                     quantity = new { value = "1", uom }, requiredDate = LedgerDate, promisedDate = (string?)null,
                     supplyTarget = (string?)null });
-                await participant.EnlistConfirm(transaction.GetDbTransaction(), setup.Actor, $"SIM-CREDIT-{index}", scope,
+                await participant.EnlistConfirm(transaction.GetDbTransaction(), setup.Actor, $"SIM-CREDIT-{number}-{index}", scope,
                     native.NativeVersion!, native.Lines.Single().NativeVersion!, schedule,
                     Bytes(new { simulated = true, order.Id, scope.ScheduleId, digest = Hash(schedule) }));
             }

@@ -493,6 +493,7 @@ internal static class OwnerPermissionRoutes
 
     internal static readonly HashSet<HttpIdentity> FinCreditOwner =
     [
+        ("GET", "/api/fin/credit/v1/options"),
         ("GET", "/api/fin/credit/v1/policies/effective"),
         ("GET", "/api/fin/credit/v1/bindings/uses"),
         ("GET", "/api/fin/credit/v1/partners/{bpId}/credit-context"),
@@ -501,5 +502,13 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/fin/credit/v1/evaluations"),
         ("GET", "/api/fin/credit/v1/evaluations/{id}"),
         ("GET", "/api/fin/credit/v1/commands/{commandId}"),
+        ("POST", "/api/fin/credit/v1/reservations"),
+        ("GET", "/api/fin/credit/v1/reservations/{id}"),
+        ("POST", "/api/fin/credit/v1/reservations/{id}/release"),
+        ("POST", "/api/fin/credit/v1/exceptions"),
+        ("GET", "/api/fin/credit/v1/exceptions/{id}"),
+        ("POST", "/api/fin/credit/v1/exceptions/{id}/decisions"),
+        ("POST", "/api/fin/credit/v1/exceptions/{id}/revoke"),
+        ("POST", "/api/fin/credit/v1/admin/cutover/{step}"),
     ];
 }
