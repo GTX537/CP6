@@ -1,0 +1,144 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useReservationDesk } from './reservationDesk'
+
+const d = useReservationDesk()
+const { t } = useI18n({useScope:'local',messages:{'zh-CN':{
+  QUALITY_BLOCKED:'质量状态已变化，请核对原背书和质量记录。',
+  STOCK_RANGE_RESTRICTED:'所选区间已受限，原占用仍保留。',
+  PLAN_APPROVAL_MISMATCH:'手选批准与当前方案不一致，请按本方案重新申请批准。',
+  APPROVAL_REVOKED:'手选批准已撤销，不能提交。',
+  DEMAND_SHARE_OVERLAP:'需求份额与已登记请求重叠，请检查原请求。',
+  GRANT_EXCEEDED:'累计申请超过授权数量，需核实原额度。',
+  REQUEST_CONTENT_CONFLICT:'同一来源编号的正文已改变，请核对原件。',
+  STOCK_POOL_VERSION_CONFLICT:'库存行版本已变化，请核对原方案。',
+  POOL_STALE:'库存或准入依据已变化，本次未提交。',
+  TECHNICAL_RETRY:'事务已回滚，可按原键重试。',
+  RESULT_UNKNOWN:'尚未确认结果，请查询原操作。',
+  RESULT_MISMATCH:'回执不匹配，已保留原操作。',
+  SOURCE_UNKNOWN:'当前没有可核实的来源依据，请联系来源负责人。',
+  NOT_VISIBLE:'记录不存在或当前不可读。',
+  STORAGE_UNAVAILABLE:'无法保存恢复信息，本次未发送。',
+  SCHEMA_INVALID:'请检查引用、数量和输入格式。',
+  SINGLE_LOT_UNSATISFIED:'同一批次不足，无法按当前策略分配。'
+}}})
+const note = computed(() => d.error || d.plan?.blockingReasons?.[0] || '')
+const labels: Record<string,string> = {CREATE_CLAIM:'建立承诺', BACK_CLAIM:'实存背书', ALLOCATE_CLAIM:'分配已有占用'}
+const unavailable = computed(() => d.busy || !!d.pending)
+const available = computed(() => d.reservation?.current?.validity === 'VALID')
+const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/,'') : '未知'
+</script>
+
+<template>
+  <section class="reservation" aria-label="库存预留">
+    <header>
+      <h3>库存预留与分配</h3>
+      <button v-if="!d.pending" data-op="reset" @click="d.reset">切换来源</button>
+    </header>
+    <p v-if="note" role="alert">{{ t(note, '当前操作未完成，请核对来源和准入状态。') }}（{{ note }}）</p>
+    <button v-if="d.retry" data-op="retry" :disabled="unavailable" @click="d.retry()">按原键同体重试</button>
+    <p v-if="d.busy" role="status">正在核对原件…</p>
+    <div v-if="d.pending">
+      <p>原操作尚未确认，暂不能重新提交。操作键 {{ d.pending.key }}</p>
+      <button :disabled="d.busy" data-op="recover" @click="d.recover">查询原操作</button>
+    </div>
+    <template v-else>
+      <form v-if="!d.request && !d.action && !d.prepared && !d.result && !d.reservation" @submit.prevent="d.load">
+        <p>填写正式 H17 请求的引用。登记后不会扣减可用库存。</p>
+        <div class="row">
+          <label>来源 Owner<input data-field="owner" v-model.trim="d.form.owner" @input="d.reset" required /></label>
+          <label>原件标识<input data-field="id" v-model.trim="d.form.id" @input="d.reset" required /></label>
+          <label>版本<input data-field="version" v-model.trim="d.form.version" @input="d.reset" required /></label>
+          <label class="digest">摘要<input data-field="digest" v-model.trim="d.form.digest" @input="d.reset" required /></label>
+          <button data-op="source" :disabled="d.busy">核对来源</button>
+        </div>
+        <div v-if="d.source" class="row">
+          <span>{{ d.source.request.producer }} / {{ d.source.request.reservationRequestId }}</span>
+          <strong>请求 {{ display(d.source.request.requestedBaseQuantity) }}</strong>
+          <span>{{ d.source.request.mode === 'BACKED_ONLY' ? '实存承诺' : '获准延后背书' }}</span>
+          <button type="button" data-op="register" :disabled="d.busy || !d.source.canRegister" @click="d.register">登记请求</button>
+        </div>
+        <details><summary>按来源编号查回已登记请求</summary>
+          <div class="row">
+            <label>来源方<input v-model.trim="d.form.producer" @input="d.reset" /></label>
+            <label>请求编号<input v-model.trim="d.form.number" @input="d.reset" /></label>
+            <button type="button" :disabled="d.busy || !d.form.producer || !d.form.number" @click="d.find">查回请求</button>
+          </div>
+        </details>
+      </form>
+      <p v-if="d.request">请求 {{ d.request.requestId }} · {{ d.request.source.reservationRequestId }} · 请求量 {{ display(d.request.source.requestedBaseQuantity) }}</p>
+      <p v-if="d.result" role="status">已提交 {{ d.result.identity.writeKind }} · 库存操作 {{ d.result.stockOperationId }}</p>
+      <button v-if="d.request?.reservationId || d.result?.reservationId" :disabled="d.busy" @click="d.refresh">刷新预留详情</button>
+      <template v-if="d.reservation">
+        <p>预留 {{ d.reservation.reservationId }} · 当前效力 {{ d.reservation.current.validity }} {{ d.reservation.current.reasonCodes?.join('、') }}</p>
+        <dl>
+          <div v-for="(name, key) in { granted:'原接受',unbacked:'尚未背书',openBacked:'实存占用',reservedUnallocated:'待分配',allocatedUnpicked:'已分配',consumedNet:'已耗',releasedNet:'已释放' }" :key="key">
+            <dt>{{ name }}</dt><dd>{{ display(d.reservation.amounts[key]) }}</dd>
+          </div>
+        </dl>
+        <p v-for="b in d.reservation.bindings" :key="b.bindingId + b.spans[0].rootId + b.spans[0].from">
+          {{ b.lotId || '不跟批' }} · 库位 {{ b.locationId }} · {{ b.state }} · {{ b.allocationId || '尚未分配' }}
+        </p>
+      </template>
+      <div v-if="!d.action && !d.prepared && (d.request || d.reservation)" class="row">
+        <label>操作原因<input v-model.trim="d.form.reason" @input="d.edit" maxlength="1000" /></label>
+        <button v-if="d.request && !d.request.reservationId && !d.result" data-op="create" :disabled="d.busy || !d.form.reason" @click="d.draft('CREATE_CLAIM')">建立承诺草案</button>
+        <template v-if="d.reservation">
+          <label>本次数量<input inputmode="decimal" v-model.trim="d.form.quantity" @input="d.edit" /></label>
+          <button :disabled="!available || d.busy || !d.form.reason || !d.form.quantity || display(d.reservation.amounts.unbacked)==='0'" @click="d.draft('BACK_CLAIM')">背书草案</button>
+          <button :disabled="!available || d.busy || !d.form.reason || !d.form.quantity || display(d.reservation.amounts.reservedUnallocated)==='0'" @click="d.draft('ALLOCATE_CLAIM')">分配草案</button>
+        </template>
+      </div>
+      <template v-if="d.action && !d.prepared">
+        <p>{{ labels[d.action.kind] }} · 动作 {{ d.action.actionId }}</p>
+        <label>手选区间（可选，按批准的 Root 区间 JSON 数组填写）
+          <textarea v-model.trim="d.form.manual" :disabled="d.busy" @input="d.edit(); d.plan=undefined; d.form.approval=''" />
+        </label>
+        <button data-op="plan" :disabled="d.busy" @click="d.choose">生成候选方案</button>
+        <template v-if="d.plan">
+          <p>方案 {{ d.plan.planRef.digest }} · 已选 {{ display(d.plan.selectedBaseQuantity) }} · 缺口 {{ display(d.plan.unfilledQuantity) }}</p>
+          <div class="scroll" v-if="d.plan.candidates.length">
+            <table><thead><tr><th>仓序</th><th>库位 / 批次</th><th>库存根及区间</th><th>质量</th><th>本次选择</th><th>排除依据</th></tr></thead>
+              <tbody><tr v-for="c in d.plan.candidates" :key="c.candidateKey">
+                <td>{{ c.routeRank }}</td><td>{{ c.locationId }} / {{ c.lotId || '不跟批' }}</td>
+                <td>{{ c.span.rootId }} [{{ display(c.span.from) }}, {{ display(c.span.to) }})</td>
+                <td>{{ c.quality }}</td><td>{{ display(c.selectedQuantity) }}</td><td>{{ c.reasons.join('、') }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+          <label v-if="d.form.manual">本方案手选批准原文（JSON）<textarea v-model.trim="d.form.approval" @input="d.edit" /></label>
+          <button data-op="prepare" :disabled="d.busy || !d.plan.canPrepare || (!!d.form.manual && !d.form.approval)" @click="d.prepare">冻结方案，不扣库存</button>
+        </template>
+      </template>
+      <template v-if="d.prepared">
+        <p>已冻结 {{ d.prepared.selectedPlanRef.digest }}</p>
+        <p v-if="d.prepared.kind==='ALLOCATE_CLAIM'">本次仅分配原占用 {{ display(d.prepared.stockPreparation.input.quantity) }}，不再扣减库存。</p>
+        <p v-else-if="d.prepared.stockPreparation.input.backing?.length===0">逻辑承诺 {{ display(d.prepared.stockPreparation.input.grantedQuantity) }}，尚未占用实货。</p>
+        <p v-else>本次新增实存占用 {{ display(d.prepared.stockPreparation.input.quantity ?? d.prepared.stockPreparation.input.grantedQuantity) }}。分配需单独操作。</p>
+        <button data-op="commit" :disabled="d.busy" @click="d.commit">确认{{ labels[d.prepared.kind] }}</button>
+      </template>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.reservation { padding: 16px; margin: 12px 0; border: 1px solid var(--el-border-color,#ccd4dc); border-radius: 6px; overflow-wrap: anywhere; }
+header, .row, dl { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin-bottom:12px; }
+header { justify-content:space-between; align-items:center; }
+h3, dd { margin:0; }
+dl div { min-width:86px; }
+dt { font-size:13px; color:var(--el-text-color-secondary,#536372); }
+dd { font-weight:600; font-variant-numeric:tabular-nums; }
+label { display:grid; gap:5px; font-size:13px; }
+.digest { flex:1; min-width:180px; }
+input, textarea, button { border:1px solid var(--el-border-color,#ccd4dc); border-radius:4px; padding:8px; color:inherit; background:var(--el-bg-color,#fff); }
+textarea { min-height:54px; margin-bottom:10px; }
+button, summary { cursor:pointer; }
+button { color:var(--el-color-primary,#135899); }
+button:disabled { opacity:.5; cursor:not-allowed; }
+[role=alert] { color:var(--el-color-danger,#ab3128); }
+.scroll { overflow:auto; margin-bottom:12px; }
+table { width:100%; text-align:left; min-width:700px; font-size:13px; }
+th,td { border-bottom:1px solid var(--el-border-color,#ccd4dc); padding:7px; }
+</style>

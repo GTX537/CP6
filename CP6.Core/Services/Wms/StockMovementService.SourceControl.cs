@@ -100,6 +100,8 @@ public partial class StockMovementService
         var expected=request.WriteKind=="CLAIM_CREATE"
             ? new[]{new ReturnStockPoolVersionV1(request.Input.GetProperty("poolId").GetGuid(),request.Input.GetProperty("expectedPoolRevision").GetString()!)}
             : request.Input.GetProperty("expectedPools").Deserialize<ReturnStockPoolVersionV1[]>(RmaFormalStoreV1.Json)!;
+        if (admitted.ReservationPool is { } domain)
+            expected=await domain.Resolve(_db,reader,admitted,request,expected,deltas,ct);
         if (expected.Length!=expected.DistinctBy(v=>v.PoolId).Count() || expected.Any(v=>v.PoolId==Guid.Empty) ||
             !expected.Select(v=>v.PoolId).ToHashSet().SetEquals(admitted.Pools.Keys) ||
             deltas.Keys.Any(id=>!admitted.Pools.ContainsKey(id))) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
@@ -137,12 +139,17 @@ public partial class StockMovementService
         var receipt=new StockControlReceiptV1(id,command,admitted.Subject,revision,request.WriteKind,RmaRangeSetV1.Text(unbacked),
             movements.ToArray(),versions.ToArray(),changes.ToArray(),cut.Authority,cut.BusinessDigest);
         var result=new StockPostingOriginalV1(QuantityOwner,id,Digest(receipt));
+        // 旧入口原件保持逐字节相同。逻辑池入口另存完整向量，回读不能换位置或使用新版本。
+        var intent=admitted.ReservationPool==null
+            ? Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
+                admitted.ReleaseProtection,admitted.OriginalCommand })
+            : Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
+                admitted.ReleaseProtection,admitted.OriginalCommand,admitted.ReservationPool });
         await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_stock_posting_v1.action_results(tenant_id,subject_id,revision,terminal_owner,terminal_id,
                 actor_id,command_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{receipt.Subject},{revision},{QuantityOwner},{id},{access.ActorId},{command},{Encode(receipt)},
-                {Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
-                    admitted.ReleaseProtection,admitted.OriginalCommand })})
+                {intent})
             """,ct);
         for(var i=0;i<changes.Count;i++)
         {
