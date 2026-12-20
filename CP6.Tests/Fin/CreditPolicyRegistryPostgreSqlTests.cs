@@ -576,7 +576,7 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests(TenantManagement
         {
             if (whitelist)
             {
-                var rule = Bytes(new CreditRegistryStoreV1.ConsumerRule(Consumer, body.Original.Owner, body.Original.Type, body.Original.Purpose));
+                var rule = Bytes(new CreditRegistryStoreV1.ConsumerRule(body.ConsumerContract, body.Original.Owner, body.Original.Type, body.Original.Purpose));
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
                     INSERT INTO cp6_fin_credit_v1.consumer_rules(tenant_id,ledger_id,actor_id,digest,rule)
                     VALUES ({setup.Target.TenantId},{setup.Ledger},{setup.Actor},sha256({rule}),{rule}) ON CONFLICT DO NOTHING

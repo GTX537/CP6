@@ -48,7 +48,7 @@ internal static class OrderSourceFacts
     }
 
     // 先锁原订单根，再锁明细，与旧订单 Owner 的锁顺序一致。
-    internal static async Task LockNative(CP6Context db, Guid orderId, CancellationToken ct)
+    internal static async Task LockNative(CP6Context db, Guid orderId, CancellationToken ct, bool shared = false)
     {
         // 基线入口的公共业务图已涵盖原订单和明细，读取历史销售原件只使用 SELECT。
         if (EngineeringBaselineSourceFenceV1.Active(db)) return;
@@ -61,6 +61,25 @@ internal static class OrderSourceFacts
             : JsonSerializer.Deserialize<HashSet<string>>(registered)!;
         var tenant = db.CurrentTenantId;
         var root = $"{tenant:D}/{orderId:D}";
+        if (shared)
+        {
+            if (held.Contains(root) || held.Contains(root + "/S")) return;
+            if (await db.Database.SqlQuery<Guid?>($"""
+                SELECT "Id" AS "Value" FROM public."T_Order"
+                WHERE "TenantId"={tenant} AND "Id"={orderId} FOR SHARE
+                """).SingleOrDefaultAsync(ct) is null) return;
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT line."Id" FROM public."T_OrderDetail" line JOIN public."T_Order" ord
+                  ON ord."TenantId"=line."TenantId" AND ord."WebOrderNo"=line."WebOrderNo"
+                WHERE ord."TenantId"={tenant} AND ord."Id"={orderId}
+                ORDER BY line."Id" FOR SHARE OF line
+                """, ct);
+            held.Add(root + "/S");
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                SELECT pg_catalog.set_config('cp6.order_source_root_locks_v1', {JsonSerializer.Serialize(held)}, true)
+                """, ct);
+            return;
+        }
         if (!held.Contains(root))
         {
             var acquired = await db.Database.SqlQuery<Guid?>($"""

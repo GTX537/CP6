@@ -99,7 +99,14 @@ public sealed partial class CreditExposureOwnerV1
     public Task<CreditEvaluationViewV1> EvaluationAsync(Guid context, Guid id, CancellationToken ct) =>
         Run<CreditEvaluationViewV1>(context, ResultAction, allowRedaction: false, async (access, scope, token) =>
         {
-            var original = await journal.Read(JournalOwner, id, token);
+            var original = await journal.ReadCommitted(JournalOwner, id, token);
+            if (original is { Contract: BookingContract, State: "COMMITTED" } && original.Actor == access.ActorId)
+            {
+                var booking = await bookings.Find(scope.Ledger.Id, id, "command", token);
+                if (booking?.Result.Evaluation is not { } evaluation) throw GlSourceWireV1.Hidden();
+                await DiscloseBooking(context, access, scope, booking, token);
+                return evaluation;
+            }
             return (await Disclose(context, access, scope, original, token)).Result.Evaluation;
         }, ct);
 
@@ -239,6 +246,12 @@ public sealed partial class CreditExposureOwnerV1
                 await journal.Store(JournalOwner, SuccessorContract, SuccessorId(original.LedgerId, edge.Previous.Id), actor,
                     Bytes(edge), edge, [original.PartnerId, original.OrderId], new { Kind = "CREDIT_EVALUATION_SUCCESSOR" }, ct);
             }
+            // 已启用新写者后，观察结果本身也属于不能丢弃的新原件。
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                UPDATE cp6_fin_credit_v1.writer_epochs SET effect_count=effect_count+1
+                WHERE tenant_id={db.CurrentTenantId} AND ledger_id={original.LedgerId} AND partner_id={original.PartnerId}
+                    AND state IN ('ACTIVE','SEALED')
+                """, ct);
             // 共享原结果账的约束会把外层结果转为 jsonb。原业务字节可能含 PostgreSQL text 无法表示的外域标识。
             var originalBytes = new EvaluationOriginalBytes(MainOwnerOperationJournalV1.Encode(original));
             await journal.Store(JournalOwner, EvaluationContract, operation, actor, body, originalBytes,
