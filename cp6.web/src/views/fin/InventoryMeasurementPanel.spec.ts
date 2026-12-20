@@ -16,22 +16,30 @@ const digest = 'e'.repeat(64)
 const scope = { tenantKey: id(9), companyKey: 'A', ledgerKey: 'B', siteKey: 'S' }
 const proof = { owner: 'MAIN-FINANCE', id: id(2), version: '1', digest }
 const amount = { raw: '5', roundedBefore: '5.00', residue: '0.00', final: '5.00', rank: 1 }
-const plan = { state: 'APPLIED', method: 'FIFO', item: '样件', quantity: '1', uom: '件', currency: 'CNY',
+const plan = { state: 'APPLIED', reason: null, method: 'FIFO', item: '样件', quantity: '1', uom: '件', currency: 'CNY',
   poolKey: digest, poolVersion: 1, total: '5.00', variance: '0.00', extra: '0.00', grandTotal: '5.00',
-  poolAfter: { revision: 2, state: 'EMPTY', afterQty: '0', afterUnroundedValue: '0', exactAverageNumerator: null,
+  poolAfter: { poolId: digest, revision: 2, previousRevision: 1, rowVersion: digest, beforeQty: '1',
+    beforeUnroundedValue: '5', deltaQty: '-1', deltaUnroundedValue: '-5',
+    state: 'EMPTY', afterQty: '0', afterUnroundedValue: '0', exactAverageNumerator: null,
     exactAverageDenominator: null, displayAverage18: null, discardedRemainderNumerator: null, discardedRemainderDenominator: null },
   uses: [{ layerId: id(3), beforeQty: '1', takeQty: '1', afterQty: '0', cost: amount, layerVersion: 1,
-    layerRef: { ...proof, owner: 'FIN-INV', id: id(3) }, sourcePortionRef: { ...proof, owner: 'FIN-INV', id: 'portion/1' },
+    ranges: [{ from: '0', to: '1' }],
+    layerRef: { ...proof, owner: 'FIN-INV', id: id(3) }, sourcePortionRef: { ...proof, owner: 'FIN-INV', id: 'portion/' + id(9) },
     receiptId: id(8), partId: id(9), provisional: false }],
   lines: [{ kind: 'INVENTORY', layerId: id(3), amount }] }
-const request = { ledgerId: id(1), workId: id(2), proof, expected: { basisDigest: digest, planDigest: digest, poolVersion: 1 },
-  binding: { scope, commandId: id(4), method: 'POST', route: '/api/fin/inventory/v1/measurements' } }
+const request = { ledgerId: id(1), workId: id(2), proof, expected: { basisDigest: digest, planDigest: digest, poolVersion: 1,
+  poolDigest: digest, layers: digest, writerEpoch: 1, periodVersion: '9' },
+  binding: { scope, commandId: id(4), method: 'POST', route: '/api/fin/inventory/v1/measurements', principal: id(8),
+    createdAt: '2026-09-02T01:00:00Z', bodyDigest: digest } }
+const policy = { id: 'SIM', version: '1', decision: 'APPROVED', approvedAt: '2026-09-01T00:00:00Z' }
 const prepared = { ledgerId: id(1), workId: id(2), bindingDigest: digest, request, plan, proof, sourceRevision: 1,
+  origins: plan.uses.map(({ receiptId, partId, layerRef, sourcePortionRef }) => ({ receiptId, partId, layerRef, sourcePortionRef })),
+  policy, charges: [], advance: null, standard: null,
   occurredAt: '2026-09-01T01:00:00Z', knowledgeAt: '2026-09-02T01:00:00Z' }
 const response = { kind: 'TERMINAL', prepared, receipt: { commandId: id(4), uowId: id(5), receiptId: id(6),
   resultRef: { owner: 'FIN-INV', id: id(7), version: '1', digest }, resultDigest: digest, bindingDigest: digest,
   terminalAt: prepared.knowledgeAt },
-  result: { ledgerId: id(1), workId: id(2), planDigest: digest, plan, proof, uowId: id(5), effectId: id(7),
+  result: { ledgerId: id(1), workId: id(2), stableEffectKey: digest, planDigest: digest, plan, proof, uowId: id(5), effectId: id(7),
     resultDigest: digest, terminalAt: prepared.knowledgeAt },
   current: { status: 'CORRECTION_PENDING', currentRevision: 2, poolRevision: 3 } }
 
@@ -71,6 +79,132 @@ it('核对两侧必填值、完整引用和金额，单侧或两侧缺失都不�
   }
   const wrong = { ...response.receipt, resultRef: { ...response.receipt.resultRef, id: id(1) } }
   expect(matchesMeasurement(prepared, { ...response, receipt: wrong })).toBe(false)
+})
+it('原件的份额、池修订与业务坐标，单侧缺失、两侧同缺或同错均拒绝', () => {
+  const directory = process.env.CP6_INVENTORY_MEASURE_REPLAY
+  const sample = directory ? JSON.parse(readFileSync(directory + '/measurement.json', 'utf8'))
+    : { prepared, original: response }
+  expect(matchesMeasurement(sample.prepared, sample.original)).toBe(true)
+  for (const path of ['uses.0.ranges', 'uses.0.ranges.0.from', 'uses.0.ranges.0.to', 'uses.0.provisional',
+    'uses.0.layerVersion', 'uses.0.partId', 'uses.0.sourcePortionRef.digest', 'lines.0.amount.rank',
+    ...Object.keys(plan.poolAfter).map(k => 'poolAfter.' + k)]) {
+    const parts = path.split('.'), name = parts.pop()!
+    for (const value of ['删除', undefined, '', NaN, ...(name in plan.poolAfter &&
+      Reflect.get(plan.poolAfter, name) === null ? [] : [null])]) {
+      const local = structuredClone(sample.prepared)
+      const reply = { ...sample.original, prepared: structuredClone(sample.original.prepared),
+        result: structuredClone(sample.original.result) }
+      function damage(p: unknown) {
+        const target = parts.reduce<object>((o, k) => Reflect.get(o, k), p as object)
+        expect(Object.hasOwn(target, name)).toBe(true)
+        if (value === '删除') Reflect.deleteProperty(target, name)
+        else Reflect.set(target, name, value)
+      }
+      damage(local.plan)
+      expect(matchesMeasurement(local, sample.original), path).toBe(false)
+      damage(reply.result.plan)
+      expect(matchesMeasurement(sample.prepared, reply), path).toBe(false)
+      damage(reply.prepared.plan)
+      expect(matchesMeasurement(local, reply), path).toBe(false)
+    }
+  }
+  const active = { ...plan.poolAfter, state: 'ACTIVE', beforeQty: '2', beforeUnroundedValue: '10',
+    afterQty: '1', afterUnroundedValue: '5', exactAverageNumerator: '5', exactAverageDenominator: '1',
+    discardedRemainderNumerator: '0', discardedRemainderDenominator: '1', displayAverage18: '5.000000000000000000' }
+  function both(replacement: unknown) {
+    const p = { ...prepared, plan: replacement }
+    return matchesMeasurement(p, { ...response, prepared: p, result: { ...response.result, plan: replacement } })
+  }
+  expect(both({ ...plan, poolAfter: active })).toBe(true)
+  for (const change of [{ poolId: 'a'.repeat(64) }, { previousRevision: 9 }, { beforeQty: '4' }, { deltaQty: '5' },
+    { deltaUnroundedValue: '1' }, { discardedRemainderDenominator: '0' }, { discardedRemainderNumerator: undefined },
+    { exactAverageDenominator: null }, { displayAverage18: '' }, { state: 'EMPTY' }])
+    expect(both({ ...plan, poolAfter: { ...active, ...change } })).toBe(false)
+  for (const change of [{ ranges: [] }, { ranges: [{ from: '0', to: '2' }] }, { ranges: [{ from: '1', to: '0' }] },
+    { ranges: [{ from: '0', to: '0.5' }, { from: '0.4', to: '0.9' }] }, { partId: id(4) }, { receiptId: id(2) }])
+    expect(both({ ...plan, uses: [{ ...plan.uses[0], ...change }] })).toBe(false)
+})
+it('标准、暂估、费用的必需字段和费用行不得两侧同缺', () => {
+  const cost = { id: 'SIM-COST', version: '1', currency: 'CNY', unit: plan.uom, approval: 'APPROVED', unitValue: '5' }
+  const standard = { approval: policy, cost, variancePolicy: policy, effectiveFrom: policy.approvedAt,
+    effectiveTo: '2027-01-01T00:00:00Z' }
+  const advance = { approval: policy, cost, maxQuantity: '1', maxAmount: '5', expiresAt: standard.effectiveTo,
+    trueUpDueAt: standard.effectiveTo, correctionOwner: 'SIM' }
+  const zero = { ...amount, raw: '0', roundedBefore: '0.00', final: '0.00' }
+  const variance = { kind: 'VARIANCE', layerId: id(3), amount: zero }
+  const standardPlan = { ...plan, method: 'STANDARD', lines: [...plan.lines, variance] }
+  const charge = { kind: 'TAX', amount: { currency: 'CNY', scale: 2, amount: '5' }, basis: 'QUANTITY',
+    weights: [], fx: null, fxRef: null }
+  const withCharge = { ...plan, lines: [...plan.lines, { kind: 'TAX', layerId: id(3), amount }],
+    extra: '5.00', grandTotal: '10.00' }
+  function match(change: object, selected = plan) {
+    const p = { ...prepared, ...change, plan: selected }
+    return matchesMeasurement(p, { ...response, prepared: p, result: { ...response.result, plan: selected } })
+  }
+  expect(match({ standard }, standardPlan)).toBe(true)
+  expect(match({ advance })).toBe(true)
+  expect(match({ charges: [charge] }, withCharge)).toBe(true)
+  expect.soft(match({ standard: { ...standard, cost: null } }, standardPlan)).toBe(false)
+  expect.soft(match({ advance: { ...advance, correctionOwner: '' } })).toBe(false)
+  expect.soft(match({ charges: [{ ...charge, amount: { ...charge.amount, scale: undefined } }] }, withCharge)).toBe(false)
+  expect.soft(match({ charges: [charge] })).toBe(false)
+})
+it('残缺的终态保留未知记录，刷新后仍只读原键', async () => {
+  mock.write.mockResolvedValueOnce({ ...response, result: { ...response.result,
+    plan: { ...plan, poolAfter: { ...plan.poolAfter, rowVersion: null } } } })
+  const w = await ready()
+  await w.get('[data-action="measure"]').trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('提交结果未知')
+  expect(sessionStorage.length).toBe(1)
+  w.unmount()
+  const next = panel()
+  await flushPromises()
+  await next.get('[data-action="recover"]').trigger('click')
+  await flushPromises()
+  expect(next.text()).toContain(id(7))
+  expect(mock.write).toHaveBeenCalledTimes(1)
+  expect(mock.original).toHaveBeenCalledTimes(1)
+  expect(sessionStorage.length).toBe(0)
+  next.unmount()
+})
+it('待证试算须明确登记，刷新只查原键，登记后可重核且不能再次登记', async () => {
+  const preview = { ...prepared, request: null, registration: request,
+    origins: prepared.origins.map(o => ({ ...o, layerVersion: 1, used: [] })),
+    plan: { ...plan, state: 'PENDING', reason: 'PENDING_MISSING_LAYERS', poolAfter: null, uses: [], lines: [],
+      total: null, variance: null, extra: null, grandTotal: null } }
+  const waiting = { kind: 'PENDING', prepared: preview, checkpoint: { state: 'PENDING', commandId: id(4),
+    uowId: id(5), sourceRevision: 1, proof, bindingDigest: digest, originsDigest: digest, planDigest: digest },
+    current: { status: 'PENDING', currentRevision: 1, completedCommandId: null } }
+  mock.prepare.mockResolvedValueOnce({ kind: 'PREPARED', prepared: preview }).mockResolvedValueOnce(waiting)
+  mock.write.mockImplementationOnce(() => new Promise(() => {}))
+  mock.original.mockResolvedValueOnce({ ...waiting, checkpoint: { ...waiting.checkpoint, commandId: id(8) } })
+    .mockResolvedValueOnce(waiting)
+  const w = await ready()
+  expect(w.text()).toContain('尚未登记')
+  expect(mock.write).not.toHaveBeenCalled()
+  expect(w.find('[data-action="measure"]').exists()).toBe(false)
+  await w.get('[data-action="register"]').trigger('click')
+  expect(mock.write).toHaveBeenCalledWith(request)
+  w.unmount()
+  const next = panel()
+  await flushPromises()
+  await next.get('[data-action="recover"]').trigger('click')
+  await flushPromises()
+  expect(next.text()).toContain('提交结果未知')
+  expect(sessionStorage.length).toBe(1)
+  await next.get('[data-action="recover"]').trigger('click')
+  await flushPromises()
+  expect(next.text()).toContain('已登记待证')
+  expect(next.find('[data-action="register"]').exists()).toBe(false)
+  expect(sessionStorage.length).toBe(0)
+  await next.get('form').trigger('submit')
+  await flushPromises()
+  expect(next.text()).toContain('已登记待证')
+  expect(next.findAll('table')).toHaveLength(0)
+  expect(mock.write).toHaveBeenCalledTimes(1)
+  expect(mock.original).toHaveBeenCalledWith({ scope, commandId: id(4) })
+  next.unmount()
 })
 it('在途卸载后只能查原键，原回执定位历史效果并重查当前版本', async () => {
   mock.write.mockImplementation(() => new Promise(() => {}))
@@ -174,25 +308,35 @@ it('逐层表和金额表分别定位，回查后重新核对当前专业版本'
   expect(next.findAll('table')).toHaveLength(0)
   await next.get('[data-action="recover"]').trigger('click')
   await flushPromises()
-  const tables = next.findAll('.measurement table')
-  expect(tables).toHaveLength(2)
-  const rows = tables[0]!.findAll('tbody tr')
-  expect(rows).toHaveLength(fixture.prepared.plan.uses.length)
-  for (const [index, row] of rows.entries()) {
-    const expected = fixture.prepared.plan.uses[index]
-    expect(row.text()).toContain(expected.layerId)
-    expect(row.findAll('td').slice(1).map(cell => cell.text())).toEqual([expected.beforeQty, expected.takeQty,
-      expected.afterQty, expected.cost.raw, expected.cost.residue, expected.cost.final])
+  function checkTables() {
+    const tables = next.findAll('.measurement table')
+    expect(tables.map(t => t.get('caption').text())).toEqual(['逐层消耗', '计价和费用明细'])
+    const rows = tables[0]!.findAll('tbody tr')
+    expect(rows).toHaveLength(fixture.prepared.plan.uses.length)
+    for (const [index, row] of rows.entries()) {
+      const u = fixture.prepared.plan.uses[index]
+      expect(row.findAll('td').map(cell => cell.text())).toEqual([u.layerId + ' · ' + u.layerVersion,
+        u.beforeQty, u.takeQty, u.afterQty, u.cost.raw, u.cost.residue, u.cost.final])
+    }
+    const lines = tables[1]!.findAll('tbody tr')
+    expect(lines).toHaveLength(fixture.prepared.plan.lines.length)
+    for (const [index, row] of lines.entries()) {
+      const l = fixture.prepared.plan.lines[index]
+      expect(row.findAll('td').map(cell => cell.text())).toEqual(['库存价值', l.layerId, l.amount.raw,
+        l.amount.roundedBefore, l.amount.residue, l.amount.final])
+    }
+    expect(next.get('select').element.value).toBe(fixture.prepared.ledgerId)
+    expect(next.text()).toContain(fixture.prepared.plan.grandTotal + ' CNY')
+    expect(next.text()).toContain(fixture.prepared.request.binding.commandId)
+    expect(next.text()).toContain(fixture.original.result.effectId)
+    expect(next.text()).toContain(fixture.original.receipt.receiptId)
   }
-  expect(tables[1]!.findAll('tbody tr')).toHaveLength(fixture.prepared.plan.lines.length)
-  expect(next.text()).toContain(fixture.original.result.effectId)
-  expect(next.text()).toContain(fixture.original.receipt.receiptId)
-  expect(next.text()).toContain(fixture.original.result.plan.grandTotal)
+  checkTables()
   expect(next.text()).not.toContain('等待更正')
   await next.get('form').trigger('submit')
   await flushPromises()
   expect(next.text()).toContain('等待更正')
-  expect(next.text()).toContain(fixture.original.receipt.receiptId)
+  checkTables()
   expect(mock.write).toHaveBeenCalledTimes(1)
   expect(mock.original).toHaveBeenCalledTimes(1)
   expect(mock.prepare).toHaveBeenCalledTimes(2)

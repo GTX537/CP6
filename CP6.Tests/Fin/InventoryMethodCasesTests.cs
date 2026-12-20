@@ -43,6 +43,50 @@ public sealed class InventoryMethodCasesTests
     }
 
     [Fact]
+    public void WP1136_Selected_layers_alone_determine_rounding_and_last_raw_share()
+    {
+        var a = Layer(1, "1", "1.004");
+        var b = Layer(4, "1", "1.004");
+        var i = Policy("1");
+        LayerAllocationV1[] set = [new(a.LayerRef, a.SourcePortionRef, 1, "1", "EA", "CNY", [new("0", "1")])];
+        foreach (var input in new[] { i, i with { Method = "SPECIFIC_IDENTIFICATION", Specific = new(set, Hash(set)) } })
+        {
+            foreach (var step in new[] { Calc(input, [a], "1", "1.004"),
+                Calc(input, [a, b with { OriginalRaw = "1" }], "2", "2.004"),
+                Calc(input, [b, a], "2", "2.008"), Calc(input, [a, b with { AvailableAt = Day.AddDays(2) }], "2", "2.008") })
+            {
+                var use = Assert.Single(step.Plan.Uses);
+                Assert.Equal(a.LayerId, use.LayerId);
+                Assert.Equal(new Rounded("1.004", "1.00", "0.00", "1.00", 1), use.Cost);
+                Assert.Equal(use.Cost, Assert.Single(step.Plan.Lines).Amount);
+                Assert.Equal("1.00", step.Plan.Total);
+                Assert.Equal(Money(step.Plan.PoolAfter!.BeforeUnroundedValue) - Money("1.004"), step.After.Value);
+            }
+        }
+        var both = Calc(i with { Quantity = "2" }, [a, b with { AvailableAt = Day.AddDays(2) }], "2", "2.008");
+        Assert.Equal(["1.01", "1.00"], both.Plan.Uses.Select(x => x.Cost.Final));
+        var waiting = Calc(i with { Quantity = "2", NegativeRule = "PENDING_MISSING_LAYERS" }, [a, b], "2", "2.008");
+        Assert.Equal("PENDING", waiting.Plan.State);
+        Assert.Empty(waiting.Plan.Uses);
+        Assert.Equal(new Balance(Qty("2"), Money("2.008")), waiting.After);
+
+        var layer = Layer(1, "3", "1");
+        var balance = new Balance(Qty("4"), Money("2.004"));
+        var raw = Fraction.Zero;
+        for (var n = 1; n <= 3; n++)
+        {
+            var step = InventoryCalculationV1.Calculate(i, [layer, b], balance, n, Day.AddDays(5));
+            var use = Assert.Single(step.Plan.Uses);
+            raw += Money(use.Cost.Raw);
+            Assert.Equal("0.33", use.Cost.Final);
+            layer = layer with { Used = [.. layer.Used, .. use.Ranges], Version = layer.Version + 1 };
+            balance = step.After;
+        }
+        Assert.Equal(Money("1"), raw);
+        Assert.Equal(new Balance(Qty("1"), Money("1.004")), balance);
+    }
+
+    [Fact]
     public void WP1136_Prefix_future_shortage_and_duplicate_catalogue()
     {
         var a = Layer(1);

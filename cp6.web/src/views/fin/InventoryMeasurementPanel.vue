@@ -15,7 +15,7 @@
     <p v-if="notice" role="status" aria-live="polite">{{ t(notice) }}</p>
     <template v-if="prepared && plan">
       <template v-if="!pending || pending.retry">
-      <h4>{{ effect ? t('history') : t('preview') }} · {{ t(plan.method) }} · {{ plan.item }}</h4>
+      <h4>{{ effect ? t('history') : registered ? t('waiting') : t('preview') }} · {{ t(plan.method) }} · {{ plan.item }}</h4>
       <p>{{ t('occurred') }} {{ prepared.occurredAt }} · {{ t('known') }} {{ prepared.knowledgeAt }}</p>
       <p>{{ t('version') }} {{ prepared.sourceRevision }} · {{ t('pool') }} {{ plan.poolVersion }} ·
         {{ plan.quantity }} {{ plan.uom }} · {{ plan.currency }}</p>
@@ -50,14 +50,15 @@
         </p>
       </template>
       </template>
-      <p v-if="prepared.request">{{ t('command') }} {{ prepared.request.binding.commandId }}</p>
+      <p v-if="command">{{ t('command') }} {{ command.binding.commandId }}</p>
       <p v-if="effect">{{ t('effect') }} {{ effect }} · {{ t('receipt') }} {{ receipt }}</p>
       <p v-if="current">{{ t('current') }} {{ current.revision }} · {{ t('pool') }} {{ current.pool }}</p>
       <div class="actions">
         <button v-if="prepared.request && !pending && !effect && !broken" data-action="measure" :disabled="busy" @click="write">{{ t('submit') }}</button>
+        <button v-if="prepared.registration && !registered && !pending && !broken" data-action="register" :disabled="busy" @click="write">{{ t('register') }}</button>
         <button v-if="pending?.retry" data-action="retry" :disabled="busy || broken" @click="write">{{ t('retry') }}</button>
         <button v-if="pending?.retry" data-action="discard" :disabled="busy || broken" @click="reset">{{ t('discard') }}</button>
-        <button v-if="pending || effect" data-action="recover" :disabled="busy" @click="recover">{{ t('recover') }}</button>
+        <button v-if="pending || effect || registered" data-action="recover" :disabled="busy" @click="recover">{{ t('recover') }}</button>
       </div>
     </template>
   </section>
@@ -70,7 +71,7 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import type { InventoryBook } from '@/api/fin/inventoryReceipt'
 import { inventoryMeasurement as api, type Measurement } from '@/api/fin/inventoryMeasurement'
 import { field, text, uuid } from './inventoryReceiptRecovery'
-import { matchesMeasurement, validMeasurement, restoreMeasurement, rememberMeasurement,
+import { matchesMeasurement, matchesWaiting, validMeasurement, restoreMeasurement, rememberMeasurement,
   forgetMeasurement, type PendingMeasurement } from './inventoryMeasurementRecovery'
 
 const zh = {
@@ -88,7 +89,9 @@ const zh = {
   unknown: '提交结果未知，只能按原命令查询。', storage: '恢复记录不可用，请保留本页并检查浏览器存储。',
   denied: '未找到可读取的原件，请核对账套、业务号和权限。', retryable: '本次已回滚，可按原请求重试或改稿。',
   stale: '依据或余额已变化，本次未写入，请重新核对。', failed: '计量依据暂时无法核实，请稍后重新核对。',
-  MISSING_LAYERS: '可用价值层不足，政策禁止本次计量。', PENDING_MISSING_LAYERS: '正在等待缺少的价值层，请在补齐后重新核对。',
+  MISSING_LAYERS: '可用价值层不足，政策禁止本次计量。', PENDING_MISSING_LAYERS: '可用价值层不足，尚未登记。登记待证不会消耗库存。',
+  register: '登记待证', waiting: '待证记录', registered: '已登记待证，未消耗库存。补齐后请重新核对计量依据。',
+  continued: '待证工作已完成计量，请重新核对业务号查看计量结果。', changed: '待证依据已变化，请核实原件，等待更正。',
   FUTURE_LAYER: '当前池包含晚于本次发生时点的入库，请核实原发生顺序。',
   INV_GATE_PERIOD_NOT_OPEN: '发生日不在开放期间内，请核实日历。', INV_GATE_ZERO_DENOMINATOR: '分摊权重无效，请核对专业依据。',
   INV_GATE_LAYER_NOT_CURRENT: '原价值层已变化，请核对权属和价格。', INV_GATE_POLICY_UNPROVEN: '计价政策尚未获有效批准。',
@@ -102,6 +105,8 @@ const pending = ref<PendingMeasurement | null>(null), prepared = ref<Measurement
 const effect = ref(''), receipt = ref(''), current = ref<{ revision: number; pool: number }>()
 const busy = ref(false), broken = ref(false)
 const plan = computed(() => prepared.value?.plan)
+const command = computed(() => prepared.value?.request ?? prepared.value?.registration)
+const registered = ref(false)
 const locked = computed(() => broken.value || !!pending.value && !pending.value.retry)
 let generation = 0, session = 0, restoring = false, alive = true
 function ticket() {
@@ -113,6 +118,7 @@ function invalidate() {
   generation++
   busy.value = false
   prepared.value = current.value = undefined
+  registered.value = false
   receipt.value = effect.value = notice.value = ''
 }
 function storageError() { broken.value = true; notice.value = 'storage' }
@@ -129,6 +135,16 @@ function target(p: Measurement) {
   return uuid(p.workId) === uuid(work.value) && uuid(p.ledgerId) === uuid(ledger.value)
 }
 function accept(p: Measurement, reply: unknown) {
+  if (p.registration) {
+    if (!target(p) || !matchesWaiting(p, reply)) { notice.value = 'unknown'; return }
+    prepared.value = p
+    registered.value = true
+    const status = text(field(reply, 'current'), 'status')
+    notice.value = status === 'CORRECTION_PENDING' ? 'changed' :
+      ['APPLIED', 'PROVISIONAL'].includes(status) ? 'continued' : 'registered'
+    try { forgetMeasurement(); pending.value = null } catch { storageError() }
+    return
+  }
   const result = field(reply, 'result'), ack = field(reply, 'receipt')
   if (!target(p) || !matchesMeasurement(p, reply) || effect.value && uuid(text(result, 'effectId')) !== effect.value ||
     receipt.value && uuid(text(ack, 'receiptId')) !== receipt.value) {
@@ -156,7 +172,7 @@ async function prepare() {
     if (!active()) return
     const p = field(reply, 'prepared')
     if (!validMeasurement(p) || !target(p)) { notice.value = 'failed'; return }
-    if (text(reply, 'kind') === 'TERMINAL') { accept(p, reply); return }
+    if (['TERMINAL', 'PENDING'].includes(text(reply, 'kind'))) { accept(p, reply); return }
     if (text(reply, 'kind') !== 'PREPARED') { notice.value = 'failed'; return }
     prepared.value = p
     if (!p.request) notice.value = p.plan.reason && Object.hasOwn(zh, p.plan.reason) ? p.plan.reason : 'failed'
@@ -166,11 +182,13 @@ async function prepare() {
 }
 async function write() {
   const p = prepared.value
-  if (locked.value || busy.value || effect.value || !validMeasurement(p) || !p.request || !target(p)) return
+  if (locked.value || busy.value || effect.value || registered.value || !validMeasurement(p) || !target(p)) return
+  const body = p.request ?? p.registration
+  if (!body) return
   const active = ticket()
   try {
     try { pending.value = rememberMeasurement(p, false) } catch { storageError(); return }
-    const reply = await api.write(p.request)
+    const reply = await api.write(body)
     if (active()) accept(p, reply)
   } catch (e) {
     if (!active()) return
@@ -195,10 +213,11 @@ async function write() {
 }
 async function recover() {
   const p = pending.value?.prepared ?? prepared.value
-  if (!p?.request || busy.value || !target(p)) return
+  const body = p?.request ?? p?.registration
+  if (!p || !body || busy.value || !target(p)) return
   const active = ticket()
   try {
-    const { scope, commandId } = p.request.binding
+    const { scope, commandId } = body.binding
     const reply = await api.original({ scope, commandId })
     if (active()) accept(p, reply)
   } catch (e) {

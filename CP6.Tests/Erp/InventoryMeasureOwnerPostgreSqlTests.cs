@@ -20,11 +20,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         private static FinanceApprovalV1 Approved(string name) => new("SIM-" + name, "1", "APPROVED", DateTimeOffset.UnixEpoch);
 
-        private static async Task<MeasureInputV1> MeasuredReceipts(Scenario s, string method = "FIFO", string quantity = "79")
+        private static async Task<MeasureInputV1> MeasuredReceipts(Scenario s, string method = "FIFO", string quantity = "79",
+            int count = 2)
         {
             await EngineeringAction(s.H, "fin-cost", "inventory-measure");
             var receipts = new List<InventoryPreparationV1>();
-            for (var i = 0; i < 2; i++)
+            for (var i = 0; i < count; i++)
             {
                 await Supply(s, i, 1, i == 0 ? "2" : "5", method: method == "MOVING_AVERAGE" ? method : "FIFO");
                 await Send(s, await s.Prepare(i));
@@ -57,12 +58,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             internal bool Rollback;
             internal bool Revoke;
+            internal bool RevokePending;
             internal int Retry;
             internal int Attempts;
             public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
                 CommandEventData data, InterceptionResult<int> result, CancellationToken ct = default)
             {
-                if (!command.CommandText.Contains("INSERT INTO cp6_fin_inv_v1.measure_outbox", StringComparison.Ordinal)) return result;
+                if (!command.CommandText.Contains("INSERT INTO cp6_fin_inv_v1.measure_outbox", StringComparison.Ordinal) &&
+                    !(RevokePending && command.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations", StringComparison.Ordinal)))
+                    return result;
                 Attempts++;
                 if (Rollback) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503);
                 if (Retry > 0)
@@ -70,7 +74,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     Retry--;
                     throw new PostgresException("隔离库计量序列化冲突", "ERROR", "ERROR", "40001");
                 }
-                if (Revoke)
+                if (Revoke || RevokePending)
                 {
                     await using var change = command.Connection!.CreateCommand();
                     change.Transaction = command.Transaction;
@@ -163,6 +167,93 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     SELECT (SELECT count(*) FROM cp6_fin_inv_v1.measure_results WHERE tenant_id={i.Tenant})={effects}
                       AND (SELECT count(*) FROM cp6_fin_inv_v1.measure_outbox WHERE tenant_id={i.Tenant})={effects}
                       AND (SELECT count(*) FROM cp6_fin_inv_v1.measure_uses WHERE tenant_id={i.Tenant})={rows}
+                      AND (SELECT revision FROM cp6_fin_inv_v1.pool_heads WHERE tenant_id={i.Tenant})={version} AS "Value"
+                    """).SingleAsync());
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
+        public async Task WP1136_Pending_original_protects_work_until_late_eligible_receipt()
+        {
+            var lost = new CommitFault();
+            var fault = new MeasureFault();
+            await using var s = await InventoryReceipts(true, lost, fault);
+            var i = (await MeasuredReceipts(s, count: 1)) with { NegativeRule = "PENDING_MISSING_LAYERS" };
+            var api = new InventoryValuationControllerV1(s.Owner);
+            var blocked = await MeasurePrepare(s, i with { WorkId = Guid.NewGuid(), NegativeRule = "BLOCK" });
+            Assert.Equal("BLOCKED", blocked.GetProperty("plan").GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, blocked.GetProperty("request").ValueKind);
+            Assert.False(blocked.TryGetProperty("registration", out var denied) && denied.ValueKind != JsonValueKind.Null);
+            var preview = await MeasurePrepare(s, i);
+            Assert.Equal("PENDING", preview.GetProperty("plan").GetProperty("state").GetString());
+            Assert.Equal(JsonValueKind.Null, preview.GetProperty("request").ValueKind);
+            var registration = preview.GetProperty("registration");
+            var query = Query(registration);
+            var absent = await Denied(() => api.MeasurementOriginal(query, default));
+            var duplicate = (await api.PrepareMeasurement(i.WorkId, i.Ledger, default)).GetProperty("prepared").GetProperty("registration");
+            await Counts(0, 0, 1);
+            var forged = JsonNode.Parse(registration.GetRawText())!;
+            forged["proof"]!["version"] = "2";
+            Assert.Equal("COMMAND_BINDING_CONFLICT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                api.Measure(Element(forged), default))).Message);
+            fault.RevokePending = true;
+            Assert.Equal(absent, await Denied(() => api.Measure(registration, default)));
+            fault.RevokePending = false;
+            await Counts(0, 0, 1);
+            lost.Armed = true;
+            Assert.Equal("RESULT_UNKNOWN", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                api.Measure(registration, default))).Message);
+            await using var other = server.Context(new TenantContext { CurrentTenantId = s.H.Tenant });
+            var cold = s.Other(other);
+            var waiting = await cold.OriginalMeasurementAsync(query, default);
+            Assert.Equal("PENDING", waiting.GetProperty("kind").GetString());
+            Assert.True(JsonElement.DeepEquals(preview, waiting.GetProperty("prepared")));
+            Assert.False(waiting.TryGetProperty("result", out _));
+            var checkpoint = waiting.GetProperty("checkpoint");
+            Assert.Equal("PENDING", checkpoint.GetProperty("state").GetString());
+            Assert.Equal(query.GetProperty("commandId").GetGuid(), checkpoint.GetProperty("commandId").GetGuid());
+            Assert.Equal(1, checkpoint.GetProperty("sourceRevision").GetInt64());
+            var origin = Assert.Single(preview.GetProperty("origins").EnumerateArray());
+            Assert.Equal(1, origin.GetProperty("layerVersion").GetInt64());
+            Assert.Equal(s.Part(0), origin.GetProperty("partId").GetGuid());
+            Assert.Empty(origin.GetProperty("used").EnumerateArray());
+            Assert.True(JsonElement.DeepEquals(waiting, await api.Measure(registration, default)));
+            Assert.True(JsonElement.DeepEquals(waiting, await api.PrepareMeasurement(i.WorkId, i.Ledger, default)));
+            Assert.Equal("BUSINESS_EFFECT_CONFLICT", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                api.Measure(duplicate, default))).Message);
+            s.Purchase.Professional.Disclose = false;
+            Assert.Equal(absent, await Denied(() => api.MeasurementOriginal(query, default)));
+            s.Purchase.Professional.Disclose = true;
+            await Counts(1, 0, 1);
+
+            // 第二个物理原件的发生时间仍在发出之前，只有批准依据和 C02 价值层迟到。
+            await Supply(s, 1, 1, "5", recordedAt: DateTimeOffset.UtcNow);
+            await Send(s, await s.Prepare(1));
+            await Send(s, await s.Prepare(1));
+            var ready = (await api.PrepareMeasurement(i.WorkId, i.Ledger, default)).GetProperty("prepared");
+            var continuation = ready.GetProperty("request");
+            Assert.Equal(query.GetProperty("commandId").GetGuid(),
+                continuation.GetProperty("expected").GetProperty("pendingCommandId").GetGuid());
+            await Counts(1, 0, 2);
+            var done = await api.Measure(continuation, default);
+            Assert.Equal("338.00", done.GetProperty("result").GetProperty("plan").GetProperty("total").GetString());
+            var history = await cold.OriginalMeasurementAsync(query, default);
+            Assert.True(JsonElement.DeepEquals(checkpoint, history.GetProperty("checkpoint")));
+            Assert.Equal("APPLIED", history.GetProperty("current").GetProperty("status").GetString());
+            Assert.Equal(Query(continuation).GetProperty("commandId").GetGuid(),
+                history.GetProperty("current").GetProperty("completedCommandId").GetGuid());
+            Assert.True(JsonElement.DeepEquals(history, await api.Measure(registration, default)));
+            Assert.Equal("TERMINAL", (await api.PrepareMeasurement(i.WorkId, i.Ledger, default)).GetProperty("kind").GetString());
+            await Counts(1, 1, 3);
+
+            async Task Counts(int waits, int effects, int version)
+            {
+                Assert.True(await s.H.Db.Database.SqlQuery<bool>($"""
+                    SELECT (SELECT count(*) FROM cp6_main_owner_v1.operations WHERE tenant_id={i.Tenant}
+                      AND owner='FIN-INV' AND contract='FIN-INV-MEASUREMENT-PENDING/1')={waits}
+                      AND (SELECT count(*) FROM cp6_fin_inv_v1.measure_results WHERE tenant_id={i.Tenant})={effects}
+                      AND (SELECT count(*) FROM cp6_fin_inv_v1.measure_outbox WHERE tenant_id={i.Tenant})={effects}
+                      AND (SELECT count(*) FROM cp6_fin_inv_v1.measure_uses WHERE tenant_id={i.Tenant})={effects * 2}
                       AND (SELECT revision FROM cp6_fin_inv_v1.pool_heads WHERE tenant_id={i.Tenant})={version} AS "Value"
                     """).SingleAsync());
             }

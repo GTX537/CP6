@@ -154,9 +154,11 @@ internal static class InventoryCalculationV1
             values.Add(amount);
         }
         if (slices.Count is < 1 or > 500) throw Stale("INV_GATE_LAYER_COUNT");
-        // 结转前后余额分别按批准币种精度取整，再取差。三次各取 1/3 时，第二次要承接一分尾差。
-        var target = before.Value.Units(input.Scale, input.Rounding) - after.Value.Units(input.Scale, input.Rounding);
-        if (remaining.N.Sign > 0) target += values[^1].Units(input.Scale, input.Rounding);
+        // 仅移动平均按整池前后余额结转。逐层计价只舍入本次份额合计，未选层不参加尾差分配。
+        var target = moving
+            ? before.Value.Units(input.Scale, input.Rounding) - after.Value.Units(input.Scale, input.Rounding)
+            : Sum(values).Units(input.Scale, input.Rounding);
+        if (moving && remaining.N.Sign > 0) target += values[^1].Units(input.Scale, input.Rounding);
         var costs = Round(values.ToArray(), input.Scale, input.Rounding, target);
         var uses = slices.Select((s, i) => new MeasureUseV1(s.Layer.LayerId, s.Layer.LayerRef, s.Layer.SourcePortionRef,
             s.Layer.ReceiptId, s.Layer.PartId, s.Layer.Version, s.Before.Wire(), s.Take.Wire(), (s.Before - s.Take).Wire(),

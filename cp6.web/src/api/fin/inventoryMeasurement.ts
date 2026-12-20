@@ -7,20 +7,25 @@ const local: AxiosRequestConfig & { handleErrorLocally: true } = { handleErrorLo
 export interface MeasuredMoney { raw: string; roundedBefore: string; residue: string; final: string; rank: number }
 interface MeasuredUse {
   layerId: string; layerVersion: number; beforeQty: string; takeQty: string; afterQty: string
+  ranges: { from: string; to: string }[]
   receiptId: string; partId: string; cost: MeasuredMoney; provisional: boolean
 }
 export interface MeasuredPlan {
   state: string; reason: string | null; method: string; item: string; uom: string; currency: string; quantity: string
-  poolKey: string; poolVersion: number; total: string; variance: string; extra: string; grandTotal: string
+  poolKey: string; poolVersion: number; total: string | null; variance: string | null; extra: string | null; grandTotal: string | null
   uses: MeasuredUse[]
   lines: { layerId: string; kind: string; amount: MeasuredMoney }[]
-  poolAfter: { state: string; revision: number; afterQty: string; afterUnroundedValue: string
+  poolAfter: { state: string; poolId: string; rowVersion: string; revision: number; previousRevision: number
+    beforeQty: string; beforeUnroundedValue: string; deltaQty: string; deltaUnroundedValue: string
+    afterQty: string; afterUnroundedValue: string; discardedRemainderNumerator: string | null; discardedRemainderDenominator: string | null
     exactAverageNumerator: string | null; exactAverageDenominator: string | null; displayAverage18: string | null } | null
 }
+interface MeasurementRequest { binding: InventoryQuery; ledgerId: string; workId: string }
 export interface Measurement {
   ledgerId: string; workId: string; occurredAt: string; knowledgeAt: string
   sourceRevision: number; proof: unknown; bindingDigest: string; plan: MeasuredPlan
-  request: { binding: InventoryQuery; ledgerId: string; workId: string } | null
+  request: MeasurementRequest | null
+  registration?: MeasurementRequest | null
 }
 
 export const inventoryMeasurement = {

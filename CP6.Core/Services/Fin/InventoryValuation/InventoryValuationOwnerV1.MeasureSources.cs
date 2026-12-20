@@ -33,7 +33,8 @@ public sealed partial class InventoryValuationOwnerV1
     private sealed record UseRow(Guid LayerId, long Version, byte[] Original, bool Visible);
     private sealed record MeasureFrame(MeasureInputV1 Input, CalculationV1 Calculation, JsonElement Prepared);
 
-    private async Task<MeasureFrame> ResolveMeasurement(Session s, Guid ledger, Guid work, Guid command, Cut cut, CancellationToken ct)
+    private async Task<MeasureFrame> ResolveMeasurement(Session s, Guid ledger, Guid work, Guid command, Cut cut,
+        WaitingWork? waiting, CancellationToken ct)
     {
         var book = s.Ledger(ledger);
         var source = await MeasureInput(ledger, work, cut.Snapshot, ct) ?? throw Hidden();
@@ -145,14 +146,26 @@ public sealed partial class InventoryValuationOwnerV1
         var calculation = InventoryCalculationV1.Calculate(input, current, pool.Balance, pool.Version, cut.At);
         var plan = calculation.Plan;
         var proof = Ref("MAIN-FINANCE", Id(work), source.Revision.ToString(CultureInfo.InvariantCulture), input);
+        var origins = current.Select(l => new { l.ReceiptId, l.PartId, l.LayerRef, l.SourcePortionRef,
+            layerVersion = l.Version, l.Used }).ToArray();
+        if (waiting != null)
+        {
+            // 新切点可见迟到的原层，但不能把原业务换版、已占用的份额或另一条来源当作补证。
+            var previous = waiting.Prepared;
+            if (!JsonElement.DeepEquals(previous.GetProperty("proof"), Element(proof)) ||
+                previous.GetProperty("origins").EnumerateArray().Any(old => !origins.Any(o =>
+                    o.PartId == old.GetProperty("partId").GetGuid() && JsonElement.DeepEquals(old, Element(o)))))
+                throw Stale("INV_GATE_SOURCE_CAS_MISMATCH");
+        }
         var expected = new { poolVersion = pool.Version, poolDigest = pool.Digest, layers = Hash(current),
-            periodVersion, writerEpoch = s.Lease!.Snapshot.Epoch, basisDigest = proof.Digest, planDigest = Hash(plan) };
+            periodVersion, writerEpoch = s.Lease!.Snapshot.Epoch, basisDigest = proof.Digest, planDigest = Hash(plan),
+            pendingCommandId = waiting?.Command };
         var binding = new { commandId = command, input.Scope, principal = s.Actor, createdAt = cut.At,
             method = "POST", route = Prefix + "measurements", bodyDigest = Hash(new { ledger, work, proof, expected }) };
         var request = new { ledgerId = ledger, workId = work, proof, expected, binding };
         var prepared = Element(new { ledgerId = ledger, workId = work, input.OccurredAt, knowledgeAt = cut.At,
             sourceRevision = input.Revision, input.Policy, input.Standard, input.Advance, input.Charges, plan,
-            origins = current.Select(l => new { l.ReceiptId, l.PartId, l.LayerRef, l.SourcePortionRef }).ToArray(),
+            origins, registration = plan.State == "PENDING" ? request : null,
             request = plan.Reason == null ? request : null, bindingDigest = Hash(binding), proof });
         s.Reader.AtCommit(async t =>
         {

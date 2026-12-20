@@ -66,9 +66,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }).ToArray();
             MeasureInputV1 Specific(LayerAllocationV1[] parts) => i with { WorkId = Guid.NewGuid(), Quantity = "5",
                 Method = "SPECIFIC_IDENTIFICATION", Specific = new(parts, Hash(parts)) };
-            var pending = await MeasurePrepare(s, i with { WorkId = Guid.NewGuid(), Quantity = "80", NegativeRule = "PENDING_MISSING_LAYERS" });
+            var shortWork = i with { WorkId = Guid.NewGuid(), Quantity = "80", NegativeRule = "PENDING_MISSING_LAYERS" };
+            var pending = await MeasurePrepare(s, shortWork);
             Assert.Equal("PENDING", pending.GetProperty("plan").GetProperty("state").GetString());
             Assert.Equal(JsonValueKind.Null, pending.GetProperty("request").ValueKind);
+            var registration = pending.GetProperty("registration");
+            var wait = await s.Owner.MeasureAsync(registration, default);
+            Assert.Equal("PENDING", wait.GetProperty("kind").GetString());
+            Assert.Empty(wait.GetProperty("prepared").GetProperty("plan").GetProperty("uses").EnumerateArray());
+            await SupplyMeasure(s, shortWork with { Revision = 2, Quantity = "79" });
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                s.Owner.PrepareMeasurementAsync(i.Ledger, shortWork.WorkId, default));
+            var original = await s.Owner.OriginalMeasurementAsync(Query(registration), default);
+            Assert.Equal("CORRECTION_PENDING", original.GetProperty("current").GetProperty("status").GetString());
+            Assert.True(JsonElement.DeepEquals(wait.GetProperty("checkpoint"), original.GetProperty("checkpoint")));
             var stale = await MeasurePrepare(s, Specific(allocations));
             await SupplyMeasure(s, i with { Revision = 2, WorkId = stale.GetProperty("workId").GetGuid(), Qualification = "REVOKED" });
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => s.Owner.MeasureAsync(stale.GetProperty("request"), default));

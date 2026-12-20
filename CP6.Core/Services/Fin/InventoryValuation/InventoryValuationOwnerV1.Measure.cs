@@ -32,7 +32,10 @@ public sealed partial class InventoryValuationOwnerV1
             var cut = await db.Database.SqlQueryRaw<Cut>("""
                 SELECT pg_current_snapshot()::text AS "Snapshot",clock_timestamp() AS "At"
                 """).SingleAsync(ct);
-            var frame = await ResolveMeasurement(s, ledger, work, command, cut, ct);
+            var waiting = await Waiting(s, ledger, work, null, ct);
+            var frame = await ResolveMeasurement(s, ledger, work, command, cut, waiting, ct);
+            if (waiting != null && frame.Calculation.Plan.State == "PENDING")
+                return ((Guid?)waiting.Command, default(JsonElement));
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO cp6_fin_inv_v1.measure_preparations(tenant_id,environment_id,ledger_id,work_id,revision,
                   actor_id,command_id,observed_at,knowledge_cut,original)
@@ -65,14 +68,21 @@ public sealed partial class InventoryValuationOwnerV1
                 !binding.TryGetProperty("scope", out var assertedScope)) throw Hidden();
             await PinWork(intent.Work, ct);
             if (await Applied(intent.Ledger, intent.Work, ct) != null) return null;
+            var waiting = await Waiting(s, intent.Ledger, intent.Work, null, ct);
+            if (waiting?.Command == command) return null;
             owner.RequireOriginalFinanceActor();
             _ = await s.Reader.ActionAsync(OperationsOwnerV1.FinCost, "inventory-measure", ct);
             var cut = new Cut(intent.Snapshot, intent.At);
-            var frame = await ResolveMeasurement(s, intent.Ledger, intent.Work, command, cut, ct);
             var prior = JsonSerializer.Deserialize<JsonElement>(intent.Original);
+            var frame = await ResolveMeasurement(s, intent.Ledger, intent.Work, command, cut, waiting, ct);
             if (!JsonElement.DeepEquals(assertedScope, Element(frame.Input.Scope))) throw Hidden();
-            if (!JsonElement.DeepEquals(body, prior.GetProperty("request"))) throw Stale("COMMAND_BINDING_CONFLICT");
-            if (frame.Calculation.Plan.Reason != null || !JsonElement.DeepEquals(prior, frame.Prepared)) throw Stale();
+            var register = prior.GetProperty("plan").GetProperty("state").GetString() == "PENDING";
+            if (register && waiting != null) throw Stale("BUSINESS_EFFECT_CONFLICT");
+            if (!prior.TryGetProperty(register ? "registration" : "request", out var expected) ||
+                !JsonElement.DeepEquals(body, expected)) throw Stale("COMMAND_BINDING_CONFLICT");
+            if (!JsonElement.DeepEquals(prior, frame.Prepared)) throw Stale();
+            if (register) return await RegisterWaiting(s, command, frame, body, ct);
+            if (frame.Calculation.Plan.Reason != null) throw Stale();
             return await StoreMeasurement(s, command, frame, body, ct);
         }, ct);
         if (response.HasValue) return response.Value;
@@ -134,6 +144,14 @@ public sealed partial class InventoryValuationOwnerV1
     private Task<JsonElement> ReadMeasurement(Guid command, JsonElement? scope, JsonElement? replay, Guid? ledger,
         Guid? work, CancellationToken ct) => Transaction(true, async s =>
     {
+        var waiting = await Waiting(s, ledger, work, command, ct);
+        if (waiting != null) return await ReadWaiting(s, waiting, scope, replay, ct);
+        return await ReadTerminal(s, command, scope, replay, ledger, work, ct);
+    }, ct);
+
+    private async Task<JsonElement> ReadTerminal(Session s, Guid command, JsonElement? scope, JsonElement? replay,
+        Guid? ledger, Guid? work, CancellationToken ct)
+    {
         var ledgers = s.Books.Select(b => b.Id).ToArray();
         var row = await db.Database.SqlQuery<MeasureStored>($"""
             SELECT r.ledger_id AS "Ledger", r.work_id AS "Work", r.command_id AS "Command", r.effect_id AS "Effect",
@@ -150,27 +168,13 @@ public sealed partial class InventoryValuationOwnerV1
               AND p.environment_id={fence.EnvironmentId} AND r.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
               AND (r.command_id={command} OR (r.ledger_id={ledger} AND r.work_id={work}))
             """).SingleOrDefaultAsync(ct) ?? throw Hidden();
-        var book = s.Ledger(row.Ledger);
         var body = JsonSerializer.Deserialize<JsonElement>(row.Original);
         var binding = body.GetProperty("binding");
         var trusted = binding.GetProperty("scope");
-        if (scope is { } actual && !JsonElement.DeepEquals(trusted, actual) ||
-            trusted.GetProperty("tenantKey").GetGuid() != Tenant || trusted.GetProperty("companyKey").GetString() != book.LegalEntityKey ||
-            trusted.GetProperty("ledgerKey").GetString() != book.LedgerKey ||
-            ledger != null && (ledger != row.Ledger || work != row.Work)) throw Hidden();
+        if (ledger != null && (ledger != row.Ledger || work != row.Work)) throw Hidden();
         var prepared = JsonSerializer.Deserialize<JsonElement>(row.Prepared);
         var plan = prepared.GetProperty("plan");
-        foreach (var group in prepared.GetProperty("origins").EnumerateArray().GroupBy(x => x.GetProperty("receiptId").GetGuid()))
-        {
-            if (group.Key == Guid.Empty) throw Corrupt();
-            var gr = await purchase.ReadReceiptHistoryWithinOwnerAsync(s.Reader, group.Key, ct);
-            var request = await new InboundReceiptStoreV1(db).ByPurchase(gr.Id, ct) ?? throw Hidden();
-            var posted = await inbound.QueryWithinOwnerAsync(s.Reader, request.Id, purchase, ct);
-            if (request.EnvironmentId != fence.EnvironmentId || posted is not { Status: "POSTED", StockResult.Result.Roots: { } roots } ||
-                posted.StockResult.OperationId != gr.StockOperation || group.Any(use => !roots.Any(root =>
-                    Guid.TryParse(root.LineKey, out var id) && id == use.GetProperty("partId").GetGuid()))) throw Hidden();
-        }
-        if (replay is { } retried && !JsonElement.DeepEquals(retried.GetProperty("binding").GetProperty("scope"), trusted)) throw Hidden();
+        await RequireMeasurementRead(s, row.Ledger, trusted, prepared, scope, replay, ct);
         if (command != row.Command) throw Stale("BUSINESS_EFFECT_CONFLICT");
         if (replay != null && !JsonElement.DeepEquals(replay.Value, body)) throw Stale("COMMAND_BINDING_CONFLICT");
         var journal = await new MainOwnerOperationJournalV1(db).ReadCommitted(Owner, command, ct) ?? throw Corrupt();
@@ -198,5 +202,25 @@ public sealed partial class InventoryValuationOwnerV1
             current.ExpiresAt <= await Now(ct) ? "CORRECTION_PENDING" : "CURRENT";
         return Element(new { kind = "TERMINAL", prepared, receipt, result,
             current = new { status, row.CurrentRevision, row.PoolRevision } });
-    }, ct);
+    }
+
+    private async Task RequireMeasurementRead(Session s, Guid ledger, JsonElement trusted, JsonElement prepared,
+        JsonElement? scope, JsonElement? replay, CancellationToken ct)
+    {
+        var book = s.Ledger(ledger);
+        if (scope is { } actual && !JsonElement.DeepEquals(trusted, actual) ||
+            trusted.GetProperty("tenantKey").GetGuid() != Tenant || trusted.GetProperty("companyKey").GetString() != book.LegalEntityKey ||
+            trusted.GetProperty("ledgerKey").GetString() != book.LedgerKey ||
+            replay is { } retried && !JsonElement.DeepEquals(retried.GetProperty("binding").GetProperty("scope"), trusted)) throw Hidden();
+        foreach (var group in prepared.GetProperty("origins").EnumerateArray().GroupBy(x => x.GetProperty("receiptId").GetGuid()))
+        {
+            if (group.Key == Guid.Empty) throw Corrupt();
+            var gr = await purchase.ReadReceiptHistoryWithinOwnerAsync(s.Reader, group.Key, ct);
+            var request = await new InboundReceiptStoreV1(db).ByPurchase(gr.Id, ct) ?? throw Hidden();
+            var posted = await inbound.QueryWithinOwnerAsync(s.Reader, request.Id, purchase, ct);
+            if (request.EnvironmentId != fence.EnvironmentId || posted is not { Status: "POSTED", StockResult.Result.Roots: { } roots } ||
+                posted.StockResult.OperationId != gr.StockOperation || group.Any(use => !roots.Any(root =>
+                    Guid.TryParse(root.LineKey, out var id) && id == use.GetProperty("partId").GetGuid()))) throw Hidden();
+        }
+    }
 }
