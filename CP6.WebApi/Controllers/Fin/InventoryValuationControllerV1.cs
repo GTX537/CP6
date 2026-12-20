@@ -24,6 +24,17 @@ public sealed class InventoryValuationControllerV1(InventoryValuationOwnerV1 own
     [HttpPost("receipt-valuations")]
     public Task<IActionResult> Value([FromBody] JsonElement body, CancellationToken ct) => Execute("INV-C02", body, ct);
 
+    [HttpPost("measurements/{work:guid}/prepare")]
+    public Task<JsonElement> PrepareMeasurement(Guid work, [FromHeader(Name = "X-Finance-Ledger")] Guid ledger,
+        CancellationToken ct) => owner.PrepareMeasurementAsync(ledger, work, ct);
+
+    [HttpPost("measurements")]
+    public Task<JsonElement> Measure([FromBody] JsonElement body, CancellationToken ct) => owner.MeasureAsync(body, ct);
+
+    [HttpPost("measurements/original")]
+    public Task<JsonElement> MeasurementOriginal([FromBody] JsonElement body, CancellationToken ct) =>
+        owner.OriginalMeasurementAsync(body, ct);
+
     [HttpPost("commands/query")]
     public Task<JsonElement> Query([FromBody] JsonElement body, CancellationToken ct) => owner.QueryAsync(body, ct);
 

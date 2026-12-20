@@ -57,6 +57,8 @@ public sealed class InventoryValuationMigrationPostgreSqlTests(TenantManagementP
         var observation = await Observation();
         await db.GetService<IMigrator>().MigrateAsync("20261220084000_InventoryObservationCutsV1");
         Assert.Equal(observation, await Observation());
+        await db.GetService<IMigrator>().MigrateAsync("20261220104600_InventoryMeasurementV1");
+        Assert.Equal(observation, await Observation());
         Assert.Equal(before, await Originals());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"""
             WITH acl AS (
@@ -74,11 +76,16 @@ public sealed class InventoryValuationMigrationPostgreSqlTests(TenantManagementP
         {
             await Execute("""
                 SELECT FROM cp6_fin_inv_v1.effects;
+                SELECT FROM cp6_fin_inv_v1.measure_results;
+                INSERT INTO cp6_fin_inv_v1.pool_heads(tenant_id,ledger_id,pool_key,revision)
+                  VALUES(gen_random_uuid(),gen_random_uuid(),repeat('f',64),0);
                 INSERT INTO cp6_fin_inv_v1.preparations VALUES(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),
                   gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),clock_timestamp(),pg_current_snapshot(),repeat('a',64));
                 """);
             Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() =>
                 Execute("INSERT INTO cp6_fin_inv_v1.inputs DEFAULT VALUES"))).SqlState);
+            Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() =>
+                Execute("INSERT INTO cp6_fin_inv_v1.measure_inputs DEFAULT VALUES"))).SqlState);
         }
         finally { await Execute("RESET ROLE"); }
         await Execute($"REVOKE {writer} FROM {member}; SET ROLE {member}");
@@ -86,6 +93,8 @@ public sealed class InventoryValuationMigrationPostgreSqlTests(TenantManagementP
         {
             Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() =>
                 Execute("SELECT FROM cp6_fin_inv_v1.effects"))).SqlState);
+            Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() =>
+                Execute("SELECT FROM cp6_fin_inv_v1.measure_results"))).SqlState);
         }
         finally { await Execute("RESET ROLE"); }
 

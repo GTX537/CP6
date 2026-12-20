@@ -25,6 +25,7 @@
       <div><dt>{{ t('movement') }}</dt><dd>{{ row.movementId }}</dd></div>
       <div><dt>{{ t('occurred') }}</dt><dd>{{ row.occurredAt }}</dd></div>
       <div><dt>{{ t('known') }}</dt><dd>{{ row.knowledgeAt }}</dd></div>
+      <div v-if="priceKind"><dt>{{ t('priceBasis') }}</dt><dd>{{ t(priceKind) }}</dd></div>
       <div v-if="row.request?.sourceAmount"><dt>{{ t('raw') }}</dt>
         <dd>{{ row.request.sourceAmount.amount }} {{ row.request.sourceAmount.currency }}</dd></div>
       <div v-if="row.effectId"><dt>{{ t('effect') }}</dt><dd>{{ row.effectId }}</dd></div>
@@ -84,6 +85,7 @@ const zh = {
   registrationHistory: '原登记记录', valueHistory: '原计价结果', receiptNo: '原回执编号', resultNo: '原结果编号',
   work: '待证工作编号', unitPrice: '批准单价', total: '确认金额', grni: 'GRNI 暂估候选', layer: '原价值层编号',
   recheck: '请在依据补齐或生效后再次核对来源，继续办理原实收行。',
+  priceBasis: '计价依据', LEGAL_ZERO_WITH_EVIDENCE: '有据合法零', APPROVED_PROVISIONAL_VALUE: '批准暂估，须按期更正',
   raw: '原币未舍入金额', effect: '价值效果编号', register: '登记来源', value: '确认收货价值', original: '原命令',
   recover: '查询原结果', retry: '按原请求重试', discard: '放弃已回滚的草稿', registered: '来源已登记，请再次核对来源并确认计价条件。',
   applied: '收货价值已确认', pending: '仍在等待依据，请查询原结果。', denied: '未找到可读取的原件，请核对编号、账套和权限。',
@@ -92,14 +94,20 @@ const zh = {
   rejected: '原命令已记录范围冲突，未产生价值效果。请核对当前身份和账套。',
   storage: '恢复记录不可用，已停止提交。请保留本页并检查浏览器存储。', failed: '暂时无法核对，请检查权限后重试。',
   OWNERSHIP_UNPROVEN: '权属证据不足，暂不确认库存资产。', OWNERSHIP_CONFLICT: '权属依据冲突，等待核实。',
+  MISSING_VALUE_BLOCKED: '当前政策禁止缺价计量，请核实批准价格。',
   PENDING_MISSING_VALUE: '缺少已批准的逐行价格，等待补齐。', POLICY_UNPROVEN: '计价政策未经证实，等待批准。',
   SOURCE_HEAD_STALE: '来源版本已过期，请核实新版本。', CORRECTION_PENDING: '历史价值已保留，当前来源有变化，等待更正。',
-  READY: '来源已核对，请确认本行。', APPLIED: '本行已计价。', INV_GATE_PERIOD_NOT_OPEN: '发生日不在开放期间内，请核实日历。',
+  PROVISIONAL: '已按批准金额暂估，请在到期前办理更正。', READY: '来源已核对，请确认本行。', APPLIED: '本行已计价。', INV_GATE_PERIOD_NOT_OPEN: '发生日不在开放期间内，请核实日历。',
 }
 const { t } = useI18n({ useScope: 'local', locale: 'zh-CN', inheritLocale: false, messages: { 'zh-CN': zh } })
 const ledger = ref(''), receipt = ref(''), part = ref('')
 const row = ref<InventoryPreparation>(), last = ref<InventoryPreparation>()
 const history = computed(() => row.value?.history)
+const priceKind = computed(() => {
+  const basis = field(row.value?.request ?? history.value?.request, 'basis')
+  const kind = text(field(field(basis, 'methodBasis'), 'missingValue'), 'kind')
+  return ['LEGAL_ZERO_WITH_EVIDENCE', 'APPROVED_PROVISIONAL_VALUE'].includes(kind) ? kind : ''
+})
 const valueLine = computed(() => history.value?.outcome.result?.lines?.[0])
 function ratio(portion: InventoryPreparation['portion']) {
   const { numerator, denominator } = portion.conversion.ratio
@@ -184,7 +192,9 @@ function accept(prep: InventoryPreparation, reply: unknown) {
   const money = field(Array.isArray(lines) ? lines[0] : null, 'roundedAmount')
   resultText.value = prep.operation === 'INV-C01' ? text(field(result, 'sourceFactRef'), 'id') :
     [text(result, 'effectId'), text(money, 'amount'), text(money, 'currency')].join(' · ')
-  notice.value = prep.operation === 'INV-C01' ? 'registered' : 'applied'
+  const basis = field(field(prep.request, 'basis'), 'methodBasis')
+  notice.value = prep.operation === 'INV-C01' ? 'registered' :
+    text(field(basis, 'missingValue'), 'kind') === 'APPROVED_PROVISIONAL_VALUE' ? 'PROVISIONAL' : 'applied'
   if (prep.operation === 'INV-C02') locateEffect(prep, text(result, 'effectId'))
   finish(prep)
 }
