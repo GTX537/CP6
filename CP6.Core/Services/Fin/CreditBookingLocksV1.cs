@@ -40,14 +40,15 @@ public sealed partial class CreditExposureOwnerV1
         var current = await readable.BusinessPartners().Where(p => p.Id == bp)
             .Select(p => new { p.CrmAccountId, p.BpCd }).SingleOrDefaultAsync(ct) ?? throw GlSourceWireV1.Hidden();
         BpUseMappingProof? mapping = null;
+        if (current.CrmAccountId is { } mappingAccount)
+            await Resource("MappingScope", new { legal, account = mappingAccount }, false);
+        else Step("MappingScope", "EMPTY", legal);
+        await Resource("ReverseClaim", new { legal, bp }, false);
         if (current.CrmAccountId is { } account)
         {
-            await Resource("MappingScope", new { legal, account }, false);
             mapping = await new ErpOrderAuthoritativePartnerUseSource(mappingAuthority ?? throw BpUseScopeGate.Unproven(), clock)
                 .ReadMappingAsync(db, tx, tenant, account, current.BpCd, bp, legal, ct) ?? throw BpUseScopeGate.Unproven();
         }
-        else Step("MappingScope", "EMPTY", legal);
-        await Resource("ReverseClaim", new { legal, bp }, false);
         if (mapping is null && await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM main_bp.mapping_reverse_claims
                 WHERE tenant_id={tenant} AND legal_entity_key={legal} AND bp_id={bp}) AS "Value"
@@ -62,10 +63,12 @@ public sealed partial class CreditExposureOwnerV1
                     AND enabled AND coverage_complete FOR SHARE) AS "Value"
                 """).SingleAsync(ct))
             throw BpUseScopeGate.Unproven();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            SELECT "Id" FROM public."T_WebBusinessPartner" WHERE "TenantId"={tenant} AND "Id"={bp} FOR SHARE
+            """, ct);
         Step("BpRoot", "S", new { legal, bp });
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT slot FROM main_bp.relations WHERE tenant_id={tenant} AND bp_id={bp} ORDER BY slot FOR SHARE;
-            SELECT "Id" FROM public."T_WebBusinessPartner" WHERE "TenantId"={tenant} AND "Id"={bp} FOR SHARE
+            SELECT slot FROM main_bp.relations WHERE tenant_id={tenant} AND legal_entity_key={legal} AND bp_id={bp} ORDER BY slot FOR SHARE
             """, ct);
         Step("BpRoleStatus", "S", new { legal, bp });
         BpUseReceipt? use = null;
@@ -113,11 +116,11 @@ public sealed partial class CreditExposureOwnerV1
         else
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT sequence FROM cp6_fin_ar_source_v1.clocks WHERE tenant_id={tenant} FOR SHARE", ct);
         await Resource("ArFrontier", tenant, invoice);
-        var cut = await ReadCut(ledger, partner, inventory, policy, access.ActorId, now, ct, held: true);
-        await Resource("Lineage", new { ledger.Id, bp }, true);
+        await Resource("Lineage", new { ledger.Id, bp }, query.CanonicalRoute != ReservationRoute);
         await Resource("ReservationSet", new { ledger.Id, bp }, !reduce && !invoice);
-        await Resource("Exception", new { ledger.Id, bp }, action is DecideAction or RequestAction || final && !invoice && !reduce);
+        await Resource("Exception", new { ledger.Id, bp }, action is DecideAction or RequestAction);
         await Resource("CommandResult", operation, true);
+        var cut = await ReadCut(ledger, partner, inventory, policy, access.ActorId, clock.GetUtcNow(), ct, held: true);
         var next = checked(await bookings.Revision(ledger.Id, bp, ct) + 1);
         return new(context, access, scope, operation, query, body, intent, partner, inventory, policy, cut, next, plan.ToArray(), use);
 

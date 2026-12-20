@@ -1,7 +1,7 @@
 <template>
   <section v-if="readable && (number && canOpen || pending || recovered)" class="credit-booking" aria-label="交易信用">
     <strong>交易信用</strong>
-    <p v-if="recovered" role="status">已查回 {{ recovered }} 的原结果，请重新读取订单后再操作。</p>
+    <p v-if="recovered" role="status">历史原结果 · {{ recovered }}<span v-if="!options">，请重新读取订单后再操作。</span></p>
     <p v-if="pending" role="status">
       {{ pending.number }} · {{ pending.retry ? '已确认未提交' : '原命令结果待确认' }} · {{ pending.command }}
       <button v-if="pending.retry" data-credit="retry" :disabled="busy" @click="send(pending)">按原键重试</button>
@@ -35,7 +35,7 @@
           <label v-if="outcome === 'HOLD'">申请理由 <input v-model.trim="reason" maxlength="500" /></label>
           <button v-if="outcome === 'HOLD' && can('credit-exception-request')" :disabled="busy || !reason"
             @click="write('/exceptions', { evaluationRef, reason })">确认申请特批</button>
-          <button v-if="can('credit-reserve') && (outcome === 'PASS' || outcome === 'HOLD' && state === 'APPROVED')"
+          <button v-if="can('credit-reserve') && (outcome === 'PASS' || outcome === 'HOLD' && approved)"
             :disabled="busy || !!reservation" @click="reserve">确认预留额度</button>
         </div>
         <div v-if="context">
@@ -53,7 +53,7 @@
           <button :disabled="busy" @click="decide('REJECTED')">确认拒绝</button>
         </div>
       </template>
-      <p v-if="state" role="status">{{ state }} · {{ lookup }}
+      <p v-if="state" role="status">当前状态 {{ state }} · {{ lookup }}
         <span v-if="reservation">本次增量 {{ text(reservation, 'delta') }}，到期 {{ text(reservation, 'expiresAt') }}</span>
         <span v-if="exception">已使用 {{ field(exception, 'used') }} 次</span>
         <button v-if="context && state === 'RESERVED' && can('credit-reserve')" :disabled="busy"
@@ -72,8 +72,8 @@ import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { readOrderCreditExposure } from '@/api/fin/creditExposure'
-import { booking, evaluationBody, field, matchReceipt, pendingKey, prefix, readPending, text, uuid,
-  type CreditIntent, type Options } from '@/api/fin/creditBooking'
+import { booking, evaluationBody, field, matchReceipt, pendingKey, prefix, readPending, sameCreditRef, samePolicy, text, uuid, validObject,
+  type BookingKind, type CreditIntent, type Options } from '@/api/fin/creditBooking'
 
 const props = defineProps<{ number?: string; draftRevision: number }>()
 const permissions = usePermissionStore()
@@ -96,14 +96,18 @@ const pending = ref(readPending()), recovered = ref('')
 const busy = ref(false), notice = ref(''), context = ref(''), action = ref('ORDER_CONFIRM')
 const reason = ref(''), maximum = ref(''), currency = ref(''), until = ref(''), evidence = ref('')
 const view = shallowRef<unknown>(), evaluationRef = shallowRef<unknown>(), outcome = ref('')
+const basis = shallowRef<unknown>()
 const observation = ref(''), reservation = shallowRef<unknown>(), exception = shallowRef<unknown>(), lookup = ref('')
 const state = computed(() => text(reservation.value ?? exception.value, 'state'))
+const approved = computed(() => state.value === 'APPROVED'
+  && sameCreditRef(evaluationRef.value, field(exception.value, 'evaluationRef'))
+  && samePolicy(field(field(basis.value, 'evaluation'), 'policyRef'), field(exception.value, 'policyRef')))
 const target = computed(() => text(field(view.value, 'subject'), 'targetCommittedPolicyAmount'))
 const delta = computed(() => text(field(view.value, 'subject'), 'exposureDeltaPolicyAmount'))
 let serial = 0, stamp = identityStamp()
 function clear() {
   serial++; busy.value = false; notice.value = ''; recovered.value = ''; view.value = evaluationRef.value = undefined
-  exception.value = reservation.value = undefined
+  exception.value = reservation.value = basis.value = undefined
   outcome.value = lookup.value = reason.value = maximum.value = currency.value = until.value = evidence.value = ''
 }
 function reset() {
@@ -111,7 +115,7 @@ function reset() {
 }
 watch(() => [props.number, props.draftRevision, readable.value, canOpen.value], reset, { flush: 'sync' })
 watch([context, action], clear, { flush: 'sync' })
-watch(lookup, () => { serial++; busy.value = false; exception.value = reservation.value = undefined }, { flush: 'sync' })
+watch(lookup, () => { serial++; busy.value = false; recovered.value = ''; exception.value = reservation.value = undefined }, { flush: 'sync' })
 function identityChanged() {
   if (stamp === identityStamp()) return
   stamp = identityStamp(); reset()
@@ -154,7 +158,7 @@ async function load() {
       || field(v, 'sourceCompleteness') !== 'COMPLETE') throw Error()
     const policy = await booking.policy(context.value, action.value)
     if (!current()) return
-    if (!text(field(policy, 'policyRef'), 'digest') || text(field(policy, 'policyRef'), 'digest') !== text(field(v, 'policyRef'), 'digest')) throw Error()
+    if (!samePolicy(field(policy, 'policyRef'), field(v, 'policyRef'))) throw Error()
     observation.value = `应收 ${exposure.arBooked}，未开票 ${exposure.unbilled}，预留 ${exposure.reserved} ${exposure.currency}，截至 ${exposure.sourceAsOf}`
     view.value = v
   } catch { if (current()) notice.value = t('unknown') } finally { if (current()) busy.value = false }
@@ -167,7 +171,8 @@ async function evaluate() {
   } catch { if (current()) { busy.value = false; notice.value = t('unknown') } }
 }
 function reserve() {
-  return write('/reservations', { evaluationRef: evaluationRef.value, exceptionId: uuid(field(exception.value, 'id')) ?? null, supersedes: null })
+  return write('/reservations', { evaluationRef: evaluationRef.value,
+    exceptionId: outcome.value === 'HOLD' && approved.value ? uuid(field(exception.value, 'id')) : null, supersedes: null })
 }
 function decide(decision: string) {
   let evidenceRef: unknown
@@ -175,7 +180,7 @@ function decide(decision: string) {
   return write('/exceptions/' + lookup.value + '/decisions', { decision, maximum: { amount: maximum.value, currency: currency.value },
     validTo: until.value, evidenceRef, reason: reason.value }, text(exception.value, 'eTag'))
 }
-async function readObject(kind: 'exceptions' | 'reservations') {
+async function readObject(kind: BookingKind) {
   const id = uuid(lookup.value)
   if (!id || !options.value) return
   exception.value = reservation.value = undefined
@@ -183,9 +188,7 @@ async function readObject(kind: 'exceptions' | 'reservations') {
   try {
     const row = await booking.read(context.value, '/' + kind + '/' + id)
     if (!current()) return
-    const subject = field(row, 'subject')
-    if (uuid(field(row, 'id')) !== id || !text(row, 'eTag') || !text(row, 'state') || !text(row, 'revision')
-      || field(subject, 'action') !== action.value || uuid(field(field(subject, 'orderRef'), 'id')) !== uuid(options.value.orderId)) throw Error()
+    if (!validObject({ order: options.value.orderId, action: action.value }, kind, id, row)) throw Error()
     lookup.value = id
     if (kind === 'reservations') reservation.value = row
     else exception.value = row
@@ -195,6 +198,7 @@ function write(path: string, fields: Record<string, unknown>, tag?: string) {
   if (!options.value || !props.number || busy.value || pending.value || sessionStorage.getItem(pendingKey)) return
   const command = text(fields, 'commandId') ?? crypto.randomUUID()
   return send({ command, stamp, number: props.number, order: options.value.orderId, context: context.value, action: action.value,
+    basis: fields.evaluationRef ? basis.value : undefined, prior: tag ? reservation.value ?? exception.value : undefined,
     route: prefix + path, body: JSON.stringify({ ...fields, commandId: command }), tag: tag ?? null, retry: false })
 }
 function discard() {
@@ -206,28 +210,50 @@ async function send(input: CreditIntent, query = false) {
   if (busy.value || input.stamp !== identityStamp() || !readable.value) return
   const p = { ...input, retry: false }
   const current = begin()
+  const active = () => current() && pending.value?.command === p.command && readPending()?.command === p.command
+  let received = false
   try {
     sessionStorage.setItem(pendingKey, JSON.stringify(p))
     pending.value = p
     const response = query ? await booking.recover(p) : await booking.post(p)
-    if (!current() || pending.value?.command !== p.command) return
+    received = true
+    if (!active()) return
     const result = query && field(response, 'kind') === 'EVALUATION' ? field(response, 'value') : response
-    if (!matchReceipt(p, result)) { notice.value = t('pending'); return }
+    const evaluating = p.route === prefix + '/evaluations'
+    const kind = p.route.startsWith(prefix + '/reservations') ? 'reservations' : 'exceptions'
+    const child = field(result, kind === 'reservations' ? 'reservation' : 'exception')
+    const id = uuid(field(child, 'id'))
+    let latest: unknown
+    if (!evaluating && id) {
+      // 旧待确认记录只有原键和原正文。缺少 C05 时，按原评估引用从 Owner 补读。
+      const evaluationId = uuid(field(field(JSON.parse(p.body), 'evaluationRef'), 'id'))
+      if (!p.basis && evaluationId) {
+        p.basis = await booking.read(p.context, '/evaluations/' + evaluationId)
+        if (!active()) return
+      }
+      latest = await booking.read(p.context, '/' + kind + '/' + id)
+      if (!active()) return
+    }
+    if (!matchReceipt(p, result, latest)) { notice.value = t('pending'); return }
     sessionStorage.removeItem(pendingKey); pending.value = undefined
     if (props.number && props.number !== p.number) { reset(); return }
-    if (!options.value) recovered.value = p.number + ' · ' + (text(result, 'status') ?? '')
-    const res = field(result, 'reservation'), ex = field(result, 'exception')
-    lookup.value = uuid(field(res ?? ex, 'id')) ?? ''
-    reservation.value = res; exception.value = ex
-    if (p.route.endsWith('/evaluations')) {
+    const samePage = options.value && uuid(options.value.orderId) === uuid(p.order)
+      && uuid(context.value) === uuid(p.context) && action.value === p.action
+    if (options.value && !samePage) { reset(); return }
+    lookup.value = id ?? ''
+    recovered.value = query || !samePage ? [p.number, text(result, 'status'), id].filter(Boolean).join(' · ') : ''
+    reservation.value = kind === 'reservations' ? latest : undefined
+    exception.value = kind === 'exceptions' ? latest : undefined
+    if (evaluating) {
+      basis.value = field(result, 'evaluation')
       evaluationRef.value = field(result, 'evaluationRef')
       outcome.value = text(field(field(result, 'evaluation'), 'evaluation'), 'outcome') ?? ''
       if (recovered.value) recovered.value = p.number + ' · ' + outcome.value + ' · ' + text(evaluationRef.value, 'id')
     }
   } catch (error) {
-    if (!current()) return
+    if (!active()) return
     const response = field(error, 'response'), status = field(response, 'status'), code = text(field(response, 'data'), 'code')
-    if (query || !code || typeof status !== 'number' || status >= 500 && code !== 'TECHNICAL_RETRY') {
+    if (received || query || !code || typeof status !== 'number' || status >= 500 && code !== 'TECHNICAL_RETRY') {
       notice.value = t('pending'); return
     }
     if (code === 'TECHNICAL_RETRY' || status === 409 && ['CREDIT_WRITER_INACTIVE', 'LOCK_ORDER_VIOLATION',

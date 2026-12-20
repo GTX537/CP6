@@ -168,6 +168,14 @@ public sealed partial class CreditExposureOwnerV1
                 s.Policy.PolicyCurrency, previous.ToFieldString(CreditAmountProfile.NonNegative),
                 target.ToFieldString(CreditAmountProfile.NonNegative), target.Subtract(previous).ToFieldString(CreditAmountProfile.Signed));
             if (input.Reduction != expected) throw Error("CREDIT_TARGET_INVALID");
+            // 整单取消逐项归零。其余减值须按本切点的双证明重建每个交期，不能只对输入求和。
+            if (expected.Action == "SALES_REDUCE")
+            {
+                var certified = (await BuildSlices(s, heads, ct, reduction: true)).ToDictionary(x => x.LineageId);
+                if (expected.Target != subject.TargetCommittedPolicyAmount || certified.Count != heads.Length
+                    || input.Slices.Any(x => !certified.TryGetValue(x.LineageId, out var actual) || actual != x))
+                    throw Error("CREDIT_TARGET_INVALID");
+            }
         }
         else if (input.Reduction is not null) throw Error("CREDIT_TARGET_INVALID");
         if (consume && subject.Action == "SHIP_AUTHORIZE")

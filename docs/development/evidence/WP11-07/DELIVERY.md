@@ -2,6 +2,8 @@
 
 ## 范围和版本
 
+复核返工 R1 在原执行头 `c33a852cd01460e1886cdcb28965571818c65619` 合并已核实的主线 `f935a0fe6409a9f458c9569e1ae663e7da325587`。普通合并提交为 `5ce8d5c9e8ca72401743e77af3556b176e1e615d`。唯一冲突为 Core 迁移编号顺序。两侧的定义、迁移和服务登记均保留。本轮只修独立复核所列五项，原执行和复核证据分别保留。
+
 DEV-2 借位 Main，在 codex/wp11-07 执行。起点为本地已核实的 origin/main 和 HEAD `75902bec68e7b64a26810636254cf6323cadf2e4`。WP02-10、WP02-13、WP02-13b、WP11-05、WP11-06、WP11-65 的 source 与 remote_main 均为基线祖先。按 [任务定义](../../task-definitions.json)、[WP11 计划](../../task-plans/WP11.md#wp11-07)、[FIN-CREDIT-01](../../../design-handbook/modules/FIN-CREDIT-01.md)、[C05 交付](../WP11-06/DELIVERY.md) 和 R1 执行。[逐项验收表](AC.md) 记录 104 个原场景和 6 个修订的边界。
 
 | 原卡要求 | 提供者与验收定位 |
@@ -28,10 +30,29 @@ C01 单独检查 credit-options-read，以订单号经普通订单范围、价�
 | 1–3 | IAM 共享门、租户和法人的 BpScopeGuard S、BP 命令或 useKey X |
 | 4–7 | 有账号时锁 MappingScope 并验当前 Owner 选择、ReverseClaim、BpRoot、角色和状态 S，无账号保留空类并查反向占用 |
 | 8–10 | 按订单 ID 顺序取 Sales 根及行，消费或减少的目标 X，其余 S。随后锁政策及身份绑定 S、账套伙伴 CreditScope X |
-| 11–13 | AR 时钟与前沿，过账 X 其余 S。lineage X、ReservationSet 预留与消费 X，减少和 AR 过账 S |
-| 14–15 | 特批普通检查 S，决定、撤销和实际使用 X。最后按原操作键锁 CommandResult X 并二次查重 |
+| 11–13 | AR 时钟与前沿，过账 X 其余 S。Lineage 在 C06 为 S，三个最终参加路径为 X。ReservationSet 预留与消费 X，减少和 AR 过账 S |
+| 14–15 | 四条下游路径的 Exception 均为 S，特批申请、决定、撤销为 X。最后按原操作键锁 CommandResult X，在持锁范围内重算并二次查重 |
 
 每步证明绑定 PostgreSQL 实际事务、租户、坐标和模式。销售根复用 OrderSourceFacts.LockNative 的事务内登记，保存点回滚撤销登记。BP 变更仍由原工作区持独占 Guard，不新增 BP 写者。
+
+### X39 逐路核对
+
+下表按第 1 至 15 类依次列出模式。每行前七类依次为 IAM、BpScopeGuard、BP Command 或 useKey、MappingScope、ReverseClaim、BpRoot、BP 子表。后八类依次为 SalesOrder、FinancePolicy、CreditScope、ArFrontier、Lineage、ReservationSet、Exception、CommandResult。空位不申请锁。
+
+| 路径 | 第 1 至 7 类 | 第 8 至 15 类 | 核对位置 |
+|---|---|---|---|
+| BP_MAPPING_MUTATION | S X X X X X 空 | 全空 | BusinessPartnerWorkspaceV1.MappingCommands.cs 82–84、106–116、249–271，MappingStore.cs 171、195。先按账号锁槽，再按 BP 标识排序取反向占用和根。复用原卡 p004 的真实换指等待 |
+| BP_PROFILE_STATUS_MUTATION | S X X 空 空 X X | 全空 | BusinessPartnerWorkspaceV1.Commands.cs 52–63、315–320、409–412，Store.cs 268–321。TouchRoot 更新根，SaveRevision 写状态、资料版本及相应关系 |
+| SALES_CONFIRM | S S X S S S S | X S X S X X S X | L，消费追加特批使用后继，与撤销共用 CreditScope X |
+| SALES_REDUCTION | S S X S S S S | X S X S X S S X | S、D，逐交期核证或整单取消 |
+| AR_FINAL_POST | S S X S S S S | S S X X X S S X | I，锁 AR 时钟并参加发布 |
+| CREDIT_RESERVE | S S X S S S S | S S X S S X S X | A，按同一切点重算和替换 |
+
+四条下游路径由 CreditBookingLocksV1.cs 31–132 取锁。IAM 读共享根，Guard 绑定租户和法人，BP 命令绑定租户和操作。MappingScope 绑定租户、账号和法人，无账号时保留 EMPTY。ReverseClaim、根及角色状态绑定租户、法人和 BP。订单按租户和 ID 排序，只有销售目标根独占。政策绑定租户与账套，CreditScope、Lineage、ReservationSet、Exception 绑定租户、账套和 BP。AR 前沿锁租户时钟，末位锁本操作。第 15 类到位后再读取目录、合并已提交后继并重算。
+
+BookingLockProbe 在同一物理连接查询目录前核对十个 PostgreSQL 咨询锁的坐标和模式，记录 IAM、BP 根、关系、Sales、AR 五处行锁 SQL，再核原事件 15 个位置及模式。四条下游夹具均无 CRM 账号。有账号时的共享读由 ErpOrderAuthoritativePartnerUseSource.cs 35–48 取槽、反向占用和资格守卫，原卡映射竞争用例验证同法人 X 等待。BP 两条原写路按原 Owner 的实际语句和等待证据核对，不生成信用事件。
+
+普通减值由 BuildSlices 在同一双证目录上核对每行原额、币种、交期全集和逐项目标，再逐一比对行、交期、数量、谱系、前驱、目标和有符号差额。整单取消仍要求所有原交期归零。替换预留时，计入额度的旧份额只扣一次。调整视图在 deduction 中保留来源摘要、原预留 ID、原强标签及扣除额。以摘要字段置空的调整视图按 `FIN-CREDIT/1/CUT-EXCLUDING-RESERVATION` 计算新摘要并派生快照引用。未调整的旧切点不输出该字段。
 
 ### 写者台账
 
@@ -47,10 +68,10 @@ C01 单独检查 credit-options-read，以订单号经普通订单范围、价�
 
 | 路径 | 必须相符 | 缺字段处理 |
 |---|---|---|
-| C05 | 身份、请求序号、订单、动作、规范路由、原命令、评估 ID、修订、摘要及完整主体 | 缺任何必需字段丢弃，保留待确认 |
-| 预留与特批申请 | 上述命令坐标、FinanceReceipt、评估引用六字段、结果子键及状态 | 两侧同缺、空串、错 Owner 或非法 UUID 均无效 |
-| 释放、决定、撤销 | 路由对象、标签绑定、状态、返回的订单与动作 | 不使用缺失值参与相等比较，数值须为有限整数 |
-| C07、C12、C13 | 当前身份、对象、读序号、当前订单和原查询键 | 隐藏、缺键及未能核实的响应不覆盖当前页面 |
+| C05 | 身份、序号、路由、命令、评估根及前驱、披露依据、政策、完整主体、伙伴及订单版本、交期及确认引用、币种、现额、目标、差额、敞口分项及预计总额 | 必需值单缺或同缺均保留待确认。金额按 CreditAmount 和 ExactDecimal 计算 |
+| 预留与特批申请 | 保存 C05 原评估视图，校验 FinanceReceipt、政策和评估引用、例外 ID、申请理由。预留用 C07 原分配逐一核对行、交期、数量、谱系、前驱、目标及差额，再核唯一性和总和 | 缺评估依据时按引用读回。缺分片、缺金额、错 Owner、版本或摘要均不确认 |
+| 释放、决定、撤销 | 保存写前对象和强标签，按原对象、修订后继、政策、评估、分配、决定、金额上限、有效期、原因和使用次数核对相应结果 | 缺前驱或标签不确认。次数必须是非负安全整数 |
+| C07、C12、C13 | 按原身份、账套、订单、动作、对象和请求序号重读当前版本。C13 保留原决定，只有当前版本进入操作区 | 未读到、撤权、不一致或迟到不清原键。无当前选项时仅展示历史及已核状态 |
 
 页面通过 store 的 draftRevision 作废旧准备。details 替换、setOperationType、loadFromDto、clearForm、reset 以及调用它们的新建、清空、换单、换身份入口统一失效。在途原键与原正文另以 identityStamp 绑定，发出前即为待确认。刷新只能按原键查询。明确回滚可同键重试，改稿放弃旧键。信用页面不执行正式销售确认。
 
@@ -75,7 +96,8 @@ C01 单独检查 credit-options-read，以订单号经普通订单范围、价�
 | R | [CreditReservationPostgreSqlTests.cs:18](../../../../CP6.Tests/Fin/CreditReservationPostgreSqlTests.cs#L18) | `WP1107_reserve_race_recomputes_and_replays_only_committed_intent` |
 | L | [CreditReservationPostgreSqlTests.cs:55](../../../../CP6.Tests/Fin/CreditReservationPostgreSqlTests.cs#L55) | `WP1107_lost_commit_preserves_delta_and_final_rollback_restores_reservation` |
 | P2 | [CreditReservationPostgreSqlTests.cs:85](../../../../CP6.Tests/Fin/CreditReservationPostgreSqlTests.cs#L85) | `WP1107_second_schedule_failure_cannot_commit_outer_use_or_partial_shipment` |
-| X | [CreditBookingBoundaryPostgreSqlTests.cs:140](../../../../CP6.Tests/Fin/CreditBookingBoundaryPostgreSqlTests.cs#L140) | `WP1107_approval_requires_independent_current_reviewer_and_committed_subject_evidence` |
+| X | [CreditBookingBoundaryPostgreSqlTests.cs:142](../../../../CP6.Tests/Fin/CreditBookingBoundaryPostgreSqlTests.cs#L142) | `WP1107_approval_requires_independent_current_reviewer_and_committed_subject_evidence` |
+| D | [CreditBookingRecheckPostgreSqlTests.cs:18](../../../../CP6.Tests/Fin/CreditBookingRecheckPostgreSqlTests.cs#L18) | `WP1107_reduction_matches_each_certified_target_before_sales_callback` |
 | S | [CreditBookingBoundaryPostgreSqlTests.cs:18](../../../../CP6.Tests/Fin/CreditBookingBoundaryPostgreSqlTests.cs#L18) | `WP1107_reduction_rollback_original_and_stale_schedule_rejection` |
 | I | [CreditBookingBoundaryPostgreSqlTests.cs:51](../../../../CP6.Tests/Fin/CreditBookingBoundaryPostgreSqlTests.cs#L51) | `WP1107_ar_post_uses_real_binding_and_transfers_exactly_once_or_rolls_back` |
 | H | [CreditBookingProbePostgreSqlTests.cs:76](../../../../CP6.Tests/Fin/CreditBookingProbePostgreSqlTests.cs#L76) | `WP1107_closed_fields_precision_and_recovery_hidden_under_revocation` |
@@ -84,7 +106,22 @@ C01 单独检查 credit-options-read，以订单号经普通订单范围、价�
 | M | [CreditPolicyMigrationPostgreSqlTests.cs:14](../../../../CP6.Tests/Fin/CreditPolicyMigrationPostgreSqlTests.cs#L14) | `WP1107_booking_forward_preserves_sources_and_never_grants_inherited_rights_directly` |
 | A | [CreditReservationPostgreSqlTests.cs:125](../../../../CP6.Tests/Fin/CreditReservationPostgreSqlTests.cs#L125) | `WP1107_options_and_certified_schedule_targets_require_full_authority_and_exact_sum` |
 
-## 验证与复用
+## 复核返工 R1 的验证
+
+本轮隔离证据位于 `D:/CP6-test-artifacts/WP11-07/r1-20261220T095442Z/`。独立复核原件位于 `D:/CP6-test-artifacts/WP11-07-VERIFY/`。保留原红态，未更改原回执。以下结果仅对应本轮受影响路径。
+
+| 证据 | 实跑结果 |
+|---|---|
+| merge-review.txt、build.log | 逐项比对两侧并集和生成顺序，2,505 个触发器、773 个函数、360 条迁移。十项目 Release 构建一次，315 个警告、0 错误。原 VerifyCredit.cs 仅改仓外输出位置 |
+| pg/summary.json、bp/summary.json | PG18 目录 5 项、信用与前滚 17 项、BP 冻结先后顺序 2 项，全部通过，无跳过。映射换指沿用初次执行 final/results/p004.trx 的同一入口 |
+| reduce.json、wire.json、successor.json | 原两交期各 16，对调成 14、11 由原探针实测拒绝。D 另验缺证、错币种、未调用外围、回滚和正确 11、14 读回。A 验旧分片 3+5 替换为 2+6，切点 8/32 和扣除视图 0/24 的摘要及引用分离，预计总额 32，C07 已替换，原 C13 不变 |
+| ui-final.log、type-final.log、steps.txt | 面板 18 项通过，vue-tsc 退出 0。type.log 的模拟键类型推断和 ui-new-red.log 的根评估 ID、特批使用次数反例均已修正 |
+| wire-final.log、old-final-*.json、new-final-*.json | 原复核与本轮 Owner 原件各 5 项通过。比较器显式提供原 C05 和 C07，八个异常变体全部拒绝。旧记录无本地评估时通过原有读门补证 |
+| replay/result.json、replay/history.png | 一次浏览器回放实际 Vue 面板，以本轮 Owner 数据模拟 HTTP 和失联。依次调用 C05、C06、C13、C07，历史 RESERVED、当前 SUPERSEDED，释放按钮 0、脚本错误 0 |
+
+模拟边界沿用初次执行。未重跑无关测试、正式来源及生产切换。完整目标的剩余出口和下表初次执行的历史数据不变。
+
+## 初次执行的验证与复用
 
 证据目录为 `D:/CP6-test-artifacts/WP11-07/exec-20261220T001858Z/`。所有构建、测试及类型检查均经 heavy-guard.ps1 单步互斥。十项目清单见 WP1107.slnx，最终生产及测试文件采用 candidate-files.txt 中的 Git 对象。调试阶段每次源码输入改变后再构建，最终复用 build5。运行器只把工作区根和租户 CLI 定位指向本次授权路径，原发现、分组、端口、超时和清理逻辑不变。
 

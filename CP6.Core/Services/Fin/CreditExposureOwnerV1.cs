@@ -22,11 +22,15 @@ public sealed record CreditSafeMoneyV1(CreditMoneyV1? Value, string Visibility, 
 }
 
 public sealed record CreditExposureFrontierV1(string SourceOwner, string CommitSequence, string Digest);
+public sealed record CreditReservationDeductionV1(string SourceDigest, Guid ReservationId, string ETag, string Delta);
 public sealed record CreditExposureViewV1(string Completeness, string[] ReasonCodes, string? SourceAsOf,
     CreditSafeMoneyV1 ArBookedExposure, CreditSafeMoneyV1 OrderUnbilledExposure,
     CreditSafeMoneyV1 ActiveReservedDelta, CreditSafeMoneyV1 TotalExposure,
     CreditExposureFrontierV1[] Frontiers, string? Digest)
 {
+    // 未扣除份额的历史切点沿用原有字节表示。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CreditReservationDeductionV1? Deduction { get; init; }
     public bool IsExecutionPermit => false;
 }
 

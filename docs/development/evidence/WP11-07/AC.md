@@ -36,7 +36,7 @@
 | AC-FIN-CREDIT-01-02-10 | AR变化 | 适用 · 最终重读 BP、政策、订单、切点，专项变更竞争未逐例执行，留 WP14-08 |
 | AC-FIN-CREDIT-01-02-11 | 订单变化 | 适用 · 探针 S，错误交期与有符号减值，正式取消留 WP04-16 |
 | AC-FIN-CREDIT-01-02-12 | 过期 | 适用 · 状态机保留不可变后继，完整生命周期联验留 WP04-16 |
-| AC-FIN-CREDIT-01-02-13 | 后继 | 适用 · 状态机保留不可变后继，完整生命周期联验留 WP04-16 |
+| AC-FIN-CREDIT-01-02-13 | 后继 | 适用 · A 核旧份额扣除、不同快照引用、原键回放和替换状态，完整生命周期联验留 WP04-16 |
 | AC-FIN-CREDIT-01-02-14 | 释放重放 | 适用 · 探针 R，双连接竞争与胜方重放，未限定调度先后 |
 | AC-FIN-CREDIT-01-02-15 | 仅final消费 | 适用 · 路由反射和写集静态核对，无公开消费或供给写入 |
 | AC-FIN-CREDIT-01-02-16 | 消费后释放 | 适用 · 探针 L、J，原键、当前 BP、额度转移与真实事务，正式 Sales 留 WP04-16 |
@@ -70,11 +70,11 @@
 | AC-FIN-CREDIT-01-04-04 | 冻结终门 | 适用 · 最终重读 BP、政策、订单、切点，专项变更竞争未逐例执行，留 WP14-08 |
 | AC-FIN-CREDIT-01-04-05 | 同Uow证明 | 适用 · 探针 L、J，原键、当前 BP、额度转移与真实事务，正式 Sales 留 WP04-16 |
 | AC-FIN-CREDIT-01-04-06 | 假HTTP原子 | 适用 · 探针 I，D13、身份映射、错 Owner 外围回滚与 AR 转移，正式集成留 WP11-27 |
-| AC-FIN-CREDIT-01-04-07 | 锁序 | 适用 · 探针 L、J，原键、当前 BP、额度转移与真实事务，正式 Sales 留 WP04-16 |
-| AC-FIN-CREDIT-01-04-08 | 最终重核 | 适用 · 探针 S，错误交期与有符号减值，正式取消留 WP04-16 |
+| AC-FIN-CREDIT-01-04-07 | 锁序 | 适用 · A、L、D、I 在目录前检查实际锁和 15 类事件，J 核同根及保存点。BP 两路见 DELIVERY 的 X39 表，正式 Sales 留 WP04-16 |
+| AC-FIN-CREDIT-01-04-08 | 最终重核 | 适用 · D 验逐交期双证目标、币种和同额对调，S 验错误交期与整单取消，正式取消留 WP04-16 |
 | AC-FIN-CREDIT-01-04-09 | 原子回滚 | 适用 · 探针 I，D13、身份映射、错 Owner 外围回滚与 AR 转移，正式集成留 WP11-27 |
 | AC-FIN-CREDIT-01-04-10 | outbox | 适用 · 探针 I，D13、身份映射、错 Owner 外围回滚与 AR 转移，正式集成留 WP11-27 |
-| AC-FIN-CREDIT-01-04-11 | 前端前驱 | 适用 · 页面组件及一次浏览器恢复，真实角色全链留 WP14-08 |
+| AC-FIN-CREDIT-01-04-11 | 前端前驱 | 适用 · 组件及浏览器恢复核 C05、逐项分片、标签和 C07/C12 当前资格，C13 历史单列。真实角色全链留 WP14-08 |
 | AC-FIN-CREDIT-01-04-12 | 写权撤销 | 适用 · 授权终核与最小披露，真实多域角色未逐一验证，留 WP14-08 |
 | AC-FIN-CREDIT-01-04-13 | 读权撤销 | 适用 · 探针 H，派工要求缺键及撤权均为 404 同体，未按旧 403 或部分披露判通过 |
 | AC-FIN-CREDIT-01-04-14 | H09 FOUND | 外部 · ATP 仅观察，物理发运、部分数量和完整 ATP 原件未联验，留 WP04-16、WP14-08 |
@@ -87,7 +87,7 @@
 | AC-FIN-CREDIT-R1-01 | receipt-aggregate absorption | 前置合同 · WP11-06 与 AR Owner 原 Cut、吸收守恒及缺证拒绝，实际来源待 WP14-06 |
 | AC-FIN-CREDIT-R1-02 | credit-aggregate absorption | 前置合同 · WP11-06 与 AR Owner 原 Cut、吸收守恒及缺证拒绝，实际来源待 WP14-06 |
 | AC-FIN-CREDIT-R1-03 | correction successor | 前置合同 · WP11-06 与 AR Owner 原 Cut、吸收守恒及缺证拒绝，实际来源待 WP14-06 |
-| AC-FIN-CREDIT-R1-04 | reservation disjoint formula | 适用 · 探针 L、J，原键、当前 BP、额度转移与真实事务，正式 Sales 留 WP04-16 |
+| AC-FIN-CREDIT-R1-04 | reservation disjoint formula | 适用 · A、L、J，原份额重传不重计，替换前后 32，扣除后 24 可追溯，正式 Sales 留 WP04-16 |
 | AC-FIN-CREDIT-R1-05 | confirm to ship | 适用 · 探针 L、J，原键、当前 BP、额度转移与真实事务，正式 Sales 留 WP04-16 |
 | AC-FIN-CREDIT-R1-06 | partial ship | 适用 · P2 实测两交期中仅部分发运、第二项数量超精度整笔失败。原例 10/25 及物理发运留 WP04-16、WP14-08 |
 | AC-FIN-CREDIT-R1-07 | order increase | 适用 · 探针 L、J，原键、当前 BP、额度转移与真实事务，正式 Sales 留 WP04-16 |

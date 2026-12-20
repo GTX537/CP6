@@ -86,7 +86,8 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
         }
         var before = (await owner.PartnerAsync(setup.ContextId, bp, Action, null, default)).Exposure;
         Assert.Equal(("25", "0"), (before.OrderUnbilledExposure.Value!.Amount, before.ArBookedExposure.Value!.Amount));
-        await using (var db = Context(setup))
+        var trace = new BookingLockProbe(setup, bp, CreditExposureOwnerV1.ArRoute, command.CommandId);
+        await using (var db = Context(setup, trace))
         await using (var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
         {
             var participant = new FinArFinalPostParticipant(ExposureOwner(db, setup));
@@ -94,6 +95,7 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
                 SimulatedOwner(db, setup, "Finance AR"), default);
             Assert.Equal(source, result.Final!.Binding!.SourceRef);
             Assert.Equal(id, Assert.Single(result.Final.Transfers).ObligationId);
+            await trace.AssertEvent(db, result);
             await tx.CommitAsync();
         }
         var after = (await owner.PartnerAsync(setup.ContextId, bp, Action, null, default)).Exposure;

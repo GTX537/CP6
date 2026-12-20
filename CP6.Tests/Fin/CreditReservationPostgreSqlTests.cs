@@ -139,10 +139,11 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
         var original = Read<CreditExposureDirectoryBodyV1>(await db.Database.SqlQuery<byte[]>($"""
             SELECT body AS "Value" FROM cp6_fin_credit_v1.exposure_directories WHERE tenant_id={setup.Target.TenantId}
             """).SingleAsync());
-        async Task Publish(long revision, string last)
+        async Task Publish(long revision, string last, string first = "15", CreditReservationRevisionV1[]? included = null)
         {
             var source = original with { Revision = revision, SourceAsOf = UtcText(DateTimeOffset.UtcNow),
-                SalesTargets = [new(order.Schedules[0], new("CNY", "15")), new(order.Schedules[1], new("CNY", last))] };
+                SalesTargets = [new(order.Schedules[0], new("CNY", first)), new(order.Schedules[1], new("CNY", last))],
+                Reservations = included ?? [] };
             await InUow(setup, async provider =>
             {
                 await InsertExposureDirectory(provider, setup, source);
@@ -155,9 +156,36 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
             service.ReserveAsync(setup.ContextId, wrong, default))).Message);
         await Publish(3, "17");
         var command = await ReserveIntent(setup, order.OrderId);
-        var saved = await service.ReserveAsync(setup.ContextId, command, default);
+        var trace = new BookingLockProbe(setup, bp, CreditExposureOwnerV1.ReservationRoute, command.CommandId);
+        await using var writer = Context(setup, trace);
+        var saved = await ExposureOwner(writer, setup).ReserveAsync(setup.ContextId, command, default);
+        var entry = await trace.AssertEvent(db, saved);
         Assert.Equal(new[] { "3", "5" }, saved.Reservation!.Slices.Select(x => x.Delta).Order());
-        Assert.Equal("32", (await service.PartnerAsync(setup.ContextId, bp, Action, null, default)).Exposure.TotalExposure.Value!.Amount);
+        await Publish(4, "18", "14", entry.Change!.Reservations);
+        var before = (await service.PartnerAsync(setup.ContextId, bp, Action, null, default)).Exposure;
+        Assert.Equal(("8", "32"), (before.ActiveReservedDelta.Value!.Amount, before.TotalExposure.Value!.Amount));
+        var next = (await ReserveIntent(setup, order.OrderId)) with { Supersedes = saved.Reservation.Id };
+        var successor = await service.ReserveAsync(setup.ContextId, next, default);
+        Assert.Equal(new[] { "2", "6" }, successor.Reservation!.Slices.Select(x => x.Delta).Order());
+        var adjusted = successor.Evaluation!.Exposure;
+        Assert.Equal(("0", "24", "32"), (adjusted.ActiveReservedDelta.Value!.Amount, adjusted.TotalExposure.Value!.Amount,
+            successor.Evaluation.Evaluation.ProjectedPolicyAmount));
+        Assert.NotEqual(before.Digest, adjusted.Digest);
+        Assert.Equal(new CreditReservationDeductionV1(before.Digest!, saved.Reservation.Id, saved.Reservation.ETag, "8"),
+            adjusted.Deduction);
+        Assert.Equal(Digest("FIN-CREDIT/1/CUT-EXCLUDING-RESERVATION", adjusted with { Digest = null }), adjusted.Digest);
+        var snapshot = successor.Evaluation.Evaluation.ExposureRef!;
+        Assert.Equal(adjusted.Digest, snapshot.Digest);
+        Assert.Equal(CreditExposureDirectoryV1.StableId("CUT", adjusted.Digest!), Guid.Parse(snapshot.Id));
+        Assert.Equal(Bytes(successor.Evaluation), Bytes(await service.EvaluationAsync(setup.ContextId, successor.Reservation.Id, default)));
+        Assert.Equal(Bytes(successor), Bytes(await service.ReserveAsync(setup.ContextId, next, default)));
+        Assert.Equal(Bytes(successor), Bytes(await service.WriteResultAsync(setup.ContextId, next.CommandId, "POST",
+            CreditExposureOwnerV1.ReservationRoute, default)));
+        Assert.Equal(Bytes(saved), Bytes(await service.WriteResultAsync(setup.ContextId, command.CommandId, "POST",
+            CreditExposureOwnerV1.ReservationRoute, default)));
+        Assert.Equal("SUPERSEDED", (await service.ReservationAsync(setup.ContextId, saved.Reservation.Id, default)).State);
+        var after = (await service.PartnerAsync(setup.ContextId, bp, Action, null, default)).Exposure;
+        Assert.Equal(("8", "32"), (after.ActiveReservedDelta.Value!.Amount, after.TotalExposure.Value!.Amount));
         db.Sys_RoleActions.Remove(await db.Sys_RoleActions.SingleAsync(row => row.RoleId == Role
             && row.MenuId == setup.MenuId && row.ActionCode == "credit-options-read"));
         await db.SaveChangesAsync();
@@ -254,24 +282,18 @@ public sealed partial class CreditPolicyRegistryPostgreSqlTests
 
     private async Task Consume(Fixture setup, CreditReservationV1 reservation, bool commit)
     {
-        await using var db = Context(setup);
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
-        var participant = new SalesCreditParticipant(ExposureOwner(db, setup));
         var input = new CreditFinalInputV1(NewKey(), reservation.Subject, reservation.PolicyRef, reservation.Slices,
             reservation.Id, reservation.ETag, Shipment: reservation.Subject.Action == "SHIP_AUTHORIZE"
                 ? reservation.Slices.Select(x => new CreditShipmentV1(x.LineId, x.ScheduleId,
                     reservation.Subject.LineScheduleRefs.Single(r => r.Id == x.ScheduleId).Digest, x.Quantity)).ToArray() : null);
+        var trace = new BookingLockProbe(setup, Guid.Parse(reservation.Subject.PartnerRef.Id), CreditExposureOwnerV1.ConsumeRoute, input.CommandId);
+        await using var db = Context(setup, trace);
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
+        var participant = new SalesCreditParticipant(ExposureOwner(db, setup));
         var result = await participant.ConsumeAsync(tx.GetDbTransaction(), setup.ContextId, input,
             SimulatedOwner(db, setup, BpUseParticipant.SalesOwner), default);
         Assert.Equal("CONSUMED", result.Status);
-        var raw = await db.Database.SqlQuery<byte[]>($"""
-            SELECT body AS "Value" FROM cp6_fin_credit_v1.booking_events WHERE tenant_id={setup.Target.TenantId}
-                AND operation_id={Guid.Parse(result.FinanceReceipt.Id)}
-            """).SingleAsync();
-        var persisted = Read<CreditEventV1>(raw);
-        Assert.Equal(new[] { "IAM", "BpScopeGuard", "BpCommand", "MappingScope", "ReverseClaim", "BpRoot",
-            "BpRoleStatus", "SalesOrder", "FinancePolicy", "CreditScope", "ArFrontier", "Lineage", "ReservationSet",
-            "Exception", "CommandResult" }, persisted.Locks.Select(x => x.Split('/')[0]));
+        var persisted = await trace.AssertEvent(db, result);
         Assert.NotNull(persisted.UseReceipt);
         Assert.False(Read<BpUseReceipt>(persisted.UseReceipt).IsReusablePermit);
         if (commit) await tx.CommitAsync();

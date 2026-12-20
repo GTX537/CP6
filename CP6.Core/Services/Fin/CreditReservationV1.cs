@@ -94,7 +94,8 @@ public sealed partial class CreditExposureOwnerV1
             change: new([], changes.ToArray(), s.Cut.Directory!.Body.Revision, superseded));
     }
 
-    private async Task<CreditSliceV1[]> BuildSlices(Session s, CreditLineageRevisionV1[] heads, CancellationToken ct)
+    private async Task<CreditSliceV1[]> BuildSlices(Session s, CreditLineageRevisionV1[] heads, CancellationToken ct,
+        bool reduction = false)
     {
         var native = await OrderSourceFacts.ReadNative(db, s.Order.OrderId, ct) ?? throw GlSourceWireV1.Hidden();
         var result = new List<CreditSliceV1>();
@@ -112,6 +113,7 @@ public sealed partial class CreditExposureOwnerV1
             var amount = ParseAmount(line.Terms.Amount);
             var allocations = targets?.Where(x => x.Schedule.OrderId == s.Order.OrderId && x.Schedule.LineId == line.Id)
                 .ToDictionary(x => x.Schedule, x => x.Target) ?? [];
+            if (reduction && allocations.Count == 0) throw Error("SALES_ALLOCATION_UNPROVEN");
             if (allocations.Count != 0)
             {
                 if (allocations.Count != stages.Length || stages.Any(x => !allocations.ContainsKey(x.Schedule))
@@ -126,16 +128,16 @@ public sealed partial class CreditExposureOwnerV1
             foreach (var stage in stages)
             {
                 var target = stage.CommittedAmount;
-                if (s.Intent.Action != "SHIP_AUTHORIZE")
+                if (reduction || s.Intent.Action != "SHIP_AUTHORIZE")
                 {
                     if (allocations.Count != 0) target = allocations[stage.Schedule].Amount;
                     else if (stages.Length == 1) target = line.Terms.Amount;
                     else if (!current.Equals(amount)) throw Error("SALES_ALLOCATION_UNPROVEN");
                 }
                 var delta = ParseAmount(target).Subtract(ParseAmount(stage.CommittedAmount));
-                if (delta.Coefficient.Sign < 0) throw Error("SALES_REDUCTION_REQUIRED");
+                if (!reduction && delta.Coefficient.Sign < 0) throw Error("SALES_REDUCTION_REQUIRED");
                 result.Add(new(line.Id, stage.Schedule.ScheduleId, stage.Schedule.Quantity, target, stage.LineageId, stage.Id,
-                    delta.ToFieldString(CreditAmountProfile.NonNegative)));
+                    delta.ToFieldString(CreditAmountProfile.Signed)));
             }
         }
         return result.ToArray();
@@ -162,7 +164,12 @@ public sealed partial class CreditExposureOwnerV1
         if (s.Policy.ExposureRules.Single(x => x.Kind == "ACTIVE_CREDIT_RESERVATION").Treatment != "INCLUDE") return view;
         CreditSafeMoneyV1 Subtract(CreditSafeMoneyV1 source) => CreditSafeMoneyV1.Known(s.Policy.PolicyCurrency,
             ParseAmount(source.Value!.Amount).Subtract(ParseAmount(own.Delta)).ToFieldString(CreditAmountProfile.Signed));
-        return view with { TotalExposure = Subtract(view.TotalExposure), ActiveReservedDelta = Subtract(view.ActiveReservedDelta) };
+        var adjusted = view with
+        {
+            Digest = null, TotalExposure = Subtract(view.TotalExposure), ActiveReservedDelta = Subtract(view.ActiveReservedDelta),
+            Deduction = new(view.Digest!, own.Id, own.ETag, own.Delta)
+        };
+        return adjusted with { Digest = Digest("FIN-CREDIT/1/CUT-EXCLUDING-RESERVATION", adjusted) };
     }
 
     public Task<CreditWriteResultV1> ReleaseAsync(Guid context, Guid id, CreditCommandV1 command, string? etag, CancellationToken ct)
