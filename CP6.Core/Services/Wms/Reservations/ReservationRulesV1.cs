@@ -10,6 +10,7 @@ namespace CP6.Core.Services.Wms.Reservations;
 internal static class RsvRules
 {
     internal const string Owner="WMS-RSV", Create="CREATE_CLAIM", Back="BACK_CLAIM", Allocate="ALLOCATE_CLAIM";
+    internal const string Release="RELEASE_CLAIM";
     internal const string Zero="0.00000000";
     internal static OrderPriceCorrectionException Hidden()=>Error("RESERVATION_NOT_FOUND",404);
     internal static OrderPriceCorrectionException Invalid(string field="body")=>new("SCHEMA_INVALID",400){Data={["path"]=field}};

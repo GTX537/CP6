@@ -28,16 +28,21 @@ internal sealed partial class ReservationSessionV1
             r.Scope,allowedActions=Array.Empty<object>(),simulation=false});
     private static JsonElement PlanView(RsvAction a,RsvPlan p)=>Element(new {p.PlanRef,actionId=a.Id,actionRevision="1",a.Kind,
         targetKey=Target(a),a.RequestId,a.ReservationId,claimId=a.Kind==Create?(Guid?)null:a.ClaimId,
-        requestedQuantity=a.Quantity,plannedGrantedQuantity=p.Granted,selectedBaseQuantity=Text(p.Spans.Sum(Size)),
-        unfilledQuantity=Text(Qty(a.Quantity)-(a.Kind==Create?Qty(p.Granted):p.Spans.Sum(Size))),
+        requestedQuantity=a.Quantity,plannedGrantedQuantity=p.Granted,selectedBaseQuantity=a.Kind==Release?a.Quantity:Text(p.Spans.Sum(Size)),
+        unfilledQuantity=a.Kind==Release?Zero:Text(Qty(a.Quantity)-(a.Kind==Create?Qty(p.Granted):p.Spans.Sum(Size))),
+        releaseSelection=p.Disposition?.Selection,noFurtherUseRef=p.Disposition?.NoFurtherUseRef,
+        releaseDecisionRef=p.Disposition?.ReleaseDecisionRef,
         selectedSpans=p.Spans,oldSpans=Array.Empty<ReturnStockSpanV1>(),p.Candidates,selectionPolicyRef=p.Route?.Reference,
         routeDecisionRef=p.Decision,p.Input.ExpectedClaimRevision,expectedPools=new[]{p.Pool.Version},p.Dependencies,
         coverage=Complete,blockingReasons=p.Block==null?Array.Empty<string>():[p.Block],canPrepare=p.Block==null,simulation=false});
     private static JsonElement PreparedView(RsvRequest r,RsvAction a,RsvPreparation p)
     {
         var body=new {intentRef=p.Intent,p.Reason};
-        var suffix=a.Kind switch {Back=>$"/{a.ClaimId:D}/backings",Allocate=>$"/{a.ClaimId:D}/allocations",_=>""};
+        var suffix=a.Kind switch {Back=>$"/{a.ClaimId:D}/backings",Allocate=>$"/{a.ClaimId:D}/allocations",
+            Release=>$"/{a.ClaimId:D}/releases",_=>""};
         return Element(new {actionId=a.Id,revision="3",a.Kind,a.RequestId,a.ReservationId,p.Identity,
+            releaseSelection=p.Plan.Disposition?.Selection,noFurtherUseRef=p.Plan.Disposition?.NoFurtherUseRef,
+            releaseDecisionRef=p.Plan.Disposition?.ReleaseDecisionRef,
             sourceActionRef=p.Definition.ActionRef,stockPreparation=new {intentRef=p.Intent,p.Identity,targetKey=Target(a),
                 inputKind=p.StockRequest.WriteKind,p.StockRequest.Input,expectedPools=new[]{p.Plan.Pool.Version},
                 authorityRef=p.Definition.ActionRef,coverage=Complete,blockingReasons=Array.Empty<string>(),canSubmit=true,
@@ -58,28 +63,19 @@ internal sealed partial class ReservationSessionV1
         var receipt=await stock.ReadSourceActionWithinOwnerAsync(access,source,p.Command,ct);
         if(Digest(receipt)!=Digest(effect.Stock))throw Hidden();
     }
-    private async Task CheckMap(RsvEffect effect,CancellationToken token)
-    {
-        var cut=await StockCommittedCutV1.Capture(db,token);
-        var claim=effect.Stock.Subject;
-        var balance=await StockClaimBalanceV1.Read(db,claim,cut,token);
-        if(balance==null || effect.Stock.Revision!=await StockQuantityControlV1.CurrentRevision(db,claim,token,cut) ||
-           effect.Map.Sum(x=>Qty(x.Demand.To)-Qty(x.Demand.From))!=balance.Granted ||
-           effect.Map.Where(m=>m.Span==null).Sum(m=>Qty(m.Demand.To)-Qty(m.Demand.From))!=balance.Unbacked ||
-           effect.Map.Where(m=>m.Span!=null).Sum(m=>Size(m.Span!))!=balance.OpenBacked)
-            throw ReservationStockV1.Inconsistent();
-        foreach(var m in effect.Map.Where(m=>m.Span!=null))
-        {
-            var slices=await StockControlRangesV1.Read(db,m.Span!,token,cut);
-            var expected=new StockControlBindingV1(claim,m.Binding!.Value,m.Allocation==null?"RESERVED":"ALLOCATED");
-            if(slices.Any(s=>!s.Current.Contains(expected)))throw ReservationStockV1.Inconsistent();
-        }
-    }
 
     private async Task<JsonElement> Read()
     {
         switch(cmd.Step)
         {
+            case "useRead":return await ReadUse();
+            case "proof":return await ReadProof();
+            case "releaseContext":return await ReleaseContext();
+            case "restore":
+            {
+                Fields(Body,"commandKey");
+                return await Replay(await store.Find(Id(Body,"commandKey"),ct)??throw Hidden(),true);
+            }
             case "source":
             {
                 Fields(Body,"sourceRequestRef");
@@ -197,7 +193,7 @@ internal sealed partial class ReservationSessionV1
         var claim=latest.Stock.Subject;
         var cut=await StockCommittedCutV1.Capture(db,ct);
         var balance=await StockClaimBalanceV1.Read(db,claim,cut,ct)??throw Hidden();
-        await CheckMap(latest,ct);
+        var position=await ReservationRangesV1.Position(db,latest,ct);
         var pool=await StockReservationPoolV1.Capture(db,access,r.Source.Dimensions,ct);
         await CheckMembers(pool);
         var bindings=new List<object>();
@@ -216,7 +212,7 @@ internal sealed partial class ReservationSessionV1
             Digest(e.Request)!=Digest(r.Source))reasons.Add("SOURCE_UNKNOWN");
         var use=new StockRequestedUseV1("ALLOCATE",r.Source.Dimensions.OriginPurposeRef,r.Source.DemandRef,
             r.Source.Dimensions.TechnicalIdentity.RevisionRef);
-        foreach(var m in latest.Map.Where(x=>x.Span!=null))
+        foreach(var m in position.Open.Where(x=>x.Span!=null))
         {
             var span=m.Span!;
             var positions=await StockControlRangesV1.Located(db,span,ct);
@@ -235,11 +231,18 @@ internal sealed partial class ReservationSessionV1
             if(restrictions.Any(c=>c.Blocked.Any(x=>Overlap(x,span))))reasons.Add("STOCK_RANGE_RESTRICTED");
             var holds=await StockControlRangesV1.Read(db,span,ct,cut);
             if(holds.Any(s=>s.Current.Any(x=>x.State=="HOLD")))reasons.Add("STOCK_RANGE_RESTRICTED");
-            bindings.Add(new {bindingId=m.Binding,state=m.Allocation==null?"RESERVED":"ALLOCATED",allocationId=m.Allocation,
+            bindings.Add(new {bindingId=m.Binding,state=position.Picked.Contains(m)?"PICKED":m.Allocation==null?"RESERVED":"ALLOCATED",allocationId=m.Allocation,
                 row.WarehouseId,row.LocationId,row.Dimensions.Lot.LotId,spans=new[]{span},
                 place=new ReturnStockPlaceV1("LOCATION",row.WarehouseId,row.LocationId)});
         }
-        var revision=latest.Stock.Revision.ToString(CultureInfo.InvariantCulture);
+        var revision=position.Revision;
+        var stops=await store.Stops(r.Id,ct);
+        var fences=await store.Fences(r.Id,ct);
+        var uses=await store.Uses(r.Id,ct);
+        var pending=stops.Any(s=>position.Open.Any(m=>s.Demand.Any(d=>ReservationRangesV1.Intersects(d,m.Demand))));
+        var disposition=pending?"PENDING":!Valid(r.Source.Validity,now) && position.Open.Length>0?"EXPIRED":
+            stops.Length>0?"SETTLED":fences.Any(x=>position.Open.Any(m=>x.Demand.Any(d=>ReservationRangesV1.Intersects(d,m.Demand))))?"DRAINING":"NONE";
+        if(pending || disposition=="DRAINING")reasons.Add("USE_FENCED");
         return Element(new {reservationId=cmd.Target,requestId=r.Id,reservationKey=$"rsv/{r.Id:D}",claimId=claim,claimRevision=revision,
             r.Source,originalOutcome=created.Result.GetProperty("requestOutcome"),
             amounts=new {granted=Text(balance.Granted),unbacked=Text(balance.Unbacked),openBacked=Text(balance.OpenBacked),
@@ -250,7 +253,10 @@ internal sealed partial class ReservationSessionV1
                 dependencies,
                 claimRevision=revision,requiresFinalRecheck=true},allocationTraceRefs=latest.Stock.Kind=="CLAIM_ALLOCATE"?
                     new[]{latest.Stock.Authority}:Array.Empty<FulfilmentRefV1>(),
-            downstreamUseCoverage=new {state="UNKNOWN",reasons=new[]{"USE_COVERAGE_UNPROVEN"}},dispositionState="NONE",
+            downstreamUseCoverage=new {state="UNKNOWN",reasons=new[]{"USE_COVERAGE_UNPROVEN"},registered=uses.Length},
+            dispositionState=disposition,openDemand=position.Open,consumedDemand=position.Consumed,
+            controls=stops.Select(s=>new {s.Id,s.Kind,s.Revision,s.Demand}),
+            useFences=fences.Select(x=>new {x.ActionId,x.Revision,x.Demand}),
             latestStockReceipt=latest.Result.GetProperty("stockResult").GetProperty("result").GetProperty("receipt"),
             allowedActions=Array.Empty<object>(),redactedFields=Array.Empty<string>(),simulation=false});
     }

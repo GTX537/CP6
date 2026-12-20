@@ -71,7 +71,8 @@ internal sealed record RsvCandidate(string CandidateKey,Guid WarehouseId,Guid Lo
 internal sealed record RsvDependency(string Kind,string Key,string Revision,string Digest);
 internal sealed record RsvPlan(ReturnStockPlanRefV1 PlanRef,string BusinessDigest,RsvPlanInput Input,
     StockReservationPoolV1 Pool,string Granted,ReturnStockSpanV1[] Spans,RsvCandidate[] Candidates,
-    RsvRoute? Route,FulfilmentRefV1? Decision,RsvDependency[] Dependencies,string? Block);
+    RsvRoute? Route,FulfilmentRefV1? Decision,RsvDependency[] Dependencies,string? Block,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RsvReleasePlan? Disposition=null);
 internal sealed record RsvIdentity(StockSourceCanonicalV1 Locator,string WriteKind,string BusinessSchema,string BusinessDigest);
 internal sealed record RsvPreparation(RsvPlan Plan,ReturnStockPlanRefV1 Intent,RsvIdentity Identity,
     StockActionDefinitionV1 Definition,StockActionInputV1 StockRequest,Guid Binding,Guid Command,

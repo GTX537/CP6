@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
 import { AUTH_EVENT } from '@/auth/identity'
 import ReservationPanel from './ReservationPanel.vue'
-import { matchesReference, sameIdentifier } from './reservationDesk'
+import { matchesReference, matchesRelease, sameIdentifier } from './reservationDesk'
 
 const api = vi.hoisted(() => ({ send: vi.fn(), get: vi.fn() }))
 vi.mock('@/api/wms/reservations', () => ({ reservationApi: api }))
@@ -26,6 +26,84 @@ beforeEach(() => { vi.stubGlobal('crypto',webcrypto); sessionStorage.clear(); vi
 afterEach(() => { view.unmount(); sessionStorage.clear(); vi.unstubAllGlobals() })
 
 describe('预留工作区', () => {
+  const releaseId='65000000-0000-4000-8000-000000000032'
+  const claimId='66000000-0000-4000-8000-000000000032'
+  const releaseRef={...proof,id:'Only-10'}
+  const rootId='a2000000-0000-4000-8000-000000000032'
+  const span={rootId,from:'0.00000000',to:'10.00000000'}
+  const selection={kind:'BACKED',quantity:'10.00000000',spans:[span]}
+  const detail={reservationId:releaseId,claimId,requestId,claimRevision:'1',source:{demandRef:proof},
+    current:{evaluatedAction:'ALLOCATE',validity:'RESTRICTED',reasonCodes:['ROUTE_POLICY_EXPIRED']},
+    openDemand:[{demand:{from:'0',to:'15'},span:{...span,to:'15'}}],bindings:[],amounts:{openBacked:'30'}}
+  async function disposition() {
+    const controls=view.findAll('details input')
+    await controls[0]!.setValue(source.producer)
+    await controls[1]!.setValue(source.reservationRequestId)
+    api.send.mockResolvedValueOnce({...original,reservationId:releaseId})
+    api.get.mockResolvedValueOnce(detail)
+    await view.get('details button').trigger('click')
+    await flushPromises()
+    await view.get('[data-field="reason"]').setValue('仅处置十件')
+    await view.get('[data-field="decision"]').setValue(JSON.stringify(releaseRef))
+    await view.get('[data-op="range"]').setValue(true)
+    await view.get('[data-field="range-to"]').setValue('10')
+    api.send.mockResolvedValueOnce({reservationId:releaseId,claimId,claimRevision:'1',selection,releaseDecisionRef:releaseRef,
+      uses:[],complete:true})
+    await view.get('[data-op="context"]').trigger('click')
+    await flushPromises()
+  }
+  it('缺字段、空值、错误 Owner 和非有限数均不得匹配释放原件',()=>{
+    const valid={selection,releaseDecisionRef:releaseRef,reservationId:releaseId}
+    expect(matchesRelease(valid,valid)).toBe(true)
+    for(const value of [null,undefined,'',NaN,Infinity]) {
+      const broken={...valid,releaseDecisionRef:{...releaseRef,version:value}}
+      expect(matchesRelease(broken,broken)).toBe(false)
+      expect(matchesRelease(valid,broken)).toBe(false)
+      const missing={...valid,selection:{...selection,spans:[{...span,rootId:value}]}}
+      expect(matchesRelease(missing,missing)).toBe(false)
+    }
+    expect(matchesRelease({},{ })).toBe(false)
+    expect(matchesRelease(valid,{...valid,releaseDecisionRef:{...releaseRef,owner:'OUT'}})).toBe(false)
+    expect(matchesRelease(valid,{...valid,selection:{...selection,spans:[{...span,rootId:rootId.toUpperCase()}]}})).toBe(true)
+  })
+  it('路线过期可处置，围栏在途重挂载只查原键，未知不能生成释放计划',async ()=>{
+    await disposition()
+    api.send.mockImplementationOnce(async (_,body)=>({kind:'RELEASE_CLAIM',actionId,requestId,reservationId:releaseId,
+      revision:'1',state:'DRAFT',draftInput:body}))
+    await view.get('[data-op="release"]').trigger('click')
+    await vi.waitFor(()=>expect(view.find('[data-op="drain"]').exists()).toBe(true))
+    api.send.mockReturnValueOnce(new Promise(()=>{}))
+    await view.get('[data-op="drain"]').trigger('click')
+    await vi.waitFor(()=>expect(api.send.mock.calls.at(-1)?.[0]).toContain('use-drain'))
+    const key=api.send.mock.calls.at(-1)?.[2]
+    view.unmount();render()
+    expect(view.find('[data-op="drain"]').exists()).toBe(false)
+    api.send.mockResolvedValueOnce({actionId,claimId,id:crypto.randomUUID(),gateRevision:'1',uses:[],
+      pendingUseKeys:['原发运'],coverage:{state:'UNKNOWN'}})
+    api.get.mockResolvedValueOnce({actionId,requestId,reservationId:releaseId,kind:'RELEASE_CLAIM',
+      revision:'1',draftInput:{selection,releaseDecisionRef:releaseRef,reason:'仅处置十件'}}).mockResolvedValueOnce(detail)
+    await view.get('[data-op="recover"]').trigger('click')
+    await flushPromises()
+    expect(api.send.mock.calls.at(-1)).toEqual(['operations/original',{commandKey:key}])
+    expect(view.text()).toContain('原发运')
+    expect(view.get('[data-op="plan"]').attributes('disabled')).toBeDefined()
+    expect(api.send.mock.calls.filter(x=>x[0].endsWith('use-drain'))).toHaveLength(1)
+  })
+  it('已确认回滚同键重试，编辑区间后作废核对与重试键',async ()=>{
+    await disposition()
+    const rollback={response:{status:503,data:{commitKnowledge:'NO_NEW_EFFECT',code:'TECHNICAL_RETRY'}}}
+    api.send.mockRejectedValueOnce(rollback)
+    await view.get('[data-op="release"]').trigger('click')
+    await vi.waitFor(()=>expect(view.find('[data-op="retry"]').exists()).toBe(true))
+    const first=api.send.mock.calls.at(-1)
+    api.send.mockRejectedValueOnce(rollback)
+    await view.get('[data-op="retry"]').trigger('click')
+    await vi.waitFor(()=>expect(api.send.mock.calls.filter(x=>x[0]==='action-drafts')).toHaveLength(2))
+    expect(api.send.mock.calls.at(-1)).toEqual(first)
+    await view.get('[data-field="range-to"]').setValue('8')
+    expect(view.find('[data-op="retry"]').exists()).toBe(false)
+    expect(view.find('[data-op="release"]').exists()).toBe(false)
+  })
   it.each([['RESTRICTED','ROUTE_POLICY_EXPIRED'],['UNKNOWN','ROUTE_POLICY_UNAVAILABLE']])(
     '路由不可用时保留待分配量但禁用新分配 %s',async (validity,code)=>{
       const reservationId=crypto.randomUUID()
