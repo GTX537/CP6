@@ -169,7 +169,7 @@ function validBasis(p: unknown, plan: unknown) {
       !weights.every(w => !!uuid(text(w, 'layerId')) && numberText(w, 'weight'))) return false
     if (text(amount, 'currency') === text(plan, 'currency')) return fx === null && ref === null
     return sameRef(ref, ref, 'TREASURY-FX') && text(fx, 'id') === text(ref, 'id') &&
-      ['numerator', 'denominator'].every(k => /^[1-9]d*$/.test(text(fx, k))) &&
+      ['numerator', 'denominator'].every(k => /^[1-9][0-9]*$/.test(text(fx, k))) &&
       dated(fx, 'validFrom') && dated(fx, 'expiresAt') && text(fx, 'qualification') === 'QUALIFIED' &&
       text(fx, 'version') === text(ref, 'version') && text(fx, 'fromCurrency') === text(amount, 'currency') &&
       text(fx, 'toCurrency') === text(plan, 'currency')

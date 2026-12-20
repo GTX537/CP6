@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { beforeEach, expect, it, vi } from 'vitest'
 import InventoryMeasurementPanel from './InventoryMeasurementPanel.vue'
-import { matchesMeasurement } from './inventoryMeasurementRecovery'
+import { matchesMeasurement, validMeasurement } from './inventoryMeasurementRecovery'
 
 const mock = vi.hoisted(() => ({
   stamp: 'a', books: vi.fn(), prepare: vi.fn(), write: vi.fn(), original: vi.fn(),
@@ -340,5 +340,100 @@ it('逐层表和金额表分别定位，回查后重新核对当前专业版本'
   expect(mock.write).toHaveBeenCalledTimes(1)
   expect(mock.original).toHaveBeenCalledTimes(1)
   expect(mock.prepare).toHaveBeenCalledTimes(2)
+  next.unmount()
+})
+
+// 复核样本为 8 件原额 35.00，标准单价 4.25，运费 10 USD。金额直接取独立预期。
+function freightCase(numerator: string, denominator: string, extra: string, grandTotal: string) {
+  const fx = { id: 'SIM-FX', version: '1', fromCurrency: 'USD', toCurrency: 'CNY', numerator, denominator,
+    validFrom: policy.approvedAt, expiresAt: '2027-01-01T00:00:00Z', qualification: 'QUALIFIED' }
+  const charge = { kind: 'FREIGHT', amount: { amount: '10', currency: 'USD', scale: 2 }, basis: 'QUANTITY',
+    weights: [], fx, fxRef: { owner: 'TREASURY-FX', id: fx.id, version: fx.version, digest } }
+  const standard = { approval: policy, variancePolicy: policy, effectiveFrom: fx.validFrom, effectiveTo: fx.expiresAt,
+    cost: { id: 'SIM-STD', version: '1', currency: 'CNY', unit: plan.uom, approval: 'APPROVED', unitValue: '4.25' } }
+  const money = (final: string) => ({ ...amount, raw: final.replace(/\.00$/, ''), roundedBefore: final, final })
+  const priced = { ...plan, method: 'STANDARD', quantity: '8', total: '34.00', variance: '1.00', extra, grandTotal,
+    poolAfter: { ...plan.poolAfter, beforeQty: '8', deltaQty: '-8', beforeUnroundedValue: '35', deltaUnroundedValue: '-35' },
+    uses: [{ ...plan.uses[0]!, beforeQty: '8', takeQty: '8', ranges: [{ from: '0', to: '8' }], cost: money('35.00') }],
+    lines: [{ kind: 'INVENTORY', layerId: id(3), amount: money('34.00') },
+      { kind: 'VARIANCE', layerId: id(3), amount: money('1.00') },
+      { kind: 'FREIGHT', layerId: id(3), amount: money(extra) }] }
+  const local = { ...prepared, standard, charges: [charge], plan: priced }
+  const reply = { ...response, prepared: structuredClone(local), result: { ...response.result, plan: priced },
+    current: { status: 'CURRENT', currentRevision: 1, poolRevision: 2 } }
+  return { local, reply }
+}
+
+it.each([
+  ['7', '1', '70.00', '105.00'],
+  ['71', '10', '71.00', '106.00'],
+  ['11', '1', '110.00', '145.00'],
+  ['1', '10', '1.00', '36.00'],
+])('外币运费汇率 %s/%s 可试算并确认计量', async (n, d, fee, total) => {
+  const { local, reply } = freightCase(n, d, fee, total)
+  mock.prepare.mockResolvedValueOnce({ kind: 'PREPARED', prepared: local })
+  mock.write.mockResolvedValueOnce(reply)
+  const w = await ready()
+  expect(w.get('strong').text()).toBe('总计 ' + total + ' CNY')
+  expect(w.text()).toContain('费用合计 ' + fee)
+  await w.get('[data-action="measure"]').trigger('click')
+  await flushPromises()
+  expect(mock.write).toHaveBeenCalledWith(request)
+  expect(w.get('[role="status"]').text()).toContain('已确认库存层计量')
+  expect(w.text()).toContain(reply.result.effectId)
+  expect(sessionStorage.length).toBe(0)
+  w.unmount()
+})
+
+it('外币运费汇率的分子和分母均须为无前导零的正整数原文', () => {
+  const { local, reply } = freightCase('7', '1', '70.00', '105.00')
+  for (const name of ['numerator', 'denominator'] as const) {
+    for (const bad of ['0', '', '01', 'd', '1d', '7dd', '1.2', '-1', '+1', '1e2', ' 1', '1 ', '1\n', '1２',
+      7, null, undefined, '删除']) {
+      const broken = structuredClone(local)
+      const fx = broken.charges[0]!.fx
+      if (bad === '删除') Reflect.deleteProperty(fx, name)
+      else Reflect.set(fx, name, bad)
+      const invalid = { ...reply, prepared: broken }
+      const label = name + '=' + JSON.stringify(bad)
+      expect.soft(validMeasurement(broken), label).toBe(false)
+      expect.soft(matchesMeasurement(broken, invalid), label).toBe(false)
+      expect(matchesMeasurement(local, invalid), label).toBe(false)
+      expect(matchesMeasurement(broken, reply), label).toBe(false)
+    }
+  }
+})
+
+it('外币运费汇率超出安全整数时逐位核对，未确认或末位不同只允许查原键', async () => {
+  // 将 71/10 同乘 9007199254740993，两项均超出安全整数范围。
+  const { local, reply } = freightCase('639511147086610503', '90071992547409930', '71.00', '106.00')
+  const changed = structuredClone(reply)
+  changed.prepared.charges[0]!.fx.numerator = '639511147086610504'
+  mock.prepare.mockResolvedValueOnce({ kind: 'PREPARED', prepared: local })
+  mock.write.mockResolvedValueOnce({ ...reply, kind: 'PREPARED' })
+  mock.original.mockResolvedValueOnce(changed).mockResolvedValueOnce(reply)
+  const w = await ready()
+  await w.get('[data-action="measure"]').trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('提交结果未知')
+  expect(w.text()).not.toContain(reply.result.effectId)
+  expect(sessionStorage.length).toBe(1)
+  w.unmount()
+  const next = panel()
+  await flushPromises()
+  expect(next.find('[data-action="measure"]').exists()).toBe(false)
+  await next.get('[data-action="recover"]').trigger('click')
+  await flushPromises()
+  expect(next.text()).toContain('提交结果未知')
+  expect(next.text()).not.toContain(reply.result.effectId)
+  expect(sessionStorage.length).toBe(1)
+  await next.get('[data-action="recover"]').trigger('click')
+  await flushPromises()
+  expect(mock.original.mock.calls).toEqual([[{ scope, commandId: id(4) }], [{ scope, commandId: id(4) }]])
+  expect(mock.write).toHaveBeenCalledTimes(1)
+  expect(next.text()).toContain('已确认库存层计量')
+  expect(next.text()).toContain(reply.result.effectId)
+  expect(next.text()).toContain('106.00 CNY')
+  expect(sessionStorage.length).toBe(0)
   next.unmount()
 })
