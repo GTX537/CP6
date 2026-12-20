@@ -7,6 +7,11 @@ namespace CP6.Core.Services.Pur;
 /// </summary>
 public interface IPurchaseOrderService
 {
+    /// <summary>读取已发行订单逐份额履约及在途原件。</summary>
+    Task<object> ReadFulfilmentAsync(Guid order, CancellationToken ct);
+    /// <summary>按原命令键登记或恢复本次履约工作。</summary>
+    Task<(int Status, byte[] Body)> ApplyFulfilmentAsync(Guid order, Guid key, byte[] body, CancellationToken ct);
+
     /// <summary>取 PO（含行）。</summary>
     Task<PurchaseOrder?> GetAsync(string poNo);
 

@@ -3,7 +3,7 @@
     <button type="button" @click="toggle">{{ t(open ? '收起来源订单' : '来源订单与供应确认') }}</button>
     <div v-if="open">
       <p v-if="message" role="status">{{ t(message) }}</p>
-      <div v-if="poPending" class="recovery">
+      <div v-if="poPending && poPending.action !== 'work'" class="recovery">
         <span>{{ t(poPending.state==='UNKNOWN'?'提交结果待核':'原请求已回滚') }} · {{ poPending.key }}</span>
         <button type="button" @click="recover">{{ t('按原键查询') }}</button>
         <button v-if="poPending.state==='ROLLED_BACK'" type="button" @click="retry">{{ t('同键同体重试') }}</button>
@@ -83,7 +83,7 @@ const prepared=ref<CommercialPreparation>(),preparationDraft=ref('')
 let draftKey=crypto.randomUUID()
 const action=ref<PoAction>('approval')
 let sequence=0
-const labels:Record<PoAction,string>={create:'按来源创建订单',createAuthorized:'按已批准申请建单',prepare:'新建准备单',editPreparation:'保存准备单',validatePreparation:'校验来源与商业依据',approval:'提交订单审批',release:'发行订单',acknowledge:'登记供应商回应',confirm:'确认分交期'}
+const labels:Record<PoAction,string>={work:'履约工作',create:'按来源创建订单',createAuthorized:'按已批准申请建单',prepare:'新建准备单',editPreparation:'保存准备单',validatePreparation:'校验来源与商业依据',approval:'提交订单审批',release:'发行订单',acknowledge:'登记供应商回应',confirm:'确认分交期'}
 const errors:Record<string,string>={
   PO_RECEIPT_MISMATCH:'回执与原请求不符，请保留原键查询。',PO_INVALID_INPUT:'请核对标识、摘要和业务字段。',
   PO_RESOLVE_ORIGINAL:'上笔提交结果待核，请按原键查询。',PO_OUTCOME_UNKNOWN:'提交结果待核，请保留原键。',
@@ -113,6 +113,7 @@ function selectAction(a:PoAction) {
   const ack=[...o.events].reverse().find(e=>e.kind==='SUPPLIER_RESPONSE_RECORDED')
   const heads=(o.responseHeads??[]).filter(h=>h.state==='CURRENT' && h.acknowledgementId===ack?.id && h.response?.response==='ACCEPTED')
   const inputs={
+    work:{},
     create:{},createAuthorized:{},prepare:{},editPreparation:{},validatePreparation:{},approval:{subjectKind:'PO_RELEASE',subjectId:o.initialRevisionId,expectedVersion:o.revisionVersion,policyRef:evidence('PO_RELEASE_POLICY'),reason:'',replacesSubmissionId:approval?.id??null},
     release:{expectedOrderVersion:o.version,expectedRevisionVersion:o.revisionVersion,approvalSubmissionId:approval?.id??'',recipientKey:'',disclosureEvidenceRef:evidence('PO_DISCLOSURE')},
     acknowledge:{revisionId:o.initialRevisionId,releasedContentHash:o.contentHash,supplierAcknowledgementRef:evidence('PO_SUPPLIER_RESPONSE'),
@@ -180,7 +181,7 @@ async function show(){
     if(!live()) return
     options.value=value
     const pending=poPending.value
-    if(pending?.state==='UNKNOWN' && recovery.canResume(pending)) recover()
+    if(pending?.state==='UNKNOWN' && pending.action!=='work' && recovery.canResume(pending)) recover()
   }
   catch(e){if(live())report(e)}
 }

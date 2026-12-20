@@ -76,7 +76,8 @@ function invalidatePoDraft(scope:DraftScope) {
   syncPoIdentity()
   scope.generation++
   // 只使用本草稿登记的原尝试作为比对值，当前共享记录可能属于另一个面板。
-  if(draftBinding?.scope===scope && draftBinding.intent.state==='ROLLED_BACK') replace(draftBinding.intent,null)
+  if(draftBinding?.scope===scope && draftBinding.intent.state==='ROLLED_BACK' && draftBinding.intent.action!=='work')
+    replace(draftBinding.intent,null)
 }
 export function matchesPoReceipt(intent:unknown,reply:unknown) {
   if(!valid(intent)) return false
@@ -108,12 +109,29 @@ export function matchesPoReceipt(intent:unknown,reply:unknown) {
       Array.isArray(grants) && grants.length>0 && grants.every(g=>textField(g,'owner') && textField(g,'id') && textField(g,'version')))
   }
   const blocked=intent.action==='confirm' && effect==='CONFIRMATION_BLOCKED'
-  if(blocked && !['PO_DELIVERY_CONFLICT','PO_DELIVERY_UNRESOLVED'].includes(textField(reply,'errorCode')??''))return false
+    || intent.action==='work' && textField(field(reply,'data'),'phase')==='REJECTED'
+  if(blocked && !(intent.action==='work'?['PO_QUANTITY_CHANGED']:['PO_DELIVERY_CONFLICT','PO_DELIVERY_UNRESOLVED'])
+    .includes(textField(reply,'errorCode')??''))return false
   if(!command || command!==uuid(intent.key) || !target || target!==uuid(intent.target) ||
       !resourceId || !effect || textField(reply,'requestHash')!==intent.requestHash || textField(reply,'outcome')!==(blocked?'REJECTED':'SUCCEEDED') ||
       textField(resource,'kind')!==definition.kind || !textField(resource,'version') || !textField(resource,'businessRevision') ||
       !(definition.effects as readonly string[]).includes(effect)) return false
   if(intent.action==='release' && uuid(intent.revision)!==resourceId) return false
+  if(intent.action==='work') {
+    let input:unknown
+    try { input=JSON.parse(intent.raw) } catch { return false }
+    const data=field(reply,'data')
+    const phase=textField(data,'phase'), kind=textField(input,'kind'), operation=textField(input,'operation')
+    const revision=uuid(textField(input,'revisionId'))
+    if (!phase || !kind || !operation || !revision || !['START','RESUME','ABANDON'].includes(operation) ||
+        !['CANCEL','CHANGE','DELAY','RECEIVING_CLOSE','PROCUREMENT_CLOSE'].includes(kind) ||
+        !['AWAITING_APPROVAL','REQUESTED','DRAINING','UNKNOWN','SUCCEEDED','CLEANUP_PENDING','REJECTED','ABANDONED'].includes(phase)) return false
+    if (phase==='SUCCEEDED' && !uuid(textField(data,'applicationId'))) return false
+    return order===target && resourceId===uuid(textField(input,'workId')) && resourceId===uuid(textField(data,'workId')) &&
+      revision===uuid(textField(data,'revisionId')) && textField(data,'kind')===kind && textField(data,'operation')===operation &&
+      textField(resource,'version')===textField(data,'version') && /^[1-9][0-9]*$/.test(textField(resource,'businessRevision')!) &&
+      textField(data,'outcome')===(phase==='SUCCEEDED'?'APPLIED':'NOT_APPLIED')
+  }
   if(definition.kind==='PREPARATION') return intent.action==='prepare'?command===target:resourceId===target
   if(!order) return false
   return definition.kind==='ORDER' ? order===resourceId : order===target
@@ -175,7 +193,8 @@ async function submitPo(scope:DraftScope,action:PoAction,target:string,raw:strin
   const requestHash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
   const old=stored()
   const existingScope=draftOf(old)
-  if(old?.state==='UNKNOWN' || existingScope && existingScope!==scope) throw new Error('PO_RESOLVE_ORIGINAL')
+  if(old?.state==='UNKNOWN' || existingScope && existingScope!==scope ||
+     old && old.action!==action && (old.action==='work' || action==='work')) throw new Error('PO_RESOLVE_ORIGINAL')
   const same=old && old.action===action && uuid(old.target)===id && old.raw===raw && old.requestHash===requestHash
   const key=same?old.key:action==='prepare'?id:crypto.randomUUID()
   const next:PoIntent={stamp,action,target:id,raw,requestHash,revision,key,attempt:same?old.attempt+1:1,state:'UNKNOWN'}
@@ -202,6 +221,14 @@ export function createPoDraft() {
   const scope:DraftScope={generation:0}
   return {
     invalidate:()=>invalidatePoDraft(scope),
+    editRolledBack:(saved:PoIntent)=>{
+      syncPoIdentity()
+      if(saved.state!=='ROLLED_BACK' || saved.action!=='work' || !equalIntent(saved,stored())) return false
+      const binding=draftOf(saved)
+      if(binding && binding!==scope) return false
+      scope.generation++
+      return replace(saved,null)
+    },
     dispose:()=>{
       invalidatePoDraft(scope)
       if(draftBinding?.scope===scope) draftBinding=undefined

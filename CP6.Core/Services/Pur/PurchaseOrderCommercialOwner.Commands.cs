@@ -55,7 +55,8 @@ public sealed partial class PurchaseOrderCommercialOwner
             supplierCommitmentChanged = disputed,
             content,
             contentHash = Hash(Canonical(content)),
-            events = events.Select(e => new { e.Id, e.Kind, e.Ordinal, e.At, version = Version(e.Id), data = Parse<JsonElement>(e.Body) })
+            events = events.Where(e => e.Kind != WorkEvent && e.Kind != LateEvent)
+                .Select(e => new { e.Id, e.Kind, e.Ordinal, e.At, version = Version(e.Id), data = Parse<JsonElement>(e.Body) })
         };
     }, ct);
 
@@ -129,7 +130,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                 throw Error("PO_COMMAND_FENCED", 410);
             }
             var preparation = action is "preparation.create" or "preparation.edit" or "preparation.validate";
-            if (!a.Can(preparation ? "create.prepare" : action) || !a.CanWrite("Commercial") || !a.CanWrite("Source")) throw Missing();
+            if (!a.Can(preparation ? "create.prepare" : action == "work" ? "work.read" : action) ||
+                !a.CanWrite("Commercial") || !a.CanWrite("Source")) throw Missing();
             await RequireWriteCatalog(db, t);
             ValidateCommand(raw);
             if (action == "creation.revoke") return await RevokeGroup(a, target ?? throw Missing(), key, input, Parse<RevokeGroupInput>(raw), t);
@@ -197,11 +199,13 @@ public sealed partial class PurchaseOrderCommercialOwner
                     target = await Headers().Where(o => o.Revision == subject).Select(o => (Guid?)o.Id).SingleOrDefaultAsync(t);
                 }
                 var orderId = target ?? throw Missing();
-                await Lock("order", orderId, t);
+                await HoldReceiptOrder(orderId, new(db), t);
                 var order = await ReadOrder(a, orderId, t);
                 if (action == "release")
                     Require(path == Api + $"orders/{order.Id:D}/revisions/{order.Revision:D}/release", "PO_REVISION_CONFLICT", 409);
-                effect = await ApplyLifecycle(a, order, action, raw, t);
+                effect = action == "work"
+                    ? await ApplyWork(a, order, Parse<PoWorkInput>(raw), t)
+                    : await ApplyLifecycle(a, order, action, raw, t);
             }
             var bytes = Canonical(new
             {
@@ -209,7 +213,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                 outcome = effect.Rejection == null ? "SUCCEEDED" : "REJECTED",
                 effect = effect.Name,
                 replayed = false,
-                resource = new { kind = effect.Kind, id = effect.Resource, businessRevision = Seq(effect.Revision), version = Version(effect.Resource) },
+                resource = new { kind = effect.Kind, id = effect.Resource, businessRevision = Seq(effect.Revision),
+                    version = effect.Data is PoWorkState w ? w.Version : Version(effect.Resource) },
                 poId = effect.Header.Id,
                 targetId = target,
                 requestHash = Hash(input),
