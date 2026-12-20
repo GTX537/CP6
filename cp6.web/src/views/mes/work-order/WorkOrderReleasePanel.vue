@@ -28,6 +28,7 @@
       <button v-if="retry && canRelease" :disabled="busy" @click="submit">按原请求重试</button>
       <button v-if="retry && canRelease" :disabled="busy" @click="discardRolledBack">放弃已回滚的请求</button>
     </template>
+    <MaterialResponsibilities :intake="intake" />
   </section>
 </template>
 
@@ -43,6 +44,7 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { digestValue, sameWorkOrderId } from '@/auth/workOrderIntakeRecovery'
 import { clearReleaseDraft, matchesReleaseOriginal, matchesReleaseReceipt, readReleaseDraft, sameReleaseRoot, saveReleaseDraft, type ReleaseDraft } from '@/auth/workOrderReleaseRecovery'
 import { usePermissionStore } from '@/stores/permission'
+import MaterialResponsibilities from './MaterialResponsibilities.vue'
 
 const props = defineProps<{ intake: WorkOrderIntakeReceipt }>()
 const permission = usePermissionStore()

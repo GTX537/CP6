@@ -23,6 +23,8 @@ public partial class WorkOrderService : IWorkOrderService, IMesExecutionIntentOw
     private readonly DeviationClaimService? _intakeClaims;
     private readonly EngineeringBaselineOwnerV1? _intakeBaselines;
     private readonly ConfigurationSubstitutionService? _intakeConfigurations;
+    private readonly IWorkOrderMaterialPlanSourceV1? _materialPlans;
+    private readonly QualitySpecificationRuntimeV1? _materialRuntime;
     public ExecutionIntentService ExecutionIntents => _executionIntents
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
     private const string WorkOrderSeqKey = "WO";
@@ -30,7 +32,8 @@ public partial class WorkOrderService : IWorkOrderService, IMesExecutionIntentOw
     public WorkOrderService(CP6Context db, IMesSequenceService seq, IWmsBridgeHook wmsBridge, OperationsOwnerV1? owner = null,
         ScopeAuthorizationFenceV1? fence = null, QualitySpecificationRuntimeV1? runtime = null,
         ReleaseReservationService? intakeReservations = null, DeviationClaimService? intakeClaims = null,
-        EngineeringBaselineOwnerV1? intakeBaselines = null, ConfigurationSubstitutionService? intakeConfigurations = null)
+        EngineeringBaselineOwnerV1? intakeBaselines = null, ConfigurationSubstitutionService? intakeConfigurations = null,
+        IWorkOrderMaterialPlanSourceV1? materialPlans = null)
     {
         _owner = owner;
         _intakeFence = fence;
@@ -38,6 +41,8 @@ public partial class WorkOrderService : IWorkOrderService, IMesExecutionIntentOw
         _intakeClaims = intakeClaims;
         _intakeBaselines = intakeBaselines;
         _intakeConfigurations = intakeConfigurations;
+        _materialPlans = materialPlans;
+        _materialRuntime = runtime;
         if (owner != null && fence != null && runtime != null)
             _executionIntents = new ExecutionIntentService(db, owner, fence, runtime);
         _db = db;
