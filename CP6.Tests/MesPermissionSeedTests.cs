@@ -167,7 +167,7 @@ public class MesPermissionSeedTests
         MesPermissionSeed.EnsureSeeded(db);
 
         foreach (var tenant in new[] { TenantA, TenantB })
-            foreach (var action in new[] { "release", "release.suspend", "technical-copy.apply" })
+            foreach (var action in new[] { "release", "release.suspend", "technical-copy.apply", "material.read", "MAT_MRP_BASIS_READ" })
             {
                 Assert.Single(db.Sys_MenuActions.IgnoreQueryFilters().Where(a =>
                     a.TenantId == tenant && a.MenuId == 302 && a.ActionCode == action));

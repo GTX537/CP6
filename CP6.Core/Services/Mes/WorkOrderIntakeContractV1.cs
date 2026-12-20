@@ -23,12 +23,14 @@ public sealed record WorkOrderOperationOccurrenceV1(EngineeringSourceRefV1 Routi
     EngineeringCheckOperationInputV1 FrozenUse);
 
 public sealed record WorkOrderMaterialBindingV1(EngineeringSourceRefV1 Bom, BomOccurrenceV1 Occurrence,
-    Guid[] OperationOccurrenceIds, SubstitutionResolutionV1? Substitution);
+    Guid[] OperationOccurrenceIds, SubstitutionResolutionV1? Substitution,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] EngineeringSourceRefV1? Specification = null);
 
 public sealed record WorkOrderManufacturingSnapshotV1(Guid Id, Guid RootId, string EngineeringCut,
     ExecutionIntentRequest Source, ReleaseReservationReceipt Reservation, DeviationClaimReceipt? Deviation,
     EngineeringSourceRefV1 Revision, EngineeringSourceRefV1 Configuration, string BaselineOriginal,
-    WorkOrderOperationOccurrenceV1[] Operations, WorkOrderMaterialBindingV1[] Materials);
+    WorkOrderOperationOccurrenceV1[] Operations, WorkOrderMaterialBindingV1[] Materials,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MaterialLineV1[]? MaterialLines = null);
 
 public interface IWorkOrderIntakeOperationsV1
 {

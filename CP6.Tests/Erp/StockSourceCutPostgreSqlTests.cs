@@ -286,6 +286,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private sealed class StockCutRestrictionFixture(Guid root) : IStockRestrictionCutSourceV1
     {
+        internal ReturnStockSpanV1[]? QualitySpans { get; set; }
         internal int Sequence { get; set; } = 1;
         internal bool Disclose { get; set; } = true;
         internal bool Complete { get; set; } = true;
@@ -306,7 +307,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var proof = new FulfilmentRefV1("SIMULATED-STOCK-CONTROL", kind.ToString(), version, new string('a', 64));
                 var native = new StockNativeSourceHeadV1(proof, "TEST-CONTROL/1", "TEST-CONTROL-DIGEST/1", kind.ToString(), version);
                 return new StockRestrictionCoverageV1(kind, question, cut, proof,
-                    kind == StockRestrictionKindV1.Quality ? [new(root, "20", Sequence == 1 ? "45" : "50")] : [], native);
+                    kind == StockRestrictionKindV1.Quality ? QualitySpans ?? [new(root, "20", Sequence == 1 ? "45" : "50")] : [], native);
             }).ToArray());
         }
 
