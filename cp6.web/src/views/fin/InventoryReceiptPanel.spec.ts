@@ -312,3 +312,16 @@ it('刷新时迟到的历史结果不能覆盖新行', async () => {
   expect(restored.text()).not.toContain('300.00')
   restored.unmount()
 })
+
+it('批准暂估在收货确认前后都提示更正义务', async () => {
+  const basis = { ...valuation.request.basis, methodBasis: { missingValue: { kind: 'APPROVED_PROVISIONAL_VALUE' } } }
+  api.prepare.mockResolvedValue({ ...valuation, request: { ...valuation.request, basis } })
+  api.write.mockResolvedValue(outcome)
+  const w = await load()
+  expect(w.text()).toContain('批准暂估')
+  await w.get('[data-action="write"]').trigger('click')
+  await flushPromises()
+  expect(w.text()).toContain('到期前办理更正')
+  expect(w.text()).toContain('300.00')
+  w.unmount()
+})

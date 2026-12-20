@@ -41,9 +41,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
         }
 
-        private async Task<Scenario> RealReceipts(params IInterceptor[] interceptors)
+        private Task<Scenario> RealReceipts(params IInterceptor[] interceptors) => InventoryReceipts(false, interceptors);
+
+        private async Task<Scenario> InventoryReceipts(bool sameLot, params IInterceptor[] interceptors)
         {
-            var p = await CreatePurchaseFixture(null, null, null, true, interceptors);
+            var p = await CreatePurchaseFixture(null, null, null, true, sameLot, interceptors);
             var h = p.H;
             foreach (var action in new[] { "inventory-read", "inventory-register", "inventory-value" })
                 await EngineeringAction(h, "fin-cost", action);
@@ -68,7 +70,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         // 仅在隔离 PG 原件库写专业来源，物权和价值判断由正式入口执行。
         private static async Task Supply(Scenario s, int index, int revision, string? unit = Unit, int transferDays = 0,
             bool revoked = false, int recordedDays = -1, bool conflict = false, bool stale = false,
-            DateTimeOffset? recordedAt = null, DateTimeOffset? expiresAt = null)
+            DateTimeOffset? recordedAt = null, DateTimeOffset? expiresAt = null, MissingCostV1? missing = null,
+            string method = "FIFO")
         {
             var part = s.Purchase.Receipt.Parts[index];
             var stock = s.Posted.StockResult!;
@@ -88,8 +91,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var transfer = new TitleTransferV1(at.AddDays(transferDays), "SIM-GR-LEGAL", "SIM-GR-LEGAL", "BUYER", revoked);
             var input = new InventoryEvidenceV1(binding, revision, stale ? revision + 1 : revision, recordedAt ?? now.AddDays(recordedDays),
                 at.AddDays(-2), expiresAt ?? now.AddDays(1), "QUALIFIED", [transfer, .. conflict ? new[] { transfer with { LegalOwner = "SELLER" } } : []],
-                new("SIM-RECEIPT", epoch, "CNY", 2, "HALF_EVEN", "APPROVED", "FIFO", "EXPLICIT_LINE"),
-                unit == null ? null : new($"SIM-PRICE/{part.Id:D}", epoch, "APPROVED", unit, part.Unit.Id, "CNY"));
+                new("SIM-RECEIPT", epoch, "CNY", 2, "HALF_EVEN", "APPROVED", method, "EXPLICIT_LINE"),
+                unit == null ? null : new($"SIM-PRICE/{part.Id:D}", epoch, "APPROVED", unit, part.Unit.Id, "CNY"), missing);
             var bytes = InventoryWireV1.Bytes(input);
             await s.H.Db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO cp6_fin_inv_v1.inputs(tenant_id,environment_id,ledger_id,receipt_id,part_id,revision,original)
