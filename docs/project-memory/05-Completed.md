@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-07 库存预留请求、Backing与Allocation](../development/evidence/WP10-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T08:10:34Z`。
+- [WP08-05 材料义务账与MAT-MRP-RESIDUAL只读提供者](../development/evidence/WP08-05/DELIVERY.md)（DONE），核对时间 `2026-12-20T09:04:33.9804910Z`。
 
 ### 已关闭目标
 

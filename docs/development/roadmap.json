@@ -79320,8 +79320,8 @@
         ],
         "gaps": [
           {
-            "owner_task_id": "WP08-05",
-            "gap": "WP08-03 已交付具名真实建单、工程快照、原创建回执回绑及模拟 CP22 来源份额的同事务验证，真实计划份额由 WP06-11 接续，见 docs/development/evidence/WP08-03/DELIVERY.md 和 AC.md。剩余：WP08-05 采用冻结材料绑定并联验真实材料义务；WO-AC-079／17.1 由 WP08-05 组织 Main MES 工单导出 Owner 与 FILE 验证对象、Site 或字段读权撤销后的下载首字节鉴权；WO-AC-008 使用 WP05-33 原预约与 WP05-30 已交付 Claim 原件，由 WP08-18 联验已预约且必要 Claim 未明确时 WAITING、既得引用及原键恢复。逐项见 WP08-03/AC.md 的 MES-WO-01 gaps[0]。"
+            "owner_task_id": "WP14-08",
+            "gap": "WP08-03 已交付具名建单、工程快照、原创建回执回绑及模拟 CP22 份额的同事务验证，原交接见 docs/development/evidence/WP08-03/DELIVERY.md 第 144 行和 AC.md 第 202–210 行。WP08-05 在真实 WO 建单事务中冻结材料绑定并记录逐份额转移，由 MAT 同事务收件并联验真实库存，见 docs/development/evidence/WP08-05/DELIVERY.md 第 19–23、45–47、65–84 行。非空工程、许可、意图和计划来源由夹具提供，两次工程送审 422，未证明真实非空全链。真实计划份额与原键仍归 WP06-11，制造全链留 WP14-05。原交 WP08-05 协调的 WO-AC-079／17.1 下载首业务字节鉴权仍为 NOT_RUN，现由 WP14-08 跨域撤权专项联同 Main MES 工单导出 Owner（WO）与 FILE 核对象、Site 或字段读权撤销。正式导出能力具备前保留缺口，浏览器 CSV 不计通过。另由 WP08-18 联验 WO-AC-008，结合 WP05-33 原预约和 WP05-30 已交付的 Claim 原件，核已预约且必要 Claim 未明确时的 WAITING、既得引用和原键恢复。"
           },
           {
             "owner_task_id": "WP05-30",
@@ -184891,6 +184891,11 @@
       "at": "2026-12-20T08:16:43+00:00",
       "evidence": "docs/development/evidence/WP10-07/DELIVERY.md",
       "change": "在 #1487 同一 PR 登记 WP10-07 请求、背书与分配 DONE。独立复核首轮 22/25，三项失败经 R1 修正，增量复验三项及两项目录门禁 5/5。开发计 8578 秒。候选登记 196/403，WMS-RSV-01 仍开放，WP10-08 接续使用、关闭、取消、释放和到期。完整目标 11/125、修订运行 15/247 不变。产品与台账受保护合入并回读确认后生效。"
+    },
+    {
+      "at": "2026-12-20T09:11:54.402656+00:00",
+      "evidence": "docs/development/evidence/WP08-05/DELIVERY.md",
+      "change": "在 #1486 同一 PR 登记 WP08-05 材料义务账与 MAT-MRP-RESIDUAL 只读提供者 DONE。保留工程送审两次 422，初审三项经 R1 修正，独立增量复核 6/6、回执 32/32。开发计 7138 秒。候选登记 197/403，MES-MAT-01、MES-WO-01 保持开放。WO-AC-079／17.1 由 WP14-08 联同 WO、FILE 验证，WO-AC-008 留 WP08-18。完整目标 11/125、修订运行 15/247 不变。产品与台账受保护合入并回读确认后生效。"
     }
   ],
   "implementation_assessment": {
@@ -229075,20 +229080,202 @@
         "file:Main:CP6.Tests/Mes/BackflushTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP08.md",
       "card_anchor": "wp08-05",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp08-05",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-19T21:36:43.118018Z",
+        "baseline_sha": "8090a11bad1e1c5ebf3d395cbeb788b7c712fad1",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/CARD.md",
+          "sha256": "8dd96b195afd355f1d89a154c45fecb9831d3675243395e27649de0244203e62"
+        },
+        "continuation": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/CONTINUE-C1.md",
+          "sha256": "3ee7333b49fa19d9164065562d9e5614858559ba816fe81d4e610c9a1c3a0ebf"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/LEDGER.md",
+          "sha256": "f287ed50c70d5db5b2dc9357f529ec557d66d072ec7881a4596f8750443a0115",
+          "scope": "本机主总控委托原席在 #1486 产品复核通过后单独提交台账和派生文档。分支保留，受保护合入与回读由总控办理。"
+        },
+        "entry_evidence": "docs/development/evidence/WP08-05/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP08-05/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "十项直接前置及 WP02-13b 均 DONE，源码与采用提交均在原基线历史中。建单固定 MaterialObligation、MaterialBinding 和逐份额代表，按真实领退耗、线边与 Claim 覆盖并集生成 RemainingBasis、NET/GROSS 和保护，持久切点与原键结果。缺页、交叠不明或相交未决不得正式使用，不按计划减已领或当前 BOM 推算。原结果重核当前披露，未知不换键。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP08-05/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-R1.md",
+          "sha256": "f25037a7eabf1c6fa433c85ab944ec0d0e44ec30003d0a675476c410a1e9a49b",
+          "source_sha": "74ab1e4e00b8470c1dc2cfabdd16e324b14dd622",
+          "source_tree": "cf4b6b1fa0b74d2ad9bbbd798c022be441b9a77e",
+          "command": "十项目 Release 构建，run-cp6-tests.py --no-build --jobs 1 定向运行 red、final，wire.py 复核实返。",
+          "environment": "DEV-2，Windows，隔离 PostgreSQL 18。真实 WO 组装、建单、MAT、WMS、授权和事务。工程、许可、意图、计划份额、专业限制、质量、外部通知与来源披露由夹具提供。",
+          "observed_at": "2026-12-20T08:20:43.982498Z",
+          "scope": "R1 先复现跨页、总量和单份额超额三例失败，修正后 12/12、零跳过。相同未决动作只列一次，冲突不任选，重复仍 UNKNOWN。超额份额整体隔离，不借留存 30，不签发确定量，原 Claim 与保护保留。补验部分冻结 10 后毛 60、可抵 20→10、净 40→50，原占用和保护 20 不变，旧向量新读 503，原键仍取 40。按受测九项代码与提交逐一比对，未以构建前 HEAD 代替受测输入。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP08-05/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-R1.md",
+          "sha256": "f25037a7eabf1c6fa433c85ab944ec0d0e44ec30003d0a675476c410a1e9a49b",
+          "source_sha": "74ab1e4e00b8470c1dc2cfabdd16e324b14dd622",
+          "source_tree": "cf4b6b1fa0b74d2ad9bbbd798c022be441b9a77e",
+          "command": "Vitest MaterialResponsibilities.spec.ts、vue-tsc --build、Edge 离线组件回放。",
+          "environment": "DEV-2，真实组件与同轮 PostgreSQL 输出，模拟浏览器身份和 HTTP 传输。",
+          "observed_at": "2026-12-20T08:20:43.982498Z",
+          "scope": "切点三例先失败，修正后组件 6/6，类型检查通过。逐量显示来源、八项切点、未证范围与原因，刷新区分切点变化，迟到响应作废。回放净 40、50、部分已知、重复及超额未知五态和 375 像素布局，未跑线上端到端。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP08-05/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP08-05/WP08-05-VERIFY-R1/RECEIPT.md",
+          "sha256": "7b621b3033520037c5161c59e3e93e678bed7bbad6baad190c9f224ff49d46dc",
+          "source_sha": "1767f0aa10aa6e65a828f4ebf92d09713877ca5d",
+          "source_tree": "14bff4152c86b46adb6f89e15ce9d9c80da81c19",
+          "command": "独立导出合并树，十项目 Release 构建，run-cp6-tests.py --no-build --jobs 1 定向复验，Test-Json -Schema 和原 semantic_errors 核对合同与数量。",
+          "environment": "INTEGRATION-2，Windows，隔离 PostgreSQL 18。工程、计划及专业限制等仍为隔离输入，实际 WO、MAT、WMS 和 PostgreSQL。",
+          "observed_at": "2026-12-20T09:04:33.9804910Z",
+          "scope": "WP08-05-VERIFY-R1 独立增量 PASS。构建 315 警告、0 错误。两项目录及四项材料 6/6，无失败或跳过。八场景各 NET/GROSS，16 请求、16 首次及 16 原键响应均符合 1.0.0，回执语义 32/32。初审三项已消除，部分受限已补。复用前端、权限、迁移及其余未变输入，不加总重叠结果。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP08-05/DELIVERY.md",
+        "source_sha": "1767f0aa10aa6e65a828f4ebf92d09713877ca5d",
+        "remote_main_sha": "1767f0aa10aa6e65a828f4ebf92d09713877ca5d",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1486",
+        "scope": "两项 SHA 均指 #1486 已推送的产品祖先，尚未确认主线采用。产品和台账须随本 PR 受保护合入 main，由总控回读确认同时包含两提交后，本卡 DONE 才生效。仅覆盖真实材料义务账、工单读取及 Planning 只读提供者。MES-MAT-01 与 MES-WO-01 均保持开放，未核销整体验收或生产采用。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
         "WP05：固定材料发生、用量/损耗/替代与技术绑定",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP08-05/DELIVERY.md",
+        "started_at": "2026-12-19T21:37:36.7371826Z",
+        "official_started_at": "2026-12-19T21:36:43.118018Z",
+        "technical_verified_at": "2026-12-20T08:41:30.6362933Z",
+        "verified_at": "2026-12-20T09:04:33.9804910Z",
+        "effective_seconds": 7138,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP05-10",
+          "WP05-12",
+          "WP05-39",
+          "WP08-03",
+          "WP10-05"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-INTEGRATE.md",
+          "sha256": "0a1f860463964ae8b31d63257b49e5250f2c4cfca2248f73d97ad237e4d1251b",
+          "scope": "据接合回执第 76–77 行，原预检、C1 和同步累计 5324 秒，R1 增 1368 秒至 6692 秒，主线接合增 446 秒，开发有效上界 7138 秒。原额度余 21662 秒，未达 4 小时检查点。复用不重复计费，排队及独立复核不另计开发，原墙钟截止 2026-12-20T09:37:36Z。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1012,
+          "r1_effective_seconds": 1299,
+          "total_effective_seconds": 2311,
+          "scope": "首轮独立复核回执第 107 行已扣可确证等待 361 秒。增量复核回执第 88–89 行含会话间隔，排锁与核查重叠，不重复扣减。两轮上界单列。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-20T09:06:15.201958Z",
+          "as_of": "2026-12-20T09:11:54.402656+00:00",
+          "elapsed_seconds": 340,
+          "scope": "从本轮首次启动至写入快照的墙钟秒数向上取整，未并入开发卡池。生成、核对及普通文档提交用时见 RECEIPT-LEDGER.md。"
+        },
+        "validation_history": [
+          {
+            "stage": "工程预检",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT.md",
+              "sha256": "48293c2008b97e5429b52a7a3dcba9ebdbfbc841bdf90fcf97c561defb7f249a"
+            },
+            "tested_commit": "8090a11bad1e1c5ebf3d395cbeb788b7c712fad1",
+            "observed_at": "2026-12-19T22:31:59.5136436Z",
+            "result": "FAIL",
+            "scope": "原基线非空材料 source-probe 和 compact-probe 各失败一次。单成员 280612、266208 字节均超过整份上限 262144，真实工程送审均返回 422 ITERATION_REVIEW_OA_SNAPSHOT_TOO_LARGE。空材料 CP22 对照 1/1，仅作对照。原 WO 缺材料行、义务与逐份额转移原件，首轮阻塞。未放宽审批，未重跑该全链。"
+          },
+          {
+            "stage": "C1",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-C1.md",
+              "sha256": "95073ff0890042f94a0432829cf755a86d1a18a278e7b06c4b0ac4ef389e1e78"
+            },
+            "tested_commit": "50f430949d3431219473a71dec9592a52153472b",
+            "observed_at": "2026-12-19T23:45:39.3655549Z",
+            "result": "PASS",
+            "tested_tree": "3972b148705b2158053256ae2ea6bf6e457c2a90",
+            "scope": "在受信工程输入边界模拟非空来源，实际 WO 建单、回绑、MAT 承接及 WMS 库存运行。补齐读端口，修正编译命名冲突和隔离夹具 SCOPE_MAPPING_REQUIRED，probe1 3/4 后 probe2 10/10、probe3 4/4。最终隔离 PostgreSQL 18.6 等定向验证 35/35、零跳过，含普通 17、目录 2、业务 16。NET 40、GROSS 60、已抵与保护 20，80 转 50 留 30。页面 45/45、vue-tsc 和隔离回放通过。实跑树后只补报告。"
+          },
+          {
+            "stage": "SYNC",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-SYNC.md",
+              "sha256": "7c047bd51e24f06abd1131692be2fb4ab5fe527295fd1b6a5fd6cda02e5566dc"
+            },
+            "tested_commit": "f3d5d99835fa47c00f16be48f50d7c36c484892c",
+            "observed_at": "2026-12-19T23:49:00.6398119Z",
+            "result": "REUSED",
+            "scope": "接合 75902bec68e7b64a26810636254cf6323cadf2e4，本卡 31 文件补丁与 C1 一致，未重跑。"
+          },
+          {
+            "stage": "WP08-05-VERIFY",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP08-05/WP08-05-VERIFY/RECEIPT.md",
+              "sha256": "9ac0e69933a544349d30761b5fee73886363b05f0b92f38f67aafb0f7ae1e1df"
+            },
+            "tested_commit": "f3d5d99835fa47c00f16be48f50d7c36c484892c",
+            "observed_at": "2026-12-20T00:13:43Z",
+            "result": "FAIL",
+            "scope": "独立定向 PostgreSQL 8/8，复用 C1 未变项。初审另发现跨页未决动作重复、超毛量仍列已抵、页面缺观察切点和未证范围，故复核失败。原限制仅接边，没有覆盖已抵 20 中冻结 10 的情形。三项问题和数量缺测见初审回执第 16–18、48 行。"
+          },
+          {
+            "stage": "INTEGRATE",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP08-05/RECEIPT-INTEGRATE.md",
+              "sha256": "0a1f860463964ae8b31d63257b49e5250f2c4cfca2248f73d97ad237e4d1251b"
+            },
+            "tested_commit": "1767f0aa10aa6e65a828f4ebf92d09713877ca5d",
+            "observed_at": "2026-12-20T08:41:30.6362933Z",
+            "result": "REUSED",
+            "scope": "R1 接合主线 dab7deed3d1acd60e87146efb8ea3ac4f0f03bbe，仅共享目录两侧新增登记需合并，按两父逆向还原并核触发器 2498、函数 771、迁移 359。其余补丁一致，复用原验证。合并树另经独立 R1 增量复核。"
+          }
+        ],
+        "rework_rounds": 1,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP08-05/AC.md",
+          "inventory_count": 160,
+          "initial_tested": 3,
+          "initial_partially_tested": 36,
+          "initial_not_run": 121,
+          "scope": "AC.md 第 36–195 行映射基础 86、增补 20 和补充场景 54。MAT-AC-001、002、055 有直接用例，36 项仅部分覆盖，另 120 项标为 NOT_RUN，MAT-AC-060 仅盘点旧写者，单写切换未跑。部分项的完整动作仍未验。第 20–28 行 DR-MRP-MAT、PLAN-IF-001 只证提供者，OPS-IF-009、012、044 的完整修订联验未完成。R1 补诊断、观察切点和部分冻结量，未改原验收与修订运行状态。"
+        },
+        "remaining_scope": "DELIVERY.md 第 72–84 行的七条直接后继保持不变。WP06-07 负责需求展开、跨输入去重和 170→180，WP06-08 负责完整捕获和正式 Seal。WP08-06 接领退耗、反冲及单写切换，WP08-07 接工序 Basis、报工和计量。WP14-05 接制造跨域全链，WP14-08 接撤权、未知提交、迟到与恢复，含联同 WO 和 FILE 核 WO-AC-079／17.1 下载首业务字节，缺正式导出时仍未验。WP14-09 接兼容、迁移和应用回退演练。另留 WP06-11 真实计划份额、WP08-13 追加料、WP08-14 未决后继、WP08-18 的 WO-AC-008、WP11-42 成本应用与冲回。真实非空工程送审两次返回 422。后续非空 CreateFromIntent 和 CP22 全链、替代建单、多工序正向分摊、生产来源和部署未验，未跑全量。"
+      }
     },
     {
       "id": "WP08-06",
@@ -324628,7 +324815,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1515446.532,
+      "effective_seconds": 1522584.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -324785,7 +324972,8 @@
         "WP10-09",
         "WP11-13",
         "WP05-62",
-        "WP10-07"
+        "WP10-07",
+        "WP08-05"
       ],
       "closed_targets": [
         "OA-DEF-01",
