@@ -49,7 +49,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task WP1152_real_OA_category_activation_commit_loss_scope_and_exact_original()
+    public Task WP1152_real_OA_category_activation_commit_loss_scope_and_exact_original() =>
+        ExerciseAssetApproval(replaceCategory: false);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1152_category_change_invalidates_old_approval_and_same_card_reenters_review() =>
+        ExerciseAssetApproval(replaceCategory: true);
+
+    private async Task ExerciseAssetApproval(bool replaceCategory)
     {
         var fault = new CommitFault();
         var probe = new CommandHook();
@@ -216,6 +223,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(0, await Count());
         Assert.Equal("0.00000000", activation.Basis!.Residual);
         Assert.Equal(start, activation.Basis.StartPeriod);
+        if (replaceCategory)
+        {
+            await ReissueAfterCategoryChange();
+            return;
+        }
         // 政策不匹配只登记阻断。恢复原政策后才允许同一决定产生后版回执。
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_asset_approval_v1.policies(environment_id,tenant_id,ledger_id,subject_kind,id,version,owner,payload,digest)
@@ -362,6 +374,92 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(3, await db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM cp6_fin_asset_v1.tree_versions WHERE tenant_id={tenant}
             """).SingleAsync());
+        async Task ReissueAfterCategoryChange()
+        {
+            Assert.Equal("3", activation.Basis!.CategoryRevision);
+            var frozen = ApplyCommand(activation);
+            var maintenance = new AssetMetadataV1("隔离模拟新位置", null, null);
+            var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+                maker.Execute(makerContext, "card", "metadata", new(Guid.NewGuid(), scope, saved.Id, activation.Rv,
+                    "送审中禁止维护", Metadata: maintenance), _ => Task.FromResult(h.User), default));
+            Assert.Equal("METADATA_INVALID", denied.Message);
+            var amended = await maker.Execute(makerContext, "category", "revise",
+                new(Guid.NewGuid(), scope, released.Id, released.Rv, "类别换版", category.Intent.Draft! with { Name = "新类别版本" }),
+                _ => Task.FromResult(h.User), default);
+            var latest = await Apply("category", "publish", await Review("category", amended));
+            Assert.Equal("6", latest.Revision);
+            Assert.Equal("PUBLISHED", latest.State);
+            var stale = await apply.Execute(applyContext, "card", "activate", frozen, _ => Task.FromResult(executor), default);
+            Assert.Equal("STALE", stale.State);
+            Assert.Equal("3", stale.Revision);
+            Assert.Equal(activation.SubmissionId, stale.SubmissionId);
+            Assert.Equal(activation.DecisionId, stale.DecisionId);
+            Assert.Null(stale.ActivationId);
+            Assert.Empty(stale.MasterUseReceipts);
+            await Receipt(stale);
+            var historyBefore = await CurrentCards();
+            var oldDecision = await new AssetApprovalStoreV1(db, ScopeEnvironment)
+                .CommittedDecision(stale.SubmissionId!.Value, default);
+            var previous = stale;
+            var evidence = new List<object>();
+            foreach (var state in new[] { "STALE", "REJECTED", "WITHDRAWN" })
+            {
+                Assert.Equal(state, previous.State);
+                var metadata = new AssetCommandV1(Guid.NewGuid(), scope, saved.Id, previous.Rv, "隔离模拟位置变更",
+                    Metadata: maintenance with { Location = "隔离模拟新位置-" + state });
+                var updated = await maker.Execute(makerContext, "card", "metadata", metadata, _ => Task.FromResult(h.User), default);
+                var recovered = await maker.Recover(makerContext, "card", "metadata", metadata.CommandId, _ => Task.FromResult(h.User), default);
+                Assert.Equal(JsonSerializer.Serialize(updated), JsonSerializer.Serialize(recovered));
+                Assert.Equal(state, updated.State);
+                Assert.Equal(previous.ReceiptId, updated.ReceiptId);
+                var current = await CurrentCards();
+                var row = Assert.Single(current.GetProperty("items").EnumerateArray()).Deserialize<AssetItemV1>(JsonSerializerOptions.Web)!;
+                Assert.Equal((saved.Id, updated.Rv, state), (row.Id, row.Rv, row.State));
+                Assert.Equal(card with { Location = metadata.Metadata!.Location }, row.Draft.Card);
+                var revised = await maker.Execute(makerContext, "card", "revise",
+                    new(Guid.NewGuid(), scope, row.Id, row.Rv, "按现行类别修订", row.Draft), _ => Task.FromResult(h.User), default);
+                Assert.Equal("DRAFT", revised.State);
+                Assert.Null(revised.SubmissionId);
+                evidence.Add(new { updated, recovered, current, revised });
+                var review = await Review("card", revised, state switch
+                {
+                    "STALE" => "reject", "REJECTED" => "withdraw", _ => "approve"
+                });
+                Assert.Equal("6", review.Basis!.CategoryRevision);
+                Assert.NotEqual(previous.SubmissionId, review.SubmissionId);
+                Assert.NotEqual(previous.DecisionId, review.DecisionId);
+                Assert.Equal(0, await Count());
+                if (state != "WITHDRAWN")
+                {
+                    previous = await Apply("card", "activate", review);
+                    continue;
+                }
+
+                // 原审批重复投递及旧申请竞争，不得覆盖新申请或产生第二份余额。
+                Assert.Equal(200, (await Receiver().ReceiveAsync(oldDecision!.Payload)).Status);
+                var staleReplay = await apply.Recover(applyContext, "card", "activate", frozen.CommandId, _ => Task.FromResult(executor), default);
+                Assert.Equal(JsonSerializer.Serialize(stale), JsonSerializer.Serialize(staleReplay));
+                var race = await Task.WhenAll(Race("card", activation), Race("card", review));
+                Assert.Equal(new[] { "HEAD_STALE", "IN_USE" }, race);
+                Assert.Equal(1, await Count());
+                Assert.Equal(review.DecisionId, await db.Database.SqlQuery<Guid>($"""
+                    SELECT a.decision_id AS "Value" FROM cp6_fin_asset_v1.activations a JOIN cp6_fin_asset_v1.balance_facts b
+                    ON (a.tenant_id,a.ledger_id,a.root_id,a.id)=(b.tenant_id,b.ledger_id,b.root_id,b.activation_id)
+                    WHERE a.tenant_id={tenant} AND a.root_id={saved.Id}
+                    """).SingleAsync());
+            }
+            var outputPath = Environment.GetEnvironmentVariable("CP6_ASSET_REPLAY_OUTPUT");
+            if (!string.IsNullOrWhiteSpace(outputPath))
+            {
+                await using var file = new FileStream(Path.Combine(outputPath, "asset-reissue.json"), FileMode.CreateNew);
+                await JsonSerializer.SerializeAsync(file, new { historyBefore, stale, latest, evidence, final = await CurrentCards() },
+                    JsonSerializerOptions.Web);
+            }
+
+            async Task<JsonElement> CurrentCards() => JsonSerializer.SerializeToElement(
+                await maker.List(makerContext, "card", null, null, 1, _ => Task.FromResult(h.User), default), JsonSerializerOptions.Web);
+        }
+
         async Task<AssetResultV1> Revise(AssetResultV1 previous, AssetInputV1 body, Guid parent)
         {
             var cmd = new AssetCommandV1(Guid.NewGuid(), scope, previous.Id, previous.Rv, "隔离模拟改版",
@@ -406,7 +504,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         AssetApprovalFactReceiverV1 Receiver() => new(db, ScopeFence(h), Authority(receiveService),
             new(db, ScopeFence(h)), AssetApprovalProtection);
 
-        async Task<AssetResultV1> Review(string kind, AssetResultV1 row)
+        async Task<AssetResultV1> Review(string kind, AssetResultV1 row, string action = "approve")
         {
             var view = JsonSerializer.SerializeToElement(await submit.Preview(reviewContext, kind, row.Id,
                 _ => Task.FromResult(professional), default));
@@ -435,15 +533,38 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 VALUES ({ScopeEnvironment},{tenant},{receiptService},{original.SubmissionId},{AssetOwner},{Guid.NewGuid()},true,true,true,false);
                 """);
             Assert.Equal("RUNNING", (await Starter(h).RunAsync(tenant)).State);
-            var actor = DecisionActor(h, reviewer);
-            var proof = new AssetPermissions(db, reviewer);
-            var decisions = new ApprovalTaskDecisionOwnerV2(db, fence, TaskAuthority(actor), tool,
-                new(tool, asset: new(db, fence, submit, proof, proof)));
-            var task = await db.Wf_FlowTasks.AsNoTracking().SingleAsync(x => x.AssigneeId == reviewer && x.Status == 0);
-            var detail = await decisions.ContextAsync(task.Id);
-            var result = await decisions.DecideAsync(task.Id, new(Guid.NewGuid(), "approve", "隔离模拟独立审批",
-                detail.TaskRowVersion, detail.InstanceRowVersion), null, "\"" + detail.TaskRowVersion + "\"");
-            Assert.NotNull(result.Result.DecisionId);
+            if (action == "withdraw")
+            {
+                var id = original.SubmissionId;
+                var requested = await submit.Execute(reviewContext, kind, "withdraw",
+                    new(Guid.NewGuid(), scope, row.Id, pending.Rv, "隔离模拟撤回", SubmissionId: id),
+                    _ => Task.FromResult(professional), default);
+                Assert.Equal("WITHDRAW_PENDING", requested.State);
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO cp6_approval_withdraw_v2.registrations(environment_id,tenant_id,principal_id,owner,fact_owner,revision,enabled,can_query,can_relay,evidence_mode)
+                    VALUES ({ScopeEnvironment},{tenant},{submitter},{AssetOwner},{AssetWithdrawalOwner},{Guid.NewGuid()},true,true,true,'DEMO');
+                    INSERT INTO cp6_approval_withdraw_v2.subject_grants(environment_id,tenant_id,principal_id,owner,submission_id,revision,enabled,can_query,can_relay)
+                    VALUES ({ScopeEnvironment},{tenant},{submitter},{AssetOwner},{id},{Guid.NewGuid()},true,true,true);
+                    """);
+                var workflow = new ApprovalWithdrawalOwnerV2(db, fence, Authority(submitter),
+                    new(tool, asset: new(db, fence, submit, permissions, permissions)));
+                var prior = await workflow.ContextAsync(id);
+                var withdrawal = await new AssetApprovalStoreV1(db, ScopeEnvironment).Withdrawal(id, default);
+                var withdrawn = await workflow.WithdrawAsync(id, $"\"{prior.SubmissionRowVersion}\"", withdrawal!.Canonical);
+                Assert.Equal("WITHDRAWN", withdrawn.Ack.State);
+            }
+            else
+            {
+                var actor = DecisionActor(h, reviewer);
+                var proof = new AssetPermissions(db, reviewer);
+                var decisions = new ApprovalTaskDecisionOwnerV2(db, fence, TaskAuthority(actor), tool,
+                    new(tool, asset: new(db, fence, submit, proof, proof)));
+                var task = await db.Wf_FlowTasks.AsNoTracking().SingleAsync(x => x.AssigneeId == reviewer && x.Status == 0);
+                var detail = await decisions.ContextAsync(task.Id);
+                var result = await decisions.DecideAsync(task.Id, new(Guid.NewGuid(), action, "隔离模拟独立审批",
+                    detail.TaskRowVersion, detail.InstanceRowVersion), null, "\"" + detail.TaskRowVersion + "\"");
+                Assert.NotNull(result.Result.DecisionId);
+            }
             var raw = await db.Database.SqlQuery<byte[]>($"""
                 SELECT payload AS "Value" FROM cp6_approval_decision_v2.outbox WHERE tenant_id={tenant}
                     AND consumer_owner={AssetOwner} AND submission_id={original.SubmissionId}
@@ -520,7 +641,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var fact = await new AssetApprovalStoreV1(db, ScopeEnvironment).CommittedDecision(result.SubmissionId!.Value, default);
             var receipt = Assert.IsType<ApprovalApplicationFoundV2>(await Receiver().ApplicationAsync(fact!.Stream)).Receipt;
             Assert.Equal(result.ReceiptId, receipt.ReceiptId);
-            Assert.Equal("APPLIED", receipt.Application);
+            Assert.Equal(result.State == "STALE" ? "STALE" : "APPLIED", receipt.Application);
             var ingress = new ApprovalReceiptIngestionV2(db, ScopeFence(h), Authority(receiptService));
             Assert.Equal(200, (await ingress.ReceiveAsync(ApprovalCanonicalV2.Bytes(receipt))).Status);
         }

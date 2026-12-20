@@ -140,7 +140,7 @@ it('请求未完成刷新只允许原键查询，迟到旧回包无效，换身�
   expect(readIntent('category')).toBeUndefined()
   expect(host.textContent).not.toContain('已查到原命令结果')
 })
-it.each([403, 409, 503])('未证实的 %i 不清除原意图', async status => {
+it.each([403, 404, 409, 503])('未证实的 %i 不清除原意图', async status => {
   await enter()
   api.post.mockRejectedValue({ response: { status, data: { message: 'TEMPORARY' } } })
   button('save').click()
@@ -241,4 +241,169 @@ it('切离原账套后丢弃迟到的成功回执，不替其他账套清除原�
   expect(readIntent('category')).toEqual(entry)
   expect(host.textContent).not.toContain('已查到原命令结果')
   expect(button('new').disabled).toBe(true)
+})
+
+it.each(['assetAccount', 'accumulatedAccount', 'expenseAccount'])('科目 %s 格式错误不存待确认，改正后规范化提交', async key => {
+  await enter()
+  for (const value of ['非法科目', '', '00000000-0000-0000-0000-000000000000']) {
+    await fill(key, value)
+    button('save').click()
+    await nextTick()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(readIntent('category')).toBeUndefined()
+    expect(host.textContent).toContain('科目 ID')
+  }
+  await fill(key, id.toUpperCase().replaceAll('-', ''))
+  api.post.mockImplementation(async () => echo(readIntent('category')!))
+  button('save').click()
+  expect(api.post.mock.calls[0]![1].draft.category[key]).toBe(id)
+  await vi.waitFor(() => expect(readIntent('category')).toBeUndefined())
+})
+
+function cardButton(label: string) {
+  const el = [...host.querySelectorAll('button')].find(b => b.textContent === label)
+  expect(el, label).toBeTruthy()
+  return el!
+}
+async function openCard(state: string) {
+  const { basis } = activationFixture()
+  const row = { id, state, rv: 'card-head', revision: '3', draft: { code: basis.code, name: basis.name, card: basis.card }, basis }
+  api.get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/options')) return { choices: [{ contextToken: id, scope }] }
+    if (url.endsWith('/history')) return { items: [row], scope, hasMore: false }
+    return { data: [] }
+  })
+  mount(false)
+  button('open').click()
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-controlled="book"] option')).toHaveLength(2))
+  const book = host.querySelector<HTMLSelectElement>('[data-controlled="book"]')!
+  book.value = id
+  book.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(cardButton('查看').disabled).toBe(false))
+  cardButton('查看').click()
+  await nextTick()
+}
+
+it.each(['REJECTED', 'WITHDRAWN', 'STALE'])('资料维护保留 %s，首次响应和失联重挂后的原键均可确认', async state => {
+  const response = (entry: Intent) => ({ ...echo(entry), state, revision: '4', originalRouteKey: 'card/metadata' })
+  for (const disconnected of [false, true]) {
+    await openCard(state)
+    cardButton('仅维护位置、保管人和备注').click()
+    await nextTick()
+    expect(host.querySelector('[data-field="originalValue"]')).toBeNull()
+    await fill('location', '隔离模拟新位置')
+    await fill('reason', '移动设备')
+    if (disconnected) api.post.mockRejectedValueOnce(new Error('失联'))
+    else api.post.mockImplementationOnce(async () => response(readIntent('card')!))
+    button('save').click()
+    const pending = readIntent('card')!
+    expect(pending.command.metadata).toEqual({ location: '隔离模拟新位置', custodian: null, remarks: null })
+    expect(pending.command.draft).toBeUndefined()
+    expect(accepts(pending, { ...response(pending), state: 'SUBMITTED' })).toBe(false)
+    expect(accepts(pending, { ...response(pending), state: 'IN_USE' })).toBe(false)
+    if (disconnected) {
+      await vi.waitFor(() => expect(button('recover').disabled).toBe(false))
+      expect(readIntent('card')).toEqual(pending)
+      app!.unmount()
+      mount(false)
+      button('open').click()
+      await vi.waitFor(() => expect(button('recover').disabled).toBe(false))
+      expect(button('new').disabled).toBe(true)
+      api.get.mockResolvedValueOnce(response(pending))
+      button('recover').click()
+      expect(api.get.mock.calls.at(-1)![0]).toContain(pending.command.commandId)
+    }
+    await vi.waitFor(() => expect(readIntent('card')).toBeUndefined())
+    expect(host.textContent).toContain('已查到原命令结果')
+    expect(button('new').disabled).toBe(false)
+    app!.unmount()
+    app = undefined
+  }
+  expect(api.post).toHaveBeenCalledTimes(2)
+})
+
+it('失效卡可在原卡修订，费用科目覆盖值先校验，固定身份和前驱不变', async () => {
+  await openCard('STALE')
+  cardButton('修订失效卡片并重新送审').click()
+  await nextTick()
+  expect(host.querySelector<HTMLInputElement>('[data-field="categoryId"]')!.disabled).toBe(true)
+  await fill('expenseMode', 'OVERRIDE')
+  await fill('expenseAccountId', '非法科目')
+  await fill('reason', '依据新类别修订')
+  button('save').click()
+  expect(api.post).not.toHaveBeenCalled()
+  expect(readIntent('card')).toBeUndefined()
+  await fill('expenseAccountId', id.toUpperCase())
+  api.post.mockImplementation(async () => ({ ...echo(readIntent('card')!), originalRouteKey: 'card/revise' }))
+  button('save').click()
+  expect(api.post.mock.calls[0]![1]).toMatchObject({ id, expectedHead: 'card-head', draft: { card: { expenseAccountId: id } } })
+  await vi.waitFor(() => expect(readIntent('card')).toBeUndefined())
+  expect(host.textContent).toContain('激活预览')
+})
+
+it('旧版待确认资料命令仍可核实，已送审卡无资料维护和修订入口', async () => {
+  const entry: Intent = { kind: 'card', action: 'metadata', stamp: 'sim', context: id, outcome: 'UNKNOWN',
+    command: { scope, id, commandId: id, expectedHead: 'head', reason: '原键恢复', metadata: { location: '一楼' } } }
+  const result = { ...echo(entry), originalRouteKey: 'card/metadata' }
+  for (const state of ['DRAFT', 'IN_USE', 'FULLY_DEPRECIATED', 'STALE', 'REJECTED', 'WITHDRAWN'])
+    expect(accepts(entry, { ...result, state })).toBe(true)
+  for (const state of ['SUBMITTED', 'PROPOSED', 'BLOCKED', 'RETIRED', 'PUBLISHED'])
+    expect(accepts(entry, { ...result, state })).toBe(false)
+  await openCard('SUBMITTED')
+  expect(host.textContent).not.toContain('仅维护位置、保管人和备注')
+  expect(host.textContent).not.toContain('新财务修订')
+})
+
+it('工作量法缺量或单位时可原地修正，提交保留八位小数', async () => {
+  await openCard('DRAFT')
+  cardButton('新财务修订').click()
+  await nextTick()
+  await fill('reason', '核对数量')
+  await fill('methodMode', 'OVERRIDE')
+  await fill('method', '4')
+  for (const [total, unit] of [['0', '小时'], ['1', ' '], ['0.000000001', '小时']] as const) {
+    await fill('totalWorkload', total)
+    await fill('workloadUnit', unit)
+    button('save').click()
+    await nextTick()
+    expect(api.post).not.toHaveBeenCalled()
+    expect(readIntent('card')).toBeUndefined()
+    expect(host.textContent).toContain('正数')
+  }
+  await fill('totalWorkload', '0.00000001')
+  api.post.mockImplementation(async () => ({ ...echo(readIntent('card')!), originalRouteKey: 'card/revise' }))
+  button('save').click()
+  expect(api.post.mock.calls[0]![1].draft.card).toMatchObject({ method: 4, totalWorkload: '0.00000001', workloadUnit: '小时' })
+  await vi.waitFor(() => expect(readIntent('card')).toBeUndefined())
+})
+
+it('工作量法登记与修订逐侧核对正总量和单位，拒绝单缺、同缺与无效值', () => {
+  const { basis } = activationFixture()
+  const card = { ...basis.card, methodMode: 'OVERRIDE', method: 4, totalWorkload: '0.00000001', workloadUnit: '小时' }
+  for (const action of ['create', 'revise'] as const) {
+    const make = (value: Record<string, unknown>): Intent => ({
+      kind: 'card', action, stamp: 'sim', context: id, outcome: 'UNKNOWN',
+      command: { scope, id, commandId: id, expectedHead: 'head', reason: '模拟工作量', draft: { name: '设备', code: 'A', card: value } },
+    })
+    const check = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      accepts(make(a), { ...echo(make(b)), originalRouteKey: 'card/' + action })
+    expect(check(card, card)).toBe(true)
+    expect(check(basis.card, basis.card)).toBe(true)
+    const incomplete: Record<string, unknown> = { ...card }
+    delete incomplete.totalWorkload
+    delete incomplete.workloadUnit
+    expect(check(incomplete, incomplete)).toBe(false)
+    for (const key of ['totalWorkload', 'workloadUnit']) {
+      const missing: Record<string, unknown> = { ...card }
+      delete missing[key]
+      expect(check(missing, missing)).toBe(false)
+      expect(check(missing, card)).toBe(false)
+      expect(check(card, missing)).toBe(false)
+      const invalid = key === 'totalWorkload' ? ['0', '0.00000000', '-1', '1e4', '1.', '1.123456789', '1'.repeat(21)] : ['米'.repeat(21)]
+      for (const value of [...invalid, '', ' ', null, undefined, NaN, Infinity, 1]) {
+        const broken = { ...card, [key]: value }
+        expect(check(broken, broken)).toBe(false)
+      }
+    }
+  }
 })

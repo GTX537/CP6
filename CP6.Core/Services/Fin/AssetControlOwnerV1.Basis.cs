@@ -94,12 +94,16 @@ public sealed partial class AssetControlOwnerV1
         return (Format(residual), Format(accumulated), Format(original - accumulated));
     }
 
-    private async Task<AssetBasisV1> Basis(Frame f, Row row, Node[] nodes, CancellationToken ct)
+    private async Task<AssetBasisV1> Basis(Frame f, Row row, Node[] nodes, CancellationToken ct) =>
+        await CurrentBasis(f, row, nodes, ct) ?? throw Error("CATEGORY_STALE", 412);
+
+    // 类别发布版只追加。草稿须重新修订，已批准的旧申请则由应用入口落失效回执。
+    private async Task<AssetBasisV1?> CurrentBasis(Frame f, Row row, Node[] nodes, CancellationToken ct)
     {
         var value = row.Value;
         var card = value.Draft.Card;
         var node = card == null ? null : Published(nodes, card.CategoryId);
-        if (node != null && value.CategoryRevision != Number(node.Revision)) throw Error("CATEGORY_STALE", 412);
+        if (node != null && value.CategoryRevision != Number(node.Revision)) return null;
         var category = node == null ? value.Draft.Category! : Category(node);
         if (node == null) ValidateParent(nodes, row.Id, category.ParentId);
         var date = card?.EffectiveDate ?? category.EffectiveDate;

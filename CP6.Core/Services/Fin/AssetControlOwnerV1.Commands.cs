@@ -173,8 +173,8 @@ public sealed partial class AssetControlOwnerV1
                     if (original.StarterId == f.User || snapshot.Makers.Contains(f.User)) throw Error("SEPARATION_REQUIRED", 403);
                     await RequireIndependent(f, envelope, cancel);
                     if (await f.Approval.BindingMode(f.Subject, cancel) != frozen.Mode) throw Error("APPROVAL_BINDING_CHANGED", 412);
-                    var basis = await Basis(f, prior, nodes, cancel);
-                    if (Hash(snapshot.Basis) != Hash(basis))
+                    var basis = await CurrentBasis(f, prior, nodes, cancel);
+                    if (basis == null || Hash(snapshot.Basis) != Hash(basis))
                     {
                         stale = true;
                         state = "STALE";

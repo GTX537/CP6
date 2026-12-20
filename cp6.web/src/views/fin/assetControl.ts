@@ -26,6 +26,7 @@ export interface Intent {
   context: string
   command: Command
   basis?: Data
+  metadataState?: string
   outcome: 'UNKNOWN' | 'ROLLED_BACK'
 }
 export interface Item {
@@ -72,11 +73,22 @@ export function exactRef(a: unknown, b: unknown, owner: string) {
   return valid(a, fields) && valid(b, fields) && own(a, 'owner') === owner && own(b, 'owner') === owner &&
     idEqual(own(a, 'id'), own(b, 'id')) && matches(a, b)
 }
+export function canMaintain(state: unknown) {
+  return typeof state === 'string' && ['DRAFT', 'REJECTED', 'WITHDRAWN', 'STALE', 'IN_USE', 'FULLY_DEPRECIATED'].includes(state)
+}
+export function validWorkload(total: unknown, unit: unknown) {
+  return typeof total === 'string' && /^[0-9]{1,20}(?:\.[0-9]{1,8})?$/.test(total) && /[1-9]/.test(total) &&
+    typeof unit === 'string' && unit.trim().length > 0 && unit.length <= 20
+}
 function validCard(v: unknown) {
   if (!object(v) || !valid(v, ['categoryId', 'registration', 'currency', 'originalValue', 'acquisitionDate', 'effectiveDate',
     'calendarId', 'startPolicyId', 'methodMode', 'lifeMode', 'salvageMode', 'expenseMode'])) return false
   for (const [mode, field] of [['methodMode','method'], ['lifeMode','lifeMonths'], ['expenseMode','expenseAccountId']] as const) {
     if (v[mode] !== 'INHERIT' && (v[mode] !== 'OVERRIDE' || !present(own(v, field)))) return false
+  }
+  if (v.methodMode === 'OVERRIDE') {
+    if (typeof v.method !== 'number' || ![1, 2, 3, 4].includes(v.method)) return false
+    if (v.method === 4 && !validWorkload(own(v, 'totalWorkload'), own(v, 'workloadUnit'))) return false
   }
   if (v.salvageMode !== 'INHERIT' && !(v.salvageMode === 'RATE' && present(own(v, 'salvageRate'))) &&
       !(v.salvageMode === 'AMOUNT' && present(own(v, 'salvageAmount')))) return false
@@ -133,8 +145,11 @@ export function accepts(intent: Intent, result: unknown): result is Receipt {
     case 'create': case 'revise':
       return (result.state === 'DRAFT' || intent.action === 'revise' && intent.kind === 'card' && result.state === 'PROPOSED') && valid(cmd.draft, ['code', 'name']) &&
         (intent.kind === 'category' ? validCategory(own(cmd.draft, 'category')) :
-          validCard(own(cmd.draft, 'card')))
-    case 'metadata': return object(cmd.metadata) && ['DRAFT', 'IN_USE', 'FULLY_DEPRECIATED'].includes(String(result.state))
+          validCard(own(cmd.draft, 'card')) && validCard(own(own(result.intent, 'draft'), 'card')))
+    case 'metadata':
+      // 旧页签未保存维护前状态，仍须匹配完整原命令、前驱及可维护状态。
+      return intent.kind === 'card' && object(cmd.metadata) && canMaintain(result.state) &&
+        (!Object.hasOwn(intent, 'metadataState') || intent.metadataState === result.state)
     case 'retire': return result.state === 'RETIRED'
     case 'withdraw': return result.state === 'WITHDRAW_PENDING' && idEqual(cmd.submissionId, result.submissionId)
     case 'review': return !!uuid(result.submissionId) && result.state === 'SUBMITTED' && present(cmd.preview)

@@ -1,4 +1,4 @@
-import type { Item, Kind } from './assetControl'
+import { uuid, validWorkload, type Item, type Kind } from './assetControl'
 
 type Choice = [string, string]
 type Field = { key: string; label: string; date?: boolean; options?: Choice[] }
@@ -63,6 +63,20 @@ export function editDraft(draft: Item['draft']): Form {
   const v = draft.card ?? draft.category ?? {}
   return Object.fromEntries(Object.entries({ code: draft.code, name: draft.name, ...v, ...Object(v.opening), ...Object(v.recognition) })
     .filter(([, value]) => typeof value === 'string' || typeof value === 'number').map(([k, v]) => [k, String(v)]))
+}
+export function prepareDraft(kind: Kind, form: Form) {
+  const normalized = { ...form }
+  const accounts = kind === 'category' ? ['assetAccount', 'accumulatedAccount', 'expenseAccount'] :
+    form.expenseMode === 'OVERRIDE' ? ['expenseAccountId'] : []
+  for (const key of accounts) {
+    const id = uuid(form[key]?.trim())
+    if (!id) return { error: '请填写有效的科目 ID，不能留空或使用全零标识' }
+    normalized[key] = id
+  }
+  if (kind === 'card' && form.methodMode === 'OVERRIDE' && form.method === '4' &&
+      !validWorkload(form.totalWorkload?.trim(), form.workloadUnit?.trim()))
+    return { error: '总工作量须为正数，整数最多 20 位、小数最多 8 位，请填写不超过 20 个字符的工作量单位' }
+  return { draft: buildDraft(kind, normalized) }
 }
 export function buildDraft(kind: Kind, form: Form) {
   const values: Record<string, unknown> = {}, opening: Record<string, unknown> = {}

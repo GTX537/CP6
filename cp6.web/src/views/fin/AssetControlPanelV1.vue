@@ -50,6 +50,7 @@
         </div>
         <template v-if="selected">
           <h4>{{ selected.draft.name }} · {{ selected.id }} · {{ t('版本') }} {{ selected.revision }}</h4>
+          <p v-if="!category && !historyId && selected.state === 'STALE'">{{ t('旧申请已失效。请在原卡片保存修订，再由另一名专业人员预览并重新送审。') }}</p>
           <p v-if="selected.basis && !category">{{ t('原值') }} {{ selected.basis.original }} · {{ t('残值') }} {{ selected.basis.residual }}
             · {{ t('累计') }} {{ selected.basis.accumulated }} · {{ t('净值') }} {{ selected.basis.net }}</p>
           <details><summary>{{ t('查看原件、引用与决定') }}</summary><pre>{{ selected }}</pre></details>
@@ -72,8 +73,11 @@
           <div class="toolbar">
             <button v-if="editing" data-controlled="save" v-permission="resource + (editing === 'create' ? ':add' : ':edit')" :disabled="busy || !reason.trim()" @click="issue(editing)">{{ t('保存修订') }}</button>
             <template v-else-if="selected">
-              <button v-if="!['SUBMITTED','RETIRED'].includes(selected.state)" v-permission="resource + ':edit'" :disabled="busy" @click="edit('revise')">{{ t(['IN_USE','FULLY_DEPRECIATED'].includes(selected.state) ? '提交后续财务提案' : '新财务修订') }}</button>
-              <button v-if="!category && selected.state !== 'SUBMITTED'" v-permission="resource + ':edit'" :disabled="busy" @click="edit('metadata')">{{ t('仅维护位置、保管人和备注') }}</button>
+              <button v-if="!['SUBMITTED','RETIRED'].includes(selected.state)" v-permission="resource + ':edit'" :disabled="busy" @click="edit('revise')">
+                {{ t(!category && selected.state === 'STALE' ? '修订失效卡片并重新送审' :
+                  ['IN_USE','FULLY_DEPRECIATED'].includes(selected.state) ? '提交后续财务提案' : '新财务修订') }}
+              </button>
+              <button v-if="!category && canMaintain(selected.state)" v-permission="resource + ':edit'" :disabled="busy" @click="edit('metadata')">{{ t('仅维护位置、保管人和备注') }}</button>
               <button v-if="selected.state === 'DRAFT'" :disabled="busy" @click="inspect">{{ t(category ? '发布预览' : '激活预览') }}</button>
               <button v-if="preview" :disabled="busy || !reason.trim()" v-permission="resource + ':submit'" @click="issue('review')">{{ t('专业复核并送 OA 独立审批') }}</button>
               <button v-if="selected.state === 'SUBMITTED' && !selected.decision" :disabled="busy || !reason.trim()" v-permission="resource + ':review-withdraw'" @click="issue('withdraw')">{{ t('撤回送审') }}</button>
@@ -102,9 +106,9 @@ import { useI18n } from 'vue-i18n'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { assetDraftApiV1 } from '@/api/fin/asset'
 import type { AssetDraftBookV1 } from '@/types/fin/asset'
-import { accepts, assetControl, discard, readIntent, remember, sameScope, uuid,
+import { accepts, assetControl, canMaintain, discard, readIntent, remember, sameScope, uuid,
   type Action, type Intent, type Item, type Kind, type Receipt } from './assetControl'
-import { assetFields, buildDraft, editDraft, labels, errors } from './assetControlForm'
+import { assetFields, prepareDraft, editDraft, labels, errors } from './assetControlForm'
 
 const props = defineProps<{ category: boolean }>()
 const kind: Kind = props.category ? 'category' : 'card'
@@ -228,13 +232,16 @@ async function inspect() {
 function issue(action: Action) {
   if (!book.value || busy.value || locked.value || !head.value || !uuid(target.value) || !reason.value.trim()) return
   const row = selected.value
-  const draft = action === 'create' || action === 'revise' ? buildDraft(kind, form.value) : undefined
+  const prepared = action === 'create' || action === 'revise' ? prepareDraft(kind, form.value) : undefined
+  if (prepared?.error) { message.value = prepared.error; return }
+  if (action === 'metadata' && !canMaintain(row?.state)) return
   const metadata = action === 'metadata' ? { location: form.value.location ?? null, custodian: form.value.custodian ?? null, remarks: form.value.remarks ?? null } : undefined
   const deciding = action === 'publish' || action === 'activate'
   const command = { id: target.value, commandId: crypto.randomUUID(), scope: book.value.scope, expectedHead: head.value,
-    reason: reason.value, draft, metadata, preview: action === 'review' ? preview.value?.preview : undefined,
+    reason: reason.value, draft: prepared?.draft, metadata, preview: action === 'review' ? preview.value?.preview : undefined,
     submissionId: deciding || action === 'withdraw' ? row?.submissionId : undefined, decisionId: deciding ? row?.decisionId : undefined }
   const entry: Intent = { kind, action, command, stamp: identityStamp(), context: context.value, outcome: 'UNKNOWN',
+    metadataState: action === 'metadata' ? row?.state : undefined,
     basis: deciding ? row?.basis : preview.value?.basis }
   void send(JSON.parse(JSON.stringify(entry)) as Intent)
 }
@@ -248,7 +255,11 @@ function confirm(entry: Intent, value: unknown) {
   pending.value = undefined
   receipt.value = value
   clearList()
-  message.value = '已查到原命令结果，请刷新清单核实当前状态'
+  if (entry.action === 'activate' && value.state === 'STALE')
+    message.value = '旧申请已失效，卡片未激活。请刷新清单，查看原卡片并修订后重新送审'
+  else if (entry.kind === 'card' && entry.action === 'revise' && value.state === 'DRAFT')
+    message.value = '已保存修订。请刷新清单，由另一名专业人员查看卡片，执行激活预览并重新送审'
+  else message.value = '已查到原命令结果，请刷新清单核实当前状态'
 }
 async function send(entry: Intent) {
   if (busy.value || locked.value || entry.stamp !== identityStamp() || !sameScope(entry.command.scope, book.value?.scope)) return
