@@ -104,7 +104,8 @@ public sealed record MaterialContextV1(MatBinding Binding, MatEvidence BindingRe
     MatEvidence[] AsKnownCut, MatQuantity Planned, FulfilmentRefV1 Demand, FulfilmentRefV1 Technical,
     MaterialTransitionV1 Transition, MaterialApplicationV1 Application, string Knowledge, MatQuantity? Net,
     MatQuantity? Consumed, MatQuantity? LineSide, MatQuantity? Reserved, MatQuantity? Returned,
-    MatEvidence[] Protections, MaterialPendingV1[] Pending)
+    MatEvidence[] Protections, MaterialPendingV1[] Pending, MatEvidence ObservationRef,
+    MatScope[] MissingScopes, string[] MissingItems)
 {
     public MaterialReadRequestV1 Request(string kind, string key) =>
         new("MAT-MRP-RESIDUAL-READ/1", key, "1.0.0", BindingRef, MaterialRevision, Binding.ExecutionScope, AsKnownCut, kind);

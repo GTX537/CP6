@@ -31,6 +31,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal MaterialClaimV1[] Grants = [];
         internal MaterialPhysicalV1[] Movements = [];
         internal MaterialPendingV1[] Pending = [];
+        internal MaterialPendingV1[] SecondPagePending = [];
         internal bool Authorized = true;
         internal bool RejectFinal;
         internal bool HideOriginal;
@@ -121,7 +122,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         {
             MatEvidence EvidenceFor(string name) => MaterialProof("MES_MAT", name);
             var first = new MaterialFactPageV1(1, 0, EvidenceFor("1"), Grants, Movements, Pending);
-            var second = new MaterialFactPageV1(2, 1, EvidenceFor("2"), Duplicate ? Grants : [], [], []);
+            var second = new MaterialFactPageV1(2, 1, EvidenceFor("2"), Duplicate ? Grants : [], [], SecondPagePending);
             return Task.FromResult(new MaterialSourceWindowV1(db.CurrentTenantId, ScopeEnvironment, "DEMO", Replaced ?? grant.Binding,
                 Transition, Plan.SourceLineage, EvidenceFor("use"), Side is { } line ? [Pool,line] : [Pool],
                 2, Gap ? [second] : [second, first],

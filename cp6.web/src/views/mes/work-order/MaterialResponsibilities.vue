@@ -9,19 +9,41 @@
         <span>{{ labels[row.knowledge] }}</span>
       </header>
       <p>工序 {{ row.binding.operationId }} · 用途 {{ purposes[row.binding.purpose] }}</p>
+      <p class="cut">本次观察切点 <code>{{ row.observationRef.ref.id }}</code> · 材料版本 {{ row.materialRevision }}</p>
       <dl>
-        <div v-for="[name, amount] in amounts(row)" :key="name">
+        <div v-for="[name, amount, source] in amounts(row)" :key="name">
           <dt>{{ name }}</dt>
           <dd>{{ amount?.value ?? '未知' }}</dd>
+          <dd class="source">{{ source }}</dd>
         </div>
       </dl>
       <p>单位 {{ row.binding.unitRef.id }}（版本 {{ row.binding.unitRef.version }}）</p>
       <p>预留可能包含线边数量，两者不能相加。已抵扣的份额仍受保护。</p>
-      <p v-if="row.knowledge !== 'KNOWN'">当前依据不完整，不能用于正式计划。请核对未决动作与来源。</p>
+      <section v-if="row.knowledge !== 'KNOWN'" class="missing">
+        <strong>当前依据不完整，不能用于正式计划。</strong>
+        <p>以下未知范围以本次观察切点为准。</p>
+        <div v-for="scope in row.missingScopes" :key="scope.scopeId">
+          {{ scope.scopeId }} · 版本 {{ scope.scopeVersion }}
+          <ul>
+            <li v-for="range in scope.ranges" :key="JSON.stringify(range)">
+              {{ range.portionId }} [{{ range.from }}, {{ range.to }})
+            </li>
+          </ul>
+        </div>
+        <strong>缺失项与待核实事项</strong>
+        <ul><li v-for="item in row.missingItems" :key="item">{{ item }}</li></ul>
+      </section>
       <details>
-        <summary>来源与保护（{{ row.protections.length }} 项保护，{{ row.pending.length }} 项未决）</summary>
+        <summary>切点来源与保护（{{ row.protections.length }} 项保护，{{ row.pending.length }} 项可核实未决）</summary>
         <p>义务 {{ row.binding.materialObligationId }} · 材料行 {{ row.binding.materialLineId }}</p>
         <p>承接回执 {{ row.application.receiptId }} · 转移版本 {{ row.application.transition.ref.version }}</p>
+        <p>工单快照 {{ row.binding.snapshotId }} · 摘要 {{ row.binding.snapshotDigest }}</p>
+        <ol>
+          <li v-for="(proof, index) in row.asKnownCut" :key="materialCutSources[index]">
+            <strong>{{ materialCutSources[index] }}</strong> · {{ proof.ref.owner }} · {{ proof.ref.id }} · 版本 {{ proof.ref.version }}
+            <div>摘要 <code>{{ proof.digest }}</code></div>
+          </li>
+        </ol>
         <ul>
           <li v-for="proof in row.protections" :key="proof.digest">{{ proof.ref.owner }} · {{ proof.ref.id }} · 版本 {{ proof.ref.version }}</li>
           <li v-for="pending in row.pending" :key="pending.actionId">未决 {{ pending.nativeKind }} · {{ pending.actionId }}</li>
@@ -35,7 +57,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { WorkOrderIntakeReceipt } from '@/api/mes/workOrderIntake'
-import { matchesMaterial, readMaterials, type MaterialRow } from '@/api/mes/materialResponsibilities'
+import { matchesMaterial, materialCutSources, readMaterials, type MaterialRow } from '@/api/mes/materialResponsibilities'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
 import { engineeringAuthorityEvent } from '@/auth/engineeringSourcePermissions'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
@@ -58,9 +80,11 @@ const { t } = useI18n({ useScope: 'local', fallbackLocale: 'zh-CN', messages: {
   } },
 } })
 function amounts(row: MaterialRow) {
-  return [['工单计划', row.planned], ['当前预留', row.reserved], ['线边未耗', row.lineSide], ['确认净耗', row.consumed],
-    ['已退回', row.returned], ['转入', row.transition.transferred], ['原处保留', row.transition.retained],
-    ['转移未决', row.transition.pending], ['谱系净剩余', row.net]] as const
+  return [['工单计划', row.planned, '工单快照'], ['当前预留', row.reserved, '库存占用'],
+    ['线边未耗', row.lineSide, '材料与库存事实'], ['确认净耗', row.consumed, '材料与库存事实'],
+    ['已退回', row.returned, '材料与库存事实'], ['转入', row.transition.transferred, '责任转移'],
+    ['原处保留', row.transition.retained, '责任转移'], ['转移未决', row.transition.pending, '责任转移'],
+    ['谱系净剩余', row.net, '计划谱系与材料抵扣']] as const
 }
 let sequence = 0
 function reset() {
@@ -70,6 +94,7 @@ function reset() {
   busy.value = false
 }
 async function load() {
+  const previous = new Map(rows.value.map(row => [row.binding.materialObligationId.toLowerCase(), row.observationRef.ref.id]))
   reset()
   const { workOrderId, snapshotId, snapshotDigest } = props.intake
   if (!allowed.value || !authenticationCanRead() || !sameWorkOrderId(workOrderId, workOrderId)
@@ -87,6 +112,11 @@ async function load() {
       || new Set(result.map(row => row.binding.materialObligationId.toLowerCase())).size !== result.length) {
       message.value = t('material.mismatch')
       return
+    }
+    if (previous.size) {
+      const unchanged = previous.size === result.length
+        && result.every(row => previous.get(row.binding.materialObligationId.toLowerCase()) === row.observationRef.ref.id)
+      message.value = unchanged ? '已重新读取，观察切点未变。' : '已重新读取，观察切点已更新。'
     }
     rows.value = result
   } catch (err) {
@@ -117,4 +147,8 @@ dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); 
 dt, p { color: var(--el-text-color-secondary); font-size: .875rem; }
 dd { margin: .25rem 0 0; font-variant-numeric: tabular-nums; font-weight: 600; }
 summary { cursor: pointer; }
+.cut, .source, details { font-size: .875rem; }
+.source { font-weight: 400; color: var(--el-text-color-secondary); }
+.missing { margin-block: .75rem; padding: .75rem; border-inline-start: 3px solid var(--el-color-warning, #b7791f); }
+li + li { margin-top: .5rem; }
 </style>

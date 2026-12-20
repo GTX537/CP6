@@ -13,11 +13,9 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
         var net = request.BasisKind == "NET_RESIDUAL";
         var known = Context.Knowledge == "KNOWN";
         var total = Shares.Sum(s => Number(s.GrossQuantity.Value));
-        var remainder = total - Members.Sum(s => Number(s.Quantity.Value));
-        if (known && (Context.Net == null || Number(Context.Net.Value) != remainder)) throw Unavailable();
         var coverage = new MatCoverageV1(known ? "COMPLETE" : Context.Knowledge, request.RequestedScope,
             known ? request.RequestedScope : Context.Binding.ExecutionScope with { Ranges = [] },
-            Context.AsKnownCut, known ? Complete : null, known ? [] : [request.RequestedScope]);
+            Context.AsKnownCut, known ? Complete : null, Context.MissingScopes);
         var capture = new MatRef("MAT", captureId.ToString("D"), "1");
         var result = new ResidualHandoffV1("MAT-MRP-RESIDUAL/1", Mapping, new(capture, ""), Digest(request),
             new(Native.Reference.Ref, Digest(Native)), Context.MaterialRevision, Context.Binding, Lineage, NeedNode,
@@ -26,7 +24,35 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
             Members.Select(m => m.MemberId).ToArray(), Context.Protections, Context.Binding.TransitionRef, Context.Pending,
             Context.AsKnownCut, coverage, Context.Knowledge, Native.CanCloseMaterialResponsibility, known,
             known ? ["DIAGNOSTIC", "FORMAL_PLANNING_INPUT"] : ["DIAGNOSTIC"]);
+        ValidateProjection(result, Native);
         return result with { CaptureRef = new(capture, Digest(result)) };
+    }
+
+    private static MatOpenActionV1 OpenAction(MaterialPendingV1 action) =>
+        new(action.ActionId, action.NativeKind, action.PotentialQuantity, action.Scope);
+
+    // 保存与原键读取使用同一守恒检查。旧原件不改写，不能作为合法诊断返回时沿用不可用分支。
+    internal static void ValidateProjection(ResidualHandoffV1 result, RemainingBasisV1 native)
+    {
+        var pending = result.UnresolvedActions;
+        var members = result.OffsetCoverageMembers;
+        var gross = result.ResponsibilitySlices.Sum(s => Number(s.GrossQuantity.Value));
+        var net = gross - members.Sum(m => Number(m.Quantity.Value));
+        var known = result.Knowledge == "KNOWN";
+        if (pending.DistinctBy(p => p.ActionId).Count() != pending.Length ||
+            !Equal(pending.Select(OpenAction).ToArray(), native.UnresolvedActions) ||
+            net < 0 || ExcessShares(result.ResponsibilitySlices, members).Count != 0 ||
+            result.Coverage.State != (known ? "COMPLETE" : result.Knowledge) ||
+            known != result.EligibleForFormalSeal || known != (result.InputQuantity != null) ||
+            known && Number(result.InputQuantity!.Value) != (result.BasisKind == "NET_RESIDUAL" ? net : gross))
+            throw Unavailable();
+    }
+
+    private static HashSet<string> ExcessShares(MaterialShareV1[] shares, IEnumerable<MatMemberV1> members)
+    {
+        var covered = members.ToLookup(m => m.ShareKey);
+        return shares.Where(s => covered[s.ShareKey].Sum(m => Number(m.Quantity.Value)) > Number(s.GrossQuantity.Value))
+            .Select(s => s.ShareKey).ToHashSet(StringComparer.Ordinal);
     }
 
     internal required MatEvidence Lineage { get; init; }
@@ -55,7 +81,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
         var manifest = stock.Manifest;
         var pages = window.Pages.OrderBy(p => p.Sequence).ToArray();
         var events = pages.SelectMany(p => p.Movements).ToArray();
-        var pending = pages.SelectMany(p => p.Pending).ToArray();
+        var actions = pages.SelectMany(p => p.Pending).GroupBy(p => p.ActionId);
         var claims = pages.SelectMany(p => p.Claims).ToArray();
         var protections = t.Protections.Concat(window.Protections).ToHashSet();
         var reservations = new HashSet<MatEvidence>();
@@ -64,27 +90,55 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
         var blocks = restrictions.SelectMany(r => r.Spans).Select(Range).ToArray();
         var current = facts.Where(f => f.Slice != null).Select(f => (f.PoolId, Span: Range(f.Slice!.Span), f.Slice.Controls)).ToArray();
         var shares = t.Representatives;
-        var completePages = StockSourcePageV1.IsComplete(manifest, stock.Pages) && manifest.RequestedUse == use &&
+        var missing = new HashSet<string>(StringComparer.Ordinal);
+        var unknown = false;
+        void Uncertain(string reason)
+        {
+            unknown = true;
+            missing.Add(reason);
+        }
+        var stockComplete = StockSourcePageV1.IsComplete(manifest, stock.Pages) && manifest.RequestedUse == use &&
             manifest.Evaluation == "CURRENT" && manifest.PoolIds.SequenceEqual(window.Pools.Order()) &&
-            facts.Count(f => f.Pool?.Availability.Status == "COMPLETE" && f.Pool.BookCoverage == "COMPLETE") == window.Pools.Length &&
-            window.LastSequence == pages.Length && pages.Length > 0 &&
+            facts.Count(f => f.Pool?.Availability.Status == "COMPLETE" && f.Pool.BookCoverage == "COMPLETE") == window.Pools.Length;
+        var materialComplete = window.LastSequence == pages.Length && pages.Length > 0 &&
             pages.Select((p, i) => p.Sequence == i + 1 && p.Previous == i && Proof(p.Source, "MES_MAT")).All(ok => ok) &&
             Proof(window.Completeness, "MES_MAT");
-        var unknown = !completePages || claims.DistinctBy(c => c.ClaimId).Count() != claims.Length ||
-            !claims.Select(c => c.ClaimId).Order().SequenceEqual(stock.Grants.Select(g => g.Claim).Order()) ||
-            events.DistinctBy(m => m.OperationId).Count() != events.Length ||
-            pending.DistinctBy(p => p.ActionId).Count() != pending.Length ||
-            !window.Protections.All(p => Proof(p)) || !t.Protections.All(window.Protections.Contains);
-        var partial = workBlocked || Number(t.Pending.Value) > 0;
-        foreach (var action in pending)
+        if (!stockComplete) Uncertain("库存切点的实物或用途限制依据不完整");
+        if (!materialComplete) Uncertain("材料事实页缺失或连续性证明不完整");
+        if (claims.DistinctBy(c => c.ClaimId).Count() != claims.Length ||
+            !claims.Select(c => c.ClaimId).Order().SequenceEqual(stock.Grants.Select(g => g.Claim).Order()))
+            Uncertain("预留目录与库存占用不能一一对应");
+        if (events.DistinctBy(m => m.OperationId).Count() != events.Length)
+            Uncertain("库存动作存在重复记录");
+        if (!window.Protections.All(p => Proof(p)) || !t.Protections.All(window.Protections.Contains))
+            Uncertain("来源保护证明不完整");
+        if (workBlocked) missing.Add("工单当前受限");
+        if (Number(t.Pending.Value) > 0) missing.Add("责任转移尚未确认");
+        var pending = new List<MaterialPendingV1>();
+        foreach (var group in actions)
         {
+            // 原窗口保留每一页。数组按内容核对，同标识异体不能任选一份代表原动作。
+            var action = group.First();
+            if (group.Skip(1).Any(other => !Equal(action, other)))
+            {
+                Uncertain($"未决动作 {group.Key:D} 的来源记录不一致");
+                continue;
+            }
             if (action.ActionId == Guid.Empty || !Text(action.NativeKind) || !ValidScope(action.Scope) ||
-                action.PotentialQuantity is { } q && (q.UnitRef != b.UnitRef || Number(q.Value) < 0)) unknown = true;
+                action.PotentialQuantity is { } q && (q.UnitRef != b.UnitRef || Number(q.Value) < 0) ||
+                action.DisjointFromRequestedScopeProof is { } proof && !Proof(proof, "MES_MAT"))
+            {
+                Uncertain($"未决动作 {group.Key:D} 的身份、数量或范围证明无法确认");
+                continue;
+            }
+            if (group.Count() > 1) Uncertain($"未决动作 {group.Key:D} 重复，来源唯一性待核对");
+            pending.Add(action);
             // 域外限制需要同一坐标系的准确区间与专门不相交证明。
             if (!Proof(action.DisjointFromRequestedScopeProof, "MES_MAT") || action.Scope.ScopeId != b.ExecutionScope.ScopeId ||
                 action.Scope.ScopeVersion != b.ExecutionScope.ScopeVersion ||
                 action.Scope.Ranges.Any(a => b.ExecutionScope.Ranges.Any(s => a.PortionId == s.PortionId &&
-                    Number(a.From) < Number(s.To) && Number(s.From) < Number(a.To)))) partial = true;
+                    Number(a.From) < Number(s.To) && Number(s.From) < Number(a.To))))
+                missing.Add($"未决动作 {action.ActionId:D} 尚不能排除对本范围的影响");
         }
         var members = new List<MatMemberV1>();
         var offsets = new List<MatOffsetV1>();
@@ -96,7 +150,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
             original.Dimensions.SiteId.ToString("D") == b.SiteRef.Id && original.Dimensions.ProductRef == plan.StockItem &&
             original.Dimensions.BaseUomRef == plan.StockUnit);
         if (!stock.ConfirmedOperations.Select(r => r.Operation).Order().SequenceEqual(events.Select(e => e.OperationId).Order()))
-            unknown = true;
+            Uncertain("材料动作目录与已确认的库存操作不一致");
         var verified = new List<MaterialPhysicalV1>();
         foreach (var evt in events.DistinctBy(e => e.OperationId))
         {
@@ -121,7 +175,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
                 legs.Any(m => m.OriginalOwner != evt.Owner || m.ResultDigest != evt.ResultDigest) ||
                 !SameRanges(legs.SelectMany(m => m.RootRanges), evt.Spans) ||
                 evt.Spans.Any(s => !CorrectRoot(s.RootId) || Number(s.From) >= Number(s.To)))
-            { unknown = true; continue; }
+            { Uncertain("库存操作的回执或实物区间无法核实"); continue; }
             verified.Add(evt);
         }
         var issues = verified.Where(e => e.Kind == "MOVE").ToArray();
@@ -133,7 +187,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
             {
                 if (movement.OriginalIssueId is not Guid issue || !issues.Any(m => m.OperationId == issue &&
                     m.ClaimId == movement.ClaimId && m.PoolId == movement.PoolId && m.Spans.Any(s => Range(s).Contains(range))) ||
-                    closed.Any(c => c.Issue == issue && c.Span.Intersects(range))) { unknown = true; continue; }
+                    closed.Any(c => c.Issue == issue && c.Span.Intersects(range))) { Uncertain("退料区间与原领料无法对应"); continue; }
                 closed.Add((issue, range));
                 returned += range.To - range.From;
             }
@@ -159,12 +213,12 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
                 grant.Environment != window.EnvironmentId || grant.Mode != window.Mode || grant.Unit != plan.StockUnit ||
                 grant.Use != new ReturnStockUseV1("RESERVE", use.PurposeRef, demand, technical) ||
                 !Proof(claim.Grant, "WMS_RSV") || grant.Grant != Flat(claim.Grant) || Number(balance.Unbacked) != 0)
-            { unknown = true; continue; }
+            { Uncertain("预留授权、责任份额或库存余额无法核实"); continue; }
             var active = reservations.Where(r => r.Ref.Id == claim.ClaimId.ToString("D")).ToArray();
             var open = current.Where(s => s.Controls.Any(c => c.SubjectId == claim.ClaimId && c.State != "HOLD")).ToArray();
             var held = Number(balance.ReservedUnallocated) + Number(balance.AllocatedUnpicked) + Number(balance.PickedNotIssued);
             reserved += held;
-            if (open.Sum(s => s.Span.To - s.Span.From) != held) unknown = true;
+            if (open.Sum(s => s.Span.To - s.Span.From) != held) Uncertain("预留余额与实物区间不一致");
             var spent = stock.Spends.Where(s => s.Claim == claim.ClaimId).ToArray();
             var confirmed = verified.Where(e => e.Kind == "CONSUME" && e.ClaimId == claim.ClaimId).ToArray();
             var corrections = verified.Where(e => e.Kind == "CORRECTION" && e.ClaimId == claim.ClaimId).ToArray();
@@ -175,11 +229,11 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
                 !SameRanges(netEvents.SelectMany(m => m.Spans), spent.Select(s => new ReturnStockSpanV1(s.Root, Format(s.Start), Format(s.End)))) ||
                 spent.Sum(s => s.Reverses.HasValue ? s.Start - s.End : s.End - s.Start) != Number(balance.ConsumedNet) ||
                 corrections.Any(c => !confirmed.Any(e => c.OriginalIssueId == e.OperationId && e.PoolId == c.PoolId &&
-                    c.Spans.All(r => e.Spans.Any(s => Range(s).Contains(Range(r))))))) unknown = true;
+                    c.Spans.All(r => e.Spans.Any(s => Range(s).Contains(Range(r))))))) Uncertain("消耗或冲回缺少一致的库存依据");
 
             void Add(Segment span, string category, MatEvidence original, MatEvidence qualification, MatEvidence[] holds)
             {
-                if (used.Any(s => s.Intersects(span)) || !CorrectRoot(span.Root)) { unknown = true; return; }
+                if (used.Any(s => s.Intersects(span)) || !CorrectRoot(span.Root)) { Uncertain("实物覆盖重复或来源不符"); return; }
                 used.Add(span);
                 var member = Digest(new { span.Root, From = Format(span.From), To = Format(span.To) });
                 var quantity = Qty(span.To - span.From);
@@ -198,7 +252,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
                     var end = new Segment(original.Root, original.To, original.To);
                     foreach (var restore in restores.Where(original.Contains).OrderBy(s => s.From).Append(end))
                     {
-                        if (restore.From < cursor) { unknown = true; continue; }
+                        if (restore.From < cursor) { Uncertain("消耗冲回区间重叠"); continue; }
                         if (cursor < restore.From)
                         {
                             consumed += restore.From - cursor;
@@ -212,7 +266,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
 
             foreach (var slice in open)
             {
-                if (active.Length != 1 || !CorrectRoot(slice.Span.Root)) { unknown = true; continue; }
+                if (active.Length != 1 || !CorrectRoot(slice.Span.Root)) { Uncertain("预留保护或实物来源无法核实"); continue; }
                 // 在原根上按所有端点切段。同份预留转到线边或已耗只选当前阶段，退回仍保留 Claim。
                 var relevant = issues.Where(m => m.ClaimId == claim.ClaimId && m.PoolId == slice.PoolId).ToArray();
                 var edges = relevant.SelectMany(m => m.Spans).Select(Range).Concat(closed.Select(c => c.Span))
@@ -224,7 +278,7 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
                     var span = new Segment(slice.Span.Root, edges[i - 1], edges[i]);
                     var onLine = relevant.Where(m => m.Spans.Any(s => Range(s).Contains(span)) &&
                         !closed.Any(c => c.Issue == m.OperationId && c.Span.Contains(span))).ToArray();
-                    if (onLine.Length > 1) { unknown = true; continue; }
+                    if (onLine.Length > 1) { Uncertain("同一线边实物对应多次领料"); continue; }
                     if (onLine.Length == 1) { lineSpans.Add(span.Span); line += span.To - span.From; }
                     if (slice.Controls.Any(c => c.State == "HOLD") || blocks.Any(span.Intersects)) continue;
                     if (onLine is [var issue])
@@ -235,25 +289,33 @@ internal sealed record MaterialResidualV1(MaterialContextV1 Context, RemainingBa
             }
         }
 
-        if (shares.Any(s => members.Where(m => m.ShareKey == s.ShareKey).Sum(m => Number(m.Quantity.Value)) > Number(s.GrossQuantity.Value)))
-            unknown = true;
+        // 同份额超额时整组都不能证明可抵，不截断、不借其他份额。原库存、占用保护和窗口保持原样。
+        var excess = ExcessShares(shares, members);
+        if (excess.Count != 0)
+        {
+            foreach (var key in excess) Uncertain($"份额 {key} 的覆盖量超过毛责任，抵扣依据待核对");
+            members.RemoveAll(m => excess.Contains(m.ShareKey));
+            offsets.RemoveAll(o => excess.Contains(o.ShareKey));
+        }
         var total = shares.Sum(s => Number(s.GrossQuantity.Value));
         var residual = total - members.Sum(m => Number(m.Quantity.Value));
-        if (residual < 0 || total + Number(t.Pending.Value) != Number(plan.Original.Value)) unknown = true;
-        var knowledge = unknown ? "UNKNOWN" : partial ? "PARTIAL" : "KNOWN";
+        if (residual < 0 || total + Number(t.Pending.Value) != Number(plan.Original.Value)) Uncertain("责任份额合计与原量不一致");
+        var knowledge = unknown ? "UNKNOWN" : missing.Count > 0 ? "PARTIAL" : "KNOWN";
         var known = knowledge == "KNOWN";
         var protection = protections.OrderBy(p => Digest(p), StringComparer.Ordinal).ToArray();
         var vector = new MatEvidence[] { BindingProof(b), b.TransitionRef, t.WoReceipt, work, plan.SourceLineage,
             window.Authority, new(new("MES_MAT", b.MaterialObligationId.ToString("D"), head.Application.MaterialRevision),
                 Digest(window with { Pages = pages })), new(new("WMS-STOCK-01", manifest.ContentDigest, "1"), manifest.ContentDigest) };
+        var observation = new MatEvidence(new("MAT", Digest(vector), head.Application.MaterialRevision), Digest(new { vector, b }));
         var context = new MaterialContextV1(b, BindingProof(b), head.Application.MaterialRevision, vector, plan.Planned,
             demand, technical, t, head.Application, knowledge, known ? new(Format(residual), b.UnitRef) : null, unknown ? null : Qty(consumed),
-            unknown ? null : Qty(line), unknown ? null : Qty(reserved), unknown ? null : Qty(returned), protection, pending);
-        var native = new RemainingBasisV1(new(new("MAT", Digest(vector), context.MaterialRevision), Digest(new { vector, b })),
+            unknown ? null : Qty(line), unknown ? null : Qty(reserved), unknown ? null : Qty(returned), protection,
+            pending.ToArray(), observation, known ? [] : [b.ExecutionScope], missing.ToArray());
+        var native = new RemainingBasisV1(observation,
             b, plan.Planned, Qty(consumed), lineSpans.ToArray(), reservations.OrderBy(p => p.Ref.Id).ToArray(),
-            pending.Select(p => new MatOpenActionV1(p.ActionId, p.NativeKind, p.PotentialQuantity, p.Scope)).ToArray(),
+            pending.Select(OpenAction).ToArray(),
             shares.Select(s => new MatOffsetManifestV1(s.SourceObligationRef, s.ShareKey, s.CurrentRepresentativeRef, s.GrossQuantity)).ToArray(),
-            protection, vector, known && ConvertStock(consumed, plan) == Number(plan.Planned.Value) && pending.Length == 0 && protection.Length == 0);
+            protection, vector, known && ConvertStock(consumed, plan) == Number(plan.Planned.Value) && pending.Count == 0 && protection.Length == 0);
         return new(context, native, shares, offsets.ToArray(), members.ToArray(), window.Completeness,
             window, manifest.CutId, manifest.AnchorPoolId) { Lineage = plan.SourceLineage, NeedNode = plan.NeedNode };
     }

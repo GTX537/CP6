@@ -210,6 +210,7 @@ public sealed class MaterialObligationOwnerV1 : IMaterialResidualReaderV1
                     !Equal(result.Binding, access.Head.Transition.Binding) ||
                     result.CaptureRef.Digest != Digest(result with { CaptureRef = result.CaptureRef with { Digest = "" } }))
                     throw Unavailable();
+                MaterialResidualV1.ValidateProjection(result, Decode<RemainingBasisV1>(saved.Native));
                 return result;
             }
             if (request == null) throw Hidden();
