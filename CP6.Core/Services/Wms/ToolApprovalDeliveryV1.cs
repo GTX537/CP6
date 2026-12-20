@@ -26,7 +26,8 @@ public sealed record ToolApprovalDeliveryRunV1(string State, Guid? OutboxId = nu
 public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenceV1 scope, IToolApprovalDeliveryTransportV1 transport,
     string businessOwner=ApprovalBusinessProfileV2.ToolOwner, string glSubjectKind=ApprovalBusinessProfileV2.GlJournalKind)
 {
-    private readonly ApprovalBusinessProfileV2 profile = businessOwner == ApprovalBusinessProfileV2.GlOwner
+    private readonly ApprovalBusinessProfileV2 profile = businessOwner == ApprovalBusinessProfileV2.AssetOwner
+        ? ApprovalBusinessProfileV2.ForAssetSubmission(glSubjectKind) : businessOwner == ApprovalBusinessProfileV2.GlOwner
         ? ApprovalBusinessProfileV2.ForGlSubmission(glSubjectKind) : ApprovalBusinessProfileV2.For(businessOwner);
     private string Owner=>profile.Owner;
     private IQueryable<T> Query<T>(FormattableString sql)=>db.Database.SqlQuery<T>(profile.SubmissionSql(sql));
@@ -94,8 +95,8 @@ public sealed class ToolApprovalDeliveryV1(CP6Context db, ScopeAuthorizationFenc
         var parsed=Parse(original.Payload);var e=parsed.Value;
         if(parsed.Full!=original.Digest || !parsed.Canonical.AsSpan().SequenceEqual(original.Payload) || e.OwnerOutboxId!=original.Id
             || e.SubmissionId!=original.Submission || e.Scope.TenantId!=tenant || e.Scope.EnvironmentId!=route.Environment.ToString()
-            || e.Subject.BusinessOwner!=Owner || Owner==ApprovalBusinessProfileV2.GlOwner && !profile.Accepts(e.Subject)
-            || Owner==ApprovalBusinessProfileV2.GlOwner && e.Subject.SubjectKind!=profile.SubjectKind)throw Error("DELIVERY_ORIGINAL_INVALID",503);
+            || e.Subject.BusinessOwner!=Owner || Owner is ApprovalBusinessProfileV2.GlOwner or ApprovalBusinessProfileV2.AssetOwner && !profile.Accepts(e.Subject)
+            || Owner is ApprovalBusinessProfileV2.GlOwner or ApprovalBusinessProfileV2.AssetOwner && e.Subject.SubjectKind!=profile.SubjectKind)throw Error("DELIVERY_ORIGINAL_INVALID",503);
         var token=Guid.NewGuid();var routeJson=System.Text.Encoding.UTF8.GetString(ApprovalCanonicalV2.Bytes(route));
         await Execute($"""
             INSERT INTO cp6_tool_approval_v1.delivery(environment_id,tenant_id,outbox_id,state,epoch,lease_token,lease_until,next_attempt,route_hash,route_json,registration_revision)

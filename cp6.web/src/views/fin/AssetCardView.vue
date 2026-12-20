@@ -5,6 +5,7 @@
       <span class="subtitle">{{ t('固定资产卡片台账（原值/累折/净值）') }}</span>
     </div>
 
+    <AssetControlPanelV1 :category="false" />
     <AssetDraftPanelV1 :category="false" />
 
     <el-card shadow="never">
@@ -99,6 +100,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, reactive } from 'vue'
+import AssetControlPanelV1 from './AssetControlPanelV1.vue'
 import AssetDraftPanelV1 from './AssetDraftPanelV1.vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'

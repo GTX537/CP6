@@ -369,7 +369,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task PGT017_asset_card_dimensions_accept_local_legacy_alias_and_preserve_unchanged_or_empty_values()
     {
         await using var h = await Seed();
-        var assets = await SeedAssets(h, "card-create");
+        var assets = await SeedAssets(h, "card-update");
         var local = await SeedAssetDimensions(h, legacyAlias: true);
         await GrantLegacyAuthorityAction(h, AssetCardMenu, "add");
         await GrantLegacyAuthorityAction(h, AssetCardMenu, "edit");
@@ -609,7 +609,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             CategoryId = failLate && operation == "deprec-run" ? Guid.NewGuid() : cat.Id,
             OriginalValue = 12000m, UsefulLifeMonths = 12, DepreciationStartPeriod = "2025-10",
             AccumulatedDepreciation = AssetOpening, DepreciatedPeriods = 8, IsOpeningImport = true,
-            Status = operation == "card-activate" ? AssetStatus.Draft : AssetStatus.InUse, Custodian = "Original",
+            // 财务维度写入只对草稿开放。在用卡的同一请求另测拒绝和原件不变。
+            Status = operation is "card-activate" or "card-update" ? AssetStatus.Draft : AssetStatus.InUse, Custodian = "Original",
         };
         if (operation == "deprec-workload")
         {
