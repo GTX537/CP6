@@ -15,7 +15,7 @@ internal sealed class FeatureStore(CP6Context db, Guid environment, UserPermissi
     internal FeatureGate Gate => new(db,environment);
     internal FeatureSources Sources => new(db,environment);
     internal Guid Environment => environment;
-    internal Guid Actor => actor.UserId;
+    internal Guid Actor { get; } = actor.UserId;
     internal void Require(string warehouse)
     {
         if (allowed.Length == 0 || !allowed.Contains(warehouse)) throw Hidden();
@@ -150,9 +150,26 @@ internal sealed class FeatureStore(CP6Context db, Guid environment, UserPermissi
             ORDER BY (operation_id={operation}) DESC,attempt DESC,(status='RUNNING') ASC LIMIT 1
             """).SingleOrDefaultAsync(ct);
 
-    internal Task Mark(Guid id, Guid op,int number,string status,byte[] input,CancellationToken ct) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
+    internal Task<int> Mark(Guid id, Guid op,int number,string status,byte[] input,CancellationToken ct)
+    {
+        if (status=="FAILED_NO_EFFECT")
+            return db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_wms_ctrl_v3.attempts(tenant_id,environment_id,change_id,operation_id,actor_id,attempt,status,input)
+                SELECT a.tenant_id,a.environment_id,a.change_id,a.operation_id,a.actor_id,a.attempt,'FAILED_NO_EFFECT',a.input
+                FROM cp6_wms_ctrl_v3.attempts a
+                WHERE a.tenant_id={db.CurrentTenantId} AND a.environment_id={environment} AND a.change_id={id}
+                    AND a.operation_id={op} AND a.actor_id={Actor} AND a.attempt={number} AND a.status='RUNNING' AND a.input={input}
+                    AND a.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                    AND pg_visible_in_snapshot(a.writer_xid,pg_current_snapshot())
+                    AND NOT EXISTS (SELECT FROM cp6_wms_ctrl_v3.attempts b
+                        WHERE b.tenant_id=a.tenant_id AND b.environment_id=a.environment_id AND b.operation_id=a.operation_id
+                        AND (b.attempt>a.attempt OR (b.attempt=a.attempt AND b.status<>'RUNNING')))
+                    AND NOT EXISTS (SELECT FROM cp6_main_owner_v1.operations o
+                        WHERE o.tenant_id=a.tenant_id AND o.owner={Journal} AND o.operation_id=a.operation_id)
+                """,ct);
+        return db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_wms_ctrl_v3.attempts(tenant_id,environment_id,change_id,operation_id,actor_id,attempt,status,input)
             VALUES ({db.CurrentTenantId},{environment},{id},{op},{Actor},{number},{status},{input})
             """,ct);
+    }
 }

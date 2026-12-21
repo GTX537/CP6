@@ -82,7 +82,7 @@ public static class WmsControl
 
     internal static async Task<T> Execute<T>(CP6Context db, IamAdministrationV1? iam, TenantManagementSessionV1? session,
         string resource, string action, bool write, Func<UserPermissionContext, CancellationToken, Task<T>> body,
-        CancellationToken request, CancellationToken ct)
+        CancellationToken request, CancellationToken ct, Func<Exception, Task>? afterAbort = null)
     {
         if (iam?.Owns(db) != true || session == null || !iam.IsPostgreSql) throw Fenced();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, request);
@@ -94,7 +94,7 @@ public static class WmsControl
                 var result = await body(actor, t);
                 if (await session.CurrentActor(t) != actor.UserId) throw Hidden();
                 return result;
-            }, linked.Token);
+            }, linked.Token, afterAbort: afterAbort);
         }
         catch (IamAdministrationExceptionV1 e) when (e.Status == 403 && !write) { throw Hidden(); }
         catch (IamAdministrationExceptionV1 e)

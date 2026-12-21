@@ -292,8 +292,10 @@ async function send(intent: Intent, query = false) {
       message.value = isRole ? t('范围输入无效，请核对仓库、库区和原因后重新提交。') : explain(code)
       return
     }
-    if (!query && ['TECHNICAL_RETRY','FEATURE-REVISION-CONFLICT','FEATURE-WITHDRAWAL-REQUIRED','FEATURE-APPROVAL-MISMATCH',
-      'SCOPE_MAPPING_DISABLED','SCOPE_MAPPING_REQUIRED','SCOPE_AUTHORITY_CHANGED','NEWER_CONTROL_CONFLICT','REQUIRED_FENCED'].includes(code)) {
+    const delegationChanged = isRole && intent.action === 'replace-role-scopes' && code === 'SCOPE-AUTHORITY-CHANGED' &&
+      err.response.status === 409 && err.response.data.code === 409 && !Object.hasOwn(err.response.data,'operationId')
+    if (!query && (delegationChanged || ['TECHNICAL_RETRY','FEATURE-REVISION-CONFLICT','FEATURE-WITHDRAWAL-REQUIRED','FEATURE-APPROVAL-MISMATCH',
+      'SCOPE_MAPPING_DISABLED','SCOPE_MAPPING_REQUIRED','SCOPE_AUTHORITY_CHANGED','NEWER_CONTROL_CONFLICT','REQUIRED_FENCED'].includes(code))) {
       save({ ...intent,state:intent.state==='RESUME' ? 'RESUME' : 'ROLLED_BACK' })
       message.value = explain(code)
       return

@@ -122,6 +122,7 @@ export const messages = {
   SCOPE_MAPPING_DISABLED: '工作流授权映射已停用，请核对授权后再操作。',
   SCOPE_MAPPING_REQUIRED: '缺少工作流授权映射，请先核对授权。',
   SCOPE_AUTHORITY_CHANGED: '工作流授权版本已变化，请重新核对审批依据。',
+  'SCOPE-AUTHORITY-CHANGED': '管理委派版本已变化，本次保存已回滚。请点“修改草稿”，再点“读取范围”，核对增删项后重新保存。',
   NEWER_CONTROL_CONFLICT: '关闭控制已变化，请刷新并核对原申请和门版本。',
   RELEASED: '已按原申请解除准备控制，当前配置保持不变。',
   'SCOPE-DELEGATION-DENIED': '管理委派不覆盖全部增删项，请核对权限。',

@@ -212,3 +212,61 @@ it('按角色比较删除项，确认后整组撤销，切换页签使旧请求�
   expect(http.put.mock.calls[0]![1].expectedRevision).toBe('scope-1')
   expect(JSON.parse(sessionStorage.getItem('cp6.ctrl.v3.role')!).state).toBe('UNKNOWN')
 })
+
+const roleStorage = 'cp6.ctrl.v3.role'
+const delegationChanged = { response: { status: 409, data: { code: 409, message: 'SCOPE-AUTHORITY-CHANGED' } } }
+async function saveAreaDraft(response: unknown) {
+  const panel = render('role')
+  const ref = { ...reference, owner: 'SYS-IAM' }
+  const initial = { roleId: 2, roleRef: ref, delegationRef: ref, iamEpoch: 'epoch-1',
+    scopeRevision: 'r1', grantItems: [{ warehouseCd: 'W1', areaCd: 'A' }] }
+  http.get.mockResolvedValueOnce(initial)
+  await panel.get('[data-load]').trigger('click')
+  await flushPromises()
+  await panel.get('input[placeholder="整仓"]').setValue('B')
+  await panel.get('[data-reason]').setValue('库区调整')
+  await panel.get('[data-confirm]').setValue(true)
+  http.put.mockRejectedValueOnce(response)
+  await panel.get('[data-save]').trigger('click')
+  await flushPromises()
+  return { panel, initial, sent: http.put.mock.calls[0]![1] }
+}
+it('范围保存明确返回委派版本变化时，可以保留草稿、重读并重新确认', async () => {
+  const { panel, initial, sent } = await saveAreaDraft(delegationChanged)
+  expect(panel.get('[role=status]').text()).toContain('委派版本')
+  expect(panel.text()).toContain('读取范围')
+  expect(panel.find('[data-recover]').exists()).toBe(false)
+  expect(JSON.parse(sessionStorage.getItem(roleStorage)!)).toMatchObject({ state: 'ROLLED_BACK', envelope: sent })
+  await panel.get('[data-edit]').trigger('click')
+  expect(sessionStorage.getItem(roleStorage)).toBeNull()
+  http.get.mockResolvedValueOnce({ ...initial, scopeRevision: 'r2', iamEpoch: 'epoch-2' })
+  await panel.get('[data-load]').trigger('click')
+  await flushPromises()
+  expect((panel.get('[data-reason]').element as HTMLInputElement).value).toBe('库区调整')
+  expect(panel.text()).toContain('新增 W1 / B')
+  expect(panel.get('[data-save]').attributes('disabled')).toBeDefined()
+  await panel.get('[data-confirm]').setValue(true)
+  await panel.get('[data-save]').trigger('click')
+  await flushPromises()
+  const next = http.put.mock.calls[1]![1]
+  expect(next.operationId).not.toBe(sent.operationId)
+  expect(next).toMatchObject({ expectedRevision: 'r2', body: { expectedIamEpoch: 'epoch-2', grantItems: sent.body.grantItems } })
+})
+it('范围保存结果未知时，查询返回委派版本变化仍只保留原操作', async () => {
+  const { panel, sent } = await saveAreaDraft({ response: { status: 503, data: { message: 'WMS_CONTROL_OUTCOME_UNKNOWN' } } })
+  http.get.mockRejectedValueOnce(delegationChanged)
+  await panel.get('[data-recover]').trigger('click')
+  await flushPromises()
+  expect(JSON.parse(sessionStorage.getItem(roleStorage)!)).toMatchObject({ state: 'UNKNOWN', envelope: sent })
+  expect(panel.find('[data-edit]').exists()).toBe(false)
+  expect(panel.find('[data-retry]').exists()).toBe(false)
+  expect(http.put).toHaveBeenCalledTimes(1)
+})
+it('工作流版本变化仍提示核对审批依据', async () => {
+  const panel = await fill()
+  http.post.mockRejectedValueOnce({ response: { status: 409, data: { code: 409, message: 'SCOPE_AUTHORITY_CHANGED' } } })
+  await panel.get('[data-create]').trigger('click')
+  await flushPromises()
+  expect(panel.get('[role=status]').text()).toContain('审批依据')
+  expect(panel.text()).not.toContain('委派版本')
+})

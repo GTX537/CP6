@@ -14,6 +14,8 @@ public sealed partial class WmsFeatureFlagChangeService
         const string action = "apply-feature-change";
         var frozen = Freeze(command,$"feature-changes/{id:D}");
         var number = 0;
+        var tenant = _db.CurrentTenantId;
+        Step? registered = null;
         var admission = await Advance(id,action,frozen,async (step,b,t) =>
         {
             var c = step.Change;
@@ -35,10 +37,12 @@ public sealed partial class WmsFeatureFlagChangeService
                 return await step.Save("FEATURE-DRAIN-REQUIRED",null,new { c.DrainRef },t);
             number = (prior?.Number??0)+1;
             await store.Mark(id,step.Op,number,"RUNNING",step.Input,t);
+            registered = step;
             await _controlScope.ValidateAsync(lease,t);
             return step.Receipt("ACCEPTED_PENDING",terminal:false);
         },ct);
-        if (admission.Code!="ACCEPTED_PENDING") return admission;
+        if (admission.Code!="ACCEPTED_PENDING" || registered==null) return admission;
+        var recorded = false;
         try
         {
             return await Advance(id,action,frozen,async (step,b,t) =>
@@ -46,7 +50,7 @@ public sealed partial class WmsFeatureFlagChangeService
                 var c = step.Change;
                 var store = step.Store;
                 var attempt = await store.LastAttempt(id,step.Op,t);
-                if (attempt?.Number!=number || attempt.Status!="RUNNING" || attempt.Operation!=step.Op ||
+                if (attempt?.Number!=number || attempt.Status!="RUNNING" || attempt.Operation!=step.Op || attempt.Change!=id ||
                     attempt.Actor!=store.Actor || !attempt.Input.AsSpan().SequenceEqual(step.Input)) throw Fenced();
                 var lease = await _controlScope!.AcquireAsync(t);
                 var before = await store.Context(c.Warehouse,t);
@@ -110,23 +114,41 @@ public sealed partial class WmsFeatureFlagChangeService
                     return await store.Record(result,c.Warehouse,step.Input,end with { ApplicationReceipt=result },
                         new { decision,proof,before.BaseContextOriginal,reason },t);
                 }
-            },ct);
+            },ct,FinishAbortedAttempt);
         }
-        catch (OrderPriceCorrectionException e) when (e.InnerException is ScopeAuthorizationExceptionV1 ||
+        catch (OrderPriceCorrectionException e) when (recorded && (e.InnerException is ScopeAuthorizationExceptionV1 ||
             e.Message is "TECHNICAL_RETRY" or "REQUIRED_FENCED" or "NEWER_CONTROL_CONFLICT"
-                or "RESOURCE_NOT_FOUND" or "FEATURE-SELF-APPROVAL")
+                or "FEATURE-SELF-APPROVAL"))
         {
-            // IAM 外层事务已明确回滚，此处才可追加尝试失败证明。提交未知不进入本分支。
-            return await Advance(id,action,frozen,async (step,_,t) =>
+            // 披露仍走原键读取，不能用准入时的权限返回结果。
+            return await OriginalFeatureAsync(frozen.OperationId,action,frozen.TargetKey,ct);
+        }
+
+        async Task FinishAbortedAttempt(Exception error)
+        {
+            // 只有效果事务的所有者确认中止才会调用。这里只能补记第一笔已登记的尝试。
+            if (_db.CurrentTenantId!=tenant || !IsAttemptRejection(error)) return;
+            var t = CancellationToken.None;
+            try
             {
-                var last = await step.Store.LastAttempt(id,step.Op,t);
-                if (last?.Operation!=step.Op || last.Number!=number || last.Status!="RUNNING" || last.Change!=id ||
-                    last.Actor!=step.Store.Actor || !last.Input.AsSpan().SequenceEqual(step.Input)) throw Fenced();
-                await step.Store.Mark(id,step.Op,number,"FAILED_NO_EFFECT",step.Input,t);
-                return AttemptReceipt(step.Change,last with { Status="FAILED_NO_EFFECT" });
-            },ct);
+                await using var tx = await _db.Database.BeginTransactionAsync(t);
+                await AuthenticationCompletionGateV1.AcquireAsync(_db,t);
+                var count = await registered.Store.Mark(id,registered.Op,number,"FAILED_NO_EFFECT",registered.Input,t);
+                await tx.CommitAsync(t);
+                recorded = count==1;
+            }
+            catch (Exception failure) when (failure is System.Data.Common.DbException or TimeoutException)
+            {
+                throw new OrderPriceCorrectionException("WMS_CONTROL_OUTCOME_UNKNOWN",503,failure);
+            }
         }
     }
+
+    internal static bool IsAttemptRejection(Exception error) => error is
+        IamAdministrationExceptionV1 { Message: "IAM_FORBIDDEN" or "REAUTH_REQUIRED" or "TECHNICAL_RETRY" } or
+        OrderPriceCorrectionException { Message: "RESOURCE_NOT_FOUND" or "REAUTH_REQUIRED" or "REQUIRED_FENCED"
+            or "NEWER_CONTROL_CONFLICT" or "FEATURE-SELF-APPROVAL" or "FEATURE-APPROVAL-MISMATCH" } or
+        ScopeAuthorizationExceptionV1 or Npgsql.PostgresException or DbUpdateException { InnerException: Npgsql.PostgresException };
 
     private static FeatureReceipt AttemptReceipt(FeatureChange change,FeatureStore.Attempt attempt)
     {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Oa;
 using CP6.Core.Services.Sys;
@@ -35,6 +36,53 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public Task WP1025_unknown_admission_keeps_original_prepared_gate() => ControlFlow("unknown");
     [CurrentPermissionPostgresFact]
     public Task WP1025_master_original_scope_action_dependencies_and_current_head() => ControlFlow("master");
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1025_business_abort_only_finishes_the_registered_attempt()
+    {
+        var tenant = new TenantContext { CurrentTenantId = Guid.NewGuid() };
+        await using var db = server.Context(tenant);
+        var store = new FeatureStore(db, Guid.NewGuid(), new() { UserId = Guid.NewGuid() }, ["W1"]);
+        var change = Guid.NewGuid();
+        var operation = Guid.NewGuid();
+        var input = Bytes(new { warehouse = "W1", reason = "模拟保留期变更" });
+        var ct = CancellationToken.None;
+        Assert.Equal(0, await store.Mark(change, operation, 1, "FAILED_NO_EFFECT", input, ct));
+        Assert.Null(await store.LastAttempt(change, operation, ct));
+        await store.Mark(change, operation, 1, "RUNNING", input, ct);
+        await using (var effect = await db.Database.BeginTransactionAsync(ct))
+        {
+            try
+            {
+                await store.Mark(change, operation, 1, "CLOSED", input, ct);
+                throw Conflict("FEATURE-APPROVAL-MISMATCH");
+            }
+            catch (OrderPriceCorrectionException e) when (WmsFeatureFlagChangeService.IsAttemptRejection(e))
+            {
+                await effect.RollbackAsync(ct);
+            }
+        }
+        Assert.Equal(1, await store.Mark(change, operation, 1, "FAILED_NO_EFFECT", input, ct));
+        Assert.Equal("FAILED_NO_EFFECT", (await store.LastAttempt(change, operation, ct))!.Status);
+        await store.Mark(change, operation, 2, "RUNNING", input, ct);
+        Assert.False(WmsFeatureFlagChangeService.IsAttemptRejection(Conflict("FEATURE-OUTCOME-UNKNOWN")));
+        Assert.False(WmsFeatureFlagChangeService.IsAttemptRejection(new OrderPriceCorrectionException("WMS_CONTROL_OUTCOME_UNKNOWN", 503)));
+        Assert.Equal(0, await store.Mark(change, operation, 1, "FAILED_NO_EFFECT", input, ct));
+        Assert.Equal(0, await store.Mark(change, operation, 3, "FAILED_NO_EFFECT", input, ct));
+        Assert.Equal(0, await store.Mark(change, operation, 2, "FAILED_NO_EFFECT", Bytes(new { reason = "另一份草稿" }), ct));
+        Assert.Equal(0, await store.Mark(Guid.NewGuid(), operation, 2, "FAILED_NO_EFFECT", input, ct));
+        Assert.Equal(0, await store.Mark(change, Guid.NewGuid(), 2, "FAILED_NO_EFFECT", input, ct));
+        var pending = await store.LastAttempt(change, operation, ct);
+        Assert.Equal(2, pending!.Number);
+        Assert.Equal("RUNNING", pending.Status);
+        await store.Mark(change, operation, 2, "CLOSED", input, ct);
+        Assert.Equal(0, await store.Mark(change, operation, 2, "FAILED_NO_EFFECT", input, ct));
+        Assert.Equal("CLOSED", (await store.LastAttempt(change, operation, ct))!.Status);
+        Assert.Equal(1, await db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_wms_ctrl_v3.attempts
+            WHERE tenant_id={tenant.CurrentTenantId} AND operation_id={operation} AND status='FAILED_NO_EFFECT'
+            """).SingleAsync(ct));
+    }
 
     private static WmsFeatureFlagChangeService Features(Harness h, Guid actor)
         => new(h.Db, null!, null!, new(h.Db, new AssetPermissions(h.Db, actor),

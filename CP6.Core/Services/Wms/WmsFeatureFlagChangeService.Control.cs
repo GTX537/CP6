@@ -12,7 +12,8 @@ namespace CP6.Core.Services.Wms;
 public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
 {
     private readonly ScopeAuthorizationFenceV1? _controlScope;
-    private Task<T> Control<T>(bool write, Func<FeatureStore,CancellationToken,Task<T>> action,CancellationToken ct) =>
+    private Task<T> Control<T>(bool write, Func<FeatureStore,CancellationToken,Task<T>> action,CancellationToken ct,
+        Func<Exception,Task>? afterAbort = null) =>
         Execute(_db,_administration,_session,"wms-mobile","device-manage",write,async (actor,t) =>
         {
             if (_controlScope?.Owns(_db)!=true) throw Fenced();
@@ -25,7 +26,7 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
             var allowed = await FeatureSources.Allowed(_db,actor,t);
             if (allowed.Length==0) throw Hidden();
             return await action(new(_db,_controlScope.EnvironmentId,actor,allowed),t);
-        },_requestCancellation,ct);
+        },_requestCancellation,ct,afterAbort);
 
     public Task<FeatureContext> FeatureAsync(string warehouse,CancellationToken ct=default) =>
         Control(false,(store,t) => store.Context(warehouse,t),ct);
@@ -113,7 +114,7 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
             Store.Record(Receipt(code,next),Change.Warehouse,Input,next,evidence,ct);
     }
     private Task<FeatureReceipt> Advance<T>(Guid id,string action,ControlCommand<T> command,
-        Func<Step,T,CancellationToken,Task<FeatureReceipt>> body,CancellationToken ct)
+        Func<Step,T,CancellationToken,Task<FeatureReceipt>> body,CancellationToken ct,Func<Exception,Task>? afterAbort = null)
     {
         var frozen = Freeze(command,$"feature-changes/{id:D}");
         return Control(true,async (store,t) =>
@@ -129,7 +130,7 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
             if (pending!=null && pending.Status!="CLOSED" && (pending.Operation!=frozen.OperationId ||
                 !pending.Input.AsSpan().SequenceEqual(input))) throw Conflict("FEATURE-OUTCOME-UNKNOWN");
             return await body(new(store,change,frozen.OperationId,action,frozen.TargetKey,input),frozen.Body,t);
-        },ct);
+        },ct,afterAbort);
     }
 
     public Task<FeatureReceipt> SubmitFeatureAsync(Guid id,ControlCommand<SubmitFeature> command,CancellationToken ct=default) =>
