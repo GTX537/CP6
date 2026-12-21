@@ -38,7 +38,7 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
         var prerequisites = await store.Sources.Read(change.Request,t);
         var drain = await store.Gate.Inspect(change,t);
         var projection = new { context.EffectiveRevision, observedRevision=(string?)null,coverage="UNKNOWN" };
-        return new FeatureView(change,context,prerequisites,decision,drain,projection);
+        return new FeatureView(change,context,prerequisites,decision,drain,projection,Closure(change));
     },ct);
 
     public Task<FeatureReceipt> OriginalFeatureAsync(Guid operationId,string command,string target,CancellationToken ct=default) =>
@@ -51,8 +51,7 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
             var change = await store.Read(id,t);
             var prior = await store.LastAttempt(id,operationId,t);
             if (prior==null || prior.Operation!=operationId || prior.Actor!=store.Actor || prior.Change!=id) throw Hidden();
-            return new FeatureReceipt(operationId,command,target,HashBytes(prior.Input),id,
-                prior.Status=="FAILED_NO_EFFECT" ? prior.Status : "OUTCOME_UNKNOWN",change.Revision,Terminal:false);
+            return AttemptReceipt(change,prior);
         },ct);
 
     private static ControlCommand<T> Freeze<T>(ControlCommand<T> command,string target)
@@ -100,7 +99,8 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
                 context.EffectiveValues,store.Actor,Hash(new { store.Environment,_db.CurrentTenantId,b.WarehouseRef,context.ScopeRevision }),
                 HashBytes(input),now);
             var change = new FeatureChange(snapshot,1,"NOT_REQUESTED","NOT_STARTED");
-            return await store.Record(Receipt("DRAFT",change.Revision),b.WarehouseCd,input,change,snapshot,t);
+            return await store.Record(Receipt("DRAFT",change.Revision) with { RequestSnapshotRef=snapshotRef },
+                b.WarehouseCd,input,change,snapshot,t);
         },ct);
     }
 
@@ -123,7 +123,8 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
             var previous = await store.Recover(frozen.OperationId,action,frozen.TargetKey,input,t);
             if (previous!=null) return previous;
             if (change.Request.RequesterId!=store.Actor) throw Hidden();
-            if (change.Revision!=frozen.ExpectedRevision || change.Terminal) throw Conflict("FEATURE-REVISION-CONFLICT");
+            if (change.Revision!=frozen.ExpectedRevision || change.Terminal &&
+                !(action=="release-feature-drain" && change.NeedsRelease)) throw Conflict("FEATURE-REVISION-CONFLICT");
             var pending = await store.LastAttempt(change.Id,frozen.OperationId,t);
             if (pending!=null && pending.Status!="CLOSED" && (pending.Operation!=frozen.OperationId ||
                 !pending.Input.AsSpan().SequenceEqual(input))) throw Conflict("FEATURE-OUTCOME-UNKNOWN");
@@ -159,7 +160,8 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
         {
             var c = step.Change;
             var store = step.Store;
-            var d = await FeatureApproval.Exact(_db,_controlScope!,c,t);
+            var lease = await _controlScope!.AcquireAsync(t);
+            var d = await FeatureApproval.Exact(_db,_controlScope,c,t,lease);
             if (!c.Closing || c.DrainRef!=null || d?.State!="APPROVED" || b.DecisionRef!=d.Reference
                 || b.RequestSnapshotRef!=c.Request.SnapshotRef || b.BaseRevision!=c.Request.Body.BaseRevision
                 || b.ShutdownPolicyRef!=FeatureSources.Policy || b.ParticipantManifestRef!=c.Prerequisite?.ParticipantManifestRef)
@@ -167,11 +169,59 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsControlFeatures
             if ((await store.Context(c.Warehouse,t)).ContextRef!=c.Request.Body.BaseContextRef
                 || (await store.Sources.Read(c.Request,t)).SnapshotRef!=c.Prerequisite!.SnapshotRef
                 || !await store.Gate.Installed(t)) throw Fenced();
-            var gate = await store.Gate.Install(c,step.Op,"PREPARED",c.Request.Body.TargetValues,new { b,d },t);
-            var next = c with { Sequence=c.Sequence+1, DrainRef=gate,Decision=d.State,Approval=d };
+            var gate = await store.Gate.Install(c,step.Op,"PREPARED",c.Request.Body.TargetValues,new { b,d,lease.Snapshot },t);
+            var next = c with { Sequence=c.Sequence+1, DrainRef=gate,Decision=d.State,Approval=d,
+                DrainKey=new(Contract,step.Action,step.Target,step.Op) };
             var drain = await store.Gate.Inspect(next,t);
             if (drain.Coverage!="COMPLETE") throw Fenced();
-            return await step.Save("PREPARED",next,drain,t);
+            var result = await step.Save("PREPARED",next,drain,t);
+            var final = await store.Sources.Read(c.Request,t);
+            if (final.Coverage!="COMPLETE" || final.SnapshotRef!=c.Prerequisite.SnapshotRef ||
+                await FeatureApproval.Exact(_db,_controlScope,c,t,lease)!=d) throw Fenced();
+            await _controlScope.ValidateAsync(lease,t);
+            if (!await store.Gate.IsPrepared(next,t) || final.ValidUntil==null ||
+                !await _db.Database.SqlQuery<bool>($"SELECT clock_timestamp()<{final.ValidUntil.Value} AS \"Value\"").SingleAsync(t))
+                throw Fenced();
+            return result;
+        },ct);
+
+    private static ControlOriginal? Closure(FeatureChange change)
+    {
+        if (!change.NeedsRelease || change.ApplicationReceipt is not { Code:"STALE",Terminal:true,
+            Command:"apply-feature-change",After:null,NewRevision:null,Successor:null } receipt ||
+            receipt.ChangeId!=change.Id || receipt.ChangeRevision!=change.Revision || receipt.DrainRef!=change.DrainRef ||
+            receipt.SubmissionId!=change.SubmissionId) return null;
+        return Original(Reference(receipt.OperationId.ToString("D"),change.Revision,receipt),"FeatureApplicationReceipt",receipt);
+    }
+
+    public Task<FeatureReceipt> ReleaseDrainAsync(Guid id,ControlCommand<ReleaseDrain> command,CancellationToken ct=default) =>
+        Advance(id,"release-feature-drain",command,async (step,b,t) =>
+        {
+            var c=step.Change;
+            var store=step.Store;
+            // 仅封止已经终态失败的应用。撤销送审或未知申请不能借此分支清门。
+            if (c.DrainKey is not { ContractVersion:Contract,Command:"prepare-feature-drain" } key ||
+                key.TargetKey!=step.Target || key!=b.OriginalDrainKey || c.DrainRef==null ||
+                c.DrainRef!=b.DrainBindingRef || c.DrainRef!=b.ExpectedGateHead || Closure(c) is not { } closure ||
+                closure!=b.ClosureOriginal || c.Approval?.State!="APPROVED") throw Conflict("NEWER_CONTROL_CONFLICT");
+            var failed=c.ApplicationReceipt!;
+            var prepared=await store.Recover(key.OperationId,key.Command,key.TargetKey,null,t);
+            var attempt=await store.LastAttempt(id,failed.OperationId,t);
+            if (prepared?.ChangeId!=id || prepared.Code!="PREPARED" || !prepared.Terminal || prepared.DrainRef!=c.DrainRef ||
+                prepared.SubmissionId!=c.SubmissionId || attempt?.Operation!=failed.OperationId || attempt.Change!=id ||
+                attempt.Actor!=store.Actor || attempt.Status!="CLOSED" || HashBytes(attempt.Input)!=failed.InputDigest ||
+                await store.Recover(failed.OperationId,failed.Command,step.Target,attempt.Input,t)!=failed ||
+                await FeatureApproval.Exact(_db,_controlScope!,c,t)!=c.Approval || !Drained(await store.Gate.Inspect(c,t)))
+                throw Conflict("FEATURE-OUTCOME-UNKNOWN");
+            var current=await store.Context(c.Warehouse,t);
+            var release=await store.Gate.Install(c,step.Op,"RELEASED",current.EffectiveValues,
+                new { key,closure,prepared,current.ContextRef,current.ConfigurationEpoch },t);
+            var next=c with { Sequence=c.Sequence+1,ReleaseRef=release };
+            var result=step.Receipt("RELEASED",next) with { DrainOutcome="RELEASED",Successor=release };
+            await store.Record(result,c.Warehouse,step.Input,next,new { b,failed,release },t);
+            if ((await store.Gate.Inspect(next,t)).State!="RELEASED" ||
+                (await store.Context(c.Warehouse,t)).ContextRef!=current.ContextRef) throw Fenced();
+            return result;
         },ct);
 
     public Task<FeatureReceipt> CancelFeatureAsync(Guid id,ControlCommand<CancelFeature> command,CancellationToken ct=default) =>

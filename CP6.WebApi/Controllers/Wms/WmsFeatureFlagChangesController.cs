@@ -50,6 +50,11 @@ public sealed class WmsFeatureFlagChangesController : ControllerBase
     public async Task<IActionResult> Prepare(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
         Result(await Controls.PrepareDrainAsync(id, WmsControl.Decode<PrepareDrain>(body), ct));
 
+    [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/drain-releases")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> ReleaseDrain(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.ReleaseDrainAsync(id, WmsControl.Decode<ReleaseDrain>(body), ct));
+
     [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/applications")]
     [RequirePermission("wms-mobile", "device-manage")]
     public async Task<IActionResult> Apply(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
@@ -64,7 +69,7 @@ public sealed class WmsFeatureFlagChangesController : ControllerBase
     {
         "DRAFT" => StatusCode(201, r),
         "SUBMITTED" or "ACCEPTED_PENDING" => Accepted(r),
-        "APPLIED" or "PREPARED" or "CANCELLED" => Ok(r),
+        "APPLIED" or "PREPARED" or "CANCELLED" or "RELEASED" => Ok(r),
         "FEATURE-DEPENDENCY" or "FEATURE-NO-CHANGE" => UnprocessableEntity(r),
         "OUTCOME_UNKNOWN" or "FAILED_NO_EFFECT" => StatusCode(503, r),
         _ => Conflict(r)

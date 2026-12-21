@@ -21,7 +21,8 @@ public sealed partial class WmsFeatureFlagChangeService
             var prior = await store.LastAttempt(id,step.Op,t);
             if (prior?.Operation==step.Op && prior.Status!="FAILED_NO_EFFECT")
                 return step.Receipt("OUTCOME_UNKNOWN",terminal:false);
-            var d = await FeatureApproval.Exact(_db,_controlScope!,c,t);
+            var lease = await _controlScope!.AcquireAsync(t);
+            var d = await FeatureApproval.Exact(_db,_controlScope,c,t,lease);
             if (d==null) throw Conflict("FEATURE-OUTCOME-UNKNOWN");
             if (d.Reference!=b.DecisionRef || b.RequestSnapshotRef!=c.Request.SnapshotRef || b.BaseRevision!=c.Request.Body.BaseRevision
                 || c.Prerequisite==null || b.PrerequisiteSnapshotRef!=c.Prerequisite.SnapshotRef
@@ -34,6 +35,7 @@ public sealed partial class WmsFeatureFlagChangeService
                 return await step.Save("FEATURE-DRAIN-REQUIRED",null,new { c.DrainRef },t);
             number = (prior?.Number??0)+1;
             await store.Mark(id,step.Op,number,"RUNNING",step.Input,t);
+            await _controlScope.ValidateAsync(lease,t);
             return step.Receipt("ACCEPTED_PENDING",terminal:false);
         },ct);
         if (admission.Code!="ACCEPTED_PENDING") return admission;
@@ -46,8 +48,9 @@ public sealed partial class WmsFeatureFlagChangeService
                 var attempt = await store.LastAttempt(id,step.Op,t);
                 if (attempt?.Number!=number || attempt.Status!="RUNNING" || attempt.Operation!=step.Op ||
                     attempt.Actor!=store.Actor || !attempt.Input.AsSpan().SequenceEqual(step.Input)) throw Fenced();
+                var lease = await _controlScope!.AcquireAsync(t);
                 var before = await store.Context(c.Warehouse,t);
-                var decision = await FeatureApproval.Exact(_db,_controlScope!,c,t);
+                var decision = await FeatureApproval.Exact(_db,_controlScope,c,t,lease);
                 if (decision?.State!="APPROVED" || decision.Reference!=b.DecisionRef) throw Fenced();
                 var proof = await store.Sources.Read(c.Request,t);
                 var target = c.Request.Body.TargetValues;
@@ -80,16 +83,17 @@ public sealed partial class WmsFeatureFlagChangeService
                     DrainOutcome=c.Closing ? "DRAINED" : "NOT_REQUIRED", Successor=gate };
                 next = next with { ApplicationReceipt=receipt };
                 var guard = new { before.BaseContextOriginal,after=after.BaseContextOriginal,decision,proof,gate,drain,
-                    drained=c.Closing,attempt.Number,store.Actor,store.Environment };
+                    drained=c.Closing,attempt.Number,store.Actor,store.Environment,lease.Snapshot };
                 await store.Record(receipt,c.Warehouse,step.Input,next,guard,t);
                 await store.Outbox(Guid.NewGuid(),id,"APPLIED",null,Bytes(new { receipt,guard }),t);
                 await store.Mark(id,step.Op,number,"CLOSED",step.Input,t);
                 var final = await store.Sources.Read(c.Request,t);
-                if (final.SnapshotRef!=proof.SnapshotRef || final.ValidUntil==null ||
+                if (final.Coverage!="COMPLETE" || final.SnapshotRef!=proof.SnapshotRef || final.ValidUntil==null ||
                     !await store.Gate.FinalCoverage(c,gate,t) ||
-                    (await FeatureApproval.Exact(_db,_controlScope!,c,t))!=decision ||
-                    (await store.Context(c.Warehouse,t)).ContextRef!=after.ContextRef ||
-                    !await _db.Database.SqlQuery<bool>($"""
+                    (await FeatureApproval.Exact(_db,_controlScope,c,t,lease))!=decision ||
+                    (await store.Context(c.Warehouse,t)).ContextRef!=after.ContextRef) throw Fenced();
+                await _controlScope.ValidateAsync(lease,t);
+                if (!await _db.Database.SqlQuery<bool>($"""
                         SELECT clock_timestamp()<{final.ValidUntil.Value} AND EXISTS(
                             SELECT FROM cp6_wms_ctrl_v3.gates WHERE tenant_id={_db.CurrentTenantId}
                             AND environment_id={store.Environment} AND head={Guid.Parse(gate.Id)}
@@ -108,17 +112,29 @@ public sealed partial class WmsFeatureFlagChangeService
                 }
             },ct);
         }
-        catch (OrderPriceCorrectionException e) when (e.Message=="TECHNICAL_RETRY")
+        catch (OrderPriceCorrectionException e) when (e.InnerException is ScopeAuthorizationExceptionV1 ||
+            e.Message is "TECHNICAL_RETRY" or "REQUIRED_FENCED" or "NEWER_CONTROL_CONFLICT"
+                or "RESOURCE_NOT_FOUND" or "FEATURE-SELF-APPROVAL")
         {
             // IAM 外层事务已明确回滚，此处才可追加尝试失败证明。提交未知不进入本分支。
             return await Advance(id,action,frozen,async (step,_,t) =>
             {
                 var last = await step.Store.LastAttempt(id,step.Op,t);
-                if (last?.Operation!=step.Op || last.Number!=number || last.Status!="RUNNING") throw Fenced();
+                if (last?.Operation!=step.Op || last.Number!=number || last.Status!="RUNNING" || last.Change!=id ||
+                    last.Actor!=step.Store.Actor || !last.Input.AsSpan().SequenceEqual(step.Input)) throw Fenced();
                 await step.Store.Mark(id,step.Op,number,"FAILED_NO_EFFECT",step.Input,t);
-                return step.Receipt("FAILED_NO_EFFECT",terminal:false);
+                return AttemptReceipt(step.Change,last with { Status="FAILED_NO_EFFECT" });
             },ct);
         }
+    }
+
+    private static FeatureReceipt AttemptReceipt(FeatureChange change,FeatureStore.Attempt attempt)
+    {
+        var failed = attempt.Status=="FAILED_NO_EFFECT";
+        return new(attempt.Operation,"apply-feature-change",$"feature-changes/{change.Id:D}",HashBytes(attempt.Input),
+            change.Id,failed ? attempt.Status : "OUTCOME_UNKNOWN",change.Revision,change.SubmissionId,
+            DrainRef:change.DrainRef,Terminal:false,RollbackRef:failed
+                ? Reference(attempt.Operation.ToString("D"),attempt.Number.ToString(),attempt) : null);
     }
 
     private static bool Drained(DrainView d) => d.State=="PREPARED" && d.Coverage=="COMPLETE"

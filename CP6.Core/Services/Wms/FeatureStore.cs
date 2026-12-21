@@ -45,19 +45,24 @@ internal sealed class FeatureStore(CP6Context db, Guid environment, UserPermissi
     {
         var rows = Events().Where(x => x.Warehouse == warehouse);
         var heads = await rows.Where(x => !rows.Any(y => y.Id == x.Id && y.Revision > x.Revision)).ToArrayAsync(ct);
-        return heads.Select(Read).SingleOrDefault(x => !x.Terminal);
+        return heads.Select(Read).SingleOrDefault(x => !x.Terminal || x.NeedsRelease);
+    }
+
+    internal static async Task<ControlRef> Warehouse(CP6Context db,string warehouse,CancellationToken ct)
+    {
+        var source = await db.Warehouses.AsNoTracking().Where(w => w.WarehouseCd==warehouse && !w.IsDeleted)
+            .Select(w => new { w.TenantId,w.Id,w.WarehouseCd,w.RowVersion }).SingleOrDefaultAsync(ct) ?? throw Hidden();
+        return Reference(source.Id.ToString("D"),Hash(source),source,"WMS-MASTER-01");
     }
 
     internal async Task<FeatureContext> Context(string warehouse, CancellationToken ct)
     {
         Require(warehouse);
-        var source = await db.Warehouses.AsNoTracking().Where(w => w.WarehouseCd==warehouse && !w.IsDeleted)
-            .Select(w => new { w.TenantId,w.Id,w.WarehouseCd,w.RowVersion }).SingleOrDefaultAsync(ct) ?? throw Hidden();
-        var master = Reference(source.Id.ToString("D"),Hash(source),source,"WMS-MASTER-01");
+        var master = await Warehouse(db,warehouse,ct);
         var flag = await db.WmsFeatureFlags.AsNoTracking().SingleOrDefaultAsync(f => f.WarehouseCd==warehouse && !f.IsDeleted,ct);
         var actual = flag==null ? new FeatureValues(false,false,180)
             : new FeatureValues(flag.ProductionMoveEnabled,flag.SerialLpnEnabled,flag.ScanRetentionDays);
-        var version = flag == null ? "ABSENT/0" : Hash(new { environment,source.Id,flag.RowVersion,actual });
+        var version = flag == null ? "ABSENT/0" : Hash(new { environment,Id=Guid.Parse(master.Id),flag.RowVersion,actual });
         var effective = flag==null ? null : Reference(flag.Id.ToString("D"),version,new { flag.Id,version,actual });
         var epoch = Hash(new { environment,master,version });
         var basis = new FeatureBasis(master,warehouse,flag==null ? "ABSENT":"PRESENT",effective,version,actual,epoch);

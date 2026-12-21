@@ -16,7 +16,8 @@ const ctx = { warehouseCd: 'W1', targetKey, contextRef: { ...reference, owner: '
   warehouseRef: reference, featurePolicyRef: { ...reference, owner: 'WMS-CTRL-01' }, effectiveRevision: 'ABSENT/0',
   effectiveValues: { productionMoveEnabled: false, serialLpnEnabled: false, scanRetentionDays: 180 } }
 const receipt = { command: 'create-feature-change', operationId: id.toUpperCase(), changeId, inputDigest: 'a'.repeat(64),
-  targetKey, code: 'DRAFT', changeRevision: changeId + '/1', terminal: true }
+  targetKey, code: 'DRAFT', changeRevision: changeId + '/1', terminal: true,
+  requestSnapshotRef: { ...ctx.contextRef, id: changeId } }
 const storage = 'cp6.ctrl.v3.feature'
 let view: ReturnType<typeof mount> | undefined
 function render(mode: 'feature' | 'role' = 'feature') { view = mount(Panel, { props: { mode } }); return view }
@@ -25,7 +26,8 @@ beforeEach(() => { localStorage.clear(); sessionStorage.clear(); http.get.mockRe
 afterEach(() => { view?.unmount(); view = undefined })
 it('拒绝任一侧缺失字段和错误来源，按值比较操作编号', () => {
   const intent: Intent = { action: receipt.command, stamp: identityStamp(), state: 'UNKNOWN',
-    envelope: { operationId: id, contractVersion: 'S1-WMS-CTRL-3', targetKey, expectedRevision: null, body: {} } }
+    envelope: { operationId: id, contractVersion: 'S1-WMS-CTRL-3', targetKey, expectedRevision: null,
+      body: { warehouseRef:reference,baseContextRef:ctx.contextRef,featurePolicyRef:ctx.featurePolicyRef } } }
   expect(controlMatch(intent, receipt)).toBe(true)
   for (const bad of [undefined, null, '', Number.NaN]) {
     expect(controlMatch(intent, { ...receipt, targetKey: bad })).toBe(false)
@@ -36,6 +38,63 @@ it('拒绝任一侧缺失字段和错误来源，按值比较操作编号', () =
   expect(sameRef({}, {}, reference.owner)).toBe(false)
   expect(sameRef(reference, reference, 'SYS-IAM')).toBe(false)
   expect(controlMatch(intent, { ...receipt, operationId: changeId })).toBe(false)
+  expect(controlMatch(intent, { ...receipt, code:'APPLIED',newRevision:'f8' })).toBe(false)
+  expect(controlMatch(intent, { ...receipt, code:'PREPARED' })).toBe(false)
+  expect(controlMatch(intent, { ...receipt, terminal:false })).toBe(false)
+  expect(controlMatch(intent, { ...receipt, requestSnapshotRef:undefined })).toBe(false)
+  expect(controlMatch(intent, { ...receipt, requestSnapshotRef:{...receipt.requestSnapshotRef,id} })).toBe(false)
+})
+it('按命令核对终态、原件、前后版本和门，缺失或错配只保留原键', () => {
+  const target = 'feature-changes/' + changeId
+  const snapshot = receipt.requestSnapshotRef, gate = { ...snapshot,id }
+  const intent = (action:string, body:Record<string,unknown> = {}): Intent => ({
+    action, stamp:identityStamp(), state:'UNKNOWN', envelope:{ operationId:id, contractVersion:'S1-WMS-CTRL-3',
+      expectedRevision:changeId+'/3', targetKey:target, body:{ requestSnapshotRef:snapshot,...body } } })
+  const result = (command:string,code:string) => ({ operationId:id, targetKey:target,changeId,command,code,
+    changeRevision:changeId+'/4',terminal:true,inputDigest:receipt.inputDigest })
+  const submit = 'submit-feature-approval', prepare = 'prepare-feature-drain', apply = 'apply-feature-change'
+  const cancel = 'cancel-feature-change', release = 'release-feature-drain'
+  const evidence = { decisionRef:{...gate,owner:'Main Workflow'},baseRevision:'f7',prerequisiteSnapshotRef:snapshot }
+  const submission = { ...result(submit,'SUBMITTED'),submissionId:id }
+  expect(controlMatch(intent(submit,{prerequisiteSnapshotRef:snapshot}),submission)).toBe(true)
+  expect(controlMatch(intent(submit),{...submission,submissionId:null})).toBe(false)
+  const prepared = { ...result(prepare,'PREPARED'),submissionId:id,drainRef:gate }
+  expect(controlMatch(intent(prepare,evidence),prepared)).toBe(true)
+  expect(controlMatch(intent(prepare,evidence),{ ...prepared,drainRef:null })).toBe(false)
+  expect(controlMatch(intent(cancel),result(cancel,'CANCELLED'))).toBe(true)
+  expect(controlMatch(intent(cancel),result(cancel,'SUBMITTED'))).toBe(false)
+  const applied = { ...result(apply,'APPLIED'),submissionId:id,drainRef:gate,newRevision:'f8',configurationEpoch:'epoch',
+    before:{...gate,version:'f7'},after:{...gate,version:'f8'},successor:snapshot,drainOutcome:'DRAINED' }
+  const applying = intent(apply,{ ...evidence,drainBindingRef:gate })
+  expect(controlMatch(applying,applied)).toBe(true)
+  for (const field of ['submissionId','after','before','drainRef','successor','configurationEpoch','drainOutcome','newRevision']) {
+    for (const invalid of [null,undefined,'']) expect(controlMatch(applying,{ ...applied,[field]:invalid })).toBe(false)
+  }
+  expect(controlMatch(applying,{ ...applied,after:{...applied.after,owner:'other'} })).toBe(false)
+  expect(controlMatch(applying,{ ...applied,drainRef:{...gate,version:'2'} })).toBe(false)
+  expect(controlMatch(applying,{ ...applied,changeRevision:id+'/4' })).toBe(false)
+  const failed = { ...result(apply,'FAILED_NO_EFFECT'),terminal:false,changeRevision:changeId+'/3',
+    drainRef:gate,submissionId:id,rollbackRef:gate }
+  expect(controlMatch(applying,failed)).toBe(true)
+  expect(controlMatch(applying,{ ...failed,rollbackRef:undefined })).toBe(false)
+  expect(controlMatch(applying,{ ...failed,terminal:true })).toBe(false)
+  const releasing = intent(release,{ drainBindingRef:gate,expectedGateHead:gate })
+  const released = { ...result(release,'RELEASED'),submissionId:id,drainRef:gate,successor:snapshot,drainOutcome:'RELEASED' }
+  expect(controlMatch(releasing,released)).toBe(true)
+  expect(controlMatch(releasing,{...released,drainRef:{...gate,digest:'b'.repeat(64)}})).toBe(false)
+  expect(controlMatch(releasing,{...released,successor:undefined})).toBe(false)
+})
+it('角色回执只接受本角色、同版范围和本操作的差异原件', () => {
+  const roleTarget='role/73', grant={warehouseCd:'W1',areaCd:''}
+  const intent:Intent={action:'replace-role-scopes',stamp:identityStamp(),state:'UNKNOWN',
+    envelope:{operationId:id,targetKey:roleTarget,contractVersion:'S1-WMS-CTRL-3',expectedRevision:'r1',body:{grantItems:[grant]}}}
+  const result={operationId:id,roleId:73,code:'APPLIED',scopeRevision:'r2',before:[],after:[grant],
+    scopeRef:{...ctx.contextRef,id:roleTarget,version:'r2'},diffRef:{...ctx.contextRef,id}}
+  expect(controlMatch(intent,result)).toBe(true)
+  expect(controlMatch(intent,{...result,scopeRef:{...result.scopeRef,id:'role/72'}})).toBe(false)
+  expect(controlMatch(intent,{...result,scopeRevision:'r1'})).toBe(false)
+  expect(controlMatch(intent,{...result,diffRef:{...result.diffRef,id:changeId}})).toBe(false)
+  expect(controlMatch(intent,{...result,before:undefined})).toBe(false)
 })
 async function fill() {
   const panel = render()
@@ -47,6 +106,29 @@ async function fill() {
   await panel.get('[data-ticket]').setValue('SIM-25')
   return panel
 }
+it('写前 400 保留可编辑草稿和原因，改稿新键，错命令成功与查询拒绝均不能解锁', async () => {
+  const invalid = {response:{status:400,data:{code:400,message:'WMS_CONTROL_INVALID'}}}
+  http.post.mockRejectedValueOnce(invalid).mockImplementationOnce((_url,e) => Promise.resolve({
+    ...receipt,operationId:e.operationId,code:'APPLIED',newRevision:'f8' }))
+  const panel = await fill()
+  await panel.get('[data-days]').setValue(29)
+  await panel.get('[data-create]').trigger('click')
+  await flushPromises()
+  expect(panel.text()).toContain('30 至 3650')
+  expect(sessionStorage.getItem(storage)).toBeNull()
+  expect((panel.get('[data-reason]').element as HTMLInputElement).value).toBe('模拟变更')
+  await panel.get('[data-days]').setValue(30)
+  await panel.get('[data-create]').trigger('click')
+  await flushPromises()
+  const active = http.post.mock.calls[1]![1]
+  expect(active.operationId).not.toBe(http.post.mock.calls[0]![1].operationId)
+  expect(active.body.targetValues.scanRetentionDays).toBe(30)
+  http.get.mockRejectedValueOnce(invalid)
+  await panel.get('[data-recover]').trigger('click')
+  await flushPromises()
+  expect(JSON.parse(sessionStorage.getItem(storage)!).envelope).toEqual(active)
+  expect(panel.find('[data-create]').exists()).toBe(false)
+})
 it('在途卸载并以同一身份重挂后只查询原键，旧回包失效', async () => {
   let late!: (result: unknown) => void
   http.post.mockImplementation(() => new Promise(resolve => { late = resolve }))
@@ -69,6 +151,29 @@ it('在途卸载并以同一身份重挂后只查询原键，旧回包失效', a
   localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
   window.dispatchEvent(new Event(AUTH_EVENT))
   expect(sessionStorage.getItem(storage)).toBeNull()
+})
+it('失效申请仅凭原门、原操作和封止原件申请收尾，失联后不再次释放', async () => {
+  const panel = render()
+  const key = {command:'prepare-feature-drain',targetKey:'feature-changes/'+changeId,contractVersion:'S1-WMS-CTRL-3',operationId:id}
+  const gate = {...ctx.contextRef,id}, closure = {owner:'WMS-CTRL-01',typeName:'FeatureApplicationReceipt'}
+  const request = {snapshotRef:receipt.requestSnapshotRef,changeId,body:{warehouseCd:'W1',targetValues:ctx.effectiveValues}}
+  http.get.mockResolvedValueOnce({ ...ctx,activeChangeRef:receipt.requestSnapshotRef }).mockResolvedValueOnce({
+    effective:ctx,change:{request,revision:changeId+'/5',application:'STALE',drainKey:key,drainRef:gate,decision:'APPROVED'},
+    closureOriginal:closure,drain:{state:'PREPARED',openIntentCount:0},prerequisites:{coverage:'COMPLETE'},propagation:{} })
+  await panel.get('[data-warehouse]').setValue('W1')
+  await panel.get('[data-load]').trigger('click')
+  await flushPromises()
+  http.post.mockRejectedValueOnce(new Error('模拟中断'))
+  await panel.get('[data-release]').trigger('click')
+  await flushPromises()
+  expect(http.post.mock.calls[0]![0]).toBe('/wms/controls/feature-changes/'+changeId+'/drain-releases')
+  expect(http.post.mock.calls[0]![1]).toMatchObject({expectedRevision:changeId+'/5',body:{
+    originalDrainKey:key,drainBindingRef:gate,expectedGateHead:gate,closureOriginal:closure }})
+  http.get.mockRejectedValueOnce({response:{status:404}})
+  await panel.get('[data-recover]').trigger('click')
+  await flushPromises()
+  expect(panel.find('[data-release]').exists()).toBe(false)
+  expect(http.post).toHaveBeenCalledTimes(1)
 })
 it('确定回滚才允许同体重试，改稿产生新键，异体冲突只查原件', async () => {
   http.post.mockRejectedValueOnce({ response: { status: 503, data: { message: 'TECHNICAL_RETRY' } } })

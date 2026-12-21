@@ -13,6 +13,8 @@ internal sealed class FeatureSources(CP6Context db, Guid environment)
     {
         ["IDENTITY_INTEGRITY"] = "WMS-IDENTITY",
         ["OWNER_QUALIFICATION"] = "WMS-MASTER-01",
+        ["MASTER_ACTION"] = "WMS-MASTER-01",
+        ["MASTER_CONDITIONS"] = "WMS-MASTER-01",
         ["DEPLOYMENT_REGISTRATION"] = "DEPLOYMENT",
         ["CLIENT_COMPATIBILITY"] = "WMS-MOBILE",
         ["SINGLE_WRITER"] = "WMS-CTRL-01",
@@ -36,25 +38,44 @@ internal sealed class FeatureSources(CP6Context db, Guid environment)
             """).ToListAsync(ct);
         var checks = new List<FeatureProof>();
         var missing = new List<string>();
+        MasterActionBinding? binding = null;
+        ControlRef? bindingRef = null;
         foreach (var (kind, owner) in RequiredOwners)
         {
             if (kind == "RETENTION_HOLD" && request.Body.TargetValues.ScanRetentionDays >= request.BaseValues.ScanRetentionDays) continue;
             var matches = rows.Where(r => r.Kind == kind).ToArray();
             var row = matches.Length == 1 ? matches[0] : null;
-            FeatureQualification? value = null;
-            if (row != null)
-            {
-                try { value = JsonSerializer.Deserialize<FeatureQualification>(row.Payload, Codec); }
-                catch (JsonException) { /* 损坏原件保持未知。 */ }
-            }
-            if (row == null || row.Id == Guid.Empty || row.Owner != owner || row.Status != "SATISFIED" || value == null
-                || !Text(value.Source, 160) || value.Kind != kind || value.ContractVersion != "1" || value.Owner != owner
-                || value.Environment != environment || value.Tenant != db.CurrentTenantId || value.Warehouse != warehouse
-                || HashBytes(row.Payload) != row.Digest || !Bytes(value).AsSpan().SequenceEqual(row.Payload)
-                || kind == "SINGLE_WRITER" && (value.Writers == null || !value.Writers.SequenceEqual(FeatureGate.Writers)))
+            if (row == null || row.Id == Guid.Empty || row.Owner != owner || row.Status != "SATISFIED"
+                || HashBytes(row.Payload) != row.Digest)
             { missing.Add(kind); continue; }
+            try
+            {
+                if (kind=="MASTER_ACTION")
+                {
+                    var current = await FeatureStore.Warehouse(db,warehouse,ct);
+                    var action = DecodeSource<MasterActionBinding>(row.Payload);
+                    if (current!=request.Body.WarehouseRef || !action.Matches(environment,db.CurrentTenantId,warehouse,current))
+                    { missing.Add(kind); continue; }
+                    binding=action;
+                    bindingRef=new(owner,row.Id.ToString("D"),row.Revision.ToString(),row.Digest);
+                }
+                else if (kind=="MASTER_CONDITIONS")
+                {
+                    if (binding==null || bindingRef==null || !DecodeSource<MasterConditionsOriginal>(row.Payload).Matches(binding,bindingRef))
+                    { missing.Add(kind); continue; }
+                }
+                else
+                {
+                    var value = DecodeSource<FeatureQualification>(row.Payload);
+                    if (!Text(value.Source, 160) || value.Kind != kind || value.ContractVersion != "1" || value.Owner != owner
+                        || value.Environment != environment || value.Tenant != db.CurrentTenantId || value.Warehouse != warehouse
+                        || kind == "SINGLE_WRITER" && !value.Writers.SequenceEqual(FeatureGate.Writers))
+                    { missing.Add(kind); continue; }
+                }
+            }
+            catch (JsonException) { missing.Add(kind); continue; }
             var reference = Reference(row.Id.ToString("D"), row.Revision.ToString(), row, owner);
-            checks.Add(new(new(owner, warehouse + "/" + kind, "PREREQUISITE", reference),
+            checks.Add(new(new(owner, warehouse + "/" + kind, kind.StartsWith("MASTER_") ? "WAREHOUSE_MASTER" : "PREREQUISITE", reference),
                 row.Start, row.End, Original(reference, kind, row)));
         }
         var heads = checks.Select(c => c.Head).ToArray();
@@ -63,6 +84,13 @@ internal sealed class FeatureSources(CP6Context db, Guid environment)
         var snapshot = Reference(request.ChangeId.ToString("D"), "1", new { request.SnapshotRef, Policy, manifest, heads, missing });
         return new(snapshot, manifest, missing.Count == 0 ? "COMPLETE" : "UNKNOWN", [.. checks], [.. missing], heads,
             checks.Select(x => (DateTimeOffset?)x.ValidUntil).Min());
+    }
+
+    private static T DecodeSource<T>(byte[] bytes) where T:class
+    {
+        var value = JsonSerializer.Deserialize<T>(bytes,Codec) ?? throw new JsonException();
+        if (!Bytes(value).AsSpan().SequenceEqual(bytes)) throw new JsonException();
+        return value;
     }
 
     internal static async Task<string[]> Allowed(CP6Context db, UserPermissionContext actor, CancellationToken ct)

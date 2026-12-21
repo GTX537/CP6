@@ -19,6 +19,9 @@ public sealed record PrepareDrain(ControlRef DecisionRef, ControlRef RequestSnap
 public sealed record ApplyFeature(ControlRef RequestSnapshotRef, ControlRef DecisionRef, ControlRef PrerequisiteSnapshotRef,
     string BaseRevision, ControlHead[] ExpectedPrerequisiteHeads, ControlRef? DrainBindingRef);
 public sealed record CancelFeature(ControlRef RequestSnapshotRef, string Reason, Guid? OriginalApplicationKey);
+public sealed record DrainCommandKey(string ContractVersion, string Command, string TargetKey, Guid OperationId);
+public sealed record ReleaseDrain(DrainCommandKey OriginalDrainKey, ControlRef DrainBindingRef,
+    ControlOriginal ClosureOriginal, ControlRef ExpectedGateHead);
 public sealed record ControlHead(string Owner, string SubjectKey, string Role, ControlRef HeadRef);
 public sealed record FeatureQualification(Guid Environment, Guid Tenant, string Warehouse, string Kind,
     string Owner, string ContractVersion, string Source, string[] Writers);
@@ -32,26 +35,29 @@ public sealed record FeatureDecision(ControlRef Reference, Guid SubmissionId, Gu
     string State, DateTimeOffset DecidedAt, string Original, string EvidenceDigest);
 public sealed record FeatureChange(FeatureSnapshot Request, int Sequence, string Decision, string Application,
     FeaturePrerequisites? Prerequisite = null, Guid? SubmissionId = null, Guid? RequestedInstance = null,
-    ControlRef? DrainRef = null, FeatureDecision? Approval = null, FeatureReceipt? ApplicationReceipt = null)
+    ControlRef? DrainRef = null, FeatureDecision? Approval = null, FeatureReceipt? ApplicationReceipt = null,
+    DrainCommandKey? DrainKey = null, ControlRef? ReleaseRef = null)
 {
     [JsonIgnore] public Guid Id => Request.ChangeId;
     [JsonIgnore] public string Warehouse => Request.Body.WarehouseCd;
     public string Revision => $"{Request.ChangeId:D}/{Sequence}";
     [JsonIgnore] public bool Terminal => Application is "APPLIED" or "STALE" || Decision is "REJECTED" or "CANCELLED";
+    [JsonIgnore] public bool NeedsRelease => Application=="STALE" && DrainRef!=null && ReleaseRef==null;
     [JsonIgnore] public bool Closing => Request.BaseValues.ProductionMoveEnabled && !Request.Body.TargetValues.ProductionMoveEnabled
         || Request.BaseValues.SerialLpnEnabled && !Request.Body.TargetValues.SerialLpnEnabled;
 }
 public sealed record FeatureReceipt(Guid OperationId, string Command, string TargetKey, string InputDigest,
     Guid ChangeId, string Code, string? ChangeRevision, Guid? SubmissionId = null, string? NewRevision = null,
     ControlRef? DrainRef = null, ControlRef? Before = null, ControlRef? After = null, bool Terminal = true,
-    string? DrainOutcome = null, string? ConfigurationEpoch = null, ControlRef? Successor = null);
+    string? DrainOutcome = null, string? ConfigurationEpoch = null, ControlRef? Successor = null,
+    ControlRef? RequestSnapshotRef = null, ControlRef? RollbackRef = null);
 public sealed record OpenIntent(string Owner, string OwnerCommandKey, string InputDigest, string Status, string RangeRef);
 public sealed record DrainView(string State, string Coverage, ControlRef? GateRef, OpenIntent[]? OpenIntents)
 {
     public int? OpenIntentCount => Coverage == "COMPLETE" ? OpenIntents?.Length : null;
 }
 public sealed record FeatureView(FeatureChange Change, FeatureContext Effective, FeaturePrerequisites Prerequisites,
-    FeatureDecision? Decision, DrainView Drain, object Propagation);
+    FeatureDecision? Decision, DrainView Drain, object Propagation, ControlOriginal? ClosureOriginal = null);
 public interface IWmsControlFeatures
 {
     Task<FeatureContext> FeatureAsync(string warehouse, CancellationToken ct = default);
@@ -59,6 +65,7 @@ public interface IWmsControlFeatures
     Task<FeatureReceipt> CreateFeatureAsync(ControlCommand<CreateFeature> command, CancellationToken ct = default);
     Task<FeatureReceipt> SubmitFeatureAsync(Guid id, ControlCommand<SubmitFeature> command, CancellationToken ct = default);
     Task<FeatureReceipt> PrepareDrainAsync(Guid id, ControlCommand<PrepareDrain> command, CancellationToken ct = default);
+    Task<FeatureReceipt> ReleaseDrainAsync(Guid id, ControlCommand<ReleaseDrain> command, CancellationToken ct = default);
     Task<FeatureReceipt> ApplyFeatureAsync(Guid id, ControlCommand<ApplyFeature> command, CancellationToken ct = default);
     Task<FeatureReceipt> CancelFeatureAsync(Guid id, ControlCommand<CancelFeature> command, CancellationToken ct = default);
     Task<FeatureReceipt> OriginalFeatureAsync(Guid operationId, string command, string target, CancellationToken ct = default);

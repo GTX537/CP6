@@ -37,7 +37,11 @@ public sealed partial class WmsFeatureFlagChangeService
                     WHERE e.tenant_id={_db.CurrentTenantId} AND e.warehouse={warehouse}
                       AND NOT EXISTS(SELECT FROM cp6_wms_ctrl_v3.events n WHERE n.tenant_id=e.tenant_id
                         AND n.change_id=e.change_id AND n.revision>e.revision)
-                      AND e.state NOT IN ('APPLIED','STALE','CANCELLED','REJECTED_NO_EFFECT')) AS "Value"
+                      AND (e.state NOT IN ('APPLIED','STALE','RELEASED','CANCELLED','REJECTED_NO_EFFECT')
+                        OR e.state='STALE' AND (SELECT g.state FROM cp6_wms_ctrl_v3.gates g
+                            WHERE g.tenant_id=e.tenant_id AND g.environment_id=e.environment_id
+                              AND g.warehouse=e.warehouse AND g.change_id=e.change_id
+                            ORDER BY g.sequence DESC LIMIT 1)='PREPARED')) AS "Value"
                     """).SingleAsync(t)) throw Error("WM-FEATURE-CHANGE-ACTIVE");
             }
             return await SubmitCoreAsync(request, actor?.UserId ?? requestedById, actor == null ? requestedBy : actor.UserName, t);

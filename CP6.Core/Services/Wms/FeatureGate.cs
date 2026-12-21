@@ -62,12 +62,22 @@ internal sealed class FeatureGate(CP6Context db, Guid environment)
     private static ControlRef GateReference(GateRow row) =>
         new(Owner,row.Head.ToString("D"),"1",HashBytes(row.Original));
 
+    private bool Prepared(FeatureChange change,GateRow? row) =>
+        row?.Environment==environment && row.ChangeId==change.Id && row.State=="PREPARED" &&
+        row.Operation==change.DrainKey?.OperationId && GateReference(row)==change.DrainRef &&
+        row.BlockMove!=change.Request.Body.TargetValues.ProductionMoveEnabled &&
+        row.BlockSerial!=change.Request.Body.TargetValues.SerialLpnEnabled;
+
+    internal async Task<bool> IsPrepared(FeatureChange change,CancellationToken ct) =>
+        Prepared(change,await Latest(db,change.Warehouse,ct));
+
     internal async Task<ControlRef> Install(FeatureChange change, Guid operation, string state, FeatureValues target,
         object proof, CancellationToken ct)
     {
         var current = await Latest(db,change.Warehouse,ct);
-        if (current != null && (current.Environment != environment || current.State == "PREPARED"
-            && (change.DrainRef != GateReference(current) || change.Id != current.ChangeId))) throw Conflict("NEWER_CONTROL_CONFLICT");
+        if (current!=null && current.Environment!=environment ||
+            (current?.State=="PREPARED" || change.DrainRef!=null || state=="RELEASED") && !Prepared(change,current))
+            throw Conflict("NEWER_CONTROL_CONFLICT");
         var head = Guid.NewGuid();
         var original = Bytes(new { environment, db.CurrentTenantId, change.Id, change.Warehouse, operation, head, state,
             target, previous = current?.Head, change.Request.SnapshotRef, proof });
@@ -88,9 +98,9 @@ internal sealed class FeatureGate(CP6Context db, Guid environment)
             return new("UNKNOWN","UNKNOWN",change.DrainRef,null);
         if (current.State == "SUCCESSOR_CONTROL_BOUND" && change.Application == "APPLIED")
             return new(current.State,"COMPLETE",GateReference(current),[]);
-        if (current.State != "PREPARED" || GateReference(current) != change.DrainRef ||
-            current.BlockMove == change.Request.Body.TargetValues.ProductionMoveEnabled ||
-            current.BlockSerial == change.Request.Body.TargetValues.SerialLpnEnabled)
+        if (current.State=="RELEASED" && GateReference(current)==change.ReleaseRef)
+            return new("RELEASED","COMPLETE",change.ReleaseRef,[]);
+        if (!Prepared(change,current))
             return new("UNKNOWN","UNKNOWN",change.DrainRef,null);
         var intents = await Open(change, ct);
         return new("PREPARED","COMPLETE",change.DrainRef,intents);

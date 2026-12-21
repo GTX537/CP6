@@ -330,8 +330,20 @@ test('WP1025 原申请失联后重开控制台只查原键', async ({ page }) =>
   await dialog.locator('[data-serial]').uncheck()
   await dialog.locator('[data-reason]').fill('模拟关闭')
   await dialog.locator('[data-ticket]').fill('CHG-200')
+  let rejectedKey = ''
+  await page.route('**/api/wms/controls/feature-changes', async route => {
+    rejectedKey = route.request().postDataJSON().operationId
+    await route.fulfill({ status:400,json:{code:400,message:'WMS_CONTROL_INVALID'} })
+  }, { times:1 })
+  await dialog.locator('[data-days]').fill('29')
+  await dialog.locator('[data-create]').click()
+  await expect(dialog.locator('[data-reason]')).toHaveValue('模拟关闭')
+  await expect(dialog.locator('[role=status]')).toContainText('30 至 3650')
+  await dialog.locator('[data-days]').fill('180')
   await dialog.locator('[data-create]').click()
   await expect(dialog.locator('[data-recover]')).toBeEnabled()
+  expect(rejectedKey).not.toBe('')
+  expect(capturedMutations[0]!.body.operationId).not.toBe(rejectedKey)
   expect(capturedMutations[0]).toMatchObject({
     path: '/api/wms/controls/feature-changes',
     body: { operationId: expect.any(String), expectedRevision: null, targetKey: 'warehouse/SIMULATED/feature-changes',

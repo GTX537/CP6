@@ -103,7 +103,7 @@ public sealed class FeatureApproval(CP6Context db, ScopeAuthorizationFenceV1 sco
     }
 
     internal static async Task<FeatureDecision?> Exact(CP6Context db, ScopeAuthorizationFenceV1 scope,
-        FeatureChange change, CancellationToken ct)
+        FeatureChange change, CancellationToken ct, ScopeAuthorizationLeaseV1? authority = null)
     {
         if (change.SubmissionId is not Guid submission) return null;
         var env = scope.EnvironmentId;
@@ -147,6 +147,22 @@ public sealed class FeatureApproval(CP6Context db, ScopeAuthorizationFenceV1 sco
                 && x.Status == taskStatus && x.AssigneeId == principal, ct)) throw Fenced();
         if (actor==original.StarterId || principal==original.StarterId) throw Conflict("FEATURE-SELF-APPROVAL");
         if (actor!=principal) throw Fenced();
+        if (authority!=null)
+        {
+            // 决定源已验证原件摘要。只取终态任务对应的原投票，不能将重新启用的映射当作旧代次。
+            using var evidence = JsonDocument.Parse(proof.Evidence);
+            var voteId = d.TerminalActor.GetProperty("permissionEvidenceRef").GetProperty("id").GetGuid();
+            var votes = evidence.RootElement.GetProperty("votes").Deserialize<ApprovalVoteV2[]>(ApprovalBindingOwnerV2.Json);
+            var vote = votes?.SingleOrDefault(v=>v.Id==voteId && v.TaskId==task && v.InstanceId==d.InstanceId);
+            if (vote==null || vote.Approved!=(d.Decision=="APPROVED") || vote.Authority.PrincipalId!=principal ||
+                vote.Authority.ActualHandlerId!=actor || vote.Authority.Assignment.SubmissionId!=submission ||
+                vote.Authority.Scope!=authority.Snapshot)
+                throw new ScopeAuthorizationExceptionV1("SCOPE_AUTHORITY_CHANGED",409);
+            var instance = await db.Wf_FlowInstances.AsNoTracking().SingleAsync(x=>x.Id==d.InstanceId,ct);
+            var current = await new ApproverResolver(db,exactConditions:true).ResolveAsync(vote.Authority.Assignment.Rule,
+                new() { StarterUserId=instance.StarterId, VarsJson=instance.VarsJson });
+            if (!current.ApproverIds.Contains(principal)) throw Fenced();
+        }
         await FeatureSources.RequireActor(db,actor,change.Warehouse,true,ct);
         await FeatureSources.RequireActor(db,original.StarterId,change.Warehouse,false,ct);
         return new(new("Main Workflow",d.DecisionId.ToString("D"),d.Sequence,parsed.Full),submission,d.InstanceId,

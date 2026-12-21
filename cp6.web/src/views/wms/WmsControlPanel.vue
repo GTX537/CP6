@@ -53,6 +53,9 @@
         <p v-if="detail.prerequisites.coverage !== 'COMPLETE'">前提不完整，待核对 {{ detail.prerequisites.missing.join('、') }}</p>
         <div class="row">
           <button @click="readChange(changeId)">刷新进度</button>
+          <button v-if="detail.change.application === 'STALE' && detail.change.drainKey && detail.closureOriginal &&
+            detail.drain.state === 'PREPARED'" data-release :disabled="busy || !canWrite || detail.drain.openIntentCount !== 0"
+            @click="advance('release-feature-drain')">核对原回执并解除准备控制</button>
           <button v-if="detail.decision?.state === 'REJECTED' && detail.change.decision !== 'REJECTED'"
             :disabled="busy" @click="advance('apply-feature-change')">记录拒绝结果</button>
           <template v-if="detail.change.decision === 'NOT_REQUESTED' && detail.change.application !== 'STALE'">
@@ -70,7 +73,7 @@
         <div class="row">
           <label><input v-model="draft.productionMoveEnabled" data-move type="checkbox">移动作业</label>
           <label><input v-model="draft.serialLpnEnabled" data-serial type="checkbox">序列号与 LPN</label>
-          <label>扫码保留天数 <input v-model.number="draft.scanRetentionDays" type="number" min="30" max="3650"></label>
+          <label>扫码保留天数 <input v-model.number="draft.scanRetentionDays" data-days type="number" min="30" max="3650"></label>
         </div>
         <div class="row">
           <label>原因 <input v-model.trim="reason" data-reason maxlength="500"></label>
@@ -250,6 +253,13 @@ function create() {
 }
 function advance(action: string) {
   const v = detail.value!, c = v.change, r = c.request, p = c.prerequisite, policy = v.effective.featurePolicyRef
+  if (action==='release-feature-drain') {
+    const target = 'feature-changes/' + uuid(r.changeId), key = c.drainKey
+    if (!key || key.targetKey!==target || key.command!=='prepare-feature-drain' || key.contractVersion!=='S1-WMS-CTRL-3' ||
+      !uuid(key.operationId) || !c.drainRef || !v.closureOriginal) { message.value=explain('NEWER_CONTROL_CONFLICT'); return }
+    write(action,target,c.revision,{originalDrainKey:key,drainBindingRef:c.drainRef,closureOriginal:v.closureOriginal,expectedGateHead:c.drainRef})
+    return
+  }
   const requestSnapshotRef = r.snapshotRef, decisionRef = v.decision?.reference, baseRevision = r.body.baseRevision
   const body = action === 'submit-feature-approval' ? { requestSnapshotRef, prerequisiteSnapshotRef:v.prerequisites.snapshotRef,
     expectedBaseRevision:baseRevision,approvalPolicyRef:policy } : action === 'cancel-feature-change' ?
@@ -273,21 +283,29 @@ async function send(intent: Intent, query = false) {
       { params:{contractVersion:e.contractVersion,command:intent.action,targetKey:e.targetKey} })
       : isRole ? await http.put(root + path,e) : await http.post(root + path,e)
   } catch (err: any) {
-    if (!current(n)) return
+    if (!current(n) || pending.value?.envelope.operationId !== e.operationId) return
     result = err?.response?.data
     const code = err?.response?.data?.message
-    if (!query && ['TECHNICAL_RETRY','FEATURE-REVISION-CONFLICT','FEATURE-WITHDRAWAL-REQUIRED','FEATURE-APPROVAL-MISMATCH'].includes(code)) {
-      save({ ...intent,state:'ROLLED_BACK' })
+    if (!query && intent.state!=='RESUME' && err?.response?.status===400 && err.response.data?.code===400 &&
+      code==='WMS_CONTROL_INVALID' && !Object.hasOwn(err.response.data,'operationId')) {
+      clearDraft(false)
+      message.value = isRole ? t('范围输入无效，请核对仓库、库区和原因后重新提交。') : explain(code)
+      return
+    }
+    if (!query && ['TECHNICAL_RETRY','FEATURE-REVISION-CONFLICT','FEATURE-WITHDRAWAL-REQUIRED','FEATURE-APPROVAL-MISMATCH',
+      'SCOPE_MAPPING_DISABLED','SCOPE_MAPPING_REQUIRED','SCOPE_AUTHORITY_CHANGED','NEWER_CONTROL_CONFLICT','REQUIRED_FENCED'].includes(code)) {
+      save({ ...intent,state:intent.state==='RESUME' ? 'RESUME' : 'ROLLED_BACK' })
       message.value = explain(code)
       return
     }
   } finally { if (current(n)) busy.value = false }
   if (!current(n) || pending.value?.envelope.operationId !== e.operationId) return
   if (!controlMatch(intent,result)) { message.value = explain('UNKNOWN'); return }
-  message.value = explain(result.code)
+  message.value = result.code==='STALE' && e.body.drainBindingRef
+    ? t('审批依据已过时，配置未变。请核对原门与无效果回执，解除准备控制后再申请。') : explain(result.code)
   if (result.code === 'FAILED_NO_EFFECT' && result.terminal === false) { save({ ...intent,state:'RESUME' }); return }
   if (!isRole && !result.terminal) return
-  const success = ['DRAFT','SUBMITTED','APPLIED','PREPARED','CANCELLED'].includes(result.code)
+  const success = ['DRAFT','SUBMITTED','APPLIED','PREPARED','CANCELLED','RELEASED'].includes(result.code)
   clearDraft(success)
   if (isRole) { if (success) { roleId.value = result.roleId!; await readRole() } }
   else if (result.changeId && (success || intent.action !== 'create-feature-change')) await readChange(result.changeId)
