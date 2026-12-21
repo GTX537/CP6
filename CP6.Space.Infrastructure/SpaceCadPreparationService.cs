@@ -309,6 +309,7 @@ public sealed class SpaceCadPreparationService(
                 select new { version, model })
             .SingleOrDefaultAsync(cancellationToken) ?? throw NotFound();
         access.EnsureSiteAccess(result.model.SiteId, write: true);
+        await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         if (result.version.Status != SpaceVersionStatus.Draft)
             throw new SpaceProblemException(
                 SpaceErrorCodes.VersionStateInvalid,

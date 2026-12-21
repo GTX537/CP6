@@ -297,12 +297,9 @@ public sealed partial class SpaceUnderlayV1Service : ISpaceUnderlayV1Service
                         ?? throw NotFound(
                             SpaceErrorCodes.LogicalIdNotFound,
                             "Space floor logical identity");
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                floorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
+            var frozen = await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken);
+            if (!frozen)
+                await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
             var concurrentReplay = await ReadAttachReplayAsync(
                 versionId,
                 floorLogicalId,
@@ -315,6 +312,7 @@ public sealed partial class SpaceUnderlayV1Service : ISpaceUnderlayV1Service
                 await CommitUnderlayWriteAsync(transaction, cancellationToken);
                 return concurrentReplay;
             }
+            if (frozen) throw SpaceFrozenWriteGate.Rejected();
             EnsureUnderlayRevisions(
                 version,
                 floor,
@@ -543,12 +541,9 @@ public sealed partial class SpaceUnderlayV1Service : ISpaceUnderlayV1Service
                         ?? throw NotFound(
                             SpaceErrorCodes.LogicalIdNotFound,
                             "Space floor logical identity");
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                request.FloorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
+            var frozen = await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken);
+            if (!frozen)
+                await EnsureActiveEditLeaseAsync(versionId, request.FloorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
             var concurrentReplay = await ReadCalibrationReplayAsync(
                 versionId,
                 request.FloorLogicalId,
@@ -561,6 +556,7 @@ public sealed partial class SpaceUnderlayV1Service : ISpaceUnderlayV1Service
                 await CommitUnderlayWriteAsync(transaction, cancellationToken);
                 return concurrentReplay;
             }
+            if (frozen) throw SpaceFrozenWriteGate.Rejected();
             EnsureUnderlayRevisions(
                 version,
                 floor,
@@ -730,6 +726,7 @@ public sealed partial class SpaceUnderlayV1Service : ISpaceUnderlayV1Service
         if (result is null)
             throw NotFound(SpaceErrorCodes.VersionNotFound, "Space version");
         EnsureWritable(result.Model);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
         return (result.Version, result.Model);
     }
 

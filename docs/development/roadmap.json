@@ -184956,6 +184956,11 @@
       "at": "2026-12-21T03:14:27.070345+00:00",
       "evidence": "docs/development/evidence/WP08-07/DELIVERY.md",
       "change": "在草稿 #1492 登记 WP08-07 工序执行、报工和计量预算 DONE。首轮五处问题经 R1、R2 修正。两独立登记域各报良 100，首次投入和最终候选各 100，无库存效果。开发累计 6976 秒，复核和台账单列。工程与资源联验分别由 WP08-18、WP14-05 接续。产品接合与台账须同 PR 受保护合入 main 并回读确认后生效，届时预计 203/405，完整目标 11/125、修订运行 15/247 不变。"
+    },
+    {
+      "at": "2026-12-21T04:13:53.803485+00:00",
+      "evidence": "docs/development/evidence/WP13-02/DELIVERY.md",
+      "change": "在草稿 #1494 同一 PR 登记 WP13-02 设计永久冻结门及写者接入 DONE。首次复核发现部分原键回放遗漏当前站点资格。R1 修正后实跑 11 项，独立增量复核站点五例与合并目录一例通过。开发累计 7178 秒，复核和台账单列。产品与台账受保护合入 main 并回读确认后生效，届时预计 204/405。SPACE-DES-01 保持开放，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -251089,20 +251094,249 @@
         "file:Main:CP6.Space.Infrastructure/Cp6SpaceRuntimeMaterializer.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP13.md",
       "card_anchor": "wp13-02",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp13-02",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-20T16:09:51.627703Z",
+        "baseline_sha": "9ba10337757293a756b01412148d1b9ad606278b",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/CARD.md",
+          "sha256": "864e595cc0c8ba78574013ef82654e7e0d22c54cdbbb082af809ad5c5e5153b0"
+        },
+        "precheck": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/PRECHECK.md",
+          "sha256": "39bdae75020e7dd57dff21e2b33551f0f59d4c562b5baa45d1f0af99052a578f"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/R1.md",
+          "sha256": "947d7f09721ac75aa49373bf0f8bc5b21a01bc2de6e98582b23051a97a4e7522"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/LEDGER.md",
+          "sha256": "e6596eb8c347ae1f95939b5e58a91c4c1e3f7281f592a8584d51384489847c02",
+          "scope": "本机主总控委托 DEV-2 在产品增量复核通过后为草稿 #1494 追加台账和派生文档。仅核本地引用，保留分支，后续受保护合入及远端回读交总控。"
+        },
+        "entry_evidence": "docs/development/evidence/WP13-02/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP13-02/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "Main 借用 DEV-2。七个直接前置及 WP02-13b、WP02-21b 均 DONE，来源和采用提交均为开工基线祖先。独立 FrozenBinding 和 writeGateRevision 保留 Draft/Ready 枚举。旧入口、DesignV1、后台执行器及反向绑定和放置共用版本事务门。未知在途写阻止封存，原提交按当前读权只读恢复。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP13-02/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP13-02/RECEIPT.md",
+          "sha256": "34e2885648f61571d902fc3a519fbc671122b57fa9d6731029f9bf1cfbe9da0c",
+          "source_sha": "38888271304582b61500a4e4ed52dd951ba5a463",
+          "source_tree": "2aedcde0b3aa4028d9d87399a4ef00c5bea80d71",
+          "command": "dotnet build Release，run-cp6-tests.py --no-build --jobs 1 定向分组，另跑 Space 独立夹具和作业合同。",
+          "environment": "DEV-2，Windows，隔离 PostgreSQL 18。模拟站点、文件、目标预留、图形及已审提案。实际调用 HTTP、Owner 事务、作业领取与执行器。",
+          "observed_at": "2026-12-20T17:56:57.223796Z",
+          "scope": "DELIVERY.md 第 23–39、74–101 行。按方法和参数取最后有效结果，118 项通过，0 失败、0 跳过。冻结 16、目录与旧用仓 5、独立 Space 3、作业合同 4、匹配与应用 25、编辑 17、底图 21、来源 14、校验及物化 13。验证 Ready 冻结挡新写、相反锁序、排队后冻结挡实际提交且源不变、重获租约仍拒写、未知不释放及原提交只读。旧写点清单含静态核对，未实跑完整历史重发。首轮未测站点切换。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-02/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP13-02/RECEIPT-R1.md",
+          "sha256": "dd55c89f8b78aa7473db4bd7d77cc705ccc5b55243f85bd88e9f7d2ddf1578c4",
+          "source_sha": "7f378578c4626d44b0f2fa680532d39b6b67a471",
+          "source_tree": "933a8dcf38a072319f84a4e5396fe5373df36f6f",
+          "command": "dotnet build CP6.Tests/CP6.Tests.csproj -c Release，run-cp6-tests.py --no-build --jobs 1 精确筛选 site、source。",
+          "environment": "DEV-2，Windows，隔离 PostgreSQL 18。模拟站点、扫描、文件、图形和旧 Run 失败。实际执行 HTTP、权限、作业受理、持久化、封存和查询。",
+          "observed_at": "2026-12-21T03:56:06.989004Z",
+          "scope": "DELIVERY.md 第 103–123 行。R1 构建 314 警告、0 错误。新增 SpaceFrozen_replay_requires_current_design_site 五例。Excel 预检、CAD 启动与重试、AI 创建及基于旧 Run 创建先核站点，再核原作业或 Run。可读时无租约仍可回放，切回旧站点后拒绝。同路径固定诊断字段后命中、未命中及适用异体均为 404 同体，快照不变。另复验 PGT017 来源处理与暂停的六个顺序用例。实跑 11/11，失败和跳过均为 0。六项替换旧结果，其余 112 项按原件复用，不累加。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP13-02/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-02/WP13-02-VERIFY-R1/RECEIPT.md",
+          "sha256": "401e1318d8af784a18db39d255c9512795fd0a579bd48b82067192317bbb4427",
+          "source_sha": "7f378578c4626d44b0f2fa680532d39b6b67a471",
+          "source_tree": "933a8dcf38a072319f84a4e5396fe5373df36f6f",
+          "command": "独立 Release 构建，run-cp6-tests.py --no-build --jobs 1 复核 site 和 Reviewed_catalog_matches_packaged_migrations。",
+          "environment": "INTEGRATION-2，Windows，隔离 PostgreSQL 18。站点、文件、图形、扫描和旧 Run 失败使用模拟输入。",
+          "observed_at": "2026-12-21T04:08:52.462319Z",
+          "scope": "独立增量复核回执第 7–41 行。构建 315 警告、0 错误。站点五例和合并目录比较一例通过，最终有效 6/6，无跳过。目录首次因启动脚本误开生成模式，在比较前失败。仅移除子进程生成开关后复用构建重试该失败项。五例与执行方重叠，目录属于复用的 112 项，其余 111 项沿用原证据。内部恢复服务冻结命中仅静态核对，未测跨路径原始字节及网络时延。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP13-02/DELIVERY.md",
+        "source_sha": "7f378578c4626d44b0f2fa680532d39b6b67a471",
+        "remote_main_sha": "7f378578c4626d44b0f2fa680532d39b6b67a471",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1494",
+        "scope": "两处 SHA 均指草稿 #1494 已推送并经独立增量复核的产品祖先。尚未确认远端 main 采用。产品与台账须随同一 PR 受保护合入 main，由总控回读确认同时包含两提交后，本卡 DONE 才生效。仅交付永久冻结门及写者接入，未关闭 SPACE-DES-01，未认定真实发布、WMS 采纳或完整原 AC 通过。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：S02-00采用后的PostgreSQL布局/上下文、IAM当前授权与所有写者最终fence、Main Owner事务/原键查询与审计。",
         "WP02：durable JOB状态/lease epoch和真实PG事务共门能力；本卡底座不等待SPACE发布消费者完成。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
-      ]
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP13-02/DELIVERY.md",
+        "started_at": "2026-12-20T16:10:16.973798Z",
+        "official_started_at": "2026-12-20T16:09:51.627703Z",
+        "technical_verified_at": "2026-12-21T03:56:06.989004Z",
+        "verified_at": "2026-12-21T04:08:52.462319Z",
+        "verification_time_evidence": "采用各阶段 run.done 或 run-r1.done 的 UTC 结束记录，含回执尾段。技术核验取 R1 开发结束，独立复核取增量复核结束。",
+        "effective_seconds": 7178,
+        "size": "L",
+        "budget_seconds": 28800,
+        "mandatory_split_seconds": 43200,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-21",
+          "WP02-21b",
+          "WP13-01"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/LEDGER.md",
+          "sha256": "e6596eb8c347ae1f95939b5e58a91c4c1e3f7281f592a8584d51384489847c02",
+          "scope": "按 LEDGER.md 第 8 行与各轮起止原件计至进程结束。首轮墙钟上取整 6401 秒，重步骤排锁共 1828 秒，仅扣 RECEIPT.md 第 71 行可分离的 635 秒。R1 未扣等待。开发 5766 + 1412 = 7178 秒，余 21622 秒，未到 14400 秒检查点。主控将墙钟截止从 2026-12-21T04:10:16Z 调至 05:00:00Z，未增加预算、缓冲或返工轮次。轮间等待和证据复用不重复计时。",
+          "segments": [
+            {
+              "stage": "首轮",
+              "started_at": "2026-12-20T16:10:16.973798Z",
+              "finished_at": "2026-12-20T17:56:57.223796Z",
+              "net_lock_wait_seconds": 635,
+              "effective_seconds": 5766,
+              "end_record": {
+                "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/run.done",
+                "sha256": "48b6243e505b980b600d34a9235d414f37a34c1790f1ef400d4a842f507c1ad6"
+              }
+            },
+            {
+              "stage": "R1",
+              "started_at": "2026-12-21T03:32:35.190764Z",
+              "finished_at": "2026-12-21T03:56:06.989004Z",
+              "net_lock_wait_seconds": 0,
+              "effective_seconds": 1412,
+              "end_record": {
+                "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/run-r1.done",
+                "sha256": "5258bfd705c77d8c31bcdbb48dab55bea90f824d0c3558b5801269d56ca3fc66"
+              }
+            }
+          ]
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1250,
+          "r1_effective_seconds": 684,
+          "total_effective_seconds": 1934,
+          "scope": "主控归档各轮 run.start 至 run.done 含尾段向上取整。首审 2026-12-20T17:58:23.722639Z 至 2026-12-20T18:44:13.070698Z 共 2750 秒，按首审回执第 78 行从排锁 2154 秒中仅扣纯等待 1500 秒。增量复核 2026-12-21T03:57:29.056721Z 至 2026-12-21T04:08:52.462319Z 共 684 秒，未扣等待。轮间排队不计，独立复核不计入开发卡池。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-21T04:09:19.847181Z",
+          "as_of": "2026-12-21T04:13:53.803485+00:00",
+          "elapsed_seconds": 274,
+          "scope": "本轮首次启动至登记快照的墙钟时间向上取整。生成、核对和提交后的累计时间见 RECEIPT-LEDGER.md，单列且不计入开发或复核。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮开发",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/RECEIPT.md",
+              "sha256": "34e2885648f61571d902fc3a519fbc671122b57fa9d6731029f9bf1cfbe9da0c"
+            },
+            "candidate_commit": "38888271304582b61500a4e4ed52dd951ba5a463",
+            "candidate_tree": "2aedcde0b3aa4028d9d87399a4ef00c5bea80d71",
+            "observed_at": "2026-12-20T17:56:57.223796Z",
+            "result": "PASS",
+            "scope": "执行回执第 20–30 行。red 因缺冻结原件失败。probes 6/7，修正 Draft 与 Ready 比较时点。gate 15/16，改为保留作业失败诊断且不改冻结 Run，recovery 7/7。workers 20/25，四例补齐匹配夹具的真实授权服务，一例纠正独立预览制品的编辑权要求，match 11/11。原失败保留，最终按输入与影响范围去重为 118 项。 执行时为开工基线上的工作区，按补丁对象和受影响路径复用，未证明所有本地字节相同。",
+            "tested_base_sha": "9ba10337757293a756b01412148d1b9ad606278b"
+          },
+          {
+            "stage": "首次独立复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-02/WP13-02-VERIFY/RECEIPT.md",
+              "sha256": "6a3fe6b222dda87c0157a98e60b12da77090493cd3b41942848bf038ab1dbfa4"
+            },
+            "tested_commit": "38888271304582b61500a4e4ed52dd951ba5a463",
+            "tested_tree": "2aedcde0b3aa4028d9d87399a4ef00c5bea80d71",
+            "observed_at": "2026-12-20T18:44:13.070698Z",
+            "result": "FAIL",
+            "scope": "首审回执第 7–11、25–29 行。focus 八例通过，与首轮重叠。代码对照发现 Excel、CAD 和 AI 部分冻结命中在复核当前站点前返回原键结果。旧头未实跑站点切换 HTTP 反例。"
+          },
+          {
+            "stage": "R1 修正及主线接合",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP13-02/RECEIPT-R1.md",
+              "sha256": "dd55c89f8b78aa7473db4bd7d77cc705ccc5b55243f85bd88e9f7d2ddf1578c4"
+            },
+            "candidate_commit": "7f378578c4626d44b0f2fa680532d39b6b67a471",
+            "candidate_tree": "933a8dcf38a072319f84a4e5396fe5373df36f6f",
+            "observed_at": "2026-12-21T03:56:06.989004Z",
+            "result": "PASS",
+            "scope": "R1 回执第 8–10、17–37 行。ce2963907e59df8505ea204602b4482480bb33a8 保留主线 2510 个触发器和 784 个函数，Core 迁移按工序 142000、预留 160000、冻结 162000 排列。夹具实际安装合并迁移，双序前滚沿用首轮。查键和冲突前核当前站点，命中后复用普通读取核归属。以第一次接合后的工作区实跑 11 项。第二次接合 47ce653e42138d00bb6f2dbab7e08fec7e4e28b0 只纳入主线库存登记及其测试，逐项核对六个业务文件和一个测试文件的对象与最终提交一致，未重跑。",
+            "tested_base_sha": "ce2963907e59df8505ea204602b4482480bb33a8"
+          },
+          {
+            "stage": "R1 独立增量复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP13-02/WP13-02-VERIFY-R1/RECEIPT.md",
+              "sha256": "401e1318d8af784a18db39d255c9512795fd0a579bd48b82067192317bbb4427"
+            },
+            "tested_commit": "7f378578c4626d44b0f2fa680532d39b6b67a471",
+            "tested_tree": "933a8dcf38a072319f84a4e5396fe5373df36f6f",
+            "observed_at": "2026-12-21T04:08:52.462319Z",
+            "result": "PASS",
+            "scope": "复核回执第 22–41 行。五条站点路径通过。catalog 首次启动参数有误，未比较目录。更正启动设置后 catalog-compare 通过。复用首次复核未受影响部分，未重新验收整卡。"
+          }
+        ],
+        "rework_rounds": 1,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP13-02/DELIVERY.md",
+          "inventory_count": 9,
+          "original_ac_count": 9,
+          "supplemental_count": 0,
+          "revision_count": 0,
+          "scope": "DELIVERY.md 第 41–54、103–123 行对应 foundation.json 的 /targets/21。仅记录冻结门观察点，实测与静态核对按报告第 23–39、74–101 行区分。九项原 AC 仍为 NOT_RUN。/targets/20 的 AC-XM08 和 R01、R03 子场景不扩分母，XI05、XI08、XA04、XA06、XA07 只联验本门。",
+          "applicable": [
+            "AC-XD01 核对同版编辑与封存的双向竞争、R03 冻结写和在途未知。WP13-03、WP13-08 联验 R01 真实编辑、固定修订和完整发布 manifest。",
+            "AC-XD02 核对冻结后补偿保护旧源。WP13-09、WP13-12 联验采纳后撤销与合法后继。",
+            "AC-XD03 分别核对独立模板预览与套用目标的冻结限制。WP13-12 接完整创建、来源及版本兼容。",
+            "AC-XD04 核对旧 Published 和 current 不变，不生成 WMS 成功。WP13-10、WP14-09 接真实晋升和存量迁移。",
+            "AC-XD05 核对封存仅限 Production，原用途枚举不变。WP13-08、WP13-13 核全部新旧发布入口。",
+            "AC-XD06 核对历史不改写，R1 原键回放受当前站点读权限制。WP13-08、WP13-09 接完整历史重发及新身份。",
+            "AC-XD07 核对 R03 底图附加、校准及历史补偿受门约束。WP13-12 接原版几何、撤销及重做往返。",
+            "AC-XD08 核对 R03 迟到作业挡写，R1 复验 Excel、CAD 和 AI 当前站点资格。WP13-06、WP13-07、WP13-08 接固定文件、解析及发布来源全链。",
+            "AC-XD09 核对 R03 保护来源移除和替换。WP13-12 与 FILE 接完整保留和受限读取。"
+          ],
+          "deferred": [
+            "AC-XM08 R03 承接 WP13-01 的冻结后编码及重建保护。WP13-03 负责受保护位置和旧预览失效，WP13-08 接 R01 准确封存。",
+            "通用 Import 执行器仍不可用。未验全量、前端、真实存量库、外部专业链、正式发布、WMS 采纳及部署。"
+          ]
+        },
+        "direct_successors": [
+          "WP13-03",
+          "WP13-07",
+          "WP13-08",
+          "WP13-12",
+          "WP13-16",
+          "WP13-17",
+          "WP14-07",
+          "WP14-08",
+          "WP14-09"
+        ],
+        "remaining_scope": "DELIVERY.md 第 56–68 行。WP13-03 接编码、拖拽、重建预览和位置保护，WP13-07 接导入原子应用与恢复，WP13-08 接完整 Target、正式源批准、发布信封与 outbox，WP13-12 接后继草稿、模板与底图兼容，WP13-16 接真实 AI 生成、预算与来源，WP13-17 接提案审阅和应用。WP14-07、WP14-08、WP14-09 分别接实际采用、跨域撤权和迟到恢复、存量迁移及旧写者演练。WP10-06 仅按条件消费，完整 Owner 集涉及 SPACE 时还须 WP10-51 实际纳管，否则保持 PENDING。"
+      }
     },
     {
       "id": "WP13-03",
@@ -326449,7 +326683,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1566576.532,
+      "effective_seconds": 1573754.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -326613,7 +326847,8 @@
         "WP11-52",
         "WP11-36",
         "WP10-08",
-        "WP08-07"
+        "WP08-07",
+        "WP13-02"
       ],
       "closed_targets": [
         "OA-DEF-01",

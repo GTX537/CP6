@@ -12,6 +12,9 @@ public interface ISpaceArtifactWriteAuthority
 {
     Task<DateTime?> AuthorizeTenantAsync(SpaceContext context, CancellationToken cancellationToken);
     void ConfirmTenantExpiry(DateTime? expiresAt);
+    Task AuthorizeDesignActorAsync(SpaceContext context, Guid actor, SpaceJobType kind, CancellationToken ct) =>
+        throw new SpaceJobProcessingException(SpaceJobFailureKind.Security, "SPACE_DESIGN_AUTHORITY_REQUIRED",
+            "无法核对作业原申请人的设计权限。");
 }
 
 internal sealed class SpaceArtifactWriteTransaction(
@@ -27,8 +30,23 @@ internal sealed class SpaceArtifactWriteTransaction(
     private readonly List<(Guid FileId, string StorageKey)> _published = [];
     private readonly DateTime? _completionLeaseExpiry = completingJob ? currentJob?.LockExpiresAtUtc : null;
     private bool _preservePublished;
+    private Guid? _designVersion;
+
+    // 匹配预览只提交隔离文件和制品，沿用已受理作业的读取资格。任何来源或场景写回均须另核申请人。
+    private bool MatchArtifactOnly => files != null && currentJob?.JobType == SpaceJobType.ExcelCadMatch;
 
     internal SpaceJob? CompletionJob => completingJob ? currentJob : null;
+
+    internal async Task RequireDesignAsync(Guid versionId, CancellationToken ct)
+    {
+        if (!context.Database.IsNpgsql()) return;
+        if (currentJob == null || authority == null)
+            throw new SpaceJobLeaseLostException("无法确认原作业的当前领取。");
+        if (!MatchArtifactOnly)
+            await authority.AuthorizeDesignActorAsync(context, currentJob.RequestedBy, currentJob.JobType, ct);
+        await SpaceFrozenWriteGate.CheckWorkerAsync(context, currentJob, versionId, ct);
+        _designVersion = versionId;
+    }
 
     internal static Task<SpaceArtifactWriteTransaction> BeginMetadataAsync(SpaceContext context, SpaceJobLease lease,
         ISpaceArtifactWriteAuthority? authority, CancellationToken cancellationToken, bool completingJob = false)
@@ -103,6 +121,8 @@ internal sealed class SpaceArtifactWriteTransaction(
         if (!context.Database.IsNpgsql())
             return input;
 
+        await RequireDesignAsync(input.ModelVersionId, cancellationToken);
+
         // The preceding step may have tracked these rows. Lock and read the current
         // file before its source, in the same order as the file-state owner.
         context.ChangeTracker.Clear();
@@ -144,6 +164,18 @@ internal sealed class SpaceArtifactWriteTransaction(
 
         if (currentJob is not null)
         {
+            if (_designVersion is Guid version)
+            {
+                var held = await context.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_space_gate_v1.heads
+                        WHERE tenant_id={currentJob.TenantId} AND version_id={version} AND binding_id IS NULL
+                          AND lock_xact=pg_current_xact_id_if_assigned()) AS "Value"
+                    """).SingleAsync(cancellationToken);
+                if (!held) throw new SpaceJobProcessingException(SpaceJobFailureKind.Transient,
+                    "SPACE_GATE_STALE", "原作业的版本锁已失效，请按原键恢复。");
+                if (!MatchArtifactOnly)
+                    await authority!.AuthorizeDesignActorAsync(context, currentJob.RequestedBy, currentJob.JobType, cancellationToken);
+            }
             // Completion already changed the exclusively locked Job and released its lease in the same transaction.
             var now = completingJob
                 ? await DatabaseUtcClock.ReadUtcNowAsync(context, cancellationToken)
@@ -198,7 +230,8 @@ internal sealed class SpaceArtifactWriteTransaction(
         CancellationToken cancellationToken, bool completingJob = false)
     {
         if (job.JobType != lease.JobType || job.SubjectType != lease.SubjectType || job.SubjectId != lease.SubjectId ||
-            job.InputHash != lease.InputHash || job.AttemptCount != lease.AttemptNo)
+            job.InputHash != lease.InputHash || job.AttemptCount != lease.AttemptNo ||
+            job.LeaseRevision < lease.LeaseRevision || job.LeaseRevision < job.AttemptCount)
             throw new SpaceJobLeaseLostException("The Job no longer matches this worker lease.");
         var now = await DatabaseUtcClock.ReadUtcNowAsync(context, cancellationToken);
         job.EnsureLease(lease.AttemptId, lease.WorkerId, now);

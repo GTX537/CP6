@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-07 工序执行Basis、报工与计量预算](../development/evidence/WP08-07/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:56:16.540771Z`。
+- [WP13-02 设计永久冻结门与全部写者参加](../development/evidence/WP13-02/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:08:52.462319Z`。
 
 ### 已关闭目标
 
