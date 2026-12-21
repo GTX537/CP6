@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-36 FIFO移动平均标准和个别计价](../development/evidence/WP11-36/DELIVERY.md)（DONE），核对时间 `2026-12-20T15:11:49.9507398Z`。
+- [WP13-02 设计永久冻结门与全部写者参加](../development/evidence/WP13-02/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:08:52.462319Z`。
 
 ### 已关闭目标
 

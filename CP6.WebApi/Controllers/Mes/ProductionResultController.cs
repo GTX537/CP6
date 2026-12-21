@@ -1,4 +1,6 @@
 using CP6.Core.Auth;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using CP6.Core.Services.Mes;
 using CP6.Entity.DTOs.Mes;
 using Microsoft.AspNetCore.Authorization;
@@ -21,6 +23,36 @@ public class ProductionResultController : ControllerBase
     public ProductionResultController(IProductionResultService service) => _service = service;
 
     private string? CurrentUser => User?.Identity?.Name;
+
+    private static readonly JsonSerializerOptions ExecutionJson = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false, AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true,
+        NumberHandling = JsonNumberHandling.Strict, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
+    };
+
+    [HttpGet("execution/{no}")]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ExecutionContext(string no, [FromServices] ProductionExecutionOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.ContextAsync(no, ct));
+
+    [HttpGet("execution/{root:guid}/commands/{operation:guid}")]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ExecutionOriginal(Guid root, Guid operation,
+        [FromServices] ProductionExecutionOwnerV1 owner, CancellationToken ct) =>
+        Ok(await owner.OriginalAsync(root, operation, ct));
+
+    [HttpPost("execution")]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> Execute([FromBody] JsonElement body, [FromServices] ProductionExecutionOwnerV1 owner,
+        CancellationToken ct)
+    {
+        ProductionExecutionCommandV1? command;
+        try { command = body.Deserialize<ProductionExecutionCommandV1>(ExecutionJson); }
+        catch (JsonException) { return BadRequest(new { code = 400, message = "EXEC_INVALID" }); }
+        if (command == null) return BadRequest(new { code = 400, message = "EXEC_INVALID" });
+        return Ok(await owner.RecordAsync(command, ct));
+    }
 
     /// <summary>ME050 — 一覧検索 GET /api/mes/production-results</summary>
     [HttpGet]

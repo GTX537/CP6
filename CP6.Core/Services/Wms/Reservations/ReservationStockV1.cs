@@ -17,7 +17,8 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
     {
         var s=request.Source;
         var create=action.Kind==Create;
-        var write=action.Kind switch {Create=>"CLAIM_CREATE",Back=>"CLAIM_BACKING",Allocate=>"CLAIM_ALLOCATE",_=>throw Invalid()};
+        var write=action.Kind switch {Create=>"CLAIM_CREATE",Back=>"CLAIM_BACKING",Allocate=>"CLAIM_ALLOCATE",
+            Release=>"CLAIM_RELEASE",_=>throw Invalid()};
         var locator=new StockSourceCanonicalV1(Owner,$"rsv-action/{action.Id:D}");
         var target=new StockActionTargetV1(create?"RESERVATION_KEY":"CLAIM",
             create?$"rsv/{request.Id:D}":action.ClaimId.ToString("D"));
@@ -66,11 +67,20 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
     {
         var plan=preparation.Plan;
         var selected=plan.Candidates.Where(x=>Qty(x.SelectedQuantity)>0).ToArray();
-        var members=plan.Pool.Members.Where(m=>selected.Any(x=>x.LocationId==m.LocationId &&
+        var members=plan.Pool.Members.Where(m=>plan.Disposition?.Rows.Contains(m.RowId)==true || selected.Any(x=>x.LocationId==m.LocationId &&
             x.WarehouseId==m.WarehouseId && m.Roots.Contains(x.Span.RootId))).ToDictionary(m=>m.RowId,m=>m.Dimensions);
+        StockReleaseProtectionV1? protection=null;
+        if(action.Kind==Release)
+        {
+            if(plan.Disposition?.Proof is not {Complete:true,PendingUseKeys.Length:0} proof ||
+                proof.ClaimId!=action.ClaimId || proof.ReleaseActionId!=action.Id ||
+                plan.Disposition.NoFurtherUseRef.Digest!=Hash(proof.Schema,proof))throw Inconsistent();
+            protection=new(action.ClaimId,long.Parse(plan.Input.ExpectedClaimRevision!,CultureInfo.InvariantCulture),
+                preparation.Definition.ActionRef,true,[]);
+        }
         return new(new(db,db.Database.CurrentTransaction!,db.CurrentTenantId,current.ActorId,preparation.Definition),
             action.ClaimId,preparation.Binding,r.Environment,r.Mode,r.Grant.Reference,r.Grant.Granted,r.Grant.Unit,
-            members,OriginalCommand:preparation.Command,ReservationPool:plan.Pool);
+            members,ReleaseProtection:protection,OriginalCommand:preparation.Command,ReservationPool:plan.Pool);
     }
 
     internal StockPostingSourceCutV1 Cut()=>StockQuantityControlV1.Cut(db,actor,Admission(actor),
@@ -101,6 +111,8 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
 
     internal static RsvMap[] Map(RsvRequest r,RsvAction action,RsvPreparation prep,StockControlReceiptV1 receipt,RsvEffect? prior)
     {
+        if(action.Kind==Release)
+            return ReservationRangesV1.Remove(prior??throw Inconsistent(),prep.Plan.Disposition??throw Inconsistent(),receipt);
         var next=prior?.Map.ToList()??[];
         var start=Qty(r.Source.DemandShare.Range.From);
         if(action.Kind==Create)
@@ -116,7 +128,8 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
                 var stop=Qty(c.Span.To);
                 while(pos<stop)
                 {
-                    var old=action.Kind!=Allocate?next.FirstOrDefault(m=>m.Span==null):
+                    // 中段已释放时存在多个未背书区间。分割后的余段也要按原需求顺序选择，与使用门核过的范围相同。
+                    var old=action.Kind!=Allocate?next.Where(m=>m.Span==null).MinBy(m=>Qty(m.Demand.From)):
                         next.FirstOrDefault(m=>m.Span?.RootId==span.RootId && m.Allocation==null &&
                             Qty(m.Span.From)<=pos && pos<Qty(m.Span.To));
                     if(old==null)throw Inconsistent();
@@ -141,11 +154,13 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
         var ordered=next.OrderBy(m=>Qty(m.Demand.From)).ToArray();
         foreach(var m in ordered)
         {
-            if(Qty(m.Demand.From)!=start || Qty(m.Demand.To)<=start ||
-                m.Span!=null && Size(m.Span)!=Qty(m.Demand.To)-start)throw Inconsistent();
+            if(Qty(m.Demand.From)<start || Qty(m.Demand.To)<=Qty(m.Demand.From) ||
+                m.Span!=null && Size(m.Span)!=ReservationRangesV1.Length(m.Demand))throw Inconsistent();
             start=Qty(m.Demand.To);
         }
-        if(ordered.Where(m=>m.Span==null).Sum(m=>Qty(m.Demand.To)-Qty(m.Demand.From))!=Qty(receipt.Unbacked))
+        if(ordered.Sum(m=>ReservationRangesV1.Length(m.Demand))!=(prior==null?Qty(prep.Plan.Granted):
+            prior.Map.Sum(m=>ReservationRangesV1.Length(m.Demand))) ||
+            ordered.Where(m=>m.Span==null).Sum(m=>Qty(m.Demand.To)-Qty(m.Demand.From))!=Qty(receipt.Unbacked))
             throw Inconsistent();
         return ordered;
     }
@@ -178,7 +193,10 @@ internal sealed class ReservationStockV1(CP6Context db,OperationsAccessV1 actor,
             noFurtherExecutionForUnaccepted=true,claimId=stock.Subject,stockReceipt=original};
         return new(reservationId,action.Id,stock,map,Element(new {actionId=action.Id,requestId=r.Id,reservationId,prep.Identity,
             status="SUCCEEDED",commitKnowledge="COMMITTED",stockOperationId=stock.Operation,stockResult,rsvReceipt=receipt,
-            requestOutcome=outcome,actionRevision="4",replayed=false,current=(object?)null,
+            requestOutcome=outcome,releaseOutcome=prep.Plan.Disposition is not {} release?null:new {
+                release.ReleaseDecisionRef,release.NoFurtherUseRef,release.Selection,closed=release.Selected,
+                stockEvent=stock.Operation,stockReceipt=original,fenceState="RELEASED"},
+            actionRevision="4",replayed=false,current=(object?)null,
             allowedRecoveryActions=Array.Empty<string>(),simulation=false}),receipt);
     }
 }

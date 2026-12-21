@@ -31,6 +31,17 @@ public sealed class SpaceExcelCadMatchService(
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
         ValidateRequest(versionId, request);
+        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
+        {
+            var model = await (from v in context.Versions.AsNoTracking() join m in context.Models.AsNoTracking()
+                on v.ModelId equals m.Id where v.Id == versionId select m).SingleOrDefaultAsync(cancellationToken)
+                ?? throw NotFound();
+            EnsureWritable(model);
+            await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
+            var frozenOperation = $"excel-cad-match:{versionId:N}";
+            return await ReadReplayAsync(frozenOperation, IdempotencyKeyHash(frozenOperation, idempotencyKey),
+                Hash(JsonSerializer.Serialize(request, JsonOptions)), cancellationToken) ?? throw SpaceFrozenWriteGate.Rejected();
+        }
         await ValidateStartAuthorityAsync(versionId, request, cancellationToken);
 
         var payload = new SpaceExcelCadMatchJobPayload(
@@ -305,6 +316,7 @@ public sealed class SpaceExcelCadMatchService(
             .SingleOrDefaultAsync(cancellationToken)
             ?? throw NotFound();
         EnsureWritable(scope.Model);
+        await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         if (scope.Version.Status != SpaceVersionStatus.Draft)
         {
             throw Conflict(

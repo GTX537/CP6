@@ -87,6 +87,13 @@ public sealed partial class SpaceExcelCadApplyService(
                 request,
                 cancellationToken,
                 verified: authority);
+            if (await SpaceFrozenWriteGate.FrozenReplayAsync(context, versionId, writeAuthority, cancellationToken))
+            {
+                var original = await ReadReplayAsync(operation, keyHash, requestHash, cancellationToken)
+                    ?? throw SpaceFrozenWriteGate.Rejected();
+                await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction!, cancellationToken);
+                return original;
+            }
             await EnsureActiveEditLeaseAsync(
                 versionId,
                 authority.Artifact.FloorLogicalId,
