@@ -264,6 +264,8 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/operational-catalogue/v1/unit-conversion"),
         ("POST", "/api/operational-catalogue/v1/warehouses/{warehouse:guid}/capacity-metric"),
         // ReplenishPlanningController
+        ("GET", "/api/wms/replenish/v1/orders/{id:guid}/source-demand"),
+        ("GET", "/api/wms/replenish/v1/planning-operations/{key}"),
         ("GET", "/api/wms/replenish/v1/orders/{id:guid}/stock-operations/{key}"),
         ("POST", "/api/wms/replenish/v1/batches"),
         ("POST", "/api/wms/replenish/v1/orders"),
@@ -333,6 +335,9 @@ internal static class OwnerPermissionRoutes
         ("GET", "/api/wms/stock/profile/v1/orders/{orderId:guid}/operations/{operation:guid}"),
         // StockTakeController
         ("POST", "/api/wms/stock-take/operations"),
+        // TelemetryController
+        ("POST", "/api/wms/specials/v1/automation/sensors/{stream:guid}/alarms/{alarm:guid}/ack"),
+        ("POST", "/api/wms/specials/v1/automation/sensors/{stream:guid}/alarms/{alarm:guid}/close"),
         // ToolActualUsageController
         ("POST", "/api/wms/specials/v1/tools/{id:guid}/actual-evidence"),
         ("POST", "/api/wms/specials/v1/tools/{id:guid}/actual-recognition-policies"),

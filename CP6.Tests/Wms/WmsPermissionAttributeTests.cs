@@ -99,7 +99,7 @@ public class WmsPermissionAttributeTests
             nameof(RmaFormalController), nameof(SampleStockController), nameof(SerialsController),
             nameof(ShippingController), nameof(SlottingController), nameof(StockController),
             nameof(StockDwellController), nameof(StockQcController), nameof(StockTakeController),
-            nameof(TaskAnalyticsController), nameof(ToolActualUsageController), nameof(ToolApplicationControllerV2),
+            nameof(TaskAnalyticsController), nameof(TelemetryController), nameof(ToolActualUsageController), nameof(ToolApplicationControllerV2),
             nameof(ToolDispositionApprovalController), nameof(ToolDispositionController), nameof(ToolInstanceController),
             nameof(ToolMaintenanceController), nameof(ToolRegistrationController), nameof(TransferEnvironmentController),
             nameof(TransferRequestController), nameof(TransferSourcesController), nameof(VmiController),

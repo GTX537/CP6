@@ -80,6 +80,11 @@ public static class SpaceAiRunRecoveryClassifier
                 "open-updated-draft",
                 "Committed");
         }
+        if (run.FailureCode == SpaceErrorCodes.AiApplyResultUnknown ||
+            job?.LastErrorCode is "SPACE_ARTIFACT_COMMIT_UNKNOWN" or SpaceErrorCodes.AiApplyResultUnknown)
+            return new SpaceAiRunRecoveryState(false, "reconcile-apply-result", "Unknown");
+        if (job?.LastErrorCode == "SOURCE_VERSION_FROZEN")
+            return new SpaceAiRunRecoveryState(false, "open-or-create-draft", "NotCommitted");
         if (run.Status == SpaceGenerationRunStatus.Stale)
         {
             return new SpaceAiRunRecoveryState(

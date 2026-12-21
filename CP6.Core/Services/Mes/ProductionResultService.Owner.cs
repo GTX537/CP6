@@ -38,6 +38,7 @@ public partial class ProductionResultService
             if(_backflush!=null && (_backflush is not BackflushService backflush || !backflush.Owns(_db)))throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
             await a.RequireProductionWorkOrder(frozen.WorkOrderNo,ct);
             var wo=await _db.WorkOrders.AsNoTracking().SingleAsync(w=>w.WorkOrderNo==frozen.WorkOrderNo,ct);
+            await RequireLegacyProduction(wo.Id, ct);
             // ME040 permits supplemental quantity reports after completion; those do not replay completion hooks.
             if(wo.Status is not (WorkOrderStatus.Issued or WorkOrderStatus.InProgress or WorkOrderStatus.Interrupted)
                 && !(type==5 && wo.Status is WorkOrderStatus.Completed or WorkOrderStatus.Inspected))
@@ -54,9 +55,16 @@ public partial class ProductionResultService
         :Owner.ExecuteAsync(OperationsOwnerV1.Production,"recalculate",true,async(a,ct)=>
         {
             await a.RequireProductionWorkOrder(no,ct);var row=await _db.WorkOrders.AsNoTracking().SingleAsync(w=>w.WorkOrderNo==no,ct);
+            await RequireLegacyProduction(row.Id, ct);
             await a.RequireActiveAssociations(row.WebOrderNo,no,ct);await RecalculateProcessHoursCoreAsync(no,process,task,a.Actor);
             a.AtCommit(t=>a.RequireProductionWorkOrder(no,t));return true;
         });
+    // 只在真实下达登记后切换。只建单、未下达的历史工单仍使用原状态机。
+    private async Task RequireLegacyProduction(Guid root, CancellationToken ct)
+    {
+        if (await new MainOwnerOperationJournalV1(_db).ReadCommitted(WorkOrderReleaseOwnerV1.RootJournal, root, ct) != null)
+            throw new OrderPriceCorrectionException("EXEC_CURRENT_BASIS_REQUIRED", 409);
+    }
     private async Task PublishOwnedResult(ProductionResultRequest req,int type,int status,OperationsDelegationV1? ticket)
     {
         try{await _notifier.NotifyProductionReportedAsync(req.WorkOrderNo,req.ProcessCd,req.GoodQty,req.DefectQty);}catch{}

@@ -70,6 +70,11 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
         {
             throw;
         }
+        catch (Exception error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
+        {
+            await WriteAsync(context, 409, "SOURCE_VERSION_FROZEN", "该设计版本已永久冻结。", null, "open-or-create-draft");
+        }
         catch (SpaceProblemException exception)
         {
             await WriteAsync(

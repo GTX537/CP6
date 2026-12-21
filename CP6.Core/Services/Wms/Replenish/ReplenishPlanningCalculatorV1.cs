@@ -6,11 +6,14 @@ internal static class ReplenishPlanningCalculatorV1
 {
     internal sealed record Allocation(RepRowV1 Row,RepSplitV1[] Splits,string Slot);
     internal static Allocation Calculate(RepObservationV1 observation,RepRuleV1 rule,RepRefV1 target,
-        RepIntentV1[] intents,RepSpanV1[] reserved,DateTimeOffset now)
+        RepIntentV1[] intents,RepSpanV1[] reserved,DateTimeOffset now,RepRuleBasisV1? basis)
     {
-        var slot=Slot(rule,target);var line=Hash(new{rule=rule.Ref,target});var unit=rule.BaseUomRef;
-        var current=observation.Targets.SingleOrDefault(x=>Slot(x)==slot);
-        var incoming=observation.Incoming.Where(x=>x.DemandSlotKey==slot).ToArray();
+        var physical=Slot(rule,target);var line=Hash(new{rule=rule.Ref,target});var unit=rule.BaseUomRef;
+        var current=observation.Targets.SingleOrDefault(x=>Slot(x)==physical);
+        var slot=observation.DataKind=="OBSERVED"
+            ? basis?.Targets.SingleOrDefault(x=>x.Slot==physical)?.DemandSlot() ?? throw Error("REP_BASIS_INCOMPLETE",409)
+            : physical;
+        var incoming=IncomingFor(observation,rule,target,slot);
         var own=intents.Where(x=>x.DemandSlotKey==slot).ToArray();
         RepRowV1 Row(RepQuantityV1? onHand,RepQuantityV1? open,RepQuantityV1? effective,RepQuantityV1? needed,
             RepQuantityV1? proposed,RepSourceV1[] sources,string coverage,params string[] reasons)
@@ -19,19 +22,18 @@ internal static class ReplenishPlanningCalculatorV1
         if(observation.Coverage!="COMPLETE"||rule.Coverage!="COMPLETE"||current?.Coverage!="COMPLETE"||!current.Initialized
             ||incoming.Any(x=>x.Coverage!="COMPLETE")||own.Any(x=>x.Coverage!="COMPLETE"||x.OpenIncoming==null))
             return new(Row(null,null,null,null,null,[],"UNKNOWN","COMPLETE_CUT_REQUIRED"),[],slot);
-        // Local intent IDs are authoritative: transported Order/Task/Transfer aliases are not additional obligations.
-        var localKeys=intents.Select(x=>x.Ref.Id).ToHashSet(StringComparer.Ordinal);
-        var external=incoming.Where(x=>!localKeys.Contains(x.IntentKey)).GroupBy(x=>x.IntentKey,StringComparer.Ordinal)
-            .SelectMany(x=>x.SelectMany(y=>y.OpenSpans)).ToArray();
-        var openAmount=Union(external)+own.Aggregate(BigInteger.Zero,(n,x)=>n+Number(x.OpenIncoming!.Value,total:true));
+        var position=Incoming(incoming,own.ToArray());
+        if(position==null)return new(Row(null,null,null,null,null,[],"UNKNOWN","INCOMING_CONFLICT"),[],slot);
+        var openAmount=position.Value;
         var hand=Number(current.OnHand!.Value,total:true);var effectiveAmount=hand+openAmount;
         var onHand=Q(hand,unit);var open=Q(openAmount,unit);var effective=Q(effectiveAmount,unit);
         if(effectiveAmount>=Number(rule.MinQuantity.Value))return new(Row(onHand,open,effective,Q(0,unit),Q(0,unit),[],"COMPLETE","NO_NEED"),[],slot);
         var need=Number(rule.MaxQuantity.Value)-effectiveAmount;
-        var candidates=observation.Roots.Where(x=>x.Movable&&x.LocationRef!=target&&SameDimension(rule,x)&&x.SourceRuleRefs.Contains(rule.SourceRuleRef))
+        var protectedRanges=reserved.Concat(observation.Incoming.SelectMany(x=>x.OpenSpans)).ToArray();
+        var candidates=observation.Roots.Where(x=>x.Movable&&x.Reasons.Length==0&&!SameRoot(x.LocationRef,target)&&SameDimension(rule,x)&&x.SourceRuleRefs.Contains(rule.SourceRuleRef))
             .OrderBy(x=>x.ExpiryAt??DateTimeOffset.MaxValue).ThenBy(x=>x.ReceivedAt??DateTimeOffset.MaxValue)
             .ThenBy(x=>x.LocationRef.Id,StringComparer.Ordinal).ThenBy(x=>x.Span.RootRef.Id,StringComparer.Ordinal).ThenBy(x=>Number(x.Span.From))
-            .SelectMany(x=>Subtract(x.Span,reserved.Where(r=>SameRoot(r.RootRef,x.Span.RootRef))).Select(span=>x with{Span=span})).ToArray();
+            .SelectMany(x=>Subtract(x.Span,protectedRanges.Where(r=>SameRoot(r.RootRef,x.Span.RootRef))).Select(span=>x with{Span=span})).ToArray();
         var total=candidates.Aggregate(BigInteger.Zero,(n,x)=>n+SpanAmount(x.Span));var proposed=BigInteger.Min(need,total);
         if(rule.LotMultiple is {} multiple){var lot=Number(multiple.Value,positive:true);proposed=proposed/lot*lot;}
         var chosen=new List<RepRootObservationV1>();var remaining=proposed;
@@ -62,6 +64,26 @@ internal static class ReplenishPlanningCalculatorV1
         }
         return new(Row(onHand,open,effective,Q(need,unit),Q(proposed,unit),sources,"COMPLETE",
             proposed==0?(total==0?"NO_MOVABLE_SOURCE":"NO_FULL_MULTIPLE"):"READY"),splits,slot);
+    }
+    internal static BigInteger? Incoming(RepIncomingObservationV1[] incoming,RepIntentV1[] own)
+    {
+        if (incoming.Any(i=>i.Coverage!="COMPLETE") || own.Any(i=>i.Coverage!="COMPLETE"||i.OpenIncoming==null)) return null;
+        // 同一个物理范围的 Task 和 Transfer 只计一次。不同版本的量不能擅选其一。
+        var localSpans=own.SelectMany(i=>i.Outstanding).ToArray();
+        var spans=incoming.SelectMany(i=>i.OpenSpans).Concat(localSpans).ToArray();
+        if (spans.GroupBy(s=>(s.RootRef.Owner,Identity(s.RootRef.Id))).Any(g=>
+            g.Select(s=>s.RootRef with {Id=Identity(s.RootRef.Id)}).Distinct().Count()!=1)) return null;
+        var localTotal=own.Aggregate(BigInteger.Zero,(n,x)=>n+Number(x.OpenIncoming!.Value,total:true));
+        if (Union(localSpans)!=localTotal) return null;
+        foreach(var group in incoming.GroupBy(i=>Identity(i.IntentKey)))
+        {
+            var local=own.SingleOrDefault(i=>Identity(i.Ref.Id)==group.Key);
+            if(local==null)continue;
+            var reported=group.SelectMany(i=>i.OpenSpans).ToArray();
+            if(Union(reported)!=Number(local.OpenIncoming!.Value,total:true) ||
+               Union(reported.Concat(local.Outstanding))!=Union(reported))return null;
+        }
+        return Union(spans);
     }
     internal static IEnumerable<RepSpanV1> Subtract(RepSpanV1 span,IEnumerable<RepSpanV1> exclusions)
     {

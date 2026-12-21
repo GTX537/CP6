@@ -24,7 +24,10 @@ public sealed record RepRowV1(string LineKey,RepRefV1 RuleRef,RepRefV1 TargetLoc
     RepQuantityV1? EffectivePosition,RepQuantityV1? Needed,RepQuantityV1? Proposed,RepRefV1? AllocationPlanRef,
     RepSourceV1[] Sources,string Coverage,string[] Reasons);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RepSuggestionV1(RepRefV1 Ref,RepRefV1 CutRef,RepRowV1[] Rows,string Coverage);
+public sealed record RepSuggestionV1(RepRefV1 Ref,RepRefV1 CutRef,RepRowV1[] Rows,string Coverage)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public RepDecisionV1? Decision { get; init; }
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RepCutV1(RepRefV1 Ref,RepRefV1 UpstreamCutRef,RepRefV1[] ActiveIntentRefs,DateTimeOffset ObservedAt,string DataKind);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -44,7 +47,15 @@ public sealed record RepBatchSplitV1(string SplitKey,RepRefV1 OrderRef,RepQuanti
 public sealed record RepBatchItemV1(string LineKey,RepRefV1 AllocationPlanRef,RepQuantityV1 TotalQuantity,
     RepBatchSplitV1[] Splits,string Outcome,string? Reason);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RepBatchV1(RepRefV1 Ref,RepBatchItemV1[] Items,string Registration,string DispatchSummary);
+public sealed record RepBatchV1(RepRefV1 Ref,RepBatchItemV1[] Items,string Registration,string DispatchSummary)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public RepDecisionV1? Decision { get; init; }
+}
+public sealed record RepDecisionV1(string CommandKey,string Action,object Input,RepRefV1 ResultRef);
+public sealed record RepSourceDemandV1(RepRefV1 Ref,RepRefV1 OrderRef,RepRefV1 PlanRef,RepRefV1 IntentRef,
+    RepRefV1 CutRef,RepRefV1 RuleRef,string SplitKey,string DemandSlotKey,RepRefV1 From,RepRefV1 To,
+    RepRefV1 ProductRef,RepRefV1 TechnicalRef,RepRefV1 OwnerRef,RepQuantityV1 Quantity,RepSpanV1[] Spans,
+    string State,bool CanDispatch);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RepOrderInputV1(RepScopeV1 Scope,RepRefV1 ProductRef,RepRefV1 TechnicalRef,RepRefV1 OwnerRef,
     RepRefV1 BaseUomRef,RepRefV1 ToLocationRef,RepSourceV1 Source,RepQuantityV1 Quantity,int Priority,string Trigger,
@@ -64,7 +75,11 @@ public sealed record RepIntentSplitV1(string SplitKey,RepRefV1 OrderRef,RepQuant
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RepIntentV1(RepRefV1 Ref,string DemandSlotKey,RepRefV1? AllocationPlanRef,string State,
     RepQuantityV1 OriginalQuantity,RepQuantityV1? OpenIncoming,RepQuantityV1? ConfirmedMoved,RepQuantityV1? ClosedUnexecuted,
-    RepIntentSplitV1[] Splits,RepRefV1 CutRef,string Coverage);
+    RepIntentSplitV1[] Splits,RepRefV1 CutRef,string Coverage)
+{
+    // 只供当前计算核对订单、任务与调拨的同一范围，不改历史原件。
+    [JsonIgnore] internal RepSpanV1[] Outstanding { get; init; } = [];
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record RepOperationV1(string CommandKey,string State,object? Result);
 public sealed class ReplenishSimulationOptionsV1 { public bool Enabled {get;set;} }

@@ -54,12 +54,9 @@ public sealed partial class SpaceUnderlayV1Service
                         ?? throw NotFound(
                             SpaceErrorCodes.LogicalIdNotFound,
                             "Space floor logical identity");
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                floorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
+            var frozen = await SpaceFrozenWriteGate.FrozenReplayAsync(_context, versionId, _writeAuthority, cancellationToken);
+            if (!frozen)
+                await EnsureActiveEditLeaseAsync(versionId, floorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
             var replay = await ReadCompensationReplayAsync(
                 operation,
                 keyHash,
@@ -73,6 +70,7 @@ public sealed partial class SpaceUnderlayV1Service
                 await CommitUnderlayWriteAsync(transaction, cancellationToken);
                 return replay;
             }
+            if (frozen) throw SpaceFrozenWriteGate.Rejected();
             EnsureUnderlayRevisions(
                 version,
                 floor,
@@ -229,8 +227,9 @@ public sealed partial class SpaceUnderlayV1Service
         if (response.CommandBatchId != request.CommandBatchId ||
             response.OriginalCommandBatchId != request.OriginalCommandBatchId ||
             response.HistorySha256 != request.HistorySha256 ||
-            floor.Revision != response.Floor.RevisionNumber ||
-            version.ContentRevision != response.VersionContentRevision)
+            floor.LogicalId != response.Floor.Revision.LogicalId ||
+            ((floor.Revision != response.Floor.RevisionNumber || version.ContentRevision != response.VersionContentRevision)
+             && !await SpaceFrozenWriteGate.IsFrozenAsync(_context, version.Id, cancellationToken)))
         {
             throw UnderlayConflict(
                 "The Draft advanced after this underlay history action.");
@@ -256,8 +255,9 @@ public sealed partial class SpaceUnderlayV1Service
                 item.Revision,
             })
             .SingleOrDefaultAsync(cancellationToken);
-        if (floorState is null ||
-            responseFloor.Revision.LogicalId != floorLogicalId ||
+        if (responseFloor.Revision.LogicalId == floorLogicalId &&
+            await SpaceFrozenWriteGate.IsFrozenAsync(_context, versionId, cancellationToken)) return;
+        if (floorState is null || responseFloor.Revision.LogicalId != floorLogicalId ||
             floorState.Revision != responseFloor.RevisionNumber)
         {
             throw UnderlayConflict(

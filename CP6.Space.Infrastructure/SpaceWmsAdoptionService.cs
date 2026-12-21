@@ -320,6 +320,7 @@ public sealed class SpaceWmsAdoptionService : ISpaceWmsAdoptionService
             write: true,
             cancellationToken,
             trackVersion: true);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
         EnsureEditable(scope.Version);
 
         var adoption = await FindAdoptionAsync(
@@ -478,6 +479,7 @@ public sealed class SpaceWmsAdoptionService : ISpaceWmsAdoptionService
             write: true,
             cancellationToken,
             trackVersion: true);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
         EnsureEditable(scope.Version);
 
         var adoptionIds = items.Select(value => value.AdoptionId).ToArray();

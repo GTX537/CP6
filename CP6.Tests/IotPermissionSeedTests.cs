@@ -13,6 +13,11 @@ public sealed class IotPermissionSeedTests
         WmsMenuSeed.EnsureSeeded(db);WmsPermissionSeed.EnsureSeeded(db);WmsPermissionSeed.EnsureSeeded(db);
         Assert.Single(db.Sys_MenuActions.IgnoreQueryFilters().Where(a=>a.TenantId==tenant&&a.MenuId==464&&a.ActionCode=="view"));
         Assert.False(db.Sys_RoleActions.IgnoreQueryFilters().Any(a=>a.TenantId==tenant&&a.MenuId==464&&a.ActionCode=="view"));
+        foreach (var code in new[] { "read", "history", "recover", "ack", "close" })
+        {
+            Assert.Single(db.Sys_MenuActions.IgnoreQueryFilters().Where(a => a.TenantId == tenant && a.MenuId == 464 && a.ActionCode == code));
+            Assert.False(db.Sys_RoleActions.IgnoreQueryFilters().Any(a => a.TenantId == tenant && a.MenuId == 464 && a.ActionCode == code));
+        }
         Assert.True(db.Sys_RoleActions.IgnoreQueryFilters().Any(a=>a.TenantId==tenant&&a.MenuId==464&&a.ActionCode=="add"));
     }
 }

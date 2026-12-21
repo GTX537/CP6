@@ -29,6 +29,7 @@ public sealed partial class ReplenishPlanningOwnerV1
         {
             await Lease(a,t);a.RequireReplenishSimulationScope();var s=Persistence;await s.Fence(true,t);
             var o=await s.Observation(Hash(input.Scope),t);await Visible(a,o,a.ActorId,o.DepartmentId,t);
+            if(o.DataKind!="SIMULATED")throw Error("REP_SIMULATED_INPUT_REQUIRED");
             if(input.Opening.Locations.Any(x=>!o.Locations.Any(l=>ToStock(l.Ref)==x.Ref&&l.NativeLocationId==x.NativeLocationId)))throw Error("REP_STOCK_SCOPE_MISMATCH",422);
             await Transfer.Fence(t);await Stock.OpenSimulation(input.Opening,t);
             await db.Database.ExecuteSqlInterpolatedAsync($"""
@@ -79,6 +80,7 @@ public sealed partial class ReplenishPlanningOwnerV1
             if(order.Lifecycle!="REGISTERED")throw Error("REP_TRANSFER_PREPARE_STATE_INVALID",409);
             var registration=await Registration(s,id,t);var i=order.Input;
             var observation=await s.Observation(doc.ScopeKey,t);var rule=Rule(observation,i);
+            if(observation.DataKind=="OBSERVED")throw Error("REP_TRANSFER_ADOPTION_REQUIRED",409);
             if(rule.Ref!=registration.RuleRef||rule.ValidFrom>DateTimeOffset.UtcNow||rule.ValidTo<=DateTimeOffset.UtcNow)throw Error("REP_RULE_STALE",412);
             await CheckSource(s,observation,rule,i,[],true,t);
             foreach(var span in i.Source.Spans)
@@ -100,6 +102,7 @@ public sealed partial class ReplenishPlanningOwnerV1
         async Task<(Guid,RepOrderV1)> Change(OperationsAccessV1 a,Store s,CancellationToken t)
         {
             var doc=await s.CurrentOrder(id,t);await Visible(a,s,doc,t);var order=Store.Decode<RepOrderV1>(doc.Body);Revision(order,c.Command);
+            if((await s.Observation(doc.ScopeKey,t)).DataKind=="OBSERVED")throw Error("REP_TRANSFER_ADOPTION_REQUIRED",409);
             if(order.ExecutionLink!=null && action is ("stop" or "complete") && !StockProfileExecutorV1.Covers(db,"cp6_stock_move_v1.decisions"))
                 throw StockProfileRegistryV1.Changed();
             if(action=="stop"&&order.ExecutionLink==null&&order.Lifecycle is "DRAFT" or "REGISTERED")
