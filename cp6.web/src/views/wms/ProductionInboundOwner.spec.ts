@@ -6,6 +6,8 @@ const plan = vi.hoisted(() => ({ get:vi.fn(),search:vi.fn(),create:vi.fn(),updat
 const receipt = vi.hoisted(() => ({ confirm:vi.fn(),search:vi.fn(),queryOriginal:vi.fn() }))
 const messages = vi.hoisted(() => ({ success:vi.fn(),warning:vi.fn(),error:vi.fn(),confirm:vi.fn() }))
 vi.mock('@/api/mes/mes',()=>({productionResultApi:mes}))
+// 旧报工页浅挂载时不启动工序执行子组件的真实路由和传输。
+vi.mock('@/views/mes/production-execution/ProductionExecutionPanel.vue',()=>({default:{name:'ProductionExecutionPanel',render:()=>null}}))
 vi.mock('@/api/wms/inboundOrder',()=>({inboundOrderApi:plan}))
 vi.mock('@/api/wms/inboundReceipt',()=>({inboundReceiptApi:receipt}))
 vi.mock('element-plus',()=>({ElMessage:messages,ElMessageBox:{confirm:messages.confirm}}))

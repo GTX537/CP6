@@ -110,12 +110,15 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
         IReadOnlyDictionary<Guid,decimal> deltas,CancellationToken ct)
     {
         if (admitted.Source.Action.Locator.Producer!="WMS-RSV" ||
-            request.WriteKind is not ("CLAIM_CREATE" or "CLAIM_BACKING" or "CLAIM_ALLOCATE") ||
+            request.WriteKind is not ("CLAIM_CREATE" or "CLAIM_BACKING" or "CLAIM_ALLOCATE" or "CLAIM_RELEASE") ||
             expected.Length!=1 || expected[0]!=Version || admitted.Unit!=Domain.BaseUomRef ||
             Tenant!=db.CurrentTenantId || !deltas.Keys.ToHashSet().SetEquals(admitted.Pools.Keys) ||
             Digest(this)!=Digest(await Capture(db,reader,Domain,ct))) throw Stale();
         var involved=Members.Where(x=>deltas.ContainsKey(x.RowId)).ToArray();
-        if (involved.Length!=deltas.Count || involved.Any(x=>x.Blocked || admitted.Pools[x.RowId]!=x.Dimensions))
+        // 撤掉本次占用不属于新增使用。冻结和召回保持原状，向量及位置仍须逐一相符。
+        var release=request.WriteKind=="CLAIM_RELEASE";
+        if (involved.Length!=deltas.Count || involved.Any(x=>x.Blocked && !release || admitted.Pools[x.RowId]!=x.Dimensions) ||
+            release && deltas.Values.Any(x=>x>=0))
             throw Stale();
         var spans=request.Input.GetProperty(request.WriteKind=="CLAIM_CREATE"?"backing":"spans")
             .Deserialize<ReturnStockSpanV1[]>(RmaFormalStoreV1.Json)!;
@@ -124,6 +127,17 @@ internal sealed record StockReservationPoolV1(Guid Tenant, StockReservationDomai
             var located=await StockControlRangesV1.Located(db,span,ct);
             if (located.Count!=1 || !involved.Any(x=>located.ContainsKey(x.RowId) && x.Roots.Contains(span.RootId)))
                 throw Stale();
+        }
+        if(release)
+        {
+            var created=await db.Database.SqlQuery<Guid?>($"""
+                SELECT (convert_from(a.original_intent,'UTF8')::jsonb->'reservationPool'->'version'->>'poolId')::uuid AS "Value"
+                FROM cp6_stock_posting_v1.action_results a JOIN cp6_stock_posting_v1.executions e
+                  USING(tenant_id,terminal_owner,terminal_id)
+                WHERE a.tenant_id={Tenant} AND a.subject_id={admitted.Subject} AND e.write_kind='CLAIM_CREATE'
+                  AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                """).SingleOrDefaultAsync(ct);
+            if(created!=Version.PoolId)throw Stale();
         }
         return involved.Select(x=>new ReturnStockPoolVersionV1(x.RowId,x.Revision)).ToArray();
     }

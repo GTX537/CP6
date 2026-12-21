@@ -24,7 +24,8 @@ public sealed class ReservationOwnerV1
 
     public async Task<JsonElement> ExecuteAsync(string operation,Guid target,Guid command,JsonElement body,CancellationToken ct)
     {
-        var write=operation is "register" or "draft" or "plan" or "prepare" or "commit";
+        var write=operation is "register" or "draft" or "plan" or "prepare" or "commit" or
+            "use" or "outcome" or "drain" or "expire" or "cancel";
         if(write && command==Guid.Empty)throw Invalid("Idempotency-Key");
         if(!owner.Owns(db) || !stock.Owns(db) || db.CurrentTenantId==Guid.Empty)throw Hidden();
         var input=new RsvCommand(command,operation,target,body.Clone());
@@ -114,7 +115,16 @@ internal sealed partial class ReservationSessionV1
             : await store.Get(hit.EntryId,hit.Step,ct);
         var request=await store.Request(entry.RequestId,ct);
         await Disclose(request);
+        if(entry.Step is "use" or "outcome" or "drain" or "expire" or "cancel" || entry.Kind==Release)
+        {
+            await access.ActionAsync(OperationsOwnerV1.Stock,entry.Step switch {
+                "use"=>"rsv-use-register","outcome"=>"rsv-use-close","cancel" or "expire"=>"rsv-demand-control",
+                _=>"rsv-release-plan"},ct);
+            await CheckMembers(await StockReservationPoolV1.Capture(db,access,request.Source.Dimensions,ct));
+        }
         if(entry.Step=="commit")await RequireStockOriginal(request,entry.Value<RsvEffect>());
+        if(entry.Step=="draft" && entry.Kind==Release)
+            await ReleaseActionView(request,entry.Value<RsvAction>());
         if(entry.Step=="reject")await ReadRejection(entry);
         if(entry.Step is "prepare" or "plan")
         {
@@ -152,6 +162,10 @@ internal sealed partial class ReservationSessionV1
             "plan"=>await Plan(client!.Value),
             "prepare"=>await Prepare(),
             "commit"=>await Commit(),
+            "use"=>await RegisterUse(),
+            "outcome"=>await CloseUse(),
+            "drain"=>await Drain(),
+            "cancel" or "expire"=>await Stop(),
             _=>throw Invalid()
         };
     }
@@ -183,6 +197,7 @@ internal sealed partial class ReservationSessionV1
     private async Task<JsonElement> Draft(Guid client)
     {
         var kind=String(Body,"kind");
+        if(kind==Release)return await DraftRelease(client);
         if(kind is not (Create or Back or Allocate))throw Invalid("kind");
         if(kind==Create)Fields(Body,"kind","requestId","clientActionKey","reason");
         else Fields(Body,"kind","reservationId","clientActionKey","quantity","reason");
@@ -226,6 +241,11 @@ internal sealed partial class ReservationSessionV1
         var a=(await store.Get(id,"draft",ct)).Value<RsvAction>();
         var r=await store.Request(a.RequestId,ct);
         await Disclose(r);
+        if(a.Kind==Release)
+        {
+            await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-release-plan",ct);
+            await CheckMembers(await StockReservationPoolV1.Capture(db,access,r.Source.Dimensions,ct));
+        }
         return (r,a);
     }
     private async Task<JsonElement> Plan(Guid client)
@@ -235,10 +255,19 @@ internal sealed partial class ReservationSessionV1
         if(input.ManualSelection?.Any(x=>x==null || x.RootId==Guid.Empty || Size(x)<=0)==true ||
             input.PolicyRef!=null && !Ref(input.PolicyRef))throw Invalid("manualSelection");
         if(await store.Action(a.Id,"prepare",ct)!=null)throw Error("ACTION_REVISION_STALE",412);
-        var e=await Authorize(r,"rsv-plan");
-        if(a.Kind==Allocate)await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-allocate",ct);
         var id=Guid.NewGuid();
-        var plan=await ReservationPlannerV1.Build(db,access,authority,r,a,input,id,e,await Now(ct),ct);
+        RsvPlan plan;
+        if(a.Kind==Release)
+        {
+            plan=await BuildRelease(r,a,input,id,ct);
+            access.AtCommit(t=>ValidateRelease(r,a,plan,false,t));
+        }
+        else
+        {
+            var e=await Authorize(r,"rsv-plan");
+            if(a.Kind==Allocate)await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-allocate",ct);
+            plan=await ReservationPlannerV1.Build(db,access,authority,r,a,input,id,e,await Now(ct),ct);
+        }
         await store.Add(r,id,"plan",plan,ct,a);
         return await store.Record(cmd,r,id,client,PlanView(a,plan),ct);
     }
@@ -276,13 +305,23 @@ internal sealed partial class ReservationSessionV1
                 throw Error("ACTION_CONTENT_CONFLICT",409);
             return await store.Record(cmd,r,existing.Id,null,PreparedView(r,a,value),ct);
         }
-        var e=await Authorize(r,"rsv-prepare",approval?.ApprovalRef);
-        if(a.Kind==Allocate)await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-allocate",ct);
-        await ValidatePlan(r,a,plan,approval,e,false,ct);
+        if(a.Kind==Release)
+        {
+            if(approval!=null)throw Invalid("manualSelectionApproval");
+            await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-prepare",ct);
+            await ValidateRelease(r,a,plan,false,ct);
+            access.AtCommit(t=>ValidateRelease(r,a,plan,false,t));
+        }
+        else
+        {
+            var e=await Authorize(r,"rsv-prepare",approval?.ApprovalRef);
+            if(a.Kind==Allocate)await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-allocate",ct);
+            await ValidatePlan(r,a,plan,approval,e,false,ct);
+            access.AtCommit(async t=>await ValidatePlan(r,a,plan,approval,
+                await Evidence(r.Reference,"prepare",true,t,r,approval?.ApprovalRef),false,t));
+        }
         var prepared=ReservationStockV1.Prepare(db,access,r,a,plan,approval,reason);
         await store.Add(r,prepared.Intent.Id,"prepare",prepared,ct,a);
-        access.AtCommit(async t=>await ValidatePlan(r,a,plan,approval,
-            await Evidence(r.Reference,"prepare",true,t,r,approval?.ApprovalRef),false,t));
         return await store.Record(cmd,r,prepared.Intent.Id,null,PreparedView(r,a,prepared),ct);
     }
 
@@ -312,9 +351,15 @@ internal sealed partial class ReservationSessionV1
         if(p.ApprovalDigest!=(p.Approval==null?null:Hash("RSV-MANUAL-APPROVAL-1",p.Approval)) ||
            p.Intent.Digest!=Hash("STK-FROZEN-INTENT-1",new {definition=p.Definition,stock=p.StockRequest,p.Plan.Pool}))
             throw Error("ACTION_CONTENT_CONFLICT",409);
-        await access.ActionAsync(OperationsOwnerV1.Stock,a.Kind==Allocate?"rsv-allocate":"rsv-commit",ct);
+        await access.ActionAsync(OperationsOwnerV1.Stock,a.Kind switch {
+            Allocate=>"rsv-allocate",Release=>"rsv-release-commit",_=>"rsv-commit"},ct);
         async Task Verify(bool staged,CancellationToken token)
         {
+            if(a.Kind==Release)
+            {
+                await ValidateRelease(r,a,p.Plan,staged,token);
+                return;
+            }
             var current=await Evidence(r.Reference,"commit",true,token,r,p.Approval?.ApprovalRef);
             await ValidatePlan(r,a,p.Plan,p.Approval,current,staged,token);
         }
@@ -335,7 +380,8 @@ internal sealed partial class ReservationSessionV1
         {
             if(prior==null || prior.Stock.Subject!=a.ClaimId)throw ReservationStockV1.Inconsistent();
             await RequireStockOriginal(r,prior);
-            await CheckMap(prior,ct);
+            await ReservationRangesV1.Position(db,prior,ct);
+            await CheckNewUse(a,prior,p.Plan,ct);
         }
         var receipt=await stock.ApplySourceActionWithinOwnerAsync(access,source,p.Identity.Locator,p.StockRequest,p.Command,ct);
         var applied=ReservationStockV1.Effect(r,a,p,receipt,prior);

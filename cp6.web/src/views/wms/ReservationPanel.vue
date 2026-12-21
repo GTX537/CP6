@@ -6,6 +6,17 @@ import { useReservationDesk } from './reservationDesk'
 const d = useReservationDesk()
 const { t } = useI18n({useScope:'local',messages:{'zh-CN':{
   QUALITY_BLOCKED:'质量状态已变化，请核对原背书和质量记录。',
+  USE_FENCED:'所选份额已停止新使用，原占用仍受保护。',
+  USE_FENCE_CHANGED:'关闭依据已更新，请查回原动作，核对最新围栏和来源决定。',
+  USE_OUTCOME_UNKNOWN:'下游使用尚未查清，请按原执行键核对并重新检查围栏。',
+  RELEASE_DECISION_INVALID:'处置决定与当前份额不符或已失效，请核对来源原件。',
+  RELEASE_RANGE_CONFLICT:'所选区间已改变，请刷新未耗份额并核对决定。',
+  CONSUMED_NOT_RELEASABLE:'所选范围含已耗份额，请核对真实发料结果。',
+  REQUEST_EXPIRED:'预留已到期，新使用已停止，原占用仍保留。',
+  RESERVATION_EXPIRED:'预留已到期，请登记处置事项。',
+  RESERVATION_NOT_EXPIRED:'当前预留尚未到期。',
+  SOURCE_CURRENT_UNKNOWN:'当前来源依据不完整，原占用仍保留。',
+  STOCK_CLAIM_VERSION_CONFLICT:'预留版本已变化，请刷新并重新核对份额。',
   STOCK_RANGE_RESTRICTED:'所选区间已受限，原占用仍保留。',
   PLAN_APPROVAL_MISMATCH:'手选批准与当前方案不一致，请按本方案重新申请批准。',
   APPROVAL_REVOKED:'手选批准已撤销，不能提交。',
@@ -25,13 +36,14 @@ const { t } = useI18n({useScope:'local',messages:{'zh-CN':{
   RESULT_UNKNOWN:'尚未确认结果，请查询原操作。',
   RESULT_MISMATCH:'回执不匹配，已保留原操作。',
   SOURCE_UNKNOWN:'当前没有可核实的来源依据，请联系来源负责人。',
-  NOT_VISIBLE:'记录不存在或当前不可读。',
+  NOT_VISIBLE:'记录不存在或当前不可访问，请核对权限后再查询。',
   STORAGE_UNAVAILABLE:'无法保存恢复信息，本次未发送。',
   SCHEMA_INVALID:'请检查引用、数量和输入格式。',
   SINGLE_LOT_UNSATISFIED:'同一批次不足，无法按当前策略分配。'
 }}})
 const note = computed(() => d.error || d.plan?.blockingReasons?.[0] || '')
-const labels: Record<string,string> = {CREATE_CLAIM:'建立承诺', BACK_CLAIM:'实存背书', ALLOCATE_CLAIM:'分配已有占用'}
+const labels: Record<string,string> = {CREATE_CLAIM:'建立承诺', BACK_CLAIM:'实存背书', ALLOCATE_CLAIM:'分配已有占用',RELEASE_CLAIM:'释放未耗份额'}
+const disposition: Record<string,string> = {NONE:'未登记处置',EXPIRED:'已到期，待登记',PENDING:'仍有未处置份额',DRAINING:'正在关闭下游使用',SETTLED:'已处置所选份额'}
 const unavailable = computed(() => d.busy || !!d.pending)
 const available = computed(() => d.reservation?.current?.evaluatedAction === 'ALLOCATE' &&
   d.reservation.current.validity === 'VALID' && d.reservation.current.reasonCodes?.length === 0)
@@ -78,8 +90,9 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
         </details>
       </form>
       <p v-if="d.request">请求 {{ d.request.requestId }} · {{ d.request.source.reservationRequestId }} · 请求量 {{ display(d.request.source.requestedBaseQuantity) }}</p>
-      <p v-if="d.result" role="status">已提交 {{ d.result.identity.writeKind }} · 库存操作 {{ d.result.stockOperationId }}</p>
-      <button v-if="d.request?.reservationId || d.result?.reservationId" :disabled="d.busy" @click="d.refresh">刷新预留详情</button>
+      <p v-if="d.result" role="status">已提交 {{ d.result.identity.writeKind }} · 动作 {{ d.result.actionId }} · 库存操作 {{ d.result.stockOperationId }}</p>
+      <button v-if="d.request?.reservationId || d.result?.reservationId || d.action?.reservationId || d.prepared?.reservationId"
+        data-op="refresh" :disabled="d.busy" @click="d.refresh">刷新预留详情</button>
       <template v-if="d.reservation">
         <p>预留 {{ d.reservation.reservationId }} · 当前效力 {{ d.reservation.current.validity }} {{ d.reservation.current.reasonCodes?.join('、') }}</p>
         <p v-for="code in d.reservation.current.reasonCodes" :key="code">{{ t(code, '请核对当前准入依据。') }}</p>
@@ -91,6 +104,7 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
         <p v-for="b in d.reservation.bindings" :key="b.bindingId + b.spans[0].rootId + b.spans[0].from">
           {{ b.lotId || '不跟批' }} · 库位 {{ b.locationId }} · {{ b.state }} · {{ b.allocationId || '尚未分配' }}
         </p>
+        <p v-if="d.reservation.dispositionState">{{ disposition[d.reservation.dispositionState] }} · 已登记使用 {{ d.reservation.downstreamUseCoverage?.registered ?? '未知' }}</p>
       </template>
       <div v-if="d.rejected" class="row">
         <span>已拒绝的原动作 {{ d.rejected.actionId }} · 未新增占用</span>
@@ -106,13 +120,51 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
           <button data-op="allocate" :disabled="!available || d.busy || !d.form.reason || !d.form.quantity || display(d.reservation.amounts.reservedUnallocated)==='0'" @click="d.draft('ALLOCATE_CLAIM')">分配草案</button>
         </template>
       </div>
-      <template v-if="d.action && !d.prepared">
+      <details v-if="d.reservation && !d.action && !d.prepared && (d.can('CANCEL') || d.can('EXPIRE') || d.can('RELEASE_PLAN'))" class="disposition">
+        <summary>停止使用与释放未耗份额</summary>
+        <template v-if="d.can('CANCEL') || d.can('RELEASE_PLAN')">
+        <p>按来源决定勾选区间。起点计入，终点不计入。背书与未背书份额须分开处置。</p>
+        <div class="row" v-for="(range,i) in d.ranges" :key="i">
+          <label class="pick"><input type="checkbox" data-op="range" v-model="range.chosen" @change="d.editRange" />
+            {{ range.rootId ? '库存根 '+range.rootId : '未背书需求' }} [{{ display(range.left) }}, {{ display(range.right) }})</label>
+          <template v-if="range.chosen">
+            <label>起点<input data-field="range-from" v-model.trim="range.from" inputmode="decimal" @input="d.editRange" /></label>
+            <label>终点<input data-field="range-to" v-model.trim="range.to" inputmode="decimal" @input="d.editRange" /></label>
+          </template>
+        </div>
+        <label>独立释放决定或取消变更引用（JSON）
+          <textarea data-field="decision" v-model.trim="d.decision" @input="d.editRange" placeholder="填写来源原件的 owner、id、version 和 digest" />
+        </label>
+        </template>
+        <div class="row">
+          <button v-if="d.can('RELEASE_PLAN')" data-op="context" :disabled="d.busy || !d.decision" @click="d.inspect">核对释放范围</button>
+          <button v-if="d.can('CANCEL')" data-op="cancel" :disabled="d.busy || !d.decision || !d.form.reason" @click="d.stop(false)">按取消变更停止所选使用</button>
+          <button v-if="d.can('EXPIRE')" data-op="expire"
+            :disabled="d.busy || !d.form.reason" @click="d.stop(true)">登记到期事项，保留占用</button>
+        </div>
+        <template v-if="d.context && d.can('RELEASE_PLAN')">
+          <p>拟释放 {{ display(d.context.selection.quantity) }} · 涉及 {{ d.context.uses.length }} 项使用 · {{ d.context.complete?'参与者齐全，仍需围栏复核':'参与者未核齐，不能释放' }}</p>
+          <p v-for="u in d.context.uses" :key="u.useId">{{ u.input.producer }} · {{ u.input.executionIdentity.id }} · {{ u.input.legs.length }} 段</p>
+          <button data-op="release" :disabled="d.busy || !d.form.reason" @click="d.release">建立释放草案</button>
+        </template>
+      </details>
+      <template v-if="d.action && !d.prepared && (d.action.kind!=='RELEASE_CLAIM' || d.action.state==='DRAFT' && d.action.revision==='1')">
         <p>{{ labels[d.action.kind] }} · 动作 {{ d.action.actionId }}</p>
         <p v-if="d.action.successorOf">原动作 {{ d.action.successorOf }} 已终止，请重新核对当前候选。</p>
-        <label>手选区间（可选，按批准的 Root 区间 JSON 数组填写）
-          <textarea v-model.trim="d.form.manual" :disabled="d.busy" @input="d.edit(); d.plan=undefined; d.form.approval=''" />
+        <template v-if="d.action.kind==='RELEASE_CLAIM'">
+          <p>处置决定 {{ d.action.draftInput.releaseDecisionRef.id }} · 数量 {{ display(d.action.draftInput.selection.quantity) }}</p>
+          <button data-op="drain" :disabled="d.busy || !d.can('DRAIN')" @click="d.drain">围栏所选份额并核查全部使用</button>
+          <template v-if="d.drainResult">
+            <p>围栏版本 {{ d.drainResult.gateRevision }} · {{ d.drainResult.coverage.state==='COMPLETE'?'已核查，待确认证明':'尚未完成，保留占用' }}</p>
+            <p v-for="key in d.drainResult.pendingUseKeys" :key="key">待核原执行键 {{ key }}</p>
+            <button data-op="proof" :disabled="d.busy || !d.can('RELEASE_PLAN')" @click="d.checkProof">核对不再使用证明</button>
+            <p v-if="d.proof">全部使用已查清，提交前将再次核对。</p>
+          </template>
+        </template>
+        <label v-else>手选区间（可选，按批准的 Root 区间 JSON 数组填写）
+          <textarea v-model.trim="d.form.manual" :disabled="d.busy" @input="d.editManual" />
         </label>
-        <button data-op="plan" :disabled="d.busy || allocationBlocked" @click="d.choose">生成候选方案</button>
+        <button data-op="plan" :disabled="d.busy || allocationBlocked || d.action.kind==='RELEASE_CLAIM' && (!d.proof || !d.can('RELEASE_PLAN'))" @click="d.choose">生成候选方案</button>
         <template v-if="d.plan">
           <p>方案 {{ d.plan.planRef.digest }} · 已选 {{ display(d.plan.selectedBaseQuantity) }} · 缺口 {{ display(d.plan.unfilledQuantity) }}</p>
           <div class="scroll" v-if="d.plan.candidates.length">
@@ -125,15 +177,18 @@ const display = (v: unknown) => typeof v === 'string' ? v.replace(/(\.\d*?)0+$/,
             </table>
           </div>
           <label v-if="d.form.manual">本方案手选批准原文（JSON）<textarea v-model.trim="d.form.approval" @input="d.edit" /></label>
-          <button data-op="prepare" :disabled="d.busy || allocationBlocked || !d.plan.canPrepare || (!!d.form.manual && !d.form.approval)" @click="d.prepare">冻结方案，不扣库存</button>
+          <button data-op="prepare" :disabled="d.busy || allocationBlocked || !d.plan.canPrepare || (!!d.form.manual && !d.form.approval) ||
+            d.action.kind==='RELEASE_CLAIM' && !d.can('RELEASE_PREPARE')" @click="d.prepare">冻结方案，不扣库存</button>
         </template>
       </template>
       <template v-if="d.prepared">
-        <p>已冻结 {{ d.prepared.selectedPlanRef.digest }}</p>
+        <p>已冻结 {{ d.prepared.selectedPlanRef.digest }} · 动作 {{ d.prepared.actionId }}</p>
         <p v-if="d.prepared.kind==='ALLOCATE_CLAIM'">本次仅分配原占用 {{ display(d.prepared.stockPreparation.input.quantity) }}，不再扣减库存。</p>
+        <p v-else-if="d.prepared.kind==='RELEASE_CLAIM'">仅释放所选未耗份额 {{ display(d.prepared.stockPreparation.input.quantity) }}。实物、质量冻结和原接受量保持不变。</p>
         <p v-else-if="d.prepared.stockPreparation.input.backing?.length===0">逻辑承诺 {{ display(d.prepared.stockPreparation.input.grantedQuantity) }}，尚未占用实货。</p>
         <p v-else>本次新增实存占用 {{ display(d.prepared.stockPreparation.input.quantity ?? d.prepared.stockPreparation.input.grantedQuantity) }}。分配需单独操作。</p>
-        <button data-op="commit" :disabled="d.busy || allocationBlocked" @click="d.commit">确认{{ labels[d.prepared.kind] }}</button>
+        <button data-op="commit" :disabled="d.busy || allocationBlocked ||
+          d.prepared.kind==='RELEASE_CLAIM' && !d.can('RELEASE_COMMIT')" @click="d.commit">确认{{ labels[d.prepared.kind] }}</button>
       </template>
     </template>
   </section>
@@ -149,6 +204,9 @@ dt { font-size:13px; color:var(--el-text-color-secondary,#536372); }
 dd { font-weight:600; font-variant-numeric:tabular-nums; }
 label { display:grid; gap:5px; font-size:13px; }
 .digest { flex:1; min-width:180px; }
+.disposition { border-top:1px solid var(--el-border-color,#ccd4dc); padding-top:12px; margin-top:8px; }
+.pick { display:flex; align-items:center; flex-wrap:wrap; }
+.disposition input[inputmode] { width:9rem; }
 input, textarea, button { border:1px solid var(--el-border-color,#ccd4dc); border-radius:4px; padding:8px; color:inherit; background:var(--el-bg-color,#fff); }
 textarea { min-height:54px; margin-bottom:10px; }
 button, summary { cursor:pointer; }

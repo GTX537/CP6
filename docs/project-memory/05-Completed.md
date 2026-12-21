@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-36 FIFO移动平均标准和个别计价](../development/evidence/WP11-36/DELIVERY.md)（DONE），核对时间 `2026-12-20T15:11:49.9507398Z`。
+- [WP08-07 工序执行Basis、报工与计量预算](../development/evidence/WP08-07/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:56:16.540771Z`。
 
 ### 已关闭目标
 

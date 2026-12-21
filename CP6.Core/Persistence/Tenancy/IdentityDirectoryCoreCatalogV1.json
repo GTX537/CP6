@@ -951,6 +951,7 @@
     {"name":"cp6_menu_tree_history_v1","type":58,"table":"commands","schema":"cp6_menu_tree_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_menu_tree_v1","definitionSha256":"f8b16de31441f2cf8335af36a860279f962fd93e381780ff755f9d1e2a80258c","functionArguments":""},
     {"name":"cp6_menu_tree_revision_guard_v1","type":19,"table":"root","schema":"cp6_menu_tree_v1","enabled":"O","argumentsHex":"","functionName":"guard_revision","argumentCount":0,"functionSchema":"cp6_menu_tree_v1","definitionSha256":"88941705c339abfc1199e0c6f6ca8a6c4aef0fe7f9977121cdf1e24660ca3706","functionArguments":""},
     {"name":"cp6_menu_tree_root_keep_v1","type":42,"table":"root","schema":"cp6_menu_tree_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_menu_tree_v1","definitionSha256":"02a161218c8fd44b69219cce8ec2eaee78f1df96fc0ddf9e356c3bb8fdb2955f","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"events","schema":"cp6_mes_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"a64cba0cef3c2fcb53cb184772a0460c0ff14e3dfe336fd83c2225b019865b85","functionArguments":""},
     {"name":"immutable","type":58,"table":"closures","schema":"cp6_mes_execution_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_mes_execution_v1","definitionSha256":"954ee4e508f660f1fb51d6e55d1888d1c3176feced517dd3c9e484210e61281c","functionArguments":""},
     {"name":"immutable","type":58,"table":"intents","schema":"cp6_mes_execution_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_mes_execution_v1","definitionSha256":"a3ee8f7d6bf03ee365f3a230462cf0491f241f71e39bcde934d6f94575e6b4de","functionArguments":""},
     {"name":"keep_original","type":58,"table":"applications","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"2664557abfcc3e3e307b8e179d16c244543668fb75dca2ca81729f2c88551d05","functionArguments":""},
@@ -2921,6 +2922,7 @@
     {"kind":"f","name":"changed","owner":"installer","schema":"cp6_menu_tree_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"71bfde733aa7b03381f09d7966f261030c72c0dd09e628062a3a9bd4f1bdfe4d"},
     {"kind":"f","name":"guard_revision","owner":"installer","schema":"cp6_menu_tree_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"015879cbd34572adb479ee43d26d0500e6406fd6609e695a3562e1db48650da1"},
     {"kind":"f","name":"immutable","owner":"installer","schema":"cp6_menu_tree_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"e7c1ec86f41a917844adb1e25d55c7ad4850e194704864f27f49939c7555b8ab"},
+    {"kind":"f","name":"mapped_tenant","owner":"installer","schema":"cp6_mes_exec_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"6e03e3a926789228b939633ca43b200579f45f832d0b489b5341d6a831c6cc47"},
     {"kind":"f","name":"hold","owner":"installer","schema":"cp6_mes_execution_v1","arguments":"uuid, uuid, text","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"0635702906cc95c394482e819d8b3a55267f833f147221c0b219b4300e4e6b83"},
     {"kind":"f","name":"immutable","owner":"installer","schema":"cp6_mes_execution_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":false,"definitionSha256":"f35105fe69a1bd47669a04069403ca9d4743a1c422c915c6ca2e95b3c5e9b6ab"},
     {"kind":"f","name":"mapped_tenant","owner":"installer","schema":"cp6_mes_material_v1","arguments":"","nonOwnerAcl":[],"securityDefiner":true,"definitionSha256":"1beed4d7e50ada57abfa0479149f836d1ec19af38de1d913098d0fb275115a2a"},
@@ -3660,6 +3662,8 @@
     "20261220024500_ReservationCreateSuccessorsV1",
     "20261220084000_InventoryObservationCutsV1",
     "20261220104600_InventoryMeasurementV1",
+    "20261220142000_MesProductionExecutionV1",
+    "20261220160000_ReservationDispositionsV1",
     "20261220162000_SpaceLegacyFrozenGateV1"
   ]
 }
