@@ -149,6 +149,92 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"SELECT count(*)::int AS \"Value\" FROM cp6_stock_move_v1.decisions WHERE tenant_id={h.Tenant}").SingleAsync());
     }
 
+    private static readonly string[] StockOrderFences =
+        ["public.\"T_Order\"", "public.\"T_OrderDetail\"", "public.\"T_WorkOrder\"", "public.\"T_WorkOrderProcess\""];
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockProfile_simulated_transfer_matches_order_and_work_order_trigger_definitions()
+    {
+        await using var h = await Seed();
+        // 从迁移后的目录逐项核对，工单工序仍只有原来的行版本与排程写门。
+        var actual = await h.Db.Database.SqlQuery<string>($"""
+            SELECT string_agg(t.tgname::text || ':' || t.tgenabled::text || ':' || pg_get_triggerdef(t.oid) || ':' ||
+                encode(sha256(convert_to(regexp_replace(btrim(p.prosrc,E' \r\n\t'),'[[:space:]]+',' ','g'),'UTF8')),'hex'),
+                ',' ORDER BY t.tgname::text COLLATE "C") AS "Value"
+            FROM unnest({StockOrderFences}) WITH ORDINALITY AS f(relation,position)
+            JOIN pg_trigger t ON t.tgrelid=to_regclass(f.relation) AND NOT t.tgisinternal
+            JOIN pg_proc p ON p.oid=t.tgfoid
+            GROUP BY f.position ORDER BY f.position
+            """).ToArrayAsync();
+        Assert.Equal(StockOrderFences.Length, actual.Length);
+        Assert.All(StockOrderFences, (relation, i) =>
+            Assert.True(StockProfileRegistryV1.FenceTriggers(relation) == actual[i], actual[i]));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task StockProfile_simulated_transfer_rechecks_order_fences_under_the_original_relation_locks()
+    {
+        var hook = new StartWriteHook();
+        await using var h = await Seed(hook);
+        var fixture = await RepExecutionSetup(h);
+        var order = await IssueExecution(fixture);
+        await h.Db.Database.OpenConnectionAsync();
+        var intent = await fixture.Owner.StockIntent(Guid.Parse(order.Ref.Id), Exec(order).Command.CommandKey, h.User, default);
+        var cut = await StockProfileSourceV1.Capture(h.Db, intent, default);
+        var requests = new List<string>();
+        hook.Before = command =>
+        {
+            if (command.CommandText.StartsWith("LOCK TABLE ", StringComparison.Ordinal))
+                requests.Add(command.CommandText);
+            return Task.CompletedTask;
+        };
+        var participant = await StockProfileExecutorV1.Begin(h.Db, cut, default);
+        await using var tx = participant.Outer;
+        // 漂移仅存在于隔离库的保存点内。先验证已锁目录，回滚后仍可用原计划取得原锁。
+        foreach (var change in new[]
+        {
+            """
+            CREATE TRIGGER simulated_extra_order_write BEFORE UPDATE ON public."T_Order"
+            FOR EACH ROW EXECUTE FUNCTION cp6_fin_credit_v1.fence_legacy()
+            """,
+            """
+            CREATE OR REPLACE TRIGGER credit_line_epoch BEFORE UPDATE OR DELETE ON public."T_OrderDetail"
+            FOR EACH ROW EXECUTE FUNCTION cp6_fin_credit_v1.fence_legacy()
+            """,
+            """
+            CREATE OR REPLACE TRIGGER mes_work_order_current_admission BEFORE UPDATE OF "CompletedQty" ON public."T_WorkOrder"
+            FOR EACH ROW EXECUTE FUNCTION cp6_mes_work_order_release_v1.guard_legacy_status()
+            """,
+            """
+            CREATE OR REPLACE TRIGGER mes_work_order_intake_legacy_write BEFORE UPDATE OR DELETE ON public."T_WorkOrder"
+            FOR EACH ROW EXECUTE FUNCTION cp6_mes_work_order_release_v1.guard_legacy_status()
+            """,
+            """
+            CREATE OR REPLACE FUNCTION cp6_fin_credit_v1.fence_legacy() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp
+            AS $simulated$ BEGIN RAISE EXCEPTION 'SIMULATED_DEFINITION_CHANGE'; END $simulated$
+            """
+        })
+        {
+            await tx.CreateSavepointAsync("before_change");
+            await h.Db.Database.ExecuteSqlRawAsync(change);
+            var error = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => participant.Acquire(participant.Plan, default));
+            Assert.Equal("LOCK_PLAN_UNPROVEN", error.Message);
+            await tx.RollbackToSavepointAsync("before_change");
+            await tx.ReleaseSavepointAsync("before_change");
+        }
+        await participant.Acquire(participant.Plan, default);
+        await participant.HoldThroughCommit(default);
+        Assert.Equal(StockOrderFences.Select(name => $"LOCK TABLE {name} IN SHARE ROW EXCLUSIVE MODE"),
+            requests.Where(sql => StockOrderFences.Any(name => sql.StartsWith($"LOCK TABLE {name} ", StringComparison.Ordinal))));
+        Assert.All(StockOrderFences, name => Assert.True(StockProfileExecutorV1.Covers(h.Db, name)));
+        Assert.False(await h.Db.Database.SqlQueryRaw<bool>("""
+            SELECT EXISTS (SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND granted
+                AND relation='cp6_fin_credit_v1.writer_epochs'::regclass AND mode='RowShareLock') AS "Value"
+            """).SingleAsync());
+        await tx.RollbackAsync();
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task StockProfile_unregistered_native_trigger_and_withdrawn_stock_read_leave_no_new_effect()
     {
