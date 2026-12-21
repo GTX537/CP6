@@ -196,6 +196,55 @@ describe('预留工作区', () => {
     expect(op('recover').exists()).toBe(false)
     expect(api.send).toHaveBeenCalledTimes(2)
   })
+  async function reopenDuringCancel() {
+    await disposition()
+    let rejectWrite!:(e:unknown)=>void
+    api.send.mockReturnValueOnce(new Promise((_,reject)=>{rejectWrite=reject}))
+    await click('cancel')
+    await vi.waitFor(()=>expect(api.send.mock.calls.at(-1)?.[0]).toBe(releaseId+'/cancellations'))
+    const commandKey=api.send.mock.calls.at(-1)![2]
+    view.unmount();render()
+    expect(op('recover').exists()).toBe(true)
+    expect(op('cancel').exists()).toBe(false)
+    expect(op('reset').exists()).toBe(false)
+    return {rejectWrite,commandKey}
+  }
+  it('取消在途重开后原写明确拒绝，显示业务原因并忽略迟到的查询未命中',async ()=>{
+    const {rejectWrite,commandKey}=await reopenDuringCancel()
+    let miss!:(e:unknown)=>void
+    api.send.mockReturnValueOnce(new Promise((_,reject)=>{miss=reject}))
+    await click('recover')
+    expect(api.send.mock.calls.at(-1)).toEqual(['operations/original',{commandKey}])
+    rejectWrite({response:{status:409,data:{status:409,code:'RELEASE_DECISION_INVALID',
+      commitKnowledge:'NO_NEW_EFFECT',recovery:{action:'CHECK_INPUT',canRetrySameCommand:false}}}})
+    await flushPromises()
+    expect(view.text()).toContain('处置决定与当前份额不符或已失效')
+    expect(op('recover').exists()).toBe(false)
+    expect(op('reset').exists()).toBe(true)
+    expect(op('retry').exists()).toBe(false)
+    expect(sessionStorage.getItem('cp6.rsv.unknown.v1')).toBeNull()
+    miss(hidden)
+    await flushPromises()
+    expect(view.text()).toContain('RELEASE_DECISION_INVALID')
+    expect(blocked('source')).toBe(false)
+    expect(api.send.mock.calls.filter(x=>x[0].endsWith('/cancellations'))).toHaveLength(1)
+  })
+  it('取消在途重开后原写结果未知，查询未命中仍只保留原命令',async ()=>{
+    const {rejectWrite,commandKey}=await reopenDuringCancel()
+    rejectWrite({response:{status:503,data:{status:503,code:'RESULT_UNKNOWN',
+      commitKnowledge:'UNKNOWN',recovery:{action:'LOOKUP_ORIGINAL',canRetrySameCommand:false}}}})
+    await flushPromises()
+    api.send.mockRejectedValueOnce(hidden)
+    await click('recover')
+    await flushPromises()
+    expect(api.send.mock.calls.at(-1)).toEqual(['operations/original',{commandKey}])
+    view.unmount();render()
+    expect(view.text()).toContain(commandKey)
+    expect(op('recover').exists()).toBe(true)
+    expect(op('reset').exists()).toBe(false)
+    expect(op('retry').exists()).toBe(false)
+    expect(api.send.mock.calls.filter(x=>x[0].endsWith('/cancellations'))).toHaveLength(1)
+  })
   it('真正未知时查询 404 不解除原键，重新挂载后只查原命令',async ()=>{
     await disposition()
     api.send.mockRejectedValueOnce({response:{status:503,data:{code:'RESULT_UNKNOWN',commitKnowledge:'UNKNOWN'}}})

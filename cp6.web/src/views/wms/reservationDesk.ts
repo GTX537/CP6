@@ -11,6 +11,7 @@ type Pending = {
   reservationId?: string; claimId?: string; releaseDecisionRef?: Data; selectionHash?: string; proofRef?: Data; reasonHash?: string
 }
 const slot = 'cp6.rsv.unknown.v1'
+type WriteRefusal = { command: Pending; cancellationCode?: string }
 const writeRefusals = new EventTarget()
 const releaseSteps = {draft:'RELEASE_PLAN',plan:'RELEASE_PLAN',prepare:'RELEASE_PREPARE',commit:'RELEASE_COMMIT',
   drain:'DRAIN',cancel:'CANCEL',expire:'EXPIRE'} as const
@@ -33,6 +34,12 @@ const same = (a: Data | undefined, b: Data | undefined, keys: string[]) =>
   keys.every(k => present(a, k) && present(b, k) && a![k] === b![k])
 export const matchesReference = (a: Data | undefined, b: Data | undefined) =>
   same(a, b, ['owner', 'id', 'version', 'digest']) && digest.test(a!.digest)
+function sameCancellation(sent:Pending, current:Pending | null) {
+  return sent.step==='cancel' && current?.step==='cancel' && same(sent,current,['stamp','hash']) &&
+    sameIdentifier(sent.key,current.key) && sameIdentifier(sent.requestId,current.requestId) &&
+    sameIdentifier(sent.reservationId,current.reservationId) && sameIdentifier(sent.claimId,current.claimId) &&
+    matchesReference(sent.releaseDecisionRef,current.releaseDecisionRef)
+}
 const units = (value: string) => {
   if (typeof value !== 'string' || !/^(0|[1-9]\d{0,12})(\.\d{1,8})?$/.test(value)) throw new Error('SCHEMA_INVALID')
   const [whole, fraction=''] = value.split('.')
@@ -132,8 +139,17 @@ export function useReservationDesk() {
     error.value='NOT_VISIBLE'
   }
   function refused(event:Event) {
-    const p=(event as CustomEvent<Pending>).detail
-    if(stamp!==identityStamp() || stamp!==p.stamp || pending.value?.key!==p.key)return
+    const {command:p,cancellationCode}=(event as CustomEvent<WriteRefusal>).detail
+    if(stamp!==identityStamp() || stamp!==p.stamp)return
+    if(cancellationCode) {
+      if(!sameCancellation(p,pending.value))return
+      // 重开后可能已发起原键查询。迟到的未命中不能覆盖原写入的确定答复。
+      epoch++
+      finish(p)
+      error.value=cancellationCode
+      return
+    }
+    if(pending.value?.key!==p.key)return
     finish(p)
     loseAccess()
   }
@@ -339,7 +355,7 @@ export function useReservationDesk() {
     if(required && !can(required))return
     const n=++epoch, raw=JSON.stringify(body)
     busy.value=true; error.value=''; retry.value=undefined
-    let sending = false
+    let sending: Pending | undefined
     try {
       const hash=await fingerprint(raw)
       if (!active(n)) return
@@ -358,7 +374,7 @@ export function useReservationDesk() {
       }
       // 只保存查回定位与摘要。敏感正文留在内存，发送前必须能持久化 UNKNOWN。
       sessionStorage.setItem(slot,JSON.stringify(p))
-      pending.value=p; sending=true
+      pending.value=p; sending=p
       const x=await api.send(path,JSON.parse(raw),key)
       const [resolved,value]=await responseFor(p,x)
       if (!active(n) || pending.value?.key!==key) return
@@ -373,7 +389,19 @@ export function useReservationDesk() {
         problem.message==='RESOURCE_NOT_FOUND' && problem.commitKnowledge==null && stamp===identityStamp() &&
         pending.value?.key===key && restore()?.key===key) {
         sessionStorage.removeItem(slot)
-        writeRefusals.dispatchEvent(new CustomEvent('denied',{detail:pending.value}))
+        writeRefusals.dispatchEvent(new CustomEvent<WriteRefusal>('denied',{detail:{command:pending.value}}))
+        return
+      }
+      // 只转交原取消写入的业务拒绝。可重试回滚、已落决定和未决仍走各自的恢复路径。
+      if(!alive && sending?.step==='cancel' && sending.stamp===identityStamp() &&
+        e?.response?.status===409 && problem?.commitKnowledge==='NO_NEW_EFFECT' &&
+        problem.recovery?.action==='CHECK_INPUT' && problem.recovery.canRetrySameCommand===false &&
+        present(problem,'code') && problem.code!=='TECHNICAL_RETRY' && problem.code!=='RESULT_UNKNOWN' &&
+        sameCancellation(sending,restore())) {
+        sessionStorage.removeItem(slot)
+        writeRefusals.dispatchEvent(new CustomEvent<WriteRefusal>('denied',{
+          detail:{command:sending,cancellationCode:problem.code}
+        }))
         return
       }
       if(!active(n))return
