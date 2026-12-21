@@ -127,6 +127,18 @@ public class WorkOrderController : ControllerBase
             snapshot.Configuration, OperationCount = snapshot.Operations.Length, MaterialBindingCount = snapshot.Materials.Length } });
     }
 
+    [HttpGet("technical-inbox/{root:guid}/{delivery:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> TechnicalOriginal(Guid root, Guid delivery,
+        [FromServices] WorkOrderTechnicalInboxV1 inbox, CancellationToken ct) =>
+        Ok(new { code = 0, data = await inbox.OriginalAsync(root, delivery, ct) });
+
+    [HttpPost("technical-inbox/responses")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> TechnicalResponse(WorkOrderTechnicalResponseV1 command,
+        [FromServices] WorkOrderTechnicalInboxV1 inbox, CancellationToken ct) =>
+        Ok(new { code = 0, data = await inbox.RespondAsync(command, ct) });
+
     [HttpGet("release/{root:guid}/snapshots/{snapshot:guid}")]
     [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
     public async Task<IActionResult> ReleaseContext(Guid root, Guid snapshot, [FromServices] WorkOrderReleaseOwnerV1 release, CancellationToken ct) =>

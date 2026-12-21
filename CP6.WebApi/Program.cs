@@ -1147,6 +1147,12 @@ builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringIterationService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.EngineeringDeviationPolicyService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.DeviationClaimService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.ReleaseUseAuthorizationService>();
+builder.Services.AddScoped<CP6.Core.Services.Plm.TechnicalReleaseDeliveryService>();
+builder.Services.AddScoped<CP6.Core.Services.Plm.TechnicalDeliveryWorkerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Plm.IEngineeringReleaseReceiptSourceV1>(sp =>
+    new CP6.Core.Services.Plm.TechnicalReleaseLinkV1(sp.GetRequiredService<OperationsOwnerV1>(),
+        sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
+        () => sp.GetRequiredService<CP6.Core.Services.Plm.TechnicalReleaseDeliveryService>()));
 builder.Services.AddScoped<CP6.Core.Services.Mes.ExecutionIntentService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.ReleaseReservationService>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.IterationCandidateService>();
@@ -1263,6 +1269,7 @@ builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IMesSequenceService, CP6.Core.Services.Mes.MesSequenceService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Services.Mes.WorkOrderService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderReleaseOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderTechnicalInboxV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.MaterialObligationOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IMaterialResidualReaderV1>(
     sp => sp.GetRequiredService<CP6.Core.Services.Mes.MaterialObligationOwnerV1>());
