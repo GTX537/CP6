@@ -133,7 +133,12 @@ public static class WmsPermissionSeed
         (403, "rsv-plan", "制定库存预留方案"),
         (403, "rsv-prepare", "冻结库存预留方案"),
         (403, "rsv-commit", "提交库存预留与背书"),
-        (403, "rsv-allocate", "分配已背书库存")
+        (403, "rsv-allocate", "分配已背书库存"),
+        (403, "rsv-release-plan", "制定预留释放方案"),
+        (403, "rsv-release-commit", "围栏与释放预留"),
+        (403, "rsv-use-register", "登记下游预留使用"),
+        (403, "rsv-use-close", "核查并关闭预留使用"),
+        (403, "rsv-demand-control", "停止预留使用与登记到期事项")
     ];
     public static void EnsureSeeded(CP6Context db)
     {

@@ -3662,6 +3662,7 @@
     "20261220024500_ReservationCreateSuccessorsV1",
     "20261220084000_InventoryObservationCutsV1",
     "20261220104600_InventoryMeasurementV1",
-    "20261220142000_MesProductionExecutionV1"
+    "20261220142000_MesProductionExecutionV1",
+    "20261220160000_ReservationDispositionsV1"
   ]
 }
