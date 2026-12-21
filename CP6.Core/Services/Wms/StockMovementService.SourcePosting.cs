@@ -148,6 +148,8 @@ public partial class StockMovementService
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME" && current.Lines.Any(l=>l.QualityState!="RELEASED"))
             throw Error("STOCK_QUALITY_NOT_RELEASED",422);
         var effects=StockPostingLegsV1.Plan(current.Manifest,current.Request,current.Conversions);
+        await Reservations.ReservationUseGateV1.Posting(_db,access,provider,cut.Canonical,current.Manifest.PostingKind,
+            current.Authority,current.Manifest.Scope,current.Lines.SelectMany(x=>x.Claims).ToArray(),ct);
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME")
         {
             var roots = effects.SelectMany(effect => effect.Spans).Select(span => span.RootId).Distinct().ToArray();

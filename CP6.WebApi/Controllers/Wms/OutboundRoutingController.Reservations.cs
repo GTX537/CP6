@@ -42,6 +42,34 @@ public partial class OutboundRoutingController
     [HttpPost(Reservations+"actions/{id:guid}/recover"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
     public Task<IActionResult> RecoverAction(Guid id,[FromBody] JsonElement body,CancellationToken ct)=>Reservation("recover",body,ct,id);
 
+    [HttpPost(Reservations+"{reservationId:guid}/release-context"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> ReleaseContext(Guid reservationId,[FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("releaseContext",body,ct,reservationId);
+    [HttpPost(Reservations+"actions/{id:guid}/use-drain"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> DrainReservationUses(Guid id,[FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("drain",body,ct,id);
+    [HttpGet(Reservations+"actions/{id:guid}/no-further-use"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> ReadNoFurtherUse(Guid id,CancellationToken ct)
+        =>Reservation("proof",EmptyRequest,ct,id);
+    [HttpPost(Reservations+"downstream-uses"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> RegisterReservationUse([FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("use",body,ct);
+    [HttpGet(Reservations+"downstream-uses/{id:guid}"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> ReadReservationUse(Guid id,CancellationToken ct)
+        =>Reservation("useRead",EmptyRequest,ct,id);
+    [HttpPost(Reservations+"downstream-uses/{id:guid}/outcomes"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> CloseReservationUse(Guid id,[FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("outcome",body,ct,id);
+    [HttpPost(Reservations+"{reservationId:guid}/cancellations"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> StopReservationUses(Guid reservationId,[FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("cancel",body,ct,reservationId);
+    [HttpPost(Reservations+"{reservationId:guid}/expiry-dispositions"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> RegisterExpiryDisposition(Guid reservationId,[FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("expire",body,ct,reservationId);
+    [HttpPost(Reservations+"operations/original"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> OriginalReservationCommand([FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("restore",body,ct);
+
     private static readonly JsonElement EmptyRequest=JsonSerializer.SerializeToElement(new {});
     private async Task<IActionResult> Reservation(string step,JsonElement body,CancellationToken ct,Guid id=default)
     {
@@ -49,7 +77,8 @@ public partial class OutboundRoutingController
         var command=Guid.Empty;
         try
         {
-            if(step is "register" or "draft" or "plan" or "prepare" or "commit" or "recover")
+            if(step is "register" or "draft" or "plan" or "prepare" or "commit" or "recover" or
+                "drain" or "use" or "outcome" or "expire" or "cancel")
             {
                 var raw=Request.Headers["Idempotency-Key"];
                 if(raw.Count!=1 || !Guid.TryParseExact(raw[0],"D",out command) || command==Guid.Empty ||

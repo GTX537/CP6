@@ -21944,6 +21944,329 @@
       }
     },
     {
+      "id": "WP10-54",
+      "package_id": "WP10",
+      "title": "库存预留路由策略与原子重绑定",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-07",
+        "WP10-08"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在 /api/wms/reservations/v1 和预留路由页实现 RT01–RT07。按租户、站点和策略域维护正式版本草稿、送审、独立批准、激活、停止和只读预览。编辑核强 If-Match，批准绑定准确版本，RT05 以预期 Selector 版本原子切换，RT06 只停止新用。",
+        "复用现有候选与分配入口，按唯一 rank、条件合取和显式回退仓序选取，冻结策略、Selector、候选和适用手选批准。提交前重核授权、有效期、来源、质量和限制，未提交旧方案失效，保留历史分配。",
+        "在 RA01、RP01/02、RA03 原动作链处理 REBIND。核准旧占用的全部 Use、实际拣移处置与 NoFurtherUse，在同一 PostgreSQL 事务等量交换同 Claim、同维度的未耗 Binding，同步迁移需求映射并记录原回执。只按原决定续办临时围栏后继，不搬实物。"
+      ],
+      "outputs": [
+        "交付正式策略版本、批准记录、当前选择器及历史、读写接口和路由页面。预览列出命中规则、候选仓、回退依据和阻断原因。",
+        "交付重绑定命令、旧新 Binding 和 Allocation 关联、需求映射、临时围栏处置与恢复记录，提供隔离 PostgreSQL 并发、回滚及页面操作证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "cp6.web/src/api/wms/reservations.ts",
+        "cp6.web/src/views/wms/ReservationPanel.vue",
+        "CP6.Core/Services/Wms/Reservations/ReservationPlannerV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationStockV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockQuantityActionV1.cs",
+        "cp6.web/src/views/wms/OutboundRoutingView.vue"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationRoutePolicyV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationRebindV1.cs",
+        "CP6.Tests/Erp/ReservationRouteRebindPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "RSV-TC-043、044、048 对照草稿、已批准和已激活版本。只有 RT05 成功后新方案采用新版本。重复 RT07 返回 createdReservation=false，不改库存、源 Grant 或下游任务。",
+        "RSV-TC-062、063 在原 ALLOCATED 份额 10 的全部使用关闭后换根。新 Binding 为 RESERVED，旧分配保留历史，须重新 ALLOCATE。丢确认后查原成功回执，只完成原围栏后继，不重复换量。"
+      ],
+      "acceptance_negative": [
+        "RSV-TC-045–047 拒绝自批和过期批准。两候选竞争同一 Selector 仅一方激活，另一方返回 409 并保留批准历史。到期不回退旧版，停止不释放旧 Claim，旧方案不得再提交。",
+        "RSV-TC-032 新根在提交时被 Hold 或需求映射写入失败，整笔无新效果，原占用 10、分配和映射完整。未知 Use、缺腿、已耗或资格未明不得先释放再占用。",
+        "手选范围或 Selector 改变须重批。临时围栏仅凭准确无效果关闭或成功后继处置，不把成功当 NO_EFFECT，不解除更新的取消围栏。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:cp6.web/src/api/wms/reservations.ts",
+        "file:Main:cp6.web/src/views/wms/ReservationPanel.vue",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationPlannerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStockV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockQuantityActionV1.cs",
+        "file:Main:cp6.web/src/views/wms/OutboundRoutingView.vue",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRoutePolicyV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRebindV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRouteRebindPostgreSqlTests.cs"
+      ],
+      "notes": "WMS-RSV-01 补充卡，非拆分余卡。核主文第 661–667、800–822 行及第 855 行起的重绑定规则，对照 operations.json 的 /targets/28。WP10-07 保留原请求及分配，WP10-08 保留全 Use 与安全释放。原有消费者仍须联验，登记不代表业务通过。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "Main 严格输入、精确数量与 PostgreSQL 租户布局",
+          "task_ids": [
+            "S01-02",
+            "S01-05",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核对封闭请求、前后端精确值、可信租户映射和同库事务边界。"
+        },
+        {
+          "requirement": "Main 当前授权、同事务原结果和审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用当前读权、最终写入授权围栏、原键恢复与审计合同，含已拆余卡。"
+        },
+        {
+          "requirement": "Stock 原执行与唯一数量账",
+          "task_ids": [
+            "WP10-03",
+            "WP10-04"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "固定库存原执行、别名决定点、Claim、Binding 和限制并集的已交付合同，数量效果只能由 Stock 参加同一外层事务。"
+        },
+        {
+          "requirement": "预留原请求、方案、分配和需求映射",
+          "task_ids": [
+            "WP10-07"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用原 Action、准确准备、当前路由检查、ClaimDemandMap 和原回执，不另建数量账。"
+        },
+        {
+          "requirement": "全 Use 登记、关闭与释放保护",
+          "task_ids": [
+            "WP10-08"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核全腿、原 Owner 执行键、UseFence 与 NoFurtherUse 原件，任一未明则保留保护。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-RSV-01.md",
+        "docs/design-handbook/contracts/WMS-STOCK-RSV-数量与恢复附册.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-03/DELIVERY.md",
+        "docs/development/evidence/WP10-04/DELIVERY.md",
+        "docs/development/evidence/WP10-07/DELIVERY.md",
+        "docs/development/evidence/WP10-07/AC.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "18ae8fbf7ea1bfa9393f3f7bac374fe26583b0bf",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-54/replies/20261221T004342Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/446"
+      }
+    },
+    {
+      "id": "WP10-55",
+      "package_id": "WP10",
+      "title": "库存预留原操作封闭、消息续办、查询修复及导出",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP02-12",
+        "WP02-14",
+        "WP02-21",
+        "WP02-23",
+        "WP10-03",
+        "WP10-04",
+        "WP10-07",
+        "WP10-08",
+        "WP10-54"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "在 /api/wms/reservations/v1 的操作恢复页接续 RO01/02 原键查询与指定步骤恢复。RO03 取得原 Owner 对完整执行及别名的关闭授权，RO04 与原 Stock 执行争同一决定点，保留原始事实、已提交结果或真实无效果墓碑。区分结果未知、确定拒绝与迟到成功。",
+        "在 /internal/wms/reservations/v1 接入 RI01–03 收件、查询和续办。按可信租户、Producer、原 MessageId 与内容摘要核重，保留 Raw、Ingress、CanonicalInbox、前驱及等待原因。控制流缺口阻止新使用，补齐后唤醒原槽，重启可扫描恢复。",
+        "在预留列表、详情及恢复页接入 RH 查询与 RH02 投影修复。按权威 Claim、Pool、Demand、Validity、Route 和 Use 完整版本向量比较并交换，只更新派生投影。RE 导出固定查询范围、版本及文件记录，查询、生成和下载各自重核当前行列披露权。"
+      ],
+      "outputs": [
+        "交付原操作查询、关闭授权、封闭结果和迟到回执，消息收件、缺口、续办和唯一应用记录，提供双连接竞争与重启恢复证据。",
+        "交付当前授权下的列表、详情、投影差异及修复回执、导出与下载入口和审计。提供隔离 PostgreSQL、接口及页面的正反例和业务原件未变证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "cp6.web/src/api/wms/reservations.ts",
+        "cp6.web/src/views/wms/ReservationPanel.vue",
+        "CP6.Core/Services/Wms/Reservations/ReservationViewsV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs",
+        "CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs",
+        "CP6.Tests/Erp/ReservationRecoveryPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationOperationRecoveryV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationInboxV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationProjectionV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationExportV1.cs",
+        "CP6.Tests/Erp/ReservationResumeExportPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "RSV-TC-070、071 墓碑先提交则晚执行返回 410 且数量不变，保留 Raw 和真实墓碑标识。Stock 先 POSTED 则只返回原成功，退占须另行授权释放，迟到结果不得改写为无效果。",
+        "RSV-TC-090–092 序号 3 先到保留原件，2 补齐后唤醒同一条 3。重启或唤醒丢失后可恢复，两名工作者与传输重发竞争仍只应用一次，原消息和数量不变。",
+        "当前授权完整时按同一范围查询、修复及导出。核对修复前后 Claim、需求映射、原结果和消息原件摘要一致。CSV 仅供查看，下载时再核文件版本、用途和披露权。"
+      ],
+      "acceptance_negative": [
+        "RSV-TC-069、072、073 查询 UNAVAILABLE 或 NOT_OBSERVED 时保持 UNKNOWN 并退避，不释放 Admission 或 Claim。仅有读权、缺 operation.seal 或原 Owner 关闭权、旧 Epoch 提交均拒绝。",
+        "RSV-TC-093、094 同消息异义不得覆盖，应用前失权保留原件并记 BLOCKED_AUTH。Claim 版本未变但 Validity 已变也须拒绝旧修复，模拟回执不得修复生产投影。",
+        "RSV-TC-079 撤写后仅按当前读权查看原结果。跨租户、撤读、字段收窄或下载失权不得借历史正文、总数、旧链接或缓存越权。不得换键再执行、重造 Claim 或将导出文件回写。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:cp6.web/src/api/wms/reservations.ts",
+        "file:Main:cp6.web/src/views/wms/ReservationPanel.vue",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationViewsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRecoveryPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOperationRecoveryV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationInboxV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationProjectionV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationExportV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationResumeExportPostgreSqlTests.cs"
+      ],
+      "notes": "WMS-RSV-01 补充卡，非拆分余卡。核 operations.json 的 /targets/28 及 RSV-REV1-F01-003。保留 WP10-08 的使用与释放责任，以及调拨、出库、生产领退料和 WP14-04 至 WP14-09 的既有联验，不替其他 Owner 作出决定，不以登记关闭目标。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "Main 严格输入、精确数量与 PostgreSQL 租户布局",
+          "task_ids": [
+            "S01-02",
+            "S01-05",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核对封闭请求、前后端精确值、可信租户映射和同库事务边界。"
+        },
+        {
+          "requirement": "Main 当前授权、同事务原结果和审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用当前读权、最终写入授权围栏、原键恢复与审计合同，含已拆余卡。"
+        },
+        {
+          "requirement": "消息生产者资格、原始传输和死信",
+          "task_ids": [
+            "WP02-12"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用已交付的来源、类型、版本及原始消息身份，平台传输确认不代替 RSV 应用结果。"
+        },
+        {
+          "requirement": "导出文件和后台作业",
+          "task_ids": [
+            "WP02-14",
+            "WP02-21"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "固定文件版本与用途，沿用领取代次、终态竞争及恢复合同，含全部余卡。生成和下载均须当前业务授权。"
+        },
+        {
+          "requirement": "Main 原结果目录与受控恢复",
+          "task_ids": [
+            "WP02-23"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按准确原执行定位和允许动作恢复，不通过通用重放重做业务。"
+        },
+        {
+          "requirement": "Stock 原执行与唯一数量账",
+          "task_ids": [
+            "WP10-03",
+            "WP10-04"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "固定库存原执行、别名决定点、Claim、Binding 和限制并集的已交付合同，数量效果只能由 Stock 参加同一外层事务。"
+        },
+        {
+          "requirement": "预留原请求、方案、分配和需求映射",
+          "task_ids": [
+            "WP10-07"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用原 Action、准确准备、当前路由检查、ClaimDemandMap 和原回执，不另建数量账。"
+        },
+        {
+          "requirement": "全 Use 登记、关闭与释放保护",
+          "task_ids": [
+            "WP10-08"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核全腿、原 Owner 执行键、UseFence 与 NoFurtherUse 原件，任一未明则保留保护。"
+        },
+        {
+          "requirement": "正式路由选择器和重绑定回执",
+          "task_ids": [
+            "WP10-54"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "修复投影时核实真实 Selector 版本，续办重绑定只读原决定与围栏后继，不再换量。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-RSV-01.md",
+        "docs/design-handbook/contracts/WMS-STOCK-RSV-数量与恢复附册.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-03/DELIVERY.md",
+        "docs/development/evidence/WP10-04/DELIVERY.md",
+        "docs/development/evidence/WP10-07/DELIVERY.md",
+        "docs/development/evidence/WP10-07/AC.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "18ae8fbf7ea1bfa9393f3f7bac374fe26583b0bf",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-55/replies/20261221T004342Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/446"
+      }
+    },
+    {
       "id": "WP11-01",
       "package_id": "WP11",
       "title": "财务资料版本工作流与科目时间线",

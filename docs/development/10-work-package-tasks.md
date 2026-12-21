@@ -13,7 +13,7 @@
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
 | WP08 制造执行 | 19 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 12 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
-| WP10 仓储与物流 | 53 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
+| WP10 仓储与物流 | 55 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
 | WP11 财务核算与结算 | 68 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
 | WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
@@ -78,7 +78,7 @@
 | WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51 |
 | WMS-STOCK-01 | WP10-02, WP10-03, WP10-04, WP10-05, WP10-46, WP10-47, WP10-53 |
 | WMS-TRANSFER-01 | WP10-10, WP10-11 |
-| WMS-RSV-01 | WP10-07, WP10-08 |
+| WMS-RSV-01 | WP10-07, WP10-08, WP10-54, WP10-55 |
 | WMS-IN-01 | WP10-13, WP10-14, WP10-15 |
 | WMS-COUNT-01 | WP10-16 |
 | WMS-TRACE-01 | WP10-17, WP10-18 |
