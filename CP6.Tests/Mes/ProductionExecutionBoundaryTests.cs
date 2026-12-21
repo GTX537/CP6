@@ -99,9 +99,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await journal.Store(binding, binding, f.Root, h.User, body, control.OperationId, [f.Root], new { simulation = true }, ct);
             return true;
         });
-        Assert.All((await f.Owner.ContextAsync(f.No)).Operations, row => Assert.Null(row.Intent));
+        var paused = await f.Owner.ContextAsync(f.No);
+        Assert.True(paused.Suspended);
+        Assert.Equal("RUNNING", paused.Operations[0].State);
+        Assert.All(paused.Operations, row => Assert.Null(row.Intent));
         Assert.Equal("WORK_ORDER_EXECUTION_SUSPENDED", await Denied(() => f.Owner.RecordAsync(report), 409));
-        Assert.Equal(started.OperationId, (await f.Owner.OriginalAsync(f.Root, started.OperationId)).OperationId);
+        Assert.True(MaterialValuesV1.Equal(started, await f.Owner.OriginalAsync(f.Root, started.OperationId)));
+        Assert.True(MaterialValuesV1.Equal(started, await f.Owner.RecordAsync(start)));
         var api = new ProductionResultController(null!);
         var json = JsonSerializer.Serialize(report, JsonSerializerOptions.Web);
         foreach (var suffix in new[] { ",\"simulation\":true}", ",\"operationId\":null}" })

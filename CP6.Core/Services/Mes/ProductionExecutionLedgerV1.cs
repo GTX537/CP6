@@ -58,15 +58,22 @@ internal sealed class ProductionExecutionLedgerV1(CP6Context db)
 
     internal async Task RequireUnused(ProductionEvidenceV1 e, CancellationToken ct)
     {
+        // 开工占用物理发生与累计域。后续只对来源修订去重，发生和区间由准确前驱约束。
+        var domains = RegistrationDomains(e);
+        foreach (var domain in domains) await Hold("material-domain", domain, ct);
         if (await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS(SELECT FROM cp6_mes_exec_v1.events WHERE tenant_id={Tenant}
-              AND ((domain_id={e.IdentityDomain} AND actual_id={e.StableOccurrenceId})
-               OR (source_id={e.Source.Id} AND source_revision={e.Source.Version})
+              AND ((source_id={e.Source.Id} AND source_revision={e.Source.Version})
                OR ({e.Action}='START' AND action='START' AND (generation={e.Generation}
-                   OR (domain_id={e.IdentityDomain} AND (root_id<>{e.Scope.RootId} OR occurrence_id={e.Scope.OccurrenceId}))))))
+                   OR basis_domains && {domains}
+                   OR (domain_id={e.IdentityDomain} AND (root_id<>{e.Scope.RootId}
+                       OR occurrence_id={e.Scope.OccurrenceId} OR actual_id={e.StableOccurrenceId}))))))
             AS "Value"
             """).SingleAsync(ct)) throw Error("EXEC_DUPLICATE_OBSERVATION");
     }
+
+    private static Guid[] RegistrationDomains(ProductionEvidenceV1 e) => e.Action == "START"
+        ? e.Targets.Select(t => t.BasisDomainId).Distinct().Order().ToArray() : [];
 
     internal async Task Append(OperationsAccessV1 access, ProductionEventV1 value, CancellationToken ct)
     {
@@ -86,10 +93,10 @@ internal sealed class ProductionExecutionLedgerV1(CP6Context db)
             new { i.Action, i.Generation, i.Source, i.EvidenceDigest, access.ReadScopeVersion, value.Targets }, ct);
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_mes_exec_v1.events(tenant_id,operation_id,root_id,occurrence_id,generation,revision,
-                domain_id,actual_id,source_id,source_revision,action,unit_start,good,defect,body,digest,targets)
+                domain_id,actual_id,source_id,source_revision,action,unit_start,good,defect,body,digest,targets,basis_domains)
             VALUES({Tenant},{r.OperationId},{i.RootId},{i.OccurrenceId},{i.Generation},{revision},
                 {i.IdentityDomain},{evidence.StableOccurrenceId},{i.Source.Id},{i.Source.Version},{i.Action},
-                {unitStart},{Number(r.Good)},{Number(r.Defect)},{body},{Hash(body)},{value.Targets})
+                {unitStart},{Number(r.Good)},{Number(r.Defect)},{body},{Hash(body)},{value.Targets},{RegistrationDomains(evidence)})
             """, ct);
         access.AtCommit(async last =>
         {

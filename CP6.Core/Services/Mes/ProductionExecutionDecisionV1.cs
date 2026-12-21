@@ -39,8 +39,9 @@ internal static class ProductionExecutionDecisionV1
             (prior == null ? e.Action != "START" : priorReceipt!.State != "RUNNING" || e.Action == "START"))
             throw Error("EXEC_STATE_CHANGED");
         if (prior != null && (prior.Evidence.Scope != e.Scope || prior.Evidence.Generation != e.Generation ||
-            prior.Evidence.IdentityDomain != e.IdentityDomain || prior.Evidence.PhysicalFrom != e.PhysicalFrom ||
-            prior.Evidence.PhysicalTo != e.PhysicalTo || prior.Evidence.Permit != e.Permit ||
+            prior.Evidence.IdentityDomain != e.IdentityDomain || prior.Evidence.StableOccurrenceId != e.StableOccurrenceId ||
+            prior.Evidence.PhysicalFrom != e.PhysicalFrom || prior.Evidence.PhysicalTo != e.PhysicalTo ||
+            prior.Evidence.Permit != e.Permit ||
             prior.Evidence.Qualification != e.Qualification || prior.Evidence.Time.Instant() > e.Time.Instant() ||
             !Equal(prior.Evidence.Targets, e.Targets)))
             throw Error("EXEC_BINDING_CHANGED");
@@ -58,21 +59,32 @@ internal static class ProductionExecutionDecisionV1
         var targets = new List<string> { "WO", "HOURS_REBUILD" };
         if (e.Action == "REPORT")
         {
+            // 同域只推进一次。每个目标保留自己的 MAT 原件和应用，回执顺序与确认的映射逐行一致。
+            var heads = (priorReceipt?.Materials ?? []).GroupBy(m => m.BasisDomainId)
+                .ToDictionary(g => g.Key, g => g.First());
+            var manifest = Digest(new { intent, coverage, operation });
+            var revisions = new Dictionary<Guid, (EngineeringSourceRefV1 Basis, EngineeringSourceRefV1? Previous, string Quantity)>();
+            foreach (var domain in e.Targets.GroupBy(t => t.BasisDomainId))
+            {
+                var id = domain.Key;
+                heads.TryGetValue(id, out var head);
+                var quantity = Format(domain.First().Selector == "GOOD" ? good : good + defect);
+                if (head != null && head.Quantity == quantity)
+                    revisions.Add(id, (head.Basis, head.Previous, quantity));
+                else
+                {
+                    var basis = new EngineeringSourceRefV1("MES_EXEC", id, Next(head?.Basis.Version),
+                        Digest(new { id, mapping = domain.ToArray(), quantity, manifest, head?.Basis }));
+                    revisions.Add(id, (basis, head?.Basis, quantity));
+                }
+            }
             foreach (var target in e.Targets)
             {
-                var priorBasis = priorReceipt?.Materials.SingleOrDefault(m => m.ObligationId == target.ObligationId);
-                var quantity = Format(target.Selector == "GOOD" ? good : good + defect);
-                if (priorBasis != null && priorBasis.Quantity == quantity)
-                {
-                    materials.Add(priorBasis);
-                    continue;
-                }
-                var id = priorBasis?.Basis.Id ?? Guid.NewGuid();
-                var basis = new EngineeringSourceRefV1("MES_EXEC", id, Next(priorBasis?.Basis.Version),
-                    Digest(new { id, target, quantity, coverage, operation, priorBasis?.Basis, intent }));
-                materials.Add(new(target.ObligationId, basis, priorBasis?.Basis, target.Binding,
-                    target.ApplicationId, target.Selector, quantity));
-                targets.Add($"MAT/{target.ObligationId:D}");
+                var revision = revisions[target.BasisDomainId];
+                materials.Add(new(target.ObligationId, revision.Basis, revision.Previous, target.Binding,
+                    target.ApplicationId, target.Selector, target.BasisDomainId, revision.Quantity));
+                if (!heads.TryGetValue(target.BasisDomainId, out var head) || head.Basis != revision.Basis)
+                    targets.Add($"MAT/{target.ObligationId:D}");
             }
             targets.Add("QA");
         }

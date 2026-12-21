@@ -44,7 +44,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private sealed class ExecutionFixture(Harness h, ProductionExecutionOwnerV1 owner, SimulatedSite site, Guid root,
-        string no, Guid[] operations, ProductionRunV1 run, ProductionMaterialTargetV1 material,
+        string no, Guid[] operations, ProductionRunV1 run, ProductionMaterialTargetV1[] materials,
         ReleaseReservationShare[] shares, ResourceFactOwnerV1 facts, Func<Harness, ProductionExecutionOwnerV1> other)
     {
         internal ProductionExecutionOwnerV1 Owner => owner;
@@ -55,6 +55,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal string No => no;
         internal Guid[] Operations => operations;
         private readonly Guid[] generations = [Guid.NewGuid(), Guid.NewGuid()];
+        private readonly Guid[] actuals = [Guid.NewGuid(), Guid.NewGuid()];
         private readonly Guid domain = Guid.NewGuid();
         private int minute;
         internal async Task<ProductionExecutionCommandV1> Next(int index, string action, string good = "0", string defect = "0",
@@ -72,9 +73,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             site.Current = new(scope, new("MES_SITE", Guid.NewGuid(), "1", MaterialValuesV1.Digest(at)),
                 new("MES_WO", scope.Reservation.Id, "1", scope.Reservation.InputDigest),
                 new("MES_SITE", h.User, "1", MaterialValuesV1.Digest(h.User)), generations[index], domain,
-                Guid.NewGuid(), "0", "100", context.Operations[index].Revision, action, action == "REPORT" ? mode : "NONE",
+                actuals[index], "0", "100", context.Operations[index].Revision, action, action == "REPORT" ? mode : "NONE",
                 good, defect, FactTime(at), parts.ToArray(), limits.Select(l => new ProductionMeterV1(l.Limit,
-                    l.Limit.Unit == "EA" ? "100" : "1")).ToArray(), [run], index == 0 ? [material] : []);
+                    l.Limit.Unit == "EA" ? "100" : "1")).ToArray(), [run], index == 0 ? materials : []);
             var candidate = await owner.ContextAsync(no);
             return new(Guid.NewGuid(), candidate.Operations[index].Intent!);
         }
@@ -93,7 +94,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     // 工程、许可与下达输入在隔离库模拟。实际 WO 组装、MAT 承接、设备事实、报工和计量使用生产实现。
-    private async Task<ExecutionFixture> PrepareExecution(Harness h)
+    private Task<ExecutionFixture> PrepareExecution(Harness h) => PrepareExecutionTargets(h, [Guid.NewGuid()]);
+
+    private async Task<ExecutionFixture> PrepareExecutionTargets(Harness h, Guid[] basisDomains, bool sameCode = false)
     {
         var facts = await PrepareFacts(h);
         var machine = Assert.Single(await new ResourceSourceOwnerV1(h.Db, facts.Authority).ListAsync("MACHINE")).Reference;
@@ -113,7 +116,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new("DEMO"), materialPlans: plans);
         var version = (await wo.CreationContextAsync()).AuthorityVersion;
         var operations = new[] { Guid.NewGuid(), Guid.NewGuid() };
-        var position = Guid.NewGuid();
+        var positions = basisDomains.Select(_ => Guid.NewGuid()).ToArray();
         var request = new ExecutionIntentRequest("simulation-" + Guid.NewGuid(), new(h.Tenant, h.User, ScopeEnvironment, "DEMO"),
             Guid.NewGuid(), MaterialValuesV1.Digest("dispatch"), RefFor("Main.Plm.EngineeringBaseline.v1"),
             MaterialValuesV1.Digest("manifest"), site, "TRIAL", "0", "100", "EA");
@@ -137,21 +140,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var routing = RefFor(EngineeringRoutingValuesV1.Owner);
         var route = new EngineeringRoutingBodyV1("工艺", origin, product, site, "按图",
             [new(operations[0], "OP10", "裁切", 1, [], null, "APPLIES", "", "按图", [machine], [], [], "标准"),
-             new(operations[1], "OP20", "加工", 2, [operations[0]], null, "APPLIES", "", "按图", [machine], [], [], "标准")]);
+             new(operations[1], sameCode ? "OP10" : "OP20", "加工", 2, [operations[0]], null, "APPLIES", "", "按图", [machine], [], [], "标准")]);
         var unit = new UomProfileRefV1(UomProfileValuesV1.Owner, Guid.NewGuid(), "1", MaterialValuesV1.Digest("unit"));
         var mbom = new EngineeringBomBodyV1("物料", "MBOM", origin, product, site, routing,
-            [new(position, null, "sheet", 1, "原纸", RefFor(EngineeringProductValuesV1.Owner), "100", unit, "每件用量",
-                "0", "比例", "APPLIES", "", "", "", operations[0], "")]);
+            positions.Select((p, n) => new BomOccurrenceV1(p, null, $"sheet-{n}", n + 1, "原纸",
+                RefFor(EngineeringProductValuesV1.Owner), "100", unit, "每件用量",
+                "0", "比例", "APPLIES", "", "", "", operations[0], "")).ToArray());
         var manufacturing = new EngineeringManufacturingBodyV1("试制", origin, product, origin,
             RefFor(EngineeringBomValuesV1.Owner), RefFor(EngineeringBomValuesV1.Owner), routing, site,
-            [new(Guid.NewGuid(), "MAP", [Guid.NewGuid()], [position], [operations[0]], "按图", "1:1")],
-            [new(Guid.NewGuid(), "PRIMARY", "试制", product, operations[1], [position], [], origin, "TARGET", "1", null, null,
+            [new(Guid.NewGuid(), "MAP", [Guid.NewGuid()], positions, [operations[0]], "按图", "1:1")],
+            [new(Guid.NewGuid(), "PRIMARY", "试制", product, operations[1], positions, [], origin, "TARGET", "1", null, null,
                 unit, null, null, "单件", "规格", "图纸", "", "")]);
         var uses = operations.Select(id => new EngineeringCheckOperationInputV1(routing, id, RefFor("Main.Plm.ControlledDocument.v1"), [])).ToArray();
         var engineering = new ProductionEngineeringV1(route, manufacturing, uses, relations);
         var prepared = await WorkOrderService.AssembleIntake(intent, permit, null, new(origin.Owner, origin.Id, "1", origin.Digest),
             "isolated-engineering", JsonSerializer.Serialize(new { simulation = true, engineering, mbom }),
-            manufacturing, route, mbom, [new(position, RefFor(QualitySpecificationValuesV1.Owner))], uses,
+            manufacturing, route, mbom, positions.Select(p => new OutputInputProofV1(p, RefFor(QualitySpecificationValuesV1.Owner))).ToArray(), uses,
             EngineeringInput(), [], (_, _) => throw new InvalidOperationException());
         prepared.Header.DeliveryDate = new DateTime(2026,12,20);
         var receipt = await a.ExecuteAsync(OperationsOwnerV1.Mes, "query", true, async (read, ct) =>
@@ -169,10 +173,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(prepared.Snapshot.BaselineOriginal, s.BaselineOriginal);
             return Task.CompletedTask;
         }
-        var mat = await a.ExecuteAsync(OperationsOwnerV1.Mes, "query", false, async (read, ct) =>
-            await MaterialLedgerV1.Read(h.Db, read, Assert.Single(await MaterialLedgerV1.List(h.Db, root, receipt.SnapshotId, ct)), Disclose, ct));
-        var target = new ProductionMaterialTargetV1(mat.Line.MaterialObligationId, BindingProof(mat.Transition.Binding),
-            mat.Application.ReceiptId, "PROCESSED");
+        var materialTargets = await a.ExecuteAsync(OperationsOwnerV1.Mes, "query", false, async (read, ct) =>
+        {
+            var rows = new List<ProductionMaterialTargetV1>();
+            foreach (var id in await MaterialLedgerV1.List(h.Db, root, receipt.SnapshotId, ct))
+            {
+                var mat = await MaterialLedgerV1.Read(h.Db, read, id, Disclose, ct);
+                var index = Array.IndexOf(positions, mat.Line.Plan.OccurrenceId);
+                rows.Add(new(id, BindingProof(mat.Transition.Binding), mat.Application.ReceiptId, "PROCESSED", basisDomains[index]));
+            }
+            Assert.Equal(positions.Length, rows.Count);
+            return rows.ToArray();
+        });
         var released = new WorkOrderReleaseRootV1(root, receipt.SnapshotId, receipt.SnapshotDigest,
             operations.Select(op => new WorkOrderReleaseOccurrenceV1(op, MaterialValuesV1.Digest(op), Guid.NewGuid())).ToArray());
         var releaseId = Guid.NewGuid();
@@ -225,6 +237,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 SimulatedProfessionalInput, source);
         }
         return new(h, owner, source, root, receipt.WorkOrderNo, operations, new(machine, fact.FactId,
-            fact.Effective!.EventId, fact.TimelineVersion), target, shares, facts.Owner, Other);
+            fact.Effective!.EventId, fact.TimelineVersion), materialTargets, shares, facts.Owner, Other);
     }
 }

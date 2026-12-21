@@ -149,6 +149,8 @@ public sealed partial class ProductionExecutionOwnerV1 : IProductionBasisProvide
                     e.ExpectedRevision == (receipt?.Revision ?? "0"))
                 {
                     if (!await site.CanDiscloseAsync(db, access.ActorId, e, token)) throw Hidden();
+                    if (head != null && e.StableOccurrenceId != head.Evidence.StableOccurrenceId)
+                        throw Error("EXEC_BINDING_CHANGED");
                     intent = Intent(scope, e, receipt, work.Admission.Engineering.Manufacturing.Outputs);
                     await RequireAction(access, no, e.Action, token);
                     await Dependencies(work, op, e, token);
@@ -159,7 +161,7 @@ public sealed partial class ProductionExecutionOwnerV1 : IProductionBasisProvide
                     receipt?.Revision ?? "0", receipt?.Good ?? "0", receipt?.Defect ?? "0", intent));
             }
             return new ProductionExecutionContextV1(root, no, work.Snapshot.Id, work.Receipt.SnapshotDigest,
-                work.Admission.ReleaseId, rows.ToArray());
+                work.Admission.ReleaseId, work.Admission.Suspended, rows.ToArray());
         }, ct);
 
     private async Task Dependencies(Work work, RoutingOperationV1 op, ProductionEvidenceV1 e, CancellationToken ct)

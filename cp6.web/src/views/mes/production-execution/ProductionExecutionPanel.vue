@@ -5,20 +5,25 @@
       <button type="button" :disabled="busy || !allowed" @click="load()">{{ t('刷新工序') }}</button>
     </header>
     <p v-if="message" role="status">{{ t(message) }}</p>
+    <p v-if="confirmed && context" data-exec-original>
+      {{ t('原命令结果') }} · {{ t(states[confirmed.state]!) }} · {{ t('版本') }} {{ confirmed.revision }}
+      · {{ t('已报良品') }} {{ confirmed.good }} · {{ t('缺陷') }} {{ confirmed.defect }}
+    </p>
+    <p v-if="context?.suspended" data-exec-suspended role="status">{{ t('工单当前已暂停，恢复前不能开工、报工或结束工序。') }}</p>
     <div v-if="pending && can(pending.command.intent)" class="recovery">
       <span>{{ t('原命令') }} {{ pending.command.operationId }}</span>
-      <button data-exec-recover :disabled="busy" @click="send(pending.command, true)">{{ t('查回原结果') }}</button>
-      <template v-if="pending.state === 'ROLLBACK'">
+      <template v-if="canResubmit(pending)">
         <button data-exec-retry :disabled="busy" @click="send(pending.command, false)">{{ t('按原正文重试') }}</button>
-        <button data-exec-discard :disabled="busy" @click="discard">{{ t('放弃已回滚请求') }}</button>
+        <button data-exec-discard :disabled="busy" @click="discard">{{ t('放弃请求并重读工序') }}</button>
       </template>
+      <button data-exec-recover :disabled="busy" @click="send(pending.command, true)">{{ t(canResubmit(pending) ? '核对原键' : '查回原结果') }}</button>
     </div>
     <article v-for="row in context?.operations" :key="row.occurrenceId">
       <div><b>{{ row.processCode }} · {{ row.name }}</b>
         <small>{{ t(states[row.state]!) }} · {{ t('版本') }} {{ row.revision }}</small>
       </div>
       <div>{{ t('已报良品') }} {{ row.good }}　{{ t('缺陷') }} {{ row.defect }}</div>
-      <div v-if="row.intent && !pending && can(row.intent)" class="observation">
+      <div v-if="row.intent && !context?.suspended && !pending && can(row.intent)" class="observation">
         <span>{{ row.intent.occurredAt }}</span>
         <span v-if="row.intent.action === 'REPORT'">
           {{ t(row.intent.mode === 'CUMULATIVE' ? '现场累计' : '本次增量') }}
@@ -28,7 +33,7 @@
           {{ t(actions[row.intent.action]!) }}
         </button>
       </div>
-      <small v-else-if="row.state !== 'ENDED' && !pending">{{ t('暂无可确认的现场依据') }}</small>
+      <small v-else-if="row.state !== 'ENDED' && !context?.suspended && !pending">{{ t('暂无可确认的现场依据') }}</small>
     </article>
     <p v-if="context">{{ t('完成工序只记录执行事实，入库另行办理。') }}</p>
   </section>
@@ -40,7 +45,7 @@ import { useI18n } from 'vue-i18n'
 import { usePermissionStore } from '@/stores/permission'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { authenticationCanRead } from '@/auth/browserAuthentication'
-import { clearExecution, readExecution, stageExecution, type ExecutionDraft } from '@/auth/productionExecutionRecovery'
+import { canResubmit, clearExecution, readExecution, stageExecution, type ExecutionDraft } from '@/auth/productionExecutionRecovery'
 import { executionApi, matchesExecution, currentContext, reflectsReceipt, type ExecutionCommand, type ExecutionContext,
   type ExecutionIntent, type ExecutionReceipt } from '@/api/mes/productionExecution'
 
@@ -53,6 +58,8 @@ const actions: Record<string, string> = { START: '确认现场开工', REPORT: '
 const reasons: Record<string, string> = {
   WORK_ORDER_EXECUTION_SUSPENDED: '工单已暂停，请待恢复后重试。',
   TECHNICAL_RETRY: '本次已回滚，可按原正文重试。',
+  EXEC_INVALID: '执行请求不完整，请重新读取工序。',
+  INVALID_QUANTITY: '数量格式不正确，请核对现场原件。',
   PHYSICAL_OVERLAP: '物理范围与已报份额重叠，请核对现场分段。',
   MEASUREMENT_BUDGET_EXCEEDED: '超出计量额度，请核对工序许可和数量。',
   EXEC_PREDECESSOR_REQUIRED: '前置工序尚未结束，请核对工艺顺序。',
@@ -60,6 +67,11 @@ const reasons: Record<string, string> = {
   REPORT_CLASS_CHANGED: '原报工分类已变化，请走更正流程。',
   REPORT_DECREASE_REQUIRES_CORRECTION: '累计量减少，请走更正流程。',
   EXEC_DUPLICATE_OBSERVATION: '原份额已经登记，请刷新核对。',
+  EXEC_METER_UNPROVEN: '计量限制缺失、重复或不匹配，请核对许可后重试。',
+  EXEC_UNIT_ALREADY_STARTED: '该物理域已登记首次投入，请核对原开工记录。',
+  EXEC_RELEASE_CHANGED: '下达依据已变化，请重新读取工序。',
+  EXEC_WORK_CHANGED: '工单或工序内容已变化，请重新读取。',
+  EXEC_ENGINEERING_UNPROVEN: '工程依据尚未核实，请核对制造快照后重试。',
   EXEC_RESOURCE_UNPROVEN: '设备运行依据不足，请核对运行和停机记录。',
   EXEC_MATERIAL_UNPROVEN: '材料责任未核实，请核对工序用料。',
   EXEC_EVIDENCE_CHANGED: '现场依据已更新，请重新读取。',
@@ -81,7 +93,19 @@ const message = ref('')
 let serial = 0
 const storageError = '原请求无法安全保存或读取，请核实后再操作。'
 const unknown = '执行结果尚未确认，请按原键查询。'
-let confirmed: ExecutionReceipt | undefined
+const confirmed = ref<ExecutionReceipt>()
+function pendingMessage(draft: ExecutionDraft) {
+  if (draft.state === 'CONFLICT') return reasons.ORIGINAL_OPERATION_INPUT_CONFLICT!
+  if (draft.state === 'ROLLBACK') return reasons.TECHNICAL_RETRY!
+  if (draft.state === 'REJECTED' && draft.reason && Object.hasOwn(reasons, draft.reason)) return reasons[draft.reason]!
+  return unknown
+}
+function outcome(status: number | undefined, code: string): ExecutionDraft['state'] {
+  if (code === 'TECHNICAL_RETRY') return status === 503 ? 'ROLLBACK' : 'UNKNOWN'
+  if (code === 'ORIGINAL_OPERATION_INPUT_CONFLICT') return status === 409 ? 'CONFLICT' : 'UNKNOWN'
+  const expected = code === 'EXEC_INVALID' || code === 'INVALID_QUANTITY' ? 400 : 409
+  return status === expected && Object.hasOwn(reasons, code) ? 'REJECTED' : 'UNKNOWN'
+}
 function capture() {
   const n = ++serial, stamp = identityStamp(), no = props.no
   return () => n === serial && no === props.no && stamp === identityStamp() && allowed.value && authenticationCanRead()
@@ -101,8 +125,7 @@ async function load(note = '') {
       emit('managed', true)
       return
     }
-    message.value = pending.value.state === 'ROLLBACK' ? reasons.TECHNICAL_RETRY! :
-      pending.value.state === 'CONFLICT' ? reasons.ORIGINAL_OPERATION_INPUT_CONFLICT! : unknown
+    message.value = pendingMessage(pending.value)
     emit('managed', true)
     return
   }
@@ -112,7 +135,7 @@ async function load(note = '') {
     if (!current()) return
     emit('managed', true)
     if (!currentContext(props.no, view)) { message.value = '工序回执不完整，请重新读取。'; return }
-    if (confirmed && !reflectsReceipt(view, confirmed)) {
+    if (confirmed.value && !reflectsReceipt(view, confirmed.value)) {
       message.value = '工序执行已确认，当前读取未反映该结果，请刷新工序。'
       return
     }
@@ -126,7 +149,8 @@ async function load(note = '') {
   } finally { if (current()) busy.value = false }
 }
 function submit(intent: ExecutionIntent) {
-  if (busy.value || pending.value || !can(intent) || !context.value?.operations.some(row => row.intent === intent)) return
+  if (busy.value || pending.value || !can(intent) || context.value?.suspended ||
+    !context.value?.operations.some(row => row.intent === intent)) return
   void send({ operationId: crypto.randomUUID(), intent }, false)
 }
 async function send(command: ExecutionCommand, recover: boolean) {
@@ -141,27 +165,29 @@ async function send(command: ExecutionCommand, recover: boolean) {
     const r = recover ? await executionApi.original(command.intent.rootId, command.operationId) : await executionApi.record(command)
     if (!current() || !can(command.intent) || pending.value?.command.operationId !== command.operationId) return
     if (!matchesExecution(command, r)) { message.value = unknown; return }
-    confirmed = r
+    confirmed.value = r
     clearExecution(command, true)
     await load('工序执行已确认。')
   } catch (error) {
     if (!current() || !can(command.intent) || pending.value?.command.operationId !== command.operationId) return
     const response = (error as { response?: { status?: number; data?: { code?: number; message?: string } } })?.response
     const code = response?.data?.message
-    if (recover || !response || response.status !== response.data?.code || typeof code !== 'string' ||
-      !(response.status === 503 && code === 'TECHNICAL_RETRY' || [400, 409, 412, 422].includes(response.status ?? 0) &&
-        Object.hasOwn(reasons, code))) { message.value = unknown; return }
-    try { pending.value = stageExecution(command, code === 'ORIGINAL_OPERATION_INPUT_CONFLICT' ? 'CONFLICT' : 'ROLLBACK') }
+    // 查回失败不能改变原决定。仅写请求的已知状态码和原因组合能解除未决保护。
+    if (recover) { message.value = pendingMessage(pending.value); return }
+    if (!response || response.status !== response.data?.code || typeof code !== 'string') { message.value = unknown; return }
+    const state = outcome(response.status, code)
+    if (state === 'UNKNOWN') { message.value = unknown; return }
+    try { pending.value = stageExecution(command, state, code) }
     catch { message.value = storageError; return }
     message.value = reasons[code]!
   } finally { if (current()) busy.value = false }
 }
 function discard() {
-  if (!pending.value || busy.value || pending.value.state !== 'ROLLBACK') return
+  if (!pending.value || busy.value || !canResubmit(pending.value)) return
   try { clearExecution(pending.value.command, false) } catch { message.value = storageError; return }
   void load()
 }
-function reset() { confirmed = undefined; void load() }
+function reset() { confirmed.value = undefined; void load() }
 watch(() => [props.no, allowed.value, ...['start', 'report', 'complete'].map(a => permission.has('mes-production-result:' + a)),
   permission.has('mes-work-order:start')], reset, { flush: 'sync' })
 onMounted(() => { window.addEventListener(AUTH_EVENT, reset); reset() })

@@ -19,16 +19,25 @@ public sealed class MesProductionExecutionV1 : Migration
             occurrence_id uuid NOT NULL, generation uuid NOT NULL, revision bigint NOT NULL CHECK(revision>0),
             domain_id uuid NOT NULL, actual_id uuid NOT NULL, source_id uuid NOT NULL, source_revision text NOT NULL,
             action text NOT NULL CHECK(action IN ('START','REPORT','COMPLETE')),
+            basis_domains uuid[] NOT NULL DEFAULT '{}' CHECK(action='START' OR cardinality(basis_domains)=0),
+            prior_revision bigint GENERATED ALWAYS AS (nullif(revision-1,0)) STORED,
+            CHECK((action='START')=(revision=1)),
             unit_start numeric(21,8) NOT NULL DEFAULT 0 CHECK(unit_start>=0 AND (action='START' OR unit_start=0)),
             good numeric(21,8) NOT NULL CHECK(good>=0), defect numeric(21,8) NOT NULL CHECK(defect>=0),
             body bytea NOT NULL, digest text NOT NULL CHECK(digest=encode(sha256(body),'hex')),
             targets text[] NOT NULL CHECK(cardinality(targets)>0), writer_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
             PRIMARY KEY(tenant_id,operation_id), UNIQUE(tenant_id,root_id,occurrence_id,revision),
-            UNIQUE(tenant_id,domain_id,actual_id), UNIQUE(tenant_id,source_id,source_revision),
+            UNIQUE(tenant_id,source_id,source_revision),
+            -- 后继必须紧接原工序、代次和物理发生的上一版，不能换发生或另起一条报工链。
+            UNIQUE(tenant_id,root_id,occurrence_id,generation,domain_id,actual_id,revision),
+            FOREIGN KEY(tenant_id,root_id,occurrence_id,generation,domain_id,actual_id,prior_revision)
+                REFERENCES cp6_mes_exec_v1.events(tenant_id,root_id,occurrence_id,generation,domain_id,actual_id,revision),
             FOREIGN KEY(tenant_id,owner,operation_id) REFERENCES cp6_main_owner_v1.operations ON DELETE RESTRICT,
             FOREIGN KEY(tenant_id,intake,root_id) REFERENCES cp6_main_owner_v1.operations ON DELETE RESTRICT
         );
         CREATE UNIQUE INDEX one_execution_generation ON cp6_mes_exec_v1.events(tenant_id,generation) WHERE action='START';
+        CREATE UNIQUE INDEX one_actual_registration ON cp6_mes_exec_v1.events(tenant_id,domain_id,actual_id) WHERE action='START';
+        CREATE INDEX execution_material_domains ON cp6_mes_exec_v1.events USING gin(basis_domains) WHERE action='START';
         CREATE INDEX execution_domain ON cp6_mes_exec_v1.events(tenant_id,domain_id) WHERE action='START';
         CREATE UNIQUE INDEX one_unit_start ON cp6_mes_exec_v1.events(tenant_id,domain_id) WHERE unit_start>0;
 

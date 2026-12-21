@@ -58,6 +58,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """));
         var root = Guid.NewGuid();
         var operation = Guid.NewGuid();
+        var next = Guid.NewGuid();
         await Run($"""
             CREATE SCHEMA cp6_tenancy_v1;
             CREATE FUNCTION cp6_tenancy_v1.current_tenant_id() RETURNS uuid LANGUAGE sql
@@ -65,7 +66,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             REVOKE ALL ON FUNCTION cp6_tenancy_v1.current_tenant_id() FROM PUBLIC;
             INSERT INTO cp6_main_owner_v1.operations(tenant_id,owner,operation_id,actor_id,contract,state,result_bytes,object_ids,audit_json)
             SELECT '{h.Tenant:D}',o,i,'{h.User:D}',o,'CLOSED',convert_to(jsonb_build_object()::text,'UTF8'),ARRAY[i],jsonb_build_object()
-            FROM (VALUES ('Main.Mes.WorkOrderIntake.v1','{root:D}'::uuid),('Main.Mes.ProductionExecution.v1','{operation:D}'::uuid)) v(o,i);
+            FROM (VALUES ('Main.Mes.WorkOrderIntake.v1','{root:D}'::uuid),('Main.Mes.ProductionExecution.v1','{operation:D}'::uuid),
+                         ('Main.Mes.ProductionExecution.v1','{next:D}'::uuid)) v(o,i);
             SET SESSION AUTHORIZATION {member};
             """);
         try
@@ -77,6 +79,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'1','START',0,0,''::bytea,encode(sha256(''::bytea),'hex'),ARRAY['WO'])
                 """);
             Assert.Equal(1L, await Query<long>("SELECT count(*) FROM cp6_mes_exec_v1.events"));
+            // 绕开服务校验，直接证明同一登记不能再次开工，后继也不能换发生或跳版。
+            Task Append(string projection) => Run($"""
+                INSERT INTO cp6_mes_exec_v1.events(tenant_id,operation_id,root_id,domain_id,occurrence_id,generation,
+                    actual_id,revision,action,source_id,source_revision,good,defect,body,digest,targets)
+                SELECT tenant_id,'{next:D}',root_id,domain_id,{projection},'1',0,0,body,digest,targets
+                FROM cp6_mes_exec_v1.events WHERE operation_id='{operation:D}'
+                """);
+            Assert.Equal("23505", (await Assert.ThrowsAsync<PostgresException>(() =>
+                Append("gen_random_uuid(),gen_random_uuid(),actual_id,1,'START',gen_random_uuid()"))).SqlState);
+            Assert.Equal("23503", (await Assert.ThrowsAsync<PostgresException>(() =>
+                Append("occurrence_id,generation,gen_random_uuid(),2,'REPORT',gen_random_uuid()"))).SqlState);
+            Assert.Equal("23503", (await Assert.ThrowsAsync<PostgresException>(() =>
+                Append("occurrence_id,generation,actual_id,3,'REPORT',gen_random_uuid()"))).SqlState);
+            Assert.Equal("23505", (await Assert.ThrowsAsync<PostgresException>(() =>
+                Append("occurrence_id,generation,actual_id,2,'REPORT',source_id"))).SqlState);
+            await Append("occurrence_id,generation,actual_id,2,'REPORT',gen_random_uuid()");
+            Assert.Equal(2L, await Query<long>("SELECT count(*) FROM cp6_mes_exec_v1.events"));
         }
         finally { await Run("RESET SESSION AUTHORIZATION"); }
         await Run($"REVOKE {group} FROM {member}");

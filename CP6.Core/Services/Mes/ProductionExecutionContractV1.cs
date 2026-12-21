@@ -16,14 +16,14 @@ public sealed record ProductionExecutionRowV1(Guid OccurrenceId, Guid ProcessId,
     string State, string Revision, string Good, string Defect, ProductionExecutionIntentV1? Intent);
 
 public sealed record ProductionExecutionContextV1(Guid RootId, string WorkOrderNo, Guid SnapshotId, string SnapshotDigest,
-    Guid ReleaseId, ProductionExecutionRowV1[] Operations);
+    Guid ReleaseId, bool Suspended, ProductionExecutionRowV1[] Operations);
 
 public sealed record ProductionExecutionReceiptV1(Guid OperationId, ProductionExecutionIntentV1 Intent, string Revision,
     string State, string Good, string Defect, string AddedGood, string AddedDefect,
     ProductionMaterialBasisV1[] Materials, ProductionOutputAllowanceV1[] Outputs);
 
 public sealed record ProductionMaterialBasisV1(Guid ObligationId, EngineeringSourceRefV1 Basis,
-    EngineeringSourceRefV1? Previous, MatEvidence Binding, Guid ApplicationId, string Selector, string Quantity);
+    EngineeringSourceRefV1? Previous, MatEvidence Binding, Guid ApplicationId, string Selector, Guid BasisDomainId, string Quantity);
 
 public sealed record ProductionOutputAllowanceV1(Guid OccurrenceId, Guid OutputId, EngineeringSourceRefV1 Basis,
     string Quantity, string Unit);
@@ -37,7 +37,9 @@ public sealed record ProductionScopeV1(ExecutionIntentScope Authority, Guid Root
 public sealed record ProductionPartV1(string From, string To, string Classification);
 public sealed record ProductionMeterV1(ReleaseUseMeter Limit, string Value);
 public sealed record ProductionRunV1(ResourceSourceRefV1 Machine, Guid FactId, Guid EventId, string TimelineVersion);
-public sealed record ProductionMaterialTargetV1(Guid ObligationId, MatEvidence Binding, Guid ApplicationId, string Selector);
+// 现场原件给出已登记的累计来源域。开工固定其完整目标映射，域标识即租户内的依据业务标识。
+public sealed record ProductionMaterialTargetV1(Guid ObligationId, MatEvidence Binding, Guid ApplicationId, string Selector,
+    Guid BasisDomainId);
 
 public sealed record ProductionEvidenceV1(ProductionScopeV1 Scope, EngineeringSourceRefV1 Source,
     EngineeringSourceRefV1 Permit, EngineeringSourceRefV1 Qualification, Guid Generation, Guid IdentityDomain,

@@ -5,6 +5,7 @@ type Proof = { owner: string; id: string; version: string; digest: string }
 interface MaterialTarget {
   obligationId: string
   applicationId: string
+  basisDomainId: string
   selector: string
   binding: { ref: Omit<Proof, 'digest'>; digest: string }
 }
@@ -49,6 +50,7 @@ export interface ExecutionContext {
   snapshotId: string
   snapshotDigest: string
   releaseId: string
+  suspended: boolean
   operations: ExecutionRow[]
 }
 export interface ExecutionReceipt extends ExecutionCommand {
@@ -81,23 +83,35 @@ const units = (v: string) => BigInt(v.split('.')[0]! + (v.split('.')[1] ?? '').p
 const proof = (v: Proof, owner: string) => present(v, 'owner', 'id', 'version', 'digest') &&
   v.owner === owner && id(v.id) && revision(v.version) && v.version !== '0' && digestValue(v.digest)
 function validTarget(m: MaterialTarget) {
-  return present(m, 'obligationId', 'applicationId', 'binding', 'selector') && id(m.obligationId) && id(m.applicationId) &&
+  return present(m, 'obligationId', 'applicationId', 'binding', 'selector', 'basisDomainId') &&
+    id(m.obligationId) && id(m.applicationId) && id(m.basisDomainId) &&
     present(m.binding, 'ref', 'digest') && digestValue(m.binding.digest) && present(m.binding.ref, 'owner', 'id', 'version') &&
     m.binding.ref.owner === 'MAT' && sameWorkOrderId(m.binding.ref.id, m.obligationId) &&
     revision(m.binding.ref.version) && m.binding.ref.version !== '0' && ['GOOD', 'PROCESSED'].includes(m.selector)
 }
 function sameTarget(a: MaterialTarget, b: MaterialTarget | undefined) {
   return b !== undefined && validTarget(a) && validTarget(b) && sameWorkOrderId(a.obligationId, b.obligationId) &&
-    sameWorkOrderId(a.applicationId, b.applicationId) && a.selector === b.selector &&
+    sameWorkOrderId(a.applicationId, b.applicationId) && sameWorkOrderId(a.basisDomainId, b.basisDomainId) && a.selector === b.selector &&
     a.binding.digest === b.binding.digest && a.binding.ref.version === b.binding.ref.version
+}
+function validTargets(targets: MaterialTarget[]) {
+  if (!Array.isArray(targets)) return false
+  const obligations = new Set<string>(), selectors = new Map<string, string>()
+  for (const target of targets) {
+    if (!validTarget(target)) return false
+    const obligation = target.obligationId.toLowerCase(), domain = target.basisDomainId.toLowerCase()
+    if (obligations.has(obligation) || selectors.has(domain) && selectors.get(domain) !== target.selector) return false
+    obligations.add(obligation)
+    selectors.set(domain, target.selector)
+  }
+  return true
 }
 const ids = ['rootId', 'snapshotId', 'releaseId', 'occurrenceId', 'processId', 'generation', 'identityDomain'] as const
 const texts = ['workOrderNo', 'snapshotDigest', 'expectedRevision', 'evidenceDigest', 'action', 'mode',
   'good', 'defect', 'occurredAt', 'priorGood', 'priorDefect'] as const
 function validIntent(i: ExecutionIntent) {
   return present(i, ...ids, ...texts, 'source', 'output', 'targets') && ids.every(k => id(i[k])) && texts.every(k => text(i[k])) &&
-    Array.isArray(i.targets) && i.targets.every(validTarget) &&
-    new Set(i.targets.map(m => m.obligationId.toLowerCase())).size === i.targets.length &&
+    validTargets(i.targets) &&
     qty(i.priorGood) && qty(i.priorDefect) && (i.output === 'NONE' || i.action === 'COMPLETE' && id(i.output)) &&
     proof(i.source, 'MES_SITE') && digestValue(i.snapshotDigest) && digestValue(i.evidenceDigest) &&
     revision(i.expectedRevision) && qty(i.good) && qty(i.defect) && Number.isFinite(Date.parse(i.occurredAt)) &&
@@ -107,6 +121,24 @@ function validIntent(i: ExecutionIntent) {
 }
 export function validCommand(c: ExecutionCommand) {
   return present(c, 'operationId', 'intent') && id(c.operationId) && validIntent(c.intent)
+}
+function matchesMaterials(a: ExecutionIntent, r: ExecutionReceipt) {
+  if (r.materials.length !== (a.action === 'START' ? 0 : a.targets.length)) return false
+  const domains = new Map<string, ExecutionReceipt['materials'][number]>()
+  for (const [index, m] of r.materials.entries()) {
+    if (!sameTarget(m, a.targets[index]) || !present(m, 'basis', 'previous', 'quantity') ||
+      !proof(m.basis, 'MES_EXEC') || !sameWorkOrderId(m.basis.id, m.basisDomainId) ||
+      !(m.previous === null ? m.basis.version === '1' : proof(m.previous, 'MES_EXEC') &&
+        sameWorkOrderId(m.previous.id, m.basis.id) && BigInt(m.previous.version) + 1n === BigInt(m.basis.version)) ||
+      !qty(m.quantity) || units(m.quantity) !== units(r.good) + (m.selector === 'GOOD' ? 0n : units(r.defect))) return false
+    const domain = m.basisDomainId.toLowerCase(), head = domains.get(domain)
+    // 同域的目标共享当前版和前驱。两侧引用已分别通过 Owner、域标识、版本和摘要校验。
+    if (head && (head.basis.version !== m.basis.version || head.basis.digest !== m.basis.digest ||
+      (head.previous === null ? m.previous !== null : m.previous === null ||
+        head.previous.version !== m.previous.version || head.previous.digest !== m.previous.digest))) return false
+    domains.set(domain, m)
+  }
+  return true
 }
 export function matchesExecution(c: ExecutionCommand, r: ExecutionReceipt) {
   if (!validCommand(c) || !validCommand(r) || !sameWorkOrderId(c.operationId, r.operationId) ||
@@ -126,20 +158,15 @@ export function matchesExecution(c: ExecutionCommand, r: ExecutionReceipt) {
     if (units(a.good) !== units(cumulative ? r.good : r.addedGood) ||
       units(a.defect) !== units(cumulative ? r.defect : r.addedDefect)) return false
   } else if (units(r.addedGood) || units(r.addedDefect) || a.action === 'START' && (units(r.good) || units(r.defect))) return false
-  return r.materials.length === (a.action === 'START' ? 0 : a.targets.length) &&
-    r.materials.every((m, index) => sameTarget(m, a.targets[index]) && present(m, 'basis', 'previous', 'quantity') &&
-      proof(m.basis, 'MES_EXEC') &&
-      (m.previous === null ? m.basis.version === '1' : proof(m.previous, 'MES_EXEC') &&
-        sameWorkOrderId(m.previous.id, m.basis.id) && BigInt(m.previous.version) + 1n === BigInt(m.basis.version)) &&
-      qty(m.quantity) &&
-      units(m.quantity) === units(r.good) + (m.selector === 'GOOD' ? 0n : units(r.defect))) &&
+  return matchesMaterials(a, r) &&
     r.outputs.length === (a.output === 'NONE' ? 0 : 1) && r.outputs.every(o => a.action === 'COMPLETE' &&
       present(o, 'occurrenceId', 'outputId', 'basis', 'quantity', 'unit') && sameWorkOrderId(o.occurrenceId, a.occurrenceId) &&
       sameWorkOrderId(a.output, o.outputId) && proof(o.basis, 'MES-EXEC') && sameWorkOrderId(o.basis.id, c.operationId) &&
-      qty(o.quantity) && o.quantity === r.good && text(o.unit))
+      o.basis.version === '1' && qty(o.quantity) && o.quantity === r.good && text(o.unit))
 }
 export function currentContext(no: string, c: ExecutionContext) {
-  if (!present(c, 'rootId', 'snapshotId', 'releaseId', 'workOrderNo', 'snapshotDigest', 'operations') ||
+  if (!present(c, 'rootId', 'snapshotId', 'releaseId', 'workOrderNo', 'snapshotDigest', 'operations', 'suspended') ||
+    typeof c.suspended !== 'boolean' ||
     !text(no) || c.workOrderNo !== no || !id(c.rootId) || !id(c.snapshotId) || !id(c.releaseId) ||
     !digestValue(c.snapshotDigest) || !Array.isArray(c.operations) || !c.operations.length) return false
   const seen = new Set<string>()
@@ -150,7 +177,7 @@ export function currentContext(no: string, c: ExecutionContext) {
       seen.has(row.occurrenceId.toLowerCase()) || (row.state === 'READY') !== (row.revision === '0')) return false
     seen.add(row.occurrenceId.toLowerCase())
     const i = row.intent
-    return i === null || validIntent(i) && i.workOrderNo === no && i.expectedRevision === row.revision &&
+    return i === null || !c.suspended && validIntent(i) && i.workOrderNo === no && i.expectedRevision === row.revision &&
       i.priorGood === row.good && i.priorDefect === row.defect &&
       sameWorkOrderId(i.occurrenceId, row.occurrenceId) && sameWorkOrderId(i.processId, row.processId) &&
       sameWorkOrderId(i.rootId, c.rootId) && sameWorkOrderId(i.snapshotId, c.snapshotId) &&

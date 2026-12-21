@@ -58,7 +58,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """).SingleAsync();
         Assert.Equal(1, count);
         site.Current = site.Current with { Action = "REPORT", Mode = "INCREMENT", Good = "2",
-            Source = site.Current.Source with { Id = Guid.NewGuid() }, StableOccurrenceId = Guid.NewGuid(),
+            Source = site.Current.Source with { Id = Guid.NewGuid() },
             Parts = [new("0", "2", "GOOD")], ExpectedRevision = "1" };
         var report = new ProductionExecutionCommandV1(Guid.NewGuid(), Assert.Single((await service.ContextAsync(original.WorkOrderNo)).Operations).Intent!);
         await release.SuspendAsync(new(Guid.NewGuid(), snapshot.RootId, request.OperationId), default);

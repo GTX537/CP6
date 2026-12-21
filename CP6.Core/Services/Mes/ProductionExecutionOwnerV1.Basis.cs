@@ -15,7 +15,9 @@ public sealed partial class ProductionExecutionOwnerV1
         if (snapshot.Materials.Any(m => !lines.Any(l => Equal(l.Engineering, m))) ||
             !lines.Select(l => l.MaterialObligationId).Order().SequenceEqual(
                 (await MaterialLedgerV1.List(db, snapshot.RootId, snapshot.Id, ct)).Order()) ||
-            e.Targets.Any(t => t == null) || !expected.Select(l => l.MaterialObligationId).Order()
+            e.Targets == null || e.Targets.Any(t => t == null || t.BasisDomainId == Guid.Empty) ||
+            e.Targets.GroupBy(t => t.BasisDomainId).Any(g => g.Select(t => t.Selector).Distinct().Count() != 1) ||
+            !expected.Select(l => l.MaterialObligationId).Order()
                 .SequenceEqual(e.Targets.Select(t => t.ObligationId).Order())) throw Error("EXEC_MATERIAL_UNPROVEN");
         if (expected.Length == 0) return;
         var reader = await work.Reader.ActionAsync(OperationsOwnerV1.Mes, ViewPermission, ct);
@@ -78,7 +80,9 @@ public sealed partial class ProductionExecutionOwnerV1
                 ?? throw Hidden();
             var successor = current.Receipt.Materials.SingleOrDefault(m => m.ObligationId == obligation);
             if (purpose is not ("NEW_CONSUMPTION" or "PENDING_BASIS_SUCCESSION") ||
-                successor == null || successor.Binding != item.Binding || successor.Basis.Id != item.Basis.Id ||
+                successor == null || successor.Binding != item.Binding || successor.ApplicationId != item.ApplicationId ||
+                successor.Selector != item.Selector || successor.BasisDomainId != item.BasisDomainId ||
+                item.Basis.Id != item.BasisDomainId || successor.Basis.Id != item.Basis.Id ||
                 purpose == "NEW_CONSUMPTION" && successor != item ||
                 current.Evidence.Generation != original.Evidence.Generation ||
                 current.Evidence.IdentityDomain != original.Evidence.IdentityDomain)
