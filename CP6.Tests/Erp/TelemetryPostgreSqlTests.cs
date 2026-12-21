@@ -354,4 +354,66 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.True(Assert.Single(history.Items).Late);
         Assert.Equal("UNKNOWN", Assert.Single(await f.Owner.SensorsAsync("REAL")).Knowledge);
     }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1043_Enabled_revision_archives_first_late_reading_only_at_original_time()
+    {
+        await using var h = await Seed();
+        var first = await SimulatedSource(h, "SIMULATION");
+        var owner = first.Owner;
+        var stream = first.Stream;
+        var clock = new TelemetryStoreV1(h.Db, ScopeEnvironment);
+        var a = first.Point("A", "7.0000", -120);
+        var change = a.ReadAt.AddMinutes(1);
+        var second = first.Profile with
+        {
+            Revision = "2", From = change,
+            Policy = first.Profile.Policy with { Revision = "2", EffectiveFrom = change, High = "6" }
+        };
+        await PublishTelemetry(h, stream, second);
+        var next = first with { Profile = second };
+        await owner.IngestAsync(next.Batch(next.Point("B", "8.1", sequence: "2")));
+        var before = Assert.Single(await owner.SensorsAsync("SIMULATION"));
+        var alarm = Assert.Single(before.Alarms);
+        Assert.Equal("ACTIVE", alarm.Signal);
+        Assert.Equal(second.Policy, alarm.Policy);
+        var page = await owner.HistoryAsync(stream);
+        var b = Assert.Single(page.Items);
+        Assert.Equal("B", b.EventId);
+        Assert.Equal(b.ReadingId, page.Cut);
+
+        // 旧版的名义有效期仍有重叠，切换时刻起只能使用新版。
+        var start = await clock.Now(default);
+        var result = await owner.IngestAsync(first.Batch(a,
+            a with { EventId = "early", ReadAt = first.Profile.From.AddTicks(-10) },
+            a with { EventId = "at-change", ReadAt = change }));
+        var end = await clock.Now(default);
+        Assert.Equal(new[] { "ACCEPTED", "BINDING_MISMATCH", "BINDING_MISMATCH" }, result.Items.Select(x => x.State));
+        var duplicate = Assert.Single((await owner.IngestAsync(first.Batch(a))).Items);
+        Assert.Equal("DUPLICATE", duplicate.State);
+        Assert.Equal(result.Items[0].ReadingId, duplicate.ReadingId);
+        var history = await owner.HistoryAsync(stream);
+        Assert.Equal(2, history.Total);
+        var old = Assert.Single(history.Items, r => r.EventId == a.EventId);
+        Assert.Equal(duplicate.ReadingId, old.ReadingId);
+        Assert.True(old.Late);
+        Assert.Equal("VALID", old.Quality);
+        Assert.False(old.Violation);
+        Assert.Equal("SIMULATION", old.Mode);
+        Assert.Equal(first.Profile.Revision, old.BindingRevision);
+        Assert.Equal(first.Profile.Policy, old.Policy);
+        Assert.Equal((a.Session, a.Sequence, a.ReadAt, a.Value, a.Unit),
+            (old.Session, old.Sequence, old.ReadAt, old.Value, old.Unit));
+        Assert.InRange(old.ReceivedAt, start, end);
+        Assert.Equal(b, Assert.Single((await owner.HistoryAsync(stream, page.Cut)).Items));
+        var after = Assert.Single(await owner.SensorsAsync("SIMULATION"));
+        Assert.Equal(b, after.Current);
+        Assert.Equal(alarm, Assert.Single(after.Alarms));
+        Assert.Empty(await owner.SensorsAsync("REAL"));
+
+        await PublishTelemetry(h, stream, second with { Revision = "3", From = first.At.AddSeconds(1) });
+        var superseded = await owner.IngestAsync(first.Batch(first.Point("during-second", "7")));
+        Assert.Equal("BINDING_MISMATCH", Assert.Single(superseded.Items).State);
+        Assert.Equal(2, (await owner.HistoryAsync(stream)).Total);
+    }
 }

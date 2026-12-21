@@ -109,11 +109,14 @@ public sealed partial class TelemetryOwnerV1
                     var binding = profiles.SingleOrDefault(x => x.Revision == input.Revision);
                     if (binding == null || binding.Session != point.Session)
                     { items.Add(new(index, point.EventId, "SESSION_UNREGISTERED")); continue; }
-                    var historical = !active.Enabled && binding.Enabled && binding != active && point.ReadAt < active.From;
-                    if ((!historical && binding != active) || binding.AdapterVersion != actor.Version ||
-                        binding.DeviceVersion != active.DeviceVersion || point.ReadAt < binding.From || point.ReadAt >= binding.Until)
+                    var historical = binding != active;
+                    // 版本按修订号降序。采集时已有后继版生效，就不能再用旧版重叠的有效期归档。
+                    if (binding.AdapterVersion != actor.Version || binding.DeviceVersion != active.DeviceVersion ||
+                        point.ReadAt < binding.From || point.ReadAt >= binding.Until ||
+                        historical && (!binding.Enabled || !binding.Connected ||
+                            profiles.First(x => x.From <= point.ReadAt) != binding))
                     { items.Add(new(index, point.EventId, "BINDING_MISMATCH")); continue; }
-                    if (!historical && !Live(active, now)) throw new OrderPriceCorrectionException("TELEMETRY_SOURCE_PAUSED", 409);
+                    if ((!historical || active.Enabled) && !Live(active, now)) throw new OrderPriceCorrectionException("TELEMETRY_SOURCE_PAUSED", 409);
                     if (!Counter(point.Sequence) || !Text(point.Unit) || !Text(point.Clock) || !Text(point.Evidence)
                         || point.ReadAt.Offset != TimeSpan.Zero || point.ReadAt.Ticks % 10 != 0
                         || point.Calibration != null && !Text(point.Calibration))
