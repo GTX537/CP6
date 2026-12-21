@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-20",
+  "as_of": "2026-12-21",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -184941,6 +184941,11 @@
       "at": "2026-12-20T15:18:07.585180+00:00",
       "evidence": "docs/development/evidence/WP11-36/DELIVERY.md",
       "change": "在 #1491 同一 PR 登记 WP11-36 库存层计量 DONE。首审选层舍入、待证恢复和回执同缺三项经 R1 修正，R1 发现的外币运费汇率误判经 R2 限定修正，独立增量复核 4 项通过。首轮浏览器失败保留，R1 单次 FIFO 回放通过，R2 额外点击未执行。开发上界 7536 秒，复核及台账单列。产品与台账受保护合入 main 并回读确认后生效，届时预计 201/403。FIN-INV-01 开放，完整目标 11/125、修订运行 15/247 不变。"
+    },
+    {
+      "at": "2026-12-21T01:49:48.542642+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/446",
+      "change": "按 Handoff #446 分别登记 WMS-RSV-01 的 WP10-54 路由策略与原子重绑定、WP10-55 原操作封闭、消息续办、查询修复及导出。两张 Main M 补充卡分别由 WP10-07、WP10-04 的历史结余各划拨 14400 秒，分别余 5822、2660 秒。原 375 卡、2052 小时卡池和 2503.55 小时总额不变。登记后 201/405，保留 WP10-07、WP10-08 及既有消费者职责，原 109 项验收、目标状态和修订运行结果不变。"
     }
   ],
   "implementation_assessment": {
@@ -239109,6 +239114,121 @@
       }
     },
     {
+      "id": "WP10-54",
+      "package_id": "WP10",
+      "title": "库存预留路由策略与原子重绑定",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-07",
+        "WP10-08"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:cp6.web/src/api/wms/reservations.ts",
+        "file:Main:cp6.web/src/views/wms/ReservationPanel.vue",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationPlannerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStockV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockQuantityActionV1.cs",
+        "file:Main:cp6.web/src/views/wms/OutboundRoutingView.vue",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRoutePolicyV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRebindV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRouteRebindPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-54",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "核实全部直接前置及其拆分余卡完整 DONE、实际采用提交和合同版本，确认预留与库存互斥资源窗口。",
+        "按 WMS-RSV-01 核正式策略域、独立批准身份、当前选择器、Stock 同事务参加口及全部使用关闭证据。不得用旧路由配置或模拟批准代替。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-55",
+      "package_id": "WP10",
+      "title": "库存预留原操作封闭、消息续办、查询修复及导出",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP02-12",
+        "WP02-14",
+        "WP02-21",
+        "WP02-23",
+        "WP10-03",
+        "WP10-04",
+        "WP10-07",
+        "WP10-08",
+        "WP10-54"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:cp6.web/src/api/wms/reservations.ts",
+        "file:Main:cp6.web/src/views/wms/ReservationPanel.vue",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationViewsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRecoveryPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOperationRecoveryV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationInboxV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationProjectionV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationExportV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationResumeExportPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-55",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "核实全部直接前置及其拆分余卡完整 DONE、实际采用提交和合同版本，确认预留与库存互斥资源窗口。",
+        "按 WMS-RSV-01 核原执行别名、关闭授权、真实消息来源及控制流、当前版本向量与导出授权。前置未完整交付不得开工。"
+      ],
+      "split_parent": null
+    },
+    {
       "id": "WP11-01",
       "package_id": "WP11",
       "title": "财务资料版本工作流与科目时间线",
@@ -253146,7 +253266,9 @@
       "target_id": "WMS-RSV-01",
       "implementation_task_ids": [
         "WP10-07",
-        "WP10-08"
+        "WP10-08",
+        "WP10-54",
+        "WP10-55"
       ]
     },
     {
@@ -326112,7 +326234,9 @@
           "WP11-67",
           "WP07-16",
           "WP10-53",
-          "WP05-62"
+          "WP05-62",
+          "WP10-54",
+          "WP10-55"
         ],
         "主线健康补充": [
           "WP11-68"
@@ -326554,6 +326678,26 @@
             "commit": "2263939dbf370f938b0941237c6fe40294e912e1",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP05-62/replies/20261219T132410Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/445"
+          }
+        },
+        {
+          "source_task_id": "WP10-07",
+          "target_task_id": "WP10-54",
+          "seconds": 14400,
+          "decision": {
+            "commit": "18ae8fbf7ea1bfa9393f3f7bac374fe26583b0bf",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-54/replies/20261221T004342Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/446"
+          }
+        },
+        {
+          "source_task_id": "WP10-04",
+          "target_task_id": "WP10-55",
+          "seconds": 14400,
+          "decision": {
+            "commit": "18ae8fbf7ea1bfa9393f3f7bac374fe26583b0bf",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-55/replies/20261221T004342Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/446"
           }
         }
       ],
