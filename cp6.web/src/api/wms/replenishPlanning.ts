@@ -4,9 +4,14 @@ export interface RepQuantity { value: string; uomRef: RepRef }
 export interface RepScope { siteRef: RepRef; warehouseRef: RepRef }
 export interface RepRule { ref: RepRef; targetLocationRefs: RepRef[]; productRef: RepRef; technicalRef: RepRef; ownerRef: RepRef; baseUomRef: RepRef; minQuantity: RepQuantity; maxQuantity: RepQuantity; lotMultiple: RepQuantity | null; coverage: string }
 export interface RepContext { tenantId: string; actorId: string; environmentId: string; scopes: { scope: RepScope; cutRef: RepRef; dataKind: string; coverage: string; rules: RepRule[]; draftOptions: RepOrderInput[] }[]; dependencyHealth: string; capabilities: string[]; dispatchCapability: string }
-export interface RepRow { lineKey: string; ruleRef: RepRef; targetLocationRef: RepRef; productRef: RepRef; baseUomRef: RepRef; onHand: RepQuantity | null; openIncoming: RepQuantity | null; effectivePosition: RepQuantity | null; needed: RepQuantity | null; proposed: RepQuantity | null; allocationPlanRef: RepRef | null; coverage: string; reasons: string[]; sources: { sourceLocationRef: RepRef; quantity: RepQuantity; spans: { rootRef: RepRef; from: string; to: string }[] }[] }
+export interface RepRow { lineKey: string; ruleRef: RepRef; targetLocationRef: RepRef; productRef: RepRef; technicalRef: RepRef; ownerRef: RepRef; baseUomRef: RepRef; onHand: RepQuantity | null; openIncoming: RepQuantity | null; effectivePosition: RepQuantity | null; needed: RepQuantity | null; proposed: RepQuantity | null; allocationPlanRef: RepRef | null; coverage: string; reasons: string[]; sources: { sourceLocationRef: RepRef; quantity: RepQuantity; spans: { rootRef: RepRef; from: string; to: string }[] }[] }
 export interface RepSuggestion { ref: RepRef; cutRef: RepRef; rows: RepRow[]; coverage: string }
-export interface RepBatch { ref: RepRef; registration: string; dispatchSummary: string; items: { lineKey: string; totalQuantity: RepQuantity; outcome: string; splits: { splitKey: string; orderRef: RepRef; quantity: RepQuantity; outcome: string }[] }[] }
+export interface RepSourceDemand {
+  ref: RepRef; orderRef: RepRef; planRef: RepRef; intentRef: RepRef; cutRef: RepRef; ruleRef: RepRef
+  splitKey: string; demandSlotKey: string; from: RepRef; to: RepRef; productRef: RepRef; technicalRef: RepRef; ownerRef: RepRef
+  quantity: RepQuantity; spans: RepSpan[]; state: string; canDispatch: boolean
+}
+export interface RepBatch { ref: RepRef; registration: string; dispatchSummary: string; items: { lineKey: string; allocationPlanRef: RepRef; totalQuantity: RepQuantity; outcome: string; splits: { splitKey: string; orderRef: RepRef; quantity: RepQuantity; outcome: string }[] }[] }
 export interface RepCommand { commandKey: string; expectedRevision: string | null; reason: string }
 export interface RepSpan { rootRef: RepRef; from: string; to: string }
 export interface RepSource { sourceLocationRef: RepRef; spans: RepSpan[]; quantity: RepQuantity; stockObservationRef: RepRef; expiryAt: string | null; receivedAt: string | null; masterConditionRef: RepRef }
@@ -24,6 +29,8 @@ export type RepPending = { kind: 'suggest'; body: RepSuggestInput } | { kind: 'b
 const root = '/wms/replenish/v1'
 export const replenishPlanningApi = {
   context: () => http.get<any, RepContext>(`${root}/context`),
+  planningOperation: (key: string) => http.get<any, { commandKey: string; state: string; result: RepSuggestion | RepBatch | null }>(`${root}/planning-operations/${encodeURIComponent(key)}`),
+  demand: (id: string) => http.get<any, RepSourceDemand>(`${root}/orders/${encodeURIComponent(id)}/source-demand`),
   suggest: (body: RepSuggestInput) => http.post<any, RepSuggestion>(`${root}/suggestions`, body),
   generate: (body: RepBatchInput) => http.post<any, RepBatch>(`${root}/batches`, body),
   operation: <T = RepSuggestion | RepBatch>(key: string) => http.get<any, { commandKey: string; state: 'UNKNOWN' | 'COMMITTED'; result: T | null }>(`${root}/operations/${encodeURIComponent(key)}`),

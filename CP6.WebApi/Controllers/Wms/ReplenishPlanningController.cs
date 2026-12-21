@@ -9,6 +9,10 @@ namespace CP6.WebApi.Controllers.Wms;
 [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class ReplenishPlanningController(ReplenishPlanningOwnerV1 owner):ControllerBase
 {
+    [HttpGet("orders/{id:guid}/source-demand")]
+    public Task<RepSourceDemandV1> SourceDemand(Guid id,CancellationToken ct)=>owner.SourceDemandAsync(id,ct);
+    [HttpGet("planning-operations/{key}")]
+    public Task<RepOperationV1> PlanningOperation(string key,CancellationToken ct)=>owner.PlanningOperationAsync(key,ct);
     [HttpGet("context")]public Task<object> Context(CancellationToken ct)=>owner.ContextAsync(ct);
     [HttpPost("simulation/observations"),RequestSizeLimit(2097152)]public Task<RepRefV1> Simulation(RepSimulationInputV1 c,CancellationToken ct)=>owner.PublishSimulationAsync(c,ct);
     [HttpPost("simulation/stock-opening"),RequestSizeLimit(2097152)]public Task<RepRefV1> StockOpening(RepStockOpeningV1 c,CancellationToken ct)=>owner.OpenSimulatedStockAsync(c,ct);

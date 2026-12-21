@@ -51,6 +51,7 @@ public sealed partial class ReplenishPlanningOwnerV1
         return Command(c.Command,"add",new{kind="draft-create",input=c},async(a,s,t)=>
         {
             var o=await s.Observation(Hash(c.Input.Scope),t);await Visible(a,o,a.ActorId,o.DepartmentId,t,selectedLocations:OrderLocations(c.Input));await Priority(a,c.Input,t);a.RequireReplenishRemarksWrite(null,c.Input.Remarks);
+            if(o.DataKind=="OBSERVED")throw Error("REP_APPROVED_PLAN_REQUIRED",409);
             var rule=Rule(o,c.Input);await CheckSource(s,o,rule,c.Input,[],false,t);
             var id=Guid.NewGuid();var order=new RepOrderV1(Ref("order",id,c.Input),c.Input,null,"DRAFT","KNOWN",c.Input.Quantity,Q(0,c.Input.BaseUomRef),c.Input.Quantity,null,[],["READ","EDIT_DRAFT","PREPARE"],null,"1");
             await s.SaveOrderVersion(id,id,order,a.ActorId,o.DepartmentId,t);return(id,order);
@@ -64,17 +65,19 @@ public sealed partial class ReplenishPlanningOwnerV1
             var doc=await s.CurrentOrder(id,t);await Visible(a,s,doc,t);var old=Store.Decode<RepOrderV1>(doc.Body);Revision(old,c.Command);
             if(old.Lifecycle!="DRAFT")throw Error("REP_DRAFT_FROZEN",409);a.RequireReplenishRemarksWrite(old.Input.Remarks,c.Input.Remarks);
             var o=await s.Observation(Hash(c.Input.Scope),t);await Visible(a,o,doc.CreatorId,o.DepartmentId,t,selectedLocations:OrderLocations(c.Input));await Priority(a,c.Input,t);
+            if(o.DataKind=="OBSERVED")throw Error("REP_APPROVED_PLAN_REQUIRED",409);
             var rule=Rule(o,c.Input);await CheckSource(s,o,rule,c.Input,[],false,t);
             var order=Version(old with{Input=c.Input,Planned=c.Input.Quantity,Moved=Q(0,c.Input.BaseUomRef),Remaining=c.Input.Quantity},"DRAFT",null,null);
             var snapshot=Guid.NewGuid();await s.SaveOrderVersion(id,snapshot,order,doc.CreatorId,o.DepartmentId,t);return(snapshot,order);
         },ct,create:false);
     }
-    public Task<RepOrderV1> OrderAsync(Guid id,CancellationToken ct=default)=>Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
-    {await Lease(a,t);var s=Persistence;await s.Fence(false,t);var d=await s.CurrentOrder(id,t);await Visible(a,s,d,t);return a.ProjectReplenishResult(Store.Decode<RepOrderV1>(d.Body));},ct);
+    public Task<RepOrderV1> OrderAsync(Guid id,CancellationToken ct=default)=>PlanningRead(()=>Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
+    {await Lease(a,t);var s=Persistence;await s.Fence(false,t);if(!await a.ReplenishPlanningLocations().AnyAsync(t))throw Hidden();
+     var d=await s.CurrentOrder(id,t);await Visible(a,s,d,t);return a.ProjectReplenishResult(Store.Decode<RepOrderV1>(d.Body));},ct),ct);
     public Task<object> OrderHistoryAsync(Guid id,long afterRevision=0,int limit=50,CancellationToken ct=default)
     {
         if(afterRevision<0||limit is <1 or >200)throw Error("REP_PAGE_INVALID");
-        return Authority.ExecuteAsync<object>(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
+        return PlanningRead(()=>Authority.ExecuteAsync<object>(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
         {
             await Lease(a,t);var s=Persistence;await s.Fence(false,t);await Visible(a,s,await s.CurrentOrder(id,t),t);
             var snapshots=await db.Database.SqlQuery<Guid>($"""
@@ -85,7 +88,7 @@ public sealed partial class ReplenishPlanningOwnerV1
             var items=new List<RepOrderV1>();foreach(var snapshot in snapshots.Take(limit))
             {var d=await s.Read(snapshot,null,t);await Visible(a,s,d,t);items.Add(a.ProjectReplenishResult(Store.Decode<RepOrderV1>(d.Body)));}
             return new{items,nextRevision=snapshots.Length>limit?items[^1].Revision:null};
-        },ct);
+        },ct),ct);
     }
     private static async Task<RepRootObservationV1[]> CheckSource(Store s,RepObservationV1 current,RepRuleV1 rule,RepOrderInputV1 input,RepSpanV1[] reserved,bool preparing,CancellationToken ct)
     {
@@ -120,13 +123,14 @@ public sealed partial class ReplenishPlanningOwnerV1
                 """).SingleOrDefaultAsync(t);
             if(prior is {} previous){Replayed=true;return(previous,Store.Decode<RepPrepareV1>((await s.Read(previous,"prepare",t)).Body));}
             var i=order.Input;var o=await s.Observation(doc.ScopeKey,t);await Visible(a,o,doc.CreatorId,doc.DepartmentId,t,current:true,selectedLocations:OrderLocations(i));await Priority(a,i,t);
+            if(o.DataKind=="OBSERVED")throw Error("REP_TRANSFER_ADOPTION_REQUIRED",409);
             var rule=Rule(o,i);if(rule.ValidFrom>DateTimeOffset.UtcNow||rule.ValidTo<=DateTimeOffset.UtcNow||rule.Coverage!="COMPLETE"||o.Coverage!="COMPLETE")throw Error("REP_COMPLETE_CUT_REQUIRED",409);
-            var (intents,reserved)=await Active(s,t);var slot=Slot(rule,i.ToLocationRef);
+            var (intents,reserved)=await Active(a,s,t);var slot=Slot(rule,i.ToLocationRef);
             var target=o.Targets.SingleOrDefault(x=>Slot(x)==slot)??throw Error("REP_TARGET_UNAVAILABLE",409);
             if(target.Coverage!="COMPLETE"||!target.Initialized||target.OnHand==null||!target.CapacityKnown||target.CapacityDomains.Any(x=>x.Mode=="UNKNOWN"))throw Error("REP_COMPLETE_CUT_REQUIRED",409);
             if(order.Lifecycle=="DRAFT")
             {
-                var own=intents.Where(x=>x.DemandSlotKey==slot).ToArray();var external=o.Incoming.Where(x=>x.DemandSlotKey==slot&&!intents.Any(y=>y.Ref.Id==x.IntentKey)).ToArray();
+                var own=intents.Where(x=>x.DemandSlotKey==slot).ToArray();var external=IncomingFor(o,rule,i.ToLocationRef,slot).Where(x=>!intents.Any(y=>y.Ref.Id==x.IntentKey)).ToArray();
                 if(own.Any(x=>x.Coverage!="COMPLETE"||x.OpenIncoming==null)||external.Any(x=>x.Coverage!="COMPLETE"))throw Error("REP_COMPLETE_CUT_REQUIRED",409);
                 var open=Union(external.SelectMany(x=>x.OpenSpans))+own.Aggregate(BigInteger.Zero,(n,x)=>n+Number(x.OpenIncoming!.Value,total:true));
                 if(Number(target.OnHand.Value,total:true)+open+Number(i.Quantity.Value)>Number(rule.MaxQuantity.Value))throw Error("REP_DEMAND_CHANGED",409);

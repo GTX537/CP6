@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-43 遥测真实来源、迟到读数与版本化告警](../development/evidence/WP10-43/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:20:40.979365Z`。
+- [WP10-30 补货规则、目标义务与多源建议](../development/evidence/WP10-30/DELIVERY.md)（DONE），核对时间 `2026-12-21T05:49:40.049322Z`。
 
 ### 已关闭目标
 

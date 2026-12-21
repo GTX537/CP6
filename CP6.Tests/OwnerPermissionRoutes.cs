@@ -264,6 +264,8 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/operational-catalogue/v1/unit-conversion"),
         ("POST", "/api/operational-catalogue/v1/warehouses/{warehouse:guid}/capacity-metric"),
         // ReplenishPlanningController
+        ("GET", "/api/wms/replenish/v1/orders/{id:guid}/source-demand"),
+        ("GET", "/api/wms/replenish/v1/planning-operations/{key}"),
         ("GET", "/api/wms/replenish/v1/orders/{id:guid}/stock-operations/{key}"),
         ("POST", "/api/wms/replenish/v1/batches"),
         ("POST", "/api/wms/replenish/v1/orders"),
