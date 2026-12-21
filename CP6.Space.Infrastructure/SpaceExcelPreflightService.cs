@@ -95,15 +95,19 @@ public sealed class SpaceExcelPreflightService(
             throw Invalid(
                 "Source, mapping profile and positive mapping version are required.");
         }
-        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
+        var frozen = await SpaceFrozenWriteGate.ReadFrozenAsync(context, versionId, writeAuthority, async () =>
         {
-            if (!await context.Sources.AsNoTracking().AnyAsync(x => x.Id == sourceId && x.ModelVersionId == versionId, cancellationToken))
-                throw NotFound();
-            await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
+            var model = await SpaceFrozenWriteGate.SourceModelAsync(context, versionId, sourceId,
+                context.Sources.Where(x => x.SourceType == SpaceSourceType.Excel), cancellationToken);
+            EnsureReadable(model ?? throw NotFound());
             var frozenOperation = $"excel-preflight:{sourceId:N}";
-            return await ReadReplayAsync(frozenOperation, IdempotencyKeyHash(frozenOperation, idempotencyKey),
+            var accepted = await ReadReplayAsync(frozenOperation, IdempotencyKeyHash(frozenOperation, idempotencyKey),
                 Hash(JsonSerializer.Serialize(request, JsonOptions)), cancellationToken) ?? throw SpaceFrozenWriteGate.Rejected();
-        }
+            await LoadReadablePreflightAsync(versionId, sourceId, accepted.JobId, cancellationToken);
+            return accepted;
+        }, cancellationToken);
+        if (frozen is not null)
+            return frozen;
         await LoadWritableVersionAsync(versionId, cancellationToken);
         var profile = await mappings.GetProfileAsync(
             request.MappingProfileId,

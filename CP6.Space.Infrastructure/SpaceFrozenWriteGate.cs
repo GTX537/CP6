@@ -43,16 +43,31 @@ internal static class SpaceFrozenWriteGate
         return true;
     }
 
-    internal static async Task DiscloseAsync(SpaceContext db, Guid version,
-        ISpaceDesignWriteAuthority? authority, CancellationToken ct)
+    internal static Task DiscloseAsync(SpaceContext db, Guid version,
+        ISpaceDesignWriteAuthority? authority, CancellationToken ct) =>
+        ReadFrozenAsync<object>(db, version, authority, null, ct);
+
+    // 冻结分支在同一披露事务内核实当前读权、原对象与站点，再查原键并复核会话。
+    internal static async Task<T?> ReadFrozenAsync<T>(SpaceContext db, Guid version,
+        ISpaceDesignWriteAuthority? authority, Func<Task<T>>? readResult, CancellationToken ct) where T : class
     {
-        if (!await IsFrozenAsync(db, version, ct)) return;
+        if (!await IsFrozenAsync(db, version, ct)) return null;
         await using var read = db.Database.CurrentTransaction == null
             ? await db.Database.BeginTransactionAsync(ct) : null;
         await FrozenReplayAsync(db, version, authority, ct);
+        var result = readResult is null ? null : await readResult();
         await authority!.ConfirmSessionAsync(db, ct);
         if (read != null) await read.CommitAsync(ct);
+        return result;
     }
+
+    internal static Task<SpaceModel?> SourceModelAsync(SpaceContext db, Guid versionId, Guid sourceId,
+        IQueryable<SpaceModelSource> sources, CancellationToken ct) =>
+        (from source in sources.AsNoTracking()
+         join version in db.Versions.AsNoTracking() on source.ModelVersionId equals version.Id
+         join model in db.Models.AsNoTracking() on version.ModelId equals model.Id
+         where version.Id == versionId && source.Id == sourceId
+         select model).SingleOrDefaultAsync(ct);
 
     internal static async Task CheckWorkerAsync(SpaceContext db, SpaceJob job, Guid version,
         CancellationToken ct)

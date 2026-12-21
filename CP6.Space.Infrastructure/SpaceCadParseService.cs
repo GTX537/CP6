@@ -95,12 +95,19 @@ public sealed class SpaceCadParseService(
         var operation = $"cad-parse:{sourceId:N}";
         var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
         var requestHash = Hash(JsonSerializer.Serialize(request, JsonOptions));
-        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, versionId, cancellationToken))
+        var frozen = await SpaceFrozenWriteGate.ReadFrozenAsync(context, versionId, writeAuthority, async () =>
         {
-            if (!await context.Sources.AsNoTracking().AnyAsync(x => x.Id == sourceId && x.ModelVersionId == versionId, cancellationToken))
-                throw NotFound();
-            await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
-        }
+            var model = await SpaceFrozenWriteGate.SourceModelAsync(context, versionId, sourceId,
+                context.Sources.Where(x => x.SourceType == SpaceSourceType.Dwg || x.SourceType == SpaceSourceType.Dxf),
+                cancellationToken);
+            EnsureReadable(model ?? throw NotFound());
+            var accepted = await ReadReplayAsync<StartSpaceCadParseResponse>(operation, keyHash, requestHash, cancellationToken)
+                ?? throw SpaceFrozenWriteGate.Rejected();
+            await LoadReadableAsync(versionId, sourceId, accepted.JobId, tracked: false, cancellationToken);
+            return accepted with { IdempotentReplay = true };
+        }, cancellationToken);
+        if (frozen is not null)
+            return frozen;
         var replay = await ReadReplayAsync<StartSpaceCadParseResponse>(
             operation,
             keyHash,
@@ -1528,7 +1535,16 @@ public sealed class SpaceCadParseService(
         var operation = $"cad-parse-retry:{jobId:N}";
         var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
         var requestHash = Hash($"{versionId:N}\n{sourceId:N}\n{jobId:N}");
-        await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
+        var frozen = await SpaceFrozenWriteGate.ReadFrozenAsync(context, versionId, writeAuthority, async () =>
+        {
+            await LoadReadableAsync(versionId, sourceId, jobId, tracked: false, cancellationToken);
+            var accepted = await ReadReplayAsync<SpaceCadParseActionResponse>(operation, keyHash, requestHash, cancellationToken)
+                ?? throw SpaceFrozenWriteGate.Rejected();
+            await LoadReadableAsync(versionId, sourceId, accepted.JobId, tracked: false, cancellationToken);
+            return accepted with { IdempotentReplay = true };
+        }, cancellationToken);
+        if (frozen is not null)
+            return frozen;
         var replay = await ReadReplayAsync<SpaceCadParseActionResponse>(
             operation,
             keyHash,

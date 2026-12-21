@@ -111,7 +111,22 @@ public sealed class SpaceAiRunRecoveryService(
             new { versionId, request, mode },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(RecoverOperation, idempotencyKey);
-        await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
+        var frozen = await SpaceFrozenWriteGate.ReadFrozenAsync(context, versionId, writeAuthority, async () =>
+        {
+            var runs = context.GenerationRuns.AsNoTracking().Where(x => x.ModelVersionId == versionId);
+            var original = await SpaceAiAtomicApplyService.LoadRunAsync(runs, access, request.BasedOnRunId,
+                write: false, cancellationToken);
+            var accepted = await ReadReplayAsync(RecoverOperation, keyHash, requestHash, cancellationToken)
+                ?? throw SpaceFrozenWriteGate.Rejected();
+            if (accepted.RunId != original.Id || accepted.ReplacementRunId is not { } replacement)
+                throw RunNotFound();
+            await SpaceAiAtomicApplyService.LoadRunAsync(runs.Where(x => x.SiteId == original.SiteId &&
+                x.SourceId == original.SourceId && x.BasedOnRunId == original.Id), access, replacement,
+                write: false, cancellationToken);
+            return accepted;
+        }, cancellationToken);
+        if (frozen is not null)
+            return frozen;
         var replay = await ReadReplayAsync(
             RecoverOperation,
             keyHash,

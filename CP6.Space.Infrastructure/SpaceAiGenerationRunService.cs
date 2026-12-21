@@ -33,7 +33,6 @@ public sealed class SpaceAiGenerationRunService(
         ArgumentNullException.ThrowIfNull(request);
         RequireInternalTenant();
         ValidateRequest(versionId, request);
-        await SpaceFrozenWriteGate.DiscloseAsync(context, versionId, writeAuthority, cancellationToken);
         var mode = NormalizeMode(request.Mode, request.BasedOnRunId.HasValue);
         var expectedVersion = NormalizeRowVersion(expectedVersionRowVersion);
 
@@ -74,10 +73,7 @@ public sealed class SpaceAiGenerationRunService(
             new { versionId, expectedVersionRowVersion, request = normalized },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(idempotencyKey);
-        var replay = await ReadReplayAsync(
-            keyHash,
-            requestHash,
-            cancellationToken);
+        var replay = await ReadCreateReplayAsync(versionId, request, keyHash, requestHash, cancellationToken);
         if (replay is not null)
             return replay;
 
@@ -247,10 +243,7 @@ public sealed class SpaceAiGenerationRunService(
             new { versionId, expectedVersionRowVersion, request = normalized },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(idempotencyKey);
-        var replay = await ReadReplayAsync(
-            keyHash,
-            requestHash,
-            cancellationToken);
+        var replay = await ReadCreateReplayAsync(versionId, request, keyHash, requestHash, cancellationToken);
         if (replay is not null)
             return replay;
 
@@ -623,6 +616,26 @@ public sealed class SpaceAiGenerationRunService(
                 "The Draft version changed concurrently.",
                 "refresh-draft");
         }
+    }
+
+    private async Task<SpaceAiGenerationRunAcceptedDto?> ReadCreateReplayAsync(Guid versionId,
+        CreateSpaceAiGenerationRunRequest request, string keyHash, string requestHash, CancellationToken ct)
+    {
+        var frozen = await SpaceFrozenWriteGate.ReadFrozenAsync(context, versionId, writeAuthority, async () =>
+        {
+            var model = await SpaceFrozenWriteGate.SourceModelAsync(context, versionId, request.SourceId,
+                context.Sources, ct) ?? throw Problem(SpaceErrorCodes.SourceNotFound, 404,
+                "未找到该版本的 CAD 来源。", "select-confirmed-cad-source");
+            access.EnsureSiteAccess(model.SiteId, write: false);
+            var runs = context.GenerationRuns.AsNoTracking().Where(x =>
+                x.ModelVersionId == versionId && x.SourceId == request.SourceId && x.SiteId == model.SiteId);
+            if (request.BasedOnRunId is { } original)
+                await SpaceAiAtomicApplyService.LoadRunAsync(runs, access, original, write: false, ct);
+            var accepted = await ReadReplayAsync(keyHash, requestHash, ct) ?? throw SpaceFrozenWriteGate.Rejected();
+            await SpaceAiAtomicApplyService.LoadRunAsync(runs, access, accepted.RunId, write: false, ct);
+            return accepted;
+        }, ct);
+        return frozen ?? await ReadReplayAsync(keyHash, requestHash, ct);
     }
 
     private async Task<SpaceAiGenerationRunAcceptedDto?> ReadReplayAsync(

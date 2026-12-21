@@ -276,11 +276,18 @@ public sealed class SpaceAiAtomicApplyService(
         CancellationToken cancellationToken)
     {
         RequireInternalTenant();
-        if (runId == Guid.Empty)
-            throw RunNotFound();
         var query = write
             ? context.GenerationRuns.AsQueryable()
             : context.GenerationRuns.AsNoTracking();
+        return await LoadRunAsync(query, access, runId, write, cancellationToken);
+    }
+
+    internal static async Task<SpaceGenerationRun> LoadRunAsync(
+        IQueryable<SpaceGenerationRun> query, ISpaceDesignAccessEvaluator access,
+        Guid runId, bool write, CancellationToken cancellationToken)
+    {
+        if (runId == Guid.Empty)
+            throw RunNotFound();
         var run = await query.SingleOrDefaultAsync(
             item => item.Id == runId,
             cancellationToken) ?? throw RunNotFound();
