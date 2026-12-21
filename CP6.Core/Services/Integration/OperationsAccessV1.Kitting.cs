@@ -8,6 +8,19 @@ namespace CP6.Core.Services.Integration;
 
 internal sealed partial class OperationsAccessV1
 {
+    internal async Task RequireKitPlan(Guid? creator, Guid? department, bool write, CancellationToken ct)
+    {
+        if (authority.Resource != OperationsOwnerV1.Kitting || !KitRead("KitName") || !KitRead("ComponentName")
+            || !KitRead("Remarks") || !KitRead("OperatorCd") || write && !authority.Fields.Fields["Remarks"].CanWrite
+            || write && authority.Action is "add" or "edit" && !authority.Fields.Fields["KitName"].CanWrite
+            || !await ReplenishPlanningLocations().AnyAsync(ct))
+            throw KitCompositionV1.Hidden();
+        if (creator == null) return;
+        if (authority.Scope == 1 && creator == ActorId && department == null || authority.Scope == 5 && department == null) return;
+        if (department == null || !(await TransferDepartments(ct)).Departments.Any(x => x.Id == department))
+            throw KitCompositionV1.Hidden();
+    }
+
     internal IQueryable<KitMaster> KitMasters()
     {
         var rows = db.KitMasters.AsNoTracking().Where(x => !x.IsDeleted);

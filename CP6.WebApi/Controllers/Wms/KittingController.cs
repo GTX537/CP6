@@ -20,6 +20,42 @@ public class KittingController : ControllerBase
 
     private string? CurrentUser => User?.Identity?.Name;
 
+    [HttpGet("v1/plans")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitSummaryV1[]> Plans([FromServices] KitPlanningOwnerV1 plans, [FromQuery] string? sku,
+        CancellationToken ct, [FromQuery] int page = 1) => plans.ListAsync(sku, page, ct);
+
+    [HttpGet("v1/options")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitOptionsV1> Options([FromServices] KitPlanningOwnerV1 plans, CancellationToken ct,
+        [FromQuery] int page = 1) => plans.OptionsAsync(page, ct);
+
+    [HttpGet("v1/plans/{id:guid}")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitRecordV1> Plan([FromServices] KitPlanningOwnerV1 plans, Guid id, [FromQuery] string? version,
+        CancellationToken ct) => plans.ReadAsync(id, version, ct);
+
+    [HttpGet("v1/operations/{id:guid}")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitOriginalV1> Original([FromServices] KitPlanningOwnerV1 plans, Guid id, CancellationToken ct)
+        => plans.OriginalAsync(id, ct);
+
+    [HttpPost("v1/ranges")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitStockV1> Ranges([FromServices] KitPlanningOwnerV1 plans, [FromBody] KitSelectionV1 input,
+        CancellationToken ct) => plans.SelectAsync(input, ct);
+
+    [HttpPost("v1/preview")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitCompositionPlanV1> Preview([FromServices] KitPlanningOwnerV1 plans, [FromBody] KitCommandV1 input,
+        CancellationToken ct) => plans.PreviewAsync(input, ct);
+
+    // 同键已提交时只需当前披露权。新效果由 Owner 在同一事务内按具体动作重新授权。
+    [HttpPost("v1/commands")]
+    [RequirePermission("wms-kitting", "query", HideDeniedResource = true)]
+    public Task<KitOriginalV1> Command([FromServices] KitPlanningOwnerV1 plans, [FromBody] KitCommandV1 input,
+        CancellationToken ct) => plans.CommandAsync(input, ct);
+
     [HttpGet("owner-v1/masters")]
     [RequirePermission("wms-kitting", "query")]
     public async Task<IActionResult> SearchMastersOwner([FromQuery] KitQueryV1 query)
