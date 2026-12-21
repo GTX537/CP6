@@ -149,9 +149,8 @@ public sealed partial class ProductionExecutionOwnerV1 : IProductionBasisProvide
                     e.ExpectedRevision == (receipt?.Revision ?? "0"))
                 {
                     if (!await site.CanDiscloseAsync(db, access.ActorId, e, token)) throw Hidden();
-                    if (head != null && e.StableOccurrenceId != head.Evidence.StableOccurrenceId)
-                        throw Error("EXEC_BINDING_CHANGED");
                     intent = Intent(scope, e, receipt, work.Admission.Engineering.Manufacturing.Outputs);
+                    if (head != null) RequireBinding(head.Evidence, e);
                     await RequireAction(access, no, e.Action, token);
                     await Dependencies(work, op, e, token);
                     await Materials(work, e, token);
@@ -166,14 +165,34 @@ public sealed partial class ProductionExecutionOwnerV1 : IProductionBasisProvide
 
     private async Task Dependencies(Work work, RoutingOperationV1 op, ProductionEvidenceV1 e, CancellationToken ct)
     {
+        var root = work.Snapshot.RootId;
+        var links = e.Transfers;
+        if (links != null && links.Length != op.DependsOn.Length) throw Error("EXEC_PREDECESSOR_REQUIRED");
         foreach (var id in op.DependsOn)
         {
-            var predecessor = await ledger.Head(work.Snapshot.RootId, id, ct);
-            if (predecessor?.Receipt.State != "ENDED" || predecessor.Evidence.Scope != Scope(work, id) ||
-                predecessor.Evidence.IdentityDomain != e.IdentityDomain ||
-                predecessor.Evidence.PhysicalFrom != e.PhysicalFrom || predecessor.Evidence.PhysicalTo != e.PhysicalTo ||
-                predecessor.Evidence.Time.Instant() > e.Time.Instant()) throw Error("EXEC_PREDECESSOR_REQUIRED");
+            // 只认冻结工艺指定的已提交头，并与该命令的原始输入、回执及现场摘要互证。
+            var head = await ledger.Head(root, id, ct);
+            if (head?.Receipt is not { State: "ENDED", Intent.Action: "COMPLETE" } end ||
+                head.Evidence.Action != "COMPLETE" || head.Evidence.Scope != Scope(work, id) ||
+                end.Intent.OccurrenceId != id || end.Intent.ProcessId != head.Evidence.Scope.ProcessId ||
+                await ledger.Original(work.Reader.ActorId, root, end.OperationId, ct) is not { } original ||
+                !Equal(head, original)) throw Error("EXEC_PREDECESSOR_REQUIRED");
+            var prior = original.Evidence;
+            if (site == null || !await site.CanDiscloseAsync(db, work.Reader.ActorId, OperationsOwnerV1.Freeze(prior), ct))
+                throw Hidden();
+            if (prior.PhysicalFrom != e.PhysicalFrom || prior.PhysicalTo != e.PhysicalTo ||
+                e.Time == null || prior.Time.Instant() > e.Time.Instant()) throw Error("EXEC_PREDECESSOR_REQUIRED");
+
+            // 同域可直接核物理区间。跨域时现场须以同一根预约和份额逐边证明两端登记。
+            if (links == null && prior.IdentityDomain == e.IdentityDomain) continue;
+            var expected = new ProductionTransferV1(root, work.Snapshot.Reservation.Reference,
+                work.Snapshot.Source.ScopeFrom, work.Snapshot.Source.ScopeTo, work.Snapshot.Source.Unit,
+                prior.PhysicalFrom, prior.PhysicalTo, Registration(prior), end.OperationId, Digest(end), Registration(e));
+            if (links == null || links.Count(link => link == expected) != 1) throw Error("EXEC_PREDECESSOR_REQUIRED");
         }
+        // 承接的是已经进入工单的同一批，即使另一域也有首次投入额度，也不能再次认领。
+        if (op.DependsOn.Length != 0 && e.Meters?.Any(m => m?.Limit?.Profile == "REL-UNIT-START-v1") == true)
+            throw Error("EXEC_UNIT_ALREADY_STARTED");
     }
 
     public Task<ProductionExecutionReceiptV1> OriginalAsync(Guid root, Guid operation, CancellationToken ct = default) =>
@@ -242,6 +261,7 @@ public sealed partial class ProductionExecutionOwnerV1 : IProductionBasisProvide
                 if (!await site.ConfirmAsync(db, OperationsOwnerV1.Freeze(e), last) ||
                     !await site.CanDiscloseAsync(db, access.ActorId, e, last)) throw Hidden();
                 await access.RequireWorkOrderIdentity(i.RootId, last);
+                await Dependencies(work, op, e, last);
             });
             return next.Receipt;
         }, ct);

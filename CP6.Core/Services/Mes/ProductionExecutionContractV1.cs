@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Plm;
 using CP6.Entity.DomainModels.Plm;
@@ -41,13 +42,25 @@ public sealed record ProductionRunV1(ResourceSourceRefV1 Machine, Guid FactId, G
 public sealed record ProductionMaterialTargetV1(Guid ObligationId, MatEvidence Binding, Guid ApplicationId, string Selector,
     Guid BasisDomainId);
 
+public sealed record ProductionRegistrationV1(Guid OccurrenceId, Guid Generation, Guid IdentityDomain, Guid StableOccurrenceId);
+
+// 现场登记的同批承接关系。两端各有自己的身份，完工命令和回执摘要固定准确前驱。
+public sealed record ProductionTransferV1(Guid RootId, ReleaseReservationRef Reservation, string From, string To,
+    string Unit, string PhysicalFrom, string PhysicalTo, ProductionRegistrationV1 Predecessor,
+    Guid CompletionId, string CompletionDigest, ProductionRegistrationV1 Successor);
+
 public sealed record ProductionEvidenceV1(ProductionScopeV1 Scope, EngineeringSourceRefV1 Source,
     EngineeringSourceRefV1 Permit, EngineeringSourceRefV1 Qualification, Guid Generation, Guid IdentityDomain,
     Guid StableOccurrenceId, string PhysicalFrom, string PhysicalTo, string ExpectedRevision,
     string Action, string Mode, string Good, string Defect, ResourceFactTimeV1 Time,
-    ProductionPartV1[] Parts, ProductionMeterV1[] Meters, ProductionRunV1[] Runs, ProductionMaterialTargetV1[] Targets);
+    ProductionPartV1[] Parts, ProductionMeterV1[] Meters, ProductionRunV1[] Runs, ProductionMaterialTargetV1[] Targets)
+{
+    // 仅同域可沿用原有的直接映射。缺省时保留历史原件的序列化字节和摘要。
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ProductionTransferV1[]? Transfers { get; init; }
+}
 
-// 现场 Owner 在本连接持有身份域、同量纲映射、人员资格、原许可与确认事实，直至最终决定。
+// 现场 Owner 在本连接持有身份域、同量纲映射、跨域承接登记、人员资格、原许可与确认事实，直至最终决定。
 // 未接入时不能将客户端报数或当前时钟当成已确认的现场原件。
 public interface IProductionEvidenceSourceV1
 {

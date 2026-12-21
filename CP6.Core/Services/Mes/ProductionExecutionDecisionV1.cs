@@ -31,6 +31,18 @@ internal static class ProductionExecutionDecisionV1
             previous?.Good ?? "0", previous?.Defect ?? "0", output?.OutputOccurrenceId.ToString("D") ?? "NONE", e.Targets);
     }
 
+    internal static ProductionRegistrationV1 Registration(ProductionEvidenceV1 e) =>
+        new(e.Scope.OccurrenceId, e.Generation, e.IdentityDomain, e.StableOccurrenceId);
+
+    internal static void RequireBinding(ProductionEvidenceV1 prior, ProductionEvidenceV1 e)
+    {
+        if (prior.Scope != e.Scope || Registration(prior) != Registration(e) ||
+            prior.PhysicalFrom != e.PhysicalFrom || prior.PhysicalTo != e.PhysicalTo ||
+            prior.Permit != e.Permit || prior.Qualification != e.Qualification || prior.Time.Instant() > e.Time.Instant() ||
+            !Equal(prior.Transfers, e.Transfers) || !Equal(prior.Targets, e.Targets))
+            throw Error("EXEC_BINDING_CHANGED");
+    }
+
     internal static ProductionEventV1 Decide(Guid operation, ProductionExecutionIntentV1 intent, ProductionEvidenceV1 e,
         ProductionEventV1? prior, ReleaseReservationShare[] shares, ManufacturingOutputV1[] outputs, string cut)
     {
@@ -38,13 +50,7 @@ internal static class ProductionExecutionDecisionV1
         if ((priorReceipt?.Revision ?? "0") != e.ExpectedRevision ||
             (prior == null ? e.Action != "START" : priorReceipt!.State != "RUNNING" || e.Action == "START"))
             throw Error("EXEC_STATE_CHANGED");
-        if (prior != null && (prior.Evidence.Scope != e.Scope || prior.Evidence.Generation != e.Generation ||
-            prior.Evidence.IdentityDomain != e.IdentityDomain || prior.Evidence.StableOccurrenceId != e.StableOccurrenceId ||
-            prior.Evidence.PhysicalFrom != e.PhysicalFrom || prior.Evidence.PhysicalTo != e.PhysicalTo ||
-            prior.Evidence.Permit != e.Permit ||
-            prior.Evidence.Qualification != e.Qualification || prior.Evidence.Time.Instant() > e.Time.Instant() ||
-            !Equal(prior.Evidence.Targets, e.Targets)))
-            throw Error("EXEC_BINDING_CHANGED");
+        if (prior != null) RequireBinding(prior.Evidence, e);
         var previous = prior?.Coverage ?? [];
         var coverage = e.Action == "REPORT" ? Merge(previous, e) : previous;
         var good = Total(coverage, "GOOD");

@@ -30,6 +30,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal ProductionEvidenceV1? Current;
         internal bool RevokeAtCommit;
         internal bool Visible = true;
+        internal Guid? RevokeCompletionAtCommit;
+        private Guid? hiddenCompletion;
         internal readonly Dictionary<Guid, ProductionScopeV1> Scopes = [];
         public Task<ProductionEvidenceV1?> HoldAsync(CP6Context transaction, ProductionScopeV1 scope, CancellationToken ct)
         {
@@ -37,10 +39,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Scopes[scope.OccurrenceId] = scope;
             return Task.FromResult(Current?.Scope.OccurrenceId == scope.OccurrenceId ? Current : null);
         }
-        public Task<bool> ConfirmAsync(CP6Context transaction, ProductionEvidenceV1 evidence, CancellationToken ct) =>
-            Task.FromResult(!RevokeAtCommit && Equal(Current, evidence));
+        public Task<bool> ConfirmAsync(CP6Context transaction, ProductionEvidenceV1 evidence, CancellationToken ct)
+        {
+            hiddenCompletion = RevokeCompletionAtCommit;
+            return Task.FromResult(!RevokeAtCommit && Equal(Current, evidence));
+        }
+        internal void RestoreCompletion() => hiddenCompletion = RevokeCompletionAtCommit = null;
         public Task<bool> CanDiscloseAsync(CP6Context transaction, Guid actor, ProductionEvidenceV1 evidence, CancellationToken ct) =>
-            Task.FromResult(Visible && actor == evidence.Scope.Authority.ActorId);
+            Task.FromResult(Visible && actor == evidence.Scope.Authority.ActorId && evidence.Source.Id != hiddenCompletion);
     }
 
     private sealed class ExecutionFixture(Harness h, ProductionExecutionOwnerV1 owner, SimulatedSite site, Guid root,
@@ -57,7 +63,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private readonly Guid[] generations = [Guid.NewGuid(), Guid.NewGuid()];
         private readonly Guid[] actuals = [Guid.NewGuid(), Guid.NewGuid()];
         private readonly Guid domain = Guid.NewGuid();
+        private ProductionTransferV1? transferToSecond;
         private int minute;
+
+        // 模拟现场登记两端身份及同批份额。前驱依据取自实际完工回执。
+        internal void RegisterTransfer(ProductionExecutionReceiptV1 end)
+        {
+            var previous = site.Current!;
+            var scope = previous.Scope;
+            transferToSecond = new(root, scope.Reservation, scope.From, scope.To, scope.Unit,
+                previous.PhysicalFrom, previous.PhysicalTo,
+                new(operations[0], generations[0], domain, actuals[0]), end.OperationId, MaterialValuesV1.Digest(end),
+                new(operations[1], generations[1], Guid.NewGuid(), actuals[1]));
+        }
+
         internal async Task<ProductionExecutionCommandV1> Next(int index, string action, string good = "0", string defect = "0",
             string mode = "CUMULATIVE")
         {
@@ -70,12 +89,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var parts = new List<ProductionPartV1>();
             if (Number(good) > 0) parts.Add(new("0", good, "GOOD"));
             if (Number(defect) > 0) parts.Add(new(good, Format(total), "DEFECT"));
+            var transfer = index == 1 ? transferToSecond : null;
             site.Current = new(scope, new("MES_SITE", Guid.NewGuid(), "1", MaterialValuesV1.Digest(at)),
                 new("MES_WO", scope.Reservation.Id, "1", scope.Reservation.InputDigest),
-                new("MES_SITE", h.User, "1", MaterialValuesV1.Digest(h.User)), generations[index], domain,
+                new("MES_SITE", h.User, "1", MaterialValuesV1.Digest(h.User)), generations[index], transfer?.Successor.IdentityDomain ?? domain,
                 actuals[index], "0", "100", context.Operations[index].Revision, action, action == "REPORT" ? mode : "NONE",
                 good, defect, FactTime(at), parts.ToArray(), limits.Select(l => new ProductionMeterV1(l.Limit,
-                    l.Limit.Unit == "EA" ? "100" : "1")).ToArray(), [run], index == 0 ? materials : []);
+                    l.Limit.Unit == "EA" ? "100" : "1")).ToArray(), [run], index == 0 ? materials : [])
+                { Transfers = transfer == null ? null : [transfer] };
             var candidate = await owner.ContextAsync(no);
             return new(Guid.NewGuid(), candidate.Operations[index].Intent!);
         }
@@ -96,7 +117,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     // 工程、许可与下达输入在隔离库模拟。实际 WO 组装、MAT 承接、设备事实、报工和计量使用生产实现。
     private Task<ExecutionFixture> PrepareExecution(Harness h) => PrepareExecutionTargets(h, [Guid.NewGuid()]);
 
-    private async Task<ExecutionFixture> PrepareExecutionTargets(Harness h, Guid[] basisDomains, bool sameCode = false)
+    private async Task<ExecutionFixture> PrepareExecutionTargets(Harness h, Guid[] basisDomains, bool sameCode = false,
+        bool repeatUnitStart = false)
     {
         var facts = await PrepareFacts(h);
         var machine = Assert.Single(await new ResourceSourceOwnerV1(h.Db, facts.Authority).ListAsync("MACHINE")).Reference;
@@ -130,7 +152,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var technical = new ReleaseUseTechnical(new(product.Owner, product.Id, product.Version, product.Digest),
             "PART", Rel(relations), MaterialValuesV1.Digest("technical"));
         var shares = operations.SelectMany(op => new ReleaseReservationShare[] {
-            new(new(op == operations[0] ? "REL-UNIT-START-v1" : "REL-QUANTITY-ENTRY-v1",
+            new(new(op == operations[0] || repeatUnitStart ? "REL-UNIT-START-v1" : "REL-QUANTITY-ENTRY-v1",
                 "EA", "本工序投入", "WO", "100", op), "100", "100", "0", "0"),
             new(new("REL-OPERATION-OCCURRENCE-v1", "次", "工序开始", "WO", "2", op), "1", "1", "0", "0") }).ToArray();
         var permit = new ReleaseReservationReceipt(new(Guid.NewGuid(), 1, MaterialValuesV1.Digest("permit")), request.ExecutionRequestKey,
