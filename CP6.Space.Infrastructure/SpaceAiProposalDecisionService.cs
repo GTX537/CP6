@@ -16,7 +16,8 @@ public sealed class SpaceAiProposalDecisionService(
     ISpaceDesignAccessEvaluator access,
     ISpaceCursorCodec cursorCodec,
     ISpaceClock clock,
-    SpaceAiProposalReviewOptions options) :
+    SpaceAiProposalReviewOptions options,
+    ISpaceDesignWriteAuthority? writeAuthority = null) :
     ISpaceAiProposalDecisionService
 {
     private const string SingleOperation = "space.ai-proposal.decide";
@@ -211,6 +212,7 @@ public sealed class SpaceAiProposalDecisionService(
     {
         ArgumentNullException.ThrowIfNull(request);
         var initialRun = await LoadRunAsync(runId, write: true, cancellationToken);
+        await SpaceFrozenWriteGate.DiscloseAsync(context, initialRun.ModelVersionId, writeAuthority, cancellationToken);
         var requestHash = Hash(JsonSerializer.Serialize(request, JsonOptions));
         var keyHash = IdempotencyKeyHash(operation, idempotencyKey);
         var replay = await ReadReplayAsync(
@@ -220,6 +222,7 @@ public sealed class SpaceAiProposalDecisionService(
             cancellationToken);
         if (replay is not null)
             return replay;
+        await SpaceFrozenWriteGate.CheckAsync(context, initialRun.ModelVersionId, cancellationToken);
         await EnsureFreshAsync(initialRun, cancellationToken);
 
         await using var transaction = await BeginTransactionAsync(cancellationToken);
@@ -227,8 +230,6 @@ public sealed class SpaceAiProposalDecisionService(
         {
             context.ChangeTracker.Clear();
             var run = await LoadRunAsync(runId, write: true, cancellationToken);
-            EnsureReviewable(run);
-            await EnsureFreshAsync(run, cancellationToken);
             var concurrentReplay = await ReadReplayAsync(
                 operation,
                 keyHash,
@@ -237,10 +238,13 @@ public sealed class SpaceAiProposalDecisionService(
             if (concurrentReplay is not null)
             {
                 if (transaction is not null)
-                    await transaction.CommitAsync(cancellationToken);
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                 return concurrentReplay;
             }
 
+            await SpaceFrozenWriteGate.CheckAsync(context, run.ModelVersionId, cancellationToken);
+            EnsureReviewable(run);
+            await EnsureFreshAsync(run, cancellationToken);
             var batchId = Guid.NewGuid();
             var decisions = await decide(run, batchId, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
@@ -266,7 +270,7 @@ public sealed class SpaceAiProposalDecisionService(
                 now.AddDays(90)));
             await context.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
-                await transaction.CommitAsync(cancellationToken);
+                await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
             return response;
         }
         catch (DbUpdateConcurrencyException exception)
@@ -892,9 +896,8 @@ public sealed class SpaceAiProposalDecisionService(
     {
         if (!context.Database.IsRelational())
             return null;
-        return await context.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
-            cancellationToken);
+        return await SpaceDesignWriteTransaction.BeginForPermissionAsync(context, writeAuthority,
+            SpaceDesignWriteTransaction.ModelEditPermission, cancellationToken, "space:model:review-ai");
     }
 
     private SpaceAiProposalDto ToDto(SpaceGenerationProposal item) => new(

@@ -139,6 +139,7 @@ public sealed class SpaceExcelCadApplyJobStepExecutor(
             if (existing is not null)
                 return Output(existing);
 
+            await write.RequireDesignAsync(input.Payload.ModelVersionId, cancellationToken);
             var editLease = await LoadActiveEditLeaseAsync(input, cancellationToken);
             if (context.Database.IsNpgsql())
                 await EnsureCurrentMatchArtifactAsync(input, cancellationToken);

@@ -3670,6 +3670,7 @@
     "20261220104600_InventoryMeasurementV1",
     "20261220142000_MesProductionExecutionV1",
     "20261220160000_ReservationDispositionsV1",
+    "20261220162000_SpaceLegacyFrozenGateV1",
     "20261220210500_TelemetryV1"
   ]
 }
