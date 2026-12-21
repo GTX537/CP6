@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-08 预留Use登记、关闭与不丢保护的释放](../development/evidence/WP10-08/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:37:45.950636Z`。
+- [WP08-07 工序执行Basis、报工与计量预算](../development/evidence/WP08-07/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:56:16.540771Z`。
 
 ### 已关闭目标
 
