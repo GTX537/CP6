@@ -1,8 +1,8 @@
 # WP10-30 补货规则、目标义务与多源建议
 
-本卡交付 WMS-REP-01 建议、批量登记与来源需求提供侧。基线为 Main 的 `9ba10337757293a756b01412148d1b9ad606278b`。本卡不关闭目标。登记时库存、Claim 和派发均不变。
+本卡交付 WMS-REP-01 建议、批量登记与来源需求提供侧。登记时库存、Claim 和派发均不变。原开发基线为 Main 的 `9ba10337757293a756b01412148d1b9ad606278b`，C1 接合的主线为 `6c416f0e75066bc46744d3b32a11874ee918bea6`。
 
-**BLOCKED。** 旧补货执行的公共库存锁计划在任何本卡业务写入之前就无法匹配当前迁移目录。建议、登记和恢复定向验证通过，旧执行交集不能签为通过。需总控先处理公共库存锁登记，暂停相应下游采用。
+**C1 复验通过，待独立验收。** 原先阻塞旧补货执行的库存锁目录差异已由主线 #1500 修复。原失败的两个方法在接合后均通过。正式调拨、取消和完整 Stage 恢复仍由 WP10-31 接合，WMS-REP-01 保持开放。
 
 ## 实际采用
 
@@ -41,29 +41,29 @@
 
 | 原条目 | 本卡证据或剩余出口 |
 | --- | --- |
-| REP-01 | RepBasis_native_root、RepPlanning_lot_rounds，空目标与未知分开 |
-| REP-02 | RepBasis_exact_target、RepPlanning_same_cut，同一在途范围计一次 |
+| REP-01 | RepBasis_native_root 实测空目标、未到 2、上限 10 时建议 8。RepPlanning_lot_rounds 验证库存未知时数量为 null。未单测未到为 0 且可足额建议 10 的组合 |
+| REP-02 | RepBasis_exact_target、RepPlanning_same_cut，现量 3、未到 2、目标 10、源 20 时仅建议 5，同一在途范围计一次 |
 | REP-03 | RepBasis_total_quantity、RepBasis_three_rows、RepPlanning_exact_eight |
 | REP-04 | RepPlanning_lot_rounds 与 RepBasis_native_root，封锁和不可拣 |
-| REP-05 | RepPlanning_concurrent_distinct、RepPlanning_same_cut、RepBasis_exact_target |
+| REP-05 | RepPlanning_concurrent_distinct 验证双连接只登记一个义务。RepPlanning_overlapping_batch 验证来源 3 和 4 拆成两单，重叠选择复用原订单，每个维度未到只计 7 |
 | REP-06 | RepBasis_three_rows、RepPlanning_second_order_failure |
-| REP-07 | RepPlanning_overlapping_batch、RepPlanning_same_cut。到货后同切点转移留 WP10-31 |
-| REP-08 | 未测，WP10-31 派发与实物分轴 |
-| REP-09 | 未测，WP10-31 MOVE 守恒 |
+| REP-07 | RepPlanning_overlapping_batch、RepPlanning_same_cut 覆盖登记重放。C1 复验旧模拟执行到货 2、未到归零。正式到货同切点转移留 WP10-31 |
+| REP-08 | C1 旧模拟链验证 TASK_ISSUED 时移动量为 0、无库存决定。正式派发与实物分轴留 WP10-31 |
+| REP-09 | C1 旧模拟链完成 2 并原键重放。未测原例 100 转 20 后两端 80 和 20，留 WP10-31 |
 | REP-10 | 未测，WP10-31 丢派发响应按原键恢复 |
-| REP-11 | 未测，WP10-31 Claim 随 MOVE |
+| REP-11 | C1 旧模拟链核对 Claim 绑定摘要。正式销售 Claim 随 MOVE 且不重扣留 WP10-31 |
 | REP-12 | 旧补货拒写回归。旧任务四写点与 Transfer 竞争留 WP10-31 |
 | REP-13 | 未测，WP10-31 停止与派发竞争 |
 | REP-14 | 未测，WP10-31 分拆停止和旧任务族 |
 | REP-15 | 未测，WP10-31 未知时保留保护 |
-| REP-16 | RepBasis_native_root、RepPlanning_original_commit、RepBasis_history_page |
+| REP-16 | Replenish_owner_requires_both_actual_locations 验证仅目标权限时查不到来源且拒绝执行。RepBasis_http_missing_subkey、RepBasis_native_root、RepPlanning_original_commit 验证原件披露和撤权 |
 | REP-17 | 保留旧记录。旧 Executed 证据分类留 WP10-31 |
 | REP-18 | RepBasis_history_page、ReplenishOwner.spec.ts |
 | X3-R01，240–281 | 未测，WP10-31 完整 TransferExecutionLink 与原回执 |
 | X3-R07，282–375 | REP-05、07 登记部分。到货 3、未到 4 留 WP10-31 |
 | X3-R09，376–409 | RepBasis_total_quantity 正反例，精确总量与命令上限 |
-| OPS-IF-018-POS | 已登记 SourceDemand 提供侧见 RepBasis_native_root。一次真实 Transfer 留 WP10-31 |
-| OPS-IF-018-NEG | 无当前证明、错版本或缺席来源均不得以 NEW 或预检替代。下游拒派验证留 WP10-31 |
+| OPS-IF-018-POS | RepBasis_native_root 验证已登记的 SourceDemand 与原订单、计划和数量一致。正式需求创建唯一 Transfer 及回执链留 WP10-31 |
+| OPS-IF-018-NEG | RepBasis_native_root 验证限制版本变化、缺证和披露撤销，面板拒绝错版或错状态的需求。下游不得用 NEW 或预检替代当前证明，拒派验证留 WP10-31 |
 
 ## 下游依赖
 
@@ -79,7 +79,9 @@
 
 ## 验证
 
-运行证据保存在本机仓外 `D:/CP6-test-artifacts/WP10-30/exec-20261220T210628Z/`。
+### 首次执行（历史结果）
+
+原运行证据保存在本机仓外 `D:/CP6-test-artifacts/WP10-30/exec-20261220T210628Z/`。
 
 | 证据 | 实测结果 |
 | --- | --- |
@@ -90,9 +92,9 @@
 | probes | 2/4。保存点重验和 HTTP 隐藏响应逐字节对照通过。旧执行仍失败，独立目录探针同时复现。 |
 | web、types、replay | 两份相关 spec 共 29/29，vue-tsc 退出 0。隔离 Playwright 一次，模拟登记回包丢失，刷新后仅原键查询一次，恢复 3 和 2 两拆分。截图 recovered.png。 |
 
-后端按方法去重取末次结果共 30 项，28 通过、2 失败、0 跳过。三次输入中生成分支的暂存排除逻辑相同，最后一次明确保留旧执行写后自查。该交集只复跑原失败用例和保存点探针。未做全量、迁移门、真实库、远端或 Actions 操作。
+首次执行后端按方法去重取当时末次结果共 30 项，28 通过、2 失败、0 跳过。三次输入中生成分支的暂存排除逻辑相同，最后一次明确保留旧执行写后自查。该交集只复跑原失败用例和保存点探针。未做全量、迁移门、真实库、远端或 Actions 操作。
 
-### 独立阻塞证据与恢复
+### 原阻塞证据
 
 `CP6.Tests/Erp/ReplenishBasisPostgreSqlTests.cs:332` 的 RepBasis_legacy_profile_catalogue_matches_before_any_replenishment 只建隔离夹具，未触发补货发布、登记或移动。实际 PG 触发器相对 `StockProfileRegistryV1.FenceTriggers` 的差异见 `probes/logs/p001.test.log:6`。
 
@@ -102,4 +104,27 @@
 | T_OrderDetail | credit_line_epoch | 20261220001000_CreditBookingsV1.cs:98 |
 | T_WorkOrder | mes_work_order_intake_legacy_write、mes_work_order_current_admission | 20261208165000_MesWorkOrderIntakeV1.cs:75、20261212024500_MesWorkOrderReleaseV1.cs:124 |
 
-`StockProfileSourceV1.cs:132–133,149–156` 对封闭关系登记执行比较，在进入效果体前拒绝，旧回归在 `ReplenishExecutionPostgreSqlTests.cs:78` 收到 LOCK_PLAN_UNPROVEN。库存目录、上述迁移、GraphTableNames 均与基线一致。本卡未修改公共库存登记、信用和制造写者或放宽校验。由负责公共库存锁合同的独立任务核实新增触发器、涉及关系、锁序及采用版本后，重新运行上述两个失败方法，再核本卡相关交集。未将已有模拟直接移动视为 WP10-31 的验收。
+`StockProfileSourceV1.cs:132–133,149–156` 对封闭关系登记执行比较，在进入效果体前拒绝，旧回归在 `ReplenishExecutionPostgreSqlTests.cs:78` 收到 LOCK_PLAN_UNPROVEN。当时库存目录、上述迁移和 GraphTableNames 均与原基线一致。原提交 `f96b8bc8e1f10bc6d6a81589960c660a8afd42b4` 保留了独立目录探针和阻塞记录。
+
+### C1 主线接合与复验
+
+独立缺陷 #1498 经 #1500 合入主线 `4c9eb50d6a2616e4a860961e8438a553866bc1fc`。接合提交 `c35e5603d7ecab7d93242201723ef02c86add8bc` 的 `StockProfileRegistryV1.cs` 和 `StockProfilePostgreSqlTests.cs` 与该合入版本逐字节相同。登记补全了上表四个触发器的定义及函数摘要，保留行版本、排程写门以及 `StockProfileSourceV1.cs:126–133` 的完整签名、数量和关系唯一性检查。C1 未修改产品代码、夹具或断言。
+
+本轮证据位于 `D:/CP6-test-artifacts/WP10-30/exec-20261221T043201Z/`。构建与两组验证逐次取得重任务锁，使用 Release、构建 /m:2、测试 --no-build、--jobs 1、每组上限 900 秒。隔离 PostgreSQL 18 端口为 55471–55474。每组的准确方法见同名 .filter，计数和原件见组内 summary.json 与 results/p001.trx。
+
+| 本轮实测 | 结果及边界 |
+| --- | --- |
+| build | 测试项目及依赖构建一次，0 错误，314 条警告。 |
+| blocked，目录 | RepBasis_legacy_profile_catalogue_matches_before_any_replenishment 通过。空业务夹具中按真实 PG 目录逐表核签名，未调用补货命令。 |
+| blocked，旧执行 | RepExecution_real_transfer_stock_claim_and_same_cut_arrival_use_simulated_business_inputs 通过。模拟业务输入和期初，使用实际审批、Transfer、Stock、Claim 及 PG 事务。派发时移动量为 0 且无库存决定，完成后移动 2，原键重放结果一致，同切点现量 2、未到 0、有效量 2，义务结清，Claim 绑定相符。 |
+| routes，权限 | 主线新增 WMS 控制器方法，改变了权限反射的输入集合。仅复验原卡 WmsPermissionAttributeTests 的 EveryMutatingAction_HasRequirePermission_WithConventionalKey 与 ReadOnlyGetAction_UsesAReadOrManagementPermissionWhenPresent，2/2 通过。 |
+
+**后端按方法去重为 30/30，失败 0，跳过 0。** 本轮实测 4 项，复用首次执行的 26 项。已对照各组摘要核实 8 份 TRX，历次结果和每个方法的末次来源见本轮 `methods.json`。方法数与原验收条目数分开统计，原失败日志保留。
+
+| 复用证据 | 与接合版本的核对 |
+| --- | --- |
+| basis、native、planning、legacy、probes 中其余方法 | 本卡原有 20 个路径在接合时均未变化。规则、建议、登记、历史读权和同事务原命令未改变。生成命令仍在锁内读原键，按当前资格披露，保存点与外层回滚、提交确认丢失证据沿用。新登记的触发器仅影响本次复验的旧执行锁计划。 |
+| native 中的原生库存捕获 | `StockRmaPostingV1.cs:171–176` 用 IN 写夹具库存，未进入本次主线新增的预留扣减门。捕获、原件回读、最终复核仍经 `StockOperationsService.Replenish.cs:12–59` 使用同一连接、事务和 MOVE 用途，切点、限制与读取合同未变。该方法已计入上行。 |
+| web、types、replay | 补货组件、接口、请求匹配及相关依赖未变。复用原两份组件测试 29/29、类型检查和一次失联刷新回放。未重跑全前端或其他业务验证。 |
+
+旧执行的模拟期初与正式 Rule/Basis 隔离。`ReplenishPlanningOwnerV1.Execution.cs:32,83,105` 仍拒绝在正式观察上使用模拟期初或旧直接执行。此次旧链复验不替代 REP-07 正式到货、REP-08 至 15、REP-17、X3-R01、X3-R07 到货和 OPS-IF-018 下游验收。
