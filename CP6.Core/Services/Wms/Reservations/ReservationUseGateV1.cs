@@ -54,8 +54,11 @@ internal static class ReservationUseGateV1
         return f;
     }
 
-    internal static string Snapshot(RsvInspection f)=>Digest(new {f.Source.Current,f.Source.WriterFence,
-        f.Control,f.Participants,f.Permit,f.Facts,f.Authorized});
+    internal static string Snapshot(RsvInspection f)
+    {
+        var original=new {f.Source.Current,f.Source.WriterFence,f.Control,f.Participants,f.Permit,f.Facts,f.Authorized};
+        return f.Dispositions is {Length:>0}?Digest(new {original,f.Dispositions}):Digest(original);
+    }
     internal static RsvUseFact? Fact(RsvInspection f,RsvUseInput request)
     {
         var facts=f.Facts.Where(x=>x?.Request!=null && x.Request.Producer==request.Producer &&

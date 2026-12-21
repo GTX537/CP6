@@ -82,19 +82,7 @@ internal sealed partial class ReservationSessionV1
             var original=existing.Value<RsvAction>();
             if(Decision(original)!=decision || Digest(Selected(original))!=Digest(selection) || original.Reason!=reason)
                 throw Error("ACTION_CONTENT_CONFLICT",409);
-            var prepared=(await store.Action(original.Id,"prepare",ct))?.Value<RsvPreparation>();
-            if(prepared!=null)await CheckMembers(prepared.Plan.Pool);
-            var done=(await store.Action(original.Id,"commit",ct))?.Value<RsvEffect>();
-            if(done!=null)await RequireStockOriginal(r,done);
-            var draft=DraftView(r,original,prepared,done);
-            if(done!=null)
-            {
-                await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
-                var node=System.Text.Json.Nodes.JsonNode.Parse(draft.GetRawText())!;
-                node["originalResult"]=System.Text.Json.Nodes.JsonNode.Parse(WithStockCommand(done.Result,done.Stock).GetRawText());
-                draft=Element(node);
-            }
-            return await store.Record(cmd,r,original.Id,client,draft,ct);
+            return await store.Record(cmd,r,original.Id,client,await ReleaseActionView(r,original),ct);
         }
         var action=new RsvAction(Guid.NewGuid(),r.Id,reservation,effect.Stock.Subject,Release,selection.Quantity,reason,access.ActorId,Body);
         var check=await ReviewAction(r,action,"draft",true,ct);
@@ -102,7 +90,7 @@ internal sealed partial class ReservationSessionV1
         access.AtCommit(async t=>{
             if(Fingerprint(await ReviewAction(r,action,"draft",true,t))!=Fingerprint(check))throw Error("USE_FENCE_CHANGED",409);
         });
-        return await store.Record(cmd,r,action.Id,client,DraftView(r,action,null,null),ct);
+        return await store.Record(cmd,r,action.Id,client,ReleaseView(r,action,null,null),ct);
     }
 
     private async Task<JsonElement> ReleaseContext()
@@ -146,6 +134,28 @@ internal sealed partial class ReservationSessionV1
 
     private static object Coverage(RsvProof p)=>p.Complete?Complete:new {state="UNKNOWN",reasons=new[]{"USE_OUTCOME_UNKNOWN"}};
 
+    private static bool SameExecution(RsvUseFact saved,RsvUseFact current)
+    {
+        // RU02 的执行身份、全部腿和两个回执不变。仅允许为已执行的作业补上原先缺少的处置引用。
+        if(saved.State=="EXECUTED" && saved.Disposition==null)
+            current=current with {Disposition=null};
+        return Digest(saved)==Digest(current);
+    }
+
+    private static bool DispositionCovers(RsvInspection inspection,RsvUseFact fact,DateTimeOffset now)
+    {
+        var reference=fact.Disposition;
+        if(fact.Request.Action is not ("PICK" or "MOVE") || !Ref(reference) ||
+            reference!.Owner!=fact.Request.Producer || reference.Id==fact.SourceReceipt!.Id ||
+            reference.Id==fact.Request.ExecutionIdentity.Id)return false;
+        var matches=inspection.Dispositions?.Where(x=>x?.Reference?.Owner==reference.Owner &&
+            x.Reference.Id==reference.Id).ToArray();
+        return matches is [{Current:true} basis] && basis.Reference==reference &&
+            basis.Scope==inspection.Source.Scope && basis.SourceReceipt==fact.SourceReceipt &&
+            basis.StockReceipt==fact.StockReceipt && basis.Execution!=null && Digest(basis.Execution)==Digest(fact.Request) &&
+            Valid(basis.Validity,now) && basis.Validity.BasisRef==reference;
+    }
+
     private async Task<RsvProof> Assemble(RsvRequest r,RsvAction a,Review review,RsvFence fence,CancellationToken t)
     {
         var f=review.Facts;
@@ -157,9 +167,8 @@ internal sealed partial class ReservationSessionV1
         {
             var fact=ReservationUseGateV1.Fact(f,use.Input);
             var saved=(await store.Action(use.UseId,"outcome",t))?.Value<RsvUseFact>();
-            if(fact==null || !await Terminal(use,fact,t) || saved!=null && Digest(saved)!=Digest(fact) ||
-                fact.State=="EXECUTED" && (use.Input.Action is not ("PICK" or "MOVE") ||
-                    !Ref(fact.Disposition) || fact.Disposition!.Owner!=use.Input.Producer))
+            if(fact==null || !await Terminal(use,fact,t) || saved!=null && !SameExecution(saved,fact) ||
+                fact.State=="EXECUTED" && !DispositionCovers(f,fact,await Now(t)))
             {
                 pending.Add(use.Input.UseRequestKey);
                 continue;

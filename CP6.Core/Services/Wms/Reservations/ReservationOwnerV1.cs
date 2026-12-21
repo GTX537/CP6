@@ -123,6 +123,8 @@ internal sealed partial class ReservationSessionV1
             await CheckMembers(await StockReservationPoolV1.Capture(db,access,request.Source.Dimensions,ct));
         }
         if(entry.Step=="commit")await RequireStockOriginal(request,entry.Value<RsvEffect>());
+        if(entry.Step=="draft" && entry.Kind==Release)
+            await ReleaseActionView(request,entry.Value<RsvAction>());
         if(entry.Step=="reject")await ReadRejection(entry);
         if(entry.Step is "prepare" or "plan")
         {

@@ -19,13 +19,16 @@ internal sealed record RsvOutcomeInput(string ExpectedUseRevision,FulfilmentRefV
 // 专业 Owner 必须按原执行身份查询或关闭所有别名，连同原始多腿意图和退拣依据返回。同一事务复核。
 internal sealed record RsvUseFact(RsvUseInput Request,string State,FulfilmentRefV1? SourceReceipt,
     ReturnStockReceiptRefV1? StockReceipt,bool AllAliasesClosed,FulfilmentRefV1? Disposition,bool ServiceAuthorized);
+// 退拣或撤销作业权可以晚于执行回执。专业 Owner 按处置引用提供当前原件，覆盖原执行的全部腿。
+internal sealed record RsvUseDisposition(FulfilmentRefV1 Reference,RsvUseInput Execution,FulfilmentRefV1 SourceReceipt,
+    ReturnStockReceiptRefV1 StockReceipt,ReturnStockScopeV1 Scope,RsvValidity Validity,bool Current);
 internal sealed record RsvParticipant(string Channel,string Producer,FulfilmentRefV1 Registration,bool Fenced);
 internal sealed record RsvParticipants(FulfilmentRefV1 Reference,RsvParticipant[] Members,bool Complete,bool LegacyExcluded);
 internal sealed record RsvPermit(FulfilmentRefV1 Reference,string Operation,Guid RequestId,Guid ReservationId,Guid ClaimId,
     FulfilmentRefV1 DemandRef,ReturnStockScopeV1 Scope,ReturnStockCodeV1 Purpose,RsvSelection Selection,
     RsvRange[] Demand,RsvValidity Validity,bool Current);
 internal sealed record RsvInspection(RsvEvidence Source,Guid ReservationId,Guid ClaimId,RsvParticipants Participants,
-    FulfilmentRefV1 Control,RsvPermit? Permit,RsvUseFact[] Facts,bool Authorized);
+    FulfilmentRefV1 Control,RsvPermit? Permit,RsvUseFact[] Facts,bool Authorized,RsvUseDisposition[]? Dispositions=null);
 internal interface IReservationDispositionAuthorityV1 : IReservationAuthorityV1
 {
     Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest request,

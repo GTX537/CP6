@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,39 @@ internal sealed partial class ReservationSessionV1
             selectedPlanRef=p.Plan.PlanRef,nextCommand=new {method="POST",path=$"/api/wms/reservations/v1/actions/{a.Id:D}/commit",body},
             sourceCurrentRef=r.Source.SourceControlRef,currentDependencies=p.Plan.Dependencies,
             blockingReasons=Array.Empty<string>(),simulation=false});
+    }
+
+    private static JsonElement ReleaseView(RsvRequest r,RsvAction a,RsvPreparation? prepared,RsvEffect? done)
+    {
+        var view=System.Text.Json.Nodes.JsonNode.Parse(DraftView(r,a,prepared,done).GetRawText())!;
+        view["claimId"]=a.ClaimId;
+        if(prepared!=null)
+        {
+            view["noFurtherUseRef"]=JsonSerializer.SerializeToNode(prepared.Plan.Disposition!.NoFurtherUseRef,RmaFormalStoreV1.Json);
+            var original=done==null?PreparedView(r,a,prepared):WithStockCommand(done.Result,done.Stock);
+            view[done==null?"originalPreparation":"originalResult"]=System.Text.Json.Nodes.JsonNode.Parse(original.GetRawText());
+        }
+        return Element(view);
+    }
+
+    // 两个操作者可能在不同阶段提交同一决定。RA01 和 RA02 共用原件及当前披露门。
+    private async Task<JsonElement> ReleaseActionView(RsvRequest r,RsvAction a)
+    {
+        var prepared=(await store.Action(a.Id,"prepare",ct))?.Value<RsvPreparation>();
+        var done=(await store.Action(a.Id,"commit",ct))?.Value<RsvEffect>();
+        if(prepared!=null)
+        {
+            await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
+            await CheckMembers(prepared.Plan.Pool);
+            if(prepared.Plan.Disposition?.Proof.ReleaseActionId!=a.Id ||
+                prepared.Plan.Disposition.Proof.ClaimId!=a.ClaimId)throw Hidden();
+        }
+        if(done!=null)
+        {
+            if(prepared==null || done.ActionId!=a.Id || done.ReservationId!=a.ReservationId)throw Hidden();
+            await RequireStockOriginal(r,done);
+        }
+        return ReleaseView(r,a,prepared,done);
     }
 
     private async Task<ReservationStoreV1.Entry> ByReservation(Guid id)=>
@@ -124,6 +158,7 @@ internal sealed partial class ReservationSessionV1
                 }
                 var (r,a)=await LoadAction(id);
                 if(cmd.Step=="actionLookup" && r.Id!=Id(Body,"targetRequestId"))throw Hidden();
+                if(a.Kind==Release)return await ReleaseActionView(r,a);
                 var prepared=(await store.Action(a.Id,"prepare",ct))?.Value<RsvPreparation>();
                 if(prepared!=null)await CheckMembers(prepared.Plan.Pool);
                 var done=(await store.Action(a.Id,"commit",ct))?.Value<RsvEffect>();
@@ -179,6 +214,44 @@ internal sealed partial class ReservationSessionV1
             }
             default:throw Invalid();
         }
+    }
+
+    // 对象、来源和库存行已按当前主体核过读权。动作只表示入口资格，具体决定、区间及版本仍由写门复核。
+    private async Task<object[]> DispositionActions(RsvRequest r,Guid claim,RsvPosition position,RsvStop[] stops,DateTimeOffset now)
+    {
+        async Task<bool> Can(string permission)
+        {
+            try { await access.ActionAsync(OperationsOwnerV1.Stock,permission,ct); return true; }
+            catch(OrderPriceCorrectionException e) when(e.Status==403 && e.Message=="ACTION_FORBIDDEN"){return false;}
+        }
+        var actions=new List<object>();
+        void Allow(string action)=>actions.Add(new {action,enabled=true,reasons=Array.Empty<string>()});
+        var control=await Can("rsv-demand-control");
+        if(control && r.Source.Validity is {Kind:"FINITE",ValidTo:{} end} && now>=end &&
+            !stops.Any(s=>s.Kind=="EXPIRY_DISPOSITION"))Allow("EXPIRE");
+        if(position.Open.Length==0 || authority is not IReservationDispositionAuthorityV1)return actions.ToArray();
+        var plan=await Can("rsv-release-plan");
+        if(!control && !plan)return actions.ToArray();
+        try
+        {
+            await ReservationUseGateV1.Inspect(db,access,authority,r,cmd.Target,claim,"capabilities",null,[],false,ct);
+        }
+        catch(OrderPriceCorrectionException e) when(e.Message is "RESERVATION_NOT_FOUND" or "SOURCE_CURRENT_UNKNOWN")
+        {
+            return actions.ToArray();
+        }
+        if(control)Allow("CANCEL");
+        if(plan)
+        {
+            Allow("RELEASE_PLAN");
+            if(await Can("rsv-prepare"))Allow("RELEASE_PREPARE");
+            if(await Can("rsv-release-commit"))
+            {
+                Allow("RELEASE_COMMIT");
+                if(await Can("rsv-use-close"))Allow("DRAIN");
+            }
+        }
+        return actions.ToArray();
     }
 
     private async Task<JsonElement> Reservation()
@@ -258,6 +331,6 @@ internal sealed partial class ReservationSessionV1
             controls=stops.Select(s=>new {s.Id,s.Kind,s.Revision,s.Demand}),
             useFences=fences.Select(x=>new {x.ActionId,x.Revision,x.Demand}),
             latestStockReceipt=latest.Result.GetProperty("stockResult").GetProperty("result").GetProperty("receipt"),
-            allowedActions=Array.Empty<object>(),redactedFields=Array.Empty<string>(),simulation=false});
+            allowedActions=await DispositionActions(r,claim,position,stops,now),redactedFields=Array.Empty<string>(),simulation=false});
     }
 }

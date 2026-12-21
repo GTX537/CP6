@@ -22,6 +22,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal bool Authorized=true;
         internal Func<CP6Context,string,Task>? Observe;
         internal readonly Dictionary<string,RsvUseFact> Facts=[];
+        internal readonly Dictionary<string,RsvUseDisposition> Dispositions=[];
         private readonly Dictionary<FulfilmentRefV1,(string Operation,RsvSelection Selection,RsvRange[] Demand)> decisions=[];
         internal static FulfilmentRefV1 Reference(string owner,string id)=>new(owner,id,"1",Hash("SIMULATED",new {owner,id}));
         internal FulfilmentRefV1 Permit(RsvSelection selection,string part,string purpose,params RsvRange[] demand)
@@ -43,11 +44,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Facts[input.UseRequestKey]=new(input,"REGISTERED_NOT_EXECUTED",null,null,false,null,true);
             return input;
         }
-        internal RsvUseFact Close(RsvUseInput input,Guid? operation=null)=>
-            Facts[input.UseRequestKey]=new(input,operation==null?"CLOSED_NO_EXECUTION":"EXECUTED",
+        internal RsvUseFact Close(RsvUseInput input,Guid? operation=null,bool disposition=true)
+        {
+            var reference=operation!=null && disposition
+                ? Reference(input.Producer,"disposition/"+input.UseRequestKey) : null;
+            var fact=new RsvUseFact(input,operation==null?"CLOSED_NO_EXECUTION":"EXECUTED",
                 Reference(input.Producer,"receipt/"+input.UseRequestKey),
-                operation==null?null:new("WMS-STOCK-01",operation.Value.ToString("D"),"1"),true,
-                operation==null?null:Reference(input.Producer,"disposition/"+input.UseRequestKey),true);
+                operation==null?null:new("WMS-STOCK-01",operation.Value.ToString("D"),"1"),true,reference,true);
+            if(reference!=null && input.Action is ("PICK" or "MOVE"))
+                Dispositions[input.UseRequestKey]=new(reference,input,fact.SourceReceipt!,fact.StockReceipt!,origin.Scope,
+                    new("FINITE",DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch.AddYears(150),reference),true);
+            return Facts[input.UseRequestKey]=fact;
+        }
 
         public Task<RsvEvidence?> ResolveAsync(CP6Context db,OperationsAccessV1 actor,FulfilmentRefV1 source,
             string operation,FulfilmentRefV1? approval,bool forUpdate,CancellationToken ct)=>
@@ -71,7 +79,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     r.Source.Dimensions.OriginPurposeRef,part.Selection,part.Demand,
                     new("FINITE",DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch.AddYears(150),decision),true);
             return new(e,reservation,claim,participants,Reference("SIMULATED-SALES","gate/"+Control),permit,
-                uses.Where(x=>Facts.ContainsKey(x.UseRequestKey)).Select(x=>Facts[x.UseRequestKey]).ToArray(),Authorized);
+                uses.Where(x=>Facts.ContainsKey(x.UseRequestKey)).Select(x=>Facts[x.UseRequestKey]).ToArray(),Authorized,
+                uses.Where(x=>Dispositions.ContainsKey(x.UseRequestKey)).Select(x=>Dispositions[x.UseRequestKey]).ToArray());
         }
     }
 }

@@ -8,9 +8,17 @@ type Pending = {
   stamp: string; step: Step; key: string; hash: string; actionId?: string; requestId?: string
   producer?: string; reservationRequestId?: string; clientActionKey?: string; identity?: Data
   sourceRef?: Data; planRef?: Data; kind?: string; successorOf?: string
-  reservationId?: string; claimId?: string; releaseDecisionRef?: Data; selectionHash?: string; proofRef?: Data
+  reservationId?: string; claimId?: string; releaseDecisionRef?: Data; selectionHash?: string; proofRef?: Data; reasonHash?: string
 }
 const slot = 'cp6.rsv.unknown.v1'
+const writeRefusals = new EventTarget()
+const releaseSteps = {draft:'RELEASE_PLAN',plan:'RELEASE_PLAN',prepare:'RELEASE_PREPARE',commit:'RELEASE_COMMIT',
+  drain:'DRAIN',cancel:'CANCEL',expire:'EXPIRE'} as const
+type Capability = typeof releaseSteps[keyof typeof releaseSteps]
+function capability(step:Step, kind?:string) {
+  if(step==='cancel' || step==='expire' || step==='drain')return releaseSteps[step]
+  if(kind==='RELEASE_CLAIM' && step!=='register')return releaseSteps[step]
+}
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i
 const digest = /^[\da-f]{64}$/
 function present(obj: any, key: string): boolean {
@@ -89,6 +97,14 @@ export function useReservationDesk() {
   const retry = ref<(() => Promise<void>)>()
   let epoch = 0, stamp = identityStamp(), alive = true
   const active = (n: number) => alive && n === epoch && stamp === identityStamp()
+  function can(name:Capability) {
+    const detail=reservation.value, current=prepared.value ?? action.value
+    if(!detail || !Array.isArray(detail.allowedActions) || stamp!==identityStamp())return false
+    if(current && (!sameIdentifier(detail.reservationId,current.reservationId) ||
+      !sameIdentifier(detail.requestId,current.requestId) || current.claimId && !sameIdentifier(detail.claimId,current.claimId)))return false
+    const matches=detail.allowedActions.filter((x:Data)=>x?.action===name)
+    return matches.length===1 && matches[0].enabled===true && Array.isArray(matches[0].reasons) && !matches[0].reasons.length
+  }
   function clearAction() {
     context.value = drainResult.value = proof.value = undefined
     ranges.value=[]; decision.value=''
@@ -110,10 +126,23 @@ export function useReservationDesk() {
     for (const k of Object.keys(form) as (keyof typeof form)[]) form[k] = ''
     pending.value = restore()
   }
+  function loseAccess() {
+    reset()
+    for(const k of Object.keys(form) as (keyof typeof form)[])form[k]=''
+    error.value='NOT_VISIBLE'
+  }
+  function refused(event:Event) {
+    const p=(event as CustomEvent<Pending>).detail
+    if(stamp!==identityStamp() || stamp!==p.stamp || pending.value?.key!==p.key)return
+    finish(p)
+    loseAccess()
+  }
+  writeRefusals.addEventListener('denied',refused)
   window.addEventListener(AUTH_EVENT, changed)
   window.addEventListener('storage', changed)
   onBeforeUnmount(() => {
     alive = false; epoch++
+    writeRefusals.removeEventListener('denied',refused)
     window.removeEventListener(AUTH_EVENT, changed)
     window.removeEventListener('storage', changed)
   })
@@ -129,7 +158,12 @@ export function useReservationDesk() {
     try {
       const x = await task()
       if (active(n)) apply(x)
-    } catch (e) { if (active(n)) error.value = reason(e) }
+    } catch (e) {
+      if(active(n)) {
+        if(reason(e)==='NOT_VISIBLE')loseAccess()
+        else error.value=reason(e)
+      }
+    }
     finally { if (active(n)) busy.value = false }
   }
   function setRequest(x: Data) {
@@ -155,13 +189,15 @@ export function useReservationDesk() {
     if (request.value?.reservationId) await refresh()
   }
   async function refresh() {
+    if(pending.value || busy.value)return
     const id = result.value?.reservationId ?? request.value?.reservationId ?? prepared.value?.reservationId ?? action.value?.reservationId ?? reservation.value?.reservationId
     if (!sameIdentifier(id,id)) return
     const req = request.value?.requestId ?? result.value?.requestId ?? prepared.value?.requestId ?? action.value?.requestId ?? reservation.value?.requestId
+    const claim=reservation.value?.claimId ?? action.value?.claimId ?? prepared.value?.claimId ?? result.value?.stockResult?.result?.claimId
     reservation.value = undefined
     await read(()=>api.get(id),x=>{
       requireMatch(sameIdentifier(x.reservationId,id) && sameIdentifier(req,x.requestId) &&
-        sameIdentifier(x.claimId,x.claimId) && present(x,'claimRevision') && x.amounts && x.current)
+        sameIdentifier(x.claimId,claim ?? x.claimId) && present(x,'claimRevision') && x.amounts && x.current)
       reservation.value = x
       context.value=undefined
       ranges.value=(x.openDemand ?? []).map((m:Data)=>{
@@ -233,19 +269,74 @@ export function useReservationDesk() {
     pending.value = null; busy.value = false; retry.value = undefined
   }
   async function verifyRelease(p:Pending,x:Data) {
-    if(p.kind!=='RELEASE_CLAIM')return
+    if(p.kind!=='RELEASE_CLAIM' || p.step==='drain')return
+    requireMatch(x)
     const value=p.step==='commit'?x.releaseOutcome:p.step==='draft'?x.draftInput:x
     requireMatch(value && sameIdentifier(p.reservationId,x.reservationId) &&
       matchesReference(p.releaseDecisionRef,value.releaseDecisionRef))
-    const normalized=normalizedSelection(value.selection ?? value.releaseSelection)
+    const normalized=normalizedSelection(p.step==='draft' || p.step==='commit'?value.selection:value.releaseSelection)
     requireMatch(normalized && p.selectionHash===await fingerprint(normalized))
     if(p.step==='prepare' || p.step==='commit')requireMatch(p.proofRef?.owner==='WMS-RSV' &&
-      matchesReference(p.proofRef,value.noFurtherUseRef) && x.identity?.writeKind==='CLAIM_RELEASE')
-    if(p.step==='commit')requireMatch(value.stockReceipt?.owner==='STOCK' && present(value.stockReceipt,'version') &&
-      sameIdentifier(value.stockReceipt.id,x.stockOperationId) && sameIdentifier(value.stockEvent,x.stockOperationId))
+      matchesReference(p.proofRef,value.noFurtherUseRef) && sameIdentifier(p.proofRef.id,p.proofRef.id) &&
+      x.identity?.writeKind==='CLAIM_RELEASE' && x.identity.locator?.executionKey==='rsv-action/'+p.actionId)
+    if(p.step==='prepare') {
+      const stock=x.stockPreparation, input=stock?.input
+      requireMatch(x.revision==='3' && x.kind===p.kind && x.sourceActionRef?.owner==='WMS-RSV' &&
+        sameIdentifier(x.sourceActionRef.id,p.actionId) && x.sourceActionRef.version==='1' &&
+        matchesReference(x.sourceActionRef,stock?.authorityRef) && matchesReference(x.sourceActionRef,input?.sourceActionRef) &&
+        stock.intentRef?.version==='1' && sameIdentifier(p.claimId,p.claimId) &&
+        stock.inputKind==='CLAIM_RELEASE' && stock.targetKey==='claim/'+p.claimId && stock.simulation===false &&
+        stock.canSubmit===true && stock.coverage?.state==='COMPLETE' &&
+        Array.isArray(stock.blockingReasons) && !stock.blockingReasons.length && Array.isArray(x.blockingReasons) && !x.blockingReasons.length &&
+        same(input,value.releaseSelection,['quantity']) && Array.isArray(input.spans) &&
+        (value.releaseSelection.kind==='UNBACKED' ? !input.spans.length :
+          normalizedSelection({kind:'BACKED',quantity:input.quantity,spans:input.spans})===normalized))
+    }
+    if(p.step==='commit') {
+      const stock=x.stockResult, receipt=stock?.result?.receipt
+      requireMatch(x.actionRevision==='4' && value.fenceState==='RELEASED' && x.rsvReceipt?.version==='1' &&
+        sameIdentifier(x.rsvReceipt.id,x.rsvReceipt.id) && value.stockReceipt?.owner==='STOCK' &&
+        value.stockReceipt.version==='1' && sameIdentifier(value.stockReceipt.id,x.stockOperationId) &&
+        sameIdentifier(value.stockEvent,x.stockOperationId) && sameIdentifier(receipt?.id,x.stockOperationId) &&
+        same(receipt,value.stockReceipt,['owner','version']) && sameIdentifier(stock.result.claimId,p.claimId) &&
+        stock.result.semanticDigest===p.identity?.businessDigest && stock.commitKnowledge==='COMMITTED' &&
+        stock.currentReadPermission===true && stock.simulation===false &&
+        same(stock.locator,p.identity?.locator,['producer','executionKey']) && sameIdentifier(stock.locator.commandKey,stock.locator.commandKey))
+    }
+  }
+
+  // 同一决定可以有多个客户端草案键。只接受原动作的实际阶段，并复用正常准备、提交的回执校验。
+  async function responseFor(p:Pending,x:Data):Promise<[Pending,Data]> {
+    await verifyRelease(p,x)
+    if(p.kind!=='RELEASE_CLAIM' || p.step!=='draft')return [p,x]
+    const draft=x.draftInput
+    requireMatch(sameIdentifier(x.requestId,p.requestId) && sameIdentifier(x.claimId,p.claimId) &&
+      sameIdentifier(x.actionId,x.actionId) && (!p.actionId || sameIdentifier(p.actionId,x.actionId)) &&
+      x.kind===p.kind && x.simulation===false && draft.kind===p.kind && sameIdentifier(draft.reservationId,p.reservationId) &&
+      present(draft,'reason') && p.reasonHash===await fingerprint(draft.reason))
+    if(x.state==='DRAFT') {
+      requireMatch(x.revision==='1' && x.identity===null && x.selectedPlanRef===null && x.sourceActionRef===null &&
+        x.originalResult==null && x.originalPreparation==null)
+      return [p,x]
+    }
+    const prepared=x.state==='PREPARED' && x.revision==='3'
+    requireMatch(prepared || x.state==='SUCCEEDED' && x.revision==='4')
+    const original=prepared?x.originalPreparation:x.originalResult
+    requireMatch(original && (prepared?x.originalResult:x.originalPreparation)==null &&
+      sameIdentity(x.identity,original.identity) && x.identity.locator.executionKey==='rsv-action/'+x.actionId &&
+      samePlan(x.selectedPlanRef,x.selectedPlanRef) && x.selectedPlanRef.version==='1' &&
+      matchesReference(x.sourceActionRef,x.sourceActionRef) && x.sourceActionRef.owner==='WMS-RSV' &&
+      sameIdentifier(x.sourceActionRef.id,x.actionId) && x.sourceActionRef.version==='1')
+    if(prepared)requireMatch(matchesReference(x.sourceActionRef,original.sourceActionRef))
+    const originalIntent:Pending={...p,step:prepared?'prepare':'commit',actionId:x.actionId,identity:x.identity,
+      planRef:x.selectedPlanRef,proofRef:x.noFurtherUseRef}
+    await verifyRelease(originalIntent,original)
+    return [originalIntent,prepared?{...original,claimId:p.claimId}:original]
   }
   async function send(step: Step,path: string,body: Data,extra: Partial<Pending>,key=crypto.randomUUID()) {
     if (busy.value || pending.value) return
+    const required=capability(step,extra.kind)
+    if(required && !can(required))return
     const n=++epoch, raw=JSON.stringify(body)
     busy.value=true; error.value=''; retry.value=undefined
     let sending = false
@@ -257,6 +348,8 @@ export function useReservationDesk() {
         const intent=step==='draft'?body:action.value?.draftInput ?? prepared.value
         const selected=normalizedSelection(intent?.selection ?? intent?.releaseSelection)
         requireMatch(selected && matchesReference(intent?.releaseDecisionRef,intent?.releaseDecisionRef))
+        p.claimId=reservation.value?.claimId
+        if(p.step==='draft')p.reasonHash=await fingerprint(body.reason)
         p.selectionHash=await fingerprint(selected)
         if(!active(n))return
         p.releaseDecisionRef=intent!.releaseDecisionRef
@@ -267,16 +360,25 @@ export function useReservationDesk() {
       sessionStorage.setItem(slot,JSON.stringify(p))
       pending.value=p; sending=true
       const x=await api.send(path,JSON.parse(raw),key)
-      await verifyRelease(p,x)
+      const [resolved,value]=await responseFor(p,x)
       if (!active(n) || pending.value?.key!==key) return
-      accept(p,x)
+      accept(resolved,value)
       finish(p)
-      if ((step==='commit' && !rejected.value) || step==='expire' || step==='cancel') await refresh()
+      if ((resolved.step==='commit' && !rejected.value) || step==='expire' || step==='cancel' ||
+        step==='draft' && resolved.step==='prepare') await refresh()
     } catch(e: any) {
+      const problem=e?.response?.data
+      // 仅原写请求的标准隐藏拒绝表示本次未写入。查询 404、网关错误和丢回包均不解除 UNKNOWN。
+      if(required && sending && e?.response?.status===404 && problem?.code===404 &&
+        problem.message==='RESOURCE_NOT_FOUND' && problem.commitKnowledge==null && stamp===identityStamp() &&
+        pending.value?.key===key && restore()?.key===key) {
+        sessionStorage.removeItem(slot)
+        writeRefusals.dispatchEvent(new CustomEvent('denied',{detail:pending.value}))
+        return
+      }
       if(!active(n))return
       const code=reason(e)
       if(!sending) { error.value='STORAGE_UNAVAILABLE'; return }
-      const problem=e?.response?.data
       if(problem?.recovery?.action==='CREATE_SUCCESSOR') {
         const p=pending.value
         if(!p || p.key!==key || e.response.status!==409 || code!=='POOL_STALE' ||
@@ -314,15 +416,15 @@ export function useReservationDesk() {
         requireMatch(sameIdentifier(p.actionId,p.actionId))
         data=await api.send('actions/'+p.actionId+'/recover',{step:'LOOKUP_ORIGINAL',expectedActionRevision:'1',reason:'查询原操作'},p.key)
       }
-      await verifyRelease(p,data)
+      const [resolved,value]=await responseFor(p,data)
       if(!active(n) || pending.value?.key!==p.key) return
-      accept(p,data); finish(p)
+      accept(resolved,value); finish(p)
       if(p.step==='expire' || p.step==='cancel') {
         reservation.value={reservationId:p.reservationId,requestId:p.requestId}
         await refresh()
         return
       }
-      if(p.step==='commit' && !rejected.value) await refresh()
+      if(resolved.step==='commit' && !rejected.value) { await refresh(); return }
       else if(p.step==='plan' || p.step==='prepare' || p.step==='drain') {
         await read(()=>api.get('actions/'+p.actionId),x=>{
           requireMatch(sameIdentifier(x.actionId,p.actionId) && sameIdentifier(x.requestId,p.requestId) &&
@@ -347,6 +449,7 @@ export function useReservationDesk() {
   }
   function choose() {
     const a=action.value!
+    if(a.kind==='RELEASE_CLAIM' && (a.state!=='DRAFT' || !proof.value || !can('RELEASE_PLAN')))return
     let manualSelection=null
     try { if(form.manual.trim()) manualSelection=JSON.parse(form.manual) }
     catch { error.value='SCHEMA_INVALID'; return }
@@ -356,6 +459,7 @@ export function useReservationDesk() {
   }
   function prepare() {
     const a=action.value!, planRef=plan.value!.planRef
+    if(a.kind==='RELEASE_CLAIM' && (a.state!=='DRAFT' || !can('RELEASE_PREPARE')))return
     let manualSelectionApproval=null
     try { if(form.approval.trim()) manualSelectionApproval=JSON.parse(form.approval) }
     catch { error.value='SCHEMA_INVALID'; return }
@@ -364,6 +468,7 @@ export function useReservationDesk() {
   }
   function commit() {
     const p=prepared.value!
+    if(p.kind==='RELEASE_CLAIM' && !can('RELEASE_COMMIT'))return
     commitKey ??= crypto.randomUUID()
     return send('commit','actions/'+p.actionId+'/commit',p.nextCommand.body,
       {requestId:p.requestId,actionId:p.actionId,identity:p.identity,kind:p.kind},commitKey)
@@ -387,6 +492,7 @@ export function useReservationDesk() {
     return {reservationId:v.reservationId,releaseDecisionRef:ref,selection}
   }
   function inspect() {
+    if(!can('RELEASE_PLAN'))return
     editRange()
     try {
       const x=releaseInput(), v=reservation.value!
@@ -398,6 +504,7 @@ export function useReservationDesk() {
     } catch { error.value='SCHEMA_INVALID' }
   }
   function release() {
+    if(!can('RELEASE_PLAN'))return
     const v=reservation.value!
     try {
       const input=releaseInput(), clientActionKey=crypto.randomUUID()
@@ -407,6 +514,7 @@ export function useReservationDesk() {
     } catch { error.value='SCHEMA_INVALID' }
   }
   function stop(expiry:boolean) {
+    if(!can(expiry?'EXPIRE':'CANCEL'))return
     const v=reservation.value!
     try {
       const x=expiry?undefined:releaseInput()
@@ -417,11 +525,13 @@ export function useReservationDesk() {
   }
   function drain() {
     const a=action.value!
+    if(!can('DRAIN') || a.state!=='DRAFT' || a.revision!=='1')return
     proof.value=plan.value=undefined;commitKey=undefined
     return send('drain','actions/'+a.actionId+'/use-drain',{expectedActionRevision:a.revision,reason:a.draftInput.reason},
       {requestId:a.requestId,actionId:a.actionId,claimId:reservation.value?.claimId,reservationId:a.reservationId})
   }
   function checkProof() {
+    if(!can('RELEASE_PLAN'))return
     const a=action.value!, gate=drainResult.value!
     proof.value=undefined
     return read(()=>api.get('actions/'+a.actionId+'/no-further-use'),x=>{
@@ -434,6 +544,6 @@ export function useReservationDesk() {
     })
   }
   return reactive({form,source,request,reservation,action,plan,prepared,result,rejected,error,busy,pending,retry,
-    decision,ranges,context,drainResult,proof,inspect,release,stop,drain,checkProof,editRange,editManual,
+    decision,ranges,context,drainResult,proof,can,inspect,release,stop,drain,checkProof,editRange,editManual,
     load,find,register,draft,choose,prepare,commit,refresh,recover,reset,edit})
 }

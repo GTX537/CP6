@@ -95,6 +95,92 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task WP1008_pick_recorded_before_disposition_rechecks_exact_evidence_and_preserves_original()
+    {
+        await using var h=await Seed();
+        var c=await ReleaseSetup(h,allocate:true);
+        var f=c.F;
+        var pick=await c.Intent("PICK","OUT",legs:1);
+        var useId=(await f.Call("use",pick)).GetProperty("useId").GetGuid();
+        var picked=await PlaceOrPick(c,pick);
+        var hold=await PlaceOrPick(c,null);
+        var executed=c.Source.Close(pick,picked.Operation,disposition:false);
+        var body=new RsvOutcomeInput("1",executed.SourceReceipt!,executed.StockReceipt,"EXECUTED");
+        var first=Guid.NewGuid();
+        var original=await f.Call("outcome",body,useId,first);
+        Assert.Equal("EXECUTED",original.GetProperty("state").GetString());
+        var action=await c.Draft(c.Ten());
+        var fence=await c.Drain(action);
+        Assert.Equal(pick.UseRequestKey,Assert.Single(fence.GetProperty("pendingUseKeys").EnumerateArray()).GetString());
+        await RsvError("USE_OUTCOME_UNKNOWN",()=>f.Plan(action,"3"));
+
+        var key=pick.UseRequestKey;
+        var current=c.Source.Close(pick,picked.Operation);
+        var evidence=c.Source.Dispositions[key];
+        var leg=pick.Legs[0];
+        var shifted=leg with {Spans=[leg.Spans[0] with {From=Text(1),To=Text(1+Size(leg.Spans[0]))}]};
+        async Task Pending()
+        {
+            var proof=await f.Call("proof",id:action);
+            Assert.False(proof.GetProperty("complete").GetBoolean());
+            Assert.Equal(key,Assert.Single(proof.GetProperty("pendingUseKeys").EnumerateArray()).GetString());
+        }
+        c.Source.Dispositions.Clear();
+        await Pending();
+        foreach(var invalid in new[]{
+            evidence with {Reference=evidence.Reference with {Owner="MAT"}},
+            evidence with {Reference=evidence.Reference with {Version="2"}},
+            evidence with {Execution=pick with {Legs=[]}},
+            evidence with {Scope=evidence.Scope with {MemberDigest=new string('b',64)}},
+            evidence with {Execution=pick with {Legs=[shifted]}},
+            evidence with {Execution=pick with {ExecutionIdentity=pick.ExecutionIdentity with {Version="2"}}},
+            evidence with {SourceReceipt=evidence.SourceReceipt with {Digest=new string('e',64)}},
+            evidence with {StockReceipt=evidence.StockReceipt with {Version="2"}},
+            evidence with {Validity=evidence.Validity with {ValidTo=DateTimeOffset.UnixEpoch.AddDays(1)}},
+            evidence with {Current=false}})
+        {
+            c.Source.Dispositions[key]=invalid;
+            await Pending();
+        }
+        c.Source.Dispositions[key]=evidence;
+        var changed=evidence.SourceReceipt with {Version="2"};
+        c.Source.Facts[key]=current with {SourceReceipt=changed};
+        c.Source.Dispositions[key]=evidence with {SourceReceipt=changed};
+        await Pending();
+        await f.AssertStock(30);
+
+        c.Source.Facts[key]=current;
+        c.Source.Dispositions[key]=evidence;
+        var complete=await f.Call("proof",id:action);
+        Assert.True(complete.GetProperty("complete").GetBoolean());
+        Assert.Equal(fence.GetProperty("gateRevision").GetString(),complete.GetProperty("gateRevision").GetString());
+        var outcome=Assert.Single(complete.GetProperty("outcomes").EnumerateArray());
+        Assert.Equal("EXECUTED_DISPOSITIONED",outcome.GetProperty("outcome").GetString());
+        Assert.Equal(Element(evidence.Reference).GetRawText(),outcome.GetProperty("disposition").GetRawText());
+        var prepared=await f.Prepare(action,await f.Plan(action,"3"));
+        var calls=0;
+        c.Source.Observe=(_,op)=>{
+            if(op=="commit" && ++calls==2)c.Source.Dispositions[key]=evidence with {Current=false};
+            return Task.CompletedTask;
+        };
+        var command=Guid.NewGuid();
+        await RsvError("USE_OUTCOME_UNKNOWN",()=>f.Commit(action,prepared,command));
+        Assert.Equal(2,calls);
+        await f.AssertStock(30);
+        c.Source.Observe=null;
+        c.Source.Dispositions[key]=evidence;
+        var result=await f.Commit(action,prepared,command);
+        Assert.Equal(result.GetRawText(),(await f.Commit(action,prepared,command)).GetRawText());
+        Assert.Equal(original.GetRawText(),(await f.Call("outcome",body,useId,first)).GetRawText());
+        Assert.Equal(original.GetRawText(),(await f.Call("useRead",id:useId)).GetRawText());
+        Assert.Equal(Text(10),(await c.View()).GetProperty("amounts").GetProperty("releasedNet").GetString());
+        await f.AssertStock(20);
+        var ranges=await StockControlRangesV1.Read(h.Db,c.Ten().Spans![0],default);
+        Assert.NotEmpty(ranges);
+        Assert.All(ranges,x=>Assert.Equal(hold.Subject,Assert.Single(x.Current).Subject));
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task WP1008_use_owner_channels_no_double_count_and_disjoint_claim_untouched()
     {
         await using var h=await Seed();
