@@ -184961,6 +184961,11 @@
       "at": "2026-12-21T04:13:53.803485+00:00",
       "evidence": "docs/development/evidence/WP13-02/DELIVERY.md",
       "change": "在草稿 #1494 同一 PR 登记 WP13-02 设计永久冻结门及写者接入 DONE。首次复核发现部分原键回放遗漏当前站点资格。R1 修正后实跑 11 项，独立增量复核站点五例与合并目录一例通过。开发累计 7178 秒，复核和台账单列。产品与台账受保护合入 main 并回读确认后生效，届时预计 204/405。SPACE-DES-01 保持开放，完整目标 11/125、修订运行 15/247 不变。"
+    },
+    {
+      "at": "2026-12-21T04:36:00.836738+00:00",
+      "evidence": "docs/development/evidence/WP10-43/DELIVERY.md",
+      "change": "草稿 #1497 登记 WP10-43 遥测来源、迟到读数与版本化告警 DONE。首轮复核发现启用换版后首次迟到漏记。R1 隔离模拟及独立复验确认旧点按原绑定和策略仅入历史一次，当前值、活动告警和旧分页不变。开发累计 3724 秒，复核和台账单列。设备任务和运营观察留 WP10-42、WP13-14，未证现场采用。产品接合与台账经同一 PR 受保护合入 main 并回读两提交后生效，届时预计 205/405，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -238344,14 +238349,88 @@
         "file:Main:CP6.Tests/WmsConnectivityServiceTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-43",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-4",
+        "branch": "codex/wp10-43",
+        "worktree": "D:/CP6-worktrees/wave17-dispatch-20261018",
+        "claimed_at": "2026-12-20T20:50:46.783897Z",
+        "baseline_sha": "9ba10337757293a756b01412148d1b9ad606278b",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/CARD.md",
+          "sha256": "3a1df217b02fd5b9d5e373ff7c2b39bd198c4704ebee8850c24cde40515e8cbb"
+        },
+        "precheck": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/PRECHECK.md",
+          "sha256": "8591c35a00cc9957eeb492eaf81cbaea9d82c8c2b48256797a8efa736b5f1fb9"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/R1.md",
+          "sha256": "c70a3dbb6866125ef3015c8a1d5361157d434d1001334559f9dc11ed1b393972"
+        },
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/LEDGER.md",
+          "sha256": "3eaeecd9c4d0589e892061a64e1c71cd68e9e0249f3260030859bff2f34687c8",
+          "scope": "主控指定 DEV-4 接合本地已核主线，单独追加草稿 #1497 的本卡台账和生成页。推送、受保护合入及回读由主控接续。"
+        },
+        "entry_evidence": "docs/development/evidence/WP10-43/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP10-43/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "七项直接前置及 WP02-13b、WP02-19b 已 DONE。PRECHECK.md 第 3–7 行及 DELIVERY.md 第 5–23 行记录采用边界。保存来源、模式、单位、采集和接收时间，重复只一事实，迟到不倒退当前值。隔离模拟和登记流，按策略版本追溯告警。跨租户或撤权拒绝新效果，原件按当前读权披露，未知只查原键。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-43/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP10-43/RECEIPT.md",
+          "sha256": "a63cb48873085c1909842cd2a4945b29f4fa413397e36b89e30fb1ad2d8cae91",
+          "source_sha": "05a0bd96370e934adc25f178aa514939a860837e",
+          "source_tree": "d2e76f253eb8bae90940d5413b2a80d261a37df4",
+          "command": "Release 构建十项目，run-cp6-tests.py --no-build --jobs 1 分组定向运行，Vitest、vue-tsc 及一次 Edge 组件回放。",
+          "environment": "DEV-4，Windows，隔离 PostgreSQL 18。设备、专业登记和采集服务身份均为模拟输入，实际运行 Main Owner、原结果和数据库事务。",
+          "observed_at": "2026-12-20T22:04:37.874661Z",
+          "scope": "执行回执第 13–18 行及 DELIVERY.md 第 74–92 行。提交前工作树实跑，运行器记录开工基线。构建无错误。夹具本地时间导致六项失败，修正为 UTC 后 Owner 6/6、目录与前滚 3/3、旧入口 10/10，零跳过。组件先过四项，按对象修正断言后仅补验一项，合计 5/5。类型检查及 Edge 模拟回放通过，刷新只查原键，一次提交。无关页面预打包跳过。未覆盖启用换版后旧点首次迟到。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-43/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-4/WP10-43/RECEIPT-R1.md",
+          "sha256": "3001e625f3f5d1ceb21d41e4cbb5923c2317c18fb95ecbcb93c55850cd6581e8",
+          "source_sha": "dd84c98eb11d619c7115b83524297b3063e757ba",
+          "source_tree": "0226cd57e84dc03f5b1ee83861c088e498ce53a1",
+          "command": "Release 构建，run-cp6-tests.py --no-build --jobs 1 精确选择 WP1043_Enabled_revision_archives_first_late_reading_only_at_original_time。",
+          "environment": "DEV-4，Windows，隔离 PostgreSQL 18。设备、专业登记和采集服务身份均为模拟输入，实际运行 Main Owner、原结果和数据库事务。",
+          "observed_at": "2026-12-21T04:00:00.251106Z",
+          "scope": "R1 回执第 8–19 行及 DELIVERY.md 第 94–102 行。十项目 314 警告、0 错误。修复提交前实跑，按构建输入对象核对摄取和测试文件。仅新增 AC08 启用换版首次迟到，SIMULATION 1/1，零失败、零跳过。按采集时有效的绑定和策略归档，重送复用原读数。其余用例及前端沿用首轮。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP10-43/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-43/WP10-43-VERIFY-R1/RECEIPT.md",
+          "sha256": "4afd380cf551653d18c86c9bcf971b24b53c06ae0c15b2e80e831a423e4832be",
+          "source_sha": "dd84c98eb11d619c7115b83524297b3063e757ba",
+          "source_tree": "0226cd57e84dc03f5b1ee83861c088e498ce53a1",
+          "command": "Release 构建，隔离 PG18 按方法全名独立运行 WP1043_Enabled_revision_archives_first_late_reading_only_at_original_time，核对 TRX。",
+          "environment": "INTEGRATION-2，Windows，隔离 PostgreSQL 18。设备、专业登记和采集服务身份均为模拟输入，实际运行 Main Owner、原结果和数据库事务。",
+          "observed_at": "2026-12-21T04:20:40.979365Z",
+          "scope": "独立复核第 15–43 行。候选离线构建 315 警告、0 错误。仅复验 AC08 新增模拟用例 1/1，零失败、零跳过。旧点 A 按绑定及策略 1 只入历史一次，当前 B、策略 2 活动告警和旧分页不变。三个时间或版本不符的事件均拒绝。首轮同版迟到、未来点、旧回归及前端按原件复用，不重复计数。",
+          "result": "PASS",
+          "review_conclusion": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-43/DELIVERY.md",
+        "source_sha": "35eb127136f0d1537272e18c47d86f0d578d0d28",
+        "remote_main_sha": "35eb127136f0d1537272e18c47d86f0d578d0d28",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1497",
+        "scope": "草稿 #1497 的独立复核产品头为 dd84c98eb11d619c7115b83524297b3063e757ba。两处 SHA 均指本地接合后的产品祖先，接合树构建及目录门待复核。主控须将接合提交和台账一并推送，完成最终复核、受保护合入 main 并回读确认两提交均被包含后，本卡 DONE 才生效。尚未确认远端采用。仅交付遥测部分，WMS-AUTO-01 保持开放。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -238378,7 +238457,145 @@
         "workspace_status": "fixed-seat-detached-for-reuse",
         "seat_released": true
       },
-      "remaining_scope": "本窗仅验证现存IoT入口当前授权、原子写入、严格ReadAt最新记录及模拟边界；完整Source/session、单位/时间政策、REAL/SIMULATION隔离、可信来源序号/去重、版本化告警episode、质量转交和页面尚未实现/采用，旧来源保持LEGACY_ORIGIN_UNPROVEN。可用明确模拟业务/服务执行同一完整合同，WP10-43保持PLANNED/NOT_CHECKED。"
+      "remaining_scope": [
+        "WP10-42 与源作业 Owner 接设备任务、执行身份、来源腿、原指令恢复及唯一应用。WP13-14 接运营事实、量纲与完整 cut。",
+        "WP14-04、WP14-05、WP14-06、WP14-07 分别接采购、制造、财务、工程闭环。WP14-08 接撤权、迟到与未知结果恢复，WP14-09 接存量迁移和旧写者演练。",
+        "旧流仍为 LEGACY_ORIGIN_UNPROVEN。专业登记、真实设备和现场服务正向接入、质量转交、通知及实际采用未证。遥测和告警不产生库存效果，不能作为 QA 放行或设备安全证明。WMS-AUTO-01 保持开放。"
+      ],
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-43/DELIVERY.md",
+        "started_at": "2026-12-20T20:50:59.229334Z",
+        "official_started_at": "2026-12-20T20:50:46.783897Z",
+        "technical_verified_at": "2026-12-21T04:00:00.251106Z",
+        "verified_at": "2026-12-21T04:20:40.979365Z",
+        "verification_time_evidence": "按各轮进程结束 UTC 计入回执尾段。技术核验和独立复核分别取 R1 开发与复核结束时间，均针对接合前的产品。",
+        "effective_seconds": 3724,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-12",
+          "WP02-13",
+          "WP02-13b",
+          "WP02-19",
+          "WP02-19b"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/LEDGER.md",
+          "sha256": "3eaeecd9c4d0589e892061a64e1c71cd68e9e0249f3260030859bff2f34687c8",
+          "scope": "第 7 行及进程记录。首轮 4419 秒，守卫排队 2430 秒中只扣纯等待 1572 秒，计 2847 秒。R1 含进程尾段 757 秒，累计 3604 秒。本次接合至双亲、树、差异、工作流及干净状态核毕，119.3993432 秒向上取整 120 秒。开发累计 3724 秒，余 10676 秒，未到 7200 秒检查点。墙钟截止调整至 2026-12-21T05:20:00Z，仍为 R1，无新增拆卡或预算。",
+          "r1_end": {
+            "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/run-r1.done",
+            "sha256": "cbb8703f44565ff4b336c7bd3d5096efbae311215325b3c978b0667b20e8e439"
+          },
+          "integration_started_at": "2026-12-21T04:30:41.966541Z",
+          "integration_finished_at": "2026-12-21T04:32:41.3658842Z",
+          "integration_effective_seconds": 120
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1378,
+          "r1_effective_seconds": 620,
+          "total_effective_seconds": 1998,
+          "scope": "按归档进程起止 UTC 含尾段逐段向上取整。首轮中断段 399 秒，续行普通业务复核 979 秒，R1 复核 620 秒。首轮业务排队 64 和 468 秒与静态核对重叠，未另扣或累加。轮间间隔及待执行的接合后复核不计，不占开发工时。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-21T04:32:41.3658842Z",
+          "as_of": "2026-12-21T04:36:00.836738+00:00",
+          "elapsed_seconds": 200,
+          "scope": "接合核毕至台账登记快照向上取整。含生成、复查和提交的累计时间另见 RECEIPT-LEDGER.md。不计入开发或复核。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮开发",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/RECEIPT.md",
+              "sha256": "a63cb48873085c1909842cd2a4945b29f4fa413397e36b89e30fb1ad2d8cae91"
+            },
+            "observed_at": "2026-12-20T22:04:37.874661Z",
+            "result": "PASS",
+            "scope": "执行回执第 13–18 行及 DELIVERY.md 第 74–92 行。提交前工作树实跑，运行器记录开工基线。构建无错误。夹具本地时间导致六项失败，修正为 UTC 后 Owner 6/6、目录与前滚 3/3、旧入口 10/10，零跳过。组件先过四项，按对象修正断言后仅补验一项，合计 5/5。类型检查及 Edge 模拟回放通过，刷新只查原键，一次提交。无关页面预打包跳过。未覆盖启用换版后旧点首次迟到。",
+            "candidate_commit": "05a0bd96370e934adc25f178aa514939a860837e",
+            "candidate_tree": "d2e76f253eb8bae90940d5413b2a80d261a37df4",
+            "tested_base_sha": "9ba10337757293a756b01412148d1b9ad606278b"
+          },
+          {
+            "stage": "首轮独立业务复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-43/WP10-43-VERIFY/RECEIPT-BUSINESS.md",
+              "sha256": "0b9af2b80d217a8252843b1c9973b915115ebde1f522504b5639ff71338967df"
+            },
+            "observed_at": "2026-12-20T22:32:01.909944Z",
+            "result": "FAIL",
+            "scope": "首轮业务回执第 5–12、19–22、37 行。离线构建无错误，批次和告警两项 2/2，含模拟的 REAL 模式，与首轮重叠。静态核对发现新版启用且较新 B 先入时，采集于原版的 A 首次迟到被误拒，历史漏记。旧头未实跑该组合。",
+            "tested_commit": "05a0bd96370e934adc25f178aa514939a860837e",
+            "tested_tree": "d2e76f253eb8bae90940d5413b2a80d261a37df4"
+          },
+          {
+            "stage": "R1 开发",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-4/WP10-43/RECEIPT-R1.md",
+              "sha256": "3001e625f3f5d1ceb21d41e4cbb5923c2317c18fb95ecbcb93c55850cd6581e8"
+            },
+            "observed_at": "2026-12-21T04:00:00.251106Z",
+            "result": "PASS",
+            "scope": "R1 回执第 8–19 行及 DELIVERY.md 第 94–102 行。十项目 314 警告、0 错误。修复提交前实跑，按构建输入对象核对摄取和测试文件。仅新增 AC08 启用换版首次迟到，SIMULATION 1/1，零失败、零跳过。按采集时有效的绑定和策略归档，重送复用原读数。其余用例及前端沿用首轮。",
+            "candidate_commit": "dd84c98eb11d619c7115b83524297b3063e757ba",
+            "candidate_tree": "0226cd57e84dc03f5b1ee83861c088e498ce53a1",
+            "tested_base_sha": "705990dd4e1cc7293bb3ee924bad729c8a5c0630"
+          },
+          {
+            "stage": "R1 独立业务复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-43/WP10-43-VERIFY-R1/RECEIPT.md",
+              "sha256": "4afd380cf551653d18c86c9bcf971b24b53c06ae0c15b2e80e831a423e4832be"
+            },
+            "observed_at": "2026-12-21T04:20:40.979365Z",
+            "result": "PASS",
+            "scope": "独立复核第 15–43 行。候选离线构建 315 警告、0 错误。仅复验 AC08 新增模拟用例 1/1，零失败、零跳过。旧点 A 按绑定及策略 1 只入历史一次，当前 B、策略 2 活动告警和旧分页不变。三个时间或版本不符的事件均拒绝。首轮同版迟到、未来点、旧回归及前端按原件复用，不重复计数。",
+            "tested_commit": "dd84c98eb11d619c7115b83524297b3063e757ba",
+            "tested_tree": "0226cd57e84dc03f5b1ee83861c088e498ce53a1"
+          }
+        ],
+        "rework_rounds": 1,
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP10-43/DELIVERY.md",
+          "inventory_count": 20,
+          "original_ac_count": 18,
+          "supplemental_count": 2,
+          "revision_count": 0,
+          "scope": "operations.json 的 /targets/48 对应 DELIVERY.md 第 33–60、74–102 行和首轮业务回执第 24–51 行。18 项原 AC 和 2 个补充场景均保留 NOT_RUN，无新增强制修订。仅登记实测及静态核对的遥测部分。",
+          "applicable": [
+            "AC08 同版迟到、固定分页界和未来点复用首轮。启用换版后旧点首到由 R1 修复并独立复验，迟到不改当前读数和告警。缺策略、旧版停用与断连的拒绝条件仅静态核对。",
+            "AC09 原批与源事件去重、异义、会话和并发。AC10 区分 0 和缺测，核异单位、校准及非法数值。INVALID 和 UNTRUSTED 的准确标签仅静态核对。",
+            "AC11 示例 8 不报警、8.1 报警，确认不解除，连续合格后解除并关闭。AC12 失联、告警和策略追溯。双时间分别过期和非零滞回仅静态核对。",
+            "AC13 复用首轮组件与交互，覆盖切换历史、轮询迟返、失联和卸载。",
+            "AC15 两种模式使用隔离模拟来源，读数和告警分开。AC16 旧流不升格，前滚保留原件。AC17 复用服务和人员权限分离、撤权及披露。AC18 批次逐项处理，提交失联按原键恢复。"
+          ],
+          "deferred": [
+            "WP10-42 承接未执行的 AC01 创建零效果、AC02 MOVE 与源回执、AC03 COUNT 和 PICK、AC04 取消派发竞争、AC05 失联恢复、AC06 完工去重乱序、AC07 部分执行与取消确认、AC14 任务分页和未知页。",
+            "AC15 任务根、来源腿及应用回执，AC16 旧任务完工语义，AC17 撤派发权及任务创建，AC18 未决设备指令仍归 WP10-42。",
+            "补充 104 来源腿、事件命名域与执行身份，补充 147 正常链及失联后部分执行均未运行，归 WP10-42 与源作业 Owner。",
+            "未测现场签发、真实网络正向链、真实硬件、整站交互、耗时侧信道、全量回归、真实库迁移、发布或部署。本轮未重跑业务，接合树专项验证待独立复核。"
+          ]
+        },
+        "direct_successors": [
+          "WP13-14",
+          "WP14-04",
+          "WP14-05",
+          "WP14-06",
+          "WP14-07",
+          "WP14-08",
+          "WP14-09"
+        ],
+        "remaining_scope": "DELIVERY.md 第 39–60 行。WP10-42 与源作业 Owner 接设备任务、执行身份、来源腿、原指令恢复及唯一应用。WP13-14 接运营事实、量纲与完整 cut。WP14-04、WP14-05、WP14-06、WP14-07 分别接采购、制造、财务、工程闭环。WP14-08 接撤权、迟到与未知结果恢复，WP14-09 接存量迁移和旧写者演练。旧流仍为 LEGACY_ORIGIN_UNPROVEN。专业登记、真实设备和现场服务正向接入、质量转交、通知及实际采用未证。遥测和告警不产生库存效果，不能作为 QA 放行或设备安全证明。WMS-AUTO-01 保持开放。"
+      }
     },
     {
       "id": "WP10-44",
@@ -326683,7 +326900,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1573754.532,
+      "effective_seconds": 1577478.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -326848,7 +327065,8 @@
         "WP11-36",
         "WP10-08",
         "WP08-07",
-        "WP13-02"
+        "WP13-02",
+        "WP10-43"
       ],
       "closed_targets": [
         "OA-DEF-01",

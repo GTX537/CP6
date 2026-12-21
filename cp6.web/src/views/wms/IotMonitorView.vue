@@ -5,6 +5,17 @@
 -->
 <template>
   <div class="wms-iot">
+    <nav aria-label="遥测来源" class="source-tabs">
+      <el-radio-group v-model="mode">
+        <el-radio-button value="REAL">登记设备</el-radio-button>
+        <el-radio-button value="SIMULATION">隔离模拟</el-radio-button>
+        <el-radio-button value="LEGACY">旧观察</el-radio-button>
+      </el-radio-group>
+    </nav>
+    <TelemetryPanel v-if="mode !== 'LEGACY'" :mode="mode" />
+    <template v-else>
+    <el-alert type="warning" :closable="false" title="旧观察 · LEGACY_ORIGIN_UNPROVEN。含人工与随机模拟，来源未证，不计入登记设备指标。" />
+    <p v-if="legacyStale" role="alert">STALE · 旧观察刷新失败，当前状态未知。</p>
     <!-- ヘッダ：アラート + 全体ボタン -->
     <el-card shadow="never" class="alert-card">
       <div class="alert-hd">
@@ -24,7 +35,7 @@
         ·  value: <b>{{ a.lastValue }}</b>
         · {{ a.alertMessage || '' }}
       </el-alert>
-      <CpEmpty v-if="alerts.length === 0" :text="t('wms.iot.msg.noAlerts')" />
+      <CpEmpty v-if="alerts.length === 0" text="没有旧告警记录，不能据此判断设备状态。" />
     </el-card>
 
     <el-card shadow="never">
@@ -66,7 +77,7 @@
       <el-table :data="readings" border stripe size="small" max-height="450">
         <el-table-column prop="readAt" label="ReadAt" width="180" :formatter="formatDateTimeCell" />
         <el-table-column prop="value" :label="t('wms.iot.fld.value')" width="120" align="right">
-          <template #default="{ row }">{{ row.value }} {{ historyTarget?.unit || '' }}</template>
+          <template #default="{ row }">{{ row.value }} · 原单位未证</template>
         </el-table-column>
         <el-table-column :label="t('wms.iot.fld.alert')" width="80" align="center">
           <template #default="{ row }">
@@ -122,11 +133,14 @@
         <span>{{ postTarget.minThreshold ?? '—' }} 〜 {{ postTarget.maxThreshold ?? '—' }} {{ postTarget.unit || '' }}</span>
       </el-form-item>
     </CpFormDialog>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onUnmounted } from 'vue'
+import TelemetryPanel from './TelemetryPanel.vue'
+import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { ElMessage, type FormRules } from 'element-plus'
 import { Refresh, MagicStick } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
@@ -138,6 +152,9 @@ import type { IotSensor, IotSensorReading, IotAlert } from '@/types/wms/wms'
 import { formatDateTimeCell } from '@/utils/format'
 
 const { t } = useI18n()
+const mode = ref<'REAL' | 'SIMULATION' | 'LEGACY'>('REAL')
+const legacyStale = ref(false)
+let listRequest = 0, historyRequest = 0
 const loading = ref(false)
 const simBusy = ref(false)
 
@@ -163,12 +180,20 @@ function isAlert(row: IotSensor): boolean {
 }
 
 async function reload() {
+  if (mode.value !== 'LEGACY') return
+  const request = ++listRequest, stamp = identityStamp()
   loading.value = true
   try {
     const [s, a] = await Promise.all([iotApi.searchSensors(), iotApi.alerts()])
+    if (request !== listRequest || stamp !== identityStamp()) return
     sensors.value = s.data || []
     alerts.value = a.data || []
-  } finally { loading.value = false }
+    legacyStale.value = false
+  } catch (e: any) {
+    if (request !== listRequest || stamp !== identityStamp()) return
+    if ([401, 403, 404].includes(e?.response?.status)) resetLegacy()
+    legacyStale.value = true
+  } finally { if (request === listRequest) loading.value = false }
 }
 
 async function simulate() {
@@ -231,23 +256,53 @@ async function onPost() {
 
 // —— 履歴 ——
 async function onRowClick(row: IotSensor) {
+  const request = ++historyRequest, stamp = identityStamp()
+  historyDialog.value = false
+  readings.value = []
   historyTarget.value = row
   const r = await iotApi.getReadings(row.sensorId, undefined, undefined, 200)
+  if (request !== historyRequest || stamp !== identityStamp() || historyTarget.value?.sensorId !== row.sensorId) return
   readings.value = r.data || []
   historyDialog.value = true
 }
 
 // 自动 30 秒刷新一次
 let timer: number | undefined
-onMounted(() => {
-  reload()
-  timer = window.setInterval(reload, 30000)
+let legacyStamp = identityStamp()
+function resetLegacy() {
+  listRequest++; historyRequest++
+  loading.value = legacyStale.value = false
+  historyDialog.value = createDialog.value = postDialog.value = false
+  historyTarget.value = postTarget.value = null
+  sensors.value = []; alerts.value = []; readings.value = []
+}
+function changeIdentity() {
+  if (legacyStamp === identityStamp()) return
+  legacyStamp = identityStamp()
+  resetLegacy()
+  void reload()
+}
+window.addEventListener(AUTH_EVENT, changeIdentity)
+window.addEventListener('storage', changeIdentity)
+watch(mode, value => {
+  window.clearInterval(timer)
+  resetLegacy()
+  if (value === 'LEGACY') {
+    void reload()
+    timer = window.setInterval(reload, 30000)
+  }
+}, { flush: 'sync' })
+onUnmounted(() => {
+  listRequest++; historyRequest++
+  window.clearInterval(timer)
+  window.removeEventListener(AUTH_EVENT, changeIdentity)
+  window.removeEventListener('storage', changeIdentity)
 })
-onUnmounted(() => { if (timer) window.clearInterval(timer) })
 </script>
 
 <style scoped>
 .wms-iot { padding: 16px; }
+.source-tabs { margin-bottom: 16px; }
 .alert-card { margin-bottom: 12px; }
 .alert-hd { display: flex; align-items: center; justify-content: space-between; }
 .alert-hd .sub { color: var(--cp-muted); font-size: 12px; }

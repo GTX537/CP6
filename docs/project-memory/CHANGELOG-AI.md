@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-43 遥测真实来源、迟到读数与版本化告警](../development/evidence/WP10-43/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:20:40.979365Z`。
 - [WP13-02 设计永久冻结门与全部写者参加](../development/evidence/WP13-02/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:08:52.462319Z`。
 - [WP08-07 工序执行Basis、报工与计量预算](../development/evidence/WP08-07/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:56:16.540771Z`。
 - [WP10-08 预留Use登记、关闭与不丢保护的释放](../development/evidence/WP10-08/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:37:45.950636Z`。
