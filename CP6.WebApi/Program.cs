@@ -1264,6 +1264,9 @@ builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IMesSequenceService, CP6.Core.Services.Mes.MesSequenceService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Services.Mes.WorkOrderService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderReleaseOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionBasisProviderV1>(services =>
+    services.GetRequiredService<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.MaterialObligationOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IMaterialResidualReaderV1>(
     sp => sp.GetRequiredService<CP6.Core.Services.Mes.MaterialObligationOwnerV1>());
@@ -1463,6 +1466,11 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ICarrierService>(sp =>
         http == null ? null : CP6.WebApi.Services.TenantAdministrationHttpV1.Session(http, sp),
         http?.RequestAborted ?? CancellationToken.None);
 });
+builder.Services.AddSingleton(new CP6.WebApi.Services.TelemetryAuthorityV1(
+    new CP6.WebApi.Services.ApprovalIntakeRegistryV2(
+        builder.Configuration.GetSection("TelemetryAdapters").Get<CP6.WebApi.Services.ApprovalIntakeOptionsV2>() ?? new(),
+        crmOidc, builder.Environment.IsDevelopment()), crmOidc));
+builder.Services.AddScoped(sp => sp.GetRequiredService<CP6.WebApi.Services.TelemetryAuthorityV1>().Owner(sp));
 builder.Services.AddScoped<CP6.Core.Services.Wms.IIotService>(sp =>
 {
     var http = sp.GetRequiredService<IHttpContextAccessor>().HttpContext;

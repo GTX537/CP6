@@ -43,6 +43,15 @@ public class BizExceptionMiddleware
             context.Response.StatusCode = ex.Status;
             await context.Response.WriteAsJsonAsync(new { code = ex.Status, message = ex.Message });
         }
+        catch (Exception error) when (context.Request.Path.StartsWithSegments("/api/space") &&
+            error.GetBaseException() is Npgsql.PostgresException { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
+        {
+            context.Response.StatusCode = 409;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                code = 409, errorCode = "SOURCE_VERSION_FROZEN", message = "该设计版本已永久冻结。", data = (object?)null
+            });
+        }
         catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (
             ex.InnerException is Npgsql.PostgresException { SqlState: "23514", MessageText: "AUTHORITY_FENCE_UNAVAILABLE" })
         {

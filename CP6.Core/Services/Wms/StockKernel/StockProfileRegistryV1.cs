@@ -60,13 +60,17 @@ internal static partial class StockProfileRegistryV1
             $"cp6_location_draft_v1.unscoped_use('{column}')", "e9b24fe9b39dcd39871dbc10bf41f0b3505b0f0ceda11b6b2f8789ea267fe371");
         string StockAuthority(string timing) => Trigger("stock_ordinary_authority_v1", timing, statement,
             "cp6_stock_ordinary_authority_v1.before_write()", "cd3064b1454b57456fd0242ea439bb55a14314b3370ce950baaf100d5fbab8d8");
+        string CreditEpoch(string name) => Trigger(name, "BEFORE INSERT OR DELETE OR UPDATE", row,
+            "cp6_fin_credit_v1.fence_legacy()", "e8558a5ae2e2033c4b458fffe24b7d45e1ec4e037271364a9da512595fe976fe");
+        string SchedulingWriter() => Trigger("sched_writer", "BEFORE INSERT OR DELETE OR UPDATE", row,
+            "cp6_scheduling_v1.reject_legacy_writer()", "843c254ed3fd88c9d20c28d18e303007969bb642c6e7406c2f704320812ffc2f");
         string Set(params string[] entries) => string.Join(",", entries);
 
         return relation switch
         {
             StockProfileExecutorV1.Auth or "public.\"T_MesSequence\"" => "",
             "public.\"T_DefectRecord\"" or "public.\"T_MachineDowntime\"" or "public.\"T_MaterialShortage\"" or
-            "public.\"T_OeeDaily\"" or "public.\"T_Order\"" or "public.\"T_OrderDetail\"" or
+            "public.\"T_OeeDaily\"" or
             "public.\"T_OrderMaterial\"" or "public.\"T_OrderProcess\"" or "public.\"T_OrderProcessNote\"" or
             "public.\"T_ProductionResult\"" or "public.\"T_QcInspection\"" or "public.\"T_QcInspectionItem\"" or
             "public.\"T_QualityInspection\"" or "public.\"T_QualityInspectionItem\"" or "public.\"T_ShippingPackage\"" or
@@ -79,9 +83,16 @@ internal static partial class StockProfileRegistryV1
             "public.\"T_InboundReceiptDetail\"" => Set(rowVersion, Location("LocationCd")),
             "public.\"T_StockTransaction\"" => Set(rowVersion, StockAuthority("BEFORE INSERT"), Warehouse("WarehouseCd")),
             "public.\"T_WmsSequence\"" => Set(rowVersion, StockAuthority("BEFORE INSERT OR UPDATE")),
-            "public.\"T_WorkOrder\"" or "public.\"T_WorkOrderProcess\"" => Set(rowVersion,
-                Trigger("sched_writer", "BEFORE INSERT OR DELETE OR UPDATE", row, "cp6_scheduling_v1.reject_legacy_writer()",
-                    "843c254ed3fd88c9d20c28d18e303007969bb642c6e7406c2f704320812ffc2f")),
+            // 补货只对这些关系加表锁，不执行订单或工单行写入。按目录的 C 排序登记各表完整的行触发器集合。
+            "public.\"T_Order\"" => Set(rowVersion, CreditEpoch("credit_order_epoch")),
+            "public.\"T_OrderDetail\"" => Set(rowVersion, CreditEpoch("credit_line_epoch")),
+            "public.\"T_WorkOrder\"" => Set(rowVersion,
+                Trigger("mes_work_order_current_admission", "BEFORE UPDATE OF \"Status\"", row,
+                    "cp6_mes_work_order_release_v1.guard_legacy_status()", "7243671ee0975d39cfbdc9e27df7cf02270e02266677c171334c99739c3ea264"),
+                Trigger("mes_work_order_intake_legacy_write", "BEFORE DELETE OR UPDATE", row,
+                    "cp6_mes_work_order_intake_v1.guard_legacy_write()", "9b7ba01e217be9a9cb46807b24f77f4045047a2e6b320ee905f26e15fcfe8100"),
+                SchedulingWriter()),
+            "public.\"T_WorkOrderProcess\"" => Set(rowVersion, SchedulingWriter()),
             "public.\"M_Machine\"" => Set(rowVersion,
                 Trigger("resource_source_capture", "AFTER INSERT OR DELETE OR UPDATE", row, "cp6_resource_source_v1.record_change('MACHINE')",
                     "eb10ab71ecf52b8b3f2c821697429489651a99570470f4f7bb102f96989abf5b"),

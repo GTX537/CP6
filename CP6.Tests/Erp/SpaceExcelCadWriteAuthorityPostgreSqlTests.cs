@@ -160,7 +160,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var match = await ReadExcelCadResponse<StartSpaceExcelCadMatchResponse>(started, HttpStatusCode.Accepted);
         using var files = new ServiceCollection().AddSingleton<ISpaceFileStore>(store)
             .AddSingleton<ISpaceQuarantineStore>(store).BuildServiceProvider();
-        var matcher = new SpaceExcelCadMatchJobStepExecutor(space, files, workbookReader, mappings);
+        using var mainAuthority = new ServiceCollection()
+            .AddScoped<ITenantContext, TenantContext>()
+            .AddScoped(provider => new CP6Context(
+                new DbContextOptionsBuilder<CP6Context>().UseNpgsql(space.Database.GetConnectionString()).Options,
+                provider.GetRequiredService<ITenantContext>()))
+            .BuildServiceProvider();
+        var authority = new SpaceArtifactWriteAuthority(mainAuthority.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+        var matcher = new SpaceExcelCadMatchJobStepExecutor(space, files, workbookReader, mappings, authority);
         await RunExcelCadFixtureStep(space, match.JobId, SpaceExcelCadMatchJobProcessor.Version,
             SpaceExcelCadMatchJobProcessor.PersistMatchArtifact, matcher.ExecuteAsync);
         var artifact = await space.Artifacts.AsNoTracking().SingleAsync(item => item.JobId == match.JobId);
@@ -180,13 +187,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         using var confirmed = await SendExcelCadWrite(host, actor, confirm);
         var apply = await ReadExcelCadResponse<ConfirmSpaceExcelCadMatchResponse>(confirmed, HttpStatusCode.Accepted);
-        using var mainAuthority = new ServiceCollection()
-            .AddScoped<ITenantContext, TenantContext>()
-            .AddScoped(provider => new CP6Context(
-                new DbContextOptionsBuilder<CP6Context>().UseNpgsql(space.Database.GetConnectionString()).Options,
-                provider.GetRequiredService<ITenantContext>()))
-            .BuildServiceProvider();
-        var authority = new SpaceArtifactWriteAuthority(mainAuthority.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
         var executor = new SpaceExcelCadApplyJobStepExecutor(space, files, workbookReader, mappings, clock, authority);
         await RunExcelCadFixtureStep(space, apply.ApplyJobId, SpaceExcelCadApplyJobProcessor.Version,
             SpaceExcelCadApplyJobProcessor.ApplyConfirmedArtifact, executor.ExecuteAsync);
@@ -325,7 +325,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         space.JobAttempts.Add(attempt);
         await space.SaveChangesAsync();
         var lease = new SpaceJobLease(job.TenantId, job.Id, attempt.Id, attempt.AttemptNo, attempt.WorkerId, job.JobType,
-            job.SubjectType, job.SubjectId, job.InputHash, job.LockExpiresAtUtc!.Value, job.RowVersion);
+            job.SubjectType, job.SubjectId, job.InputHash, job.LockExpiresAtUtc!.Value, job.RowVersion)
+            { LeaseRevision = job.LeaseRevision };
         space.ChangeTracker.Clear();
 
         var result = await execute(new SpaceJobStepExecution(lease, 1, step), CancellationToken.None);

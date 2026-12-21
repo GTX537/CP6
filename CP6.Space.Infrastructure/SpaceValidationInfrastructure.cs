@@ -170,6 +170,7 @@ public sealed class SpaceValidationService : ISpaceValidationService
         await SpaceValidationWriteScope.AcquireAsync(_context, _execution.TenantId, versionId, cancellationToken);
         _context.ChangeTracker.Clear();
         var scope = await RequireScopeAsync(versionId, cancellationToken);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
         EnsureEligibleVersion(scope.Version);
         if (!await SpaceValidationWriteScope.MatchesAsync(_context, scope.Model, scope.Version,
                 observed.Model.CurrentPublishedVersionId, snapshot, cancellationToken))
