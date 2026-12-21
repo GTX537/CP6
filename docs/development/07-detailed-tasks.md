@@ -2,13 +2,13 @@
 
 台账日期：2026-12-21。由 roadmap.json 生成；S01 已交付：12/12。S02-00 多租户设计前置保留。
 
-全部已登记任务 405 项，已交付 204 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
+全部已登记任务 405 项，已交付 205 项。任务大小和类型不同，这不是总工时百分比。设计任务完成不代表业务代码或运行验收通过。
 
 任务卡和目标主体责任见[工作包任务索引](10-work-package-tasks.md)。Main／CRM 双线并行，每线一次一卡。仅在 CRM 线无可开工卡时，总控才可经 `bind` 将 DEV-2 借给 Main 并记日志。借位后 Main 最多 4 卡并行（等于开发席位数）。一卡只占一个开发席位，并行各卡的互斥资源（`exclusive_resources`）不得重叠。核对完整前置后选择下一卡。[两机席位决定](decisions/DECISION-20261216-two-host.md)
 
 原 375 卡及其全部出口保留；已登记 15 次拆卡。拆后原卡 DONE 仅表示已验证部分，完整前置和目标仍等待全部余卡 DONE。
 
-原号 DONE 179/375；完整 DONE 176/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 13/15，沿用原卡池内划拨。
+原号 DONE 180/375；完整 DONE 177/375。完整 DONE 要求原号及其全部余卡 DONE；余卡不重复计作原号。获批补正完整 DONE 13/15，沿用原卡池内划拨。
 
 ## WP01 现有实现与设计对照
 
@@ -333,7 +333,7 @@
 | [WP10-40 VMI计费确认、独立批准与Finance接收](../../docs/development/task-plans/WP10.md#wp10-40) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-39, WP11-26, WP11-27, WP12-07 | CODE / L | 未领取 |
 | [WP10-41 样品真实保管移动、借还轮次与未归还义务](../../docs/development/task-plans/WP10.md#wp10-41) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-05, WP10-10 | CODE / L | 未领取 |
 | [WP10-42 仓储设备真实任务、OEM回执与源Owner应用](../../docs/development/task-plans/WP10.md#wp10-42) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-19, WP10-09, WP10-12 | CODE / L | 未领取 |
-| [WP10-43 遥测真实来源、迟到读数与版本化告警](../../docs/development/task-plans/WP10.md#wp10-43) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-12, WP02-13, WP02-19 | CODE / M | 未领取 |
+| [WP10-43 遥测真实来源、迟到读数与版本化告警](../../docs/development/task-plans/WP10.md#wp10-43) | Main | 已交付 | S01-02, S01-05, S02-00, WP02-10, WP02-12, WP02-13, WP02-19 | CODE / M | CP6-EXEC |
 | [WP10-44 仓储报表固定cut、双时间与权威维度](../../docs/development/task-plans/WP10.md#wp10-44) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP02-23, WP10-05 | CODE / L | 未领取 |
 | [WP10-45 仓储ABC、库龄呆滞与分析发布](../../docs/development/task-plans/WP10.md#wp10-45) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP10-44 | CODE / M | 未领取 |
 | [WP10-46 采购质量结果在库存正式应用与可用性回流](../../docs/development/task-plans/WP10.md#wp10-46) | Main | 待安排 | S01-02, S01-05, S02-00, WP02-10, WP02-13, WP09-04, WP10-14 | CODE / L | 未领取 |
