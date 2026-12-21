@@ -65,6 +65,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var alias=first with {RootRef=root with {Id=root.Id.ToUpperInvariant()}};
         Assert.Equal(Number("2"),Union([first,alias]));
         var slot=Slot(root,root,root,root,root);
+        Assert.Equal(slot,Slot(root with {Id=Guid.Parse(root.Id).ToString("B").ToUpperInvariant(),Version="2",Digest=Hash("新版")},root,root,root,root));
+        Assert.NotEqual(Slot(root with {Id="Pick"},root,root,root,root),Slot(root with {Id="PICK"},root,root,root,root));
         Assert.NotEqual(slot,Slot(root,root,root,RepReference("MASTER","other"),root));
         Assert.NotEqual(slot,Slot(root,root,root,root,RepReference("MASTER","KG")));
     }
@@ -76,7 +78,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var f=await RepSetup(h,"3");
         var o=f.Observation;
         var source=o.Roots[0] with { Span=o.Roots[0].Span with { To="20" } };
-        var incoming=new RepIncomingObservationV1("task",Slot(o.Rules[0],o.Locations[2].Ref),
+        var incoming=new RepIncomingObservationV1("task",LegacySlot(o.Locations[2].Ref,o.Rules[0].ProductRef,
+            o.Rules[0].TechnicalRef,o.Rules[0].OwnerRef,o.Rules[0].BaseUomRef),
             [new(RepReference("STOCK","in-transit"),"0","2")],"COMPLETE");
         o=NewCut(o) with { Roots=[source],Incoming=[incoming,incoming with {IntentKey="transfer"}] };
         await f.Owner.PublishSimulationAsync(new(o));
@@ -102,10 +105,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Null(Assert.Single((await f.Owner.SuggestAsync(SuggestInput(stale))).Rows).Proposed);
     }
 
-    [CurrentPermissionPostgresFact]
-    public async Task RepBasis_native_root_current_restrictions_disclosure_and_frozen_demand()
+    private async Task<(ReplenishPlanningOwnerV1 Owner, StockCutRestrictionFixture Restrictions,
+        RepRuleBasisV1 Basis, ReturnStockDimensionsV1 Dimensions)> NativeRepSetup(Harness h)
     {
-        await using var h = await Seed();
         var scenario = await PhysicalReturnSetup(h, originalRoot: false, quantity: 20m);
         var work = await PreparePhysical(scenario, "0", "20");
         await scenario.Owner.CommitPhysicalReturnAsync(scenario.Approval.Application.ApplicationId, work.Work.WorkId,
@@ -123,20 +125,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await h.Db.SaveChangesAsync();
         h.Db.ChangeTracker.Clear();
         await RegisterScope(h);
-        var catalog = new AuthorizationCatalogStoreV1();
-        catalog.RegisterScope("wms-stock", "库存", [1,2,3,4,5], 1);
-        catalog.RegisterFields("wms-stock", [new("UnitPrice","单价")]);
-        catalog.RegisterScope("wms-replenish", "补货", [1,2,3,4,5], 1);
-        catalog.RegisterFields("wms-replenish", [new("OperatorCd","操作人"),new("Remarks","备注")]);
-        catalog.Seal();
-        var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
         var root = await h.Db.Database.SqlQuery<Guid>($"""
             SELECT root_id AS "Value" FROM cp6_stock_posting_v1.root_identities WHERE tenant_id={h.Tenant}
             """).SingleAsync();
         var restrictions = new StockCutRestrictionFixture(root) { QualitySpans = [new(root,"0","3")] };
-        var stock = new StockOperationsService(h.Db, authority, null, restrictions);
-        var owner = new ReplenishPlanningOwnerV1(h.Db, authority, ScopeFence(h),
-            Options.Create(new ReplenishSimulationOptionsV1()), stock);
+        var owner = NativeRepOwner(h,restrictions);
         var warehouse = await h.Db.Warehouses.AsNoTracking().SingleAsync(w => w.WarehouseCd == "W01");
         RepRefV1 Master(string id) => RepReference("MASTER", id);
         var map = new[] { source, target }.Select(l => new RepLocationMapV1(Master(l.Id.ToString()), l.Id)).ToArray();
@@ -147,13 +140,49 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             dimension.Owner, unit, new("10",unit), new("10",unit), null, Master("reserve"),
             DateTimeOffset.UtcNow.AddHours(-1), null, "COMPLETE");
         var slot = Slot(rule,map[1].Ref);
-        var incoming = new RepIncomingObservationV1("task",slot,[new(RepReference("WMS-STOCK-01","external"),"0","2")],"COMPLETE");
+        var proof = new RepTargetBasisV1(slot,RepReference("WMS-STOCK-01","initialized"),
+            [new(Master("capacity"),Master("pieces"),unit,"UNLIMITED",null)],dims);
+        var incoming = new RepIncomingObservationV1("task",proof.DemandSlot(),[new(RepReference("WMS-STOCK-01","external"),"0","2")],"COMPLETE");
         // 仅模拟已批准的专业原件和限制服务，库存来自上面真实过账的原生切点。
         var basis = new RepRuleBasisV1(h.Tenant, ScopeEnvironment, Master("approved-basis"), null, DateTimeOffset.UtcNow.AddHours(1),
-            scope, null, map, [rule], [new(slot,RepReference("WMS-STOCK-01","initialized"),[new(Master("capacity"),Master("pieces"),unit,"UNLIMITED",null)])],
+            scope, null, map, [rule], [proof],
             [new(root,map[0].Ref,rule.SourceRuleRef,Master("condition"),null,DateTimeOffset.UtcNow.AddDays(-1),
                 [new(Master("capacity"),Master("pieces"),unit,"1","1")])],
             RepReference("WMS-TRANSFER-01","incoming"),[incoming,incoming with { IntentKey="transfer" }]);
+        return (owner,restrictions,basis,dims);
+    }
+
+    private static ReplenishPlanningOwnerV1 NativeRepOwner(Harness h, StockCutRestrictionFixture restrictions)
+    {
+        var catalog = new AuthorizationCatalogStoreV1();
+        catalog.RegisterScope("wms-stock", "库存", [1,2,3,4,5], 1);
+        catalog.RegisterFields("wms-stock", [new("UnitPrice","单价")]);
+        catalog.RegisterScope("wms-replenish", "补货", [1,2,3,4,5], 1);
+        catalog.RegisterFields("wms-replenish", [new("OperatorCd","操作人"),new("Remarks","备注")]);
+        catalog.Seal();
+        var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
+        var stock = new StockOperationsService(h.Db, authority, null, restrictions);
+        return new ReplenishPlanningOwnerV1(h.Db, authority, ScopeFence(h),Options.Create(new ReplenishSimulationOptionsV1()),stock);
+    }
+
+    private static RepRuleBasisV1 NextRepBasis(RepRuleBasisV1 original)
+    {
+        var location = original.Locations[1];
+        var alias = location.Ref with { Id=location.NativeLocationId.ToString("N").ToUpperInvariant(), Version="2", Digest=Hash("地点新版") };
+        var rule = original.Rules[0] with { Ref=original.Rules[0].Ref with {Version="2"}, TargetLocationRefs=[alias] };
+        var proof = original.Targets[0] with {Slot=Slot(rule,alias)};
+        return original with { Approval=original.Approval with {Version="2"}, Previous=original.Approval,
+            Locations=[original.Locations[0], location with {Ref=alias}], Rules=[rule], Targets=[proof],
+            Incoming=original.Incoming.Select(i=>i with {DemandSlotKey=proof.DemandSlot()}).ToArray() };
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task RepBasis_native_root_current_restrictions_disclosure_and_frozen_demand()
+    {
+        await using var h = await Seed();
+        var (owner,restrictions,basis,_) = await NativeRepSetup(h);
+        var rule = basis.Rules[0];
+        var unit = rule.BaseUomRef;
         var observation = await owner.AdoptBasisAsync(basis);
         Assert.Equal("OBSERVED",observation.DataKind);
         Assert.Equal(observation.CutRef,(await owner.AdoptBasisAsync(basis)).CutRef);
@@ -179,7 +208,19 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         restrictions.Complete = false;
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.SuggestAsync(SuggestInput(observation)));
         restrictions.Complete = true;
-        var saved = await owner.GenerateAsync(selected);
+        var alias = row.TargetLocationRef with { Id=row.TargetLocationRef.Id.ToUpperInvariant() };
+        var competing = await owner.SuggestAsync(SuggestInput(observation) with {TargetLocationRefs=[alias]});
+        await using var peerDb = server.Context(new CP6.Core.Services.Common.TenantContext { CurrentTenantId=h.Tenant });
+        var peer = NativeRepOwner(h with {Db=peerDb},restrictions);
+        async Task<RepBatchV1?> Register(ReplenishPlanningOwnerV1 participant, RepBatchInputV1 request)
+        {
+            try { return await participant.GenerateAsync(request); }
+            catch (OrderPriceCorrectionException ex) when (ex.Message=="REP_DEMAND_CHANGED") { return null; }
+        }
+        var other = BatchInput(competing);
+        var attempts = await Task.WhenAll(Register(owner,selected),Register(peer,other));
+        var saved = Assert.Single(attempts.OfType<RepBatchV1>());
+        if (attempts[0] == null) { selected=other; row=Assert.Single(competing.Rows); }
         var order = Assert.Single(Assert.Single(saved.Items).Splits).OrderRef;
         var demand = await owner.SourceDemandAsync(Guid.Parse(order.Id.ToUpperInvariant()));
         Assert.Equal(order,demand.OrderRef);
@@ -208,9 +249,139 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(hidden,await Denied(() => owner.GenerateAsync(selected with { Command=selected.Command with { Reason="变更" } })));
         restrictions.Disclose = true;
         Assert.Equal(saved.Ref,(await owner.GenerateAsync(selected)).Ref);
-        await h.Db.Locations.Where(l => l.Id == target.Id).ExecuteUpdateAsync(s => s.SetProperty(l => l.IsPickable,false));
+        var next = await owner.AdoptBasisAsync(NextRepBasis(basis));
+        var rechecked = await owner.SuggestAsync(SuggestInput(next));
+        var full = Assert.Single(rechecked.Rows);
+        Assert.Equal("10.00000000",full.OpenIncoming!.Value);
+        Assert.Equal("10.00000000",full.EffectivePosition!.Value);
+        Assert.Equal("0.00000000",full.Proposed!.Value);
+        Assert.Null(full.AllocationPlanRef);
+        Assert.Equal(demand.IntentRef,Assert.Single((await owner.CutAsync(Guid.Parse(rechecked.CutRef.Id))).ActiveIntentRefs));
+        Assert.Equal(row.TargetLocationRef,(await owner.PlanAsync(Guid.Parse(demand.PlanRef.Id))).TargetLocationRef);
+        Assert.Equal(1,await IntentCount(h));
+        await h.Db.Locations.Where(l => l.Id == basis.Locations[1].NativeLocationId).ExecuteUpdateAsync(s => s.SetProperty(l => l.IsPickable,false));
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => owner.SuggestAsync(SuggestInput(observation)));
         Assert.Equal(saved.Ref,(await owner.BatchAsync(Guid.Parse(saved.Ref.Id))).Ref);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task RepBasis_historical_slot_recounts_original_stock_without_rewriting_the_intent()
+    {
+        await using var h = await Seed();
+        var (owner,_,basis,_) = await NativeRepSetup(h);
+        var first = await owner.AdoptBasisAsync(basis);
+        var suggestion = await owner.SuggestAsync(SuggestInput(first));
+        var row = Assert.Single(suggestion.Rows);
+        var plan = await owner.PlanAsync(Guid.Parse(row.AllocationPlanRef!.Id));
+        var split = Assert.Single(plan.Splits);
+        var store = new ReplenishPlanningStoreV1(h.Db,ScopeEnvironment);
+        var doc = await store.Read(Guid.Parse(plan.Ref.Id),"plan",default);
+        // 仅在隔离库装入旧格式的已登记原件，保持旧槽算法独立于新实现。
+        var legacy = Hash(new {target=row.TargetLocationRef,product=row.ProductRef,technical=row.TechnicalRef,
+            owner=row.OwnerRef,unit=row.BaseUomRef});
+        Assert.NotEqual(plan.DemandSlotKey,legacy);
+        var input = new RepOrderInputV1(first.Scope,row.ProductRef,row.TechnicalRef,row.OwnerRef,row.BaseUomRef,
+            row.TargetLocationRef,split.Source,split.Quantity,2,"BATCH",suggestion.Ref,"模拟历史登记",null);
+        var orderId = Guid.NewGuid();
+        var orderRef = ReplenishPlanningValuesV1.Ref("order",orderId,input);
+        var zero = Q(0,row.BaseUomRef);
+        var order = new RepOrderV1(orderRef,input,plan.Ref,"REGISTERED","KNOWN",split.Quantity,zero,split.Quantity,
+            null,[],["READ"],suggestion.CutRef,"1");
+        var id = Guid.NewGuid();
+        var intent = new RepIntentV1(ReplenishPlanningValuesV1.Ref("active-intent",id,new {plan.Ref,demandSlotKey=legacy,plan.TotalQuantity}),
+            legacy,plan.Ref,"REGISTERED_COUNTED",split.Quantity,split.Quantity,zero,zero,
+            [new(split.SplitKey,orderRef,split.Quantity,"REGISTERED")],suggestion.CutRef,"COMPLETE");
+        await using (var tx = await h.Db.Database.BeginTransactionAsync())
+        {
+            await store.SaveOrderVersion(orderId,orderId,order,doc.CreatorId,null,default);
+            await store.Save(id,"intent",doc.CreatorId,null,doc.ScopeKey,intent,default);
+            await tx.CommitAsync();
+        }
+        var blocked = await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.GenerateAsync(BatchInput(suggestion)));
+        Assert.Equal("REP_DEMAND_CHANGED",blocked.Message);
+        var next = await owner.AdoptBasisAsync(NextRepBasis(basis));
+        var after = Assert.Single((await owner.SuggestAsync(SuggestInput(next))).Rows);
+        Assert.Equal("10.00000000",after.OpenIncoming!.Value);
+        Assert.Null(after.AllocationPlanRef);
+        Assert.Equal(legacy,(await owner.IntentAsync(id)).DemandSlotKey);
+        Assert.Equal(Bytes(intent),(await store.Read(id,"intent",default)).Body);
+        Assert.Equal(1,await IntentCount(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task RepBasis_stock_dimensions_separate_lots_precision_and_incoming_before_summing()
+    {
+        await using var h = await Seed();
+        var (owner,_,basis,dims) = await NativeRepSetup(h);
+        var proof = basis.Targets[0];
+        var rule = basis.Rules[0];
+        var target = rule.TargetLocationRefs[0];
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.AdoptBasisAsync(basis with
+            { Targets=[proof with { Dimensions=null }] }));
+        foreach (var incomplete in new[] { dims with {Lot=new("TRACKED",null,"A",null)},
+                     dims with {PrecisionPolicyRef=new("DECIMAL_8","")} })
+            Assert.Equal("REP_DIMENSION_MISMATCH",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                ()=>owner.AdoptBasisAsync(basis with {Targets=[proof with {Dimensions=incomplete}]}))).Message);
+        var observed = await owner.AdoptBasisAsync(basis);
+        var doc = await new ReplenishPlanningStoreV1(h.Db,ScopeEnvironment).Read(Guid.Parse(observed.CutRef.Id),"rule-basis",default);
+        var evidence = ReplenishPlanningStoreV1.Decode<RepBasisEvidenceV1>(doc.Body);
+        var capture = (await new StockSourceCutStoreV1(h.Db,doc.CreatorId).Read(evidence.StockCut,default))!;
+        var original = capture.Facts.Single(f=>f.Root?.RootId==basis.Sources[0].Root).Root!;
+        var book = capture.Facts.Single(f=>f.Pool!=null).Pool!;
+        var other = Guid.NewGuid();
+        var next = NextRepBasis(basis);
+        // 真实 PG 库位和首个库存切点。用同合同的两池短例隔离数量维度，不写第二份库存流水。
+        StockSourceFactV1[] Pool(Guid root, string count, string location, ReturnStockDimensionsV1 d)
+        {
+            var id = Guid.NewGuid();
+            return [new(id,"POOL",Pool:book with { Location=location, Lot=d.Lot.LotCode??"", BookPhysical=count,
+                        Availability=new(id,"COMPLETE",count,"0",count,"0","0",count,null) }),
+                new(id,"ROOT",Root:original with {RootId=root,Dimensions=d}),
+                new(id,"SLICE",Slice:new(new(root,"0",count),[]))];
+        }
+        var two = basis with { Sources=[basis.Sources[0],basis.Sources[0] with { Root=other }], Incoming=[] };
+        async Task<RepRowV1> Project(bool atTarget, ReturnStockDimensionsV1 second)
+        {
+            var location = atTarget ? "PICK-APPROVED" : "RMA-Q";
+            StockSourceFactV1[] facts = [..Pool(original.RootId,"3",location,dims),..Pool(other,"4",location,second)];
+            var sample = two;
+            if (atTarget)
+            {
+                var reserve = Guid.NewGuid();
+                facts = [..facts,..Pool(reserve,"20","RMA-Q",dims)];
+                sample = two with {Sources=[basis.Sources[0] with {Root=reserve}]};
+            }
+            var projection = await owner.ProjectBasis(sample,capture with {Facts=facts},observed.CutRef,default);
+            return ReplenishPlanningCalculatorV1.Calculate(projection,rule,target,[],[],DateTimeOffset.UtcNow,sample).Row;
+        }
+        var sameTarget = await Project(true,dims);
+        Assert.Equal("7.00000000",sameTarget.OnHand!.Value);
+        Assert.Equal("3.00000000",sameTarget.Proposed!.Value);
+        var sameSource = await Project(false,dims);
+        Assert.Equal("7.00000000",sameSource.Proposed!.Value);
+        Assert.Equal(2,Assert.Single(sameSource.Sources).Spans.Length);
+        var firstIncoming = next.Incoming[0] with {OpenSpans=[new(RepReference("WMS-STOCK-01","external-A"),"0","3")]};
+        var secondIncoming = next.Incoming[1] with {OpenSpans=[new(RepReference("WMS-STOCK-01","external-B"),"0","4")]};
+        foreach (var different in new[] { dims with { Lot=new("TRACKED","other","other",null) },
+                     dims with { PrecisionPolicyRef=dims.PrecisionPolicyRef with {Version="2"} } })
+        {
+            foreach (var atTarget in new[] { true,false })
+                Assert.Equal("REP_DIMENSION_MISMATCH",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                    ()=>Project(atTarget,different))).Message);
+            var wrong = proof with {Dimensions=different};
+            Assert.NotEqual(proof.DemandSlot(),wrong.DemandSlot());
+            var mismatched = secondIncoming with { DemandSlotKey=wrong.DemandSlot() };
+            Assert.Equal("REP_BASIS_INCOMPLETE",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                ()=>owner.AdoptBasisAsync(next with {Incoming=[firstIncoming,mismatched]}))).Message);
+            Assert.Equal("REP_DIMENSION_MISMATCH",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(
+                ()=>owner.AdoptBasisAsync(next with {Targets=[wrong],Incoming=[]}))).Message);
+        }
+        Assert.Equal(0,await IntentCount(h));
+        Assert.Equal(observed.CutRef,(await owner.AdoptBasisAsync(basis)).CutRef);
+        var valid = await owner.AdoptBasisAsync(next with {Incoming=[firstIncoming,secondIncoming]});
+        var result = Assert.Single((await owner.SuggestAsync(SuggestInput(valid))).Rows);
+        Assert.Equal("7.00000000",result.OpenIncoming!.Value);
+        Assert.Equal("3.00000000",result.Proposed!.Value);
     }
 
     [CurrentPermissionPostgresFact]

@@ -148,20 +148,47 @@ it('换身份不沿用原请求，撤写权后禁止重试', async () => {
   expect(localStorage.getItem(storageKey)).toBeNull(); expect(mock.suggest).toHaveBeenCalledTimes(1)
 })
 
-it('正式订单只显示原拆分的当前来源需求，拒绝错版本或错状态', async () => {
+it('正式订单只显示原拆分的当前来源需求，拒绝错归属、错版本或错状态', async () => {
   const approved = structuredClone(context)
   approved.scopes[0]!.dataKind = 'OBSERVED'
+  const master = (name: string) => ({ ...reference(name), owner:'MASTER', digestDomain:'MASTER/' + name })
+  const rootRef = { ...reference('root'), owner:'WMS-STOCK-01', digestDomain:'STOCK/ROOT' }
+  const ruleRef = master('rule'), from = master('reserve'), to = master('target')
+  const baseUomRef = { ...master('EA'), digestDomain:'STOCK/UNIT' }
+  const qty = (value: string) => ({ value, uomRef:baseUomRef })
+  Object.assign(approved.scopes[0]!.rules[0]!, { ref:ruleRef, targetLocationRefs:[to], baseUomRef,
+    minQuantity:qty('10'), maxQuantity:qty('10') })
+  const spans = [{ rootRef, from:'0', to:'5' }]
+  const source = { sourceLocationRef:from, quantity:qty('5'), spans }
+  const row = { ...suggestion.rows[0]!, ruleRef, targetLocationRef:to, sources:[source], baseUomRef,
+    onHand:qty('3'), openIncoming:qty('2'), effectivePosition:qty('5'), needed:qty('5'), proposed:qty('5') }
+  const formal = structuredClone(batch)
+  const split = formal.items[0]!.splits[0]!
+  formal.items[0]!.totalQuantity = qty('5')
+  split.quantity = qty('5.00000000')
+  mock.suggest.mockImplementation(async input => decided('suggest', input, { ...suggestion, rows:[row] }))
+  mock.generate.mockImplementation(async input => decided('batch', input, formal))
   mock.context.mockResolvedValue(approved)
   await render(); await suggest(); await field('建议 line').setValue(true); await click('登记所选补货')
-  const split = batch.items[0]!.splits[0]!
   const current = { ref:reference('source-demand'), intentRef:reference('active-intent'), cutRef:reference('cut'),
     orderRef:split.orderRef, planRef:reference('plan'), splitKey:split.splitKey, demandSlotKey:'slot',
     productRef:reference('product'), ownerRef:reference('owner'), technicalRef:reference('technical'),
-    ruleRef:reference('rule'), from:reference('reserve'), to:reference('target'), state:'REGISTERED_COUNTED',
-    canDispatch:false, quantity:split.quantity, spans:[{ rootRef:reference('root'), from:'0', to:'5' }] }
-  mock.demand.mockResolvedValueOnce({ ...current, orderRef:{ ...split.orderRef, version:'2' } })
-    .mockResolvedValueOnce({ ...current, state:'MOVED' }).mockResolvedValueOnce(current)
-  await click('查看订单 order 的来源'); expect(view!.text()).not.toContain('reserve 至 target')
-  await click('查看订单 order 的来源'); expect(view!.text()).not.toContain('reserve 至 target')
+    ruleRef, from, to, state:'REGISTERED_COUNTED', canDispatch:false, quantity:split.quantity, spans }
+  const invalid = [
+    { orderRef:{ ...split.orderRef, version:'2' } }, { state:'MOVED' },
+    { planRef:reference('other') }, { splitKey:'other' }, { quantity:qty('4') }, { quantity:quantity('5') },
+    ...[undefined, null, '', 'Main.Wms.Replenish.v1'].flatMap(owner => [
+      { from:{ ...from, owner } }, { to:{ ...to, owner } }, { ruleRef:{ ...ruleRef, owner } },
+      { spans:[{ ...spans[0], rootRef:{ ...rootRef, owner } }] }
+    ]),
+    { spans:[{ ...spans[0], rootRef:{ ...rootRef, digestDomain:'REP/root' } }] },
+    { spans:[{ ...spans[0], rootRef:{ ...rootRef, version:'2' } }] }
+  ]
+  for (const change of invalid) {
+    mock.demand.mockResolvedValueOnce(JSON.parse(JSON.stringify({ ...current, ...change })))
+    await click('查看订单 order 的来源')
+    expect(view!.text()).not.toContain('reserve 至 target')
+  }
+  mock.demand.mockResolvedValueOnce(current)
   await click('查看订单 order 的来源'); expect(view!.text()).toContain('reserve 至 target')
 })

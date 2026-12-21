@@ -88,7 +88,7 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
     public Task<RepBatchV1> BatchAsync(Guid id,CancellationToken ct=default)=>Read<RepBatchV1>(id,"batch",ct);
     public Task<RepIntentV1> IntentAsync(Guid id,CancellationToken ct=default)=>PlanningRead(()=>Authority.ExecuteAsync(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
     {await Lease(a,t);var s=Persistence;await s.Fence(false,t);if(!await a.ReplenishPlanningLocations().AnyAsync(t))throw Hidden();
-     var d=await s.Read(id,"intent",t);await Visible(a,s,d,t);return await CurrentIntent(s,Store.Decode<RepIntentV1>(d.Body),t);},ct),ct);
+     var d=await s.Read(id,"intent",t);await Visible(a,s,d,t);return (await CurrentIntent(s,Store.Decode<RepIntentV1>(d.Body),t)).Intent;},ct),ct);
     public Task<object> ContextAsync(CancellationToken ct=default)=>Authority.ExecuteAsync<object>(OperationsOwnerV1.Replenish,"query",false,async(a,t)=>
     {
         await Lease(a,t);var s=Persistence;await s.Fence(false,t);
@@ -143,28 +143,44 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
          original=await s.Command(actor,meta.CommandKey,t);return original==null?action:"query";});
         return action=="generate" ? PlanningRead(()=>StockProfileExecutorV1.RetryPosting(Execute,ct),ct) : Execute();
     }
-    private static async Task<(RepIntentV1[],RepSpanV1[])> Active(Store s,CancellationToken ct)
+    private async Task<(RepIntentV1[],RepSpanV1[])> Active(OperationsAccessV1 access,Store s,CancellationToken ct,
+        RepRuleBasisV1? basis=null)
     {
         var docs=await s.Documents().Where(x=>x.Kind=="intent").ToArrayAsync(ct);var intents=new List<RepIntentV1>();var spans=new List<RepSpanV1>();
         foreach(var doc in docs)
         {
-            var intent=await CurrentIntent(s,Store.Decode<RepIntentV1>(doc.Body),ct);if(intent.State=="SETTLED")continue;intents.Add(intent);
+            var (intent,input)=await CurrentIntent(s,Store.Decode<RepIntentV1>(doc.Body),ct);
+            if(intent.State=="SETTLED")continue;
+            var slot=Slot(input);
+            var target=basis?.Targets.SingleOrDefault(t=>t.Slot==slot);
+            var legacy=LegacySlot(input.ToLocationRef,input.ProductRef,input.TechnicalRef,input.OwnerRef,input.BaseUomRef);
+            if(target!=null && intent.DemandSlotKey!=target.DemandSlot())
+            {
+                var proven=intent.DemandSlotKey==legacy && await LegacyCompatible(access,s,doc,input,intent,target,ct);
+                intent=intent with {DemandSlotKey=target.DemandSlot(),Coverage=proven?intent.Coverage:"UNKNOWN"};
+            }
+            else if(basis==null && intent.DemandSlotKey==legacy)
+                intent=intent with {DemandSlotKey=slot};
+            intents.Add(intent);
             spans.AddRange(intent.Outstanding);
         }
         return(intents.ToArray(),spans.ToArray());
     }
-    private static async Task<RepIntentV1> CurrentIntent(Store s,RepIntentV1 original,CancellationToken ct)
+    private static async Task<(RepIntentV1 Intent,RepOrderInputV1 Input)> CurrentIntent(Store s,RepIntentV1 original,CancellationToken ct)
     {
         var orders=new List<RepOrderV1>();foreach(var split in original.Splits)orders.Add(Store.Decode<RepOrderV1>((await s.CurrentOrder(Id(split.OrderRef),ct)).Body));
         var unknown=orders.Any(x=>x.Knowledge=="UNKNOWN");var settled=orders.All(x=>x.Lifecycle is "MOVED" or "CANCELLED_NO_EFFECT");
         var moved=orders.Where(x=>x.Lifecycle=="MOVED").Aggregate(BigInteger.Zero,(n,x)=>n+Number(x.Planned.Value));
         var closed=orders.Where(x=>x.Lifecycle=="CANCELLED_NO_EFFECT").Aggregate(BigInteger.Zero,(n,x)=>n+Number(x.Planned.Value));
-        var currentCut=(await s.Observation(Hash(orders[0].Input.Scope),ct)).CutRef;
-        return original with{State=settled?"SETTLED":unknown?"STOP_PENDING":orders.Any(x=>x.Lifecycle=="TASK_ISSUED")?"IN_PROGRESS":"REGISTERED_COUNTED",
+        var input=orders[0].Input;
+        if(orders.Any(x=>Slot(x.Input)!=Slot(input)||x.Input.Source.StockObservationRef!=input.Source.StockObservationRef))
+            throw Error("REP_BASIS_INCOMPLETE",409);
+        var currentCut=(await s.Observation(Hash(input.Scope),ct)).CutRef;
+        return (original with{State=settled?"SETTLED":unknown?"STOP_PENDING":orders.Any(x=>x.Lifecycle=="TASK_ISSUED")?"IN_PROGRESS":"REGISTERED_COUNTED",
             Outstanding=orders.Where(x=>x.Lifecycle is not ("MOVED" or "CANCELLED_NO_EFFECT")).SelectMany(x=>x.Input.Source.Spans).ToArray(),
             OpenIncoming=unknown?null:Q(Number(original.OriginalQuantity.Value,total:true)-moved-closed,original.OriginalQuantity.UomRef),
             ConfirmedMoved=unknown?null:Q(moved,original.OriginalQuantity.UomRef),ClosedUnexecuted=unknown?null:Q(closed,original.OriginalQuantity.UomRef),Coverage=unknown?"UNKNOWN":"COMPLETE",
-            CutRef=currentCut,Splits=original.Splits.Select((x,i)=>x with{State=orders[i].Lifecycle,OrderRef=orders[i].Ref}).ToArray()};
+            CutRef=currentCut,Splits=original.Splits.Select((x,i)=>x with{State=orders[i].Lifecycle,OrderRef=orders[i].Ref}).ToArray()},input);
     }
     public Task<RepSuggestionV1> SuggestAsync(RepSuggestInputV1 input,CancellationToken ct=default)
     {
@@ -172,20 +188,21 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
         Reference(input.Scope.SiteRef);Reference(input.Scope.WarehouseRef);
         if(input.RuleRefs.Length is <1 or >200||input.TargetLocationRefs.Length is <1 or >200)throw Error("REP_SELECTION_INVALID");
         foreach(var r in input.RuleRefs.Concat(input.TargetLocationRefs))Reference(r);
-        if(input.RuleRefs.Distinct().Count()!=input.RuleRefs.Length||input.TargetLocationRefs.Distinct().Count()!=input.TargetLocationRefs.Length)throw Error("REP_SELECTION_DUPLICATED");
+        if(input.RuleRefs.Distinct().Count()!=input.RuleRefs.Length||
+            input.TargetLocationRefs.DistinctBy(x=>(x.Owner,Identity(x.Id))).Count()!=input.TargetLocationRefs.Length)throw Error("REP_SELECTION_DUPLICATED");
         var c=Store.Decode<RepSuggestInputV1>(Bytes(input));
         return Command(c.Command,"generate",new{kind="suggest",input=c},async(a,s,t)=>
         {
             var observation=await s.Observation(Hash(c.Scope),t);await Visible(a,observation,a.ActorId,observation.DepartmentId,t,current:true);
-            await DiscloseBasis(a,s,observation,t,current:true);
-            var (intents,active)=await Active(s,t);var allocations=new List<ReplenishPlanningCalculatorV1.Allocation>();
+            var basis=(await DiscloseBasis(a,s,observation,t,current:true))?.Basis;
+            var (intents,active)=await Active(a,s,t,basis);var allocations=new List<ReplenishPlanningCalculatorV1.Allocation>();
             foreach(var r in c.RuleRefs.OrderBy(x=>x.Id,StringComparer.Ordinal))
             {
                 var rule=observation.Rules.SingleOrDefault(x=>x.Ref==r)??throw Error("REP_RULE_STALE",412);
-                foreach(var target in c.TargetLocationRefs.Where(rule.TargetLocationRefs.Contains).OrderBy(x=>x.Id,StringComparer.Ordinal))
-                    allocations.Add(ReplenishPlanningCalculatorV1.Calculate(observation,rule,target,intents,active,DateTimeOffset.UtcNow));
+                foreach(var target in rule.TargetLocationRefs.Where(x=>c.TargetLocationRefs.Any(y=>SameReference(x,y))).OrderBy(x=>x.Id,StringComparer.Ordinal))
+                    allocations.Add(ReplenishPlanningCalculatorV1.Calculate(observation,rule,target,intents,active,DateTimeOffset.UtcNow,basis));
             }
-            if(allocations.Count==0||allocations.Count>200||c.TargetLocationRefs.Any(x=>!allocations.Any(v=>v.Row.TargetLocationRef==x)))throw Error("REP_RULE_TARGET_MISMATCH",422);
+            if(allocations.Count==0||allocations.Count>200||c.TargetLocationRefs.Any(x=>!allocations.Any(v=>SameReference(v.Row.TargetLocationRef,x))))throw Error("REP_RULE_TARGET_MISMATCH",422);
             if(allocations.Select(x=>x.Slot).Distinct().Count()!=allocations.Count)throw Error("REP_RULE_AMBIGUOUS",422);
             var id=Guid.NewGuid();var cutId=Guid.NewGuid();var intentRefs=intents.Where(i=>allocations.Any(x=>x.Slot==i.DemandSlotKey))
                 .Select(x=>x.Ref).OrderBy(x=>x.Id,StringComparer.Ordinal).ToArray();
@@ -220,7 +237,9 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
                 """).SingleOrDefaultAsync(t);
             if(existing is {} prior){Replayed=true;var d=await s.Read(prior,"batch",t);await Visible(a,s,d,t);var saved=Store.Decode<RepBatchV1>(d.Body);
                 return(prior,saved with{Items=saved.Items.Select(x=>x with{Outcome="EXISTING",Splits=x.Splits.Select(y=>y with{Outcome="EXISTING"}).ToArray()}).ToArray()});}
-            var observation=await s.Observation(doc.ScopeKey,t);var (intents,active)=await Active(s,t);
+            var observation=await s.Observation(doc.ScopeKey,t);
+            var basis=observation.DataKind=="OBSERVED"?(await Evidence(s,observation,t)).Basis:null;
+            var (intents,active)=await Active(a,s,t,basis);
             var selected=new List<(RepPlanV1 Plan,RepRowV1 Row)>();
             var existingItems=new List<RepBatchItemV1>();
             foreach(var choice in c.SelectedPlans.OrderBy(x=>x.LineKey,StringComparer.Ordinal))
@@ -244,7 +263,8 @@ public sealed partial class ReplenishPlanningOwnerV1(CP6Context db,OperationsOwn
                 var before=await s.ObservationAt(doc.ScopeKey,cut.UpstreamCutRef,t);
                 if(before.DataKind!=observation.DataKind || before.DataKind=="OBSERVED" && before.CutRef!=observation.CutRef)
                     throw Error("REP_SOURCE_CHANGED",412);
-                var current=ReplenishPlanningCalculatorV1.Calculate(observation,rule,row.TargetLocationRef,intents,active,DateTimeOffset.UtcNow);
+                var current=ReplenishPlanningCalculatorV1.Calculate(observation,rule,row.TargetLocationRef,intents,active,DateTimeOffset.UtcNow,basis);
+                if(basis!=null && current.Slot!=plan.DemandSlotKey)throw Error("REP_DEMAND_CHANGED",409);
                 if(current.Row.Coverage!="COMPLETE"||current.Row.Proposed==null||Number(current.Row.Proposed.Value)<Number(plan.TotalQuantity.Value))throw Error("REP_DEMAND_CHANGED",409);
                 var currentSpans=current.Splits.SelectMany(x=>x.Source.Spans).ToArray();
                 foreach(var split in plan.Splits)foreach(var span in split.Source.Spans)

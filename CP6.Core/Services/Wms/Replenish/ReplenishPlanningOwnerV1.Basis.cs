@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Serialization;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
@@ -11,15 +12,29 @@ namespace CP6.Core.Services.Wms.Replenish;
 internal sealed record RepRuleBasisV1(Guid TenantId, Guid EnvironmentId, RepRefV1 Approval, RepRefV1? Previous,
     DateTimeOffset ValidTo, RepScopeV1 Scope, Guid? DepartmentId, RepLocationMapV1[] Locations, RepRuleV1[] Rules,
     RepTargetBasisV1[] Targets, RepRootBasisV1[] Sources, RepRefV1 IncomingHead, RepIncomingObservationV1[] Incoming);
-internal sealed record RepTargetBasisV1(string Slot, RepRefV1 Initialization, RepCapacityDomainV1[] Capacity);
+internal sealed record RepTargetBasisV1(string Slot, RepRefV1 Initialization, RepCapacityDomainV1[] Capacity,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ReturnStockDimensionsV1? Dimensions = null)
+{
+    // 旧读本仍按原字节核摘要。新读本必须给出与库存原池相同的计量依据。
+    internal string DemandSlot() => Dimensions is null ? throw Error("REP_BASIS_INCOMPLETE",409)
+        : Hash(new { Slot, stockDimension = StockPostingPoolWriterV1.DimensionKey(Dimensions) });
+}
 internal sealed record RepRootBasisV1(Guid Root, RepRefV1 Location, RepRefV1 SourceRule, RepRefV1 Condition,
     DateTimeOffset? Expiry, DateTimeOffset Received, RepCapacityDeltaV1[] Rates);
 internal sealed record RepBasisEvidenceV1(RepRuleBasisV1 Basis, Guid StockCut, string StockDigest);
 
-internal sealed record RepNativeDimensionV1(RepRefV1 Product, RepRefV1 Technical, RepRefV1 Owner, RepRefV1 Unit)
+internal sealed record RepNativeDimensionV1(RepRefV1 Product, RepRefV1 Technical, RepRefV1 Owner, RepRefV1 Unit,
+    string StockDimension)
 {
     internal static RepNativeDimensionV1 From(ReturnStockDimensionsV1 d)
     {
+        if (d.PrecisionPolicyRef is not { } precision || string.IsNullOrWhiteSpace(precision.Id) ||
+            string.IsNullOrWhiteSpace(precision.Version) || d.Lot is not { } lot || !(lot.Kind switch
+            {
+                "TRACKED" => !string.IsNullOrWhiteSpace(lot.LotId) && !string.IsNullOrWhiteSpace(lot.LotCode) && lot.PolicyRef == null,
+                "NOT_TRACKED" => lot.LotId == null && lot.LotCode == null && lot.PolicyRef != null,
+                _ => false
+            })) throw Error("REP_DIMENSION_MISMATCH",409);
         var p = d.ProductRef;
         var t = d.TechnicalIdentity.RevisionRef ?? d.TechnicalIdentity.ApplicabilityRef ?? throw Error("REP_TECHNICAL_REQUIRED",409);
         var o = d.Owner.Reference;
@@ -27,8 +42,11 @@ internal sealed record RepNativeDimensionV1(RepRefV1 Product, RepRefV1 Technical
         return new(new(p.Owner,p.Id,p.Version,"STOCK/PRODUCT","1",p.Digest),
             new(t.Owner,t.Id,t.Version,"STOCK/TECHNICAL","1",Hash(d.TechnicalIdentity)),
             new(o.Owner,o.Id,o.Version,"STOCK/OWNER","1",Hash(d.Owner)),
-            new("MASTER",u.Id,u.Version,"STOCK/UNIT","1",Hash(u)));
+            new("MASTER",u.Id,u.Version,"STOCK/UNIT","1",Hash(u)),StockPostingPoolWriterV1.DimensionKey(d));
     }
+
+    internal bool Matches(RepRuleV1 rule) => rule.ProductRef == Product && rule.TechnicalRef == Technical &&
+        rule.OwnerRef == Owner && rule.BaseUomRef == Unit;
 }
 
 public sealed partial class ReplenishPlanningOwnerV1
@@ -72,23 +90,31 @@ public sealed partial class ReplenishPlanningOwnerV1
                 throw Error("REP_RULE_NOT_CURRENT",412);
             foreach (var target in rule.TargetLocationRefs)
             {
-                if (!basis.Locations.Any(m => m.Ref == target && rows.Any(l => l.Id == m.NativeLocationId && l.IsPickable)) ||
-                    basis.Sources.Any(s => s.Location == target) || !slots.Add(Slot(rule,target))) throw Error("REP_RULE_INVALID",422);
+                RequireOwner(target,"MASTER");
+                if (!basis.Locations.Any(m => SameReference(m.Ref,target) && rows.Any(l => l.Id == m.NativeLocationId && l.IsPickable)) ||
+                    basis.Sources.Any(s => SameRoot(s.Location,target)) || !slots.Add(Slot(rule,target))) throw Error("REP_RULE_INVALID",422);
             }
         }
         if (slots.Count != basis.Targets.Length || !slots.SetEquals(basis.Targets.Select(t => t.Slot)) ||
-            basis.Incoming.Any(i => !slots.Contains(i.DemandSlotKey)) ||
-            basis.Sources.Select(s => (s.Root,s.Location)).Distinct().Count() != basis.Sources.Length)
+            basis.Sources.Select(s => (s.Root,s.Location.Owner,Identity(s.Location.Id))).Distinct().Count() != basis.Sources.Length)
             throw Error("REP_BASIS_INCOMPLETE",409);
-        foreach (var target in basis.Targets)
+        var demands = new HashSet<string>();
+        var proofs = basis.Targets.ToDictionary(x => x.Slot);
+        foreach (var rule in basis.Rules)
+        foreach (var location in rule.TargetLocationRefs)
         {
+            var target = proofs[Slot(rule,location)];
             RequireOwner(target.Initialization,"WMS-STOCK-01");
-            if (target.Capacity.Length == 0) throw Error("REP_BASIS_INCOMPLETE",409);
+            if (target.Capacity.Length == 0 || target.Dimensions is not { } dimensions || dimensions.SiteId != site ||
+                !RepNativeDimensionV1.From(dimensions).Matches(rule)) throw Error("REP_BASIS_INCOMPLETE",409);
+            demands.Add(target.DemandSlot());
         }
+        if (basis.Incoming.Any(i => !demands.Contains(i.DemandSlotKey))) throw Error("REP_BASIS_INCOMPLETE",409);
         foreach (var source in basis.Sources)
         {
             RequireOwner(source.Condition,"MASTER");
-            if (source.Root == Guid.Empty || !basis.Locations.Any(m => m.Ref == source.Location) ||
+            RequireOwner(source.Location,"MASTER");
+            if (source.Root == Guid.Empty || !basis.Locations.Any(m => SameReference(m.Ref,source.Location)) ||
                 !basis.Rules.Any(r => r.SourceRuleRef == source.SourceRule) || source.Received > DateTimeOffset.UtcNow ||
                 source.Expiry <= DateTimeOffset.UtcNow) throw Error("REP_BASIS_STALE",412);
         }
@@ -150,12 +176,14 @@ public sealed partial class ReplenishPlanningOwnerV1
         },ct);
     }
 
-    private async Task<RepObservationV1> ProjectBasis(RepRuleBasisV1 basis, StockSourceCutStoreV1.Capture capture,
+    internal async Task<RepObservationV1> ProjectBasis(RepRuleBasisV1 basis, StockSourceCutStoreV1.Capture capture,
         RepRefV1 cut, CancellationToken ct)
     {
         var ids = basis.Locations.Select(x => x.NativeLocationId).ToArray();
         var codes = await db.Locations.AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.LocationCd,x => x.Id,ct);
         var sums = new Dictionary<string,BigInteger>();
+        var dimensions = basis.Targets.ToDictionary(x => x.Slot, x => StockPostingPoolWriterV1.DimensionKey(
+            x.Dimensions ?? throw Error("REP_BASIS_INCOMPLETE",409)));
         var roots = new List<RepRootObservationV1>();
         var matched = new HashSet<RepRootBasisV1>();
         foreach (var pool in capture.Facts.GroupBy(x => x.PoolId))
@@ -171,14 +199,18 @@ public sealed partial class ReplenishPlanningOwnerV1
                 if (!originals.TryGetValue(slice.Span.RootId,out var original) ||
                     original.Dimensions.SiteId != Guid.Parse(basis.Scope.SiteRef.Id)) throw Error("REP_DIMENSION_MISMATCH",409);
                 var d = RepNativeDimensionV1.From(original.Dimensions);
-                var root = new RepRefV1("WMS-STOCK-01",original.RootId.ToString("D"),"1","STOCK/ROOT","1",Hash(original));
+                var root = StockRoot(original);
                 var span = new RepSpanV1(root,slice.Span.From,slice.Span.To);
                 var slot = Slot(location,d.Product,d.Technical,d.Owner,d.Unit);
-                sums[slot] = sums.GetValueOrDefault(slot) + SpanAmount(span);
-                var source = basis.Sources.SingleOrDefault(s => s.Root == original.RootId && s.Location == location);
+                if (dimensions.TryGetValue(slot,out var expected))
+                {
+                    if (expected != d.StockDimension) throw Error("REP_DIMENSION_MISMATCH",409);
+                    sums[slot] = sums.GetValueOrDefault(slot) + SpanAmount(span);
+                }
+                var source = basis.Sources.SingleOrDefault(s => s.Root == original.RootId && SameReference(s.Location,location));
                 if (source == null) continue;
-                if (!basis.Rules.Any(r => r.SourceRuleRef == source.SourceRule && r.ProductRef == d.Product &&
-                    r.TechnicalRef == d.Technical && r.OwnerRef == d.Owner && r.BaseUomRef == d.Unit))
+                var eligible = basis.Rules.Where(r => r.SourceRuleRef == source.SourceRule && d.Matches(r)).ToArray();
+                if (eligible.Length == 0 || eligible.Any(r => r.TargetLocationRefs.Any(t => dimensions[Slot(r,t)] != d.StockDimension)))
                     throw Error("REP_DIMENSION_MISMATCH",409);
                 matched.Add(source);
                 if (slice.Controls.Any(c => c.State == "HOLD")) continue;
@@ -217,20 +249,47 @@ public sealed partial class ReplenishPlanningOwnerV1
         await NativeStock.RequireReplenishCurrent(reader,manifest,ct);
     }
 
-    private async Task DiscloseBasis(OperationsAccessV1 access, Store store, RepObservationV1 o, CancellationToken ct,
+    private async Task<(RepRuleBasisV1 Basis, StockSourceCutStoreV1.Capture Stock)?> DiscloseBasis(
+        OperationsAccessV1 access, Store store, RepObservationV1 o, CancellationToken ct,
         bool current = false)
     {
         if (o.DataKind == "SIMULATED")
         {
             if (current && !simulation.Value.Enabled) throw Error("REP_SIMULATION_DISABLED",404);
-            return;
+            return null;
         }
         var evidence = await Evidence(store,o,ct);
         var doc = await store.Read(Id(o.CutRef),"rule-basis",ct);
         var reader = await access.SourceAsync(OperationsOwnerV1.Stock,ct);
         var capture = await NativeStock.ReplenishOriginal(reader,doc.CreatorId,evidence.StockCut,evidence.StockDigest,ct);
-        if (!current) return;
-        await CheckCurrent(access,reader,evidence.Basis,capture.Manifest,ct);
-        access.AtCommit(t => CheckCurrent(access,reader,evidence.Basis,capture.Manifest,t));
+        if (current)
+        {
+            await CheckCurrent(access,reader,evidence.Basis,capture.Manifest,ct);
+            access.AtCommit(t => CheckCurrent(access,reader,evidence.Basis,capture.Manifest,t));
+        }
+        return (evidence.Basis,capture);
     }
+
+    // 旧槽未绑定批号和精度。只用原订单切点中能逐根复核的库存事实补证，不回写旧槽或旧摘要。
+    private async Task<bool> LegacyCompatible(OperationsAccessV1 access, Store store, Store.Document doc,
+        RepOrderInputV1 input, RepIntentV1 intent, RepTargetBasisV1 target, CancellationToken ct)
+    {
+        var prior = await store.ObservationAt(doc.ScopeKey,input.Source.StockObservationRef,ct);
+        if (prior.DataKind != "OBSERVED" || target.Dimensions == null) return false;
+        await Visible(access,prior,doc.CreatorId,doc.DepartmentId,ct);
+        var original = await DiscloseBasis(access,store,prior,ct);
+        if (original == null) return false;
+        var roots = original.Value.Stock.Facts.Where(f => f.Root != null).Select(f => f.Root!).ToLookup(r => r.RootId);
+        var expected = StockPostingPoolWriterV1.DimensionKey(target.Dimensions);
+        foreach (var span in intent.Outstanding)
+        {
+            if (!Guid.TryParse(span.RootRef.Id,out var id) || !roots[id].Any() || roots[id].Any(root =>
+                !SameReference(span.RootRef,StockRoot(root)) || StockPostingPoolWriterV1.DimensionKey(root.Dimensions) != expected))
+                return false;
+        }
+        return intent.Outstanding.Length > 0;
+    }
+
+    private static RepRefV1 StockRoot(StockSourceRootV1 root) =>
+        new("WMS-STOCK-01",root.RootId.ToString("D"),"1","STOCK/ROOT","1",Hash(root));
 }

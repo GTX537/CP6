@@ -98,8 +98,11 @@ export function matchesDemand(batch: RepBatch, order: RepRef, value: RepSourceDe
   if (!original(value?.ref,'source-demand') || !original(value.intentRef,'active-intent') ||
     !original(value.cutRef,'cut') || !same(value.orderRef,order) || !text(value,'splitKey') ||
     !text(value,'demandSlotKey') || value.state !== 'REGISTERED_COUNTED' || value.canDispatch !== false ||
-    ![value.from,value.to,value.ruleRef,value.productRef,value.technicalRef,value.ownerRef].every(reference) ||
-    !array(value.spans) || !value.spans.every(s => reference(s?.rootRef) && text(s,'from') && text(s,'to'))) return false
+    ![value.from,value.to,value.ruleRef,value.quantity?.uomRef].every(r => reference(r) && r.owner === 'MASTER') ||
+    ![value.productRef,value.technicalRef,value.ownerRef].every(reference) ||
+    !array(value.spans) || !value.spans.every(s => reference(s?.rootRef) && s.rootRef.owner === 'WMS-STOCK-01' &&
+      s.rootRef.digestDomain === 'STOCK/ROOT' && s.rootRef.codecVersion === '1' && s.rootRef.version === '1' &&
+      text(s,'from') && text(s,'to'))) return false
   return batch.items.some(item => same(item.allocationPlanRef,value.planRef) && item.splits.some(split =>
     same(split.orderRef,order) && split.splitKey === value.splitKey && same(split.quantity.uomRef,value.quantity?.uomRef) &&
     amount(split.quantity,split.quantity.uomRef) > 0n && amount(split.quantity,split.quantity.uomRef) === amount(value.quantity,split.quantity.uomRef)))

@@ -125,12 +125,12 @@ public sealed partial class ReplenishPlanningOwnerV1
             var i=order.Input;var o=await s.Observation(doc.ScopeKey,t);await Visible(a,o,doc.CreatorId,doc.DepartmentId,t,current:true,selectedLocations:OrderLocations(i));await Priority(a,i,t);
             if(o.DataKind=="OBSERVED")throw Error("REP_TRANSFER_ADOPTION_REQUIRED",409);
             var rule=Rule(o,i);if(rule.ValidFrom>DateTimeOffset.UtcNow||rule.ValidTo<=DateTimeOffset.UtcNow||rule.Coverage!="COMPLETE"||o.Coverage!="COMPLETE")throw Error("REP_COMPLETE_CUT_REQUIRED",409);
-            var (intents,reserved)=await Active(s,t);var slot=Slot(rule,i.ToLocationRef);
+            var (intents,reserved)=await Active(a,s,t);var slot=Slot(rule,i.ToLocationRef);
             var target=o.Targets.SingleOrDefault(x=>Slot(x)==slot)??throw Error("REP_TARGET_UNAVAILABLE",409);
             if(target.Coverage!="COMPLETE"||!target.Initialized||target.OnHand==null||!target.CapacityKnown||target.CapacityDomains.Any(x=>x.Mode=="UNKNOWN"))throw Error("REP_COMPLETE_CUT_REQUIRED",409);
             if(order.Lifecycle=="DRAFT")
             {
-                var own=intents.Where(x=>x.DemandSlotKey==slot).ToArray();var external=o.Incoming.Where(x=>x.DemandSlotKey==slot&&!intents.Any(y=>y.Ref.Id==x.IntentKey)).ToArray();
+                var own=intents.Where(x=>x.DemandSlotKey==slot).ToArray();var external=IncomingFor(o,rule,i.ToLocationRef,slot).Where(x=>!intents.Any(y=>y.Ref.Id==x.IntentKey)).ToArray();
                 if(own.Any(x=>x.Coverage!="COMPLETE"||x.OpenIncoming==null)||external.Any(x=>x.Coverage!="COMPLETE"))throw Error("REP_COMPLETE_CUT_REQUIRED",409);
                 var open=Union(external.SelectMany(x=>x.OpenSpans))+own.Aggregate(BigInteger.Zero,(n,x)=>n+Number(x.OpenIncoming!.Value,total:true));
                 if(Number(target.OnHand.Value,total:true)+open+Number(i.Quantity.Value)>Number(rule.MaxQuantity.Value))throw Error("REP_DEMAND_CHANGED",409);

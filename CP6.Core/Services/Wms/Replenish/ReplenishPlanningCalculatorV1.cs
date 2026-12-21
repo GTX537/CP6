@@ -6,11 +6,14 @@ internal static class ReplenishPlanningCalculatorV1
 {
     internal sealed record Allocation(RepRowV1 Row,RepSplitV1[] Splits,string Slot);
     internal static Allocation Calculate(RepObservationV1 observation,RepRuleV1 rule,RepRefV1 target,
-        RepIntentV1[] intents,RepSpanV1[] reserved,DateTimeOffset now)
+        RepIntentV1[] intents,RepSpanV1[] reserved,DateTimeOffset now,RepRuleBasisV1? basis)
     {
-        var slot=Slot(rule,target);var line=Hash(new{rule=rule.Ref,target});var unit=rule.BaseUomRef;
-        var current=observation.Targets.SingleOrDefault(x=>Slot(x)==slot);
-        var incoming=observation.Incoming.Where(x=>x.DemandSlotKey==slot).ToArray();
+        var physical=Slot(rule,target);var line=Hash(new{rule=rule.Ref,target});var unit=rule.BaseUomRef;
+        var current=observation.Targets.SingleOrDefault(x=>Slot(x)==physical);
+        var slot=observation.DataKind=="OBSERVED"
+            ? basis?.Targets.SingleOrDefault(x=>x.Slot==physical)?.DemandSlot() ?? throw Error("REP_BASIS_INCOMPLETE",409)
+            : physical;
+        var incoming=IncomingFor(observation,rule,target,slot);
         var own=intents.Where(x=>x.DemandSlotKey==slot).ToArray();
         RepRowV1 Row(RepQuantityV1? onHand,RepQuantityV1? open,RepQuantityV1? effective,RepQuantityV1? needed,
             RepQuantityV1? proposed,RepSourceV1[] sources,string coverage,params string[] reasons)
@@ -19,7 +22,7 @@ internal static class ReplenishPlanningCalculatorV1
         if(observation.Coverage!="COMPLETE"||rule.Coverage!="COMPLETE"||current?.Coverage!="COMPLETE"||!current.Initialized
             ||incoming.Any(x=>x.Coverage!="COMPLETE")||own.Any(x=>x.Coverage!="COMPLETE"||x.OpenIncoming==null))
             return new(Row(null,null,null,null,null,[],"UNKNOWN","COMPLETE_CUT_REQUIRED"),[],slot);
-        var position=Incoming(incoming.ToArray(),own.ToArray());
+        var position=Incoming(incoming,own.ToArray());
         if(position==null)return new(Row(null,null,null,null,null,[],"UNKNOWN","INCOMING_CONFLICT"),[],slot);
         var openAmount=position.Value;
         var hand=Number(current.OnHand!.Value,total:true);var effectiveAmount=hand+openAmount;
