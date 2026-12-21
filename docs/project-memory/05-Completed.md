@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP13-02 设计永久冻结门与全部写者参加](../development/evidence/WP13-02/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:08:52.462319Z`。
+- [WP10-43 遥测真实来源、迟到读数与版本化告警](../development/evidence/WP10-43/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:20:40.979365Z`。
 
 ### 已关闭目标
 

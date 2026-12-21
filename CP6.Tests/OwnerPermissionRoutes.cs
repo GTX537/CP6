@@ -335,6 +335,9 @@ internal static class OwnerPermissionRoutes
         ("GET", "/api/wms/stock/profile/v1/orders/{orderId:guid}/operations/{operation:guid}"),
         // StockTakeController
         ("POST", "/api/wms/stock-take/operations"),
+        // TelemetryController
+        ("POST", "/api/wms/specials/v1/automation/sensors/{stream:guid}/alarms/{alarm:guid}/ack"),
+        ("POST", "/api/wms/specials/v1/automation/sensors/{stream:guid}/alarms/{alarm:guid}/close"),
         // ToolActualUsageController
         ("POST", "/api/wms/specials/v1/tools/{id:guid}/actual-evidence"),
         ("POST", "/api/wms/specials/v1/tools/{id:guid}/actual-recognition-policies"),
