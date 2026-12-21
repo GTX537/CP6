@@ -13,7 +13,7 @@ namespace CP6.Core.Services.Wms.Reservations;
 internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access)
 {
     internal sealed record Entry(Guid Id,Guid RequestId,Guid? ActionId,string Step,string? Kind,
-        Guid? ReservationId,long? Revision,byte[] Body,string? Producer,string? SourceId,Guid? SuccessorOf)
+        Guid? ReservationId,long? Revision,byte[] Body,string? Producer,string? SourceId,Guid? SuccessorOf,Guid? ClaimId)
     {
         internal T Value<T>()=>JsonSerializer.Deserialize<T>(Body,RmaFormalStoreV1.Json)??throw Error("SOURCE_MAPPING_INCONSISTENT",409);
     }
@@ -24,7 +24,7 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
     internal IQueryable<Entry> Entries=>db.Database.SqlQuery<Entry>($"""
         SELECT id AS "Id",request_id AS "RequestId",action_id AS "ActionId",step AS "Step",kind AS "Kind",
           reservation_id AS "ReservationId",revision AS "Revision",body AS "Body",producer AS "Producer",source_id AS "SourceId",
-          successor_of AS "SuccessorOf"
+          successor_of AS "SuccessorOf",claim_id AS "ClaimId"
         FROM cp6_reservation_v1.entries WHERE tenant_id={Tenant} AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
         """);
     internal Task<Entry?> Action(Guid action,string step,CancellationToken ct)=>
@@ -90,7 +90,7 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
     }
 
     internal async Task Add(RsvRequest request,Guid id,string step,object data,CancellationToken ct,
-        RsvAction? action=null,RsvEffect? effect=null)
+        RsvAction? action=null,RsvEffect? effect=null,FulfilmentRefV1? identity=null)
     {
         var s=request.Source;
         var registration=step=="register";
@@ -105,7 +105,7 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
              (tenant_id,id,request_id,action_id,environment_id,actor_id,mode,step,kind,producer,source_id,demand,grant_id,
               demand_from,demand_to,reservation_id,claim_id,stock_id,revision,body,successor_of)
             VALUES({Tenant},{id},{request.Id},{action?.Id},{request.Environment},{access.ActorId},{request.Mode},{step},
-              {action?.Kind},{(registration?s.Producer:null)},{(registration?s.ReservationRequestId:null)},{Demand(s)},{Grant(s)},
+              {action?.Kind},{(registration?s.Producer:identity?.Owner)},{(registration?s.ReservationRequestId:identity?.Id)},{Demand(s)},{Grant(s)},
               {left},{right},{effect?.ReservationId??action?.ReservationId},{action?.ClaimId},
               {effect?.Stock.Operation},{effect?.Stock.Revision},{bytes},{predecessor})
             """,ct);
@@ -122,12 +122,45 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
                     {m.Event},{m.Binding},{m.Allocation})
                 """,ct);
         }
+        var eventKind=outcome?"RESERVATION_OUTCOME":action!.Kind==Release?"RELEASE_OUTCOME":"RESERVATION_CHANGED";
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_reservation_v1.outbox(tenant_id,entry_id,event_kind,payload)
-            VALUES({Tenant},{id},{(outcome?"RESERVATION_OUTCOME":"RESERVATION_CHANGED")},
+            VALUES({Tenant},{id},{eventKind},
                 {Encode(new {request.Reference,effect.Receipt,effect.Result,request.Environment,request.Mode})})
             """,ct);
     }
+
+    internal async Task Append(RsvRequest r,Guid id,Guid reservation,Guid claim,Guid action,string step,
+        long revision,object value,string eventKind,CancellationToken ct,FulfilmentRefV1? identity=null)
+    {
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_reservation_v1.entries
+              (tenant_id,id,request_id,action_id,environment_id,actor_id,mode,step,reservation_id,claim_id,
+                producer,source_id,revision,body)
+            VALUES({Tenant},{id},{r.Id},{action},{r.Environment},{access.ActorId},{r.Mode},{step},{reservation},{claim},
+              {identity?.Owner},{identity?.Id},{revision},{Encode(value)})
+            """,ct);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_reservation_v1.outbox(tenant_id,entry_id,event_kind,payload)
+            VALUES({Tenant},{id},{eventKind},{Encode(new {r.Reference,r.Environment,r.Mode,claim,reservation,action,revision,value})})
+            """,ct);
+    }
+
+    internal async Task<long> NextFence(Guid request,CancellationToken ct)=>
+        checked(1+(await Entries.Where(e=>e.RequestId==request &&
+            (e.Step=="drain" || e.Step=="expire" || e.Step=="cancel")).MaxAsync(e=>e.Revision,ct)??0));
+
+    internal async Task<RsvUse[]> Uses(Guid request,CancellationToken ct)=>
+        (await Entries.Where(e=>e.RequestId==request && e.Step=="use").OrderBy(e=>e.Id).ToArrayAsync(ct))
+            .Select(e=>e.Value<RsvUse>()).ToArray();
+
+    internal async Task<RsvStop[]> Stops(Guid request,CancellationToken ct)=>
+        (await Entries.Where(e=>e.RequestId==request && (e.Step=="expire" || e.Step=="cancel"))
+            .OrderBy(e=>e.Revision).ToArrayAsync(ct)).Select(e=>e.Value<RsvStop>()).ToArray();
+
+    internal async Task<RsvFence[]> Fences(Guid request,CancellationToken ct)=>
+        (await Entries.Where(e=>e.RequestId==request && e.Step=="drain").OrderBy(e=>e.Revision).ToArrayAsync(ct))
+            .Select(e=>e.Value<RsvFence>()).ToArray();
 
     internal async Task<Command?> Find(Guid key,CancellationToken ct,Guid? client=null,string? step=null)
     {

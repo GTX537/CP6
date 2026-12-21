@@ -3659,6 +3659,7 @@
     "20261220021000_AssetActivationV1",
     "20261220024500_ReservationCreateSuccessorsV1",
     "20261220084000_InventoryObservationCutsV1",
-    "20261220104600_InventoryMeasurementV1"
+    "20261220104600_InventoryMeasurementV1",
+    "20261220160000_ReservationDispositionsV1"
   ]
 }
