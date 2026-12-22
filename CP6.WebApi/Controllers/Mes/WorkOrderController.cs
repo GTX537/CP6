@@ -67,6 +67,37 @@ public class WorkOrderController : ControllerBase
     private IWorkOrderIntakeOperationsV1 Intake => _service as IWorkOrderIntakeOperationsV1
         ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
 
+    [HttpPost("/internal/mes/work-orders/execution-events")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    [Consumes("application/json"), RequestSizeLimit(4194304)]
+    public async Task<IActionResult> AdoptExecution([FromServices] ProductionExecutionOwnerV1 execution, CancellationToken ct) =>
+        ExecutionResult(await execution.WorkOrderFacts.AdoptAsync(await ExecutionRequestBytes(ct), ct));
+
+    [HttpPost("/internal/mes/work-orders/{root:guid}/execution-events/{operation:guid}/resolve")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ResolveExecution(Guid root, Guid operation,
+        [FromServices] ProductionExecutionOwnerV1 execution, CancellationToken ct) =>
+        ExecutionResult(await execution.WorkOrderFacts.ResolveAsync(root, operation, ct));
+
+    private IActionResult ExecutionResult(WorkOrderExecutionResultV1 result) => result.State switch
+    {
+        "PENDING" => Accepted(result),
+        "CONFLICT" => Conflict(result),
+        _ => Ok(result)
+    };
+
+    [HttpGet("{root:guid}/execution-facts/{generation:guid}/revisions/{revision}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ExecutionFact(Guid root, Guid generation, string revision,
+        [FromServices] ProductionExecutionOwnerV1 execution, CancellationToken ct) =>
+        Ok(await execution.WorkOrderFacts.ReadAsync(root, generation, revision, ct));
+
+    [HttpGet("{root:guid}/execution-commands/{operation:guid}")]
+    [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> ExecutionFactOriginal(Guid root, Guid operation,
+        [FromServices] ProductionExecutionOwnerV1 execution, CancellationToken ct) =>
+        Ok(await execution.WorkOrderFacts.OriginalAsync(root, operation, ct));
+
     [HttpGet("intake/{rootId:guid}/snapshots/{snapshotId:guid}/materials")]
     [RequirePermission("mes-work-order", "query", HideDeniedResource = true)]
     public async Task<IActionResult> MaterialResponsibilities(Guid rootId, Guid snapshotId,

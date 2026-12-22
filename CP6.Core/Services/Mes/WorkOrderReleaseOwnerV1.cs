@@ -51,11 +51,16 @@ public sealed partial class WorkOrderReleaseOwnerV1(CP6Context db, OperationsOwn
         return new(expected, receipt, snapshot);
     }
 
-    private Task Hold(string kind, Guid id, CancellationToken ct)
+    private Task Hold(string kind, Guid id, CancellationToken ct) => Hold(db, kind, id, ct);
+
+    internal static Task HoldExecutionRoot(CP6Context transaction, Guid root, CancellationToken ct) =>
+        Hold(transaction, "root", root, ct);
+
+    private static Task Hold(CP6Context db, string kind, Guid id, CancellationToken ct)
     {
         var key = $"{ReleaseJournal}/{db.CurrentTenantId:D}/{kind}/{id:D}";
         return OwnerAdmissionLocksV1.Hold(db, key, () => db.Database.ExecuteSqlInterpolatedAsync($"""
-            SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({key},0))
+            SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended({key},0)) /* wo-release-admission */
             """, ct), ct);
     }
 
