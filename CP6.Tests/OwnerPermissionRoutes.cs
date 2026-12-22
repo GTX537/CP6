@@ -218,6 +218,9 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/packets"),
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/reviews"),
         ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/decisions"),
+        ("GET", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/stock/{message:guid}"),
+        ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/stock/{message:guid}/ingest"),
+        ("POST", "/api/wms/qc-inspection/purchase/v1/tasks/{task:guid}/disposition/stock/{message:guid}/resume"),
         // InventoryIdentityController
         ("POST", "/api/inventory-identities/owner-v1/catalogue"),
         ("POST", "/api/inventory-identities/owner-v1/commands"),

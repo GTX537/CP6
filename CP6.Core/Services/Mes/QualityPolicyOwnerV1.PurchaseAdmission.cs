@@ -3,7 +3,6 @@ using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
 using CP6.Core.Services.Pur;
 using CP6.Core.Services.Wms;
-using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Mes.QualityPolicyRules;
 
 namespace CP6.Core.Services.Mes;
@@ -24,11 +23,7 @@ public sealed partial class QualityPolicyOwnerV1
         RequireParticipant(transaction, caller);
         CurrentStore().RequireSourcePrefix();
         await fence.ValidateAsync(admission.Lease, ct);
-        if (!Evidence(source) || !Evidence(expectedControl) || source.Id != part || admission.Actor != caller.ActorId)
-            throw Error("QAP_SOURCE_UNAVAILABLE");
-        var providers = populations.Where(p => p.SourceOwner == source.Owner).Take(2).ToArray();
-        if (providers.Length != 1 || providers[0] is not IQualityPurchaseAdmissionSourceV1 adapter)
-            throw Error("OWNER_PROTOCOL_NOT_READY");
+        var adapter = PurchaseAdapter(source, expectedControl, part, admission.Actor, caller);
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         var reader = await caller.SourceAsync(OperationsOwnerV1.Quality, ct);
         var original = await Read(reader, ct);
@@ -42,6 +37,69 @@ public sealed partial class QualityPolicyOwnerV1
                 throw Error("EXPECTED_MISMATCH", 409);
         });
 
+        var (writer, plan) = await PlanPurchase(caller, reader, original, source, expectedControl, part, registerRequired, ct);
+        if (holdInspectionEvidence != null) await holdInspectionEvidence(plan.Resolution, ct);
+        // 处置和观察更正预取目录的最强模式，不在任务头之后升级共享锁。
+        if (familyWriter) await CurrentStore().HoldDirectory(plan.Cut.Key, true, ct);
+        var selected = await DecideMapping(writer, plan, expectedContext, registerRequired, ct);
+        return new(original, selected, plan.Cut, familyWriter);
+
+        async Task<PurchaseAdmissionEvidence> Read(OperationsAccessV1 access, CancellationToken cancellation)
+        {
+            var partId = part.ToString("D");
+            var commercial = RequireCommercial(await adapter.HoldPurchaseForAdmissionAsync(admission, access,
+                receiptSource, partId, cancellation), source, expectedControl);
+            var mapped = await adapter.HoldMappingForAdmissionAsync(admission, access, source, partId, cancellation);
+            var population = await adapter.ReadAuthorizedCurrentForAdmissionAsync(admission, access, source, cancellation);
+            return PurchaseEvidence(commercial, mapped, population, source, expectedControl, partId);
+        }
+    }
+
+    private IQualityPurchaseAdmissionSourceV1 PurchaseAdapter(EngineeringSourceRefV1 source,
+        EngineeringSourceRefV1 expectedControl, Guid part, Guid actor, OperationsAccessV1 caller)
+    {
+        if (!Evidence(source) || !Evidence(expectedControl) || source.Id != part || actor != caller.ActorId)
+            throw Error("QAP_SOURCE_UNAVAILABLE");
+        var providers = populations.Where(p => p.SourceOwner == source.Owner).Take(2).ToArray();
+        if (providers.Length != 1 || providers[0] is not IQualityPurchaseAdmissionSourceV1 adapter)
+            throw Error("OWNER_PROTOCOL_NOT_READY");
+        return adapter;
+    }
+
+    private PurchaseQualityBasisV1 RequireCommercial(PurchaseQualityBasisV1? commercial, EngineeringSourceRefV1 source,
+        EngineeringSourceRefV1 expectedControl)
+    {
+        if (commercial == null || !ReferenceEquals(commercial.Transaction, db.Database.CurrentTransaction) ||
+            commercial.Tenant != db.CurrentTenantId || commercial.Environment != fence.EnvironmentId ||
+            commercial.Mode != runtime.EvidenceMode || commercial.Source != source || commercial.Control != expectedControl)
+            throw Error("QAP_SOURCE_UNAVAILABLE");
+        return commercial;
+    }
+
+    private PurchaseAdmissionEvidence PurchaseEvidence(PurchaseQualityBasisV1 commercial, QualityMappedSourceCutV1? mapped,
+        QualityPolicySourceCutV1? population, EngineeringSourceRefV1 source, EngineeringSourceRefV1 expectedControl, string partId)
+    {
+        var checkedMapping = ValidateSourceMapping(mapped, source, expectedControl, partId);
+        if (population == null || Digest(population) != Digest(checkedMapping.SourceCut))
+            throw Error("QAP_SOURCE_UNAVAILABLE");
+        return new(commercial, mapped!, population);
+    }
+
+    // 只读取当前专业资格。登记所需的动作授权仍在商业原件披露之后、解析映射之前取得。
+    private async Task<(OperationsAccessV1 Access, MappedPlan Plan)> PlanPurchase(OperationsAccessV1 caller,
+        OperationsAccessV1 reader, PurchaseAdmissionEvidence original, EngineeringSourceRefV1 source,
+        EngineeringSourceRefV1 expectedControl, Guid part, bool registerRequired, CancellationToken ct)
+    {
+        var mapping = PurchaseMapping(original, source, expectedControl, part);
+        await ReadEvidence(reader, Store(), [original.Commercial.CommercialPolicy], ct);
+        var access = registerRequired ? await caller.ActionAsync(OperationsOwnerV1.Quality, "add", ct) : reader;
+        var plan = await PlanMapping(access, original.Population.Population, mapping, [new("0", mapping.LocalExtent)], ct);
+        return (access, plan);
+    }
+
+    private QualityEffectMappingV1 PurchaseMapping(PurchaseAdmissionEvidence original, EngineeringSourceRefV1 source,
+        EngineeringSourceRefV1 expectedControl, Guid part)
+    {
         var request = original.Commercial.Original;
         var mapping = ValidateSourceMapping(original.Mapped, source, expectedControl, part.ToString("D")).Mapping;
         if (mapping.Stage != "IQC" || original.Population.Population.Binding.Scope.SourceKind != "PURCHASE_RECEIPT" ||
@@ -53,30 +111,43 @@ public sealed partial class QualityPolicyOwnerV1
         if (!Evidence(original.Commercial.CommercialPolicy) || original.Commercial.ValidFrom >= original.Commercial.ValidTo ||
             request.At < original.Commercial.ValidFrom || request.At >= original.Commercial.ValidTo)
             throw Error("COMMERCIAL_POLICY_UNAVAILABLE");
-        await ReadEvidence(reader, Store(), [original.Commercial.CommercialPolicy], ct);
-        var writer = registerRequired ? await caller.ActionAsync(OperationsOwnerV1.Quality, "add", ct) : reader;
-        var plan = await PlanMapping(writer, original.Population.Population, mapping, [new("0", mapping.LocalExtent)], ct);
-        if (holdInspectionEvidence != null) await holdInspectionEvidence(plan.Resolution, ct);
-        // 处置和观察更正预取目录的最强模式，不在任务头之后升级共享锁。
-        if (familyWriter) await CurrentStore().HoldDirectory(plan.Cut.Key, true, ct);
-        var selected = await DecideMapping(writer, plan, expectedContext, registerRequired, ct);
-        return new(original, selected, plan.Cut, familyWriter);
+        return mapping;
+    }
 
-        async Task<PurchaseAdmissionEvidence> Read(OperationsAccessV1 access, CancellationToken cancellation)
+    // 快照只解析已有族。没有任务或写入租约，不能从这里取得 FinalGuard。
+    internal async Task<(Mapped Selection, QualityFamilyCutV1 Family)?> CurrentIqcStockBasisAsync(
+        OperationsAccessV1 caller, GoodsReceiptProviderV1 purchase, IqcFrozenTaskV1 task, CancellationToken ct)
+    {
+        RequireParticipant(db, caller);
+        if (runtime.EvidenceMode != "REAL" || task.Environment != fence.EnvironmentId ||
+            task.Context.Mapping.Origin is not { } origin ||
+            !ReferenceEquals(PurchaseAdapter(origin.Source, origin.Control, task.Part, caller.ActorId, caller), purchase))
+            return null;
+
+        async Task<PurchaseAdmissionEvidence?> ReadBasis(CancellationToken t)
         {
-            var partId = part.ToString("D");
-            var commercial = await adapter.HoldPurchaseForAdmissionAsync(admission, access, receiptSource, partId, cancellation);
-            if (commercial == null || !ReferenceEquals(commercial.Transaction, db.Database.CurrentTransaction) ||
-                commercial.Tenant != db.CurrentTenantId || commercial.Environment != fence.EnvironmentId ||
-                commercial.Mode != runtime.EvidenceMode || commercial.Source != source || commercial.Control != expectedControl)
-                throw Error("QAP_SOURCE_UNAVAILABLE");
-            var mapped = await adapter.HoldMappingForAdmissionAsync(admission, access, source, partId, cancellation);
-            var population = await adapter.ReadAuthorizedCurrentForAdmissionAsync(admission, access, source, cancellation);
-            var checkedMapping = ValidateSourceMapping(mapped, source, expectedControl, partId);
-            if (population == null || Digest(population) != Digest(checkedMapping.SourceCut))
-                throw Error("QAP_SOURCE_UNAVAILABLE");
-            return new(commercial, mapped!, population);
+            var leaf = await purchase.HoldActualQualityBasisWithinOwnerAsync(caller, task.Environment, task.Receipt, task.Part, t);
+            if (leaf == null || leaf.Part != task.Part) return null;
+            var commercial = RequireCommercial(leaf.Commercial, origin.Source, origin.Control);
+            return PurchaseEvidence(commercial, new(leaf.Population, leaf.Mapping, commercial.Transaction),
+                leaf.Population, origin.Source, origin.Control, task.Part.ToString("D"));
         }
+
+        var snapshot = await caller.ForStockQualitySnapshot(fence, ct);
+        var basis = await ReadBasis(ct);
+        if (basis == null || basis.Mapped.Mapping.Deviation != null) return null;
+        var reader = await snapshot.SourceAsync(OperationsOwnerV1.Quality, ct);
+        var (_, plan) = await PlanPurchase(snapshot, reader, basis, origin.Source, origin.Control, task.Part, false, ct);
+        var selected = await ApplyMapping(reader, plan, null, false, ct);
+        if (selected.Context == null || Digest(selected.Context) != Digest(task.Context with
+            { DirectoryDigest = Digest(plan.Cut), DirectoryRevision = plan.Cut.Revision })) return null;
+
+        var digest = AdmissionDigest(basis);
+        caller.AtCommit(async t =>
+        {
+            if (await ReadBasis(t) is not { } final || AdmissionDigest(final) != digest) throw Hidden();
+        });
+        return (selected, plan.Cut);
     }
 
     internal async Task<FinalGuard> BeginPurchaseTaskBindingAsync(OperationsAccessV1 caller, EnlistedPurchaseAdmission admission,

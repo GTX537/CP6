@@ -14,11 +14,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private sealed class SimulatedControl(StockActionDefinitionV1 definition,Guid subject,Guid binding,
         FulfilmentRefV1 grant,string ceiling,ReturnStockDimensionsV1 dimensions,Guid pool,
-        Guid originalCommand,StockReleaseProtectionV1? releaseProtection=null) : IStockControlSourceV1
+        Guid originalCommand,StockReleaseProtectionV1? releaseProtection=null,string mode="DEMO") : IStockControlSourceV1
     {
         public Task<StockControlAdmissionV1?> ReadAsync(CP6Context db,OperationsAccessV1 actor,StockSourceCanonicalV1 locator,
             bool forUpdate,CancellationToken ct)=>Task.FromResult<StockControlAdmissionV1?>(locator!=definition.Locator ? null :
-                new(new(db,db.Database.CurrentTransaction!,db.CurrentTenantId,actor.ActorId,definition),subject,binding,ScopeEnvironment,"DEMO",grant,
+                new(new(db,db.Database.CurrentTransaction!,db.CurrentTenantId,actor.ActorId,definition),subject,binding,ScopeEnvironment,mode,grant,
                     ceiling,dimensions.BaseUomRef,new Dictionary<Guid,ReturnStockDimensionsV1>{{pool,dimensions}},releaseProtection,originalCommand));
         public Task<bool> CanReadAsync(CP6Context db,OperationsAccessV1 reader,StockControlReceiptV1 original,CancellationToken ct)
             =>Task.FromResult(original.Subject==subject);

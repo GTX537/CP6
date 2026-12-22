@@ -21802,7 +21802,8 @@
         "WP02-13",
         "WP10-04",
         "WP10-25",
-        "WP10-49"
+        "WP10-49",
+        "WP10-57"
       ],
       "external_prerequisites": [
         "WP02-10公共Main原生PostgreSQL事务/最终授权fence由根统一加入；精确值/身份保原Owner协议。"
@@ -21862,6 +21863,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "提供者先交付，消费者固定已交付准确版本。"
+        },
+        {
+          "requirement": "受隔离目录库位的同事务写入",
+          "task_ids": [
+            "WP10-57"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "以原执行、完整前检、保护和逐员证据调用新版 B 写入参加者，随整组映射、初始化、writeSet、回执及确认 outbox 同成同败。"
         }
       ],
       "source_refs": [
@@ -22563,6 +22572,154 @@
         "commit": "7ad8acdd7c7f2bba12fa2eb425c504ad9b3e9f3c",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP10-56/replies/20261222T132810Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/447"
+      }
+    },
+    {
+      "id": "WP10-57",
+      "package_id": "WP10",
+      "title": "采用事务内受隔离目录库位的写入合同",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-MASTER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-01",
+        "WP10-25",
+        "WP10-49"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "只为 T_WmsBin 的 warehouse_draft_use 绑定专用判定。保留原租户和仓码检查、location_initialization_bin、行版本和唯一约束。对受保护仓仅允许原采用事务写入隔离目录库位 B（IsActive=false），不得据此启用仓库、作业库位 L 或授予库存、任务资格。未登记旧仓沿用原规则，不改库存等表共用的 use_guard。",
+        "与 WP10-50 固定证据字段。外层提供已核实的原执行 ID、Canonical、执行代次、租户、主体、Site、仓库 ID 和码、Publication 命名空间和版本、语义摘要、TargetId 和定义版本、前检 ID、CutDigest、WriterBinding/Epoch、保护引用、新版能力及完整成员。逐员绑定 S.Id=B.Id、按映射确定的 L、模式、MappingDecision 的 Owner/Id/Version/Digest、OperationId、源版本、L 前驱、父级及参加结果、B 前驱和准确新行（含仓码、目录码、路径、属性、版本及非活跃状态）。TargetId 或决定 ID 不能单独证明原执行。",
+        "在同一连接的外层事务先按固定顺序取锁并复读已提交依据，再固定整组前检。核对 EnlistSpaceAsync 的真实返回。CREATE 核同事务 SPACE_PLAN、隔离 L、父码和 CREATED_QUARANTINED_DRAFT。REUSE_EXISTING 核旧 L、ETag、业务和控制前驱及 REUSED_EXISTING，无差分只验原 B，有差分仅按批准内容写。受限入口依原件生成 B，数据库核实执行身份，将一次性授权限于当前事务、原执行、准确成员、动作和完整行值。提交前从原件和实际写集双向核对，复核权限、原仓、保护和代次，参加者不自行提交。",
+        "持久登记受管 B 身份和仓码锚，核对 OLD 与 NEW，防止换锚、软删、DELETE、TRUNCATE 和重建。区分隔离记录和停用墓碑，拒绝旧写者、重试及清理误用，避免把已证明的隔离误报成漂移。前滚迁移同步更新 cp6_warehouse_draft_v1.reserve_code 和 cp6_location_draft_v1.ready，两处只认可 B 唯一预期的专用函数、事件、参数、列、启用状态及全部附加保护。登记新版能力和身份目录，保留历史迁移、原隔离能力和其他表保护。"
+      ],
+      "outputs": [
+        "交付 B 专用写入参加者、原执行与成员的证据合同、数据库保护、新版能力、PostgreSQL 前滚迁移及更新后的 Core 身份目录。",
+        "以真实 Main Owner 外层事务调用前检、初始化和目录参加者，提交后独立核对 B、L、受管锚及逐员结果。提供回滚、旧入口拒绝、两种安装顺序和兼容回归证据，列明交给 WP10-50 的整组联验。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/LocationDraftOwnerV1.Space.cs",
+        "CP6.Core/Services/Wms/SpaceTargetDefinitionContractV1.cs",
+        "CP6.Core/Services/Wms/SpaceTargetDefinitionService.cs",
+        "CP6.Core/Services/Wms/SpaceTargetDefinitionService.Evidence.cs",
+        "CP6.Core/Services/Wms/WmsBinConsumer.cs",
+        "CP6.Core/Services/Wms/WmsBinDeactivator.cs",
+        "CP6.Core/Services/Space/SpaceMasterService.cs",
+        "CP6.Core/Services/Space/SpaceBinDriftScanner.cs",
+        "CP6.Space.Infrastructure/Cp6SpaceWmsAdapter.cs",
+        "CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "CP6.Tests/Erp/WarehouseSpaceFencePostgreSqlTests.cs",
+        "CP6.Tests/Erp/SpaceTargetDefinitionPostgreSqlTests.cs",
+        "CP6.Tests/WmsBinConsumerRetryFenceTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/SpaceBinAdoptionParticipantV1.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261222163000_SpaceBinAdoptionFenceV1.cs",
+        "CP6.Tests/Erp/SpaceBinAdoptionPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "按 MD-TC-016、MD-TC-019 的参加者边界，在合法草稿仓用同包父子两个 CREATE。前检后无正式 B/L，外层一次提交后各有两条准确 B/L，父码和映射决定一致。B 保持非活跃，L 为 DRAFT、QUARANTINED、blocked、不可拣，容量及业务预占为 UNKNOWN，库存和任务均不可用。",
+        "按 MD-TC-020 验证纯复用和合法同仓混合组。旧 L 不再初始化，原数量、容量、控制及 Selector 不变，无差分 B 不重写。未登记旧仓合法写入仍成功，旧仓不凭此获得 CREATE 能力。普通库存写入和草稿仓拒绝判定与升级前一致。",
+        "Core 先装和 Space 先装均验证新版能力、两处就绪检查及目录一致。升级前后逐份核对历史原件摘要、直接授权和撤组失权，按原件的直接持有角色分离读权和执行权，PUBLIC 和纯成员无直授，普通角色不能自授或直接写授权记录。"
+      ],
+      "acceptance_negative": [
+        "按 MD-TC-018、MD-TC-021 验证跨仓父级和第二成员冲突。首项已参加后让第二项失败，或少写、多写、重复、混包、外层回滚，均无新增正式 B/L、受管锚或成员结果。撤权、目录或前驱变化、保护失效或 Epoch 切换均不得提交新效果。",
+        "对受管范围以普通 SQL（含 IsActive=false）、旧发布、重试、停用、墓碑清理及另一适配器尝试写入，均拒绝。改仓改码、软删、DELETE、TRUNCATE 或删除后重建不得破坏原锚。伪造凭证、会话标志、自写前检、旧执行回放、同凭证再写、换成员或正文、跨租户跨仓及独立连接均不得放行。回滚到保存点后不得复用本次授权，即使写入已经回滚也须重新核验。",
+        "逐项停用保护、换回旧共享函数、改错触发参数或漏装删除及清空保护，仓库与库位两处检查均应拒绝，不能签发新版能力或产生正式写集。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-MASTER-01",
+        "Main:warehouse-master",
+        "file:Main:CP6.Core/Services/Wms/LocationDraftOwnerV1.Space.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionService.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionService.Evidence.cs",
+        "file:Main:CP6.Core/Services/Wms/WmsBinConsumer.cs",
+        "file:Main:CP6.Core/Services/Wms/WmsBinDeactivator.cs",
+        "file:Main:CP6.Core/Services/Space/SpaceMasterService.cs",
+        "file:Main:CP6.Core/Services/Space/SpaceBinDriftScanner.cs",
+        "file:Main:CP6.Space.Infrastructure/Cp6SpaceWmsAdapter.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/WarehouseSpaceFencePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SpaceTargetDefinitionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/WmsBinConsumerRetryFenceTests.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceBinAdoptionParticipantV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261222163000_SpaceBinAdoptionFenceV1.cs",
+        "file:Main:CP6.Tests/Erp/SpaceBinAdoptionPostgreSqlTests.cs"
+      ],
+      "notes": "仅补充隔离目录写入合同，真实外层参加者可独立验收。具名发布接收、原执行建立、整组采用编排、保护全集、映射与基准、writeSet、回执、确认和页面仍由 WP10-50 交付。AC-013、AC-014 及 TC-040、TC-041、TC-042 的完整采用与原键回查留该卡联验，真实来源交付留 WP13-09。原验收状态不变。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "封闭输入、原生引用和可信租户",
+          "task_ids": [
+            "S01-02",
+            "S01-07",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "按原合同核对严格正文、原生 Ref 与 Scope，在可信 TenantId 映射下共用 PostgreSQL 连接和事务。"
+        },
+        {
+          "requirement": "当前授权、共同事务与审计",
+          "task_ids": [
+            "WP02-03",
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用 Main Owner 的最终授权、撤权、原结果和审计机制，包含拆分余卡。"
+        },
+        {
+          "requirement": "隔离初始化与既有位置复用",
+          "task_ids": [
+            "WP10-01"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "调用 EnlistSpaceAsync，核实 CREATE 的隔离结果或 REUSE_EXISTING 的原锚和控制前驱。"
+        },
+        {
+          "requirement": "仓库范围和在途控制",
+          "task_ids": [
+            "WP10-25"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复核原仓当前授权范围、功能和在途限制，不从目录写入推定作业许可。"
+        },
+        {
+          "requirement": "完整目标定义与采用前检",
+          "task_ids": [
+            "WP10-49"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "用 PinAdoptionOwnedAsync 固定已提交的完整成员、映射决定和 cut，前检本身不授予写权。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-MASTER-01.md",
+        "docs/design-handbook/modules/SPACE-PUB-01.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/warehouse-draft-v1.md",
+        "docs/development/location-draft-v1.md",
+        "docs/development/evidence/WP10-01/DELIVERY.md",
+        "docs/development/evidence/WP10-25/DELIVERY.md",
+        "docs/development/evidence/WP10-49/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "5c6826c59147ad783dedb52984d5733451afab63",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-57/replies/20261222T144231Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/448"
       }
     },
     {

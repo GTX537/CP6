@@ -59,8 +59,48 @@ internal static class IqcQualityNoticeV1
             proof.DecisionRef, proof.InspectionSourceRef, proof.DecisionFamilyRef, proof.EffectiveScopeRef,
             proof.DomainRef, proof.Coverage, proof.ReplacementOfDecisionRef
         }) } };
+        return Build(task, packet, canonical, source.StockRoot.LineKey, decision, prior?.Reference, streamId, epoch, seq, proof, at);
+    }
+
+    internal static void RequireStockOriginal(Guid tenant, IqcFrozenTaskV1 task, IqcDispositionEventV1 entry,
+        IqcDeliveryV1 delivery)
+    {
+        if (entry.Decision is not { } decision || entry.Packet is not { } packet || entry.Review is not { } review ||
+            entry.State is not ("DECIDED" or "WITHDRAWN") || delivery.TaskId != task.Id || delivery.Leg != "STOCK" ||
+            delivery.DecisionId != decision.Reference.Id || delivery.Key != decision.StockKey ||
+            task.Context.Mapping.PartKey != task.Part.ToString("D") || entry.TaskId != task.Id || packet.TaskId != task.Id ||
+            decision.Reference.Owner != Owner || decision.ScopeProof.DecisionRef != Wire(decision.Reference) ||
+            decision.ScopeProof.InspectionSourceRef.Id != task.Part.ToString("D") || decision.ScopeProof.Coverage != "FULL_SCOPE" ||
+            decision.ScopeProof.DecisionFamilyRef.Id != task.Context.FamilyId || decision.Epoch != "1" ||
+            decision.Stream != IqcEvidenceV1.Digest(new { tenant, task.Environment, mode = "REAL", Owner,
+                family = task.Context.FamilyId, inspectionSourceRef = decision.ScopeProof.InspectionSourceRef }) ||
+            GoodsReceiptProviderV1.CanonicalPurchaseSource(task.Source) is not { } canonical)
+            throw Error("IQC_APPLICATION_MISMATCH", 409);
+        var stream = Position(decision.Stream, decision.Epoch, decision.Sequence);
+        var replacesDecisionRef = decision.Previous == null ? null : Wire(decision.Previous);
+        var id = GoodsReceiptWireV1.StableId(new { stream, decisionFamilyRef = decision.ScopeProof.DecisionFamilyRef });
+        var expected = new EngineeringSourceRefV1(Owner, id, Number(decision.Sequence),
+            IqcEvidenceV1.Digest(new { id, stream, packet, review, replacesDecisionRef, at = decision.OccurredAt }));
+        var rebuilt = Build(task, packet, canonical, task.Part.ToString("D"), expected, decision.Previous, decision.Stream,
+            decision.Epoch, decision.Sequence, decision.ScopeProof, decision.OccurredAt);
+        if (IqcEvidenceV1.Digest(rebuilt.Decision) != IqcEvidenceV1.Digest(decision) ||
+            !rebuilt.Stock.AsSpan().SequenceEqual(delivery.Body))
+            throw Error("IQC_APPLICATION_MISMATCH", 409);
+    }
+
+    private static Pair Build(IqcFrozenTaskV1 task, IqcPacketV1 packet, ReturnStockWireSourceV1 canonical,
+        string line, EngineeringSourceRefV1 decision, EngineeringSourceRefV1? previous, string streamId, string epoch,
+        long seq, IqcScopeProofV1 proof, DateTimeOffset at)
+    {
+        var stream = Position(streamId, epoch, seq);
+        var id = decision.Id;
+        var decisionRef = Wire(decision);
+        var scope = proof.EffectiveScopeRef;
+        var inspectionSourceRef = proof.InspectionSourceRef;
+        var decisionFamilyRef = proof.DecisionFamilyRef;
+        var replacesDecisionRef = previous == null ? null : Wire(previous);
         var subjects = packet.Partition.SelectMany(s => Local(task.Context.Mapping, s).Select(range =>
-            new Assignment(new(canonical, source.StockRoot.LineKey, task.Context.Mapping.PartKey, range), s.Quality,
+            new Assignment(new(canonical, line, task.Context.Mapping.PartKey, range), s.Quality,
                 new(Owner, packet.Id.ToString("D"), "1", packet.Digest)))).ToArray();
         var originalRanges = subjects.Select(s => new QualityRangeV1(
             QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(s.Subject.Range.From)),
@@ -89,7 +129,7 @@ internal static class IqcQualityNoticeV1
             scopeBindings = new[] { new { receiptLineId = task.Part, effectiveScopeRef = scope, qualityScopeProofRef = proof.Ref } },
             decision = Payload(gr), contractRef = new IqcGrRefV1(Owner, "QA-IQC-01", "R5")
         };
-        var record = new IqcDecisionV1(decision, seq, streamId, epoch, prior?.Reference, packet.Partition,
+        var record = new IqcDecisionV1(decision, seq, streamId, epoch, previous, packet.Partition,
             gr, stock, proof, snapshotProof, semanticDigest, at);
         return new(record, JsonSerializer.SerializeToUtf8Bytes(envelope, InboundReceiptContractV1.WireOptions),
             JsonSerializer.SerializeToUtf8Bytes(Payload(stock), InboundReceiptContractV1.WireOptions));

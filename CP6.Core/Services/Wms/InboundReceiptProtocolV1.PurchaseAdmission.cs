@@ -6,10 +6,19 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class InboundReceiptProtocolV1
 {
+    internal async Task<InboundOriginalResultV1?> ReadPostedPurchaseForStockAsync(
+        Integration.OperationsAccessV1 reader, Guid receipt, Guid environment, CancellationToken ct)
+    {
+        RequireAccess(reader);
+        var request = await store.ByPurchase(receipt, ct);
+        if (request?.SourceKind != "PURCHASE" || request.EnvironmentId != environment) return null;
+        return await QueryWithinOwnerAsync(reader, request.Id, PurchaseSource(), ct);
+    }
+
     // IQC 已持采购前缀后，按原收货计划取得 Stock 和 IN 既有根。
     internal async Task<InboundOriginalResultV1> HoldPostedPurchaseForAdmissionAsync(
         CP6.Core.Services.Integration.OperationsAccessV1 reader, GoodsReceiptProviderV1 purchase,
-        GoodsReceiptProviderV1.ReceiptAdmission admission, CancellationToken ct)
+        GoodsReceiptProviderV1.ReceiptAdmission admission, CancellationToken ct, StockPostingSourceCutV1? participant = null)
     {
         RequireAccess(reader);
         var request = await store.ByPurchase(admission.Receipt, ct) ?? throw Hidden();
@@ -19,7 +28,7 @@ public sealed partial class InboundReceiptProtocolV1
         var plan = Fact(facts, StockPlan)?.Read<InboundFrozenPlanV1>() ?? throw Hidden();
         var stockAddress = await purchase.LocateStockForAdmissionAsync(admission, reader, plan.StockPlanRef, ct)
             ?? throw Hidden();
-        await StockPostingSourceLedgerV1.Precollect(db, [stockAddress], ct);
+        await StockPostingSourceLedgerV1.Precollect(db, participant == null ? [stockAddress] : [stockAddress, participant], ct);
         await store.HoldSources(plan.Ranges.Select(r => InboundReceiptContractV1.SourceKey(
             request.EnvironmentId, request.SourceKind, r)).ToArray(), ct);
         await store.HoldRequest(request.Id, ct);
