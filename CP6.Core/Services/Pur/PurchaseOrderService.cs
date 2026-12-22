@@ -22,13 +22,26 @@ public class PurchaseOrderService : IPurchaseOrderService
     private readonly IApprovalService _approval;
 
     public PurchaseOrderService(CP6Context db, ISupplierPriceService price, IFxRateService fx,
-        ISeqService seq, IApprovalService approval)
+        ISeqService seq, IApprovalService approval, Func<PurchaseOrderCommercialOwner>? commercial = null)
     {
         _db = db;
         _price = price;
         _fx = fx;
         _seq = seq;
         _approval = approval;
+        _commercial = commercial;
+    }
+
+    private readonly Func<PurchaseOrderCommercialOwner>? _commercial;
+    private PurchaseOrderCommercialOwner Commercial => _commercial?.Invoke() ??
+        throw new OrderPriceCorrectionException("PO_OWNER_ATOMICITY_UNAVAILABLE",503);
+
+    public async Task<object> ReadFulfilmentAsync(Guid order, CancellationToken ct) => await Commercial.Fulfilment(order,ct);
+
+    public async Task<(int Status, byte[] Body)> ApplyFulfilmentAsync(Guid order, Guid key, byte[] body, CancellationToken ct)
+    {
+        var result = await Commercial.Write("work",order,$"/api/pur/po/v1/orders/{order:D}/fulfilment",key,body,ct);
+        return (result.Status,result.Body);
     }
 
     /// <inheritdoc />

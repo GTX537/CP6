@@ -268,8 +268,9 @@ describe('来源订单回执与共享恢复记录',()=>{
     await view.get('select').setValue('createAuthorized')
     expect(JSON.parse(view.get('textarea').element.value)).toMatchObject({siteKey:'BPA',buyerKey:order})
     await view.findAll('button').find(b=>b.text()==='新建准备单')!.trigger('click')
+    // 浏览器异步计算原文摘要，清空当前微任务队列时它可能仍未返回。
+    await vi.waitFor(()=>expect(commercialOrders.preparation).toHaveBeenCalledWith(group))
     await flushPromises()
-    expect(commercialOrders.preparation).toHaveBeenCalledWith(group)
     expect(view.get('textarea').element.value).toContain('BPA')
     expect(poPending.value).toBeNull()
     view.unmount()

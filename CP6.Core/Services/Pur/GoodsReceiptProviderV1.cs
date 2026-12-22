@@ -78,6 +78,8 @@ public sealed partial class GoodsReceiptProviderV1
             }
             if (await store.AddArrival(saved, environment, token) != 1)
                 throw Error("GR_ORIGINAL_PENDING", 409);
+            await po.HoldReceiptOrder(saved.PoId,store,token);
+            await po.PreserveLateArrival(saved,token);
             return Result(key, "ARRIVAL", id, saved);
         }, ct);
     }
@@ -104,16 +106,27 @@ public sealed partial class GoodsReceiptProviderV1
             await po.HoldReceiptOrder(arrival.PoId, store, token);
             await store.HoldArrival(arrival.Id, token);
             var cut = await store.Capture(token);
-            var budget = await po.ReceiptBudget(arrival.PoId, actor, input.PoRevisionId, cut, token);
-            if (budget.Supplier != arrival.Supplier || budget.Site != arrival.Site)
-                throw Error("GR_PO_ARRIVAL_MISMATCH", 409);
             var environment = await store.Environment(token);
             if (environment == Guid.Empty) throw Error("GR_ENVIRONMENT_UNPROVEN", 503);
             var id = StableId(new { environment, arrival.Id, domain = normalized.Lines.Select(l => new { l.ArrivalLine, l.Range }) });
+            var existing = await store.Receipt(id, cut, token);
+            if (existing != null && await po.HasReceiptWork(arrival.PoId,token))
+            {
+                // 已经停止新准入的登记仍能由相同到货坐标认回。只返回旧登记，不补发授权。
+                var original = await ReceiptForRead(id,actor,cut,token);
+                if (original.PoRevisionId!=input.PoRevisionId || original.ArrivalId!=input.ArrivalId ||
+                    original.PoId!=arrival.PoId || original.IntentHash!=existing.Digest ||
+                    !original.Parts.Select(p=>new GoodsReceiptSliceInputV1(p.ArrivalLine,p.PoLineId,
+                        p.ScheduleId,p.PortionId,p.ArrivalRange)).SequenceEqual(lines))
+                    throw Error("GR_RECEIPT_CONFLICT",409);
+                return Result(key,"RECEIPT",id,View(original,[]));
+            }
+            var budget = await po.ReceiptBudget(arrival.PoId, actor, input.PoRevisionId, cut, token);
+            if (budget.Supplier != arrival.Supplier || budget.Site != arrival.Site)
+                throw Error("GR_PO_ARRIVAL_MISMATCH", 409);
             var parts = MakeParts(id, environment, arrival, budget, lines);
             var intent = Hash(new { schema = "GR-RECEIVE-1", operationId = id, environment, arrivalId = arrival.Id,
                 poId = budget.Order, poRevisionId = budget.Revision, parts });
-            var existing = await store.Receipt(id, cut, token);
             if (existing != null)
             {
                 if (existing.Digest != intent) throw Error("GR_RECEIPT_CONFLICT", 409);

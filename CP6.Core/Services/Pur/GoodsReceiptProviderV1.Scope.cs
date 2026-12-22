@@ -67,7 +67,8 @@ public sealed partial class GoodsReceiptProviderV1
         {
             if (!schedules.TryGetValue(bySchedule.Key, out var schedule))
                 throw Error("GR_PO_BUDGET_UNPROVEN", 409);
-            var committed = relevant.Where(r => !r.Staged && r.Schedule == schedule.Id).ToArray();
+            var committed = relevant.Where(r => !r.Staged && r.Schedule == schedule.Id &&
+                budget.Stopped?.Contains(r.Receipt)!=true).ToArray();
             if (bySchedule.Sum(p => Quantity(p.Quantity)) + committed.Sum(r => r.PoQuantity) > schedule.Ceiling)
                 throw Error("GR_PO_OVER_RECEIPT", 409);
             var portions = schedule.Portions.ToDictionary(p => p.EffectId);

@@ -146,6 +146,8 @@ public class PurPermissionAttributeTests
     [
         ("GET", "/api/pur/po/v1/options"),
         ("GET", "/api/pur/po/v1/orders/{id}"),
+        ("GET", "/api/pur/po/v1/orders/{id}/fulfilment"),
+        ("POST", "/api/pur/po/v1/orders/{id}/fulfilment"),
         ("GET", "/api/pur/po/v1/commands/{id}"),
         ("GET", "/api/pur/po/v1/creation-results/{id}"),
         ("GET", "/api/pur/po/v1/preparations/{id}"),

@@ -8,6 +8,17 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class InboundReceiptProtocolV1
 {
+    // CLOSE_CALL 的事实标识与调用方原键不同。只从绑定原请求的已提交调用取封闭键。
+    internal static (Guid? Key, string? Digest) PurchaseCloseKey(InboundRequestRowV1 row, InboundReceiptFactV1[] facts)
+    {
+        var call = Fact(facts, CloseCall)?.Read<OriginalCall>();
+        if (call == null) return (null,null);
+        if (row.SourceKind != "PURCHASE" || call.RequestRef != RequestRef(row) || call.Phase != "CLOSE" ||
+            call.OriginalKey == Guid.Empty || call.CommandKey != call.OriginalKey || call.OriginalBody.Length == 0)
+            throw Error("IN_CLOSE_CONFLICT", 409);
+        return (call.OriginalKey, MainOwnerOperationJournalV1.Digest(call.OriginalBody));
+    }
+
     public async Task<InboundOriginalResultV1> PreparePurchaseAsync(Guid receiptId, Guid permit, string? ifMatch,
         CancellationToken ct)
     {
