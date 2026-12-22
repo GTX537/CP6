@@ -16,27 +16,56 @@ public sealed partial class WmsFeatureFlagChangeService
 
     public WmsFeatureFlagChangeService(CP6Context db, IApprovalService approval, ITaskCenterService taskCenter,
         IamAdministrationV1? administration, TenantManagementSessionV1? session,
-        CancellationToken requestCancellation = default) : this(db, approval, taskCenter)
+        CancellationToken requestCancellation = default, ScopeAuthorizationFenceV1? controlScope = null) : this(db, approval, taskCenter)
     {
+        _controlScope = controlScope;
         _administration = administration; _session = session; _requestCancellation = requestCancellation;
     }
 
     public Task<WmsFeatureFlagChangeDto> SubmitAsync(CreateWmsFeatureFlagChangeRequest request,
         Guid requestedById, string? requestedBy, CancellationToken ct = default)
-        => ExecuteFeatureRequest(false, (actor, token) => SubmitCoreAsync(request,
-            actor == null ? requestedById : actor.UserId, actor == null ? requestedBy : actor.UserName, token), ct);
+        => ExecuteFeatureRequest(false, async (actor, t) =>
+        {
+            if (actor != null)
+            {
+                var warehouse = NormalizeWarehouse(request.WarehouseCd);
+                if (!await _db.Warehouses.AnyAsync(w => !w.IsDeleted && w.WarehouseCd == warehouse, t))
+                    throw Error("WM-V2-WAREHOUSE-NOT-FOUND");
+                if (!(await FeatureSources.Allowed(_db,actor,t)).Contains(warehouse)) throw WmsControl.Hidden();
+                if (await _db.Database.SqlQuery<bool>($"""
+                    SELECT EXISTS(SELECT FROM cp6_wms_ctrl_v3.events e
+                    WHERE e.tenant_id={_db.CurrentTenantId} AND e.warehouse={warehouse}
+                      AND NOT EXISTS(SELECT FROM cp6_wms_ctrl_v3.events n WHERE n.tenant_id=e.tenant_id
+                        AND n.change_id=e.change_id AND n.revision>e.revision)
+                      AND (e.state NOT IN ('APPLIED','STALE','RELEASED','CANCELLED','REJECTED_NO_EFFECT')
+                        OR e.state='STALE' AND (SELECT g.state FROM cp6_wms_ctrl_v3.gates g
+                            WHERE g.tenant_id=e.tenant_id AND g.environment_id=e.environment_id
+                              AND g.warehouse=e.warehouse AND g.change_id=e.change_id
+                            ORDER BY g.sequence DESC LIMIT 1)='PREPARED')) AS "Value"
+                    """).SingleAsync(t)) throw Error("WM-FEATURE-CHANGE-ACTIVE");
+            }
+            return await SubmitCoreAsync(request, actor?.UserId ?? requestedById, actor == null ? requestedBy : actor.UserName, t);
+        }, ct);
 
     public Task<IReadOnlyList<WmsFeatureFlagChangeDto>> GetAsync(WmsFeatureFlagChangeQuery query,
         CancellationToken ct = default)
-        => ExecuteFeatureRequest(true, (_, token) => GetCoreAsync(query, token), ct);
+        => ExecuteFeatureRequest(true, async (actor, t) => await GetCoreAsync(query,t,
+            actor == null ? null : await FeatureSources.Allowed(_db,actor,t)), ct);
 
     public Task<IReadOnlyList<WmsFeatureFlagDto>> GetFeaturesAsync(CancellationToken ct = default)
-        => ExecuteFeatureRequest(true, (_, token) => GetFeaturesCoreAsync(token), ct, featureConfiguration: true);
+        => ExecuteFeatureRequest(true, async (actor, t) => await GetFeaturesCoreAsync(t,
+            actor == null ? null : await FeatureSources.Allowed(_db,actor,t)), ct, featureConfiguration: true);
 
     public async Task CancelAsync(Guid id, Guid requestedById, string? requestedBy, CancellationToken ct = default)
     {
         await ExecuteFeatureRequest(false, async (actor, token) =>
         {
+            if (actor != null)
+            {
+                var allowed = await FeatureSources.Allowed(_db,actor,token);
+                if (!await _db.WmsFeatureFlagChanges.AsNoTracking().AnyAsync(x => x.Id == id && allowed.Contains(x.WarehouseCd),token))
+                    throw WmsControl.Hidden();
+            }
             await CancelCoreAsync(id, actor == null ? requestedById : actor.UserId,
                 actor == null ? requestedBy : actor.UserName, token);
             return true;
@@ -63,6 +92,7 @@ public sealed partial class WmsFeatureFlagChangeService
                             LOCK TABLE public."T_Warehouse", public."T_WmsFeatureFlag", public."Wf_ApprovalBinding",
                                 public."Wf_FlowDef", public."Wf_FlowDefVersion" IN SHARE MODE
                             """, token);
+                    await WmsControl.RequireAccess(_db, actor, "wms-mobile", "device-manage", !read, token);
                     var result = await body(actor, token);
                     if (await _session.CurrentActor(token) != actor.UserId)
                         throw new OrderPriceCorrectionException("REAUTH_REQUIRED", 401);

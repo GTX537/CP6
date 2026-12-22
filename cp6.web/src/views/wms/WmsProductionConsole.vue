@@ -1,17 +1,12 @@
 <template>
   <div>
     <el-tabs v-model="tab" @tab-change="loadTab">
-      <el-tab-pane label="Rollout" name="rollout" v-permission="'wms-mobile:device-manage'">
+      <el-tab-pane label="功能变更" name="rollout" v-permission="'wms-mobile:device-manage'">
+        <WmsControlPanel v-if="tab === 'rollout'" mode="feature" />
         <div class="tab-toolbar">
-          <el-button type="primary" @click="openFeatureChange()">Request new warehouse</el-button>
-          <el-button @click="loadFeatureFlags">Refresh</el-button>
+          <strong>当前配置与历史申请</strong>
+          <el-button @click="loadFeatureFlags">刷新</el-button>
         </div>
-        <el-alert
-          :closable="false"
-          type="warning"
-          title="Production feature flags are read-only here. Every change requires OA approval by a different person."
-          class="rollout-alert"
-        />
         <el-table :data="featureFlags">
           <el-table-column prop="warehouseCd" label="Warehouse" />
           <el-table-column label="Production MOVE">
@@ -32,14 +27,6 @@
           <el-table-column label="Approval" min-width="160">
             <template #default="{ row }">
               <el-tag v-if="hasPendingFeatureChange(row.warehouseCd)" type="warning">Pending</el-tag>
-              <el-button
-                v-else
-                text
-                type="primary"
-                @click="openFeatureChange(row)"
-              >
-                Request change
-              </el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -77,35 +64,8 @@
         </el-table>
       </el-tab-pane>
 
-      <el-tab-pane label="Task scopes" name="scopes" v-permission="'pub-data-scope:query'">
-        <div class="tab-toolbar">
-          <el-input-number v-model="scopeRoleId" :min="2" :max="999999" />
-          <el-button @click="loadRoleScopes">Load role</el-button>
-          <el-button v-permission="'pub-data-scope:edit'" type="primary" @click="addRoleScope">Add scope</el-button>
-          <el-button v-permission="'pub-data-scope:edit'" type="success" @click="saveRoleScopes">Save scopes</el-button>
-        </div>
-        <el-alert
-          :closable="false"
-          type="info"
-          title="Blank area grants the whole warehouse. A role with no scope is denied all WMS task data. Administrator role 1 is always unrestricted."
-        />
-        <el-table :data="roleScopes" class="scope-table">
-          <el-table-column label="Warehouse" min-width="160">
-            <template #default="{ row }">
-              <el-input v-model="row.warehouseCd" placeholder="W01 or *" />
-            </template>
-          </el-table-column>
-          <el-table-column label="Area" min-width="160">
-            <template #default="{ row }">
-              <el-input v-model="row.areaCd" placeholder="Blank = whole warehouse" />
-            </template>
-          </el-table-column>
-          <el-table-column label="Action" width="100">
-            <template #default="{ $index }">
-              <el-button v-permission="'pub-data-scope:edit'" text type="danger" @click="removeRoleScope($index)">Remove</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+      <el-tab-pane label="角色作业范围" name="scopes" v-permission="'pub-data-scope:query'">
+        <WmsControlPanel v-if="tab === 'scopes'" mode="role" />
       </el-tab-pane>
 
       <el-tab-pane label="Analytics" name="analytics" v-permission="'wms-mobile:analytics'">
@@ -300,35 +260,6 @@
       </div>
       <template #footer><el-button type="primary" @click="createActivation">Generate one-time QR</el-button></template>
     </el-dialog>
-    <el-dialog v-model="featureChangeVisible" title="Request production feature change" width="620px">
-      <el-form label-width="180px">
-        <el-form-item label="Warehouse">
-          <el-input v-model="featureChangeForm.warehouseCd" :disabled="Boolean(featureChangeBase)" />
-        </el-form-item>
-        <el-form-item label="Production MOVE">
-          <el-switch v-model="featureChangeForm.productionMoveEnabled" />
-        </el-form-item>
-        <el-form-item label="Serial / LPN">
-          <el-switch v-model="featureChangeForm.serialLpnEnabled" />
-        </el-form-item>
-        <el-form-item label="Scan retention (days)">
-          <el-input-number v-model="featureChangeForm.scanRetentionDays" :min="30" :max="3650" />
-        </el-form-item>
-        <el-form-item label="Reason">
-          <el-input v-model="featureChangeForm.reason" type="textarea" :rows="3" />
-        </el-form-item>
-        <el-form-item label="External change ticket">
-          <el-input v-model="featureChangeForm.changeTicket" placeholder="CHG-..." />
-        </el-form-item>
-        <el-form-item label="R2A evidence URI">
-          <el-input v-model="featureChangeForm.evidenceUri" placeholder="s3://... or https://..." />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="featureChangeVisible = false">Close</el-button>
-        <el-button type="primary" @click="submitFeatureChange">Submit for OA approval</el-button>
-      </template>
-    </el-dialog>
 
     <WmsSerialLpnDialogs
       ref="serialLpnDialogs"
@@ -339,7 +270,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
 import { usePermissionStore } from '@/stores/permission'
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
@@ -348,10 +280,11 @@ import { productionApi } from '@/api/wms/production'
 import { buildDeviceActivationPayload, type ScannerHidTerminator } from '@/utils/deviceActivation'
 import { formatDateTimeCell } from '@/utils/format'
 import WmsSerialLpnDialogs from './WmsSerialLpnDialogs.vue'
+import WmsControlPanel from './WmsControlPanel.vue'
 import type {
   BarcodeAlias, BarcodeImportResult, BarcodeProfile, ClientDevice, LabelJob,
   LabelTemplate, LogisticsUnit, StockSerial, TaskAnalytics, WmsFeatureFlag,
-  WmsFeatureFlagChange, WmsFeatureFlagChangeStatus, WmsRoleScope,
+  WmsFeatureFlagChange, WmsFeatureFlagChangeStatus,
 } from '@/api/wms/production'
 
 const tab = ref('rollout')
@@ -373,19 +306,18 @@ async function loadAnalytics() {
 }
 const featureFlags = ref<WmsFeatureFlag[]>([])
 const featureChanges = ref<WmsFeatureFlagChange[]>([])
-const featureChangeVisible = ref(false)
-const featureChangeBase = ref<WmsFeatureFlag>()
-const featureChangeForm = reactive({
-  warehouseCd: '',
-  productionMoveEnabled: false,
-  serialLpnEnabled: false,
-  scanRetentionDays: 180,
-  reason: '',
-  changeTicket: '',
-  evidenceUri: '',
+let featureSequence = 0
+function clearHistory() {
+  featureSequence++
+  featureFlags.value = []
+  featureChanges.value = []
+}
+watch(tab, clearHistory, { flush: 'sync' })
+onMounted(() => window.addEventListener(AUTH_EVENT, clearHistory))
+onBeforeUnmount(() => {
+  clearHistory()
+  window.removeEventListener(AUTH_EVENT, clearHistory)
 })
-const scopeRoleId = ref(20)
-const roleScopes = ref<WmsRoleScope[]>([])
 const devices = ref<ClientDevice[]>([])
 const barcodes = ref<BarcodeAlias[]>([])
 const barcodeProfiles = ref<BarcodeProfile[]>([])
@@ -416,7 +348,6 @@ const metrics = computed(() => [
 
 async function loadTab(name: string | number) {
   if (name === 'rollout') await loadFeatureFlags()
-  if (name === 'scopes') await loadRoleScopes()
   if (name === 'analytics') await loadAnalytics()
   if (name === 'devices') await loadDevices()
   if (name === 'barcodes') await loadBarcodes()
@@ -426,33 +357,14 @@ async function loadTab(name: string | number) {
 }
 async function loadDevices() { devices.value = (await productionApi.devices({ pageSize: 100 })).items }
 async function loadFeatureFlags() {
-  [featureFlags.value, featureChanges.value] = await Promise.all([
-    productionApi.featureFlags(),
-    productionApi.featureChanges(),
-  ])
-}
-async function loadRoleScopes() {
-  roleScopes.value = await productionApi.roleScopes(scopeRoleId.value)
-}
-function addRoleScope() {
-  roleScopes.value.push({
-    roleId: scopeRoleId.value,
-    warehouseCd: '',
-    areaCd: '',
-  })
-}
-function removeRoleScope(index: number) {
-  roleScopes.value.splice(index, 1)
-}
-async function saveRoleScopes() {
-  roleScopes.value = await productionApi.replaceRoleScopes(
-    scopeRoleId.value,
-    roleScopes.value.map(scope => ({
-      warehouseCd: scope.warehouseCd.trim(),
-      areaCd: scope.areaCd?.trim() || undefined,
-    })),
-  )
-  ElMessage.success('Role task scope saved')
+  const n = ++featureSequence, stamp = identityStamp()
+  const current = () => n === featureSequence && stamp === identityStamp() && tab.value === 'rollout'
+    && analyticsPermission.loaded && analyticsPermission.has('wms-mobile:device-manage')
+  if (!current()) return
+  try {
+    const [flags, changes] = await Promise.all([productionApi.featureFlags(), productionApi.featureChanges()])
+    if (current()) { featureFlags.value = flags; featureChanges.value = changes }
+  } catch { if (current()) clearHistory() }
 }
 function hasPendingFeatureChange(warehouseCd: string) {
   return featureChanges.value.some(change =>
@@ -464,59 +376,11 @@ function featureStatusType(status: WmsFeatureFlagChangeStatus) {
   if (status === 'REJECTED' || status === 'FAILED') return 'danger'
   return 'info'
 }
-function openFeatureChange(flag?: WmsFeatureFlag) {
-  featureChangeBase.value = flag
-  Object.assign(featureChangeForm, {
-    warehouseCd: flag?.warehouseCd ?? '',
-    productionMoveEnabled: flag?.productionMoveEnabled ?? false,
-    serialLpnEnabled: flag?.serialLpnEnabled ?? false,
-    scanRetentionDays: flag?.scanRetentionDays ?? 180,
-    reason: '',
-    changeTicket: '',
-    evidenceUri: '',
-  })
-  featureChangeVisible.value = true
-}
-async function submitFeatureChange() {
-  if (!featureChangeForm.warehouseCd.trim()) {
-    ElMessage.error('Warehouse is required')
-    return
-  }
-  if (!featureChangeForm.reason.trim()) {
-    ElMessage.error('Reason is required')
-    return
-  }
-  if (!featureChangeForm.changeTicket.trim()) {
-    ElMessage.error('External change ticket is required')
-    return
-  }
-  if (featureChangeForm.serialLpnEnabled && !featureChangeForm.productionMoveEnabled) {
-    ElMessage.error('Serial / LPN requires Production MOVE')
-    return
-  }
-  if (!featureChangeBase.value?.serialLpnEnabled
-      && featureChangeForm.serialLpnEnabled
-      && !featureChangeForm.evidenceUri.trim()) {
-    ElMessage.error('R2A exit evidence URI is required before enabling Serial / LPN')
-    return
-  }
-  await productionApi.requestFeatureChange({
-    warehouseCd: featureChangeForm.warehouseCd.trim(),
-    productionMoveEnabled: featureChangeForm.productionMoveEnabled,
-    serialLpnEnabled: featureChangeForm.serialLpnEnabled,
-    scanRetentionDays: featureChangeForm.scanRetentionDays,
-    rowVersion: featureChangeBase.value?.rowVersion ?? '',
-    reason: featureChangeForm.reason.trim(),
-    changeTicket: featureChangeForm.changeTicket.trim(),
-    evidenceUri: featureChangeForm.evidenceUri.trim() || undefined,
-  })
-  featureChangeVisible.value = false
-  ElMessage.success('Feature change submitted to OA approval')
-  await loadFeatureFlags()
-}
 async function cancelFeatureChange(change: WmsFeatureFlagChange) {
+  const n = ++featureSequence, stamp = identityStamp()
   await productionApi.cancelFeatureChange(change.id)
-  ElMessage.success('Feature change cancelled')
+  if (n !== featureSequence || stamp !== identityStamp() || tab.value !== 'rollout') return
+  ElMessage.success('历史申请已取消')
   await loadFeatureFlags()
 }
 async function loadBarcodes() {
@@ -668,7 +532,6 @@ onMounted(() => loadTab(tab.value))
 .tab-toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .rollout-alert { margin-bottom: 12px; }
 .failure-code { margin-top: 4px; color: var(--el-color-danger); font-size: 12px; }
-.scope-table { margin-top: 12px; }
 .field-suffix { margin-left: 8px; color: var(--el-text-color-secondary); }
 .activation-qr { display: grid; justify-items: center; gap: 12px; }
 .activation-qr img { width: 300px; height: 300px; }

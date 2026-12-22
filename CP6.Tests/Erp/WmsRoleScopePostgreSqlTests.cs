@@ -27,7 +27,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         db.Warehouses.Add(new(){WarehouseCd="W2",WarehouseName="SIMULATED WAREHOUSE"});
         db.Locations.Add(new(){WarehouseCd="W2",LocationCd="W2-SRC",AreaCd="SECOND"});
         db.WmsRoleScopes.Add(new(){RoleId=73,WarehouseCd="W1",AreaCd="SOURCE",Creator="original"});
-        await db.SaveChangesAsync();db.ChangeTracker.Clear();return h;
+        await db.SaveChangesAsync();db.ChangeTracker.Clear();
+        await SimulateDelegation(h, h.User, 72);
+        await SimulateDelegation(h, h.User);
+        return h;
+    }
+    private static async Task<ReplaceWmsRoleScopesRequest> VersionedScope(Harness h, ReplaceWmsRoleScopesRequest input, int role = 73)
+    {
+        var frame = await ScopeService(h, h.User).ScopeAsync(role);
+        var grants = input.Scopes.Select(i => new ControlGrant(i.WarehouseCd, i.AreaCd ?? "")).ToArray();
+        return new() { Scopes = input.Scopes, Control = ScopeCommand(frame, grants) };
     }
     private static ReplaceWmsRoleScopesRequest RoleScopeInput()=>new(){Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="W2"}}};
     private static ReplaceWmsRoleScopesRequest RoleScopeOriginal()=>new(){Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="W1",AreaCd="SOURCE"}}};
@@ -39,7 +48,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h=await RoleScopeSeed();await using var administrator=await TenantManagementSeed();var db=h.Db;var tenant=h.Tenant;var connection=db.Database.GetConnectionString()!;
         await using var host=await AuthenticationApiProcess.Start(connection);var actor=await Login(host,h);var manager=await Login(host,administrator);
         var stock=await PalletStockRows(h);
+        var first = await VersionedScope(h, RoleScopeInput());
+        ReplaceWmsRoleScopesRequest second = first;
         using var normal=await Send("A");Assert.True(normal.StatusCode==HttpStatusCode.OK,await OperationsFailure(normal));
+        second = await VersionedScope(h, RoleScopeOriginal());
         Assert.Equal(stock,await PalletStockRows(h));
         using var current=await host.Send(OperationsRequest(manager,HttpMethod.Get,ManagementPath(tenant)));var active=await NumberHttpData<TenantManagementSnapshotV1>(current);
         await using var business=new NpgsqlConnection(connection);await business.OpenAsync();await using var target=new NpgsqlConnection(connection);await target.OpenAsync();await using var observer=new NpgsqlConnection(connection);await observer.OpenAsync();
@@ -68,10 +80,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var deniedAgain=await Send("A");Assert.Equal(HttpStatusCode.Unauthorized,deniedAgain.StatusCode);Assert.Equal(before,await RoleScopeWriteSet(h));
         using var reactivated=await host.Send(OperationsRequest(manager,HttpMethod.Post,ManagementPath(tenant,"/commands"),new TenantManagementCommandV1("role-scope-reactivate-"+operation,suspended.Snapshot.Revision,"reactivate",null)));
         Assert.True((await NumberHttpData<TenantManagementReceiptV1>(reactivated)).Snapshot.Enable);actor=await Login(host,h);
+        second = await VersionedScope(h, RoleScopeOriginal());
         using var recovered=await Send("B");Assert.True(recovered.StatusCode==HttpStatusCode.OK,await OperationsFailure(recovered));Assert.Equal(stock,await PalletStockRows(h));
 
         Task<HttpResponseMessage> Send(string suffix)=>host.Send(OperationsRequest(actor,operation=="get"?HttpMethod.Get:HttpMethod.Put,
-            "api/v2/admin/wms-role-scopes/73",operation=="get"?null:suffix=="A"?RoleScopeInput():RoleScopeOriginal()));
+            "api/v2/admin/wms-role-scopes/73",operation=="get"?null:suffix=="A"?first:second));
     }
 
     [CurrentPermissionPostgresFact]
@@ -105,13 +118,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var host=await AuthenticationApiProcess.Start(connection);var actor=await Login(host,h);var manager=await Login(host,administrator);
         using var current=await host.Send(OperationsRequest(manager,HttpMethod.Get,ManagementPath(h.Tenant)));var active=await NumberHttpData<TenantManagementSnapshotV1>(current);
         await using var business=new NpgsqlConnection(connection);await business.OpenAsync();await using var observer=new NpgsqlConnection(connection);await observer.OpenAsync();
+        var input = await VersionedScope(h, RoleScopeInput());
         Task<HttpResponseMessage> writing,pause;FenceWait businessWait;FenceWait? pauseWait=null;
         await using(var locked=await business.BeginTransactionAsync())
         {
             await using var barrier=new NpgsqlCommand("LOCK TABLE public.\"T_WmsRoleScope\" IN ACCESS EXCLUSIVE MODE",business,locked);await barrier.ExecuteNonQueryAsync();
             try
             {
-                writing=host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/73",RoleScopeInput()));businessWait=await SerialNativeWait(observer,business.ProcessID,business.ProcessID,"role-scope-business",writing);
+                writing=host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/73",input));businessWait=await SerialNativeWait(observer,business.ProcessID,business.ProcessID,"role-scope-business",writing);
                 pause=host.Send(OperationsRequest(manager,HttpMethod.Post,ManagementPath(h.Tenant,"/commands"),new TenantManagementCommandV1("role-scope-business-first",active.Revision,"suspend",null)));
                 try{pauseWait=await SerialNativeWait(observer,businessWait.Backend,business.ProcessID,"role-scope-pause-after-business",pause);}
                 catch(Xunit.Sdk.XunitException) when(pause.IsCompletedSuccessfully){ }
