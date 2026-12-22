@@ -139,3 +139,39 @@
 | c1-calc | 4/4。[基准与精度](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L17)、[两个库存 Root](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L128)、[原版逆算](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L382)、[替代约束](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L422)。复用实际入库 EA，真实创建 BOX，错误单位摘要和撤权均拒，保留目标区域时撤源区域仍不可读。输入量、输出量、许可占用和偏离占用均按原表核对。 |
 
 C1 合计 37 个不同后端测试实例、16 个页面用例通过，0 跳过。早期失败保留，不计入通过次数。c1-build1 的 Plan 命名空间冲突通过明确限定 KitCompositionV1.Plan 解决。c1-build2 至 c1-build5 对应投入不同的后端代码和用例，最终 c1-build5.log 十项目、0 错误、314 条警告，未见本卡文件警告。commands.txt、timing.txt 给出实际调用和计时。ports-after.json 核 6 个测试端口及浏览器回放端口均释放。未运行全量回归、远端检查、Actions 或部署，未合并、未推送、未释放席位。
+
+## 2026-12-22 主线接合
+
+在 DEV-4 的原分支上普通合并本机已核 `origin/main`（691c693027e9c9acc8708124d03709862dc56530），开工头为 4751e4013b1a3e361171c771bffcb66a94d08a90。接合不改变 WP10-26 的业务、授权或原 AC 出口。证据目录为 `D:/CP6-test-artifacts/WP10-26/sync-20261222T130714Z/`。
+
+仅两处冲突。按共同基线与两个父提交逐项核对，结果见 `union.json`。
+
+- [Core 目录](../../../../CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json)保留 2541 个触发器、787 个函数及 370 条迁移。主线新增 5 条迁移，套件迁移按时间戳排在 20261220210500_TelemetryV1 之后。完整迁移名不重不漏，原有两个 20261104041000 开头的不同迁移保持原序。
+- [WMS 登记](../../../../CP6.WebApi/Seed/WmsPermissionSeed.cs#L128)的 Actions 与 OwnerActions 合计 193 个不同的菜单与动作组合。主线新增的 5 个预留动作和 5 个遥测动作全部保留。相对主线只增加 425 的 prepare、approve，去掉这行即与主线逐字节相同。未改变角色授权逻辑。
+
+### 准入与库存切点
+
+| 变更 | 对套件计划的影响 |
+|---|---|
+| WP10-08 库存预留 | 预留、分配和释放改变已提交的 Claim 与可用份额。[库存事实](../../../../CP6.Core/Services/Wms/StockKernel/StockSourceFactsV1.cs#L97)按切点计算覆盖和余额。[套件筛选](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Stock.cs#L35)只取 CONSUME 下的完整事实，排除受控区间，扣除限制段，不操作 Claim。原计划不会据此获得实际用量。 |
+| WP10-30 补货 | [补货](../../../../CP6.Core/Services/Wms/StockOperationsService.Replenish.cs#L12)以 MOVE 取库存事实，套件使用独立的用途、需求和基线。共享切点读取和库位范围。已提交移动可能使旧选择失效，[套件切点](../../../../CP6.Core/Services/Wms/StockOperationsService.Kit.cs#L27)在终检重读原生水位和内容摘要。OperationsOwnerV1.cs:297 的新增重试条件限补货 generate，不改变套件的重试与恢复。 |
+| #1500 锁计划 | [库存锁目录](../../../../CP6.Core/Services/Wms/StockKernel/StockProfileRegistryV1.cs#L86)补齐订单、订单行与工单触发器。虽与业务表锁覆盖的表有交集，套件沿用 OperationsOwnerV1.cs:452–477 的业务图和主数据表锁，不执行补货移动或数量过账，不增加 Root 写锁。 |
+| WP10-25 仓库控制（#1495） | [范围替换](../../../../CP6.Core/Services/Wms/WmsRoleScopeService.Control.cs#L120)更新 WmsRoleScopes。[当前库位](../../../../CP6.Core/Services/Integration/OperationsAccessV1.Replenish.cs#L19)及源、目标与库存原件披露继续按当前授权核对，撤销区域后不能查回失权订单。FeatureGate.cs:13–30 管控移动和序列等实际写者，计划不调用这些写者。 |
+
+交叉点是已提交的库存事实和当前范围。未发现会改变计划准入、原件含义或零数量效果的冲突。未更改主线服务，也未执行其他卡的业务验收。
+
+### 本轮验证和复用
+
+重步骤依次通过 heavy-guard，指令与计时见 `commands.txt`、`timing.txt`，结果见 `verified.json`。以接合后的工作区作为构建和测试输入，运行器记录的 HEAD 为合并提交前的开工头。
+
+| 步骤 | 证据与结果 |
+|---|---|
+| Release 构建 | 采用与 C1 相同的 KitPlan.proj，/m:2 一次构建十项目，0 错误、313 条警告，未见套件相关文件警告。见 `build-summary.json`。 |
+| 目录重放 | [仓内生成器](../../../../CP6.Tests/Persistence/Tenancy/IdentityDirectoryCoreCatalogPostgresTests.cs#L29)在生成模式下 1/1。Core 目录和身份依赖目录分别为 1072024、7973 字节，均与暂存区及工作区逐字节一致。见 `replay-check.json`。 |
+| 常规门禁 | `gates/summary.json` 共 10/10，0 失败、0 跳过。WMS 反射与种子 4 项、常规 Core 目录与身份依赖 2 项、套件从遥测迁移前滚和直接授权 1 项。其余 3 项见下行。 |
+| 主路径与交叉用例 | [双 Root 主路径](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L128)验证精确 12+8、库存水位变化、换版、零数量和源区域撤权。[查询门](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L244)验证零范围、原键查回、终检、40001 与提交失联。[库存切点](../../../../CP6.Tests/Erp/StockSourceCutPostgreSqlTests.cs#L85)验证同事务释放不计入当前观察，提交后新切点背书量为 20，旧切点仍为 30，外层回滚无残留。 |
+| 隔离与清理 | PostgreSQL 18 使用 55972–55977，--no-build、--jobs 1、单组上限 900 秒。重放和常规校验走不同分支，未重复计数。5 份 TRX 摘要与分组结果匹配，端口均已释放。 |
+
+按 `inputs.json` 比对 C1 的 blobs.txt 和 latest-results.json。套件逻辑、用例、旧入口、相关前端输入及工程文件未变，Program.cs 的套件注册增量相同。复用 C1 的 28 个后端实例（c1-calc 3、c1-final 1、c1-core1 1、c1-legacy 23），复用两份页面 spec 的 16 个用例、vue-tsc 和交互回放。本轮未重做整站类型检查，未将其他模块的界面变动计为本卡验证。
+
+保留首轮真实非空送审拒绝及 C1 的模拟边界。专业输入和限制来源使用隔离夹具，未验真实大原件送审、新命令 HTTP 全链、实物组拆及跨模块现场采用。未运行全量、远端、Actions、部署或真实库操作。原验收与剩余责任见上方 C1 表。

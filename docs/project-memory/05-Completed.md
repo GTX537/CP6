@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP11-36 FIFO移动平均标准和个别计价](../development/evidence/WP11-36/DELIVERY.md)（DONE），核对时间 `2026-12-20T15:11:49.9507398Z`。
+- [WP10-25 仓库scope授权、功能变更与真实DRAIN](../development/evidence/WP10-25/DELIVERY.md)（DONE），核对时间 `2026-12-22T01:33:23.2415617Z`。
 
 ### 已关闭目标
 

@@ -16,6 +16,64 @@ public sealed class WmsFeatureFlagChangesController : ControllerBase
 {
     private readonly IWmsFeatureFlagChangeService _service;
     private readonly ICurrentPermissionContext _permissions;
+    private IWmsControlFeatures Controls => _service as IWmsControlFeatures
+        ?? throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("REQUIRED_FENCED", 503);
+
+    [HttpGet("~/api/wms/controls/features/{warehouse}")]
+    [RequirePermission("wms-mobile", "device-manage", HideDeniedResource = true)]
+    public Task<FeatureContext> Context(string warehouse, CancellationToken ct) => Controls.FeatureAsync(warehouse, ct);
+
+    [HttpGet("~/api/wms/controls/feature-changes/{id:guid}")]
+    [RequirePermission("wms-mobile", "device-manage", HideDeniedResource = true)]
+    public Task<FeatureView> Detail(Guid id, CancellationToken ct) => Controls.ChangeAsync(id, ct);
+
+    [HttpGet("~/api/wms/controls/operations/{operationId:guid}")]
+    [RequirePermission("wms-mobile", "device-manage", HideDeniedResource = true)]
+    public Task<FeatureReceipt> Original(Guid operationId, string contractVersion, string command, string targetKey, CancellationToken ct)
+    {
+        if (contractVersion != WmsControl.Contract) throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("RESOURCE_NOT_FOUND",404);
+        return Controls.OriginalFeatureAsync(operationId, command, targetKey, ct);
+    }
+
+    [HttpPost("~/api/wms/controls/feature-changes")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> Create([FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.CreateFeatureAsync(WmsControl.Decode<CreateFeature>(body), ct));
+
+    [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/approval-requests")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> SubmitApproval(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.SubmitFeatureAsync(id, WmsControl.Decode<SubmitFeature>(body), ct));
+
+    [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/drain-preparations")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> Prepare(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.PrepareDrainAsync(id, WmsControl.Decode<PrepareDrain>(body), ct));
+
+    [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/drain-releases")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> ReleaseDrain(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.ReleaseDrainAsync(id, WmsControl.Decode<ReleaseDrain>(body), ct));
+
+    [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/applications")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> Apply(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.ApplyFeatureAsync(id, WmsControl.Decode<ApplyFeature>(body), ct));
+
+    [HttpPost("~/api/wms/controls/feature-changes/{id:guid}/cancel")]
+    [RequirePermission("wms-mobile", "device-manage")]
+    public async Task<IActionResult> CancelDraft(Guid id, [FromBody] System.Text.Json.JsonElement body, CancellationToken ct) =>
+        Result(await Controls.CancelFeatureAsync(id, WmsControl.Decode<CancelFeature>(body), ct));
+
+    private IActionResult Result(FeatureReceipt r) => r.Code switch
+    {
+        "DRAFT" => StatusCode(201, r),
+        "SUBMITTED" or "ACCEPTED_PENDING" => Accepted(r),
+        "APPLIED" or "PREPARED" or "CANCELLED" or "RELEASED" => Ok(r),
+        "FEATURE-DEPENDENCY" or "FEATURE-NO-CHANGE" => UnprocessableEntity(r),
+        "OUTCOME_UNKNOWN" or "FAILED_NO_EFFECT" => StatusCode(503, r),
+        _ => Conflict(r)
+    };
 
     public WmsFeatureFlagChangesController(
         IWmsFeatureFlagChangeService service,

@@ -117,6 +117,10 @@ public partial class StockMovementService : IStockMovementService
                 _db.Stocks.Add(stock);
             }
 
+            if(posting==null && _db.Database.IsNpgsql() && stock.Id!=Guid.Empty &&
+                (req.TxnType is WmsTxnType.RSV or WmsTxnType.UNRSV or WmsTxnType.OUT ||
+                 req.TxnType is WmsTxnType.MOVE or WmsTxnType.ADJ && req.Qty<0))
+                await Reservations.ReservationUseGateV1.CheckLegacyRow(_db,stock.Id,ct);
             var binding=_db.Database.IsNpgsql()?await InheritanceAccess.BeginStockTransaction(stock,ct):null;
 
             // 在庫数の更新（種別毎にロジック分岐）

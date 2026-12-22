@@ -1,4 +1,3 @@
-using System.Data.Common;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Platform;
@@ -20,42 +19,30 @@ public sealed partial class WmsRoleScopeService
         _requestCancellation = requestCancellation;
     }
 
-    public Task<IReadOnlyList<WmsRoleScopeDto>> GetAsync(int roleId, CancellationToken ct = default)
-        => ExecuteRoleScope("query", null, true, (_, token) => GetCoreAsync(roleId, token), ct);
+    public async Task<IReadOnlyList<WmsRoleScopeDto>> GetAsync(int roleId, CancellationToken ct = default)
+        => !db.Database.IsNpgsql() ? await GetCoreAsync(roleId, ct)
+            : Project(roleId, (await ScopeAsync(roleId, ct)).GrantItems);
 
-    public Task<IReadOnlyList<WmsRoleScopeDto>> ReplaceAsync(int roleId, ReplaceWmsRoleScopesRequest request,
+    public async Task<IReadOnlyList<WmsRoleScopeDto>> ReplaceAsync(int roleId, ReplaceWmsRoleScopesRequest request,
         string? userName, CancellationToken ct = default)
-        => ExecuteRoleScope("edit", userName, false, (actor, token) => ReplaceCoreAsync(roleId, request, actor, token), ct);
-
-    private async Task<T> ExecuteRoleScope<T>(string action, string? userName, bool read,
-        Func<string?, CancellationToken, Task<T>> body, CancellationToken ct)
     {
-        if (!db.Database.IsNpgsql()) return await body(userName, ct);
-        if (_administration?.Owns(db) != true || _session == null)
-            throw new OrderPriceCorrectionException("WMS_SCOPE_AUTHORITY_UNAVAILABLE", 503);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _requestCancellation);
-        try
-        {
-            return await _administration.ExecuteCurrentAsync("pub-data-scope:" + action, _session.CurrentActor,
-                async (actor, token) =>
-                {
-                    await db.Database.ExecuteSqlRawAsync("LOCK TABLE public.\"T_WmsRoleScope\" IN "
-                        + (read ? "SHARE" : "SHARE ROW EXCLUSIVE") + " MODE", token);
-                    await db.Database.ExecuteSqlRawAsync("""
-                        LOCK TABLE public."Sys_Roles", public."T_Warehouse", public."T_Location" IN SHARE MODE
-                        """, token);
-                    var result = await body(actor.UserName, token);
-                    if (await _session.CurrentActor(token) != actor.UserId)
-                        throw new OrderPriceCorrectionException("REAUTH_REQUIRED", 401);
-                    return result;
-                }, linked.Token);
-        }
-        catch (IamAdministrationExceptionV1 error)
-        {
-            throw new OrderPriceCorrectionException(error.Message == "IAM_OPERATION_UNKNOWN"
-                ? "WMS_SCOPE_OUTCOME_UNKNOWN" : error.Message, error.Status, error);
-        }
-        catch (Exception error) when (error is DbException or DbUpdateException)
-        { throw new OrderPriceCorrectionException("WMS_SCOPE_AUTHORITY_UNAVAILABLE", 503, error); }
+        if (!db.Database.IsNpgsql()) return await ReplaceCoreAsync(roleId, request, userName, ct);
+        if (request.Control == null)
+            return await ScopeTransaction<IReadOnlyList<WmsRoleScopeDto>>(true, async (_, t) =>
+            {
+                if (!await RoleExistsAsync(roleId, t)) throw WmsControl.Hidden();
+                throw new OrderPriceCorrectionException("SCOPE-REVISION-REQUIRED", 428);
+            }, ct);
+        if (request.Scopes == null || request.Control.Body?.GrantItems == null ||
+            !request.Scopes.Select(i => new ControlGrant(i.WarehouseCd, i.AreaCd ?? "")).SequenceEqual(request.Control.Body.GrantItems))
+            throw WmsControl.Invalid();
+        var receipt = await ReplaceScopeAsync(roleId, request.Control, ct);
+        if (receipt.Code != "APPLIED") throw WmsControl.Conflict(receipt.Code);
+        return Project(roleId, receipt.After!);
     }
+
+    private static WmsRoleScopeDto[] Project(int roleId, ControlGrant[] grants) =>
+        grants.Select(g => new WmsRoleScopeDto { RoleId = roleId, WarehouseCd = g.WarehouseCd,
+            AreaCd = g.AreaCd == "" ? null : g.AreaCd }).ToArray();
+
 }

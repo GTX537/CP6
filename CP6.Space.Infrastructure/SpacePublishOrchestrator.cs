@@ -158,6 +158,7 @@ public sealed partial class SpacePublishOrchestrator :
                         SpaceErrorCodes.ModelNotFound,
                         "The target model was not found.");
         _access.EnsureSiteAccess(model.SiteId, write: true);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, cancellationToken);
         EnsureProductionTarget(target);
 
         var warehouse = await _warehouses.ResolveAsync(

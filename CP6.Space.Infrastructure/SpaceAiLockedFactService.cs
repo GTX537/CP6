@@ -11,7 +11,8 @@ namespace CP6.Space.Infrastructure;
 public sealed class SpaceAiLockedFactService(
     SpaceContext context,
     ISpaceExecutionContext execution,
-    ISpaceDesignAccessEvaluator access) : ISpaceAiLockedFactService
+    ISpaceDesignAccessEvaluator access,
+    ISpaceDesignWriteAuthority? writeAuthority = null) : ISpaceAiLockedFactService
 {
     public async Task<IReadOnlyList<SpaceAiInheritedLockedFact>>
         MaterializeAsync(
@@ -49,10 +50,11 @@ public sealed class SpaceAiLockedFactService(
             if (replay.Length > 0)
             {
                 if (transaction is not null)
-                    await transaction.CommitAsync(cancellationToken);
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                 return replay.Select(ToDto).ToArray();
             }
 
+            await SpaceFrozenWriteGate.CheckAsync(context, target.ModelVersionId, cancellationToken);
             var proposals = await context.GenerationProposals.AsNoTracking()
                 .Where(item =>
                     item.RunId == source.Id &&
@@ -62,7 +64,7 @@ public sealed class SpaceAiLockedFactService(
             if (proposals.Length == 0)
             {
                 if (transaction is not null)
-                    await transaction.CommitAsync(cancellationToken);
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                 return [];
             }
             var proposalIds = proposals.Select(item => item.Id).ToArray();
@@ -110,13 +112,13 @@ public sealed class SpaceAiLockedFactService(
             if (facts.Count == 0)
             {
                 if (transaction is not null)
-                    await transaction.CommitAsync(cancellationToken);
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                 return [];
             }
             context.GenerationLockedFacts.AddRange(facts);
             await context.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
-                await transaction.CommitAsync(cancellationToken);
+                await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
             return facts.Select(ToDto).ToArray();
         }
         catch (DbUpdateException)
@@ -191,9 +193,8 @@ public sealed class SpaceAiLockedFactService(
         if (!context.Database.IsRelational() ||
             context.Database.CurrentTransaction is not null)
             return null;
-        return await context.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
-            cancellationToken);
+        return await SpaceDesignWriteTransaction.BeginForPermissionAsync(context, writeAuthority,
+            "space:model:generate-ai", cancellationToken);
     }
 
     private static JsonElement ReadValue(JsonElement snapshot, string path)

@@ -86,6 +86,18 @@ public partial class StockMovementService
             throw Error("STOCK_ACTION_VERSION_CONFLICT",409);
         var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct,committed);
         var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,committed,ct);
+        if(request.WriteKind is "CLAIM_BACKING" or "CLAIM_ALLOCATE" or "CLAIM_RELEASE" or "CLAIM_REBIND" &&
+            admitted.ReservationPool==null && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
+            throw Error("STOCK_POOL_VERSION_CONFLICT",409);
+        if(request.WriteKind=="CLAIM_PICK" && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
+        {
+            var input=request.Input;
+            await Reservations.ReservationUseGateV1.Posting(_db,access,provider,locator,"PICK",cut.Authority,
+                admitted.Source.Action.Scope,[new(admitted.Subject,input.GetProperty("allocationId").GetGuid(),
+                    input.GetProperty("expectedClaimRevision").GetString()!,
+                    input.GetProperty("spans").Deserialize<ReturnStockSpanV1[]>(RmaFormalStoreV1.Json)!,"ALLOCATED")],
+                ct,input.GetProperty("pickExecutionRef").Deserialize<FulfilmentRefV1>(RmaFormalStoreV1.Json));
+        }
         await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db,
             changes.Where(change=>change.Change>0 && change.Control.State!="HOLD")
                 .Select(change=>change.Span.RootId).Distinct().ToArray(),committed,ct);

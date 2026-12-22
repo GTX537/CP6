@@ -15,25 +15,27 @@
           <el-input v-model="workOrderNo" style="width: 200px;" placeholder="WOyyyyMMdd-NNNN" @keyup.enter="loadWorkOrder" />
           <el-button type="primary" :icon="Search" @click="loadWorkOrder" style="margin-left: 8px;">{{ t('取得') }}</el-button>
         </el-form-item>
-        <el-form-item :label="t('作業者CD')">
+        <el-form-item v-if="!managed" :label="t('作業者CD')">
           <el-input v-model="operatorCd" style="width: 150px;" :placeholder="t('必須')" />
         </el-form-item>
       </el-form>
       <div v-if="workOrder" style="margin-top: 8px; display: flex; gap: 16px; flex-wrap: wrap;">
-        <el-tag size="large" :color="getStatusColor(workOrder.status)" effect="dark">
+        <el-tag v-if="!managed" size="large" :color="getStatusColor(workOrder.status)" effect="dark">
           {{ getStatusLabel(workOrder.status) }}
         </el-tag>
         <div><strong>{{ t('製品：') }}</strong>{{ workOrder.productCd }} / {{ workOrder.productName }}</div>
         <div><strong>{{ t('得意先：') }}</strong>{{ workOrder.customerCd }}</div>
         <div><strong>{{ t('生産数量：') }}</strong>{{ workOrder.productionQty }}</div>
-        <div><strong>{{ t('完了：') }}</strong>{{ workOrder.completedQty }}</div>
-        <div><strong>{{ t('不良：') }}</strong>{{ workOrder.defectQty }}</div>
+        <div v-if="!managed"><strong>{{ t('完了：') }}</strong>{{ workOrder.completedQty }}</div>
+        <div v-if="!managed"><strong>{{ t('不良：') }}</strong>{{ workOrder.defectQty }}</div>
         <div><strong>{{ t('納期：') }}</strong>{{ formatDate(workOrder.deliveryDate) }}</div>
       </div>
     </el-card>
 
     <!-- 工程別実績入力 -->
-    <el-card v-if="workOrder" shadow="never" style="margin-top: 12px;">
+    <ProductionExecutionPanel v-if="workOrder" :key="executionRead" :no="workOrder.workOrderNo"
+      @managed="managed = $event" />
+    <el-card v-if="workOrder && !managed" shadow="never" style="margin-top: 12px;">
       <template #header>{{ t('工程別実績入力') }}</template>
       <el-table :data="workOrder.processes" border stripe size="small" style="width: 100%;">
         <el-table-column :label="t('順')" width="60" align="center">
@@ -128,6 +130,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { productionResultApi } from '@/api/mes/mes'
+import ProductionExecutionPanel from './production-execution/ProductionExecutionPanel.vue'
 import {
   WORK_ORDER_STATUS_OPTIONS,
   PROCESS_STATUS_OPTIONS,
@@ -141,8 +144,15 @@ const { t } = useI18n()
 const workOrderNo = ref('')
 const operatorCd = ref('')
 const workOrder = ref<WorkOrderDto | null>(null)
+const managed = ref(false)
+const executionRead = ref(0)
 
 const dialogVisible = ref(false)
+watch(workOrder, () => {
+  executionRead.value++
+  managed.value = !!workOrder.value
+  dialogVisible.value = false
+}, { flush: 'sync' })
 let reads = 0, revision = 0
 const savedResultNo = ref('')
 const intent = useOperationsIntent(() => { reads++; workOrder.value = null; workOrderNo.value = ''; operatorCd.value = ''; dialogVisible.value = false; resetForm(); savedResultNo.value = '' })
