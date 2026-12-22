@@ -104,9 +104,7 @@ public sealed partial class QualityPolicyOwnerV1
         {
             var cut = await ReadDirectory(access,new(context.Mapping.Domain,context.Mapping.Stage), context.DirectoryRevision, ct);
             if (admission == null || admission.Disposition.Owner == Wms.IqcQualityNoticeV1.Owner && !iqcCurrent ||
-                !cut.Heads.Any(h => h.FamilyId == context.FamilyId && (h.State == "DISPOSED" || iqcCurrent && h.State == "OPEN") && h.Disposition == admission.Disposition &&
-                  Covers(h.Ranges,context.CanonicalRanges)) ||
-                HasOpen(cut,context.CanonicalRanges))
+                !AllowsOrdinaryUse(cut, context.FamilyId, admission.Disposition, context.CanonicalRanges, iqcCurrent))
                 throw Error("FAMILY_OBLIGATION_OPEN");
         }
         if (await CurrentStore().Use(effect,ct)!=null)
@@ -154,6 +152,11 @@ public sealed partial class QualityPolicyOwnerV1
             throw Error(selected.Resolution.Reason ?? "EXPECTED_MISMATCH",409);
         return await BeginGuard(caller, selected, effect, businessDigest, ct,admission);
     }
+
+    internal static bool AllowsOrdinaryUse(QualityFamilyCutV1 cut, string? family, EngineeringSourceRefV1 disposition,
+        QualityRangeV1[] ranges, bool iqcCurrent) =>
+        cut.Heads.Any(h => h.FamilyId == family && (h.State == "DISPOSED" || iqcCurrent && h.State == "OPEN") &&
+            h.Disposition == disposition && Covers(h.Ranges, ranges)) && !HasOpen(cut, ranges);
 
     private async Task RequireResultWriter(OperationsAccessV1 caller,QualityEffectIdentityV1 effect,CancellationToken ct)
     {

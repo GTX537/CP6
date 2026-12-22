@@ -16,7 +16,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         private sealed record DecisionFixture(Purchase Purchase, IqcInspectionOwnerV1 Author,
             IqcInspectionOwnerV1 Reviewer, SimulatedIqcObservations Evidence, IqcFrozenTaskV1 Task,
-            IqcLostCommitReply Commit, OperationsOwnerV1 Authority, IqcStockFixture Stock) : IAsyncDisposable
+            IqcLostCommitReply Commit, OperationsOwnerV1 Authority, IqcStockFixture Stock,
+            IqcPolicyFixture Policy, IqcTechnicalProof Technical) : IAsyncDisposable
         {
             public ValueTask DisposeAsync() => Purchase.DisposeAsync();
         }
@@ -57,8 +58,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 { AdditionalReader = professional.First };
             var simulation = new SimulatedIqcObservations(h, document);
             var stock = new IqcStockFixture(h);
+            var technical = new IqcTechnicalProof();
             var qap = IqcPolicyOwner(h, professional, purchase.Gr, family, new IqcQualityResultReaderV1(h.Db, authority, [simulation]),
-                stockSource?.Invoke(h, authority) ?? stock);
+                stockSource?.Invoke(h, authority) ?? stock, technical);
             await QualityNative(h, (access, ct) => qap.CommitFamilyControlAsync(h.Db, access, family.Owner, family.Registration, ct));
             var iqc = new IqcInspectionOwnerV1(h.Db, authority, ScopeFence(h), purchase.Gr, purchase.Inbound, qap, simulation);
             var candidate = Assert.Single((await iqc.DiscoverAsync(new("SIM-GR-SITE", null, null), default)).Items);
@@ -99,7 +101,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             view = await iqc.ReadAsync(id, default);
             await iqc.SubmitAsync(Guid.NewGuid(), id, view.Etag, new(view.Snapshot.Digest), default);
-            return new(purchase, iqc, reviewer, simulation, task, commit, authority, stock);
+            return new(purchase, iqc, reviewer, simulation, task, commit, authority, stock, policy, technical);
+        }
+
+        // 只改变当前资格答复，原件披露与其他夹具继续使用隔离库中实际签发的版本。
+        private sealed class IqcTechnicalProof : IQualityTechnicalNaSourceV1
+        {
+            private readonly SimulatedMasterNa source = new("REAL");
+            public string AuthorityOwner => source.AuthorityOwner;
+            internal Func<QualityTechnicalNaReadV1, QualityTechnicalNaReadV1>? Change { get; set; }
+
+            public async Task<QualityTechnicalNaReadV1?> ReadAuthorizedAsync(CP6.Core.EFDbContext.CP6Context db,
+                Guid reader, Guid environment, string mode, EngineeringSourceRefV1 reference, bool holdCurrent, CancellationToken ct)
+            {
+                var proof = await source.ReadAuthorizedAsync(db, reader, environment, mode, reference, holdCurrent, ct);
+                return holdCurrent && proof != null && Change != null ? Change(proof) : proof;
+            }
         }
     }
 }

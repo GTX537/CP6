@@ -4,6 +4,7 @@ using CP6.Core.EFDbContext;
 using CP6.Core.Services.Common;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Mes;
 using CP6.Core.Services.Wms;
 using CP6.Core.Services.Wms.StockKernel;
 using CP6.Tests.Platform;
@@ -11,6 +12,7 @@ using CP6.WebApi.Controllers.Wms;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Tests.Erp;
 
@@ -310,6 +312,109 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task Wp1046_release_use_and_current_professional_proofs_gate_live_and_new_cuts()
+        {
+            await using var f = await Hundred();
+            var task = f.Task;
+            var host = f.Purchase.H;
+            var db = host.Db;
+            var pool = await StockPool(f);
+            var other = new SimulatedOtherRestrictions(host, pool, task.StockRoot);
+            other.Change("65", "75");
+            var reads = new StockOperationsService(db, f.Authority, null, new StockIqcRestrictionsV1(f.Author, other));
+            var app = Consumer(f);
+            var decision = (await f.Author.DispositionAsync(task.Id, default)).LastDecision!;
+            await app.IngestAsync(task.Id, decision.StockKey, default);
+            var applied = await app.ResumeAsync(task.Id, decision.StockKey, default);
+            var request = new StockSourceCutRequestV1(Guid.NewGuid(), [pool], other.Use);
+            var before = await Counts();
+            var frozen = await reads.CaptureSourceCutAsync(request);
+            Assert.Equal("60.00000000", Availability(frozen).FreeForNewClaim);
+            var professional = f.Purchase.Professional;
+            var basis = professional.IqcEvidence!;
+            var hits = 0;
+            Func<QualityPopulationV1, QualityPopulationV1>? change = null;
+            professional.IqcEvidence = input =>
+            {
+                Assert.Equal(System.Data.IsolationLevel.Serializable, db.Database.CurrentTransaction!.GetDbTransaction().IsolationLevel);
+                hits++;
+                var leaf = basis(input);
+                var p = leaf.Population.Population;
+                Assert.False(p.RequiresReleaseUse);
+                Assert.Null(p.Binding.DispatchId);
+                return change == null ? leaf : leaf with { Population = leaf.Population with { Population = change(p) } };
+            };
+            Assert.Equal("60.00000000", (await reads.AvailabilityAsync(pool)).FreeForNewClaim);
+
+            // 独立复核反例。只改总体上的用途要求，冻结的绑定、任务、方案和决定全部保持原值。
+            change = p => p with { RequiresReleaseUse = true };
+            await Check("要求放行却无派发");
+            change = p => p with { RequiresReleaseUse = null,
+                Binding = p.Binding with { Baseline = p.Binding.Specification, TechnicalNa = null, TechnicalNaControl = null } };
+            await Check("有基线且用途未知却无派发");
+            change = p => p with { Membership = null };
+            await Check("离散总体缺全集证明");
+            f.Technical.Change = p => p with { CurrentControl = NaControl(p.Reference, 2, true) };
+            await Check("技术不适用证明控制变化");
+            f.Technical.Change = p => p with { Available = false };
+            await Check("技术不适用证明停用");
+            f.Technical.Change = p => p with { Original = p.Original with { Until = DateTimeOffset.UnixEpoch } };
+            await Check("技术不适用证明过期");
+            f.Technical.Change = p => p with { Original = p.Original with { Until = p.Original.Until.AddMinutes(-1) } };
+            await Check("证明未覆盖策略全时窗");
+            f.Technical.Change = p => p with { AuthorityOwner = "ENG" };
+            await Check("签发方错配");
+            f.Technical.Change = p => p with { CurrentControl = null! };
+            await Check("缺少当前控制");
+            f.Technical.Change = p => p with { CurrentControl = p.CurrentControl with { Version = "" } };
+            await Check("控制版本为空");
+            f.Technical.Change = p => p with { CurrentControl = p.CurrentControl with { Digest = null! } };
+            await Check("控制摘要为空");
+            var standard = f.Policy.Plan.ProfessionalTerms!;
+            async Task Standard(int control, bool active) => Assert.Equal(standard,
+                await PublishedQualitySource(host, "QUALITY", "QAP-STANDARD-1", f.Policy.Terms, standard.Id, control, active, "REAL"));
+            await Standard(2, false);
+            await Check("方案专业标准停用", () => Standard(3, true));
+            professional.IqcEvidence = basis;
+            Assert.Equal(applied, await app.ReadAsync(task.Id, decision.StockKey, default));
+            Assert.Equal(before, await Counts());
+
+            static StockAvailabilityV1 Availability(StockSourcePageV1 page) => page.Facts.Single(x => x.Pool != null).Pool!.Availability;
+            async Task<StockAvailabilityV1> Fresh() => Availability(await reads.CaptureSourceCutAsync(request with { CutId = Guid.NewGuid() }));
+            async Task Check(string reason, Func<Task>? restore = null)
+            {
+                var start = hits;
+                var live = await reads.AvailabilityAsync(pool);
+                var middle = hits;
+                var fresh = await Fresh();
+                Assert.True(middle > start && hits > middle, reason);
+                Assert.True(live is { Status: "UNKNOWN", FreeForNewClaim: null } &&
+                    fresh is { Status: "UNKNOWN", FreeForNewClaim: null }, reason);
+                var old = await reads.ReadSourceCutAsync(request.CutId, pool);
+                Assert.Equal(frozen.Digest, old.Digest);
+                Assert.Equal("60.00000000", Availability(old).FreeForNewClaim);
+                change = null;
+                f.Technical.Change = null;
+                if (restore != null) await restore();
+                Assert.Equal("60.00000000", (await reads.AvailabilityAsync(pool)).FreeForNewClaim);
+                Assert.Equal("60.00000000", (await Fresh()).FreeForNewClaim);
+                Assert.Equal(before, await Counts());
+            }
+
+            async Task<int[]> Counts() =>
+            [
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_quality_policy_v1.family_cuts").SingleAsync(),
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_quality_policy_v1.family_outbox").SingleAsync(),
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_quality_policy_v1.task_contexts").SingleAsync(),
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_quality_policy_v1.effect_uses").SingleAsync(),
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_wms_iqc_v1.effect_uses").SingleAsync(),
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_stock_posting_v1.executions").SingleAsync(),
+                await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM cp6_stock_posting_v1.outbox").SingleAsync(),
+                await db.StockTransactions.CountAsync(), await db.Stocks.CountAsync()
+            ];
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp1046_stale_approval_wrong_leaf_revocation_and_missing_use_leave_no_effect()
         {
             var probe = new MissingUse();
@@ -442,6 +547,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 return await owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", true, (access, token) =>
                     stock.ApplySourceActionWithinOwnerAsync(access, provider, locator, request, command, token, guard), default);
             }
+            var original = fixture.Purchase.Professional.IqcEvidence!;
+            fixture.Purchase.Professional.IqcEvidence = input =>
+            {
+                var leaf = original(input);
+                return leaf with { Population = leaf.Population with
+                    { Population = leaf.Population.Population with { RequiresReleaseUse = true } } };
+            };
+            var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("30", "40"));
+            Assert.Equal(409, denied.Status);
+            Assert.Equal("IQC_TASK_BASIS_CHANGED", denied.Message);
+            fixture.Purchase.Professional.IqcEvidence = original;
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("59", "61"));
             restrictions.Change("10", "12");
             await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Reserve("0", "20"));

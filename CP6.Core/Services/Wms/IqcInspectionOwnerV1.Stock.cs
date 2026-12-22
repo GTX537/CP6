@@ -66,35 +66,48 @@ public sealed partial class IqcInspectionOwnerV1
     {
         if (entry is not { State: "DECIDED", Packet: { } packet, Review: { } review, Decision: { } decision })
             return null;
-        var receipt = await purchase.ReadReceiptHistoryWithinOwnerAsync(reader, task.Receipt, ct);
-        var amount = receipt.Amounts.SingleOrDefault(a => a.PartId == task.Part);
-        if (receipt.ScopeTag != task.ScopeTag || receipt.StockOperation != task.StockOperation ||
-            amount?.PhysicalRoot != task.StockRoot || amount.OriginalPhysicalQuantity == null ||
-            InboundReceiptContractV1.Quantity(amount.OriginalPhysicalQuantity) != InboundReceiptContractV1.Quantity(task.Quantity))
-            return null;
-        var observed = await Store.Read(task, ct);
-        var snapshot = observed.Snapshot();
-        if (observed.ExecutionState != "AWAITING_REVIEW" || observed.Submission?.Digest != snapshot.Digest ||
-            IqcEvidenceV1.Digest(observed.Submission) != IqcEvidenceV1.Digest(snapshot) ||
-            packet.SnapshotRef != snapshot.Digest || packet.BasisDigest != IqcEvidenceV1.Digest(task)) return null;
         try
         {
-            if (!await quality.CurrentIqcStockBasisAsync(reader, purchase, task, decision, ct)) return null;
-            var program = await HoldProgram(reader, task.Context.Binding, task.Policy, ct);
-            if (QualityPolicyRules.Digest(program) != QualityPolicyRules.Digest(task.Program)) return null;
+            var receipt = await purchase.ReadReceiptHistoryWithinOwnerAsync(reader, task.Receipt, ct);
+            var amount = receipt.Amounts.SingleOrDefault(a => a.PartId == task.Part);
+            if (amount?.OriginalPhysicalQuantity == null ||
+                InboundReceiptContractV1.Quantity(amount.OriginalPhysicalQuantity) != InboundReceiptContractV1.Quantity(task.Quantity))
+                return null;
+            var posted = IqcPurchaseSourceV1.Posted(
+                await inbound.ReadPostedPurchaseForStockAsync(reader, task.Receipt, task.Environment, ct), task.Part);
+            if (posted == null || !posted.Matches(receipt.StockOperation, amount)) return null;
+
+            var observed = await Store.Read(task, ct);
+            var snapshot = observed.Snapshot();
+            RequireSubmitted(observed, snapshot);
+            if (packet.BasisDigest != IqcEvidenceV1.Digest(task)) return null;
+            var current = await quality.CurrentIqcStockBasisAsync(reader, purchase, task, ct);
+            if (current is not { } basis || basis.Selection.Context is not { } context ||
+                basis.Selection.Resolution.Mode != "REQUIRED" || context.Mapping.CanonicalUnit != context.Mapping.LocalUnit)
+                return null;
+            var program = await HoldProgram(reader, context.Binding, basis.Selection.Resolution, ct);
+            if (!MatchesCurrent(task, basis.Selection, program, receipt.ScopeTag, posted.Operation, posted.Root.RootId, posted.Request))
+                return null;
+            var head = basis.Family.Heads.SingleOrDefault(h => h.FamilyId == context.FamilyId);
+            var accepted = decision.Partition.Where(s => s.Quality == "ACCEPTED").Select(s => s.Range).ToArray();
+            if (head == null || accepted.Length != 0 &&
+                !QualityPolicyOwnerV1.AllowsOrdinaryUse(basis.Family, context.FamilyId, decision.Reference, accepted, true))
+                return null;
+            var request = DispositionRequest(task, snapshot, "FINAL_CURRENT", packet, review, decision.Reference);
+            var permission = await HoldAction(reader, request, ct);
+            if (!MatchesDisposition(entry, snapshot, head, permission)) return null;
+            return permission.EvaluationUsable;
         }
-        catch (OrderPriceCorrectionException error) when (error.Status is 412 or 422)
+        catch (OrderPriceCorrectionException error) when (error.Status is 400 or 409 or 412 or 422 ||
+            error.Message == "OWNER_PROTOCOL_NOT_READY")
         {
             return null;
         }
-        var evidence = VerifiedEvidence(snapshot).Concat(task.Context.PopulationEvidence)
-            .Concat(snapshot.Rulings.Select(r => r.Approval)).Concat(snapshot.Episodes.Select(e => e.Approval))
-            .Append(task.Program.Reference).Distinct().ToArray();
-        var request = Request(task, "FINAL_CURRENT", null, null, evidence, review.Authority,
-            new { task.ScopeTag, snapshot.Digest, packet, decision.Reference, review }, packet.Author);
-        var permission = await HoldAction(reader, request, ct);
-        return permission.EvaluationUsable && permission.Authority == review.Authority &&
-            permission.ContentAuthor == packet.Author && permission.ContentApprover == review.Actor;
+        catch (ScopeAuthorizationExceptionV1 error) when (error.Message is "SCOPE_TRANSACTION_REQUIRED" or "SCOPE_MAPPING_DISABLED")
+        {
+            // 基线或派发原件若要求写入租约，当前快照不能替代它签发资格。
+            return null;
+        }
     }
 
     internal async Task AcceptStockNoticeAsync(OperationsAccessV1 reader, StockIqcNoticeV1 notice, CancellationToken ct)

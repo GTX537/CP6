@@ -6,6 +6,15 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class InboundReceiptProtocolV1
 {
+    internal async Task<InboundOriginalResultV1?> ReadPostedPurchaseForStockAsync(
+        Integration.OperationsAccessV1 reader, Guid receipt, Guid environment, CancellationToken ct)
+    {
+        RequireAccess(reader);
+        var request = await store.ByPurchase(receipt, ct);
+        if (request?.SourceKind != "PURCHASE" || request.EnvironmentId != environment) return null;
+        return await QueryWithinOwnerAsync(reader, request.Id, PurchaseSource(), ct);
+    }
+
     // IQC 已持采购前缀后，按原收货计划取得 Stock 和 IN 既有根。
     internal async Task<InboundOriginalResultV1> HoldPostedPurchaseForAdmissionAsync(
         CP6.Core.Services.Integration.OperationsAccessV1 reader, GoodsReceiptProviderV1 purchase,

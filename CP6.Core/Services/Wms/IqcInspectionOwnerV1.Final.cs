@@ -39,11 +39,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
             new { effect, local, businessDigest }, ct, participant);
         var entry = effect.Kind == "QUALITY_APPLY" ? current.History.Application : current.History.Current;
         if (entry?.Decision == null || entry.Packet == null || entry.Review == null ||
-            entry.Decision.Reference != stock.Disposition || entry.Packet.SnapshotRef != current.Snapshot.Digest ||
-            (entry.State == "WITHDRAWN" ? current.Head.Disposition != null || entry.DirectoryRevision == null :
-                current.Head.Disposition != entry.Decision.Reference) ||
-            current.Cut.ContentAuthor != entry.Packet.Author || current.Cut.ContentApprover != entry.Review.Actor ||
-            current.Cut.Authority != entry.Review.Authority ||
+            entry.Decision.Reference != stock.Disposition || !MatchesDisposition(entry, current.Snapshot, current.Head, current.Cut) ||
             !GoodsReceiptProviderV1.MatchesPurchaseSource(current.Task.Source, source) || part != current.Task.Part)
             throw Invalid("IQC_CURRENT_BLOCKED", 409);
         var map = current.Task.Context.Mapping;
@@ -74,6 +70,14 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
         });
         return guard;
     }
+
+    private static bool MatchesDisposition(IqcDispositionEventV1 entry, IqcObservationSnapshotV1 snapshot,
+        QualityFamilyHeadV1 head, IqcProfessionalCutV1 cut) =>
+        entry.Packet!.SnapshotRef == snapshot.Digest &&
+        (entry.State == "WITHDRAWN" ? head.Disposition == null && entry.DirectoryRevision != null :
+            head.Disposition == entry.Decision!.Reference) &&
+        cut.ContentAuthor == entry.Packet.Author && cut.ContentApprover == entry.Review!.Actor &&
+        cut.Authority == entry.Review.Authority;
 
     internal async Task RecordEffectUseAsync(CP6Context transaction, OperationsAccessV1 caller, StockGuard guard, CancellationToken ct)
     {
