@@ -185081,6 +185081,11 @@
       "at": "2026-12-22T20:44:18.781312+00:00",
       "evidence": "docs/development/evidence/WP08-19/DELIVERY.md",
       "change": "草稿 #1506 登记 WP08-19 工单采纳与按版查证。首轮执行 900 秒超时，独立复核 2700 秒超时为 BLOCKED，R1 长例约 3460 秒通过，登记 4500 秒上限后未重跑。接合后定向 5/5。开发有效 9618 秒，首轮复核 3607 秒和登记另列。R1、接合及登记待同次独立复核 PASS，受保护合入 main 并回读确认后单卡 DONE 生效，预计 211/408。WP08-08 承接 OUTPUT-AC-008，目标保持开放。"
+    },
+    {
+      "at": "2026-12-22T23:06:50.907008+00:00",
+      "evidence": "docs/development/evidence/WP08-10/DELIVERY.md",
+      "change": "草稿 #1507 登记 WP08-10 排程候选、完整 Root 组与资源队列。首轮执行 900 秒超时，首轮独立复核 FAIL，签署链 744.495 秒时缺 no-store，另有回执误认和异常捕获可编辑问题。R1 执行方签署链 808.054 秒通过，后置时限未重编。开发有效约 19749 秒，含缓冲 5349 秒，复核和台账单列。R1、接合与本次登记待同次独立复核 PASS，随本 PR 受保护合入 main 并回读确认后单卡 DONE 才生效，预计 212/408。MES-SCHED-01 与 OPS-IF-035 保持开放。"
     }
   ],
   "implementation_assessment": {
@@ -230485,14 +230490,62 @@
         "file:Main:CP6.Tests/Mes/PlanningBoardServiceTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP08.md",
       "card_anchor": "wp08-10",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp08-10x",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-22T16:19:05.382786Z",
+        "baseline_sha": "a06d621e3d321ed7a666012aac77821f4a81f38e",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-10x/CARD.md",
+          "sha256": "b7fb5c60983677de4b112979d80fc5bf0873f05c0ab72cb742b3ff74f2a3abba"
+        },
+        "rework": [
+          {
+            "path": "D:/CP6-local/dispatch/DEV-2/WP08-10x/R1.md",
+            "sha256": "9cce6650b92abce446edfeb52978248a6a2ff8b13189b6b244ab6cd7cd7531aa"
+          }
+        ],
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-10x/LEDGER.md",
+          "sha256": "1460f95bc8940e4c8375161cfd0ba6a276a12bf3886011b14085f1d1088f880f"
+        },
+        "entry_evidence": "D:/CP6-local/dispatch/DEV-2/WP08-10x/PRECHECK.md",
+        "delivery_report": "docs/development/evidence/WP08-10/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "以 WP08-10x 接续 WP08-10 保存点，按 RootWO、Snapshot 和 OperationOccurrence 分读计划与实际，生成资源窗、优先级和改期候选，冻结完整 Root 组、冲突、建议队列及本地意图，不直接改工单机器。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP08-10/DELIVERY.md",
+          "original": "D:/CP6-local/dispatch/DEV-2/WP08-10x/RECEIPT-R1.md",
+          "sha256": "0b7644add2175e443742920f92911c84530a8dc3ab0d5d476694cab289b8fe4e",
+          "source_sha": "811c9fcf1ef423f4c0dcb9492b2497cde4829722",
+          "source_tree": "58e30218793713b2ed665e5dba49cab787ce7e95",
+          "candidate_commit": "7b99e9e43dd660ff09c456798c9a4b3afe22cdb5",
+          "candidate_tree": "e9194d782ab809642b0c844850d2522b405e3839",
+          "command": "十项目 Release /m:2，run-cp6-tests.py --no-build --jobs 1，短组 900 秒、签署外层 2700 秒，单请求 120 秒。Vitest、vue-tsc --build、Edge 回放。",
+          "environment": "Windows，隔离 PostgreSQL 18，签署链使用 DEMO 专业资料，双发生短夹具使用现场、许可、下达和 Claim 样本。",
+          "observed_at": "2026-12-22T22:53:34.570085+00:00",
+          "scope": "执行方在接合后提交 7b99e9e43 验证。十项目构建 0 错误，短组 6/6，签署主链 Wp0810_real_intake 1/1、808.054 秒，均无跳过。额外字段 400 保留正文并带 no-store，跨人缩范围隐藏、恢复后原键逐字节查回及旧写者无副作用断言均到达。页面 8 文件 342/342，类型检查和模拟 API 的本地 Edge 回放通过。复用首轮权限反射 5 项、旧看板 4 项及既有排程回归 25 项。产品头随后仅更新两份证据和用例时限标注，1,080,000 毫秒上限未重编、未重跑。仅为执行方验证，独立复核待核。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP08-10/DELIVERY.md",
+        "source_sha": "811c9fcf1ef423f4c0dcb9492b2497cde4829722",
+        "remote_main_sha": "811c9fcf1ef423f4c0dcb9492b2497cde4829722",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1507",
+        "scope": "source_sha 和 remote_main_sha 均指草稿 #1507 的产品头 811c9fcf，不代表合并提交。首轮独立复核 FAIL。R1 已修正，尚未复核。R1 增量、主线接合和本次登记须经同一次独立复核 PASS，随 #1507 受保护合入 main 并回读确认包含产品和台账提交后，单卡 DONE 才生效。复核不通过则登记不合入。"
+      },
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
@@ -230739,6 +230792,114 @@
         ],
         "formal_state_changed": false,
         "new_product_validation": false
+      },
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP08-10/DELIVERY.md",
+        "started_at": "2026-12-22T16:19:05.382786Z",
+        "official_started_at": "2026-12-22T16:19:05.382786Z",
+        "technical_verified_at": "2026-12-22T22:53:34.570085+00:00",
+        "verified_at": "2026-12-22T23:06:50.907008+00:00",
+        "verification_time_evidence": "起点为 RECEIPT.md 第 85 行的本机接续时间，服务器旧段按上限计入。技术核对截至 RECEIPT-R1.md 第 83 行。verified_at 为本次执行方核对产品头、验证原件、前置和出口的时间。首轮独立复核 FAIL，R1、接合与本次登记的同次独立复核待核。",
+        "effective_seconds": 19749,
+        "size": "M",
+        "budget_seconds": 14400,
+        "approved_extension_seconds": 10800,
+        "approved_effective_limit_seconds": 25200,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 5349,
+        "budget_overrun_reason": "用户于 2026-12-22 答复「加 3 小时」，批准增加 10800 秒。按累计计时超出原 M 卡预算的 5349 秒计入缓冲，原卡池不变。",
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP08-01",
+          "WP08-03"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP08-10x/LEDGER.md",
+          "sha256": "1460f95bc8940e4c8375161cfd0ba6a276a12bf3886011b14085f1d1088f880f",
+          "scope": "LEDGER.md 第 10 行、CARD.md 第 5、27 行。服务器两段准确耗用无法查得，按原上限 14400 秒计。本机首轮约 3307 秒，R1 含主线接合约 2042 秒，分别见 RECEIPT.md 第 85 行和 RECEIPT-R1.md 第 83 行。累计约 19749/25200 秒，余约 5451 秒。返工一次，本次登记不计返工。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 1729.2,
+          "total_effective_seconds": 1729.2,
+          "scope": "首轮独立复核回执第 138 行，墙钟 5429.2 秒，等锁 3700 秒，有效 1729.2 秒。后续复核待核，复核用时单列。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-22T23:02:03.269450Z",
+          "as_of": "2026-12-22T23:06:50.907008+00:00",
+          "elapsed_seconds": 288,
+          "scope": "从本轮首次启动起单列墙钟秒数，向上取整。含生成、提交和核查的总用时见 RECEIPT-LEDGER.md。"
+        },
+        "validation_history": [
+          {
+            "stage": "本机首轮执行",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP08-10x/RECEIPT.md",
+              "sha256": "39080887682d1a0323d97719624453ff2d298a12ad0b0d31f838ae40094abce8"
+            },
+            "observed_at": "2026-12-22T18:50:52.948687+00:00",
+            "result": "PARTIAL",
+            "scope": "接续服务器未验证保存点 c9baee3e。异版同资源拆队和提交前撤权返回 409 已修正。分阶段去重后后端 39 项、组件 61 项通过。真实签署链到首次冻结 HTTP 200 后触发 900 秒时限，含收尾 908.4 秒，无 TRX，未计通过。首轮提交标识交付版本，分步输入见 DELIVERY.md 第 72–102 行。",
+            "candidate_commit": "22a959ad714baf69dbe71f016a782d2c8eae22e9",
+            "candidate_tree": "50dc95a7182316390040c10ab05cf7b6dca512d3"
+          },
+          {
+            "stage": "首轮独立复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP08-10/WP08-10-VERIFY/RECEIPT.md",
+              "sha256": "ef00e557d9c87c1f70c755918f7a19be089f9b580d2a3ce9b263aa449d9daacc"
+            },
+            "observed_at": "2026-12-22T20:50:11.977918Z",
+            "result": "FAIL",
+            "scope": "短组 4/4。签署主链 744.495 秒时额外 machineCd 已获 400，但缺 no-store，断言失败，未到原键查回、撤权和旧写者末段。页面误认缩组、错时段或错队列的冻结回执并清原键，缺 queues 或 reasons 可致渲染失败。异常捕获仍可编辑，重复发生会产生重复改期，矛盾的执行状态还会开放已开工项。",
+            "candidate_commit": "22a959ad714baf69dbe71f016a782d2c8eae22e9",
+            "candidate_tree": "50dc95a7182316390040c10ab05cf7b6dca512d3"
+          },
+          {
+            "stage": "R1 执行及接合后验证",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP08-10x/RECEIPT-R1.md",
+              "sha256": "0b7644add2175e443742920f92911c84530a8dc3ab0d5d476694cab289b8fe4e"
+            },
+            "observed_at": "2026-12-22T22:53:34.570085+00:00",
+            "result": "PASS",
+            "scope": "仅三条新路由补始终执行的结果过滤器。页面先核完整捕获，提交和恢复共用原件、组及队列校验，异常回执保留原键。面板反例修正前 9 项失败并有 2 个渲染异常。普通合并 74411dca5 接入指定主线 984f003f8。执行方在接合后提交 7b99e9e43 验证。十项目构建 0 错误，短组 6/6，签署主链 Wp0810_real_intake 1/1、808.054 秒，均无跳过。额外字段 400 保留正文并带 no-store，跨人缩范围隐藏、恢复后原键逐字节查回及旧写者无副作用断言均到达。页面 8 文件 342/342，类型检查和模拟 API 的本地 Edge 回放通过。复用首轮权限反射 5 项、旧看板 4 项及既有排程回归 25 项。产品头随后仅更新两份证据和用例时限标注，1,080,000 毫秒上限未重编、未重跑。仅为执行方验证，独立复核待核。",
+            "candidate_commit": "7b99e9e43dd660ff09c456798c9a4b3afe22cdb5",
+            "candidate_tree": "e9194d782ab809642b0c844850d2522b405e3839"
+          }
+        ],
+        "rework_rounds": 1,
+        "independent_review": {
+          "initial_result": "FAIL",
+          "current_status": "PENDING",
+          "scope": "source_sha 和 remote_main_sha 均指草稿 #1507 的产品头 811c9fcf，不代表合并提交。首轮独立复核 FAIL。R1 已修正，尚未复核。R1 增量、主线接合和本次登记须经同一次独立复核 PASS，随 #1507 受保护合入 main 并回读确认包含产品和台账提交后，单卡 DONE 才生效。复核不通过则登记不合入。"
+        },
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP08-10/AC.md",
+          "scope": "AC.md 第 11–46 行逐项映射 SCHED-AC01 至 SCHED-AC36，第 47–48 行映射 OPS-IF-035 正反例。仅登记本卡候选边界，保留原 AC、修订验收和目标状态。",
+          "applicable": [
+            "按根、快照和工序发生分读计划与已提交的执行事实，未知实际保留空值和原因。相同捕获与草稿的整根成员、优先级、资源窗、冲突、队列和清单摘要可重演。无依据不补默认 8 点或 2 小时，不跨单位合计，不改机器，不授开工。",
+            "跨租户或当前无权不得产生新效果，保留已提交原件，查回重核当前披露。提交未知只查原键。额外字段拒绝、捕获与回执完整性及恢复见 DELIVERY.md 第 104–125 行。"
+          ],
+          "deferred": [
+            "WP08-11 承接 SCHED-AC10、12–15、17–18、23–27、32 的正式效果及 OPS-IF-035 全 Root 应用、五域参与、换机六阶段和恢复。正式队列版本切换、事件投递、逐根原子应用及跨根依赖未联验。",
+            "WP14-05 承接制造综合链与独立开工准入，WP14-08 承接跨域撤权、UNKNOWN、迟到与恢复，WP14-09 承接 PostgreSQL 旧写者兼容、切换和回退演练。"
+          ]
+        },
+        "direct_successors": [
+          "WP08-11",
+          "WP14-05",
+          "WP14-08",
+          "WP14-09"
+        ],
+        "remaining_scope": "直接下游见 DELIVERY.md 第 57–66 行。模拟专业输入和短夹具不能证明正式下达、执行和排程应用整链。未验证真实登录端到端、全库回归、Rebind、迁移和目录专项。未重编事后登记的单例时限。MES-SCHED-01 与 OPS-IF-035 保持开放。"
       }
     },
     {
@@ -328688,7 +328849,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1644968.532,
+      "effective_seconds": 1664717.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -328860,7 +329021,8 @@
         "WP07-05",
         "WP05-34",
         "WP10-46",
-        "WP08-19"
+        "WP08-19",
+        "WP08-10"
       ],
       "closed_targets": [
         "OA-DEF-01",
@@ -329301,7 +329463,7 @@
         "wait_seconds": 0.0,
         "remote_main_sha": "b2f3cb9f341f6e15a6cbc31dd3b3d721ec947be8"
       },
-      "buffer_used_seconds": 217606.632,
+      "buffer_used_seconds": 222955.632,
       "stage_a_completion": {
         "result": "COMPLETE",
         "candidate_at": "2026-11-18T21:40:01.981651-05:00",

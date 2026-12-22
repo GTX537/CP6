@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-19 工单采纳车间执行事实与按版查证](../development/evidence/WP08-19/DELIVERY.md)（DONE），核对时间 `2026-12-22T20:44:02.139483+00:00`。
+- [WP08-10 排程候选、完整Root组与资源队列](../development/evidence/WP08-10/DELIVERY.md)（DONE），核对时间 `2026-12-22T23:06:50.907008+00:00`。
 
 ### 已关闭目标
 
