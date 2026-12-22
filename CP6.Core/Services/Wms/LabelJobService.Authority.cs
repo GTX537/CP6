@@ -101,6 +101,8 @@ public sealed partial class LabelJobService
             var legacyTemplate = await _db.LabelTemplates.AsNoTracking().FirstOrDefaultAsync(t => t.TemplateName == existing.TemplateName, ct);
             return MapJob(existing, legacyTemplate);
         }
+        if (await FeatureGate.Blocks(_db, request.WarehouseCd, false, ct))
+            throw new MobileTaskConflictException("FEATURE-DRAIN-REQUIRED");
         if (!await _db.WmsFeatureFlags.AsNoTracking().AnyAsync(f => !f.IsDeleted && f.WarehouseCd == request.WarehouseCd && f.SerialLpnEnabled, ct))
             throw new MobileTaskConflictException("WM-R2B-DISABLED");
         var template = await _db.LabelTemplates.AsNoTracking().SingleOrDefaultAsync(t => !t.IsDeleted && t.IsEnabled && t.TemplateName == request.TemplateName, ct)
@@ -138,6 +140,8 @@ public sealed partial class LabelJobService
         ApplyRowVersion(job, request.RowVersion);
         if (command == "label-claim")
         {
+            if (await FeatureGate.Blocks(_db, job.WarehouseCd, false, ct))
+                throw new MobileTaskConflictException("FEATURE-DRAIN-REQUIRED");
             if (job.Status != LabelJobStatus.Pending) throw new MobileTaskConflictException("WM-LABEL-JOB-NOT-PENDING");
             job.Status = LabelJobStatus.Printing; job.RequestedDeviceId = device.DeviceId; job.AttemptCount++;
         }

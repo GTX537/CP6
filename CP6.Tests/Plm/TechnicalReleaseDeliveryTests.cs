@@ -131,7 +131,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             () => controller.TechnicalOriginal(root.WorkOrderId, receipt.DeliveryId, outside, default)));
     }
 
-    [CurrentPermissionPostgresFact(Timeout = 880_000)]
+    // 独立复核在隔离 PostgreSQL 18 上实测双工单全程 1081 秒，预留同机负载波动时间。
+    [CurrentPermissionPostgresFact(Timeout = 1_800_000)]
     public async Task Wp0534_two_real_obligations_replay_identical_bytes_and_keep_unknown_denominator()
     {
         await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(), [new ReleasePlans()]);

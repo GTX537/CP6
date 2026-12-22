@@ -78,31 +78,45 @@ function revision(r: Revision, s: BaselineScope) {
     same(r.issuer,s.actorId) && same(r.operationId,r.operationId) && Array.isArray(r.targets) && r.targets.length > 0 &&
     r.targets.every(n => validNotice(n,s) && same(n.releaseId,r.releaseId) && n.revision === r.revision && n.reason === r.reason) &&
     new Set(r.targets.map(n => n.scope.rootId.toLowerCase())).size === r.targets.length &&
+    new Set(r.targets.map(n => n.targetId.toLowerCase())).size === r.targets.length &&
     new Set(r.targets.map(n => n.deliveryId.toLowerCase())).size === r.targets.length && Array.isArray(r.outstanding) &&
     r.outstanding.every(n => validNotice(n,s) && same(n.releaseId,r.releaseId) && n.revision < r.revision)
 }
 export function matchesIssue(c: Issue, r: Revision, s: BaselineScope) {
-  return has(c,'operationId','releaseId','expectedRevision','reason','baseline','manifestDigest','purpose','targets') &&
-    revision(r,s) && same(c.operationId,r.operationId) && same(c.releaseId,r.releaseId) &&
-    Number.isSafeInteger(c.expectedRevision) && r.revision === c.expectedRevision + 1 && r.reason === c.reason &&
-    Array.isArray(c.targets) && r.targets.length === c.targets.length && r.targets.every(n =>
-      sameRef(c.baseline,n.scope.baseline,'Main.Plm.EngineeringBaseline.v1') && n.scope.manifestDigest === c.manifestDigest &&
-      n.scope.purpose === c.purpose && c.targets.some(t => matchesTarget(t,n)))
+  if (!has(c,'operationId','releaseId','expectedRevision','reason','baseline','manifestDigest','purpose','targets') ||
+      !revision(r,s) || !same(c.operationId,r.operationId) || !same(c.releaseId,r.releaseId) ||
+      !Number.isSafeInteger(c.expectedRevision) || r.revision !== c.expectedRevision + 1 || r.reason !== c.reason ||
+      !Array.isArray(c.targets) || r.targets.length !== c.targets.length) return false
+  const obligations = new Map(r.targets.map(n => [n.scope.rootId.toLowerCase(), n]))
+  for (const t of c.targets) {
+    if (!has(t,'rootId') || !same(t.rootId,t.rootId)) return false
+    const root = t.rootId.toLowerCase()
+    const n = obligations.get(root)
+    if (!n || !matchesTarget(t,n) || !sameRef(c.baseline,n.scope.baseline,'Main.Plm.EngineeringBaseline.v1') ||
+        n.scope.manifestDigest !== c.manifestDigest || n.scope.purpose !== c.purpose) return false
+    obligations.delete(root)
+  }
+  return obligations.size === 0
 }
-function matchesReceipt(c: Attempt, r: Receipt, s: BaselineScope) {
+type WorkOrderSource = Pick<Target, 'rootId'>
+function matchesReceipt(c: Attempt, r: Receipt, s: BaselineScope, source: WorkOrderSource) {
   return identity(c,r) && has(r,'contract','owner','operationId','rootId','state','reason','actorId','version','payloadDigest','recordedAt') &&
     r.owner === receiver && r.contract === 'PLM/LR02/PLM-BC-LR02-002/PLM-XIF-R01-019/H46/1' &&
-    same(r.actorId,s.actorId) && same(r.rootId,r.rootId) && same(r.operationId,r.operationId) && positive(r.version) &&
+    same(r.actorId,s.actorId) && has(source,'rootId') && same(r.rootId,source.rootId) && same(r.operationId,r.operationId) && positive(r.version) &&
     r.payloadDigest === c.payloadDigest && Number.isFinite(Date.parse(r.recordedAt))
 }
-export function matchesAttempt(c: Attempt, result: Delivery, s: BaselineScope) {
+export function matchesAttempt(c: Attempt, result: Delivery, s: BaselineScope, source: WorkOrderSource) {
   const a = result?.attempt, b = a?.command
   return has(result,'attempt') && Object.hasOwn(result,'receipt') && has(a,'actorId','command','attempt') &&
     positive(a.attempt) && same(a.actorId,s.actorId) && identity(c,b) &&
     [c,b].every(x => has(x,'operationId','payloadDigest') && digestValue(x.payloadDigest)) &&
     same(c.operationId,b.operationId) && c.payloadDigest === b.payloadDigest &&
-    (result.receipt === null || matchesReceipt(c,result.receipt,s) && result.receipt.version === 1 &&
+    (result.receipt === null || matchesReceipt(c,result.receipt,s,source) && result.receipt.version === 1 &&
       result.receipt.state === 'RECEIVED' && same(result.receipt.operationId,c.deliveryId))
+}
+export function originalWorkOrder(c: Attempt, v: Overview, s: BaselineScope) {
+  if (!has(c,'payloadDigest') || !matchesOverview(c.releaseId,c.revision,v,s)) return
+  return v.targets.find(row => identity(c,row.notice) && row.payloadDigest === c.payloadDigest)?.notice.scope.rootId
 }
 export function matchesOverview(id: string, version: number, v: Overview, s: BaselineScope) {
   return has(v,'release','required','targets') && revision(v.release,s) && same(id,v.release.releaseId) &&
@@ -114,7 +128,7 @@ export function matchesOverview(id: string, version: number, v: Overview, s: Bas
         !digestValue(row.payloadDigest) || row.adoption !== 'UNKNOWN' || !Array.isArray(row.attempts)) return false
       if (!row.attempts.every((a,j) => has(a,'command','attempt','actorId') && a.attempt === j + 1 &&
         identity(a.command,n) && a.command.payloadDigest === row.payloadDigest &&
-        matchesAttempt(a.command,{ attempt: a, receipt: null },s))) return false
+        matchesAttempt(a.command,{ attempt: a, receipt: null },s,n.scope))) return false
       const o = row.original
       if (o === null) return true
       if (!has(o,'notice','response','readiness','history') || !sameNotice(o.notice,n,s) || !Array.isArray(o.history) ||
@@ -125,8 +139,8 @@ export function matchesOverview(id: string, version: number, v: Overview, s: Bas
         (o.readiness === 'UNKNOWN' ? !['READY','BLOCKED'].includes(last?.state ?? '') :
           o.response === 'ACCEPTED' && (o.readiness === 'READY' && last?.state === 'READY' ||
             o.readiness === 'BLOCKED' && has(o,'blocker') && ['READY','BLOCKED'].includes(last?.state ?? ''))) &&
-        o.history.every((r,j) => matchesReceipt({ ...n, operationId: n.deliveryId, payloadDigest: row.payloadDigest },r,s)
-          && r.version === j + 1 && same(r.rootId,n.scope.rootId) && (j === 0 ? r.state === 'RECEIVED' &&
+        o.history.every((r,j) => matchesReceipt({ ...n, operationId: n.deliveryId, payloadDigest: row.payloadDigest },r,s,n.scope)
+          && r.version === j + 1 && (j === 0 ? r.state === 'RECEIVED' &&
             same(r.operationId,n.deliveryId) : ['ACCEPTED','REJECTED','NEEDS_DATA','READY','BLOCKED'].includes(r.state)))
     })
 }

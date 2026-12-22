@@ -46,21 +46,36 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
 
     internal async Task<T> ExecuteWithKnownAbortAsync<T>(string? permission, Func<CancellationToken, Task<Guid>> currentActor,
         Func<UserPermissionContext, CancellationToken, Task<T>> body, CancellationToken ct,
-        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted,
+        Func<Exception, Task>? afterAbort = null)
     {
         for (var attempt = 1; ; attempt++)
         {
-            try { return await ExecuteAuthorityAsync(permission, currentActor, body, ct, true, isolation); }
+            Exception? rolledBack = null;
+            try
+            {
+                return await ExecuteAuthorityAsync(permission, currentActor, body, ct, true, isolation,
+                    afterAbort == null ? null : error => rolledBack = error);
+            }
             catch (Exception error) when (Persistence.DatabaseFailureClassifier.Classify(error).SqlState == "40001")
             {
-                if (attempt == 3) throw Error(503, "TECHNICAL_RETRY");
+                if (attempt < 3) continue;
+                var exhausted = Error(503, "TECHNICAL_RETRY");
+                if (afterAbort != null && ReferenceEquals(error, rolledBack)) await afterAbort(exhausted);
+                throw exhausted;
+            }
+            catch (Exception error) when (afterAbort != null && ReferenceEquals(error, rolledBack))
+            {
+                // 仅在原事务明确回滚且已释放后收尾，保留原业务拒绝。
+                await afterAbort(error);
+                throw;
             }
         }
     }
 
     private async Task<T> ExecuteAuthorityAsync<T>(string? permission, Func<CancellationToken,Task<Guid>> currentActor,
         Func<UserPermissionContext,CancellationToken,Task<T>> body, CancellationToken ct, bool reportSerializationAbort = false,
-        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted, Action<Exception>? onRollback = null)
     {
         if (!IsPostgreSql || db.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null
             || db.ChangeTracker.HasChanges()) throw Error(503,"IAM_AUTHORITY_UNAVAILABLE");
@@ -84,14 +99,16 @@ public sealed partial class IamAdministrationV1(CP6Context db, ICurrentPermissio
         {
             // PostgreSQL 已明确整笔中止；离开本方法时释放事务，再由调用方重试。
             db.ChangeTracker.Clear();
+            onRollback?.Invoke(error);
             throw;
         }
-        catch
+        catch (Exception error)
         {
             try { await tx.RollbackAsync(CancellationToken.None); }
             catch { throw Error(503,"IAM_OPERATION_UNKNOWN"); }
             finally { db.ChangeTracker.Clear(); }
             if (attempted) throw Error(503,"IAM_OPERATION_UNKNOWN");
+            onRollback?.Invoke(error);
             throw;
         }
         finally { auditPermissionVersion = null; }

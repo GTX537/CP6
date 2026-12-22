@@ -8,6 +8,7 @@ public sealed class WmsRoleScopeDto
 }
 public sealed class ReplaceWmsRoleScopesRequest
 {
+    public ControlCommand<ScopeBody>? Control { get; init; }
     public IReadOnlyList<WmsRoleScopeItem> Scopes { get; set; } =
         Array.Empty<WmsRoleScopeItem>();
 }
@@ -20,6 +21,9 @@ public sealed class WmsRoleScopeItem
 
 public interface IWmsRoleScopeService
 {
+    Task<ScopeContext> ScopeAsync(int roleId, CancellationToken ct = default);
+    Task<ScopeResult> ReplaceScopeAsync(int roleId, ControlCommand<ScopeBody> command, CancellationToken ct = default);
+    Task<ScopeResult> ScopeOriginalAsync(int roleId, Guid operationId, CancellationToken ct = default);
     Task<IReadOnlyList<WmsRoleScopeDto>> GetAsync(
         int roleId,
         CancellationToken ct = default);

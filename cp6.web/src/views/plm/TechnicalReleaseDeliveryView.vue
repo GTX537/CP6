@@ -10,11 +10,11 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { engineeringAuthorityEvent, useEngineeringSourcePermissions } from '@/auth/engineeringSourcePermissions'
 import { definitiveRejection } from '@/auth/definitiveRejection'
 import { sameWorkOrderId as same, digestValue } from '@/auth/workOrderIntakeRecovery'
-import { matchesAttempt, matchesIssue, matchesOverview, sameRef, type Attempt, type Issue,
+import { matchesAttempt, matchesIssue, matchesOverview, originalWorkOrder, sameRef, type Attempt, type Issue,
   type Overview, type Target, type TargetRow } from '@/auth/technicalRelease'
 
-type Pending = { stamp: string; state: 'UNKNOWN'; kind: 'issue'; body: Issue } |
-  { stamp: string; state: 'UNKNOWN'; kind: 'send'; body: Attempt }
+type PendingSend = { stamp: string; state: 'UNKNOWN'; kind: 'send'; rootId: string; body: Attempt }
+type Pending = { stamp: string; state: 'UNKNOWN'; kind: 'issue'; body: Issue } | PendingSend
 const props = defineProps<{ scope: BaselineScope; intents: ReleaseView[] }>()
 const permissions = usePermissionStore()
 const has = (a: string) => permissions.loaded && permissions.has(a)
@@ -129,6 +129,22 @@ function startSuccessor() {
   clearDraft()
   successor.value = { id:r.releaseId, version:r.revision }
 }
+async function recheckSource(record: PendingSend, active: () => boolean) {
+  resumable.value = false
+  status.value = '原操作结果未明，请核对原操作。'
+  const c = record.body
+  // 原版查询失败不能作为投递已回滚的依据。只用完整原版补齐旧记录，不从收件反推工单。
+  const original = await api.read(c.releaseId,c.revision).catch(() => undefined)
+  if (!active() || !original || localStorage.getItem(channel()) !== JSON.stringify(record)) return
+  const rootId = originalWorkOrder(c,original,props.scope)
+  if (!rootId) return
+  if (!Object.hasOwn(record,'rootId')) {
+    const restored = { ...record, rootId }
+    localStorage.setItem(channel(),JSON.stringify(restored))
+    pending.value = restored
+  } else if (!same(record.rootId,rootId)) return
+  status.value = '已核实原版工单，原操作结果未明，请再次核对原操作。'
+}
 async function complete(record: Pending, recover: boolean, active: () => boolean) {
   const c = record.body
   let v: number
@@ -138,9 +154,11 @@ async function complete(record: Pending, recover: boolean, active: () => boolean
     if (!matchesIssue(record.body,result,props.scope)) throw new Error('原发布版不匹配。')
     v = result.revision
   } else {
+    if (!Object.hasOwn(record,'rootId') || !same(record.rootId,record.rootId)) return recheckSource(record,active)
+    resumable.value = false
     const result = recover ? await api.attempt(record.body) : await api.send(record.body)
     if (!active()) return
-    if (!matchesAttempt(record.body,result,props.scope)) throw new Error('原交付尝试不匹配。')
+    if (!matchesAttempt(record.body,result,props.scope,record)) return recheckSource(record,active)
     v = record.body.revision
     if (!result.receipt) {
       resumable.value = true
@@ -209,7 +227,7 @@ function send(row: TargetRow) {
   if (!overview.value?.targets.includes(row) || !canSend()) return
   const n = row.notice
   if (retry.value?.kind === 'send' && same(retry.value.body.deliveryId,n.deliveryId)) return write(retry.value)
-  return write({ stamp:identityStamp(), kind:'send', state:'UNKNOWN', body:{ operationId:crypto.randomUUID(),
+  return write({ stamp:identityStamp(), kind:'send', state:'UNKNOWN', rootId:n.scope.rootId, body:{ operationId:crypto.randomUUID(),
     releaseId:n.releaseId, revision:n.revision, targetId:n.targetId, scopeVersion:n.scopeVersion,
     deliveryId:n.deliveryId, payloadDigest:row.payloadDigest } })
 }
