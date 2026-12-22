@@ -39,7 +39,20 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsFeatureFlagChangeS
             .AsNoTracking()
             .SingleOrDefaultAsync(x => x.OperationId == request.OperationId, ct);
         if (existingOperation is not null)
+        {
+            if (_db.Database.IsNpgsql())
+            {
+                if (existingOperation.RequestedById != requestedById || existingOperation.WarehouseCd != warehouseCd)
+                    throw WmsControl.Hidden();
+                if (existingOperation.BaseFeatureRowVersion != (request.RowVersion?.Trim() ?? "")
+                    || existingOperation.TargetProductionMoveEnabled != request.ProductionMoveEnabled
+                    || existingOperation.TargetSerialLpnEnabled != request.SerialLpnEnabled
+                    || existingOperation.TargetScanRetentionDays != request.ScanRetentionDays
+                    || existingOperation.Reason != request.Reason?.Trim() || existingOperation.ChangeTicket != request.ChangeTicket?.Trim()
+                    || existingOperation.EvidenceUri != NormalizeOptional(request.EvidenceUri)) throw WmsControl.Conflict();
+            }
             return Map(existingOperation);
+        }
 
         if (!await _db.Warehouses.AnyAsync(
                 x => !x.IsDeleted && x.WarehouseCd == warehouseCd, ct))
@@ -115,9 +128,10 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsFeatureFlagChangeS
 
     private async Task<IReadOnlyList<WmsFeatureFlagChangeDto>> GetCoreAsync(
         WmsFeatureFlagChangeQuery query,
-        CancellationToken ct = default)
+        CancellationToken ct, string[]? allowed)
     {
         var rows = _db.WmsFeatureFlagChanges.AsNoTracking().Where(x => !x.IsDeleted);
+        if (allowed != null) rows = rows.Where(x => allowed.Contains(x.WarehouseCd));
         if (!string.IsNullOrWhiteSpace(query.WarehouseCd))
         {
             var warehouseCd = NormalizeWarehouse(query.WarehouseCd);
@@ -162,6 +176,15 @@ public sealed partial class WmsFeatureFlagChangeService : IWmsFeatureFlagChangeS
         if (context.DecidedById is null || context.DecidedById == row.RequestedById)
             throw Error("WM-FEATURE-APPROVER-SEPARATION");
 
+        // 存量同步流程只保留原决定。没有新协议的资格与在途原件时不得创建新的配置效果。
+        if (_db.Database.IsNpgsql())
+        {
+            row.DecidedById = context.DecidedById;
+            row.DecidedAtUtc = DateTime.UtcNow;
+            row.Status = WmsFeatureFlagChangeStatus.Failed;
+            row.FailureCode = "REQUIRED_FENCED";
+            return;
+        }
         row.DecidedById = context.DecidedById;
         row.DecidedAtUtc = DateTime.UtcNow;
         row.Modifier = context.DecidedById.Value.ToString();

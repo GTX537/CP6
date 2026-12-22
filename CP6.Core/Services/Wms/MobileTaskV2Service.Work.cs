@@ -100,6 +100,9 @@ public sealed partial class MobileTaskV2Service
                 else if (command.Action is "create" or "assign" or "adopt-copy" or "replace-copy")
                     await writer.RequireWorkLocation(task.Source, target == null, null, token);
 
+                if (command.Action is not ("cancel" or "pause") &&
+                    await FeatureGate.Blocks(_db, task.Source.WarehouseCd, task.Source.Kind == "MOVE", token))
+                    throw Conflict("FEATURE-DRAIN-REQUIRED");
                 var next = await ChangeWork(a, state, command, input, token);
                 var revision = checked(task.Revision + 1);
                 var saved = next.State with { Task = next.State.Task with

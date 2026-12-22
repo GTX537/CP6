@@ -1176,6 +1176,7 @@ builder.Services.AddSingleton(new CP6.Core.Services.Mes.QualitySpecificationRunt
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualitySpecificationAuthorityService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualityPolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.ApprovalBusinessEvidenceV2>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.FeatureApproval>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.NativeInboxOwnerV2>();
 builder.Services.AddScoped<CP6.Core.Services.Oa.TaskDelegationOwnerV2>();
 builder.Services.AddScoped<CP6.Core.Services.Plm.ToolSpecificationOwnerV1>();
@@ -1500,7 +1501,7 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.IWmsFeatureFlagChangeService>(s
         sp.GetRequiredService<CP6.Core.Services.Wf.ITaskCenterService>(),
         sp.GetRequiredService<CP6.Core.Services.Sys.IamAdministrationV1>(),
         http == null ? null : CP6.WebApi.Services.TenantAdministrationHttpV1.Session(http, sp),
-        http?.RequestAborted ?? CancellationToken.None);
+        http?.RequestAborted ?? CancellationToken.None, sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>());
 });
 builder.Services.AddScoped<CP6.Core.Services.Wms.IMobileTaskV2Service, CP6.Core.Services.Wms.MobileTaskV2Service>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.IBarcodeAliasService>(sp =>
