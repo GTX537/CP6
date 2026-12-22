@@ -47,6 +47,13 @@ internal sealed class DocumentReviewApplicationStoreV1(CP6Context db, ScopeAutho
     internal async Task Ready(CancellationToken ct)
     {
         await scope.Root(ct);
+        await RequireReady(ct);
+    }
+    internal Task ReadyForRead(Integration.OperationsAccessV1 reader, CancellationToken ct) =>
+        reader.ObservesStockQuality(db, scope) ? RequireReady(ct) : Ready(ct);
+
+    private async Task RequireReady(CancellationToken ct)
+    {
         if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_document_review_application_v1.ready() AS \"Value\"").SingleAsync(ct))
             throw new ScopeAuthorizationExceptionV1("APPLICATION_STORE_UNAVAILABLE");
     }

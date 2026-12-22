@@ -29,7 +29,10 @@ public sealed partial class QualitySpecificationAuthorityService(CP6Context db, 
     private async Task<QualitySpecificationStoreV1> Store(OperationsAccessV1 access, bool write, CancellationToken ct)
     {
         if (runtime.EvidenceMode is not ("REAL" or "DEMO")) throw Error("QUALITY_SPEC_ENVIRONMENT_UNAVAILABLE",503);
-        await scope.Root(ct); var lease = await scope.AcquireAsync(ct); access.AtCommit(t => scope.ValidateAsync(lease,t));
+        if (write || !access.ObservesStockQuality(db, scope))
+        {
+            await scope.Root(ct); var lease = await scope.AcquireAsync(ct); access.AtCommit(t => scope.ValidateAsync(lease,t));
+        }
         var store = new QualitySpecificationStoreV1(db,Environment); await store.Fence(write,ct); return store;
     }
     private async Task<QualitySpecificationViewV1> View(OperationsAccessV1 a,QualitySpecificationStoreV1 s,Guid id,long? version,CancellationToken ct)

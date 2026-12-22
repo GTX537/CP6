@@ -215,7 +215,7 @@ public sealed partial class StockOperationsService : IStockSourceCutReaderV1
     {
         try
         {
-            return await ReadAsync<T>(async (access, token) => await read(access, token), ct);
+            return await ReadAsync<T>(async (access, token) => await read(access, token), ct, quality: true);
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
         {

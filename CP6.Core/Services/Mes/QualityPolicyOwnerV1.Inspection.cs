@@ -264,7 +264,8 @@ public sealed partial class QualityPolicyOwnerV1
         foreach (var candidate in candidates)
         {
             try { await Read(access,store,candidate.View.Reference.Id,candidate.View.Reference.Version,null,ct); }
-            catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return Unknown("INCOMPLETE_RULE_SET"); }
+            catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 && !access.ObservesStockQuality(db, fence))
+            { return Unknown("INCOMPLETE_RULE_SET"); }
         }
         if (candidates.Count != 1) return Unknown("CONFLICT");
         var (selected,source) = candidates[0];
@@ -288,7 +289,8 @@ public sealed partial class QualityPolicyOwnerV1
             var rules = plan.Original.Input.Characteristics!;
             return new("REQUIRED",null,catalog,selected.Reference,input.Plan,null,rules,SampleConfirmed(source,plan.Reference,rules));
         }
-        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { return Unknown("INCOMPLETE_RULE_SET"); }
+        catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404 && !access.ObservesStockQuality(db, fence))
+        { return Unknown("INCOMPLETE_RULE_SET"); }
         catch (OrderPriceCorrectionException e) when (e.Status is 412 or 422) { return Unknown(e.Message); }
     }
 
