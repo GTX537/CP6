@@ -73,7 +73,7 @@ internal static partial class FormalQuoteRulesV1
                 line.DisplaySequence is < 1 or > 200 || !sequences.Add(line.DisplaySequence) ||
                 line.PriceSource is not (null or "OWNER_PRICE" or "ESTIMATE_PROPOSED" or "MANUAL_PROPOSED") ||
                 line.PriceRef != null && !Reference(line.PriceRef, "Main.Price") ||
-                line.Product is { } product && (!Code(product.Owner) || product.Id == Guid.Empty ||
+                line.Product is { } product && (product.Owner != EngineeringProductValuesV1.BusinessOwner || product.Id == Guid.Empty ||
                     !Code(product.Version) || !Hash(product.Digest)) ||
                 line.Estimate is { } estimate && (estimate.Version == null || estimate.Version.EstimateId == Guid.Empty ||
                     estimate.Version.VersionNo <= 0 || !Hash(estimate.Version.Digest) || estimate.ControlRevision <= 0 ||

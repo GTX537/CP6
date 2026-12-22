@@ -130,7 +130,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private sealed record DemoQuote(FormalQuoteOwnerV1 Owner, DemoQuoteHost Host, QuoteBodyV1 Body,
         QuoteEngineeringV1 Technical, QuoteReceiptV1 Created, QuoteClock Clock, QuoteApprovalParticipantV1 Approval,
-        IDataProtectionProvider Protection, OperationsOwnerV1 Authority)
+        IDataProtectionProvider Protection, OperationsOwnerV1 Authority, AuthorizationCatalogStoreV1 Catalog, Guid Reviewer)
     {
         internal Guid Root => Created.State.QuoteId;
         internal QuoteCommandV1 Command(QuoteReceiptV1 head, string action) =>
@@ -160,9 +160,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             });
     }
 
-    private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null)
+    private static async Task<DemoQuote> FormalService(Harness harness, EstimateSheetPriceFixture? estimate = null,
+        QuoteFixture? registered = null)
     {
-        var fixture = estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness);
+        var fixture = registered ?? (estimate == null ? await ServiceQuote(harness) : await QuoteWithEstimatePolicy(harness));
         var original = fixture.Query.Subject;
         foreach (var action in new[] { "query", "edit", "add", "confirm" })
             await EngineeringAction(harness, FormalQuoteOwnerV1.Resource, action);
@@ -219,7 +220,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var finding = fixture.Command.Finding! with { Subject = selected.Subject };
         var proof = await fixture.Owner.SubmitAsync(new(Guid.NewGuid(), estimate == null ? fixture.Query.Decision : null,
             "校准工时正式报价", Finding: finding));
-        return new(owner, host, body, new(fixture.Query.Policy, proof.Reference), created, fixture.Clock, approval, protection, authority);
+        return new(owner, host, body, new(fixture.Query.Policy, proof.Reference), created, fixture.Clock, approval, protection,
+            authority, catalog, voter.Id);
     }
 
     private static async Task<QuoteFixture> QuoteWithEstimatePolicy(Harness harness)
@@ -287,11 +289,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task FormalQuote_real_EST_adoption_disclosure_and_FSC_exact_dual_guard()
     {
-        await using var harness = await Seed();
+        var trace = new QuoteRootCounter();
+        await using var harness = await Seed(trace);
         var fixture = await PrepareEstimateSheetPrices(harness, materialCount: 1);
         var demo = await FormalService(harness, fixture);
         var applied = await demo.Apply(await demo.Decide(await demo.Submit()));
+        trace.Order.Clear();
         var current = await demo.Owner.ExecuteAsync(demo.Command(applied, "SEAL"));
+        Assert.Equal(new[] { "price", "estimate", "quote" }, trace.Order.Distinct());
         var version = current.State.Version!;
         var usage = Assert.Single(version.Usages);
         Assert.Equal("QUOTE_BASIS", usage.Purpose);
@@ -317,7 +322,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 Assert.Equal(pair.Quote.SubjectEcho, pair.Estimate.SubjectEcho);
                 return true;
             });
+        trace.Order.Clear();
         await Hold(subject);
+        Assert.Equal(new[] { "estimate", "quote" }, trace.Order.Distinct());
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => Hold(subject with
             { SourceDetailRef = subject.SourceDetailRef with { Owner = "Main.EST" } }));
         await demo.Owner.ExecuteAsync(demo.Command(current, "REVISE"));
@@ -398,10 +405,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var number = "Q" + Guid.NewGuid().ToString("N")[..12];
         var original = new CP6.Entity.DomainModels.Erp.Quotation
         {
-            QtnNo = number, QtnNoMain = 7011, QtnNoBranch = 1, BaseCd = demo.Body.BaseCd, StaffCd = demo.Body.StaffCd,
+            QtnNo = number, QtnNoMain = 7011, QtnNoBranch = 2, BaseCd = demo.Body.BaseCd, StaffCd = demo.Body.StaffCd,
+            AcceptedContentSha256 = new string('c', 64), MasterConfirmFlg = 9, EstimateCheckFlg = 9,
+            Calcs = [new() { QtnNo = number, QtnCalcNo = "A", FscManagementNo = "FSC-A" },
+                new() { QtnNo = number, QtnCalcNo = "B", FscManagementNo = null }],
             CustomerCd = "CLIENT", CustomerName = "模拟历史客户", QtnNote15 = "原末槽", CalcNote08 = "原估算备注",
             Memo3 = "原内部备注", ContactPerson = null, Freight = null, PaymentCondition = null,
-            Details = [new() { QtnNo = number, DetailNo = 1, ItemName1 = "原服务", Quantity = 2m,
+            Details = [new() { QtnNo = number, QtnCalcNo = "A", DetailNo = 1, ItemName1 = "原服务", Quantity = 2m,
                 Unit = "HOUR", UnitPrice = 12.5m, Amount = 25m, PrintTotalFlg = false }]
         };
         harness.Db.Quotations.Add(original);
@@ -421,6 +431,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await harness.Db.Quotations.Where(row => row.QtnNo == number)
             .ExecuteUpdateAsync(update => update.SetProperty(row => row.QtnNote15, "后续修改"));
         Assert.Equal("原末槽", (await demo.Owner.ReadAsync(captured.State.QuoteId)).State.Legacy!.QtnNotes[14]);
+        var state = (await demo.Owner.ReadAsync(captured.State.QuoteId)).State;
+        Assert.Equal("DRAFT", state.Phase);
+        var extra = JsonSerializer.SerializeToElement(state).GetProperty("LegacyFields");
+        Assert.Equal(7011, extra.GetProperty("QtnNoMain").GetInt32());
+        Assert.Equal(2, extra.GetProperty("QtnNoBranch").GetInt32());
+        Assert.Equal(original.AcceptedContentSha256, extra.GetProperty("AcceptedContentSha256").GetString());
+        Assert.Equal("A", extra.GetProperty("Details")[0].GetProperty("QtnCalcNo").GetString());
+        Assert.Equal("FSC-A", extra.GetProperty("Calcs")[0].GetProperty("FscManagementNo").GetString());
+        Assert.Equal(JsonValueKind.Null, extra.GetProperty("Calcs")[1].GetProperty("FscManagementNo").ValueKind);
     }
 
     [CurrentPermissionPostgresFact]
@@ -494,12 +513,272 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.ExecuteAsync(demo.Command(pending, "SEAL")));
     }
 
+    private static (FormalQuoteOwnerV1 Owner, QuoteApprovalParticipantV1 Participant) QuoteAs(
+        Harness h, DemoQuote demo, IQuoteDecisionSourceV1? source = null)
+    {
+        var authority = new OperationsOwnerV1(h.Db, new OperationsHttp { HttpContext = h.Http },
+            _ => Task.FromResult(h.User), demo.Catalog.Capture);
+        var scope = ScopeFence(h);
+        var runtime = new CP6.Core.Services.Mes.QualitySpecificationRuntimeV1("DEMO");
+        var participant = new QuoteApprovalParticipantV1(h.Db, scope, authority, demo.Protection, runtime,
+            source ?? demo.Host, demo.Host);
+        return (new(h.Db, authority, scope, runtime, QuoteOwner(h, demo.Clock), participant,
+            demo.Protection, demo.Clock, demo.Host), participant);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_prior_editor_cannot_vote_directly_or_as_delegate()
+    {
+        await using var h = await Seed();
+        var demo = await FormalService(h);
+        var first = await demo.Save();
+        var (other, participant) = QuoteAs(DecisionActor(h, demo.Reviewer), demo);
+        var selected = await other.SelectAsync(demo.Root, first.ETag, demo.Body);
+        var second = await other.ExecuteAsync(demo.Command(first, "SAVE") with { Body = demo.Body, Context = selected.Context });
+        var review = await other.ExecuteAsync(demo.Command(second, "SUBMIT") with { Engineering = demo.Technical });
+        var original = review.State.Review!;
+        var vote = demo.Host.Vote(original, h.User);
+        Assert.Equal("QUOTE_REVIEW_SEPARATION", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            other.ExecuteAsync(demo.Command(review, "RECEIVE") with
+                { SubmissionId = original.SubmissionId, DecisionId = vote }))).Message);
+        Assert.Contains(h.User, original.Submission!.SeparationSubjectIds);
+        Assert.Contains(demo.Reviewer, original.Submission.SeparationSubjectIds);
+        await using var tx = await h.Db.Database.BeginTransactionAsync();
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            participant.Decision(original.Submission, h.User, true, default));
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Approval.Decision(original.Submission, Guid.NewGuid(), true, default));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_read_only_exact_and_business_replays_still_hide_unreadable_or_new_writes()
+    {
+        await using var h = await Seed();
+        var demo = await FormalService(h);
+        var applied = await demo.Apply(await demo.Decide(await demo.Submit()));
+        var seal = demo.Command(applied, "SEAL");
+        var result = await demo.Owner.ExecuteAsync(seal);
+        h.Db.Sys_RoleFieldPerms.Add(new() { RoleId = 72, ResourceKey = FormalQuoteOwnerV1.Resource,
+            FieldName = "UnitPrice", Access = 2 });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        Assert.Equal(result.ETag, (await demo.Owner.RecoverAsync(seal.OperationId)).ETag);
+        Assert.Equal(Digest(result), Digest(await demo.Owner.ExecuteAsync(seal)));
+        var menu = await h.Db.Sys_Menus.SingleAsync(row => row.MenuKey == FormalQuoteOwnerV1.Resource);
+        await h.Db.Sys_RoleActions.Where(row => row.MenuId == menu.MenuId && row.ActionCode == "confirm").ExecuteDeleteAsync();
+        Assert.Equal(Digest(result), Digest(await demo.Owner.ExecuteAsync(seal)));
+        var replay = await demo.Owner.ExecuteAsync(seal with { OperationId = Guid.NewGuid() });
+        Assert.Equal(("NO_CHANGE", result.ETag), (replay.Outcome, replay.ETag));
+        Assert.Equal(409, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Owner.ExecuteAsync(seal with { Reason = "不同正文" }))).Status);
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Owner.ExecuteAsync(demo.Command(result, "REVISE")))).Status);
+        await h.Db.Sys_RoleActions.Where(row => row.MenuId == menu.MenuId && row.ActionCode == "query").ExecuteDeleteAsync();
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.ExecuteAsync(seal))).Status);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_ticket_expires_after_append_rolls_back()
+    {
+        var probe = new QuoteRootCounter();
+        await using var h = await Seed(probe);
+        var demo = await FormalService(h);
+        var ticket = await demo.Owner.SelectAsync(demo.Root, demo.Created.ETag, demo.Body);
+        var save = demo.Command(demo.Created, "SAVE") with { Body = demo.Body, Context = ticket.Context };
+        probe.AfterAppend = () => demo.Clock.Now = ticket.Sources.Lines[0].Price!.ValidUntil!.Value;
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.ExecuteAsync(save));
+        Assert.True(demo.Clock.Now >= ticket.ExpiresAt);
+        Assert.Equal(demo.Created.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Owner.RecoverAsync(save.OperationId))).Status);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_ticket_alone_expires_at_apply_and_seal_commit()
+    {
+        var probe = new QuoteRootCounter();
+        await using var h = await Seed(probe);
+        var demo = await FormalService(h);
+        var decided = await demo.Decide(await demo.Submit());
+        var start = demo.Clock.Now;
+        var expired = start.AddMinutes(10);
+        Assert.True(expired < demo.Host.Sources.Lines.Single().Price!.ValidUntil);
+        probe.AfterAppend = () => demo.Clock.Now = expired;
+        Assert.Equal("QUOTE_CONTEXT_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Apply(decided))).Message);
+        Assert.Equal(decided.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
+        probe.AfterAppend = null;
+        demo.Clock.Now = start;
+        var applied = await demo.Apply(decided);
+        var seal = demo.Command(applied, "SEAL");
+        probe.AfterAppend = () => demo.Clock.Now = expired;
+        Assert.Equal("QUOTE_CONTEXT_STALE", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Owner.ExecuteAsync(seal))).Message);
+        Assert.Equal(applied.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() =>
+            demo.Owner.RecoverAsync(seal.OperationId))).Status);
+        probe.AfterAppend = null;
+        demo.Clock.Now = start;
+        var sealedVersion = await demo.Owner.ExecuteAsync(seal);
+        demo.Clock.Now = expired;
+        Assert.Equal(sealedVersion.ETag, (await demo.Owner.ExecuteAsync(seal)).ETag);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_wrong_estimate_never_selected_or_saved()
+    {
+        await using var h = await Seed();
+        var fixture = await PrepareEstimateSheetPrices(h, materialCount: 1);
+        var demo = await FormalService(h, fixture);
+        var line = demo.Body.Lines.Single();
+        var est = line.Estimate!;
+        var valid = await demo.Owner.SelectAsync(demo.Root, demo.Created.ETag, demo.Body);
+        foreach (var bad in new[] { est with { Version = est.Version with { VersionNo = est.Version.VersionNo + 999 } },
+            est with { Slot = 999 }, est with { DisclosureDigest = new string('e', 64) },
+            est with { SourceSetDigest = new string('f', 64) } })
+        {
+            var body = demo.Body with { Lines = [line with { Estimate = bad }] };
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.SelectAsync(demo.Root, demo.Created.ETag, body));
+            await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.ExecuteAsync(
+                demo.Command(demo.Created, "SAVE") with { Body = body, Context = valid.Context }));
+        }
+        var menu = await h.Db.Sys_Menus.SingleAsync(row => row.MenuKey == EstimateSheetPriceOwnerV2.Resource);
+        await h.Db.Sys_RoleActions.Where(row => row.MenuId == menu.MenuId && row.ActionCode == "query").ExecuteDeleteAsync();
+        Assert.Equal(404, (await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.ExecuteAsync(
+            demo.Command(demo.Created, "SAVE") with { Body = demo.Body, Context = valid.Context }))).Status);
+        Assert.Equal(demo.Created.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_changed_price_blocks_application_and_allows_audited_resubmission()
+    {
+        await using var h = await Seed();
+        var demo = await FormalService(h);
+        var decided = await demo.Decide(await demo.Submit());
+        var sources = demo.Host.Sources;
+        var line = sources.Lines.Single();
+        var price = line.Price!;
+        await demo.Host.Change(h.Db, sources with { Lines = [line with
+            { Price = price with { UnitPrice = "6000", Reference = price.Reference with { Version = "2" } } }] });
+        var reads = demo.Host.Reads;
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Apply(decided));
+        Assert.True(demo.Host.Reads > reads);
+        Assert.Equal(decided.ETag, (await demo.Owner.ReadAsync(demo.Root)).ETag);
+        var draft = await demo.Owner.ExecuteAsync(demo.Command(decided, "REVISE"));
+        Assert.Null(draft.State.Review);
+        Assert.Null(draft.State.Sources);
+        Assert.Equal(decided.ETag, (await demo.Owner.RecoverAsync(decided.OperationId)).ETag);
+        await demo.Host.Change(h.Db, sources);
+        var selected = await demo.Owner.SelectAsync(demo.Root, draft.ETag, demo.Body);
+        var saved = await demo.Owner.ExecuteAsync(demo.Command(draft, "SAVE") with { Body = demo.Body, Context = selected.Context });
+        var review = await demo.Owner.ExecuteAsync(demo.Command(saved, "SUBMIT") with { Engineering = demo.Technical });
+        Assert.NotEqual(decided.State.Review!.SubmissionId, review.State.Review!.SubmissionId);
+        var approved = await demo.Apply(await demo.Decide(review));
+        demo.Clock.Now = price.ValidUntil!.Value;
+        await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => demo.Owner.ExecuteAsync(demo.Command(approved, "SEAL")));
+        Assert.Equal("DRAFT", (await demo.Owner.ExecuteAsync(demo.Command(approved, "REVISE"))).State.Phase);
+        Assert.Equal(approved.ETag, (await demo.Owner.RecoverAsync(approved.OperationId)).ETag);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task FormalQuote_registered_OA_decision_application_and_exact_receipt_ingestion()
+    {
+        await using var h = await Seed();
+        var (binding, flows, initial) = await PrepareBinding(h);
+        await GrantEngineering(h);
+        await EngineeringAction(h, "space-site", "query");
+        await QuoteGrants(h);
+        var service = await MakeEngineering(h, EngineeringInput() with
+        {
+            Category = "SERVICE", Name = "报价回执服务", Definition = "校准服务", IdentificationSource = "模拟目录"
+        });
+        var demo = await FormalService(h, registered: await PublishQuote(h, service));
+        h.Db.Sys_Roles.Add(new() { RoleId = 73, RoleName = "隔离模拟报价审批" });
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        await h.Db.Sys_Users.Where(x => x.Id == demo.Reviewer).ExecuteUpdateAsync(set => set.SetProperty(x => x.RoleId, 73));
+        await TaskPermission(h, demo.Reviewer);
+        await EngineeringAction(h, "oa-inbox", "query");
+        var draft = await flows.CreateNextDraftAsync("binding-flow",
+            NextDraftCommand((await flows.ReadHeadAsync("binding-flow")).Version, initial, "quote-next"));
+        var edit = await flows.SaveAsync("binding-flow", AuthoringCommand("quote-flow", draft.ResourceVersion, "报价审批", StartSchema));
+        var published = await flows.PublishAsync("binding-flow",
+            PublicationCommand(await Preview(flows, "binding-flow", edit), "quote-publish"));
+        var at = BindingTime();
+        var submitter = Guid.NewGuid();
+        var principal = Guid.NewGuid();
+        var profile = ApprovalBusinessProfileV2.For("Main.QTN");
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_approval_binding_v2.registrations(tenant_id,environment_id,biz_type,subject_kind,owner,revision,
+                snapshot_schema,snapshot_fields,enabled,service_principal,audience,fixed_route,evidence_mode)
+            VALUES ({h.Tenant},{ScopeEnvironment},{profile.BizType},{profile.SubjectKind},{profile.Owner},{Guid.NewGuid()},
+                'erp.qtn.review/1.0','[]',true,{submitter},'CP6.Services',{profile.DecisionRoute},'DEMO');
+            INSERT INTO cp6_approval_receipt_v2.registrations(environment_id,tenant_id,principal_id,owner,revision,
+                enabled,can_receive,can_query,evidence_mode)
+            VALUES ({ScopeEnvironment},{h.Tenant},{principal},{profile.Owner},{Guid.NewGuid()},true,true,true,'DEMO');
+            """);
+        await binding.SaveAsync(null, null, BindingBytes(BindingInput(published.Result!.Publication!.VersionId, at) with
+            { BizType = profile.BizType, SubjectKind = profile.SubjectKind, DetailRoute = "/erp/quotations" }));
+        var review = await demo.Submit();
+        var submission = review.State.Review!.Submission!;
+        var fence = ScopeFence(h);
+        var tool = ToolApproval(h);
+        var intake = new ApprovalIntakeOwnerV2(h.Db, fence,
+            new IntakeAuthority(new(ScopeEnvironment, h.Tenant, submitter, "SIM-QTN", "CP6.Services", "1", true, "DEMO")),
+            tool, flows, new(tool, quotes: demo.Approval)) { ReceiveClock = () => at.AddSeconds(1) };
+        var accepted = await intake.SubmitAsync(ApprovalCanonicalV2.Bytes(submission));
+        Assert.Equal(submission.SubmissionId, accepted.Ack.SubmissionId);
+        Assert.Equal("RUNNING", (await Starter(h).RunAsync(h.Tenant)).State);
+        var reviewer = DecisionActor(h, demo.Reviewer);
+        var decisions = new ApprovalTaskDecisionOwnerV2(h.Db, fence, TaskAuthority(reviewer), tool,
+            new(tool, quotes: QuoteAs(reviewer, demo).Participant));
+        var task = await h.Db.Wf_FlowTasks.AsNoTracking().SingleAsync(x => x.AssigneeId == demo.Reviewer && x.Status == 0);
+        var view = await decisions.ContextAsync(task.Id);
+        var decision = await decisions.DecideAsync(task.Id, new(Guid.NewGuid(), "approve", "独立审批",
+            view.TaskRowVersion, view.InstanceRowVersion), null, "\"" + view.TaskRowVersion + "\"");
+        var (owner, participant) = QuoteAs(h, demo, new QuoteDecisionSourceV1(new(h.Db, fence)));
+        var decided = await owner.ExecuteAsync(demo.Command(review, "RECEIVE") with
+            { SubmissionId = submission.SubmissionId, DecisionId = decision.Result.DecisionId });
+        var applied = await owner.ExecuteAsync(demo.Command(decided, "APPLY") with
+            { SubmissionId = submission.SubmissionId, DecisionId = decision.Result.DecisionId });
+        var application = applied.State.Review!.Application!;
+        var receiver = new ApprovalReceiptIngestionV2(h.Db, fence,
+            new IntakeAuthority(new(ScopeEnvironment, h.Tenant, principal, "SIM-QTN-RECEIPT", "CP6.Services", "1", true, "DEMO")),
+            participant);
+        var bytes = ReceiptBytes(application);
+        Assert.Equal(404, (await Assert.ThrowsAsync<ScopeAuthorizationExceptionV1>(() => receiver.ReceiveAsync(bytes))).Status);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO cp6_approval_receipt_v2.subject_grants(environment_id,tenant_id,principal_id,submission_id,owner,
+                revision,enabled,can_receive,can_query)
+            VALUES ({ScopeEnvironment},{h.Tenant},{principal},{submission.SubmissionId},{profile.Owner},{Guid.NewGuid()},true,true,true)
+            """);
+        var forged = ReceiptBytes(ApprovalApplicationReceiptWireV2.Seal(application with { OutcomeCode = "OTHER" }));
+        Assert.Equal(409, (await receiver.ReceiveAsync(forged)).Status);
+        Assert.Equal(200, (await receiver.ReceiveAsync(bytes)).Status);
+        Assert.Equal(200, (await receiver.ReceiveAsync(bytes)).Status);
+        Assert.Equal(409, (await receiver.ReceiveAsync(forged)).Status);
+        Assert.Equal(application, (await receiver.CurrentAsync(application.ReceiptStreamId)).Receipt);
+        await ReceiptCounts(h, 1, 1);
+    }
+
     private sealed class QuoteRootCounter : DbCommandInterceptor
     {
         internal int Count;
+        internal readonly List<string> Order = [];
+        internal Action? AfterAppend;
         public override ValueTask<int> NonQueryExecutedAsync(DbCommand command, CommandExecutedEventData eventData,
             int result, CancellationToken cancellationToken = default)
         {
+            foreach (var value in command.Parameters.Cast<DbParameter>().Select(p => p.Value).OfType<string>())
+            {
+                if (value.StartsWith("formal-quote/") && value.Contains("/root/")) Order.Add("quote");
+                if (value.StartsWith("DEMO-quote-price/")) Order.Add("price");
+                if (value == "estimate-draft" || value.Contains("estimate-draft/") || value.StartsWith("est-draft/"))
+                    Order.Add("estimate");
+            }
+            if (command.CommandText.Contains("INSERT INTO cp6_main_owner_v1.operations") &&
+                command.Parameters.Cast<DbParameter>().Any(p => Equals(p.Value, FormalQuoteStoreV1.Journal)))
+                AfterAppend?.Invoke();
             if (command.CommandText.Contains("pg_advisory_xact_lock(") &&
                 command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value is string value &&
                     value.StartsWith("formal-quote/", StringComparison.Ordinal) && value.Contains("/root/"))) Count++;

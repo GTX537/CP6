@@ -36,11 +36,19 @@ public sealed partial class FormalQuoteOwnerV1
         };
     }
 
+    private sealed class QuoteHeadChanged : InvalidOperationException { }
+
+    private static async Task HoldHead(FormalQuoteStoreV1 store, Guid root, string? expected, CancellationToken ct)
+    {
+        await store.Hold("root", root, ct);
+        if ((await store.Head(root, ct))?.Receipt.ETag != expected) throw new QuoteHeadChanged();
+    }
+
     public Task<QuoteReceiptV1> ExecuteAsync(QuoteCommandV1 input, CancellationToken ct = default)
     {
         var command = OperationsOwnerV1.Freeze(input);
         var action = Permission(command);
-        return Run(action, true, async (access, store, token) =>
+        return Run("query", true, async (access, store, token) =>
         {
             await store.Hold("operation", command.OperationId, token);
             if (await store.Operation(command.OperationId, token) is { } existing)
@@ -51,8 +59,23 @@ public sealed partial class FormalQuoteOwnerV1
                     throw Invalid("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
                 return replay;
             }
-            foreach (var root in new[] { command.QuoteId, command.CopyFrom ?? command.QuoteId }.Distinct().Order())
-                await store.Hold("root", root, token);
+            // 操作键和封存业务键只串行去重。命中原件只需当前可读，后续新写另取动作和字段授权。
+            if (command.Action == "SEAL")
+            {
+                await store.Hold("seal", command.QuoteId, token);
+                if (await store.SealedBusiness(command, token) is { } original)
+                {
+                    if (original.Actor != access.ActorId) throw Missing();
+                    var prior = await Visible(access, original, token);
+                    if (Digest(original.Command with { OperationId = command.OperationId }) != Digest(command))
+                        throw Invalid("ORIGINAL_OPERATION_INPUT_CONFLICT", 409);
+                    return await store.Append(access, command, prior.State, Now, token, replay: true);
+                }
+            }
+            access = await access.ActionAsync(Resource, action, token);
+            access.RequireAmountWrite();
+            access.RequirePriceWrite();
+            if (!CanReadPrices(access) || !await access.HasEstimateDraftScope(token)) throw Missing();
             var current = await store.Head(command.QuoteId, token);
             QuoteStateV1 next;
             if (command.Action is "CREATE" or "COPY")
@@ -67,17 +90,13 @@ public sealed partial class FormalQuoteOwnerV1
             else
             {
                 var head = await Visible(access, current, token);
-                if (command.Action == "SEAL" && await store.SealedBusiness(command, token) is { } original)
-                {
-                    var prior = await Visible(access, original, token);
-                    return await store.Append(access, command, prior.State, Now, token, replay: true);
-                }
                 Match(head, command.IfMatch);
                 next = await Transition(access, store, head.State, command, token);
                 next = next with { Revision = checked(head.State.Revision + 1), ParentDigest = Digest(head.State) };
             }
-            await RequireScope(access, next.Body, token);
             if (!await access.CanAccessEstimateDraft(next.Creator, next.Department, token)) throw Missing();
+            if (command.Action != "SEAL")
+                await HoldHead(store, command.QuoteId, current?.Receipt.ETag, token);
             return await store.Append(access, command, next, Now, token);
         }, ct);
     }
@@ -90,6 +109,7 @@ public sealed partial class FormalQuoteOwnerV1
     {
         QuoteBodyV1 body;
         QuotationDto? observed = null;
+        QuoteLegacyFieldsV1? extra = null;
         if (command.CopyFrom is { } parent)
         {
             var source = await Visible(access, await store.Version(parent, command.CopyVersion!.Value, ct), ct);
@@ -106,6 +126,7 @@ public sealed partial class FormalQuoteOwnerV1
                     Estimate = null, UnitPrice = null, PriceReason = null, ZeroPriceReason = null
                 }).ToArray()
             };
+            await RequireScope(access, body, ct);
         }
         else
         {
@@ -115,35 +136,54 @@ public sealed partial class FormalQuoteOwnerV1
             if (command.LegacyNo != null)
             {
                 if (legacy == null || access.Authorities.Any(item => item.Resource == Resource && item.Scope != 5)) throw Missing();
-                await db.Database.ExecuteSqlRawAsync("""LOCK TABLE "T_Quotation", "T_QuotationCalc", "T_QuotationDetail" IN SHARE MODE""", ct);
+                await db.Database.ExecuteSqlRawAsync("""LOCK TABLE "T_Quotation", "T_QuotationCalc", "T_QuotationDetail", "T_EstimateCalc" IN SHARE MODE""", ct);
                 observed = await legacy.GetByNoAsync(command.LegacyNo) ?? throw Missing();
                 if (observed.BaseCd != body.BaseCd || observed.StaffCd != body.StaffCd) throw Missing();
+                var row = await db.Quotations.AsNoTracking().AsSplitQuery()
+                    .Include(q => q.Calcs.Where(c => !c.IsDeleted))
+                    .Include(q => q.Details.Where(d => !d.IsDeleted))
+                    .SingleAsync(q => q.QtnNo == command.LegacyNo && !q.IsDeleted, ct);
+                extra = new(row.QtnNo, row.QtnNoMain, row.QtnNoBranch, row.AcceptedContentSha256,
+                    row.Calcs.OrderBy(c => c.QtnCalcNo, StringComparer.Ordinal)
+                        .Select(c => new QuoteLegacyCalcV1(c.QtnNo, c.QtnCalcNo, c.FscManagementNo)).ToArray(),
+                    row.Details.OrderBy(d => d.DetailNo)
+                        .Select(d => new QuoteLegacyLineV1(d.QtnNo, d.DetailNo, d.QtnCalcNo)).ToArray());
             }
         }
         return new(db.CurrentTenantId, scope.EnvironmentId, Mode, command.QuoteId, 1, 0, "DRAFT", access.ActorId,
             access.EstimateDepartmentId, access.ActorId, body, observed, null, null, null, null,
-            command.CopyFrom, command.CopyVersion, null);
+            command.CopyFrom, command.CopyVersion, null, extra);
     }
 
     private async Task<QuoteStateV1> Transition(OperationsAccessV1 access, FormalQuoteStoreV1 store, QuoteStateV1 state,
         QuoteCommandV1 command, CancellationToken ct)
     {
         if (command.Action == "REVISE" && state.Phase == "SEALED")
-            return state with { Phase = "DRAFT", Review = null, Version = null, Editor = access.ActorId };
+            return state with { Phase = "DRAFT", Review = null, Version = null, Editor = access.ActorId,
+                Sources = null, Watermark = null, SelectionExpiresAt = null };
+        if (command.Action == "REVISE" && state.Phase is "APPROVED" or "DECIDED" &&
+            state.Review?.Decision == "APPROVED")
+        {
+            // 主动放弃本稿批准。原决定和应用原件留在前序修订，下一稿必须重新选源和送审。
+            return state with { Phase = "DRAFT", Review = null, Editor = access.ActorId,
+                Sources = null, Watermark = null, SelectionExpiresAt = null };
+        }
         if (command.Action == "SAVE")
         {
             var body = Draft(command.Body!);
             Editable(state, body);
             await RequireScope(access, body, ct);
             QuoteObservationV1? selected = null;
+            DateTimeOffset? expiresAt = null;
             if (command.Context != null || HasSelections(body))
             {
                 var prepared = await Prepare(access, state, body, ct);
-                VerifyTicket(access, state, body, command.Context, prepared.Observation);
+                var basis = await CheckEstimates(access, state, body, ct);
+                expiresAt = VerifyTicket(access, state, body, command.Context, prepared.Observation, basis);
                 selected = prepared.Observation;
             }
             return state with { Phase = "DRAFT", Editor = access.ActorId, Body = body, Sources = selected?.Sources,
-                Watermark = selected?.Watermark, Review = null };
+                Watermark = selected?.Watermark, SelectionExpiresAt = expiresAt, Review = null };
         }
         if (command.Action == "WITHDRAW" && state is { Phase: "REVIEW", Review: { } pending })
             return state with { Phase = "WITHDRAW_PENDING", Review = approval.Withdraw(access, state, pending, command, Now) };
@@ -153,15 +193,20 @@ public sealed partial class FormalQuoteOwnerV1
             var received = await approval.Receive(access, state, command.DecisionId!.Value, ct);
             return state with { Phase = "DECIDED", Review = received };
         }
-        if (command.Action == "APPLY" && state is { Phase: "DECIDED", Review: { } decided })
+        var apply = command.Action == "APPLY" && state.Phase == "DECIDED";
+        if (apply && state.Review is { } decided)
         {
             if (decided.DecisionId != command.DecisionId || decided.SubmissionId != command.SubmissionId) throw Missing();
-            var applied = await approval.Apply(access, state, command.OperationId, Now, ct);
-            return state with { Phase = applied.Decision!, Review = applied };
+            if (decided.Decision != "APPROVED")
+            {
+                var refusal = await approval.Apply(access, state, command.OperationId, Now, ct);
+                return state with { Phase = refusal.Decision!, Review = refusal };
+            }
         }
         var submit = command.Action == "SUBMIT" && state.Phase == "DRAFT";
-        if (!submit && !(command.Action == "SEAL" && state.Phase == "APPROVED")) throw Invalid("QUOTE_PHASE_CONFLICT", 409);
+        if (!submit && !apply && !(command.Action == "SEAL" && state.Phase == "APPROVED")) throw Invalid("QUOTE_PHASE_CONFLICT", 409);
         if (state.Sources == null || state.Watermark == null) throw Invalid("QUOTE_SOURCES_REQUIRED");
+        RequireLiveSelection(access, state.SelectionExpiresAt);
         var checkedSources = await Prepare(access, state, state.Body, ct);
         if (Digest(checkedSources.Observation.Sources) != Digest(state.Sources) ||
             checkedSources.Observation.Watermark != state.Watermark) throw Invalid("QUOTE_SOURCE_STALE", 412);
@@ -169,24 +214,19 @@ public sealed partial class FormalQuoteOwnerV1
             (await Visible(access, await store.Version(state.QuoteId, state.VersionNo, ct), ct)).State.Version;
         var number = checked(state.VersionNo + 1);
         if (command.Corrections != null && previous == null) throw Invalid("EST_CORRECTION_MISMATCH");
-        var held = state.Body.Lines.Any(line => line.Estimate != null) || command.Corrections != null
-            ? await (estimates ?? throw Unavailable()).HoldQuoteBasis(access, state, number, ct) : null;
-        if (!submit) await approval.Recheck(access, state, ct);
+        var applied = apply ? await approval.Apply(access, state, command.OperationId, Now, ct) : null;
+        if (!submit && !apply) await approval.Recheck(access, state, ct);
         var reference = submit ? command.Engineering! :
             new QuoteEngineeringV1(state.Review!.Engineering.Policy, state.Review.Engineering.Proof);
-        var confirmed = await Prepare(access, state, state.Body, ct);
-        if (Digest(confirmed.Observation) != Digest(checkedSources.Observation)) throw Invalid("QUOTE_SOURCE_STALE", 412);
-        var technical = await Technical(access, confirmed, reference, submit ? "REVIEW" : "SEAL", ct);
-        access.AtCommit(_ =>
-        {
-            Calculate(state.Body, state.Sources, Now);
-            return Task.CompletedTask;
-        });
+        var technical = await Technical(access, checkedSources, reference, submit || apply ? "REVIEW" : "SEAL", ct);
+        var held = await CheckEstimates(access, state, state.Body, ct, command.Corrections != null);
+        if (applied != null) return state with { Phase = applied.Decision!, Review = applied };
         if (submit)
-            return state with { Phase = "REVIEW", Review = approval.Start(access, state, technical, command, Now) };
+            return state with { Phase = "REVIEW", Review = await approval.Start(access, state, technical, command, Now, ct) };
 
+        await HoldHead(store, state.QuoteId, command.IfMatch, ct);
         var content = new QuoteVersionV1(state.QuoteId, number, previous?.Content.VersionNo, state.Body, state.Sources,
-            state.Watermark, confirmed.Totals, state.Review!, technical, held?.Disclosures ?? [], Mode, Now, access.ActorId);
+            state.Watermark, checkedSources.Totals, state.Review!, technical, held?.Disclosures ?? [], Mode, Now, access.ActorId);
         var digest = Digest(content);
         var sealedVersion = held == null ? new QuoteSealedV1(content, digest, [], []) :
             await held.Record(content, digest, previous, command, ct);

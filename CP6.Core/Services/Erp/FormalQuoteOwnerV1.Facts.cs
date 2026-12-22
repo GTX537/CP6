@@ -39,7 +39,6 @@ public sealed partial class FormalQuoteOwnerV1
         if (!await read.HasEstimateDraftScope(ct)) throw Missing();
         var lease = await scope.AcquireAsync(ct);
         var store = new FormalQuoteStoreV1(db, scope.EnvironmentId, Mode, protection);
-        await store.Hold("root", reference.QuoteId, ct);
         await EngineeringQuoteStoreV1.RequireCommitted(db, ct);
         var head = (await store.Head(reference.QuoteId, ct))?.Receipt.State ?? throw Missing();
         if (!await read.CanAccessEstimateDraft(head.Creator, head.Department, ct) ||
@@ -57,6 +56,9 @@ public sealed partial class FormalQuoteOwnerV1
                 item.Consumer.Owner == "Main.QTN" && item.Purpose == "QUOTE_BASIS"))
             throw Invalid("QUOTE_RELATION_CHANGED", 412);
         var facts = await estimates.HoldEstimateFacts(access, estimate, ct);
+        await store.Hold("root", reference.QuoteId, ct);
+        if ((await store.Head(reference.QuoteId, ct))?.Receipt.ETag != FormalQuoteStoreV1.Tag(head))
+            throw Invalid("TECHNICAL_RETRY", 503);
         if (facts is not { Status: "HELD", Owner: "Main.EST", HeldUntilTransactionEnd: true } ||
             facts.SubjectEcho != quote.Subject || facts.FactDigest != quote.CapturedFactDigest ||
             !facts.AllowedFieldPaths.SequenceEqual(quote.RequiredFieldPaths)) throw Invalid("QUOTE_FACT_CHANGED", 412);

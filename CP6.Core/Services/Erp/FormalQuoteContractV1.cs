@@ -114,11 +114,23 @@ public sealed record QuoteEstimateDisclosureV1(Guid LineId, EstimateVersionRefV2
     EstimatePriceEvidenceRefV2 Evidence, EstimatePriceSourceRefV2 Relation, EstimatePriceSourceRefV2 Detail);
 public sealed record QuoteSealedV1(QuoteVersionV1 Content, string Digest, EstimateUseReceiptV2[] Usages,
     EstimateCorrectionReceiptV2[] Corrections);
+public sealed record QuoteLegacyCalcV1(string QtnNo, string QtnCalcNo, string? FscManagementNo);
+public sealed record QuoteLegacyLineV1(string QtnNo, int DetailNo, string? QtnCalcNo);
+public sealed record QuoteLegacyFieldsV1(string QtnNo, int QtnNoMain, int QtnNoBranch, string? AcceptedContentSha256,
+    QuoteLegacyCalcV1[] Calcs, QuoteLegacyLineV1[] Details);
 public sealed record QuoteStateV1(Guid TenantId, Guid EnvironmentId, string EvidenceMode, Guid QuoteId, long Revision,
     long VersionNo, string Phase, Guid Creator, Guid? Department, Guid Editor, QuoteBodyV1 Body, QuotationDto? Legacy,
     QuoteSourcesV1? Sources, string? Watermark, QuoteReviewV1? Review, QuoteSealedV1? Version, Guid? CopiedFrom,
-    long? CopiedVersion, string? ParentDigest);
+    long? CopiedVersion, string? ParentDigest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] QuoteLegacyFieldsV1? LegacyFields = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? SelectionExpiresAt { get; init; }
+}
 public sealed record QuoteReceiptV1(Guid OperationId, string Action, string IntentDigest, string ETag, QuoteStateV1 State,
-    string Outcome = "COMMITTED");
+    string Outcome = "COMMITTED")
+{
+    [JsonIgnore] public QuoteCommandV1? OriginalRequest { get; init; }
+}
 public sealed record QuoteSummaryV1(Guid QuoteId, long Revision, long VersionNo, string Title, string Phase,
     string EvidenceMode, string? Currency, string? Net, string? Tax, string? Gross, string[] RedactedFields);

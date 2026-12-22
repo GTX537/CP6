@@ -43,17 +43,22 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
             var read = await access.SourceAsync(Resource, token);
             if (!await read.HasEstimateDraftScope(token)) throw Missing();
             if (!CanReadPrices(access) && (!summaryOnly || write)) throw Missing();
-            if (write && access.Authorities.Where(item => item.Resource == Resource && item.Action == action)
-                .Any(grant => !grant.Fields.Fields["Amount"].CanWrite || !grant.Fields.Fields["UnitPrice"].CanWrite))
-                throw Missing();
             var lease = await scope.AcquireAsync(token);
             access.AtCommit(last => scope.ValidateAsync(lease, last));
             return await execute(access, new(db, scope.EnvironmentId, Mode, protection), token);
         }
         try
         {
-            return await EngineeringIterationService.RetrySerialization(
-                () => authority.ExecuteAsync(Resource, action, write, Session, ct), ct);
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    return await EngineeringIterationService.RetrySerialization(
+                        () => authority.ExecuteAsync(Resource, action, write, Session, ct), ct);
+                }
+                catch (QuoteHeadChanged) when (attempt == 0) { ct.ThrowIfCancellationRequested(); }
+                catch (QuoteHeadChanged) { throw Invalid("TECHNICAL_RETRY", 503); }
+            }
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 401 or 403 or 404 ||
             error.Message == "OWNER_SCOPE_MAPPING_UNAVAILABLE") { throw Missing(); }
@@ -74,7 +79,9 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
         var state = receipt.State;
         var read = await access.SourceAsync(Resource, ct);
         if (!await read.CanAccessEstimateDraft(state.Creator, state.Department, ct) ||
-            !await access.CanAccessEstimateDraft(state.Creator, state.Department, ct)) throw Missing();
+            !await access.CanAccessEstimateDraft(state.Creator, state.Department, ct) ||
+            state.Legacy != null && access.Authorities.Any(item => item.Resource == Resource && item.Scope != 5))
+            throw Missing();
         await RequireScope(access, state.Body, ct);
         return receipt;
     }
@@ -116,7 +123,7 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
     public Task<QuoteCandidateV1[]> CandidatesAsync(Guid root, string tag, QuoteBodyV1 input, CancellationToken ct = default)
     {
         var body = Draft(OperationsOwnerV1.Freeze(input));
-        return Run("edit", false, async (access, store, token) =>
+        return Run("edit", true, async (access, store, token) =>
         {
             var current = await Visible(access, await store.Head(root, token), token);
             Match(current, tag);
@@ -139,6 +146,7 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
                     candidate.ManualOriginReason != body.ManualOriginReason || Digest(candidate.Terms) != Digest(body.Terms) ||
                     !candidate.Lines.Select(LineIntent).SequenceEqual(body.Lines.Select(LineIntent))) throw Unavailable();
                 Editable(current.State, candidate);
+                await CheckEstimates(access, current.State, candidate, token);
             }
             return candidates;
         }, ct);
@@ -152,32 +160,52 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
     public Task<QuoteSelectionV1> SelectAsync(Guid root, string tag, QuoteBodyV1 input, CancellationToken ct = default)
     {
         var body = Draft(OperationsOwnerV1.Freeze(input));
-        return Run<QuoteSelectionV1>("edit", false, async (access, store, token) =>
+        return Run<QuoteSelectionV1>("edit", true, async (access, store, token) =>
         {
             var current = await Visible(access, await store.Head(root, token), token);
             Match(current, tag);
             Editable(current.State, body);
             await RequireScope(access, body, token);
             var observed = await Prepare(access, current.State, body, token);
+            var basis = await CheckEstimates(access, current.State, body, token);
             var expiry = Now.AddMinutes(10);
             var ticket = new Ticket(db.CurrentTenantId, scope.EnvironmentId, access.ActorId, root, current.State.Revision,
-                Mode, access.ReadScopeVersion, Digest(body), Digest(observed.Observation), expiry);
+                Mode, access.ReadScopeVersion, Digest(body), SelectionDigest(observed.Observation, basis), expiry);
             return new(tickets.Protect(JsonSerializer.Serialize(ticket)), observed.Observation.Sources, expiry,
                 observed.Subject, observed.Totals);
         }, ct);
     }
 
-    private void VerifyTicket(OperationsAccessV1 access, QuoteStateV1 state, QuoteBodyV1 body, string? context,
-        QuoteObservationV1 observation)
+    private static string SelectionDigest(QuoteObservationV1 observation, QuoteEstimatePlanV1? basis) =>
+        Digest(new { observation, basis = basis?.Disclosures });
+
+    private async Task<QuoteEstimatePlanV1?> CheckEstimates(OperationsAccessV1 access, QuoteStateV1 state,
+        QuoteBodyV1 body, CancellationToken ct, bool corrections = false)
+    {
+        if (!corrections && !body.Lines.Any(line => line.Estimate != null)) return null;
+        return await (estimates ?? throw Unavailable()).HoldQuoteBasis(access, state with { Body = body },
+            checked(state.VersionNo + 1), ct);
+    }
+
+    private void RequireLiveSelection(OperationsAccessV1 access, DateTimeOffset? expiresAt)
+    {
+        if (expiresAt == null || expiresAt <= Now) throw Invalid("QUOTE_CONTEXT_STALE", 412);
+        access.AtCommit(_ => expiresAt > Now ? Task.CompletedTask : throw Invalid("QUOTE_CONTEXT_STALE", 412));
+    }
+
+    private DateTimeOffset VerifyTicket(OperationsAccessV1 access, QuoteStateV1 state, QuoteBodyV1 body, string? context,
+        QuoteObservationV1 observation, QuoteEstimatePlanV1? basis)
     {
         var stale = Invalid("QUOTE_CONTEXT_STALE", 412);
         if (string.IsNullOrWhiteSpace(context) || context.Length > 16384) throw stale;
         try
         {
             var ticket = JsonSerializer.Deserialize<Ticket>(tickets.Unprotect(context)) ?? throw stale;
-            if (ticket.ExpiresAt <= Now || ticket != new Ticket(db.CurrentTenantId, scope.EnvironmentId, access.ActorId,
-                state.QuoteId, state.Revision, Mode, access.ReadScopeVersion, Digest(body), Digest(observation), ticket.ExpiresAt))
+            if (ticket != new Ticket(db.CurrentTenantId, scope.EnvironmentId, access.ActorId,
+                state.QuoteId, state.Revision, Mode, access.ReadScopeVersion, Digest(body), SelectionDigest(observation, basis), ticket.ExpiresAt))
                 throw stale;
+            RequireLiveSelection(access, ticket.ExpiresAt);
+            return ticket.ExpiresAt;
         }
         catch (Exception error) when (error is CryptographicException or JsonException or FormatException) { throw stale; }
     }
@@ -192,6 +220,13 @@ public sealed partial class FormalQuoteOwnerV1(CP6Context db, OperationsOwnerV1 
             !Hash(observed.Watermark) || observed.State != "CURRENT") throw Invalid("QUOTE_SOURCE_STALE", 412);
         var snapshot = OperationsOwnerV1.Freeze(observed);
         var totals = Calculate(body, snapshot.Sources, Now);
+        access.AtCommit(async last =>
+        {
+            var confirmed = await Commercial.ObserveAsync(db, Native, OperationsOwnerV1.Freeze(request), last);
+            if (confirmed == null) throw Missing();
+            if (Digest(confirmed) != Digest(snapshot)) throw Invalid("QUOTE_SOURCE_STALE", 412);
+            Calculate(body, snapshot.Sources, Now);
+        });
         if (Mode == "REAL" || partners != null)
         {
             var partner = snapshot.Sources.Customer;

@@ -75,14 +75,16 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             ApprovalCanonicalV2.Bytes(application).AsSpan().SequenceEqual(canonical);
     }
 
-    internal QuoteReviewV1 Start(OperationsAccessV1 access, QuoteStateV1 state, EngineeringQuoteDecisionV1 technical,
-        QuoteCommandV1 command, DateTimeOffset now)
+    internal async Task<QuoteReviewV1> Start(OperationsAccessV1 access, QuoteStateV1 state, EngineeringQuoteDecisionV1 technical,
+        QuoteCommandV1 command, DateTimeOffset now, CancellationToken ct)
     {
         var sources = state.Sources ?? throw Missing();
+        var store = new FormalQuoteStoreV1(db, scope.EnvironmentId, runtime.EvidenceMode, protection);
+        var editors = await store.Editors(state, access.ActorId, ct);
         var snapshot = ApprovalCanonicalV2.Bytes(new
         {
             state.QuoteId, state.TenantId, state.EnvironmentId, state.Revision, state.Body, sources, state.Watermark,
-            state.Editor, state.EvidenceMode, technical
+            state.Editor, editors, state.SelectionExpiresAt, state.EvidenceMode, technical
         });
         var digest = ApprovalCanonicalV2.Digest(snapshot);
         var subject = new ApprovalSubjectV2(Owner, Profile.BizType, Profile.SubjectKind, state.QuoteId.ToString("D"),
@@ -92,7 +94,7 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
             reference.Version, HashOf(sources.Policy));
         var submission = new ApprovalSubmitCommandV2("oa.app/2.0", Domain(state), command.OperationId, Guid.NewGuid(),
             subject, policy, null, null, RowVersion(state.Revision + 1), access.ActorId,
-            new(Owner, command.OperationId.ToString("D"), "1"), new[] { state.Editor, access.ActorId }.Distinct().ToArray(),
+            new(Owner, command.OperationId.ToString("D"), "1"), editors,
             new("erp.qtn.review/1.0", Convert.ToBase64String(snapshot), digest,
                 [new(technical.Proof.Owner, technical.Proof.Id.ToString("D"), technical.Proof.Version)]),
             null, command.Reason, Guid.NewGuid(), now);
@@ -126,7 +128,16 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
         var state = (await store.Head(root, ct))?.Receipt.State;
         if (state?.Review?.Submission == null || state.Phase is not ("REVIEW" or "WITHDRAW_PENDING") ||
             Domain(state) != submission.Scope || HashOf(state.Review.Submission) != HashOf(submission)) throw Missing();
+        await VerifySeparation(store, state, submission, ct);
         return state;
+    }
+
+    private static async Task VerifySeparation(FormalQuoteStoreV1 store, QuoteStateV1 state,
+        ApprovalSubmitCommandV2 submission, CancellationToken ct)
+    {
+        var expected = await store.Editors(state, submission.StarterId, ct);
+        if (!expected.SequenceEqual(submission.SeparationSubjectIds.Order()))
+            throw Invalid("QUOTE_REVIEW_SEPARATION");
     }
 
     private async Task<string> Eligible(QuoteStateV1 state, Guid actor, string action, CancellationToken ct)
@@ -235,6 +246,7 @@ public sealed class QuoteApprovalParticipantV1(CP6Context db, ScopeAuthorization
     {
         if (!access.OwnsContext(db) || !access.HoldsWriteFence || state.Review?.Submission == null) throw Missing();
         var review = state.Review;
+        await VerifySeparation(new(db, scope.EnvironmentId, runtime.EvidenceMode, protection), state, review.Submission, ct);
         var raw = await decisions.HoldAsync(db, Native, state.EnvironmentId, review.SubmissionId, decisionId, ct) ?? throw Missing();
         var envelope = ApprovalDecisionWireV2.Parse(raw.Payload).Value;
         if (raw.Mode != state.EvidenceMode || raw.EvidenceDigest != ApprovalCanonicalV2.Hash(Encoding.UTF8.GetBytes(raw.Evidence)) ||

@@ -61,7 +61,7 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
                 receipt.Outcome != row.Outcome || SealIntent(stored.Command) != row.SealIntent ||
                 !protector.Unprotect(row.Input).AsSpan().SequenceEqual(MainOwnerOperationJournalV1.Encode(stored.Command)) ||
                 state.Version != null && Digest(state.Version.Content) != state.Version.Digest) throw Corrupt();
-            return stored;
+            return stored with { Receipt = receipt with { OriginalRequest = stored.Command } };
         }
         catch (Exception error) when (error is CryptographicException or JsonException)
         {
@@ -75,6 +75,17 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
     internal async Task<Original?> Head(Guid id, CancellationToken ct) =>
         Decode(await Rows().Where(row => row.Root == id && row.Outcome == "COMMITTED")
             .OrderByDescending(row => row.Revision).FirstOrDefaultAsync(ct));
+
+    // 同一封存版之后的增量构成本稿。只认解封并核对过的业务原件，不把接收、应用或查询人算成编辑者。
+    internal async Task<Guid[]> Editors(QuoteStateV1 state, Guid submitter, CancellationToken ct)
+    {
+        var edits = await Rows().Where(row => row.Root == state.QuoteId && row.Version == state.VersionNo &&
+            row.Revision <= state.Revision && row.Outcome == "COMMITTED" &&
+            (row.Action == "CREATE" || row.Action == "COPY" || row.Action == "SAVE" || row.Action == "REVISE"))
+            .ToArrayAsync(ct);
+        if (edits.Length == 0) throw Corrupt();
+        return edits.Select(row => Decode(row)!.Actor).Append(state.Editor).Append(submitter).Distinct().Order().ToArray();
+    }
 
     internal async Task<Original?> Version(Guid id, long number, CancellationToken ct) =>
         Decode(await Rows().SingleOrDefaultAsync(row => row.Root == id && row.Version == number &&
@@ -99,12 +110,16 @@ internal sealed class FormalQuoteStoreV1(CP6Context db, Guid environment, string
         var receipt = new QuoteReceiptV1(command.OperationId, command.Action, Digest(command), Tag(state), state,
             replay ? "NO_CHANGE" : "COMMITTED");
         var original = new Original(access.ActorId, command, receipt, access.ReadScopeVersion, now);
+        var application = command.Action == "APPLY" ? state.Review?.Application : null;
         var result = new ProtectedOriginal(protector.Protect(MainOwnerOperationJournalV1.Encode(original)));
         await new MainOwnerOperationJournalV1(db).Store(Journal, Contract, command.OperationId, access.ActorId,
             protector.Protect(MainOwnerOperationJournalV1.Encode(command)), result, [state.QuoteId, environment],
             new { revision = state.Revision, version = state.VersionNo, action = command.Action, mode, digest = Digest(result),
                 outcome = receipt.Outcome, sealIntent = SealIntent(command), receipt.IntentDigest, state.Phase,
-                state.ParentDigest, original.At }, ct);
-        return receipt;
+                state.ParentDigest, original.At, applicationHash = application == null ? null :
+                    Oa.ApprovalCanonicalV2.Hash(Oa.ApprovalCanonicalV2.Bytes(application)),
+                ReceiptEventId = application?.ReceiptEventId, SubmissionId = application?.SubmissionId,
+                DecisionId = application?.DecisionId }, ct);
+        return receipt with { OriginalRequest = command };
     }
 }

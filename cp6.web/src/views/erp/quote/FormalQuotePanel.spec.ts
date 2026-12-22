@@ -11,11 +11,13 @@ vi.mock('@/auth/identity', () => ({ AUTH_EVENT: 'cp6-auth-changed', identityStam
 const root = '34a9b6f1-0d5a-4bb9-9872-298d6a162b18'
 const operation = '19b6bd41-17a8-44ca-beba-c40ba90c87e1'
 const digest = 'a'.repeat(64)
-const command = { operationId: operation, quoteId: root, action: 'CREATE', reason: '委托' }
+const body = { title: '校准', legalEntityKey: 'L', baseCd: 'B01', staffCd: 'S01', offerKey: 'OFFER',
+  mode: 'STANDARD_FORMAL', manualOriginReason: '委托', lines: [], terms: {} }
+const command = { operationId: operation, quoteId: root, action: 'CREATE', reason: '委托', body }
 const intent = { identityStamp: '甲', command, status: 'UNKNOWN' } as QuoteIntent
 const receipt = {
   ...command, revision: 1, versionNo: 0, phase: 'DRAFT', intentDigest: digest,
-  eTag: `"QTN1:${root}:1:${digest}"`, evidenceMode: 'DEMO', body: { title: '校准', lines: [], terms: {} },
+  eTag: `"QTN1:${root}:1:${digest}"`, evidenceMode: 'DEMO', body, request: command, outcome: 'COMMITTED',
 } as unknown as QuoteReceipt
 
 function open() {
@@ -83,6 +85,23 @@ describe('报价原键和当前读门', () => {
     await flushPromises()
     expect(sessionStorage.getItem('cp6.qtn.intent.v1')).toBeNull()
     second.unmount()
+  })
+
+  it('同根同键仍核原正文、动作结果与强标签，缺必需字段或篡改均拒绝', () => {
+    for (const wrong of [
+      { request: null }, { request: { ...command, reason: '其他' } },
+      { request: { ...command, body: { ...body, title: '其他' } } },
+      { body: { ...body, staffCd: '他人' } }, { phase: 'SEALED' },
+      { eTag: `"QTN1:${root}:1:other:${digest}"` }, { evidenceMode: 'UNKNOWN' },
+    ]) expect(matchesQuote(intent, { ...receipt, ...wrong } as QuoteReceipt)).toBe(false)
+    for (const field of ['title', 'legalEntityKey', 'baseCd', 'staffCd', 'offerKey', 'manualOriginReason']) {
+      const left = structuredClone(intent)
+      const right = structuredClone(receipt)
+      Reflect.deleteProperty(left.command.body!, field)
+      Reflect.deleteProperty(right.body, field)
+      expect(matchesQuote(left, right)).toBe(false)
+      expect(matchesQuote(intent, right)).toBe(false)
+    }
   })
 
   it('明确回滚同体同键重试，改稿后不用旧键，暂时拒绝保留恢复', async () => {

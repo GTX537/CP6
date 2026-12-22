@@ -49,9 +49,6 @@ public sealed partial class EstimateSheetPriceOwnerV2
             if (draft.BaseCd != state.Body.BaseCd || draft.LegalEntityKey != state.Body.LegalEntityKey) throw Missing();
             var held = await GuardAdoption(access, read, target, estimate.ControlRevision, estimate.AcceptedAssumptions,
                 estimate.DisclosureDigest, product, ct);
-            await prices.LockEstimateDraft(target.EstimateId, ct);
-            if (await versions.Control(target, ct) is not { State: "AVAILABLE" } current ||
-                current.ControlRevision != estimate.ControlRevision) throw Failure("EST_CONTROL_STALE", 412);
             versionsHeld.TryAdd(target, held);
             var relation = new EstimatePriceSourceRefV2(QuoteOwner, state.QuoteId.ToString("D"), versionNo,
                 FormalQuoteRulesV1.Digest(new { state.TenantId, state.QuoteId, number, target }), "QTN_EST_RELATION");
@@ -60,10 +57,20 @@ public sealed partial class EstimateSheetPriceOwnerV2
             disclosures.Add(new(line.LineId, target, projected.Disclosure, basis.Proof, relation, detail));
         }
 
+        // 多行共用一组上游锁。收齐全部计算来源后才按稳定次序进入估算根。
+        foreach (var id in versionsHeld.Keys.Select(target => target.EstimateId).Distinct().Order())
+            await prices.LockEstimateDraft(id, ct);
+        foreach (var line in state.Body.Lines.Where(item => item.Estimate != null))
+        {
+            var estimate = line.Estimate!;
+            if (await versions.Control(estimate.Version, ct) is not { State: "AVAILABLE" } current ||
+                current.ControlRevision != estimate.ControlRevision) throw Failure("EST_CONTROL_STALE", 412);
+        }
+
         async Task<QuoteSealedV1> Record(QuoteVersionV1 content, string digest, QuoteSealedV1? previous,
             QuoteCommandV1 command, CancellationToken token)
         {
-            if (content.QuoteId != state.QuoteId || content.VersionNo != number || command.Action != "SEAL" ||
+            if (!access.HoldsWriteFence || content.QuoteId != state.QuoteId || content.VersionNo != number || command.Action != "SEAL" ||
                 content.Review.ApplicationId == null || digest != FormalQuoteRulesV1.Digest(content) ||
                 !content.Disclosures.SequenceEqual(disclosures)) throw Failure("QUOTE_DECISION_MISMATCH");
             var consumer = new EstimatePriceSourceRefV2(QuoteOwner, state.QuoteId.ToString("D"), versionNo, digest, QuotePurpose);

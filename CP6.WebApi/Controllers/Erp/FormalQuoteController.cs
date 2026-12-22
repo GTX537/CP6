@@ -29,55 +29,58 @@ public sealed class FormalQuoteController(FormalQuoteOwnerV1 owner) : Controller
 
     [HttpGet("operations/{operation:guid}")]
     public Task<IActionResult> Recover(Guid operation, CancellationToken ct) =>
-        Reply(() => owner.RecoverAsync(operation, ct));
+        Reply(() => owner.RecoverAsync(operation, ct), includeRequest: true);
 
     [HttpPost("{id:guid}/candidates")]
-    [RequirePermission(FormalQuoteOwnerV1.Resource, "edit")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "edit", HideDeniedResource = true)]
     public async Task<IActionResult> Candidates(Guid id, [FromBody] QuoteBodyV1 body, CancellationToken ct)
     {
         try
         {
             var items = await owner.CandidatesAsync(id, Request.Headers.IfMatch.ToString(), body, ct);
-            return Ok(new { code = 0, data = items });
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { code = 0, data = new { quoteId = id, eTag = Request.Headers.IfMatch.ToString(), request = body, items } });
         }
         catch (OrderPriceCorrectionException error) { return Refuse(error.Message, error.Status); }
         catch (ScopeAuthorizationExceptionV1 error) { return Refuse(error.Message, error.Status); }
     }
 
     [HttpPost("{id:guid}/selection")]
-    [RequirePermission(FormalQuoteOwnerV1.Resource, "edit")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "edit", HideDeniedResource = true)]
     public async Task<IActionResult> Select(Guid id, [FromBody] QuoteBodyV1 body, CancellationToken ct)
     {
         try
         {
             var selected = await owner.SelectAsync(id, Request.Headers.IfMatch.ToString(), body, ct);
-            return Ok(new { code = 0, data = selected });
+            Response.Headers.CacheControl = "no-store";
+            return Ok(new { code = 0, data = new { quoteId = id, eTag = Request.Headers.IfMatch.ToString(), request = body,
+                selected.Context, selected.ExpiresAt, selected.Subject, selected.Sources, selected.Totals } });
         }
         catch (OrderPriceCorrectionException error) { return Refuse(error.Message, error.Status); }
         catch (ScopeAuthorizationExceptionV1 error) { return Refuse(error.Message, error.Status); }
     }
 
     [HttpPost("drafts")]
-    [RequirePermission(FormalQuoteOwnerV1.Resource, "add")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "add", HideDeniedResource = true, AllowQuoteRecovery = true)]
     public Task<IActionResult> Create([FromBody] QuoteCommandV1 command, CancellationToken ct) =>
         Write(command, command.Action is "CREATE" or "COPY", ct);
 
     [HttpPost("changes")]
-    [RequirePermission(FormalQuoteOwnerV1.Resource, "edit")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "edit", HideDeniedResource = true, AllowQuoteRecovery = true)]
     public Task<IActionResult> Change([FromBody] QuoteCommandV1 command, CancellationToken ct) =>
         Write(command, command.Action is "SAVE" or "REVISE" or "SUBMIT" or "WITHDRAW", ct);
 
     [HttpPost("reviews")]
-    [RequirePermission(FormalQuoteOwnerV1.Resource, "confirm")]
+    [RequirePermission(FormalQuoteOwnerV1.Resource, "confirm", HideDeniedResource = true, AllowQuoteRecovery = true)]
     public Task<IActionResult> Review([FromBody] QuoteCommandV1 command, CancellationToken ct) =>
         Write(command, command.Action is "RECEIVE" or "APPLY" or "SEAL", ct);
 
     private Task<IActionResult> Write(QuoteCommandV1 command, bool allowed, CancellationToken ct) =>
         Reply(() => allowed && Request.Headers.IfMatch.ToString() == (command.IfMatch ?? string.Empty)
             ? owner.ExecuteAsync(command, ct)
-            : throw new OrderPriceCorrectionException("QUOTE_COMMAND_INVALID", 400));
+            : throw new OrderPriceCorrectionException("QUOTE_COMMAND_INVALID", 400), includeRequest: true);
 
-    private async Task<IActionResult> Reply(Func<Task<QuoteReceiptV1>> run)
+    private async Task<IActionResult> Reply(Func<Task<QuoteReceiptV1>> run, bool includeRequest = false)
     {
         try
         {
@@ -94,7 +97,8 @@ public sealed class FormalQuoteController(FormalQuoteOwnerV1 owner) : Controller
                     state.Revision, state.Phase, state.VersionNo, state.EvidenceMode, state.Body, state.Sources,
                     submissionId = state.Review?.SubmissionId, decisionId = state.Review?.DecisionId,
                     decision = state.Review?.Decision, applicationId = state.Review?.ApplicationId,
-                    state.CopiedFrom, state.CopiedVersion, state.Legacy,
+                    state.CopiedFrom, state.CopiedVersion, state.Legacy, state.LegacyFields,
+                    request = includeRequest ? receipt.OriginalRequest : null,
                     totals = state.Version?.Content.Totals, versionDigest = state.Version?.Digest,
                     disclosures = state.Version?.Content.Disclosures, conditions = state.Version?.Content.Engineering.Basis?.Conditions
                 }
@@ -105,5 +109,5 @@ public sealed class FormalQuoteController(FormalQuoteOwnerV1 owner) : Controller
     }
 
     private ObjectResult Refuse(string reason, int status) => status is 401 or 403 or 404
-        ? StatusCode(404, new { code = "OBJECT_FORBIDDEN" }) : StatusCode(status, new { code = reason });
+        ? StatusCode(404, new { code = 404, message = "RESOURCE_NOT_FOUND" }) : StatusCode(status, new { code = reason });
 }

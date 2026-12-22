@@ -1,10 +1,40 @@
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Plm;
+using CP6.Core.Auth;
+using CP6.Core.Services.Sys;
+using CP6.WebApi.Controllers.Erp;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
 
 namespace CP6.Tests.Erp;
 
 public sealed class FormalQuoteRulesTests
 {
+    [Theory]
+    [InlineData(nameof(FormalQuoteController.Create))]
+    [InlineData(nameof(FormalQuoteController.Change))]
+    [InlineData(nameof(FormalQuoteController.Review))]
+    public async Task Command_filter_allows_read_only_recovery_but_hides_denied_query(string method)
+    {
+        var filter = Assert.Single(typeof(FormalQuoteController).GetMethod(method)!
+            .GetCustomAttributes(typeof(RequirePermissionAttribute), true).Cast<RequirePermissionAttribute>());
+        var permissions = new Mock<IPermissionService>();
+        permissions.Setup(x => x.HasActionAsync(FormalQuoteOwnerV1.Resource, "query")).ReturnsAsync(true);
+        using var services = new ServiceCollection().AddSingleton(permissions.Object).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+        var context = new AuthorizationFilterContext(new ActionContext(http, new(), new()), []);
+        await filter.OnAuthorizationAsync(context);
+        Assert.Null(context.Result);
+        permissions.Setup(x => x.HasActionAsync(FormalQuoteOwnerV1.Resource, "query")).ReturnsAsync(false);
+        await filter.OnAuthorizationAsync(context);
+        var denied = Assert.IsType<ObjectResult>(context.Result);
+        Assert.Equal(404, denied.StatusCode);
+        Assert.Equal("""{"code":404,"message":"RESOURCE_NOT_FOUND"}""", System.Text.Json.JsonSerializer.Serialize(denied.Value));
+    }
+
     internal static readonly DateTimeOffset Instant = new(2026, 10, 15, 10, 0, 0, TimeSpan.Zero);
 
     internal static QuoteRefV1 Ref(string owner) => new(owner, Guid.NewGuid(), "1", new string('a', 64), "QUOTE_READ");
@@ -14,7 +44,7 @@ public sealed class FormalQuoteRulesTests
     {
         var now = observed ?? Instant;
         var customer = Ref("Main.BP");
-        product ??= new("Main.Product", Guid.NewGuid(), "2", new string('b', 64));
+        product ??= new(EngineeringProductValuesV1.BusinessOwner, Guid.NewGuid(), "2", new string('b', 64));
         var price = new QuotePriceV1(Ref("Main.Price"), customer.Id, product, "HOUR", "JPY", "5000", "1", "8",
             now.AddDays(-1), now.AddDays(1), Ref("Main.Price"));
         var line = new QuoteLineV1(Guid.NewGuid(), 1, "现场校准", null, product, "SERVICE", "2", "HOUR",
@@ -47,6 +77,14 @@ public sealed class FormalQuoteRulesTests
     {
         var (body, sources) = Service();
         var price = sources.Lines[0].Price!;
+        foreach (var wrongOwner in new[] { "", null, "Main.Price" })
+        {
+            var product = price.Product with { Owner = wrongOwner! };
+            var changedBody = body with { Lines = [body.Lines[0] with { Product = product }] };
+            var changedSources = sources with { Lines = [sources.Lines[0] with
+                { Product = product, Price = price with { Product = product } }] };
+            Assert.Throws<OrderPriceCorrectionException>(() => FormalQuoteRulesV1.Calculate(changedBody, changedSources, Instant));
+        }
         foreach (var wrong in new[] { price with { BpId = Guid.NewGuid() }, price with { Unit = "EA" },
             price with { Product = price.Product with { Version = "3" } }, price with { Currency = "USD" },
             price with { MinimumQuantity = "3" }, price with { MaximumQuantity = "1" }, price with { ValidUntil = Instant },

@@ -99,6 +99,8 @@
         <button type="button" :disabled="locked" @click="write('REVISE')">{{ t('新建后继草稿') }}</button>
         <button type="button" :disabled="locked" @click="write('COPY')">{{ t('复制为新报价') }}</button>
       </template>
+      <button v-if="head && (head.phase === 'APPROVED' || head.phase === 'DECIDED' && head.decision === 'APPROVED')"
+        type="button" :disabled="locked" @click="write('REVISE')">{{ t('放弃本稿批准，重新选源送审') }}</button>
     </div>
     <template v-if="head?.versionNo">
       <p v-if="head.totals">
@@ -113,6 +115,7 @@
       </div>
       <template v-if="previous">
         <p>{{ t('原版摘要') }} {{ previous.versionDigest }}</p>
+        <p v-if="dirty">{{ t('当前正文有未保存的修改，来源和金额取自已保存版本') }}</p>
         <table>
           <thead><tr><th>{{ t('变更项') }}</th><th>{{ t('原版本') }}</th><th>{{ t('当前内容') }}</th></tr></thead>
           <tbody><tr v-for="row in differences" :key="row.path">
@@ -126,9 +129,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useFormalQuote, quoteDiff, type LegacyQuote } from './formalQuote'
+import { useFormalQuote, quoteDiff, type LegacyQuote, type QuoteReceipt } from './formalQuote'
 
 const props = defineProps<{ legacy: LegacyQuote }>()
 const { t } = useI18n()
@@ -137,7 +140,14 @@ const { root, draft, head, previous, selected, pending, busy, locked, message, d
 const version = ref(1)
 const editable = computed(() => !head.value || ['DRAFT', 'REJECTED', 'WITHDRAWN'].includes(head.value.phase))
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(head.value?.body))
-const differences = computed(() => quoteDiff(previous.value?.body, draft.value))
+function snapshot(value: QuoteReceipt, body = value.body) {
+  const { sources, totals, disclosures, conditions, legacy, legacyFields, decision, decisionId, submissionId,
+    applicationId, copiedFrom, copiedVersion } = value
+  return { body, sources, totals, disclosures, conditions, legacy, legacyFields, decision, decisionId, submissionId,
+    applicationId, copiedFrom, copiedVersion }
+}
+const differences = computed(() => previous.value && head.value
+  ? quoteDiff(snapshot(previous.value), snapshot(head.value, draft.value)) : [])
 const phases: Record<string, string> = {
   DRAFT: '草稿', REVIEW: '评审中', DECIDED: '已有决定，待业务应用', WITHDRAW_PENDING: '撤回待确认',
   APPROVED: '批准待封存', REJECTED: '已驳回', WITHDRAWN: '已撤回', SEALED: '已封存',
@@ -154,7 +164,6 @@ function remove(lineId: string) {
     .map((line, index) => ({ ...line, displaySequence: index + 1 }))
   if (draft.value.engineeringLineId === lineId) draft.value.engineeringLineId = null
 }
-watch(() => props.legacy.qtnNo, () => { if (!pending.value) reset() })
 </script>
 
 <style scoped>
