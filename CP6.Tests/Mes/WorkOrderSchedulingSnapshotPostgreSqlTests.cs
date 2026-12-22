@@ -376,7 +376,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return (source, receipt, scheduler);
     }
 
-    [CurrentPermissionPostgresFact]
+    // 完整签署至查回实测约 808 秒，预留约三分之一波动，单次 HTTP 仍限 120 秒。
+    [CurrentPermissionPostgresFact(Timeout = 1_080_000)]
     public async Task Wp0810_real_intake_cross_operator_capture_freeze_replay_and_hidden_results_over_HTTP()
     {
         BaselineTrace("wp0810-db-start");
