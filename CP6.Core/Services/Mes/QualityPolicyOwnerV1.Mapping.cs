@@ -31,14 +31,17 @@ public sealed partial class QualityPolicyOwnerV1
             path.Seals is not { Length: > 0 })) throw Error("DEV_CLAIM_NOT_CONFIRMED");
     }
 
-    private async Task ReadMapEvidence(OperationsAccessV1 access, QualityEffectMappingV1 map, CancellationToken ct)
-    {
-        ValidateMapping(map);
-        await ReadEvidence(access, Store(), map.Originals.Cast<EngineeringSourceRefV1?>().Append(map.SourceMapping)
+    private static IEnumerable<EngineeringSourceRefV1?> MapReferences(QualityEffectMappingV1 map) =>
+        map.Originals.Cast<EngineeringSourceRefV1?>().Append(map.SourceMapping)
             .Append(map.EffectMapping).Append(map.AliasHead).Append(map.Domain).Append(map.Conversion).Append(map.OrdinaryPath)
             .Append(map.Origin?.Source).Append(map.Origin?.Control)
             .Append(new(map.LocalUnit.Owner, map.LocalUnit.Id, map.LocalUnit.Version, map.LocalUnit.Digest))
-            .Append(new(map.CanonicalUnit.Owner, map.CanonicalUnit.Id, map.CanonicalUnit.Version, map.CanonicalUnit.Digest)), ct);
+            .Append(new(map.CanonicalUnit.Owner, map.CanonicalUnit.Id, map.CanonicalUnit.Version, map.CanonicalUnit.Digest));
+
+    private async Task ReadMapEvidence(OperationsAccessV1 access, QualityEffectMappingV1 map, CancellationToken ct)
+    {
+        ValidateMapping(map);
+        await ReadEvidence(access, Store(), MapReferences(map), ct);
         if (map.Deviation is { } path)
         {
             var claims = deviationClaims ?? throw Error("OWNER_PROTOCOL_NOT_READY");

@@ -80,13 +80,14 @@ public sealed partial class IqcInspectionOwnerV1
 
     private async Task<CurrentDisposition> HoldDisposition(OperationsAccessV1 reader, OperationsOwnerV1.Authority gate,
         ScopeAuthorizationLeaseV1 lease, Guid id, string action, string? tag, long? expected,
-        object command, CancellationToken ct)
+        object command, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null)
     {
         RequireTaskScope(gate);
         var task = TaskFrom(await Store.TaskAsync(id, ct) ?? throw Hidden());
         var observed = await Store.Read(task, ct);
         RequireTaskScope(gate, task, observed.Assignee);
-        var held = await Hold(reader, lease, task.Receipt, task.Part, ct);
+        var held = await IqcPurchaseSourceV1.HoldAsync(db, reader, scope, lease, purchase, inbound,
+            task.Receipt, task.Part, ct, participant);
         await EngineeringBaselineSourceFenceV1.Begin(db, ct);
         _ = await View(reader, task, observed, ct);
         var history = await ReadDispositionHistory(reader, task, ct);
@@ -96,16 +97,9 @@ public sealed partial class IqcInspectionOwnerV1
         var packet = action == "FINAL_CURRENT" ? history.Application?.Packet : history.Packet;
         if (expected != null && (history.Revision != expected || tag != DispositionTag(task, observed, history)))
             throw Invalid("IQC_DISPOSITION_CHANGED", 412);
-        if (observed.ExecutionState != "AWAITING_REVIEW" || observed.Submission?.Digest != snapshot.Digest ||
-            IqcEvidenceV1.Digest(observed.Submission) != IqcEvidenceV1.Digest(snapshot))
-            throw Invalid("IQC_OBSERVATION_SET_CHANGED", 409);
-        IqcPartitionV1.RequireComplete(snapshot);
+        RequireSubmitted(observed, snapshot);
         var review = action == "FINAL_CURRENT" ? history.Application?.Review : history.Latest?.Review;
-        var references = VerifiedEvidence(snapshot).Concat(task.Context.PopulationEvidence)
-            .Concat(snapshot.Rulings.Select(r => r.Approval)).Concat(snapshot.Episodes.Select(e => e.Approval))
-            .Append(task.Program.Reference).Distinct().ToArray();
-        var request = Request(task, action, null, null, references, review?.Authority,
-            new { task.ScopeTag, snapshot.Digest, packet, command, review }, packet?.Author);
+        var request = DispositionRequest(task, snapshot, action, packet, review, command);
         IqcObservationProgramV1? program = null;
         IqcProfessionalCutV1? permission = null;
         var admission = await Enlist(reader, held, false, async (policy, t) =>
@@ -126,6 +120,24 @@ public sealed partial class IqcInspectionOwnerV1
         var head = admission.Family.Heads.SingleOrDefault(h => h.FamilyId == task.Context.FamilyId)
             ?? throw Invalid("FAMILY_CURRENT_UNAVAILABLE");
         return new(task, actual, snapshot, held, admission, head, current, await Dispositions.Uses(id, ct), cut);
+    }
+
+    private static void RequireSubmitted(IqcObservationStateV1 observed, IqcObservationSnapshotV1 snapshot)
+    {
+        if (observed.ExecutionState != "AWAITING_REVIEW" || observed.Submission?.Digest != snapshot.Digest ||
+            IqcEvidenceV1.Digest(observed.Submission) != IqcEvidenceV1.Digest(snapshot))
+            throw Invalid("IQC_OBSERVATION_SET_CHANGED", 409);
+        IqcPartitionV1.RequireComplete(snapshot);
+    }
+
+    private static IqcProfessionalRequestV1 DispositionRequest(IqcFrozenTaskV1 task, IqcObservationSnapshotV1 snapshot,
+        string action, IqcPacketV1? packet, IqcReviewV1? review, object command)
+    {
+        var references = VerifiedEvidence(snapshot).Concat(task.Context.PopulationEvidence)
+            .Concat(snapshot.Rulings.Select(r => r.Approval)).Concat(snapshot.Episodes.Select(e => e.Approval))
+            .Append(task.Program.Reference).Distinct().ToArray();
+        return Request(task, action, null, null, references, review?.Authority,
+            new { task.ScopeTag, snapshot.Digest, packet, command, review }, packet?.Author);
     }
 
     private static string PacketDigest(IqcPacketV1 packet) => IqcEvidenceV1.Digest(packet with { Digest = "" });

@@ -73,3 +73,38 @@ EXEC 的 `WorkOrderDeliveryAsync` 只从已提交命令、原回执及含 WO 目
 |`regression2/results/p001.trx`|7/7 通过。原键、暂停、并发、保存点、设备冲突及跨域承接。|
 
 原轮有 28 项不同用例通过，另有 1 项超时未证。原始选择式见 `filters.txt`。R1 从其中取 24 项历史结果，另 4 项采用接合后的常规门禁和前滚、主路径结果。原轮与本轮的采纳服务、执行账本、下达锁及迁移一致，控制器保留了本卡和主线两侧增量。权限反射等历史结果只说明原轮覆盖，未重跑合并后的全套权限检查。见本轮 `reuse-trx.txt`、`short-trx.txt` 与 `static-build.txt`。未运行远端验证、真实库或全量。
+
+## 草稿 #1506 接合 WP10-46
+
+从产品头 `6f8736306d4a55152bee237d8aba5cd2120cfe11` 普通合并本机指定的 `origin/main` 提交 `0c4bd69fb73e496dd24d5d7c23408ded76c8062d`。相对共祖 `a5345809ea2dfa67e8ae88c193f6e17f32d1823c`，本卡 10 个文件与主线 48 个文件无交集，自动合并无冲突。补充本文前逐文件比对，两侧内容均与各自来源相同，未改产品逻辑和测试断言。下表行号对应接合后的 `CP6.Core/Services/`。
+
+|工单步骤|实际读取和决定点|
+|---|---|
+|质量准备与下达|Mes/WorkOrderReleaseOwnerV1.cs 第 104、138–181 行先准备质量依据，下达时按工序核质量义务及资源占用。Mes/QualityPolicyOwnerV1.WorkOrderRelease.cs 第 16–26、30–84 行准备时登记，准入时复读已提交原件、映射、当前政策及目录，按 IPQC 工序核范围和义务。|
+|资源占用|Mes/WorkOrderReleaseOwnerV1.ResourceClaims.cs 第 30–39、57–76 行通过 MES 写事务、范围租约、冻结快照及未下达检查，交资源 Owner 预检与占用。该入口不取库存观察资格。下达时核对应占用命令。|
+|开工与暂停|Mes/ProductionExecutionOwnerV1.cs 第 57–76、225–228 行对新命令走当前准入。Mes/ProductionExecutionSourcesV1.cs 第 63–81 行及 Mes/WorkOrderReleaseOwnerV1.Control.cs 第 134–164 行复读下达，持根锁检查暂停并再核质量和资源。暂停读取下达时也经 DiscloseOriginal 核质量原件。|
+|投递与采纳|Mes/WorkOrderExecutionAdoptionV1.cs 第 48、69–93 行按历史路径调用 Load。Mes/ProductionExecutionSourcesV1.cs 第 70–83 行核准确质量原件及占用，采纳保留发生时绑定和当前限制，不走新开工准入。|
+
+|WP10-46 改动|接合判断|
+|---|---|
+|Mes/QualityPolicyOwnerV1.Families.cs 第 24–50 行|ReadDirectory 先经 DirectoryOriginal 校验摘要、回填状态、域、阶段和修订，再经 ReadCutEvidence 读取相同的族头、义务及成员证据。工单仍走完整读取。|
+|Mes/QualityPolicyOwnerV1.Mapping.cs 第 34–51、70–98、101–123、152–194 行|MapReferences 提取原有引用序列。ReadMapEvidence 仍先校验映射再读证据及偏差。准备时仍锁目录与政策并登记，原件回读仍核指定目录摘要、政策版本和抽样证据。|
+|Mes/QualityPolicyOwnerV1.Inspection.cs 第 264–294 行|两处 403、404 的处理仅对库存观察者有变化。工单没有观察标记，仍按 INCOMPLETE_RULE_SET 返回 UNKNOWN。|
+|Mes/QualityPolicyOwnerV1.Final.cs 第 104–110、156–160 行|AllowsOrdinaryUse 提取原族状态、处置、范围覆盖且无未结义务的判断。工单核质量义务和原件，不进入此最终使用守卫。|
+|Integration/OperationsOwnerV1.cs 第 192–198、233–234 行|stockQualitySnapshot 默认为假，仅允许无委托的 Stock 查询开启。唯一显式传入处为 Wms/StockOperationsService.cs 第 25–32 行。MES 沿用原事务隔离选择。|
+|Sys/ScopeAuthorizationFenceV1.cs 第 42–78、90–102 行|原 Root 仍要求 ReadCommitted、身份门及映射覆盖，AcquireAsync 仍锁行签发租约。RequireStockSnapshot 单独要求 Serializable，不签发写租约。|
+
+观察标记仅由 Mes/QualityPolicyOwnerV1.PurchaseAdmission.cs 第 117–141 行的采购库存查询取得。Integration/OperationsAccessV1.Inventory.cs 第 13–45 行要求库存只读上下文，使用独立来源缓存并绑定环境及事务。普通读者在 Mes/QualitySpecificationAuthorityService.cs 第 32–36 行仍取租约，在 Plm/DocumentReviewApplicationStoreV1.cs 第 47–57 行仍走 Ready。未发现改变上述工单行为的分支。
+
+### 接合验证与生效条件
+
+证据根为 `D:/CP6-test-artifacts/WP08-19/ledger-20261222T202027Z/`。普通合并尚未提交时构建，运行器记录的 HEAD 为第一父提交。实际受测树为 `7a66361a09db735f1ce68b1c42fa7337bd18c740`，见 `build-input.txt`、`static.txt` 和 `verification.json`。构建和两组测试逐次经 heavy-guard 获取重锁。十项目 Release `/m:2` 一次构建通过，313 个警告、0 个错误。隔离 PostgreSQL 18 使用 `--no-build --jobs 1 --timeout-seconds 900`，两组合计 5/5，0 失败、0 跳过。
+
+|原件|本轮实测|
+|---|---|
+|`smoke/results/p001.trx`|Wp0819_two_hundreds 核两道各 100 且只选生成工序。Wp0819_read_and_recovery 核缺修订、缺原键、跨租户和撤权同体。QualityFinal_transfer_keeps_original_obligation_and_covers_every_coordinate 直接调用 Families 的 ApplyFamilyChange，覆盖 REGISTER、转移缺口拒绝和完整转移。该短例只测族规则，未走库存查询或工单整链。|
+|`catalog/results/p001.trx`|Reviewed_catalog_matches_packaged_migrations 和 Identity_dependencies_match_the_reviewed_definitions 均通过。|
+
+首轮执行 900 秒超时，首轮独立复核 2,700 秒超时，结论为 BLOCKED。未见产品问题，唯一缺口是长例无结果。R1 在接合前产品头 `6f873630` 对应的业务输入上实测 3,459.842 秒通过，随后登记 4,500 秒上限。本次构建已包含该属性，未重跑长例。接合后的下达、占用、开工、暂停与采纳整链留给夜间全量，尚无该输入的整链结果。
+
+R1 增量、本次接合和台账登记仍待同一次独立复核。只有复核 PASS、随 #1506 受保护合入 main 并回读核实产品和登记后，WP08-19 单卡 DONE 才生效。复核不通过则登记不合入。MES-WO-01 与原验收保持开放，WP08-08 继续承担上述产出联验。

@@ -241,14 +241,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private static QualityPolicyOwnerV1 IqcPolicyOwner(Harness h, QualityFixture professional, GoodsReceiptProviderV1 provider,
             IqcFamilyEvidence? family = null, IQualityConsumerResultSourceV1? result = null,
-            IQualityConsumerResultSourceV1? stockResult = null)
+            IQualityConsumerResultSourceV1? stockResult = null, IQualityTechnicalNaSourceV1? technical = null)
         {
             var owner = PolicyAuthority(h);
             var fence = ScopeFence(h);
             var baseline = Baselines(h, professional.Files);
             return new(h.Db, owner, fence, new("REAL"), Specifications(h, professional.Files, "REAL"), baseline,
                 new(h.Db, owner, fence, baseline, new("REAL")), Documents(h, professional.Files),
-                technicalAuthorities: [new SimulatedMasterNa("REAL")], populationSources: [provider],
+                technicalAuthorities: [technical ?? new SimulatedMasterNa("REAL")], populationSources: [provider],
                 evidenceSources: family == null ? [] : [family], familySources: family == null ? [] : [family],
                 consumerResults: result == null ? [] : stockResult == null ? [result] : [result, stockResult]);
         }

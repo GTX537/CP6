@@ -22,13 +22,14 @@ public sealed partial class StockOperationsService
         IStockRestrictionSourceV1? restrictions = null)
         => (this.db, this.owner, this.storage, this.restrictions) = (db, owner, storage, restrictions);
 
-    internal Task<T> ReadAsync<T>(Func<OperationsAccessV1, CancellationToken, Task<T?>> read, CancellationToken ct) where T : class
+    internal Task<T> ReadAsync<T>(Func<OperationsAccessV1, CancellationToken, Task<T?>> read, CancellationToken ct,
+        bool quality = false) where T : class
         => Owner.ExecuteAsync(OperationsOwnerV1.Stock, "query", false, async (access, token) =>
         {
             var result = storage is null ? await read(access, token) : await storage.ReadAsync(db, access.ActorId,
                 (context, cancellation) => read(access.ForStockRead(context), cancellation), token);
             return result ?? throw new OrderPriceCorrectionException("OBJECT_FORBIDDEN", 403);
-        }, ct);
+        }, ct, stockQualitySnapshot: quality && storage is null && restrictions is StockIqcRestrictionsV1);
 
     private OperationsOwnerV1 Owner=>owner?.Owns(db)==true?owner:throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE",503);
     public Task AuthorizeUpdatesAsync(CancellationToken ct=default)
@@ -40,7 +41,7 @@ public sealed partial class StockOperationsService
         {
             return await ReadAsync<StockAvailabilityV1>(
                 // 已路由的库存读库只具备兼容投影。完整切点须等该存储采用库存原件后再开放。
-                (access, token) => access.ReadStockAvailability(poolId, storage is null ? restrictions : null, token), ct);
+                (access, token) => access.ReadStockAvailability(poolId, storage is null ? restrictions : null, token), ct, quality: true);
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404)
         {

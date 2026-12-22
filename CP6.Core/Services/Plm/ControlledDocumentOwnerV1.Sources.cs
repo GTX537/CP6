@@ -52,9 +52,9 @@ public sealed partial class ControlledDocumentOwnerV1
             return value with { Missing=findings.Distinct().ToArray(),ContentStatus=observations.ToArray(),
                 State="UNKNOWN",Readiness="REVIEW_STATUS_UNAVAILABLE" };
         }
-        var applications=new DocumentReviewApplicationStoreV1(db,reviewScope);await applications.Ready(ct);
+        var applications=new DocumentReviewApplicationStoreV1(db,reviewScope);await applications.ReadyForRead(a,ct);
         var approved=await applications.Approved(value.Reference,ct);
-        a.AtCommit(t=>applications.Ready(t));
+        a.AtCommit(t=>applications.ReadyForRead(a,t));
         if(approved!=null)findings.RemoveAll(x=>x is "DOCUMENT_PROFESSIONAL_REVIEW_REQUIRED" or "LANGUAGE_AUTHORITY_REVIEW_REQUIRED");
         return value with { Missing=findings.Distinct().ToArray(),ContentStatus=observations.ToArray(),
             State=approved==null?"DRAFT":"APPROVED",Readiness=approved==null?"REVIEW_REQUIRED":findings.Count==0?"CONTROLLED":"SOURCE_UNAVAILABLE" };

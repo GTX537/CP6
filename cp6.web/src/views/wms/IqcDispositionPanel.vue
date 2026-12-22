@@ -11,7 +11,10 @@
           <dd>{{ view.currentDisposition ? label('DECIDED') : view.state === 'REJECTED' ? label('NONE') : label(view.state) }}</dd>
         </div>
         <div><dt>{{ t('wms.iqc.gr', '采购应用') }}</dt><dd>{{ legLabel(view.gr.state) }}</dd></div>
-        <div><dt>{{ t('wms.iqc.stock', '库存应用') }}</dt><dd>{{ legLabel(view.stock.state) }}</dd></div>
+        <div v-if="view.lastDecision && validStockIntent(task, view.lastDecision)">
+          <dt>{{ t('wms.iqc.stockDispatch', '库存交接') }}</dt><dd>{{ t('wms.iqc.sent', '已发出，请核对库存回执') }}</dd>
+        </div>
+        <div v-else><dt>{{ t('wms.iqc.stock', '库存应用') }}</dt><dd>{{ legLabel(view.stock.state) }}</dd></div>
         <div><dt>{{ t('wms.iqc.available', '普通可用量') }}</dt><dd>{{ view.available ?? label('UNKNOWN') }}</dd></div>
       </dl>
       <p v-if="view.state === 'REJECTED' || view.state === 'RETURNED'">
@@ -24,6 +27,7 @@
         <p v-for="s in view.lastDecision.partition" :key="s.from">[{{ s.from }}, {{ s.to }}) {{ label(s.quality) }}</p>
         <small>GR {{ view.gr.key }} · Stock {{ view.stock.key }}</small>
       </div>
+      <IqcStockApplication v-if="view.lastDecision" :task="task" :decision="view.lastDecision" :locked="locked || loading" />
       <article v-if="view.packet && ['FROZEN', 'APPROVED'].includes(view.state)">
         <strong>{{ label(view.state) }} · {{ label(view.packet.kind) }}</strong> · {{ view.packet.reason }}
         <p>{{ t('wms.iqc.author', '编制人') }} {{ view.packet.author }}</p>
@@ -89,6 +93,8 @@ import { identityStamp } from '@/auth/identity'
 import { iqcPurchase, type IqcAction, type IqcTask, type IqcDisposition, type IqcSegment } from '@/api/wms/iqcPurchase'
 import { sameIqcId } from './iqcPurchaseRecovery'
 import { trustedIqcDisposition } from './iqcDispositionView'
+import IqcStockApplication from './IqcStockApplication.vue'
+import { validStockIntent } from './iqcStockReceipt'
 
 const props = defineProps<{ task: IqcTask; locked: boolean }>()
 const emit = defineEmits<{ submit: [action: IqcAction, body: unknown, tag: string]; error: [error: unknown] }>()

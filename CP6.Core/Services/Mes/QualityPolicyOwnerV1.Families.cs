@@ -21,10 +21,13 @@ public sealed partial class QualityPolicyOwnerV1
             throw Error("QAP_SOURCE_MISMATCH");
     }
 
-    private Task ReadCutEvidence(OperationsAccessV1 caller, QualityPolicyStoreV1 store, QualityFamilyCutV1 cut, CancellationToken ct) =>
-        ReadEvidence(caller, store, cut.Heads.SelectMany(h => h.Obligations.SelectMany(o=>new[]{o.Cause,o.Disposition}).Append(h.Cause).Append(h.Disposition))
+    private static IEnumerable<EngineeringSourceRefV1?> CutReferences(QualityFamilyCutV1 cut) =>
+        cut.Heads.SelectMany(h => h.Obligations.SelectMany(o=>new[]{o.Cause,o.Disposition}).Append(h.Cause).Append(h.Disposition))
             .Append(cut.MembershipProof).Append(cut.Key.Domain)
-            .Append(new(cut.Unit.Owner, cut.Unit.Id, cut.Unit.Version, cut.Unit.Digest)), ct);
+            .Append(new(cut.Unit.Owner, cut.Unit.Id, cut.Unit.Version, cut.Unit.Digest));
+
+    private Task ReadCutEvidence(OperationsAccessV1 caller, QualityPolicyStoreV1 store, QualityFamilyCutV1 cut, CancellationToken ct) =>
+        ReadEvidence(caller, store, CutReferences(cut), ct);
 
     private static bool HasOpen(QualityFamilyCutV1 cut,QualityRangeV1[] ranges) => cut.Heads
         .SelectMany(h=>h.Obligations).Any(o=>o.State=="OPEN" && QualityEffectCoordinatesV1.Intersects(o.Ranges,ranges));
@@ -32,12 +35,18 @@ public sealed partial class QualityPolicyOwnerV1
     private async Task<QualityFamilyCutV1> ReadDirectory(OperationsAccessV1 caller, QualityFamilyKeyV1 key,
         long? revision, CancellationToken ct)
     {
+        var cut = await DirectoryOriginal(key, revision, ct);
+        await ReadCutEvidence(caller, Store(), cut, ct);
+        return cut;
+    }
+
+    private async Task<QualityFamilyCutV1> DirectoryOriginal(QualityFamilyKeyV1 key, long? revision, CancellationToken ct)
+    {
         var row = await CurrentStore().Directory(key, revision, ct) ?? throw Error("FAMILY_CURRENT_UNAVAILABLE");
         var cut = QualityPolicyStoreV1.Decode<QualityFamilyCutV1>(row.Body, row.Digest);
         if (cut.LegacyBackfill is not ("COMPLETE" or "NOT_REQUIRED_PROVEN") || cut.Key.Domain.Owner != key.Domain.Owner ||
             cut.Key.Domain.Id != key.Domain.Id || cut.Key.Stage != key.Stage ||
             revision != null && cut.Revision != revision) throw Error("QAP_ORIGINAL_UNAVAILABLE", 503);
-        await ReadCutEvidence(caller, Store(), cut, ct);
         return cut;
     }
 
