@@ -1,6 +1,7 @@
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
+using CP6.Core.Services.Sys;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Mes.Scheduling.SchedulingValuesV1;
 
@@ -15,7 +16,7 @@ public sealed partial class SchedulingOwnerV1
     private WorkOrderService Intake => workOrders is WorkOrderService service && service.Owns(db)
         ? service : throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
 
-    private async Task<T> CandidateTransaction<T>(bool write, Func<OperationsAccessV1, CancellationToken, Task<T>> body,
+    internal async Task<T> CandidateTransaction<T>(bool write, Func<OperationsAccessV1, CancellationToken, Task<T>> body,
         CancellationToken ct)
     {
         try
@@ -30,15 +31,37 @@ public sealed partial class SchedulingOwnerV1
                 }, ct), ct, retryDeadlock: true);
         }
         catch (OrderPriceCorrectionException e) when (e.Status is 403 or 404) { throw Hidden(); }
+        // 最终复核先校验范围租约。撤权可能先表现为租约变化，仍按同一读门隐藏。
+        catch (ScopeAuthorizationExceptionV1 e) when (e.Status is 403 or 404 || e.Message == "SCOPE_AUTHORITY_CHANGED")
+        { throw Hidden(); }
     }
 
     private async Task<WorkOrderScheduleRootV1> ReadSource(OperationsAccessV1 a, Guid id, SchedRefV1? expected, CancellationToken ct)
     {
-        try { return await Intake.ReadSchedulingSnapshotWithinOwnerAsync(a, id, expected, ct); }
+        try
+        {
+            var root = await Intake.ReadSchedulingSnapshotWithinOwnerAsync(a, id, expected, ct);
+            var actuals = await ProductionExecutionOwnerV1.ReadSchedulingActualsAsync(db, execution, a, id, root.SnapshotRef, ct);
+            if (actuals.Keys.Except(root.Operations.Select(op => op.OccurrenceId)).Any()) throw Hidden();
+            return root with { Operations = root.Operations.Select(op => actuals.TryGetValue(op.OccurrenceId, out var fact)
+                ? WithActual(op, fact) : op).ToArray() };
+        }
         catch (OrderPriceCorrectionException e) when (e.Status is 409 or 412 or 422 ||
             e.Message is "OPERATIONS_OUTCOME_UNKNOWN" or "REL_RESERVATION_ORIGINAL_UNAVAILABLE" or
                 "DEV_CLAIM_ORIGINAL_UNAVAILABLE" or "ENGINEERING_BASELINE_ORIGINAL_UNAVAILABLE" or "EXECUTION_ORIGINAL_UNAVAILABLE")
         { throw Hidden(); }
+    }
+
+    internal static WorkOrderScheduleOperationV1 WithActual(WorkOrderScheduleOperationV1 op, SchedulingActualV1 fact)
+    {
+        var interval = fact.End is { } end && end > fact.Start ? new SchedIntervalV1(fact.Start, end) : null;
+        return op with
+        {
+            ExecutionState = fact.State, ActualInterval = interval, ActualStart = fact.Start, ActualEnd = fact.End,
+            ActualReason = fact.End == null ? "EXECUTION_END_UNKNOWN" : interval == null ? "EXECUTION_TIME_UNRESOLVED" : null,
+            ActualStartLocal = null, ActualEndLocal = null, GoodQty = fact.Good, DefectQty = fact.Defect,
+            ExecutionGeneration = fact.Generation, ExecutionRevision = fact.Revision, ExecutionOperationId = fact.OperationId
+        };
     }
 
     public Task<WorkOrderScheduleCaptureV1> WorkOrderCaptureAsync(Guid[] rootIds, CancellationToken ct = default)
@@ -51,23 +74,39 @@ public sealed partial class SchedulingOwnerV1
             var roots = new List<WorkOrderScheduleRootV1>();
             foreach (var id in ids)
                 roots.Add(await ReadSource(a, id, null, t));
-            var site = roots[0].SiteRef;
-            if (roots.Any(r => r.SiteRef != site) || roots.Sum(r => r.Operations.Length) > 500)
-                throw Error("SCHED_ROOT_SELECTION_INVALID");
-            var now = Now();
-            var capture = new WorkOrderScheduleCaptureV1(Guid.NewGuid(), now, now.AddMinutes(30), site,
-                roots.ToArray(), Digest(roots));
-            await Store.SaveArrangement(capture.CaptureId, site.Id, WorkOrderCaptureKind, a.ActorId, capture, t);
-            return capture;
+            return await SaveCapture(a, roots.ToArray(), t);
         }, ct);
+    }
+
+    internal async Task<WorkOrderScheduleCaptureV1> SaveCapture(OperationsAccessV1 a,
+        WorkOrderScheduleRootV1[] roots, CancellationToken ct)
+    {
+        RequireParticipant(a, write: true);
+        if (roots.Length is 0 or > 100 || roots.DistinctBy(r => r.RootId).Count() != roots.Length ||
+            roots.Any(r => r.SiteRef != roots[0].SiteRef) || roots.Sum(r => r.Operations.Length) > 500)
+            throw Error("SCHED_ROOT_SELECTION_INVALID");
+        var now = Now();
+        var capture = new WorkOrderScheduleCaptureV1(Guid.NewGuid(), now, now.AddMinutes(30), roots[0].SiteRef,
+            roots, Digest(roots));
+        await Store.SaveArrangement(capture.CaptureId, capture.SiteRef.Id, WorkOrderCaptureKind, a.ActorId, capture, ct);
+        return capture;
     }
 
     // 文档主键在租户及环境内共享。按主体和原命令分域，避免与捕获、模拟预览或他人的原键互相占用。
     private static Guid CandidateId(Guid actor, Guid command) =>
         new(Convert.FromHexString(Digest(new { kind = WorkOrderCandidateKind, actor, command })).AsSpan(0, 16));
 
-    private async Task<WorkOrderCandidateV1?> OriginalCandidate(OperationsAccessV1 a, Guid key, CancellationToken ct)
+    private void RequireParticipant(OperationsAccessV1 a, bool write)
     {
+        if (!a.OwnsContext(db) || db.Database.CurrentTransaction == null || write && !a.HoldsWriteFence ||
+            a.Authorities[0].Resource != OperationsOwnerV1.Planning || a.Authorities[0].Action != "query")
+            throw Error("AUTHORITY_FENCE_UNAVAILABLE", 503);
+    }
+
+    // 本地文档只在调度事务内使用。返回 HTTP 或比较异体前仍须逐根复核 WO、RES 和 EXEC。
+    internal async Task<WorkOrderCandidateV1?> CandidateDocument(OperationsAccessV1 a, Guid key, CancellationToken ct)
+    {
+        RequireParticipant(a, write: false);
         await a.ActionAsync(OperationsOwnerV1.Planning, "preview.read", ct);
         await a.ActionAsync(OperationsOwnerV1.Planning, "queue.read", ct);
         var saved = await Store.FindArrangement(CandidateId(a.ActorId, key), WorkOrderCandidateKind, ct);
@@ -75,6 +114,16 @@ public sealed partial class SchedulingOwnerV1
         var result = Decode<WorkOrderCandidateV1>(saved.Body);
         if (saved.ActorId != a.ActorId || saved.RootId != result.Capture.SiteRef.Id || result.CommandId != key)
             throw Hidden();
+        var ids = result.Capture.Roots.Select(r => r.RootId).ToArray();
+        var allowed = await a.PlanningOrders(ct);
+        if (await allowed.CountAsync(w => ids.Contains(w.Id), ct) != ids.Length) throw Hidden();
+        return result;
+    }
+
+    private async Task<WorkOrderCandidateV1?> OriginalCandidate(OperationsAccessV1 a, Guid key, CancellationToken ct)
+    {
+        var result = await CandidateDocument(a, key, ct);
+        if (result == null) return null;
         foreach (var root in result.Capture.Roots)
             await ReadSource(a, root.RootId, root.SnapshotRef, ct);
         return result;
@@ -92,29 +141,44 @@ public sealed partial class SchedulingOwnerV1
         return CandidateTransaction(true, async (a, t) =>
         {
             var original = await OriginalCandidate(a, request.CommandId, t);
-            if (original != null)
-            {
-                if (Digest(original.Input) != Digest(request)) throw Error("SCHED_COMMAND_CONFLICT", 409);
-                return original;
-            }
-            await a.ActionAsync(OperationsOwnerV1.Planning, "plan.prepare", t);
-            await a.ActionAsync(OperationsOwnerV1.Planning, "arrange.preview", t);
-            var document = await Store.FindArrangement(request.CaptureId, WorkOrderCaptureKind, t);
-            if (document == null || document.ActorId != a.ActorId) throw Hidden();
-            var capture = Decode<WorkOrderScheduleCaptureV1>(document.Body);
-            // 原件引用不一致与不可见同体。先重核整组可见性，再判断过期与冲突。
-            if (request.Roots.Length != capture.Roots.Length || capture.Roots.Any(r =>
-                request.Roots.Count(choice => choice.RootId == r.RootId && choice.SnapshotRef == WorkOrderSnapshotPinV1.From(r.SnapshotRef)) != 1))
-                throw Hidden();
+            if (original != null) return Replay(original, request);
+            var capture = await CaptureDocument(a, request, t);
             var current = new List<WorkOrderScheduleRootV1>();
             foreach (var root in capture.Roots)
                 current.Add(await ReadSource(a, root.RootId, root.SnapshotRef, t));
-            if (capture.ExpiresAt <= Now()) throw Error("SCHED_CAPTURE_EXPIRED", 409);
-            if (capture.Digest != Digest(current)) throw Error("SCHED_CAPTURE_STALE", 409);
-            var candidate = ArrangementAlgorithmV1.PrepareWorkOrders(capture, request);
-            await Store.SaveArrangement(CandidateId(a.ActorId, request.CommandId), capture.SiteRef.Id,
-                WorkOrderCandidateKind, a.ActorId, candidate, t);
-            return candidate;
+            return await SaveCandidate(a, capture, request, current.ToArray(), t);
         }, ct);
+    }
+
+    internal static WorkOrderCandidateV1 Replay(WorkOrderCandidateV1 original, WorkOrderCandidateRequestV1 request) =>
+        Digest(original.Input) == Digest(request) ? original : throw Error("SCHED_COMMAND_CONFLICT", 409);
+
+    internal async Task<WorkOrderScheduleCaptureV1> CaptureDocument(OperationsAccessV1 a,
+        WorkOrderCandidateRequestV1 request, CancellationToken ct)
+    {
+        RequireParticipant(a, write: true);
+        await a.ActionAsync(OperationsOwnerV1.Planning, "plan.prepare", ct);
+        await a.ActionAsync(OperationsOwnerV1.Planning, "arrange.preview", ct);
+        var document = await Store.FindArrangement(request.CaptureId, WorkOrderCaptureKind, ct);
+        if (document == null || document.ActorId != a.ActorId) throw Hidden();
+        var capture = Decode<WorkOrderScheduleCaptureV1>(document.Body);
+        if (document.RootId != capture.SiteRef.Id || request.CaptureId != capture.CaptureId ||
+            request.Roots.Length != capture.Roots.Length || capture.Roots.Any(r =>
+                request.Roots.Count(choice => choice.RootId == r.RootId && choice.SnapshotRef == WorkOrderSnapshotPinV1.From(r.SnapshotRef)) != 1))
+            throw Hidden();
+        return capture;
+    }
+
+    internal async Task<WorkOrderCandidateV1> SaveCandidate(OperationsAccessV1 a, WorkOrderScheduleCaptureV1 capture,
+        WorkOrderCandidateRequestV1 request, WorkOrderScheduleRootV1[] current, CancellationToken ct)
+    {
+        RequireParticipant(a, write: true);
+        if (capture.ExpiresAt <= Now()) throw Error("SCHED_CAPTURE_EXPIRED", 409);
+        if (capture.Digest != Digest(current)) throw Error("SCHED_CAPTURE_STALE", 409);
+        var candidate = ArrangementAlgorithmV1.PrepareWorkOrders(capture, request);
+        await Store.SaveArrangement(CandidateId(a.ActorId, request.CommandId), capture.SiteRef.Id,
+            WorkOrderCandidateKind, a.ActorId, candidate, ct);
+        a.AtCommit(_ => capture.ExpiresAt <= Now() ? throw Error("SCHED_CAPTURE_EXPIRED", 409) : Task.CompletedTask);
+        return candidate;
     }
 }

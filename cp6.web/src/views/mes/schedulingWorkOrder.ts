@@ -7,7 +7,7 @@ function text(value: object, key: string) {
 }
 
 export function workOrderId(raw: string): string {
-  const id = raw?.trim().toLowerCase()
+  const id = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
   return /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) && !/^0{8}-(?:0{4}-){3}0{12}$/.test(id) ? id : ''
 }
 
@@ -42,7 +42,10 @@ export function sameCandidate(input: WorkOrderIntent, result: WorkOrderCandidate
     || result.canStart !== false || result.eligible !== false || !/^[a-f0-9]{64}$/.test(text(result, 'manifestDigest'))
     || !Array.isArray(input.roots) || !input.roots.length || !Array.isArray(echo.roots)
     || input.roots.length !== echo.roots.length || input.roots.length !== result.groups?.length
-    || input.roots.length !== result.capture.roots?.length) return false
+    || !Array.isArray(result.groups) || !Array.isArray(result.capture.roots)
+    || input.roots.length !== result.capture.roots.length
+    || new Set(input.roots.map(r => workOrderId(text(r, 'rootId')))).size !== input.roots.length
+    || ![input, echo].every(x => Object.hasOwn(x, 'window') && Object.hasOwn(x, 'estimateMinutes'))) return false
   if (!(input.window === null && echo.window === null) && !(input.window && echo.window && sameInterval(input.window, echo.window))) return false
   if (!(input.estimateMinutes === null && echo.estimateMinutes === null)
     && !(Number.isFinite(input.estimateMinutes) && input.estimateMinutes === echo.estimateMinutes)) return false
@@ -53,12 +56,16 @@ export function sameCandidate(input: WorkOrderIntent, result: WorkOrderCandidate
     return !!other && !!group && !!original && sameId(root, other, 'rootId')
       && [other, group, original].every(row => sameSnapshot(root.snapshotRef, row.snapshotRef))
       && !!text(root, 'priority') && root.priority === text(other, 'priority') && root.priority === text(group, 'priority')
-      && Array.isArray(original.operations) && original.operations.length > 0 && group.items?.length === original.operations.length
+      && Array.isArray(original.operations) && original.operations.length > 0 && Array.isArray(group.items)
+      && group.items.length === original.operations.length
+      && new Set(original.operations.map(op => workOrderId(text(op, 'occurrenceId')))).size === original.operations.length
       && original.operations.every(op => group.items.filter(item => sameId(op, item, 'occurrenceId')).length === 1)
-      && Array.isArray(root.changes) && root.changes.length === other.changes?.length
+      && Array.isArray(root.changes) && Array.isArray(other.changes) && root.changes.length === other.changes.length
+      && new Set(root.changes.map(c => workOrderId(text(c, 'occurrenceId')))).size === root.changes.length
       && root.changes.every((change, i) => {
         const copy = other.changes[i]
-        return !!copy && sameId(change, copy, 'occurrenceId') && sameInterval(change.interval, copy.interval)
+        return !!copy && sameId(change, copy, 'occurrenceId') && original.operations.some(op => sameId(change, op, 'occurrenceId'))
+          && sameInterval(change.interval, copy.interval)
       })
   })
 }

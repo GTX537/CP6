@@ -13,7 +13,7 @@ public partial class WorkOrderService
     internal async Task<WorkOrderScheduleRootV1> ReadSchedulingSnapshotWithinOwnerAsync(
         OperationsAccessV1 access, Guid rootId, SchedRefV1? expected, CancellationToken ct)
     {
-        if (access.Authorities[0].Resource != OperationsOwnerV1.Planning || access.Authorities[0].Action != "query" ||
+        if (!access.OwnsContext(_db) || access.Authorities[0].Resource != OperationsOwnerV1.Planning || access.Authorities[0].Action != "query" ||
             _db.Database.CurrentTransaction == null)
             throw IntakeMissing();
         var allowed = await access.PlanningOrders(ct);
@@ -29,8 +29,7 @@ public partial class WorkOrderService
         if (row.Actor == Guid.Empty || row.Input == null || !MainOwnerOperationJournalV1.Matches(row, row.Input))
             throw IntakeMissing();
         var receipt = DecodeIntake(row, rootId, row.Actor);
-        var reference = WorkOrderReleaseIdentityV1.Snapshot(new(rootId, receipt.SnapshotId, receipt.SnapshotDigest, []));
-        var exact = new SchedRefV1(reference.Owner, reference.Id, reference.Version, reference.Digest);
+        var exact = SchedulingSnapshotRef(receipt);
         if (header.WorkOrderNo != receipt.WorkOrderNo || expected != null && expected != exact ||
             exact.Id == Guid.Empty || !EngineeringProductValuesV1.ValidDigest(exact.Digest) ||
             !await SchedulingOriginalsCommitted(rootId, exact.Id, ct)) throw IntakeMissing();
@@ -57,6 +56,27 @@ public partial class WorkOrderService
             snapshot.Operations.DistinctBy(o => o.Operation.OccurrenceId).Count() != snapshot.Operations.Length)
             throw IntakeMissing();
 
+        return await ProjectSchedulingRoot(access, header, receipt, snapshot, ct);
+
+        static bool SameOriginal<T>(T left, T right) =>
+            MainOwnerOperationJournalV1.Encode(left).AsSpan().SequenceEqual(MainOwnerOperationJournalV1.Encode(right));
+    }
+
+    private static SchedRefV1 SchedulingSnapshotRef(WorkOrderIntakeReceiptV1 receipt)
+    {
+        var reference = WorkOrderReleaseIdentityV1.Snapshot(new(receipt.WorkOrderId, receipt.SnapshotId, receipt.SnapshotDigest, []));
+        return new(reference.Owner, reference.Id, reference.Version, reference.Digest);
+    }
+
+    // 只投影本事务已核对的工单和快照。对外读取仍须先通过全部来源的披露门。
+    internal async Task<WorkOrderScheduleRootV1> ProjectSchedulingRoot(OperationsAccessV1 access, WorkOrder header,
+        WorkOrderIntakeReceiptV1 receipt, WorkOrderManufacturingSnapshotV1 snapshot, CancellationToken ct)
+    {
+        var rootId = receipt.WorkOrderId;
+        var exact = SchedulingSnapshotRef(receipt);
+        if (!access.OwnsContext(_db) || _db.Database.CurrentTransaction == null ||
+            header.Id != rootId || header.WorkOrderNo != receipt.WorkOrderNo || snapshot.RootId != rootId ||
+            snapshot.Id != exact.Id || snapshot.Source.ExpectedScope.TenantId != _db.CurrentTenantId) throw IntakeMissing();
         // 原建单的完整投影逐行校验。业务复合键、创建批次及冻结属性必须同时成立，不能按显示码或排序猜配。
         var quantity = decimal.Parse(snapshot.Source.ScopeTo, CultureInfo.InvariantCulture)
             - decimal.Parse(snapshot.Source.ScopeFrom, CultureInfo.InvariantCulture);
@@ -64,6 +84,18 @@ public partial class WorkOrderService
         var rows = await _db.WorkOrderProcesses.AsNoTracking().Where(p => !p.IsDeleted && p.WorkOrderNo == header.WorkOrderNo)
             .ToArrayAsync(ct);
         if (rows.Length != projected.Count || header.ProductionQty != quantity) throw IntakeMissing();
+        // 技术快照固定需求，当前资源原件只决定候选的约束与当前性，不授予分配或开工资格。
+        var keys = snapshot.Operations.SelectMany(x => x.Operation.Resources)
+            .Select(r => (r.Kind, r.Id)).Distinct().OrderBy(r => r.Id).ThenBy(r => r.Kind, StringComparer.Ordinal).ToArray();
+        var resources = new Dictionary<(string Kind, Guid Id), ResourceGateSubjectV1>();
+        if (keys.Length != 0)
+        {
+            var gate = new ResourceGateStoreV1(_db);
+            await gate.Fence(ct);
+            await ResourceGateLocksV1.Roots(_db, keys, ct);
+            foreach (var key in keys)
+                resources.Add(key, await gate.Read(access, key.Kind, key.Id, ct));
+        }
         var operations = new List<WorkOrderScheduleOperationV1>();
         for (int i = 0; i < projected.Count; i++)
         {
@@ -81,26 +113,35 @@ public partial class WorkOrderService
                 1 => "STARTED", 2 => "COMPLETED", 3 => "SUSPENDED", 9 => "CANCELLED", _ => "UNKNOWN"
             };
             if (header.Status == WorkOrderStatus.Cancelled) state = "CANCELLED";
-            else if (header.Status is WorkOrderStatus.Completed or WorkOrderStatus.Inspected) state = "COMPLETED";
+            else if (header.Status == WorkOrderStatus.Completed) state = "COMPLETED";
+            else if (header.Status == WorkOrderStatus.Inspected) state = "LEGACY_INSPECTED";
             else if (state == "UNKNOWN" && (process.ActualStartTime != null || process.ActualEndTime != null ||
                      process.GoodQty != 0 || process.DefectQty != 0)) state = "REASSESS";
-            var measured = process.GoodQty != 0 || process.DefectQty != 0 || state == "COMPLETED";
-            // 原表是无时区时间。保留原始两轴，缺少可信工厂时区时不将其解释为 UTC。
+            var subjects = step.Resources.Select(r => resources[(r.Kind, r.Id)]).ToArray();
+            var changed = step.Resources.Any(r => resources[(r.Kind, r.Id)].Resource.Reference != r ||
+                !resources[(r.Kind, r.Id)].Resource.SourceEnabled) ||
+                (step.ResourceCapabilities ?? []).Any(pin => !resources.TryGetValue((pin.Kind, pin.Id), out var value) ||
+                    value.Capability?.Reference != pin);
+            var windows = subjects.Select(subject => new WorkOrderResourceWindowV1(subject.Resource.Reference,
+                subject.Effect?.Site == snapshot.Source.Site ? subject.Effect.Segments.Where(s => s.Lifecycle == "ACTIVE")
+                    .Select(s => new WorkOrderActiveIntervalV1(s.ValidFrom, s.ValidTo)).ToArray() : null)).ToArray();
+            // 无工厂时区的计划仍按现场原值披露。旧状态只锁定位置，不作为报工时间或产量的证据。
             operations.Add(new(step.OccurrenceId, step.ProcessCode, step.Name, step.SemanticOrder, step.DependsOn,
                 step.Resources, state, null, null,
                 process.PlanStartTime == null && process.PlanEndTime == null ? "UNPLANNED" : "SITE_ZONE_UNKNOWN",
-                process.ActualStartTime == null && process.ActualEndTime == null ? "EXECUTION_UNKNOWN" : "SITE_ZONE_UNKNOWN",
-                process.PlanStartTime, process.PlanEndTime, process.ActualStartTime, process.ActualEndTime,
-                measured ? Text(process.GoodQty) : null, measured ? Text(process.DefectQty) : null));
+                "EXECUTION_UNKNOWN", process.PlanStartTime, process.PlanEndTime, null, null, null, null,
+                ResourceChanged: changed, ResourceCutDigest: SchedulingValuesV1.Digest(subjects.Select(x => new
+                {
+                    x.Resource.Reference, x.Resource.SourceEnabled, Capability = x.Capability?.Reference,
+                    Assignment = x.Assignment?.Reference, x.Effect
+                })), ResourceWindows: windows));
         }
         var site = snapshot.Source.Site;
         return new(rootId, receipt.WorkOrderNo, exact, new(site.Owner, site.Id, site.Version, site.Digest),
             Text(quantity), snapshot.Source.Unit, header.Priority switch { >= 3 => "EXPEDITE", 2 => "URGENT", _ => "NORMAL" },
-            header.DeliveryDate, operations.ToArray());
+            header.DeliveryDate, operations.ToArray(), RootStartLocal: header.PlanStartDate, RootEndLocal: header.PlanEndDate);
 
         static string Text(decimal value) => value.ToString("0.########", CultureInfo.InvariantCulture);
-        static bool SameOriginal<T>(T left, T right) =>
-            MainOwnerOperationJournalV1.Encode(left).AsSpan().SequenceEqual(MainOwnerOperationJournalV1.Encode(right));
     }
 
     // ReadCommitted 排除本事务顶层写入。沿用 FxPublicationStoreV1 的 xmin 纪元还原，另排除未提交的保存点子事务。

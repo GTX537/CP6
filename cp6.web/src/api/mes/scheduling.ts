@@ -21,6 +21,10 @@ export interface WorkOrderScheduleOperation {
   executionState: string
   plannedInterval: SchedInterval | null
   actualInterval: SchedInterval | null
+  actualStart: string | null
+  actualEnd: string | null
+  executionRevision: string | null
+  resourceWindows: { resource: SchedRef & { kind: string }; active: { start: string; end: string | null }[] | null }[] | null
   plannedStartLocal: string | null
   plannedEndLocal: string | null
   actualStartLocal: string | null
@@ -59,7 +63,7 @@ export interface WorkOrderCandidate {
   capture: WorkOrderCapture
   groups: { rootId: string; snapshotRef: SchedRef; priority: string; gates: string[]; envelope: SchedInterval | null
     items: { occurrenceId: string; rank: number; proposedInterval: SchedInterval | null; basis: string; reasons: string[] }[] }[]
-  queues: { resource: SchedRef & { kind: string }; positions: { occurrenceKey: string; ordinal: number }[]; completeForWrite: false }[]
+  queues: { resource: SchedRef & { kind: string }; positions: { occurrenceKey: string; ordinal: number; state: string }[]; completeForWrite: false }[]
   eligible: false
   canStart: false
   manifestDigest: string

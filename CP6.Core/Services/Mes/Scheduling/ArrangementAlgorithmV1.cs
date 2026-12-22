@@ -131,6 +131,11 @@ internal static class ArrangementAlgorithmV1
             .OrderByDescending(x => Priority(choices[x.Root.RootId].Priority)).ThenBy(x => x.Root.DeliveryDate ?? DateTime.MaxValue)
             .ThenBy(x => x.Op.RouteSortOrder).ThenBy(x => x.Root.RootId).ThenBy(x => x.Op.OccurrenceId).ToArray();
         var items = new Dictionary<(Guid Root, Guid Occurrence), WorkOrderCandidateItemV1>();
+        var versions = rows.SelectMany(x => x.Op.Resources).GroupBy(r => (r.Kind, r.Id))
+            .ToDictionary(g => g.Key, g => g.Distinct().ToArray());
+        var unknownBusy = rows.Where(x => x.Op.ExecutionState is ("STARTED" or "SUSPENDED" or "REASSESS")
+                && x.Op.ActualInterval == null)
+            .SelectMany(x => x.Op.Resources).Select(r => (r.Kind, r.Id)).ToHashSet();
         var occupied = new Dictionary<(string Kind, Guid Id), List<SchedIntervalV1>>();
         void Occupy(WorkOrderScheduleOperationV1 op, SchedIntervalV1 slot)
         {
@@ -142,8 +147,11 @@ internal static class ArrangementAlgorithmV1
             }
         }
         foreach (var (root, op) in rows)
-            if (op.ExecutionState == "UNKNOWN" && choices[root.RootId].Changes.FirstOrDefault(c => c.OccurrenceId == op.OccurrenceId) is { } fixedTime)
-                Occupy(op, fixedTime.Interval);
+        {
+            var fixedTime = choices[root.RootId].Changes.FirstOrDefault(c => c.OccurrenceId == op.OccurrenceId);
+            var busy = op.ExecutionState == "UNKNOWN" ? fixedTime?.Interval ?? op.PlannedInterval : op.ActualInterval;
+            if (busy != null) Occupy(op, busy);
+        }
         foreach (var (root, op) in rows)
         {
             var reasons = new List<string> { "UNKNOWN_CONSTRAINT", "RESOURCE_CLAIM_UNPROVEN" };
@@ -151,31 +159,46 @@ internal static class ArrangementAlgorithmV1
             reasons.Add(locked ? "EXECUTION_LOCKED" : "EXECUTION_UNKNOWN");
             if (op.Resources.Length == 0) reasons.Add("UNASSIGNED");
             var manual = choices[root.RootId].Changes.FirstOrDefault(c => c.OccurrenceId == op.OccurrenceId);
-            var proposed = locked ? null : manual?.Interval;
-            var basis = proposed == null ? "NONE" : "MANUAL";
-            if (!locked && manual == null && op.Resources.Length > 0 && input.Window is { } window &&
+            if (op.Resources.Any(r => versions[(r.Kind, r.Id)].Length != 1)) reasons.Add("RESOURCE_VERSION_CONFLICT");
+            if (op.ResourceChanged) reasons.Add("RESOURCE_VERSION_CHANGED");
+            if (op.Resources.Any(r => unknownBusy.Contains((r.Kind, r.Id)))) reasons.Add("RESOURCE_BUSY_UNKNOWN");
+            var proposed = locked ? null : manual?.Interval ?? op.PlannedInterval;
+            var basis = proposed == null ? "NONE" : manual == null ? "UNCHANGED" : "MANUAL";
+            if (!locked && proposed == null && !op.ResourceChanged && op.PlannedStartLocal == null && op.PlannedEndLocal == null &&
+                !reasons.Contains("RESOURCE_VERSION_CONFLICT") && !reasons.Contains("RESOURCE_BUSY_UNKNOWN") &&
+                op.Resources.Length > 0 && input.Window is { } window &&
                 input.EstimateMinutes is int minutes)
             {
                 var start = window.Start;
                 foreach (var predecessor in op.DependsOn)
                 {
-                    if (items.GetValueOrDefault((root.RootId, predecessor))?.ProposedInterval is not { } prior)
+                    var prior = items.GetValueOrDefault((root.RootId, predecessor))?.ProposedInterval ??
+                        root.Operations.Single(o => o.OccurrenceId == predecessor).ActualInterval;
+                    if (prior == null)
                         reasons.Add("PREDECESSOR_UNKNOWN");
                     else if (prior.End > start) start = prior.End;
                 }
                 var duration = TimeSpan.FromMinutes(minutes);
-                var busy = op.Resources.SelectMany(r => occupied.GetValueOrDefault((r.Kind, r.Id)) ?? []).OrderBy(x => x.Start);
-                foreach (var interval in busy)
-                    if (interval.End > start && interval.Start - start < duration) start = interval.End;
-                if (window.End - start < duration) reasons.Add("WINDOW_EXHAUSTED");
+                var busy = op.Resources.SelectMany(r => occupied.GetValueOrDefault((r.Kind, r.Id)) ?? []).OrderBy(x => x.Start).ToArray();
+                var constraints = (op.ResourceWindows ?? []).Where(w => w.Active != null).ToArray();
+                // 交集的最早可用点只可能是下界、某个活动段起点或占用段终点。
+                var starts = constraints.SelectMany(w => w.Active!).Select(w => w.Start).Concat(busy.Select(b => b.End))
+                    .Append(start).Where(t => t >= start && window.End - t >= duration).Distinct().Order();
+                var available = starts.Select(t => new SchedIntervalV1(t, t + duration))
+                    .FirstOrDefault(slot => Allows(op, slot) && !busy.Any(b => Overlap(b, slot)));
+                if (available == null) reasons.Add("WINDOW_EXHAUSTED");
                 else if (!reasons.Contains("PREDECESSOR_UNKNOWN"))
                 {
-                    proposed = new(start, start + duration);
+                    proposed = available;
                     basis = "EXPLICIT_ESTIMATE";
                     Occupy(op, proposed);
                 }
             }
             if (proposed != null && input.Window != null && !Contains(input.Window, proposed)) reasons.Add("OUTSIDE_WINDOW");
+            if (proposed != null && !Allows(op, proposed)) reasons.Add("RESOURCE_WINDOW_VIOLATED");
+            if (op.ResourceWindows == null || op.ResourceWindows.Any(w => w.Active == null))
+                reasons.Add("RESOURCE_WINDOW_UNKNOWN");
+            if (op.PlannedReason == "SITE_ZONE_UNKNOWN") reasons.Add("SITE_ZONE_UNKNOWN");
             items.Add((root.RootId, op.OccurrenceId), new(op.OccurrenceId, items.Count + 1, proposed, basis, reasons.Distinct().ToArray()));
         }
         var groups = new List<WorkOrderCandidateGroupV1>();
@@ -188,24 +211,32 @@ internal static class ArrangementAlgorithmV1
                 var reasons = item.Reasons.ToList();
                 if (item.ProposedInterval is { } interval)
                 {
-                    if (op.DependsOn.Any(id => items[(root.RootId, id)].ProposedInterval is not { } before || before.End > interval.Start))
+                    if (op.DependsOn.Any(id => (items[(root.RootId, id)].ProposedInterval ??
+                            root.Operations.Single(o => o.OccurrenceId == id).ActualInterval) is not { } before || before.End > interval.Start))
                         reasons.Add("ROUTE_PREDECESSOR_VIOLATED");
                     if (op.Resources.Any(r => occupied[(r.Kind, r.Id)].Count(slot => Overlap(slot, interval)) > 1))
                         reasons.Add("RESOURCE_INTERVAL_CONFLICT");
                 }
                 members.Add(item with { Reasons = reasons.ToArray() });
             }
-            var envelope = WorkOrderScheduleOwnerV1.Envelope(members.Select(m => m.ProposedInterval).ToArray(), null);
+            var envelope = root.RootInterval == null && (root.RootStartLocal != null || root.RootEndLocal != null)
+                ? null : WorkOrderScheduleOwnerV1.Envelope(members.Select(m => m.ProposedInterval).ToArray(), root.RootInterval);
             var gates = new List<string> { "WO_DOMAINS_UNPROVEN", "APPLY_NOT_ADOPTED" };
             if (envelope == null) gates.Add("ROOT_ENVELOPE_UNRESOLVED");
             groups.Add(new(root.RootId, root.SnapshotRef, choices[root.RootId].Priority, envelope, members.ToArray(), gates.ToArray()));
         }
-        var queues = rows.Where(x => x.Op.ExecutionState == "UNKNOWN")
+        var queues = rows.Where(x => x.Op.ExecutionState is not ("COMPLETED" or "CANCELLED"))
             .SelectMany(x => x.Op.Resources.Select(resource => (Resource: resource,
+                State: x.Op.ExecutionState == "UNKNOWN" ? "WAITING" : "LOCKED_IN_EXECUTION",
                 Key: WorkOrderReleaseIdentityV1.Occurrence(x.Root.RootId, x.Root.SnapshotRef.Id, x.Op.OccurrenceId))))
-            .GroupBy(x => x.Resource).Select(group => new WorkOrderCandidateQueueV1(group.Key,
-                group.Select((x, i) => new WorkOrderQueuePositionV1(x.Key, i + 1)).ToArray())).ToArray();
+            .GroupBy(x => (x.Resource.Kind, x.Resource.Id)).OrderBy(g => g.Key.Kind, StringComparer.Ordinal).ThenBy(g => g.Key.Id)
+            .Select(group => new WorkOrderCandidateQueueV1(group.First().Resource,
+                group.DistinctBy(x => x.Key).Select((x, i) => new WorkOrderQueuePositionV1(x.Key, i + 1, x.State)).ToArray())).ToArray();
         var manifest = Digest(new { algorithm, capture.CaptureId, capture.Digest, input.Window, input.EstimateMinutes, input.Reason, groups, queues });
         return new(input.CommandId, input, capture, groups.ToArray(), queues, manifest, algorithm, Now());
+
+        static bool Allows(WorkOrderScheduleOperationV1 op, SchedIntervalV1 slot) =>
+            (op.ResourceWindows ?? []).All(r => r.Active == null || r.Active.Any(w =>
+                w.Start <= slot.Start && (w.End == null || slot.End <= w.End)));
     }
 }

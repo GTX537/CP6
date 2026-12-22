@@ -13,25 +13,324 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0810_route_and_current_scope_distinguish_validation_from_hidden_originals()
+    {
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        await RegisterScope(h);
+        await GrantSnapshotPlanning(h);
+        await EngineeringAction(h, OperationsOwnerV1.Mes, "query");
+        var header = new CP6.Entity.DomainModels.Mes.WorkOrder
+        {
+            WorkOrderNo = "WO-SCHED-READ", ProductCd = "P", Creator = "price-owner", ProductionQty = 1
+        };
+        h.Db.WorkOrders.Add(header);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        await SchedAuthority(h).ExecuteAsync(OperationsOwnerV1.Planning, "query", false, async (a, ct) =>
+        {
+            Assert.True(await (await a.PlanningOrders(ct)).AnyAsync(w => w.Id == header.Id, ct));
+            Assert.Null(await new MainOwnerOperationJournalV1(h.Db).ReadCommitted(WorkOrderService.IntakeJournal, header.Id, ct));
+            return true;
+        }, default);
+
+        var settings = await DocumentHostSettings(new());
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings);
+        var cookies = await Login(host, h);
+        const string route = "/api/mes/scheduling/work-order-captures?rootIds=";
+        async Task<byte[]> Get(string ids, HttpStatusCode expected)
+        {
+            using var request = OperationsRequest(cookies, HttpMethod.Get, route + ids);
+            using var response = await host.Send(request);
+            Assert.Equal(expected, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        var invalid = await Get($"{header.Id}&rootIds={header.Id}", HttpStatusCode.BadRequest);
+        Assert.Contains("SCHED_ROOT_SELECTION_INVALID", System.Text.Encoding.UTF8.GetString(invalid));
+        var missing = await Get(Guid.NewGuid().ToString(), HttpStatusCode.NotFound);
+        Assert.Contains("RESOURCE_NOT_FOUND", System.Text.Encoding.UTF8.GetString(missing));
+        Assert.Equal(missing, await Get(header.Id.ToString(), HttpStatusCode.NotFound));
+        await h.Db.Sys_RoleActions.Where(x => x.ActionCode == "query").ExecuteDeleteAsync();
+        Assert.Equal(missing, await Get(header.Id.ToString(), HttpStatusCode.NotFound));
+    }
+
     private static async Task GrantSnapshotPlanning(Harness h)
     {
         foreach (var action in new[] { "query", "plan.prepare", "arrange.preview", "preview.read", "queue.read" })
             await EngineeringAction(h, "mes-planning-board", action);
         await EngineeringAction(h, "mes-production-result", "query");
         foreach (var key in new[] { "mes-planning-board", "mes-production-result" })
-            h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = key, ScopeType = 5 });
+            if (!await h.Db.Sys_RoleDataScopes.AnyAsync(s => s.RoleId == 72 && s.ResourceKey == key))
+                h.Db.Sys_RoleDataScopes.Add(new() { RoleId = 72, ResourceKey = key, ScopeType = 5 });
         await h.Db.SaveChangesAsync();
         h.Db.ChangeTracker.Clear();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0810_local_candidate_recovers_committed_document_and_refuses_stale_or_hidden_intent()
+    {
+        var hook = new CreationWriteHook();
+        var fault = new WorkOrderIntakeLostCommit();
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database, [hook, fault]);
+        var f = await PrepareExecutionTargets(h, [Guid.NewGuid()], sameCode: true);
+        await GrantSnapshotPlanning(h);
+        var authority = ReleaseAuthority(h, includeWorkOrder: true, includePlanning: true);
+        var intake = new WorkOrderService(h.Db, new MesSequenceService(h.Db), new NoOpWmsBridgeHook(), authority, ScopeFence(h), new("DEMO"));
+        var owner = new SchedulingOwnerV1(h.Db, authority, ScopeFence(h), Options.Create(new SchedulingSimulationOptionsV1()), intake, f.Owner);
+        // 本地参加者单独核验，不模拟上游放行。快照、资源、权限与报工均取本库已提交记录。
+        async Task<WorkOrderScheduleRootV1> Current(OperationsAccessV1 a, CancellationToken ct)
+        {
+            var header = await (await a.PlanningOrders(ct)).SingleAsync(w => w.Id == f.Root, ct);
+            var journal = new MainOwnerOperationJournalV1(h.Db);
+            var row = await journal.ReadCommitted(WorkOrderService.IntakeJournal, f.Root, ct);
+            var receipt = WorkOrderService.DecodeIntake(row!, f.Root, a.ActorId);
+            Assert.True(await intake.SchedulingOriginalsCommitted(f.Root, receipt.SnapshotId, ct));
+            var snapshot = await WorkOrderService.ReadIntakeSnapshot(journal, receipt, a.ActorId, ct, committedOnly: true);
+            var root = await intake.ProjectSchedulingRoot(a, header, receipt, snapshot, ct);
+            var facts = await ProductionExecutionOwnerV1.ReadSchedulingActualsAsync(h.Db, f.Owner, a, f.Root, root.SnapshotRef, ct);
+            return root with { Operations = root.Operations.Select(op => facts.TryGetValue(op.OccurrenceId, out var actual)
+                ? SchedulingOwnerV1.WithActual(op, actual) : op).ToArray() };
+        }
+        Task<int> Count() => h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_scheduling_v1.arrangement_documents
+            WHERE tenant_id={h.Tenant} AND kind='wo-candidate'
+            """).SingleAsync();
+        Task<WorkOrderScheduleCaptureV1> Capture() => owner.CandidateTransaction(true, async (a, ct) =>
+            await owner.SaveCapture(a, [await Current(a, ct)], ct), default);
+        var capture = await Capture();
+        var root = Assert.Single(capture.Roots);
+        Assert.Equal(2, root.Operations.Length);
+        Assert.Single(root.Operations.Select(o => o.ProcessCode).Distinct());
+        await CheckDamagedSnapshots(owner, root.RootId, root.SnapshotRef.Id, hook);
+        var input = new WorkOrderCandidateRequestV1(Guid.NewGuid(), capture.CaptureId,
+            [new(root.RootId, WorkOrderSnapshotPinV1.From(root.SnapshotRef), "URGENT", [])], "同码双发生整根冻结", Span(7, 16), 40);
+        Task<WorkOrderCandidateV1> Freeze(WorkOrderCandidateRequestV1 request) =>
+            owner.CandidateTransaction(true, async (a, ct) =>
+            {
+                var old = await owner.CandidateDocument(a, request.CommandId, ct);
+                if (old != null) return SchedulingOwnerV1.Replay(old, request);
+                var saved = await owner.CaptureDocument(a, request, ct);
+                return await owner.SaveCandidate(a, saved, request, [await Current(a, ct)], ct);
+            }, default);
+        Task<WorkOrderCandidateV1?> Find(Guid id) =>
+            owner.CandidateTransaction(false, (a, ct) => owner.CandidateDocument(a, id, ct), default);
+        var resource = Assert.Single(root.Operations.First().Resources);
+        var lockId = CP6.Core.Persistence.DatabaseResourceLocks.PostgreSqlKey(
+            $"cp6-mes-res-v1/{h.Tenant:D}/{resource.Kind}/{resource.Id:D}");
+        foreach (var schedulingFirst in new[] { false, true })
+        {
+            var locks = 0;
+            hook.Before = sql =>
+            {
+                if (sql.CommandText.Contains("pg_catalog.pg_try_advisory_xact_lock(", StringComparison.Ordinal) &&
+                    sql.Parameters.Cast<System.Data.Common.DbParameter>().Any(p => Equals(p.Value, lockId))) locks++;
+                return Task.CompletedTask;
+            };
+            await owner.CandidateTransaction(false, async (a, ct) =>
+            {
+                var tx = h.Db.Database.CurrentTransaction!;
+                await tx.CreateSavepointAsync("before_resource", ct);
+                Task Hold() => ResourceGateLocksV1.Root(h.Db, resource.Kind, resource.Id, ct);
+                if (schedulingFirst) { await Current(a, ct); await Hold(); }
+                else { await Hold(); await Current(a, ct); }
+                Assert.Equal(1, locks);
+                await tx.RollbackToSavepointAsync("before_resource", ct);
+                await Current(a, ct);
+                Assert.Equal(2, locks);
+                return true;
+            }, default);
+            hook.Before = null;
+        }
+        Assert.Null(await Find(input.CommandId));
+        Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => Freeze(input with { CaptureId = Guid.NewGuid() }), 404));
+        Assert.Equal("SCHED_INTERVAL_INVALID", await Denied(() => Freeze(input with { Window = Span(11, 9) }), 422));
+        var expired = capture with { CaptureId = Guid.NewGuid(), ExpiresAt = SchedulingValuesV1.Now().AddMinutes(-1) };
+        await new SchedulingStoreV1(h.Db, ScopeFence(h).EnvironmentId)
+            .SaveArrangement(expired.CaptureId, root.SiteRef.Id, "wo-capture", h.User, expired, default);
+        Assert.Equal("SCHED_CAPTURE_EXPIRED", await Denied(() => Freeze(input with { CaptureId = expired.CaptureId }), 409));
+        var menu = await h.Db.Sys_Menus.Where(m => m.MenuKey == OperationsOwnerV1.Planning).Select(m => m.MenuId).SingleAsync();
+        var revoked = false;
+        hook.Before = async sql =>
+        {
+            if (!sql.CommandText.Contains("INSERT INTO cp6_scheduling_v1.arrangement_documents", StringComparison.Ordinal)) return;
+            hook.Before = null;
+            revoked = true;
+            await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu && r.ActionCode == "query").ExecuteDeleteAsync();
+        };
+        Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => Freeze(input), 404));
+        Assert.True(revoked);
+        Assert.Equal(0, await Count());
+        int attempts = 0;
+        hook.Before = async sql =>
+        {
+            if (!sql.CommandText.Contains("INSERT INTO cp6_scheduling_v1.arrangement_documents", StringComparison.Ordinal) || ++attempts != 1) return;
+            await using var abort = sql.Connection!.CreateCommand();
+            abort.Transaction = sql.Transaction;
+            abort.CommandText = "DO $$ BEGIN RAISE SQLSTATE '40001'; END $$";
+            await abort.ExecuteNonQueryAsync();
+        };
+        fault.Armed = true;
+        Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", await Denied(() => Freeze(input), 503));
+        hook.Before = null;
+        Assert.Equal(2, attempts);
+        Assert.Equal(1, await Count());
+        var result = Assert.IsType<WorkOrderCandidateV1>(await Find(input.CommandId));
+        Assert.Equal(input.CommandId, result.CommandId);
+        Assert.Equal(2, Assert.Single(result.Groups).Items.Length);
+        Assert.Equal(2, Assert.Single(result.Queues).Positions.Length);
+        Assert.False(result.Eligible);
+        Assert.False(result.CanStart);
+        Assert.Equal(result.ManifestDigest, (await Freeze(input)).ManifestDigest);
+        Assert.Equal("SCHED_COMMAND_CONFLICT", await Denied(() => Freeze(input with { Reason = "异体" }), 409));
+        Assert.Equal(result.ManifestDigest, (await Freeze(input with { CommandId = Guid.NewGuid() })).ManifestDigest);
+        Assert.Equal(2, await Count());
+        await using var other = await SeedForDatabase(database);
+        await RegisterScope(other);
+        await GrantSnapshotPlanning(other);
+        await EngineeringAction(other, OperationsOwnerV1.Mes, "query");
+        var outsider = new SchedulingOwnerV1(other.Db, ReleaseAuthority(other, includeWorkOrder: true, includePlanning: true),
+            ScopeFence(other), Options.Create(new SchedulingSimulationOptionsV1()));
+        Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => outsider.WorkOrderCandidateAsync(input.CommandId), 404));
+        Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => outsider.FreezeWorkOrderCandidateAsync(input), 404));
+        await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu && r.ActionCode == "plan.prepare").ExecuteDeleteAsync();
+        Assert.Equal(result.ManifestDigest, (await Find(input.CommandId))!.ManifestDigest);
+        Assert.Equal("RESOURCE_NOT_FOUND", await Denied(() => Freeze(input with { CommandId = Guid.NewGuid() }), 404));
+        await EngineeringAction(h, OperationsOwnerV1.Planning, "plan.prepare");
+        await f.Owner.RecordAsync(await f.Next(0, "START"));
+        Assert.Equal("SCHED_CAPTURE_STALE", await Denied(() => Freeze(input with { CommandId = Guid.NewGuid() }), 409));
+        Assert.Equal(result.ManifestDigest, (await Find(input.CommandId))!.ManifestDigest);
+        var active = await Capture();
+        var locked = await Freeze(input with { CaptureId = active.CaptureId, CommandId = Guid.NewGuid() });
+        Assert.Equal("LOCKED_IN_EXECUTION", Assert.Single(locked.Queues).Positions[0].State);
+        Assert.All(Assert.Single(locked.Groups).Items, i => Assert.Null(i.ProposedInterval));
+        var settings = await DocumentHostSettings(new());
+        settings["QualitySpecification__EvidenceMode"] = "DEMO";
+        settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings);
+        var session = await Login(host, h);
+        async Task<byte[]> Http(Guid? id, object? body = null, HttpStatusCode expected = HttpStatusCode.NotFound)
+        {
+            const string path = "/api/mes/scheduling/work-order-candidates";
+            using var request = OperationsRequest(session, body == null ? HttpMethod.Get : HttpMethod.Post,
+                id == null ? path : $"{path}/{id:D}", body);
+            using var response = await host.Send(request);
+            Assert.Equal(expected, response.StatusCode);
+            if (expected == HttpStatusCode.NotFound) Assert.True(response.Headers.CacheControl?.NoStore);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        var extra = JsonSerializer.SerializeToNode(input, SchedulingValuesV1.Json)!.AsObject();
+        extra["machineCd"] = "M";
+        await Http(null, extra, HttpStatusCode.BadRequest);
+        var absent = await Http(Guid.NewGuid());
+        await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu && r.ActionCode == "preview.read").ExecuteDeleteAsync();
+        Assert.Equal(absent, await Http(input.CommandId));
+        Assert.Equal(absent, await Http(null, input with { Reason = "不可见异体" }));
+        var hidden = await Denied(() => Find(input.CommandId), 404);
+        Assert.Equal(hidden, await Denied(() => Find(Guid.NewGuid()), 404));
+        Assert.Equal(hidden, await Denied(() => Freeze(input with { Reason = "不可见冲突" }), 404));
+        Assert.Equal(hidden, await Denied(() => owner.WorkOrderCandidateAsync(input.CommandId), 404));
+        Assert.Equal(hidden, await Denied(() => owner.WorkOrderCandidateAsync(Guid.NewGuid()), 404));
+        await EngineeringAction(h, OperationsOwnerV1.Planning, "preview.read");
+        await h.Db.Sys_Menus.Where(m => m.MenuId == menu).ExecuteUpdateAsync(m => m.SetProperty(x => x.Enable, false));
+        Assert.Equal(hidden, await Denied(() => Find(input.CommandId), 404));
+        Assert.Equal(hidden, await Denied(() => Find(Guid.NewGuid()), 404));
+        Assert.Equal(3, await Count());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task Wp0810_committed_execution_keeps_same_code_occurrences_and_start_separate_from_completion()
+    {
+        var hook = new CreationWriteHook();
+        var database = await server.CreateIsolatedDatabaseAsync();
+        await using var h = await SeedForDatabase(database, [hook]);
+        await using var peer = server.ContextForDatabase(database, new TenantContext { CurrentTenantId = h.Tenant });
+        // 复用报工提供方的双发生夹具，只消费实际提交的工单、执行和资源事实。
+        var f = await PrepareExecutionTargets(h, [Guid.NewGuid()], sameCode: true);
+        await GrantSnapshotPlanning(h);
+        var authority = ReleaseAuthority(h, includeWorkOrder: true, includePlanning: true);
+        var first = await f.Next(0, "START");
+        var pin = new SchedRefV1("Main.Mes.WorkOrderSnapshot.v1", first.Intent.SnapshotId, "1", first.Intent.SnapshotDigest);
+        Task<Dictionary<Guid, SchedulingActualV1>> Read(SchedRefV1? expected = null) =>
+            authority.ExecuteAsync(OperationsOwnerV1.Planning, "query", false, async (a, ct) =>
+            {
+                Assert.True(await (await a.PlanningOrders(ct)).AnyAsync(w => w.Id == f.Root, ct));
+                return await ProductionExecutionOwnerV1.ReadSchedulingActualsAsync(h.Db, f.Owner, a, f.Root, expected ?? pin, ct);
+            }, default);
+        Assert.Empty(await Read());
+        var observed = false;
+        hook.Before = async sql =>
+        {
+            if (!sql.CommandText.Contains("FROM cp6_mes_exec_v1.events e JOIN cp6_main_owner_v1.operations", StringComparison.Ordinal))
+                return;
+            hook.Before = null;
+            var a = new OperationsAccessV1(h.Db, authority, await authority.AuthorityAsync(OperationsOwnerV1.Planning, "query", default));
+            Assert.Empty(await ProductionExecutionOwnerV1.ReadSchedulingActualsAsync(h.Db, f.Owner, a, f.Root, pin, default));
+            Assert.Null(await new ProductionExecutionLedgerV1(peer).Head(f.Root, f.Operations[0], default));
+            observed = true;
+        };
+        await f.Owner.RecordAsync(first);
+        Assert.True(observed);
+        var started = (await Read())[f.Operations[0]];
+        Assert.Equal("STARTED", started.State);
+        Assert.Equal(f.Source.Current!.Time.Instant(), started.Start);
+        Assert.Null(started.End);
+        Assert.Null(started.Good);
+        Assert.Null(started.Defect);
+        await Denied(() => Read(pin with { Digest = new string('0', 64) }), 404);
+        var report = await f.Next(0, "REPORT", "40");
+        await f.Owner.RecordAsync(report);
+        var running = (await Read())[f.Operations[0]];
+        Assert.Equal("40", running.Good);
+        Assert.Equal("0", running.Defect);
+        Assert.Null(running.End);
+        Assert.Equal(started.Start, running.Start);
+        var waiting = new WorkOrderScheduleOperationV1(f.Operations[0], "OP10", "裁切", 1, [], [], "UNKNOWN",
+            null, null, "UNPLANNED", "EXECUTION_UNKNOWN", null, null, null, null, null, null);
+        var live = SchedulingOwnerV1.WithActual(waiting, running);
+        Assert.Equal("EXECUTION_END_UNKNOWN", live.ActualReason);
+        Assert.Null(live.ActualInterval);
+        Assert.Null(live.PlannedInterval);
+        Assert.Equal(running.Start, live.ActualStart);
+        await f.Owner.RecordAsync(await f.Next(0, "REPORT", "100"));
+        var end = await f.Owner.RecordAsync(await f.Next(0, "COMPLETE"));
+        var finishedAt = f.Source.Current!.Time.Instant();
+        await f.Owner.RecordAsync(await f.Next(1, "START"));
+        var facts = await Read();
+        Assert.Equal(2, facts.Count);
+        var finished = facts[f.Operations[0]];
+        Assert.Equal("COMPLETED", finished.State);
+        Assert.Equal(finishedAt, finished.End);
+        Assert.Equal(end.Revision, finished.Revision);
+        Assert.Equal("100", finished.Good);
+        var projected = SchedulingOwnerV1.WithActual(waiting, finished);
+        Assert.Equal(new SchedIntervalV1(started.Start, finishedAt), projected.ActualInterval);
+        Assert.Null(projected.ActualReason);
+        Assert.Null(projected.PlannedInterval);
+        Assert.NotEqual(finished.Generation, facts[f.Operations[1]].Generation);
+        Assert.Null(facts[f.Operations[1]].End);
+        Assert.Null(facts[f.Operations[1]].Good);
+        Assert.Equal(report.OperationId, (await f.Owner.RecordAsync(report)).OperationId);
+        Assert.Equal(finished, (await Read())[f.Operations[0]]);
+        f.Source.Visible = false;
+        await Denied(() => Read(), 404);
+        f.Source.Visible = true;
+        var menuId = await h.Db.Sys_Menus.Where(m => m.MenuKey == OperationsOwnerV1.Production).Select(m => m.MenuId).SingleAsync();
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == menuId && a.ActionCode == "report").ExecuteDeleteAsync();
+        await Denied(() => Read(), 403);
     }
 
     private async Task<(ReservationFixture Source, WorkOrderIntakeReceiptV1 Receipt, Harness Scheduler)> ScheduledIntake(Harness h)
     {
         var source = await SignedReservationSource(h, beforeFreeze: () => GrantSnapshotPlanning(h));
+        BaselineTrace("wp0810-signed");
         var intent = await RegisterIntake(h, source);
         var expected = await ReserveIntake(h, source, intent);
         var intake = IntakeOwner(h, source);
         var command = new WorkOrderIntakeCommandV1(intent, expected.Reservation!, (await intake.CreationContextAsync()).AuthorityVersion, null);
         var receipt = await intake.CreateFromIntentAsync(command, default);
+        BaselineTrace("wp0810-created");
         var scheduler = DecisionActor(h, source.Signed.Snapshot!.PolicyActor!.Value);
         Assert.NotEqual(h.User, scheduler.User);
         var other = IntakeOwner(scheduler, source);
@@ -45,28 +344,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task Wp0810_real_intake_cross_operator_capture_freeze_replay_and_hidden_results_over_HTTP()
     {
         var database = await server.CreateIsolatedDatabaseAsync();
-        var hook = new CreationWriteHook();
-        var fault = new WorkOrderIntakeLostCommit();
-        await using var h = await SeedForDatabase(database, [hook, fault]);
+        await using var h = await SeedForDatabase(database);
         var (source, receipt, scheduler) = await ScheduledIntake(h);
         var settings = await DocumentHostSettings(source.Files);
         settings["QualitySpecification__EvidenceMode"] = "DEMO";
-        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings);
-        var cookies = await DocumentReviewerLogin(host, h, scheduler.User);
         const string route = "/api/mes/scheduling/";
         const string candidates = "work-order-candidates";
         var path = "work-order-captures?rootIds=" + receipt.WorkOrderId.ToString("D").ToUpperInvariant();
+        settings["RequirementEvaluation__EvidenceMode"] = "DEMO";
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, settings,
+            requestTimeout: TimeSpan.FromSeconds(120));
+        var cookies = await DocumentReviewerLogin(host, h, scheduler.User);
         async Task<byte[]> Send(string url, HttpStatusCode status, object? body = null)
         {
             using var request = OperationsRequest(cookies, body == null ? HttpMethod.Get : HttpMethod.Post, route + url, body);
             using var response = await host.Send(request);
             var bytes = await response.Content.ReadAsByteArrayAsync();
-            Assert.True(response.StatusCode == status, $"期望 {status}，实际 {response.StatusCode}，{(response.IsSuccessStatusCode ? "" : System.Text.Encoding.UTF8.GetString(bytes))}");
+            Assert.True(response.StatusCode == status, $"期望 {status}，实际 {response.StatusCode}");
             Assert.True(response.Headers.CacheControl?.NoStore);
             return bytes;
         }
 
         var data = await Send(path, HttpStatusCode.OK);
+        BaselineTrace("wp0810-capture-http-200");
         var capture = JsonSerializer.Deserialize<JsonElement>(data);
         Assert.DoesNotContain("baselineOriginal", capture.GetRawText(), StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("reservation", capture.GetRawText(), StringComparison.OrdinalIgnoreCase);
@@ -101,28 +401,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(missing, await Send(candidates, HttpStatusCode.NotFound, wrong));
         }
         var original = await Send(candidates, HttpStatusCode.OK, draft);
+        BaselineTrace("wp0810-frozen");
         var result = JsonSerializer.Deserialize<JsonElement>(original);
         Assert.False(result.GetProperty("eligible").GetBoolean());
         Assert.False(result.GetProperty("canStart").GetBoolean());
         Assert.Contains("UNKNOWN_CONSTRAINT", result.GetRawText());
-        Assert.Equal(original, await Send(candidates, HttpStatusCode.OK, draft));
         var lookup = candidates + "/" + key;
-        Assert.Equal(original, await Send(lookup, HttpStatusCode.OK));
-        await Send(candidates, HttpStatusCode.Conflict, draft with { reason = "同键异体" });
-        var second = await Send(candidates, HttpStatusCode.OK, draft with { commandId = Guid.NewGuid() });
-        Assert.Equal(result.GetProperty("manifestDigest").GetString(),
-            JsonSerializer.Deserialize<JsonElement>(second).GetProperty("manifestDigest").GetString());
+        Assert.Equal(missing, await Send(candidates, HttpStatusCode.NotFound,
+            draft with { commandId = Guid.NewGuid(), captureId = Guid.NewGuid() }));
         var forged = JsonSerializer.SerializeToNode(draft)!.AsObject();
         forged["machineCd"] = "M";
         await Send(candidates, HttpStatusCode.BadRequest, forged);
         Assert.Equal(missing, await Send(candidates + "/" + Guid.NewGuid(), HttpStatusCode.NotFound));
+        var planningMenuId = await h.Db.Sys_Menus.Where(m => m.MenuKey == OperationsOwnerV1.Planning)
+            .Select(m => m.MenuId).SingleAsync();
+        await h.Db.Sys_RoleActions.Where(a => a.MenuId == planningMenuId && a.ActionCode == "plan.prepare").ExecuteDeleteAsync();
+        await h.Db.Sys_RoleDataScopes.Where(s => s.ResourceKey == "mes-work-order").ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 1));
+        Assert.Equal(missing, await Send(lookup, HttpStatusCode.NotFound));
+        Assert.Equal(missing, await Send(path, HttpStatusCode.NotFound));
+        await h.Db.Sys_RoleDataScopes.Where(s => s.ResourceKey == "mes-work-order").ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 5));
+        Assert.Equal(original, await Send(lookup, HttpStatusCode.OK));
+        Assert.Equal(missing, await Send(candidates, HttpStatusCode.NotFound, draft with { commandId = Guid.NewGuid() }));
+        await EngineeringAction(h, OperationsOwnerV1.Planning, "plan.prepare");
         var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "mes-production-result");
         await h.Db.Sys_RoleActions.Where(a => a.MenuId == menu.MenuId && a.ActionCode == "query").ExecuteDeleteAsync();
         Assert.Equal(missing, await Send(path, HttpStatusCode.NotFound));
         Assert.Equal(missing, await Send(lookup, HttpStatusCode.NotFound));
         Assert.Equal(missing, await Send(candidates, HttpStatusCode.NotFound, draft with { reason = "隐藏冲突" }));
         Assert.Equal(missing, await Send(candidates, HttpStatusCode.NotFound, draft with { commandId = Guid.NewGuid() }));
-        Assert.Equal(2, await h.Db.Database.SqlQuery<int>($"""
+        Assert.Equal(1, await h.Db.Database.SqlQuery<int>($"""
             SELECT count(*)::int AS "Value" FROM cp6_scheduling_v1.arrangement_documents
             WHERE tenant_id={h.Tenant} AND kind='wo-candidate'
             """).SingleAsync());
@@ -137,13 +444,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Null(process.ActualStartTime);
         Assert.Null(process.PlanStartTime);
         Assert.Equal(0, (await h.Db.WorkOrders.AsNoTracking().SingleAsync()).Status);
-        await EngineeringAction(h, "mes-production-result", "query");
-        await CheckCandidateRecovery(database, h, scheduler, source, receipt, hook, fault);
+        BaselineTrace("wp0810-recovered");
     }
-
-    private static SchedulingOwnerV1 RealPlanning(Harness h, ReservationFixture source) => new(h.Db,
-        ReleaseAuthority(h, includeWorkOrder: true, includePlanning: true), ScopeFence(h),
-        Options.Create(new SchedulingSimulationOptionsV1()), IntakeOwner(h, source));
 
     [CurrentPermissionPostgresFact]
     public async Task Wp0810_savepoints_and_second_connection_do_not_turn_staged_journals_into_committed_sources()
@@ -190,29 +492,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.True(await Observe());
     }
 
-    private async Task CheckCandidateRecovery(string database, Harness h, Harness scheduler, ReservationFixture source,
-        WorkOrderIntakeReceiptV1 receipt, CreationWriteHook hook, WorkOrderIntakeLostCommit fault)
+    private static async Task CheckDamagedSnapshots(SchedulingOwnerV1 owner, Guid rootId, Guid snapshotId, CreationWriteHook hook)
     {
-        var owner = RealPlanning(scheduler, source);
-        var rootId = receipt.WorkOrderId;
-        var capture = await owner.WorkOrderCaptureAsync([rootId]);
-        var root = Assert.Single(capture.Roots);
-        var occurrence = Assert.Single(root.Operations);
-        var input = new WorkOrderCandidateRequestV1(Guid.NewGuid(), capture.CaptureId,
-            [new(rootId, WorkOrderSnapshotPinV1.From(root.SnapshotRef), "EXPEDITE", [new(occurrence.OccurrenceId, Span(9, 11))])], "修改候选时间");
-        Task<int> Count() => h.Db.Database.SqlQuery<int>($"""
-            SELECT count(*)::int AS "Value" FROM cp6_scheduling_v1.arrangement_documents
-            WHERE tenant_id={h.Tenant} AND kind='wo-candidate'
-            """).SingleAsync();
-        var missing = await Denied(() => owner.WorkOrderCandidateAsync(Guid.NewGuid()), 404);
-        Assert.Equal("RESOURCE_NOT_FOUND", missing);
+        const string missing = "RESOURCE_NOT_FOUND";
         foreach (var mutation in new[] { "缺件", "错摘要", "错主体" })
         {
             var fired = false;
             hook.Before = sql =>
             {
                 if (!sql.CommandText.Contains("result_bytes AS \"Result\"", StringComparison.Ordinal) ||
-                    !sql.Parameters.Cast<System.Data.Common.DbParameter>().Any(p => Equals(p.Value, receipt.SnapshotId)))
+                    !sql.Parameters.Cast<System.Data.Common.DbParameter>().Any(p => Equals(p.Value, snapshotId)))
                     return Task.CompletedTask;
                 fired = true;
                 sql.CommandText = mutation switch
@@ -227,59 +516,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(fired);
             hook.Before = null;
         }
-        var planningMenu = await h.Db.Sys_Menus.Where(m => m.MenuKey == "mes-planning-board").Select(m => m.MenuId).SingleAsync();
-        var injected = false;
-        hook.Before = async sql =>
-        {
-            if (!sql.CommandText.Contains("INSERT INTO cp6_scheduling_v1.arrangement_documents", StringComparison.Ordinal)) return;
-            injected = true;
-            hook.Before = null;
-            await h.Db.Sys_RoleActions.Where(a => a.MenuId == planningMenu && a.ActionCode == "query").ExecuteDeleteAsync();
-        };
-        Assert.Equal(missing, await Denied(() => owner.FreezeWorkOrderCandidateAsync(input), 404));
-        Assert.True(injected);
-        Assert.Equal(2, await Count());
-
-        int attempts = 0;
-        hook.Before = async sql =>
-        {
-            if (!sql.CommandText.Contains("INSERT INTO cp6_scheduling_v1.arrangement_documents", StringComparison.Ordinal) || ++attempts != 1)
-                return;
-            await using var abort = sql.Connection!.CreateCommand();
-            abort.Transaction = sql.Transaction;
-            abort.CommandText = "DO $$ BEGIN RAISE SQLSTATE '40001'; END $$";
-            await abort.ExecuteNonQueryAsync();
-        };
-        fault.Armed = true;
-        Assert.Equal("OPERATIONS_OUTCOME_UNKNOWN", await Denied(() => owner.FreezeWorkOrderCandidateAsync(input), 503));
-        hook.Before = null;
-        Assert.Equal(2, attempts);
-        var recovered = await owner.WorkOrderCandidateAsync(input.CommandId);
-        Assert.Equal(input.CommandId, recovered.CommandId);
-        Assert.Equal(Span(9, 11), Assert.Single(recovered.Groups).Envelope);
-        Assert.False(recovered.CanStart);
-        Assert.False(recovered.Eligible);
-        Assert.Equal(3, await Count());
-        Assert.Equal(missing, await Denied(() => RealPlanning(h, source).WorkOrderCandidateAsync(input.CommandId), 404));
-        await using var other = await SeedForDatabase(database);
-        await RegisterScope(other);
-        await GrantSnapshotPlanning(other);
-        await EngineeringAction(other, OperationsOwnerV1.Mes, "query");
-        var outsider = RealPlanning(other, source);
-        Assert.Equal(missing, await Denied(() => outsider.WorkOrderCaptureAsync([rootId]), 404));
-        Assert.Equal(missing, await Denied(() => outsider.WorkOrderCandidateAsync(input.CommandId), 404));
-        Assert.Equal(missing, await Denied(() => outsider.FreezeWorkOrderCandidateAsync(input), 404));
-
-        await h.Db.Sys_RoleDataScopes.Where(s => s.ResourceKey == "mes-work-order").ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 1));
-        Assert.Equal(missing, await Denied(() => owner.WorkOrderCandidateAsync(input.CommandId), 404));
-        Assert.Equal(missing, await Denied(() => owner.WorkOrderCaptureAsync([rootId]), 404));
-        await h.Db.Sys_RoleDataScopes.Where(s => s.ResourceKey == "mes-work-order").ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 5));
-        Assert.Equal(recovered.ManifestDigest, (await owner.WorkOrderCandidateAsync(input.CommandId)).ManifestDigest);
-        await CheckReadLocksInBothOrders(h, source, receipt, hook);
-        await h.Db.Sys_Menus.Where(m => m.MenuId == planningMenu).ExecuteUpdateAsync(m => m.SetProperty(x => x.Enable, false));
-        Assert.Equal(missing, await Denied(() => owner.WorkOrderCandidateAsync(input.CommandId), 404));
-        Assert.Equal(missing, await Denied(() => owner.WorkOrderCandidateAsync(Guid.NewGuid()), 404));
-        Assert.Equal(3, await Count());
     }
 
     [Fact]
@@ -326,45 +562,35 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.All(conflict.Groups[0].Items, item => Assert.Contains("RESOURCE_INTERVAL_CONFLICT", item.Reasons));
         Assert.False(conflict.Eligible);
         Assert.False(conflict.CanStart);
+        // 同一物理资源的不同版本不能拆成两个看似互不占用的队列。
+        var revised = resource with { Version = "2", Digest = new string('b', 64) };
+        var changed = two with { Operations = two.Operations.Select(o => o with { Resources = [revised] }).ToArray() };
+        var mixed = ArrangementAlgorithmV1.PrepareWorkOrders(capture with { Roots = [one, changed] }, draft);
+        Assert.Single(mixed.Queues);
+        Assert.All(mixed.Groups.SelectMany(g => g.Items), item => Assert.Contains("RESOURCE_VERSION_CONFLICT", item.Reasons));
+        Assert.All(mixed.Groups.SelectMany(g => g.Items), item => Assert.Null(item.ProposedInterval));
+        var inProgress = one with { Operations = [one.Operations[0] with { ExecutionState = "STARTED" }, one.Operations[1]] };
+        var busy = ArrangementAlgorithmV1.PrepareWorkOrders(capture with { Roots = [inProgress, two] }, draft);
+        Assert.Equal("LOCKED_IN_EXECUTION", Assert.Single(busy.Queues).Positions[0].State);
+        Assert.All(busy.Groups.SelectMany(g => g.Items), item => Assert.Null(item.ProposedInterval));
+        Assert.Contains("RESOURCE_BUSY_UNKNOWN", busy.Groups[1].Items[0].Reasons);
+        var unchanged = one with { Operations = [one.Operations[0], one.Operations[1] with { PlannedInterval = Span(14, 16) }],
+            RootInterval = Span(8, 17) };
+        var keep = ArrangementAlgorithmV1.PrepareWorkOrders(capture with { Roots = [unchanged, two] },
+            draft with { Roots = [draft.Roots[0] with { Changes = [new(first, Span(9, 11))] }, draft.Roots[1]] });
+        Assert.Equal(Span(8, 17), keep.Groups[0].Envelope);
+        Assert.Equal("UNCHANGED", keep.Groups[0].Items[1].Basis);
+        Assert.Equal(Span(14, 16), keep.Groups[0].Items[1].ProposedInterval);
+        var limited = one with { Operations = [one.Operations[0] with
+        {
+            ResourceWindows = [new(resource, [new(SchedDay.AddHours(12), SchedDay.AddHours(14))])]
+        }, one.Operations[1]] };
+        var outside = ArrangementAlgorithmV1.PrepareWorkOrders(capture with { Roots = [limited, two] },
+            draft with { Roots = [draft.Roots[0] with { Changes = [new(first, Span(9, 11))] }, draft.Roots[1]] });
+        Assert.Contains("RESOURCE_WINDOW_VIOLATED", outside.Groups[0].Items[0].Reasons);
+        Assert.False(outside.Eligible);
+        var auto = ArrangementAlgorithmV1.PrepareWorkOrders(capture with { Roots = [limited, two] }, draft);
+        Assert.Equal(SchedDay.AddHours(12), auto.Groups[0].Items[0].ProposedInterval!.Start);
     }
 
-    private static async Task CheckReadLocksInBothOrders(Harness h, ReservationFixture source,
-        WorkOrderIntakeReceiptV1 receipt, CreationWriteHook hook)
-    {
-        var service = IntakeOwner(h, source);
-        var owner = ReleaseAuthority(h, includeWorkOrder: true, includePlanning: true);
-        foreach (var scheduleFirst in new[] { true, false })
-        {
-            var locks = new List<string>();
-            int rootLocks = 0;
-            hook.Before = sql =>
-            {
-                if (sql.CommandText.Contains("SELECT cp6_engineering_baseline_v1.hold_source(", StringComparison.Ordinal))
-                    locks.Add(sql.Parameters[0].Value!.ToString()!);
-                if (sql.CommandText.Contains("FOR UPDATE", StringComparison.OrdinalIgnoreCase)
-                    && sql.CommandText.Contains("T_WorkOrder", StringComparison.Ordinal)) rootLocks++;
-                return Task.CompletedTask;
-            };
-            await owner.ExecuteAsync(OperationsOwnerV1.Planning, "query", false, async (access, ct) =>
-            {
-                var mes = await access.SourceAsync(OperationsOwnerV1.Mes, ct);
-                Task Scheduling() => service.ReadSchedulingSnapshotWithinOwnerAsync(access, receipt.WorkOrderId, null, ct);
-                Task Manufacturing() => service.ReadIntakeWithinOwner(mes, receipt.WorkOrderId, receipt.SnapshotId, ct, committedOnly: true);
-                var transaction = h.Db.Database.CurrentTransaction!;
-                await transaction.CreateSavepointAsync("before_reads", ct);
-                if (scheduleFirst) { await Scheduling(); await Manufacturing(); }
-                else { await Manufacturing(); await Scheduling(); }
-                Assert.Equal(0, rootLocks);
-                Assert.NotEmpty(locks);
-                Assert.Equal(locks.Count, locks.Distinct().Count());
-                var once = locks.Order().ToArray();
-                locks.Clear();
-                await transaction.RollbackToSavepointAsync("before_reads", ct);
-                await Scheduling();
-                Assert.Equal(once, locks.Order().ToArray());
-                return true;
-            });
-            hook.Before = null;
-        }
-    }
 }

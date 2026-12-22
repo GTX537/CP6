@@ -56,9 +56,15 @@ public sealed record SchedReplyV1(Guid CommandId,string Outcome,Guid WorkId,Root
 public sealed record WorkOrderScheduleOperationV1(Guid OccurrenceId, string ProcessCode, string Name, int RouteSortOrder,
     Guid[] DependsOn, ResourceSourceRefV1[] Resources, string ExecutionState, SchedIntervalV1? PlannedInterval,
     SchedIntervalV1? ActualInterval, string? PlannedReason, string? ActualReason, DateTime? PlannedStartLocal,
-    DateTime? PlannedEndLocal, DateTime? ActualStartLocal, DateTime? ActualEndLocal, string? GoodQty, string? DefectQty);
+    DateTime? PlannedEndLocal, DateTime? ActualStartLocal, DateTime? ActualEndLocal, string? GoodQty, string? DefectQty,
+    DateTimeOffset? ActualStart = null, DateTimeOffset? ActualEnd = null, Guid? ExecutionGeneration = null,
+    string? ExecutionRevision = null, Guid? ExecutionOperationId = null, bool ResourceChanged = false, string? ResourceCutDigest = null,
+    WorkOrderResourceWindowV1[]? ResourceWindows = null);
+public sealed record WorkOrderActiveIntervalV1(DateTimeOffset Start, DateTimeOffset? End);
+public sealed record WorkOrderResourceWindowV1(ResourceSourceRefV1 Resource, WorkOrderActiveIntervalV1[]? Active);
 public sealed record WorkOrderScheduleRootV1(Guid RootId, string WorkOrderNo, SchedRefV1 SnapshotRef, SchedRefV1 SiteRef,
-    string Quantity, string Unit, string Priority, DateTime? DeliveryDate, WorkOrderScheduleOperationV1[] Operations);
+    string Quantity, string Unit, string Priority, DateTime? DeliveryDate, WorkOrderScheduleOperationV1[] Operations,
+    SchedIntervalV1? RootInterval = null, DateTime? RootStartLocal = null, DateTime? RootEndLocal = null);
 public sealed record WorkOrderScheduleCaptureV1(Guid CaptureId, DateTimeOffset AsOf, DateTimeOffset ExpiresAt,
     SchedRefV1 SiteRef, WorkOrderScheduleRootV1[] Roots, string Digest);
 
@@ -79,7 +85,7 @@ public sealed record WorkOrderCandidateItemV1(Guid OccurrenceId, int Rank, Sched
     string Basis, string[] Reasons);
 public sealed record WorkOrderCandidateGroupV1(Guid RootId, SchedRefV1 SnapshotRef, string Priority,
     SchedIntervalV1? Envelope, WorkOrderCandidateItemV1[] Items, string[] Gates);
-public sealed record WorkOrderQueuePositionV1(string OccurrenceKey, int Ordinal);
+public sealed record WorkOrderQueuePositionV1(string OccurrenceKey, int Ordinal, string State);
 public sealed record WorkOrderCandidateQueueV1(ResourceSourceRefV1 Resource, WorkOrderQueuePositionV1[] Positions,
     bool CompleteForWrite = false);
 public sealed record WorkOrderCandidateV1(Guid CommandId, WorkOrderCandidateRequestV1 Input, WorkOrderScheduleCaptureV1 Capture,

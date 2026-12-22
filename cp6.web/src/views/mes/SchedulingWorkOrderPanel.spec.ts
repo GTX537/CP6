@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 import View from './SchedulingBoardPanel.vue'
+import { sameCandidate } from './schedulingWorkOrder'
 
 const api = vi.hoisted(() => ({ workOrderCapture: vi.fn(), freezeCandidate: vi.fn(), workOrderCandidate: vi.fn(), context: vi.fn() }))
 vi.mock('@/api/mes/scheduling', () => ({ schedulingApi: api }))
@@ -51,6 +52,62 @@ beforeEach(() => {
 })
 afterEach(() => view.unmount())
 
+it('输入重复或无效标识时在请求前给出提示', async () => {
+  await render()
+  await field('真实工单标识').setValue(rootId + '，' + rootId.toUpperCase())
+  expect(view.text()).toContain('请输入不重复的工单 UUID')
+  await field('真实工单标识').setValue('工单显示号')
+  expect(view.text()).toContain('请输入不重复的工单 UUID')
+  expect(api.workOrderCapture).not.toHaveBeenCalled()
+})
+
+it('报工时间独立显示，只有开工证据时不补完工，不开放改期', async () => {
+  api.workOrderCapture.mockResolvedValueOnce({ ...capture, roots: [{ ...root, operations: [{
+    ...root.operations[0], executionState: 'STARTED', actualStart: '2026-11-01T05:10:00Z',
+    actualEnd: null, actualReason: 'EXECUTION_END_UNKNOWN', goodQty: '1.00000001', defectQty: '0'
+  }] }] })
+  await render()
+  await load()
+  expect(view.text()).toContain('2026-11-01T05:10:00Z')
+  expect(view.text()).toContain('完工时间未知')
+  expect(view.text()).toContain('1.00000001 件')
+  const operation = view.get('[aria-label="真实工单候选"] .operation')
+  expect(operation.text()).toContain('执行状态已锁定')
+  expect(operation.find('input').exists()).toBe(false)
+})
+it('同一发生项不可冒充两个成员，缺失或继承的回显字段不接收', async () => {
+  await render()
+  await freeze()
+  const intent = api.freezeCandidate.mock.calls[0]![0]
+  const copy = structuredClone(result(intent))
+  copy.capture.roots[0]!.operations.push(copy.capture.roots[0]!.operations[0]!)
+  copy.groups[0]!.items.push({ ...copy.groups[0]!.items[0]!, occurrenceId: crypto.randomUUID() })
+  expect(sameCandidate(intent, copy as any)).toBe(false)
+  for (const name of ['window', 'estimateMinutes', 'reason']) {
+    const a = structuredClone(intent), b = structuredClone(intent)
+    for (const item of [a, b]) {
+      Object.setPrototypeOf(item, { [name]: item[name] })
+      delete item[name]
+    }
+    expect(sameCandidate(a, result(b) as any)).toBe(false)
+  }
+})
+it('暂时冲突只查原键，过期明确提示重读且不自动重发', async () => {
+  await render()
+  api.freezeCandidate.mockRejectedValueOnce({ response: { status: 409, data: { message: 'LOCK_BUSY' } } })
+  await freeze()
+  expect(view.text()).toContain('查询原候选')
+  const saved = api.freezeCandidate.mock.calls[0]![0]
+  api.workOrderCandidate.mockResolvedValueOnce(result(saved))
+  await click('查询原候选')
+  expect(view.text()).toContain('候选已冻结')
+  api.freezeCandidate.mockRejectedValueOnce({ response: { status: 409, data: { message: 'SCHED_CAPTURE_EXPIRED' } } })
+  await field('候选理由').setValue('重新确认')
+  await click('冻结排程候选')
+  expect(view.text()).toContain('捕获已过期')
+  expect(view.text()).not.toContain('查询原候选')
+  expect(api.freezeCandidate).toHaveBeenCalledTimes(2)
+})
 it('从看板按准确身份读取，独立显示未知实际和不可应用的完整候选', async () => {
   await render()
   await freeze()
