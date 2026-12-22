@@ -6,6 +6,7 @@
     </div>
 
     <PurchaseOrderCommercialPanel />
+    <PurchaseOrderWork />
     <el-card shadow="never">
       <div class="table-toolbar">
         <el-input v-model="supplierId" size="small" style="width: 150px" :placeholder="t('供应商')" clearable @change="reload" />
@@ -121,6 +122,7 @@
 
 <script setup lang="ts">
 import PurchaseOrderCommercialPanel from './PurchaseOrderCommercialPanel.vue'
+import PurchaseOrderWork from './PurchaseOrderWork.vue'
 import { onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'

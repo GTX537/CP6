@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-25 仓库scope授权、功能变更与真实DRAIN](../development/evidence/WP10-25/DELIVERY.md)（DONE），核对时间 `2026-12-22T01:33:23.2415617Z`。
+- [WP07-05 PO变更、取消与供应延期反馈](../development/evidence/WP07-05/DELIVERY.md)（DONE），核对时间 `2026-12-22T13:24:03.1728747Z`。
 
 ### 已关闭目标
 

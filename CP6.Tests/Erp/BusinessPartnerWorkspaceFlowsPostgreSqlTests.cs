@@ -28,6 +28,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     private static async Task ProvisionWorkspace(Harness h, bool alternate = false, bool admin = false, string primaryLegal = "JP-A")
     {
         await GrantBusinessPartnerIdentity(h);
+        await ProvisionWorkspaceAfterIdentity(h,alternate,admin,primaryLegal);
+    }
+
+    private static async Task ProvisionWorkspaceAfterIdentity(Harness h, bool alternate, bool admin, string primaryLegal)
+    {
         await GrantPartnerActions(h, "profile-query", "add", "edit", "register", "status", "duplicate-review", "history",
             "command-result.read", "sensitive.read", "sensitive.write");
         if (admin)

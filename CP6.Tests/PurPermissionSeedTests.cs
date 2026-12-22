@@ -75,6 +75,25 @@ public class PurPermissionSeedTests
     }
 
     [Fact]
+    public void Purchase_work_registers_separate_actions_without_legacy_cancel_grants()
+    {
+        using var db = NewDb();
+        SeedTenantsAndMenus(db);
+        PurPermissionSeed.EnsureSeeded(db);
+        PurPermissionSeed.EnsureGoodsReceiptProviderActions(db);
+        PurPermissionSeed.EnsureGoodsReceiptProviderActions(db);
+        foreach (var tenant in new[] { TenantA, TenantB })
+        {
+            var registered = db.Sys_MenuActions.IgnoreQueryFilters().Where(x => x.TenantId == tenant && x.MenuId == 702)
+                .Select(x => x.ActionCode).ToArray();
+            foreach (var code in new[] { "work.read","cancel.apply","change.apply","supply.delay","receiving.close","procurement.close" })
+                Assert.Single(registered, name => name == code);
+            Assert.Equal(new[] { "add", "cancel", "submit" }, db.Sys_RoleActions.IgnoreQueryFilters()
+                .Where(x => x.TenantId == tenant && x.MenuId == 702).Select(x => x.ActionCode).OrderBy(x => x).ToArray());
+        }
+    }
+
+    [Fact]
     public void GoodsReceiptProvider_actions_are_idempotent_without_inheriting_old_roles()
     {
         using var db = NewDb();
