@@ -101,3 +101,43 @@ it('两侧同缺、错 Owner、缺原捕获都不能确认', () => {
   expect(validCapture(changed.capture, ids)).toBe(false)
   expect(sameCandidate(normal.input, normal, undefined)).toBe(false)
 })
+
+it('允许现场单端计划、未知资源窗口和真实完工，拒绝相互矛盾的时间和产量', () => {
+  const data = structuredClone(normal.capture)
+  const op = data.roots[1]!.operations[0]!
+  op.plannedReason = 'SITE_ZONE_UNKNOWN'
+  op.plannedStartLocal = '2026-12-20T12:30:00'
+  op.resourceWindows![0]!.active = null
+  op.executionState = 'COMPLETED'
+  op.actualEnd = '2026-12-21T06:30:00Z'
+  op.actualInterval = { start: op.actualStart!, end: op.actualEnd }
+  op.actualReason = null
+  expect(validCapture(data, ids)).toBe(true)
+  const acceptsChange = (change: Partial<typeof op>) => {
+    const copy = structuredClone(data)
+    Object.assign(copy.roots[1]!.operations[0]!, change)
+    return validCapture(copy, ids)
+  }
+  expect(acceptsChange({ plannedReason: 'UNPLANNED' })).toBe(false)
+  expect(acceptsChange({ plannedEndLocal: '2026-12-20T12:00:00' })).toBe(false)
+  expect(acceptsChange({ actualEnd: '2026-12-21T06:30:00.000001Z' })).toBe(false)
+  expect(acceptsChange({ executionGeneration: null })).toBe(false)
+  expect(acceptsChange({ goodQty: '0.000000001' })).toBe(false)
+  expect(acceptsChange({ defectQty: null })).toBe(false)
+  expect(acceptsChange({ executionState: 'UNKNOWN' })).toBe(false)
+  expect(acceptsChange({ actualEnd: op.actualStart, actualInterval: null, actualReason: 'EXECUTION_TIME_UNRESOLVED' })).toBe(true)
+})
+
+it('空窗口与无改期样本中已完工项不能再占队列，缺报工数量不填零', () => {
+  const reply = structuredClone(blank)
+  const op = reply.capture.roots[1]!.operations[0]!
+  op.executionState = 'COMPLETED'
+  op.goodQty = op.defectQty = null
+  op.actualEnd = '2026-12-21T06:30:00Z'
+  op.actualInterval = { start: op.actualStart!, end: op.actualEnd }
+  op.actualReason = null
+  reply.groups[1]!.items[0]!.reasons = ['UNKNOWN_CONSTRAINT', 'RESOURCE_CLAIM_UNPROVEN', 'EXECUTION_LOCKED']
+  expect(sameCandidate(reply.input, reply, reply.capture)).toBe(false)
+  reply.queues.pop()
+  expect(sameCandidate(reply.input, reply, reply.capture)).toBe(true)
+})
