@@ -46,12 +46,9 @@ public sealed partial class SpaceExcelCadApplyService
                 versionId,
                 input.Payload.FloorLogicalId,
                 cancellationToken);
-            await EnsureActiveEditLeaseAsync(
-                versionId,
-                input.Payload.FloorLogicalId,
-                request.LeaseId,
-                request.ClientInstanceId,
-                cancellationToken);
+            var frozen = await SpaceFrozenWriteGate.FrozenReplayAsync(context, versionId, writeAuthority, cancellationToken);
+            if (!frozen)
+                await EnsureActiveEditLeaseAsync(versionId, input.Payload.FloorLogicalId, request.LeaseId, request.ClientInstanceId, cancellationToken);
 
             ValidateCompensationHistory(input, request);
             var replay = await ReadCompensationReplayAsync(
@@ -71,6 +68,7 @@ public sealed partial class SpaceExcelCadApplyService
                 return replay;
             }
 
+            if (frozen) throw SpaceFrozenWriteGate.Rejected();
             if (input.Version.ContentRevision != request.ExpectedContentRevision ||
                 input.Floor.Revision != request.ExpectedFloorRevision)
             {
@@ -336,8 +334,8 @@ public sealed partial class SpaceExcelCadApplyService
                 "The compensation idempotency response is invalid.");
         if (response.CommandBatchId != request.CommandBatchId ||
             response.HistorySha256 != request.HistorySha256 ||
-            input.Floor.Revision != response.FloorRevision ||
-            input.Version.ContentRevision != response.VersionContentRevision)
+            ((input.Floor.Revision != response.FloorRevision || input.Version.ContentRevision != response.VersionContentRevision)
+             && !await SpaceFrozenWriteGate.IsFrozenAsync(context, input.Version.Id, cancellationToken)))
         {
             throw CompensationConflict(
                 "The Draft advanced after the compensated history entry was applied.");

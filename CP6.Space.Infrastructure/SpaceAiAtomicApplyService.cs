@@ -15,7 +15,8 @@ public sealed class SpaceAiAtomicApplyService(
     SpaceContext context,
     ISpaceExecutionContext execution,
     ISpaceDesignAccessEvaluator access,
-    ISpaceClock clock) : ISpaceAiAtomicApplyService
+    ISpaceClock clock,
+    ISpaceDesignWriteAuthority? writeAuthority = null) : ISpaceAiAtomicApplyService
 {
     private const string Operation = "space.ai-proposal.apply";
     private static readonly JsonSerializerOptions JsonOptions =
@@ -43,6 +44,8 @@ public sealed class SpaceAiAtomicApplyService(
             new { runId, request },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(idempotencyKey);
+        var initial = await LoadRunAsync(runId, write: false, cancellationToken);
+        await SpaceFrozenWriteGate.DiscloseAsync(context, initial.ModelVersionId, writeAuthority, cancellationToken);
         var replay = await ReadReplayAsync(
             keyHash,
             requestHash,
@@ -66,12 +69,13 @@ public sealed class SpaceAiAtomicApplyService(
             {
                 if (transaction is not null)
                 {
-                    await transaction.CommitAsync(cancellationToken);
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                     transactionCompleted = true;
                 }
                 return concurrentReplay;
             }
 
+            await SpaceFrozenWriteGate.CheckAsync(context, run.ModelVersionId, cancellationToken);
             EnsureQueueable(run);
             var version = await context.Versions.SingleOrDefaultAsync(
                 item => item.Id == run.ModelVersionId,
@@ -91,7 +95,7 @@ public sealed class SpaceAiAtomicApplyService(
                 await context.SaveChangesAsync(cancellationToken);
                 if (transaction is not null)
                 {
-                    await transaction.CommitAsync(cancellationToken);
+                    await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                     transactionCompleted = true;
                 }
                 throw Problem(
@@ -189,7 +193,7 @@ public sealed class SpaceAiAtomicApplyService(
             await context.SaveChangesAsync(cancellationToken);
             if (transaction is not null)
             {
-                await transaction.CommitAsync(cancellationToken);
+                await SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
                 transactionCompleted = true;
             }
             return response;
@@ -272,11 +276,18 @@ public sealed class SpaceAiAtomicApplyService(
         CancellationToken cancellationToken)
     {
         RequireInternalTenant();
-        if (runId == Guid.Empty)
-            throw RunNotFound();
         var query = write
             ? context.GenerationRuns.AsQueryable()
             : context.GenerationRuns.AsNoTracking();
+        return await LoadRunAsync(query, access, runId, write, cancellationToken);
+    }
+
+    internal static async Task<SpaceGenerationRun> LoadRunAsync(
+        IQueryable<SpaceGenerationRun> query, ISpaceDesignAccessEvaluator access,
+        Guid runId, bool write, CancellationToken cancellationToken)
+    {
+        if (runId == Guid.Empty)
+            throw RunNotFound();
         var run = await query.SingleOrDefaultAsync(
             item => item.Id == runId,
             cancellationToken) ?? throw RunNotFound();
@@ -381,9 +392,8 @@ public sealed class SpaceAiAtomicApplyService(
     private async Task<IDbContextTransaction?> BeginTransactionAsync(
         CancellationToken cancellationToken) =>
         context.Database.IsRelational()
-            ? await context.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken)
+            ? await SpaceDesignWriteTransaction.BeginForPermissionAsync(context, writeAuthority, SpaceDesignWriteTransaction.ModelEditPermission,
+                cancellationToken, "space:model:review-ai")
             : null;
 
     private async Task AcquireRunQueueLockAsync(

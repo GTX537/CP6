@@ -176,6 +176,7 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
 
         await using var write = await SpaceArtifactWriteTransaction.BeginAsync(
             context, lease, files, writeAuthority, cancellationToken);
+        await write.RequireDesignAsync(input.Payload.ModelVersionId, cancellationToken);
         var file = context.Files.Local.FirstOrDefault(item =>
                        item.Sha256 == sha256 &&
                        item.RetentionClass == SpaceFileRetentionClass.Artifact &&
@@ -246,6 +247,8 @@ public sealed class SpaceExcelCadMatchJobStepExecutor(
         var version = await context.Versions.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == payload.ModelVersionId,
             cancellationToken) ?? throw InputMissing("The model version was not found.");
+        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, version.Id, cancellationToken))
+            throw Failure(SpaceJobFailureKind.Input, SpaceFrozenWriteGate.Frozen, "冻结版本不接受新的匹配。");
         if (version.Status != SpaceVersionStatus.Draft ||
             version.ContentRevision != payload.ExpectedContentRevision)
         {

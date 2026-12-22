@@ -294,7 +294,7 @@ public sealed partial class OperationsOwnerV1
             if(tx!=null)try{await tx.RollbackAsync(CancellationToken.None);}catch(Exception failure){rollback=failure;}
             if ((rollback==null || committing) &&
                 (CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error) ||
-                 serializablePurchaseReceipt && write && tx!=null &&
+                 (serializablePurchaseReceipt || resource == Replenish && action == "generate" && actionAtFence != null) && write && tx!=null &&
                  error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" }))
             {
                 if (retained!=null)

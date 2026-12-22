@@ -107,6 +107,7 @@ public sealed class Cp6SpaceRuntimeMaterializer : ISpaceRuntimeMaterializer
             throw new SpaceTenantScopeException(
                 "The runtime activation request does not match its persisted publish evidence.");
         }
+        await SpaceFrozenWriteGate.CheckAsync(_space, target.Id, cancellationToken);
         if (model.CurrentPublishedVersionId != request.BaseVersionId)
         {
             throw Conflict(
