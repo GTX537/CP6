@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP07-05 PO变更、取消与供应延期反馈](../development/evidence/WP07-05/DELIVERY.md)（DONE），核对时间 `2026-12-22T13:24:03.1728747Z`。
+- [WP05-34 技术发布目标定义与可靠交付](../development/evidence/WP05-34/DELIVERY.md)（DONE），核对时间 `2026-12-22T14:02:23.192744Z`。
 
 ### 已关闭目标
 
