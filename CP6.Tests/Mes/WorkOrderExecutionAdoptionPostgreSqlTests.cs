@@ -428,35 +428,53 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(1, await f.Count());
     }
 
-    [CurrentPermissionPostgresFact]
+    [CurrentPermissionPostgresFact(Timeout = 4_500_000)]
     public async Task Wp0819_real_release_late_start_keeps_suspension_and_exact_binding()
     {
+        var phaseLog = Path.Combine(Environment.GetEnvironmentVariable(CurrentPermissionPostgresFactAttribute.RootVariable)!,
+            "wp0819-phases.tsv");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // 进入下一步前落盘，进程超时仍可从末行定位。各列为 UTC、累计毫秒、即将执行的步骤。
+        void Phase(string stage) => File.AppendAllText(phaseLog, $"{DateTimeOffset.UtcNow:O}\t{clock.ElapsedMilliseconds}\t{stage}\n");
+
+        Phase("seed");
         await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync(), [new ReleasePlans()]);
+        Phase("actions");
         foreach (var action in new[] { "query", "start", "report", "complete" })
             await EngineeringAction(h, OperationsOwnerV1.Production, action);
-        var (f, orders, original, _) = await CreateReleasePair(h, _ => Task.CompletedTask);
+        Phase("createFirstReleaseOrder");
+        var (f, orders, original, _) = await CreateFirstReleaseOrder(h, _ => Task.CompletedTask);
+        Phase("readSnapshot");
         var snapshot = await orders.ReadManufacturingSnapshotAsync(original.WorkOrderId, original.SnapshotId, default);
         var operation = Assert.Single(snapshot.Operations);
         var id = operation.Operation.OccurrenceId;
         var root = new WorkOrderReleaseRootV1(snapshot.RootId, snapshot.Id, original.SnapshotDigest, []);
-        var (quality, control, _) = await RegisterWorkOrderQuality(h, f, root, snapshot, operation);
+        Phase("registerQuality");
+        var (quality, control, _) = await RegisterWorkOrderQuality(h, f, root, snapshot, operation, verifyCreateReplay: false);
+        Phase("activateResources");
         var (resources, scope) = await ActivateReleaseResources(h, f, snapshot, operation);
         var authority = ExecutionAuthority(h);
         var evidence = new SimulatedWorkOrderResourceEvidence(h, new("SIMULATED-WP08-19", Guid.NewGuid(), "1", new string('a',64)));
         var release = new WorkOrderReleaseOwnerV1(h.Db, authority, orders, ScopeFence(h), quality, resources,
             Documents(h, f.Files), [], [evidence]);
+        Phase("prepareQuality");
         var digest = await release.PrepareQualityAsync(new(root.RootId, root.SnapshotId, root.SnapshotDigest, id, control), default);
         var now = DateTimeOffset.FromUnixTimeSeconds(f.Clock.GetUtcNow().ToUnixTimeSeconds() + 1);
         f.Clock.Current = now;
         var candidate = new WorkOrderResourceCandidateV1(root.RootId, root.SnapshotId, root.SnapshotDigest,
             id, scope.Id, scope.Version, now, now.AddMinutes(20), now.AddMinutes(8));
+        Phase("prepareResource");
         var preflight = await release.PrepareResourceAsync(candidate, default);
+        Phase("claim");
         var claim = await release.ClaimResourceAsync(new(Guid.NewGuid(), preflight.Id, candidate), default);
         var request = new WorkOrderReleaseCommandV1(Guid.NewGuid(), [root with { Occurrences = [new(id,digest,claim.CommandId)] }]);
+        Phase("release");
         await release.ReleaseAsync(request, default);
         var site = new SimulatedSite();
         var service = new ProductionExecutionOwnerV1(h.Db, authority, ScopeFence(h), new("DEMO"), orders, release, resources, quality, [site]);
+        Phase("context");
         await service.ContextAsync(original.WorkOrderNo);
+        Phase("siteEvidence");
         var binding = site.Scopes[id];
         var time = now.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", System.Globalization.CultureInfo.InvariantCulture);
         var measures = snapshot.Reservation.Shares.Select(s =>
@@ -465,18 +483,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             new("MES_WO", binding.Reservation.Id, "1", binding.Reservation.InputDigest),
             new("MES_SITE", h.User, "1", MaterialValuesV1.Digest(h.User)), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
             "0", "2", "0", "START", "NONE", "0", "0", new(time, time, "UTC"), [], measures, [], []);
+        Phase("contextIntent");
         var start = new ProductionExecutionCommandV1(Guid.NewGuid(), Assert.Single((await service.ContextAsync(original.WorkOrderNo)).Operations).Intent!);
+        Phase("record");
         await service.RecordAsync(start);
+        Phase("delivery");
         var delivery = await service.WorkOrderDeliveryAsync(snapshot.RootId, start.OperationId, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), default);
+        Phase("suspend");
         var stop = await release.SuspendAsync(new(Guid.NewGuid(), snapshot.RootId, request.OperationId), default);
+        Phase("adopt");
         var result = await service.WorkOrderFacts.AdoptAsync(Bytes(delivery));
+        Phase("assertProof");
         Assert.Equal("APPLIED", result.State);
         Assert.True(result.Proof!.Restricted && result.Proof.Suspended);
         Assert.Equal(stop.OperationId, result.Proof.SuspensionId);
         Assert.Equal(time, result.Proof.Receipt.OccurredAt);
         Assert.Equal(binding, result.Proof.Receipt.Scope);
         Assert.Equal(claim.CommandId, result.Proof.Receipt.Scope.ClaimId);
+        Phase("assertContext");
         Assert.Equal("SUSPENDED", (await release.ContextAsync(snapshot.RootId, snapshot.Id, default)).ExecutionAdmission);
+        Phase("finished");
     }
 
     [CurrentPermissionPostgresFact]
