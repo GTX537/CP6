@@ -876,7 +876,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     private async Task<(ReservationFixture Fixture, WorkOrderService WorkOrders, WorkOrderIntakeReceiptV1 First,
-        WorkOrderIntakeReceiptV1 Second)> CreateReleasePair(Harness h, Func<string, Task> stage)
+        string AuthorityVersion)> CreateFirstReleaseOrder(Harness h, Func<string, Task> stage)
     {
         var fixture = await SignedReservationSource(h, beforeFreeze: async () =>
         {
@@ -895,6 +895,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var workOrders = IntakeOwner(h, fixture);
         var creation = await workOrders.CreationContextAsync();
         var original = await workOrders.CreateFromIntentAsync(new(intent, reservation.Reservation!, creation.AuthorityVersion, null), default);
+        return (fixture, workOrders, original, creation.AuthorityVersion);
+    }
+
+    private async Task<(ReservationFixture Fixture, WorkOrderService WorkOrders, WorkOrderIntakeReceiptV1 First,
+        WorkOrderIntakeReceiptV1 Second)> CreateReleasePair(Harness h, Func<string, Task> stage)
+    {
+        var (fixture, workOrders, original, authorityVersion) = await CreateFirstReleaseOrder(h, stage);
         // 第二根使用同一真实许可的剩余份额与相邻坐标，完整组的第二个缺口必须撤掉整笔下达。
         var nextIntent = await RegisterIntake(h, fixture with
         {
@@ -906,7 +913,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var nextBytes = ReservationBytes(nextCommand);
         await reservationOwner.BindAsync(nextBytes, default);
         var nextReservation = (await reservationOwner.ReserveAsync(nextBytes, default)).Receipt!.Reference;
-        var next = await workOrders.CreateFromIntentAsync(new(nextIntent, nextReservation, creation.AuthorityVersion, null), default);
+        var next = await workOrders.CreateFromIntentAsync(new(nextIntent, nextReservation, authorityVersion, null), default);
         if (original.WorkOrderId.CompareTo(next.WorkOrderId) > 0) (original, next) = (next, original);
         await stage("两根原生工单均已建单");
         return (fixture, workOrders, original, next);
@@ -932,7 +939,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private async Task<(QualityPolicyOwnerV1 Owner, EngineeringSourceRefV1 Control, FinalSources Source)> RegisterWorkOrderQuality(Harness h,
         ReservationFixture fixture, WorkOrderReleaseRootV1 root, WorkOrderManufacturingSnapshotV1 snapshot,
-        WorkOrderOperationOccurrenceV1 occurrence)
+        WorkOrderOperationOccurrenceV1 occurrence, bool verifyCreateReplay = true)
     {
         var b = System.Text.Json.JsonSerializer.Deserialize<EngineeringBaselineOriginalV1>(snapshot.BaselineOriginal, EngineeringProductStoreV1.Json)!;
         var pin = Assert.Single(b.Check.Sources.Where(p => p.NativeSchema == "cp6_quality_specification_v1").DistinctBy(p => p.Reference));
@@ -962,9 +969,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var policyReviewer = fixture.Signed.Snapshot!.PolicyActor!.Value;
         var fixturePolicy = new PolicyFixture(professional, planInput, original, Policies(h, fixture.Files),
             Policies(DecisionActor(h, policyReviewer), fixture.Files));
-        var plan = await PolicyStep(fixturePolicy.Author, await PolicyApproved(fixturePolicy, "PLAN", planInput), "FREEZE");
+        var plan = await PolicyStep(fixturePolicy.Author, await PolicyApproved(fixturePolicy, "PLAN", planInput,
+            verifyCreateReplay: verifyCreateReplay), "FREEZE");
         await PolicyStep(fixturePolicy.Author, await PolicyApproved(fixturePolicy, "POLICY",
-            planInput with { ProfessionalTerms = null, Characteristics = null, Plan = plan.Reference }), "ACTIVATE");
+            planInput with { ProfessionalTerms = null, Characteristics = null, Plan = plan.Reference },
+            verifyCreateReplay: verifyCreateReplay), "ACTIVATE");
 
         var source = WorkOrderReleaseIdentityV1.Snapshot(root);
         var part = WorkOrderReleaseIdentityV1.Occurrence(root.RootId, root.SnapshotId, occurrence.Operation.OccurrenceId);

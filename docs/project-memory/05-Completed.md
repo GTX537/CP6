@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-46 采购质量结果在库存正式应用与可用性回流](../development/evidence/WP10-46/DELIVERY.md)（DONE），核对时间 `2026-12-22T16:39:50Z`。
+- [WP08-19 工单采纳车间执行事实与按版查证](../development/evidence/WP08-19/DELIVERY.md)（DONE），核对时间 `2026-12-22T20:44:02.139483+00:00`。
 
 ### 已关闭目标
 

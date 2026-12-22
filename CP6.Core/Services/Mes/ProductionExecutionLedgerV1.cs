@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Plm;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Mes.MaterialValuesV1;
 
@@ -54,6 +55,42 @@ internal sealed class ProductionExecutionLedgerV1(CP6Context db)
             !MainOwnerOperationJournalV1.Encode(receipt).AsSpan().SequenceEqual(row.Result) ||
             Digest(result.Evidence) != receipt.Intent.EvidenceDigest) throw Unavailable();
         return result;
+    }
+
+    // 对 WO 的事实引用按稳定执行代次和业务修订签发。现场来源、运输别名和产出候选各有自己的标识。
+    internal static EngineeringSourceRefV1 WorkOrderRef(ProductionEventV1 value) =>
+        new("MES-EXEC", value.Evidence.Generation, value.Receipt.Revision, Digest(value));
+
+    internal async Task<ProductionEventV1?> ForWorkOrder(Guid actor, Guid root, Guid generation, long revision,
+        CancellationToken ct)
+    {
+        var bytes = await db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_mes_exec_v1.events
+            WHERE tenant_id={Tenant} AND root_id={root} AND generation={generation} AND revision={revision}
+              AND 'WO'=ANY(targets) AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+            """).SingleOrDefaultAsync(ct);
+        if (bytes == null) return null;
+        var value = Decode<ProductionEventV1>(bytes);
+        var e = value.Evidence;
+        var r = value.Receipt;
+        if (!value.Targets.Contains("WO") || e.Generation != generation || e.Scope.RootId != root ||
+            r.Revision != revision.ToString(CultureInfo.InvariantCulture) ||
+            e.ExpectedRevision != (revision - 1).ToString(CultureInfo.InvariantCulture) ||
+            e.Scope.Authority.TenantId != Tenant || e.Scope.Authority.ActorId != actor ||
+            r.Intent.Source != e.Source || r.Intent.Generation != generation || r.Intent.IdentityDomain != e.IdentityDomain ||
+            r.Intent.OccurrenceId != e.Scope.OccurrenceId || r.Intent.ExpectedRevision != e.ExpectedRevision ||
+            r.Intent.Action != e.Action || !bytes.AsSpan().SequenceEqual(Bytes(value)) ||
+            !await db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_mes_exec_v1.events WHERE tenant_id={Tenant} AND operation_id={r.OperationId}
+                    AND root_id={root} AND generation={generation} AND revision={revision} AND digest={Hash(bytes)}
+                    AND domain_id={e.IdentityDomain} AND actual_id={e.StableOccurrenceId} AND occurrence_id={e.Scope.OccurrenceId}
+                    AND source_id={e.Source.Id} AND source_revision={e.Source.Version} AND action={e.Action}
+                    AND good={Number(r.Good)} AND defect={Number(r.Defect)} AND targets={value.Targets}
+                    AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()) AS "Value"
+                """).SingleAsync(ct) ||
+            await Original(actor, root, r.OperationId, ct) is not { } original || !Equal(value, original))
+            throw Unavailable();
+        return value;
     }
 
     internal async Task RequireUnused(ProductionEvidenceV1 e, CancellationToken ct)
