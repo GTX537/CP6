@@ -241,3 +241,33 @@ C1 合计 37 个不同后端测试实例、16 个页面用例通过，0 跳过�
 | types.log、timing.txt、commands.txt | vue-tsc --build 退出 0。 |
 | interaction.mjs、interaction.json、六张截图、browser-port.txt | 一次隔离浏览器回放，模拟传输与权限。读份额两次，错误产品整批拒收。预览三次，同根错来源、成品错基线均禁止确认，双根合法计划可确认。一次模拟写入后断线，刷新按原键查回，未重发，未决已清，页面异常为零。Vite 提示 envFile 参数已弃用，回环端口已释放。 |
 | reuse-*.json、observed-main.json | 复用 R1 十项目 Release 构建、目录生成与逐字节比对、隔离 PG18 常规四例和此前 34 个不同通过实例。逐项核对旧 TRX 摘要与结果，目录生成不重复计数。本轮未重建、未另启 PG，未运行全量回归、真实专业审批、HTTP 全链或实物执行。 |
+
+## 2026-12-22 接合 WP10-46 与单卡登记
+
+草稿 #1502 的产品祖先为 `c09061d8a0057d5eceb6d04452f51075e4cf7a00`。本次普通合并本机 `origin/main` 的 `0c4bd69fb73e496dd24d5d7c23408ded76c8062d`，无冲突。相对原共同基线 `a5345809` 接入 48 个路径。套件原 32 个路径在合并后、补充本文前均与产品祖先相同。未改产品逻辑或测试断言。
+
+### 库存数量与切点
+
+| 核对项 | 依据和结论 |
+|---|---|
+| 形状与摘要 | [切点合同](../../../../CP6.Core/Services/Wms/StockKernel/StockSourceCutContractV1.cs#L53) 和 [组套返回](../../../../CP6.Core/Services/Wms/KitPlanningContractV1.cs#L42) 未变。仍用 WMS-STOCK-QUERY-1 和 STK-SOURCE-CUT/1。内容摘要覆盖池集、用途、评估方式与生效时刻、原生水位、覆盖状态、原因和完整事实。重采的 cutId 和 observedAt 不参与内容求等。页摘要另含清单、页序、游标、事实和状态。质量来源与阻断区间进入[限制事实](../../../../CP6.Core/Services/Wms/StockKernel/StockSourceFactsV1.cs#L130)，因此事实变动可改变摘要值。 |
+| 采购质量与可用量 | [库存普通查询](../../../../CP6.Core/Services/Wms/StockOperationsService.cs#L25)和[对外切点](../../../../CP6.Core/Services/Wms/StockOperationsService.SourceCut.cs#L213)在本库且配置 IQC 提供者时用可串行化快照。[注册](../../../../CP6.WebApi/Configuration/StockReadTenancyConfiguration.cs#L58)依赖其他限制提供者。按[质量限制](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcRestrictionsV1.cs#L43)，还须同一上下文、四类其他限制齐全、根与采购证据匹配。决定可用时排除未接受段，尚未应用的相应实物段受阻。当前依据不能证明时缺少覆盖，[投影](../../../../CP6.Core/Services/Wms/StockKernel/StockAvailabilityV1.cs#L154)给 UNKNOWN 和空可用量，与已证实无可用量的 0 分开。 |
+| 套件内调用的限制 | [套件事务](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.cs#L40)用 Kitting 的 [ReadCommitted](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L233)。[KitCut](../../../../CP6.Core/Services/Wms/StockOperationsService.Kit.cs#L12)直接在外层事务内采集，不调用对外 ReadSourceAsync。即使注入 StockIqcRestrictionsV1，该提供者在此隔离级别也会返回空覆盖，不能据普通库存查询的正数推断套件有可选份额。多个池中一处有缺口，整次采集为 UNKNOWN，IsComplete 拒绝，套件报 KIT_STOCK_COVERAGE_UNKNOWN，不取其他池凑数。路由读库或没有切点提供者则更早报 KIT_STOCK_USE_UNPROVEN。生产采购根经此组合成功制单未证。 |
+| 选段、预览、确认 | [Eligible](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Stock.cs#L27) 固定 CONSUME、成品用途、本单和技术基线。账面及可用量均须 COMPLETE，剔除受控段并按根扣除限制区间。[取数与订单](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Commands.cs#L95)共用此判定。预览和新建、编辑、准备、批准各自重取，[计划](../../../../CP6.Core/Services/Wms/KitCompositionV1.cs#L164)重核库存摘要及选段，准备和批准再核指令。提交前复读事实、水位和内容，变化报 KIT_STOCK_CHANGED。页面只允许确认与预览相同的[冻结正文](../../../../cp6.web/src/views/wms/KitPlanning.vue#L390)。已提交的同键同体按原件恢复，取消仍只处理未发指令。 |
+| 读权与写入 | [库存读权](../../../../CP6.Core/Services/Integration/OperationsAccessV1.Inventory.cs#L13)的质量观察限原环境和事务。[披露](../../../../CP6.Core/Services/Wms/StockOperationsService.SourceCut.cs#L177)在读取及终检重核池、用途、流水、价格和来源，IQC 原件还查[任务与决定](../../../../CP6.Core/Services/Wms/IqcInspectionOwnerV1.Stock.cs#L49)。历史切点不因新决定改写。[PendingPurchaseRoots](../../../../CP6.Core/Services/Wms/StockKernel/StockQuantityControlV1.cs#L153)仅扩大内部可见性。[来源写入](../../../../CP6.Core/Services/Wms/StockMovementService.SourceControl.cs#L40)在传入采购质量参加者时核准对应根、记录使用，其他新增占用仍过原门。套件计划未调用此写入或实物过账。 |
+
+### 验证、复核与生效条件
+
+证据目录为 `D:/CP6-test-artifacts/WP10-26/ledger-20261222T204435Z/`。构建和测试逐步使用 heavy-guard，HEAVY_WAIT 为 14400。运行器记录合并提交前的 HEAD，实际源码树见 inputs.json。
+
+| 证据 | 结果与边界 |
+|---|---|
+| commands.txt、timing.txt、build.log | 一次十项目 Release 构建，/m:2，退出 0。313 条警告，未见套件计划文件警告。 |
+| gates/summary.json、gates/results、verification.json | PG18 隔离端口 55972–55977，Release --no-build --jobs 1，单组上限 900 秒。三组 5/5，0 失败、0 跳过。p001 采购读数 1 项，p002 目录与身份依赖 2 项，p003 套件 2 项。最长一组 144.4 秒。核过三份 TRX 摘要和方法名，六个端口均已释放。 |
+| [采购读数](../../../../CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs#L233) | 外部库存读数与新切点对专业依据失证给 UNKNOWN 和空可用量，撤权隐藏。正常值 60，更新后受阻为 0，再应用为 35，旧切点摘要不变且仍为 60。该例模拟另外四类限制。 |
+| [双根](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L128)与[查询门](../../../../CP6.Tests/Erp/KitPlanningPostgreSqlTests.cs#L244) | 实际库存原件、模拟专业资料与限制来源。两根投入 12 和 8，产出 10 EA，预览和批准指令一致，零数量效果。拒绝覆盖未知、摘要过期、第二段不足和重复。验证当前披露、终检回滚、40001 整笔重试及提交回包丢失后原键恢复。采购读数与套件拒绝为分开验证，未串接生产 IQC 与套件制单。 |
+| inputs.json、上节 R2 原件 | 43 个相关文件的 Git 内容一致，前端变动仅五个采购质检文件。核对三组七类样本、五份 spec 的 577 条用例记录、类型检查退出码和模拟交互记录后复用 R2。未重新生成样本，未重跑页面或全量回归。 |
+
+首轮独立复核为 **FAIL**，23 项页面反例中 15 项失败。涉及预览与命令不符、份额错配、UUID 重复、确定异体仍报未知和换算拒绝提示。R1 增量独立复核为 **FAIL**，原 23 项已通过，29 项中仍有 3 项失败，分别为第二根产品、同根来源摘要和产出技术修订不符。原件在 `D:/CP6-test-artifacts/COORD/REPORTS/WP10-26/` 下的 `WP10-26-VERIFY/RECEIPT.md` 和 `WP10-26-VERIFY-R1/RECEIPT.md`。R2 已改，执行方结果见上节，尚待独立复核。
+
+本次只登记 WP10-26。交付字段 source_sha、remote_main_sha 均指已推送产品祖先。R2 增量、本次接合与登记须在同一次独立复核中通过，随后随 #1502 受保护合入 main 并回读确认，单卡 DONE 方生效。复核失败则不合入登记。WMS-KIT-01、原 15 条 AC 与两项修订仍按上表保留出口。WP10-27 负责实物、反拆、争用、撤销和恢复，WP14-04 至 WP14-09 分别承接跨域采用和演练。未覆盖真实大原件审批、生产专业来源正路径、新命令 HTTP 全链或网络等时。

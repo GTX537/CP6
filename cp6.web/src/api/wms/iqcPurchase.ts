@@ -62,6 +62,7 @@ interface IqcSnapshot {
 
 export interface IqcTask {
   id: string
+  stockRoot?: string
   receiptId: string
   partId: string
   source: IqcSource
@@ -100,6 +101,12 @@ const root = '/wms/qc-inspection/purchase/v1'
 const config = { handleErrorLocally: true, headers: { Accept: 'application/json' } }
 
 export const iqcPurchase = {
+  stockResult: (task: string, message: string) =>
+    http.get<unknown, unknown>(`${root}/tasks/${task}/disposition/stock/${message}`, config),
+  stockCommand: (task: string, message: string, step: 'ingest' | 'resume', body: string) =>
+    http.post<unknown, unknown>(`${root}/tasks/${task}/disposition/stock/${message}/${step}`, body, {
+      ...config, headers: { 'Content-Type': 'application/json', 'Idempotency-Key': message },
+    }),
   disposition: (id: string) => http.get<unknown, IqcDisposition>(`${root}/tasks/${encodeURIComponent(id)}/disposition`, config),
   sites: () => http.get<unknown, string[]>(`${root}/sites`, config),
   discover: (params: { site: string; supplier?: string; item?: string; cursor?: string }) =>
@@ -134,7 +141,7 @@ export interface IqcDisposition {
   currentDisposition: IqcRef | null
   correctedScope: { effective: { from: string; to: string }[]; excluded: { from: string; to: string }[] } | null
   reviewReason: string | null
-  lastDecision: { reference: IqcRef; sequence: number; partition: IqcSegment[]; grKey: string; stockKey: string } | null
+  lastDecision: { reference: IqcRef; sequence: number; partition: IqcSegment[]; grKey: string; stockKey: string; semanticDigest?: string } | null
   gr: { state: string; key: string | null; applicationId: string | null }
   stock: { state: string; key: string | null; applicationId: string | null }
   available: string | null

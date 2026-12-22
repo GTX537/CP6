@@ -150,7 +150,7 @@ internal static class StockQuantityControlV1
             """).SingleAsync(ct);
     }
 
-    private static IQueryable<Guid> PendingPurchaseRoots(CP6Context db, StockCommittedCutV1 cut) =>
+    internal static IQueryable<Guid> PendingPurchaseRoots(CP6Context db, StockCommittedCutV1 cut) =>
         db.Database.SqlQuery<Guid>($"""
             SELECT l.root_id AS "Value" FROM cp6_stock_posting_v1.root_legs l
             JOIN cp6_stock_posting_v1.results r

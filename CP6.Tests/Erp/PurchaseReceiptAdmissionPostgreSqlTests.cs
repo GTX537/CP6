@@ -908,16 +908,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
             params IInterceptor[] interceptors) => CreatePurchaseWithFinance(financeKind, prepareProfessional, null, interceptors);
 
-        private async Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
+        private Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
             params IInterceptor[] interceptors) =>
-            await CreatePurchaseFixture(financeKind, prepareProfessional, beforeReceipt, false, false, interceptors);
+            CreatePurchaseFixture(financeKind, prepareProfessional, beforeReceipt, false, false, interceptors);
 
-        private async Task<Purchase> CreatePurchaseFixture(string? financeKind, Func<Harness, Task>? prepareProfessional,
+        private Task<Purchase> CreateReceiptLeaf(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            params IInterceptor[] interceptors) =>
+            CreatePurchaseFixture(database, receiptEnd, financeKind, prepareProfessional, beforeReceipt, false, false, interceptors);
+
+        private Task<Purchase> CreatePurchaseFixture(string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            bool inventory, bool sameLot, params IInterceptor[] interceptors) =>
+            CreatePurchaseFixture(TenantManagementPostgresFixture.Database, "40", financeKind, prepareProfessional, beforeReceipt,
+                inventory, sameLot, interceptors);
+
+        private async Task<Purchase> CreatePurchaseFixture(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
             bool inventory, bool sameLot, params IInterceptor[] interceptors)
         {
-            var h = await fixtures.Seed(interceptors);
+            var h = await fixtures.SeedForDatabase(database, interceptors);
             try
             {
                 var physical = await fixtures.PhysicalReturnSetup(h, false);
@@ -967,7 +978,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     inventory
                         ? [new("1", order.Line, order.Schedule, order.Portion, new("0", "19")),
                            new("1", order.Line, order.Schedule, order.Portion, new("19", "79"))]
-                        : [new("1", order.Line, order.Schedule, order.Portion, new("0", "40"))]), default);
+                        : [new("1", order.Line, order.Schedule, order.Portion, new("0", receiptEnd))]), default);
                 await gr.IssueGrantAsync(Guid.NewGuid(), registered.ResourceId, new(proof), default);
                 var view = await gr.ReadReceiptAsync(registered.ResourceId, default);
 
