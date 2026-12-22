@@ -8,6 +8,18 @@ namespace CP6.WebApi.Controllers.Mes;
 [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class SchedulingController(SchedulingOwnerV1 owner):ControllerBase
 {
+    [HttpGet("work-order-captures")]
+    public Task<WorkOrderScheduleCaptureV1> WorkOrderCapture([FromQuery] Guid[] rootIds, CancellationToken ct) =>
+        owner.WorkOrderCaptureAsync(rootIds, ct);
+
+    [HttpPost("work-order-candidates"), CP6.Core.Auth.RequirePermission("mes-planning-board", "query", HideDeniedResource = true)]
+    public Task<WorkOrderCandidateV1> FreezeWorkOrderCandidate(WorkOrderCandidateRequestV1 input, CancellationToken ct) =>
+        owner.FreezeWorkOrderCandidateAsync(input, ct);
+
+    [HttpGet("work-order-candidates/{commandId:guid}")]
+    public Task<WorkOrderCandidateV1> WorkOrderCandidate(Guid commandId, CancellationToken ct) =>
+        owner.WorkOrderCandidateAsync(commandId, ct);
+
     [HttpGet("board-context")]public Task<BoardContextV1> BoardContext(CancellationToken ct)=>owner.BoardContextAsync(ct);
     [HttpPost("simulation/board-sources")]public Task<SchedRefV1> BoardSource(BoardSourceV1 input,CancellationToken ct)=>owner.PublishBoardSimulationAsync(input,ct);
     [HttpGet("operations/{id:guid}")]public Task<BoardDetailV1> Operation(Guid id,CancellationToken ct)=>owner.BoardDetailAsync(id,ct);

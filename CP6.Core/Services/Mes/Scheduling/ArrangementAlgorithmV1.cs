@@ -107,4 +107,105 @@ internal static class ArrangementAlgorithmV1
         return new(id,"1",Digest(new{input,capture.CaptureId,manifest,groups}),capture.ExpiresAt,input,Algorithm,
             ["Heuristic only; no finite-capacity optimum or execution permission","UTC instants; no implicit 08:00 start","Legacy LeadTime: truncate(max(1,days*8)) hours; otherwise explicit default","Each Root atomic; across Roots partial completion is possible"],ordered,ordered.Length,manifest,groups.ToArray(),capture.Coverage);
     }
+
+    // 真实快照没有已采用的 WO 五域，不能构造 SchedObservationV1 或复用可应用的组键。
+    // 只在明确给出窗口和估算时长时排入建议时段，技术资源需求不构成正式分配。
+    internal static WorkOrderCandidateV1 PrepareWorkOrders(WorkOrderScheduleCaptureV1 capture, WorkOrderCandidateRequestV1 input)
+    {
+        const string algorithm = "WO_PRIORITY_DUE_ROUTE_PREVIEW_V1";
+        Reason(input.Reason);
+        if (input.Window != null) Interval(input.Window);
+        if (input.EstimateMinutes is < 1 or > 10080 || input.EstimateMinutes != null && input.Window == null)
+            throw Error("SCHED_DURATION_INVALID", 422);
+        var choices = input.Roots.ToDictionary(r => r.RootId);
+        foreach (var root in capture.Roots)
+        {
+            var choice = choices[root.RootId];
+            if (choice.Priority is not ("NORMAL" or "URGENT" or "EXPEDITE")) throw Error("SCHED_PRIORITY_INVALID");
+            if (choice.Changes.DistinctBy(c => c.OccurrenceId).Count() != choice.Changes.Length ||
+                choice.Changes.Any(c => !root.Operations.Any(o => o.OccurrenceId == c.OccurrenceId)))
+                throw Error("RESOURCE_NOT_FOUND", 404);
+            foreach (var change in choice.Changes) Interval(change.Interval);
+        }
+        var rows = capture.Roots.SelectMany(root => root.Operations.Select(op => (Root: root, Op: op)))
+            .OrderByDescending(x => Priority(choices[x.Root.RootId].Priority)).ThenBy(x => x.Root.DeliveryDate ?? DateTime.MaxValue)
+            .ThenBy(x => x.Op.RouteSortOrder).ThenBy(x => x.Root.RootId).ThenBy(x => x.Op.OccurrenceId).ToArray();
+        var items = new Dictionary<(Guid Root, Guid Occurrence), WorkOrderCandidateItemV1>();
+        var occupied = new Dictionary<(string Kind, Guid Id), List<SchedIntervalV1>>();
+        void Occupy(WorkOrderScheduleOperationV1 op, SchedIntervalV1 slot)
+        {
+            foreach (var resource in op.Resources)
+            {
+                var key = (resource.Kind, resource.Id);
+                if (!occupied.TryGetValue(key, out var times)) occupied[key] = times = [];
+                times.Add(slot);
+            }
+        }
+        foreach (var (root, op) in rows)
+            if (op.ExecutionState == "UNKNOWN" && choices[root.RootId].Changes.FirstOrDefault(c => c.OccurrenceId == op.OccurrenceId) is { } fixedTime)
+                Occupy(op, fixedTime.Interval);
+        foreach (var (root, op) in rows)
+        {
+            var reasons = new List<string> { "UNKNOWN_CONSTRAINT", "RESOURCE_CLAIM_UNPROVEN" };
+            var locked = op.ExecutionState != "UNKNOWN";
+            reasons.Add(locked ? "EXECUTION_LOCKED" : "EXECUTION_UNKNOWN");
+            if (op.Resources.Length == 0) reasons.Add("UNASSIGNED");
+            var manual = choices[root.RootId].Changes.FirstOrDefault(c => c.OccurrenceId == op.OccurrenceId);
+            var proposed = locked ? null : manual?.Interval;
+            var basis = proposed == null ? "NONE" : "MANUAL";
+            if (!locked && manual == null && op.Resources.Length > 0 && input.Window is { } window &&
+                input.EstimateMinutes is int minutes)
+            {
+                var start = window.Start;
+                foreach (var predecessor in op.DependsOn)
+                {
+                    if (items.GetValueOrDefault((root.RootId, predecessor))?.ProposedInterval is not { } prior)
+                        reasons.Add("PREDECESSOR_UNKNOWN");
+                    else if (prior.End > start) start = prior.End;
+                }
+                var duration = TimeSpan.FromMinutes(minutes);
+                var busy = op.Resources.SelectMany(r => occupied.GetValueOrDefault((r.Kind, r.Id)) ?? []).OrderBy(x => x.Start);
+                foreach (var interval in busy)
+                    if (interval.End > start && interval.Start - start < duration) start = interval.End;
+                if (window.End - start < duration) reasons.Add("WINDOW_EXHAUSTED");
+                else if (!reasons.Contains("PREDECESSOR_UNKNOWN"))
+                {
+                    proposed = new(start, start + duration);
+                    basis = "EXPLICIT_ESTIMATE";
+                    Occupy(op, proposed);
+                }
+            }
+            if (proposed != null && input.Window != null && !Contains(input.Window, proposed)) reasons.Add("OUTSIDE_WINDOW");
+            items.Add((root.RootId, op.OccurrenceId), new(op.OccurrenceId, items.Count + 1, proposed, basis, reasons.Distinct().ToArray()));
+        }
+        var groups = new List<WorkOrderCandidateGroupV1>();
+        foreach (var root in capture.Roots)
+        {
+            var members = new List<WorkOrderCandidateItemV1>();
+            foreach (var op in root.Operations)
+            {
+                var item = items[(root.RootId, op.OccurrenceId)];
+                var reasons = item.Reasons.ToList();
+                if (item.ProposedInterval is { } interval)
+                {
+                    if (op.DependsOn.Any(id => items[(root.RootId, id)].ProposedInterval is not { } before || before.End > interval.Start))
+                        reasons.Add("ROUTE_PREDECESSOR_VIOLATED");
+                    if (op.Resources.Any(r => occupied[(r.Kind, r.Id)].Count(slot => Overlap(slot, interval)) > 1))
+                        reasons.Add("RESOURCE_INTERVAL_CONFLICT");
+                }
+                members.Add(item with { Reasons = reasons.ToArray() });
+            }
+            var envelope = WorkOrderScheduleOwnerV1.Envelope(members.Select(m => m.ProposedInterval).ToArray(), null);
+            var gates = new List<string> { "WO_DOMAINS_UNPROVEN", "APPLY_NOT_ADOPTED" };
+            if (envelope == null) gates.Add("ROOT_ENVELOPE_UNRESOLVED");
+            groups.Add(new(root.RootId, root.SnapshotRef, choices[root.RootId].Priority, envelope, members.ToArray(), gates.ToArray()));
+        }
+        var queues = rows.Where(x => x.Op.ExecutionState == "UNKNOWN")
+            .SelectMany(x => x.Op.Resources.Select(resource => (Resource: resource,
+                Key: WorkOrderReleaseIdentityV1.Occurrence(x.Root.RootId, x.Root.SnapshotRef.Id, x.Op.OccurrenceId))))
+            .GroupBy(x => x.Resource).Select(group => new WorkOrderCandidateQueueV1(group.Key,
+                group.Select((x, i) => new WorkOrderQueuePositionV1(x.Key, i + 1)).ToArray())).ToArray();
+        var manifest = Digest(new { algorithm, capture.CaptureId, capture.Digest, input.Window, input.EstimateMinutes, input.Reason, groups, queues });
+        return new(input.CommandId, input, capture, groups.ToArray(), queues, manifest, algorithm, Now());
+    }
 }
