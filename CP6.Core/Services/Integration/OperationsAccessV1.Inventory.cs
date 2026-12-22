@@ -1,5 +1,6 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
+using CP6.Core.Services.Sys;
 using CP6.Entity.DomainModels.Wms;
 using CP6.Entity.DomainModels.Mes;
 using Microsoft.EntityFrameworkCore;
@@ -9,6 +10,26 @@ namespace CP6.Core.Services.Integration;
 internal sealed partial class OperationsAccessV1
 {
     private readonly Dictionary<string,OperationsAccessV1> sources=[];
+    private (Guid Environment, Guid Transaction)? qualitySnapshot;
+
+    // 使用独立的来源缓存，避免把库存读取的观察资格传播到其他参与者。
+    internal async Task<OperationsAccessV1> ForStockQualitySnapshot(ScopeAuthorizationFenceV1 scope, CancellationToken ct)
+    {
+        if (HoldsWriteFence || authority.Resource != OperationsOwnerV1.Stock || authority.Action != "query" || !scope.Owns(db))
+            throw new ScopeAuthorizationExceptionV1("SCOPE_TRANSACTION_REQUIRED");
+        await scope.RequireStockSnapshot(ct);
+        var reader = new OperationsAccessV1(db, owner, authority, Authorities)
+        {
+            qualitySnapshot = (scope.EnvironmentId, db.Database.CurrentTransaction!.TransactionId)
+        };
+        AtCommit(reader.ValidateFinalAsync);
+        return reader;
+    }
+
+    internal bool ObservesStockQuality(CP6Context context, ScopeAuthorizationFenceV1 scope) =>
+        qualitySnapshot is { } snapshot && OwnsContext(context) && scope.Owns(context) &&
+        snapshot.Environment == scope.EnvironmentId && snapshot.Transaction == context.Database.CurrentTransaction?.TransactionId;
+
     internal async Task<OperationsAccessV1> SourceAsync(string resource,CancellationToken ct)
         =>await ActionAsync(resource,"query",ct);
     internal async Task<OperationsAccessV1> ActionAsync(string resource,string action,CancellationToken ct)
@@ -19,7 +40,8 @@ internal sealed partial class OperationsAccessV1
         Authorities.Add(source);
         var access = new OperationsAccessV1(db, owner, source, Authorities, storedSubjectSource)
         {
-            IntakeCaller = IntakeCaller, HoldsWriteFence = HoldsWriteFence, engineeringRead = engineeringRead
+            IntakeCaller = IntakeCaller, HoldsWriteFence = HoldsWriteFence, engineeringRead = engineeringRead,
+            qualitySnapshot = qualitySnapshot
         };
         // Final object checks belong to the root transaction too. Register once per
         // cached source; its checks (and deeper sources) are populated by the caller.

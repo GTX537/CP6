@@ -189,10 +189,11 @@ public sealed partial class OperationsOwnerV1
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
-        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null)
+        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
-        if ((resourceFactSnapshot && resource != Machine)
+        if (stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
+            || (resourceFactSnapshot && resource != Machine)
             || (resourceFactSession is not null && (!resourceFactSnapshot || !write || delegation is not null)))
             throw new OrderPriceCorrectionException("AUTHORITY_FENCE_UNAVAILABLE", 503);
 
@@ -229,7 +230,7 @@ public sealed partial class OperationsOwnerV1
         try
         {
             // 正式伙伴导出在一个 PostgreSQL 快照中完成授权、筛选和读取。
-            tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot || serializableFinanceWrite || serializablePurchaseReceipt || resourceFactSnapshot
+            tx=await db.Database.BeginTransactionAsync(partnerExportSnapshot || serializableFinanceWrite || serializablePurchaseReceipt || resourceFactSnapshot || stockQualitySnapshot
                 ? IsolationLevel.Serializable : IsolationLevel.ReadCommitted,ct);
             if (resource == SheetPricePreflightV1.Resource) SheetPriceSourceFenceV1.Enable(db);
             var bpScopeGate = resource == BusinessPartner && await BpUseScopeGate.IsCutoverAsync(db, ct);

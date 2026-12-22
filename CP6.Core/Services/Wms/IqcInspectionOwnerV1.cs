@@ -43,6 +43,11 @@ public sealed partial class IqcInspectionOwnerV1
     public static void Register(IServiceCollection services)
     {
         services.AddScoped<IQualityConsumerResultSourceV1, IqcQualityResultReaderV1>();
+        services.AddScoped<IQualityConsumerResultSourceV1, StockIqcResultSourceV1>();
+        services.AddScoped<StockIqcApplicationV1>();
+        services.AddScoped(sp => new StockKernel.StockIqcUseV1(sp.GetRequiredService<CP6Context>(),
+            sp.GetRequiredService<ScopeAuthorizationFenceV1>(), sp.GetRequiredService<IqcInspectionOwnerV1>(),
+            sp.GetService<StockKernel.IStockNonQualityRestrictionsV1>()));
         services.AddScoped(sp => new IqcInspectionOwnerV1(sp.GetRequiredService<CP6Context>(),
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<ScopeAuthorizationFenceV1>(),
             sp.GetRequiredService<GoodsReceiptProviderV1>(),
@@ -264,11 +269,14 @@ public sealed partial class IqcInspectionOwnerV1
         CancellationToken ct, bool familyWriter = false) => quality.EnlistPurchaseAdmissionAsync(db, reader, held.Admission,
             held.Basis.Population.Source, held.Basis.Population.Control, held.Leaf.Part.Source, held.Leaf.Part.Id, null, register, ct, hold, familyWriter);
 
-    private async Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, IqcPurchaseSourceV1.Held held,
+    private Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, IqcPurchaseSourceV1.Held held,
+        QualityPolicyResolutionV1 policy, CancellationToken ct) =>
+        HoldProgram(reader, held.Basis.Population.Population.Binding, policy, ct);
+
+    private async Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, QualityTechnicalBindingV1 binding,
         QualityPolicyResolutionV1 policy, CancellationToken ct)
     {
         var provider = professional ?? throw Invalid("IQC_PROFESSIONAL_PROGRAM_NOT_READY", 503);
-        var binding = held.Basis.Population.Population.Binding;
         var original = await Read(ct);
         var digest = Digest(original);
         reader.AtCommit(async t =>
@@ -290,14 +298,21 @@ public sealed partial class IqcInspectionOwnerV1
     private static void RequireCurrent(IqcFrozenTaskV1 task, IqcPurchaseSourceV1.Held held,
         QualityPolicyOwnerV1.EnlistedPurchaseAdmission context, IqcObservationProgramV1? program)
     {
-        var current = context.Selection.Context;
-        var policy = context.Selection.Resolution;
-        if (current == null || policy.Mode != "REQUIRED" || current.FamilyId != task.Context.FamilyId ||
-            Digest(current.Mapping) != Digest(task.Context.Mapping) || Digest(current.PopulationEvidence) != Digest(task.Context.PopulationEvidence) ||
-            Digest(policy.Sampling) != Digest(task.Policy.Sampling) || policy.Policy != task.Policy.Policy || policy.Plan != task.Policy.Plan ||
-            program == null || Digest(program) != Digest(task.Program) || held.Leaf.ScopeTag != task.ScopeTag ||
-            held.StockOperation != task.StockOperation || held.StockRoot.RootId != task.StockRoot || held.InboundRequest != task.InboundRequest)
+        if (!MatchesCurrent(task, context.Selection, program, held.Leaf.ScopeTag, held.StockOperation, held.StockRoot.RootId,
+            held.InboundRequest))
             throw Invalid("IQC_TASK_BASIS_CHANGED", 409);
+    }
+
+    private static bool MatchesCurrent(IqcFrozenTaskV1 task, QualityPolicyOwnerV1.Mapped selection,
+        IqcObservationProgramV1? program, string scopeTag, Guid operation, Guid root, FulfilmentRefV1 request)
+    {
+        var current = selection.Context;
+        var policy = selection.Resolution;
+        return current != null && policy.Mode == "REQUIRED" && current.FamilyId == task.Context.FamilyId &&
+            Digest(current.Mapping) == Digest(task.Context.Mapping) && Digest(current.PopulationEvidence) == Digest(task.Context.PopulationEvidence) &&
+            Digest(policy.Sampling) == Digest(task.Policy.Sampling) && policy.Policy == task.Policy.Policy && policy.Plan == task.Policy.Plan &&
+            program != null && Digest(program) == Digest(task.Program) && scopeTag == task.ScopeTag &&
+            operation == task.StockOperation && root == task.StockRoot && request == task.InboundRequest;
     }
 
     private async Task<IqcTaskReceiptV1> Save(Guid key, string action, OperationsAccessV1 reader, byte[] bytes,

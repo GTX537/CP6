@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP05-34 技术发布目标定义与可靠交付](../development/evidence/WP05-34/DELIVERY.md)（DONE），核对时间 `2026-12-22T14:02:23.192744Z`。
+- [WP08-19 工单采纳车间执行事实与按版查证](../development/evidence/WP08-19/DELIVERY.md)（DONE），核对时间 `2026-12-22T20:44:02.139483+00:00`。
 
 ### 已关闭目标
 

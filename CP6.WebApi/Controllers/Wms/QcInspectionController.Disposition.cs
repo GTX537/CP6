@@ -8,6 +8,30 @@ public partial class QcInspectionController
 {
     private const string DispositionRoute = "purchase/v1/tasks/{task:guid}/disposition";
 
+    private const string StockRoute = DispositionRoute + "/stock/{message:guid}";
+
+    [HttpGet(StockRoute)]
+    public Task<IActionResult> StockApplication([FromServices] StockIqcApplicationV1 stock, Guid task, Guid message,
+        CancellationToken ct) => PurchaseResult(async () => Ok(await stock.ReadAsync(task, message, ct)));
+
+    [HttpPost(StockRoute + "/ingest")]
+    [RequestSizeLimit(1024)]
+    public Task<IActionResult> IngestStockDecision([FromServices] StockIqcApplicationV1 stock, Guid task, Guid message,
+        JsonElement input, CancellationToken ct) => StockCommand(input, message, () => stock.IngestAsync(task, message, ct));
+
+    [HttpPost(StockRoute + "/resume")]
+    [RequestSizeLimit(1024)]
+    public Task<IActionResult> ResumeStockDecision([FromServices] StockIqcApplicationV1 stock, Guid task, Guid message,
+        JsonElement input, CancellationToken ct) => StockCommand(input, message, () => stock.RecoverAsync(task, message, ct));
+
+    private Task<IActionResult> StockCommand(JsonElement input, Guid message,
+        Func<Task<CP6.Core.Services.Wms.StockKernel.StockIqcReceiptV1>> apply) => PurchaseResult(async () =>
+    {
+        if (PurchaseKey() != message || input.ValueKind != JsonValueKind.Object || input.EnumerateObject().Any())
+            return BadRequest(new { code = "STOCK_QUALITY_INPUT_INVALID" });
+        return Ok(await apply());
+    });
+
     [HttpGet(DispositionRoute)]
     public Task<IActionResult> ReadDisposition([FromServices] IqcInspectionOwnerV1 owner, Guid task, CancellationToken ct) =>
         PurchaseResult(async () =>

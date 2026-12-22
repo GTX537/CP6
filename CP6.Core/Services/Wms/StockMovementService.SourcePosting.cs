@@ -108,7 +108,7 @@ public partial class StockMovementService
     }
 
     internal async Task<ReturnStockResponseV1> PostSourceWithinOwnerAsync(OperationsAccessV1 parent,IStockQuantitySourceV1 provider,
-        ReturnStockPlanRefV1 intent,Guid command,CancellationToken ct)
+        ReturnStockPlanRefV1 intent,Guid command,CancellationToken ct, StockIqcUseV1? purchaseQuality = null)
     {
         if (command==Guid.Empty) throw Error("VALIDATION_FAILED",400);
         var original=await TryReadSourcePosting(parent,provider,intent,ct,bindKnownAlias:true);
@@ -135,6 +135,8 @@ public partial class StockMovementService
             !rejection.Decision.Digest.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f') ||
             string.IsNullOrWhiteSpace(rejection.Code) || rejection.Code.Length>128))
             throw Error("STOCK_SOURCE_REJECTION_UNPROVEN",422);
+        var quality = purchaseQuality == null || rejection != null ? null :
+            await purchaseQuality.ForPosting(access, current, cut, command, ct);
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],CanRead,ct,sealing:rejection!=null)).Single();
         if (participant.Original is {} recorded)
         {
@@ -152,7 +154,8 @@ public partial class StockMovementService
             current.Authority,current.Manifest.Scope,current.Lines.SelectMany(x=>x.Claims).ToArray(),ct);
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME")
         {
-            var roots = effects.SelectMany(effect => effect.Spans).Select(span => span.RootId).Distinct().ToArray();
+            var roots = effects.SelectMany(effect => effect.Spans).Select(span => span.RootId)
+                .Where(root => root != quality?.Root).Distinct().ToArray();
             await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db, roots,
                 await StockCommittedCutV1.Capture(_db, ct), ct);
         }
@@ -179,7 +182,7 @@ public partial class StockMovementService
             }
             var group=new StockPostingOriginalV1(QuantityOwner,id,intent.Digest);
             await StockPostingLegsV1.Identity(_db,group,effect,rooted,item.Dimensions,item.Allowance,effect.Spans.Length==0,ct);
-            var resulting=await ApplyQuantityLine(access,current.Manifest.PostingKind,id,effect,item,ct);
+            var resulting=await ApplyQuantityLine(access,current.Manifest.PostingKind,id,effect,item,ct,quality);
             movements.AddRange(resulting);
             if (capacity!=null) await capacity.Apply(effect,item,rooted,id,transitions,ct);
             foreach(var root in rooted.GroupBy(s=>s.RootId))
@@ -211,6 +214,7 @@ public partial class StockMovementService
             foreach (var claim in current.Lines.SelectMany(l=>l.Claims).Select(c=>c.ClaimId).Distinct())
                 await StockClaimBalanceV1.RequireConserved(_db,claim,ct);
         await participant.BindCommand(command,terminal,ct);
+        if (quality != null) await quality.Record(access, ct);
         await StockPostingDisclosureV1.Require(_db,parent,response,ct);
         access.AtCommit(token=>provider.RequireFinalAsync(_db,access,current,response,token));
         return response;
@@ -331,7 +335,7 @@ public partial class StockMovementService
     }
 
     private async Task<Guid[]> ApplyQuantityLine(OperationsAccessV1 access,string kind,Guid operation,
-        StockPostingLineEffectV1 effect,StockPostingLineAuthorityV1 facts,CancellationToken ct)
+        StockPostingLineEffectV1 effect,StockPostingLineAuthorityV1 facts,CancellationToken ct,StockIqcUseV1.Held? quality = null)
     {
         var ids=new List<Guid>();
         var claimed=facts.Claims.SelectMany(c=>c.Spans).Sum(s=>StockRmaPostingV1.Number(s.To)-StockRmaPostingV1.Number(s.From));
@@ -354,7 +358,9 @@ public partial class StockMovementService
                     current.AvailableQty+leg.Delta-allocated<0) throw Error("STOCK_QUANTITY_UNAVAILABLE",422);
                 metadata=MoveStockMetadata.From(current);
                 if (metadata.OwnerType!=facts.Dimensions.Owner.Kind || metadata.OwnerCd!=facts.OwnerCode || metadata.UnitCd!=facts.Unit.Id ||
-                    metadata.RecallFlag || kind is "SHIP" or "CONSUME" && metadata.QcStatus!=StockQcStatus.Passed)
+                    metadata.RecallFlag || kind is "SHIP" or "CONSUME" && metadata.QcStatus!=StockQcStatus.Passed &&
+                    !(metadata.QcStatus==StockQcStatus.Pending && quality != null && effect.Spans.Length != 0 &&
+                        effect.Spans.All(span => span.RootId == quality.Root)))
                     throw Error("STOCK_POOL_DIMENSION_CONFLICT",409);
             }
             else

@@ -21,7 +21,7 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
     // IF03 由原库存事务在持有原来源叶和 Scope 后进入。没有正式应用、专业当前决定或原结果端口时禁止普通使用。
     internal async Task<StockGuard> FinalCurrentGuardAsync(CP6Context transaction, OperationsAccessV1 caller,
         ScopeAuthorizationLeaseV1 lease, Guid id, QualityEffectIdentityV1 effect, QualityRangeV1[] local,
-        string businessDigest, CancellationToken ct)
+        string businessDigest, CancellationToken ct, StockKernel.StockPostingSourceCutV1? participant = null)
     {
         if (!ReferenceEquals(db, transaction) || !caller.OwnsContext(db) || !scope.Owns(db) ||
             db.Database.CurrentTransaction == null || db.CurrentTenantId == Guid.Empty)
@@ -36,14 +36,10 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
         effect = effect with { Source = source, PartKey = part.ToString("D") };
         var stock = await quality.HoldIqcStockWriterAsync(caller, effect, local, ct);
         var current = await HoldDisposition(reader, gate, lease, id, "FINAL_CURRENT", null, null,
-            new { effect, local, businessDigest }, ct);
+            new { effect, local, businessDigest }, ct, participant);
         var entry = effect.Kind == "QUALITY_APPLY" ? current.History.Application : current.History.Current;
         if (entry?.Decision == null || entry.Packet == null || entry.Review == null ||
-            entry.Decision.Reference != stock.Disposition || entry.Packet.SnapshotRef != current.Snapshot.Digest ||
-            (entry.State == "WITHDRAWN" ? current.Head.Disposition != null || entry.DirectoryRevision == null :
-                current.Head.Disposition != entry.Decision.Reference) ||
-            current.Cut.ContentAuthor != entry.Packet.Author || current.Cut.ContentApprover != entry.Review.Actor ||
-            current.Cut.Authority != entry.Review.Authority ||
+            entry.Decision.Reference != stock.Disposition || !MatchesDisposition(entry, current.Snapshot, current.Head, current.Cut) ||
             !GoodsReceiptProviderV1.MatchesPurchaseSource(current.Task.Source, source) || part != current.Task.Part)
             throw Invalid("IQC_CURRENT_BLOCKED", 409);
         var map = current.Task.Context.Mapping;
@@ -74,6 +70,14 @@ public sealed partial class IqcInspectionOwnerV1 : IPurchaseQualityNoticeSourceV
         });
         return guard;
     }
+
+    private static bool MatchesDisposition(IqcDispositionEventV1 entry, IqcObservationSnapshotV1 snapshot,
+        QualityFamilyHeadV1 head, IqcProfessionalCutV1 cut) =>
+        entry.Packet!.SnapshotRef == snapshot.Digest &&
+        (entry.State == "WITHDRAWN" ? head.Disposition == null && entry.DirectoryRevision != null :
+            head.Disposition == entry.Decision!.Reference) &&
+        cut.ContentAuthor == entry.Packet.Author && cut.ContentApprover == entry.Review!.Actor &&
+        cut.Authority == entry.Review.Authority;
 
     internal async Task RecordEffectUseAsync(CP6Context transaction, OperationsAccessV1 caller, StockGuard guard, CancellationToken ct)
     {

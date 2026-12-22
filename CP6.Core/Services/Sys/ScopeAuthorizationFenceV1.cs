@@ -39,11 +39,13 @@ public sealed class ScopeAuthorizationFenceV1(CP6Context db, IOptions<ScopeAutho
     internal bool HasDeploymentEnvironment => options.Value.EnvironmentId != Guid.Empty;
     internal Guid EnvironmentId => options.Value.EnvironmentId is var id && id != Guid.Empty
         ? id : throw new ScopeAuthorizationExceptionV1("SCOPE_ENVIRONMENT_UNAVAILABLE");
-    internal void RequireTransaction()
+    internal void RequireTransaction() => RequireTransaction(IsolationLevel.ReadCommitted);
+
+    private void RequireTransaction(IsolationLevel isolation)
     {
         if (!db.Database.IsNpgsql() || db.CurrentTenantId == Guid.Empty
             || db.Database.CurrentTransaction?.GetDbTransaction() is not Npgsql.NpgsqlTransaction tx
-            || !ReferenceEquals(tx.Connection, db.Database.GetDbConnection()) || tx.IsolationLevel != IsolationLevel.ReadCommitted
+            || !ReferenceEquals(tx.Connection, db.Database.GetDbConnection()) || tx.IsolationLevel != isolation
             || System.Transactions.Transaction.Current != null)
             throw new ScopeAuthorizationExceptionV1("SCOPE_TRANSACTION_REQUIRED");
     }
@@ -51,6 +53,24 @@ public sealed class ScopeAuthorizationFenceV1(CP6Context db, IOptions<ScopeAutho
     {
         RequireTransaction(); _ = EnvironmentId;
         await AuthenticationCompletionGateV1.AcquireAsync(db, ct);
+        await RequireCoverage(ct);
+    }
+
+    // 库存查询已持有外层身份门。只在同一快照观察环境和启用的映射，不签发写入租约。
+    internal async Task RequireStockSnapshot(CancellationToken ct)
+    {
+        RequireTransaction(IsolationLevel.Serializable);
+        _ = EnvironmentId;
+        await RequireCoverage(ct);
+        if (!await db.Database.SqlQuery<bool>($"""
+            SELECT enabled AND writer_profile={NativeWriterProfile} AS "Value" FROM cp6_scope_authorization_v1.fences
+            WHERE tenant_id={db.CurrentTenantId} AND environment_id={EnvironmentId} AND logical_domain='WF_AUTH'
+            """).SingleOrDefaultAsync(ct))
+            throw new ScopeAuthorizationExceptionV1("SCOPE_MAPPING_DISABLED");
+    }
+
+    private async Task RequireCoverage(CancellationToken ct)
+    {
         if (!await db.Database.SqlQueryRaw<bool>("SELECT cp6_scope_authorization_v1.writers_ready() AS \"Value\"").SingleAsync(ct))
             throw new ScopeAuthorizationExceptionV1("SCOPE_WRITER_COVERAGE_UNAVAILABLE");
         var bound = await db.Database.SqlQueryRaw<Guid?>("SELECT environment_id AS \"Value\" FROM cp6_scope_authorization_v1.environment WHERE singleton").SingleOrDefaultAsync(ct);

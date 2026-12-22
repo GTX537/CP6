@@ -966,6 +966,10 @@
     {"name":"keep_original","type":58,"table":"portions","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"a6fc7b9fc20815f112af0b8c27d697c173c642f22f6988e5e8852ee8dc049e02","functionArguments":""},
     {"name":"keep_original","type":58,"table":"transitions","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"c02be1c56421d647e75d127c41d24529eaddcbc15b550ee4e426a1bcd3b3a0b1","functionArguments":""},
     {"name":"keep_original","type":58,"table":"wo_lines","schema":"cp6_mes_material_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"3dd02eb0c32e9919a2e61dcc9fa5e0d88feaeb7c320bfed403f994a2cbe4f532","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"conflicts","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"7042b17cf13845b04a6328f815f9101ba8540310dd8a71aa9d0eb031128f84f5","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"decisions","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0b973d77d3affc19d332787f420bafefbe457942fa608692d54147eb3833c06d","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"inbox","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"48614c6da5730cb4646ec1c0b582370708129aa44a17282e9f94885968f41189","functionArguments":""},
+    {"name":"keep_original","type":58,"table":"notifications","schema":"cp6_mes_wo_exec_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"4bfe3e79c32e2dbcccf621eea5e66c4b9cb75b7de8e87fb6197c12c17865d5a1","functionArguments":""},
     {"name":"keep_original","type":58,"table":"copy_applications","schema":"cp6_mes_work_order_release_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"01a7c7e165010aa02ff83602dc105e0ff044bc15d3162280e335d678eb12f3d6","functionArguments":""},
     {"name":"keep_original","type":58,"table":"handoffs","schema":"cp6_mes_work_order_release_v1","enabled":"O","argumentsHex":"","functionName":"immutable","argumentCount":0,"functionSchema":"cp6_scope_authorization_v1","definitionSha256":"0d4eca2d00ae3abe906ae5aa4bd1805a617cea75db5608e6c1a06180bb0b286f","functionArguments":""},
     {"name":"authority_gate","type":6,"table":"entries","schema":"cp6_mobile_work_v3","enabled":"O","argumentsHex":"","functionName":"before_change","argumentCount":0,"functionSchema":"cp6_authentication_v1","definitionSha256":"3900eb415c361f919300b30faa4c228883e5820edd34dfe3333644a730fc76c2","functionArguments":""},
@@ -3707,6 +3711,7 @@
     "20261220190000_PurchaseOrderDispositionV1",
     "20261220210500_TelemetryV1",
     "20261220221500_TechnicalReleaseDeliveryV1",
+    "20261222150000_MesWorkOrderExecutionAdoptionV1",
     "20261222163000_FormalQuoteReceiptV1"
   ]
 }
