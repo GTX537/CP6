@@ -526,6 +526,9 @@ builder.Services.AddScoped<CP6.Core.Services.Fin.ICreditControlService, CP6.Core
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditGlRegistryV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditPolicyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Fin.CreditExposureOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.SalesCreditParticipant>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.SalesExposureReductionParticipant>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.FinArFinalPostParticipant>();
 builder.Services.AddScoped<CP6.Core.Services.Integration.IFinBridgeHook, CP6.Core.Services.Fin.FinBridgeHook>(); // F2-D4 出货→AR 自动开票/红冲（Phase6 桥，WMS|FIN 路由）
 // F1 波0 Task 0.2：库存移动→Fin 自动过账桥（采购入库/盘盈亏/报废，VoucherSource.Inventory）。
 // appsettings.json の StockFinBridge:Enabled で切替（既定 true）。false の場合は no-op に置換。
@@ -909,6 +912,18 @@ if (new[] { "BudgetApprovalSubmissionDelivery", "BudgetApprovalDecisionDelivery"
         "BudgetApprovalWithdrawalDelivery" }
     .Any(section => builder.Configuration.GetValue<bool>($"{section}:Enabled")))
     builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.BudgetApprovalWorkerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.AssetControlOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Fin.AssetApprovalEvidenceV1>();
+builder.Services.AddScoped(sp => new CP6.Core.Services.Fin.AssetApprovalFactReceiverV1(sp.GetRequiredService<CP6Context>(),
+    sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
+    sp.GetRequiredService<CP6.WebApi.Services.ApprovalFactReceiverServiceAuthorityV2>(),
+    sp.GetRequiredService<CP6.Core.Services.Oa.ApprovalDecisionSourceV2>(),
+    sp.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+builder.Services.AddSingleton<CP6.WebApi.BackgroundServices.AssetApprovalTransportsV1>();
+if (new[] { "AssetApprovalSubmissionDelivery", "AssetApprovalDecisionDelivery", "AssetApprovalReceiptDelivery", "AssetApprovalReceiptRecovery",
+        "AssetApprovalWithdrawalDelivery" }
+    .Any(section => builder.Configuration.GetValue<bool>($"{section}:Enabled")))
+    builder.Services.AddHostedService<CP6.WebApi.BackgroundServices.AssetApprovalWorkerV1>();
 builder.Services.AddScoped(sp => new CP6.Core.Services.Wms.ToolApprovalFactReceiverV2(sp.GetRequiredService<CP6Context>(),
     sp.GetRequiredService<CP6.Core.Services.Sys.ScopeAuthorizationFenceV1>(),
     sp.GetRequiredService<CP6.WebApi.Services.ApprovalFactReceiverServiceAuthorityV2>(), sp.GetRequiredService<CP6.Core.Services.Oa.ApprovalDecisionSourceV2>(),
@@ -1248,6 +1263,12 @@ builder.Services.AddScoped<IPlateMoldPeApiService, NoOpPlateMoldPeApiService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IMesSequenceService, CP6.Core.Services.Mes.MesSequenceService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Services.Mes.WorkOrderService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderReleaseOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionBasisProviderV1>(services =>
+    services.GetRequiredService<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>());
+builder.Services.AddScoped<CP6.Core.Services.Mes.MaterialObligationOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.IMaterialResidualReaderV1>(
+    sp => sp.GetRequiredService<CP6.Core.Services.Mes.MaterialObligationOwnerV1>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.IBackflushService, CP6.Core.Services.Mes.BackflushService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionResultService, CP6.Core.Services.Mes.ProductionResultService>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.QualityInspectionService>();
@@ -1305,6 +1326,7 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.IWmsDashboardService, CP6.Core.
 builder.Services.AddScoped<CP6.Core.Services.Wms.IExpiryService, CP6.Core.Services.Wms.ExpiryService>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.IQcInspectionService, CP6.Core.Services.Wms.QcInspectionService>();
 CP6.Core.Services.Wms.IqcInspectionOwnerV1.Register(builder.Services);
+CP6.Core.Services.Fin.InventoryValuation.InventoryValuationOwnerV1.Register(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Wms.IRmaService, CP6.Core.Services.Wms.RmaService>();
 
 // 4.14 WMS SignalR 通知（依存逆転 — Core は IWmsNotifier のみ依存、SignalR 実装は WebApi 層）
@@ -1443,6 +1465,11 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ICarrierService>(sp =>
         http == null ? null : CP6.WebApi.Services.TenantAdministrationHttpV1.Session(http, sp),
         http?.RequestAborted ?? CancellationToken.None);
 });
+builder.Services.AddSingleton(new CP6.WebApi.Services.TelemetryAuthorityV1(
+    new CP6.WebApi.Services.ApprovalIntakeRegistryV2(
+        builder.Configuration.GetSection("TelemetryAdapters").Get<CP6.WebApi.Services.ApprovalIntakeOptionsV2>() ?? new(),
+        crmOidc, builder.Environment.IsDevelopment()), crmOidc));
+builder.Services.AddScoped(sp => sp.GetRequiredService<CP6.WebApi.Services.TelemetryAuthorityV1>().Owner(sp));
 builder.Services.AddScoped<CP6.Core.Services.Wms.IIotService>(sp =>
 {
     var http = sp.GetRequiredService<IHttpContextAccessor>().HttpContext;
@@ -2463,6 +2490,7 @@ using (var scope = app.Services.CreateScope())
         CP6.WebApi.Seed.FinCostViewSeed.EnsureSeeded(db);
         CP6.Persistence.PostgreSql.GlJournalPermissionSeedV1.EnsureDeclared(db);
         CP6.Persistence.PostgreSql.BudgetReportPermissionSeedV1.EnsureDeclared(db);
+        CP6.Persistence.PostgreSql.AssetPermissionSeedV1.EnsureDeclared(db);
     }
 
     // S 类认证加固（T8）：安全审计日志菜单（114，挂"系统管理"100 组）+ admin 授权 + query 操作权限点。

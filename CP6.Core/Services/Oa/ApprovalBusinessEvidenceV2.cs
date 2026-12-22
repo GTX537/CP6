@@ -11,7 +11,7 @@ internal sealed record ApprovalBusinessDecisionProofV2(object FrozenPolicy,int R
 
 /// <summary>Explicit local participants selected by the frozen business Owner. No fallback
 /// to another domain's policy and no caller-supplied evidence provider.</summary>
-public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 tools,ControlledDocumentReviewOwnerV1? documents=null,RequirementSetReviewOwnerV1? sets=null,IterationReviewOwnerV1? iterations=null,LocationRuleReviewOwnerV1? rules=null,GlApprovalEvidenceV1? gl=null,BudgetApprovalEvidenceV1? budget=null)
+public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 tools,ControlledDocumentReviewOwnerV1? documents=null,RequirementSetReviewOwnerV1? sets=null,IterationReviewOwnerV1? iterations=null,LocationRuleReviewOwnerV1? rules=null,GlApprovalEvidenceV1? gl=null,BudgetApprovalEvidenceV1? budget=null,AssetApprovalEvidenceV1? asset=null)
 {
     internal Task<string> Withdrawal(ApprovalSubmitCommandV2 original,ApprovalWithdrawCommandV2 command,bool current,CancellationToken ct)
         =>original.Subject.BusinessOwner==ToolDispositionStoreV1.DispositionOwner
@@ -26,6 +26,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
             ?rules.WithdrawalEvidence(original,command,current,ct)
             :original.Subject.BusinessOwner == ApprovalBusinessProfileV2.GlOwner && gl != null
             ?gl.Withdrawal(original, command, current, ct)
+            :original.Subject.BusinessOwner == ApprovalBusinessProfileV2.AssetOwner && asset != null
+            ?asset.Withdrawal(original, command, current, ct)
             :original.Subject.BusinessOwner == ApprovalBusinessProfileV2.BudgetOwner && budget != null
             ?budget.Withdrawal(original, command, current, ct)
             :throw new ScopeAuthorizationExceptionV1("WITHDRAW_OWNER_NOT_ADOPTED",422);
@@ -43,6 +45,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
             return await iterations.VerifyIntakeEvidence(incoming,ct);
         if (incoming.Value.Subject.BusinessOwner == ApprovalBusinessProfileV2.GlOwner && gl != null)
             return await gl.VerifyIntake(incoming, ct);
+        if (incoming.Value.Subject.BusinessOwner == ApprovalBusinessProfileV2.AssetOwner && asset != null)
+            return await asset.VerifyIntake(incoming, ct);
         if (incoming.Value.Subject.BusinessOwner == ApprovalBusinessProfileV2.BudgetOwner && budget != null)
             return await budget.VerifyIntake(incoming, ct);
         throw new ScopeAuthorizationExceptionV1("BUSINESS_EVIDENCE_OWNER_UNAVAILABLE",422);
@@ -62,6 +66,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
             return await iterations.ReadDecisionPolicy(original,principal,deciding,ct,approving);
         if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.GlOwner && gl != null)
             return await gl.ReadDecisionPolicy(original, principal, deciding, ct);
+        if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.AssetOwner && asset != null)
+            return await asset.ReadDecisionPolicy(original, principal, deciding, ct);
         if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.BudgetOwner && budget != null)
             return await budget.ReadDecisionPolicy(original, principal, deciding, ct);
         throw new ScopeAuthorizationExceptionV1("BUSINESS_EVIDENCE_OWNER_UNAVAILABLE",422);
@@ -69,6 +75,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
     internal Task<ApprovalBusinessDecisionProofV2> ConnectorResumePolicy(ApprovalSubmitCommandV2 original, CancellationToken ct)
         => original.Subject.BusinessOwner == ApprovalBusinessProfileV2.GlOwner && gl is not null
             ? gl.ReadConnectorResumePolicy(original, ct)
+            : original.Subject.BusinessOwner == ApprovalBusinessProfileV2.AssetOwner && asset is not null
+            ? asset.ReadConnectorResumePolicy(original, ct)
             : original.Subject.BusinessOwner == ApprovalBusinessProfileV2.BudgetOwner && budget is not null
             ? budget.ReadConnectorResumePolicy(original, ct)
             : Decision(original, null, false, ct);
@@ -87,6 +95,8 @@ public sealed class ApprovalBusinessEvidenceV2(ToolDispositionApprovalOwnerV1 to
             return iterations.ValidateDecisionRequirements(original,policy,votes,approved,ct);
         if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.GlOwner && gl != null)
             return Task.FromResult(GlApprovalEvidenceV1.ValidateRequirements(original, policy, votes, approved));
+        if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.AssetOwner && asset != null)
+            return Task.FromResult(AssetApprovalEvidenceV1.ValidateRequirements(original, policy, votes, approved));
         if (original.Subject.BusinessOwner == ApprovalBusinessProfileV2.BudgetOwner && budget != null)
             return Task.FromResult(BudgetApprovalEvidenceV1.ValidateRequirements(original, policy, votes, approved));
         throw new ScopeAuthorizationExceptionV1("BUSINESS_EVIDENCE_OWNER_UNAVAILABLE",422);

@@ -911,11 +911,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private Task<Purchase> CreatePurchaseWithFinance(string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
             params IInterceptor[] interceptors) =>
-            CreateReceiptLeaf(TenantManagementPostgresFixture.Database, "40", financeKind, prepareProfessional, beforeReceipt, interceptors);
+            CreatePurchaseFixture(financeKind, prepareProfessional, beforeReceipt, false, false, interceptors);
 
-        private async Task<Purchase> CreateReceiptLeaf(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
+        private Task<Purchase> CreateReceiptLeaf(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
-            params IInterceptor[] interceptors)
+            params IInterceptor[] interceptors) =>
+            CreatePurchaseFixture(database, receiptEnd, financeKind, prepareProfessional, beforeReceipt, false, false, interceptors);
+
+        private Task<Purchase> CreatePurchaseFixture(string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            bool inventory, bool sameLot, params IInterceptor[] interceptors) =>
+            CreatePurchaseFixture(TenantManagementPostgresFixture.Database, "40", financeKind, prepareProfessional, beforeReceipt,
+                inventory, sameLot, interceptors);
+
+        private async Task<Purchase> CreatePurchaseFixture(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
+            Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
+            bool inventory, bool sameLot, params IInterceptor[] interceptors)
         {
             var h = await fixtures.SeedForDatabase(database, interceptors);
             try
@@ -940,7 +951,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 var professional = new GrProfessionalFixture(new(Guid.Empty, eventRef, eventRef.Owner, "隔离库来货事件", order.Order,
                     order.Supplier, order.Site, DateTimeOffset.UnixEpoch, [new("1", item, "100", dim.BaseUomRef)]),
                     proof, dim, new("LOCATION", warehouse.Id, location.Id))
-                    { HasQuality = true, RequiresInspection = prepareProfessional != null };
+                    { HasQuality = true, RequiresInspection = prepareProfessional != null, SameInventoryLot = sameLot };
                 var catalog = new AuthorizationCatalogStoreV1();
                 catalog.RegisterScope("pur-po", "采购订单", [1, 2, 3, 4, 5], 1);
                 catalog.RegisterFields("pur-po", PurchaseOrderCommercialOwner.PermissionFields);
@@ -951,6 +962,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     catalog.RegisterScope(menu, menu, [1, 2, 3, 4, 5], 5);
                     catalog.RegisterFields(menu, [new("UnitPrice", "单价")]);
                 }
+                if (inventory)
+                {
+                    catalog.RegisterScope("fin-cost", "财务成本单", [5], 5);
+                    catalog.RegisterFields("fin-cost", []);
+                }
                 catalog.Seal();
                 var (access, po, gr) = Owners(h, h.Db, catalog, professional);
                 var sequence = new WmsSequenceService(h.Db);
@@ -959,7 +975,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 if (beforeReceipt != null) await beforeReceipt(h, gr, inlet);
                 var arrival = await gr.RegisterArrivalAsync(Guid.NewGuid(), new(order.Order, eventRef), default);
                 var registered = await gr.RegisterReceiptAsync(Guid.NewGuid(), new(arrival.ResourceId, order.Revision,
-                    [new("1", order.Line, order.Schedule, order.Portion, new("0", receiptEnd))]), default);
+                    inventory
+                        ? [new("1", order.Line, order.Schedule, order.Portion, new("0", "19")),
+                           new("1", order.Line, order.Schedule, order.Portion, new("19", "79"))]
+                        : [new("1", order.Line, order.Schedule, order.Portion, new("0", receiptEnd))]), default);
                 await gr.IssueGrantAsync(Guid.NewGuid(), registered.ResourceId, new(proof), default);
                 var view = await gr.ReadReceiptAsync(registered.ResourceId, default);
 

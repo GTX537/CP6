@@ -80,6 +80,7 @@ public sealed class SpaceBuildSceneJobStepExecutor(
         }
         catch (SpaceJobProcessingException exception)
         {
+            if (exception.ErrorCode is SpaceFrozenWriteGate.Frozen or "SPACE_ARTIFACT_COMMIT_UNKNOWN") throw;
             await MarkRunFailedIfTerminalAsync(
                 execution.Lease.JobId,
                 exception.FailureKind,
@@ -418,7 +419,12 @@ public sealed class SpaceBuildSceneJobStepExecutor(
             execution.Lease,
             cancellationToken);
         var expected = BuildPersistencePlan(input, proposalSet);
-        IDbContextTransaction? transaction = context.Database.IsRelational() &&
+        await using var write = context.Database.IsNpgsql()
+            ? await SpaceArtifactWriteTransaction.BeginMetadataAsync(context, execution.Lease,
+                services.GetService(typeof(ISpaceArtifactWriteAuthority)) as ISpaceArtifactWriteAuthority, cancellationToken)
+            : null;
+        if (write != null) await write.RequireDesignAsync(input.Run.ModelVersionId, cancellationToken);
+        IDbContextTransaction? transaction = write == null && context.Database.IsRelational() &&
                                              context.Database.CurrentTransaction is null
             ? await context.Database.BeginTransactionAsync(
                 IsolationLevel.Serializable,
@@ -485,6 +491,7 @@ public sealed class SpaceBuildSceneJobStepExecutor(
 
             await AdvanceRunAsync(input.Run, RunStage.Validating, 84, cancellationToken);
             await context.SaveChangesAsync(cancellationToken);
+            if (write != null) await write.CommitAsync(cancellationToken);
             if (transaction is not null)
                 await transaction.CommitAsync(cancellationToken);
             return Output(new
@@ -637,6 +644,8 @@ public sealed class SpaceBuildSceneJobStepExecutor(
             : await context.Files.AsNoTracking().SingleOrDefaultAsync(
                 item => item.Id == source.FileId.Value,
                 cancellationToken);
+        if (await SpaceFrozenWriteGate.IsFrozenAsync(context, run.ModelVersionId, cancellationToken))
+            throw Failure(SpaceJobFailureKind.Input, SpaceFrozenWriteGate.Frozen, "冻结版本不接受新的生成结果。");
         if (run.ModelVersionId != lease.SubjectId ||
             run.SourceId != payload.SourceId ||
             run.BasedOnRunId != payload.BasedOnRunId ||

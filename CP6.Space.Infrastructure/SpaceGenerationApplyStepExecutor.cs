@@ -12,7 +12,8 @@ public sealed class SpaceGenerationApplyStepExecutor(
     SpaceContext context,
     ISpaceExecutionContext execution,
     ISpaceClock clock,
-    ISpaceAiApplyFaultInjector faultInjector) :
+    ISpaceAiApplyFaultInjector faultInjector,
+    ISpaceArtifactWriteAuthority? writeAuthority = null) :
     ISpaceGenerationApplyStepExecutor
 {
     private static readonly JsonSerializerOptions JsonOptions =
@@ -72,7 +73,7 @@ public sealed class SpaceGenerationApplyStepExecutor(
         {
             throw;
         }
-        catch (SpaceJobProcessingException)
+        catch (Exception error) when (error is SpaceJobProcessingException or SpaceJobLeaseLostException)
         {
             throw;
         }
@@ -298,7 +299,10 @@ public sealed class SpaceGenerationApplyStepExecutor(
             return CompletedOutput(preflight);
         RequireApplying(preflight);
 
-        await using var transaction = context.Database.IsRelational()
+        await using var write = context.Database.IsNpgsql()
+            ? await SpaceArtifactWriteTransaction.BeginMetadataAsync(context, lease, writeAuthority, cancellationToken)
+            : null;
+        await using var transaction = context.Database.IsRelational() && write is null
             ? await context.Database.BeginTransactionAsync(
                 IsolationLevel.ReadCommitted,
                 CancellationToken.None)
@@ -314,6 +318,8 @@ public sealed class SpaceGenerationApplyStepExecutor(
                 return CompletedOutput(run);
             }
             RequireApplying(run);
+            if (run.ApplyJobId != lease.JobId) throw new SpaceJobLeaseLostException("原应用作业已变化。");
+            if (write != null) await write.RequireDesignAsync(run.ModelVersionId, cancellationToken);
             var version = await LockVersionAsync(run.ModelVersionId);
             _ = await LockModelAsync(version.ModelId);
             if (version.Status != SpaceVersionStatus.Draft ||
@@ -426,6 +432,7 @@ public sealed class SpaceGenerationApplyStepExecutor(
             faultInjector.ThrowIfRequested("commit-before-save");
             await context.SaveChangesAsync(CancellationToken.None);
             faultInjector.ThrowIfRequested("commit-before-commit");
+            if (write != null) await write.CommitAsync(CancellationToken.None);
             if (transaction is not null)
                 await transaction.CommitAsync(CancellationToken.None);
             return Output(
@@ -1594,6 +1601,9 @@ public sealed class SpaceGenerationApplyStepExecutor(
             cancellationToken) ?? throw Invalid("The AI Apply Run is missing.");
         if (run.ApplyJobId != lease.JobId)
             throw Invalid("The AI Apply Job is not pinned to this Run.");
+        if (run.Status != SpaceGenerationRunStatus.Succeeded &&
+            await SpaceFrozenWriteGate.IsFrozenAsync(context, run.ModelVersionId, cancellationToken))
+            throw new SpaceJobProcessingException(SpaceJobFailureKind.Input, SpaceFrozenWriteGate.Frozen, "设计版本已冻结。");
         return run;
     }
 

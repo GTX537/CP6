@@ -3,6 +3,17 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-30 补货规则、目标义务与多源建议](../development/evidence/WP10-30/DELIVERY.md)（DONE），核对时间 `2026-12-21T05:49:40.049322Z`。
+- [WP10-43 遥测真实来源、迟到读数与版本化告警](../development/evidence/WP10-43/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:20:40.979365Z`。
+- [WP13-02 设计永久冻结门与全部写者参加](../development/evidence/WP13-02/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:08:52.462319Z`。
+- [WP08-07 工序执行Basis、报工与计量预算](../development/evidence/WP08-07/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:56:16.540771Z`。
+- [WP10-08 预留Use登记、关闭与不丢保护的释放](../development/evidence/WP10-08/DELIVERY.md)（DONE），核对时间 `2026-12-21T02:37:45.950636Z`。
+- [WP11-36 FIFO移动平均标准和个别计价](../development/evidence/WP11-36/DELIVERY.md)（DONE），核对时间 `2026-12-20T15:11:49.9507398Z`。
+- [WP11-52 资产类别和卡片受控激活](../development/evidence/WP11-52/DELIVERY.md)（DONE），核对时间 `2026-12-20T13:47:42Z`。
+- [WP11-07 信用预留、特批与Sales AR最终参与](../development/evidence/WP11-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T11:06:10.8618551Z`。
+- [WP11-35 库存价值来源、所有权与收货价值](../development/evidence/WP11-35/DELIVERY.md)（DONE），核对时间 `2026-12-20T10:07:02Z`。
+- [WP08-05 材料义务账与MAT-MRP-RESIDUAL只读提供者](../development/evidence/WP08-05/DELIVERY.md)（DONE），核对时间 `2026-12-20T09:04:33.9804910Z`。
+- [WP10-07 库存预留请求、Backing与Allocation](../development/evidence/WP10-07/DELIVERY.md)（DONE），核对时间 `2026-12-20T08:10:34Z`。
 - [WP05-62 报价用途的工程技术适用性裁定与同事务复核](../development/evidence/WP05-62/DELIVERY.md)（DONE），核对时间 `2026-12-19T16:14:27.4572617Z`。
 - [WP11-13 预算审批独立激活与所有过账共同Guard](../development/evidence/WP11-13/DELIVERY.md)（DONE），核对时间 `2026-12-19T11:31:17.835489+00:00`。
 - [WP10-09 移动作业信封、扫码指令与标签任务基础](../development/evidence/WP10-09/DELIVERY.md)（DONE），核对时间 `2026-12-17T23:04:36.383067+00:00`。

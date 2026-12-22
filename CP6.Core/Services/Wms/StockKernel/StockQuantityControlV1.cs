@@ -12,7 +12,7 @@ internal sealed record StockReleaseProtectionV1(Guid Subject, long Revision, Ful
 internal sealed record StockControlAdmissionV1(StockActionSourceV1 Source,Guid Subject,Guid Binding,
     Guid Environment,string Mode,FulfilmentRefV1 Grant,string Ceiling,ReturnStockCodeV1 Unit,
     IReadOnlyDictionary<Guid,ReturnStockDimensionsV1> Pools, StockReleaseProtectionV1? ReleaseProtection = null,
-    Guid OriginalCommand = default);
+    Guid OriginalCommand = default, StockReservationPoolV1? ReservationPool = null);
 internal sealed record StockControlReceiptV1(Guid Operation,Guid Command,Guid Subject,long Revision,string Kind,string Unbacked,
     Guid[] Movements,ReturnStockPoolVersionV1[] Pools,StockControlChangeV1[] Changes,FulfilmentRefV1 Authority,string EffectDigest);
 internal interface IStockControlSourceV1
@@ -30,6 +30,8 @@ internal static class StockQuantityControlV1
         StockActionInputV1 request,StockSourceCanonicalV1 locator)
     {
         var cut=StockQuantityActionV1.Bind(db,access,facts.Source,request);
+        if (facts.ReservationPool!=null && locator.Producer!="WMS-RSV")
+            throw RmaFormalStoreV1.Error("STOCK_POOL_DIMENSION_UNPROVEN",409);
         if (facts.Environment==Guid.Empty || facts.Mode is not ("REAL" or "DEMO")) throw RmaFormalStoreV1.Error("ACTION_DEFINITION_MISMATCH",409);
         cut=cut with { ScopeDigest=RmaFormalStoreV1.Digest(new { facts.Environment,facts.Mode,Target=facts.Source.Action.Scope }),
             ControlIds=[facts.Subject] };
@@ -62,6 +64,9 @@ internal static class StockQuantityControlV1
         var saved=document.RootElement;
         var definition=saved.GetProperty("definition").Deserialize<StockActionDefinitionV1>(RmaFormalStoreV1.Json)!;
         var plan=await provider.ReadAsync(db,reader,definition.Locator,false,ct);
+        if (saved.TryGetProperty("reservationPool",out var pool) && pool.ValueKind!=JsonValueKind.Null &&
+            (plan?.ReservationPool is null || RmaFormalStoreV1.Digest(plan.ReservationPool)!=
+             RmaFormalStoreV1.Digest(pool.Deserialize<StockReservationPoolV1>(RmaFormalStoreV1.Json)))) return null;
         if (plan==null || plan.Subject!=receipt.Subject || plan.Source.Action.Locator!=definition.Locator || plan.Source.Action.ActionRef!=definition.ActionRef ||
             plan.Environment!=saved.GetProperty("environment").GetGuid() || plan.Mode!=saved.GetProperty("mode").GetString() ||
             plan.Source.Actor!=reader.ActorId || plan.Source.Tenant!=db.CurrentTenantId ||

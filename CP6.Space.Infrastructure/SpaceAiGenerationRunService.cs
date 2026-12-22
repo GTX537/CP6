@@ -16,7 +16,8 @@ public sealed class SpaceAiGenerationRunService(
     ISpaceDesignAccessEvaluator access,
     ISpaceClock clock,
     ISpaceAiTenantPolicySource policySource,
-    ISpaceAiRunRecoveryService recovery) : ISpaceAiGenerationRunService
+    ISpaceAiRunRecoveryService recovery,
+    ISpaceDesignWriteAuthority? writeAuthority = null) : ISpaceAiGenerationRunService
 {
     private const string CreateOperation = "space.ai-generation-run.create";
     private static readonly JsonSerializerOptions JsonOptions =
@@ -72,10 +73,7 @@ public sealed class SpaceAiGenerationRunService(
             new { versionId, expectedVersionRowVersion, request = normalized },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(idempotencyKey);
-        var replay = await ReadReplayAsync(
-            keyHash,
-            requestHash,
-            cancellationToken);
+        var replay = await ReadCreateReplayAsync(versionId, request, keyHash, requestHash, cancellationToken);
         if (replay is not null)
             return replay;
 
@@ -245,10 +243,7 @@ public sealed class SpaceAiGenerationRunService(
             new { versionId, expectedVersionRowVersion, request = normalized },
             JsonOptions));
         var keyHash = IdempotencyKeyHash(idempotencyKey);
-        var replay = await ReadReplayAsync(
-            keyHash,
-            requestHash,
-            cancellationToken);
+        var replay = await ReadCreateReplayAsync(versionId, request, keyHash, requestHash, cancellationToken);
         if (replay is not null)
             return replay;
 
@@ -347,6 +342,7 @@ public sealed class SpaceAiGenerationRunService(
             "The model was not found.",
             "refresh-model");
         access.EnsureSiteAccess(model.SiteId, write: true);
+        await SpaceFrozenWriteGate.CheckAsync(context, versionId, cancellationToken);
         EnsureExpectedVersion(version, expectedVersionRowVersion);
         if (version.Status != SpaceVersionStatus.Draft ||
             version.ContentRevision != request.ExpectedContentRevision)
@@ -622,6 +618,26 @@ public sealed class SpaceAiGenerationRunService(
         }
     }
 
+    private async Task<SpaceAiGenerationRunAcceptedDto?> ReadCreateReplayAsync(Guid versionId,
+        CreateSpaceAiGenerationRunRequest request, string keyHash, string requestHash, CancellationToken ct)
+    {
+        var frozen = await SpaceFrozenWriteGate.ReadFrozenAsync(context, versionId, writeAuthority, async () =>
+        {
+            var model = await SpaceFrozenWriteGate.SourceModelAsync(context, versionId, request.SourceId,
+                context.Sources, ct) ?? throw Problem(SpaceErrorCodes.SourceNotFound, 404,
+                "未找到该版本的 CAD 来源。", "select-confirmed-cad-source");
+            access.EnsureSiteAccess(model.SiteId, write: false);
+            var runs = context.GenerationRuns.AsNoTracking().Where(x =>
+                x.ModelVersionId == versionId && x.SourceId == request.SourceId && x.SiteId == model.SiteId);
+            if (request.BasedOnRunId is { } original)
+                await SpaceAiAtomicApplyService.LoadRunAsync(runs, access, original, write: false, ct);
+            var accepted = await ReadReplayAsync(keyHash, requestHash, ct) ?? throw SpaceFrozenWriteGate.Rejected();
+            await SpaceAiAtomicApplyService.LoadRunAsync(runs, access, accepted.RunId, write: false, ct);
+            return accepted;
+        }, ct);
+        return frozen ?? await ReadReplayAsync(keyHash, requestHash, ct);
+    }
+
     private async Task<SpaceAiGenerationRunAcceptedDto?> ReadReplayAsync(
         string keyHash,
         string requestHash,
@@ -736,15 +752,13 @@ public sealed class SpaceAiGenerationRunService(
     private async Task<IDbContextTransaction?> BeginTransactionAsync(
         CancellationToken cancellationToken) =>
         context.Database.IsRelational()
-            ? await context.Database.BeginTransactionAsync(
-                IsolationLevel.Serializable,
-                cancellationToken)
+            ? await SpaceDesignWriteTransaction.BeginForPermissionAsync(context, writeAuthority, "space:model:generate-ai", cancellationToken)
             : null;
 
-    private static Task CommitAsync(
+    private Task CommitAsync(
         IDbContextTransaction? transaction,
         CancellationToken cancellationToken) =>
-        transaction?.CommitAsync(cancellationToken) ?? Task.CompletedTask;
+        transaction == null ? Task.CompletedTask : SpaceDesignWriteTransaction.CommitAsync(context, writeAuthority, transaction, cancellationToken);
 
     private static async Task RollbackAsync(
         IDbContextTransaction? transaction)

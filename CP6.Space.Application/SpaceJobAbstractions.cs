@@ -16,7 +16,11 @@ public sealed record SpaceJobLease(
     byte[] RowVersion,
     bool CancellationRequested = false,
     long ProgressDone = 0,
-    long ProgressTotal = 0);
+    long ProgressTotal = 0)
+{
+    // 领取代次由 AttemptId 与 AttemptNo 确定。同代续租和进度只能推进修订。
+    public long LeaseRevision { get; init; }
+}
 
 public sealed record SpaceReusableCheckpoint(
     Guid StepId,

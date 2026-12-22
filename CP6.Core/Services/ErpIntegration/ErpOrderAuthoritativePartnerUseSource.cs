@@ -21,10 +21,15 @@ internal sealed class ErpOrderAuthoritativePartnerUseSource(BusinessPartnerMappi
 
     public async Task<BpUseMappingProof?> ReadAsync(CP6Context db, DbTransaction transaction, ErpOrderRequested original,
         Guid bp, string legalEntityKey, CancellationToken ct)
+        => await ReadMappingAsync(db, transaction, original.TenantId, original.AccountId, original.BusinessPartnerKey,
+            bp, legalEntityKey, ct);
+
+    internal async Task<BpUseMappingProof?> ReadMappingAsync(CP6Context db, DbTransaction transaction, Guid tenant,
+        Guid accountId, string partnerKey, Guid bp, string legalEntityKey, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db, transaction, serializable: true);
-        if (original.TenantId != db.CurrentTenantId || !await db.Database.SqlQuery<bool>($"""
-            SELECT main_bp.use_scope_held({original.TenantId},{legalEntityKey},false) AS "Value"
+        if (tenant != db.CurrentTenantId || !await db.Database.SqlQuery<bool>($"""
+            SELECT main_bp.use_scope_held({tenant},{legalEntityKey},false) AS "Value"
             """).SingleAsync(ct)) throw BpUseScopeGate.LockUnproven();
 
         var rows = await db.Database.SqlQuery<CurrentMapping>($"""
@@ -37,8 +42,8 @@ internal sealed class ErpOrderAuthoritativePartnerUseSource(BusinessPartnerMappi
               JOIN main_bp.mapping_account_observations a ON a.tenant_id=r.tenant_id AND a.observation_id=r.identity_observation_id
               JOIN main_bp.mapping_owner_decisions d ON d.tenant_id=s.tenant_id AND d.legal_entity_key=s.legal_entity_key
                    AND d.account_id=s.account_id AND d.position=s.decision_position AND d.mapping_revision=r.revision
-             WHERE s.tenant_id={original.TenantId} AND s.legal_entity_key={legalEntityKey} AND s.account_id={original.AccountId}
-               AND r.bp_id={bp} AND r.business_partner_key={original.BusinessPartnerKey} AND NOT s.owner_conflict AND g.active
+             WHERE s.tenant_id={tenant} AND s.legal_entity_key={legalEntityKey} AND s.account_id={accountId}
+               AND r.bp_id={bp} AND r.business_partner_key={partnerKey} AND NOT s.owner_conflict AND g.active
                AND g.account_business_version=a.identity_version AND g.authority_hash=a.authority_hash
              FOR SHARE OF s,c,g
             """).ToListAsync(ct);
@@ -51,13 +56,13 @@ internal sealed class ErpOrderAuthoritativePartnerUseSource(BusinessPartnerMappi
             SELECT position AS "Position",mapping_revision AS "MappingRevision",decision_id AS "DecisionId",scope_epoch AS "ScopeEpoch",
                 authority_hash AS "AuthorityHash",digest AS "Digest",decision_body AS "Body",proof_body AS "Proof"
               FROM main_bp.mapping_owner_decisions
-             WHERE tenant_id={original.TenantId} AND legal_entity_key={legalEntityKey} AND account_id={original.AccountId} AND position={current.Position}
+             WHERE tenant_id={tenant} AND legal_entity_key={legalEntityKey} AND account_id={accountId} AND position={current.Position}
             """).SingleOrDefaultAsync(ct);
-        if (signed is null || !BusinessPartnerWorkspaceV1.VerifyCurrentOwnerSelection(signed, decision, verifier, original.AccountId,
+        if (signed is null || !BusinessPartnerWorkspaceV1.VerifyCurrentOwnerSelection(signed, decision, verifier, accountId,
             current.Scope, current.Revision, current.Code, current.AccountVersion, clock.GetUtcNow())) return null;
 
-        var snapshot = new BpUseMapping(original.AccountId, legalEntityKey, current.Revision.ToString(CultureInfo.InvariantCulture),
+        var snapshot = new BpUseMapping(accountId, legalEntityKey, current.Revision.ToString(CultureInfo.InvariantCulture),
             "LINKED", current.Code, current.SemanticHash);
-        return new(transaction, original.TenantId, bp, current.Revision, snapshot, false);
+        return new(transaction, tenant, bp, current.Revision, snapshot, false);
     }
 }

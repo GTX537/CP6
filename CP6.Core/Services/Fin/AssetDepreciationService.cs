@@ -96,6 +96,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     private async Task<FinResult> RunCoreAsync(FiscalPeriod? period, string userId, DepreciationRunMode mode, bool duringClose = false)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var purpose = duringClose ? FiscalPeriodWriteGateV1.Purpose.CloseDepreciation : FiscalPeriodWriteGateV1.Purpose.Ordinary;
         if (period == null || !FiscalPeriodWriteGateV1.Check(period, purpose: purpose).Ok) return FinResult.Fail("FA007");
         var periodId = period.Id;
@@ -167,6 +168,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
     private async Task<FinResult> PostCoreAsync(DepreciationRun? run, string userId, FiscalPeriod? held = null,
         Func<JournalEntry, Task<FinResult>>? postForClose = null)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         if (run == null) return FinResult.Fail("FA006");
         if (run.Status != DepreciationRunStatus.Draft) return FinResult.Fail("FA009");
         if (run.JournalEntryId != null) return FinResult.Pass();
@@ -232,6 +234,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     private async Task<FinResult> ReverseCoreAsync(Guid runId, string userId, string reason)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var run = await _db.DepreciationRuns.FindAsync(runId);
         if (run == null) return FinResult.Fail("FA006");
         if (run.Status != DepreciationRunStatus.Posted) return FinResult.Fail("FA009");
@@ -272,6 +275,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     private async Task<FinResult> SetWorkloadCoreAsync(Guid entryId, decimal workload)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var entry = await _db.DepreciationEntries.FindAsync(entryId);
         if (entry == null) return FinResult.Fail("FA006");
         if (entry.Method != DepreciationMethod.UnitsOfProduction) return FinResult.Fail("FA008");
@@ -309,6 +313,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     private async Task<FinResult> AccrueCoreAsync(FiscalPeriod? period, string userId, Func<JournalEntry, Task<FinResult>>? postForClose)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         if (period is null) return FinResult.Fail("FA007");
         var periodId = period.Id;
         var batch = await _db.DepreciationRuns
@@ -329,6 +334,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     public async Task<FinResult> PreCloseWorkloadCheckAsync(Guid periodId)
     {
+        if (await AssetControlGateV1.Registered(_db)) return FinResult.Fail(AssetControlGateV1.Required);
         var period = await _db.FiscalPeriods.FindAsync(periodId);
         if (period == null) return FinResult.Fail("FA007");
         var ym = $"{period.Year:D4}-{period.Month:D2}";
@@ -343,6 +349,7 @@ public sealed class AssetDepreciationService : IAssetDepreciationService
 
     private async Task<DisposalFinalResult> AccrueDisposalFinalCoreAsync(Guid assetCardId, Guid periodId, string userId)
     {
+        if (await AssetControlGateV1.Registered(_db)) return new() { Ok = false, Code = AssetControlGateV1.Required };
         var period = await FiscalPeriodWriteGateV1.ForIdAsync(_db, periodId);
         if (period == null || !FiscalPeriodWriteGateV1.Check(period).Ok) return new() { Ok = false, Code = "FA007" };
         var ym = $"{period.Year:D4}-{period.Month:D2}";

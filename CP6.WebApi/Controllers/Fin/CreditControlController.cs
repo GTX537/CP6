@@ -108,7 +108,76 @@ public class CreditControlController : ControllerBase
     public Task<IActionResult> Command([FromServices] CreditExposureOwnerV1 owner,
         [FromHeader(Name = "X-Finance-Context")] Guid context, string commandId, [FromQuery] string? method,
         [FromQuery] string? canonicalRoute, CancellationToken ct) =>
-        CreditResult(() => owner.CommandAsync(context, commandId, method, canonicalRoute, ct));
+        canonicalRoute == CreditExposureOwnerV1.EvaluationRoute
+            ? CreditResult(() => owner.CommandAsync(context, commandId, method, canonicalRoute, ct))
+            : CreditResult(() => owner.WriteResultAsync(context, commandId, method, canonicalRoute, ct));
+
+    [HttpGet(CreditExposureOwnerV1.Api + "/options")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Options([FromServices] CreditExposureOwnerV1 owner, [FromQuery] string? number, CancellationToken ct)
+        => CreditResult(() => owner.OptionsAsync(number, ct));
+
+    [HttpPost(CreditExposureOwnerV1.ReservationRoute)]
+    [OrderOwnerResult]
+    public Task<IActionResult> Reserve([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, [FromBody] JsonElement body, CancellationToken ct)
+        => Booking<CreditReserveV1>(body, command => owner.ReserveAsync(context, command, ct));
+
+    [HttpGet(CreditExposureOwnerV1.ReservationRoute + "/{id}")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Reservation([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string id, CancellationToken ct)
+        => CreditResult(() => owner.ReservationAsync(context, VisibleId(id), ct));
+
+    [HttpPost(CreditExposureOwnerV1.ReservationRoute + "/{id}/release")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Release([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string id, [FromBody] JsonElement body, CancellationToken ct)
+        => Booking<CreditCommandV1>(body, command => owner.ReleaseAsync(context, VisibleId(id), command, MatchHeader(), ct));
+
+    [HttpPost(CreditExposureOwnerV1.ExceptionRoute)]
+    [OrderOwnerResult]
+    public Task<IActionResult> RequestException([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, [FromBody] JsonElement body, CancellationToken ct)
+        => Booking<CreditRequestV1>(body, command => owner.RequestAsync(context, command, ct));
+
+    [HttpGet(CreditExposureOwnerV1.ExceptionRoute + "/{id}")]
+    [OrderOwnerResult]
+    public Task<IActionResult> ExceptionResult([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string id, CancellationToken ct)
+        => CreditResult(() => owner.ExceptionAsync(context, VisibleId(id), ct));
+
+    [HttpPost(CreditExposureOwnerV1.ExceptionRoute + "/{id}/decisions")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Decide([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string id, [FromBody] JsonElement body, CancellationToken ct)
+        => Booking<CreditDecisionV1>(body, command => owner.DecideAsync(context, VisibleId(id), command, MatchHeader(), ct));
+
+    [HttpPost(CreditExposureOwnerV1.ExceptionRoute + "/{id}/revoke")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Revoke([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string id, [FromBody] JsonElement body, CancellationToken ct)
+        => Booking<CreditCommandV1>(body, command => owner.RevokeAsync(context, VisibleId(id), command, MatchHeader(), ct));
+
+    [HttpPost(CreditExposureOwnerV1.AdminRoute + "/{step}")]
+    [OrderOwnerResult]
+    public Task<IActionResult> Cutover([FromServices] CreditExposureOwnerV1 owner,
+        [FromHeader(Name = "X-Finance-Context")] Guid context, string step, [FromBody] JsonElement body, CancellationToken ct)
+        => Booking<CreditAdminV1>(body, command => owner.CutoverAsync(context, step, command, MatchHeader(), ct));
+
+    private string? MatchHeader() => Request.Headers.IfMatch.Count == 0 ? null : Request.Headers.IfMatch.ToString();
+
+    private async Task<IActionResult> Booking<T>(JsonElement body, Func<T, Task<CreditWriteResultV1>> apply) where T : class
+    {
+        if (body.ValueKind != JsonValueKind.Object) return CreditError(400, "INVALID_FIELD");
+        if (DuplicateMember(body, "") is { } field) return CreditError(400, "INVALID_FIELD", field);
+        if (!body.TryGetProperty("commandId", out var key) || key.ValueKind != JsonValueKind.String)
+            return CreditError(428, "IDEMPOTENCY_OR_PRECONDITION_REQUIRED");
+        T command;
+        try { command = body.Deserialize<T>(EvaluationJson) ?? throw new JsonException(); }
+        catch (JsonException error) { return CreditError(400, "INVALID_FIELD", JsonPointer(error.Path)); }
+        return await CreditResult(() => apply(command), new(key.GetString()!, "POST", Request.Path.Value!));
+    }
 
     private static readonly JsonSerializerOptions EvaluationJson = new(JsonSerializerDefaults.Web)
     {
@@ -139,7 +208,13 @@ public class CreditControlController : ControllerBase
 
     private async Task<IActionResult> CreditResult<T>(Func<Task<T>> call, CreditCommandQueryRefV1? command = null)
     {
-        try { return Ok(await call()); }
+        try
+        {
+            var result = await call();
+            if (result is CreditReservationV1 reservation) Response.Headers.ETag = reservation.ETag;
+            if (result is CreditExceptionV1 exception) Response.Headers.ETag = exception.ETag;
+            return Ok(result);
+        }
         catch (OrderPriceCorrectionException error)
         {
             if (error.Status == 404) return CreditError(404, "CREDIT_RESOURCE_NOT_FOUND");

@@ -88,6 +88,18 @@ public partial class StockMovementService
             throw Error("STOCK_ACTION_VERSION_CONFLICT",409);
         var currentRevision=await StockQuantityControlV1.CurrentRevision(_db,admitted.Subject,ct,committed);
         var (changes,unbacked)=await StockQuantityControlV1.Changes(_db,admitted,request,prior,currentRevision,committed,ct);
+        if(request.WriteKind is "CLAIM_BACKING" or "CLAIM_ALLOCATE" or "CLAIM_RELEASE" or "CLAIM_REBIND" &&
+            admitted.ReservationPool==null && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
+            throw Error("STOCK_POOL_VERSION_CONFLICT",409);
+        if(request.WriteKind=="CLAIM_PICK" && await Reservations.ReservationUseGateV1.Registered(_db,admitted.Subject,ct))
+        {
+            var input=request.Input;
+            await Reservations.ReservationUseGateV1.Posting(_db,access,provider,locator,"PICK",cut.Authority,
+                admitted.Source.Action.Scope,[new(admitted.Subject,input.GetProperty("allocationId").GetGuid(),
+                    input.GetProperty("expectedClaimRevision").GetString()!,
+                    input.GetProperty("spans").Deserialize<ReturnStockSpanV1[]>(RmaFormalStoreV1.Json)!,"ALLOCATED")],
+                ct,input.GetProperty("pickExecutionRef").Deserialize<FulfilmentRefV1>(RmaFormalStoreV1.Json));
+        }
         await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db,
             changes.Where(change=>change.Change>0 && change.Control.State!="HOLD" && change.Span.RootId != quality?.Root)
                 .Select(change=>change.Span.RootId).Distinct().ToArray(),committed,ct);
@@ -102,6 +114,8 @@ public partial class StockMovementService
         var expected=request.WriteKind=="CLAIM_CREATE"
             ? new[]{new ReturnStockPoolVersionV1(request.Input.GetProperty("poolId").GetGuid(),request.Input.GetProperty("expectedPoolRevision").GetString()!)}
             : request.Input.GetProperty("expectedPools").Deserialize<ReturnStockPoolVersionV1[]>(RmaFormalStoreV1.Json)!;
+        if (admitted.ReservationPool is { } domain)
+            expected=await domain.Resolve(_db,reader,admitted,request,expected,deltas,ct);
         if (expected.Length!=expected.DistinctBy(v=>v.PoolId).Count() || expected.Any(v=>v.PoolId==Guid.Empty) ||
             !expected.Select(v=>v.PoolId).ToHashSet().SetEquals(admitted.Pools.Keys) ||
             deltas.Keys.Any(id=>!admitted.Pools.ContainsKey(id))) throw Error("STOCK_POOL_VERSION_CONFLICT",409);
@@ -139,12 +153,17 @@ public partial class StockMovementService
         var receipt=new StockControlReceiptV1(id,command,admitted.Subject,revision,request.WriteKind,RmaRangeSetV1.Text(unbacked),
             movements.ToArray(),versions.ToArray(),changes.ToArray(),cut.Authority,cut.BusinessDigest);
         var result=new StockPostingOriginalV1(QuantityOwner,id,Digest(receipt));
+        // 旧入口原件保持逐字节相同。逻辑池入口另存完整向量，回读不能换位置或使用新版本。
+        var intent=admitted.ReservationPool==null
+            ? Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
+                admitted.ReleaseProtection,admitted.OriginalCommand })
+            : Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
+                admitted.ReleaseProtection,admitted.OriginalCommand,admitted.ReservationPool });
         await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_stock_posting_v1.action_results(tenant_id,subject_id,revision,terminal_owner,terminal_id,
                 actor_id,command_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{receipt.Subject},{revision},{QuantityOwner},{id},{access.ActorId},{command},{Encode(receipt)},
-                {Encode(new { Definition=admitted.Source.Action,admitted.Environment,admitted.Mode,Request=request,
-                    admitted.ReleaseProtection,admitted.OriginalCommand })})
+                {intent})
             """,ct);
         for(var i=0;i<changes.Count;i++)
         {
