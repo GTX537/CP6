@@ -55,7 +55,7 @@ public sealed partial class PurchaseOrderCommercialOwner
             supplierCommitmentChanged = disputed,
             content,
             contentHash = Hash(Canonical(content)),
-            events = events.Where(e => e.Kind != WorkEvent && e.Kind != LateEvent)
+            events = events.Where(e => e.Kind != WorkEvent && e.Kind != LateEvent && e.Kind != ReceiptDifferenceEvent)
                 .Select(e => new { e.Id, e.Kind, e.Ordinal, e.At, version = Version(e.Id), data = Parse<JsonElement>(e.Body) })
         };
     }, ct);

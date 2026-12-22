@@ -32,6 +32,7 @@ public sealed partial class PurchaseOrderCommercialOwner
         if (works.Length==0) return original;
         var stopped = works.SelectMany(w=>w.Current.Paths).Where(p=>p.State is "SEALED_NO_EFFECT" or "STOPPED_BEFORE_EXECUTION")
             .Select(p=>p.ReceiptId).ToHashSet();
+        var disputed = Differences(events).Select(d=>d.Slice.PortionId).ToHashSet();
         var directory = new List<PurchaseReceiptScheduleV1>();
         foreach (var schedule in original.Schedules)
         {
@@ -44,8 +45,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                     .Sum(w=>AmountOf(w.Proposal.Items.Single(i=>Id(i.PortionId)==part.EffectId).Quantity));
                 Require(debit<=part.Ceiling,"PO_SOURCE_CONFLICT",409);
                 ceiling -= debit;
-                if (!relevant.Any(Barrier) && part.Ceiling>debit && !events.Any(e=>e.Kind==LateEvent &&
-                    Parse<LateArrival>(e.Body).PortionIds.Contains(part.EffectId))) leaves.Add(part with { Ceiling=part.Ceiling-debit });
+                if (!relevant.Any(Barrier) && part.Ceiling>debit && !disputed.Contains(part.EffectId))
+                    leaves.Add(part with { Ceiling=part.Ceiling-debit });
             }
             if (leaves.Count!=0) directory.Add(schedule with { Ceiling=ceiling, Portions=[..leaves] });
         }
@@ -116,6 +117,13 @@ public sealed partial class PurchaseOrderCommercialOwner
         Require(paths.SelectMany(p=>p.Parts).All(p=>entries.Any(e=>e.part.EffectId==p.PortionId &&
             e.line.Id==p.LineId && e.schedule.Id==p.ScheduleId)),"PO_GR_SCOPE_UNPROVEN",409);
         foreach (var proof in works.SelectMany(w=>w.Proofs).Distinct()) await ReadEvidence(a,a.At(order.SiteKey),proof,false,ct);
+        var differences = Differences(events);
+        foreach (var difference in differences.DistinctBy(d=>d.Fact))
+        {
+            await ReceiptEvidence(a,order,difference.Fact,GoodsReceiptWireV1.Producer,false,ct);
+            await ReceiptEvidence(a,order,difference.Movement,"WMS",false,ct);
+        }
+        var late = differences.ToLookup(d=>d.Slice.PortionId);
         var heads = ResponseHeads(events);
         var confirmed = events.Where(e=>e.Kind=="CONFIRMATION_APPLIED" && e.Revision==order.Revision)
             .SelectMany(e=>Parse<Confirmed>(e.Body).ResponseHeadBindings).ToLookup(b=>Id(b.ScheduleId));
@@ -131,7 +139,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                 .Where(d=>d.EffectId==id).Sum(d=>AmountOf(d.Quantity));
             var effective = account.Executed-cancelled-transferred;
             var slices = paths.SelectMany(p=>p.Parts.Where(l=>l.PortionId==id).Select(l=>(p,l))).ToArray();
-            var received = slices.Where(x=>x.l.Amounts.PhysicalRoot!=null).Sum(x=>AmountOf(x.l.PoQuantity));
+            var received = slices.Where(x=>x.l.Amounts.PhysicalRoot!=null).Sum(x=>AmountOf(x.l.PoQuantity))
+                + late[id].Sum(d=>AmountOf(d.Slice.Quantity));
             var transit = slices.Where(x=>x.l.Amounts.PhysicalRoot==null && x.p.State is not ("SEALED_NO_EFFECT" or "STOPPED_BEFORE_EXECUTION"))
                 .Sum(x=>AmountOf(x.l.PoQuantity));
             var over = Math.Max(0,received-effective);
@@ -142,7 +151,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                 state="DISPUTED";
             else if (state=="OPEN" && relevant.Any(Barrier))
                 state=relevant.Any(w=>Barrier(w) && w.Outcome=="APPLIED") ? "CLOSED" : "HELD";
-            if (events.Any(e=>e.Kind==LateEvent && Parse<LateArrival>(e.Body).PortionIds.Contains(id))) state="DISPUTED";
+            if (late.Contains(id) || state=="CLOSED" && events.Any(e=>e.Kind==LateEvent &&
+                Parse<LateArrival>(e.Body).PortionIds.Contains(id))) state="DISPUTED";
             items.Add(new(line.Id,schedule.Id,id,part.ClaimId,part.Share.NativeGrant,part.Share.ExpectedVersion,part.Share.PrId,
                 part.Share.LineId,account.RootId,account.SourceDigest,part.Share.UomCode,Qty(account.Executed),Qty(effective),
                 Qty(received),Qty(transit),Qty(account.Disposed),Qty(transferred),Qty(over),
@@ -150,14 +160,15 @@ public sealed partial class PurchaseOrderCommercialOwner
         }
         var actions = WorkActions.Where(x=>a.Can(x.Value) && a.CanWrite("Commercial") && a.CanWrite("Source"))
             .Select(x=>x.Key).ToArray();
-        return new(order.Id,order.Revision,release.Id,Version(events[^1].Id),[..items],arrivals,paths,works,actions);
+        return new(order.Id,order.Revision,release.Id,Version(events[^1].Id),[..items],arrivals,paths,works,actions,differences);
     }
 
     private sealed record LateArrival(Guid ArrivalId,Guid[] PortionIds,Guid[] Applications,PoSourceDisposition[] PriorDispositions);
     internal async Task PreserveLateArrival(GoodsReceiptArrivalV1 arrival,CancellationToken ct)
     {
         var events = await Events(arrival.PoId,ct,committedOnly:true);
-        var closed = LatestWorks(events).Where(w=>w.Outcome=="APPLIED" && w.Kind!="DELAY").ToArray();
+        // 商品和单位只能说明到货可能涉及已关闭的订单。取消或转移的具体区间必须另有实收原件证明。
+        var closed = LatestWorks(events).Where(w=>w.Outcome=="APPLIED" && w.Kind is "RECEIVING_CLOSE" or "PROCUREMENT_CLOSE").ToArray();
         if (closed.Length==0) return;
         var header = await Headers(true).SingleAsync(h=>h.Id==arrival.PoId,ct);
         if (arrival.Site!=header.SiteKey || arrival.Supplier!=header.Supplier) return;

@@ -29,4 +29,18 @@ internal sealed record PoWorkState(Guid WorkId, Guid RevisionId, Guid ReleaseId,
     PoWorkHold[] Holds, PoWorkCut Frozen, PoWorkCut Current, string[] Dependencies, RfqRef[] Proofs, Guid? ApplicationId,
     Guid? SuccessorRevisionId, PoTransfer[] Transfers, PoSourceDisposition[] Dispositions, string? ReasonCode, string Reason);
 internal sealed record PoFulfilmentView(Guid OrderId, Guid RevisionId, Guid ReleaseId, string Version, PoWorkSource[] Items,
-    PoArrivalScope[] Arrivals, PoReceiptPath[] Paths, PoWorkState[] Works, string[] Actions);
+    PoArrivalScope[] Arrivals, PoReceiptPath[] Paths, PoWorkState[] Works, string[] Actions, PoReceiptDifference[] LateReceipts);
+
+// 迟报由 GR 证明原事实和原截止的关系，库存移动独立证明同一批物理分片。数量沿用 PO 单位。
+internal sealed record PoReceiptIdentity(string LedgerKey, string DocumentId, string DocumentLineId, string AllocationKey);
+internal sealed record PoPhysicalSlice(Guid SliceId, Guid PhysicalRoot, Guid LineId, Guid ScheduleId, Guid PortionId,
+    string Quantity, string UomCode);
+internal sealed record PoPostedMovement(RfqRef Reference, Guid Environment, Guid OrderId, PoReceiptIdentity Identity,
+    DateTimeOffset EffectiveAt, string State, PoPhysicalSlice[] Slices);
+internal sealed record PoLateAllocation(PoPhysicalSlice Slice, Guid ApplicationId, FulfilmentRefV1 Cutoff, string From, string To);
+internal sealed record PoLateReceiptFact(RfqRef Reference, Guid OrderId, Guid RevisionId, Guid ReleaseId, PoReceiptIdentity Identity,
+    DateTimeOffset EffectiveAt, string State, FulfilmentRefV1 Movement, string TotalQuantity, PoLateAllocation[] ReceiptAllocations);
+internal sealed record PoReceiptDifference(Guid OperationId, Guid ApplicationId, Guid WorkId, string WorkVersion,
+    Guid ApplicationEventId, FulfilmentRefV1 Cutoff, PoSourceDisposition PriorDisposition, FulfilmentRefV1 Fact,
+    PoReceiptIdentity Identity, DateTimeOffset EffectiveAt, FulfilmentRefV1 Movement, PoPhysicalSlice Slice,
+    string From, string To, string ReasonCode, string SourceState);

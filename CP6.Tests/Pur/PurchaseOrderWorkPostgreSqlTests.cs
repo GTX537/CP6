@@ -186,6 +186,161 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(hidden.Content, (await Read(key)).Content);
     }
 
+    private static async Task<PoWorkState> CancelRemainder(PoFixture f,string quantity,Guid? applyKey=null)
+    {
+        var start=f.Input("CANCEL",Guid.NewGuid(),(await f.State()).Version,quantity);
+        await f.Command(start);
+        var pending=(await f.State()).Works.Single();
+        await f.Prove(pending);
+        await f.Command(f.Resume(pending),applyKey);
+        var applied=(await f.State()).Works.Single();
+        Assert.Equal("APPLIED",applied.Outcome);
+        return applied;
+    }
+
+    private static async Task<Guid> NotifyTen(PoFixture f)
+    {
+        var arrival=await f.Gr.ReadArrivalAsync(f.Arrival,default);
+        var reference=GrTestRef("SIMULATED_ARRIVAL_OWNER",Guid.NewGuid().ToString("D"));
+        f.Professional.AdditionalArrival=arrival with { Id=Guid.Empty,Evidence=reference,EventId="隔离模拟另一到货通知",
+            Lines=[arrival.Lines.Single() with {Quantity="10"}] };
+        return (await f.Gr.RegisterArrivalAsync(Guid.NewGuid(),new(f.Order,reference),default)).ResourceId;
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_05_partial_cancel_keeps_remaining_receipt_budget_for_another_arrival()
+    {
+        await using var h=await Seed();
+        var f=await PurchaseWorkFixture(h);
+        await f.Receive("0","40",true);
+        await CancelRemainder(f,"20");
+        var next=f with {Arrival=await NotifyTen(f)};
+        var notified=await next.State();
+        Assert.Equal(2,notified.Arrivals.Length);
+        Assert.Empty(notified.LateReceipts);
+        var item=notified.Items.Single();
+        Assert.Equal(("OPEN","80.000000","40.000000","40.000000"),(item.State,item.Effective,item.Received,item.Available));
+        await next.Receive("0","10",true);
+        var after=await next.State();
+        item=after.Items.Single();
+        Assert.Equal(("OPEN","50.000000","30.000000","20.000000","0.000000"),
+            (item.State,item.Received,item.Available,item.Disposed,item.OverExecution));
+        Assert.Equal(2,after.Paths.Count(p=>p.State=="POSTED"));
+        Assert.Equal("GR_PO_OVER_RECEIPT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            f.Gr.RegisterReceiptAsync(Guid.NewGuid(),new(f.Arrival,f.Revision,[new("1",f.Line,f.Schedule,f.Portion,new("40","71"))]),default))).Message);
+        Assert.Equal(0,await h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant} AND topic='PO_SOURCE_CONFLICT'
+            """).SingleAsync());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP07_05_late_posted_original_reconciles_cancelled_slice_once_without_permit()
+    {
+        var fault=new CommitFault();
+        await using var h=await Seed(fault);
+        var f=await PurchaseWorkFixture(h);
+        await f.Receive("0","40",true);
+        var at=DateTimeOffset.UtcNow;
+        var applyKey=Guid.NewGuid();
+        var applied=await CancelRemainder(f,"60",applyKey);
+        var originalReply=await f.Purchase.Original(applyKey,default);
+        var arrival=await NotifyTen(f);
+        var before=await f.State();
+        var prior=applied.Dispositions.Single();
+        Assert.Equal("40.000000",before.Items.Single().Received);
+        Assert.Empty(before.LateReceipts);
+        var cutoff=applied.Proofs.Single(p=>p.Owner=="PO_GR_CUTOFF");
+        var cutBytes=await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_po_v1.evidence WHERE tenant_id={h.Tenant} AND kind={cutoff.Owner}
+              AND source_key={cutoff.Id} AND version={cutoff.Version}
+            """).SingleAsync();
+        var cutRef=new FulfilmentRefV1(cutoff.Owner,cutoff.Id,cutoff.Version,Hash(cutBytes));
+        // 只模拟两份有读权的已提交专业原件。PO 依据原应用核量，夹具不写 PO 实收、许可或差异。
+        var identity=new PoReceiptIdentity("SIMULATED-GR","隔离漏报原件","1","P1");
+        var slice=new PoPhysicalSlice(Guid.NewGuid(),Guid.NewGuid(),f.Line,f.Schedule,f.Portion,"10.000000","EA");
+        var allocation=new PoLateAllocation(slice,prior.ApplicationId,cutRef,"40.000000","50.000000");
+        async Task<FulfilmentRefV1> Evidence(PoLateAllocation part,PoReceiptIdentity source,bool stock=true,
+            FulfilmentRefV1? existingMovement=null,PoLateAllocation? second=null,DateTimeOffset? effectiveAt=null)
+        {
+            var movement=new RfqRef("WMS",Guid.NewGuid().ToString("D"),"1");
+            PoLateAllocation[] parts=second==null ? [part] : [part,second];
+            var original=new PoPostedMovement(movement,ScopeEnvironment,f.Order,source,effectiveAt ?? at,"POSTED",
+                parts.Select(p=>p.Slice).ToArray());
+            if(stock && existingMovement==null) await PoEvidence(h,movement,original);
+            var movementRef=existingMovement ?? new FulfilmentRefV1(movement.Owner,movement.Id,movement.Version,Hash(Po.Canonical(original)));
+            var receipt=new RfqRef("PUR_GR",Guid.NewGuid().ToString("D"),"1");
+            var fact=new PoLateReceiptFact(receipt,f.Order,f.Revision,before.ReleaseId,source,original.EffectiveAt,"POSTED_BEFORE_CUTOFF",
+                movementRef,second==null ? "10.000000" : "20.000000",parts);
+            await PoEvidence(h,receipt,fact);
+            return new(receipt.Owner,receipt.Id,receipt.Version,Hash(Po.Canonical(fact)));
+        }
+        Task<Guid[]> Accept(FulfilmentRefV1 reference)=>f.Purchase.RecordLateReceiptAsync(f.Order,reference,default);
+        var fact=await Evidence(allocation,identity);
+        var missing=await Evidence(allocation,identity,false);
+        Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(missing))).Status);
+        var overlap=allocation with {Slice=slice with {SliceId=Guid.NewGuid(),PhysicalRoot=Guid.NewGuid()},
+            From="45.000000",To="55.000000"};
+        foreach(var invalid in new[]{
+            fact with {Owner="WMS"},fact with {Id=""},fact with {Digest=null!},fact with {Digest=new string('0',64)},fact with {Version="2"},
+            await Evidence(allocation,identity,second:overlap),
+            await Evidence(allocation,identity,effectiveAt:DateTimeOffset.UtcNow.AddHours(1)),
+            await Evidence(allocation,identity with {DocumentLineId=""}),
+            await Evidence(allocation with {ApplicationId=Guid.NewGuid()},identity),
+            await Evidence(allocation with {Cutoff=cutRef with {Owner="PUR_GR"}},identity),
+            await Evidence(allocation with {Cutoff=cutRef with {Digest=new string('0',64)}},identity),
+            await Evidence(allocation with {From="30.000000",To="40.000000"},identity),
+            await Evidence(allocation with {Slice=slice with {SliceId=before.Paths.Single().Parts.Single().Id}},identity),
+            await Evidence(allocation with {Slice=slice with {PhysicalRoot=before.Paths.Single().Parts.Single().Amounts.PhysicalRoot!.Value}},identity)
+        }) await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(invalid));
+        Assert.Equal(before.Version,(await f.State()).Version);
+        fault.Armed=true;
+        Assert.Equal("PO_OUTCOME_UNKNOWN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(fact))).Message);
+        var operation=Assert.Single(await Accept(fact));
+        Assert.Equal(operation,Assert.Single(await Accept(fact with {Id=Guid.Parse(fact.Id).ToString("B").ToUpperInvariant()})));
+        var firstDifference=Assert.Single((await f.State()).LateReceipts);
+        var alias=await Evidence(allocation with {From="40",To="50"},identity,existingMovement:firstDifference.Movement);
+        Assert.Equal(operation,Assert.Single(await Accept(alias)));
+        var duplicate=await Evidence(allocation,identity with {DocumentId="隔离重复凭证"});
+        Assert.Equal("PO_FACT_CONTENT_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(duplicate))).Message);
+        var conflict=await Evidence(allocation with {From="50.000000",To="60.000000"},identity,
+            existingMovement:firstDifference.Movement);
+        Assert.Equal("PO_FACT_CONTENT_CONFLICT",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(conflict))).Message);
+        var after=await f.State();
+        Assert.Equal(originalReply.Body,(await f.Purchase.Original(applyKey,default)).Body);
+        var item=after.Items.Single();
+        Assert.Equal(("50.000000","40.000000","10.000000","60.000000","0.000000","DISPUTED"),
+            (item.Received,item.Effective,item.OverExecution,item.Disposed,item.InTransit,item.State));
+        Assert.Null(item.Available);
+        Assert.Single(after.Paths);
+        Assert.Equal(Po.Canonical(applied),Po.Canonical(after.Works.Single()));
+        var difference=Assert.Single(after.LateReceipts);
+        Assert.Equal((operation,prior.ApplicationId,prior,cutRef,fact,slice,"PENDING","PO_CUTOFF_PROOF_CONFLICT"),
+            (difference.OperationId,difference.ApplicationId,difference.PriorDisposition,difference.Cutoff,difference.Fact,
+                difference.Slice,difference.SourceState,difference.ReasonCode));
+        Assert.Equal(Po.Canonical(difference),await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant} AND topic='PO_SOURCE_CONFLICT'
+            """).SingleAsync());
+        var successor=Parse<JsonElement>(await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant} AND topic='SUP_SOURCE_SUCCESSOR'
+            """).SingleAsync());
+        Assert.Equal(prior.ApplicationId,successor.GetProperty("applicationId").GetGuid());
+        Assert.Equal(difference.ApplicationEventId,successor.GetProperty("sourceEventId").GetGuid());
+        Assert.Equal((applied.WorkId,applied.Version),(difference.WorkId,difference.WorkVersion));
+        Assert.Equal(60m,await h.Db.Database.SqlQuery<decimal>($"""
+            SELECT quantity AS "Value" FROM cp6_main_owner_v1.pr_po_dispositions WHERE tenant_id={h.Tenant}
+            """).SingleAsync());
+        Assert.Equal("GR_PO_LEAF_UNPROVEN",(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>
+            f.Gr.RegisterReceiptAsync(Guid.NewGuid(),new(arrival,f.Revision,
+                [new("1",f.Line,f.Schedule,f.Portion,new("0","10"))]),default))).Message);
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE cp6_po_v1.evidence_readers SET valid_until=clock_timestamp()-interval '1 second'
+            WHERE tenant_id={h.Tenant} AND subject={h.User} AND kind='WMS' AND source_key={difference.Movement.Id}
+            """);
+        Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.State())).Status);
+        Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(fact))).Status);
+        Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>f.Purchase.Original(applyKey,default))).Status);
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP07_05_second_source_failure_rolls_back_whole_application_and_stale_approval_cannot_freeze()
     {

@@ -4,13 +4,14 @@
     <div v-if="open" class="panel">
       <p role="status" v-if="message">{{ t(message) }}</p>
       <div v-if="pending" class="recovery">
-        <p>{{ t(pending.state === 'UNKNOWN' ? '结果待核，只能查询原键' : '原请求已回滚，可按原键重试或修改后重新提交') }}</p>
+        <p>{{ t(pending.state === 'UNKNOWN' ? '结果待核，只能查询原键' : '本次请求未生效，可在条件恢复后重试或重新选择订单') }}</p>
         <code>{{ pending.key }}</code>
-        <button type="button" @click="recover">{{ t('按原键查询') }}</button>
+        <button type="button" :disabled="busy" @click="recover">{{ t('按原键查询') }}</button>
         <template v-if="pending.state === 'ROLLED_BACK' && canRetry">
-          <button type="button" @click="retry">{{ t('同键同体重试') }}</button>
-          <button type="button" @click="edit">{{ t('修改原请求') }}</button>
+          <button type="button" :disabled="busy" @click="retry">{{ t('同键同体重试') }}</button>
+          <button type="button" :disabled="busy" @click="edit">{{ t('修改原请求') }}</button>
         </template>
+        <button v-if="pending.state === 'ROLLED_BACK'" type="button" :disabled="busy" @click="reselect">{{ t('放弃原稿并重新选择') }}</button>
       </div>
       <form v-if="allowed" @submit.prevent="load">
         <label>{{ t('已发行订单标识') }}<input v-model.trim="orderId" :disabled="!!pending" required @input="clear" /></label>
@@ -23,7 +24,7 @@
             <thead><tr>
               <th>{{ t('来源份额') }}</th><th>{{ t('分交期') }}</th><th>{{ t('原量') }}</th>
               <th>{{ t('有效量') }}</th><th>{{ t('已收') }}</th><th>{{ t('在途') }}</th>
-              <th>{{ t('来源已处置') }}</th><th>{{ t('可用量') }}</th><th>{{ t('状态') }}</th>
+              <th>{{ t('来源已处置') }}</th><th>{{ t('超执行量') }}</th><th>{{ t('可用量') }}</th><th>{{ t('状态') }}</th>
             </tr></thead>
             <tbody><tr v-for="row in view.items" :key="row.portionId">
               <td><label><input type="checkbox" v-model="selected" :value="row.portionId" :disabled="!!pending || !selectable(row)" @change="changed" />
@@ -31,7 +32,7 @@
               <td><code>{{ row.scheduleId }}</code></td>
               <td>{{ row.initial }} {{ row.uomCode }}</td><td>{{ row.effective }}</td>
               <td>{{ row.received }}</td><td>{{ row.inTransit }}</td><td>{{ row.disposed }}</td>
-              <td>{{ row.available ?? t('待核') }}</td><td>{{ label(row.state) }}</td>
+              <td>{{ row.overExecution ?? t('待核') }}</td><td>{{ row.available ?? t('待核') }}</td><td>{{ label(row.state) }}</td>
             </tr></tbody>
           </table>
         </div>
@@ -101,6 +102,14 @@ const names: Record<string,string> = {
 }
 const errors: Record<string,string> = {
   PO_NOT_FOUND:'当前范围内未找到原件。', TECHNICAL_RETRY:'事务已回滚，可以同键同体重试。',
+  PO_OWNER_ATOMICITY_UNAVAILABLE:'当前缺少原子事务条件，已禁止执行。请在条件恢复后重试，或修改原请求。',
+  PO_WRITE_CATALOG_UNPROVEN:'写入保护尚未核实，请在保护恢复后重试。', AUTHORITY_FENCE_UNAVAILABLE:'暂时无法核实权限，请在权限恢复后重试。',
+  PO_WORK_SCOPE_INVALID:'请重新核对所选份额和操作范围。', RFQ_INVALID_DECIMAL:'请核对数量及小数位数。',
+  RFQ_INVALID_INPUT:'请核对请求标识、字段和日期。', PO_COMMAND_KEY_REQUIRED:'原命令键无效，请重新填写申请。',
+  PO_WORK_ALREADY_APPLIED:'工作已应用，请重新读取。', PO_WORK_CLOSED:'工作已结束，请重新读取。',
+  PO_EVIDENCE_SUPERSEDED:'原件已有后继，请重新读取。', PO_PROOF_CHANGED:'审批依据已变化，请重新读取。',
+  PO_SOURCE_UNPROVEN:'请核实原来源及授权。', PO_GR_SCOPE_UNPROVEN:'请核实收货分片和原登记。',
+  PO_SOURCE_CONFLICT:'来源处置存在差异，请核对原件。', PO_SUPPLY_PREDECESSOR_UNPROVEN:'请核对前次供应通知。',
   PO_OUTCOME_UNKNOWN:'提交结果待核，请保留原键。', PO_RECEIPT_MISMATCH:'回执与原意图不符，请按原键查询。',
   PO_COMMAND_CONTENT_CONFLICT:'该键已关联其他原文，请核对原键。', PO_SCOPE_DISPUTED:'事实存在争议，请核对来源和到货原件。',
   PO_WORK_HELD_OR_DISPUTED:'份额已被保护或存在争议，请刷新履约范围。', PO_PROOF_PENDING:'等待适用的专业证明，暂未应用。',
@@ -149,7 +158,12 @@ function ticket() {
   const current=++generation, stamp=identityStamp()
   return ()=>current===generation && identityStamp()===stamp
 }
-function report(error:unknown) { message.value=errors[poError(error)] ?? '无法确认结果，请核对当前权限和原件。' }
+function report(error:unknown) {
+  const code=poError(error)
+  if (code==='PO_NOT_FOUND') { clear(); orderId.value='' }
+  message.value=pending.value?.state==='UNKNOWN' && code!=='PO_COMMAND_CONTENT_CONFLICT' && code!=='PO_RECEIPT_MISMATCH'
+    ? errors.PO_OUTCOME_UNKNOWN! : errors[code] ?? '无法确认结果，请核对当前权限和原件。'
+}
 async function init() {
   syncPoIdentity()
   clear(); allowed.value=false; capabilities=[]; orderId.value=''; open.value=!!pending.value
@@ -174,6 +188,7 @@ async function load() {
     view.value={...value,actions:value.actions.filter(k=>Object.hasOwn(actionCode,k) && capabilities.includes('pur-po:'+actionCode[k]))}
     kind.value=view.value.actions[0] ?? ''
     initialise()
+    return view.value
   } catch(error) { if(current()) report(error) }
 }
 async function execute(run:()=>Promise<string|undefined>) {
@@ -209,14 +224,17 @@ function advance(work:WorkRecord,operation:'RESUME'|'ABANDON') {
 }
 function recover() { const p=pending.value; if (p) return execute(()=>recovery.query(p)) }
 function retry() { const p=pending.value; if (p && canRetry.value) return execute(()=>recovery.retry(p)) }
+function reselect() {
+  if (!busy.value && pending.value && recovery.editRolledBack(pending.value)) { clear(); orderId.value='' }
+}
 async function edit() {
   const saved=pending.value
-  if (!saved || !canRetry.value || !recovery.editRolledBack(saved)) return
+  if (busy.value || !saved || !canRetry.value || !recovery.editRolledBack(saved)) return
   orderId.value=saved.target
-  await load()
-  if (!view.value || saved.stamp!==identityStamp() || uuid(view.value.orderId)!==uuid(saved.target)) return
+  const loaded=await load()
+  if (!loaded || loaded!==view.value || saved.stamp!==identityStamp() || uuid(loaded.orderId)!==uuid(saved.target)) return
   const original=JSON.parse(saved.raw)
-  if (original.operation!=='START' || !view.value.actions.includes(original.kind)) return
+  if (original.operation!=='START' || uuid(original.revisionId)!==uuid(loaded.revisionId) || !loaded.actions.includes(original.kind)) return
   kind.value=original.kind
   reason.value=original.reason
   for (const row of original.items) {

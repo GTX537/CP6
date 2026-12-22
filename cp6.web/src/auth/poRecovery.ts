@@ -141,6 +141,16 @@ export function poError(error:unknown) {
   return textField(field(response,'data'),'code') ?? (error instanceof Error?error.message:'PO_OUTCOME_UNKNOWN')
 }
 class RecordedDecision extends Error {}
+// 履约只允许全新意图或已确认回滚的同体意图发起写入。查原键、网络错误和未约定的响应都不能解除待核。
+const workRejections = new Map<number,readonly string[]>([
+  [400,['PO_COMMAND_KEY_REQUIRED','PO_INVALID_INPUT','RFQ_INVALID_INPUT','RFQ_INVALID_DECIMAL','PO_WORK_SCOPE_INVALID']],
+  [409,['PO_WORK_SCOPE_INVALID','PO_WORK_HELD_OR_DISPUTED','PO_WORK_VERSION_CONFLICT','PO_REVISION_CONFLICT',
+    'PO_WORK_ALREADY_APPLIED','PO_WORK_CLOSED','PO_QUANTITY_CHANGED','PO_RECEIVING_NOT_CLOSED','PO_WORK_PROOF_CONFLICT',
+    'PO_PROOF_CHANGED','PO_TRANSFER_MISMATCH','PO_EVIDENCE_SUPERSEDED','PO_ACK_SUPERSEDED','PO_SOURCE_UNPROVEN',
+    'PO_GR_SCOPE_UNPROVEN','PO_SOURCE_CONFLICT','PO_SUPPLY_PREDECESSOR_UNPROVEN']],
+  [422,['RFQ_INVALID_DECIMAL','PO_TRANSFER_MISMATCH']],
+  [503,['TECHNICAL_RETRY','PO_OWNER_ATOMICITY_UNAVAILABLE','PO_WRITE_CATALOG_UNPROVEN','AUTHORITY_FENCE_UNAVAILABLE']],
+])
 export const localPoFence=(a:PoAction)=>['prepare','editPreparation','validatePreparation','approval','acknowledge'].includes(a)
 function matchesFence(saved:PoIntent,reply:unknown) {
   if(!valid(saved) || !uuid(saved.fenceKey) || !localPoFence(saved.action))return false
@@ -172,7 +182,16 @@ async function perform(scope:DraftScope,saved:PoIntent,read:boolean,fence=false)
   } catch(error) {
     if(error instanceof RecordedDecision) throw error
     if(!current()) return
-    const status=field(field(error,'response'),'status')
+    const response=field(error,'response')
+    const status=field(response,'status')
+    if(saved.action==='work') {
+      const rejection=textField(field(response,'data'),'code')
+      if(!read && !fence && typeof status==='number' && rejection) {
+        if(status===404 && rejection==='PO_NOT_FOUND') replace(saved,null)
+        else if(workRejections.get(status)?.includes(rejection)) replace(saved,{...saved,state:'ROLLED_BACK'})
+      }
+      throw error
+    }
     const code=poError(error)
     if(!read && !fence && (code==='TECHNICAL_RETRY' || typeof status==='number' && [400,409,412,422].includes(status) && code!=='PO_COMMAND_CONTENT_CONFLICT'))
       replace(saved,{...saved,state:'ROLLED_BACK'})

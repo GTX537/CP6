@@ -40,7 +40,7 @@ export interface PoCommercialView {
 }
 export interface WorkItem {
   portionId:string; scheduleId:string; uomCode:string; initial:string; effective:string; received:string
-  inTransit:string; disposed:string; available:string|null; state:string
+  inTransit:string; disposed:string; overExecution?:string; available:string|null; state:string
 }
 export interface WorkRecord {
   workId:string; version:string; kind:string; phase:string; outcome:string; sourceState:string

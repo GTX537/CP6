@@ -68,6 +68,18 @@ public sealed partial class PurchaseRequestSourceOwner
     private sealed record PoExecution(string State,RfqRef GrantRef,Guid ClaimId,string Quantity,string UomCode,
         Guid PoId,Guid ScheduleId,Guid ExecutionEffectId);
 
+    internal async Task RequireOriginalDisposition(DbTransaction transaction,PoSourceDisposition prior,CancellationToken ct)
+    {
+        BpUseScopeGate.RequireTransaction(db,transaction,serializable:true);
+        var original=await db.Database.SqlQuery<byte[]>($"""
+            SELECT original AS "Value" FROM cp6_main_owner_v1.pr_po_dispositions
+            WHERE tenant_id={Tenant} AND operation_id={prior.OperationId} AND application_id={prior.ApplicationId}
+              AND effect_id={prior.EffectId} AND grant_id={prior.GrantId} AND grant_version={prior.GrantVersion}
+              AND claim_id={prior.ClaimId} AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+            """).SingleOrDefaultAsync(ct);
+        Need(original!=null && original.AsSpan().SequenceEqual(RfqCommercialWire.Canonical(prior)),"PO_SOURCE_UNPROVEN",409);
+    }
+
     internal async Task DisposePoExecution(DbTransaction transaction, PoSourceDisposition request, decimal protectedQuantity, CancellationToken ct)
     {
         BpUseScopeGate.RequireTransaction(db,transaction,serializable:true);
