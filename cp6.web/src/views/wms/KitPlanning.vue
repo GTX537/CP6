@@ -2,16 +2,28 @@
   <section class="kit-planning" aria-labelledby="kit-heading">
     <h2 id="kit-heading">配方版本与组拆计划</h2>
     <p>预览、冻结和批准均不扣库存、不预占许可。拆套必须有已提交的完整组成和仍在库的原套件，不能从旧订单推算。</p>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="conflicting" role="alert">{{ copy.rejected }}</p>
+    <p v-else-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <div v-if="pending" class="recovery">
-      <strong>{{ pending.state === 'UNKNOWN' ? '提交结果待核实' : '本次已回滚' }}</strong>
-      <span>{{ names[pending.command.action] }} · {{ pending.command.operationId }}</span>
-      <button v-if="pending.state === 'UNKNOWN'" :disabled="busy || !canRead" @click="recover">查原键</button>
+      <template v-if="conflicting">
+        <details>
+          <summary>{{ copy.compare }}</summary>
+          <h3>{{ copy.attempted }}</h3><pre>{{ JSON.stringify(pending.command, null, 2) }}</pre>
+          <h3>{{ copy.original }}</h3><pre>{{ JSON.stringify(conflicting, null, 2) }}</pre>
+        </details>
+        <button :disabled="busy || !canRead" @click="restart">{{ copy.restart }}</button>
+      </template>
+      <template v-else-if="pending.state === 'UNKNOWN'">
+        <strong>提交结果待核实</strong>
+        <button :disabled="busy || !canRead" @click="recover">查原键</button>
+      </template>
       <template v-else>
+        <strong>本次已回滚</strong>
         <button :disabled="busy || !can(pending.command.action)" @click="submit(pending.command)">同键重试</button>
         <button :disabled="busy" @click="discardRetry">放弃本次重试</button>
       </template>
+      <span>{{ names[pending.command.action] }} · {{ pending.command.operationId }}</span>
     </div>
     <fieldset :disabled="locked">
       <legend>查询与新建</legend>
@@ -121,13 +133,17 @@ import { usePermissionStore } from '@/stores/permission'
 import i18n from '@/i18n'
 import { kitPlanning as api, type KitAction, type KitCommand, type KitOptions, type KitPick, type KitPlan,
   type KitRecord, type KitStock, type KitSummary, type KitSelection } from '@/api/wms/kitPlanning'
-import { actionGrant, clearRecord, kitBaseline, matches, pendingRecord, persist, sameId, sameRef, validCommand,
+import { actionGrant, clearRecord, kitBaseline, matches, pendingRecord, persist, sameBody, sameId, sameRef, validCommand,
   validRef, type Pending } from './kitPlanRecovery'
+import { matchesPreview, validStock, validTargets } from './kitPlanResponses'
+import { kitPlanMessages } from './kitPlanMessages'
+import { stockCutId } from './stockSourceCutPage'
 
 const names: Record<KitAction, string> = { DEFINE: '新建配方', REVISE: '新建版本', ACTIVATE: '发布配方', RETIRE: '停用配方',
   CREATE: '新建组套订单', EDIT: '修改草稿', APPROVE: '批准计划', PREPARE: '冻结计划', CANCEL: '取消计划' }
 const labels: Record<string, string> = { ACTIVE: '已发布', RETIRED: '已停用', DRAFT: '草稿', PREPARED: '已冻结', APPROVED: '已批准', CANCELLED: '已取消' }
 const permission = usePermissionStore()
+const copy = computed(() => kitPlanMessages[i18n.global.locale?.value as keyof typeof kitPlanMessages] ?? kitPlanMessages['zh-CN'])
 const canRead = computed(() => permission.loaded && permission.has('wms-kitting:query'))
 const can = (action: KitAction) => canRead.value && permission.has('wms-kitting:' + actionGrant[action])
 const rows = ref<KitSummary[]>([]), record = ref<KitRecord>(), options = ref<KitOptions>(), mode = ref<KitAction>()
@@ -139,27 +155,27 @@ const sku = ref(''), name = ref(''), productId = ref(''), components = ref<strin
 const resolutionIds = ref<string[]>([])
 const quantity = ref(''), unitId = ref(''), destination = ref(''), poolIds = ref<string[]>([])
 const ranges = ref<(KitPick & { use: boolean; start: string; end: string })[]>([])
-const cut = ref<KitStock>(), previewPlan = ref<KitPlan>()
-const plan = computed(() => previewPlan.value ?? (mode.value === 'EDIT' ? undefined : record.value?.snapshot.plan))
+const conflicting = ref<KitCommand>()
+const cut = ref<KitStock>(), previewPlan = ref<{ command: KitCommand; plan: KitPlan }>()
+const plan = computed(() => previewPlan.value?.plan ?? (mode.value === 'EDIT' || mode.value === 'CREATE' ? undefined : record.value?.snapshot.plan))
 function itemName(id: string) {
   const recipe = record.value?.snapshot.recipe
   const item = recipe && [recipe.output, ...recipe.inputs].find(x => sameId(x.occurrenceId, id))?.item
   return item ? item.name + '（' + item.base.profile.code + '）' : '来源待核实'
 }
-let sequence = 0, alive = true, stamp = identityStamp(), objectId = '', requestId = ''
+let sequence = 0, stockRequest = 0, alive = true, stamp = identityStamp(), objectId = '', requestId = ''
 function resetForm() {
   sequence++; busy.value = false; requestId = ''; objectId = ''
   mode.value = undefined; target.value = undefined; record.value = undefined; options.value = undefined
   sku.value = name.value = productId.value = department.value = reason.value = ''
   more.value = false; optionPage.value = 1
   components.value = []; resolutionIds.value = []; quantity.value = unitId.value = destination.value = ''; poolIds.value = []
-  cut.value = undefined; ranges.value = []; previewPlan.value = undefined
+  cut.value = undefined; ranges.value = []; previewPlan.value = undefined; conflicting.value = undefined
 }
 function resetList() { resetForm(); rows.value = []; loaded.value = false }
-watch([productId, components, resolutionIds, sku, name, department, ranges], () => { requestId = ''; previewPlan.value = undefined }, { deep: true, flush: 'sync' })
-watch(reason, () => { requestId = '' }, { flush: 'sync' })
+watch([productId, components, resolutionIds, sku, name, department, ranges, reason], () => { requestId = ''; previewPlan.value = undefined }, { deep: true, flush: 'sync' })
 watch([quantity, unitId, destination, poolIds], () => {
-  requestId = ''; cut.value = undefined; ranges.value = []; previewPlan.value = undefined
+  stockRequest++; requestId = ''; cut.value = undefined; ranges.value = []; previewPlan.value = undefined
 }, { deep: true, flush: 'sync' })
 function restore() {
   try { pending.value = pendingRecord() }
@@ -179,7 +195,7 @@ function begin() {
 }
 const messages: Record<string, string> = {
   KIT_STOCK_CHANGED: '库存或限制已变化，请重新选择份额。', KIT_LINE_QUANTITY_MISMATCH: '所选份额与配方需求不一致，请调整。',
-  KIT_COMMAND_CONFLICT: '原键已用于其他正文，请核对原请求。', KIT_REVISION_STALE: '版本已变化，请重新查询。',
+  KIT_REVISION_STALE: '版本已变化，请重新查询。',
   KIT_SOURCE_CHANGED: '工程依据已变化，请重新选择。', KIT_DEFINITION_STALE: '配方已换版，请重新选择。',
   KIT_STOCK_USE_UNPROVEN: '当前用途缺少完整库存证明，不能冻结。', KIT_STOCK_COVERAGE_UNKNOWN: '库存限制尚未核实，请稍后重查。',
   KIT_COMPOSITION_REQUIRED: '无法核实原组成，不能准备拆套。', PROFILE_NOT_SUPPORTED: '暂不支持该物料几何。',
@@ -187,13 +203,15 @@ const messages: Record<string, string> = {
   RESOURCE_NOT_FOUND: '无法读取该记录，请重新查询。', TECHNICAL_RETRY: '本次已回滚，可用原键重试。',
 }
 function message(code: string) {
+  if (code === 'KIT_RECIPE_NOT_EXACT') return copy.value.notExact
+  if (code === 'KIT_COMMAND_CONFLICT') return copy.value.conflict
   return String(i18n.global.t(messages[code] ?? '未能完成操作，请核对当前权限、版本和输入。'))
 }
-async function read(work: (current: () => boolean) => Promise<void>) {
+async function read(work: (current: () => boolean) => Promise<void>, unchanged = () => true) {
   if (locked.value) return
   const current = begin()
-  try { await work(current) }
-  catch (e: any) { if (current()) { error.value = message(e?.response?.data?.message); if (e?.response?.status === 404) resetList() } }
+  try { await work(() => current() && unchanged()) }
+  catch (e: any) { if (current() && unchanged()) { error.value = message(e?.response?.data?.message); if (e?.response?.status === 404) resetList() } }
   finally { if (current()) busy.value = false }
 }
 async function load(number: number) {
@@ -202,7 +220,7 @@ async function load(number: number) {
   await read(async current => {
     const list = await api.list(filter.value, number)
     if (!current()) return
-    if (!Array.isArray(list) || list.some(x => !validRef(x.reference) || !labels[x.state] || !Array.isArray(x.actions))) throw Error()
+    if (!validTargets(list)) throw Error()
     rows.value = list; page.value = number; loaded.value = true
   })
 }
@@ -241,7 +259,8 @@ async function openForm(action: KitAction, row?: KitSummary) {
       resolutionIds.value = d.substitutions.map(x => x.operationId)
     }
     if (action === 'EDIT' && o) {
-      quantity.value = o.quantity; unitId.value = o.unit.id; destination.value = o.destinationId; poolIds.value = [...new Set(o.picks.map(p => p.poolId))]
+      quantity.value = o.quantity; unitId.value = o.unit.id; destination.value = o.destinationId
+      poolIds.value = [...new Set(o.picks.map(p => stockCutId(p.poolId)!))]
     }
   })
 }
@@ -262,18 +281,20 @@ function selection(): KitSelection {
     predecessor, poolIds: [...poolIds.value] }
 }
 async function selectStock() {
+  if (locked.value || !record.value || !options.value) return
   cut.value = undefined; ranges.value = []
+  const input: KitSelection = JSON.parse(JSON.stringify(selection()))
+  const snapshot = record.value.snapshot, opt = options.value, revision = stockRequest
   await read(async current => {
-    const input = selection(), result = await api.select(input)
+    const result = await api.select(structuredClone(input))
     if (!current()) return
-    const m = result.manifest
-    if (m.coverage !== 'COMPLETE' || !validRef(m.requestedUse.demandRef) || !sameId(m.requestedUse.demandRef.id, objectId) ||
-      !sameRef(m.requestedUse.technicalRequirementRef, record.value?.snapshot.recipe.baseline, kitBaseline) ||
-      m.poolIds.length !== input.poolIds.length || !input.poolIds.every(id => m.poolIds.some(x => sameId(id, x)))) throw Error()
-    cut.value = result
-    ranges.value = result.ranges.map(p => ({ occurrenceId: p.occurrenceId, poolId: p.poolId, rootId: p.root.rootId,
+    if (!sameRef(snapshot.definition.baseline, snapshot.recipe.baseline, kitBaseline) ||
+      !validStock(result, input, snapshot.recipe, opt)) throw Error()
+    const checked = result.ranges.map(p => ({ occurrenceId: p.occurrenceId, poolId: p.poolId, rootId: p.root.rootId,
       from: p.from, to: p.to, use: true, start: p.from, end: p.to }))
-  })
+    ranges.value = checked
+    cut.value = result
+  }, () => sameId(input.orderId, objectId) && revision === stockRequest)
 }
 function command(): KitCommand | undefined {
   const action = mode.value
@@ -300,28 +321,43 @@ function command(): KitCommand | undefined {
   return validCommand(c) ? c : undefined
 }
 async function preview() {
-  const c = command()
-  if (!c) { error.value = '请填写数量、仓位、份额和操作原因。'; return }
+  if (locked.value) return
   previewPlan.value = undefined
+  const c = command()
+  const stock = cut.value, recipe = record.value?.snapshot.recipe, opt = options.value
+  if (!c || !stock || !recipe || !opt) { error.value = '请填写数量、仓位、份额和操作原因。'; return }
+  const frozen: KitCommand = JSON.parse(JSON.stringify(c))
   await read(async current => {
-    const result = await api.preview(c)
+    const result = await api.preview(structuredClone(frozen))
     if (!current()) return
-    if (!validRef(result.instruction, 'Main.Wms.KitInstruction.v1') || !sameId(result.instruction.id, objectId) ||
-      result.dispatch !== 'NEVER_SENT' || !result.inputs.length || !result.outputs.length) throw Error()
-    previewPlan.value = result
-  })
+    if (!matchesPreview(result, frozen, stock, recipe, opt)) throw Error()
+    previewPlan.value = { command: frozen, plan: result }
+  }, () => sameId(requestId, frozen.operationId) && sameId(objectId, frozen.objectId) && mode.value === frozen.action)
 }
 function discardRetry() {
   if (pending.value?.state !== 'RETRY' || busy.value) return
-  clearRecord(pending.value.command); pending.value = null; requestId = ''
+  clearRecord(pending.value.command); pending.value = null; requestId = ''; previewPlan.value = undefined
+}
+function restart() {
+  if (!canRead.value || busy.value || !pending.value?.conflict || !conflicting.value) return
+  clearRecord(pending.value.command); pending.value = null
+  notice.value = error.value = ''
+  void load(1)
 }
 async function submit(c: KitCommand, lookup = false) {
-  if (!canRead.value || busy.value || blocked.value || !lookup && (!can(c.action) || pending.value?.state === 'UNKNOWN')) return
+  if (!canRead.value || busy.value || blocked.value || conflicting.value || !lookup && (!can(c.action) || pending.value?.state === 'UNKNOWN')) return
   const current = begin()
   try {
     if (!lookup) pending.value = persist(c, 'UNKNOWN')
     const response = lookup ? await api.original(c.operationId) : await api.command(JSON.parse(JSON.stringify(c)))
-    if (!current() || !sameId(pending.value?.command.operationId, c.operationId)) return
+    if (!current() || !pending.value || !sameBody(pending.value.command, c)) return
+    if (lookup && pending.value.conflict) {
+      const original = response?.command
+      if (validCommand(original) && sameId(original.operationId, c.operationId) && !sameBody(c, original) && matches(original, response)) {
+        conflicting.value = original
+      } else error.value = '回执不完整或与原请求不符，请仅查原键。'
+      return
+    }
     if (!matches(c, response)) { error.value = '回执不完整或与原请求不符，请仅查原键。'; return }
     clearRecord(c); pending.value = null
     resetForm()
@@ -331,6 +367,10 @@ async function submit(c: KitCommand, lookup = false) {
     if (!current()) return
     const status = e?.response?.status, code = e?.response?.data?.message
     if (!pending.value) { blocked.value = true; error.value = '无法保存原请求，已停止提交。'; return }
+    if (!sameBody(pending.value.command, c)) return
+    if (!lookup && status === 409 && code === 'KIT_COMMAND_CONFLICT') {
+      pending.value = persist(c, 'UNKNOWN', true); error.value = message(code); return
+    }
     if (!lookup && status === 503 && code === 'TECHNICAL_RETRY') {
       pending.value = persist(c, 'RETRY'); error.value = message(code); return
     }
@@ -347,6 +387,9 @@ function send() {
   if (locked.value) return
   const c = command()
   if (!c) { error.value = '请补齐产品、基线、组件和操作原因。'; return }
+  if (c.order && (!previewPlan.value || !sameBody(c, previewPlan.value.command))) {
+    previewPlan.value = undefined; error.value = '订单已变化，请重新预览。'; return
+  }
   void submit(JSON.parse(JSON.stringify(c)))
 }
 function recover() { if (pending.value?.state === 'UNKNOWN') void submit(pending.value.command, true) }
@@ -377,4 +420,6 @@ small, p { color: var(--el-text-color-secondary); }
 [role=status] { color: var(--el-color-success); }
 .range { width: 100%; }
 .range label:first-child { display: flex; align-items: center; overflow-wrap: anywhere; }
+.recovery details { width: 100%; }
+.recovery pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

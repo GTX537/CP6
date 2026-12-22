@@ -1,20 +1,26 @@
 import { states, type KitAction, type KitCommand, type KitOriginal, type KitRef } from '@/api/wms/kitPlanning'
 import { identityStamp } from '@/auth/identity'
+import { stockCutId } from './stockSourceCutPage'
 
 export const kitOwner = 'Main.Wms.KitPlan.v1'
 export const kitBaseline = 'Main.Plm.EngineeringBaseline.v1'
-const inventory = 'Main.Wms.InventoryIdentity.v1'
+export const inventory = 'Main.Wms.InventoryIdentity.v1'
+export const unitOwner = 'Main.Erp.UomProfile.v1'
 const storage = 'cp6-kit-planning-v1'
-const identifier = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
-const digest = /^[a-f0-9]{64}$/
+export const validDigest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const positive = /^(?:0|[1-9]\d{0,12})(?:\.\d{1,8})?$/
-export const uuid = (id: unknown): id is string => typeof id === 'string' && identifier.test(id) && /[1-9a-f]/i.test(id)
-export const sameId = (a: unknown, b: unknown) => uuid(a) && uuid(b) && a.toLowerCase() === b.toLowerCase()
-const text = (s: unknown) => typeof s === 'string' && s.trim().length > 0
-const has = (r: any, ...keys: string[]) => !!r && typeof r === 'object' && keys.every(k => Object.hasOwn(r, k) && r[k] !== undefined)
+export const uuid = (id: unknown): id is string => stockCutId(id) !== null
+export const sameId = (a: unknown, b: unknown) => uuid(a) && stockCutId(a) === stockCutId(b)
+export const text = (s: unknown) => typeof s === 'string' && s.trim().length > 0
+export const has = (r: any, ...keys: string[]) => !!r && typeof r === 'object' && keys.every(k => Object.hasOwn(r, k) && r[k] !== undefined)
+export function amount(value: unknown): bigint | undefined {
+  if (typeof value !== 'string' || !positive.test(value)) return
+  const [whole, part = ''] = value.split('.')
+  return BigInt(whole + part.padEnd(8, '0'))
+}
 export function validRef(r: any, owner = kitOwner): r is KitRef {
   return has(r, 'owner', 'id', 'version', 'digest') && r.owner === owner && uuid(r.id) &&
-    typeof r.version === 'string' && /^[1-9]\d*$/.test(r.version) && typeof r.digest === 'string' && digest.test(r.digest)
+    typeof r.version === 'string' && /^[1-9]\d*$/.test(r.version) && validDigest(r.digest)
 }
 export function sameRef(a: unknown, b: unknown, owner = kitOwner) {
   return validRef(a, owner) && validRef(b, owner) && sameId(a.id, b.id) && a.version === b.version && a.digest === b.digest
@@ -34,9 +40,9 @@ export function validCommand(c: any): c is KitCommand {
   }
   if (['CREATE', 'EDIT'].includes(c.action)) {
     return d === null && has(o, 'definition','direction','quantity','unit','destinationId','predecessor','picks','stockDigest') &&
-      validRef(o.definition) && validRef(o.unit, 'Main.Erp.UomProfile.v1') && uuid(o.destinationId) &&
+      validRef(o.definition) && validRef(o.unit, unitOwner) && uuid(o.destinationId) &&
       (o.direction === 'ASSEMBLE' ? o.predecessor === null : o.direction === 'DISASSEMBLE' && validRef(o.predecessor, 'Main.Wms.KitComposition.v1')) &&
-      typeof o.quantity === 'string' && positive.test(o.quantity) && /[1-9]/.test(o.quantity) && typeof o.stockDigest === 'string' && digest.test(o.stockDigest) &&
+      !!amount(o.quantity) && validDigest(o.stockDigest) &&
       Array.isArray(o.picks) && o.picks.length > 0 && o.picks.every((p: any) =>
         has(p, 'occurrenceId','poolId','rootId','from','to') && uuid(p.occurrenceId) && uuid(p.poolId) && uuid(p.rootId) &&
         typeof p.from === 'string' && positive.test(p.from) && typeof p.to === 'string' && positive.test(p.to))
@@ -57,23 +63,25 @@ export function matches(c: KitCommand, response: KitOriginal): boolean {
   const r = response.result
   return has(r, 'operationId','objectId','action','reference','state','inputDigest','effect') &&
     sameId(r.operationId, c.operationId) && sameId(r.objectId, c.objectId) && r.action === c.action &&
-    r.state === states[c.action] && r.effect === 'NO_QUANTITY_EFFECT' && typeof r.inputDigest === 'string' &&
-    digest.test(r.inputDigest) && validRef(r.reference) && sameId(r.reference.id, c.objectId) &&
+    r.state === states[c.action] && r.effect === 'NO_QUANTITY_EFFECT' && validDigest(r.inputDigest) &&
+    validRef(r.reference) && sameId(r.reference.id, c.objectId) &&
     r.reference.version === (c.expected ? String(BigInt(c.expected.version) + 1n) : '1')
 }
-export type Pending = { stamp: string; command: KitCommand; state: 'UNKNOWN' | 'RETRY' }
+export type Pending = { stamp: string; command: KitCommand; state: 'UNKNOWN' | 'RETRY'; conflict?: true }
 export function pendingRecord(): Pending | null {
   const raw = sessionStorage.getItem(storage)
   if (!raw) return null
   const p = JSON.parse(raw)
   if (p?.stamp !== identityStamp()) { sessionStorage.removeItem(storage); return null }
-  if (!validCommand(p.command) || !['UNKNOWN','RETRY'].includes(p.state)) throw Error('无法验证本地套件原请求')
+  if (!validCommand(p.command) || !['UNKNOWN','RETRY'].includes(p.state) ||
+    Object.hasOwn(p, 'conflict') && (p.conflict !== true || p.state !== 'UNKNOWN')) throw Error('无法验证本地套件原请求')
   return p
 }
-export function persist(command: KitCommand, state: Pending['state']): Pending {
+export function persist(command: KitCommand, state: Pending['state'], conflict = false): Pending {
   const prior = pendingRecord()
   if (!validCommand(command) || prior && !sameBody(prior.command, command)) throw Error('套件命令不一致')
-  const p = { stamp: identityStamp(), command, state }
+  const p: Pending = { stamp: identityStamp(), command, state }
+  if (conflict) p.conflict = true
   sessionStorage.setItem(storage, JSON.stringify(p))
   return p
 }

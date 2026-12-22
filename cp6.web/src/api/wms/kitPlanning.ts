@@ -27,13 +27,26 @@ export interface KitSummary {
   reference: KitRef; kind: 'ORDER' | 'DEFINITION'; sku: string; name: string
   state: string; direction: string | null; quantity: string | null; actions: KitAction[]
 }
-export interface KitPlace { id: string; warehouse: string; location: string; siteId: string }
-export interface KitUnit { reference: KitRef; profile: { code: string; name: string; numerator: string; denominator: string } }
-interface KitItem { name: string; engineering: KitRef; specification: KitRef; profile: string; base: KitUnit }
+export interface KitPlace { id: string; warehouseId: string; warehouse: string; location: string; siteId: string }
+export interface KitUnit {
+  reference: KitRef
+  profile: { code: string; name: string; numerator: string; denominator: string; mode: string; baseRef: KitRef | null
+    dimensionKey: string; enabled: boolean; quantityScale: number; packMultiple: string | null }
+}
+interface KitPurpose { id: string; version: string }
+export interface KitItem {
+  name: string; engineering: KitRef; specification: KitRef; catalogue: KitRef; product: KitRef
+  purpose: KitPurpose; profile: string; base: KitUnit
+}
 interface KitLine { occurrenceId: string; item: KitItem; quantity: string; unit: KitUnit }
+export interface KitCut {
+  cutId: string; coverage: string; contentDigest: string; poolIds: string[]
+  requestedUse: { action: string; purposeRef: KitPurpose; demandRef: KitRef; technicalRequirementRef: KitRef }
+}
 export interface KitPlan {
   instruction: KitRef; kitBaseQuantity: string; recipeBasisQuantity: string; dispatch: string; conversion: KitUnit
-  inputs: { pick: KitPick; quantity: string; place: KitPlace }[]
+  cutActor: string; cut: KitCut; useGate: string; capacity: string
+  inputs: { pick: KitPick; root: { rootId: string }; quantity: string; place: KitPlace }[]
   outputs: { occurrenceId: string; place: KitPlace; item: KitItem; baseQuantity: string; lot: string }[]
 }
 export interface KitRecord {
@@ -51,7 +64,7 @@ export interface KitOptions {
 }
 export interface KitSelection { orderId: string; definition: KitRef; direction: KitOrder['direction']; predecessor: KitRef | null; poolIds: string[] }
 export interface KitStock {
-  manifest: { coverage: string; contentDigest: string; poolIds: string[]; requestedUse: { demandRef: KitRef; technicalRequirementRef: KitRef } }
+  actorId: string; manifest: KitCut
   ranges: { occurrenceId: string; poolId: string; place: KitPlace; root: { rootId: string }; from: string; to: string }[]
 }
 
