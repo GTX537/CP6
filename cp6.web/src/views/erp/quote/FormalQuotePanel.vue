@@ -67,6 +67,7 @@
         <div v-if="selected">
           {{ selected.sources.customerDisplay }} · {{ t('净额') }} {{ selected.totals.net }} ·
           {{ t('税额') }} {{ selected.totals.tax }} · {{ t('含税') }} {{ selected.totals.gross }} {{ draft.currency }}
+          <span data-tax> · {{ taxLabel(selected.sources) }}</span>
           <p>{{ t('工程主体摘要') }} <code>{{ selected.subject.bodyDigest }}</code></p>
         </div>
       </template>
@@ -106,6 +107,7 @@
       <p v-if="head.totals">
         {{ t('版本') }} {{ head.versionNo }} · {{ t('净额') }} {{ head.totals.net }} ·
         {{ t('税额') }} {{ head.totals.tax }} · {{ t('含税') }} {{ head.totals.gross }} {{ head.body.currency }}
+        <span v-if="head.sources" data-tax> · {{ taxLabel(head.sources) }}</span>
       </p>
       <p v-for="item in head.disclosures" :key="item.lineId">{{ t('估算披露摘要') }} {{ item.disclosure.digest }}</p>
       <p v-for="condition in head.conditions" :key="condition.conditionId">{{ condition.text }}</p>
@@ -132,12 +134,16 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFormalQuote, quoteDiff, type LegacyQuote, type QuoteReceipt } from './formalQuote'
+import type { Sources } from './formalQuoteContract'
 
 const props = defineProps<{ legacy: LegacyQuote }>()
 const { t } = useI18n()
 const { root, draft, head, previous, selected, pending, busy, locked, message, decisionId, engineering,
   reset, load, select, send, write, candidates, lookup, choose, summary, readSummary } = useFormalQuote(() => props.legacy)
 const version = ref(1)
+function taxLabel(source: Sources) {
+  return t(source.taxKind === 'EXEMPT' ? '免税' : '单一税率外税') + ' · ' + t('税率') + ' ' + source.taxRate + '%'
+}
 const editable = computed(() => !head.value || ['DRAFT', 'REJECTED', 'WITHDRAWN'].includes(head.value.phase))
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(head.value?.body))
 function snapshot(value: QuoteReceipt, body = value.body) {

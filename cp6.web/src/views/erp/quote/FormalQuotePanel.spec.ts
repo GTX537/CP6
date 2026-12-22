@@ -12,7 +12,7 @@ const root = '34a9b6f1-0d5a-4bb9-9872-298d6a162b18'
 const operation = '19b6bd41-17a8-44ca-beba-c40ba90c87e1'
 const digest = 'a'.repeat(64)
 const body = { title: '校准', legalEntityKey: 'L', baseCd: 'B01', staffCd: 'S01', offerKey: 'OFFER',
-  mode: 'STANDARD_FORMAL', manualOriginReason: '委托', lines: [], terms: {} }
+  mode: 'STANDARD_FORMAL', manualOriginReason: '委托', lines: [], terms: { qtnNotes: Array(15).fill(null), calcNotes: Array(8).fill(null), memo: Array(3).fill(null), printTotal: true } }
 const command = { operationId: operation, quoteId: root, action: 'CREATE', reason: '委托', body }
 const intent = { identityStamp: '甲', command, status: 'UNKNOWN' } as QuoteIntent
 const receipt = {

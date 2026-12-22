@@ -1,217 +1,23 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import http from '@/api/http'
-import type { QuotationDto } from '@/types/erp/quotation'
+import type {
+  Action, Candidate, Candidates, Command, LegacyQuote, QuoteBody, QuoteIntent, QuoteReceipt, QuoteReply, Selection, Summary,
+} from './formalQuoteContract'
+import {
+  freezeBasis, id, matchesBasis, matchesCommand, validCandidates, validCommand, validReceipt, validSelection, validSummary,
+} from './formalQuoteChecks'
 
-export type LegacyQuote = Partial<QuotationDto>
-type Action = 'CREATE' | 'COPY' | 'SAVE' | 'SUBMIT' | 'RECEIVE' | 'APPLY' | 'SEAL' | 'WITHDRAW' | 'REVISE'
-type Reference = { owner: string; id: string; version: string; digest: string; purpose: string }
-interface QuoteLine {
-  lineId: string; displaySequence: number; itemName1: string; itemName2?: string | null
-  quantity: string | null; unit: string | null; unitPrice: string | null; printTotal: boolean
-  priceSource?: string | null; priceReason?: string | null; zeroPriceReason?: string | null
-  product?: Omit<Reference, 'purpose'> | null; productType?: string; priceRef?: Reference | null
-  estimate?: unknown; lineTerms?: string | null
-}
-interface QuoteBody {
-  title: string; legalEntityKey: string; baseCd: string; staffCd: string; offerKey: string
-  manualOriginReason: string; mode: string; currency?: string | null; requiredDate?: string | null
-  customer?: Reference | null; validUntilUtc?: string | null; engineeringLineId?: string | null
-  lines: QuoteLine[]; terms: Record<string, unknown>
-}
-interface Command {
-  quoteId: string; operationId: string; action: Action; reason: string; ifMatch?: string
-  body?: QuoteBody; legacyNo?: string; context?: string; submissionId?: string; decisionId?: string
-  engineering?: { policy: Reference; finding: Reference }; copyFrom?: string; copyVersion?: number
-}
-export interface QuoteIntent { identityStamp: string; status: 'UNKNOWN' | 'RETRY'; command: Command }
-interface Amounts { net: string; tax: string; gross: string; lines: (Pick<Amounts, 'net' | 'tax' | 'gross'> & { lineId: string })[] }
-interface Candidate { label: string; body: QuoteBody }
-interface SourceReply { quoteId: string; eTag: string; request: QuoteBody }
-interface Sources {
-  customer: Reference; customerKey: string; customerDisplay: string; currency: Reference; currencyCode: string
-  base: Reference; staff: Reference; tax: Reference; taxRate: string; policy: { reference: Reference }
-  fx?: { rateVersion: Reference; root: string; quoteCurrency: string; rate: string }
-  lines: { lineId: string; product: QuoteLine['product']; productType: string; unit: { reference: Reference; unitKey: string }
-    price?: { reference: Reference; proof: Reference; bpId: string; product: QuoteLine['product']
-      unit: string; unitPrice: string; currency: string } }[]
-}
-interface Summary {
-  quoteId: string; revision: number; versionNo: number; title: string; phase: string
-  evidenceMode: 'DEMO' | 'REAL'; currency?: string; redactedFields: string[]
-  net: string | null; tax: string | null; gross: string | null
-}
-interface Selection extends SourceReply {
-  context: string; expiresAt: string; totals: Amounts
-  subject: { bodyDigest: string; quoteId: string; lineId: string; customerKey: string; offerKey: string; legalEntityKey: string
-    quantity: number; unit: string; requiredDate: string; product: QuoteLine['product']; productType: string
-    mode: string; hasEstimate: boolean }; sources: Sources
-}
-export interface QuoteReceipt {
-  quoteId: string; operationId: string; action: Action; intentDigest: string; revision: number
-  eTag: string; versionNo: number; phase: string; evidenceMode: 'DEMO' | 'REAL'; body: QuoteBody
-  totals?: Amounts; versionDigest?: string; decision?: string; decisionId?: string; submissionId?: string
-  disclosures?: { lineId: string; disclosure: { digest: string } }[]
-  conditions?: { conditionId: string; text: string }[]
-  request?: Command; sources?: Sources; outcome: string; applicationId?: string; copiedFrom?: string; copiedVersion?: number
-  legacy?: LegacyQuote; legacyFields?: unknown
-}
+export type { LegacyQuote, QuoteIntent, QuoteReceipt } from './formalQuoteContract'
+
 const storage = 'cp6.qtn.intent.v1'
 const base = '/quotations/formal'
-const id = (value: unknown) => typeof value === 'string'
-  && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-  && value !== '00000000-0000-0000-0000-000000000000' ? value.toLowerCase() : null
-const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
-const own = (value: object, name: string) => Object.hasOwn(value, name) && text(Reflect.get(value, name))
 const clone = <Value>(value: Value): Value => JSON.parse(JSON.stringify(value))
-const actions: Action[] = ['CREATE', 'COPY', 'SAVE', 'SUBMIT', 'RECEIVE', 'APPLY', 'SEAL', 'WITHDRAW', 'REVISE']
-
-function validCommand(command: Command) {
-  return !!command && ['operationId', 'quoteId', 'action', 'reason'].every(name => own(command, name))
-    && !!id(command.operationId) && !!id(command.quoteId) && actions.includes(command.action)
-    && (command.action === 'CREATE' || own(command, 'ifMatch'))
-}
-
-const digest = (value: unknown) => text(value) && /^[a-f0-9]{64}$/.test(value)
-const amount = (value: unknown) => text(value) && /^(0|[1-9]\d*)(\.\d+)?$/.test(value)
-const sameId = (left: unknown, right: unknown) => !!id(left) && id(left) === id(right)
-function reference(value: unknown, owner: string, purpose = 'QUOTE_READ') {
-  if (!value || typeof value !== 'object' || !['owner', 'id', 'version', 'digest'].every(key => own(value, key))) return false
-  const ref = value as Reference
-  return ref.owner === owner && !!id(ref.id) && digest(ref.digest)
-    && (!purpose || own(ref, 'purpose') && ref.purpose === purpose)
-}
-
-// 只对可选字段容许服务端补 null。必填字段在两侧分别核实，标识按 UUID 值比较。
-function same(left: unknown, right: unknown, field = ''): boolean {
-  if (left == null || right == null) return left == null && right == null
-  if (typeof left === 'number') return Number.isFinite(left) && left === right
-  if (typeof left === 'string' && typeof right === 'string') {
-    if (/^(id|copyFrom)$|Id$/.test(field)) return sameId(left, right)
-    if (field === 'validUntilUtc') return Number.isFinite(Date.parse(left)) && Date.parse(left) === Date.parse(right)
-    return left.normalize() === right.normalize()
-  }
-  if (Array.isArray(left) || Array.isArray(right))
-    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((x, i) => same(x, right[i]))
-  if (typeof left !== 'object' || typeof right !== 'object') return left === right
-  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(key =>
-    same(Object.hasOwn(left, key) ? Reflect.get(left, key) : null, Object.hasOwn(right, key) ? Reflect.get(right, key) : null, key))
-}
-
-function validBody(body: QuoteBody) {
-  return !!body && ['title', 'legalEntityKey', 'baseCd', 'staffCd', 'offerKey', 'manualOriginReason', 'mode']
-    .every(key => own(body, key)) && !!body.terms && typeof body.terms === 'object' && !Array.isArray(body.terms)
-    && ['STANDARD_FORMAL', 'CONDITIONAL_FORMAL'].includes(body.mode)
-    && (body.customer == null || reference(body.customer, 'Main.BP'))
-    && Array.isArray(body.lines) && new Set(body.lines.map(line => id(line?.lineId))).size === body.lines.length
-    && body.lines.every(line => !!line && !!id(line.lineId) && own(line, 'itemName1') && Number.isSafeInteger(line.displaySequence)
-      && line.displaySequence > 0 && typeof line.printTotal === 'boolean'
-      && (line.product == null || reference(line.product, 'Main.Erp.ProductIdentity.v1', ''))
-      && (line.priceRef == null || reference(line.priceRef, 'Main.Price'))
-      && (line.priceSource !== 'OWNER_PRICE' || !!line.priceRef && !!line.product && amount(line.unitPrice)))
-    && (body.engineeringLineId == null || body.lines.some(line => sameId(line.lineId, body.engineeringLineId)))
-}
-
-function validTotals(totals: Amounts, body: QuoteBody) {
-  const valid = (x: Pick<Amounts, 'net' | 'tax' | 'gross'>) => !!x && [x.net, x.tax, x.gross].every(amount)
-  return valid(totals) && Array.isArray(totals.lines) && totals.lines.length === body.lines.length
-    && body.lines.every(line => totals.lines.some(row => valid(row) && sameId(row.lineId, line.lineId)))
-}
-
-function validSources(s: Sources, body: QuoteBody) {
-  return !!s && reference(s.customer, 'Main.BP') && same(s.customer, body.customer) && own(s, 'customerDisplay')
-    && own(s, 'customerKey') && reference(s.currency, 'Main.Currency') && own(s, 'currencyCode') && s.currencyCode === body.currency
-    && reference(s.base, 'Main.Base') && reference(s.staff, 'Main.Staff') && reference(s.tax, 'Main.Tax') && amount(s.taxRate)
-    && reference(s.policy?.reference, 'Main.ReviewPolicy')
-    && (s.fx == null || !!id(s.fx.root) && reference(s.fx.rateVersion, 'FIN-FX-01', 'RATE_VERSION')
-      && s.fx.quoteCurrency === body.currency && amount(s.fx.rate))
-    && Array.isArray(s.lines) && s.lines.length === body.lines.length && body.lines.every(line => {
-      const source = s.lines.find(row => sameId(row?.lineId, line.lineId))
-      if (!source || !reference(source.product, 'Main.Erp.ProductIdentity.v1', '') || !same(source.product, line.product) ||
-        !own(source, 'productType') || source.productType !== line.productType || !reference(source.unit?.reference, 'Main.UOM') ||
-        !own(source.unit, 'unitKey') || source.unit.unitKey !== line.unit || !amount(line.quantity) || !amount(line.unitPrice)) return false
-      const price = source.price
-      if (line.priceSource !== 'OWNER_PRICE')
-        return price == null && line.priceRef == null && (line.priceSource === 'MANUAL_PROPOSED' && text(line.priceReason)
-          || line.priceSource === 'ESTIMATE_PROPOSED' && !!line.estimate)
-      return !!price && reference(price.reference, 'Main.Price') && same(price.reference, line.priceRef)
-        && reference(price.proof, 'Main.Price') && sameId(price.bpId, s.customer.id) && same(price.product, line.product)
-        && price.unit === line.unit && price.currency === body.currency && price.unitPrice === line.unitPrice
-    })
-}
-
-function replyFor(reply: SourceReply, head: QuoteReceipt, body: QuoteBody) {
-  return !!reply && sameId(reply.quoteId, head.quoteId) && own(reply, 'eTag') && reply.eTag === head.eTag
-    && validBody(body) && validBody(reply.request) && same(reply.request, body)
-}
-
-function candidateFor(candidate: Candidate, body: QuoteBody) {
-  if (!candidate || !own(candidate, 'label') || !validBody(candidate.body)) return false
-  const fixed = (value: QuoteBody) => ({
-    title: value.title, legalEntityKey: value.legalEntityKey, baseCd: value.baseCd, staffCd: value.staffCd,
-    manualOriginReason: value.manualOriginReason, offerKey: value.offerKey, mode: value.mode,
-    requiredDate: value.requiredDate, validUntilUtc: value.validUntilUtc, terms: value.terms,
-    engineeringLineId: value.engineeringLineId, lines: value.lines.map(line => ({
-      lineId: line.lineId, displaySequence: line.displaySequence, itemName1: line.itemName1, itemName2: line.itemName2,
-      quantity: line.quantity, printTotal: line.printTotal, lineTerms: line.lineTerms,
-    })),
-  })
-  return same(fixed(candidate.body), fixed(body))
-}
-
-function validSelection(value: Selection, head: QuoteReceipt, body: QuoteBody) {
-  if (!replyFor(value, head, body) || !own(value, 'context') || !(Date.parse(value.expiresAt) > Date.now()) ||
-    !validSources(value.sources, body) || !validTotals(value.totals, body)) return false
-  const subject = value.subject
-  const line = body.lines.find(item => sameId(item.lineId, body.engineeringLineId))
-  return !!line && !!subject && sameId(subject.quoteId, head.quoteId) && sameId(subject.lineId, line.lineId)
-    && digest(subject.bodyDigest) && subject.customerKey === value.sources.customerKey && subject.offerKey === body.offerKey
-    && subject.legalEntityKey === body.legalEntityKey && subject.unit === line.unit && Number.isFinite(subject.quantity)
-    && subject.quantity === Number(line.quantity) && own(subject, 'requiredDate') && subject.requiredDate === body.requiredDate
-    && same(subject.product, line.product) && subject.productType === line.productType && subject.mode === body.mode
-    && subject.hasEstimate === body.lines.some(item => item.estimate != null)
-}
-
-function validReceipt(value: QuoteReceipt, root: string) {
-  return !!value && ['quoteId', 'operationId', 'action', 'intentDigest', 'eTag', 'phase', 'evidenceMode']
-    .every(name => own(value, name)) && !!id(root) && id(value.quoteId) === id(root) && !!id(value.operationId)
-    && actions.includes(value.action) && /^[a-f0-9]{64}$/.test(value.intentDigest)
-    && Object.hasOwn(value, 'revision') && Number.isSafeInteger(value.revision) && value.revision > 0
-    && Object.hasOwn(value, 'versionNo') && Number.isSafeInteger(value.versionNo) && value.versionNo >= 0
-    && new RegExp(`^"QTN1:${id(root)}:${value.revision}:[a-f0-9]{64}"$`).test(value.eTag)
-    && ['DEMO', 'REAL'].includes(value.evidenceMode) && validBody(value.body)
-    && (value.sources == null || validSources(value.sources, value.body))
-    && (value.totals == null || validTotals(value.totals, value.body))
-    && (value.phase !== 'SEALED' || value.versionNo > 0 && digest(value.versionDigest) && !!value.totals && !!value.sources)
-    && ({ CREATE: ['DRAFT'], COPY: ['DRAFT'], SAVE: ['DRAFT'], REVISE: ['DRAFT'], SUBMIT: ['REVIEW'],
-      WITHDRAW: ['WITHDRAW_PENDING'], RECEIVE: ['DECIDED'], APPLY: ['APPROVED', 'REJECTED', 'WITHDRAWN'],
-      SEAL: ['SEALED'] })[value.action].includes(value.phase)
-}
 
 export function matchesQuote(intent: QuoteIntent, value: QuoteReceipt) {
-  const command = intent?.command
-  if (!intent || !own(intent, 'identityStamp') || intent.identityStamp !== identityStamp()
-    || !validCommand(command) || !validReceipt(value, command.quoteId) || !sameId(value.operationId, command.operationId)
-    || value.action !== command.action || !value.request || !validCommand(value.request) || !same(command, value.request)
-    || !(value.outcome === 'COMMITTED' || value.action === 'SEAL' && value.outcome === 'NO_CHANGE')) return false
-  const action = command.action
-  if (action === 'CREATE' || action === 'COPY') {
-    if (value.revision !== 1 || value.versionNo !== 0) return false
-  } else {
-    const tag = command.ifMatch?.match(/^"QTN1:([\da-f-]+):(\d+):[a-f0-9]{64}"$/i)
-    if (!tag || !sameId(tag[1], command.quoteId) || Number(tag[2]) + 1 !== value.revision) return false
-  }
-  if (action === 'CREATE' || action === 'SAVE')
-    return !!command.body && validBody(command.body) && !!value.request.body && validBody(value.request.body)
-      && same(value.body, command.body) && (action !== 'CREATE' || (value.legacy?.qtnNo ?? null) === (command.legacyNo ?? null))
-  if (action === 'COPY') return sameId(value.copiedFrom, command.copyFrom) && Number.isSafeInteger(command.copyVersion)
-    && command.copyVersion! > 0 && value.copiedVersion === command.copyVersion
-  if (action === 'SUBMIT') return !!id(value.submissionId) && reference(command.engineering?.policy, 'PLM.QuotePolicy')
-    && reference(command.engineering?.finding, 'ENG.QUOTE') && sameId(command.engineering?.finding.id, command.quoteId)
-  if (action === 'RECEIVE' || action === 'APPLY') return sameId(value.submissionId, command.submissionId)
-    && sameId(value.decisionId, command.decisionId) && !!value.decision && ['APPROVED', 'REJECTED', 'WITHDRAWN'].includes(value.decision)
-    && (action !== 'APPLY' || value.phase === value.decision && sameId(value.applicationId, command.operationId))
-  return true
+  return !!intent && Object.hasOwn(intent, 'identityStamp') && !!intent.identityStamp && intent.identityStamp === identityStamp()
+    && Object.hasOwn(intent, 'command') && matchesCommand(intent.command, value)
+    && (intent.command.action === 'CREATE' || !!intent.basis && matchesBasis(intent.command, intent.basis, value))
 }
 
 function initial(legacy: LegacyQuote): QuoteBody {
@@ -235,13 +41,17 @@ function initial(legacy: LegacyQuote): QuoteBody {
 }
 
 function refusal(error: unknown) {
-  const response = (error as { response?: { status?: number; data?: { code?: string } } })?.response
-  return { code: response?.data?.code ?? '', status: response?.status ?? 0 }
+  const response = (error as { response?: { status?: number; data?: { code?: string | number; message?: string } } })?.response
+  return { code: typeof response?.data?.code === 'string' ? response.data.code : '', status: response?.status ?? 0 }
 }
 
 const errors: Record<string, string> = {
   QUOTE_SOURCE_STALE: '来源已变更，请重新核对并送审',
   QUOTE_CONTEXT_STALE: '选择已失效，请重新核对来源',
+  QUOTE_NOT_EDITABLE: '本稿已不可编辑，请重新读取当前版',
+  QUOTE_PHASE_CONFLICT: '报价阶段已变更，请重新读取当前版',
+  QUOTE_ROOT_EXISTS: '报价已存在，请重新读取当前版',
+  QUOTE_DECISION_MISMATCH: '审批决定与本稿不符，请重新读取并核对决定',
   QUOTE_STALE: '报价已更新，请重新读取',
   QUOTE_SOURCE_UNAVAILABLE: '报价来源未配置，请联系业务管理员',
   QUOTE_OWNER_PRICE_MISMATCH: '价格、数量或适用日期不符，请重新选价',
@@ -356,19 +166,17 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
 
   async function readSummary() {
     if (!id(root.value) || locked.value) return
+    const original = head.value
     reset(root.value)
     const request = ++sequence
     busy.value = true
     try {
-      const { data } = await http.get<never, { data: Summary }>(`${base}/${id(root.value)}/summary`)
+      const { data } = await http.get<never, QuoteReply<Summary>>(`${base}/${id(root.value)}/summary`)
       if (!current(request)) return
-      if (!data || !own(data, 'quoteId') || id(data.quoteId) !== id(root.value) ||
-        !own(data, 'title') || !own(data, 'phase') || !Number.isSafeInteger(data.revision) || data.revision < 1 ||
-        !Number.isSafeInteger(data.versionNo) || data.versionNo < 0 || !['DEMO', 'REAL'].includes(data.evidenceMode) ||
-        !Object.hasOwn(data, 'redactedFields') || !Array.isArray(data.redactedFields)) throw Error()
+      if (!validSummary(data, root.value, original)) throw Error()
       summary.value = data.redactedFields.length ? { ...data, net: null, tax: null, gross: null } : data
     } catch (error) {
-      if (current(request)) readFailure(error, '报价不可用', true)
+      if (current(request)) readFailure(error, '报价内容不一致，请重新读取', true)
     } finally { if (current(request)) busy.value = false }
   }
 
@@ -382,9 +190,9 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
     previous.value = undefined
     try {
       const path = `${base}/${id(root.value)}` + (version === undefined ? '' : `?version=${version}`)
-      const result = await http.get<never, { data: QuoteReceipt }>(path)
+      const result = await http.get<never, QuoteReply<QuoteReceipt>>(path)
       if (!current(request)) return
-      if (!validReceipt(result.data, root.value)) throw Error()
+      if (!validReceipt(result.data, root.value) || result.data.request != null) throw Error()
       if (version === undefined) show(result.data)
       else if (result.data.versionNo === version && result.data.phase === 'SEALED' && head.value
         && result.data.evidenceMode === head.value.evidenceMode && result.data.body.offerKey === head.value.body.offerKey
@@ -392,7 +200,7 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
         previous.value = result.data
       else throw Error()
     } catch (error) {
-      if (current(request)) readFailure(error, '报价不可用', true)
+      if (current(request)) readFailure(error, '报价内容不一致，请重新读取', true)
     } finally { if (current(request)) busy.value = false }
   }
 
@@ -403,15 +211,14 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
     busy.value = true
     message.value = ''
     try {
-      const result = await http.post<never, { data: SourceReply & { items: Candidate[] } }>(`${base}/${root.value}/candidates`, clone(draft.value),
+      const result = await http.post<never, QuoteReply<Candidates>>(`${base}/${root.value}/candidates`, clone(draft.value),
         { headers: { 'If-Match': head.value.eTag } })
       if (!current(request)) return
-      if (!replyFor(result.data, head.value, draft.value) || !Array.isArray(result.data.items)
-        || !result.data.items.every(item => candidateFor(item, draft.value))) throw Error()
+      if (!validCandidates(result.data, head.value, draft.value)) throw Error()
       candidates.value = result.data.items
       if (!candidates.value.length) message.value = '没有符合当前条件的候选'
     } catch (error) {
-      if (current(request)) readFailure(error, '无法读取报价来源')
+      if (current(request)) readFailure(error, '报价来源不一致，请重新读取')
     } finally { if (current(request)) busy.value = false }
   }
   function choose(candidate: Candidate) {
@@ -425,33 +232,37 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
     message.value = ''
     selected.value = undefined
     try {
-      const result = await http.post<never, { data: Selection }>(`${base}/${root.value}/selection`, clone(draft.value),
+      const result = await http.post<never, QuoteReply<Selection>>(`${base}/${root.value}/selection`, clone(draft.value),
         { headers: { 'If-Match': head.value.eTag } })
       if (!current(request)) return
       const value = result.data
       if (!validSelection(value, head.value, draft.value)) throw Error()
       selected.value = value
     } catch (error) {
-      if (current(request)) readFailure(error, '来源核对失败，请检查准确版本')
+      if (current(request)) readFailure(error, '来源或金额核对失败，请重新读取')
     } finally { if (current(request)) busy.value = false }
   }
 
   async function send(intent: QuoteIntent, recover = false) {
     if (busy.value || stamp !== identityStamp() || intent.identityStamp !== stamp || !validCommand(intent.command)) return
     const request = ++sequence
-    const command = clone(intent.command)
+    const frozen = clone(intent)
+    const command = frozen.command
     const endpoint = ['CREATE', 'COPY'].includes(command.action) ? 'drafts'
       : ['SAVE', 'SUBMIT', 'REVISE', 'WITHDRAW'].includes(command.action) ? 'changes' : 'reviews'
     busy.value = true
     message.value = ''
     try {
-      persist({ identityStamp: stamp, command, status: 'UNKNOWN' })
+      persist({ ...frozen, status: 'UNKNOWN' })
       const response = recover
-        ? await http.get<never, { data: QuoteReceipt }>(`${base}/operations/${command.operationId}`)
-        : await http.post<never, { data: QuoteReceipt }>(`${base}/${endpoint}`, command,
+        ? await http.get<never, QuoteReply<QuoteReceipt>>(`${base}/operations/${command.operationId}`)
+        : await http.post<never, QuoteReply<QuoteReceipt>>(`${base}/${endpoint}`, command,
           { headers: command.ifMatch ? { 'If-Match': command.ifMatch } : {} })
       if (!current(request)) return
-      if (!matchesQuote(intent, response.data)) throw Error()
+      if (!matchesQuote(frozen, response.data)) {
+        message.value = '返回结果与原稿不符，只能按原键重新读取'
+        return
+      }
       persist()
       show(response.data)
       message.value = '已读取本次操作的原结果'
@@ -460,10 +271,11 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
       const { code, status } = refusal(error)
       if (!recover && (status === 503 && code === 'QUOTE_SOURCE_UNAVAILABLE' ||
         ['TECHNICAL_RETRY', 'LOCK_BUSY', 'TEMPORARILY_PAUSED'].includes(code))) {
-        persist({ identityStamp: stamp, command, status: 'RETRY' })
+        persist({ ...frozen, status: 'RETRY' })
         message.value = errors[code] ?? '本次已回滚，可用原键重试或修改草稿'
       } else if (!recover && ([400, 403, 404, 412, 422].includes(status) ||
-        status === 409 && ['ORIGINAL_OPERATION_INPUT_CONFLICT', 'QUOTE_PHASE_CONFLICT', 'QUOTE_ROOT_EXISTS'].includes(code))) {
+        status === 409 && ['ORIGINAL_OPERATION_INPUT_CONFLICT', 'QUOTE_PHASE_CONFLICT', 'QUOTE_ROOT_EXISTS',
+          'QUOTE_NOT_EDITABLE', 'QUOTE_DECISION_MISMATCH'].includes(code))) {
         persist()
         readFailure(error, '未写入，请检查草稿和当前资格')
       } else {
@@ -497,7 +309,8 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
       command.submissionId = currentHead?.submissionId
       command.decisionId = decisionId.value
     }
-    return send({ identityStamp: stamp, status: 'UNKNOWN', command })
+    const basis = currentHead ? freezeBasis(currentHead, action === 'SAVE' ? selected.value?.sources : undefined) : undefined
+    return send({ identityStamp: stamp, status: 'UNKNOWN', command, basis })
   }
 
   function restore() {
@@ -508,6 +321,8 @@ export function useFormalQuote(legacy: () => LegacyQuote) {
       if (intent.identityStamp !== stamp) { persist(); return }
       if (intent.command?.legacyNo && intent.command.legacyNo !== legacy().qtnNo) return
       if (!validCommand(intent.command) || !['UNKNOWN', 'RETRY'].includes(intent.status)) throw Error()
+      // 旧记录没有发出时的原稿，不能从返回值反向补齐，也不能重发未知命令。
+      if (intent.command.action !== 'CREATE' && !intent.basis) intent.status = 'UNKNOWN'
       pending.value = intent
       if (intent.status === 'UNKNOWN') void send(intent, true)
     } catch { message.value = '恢复记录无效，请核实原操作' }

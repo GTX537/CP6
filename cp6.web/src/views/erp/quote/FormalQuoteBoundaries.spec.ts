@@ -15,19 +15,25 @@ const customer = reference('Main.BP')
 const priceRef = reference('Main.Price')
 const body = { title:'工时服务', baseCd:'B01', staffCd:'S01', manualOriginReason:'委托校准', currency:'JPY',
   mode: 'STANDARD_FORMAL', legalEntityKey: 'QTN-LEGAL', offerKey: 'OFFER-27', customer, requiredDate: '2027-05-01',
-  terms:{}, engineeringLineId:lineId, lines:[{lineId,displaySequence:1,itemName1:'校准',quantity:'2',unit:'HOUR',
+  validUntilUtc:'2099-01-01T00:00:00Z',
+  terms:{qtnNotes:Array(15).fill(null),calcNotes:Array(8).fill(null),memo:Array(3).fill(null),printTotal:true}, engineeringLineId:lineId, lines:[{lineId,displaySequence:1,itemName1:'校准',quantity:'2',unit:'HOUR',
     unitPrice:'5000',priceSource:'OWNER_PRICE',printTotal:true, product, productType:'SERVICE', priceRef}] }
 function result(versionNo=2,phase='SEALED',quoteId=root,operationId=op,action='SEAL') {
   const revision=versionNo*6+2
   const amounts = {net:'10000',tax:versionNo===1?'0':'1000',gross:versionNo===1?'10000':'11000'}
   return {quoteId,operationId,action,versionNo,revision,phase,evidenceMode:'DEMO',body,intentDigest:hash,outcome:'COMMITTED',
-    eTag:'"QTN1:'+quoteId+':'+revision+':'+hash+'"',versionDigest:String(versionNo).repeat(64),
-    sources:{tax:{...reference('Main.Tax'),version:String(versionNo+1)},taxRate:versionNo===1?'0':'10',
+    eTag:'"QTN1:'+quoteId+':'+revision+':'+hash+'"',...(phase === 'SEALED' ? {
+      versionDigest:String(versionNo).repeat(64), submissionId:lineId, decisionId:op, decision:'APPROVED',
+      applicationId:root, disclosures:[], conditions:[], totals:{...amounts,lines:[{lineId,...amounts}]},
+    } : {}),
+    sources:{taxKind:versionNo===1?'EXEMPT':'ONE_RATE_EXCLUSIVE', priceDigits:0, minorDigits:0,
+      validUntil:'2099-01-01T00:00:00Z',tax:{...reference('Main.Tax'),version:String(versionNo+1)},taxRate:versionNo===1?'0':'10',
       customer,customerDisplay:'当前客户',customerKey:'C01',currency:reference('Main.Currency'),currencyCode:'JPY',
-      base:reference('Main.Base'),staff:reference('Main.Staff'),policy:{reference:reference('Main.ReviewPolicy')},
-      lines:[{lineId, product, productType:'SERVICE', unit:{reference:reference('Main.UOM'),unitKey:'HOUR'},
-        price:{reference:priceRef,proof:priceRef,bpId:customer.id,product,unit:'HOUR',currency:'JPY',unitPrice:'5000'}}]},
-    totals:{...amounts,lines:[{lineId,...amounts}]}}
+      base:reference('Main.Base'),staff:reference('Main.Staff'),policy:{reference:reference('Main.ReviewPolicy'),
+        allowManualPrice:false,allowNoEstimate:true,allowZeroPrice:false,minimumApprovers:1},
+      lines:[{lineId, product, productType:'SERVICE', unit:{reference:reference('Main.UOM'),unitKey:'HOUR',dimension:'TIME',quantityScale:2},
+        price:{validFrom:'2020-01-01T00:00:00Z',minimumQuantity:'1',reference:priceRef,proof:priceRef,bpId:customer.id,product,unit:'HOUR',currency:'JPY',unitPrice:'5000'}}]},
+    }
 }
 let w:any
 function open(legacy:any={}) {
@@ -104,7 +110,7 @@ it('来源只接受当前单、当前标签、完整原正文和准确价格引�
   const current = result(0,'DRAFT',root,op,'SAVE')
   await load(current)
   const response = { quoteId:root, eTag:current.eTag, request:body, context:'selection', expiresAt:'2099-01-01T00:00:00Z',
-    totals:current.totals, sources:current.sources, subject:{ quoteId:root,lineId,bodyDigest:hash,legalEntityKey:body.legalEntityKey,
+    totals:result().totals, sources:current.sources, subject:{ tenantId:op,environmentId:lineId,quoteId:root,lineId,bodyDigest:hash,legalEntityKey:body.legalEntityKey,
       offerKey:body.offerKey,customerKey:'C01',unit:'HOUR',quantity:2,product,productType:'SERVICE',mode:body.mode,
       requiredDate:body.requiredDate,hasEstimate:false } }
   for (const wrong of [{quoteId:op},{eTag:'other'},{request:{...body,staffCd:'其他'}},
