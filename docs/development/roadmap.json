@@ -185066,6 +185066,11 @@
       "at": "2026-12-22T14:31:09.820521+00:00",
       "evidence": "docs/development/evidence/WP05-34/DELIVERY.md",
       "change": "草稿 #1503 登记 WP05-34 技术发布目标定义与可靠交付 DONE。首轮复核错工单清键、重复目标两项失败，R1 复核通过。双工单 880 秒超时，诊断 1081.367 秒通过，1800 秒上限未实跑。接合后目录重放一致，定向 3 项通过。开发有效上界 15616 秒，含获批加时内的缓冲 1216 秒，独立复核与台账另计。随 #1503 受保护合入 main 并回读核实产品和台账后生效，预计 209/407。PLM-REL-01 保持开放，SYS-FILE-01 的实际采用核对由 WP05-36 接续。"
+    },
+    {
+      "at": "2026-12-22T15:42:19.977745+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/448",
+      "change": "按 Handoff #448 登记 WP10-57 采用事务内受隔离目录库位的写入合同，WP10-50 增加该直接前置。Main M 补充卡从 WP10-01 结余划拨 14400 秒，余 5412.672 秒。原 375 卡、2052 小时卡池和 2503.55 小时总额不变。登记后 209/408，原验收断言和既有任务状态不变，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -240915,7 +240920,8 @@
         "WP02-13",
         "WP10-04",
         "WP10-25",
-        "WP10-49"
+        "WP10-49",
+        "WP10-57"
       ],
       "exclusive_resources": [
         "Main:WMS-MASTER-01",
@@ -241315,6 +241321,62 @@
       "entry_conditions": [
         "核实全部直接前置及各级拆分余卡完整 DONE，核对实际采用提交、合同版本和当前授权。",
         "核实原使用登记唯一槽、全部登记入口、Stock 原执行和数量最终门，确认与 WP10-54、WP10-55 的预留共享文件互斥窗口。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-57",
+      "package_id": "WP10",
+      "title": "采用事务内受隔离目录库位的写入合同",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-MASTER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-01",
+        "WP10-25",
+        "WP10-49"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-MASTER-01",
+        "Main:warehouse-master",
+        "file:Main:CP6.Core/Services/Wms/LocationDraftOwnerV1.Space.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionService.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionService.Evidence.cs",
+        "file:Main:CP6.Core/Services/Wms/WmsBinConsumer.cs",
+        "file:Main:CP6.Core/Services/Wms/WmsBinDeactivator.cs",
+        "file:Main:CP6.Core/Services/Space/SpaceMasterService.cs",
+        "file:Main:CP6.Core/Services/Space/SpaceBinDriftScanner.cs",
+        "file:Main:CP6.Space.Infrastructure/Cp6SpaceWmsAdapter.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/WarehouseSpaceFencePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SpaceTargetDefinitionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/WmsBinConsumerRetryFenceTests.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceBinAdoptionParticipantV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261222163000_SpaceBinAdoptionFenceV1.cs",
+        "file:Main:CP6.Tests/Erp/SpaceBinAdoptionPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-57",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "开工前核实全部直接前置及拆分余卡完整 DONE，核对实际采用版本、当前授权、原仓控制及准确前检合同。",
+        "与 WP10-50 固定证据字段。核对 WP10-46、WP10-26、WP10-56 的实际变更，涉及同一目录、迁移编号或注册文件时按文件互斥串行接合。"
       ],
       "split_parent": null
     },
@@ -255560,7 +255622,8 @@
         "WP10-47",
         "WP10-49",
         "WP10-50",
-        "WP10-51"
+        "WP10-51",
+        "WP10-57"
       ]
     },
     {
@@ -328567,7 +328630,8 @@
           "WP10-54",
           "WP10-55",
           "WP08-19",
-          "WP10-56"
+          "WP10-56",
+          "WP10-57"
         ],
         "主线健康补充": [
           "WP11-68"
@@ -329049,6 +329113,16 @@
             "commit": "7ad8acdd7c7f2bba12fa2eb425c504ad9b3e9f3c",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP10-56/replies/20261222T132810Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/447"
+          }
+        },
+        {
+          "source_task_id": "WP10-01",
+          "target_task_id": "WP10-57",
+          "seconds": 14400,
+          "decision": {
+            "commit": "5c6826c59147ad783dedb52984d5733451afab63",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-57/replies/20261222T144231Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/448"
           }
         }
       ],
