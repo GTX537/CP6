@@ -3,20 +3,31 @@ using CP6.WebApi.Controllers.Erp;
 using CP6.WebApi.Controllers.Plm;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 namespace CP6.WebApi.Controllers.Mes;
+
+// 模型绑定和权限检查可在动作之前返回，此时也禁止缓存，不改写拒绝正文。
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class WorkOrderCandidateNoStoreAttribute : Attribute, IAlwaysRunResultFilter
+{
+    public void OnResultExecuting(ResultExecutingContext context) =>
+        context.HttpContext.Response.Headers.CacheControl = "no-store";
+    public void OnResultExecuted(ResultExecutedContext context) { }
+}
+
 [ApiController,Authorize,Route("api/mes/scheduling"),OrderOwnerResult,DocumentReviewAvailability]
 [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
 public sealed class SchedulingController(SchedulingOwnerV1 owner):ControllerBase
 {
-    [HttpGet("work-order-captures")]
+    [HttpGet("work-order-captures"), WorkOrderCandidateNoStore]
     public Task<WorkOrderScheduleCaptureV1> WorkOrderCapture([FromQuery] Guid[] rootIds, CancellationToken ct) =>
         owner.WorkOrderCaptureAsync(rootIds, ct);
 
-    [HttpPost("work-order-candidates"), CP6.Core.Auth.RequirePermission("mes-planning-board", "query", HideDeniedResource = true)]
+    [HttpPost("work-order-candidates"), WorkOrderCandidateNoStore, CP6.Core.Auth.RequirePermission("mes-planning-board", "query", HideDeniedResource = true)]
     public Task<WorkOrderCandidateV1> FreezeWorkOrderCandidate(WorkOrderCandidateRequestV1 input, CancellationToken ct) =>
         owner.FreezeWorkOrderCandidateAsync(input, ct);
 
-    [HttpGet("work-order-candidates/{commandId:guid}")]
+    [HttpGet("work-order-candidates/{commandId:guid}"), WorkOrderCandidateNoStore]
     public Task<WorkOrderCandidateV1> WorkOrderCandidate(Guid commandId, CancellationToken ct) =>
         owner.WorkOrderCandidateAsync(commandId, ct);
 

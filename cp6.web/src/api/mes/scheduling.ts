@@ -11,20 +11,25 @@ export interface SchedPlan { planId: string; revision: string; digest: string; e
 export interface SchedApply { commandId: string; planId: string; expectedPlanRevision: string; expectedPlanDigest: string; reason: string }
 export interface SchedReply { commandId: string; outcome: string; workId: string; replayed: boolean; result: { applicationRef: SchedRef; oldWoExpected: WoExpected; newWoExpected: WoExpected; ownTransitionRef: SchedRef; operationResults: { operationId: string; oldScheduleRevision: string; newScheduleRevision: string; acceptedInterval: SchedInterval }[] } }
 export interface SchedWork { workId: string; planId: string; state: string; originalCommandId: string | null; payloadDigest: string | null; rootApplyGroup: SchedPlan['rootApplyGroup']; result: SchedReply['result'] | null; canInferNoEffect: false; asOf: string }
+export interface WorkOrderResource extends SchedRef { kind: string }
 export interface WorkOrderScheduleOperation {
   occurrenceId: string
   processCode: string
   name: string
   routeSortOrder: number
   dependsOn: string[]
-  resources: (SchedRef & { kind: string })[]
+  resources: WorkOrderResource[]
   executionState: string
   plannedInterval: SchedInterval | null
   actualInterval: SchedInterval | null
   actualStart: string | null
   actualEnd: string | null
   executionRevision: string | null
-  resourceWindows: { resource: SchedRef & { kind: string }; active: { start: string; end: string | null }[] | null }[] | null
+  executionGeneration: string | null
+  executionOperationId: string | null
+  resourceChanged: boolean
+  resourceCutDigest: string | null
+  resourceWindows: { resource: WorkOrderResource; active: { start: string; end: string | null }[] | null }[] | null
   plannedStartLocal: string | null
   plannedEndLocal: string | null
   actualStartLocal: string | null
@@ -38,6 +43,11 @@ export interface ScheduleWorkOrder {
   rootId: string
   workOrderNo: string
   snapshotRef: SchedRef
+  siteRef: SchedRef
+  deliveryDate: string | null
+  rootInterval: SchedInterval | null
+  rootStartLocal: string | null
+  rootEndLocal: string | null
   priority: string
   quantity: string
   unit: string
@@ -45,6 +55,8 @@ export interface ScheduleWorkOrder {
 }
 export interface WorkOrderCapture {
   captureId: string
+  asOf: string
+  digest: string
   siteRef: SchedRef
   roots: ScheduleWorkOrder[]
   expiresAt: string
@@ -63,7 +75,9 @@ export interface WorkOrderCandidate {
   capture: WorkOrderCapture
   groups: { rootId: string; snapshotRef: SchedRef; priority: string; gates: string[]; envelope: SchedInterval | null
     items: { occurrenceId: string; rank: number; proposedInterval: SchedInterval | null; basis: string; reasons: string[] }[] }[]
-  queues: { resource: SchedRef & { kind: string }; positions: { occurrenceKey: string; ordinal: number; state: string }[]; completeForWrite: false }[]
+  queues: { resource: WorkOrderResource; positions: { occurrenceKey: string; ordinal: number; state: string }[]; completeForWrite: false }[]
+  algorithm: string
+  frozenAt: string
   eligible: false
   canStart: false
   manifestDigest: string

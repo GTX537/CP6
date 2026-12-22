@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
 import View from './SchedulingBoardPanel.vue'
 import { sameCandidate } from './schedulingWorkOrder'
+import samples from './SchedulingWorkOrder.samples.json'
 
 const api = vi.hoisted(() => ({ workOrderCapture: vi.fn(), freezeCandidate: vi.fn(), workOrderCandidate: vi.fn(), context: vi.fn() }))
 vi.mock('@/api/mes/scheduling', () => ({ schedulingApi: api }))
@@ -14,12 +15,15 @@ vi.mock('@/stores/permission', () => ({ usePermissionStore: () => ({ has: () => 
 const rootId = 'f22f4a81-10f5-4003-8e6e-645db13922f8'
 const snapshotRef = { owner: 'Main.Mes.WorkOrderSnapshot.v1', id: crypto.randomUUID(), version: '1', digest: 'a'.repeat(64) }
 const occurrenceId = crypto.randomUUID()
-const root = { rootId, snapshotRef, workOrderNo: '工单甲', priority: 'NORMAL', quantity: '2', unit: '件',
+const { siteRef, asOf, expiresAt, digest } = samples.normal.capture
+const root = { rootId, snapshotRef, siteRef, workOrderNo: '工单甲', priority: 'NORMAL', quantity: '2', unit: '件',
   operations: [{ occurrenceId, executionState: 'UNKNOWN', processCode: 'P', name: '成形', routeSortOrder: 1, resources: [], dependsOn: [],
+    resourceChanged: false, resourceWindows: [], plannedReason: 'UNPLANNED',
     actualReason: 'EXECUTION_UNKNOWN', actualInterval: null, plannedInterval: null }] }
-const capture = { captureId: crypto.randomUUID(), siteRef: { id: crypto.randomUUID() }, roots: [root] }
-const result = (input: any) => ({ input, capture, commandId: input.commandId, eligible: false, canStart: false,
-  manifestDigest: 'b'.repeat(64), groups: [{ rootId, snapshotRef, priority: 'NORMAL', gates: [], items: [{ occurrenceId, basis: 'NONE', rank: 1, reasons: ['UNKNOWN_CONSTRAINT'], proposedInterval: null }] }], queues: [] })
+const capture = { captureId: crypto.randomUUID(), siteRef, asOf, expiresAt, digest, roots: [root] }
+const result = (input: any) => ({ ...samples.normal, input, capture, commandId: input.commandId,
+  groups: [{ rootId, snapshotRef, priority: 'NORMAL', envelope: null, gates: ['WO_DOMAINS_UNPROVEN', 'APPLY_NOT_ADOPTED', 'ROOT_ENVELOPE_UNRESOLVED'],
+    items: [{ occurrenceId, basis: 'NONE', rank: 1, reasons: ['UNKNOWN_CONSTRAINT', 'RESOURCE_CLAIM_UNPROVEN', 'EXECUTION_UNKNOWN', 'UNASSIGNED'], proposedInterval: null }] }], queues: [] })
 let view: VueWrapper
 async function render() {
   view = mount(View, { global: { stubs: { SchedulingTimePanel: true } } })
@@ -64,6 +68,7 @@ it('输入重复或无效标识时在请求前给出提示', async () => {
 it('报工时间独立显示，只有开工证据时不补完工，不开放改期', async () => {
   api.workOrderCapture.mockResolvedValueOnce({ ...capture, roots: [{ ...root, operations: [{
     ...root.operations[0], executionState: 'STARTED', actualStart: '2026-11-01T05:10:00Z',
+    executionGeneration: crypto.randomUUID(), executionOperationId: crypto.randomUUID(), executionRevision: '2',
     actualEnd: null, actualReason: 'EXECUTION_END_UNKNOWN', goodQty: '1.00000001', defectQty: '0'
   }] }] })
   await render()
@@ -82,14 +87,14 @@ it('同一发生项不可冒充两个成员，缺失或继承的回显字段不�
   const copy = structuredClone(result(intent))
   copy.capture.roots[0]!.operations.push(copy.capture.roots[0]!.operations[0]!)
   copy.groups[0]!.items.push({ ...copy.groups[0]!.items[0]!, occurrenceId: crypto.randomUUID() })
-  expect(sameCandidate(intent, copy as any)).toBe(false)
+  expect(sameCandidate(intent, copy as any, capture as any)).toBe(false)
   for (const name of ['window', 'estimateMinutes', 'reason']) {
     const a = structuredClone(intent), b = structuredClone(intent)
     for (const item of [a, b]) {
       Object.setPrototypeOf(item, { [name]: item[name] })
       delete item[name]
     }
-    expect(sameCandidate(a, result(b) as any)).toBe(false)
+    expect(sameCandidate(a, result(b) as any, capture as any)).toBe(false)
   }
 })
 it('暂时冲突只查原键，过期明确提示重读且不自动重发', async () => {
@@ -170,4 +175,68 @@ it.each(['双侧缺失', '单侧缺失', '错误所有者', '空摘要', '空版
   await freeze()
   expect(view.text()).toContain('查询原候选')
   expect(view.text()).not.toContain('候选已冻结')
+})
+
+it.each(['重复发生', '前序缺失', '工厂错配', '数量异常', '缺单位', '缺资源', '资源窗口错配', '开工可编辑', '虚构完工区间'])(
+  '读取时整份拒绝%s，不建立编辑索引', async variant => {
+    const data: any = structuredClone(samples.normal.capture)
+    const [first, second] = data.roots
+    const [op, next] = first.operations, started = second.operations[0]
+    if (variant === '重复发生') next.occurrenceId = op.occurrenceId.toUpperCase()
+    if (variant === '前序缺失') next.dependsOn = [started.occurrenceId]
+    if (variant === '工厂错配') second.siteRef.id = crypto.randomUUID()
+    if (variant === '数量异常') first.quantity = '1e9'
+    if (variant === '缺单位') delete first.unit
+    if (variant === '缺资源') delete op.resources
+    if (variant === '资源窗口错配') op.resourceWindows[0].resource.id = crypto.randomUUID()
+    if (variant === '开工可编辑') started.executionState = 'UNKNOWN'
+    if (variant === '虚构完工区间') started.actualInterval = samples.normal.input.window
+    api.workOrderCapture.mockResolvedValueOnce(data)
+    await render()
+    await field('真实工单标识').setValue([first.rootId, second.rootId].join(','))
+    await click('读取工单快照')
+    expect(view.text()).not.toContain('冻结排程候选')
+    expect(view.find('.operation').exists()).toBe(false)
+    expect(api.freezeCandidate).not.toHaveBeenCalled()
+  })
+
+it('提交和刷新查回均先核全原捕获和结果，缺字段或同时缩组只保留原键', async () => {
+  const { normal, blank } = samples
+  api.workOrderCapture.mockResolvedValueOnce(structuredClone(normal.capture))
+  const reply = (input: any): any => structuredClone({ ...normal, ...blank, commandId: input.commandId, input })
+  api.freezeCandidate.mockImplementationOnce(async input => {
+    const broken = reply(input)
+    delete broken.queues
+    return broken
+  })
+  await render()
+  await field('真实工单标识').setValue(normal.capture.roots.map(r => r.rootId).join(','))
+  await click('读取工单快照')
+  expect(view.findAll('.operation')).toHaveLength(3)
+  await field('候选理由').setValue(blank.input.reason)
+  await click('冻结排程候选')
+  const storage = 'cp6.scheduling.work-order.unknown.v1'
+  const saved = sessionStorage.getItem(storage)!
+  expect(JSON.parse(saved).capture).toEqual(normal.capture)
+  const input = api.freezeCandidate.mock.calls[0]![0]
+  const smaller = reply(input)
+  smaller.capture.roots[0].operations.pop()
+  smaller.groups[0].items.pop()
+  smaller.queues[0].positions.pop()
+  const incomplete = reply(input)
+  delete incomplete.groups[0].items[0].reasons
+  for (const broken of [smaller, incomplete]) {
+    view.unmount()
+    await render()
+    api.workOrderCandidate.mockResolvedValueOnce(broken)
+    await click('查询原候选')
+    expect(view.text()).not.toContain('候选已冻结')
+    expect(view.text()).not.toContain('冻结排程候选')
+    expect(sessionStorage.getItem(storage)).toBe(saved)
+  }
+  api.workOrderCandidate.mockResolvedValueOnce(reply(input))
+  await click('查询原候选')
+  expect(view.text()).toContain('候选已冻结')
+  expect(sessionStorage.getItem(storage)).toBeNull()
+  expect(api.freezeCandidate).toHaveBeenCalledOnce()
 })

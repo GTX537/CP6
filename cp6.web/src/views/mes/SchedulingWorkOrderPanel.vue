@@ -31,7 +31,7 @@
                 {{ w.resource.kind }} · {{ w.resource.id }} · 版本 {{ w.resource.version }} · 启用时段
                 {{ w.active == null ? '未知' : w.active.map(t => t.start + ' 至 ' + (t.end ?? '未设结束')).join('、') || '无' }}
               </p>
-              <template v-if="op.executionState === 'UNKNOWN'">
+              <template v-if="op.executionState === 'UNKNOWN' && op.actualStart == null">
                 <label>建议开始<input v-model="times[key(r, op)]!.start" placeholder="含时区，选填" /></label>
                 <label>建议结束<input v-model="times[key(r, op)]!.end" placeholder="含时区，选填" /></label>
               </template>
@@ -77,7 +77,7 @@ import i18n from '@/i18n'
 import { tOr } from '@/i18n/tOr'
 import { schedulingApi as api, type WorkOrderCapture, type ScheduleWorkOrder, type WorkOrderScheduleOperation,
   type SchedInterval, type WorkOrderIntent, type WorkOrderCandidate } from '@/api/mes/scheduling'
-import { sameCandidate, sameSnapshot, workOrderId } from './schedulingWorkOrder'
+import { sameCandidate, validCapture, workOrderId } from './schedulingWorkOrder'
 
 const messages: Record<string, string> = {
   RESOURCE_WINDOW_UNKNOWN: '资源启用时段未知', RESOURCE_WINDOW_VIOLATED: '超出资源启用时段',
@@ -114,7 +114,8 @@ const validSelection = computed(() => selectedIds.value.length <= 100 && !select
 const times = ref<Record<string, SchedInterval>>({}), priority = ref<Record<string, string>>({})
 const message = ref(''), busy = ref(false), writing = ref(false)
 const capture = ref<WorkOrderCapture>(), result = ref<WorkOrderCandidate>()
-type Pending = { stamp: string; input: WorkOrderIntent }
+// 旧会话可能只有命令。缺少原捕获仍允许查回，但不能据响应反向补齐原件。
+type Pending = { stamp: string; input: WorkOrderIntent; capture?: WorkOrderCapture }
 const storage = 'cp6.scheduling.work-order.unknown.v1'
 const pending = ref<Pending>()
 let retryKey = '', sequence = 0, live = true
@@ -158,10 +159,11 @@ async function load() {
   try {
     const data = await api.workOrderCapture(ids)
     if (!valid(seq, stamp)) return
-    if (!workOrderId(data.captureId) || data.roots.length !== ids.length ||
-      ids.some(id => data.roots.filter(r => workOrderId(r.rootId) === id).length !== 1)) throw new Error()
+    if (!validCapture(data, ids)) {
+      message.value = '工单快照不完整或内容不一致，请重新读取。'
+      return
+    }
     for (const root of data.roots) {
-      if (!sameSnapshot(root.snapshotRef, root.snapshotRef) || !root.operations.length) throw new Error()
       priority.value[root.rootId] = root.priority
       for (const op of root.operations) times.value[key(root, op)] = { start: '', end: '' }
     }
@@ -170,7 +172,7 @@ async function load() {
   finally { if (valid(seq, stamp)) busy.value = false }
 }
 function accept(saved: Pending, reply: WorkOrderCandidate) {
-  if (!sameCandidate(saved.input, reply)) { message.value = '回执与原命令不符，请继续核对原键。'; return }
+  if (!sameCandidate(saved.input, reply, saved.capture)) { message.value = '回执与原命令不符，请继续核对原键。'; return }
   sessionStorage.removeItem(storage)
   pending.value = undefined
   result.value = reply
@@ -196,7 +198,7 @@ async function freeze() {
     }))
   }
   const stamp = identityStamp(), seq = ++sequence
-  const raw = JSON.stringify({ input, stamp })
+  const raw = JSON.stringify({ input, stamp, capture: capture.value })
   try { sessionStorage.setItem(storage, raw) }
   catch { message.value = '无法保存原命令，本次未发送。'; return }
   pending.value = JSON.parse(raw)

@@ -7,12 +7,41 @@ using CP6.Core.Services.Mes.Scheduling;
 using Microsoft.Extensions.Options;
 using CP6.Core.Services.Mes;
 using CP6.Tests.Platform;
+using CP6.WebApi.Controllers.Mes;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
+    [Fact]
+    public void Wp0810_candidate_routes_preserve_all_rejection_results_and_prevent_caching()
+    {
+        // 单独经过结果阶段，不能靠动作已执行时设置的响应头通过。
+        foreach (var name in new[] { nameof(SchedulingController.WorkOrderCapture),
+                     nameof(SchedulingController.FreezeWorkOrderCandidate), nameof(SchedulingController.WorkOrderCandidate) })
+        {
+            var filter = Assert.Single(typeof(SchedulingController).GetMethod(name)!
+                .GetCustomAttributes(false).OfType<IAlwaysRunResultFilter>());
+            foreach (var status in new[] { 400, 401, 403, 404, 409, 415, 422, 503 })
+            {
+                var http = new DefaultHttpContext();
+                var action = new ActionContext(http, new(), new());
+                var body = new { code = status, message = "保留原拒绝" };
+                var result = new ObjectResult(body) { StatusCode = status };
+                var context = new ResultExecutingContext(action, [], result, new object());
+                filter.OnResultExecuting(context);
+                Assert.Equal("no-store", http.Response.Headers.CacheControl.ToString());
+                Assert.Same(result, context.Result);
+                Assert.Equal(status, result.StatusCode);
+                Assert.Same(body, result.Value);
+            }
+        }
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task Wp0810_route_and_current_scope_distinguish_validation_from_hidden_originals()
     {
@@ -46,6 +75,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.True(response.Headers.CacheControl?.NoStore);
             return await response.Content.ReadAsByteArrayAsync();
         }
+        await Get("invalid", HttpStatusCode.BadRequest);
         var invalid = await Get($"{header.Id}&rootIds={header.Id}", HttpStatusCode.BadRequest);
         Assert.Contains("SCHED_ROOT_SELECTION_INVALID", System.Text.Encoding.UTF8.GetString(invalid));
         var missing = await Get(Guid.NewGuid().ToString(), HttpStatusCode.NotFound);
@@ -217,12 +247,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 id == null ? path : $"{path}/{id:D}", body);
             using var response = await host.Send(request);
             Assert.Equal(expected, response.StatusCode);
-            if (expected == HttpStatusCode.NotFound) Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.True(response.Headers.CacheControl?.NoStore);
             return await response.Content.ReadAsByteArrayAsync();
         }
         var extra = JsonSerializer.SerializeToNode(input, SchedulingValuesV1.Json)!.AsObject();
         extra["machineCd"] = "M";
-        await Http(null, extra, HttpStatusCode.BadRequest);
+        var invalid = JsonSerializer.Deserialize<JsonElement>(await Http(null, extra, HttpStatusCode.BadRequest));
+        Assert.Equal(400, invalid.GetProperty("status").GetInt32());
+        Assert.Equal(JsonValueKind.Object, invalid.GetProperty("errors").ValueKind);
+        await Http(null, input with { CommandId = Guid.Empty }, HttpStatusCode.BadRequest);
         var absent = await Http(Guid.NewGuid());
         await h.Db.Sys_RoleActions.Where(r => r.MenuId == menu && r.ActionCode == "preview.read").ExecuteDeleteAsync();
         Assert.Equal(absent, await Http(input.CommandId));
@@ -323,10 +356,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
     private async Task<(ReservationFixture Source, WorkOrderIntakeReceiptV1 Receipt, Harness Scheduler)> ScheduledIntake(Harness h)
     {
+        BaselineTrace("wp0810-sign-start");
         var source = await SignedReservationSource(h, beforeFreeze: () => GrantSnapshotPlanning(h));
         BaselineTrace("wp0810-signed");
         var intent = await RegisterIntake(h, source);
+        BaselineTrace("wp0810-registered");
         var expected = await ReserveIntake(h, source, intent);
+        BaselineTrace("wp0810-reserved");
         var intake = IntakeOwner(h, source);
         var command = new WorkOrderIntakeCommandV1(intent, expected.Reservation!, (await intake.CreationContextAsync()).AuthorityVersion, null);
         var receipt = await intake.CreateFromIntentAsync(command, default);
@@ -343,6 +379,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     [CurrentPermissionPostgresFact]
     public async Task Wp0810_real_intake_cross_operator_capture_freeze_replay_and_hidden_results_over_HTTP()
     {
+        BaselineTrace("wp0810-db-start");
         var database = await server.CreateIsolatedDatabaseAsync();
         await using var h = await SeedForDatabase(database);
         var (source, receipt, scheduler) = await ScheduledIntake(h);
@@ -357,9 +394,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var cookies = await DocumentReviewerLogin(host, h, scheduler.User);
         async Task<byte[]> Send(string url, HttpStatusCode status, object? body = null)
         {
+            BaselineTrace(body == null ? "wp0810-get" : "wp0810-post");
             using var request = OperationsRequest(cookies, body == null ? HttpMethod.Get : HttpMethod.Post, route + url, body);
             using var response = await host.Send(request);
             var bytes = await response.Content.ReadAsByteArrayAsync();
+            BaselineTrace($"wp0810-response-{(int)response.StatusCode}");
             Assert.True(response.StatusCode == status, $"期望 {status}，实际 {response.StatusCode}");
             Assert.True(response.Headers.CacheControl?.NoStore);
             return bytes;
@@ -421,6 +460,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(missing, await Send(path, HttpStatusCode.NotFound));
         await h.Db.Sys_RoleDataScopes.Where(s => s.ResourceKey == "mes-work-order").ExecuteUpdateAsync(s => s.SetProperty(x => x.ScopeType, 5));
         Assert.Equal(original, await Send(lookup, HttpStatusCode.OK));
+        BaselineTrace("wp0810-original-restored");
         Assert.Equal(missing, await Send(candidates, HttpStatusCode.NotFound, draft with { commandId = Guid.NewGuid() }));
         await EngineeringAction(h, OperationsOwnerV1.Planning, "plan.prepare");
         var menu = await h.Db.Sys_Menus.SingleAsync(m => m.MenuKey == "mes-production-result");
