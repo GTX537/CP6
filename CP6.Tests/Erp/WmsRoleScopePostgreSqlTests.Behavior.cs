@@ -18,6 +18,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h=await RoleScopeSeed();var connection=h.Db.Database.GetConnectionString()!;await using var host=await AuthenticationApiProcess.Start(connection);var actor=await Login(host,h);
         await using var control=new NpgsqlConnection(connection);await control.OpenAsync();await using var business=new NpgsqlConnection(connection);await business.OpenAsync();await using var observer=new NpgsqlConnection(connection);await observer.OpenAsync();
         var before=await RoleScopeWriteSet(h);Task<HttpResponseMessage> pending;FenceWait wait;
+        var input = await VersionedScope(h, kind=="area"?new ReplaceWmsRoleScopesRequest{Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="W2",AreaCd="SECOND"}}}:RoleScopeInput());
         await using(var locked=await business.BeginTransactionAsync())
         {
             await using var barrier=new NpgsqlCommand("LOCK TABLE public.\"T_WmsRoleScope\" IN ACCESS EXCLUSIVE MODE",business,locked);await barrier.ExecuteNonQueryAsync();
@@ -29,7 +30,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     "UPDATE public.\"T_Warehouse\" SET \"IsDeleted\"=true WHERE \"TenantId\"=@tenant AND \"WarehouseCd\"='W2'":
                     "UPDATE public.\"T_Location\" SET \"AreaCd\"='CHANGED' WHERE \"TenantId\"=@tenant AND \"WarehouseCd\"='W2' AND \"LocationCd\"='W2-SRC'";
                 await using var change=new NpgsqlCommand("SELECT cp6_authentication_v1.acquire(); "+sql,control,changed);change.Parameters.AddWithValue("tenant",h.Tenant);await change.ExecuteNonQueryAsync();
-                var input=kind=="area"?new ReplaceWmsRoleScopesRequest{Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="W2",AreaCd="SECOND"}}}:RoleScopeInput();
                 pending=host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/73",input));
                 wait=await SerialNativeWait(observer,control.ProcessID,business.ProcessID,"role-scope-reference-"+kind,pending);await changed.CommitAsync();
             }
@@ -43,6 +43,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     public async Task RoleScope_late_insert_fault_keeps_the_original_permission_set_and_recovers()
     {
         await using var h=await RoleScopeSeed();await using var host=await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!);var actor=await Login(host,h);
+        var input = await VersionedScope(h, RoleScopeInput());
         await using var fault=new NpgsqlConnection(h.Db.Database.GetConnectionString()!);await fault.OpenAsync();
         await using var install=new NpgsqlCommand($$"""
             CREATE SEQUENCE public.cp6_test_scope_once;
@@ -59,7 +60,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         finally{await using var remove=new NpgsqlCommand("DROP TRIGGER cp6_test_scope_failure ON public.\"T_WmsRoleScope\"; DROP FUNCTION public.cp6_test_scope_failure(); DROP SEQUENCE public.cp6_test_scope_once",fault);await remove.ExecuteNonQueryAsync();}
         using var recovered=await Send();Assert.True(recovered.StatusCode==HttpStatusCode.OK,await OperationsFailure(recovered));
         Assert.Equal("W2",await h.Db.WmsRoleScopes.Where(s=>s.RoleId==73).Select(s=>s.WarehouseCd).SingleAsync());
-        Task<HttpResponseMessage> Send()=>host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/73",RoleScopeInput()));
+        Task<HttpResponseMessage> Send()=>host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/73",input));
     }
 
     [CurrentPermissionPostgresFact]
@@ -75,20 +76,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             """,control);await install.ExecuteNonQueryAsync();
         try
         {
+            var toB = await VersionedScope(h, RoleScopeInput());
+            var toA = await VersionedScope(h, new(){Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="W1"}}});
             Task<HttpResponseMessage> first,second;FenceWait firstWait,secondWait;
             await using(var held=await control.BeginTransactionAsync())
             {
                 await using var gate=new NpgsqlCommand("SELECT pg_advisory_xact_lock(726450001)",control,held);await gate.ExecuteNonQueryAsync();
                 try
                 {
-                    first=Send(RoleScopeInput());firstWait=await WaitForFence(observer,control.ProcessID,"%DELETE%T_WmsRoleScope%",null,first);
-                    second=Send(new(){Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="W1"}}});secondWait=await SerialNativeWait(observer,firstWait.Backend,control.ProcessID,"role-scope-second-replace",second);
+                    first=Send(toB);firstWait=await WaitForFence(observer,control.ProcessID,"%DELETE%T_WmsRoleScope%",null,first);
+                    second=Send(toA);secondWait=await SerialNativeWait(observer,firstWait.Backend,control.ProcessID,"role-scope-second-replace",second);
                 }
                 finally{await held.RollbackAsync();}
             }
             using var a=await first;using var b=await second;var rows=await h.Db.WmsRoleScopes.AsNoTracking().Where(s=>s.RoleId==73).ToArrayAsync();
             await DeviceEvidence("role-scope-two-replacements.json",new{FirstStatus=(int)a.StatusCode,SecondStatus=(int)b.StatusCode,firstWait,secondWait,Rows=rows.Select(s=>new{s.WarehouseCd,s.AreaCd})});
-            Assert.Equal(HttpStatusCode.OK,a.StatusCode);Assert.Equal(HttpStatusCode.OK,b.StatusCode);Assert.Equal(firstWait.Backend,secondWait.Blocker);Assert.Single(rows);Assert.Equal("W1",rows[0].WarehouseCd);Assert.Equal("*",rows[0].AreaCd);Assert.Equal(stock,await PalletStockRows(h));
+            Assert.Equal(HttpStatusCode.OK,a.StatusCode);Assert.Equal(HttpStatusCode.Conflict,b.StatusCode);Assert.Equal(firstWait.Backend,secondWait.Blocker);Assert.Single(rows);Assert.Equal("W2",rows[0].WarehouseCd);Assert.Equal("*",rows[0].AreaCd);Assert.Equal(stock,await PalletStockRows(h));
         }
         finally{await using var remove=new NpgsqlCommand("DROP TRIGGER cp6_test_scope_gate ON public.\"T_WmsRoleScope\"; DROP FUNCTION public.cp6_test_scope_gate()",control);await remove.ExecuteNonQueryAsync();}
         Task<HttpResponseMessage> Send(ReplaceWmsRoleScopesRequest input)=>host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/73",input));
@@ -99,7 +102,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h=await RoleScopeSeed();await using var host=await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!);var actor=await Login(host,h);var stock=await PalletStockRows(h);
         using var before=await Pallet("W1");Assert.True(before.StatusCode==HttpStatusCode.OK,await OperationsFailure(before));
-        using var changed=await host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/72",RoleScopeInput()));Assert.Equal(HttpStatusCode.OK,changed.StatusCode);
+        using var changed=await host.Send(OperationsRequest(actor,HttpMethod.Put,"api/v2/admin/wms-role-scopes/72",await VersionedScope(h, RoleScopeInput(),72)));Assert.Equal(HttpStatusCode.OK,changed.StatusCode);
         using var old=await Pallet("W1");using var next=await Pallet("W2");
         await DeviceEvidence("role-scope-pallet-consumer.json",new{BeforeStatus=(int)before.StatusCode,OldWarehouseStatus=(int)old.StatusCode,NewWarehouseStatus=(int)next.StatusCode,StockBefore=stock,StockAfter=await PalletStockRows(h)});
         Assert.Equal(HttpStatusCode.Forbidden,old.StatusCode);Assert.True(next.StatusCode==HttpStatusCode.OK,await OperationsFailure(next));Assert.Equal(2,await h.Db.Pallets.CountAsync());Assert.Equal(stock,await PalletStockRows(h));
@@ -107,24 +110,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task RoleScope_admin_cycle_preserves_normalization_wildcards_limits_and_errors()
+    public async Task RoleScope_admin_cycle_requires_explicit_codes_and_rejects_wildcards()
     {
         await using var h=await RoleScopeSeed();await using var host=await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!);var actor=await Login(host,h);var stock=await PalletStockRows(h);const string path="api/v2/admin/wms-role-scopes/";
         using var admin=await host.Send(OperationsRequest(actor,HttpMethod.Get,path+"1"));Assert.Equal("*",(await RoleScopeData(admin)).Single().WarehouseCd);
-        using var immutable=await host.Send(OperationsRequest(actor,HttpMethod.Put,path+"1",RoleScopeInput()));Assert.Equal(HttpStatusCode.Conflict,immutable.StatusCode);
+        using var immutable=await host.Send(OperationsRequest(actor,HttpMethod.Put,path+"1",RoleScopeInput()));Assert.Equal(HttpStatusCode.PreconditionRequired,immutable.StatusCode);
         using var missing=await host.Send(OperationsRequest(actor,HttpMethod.Get,path+"99999"));Assert.Equal(HttpStatusCode.NotFound,missing.StatusCode);
         var normalized=new ReplaceWmsRoleScopesRequest{Scopes=new[]{new WmsRoleScopeItem{WarehouseCd=" w1 ",AreaCd=" source "},new WmsRoleScopeItem{WarehouseCd="W1",AreaCd="SOURCE"},new WmsRoleScopeItem{WarehouseCd="w2"}}};
-        using var saved=await Replace(normalized);var result=await RoleScopeData(saved);Assert.Equal(2,result.Count);Assert.Contains(result,s=>s.WarehouseCd=="W1"&&s.AreaCd=="SOURCE");Assert.Contains(result,s=>s.WarehouseCd=="W2"&&s.AreaCd==null);
+        using var invalidCodes=await Replace(normalized);Assert.Equal(HttpStatusCode.BadRequest, invalidCodes.StatusCode);
+        using var saved=await Replace(new(){Scopes=[new(){WarehouseCd="W1",AreaCd="SOURCE"},new(){WarehouseCd="W2"}]});
+        var result=await RoleScopeData(saved);Assert.Equal(2,result.Count);Assert.Contains(result,s=>s.WarehouseCd=="W1"&&s.AreaCd=="SOURCE");Assert.Contains(result,s=>s.WarehouseCd=="W2"&&s.AreaCd==null);
         foreach(var item in new[]{new WmsRoleScopeItem{WarehouseCd="*",AreaCd="SOURCE"},new(){WarehouseCd="MISSING"},new(){WarehouseCd="W2",AreaCd="MISSING"}})
-        {var before=await RoleScopeWriteSet(h);using var invalid=await Replace(new(){Scopes=new[]{item}});Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);Assert.Equal(before,await RoleScopeWriteSet(h));}
+        {var before=await RoleScopeWriteSet(h);using var invalid=await Replace(new(){Scopes=new[]{item}});Assert.Equal(item.WarehouseCd=="MISSING"?HttpStatusCode.Conflict:HttpStatusCode.BadRequest,invalid.StatusCode);Assert.Equal(before,await RoleScopeWriteSet(h));}
         for(var i=0;i<200;i++)h.Db.Locations.Add(new(){WarehouseCd="W2",LocationCd="CAP"+i.ToString("D3"),AreaCd="CAP"+i.ToString("D3")});await h.Db.SaveChangesAsync();h.Db.ChangeTracker.Clear();
         var boundary=new ReplaceWmsRoleScopesRequest{Scopes=Enumerable.Range(0,200).Select(i=>new WmsRoleScopeItem{WarehouseCd="W2",AreaCd="CAP"+i.ToString("D3")}).ToArray()};
         using var maximum=await Replace(boundary);Assert.Equal(200,(await RoleScopeData(maximum)).Count);
         var prior=await RoleScopeWriteSet(h);using var tooMany=await Replace(new(){Scopes=boundary.Scopes.Append(new WmsRoleScopeItem{WarehouseCd="W2",AreaCd="CAP200"}).ToArray()});Assert.Equal(HttpStatusCode.BadRequest,tooMany.StatusCode);Assert.Equal(prior,await RoleScopeWriteSet(h));
         using var cleared=await Replace(new());Assert.Empty(await RoleScopeData(cleared));
-        using var wildcard=await Replace(new(){Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="*"}}});Assert.Equal("*",(await RoleScopeData(wildcard)).Single().WarehouseCd);
-        using var read=await host.Send(OperationsRequest(actor,HttpMethod.Get,path+"73"));Assert.Equal("*",(await RoleScopeData(read)).Single().WarehouseCd);Assert.Equal(stock,await PalletStockRows(h));
-        Task<HttpResponseMessage> Replace(ReplaceWmsRoleScopesRequest input)=>host.Send(OperationsRequest(actor,HttpMethod.Put,path+"73",input));
+        using var wildcard=await Replace(new(){Scopes=new[]{new WmsRoleScopeItem{WarehouseCd="*"}}});Assert.Equal(HttpStatusCode.BadRequest,wildcard.StatusCode);
+        using var read=await host.Send(OperationsRequest(actor,HttpMethod.Get,path+"73"));Assert.Empty(await RoleScopeData(read));Assert.Equal(stock,await PalletStockRows(h));
+        async Task<HttpResponseMessage> Replace(ReplaceWmsRoleScopesRequest input)=>await host.Send(OperationsRequest(actor,HttpMethod.Put,path+"73",await VersionedScope(h,input)));
     }
 
     private static async Task<List<WmsRoleScopeDto>> RoleScopeData(HttpResponseMessage response)

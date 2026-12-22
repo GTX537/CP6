@@ -4,10 +4,10 @@ namespace CP6.Core.Services.Wms;
 
 public sealed partial class WmsFeatureFlagChangeService
 {
-    private async Task<IReadOnlyList<WmsFeatureFlagDto>> GetFeaturesCoreAsync(CancellationToken ct)
+    private async Task<IReadOnlyList<WmsFeatureFlagDto>> GetFeaturesCoreAsync(CancellationToken ct, string[]? allowed)
     {
         return await _db.WmsFeatureFlags.AsNoTracking()
-            .Where(x => !x.IsDeleted)
+            .Where(x => !x.IsDeleted && (allowed == null || allowed.Contains(x.WarehouseCd)))
             .OrderBy(x => x.WarehouseCd)
             .Select(x => new WmsFeatureFlagDto
             {

@@ -18,7 +18,7 @@ namespace CP6.Core.Services.Pur;
 public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, OperationsOwnerV1 authority, IHttpContextAccessor http,
     RfqRevisionOwner rfq, PurchaseRequestSourceOwner pr, TimeProvider clock, BusinessPartnerWorkspaceV1? partners = null,
     IDataProtectionProvider? protection = null, BusinessPartnerFinanceReferenceReader? partnerFinance = null, FxPublicationOwnerV1? fx = null,
-    GlAccountWorkflowOwnerV1? financial = null) : IFinMasterUseConsumerV1
+    GlAccountWorkflowOwnerV1? financial = null, Func<PoWorkParticipants>? workParticipants = null) : IFinMasterUseConsumerV1
 {
     internal const string Contract = "PUR-PO-01/1", JournalOwner = "Main.Pur.PurchaseOrder", Menu = "pur-po";
     public FinMasterConsumerIntentsV1 UseIntents { get; } = new(db);
@@ -255,7 +255,13 @@ public sealed partial class PurchaseOrderCommercialOwner(CP6Context db, Operatio
         var site = a.Sites.FirstOrDefault(s => scopes.Contains(new(s.Legal, s.SiteKey, s.Mode)) && (row.SiteKey == null || row.SiteKey == s.SiteKey)) ?? throw Missing();
         a.Pin(site.Until);
         if (row.Preparation is { } preparation) await ReadPreparation(a, preparation, ct);
-        if (row.PoId is { } order) await ReadOrder(a, order, ct);
+        if (row.PoId is { } order)
+        {
+            var header = await ReadOrder(a, order, ct);
+            if (Parse<JsonElement>(row.Response).TryGetProperty("effect", out var effect) &&
+                effect.GetString() == "PO_WORK_RECORDED")
+                await ReadFulfilment(a, header, false, ct);
+        }
         else if (row.GroupId is { } group)
         {
             if (await FindStop(group, ct) is { } stop) await ReadStoppedGroup(a, group, stop, ct);

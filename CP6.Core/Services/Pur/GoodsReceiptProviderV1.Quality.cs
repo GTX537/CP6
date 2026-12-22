@@ -34,6 +34,8 @@ public sealed partial class GoodsReceiptProviderV1 : IQualityPurchaseSourceV1
             sp.GetRequiredService<OperationsOwnerV1>(), sp.GetRequiredService<PurchaseOrderCommercialOwner>(),
             sp.GetServices<IGoodsReceiptProfessionalSourceV1>().SingleOrDefault()));
         services.AddScoped<IInboundReceiptSourceV1>(sp => sp.GetRequiredService<GoodsReceiptProviderV1>());
+        services.AddScoped<Func<PoWorkParticipants>>(sp => () => new(sp.GetRequiredService<GoodsReceiptProviderV1>(),
+            (sp.GetRequiredService<IInboundService>() as InboundService)?.ReceiptProtocol ?? throw Error("PO_OWNER_ATOMICITY_UNAVAILABLE", 503)));
         services.TryAddScoped(sp => new InboundReceiptSourceRegistryV1(sp.GetServices<IInboundReceiptSourceV1>()));
         services.AddScoped<IQualityPolicyPopulationSourceV1>(sp => sp.GetRequiredService<GoodsReceiptProviderV1>());
     }

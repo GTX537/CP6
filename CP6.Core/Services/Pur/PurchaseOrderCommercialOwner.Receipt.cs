@@ -11,7 +11,7 @@ internal sealed record PurchaseReceiptPortionV1(Guid EffectId, decimal Ceiling, 
 internal sealed record PurchaseReceiptScheduleV1(Guid Id, Guid Line, string Item, string Uom, decimal Ceiling,
     PurchaseReceiptPortionV1[] Portions);
 internal sealed record PurchaseReceiptBudgetV1(Guid Order, Guid Revision, string Supplier, string Site, string Mode,
-    Guid Release, PurchaseReceiptScheduleV1[] Schedules);
+    Guid Release, PurchaseReceiptScheduleV1[] Schedules, IReadOnlySet<Guid>? Stopped = null);
 
 internal sealed record PurchaseReceiptOrderLocksV1(Guid Order, IReadOnlySet<Guid> RfqDocuments,
     IReadOnlySet<PurchaseReceiptPrGrantV1> PrGrants);
@@ -221,7 +221,7 @@ public sealed partial class PurchaseOrderCommercialOwner
         }
         foreach (var check in access.FinalChecks) await check(ct);
         if (access.Until <= clock.GetUtcNow()) throw Missing();
-        return new(id, revision, header.Supplier, header.SiteKey, header.Mode, issue.Id, directory.ToArray());
+        return ApplyWorkBudget(new(id, revision, header.Supplier, header.SiteKey, header.Mode, issue.Id, directory.ToArray()), events);
     }
 
     private async Task<Evidence> ReceiptSupplierHead(Access access, Site site, Guid schedule, string cut, CancellationToken ct)

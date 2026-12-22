@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-30 补货规则、目标义务与多源建议](../development/evidence/WP10-30/DELIVERY.md)（DONE），核对时间 `2026-12-21T05:49:40.049322Z`。
+- [WP05-34 技术发布目标定义与可靠交付](../development/evidence/WP05-34/DELIVERY.md)（DONE），核对时间 `2026-12-22T14:02:23.192744Z`。
 
 ### 已关闭目标
 

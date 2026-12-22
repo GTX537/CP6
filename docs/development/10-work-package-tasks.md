@@ -11,9 +11,9 @@
 | WP05 工程与产品生命周期 | 45 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
-| WP08 制造执行 | 19 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
+| WP08 制造执行 | 20 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
 | WP09 质量管理 | 12 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
-| WP10 仓储与物流 | 55 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
+| WP10 仓储与物流 | 57 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
 | WP11 财务核算与结算 | 68 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
 | WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
@@ -66,7 +66,7 @@
 | PUR-MATCH-01 | WP07-08, WP07-09, WP07-14 |
 | PUR-RETURN-01 | WP07-10, WP07-11 |
 | MES-RES-01 | WP08-01, WP08-02, WP08-16 |
-| MES-WO-01 | WP08-03, WP08-04, WP08-04b, WP08-15, WP08-17, WP08-18 |
+| MES-WO-01 | WP08-03, WP08-04, WP08-04b, WP08-15, WP08-17, WP08-18, WP08-19 |
 | MES-MAT-01 | WP08-05, WP08-06, WP08-13 |
 | MES-EXEC-01 | WP08-07, WP08-14, WP08-18 |
 | MES-OUTPUT-01 | WP08-08, WP08-09 |
@@ -75,10 +75,10 @@
 | QA-IQC-01 | WP09-03, WP09-04 |
 | QA-IPQC-01 | WP09-05, WP09-06 |
 | QA-NCR-01 | WP09-07, WP09-08, WP09-09, WP09-10, WP09-12 |
-| WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51 |
+| WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51, WP10-57 |
 | WMS-STOCK-01 | WP10-02, WP10-03, WP10-04, WP10-05, WP10-46, WP10-47, WP10-53 |
 | WMS-TRANSFER-01 | WP10-10, WP10-11 |
-| WMS-RSV-01 | WP10-07, WP10-08, WP10-54, WP10-55 |
+| WMS-RSV-01 | WP10-07, WP10-08, WP10-54, WP10-55, WP10-56 |
 | WMS-IN-01 | WP10-13, WP10-14, WP10-15 |
 | WMS-COUNT-01 | WP10-16 |
 | WMS-TRACE-01 | WP10-17, WP10-18 |

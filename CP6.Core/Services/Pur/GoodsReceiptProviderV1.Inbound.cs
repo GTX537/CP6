@@ -129,6 +129,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     private async Task<PurchaseReceiptBudgetV1> CurrentBudget(GoodsReceiptFrozenV1 receipt, Guid actor, string cut, CancellationToken ct)
     {
         var budget = await po.ReceiptBudget(receipt.PoId, actor, receipt.PoRevisionId, cut, ct);
+        if (budget.Stopped?.Contains(receipt.Id)==true) throw Error("GR_PO_RECEIPT_STOPPED",409);
         CheckBudgets(receipt.Parts, await store.OccupiedRanges(receipt.PoId, receipt.ArrivalId, cut, ct), budget, receipt.ArrivalId, receipt.Id);
         return budget;
     }
@@ -145,6 +146,11 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     {
         var entry = await ReadGrant(db, caller, receiptId, ct) ?? throw Hidden();
         var (receipt, grant) = entry;
+        if (await new InboundReceiptStoreV1(db).ByPurchase(receiptId,ct)==null)
+        {
+            await HoldRoots(receipt,ct);
+            await CurrentBudget(receipt,caller.ActorId,await store.Capture(ct),ct);
+        }
         var envelope = Envelope(receipt, grant);
         return await inlet.RegisterPurchaseWithinOwnerAsync(caller, receiptId, grant.Permit, envelope, this, ct);
     }
@@ -168,6 +174,8 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
         var facts = await store.Facts(receiptId, (await StockCommittedCutV1.Capture(db, ct)).For(db), ct);
         if (View(receipt, facts).ScopeTag != ifMatch) throw Error("GR_SCOPE_STALE", 412);
         if (facts.Any(fact => fact.Kind is "VOID" or "RECEIVED")) throw Error("IN_SOURCE_NOT_CURRENT", 409);
+        await HoldRoots(receipt,ct);
+        await CurrentBudget(receipt,caller.ActorId,await store.Capture(ct),ct);
         await RequireAction(caller.ActorId, "add", ct);
         caller.AtCommit(token => RequireAction(caller.ActorId, "add", token));
         return (receipt, grant);
@@ -228,7 +236,7 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     }
 
     Task<FulfilmentRefV1?> IInboundReceiptSourceV1.HoldBeforeGrantClosureAsync(CP6Context context, OperationsAccessV1 access,
-        InboundRequestRowV1 request, Guid closeKey, CancellationToken ct) => Task.FromResult<FulfilmentRefV1?>(null);
+        InboundRequestRowV1 request, Guid closeKey, CancellationToken ct) => BeforeGrantClosure(context, access, request, closeKey, ct);
 
     async Task<StockPostingAuthorityV1?> IStockQuantitySourceV1.ReadPlanAsync(CP6Context context, OperationsAccessV1 access,
         ReturnStockPlanRefV1 intent, CancellationToken ct) =>
@@ -243,6 +251,11 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
     async Task IStockQuantitySourceV1.RequireFinalAsync(CP6Context context, OperationsAccessV1 access,
         StockPostingAuthorityV1 admitted, ReturnStockResponseV1 result, CancellationToken ct)
     {
+        if (result.Status == "SEALED_NO_EFFECT")
+        {
+            await RequirePurchaseSeal(context,access,admitted,result,ct);
+            return;
+        }
         var entry = await ReadGrant(context, access, admitted.Intent.Id, ct, current: true) ?? throw Hidden();
         if (entry.Grant.StockPlan != admitted.Intent || entry.Grant.Reference != admitted.Authority)
             throw Error("GR_GRANT_CONFLICT", 409);
@@ -267,6 +280,19 @@ public sealed partial class GoodsReceiptProviderV1 : IInboundReceiptSourceV1
               AND pg_catalog.pg_visible_in_snapshot(writer_xid,cast({cut} AS pg_snapshot))
               AND (convert_from(original,'UTF8')::jsonb->>'operationId')::uuid={original.Id}
             """).SingleOrDefaultAsync(ct);
+        if (receipt == Guid.Empty && original.Owner == "WMS-STOCK-01")
+        {
+            // 真实封闭没有 RECEIVED，沿库存原意图回到同一 GR，再核许可及当前披露。
+            receipt = await db.Database.SqlQuery<Guid>($"""
+                SELECT r.intent_id AS "Value" FROM cp6_stock_posting_v1.results r
+                JOIN cp6_stock_posting_v1.executions e ON e.tenant_id=r.tenant_id AND e.terminal_owner=r.owner AND e.terminal_id=r.terminal_id
+                WHERE r.tenant_id={db.CurrentTenantId} AND r.owner={original.Owner} AND r.terminal_id={original.Id}
+                  AND e.result_digest={original.Digest} AND e.producer={Producer}
+                  AND e.execution_key='GR/'||r.intent_id::text||'/RECEIVE'
+                  AND convert_from(r.body,'UTF8')::jsonb->>'status'='SEALED_NO_EFFECT'
+                  AND cp6_pur_gr_v1.committed_tuple(r.xmin) AND cp6_pur_gr_v1.committed_tuple(e.xmin)
+                """).SingleOrDefaultAsync(ct);
+        }
         return receipt != Guid.Empty && await ReadGrant(context, access, receipt, ct) != null;
     }
 
