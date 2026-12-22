@@ -14,6 +14,20 @@ namespace CP6.Tests.Pur;
 /// <summary>采购订单服务单测（采购 章02）：建单带出 / 派生状态机 / 送审 / 取消。</summary>
 public class PurchaseOrderServiceTests
 {
+    [Fact]
+    public void WP07_05_proposal_requires_exact_owner_identity_version_and_digest()
+    {
+        var work = Guid.NewGuid();
+        var digest = new string('a',64);
+        var proof = PurchaseOrderCommercialOwner.ProposalReference(work,digest);
+        Assert.True(PurchaseOrderCommercialOwner.MatchesProposal(proof with { Id=work.ToString("B").ToUpperInvariant() },work,digest));
+        Assert.False(PurchaseOrderCommercialOwner.MatchesProposal(null,work,digest));
+        foreach (var invalid in new[] { proof with { Owner="AP" }, proof with { Owner="" }, proof with { Id=null! },
+            proof with { Id=Guid.NewGuid().ToString("D") }, proof with { Version="2" }, proof with { Version="" },
+            proof with { Digest="" }, proof with { Digest=new string('b',64) } })
+            Assert.False(PurchaseOrderCommercialOwner.MatchesProposal(invalid,work,digest));
+    }
+
     private const string Sup = "SUP001";
     private const string Item = "ITEM001";
 

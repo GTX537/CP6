@@ -1,6 +1,7 @@
 import http from '../http'
 
 export const poActions = {
+  work: { segment: 'orders', route: 'fulfilment', kind: 'FULFILMENT_WORK', capability: 'work.read', effects: ['PO_WORK_RECORDED'] },
   create: { segment: 'groups', route: 'create-order', kind: 'ORDER', capability: 'create.execute', effects: ['PO_CREATED','ORIGINAL_RESULT_RETURNED'] },
   createAuthorized: { segment: 'preparations', route: 'create-order', kind: 'ORDER', capability: 'create.execute', effects: ['PO_CREATED','ORIGINAL_RESULT_RETURNED'] },
   prepare: { segment:'preparations',route:'',kind:'PREPARATION',capability:'create.prepare',effects:['PREPARATION_CREATED'] },
@@ -37,8 +38,22 @@ export interface PoCommercialView {
     response:{response:string;responseRef:{owner:string;id:string;version:string}}|null}[]
   supplierCommitmentChanged: string[]
 }
+export interface WorkItem {
+  portionId:string; scheduleId:string; uomCode:string; initial:string; effective:string; received:string
+  inTransit:string; disposed:string; overExecution?:string; available:string|null; state:string
+}
+export interface WorkRecord {
+  workId:string; version:string; kind:string; phase:string; outcome:string; sourceState:string
+  applicationId:string|null; successorRevisionId:string|null; reasonCode:string|null
+}
+export interface WorkView {
+  orderId:string; revisionId:string; releaseId:string; version:string; actions:string[]
+  items:WorkItem[]; works:WorkRecord[]
+  paths:{receiptId:string; state:string; stockOperation:string|null; aliases:unknown[]}[]
+}
 const root = '/pur/po/v1/'
 export const commercialOrders = {
+  fulfilment: (id:string) => http.get<unknown,WorkView>(root+'orders/'+id+'/fulfilment'),
   options: () => http.get<unknown,CommercialOptions>(root+'options'),
   order: (id:string) => http.get<unknown,PoCommercialView>(root+'orders/'+id),
   preparation: (id:string) => http.get<unknown,CommercialPreparation>(root+'preparations/'+id),

@@ -99,8 +99,18 @@ public static class PurPermissionSeed
     // 新收货目录动作须由授权管理员分配，不从旧收货动作继承。
     public static void EnsureGoodsReceiptProviderActions(CP6Context db)
     {
-        (string Code, string Name)[] definitions = [("query", "查看到货与收货原件"), ("scope.void", "应用正式收货范围更正")];
-        var menus = db.Sys_Menus.IgnoreQueryFilters().AsNoTracking().Where(m => m.MenuKey == "pur-gr")
+        RegisterOwnerActions(db, "pur-gr", [("query", "查看到货与收货原件"), ("scope.void", "应用正式收货范围更正")]);
+        RegisterOwnerActions(db, "pur-po", [
+            ("query","查看采购订单"), ("source.read","查看采购来源"), ("commercial.read","查看商业原件"),
+            ("command.read","查看原命令"), ("work.read","查看履约工作"), ("change.apply","变更未履约分交期"),
+            ("cancel.apply","取消未履约份额"), ("supply.delay","登记供应延期"),
+            ("receiving.close","关闭收货"), ("procurement.close","关闭采购执行")
+        ]);
+    }
+
+    private static void RegisterOwnerActions(CP6Context db, string menuKey, (string Code, string Name)[] definitions)
+    {
+        var menus = db.Sys_Menus.IgnoreQueryFilters().AsNoTracking().Where(m => m.MenuKey == menuKey)
             .Select(m => m.MenuId).Distinct().ToArray();
         foreach (var tenant in db.Sys_Tenants.Select(t => t.Id).ToArray())
         foreach (var menu in menus)

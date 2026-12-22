@@ -21,6 +21,22 @@ public partial class PurchaseOrderController : ControllerBase
     public PurchaseOrderController(IPurchaseOrderService svc) => _svc = svc;
 
     private string? CurrentUser => User?.Identity?.Name;
+
+    [HttpGet("v1/orders/{id}/fulfilment")]
+    public Task<IActionResult> Fulfilment(string id, CancellationToken ct) => Respond(async () =>
+        new JsonResult(await _svc.ReadFulfilmentAsync(RfqCommercialWire.Id(id),ct)),ct);
+
+    [HttpPost("v1/orders/{id}/fulfilment"), RequestSizeLimit(2097152)]
+    public Task<IActionResult> ApplyFulfilment(string id, CancellationToken ct) => Respond(async () =>
+    {
+        var values = Request.Headers["Idempotency-Key"];
+        if (values.Count!=1) throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("PO_COMMAND_KEY_REQUIRED",400);
+        using var stream = new MemoryStream();
+        await Request.Body.CopyToAsync(stream,ct);
+        var reply = await _svc.ApplyFulfilmentAsync(RfqCommercialWire.Id(id),RfqCommercialWire.Id(values[0]!),
+            stream.ToArray(),ct);
+        return Body(new(reply.Status,reply.Body));
+    },ct);
     private IActionResult Ok2(object? data = null) => Ok(new { code = 0, message = "OK", data });
     private IActionResult Err(InvalidOperationException e) => BadRequest(new { code = 400, message = e.Message });
 

@@ -36,12 +36,14 @@
     </section>
     <ReleaseUseAuthorizationView v-if="permissions.loaded && permissions.has('plm-release-use:query')" :intents="releases" :occurrences="current?.original.check?.command?.operations?.map(o => o.occurrenceId) ?? []" />
     <ReleaseReservationView v-if="permissions.loaded && permissions.has('plm-release-use:query') && permissions.has('mes-work-order:query')" :purpose-names="purposes" />
+    <TechnicalReleaseDeliveryView v-if="scope && canRead && permissions.has('plm-release-use:query') && permissions.has('mes-work-order:query')" :scope="scope" :intents="releases" />
   </main>
 </template>
 <script setup lang="ts">
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import ReleaseUseAuthorizationView from './ReleaseUseAuthorizationView.vue'
 import ReleaseReservationView from './ReleaseReservationView.vue'
+import TechnicalReleaseDeliveryView from './TechnicalReleaseDeliveryView.vue'
 import { baselineApi, type BaselineScope, type BaselineView, type FreezeChoice, type FreezeCommand, type FreezeResult, type BaselineUsage, type ReleaseView } from '@/api/plm/engineeringBaselines'
 import type { EngineeringReference, SourceChoice } from '@/api/plm/engineeringProducts'
 import { engineeringIterationApi, type EngineeringIterationSnapshot } from '@/api/plm/engineeringIteration'
