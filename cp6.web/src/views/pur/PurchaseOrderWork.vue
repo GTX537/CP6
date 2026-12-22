@@ -110,6 +110,7 @@ const errors: Record<string,string> = {
   PO_EVIDENCE_SUPERSEDED:'原件已有后继，请重新读取。', PO_PROOF_CHANGED:'审批依据已变化，请重新读取。',
   PO_SOURCE_UNPROVEN:'请核实原来源及授权。', PO_GR_SCOPE_UNPROVEN:'请核实收货分片和原登记。',
   PO_SOURCE_CONFLICT:'来源处置存在差异，请核对原件。', PO_SUPPLY_PREDECESSOR_UNPROVEN:'请核对前次供应通知。',
+  PO_RECEIPT_TIME_AMBIGUOUS:'收货时间与取消时间无法区分先后，请核对单据。',
   PO_OUTCOME_UNKNOWN:'提交结果待核，请保留原键。', PO_RECEIPT_MISMATCH:'回执与原意图不符，请按原键查询。',
   PO_COMMAND_CONTENT_CONFLICT:'该键已关联其他原文，请核对原键。', PO_SCOPE_DISPUTED:'事实存在争议，请核对来源和到货原件。',
   PO_WORK_HELD_OR_DISPUTED:'份额已被保护或存在争议，请刷新履约范围。', PO_PROOF_PENDING:'等待适用的专业证明，暂未应用。',

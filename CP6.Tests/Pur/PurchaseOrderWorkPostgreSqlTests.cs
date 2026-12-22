@@ -240,7 +240,6 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h=await Seed(fault);
         var f=await PurchaseWorkFixture(h);
         await f.Receive("0","40",true);
-        var at=DateTimeOffset.UtcNow;
         var applyKey=Guid.NewGuid();
         var applied=await CancelRemainder(f,"60",applyKey);
         var originalReply=await f.Purchase.Original(applyKey,default);
@@ -249,6 +248,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var prior=applied.Dispositions.Single();
         Assert.Equal("40.000000",before.Items.Single().Received);
         Assert.Empty(before.LateReceipts);
+        var successor=Parse<JsonElement>(await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT body AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant} AND topic='SUP_SOURCE_SUCCESSOR'
+            """).SingleAsync());
+        Assert.Equal(prior.ApplicationId,successor.GetProperty("applicationId").GetGuid());
+        var eventId=successor.GetProperty("sourceEventId").GetGuid();
+        var cancelledAt=await h.Db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT recorded_at AS "Value" FROM cp6_po_v1.events
+            WHERE tenant_id={h.Tenant} AND po_id={f.Order} AND id={eventId} AND kind='PO_FULFILMENT_WORK'
+            """).SingleAsync();
+        var millisecond=DateTimeOffset.FromUnixTimeMilliseconds(cancelledAt.ToUnixTimeMilliseconds());
+        var at=millisecond.AddMilliseconds(-1);
         var cutoff=applied.Proofs.Single(p=>p.Owner=="PO_GR_CUTOFF");
         var cutBytes=await h.Db.Database.SqlQuery<byte[]>($"""
             SELECT body AS "Value" FROM cp6_po_v1.evidence WHERE tenant_id={h.Tenant} AND kind={cutoff.Owner}
@@ -275,6 +285,27 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             return new(receipt.Owner,receipt.Id,receipt.Version,Hash(Po.Canonical(fact)));
         }
         Task<Guid[]> Accept(FulfilmentRefV1 reference)=>f.Purchase.RecordLateReceiptAsync(f.Order,reference,default);
+        Task<int> OutboxCount()=>h.Db.Database.SqlQuery<int>($"""
+            SELECT count(*)::int AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant}
+            """).SingleAsync();
+        var outboxBefore=await OutboxCount();
+        async Task RejectTime(DateTimeOffset receivedAt,string code)
+        {
+            var attempted=await Evidence(allocation,identity,effectiveAt:receivedAt);
+            var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(attempted));
+            Assert.Equal(409,error.Status);
+            Assert.Equal(code,error.Message);
+            var unchanged=await f.State();
+            Assert.Equal(before.Version,unchanged.Version);
+            Assert.Equal(Po.Canonical(before.Items),Po.Canonical(unchanged.Items));
+            Assert.Empty(unchanged.LateReceipts);
+            Assert.Equal(outboxBefore,await OutboxCount());
+        }
+        // 从真实取消事件取毫秒边界，避免用本机时钟猜测取消先后。
+        await RejectTime(millisecond,"PO_RECEIPT_TIME_AMBIGUOUS");
+        await RejectTime(cancelledAt,"PO_RECEIPT_TIME_AMBIGUOUS");
+        await RejectTime(millisecond.AddMilliseconds(1).AddTicks(-1),"PO_RECEIPT_TIME_AMBIGUOUS");
+        await RejectTime(millisecond.AddMilliseconds(1),"PO_FACT_CONTENT_CONFLICT");
         var fact=await Evidence(allocation,identity);
         var missing=await Evidence(allocation,identity,false);
         Assert.Equal(404,(await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Accept(missing))).Status);
@@ -320,11 +351,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal(Po.Canonical(difference),await h.Db.Database.SqlQuery<byte[]>($"""
             SELECT body AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant} AND topic='PO_SOURCE_CONFLICT'
             """).SingleAsync());
-        var successor=Parse<JsonElement>(await h.Db.Database.SqlQuery<byte[]>($"""
-            SELECT body AS "Value" FROM cp6_po_v1.outbox WHERE tenant_id={h.Tenant} AND topic='SUP_SOURCE_SUCCESSOR'
-            """).SingleAsync());
-        Assert.Equal(prior.ApplicationId,successor.GetProperty("applicationId").GetGuid());
-        Assert.Equal(difference.ApplicationEventId,successor.GetProperty("sourceEventId").GetGuid());
+        Assert.Equal(at,difference.EffectiveAt);
+        Assert.Equal(eventId,difference.ApplicationEventId);
         Assert.Equal((applied.WorkId,applied.Version),(difference.WorkId,difference.WorkVersion));
         Assert.Equal(60m,await h.Db.Database.SqlQuery<decimal>($"""
             SELECT quantity AS "Value" FROM cp6_main_owner_v1.pr_po_dispositions WHERE tenant_id={h.Tenant}

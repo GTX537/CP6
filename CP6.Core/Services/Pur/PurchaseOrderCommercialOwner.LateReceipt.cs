@@ -8,6 +8,14 @@ public sealed partial class PurchaseOrderCommercialOwner
     private const string ReceiptDifferenceEvent = "PO_LATE_RECEIPT";
     private const string FactConflict = "PO_FACT_CONTENT_CONFLICT";
 
+    internal static void RequireReceiptBeforeCancellation(DateTimeOffset receivedAt, DateTimeOffset cancelledAt)
+    {
+        // 收货原件只保留毫秒，取消事件的微秒尾数不能证明同一毫秒内的先后。
+        var receiptMs = receivedAt.ToUnixTimeMilliseconds();
+        var cancellationMs = cancelledAt.ToUnixTimeMilliseconds();
+        Require(receiptMs < cancellationMs, receiptMs == cancellationMs ? "PO_RECEIPT_TIME_AMBIGUOUS" : FactConflict, 409);
+    }
+
     private static PoReceiptDifference[] Differences(Event[] events) => events
         .Where(e => e.Kind == ReceiptDifferenceEvent).Select(e => Parse<PoReceiptDifference>(e.Body)).ToArray();
 
@@ -103,7 +111,8 @@ public sealed partial class PurchaseOrderCommercialOwner
                     w.ReleaseId == fact.ReleaseId) ?? throw Error(FactConflict, 409);
                 var application = events.Single(e => e.Kind == WorkEvent && Parse<PoWorkState>(e.Body).ApplicationId == part.ApplicationId);
                 var prior = work.Dispositions.SingleOrDefault(d => d.EffectId == slice.PortionId) ?? throw Error(FactConflict, 409);
-                Require(fact.EffectiveAt < application.At && prior.ApplicationId == part.ApplicationId &&
+                RequireReceiptBeforeCancellation(fact.EffectiveAt, application.At);
+                Require(prior.ApplicationId == part.ApplicationId &&
                     prior.OrderId == orderId && prior.ScheduleId == slice.ScheduleId && prior.UomCode == slice.UomCode &&
                     work.Proofs.Contains(Locator(part.Cutoff, "PO_GR_CUTOFF")) &&
                     work.Holds.Any(h => h.PortionId == slice.PortionId && AmountOf(h.From) <= from && to <= AmountOf(h.To)) &&
