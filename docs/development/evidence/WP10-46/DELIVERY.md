@@ -1,6 +1,15 @@
 # WP10-46 采购质量结果在库存正式应用与可用性回流
 
-Main，DEV-4，分支 `codex/wp10-46`。本地输入基线 `48f5e87aa6c248a33f2323dae55df49eb1fdc9e8`。见[任务定义](../../task-plans/WP10.md#wp10-46-采购质量结果在库存正式应用与可用性回流)、[跨 Owner 准入](../../decisions/DECISION-20261210-cross-owner-rc-admission.md)和[按影响验证](../../verification-by-impact.md)。
+Main，DEV-4，分支 `codex/wp10-46`。原轮输入基线 `48f5e87aa6c248a33f2323dae55df49eb1fdc9e8`，R1 在原候选 `9c565307b` 上普通合并派工指定的 `2abe0079db1f8c47515286b3f82c862606688110`。见[任务定义](../../task-plans/WP10.md#wp10-46-采购质量结果在库存正式应用与可用性回流)、[跨 Owner 准入](../../decisions/DECISION-20261210-cross-owner-rc-admission.md)和[按影响验证](../../verification-by-impact.md)。
+
+## R1 独立复核返工
+
+合并提交 `7abdd02f6` 在采购夹具中保留默认 40 件、独立库 100 件和估值双叶 [0,19)、[19,79)，双方断言不变。新预留的逻辑池、PICK 和出库准入独立于质量门，已核准的质量原根仅豁免同根的旧待检拦截。补货 generate 的整笔重试仍限写入，库存质量快照仅限同库查询。保留主线的订单和工单触发器登记、全部新增权限路由。
+
+1. 独立探针 `Verify1046_acl_unknown_rollback_quantity_and_changed_leaf` 仅改 GR 当前映射的 PartKey，原候选的实时可用量及新 cut 均错误返回 60。原读路径只比对历史任务、观察和审批。现在在同一 Serializable 事务内由 GR 核验当前叶，QAP 核验来源、控制版本、完整映射、总体、抽样、规则、方案、规格控制和当前族决定，IQC 核验提交快照、检验程序和批准。当前依据无法证明时不返回可用数字，披露失权沿用不可见合同。专业明确拒绝时整叶不可用。原 cut 只重核当前披露，内容固定。未借用要求 Read Committed 的写入租约，未签发新专业决定或 Use。
+2. 独立回放在续办收到 `409 IQC_TASK_BASIS_CHANGED` 后查回 RECEIVED，原页仍锁在未明状态。现在按状态和业务码区分依据变化、原件冲突、权限变化和技术回滚，通过 i18n 给出对应提示。明确拒绝后可用原任务、原消息和原空对象续办。网络中断、`STOCK_QUALITY_OUTCOME_UNKNOWN`、状态与码不符或未分类冲突仍只能查回，即使刷新后查到 RECEIVED 也不得重发。无可编辑草稿，任务、决定、锁定状态和身份切换仍隔离旧请求。
+
+本轮只处理上述两处。AC-IQC-067 至 084 和 STK-REV1-TC-017 至 024 中的等待恢复、先到消息后补根、启动或到期扫描、丢 Wake 后自动发现、租约 CAS 接管、双机崩溃、多别名及质量门与真实 SHIP 竞争仍未核销。授权调用方按键续办及独立预留回归不能抵扣这些原步骤。GR、SUP、生产签发、真实环境和原目标采用仍按文末出口跟踪。
 
 ## 业务边界
 
@@ -35,7 +44,24 @@ Main，DEV-4，分支 `codex/wp10-46`。本地输入基线 `48f5e87aa6c248a33f23
 |等待与历史|RECEIVED、GAP、PENDING_SOURCE、SUPERSEDED 不表示可用|应用及数量字段必须显式为空，不接受字段省略|
 |恢复|发出 POST 前按身份、任务和消息同步保留 UNKNOWN、步骤、原键和原正文。没有可编辑草稿或新强标签|换身份弃用旧记录；重挂先查原键；只在确定结果或明确回滚时恢复操作。切换对象、卸载及迟到响应按请求序号、身份和位置丢弃|
 
-## 验收记录
+## R1 验收记录
+
+本机原件在 `D:/CP6-test-artifacts/WP10-46/r1-20261222T113817Z/`，以下步骤均单独经 heavy-guard。独立复核原件在 `D:/CP6-test-artifacts/WP10-46-VERIFY/exec-20261219T201510Z/`。仅使用本机 PG18 隔离库和原合成来源，测试运行器使用 Release、`--no-build --jobs 1 --timeout-seconds 900`。各组报告中的 HEAD 为合并提交，实际输入还包括提交前的本卡增量，见 `build-inputs.json`、`incremental-inputs.json`、`web-inputs.json` 和 `input-check.json`。
+
+|步骤|实测和复用边界|
+|---|---|
+|build|十项目离线锁定还原，Release /m:2 完整构建一次，315 条警告、0 个错误。|
+|pg-iqc|7 项执行，5 项通过、2 项失败、0 跳过。savepoint、gap、stale_approval、ordinary_reservation 和 Wp0904_IF03_IF04 通过。real_leaf 和新增 current_purchase_basis 均遇到 SCOPE_TRANSACTION_REQUIRED，通用文档审批读取要求 Read Committed。|
+|incremental、pg-recheck|共享目录解码和证据引用枚举，原读写者仍按原序执行原校验。库存快照按精确文档版本和摘要调用原件授权，保留父级、产品和文件读权，其他证据沿用 QAP 读门。改后仅增量编译测试项目依赖链，314 条警告、0 个错误。复验上述两项 2/2，0 跳过。前组五项保留原运行记录，不合称同一版全组通过。|
+|current_purchase_basis|错叶、同叶映射修订或来源控制版本变化时，实时和新 cut 均 UNKNOWN，数量为空。提交前检验程序变化被拒绝。还原为 60，后继更正未送达和仅收件时均为 0，应用后可用 35、Hold 65。旧 cut 摘要及原 60 固定，撤权时隐藏。|
+|pg-receipt、pg-roots|各 9/9，均无跳过。冲突夹具实际调用的五个方法覆盖 17 个参数场景，另验 WP1135 双叶两根。未涉及夹具的 PR 迁移和历史直建场景未跑。|
+|pg-cross|9/9，0 跳过。权限路由反射 3 项，旧库存 Claim、逻辑池第二行拒绝、预留后拣货与出库、补货整笔重试、订单和工单锁计划各 1 项。|
+|pg-original|原 Wp0903_Original_key_recovers_actual_40 独立库 1/1，全表零计数断言不变。全部运行使用 55952–55961，收尾无本轮 postmaster.pid 或端口监听，见 pg-release.json。|
+|web-red、web、types|修复前仅筛新增明确拒绝场景，5/5 复现未明，另 9 项被筛掉。修复后 IqcStockApplication 与 IqcDispositionPanel 共 45/45，vue-tsc --build --force 退出 0。原浏览器回放仅作失败证据，本次组件按钮路径使用模拟 HTTP，未运行真实站点。|
+
+独立复核的 `observations.txt:5–9` 和 `web/trace.json:8–56` 保留为修复前对照。原库存历史和两批实收等沿用下方对应运行观察。已核对切点读取和历史用例，主线仅给其限制夹具增加可选 QualitySpans，未设置时走原范围。新质量读门由本轮用例直接验证。未跑全量、Actions、真实库、生产签发或部署。
+
+## 原轮验收记录
 
 以隔离运行原件为准，不合并不同输入的计数。完整目标与真实消费者未在本卡核销。
 

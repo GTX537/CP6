@@ -40,6 +40,31 @@ let serial = 0
 const pending = () => t('wms.iqc.stockUnknown', '库存操作结果未明，只能按原键查回。')
 const storage = () => 'cp6.iqc.stock.v1/' + iqcId(props.task.id) + '/' + iqcId(props.decision.stockKey)
 
+// 只按控制器明确的拒绝分支解除未明状态。查回 RECEIVED 本身不能证明上次续办已回滚。
+function rejection(status?: number, code?: string) {
+  if (!code) return
+  if (status === 409) {
+    if (['IQC_TASK_BASIS_CHANGED', 'IQC_OBSERVATION_SET_CHANGED', 'IQC_CURRENT_BLOCKED',
+      'IQC_CONTENT_APPROVAL_REQUIRED', 'IQC_PROGRAM_CHANGED', 'IQC_PROFESSIONAL_EVIDENCE_CHANGED',
+      'UNIT_NOT_EXACT', 'EXPECTED_MISMATCH', 'STOCK_QUALITY_SOURCE_UNPROVEN'].includes(code))
+      return t('wms.iqc.stockBasisChanged', '未写入新效果，请复核专业依据、审批和实收范围，恢复后可按原键重试。')
+    if (['STOCK_QUALITY_INPUT_CONFLICT', 'IQC_APPLICATION_MISMATCH', 'IN_QUALITY_NOTICE_CONFLICT',
+      'STOCK_CONTINUATION_SOURCE_MISMATCH', 'SAME_KEY_DIFFERENT_PAYLOAD', 'SOURCE_LEAF_ALREADY_BOUND'].includes(code))
+      return t('wms.iqc.stockConflict', '原件不一致，请核对原决定和库存消息位置。')
+    if (code === 'SCOPE_AUTHORITY_CHANGED')
+      return t('wms.iqc.stockScopeChanged', '权限范围已变化，请核对当前权限，恢复后可按原键重试。')
+  }
+  if (status === 503) {
+    if (code === 'TECHNICAL_RETRY') return t('wms.iqc.stockRetry', '事务已回滚，可按原键重试。')
+    if (['AUTHORITY_FENCE_UNAVAILABLE', 'SCOPE_MAPPING_REQUIRED', 'SCOPE_MAPPING_DISABLED',
+      'SCOPE_WRITER_COVERAGE_UNAVAILABLE', 'SCOPE_ENVIRONMENT_UNAVAILABLE', 'SCOPE_ENVIRONMENT_MISMATCH',
+      'OWNER_PROTOCOL_NOT_READY', 'IQC_PROFESSIONAL_PROGRAM_NOT_READY', 'IQC_PROFESSIONAL_SOURCE_NOT_READY'].includes(code))
+      return t('wms.iqc.stockNotReady', '权限或专业来源尚未就绪，请在恢复后按原键重试。')
+  }
+  if ([400, 403, 404, 412, 422].includes(status ?? 0))
+    return t('wms.iqc.stockDenied', '未写入新效果，请核对当前权限、专业审批和原范围。')
+}
+
 watch(() => [props.task, props.decision, props.locked], () => {
   ++serial
   busy.value = false
@@ -89,17 +114,12 @@ async function execute(step: 'ingest' | 'resume' | 'read') {
   } catch (error) {
     if (!current()) return
     const response = (error as { response?: { status?: number; data?: { code?: string } } })?.response
-    const code = response?.data?.code
+    const reason = step === 'read' ? undefined : rejection(response?.status, response?.data?.code)
     if (step === 'read') receipt.value = undefined
-    if (step !== 'read' && code && (response?.status === 503 && code === 'TECHNICAL_RETRY' ||
-      response?.status === 409 && ['IQC_CURRENT_BLOCKED', 'IQC_CONTENT_APPROVAL_REQUIRED', 'IQC_PROGRAM_CHANGED',
-        'IQC_PROFESSIONAL_EVIDENCE_CHANGED', 'STOCK_QUALITY_INPUT_CONFLICT'].includes(code) ||
-      [400, 403, 404, 412, 422].includes(response?.status ?? 0))) {
+    if (reason) {
       sessionStorage.removeItem(location)
       unknown.value = false
-      notice.value = code === 'TECHNICAL_RETRY' ? t('wms.iqc.stockRetry', '事务已回滚，可按原键重试。')
-        : code === 'STOCK_QUALITY_INPUT_CONFLICT' ? t('wms.iqc.stockConflict', '原件不一致，请核对原决定。')
-          : t('wms.iqc.stockDenied', '未写入新效果，请核对当前权限、专业审批和原范围。')
+      notice.value = reason
     } else notice.value = unknown.value ? pending() : t('wms.iqc.stockHidden', '库存原回执不存在或当前不可读。')
   } finally {
     if (serial === generation) busy.value = false

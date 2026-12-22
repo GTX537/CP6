@@ -228,6 +228,88 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         [CurrentPermissionPostgresFact]
+        public async Task Wp1046_current_purchase_basis_controls_live_and_new_cuts_without_rewriting_history()
+        {
+            await using var fixture = await Hundred();
+            var task = fixture.Task;
+            var pool = await StockPool(fixture);
+            var restrictions = new SimulatedOtherRestrictions(fixture.Purchase.H, pool, task.StockRoot);
+            restrictions.Change("65", "75");
+            var reads = new StockOperationsService(fixture.Purchase.H.Db, fixture.Authority, null,
+                new StockIqcRestrictionsV1(fixture.Author, restrictions));
+            var app = Consumer(fixture);
+            var first = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
+            await app.IngestAsync(task.Id, first.StockKey, default);
+            var applied = await app.ResumeAsync(task.Id, first.StockKey, default);
+            var request = new StockSourceCutRequestV1(Guid.NewGuid(), [pool], restrictions.Use);
+            var frozen = await reads.CaptureSourceCutAsync(request);
+            Assert.Equal("60.00000000", Availability(frozen).FreeForNewClaim);
+
+            var professional = fixture.Purchase.Professional;
+            var basis = professional.IqcEvidence!;
+            var wrong = Guid.NewGuid().ToString("D");
+            var checks = 0;
+            professional.IqcEvidence = input =>
+            {
+                checks++;
+                var leaf = basis(input);
+                return leaf with { Mapping = leaf.Mapping with { PartKey = wrong } };
+            };
+            await Unproven();
+            Assert.True(checks >= 2);
+            Assert.Equal(frozen.Digest, (await reads.ReadSourceCutAsync(request.CutId, pool)).Digest);
+            fixture.Evidence.HideDisposition = true;
+            var denied = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => reads.ReadSourceCutAsync(request.CutId, pool));
+            Assert.Equal(404, denied.Status);
+            fixture.Evidence.HideDisposition = false;
+            professional.IqcEvidence = input =>
+            {
+                var leaf = basis(input);
+                return leaf with { Mapping = leaf.Mapping with { Revision = leaf.Mapping.Revision + 1 } };
+            };
+            await Unproven();
+            professional.IqcEvidence = input =>
+            {
+                var leaf = basis(input);
+                var control = leaf.Population.Control with { Version = "SIM-CHANGED" };
+                return leaf with { Population = leaf.Population with { Control = control },
+                    Commercial = leaf.Commercial with { Control = control } };
+            };
+            await Unproven();
+            professional.IqcEvidence = basis;
+            fixture.Evidence.ChangeFinalOnce = true;
+            var changed = await Assert.ThrowsAsync<OrderPriceCorrectionException>(() => reads.AvailabilityAsync(pool));
+            Assert.Equal("IQC_PROGRAM_CHANGED", changed.Message);
+            Assert.Equal("60.00000000", (await reads.AvailabilityAsync(pool)).FreeForNewClaim);
+            Assert.Equal("60.00000000", Availability(await Capture()).FreeForNewClaim);
+            Assert.Equal(applied, await app.ReadAsync(task.Id, first.StockKey, default));
+
+            await Decide(fixture, await Approve(fixture, await Freeze(fixture, "DELTA",
+                [new("0", "25", "HOLD")], [new("0", "25")])));
+            var next = (await fixture.Author.DispositionAsync(task.Id, default)).LastDecision!;
+            Assert.Equal("0.00000000", (await reads.AvailabilityAsync(pool)).FreeForNewClaim);
+            await app.IngestAsync(task.Id, next.StockKey, default);
+            Assert.Equal("0.00000000", Availability(await Capture()).FreeForNewClaim);
+            Assert.Equal("65.00000000", (await app.ResumeAsync(task.Id, next.StockKey, default)).CurrentHold);
+            Assert.Equal("35.00000000", (await reads.AvailabilityAsync(pool)).FreeForNewClaim);
+            Assert.Equal("35.00000000", Availability(await Capture()).FreeForNewClaim);
+            Assert.Equal(frozen.Digest, (await reads.CaptureSourceCutAsync(request)).Digest);
+            Assert.Equal("60.00000000", Availability(await reads.ReadSourceCutAsync(request.CutId, pool)).FreeForNewClaim);
+
+            Task<StockSourcePageV1> Capture() => reads.CaptureSourceCutAsync(request with { CutId = Guid.NewGuid() });
+            static StockAvailabilityV1 Availability(StockSourcePageV1 page) => page.Facts.Single(f => f.Pool != null).Pool!.Availability;
+            async Task Unproven()
+            {
+                var live = await reads.AvailabilityAsync(pool);
+                var captured = Availability(await Capture());
+                Assert.Equal("UNKNOWN", live.Status);
+                Assert.Null(live.FreeForNewClaim);
+                Assert.Equal("UNKNOWN", captured.Status);
+                Assert.Null(captured.FreeForNewClaim);
+            }
+        }
+
+        [CurrentPermissionPostgresFact]
         public async Task Wp1046_stale_approval_wrong_leaf_revocation_and_missing_use_leave_no_effect()
         {
             var probe = new MissingUse();

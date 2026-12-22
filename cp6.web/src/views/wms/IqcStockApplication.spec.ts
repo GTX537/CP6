@@ -18,6 +18,8 @@ const applied = { taskId: task.id.toUpperCase(), messageId: decision.stockKey, d
   applicationId: decision.stockKey, state: 'APPLIED', currentQuantity: '100.00000000',
   noncurrentQuantity: '0.00000000', physicalDelta: '0.00000000', currentHold: '40.00000000', noncurrentHold: '0.00000000' }
 const props = { task, decision, locked: false }
+const received = { ...applied, state: 'RECEIVED', currentQuantity: null, noncurrentQuantity: null,
+  currentHold: null, noncurrentHold: null, applicationId: null }
 
 describe('采购质量库存应用', () => {
   beforeEach(() => { sessionStorage.clear(); vi.resetAllMocks(); identity.stamp = 'first' })
@@ -60,8 +62,6 @@ describe('采购质量库存应用', () => {
   })
 
   it('已知回滚同体重试，收件不冒认已应用，迟到结果不串任务', async () => {
-    const received = { ...applied, state: 'RECEIVED', currentQuantity: null, noncurrentQuantity: null,
-      currentHold: null, noncurrentHold: null, applicationId: null }
     api.stockCommand.mockRejectedValueOnce({ response: { status: 503, data: { code: 'TECHNICAL_RETRY' } } })
       .mockResolvedValueOnce(received)
     const view = mount(Panel, { props })
@@ -78,6 +78,79 @@ describe('采购质量库存应用', () => {
     finish(applied)
     await flushPromises()
     expect(view.text()).not.toContain('库存已应用')
+    view.unmount()
+  })
+
+  it.each(['IQC_TASK_BASIS_CHANGED', 'IQC_OBSERVATION_SET_CHANGED', 'UNIT_NOT_EXACT',
+    'STOCK_QUALITY_SOURCE_UNPROVEN', 'EXPECTED_MISMATCH'])('续办写前拒绝 %s 后查回收件，可按原键同体续办', async code => {
+    api.stockCommand.mockResolvedValueOnce(received)
+      .mockRejectedValueOnce({ response: { status: 409, data: { code } } }).mockResolvedValueOnce(applied)
+    api.stockResult.mockResolvedValueOnce(received)
+    const view = mount(Panel, { props })
+    for (const step of ['ingest', 'resume']) {
+      await view.get('[data-command]').trigger('click')
+      await flushPromises()
+      expect(api.stockCommand).toHaveBeenLastCalledWith(task.id, decision.stockKey, step, '{}')
+    }
+    expect(view.text()).toContain('复核专业依据')
+    expect(view.text()).not.toContain('结果未明')
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    expect(api.stockResult).toHaveBeenCalledWith(task.id, decision.stockKey)
+    expect(view.text()).toContain('库存已收件')
+    expect(view.get('[data-command]').text()).toContain('应用到库存')
+    await view.get('[data-command]').trigger('click')
+    await flushPromises()
+    expect(api.stockCommand.mock.calls[2]).toEqual(api.stockCommand.mock.calls[1])
+    expect(view.text()).toContain('库存已应用')
+    view.unmount()
+  })
+
+  it.each([
+    [409, 'IQC_APPLICATION_MISMATCH', '原件不一致'],
+    [409, 'SCOPE_AUTHORITY_CHANGED', '权限范围已变化'],
+    [503, 'IQC_PROFESSIONAL_PROGRAM_NOT_READY', '专业来源尚未就绪'],
+  ] as const)('明确拒绝 %i %s 显示对应原因，仍保留原消息位置', async (status, code, reason) => {
+    api.stockResult.mockResolvedValueOnce(received)
+    api.stockCommand.mockRejectedValueOnce({ response: { status, data: { code } } })
+    const view = mount(Panel, { props })
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    await view.get('[data-command]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain(reason)
+    expect(view.get('[data-command]').text()).toContain('应用到库存')
+    expect(api.stockCommand).toHaveBeenCalledWith(task.id, decision.stockKey, 'resume', '{}')
+    view.unmount()
+  })
+
+  it.each([
+    ['网络中断', new Error('模拟断网')],
+    ['提交回包丢失', { response: { status: 503, data: { code: 'STOCK_QUALITY_OUTCOME_UNKNOWN' } } }],
+    ['未分类冲突', { response: { status: 409, data: { code: 'LOCK_BUSY' } } }],
+    ['错误码与状态不符', { response: { status: 503, data: { code: 'IQC_TASK_BASIS_CHANGED' } } }],
+  ])('续办遇到%s，重挂查回收件仍只能查原键', async (_, error) => {
+    api.stockResult.mockResolvedValueOnce(received).mockResolvedValueOnce(received).mockResolvedValueOnce(applied)
+    api.stockCommand.mockRejectedValueOnce(error)
+    const first = mount(Panel, { props })
+    await first.get('[data-read]').trigger('click')
+    await flushPromises()
+    await first.get('[data-command]').trigger('click')
+    await flushPromises()
+    expect(api.stockCommand).toHaveBeenCalledWith(task.id, decision.stockKey, 'resume', '{}')
+    expect(first.find('[data-command]').exists()).toBe(false)
+    first.unmount()
+    const view = mount(Panel, { props })
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('结果未明')
+    expect(view.text()).toContain('库存已收件')
+    expect(view.find('[data-command]').exists()).toBe(false)
+    await view.get('[data-read]').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('库存已应用')
+    expect(api.stockCommand).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.length).toBe(0)
     view.unmount()
   })
 

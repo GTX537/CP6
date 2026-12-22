@@ -269,11 +269,14 @@ public sealed partial class IqcInspectionOwnerV1
         CancellationToken ct, bool familyWriter = false) => quality.EnlistPurchaseAdmissionAsync(db, reader, held.Admission,
             held.Basis.Population.Source, held.Basis.Population.Control, held.Leaf.Part.Source, held.Leaf.Part.Id, null, register, ct, hold, familyWriter);
 
-    private async Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, IqcPurchaseSourceV1.Held held,
+    private Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, IqcPurchaseSourceV1.Held held,
+        QualityPolicyResolutionV1 policy, CancellationToken ct) =>
+        HoldProgram(reader, held.Basis.Population.Population.Binding, policy, ct);
+
+    private async Task<IqcObservationProgramV1> HoldProgram(OperationsAccessV1 reader, QualityTechnicalBindingV1 binding,
         QualityPolicyResolutionV1 policy, CancellationToken ct)
     {
         var provider = professional ?? throw Invalid("IQC_PROFESSIONAL_PROGRAM_NOT_READY", 503);
-        var binding = held.Basis.Population.Population.Binding;
         var original = await Read(ct);
         var digest = Digest(original);
         reader.AtCommit(async t =>

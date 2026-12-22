@@ -1,4 +1,5 @@
 using CP6.Core.EFDbContext;
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Mes;
 using CP6.Core.Services.Pur;
@@ -59,16 +60,33 @@ public sealed partial class IqcInspectionOwnerV1
         return (task, history);
     }
 
-    internal async Task<bool> StockDecisionCurrentAsync(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
+    // 未证不能作为完整限制出数。已明确拒绝的专业批准仍按整叶不可用处理。
+    internal async Task<bool?> StockDecisionCurrentAsync(OperationsAccessV1 reader, IqcFrozenTaskV1 task,
         IqcDispositionEventV1 entry, CancellationToken ct)
     {
         if (entry is not { State: "DECIDED", Packet: { } packet, Review: { } review, Decision: { } decision })
-            return false;
+            return null;
         var receipt = await purchase.ReadReceiptHistoryWithinOwnerAsync(reader, task.Receipt, ct);
-        if (receipt.ScopeTag != task.ScopeTag) return false;
+        var amount = receipt.Amounts.SingleOrDefault(a => a.PartId == task.Part);
+        if (receipt.ScopeTag != task.ScopeTag || receipt.StockOperation != task.StockOperation ||
+            amount?.PhysicalRoot != task.StockRoot || amount.OriginalPhysicalQuantity == null ||
+            InboundReceiptContractV1.Quantity(amount.OriginalPhysicalQuantity) != InboundReceiptContractV1.Quantity(task.Quantity))
+            return null;
         var observed = await Store.Read(task, ct);
         var snapshot = observed.Snapshot();
-        if (observed.Submission?.Digest != snapshot.Digest || packet.SnapshotRef != snapshot.Digest) return false;
+        if (observed.ExecutionState != "AWAITING_REVIEW" || observed.Submission?.Digest != snapshot.Digest ||
+            IqcEvidenceV1.Digest(observed.Submission) != IqcEvidenceV1.Digest(snapshot) ||
+            packet.SnapshotRef != snapshot.Digest || packet.BasisDigest != IqcEvidenceV1.Digest(task)) return null;
+        try
+        {
+            if (!await quality.CurrentIqcStockBasisAsync(reader, purchase, task, decision, ct)) return null;
+            var program = await HoldProgram(reader, task.Context.Binding, task.Policy, ct);
+            if (QualityPolicyRules.Digest(program) != QualityPolicyRules.Digest(task.Program)) return null;
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status is 412 or 422)
+        {
+            return null;
+        }
         var evidence = VerifiedEvidence(snapshot).Concat(task.Context.PopulationEvidence)
             .Concat(snapshot.Rulings.Select(r => r.Approval)).Concat(snapshot.Episodes.Select(e => e.Approval))
             .Append(task.Program.Reference).Distinct().ToArray();

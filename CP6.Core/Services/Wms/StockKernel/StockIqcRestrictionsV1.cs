@@ -73,14 +73,18 @@ internal sealed class StockIqcRestrictionsV1(IqcInspectionOwnerV1 iqc, IStockRes
                 heads.Add(new { root, task.Id, history.Revision, decision = current?.Decision?.Reference });
                 if (current?.Decision is { } decision && await store.Received(decision.StockKey, ct) is { } notice &&
                     notice.Task.Id == task.Id && notice.Decision.Reference == decision.Reference &&
-                    await store.Result(notice, cut, ct) is { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" } result &&
-                    await iqc.StockDecisionCurrentAsync(reader, task, current, ct))
+                    await store.Result(notice, cut, ct) is { Receipt.State: "APPLIED" or "APPLIED_WITH_NONCURRENT_SUBJECTS" } result)
                 {
-                    heads.Add(new { result.Receipt.ApplicationId, result.InputDigest });
-                    foreach (var span in StockIqcStoreV1.Split(notice, group.ToArray()))
-                        if (span.PoolId == pool && span.Quality != "ACCEPTED")
-                            blocked.Add(new(root, span.From, span.To));
-                    continue;
+                    var usable = await iqc.StockDecisionCurrentAsync(reader, task, current, ct);
+                    if (usable == null) return [];
+                    if (usable.Value)
+                    {
+                        heads.Add(new { result.Receipt.ApplicationId, result.InputDigest });
+                        foreach (var span in StockIqcStoreV1.Split(notice, group.ToArray()))
+                            if (span.PoolId == pool && span.Quality != "ACCEPTED")
+                                blocked.Add(new(root, span.From, span.To));
+                        continue;
+                    }
                 }
             }
             else heads.Add(new { root, state = "PENDING" });
