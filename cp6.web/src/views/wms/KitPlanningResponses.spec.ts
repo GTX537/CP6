@@ -20,24 +20,38 @@ const ref = (owner = kitOwner, objectId: string = id(), version = '1') => ({ own
 const unit = { reference: ref('Main.Erp.UomProfile.v1'), profile: { code: 'EA', name: '件', numerator: '1', denominator: '1',
   mode: 'BASE', baseRef: null, dimensionKey: 'COUNT', enabled: true, quantityScale: 8, packMultiple: null } }
 const box = { reference: ref('Main.Erp.UomProfile.v1'), profile: { ...unit.profile, code: 'BOX', name: '箱',
-  mode: 'RATIO', baseRef: unit.reference, numerator: '10' } }
+  mode: 'RATIO', baseRef: unit.reference, numerator: '10', packMultiple: '1' } }
 const site = ref('Main.Space.PhysicalSiteIdentity.v1'), baseline = ref(kitBaseline), def = ref(kitOwner, id(), '2')
 const place = { id: id(), siteId: site.id, warehouseId: id(), warehouse: '模拟仓', location: '模拟位' }
 const destination = { ...place, id: id(), location: '模拟输出位' }
 const pool = { id: id(), product: '模拟原料', lot: '模拟批', warehouse: place.warehouse, location: place.location }
 const root = id(), input = id(), output = id(), actor = id()
 const purpose = { id: 'PRODUCTION', version: '1' }
+const owner = { kind: 'SELF', reference: ref('Main.Wms.InventoryIdentity.v1') }
+const stockUnit = { id: 'EA', version: '1' }, precision = { id: 'EXACT', version: '1' }
 const item = (name: string) => ({ name, engineering: ref('Main.Plm.EngineeringProduct.v1'), specification: ref('Main.Quality.Specification.v1'),
-  catalogue: ref('Main.Wms.InventoryIdentity.v1'), product: ref('Main.Erp.ProductIdentity.v1'), purpose, profile: 'PART', base: unit })
+  catalogue: ref('Main.Wms.InventoryIdentity.v1'), product: ref('Main.Erp.ProductIdentity.v1'), purpose, profile: 'PART', base: unit,
+  mapping: ref('Main.Plm.EngineeringMapping.v1'), technical: { kind: 'KNOWN', revisionRef: baseline, applicabilityRef: null },
+  owner, stockUnit, precision })
 const recipe = { site, baseline, purpose: 'PRODUCTION', output: { occurrenceId: output, item: item('模拟套件'), unit, quantity: '1' },
   inputs: [{ occurrenceId: input, item: item('模拟原料'), unit, quantity: '2' }] }
 const row = { reference: def, kind: 'DEFINITION' as const, sku: 'SIMULATED', name: '模拟套件', state: 'ACTIVE', direction: null, quantity: null, actions: [] }
 const record = { reference: def, snapshot: { kind: 'DEFINITION', state: 'ACTIVE', definition: { sku: row.sku, name: row.name, baseline,
   product: recipe.output.item.catalogue, components: recipe.inputs.map(x => x.item.catalogue), substitutions: [] }, recipe, order: null, plan: null } }
 const cut = (target: string) => ({ cutId: id(), coverage: 'COMPLETE', contentDigest: 'b'.repeat(64), poolIds: [pool.id],
+  anchorPoolId: pool.id, previousCutId: null, evaluation: 'CURRENT', effectiveAt: null, schema: 'WMS-STOCK-QUERY-1',
+  digestDomain: 'STK-SOURCE-CUT/1', observedAt: new Date().toISOString(), reason: null, factCount: 8, pageSize: 200,
+  nativeFrontier: [{ poolId: pool.id, sequence: '1', movementId: actor, rowVersion: '1' }],
   requestedUse: { demandRef: ref(kitOwner, target, def.version), technicalRequirementRef: baseline, action: 'CONSUME', purposeRef: purpose } })
+const sourceRoot = (rootId: string, occurrenceId: string) => {
+  const material = occurrenceId === output ? recipe.output.item : recipe.inputs[0]!.item
+  return { rootId, source: ref('SIMULATED-SOURCE', rootId), originalId: rootId, originalOwner: 'SIMULATED', lineKey: '模拟行',
+    dimensions: { siteId: site.id, productRef: material.product, technicalIdentity: material.technical, owner,
+      originPurposeRef: purpose, baseUomRef: stockUnit, precisionPolicyRef: precision, serialRef: null, handlingUnitRef: null,
+      lot: { kind: 'TRACKED', lotId: '模拟批', lotCode: pool.lot, policyRef: null } } }
+}
 const range = (rootId: string, from: string, to: string, occurrenceId = input) => ({
-  occurrenceId, poolId: pool.id, root: { rootId }, place, from, to,
+  occurrenceId, poolId: pool.id, root: sourceRoot(rootId, occurrenceId), place, from, to,
 })
 function reply(c: KitCommand): KitOriginal {
   return { command: structuredClone(c), result: { operationId: c.operationId, objectId: c.objectId, action: c.action,
@@ -82,7 +96,7 @@ async function form(stock?: Change, preview?: Change, variant: 'single' | 'box' 
     const result = structuredClone({
       instruction: ref('Main.Wms.KitInstruction.v1', c.objectId, edit ? '5' : '1'), kitBaseQuantity: kit, recipeBasisQuantity: '1',
       dispatch: 'NEVER_SENT', capacity: 'NOT_RESERVED', useGate: 'RECHECK_AT_EXECUTION', conversion, cutActor: actor, cut: cut(c.objectId),
-      inputs: c.order!.picks.map(pick => ({ pick: { ...pick }, root: { rootId: pick.rootId }, place,
+      inputs: c.order!.picks.map(pick => ({ pick: { ...pick }, root: sourceRoot(pick.rootId, pick.occurrenceId), place,
         quantity: String(Number(pick.to) - Number(pick.from)) })).reverse(),
       outputs: (reverse ? recipe.inputs : [recipe.output]).map(line => ({ occurrenceId: line.occurrenceId, place: destination,
         item: line.item, baseQuantity: reverse ? '2' : kit, lot: '模拟输出' })),
@@ -162,8 +176,9 @@ const planErrors: Record<string, Change> = {
   产出规格空摘要: p => { p.outputs[0].item.specification.digest = '' },
   产出批号缺失: p => { delete p.outputs[0].lot },
 }
-it.each(Object.entries(planErrors))('预览应拦截%s', async (_, change) => {
-  await form(undefined, change); await click('预览组成')
+it.each(Object.entries(planErrors))('预览应拦截%s', async (name, change) => {
+  // 包装倍数可空，缺失反例须选择明确指定倍数的单位。
+  await form(undefined, change, name === '转换单位缺包装倍数' ? 'box' : 'single'); await click('预览组成')
   expect(api.preview).toHaveBeenCalledTimes(1)
   if (!disabled(confirm)) await click(confirm)
   expect(api.command).not.toHaveBeenCalled()

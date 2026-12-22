@@ -1,6 +1,7 @@
-import type { KitCommand, KitCut, KitItem, KitOptions, KitPick, KitPlace, KitPlan, KitRecord, KitSelection,
+import type { KitCommand, KitCut, KitDefinition, KitItem, KitOptions, KitPick, KitPlace, KitPlan, KitRecord, KitRef, KitRoot, KitSelection,
   KitStock, KitSummary, KitUnit } from '@/api/wms/kitPlanning'
-import { amount, has, inventory, kitBaseline, sameId, sameRef, text, unitOwner, uuid, validCommand, validDigest, validRef } from './kitPlanRecovery'
+import { absent, amount, has, inventory, kitBaseline, sameId, sameRef, sameWire, stockTextId, text, unitOwner,
+  uuid, validCommand, validDigest, validRef } from './kitPlanRecovery'
 import { stockCutId } from './stockSourceCutPage'
 
 type Recipe = KitRecord['snapshot']['recipe']
@@ -17,19 +18,23 @@ const actions: Record<KitSummary['kind'], Record<string, string[]>> = {
 }
 export function validTargets(rows: KitSummary[]) {
   return Array.isArray(rows) && rows.every(row => {
-    if (!has(row, 'reference', 'kind', 'sku', 'name', 'state', 'direction', 'quantity', 'actions') ||
+    if (!has(row, 'reference', 'kind', 'sku', 'name', 'state', 'actions') ||
       !validRef(row.reference) || !text(row.sku) || !text(row.name) || !Object.hasOwn(actions, row.kind) ||
       !Object.hasOwn(actions[row.kind], row.state) || !Array.isArray(row.actions)) return false
     const allowed = actions[row.kind][row.state]!
     return row.actions.every(action => allowed.includes(action)) && new Set(row.actions).size === row.actions.length &&
-      (row.kind === 'DEFINITION' ? row.direction === null && row.quantity === null :
-        (row.direction === 'ASSEMBLE' || row.direction === 'DISASSEMBLE') && !!amount(row.quantity))
+      (row.kind === 'DEFINITION' ? absent(row, 'direction') && absent(row, 'quantity') :
+        has(row, 'direction', 'quantity') && (row.direction === 'ASSEMBLE' || row.direction === 'DISASSEMBLE') && !!amount(row.quantity))
   }) && uniqueIds(rows.map(row => row.reference.id))
 }
 
-function samePurpose(a: KitItem['purpose'], b: KitItem['purpose']) {
-  return has(a, 'id', 'version') && has(b, 'id', 'version') && text(a.id) && text(a.version) &&
-    (uuid(a.id) ? sameId(a.id, b.id) : a.id === b.id) && a.version === b.version
+function validCode(code: KitItem['purpose']) {
+  return has(code, 'id', 'version') && stockTextId(code.id) !== null && text(code.version)
+}
+// 库存来源、货主和批次策略由各自原件指定归属，允许文本标识和版本。跨响应仍逐字核对归属和版本。
+function evidence(ref: KitRef | null | undefined) {
+  return !!ref && has(ref, 'owner', 'id', 'version', 'digest') && text(ref.owner) &&
+    stockTextId(ref.id) !== null && text(ref.version) && validDigest(ref.digest)
 }
 function validPlace(p: KitPlace) {
   return has(p, 'id', 'warehouseId', 'siteId', 'warehouse', 'location') && uuid(p.id) && uuid(p.warehouseId) &&
@@ -40,12 +45,26 @@ function samePlace(a: KitPlace, b: KitPlace) {
     sameId(a.siteId, b.siteId) && a.warehouse === b.warehouse && a.location === b.location
 }
 function validCut(cut: KitCut, selection: KitSelection, recipe: Recipe) {
-  if (!has(cut, 'cutId', 'coverage', 'contentDigest', 'poolIds', 'requestedUse') || !uuid(cut.cutId) ||
-    cut.coverage !== 'COMPLETE' || !validDigest(cut.contentDigest) || !samePools(cut.poolIds, selection.poolIds)) return false
+  if (!has(cut, 'cutId', 'anchorPoolId', 'coverage', 'contentDigest', 'poolIds', 'requestedUse', 'evaluation', 'schema',
+    'digestDomain', 'observedAt', 'nativeFrontier', 'factCount', 'pageSize') || !uuid(cut.cutId) ||
+    cut.coverage !== 'COMPLETE' || !validDigest(cut.contentDigest) || !samePools(cut.poolIds, selection.poolIds) ||
+    !sameId(cut.anchorPoolId, cut.poolIds[0]) || cut.evaluation !== 'CURRENT' || cut.schema !== 'WMS-STOCK-QUERY-1' ||
+    cut.digestDomain !== 'STK-SOURCE-CUT/1' || !absent(cut, 'previousCutId') || !absent(cut, 'effectiveAt') || !absent(cut, 'reason') ||
+    !text(cut.observedAt) || !Number.isFinite(Date.parse(cut.observedAt)) || cut.pageSize !== 200 ||
+    !Number.isSafeInteger(cut.factCount) || cut.factCount < 1 || !Array.isArray(cut.nativeFrontier) ||
+    !cut.nativeFrontier.every(f => has(f, 'poolId') && (absent(f, 'sequence')
+      ? absent(f, 'movementId') && absent(f, 'rowVersion')
+      : has(f, 'movementId', 'rowVersion') && text(f.sequence) && uuid(f.movementId) && text(f.rowVersion))) ||
+    !samePools(cut.nativeFrontier.map(f => f.poolId), cut.poolIds)) return false
   const use = cut.requestedUse
   return has(use, 'action', 'purposeRef', 'demandRef', 'technicalRequirementRef') && use.action === 'CONSUME' &&
-    samePurpose(use.purposeRef, recipe.output.item.purpose) && sameRef(use.technicalRequirementRef, recipe.baseline, kitBaseline) &&
+    sameWire(use.purposeRef, recipe.output.item.purpose) && sameRef(use.technicalRequirementRef, recipe.baseline, kitBaseline) &&
     validRef(use.demandRef) && sameId(use.demandRef.id, selection.orderId) && use.demandRef.version === selection.definition.version
+}
+
+// 重新捕获会生成新的 cutId 和 observedAt，分别验值。其余内容全部比较，池编号按 UUID 集合对齐。
+function cutContent({ cutId, observedAt, poolIds, ...rest }: KitCut) {
+  return { ...rest, poolIds: poolIds.map(stockCutId).sort() }
 }
 
 // 半开区间按 Root 独立核重，允许相邻和同一发生多根。数量全程按合同的八位小数比较。
@@ -60,6 +79,37 @@ function disjoint(parts: { rootId: string; from: string; to: string }[]) {
   return true
 }
 
+// 冻结定义按库存身份选料，工程发生的顺序可以与选择顺序不同。
+export function matchesMaterials(definition: KitDefinition, recipe: Recipe) {
+  if (!has(definition, 'baseline', 'product', 'components') || !has(recipe, 'baseline', 'output', 'inputs') ||
+    !sameRef(definition.baseline, recipe.baseline, kitBaseline) ||
+    !sameRef(definition.product, recipe.output?.item?.catalogue, inventory) ||
+    !Array.isArray(definition.components) || !Array.isArray(recipe.inputs) ||
+    definition.components.length !== recipe.inputs.length) return false
+  const remaining = [...definition.components]
+  for (const line of recipe.inputs) {
+    const index = remaining.findIndex(ref => sameRef(ref, line?.item?.catalogue, inventory))
+    if (index < 0) return false
+    remaining.splice(index, 1)
+  }
+  return true
+}
+
+function validRoot(root: KitRoot, item: KitItem, siteId: string, poolLot: string) {
+  if (!has(root, 'rootId', 'dimensions', 'source', 'originalId', 'originalOwner', 'lineKey') ||
+    !uuid(root.rootId) || !evidence(root.source) || !uuid(root.originalId) || !text(root.originalOwner) || !text(root.lineKey)) return false
+  const d = root.dimensions
+  if (!has(d, 'siteId', 'productRef', 'technicalIdentity', 'owner', 'originPurposeRef', 'baseUomRef', 'precisionPolicyRef', 'lot') ||
+    !sameId(d.siteId, siteId) || !sameWire(d.productRef, item.product) || !sameWire(d.technicalIdentity, item.technical) ||
+    !sameWire(d.owner, item.owner) || !sameWire(d.originPurposeRef, item.purpose) || !sameWire(d.baseUomRef, item.stockUnit) ||
+    !sameWire(d.precisionPolicyRef, item.precision) || !absent(d, 'serialRef') || !absent(d, 'handlingUnitRef')) return false
+  const lot = d.lot
+  return has(lot, 'kind') && (lot.kind === 'TRACKED'
+    ? has(lot, 'lotId', 'lotCode') && text(lot.lotId) && text(lot.lotCode) && lot.lotCode === poolLot && absent(lot, 'policyRef')
+    : lot.kind === 'NOT_TRACKED' && poolLot === '' && absent(lot, 'lotId') && absent(lot, 'lotCode') &&
+      (absent(lot, 'policyRef') || evidence(lot.policyRef)))
+}
+
 export function validStock(stock: KitStock, selection: KitSelection, recipe: Recipe, options: KitOptions) {
   if (!has(stock, 'actorId', 'manifest', 'ranges') || !uuid(stock.actorId) || !Array.isArray(stock.ranges) ||
     !has(selection, 'orderId', 'definition', 'direction', 'predecessor', 'poolIds') || !validRef(selection.definition) ||
@@ -69,15 +119,24 @@ export function validStock(stock: KitStock, selection: KitSelection, recipe: Rec
     !validRef(recipe.site, 'Main.Space.PhysicalSiteIdentity.v1') || !Array.isArray(recipe.inputs) || !recipe.inputs.length ||
     !has(recipe.output, 'item') || !has(recipe.output.item, 'purpose') || !validCut(stock.manifest, selection, recipe)) return false
   const lines = [recipe.output, ...recipe.inputs]
-  if (!lines.every(line => has(line, 'occurrenceId')) || !uniqueIds(lines.map(line => line.occurrenceId))) return false
+  if (!lines.every(line => has(line, 'occurrenceId', 'item') && validItem(line.item)) ||
+    !uniqueIds(lines.map(line => line.occurrenceId)) ||
+    !sameRef(recipe.output.item.technical.revisionRef, recipe.baseline, kitBaseline)) return false
   const allowed = selection.direction === 'ASSEMBLE' ? recipe.inputs : [recipe.output]
+  const roots = new Map<string, KitRoot>()
   return stock.ranges.every(r => {
-    if (!has(r, 'occurrenceId', 'poolId', 'place', 'root', 'from', 'to') || !has(r.root, 'rootId') ||
-      !allowed.some(line => sameId(line.occurrenceId, r.occurrenceId)) || !selection.poolIds.some(id => sameId(id, r.poolId)) ||
+    if (!has(r, 'occurrenceId', 'poolId', 'place', 'root', 'from', 'to') || !selection.poolIds.some(id => sameId(id, r.poolId)) ||
       !validPlace(r.place) || !sameId(r.place.siteId, recipe.site.id)) return false
+    const line = allowed.find(line => sameId(line.occurrenceId, r.occurrenceId))
     const pool = options.pools.find(p => sameId(p.id, r.poolId))
-    return pool && has(pool, 'id', 'warehouse', 'location') && pool.warehouse === r.place.warehouse &&
-      pool.location === r.place.location && options.locations.some(p => samePlace(p, r.place))
+    if (!line || !pool || !has(pool, 'id', 'warehouse', 'location', 'lot') || pool.warehouse !== r.place.warehouse ||
+      pool.location !== r.place.location || !options.locations.some(p => samePlace(p, r.place)) ||
+      !validRoot(r.root, line.item, recipe.site.id, pool.lot)) return false
+    const id = stockCutId(r.root.rootId)!
+    const prior = roots.get(id)
+    if (prior && !sameWire(prior, r.root)) return false
+    roots.set(id, r.root)
+    return true
   }) && disjoint(stock.ranges.map(r => ({ rootId: r.root.rootId, from: r.from, to: r.to })))
 }
 
@@ -85,18 +144,14 @@ function validUnit(unit: KitUnit) {
   if (!has(unit, 'reference', 'profile') || !validRef(unit.reference, unitOwner)) return false
   const p = unit.profile
   const ratio = (v: string) => typeof v === 'string' && /^[1-9]\d{0,1023}$/.test(v)
-  return has(p, 'code', 'name', 'mode', 'baseRef', 'dimensionKey', 'enabled', 'numerator', 'denominator', 'quantityScale', 'packMultiple') &&
-    Number.isInteger(p.quantityScale) && p.quantityScale >= 0 && p.quantityScale <= 1024 && (p.packMultiple === null || text(p.packMultiple)) &&
+  return has(p, 'code', 'name', 'mode', 'dimensionKey', 'enabled', 'numerator', 'denominator', 'quantityScale') &&
+    Number.isInteger(p.quantityScale) && p.quantityScale >= 0 && p.quantityScale <= 1024 && (absent(p, 'packMultiple') || text(p.packMultiple)) &&
     text(p.code) && text(p.name) && p.dimensionKey === 'COUNT' && p.enabled === true &&
-    (p.mode === 'BASE' ? p.baseRef === null && p.numerator === '1' && p.denominator === '1' :
-      p.mode === 'RATIO' && validRef(p.baseRef, unitOwner) && ratio(p.numerator) && ratio(p.denominator))
+    (p.mode === 'BASE' ? absent(p, 'baseRef') && p.numerator === '1' && p.denominator === '1' :
+      p.mode === 'RATIO' && has(p, 'baseRef') && validRef(p.baseRef, unitOwner) && ratio(p.numerator) && ratio(p.denominator))
 }
 function sameUnit(a: KitUnit, b: KitUnit) {
-  return validUnit(a) && validUnit(b) && sameRef(a.reference, b.reference, unitOwner) &&
-    a.profile.code === b.profile.code && a.profile.name === b.profile.name && a.profile.mode === b.profile.mode &&
-    a.profile.numerator === b.profile.numerator && a.profile.denominator === b.profile.denominator &&
-    a.profile.quantityScale === b.profile.quantityScale && a.profile.packMultiple === b.profile.packMultiple &&
-    (a.profile.mode === 'BASE' || sameRef(a.profile.baseRef, b.profile.baseRef, unitOwner))
+  return validUnit(a) && validUnit(b) && sameWire(a, b)
 }
 function inBase(value: string, unit: KitUnit, base: KitUnit) {
   const n = amount(value)
@@ -107,13 +162,19 @@ function inBase(value: string, unit: KitUnit, base: KitUnit) {
   if (scaled % divisor === 0n) return scaled / divisor
 }
 
-function sameItem(a: KitItem, b: KitItem) {
-  const fields = ['name', 'profile', 'engineering', 'specification', 'product', 'catalogue', 'purpose', 'base']
-  return has(a, ...fields) && has(b, ...fields) && text(a.name) && a.name === b.name && text(a.profile) && a.profile === b.profile &&
-    sameRef(a.engineering, b.engineering, 'Main.Plm.EngineeringProduct.v1') &&
-    sameRef(a.specification, b.specification, 'Main.Quality.Specification.v1') &&
-    sameRef(a.catalogue, b.catalogue, inventory) && sameRef(a.product, b.product, 'Main.Erp.ProductIdentity.v1') &&
-    samePurpose(a.purpose, b.purpose) && sameUnit(a.base, b.base)
+function validItem(item: KitItem) {
+  if (!has(item, 'name', 'profile', 'engineering', 'specification', 'product', 'catalogue', 'mapping', 'base',
+    'purpose', 'stockUnit', 'precision', 'owner', 'technical') || !text(item.name) || !['KIT', 'PART', 'DISCRETE'].includes(item.profile) ||
+    !validRef(item.engineering, 'Main.Plm.EngineeringProduct.v1') || !validRef(item.specification, 'Main.Quality.Specification.v1') ||
+    !validRef(item.catalogue, inventory) || !validRef(item.mapping, 'Main.Plm.EngineeringMapping.v1') ||
+    !validRef(item.product, 'Main.Erp.ProductIdentity.v1') || !validUnit(item.base) || item.base.profile.mode !== 'BASE' ||
+    !validCode(item.purpose) || !validCode(item.stockUnit) || !validCode(item.precision) ||
+    !has(item.owner, 'kind', 'reference') || !['SELF', 'CUSTOMER'].includes(item.owner.kind) || !evidence(item.owner.reference)) return false
+  const tech = item.technical
+  return has(tech, 'kind') && (tech.kind === 'KNOWN'
+    ? has(tech, 'revisionRef') && validRef(tech.revisionRef, kitBaseline) && absent(tech, 'applicabilityRef')
+    : tech.kind === 'NOT_APPLICABLE' && absent(tech, 'revisionRef') && has(tech, 'applicabilityRef') &&
+      sameRef(tech.applicabilityRef, item.catalogue, inventory))
 }
 
 function matchesPick(p: KitPick, expected: KitPick) {
@@ -139,7 +200,7 @@ function matchInputs(plan: KitPlan, picks: KitPick[], ranges: Range[], required:
     const occurrence = stockCutId(pick.occurrenceId)!
     const remaining = required.get(occurrence)
     const n = amount(pick.to)! - amount(pick.from)!
-    if (!range || !sameId(line.root.rootId, pick.rootId) || !samePlace(line.place, range.place) ||
+    if (!range || !sameId(line.root.rootId, pick.rootId) || !sameWire(line.root, range.root) || !samePlace(line.place, range.place) ||
       amount(line.quantity) !== n || remaining === undefined || n > remaining) return false
     required.set(occurrence, remaining - n)
   }
@@ -155,9 +216,8 @@ export function matchesPreview(plan: KitPlan, command: KitCommand, stock: KitSto
   const order = command.order
   const poolIds = [...new Set(order.picks.map(p => stockCutId(p.poolId)!))]
   const selection = { orderId: command.objectId, definition: order.definition, direction: order.direction, predecessor: order.predecessor, poolIds }
-  // 每次预览重新捕获切点。比较来源与用途，不比较随机的 cutId。
   if (!validStock(stock, selection, recipe, options) || !sameId(plan.cutActor, stock.actorId) ||
-    !validCut(plan.cut, selection, recipe) || !sameRef(plan.cut.requestedUse.demandRef, stock.manifest.requestedUse.demandRef) ||
+    !validCut(plan.cut, selection, recipe) || !sameWire(cutContent(plan.cut), cutContent(stock.manifest)) ||
     plan.cut.contentDigest !== order.stockDigest || stock.manifest.contentDigest !== order.stockDigest) return false
   const unit = options.units.find(u => sameRef(u.reference, order.unit, unitOwner))
   const dest = options.locations.find(p => sameId(p.id, order.destinationId))
@@ -185,7 +245,7 @@ export function matchesPreview(plan: KitPlan, command: KitCommand, stock: KitSto
   return Array.isArray(plan.outputs) && plan.outputs.length === expected.length && plan.outputs.every(line => {
     if (!has(line, 'occurrenceId', 'item', 'baseQuantity', 'place', 'lot') || !text(line.lot)) return false
     const source = expected.find(x => sameId(x.occurrenceId, line.occurrenceId))
-    return source && sameItem(line.item, source.item) && samePlace(line.place, dest) &&
+    return source && validItem(line.item) && sameWire(line.item, source.item) && samePlace(line.place, dest) &&
       amount(line.baseQuantity) === amounts.get(stockCutId(source.occurrenceId)!)
   }) && uniqueIds(plan.outputs.map(line => line.occurrenceId))
 }

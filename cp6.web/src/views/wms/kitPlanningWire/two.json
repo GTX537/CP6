@@ -1,0 +1,1026 @@
+{
+  "row": {
+    "reference": {
+      "owner": "Main.Wms.KitPlan.v1",
+      "id": "ff6731c5-0796-4d60-ba43-30e97602dcef",
+      "version": "2",
+      "digest": "e4e64c8360c28b0101c15a6192a34701e9a0c16beff82482a8e4d3088030c1e8"
+    },
+    "kind": "DEFINITION",
+    "sku": "SIMULATED",
+    "name": "模拟套件",
+    "state": "ACTIVE",
+    "direction": null,
+    "quantity": null,
+    "actions": ["REVISE","RETIRE"]
+  },
+  "record": {
+    "reference": {
+      "owner": "Main.Wms.KitPlan.v1",
+      "id": "ff6731c5-0796-4d60-ba43-30e97602dcef",
+      "version": "2",
+      "digest": "e4e64c8360c28b0101c15a6192a34701e9a0c16beff82482a8e4d3088030c1e8"
+    },
+    "snapshot": {
+      "tenantId": "adc0495e-211a-42e0-93e2-0adc27640435",
+      "environmentId": "9ea24cdb-876d-480a-b540-d3e86d07d630",
+      "creator": "c4fb17b9-9a42-46bb-a82e-b511214d87ff",
+      "departmentId": null,
+      "kind": "DEFINITION",
+      "state": "ACTIVE",
+      "definition": {
+        "sku": "SIMULATED",
+        "name": "模拟套件",
+        "baseline": {
+          "owner": "Main.Plm.EngineeringBaseline.v1",
+          "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "product": {
+          "owner": "Main.Wms.InventoryIdentity.v1",
+          "id": "2dcab1c6-a512-4f94-b759-3cb15695c70d",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "components": [
+          {
+            "owner": "Main.Wms.InventoryIdentity.v1",
+            "id": "c5ea64ff-b5b0-4f1b-8850-a937011805d2",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "substitutions": []
+      },
+      "recipe": {
+        "tenantId": "adc0495e-211a-42e0-93e2-0adc27640435",
+        "environmentId": "9ea24cdb-876d-480a-b540-d3e86d07d630",
+        "evidenceMode": "DEMO",
+        "baseline": {
+          "owner": "Main.Plm.EngineeringBaseline.v1",
+          "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "manifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "revision": {
+          "owner": "Main.Plm.EngineeringRevision.v1",
+          "id": "6ec9b31d-70ec-43d9-a168-e190c5a6edd3",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "configuration": {
+          "owner": "Main.Plm.EngineeringConfigurationDraft.v1",
+          "id": "c9f36b7f-6f0a-4490-9228-82696b64404f",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "site": {
+          "owner": "Main.Space.PhysicalSiteIdentity.v1",
+          "id": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "relation": {
+          "owner": "Main.Plm.EngineeringOutputRelations.v1",
+          "id": "ba25f478-6235-4116-b978-ab28f44a8a62",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "bindingDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "manufacturing": {
+          "owner": "Main.Plm.EngineeringManufacturingDraft.v1",
+          "id": "66533d8e-030b-4396-95e0-8acb115c3a73",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "mbom": {
+          "owner": "Main.Plm.EngineeringBom.v1",
+          "id": "3279b4e7-3b27-42a9-8224-d1d67780aed8",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "routing": {
+          "owner": "Main.Plm.EngineeringRouting.v1",
+          "id": "6d05c837-4cd8-46e7-b20b-92e23883203b",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "output": {
+          "occurrenceId": "cc6ccfc9-65a2-41fd-bcff-ab8eb9696d6a",
+          "item": {
+            "engineering": {
+              "owner": "Main.Plm.EngineeringProduct.v1",
+              "id": "f71004c0-49df-4609-aa54-486f47db200e",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "specification": {
+              "owner": "Main.Quality.Specification.v1",
+              "id": "af935bfa-0bba-4b22-9eef-a4bd5a914daf",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "catalogue": {
+              "owner": "Main.Wms.InventoryIdentity.v1",
+              "id": "2dcab1c6-a512-4f94-b759-3cb15695c70d",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "mapping": {
+              "owner": "Main.Plm.EngineeringMapping.v1",
+              "id": "4f2072d5-d677-4fa8-b092-95d786b5651d",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "profile": "KIT",
+            "name": "模拟KIT",
+            "product": {
+              "owner": "Main.Erp.ProductIdentity.v1",
+              "id": "f45b4b80-71e8-428b-8d2b-4153446f91db",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "technical": {
+              "kind": "KNOWN",
+              "revisionRef": {
+                "owner": "Main.Plm.EngineeringBaseline.v1",
+                "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "applicabilityRef": null
+            },
+            "owner": {
+              "kind": "SELF",
+              "reference": {
+                "owner": "SIMULATED-PARTY",
+                "id": "0543940c-500b-48f4-9a99-9afff9857326",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "purpose": {"id":"PRODUCTION","version":"1"},
+            "stockUnit": {"id":"EA","version":"1"},
+            "precision": {"id":"EXACT","version":"1"},
+            "base": {
+              "reference": {
+                "owner": "Main.Erp.UomProfile.v1",
+                "id": "ffd84c10-5934-4d38-9170-a6679c977faf",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "profile": {
+                "code": "EA",
+                "name": "EA",
+                "dimensionKey": "COUNT",
+                "quantityScale": 0,
+                "packMultiple": null,
+                "mode": "BASE",
+                "baseRef": null,
+                "numerator": "1",
+                "denominator": "1",
+                "enabled": true
+              }
+            }
+          },
+          "quantity": "1",
+          "unit": {
+            "reference": {
+              "owner": "Main.Erp.UomProfile.v1",
+              "id": "ffd84c10-5934-4d38-9170-a6679c977faf",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "profile": {
+              "code": "EA",
+              "name": "EA",
+              "dimensionKey": "COUNT",
+              "quantityScale": 0,
+              "packMultiple": null,
+              "mode": "BASE",
+              "baseRef": null,
+              "numerator": "1",
+              "denominator": "1",
+              "enabled": true
+            }
+          },
+          "operationId": "74904556-c1af-4b38-b19d-acb83ab9a077",
+          "inputOccurrences": ["be6fc858-89a0-4895-ab49-ee076cc9d5fa"],
+          "denominator": "2",
+          "denominatorUnit": {
+            "reference": {
+              "owner": "Main.Erp.UomProfile.v1",
+              "id": "15109702-1aa5-4528-b3b9-75a7010e36da",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "profile": {
+              "code": "PC",
+              "name": "PC",
+              "dimensionKey": "COUNT",
+              "quantityScale": 8,
+              "packMultiple": null,
+              "mode": "BASE",
+              "baseRef": null,
+              "numerator": "1",
+              "denominator": "1",
+              "enabled": true
+            }
+          },
+          "quantityBasis": "模拟 2 PC 对 1 EA"
+        },
+        "inputs": [
+          {
+            "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+            "item": {
+              "engineering": {
+                "owner": "Main.Plm.EngineeringProduct.v1",
+                "id": "596bc68c-0edd-4162-938b-dd1dedf53755",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "specification": {
+                "owner": "Main.Quality.Specification.v1",
+                "id": "cc817f93-e649-4b60-8433-7dba53479acd",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "catalogue": {
+                "owner": "Main.Wms.InventoryIdentity.v1",
+                "id": "c5ea64ff-b5b0-4f1b-8850-a937011805d2",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "mapping": {
+                "owner": "Main.Plm.EngineeringMapping.v1",
+                "id": "8f7f3598-8328-43f7-ab62-be87b1a09b9b",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "profile": "PART",
+              "name": "模拟PART",
+              "product": {
+                "owner": "Main.Erp.ProductIdentity.v1",
+                "id": "28bafac1-4e67-4421-b2c0-4f136d9d3b64",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "technical": {
+                "kind": "KNOWN",
+                "revisionRef": {
+                  "owner": "Main.Plm.EngineeringBaseline.v1",
+                  "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+                  "version": "1",
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "applicabilityRef": null
+              },
+              "owner": {
+                "kind": "SELF",
+                "reference": {
+                  "owner": "SIMULATED-PARTY",
+                  "id": "0543940c-500b-48f4-9a99-9afff9857326",
+                  "version": "1",
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              },
+              "purpose": {"id":"PRODUCTION","version":"1"},
+              "stockUnit": {"id":"PC","version":"1"},
+              "precision": {"id":"EXACT","version":"1"},
+              "base": {
+                "reference": {
+                  "owner": "Main.Erp.UomProfile.v1",
+                  "id": "15109702-1aa5-4528-b3b9-75a7010e36da",
+                  "version": "1",
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                },
+                "profile": {
+                  "code": "PC",
+                  "name": "PC",
+                  "dimensionKey": "COUNT",
+                  "quantityScale": 8,
+                  "packMultiple": null,
+                  "mode": "BASE",
+                  "baseRef": null,
+                  "numerator": "1",
+                  "denominator": "1",
+                  "enabled": true
+                }
+              }
+            },
+            "quantity": "2",
+            "unit": {
+              "reference": {
+                "owner": "Main.Erp.UomProfile.v1",
+                "id": "15109702-1aa5-4528-b3b9-75a7010e36da",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "profile": {
+                "code": "PC",
+                "name": "PC",
+                "dimensionKey": "COUNT",
+                "quantityScale": 8,
+                "packMultiple": null,
+                "mode": "BASE",
+                "baseRef": null,
+                "numerator": "1",
+                "denominator": "1",
+                "enabled": true
+              }
+            },
+            "operations": ["74904556-c1af-4b38-b19d-acb83ab9a077"],
+            "required": {
+              "owner": "Main.Plm.EngineeringProduct.v1",
+              "id": "596bc68c-0edd-4162-938b-dd1dedf53755",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "resolution": null
+          }
+        ],
+        "purpose": "PRODUCTION",
+        "activity": "MANUFACTURE",
+        "technicalOperations": [
+          {
+            "routing": {
+              "owner": "Main.Plm.EngineeringRouting.v1",
+              "id": "6d05c837-4cd8-46e7-b20b-92e23883203b",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "occurrenceId": "74904556-c1af-4b38-b19d-acb83ab9a077",
+            "document": {
+              "owner": "Main.Plm.ControlledDocument.v1",
+              "id": "16badcd6-00b8-4415-9a2e-cbf6fde397f2",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "associations": []
+          }
+        ],
+        "releaseRequirements": [
+          "FROZEN_BASELINE",
+          "TECHNICAL_CHECK",
+          "APPLIED_REVIEW",
+          "FROZEN_CONFIGURATION",
+          "PHYSICAL_SITE",
+          "METER_OBSERVATION",
+          "SUPPLY_OBJECTIVE",
+          "DESIGN_CONFIRMATION",
+          "PRODUCTION_READINESS"
+        ]
+      },
+      "order": null,
+      "plan": null
+    },
+    "composition": null
+  },
+  "options": {
+    "products": [],
+    "units": [
+      {
+        "reference": {
+          "owner": "Main.Erp.UomProfile.v1",
+          "id": "ffd84c10-5934-4d38-9170-a6679c977faf",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profile": {
+          "code": "EA",
+          "name": "EA",
+          "dimensionKey": "COUNT",
+          "quantityScale": 0,
+          "packMultiple": null,
+          "mode": "BASE",
+          "baseRef": null,
+          "numerator": "1",
+          "denominator": "1",
+          "enabled": true
+        }
+      },
+      {
+        "reference": {
+          "owner": "Main.Erp.UomProfile.v1",
+          "id": "f08363ba-0777-4a11-95f0-7dd1ba874bb2",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profile": {
+          "code": "BOX",
+          "name": "BOX",
+          "dimensionKey": "COUNT",
+          "quantityScale": 0,
+          "packMultiple": "1",
+          "mode": "RATIO",
+          "baseRef": {
+            "owner": "Main.Erp.UomProfile.v1",
+            "id": "ffd84c10-5934-4d38-9170-a6679c977faf",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "numerator": "10",
+          "denominator": "1",
+          "enabled": true
+        }
+      },
+      {
+        "reference": {
+          "owner": "Main.Erp.UomProfile.v1",
+          "id": "15109702-1aa5-4528-b3b9-75a7010e36da",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "profile": {
+          "code": "PC",
+          "name": "PC",
+          "dimensionKey": "COUNT",
+          "quantityScale": 8,
+          "packMultiple": null,
+          "mode": "BASE",
+          "baseRef": null,
+          "numerator": "1",
+          "denominator": "1",
+          "enabled": true
+        }
+      }
+    ],
+    "locations": [
+      {
+        "id": "ad721845-8dfe-4965-8c2d-7d222dc2f597",
+        "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+        "warehouse": "SIMULATED",
+        "location": "OUT",
+        "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+      },
+      {
+        "id": "43fb9ea8-da5f-44c4-a6ca-69396eea7317",
+        "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+        "warehouse": "SIMULATED",
+        "location": "IN0",
+        "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+      },
+      {
+        "id": "6542273f-8a72-43d2-845c-1c7fc547fb26",
+        "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+        "warehouse": "SIMULATED",
+        "location": "IN1",
+        "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+      }
+    ],
+    "pools": [
+      {"id":"7354a124-50d9-4b0a-af78-e8bcc538135c","product":"模拟原料","warehouse":"SIMULATED","location":"IN0","lot":""},
+      {"id":"0637e304-17f6-4d4c-83eb-1aedf0299e0c","product":"模拟原料","warehouse":"SIMULATED","location":"IN1","lot":""}
+    ],
+    "departments": [],
+    "allowsUnbound": true,
+    "substitutions": [],
+    "hasMore": false
+  },
+  "selection": {
+    "orderId": "4061efd4-ab97-495b-b269-5f859935e473",
+    "definition": {
+      "owner": "Main.Wms.KitPlan.v1",
+      "id": "ff6731c5-0796-4d60-ba43-30e97602dcef",
+      "version": "2",
+      "digest": "e4e64c8360c28b0101c15a6192a34701e9a0c16beff82482a8e4d3088030c1e8"
+    },
+    "direction": "ASSEMBLE",
+    "predecessor": null,
+    "poolIds": ["7354a124-50d9-4b0a-af78-e8bcc538135c","0637e304-17f6-4d4c-83eb-1aedf0299e0c"]
+  },
+  "stock": {
+    "actorId": "c4fb17b9-9a42-46bb-a82e-b511214d87ff",
+    "manifest": {
+      "cutId": "47d439fe-b91e-4597-92e9-5a65681579de",
+      "anchorPoolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+      "poolIds": ["7354a124-50d9-4b0a-af78-e8bcc538135c","0637e304-17f6-4d4c-83eb-1aedf0299e0c"],
+      "previousCutId": null,
+      "requestedUse": {
+        "action": "CONSUME",
+        "purposeRef": {"id":"PRODUCTION","version":"1"},
+        "demandRef": {
+          "owner": "Main.Wms.KitPlan.v1",
+          "id": "4061efd4-ab97-495b-b269-5f859935e473",
+          "version": "2",
+          "digest": "ce5b0a198384428ad127a9b8a1bb78f21b6b4a0934ec5a99a48983330864b2dd"
+        },
+        "technicalRequirementRef": {
+          "owner": "Main.Plm.EngineeringBaseline.v1",
+          "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "evaluation": "CURRENT",
+      "effectiveAt": null,
+      "schema": "WMS-STOCK-QUERY-1",
+      "digestDomain": "STK-SOURCE-CUT/1",
+      "observedAt": "2026-12-22T17:56:58+00:00",
+      "nativeFrontier": [
+        {
+          "poolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+          "sequence": "1",
+          "movementId": "48d61eb9-a339-494a-a705-f50758d01277",
+          "rowVersion": "1"
+        },
+        {
+          "poolId": "0637e304-17f6-4d4c-83eb-1aedf0299e0c",
+          "sequence": "1",
+          "movementId": "797f627e-2b79-4ddd-bd31-377b5417d550",
+          "rowVersion": "1"
+        }
+      ],
+      "coverage": "COMPLETE",
+      "reason": null,
+      "factCount": 6,
+      "pageSize": 200,
+      "contentDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "ranges": [
+      {
+        "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+        "poolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+        "place": {
+          "id": "43fb9ea8-da5f-44c4-a6ca-69396eea7317",
+          "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+          "warehouse": "SIMULATED",
+          "location": "IN0",
+          "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+        },
+        "root": {
+          "rootId": "4f40be3e-078b-4de8-98fd-fc35ba76c0d3",
+          "dimensions": {
+            "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84",
+            "productRef": {
+              "owner": "Main.Erp.ProductIdentity.v1",
+              "id": "28bafac1-4e67-4421-b2c0-4f136d9d3b64",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "technicalIdentity": {
+              "kind": "KNOWN",
+              "revisionRef": {
+                "owner": "Main.Plm.EngineeringBaseline.v1",
+                "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "applicabilityRef": null
+            },
+            "owner": {
+              "kind": "SELF",
+              "reference": {
+                "owner": "SIMULATED-PARTY",
+                "id": "0543940c-500b-48f4-9a99-9afff9857326",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "originPurposeRef": {"id":"PRODUCTION","version":"1"},
+            "baseUomRef": {"id":"PC","version":"1"},
+            "precisionPolicyRef": {"id":"EXACT","version":"1"},
+            "lot": {"kind":"NOT_TRACKED","lotId":null,"lotCode":null,"policyRef":null},
+            "serialRef": null,
+            "handlingUnitRef": null
+          },
+          "source": {
+            "owner": "SIMULATED-SOURCE",
+            "id": "2be755ba-3b10-4b2e-9635-7b56aa7ff122",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originalId": "57619eb8-5db2-4d1a-988b-a1a520b4c469",
+          "originalOwner": "SIMULATED",
+          "lineKey": "LINE-0"
+        },
+        "from": "2",
+        "to": "14"
+      },
+      {
+        "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+        "poolId": "0637e304-17f6-4d4c-83eb-1aedf0299e0c",
+        "place": {
+          "id": "6542273f-8a72-43d2-845c-1c7fc547fb26",
+          "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+          "warehouse": "SIMULATED",
+          "location": "IN1",
+          "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+        },
+        "root": {
+          "rootId": "71aca957-b717-46b7-b2c3-dd4e2fbc43ff",
+          "dimensions": {
+            "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84",
+            "productRef": {
+              "owner": "Main.Erp.ProductIdentity.v1",
+              "id": "28bafac1-4e67-4421-b2c0-4f136d9d3b64",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "technicalIdentity": {
+              "kind": "KNOWN",
+              "revisionRef": {
+                "owner": "Main.Plm.EngineeringBaseline.v1",
+                "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "applicabilityRef": null
+            },
+            "owner": {
+              "kind": "SELF",
+              "reference": {
+                "owner": "SIMULATED-PARTY",
+                "id": "0543940c-500b-48f4-9a99-9afff9857326",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "originPurposeRef": {"id":"PRODUCTION","version":"1"},
+            "baseUomRef": {"id":"PC","version":"1"},
+            "precisionPolicyRef": {"id":"EXACT","version":"1"},
+            "lot": {"kind":"NOT_TRACKED","lotId":null,"lotCode":null,"policyRef":null},
+            "serialRef": null,
+            "handlingUnitRef": null
+          },
+          "source": {
+            "owner": "SIMULATED-SOURCE",
+            "id": "4442f7d8-e66c-44d0-aa4c-ecbd830088f3",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originalId": "a6012db3-14cc-4eb0-bcda-abd77835b520",
+          "originalOwner": "SIMULATED",
+          "lineKey": "LINE-1"
+        },
+        "from": "0",
+        "to": "8"
+      }
+    ]
+  },
+  "plan": {
+    "instruction": {
+      "owner": "Main.Wms.KitInstruction.v1",
+      "id": "4061efd4-ab97-495b-b269-5f859935e473",
+      "version": "1",
+      "digest": "70291429c9b6e971b35fc1d36386cf76749a7c724c320676107ac1281d9c885d"
+    },
+    "kitBaseQuantity": "10",
+    "recipeBasisQuantity": "1",
+    "conversion": {
+      "reference": {
+        "owner": "Main.Erp.UomProfile.v1",
+        "id": "f08363ba-0777-4a11-95f0-7dd1ba874bb2",
+        "version": "1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "profile": {
+        "code": "BOX",
+        "name": "BOX",
+        "dimensionKey": "COUNT",
+        "quantityScale": 0,
+        "packMultiple": "1",
+        "mode": "RATIO",
+        "baseRef": {
+          "owner": "Main.Erp.UomProfile.v1",
+          "id": "ffd84c10-5934-4d38-9170-a6679c977faf",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "numerator": "10",
+        "denominator": "1",
+        "enabled": true
+      }
+    },
+    "cutActor": "c4fb17b9-9a42-46bb-a82e-b511214d87ff",
+    "cut": {
+      "cutId": "2675a7dd-adc0-48c8-a522-7c36815f1d81",
+      "anchorPoolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+      "poolIds": ["7354a124-50d9-4b0a-af78-e8bcc538135c","0637e304-17f6-4d4c-83eb-1aedf0299e0c"],
+      "previousCutId": null,
+      "requestedUse": {
+        "action": "CONSUME",
+        "purposeRef": {"id":"PRODUCTION","version":"1"},
+        "demandRef": {
+          "owner": "Main.Wms.KitPlan.v1",
+          "id": "4061efd4-ab97-495b-b269-5f859935e473",
+          "version": "2",
+          "digest": "ce5b0a198384428ad127a9b8a1bb78f21b6b4a0934ec5a99a48983330864b2dd"
+        },
+        "technicalRequirementRef": {
+          "owner": "Main.Plm.EngineeringBaseline.v1",
+          "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "evaluation": "CURRENT",
+      "effectiveAt": null,
+      "schema": "WMS-STOCK-QUERY-1",
+      "digestDomain": "STK-SOURCE-CUT/1",
+      "observedAt": "2026-12-22T17:56:59+00:00",
+      "nativeFrontier": [
+        {
+          "poolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+          "sequence": "1",
+          "movementId": "48d61eb9-a339-494a-a705-f50758d01277",
+          "rowVersion": "1"
+        },
+        {
+          "poolId": "0637e304-17f6-4d4c-83eb-1aedf0299e0c",
+          "sequence": "1",
+          "movementId": "797f627e-2b79-4ddd-bd31-377b5417d550",
+          "rowVersion": "1"
+        }
+      ],
+      "coverage": "COMPLETE",
+      "reason": null,
+      "factCount": 6,
+      "pageSize": 200,
+      "contentDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "inputs": [
+      {
+        "pick": {
+          "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+          "poolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+          "rootId": "4f40be3e-078b-4de8-98fd-fc35ba76c0d3",
+          "from": "2",
+          "to": "14"
+        },
+        "place": {
+          "id": "43fb9ea8-da5f-44c4-a6ca-69396eea7317",
+          "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+          "warehouse": "SIMULATED",
+          "location": "IN0",
+          "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+        },
+        "root": {
+          "rootId": "4f40be3e-078b-4de8-98fd-fc35ba76c0d3",
+          "dimensions": {
+            "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84",
+            "productRef": {
+              "owner": "Main.Erp.ProductIdentity.v1",
+              "id": "28bafac1-4e67-4421-b2c0-4f136d9d3b64",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "technicalIdentity": {
+              "kind": "KNOWN",
+              "revisionRef": {
+                "owner": "Main.Plm.EngineeringBaseline.v1",
+                "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "applicabilityRef": null
+            },
+            "owner": {
+              "kind": "SELF",
+              "reference": {
+                "owner": "SIMULATED-PARTY",
+                "id": "0543940c-500b-48f4-9a99-9afff9857326",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "originPurposeRef": {"id":"PRODUCTION","version":"1"},
+            "baseUomRef": {"id":"PC","version":"1"},
+            "precisionPolicyRef": {"id":"EXACT","version":"1"},
+            "lot": {"kind":"NOT_TRACKED","lotId":null,"lotCode":null,"policyRef":null},
+            "serialRef": null,
+            "handlingUnitRef": null
+          },
+          "source": {
+            "owner": "SIMULATED-SOURCE",
+            "id": "2be755ba-3b10-4b2e-9635-7b56aa7ff122",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originalId": "57619eb8-5db2-4d1a-988b-a1a520b4c469",
+          "originalOwner": "SIMULATED",
+          "lineKey": "LINE-0"
+        },
+        "quantity": "12"
+      },
+      {
+        "pick": {
+          "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+          "poolId": "0637e304-17f6-4d4c-83eb-1aedf0299e0c",
+          "rootId": "71aca957-b717-46b7-b2c3-dd4e2fbc43ff",
+          "from": "0",
+          "to": "8"
+        },
+        "place": {
+          "id": "6542273f-8a72-43d2-845c-1c7fc547fb26",
+          "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+          "warehouse": "SIMULATED",
+          "location": "IN1",
+          "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+        },
+        "root": {
+          "rootId": "71aca957-b717-46b7-b2c3-dd4e2fbc43ff",
+          "dimensions": {
+            "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84",
+            "productRef": {
+              "owner": "Main.Erp.ProductIdentity.v1",
+              "id": "28bafac1-4e67-4421-b2c0-4f136d9d3b64",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "technicalIdentity": {
+              "kind": "KNOWN",
+              "revisionRef": {
+                "owner": "Main.Plm.EngineeringBaseline.v1",
+                "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              "applicabilityRef": null
+            },
+            "owner": {
+              "kind": "SELF",
+              "reference": {
+                "owner": "SIMULATED-PARTY",
+                "id": "0543940c-500b-48f4-9a99-9afff9857326",
+                "version": "1",
+                "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            },
+            "originPurposeRef": {"id":"PRODUCTION","version":"1"},
+            "baseUomRef": {"id":"PC","version":"1"},
+            "precisionPolicyRef": {"id":"EXACT","version":"1"},
+            "lot": {"kind":"NOT_TRACKED","lotId":null,"lotCode":null,"policyRef":null},
+            "serialRef": null,
+            "handlingUnitRef": null
+          },
+          "source": {
+            "owner": "SIMULATED-SOURCE",
+            "id": "4442f7d8-e66c-44d0-aa4c-ecbd830088f3",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originalId": "a6012db3-14cc-4eb0-bcda-abd77835b520",
+          "originalOwner": "SIMULATED",
+          "lineKey": "LINE-1"
+        },
+        "quantity": "8"
+      }
+    ],
+    "outputs": [
+      {
+        "occurrenceId": "cc6ccfc9-65a2-41fd-bcff-ab8eb9696d6a",
+        "place": {
+          "id": "ad721845-8dfe-4965-8c2d-7d222dc2f597",
+          "warehouseId": "f5eca2bf-ef63-448f-b3d6-b5947bd2f990",
+          "warehouse": "SIMULATED",
+          "location": "OUT",
+          "siteId": "eff0ab24-9aaa-4b29-a08d-ba77475a2a84"
+        },
+        "item": {
+          "engineering": {
+            "owner": "Main.Plm.EngineeringProduct.v1",
+            "id": "f71004c0-49df-4609-aa54-486f47db200e",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "specification": {
+            "owner": "Main.Quality.Specification.v1",
+            "id": "af935bfa-0bba-4b22-9eef-a4bd5a914daf",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "catalogue": {
+            "owner": "Main.Wms.InventoryIdentity.v1",
+            "id": "2dcab1c6-a512-4f94-b759-3cb15695c70d",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "mapping": {
+            "owner": "Main.Plm.EngineeringMapping.v1",
+            "id": "4f2072d5-d677-4fa8-b092-95d786b5651d",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "profile": "KIT",
+          "name": "模拟KIT",
+          "product": {
+            "owner": "Main.Erp.ProductIdentity.v1",
+            "id": "f45b4b80-71e8-428b-8d2b-4153446f91db",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "technical": {
+            "kind": "KNOWN",
+            "revisionRef": {
+              "owner": "Main.Plm.EngineeringBaseline.v1",
+              "id": "eaa54ba7-5fe3-4f58-b46d-630f6a8a0037",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "applicabilityRef": null
+          },
+          "owner": {
+            "kind": "SELF",
+            "reference": {
+              "owner": "SIMULATED-PARTY",
+              "id": "0543940c-500b-48f4-9a99-9afff9857326",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "purpose": {"id":"PRODUCTION","version":"1"},
+          "stockUnit": {"id":"EA","version":"1"},
+          "precision": {"id":"EXACT","version":"1"},
+          "base": {
+            "reference": {
+              "owner": "Main.Erp.UomProfile.v1",
+              "id": "ffd84c10-5934-4d38-9170-a6679c977faf",
+              "version": "1",
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "profile": {
+              "code": "EA",
+              "name": "EA",
+              "dimensionKey": "COUNT",
+              "quantityScale": 0,
+              "packMultiple": null,
+              "mode": "BASE",
+              "baseRef": null,
+              "numerator": "1",
+              "denominator": "1",
+              "enabled": true
+            }
+          }
+        },
+        "baseQuantity": "10",
+        "lot": "K710c59d22ca7038d21d9ccff"
+      }
+    ],
+    "useGate": "RECHECK_AT_EXECUTION",
+    "capacity": "NOT_RESERVED",
+    "dispatch": "NEVER_SENT"
+  },
+  "original": {
+    "command": {
+      "operationId": "1f986c34-1c5e-4311-8172-36da88d60b4a",
+      "objectId": "4061efd4-ab97-495b-b269-5f859935e473",
+      "action": "CREATE",
+      "expected": null,
+      "reason": "模拟核对",
+      "definition": null,
+      "order": {
+        "definition": {
+          "owner": "Main.Wms.KitPlan.v1",
+          "id": "ff6731c5-0796-4d60-ba43-30e97602dcef",
+          "version": "2",
+          "digest": "e4e64c8360c28b0101c15a6192a34701e9a0c16beff82482a8e4d3088030c1e8"
+        },
+        "direction": "ASSEMBLE",
+        "quantity": "1",
+        "unit": {
+          "owner": "Main.Erp.UomProfile.v1",
+          "id": "f08363ba-0777-4a11-95f0-7dd1ba874bb2",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "destinationId": "ad721845-8dfe-4965-8c2d-7d222dc2f597",
+        "predecessor": null,
+        "picks": [
+          {
+            "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+            "poolId": "7354a124-50d9-4b0a-af78-e8bcc538135c",
+            "rootId": "4f40be3e-078b-4de8-98fd-fc35ba76c0d3",
+            "from": "2",
+            "to": "14"
+          },
+          {
+            "occurrenceId": "be6fc858-89a0-4895-ab49-ee076cc9d5fa",
+            "poolId": "0637e304-17f6-4d4c-83eb-1aedf0299e0c",
+            "rootId": "71aca957-b717-46b7-b2c3-dd4e2fbc43ff",
+            "from": "0",
+            "to": "8"
+          }
+        ],
+        "stockDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "departmentId": null
+    },
+    "result": {
+      "operationId": "1f986c34-1c5e-4311-8172-36da88d60b4a",
+      "objectId": "4061efd4-ab97-495b-b269-5f859935e473",
+      "action": "CREATE",
+      "reference": {
+        "owner": "Main.Wms.KitPlan.v1",
+        "id": "4061efd4-ab97-495b-b269-5f859935e473",
+        "version": "1",
+        "digest": "0cb3792c5c0cb32879e23e8d3e43f0c007388b14ebaa9dcc2675b0eb0dbd2734"
+      },
+      "state": "DRAFT",
+      "inputDigest": "d331b56862374739664b67ced0c3058ca9812b17e0b2f7491d3c2f804565b3ea",
+      "effect": "NO_QUANTITY_EFFECT"
+    }
+  }
+}

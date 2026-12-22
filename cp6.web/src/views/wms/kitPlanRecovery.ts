@@ -25,39 +25,59 @@ export function validRef(r: any, owner = kitOwner): r is KitRef {
 export function sameRef(a: unknown, b: unknown, owner = kitOwner) {
   return validRef(a, owner) && validRef(b, owner) && sameId(a.id, b.id) && a.version === b.version && a.digest === b.digest
 }
+export const absent = (value: object, field: string) => !Object.hasOwn(value, field) || Reflect.get(value, field) === null
 export function validCommand(c: any): c is KitCommand {
-  if (!has(c, 'operationId', 'objectId', 'action', 'expected', 'reason', 'definition', 'order', 'departmentId') ||
+  if (!has(c, 'operationId', 'objectId', 'action', 'reason') ||
     !uuid(c.operationId) || !uuid(c.objectId) || !text(c.reason) || !Object.hasOwn(states, c.action) ||
-    !(c.departmentId === null || uuid(c.departmentId))) return false
-  if (['DEFINE', 'CREATE'].includes(c.action) ? c.expected !== null :
-    !validRef(c.expected) || !sameId(c.expected.id, c.objectId) || c.departmentId !== null) return false
+    !(absent(c, 'departmentId') || uuid(c.departmentId))) return false
+  if (['DEFINE', 'CREATE'].includes(c.action) ? !absent(c, 'expected') :
+    !has(c, 'expected') || !validRef(c.expected) || !sameId(c.expected.id, c.objectId) || !absent(c, 'departmentId')) return false
   const d = c.definition, o = c.order
   if (['DEFINE', 'REVISE'].includes(c.action)) {
-    return o === null && has(d, 'sku', 'name', 'baseline', 'product', 'components', 'substitutions') &&
+    return absent(c, 'order') && has(c, 'definition') && has(d, 'sku', 'name', 'baseline', 'product', 'components', 'substitutions') &&
       text(d.sku) && text(d.name) && validRef(d.baseline, kitBaseline) && validRef(d.product, inventory) &&
       Array.isArray(d.components) && d.components.length > 0 && d.components.every((r: unknown) => validRef(r, inventory)) &&
       Array.isArray(d.substitutions) && d.substitutions.every((x: any) => has(x, 'operationId', 'occurrenceId') && uuid(x.operationId) && uuid(x.occurrenceId))
   }
   if (['CREATE', 'EDIT'].includes(c.action)) {
-    return d === null && has(o, 'definition','direction','quantity','unit','destinationId','predecessor','picks','stockDigest') &&
+    return absent(c, 'definition') && has(c, 'order') && has(o, 'definition','direction','quantity','unit','destinationId','picks','stockDigest') &&
       validRef(o.definition) && validRef(o.unit, unitOwner) && uuid(o.destinationId) &&
-      (o.direction === 'ASSEMBLE' ? o.predecessor === null : o.direction === 'DISASSEMBLE' && validRef(o.predecessor, 'Main.Wms.KitComposition.v1')) &&
+      (o.direction === 'ASSEMBLE' ? absent(o, 'predecessor') : o.direction === 'DISASSEMBLE' &&
+        has(o, 'predecessor') && validRef(o.predecessor, 'Main.Wms.KitComposition.v1')) &&
       !!amount(o.quantity) && validDigest(o.stockDigest) &&
       Array.isArray(o.picks) && o.picks.length > 0 && o.picks.every((p: any) =>
         has(p, 'occurrenceId','poolId','rootId','from','to') && uuid(p.occurrenceId) && uuid(p.poolId) && uuid(p.rootId) &&
         typeof p.from === 'string' && positive.test(p.from) && typeof p.to === 'string' && positive.test(p.to))
   }
-  return d === null && o === null
+  return absent(c, 'definition') && absent(c, 'order')
 }
 
-// 只在合同中的标识字段按 UUID 值比较。说明、数量与编码保留原文。
-function equal(a: any, b: any, field = ''): boolean {
-  if (field === 'id' || field.endsWith('Id')) return a === null && b === null || sameId(a, b)
-  if (a === null || typeof a !== 'object') return a === b && a !== undefined && (typeof a !== 'number' || Number.isFinite(a))
-  if (!b || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
-  return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => Object.hasOwn(b, k) && equal(a[k], b[k], k))
+// 库存旧原件中的 id 也可能是紧凑 UUID 或业务码。外部 Guid 字段仍由 uuid 校验非零 D 形。
+export function stockTextId(value: unknown) {
+  if (typeof value !== 'string' || !text(value) || value.trim() !== value) return null
+  const raw = value.replace(/^\{(.+)\}$|^\((.+)\)$/, '$1$2')
+  const id = raw.replace(/^([\da-f]{8})([\da-f]{4})([\da-f]{4})([\da-f]{4})([\da-f]{12})$/i, '$1-$2-$3-$4-$5')
+  return id === '00000000-0000-0000-0000-000000000000' ? null : stockCutId(id) ?? value
 }
-export const sameBody = (a: KitCommand, b: KitCommand) => validCommand(a) && validCommand(b) && equal(a, b)
+
+// 仅合同的可空分支允许省略与 null 互认。先校验必填，再遍历两侧全部自有字段，新增字段也必须一致。
+const nullable = new Set(['expected', 'definition', 'order', 'departmentId', 'predecessor', 'baseRef', 'packMultiple',
+  'revisionRef', 'applicabilityRef', 'lotId', 'lotCode', 'policyRef', 'serialRef', 'handlingUnitRef',
+  'previousCutId', 'effectiveAt', 'reason', 'sequence', 'movementId', 'rowVersion'])
+export function sameWire(a: unknown, b: unknown, field = ''): boolean {
+  if (a === null || b === null) return a === b
+  if (field === 'id' || field.endsWith('Id')) return stockTextId(a) !== null && stockTextId(a) === stockTextId(b)
+  if (typeof a !== 'object') return a === b && a !== undefined && (typeof a !== 'number' || Number.isFinite(a))
+  if (typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a) && Array.isArray(b) && a.length !== b.length) return false
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (!Object.hasOwn(a, key) || !Object.hasOwn(b, key)) {
+      if (!nullable.has(key) || !absent(a, key) || !absent(b, key)) return false
+    } else if (!sameWire(Reflect.get(a, key), Reflect.get(b, key), key)) return false
+  }
+  return true
+}
+export const sameBody = (a: KitCommand, b: KitCommand) => validCommand(a) && validCommand(b) && sameWire(a, b)
 export function matches(c: KitCommand, response: KitOriginal): boolean {
   if (!has(response, 'command','result') || !sameBody(c, response.command)) return false
   const r = response.result

@@ -133,9 +133,9 @@ import { usePermissionStore } from '@/stores/permission'
 import i18n from '@/i18n'
 import { kitPlanning as api, type KitAction, type KitCommand, type KitOptions, type KitPick, type KitPlan,
   type KitRecord, type KitStock, type KitSummary, type KitSelection } from '@/api/wms/kitPlanning'
-import { actionGrant, clearRecord, kitBaseline, matches, pendingRecord, persist, sameBody, sameId, sameRef, validCommand,
+import { actionGrant, clearRecord, matches, pendingRecord, persist, sameBody, sameId, sameRef, validCommand,
   validRef, type Pending } from './kitPlanRecovery'
-import { matchesPreview, validStock, validTargets } from './kitPlanResponses'
+import { matchesMaterials, matchesPreview, validStock, validTargets } from './kitPlanResponses'
 import { kitPlanMessages } from './kitPlanMessages'
 import { stockCutId } from './stockSourceCutPage'
 
@@ -288,7 +288,7 @@ async function selectStock() {
   await read(async current => {
     const result = await api.select(structuredClone(input))
     if (!current()) return
-    if (!sameRef(snapshot.definition.baseline, snapshot.recipe.baseline, kitBaseline) ||
+    if (!matchesMaterials(snapshot.definition, snapshot.recipe) ||
       !validStock(result, input, snapshot.recipe, opt)) throw Error()
     const checked = result.ranges.map(p => ({ occurrenceId: p.occurrenceId, poolId: p.poolId, rootId: p.root.rootId,
       from: p.from, to: p.to, use: true, start: p.from, end: p.to }))

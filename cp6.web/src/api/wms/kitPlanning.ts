@@ -30,23 +30,37 @@ export interface KitSummary {
 export interface KitPlace { id: string; warehouseId: string; warehouse: string; location: string; siteId: string }
 export interface KitUnit {
   reference: KitRef
-  profile: { code: string; name: string; numerator: string; denominator: string; mode: string; baseRef: KitRef | null
-    dimensionKey: string; enabled: boolean; quantityScale: number; packMultiple: string | null }
+  profile: { code: string; name: string; numerator: string; denominator: string; mode: string; baseRef?: KitRef | null
+    dimensionKey: string; enabled: boolean; quantityScale: number; packMultiple?: string | null }
 }
-interface KitPurpose { id: string; version: string }
+interface KitCode { id: string; version: string }
+interface KitTechnical { kind: string; revisionRef?: KitRef | null; applicabilityRef?: KitRef | null }
+interface KitOwner { kind: string; reference: KitRef }
+interface KitLot { kind: string; lotId?: string | null; lotCode?: string | null; policyRef?: KitRef | null }
+export interface KitRoot {
+  rootId: string; source: KitRef; originalId: string; originalOwner: string; lineKey: string
+  dimensions: {
+    siteId: string; productRef: KitRef; technicalIdentity: KitTechnical; owner: KitOwner
+    originPurposeRef: KitCode; baseUomRef: KitCode; precisionPolicyRef: KitCode; lot: KitLot
+    serialRef?: KitRef | null; handlingUnitRef?: KitRef | null
+  }
+}
 export interface KitItem {
-  name: string; engineering: KitRef; specification: KitRef; catalogue: KitRef; product: KitRef
-  purpose: KitPurpose; profile: string; base: KitUnit
+  name: string; engineering: KitRef; specification: KitRef; catalogue: KitRef; mapping: KitRef; product: KitRef
+  technical: KitTechnical; owner: KitOwner; purpose: KitCode; stockUnit: KitCode; precision: KitCode; profile: string; base: KitUnit
 }
 interface KitLine { occurrenceId: string; item: KitItem; quantity: string; unit: KitUnit }
 export interface KitCut {
-  cutId: string; coverage: string; contentDigest: string; poolIds: string[]
-  requestedUse: { action: string; purposeRef: KitPurpose; demandRef: KitRef; technicalRequirementRef: KitRef }
+  cutId: string; anchorPoolId: string; poolIds: string[]; previousCutId?: string | null
+  requestedUse: { action: string; purposeRef: KitCode; demandRef: KitRef; technicalRequirementRef: KitRef }
+  evaluation: string; effectiveAt?: string | null; schema: string; digestDomain: string; observedAt: string
+  nativeFrontier: { poolId: string; sequence?: string | null; movementId?: string | null; rowVersion?: string | null }[]
+  coverage: string; reason?: string | null; factCount: number; pageSize: number; contentDigest: string
 }
 export interface KitPlan {
   instruction: KitRef; kitBaseQuantity: string; recipeBasisQuantity: string; dispatch: string; conversion: KitUnit
   cutActor: string; cut: KitCut; useGate: string; capacity: string
-  inputs: { pick: KitPick; root: { rootId: string }; quantity: string; place: KitPlace }[]
+  inputs: { pick: KitPick; root: KitRoot; quantity: string; place: KitPlace }[]
   outputs: { occurrenceId: string; place: KitPlace; item: KitItem; baseQuantity: string; lot: string }[]
 }
 export interface KitRecord {
@@ -65,7 +79,7 @@ export interface KitOptions {
 export interface KitSelection { orderId: string; definition: KitRef; direction: KitOrder['direction']; predecessor: KitRef | null; poolIds: string[] }
 export interface KitStock {
   actorId: string; manifest: KitCut
-  ranges: { occurrenceId: string; poolId: string; place: KitPlace; root: { rootId: string }; from: string; to: string }[]
+  ranges: { occurrenceId: string; poolId: string; place: KitPlace; root: KitRoot; from: string; to: string }[]
 }
 
 const root = '/wms/kit/v1/'
