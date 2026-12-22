@@ -482,12 +482,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         internal bool HasQuality { get; set; }
         internal bool Disclose { get; set; } = true;
         internal Guid? EvidenceTenant { get; set; }
+        internal GoodsReceiptArrivalV1? AdditionalArrival { get; set; }
         internal GoodsReceiptVoidOriginalV1? Correction { get; set; }
         public Task<GoodsReceiptArrivalOriginalV1?> HoldArrivalAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference,
-            CancellationToken ct) => Task.FromResult<GoodsReceiptArrivalOriginalV1?>(reference == arrival.Evidence
-                ? new(EvidenceTenant ?? db.CurrentTenantId, ScopeEnvironment, "REAL", db.Database.CurrentTransaction!, arrival) : null);
+            CancellationToken ct) => Task.FromResult<GoodsReceiptArrivalOriginalV1?>(reference == arrival.Evidence || reference == AdditionalArrival?.Evidence
+                ? new(EvidenceTenant ?? db.CurrentTenantId, ScopeEnvironment, "REAL", db.Database.CurrentTransaction!,
+                    reference == arrival.Evidence ? arrival : AdditionalArrival!) : null);
         public Task<bool> CanReadArrivalAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct) =>
-            Task.FromResult(Disclose && reference == arrival.Evidence);
+            Task.FromResult(Disclose && (reference == arrival.Evidence || reference == AdditionalArrival?.Evidence));
         public Task<bool> CanReadReceiptEvidenceAsync(CP6Context db, Guid actor, FulfilmentRefV1 reference, CancellationToken ct) =>
             Task.FromResult(Disclose && (reference == proof || reference == Correction?.Correction));
 
