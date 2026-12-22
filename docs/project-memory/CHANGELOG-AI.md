@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-25 仓库scope授权、功能变更与真实DRAIN](../development/evidence/WP10-25/DELIVERY.md)（DONE），核对时间 `2026-12-22T01:33:23.2415617Z`。
 - [WP10-30 补货规则、目标义务与多源建议](../development/evidence/WP10-30/DELIVERY.md)（DONE），核对时间 `2026-12-21T05:49:40.049322Z`。
 - [WP10-43 遥测真实来源、迟到读数与版本化告警](../development/evidence/WP10-43/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:20:40.979365Z`。
 - [WP13-02 设计永久冻结门与全部写者参加](../development/evidence/WP13-02/DELIVERY.md)（DONE），核对时间 `2026-12-21T04:08:52.462319Z`。
