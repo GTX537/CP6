@@ -15592,7 +15592,8 @@
         "S02-00",
         "WP02-10",
         "WP02-13",
-        "WP08-07"
+        "WP08-07",
+        "WP08-19"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -15640,6 +15641,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "工单对生成工序的按版采纳证明",
+          "task_ids": [
+            "WP08-19"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "O05 在同一事务核 WO 已 APPLIED 的准确执行事实版本、范围及当前限制。只有 ACK 时进入 WAITING_WO_FACT，不生成 producingExecutionFactRefs。"
         }
       ],
       "source_refs": [
@@ -16488,6 +16497,142 @@
         "docs/design-handbook/remediation/assets/finance-recovery/contracts.schema.json",
         "docs/design-handbook/remediation/assets/finance-recovery/owner-adoption.json"
       ]
+    },
+    {
+      "id": "WP08-19",
+      "package_id": "WP08",
+      "title": "工单采纳车间执行事实与按版查证",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "MES-WO-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP08-03",
+        "WP08-04",
+        "WP08-04b",
+        "WP08-07"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "由 WO 接收 EXEC 发给工单的准确事件，先持久保存 Inbox、原文和 ResolutionIntent。按可信租户、Root、Snapshot、发生时的 Binding 版本、OperationOccurrence、执行代次、IdentityDomain、物理发生、源引用、业务修订及 Scope 核对已提交原件和连续前驱。",
+        "对同一业务槽和物理发生去重，保留运输别名、冲突双方和待核后继。一次事务写入不可变采纳决定、唯一有效版、evidenceVersion、审计与计量通知。迟到事实按发生时证据保留，超量区分 Covered 与 UncoveredExposure，当前停止及用量限制继续生效。",
+        "在工单授权查询接入首个真实消费路径。按根、源事实引用及修订查证 APPLIED 的准确版本、范围、前驱和当前限制，按原命令恢复回执。为 O05 提供同事务复核入口，沿用 WO 读权，按固定顺序取锁后复读已提交原件，在最终决定点复核授权。"
+      ],
+      "outputs": [
+        "交付 EXEC 事件查证、WO 收件与采纳记录、有效版及通知、按版查询和原键回读合同。提供 PostgreSQL 前滚迁移、工单接口与实际查询证据。",
+        "用隔离 PostgreSQL 验证两道工序、运输重传、乱序补链、迟到、丢回包、撤权与同事务回滚，逐项标明 WO 采纳与 OUTPUT 联验的边界。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Mes/ProductionExecutionLedgerV1.cs",
+        "CP6.Core/Services/Mes/ProductionExecutionDecisionV1.cs",
+        "CP6.Core/Services/Mes/ProductionExecutionOwnerV1.Basis.cs",
+        "CP6.Core/Services/Mes/WorkOrderService.cs",
+        "CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.cs",
+        "CP6.WebApi/Controllers/Mes/WorkOrderController.cs",
+        "CP6.Tests/Mes/ProductionExecutionPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Mes/WorkOrderExecutionAdoptionV1.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261222150000_MesWorkOrderExecutionAdoptionV1.cs",
+        "CP6.Tests/Mes/WorkOrderExecutionAdoptionPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "两道实际工序各 100，WO 分别按发生采纳。授权查询按准确源版和范围返回对应回执，仅生成工序的事实可供最终候选选用，不能把吞吐 200 当成最终产量。",
+        "WO-AC-040、WO-AC-046 覆盖停止前发生而停止后送达的事实、切换运输键与新事件号重复同一物理发生。保留历史和先后依据，计量与通知只生效一次。提交回包丢失可按原命令查回同一决定，停止仍有效。"
+      ],
+      "acceptance_negative": [
+        "只有运输 ACK、报工凭证、同事务或保存点内自写事件，或租户、快照、绑定、发生、代次、身份域、范围不符，均不得签发可用的 APPLIED 证明。跨租户、撤权和不存在的修订或原键按原读门同体隐藏。",
+        "WO-AC-046、WO-AC-047 同版异体保留冲突双方。后版先到保留旧确认并限制新作用，缺前驱不得越版，补齐后只推进一次。第二参加者失败时决定、有效版、审计及通知一起回滚，已接收原文可续办。"
+      ],
+      "exclusive_resources": [
+        "Main:MES-WO-01",
+        "Main:work-order",
+        "Main:MES-EXEC-01",
+        "Main:production-result",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionLedgerV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionDecisionV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionOwnerV1.Basis.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderService.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Mes/WorkOrderController.cs",
+        "file:Main:CP6.Tests/Mes/ProductionExecutionPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderExecutionAdoptionV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261222150000_MesWorkOrderExecutionAdoptionV1.cs",
+        "file:Main:CP6.Tests/Mes/WorkOrderExecutionAdoptionPostgreSqlTests.cs"
+      ],
+      "notes": "按 MES-WO-01 第 61、87 行及 MES-OUTPUT-01 第 56 行补充 WO 采纳与查证。WP08-07 保留 EXEC 计量和候选职责。OUTPUT-AC-008 的 WAITING_WO_FACT、producingExecutionFactRefs 及 40/60 分批谱系由 WP08-08 联验。本卡不决定产出、库存或许可，不改变原验收状态。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "严格输入、精确值与租户事务",
+          "task_ids": [
+            "S01-02",
+            "S01-05",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用封闭请求、精确数量与 PostgreSQL 可信租户映射，明确同库事务边界。"
+        },
+        {
+          "requirement": "当前授权、原结果及审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用 Main Owner 的事务、原键恢复、当前读权、最终写入授权及审计，含完整拆分余卡。"
+        },
+        {
+          "requirement": "工单根、工程快照与发生身份",
+          "task_ids": [
+            "WP08-03"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核对真实 Root、Snapshot、OperationOccurrence 及冻结来源，按发生时版本查证。"
+        },
+        {
+          "requirement": "工单下达、暂停和完整准入",
+          "task_ids": [
+            "WP08-04",
+            "WP08-04b"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "核下达原件、控制先后、暂停围栏及读权。区分历史发生与当前能否新增作用。"
+        },
+        {
+          "requirement": "执行事件、计量域和最终候选",
+          "task_ids": [
+            "WP08-07"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "以发往 WO 的已提交事件核业务修订、物理发生、执行代次和前驱，分清候选与工单采纳决定。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/MES-WO-01.md",
+        "docs/design-handbook/modules/MES-EXEC-01.md",
+        "docs/design-handbook/modules/MES-OUTPUT-01.md",
+        "docs/development/evidence/WP08-07/AC.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP08-03/DELIVERY.md",
+        "docs/development/evidence/WP08-04/DELIVERY.md",
+        "docs/development/evidence/WP08-04b/DELIVERY.md",
+        "docs/development/evidence/WP08-07/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "7ad8acdd7c7f2bba12fa2eb425c504ad9b3e9f3c",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP08-19/replies/20261222T132810Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/447"
+      }
     },
     {
       "id": "WP09-01",
@@ -18368,7 +18513,8 @@
         "WP02-13",
         "WP10-03",
         "WP10-08",
-        "WP10-09"
+        "WP10-09",
+        "WP10-56"
       ],
       "external_prerequisites": [
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。"
@@ -18415,6 +18561,14 @@
           ],
           "mode": "TASK_DELIVERY",
           "condition": "该仓真实Owner写入前交付；不能以接口存在代替采用。"
+        },
+        {
+          "requirement": "同一 Stage 的完整使用保护与原键关闭",
+          "task_ids": [
+            "WP10-56"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "先核齐每个 Claim 的全部腿与 RU01 回执，外发前全组进入 EXECUTION_UNKNOWN。联验原键查询、缺席永久关闭、同组 MOVE 及 RU02 补投。"
         }
       ],
       "source_refs": [
@@ -22264,6 +22418,151 @@
         "commit": "18ae8fbf7ea1bfa9393f3f7bac374fe26583b0bf",
         "path": "handoffs/CP6-DEV-20261012/tasks/WP10-55/replies/20261221T004342Z-coord-supplement-authorization/MESSAGE.md",
         "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/446"
+      }
+    },
+    {
+      "id": "WP10-56",
+      "package_id": "WP10",
+      "title": "同一执行多笔预留的使用登记与发送前未知状态",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-07",
+        "WP10-08"
+      ],
+      "external_prerequisites": [],
+      "scope": [
+        "按 TF-RSV-MOVE-1 为同一执行冻结完整 Selection、Claim 集合和摘要。RU01 以可信租户、Producer、原执行 ID 和 Claim 区分 Use，每个 Claim 只登记一个 Use，绑定原 Reservation、Claim 版本、UseRequestKey、源决定和全部 Binding、Allocation、Lineage、span 及数量。前滚调整使用登记的唯一约束与读取路径，保留原 RSV 报文、旧键、单 Claim 原结果及取消和释放的唯一性。",
+        "按原 UseRequestKey 实现 UseRegistrationControl。LOOKUP 命中返回 FOUND 和原 Use，未观察到结果保持 UNKNOWN。CLOSE_IF_ABSENT 与所有登记入口在同一 StageCanonical、RSV UseGate 和登记唯一槽内原子竞争，确认缺席并持久写入永久墓碑后才返回 CLOSED_NEVER_REGISTERED。已有登记返回原件，墓碑阻止迟到登记和别名绕行。",
+        "RU01 全组齐全且逐字段一致才准 prepare。任何可能外发前，RU02 以原 UseRevision 比较并交换，持久记录 EXECUTION_UNKNOWN。全组受保护才可发送。Stock 最终过账门在同一事务复核原执行、完整 Claim 组、原版本、批准、全部腿及围栏，只接受本次准确保护的执行。",
+        "已提交 Stock 成功后按各 Use 的准确修订补 EXECUTED。RU02 失败只补元数据，不重发数量。已登记 Use 仅在确证未执行且全部别名永久关闭后可记 CLOSED_NO_EXECUTION。所有登记及使用均须有确定处置，任一未明保留围栏，执行成功仍须核实际移拣处置和未来效果封闭。"
+      ],
+      "outputs": [
+        "交付多 Claim 登记与查询、缺席永久关闭、不可变状态流水和 PostgreSQL 前滚迁移。保留单 Claim 兼容及原回执，提供旧约束和旧数据核对证据。",
+        "接入真实 Stock 过账与 RSV 安全释放检查，提供隔离 PostgreSQL 的同组 MOVE、丢回包、跨重启恢复、双连接竞争和失败回滚证据。"
+      ],
+      "code_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationDispositionContractsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationUseGateV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationDispositionsV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "CP6.Core/Services/Wms/Reservations/ReservationViewsV1.cs",
+        "CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "CP6.Tests/Erp/ReservationDispositionStockPostgreSqlTests.cs",
+        "CP6.Tests/Erp/ReservationDispositionRecoveryPostgreSqlTests.cs"
+      ],
+      "new_paths": [
+        "CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "CP6.Persistence.PostgreSql/Migrations/Core/20261222151000_ReservationUseGroupsV1.cs",
+        "CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs"
+      ],
+      "acceptance_positive": [
+        "AC-TRANSFER-006、AC-TRANSFER-007 同一 Stage 有两个 Claim。第一笔的两腿 4 和 6 合成一个 Use，分别核对来源，第二笔另有一个 Use。乱序重派仍返回各自原件，登记不再扣 Free。原 MOVE 只生效一次，出入两腿守恒，在途计入 OpenBacked 且总量不变。",
+        "AC-TRANSFER-054 丢失 RU01 回包后按原键查回原 Use。双连接竞争登记与缺席关闭，只有一方先取得决定，先关闭时重启后仍拒绝迟到登记，先登记时不能写缺席墓碑。",
+        "全组发送前未知状态跨重启有效。按原执行查到 Stock 成功后补齐 RU02，重复补投不重复过账。原执行及全部别名确证无效果时按原版关闭已登记 Use。"
+      ],
+      "acceptance_negative": [
+        "同键异体、替换或遗漏 Claim、缺腿、区间重叠、部分进入未知、过期版本、错误批准、跨租户或撤权均不得新增过账。第二笔失败整组回滚，旧单 Claim 路径和非 RSV 入口保持原行为。",
+        "AC-TRANSFER-055、RSV-TC-056 查询空、NOT_OBSERVED 或超时均不得推断未登记或未执行。任一未知阻止完整 NoFurtherUse、释放和重绑，未封全部别名不得签发无执行证明。双连接验证发送与围栏竞争只能一方取得新效果。"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseGateV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationViewsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionStockPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionRecoveryPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261222151000_ReservationUseGroupsV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs"
+      ],
+      "notes": "依据 WMS-TRANSFER-01 第 60–64、95–96、109 行和 WMS-RSV-01 第 35、85、100、111 行。仅补 RSV 使用保护及 Stock 最终复核，WP10-10 联验正式 Stage 和同组 MOVE。WP10-54 的路由重绑与 WP10-55 的原操作恢复各保留原范围，共享文件互斥。本卡不覆盖 WP08-06 的线边 RETURN。",
+      "prerequisite_bindings": [
+        {
+          "requirement": "严格输入、精确值与租户事务",
+          "task_ids": [
+            "S01-02",
+            "S01-05",
+            "S02-00"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "沿用封闭请求、精确数量与 PostgreSQL 可信租户映射，明确同库事务边界。"
+        },
+        {
+          "requirement": "当前授权、原结果及审计",
+          "task_ids": [
+            "WP02-10",
+            "WP02-13"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用 Main Owner 的事务、原键恢复、当前读权、最终写入授权及审计，含完整拆分余卡。"
+        },
+        {
+          "requirement": "库存原执行与数量决定点",
+          "task_ids": [
+            "WP10-03",
+            "WP10-04"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "复用 Stock 原执行、别名、Claim、版本与限制并集，在同一数量事务锁后复核全组。"
+        },
+        {
+          "requirement": "预留、占用分配与需求映射",
+          "task_ids": [
+            "WP10-07"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "由原 Reservation 和 Claim 核准 Binding、Allocation、来源谱系、精确区间与当前范围。"
+        },
+        {
+          "requirement": "登记、关闭与释放保护",
+          "task_ids": [
+            "WP10-08"
+          ],
+          "mode": "TASK_DELIVERY",
+          "condition": "保留 UseRequestKey、原执行键、全腿回执、UseFence 及 NoFurtherUse 语义，区分未登记和已登记未执行。"
+        }
+      ],
+      "source_refs": [
+        "docs/design-handbook/modules/WMS-RSV-01.md",
+        "docs/design-handbook/modules/WMS-TRANSFER-01.md",
+        "docs/design-handbook/modules/WMS-STOCK-01.md",
+        "docs/design-handbook/contracts/WMS-STOCK-RSV-数量与恢复附册.md",
+        "docs/development/assessments/20261011/catalogs/operations.json",
+        "docs/development/08-postgresql-baseline.md",
+        "docs/development/decisions/DECISION-20261210-cross-owner-rc-admission.md",
+        "docs/development/evidence/WP10-03/DELIVERY.md",
+        "docs/development/evidence/WP10-04/DELIVERY.md",
+        "docs/development/evidence/WP10-07/DELIVERY.md",
+        "docs/development/evidence/WP10-08/DELIVERY.md"
+      ],
+      "split_parent": null,
+      "supplemental_authorization": {
+        "commit": "7ad8acdd7c7f2bba12fa2eb425c504ad9b3e9f3c",
+        "path": "handoffs/CP6-DEV-20261012/tasks/WP10-56/replies/20261222T132810Z-coord-supplement-authorization/MESSAGE.md",
+        "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/447"
       }
     },
     {

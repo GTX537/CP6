@@ -185056,6 +185056,11 @@
       "at": "2026-12-22T13:53:44.958794+00:00",
       "evidence": "docs/development/evidence/WP07-05/DELIVERY.md",
       "change": "草稿 #1496 登记 WP07-05 采购订单变更、取消与供应延期反馈 DONE。首轮复核两项失败，R1 复核因本机故障中断后续审发现时间精度一项失败，R2 增量复核通过。接合主线后目录重放一致，定向 8 项通过。开发有效 9415 秒，独立复核及台账另计。产品与本次台账须随 #1496 受保护合入 main 并由总控回读核实包含两者后，单卡 DONE 才生效。届时预计 208/405。PUR-PO-01 保持开放，未完商业能力待总控裁定。"
+    },
+    {
+      "at": "2026-12-22T13:57:13.125451+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/447",
+      "change": "按 Handoff #447 登记 WP08-19 工单采纳车间执行事实与按版查证、WP10-56 同一执行多笔预留的使用登记与发送前未知状态。WP08-08、WP10-10 分别增加对应前置。两张 Main M 补充卡分别从 WP08-07、WP10-08 结余划拨 14400 秒，分别余 7424、6545 秒。原 375 卡、2052 小时卡池和 2503.55 小时总额不变。登记后 207/407，原验收断言和既有任务状态不变，完整目标 11/125、修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -230142,7 +230147,8 @@
         "S02-00",
         "WP02-10",
         "WP02-13",
-        "WP08-07"
+        "WP08-07",
+        "WP08-19"
       ],
       "exclusive_resources": [
         "Main:MES-OUTPUT-01",
@@ -231415,6 +231421,58 @@
         "WP02-10公共Main原生PostgreSQL事务/最终授权fence由根统一加入；精确值/身份保原Owner协议。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ]
+    },
+    {
+      "id": "WP08-19",
+      "package_id": "WP08",
+      "title": "工单采纳车间执行事实与按版查证",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "MES-WO-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP08-03",
+        "WP08-04",
+        "WP08-04b",
+        "WP08-07"
+      ],
+      "exclusive_resources": [
+        "Main:MES-WO-01",
+        "Main:work-order",
+        "Main:MES-EXEC-01",
+        "Main:production-result",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionLedgerV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionDecisionV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionOwnerV1.Basis.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderService.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Mes/WorkOrderController.cs",
+        "file:Main:CP6.Tests/Mes/ProductionExecutionPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderExecutionAdoptionV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261222150000_MesWorkOrderExecutionAdoptionV1.cs",
+        "file:Main:CP6.Tests/Mes/WorkOrderExecutionAdoptionPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP08.md",
+      "card_anchor": "wp08-19",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "核实全部直接前置及各级拆分余卡完整 DONE，核对实际采用提交、合同版本和当前授权。",
+        "核实 EXEC 发往 WO 的已提交事件、发生时 Binding、工单控制和授权查询合同，确认工单与执行共享文件的独占窗口。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP09-01",
@@ -235471,7 +235529,8 @@
         "WP02-13",
         "WP10-03",
         "WP10-08",
-        "WP10-09"
+        "WP10-09",
+        "WP10-56"
       ],
       "exclusive_resources": [
         "Main:WMS-TRANSFER-01",
@@ -240978,6 +241037,61 @@
       "entry_conditions": [
         "核实全部直接前置及其拆分余卡完整 DONE、实际采用提交和合同版本，确认预留与库存互斥资源窗口。",
         "按 WMS-RSV-01 核原执行别名、关闭授权、真实消息来源及控制流、当前版本向量与导出授权。前置未完整交付不得开工。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-56",
+      "package_id": "WP10",
+      "title": "同一执行多笔预留的使用登记与发送前未知状态",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S02-00",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-07",
+        "WP10-08"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseGateV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationViewsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionStockPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionRecoveryPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261222151000_ReservationUseGroupsV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-56",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "核实全部直接前置及各级拆分余卡完整 DONE，核对实际采用提交、合同版本和当前授权。",
+        "核实原使用登记唯一槽、全部登记入口、Stock 原执行和数量最终门，确认与 WP10-54、WP10-55 的预留共享文件互斥窗口。"
       ],
       "split_parent": null
     },
@@ -255147,7 +255261,8 @@
         "WP08-04b",
         "WP08-15",
         "WP08-17",
-        "WP08-18"
+        "WP08-18",
+        "WP08-19"
       ]
     },
     {
@@ -255250,7 +255365,8 @@
         "WP10-07",
         "WP10-08",
         "WP10-54",
-        "WP10-55"
+        "WP10-55",
+        "WP10-56"
       ]
     },
     {
@@ -328225,7 +328341,9 @@
           "WP10-53",
           "WP05-62",
           "WP10-54",
-          "WP10-55"
+          "WP10-55",
+          "WP08-19",
+          "WP10-56"
         ],
         "主线健康补充": [
           "WP11-68"
@@ -328687,6 +328805,26 @@
             "commit": "18ae8fbf7ea1bfa9393f3f7bac374fe26583b0bf",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP10-55/replies/20261221T004342Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/446"
+          }
+        },
+        {
+          "source_task_id": "WP08-07",
+          "target_task_id": "WP08-19",
+          "seconds": 14400,
+          "decision": {
+            "commit": "7ad8acdd7c7f2bba12fa2eb425c504ad9b3e9f3c",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP08-19/replies/20261222T132810Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/447"
+          }
+        },
+        {
+          "source_task_id": "WP10-08",
+          "target_task_id": "WP10-56",
+          "seconds": 14400,
+          "decision": {
+            "commit": "7ad8acdd7c7f2bba12fa2eb425c504ad9b3e9f3c",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-56/replies/20261222T132810Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/447"
           }
         }
       ],
