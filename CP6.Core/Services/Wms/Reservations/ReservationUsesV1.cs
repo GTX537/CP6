@@ -22,44 +22,24 @@ internal sealed partial class ReservationSessionV1
         return (r,current,await ReservationRangesV1.Position(db,current,ct));
     }
 
-    private static JsonElement UseView(RsvUse use,RsvUseFact? fact)
+    private static JsonElement UseView(RsvUse use,RsvUseFact? fact,bool protection=false)
     {
         var input=use.Input;
         var known=fact!=null;
-        return Element(new {use.UseId,use.Reference,useRevision=known?"2":"1",input.ClaimId,input.ReservationId,
+        return Element(new {use.UseId,use.Reference,useRevision=protection?(known?"3":"2"):known?"2":"1",input.ClaimId,input.ReservationId,
             input.UseRequestKey,input.Producer,input.Action,input.ExecutionIdentity,input.Legs,
-            state=fact?.State??"REGISTERED_NOT_EXECUTED",sourceOutcomeRef=fact?.SourceReceipt,
-            stockReceipt=fact?.StockReceipt,coverage=Complete});
+            state=fact?.State??(protection?"EXECUTION_UNKNOWN":"REGISTERED_NOT_EXECUTED"),sourceOutcomeRef=fact?.SourceReceipt,
+            stockReceipt=fact?.StockReceipt,coverage=protection && !known
+                ?(object)new {state="UNKNOWN",reasons=new[]{"USE_OUTCOME_UNKNOWN"}}:Complete});
     }
 
-    private async Task<JsonElement> RegisterUse()
+    private static RsvRange[] UseRanges(RsvRequest r,RsvPosition position,RsvUseInput input)
     {
-        await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-use-register",ct);
-        var input=Parse<RsvUseInput>(Body);
-        if(!Named(input.UseRequestKey) || !Named(input.Producer,64) || !Ref(input.ExecutionIdentity) ||
-            !Ref(input.SourceDecisionRef) || input.ExecutionIdentity.Owner!=input.Producer ||
-            input.SourceDecisionRef.Owner!=input.Producer || !Version(input.ExpectedClaimRevision) ||
-            input.Action is not ("SHIP" or "CONSUME" or "PICK" or "MOVE") ||
-            input.Legs is not {Length:>0 and <=500} || input.Legs.Any(x=>x==null))throw Invalid();
-        var (r,effect,position)=await CurrentReservation(input.ReservationId);
-        if(input.ClaimId!=effect.Stock.Subject)throw Hidden();
-        var existing=await store.Entries.SingleOrDefaultAsync(x=>x.Step=="use" && x.Producer==input.Producer &&
-            x.SourceId==input.ExecutionIdentity.Id,ct);
-        if(existing!=null)
-        {
-            if(existing.RequestId!=r.Id)throw Hidden();
-            var use=existing.Value<RsvUse>();
-            if(Digest(use.Input)!=Digest(input))throw Error("USE_IDENTITY_CONFLICT",409);
-            var outcome=await store.Action(use.UseId,"outcome",ct);
-            return await store.Record(cmd,r,use.UseId,null,UseView(use,outcome?.Value<RsvUseFact>()),ct);
-        }
-        if((await store.Entries.Where(x=>x.Step=="use" && x.Producer==input.Producer).ToArrayAsync(ct))
-            .Any(x=>x.Value<RsvUse>().Input.UseRequestKey==input.UseRequestKey))throw Error("USE_IDENTITY_CONFLICT",409);
         if(input.ExpectedClaimRevision!=position.Revision)throw Error("STOCK_CLAIM_VERSION_CONFLICT",409);
         var selected=new List<RsvMap>();
         foreach(var leg in input.Legs)
         {
-            if(leg.BindingId==Guid.Empty || leg.AllocationId==Guid.Empty || !Ref(leg.DemandSourceLineage) ||
+            if(leg.BindingId==Guid.Empty || leg.AllocationId==Guid.Empty || !Named(leg.Quantity) || !Ref(leg.DemandSourceLineage) ||
                 leg.DemandSourceLineage!=r.Source.DemandRef)throw Invalid("legs");
             ReservationRangesV1.ValidateSpans(leg.Spans,Qty(leg.Quantity,true));
             var pieces=ReservationRangesV1.Select(position,new("BACKED",leg.Quantity,leg.Spans,null));
@@ -70,12 +50,7 @@ internal sealed partial class ReservationSessionV1
         }
         var spans=input.Legs.SelectMany(x=>x.Spans).ToArray();
         ReservationRangesV1.ValidateSpans(spans,input.Legs.Sum(x=>Qty(x.Quantity,true)));
-        var ranges=selected.Select(x=>x.Demand).ToArray();
-        await ReservationUseGateV1.Admit(db,access,authority,r,input,ranges,ct);
-        var id=Guid.NewGuid();
-        var item=new RsvUse(id,new(Owner,id.ToString("D"),"1",Hash("RSV-USE-1",new {r.Reference,input,ranges})),input,ranges);
-        await store.Append(r,id,input.ReservationId,input.ClaimId,id,"use",1,item,"USE_REGISTERED",ct,input.ExecutionIdentity);
-        return await store.Record(cmd,r,id,null,UseView(item,null),ct);
+        return selected.Select(x=>x.Demand).ToArray();
     }
 
     private async Task<(RsvRequest Request,RsvUse Use)> LoadUse()
@@ -92,7 +67,9 @@ internal sealed partial class ReservationSessionV1
     {
         var (r,use)=await LoadUse();
         var original=(await store.Action(use.UseId,"outcome",ct))?.Value<RsvUseFact>();
-        if(original!=null)return UseView(use,original);
+        var protection=await store.Protection(use.UseId,ct)!=null;
+        if(original!=null || protection)return UseView(use,original,protection);
+        if(await store.Group(use.Input.Producer,use.Input.ExecutionIdentity.Id,ct)!=null)return UseView(use,null);
         var f=await ReservationUseGateV1.Inspect(db,access,authority,r,use.Input.ReservationId,
             use.Input.ClaimId,"useRead",null,[use.Input],false,ct);
         var fact=ReservationUseGateV1.Fact(f,use.Input);
@@ -106,7 +83,8 @@ internal sealed partial class ReservationSessionV1
     {
         var (r,use)=await LoadUse();
         var body=Parse<RsvOutcomeInput>(Body);
-        if(body.ExpectedUseRevision!="1" || !Ref(body.SourceReceipt) || body.SourceReceipt.Owner!=use.Input.Producer)
+        var protection=await store.Protection(use.UseId,ct);
+        if(body.ExpectedUseRevision!=(protection==null?"1":"2") || !Ref(body.SourceReceipt) || body.SourceReceipt.Owner!=use.Input.Producer)
             throw Invalid("sourceReceipt");
         var original=await store.Action(use.UseId,"outcome",ct);
         var id=original?.Id??Guid.NewGuid();
@@ -125,13 +103,13 @@ internal sealed partial class ReservationSessionV1
             throw Error("USE_IDENTITY_CONFLICT",409);
         if(original==null)
         {
-            await store.Append(r,id,use.Input.ReservationId,use.Input.ClaimId,use.UseId,"outcome",2,value,"USE_OUTCOME",ct);
+            await store.Append(r,id,use.Input.ReservationId,use.Input.ClaimId,use.UseId,"outcome",protection==null?2:3,value,"USE_OUTCOME",ct);
             access.AtCommit(async t=>{if(Digest(await Resolve(t))!=Digest(value))throw Error("USE_FENCE_CHANGED",409);});
         }
-        return await store.Record(cmd,r,id,null,UseView(use,value),ct);
+        return await store.Record(cmd,r,id,null,UseView(use,value,protection!=null),ct);
     }
 
-    private sealed record Execution(string Owner,Guid Id,string Kind,string? Status);
+    private sealed record Execution(string Owner,Guid Id,string Kind,string? Status,string? GroupDigest);
 
     // 仅查询原执行键的已提交事实。查无库存结果绝不能单独推出“不再执行”。
     private async Task<bool> Terminal(RsvUse use,RsvUseFact fact,CancellationToken t)
@@ -141,12 +119,25 @@ internal sealed partial class ReservationSessionV1
             !fact.ServiceAuthorized || Digest(fact.Request)!=Digest(input))return false;
         var original=await db.Database.SqlQuery<Execution>($"""
             SELECT e.terminal_owner AS "Owner",e.terminal_id AS "Id",e.write_kind AS "Kind",
-                convert_from(p.body,'UTF8')::jsonb->>'status' AS "Status"
+                convert_from(p.body,'UTF8')::jsonb->>'status' AS "Status",
+                convert_from(p.original_intent,'UTF8')::jsonb->>'reservationGroupDigest' AS "GroupDigest"
             FROM cp6_stock_posting_v1.executions e
             LEFT JOIN cp6_stock_posting_v1.results p ON (p.tenant_id,p.owner,p.terminal_id)=(e.tenant_id,e.terminal_owner,e.terminal_id)
             WHERE e.tenant_id={db.CurrentTenantId} AND e.producer={input.Producer} AND e.execution_key={input.ExecutionIdentity.Id}
               AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
             """).SingleOrDefaultAsync(t);
+        if(await store.Group(input.Producer,input.ExecutionIdentity.Id,t) is {} header)
+        {
+            var group=header.Value<RsvUseGroup>();
+            var protection=await store.Protection(use.UseId,t);
+            if(!group.Stage.Claims.Any(x=>Digest(x)==Digest(input)))return false;
+            if(protection==null && original==null)
+                return fact.State=="CLOSED_NO_EXECUTION" && fact.StockReceipt==null;
+            if(original is not {Owner:"WMS-STOCK-01",Kind:"POSTING"} || original.GroupDigest!=group.Digest ||
+                fact.State=="EXECUTED" && protection==null ||
+                protection!=null && protection.Value<RsvUseProtection>()!=
+                    new RsvUseProtection(use.Reference,"1",group.Digest,"EXECUTION_UNKNOWN"))return false;
+        }
         if(fact.State=="CLOSED_NO_EXECUTION")
             return fact.StockReceipt==null && (original==null || original.Status is "SEALED_NO_EFFECT" or "REJECTED");
         if(fact.State!="EXECUTED" || original==null || original.Status is "REJECTED" or "SEALED_NO_EFFECT" ||

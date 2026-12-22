@@ -3706,6 +3706,7 @@
     "20261220174500_WmsControlV3",
     "20261220190000_PurchaseOrderDispositionV1",
     "20261220210500_TelemetryV1",
-    "20261220221500_TechnicalReleaseDeliveryV1"
+    "20261220221500_TechnicalReleaseDeliveryV1",
+    "20261222180000_ReservationUseGroupsV1"
   ]
 }

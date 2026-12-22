@@ -150,8 +150,8 @@ public partial class StockMovementService
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME" && current.Lines.Any(l=>l.QualityState!="RELEASED"))
             throw Error("STOCK_QUALITY_NOT_RELEASED",422);
         var effects=StockPostingLegsV1.Plan(current.Manifest,current.Request,current.Conversions);
-        await Reservations.ReservationUseGateV1.Posting(_db,access,provider,cut.Canonical,current.Manifest.PostingKind,
-            current.Authority,current.Manifest.Scope,current.Lines.SelectMany(x=>x.Claims).ToArray(),ct);
+        var reservationGroupDigest=await Reservations.ReservationUseGateV1.Posting(_db,access,provider,cut.Canonical,current.Manifest.PostingKind,
+            current.Authority,current.Manifest.Scope,current.Lines.SelectMany(x=>x.Claims).ToArray(),ct,effects:effects,transport:cut.Transport);
         if (current.Manifest.PostingKind is "SHIP" or "CONSUME")
         {
             var roots = effects.SelectMany(effect => effect.Spans).Select(span => span.RootId)
@@ -202,7 +202,7 @@ public partial class StockMovementService
         await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_stock_posting_v1.results(tenant_id,owner,terminal_id,intent_id,command_id,actor_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{QuantityOwner},{id},{intent.Id},{command},{access.ActorId},{Encode(response)},
-                {Encode(new { intent,current.Scope.Environment,current.Scope.Mode,current.Scope.Sandbox,current.Request,current.Manifest,current.Authority,Lines=current.Lines })})
+                {PostingIntent(new { intent,current.Scope.Environment,current.Scope.Mode,current.Scope.Sandbox,current.Request,current.Manifest,current.Authority,Lines=current.Lines },reservationGroupDigest)})
             """,ct);
         var audit=Encode(new { Source=cut.Canonical,Command=command,Intent=intent,Receipt=saved.Receipt,
             Authority=current.Authority,Actor=access.ActorId,Scope=current.Manifest.Scope,SemanticDigest=cut.BusinessDigest,
@@ -263,6 +263,14 @@ public partial class StockMovementService
         return await SaveNoEffect(access,provider,plan,cut,holder,command,closure,"SEALED_NO_EFFECT","SEALED_NO_EFFECT",ct);
     }
 
+    private static byte[] PostingIntent(object original,string? reservationGroupDigest)
+    {
+        if(reservationGroupDigest==null)return Encode(original);
+        var body=JsonSerializer.SerializeToNode(original,RmaFormalStoreV1.Json)!;
+        body["reservationGroupDigest"]=reservationGroupDigest;
+        return Encode(body);
+    }
+
     private async Task<ReturnStockResponseV1> SaveNoEffect(OperationsAccessV1 access,IStockQuantitySourceV1 provider,
         StockPostingAuthorityV1 plan,StockPostingSourceCutV1 cut,StockPostingSourceLedgerV1 holder,Guid command,
         FulfilmentRefV1 decision,string status,string resultCode,CancellationToken ct)
@@ -270,12 +278,18 @@ public partial class StockMovementService
         await RequirePlanRead(await StockPostingDisclosureV1.StockReader(access,ct),plan,ct);
         var id=Guid.NewGuid();
         var intent=plan.Intent;
+        string? reservationGroupDigest=null;
+        if(provider is Reservations.IReservationUseParticipantV1 &&
+            await Reservations.ReservationUseGateV1.PostingGroup(new(_db,access),cut.Canonical,cut.Transport,
+                plan.Manifest.PostingKind,plan.Authority,plan.Lines.SelectMany(x=>x.Claims).ToArray(),
+                StockPostingLegsV1.Plan(plan.Manifest,plan.Request,plan.Conversions),ct) is {} header)
+            reservationGroupDigest=header.Value<Reservations.RsvUseGroup>().Digest;
         var result=new ReturnStockResponseV1(id,new(cut.Canonical.Producer,cut.Canonical.ExecutionKey,command),
             status,"NO_NEW_EFFECT",null,resultCode,false,[],[],"1",[],true,plan.Scope.Mode=="DEMO","STK-QUANTITY-SOURCE/1");
         await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_stock_posting_v1.results(tenant_id,owner,terminal_id,intent_id,command_id,actor_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{QuantityOwner},{id},{intent.Id},{command},{access.ActorId},{Encode(result)},
-                {Encode(new { intent,plan.Scope.Environment,plan.Scope.Mode,plan.Scope.Sandbox,plan.Manifest,plan.Request,decision })})
+                {PostingIntent(new { intent,plan.Scope.Environment,plan.Scope.Mode,plan.Scope.Sandbox,plan.Manifest,plan.Request,decision },reservationGroupDigest)})
             """,ct);
         var terminal=new StockPostingOriginalV1(QuantityOwner,id,Digest(result));
         await holder.Record(terminal,ct,sealedNoEffect:true);
