@@ -258111,19 +258111,130 @@
         "file:Main:docs/development/evidence/WP14-11/CASES.md"
       ],
       "coverage_role": "VALIDATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP14.md",
       "card_anchor": "wp14-11",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp14-11",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-23T16:50:52.027399Z",
+        "baseline_sha": "862778e5918d6be132b1d7b8fa0476b811177dd6",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP14-11/CARD.md",
+          "sha256": "a0a5b7fec79cfb4242ed0cde72be004d85f15f996177a589f9eacff180748b9f"
+        },
+        "precheck": {
+          "path": "D:/CP6-test-artifacts/WP14-11/exec-20261223T165423Z/PRECHECK.md",
+          "sha256": "6965cdb05e265645f03ff4ab18f867dff50fdd0af42b88ae30ded87580748751"
+        },
+        "rework": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP14-11/R1.md",
+          "sha256": "3d3414028af39f7dd155721583a93ac9b4444d47cb2c403614eb6d4914fc51b7"
+        },
+        "entry_evidence": "docs/development/evidence/WP14-11/DELIVERY.md",
+        "delivery_report": "docs/development/evidence/WP14-11/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "仅核四类环境前置和十一例定向复验。R1 接合主线和独立会签夹具，隔离观测故障，按本机主总控委托补登本卡。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP14-11/CASES.md",
+          "original": "D:/CP6-test-artifacts/WP14-11/r1-20261223T194616Z/green/run/results/p006.trx",
+          "sha256": "6e7f9649425280e9a8e6bd66be0f1059ec75a1e1d297330836159a56ceb3932e",
+          "source_sha": "18476e144ea65512bfabe9e10d919af3182c25be",
+          "source_tree": "02b106b9419f748a217e05c5222eb1b0fa69beb2",
+          "command": "green/run.py 6 --jobs 1 --no-build --timeout-seconds 900",
+          "environment": "Windows 本机 DEV-2，隔离 PostgreSQL 18，55471–55479，Release，逐步独占重锁",
+          "observed_at": "2026-12-23T21:02:38.959547Z",
+          "scope": "观测关闭、文件独占、旁路连接及采样失败，成功值和原异常保持一致。仅探针 1/1。",
+          "result": "PASS"
+        },
+        {
+          "path": "docs/development/evidence/WP14-11/CASES.md",
+          "original": "D:/CP6-test-artifacts/WP14-11/r1-20261223T194616Z/green/verification.json",
+          "sha256": "6846aa8f7c1f4cbed41fa13622d896632e07cdbba5182385390d881728bccf90",
+          "source_sha": "18476e144ea65512bfabe9e10d919af3182c25be",
+          "source_tree": "02b106b9419f748a217e05c5222eb1b0fa69beb2",
+          "command": "run.py 0、green/run.py 1–5 --jobs 1 --no-build --timeout-seconds 900，inspect.ps1，verify.py",
+          "environment": "Windows 本机 DEV-2，隔离 PostgreSQL 18，55471–55479，Release，逐步独占重锁",
+          "observed_at": "2026-12-23T21:02:38.959547Z",
+          "scope": "原例 11/11，含第 97 行提出人代签拒绝和独立签署通过。E 组 23 例仅核前置，真实扫描器及标签客户端探针两例仍未验证。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP14-11/DELIVERY.md",
+        "source_sha": "18476e144ea65512bfabe9e10d919af3182c25be",
+        "remote_main_sha": "18476e144ea65512bfabe9e10d919af3182c25be",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1518",
+        "scope": "本地预登记，首轮独立复核 FAIL，R1 待独立复核。仅在 R1 独立复核通过、随 #1518 受保护合入并回读远端主线后生效。两个 SHA 均指台账提交前的本卡提交，不证明已经合入。"
+      },
       "entry_conditions": [
         "派工前核最新 Main 目标、所有直接前置及拆分余卡 DONE，逐项核对已采用的版本、原件、文件冲突和可用结余。",
         "限已获准的本机隔离测试条件。匹配原件、真实扫描器和客户端探针是否可用须逐项取证。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP14-11/DELIVERY.md",
+        "started_at": "2026-12-23T16:50:52.027399Z",
+        "official_started_at": "2026-12-23T16:50:52.027399Z",
+        "technical_verified_at": "2026-12-23T21:02:38.959547Z",
+        "verified_at": "2026-12-23T21:02:38.959547Z",
+        "verification_time_evidence": "执行方核实本地试验和证据的时间，非独立复核或远端采用时间。本地预登记，首轮独立复核 FAIL，R1 待独立复核。仅在 R1 独立复核通过、随 #1518 受保护合入并回读远端主线后生效。两个 SHA 均指台账提交前的本卡提交，不证明已经合入。",
+        "effective_seconds": 3538,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "WP02-02",
+          "WP02-03",
+          "WP02-05",
+          "WP02-05b",
+          "WP02-14",
+          "WP02-14b",
+          "WP02-19",
+          "WP02-19b",
+          "WP02-25",
+          "WP02-26",
+          "WP04-02",
+          "WP04-03",
+          "WP04-13",
+          "WP05-20",
+          "WP07-03",
+          "WP10-03",
+          "WP10-09",
+          "WP10-30",
+          "WP10-48",
+          "WP11-01",
+          "WP11-67",
+          "WP13-02",
+          "WP14-01"
+        ],
+        "new_product_execution": false,
+        "accounting_evidence": {
+          "initial_effective_seconds": 1767.377,
+          "r1_started_at": "2026-12-23T19:46:16.900424Z",
+          "r1_lock_wait_seconds": 2812,
+          "r1_wall_seconds": 4582.059,
+          "as_of": "2026-12-23T21:02:38.959547Z",
+          "note": "按本地登记前取整，登记、收尾及最终工时见 RECEIPT-R1.md。"
+        },
+        "validation_history": [
+          "首次原例 10 过 1 败，97 因测试夹具送审后补权引起来源漂移。独立复核 FAIL，观测异常可能改变结果。",
+          "R1 接入已独立复核通过的 BUG-WP05-20-COSIGN，探针 1/1、原例 11/11。R1 待独立复核。"
+        ],
+        "rework_rounds": 1,
+        "direct_successors": [],
+        "remaining_scope": "周六全量前复查端口与监听。扫描器和标签客户端探针两例未验证，其余环境组未作业务通过统计。本地预登记，首轮独立复核 FAIL，R1 待独立复核。仅在 R1 独立复核通过、随 #1518 受保护合入并回读远端主线后生效。两个 SHA 均指台账提交前的本卡提交，不证明已经合入。"
+      }
     }
   ],
   "database_decision": {
