@@ -23,6 +23,7 @@ public sealed class RequirePermissionAttribute : Attribute, IAsyncAuthorizationF
 
     public bool UseProblemDetails { get; set; }
     public bool HideDeniedResource { get; set; }
+    public bool AllowQuoteRecovery { get; set; }
 
     public RequirePermissionAttribute(string menu, string action)
     {
@@ -53,6 +54,9 @@ public sealed class RequirePermissionAttribute : Attribute, IAsyncAuthorizationF
 
         if (!await svc.HasActionAsync(_menu, _action))
         {
+            // 仅正式报价命令允许进入原件查询。新写仍由报价 Owner 在同一事务内检查原动作。
+            if (AllowQuoteRecovery && _menu == Services.Erp.FormalQuoteOwnerV1.Resource &&
+                await svc.HasActionAsync(_menu, "query")) return;
             if (HideDeniedResource)
             {
                 context.HttpContext.Response.Headers.CacheControl = "no-store";

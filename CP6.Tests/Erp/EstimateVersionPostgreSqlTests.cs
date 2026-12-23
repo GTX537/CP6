@@ -14,7 +14,8 @@ namespace CP6.Tests.Erp;
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
     private static async Task<(EstimateFullDraftV2 Draft, EstimateCalculationRunV2 Run)> SealSource(
-        EstimateSheetPriceFixture fixture, EstimatePriceSourceRefV2? product = null, EstimatePriceSourceRefV2? main = null)
+        EstimateSheetPriceFixture fixture, EstimatePriceSourceRefV2? product = null, EstimatePriceSourceRefV2? main = null,
+        EstimatePriceSourceRefV2? customer = null)
     {
         var owner = fixture.Estimate;
         var body = EmptyDraft(fixture.SourceFixture.Day) with
@@ -32,6 +33,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var currency = await Bind("CURRENCY", fixture.Policies[0].Currency);
         var unit = await Bind("UOM", fixture.Policies[0].OutputUnit);
         body = body with { Currency = currency, OutputUnit = unit, Product = product == null ? null : await Bind("PRODUCT", product) };
+        if (customer != null) body = body with { Customer = await Bind("CUSTOMER", customer) };
         var saved = await owner.SaveFullDraftAsync(id, Guid.NewGuid(), (await Draft()).ETag, body);
         var roles = new EstimateDraftDependenciesV2(currency, unit, unit, null, null, null);
         await owner.RecordDraftAssumptionAsync(id, Guid.NewGuid(), saved.ETag,
