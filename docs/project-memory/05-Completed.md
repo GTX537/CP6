@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP08-10 排程候选、完整Root组与资源队列](../development/evidence/WP08-10/DELIVERY.md)（DONE），核对时间 `2026-12-23T04:29:20.003817+00:00`。
+- [WP10-57 采用事务内受隔离目录库位的写入合同](../development/evidence/WP10-57/DELIVERY.md)（DONE），核对时间 `2026-12-23T04:47:06.024744+00:00`。
 
 ### 已关闭目标
 

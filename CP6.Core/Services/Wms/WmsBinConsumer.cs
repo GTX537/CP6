@@ -116,6 +116,8 @@ public class WmsBinConsumer : IWmsLocationConsumer
             .Select(row => new { row.Id, row.WarehouseCd, row.LocationCd }).ToArrayAsync(ct) : [];
         var isolatedIds = isolated.Select(row => row.Id).ToHashSet();
         var isolatedAnchors = isolated.Select(row => (row.WarehouseCd, row.LocationCd)).ToHashSet();
+        var managed = await SpaceBinIsolationV1.FindAsync(_db,
+            batch.Items.Select(i => (i.LocationId, i.WarehouseCd ?? "", i.LocationCode)), ct);
         await _db.WmsBins
             .Where(b => idSet.Contains(b.Id) || (whSet.Contains(b.WarehouseCd) && codeSet.Contains(b.LocationCode)))
             .LoadAsync(ct);
@@ -166,7 +168,7 @@ public class WmsBinConsumer : IWmsLocationConsumer
 
         foreach (var item in batch.Items)
         {
-            if (isolatedIds.Contains(item.LocationId) ||
+            if (managed.Contains(item.LocationId) || isolatedIds.Contains(item.LocationId) ||
                 item.WarehouseCd is { } warehouse && isolatedAnchors.Contains((warehouse, item.LocationCode)))
             {
                 result.Items.Add(Item(item, "REJECTED", "LOCATION_NOT_INITIALIZED"));
