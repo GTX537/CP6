@@ -150,10 +150,13 @@ describe('未登记操作的出口', () => {
     expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/迟到的原请求仍可能生效.*服务端当前状态/))
     expect(saved()).toEqual(old)
     expect(has(page, 'end')).toBe(true)
+    expect(http.post).toHaveBeenCalledTimes(2)
+    vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data: { ...absent, reason } })
     vi.mocked(http.get).mockResolvedValueOnce(preview)
     await click(page, 'end')
     expect(sessionStorage.length).toBe(0)
-    expect(http.post).toHaveBeenCalledTimes(2)
+    expect(http.post).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(http.post).mock.calls[2]).toEqual(vi.mocked(http.post).mock.calls[1])
     expect(vi.mocked(http.get).mock.calls.at(-1)![0]).toContain('/' + first.plan.canonicalId + '/precheck')
     vi.mocked(crypto.randomUUID).mockRestore()
     vi.mocked(http.post).mockReturnValueOnce(new Promise(() => {}))
@@ -167,6 +170,7 @@ describe('未登记操作的出口', () => {
     const page = await interrupted(new Error())
     await check(page)
     vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data: absent })
     vi.mocked(http.get).mockResolvedValueOnce({ code: 0, data: { ...result, command: null } })
     await click(page, 'end')
     expect(page.text()).toContain('已采用')
@@ -275,6 +279,133 @@ describe('未登记操作的出口', () => {
     expect(has(page, 'retry')).toBe(false)
     expect(has(page, 'end')).toBe(false)
     page.unmount()
+  })
+
+  describe('离线保号', () => {
+    const writes = () => vi.mocked(http.post).mock.calls.filter(([url]) => url.endsWith('/commands')).length
+    const prechecks = () => vi.mocked(http.get).mock.calls.filter(([url]) => url.endsWith('/precheck')).length
+    function expectRetained(page: Page, original: Pending) {
+      expect(saved()).toEqual(original)
+      expect(has(page, 'end')).toBe(false)
+      expect(has(page, 'retry')).toBe(false)
+      expect(has(page, 'resolve')).toBe(false)
+      expect(page.get('[data-test="recover"]').attributes('disabled')).toBeUndefined()
+      expect(writes()).toBe(1)
+      expect(prechecks()).toBe(1)
+    }
+
+    it('核实未登记后网络断开，浏览器已发出离线通知，不能沿用旧证明清号', async () => {
+      const page = await interrupted(failure(503, 'SPACE_ADOPTION_UNPROVEN'))
+      try {
+        const old = saved()
+        await check(page)
+        expect(has(page, 'end')).toBe(true)
+        vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+        window.dispatchEvent(new Event('offline'))
+        await flushPromises()
+        const visible = has(page, 'end')
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+        if (visible) {
+          vi.mocked(http.get).mockRejectedValueOnce(new Error('网络已断开'))
+          await click(page, 'end')
+        }
+        expect({ visible, asked: confirm.mock.calls.length, keepsOriginal: saved()?.command.operationId === old.command.operationId,
+          recover: has(page, 'recover'), writes: writes(), prechecks: prechecks() })
+          .toEqual({ visible: false, asked: 0, keepsOriginal: true, recover: true, writes: 1, prechecks: 1 })
+        expectRetained(page, old)
+      } finally { page.unmount() }
+    })
+
+    it.each([null, 'SPACE_ADOPTION_ACTION_DENIED'])('恢复联网后旧结论不复活，重新查回再核对 %s', async reason => {
+      const page = await interrupted()
+      const original = saved()
+      await check(page, { ...absent, reason })
+      expect(has(page, 'end')).toBe(true)
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+      window.dispatchEvent(new Event('offline'))
+      online.mockReturnValue(true)
+      window.dispatchEvent(new Event('online'))
+      await flushPromises()
+      expectRetained(page, original)
+      await check(page)
+      expect(has(page, 'end')).toBe(true)
+      expect(has(page, 'retry')).toBe(true)
+      page.unmount()
+    })
+
+    it.each(['确认前', '确认中', '确认中断开又恢复'] as const)('%s 离线，不得沿用原结论', async when => {
+      const page = await interrupted()
+      const original = saved()
+      await check(page)
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(when !== '确认前')
+      const confirm = vi.spyOn(window, 'confirm').mockImplementation(() => {
+        online.mockReturnValue(false)
+        if (when === '确认中断开又恢复') {
+          window.dispatchEvent(new Event('offline'))
+          online.mockReturnValue(true)
+          window.dispatchEvent(new Event('online'))
+        }
+        return true
+      })
+      await click(page, 'end')
+      expect(confirm).toHaveBeenCalledTimes(when === '确认前' ? 0 : 1)
+      expect(http.post).toHaveBeenCalledTimes(2)
+      expectRetained(page, original)
+      page.unmount()
+    })
+
+    it.each(['网络不通', '异体', '已登记', '登记前拒绝'] as const)('未收到离线通知，结束时复核为%s仍保留原件', async outcome => {
+      const page = await interrupted()
+      const original = saved()
+      await check(page)
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      if (outcome === '网络不通') vi.mocked(http.post).mockRejectedValueOnce(new Error('连接中断'))
+      else {
+        const data = outcome === '已登记' ? { ...absent, registration: 'REGISTERED', result }
+          : outcome === '登记前拒绝' ? { ...absent, registration: 'REJECTED_BEFORE_REGISTRATION', reason: 'SPACE_ADOPTION_OVERLAP' }
+          : { ...absent, command: { ...absent.command, operationId: warehouseId } }
+        vi.mocked(http.post).mockResolvedValueOnce({ code: 0, data })
+      }
+      await click(page, 'end')
+      expect(vi.mocked(http.post).mock.calls[2]).toEqual(vi.mocked(http.post).mock.calls[1])
+      expectRetained(page, original)
+      vi.mocked(http.get).mockResolvedValueOnce(applied)
+      await click(page, 'recover')
+      expect(page.text()).toContain('已采用')
+      expect(sessionStorage.length).toBe(0)
+      page.unmount()
+    })
+
+    it.each(['首次核对', '结束复核', '原号查回', '原键重送'] as const)('%s 在途断网又恢复，迟到答复无效', async step => {
+      const page = await interrupted()
+      const original = saved()
+      let release!: (reply: unknown) => void
+      const delayed = new Promise(resolve => { release = resolve })
+      if (step === '首次核对') {
+        vi.mocked(http.get).mockRejectedValueOnce(denied)
+        await click(page, 'recover')
+      } else if (step !== '原号查回') await check(page)
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      if (step === '原号查回') vi.mocked(http.get).mockReturnValueOnce(delayed)
+      else vi.mocked(http.post).mockReturnValueOnce(delayed)
+      const action = { 首次核对: 'resolve', 结束复核: 'end', 原号查回: 'recover', 原键重送: 'retry' }[step]
+      await click(page, action)
+      expect(saved()).toEqual(original)
+      expect(page.get('[data-test="recover"]').attributes('disabled')).toBeDefined()
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+      window.dispatchEvent(new Event('offline'))
+      online.mockReturnValue(true)
+      window.dispatchEvent(new Event('online'))
+      release(step === '原号查回' || step === '原键重送' ? applied : { code: 0, data: absent })
+      await flushPromises()
+      expect(saved()).toEqual(original)
+      expect(has(page, 'end') || has(page, 'retry') || has(page, 'resolve')).toBe(false)
+      expect(prechecks()).toBe(1)
+      expect(writes()).toBe(step === '原键重送' ? 2 : 1)
+      await check(page)
+      expect(has(page, 'end')).toBe(true)
+      page.unmount()
+    })
   })
 })
 

@@ -130,16 +130,31 @@ function reset() {
   } catch { damaged.value = true; notice.value = '无法核实本页保存的原操作，请保留现场并联系管理员。' }
 }
 function identityChanged() { if (identityStamp() !== identity) reset() }
+function offline() {
+  if (!pending.value) return
+  // 断网前发出的请求即使在重新联网后才返回，也不能恢复旧结论或清号。
+  sequence++
+  busy.value = false
+  recovery.value = 'LOOKUP'
+  notice.value = '连接中断，已保留原操作。请联网后重新查回。'
+}
+function checkOnline() {
+  if (navigator.onLine) return true
+  offline()
+  return false
+}
 watch(operation, () => {
   sequence++; busy.value = false; view.value = null; notice.value = ''
 }, { flush: 'sync' })
 watch(() => props.warehouseId, reset, { immediate: true, flush: 'sync' })
 window.addEventListener(AUTH_EVENT, identityChanged)
 window.addEventListener('storage', identityChanged)
+window.addEventListener('offline', offline)
 onBeforeUnmount(() => {
   sequence++
   window.removeEventListener(AUTH_EVENT, identityChanged)
   window.removeEventListener('storage', identityChanged)
+  window.removeEventListener('offline', offline)
 })
 
 function persist(value: Pending | null) {
@@ -151,6 +166,7 @@ function persist(value: Pending | null) {
 
 async function run<T>(request: () => Promise<T>, accept: (result: T) => void, intent?: Pending | 'lookup') {
   if (busy.value || damaged.value || !masterUuid(props.warehouseId) || identityStamp() !== identity) return
+  if (pending.value && !checkOnline()) return
   const stamp = identity, warehouse = props.warehouseId, seq = ++sequence
   const current = () => sequence === seq && stamp === identityStamp() && warehouse === props.warehouseId
   busy.value = true; notice.value = ''
@@ -163,9 +179,9 @@ async function run<T>(request: () => Promise<T>, accept: (result: T) => void, in
       else persist({ ...intent, state: 'UNKNOWN' })
     }
     const result = await request()
-    if (current()) accept(result)
+    if (current() && (!pending.value || checkOnline())) accept(result)
   } catch (error: any) {
-    if (!current()) return
+    if (!current() || pending.value && !checkOnline()) return
     const status = error?.response?.status
     const code = error?.response?.data?.message
     const known = typeof code === 'string' && Object.hasOwn(errors, code)
@@ -228,13 +244,16 @@ function recover() {
   return run(() => http.get<unknown, Response<AdoptionView>>(root() + '/operations/' + p.command.operationId, config),
     response => accept(p, response), 'lookup')
 }
+async function registrationOf(p: Pending) {
+  const response = await postOriginal<Registration>(p, 'resolve')
+  if (response.code !== 0 || !matchesRegistration(p, response.data)) throw new Error()
+  return response.data
+}
 function resolveRegistration() {
   const p = pending.value
   if (!p || recovery.value !== 'RESOLVE' || p.stamp !== identityStamp() || !validPending(p, props.warehouseId)) return
   view.value = null
-  return run(() => postOriginal<Registration>(p, 'resolve'), response => {
-    const reply = response.data
-    if (response.code !== 0 || !matchesRegistration(p, reply)) throw new Error()
+  return run(() => registrationOf(p), reply => {
     if (reply.registration === 'NOT_REGISTERED') {
       recovery.value = reply.reason === 'SPACE_ADOPTION_ACTION_DENIED' ? 'DENIED' : 'RETRY'
       return
@@ -244,16 +263,30 @@ function resolveRegistration() {
     else notice.value = '原操作在登记前被拒绝。' + tOr(i18n.global, reply.reason!, errors[reply.reason!])
   })
 }
-function endUnregistered() {
+async function endUnregistered() {
   const p = pending.value
-  if (!p || !unregistered.value || busy.value || p.stamp !== identityStamp() || !validPending(p, props.warehouseId)) return
-  if (!window.confirm('结束只会清除本页保存的原操作号。迟到的原请求仍可能生效，之后以服务端当前状态为准。确认结束？')) return
-  if (pending.value !== p || !unregistered.value || p.stamp !== identityStamp()) return
-  try { persist(null) } catch {
-    notice.value = '无法清除本页保存的原操作，请保留原操作号并联系管理员。'
-    return
-  }
-  return read(p.command.canonicalId)
+  if (!p) return
+  const proof = sequence
+  const canEnd = () => sequence === proof && pending.value === p && unregistered.value && !busy.value
+    && p.stamp === identityStamp() && validPending(p, props.warehouseId) && checkOnline()
+  if (!canEnd()) return
+  const confirmed = window.confirm('结束只会清除本页保存的原操作号。迟到的原请求仍可能生效，之后以服务端当前状态为准。确认结束？')
+  if (!canEnd() || !confirmed) return
+
+  // 浏览器可能仍报告在线。确认只授权结束未登记的操作，不能替代查回已变化的结果。
+  let clearedAt: number | undefined
+  await run(() => registrationOf(p), reply => {
+    if (reply.registration !== 'NOT_REGISTERED') {
+      notice.value = '登记情况已变化，已保留原操作。请重新查回。'
+      return
+    }
+    try { persist(null) } catch {
+      notice.value = '无法清除本页保存的原操作，请保留原操作号并联系管理员。'
+      return
+    }
+    clearedAt = sequence
+  })
+  if (clearedAt === sequence) return read(p.command.canonicalId)
 }
 function lookup() {
   const id = operation.value.toLowerCase()
