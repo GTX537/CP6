@@ -546,6 +546,8 @@ public partial class SpaceMasterService : ISpaceMasterService
     internal static async Task RemoveTombstoneBinsAsync(CP6Context db, List<Guid> locationIds, CancellationToken token = default)
     {
         if (locationIds.Count == 0) return;
+        if ((await Wms.SpaceBinIsolationV1.FindAsync(db, locationIds.Select(id => (id, "", "")), token)).Count != 0)
+            throw new BizException("E-SPACE-408");
         var tombstones = await db.WmsBins
             .Where(b => locationIds.Contains(b.Id) && !b.IsActive)
             .ToListAsync(token);
