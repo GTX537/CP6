@@ -149,9 +149,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
     }
 
-    private async Task<MoveCase> GroupSetup(Harness h,string kind="MOVE",bool convert=false,bool single=false)
+    // free 为第二库位末端未被预留的数量。它随最后一段一起搬运，不属于任何预留。
+    private async Task<MoveCase> GroupSetup(Harness h,string kind="MOVE",bool convert=false,bool single=false,decimal free=0)
     {
-        var a=await ReleaseSetup(h,allocate:true,first:"4",second:"11",total:"10");
+        var a=await ReleaseSetup(h,allocate:true,first:"4",second:Text(11+free),total:"10");
         var f=a.F;
         f.Authority.RequestNo="R-next";
         f.Authority.Start=10;
@@ -182,6 +183,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         foreach(var input in inputs)
         foreach(var leg in input.Legs)
         {
+            var spare=input==second?free:0;
+            var moved=spare==0?leg.Spans:[leg.Spans[0] with {To=Text(Qty(leg.Spans[0].To)+spare)}];
+            var amount=Text(Qty(leg.Quantity)+spare);
             var from=domain.Members.Single(row=>row.Roots.Contains(leg.Spans[0].RootId));
             var to=domain.Members.Single(row=>row.RowId!=from.RowId && f.Rows.Contains(row.RowId));
             var pool=await h.Db.Stocks.AsNoTracking().SingleAsync(x=>x.Id==from.RowId);
@@ -190,20 +194,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var lineKey="move-"+lines.Count;
             var allowance=Ref("allowance/"+lineKey);
             var inputUnit=convert?new ReturnStockCodeV1("PACK","1"):unit;
-            var quantityIn=convert?Text(Qty(leg.Quantity)/2):leg.Quantity;
+            var quantityIn=convert?Text(Qty(amount)/2):amount;
             var conversion=convert?Ref("pack"):null;
             if(conversion!=null)conversions[conversion]=new(inputUnit,unit,2,1);
             var destination=kind=="MOVE"?(object)new ReturnStockPlaceV1("LOCATION",to.WarehouseId,to.LocationId):
                 new {kind="TRANSIT",transitAccountRef=Ref("transit")};
             var line=new {clientLineKey=lineKey,inputQuantity=quantityIn,sourceUse=new ReturnStockSourceUseV1(wire,allowance,inputUnit,conversion),
-                sourcePlace=new ReturnStockPlaceV1("LOCATION",from.WarehouseId,from.LocationId),destination,leg.Spans,
+                sourcePlace=new ReturnStockPlaceV1("LOCATION",from.WarehouseId,from.LocationId),destination,spans=moved,
                 retainedClaimIds=new[]{input.ClaimId}};
             lines.Add(line);
             parts.Add(new(lineKey,wire,new(quantity.Producer,execution+"/"+lineKey,"MOVE"),quantityIn,inputUnit,
-                leg.Quantity,unit,allowance,StockPostingBusinessV1.Line(line)));
+                amount,unit,allowance,StockPostingBusinessV1.Line(line)));
             var places=new List<StockPostingPlaceAuthorityV1>{new(from.WarehouseId,from.LocationId,d.SiteId,Ref("site"))};
             if(kind=="MOVE")places.Add(new(to.WarehouseId,to.LocationId,d.SiteId,Ref("site")));
-            facts.Add(new(lineKey,d,pool.ProductCd,pool.LotNo,pool.OwnerCd,allowance,unit,leg.Quantity,use,Ref("purpose"),Ref("quality"),
+            facts.Add(new(lineKey,d,pool.ProductCd,pool.LotNo,pool.OwnerCd,allowance,unit,amount,use,Ref("purpose"),Ref("quality"),
                 "RELEASED",null,null,[new(input.ClaimId,leg.BindingId,input.ExpectedClaimRevision,leg.Spans,"ALLOCATED")],places.ToArray()));
         }
         var manifest=new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",wire,kind,use.Action,DateTimeOffset.UnixEpoch,
@@ -651,6 +655,209 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         Assert.Equal("EXECUTED",outcome.GetProperty("state").GetString());
         Assert.Equal(registered.GetRawText(),(await f.Call("use",input,command:key)).GetRawText());
         Assert.Equal(outcome.GetRawText(),(await f.Call("useLookup",UseLookup(input))).GetProperty("use").GetRawText());
+        await f.AssertStock(15);
+    }
+
+    // 被拒的登记不得留下任何预留条目、命令、待发消息、操作日志或库存执行。
+    private static Task<string> UseFootprint(Harness h)=>h.Db.Database.SqlQuery<string>($"""
+        SELECT concat_ws('/',
+          (SELECT count(*) FROM cp6_reservation_v1.entries WHERE tenant_id={h.Tenant}),
+          (SELECT count(*) FROM cp6_reservation_v1.entries WHERE tenant_id={h.Tenant}
+             AND step IN ('useGroup','useSlot','use','absent','unknown')),
+          (SELECT count(*) FROM cp6_reservation_v1.commands WHERE tenant_id={h.Tenant}),
+          (SELECT count(*) FROM cp6_reservation_v1.outbox WHERE tenant_id={h.Tenant}),
+          (SELECT count(*) FROM cp6_main_owner_v1.operations WHERE tenant_id={h.Tenant}),
+          (SELECT count(*) FROM cp6_stock_posting_v1.executions WHERE tenant_id={h.Tenant})) AS "Value"
+        """).SingleAsync();
+
+    // 外部来源的请求、签发事实和预留清单一致改动，只有库内已提交的占用保持不变。
+    private static RsvUseInput[] SignAll(MoveCase c,params RsvUseInput[] inputs)
+    {
+        foreach(var input in inputs)c.Source.For(input.ClaimId).Sign(input);
+        c.Source.Stage=c.Source.Stage! with {Claims=inputs};
+        return inputs;
+    }
+
+    // 逐个入口登记。每次都须以给定原因拒绝，且前后留存完全相同。
+    private static async Task RejectFirst(MoveCase c,Wp1007Fixture f,string code,params RsvUseInput[] inputs)
+    {
+        SignAll(c,inputs);
+        var before=await UseFootprint(f.H);
+        foreach(var input in inputs)
+        foreach(var operation in new[]{"use","useAbsent"})
+        {
+            await RsvError(code,()=>f.Call(operation,input));
+            Assert.Equal(before,await UseFootprint(f.H));
+        }
+        foreach(var input in inputs)
+            Assert.Equal("UNKNOWN",(await f.Call("useLookup",UseLookup(input))).GetProperty("state").GetString());
+        await f.AssertStock(15);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_omitted_leg_is_rejected_before_freeze_and_full_document_reuses_keys()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h);
+        var f=c.At(h.Db);
+        var (first,second)=(c.Inputs[0],c.Inputs[1]);
+        var command=Guid.NewGuid();
+        // 实际占用 4、6、5。来源一致漏报 6，或一致漏报 4。
+        foreach(var kept in first.Legs)
+        {
+            await RejectFirst(c,f,"USE_GROUP_INCOMPLETE",first with {Legs=[kept]},second);
+            await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("use",first with {Legs=[kept]},command:command));
+        }
+        // 同一段内只报前一半，剩下一半同样属于已占用。
+        var six=first.Legs.Single(l=>Qty(l.Quantity)==6);
+        var half=six with {Quantity=Text(3),Spans=[six.Spans[0] with {To=Text(Qty(six.Spans[0].From)+3)}]};
+        await RejectFirst(c,f,"USE_GROUP_INCOMPLETE",
+            first with {Legs=first.Legs.Select(l=>l==six?half:l).ToArray()},second);
+
+        SignAll(c,first,second);
+        var a=await f.Call("use",first,command:command);
+        var views=new[]{a,await f.Call("use",second)};
+        Assert.Equal(2,a.GetProperty("legs").GetArrayLength());
+        Assert.Equal("READY",(await f.Call("usePrepare",c.Batch(views))).GetProperty("state").GetString());
+        await f.Call("useProtect",c.Batch(views));
+        SourceUnknown(c);
+        Assert.Equal("SUCCEEDED",(await c.Post(h.Db)).Status);
+        await f.AssertStock(15);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_omitted_reservation_is_rejected_before_freeze()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h);
+        var f=c.At(h.Db);
+        var (first,second)=(c.Inputs[0],c.Inputs[1]);
+        await RejectFirst(c,f,"USE_GROUP_INCOMPLETE",first);
+        await RejectFirst(c,f,"USE_GROUP_INCOMPLETE",second);
+        SignAll(c,first,second);
+        await c.Register();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_extra_shifted_swapped_and_stale_first_documents_leave_nothing()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        var f=c.At(h.Db);
+        var (first,second)=(c.Inputs[0],c.Inputs[1]);
+        var leg=Assert.Single(second.Legs);
+        var span=leg.Spans[0];
+        RsvUseInput Second(decimal from,decimal to)=>second with {Legs=[leg with {Quantity=Text(to-from),
+            Spans=[span with {From=Text(Qty(span.From)+from),To=Text(Qty(span.From)+to)}]}]};
+        // 多报未预留的 2，以及数量仍为 5 但整体后移 2。
+        await RejectFirst(c,f,"RELEASE_RANGE_CONFLICT",first,Second(0,7));
+        await RejectFirst(c,f,"RELEASE_RANGE_CONFLICT",first,Second(2,7));
+        // 各段数量和总数不变，只对调两笔预留的绑定。同一笔的两段共用一个绑定。
+        var bound=first.Legs[0];
+        Assert.NotEqual(bound.BindingId,leg.BindingId);
+        await RejectFirst(c,f,"USE_BINDING_MISMATCH",
+            first with {Legs=first.Legs.Select(l=>l with {BindingId=leg.BindingId,AllocationId=leg.AllocationId}).ToArray()},
+            second with {Legs=[leg with {BindingId=bound.BindingId,AllocationId=bound.AllocationId}]});
+        await RejectFirst(c,f,"STOCK_CLAIM_VERSION_CONFLICT",first,second with {ExpectedClaimRevision="1"});
+        SignAll(c,first,second);
+        await c.Register();
+    }
+
+    private static async Task<Guid> ReserveFree(MoveCase c)
+    {
+        var f=c.A.F;
+        f.Authority.RequestNo="R-free";
+        f.Authority.Start=15;
+        f.Authority.Quantity="2";
+        var created=await f.Run((await f.Register()).GetProperty("requestId").GetGuid());
+        return created.GetProperty("requestOutcome").GetProperty("claimId").GetGuid();
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_unreserved_range_stays_legal_through_posting()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        var f=c.At(h.Db);
+        Assert.Equal(17m,c.Source.Stage!.Selection.Sum(l=>l.To.Delta));
+        var body=c.Batch(await c.Register());
+        Assert.Equal("READY",(await f.Call("usePrepare",body)).GetProperty("state").GetString());
+        await f.Call("useProtect",body);
+        SourceUnknown(c);
+        Assert.Equal("SUCCEEDED",(await c.Post(h.Db)).Status);
+        await f.AssertStock(15);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_new_occupancy_blocks_first_freeze()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        var f=c.At(h.Db);
+        Assert.NotEqual(Guid.Empty,await ReserveFree(c));
+        var before=await UseFootprint(h);
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("use",c.Inputs[0]));
+        Assert.Equal(before,await UseFootprint(h));
+        await f.AssertStock(17);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_occupancy_changed_after_registration_blocks_next_steps()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        var f=c.At(h.Db);
+        var views=await c.Register();
+        var body=c.Batch(views);
+        Assert.Equal("READY",(await f.Call("usePrepare",body)).GetProperty("state").GetString());
+        await ReserveFree(c);
+        var before=await UseFootprint(h);
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("usePrepare",body));
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("useProtect",body));
+        Assert.Equal(before,await UseFootprint(h));
+        // 已提交的原登记仍按原键读回，不因占用变化被改写。
+        foreach(var i in new[]{0,1})
+            Assert.Equal(views[i].GetRawText(),(await f.Call("useLookup",UseLookup(c.Inputs[i]))).GetProperty("use").GetRawText());
+        await f.AssertStock(17);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_occupancy_changed_between_members_blocks_second_but_allows_close()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        var f=c.At(h.Db);
+        await f.Call("use",c.Inputs[0]);
+        await ReserveFree(c);
+        var before=await UseFootprint(h);
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("use",c.Inputs[1]));
+        Assert.Equal(before,await UseFootprint(h));
+        // 未登记的一笔仍可永久关闭，不能因占用变化卡住收尾。
+        Assert.Equal("CLOSED_NEVER_REGISTERED",(await f.Call("useAbsent",c.Inputs[1])).GetProperty("state").GetString());
+        await f.AssertStock(17);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1056_existing_single_move_checks_occupancy_before_freeze()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,single:true);
+        var f=c.At(h.Db);
+        var stage=c.Source.Stage!;
+        var four=c.Inputs[0].Legs.Single(l=>Qty(l.Quantity)==4);
+        var input=c.A.Source.Sign(c.Inputs[0] with {Legs=[four]});
+        // 旧入口只登记一段，未签发完整选择时行为不变。
+        c.Source.Stage=null;
+        var body=c.Batch(await f.Call("use",input));
+        var before=await UseFootprint(h);
+        c.Source.Stage=stage with {Claims=[input]};
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("usePrepare",body));
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("useProtect",body));
+        Assert.Equal(before,await UseFootprint(h));
+        // 完整选择本身只搬 4 时，其余占用不在本次执行内。
+        c.Source.Stage=stage with {Claims=[input],Selection=stage.Selection.Where(l=>l.To.Delta==4).ToArray()};
+        Assert.Equal("READY",(await f.Call("usePrepare",body)).GetProperty("state").GetString());
+        Assert.Equal("EXECUTION_UNKNOWN",(await f.Call("useProtect",body)).GetProperty("state").GetString());
         await f.AssertStock(15);
     }
 }

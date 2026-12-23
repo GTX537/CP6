@@ -60,6 +60,10 @@ internal sealed partial class ReservationSessionV1
             throw Error("USE_IDENTITY_CONFLICT",409);
         var ranges=closeAbsent && slot!=null?slot.Value<RsvUseSlot>().Demand:UseRanges(r,position,input);
         var signed=await ReservationUseGateV1.Admit(db,access,authority,r,input,ranges,ct,cmd.Step);
+        if(header!=null && (signed==null || signed.Digest!=header.Value<RsvUseGroup>().Digest ||
+            Digest(ranges)!=Digest(slot!.Value<RsvUseSlot>().Demand)))throw Error("USE_IDENTITY_CONFLICT",409);
+        // 写任何条目之前核齐。已冻结组的缺席关闭不产生使用，占用变化不能阻止收尾。
+        var members=signed==null || header!=null && closeAbsent?[]:await CheckStage(signed.Stage);
         var id=Guid.NewGuid();
         if(header==null)
         {
@@ -68,18 +72,10 @@ internal sealed partial class ReservationSessionV1
                 var groupId=Guid.NewGuid();
                 await store.Append(r,groupId,input.ReservationId,input.ClaimId,groupId,"useGroup",1,signed,
                     "USE_GROUP_FROZEN",ct,execution);
-                foreach(var member in signed.Stage.Claims)
+                foreach(var (member,current) in signed.Stage.Claims.Zip(members))
                 {
-                    if(member.ClaimId==input.ClaimId)await AddSlot(r,input,ranges,groupId);
-                    else
-                    {
-                        var (other,prior,current)=await CurrentReservation(member.ReservationId);
-                        if(prior.Stock.Subject!=member.ClaimId || other.Scope!=r.Scope || other.Environment!=r.Environment ||
-                            other.Mode!=r.Mode)throw Hidden();
-                        var selected=UseRanges(other,current,member);
-                        if(await store.Slot(member.Producer,member.UseRequestKey,ct)!=null)throw Error("USE_IDENTITY_CONFLICT",409);
-                        await AddSlot(other,member,selected,groupId);
-                    }
+                    if(await store.Slot(member.Producer,member.UseRequestKey,ct)!=null)throw Error("USE_IDENTITY_CONFLICT",409);
+                    await AddSlot(current.Request,member,current.Demand,groupId);
                 }
             }
             else
@@ -88,8 +84,6 @@ internal sealed partial class ReservationSessionV1
                 await AddSlot(r,input,ranges,id);
             }
         }
-        else if(signed==null || signed.Digest!=header.Value<RsvUseGroup>().Digest ||
-                Digest(ranges)!=Digest(slot!.Value<RsvUseSlot>().Demand))throw Error("USE_IDENTITY_CONFLICT",409);
 
         if(closeAbsent)
         {
@@ -143,6 +137,7 @@ internal sealed partial class ReservationSessionV1
             group=await ReservationUseGateV1.Admit(db,access,authority,request,input,use.Demand,ct,cmd.Step)
                 ??throw Error("USE_GROUP_INCOMPLETE",409);
             if(group.Stage.Claims.Length!=1)throw Error("USE_GROUP_INCOMPLETE",409);
+            await CheckStage(group.Stage);
             if(protect)await store.Append(request,Guid.NewGuid(),input.ReservationId,input.ClaimId,use.UseId,
                 "useGroup",1,group,"USE_GROUP_FROZEN",ct,identity);
             members=[(request,use)];
@@ -150,12 +145,7 @@ internal sealed partial class ReservationSessionV1
         else
         {
             group=header.Value<RsvUseGroup>();
-            foreach(var claim in group.Stage.Claims)
-            {
-                var (r,effect,position)=await CurrentReservation(claim.ReservationId);
-                if(effect.Stock.Subject!=claim.ClaimId)throw Hidden();
-                _=UseRanges(r,position,claim);
-            }
+            await CheckStage(group.Stage);
             members=await ReservationUseGateV1.Members(store,header,ct);
         }
         if(group.Stage.Claims[0].ExecutionIdentity!=identity || batch.Uses.Length!=members.Length ||

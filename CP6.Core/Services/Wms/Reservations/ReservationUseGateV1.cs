@@ -160,6 +160,35 @@ internal static class ReservationUseGateV1
         return new(Hash("TF-RSV-MOVE-1",ordered),ordered);
     }
 
+    private sealed record Occupied(Guid Claim,Guid Binding,Guid Root,decimal From,decimal To);
+
+    // 同一预留、绑定和库存根的相邻区间合并后比较，签发时的分段方式不影响结果。
+    private static Occupied[] Merge(IEnumerable<Occupied> all)
+    {
+        var result=new List<Occupied>();
+        foreach(var x in all.OrderBy(x=>x.Claim).ThenBy(x=>x.Binding).ThenBy(x=>x.Root).ThenBy(x=>x.From))
+        {
+            if(result.Count>0 && result[^1]==x with {From=result[^1].From,To=x.From})result[^1]=result[^1] with {To=x.To};
+            else result.Add(x);
+        }
+        return result.ToArray();
+    }
+
+    // 来源的请求、事实和清单可以一致漏报。以完整选择反查已提交的实际占用，与签发的各段双向相等。
+    // 未被预留的空余区间合法。限制（HOLD）不是预留占用，仍由库存最终门裁决。
+    internal static async Task RequireOccupancy(CP6Context db,RsvUseStage stage,CancellationToken ct)
+    {
+        var cut=await StockCommittedCutV1.Capture(db,ct);
+        var actual=new List<Occupied>();
+        foreach(var span in stage.Selection.SelectMany(x=>x.Spans))
+        foreach(var slice in await StockControlRangesV1.Read(db,span,ct,cut))
+            actual.AddRange(slice.Current.Where(x=>x.State!="HOLD")
+                .Select(x=>new Occupied(x.Subject,x.Binding,span.RootId,slice.Start,slice.End)));
+        var signed=stage.Claims.SelectMany(c=>c.Legs.SelectMany(l=>l.Spans.Select(s=>
+            new Occupied(c.ClaimId,l.BindingId,s.RootId,Qty(s.From),Qty(s.To)))));
+        if(!Merge(actual).SequenceEqual(Merge(signed)))throw Error("USE_GROUP_INCOMPLETE",409);
+    }
+
     // 数量写者已先锁库存图。只对实际由 RSV 创建的 Claim 要求同源登记，旧 Claim 不增加业务门。
     internal static Task<bool> Registered(CP6Context db,Guid claim,CancellationToken ct)=>
         db.Database.SqlQuery<bool>($"""

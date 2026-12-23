@@ -53,6 +53,23 @@ internal sealed partial class ReservationSessionV1
         return selected.Select(x=>x.Demand).ToArray();
     }
 
+    // 首次登记、核齐和发送前保护共用。先核每笔的版本、绑定、来源与数量，再核完整选择内的全部已提交占用。
+    // 返回顺序与清单一致。库存过账仍由 PostingGroup 和区间最终门独立复核。
+    private async Task<(RsvRequest Request,RsvRange[] Demand)[]> CheckStage(RsvUseStage stage)
+    {
+        var members=new List<(RsvRequest Request,RsvRange[] Demand)>();
+        foreach(var claim in stage.Claims)
+        {
+            var (r,effect,position)=await CurrentReservation(claim.ReservationId);
+            var first=members.Count==0?r:members[0].Request;
+            if(effect.Stock.Subject!=claim.ClaimId || r.Scope!=first.Scope || r.Environment!=first.Environment ||
+                r.Mode!=first.Mode)throw Hidden();
+            members.Add((r,UseRanges(r,position,claim)));
+        }
+        await ReservationUseGateV1.RequireOccupancy(db,stage,ct);
+        return members.ToArray();
+    }
+
     private async Task<(RsvRequest Request,RsvUse Use)> LoadUse()
     {
         await access.ActionAsync(OperationsOwnerV1.Stock,cmd.Step=="outcome"?"rsv-use-close":"rsv-use-register",ct);
