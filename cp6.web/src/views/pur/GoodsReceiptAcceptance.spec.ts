@@ -150,6 +150,7 @@ it('切换对象后丢弃迟到响应，作废后不显示旧验收或零可用'
 
 it('已回滚的验收可明确放弃，重新确认创建新键，版本拒绝不引导查询未写入的决定', async () => {
   vi.spyOn(acceptanceApi, 'read').mockResolvedValue(ready)
+  const resolve = vi.spyOn(acceptanceApi, 'resolve').mockImplementation(r => registration(r))
   const send = vi.spyOn(acceptanceApi, 'apply')
     .mockRejectedValueOnce({ response: { status: 503, data: { message: 'TECHNICAL_RETRY' } } })
     .mockRejectedValueOnce({ response: { status: 412, data: { message: 'GR_ACCEPTANCE_STALE' } } })
@@ -159,6 +160,7 @@ it('已回滚的验收可明确放弃，重新确认创建新键，版本拒绝�
   await flushPromises()
   await panel.get('[data-test="reset"]').trigger('click')
   await flushPromises()
+  expect(resolve).toHaveBeenCalledTimes(1)
   await panel.get('[data-test="apply"]').trigger('click')
   await flushPromises()
   expect(send.mock.calls[1]![0].requestKey).not.toBe(send.mock.calls[0]![0].requestKey)
@@ -416,14 +418,346 @@ it('断线后按真实父面板空初值重开，查回后显示原单号和原�
 it('没有载入收货单时重试被拒绝，原因和原单号仍可见', async () => {
   const { post, original } = await loseReply()
   vi.spyOn(acceptanceApi, 'query').mockRejectedValue(missing)
-  vi.spyOn(acceptanceApi, 'resolve').mockImplementation(r => registration(r))
+  const resolve = vi.spyOn(acceptanceApi, 'resolve').mockImplementation(r => registration(r))
   post.mockRejectedValueOnce(rejection(412, 'GR_ACCEPTANCE_STALE'))
   const parent = openParent()
   await flushPromises()
   await click(parent, '[data-test="retry"]')
+  expect(resolve.mock.calls).toEqual([[original], [original]])
   expect(stored()).toBeNull()
   expect(parent.text()).toContain('验收版本已变化')
   expect(parent.get('[data-test="original"]').text()).toContain(original.receiptId)
   expect(parent.get('[data-test="original"]').text()).not.toContain('已提交')
   parent.unmount()
+})
+
+// 首次核对只能看到当时的登记。原发送可能尚未进入写事务。
+it('断线重开时仍未登记，原请求稍后提交，同号重试先遇范围故障再遇撤权，恢复后仍应能查回', async () => {
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValueOnce(wire.ready).mockResolvedValue(wire.applied)
+  let finish!: (value: AcceptanceResult) => void
+  const post = vi.spyOn(acceptanceApi, 'apply').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    .mockRejectedValueOnce(outage).mockRejectedValueOnce(missing)
+  const query = vi.spyOn(acceptanceApi, 'query').mockRejectedValueOnce(missing).mockImplementation(committed)
+  vi.spyOn(acceptanceApi, 'resolve').mockImplementation(r => registration(r))
+  const first = openWire()
+  await flushPromises()
+  await click(first, '[data-test="apply"]')
+  const original = post.mock.calls[0]![0]
+  expect(stored()).toEqual(original)
+  first.unmount()
+  const again = openWire()
+  try {
+    await flushPromises()
+    expect(again.text()).toContain('没有登记')
+    finish(await committed(original))
+    await flushPromises()
+    await click(again, '[data-test="retry"]')
+    expect(again.text()).toContain('写入前已拒绝')
+    expect(again.find('[data-test="reset"], [data-test="end"]').exists()).toBe(false)
+    expect(stored()).toEqual(original)
+    await click(again, '[data-test="retry"]')
+    expect(post.mock.calls).toEqual([[original], [original], [original]])
+    expect(stored(), '同号可能已由前次请求提交，撤权的 404 不能清除原编号').toEqual(original)
+    expect(again.text()).toContain('权限恢复后')
+    expect(again.find('header button, [data-test="retry"], [data-test="end"]').exists()).toBe(false)
+    await click(again, '[data-test="recover"]')
+    expect(query.mock.calls).toEqual([[original], [original]])
+    expect(again.get('[data-test="original"]').text()).toContain(original.applicationId)
+    expect(stored()).toBeNull()
+  } finally { again.unmount() }
+})
+
+const rollback = rejection(503, 'TECHNICAL_RETRY')
+const stale = rejection(412, 'GR_ACCEPTANCE_STALE')
+const attempts = ['首次', '重试'] as const
+type Attempt = typeof attempts[number]
+
+// 重试一律先模拟断线，完成一次只读核对。后续不得复用这次“未登记”。
+async function arrange(attempt: Attempt) {
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValue(wire.ready)
+  const post = vi.spyOn(acceptanceApi, 'apply').mockImplementation(committed)
+  const query = vi.spyOn(acceptanceApi, 'query').mockRejectedValue(missing)
+  const resolve = vi.spyOn(acceptanceApi, 'resolve').mockRejectedValue(missing)
+  const panel = openWire()
+  await flushPromises()
+  if (attempt === '重试') {
+    post.mockRejectedValueOnce(new Error('断线'))
+    resolve.mockImplementationOnce(r => registration(r))
+    await click(panel, '[data-test="apply"]')
+    await click(panel, '[data-test="recover"]')
+  }
+  const send = () => click(panel, attempt === '首次' ? '[data-test="apply"]' : '[data-test="retry"]')
+  return { panel, post, query, resolve, send }
+}
+
+function expectLookup(panel: VueWrapper, original: AcceptanceIntent) {
+  expect(stored()).toEqual(original)
+  expect(panel.find('[data-test="recover"]').exists()).toBe(true)
+  expect(panel.find('header button, [data-test="apply"], [data-test="reset"], [data-test="retry"], [data-test="end"], [data-test="original"]').exists()).toBe(false)
+}
+
+for (const attempt of attempts) {
+  it.each([
+    ['请求错误', rejection(400, 'GR_REQUEST_INVALID')], ['撤权', missing],
+    ['异体冲突', rejection(409, 'GR_ACCEPTANCE_CONFLICT')], ['前驱缺口', rejection(409, 'GR_GAP')],
+    ['来源变化', rejection(409, 'GR_REASSESS')], ['版本过期', stale],
+    ['专业决定失效', rejection(422, 'IQC_CURRENT_BLOCKED')],
+  ] as const)(attempt + '明确拒绝 %s，重试不可凭旧核对清号', async (_, failure) => {
+    const { panel, post, query, send } = await arrange(attempt)
+    post.mockRejectedValueOnce(failure)
+    await send()
+    const original = post.mock.calls[0]![0]
+    if (attempt === '首次') {
+      expect(stored()).toBeNull()
+      expect(panel.find('[data-test="recover"]').exists()).toBe(false)
+      await click(panel, 'header button')
+      await click(panel, '[data-test="apply"]')
+      expect(post.mock.calls[1]![0].requestKey).not.toBe(original.requestKey)
+    } else {
+      expectLookup(panel, original)
+      query.mockImplementationOnce(committed)
+      await click(panel, '[data-test="recover"]')
+    }
+    expect(panel.get('[data-test="original"]').text()).toContain(original.applicationId)
+    expect(stored()).toBeNull()
+    panel.unmount()
+  })
+
+  it.each([
+    ['断线', new Error('断线')], ['超时', new Error('超时')], ['登录失效', rejection(401, '')],
+    ['禁止访问', rejection(403, '')], ['无业务码', rejection(404, '')], ['网关故障', rejection(502, '')],
+    ['结果未知', rejection(503, 'GR_OUTCOME_UNKNOWN')], ['无写前标记', rejection(503, 'OWNER_SCOPE_MAPPING_UNAVAILABLE')],
+  ] as const)(attempt + '结论未明 %s，查询及核对前只留原号', async (_, failure) => {
+    const { panel, post, resolve, send } = await arrange(attempt)
+    post.mockRejectedValueOnce(failure)
+    await send()
+    const original = post.mock.calls[0]![0]
+    expectLookup(panel, original)
+    resolve.mockImplementationOnce(async r => registration(r, await committed(r)))
+    await click(panel, '[data-test="recover"]')
+    expect(panel.get('[data-test="original"]').text()).toContain(original.requestKey)
+    expect(stored()).toBeNull()
+    panel.unmount()
+  })
+
+  it.each([['写前拒绝', outage], ['事务回滚', rollback]] as const)(
+    attempt + '%s 只证明本次未写入，重试不能直接放弃', async (_, failure) => {
+      const { panel, post, send } = await arrange(attempt)
+      post.mockRejectedValueOnce(failure)
+      await send()
+      const original = post.mock.calls[0]![0]
+      expect(panel.find('[data-test="reset"]').exists()).toBe(attempt === '首次' && failure === rollback)
+      expect(panel.find('[data-test="end"]').exists()).toBe(false)
+      expect(stored()?.requestKey).toBe(original.requestKey)
+      await click(panel, '[data-test="retry"]')
+      expect(post.mock.calls.at(-1)).toEqual([original])
+      expect(panel.get('[data-test="original"]').text()).toContain(original.requestKey)
+      expect(stored()).toBeNull()
+      panel.unmount()
+    })
+
+  it.each(['直回', '查询', '核对'] as const)(attempt + '%s 错回执不清号，重新查询取得历史', async path => {
+    const { panel, post, query, resolve, send } = await arrange(attempt)
+    const wrong = async (r: AcceptanceIntent) => ({ ...await committed(r), tag })
+    if (path === '直回') post.mockImplementationOnce(wrong)
+    else post.mockRejectedValueOnce(new Error('断线'))
+    await send()
+    const original = post.mock.calls[0]![0]
+    if (path === '查询') query.mockImplementationOnce(wrong)
+    if (path === '核对') resolve.mockImplementationOnce(async r => registration(r, await wrong(r)))
+    if (path !== '直回') await click(panel, '[data-test="recover"]')
+    expectLookup(panel, original)
+    query.mockImplementationOnce(committed)
+    await click(panel, '[data-test="recover"]')
+    expect(panel.get('[data-test="original"]').text()).toContain(original.requestKey)
+    expect(stored()).toBeNull()
+    panel.unmount()
+  })
+
+  it.each([
+    ['查询范围异常', rejection(503, 'OWNER_SCOPE_MAPPING_UNAVAILABLE')], ['不可读', missing],
+    ['冲突', rejection(409, 'GR_ACCEPTANCE_CONFLICT')], ['暂时失败', rollback], ['断网', new Error('断网')],
+  ] as const)(attempt + '后核对失败 %s，不给换号或重发出口', async (reason, failure) => {
+    const { panel, post, query, resolve, send } = await arrange(attempt)
+    post.mockRejectedValueOnce(new Error('回包丢失'))
+    await send()
+    const original = post.mock.calls[0]![0]
+    if (reason === '查询范围异常') query.mockRejectedValueOnce(failure)
+    else resolve.mockRejectedValueOnce(failure)
+    await click(panel, '[data-test="recover"]')
+    expectLookup(panel, original)
+    resolve.mockImplementationOnce(r => registration(r))
+    await click(panel, '[data-test="recover"]')
+    expect(panel.find('[data-test="retry"]').exists()).toBe(true)
+    expect(panel.find('[data-test="end"]').exists()).toBe(true)
+    expect(stored()).toEqual(original)
+    panel.unmount()
+  })
+
+  it.each(['换单', '卸载', '换身份'] as const)(attempt + '后核对在途时%s，迟到的已登记回执不得串单', async change => {
+    const { panel, post, query, resolve, send } = await arrange(attempt)
+    post.mockRejectedValueOnce(new Error('回包丢失'))
+    await send()
+    const original = post.mock.calls[0]![0]
+    expect(stored()).toMatchObject({ sent: true, state: 'UNKNOWN' })
+    let finish!: (reply: AcceptanceRegistration) => void
+    resolve.mockImplementationOnce(() => new Promise(done => { finish = done }))
+    await click(panel, '[data-test="recover"]')
+    if (change === '卸载') panel.unmount()
+    else if (change === '换单') await panel.setProps({ receipt })
+    else {
+      localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
+      window.dispatchEvent(new Event(AUTH_EVENT))
+    }
+    finish(await registration(original, await committed(original)))
+    await flushPromises()
+    if (change === '换身份') {
+      expect(stored()).toBeNull()
+      expect(panel.find('[data-test="original"]').exists()).toBe(false)
+      panel.unmount()
+      return
+    }
+    expect(stored()).toEqual(original)
+    query.mockImplementationOnce(committed)
+    if (change === '换单') {
+      expect(panel.text()).toContain('请返回原收货单')
+      expect(panel.find('[data-test="original"], [data-test="apply"], [data-test="retry"]').exists()).toBe(false)
+      await panel.setProps({ receipt: wireReceipt })
+    }
+    const again = change === '卸载' ? openWire() : panel
+    await flushPromises()
+    expect(again.get('[data-test="original"]').text()).toContain(original.requestKey)
+    expect(stored()).toBeNull()
+    expect(post).toHaveBeenCalledTimes(attempt === '首次' ? 1 : 2)
+    again.unmount()
+  })
+
+  it(attempt + '后损坏的存档不清除、不重发', async () => {
+    const { panel, post, query, send } = await arrange(attempt)
+    post.mockRejectedValueOnce(new Error('断线'))
+    await send()
+    panel.unmount()
+    const raw = JSON.stringify({ ...stored(), tag })
+    sessionStorage.setItem(storage, raw)
+    const again = openWire()
+    await flushPromises()
+    expect(again.text()).toContain('记录损坏')
+    expect(sessionStorage.getItem(storage)).toBe(raw)
+    expect(query).toHaveBeenCalledTimes(attempt === '首次' ? 0 : 1)
+    expect(post).toHaveBeenCalledTimes(attempt === '首次' ? 1 : 2)
+    again.unmount()
+  })
+}
+
+it.each(['未登记', '已登记', '核对断线', '核对错标', '离线'] as const)('重试版本过期后重新核对 %s', async outcome => {
+  const { panel, post, resolve, send } = await arrange('重试')
+  const original = post.mock.calls[0]![0]
+  post.mockRejectedValueOnce(stale)
+  if (outcome === '核对断线') resolve.mockRejectedValueOnce(new Error('断线'))
+  else resolve.mockImplementationOnce(async r => {
+    const reply = await registration(r, outcome === '已登记' ? await committed(r) : undefined)
+    if (outcome === '核对错标') reply.tag = tag
+    return reply
+  })
+  if (outcome === '离线') vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  await send()
+  if (outcome === '未登记') {
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(stored()).toBeNull()
+    expect(panel.text()).toContain('验收版本已变化')
+    await click(panel, 'header button')
+    await click(panel, '[data-test="apply"]')
+    expect(post.mock.calls[2]![0].requestKey).not.toBe(original.requestKey)
+  } else if (outcome === '已登记') {
+    expect(panel.get('[data-test="original"]').text()).toContain(original.requestKey)
+    expect(stored()).toBeNull()
+  } else expectLookup(panel, original)
+  panel.unmount()
+})
+
+it.each(['撤权', '回滚'] as const)('同号重试%s后，重开及换单不能恢复旧的结束资格', async failure => {
+  const { panel, post, resolve, send } = await arrange('重试')
+  const original = post.mock.calls[0]![0]
+  post.mockRejectedValueOnce(failure === '撤权' ? missing : rollback)
+  await send()
+  expect(panel.find('[data-test="reset"], [data-test="end"]').exists()).toBe(false)
+  resolve.mockImplementationOnce(r => registration(r))
+  await click(panel, '[data-test="recover"]')
+  expect(panel.find('[data-test="end"]').exists()).toBe(true)
+  panel.unmount()
+  const again = openWire()
+  await flushPromises()
+  expectLookup(again, original)
+  vi.mocked(acceptanceApi.read).mockResolvedValueOnce(ready)
+  await again.setProps({ receipt })
+  await flushPromises()
+  expect(again.find('dl').exists()).toBe(true)
+  expect(again.find('[data-test="apply"], [data-test="end"]').exists()).toBe(false)
+  resolve.mockImplementationOnce(r => registration(r))
+  await again.setProps({ receipt: wireReceipt })
+  await flushPromises()
+  post.mockRejectedValueOnce(missing)
+  await click(again, '[data-test="retry"]')
+  expectLookup(again, original)
+  again.unmount()
+})
+
+it.each(['取消', '离线', '断网', '不可读', '核对错标', '已登记', '换单', '换身份', '应答时离线', '未登记'] as const)(
+  '确认结束时再核对原请求 %s', async outcome => {
+    const { panel, post, query, resolve } = await arrange('重试')
+    const original = post.mock.calls[0]![0]
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(outcome !== '取消')
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(outcome !== '离线')
+    let finish: ((reply: AcceptanceRegistration) => void) | undefined
+    if (outcome === '断网') resolve.mockRejectedValueOnce(new Error('断网'))
+    else if (outcome !== '不可读') resolve.mockImplementationOnce(() => new Promise(done => { finish = done }))
+    await click(panel, '[data-test="end"]')
+    if (outcome === '取消' || outcome === '离线') {
+      expect(resolve).toHaveBeenCalledTimes(1)
+      expect(stored()).toEqual(original)
+      panel.unmount()
+      return
+    }
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(resolve.mock.calls).toEqual([[original], [original]])
+    if (outcome === '换单') await panel.setProps({ receipt })
+    if (outcome === '换身份') {
+      localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
+      window.dispatchEvent(new Event(AUTH_EVENT))
+      sessionStorage.setItem(storage, JSON.stringify(pending()))
+    }
+    if (outcome === '应答时离线') online.mockReturnValue(false)
+    if (finish) {
+      const reply = await registration(original, outcome === '已登记' ? await committed(original) : undefined)
+      if (outcome === '核对错标') reply.tag = tag
+      finish(reply)
+      await flushPromises()
+    }
+    if (outcome === '未登记') {
+      expect(stored()).toBeNull()
+      expect(panel.find('[data-test="apply"]').exists()).toBe(true)
+    } else if (outcome === '换身份') expect(stored()).toEqual(pending())
+    else if (outcome === '换单') expect(stored()).toEqual(original)
+    else {
+      expectLookup(panel, original)
+      query.mockImplementationOnce(committed)
+      await click(panel, '[data-test="recover"]')
+      expect(panel.get('[data-test="original"]').text()).toContain(original.requestKey)
+    }
+    expect(post).toHaveBeenCalledTimes(1)
+    panel.unmount()
+  })
+
+it.each(['UNKNOWN', 'ROLLED_BACK'] as const)('旧版存档 %s 无发送标记，重试遇撤权仍保留', async state => {
+  const original = { ...pending(), state }
+  sessionStorage.setItem(storage, JSON.stringify(original))
+  vi.spyOn(acceptanceApi, 'query').mockRejectedValue(missing)
+  vi.spyOn(acceptanceApi, 'resolve').mockImplementationOnce(r => registration(r))
+  vi.spyOn(acceptanceApi, 'apply').mockRejectedValueOnce(missing)
+  const panel = open()
+  await flushPromises()
+  expect(panel.find('[data-test="reset"]').exists()).toBe(false)
+  await click(panel, '[data-test="retry"]')
+  expectLookup(panel, { ...original, sent: true, state: 'UNKNOWN' })
+  panel.unmount()
 })

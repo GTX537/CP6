@@ -14,6 +14,8 @@ export interface AcceptanceView {
 export interface AcceptanceIntent {
   stamp: string; requestKey: string; receiptId: string; tag: string; body: { heads: string }
   applicationId: string; state: 'UNKNOWN' | 'ROLLED_BACK'
+  // 仅用于本地恢复。旧版存档没有该字段，载入时一律按已经发送处理。
+  sent?: true
 }
 export interface AcceptanceResult {
   requestKey: string; receiptId: string; tag: string; heads: string; applicationId: string; state: 'COMMITTED'
@@ -38,6 +40,7 @@ function boundTag(value: string, id: string, v?: string) {
 }
 export function validIntent(value: unknown): value is AcceptanceIntent {
   return object(value) && !!text(value, 'stamp') && !!uuid(value, 'requestKey') && !!uuid(value, 'applicationId') &&
+    (!Object.hasOwn(value, 'sent') || value.sent === true) &&
     boundTag(text(value, 'tag'), uuid(value, 'receiptId')) && Object.hasOwn(value, 'body') &&
     digest.test(text(value.body, 'heads')) && ['UNKNOWN', 'ROLLED_BACK'].includes(text(value, 'state'))
 }
