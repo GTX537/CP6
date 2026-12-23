@@ -281,7 +281,8 @@ public sealed class SpaceDesignProblemDetailsMiddleware(
             Title = title,
             Status = status,
             Detail = detail,
-            Instance = context.Request.Path,
+            Instance = status == 404 && code == SpaceErrorCodes.ExternalScopeDenied &&
+                context.Request.Path.StartsWithSegments(PortalPath) ? PortalPath : context.Request.Path,
             Code = code,
             TraceId =
                 context.Response.Headers["X-Trace-ID"].FirstOrDefault()

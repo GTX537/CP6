@@ -13,7 +13,8 @@ public sealed class SpaceExternalPortalService(
     ISpaceClock clock,
     ISpaceAccessEvaluator access,
     ISpacePublishedSceneReader scenes,
-    ISpaceWmsRuntimeService runtime) : ISpaceExternalPortalService
+    ISpaceWmsRuntimeService runtime,
+    SpaceS5AuthorizationBindingService? bindings = null) : ISpaceExternalPortalService
 {
     public async Task<IReadOnlyList<SpacePortalOrganizationDto>>
         GetOrganizationsAsync(
@@ -83,19 +84,34 @@ public sealed class SpaceExternalPortalService(
             })
             .ToListAsync(cancellationToken);
 
-        return published
-            .OrderBy(item => item.SiteId)
-            .Select(item => new SpacePortalSiteDto(
-                item.SiteId,
-                item.PublishedVersionId,
-                HasPolicy(scene, item.SiteId),
-                HasPolicy(stock, item.SiteId),
-                HasPolicy(tasks, item.SiteId),
-                CanExport(scene, stock, tasks, item.SiteId),
-                CombinedAuthorizationVersion(scene, stock, tasks)))
-            .Where(item =>
-                item.CanViewScene || item.CanViewStock || item.CanViewTasks)
-            .ToArray();
+        var sites = new List<SpacePortalSiteDto>();
+        var proofs = new List<SpaceS5Read>();
+        foreach (var item in published.OrderBy(item => item.SiteId))
+        {
+            var visibleScene = await VisibleAsync(scene, item.SiteId);
+            var visibleStock = await VisibleAsync(stock, item.SiteId);
+            var visibleTasks = await VisibleAsync(tasks, item.SiteId);
+            if (!HasPolicy(visibleScene, item.SiteId) && !HasPolicy(visibleStock, item.SiteId) &&
+                !HasPolicy(visibleTasks, item.SiteId)) continue;
+            sites.Add(new(item.SiteId, item.PublishedVersionId,
+                HasPolicy(visibleScene, item.SiteId), HasPolicy(visibleStock, item.SiteId),
+                HasPolicy(visibleTasks, item.SiteId), CanExport(visibleScene, visibleStock, visibleTasks, item.SiteId),
+                CombinedAuthorizationVersion(scene, stock, tasks)));
+        }
+        foreach (var proof in proofs)
+            await ConfirmAsync(proof, sites.Single(s => s.SiteId == proof.SiteId).PublishedVersionId, cancellationToken);
+        return sites;
+
+        async Task<SpaceQueryScope> VisibleAsync(SpaceQueryScope candidate, Guid site)
+        {
+            if (!HasPolicy(candidate, site) || !UsesS5()) return candidate;
+            var read = await bindings!.CaptureAsync(site, candidate.ResourceType, SpaceAccessAction.Read, cancellationToken);
+            if (read.Status == SpaceS5Status.DENY) return candidate with { Clauses = [] };
+            var current = RequireScope(read);
+            if (current.AuthorizationVersion != candidate.AuthorizationVersion) throw ScopeNotFound();
+            proofs.Add(read);
+            return current;
+        }
     }
 
     public async Task<SpacePortalPublishedSceneDto> GetPublishedSceneAsync(
@@ -103,19 +119,14 @@ public sealed class SpaceExternalPortalService(
         CancellationToken cancellationToken = default)
     {
         var principal = RequireExternal(requireOrganization: true);
-        var scope = await BuildScopeAsync(
-            principal,
-            SpaceResourceType.PublishedScene,
-            cancellationToken);
-        EnsureSitePolicy(scope, siteId);
-        scope = PortalScope(scope, siteId);
+        var (scope, proof) = await OpenAsync(principal, siteId, SpaceResourceType.PublishedScene, cancellationToken);
         var published = await LoadPublishedAsync(siteId, cancellationToken);
         var floors = await context.FloorRevisions
             .AsNoTracking()
             .Where(item =>
                 item.ModelVersionId == published.VersionId &&
                 item.LifecycleState == SpaceLifecycleState.Active)
-            .OrderBy(item => item.Level)
+            .OrderBy(item => proof == null ? item.Level : 0)
             .ThenBy(item => item.LogicalId)
             .Select(item => item.LogicalId)
             .ToArrayAsync(cancellationToken);
@@ -135,6 +146,7 @@ public sealed class SpaceExternalPortalService(
         if (result.Count == 0)
             throw ScopeNotFound();
 
+        await ConfirmAsync(proof, published.VersionId, cancellationToken);
         return new SpacePortalPublishedSceneDto(
             siteId,
             published.VersionId,
@@ -147,12 +159,7 @@ public sealed class SpaceExternalPortalService(
         CancellationToken cancellationToken = default)
     {
         var principal = RequireExternal(requireOrganization: true);
-        var scope = await BuildScopeAsync(
-            principal,
-            SpaceResourceType.Stock,
-            cancellationToken);
-        EnsureSitePolicy(scope, siteId);
-        scope = PortalScope(scope, siteId);
+        var (scope, proof) = await OpenAsync(principal, siteId, SpaceResourceType.Stock, cancellationToken);
         var published = await LoadPublishedAsync(siteId, cancellationToken);
         var locations = await LoadCandidateLocationsAsync(
             scope,
@@ -204,6 +211,7 @@ public sealed class SpaceExternalPortalService(
                 rules.Text("ownerId", item.OwnerId)));
         }
 
+        await ConfirmAsync(proof, published.VersionId, cancellationToken);
         return new SpacePortalStockResponse(
             siteId,
             response.PublishedVersionId,
@@ -217,12 +225,7 @@ public sealed class SpaceExternalPortalService(
         CancellationToken cancellationToken = default)
     {
         var principal = RequireExternal(requireOrganization: true);
-        var scope = await BuildScopeAsync(
-            principal,
-            SpaceResourceType.Task,
-            cancellationToken);
-        EnsureSitePolicy(scope, siteId);
-        scope = PortalScope(scope, siteId);
+        var (scope, proof) = await OpenAsync(principal, siteId, SpaceResourceType.Task, cancellationToken);
         var published = await LoadPublishedAsync(siteId, cancellationToken);
         var locations = await LoadCandidateLocationsAsync(
             scope,
@@ -282,6 +285,7 @@ public sealed class SpaceExternalPortalService(
                 rules.Text("materialNumber", item.MaterialNumber)));
         }
 
+        await ConfirmAsync(proof, published.VersionId, cancellationToken);
         return new SpacePortalTaskResponse(
             siteId,
             response.PublishedVersionId,
@@ -289,6 +293,45 @@ public sealed class SpaceExternalPortalService(
             Source(response.Source),
             items);
     }
+
+    private bool UsesS5()
+    {
+        if (bindings is not null) return true;
+        if (context.Database.IsNpgsql()) throw Unavailable();
+        return false;
+    }
+
+    private async Task<(SpaceQueryScope Scope, SpaceS5Read? Proof)> OpenAsync(
+        SpacePrincipal principal, Guid site, SpaceResourceType type, CancellationToken ct)
+    {
+        if (UsesS5())
+        {
+            var proof = await bindings!.CaptureAsync(site, type, SpaceAccessAction.Read, ct);
+            return (RequireScope(proof), proof);
+        }
+
+        var scope = await BuildScopeAsync(principal, type, ct);
+        EnsureSitePolicy(scope, site);
+        return (PortalScope(scope, site), null);
+    }
+
+    private async Task ConfirmAsync(SpaceS5Read? proof, Guid published, CancellationToken ct)
+    {
+        if (proof is null) return;
+        if ((await LoadPublishedAsync(proof.SiteId, ct)).VersionId != published) throw ScopeNotFound();
+        RequireScope(await bindings!.RecheckAsync(proof.BindingId, proof.SiteId,
+            proof.Scope!.ResourceType, SpaceAccessAction.Read, ct));
+    }
+
+    private static SpaceQueryScope RequireScope(SpaceS5Read read) => read.Status switch
+    {
+        SpaceS5Status.ALLOW_READ when read.Scope is not null => read.Scope,
+        SpaceS5Status.UNAVAILABLE => throw Unavailable(),
+        _ => throw ScopeNotFound()
+    };
+
+    private static SpaceProblemException Unavailable() =>
+        new("SPACE_AUTHORITY_UNAVAILABLE", 503, "暂时无法核实门户读权。", retryable: true);
 
     private async Task<SpaceQueryScope> BuildScopeAsync(
         SpacePrincipal principal,
