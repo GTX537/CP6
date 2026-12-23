@@ -43,6 +43,47 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
+    public async Task Wp0810_candidate_routes_prevent_caching_before_mvc_without_changing_challenges_or_errors()
+    {
+        await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!,
+            await DocumentHostSettings(new()));
+        const string root = "/api/mes/scheduling/";
+
+        // 不带登录信息，直接比较同一宿主上新旧入口在进入 MVC 前的响应。
+        async Task<(byte[] Body, string Challenge)> Reject(HttpMethod method, string path,
+            HttpStatusCode status, bool candidate)
+        {
+            using var request = new HttpRequestMessage(method, root + path);
+            using var response = await host.Send(request);
+            Assert.Equal(status, response.StatusCode);
+            if (candidate)
+                Assert.True(response.Headers.CacheControl?.NoStore);
+            else
+                Assert.Null(response.Headers.CacheControl);
+            return (await response.Content.ReadAsByteArrayAsync(), response.Headers.WwwAuthenticate.ToString());
+        }
+
+        var board = await Reject(HttpMethod.Get, "board", HttpStatusCode.Unauthorized, false);
+        Assert.Empty(board.Body);
+        Assert.Equal("Bearer", board.Challenge);
+        foreach (var path in new[] { "work-order-captures", $"work-order-candidates/{Guid.NewGuid():D}" })
+        {
+            var denied = await Reject(HttpMethod.Get, path, HttpStatusCode.Unauthorized, true);
+            Assert.Equal(board.Body, denied.Body);
+            Assert.Equal(board.Challenge, denied.Challenge);
+        }
+
+        var plan = await Reject(HttpMethod.Post, "change-plans", HttpStatusCode.Forbidden, false);
+        using var error = JsonDocument.Parse(plan.Body);
+        Assert.Equal("E-SEC-010", error.RootElement.GetProperty("errorCode").GetString());
+        Assert.Empty(plan.Challenge);
+        var freeze = await Reject(HttpMethod.Post, "work-order-candidates", HttpStatusCode.Forbidden, true);
+        Assert.Equal(plan.Body, freeze.Body);
+        Assert.Equal(plan.Challenge, freeze.Challenge);
+    }
+
+    [CurrentPermissionPostgresFact]
     public async Task Wp0810_route_and_current_scope_distinguish_validation_from_hidden_originals()
     {
         await using var h = await SeedForDatabase(await server.CreateIsolatedDatabaseAsync());
