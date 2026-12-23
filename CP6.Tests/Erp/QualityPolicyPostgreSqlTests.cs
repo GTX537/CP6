@@ -129,13 +129,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Policies(h,f.Files),Policies(DecisionActor(h,f.First),f.Files));
     }
 
-    private static async Task<QualityPolicyViewV1> PolicyOpen(PolicyFixture f,string kind,QualityPolicyInputV1 input,QualityPolicyRefV1? previous=null)
+    private static async Task<QualityPolicyViewV1> PolicyOpen(PolicyFixture f,string kind,QualityPolicyInputV1 input,
+        QualityPolicyRefV1? previous=null, bool verifyCreateReplay = true)
     {
         var author=f.Author;var context=await author.ContextAsync(default);
         var command=new QualityPolicyCommandV1(Guid.NewGuid(),previous?.Id ?? Guid.NewGuid(),(previous?.Version ?? 0)+1,kind,"CREATE",
             new(0,0,context.Catalog),previous,null,input,"建立准确版本");
         var created=await author.CommandAsync(command,default);
-        Assert.Equal(created,await author.CommandAsync(command,default));
+        if (verifyCreateReplay)
+            Assert.Equal(created,await author.CommandAsync(command,default));
         return await author.ReadAsync(created.Reference.Id,created.Reference.Version,null,default);
     }
 
@@ -148,9 +150,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return await actor.ReadAsync(receipt.Reference.Id,receipt.Reference.Version,null,default);
     }
 
-    private static async Task<QualityPolicyViewV1> PolicyApproved(PolicyFixture f,string kind,QualityPolicyInputV1 input,QualityPolicyRefV1? previous=null)
+    private static async Task<QualityPolicyViewV1> PolicyApproved(PolicyFixture f,string kind,QualityPolicyInputV1 input,
+        QualityPolicyRefV1? previous=null, bool verifyCreateReplay = true)
     {
-        var view=await PolicyOpen(f,kind,input,previous);
+        var view=await PolicyOpen(f,kind,input,previous,verifyCreateReplay);
         if (kind!="GROUND") view=await PolicyStep(f.Author,view,"SUBMIT");
         return await PolicyStep(f.Reviewer,view,"APPROVE");
     }
