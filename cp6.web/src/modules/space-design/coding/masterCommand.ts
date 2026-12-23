@@ -14,17 +14,19 @@ export type MasterResponse = IApplySpaceElementCommandBatchResponse | IApplySpac
 export type MasterProposal = {
   modelVersionId: string; floorLogicalId: string; commandBatchId: string
   baseFloorRevision: number; baseContentRevision: number; proposalHash: string
-  changes: { kind: string; logicalId: string; before?: string | null; after: string; reference?: string | null; conflict?: string | null }[]
+  publishedLocationCount?: number
+  changes: { kind: string; logicalId: string; before?: string | null; after: string; reference?: string | null; conflict?: string | null; published?: boolean }[]
   expected: MasterResponse
 }
 type Body = LocationCodingEnvelope | (MasterRequest & { proposalHash: string })
 export type PendingCommand = Scope & {
   stamp: string; kind: 'coding' | 'master'; body: Body; expected: unknown
-  phase: 'UNKNOWN' | 'ROLLED_BACK' | 'CONFLICT'
+  phase: 'UNKNOWN' | 'ROLLED_BACK' | 'CONFLICT' | 'UNREGISTERED'
 }
 type Api = {
   post: (scope: Scope, kind: PendingCommand['kind'], body: Body) => Promise<unknown>
   get: (scope: Scope, batch: string) => Promise<unknown>
+  resolve?: (scope: Scope, batch: string) => Promise<unknown>
 }
 const object = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 const text = (x: unknown): x is string => typeof x === 'string' && !!x.trim()
@@ -110,15 +112,23 @@ export function checkMaster(scope: Scope, input: MasterRequest, raw: unknown): r
     !Array.isArray(raw.changes) || !object(raw.expected) || !sameId(raw.expected.commandBatchId, raw.commandBatchId) ||
     raw.expected.floorRevision !== raw.baseFloorRevision + 1 || raw.expected.versionContentRevision !== raw.baseContentRevision + 1 ||
     raw.expected.idempotentReplay !== false || !validMasterResult(input, raw.expected, true)) return false
-  return raw.changes.every(change => {
+  const published = new Set<string>()
+  const valid = raw.changes.every(change => {
     if (!object(change) || !id(change.logicalId) || !text(change.kind) || !text(change.after) ||
         !nullableCode(change.reference) || !nullableCode(change.conflict)) return false
+    if (Object.hasOwn(change, 'published') && typeof change.published !== 'boolean') return false
+    if (change.published) {
+      if (change.kind !== 'SpaceLocationRevision' || !text(change.reference) || published.has(id(change.logicalId))) return false
+      published.add(id(change.logicalId))
+    }
     try {
       const after = JSON.parse(change.after)
       const before = change.before == null ? null : JSON.parse(String(change.before))
       return sameId(after.LogicalId, change.logicalId) && (before == null || sameId(before.LogicalId, change.logicalId))
     } catch { return false }
   })
+  return valid && (raw.publishedLocationCount === published.size ||
+    !Object.hasOwn(raw, 'publishedLocationCount') && raw.changes.every(x => !Object.hasOwn(x, 'published')))
 }
 
 function sameTree(a: unknown, b: unknown, name = ''): boolean {
@@ -170,20 +180,24 @@ export function expectedCoding(body: LocationCodingEnvelope, proposal: IPreviewS
 const prefix = 'cp6.space.master.v1.'
 export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: Api) {
   const pending = shallowRef<PendingCommand | null>(null)
+  const comparison = shallowRef<Body | null>(null)
   let generation = 0
   const scope = () => ({ version: id(version.value), floor: id(floor.value) })
   const slot = (s: Scope) => prefix + s.version + '.' + s.floor
   function restore() {
     generation++
     pending.value = null
+    comparison.value = null
     const stamp = identityStamp()
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const storageKey = sessionStorage.key(i)
       if (!storageKey?.startsWith(prefix)) continue
       const stored: PendingCommand = JSON.parse(sessionStorage.getItem(storageKey)!)
       if (stored.stamp !== stamp) sessionStorage.removeItem(storageKey)
-      else if (storageKey === slot(scope()) && sameId(stored.version, version.value) && sameId(stored.floor, floor.value))
-        pending.value = stored
+      else if (sameId(stored.version, version.value) && sameId(stored.floor, floor.value)) {
+        if (storageKey === slot(scope())) pending.value = stored
+        if (storageKey === slot(scope()) + '.comparison') comparison.value = stored.body
+      }
     }
   }
   function save(record: PendingCommand) {
@@ -208,20 +222,33 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
         slot(record) !== slot(scope()) || !id(record.floor) || !id(record.version)) throw new Error('原命令身份不匹配')
     const current = ticket()
     // 先同步落盘。写入失败时请求不得离开页面。
-    if (!lookup) save({ ...record, phase: 'UNKNOWN' })
+    if (!lookup || record.phase === 'UNREGISTERED') save({ ...record, phase: 'UNKNOWN' })
     const snapshot = pending.value!
     let response: unknown
     try {
       response = lookup ? await api.get(scope(), command.commandBatchId) : await api.post(scope(), record.kind, snapshot.body)
     } catch (error) {
       if (!current()) throw new Error('已切换编辑对象')
-      if (!lookup && object(error) && object(error.response) && object(error.response.data)) {
+      if (object(error) && object(error.response) && object(error.response.data)) {
         const status = error.response.status
         const code = error.response.data.code
         const action = object(error.response.data.recovery) ? error.response.data.recovery.action : null
-        if (status === 409 && action === 'create-new-command-batch')
+        if (lookup) {
+          // 404 也可能是撤权。核对只在当前页面有效，刷新后仍须先查回。
+          if (snapshot.phase === 'UNKNOWN' && status === 404 && code === 404 &&
+              error.response.data.message === 'RESOURCE_NOT_FOUND' && api.resolve) {
+            const reply = await api.resolve(scope(), command.commandBatchId)
+            if (!current() || pending.value !== snapshot) throw new Error('已切换编辑对象')
+            if (object(reply) && required(reply, ['modelVersionId', 'floorLogicalId', 'commandBatchId', 'registration']) &&
+                sameId(reply.modelVersionId, record.version) && sameId(reply.floorLogicalId, record.floor) &&
+                sameId(reply.commandBatchId, command.commandBatchId) && reply.registration === 'NOT_REGISTERED')
+              pending.value = { ...snapshot, phase: 'UNREGISTERED' }
+          }
+        } else if (status === 409 && action === 'create-new-command-batch')
           save({ ...record, phase: 'CONFLICT' })
-        else if (status === 503 && code === 'TECHNICAL_RETRY' ||
+        else if (status === 403 && code === 'SPACE_PERMISSION_DENIED' ||
+            status === 503 && (code === 'TECHNICAL_RETRY' || code === 'SPACE_AUTHORITY_UNAVAILABLE') ||
+            status === 409 && code === 'SPACE_COMMAND_CONFLICT' && action === 'reload-floor-scene' ||
             status === 409 && ['retry-command-batch', 'preview-master-again', 'preview-location-codes-again'].includes(String(action)) ||
             [400, 409, 422].includes(Number(status)) && text(code) &&
             ['SPACE_CODING_PROPOSAL_STALE', 'SPACE_FLOOR_REVISION_CONFLICT', 'SPACE_VERSION_CONFLICT',
@@ -245,12 +272,28 @@ export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: 
     if (!pending.value) throw new Error('没有可恢复的命令')
     return execute(pending.value, pending.value.phase !== 'ROLLED_BACK')
   }
+  function retryUnregistered() {
+    if (pending.value?.phase !== 'UNREGISTERED') throw new Error('请先核对原命令的登记情况')
+    return execute(pending.value, false)
+  }
+  function endUnregistered(confirm: () => boolean) {
+    const record = pending.value
+    if (record?.phase !== 'UNREGISTERED' || record.stamp !== identityStamp() || !confirm() ||
+        pending.value !== record || record.stamp !== identityStamp() || slot(record) !== slot(scope())) return false
+    sessionStorage.setItem(slot(record) + '.comparison', JSON.stringify({
+      stamp: record.stamp, version: record.version, floor: record.floor, body: record.body,
+    }))
+    comparison.value = record.body
+    clear()
+    return true
+  }
   function discard() {
-    if (pending.value?.phase === 'UNKNOWN') throw new Error('结果未知，请先按原编号查回')
+    if (pending.value?.phase === 'UNKNOWN' || pending.value?.phase === 'UNREGISTERED')
+      throw new Error('请先按原编号查回或确认结束未登记的操作')
     clear()
   }
   watch([version, floor], restore, { immediate: true, flush: 'sync' })
   window.addEventListener(AUTH_EVENT, restore)
   onBeforeUnmount(() => { generation++; window.removeEventListener(AUTH_EVENT, restore) })
-  return { pending, send, recover, discard, ticket, scope }
+  return { pending, comparison, send, recover, retryUnregistered, endUnregistered, discard, ticket, scope }
 }

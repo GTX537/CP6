@@ -17,6 +17,8 @@ const options: AxiosRequestConfig = {
   }],
 }
 type Scope = Pick<PendingCommand, 'version' | 'floor'>
+// 404 只是核对的中间结果，交由恢复流程统一提示。
+const lookupOptions = { ...options, handleErrorLocally: true }
 const path = ({ version, floor }: Scope) => `${root}/versions/${version}/floors/${floor}`
 
 export const masterApi = {
@@ -27,7 +29,10 @@ export const masterApi = {
     return http.post<unknown, unknown>(path(scope) + (kind === 'coding' ? '/location-codes:apply' : '/master-commands:apply'), body, options)
   },
   get(scope: Scope, batch: string) {
-    return http.get<unknown, unknown>(path(scope) + '/command-batches/' + batch, options)
+    return http.get<unknown, unknown>(path(scope) + '/command-batches/' + batch, lookupOptions)
+  },
+  resolve(scope: Scope, batch: string) {
+    return http.get<unknown, unknown>(path(scope) + '/command-batches/' + batch + '/registration', lookupOptions)
   },
 }
 

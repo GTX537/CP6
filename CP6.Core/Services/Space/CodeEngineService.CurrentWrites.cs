@@ -66,6 +66,7 @@ public partial class CodeEngineService
                 {
                     if (generation)
                     {
+                        await SpaceSourceIdentityService.HoldTargetAsync(_db, token);
                         await _db.Database.ExecuteSqlRawAsync("""
                             LOCK TABLE public."Space_CodeRule", public."Space_Site", public."Space_Floor",
                                 public."Space_Zone", public."Space_Aisle", public."Space_Rack" IN SHARE MODE

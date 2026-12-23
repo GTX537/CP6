@@ -63,6 +63,16 @@ public sealed class SpaceDesignCodingController(
         return result.HasValue ? Ok(result.Value) : NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" });
     }
 
+    [HttpGet("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}/registration")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public async Task<IActionResult> ReadCommandRegistration(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct)
+    {
+        var registered = await service.ReadMasterRegistrationAsync(versionId, floorLogicalId, commandBatchId, ct);
+        if (!registered.HasValue) return NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" });
+        return Ok(new { modelVersionId = versionId, floorLogicalId, commandBatchId,
+            registration = registered.Value ? "REGISTERED" : "NOT_REGISTERED" });
+    }
+
     [HttpPost(
         "versions/{versionId:guid}/floors/{floorLogicalId:guid}/location-codes:preview")]
     [RequirePermission("space", "model:edit", UseProblemDetails = true)]

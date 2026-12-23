@@ -309,8 +309,8 @@ public class SceneService : ISceneService
             foreach (var rackId in dto.Deletes?.Racks ?? new List<Guid>())
             {
                 // ch04 §7.1：有已发布库位 → Restrict；全草稿/停用 → 库位连带删（旧 E-003 全拦废止）
-                if (await _db.Space_Locations.AnyAsync(l => l.RackId == rackId && l.Status == 1, token))
-                    throw new BizException("E-SPACE-403");
+                await SpaceMasterService.CheckTopologyAsync(_db, _db.Space_Locations.Where(l => l.RackId == rackId),
+                    "E-SPACE-403", token);
                 var children = await _db.Space_Locations.Where(l => l.RackId == rackId).ToListAsync(token);
                 if (children.Count > 0)
                 {
@@ -325,6 +325,9 @@ public class SceneService : ISceneService
             {
                 // SetNull：保留货架但解除巷道关联
                 var racks = await _db.Space_Racks.Where(r => r.AisleId == aisleId).ToListAsync(token);
+                var rackIds = racks.Select(r => r.Id).ToArray();
+                await SpaceMasterService.CheckTopologyAsync(_db, _db.Space_Locations
+                    .Where(l => l.RackId.HasValue && rackIds.Contains(l.RackId.Value)), "E-SPACE-402", token);
                 foreach (var r in racks) r.AisleId = null;
                 var e = await _db.Space_Aisles.FirstOrDefaultAsync(a => a.Id == aisleId, token);
                 if (e != null) _db.Space_Aisles.Remove(e);

@@ -265,6 +265,8 @@ const locationCodingBusy = ref(false)
 const revisionConflict = ref(false)
 const master = useMasterCommand(versionId, floorLogicalId, masterApi)
 const pendingMaster = master.pending
+const comparisonInput = master.comparison
+const needsLookup = computed(() => pendingMaster.value?.phase === 'UNKNOWN' || pendingMaster.value?.phase === 'UNREGISTERED')
 class MasterStopped extends Error {}
 const masterReview = ref<InstanceType<typeof SpaceMasterReview>>()
 const previousCoding = ref<IPreviewSpaceLocationCodesResponse | null>(null)
@@ -3013,7 +3015,14 @@ function masterFailed(error: unknown) {
     ElMessage.warning(t('提交结果尚未核实，请按原编号查回'))
     return
   }
+  if (pendingMaster.value?.phase === 'UNREGISTERED') {
+    ElMessage.info(t('当前未登记，可按原编号重发或确认结束后重新预览'))
+    return
+  }
   const reasons: Record<string, string> = {
+    SPACE_PERMISSION_DENIED: '当前没有编辑权限，恢复权限后可按原编号重试',
+    SPACE_AUTHORITY_UNAVAILABLE: '权限服务暂不可用，稍后可按原编号重试',
+    SPACE_COMMAND_CONFLICT: '命令发生冲突，请核对当前楼层后重新预览',
     SPACE_CODING_PROPOSAL_STALE: '草稿或编码规则已更改，请对照原输入重新预览',
     SPACE_FLOOR_REVISION_CONFLICT: '楼层已更改，请刷新后重新预览',
     SPACE_VERSION_CONFLICT: '版本已更改，请对照原输入重新预览',
@@ -3291,12 +3300,13 @@ async function applyCadReviewChanges(changeIds: string[]): Promise<void> {
   }
 }
 
-async function retryUnsavedEnvelope(): Promise<void> {
+async function retryUnsavedEnvelope(resend = false): Promise<void> {
   if (!pendingMaster.value || saveState.value === 'saving') return
   const active = viewTicket()
   saveState.value = 'saving'
   try {
-    await master.recover()
+    if (resend) await master.retryUnregistered()
+    else await master.recover()
     if (!active()) return
     savedMaster()
     await loadScene()
@@ -3307,15 +3317,42 @@ async function retryUnsavedEnvelope(): Promise<void> {
   }
 }
 
-async function refreshAndReplayUnsaved(): Promise<void> {
-  if (pendingMaster.value?.phase === 'UNKNOWN' || saveState.value === 'saving') return
+async function endUnregistered(): Promise<void> {
+  if (saveState.value === 'saving') return
+  try {
+    if (!master.endUnregistered(() => window.confirm(t(
+      '确认结束这次未登记的操作？原输入会保留供对照。迟到的原请求仍可能生效，请核对最新楼层后再确认。',
+    )))) return
+  } catch {
+    ElMessage.error(t('无法保存对照输入，请导出原命令后再试'))
+    return
+  }
+  await refreshAndReplayUnsaved(true)
+}
+
+async function refreshAndReplayUnsaved(ended = false): Promise<void> {
+  if (needsLookup.value || saveState.value === 'saving') return
   const active = viewTicket()
   const envelope = unsavedEnvelope.value
   const codingEnvelope = unsavedCodingEnvelope.value
-  if (!envelope && !codingEnvelope) return
+  const original = envelope ?? codingEnvelope
+  if (!original) return
+  const previousScene = designScene.value
+  const sequence = sceneRequest + 1
+  saveState.value = 'saving'
+  await loadScene()
+  if (!active()) return
+  saveState.value = 'failed'
+  if (sequence !== sceneRequest || designScene.value === previousScene ||
+      envelope !== unsavedEnvelope.value || codingEnvelope !== unsavedCodingEnvelope.value) return
+  // 原请求可能先于刷新到达。此时不能给同一份输入自动换前驱再办一次。
+  if (ended && (floor.value?.revisionNumber !== original.expectedFloorRevision ||
+      designScene.value?.contentRevision !== original.expectedContentRevision)) {
+    discardUnsavedEnvelope(false)
+    ElMessage.warning(t('草稿已变化，请先核对原输入和当前结果，再选择要重新预览的改动'))
+    return
+  }
   if (codingEnvelope) {
-    await loadScene()
-    if (!active()) return
     master.discard()
     unsavedCodingEnvelope.value = null
     if (locationCodingPreview.value) previousCoding.value = locationCodingPreview.value
@@ -3336,8 +3373,6 @@ async function refreshAndReplayUnsaved(): Promise<void> {
   const layoutCommands = layoutEnvelope
     ? envelope.commands.map((command) => ({ ...command, commandId: '' }))
     : []
-  await loadScene()
-  if (!active()) return
   master.discard()
   revisionConflict.value = false
   unsavedEnvelope.value = null
@@ -3351,15 +3386,15 @@ async function refreshAndReplayUnsaved(): Promise<void> {
   }
 }
 
-function discardUnsavedEnvelope(): void {
-  if (pendingMaster.value?.phase === 'UNKNOWN' || saveState.value === 'saving') return
+function discardUnsavedEnvelope(notify = true): void {
+  if (needsLookup.value || saveState.value === 'saving') return
   master.discard()
   locationCodingPreview.value = null
   unsavedEnvelope.value = null
   unsavedCodingEnvelope.value = null
   revisionConflict.value = false
   saveState.value = 'idle'
-  ElMessage.info('本地未同步命令已放弃')
+  if (notify) ElMessage.info('本地未同步命令已放弃')
 }
 
 function selectedSnapshots(): EditorObjectSnapshot[] {
@@ -3974,13 +4009,21 @@ function tabClientInstanceId(): string {
       </div>
 
     <div v-if="(revisionConflict || pendingMaster) && (unsavedEnvelope || unsavedCodingEnvelope)" class="revision-recovery" role="alert">
-      <strong>{{ pendingMaster?.phase === 'UNKNOWN' ? '提交结果待查，保留原命令' : pendingMaster?.phase === 'CONFLICT' ? '编号已用于其他内容' : '提交未完成，输入已保留' }}</strong>
+      <strong>{{ pendingMaster?.phase === 'UNREGISTERED' ? '服务端暂未登记此命令' : pendingMaster?.phase === 'UNKNOWN' ? '提交结果待查，保留原命令' : pendingMaster?.phase === 'CONFLICT' ? '编号已用于其他内容' : '提交未完成，输入已保留' }}</strong>
         <span>命令包 {{ unsavedCommandBatchId?.slice(0, 8) }}… 已保留。</span>
-      <button v-if="pendingMaster" type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope">{{ pendingMaster.phase === 'ROLLED_BACK' ? '按原编号重试' : '按原编号查回' }}</button>
-      <button v-if="pendingMaster?.phase !== 'UNKNOWN'" type="button" @click="refreshAndReplayUnsaved">刷新并重新预览</button>
+      <button v-if="pendingMaster" type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope()">{{ pendingMaster.phase === 'ROLLED_BACK' ? '按原编号重试' : '按原编号查回' }}</button>
+      <template v-if="pendingMaster?.phase === 'UNREGISTERED'">
+        <button type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope(true)">按原编号和原内容重发</button>
+        <button type="button" :disabled="saveState === 'saving'" @click="endUnregistered">结束这次未登记的操作</button>
+      </template>
+      <button v-if="!needsLookup" type="button" :disabled="saveState === 'saving'" @click="refreshAndReplayUnsaved()">刷新并重新预览</button>
         <button type="button" @click="exportRecoveryDraft">导出</button>
-      <button v-if="pendingMaster?.phase !== 'UNKNOWN'" type="button" class="danger" @click="discardUnsavedEnvelope">放弃</button>
+      <button v-if="!needsLookup" type="button" class="danger" :disabled="saveState === 'saving'" @click="discardUnsavedEnvelope()">放弃</button>
       </div>
+      <details v-if="comparisonInput" class="comparison-input">
+        <summary>查看已结束操作的原输入</summary>
+        <pre>{{ JSON.stringify(comparisonInput, null, 2) }}</pre>
+      </details>
 
       <div class="projection-surface" :class="`mode-${projectionMode}`">
         <SpaceStudioChecklist
@@ -4492,6 +4535,7 @@ function tabClientInstanceId(): string {
   left:308px;
   right:336px;
   display:flex;
+  flex-wrap:wrap;
   align-items:center;
   gap:10px;
   padding:10px 12px;
@@ -4503,6 +4547,8 @@ function tabClientInstanceId(): string {
 .revision-recovery span { color:var(--space-studio-muted); }
 .revision-recovery button { min-height:44px; border:1px solid var(--space-studio-border); border-radius:6px; color:var(--space-studio-text); background:var(--space-studio-panel-raised); }
 .revision-recovery button.danger { border-color:var(--space-studio-blocking); }
+.comparison-input { position:absolute; z-index:18; bottom:36px; left:12px; max-width:90%; padding:8px; background:var(--space-studio-panel-raised); }
+.comparison-input pre { max-height:35vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 
 .calibration-panel {
   box-sizing:border-box;

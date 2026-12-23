@@ -52,6 +52,19 @@ describe('编码确认与命令恢复', () => {
     expect(wrapper.findAll('button').at(-1)?.attributes('disabled')).toBeDefined()
     await wrapper.get('button').trigger('click')
     await expect(confirmation).resolves.toBe(false)
+    const retirement = { ...master, publishedLocationCount: 1, changes: [{ ...change, logicalId: uuid(3),
+      kind: 'SpaceLocationRevision', published: true, before: JSON.stringify({ LogicalId: uuid(3), LifecycleState: 0 }),
+      after: JSON.stringify({ LogicalId: uuid(3), LifecycleState: 2 }), conflict: null }] }
+    expect(checkMaster(scope, input, { ...retirement, publishedLocationCount: 0 })).toBe(false)
+    if (!checkMaster(scope, input, retirement)) throw new Error('退役预览被拒绝')
+    const approved = wrapper.vm.review(retirement)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain('申请移除')
+    expect(wrapper.text()).toContain('已发布 · 仓库绑定')
+    await wrapper.get('input').setValue('隐藏此行')
+    expect(wrapper.text()).toContain('已发布库位 1（隐藏 1）')
+    await wrapper.findAll('button').at(-1)!.trigger('click')
+    await expect(approved).resolves.toBe(true)
     wrapper.unmount()
   })
 
@@ -137,5 +150,104 @@ describe('编码确认与命令恢复', () => {
     await expect(late).rejects.toThrow()
     expect(state.pending.value).toBeNull()
     wrapper.unmount()
+  })
+})
+
+describe('没有登记时的恢复和重新预览', () => {
+  const problem = (status: number, code: string, action?: string) =>
+    ({ response: { status, data: { status, code, recovery: { action } } } })
+  const missing = { response: { status: 404, data: { code: 404, message: 'RESOURCE_NOT_FOUND' } } }
+  const registration = { modelVersionId: scope.version, floorLogicalId: scope.floor, commandBatchId: body.commandBatchId,
+    registration: 'NOT_REGISTERED' }
+  function open(post = vi.fn(), get = vi.fn().mockRejectedValue(missing), resolve = vi.fn().mockResolvedValue(registration)) {
+    let state!: ReturnType<typeof useMasterCommand>
+    const api = { post, get, resolve }
+    const wrapper = mount(defineComponent({ setup() {
+      state = useMasterCommand(ref(scope.version), ref(scope.floor), api)
+      return () => h('div')
+    } }))
+    return { wrapper, state, post, get, resolve }
+  }
+
+  it.each([
+    ['断网', new Error('模拟断网')], ['服务端异常', problem(500, 'INTERNAL_ERROR')],
+    ['网关没有禁止缓存标记', new Error('命令响应缺少禁止缓存标记')],
+  ])('%s 时刷新先查回，同体重试仅在核实未登记后可用', async (_, failure) => {
+    const post = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce(expected)
+    const first = open(post)
+    await expect(first.state.send('coding', body, expected)).rejects.toBeTruthy()
+    expect(() => first.state.discard()).toThrow()
+    first.wrapper.unmount()
+    const next = open(post)
+    await expect(next.state.recover()).rejects.toBeTruthy()
+    expect(next.get).toHaveBeenCalledOnce()
+    expect(next.resolve).toHaveBeenCalledWith(scope, body.commandBatchId)
+    expect(next.state.pending.value?.phase).toBe('UNREGISTERED')
+    expect(next.state.pending.value?.body).toEqual(body)
+    expect(post).toHaveBeenCalledOnce()
+    expect(() => next.state.discard()).toThrow()
+    await expect(next.state.retryUnregistered()).resolves.toEqual(expected)
+    expect(post.mock.calls[1]).toEqual(post.mock.calls[0])
+    expect(next.state.pending.value).toBeNull()
+    next.wrapper.unmount()
+  })
+
+  it.each([
+    problem(403, 'SPACE_PERMISSION_DENIED', 'request-access'),
+    problem(503, 'SPACE_AUTHORITY_UNAVAILABLE'),
+    problem(409, 'SPACE_COMMAND_CONFLICT', 'reload-floor-scene'),
+    problem(409, 'SPACE_CODING_PROPOSAL_STALE', 'preview-location-codes-again'),
+  ])('明确写前拒绝后保留输入，允许原样重发或换稿 %j', async error => {
+    const vm = open(vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(expected))
+    await expect(vm.state.send('coding', body, expected)).rejects.toBeTruthy()
+    expect(vm.state.pending.value?.phase).toBe('ROLLED_BACK')
+    await vm.state.recover()
+    expect(vm.post.mock.calls[1]).toEqual(vm.post.mock.calls[0])
+    expect(vm.get).not.toHaveBeenCalled()
+    vm.wrapper.unmount()
+  })
+
+  it.each([null, {}, { ...registration, registration: 'REGISTERED' }, { ...registration, floorLogicalId: uuid(77) },
+    { ...registration, modelVersionId: '' }, { ...registration, commandBatchId: null }])(
+    '404 后登记核对未通过仍保留原编号 %j', async reply => {
+      const vm = open(vi.fn().mockRejectedValue(new Error('断线')), undefined, vi.fn().mockResolvedValue(reply))
+      await expect(vm.state.send('coding', body, expected)).rejects.toBeTruthy()
+      await expect(vm.state.recover()).rejects.toBeTruthy()
+      expect(vm.state.pending.value?.phase).toBe('UNKNOWN')
+      expect(() => vm.state.discard()).toThrow()
+      expect(vm.post).toHaveBeenCalledOnce()
+      vm.wrapper.unmount()
+    })
+
+  it('明确结束后保存原输入供比对，旧请求不能清新键，同身份刷新先查回', async () => {
+    let finish!: (data: unknown) => void
+    const post = vi.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('模拟中断'))
+    const vm = open(post)
+    const late = vm.state.send('coding', body, expected)
+    await expect(vm.state.recover()).rejects.toBeTruthy()
+    expect(vm.state.pending.value?.phase).toBe('UNREGISTERED')
+    vm.wrapper.unmount()
+    const next = open(post)
+    expect(next.state.pending.value?.phase).toBe('UNKNOWN')
+    await expect(next.state.recover()).rejects.toBeTruthy()
+    expect(next.state.endUnregistered(() => false)).toBe(false)
+    expect(next.state.pending.value?.body).toEqual(body)
+    expect(next.state.endUnregistered(() => true)).toBe(true)
+    expect(next.state.comparison.value).toEqual(body)
+    const other = { ...body, commandBatchId: uuid(16) }
+    await expect(next.state.send('coding', other, { ...expected, commandBatchId: uuid(16) })).rejects.toBeTruthy()
+    finish(expected)
+    await expect(late).rejects.toThrow()
+    expect(next.state.pending.value?.body).toEqual(other)
+    next.wrapper.unmount()
+    const restored = open()
+    expect(restored.state.pending.value?.body).toEqual(other)
+    expect(restored.state.comparison.value).toEqual(body)
+    session.stamp = '模拟身份 B'
+    window.dispatchEvent(new Event('identity-change'))
+    expect(restored.state.comparison.value).toBeNull()
+    expect(restored.state.pending.value).toBeNull()
+    restored.wrapper.unmount()
   })
 })

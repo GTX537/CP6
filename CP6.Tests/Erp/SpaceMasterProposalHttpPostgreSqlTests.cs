@@ -120,10 +120,30 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 .Concat(copy.AffectedLocations!.Select(x => x.Revision.LogicalId)).Order());
         Assert.Equal(stock, await PalletStockRows(h));
         Assert.Single(await h.Db.WmsBins.ToArrayAsync());
+        var remove = new SpaceMasterCommand(null, new(1, Guid.NewGuid(), lease.ClientInstanceId, lease.LeaseId,
+            copy.FloorRevision, copy.VersionContentRevision,
+            [new(Guid.NewGuid(), "DeleteRack", rack.Id!.Value, DeleteObject: new(true))]));
+        using var plannedRemoval = await host.Send(OperationsRequest(actor, HttpMethod.Post, path + "preview", remove));
+        Assert.True(plannedRemoval.IsSuccessStatusCode, await OperationsFailure(plannedRemoval));
+        var removal = (await plannedRemoval.Content.ReadFromJsonAsync<SpaceMasterProposal>())!;
+        Assert.Equal(1, removal.PublishedLocationCount);
+        Assert.Contains(removal.Changes, x => x.LogicalId == source && x.Published && x.Conflict == null);
+        Assert.All(await space.LocationRevisions.AsNoTracking().Where(x => x.LogicalId == source).ToArrayAsync(),
+            x => Assert.Equal(SpaceLifecycleState.Active, x.LifecycleState));
+        using var retired = await host.Send(OperationsRequest(actor, HttpMethod.Post, path + "apply",
+            remove with { ProposalHash = removal.ProposalHash }));
+        Assert.True(retired.IsSuccessStatusCode, await OperationsFailure(retired));
+        var pair = await space.LocationRevisions.AsNoTracking().Where(x => x.LogicalId == source).ToArrayAsync();
+        Assert.Equal(SpaceLifecycleState.Active, pair.Single(x => x.ModelVersionId == published.Id).LifecycleState);
+        Assert.Equal(SpaceLifecycleState.RemoveRequested, pair.Single(x => x.ModelVersionId == version.Id).LifecycleState);
+        Assert.All(pair, x => Assert.Equal(prior.LocationCode, x.LocationCode));
+        Assert.Equal(1, (await h.Db.Space_Locations.AsNoTracking().SingleAsync(x => x.Id == source)).Status);
+        Assert.Equal(stock, await PalletStockRows(h));
+        Assert.Equal(bin, JsonSerializer.Serialize(await h.Db.WmsBins.AsNoTracking().SingleAsync(x => x.Id == source)));
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task SpaceMasterProposal_drag_preview_is_read_only_and_rebuild_cannot_remove_bound_location()
+    public async Task SpaceMasterProposal_drag_preview_is_read_only_and_bound_removal_requires_confirmation()
     {
         await using var h = await Seed();
         await GrantSpaceDesignActions(h, "model:edit", "model:read", "model:publish");
@@ -178,18 +198,31 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             result.FloorRevision, result.VersionContentRevision,
             [new(Guid.NewGuid(), "DeleteRack", geometry.Rack, DeleteObject: new(true))]));
         var removed = await Preview(remove);
-        Assert.Contains(removed.Changes, x => x.LogicalId == location.LogicalId && x.Conflict == "protected-location");
-        using var denied = await Send("apply", remove with { ProposalHash = removed.ProposalHash });
+        var zoneId = (await space.ZoneRevisions.AsNoTracking().SingleAsync()).LogicalId;
+        var rename = remove with { Layout = remove.Layout! with { CommandBatchId = Guid.NewGuid(), Commands =
+            [new(Guid.NewGuid(), "UpdateRack", geometry.Rack, UpdateRack: new(zoneId, null, "R2", "模拟改码", null, null,
+                1500, 1200, 0, 0, 4000, 1100, 3400, [new(1, 0, 1200, 1, 1, 1000, 1100, 0, null)]))] } };
+        var blocked = await Preview(rename);
+        Assert.Contains(blocked.Changes, x => x.LogicalId == location.LogicalId && x.Conflict == "protected-location");
+        using var denied = await Send("apply", rename with { ProposalHash = blocked.ProposalHash });
         Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+        Assert.Contains(removed.Changes, x => x.LogicalId == location.LogicalId && x.Reference == "wms-bound" && x.Conflict == null);
         using var legacy = await host.Send(OperationsRequest(actor, HttpMethod.Post, path + "/layout-commands", remove.Layout));
         Assert.Equal(HttpStatusCode.Conflict, legacy.StatusCode);
         Assert.Single(await space.ElementCommandBatches.ToArrayAsync());
         Assert.Equal(SpaceLifecycleState.Active, (await space.LocationRevisions.AsNoTracking().SingleAsync()).LifecycleState);
         Assert.Empty(await h.Db.Space_Locations.ToArrayAsync());
         Assert.Empty(await h.Db.WmsBins.ToArrayAsync());
+        using var retired = await Send("apply", remove with { ProposalHash = removed.ProposalHash });
+        Assert.True(retired.IsSuccessStatusCode, await OperationsFailure(retired));
+        var marked = await space.LocationRevisions.AsNoTracking().SingleAsync();
+        Assert.Equal(SpaceLifecycleState.RemoveRequested, marked.LifecycleState);
+        Assert.Equal("SIMULATED", marked.LocationCode);
+        Assert.Equal(location.ExternalBindingState, marked.ExternalBindingState);
+        Assert.Equal(2, await space.ElementCommandBatches.CountAsync());
         var ready = await ReadyInput(h, space, site, version.Id);
         await Freezer(h).FreezeAsync(ready);
-        using var frozen = await Send("apply", remove with { ProposalHash = removed.ProposalHash });
+        using var frozen = await Send("apply", remove with { Layout = remove.Layout! with { CommandBatchId = Guid.NewGuid() }, ProposalHash = removed.ProposalHash });
         Assert.Equal(HttpStatusCode.Conflict, frozen.StatusCode);
         Assert.Contains("SOURCE_VERSION_FROZEN", await frozen.Content.ReadAsStringAsync());
         using var recovered = await host.Send(OperationsRequest(actor, HttpMethod.Get, path + "/command-batches/" + result.CommandBatchId));
@@ -293,5 +326,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             AND "MenuId"={menu} AND "ActionCode"='model:read'
             """);
         Assert.Equal(absent, await Hidden(keyPath));
+        using var editOnly = await Apply(command);
+        Assert.True(editOnly.IsSuccessStatusCode, await OperationsFailure(editOnly));
+        Assert.True((await editOnly.Content.ReadFromJsonAsync<ApplySpaceLocationCodesResponse>())!.IdempotentReplay);
     }
 }

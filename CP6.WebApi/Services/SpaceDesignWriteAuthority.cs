@@ -18,8 +18,15 @@ internal sealed class SpaceDesignWriteAuthority(
     IServiceScopeFactory scopeFactory,
     ISpaceExecutionContext execution) : ISpaceDesignWriteAuthority, ISpaceDraftSourceWriter
 {
-    public async Task SaveDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
-        Guid batch, Guid[] locations, CancellationToken ct)
+    public Task HoldReferencesAsync(SpaceContext space, bool coding, CancellationToken ct) =>
+        WithCoreAsync(space, core => SpaceSourceIdentityService.HoldDesignReferencesAsync(core, coding, ct), ct);
+
+    public Task SaveDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
+        Guid batch, Guid[] locations, CancellationToken ct) =>
+        WithCoreAsync(space, core => SpaceSourceIdentityService.SaveDesignEditAsync(core, execution.ActorId,
+            site, version, floor, content, batch, locations, t => space.SaveChangesAsync(t), ct), ct);
+
+    private async Task WithCoreAsync(SpaceContext space, Func<CP6Context, Task> action, CancellationToken ct)
     {
         await using var scope = scopeFactory.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -29,8 +36,7 @@ internal sealed class SpaceDesignWriteAuthority(
         await core.Database.UseTransactionAsync(space.Database.CurrentTransaction!.GetDbTransaction(), ct);
         try
         {
-            await SpaceSourceIdentityService.SaveDesignEditAsync(core, execution.ActorId, site, version, floor, content,
-                batch, locations, t => space.SaveChangesAsync(t), ct);
+            await action(core);
         }
         catch (OrderPriceCorrectionException error) when (error.Status is 404 or 409 or 422)
         {

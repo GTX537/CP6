@@ -11,6 +11,8 @@ namespace CP6.Space.Infrastructure;
 
 public interface ISpaceDraftSourceWriter
 {
+    Task HoldReferencesAsync(SpaceContext space, bool coding, CancellationToken ct);
+
     Task SaveDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
         Guid batch, Guid[] locations, CancellationToken ct);
 }
@@ -27,7 +29,7 @@ public sealed partial class SpaceDesignV1Service
         SpaceLayoutCommandContract.UpdateAisle, SpaceLayoutCommandContract.UpdateRack, SpaceLayoutCommandContract.DeleteRack,
         SpaceLayoutCommandContract.DeleteZone, SpaceLayoutCommandContract.DeleteAisle
     ];
-    private sealed record Reference(string Reason, string Evidence);
+    private sealed record Reference(string Reason, string Evidence, bool Published, bool Bound);
     private sealed class Review(string? expected)
     {
         public string? Expected { get; } = expected;
@@ -38,9 +40,9 @@ public sealed partial class SpaceDesignV1Service
 
     private static void RequireActiveDraft(SpaceModel model, SpaceModelVersion version)
     {
-        if (model.ActiveDraftVersionId != version.Id || version.ModelId != model.Id ||
-            version.Status != SpaceVersionStatus.Draft || version.Purpose != SpaceModelVersionPurpose.Production)
-            throw Conflict(SpaceErrorCodes.VersionStateInvalid, "只允许编辑本站点当前的生产设计草稿。", "reload-current-resource");
+        if (version.ModelId != model.Id || version.Status != SpaceVersionStatus.Draft ||
+            version.Purpose != SpaceModelVersionPurpose.PlanningScenario && model.ActiveDraftVersionId != version.Id)
+            throw Conflict(SpaceErrorCodes.VersionStateInvalid, "只允许编辑当前设计草稿或本站点的规划草稿。", "reload-current-resource");
     }
 
     public async Task<SpaceMasterProposal> PreviewMasterAsync(Guid versionId, Guid floorLogicalId,
@@ -89,7 +91,23 @@ public sealed partial class SpaceDesignV1Service
         }
     }
 
-    public async Task<JsonElement?> ReadMasterResultAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct)
+    public Task<JsonElement?> ReadMasterResultAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct) =>
+        ReadOwnBatchAsync<JsonElement>(versionId, floorLogicalId, commandBatchId, async batches =>
+        {
+            var body = await batches
+                .Where(x => x.ResultFloorRevision != null && x.ResultVersionContentRevision != null &&
+                    _context.ElementCommandRecords.Any(r => r.CommandBatchId == x.Id && r.ModelVersionId == versionId &&
+                        r.FloorLogicalId == floorLogicalId && MasterCommandTypes.Contains(r.CommandType)))
+                .Select(x => x.ResponseJson).SingleOrDefaultAsync(ct);
+            return body == null ? null : JsonSerializer.Deserialize<JsonElement>(body);
+        }, ct);
+
+    // 只核对本人在该楼层的登记，不披露其他提交人。当前没有登记不代表迟到的请求已撤销。
+    public Task<bool?> ReadMasterRegistrationAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct) =>
+        ReadOwnBatchAsync<bool>(versionId, floorLogicalId, commandBatchId, async batches => await batches.AnyAsync(ct), ct);
+
+    private async Task<T?> ReadOwnBatchAsync<T>(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
+        Func<IQueryable<SpaceElementCommandBatch>, Task<T?>> read, CancellationToken ct) where T : struct
     {
         EnsureExecutionContext();
         // 独立读事务不接收本事务临时写入或保存点内的结果。
@@ -103,15 +121,11 @@ public sealed partial class SpaceDesignV1Service
             EnsureReadable(model);
             if (!await _context.FloorRevisions.AsNoTracking().AnyAsync(x => x.ModelVersionId == versionId &&
                 x.LogicalId == floorLogicalId, ct)) return null;
-            var body = await _context.ElementCommandBatches.AsNoTracking()
+            var result = await read(_context.ElementCommandBatches.AsNoTracking()
                 .Where(x => x.ModelVersionId == versionId && x.FloorLogicalId == floorLogicalId &&
-                    x.Id == commandBatchId && x.AppliedBy == _execution.ActorId &&
-                    x.ResultFloorRevision != null && x.ResultVersionContentRevision != null &&
-                    _context.ElementCommandRecords.Any(r => r.CommandBatchId == x.Id && r.ModelVersionId == versionId &&
-                        r.FloorLogicalId == floorLogicalId && MasterCommandTypes.Contains(r.CommandType)))
-                .Select(x => x.ResponseJson).SingleOrDefaultAsync(ct);
+                    x.Id == commandBatchId && x.AppliedBy == _execution.ActorId));
             await CommitModelEditAsync(tx, ct);
-            return body == null ? null : JsonSerializer.Deserialize<JsonElement>(body);
+            return result;
         }
         catch (SpaceProblemException error) when (error.StatusCode is 403 or 404) { return null; }
     }
@@ -121,44 +135,40 @@ public sealed partial class SpaceDesignV1Service
         Guid[] ids, bool coding, CancellationToken ct)
     {
         var refs = new Dictionary<Guid, Reference>();
-        void Protect(Guid id, string reason, string evidence)
+        void Protect(Guid id, string reason, string evidence, bool published = false)
         {
             refs.TryGetValue(id, out var previous);
-            refs[id] = new(previous?.Reason ?? reason, Hash($"{previous?.Evidence}\n{reason}\n{evidence}"));
+            refs[id] = new(previous?.Reason ?? reason, Hash($"{previous?.Evidence}\n{reason}\n{evidence}"),
+                published || previous?.Published == true, reason == "wms-bound" || previous?.Bound == true);
         }
         var tenant = _execution.TenantId;
         if (_context.Database.IsNpgsql() && (_writeAuthority != null || _codingRules is Cp6SpaceLocationCodeRuleProvider))
         {
-            if (coding)
-                await _context.Database.ExecuteSqlRawAsync("""
-                    LOCK TABLE public."Space_CodeRule" IN SHARE MODE
-                    """, ct);
-            await _context.Database.ExecuteSqlRawAsync("""
-                LOCK TABLE public."Space_Site",public."Space_Floor",public."Space_Zone",public."Space_Aisle",
-                    public."Space_Rack",public."Space_Location",public."T_WmsBin",
-                    cp6_wms_space_target_v1.definitions,cp6_space_source_v1.observations IN SHARE MODE
-                """, ct);
+            if (_writeAuthority is not ISpaceDraftSourceWriter writer)
+                throw new SpaceProblemException("SPACE_AUTHORITY_UNAVAILABLE", 503, "暂时无法核对原位置，请稍后重试。", retryable: true);
+            await writer.HoldReferencesAsync(_context, coding, ct);
             var anchors = await _context.Database.SqlQuery<Anchor>($"""
-                SELECT a.id AS "Id",a.reason AS "Reason",a.evidence AS "Evidence"
+                SELECT a.id AS "Id",a.reason AS "Reason",a.evidence AS "Evidence",a.published AS "Published"
                 FROM (
-                    SELECT "Id" id,'wms-bound' reason,"Version"::text evidence,1 priority FROM public."T_WmsBin"
+                    SELECT "Id" id,'wms-bound' reason,"Version"::text evidence,1 priority,false published FROM public."T_WmsBin"
                     WHERE "TenantId"={tenant} AND "Id"=ANY({ids})
-                    UNION ALL SELECT s,'mapping-reference',digest,2 FROM cp6_wms_space_target_v1.definitions d,
+                    UNION ALL SELECT s,'mapping-reference',digest,2,false FROM cp6_wms_space_target_v1.definitions d,
                         LATERAL unnest(d.member_ids) s WHERE tenant_id={tenant} AND member_ids && {ids} AND s=ANY({ids})
-                    UNION ALL SELECT "Id",'published-reference',"Version"::text,3 FROM public."Space_Location"
+                    UNION ALL SELECT "Id",'published-reference',"Version"::text,3,"Status"=1 FROM public."Space_Location"
                     WHERE "TenantId"={tenant} AND "Id"=ANY({ids}) AND ("Status"<>0 OR "Version">0 OR "CodeOrigin"<>1)
-                    UNION ALL SELECT source_id,'source-reference',operation_id::text,4 FROM cp6_space_source_v1.observations
+                    UNION ALL SELECT source_id,'source-reference',operation_id::text,4,false FROM cp6_space_source_v1.observations
                     WHERE tenant_id={tenant} AND site_id={model.SiteId} AND source_id=ANY({ids})
                 ) a ORDER BY a.id,a.priority,a.evidence DESC
                 """).ToArrayAsync(ct);
-            foreach (var anchor in anchors) Protect(anchor.Id, anchor.Reason, anchor.Evidence);
+            foreach (var anchor in anchors) Protect(anchor.Id, anchor.Reason, anchor.Evidence, anchor.Published);
         }
         if (ids.Length == 0) return refs;
         var published = await (from l in _context.LocationRevisions.AsNoTracking()
             join v in _context.Versions.AsNoTracking() on l.ModelVersionId equals v.Id
             where v.ModelId == model.Id && (v.Status == SpaceVersionStatus.Published || v.Status == SpaceVersionStatus.Superseded)
-                && ids.Contains(l.LogicalId) select new { l.LogicalId, v.Id }).OrderBy(x => x.Id).ToArrayAsync(ct);
-        foreach (var item in published) Protect(item.LogicalId, "published-reference", item.Id.ToString("D"));
+                && ids.Contains(l.LogicalId) select new { l.LogicalId, v.Id, v.Status, l.LifecycleState }).OrderBy(x => x.Id).ToArrayAsync(ct);
+        foreach (var item in published) Protect(item.LogicalId, "published-reference", item.Id.ToString("D"),
+            item.Status == SpaceVersionStatus.Published && item.LifecycleState == SpaceLifecycleState.Active);
         var links = await _context.LocationExternalBindings.AsNoTracking()
             .Where(x => x.ModelVersionId == versionId && ids.Contains(x.LocationLogicalId))
             .OrderBy(x => x.Id).Select(x => new { x.LocationLogicalId, x.Id }).ToArrayAsync(ct);
@@ -175,6 +185,7 @@ public sealed partial class SpaceDesignV1Service
         public Guid Id { get; init; }
         public string Reason { get; init; } = "";
         public string Evidence { get; init; } = "";
+        public bool Published { get; init; }
     }
 
     private static string Values(PropertyValues values) =>
@@ -191,6 +202,13 @@ public sealed partial class SpaceDesignV1Service
             .Where(x => x.Entity.ModelVersionId == version.Id && x.Entity is not SpaceFloorRevision).ToArray();
         var racks = entries.Where(x => x.Entity is SpaceRackRevision && x.State != EntityState.Unchanged)
             .Select(x => x.Entity.LogicalId).ToHashSet();
+        racks.UnionWith(entries.Where(x => x.Entity is SpaceRackLevelRevision && x.State != EntityState.Unchanged)
+            .Select(x => ((SpaceRackLevelRevision)x.Entity).RackLogicalId));
+        var reassigned = entries.Where(x => x.Entity is SpaceRackRevision && x.State == EntityState.Modified &&
+            x.Properties.Any(p => p.IsModified && p.Metadata.Name is
+                nameof(SpaceRackRevision.ZoneLogicalId) or nameof(SpaceRackRevision.AisleLogicalId) or
+                nameof(SpaceRackRevision.FloorLogicalId) or nameof(SpaceRackRevision.RackCode)))
+            .Select(x => x.Entity.LogicalId).ToHashSet();
         var affected = entries.Where(x => x.State != EntityState.Unchanged ||
             x.Entity is SpaceLocationRevision l && l.RackLogicalId.HasValue && racks.Contains(l.RackLogicalId.Value))
             .OrderBy(x => x.Entity.LogicalId).ToArray();
@@ -200,20 +218,29 @@ public sealed partial class SpaceDesignV1Service
         foreach (var entry in affected)
         {
             var item = entry.Entity;
-            var reason = refs.GetValueOrDefault(item.LogicalId)?.Reason;
+            var reference = item is SpaceLocationRevision ? refs.GetValueOrDefault(item.LogicalId) : null;
+            var reason = reference?.Reason;
             var before = entry.State == EntityState.Added ? null : Values(entry.OriginalValues);
             var after = Values(entry.CurrentValues);
             var blocked = false;
             if (item is SpaceLocationRevision location)
             {
-                reason ??= CodingProtectionReason(location) ?? (location.SourceId.HasValue ? "source-reference" : null);
-                // 移动父货架允许保留原物理锚。改挂、缩格、复活及删除不能覆盖受保护的位置。
-                blocked = reason != null && before != after;
+                reason ??= CodingProtectionReason(location);
+                // 退役只改本草稿的生命周期。受保护的父项归属或编码即使不在库位行上也要核对。
+                var retiring = entry.State == EntityState.Modified &&
+                    location.LifecycleState == SpaceLifecycleState.RemoveRequested &&
+                    entry.Properties.All(p => !p.IsModified || p.Metadata.Name == nameof(location.LifecycleState));
+                var canRetire = retiring && (reference == null && location.ExternalBindingState == SpaceExternalBindingState.Unbound ||
+                    review != null && (reference?.Published == true || reference?.Bound == true ||
+                        location.ExternalBindingState != SpaceExternalBindingState.Unbound));
+                blocked = reason != null && (location.RackLogicalId is Guid parent && reassigned.Contains(parent) ||
+                    before != after && !canRetire);
             }
             var conflict = blocked ? "protected-location" : review?.Conflicts.GetValueOrDefault(item.LogicalId);
-            if (item is SpaceLocationRevision { LocationCode.Length: > 100 } && before != after)
+            if (item is SpaceLocationRevision { LocationCode.Length: > 100 } &&
+                (entry.State == EntityState.Added || entry.Property(nameof(SpaceLocationRevision.LocationCode)).IsModified))
                 conflict = "invalid-code";
-            changes.Add(new(item.GetType().Name, item.LogicalId, before, after, reason, conflict));
+            changes.Add(new(item.GetType().Name, item.LogicalId, before, after, reason, conflict, reference?.Published == true));
         }
         var hash = Hash(JsonSerializer.Serialize(new
         {
@@ -229,7 +256,7 @@ public sealed partial class SpaceDesignV1Service
                 throw Conflict(SpaceErrorCodes.CodingProposalStale, "草稿或关联事实已变化，请重新预览。", "preview-master-again");
         }
         if (changes.Any(x => x.Conflict == "protected-location"))
-            throw Conflict("SPACE_LOCATION_REFERENCED", "受保护位置不能删除、改挂或重建，请保留原位置。", "preview-master-again");
+            throw Conflict("SPACE_LOCATION_REFERENCED", "受保护位置不能改码或改挂。移除或缩格须先预览并确认退役。", "preview-master-again");
         if (changes.Any(x => x.Conflict != null) || review?.Conflicts.Count > 0)
             throw Conflict(SpaceErrorCodes.CodingConflict, "编码存在冲突或超过 100 字符，请调整后重新预览。", "preview-master-again");
         return ids;
@@ -238,7 +265,8 @@ public sealed partial class SpaceDesignV1Service
     private async Task SaveMasterAsync(SpaceModel model, SpaceModelVersion version, SpaceElementCommandBatch batch,
         Guid[] locations, CancellationToken ct)
     {
-        if (locations.Length > 0 && _context.Database.IsNpgsql() && _writeAuthority is ISpaceDraftSourceWriter writer)
+        if (version.Purpose == SpaceModelVersionPurpose.Production && locations.Length > 0 &&
+            _context.Database.IsNpgsql() && _writeAuthority is ISpaceDraftSourceWriter writer)
             await writer.SaveDesignAsync(_context, model.SiteId, batch.ModelVersionId, batch.FloorLogicalId,
                 version.ContentRevision - 1,
                 batch.Id, locations, ct);
@@ -254,11 +282,12 @@ public sealed partial class SpaceDesignV1Service
         await tx.RollbackAsync(ct);
     }
 
-    private async Task AuthorizeReplayAsync(SpaceElementCommandBatch batch, CancellationToken ct)
+    private async Task AuthorizeReplayAsync(SpaceElementCommandBatch batch, Review? review, CancellationToken ct)
     {
         if (batch.AppliedBy != _execution.ActorId)
             throw NotFound(SpaceErrorCodes.VersionNotFound, "设计版本");
-        if (!_context.Database.IsNpgsql()) return;
+        // 旧写入口已经在本事务核过当前编辑权和站点。新预览确认的重放继续核读权。
+        if (review == null || !_context.Database.IsNpgsql()) return;
         if (_writeAuthority == null || _context.Database.CurrentTransaction == null)
             throw NotFound(SpaceErrorCodes.VersionNotFound, "设计版本");
         await _writeAuthority.AuthorizeAsync(_context, "space:model:read", ct);

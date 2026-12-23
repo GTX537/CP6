@@ -2,6 +2,7 @@ using System.Globalization;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms;
 using Microsoft.EntityFrameworkCore;
 using static CP6.Core.Services.Integration.MainOwnerOperationJournalV1;
 
@@ -9,20 +10,38 @@ namespace CP6.Core.Services.Space;
 
 public sealed partial class SpaceSourceIdentityService
 {
-    // 已发布过、已有正式锚或曾被目标定义引用的码不可重建。历史来源也不能随父项物理删除。
+    // 与目标定义写者共享同一租户锁。必须先于原生表锁取得，保存点回滚时登记随之撤销。
+    internal static Task HoldTargetAsync(CP6Context db, CancellationToken ct) =>
+        new SpaceTargetDefinitionStoreV1(db).Hold(ct);
+
+    internal static async Task HoldDesignReferencesAsync(CP6Context db, bool coding, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction == null) throw Conflict();
+        await HoldTargetAsync(db, ct);
+        if (coding)
+            await db.Database.ExecuteSqlRawAsync("""LOCK TABLE public."Space_CodeRule" IN SHARE MODE""", ct);
+        // 来源登记先取得原生位置的共享锁。与它互斥，无需在只允许追加的原件表上取得写权限。
+        await db.Database.ExecuteSqlRawAsync("""
+            LOCK TABLE public."Space_Site",public."Space_Floor",public."Space_Zone",public."Space_Aisle",
+                public."Space_Rack" IN SHARE MODE;
+            LOCK TABLE public."Space_Location" IN SHARE ROW EXCLUSIVE MODE;
+            LOCK TABLE public."T_WmsBin" IN SHARE MODE
+            """, ct);
+    }
+
+    // 改码保留历史码和仓库锚保护。停用、改挂及删除则核正式定义和登记，发布状态由旧入口按操作判定。
     internal static async Task RequireUnreferencedAsync(CP6Context db, Guid[] ids, bool removing, CancellationToken ct)
     {
         if (!db.Database.IsNpgsql() || ids.Length == 0) return;
         var tenant = db.CurrentTenantId;
         if (db.Database.CurrentTransaction == null) throw Conflict();
-        await db.Database.ExecuteSqlRawAsync("""
-            LOCK TABLE public."T_WmsBin", cp6_wms_space_target_v1.definitions IN SHARE MODE
-            """, ct);
+        if (!removing)
+            await db.Database.ExecuteSqlRawAsync("""LOCK TABLE public."T_WmsBin" IN SHARE MODE""", ct);
         if (await db.Database.SqlQuery<bool>($"""
             SELECT EXISTS (
-                SELECT FROM public."Space_Location" WHERE "TenantId"={tenant} AND "Id"=ANY({ids})
+                SELECT FROM public."Space_Location" WHERE NOT {removing} AND "TenantId"={tenant} AND "Id"=ANY({ids})
                   AND ("Version">0 OR "Status"<>0 OR "CodeOrigin"<>1)
-                UNION ALL SELECT FROM public."T_WmsBin" WHERE "TenantId"={tenant} AND "Id"=ANY({ids})
+                UNION ALL SELECT FROM public."T_WmsBin" WHERE NOT {removing} AND "TenantId"={tenant} AND "Id"=ANY({ids})
                 UNION ALL SELECT FROM cp6_wms_space_target_v1.definitions
                   WHERE tenant_id={tenant} AND member_ids && {ids}
                 UNION ALL SELECT FROM cp6_space_source_v1.observations

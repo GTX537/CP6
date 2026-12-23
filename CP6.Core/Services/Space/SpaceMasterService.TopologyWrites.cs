@@ -66,7 +66,8 @@ public partial class SpaceMasterService
         => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorWrite + LocationRead, token => UpdateFloorCoreAsync(id, d, user, token));
 
     public Task DeleteFloorAsync(Guid id)
-        => ExecuteTopologyMutationAsync("space-floor:delete", FloorWrite + FloorChildrenRead + LocationRead, token => DeleteFloorCoreAsync(id, token));
+        => ExecuteTopologyMutationAsync("space-floor:delete", FloorWrite + FloorChildrenRead + LocationWrite,
+            token => DeleteFloorCoreAsync(id, token), checkReferences: true);
 
     public Task<Guid> CreateZoneAsync(ZoneDto d, string? user)
         => ExecuteTopologyMutationAsync<Guid>("space-floor:edit", FloorRead + ZoneWrite, token => CreateZoneCoreAsync(d, user, token));
@@ -87,7 +88,8 @@ public partial class SpaceMasterService
         => ExecuteTopologyMutationAsync<Guid>("space-floor:edit", ZoneRead + AisleRead + RackWrite, token => CreateRackCoreAsync(d, user, token));
 
     public Task UpdateRackAsync(Guid id, RackDto d, string? user)
-        => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorRead + AisleRead + RackWrite + LocationWrite, token => UpdateRackCoreAsync(id, d, user, token));
+        => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorRead + AisleRead + RackWrite + LocationWrite,
+            token => UpdateRackCoreAsync(id, d, user, token), checkReferences: true);
 
     public Task DeleteAisleAsync(Guid id, string? mode = null, Guid? targetAisleId = null, string? user = null)
         => !_db.Database.IsNpgsql()
@@ -95,7 +97,7 @@ public partial class SpaceMasterService
             : mode == "deactivate"
                 ? DeactivateAndDeleteTopologyAsync(id, rack: false, user)
                 : ExecuteTopologyMutationAsync("space-floor:edit", DeleteAisleLocks,
-                    token => DeleteAisleCoreAsync(id, mode, targetAisleId, user, withinParent: true, token));
+                    token => DeleteAisleCoreAsync(id, mode, targetAisleId, user, withinParent: true, token), checkReferences: true);
 
     public Task DeleteRackAsync(Guid id, string? mode = null, Guid? targetRackId = null, string? user = null)
         => !_db.Database.IsNpgsql()
@@ -103,7 +105,7 @@ public partial class SpaceMasterService
             : mode == "deactivate"
                 ? DeactivateAndDeleteTopologyAsync(id, rack: true, user)
                 : ExecuteTopologyMutationAsync("space-floor:edit", DeleteRackLocks,
-                    token => DeleteRackCoreAsync(id, mode, targetRackId, user, withinParent: true, token));
+                    token => DeleteRackCoreAsync(id, mode, targetRackId, user, withinParent: true, token), checkReferences: true);
 
     private async Task RequireCurrentRackAisleAsync(Guid zoneId, Guid? aisleId, CancellationToken token)
     {
@@ -112,14 +114,16 @@ public partial class SpaceMasterService
     }
 
 
-    private Task ExecuteTopologyMutationAsync(string permission, string tableLocks, Func<CancellationToken, Task> body)
+    private Task ExecuteTopologyMutationAsync(string permission, string tableLocks, Func<CancellationToken, Task> body,
+        bool checkReferences = false)
         => ExecuteTopologyMutationAsync<bool>(permission, tableLocks, async token =>
         {
             await body(token);
             return true;
-        });
+        }, checkReferences);
 
-    private async Task<T> ExecuteTopologyMutationAsync<T>(string permission, string tableLocks, Func<CancellationToken, Task<T>> body)
+    private async Task<T> ExecuteTopologyMutationAsync<T>(string permission, string tableLocks, Func<CancellationToken, Task<T>> body,
+        bool checkReferences = false)
     {
         if (!_db.Database.IsNpgsql()) return await body(CancellationToken.None);
         if (_topologyAdministration?.Owns(_db) != true || _topologySession == null)
@@ -129,6 +133,8 @@ public partial class SpaceMasterService
             return await _topologyAdministration.ExecuteWithKnownAbortAsync(permission, _topologySession.CurrentActor,
                 async (actor, token) =>
                 {
+                    if (checkReferences)
+                        await SpaceSourceIdentityService.HoldTargetAsync(_db, token);
                     await _db.Database.ExecuteSqlRawAsync(tableLocks, token);
                     var result = await body(token);
                     if (await _topologySession.CurrentActor(token) != actor.UserId)

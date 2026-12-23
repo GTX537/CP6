@@ -6,11 +6,14 @@ public sealed record SpaceMasterCommand(
     string? ProposalHash = null);
 
 public sealed record SpaceMasterChange(string Kind, Guid LogicalId, string? Before, string After,
-    string? Reference, string? Conflict);
+    string? Reference, string? Conflict, bool Published = false);
 
 public sealed record SpaceMasterProposal(Guid ModelVersionId, Guid FloorLogicalId, Guid CommandBatchId,
     long BaseFloorRevision, long BaseContentRevision, string ProposalHash,
-    IReadOnlyList<SpaceMasterChange> Changes, System.Text.Json.JsonElement Expected);
+    IReadOnlyList<SpaceMasterChange> Changes, System.Text.Json.JsonElement Expected)
+{
+    public int PublishedLocationCount => Changes.Count(x => x.Published);
+}
 
 public static class SpaceDesignCodingContract
 {

@@ -28,9 +28,10 @@ public sealed class SceneGeometryAuthorityV1(CP6Context db, IamAdministrationV1?
             LOCK TABLE public."Space_Site", public."Space_Floor" IN SHARE MODE;
             LOCK TABLE public."Space_Zone", public."Space_Aisle", public."Space_Rack", public."Space_Marker",
                 public."Space_Location", public."T_WmsBin" IN SHARE ROW EXCLUSIVE MODE
-            """, body);
+            """, body, checkReferences: true);
 
-    private async Task<T> ExecuteWithLocksAsync<T>(CP6Context context, string locks, Func<CancellationToken, Task<T>> body)
+    private async Task<T> ExecuteWithLocksAsync<T>(CP6Context context, string locks, Func<CancellationToken, Task<T>> body,
+        bool checkReferences = false)
     {
         if (!ReferenceEquals(context, db) || administration?.Owns(db) != true || session == null)
             throw new OrderPriceCorrectionException("SPACE_SCENE_AUTHORITY_UNAVAILABLE", 503);
@@ -39,6 +40,7 @@ public sealed class SceneGeometryAuthorityV1(CP6Context db, IamAdministrationV1?
             return await administration.ExecuteWithKnownAbortAsync("space-floor:edit", session.CurrentActor,
                 async (actor, token) =>
                 {
+                    if (checkReferences) await SpaceSourceIdentityService.HoldTargetAsync(db, token);
                     await db.Database.ExecuteSqlRawAsync(locks, token);
                     var result = await body(token);
                     if (await session.CurrentActor(token) != actor.UserId)

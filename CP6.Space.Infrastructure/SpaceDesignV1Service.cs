@@ -730,12 +730,12 @@ public sealed partial class SpaceDesignV1Service :
             Guid floorLogicalId,
             ApplySpaceElementCommandBatchRequest request,
             CancellationToken cancellationToken = default) =>
-        ApplyElementCommandsCoreAsync(
+        RetryEditAsync(() => ApplyElementCommandsCoreAsync(
             versionId,
             floorLogicalId,
             request,
             SpaceCadReviewWorkspaceVersions.MaximumApplyChanges,
-            cancellationToken);
+            cancellationToken));
 
     private async Task<ApplySpaceElementCommandBatchResponse>
         ApplyElementCommandsCoreAsync(
@@ -759,7 +759,7 @@ public sealed partial class SpaceDesignV1Service :
         {
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
-            var original = await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, cancellationToken);
+            var original = await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
             if (original != null)
             {
                 await CommitModelEditAsync(transaction, cancellationToken);
@@ -1273,7 +1273,7 @@ public sealed partial class SpaceDesignV1Service :
         {
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
-            var original = await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, cancellationToken);
+            var original = await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
             if (original != null)
             {
                 await CommitModelEditAsync(transaction, cancellationToken);
@@ -3038,7 +3038,7 @@ public sealed partial class SpaceDesignV1Service :
                 recoveryAction: "preview-warehouse-template-again");
         }
 
-        var applied = await ApplyLayoutCommandsCoreAsync(
+        var applied = await RetryEditAsync(() => ApplyLayoutCommandsCoreAsync(
             versionId,
             floorLogicalId,
             commandBatch,
@@ -3048,7 +3048,7 @@ public sealed partial class SpaceDesignV1Service :
             floor => floor.ConfigureBoundary(
                 TemplateFloorBoundary(templateFloor),
                 "LOCAL_MM_Z_UP"),
-            cancellationToken);
+            cancellationToken));
         return new ApplySpaceWarehouseTemplateFloorResponse(
             SpaceWarehouseTemplateContract.SchemaVersion,
             templateId,
@@ -4968,6 +4968,7 @@ public sealed partial class SpaceDesignV1Service :
         ReadLayoutCommandReplayAsync(
             Guid commandBatchId,
             string requestHash,
+            Review? review,
             CancellationToken cancellationToken)
     {
         var batch = await _context.ElementCommandBatches
@@ -4977,7 +4978,7 @@ public sealed partial class SpaceDesignV1Service :
                 cancellationToken);
         if (batch is null)
             return null;
-        await AuthorizeReplayAsync(batch, cancellationToken);
+        await AuthorizeReplayAsync(batch, review, cancellationToken);
         if (!string.Equals(batch.RequestHash, requestHash, StringComparison.Ordinal))
         {
             throw Conflict(
@@ -5013,7 +5014,7 @@ public sealed partial class SpaceDesignV1Service :
                 cancellationToken);
         if (batch is null)
             return null;
-        await AuthorizeReplayAsync(batch, cancellationToken);
+        await AuthorizeReplayAsync(batch, null, cancellationToken);
         if (!string.Equals(batch.RequestHash, requestHash, StringComparison.Ordinal))
         {
             throw Conflict(
@@ -5473,7 +5474,6 @@ public sealed partial class SpaceDesignV1Service :
     {
         if (location.ExternalBindingState != SpaceExternalBindingState.Unbound)
             return "wms-bound";
-        if (location.SourceId.HasValue) return "source-reference";
         return location.CodeOrigin switch
         {
             SpaceLocationCodeOrigin.Imported => "imported-code",
@@ -5628,6 +5628,7 @@ public sealed partial class SpaceDesignV1Service :
         ReadElementCommandReplayAsync(
             Guid commandBatchId,
             string requestHash,
+            Review? review,
             CancellationToken cancellationToken)
     {
         var batch = await _context.ElementCommandBatches
@@ -5637,7 +5638,7 @@ public sealed partial class SpaceDesignV1Service :
                 cancellationToken);
         if (batch is null)
             return null;
-        await AuthorizeReplayAsync(batch, cancellationToken);
+        await AuthorizeReplayAsync(batch, review, cancellationToken);
         if (!string.Equals(
                 batch.RequestHash,
                 requestHash,

@@ -1,15 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import http from '@/api/http'
-import { designCodingApi } from './designCoding'
+import { designCodingApi, masterApi } from './designCoding'
 
 vi.mock('@/api/http', () => ({
-  default: { post: vi.fn() },
+  default: { post: vi.fn(), get: vi.fn() },
 }))
 
 describe('designCodingApi', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(http.post).mockResolvedValue({})
+  })
+
+  it('查回与登记核对分别绑定原批次，由页面解释 404 并检查禁止缓存标记', async () => {
+    const scope = { version: 'v1', floor: 'f1' }
+    await masterApi.get(scope, 'b1')
+    await masterApi.resolve(scope, 'b1')
+    const base = '/space/design/v1/versions/v1/floors/f1/command-batches/b1'
+    expect(vi.mocked(http.get).mock.calls.map(([url]) => url)).toEqual([base, base + '/registration'])
+    for (const [, config] of vi.mocked(http.get).mock.calls) {
+      expect(config).toMatchObject({ handleErrorLocally: true })
+      if (!Array.isArray(config?.transformResponse)) throw new Error('没有响应检查')
+      const parse = config.transformResponse[0] as (data: string, headers: object, status: number) => unknown
+      for (const status of [200, 400, 403, 404, 409, 422, 500, 503]) {
+        expect(() => parse('{}', {}, status)).toThrow()
+        expect(parse('{}', { 'cache-control': 'no-store' }, status)).toEqual({})
+      }
+    }
   })
 
   it('previews without an edit lease and binds both revision fences', async () => {

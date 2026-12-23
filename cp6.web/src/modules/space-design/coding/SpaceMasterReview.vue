@@ -24,7 +24,8 @@ function describe(raw: string | null | undefined) {
 }
 const rows = computed(() => (proposal.value?.changes ?? []).map(change => ({
   ...change, title: names[change.kind] ?? change.kind, from: describe(change.before), to: describe(change.after),
-  reason: change.reference ? names[change.reference] ?? '受保护' : '',
+  reason: [change.published && change.reference !== 'published-reference' ? '已发布' : '',
+    change.reference ? names[change.reference] ?? '受保护' : ''].filter(Boolean).join(' · '),
 })))
 const matches = computed(() => rows.value.filter(row =>
   [row.title, row.logicalId, row.from, row.to, row.reason, row.conflict ? '冲突' : ''].join(' ').toLowerCase()
@@ -56,6 +57,8 @@ defineExpose({ review, close })
       <p :role="conflicts ? 'alert' : 'status'">
         冲突 {{ conflicts }}（隐藏 {{ conflicts - visible.filter(x => x.conflict).length }}）
         引用 {{ references }}（隐藏 {{ references - visible.filter(x => x.reference).length }}）
+        已发布库位 {{ proposal.publishedLocationCount ?? 0 }}（隐藏 {{ (proposal.publishedLocationCount ?? 0) - visible.filter(x => x.published).length }}）
+        <span v-if="proposal.publishedLocationCount">申请移除只标记当前草稿，实际停用将在发布时检查。</span>
         <strong v-if="conflicts">有未解决的冲突，整批无法写入。</strong>
       </p>
       <input v-model="filter" type="search" placeholder="按对象、编码、引用或冲突筛选" aria-label="筛选变更" @input="page = 0" />
