@@ -17,7 +17,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private sealed record DecisionFixture(Purchase Purchase, IqcInspectionOwnerV1 Author,
             IqcInspectionOwnerV1 Reviewer, SimulatedIqcObservations Evidence, IqcFrozenTaskV1 Task,
             IqcLostCommitReply Commit, OperationsOwnerV1 Authority, IqcStockFixture Stock,
-            IqcPolicyFixture Policy, IqcTechnicalProof Technical) : IAsyncDisposable
+            IqcPolicyFixture Policy, IqcTechnicalProof Technical, QualityFixture Professional,
+            IqcFamilyEvidence Family) : IAsyncDisposable
         {
             public ValueTask DisposeAsync() => Purchase.DisposeAsync();
         }
@@ -25,15 +26,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         private Task<DecisionFixture> SubmittedLeaf(bool complete = true, params IInterceptor[] probes) =>
             SubmitReceiptLeaf(CP6.Tests.Platform.TenantManagementPostgresFixture.Database, "40", complete, null, probes);
 
-        private async Task<DecisionFixture> SubmitReceiptLeaf(string database, string receiptEnd, bool complete,
-            Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, params IInterceptor[] probes)
+        private Task<DecisionFixture> SubmitReceiptLeaf(string database, string receiptEnd, bool complete,
+            Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, params IInterceptor[] probes) =>
+            SubmitMeasuredLeaf(database, receiptEnd, complete, stockSource, null, probes);
+
+        private async Task<DecisionFixture> SubmitMeasuredLeaf(string database, string receiptEnd, bool complete,
+            Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted, params IInterceptor[] probes) =>
+            Assert.Single(await SubmitMeasuredBatch(database, receiptEnd, complete, stockSource, accepted, probes));
+
+        private async Task<DecisionFixture[]> SubmitMeasuredBatch(string database, string receiptEnd, bool complete,
+            Func<Harness, OperationsOwnerV1, IQualityConsumerResultSourceV1>? stockSource, int? accepted,
+            IInterceptor[] probes, string? splitAt = null)
         {
             var commit = new IqcLostCommitReply();
             QualityFixture professional = null!;
-            var purchase = await CreateReceiptLeaf(database, receiptEnd, null, async h =>
+            var purchase = await CreatePurchaseFixture(database, receiptEnd, null, async h =>
             {
                 professional = await fixtures.QualitySetup(h);
-            }, null, [commit, ..probes]);
+            }, null, false, false, [commit, ..probes], splitAt);
             var h = purchase.H;
             foreach (var action in new[] { "query", "add", "edit", "judge", "cancel" })
                 await EngineeringAction(h, "wms-qc-inspection", action);
@@ -42,30 +52,48 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await ActivateIqcPolicy(h, professional, policy, purchase.Gr);
             var authority = IqcAuthority(h);
             var receipt = purchase.Receipt;
-            var part = Assert.Single(receipt.Parts);
             Assert.Equal("READY", (await purchase.Inbound.PreparePurchaseAsync(receipt.Id, purchase.Permit, receipt.ScopeTag, default)).Status);
             Assert.Equal("POSTED", (await purchase.Inbound.PostPurchaseAsync(receipt.Id, purchase.Permit, default)).Status);
-            GoodsReceiptPolicyLeafV1 original;
+            var originals = new List<GoodsReceiptPolicyLeafV1>();
             await using (var tx = await h.Db.Database.BeginTransactionAsync(IsolationLevel.Serializable))
             {
                 await AuthenticationCompletionGateV1.AcquireAsync(h.Db, default);
-                original = (await purchase.Gr.HoldActualQualityBasisWithinOwnerAsync(await Read(h, authority), ScopeEnvironment,
-                    receipt.Id, part.Id, default))!;
+                foreach (var part in receipt.Parts)
+                    originals.Add((await purchase.Gr.HoldActualQualityBasisWithinOwnerAsync(await Read(h, authority),
+                        ScopeEnvironment, receipt.Id, part.Id, default))!);
                 await tx.RollbackAsync();
             }
             var document = professional.Document.Reference;
-            var family = new IqcFamilyEvidence(h, original.Population.Source, RegisterEmpty(original.Mapping, document))
+            var family = new IqcFamilyEvidence(h, originals[0].Population.Source, RegisterEmpty(originals[0].Mapping, document))
                 { AdditionalReader = professional.First };
+            foreach (var other in originals.Skip(1))
+                family.AdditionalLeaves.Add(other.Population.Source, RegisterEmpty(other.Mapping, document));
             var simulation = new SimulatedIqcObservations(h, document);
             var stock = new IqcStockFixture(h);
             var technical = new IqcTechnicalProof();
             var qap = IqcPolicyOwner(h, professional, purchase.Gr, family, new IqcQualityResultReaderV1(h.Db, authority, [simulation]),
                 stockSource?.Invoke(h, authority) ?? stock, technical);
-            await QualityNative(h, (access, ct) => qap.CommitFamilyControlAsync(h.Db, access, family.Owner, family.Registration, ct));
+            foreach (var registration in family.AdditionalLeaves.Values.Prepend(family.Registration))
+                await QualityNative(h, (access, ct) => qap.CommitFamilyControlAsync(h.Db, access, family.Owner, registration, ct));
             var iqc = new IqcInspectionOwnerV1(h.Db, authority, ScopeFence(h), purchase.Gr, purchase.Inbound, qap, simulation);
-            var candidate = Assert.Single((await iqc.DiscoverAsync(new("SIM-GR-SITE", null, null), default)).Items);
-            var id = (await iqc.RegisterAsync(Guid.NewGuid(), new(receipt.Id, part.Id, part.Source, candidate.ScopeTag), default)).TaskId!.Value;
             var reviewer = await IndependentReviewer(h, purchase, professional, family, simulation);
+            var decisions = new List<DecisionFixture>();
+            foreach (var part in receipt.Parts)
+            {
+                var candidate = (await iqc.DiscoverAsync(new("SIM-GR-SITE", null, null), default)).Items
+                    .Single(c => c.ReceiptId == receipt.Id && c.Part.Id == part.Id);
+                var id = (await iqc.RegisterAsync(Guid.NewGuid(), new(receipt.Id, part.Id, part.Source, candidate.ScopeTag), default)).TaskId!.Value;
+                var task = await SubmitSamples(h, iqc, id, document, professional.First, complete,
+                    QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(part.Quantity)), accepted);
+                decisions.Add(new(purchase, iqc, reviewer, simulation, task, commit, authority, stock, policy, technical,
+                    professional, family));
+            }
+            return decisions.ToArray();
+        }
+
+        private static async Task<IqcFrozenTaskV1> SubmitSamples(Harness h, IqcInspectionOwnerV1 iqc, Guid id,
+            EngineeringSourceRefV1 document, Guid reviewer, bool complete, string receiptEnd, int? accepted)
+        {
             var view = await iqc.ReadAsync(id, default);
             await iqc.AssignAsync(Guid.NewGuid(), id, view.Etag, new(view.Revision, h.User, "隔离分派"), default);
             view = await iqc.ReadAsync(id, default);
@@ -83,13 +111,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     var sample = state.TakeSample(state.Slot(slot.Id), new(slot.Id, now, document, document, null), h.User);
                     await Append("SAMPLE", sample, h.User);
                     var input = new IqcMeasurementInputV1(slot.Id, sample.Sample!.Id, 0, null, null, now, document,
-                        document, document, [], "CATEGORICAL", slot.MemberRange!.To == receiptEnd
+                        document, document, [], "CATEGORICAL", (accepted == null ? slot.MemberRange!.To == receiptEnd :
+                            InboundReceiptContractV1.Quantity(slot.MemberRange!.From) >= accepted.Value)
                             ? "MISMATCH" : "MATCH", null, null, null);
                     var measurement = state.Measure(state.Slot(slot.Id), input, h.User, proof);
                     await Append("MEASURE", measurement, h.User);
                     var review = state.Review(state.Slot(slot.Id), new(slot.Id, measurement.Measurement!.Reference, "VERIFIED",
-                        "隔离原观察复核"), professional.First, proof with { Actor = professional.First });
-                    await Append("REVIEW", review, professional.First);
+                        "隔离原观察复核"), reviewer, proof with { Actor = reviewer });
+                    await Append("REVIEW", review, reviewer);
                 }
                 await tx.CommitAsync();
 
@@ -101,7 +130,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             }
             view = await iqc.ReadAsync(id, default);
             await iqc.SubmitAsync(Guid.NewGuid(), id, view.Etag, new(view.Snapshot.Digest), default);
-            return new(purchase, iqc, reviewer, simulation, task, commit, authority, stock, policy, technical);
+            return task;
         }
 
         // 只改变当前资格答复，原件披露与其他夹具继续使用隔离库中实际签发的版本。

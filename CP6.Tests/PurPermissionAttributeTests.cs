@@ -90,14 +90,28 @@ public class PurPermissionAttributeTests
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}"),
         ("POST", "/api/pur/gr/v1/receipts/{id:guid}/grant"),
         ("POST", "/api/pur/gr/v1/receipts/{id:guid}/void"),
-        ("GET", "/api/pur/gr/v1/commands/{id:guid}")
+        ("GET", "/api/pur/gr/v1/commands/{id:guid}"),
+        ("GET", "/api/pur/gr/v1/receipts/{id:guid}/acceptance"),
+        ("GET", "/api/pur/gr/v1/receipts/{id:guid}/inspection-sources"),
+        ("GET", "/api/pur/gr/v1/receipts/{id:guid}/scope-sets/{version:long}"),
+        ("POST", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/apply"),
+        ("GET", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/commands/{key:guid}"),
+        ("POST", "/internal/pur/gr/v1/quality-notices"),
+        ("POST", "/internal/pur/gr/v1/stock-quality-results"),
+        ("GET", "/internal/pur/gr/v1/ingress/{message:guid}"),
+        ("POST", "/internal/pur/gr/v1/receipts/{id:guid}/acceptance/resume"),
+        ("GET", "/internal/pur/gr/v1/facts/{id:guid}/ACCEPTANCE/{version:long}"),
+        ("GET", "/internal/pur/gr/v1/facts/{id:guid}/RECEIPT/{version:long}"),
+        ("GET", "/internal/pur/gr/v1/allocation-manifests/{id:guid}/{kind}/{version:long}"),
+        ("GET", "/internal/pur/gr/v1/receipts/{id:guid}/supply-acceptance")
     ];
 
     [Fact]
     public void GoodsReceipt_ProviderRoutes_HoldOriginalAuthorizationInOwner()
     {
         var routes = HttpEndpoints(typeof(GoodsReceiptController))
-            .Where(e => e.Identity.Template.StartsWith("/api/pur/gr/v1/", StringComparison.Ordinal)).ToArray();
+            .Where(e => e.Identity.Template.StartsWith("/api/pur/gr/v1/", StringComparison.Ordinal) ||
+                        e.Identity.Template.StartsWith("/internal/pur/gr/v1/", StringComparison.Ordinal)).ToArray();
         AssertHttpEndpoints(GoodsReceiptProviderEndpoints, routes.Select(e => e.Identity));
         Assert.All(routes, e => Assert.True(e.RequiresAuthorization && !e.AllowsAnonymous));
     }

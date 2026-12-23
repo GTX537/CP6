@@ -1,6 +1,92 @@
-# WP07-07 来料检验应用前置核查
+# WP07-07 采购来料验收应用
 
-**状态为 BLOCKED。** 本次只提交前置缺口与复现证据。GR 和 PO 的验收应用、页面及供给读取尚未交付，不能据此开放下游。
+## C1 本轮边界
+
+本轮在 `codex/wp07-07` 续接前置核查提交 `d14fd3046e5f0015e9619f2112fddf2ac1f3513b`，对照本地已核实的 `origin/main` `959771915de0ea41763aaa3f66a5eb843fab78ff`。范围取[任务定义](../../task-definitions.json#L13999)、[单卡计划](../../task-plans/WP07.md#wp07-07)、[原验收](../../assessments/20261011/catalogs/operations.json#L32944)及本轮派工。原件提供者和采购准入的九项直接依赖、含拆分的 93 项前置沿用同一基线核查。未修改台账、批准额度、依赖或席位。本阶段状态为 READY，等待独立复核。以下为本机候选，未推送、开 PR、运行 Actions、部署或接触真实库。
+
+**部分作废停在待重新评定。** 未改变专业签发、重评周期、旧实收许可的 VOID 限制或逐槽审批。原有效范围发生变化后，即使旧验收恰好可以用减法得到 70，也不允许据此恢复。保留已提交的历史版本和原键。当前验收量与订单验收量为空，供给当前事实为 UNKNOWN。只有有据全作废才允许 EMPTY_SCOPE。本文末段保留首轮阻塞证据及十一条直接后继，供补卡联验使用。
+
+## 落地与写者边界
+
+| 入口 | 本轮行为 |
+| --- | --- |
+| `POST /internal/pur/gr/v1/quality-notices` | 按真实 IQC 原包中的决定定位签发任务。重建已签发 GR 信封，核专业决定、审批、范围证明、原叶、原坐标域、Family、流、前驱及摘要。运输键可换，异体追加冲突证据。202 只代表收件。 |
+| `POST /api/pur/gr/v1/receipts/{id}/acceptance/apply` | 只提交当前头集合摘要、原键和强标签。先核历史披露及同义结果，当前应用另开 RC 事务，缺一叶或任一专业证明无效均不推进。完整快照替换旧投影。 |
+| `POST /internal/pur/gr/v1/receipts/{id}/acceptance/resume` | 续办使用同一入口和确定性请求号。按原业务流补前驱，只应用当前完整决定。按收货根递增租约，提交前核最新代次及有效期。收件与范围更正有持久唤醒事件。没有部署后台调度器。 |
+| `POST /internal/pur/gr/v1/stock-quality-results` | 按库存原键复读当前可见的真实应用。仅记录库存观察，无收货应用及库存写权。页面也能直接读取已经生效的库存结果。 |
+| 读取与恢复 | 收货单下的 acceptance、inspection-sources、scope-sets、acceptance/commands，以及内部 ingress、facts、allocation-manifests 与 supply-acceptance 复用当前采购和专业披露。按原事实读取历史不代表仍可使用。 |
+| 旧写者 | `POST /api/pur/gr/{grNo}/apply-qc` 继续只查旧表、沿既有 qc 权和旧号处理，见 [旧服务](../../../../CP6.Core/Services/Pur/GoodsReceiptService.cs#L223)。旧号上限 20，原生 GR 在独立 schema 以 UUID 定位，不双写旧表。旧接口、请求及旧角色授权保持不变。 |
+| 动作 | `pur-gr` 新增 inspection.read、acceptance.apply、ingest.quality、ingest.physical。只登记动作，不向旧角色授予。对先前已提交结果重新核读权，撤销写权不能产生新效果。 |
+
+### 事务与数量
+
+1. 普通披露和接收使用 Serializable 快照。写入前持身份门。新应用持 Scope 租约、PO 及 RFQ 或 PR 前缀、到货和 GR，之后由 IQC 复用同一收货准入，批量保持 Stock、IN、来源及专业依据、目录、政策和任务头。不同叶不从任务头回取目录。最终复读任务、观察、专业批准、业务根、前驱、入站完整性和权限。见 [应用根事务](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.cs#L92)、[商业只读复核](../../../../CP6.Core/Services/Wms/IqcInspectionOwnerV1.Commercial.cs)与[批量政策准入](../../../../CP6.Core/Services/Mes/QualityPolicyOwnerV1.PurchaseAdmission.cs#L32)。
+2. 已提交与否取 PostgreSQL 顶层事务和快照。GR 验收应用、逐叶四分区、验收事件、订单投影和命令一次提交。唯一前驱约束确定当前头。40001、40P01 整笔重试，提交应答不明只查原键。历史冲突和更正均不重写原记录。[前滚迁移](../../../../CP6.Persistence.PostgreSql/Migrations/Core/20261223080000_GoodsReceiptAcceptanceV1.cs)增加六个不可变表，原表直接读写角色按 GR、PO 分别继承。
+3. [归约](../../../../CP6.Core/Services/Pur/GoodsReceiptReductionV1.cs)要求每个非空原叶唯一、每个区间连续覆盖完整有效集合，排除段保持原坐标。PO 按原行、交期、份额和收货叶持久化版本化 AcceptedQty，逐段以整数刻度精确换算。出现不可表示的六位边界时整份 PO 投影为 PRECISION_BLOCKED，GR 原件保留。见[订单投影](../../../../CP6.Core/Services/Pur/PurchaseOrderAcceptanceV1.cs)。
+4. [供给读取](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Read.cs#L106)直接返回有效验收原件及读取切点。保留原份额、原范围、单位、根、决定及应用前驱，未新建 GR 供给桶。未对齐、冲突或投影受阻时不发布旧量。库存可用走库存 Owner 的生产预留用途读门，只有唯一归属、完整覆盖才返回值。混池、跨池、混单位、缺非质量限制或专业证明时返回空值，不从合格量推算。
+5. 生产未注册的外部专业来源仍拒绝。隔离数据沿用 GrProfessionalFixture、IsolatedProfessionalOriginals、SimulatedIqcObservations、质量政策及库存非质量限制夹具。专业到货、实物与质量依据、测量、人员与内容资格、正式更正依据、外部召回等为明确的隔离输入。实收、原生事务、IAM、检验状态机、审批、签发、双路原包、收货应用、订单及库存采用均走真实服务。初次逐槽事件以既有状态机和存储在夹具内提交，更正用批量测量、独立复核和重新提交。未覆盖全部采集页面。
+
+## 原验收和剩余出口
+
+沿用 [WP07-06 原项目分工](../WP07-06/AC.md) 和 [R1 两组修订](../../../design-handbook/remediation/08-acceptance-catalog.json#L4046)。下表只标本轮涉及的分项，不核销完整模块。
+
+| 原项 | 本轮证据与边界 |
+| --- | --- |
+| GR-AC021、033、043、049–052，E17–E19，A07–08 | 复用实收、政策和专业签发入口。缺任务、无完整决定均不能当通过，未用抽样 10 代替整批 100。无政策、豁免撤销和跨系统故障仍沿原提供者验收。 |
+| 053–060、062，E20–E28，A09 | 两种顺序、重放、真实更正、异体、补链、整体验收和 PO 后继见运行表。库存不再收货。发件状态不代替应用结果。 |
+| 061、063–064、066、068–070，E29–E30、A14 | 逐叶区间、HOLD、离散与八转六精度、回执和工程缺证。精度微量用纯投影入口验证，未让离散全检伪造分数成员。消耗后非现存量和独立库存义务仍属库存实链。 |
+| 078–079、082–083、086–089、092–095，A11–12、A22 | 获取真实来源及范围，核跨租户、异体、读门和停用。仅交本卡供给读取和当前验收，未交供给合并、开票准入、估价、退货、全量导出或真实机器身份联验。 |
+| 097、099–107、109、111，R00–09、R14–15、R18 | 非前缀作废后原范围可追溯，历史回读与当前采用分离。新范围没有完整专业后继不能裁剪旧版。[实收清单](../../../../CP6.Core/Services/Pur/GoodsReceiptAcceptanceV1.Manifest.cs)仅取有效段，验收清单仅取已接受段。完整作废单独验空域。真实物理更正签发和下游 Handoff 的未证部分沿原分工保留。 |
+| **098、108、110，R10–13、R16–17** | **开放，补卡后回本卡验证**。须对同一原叶出具新总体、逐槽复用或排除批准、新任务、新完整决定及 ScopeProof。联验实收 80、验收 70、拒绝 10，后继先到再唤醒、旧范围迟到、原键恢复、人工与自动竞争、新旧清单和供给替换。当前未伪造或补签。 |
+| COM-GR-ORIGINAL-SCOPE-AND-COMPOSITE-ADOPTION 正反、OPS-IF-013 正反 | 实测采购侧完整参与、40/60、漏叶及错映射。制造总体、MATCH、专业重评和跨系统最终归属不在本轮，不能整项销账。 |
+
+## 页面回执盘点
+
+| 入口 | 核对原件与响应 | 缺字段处理 |
+| --- | --- | --- |
+| 当前状态 | 收货 ID、所需版本、原强标签、逐叶 ID、有效量与单位，另核验收标签目标、摘要、应用与目标 ID、各轴枚举和数量格式。每次刷新可变化的是当前专业决定、收件、应用和库存观察，仍按本次所查原件校验。 | 缺必需字段、错对象、错单位、重复或缺叶均整份放弃。空值仅表示合同允许的待定或未知。 |
+| 直接应用与原键查回 | 共用 matchesAcceptance。意图必须含当前身份、原键、目标、正文摘要、目标应用 ID 和强标签。回执逐值对应 requestKey、receiptId、heads、applicationId、tag，状态须为 COMMITTED。 | 双侧缺失也拒绝，保留 UNKNOWN。仅明确未写入时允许换键。 |
+| 替换与清空 | 无手工数量编辑。刷新、换单、卸载、身份变化同步作废在途请求。明确回滚后可同键同体重试或主动放弃。确认成功、写前确定拒绝、身份失效与放弃均统一比对存档后清理。 | 迟到回包不改新单；损坏记录不自动重发。 |
+
+## 本轮验证记录
+
+证据在 `D:/CP6-test-artifacts/WP07-07/exec-20261223T063756Z/`。步骤名对应同名 `.request`、`.start.json`、`.end.json` 和日志。隔离组另有同名目录中的 `partitions.json`、`summary.json`、`results/*.trx` 与 `cases.json`。每步先设置 HEAVY_WAIT 为 14400，使用 `pwsh -NoProfile -File D:/CP6-local/tools/heavy-guard.ps1 WP0707-C1-<步骤> pwsh -NoProfile -File <证据根>/step.ps1 <步骤> <筛选>`。测试使用 PostgreSQL 18，`eng/development/run-cp6-tests.py --configuration Release --no-build --jobs 1 --timeout-seconds 900`，实际端口与筛选见各步骤原件。范围仅本卡和受影响回归。
+
+| 步骤 | 结果 | 证据含义 |
+| --- | --- | --- |
+| build-catalog、build-flow、build-fixed、build-final | 各 0 错误、314 警告 | 十项目 Release、离线锁定、/m:2。按迁移、首条业务流程、双叶与 HTTP、清单变更分别构建。build-final 是最后的产品输入。 |
+| build-isolation、build-tenant | 0 错误、237 警告 | 只增加隔离拒绝测试。与 build-final 比对十份程序集，只有 CP6.Tests 摘要改变。 |
+| pg-generate | 2/2 | 上一迁移前滚及直接角色授权。生成 Core 目录，依赖目录不变。 |
+| pg-first | 3/3 | 收货先行、更正与作废，另有八位精度与原件引用反例。后两项复用。 |
+| pg-browser | 1/1 | 库存先行。隔离 HTTP 实测 200、202、400、404、409、412 与拒绝禁缓存，确认旧租约、撤权、同体及当前可用的正反例。真实回放一次。 |
+| pg-chain-run | 2/2 | 两原叶、拒绝第二叶和双连接竞争。后版先到、冲突、撤回与全作废。 |
+| pg-manifests | 8/8 | 新增实收与验收清单后的两条业务用例及 6 条采购反射门禁。部分作废保留 [0,20) 和 [40,100)，没有生成第三版验收，全作废两份清单均为空。 |
+| pg-catalog | 20/20 | 8 条权限种子、5 条旧服务、2 条打包目录门禁、5 条真实 GR 提供者回归。 |
+| pg-receipt-run | 4/4 | IQC 后继、抽样不完整拒绝、失效与真实 40/60 实收原件回归。 |
+| pg-owner | 1/1 | 原库存质量应用、可用限制及冻结切点回归。 |
+| pg-isolation、pg-tenant | 首次 0/1，修正后 1/1 | 首次把两个租户同一编号的合法自有单误判为应当不存在。保留同号隔离并增加异号反例，确认不能收件或采用别的租户的决定，零任务可读范围同体拒绝，应用记录为零。 |
+| web-spec、web-accept-run | 15/15、15/15 | 首次为原页面、原件面板和新增组件。组件增加实际样本、换单和放弃回滚后只重验受影响文件。第二次含 5 个既有组件用例，不能把两次计数当成 30 个独立用例。 |
+| web-type、web-type-final、bundle-browser、bundle-ui | 各退出 0 | 两批页面输入分别执行 vue-tsc --build 和本页隔离回放打包。最终页面与 `browser/server-wire.json` 的版本对应。 |
+
+### 证据和复用
+
+- 收货先行用例为 `Wp0707_commercial_first_replay_correction_and_nonprefix_void`。先写入 90/10，此时库存应用待处理。注入 40001、40P01 后原键整笔恢复，COMMIT 后丢应答仍能原键回读。五个成员更正、独立复核和新审批后为 85/15。两版历史均保留，验收清单分别 90 与 85。部分作废后实收 80，当前验收和订单量均空。以新增清单断言的 pg-manifests 结果为准。
+- 库存先行用例为 `Wp0707_stock_first_http_recovery_and_identical_hidden_subkeys`。只用本机回环和隔离库，宿主提供已登记的合成操作员，不接入真实登录。实际库存应用、服务权限和查询均执行。用完整外部限制证明读到 90，加入前五件召回后可用 85，缺一项限制变回未知。内置浏览器连接失败，改用独立 gstack 实例对真实 Vue 组件和隔离 API 回放一次。截图与步骤见 `browser/before.png`、`after.png`、`gstack-replay.json`。未回放整个生产登录和导航。后续增加清单路由、范围版绑定及跨单键冲突检查，未重复这次成功操作。
+- 双叶用例为 `Wp0707_split_40_60_missing_second_leaf_never_partially_advances`。按 40 和 60 建两个实际任务和两个库存根。缺第二叶、第二叶映射错误均无应用。人工和续办者各用一条数据库连接竞争，结果同一 application，39+59=98。补链用例为 `Wp0707_gap_repair_withdrawal_wrong_body_and_revocation`。先收第二版，沿原键补第一版后只采用 65 接受、25 保留、10 拒绝，冲突及撤回不再供数。全作废保留有据空域。
+- 隔离用例为 `Wp0707_other_tenant_and_empty_task_scope_are_indistinguishable_from_missing`。前滚用例为 `Wp0707_forward_preserves_originals_and_only_direct_business_roles_inherit`。精度和引用用例分别为 `Wp0707_eight_place_ranges_preserve_holes_and_refuse_lossy_six_place_projection`、`Wp0707_references_are_required_and_only_the_transport_alias_can_change`。完整方法定位和逐条自查见派工目录的 RECEIPT-C1.md。
+- 历史失败保留。build-owner 漏引数量区间的命名空间。build-candidate 排锁结束时跨项目输入变化，Core 未含新方法而 WebApi 已引用，编译报错。后续以固定输入逐份核对。pg-chain、web-accept-final、pg-receipt 三个启动器漏传锁路径，退出 64，未启动测试，已修正为绝对路径。无单独重复构建基线取红，按必要验证政策保留真实失败及原探针。
+- 本轮未跑全量、未操作外部服务或远端。未部署自动扫描宿主，后台主动派发不能据此算作已运行。真实的当前验收数据供授权读取，外部生产签发、跨目录合并、正式对外消费链路及补卡后的新范围联验均未验证。
+
+### 计数与工时说明
+
+- 9 个成功筛选组共 42 次通过、39 个不同方法，失败、跳过、超时均为 0。目录生成和打包复核分别执行，另两项业务场景因输入及清单断言改变而复验。历史 pg-isolation 红态 1 次，未计入成功组，见同目录 TRX。原始计数、端口与最终未占用情况见 final-steps.json 和 pg-release.json。前端两轮去重 25 项。
+- 本机回放使用隔离宿主提供的合成人员。gstack 在新建独立状态目录中启动，未连接真实用户会话。只执行一次业务回放。服务端原样本与 `cp6.web/src/views/pur/goodsReceiptAcceptanceWire.json` 摘要相同。对真实回执六字段逐个变更，对两个视图及嵌套行逐项注入非法值。未发现需要归档的纯模拟矛盾例外。
+- [现有身份推导](../../../../CP6.Core/Services/Pur/GoodsReceiptProviderV1.cs#L111)以环境、到货和区间确定编号，租户是独立隔离键。首次探针中两租户都是同事件 [0,40)，本租户同号原件按权限可查。修正后同时保留同号和 [0,60) 异号对照，在无任务的本租户单上没有显示别的租户的决定。未放宽任何拒绝断言。
+- 实测测试执行约占墙钟的 28%，含排锁约 41%，超出三分之一目标。等锁区间按并集核算，期间已有本卡步骤执行的部分不重复扣除。总用时未超原卡有效工时及本轮上限。时间明细见回执和 timing.json。
+
+## 首轮前置核查原始记录（C1 前）
+
+**以下为首轮 BLOCKED 结论，仅说明本轮之前的状态。** 首轮只提交前置缺口与复现证据。GR 和 PO 的验收应用、页面及供给读取尚未交付，不能据此开放下游。
 
 ## 必须取得的原件
 
@@ -41,9 +127,9 @@
 - 旧写者 `POST {grNo}/apply-qc` 见 [GoodsReceiptController.cs](../../../../CP6.WebApi/Controllers/Pur/GoodsReceiptController.cs#L69) 与 [GoodsReceiptService.cs](../../../../CP6.Core/Services/Pur/GoodsReceiptService.cs#L223)。本轮保留原逻辑，未验证新单隔离。未改页面、迁移或权限，未运行相应专项、旧组或全量。
 - 恢复条件为专业侧在同一原叶上建立新总体与获批的逐槽重评，能以新周期签发绑定当前范围的完整决定、ScopeProof 和 GR 原包。由主控确认实现归属和采用版本后，以原卡剩余预算续接，先验 GR 先于 Stock 的路径，再验反向顺序。保持原依赖、旧范围失效和采购只读复核边界。
 
-## 直接后继与原验收剩余出口
+## 直接后继与原验收剩余出口（C1 再核）
 
-下表逐条对应 `docs/development/task-definitions.json` 中将 WP07-07 列为直接依赖的 11 张卡。只标责任边界，均未在本轮实施。IQC 重评签发缺口不能转交联验代为实现。
+下表逐条对应 `docs/development/task-definitions.json` 中将 WP07-07 列为直接依赖的 11 张卡。只标责任边界，均未提前实施。IQC 重评签发缺口不能转交联验代为实现。
 
 | 任务 | 定义起始行 | 后续责任 |
 | --- | ---: | --- |

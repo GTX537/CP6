@@ -99,7 +99,9 @@ public static class PurPermissionSeed
     // 新收货目录动作须由授权管理员分配，不从旧收货动作继承。
     public static void EnsureGoodsReceiptProviderActions(CP6Context db)
     {
-        RegisterOwnerActions(db, "pur-gr", [("query", "查看到货与收货原件"), ("scope.void", "应用正式收货范围更正")]);
+        RegisterOwnerActions(db, "pur-gr", [("query", "查看到货与收货原件"), ("scope.void", "应用正式收货范围更正"),
+            ("inspection.read", "读取来料验收与范围证明"), ("acceptance.apply", "应用已核验的来料决定"),
+            ("ingest.quality", "接收来料检验通知"), ("ingest.physical", "接收实物质量应用回执")]);
         RegisterOwnerActions(db, "pur-po", [
             ("query","查看采购订单"), ("source.read","查看采购来源"), ("commercial.read","查看商业原件"),
             ("command.read","查看原命令"), ("work.read","查看履约工作"), ("change.apply","变更未履约分交期"),

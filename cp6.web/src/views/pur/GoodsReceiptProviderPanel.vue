@@ -79,6 +79,7 @@
         <template #default="{ row }">{{ amount(row.partId, true) }}</template>
       </el-table-column>
     </el-table>
+    <GoodsReceiptAcceptance :receipt="receipt" />
     <el-table v-if="arrival" :data="arrival.lines" size="small">
       <el-table-column prop="id" :label="t('原到货行')" />
       <el-table-column prop="item" :label="t('物料')" />
@@ -93,6 +94,7 @@ import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { identityStamp } from '@/auth/identity'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
+import GoodsReceiptAcceptance from './GoodsReceiptAcceptance.vue'
 import {
   canonicalGrId, grProviderApi, matchGrProviderCommand,
   type GrProviderCommand, type GrProviderKind, type GrProviderPart, type GrProviderPending, type GrProviderRange, type GrProviderView,
@@ -121,7 +123,7 @@ const canVoid = computed(() => receipt.value && canonicalGrId(receipt.value.id) 
 const stateLabel: Record<string, string> = {
   REGISTERED: '已登记', AUTHORIZED: '已授权', VOID_SUCCESSOR: '已有范围更正',
   NOT_RECEIVED: '尚无实收原件', RECEIVED: '已实收',
-  UNKNOWN: '未知', PENDING: '待检', EXPLICIT_SKIP: '有据免检', SCOPE_CONFLICT: '等待质量范围后继',
+  UNKNOWN: '未知', PENDING: '待检', EXPLICIT_SKIP: '有据免检', SCOPE_CONFLICT: '待重新评定',
 }
 const intervals = (ranges: GrProviderRange[]) => ranges.map(r => `[${r.from}, ${r.to})`).join(' ∪ ')
 const amounts = computed(() => new Map(receipt.value?.amounts.map(a => [canonicalGrId(a.partId), a])))
@@ -262,6 +264,7 @@ async function recover(retry: boolean, first = false) {
     }
     discard(original)
     lastCommand.value = result
+    if (original.kind === 'VOID') receipt.value = undefined
     notice.value = t('已取得原请求结果')
   } catch (failure) {
     if (!intent.current(request) || pending.value !== original) return
