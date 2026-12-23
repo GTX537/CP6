@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTH_EPOCH, AUTH_EVENT } from '@/auth/identity'
+import { AUTH_EPOCH, AUTH_EVENT, applyProfile } from '@/auth/identity'
 import { usePermissionStore } from '@/stores/permission'
 import { unpack, validContext, validExport, validInput, validPage, validRegistration, type Pending, type ReportPage } from '@/types/wms/reportAnalytics'
 import Panel from './ReportAnalyticsPanel.vue'
@@ -11,19 +11,24 @@ import sample from './reportAnalyticsSample.json'
 import registrations from './reportAnalyticsRegistrationSamples.json'
 import decisions from './reportAnalyticsDecisionSamples.json'
 
-const api = vi.hoisted(() => ({ submit: vi.fn(), read: vi.fn(), resolve: vi.fn(), retire: vi.fn(), resume: vi.fn(), context: vi.fn(), download: vi.fn() }))
+const api = vi.hoisted(() => ({ scope: vi.fn(), submit: vi.fn(), read: vi.fn(), resolve: vi.fn(), retire: vi.fn(), resume: vi.fn(), context: vi.fn(), download: vi.fn() }))
 vi.mock('@/api/wms/reportAnalytics', () => ({ analyticsApi: api }))
 vi.mock('@/api/sys/rolePerm', () => ({ rolePermApi: {} }))
 const raw = sample.data as unknown as ReportPage
-const stored = 'cp6.wms.analytics.v1.pending'
+const owner = { tenantId:raw.operationId, actorId:raw.request.poolIds[0]!, revision:'a'.repeat(64) }
+function storedRecord(): string | null {
+  const value = localStorage.getItem('cp6.wms.analytics.v2:' + owner.tenantId + ':' + owner.actorId)
+  return value && JSON.parse(value).operation ? value : null
+}
 const permissions = ['wms-stock:query','wms-report-center:query','wms-report-center:analytics.aggregate',
   'wms-report-center:analytics.evidence','wms-report-center:analytics.history','wms-report-center:export']
 let view: ReturnType<typeof mount>
-function render() {
+async function render() {
   const pinia = createPinia()
   usePermissionStore(pinia).applyCurrent(permissions)
   view = mount(Panel, { attachTo: document.body, props:{visiblePools:raw.request.poolIds},
     global: { plugins:[pinia,createI18n({legacy:false,locale:'zh-CN'})] } })
+  await flushPromises()
 }
 async function submit() {
   await view.get('[data-test=pools]').setValue(raw.request.poolIds.join(','))
@@ -42,14 +47,17 @@ function leaves(value: unknown, path: string[] = []): string[][] {
   return [path]
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubGlobal('crypto',webcrypto)
   sessionStorage.clear()
-  localStorage.removeItem(stored)
+  localStorage.clear()
   vi.resetAllMocks()
-  render()
+  applyProfile({ userName:'worker-a',menus:[] })
+  vi.stubGlobal('navigator',{locks:{request:(_name:string,_options:unknown,run:(lock:object) => unknown) => run({})}})
+  api.scope.mockImplementation(async (reportId?: string) => ({...owner,reportId:reportId ?? null,digest:reportId ? raw.digest : null}))
+  await render()
 })
-afterEach(() => { view.unmount(); vi.unstubAllGlobals(); sessionStorage.clear(); localStorage.removeItem(stored) })
+afterEach(() => { view.unmount(); vi.unstubAllGlobals(); sessionStorage.clear(); localStorage.clear() })
 
 describe('固定库存报表的真实序列化样本', () => {
   it('接受有权的原快照，标识按值匹配，金额未知不抹去数量', async () => {
@@ -112,13 +120,13 @@ describe('页面原操作恢复', () => {
   it('写入在途卸载，同身份重挂仅查原键，旧响应不得覆盖',async () => {
     const old = deferred()
     api.submit.mockImplementationOnce((_resource,id,body) => {
-      expect(JSON.parse(sessionStorage.getItem(stored)!).operation).toEqual({resource:'reports',id,body})
+      expect(JSON.parse(storedRecord()!).operation).toEqual({resource:'reports',id,body})
       return old.promise
     })
     await submit()
-    const original = JSON.parse(sessionStorage.getItem(stored)!)
+    const original = JSON.parse(storedRecord()!)
     view.unmount()
-    render()
+    await render()
     expect(view.find('[data-test=create]').exists()).toBe(false)
     api.read.mockResolvedValueOnce(sample)
     await view.get('[data-test=recover]').trigger('click')
@@ -127,7 +135,7 @@ describe('页面原操作恢复', () => {
     old.resolve(sample)
     await flushPromises()
     expect(api.submit).toHaveBeenCalledTimes(1)
-    expect(sessionStorage.getItem(stored)).not.toBeNull()
+    expect(storedRecord()).not.toBeNull()
     expect(view.find('[data-test=snapshot]').exists()).toBe(false)
   })
   it('确认回滚可原键同体重试，暂时拒绝保留原键',async () => {
@@ -139,12 +147,12 @@ describe('页面原操作恢复', () => {
     await flushPromises()
     expect(api.submit.mock.calls[0]).toEqual(api.submit.mock.calls[1])
     expect(view.text()).toContain('查回原结果')
-    expect(sessionStorage.getItem(stored)).not.toBeNull()
+    expect(storedRecord()).not.toBeNull()
   })
   it('根据服务端已登记状态继续，不用新编号',async () => {
     api.submit.mockRejectedValueOnce(new Error('断线'))
     await submit()
-    const original = JSON.parse(sessionStorage.getItem(stored)!)
+    const original = JSON.parse(storedRecord()!)
     api.read.mockResolvedValueOnce({code:202,message:'REPORT_BUILDING'})
     await view.get('[data-test=recover]').trigger('click')
     await flushPromises()
@@ -154,9 +162,9 @@ describe('页面原操作恢复', () => {
     await flushPromises()
     expect(api.resume).toHaveBeenCalledWith('reports',original.operation.id)
     expect(api.submit).toHaveBeenCalledTimes(1)
-    expect(sessionStorage.getItem(stored)).not.toBeNull()
+    expect(storedRecord()).not.toBeNull()
   })
-  it('切换身份后清理在途操作，拒绝迟到结果',async () => {
+  it('本人重新登录后保留原号，拒绝旧代次的迟到结果',async () => {
     const old = deferred()
     api.submit.mockReturnValueOnce(old.promise)
     await submit()
@@ -164,9 +172,9 @@ describe('页面原操作恢复', () => {
     window.dispatchEvent(new Event(AUTH_EVENT))
     old.resolve(sample)
     await flushPromises()
-    expect(sessionStorage.getItem(stored)).toBeNull()
+    expect(storedRecord()).not.toBeNull()
     expect(view.find('[data-test=snapshot]').exists()).toBe(false)
-    expect(view.find('[data-test=create]').exists()).toBe(true)
+    expect(view.get('[data-test=recover]').text()).toBe('查回原结果')
   })
   it('重新筛选后迟返不覆盖，撤权清除展示', async () => {
     const old = deferred()
@@ -191,7 +199,7 @@ function receipt(data: object) {
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v)
   return { code:0,data,proof:createHash('sha256').update('WMS-ANALYTICS-RESPONSE/1\0'+json).digest('hex') }
 }
-function pendingOperation(): Pending { return JSON.parse(sessionStorage.getItem(stored)!).operation }
+function pendingOperation(): Pending { return JSON.parse(storedRecord()!).operation }
 async function lookupReport() {
   api.read.mockResolvedValueOnce(sample)
   await view.get('[data-test=lookup]').setValue(raw.operationId)
@@ -233,7 +241,7 @@ describe('二轮原编号', () => {
     expect(api.submit).not.toHaveBeenCalled()
     expect(view.text()).toContain('请选择更早的时间')
     expect(view.find('[data-test=when]').exists()).toBe(true)
-    expect(sessionStorage.getItem(stored)).toBeNull()
+    expect(storedRecord()).toBeNull()
   })
   it.each(['选入本页','手填池号','切换口径'])('导出确认未登记后%s，再次导出原快照原格式仍用原号', async change => {
     api.submit.mockRejectedValueOnce(rejection(503,'TECHNICAL_RETRY'))
@@ -243,7 +251,7 @@ describe('二轮原编号', () => {
     if (change === '选入本页') await view.get('header button').trigger('click')
     if (change === '手填池号') await view.get('[data-test=pools]').setValue(crypto.randomUUID())
     if (change === '切换口径') await view.get('[data-test=mode]').setValue('RESTATED')
-    expect.soft(sessionStorage.getItem(stored)).not.toBeNull()
+    expect.soft(storedRecord()).not.toBeNull()
     api.submit.mockRejectedValueOnce(new Error('断线'))
     await send('exports')
     expect(api.submit.mock.calls[1]).toEqual(api.submit.mock.calls[0])
@@ -281,7 +289,7 @@ describe('二轮原编号', () => {
         expect(api.submit).toHaveBeenCalledTimes(1)
         expect(api.read).toHaveBeenLastCalledWith('reports',op.id)
         view.unmount()
-        render()
+        await render()
         expect(pendingOperation()).toEqual(op)
         api.read.mockResolvedValueOnce(refused)
         await view.get('[data-test=recover]').trigger('click')
@@ -313,7 +321,7 @@ describe('二轮核对与换号', () => {
         if (retry) {
           await resolveOperation(op,'NOT_REGISTERED')
           view.unmount()
-          render()
+          await render()
           api.submit.mockRejectedValueOnce(failure)
           await view.get('[data-test=recover]').trigger('click')
           await flushPromises()
@@ -327,7 +335,7 @@ describe('二轮核对与换号', () => {
           api.resolve.mockRejectedValueOnce(failure)
           await view.get('[data-test=resolve]').trigger('click')
           await flushPromises()
-          expect(sessionStorage.getItem(stored)).toBeNull()
+          expect(storedRecord()).toBeNull()
         }
       })
     }
@@ -346,7 +354,7 @@ describe('二轮核对与换号', () => {
         else api.retire.mockReturnValueOnce(late.promise)
         if (resource === 'reports') await view.get('form').trigger('submit')
         else await view.get('[data-test=json]').trigger('click')
-        expect(api.retire).toHaveBeenCalledWith(resource,op.id,op.body)
+        await vi.waitFor(() => expect(api.retire).toHaveBeenCalledWith(resource,op.id,op.body))
         expect(pendingOperation()).toEqual(op)
         if (scenario === '迟到') await view.get('[data-test=lookup]').setValue(crypto.randomUUID())
         if (scenario === '换身份') {
@@ -359,7 +367,10 @@ describe('二轮核对与换号', () => {
         if (scenario !== '换身份') {
           expect(pendingOperation()).toEqual(op)
           expect(view.get('[data-test=recover]').text()).toBe('查回原结果')
-        } else expect(view.text()).not.toContain(op.id)
+        } else {
+          expect(view.text()).toContain(op.id)
+          expect(view.get('[data-test=recover]').text()).toBe('查回原结果')
+        }
       })
     it.each(['NOT_REGISTERED','REJECTED_BEFORE_REGISTRATION'])(
       resource + ' %s 后换条件，关闭原号回包丢失只能按原号核对',async state => {
@@ -374,13 +385,14 @@ describe('二轮核对与换号', () => {
           await view.get('[data-test=pools]').setValue(crypto.randomUUID())
           await view.get('form').trigger('submit')
         } else await view.get('[data-test=json]').trigger('click')
+        await vi.waitFor(() => expect(api.retire).toHaveBeenCalledTimes(1))
         view.unmount()
-        render()
+        await render()
         expect(pendingOperation()).toEqual(op)
         expect(view.get('[data-test=recover]').text()).toBe('查回原结果')
         api.resolve.mockResolvedValueOnce(decision(op,'RETIRED'))
         await view.get('[data-test=resolve]').trigger('click')
-        await vi.waitFor(() => expect(sessionStorage.getItem(stored)).toBeNull())
+        await vi.waitFor(() => expect(storedRecord()).toBeNull())
         expect(api.submit).toHaveBeenCalledTimes(1)
       })
   }
@@ -424,7 +436,7 @@ describe('二轮原件及跨操作恢复', () => {
     const report = pendingOperation()
     expect(report.resource).toBe('reports')
     await resolveOperation(report,'NOT_REGISTERED')
-    if (remount) { view.unmount(); render() }
+    if (remount) { view.unmount(); await render() }
     await send('exports')
     expect(api.submit.mock.calls[2]).toEqual(api.submit.mock.calls[0])
     expect(pendingOperation()).toEqual(file)
@@ -477,10 +489,10 @@ describe('二轮关窗与原始时间', () => {
     const op = pendingOperation()
     view.unmount()
     sessionStorage.clear()
-    render()
+    await render()
     expect(view.find('[data-test=create]').exists()).toBe(false)
     expect(pendingOperation()).toEqual(op)
-    expect(JSON.parse(sessionStorage.getItem(stored)!).sent).toBe(true)
+    expect(JSON.parse(storedRecord()!).sent).toBe(true)
     expect(view.get('[data-test=recover]').text()).toBe('查回原结果')
     expect(api.submit).toHaveBeenCalledTimes(1)
     await resolveOperation(op,'NOT_REGISTERED')
@@ -547,7 +559,7 @@ describe('返工核对', () => {
       await view.get('[data-test=recover]').trigger('click')
       await flushPromises()
       view.unmount()
-      render()
+      await render()
       expect(pendingOperation()).toEqual(op)
       expect(view.find('[data-test=pools]').exists()).toBe(false)
     }
@@ -668,7 +680,7 @@ describe('返工核对', () => {
     api.resolve.mockRejectedValueOnce(rejection(409,'REPORT_INPUT_CONFLICT'))
     await view.get('[data-test=resolve]').trigger('click')
     await flushPromises()
-    expect(sessionStorage.getItem(stored)).toBeNull()
+    expect(storedRecord()).toBeNull()
     expect(view.find('[data-test=create]').exists()).toBe(true)
     expect(api.submit).toHaveBeenCalledTimes(1)
   })
@@ -678,7 +690,7 @@ describe('返工核对', () => {
     const op = pendingOperation()
     await resolveOperation(op,'NOT_REGISTERED')
     view.unmount()
-    render()
+    await render()
     expect(pendingOperation()).toEqual(op)
     await view.get('[data-test=recover]').trigger('click')
     await flushPromises()
@@ -694,11 +706,11 @@ describe('返工核对', () => {
       await view.findAll('button').find(b => b.text() === '核对用途')!.trigger('click')
       await vi.waitFor(() => expect(view.text()).toContain('已核实'))
       const id = vi.spyOn(crypto,'randomUUID').mockReturnValueOnce(raw.operationId as ReturnType<typeof crypto.randomUUID>)
-      try { await view.get('form').trigger('submit') } finally { id.mockRestore() }
+      try { await view.get('form').trigger('submit'); await flushPromises() } finally { id.mockRestore() }
     } else await send(resource)
     const op = pendingOperation()
     view.unmount()
-    render()
+    await render()
     const permission = resource === 'exports' ? 'wms-report-center:export' : 'wms-report-center:analytics.evidence'
     usePermissionStore().applyCurrent(permissions.filter(p => p !== permission))
     await flushPromises()
@@ -719,7 +731,7 @@ describe('返工核对', () => {
     expect(pendingOperation()).toEqual(op)
     api.read.mockResolvedValueOnce(original)
     await view.get('[data-test=recover]').trigger('click')
-    await vi.waitFor(() => expect(sessionStorage.getItem(stored)).toBeNull())
+    await vi.waitFor(() => expect(storedRecord()).toBeNull())
     expect(api.read).toHaveBeenLastCalledWith(resource,op.id)
     expect(view.find(resource === 'reports' ? '[data-test=snapshot]' : '[data-test=download]').exists()).toBe(true)
   })
@@ -751,7 +763,7 @@ describe('返工核对', () => {
     await flushPromises()
     const op = pendingOperation()
     view.unmount()
-    render()
+    await render()
     await resolveOperation(op,'NOT_REGISTERED')
     expect((view.get('[data-test=previous]').element as HTMLInputElement).value).toBe(raw.operationId)
     expect((view.get('[data-test=when]').element as HTMLInputElement).value).toContain('10:02:03.001')

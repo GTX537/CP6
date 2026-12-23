@@ -42,6 +42,11 @@ public partial class ReportCenterController
             throw new OrderPriceCorrectionException("REPORT_QUERY_INVALID",400);
     }
 
+    [HttpGet("analytics-v1/scope")]
+    public async Task<IActionResult> AnalyticsScope([FromQuery] Guid? reportId,
+        [FromServices] ReportAnalyticsOwnerV1 owner, CancellationToken ct) =>
+        Receipt(await owner.RecoveryScopeAsync(reportId,ct));
+
     [HttpGet("analytics-v1/contexts/{cut:guid}/{anchor:guid}")]
     public async Task<IActionResult> AnalyticsUse(Guid cut, Guid anchor, [FromServices] ReportAnalyticsOwnerV1 owner,
         CancellationToken ct) => Receipt(await owner.UseAsync(cut,anchor,ct));

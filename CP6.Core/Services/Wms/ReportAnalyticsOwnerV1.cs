@@ -123,6 +123,15 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
     public Task<AnalyticsUseV1> UseAsync(Guid cutId, Guid anchor, CancellationToken ct = default) =>
         Run(false, async (scope,t) => Context((await Disclose(scope, cutId, anchor, t)).Manifest), ct);
 
+    // 本机存档按可信主体分开。发送前再核当前读权，引用冻结报表时同时返回原件版本。
+    public Task<AnalyticsScopeV1> RecoveryScopeAsync(Guid? reportId, CancellationToken ct = default) =>
+        Run(false, async (scope,t) =>
+        {
+            RequireOwnerField(scope);
+            var digest = reportId is Guid id ? (await Authorized(scope,id,t)).Digest : null;
+            return new AnalyticsScopeV1(db.CurrentTenantId,scope.Report.ActorId,scope.Epoch,reportId,digest);
+        },ct);
+
     private async Task CheckRequest(Scope scope, AnalyticsRequestV1 request, CancellationToken ct)
     {
         await RequirePools(scope, request.PoolIds, ct);

@@ -16,10 +16,20 @@
       </button>
       <button v-if="canResolve" type="button" data-test="resolve" :disabled="busy || !mayRecover"
               @click="resolveRegistration">核对登记后修改</button>
+      <button v-if="canDefer" type="button" data-test="defer" :disabled="busy" @click="defer">移入待查</button>
       <span v-if="!mayRecover">{{ reason('REPORT_PERMISSION_REQUIRED') }}</span>
       <button v-if="pending.resource === 'exports'" type="button" :disabled="busy"
               @click="open(pending.body.reportId)">查看导出原快照</button>
     </div>
+    <section v-if="waiting.length" aria-label="待查编号">
+      <h4>待查编号</h4>
+      <p>结果未知，编号已保留，恢复权限后可再查。</p>
+      <div v-for="op in waiting" :key="op.id" class="pending">
+        <span>{{ op.resource === 'reports' ? '报表' : op.body.format + ' 导出' }} <code>{{ op.id }}</code></span>
+        <button type="button" data-test="recheck" :disabled="busy || !canRead(op)" @click="recheck(op)">按原编号再查</button>
+      </div>
+    </section>
+    <button v-if="!ready && notice" type="button" data-test="retry-scope" @click="restore()">重新查询身份和存档</button>
     <template v-if="editable">
       <form @submit.prevent="create">
         <label>报表口径
@@ -48,7 +58,7 @@
       </form>
       <p v-if="context">已核实 {{ context.requestedUse.action }} · {{ context.requestedUse.purposeRef.id }} · 版本 {{ context.requestedUse.purposeRef.version }}</p>
     </template>
-    <form @submit.prevent="open()">
+    <form v-if="ready" @submit.prevent="open()">
       <label class="wide">按报表编号查回
         <input v-model="lookup" data-test="lookup" placeholder="已保存的报表编号" required />
       </label>
@@ -121,6 +131,7 @@ import { useReportAnalytics } from './useReportAnalytics'
 const props = defineProps<{ visiblePools: string[] }>()
 const { poolText, mode, when, previous, cut, lookup, context, notice, busy, pending, page, file, recovery,
   allowed, historical, canExport, editable, mayRecover, canResolve, resolveRegistration,
+  ready, restore, canDefer, defer, waiting, recheck, canRead,
   selectContext, create, recover, open, turn, generate, download, reason } = useReportAnalytics()
 const names: Record<string,string> = {
   CURRENT:'当前库存', ORIGINAL_KNOWN:'当时已知', RESTATED:'更正后重算', SELF:'自有', CUSTOMER:'客户',

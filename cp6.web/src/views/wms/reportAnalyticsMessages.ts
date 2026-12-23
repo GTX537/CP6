@@ -1,5 +1,12 @@
 export const analyticsMessages = {
   'zh-CN': {
+    REPORT_LOCK_UNAVAILABLE: '浏览器锁不可用或正被占用。请用支持浏览器锁的浏览器，等其他标签页操作完成后重试。',
+    REPORT_STORAGE_UNAVAILABLE: '本地存储读写失败。请允许本站存储并腾出空间，刷新后按原编号核对。请勿清除本站数据。',
+    REPORT_LOOKUP_FAILED: '查询失败。请检查网络和报表权限后重试，已有编号请查回原结果。',
+    REPORT_CHANGED: '报表条件、快照或权限已变化，本次未发送。请重新核对后再提交。',
+    REPORT_OTHER_TAB: '其他标签页已更新原编号，本次未发送。已刷新记录，请重新核对。',
+    REPORT_DEFERRED: '结果未知，编号已保留，恢复权限后可再查。',
+    REPORT_PENDING_MATCH: '相同条件已有待查编号，请先查回原结果，不要重复提交。',
     REPORT_QUERY_INVALID: '查询条件不完整。重算需要选择已获准的用途，并指定业务时间。',
     REPORT_DEFINITION_CHANGED: '报表定义已变更，请刷新页面后重新选择。',
     REPORT_INPUT_CONFLICT: '此编号已绑定其他条件，请核对原操作。',

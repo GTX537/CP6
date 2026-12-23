@@ -1,4 +1,7 @@
 export type Mode = 'CURRENT' | 'ORIGINAL_KNOWN' | 'RESTATED'
+export interface AnalyticsScope {
+  tenantId: string; actorId: string; revision: string; reportId: string | null; digest: string | null
+}
 type Nullable = string | null
 interface SourceRef { owner: string; id: string; version: string; digest: string }
 interface Use {
@@ -131,6 +134,13 @@ export function validInput(v: unknown): v is AnalyticsRequest {
   if (v.mode === 'CURRENT') return v.asOf === null && v.originalOperationId === null
   return time(v.asOf) && (v.mode === 'ORIGINAL_KNOWN' && uuid(v.originalOperationId) ||
     v.mode === 'RESTATED' && v.originalOperationId === null && v.context !== null)
+}
+
+export function validScope(value: unknown, reportId?: string): value is AnalyticsScope {
+  return object(value) && has(value,'tenantId actorId revision reportId digest') &&
+    uuid(value.tenantId) && uuid(value.actorId) && hex(value.revision) &&
+    (reportId === undefined ? value.reportId === null && value.digest === null :
+      sameId(value.reportId,reportId) && hex(value.digest))
 }
 
 export function validPending(v: unknown): v is Pending {

@@ -3,6 +3,8 @@ using CP6.Core.Services.Wms.StockKernel;
 
 namespace CP6.Core.Services.Wms;
 
+public sealed record AnalyticsScopeV1(Guid TenantId, Guid ActorId, string Revision, Guid? ReportId, string? Digest);
+
 // 用途只能来自本人有权回读的完整库存问题。原始收货用途不是本次评估的授权。
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AnalyticsUseV1(Guid CutId, string Revision, StockRequestedUseV1 RequestedUse,

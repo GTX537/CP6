@@ -1,10 +1,13 @@
 import http from '../http'
-import type { AnalyticsRequest, ExportRequest } from '@/types/wms/reportAnalytics'
+import { unpack, type AnalyticsRequest, type ExportRequest } from '@/types/wms/reportAnalytics'
 
 const base = '/wms/report-center/analytics-v1'
 type Resource = 'reports' | 'exports'
 const address = (resource: Resource, id: string) => base + '/' + resource + '/' + encodeURIComponent(id)
 export const analyticsApi = {
+  async scope(reportId?: string) {
+    return unpack(await http.get<unknown, unknown>(base + '/scope', { params: { reportId } }))
+  },
   context(cut: string, anchor: string) {
     return http.get<unknown, unknown>(base + '/contexts/' + encodeURIComponent(cut) + '/' + encodeURIComponent(anchor))
   },

@@ -17,14 +17,18 @@ public sealed partial class ReportAnalyticsOwnerV1
     private sealed record Members(string Resource, string Warehouse, Header[] Items);
     private sealed record FrozenCards(string Definition, DateTimeOffset? ObservedAt, AnalyticsCardV1[] Cards, Members[] Sources);
 
-    private static IQueryable<Header> Headers(OperationsAccessV1 reader, string resource, string warehouse) =>
+    private static IQueryable<Header> Headers(OperationsAccessV1 reader, string resource, string warehouse,
+        Guid[]? frozenIds = null) =>
         resource switch
         {
-            OperationsOwnerV1.Inbound => reader.Inbounds().Where(x => x.WarehouseCd == warehouse)
+            OperationsOwnerV1.Inbound => reader.Inbounds(includeDeleted:frozenIds != null)
+                .Where(x => x.WarehouseCd == warehouse && (frozenIds == null || frozenIds.Contains(x.Id)))
                 .Select(x => new Header(x.Id,x.Status,0,x.ExpectedArrivalDate)),
-            OperationsOwnerV1.Outbound => reader.Outbounds().Where(x => x.WarehouseCd == warehouse)
+            OperationsOwnerV1.Outbound => reader.Outbounds(includeDeleted:frozenIds != null)
+                .Where(x => x.WarehouseCd == warehouse && (frozenIds == null || frozenIds.Contains(x.Id)))
                 .Select(x => new Header(x.Id,x.Status,x.OutboundType,x.PlannedDate)),
-            OperationsOwnerV1.StockTake => reader.StockTakes().Where(x => x.TargetWarehouseCd == warehouse)
+            OperationsOwnerV1.StockTake => reader.StockTakes(includeDeleted:frozenIds != null)
+                .Where(x => x.TargetWarehouseCd == warehouse && (frozenIds == null || frozenIds.Contains(x.Id)))
                 .Select(x => new Header(x.Id,x.Status,0,null)),
             _ => throw Bad()
         };
@@ -151,8 +155,10 @@ public sealed partial class ReportAnalyticsOwnerV1
         {
             var reader = await scope.Report.SourceAsync(group.Resource,ct);
             if (!WholeWarehouse(reader,group.Resource) || !await WarehouseGrant(scope,group.Warehouse,ct)) throw Hidden();
-            var readable = (await Headers(reader,group.Resource,group.Warehouse).ToArrayAsync(ct)).Select(h => h.Id).ToHashSet();
-            if (group.Items.Any(item => !readable.Contains(item.Id))) throw Hidden();
+            // 只对冻结的成员核对当前读权。删除草稿不改变原件，也不能免除原仓和明细范围检查。
+            var ids = group.Items.Select(item => item.Id).ToArray();
+            if (ids.Length != 0 && await Headers(reader,group.Resource,group.Warehouse,ids).CountAsync(ct) != ids.Length)
+                throw Hidden();
         }
     }
 }

@@ -327,6 +327,7 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/rma/v1/policies/publish"),
         ("POST", "/api/wms/rma/v1/policies/read"),
         // 固定报表逐次在 Owner 事务内核报表、来源、聚合和导出权。
+        ("GET", "/api/wms/report-center/analytics-v1/scope"),
         ("GET", "/api/wms/report-center/analytics-v1/contexts/{cut:guid}/{anchor:guid}"),
         ("POST", "/api/wms/report-center/analytics-v1/reports/{id:guid}"),
         ("GET", "/api/wms/report-center/analytics-v1/reports/{id:guid}"),

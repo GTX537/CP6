@@ -4,16 +4,27 @@ import { AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { usePermissionStore } from '@/stores/permission'
 import { analyticsApi } from '@/api/wms/reportAnalytics'
 import {
-  requestEqual, sha256, unpack, uuid, validContext, validExport, validInput, validPage, validPending, validRegistration,
-  type AnalyticsRequest, type ExportReceipt, type Mode, type Pending, type ReportPage, type UseContext,
+  requestEqual, sha256, unpack, uuid, validContext, validExport, validInput, validPage, validPending, validRegistration, validScope,
+  type AnalyticsRequest, type AnalyticsScope, type ExportReceipt, type Mode, type Pending, type ReportPage, type UseContext,
 } from '@/types/wms/reportAnalytics'
 import { analyticsMessages } from './reportAnalyticsMessages'
 
-const recordKey = 'cp6.wms.analytics.v1.pending'
+const legacyKey = 'cp6.wms.analytics.v1.pending'
 const lastKey = 'cp6.wms.analytics.v1.last'
 const normalize = (id: string) => id.trim().toLowerCase()
 type DraftState = 'edit' | 'rejected'
 type Recovery = 'check' | 'registered' | 'resume' | 'retry' | DraftState
+type Companion = { operation: Pending; state: DraftState | 'check' }
+class ArchiveError extends Error {}
+function browserStamp() {
+  try { return identityStamp() }
+  catch (error) {
+    if (error instanceof DOMException) return ''
+    throw error
+  }
+}
+const ownerKey = (scope: AnalyticsScope) =>
+  'cp6.wms.analytics.v2:' + normalize(scope.tenantId) + ':' + normalize(scope.actorId)
 type Action = 'submit' | 'check' | 'resume' | 'resolve'
 type Failure = { response?: { status: number; data?: unknown; headers?: Record<string,string> } }
 
@@ -53,15 +64,20 @@ export function useReportAnalytics() {
   const lookup = ref(''), busy = ref(false), notice = ref(''), recovery = ref<Recovery>('check')
   const pending = shallowRef<Pending | null>(null), context = shallowRef<UseContext | null>(null)
   // 只有已核实可编辑的另一类操作可以暂存。任一结果未明时仍先查回。
-  let other: { operation: Pending; state: DraftState } | null = null
+  let other: Companion | null = null
+  const waiting = shallowRef<Pending[]>([])
+  const ready = ref(false), unreadable = ref(false)
+  let owner: AnalyticsScope | null = null, saved: string | null = null
+  let loading = 0
   const page = shallowRef<ReportPage | null>(null), file = shallowRef<ExportReceipt | null>(null)
   const cursors = ref<Array<string | undefined>>([undefined])
-  let generation = 0, stamp = identityStamp()
+  let generation = 0, stamp = browserStamp()
   const pools = computed(() => poolText.value.split(/[\s,，]+/).map(normalize).filter(Boolean).sort())
   const registered = computed(() => recovery.value === 'registered' || recovery.value === 'resume')
-  const mayRecover = computed(() => allowed.value && (pending.value?.resource === 'exports' ? canExport.value :
-    pending.value?.body.mode === 'CURRENT' || historical.value))
-  const editable = computed(() => !pending.value || (recovery.value === 'edit' || recovery.value === 'rejected') && mayRecover.value)
+  const mayRecover = computed(() => !!pending.value && canRead(pending.value))
+  const editable = computed(() => ready.value && (!pending.value ||
+    (recovery.value === 'edit' || recovery.value === 'rejected') && mayRecover.value))
+  const canDefer = computed(() => !!pending.value && (unreadable.value || !mayRecover.value))
   const canResolve = computed(() => !registered.value && !editable.value)
   function reason(code?: string | null) {
     return !code ? '' : Object.hasOwn(analyticsMessages['zh-CN'], code) ? t(code) : '来源证据不足（' + code + '）'
@@ -74,29 +90,31 @@ export function useReportAnalytics() {
     notice.value = ''
     cursors.value = [undefined]
   }
-  function forgetRecord() {
-    // 另一个窗口可能已切换身份，不能清除它刚保存的新请求。
-    const saved = localStorage.getItem(recordKey)
-    if (saved && saved === sessionStorage.getItem(recordKey)) localStorage.removeItem(recordKey)
-    sessionStorage.removeItem(recordKey)
-  }
-  function identity() {
-    if (stamp === identityStamp()) return
-    forgetRecord()
-    stamp = identityStamp()
+  function resetOwner() {
+    loading++
+    owner = null
+    ready.value = false
+    saved = null
     pending.value = null
+    waiting.value = []
     other = null
-    sessionStorage.removeItem(lastKey)
+    unreadable.value = false
+    recovery.value = 'check'
     poolText.value = cut.value = previous.value = when.value = lookup.value = ''
     context.value = null
     invalidate()
   }
+  function identity() {
+    const next = browserStamp()
+    if (stamp === next) return
+    resetOwner()
+    stamp = next
+    if (!stamp) notice.value = t('REPORT_STORAGE_UNAVAILABLE')
+    else if (allowed.value && JSON.parse(stamp)[1] === '1') void restore()
+  }
   watch([allowed, historical, canExport], () => {
-    invalidate()
-    context.value = null
-    if (!allowed.value) sessionStorage.removeItem(lastKey)
-    else if (!pending.value) restore()
-    else if (recovery.value === 'edit' || recovery.value === 'rejected') writeRecord(pending.value,'check')
+    resetOwner()
+    if (allowed.value) void restore()
   }, { flush: 'sync' })
   watch(lookup,invalidate,{flush:'sync'})
 
@@ -107,37 +125,98 @@ export function useReportAnalytics() {
   }, {flush:'sync'})
   watch([mode,when,previous],invalidate,{flush:'sync'})
 
-  function writeRecord(operation: Pending, state: typeof recovery.value) {
-    const record = JSON.stringify({ stamp, operation, state, sent:true, other })
-    // 关窗后仍须查回。保留原会话副本，兼容升级前已发出的请求。
-    localStorage.setItem(recordKey,record)
-    sessionStorage.setItem(recordKey,record)
+  // 活动编号、另一份草稿和待查列表一次写入。清空后只留随机版本，识别另一页已办完的情形。
+  function save(operation: Pending | null, state: Recovery, companion: Companion | null, list: Pending[]) {
+    if (!owner || stamp !== browserStamp()) throw new ArchiveError()
+    const record = JSON.stringify({ version:crypto.randomUUID(), operation, state, other:companion,
+      waiting:list, sent:!!operation, epoch:JSON.parse(stamp)[0] })
+    try {
+      localStorage.setItem(ownerKey(owner),record)
+    } catch {
+      if (other?.operation === pending.value) other = null
+      notice.value = t('REPORT_STORAGE_UNAVAILABLE')
+      throw new ArchiveError()
+    }
+    const previousOperation = pending.value
+    saved = record
     pending.value = operation
     recovery.value = state
+    other = companion
+    waiting.value = list
+    if (operation !== previousOperation || state === 'resume') unreadable.value = false
   }
-  function clearRecord() {
-    if (other) {
-      const saved = other
-      other = null
-      writeRecord(saved.operation,saved.state)
-      return
+  function writeRecord(operation: Pending, state: Recovery) {
+    save(operation,state,other,waiting.value)
+  }
+  function clearRecord(list = waiting.value) {
+    save(other?.operation ?? null,other?.state ?? 'check',null,list)
+  }
+  function synchronized() {
+    if (!owner || stamp !== browserStamp()) return false
+    try {
+      if (localStorage.getItem(ownerKey(owner)) === saved && !legacy()) return true
+      refreshArchive()
+    } catch {
+      invalidate()
+      notice.value = t('REPORT_STORAGE_UNAVAILABLE')
     }
-    forgetRecord()
-    pending.value = null
-    recovery.value = 'check'
+    return false
   }
   function begin() {
-    identity()
     const current = ++generation
     const original = stamp
     busy.value = true
     notice.value = ''
-    return () => current === generation && original === identityStamp() && allowed.value &&
-      localStorage.getItem(recordKey) === sessionStorage.getItem(recordKey)
+    return () => current === generation && original === browserStamp() && allowed.value && synchronized()
+  }
+  // 只有拿到同一租户、同一用户的锁，且目标、权限版本和存档仍相同，才进入发送路径。
+  async function locked(work: () => Promise<void> | void, target?: { id?: string; digest?: string }) {
+    if (stamp !== browserStamp()) { identity(); return }
+    if (!ready.value || !owner || busy.value || !allowed.value) return
+    const scope = owner, original = stamp, sequence = generation
+    const same = () => original === browserStamp() && scope === owner && allowed.value
+    const current = () => {
+      if (!same()) return false
+      if (sequence === generation) return synchronized()
+      if (!busy.value) notice.value = t('REPORT_CHANGED')
+      return false
+    }
+    busy.value = true
+    let entered = false
+    try {
+      if (!navigator.locks?.request) { notice.value = t('REPORT_LOCK_UNAVAILABLE'); return }
+      await navigator.locks.request(ownerKey(scope),{ mode:'exclusive',ifAvailable:true },async lock => {
+        if (!current()) return
+        if (!lock) { notice.value = t('REPORT_LOCK_UNAVAILABLE'); return }
+        entered = true
+        if (target) {
+          const latest = await analyticsApi.scope(target.id)
+          if (!current()) return
+          if (!validScope(latest,target.id)) { notice.value = t('REPORT_LOOKUP_FAILED'); return }
+          if (ownerKey(latest) !== ownerKey(scope) || latest.revision !== scope.revision ||
+              target.digest && target.digest !== latest.digest) {
+            resetOwner()
+            await restore(false)
+            if (stamp === original && ready.value) notice.value = t('REPORT_CHANGED')
+            return
+          }
+        }
+        busy.value = false
+        await work()
+      })
+    } catch (error) {
+      if (error instanceof ArchiveError) return
+      if (same() && sequence === generation) notice.value = t(entered ? 'REPORT_LOOKUP_FAILED' : 'REPORT_LOCK_UNAVAILABLE')
+    } finally {
+      if (same() && sequence === generation) busy.value = false
+    }
   }
   function failure(error: unknown, action?: Action) {
+    if (error instanceof ArchiveError) return
     const response = (error as Failure)?.response
     const code = noStore(response) ? failureCode(response?.status,response?.data) : ''
+    if (pending.value && (action === 'check' || action === 'resolve') &&
+        response?.status === 404 && code === 'REPORT_NOT_FOUND') unreadable.value = true
     if (response?.status === 403 || response?.status === 404 || response?.status === 401) {
       page.value = null
       context.value = null
@@ -152,7 +231,9 @@ export function useReportAnalytics() {
       else if (action === 'resolve' && response?.status === 409 && code === 'REPORT_INPUT_CONFLICT')
         clearRecord()
     }
-    if (code === 'TECHNICAL_RETRY' && action !== 'submit')
+    if (!code && (action === 'check' || action === 'resolve' || !action))
+      notice.value = t('REPORT_LOOKUP_FAILED') + (pending.value ? t('REPORT_OUTCOME_UNKNOWN') : '')
+    else if (code === 'TECHNICAL_RETRY' && action !== 'submit')
       notice.value = t(registered.value ? 'REPORT_REGISTERED_RETRY' : 'REPORT_OUTCOME_UNKNOWN')
     else notice.value = code && Object.hasOwn(analyticsMessages['zh-CN'], code) &&
       (code !== 'REPORT_EXPORT_EXPIRED' || response?.status === 409) ? reason(code)
@@ -176,10 +257,11 @@ export function useReportAnalytics() {
 
   function acceptReport(data: ReportPage) {
     page.value = data
-    sessionStorage.setItem(lastKey, JSON.stringify({ stamp, id: data.operationId }))
+    try { sessionStorage.setItem(lastKey, JSON.stringify({ stamp, id: data.operationId })) }
+    catch { notice.value = t('REPORT_STORAGE_UNAVAILABLE') }
   }
 
-  function restoreDraft(op: Pending, state: DraftState = 'edit', cause?: string) {
+  function fillDraft(op: Pending) {
     if (op.resource === 'reports') {
       const body = op.body
       mode.value = body.mode
@@ -189,12 +271,16 @@ export function useReportAnalytics() {
       when.value = body.asOf ? new Date(body.asOf).toISOString().slice(0,-1) : ''
       context.value = body.context
     }
+  }
+  function restoreDraft(op: Pending, state: DraftState = 'edit', cause?: string) {
     writeRecord(op,state)
+    fillDraft(op)
     notice.value = t(state === 'rejected' ? 'REJECTED' : cause ? 'REJECTED_BEFORE_REGISTRATION' : 'NOT_REGISTERED') + reason(cause)
   }
 
   function applyDecision(data: unknown, op: Pending, resolving = false) {
     if (!validRegistration(data,op)) return false
+    unreadable.value = false
     if (data.state === 'REJECTED') restoreDraft(op,'rejected',data.reason)
     else if (!resolving) return false
     else if (data.state === 'REGISTERED') {
@@ -208,10 +294,8 @@ export function useReportAnalytics() {
   }
 
   async function process(operation: Pending, action: Action) {
-    if (stamp !== identityStamp()) { identity(); return }
-    if (!allowed.value || busy.value || !validPending(operation)) return
-    if (operation.resource === 'exports' && !canExport.value) return
-    if (operation.resource === 'reports' && operation.body.mode !== 'CURRENT' && !historical.value) return
+    if (stamp !== browserStamp()) { identity(); return }
+    if (busy.value || !validPending(operation) || !canRead(operation)) return
     const active = begin()
     const current = () => active() && pending.value === operation
     try {
@@ -270,11 +354,9 @@ export function useReportAnalytics() {
     const state = recovery.value
     if (state !== 'edit' && state !== 'rejected') throw new Error('REPORT_OUTCOME_UNKNOWN')
     const next = other
-    other = {operation:op,state}
-    pending.value = next?.operation ?? null
-    recovery.value = next?.state ?? 'check'
-    if (next) writeRecord(next.operation,next.state)
-    return pending.value
+    if (next) save(next.operation,next.state,{operation:op,state},waiting.value)
+    else other = {operation:op,state}
+    return next?.operation ?? null
   }
 
   // 对明确拒绝的原件只读复核。未登记号在同一登记锁下再核并结束，防止迟到请求生效。
@@ -294,30 +376,42 @@ export function useReportAnalytics() {
     finally { if (active()) busy.value = false }
     return false
   }
-  async function create() {
-    if (stamp !== identityStamp()) { identity(); return }
+  function create() {
+    if (!editable.value || busy.value) return
+    const input = draft()
+    if (!validInput(input) || cut.value.trim() && !context.value) { notice.value = t('REPORT_QUERY_INVALID'); return }
+    if (input.asOf && Date.parse(input.asOf) > Date.now()) { notice.value = t('REPORT_TIME_OUTSIDE_CUT'); return }
+    return locked(createLocked,{ id:input.originalOperationId ?? undefined })
+  }
+  async function createLocked() {
+    if (stamp !== browserStamp()) { identity(); return }
     if (!editable.value || busy.value) return
     const body = draft()
-    if (!validInput(body) || cut.value.trim() && !context.value) { notice.value = t('REPORT_QUERY_INVALID'); return }
     if (body.mode !== 'CURRENT' && !historical.value) return
-    if (body.asOf && Date.parse(body.asOf) > Date.now()) { notice.value = t('REPORT_TIME_OUTSIDE_CUT'); return }
+    if (waiting.value.some(op => op.resource === 'reports' && requestEqual(body,op.body))) {
+      notice.value = t('REPORT_PENDING_MATCH')
+      return
+    }
     const op = selectOperation('reports')
-    if (op?.resource === 'reports' && requestEqual(body,op.body)) return recover()
+    if (op?.resource === 'reports' && (recovery.value === 'check' || requestEqual(body,op.body))) return recoverLocked()
     if (op && !await replaceable(op)) return
     invalidate()
     await process({ resource:'reports', id:crypto.randomUUID(), body },'submit')
   }
-  async function recover() {
+  function recover() { return locked(recoverLocked) }
+  async function recoverLocked() {
     const op = pending.value
     if (!op || busy.value || !mayRecover.value) return
     const state = recovery.value
     return process(op, state === 'retry' || state === 'edit' ? 'submit' : state === 'resume' ? 'resume' : 'check')
   }
   async function resolveRegistration() {
-    if (pending.value && canResolve.value && mayRecover.value) return process(pending.value,'resolve')
+    return locked(async () => {
+      if (pending.value && canResolve.value && mayRecover.value) await process(pending.value,'resolve')
+    })
   }
   async function open(id = normalize(lookup.value), index = 0) {
-    if (!allowed.value || !uuid(id) || index < 0 || busy.value) return
+    if (!ready.value || !allowed.value || !uuid(id) || index < 0 || busy.value) return
     const original = index ? page.value ?? undefined : undefined
     const cursor = cursors.value[index]
     if (index && (!original || !cursor)) return
@@ -327,15 +421,24 @@ export function useReportAnalytics() {
       const data = await unpack(await analyticsApi.read('reports',id,cursor))
       if (!current()) return
       const op = pending.value
-      const expected = op?.resource === 'reports' && normalize(op.id) === normalize(id) ? op.body : original?.request
+      const deferred = !index && waiting.value.find(item => item.resource === 'reports' && normalize(item.id) === normalize(id))
+      const expected = op?.resource === 'reports' && normalize(op.id) === normalize(id) ? op.body :
+        deferred && deferred.resource === 'reports' ? deferred.body : original?.request
+      if (deferred && validRegistration(data,deferred) && data.state === 'REJECTED') {
+        save(op,recovery.value,other,waiting.value.filter(item => item !== deferred))
+        notice.value = t('REJECTED') + reason(data.reason)
+        return
+      }
       if (!index && op?.resource === 'reports' && normalize(op.id) === normalize(id) && applyDecision(data,op)) return
-      if (!index && !op && data && typeof data === 'object' && 'body' in data && validInput(data.body) &&
+      if (!index && !op && !deferred && data && typeof data === 'object' && 'body' in data && validInput(data.body) &&
           (data.body.mode === 'CURRENT' || historical.value) &&
           applyDecision(data,{resource:'reports',id:normalize(id),body:data.body})) return
       if (!validPage(data,id,expected,original,index*100)) throw new Error()
       const exporting = op?.resource === 'exports' ? op : other?.operation
       if (exporting?.resource === 'exports' && normalize(exporting.body.reportId) === normalize(id) &&
           (data.digest !== exporting.digest || data.totalRows !== exporting.count)) throw new Error()
+      if (deferred) save(op,recovery.value,other,waiting.value.filter(item => item !== deferred))
+      else if (!index && op?.resource === 'reports' && normalize(op.id) === normalize(id)) clearRecord()
       acceptReport(data)
     } catch (error) { if (current()) failure(error) }
     finally { if (current()) busy.value = false }
@@ -347,13 +450,20 @@ export function useReportAnalytics() {
     if (direction === 1 && shown.nextCursor) cursors.value[index] = shown.nextCursor
     await open(shown.operationId,index)
   }
-  async function generate(format: ExportReceipt['format']) {
-    if (stamp !== identityStamp()) { identity(); return }
+  function generate(format: ExportReceipt['format']) {
+    const shown = page.value
+    if (shown) return locked(() => generateLocked(format),{id:shown.operationId,digest:shown.digest})
+  }
+  async function generateLocked(format: ExportReceipt['format']) {
+    if (stamp !== browserStamp()) { identity(); return }
     const shown = page.value
     if (!shown || busy.value || !canExport.value || !editable.value) return
+    if (waiting.value.some(op => op.resource === 'exports' && normalize(op.body.reportId) === normalize(shown.operationId) &&
+      op.body.format === format)) { notice.value = t('REPORT_PENDING_MATCH'); return }
     const op = selectOperation('exports')
+    if (op && recovery.value === 'check') return recoverLocked()
     if (op?.resource === 'exports' && normalize(op.body.reportId) === normalize(shown.operationId) &&
-        op.body.format === format) return recover()
+        op.body.format === format) return recoverLocked()
     if (op && !await replaceable(op)) return
     file.value = null
     await process({ resource:'exports',id:crypto.randomUUID(),body:{ reportId:shown.operationId,format },
@@ -388,52 +498,170 @@ export function useReportAnalytics() {
     }
     finally { if (current()) busy.value = false }
   }
-  function restore() {
-    identity()
-    if (!allowed.value) return
-    try {
-      const durable = localStorage.getItem(recordKey)
-      const legacy = durable ? null : JSON.parse(sessionStorage.getItem(recordKey) ?? 'null')
-      const saved = durable ? JSON.parse(durable) : legacy?.sent ? null : legacy
-      if (saved?.stamp === stamp && validPending(saved.operation)) {
-        if (durable) sessionStorage.setItem(recordKey,durable)
-        else writeRecord(saved.operation,'check')
-        if (validPending(saved.other?.operation) && saved.other.operation.resource !== saved.operation.resource &&
-            (saved.other.state === 'edit' || saved.other.state === 'rejected')) other = saved.other
-        pending.value = saved.operation
-        if (saved.state === 'edit' && mayRecover.value) { restoreDraft(saved.operation); return }
-        recovery.value = saved.state === 'retry' ? 'retry' :
-          saved.state === 'registered' || saved.state === 'resume' || saved.state === 'rejected' ? 'registered' : 'check'
-        notice.value = t(registered.value ? 'REGISTERED' : recovery.value === 'retry' ? 'TECHNICAL_RETRY' : 'REPORT_OUTCOME_UNKNOWN')
-        return
+  function defer() {
+    return locked(() => {
+      const op = pending.value
+      if (!op || !canDefer.value) return
+      clearRecord([...waiting.value,op])
+      if (op.resource === 'reports') {
+        mode.value = 'CURRENT'
+        poolText.value = cut.value = previous.value = when.value = ''
+        context.value = null
       }
-      sessionStorage.removeItem(recordKey)
-      if (durable && saved?.stamp !== stamp) localStorage.removeItem(recordKey)
+      notice.value = t('REPORT_DEFERRED')
+    })
+  }
+  function recheck(op: Pending) {
+    return locked(async () => {
+      if (!waiting.value.includes(op) || !canRead(op)) return
+      const current = begin()
+      const remaining = waiting.value.filter(item => item !== op)
+      try {
+        let response: unknown
+        try { response = await analyticsApi.read(op.resource,op.id) }
+        catch (error) {
+          const denied = (error as Failure)?.response
+          if (!current()) return
+          if (denied?.status !== 404 || !noStore(denied) || failureCode(denied.status,denied.data) !== 'REPORT_NOT_FOUND')
+            throw error
+          // 404 不代表未登记。仅同号同体的核对结论可以恢复编辑，不能由此自动结束。
+          const decision = await unpack(await analyticsApi.resolve(op.resource,op.id,op.body))
+          if (!current()) return
+          if (!validRegistration(decision,op)) throw new Error()
+          if (decision.state === 'RETIRED' || decision.state === 'REJECTED') {
+            save(pending.value,recovery.value,other,remaining)
+            notice.value = decision.state === 'RETIRED' ? t('REPORT_NUMBER_RETIRED') : t('REJECTED') + reason(decision.reason)
+          } else if (!pending.value && decision.state !== 'REGISTERED') {
+            save(op,'edit',null,remaining)
+            fillDraft(op)
+            notice.value = t(decision.state) + reason(decision.reason)
+          } else notice.value = t('REPORT_DEFERRED')
+          return
+        }
+        if (!current()) return
+        if ((response as {code?: number})?.code === 202 && (response as {message?: string}).message === 'REPORT_BUILDING') {
+          if (!pending.value) save(op,'resume',null,remaining)
+          notice.value = t('REPORT_BUILDING')
+          return
+        }
+        const data = await unpack(response)
+        if (!current()) return
+        if (validRegistration(data,op) && data.state === 'REJECTED') {
+          save(pending.value,recovery.value,other,remaining)
+          notice.value = t('REJECTED') + reason(data.reason)
+        } else if (op.resource === 'reports' && validPage(data,op.id,op.body)) {
+          save(pending.value,recovery.value,other,remaining)
+          acceptReport(data)
+          file.value = null
+          cursors.value = [undefined]
+        } else if (op.resource === 'exports' && validExport(data,op)) {
+          save(pending.value,recovery.value,other,remaining)
+          if (page.value && normalize(page.value.operationId) !== normalize(data.reportId)) page.value = null
+          file.value = data
+        } else notice.value = t('REPORT_LOOKUP_FAILED')
+      } catch (error) {
+        if (current() && !(error instanceof ArchiveError)) {
+          failure(error)
+          notice.value += t('REPORT_DEFERRED')
+        }
+      } finally { if (current()) busy.value = false }
+    })
+  }
+  function canRead(op: Pending) {
+    return allowed.value && (op.resource === 'exports' ? canExport.value : op.body.mode === 'CURRENT' || historical.value)
+  }
+
+  // 旧存档不含可信租户编号，只接受当前完整登录标记。已发送的旧会话副本可能已在另一页结案。
+  function legacy() {
+    for (const store of [localStorage,sessionStorage]) {
+      const raw = store.getItem(legacyKey)
+      if (!raw) continue
+      const item = JSON.parse(raw)
+      if (item?.stamp === stamp && validPending(item.operation) && (store === localStorage || !item.sent))
+        return {store,raw,item}
+    }
+    return null
+  }
+  function readArchive() {
+    if (!owner) return
+    const raw = localStorage.getItem(ownerKey(owner))
+    const record = raw ? JSON.parse(raw) : null
+    if (raw && (!uuid(record?.version) || (record.operation !== null && !validPending(record.operation)) ||
+        !Array.isArray(record.waiting) || !record.waiting.every(validPending) ||
+        (record.other != null && (!validPending(record.other.operation) ||
+          record.other.operation.resource === record.operation?.resource ||
+          !['edit','rejected','check'].includes(record.other.state))))) throw new ArchiveError()
+    saved = raw
+    waiting.value = record?.waiting ?? []
+    pending.value = record?.operation ?? null
+    unreadable.value = false
+    const sameEpoch = record?.epoch === JSON.parse(stamp)[0]
+    other = record?.other ? {operation:record.other.operation,state:sameEpoch ? record.other.state : 'check'} : null
+    const state = sameEpoch ? record?.state : 'check'
+    recovery.value = state === 'edit' && mayRecover.value ? 'edit' : state === 'retry' ? 'retry' :
+      state === 'registered' || state === 'resume' || state === 'rejected' ? 'registered' : 'check'
+    const prior = legacy()
+    if (prior) {
+      const incoming: Pending[] = [prior.item.operation]
+      if (validPending(prior.item.other?.operation)) incoming.push(prior.item.other.operation)
+      const known = [pending.value,other?.operation,...waiting.value]
+      const added = incoming.filter(op => !known.some(item => item && normalize(item.id) === normalize(op.id)))
+      const active = pending.value ?? added.shift() ?? null
+      save(active,pending.value ? recovery.value : 'check',other,[...waiting.value,...added])
+      if (prior.store.getItem(legacyKey) === prior.raw) prior.store.removeItem(legacyKey)
+      if (sessionStorage.getItem(legacyKey) === prior.raw) sessionStorage.removeItem(legacyKey)
+    }
+    ready.value = true
+    if (!pending.value) return
+    if (recovery.value === 'edit') fillDraft(pending.value)
+    notice.value = t(registered.value ? 'REGISTERED' : recovery.value === 'retry' ? 'TECHNICAL_RETRY' :
+      recovery.value === 'edit' ? 'NOT_REGISTERED' : 'REPORT_OUTCOME_UNKNOWN')
+  }
+  function refreshArchive() {
+    invalidate()
+    ready.value = false
+    readArchive()
+    notice.value = t('REPORT_OTHER_TAB')
+  }
+  async function restore(reopen = true) {
+    if (!allowed.value) return
+    if (!stamp) stamp = browserStamp()
+    if (!stamp) { notice.value = t('REPORT_STORAGE_UNAVAILABLE'); return }
+    const request = ++loading, original = stamp
+    const current = () => request === loading && original === browserStamp() && allowed.value
+    try {
+      const scope = await analyticsApi.scope()
+      if (!current()) return
+      if (!validScope(scope)) { notice.value = t('REPORT_LOOKUP_FAILED'); return }
+      owner = scope
+    } catch {
+      if (current()) notice.value = t('REPORT_LOOKUP_FAILED')
+      return
+    }
+    try {
+      readArchive()
+      if (!reopen || pending.value) return
       const last = JSON.parse(sessionStorage.getItem(lastKey) ?? 'null')
       if (last?.stamp === stamp && uuid(last.id)) void open(last.id)
-    } catch { notice.value = '本地回执无法读取，请按原编号核查。' }
+    } catch { notice.value = t('REPORT_STORAGE_UNAVAILABLE') }
   }
   function storageChanged(event: StorageEvent) {
     identity()
-    if (event.key !== recordKey || event.newValue === sessionStorage.getItem(recordKey)) return
-    invalidate()
-    pending.value = null
-    other = null
-    sessionStorage.removeItem(recordKey)
-    restore()
+    if (!owner || event.key !== null && event.key !== ownerKey(owner) && event.key !== legacyKey) return
+    synchronized()
   }
-  // 在首次绘制前就锁定未明操作，刷新时不能短暂出现可提交的空白表单。
-  onBeforeMount(restore)
+  onBeforeMount(() => restore())
   onMounted(() => {
     window.addEventListener(AUTH_EVENT, identity)
     window.addEventListener('storage', storageChanged)
   })
   onBeforeUnmount(() => {
     generation++
+    loading++
     window.removeEventListener(AUTH_EVENT, identity)
     window.removeEventListener('storage', storageChanged)
   })
-  return { poolText,mode,when,previous,cut,lookup,context,notice,busy,pending,page,file,recovery,
+  return { ready,restore,canDefer,defer,waiting,recheck,canRead,poolText,mode,when,previous,cut,lookup,context,notice,busy,pending,page,file,recovery,
     allowed,historical,canExport,editable,mayRecover,canResolve,resolveRegistration,
     selectContext,create,recover,open,turn,generate,download,reason }
 }

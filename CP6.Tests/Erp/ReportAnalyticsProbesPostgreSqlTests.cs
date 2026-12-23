@@ -100,6 +100,15 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var session = await Login(host,h);
         const string path = "api/wms/report-center/analytics-v1/reports/";
         var id = Guid.NewGuid();
+        async Task<byte[]> Scope(HttpStatusCode expected, Guid? report = null)
+        {
+            var route = "api/wms/report-center/analytics-v1/scope" + (report == null ? "" : $"?reportId={report:D}");
+            using var message = OperationsRequest(session,HttpMethod.Get,route,null);
+            using var response = await host.Send(message);
+            Assert.Equal(expected,response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
         async Task<byte[]> Check(HttpMethod method, Guid operation, HttpStatusCode expected, object? request = null,
             bool resolve = false, bool export = false, bool retire = false)
         {
@@ -115,12 +124,26 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Check(HttpMethod.Post,id,HttpStatusCode.BadRequest,new { request = body, unexpected = true });
         var first = await Check(HttpMethod.Post,id,HttpStatusCode.OK,body);
         Assert.Equal(first,await Check(HttpMethod.Get,id,HttpStatusCode.OK));
+        using var initialScope = JsonDocument.Parse(await Scope(HttpStatusCode.OK));
+        using var snapshotScope = JsonDocument.Parse(await Scope(HttpStatusCode.OK,id));
+        using var page = JsonDocument.Parse(first);
+        var initial = initialScope.RootElement.GetProperty("data");
+        var current = snapshotScope.RootElement.GetProperty("data");
+        Assert.Equal(h.Tenant,initial.GetProperty("tenantId").GetGuid());
+        Assert.Equal(h.User,initial.GetProperty("actorId").GetGuid());
+        Assert.Equal(JsonValueKind.Null,initial.GetProperty("reportId").ValueKind);
+        Assert.Equal(JsonValueKind.Null,initial.GetProperty("digest").ValueKind);
+        Assert.Matches("^[a-f0-9]{64}$",initial.GetProperty("revision").GetString()!);
+        Assert.Equal(initial.GetProperty("revision").GetString(),current.GetProperty("revision").GetString());
+        Assert.Equal(id,current.GetProperty("reportId").GetGuid());
+        Assert.Equal(page.RootElement.GetProperty("data").GetProperty("digest").GetString(),current.GetProperty("digest").GetString());
         var another = await h.Db.Stocks.Where(s => s.WarehouseCd == warehouse && s.Id != pool).Select(s => s.Id).SingleAsync();
         await Check(HttpMethod.Post,id,HttpStatusCode.Conflict,body with { PoolIds = [another] });
         await Check(HttpMethod.Post,id,HttpStatusCode.NotFound,body with { PoolIds = [Guid.NewGuid()] });
         await Check(HttpMethod.Post,Guid.NewGuid(),HttpStatusCode.UnprocessableEntity,body with
             { PoolIds = Enumerable.Range(0,201).Select(_ => Guid.NewGuid()).ToArray() });
         var missing = await Check(HttpMethod.Get,Guid.NewGuid(),HttpStatusCode.NotFound);
+        Assert.Equal(missing,await Scope(HttpStatusCode.NotFound,Guid.NewGuid()));
         async Task Resolve(Guid operation, object request, string state, bool export = false)
         {
             var bytes = await Check(HttpMethod.Post,operation,HttpStatusCode.OK,request,true,export);
@@ -161,6 +184,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 await Check(HttpMethod.Post,registered,HttpStatusCode.OK,input,export:file,retire:true));
         }
         await RevokePhysicalGrant(h,"wms-report-center","analytics.aggregate");
+        Assert.Equal(missing,await Scope(HttpStatusCode.NotFound));
+        Assert.Equal(missing,await Scope(HttpStatusCode.NotFound,id));
         Assert.Equal(missing,await Check(HttpMethod.Get,id,HttpStatusCode.NotFound));
         Assert.Equal(missing,await Check(HttpMethod.Post,id,HttpStatusCode.NotFound,body));
         foreach (var op in new[] { id,Guid.NewGuid() })
