@@ -10,6 +10,9 @@ namespace CP6.Core.Services.Space;
 public sealed class SceneGeometryAuthorityV1(CP6Context db, IamAdministrationV1? administration,
     TenantManagementSessionV1? session, CancellationToken requestCancellation = default)
 {
+    internal Task<Guid> CurrentActorAsync(CancellationToken ct) =>
+        session?.CurrentActor(ct) ?? throw new OrderPriceCorrectionException("SPACE_SCENE_AUTHORITY_UNAVAILABLE", 503);
+
     public Task<T> ExecuteAsync<T>(CP6Context context, bool importing, Func<CancellationToken, Task<T>> body)
         => ExecuteWithLocksAsync(context, importing ? """
             LOCK TABLE public."Space_Site" IN SHARE MODE;
@@ -33,7 +36,7 @@ public sealed class SceneGeometryAuthorityV1(CP6Context db, IamAdministrationV1?
             throw new OrderPriceCorrectionException("SPACE_SCENE_AUTHORITY_UNAVAILABLE", 503);
         try
         {
-            return await administration.ExecuteCurrentAsync("space-floor:edit", session.CurrentActor,
+            return await administration.ExecuteWithKnownAbortAsync("space-floor:edit", session.CurrentActor,
                 async (actor, token) =>
                 {
                     await db.Database.ExecuteSqlRawAsync(locks, token);
@@ -48,6 +51,9 @@ public sealed class SceneGeometryAuthorityV1(CP6Context db, IamAdministrationV1?
             throw new OrderPriceCorrectionException(error.Message == "IAM_OPERATION_UNKNOWN"
                 ? "SPACE_SCENE_OUTCOME_UNKNOWN" : error.Message, error.Status, error);
         }
+        catch (Exception error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
+        { throw new OrderPriceCorrectionException("SOURCE_VERSION_FROZEN", 409, error); }
         catch (Exception error) when (error is DbException or DbUpdateException)
         { throw new OrderPriceCorrectionException("SPACE_SCENE_AUTHORITY_UNAVAILABLE", 503, error); }
     }

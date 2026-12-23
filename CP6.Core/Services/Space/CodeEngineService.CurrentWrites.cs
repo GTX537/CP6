@@ -61,7 +61,7 @@ public partial class CodeEngineService
             throw new OrderPriceCorrectionException("SPACE_CODE_AUTHORITY_UNAVAILABLE", 503);
         try
         {
-            return await _administration.ExecuteCurrentAsync("space-code-rule:" + action, _session.CurrentActor,
+            return await _administration.ExecuteWithKnownAbortAsync("space-code-rule:" + action, _session.CurrentActor,
                 async (actor, token) =>
                 {
                     if (generation)
@@ -91,6 +91,9 @@ public partial class CodeEngineService
             throw new OrderPriceCorrectionException(error.Message == "IAM_OPERATION_UNKNOWN"
                 ? "SPACE_CODE_OUTCOME_UNKNOWN" : error.Message, error.Status, error);
         }
+        catch (Exception error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
+        { throw new OrderPriceCorrectionException("SOURCE_VERSION_FROZEN", 409, error); }
         catch (Exception error) when (error is DbException or DbUpdateException)
         { throw new OrderPriceCorrectionException("SPACE_CODE_AUTHORITY_UNAVAILABLE", 503, error); }
     }

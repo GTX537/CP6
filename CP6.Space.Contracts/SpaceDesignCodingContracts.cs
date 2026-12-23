@@ -1,5 +1,17 @@
 namespace CP6.Space.Contracts;
 
+public sealed record SpaceMasterCommand(
+    ApplySpaceElementCommandBatchRequest? Elements,
+    ApplySpaceLayoutCommandBatchRequest? Layout,
+    string? ProposalHash = null);
+
+public sealed record SpaceMasterChange(string Kind, Guid LogicalId, string? Before, string After,
+    string? Reference, string? Conflict);
+
+public sealed record SpaceMasterProposal(Guid ModelVersionId, Guid FloorLogicalId, Guid CommandBatchId,
+    long BaseFloorRevision, long BaseContentRevision, string ProposalHash,
+    IReadOnlyList<SpaceMasterChange> Changes, System.Text.Json.JsonElement Expected);
+
 public static class SpaceDesignCodingContract
 {
     public const int SchemaVersion = 1;

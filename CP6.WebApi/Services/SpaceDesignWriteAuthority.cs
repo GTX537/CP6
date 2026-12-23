@@ -2,6 +2,8 @@ using System.Data.Common;
 using CP6.Core.EFDbContext;
 using CP6.Core.Persistence;
 using CP6.Core.Services.Common;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Space;
 using CP6.Core.Services.Sys;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
@@ -14,8 +16,29 @@ namespace CP6.WebApi.Services;
 internal sealed class SpaceDesignWriteAuthority(
     IHttpContextAccessor http,
     IServiceScopeFactory scopeFactory,
-    ISpaceExecutionContext execution) : ISpaceDesignWriteAuthority
+    ISpaceExecutionContext execution) : ISpaceDesignWriteAuthority, ISpaceDraftSourceWriter
 {
+    public async Task SaveDesignAsync(SpaceContext space, Guid site, Guid version, Guid floor, long content,
+        Guid batch, Guid[] locations, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        services.GetRequiredService<ITenantContext>().CurrentTenantId = space.CurrentTenantId;
+        var core = services.GetRequiredService<CP6Context>();
+        core.Database.SetDbConnection(space.Database.GetDbConnection(), contextOwnsConnection: false);
+        await core.Database.UseTransactionAsync(space.Database.CurrentTransaction!.GetDbTransaction(), ct);
+        try
+        {
+            await SpaceSourceIdentityService.SaveDesignEditAsync(core, execution.ActorId, site, version, floor, content,
+                batch, locations, t => space.SaveChangesAsync(t), ct);
+        }
+        catch (OrderPriceCorrectionException error) when (error.Status is 404 or 409 or 422)
+        {
+            throw new SpaceProblemException(error.Message, error.Status, "位置来源或版本已变化，请保留输入并重新预览。",
+                recoveryAction: "preview-master-again");
+        }
+    }
+
     public Task AuthorizeAsync(SpaceContext context, string requiredPermission, CancellationToken ct, string? additionalPermission = null)
         => CheckAsync(context, requiredPermission, additionalPermission, ct);
 

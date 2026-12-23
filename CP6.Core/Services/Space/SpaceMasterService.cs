@@ -140,6 +140,10 @@ public partial class SpaceMasterService : ISpaceMasterService
     {
         var e = await _db.Space_Floors.FirstOrDefaultAsync(x => x.Id == id, token)
                 ?? throw new BizException("E-SPACE-001");
+        var edit = _db.Database.IsNpgsql() && (e.Level != d.Level || e.FloorCode != d.FloorCode)
+            ? await SpaceSourceIdentityService.CaptureDraftAsync(_db, id,
+                await _db.Space_Locations.Where(x => x.FloorId == id).Select(x => x.Id).ToArrayAsync(token), token)
+            : null;
         e.Level           = d.Level;
         e.FloorCode       = d.FloorCode;
         e.FloorName       = d.FloorName;
@@ -153,6 +157,8 @@ public partial class SpaceMasterService : ISpaceMasterService
         e.Modifier        = user;
         e.ModifyDate      = DateTime.Now;
         await _db.SaveChangesAsync(token);
+        if (edit != null)
+            await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit, await _topologySession!.CurrentActor(token), token);
     }
 
     public async Task<List<FloorDto>> ListFloorsAsync(Guid siteId) =>
@@ -169,6 +175,9 @@ public partial class SpaceMasterService : ISpaceMasterService
         if (await _db.Space_Zones.AnyAsync(x => x.FloorId == id, token) ||
             await _db.Space_Markers.AnyAsync(x => x.FloorId == id, token))
             throw new BizException("E-SPACE-007");
+        if (_db.Database.IsNpgsql())
+            await SpaceSourceIdentityService.RequireUnreferencedAsync(_db,
+                await _db.Space_Locations.Where(x => x.FloorId == id).Select(x => x.Id).ToArrayAsync(token), true, token);
         var e = await _db.Space_Floors.FirstOrDefaultAsync(x => x.Id == id, token);
         if (e != null) { _db.Space_Floors.Remove(e); await _db.SaveChangesAsync(token); }
     }
@@ -288,6 +297,7 @@ public partial class SpaceMasterService : ISpaceMasterService
             throw new BizException("E-SPACE-002");
 
         var racks = await _db.Space_Racks.Where(r => r.AisleId == id).ToListAsync(token);
+        await RequireRemovableChildrenAsync(id, false, token);
         var rackIds = racks.Select(r => r.Id).ToList();
         var published = await _db.Space_Locations
             .Where(l => l.RackId != null && rackIds.Contains(l.RackId.Value) && l.Status == 1)
@@ -410,6 +420,16 @@ public partial class SpaceMasterService : ISpaceMasterService
                 ?? throw new BizException("E-SPACE-002");
         if (_db.Database.IsNpgsql())
             await RequireCurrentRackAisleAsync(e.ZoneId, d.AisleId, token);
+        var edit = _db.Database.IsNpgsql()
+            ? await SpaceSourceIdentityService.CaptureDraftAsync(_db, e.FloorId,
+                await _db.Space_Locations.Where(x => x.RackId == id && x.Placed).Select(x => x.Id).ToArrayAsync(token), token)
+            : null;
+        if (_db.Database.IsNpgsql() && (d.Cols < e.Cols || d.Levels < e.Levels || d.DepthCount < e.DepthCount))
+        {
+            var outside = await _db.Space_Locations.Where(x => x.RackId == id &&
+                (x.Col > d.Cols || x.Level > d.Levels || x.Depth > d.DepthCount)).Select(x => x.Id).ToArrayAsync(token);
+            await SpaceSourceIdentityService.RequireUnreferencedAsync(_db, outside, true, token);
+        }
         // 乐观并发（真库生效；InMemory 测试跳过冲突）
         _db.Entry(e).Property(x => x.RowVersion).OriginalValue = d.RowVersion;
         e.X          = d.X;
@@ -429,6 +449,8 @@ public partial class SpaceMasterService : ISpaceMasterService
         catch (DbUpdateConcurrencyException) { throw new BizException("E-SPACE-009", 409); }
         // ★ 位姿/尺寸变更后重算其下所有已放置库位的绝对坐标缓存
         await _geo.RecalcRackLocationsAsync(id, token);
+        if (edit != null)
+            await SpaceSourceIdentityService.RecordDraftSuccessorsAsync(_db, edit, await _topologySession!.CurrentActor(token), token);
     }
 
     public async Task<List<RackDto>> ListRacksAsync(Guid zoneId) =>
@@ -445,6 +467,7 @@ public partial class SpaceMasterService : ISpaceMasterService
     {
         var rack = await _db.Space_Racks.FirstOrDefaultAsync(x => x.Id == id, token);
         if (rack == null) return;
+        await RequireRemovableChildrenAsync(id, true, token);
 
         // I2：mode 白名单（在取 published 之前）——未知 mode 直接拒绝，不静默降级默认删除
         if (mode is not (null or "deactivate" or "rehome"))

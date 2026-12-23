@@ -220,6 +220,15 @@ public interface ISpaceLocationCodeRuleProvider
 
 public interface ISpaceDesignCodingService
 {
+    Task<SpaceMasterProposal> PreviewMasterAsync(Guid versionId, Guid floorLogicalId, SpaceMasterCommand command,
+        CancellationToken ct);
+
+    Task<System.Text.Json.JsonElement> ApplyMasterAsync(Guid versionId, Guid floorLogicalId, SpaceMasterCommand command,
+        CancellationToken ct);
+
+    Task<System.Text.Json.JsonElement?> ReadMasterResultAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
+        CancellationToken ct);
+
     Task<PreviewSpaceLocationCodesResponse> PreviewLocationCodesAsync(
         Guid versionId,
         Guid floorLogicalId,

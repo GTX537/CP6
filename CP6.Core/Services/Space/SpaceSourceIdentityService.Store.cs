@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
 using CP6.Core.Services.Plm;
@@ -22,7 +23,9 @@ public sealed partial class SpaceSourceIdentityService
 
     private IQueryable<Entry> Originals(Guid site) => Observations(site).Where(x => x.Committed);
 
-    private IQueryable<Entry> Observations(Guid site) => db.Database.SqlQuery<Entry>($"""
+    private IQueryable<Entry> Observations(Guid site) => Observations(db, Tenant, site);
+
+    private static IQueryable<Entry> Observations(CP6Context db, Guid tenant, Guid site) => db.Database.SqlQuery<Entry>($"""
         SELECT i.source_id AS "Source", i.observation_no AS "Sequence", i.source_revision AS "Revision",
                i.operation_id AS "Operation", i.recorded_xact IS DISTINCT FROM pg_current_xact_id_if_assigned() AS "Committed",
                o.result_bytes AS "Body"
@@ -30,13 +33,15 @@ public sealed partial class SpaceSourceIdentityService
         JOIN cp6_main_owner_v1.operations o ON o.tenant_id=i.tenant_id AND o.operation_id=i.operation_id
           AND o.owner={Owner} AND o.contract={Contract} AND o.state='COMMITTED'
           AND o.object_ids=ARRAY[i.site_id,i.source_id]
-        WHERE i.tenant_id={Tenant} AND i.site_id={site}
+        WHERE i.tenant_id={tenant} AND i.site_id={site}
         """);
 
-    private SpaceSourceItemV1 Decode(byte[] body, Guid site, Guid source)
+    private SpaceSourceItemV1 Decode(byte[] body, Guid site, Guid source) => Decode(body, Tenant, site, source);
+
+    private static SpaceSourceItemV1 Decode(byte[] body, Guid tenant, Guid site, Guid source)
     {
         var value = JsonSerializer.Deserialize<SpaceSourceItemV1>(body);
-        if (value == null || value.TenantId != Tenant || value.Site.Id != site || value.SourceLocationId != source)
+        if (value == null || value.TenantId != tenant || value.Site.Id != site || value.SourceLocationId != source)
             throw Hidden();
         return value;
     }

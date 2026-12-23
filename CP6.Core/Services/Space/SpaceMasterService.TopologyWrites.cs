@@ -63,10 +63,10 @@ public partial class SpaceMasterService
         => ExecuteTopologyMutationAsync<Guid>("space-floor:add", SiteRead + FloorWrite, token => CreateFloorCoreAsync(d, user, token));
 
     public Task UpdateFloorAsync(Guid id, FloorDto d, string? user)
-        => ExecuteTopologyMutationAsync("space-floor:edit", FloorWrite, token => UpdateFloorCoreAsync(id, d, user, token));
+        => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorWrite + LocationRead, token => UpdateFloorCoreAsync(id, d, user, token));
 
     public Task DeleteFloorAsync(Guid id)
-        => ExecuteTopologyMutationAsync("space-floor:delete", FloorWrite + FloorChildrenRead, token => DeleteFloorCoreAsync(id, token));
+        => ExecuteTopologyMutationAsync("space-floor:delete", FloorWrite + FloorChildrenRead + LocationRead, token => DeleteFloorCoreAsync(id, token));
 
     public Task<Guid> CreateZoneAsync(ZoneDto d, string? user)
         => ExecuteTopologyMutationAsync<Guid>("space-floor:edit", FloorRead + ZoneWrite, token => CreateZoneCoreAsync(d, user, token));
@@ -87,7 +87,7 @@ public partial class SpaceMasterService
         => ExecuteTopologyMutationAsync<Guid>("space-floor:edit", ZoneRead + AisleRead + RackWrite, token => CreateRackCoreAsync(d, user, token));
 
     public Task UpdateRackAsync(Guid id, RackDto d, string? user)
-        => ExecuteTopologyMutationAsync("space-floor:edit", AisleRead + RackWrite + LocationWrite, token => UpdateRackCoreAsync(id, d, user, token));
+        => ExecuteTopologyMutationAsync("space-floor:edit", SiteRead + FloorRead + AisleRead + RackWrite + LocationWrite, token => UpdateRackCoreAsync(id, d, user, token));
 
     public Task DeleteAisleAsync(Guid id, string? mode = null, Guid? targetAisleId = null, string? user = null)
         => !_db.Database.IsNpgsql()
@@ -126,7 +126,7 @@ public partial class SpaceMasterService
             throw new OrderPriceCorrectionException("SPACE_TOPOLOGY_AUTHORITY_UNAVAILABLE", 503);
         try
         {
-            return await _topologyAdministration.ExecuteCurrentAsync(permission, _topologySession.CurrentActor,
+            return await _topologyAdministration.ExecuteWithKnownAbortAsync(permission, _topologySession.CurrentActor,
                 async (actor, token) =>
                 {
                     await _db.Database.ExecuteSqlRawAsync(tableLocks, token);
@@ -141,6 +141,9 @@ public partial class SpaceMasterService
             throw new OrderPriceCorrectionException(error.Message == "IAM_OPERATION_UNKNOWN"
                 ? "SPACE_TOPOLOGY_OUTCOME_UNKNOWN" : error.Message, error.Status, error);
         }
+        catch (Exception error) when (error.GetBaseException() is Npgsql.PostgresException
+            { SqlState: "23514", MessageText: "SOURCE_VERSION_FROZEN" })
+        { throw new OrderPriceCorrectionException("SOURCE_VERSION_FROZEN", 409, error); }
         catch (Exception error) when (error is DbException or DbUpdateException)
         { throw new OrderPriceCorrectionException("SPACE_TOPOLOGY_AUTHORITY_UNAVAILABLE", 503, error); }
     }

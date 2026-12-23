@@ -28,7 +28,19 @@ describe('designCodingApi', () => {
         expectedFloorRevision: 7,
         expectedContentRevision: 12,
       },
+      expect.objectContaining({ transformResponse: expect.any(Array) }),
     )
+  })
+
+  it.each([200, 400, 404, 409, 422, 503])('所有状态均须返回禁止缓存标记 %s', async status => {
+    await designCodingApi.preview('version-1', 'floor-1', {
+      schemaVersion: 1, mode: 'fill-empty', expectedFloorRevision: 7, expectedContentRevision: 12,
+    })
+    const transforms = vi.mocked(http.post).mock.calls[0]?.[2]?.transformResponse
+    if (!Array.isArray(transforms)) throw new Error('没有响应检查')
+    const parse = transforms[0] as (data: string, headers: object, status: number) => unknown
+    expect(() => parse('{}', {}, status)).toThrow()
+    expect(parse('{}', { 'cache-control': 'private, no-store' }, status)).toEqual({})
   })
 
   it('reuses the same proposal and command batch for an idempotent retry', async () => {

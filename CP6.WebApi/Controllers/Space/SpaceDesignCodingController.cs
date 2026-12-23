@@ -43,6 +43,26 @@ namespace CP6.WebApi.Controllers.Space;
 public sealed class SpaceDesignCodingController(
     ISpaceDesignCodingService service) : ControllerBase
 {
+    [HttpPost("versions/{versionId:guid}/floors/{floorLogicalId:guid}/master-commands:preview")]
+    [RequirePermission("space", "model:edit", UseProblemDetails = true)]
+    public Task<SpaceMasterProposal> PreviewMaster(Guid versionId, Guid floorLogicalId,
+        [FromBody, Required] SpaceMasterCommand command, CancellationToken ct) =>
+        service.PreviewMasterAsync(versionId, floorLogicalId, command, ct);
+
+    [HttpPost("versions/{versionId:guid}/floors/{floorLogicalId:guid}/master-commands:apply")]
+    [RequirePermission("space", "model:edit", UseProblemDetails = true)]
+    public Task<System.Text.Json.JsonElement> ApplyMaster(Guid versionId, Guid floorLogicalId,
+        [FromBody, Required] SpaceMasterCommand command, CancellationToken ct) =>
+        service.ApplyMasterAsync(versionId, floorLogicalId, command, ct);
+
+    [HttpGet("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public async Task<IActionResult> ReadCommandBatch(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct)
+    {
+        var result = await service.ReadMasterResultAsync(versionId, floorLogicalId, commandBatchId, ct);
+        return result.HasValue ? Ok(result.Value) : NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" });
+    }
+
     [HttpPost(
         "versions/{versionId:guid}/floors/{floorLogicalId:guid}/location-codes:preview")]
     [RequirePermission("space", "model:edit", UseProblemDetails = true)]
