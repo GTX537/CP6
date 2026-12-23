@@ -158,7 +158,7 @@ describe('断线续办', () => {
     [409, 'ALREADY_APPLIED'], [409, 'SPACE_ADOPTION_OVERLAP'], [412, 'STALE_PREDECESSOR']] as const)(
     '只有 %s 和 %s 不能判定登记阶段', async (status, message) => {
       const page = await interrupted(failure(status, message))
-      expect(page.get('[data-test="recover"]').exists()).toBe(true)
+      expect(page.find('[data-test="recover"]').exists()).toBe(true)
       expect(page.find('[data-test="retry"]').exists()).toBe(false)
       page.unmount()
     })
@@ -191,7 +191,7 @@ describe('断线续办', () => {
     await flushPromises()
     expect(page.find('[data-test="retry"]').exists()).toBe(false)
     expect(page.find('[data-test="resolve"]').exists()).toBe(false)
-    expect(page.get('[data-test="recover"]').exists()).toBe(true)
+    expect(page.find('[data-test="recover"]').exists()).toBe(true)
     expect(sessionStorage.length).toBe(1)
     page.unmount()
   })
