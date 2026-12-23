@@ -24,6 +24,9 @@ public class WmsBinDeactivator : IWmsBinDeactivator
         // 权威库存判定：优先按 bin 落库的 (WarehouseCd, LocationCode) 锚；bin 未落库退回请求携带的键
         var warehouseCd = bin?.WarehouseCd ?? req.WarehouseCd;
         var code = bin?.LocationCode ?? req.LocationCode;
+        if ((await SpaceBinIsolationV1.FindAsync(_db,
+            [(req.LocationId, req.WarehouseCd ?? "", req.LocationCode)], ct)).Count != 0)
+            return new WmsDeactivateResult { Success = false, Reason = "LOCATION_NOT_INITIALIZED" };
         if (_db.Database.IsNpgsql() && await LocationDraftOwnerV1.Quarantined(_db).AnyAsync(row =>
             row.Id == req.LocationId || row.WarehouseCd == warehouseCd && row.LocationCd == code, ct))
             return new WmsDeactivateResult { Success = false, Reason = "LOCATION_NOT_INITIALIZED" };

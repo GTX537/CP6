@@ -249,6 +249,8 @@ public sealed class Cp6SpaceWmsAdapter : ISpaceWmsAdapter
         var postgres = _db.Database.IsNpgsql();
         if (postgres)
         {
+            if (await ManagedBinsAsync(batch, ct))
+                throw new InvalidOperationException("SPACE_BIN_QUARANTINED");
             var replay = await ReadCommittedBatchAsync(batch, ct);
             if (replay is not null)
                 return replay;
@@ -800,11 +802,17 @@ public sealed class Cp6SpaceWmsAdapter : ISpaceWmsAdapter
         return new SpaceWmsAbcResult(Source(), items);
     }
 
+    private async Task<bool> ManagedBinsAsync(SpaceWmsBatch batch, CancellationToken ct) =>
+        (await CP6.Core.Services.Wms.SpaceBinIsolationV1.FindAsync(_db,
+            batch.Items.Select(i => (i.LogicalId, batch.Context.WarehouseCode, i.LocationCode)), ct)).Count != 0;
+
     private async Task<SpaceWmsBatchResult> ApplyNewOperationAsync(
         SpaceWmsBatch batch,
         CancellationToken ct)
     {
         var ids = batch.Items.Select(item => item.LogicalId).ToHashSet();
+        if (await ManagedBinsAsync(batch, ct))
+            throw new InvalidOperationException("SPACE_BIN_QUARANTINED");
         var codes = batch.Items
             .Select(item => item.LocationCode)
             .ToHashSet(StringComparer.Ordinal);

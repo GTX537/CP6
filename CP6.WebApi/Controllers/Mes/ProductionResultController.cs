@@ -31,6 +31,67 @@ public class ProductionResultController : ControllerBase
         NumberHandling = JsonNumberHandling.Strict, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow
     };
 
+    private async Task<IActionResult> OutputCommand<T, TResult>(JsonElement body, Func<T, Task<TResult>> apply)
+        where T : class
+    {
+        T? command;
+        try { command = body.Deserialize<T>(ExecutionJson); }
+        catch (JsonException) { return BadRequest(new { code = 400, message = "OUTPUT_INVALID" }); }
+        return command == null ? BadRequest(new { code = 400, message = "OUTPUT_INVALID" }) : Ok(await apply(command));
+    }
+
+    [HttpPost("/api/mes/output/v1/plans")]
+    [RequestSizeLimit(1048576)]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public Task<IActionResult> PrepareOutput([FromBody] JsonElement body, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => OutputCommand(body, (OutputPrepareCommandV1 command) => owner.PrepareAsync(command, ct));
+
+    [HttpPost("/api/mes/output/v1/declarations")]
+    [RequestSizeLimit(1048576)]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public Task<IActionResult> DeclareOutput([FromBody] JsonElement body, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => OutputCommand(body, (OutputDeclarationV1 command) => owner.DeclareAsync(command, ct));
+
+    [HttpGet("/api/mes/output/v1/{root:guid}/plans/{operation:guid}")]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> OutputPlanOriginal(Guid root, Guid operation, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.PlanOriginalAsync(root, operation, ct));
+
+    [HttpGet("/api/mes/output/v1/{root:guid}/commands/{operation:guid}")]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> OutputOriginal(Guid root, Guid operation, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.OriginalAsync(root, operation, ct));
+
+    [HttpGet("/api/mes/output/v1/{root:guid}/outputs/{id:guid}")]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public async Task<IActionResult> Output(Guid root, Guid id, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => Ok(await owner.ReadAsync(root, id, ct));
+
+    // 只接受已登记的 IN 原请求引用。库存准入和提交只能在共同事务内执行。
+    [HttpPost("/internal/mes/output/v1/grants")]
+    [RequestSizeLimit(16384)]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public Task<IActionResult> OutputGrant([FromBody] JsonElement body, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => OutputCommand(body, (OutputGrantCommandV1 command) => owner.GrantAsync(command, ct));
+
+    [HttpPost("/internal/mes/output/v1/grants/original")]
+    [RequestSizeLimit(16384)]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public Task<IActionResult> OutputGrantOriginal([FromBody] JsonElement body, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => OutputCommand(body, (OutputGrantCommandV1 command) => owner.GrantOriginalAsync(command, ct));
+
+    [HttpPost("/internal/mes/output/v1/grants/close")]
+    [RequestSizeLimit(16384)]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public Task<IActionResult> CloseOutputGrant([FromBody] JsonElement body, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => OutputCommand(body, (OutputCloseCommandV1 command) => owner.CloseAsync(command, ct));
+
+    [HttpPost("/internal/mes/output/v1/grants/close/original")]
+    [RequestSizeLimit(16384)]
+    [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
+    public Task<IActionResult> OutputClosureOriginal([FromBody] JsonElement body, [FromServices] FinalOutputOwnerV1 owner,
+        CancellationToken ct) => OutputCommand(body, (OutputCloseCommandV1 command) => owner.CloseOriginalAsync(command, ct));
+
     [HttpGet("execution/{no}")]
     [RequirePermission("mes-production-result", "query", HideDeniedResource = true)]
     public async Task<IActionResult> ExecutionContext(string no, [FromServices] ProductionExecutionOwnerV1 owner,

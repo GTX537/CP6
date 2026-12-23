@@ -13,6 +13,14 @@ internal sealed record RsvUseLeg(Guid BindingId,Guid? AllocationId,ReturnStockSp
 internal sealed record RsvUseInput(string UseRequestKey,string Producer,Guid ReservationId,Guid ClaimId,string Action,
     FulfilmentRefV1 ExecutionIdentity,string ExpectedClaimRevision,FulfilmentRefV1 SourceDecisionRef,RsvUseLeg[] Legs);
 internal sealed record RsvUse(Guid UseId,FulfilmentRefV1 Reference,RsvUseInput Input,RsvRange[] Demand);
+// TF-RSV-MOVE-1 由专业来源在同一事务提供完整规范选择。原 RU01 报文不能自报成员或批准。
+internal sealed record RsvUseStage(string PostingKind,StockPostingLineEffectV1[] Selection,RsvUseInput[] Claims);
+internal sealed record RsvUseGroup(string Digest,RsvUseStage Stage);
+internal sealed record RsvUseSlot(RsvUseInput Input,RsvRange[] Demand);
+internal sealed record RsvUseLookup(string Producer,Guid ReservationId,Guid ClaimId,string UseRequestKey);
+internal sealed record RsvUseRevision(Guid UseId,string ExpectedUseRevision);
+internal sealed record RsvUseBatch(FulfilmentRefV1 ExecutionIdentity,RsvUseRevision[] Uses);
+internal sealed record RsvUseProtection(FulfilmentRefV1 UseRef,string ExpectedUseRevision,string GroupDigest,string State);
 internal sealed record RsvOutcomeInput(string ExpectedUseRevision,FulfilmentRefV1 SourceReceipt,
     ReturnStockReceiptRefV1? StockReceipt,string Outcome);
 
@@ -28,7 +36,8 @@ internal sealed record RsvPermit(FulfilmentRefV1 Reference,string Operation,Guid
     FulfilmentRefV1 DemandRef,ReturnStockScopeV1 Scope,ReturnStockCodeV1 Purpose,RsvSelection Selection,
     RsvRange[] Demand,RsvValidity Validity,bool Current);
 internal sealed record RsvInspection(RsvEvidence Source,Guid ReservationId,Guid ClaimId,RsvParticipants Participants,
-    FulfilmentRefV1 Control,RsvPermit? Permit,RsvUseFact[] Facts,bool Authorized,RsvUseDisposition[]? Dispositions=null);
+    FulfilmentRefV1 Control,RsvPermit? Permit,RsvUseFact[] Facts,bool Authorized,RsvUseDisposition[]? Dispositions=null,
+    RsvUseStage? Stage=null);
 internal interface IReservationDispositionAuthorityV1 : IReservationAuthorityV1
 {
     Task<RsvInspection?> InspectAsync(CP6Context db,OperationsAccessV1 actor,RsvRequest request,

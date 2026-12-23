@@ -21,6 +21,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         RegisterQualityPolicyCatalog(catalog);
         catalog.RegisterScope(OperationsOwnerV1.Production, "报工", [1,2,3,4,5], 5);
         catalog.RegisterFields(OperationsOwnerV1.Production, []);
+        catalog.RegisterScope(OperationsOwnerV1.Receipt, "收货", [1,2,3,4,5], 5);
+        catalog.RegisterFields(OperationsOwnerV1.Receipt, [new("UnitPrice", "单价")]);
         catalog.Seal();
         return new(h.Db, new OperationsHttp { HttpContext = h.Http }, _ => Task.FromResult(h.User), catalog.Capture);
     }
