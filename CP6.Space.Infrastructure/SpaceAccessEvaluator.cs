@@ -32,11 +32,19 @@ public sealed class SpaceAccessEvaluator(
         return SpaceAccessScopeMatcher.Evaluate(scope, action, resource);
     }
 
-    public async Task<SpaceQueryScope> BuildQueryScopeAsync(
+    public Task<SpaceQueryScope> BuildQueryScopeAsync(
         SpacePrincipal principal,
         SpaceResourceType resourceType,
         SpaceOrganizationContext? organization,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ReadScopeAsync(principal, resourceType, organization, null, cancellationToken);
+
+    internal sealed record Sources(SpaceExternalOrganization Organization, SpaceExternalMembership Membership,
+        IReadOnlyList<SpaceExternalGrant> Grants, IReadOnlyDictionary<Guid, SpaceFieldPolicy> Policies);
+
+    internal async Task<SpaceQueryScope> ReadScopeAsync(
+        SpacePrincipal principal, SpaceResourceType resourceType, SpaceOrganizationContext? organization,
+        Action<Sources>? capture, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(principal);
         if (!Enum.IsDefined(resourceType) ||
@@ -174,12 +182,18 @@ public sealed class SpaceAccessEvaluator(
                     item.AudienceType == organizationRow.Type)
                 .ToListAsync(cancellationToken);
         var policyById = policies.ToDictionary(item => item.Id);
+        if (policyById.Count != policyIds.Length)
+            return DeniedScope(SpaceErrorCodes.ExternalScopeDenied, principal, resourceType);
         var policyFields = policies.Count == 0
             ? []
             : await context.FieldPolicyFields
                 .AsNoTracking()
                 .Where(item => policyIds.Contains(item.PolicyId))
                 .ToListAsync(cancellationToken);
+
+        if (policyFields.Any(field => !Enum.IsDefined(field.ResourceType) || !Enum.IsDefined(field.MaskingRule) ||
+                SpacePortalFieldCatalog.Find(ToResourceType(field.ResourceType), field.FieldName)?.FieldName != field.FieldName))
+            return DeniedScope(SpaceErrorCodes.ExternalScopeDenied, principal, resourceType);
 
         var clauses = grants.Select(grant =>
         {
@@ -231,6 +245,7 @@ public sealed class SpaceAccessEvaluator(
                 grant.CanExport);
         }).ToArray();
 
+        capture?.Invoke(new(organizationRow, membership, grants, policyById));
         return new SpaceQueryScope(
             true,
             SpaceErrorCodes.ExternalScopeAllowed,

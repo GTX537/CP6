@@ -599,6 +599,8 @@ builder.Services.AddScoped<ISpaceAuditWriter, SpaceAuditWriter>();
 builder.Services.AddScoped<
     ISpaceAccessEvaluator,
     CP6.WebApi.Services.AuditedSpaceAccessEvaluator>();
+builder.Services.AddScoped<CP6.Space.Infrastructure.ISpaceS5Authority, CP6.WebApi.Services.SpaceS5CurrentAuthority>();
+builder.Services.AddScoped<CP6.Space.Infrastructure.SpaceS5AuthorizationBindingService>();
 builder.Services.AddScoped<ISpaceRetryFinalizer, SpaceRetryFinalizer>();
 builder.Services.AddScoped<ISpaceAuditQueryService, SpaceAuditQueryService>();
 builder.Services.AddScoped<
@@ -659,6 +661,7 @@ builder.Services.AddScoped<CP6.Core.Services.Sys.IPermissionService, CP6.Core.Se
 builder.Services.AddScoped<CP6.Core.Services.Sys.IRolePermService, CP6.Core.Services.Sys.RolePermService>();
 builder.Services.AddScoped<CP6.Core.Services.Sys.IDataScopeFilter, CP6.Core.Services.Sys.DataScopeFilter>();
 builder.Services.AddScoped<CP6.Core.Services.Sys.IFieldPermService, CP6.Core.Services.Sys.FieldPermService>();
+CP6.Space.Infrastructure.SpaceS5FieldMap.Register();
 // 章03 数据权限资源注册（业务实体接 IDataScoped 后即生效；范围 1本人/2本部门/3及下级/4自定义/5全部）
 CP6.Core.Services.Sys.DataScopeRegistry.Register("order", "受注", new[] { 1, 2, 3, 4, 5 }, 2);
 CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Oa.ApprovalBindingOwnerV2.Resource, "审批业务绑定", new[] { 1, 2, 3, 4, 5 }, 1);

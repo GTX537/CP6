@@ -42,7 +42,12 @@ public sealed record SpaceAuditEventInput(
     int? AttemptNo = null,
     string? ClientType = null,
     string? IpAddress = null,
-    string? UserAgent = null);
+    string? UserAgent = null)
+{
+    // 仅供本地审计事务建立保留引用，不进入有长度上限的证据正文。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Guid>? PortalBindingIds { get; init; }
+}
 
 public interface ISpaceAuditWriter
 {
