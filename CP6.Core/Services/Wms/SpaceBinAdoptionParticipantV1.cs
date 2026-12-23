@@ -217,6 +217,8 @@ public static class SpaceBinIsolationV1
             SELECT x.id AS "Value" FROM unnest({ids},{warehouses},{codes}) x(id,wh,code)
             WHERE EXISTS (SELECT FROM cp6_space_bin_v1.anchors a WHERE a.tenant_id={db.CurrentTenantId}
               AND (a.bin_id=x.id OR (a.warehouse=x.wh::bpchar AND a.code=x.code::bpchar)))
+              OR EXISTS (SELECT FROM cp6_wms_adoption_v1.reserved r WHERE r.tenant_id={db.CurrentTenantId}
+                AND (r.bin_id=x.id OR (r.warehouse=x.wh::bpchar AND r.code=x.code::bpchar)))
             """).ToArrayAsync(ct)).ToHashSet();
     }
 }

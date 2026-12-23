@@ -236,6 +236,7 @@ internal static class OwnerPermissionRoutes
         // WarehouseController 的正式 Target Owner 入口
         ("POST", "/api/wms/warehouse/{warehouse:guid}/space-targets-v1/{target:guid}"),
         ("POST", "/api/wms/warehouse/{warehouse:guid}/space-targets-v1/{target:guid}/prechecks"),
+        ("POST", "/api/wms/warehouse/{warehouse:guid}/space-adoptions-v1/{canonical:guid}/commands"),
         // LocationHierarchyController
         ("POST", "/api/wms/warehouses/{warehouse:guid}/hierarchy-v1/commands"),
         ("POST", "/api/wms/warehouses/{warehouse:guid}/hierarchy-v1/operations/{id:guid}/close"),
