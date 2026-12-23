@@ -103,6 +103,8 @@ internal sealed partial class ReservationSessionV1
         switch(cmd.Step)
         {
             case "useRead":return await ReadUse();
+            case "useLookup":return await LookupUse();
+            case "usePrepare":return await PrepareUses(protect:false);
             case "proof":return await ReadProof();
             case "releaseContext":return await ReleaseContext();
             case "restore":

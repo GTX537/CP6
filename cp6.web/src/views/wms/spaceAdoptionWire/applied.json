@@ -1,0 +1,130 @@
+{
+  "code": 0,
+  "data": {
+    "plan": {
+      "warehouseId": "57f90cf9-ea5f-4bd2-969e-004016029c58",
+      "canonicalId": "8d0e570e-5a68-4d5a-8971-fae8ec8fb0ff",
+      "consumerOperationId": "a775a98a-7b89-479b-b7fe-f96d85cf72a8",
+      "precheckId": "d81c0e77-a6fb-4d62-a48f-0d4cdd5d5b50",
+      "site": {
+        "owner": "Main.Space.PhysicalSiteIdentity.v1",
+        "id": "7aba46df-d897-4ded-ab3c-3f033ace7921",
+        "version": "1",
+        "digest": "6eb8d940db9948dda382acbd6f261913635c52750b2bcae450a53ff028dc5766"
+      },
+      "definition": {
+        "owner": "Main.Wms.SpaceTargetDefinition.v1",
+        "id": "19da713e-3ebe-4b88-b5d1-6d07374c4dff",
+        "version": "1",
+        "digest": "75b9ffb7d9db7be674c64433b891c1262f384b0a6f9b0cb3b0fa0323bdc22843"
+      },
+      "publicationRef": "PUB-39a0fe6f-86c9-4db5-83d8-d83564f72ec3",
+      "publicationVersion": "V3",
+      "layout": "LAYOUT-3",
+      "baseLayout": "INITIAL",
+      "baseReceipt": null,
+      "kind": "FULL_SNAPSHOT",
+      "rawDigest": "7ec132996f950b523b20080c97c291588b12c641e8a1d8b901b783c32349eb01",
+      "semanticDigest": "1ae31677d9f8774399ff2e662641898197049765e79aadf6a025b3aa16f925c4",
+      "memberManifestDigest": "ae1db2f1d9f0d1ea57251487f75d3d8dc4ca24712be41e4df94de9adbff4e0f9",
+      "cutDigest": "c793589fc1b55bb11fd5eb0d83b7dfa34fc0f2a6071bb5cc3e473f994471e2ce",
+      "members": [
+        {
+          "sourceId": "2e26f15b-86bf-4a40-80aa-85a62c69fdaf",
+          "locationId": "bbf9fb34-9ace-4426-8cf4-335eb8326208",
+          "mode": "CREATE",
+          "code": "SIMULATED-S1",
+          "revision": "3",
+          "change": "INSERT",
+          "plannedCode": "SIMULATED-PARENT",
+          "level": 1,
+          "parentId": null,
+          "mapping": {
+            "owner": "Main.Wms.SpaceTargetMapping.v1",
+            "id": "82ba718b-0f1e-d85f-b660-f2e9d1916da7",
+            "version": "1",
+            "digest": "8b71ba821e0f5fd8b660f2e9d1916da764953e0abf037d6ef372eb988c605908"
+          }
+        },
+        {
+          "sourceId": "3977bb50-2e6c-41a9-abab-53651f0356c1",
+          "locationId": "89deb065-44cf-4b9a-847b-df48c1146c38",
+          "mode": "CREATE",
+          "code": "SIMULATED-S2",
+          "revision": "3",
+          "change": "INSERT",
+          "plannedCode": "SIMULATED-CHILD",
+          "level": 2,
+          "parentId": "bbf9fb34-9ace-4426-8cf4-335eb8326208",
+          "mapping": {
+            "owner": "Main.Wms.SpaceTargetMapping.v1",
+            "id": "19b4ce0b-acac-e740-034b-58a7655300a4",
+            "version": "1",
+            "digest": "0bceb419acac40e7034b58a7655300a41d3bcdb5de23f8b40268bac9091afc32"
+          }
+        }
+      ]
+    },
+    "transport": "RECEIVED",
+    "check": "READY",
+    "state": "APPLIED",
+    "postCommit": "CONFIRM_PENDING",
+    "etag": "\"WMSA1:8d0e570e-5a68-4d5a-8971-fae8ec8fb0ff:4:eaded928-a797-464f-9301-cd8025b43d51:1\"",
+    "next": {
+      "kind": "CONFIRM_COMMITTED",
+      "attemptId": "eaded928-a797-464f-9301-cd8025b43d51",
+      "attemptRevision": "1",
+      "executionRevision": "4"
+    },
+    "abandon": null,
+    "receipt": {
+      "reference": {
+        "owner": "WMS-MASTER-01",
+        "id": "c17c54bb-211e-4955-92f8-0efac5d78bfd",
+        "version": "1",
+        "digest": "4641404ca8ec6ed9f606583caa1c87537345425f5bf7d99b76cd6cf39f8aaa6f"
+      },
+      "canonicalId": "8d0e570e-5a68-4d5a-8971-fae8ec8fb0ff",
+      "executionId": "acca391b-1c2e-430a-a0f7-824d0c7b2151",
+      "semanticDigest": "1ae31677d9f8774399ff2e662641898197049765e79aadf6a025b3aa16f925c4",
+      "writeSetDigest": "50eb1aca18154f2df5893ad3c356275ec1dd4bdbaff0fc26d1189b8ea1c1a739",
+      "writeSet": [
+        {
+          "sourceId": "2e26f15b-86bf-4a40-80aa-85a62c69fdaf",
+          "locationId": "bbf9fb34-9ace-4426-8cf4-335eb8326208",
+          "operationId": "82ba718b-0f1e-d85f-b660-f2e9d1916da7",
+          "action": "INSERT",
+          "effect": "CREATED_QUARANTINED_DRAFT",
+          "locationEtag": "\"AAAAAAAAALk=\"",
+          "binDigest": "4174576995284f1fbfd313ce557eda381d79c490da71464a9ec532c9c86df1a3",
+          "nativeDigest": "77c256292f899d7d2ce727fcfcb3541e3fb8662efb455e46fac4b234f99a82e7"
+        },
+        {
+          "sourceId": "3977bb50-2e6c-41a9-abab-53651f0356c1",
+          "locationId": "89deb065-44cf-4b9a-847b-df48c1146c38",
+          "operationId": "19b4ce0b-acac-e740-034b-58a7655300a4",
+          "action": "INSERT",
+          "effect": "CREATED_QUARANTINED_DRAFT",
+          "locationEtag": "\"AAAAAAAAALo=\"",
+          "binDigest": "9255ff8740fc72ea898d2191e1731f3d03d1e173dea4a7a97dfd54ca3e5595e5",
+          "nativeDigest": "b0dc2d16786193c382fc3da43dfbb0a48a23618a0e89c15e3ce4b8f1c1af9914"
+        }
+      ]
+    },
+    "closure": null,
+    "command": {
+      "operationId": "aeb232dd-3903-4ef8-8b1d-6cf06d831c70",
+      "canonicalId": "8d0e570e-5a68-4d5a-8971-fae8ec8fb0ff",
+      "semanticDigest": "1ae31677d9f8774399ff2e662641898197049765e79aadf6a025b3aa16f925c4",
+      "step": {
+        "kind": "ADOPT",
+        "attemptId": "7a604258-94ea-4414-980a-719d8a68f015",
+        "attemptRevision": "1",
+        "executionRevision": "1"
+      },
+      "etag": "\"WMSA1:8d0e570e-5a68-4d5a-8971-fae8ec8fb0ff:1:7a604258-94ea-4414-980a-719d8a68f015:1\""
+    },
+    "admissionGrant": false,
+    "runtime": "UNPROVEN"
+  }
+}

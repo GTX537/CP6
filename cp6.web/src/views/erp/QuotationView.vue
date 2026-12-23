@@ -1,5 +1,11 @@
 <template>
   <div class="quotation-view" :class="{ 'is-mobile': isMobile }">
+    <el-card shadow="never">
+      <details>
+        <summary>{{ t('正式报价 · 来源、审查和版本') }}</summary>
+        <FormalQuotePanel :legacy="form" />
+      </details>
+    </el-card>
     <!-- ============ Top bar：操作种别 + No + 状态 ============ -->
     <el-card shadow="never" class="header-card">
       <div class="header-row">
@@ -463,6 +469,7 @@ import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } 
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { quotationApi } from '@/api/erp/quotation'
+import FormalQuotePanel from './quote/FormalQuotePanel.vue'
 import { masterApi } from '@/api/erp/master'
 import type {
   QuotationDto,

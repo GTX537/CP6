@@ -154,6 +154,18 @@ internal sealed class ReservationStoreV1(CP6Context db,OperationsAccessV1 access
         (await Entries.Where(e=>e.RequestId==request && e.Step=="use").OrderBy(e=>e.Id).ToArrayAsync(ct))
             .Select(e=>e.Value<RsvUse>()).ToArray();
 
+    internal Task<Entry?> Slot(string producer,string key,CancellationToken ct)=>
+        Entries.SingleOrDefaultAsync(e=>e.Step=="useSlot" && e.Producer==producer && e.SourceId==key,ct);
+
+    internal Task<Entry?> Group(string producer,string execution,CancellationToken ct)=>
+        Entries.SingleOrDefaultAsync(e=>e.Step=="useGroup" && e.Producer==producer && e.SourceId==execution,ct);
+
+    internal Task<Entry[]> Decisions(string producer,string execution,CancellationToken ct)=>
+        Entries.Where(e=>(e.Step=="use" || e.Step=="absent") && e.Producer==producer && e.SourceId==execution)
+            .OrderBy(e=>e.ClaimId).ToArrayAsync(ct);
+
+    internal Task<Entry?> Protection(Guid use,CancellationToken ct)=>Action(use,"unknown",ct);
+
     internal async Task<RsvStop[]> Stops(Guid request,CancellationToken ct)=>
         (await Entries.Where(e=>e.RequestId==request && (e.Step=="expire" || e.Step=="cancel"))
             .OrderBy(e=>e.Revision).ToArrayAsync(ct)).Select(e=>e.Value<RsvStop>()).ToArray();
