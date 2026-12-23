@@ -185081,6 +185081,11 @@
       "at": "2026-12-22T20:44:18.781312+00:00",
       "evidence": "docs/development/evidence/WP08-19/DELIVERY.md",
       "change": "草稿 #1506 登记 WP08-19 工单采纳与按版查证。首轮执行 900 秒超时，独立复核 2700 秒超时为 BLOCKED，R1 长例约 3460 秒通过，登记 4500 秒上限后未重跑。接合后定向 5/5。开发有效 9618 秒，首轮复核 3607 秒和登记另列。R1、接合及登记待同次独立复核 PASS，受保护合入 main 并回读确认后单卡 DONE 生效，预计 211/408。WP08-08 承接 OUTPUT-AC-008，目标保持开放。"
+    },
+    {
+      "at": "2026-12-23T04:05:26.255806+00:00",
+      "evidence": "docs/development/evidence/WP10-56/DELIVERY.md",
+      "change": "草稿 #1508 登记 WP10-56 同一执行多笔预留的使用登记与发送前未知状态。首轮独立复核 FAIL，来源一致漏报已占用段时仍可登记和保护。R1 改为登记、核齐和保护共用双向占用核对，接合主线后定向 34/34。开发有效约 5765 秒，首轮复核 895 秒和登记另列。R1、接合及登记待独立复核 PASS，受保护合入 main 并回读确认后单卡 DONE 生效，预计 212/408。WP10-10、WP10-54、WP10-55 出口保留，目标保持开放。"
     }
   ],
   "implementation_assessment": {
@@ -241773,19 +241778,175 @@
         "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
-      "state": "PLANNED",
+      "state": "DONE",
       "plan_path": "docs/development/task-plans/WP10.md",
       "card_anchor": "wp10-56",
-      "entry_gate": "NOT_CHECKED",
-      "assignment": null,
+      "entry_gate": "CONFIRMED",
+      "assignment": {
+        "chat_label": "CP6-EXEC",
+        "repository": "Main",
+        "owning_task_repository": "Main",
+        "slot": "DEV-2",
+        "branch": "codex/wp10-56",
+        "worktree": "D:/CP6-worktrees/dev-2",
+        "claimed_at": "2026-12-22T20:48:11.876446Z",
+        "baseline_sha": "0c4bd69fb73e496dd24d5d7c23408ded76c8062d",
+        "dispatch": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP10-56/CARD.md",
+          "sha256": "a594a272d446be97eb9a819e5bc079608379de720c3565e9aa39edf6bbae5dc7"
+        },
+        "rework": [
+          {
+            "path": "D:/CP6-local/dispatch/DEV-2/WP10-56/R1.md",
+            "sha256": "1f479e6fc722b5700aa40ac76d0c429e7782433e9eb010094bdb3e6b43faae82"
+          },
+          {
+            "path": "D:/CP6-local/dispatch/DEV-2/WP10-56/R1-C1.md",
+            "sha256": "778329a8942db4d38a82cb6bdebf495bcd775b6dea79df37096e63bd5e7fb77e"
+          }
+        ],
+        "ledger_authorization": {
+          "path": "D:/CP6-local/dispatch/DEV-2/WP10-56/R1.md",
+          "sha256": "1f479e6fc722b5700aa40ac76d0c429e7782433e9eb010094bdb3e6b43faae82"
+        },
+        "entry_evidence": "D:/CP6-local/dispatch/DEV-2/WP10-56/PRECHECK.md",
+        "delivery_report": "docs/development/evidence/WP10-56/DELIVERY.md",
+        "worker_start_received": true,
+        "dispatch_scope": "同一执行的多笔预留冻结为一个使用组，发送前整组进入未知状态，库存最终门复核全组。R1 在登记时核齐全部已占用段。"
+      },
       "blockers": [],
-      "validation_evidence": [],
-      "delivery_evidence": null,
+      "validation_evidence": [
+        {
+          "path": "docs/development/evidence/WP10-56/DELIVERY.md",
+          "original": "D:/CP6-test-artifacts/WP10-56/r1-20261223T030451Z/verification.json",
+          "sha256": "f7eda53f6eecdf787dd6b62ce12e4c87158bf7ee13bf8c3193f3d76591fc12a4",
+          "source_sha": "53da08b5cffbf5a3846ddc41b4c724dcc00315ea",
+          "source_tree": "71ad7ff7ccd355aeae3ffc3df1bd855032dbe81f",
+          "candidate_commit": "53da08b5cffbf5a3846ddc41b4c724dcc00315ea",
+          "candidate_tree": "71ad7ff7ccd355aeae3ffc3df1bd855032dbe81f",
+          "command": "十项目 Release /m:2，run-cp6-tests.py --no-build --jobs 1 --timeout-seconds 900，经 heavy-guard 逐步执行。",
+          "environment": "Windows，隔离 PostgreSQL 18，端口 55471–55479，模拟外部专业来源。",
+          "observed_at": "2026-12-23T04:04:22.2138539Z",
+          "scope": "接合指定主线后十项目 Release 构建一次。本卡 21 项（新增 8 项）、旧单笔及相关兼容 11 项、审查目录与身份依赖 2 项，不同用例共 34/34，0 跳过。目录另经生成器重放逐字节一致。受测输入与代码提交逐文件一致。独立复核待核。",
+          "result": "PASS"
+        }
+      ],
+      "delivery_evidence": {
+        "path": "docs/development/evidence/WP10-56/DELIVERY.md",
+        "source_sha": "53da08b5cffbf5a3846ddc41b4c724dcc00315ea",
+        "remote_main_sha": "53da08b5cffbf5a3846ddc41b4c724dcc00315ea",
+        "pr_url": "https://github.com/GTX537/CP6/pull/1508",
+        "scope": "两项 SHA 均指本轮代码提交，不代表合并提交。首轮独立复核 FAIL。R1、主线接合和本次登记待独立复核，经主控推送并由同次独立复核 PASS，随 #1508 受保护合入 main 且回读确认包含产品及登记后，单卡 DONE 才生效。复核不通过则登记不合入。"
+      },
       "entry_conditions": [
         "核实全部直接前置及各级拆分余卡完整 DONE，核对实际采用提交、合同版本和当前授权。",
         "核实原使用登记唯一槽、全部登记入口、Stock 原执行和数量最终门，确认与 WP10-54、WP10-55 的预留共享文件互斥窗口。"
       ],
-      "split_parent": null
+      "split_parent": null,
+      "card_execution": {
+        "result": "DONE",
+        "report": "docs/development/evidence/WP10-56/DELIVERY.md",
+        "started_at": "2026-12-22T20:48:11.876446Z",
+        "official_started_at": "2026-12-22T20:48:11.876446Z",
+        "technical_verified_at": "2026-12-23T04:04:22.2138539Z",
+        "verified_at": "2026-12-23T04:05:26.255806+00:00",
+        "verification_time_evidence": "核对时间为执行方完成代码提交与本地检查的时间。首轮独立复核为 FAIL，R1、接合和登记的独立复核尚未完成。",
+        "effective_seconds": 5765,
+        "size": "M",
+        "budget_seconds": 14400,
+        "mandatory_split_seconds": 21600,
+        "buffer_used_seconds": 0,
+        "new_splits": [],
+        "strict_prerequisites": [
+          "S01-02",
+          "S01-05",
+          "S02-00",
+          "WP02-10",
+          "WP02-13",
+          "WP02-13b",
+          "WP10-03",
+          "WP10-04",
+          "WP10-07",
+          "WP10-08"
+        ],
+        "new_product_execution": true,
+        "accounting_evidence": {
+          "path": "D:/CP6-test-artifacts/WP10-56/r1-20261223T030451Z/timing-dev.json",
+          "sha256": "1670586212903afc7a28000283c1392e616b2eeaaa21b60e397e0f4cd878c649",
+          "scope": "首轮 2999 秒，两段中断约 245 秒，本轮至登记前 2521 秒，累计约 5765 秒，余约 8635 秒。等锁未计入。"
+        },
+        "review_accounting": {
+          "initial_effective_seconds": 895,
+          "total_effective_seconds": 895,
+          "scope": "首轮独立复核回执“收尾与工时”一节，按派工单列。后续独立复核待核，未计入开发。"
+        },
+        "ledger_accounting": {
+          "started_at": "2026-12-23T04:05:24+00:00",
+          "as_of": "2026-12-23T04:05:26.255806+00:00",
+          "elapsed_seconds": 2,
+          "scope": "代码提交及检查结束后单列。登记快照以后的生成、提交及核查计时见 RECEIPT-R1.md。"
+        },
+        "validation_history": [
+          {
+            "stage": "首轮执行",
+            "receipt": {
+              "path": "D:/CP6-local/dispatch/DEV-2/WP10-56/RECEIPT.md",
+              "sha256": "e0489adb953876dd6ce5237656168c74773a145129fec7034094f3ad1b4ae3e6"
+            },
+            "observed_at": "2026-12-22T22:00:59.686421Z",
+            "result": "PASS",
+            "scope": "新增 13 项、专项 10 项、旧回归 19 项均有通过记录，含首轮一次夹具失败及修正。未覆盖来源各材料一致漏报的首次登记。",
+            "candidate_commit": "6a78d9983e344a275983d8fce0a75af99bcbb60a",
+            "candidate_tree": "bc18408a87e1d6ea5cdde6d9df8f77a19ab17608"
+          },
+          {
+            "stage": "首轮独立复核",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/COORD/REPORTS/WP10-56/WP10-56-VERIFY/RECEIPT.md",
+              "sha256": "f9b23f14e60dc927771a37e05851f30017ee0e8242d1db1b1832d4a680993a9d"
+            },
+            "observed_at": "2026-12-22T22:37:04.6468082Z",
+            "result": "FAIL",
+            "scope": "首次冻结漏掉已预留的一段时，登记、核齐和发送前保护仍成功。最终过账拒绝，未见数量错误。",
+            "candidate_commit": "6a78d9983e344a275983d8fce0a75af99bcbb60a",
+            "candidate_tree": "bc18408a87e1d6ea5cdde6d9df8f77a19ab17608"
+          },
+          {
+            "stage": "R1 执行",
+            "receipt": {
+              "path": "D:/CP6-test-artifacts/WP10-56/r1-20261223T030451Z/verification.json",
+              "sha256": "f7eda53f6eecdf787dd6b62ce12e4c87158bf7ee13bf8c3193f3d76591fc12a4"
+            },
+            "observed_at": "2026-12-23T04:04:22.2138539Z",
+            "result": "PASS",
+            "scope": "接合指定主线后十项目 Release 构建一次。本卡 21 项（新增 8 项）、旧单笔及相关兼容 11 项、审查目录与身份依赖 2 项，不同用例共 34/34，0 跳过。目录另经生成器重放逐字节一致。受测输入与代码提交逐文件一致。独立复核待核。",
+            "candidate_commit": "53da08b5cffbf5a3846ddc41b4c724dcc00315ea",
+            "candidate_tree": "71ad7ff7ccd355aeae3ffc3df1bd855032dbe81f"
+          }
+        ],
+        "rework_rounds": 1,
+        "independent_review": {
+          "initial_result": "FAIL",
+          "current_status": "PENDING",
+          "scope": "两项 SHA 均指本轮代码提交，不代表合并提交。首轮独立复核 FAIL。R1、主线接合和本次登记待独立复核，经主控推送并由同次独立复核 PASS，随 #1508 受保护合入 main 且回读确认包含产品及登记后，单卡 DONE 才生效。复核不通过则登记不合入。"
+        },
+        "original_acceptance": {
+          "path": "docs/development/evidence/WP10-56/DELIVERY.md",
+          "scope": "交付报告“原验收与剩余出口”。未修改目标、原 AC 或修订验收状态。",
+          "applicable": [
+            "AC-TRANSFER-006、AC-TRANSFER-007 的同组使用保护与数量守恒。AC-TRANSFER-054 的原键查回和缺席关闭竞争。",
+            "AC-TRANSFER-055、RSV-TC-056 的未知状态、缺段、失权、回滚、围栏竞争与无执行证明。"
+          ],
+          "deferred": [
+            "正式 Stage、来源预算、实际发送及同组 MOVE 联验由 WP10-10 负责。",
+            "路由重绑由 WP10-54 负责，原操作恢复由 WP10-55 负责。"
+          ]
+        },
+        "direct_successors": [
+          "WP10-10"
+        ],
+        "remaining_scope": "WP10-10 承接正式 Stage、来源预算与同组 MOVE 联验，WP10-54 保留路由重绑，WP10-55 保留原操作恢复。WMS-RSV-01 保持开放。未运行全量、真实库、生产来源或远端 Actions。"
+      }
     },
     {
       "id": "WP10-57",
@@ -328688,7 +328849,7 @@
       "total_hours": 2503.55,
       "phase0_hours": 12,
       "started_at": "2026-11-17T11:43:54.964043+00:00",
-      "effective_seconds": 1644968.532,
+      "effective_seconds": 1650733.532,
       "closed_cards": [
         "WP02-03",
         "WP02-10",
@@ -328860,7 +329021,8 @@
         "WP07-05",
         "WP05-34",
         "WP10-46",
-        "WP08-19"
+        "WP08-19",
+        "WP10-56"
       ],
       "closed_targets": [
         "OA-DEF-01",
