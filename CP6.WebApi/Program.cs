@@ -1135,6 +1135,7 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.ResourceFactOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.InventoryIdentityOwnerV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.Transfer.TransferEnvironmentOptionsV1>(builder.Configuration.GetSection("TransferEnvironment"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferEnvironmentOwnerV1>();
+CP6.Core.Services.Wms.Reservations.ReservationRegistrationV1.AddReservationRosterV1(builder.Services);
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferProductSourcesV1>();
 builder.Services.Configure<CP6.Core.Services.Wms.Transfer.TransferRequestOptionsV1>(builder.Configuration.GetSection("TransferRequests"));
 builder.Services.AddScoped<CP6.Core.Services.Wms.Transfer.TransferRequestOwnerV1>();

@@ -12,10 +12,12 @@ internal sealed record RsvUseLeg(Guid BindingId,Guid? AllocationId,ReturnStockSp
     FulfilmentRefV1 DemandSourceLineage);
 internal sealed record RsvUseInput(string UseRequestKey,string Producer,Guid ReservationId,Guid ClaimId,string Action,
     FulfilmentRefV1 ExecutionIdentity,string ExpectedClaimRevision,FulfilmentRefV1 SourceDecisionRef,RsvUseLeg[] Legs);
-internal sealed record RsvUse(Guid UseId,FulfilmentRefV1 Reference,RsvUseInput Input,RsvRange[] Demand);
+internal sealed record RsvUse(Guid UseId,FulfilmentRefV1 Reference,RsvUseInput Input,RsvRange[] Demand,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FulfilmentRefV1? Roster=null);
 // TF-RSV-MOVE-1 由专业来源在同一事务提供完整规范选择。原 RU01 报文不能自报成员或批准。
 internal sealed record RsvUseStage(string PostingKind,StockPostingLineEffectV1[] Selection,RsvUseInput[] Claims);
-internal sealed record RsvUseGroup(string Digest,RsvUseStage Stage);
+internal sealed record RsvUseGroup(string Digest,RsvUseStage Stage,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] FulfilmentRefV1? Roster=null);
 internal sealed record RsvUseSlot(RsvUseInput Input,RsvRange[] Demand);
 internal sealed record RsvUseLookup(string Producer,Guid ReservationId,Guid ClaimId,string UseRequestKey);
 internal sealed record RsvUseRevision(Guid UseId,string ExpectedUseRevision);
