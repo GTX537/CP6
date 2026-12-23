@@ -15,12 +15,29 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         private async Task<GrAcceptanceViewV1> RaceAcceptance(DecisionFixture f, GrAcceptanceViewV1 view)
         {
+            await using var db = PeerContext(f);
+            var (worker, _) = AcceptancePeer(f, db);
+            var lease = await worker.ClaimAsync(view.ReceiptId, default);
+            var automatic = worker.ResumeClaimAsync(lease, view, default);
+            var manual = Acceptance(f).ApplyAsync(view.ReceiptId, Guid.NewGuid(), view.Tag, new(view.Heads), default);
+            var results = await Task.WhenAll(automatic, manual);
+            Assert.Equal(results[0].ApplicationId, results[1].ApplicationId);
+            return await worker.ReadAsync(view.ReceiptId, default);
+        }
+
+        private CP6.Core.EFDbContext.CP6Context PeerContext(DecisionFixture f, params IInterceptor[] probes) =>
+            server.ContextForDatabase(f.Purchase.H.Db.Database.GetDbConnection().Database,
+                new TenantContext { CurrentTenantId = f.Purchase.H.Tenant }, interceptors: probes);
+
+        // 用另一条数据库连接建立完整 Owner。可指定另一名人员，专业来源仍认原签发人与复核人。
+        private static (GoodsReceiptAcceptanceV1 Owner, SimulatedIqcObservations Evidence) AcceptancePeer(DecisionFixture f,
+            CP6.Core.EFDbContext.CP6Context db, Guid? actor = null)
+        {
             var p = f.Purchase;
-            await using var db = server.ContextForDatabase(p.H.Db.Database.GetDbConnection().Database,
-                new TenantContext { CurrentTenantId = p.H.Tenant });
             var h = p.H with { Db = db };
-            var (_, _, gr) = Owners(h, db, p.Catalog, p.Professional);
-            var authority = IqcAuthority(h);
+            var person = actor is { } id ? DecisionActor(h, id) : h;
+            var (_, _, gr) = Owners(person, db, p.Catalog, p.Professional);
+            var authority = IqcAuthority(person);
             var sequence = new WmsSequenceService(db);
             var inbound = new InboundService(db, sequence, new StockMovementService(db, sequence, owner: authority),
                 owner: authority, receiptSources: new([gr])).ReceiptProtocol;
@@ -32,13 +49,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var qap = IqcPolicyOwner(h, f.Professional, gr, family, new IqcQualityResultReaderV1(db, authority, [observations]),
                 new StockIqcResultSourceV1(db, authority, ScopeFence(h)));
             var iqc = new IqcInspectionOwnerV1(db, authority, ScopeFence(h), gr, inbound, qap, observations);
-            var worker = new GoodsReceiptAcceptanceV1(db, authority, ScopeFence(h), gr, iqc);
-            var lease = await worker.ClaimAsync(view.ReceiptId, default);
-            var automatic = worker.ResumeClaimAsync(lease, view, default);
-            var manual = Acceptance(f).ApplyAsync(view.ReceiptId, Guid.NewGuid(), view.Tag, new(view.Heads), default);
-            var results = await Task.WhenAll(automatic, manual);
-            Assert.Equal(results[0].ApplicationId, results[1].ApplicationId);
-            return await worker.ReadAsync(view.ReceiptId, default);
+            return (new GoodsReceiptAcceptanceV1(db, authority, ScopeFence(h), gr, iqc), observations);
         }
 
         private sealed class AcceptanceLockTrace : DbCommandInterceptor

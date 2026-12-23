@@ -18,6 +18,10 @@ export interface AcceptanceIntent {
 export interface AcceptanceResult {
   requestKey: string; receiptId: string; tag: string; heads: string; applicationId: string; state: 'COMMITTED'
 }
+export interface AcceptanceRegistration {
+  requestKey: string; receiptId: string; tag: string; heads: string
+  registration: 'REGISTERED' | 'NOT_REGISTERED'; result: AcceptanceResult | null
+}
 
 const digest = /^[a-f0-9]{64}$/
 const version = /^[1-9]\d*$/
@@ -41,6 +45,17 @@ export function matchesAcceptance(value: unknown, intent: AcceptanceIntent): val
   return validIntent(intent) && text(value, 'state') === 'COMMITTED' && text(value, 'tag') === intent.tag &&
     text(value, 'heads') === intent.body.heads &&
     ['requestKey', 'receiptId', 'applicationId'].every(k => uuid(value, k) === uuid(intent, k))
+}
+export function matchesRegistration(value: unknown, intent: AcceptanceIntent): value is AcceptanceRegistration {
+  const state = text(value, 'registration')
+  return object(value) && validIntent(intent) && text(value, 'tag') === intent.tag &&
+    text(value, 'heads') === intent.body.heads &&
+    ['requestKey', 'receiptId'].every(k => uuid(value, k) === uuid(intent, k)) &&
+    (state === 'REGISTERED' ? matchesAcceptance(value.result, intent) : state === 'NOT_REGISTERED' && value.result == null)
+}
+// 只认服务端写明的写前拒绝。单凭 503 或错误码不能判断请求没有提交。
+export function rejectedBeforeWrite(status: number | undefined, body: unknown) {
+  return status === 503 && text(body, 'registration') === 'REJECTED_BEFORE_REGISTRATION'
 }
 const professional = ['PENDING', 'DECIDED', 'WITHDRAWN', 'REASSESS', 'EMPTY_SCOPE']
 const stock = ['PENDING', 'APPLIED', 'APPLIED_WITH_NONCURRENT_SUBJECTS', 'SUPERSEDED']
@@ -83,10 +98,14 @@ export function validView(value: unknown, original: GrProviderView): value is Ac
 
 const path = (id: string) => '/pur/gr/v1/receipts/' + canonicalGrId(id) + '/acceptance'
 const options = { handleErrorLocally: true, timeout: 60000 }
+const original = (request: AcceptanceIntent) =>
+  ({ ...options, headers: { 'Idempotency-Key': request.requestKey, 'If-Match': request.tag } })
 export const acceptanceApi = {
   read: (id: string) => http.get<unknown, AcceptanceView>(path(id), options),
   query: (request: AcceptanceIntent) => http.get<unknown, AcceptanceResult>(
     path(request.receiptId) + '/commands/' + request.requestKey, options),
   apply: (request: AcceptanceIntent) => http.post<unknown, AcceptanceResult>(path(request.receiptId) + '/apply',
-    request.body, { ...options, headers: { 'Idempotency-Key': request.requestKey, 'If-Match': request.tag } }),
+    request.body, original(request)),
+  resolve: (request: AcceptanceIntent) => http.post<unknown, AcceptanceRegistration>(path(request.receiptId) + '/resolve',
+    request.body, original(request)),
 }

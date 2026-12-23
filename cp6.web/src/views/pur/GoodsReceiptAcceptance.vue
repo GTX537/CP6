@@ -1,5 +1,5 @@
 <template>
-  <section v-if="receipt || pending" class="acceptance" :aria-label="t('来料验收')">
+  <section v-if="receipt || pending || settled || notice" class="acceptance" :aria-label="t('来料验收')">
     <header>
       <strong>{{ t('来料验收') }}</strong>
       <button v-if="receipt && !pending" type="button" :disabled="busy" @click="refresh">{{ t('刷新验收状态') }}</button>
@@ -9,10 +9,13 @@
     <div v-else-if="pending" class="recovery">
       <span>{{ t('待确认的验收请求') }} {{ pending.requestKey }}</span>
       <button data-test="recover" type="button" :disabled="busy" @click="recover(false)">{{ t('查询原结果') }}</button>
-      <template v-if="pending.state === 'ROLLED_BACK'">
-        <button data-test="retry" type="button" :disabled="busy" @click="recover(true)">{{ t('按原请求重试') }}</button>
-        <button data-test="reset" type="button" :disabled="busy" @click="reset">{{ t('放弃已回滚请求') }}</button>
-      </template>
+      <button v-if="retryable" data-test="retry" type="button" :disabled="busy" @click="recover(true)">{{ t('按原请求重试') }}</button>
+      <button v-if="pending.state === 'ROLLED_BACK'" data-test="reset" type="button" :disabled="busy" @click="reset">{{ t('放弃已回滚请求') }}</button>
+    </div>
+    <div v-if="settled" data-test="original" class="recovery">
+      <span>{{ t('原收货单') }} {{ settled.request.receiptId }} · {{ t('原请求') }} {{ settled.request.requestKey }}</span>
+      <span v-if="settled.result">{{ t('已提交，验收应用编号') }} {{ settled.result.applicationId }}。{{ t('历史回执不代表当前有效量') }}</span>
+      <button v-if="!receipt" data-test="open" type="button" :disabled="busy" @click="emit('open', settled.request.receiptId)">{{ t('查看原收货单当前状态') }}</button>
     </div>
     <template v-if="view">
       <dl>
@@ -48,13 +51,20 @@ import { useI18n } from 'vue-i18n'
 import { identityStamp } from '@/auth/identity'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
 import { canonicalGrId, type GrProviderView } from '@/api/pur/goodsReceiptProvider'
-import { acceptanceApi, matchesAcceptance, validIntent, validView,
-  type AcceptanceIntent, type AcceptanceView } from '@/api/pur/goodsReceiptAcceptance'
+import { acceptanceApi, matchesAcceptance, matchesRegistration, rejectedBeforeWrite, validIntent, validView,
+  type AcceptanceIntent, type AcceptanceResult, type AcceptanceView } from '@/api/pur/goodsReceiptAcceptance'
 
 const props = defineProps<{ receipt?: GrProviderView }>()
+const emit = defineEmits<{ open: [receiptId: string] }>()
 const { t } = useI18n()
 const storage = 'cp6_gr_acceptance_v1'
 const pending = shallowRef<AcceptanceIntent>()
+// 服务端答复没有登记或写入前已拒绝的那份请求，只开放原编号重试，不能换号。重开页面仍从查询开始。
+const unwritten = shallowRef<AcceptanceIntent>()
+const retryable = computed(() => !!pending.value &&
+  (pending.value.state === 'ROLLED_BACK' || pending.value === unwritten.value))
+// 已有结论的原请求。仅作历史说明，当前数量与状态一律另读。
+const settled = shallowRef<{ request: AcceptanceIntent; result?: AcceptanceResult }>()
 const sameTarget = computed(() => !props.receipt || !pending.value ||
   canonicalGrId(props.receipt.id) === canonicalGrId(pending.value.receiptId))
 const view = shallowRef<AcceptanceView>()
@@ -69,6 +79,7 @@ const label = (state: string) => t(states[state] ?? '未知')
 const intent = useOperationsIntent(() => {
   if (pending.value && pending.value.stamp !== identityStamp()) discard(pending.value)
   view.value = undefined
+  settled.value = undefined
   notice.value = ''
 })
 const { busy } = intent
@@ -108,24 +119,45 @@ function apply() {
   const request: AcceptanceIntent = { stamp: identityStamp(), receiptId: canonicalGrId(current.receiptId),
     requestKey: crypto.randomUUID(), tag: current.tag, body: { heads: current.heads },
     applicationId: canonicalGrId(current.targetApplicationId), state: 'UNKNOWN' }
+  settled.value = undefined
   persist(request)
   void recover(true, true)
 }
 async function recover(send: boolean, initial = false) {
   let original = pending.value
   if (!original || !sameTarget.value || busy.value || !validIntent(original) || original.stamp !== identityStamp() ||
-    (send && !initial && original.state !== 'ROLLED_BACK')) return
+    (send && !initial && !retryable.value)) return
   const request = intent.begin()
   if (!request) return
   let committed = false
   notice.value = ''
   view.value = undefined
+  unwritten.value = undefined
   try {
     if (send && !initial) {
       original = { ...original, state: 'UNKNOWN' }
       persist(original)
     }
-    const result = await (send ? acceptanceApi.apply(original) : acceptanceApi.query(original))
+    let result: unknown
+    if (send) result = await acceptanceApi.apply(original)
+    else {
+      try { result = await acceptanceApi.query(original) }
+      catch (failure) {
+        if ((failure as { response?: { status?: number } }).response?.status !== 404) throw failure
+        // 查不到不等于没有提交。由服务端在写者结束后核对登记情况，答复相符才开放原编号重试。
+        if (!intent.current(request) || pending.value !== original) return
+        const reply = await acceptanceApi.resolve(original)
+        if (!intent.current(request) || pending.value !== original) return
+        if (matchesRegistration(reply, original)) {
+          if (reply.registration === 'NOT_REGISTERED') {
+            unwritten.value = original
+            notice.value = '服务端确认原请求没有登记，可以按原请求重试'
+            return
+          }
+          result = reply.result
+        }
+      }
+    }
     if (!intent.current(request) || pending.value !== original) return
     if (!matchesAcceptance(result, original)) {
       persist({ ...original, state: 'UNKNOWN' })
@@ -133,12 +165,16 @@ async function recover(send: boolean, initial = false) {
       return
     }
     discard(original)
+    settled.value = { request: original, result }
     committed = true
   } catch (failure) {
     if (!intent.current(request) || pending.value !== original) return
     const response = (failure as { response?: { status?: number; data?: { message?: string } } }).response
     const code = response?.data?.message
-    if (send && response?.status === 503 && code === 'TECHNICAL_RETRY') {
+    if (send && rejectedBeforeWrite(response?.status, response?.data)) {
+      unwritten.value = original
+      notice.value = '权限范围暂时无法确认，本次请求在写入前已拒绝，恢复后可以按原请求重试'
+    } else if (send && response?.status === 503 && code === 'TECHNICAL_RETRY') {
       persist({ ...original, state: 'ROLLED_BACK' })
       notice.value = '事务已回滚，可以按原请求重试'
     } else if (send && [400, 404, 409, 412, 422].includes(response?.status ?? 0) && code) {
@@ -149,17 +185,24 @@ async function recover(send: boolean, initial = false) {
         GR_ACCEPTANCE_CONFLICT: '请求或验收原件冲突，请核实后刷新',
       }
       discard(original)
+      if (!props.receipt) settled.value = { request: original }
       notice.value = reasons[code] ?? '验收未写入，请核对原件后刷新'
-    } else notice.value = '验收结果待确认，请保留原请求键'
+    } else if (!send && original.state === 'ROLLED_BACK') notice.value = '原请求未写入，可以按原请求重试'
+    else if (!send && response?.status === 503 && code === 'OWNER_SCOPE_MAPPING_UNAVAILABLE')
+      notice.value = '权限范围暂时无法确认，请保留原请求键，恢复后再查询原结果'
+    else notice.value = '验收结果待确认，请保留原请求键'
   } finally { intent.finish(request) }
   if (committed && intent.current(request)) {
     await refresh()
     if (intent.current(request) && !notice.value) notice.value = '已取得验收原结果'
   }
 }
-watch(() => props.receipt, () => {
+watch(() => props.receipt, (receipt, previous) => {
   intent.invalidate()
   view.value = undefined
+  unwritten.value = undefined
+  // 从历史回执打开同一张收货单时保留说明，换单或离开后清掉。
+  if (previous || receipt && canonicalGrId(receipt.id) !== canonicalGrId(settled.value?.request.receiptId)) settled.value = undefined
   notice.value = ''
   const raw = sessionStorage.getItem(storage)
   if (raw) {

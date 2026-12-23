@@ -76,12 +76,13 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             foreach (var registration in family.AdditionalLeaves.Values.Prepend(family.Registration))
                 await QualityNative(h, (access, ct) => qap.CommitFamilyControlAsync(h.Db, access, family.Owner, registration, ct));
             var iqc = new IqcInspectionOwnerV1(h.Db, authority, ScopeFence(h), purchase.Gr, purchase.Inbound, qap, simulation);
+            // 登记前核对整个发现列表。单叶路径只能有一个候选，分批路径必须恰好是预期叶集合。
+            var candidates = RequireCandidates(receipt, await iqc.DiscoverAsync(new("SIM-GR-SITE", null, null), default), splitAt != null);
             var reviewer = await IndependentReviewer(h, purchase, professional, family, simulation);
             var decisions = new List<DecisionFixture>();
             foreach (var part in receipt.Parts)
             {
-                var candidate = (await iqc.DiscoverAsync(new("SIM-GR-SITE", null, null), default)).Items
-                    .Single(c => c.ReceiptId == receipt.Id && c.Part.Id == part.Id);
+                var candidate = candidates.Single(c => c.Part.Id == part.Id);
                 var id = (await iqc.RegisterAsync(Guid.NewGuid(), new(receipt.Id, part.Id, part.Source, candidate.ScopeTag), default)).TaskId!.Value;
                 var task = await SubmitSamples(h, iqc, id, document, professional.First, complete,
                     QualityEffectCoordinatesV1.Text(InboundReceiptContractV1.Quantity(part.Quantity)), accepted);
@@ -89,6 +90,23 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                     professional, family));
             }
             return decisions.ToArray();
+        }
+
+        private static GoodsReceiptDiscoveryLeafV1[] RequireCandidates(GoodsReceiptViewV1 receipt,
+            GoodsReceiptDiscoveryPageV1 page, bool batch)
+        {
+            Assert.Null(page.NextCursor);
+            if (!batch)
+            {
+                var part = Assert.Single(receipt.Parts);
+                var candidate = Assert.Single(page.Items);
+                Assert.Equal((receipt.Id, part.Id), (candidate.ReceiptId, candidate.Part.Id));
+                return page.Items;
+            }
+            Assert.Equal(receipt.Parts.Length, page.Items.Length);
+            Assert.Equal(receipt.Parts.Select(p => (receipt.Id, p.Id)).Order(),
+                page.Items.Select(c => (c.ReceiptId, c.Part.Id)).Order());
+            return page.Items;
         }
 
         private static async Task<IqcFrozenTaskV1> SubmitSamples(Harness h, IqcInspectionOwnerV1 iqc, Guid id,

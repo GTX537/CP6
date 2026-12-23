@@ -95,6 +95,7 @@ public class PurPermissionAttributeTests
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}/inspection-sources"),
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}/scope-sets/{version:long}"),
         ("POST", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/apply"),
+        ("POST", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/resolve"),
         ("GET", "/api/pur/gr/v1/receipts/{id:guid}/acceptance/commands/{key:guid}"),
         ("POST", "/internal/pur/gr/v1/quality-notices"),
         ("POST", "/internal/pur/gr/v1/stock-quality-results"),

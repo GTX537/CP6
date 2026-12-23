@@ -20,6 +20,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             await using var first = batch.Single(f => f.Task.BaseSlots.Length == 40);
             var second = batch.Single(f => f.Task.BaseSlots.Length == 60);
             await GrantAcceptance(first);
+            var found = await first.Author.DiscoverAsync(new("SIM-GR-SITE", null, null), default);
+            Assert.Equal(2, RequireCandidates(first.Purchase.Receipt, found, true).Length);
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => RequireCandidates(first.Purchase.Receipt, found, false));
+            var extra = found.Items[0] with { Part = found.Items[0].Part with { Id = Guid.NewGuid() } };
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => RequireCandidates(first.Purchase.Receipt,
+                found with { Items = [.. found.Items, extra] }, true));
+            Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => RequireCandidates(
+                first.Purchase.Receipt with { Parts = [first.Purchase.Receipt.Parts[0]] }, found, false));
             var id = first.Task.Receipt;
             var gr = Acceptance(first);
             await Decide(first, await Approve(first, await Freeze(first)));

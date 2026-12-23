@@ -20,6 +20,8 @@ public sealed record GrApplyV1(string Heads);
 public sealed record GrIngressV1(Guid ReceiptId, Guid PartId, Guid MessageId, Guid OriginalId, string State);
 public sealed record GrAcceptanceResultV1(Guid RequestKey, Guid ReceiptId, string Tag, string Heads,
     Guid ApplicationId, string State);
+public sealed record GrAcceptanceRegistrationV1(Guid RequestKey, Guid ReceiptId, string Tag, string Heads,
+    string Registration, GrAcceptanceResultV1? Result);
 public sealed record GrAcceptanceLineV1(Guid PartId, string Effective, string Unit, Guid? TaskId,
     Guid? DecisionId, string Professional, string Stock, string? Accepted, string? Rejected, string? Hold, string? Pending);
 public sealed record GrAcceptanceViewV1(Guid ReceiptId, string RequiredScope, string? ProjectedScope, string ScopeTag,

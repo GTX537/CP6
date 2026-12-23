@@ -1,3 +1,4 @@
+using CP6.Core.Services.Erp;
 using CP6.Core.Services.Pur;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -35,9 +36,23 @@ public partial class GoodsReceiptController
     public Task<IActionResult> ApplyAcceptance(Guid id, [FromServices] GoodsReceiptAcceptanceV1 owner, GrApplyV1 input,
         CancellationToken ct) => Provider(async () =>
     {
-        var tags = Request.Headers.IfMatch;
-        return Ok(await owner.ApplyAsync(id, ProviderKey(), tags.Count == 1 ? tags[0] : null, input, ct));
+        try { return Ok(await owner.ApplyAsync(id, ProviderKey(), AcceptanceTag(), input, ct)); }
+        catch (OrderPriceCorrectionException e) when (GoodsReceiptAcceptanceV1.RejectedBeforeWrite(e))
+        {
+            // 由 Owner 证明本次请求未写入。页面只可据此按原编号重试，不能换号。其余 503 仍按结果未知处理。
+            return StatusCode(e.Status, new { code = e.Status, message = e.Message, registration = "REJECTED_BEFORE_REGISTRATION" });
+        }
     });
+
+    [HttpPost("/api/pur/gr/v1/receipts/{id:guid}/acceptance/resolve"), AcceptanceNoStore]
+    public Task<IActionResult> ResolveAcceptance(Guid id, [FromServices] GoodsReceiptAcceptanceV1 owner, GrApplyV1 input,
+        CancellationToken ct) => Provider(async () => Ok(await owner.ResolveAsync(id, ProviderKey(), AcceptanceTag(), input, ct)));
+
+    private string? AcceptanceTag()
+    {
+        var tags = Request.Headers.IfMatch;
+        return tags.Count == 1 ? tags[0] : null;
+    }
 
     [HttpGet("/api/pur/gr/v1/receipts/{id:guid}/acceptance/commands/{key:guid}")]
     public Task<IActionResult> AcceptanceCommand(Guid id, Guid key, [FromServices] GoodsReceiptAcceptanceV1 owner,

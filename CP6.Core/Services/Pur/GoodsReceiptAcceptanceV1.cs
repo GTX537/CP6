@@ -86,26 +86,64 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
             return Read<GrAcceptanceResultV1>(saved.Result);
         }, t), ct);
 
+    // 应用请求抛出此码时尚未发出 COMMIT，只证明本次请求没有写入。同编号是否已由别的请求登记，须用 ResolveAsync 核对。
+    public static bool RejectedBeforeWrite(OrderPriceCorrectionException error) =>
+        error is { Status: 503, Message: "OWNER_SCOPE_MAPPING_UNAVAILABLE" };
+
+    /// <summary>按原编号核对登记情况，只读，不登记也不应用。查不到与当前不可读仍是同一个 404。</summary>
+    public Task<GrAcceptanceRegistrationV1> ResolveAsync(Guid id, Guid key, string? tag, GrApplyV1 input, CancellationToken ct) =>
+        Execute(async t =>
+        {
+            // 应用事务从头持有同一身份门。先等在途写者结束，再开新快照，才能答复没有登记。
+            await using (var writers = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, t))
+            {
+                _ = await scope.AcquireAsync(t);
+                await writers.RollbackAsync(t);
+            }
+            return await Visit(null, async (reader, cut, token) =>
+            {
+                await Disclose(reader, id, token);
+                var prior = await Prior(reader, id, key, cut, token);
+                if (key == Guid.Empty || string.IsNullOrEmpty(tag) || input == null || !Digest(input.Heads))
+                    throw Error("GR_REQUEST_INVALID", 400);
+                return new GrAcceptanceRegistrationV1(key, id, tag, input.Heads,
+                    prior == null ? "NOT_REGISTERED" : "REGISTERED",
+                    prior == null ? null : Replay(prior, Intent(id, tag, input)));
+            }, t);
+        }, ct);
+
+    private static byte[] Intent(Guid id, string? tag, GrApplyV1 input) => Serialize(new { id, tag, input });
+
+    private static GrAcceptanceResultV1 Replay(GoodsReceiptAcceptanceStoreV1.CommandRow row, byte[] intent)
+    {
+        if (!row.Intent.AsSpan().SequenceEqual(intent)) throw Conflict();
+        return Read<GrAcceptanceResultV1>(row.Result);
+    }
+
+    // 调用方已披露当前收货单。原编号属于别的收货单时，先披露那张单再报告冲突。
+    private async Task<GoodsReceiptAcceptanceStoreV1.CommandRow?> Prior(OperationsAccessV1 reader, Guid id, Guid key,
+        string cut, CancellationToken ct)
+    {
+        var prior = await Store.Command(reader.ActorId, key, null, cut, ct);
+        var target = prior == null ? id : Read<GrAcceptanceResultV1>(prior.Result).ReceiptId;
+        if (target == id) return prior;
+        await Disclose(reader, target, ct);
+        throw Conflict();
+    }
+
     public Task<GrAcceptanceResultV1> ApplyAsync(Guid id, Guid key, string? tag, GrApplyV1 input, CancellationToken ct) =>
         Apply(id, key, tag, input, null, ct);
 
     private Task<GrAcceptanceResultV1> Apply(Guid id, Guid key, string? tag, GrApplyV1 input, GrClaimV1? claim,
         CancellationToken ct) => Execute(async t =>
     {
-        var intent = Serialize(new { id, tag, input });
+        var intent = Intent(id, tag, input);
         var check = await Visit(null, async (reader, cut, token) =>
         {
             var context = await Inspect(reader, id, cut, token);
-            var prior = await Store.Command(reader.ActorId, key, null, cut, token);
-            var target = prior == null ? id : Read<GrAcceptanceResultV1>(prior.Result).ReceiptId;
-            if (target != id)
-            {
-                await Disclose(reader, target, token);
-                throw Conflict();
-            }
-            return (reader.ActorId, Context: context, Prior: prior);
+            return (reader.ActorId, Context: context, Prior: await Prior(reader, id, key, cut, token));
         }, t);
-        if (check.Prior != null) return Original(check.Prior);
+        if (check.Prior != null) return Replay(check.Prior, intent);
         if (key == Guid.Empty || input == null || !Digest(input.Heads)) throw Error("GR_REQUEST_INVALID", 400);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, t);
         var lease = await scope.AcquireAsync(t);
@@ -114,11 +152,18 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
         var held = await purchase.HoldReceiptForAdmissionAsync(reader, scope, lease, id, t);
         var cut = await Receipts.Capture(t);
         var receipt = await purchase.LockedScope(held, cut, t);
-        if (await Store.Command(reader.ActorId, key, id, cut, t) is { } committed)
+        if (await Store.Command(reader.ActorId, key, id, cut, t) != null)
         {
+            // 等锁期间同编号已登记。放开写锁，回到按原编号查看的读门，不凭写事务的通用权限披露。
             await tx.RollbackAsync(t);
-            return Original(committed);
+            return await Visit(null, async (access, seen, token) =>
+            {
+                await Disclose(access, id, token);
+                return Replay(await Store.Command(access.ActorId, key, id, seen, token) ?? throw Missing(), intent);
+            }, t);
         }
+        // 首次读取后任务范围可能已收窄。版本和状态判断之前，先核全部任务当前仍可看。
+        await iqc.RequireCommercialTasksAsync(reader, held, t);
         if (claim != null) await Store.RequireLease(claim, reader.ActorId, t);
         var previous = await Store.Fact(id, null, cut, t);
         var context = check.Context;
@@ -129,11 +174,12 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
             throw Error("GR_ACCEPTANCE_STALE", 412);
         if (context.State is not ("READY" or "APPLIED" or "EMPTY_SCOPE")) throw Error("GR_" + context.State, 409);
         var fact = previous;
+        GrVerifiedDecisionV1[] verified = [];
+        if (context.Sources.Length == 0) await purchase.RequireEmptyScope(held, receipt, t);
+        else if (same) await iqc.HoldCommercialReadAsync(db, reader, held, context.Sources, t);
+        else verified = await iqc.HoldCommercialAsync(db, reader, held, context.Sources, t);
         if (!same)
         {
-            GrVerifiedDecisionV1[] verified = [];
-            if (context.Sources.Length == 0) await purchase.RequireEmptyScope(held, receipt, t);
-            else verified = await iqc.HoldCommercialAsync(db, reader, held, context.Sources, t);
             fact = GoodsReceiptReductionV1.Reduce(receipt, verified, previous);
             if (fact.Heads != input.Heads) throw Conflict();
             await Store.Append(reader.ActorId, fact, t);
@@ -150,11 +196,5 @@ public sealed partial class GoodsReceiptAcceptanceV1(CP6Context db, OperationsOw
             await IngressState(id, context.Originals, finalCut, t) != context.Ingress) throw Conflict();
         await Commit(tx, t);
         return result;
-
-        GrAcceptanceResultV1 Original(GoodsReceiptAcceptanceStoreV1.CommandRow row)
-        {
-            if (!row.Intent.AsSpan().SequenceEqual(intent)) throw Conflict();
-            return Read<GrAcceptanceResultV1>(row.Result);
-        }
     }, ct);
 }

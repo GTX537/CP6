@@ -79,7 +79,7 @@
         <template #default="{ row }">{{ amount(row.partId, true) }}</template>
       </el-table-column>
     </el-table>
-    <GoodsReceiptAcceptance :receipt="receipt" />
+    <GoodsReceiptAcceptance :receipt="receipt" @open="openReceipt" />
     <el-table v-if="arrival" :data="arrival.lines" size="small">
       <el-table-column prop="id" :label="t('原到货行')" />
       <el-table-column prop="item" :label="t('物料')" />
@@ -281,6 +281,13 @@ async function recover(retry: boolean, first = false) {
       notice.value = t('结果仍待确认，请保留原请求键')
     }
   } finally { intent.finish(request) }
+}
+
+function openReceipt(id: string) {
+  if (busy.value) return
+  lookupKind.value = 'receipt'
+  lookupId.value = id
+  void lookup()
 }
 
 async function lookup() {
