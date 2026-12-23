@@ -3728,6 +3728,7 @@
     "20261220190000_PurchaseOrderDispositionV1",
     "20261220210500_TelemetryV1",
     "20261220221500_TechnicalReleaseDeliveryV1",
+    "20261220231000_KitPlanningV1",
     "20261222150000_MesWorkOrderExecutionAdoptionV1",
     "20261222190000_SpaceBinAdoptionFenceV1"
   ]

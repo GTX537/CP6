@@ -17,10 +17,12 @@ internal sealed partial class SchedulingStoreV1
     internal Task SaveArrangement(Guid id,Guid site,string kind,Guid actor,object value,CancellationToken ct)=>db.Database.ExecuteSqlInterpolatedAsync($"""
         INSERT INTO cp6_scheduling_v1.arrangement_documents VALUES({db.CurrentTenantId},{environment},{id},{site},{kind},{actor},{Bytes(value)})
         """,ct);
-    internal async Task<Document> Arrangement(Guid id,string kind,CancellationToken ct)=>await db.Database.SqlQuery<Document>($"""
+    internal async Task<Document> Arrangement(Guid id,string kind,CancellationToken ct) =>
+        await FindArrangement(id,kind,ct) ?? throw Error("SCHED_NOT_VISIBLE",404);
+    internal Task<Document?> FindArrangement(Guid id,string kind,CancellationToken ct)=>db.Database.SqlQuery<Document>($"""
         SELECT id AS "Id",site_id AS "RootId",kind AS "Kind",actor_id AS "ActorId",body AS "Body" FROM cp6_scheduling_v1.arrangement_documents
         WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND id={id} AND kind={kind}
-        """).SingleOrDefaultAsync(ct)??throw Error("SCHED_NOT_VISIBLE",404);
+        """).SingleOrDefaultAsync(ct);
     internal async Task<ArrangementBatchV1?> Batch(Guid actor,Guid command,CancellationToken ct)
     {var body=await db.Database.SqlQuery<byte[]>($"""
         SELECT body AS "Value" FROM cp6_scheduling_v1.arrangement_batches WHERE tenant_id={db.CurrentTenantId} AND environment_id={environment} AND actor_id={actor} AND command_id={command}
