@@ -926,7 +926,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
 
         private async Task<Purchase> CreatePurchaseFixture(string database, string receiptEnd, string? financeKind, Func<Harness, Task>? prepareProfessional,
             Func<Harness, GoodsReceiptProviderV1, InboundReceiptProtocolV1, Task>? beforeReceipt,
-            bool inventory, bool sameLot, params IInterceptor[] interceptors)
+            bool inventory, bool sameLot, IInterceptor[] interceptors, string? splitAt = null)
         {
             var h = await fixtures.SeedForDatabase(database, interceptors);
             try
@@ -975,7 +975,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 if (beforeReceipt != null) await beforeReceipt(h, gr, inlet);
                 var arrival = await gr.RegisterArrivalAsync(Guid.NewGuid(), new(order.Order, eventRef), default);
                 var registered = await gr.RegisterReceiptAsync(Guid.NewGuid(), new(arrival.ResourceId, order.Revision,
-                    inventory
+                    splitAt != null
+                        ? [new("1", order.Line, order.Schedule, order.Portion, new("0", splitAt)),
+                           new("1", order.Line, order.Schedule, order.Portion, new(splitAt, receiptEnd))]
+                        : inventory
                         ? [new("1", order.Line, order.Schedule, order.Portion, new("0", "19")),
                            new("1", order.Line, order.Schedule, order.Portion, new("19", "79"))]
                         : [new("1", order.Line, order.Schedule, order.Portion, new("0", receiptEnd))]), default);
