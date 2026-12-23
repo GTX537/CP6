@@ -184,6 +184,8 @@ describe('未登记操作的出口', () => {
     else if (action === '切换身份') {
       localStorage.setItem(AUTH_EPOCH, 'other-account')
       window.dispatchEvent(new Event(AUTH_EVENT))
+      expect(sessionStorage.length).toBe(0)
+      await flushPromises()
     } else if (action === '重送断线') {
       vi.mocked(http.post).mockRejectedValueOnce(new Error())
       await click(page, 'retry')
