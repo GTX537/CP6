@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP10-57 采用事务内受隔离目录库位的写入合同](../development/evidence/WP10-57/DELIVERY.md)（DONE），核对时间 `2026-12-23T04:47:06.024744+00:00`。
+- [WP04-10 正式报价版本、审查与来源披露](../development/evidence/WP04-10/DELIVERY.md)（DONE），核对时间 `2026-12-23T06:05:49.727507+00:00`。
 
 ### 已关闭目标
 

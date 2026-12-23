@@ -25,7 +25,7 @@ public sealed class ReservationOwnerV1
     public async Task<JsonElement> ExecuteAsync(string operation,Guid target,Guid command,JsonElement body,CancellationToken ct)
     {
         var write=operation is "register" or "draft" or "plan" or "prepare" or "commit" or
-            "use" or "outcome" or "drain" or "expire" or "cancel";
+            "use" or "useAbsent" or "useProtect" or "outcome" or "drain" or "expire" or "cancel";
         if(write && command==Guid.Empty)throw Invalid("Idempotency-Key");
         if(!owner.Owns(db) || !stock.Owns(db) || db.CurrentTenantId==Guid.Empty)throw Hidden();
         var input=new RsvCommand(command,operation,target,body.Clone());
@@ -110,12 +110,22 @@ internal sealed partial class ReservationSessionV1
     {
         await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-operation-read",ct);
         if(hit.ActorId!=access.ActorId)throw Hidden();
-        var entry=hit.Step=="commit"
+        var entry=hit.Step is "useAbsent" or "useProtect"
+            ? await store.Entries.SingleOrDefaultAsync(e=>e.Id==hit.EntryId &&
+                (e.Step=="absent" || e.Step=="use" || e.Step=="unknown"),ct)??throw Hidden()
+            : hit.Step=="commit"
             ? await store.Entries.SingleOrDefaultAsync(e=>e.Id==hit.EntryId && (e.Step=="commit" || e.Step=="reject"),ct)??throw Hidden()
             : await store.Get(hit.EntryId,hit.Step,ct);
         var request=await store.Request(entry.RequestId,ct);
         await Disclose(request);
-        if(entry.Step is "use" or "outcome" or "drain" or "expire" or "cancel" || entry.Kind==Release)
+        if(hit.Step is "useAbsent" or "useProtect")
+        {
+            await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-use-register",ct);
+            await access.ActionAsync(OperationsOwnerV1.Stock,"rsv-use-close",ct);
+            await CheckMembers(await StockReservationPoolV1.Capture(db,access,request.Source.Dimensions,ct));
+            if(hit.Step=="useProtect")await DiscloseBatch(entry);
+        }
+        else if(entry.Step is "use" or "outcome" or "drain" or "expire" or "cancel" || entry.Kind==Release)
         {
             await access.ActionAsync(OperationsOwnerV1.Stock,entry.Step switch {
                 "use"=>"rsv-use-register","outcome"=>"rsv-use-close","cancel" or "expire"=>"rsv-demand-control",
@@ -163,6 +173,8 @@ internal sealed partial class ReservationSessionV1
             "prepare"=>await Prepare(),
             "commit"=>await Commit(),
             "use"=>await RegisterUse(),
+            "useAbsent"=>await RegisterUse(closeAbsent:true),
+            "useProtect"=>await PrepareUses(protect:true),
             "outcome"=>await CloseUse(),
             "drain"=>await Drain(),
             "cancel" or "expire"=>await Stop(),

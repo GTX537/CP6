@@ -54,6 +54,24 @@ public partial class OutboundRoutingController
     [HttpPost(Reservations+"downstream-uses"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
     public Task<IActionResult> RegisterReservationUse([FromBody] JsonElement body,CancellationToken ct)
         =>Reservation("use",body,ct);
+    [HttpPost(Reservations+"downstream-uses/registration-control"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> UseRegistrationControl([FromBody] JsonElement body,CancellationToken ct)
+    {
+        if(body.ValueKind==JsonValueKind.Object && body.EnumerateObject().Count()==2 &&
+           body.TryGetProperty("mode",out var mode) && mode.ValueKind==JsonValueKind.String &&
+           body.TryGetProperty("request",out var request))
+        {
+            if(mode.GetString()=="LOOKUP")return Reservation("useLookup",request,ct);
+            if(mode.GetString()=="CLOSE_IF_ABSENT")return Reservation("useAbsent",request,ct);
+        }
+        return Reservation("invalid",body,ct);
+    }
+    [HttpPost(Reservations+"downstream-uses/prepare"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> PrepareReservationUses([FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("usePrepare",body,ct);
+    [HttpPost(Reservations+"downstream-uses/protect"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
+    public Task<IActionResult> ProtectReservationUses([FromBody] JsonElement body,CancellationToken ct)
+        =>Reservation("useProtect",body,ct);
     [HttpGet(Reservations+"downstream-uses/{id:guid}"),RequirePermission("wms-stock","query",HideDeniedResource=true)]
     public Task<IActionResult> ReadReservationUse(Guid id,CancellationToken ct)
         =>Reservation("useRead",EmptyRequest,ct,id);
@@ -78,7 +96,7 @@ public partial class OutboundRoutingController
         try
         {
             if(step is "register" or "draft" or "plan" or "prepare" or "commit" or "recover" or
-                "drain" or "use" or "outcome" or "expire" or "cancel")
+                "drain" or "use" or "useAbsent" or "useProtect" or "outcome" or "expire" or "cancel")
             {
                 var raw=Request.Headers["Idempotency-Key"];
                 if(raw.Count!=1 || !Guid.TryParseExact(raw[0],"D",out command) || command==Guid.Empty ||

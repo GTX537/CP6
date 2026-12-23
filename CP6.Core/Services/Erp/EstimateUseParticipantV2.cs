@@ -33,8 +33,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
         HeldVersion held,CancellationToken ct)
     {
         if (!access.HoldsWriteFence || !access.OwnsContext(db) || db.Database.CurrentTransaction == null ||
-            input.Consumer.Owner != ProductReferenceOwner || input.Consumer.Purpose != ProductPurpose ||
-            input.Purpose != ProductPurpose || input.Decision.Owner != input.Consumer.Owner || input.Version != held.Data.Version.Reference)
+            !AdoptionConsumer(input.Consumer) || input.Purpose != input.Consumer.Purpose ||
+            input.Decision.Owner != input.Consumer.Owner || input.Version != held.Data.Version.Reference)
             throw Failure("OWNER_PARTICIPANT_UNPROVEN",503);
         var control = await versions.Control(input.Version,ct);
         if (control.State != "AVAILABLE") throw Failure("VERSION_WITHDRAWN");
@@ -74,7 +74,8 @@ public sealed partial class EstimateSheetPriceOwnerV2
         if (!access.HoldsWriteFence || !access.OwnsContext(db) || db.Database.CurrentTransaction == null ||
             input.OriginalConsumer != previous.Consumer || input.OriginalReferenceId != previous.ReferenceId ||
             input.ExpectedOriginalReceiptDigest != previous.Digest || next.Owner != previous.Consumer.Owner ||
-            next.Id != previous.Consumer.Id || next.Purpose != ProductPurpose || next.Version == previous.Consumer.Version ||
+            next.Id != previous.Consumer.Id || !AdoptionConsumer(next) || next.Purpose != previous.Consumer.Purpose ||
+            next.Version == previous.Consumer.Version ||
             input.Decision.Owner != next.Owner || (await OriginalUse(previous.ReferenceId,ct)).Digest != previous.Digest)
             throw Invalid("EST_CORRECTION_MISMATCH");
         if (await db.Database.SqlQuery<bool>($"""

@@ -1082,6 +1082,10 @@ CP6.Core.Services.Sys.FieldRegistry.Register("wms-replenish", new[] { "OperatorC
 CP6.Core.Services.Sys.DataScopeRegistry.Register("wms-mobile", "Mobile tasks", new[] { 1, 2, 3, 4, 5 }, 1);
 CP6.Core.Services.Sys.FieldRegistry.Register("wms-mobile", new[] { "AssignedTo", "ExceptionDescription", "Instruction", "Remarks" }
     .Select(f => new CP6.Core.Services.Sys.FieldRegistry.Field(f, f)).ToArray());
+CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Erp.FormalQuoteOwnerV1.Resource, "正式报价", [1, 2, 3, 4, 5], 1);
+CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Erp.FormalQuoteOwnerV1.Resource,
+    new CP6.Core.Services.Sys.FieldRegistry.Field("Amount", "报价金额"),
+    new CP6.Core.Services.Sys.FieldRegistry.Field("UnitPrice", "报价单价"));
 CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Erp.SheetPricePreflightV1.Resource, "板纸价格原件预检", [5], 5);
 CP6.Core.Services.Sys.FieldRegistry.Register(CP6.Core.Services.Erp.SheetPricePreflightV1.Resource, new CP6.Core.Services.Sys.FieldRegistry.Field("UnitPrice", "板纸单价"));
 CP6.Core.Services.Sys.DataScopeRegistry.Register(CP6.Core.Services.Erp.EstimateSheetPriceOwnerV2.Resource, "估算板纸成本", [1, 2, 3, 4, 5], 1);
@@ -1115,6 +1119,9 @@ builder.Services.AddScoped<IMasterDataService, MasterDataService>();
 
 // 4.2 MSBBPA030/040 御見積書 相关服务
 builder.Services.AddScoped<IQuotationService, QuotationService>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.FormalQuoteOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.QuoteApprovalParticipantV1>();
+builder.Services.AddScoped<CP6.Core.Services.Erp.IQuoteDecisionSourceV1, CP6.Core.Services.Erp.QuoteDecisionSourceV1>();
 builder.Services.AddScoped<CP6.Core.Services.ErpIntegration.ErpCommerceAuthority>();
 
 // 4.3 MSBBPA050/060 Web 製品マスタ 相关服务
@@ -1273,6 +1280,7 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Ser
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderReleaseOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderTechnicalInboxV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.FinalOutputOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionBasisProviderV1>(services =>
     services.GetRequiredService<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.MaterialObligationOwnerV1>();
