@@ -13,7 +13,7 @@ namespace CP6.Tests.Erp;
 
 public sealed partial class OrderPriceCorrectionPostgreSqlTests
 {
-    private sealed class DownstreamSource(SimulatedQuantitySource inner,SimulatedDisposition authority)
+    private sealed class DownstreamSource(SimulatedQuantitySource inner,IReservationDispositionAuthorityV1 authority)
         : IStockQuantitySourceV1,IReservationUseParticipantV1
     {
         public IReservationDispositionAuthorityV1 ReservationAuthority=>authority;
@@ -24,6 +24,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             =>inner.HoldCurrentAsync(db,actor,intent,ct);
         public Task<bool> CanReadOriginalAsync(CP6Context db,OperationsAccessV1 reader,StockPostingOriginalV1 original,CancellationToken ct)
             =>inner.CanReadOriginalAsync(db,reader,original,ct);
+        public Task<StockSourceClosureV1?> HoldClosureAsync(CP6Context db,OperationsAccessV1 actor,ReturnStockPlanRefV1 intent,
+            FulfilmentRefV1 decision,CancellationToken ct)=>inner.HoldClosureAsync(db,actor,intent,decision,ct);
         public Task RequireFinalAsync(CP6Context db,OperationsAccessV1 actor,StockPostingAuthorityV1 admitted,ReturnStockResponseV1 result,CancellationToken ct)
             =>inner.RequireFinalAsync(db,actor,admitted,result,ct);
     }

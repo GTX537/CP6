@@ -3,6 +3,7 @@
 <!-- cp6:roadmap -->
 ## 单卡交付记录
 
+- [WP10-56 同一执行多笔预留的使用登记与发送前未知状态](../development/evidence/WP10-56/DELIVERY.md)（DONE），核对时间 `2026-12-23T05:35:20.497507+00:00`。
 - [WP10-57 采用事务内受隔离目录库位的写入合同](../development/evidence/WP10-57/DELIVERY.md)（DONE），核对时间 `2026-12-23T04:47:06.024744+00:00`。
 - [WP08-10 排程候选、完整Root组与资源队列](../development/evidence/WP08-10/DELIVERY.md)（DONE），核对时间 `2026-12-23T04:29:20.003817+00:00`。
 - [WP10-26 套件配方版本、订单与完整组成计划](../development/evidence/WP10-26/DELIVERY.md)（DONE），核对时间 `2026-12-23T03:25:15.397726+00:00`。
