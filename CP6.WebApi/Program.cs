@@ -835,6 +835,7 @@ builder.Services.AddOptions<CP6.Core.Services.Wms.RmaApplicationOptionsV1>().Bin
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationHierarchyOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationDraftOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.SpaceTargetDefinitionService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.SpaceTargetAdoptionService>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationControlOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationRuleOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Wms.LocationRuleReferencesOwnerV1>();
@@ -3869,7 +3870,8 @@ app.UseHealthChecks(
 // 路由已匹配。认证、请求校验和授权可能在 MVC 之前结束请求，此时结果过滤器不会执行。
 app.Use(static (context, next) =>
 {
-    if (context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Mes.WorkOrderCandidateNoStoreAttribute>() is not null)
+    if (context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Mes.WorkOrderCandidateNoStoreAttribute>() is not null
+        || context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Wms.SpaceAdoptionNoStoreAttribute>() is not null)
     {
         context.Response.OnStarting(static state =>
         {
