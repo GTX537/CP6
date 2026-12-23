@@ -62,8 +62,10 @@ internal sealed partial class ReservationSessionV1
         var signed=await ReservationUseGateV1.Admit(db,access,authority,r,input,ranges,ct,cmd.Step);
         if(header!=null && (signed==null || signed.Digest!=header.Value<RsvUseGroup>().Digest ||
             Digest(ranges)!=Digest(slot!.Value<RsvUseSlot>().Demand)))throw Error("USE_IDENTITY_CONFLICT",409);
-        // 写任何条目之前核齐。已冻结组的缺席关闭不产生使用，占用变化不能阻止收尾。
-        var members=signed==null || header!=null && closeAbsent?[]:await CheckStage(signed.Stage);
+        // 首次缺席关闭仍须核齐并绑定全部原槽。关闭不产生使用，不要求选择内的空余仍可用。
+        (RsvRequest Request,RsvRange[] Demand)[] members=[];
+        if(signed!=null && (!closeAbsent || header==null))
+            members=closeAbsent?await CheckStageMembers(signed.Stage):await CheckStage(signed.Stage);
         var id=Guid.NewGuid();
         if(header==null)
         {

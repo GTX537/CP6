@@ -108,10 +108,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         internal RsvUseStage? Stage;
         internal Func<CP6Context,string,Guid,Task>? Inspecting;
-        internal SimulatedDisposition For(Guid claim)=>claim==a.Claim?a.Source:b.Source;
-        public Task<RsvEvidence?> ResolveAsync(CP6Context db,OperationsAccessV1 actor,FulfilmentRefV1 source,
-            string operation,FulfilmentRefV1? approval,bool forUpdate,CancellationToken ct)=>
-            a.Source.ResolveAsync(db,actor,source,operation,approval,forUpdate,ct);
+        internal Guid? RestrictedReader;
+        internal readonly Dictionary<Guid,SimulatedDisposition> Sources=new(){{a.Claim,a.Source},{b.Claim,b.Source}};
+        internal SimulatedDisposition For(Guid claim)=>Sources[claim];
+        public async Task<RsvEvidence?> ResolveAsync(CP6Context db,OperationsAccessV1 actor,FulfilmentRefV1 source,
+            string operation,FulfilmentRefV1? approval,bool forUpdate,CancellationToken ct)
+        {
+            var value=await a.Source.ResolveAsync(db,actor,source,operation,approval,forUpdate,ct);
+            return actor.ActorId==RestrictedReader && value?.Request.ReservationRequestId=="R1"
+                ?value with {Readable=false}:value;
+        }
         public Task<StockRestrictionCoverageV1[]> ReadAsync(CP6Context db,OperationsAccessV1 reader,
             StockAvailabilityQuestionV1 question,StockCommittedCutV1 cut,CancellationToken ct)=>
             a.Source.ReadAsync(db,reader,question,cut,ct);
@@ -678,13 +684,14 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return inputs;
     }
 
-    // 逐个入口登记。每次都须以给定原因拒绝，且前后留存完全相同。
+    // 占用反查阻止登记，逐笔错误还须阻止缺席关闭。
     private static async Task RejectFirst(MoveCase c,Wp1007Fixture f,string code,params RsvUseInput[] inputs)
     {
         SignAll(c,inputs);
         var before=await UseFootprint(f.H);
+        string[] operations=code=="USE_GROUP_INCOMPLETE"?["use"]:["use","useAbsent"];
         foreach(var input in inputs)
-        foreach(var operation in new[]{"use","useAbsent"})
+        foreach(var operation in operations)
         {
             await RsvError(code,()=>f.Call(operation,input));
             Assert.Equal(before,await UseFootprint(f.H));
@@ -763,15 +770,24 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await c.Register();
     }
 
-    private static async Task<Guid> ReserveFree(MoveCase c)
+    private static async Task<ReleaseCase> ReserveSpare(MoveCase c)
     {
         var f=c.A.F;
         f.Authority.RequestNo="R-free";
         f.Authority.Start=15;
         f.Authority.Quantity="2";
-        var created=await f.Run((await f.Register()).GetProperty("requestId").GetGuid());
-        return created.GetProperty("requestOutcome").GetProperty("claimId").GetGuid();
+        var request=(await f.Register()).GetProperty("requestId").GetGuid();
+        var created=await f.Run(request);
+        var reservation=created.GetProperty("reservationId").GetGuid();
+        var claim=created.GetProperty("requestOutcome").GetProperty("claimId").GetGuid();
+        var source=new SimulatedDisposition(f.Authority,reservation,claim);
+        var owner=FormalRmaAuthority(f.H);
+        var db=f.H.Db;
+        return new(f with {Owner=new(db,owner,new StockMovementService(db,new WmsSequenceService(db),owner:owner),source)},
+            source,request,reservation,claim);
     }
+
+    private static async Task<Guid> ReserveFree(MoveCase c)=>(await ReserveSpare(c)).Claim;
 
     [CurrentPermissionPostgresFact]
     public async Task WP1056_unreserved_range_stays_legal_through_posting()
@@ -794,11 +810,215 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await using var h=await Seed();
         var c=await GroupSetup(h,free:2);
         var f=c.At(h.Db);
-        Assert.NotEqual(Guid.Empty,await ReserveFree(c));
+        var spare=await ReserveSpare(c);
+        Assert.NotEqual(Guid.Empty,spare.Claim);
         var before=await UseFootprint(h);
         await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("use",c.Inputs[0]));
         Assert.Equal(before,await UseFootprint(h));
         await f.AssertStock(17);
+
+        var closed=await f.Call("useAbsent",c.Inputs[0]);
+        Assert.Equal("CLOSED_NEVER_REGISTERED",closed.GetProperty("state").GetString());
+        Assert.Equal(closed.GetRawText(),(await f.Call("useLookup",UseLookup(c.Inputs[0]))).GetRawText());
+        await RsvError("USE_REGISTRATION_CLOSED",()=>f.Call("use",c.Inputs[0]));
+        // 另一笔的槽也已绑定，仍可独立关闭。两份永久决定都不产生使用。
+        var other=await f.Call("useAbsent",c.Inputs[1]);
+        Assert.Equal("CLOSED_NEVER_REGISTERED",other.GetProperty("state").GetString());
+        var selection=new RsvSelection("BACKED",Text(2),[f.Spans[1] with {From=Text(11),To=Text(13)}],null);
+        var release=await spare.Draft(selection);
+        var result=await spare.F.Commit(release,await spare.Freeze(release,"1"));
+        Assert.Equal("SUCCEEDED",result.GetProperty("status").GetString());
+        await f.AssertStock(15);
+        var after=await UseFootprint(h);
+        foreach(var input in c.Inputs)await RsvError("USE_REGISTRATION_CLOSED",()=>f.Call("use",input));
+        var batch=new {c.Inputs[0].ExecutionIdentity,uses=new[]{closed,other}.Select(x=>new {
+            useId=x.GetProperty("closureId").GetGuid(),expectedUseRevision="1"})};
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("usePrepare",batch));
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("useProtect",batch));
+        SourceUnknown(c);
+        await RsvError("USE_GROUP_INCOMPLETE",()=>c.Post(h.Db));
+        Assert.Equal(after,await UseFootprint(h));
+        Assert.Equal(0,c.Quantity.Decisions);
+        await f.AssertStock(15);
+        Assert.False(await h.Db.StockTransactions.AnyAsync(x=>x.TxnType==CP6.Entity.DomainModels.Wms.WmsTxnType.MOVE));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_absent_after_omission_needs_a_signed_group_and_survives_lost_commit()
+    {
+        var fault=new CommitFault();
+        await using var h=await Seed(fault);
+        var c=await GroupSetup(h);
+        var f=c.At(h.Db);
+        var stage=c.Source.Stage!;
+        var partial=c.Inputs[0] with {Legs=[c.Inputs[0].Legs[0]]};
+        c.Source.Stage=null;
+        var before=await UseFootprint(h);
+        await RsvError("USE_ADMISSION_UNKNOWN",()=>f.Call("useAbsent",c.Inputs[0]));
+        Assert.Equal(before,await UseFootprint(h));
+        // 签发方漏报一腿和另一笔时仍不能登记，缺席决定只能封闭已签发的原槽。
+        c.Source.Stage=stage;
+        SignAll(c,partial);
+        await RsvError("USE_GROUP_INCOMPLETE",()=>f.Call("use",partial));
+        var command=Guid.NewGuid();
+        fault.Armed=true;
+        await RsvError("OPERATIONS_OUTCOME_UNKNOWN",()=>f.Call("useAbsent",partial,command:command));
+        await using var peer=server.Context(new CP6.Core.Services.Common.TenantContext {CurrentTenantId=h.Tenant});
+        var other=c.At(peer);
+        var found=await other.Call("useLookup",UseLookup(partial));
+        Assert.Equal("CLOSED_NEVER_REGISTERED",found.GetProperty("state").GetString());
+        Assert.Equal(found.GetRawText(),(await other.Call("restore",new {commandKey=command})).GetRawText());
+        Assert.Equal("UNKNOWN",(await other.Call("useLookup",UseLookup(c.Inputs[1]))).GetProperty("state").GetString());
+        await RsvError("USE_REGISTRATION_CLOSED",()=>other.Call("use",partial));
+        await RsvError("USE_IDENTITY_CONFLICT",()=>other.Call("use",c.Inputs[0]));
+        await other.AssertStock(15);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_uncommitted_absence_is_not_an_original_or_a_frozen_group()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        await ReserveFree(c);
+        var owner=FormalRmaAuthority(h);
+        var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
+        var input=c.Inputs[0];
+        await using var peer=server.Context(new CP6.Core.Services.Common.TenantContext {CurrentTenantId=h.Tenant});
+        var before=await UseFootprint(h);
+        foreach(var rollback in new[]{true,false})
+        {
+            var key=Guid.NewGuid();
+            Task Attempt()=>owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,async (actor,t)=>{
+                await actor.ActionAsync(OperationsOwnerV1.Stock,"rsv-read",t);
+                var tx=h.Db.Database.CurrentTransaction!;
+                var store=new ReservationStoreV1(h.Db,actor);
+                var journal=new MainOwnerOperationJournalV1(h.Db);
+                await tx.CreateSavepointAsync("first_absence",t);
+                var session=new ReservationSessionV1(h.Db,actor,stock,c.Source,
+                    new(key,"useAbsent",Guid.Empty,Element(input)),t);
+                Assert.Equal("CLOSED_NEVER_REGISTERED",(await session.Execute(true)).GetProperty("state").GetString());
+                async Task Unseen(string point)
+                {
+                    Assert.Null(await store.Find(key,t));
+                    // 原键恢复先核预留命令的 writer_xid。另记底层日志的可见性，区分保存点子事务。
+                    var direct=await journal.ReadCommitted("Main.Wms.Reservation.v1",key,t);
+                    var different=await h.Db.Database.SqlQuery<bool>($"""
+                        SELECT EXISTS(SELECT FROM cp6_main_owner_v1.operations
+                          WHERE tenant_id={h.Tenant} AND owner='Main.Wms.Reservation.v1' AND operation_id={key}
+                            AND xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid) AS "Value"
+                        """).SingleAsync(t);
+                    output.WriteLine($"{point}，日志行版本与外层事务不同={different}，直接读日志可见={direct!=null}");
+                    var restore=new ReservationSessionV1(h.Db,actor,stock,c.Source,
+                        new(Guid.Empty,"restore",Guid.Empty,Element(new {commandKey=key})),t);
+                    await RsvError("RESERVATION_NOT_FOUND",()=>restore.Execute(false));
+                    var lookup=new ReservationSessionV1(h.Db,actor,stock,c.Source,
+                        new(Guid.Empty,"useLookup",Guid.Empty,Element(UseLookup(input))),t);
+                    Assert.Equal("UNKNOWN",(await lookup.Execute(false)).GetProperty("state").GetString());
+                    Assert.Null(await store.Group(input.Producer,input.ExecutionIdentity.Id,t));
+                    foreach(var member in c.Inputs)Assert.Null(await store.Slot(member.Producer,member.UseRequestKey,t));
+                    Assert.Equal(before,await UseFootprint(h with {Db=peer}));
+                }
+                await Unseen("保存点内");
+                if(rollback)await tx.RollbackToSavepointAsync("first_absence",t);
+                else await tx.ReleaseSavepointAsync("first_absence",t);
+                await Unseen(rollback?"已回滚保存点":"保存点已释放");
+                if(!rollback)throw new OrderPriceCorrectionException("EXTERNAL_ROLLBACK",409);
+                return true;
+            },default);
+            await RsvError(rollback?"SOURCE_MAPPING_INCONSISTENT":"EXTERNAL_ROLLBACK",Attempt);
+            Assert.Equal(before,await UseFootprint(h));
+            Assert.Equal("UNKNOWN",(await c.At(peer).Call("useLookup",UseLookup(input))).GetProperty("state").GetString());
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_second_registrar_must_read_the_first_reservation()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h);
+        var first=c.At(h.Db);
+        await first.Call("use",c.Inputs[0]);
+        var peer=DecisionActor(h,first.Authority.SecondActor);
+        var owner=FormalRmaAuthority(peer);
+        var second=first with {H=peer,Owner=new(h.Db,owner,
+            new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner),c.Source)};
+        Assert.NotEqual(h.User,peer.User);
+        c.Source.RestrictedReader=peer.User;
+        var key=UseLookup(c.Inputs[1]);
+        Assert.Equal("UNKNOWN",(await second.Call("useLookup",key)).GetProperty("state").GetString());
+        await RsvError("RESERVATION_NOT_FOUND",()=>second.Call("useLookup",UseLookup(c.Inputs[0])));
+        var before=await UseFootprint(h);
+        await RsvError("RESERVATION_NOT_FOUND",()=>second.Call("use",c.Inputs[1]));
+        await RsvError("RESERVATION_NOT_FOUND",()=>second.Call("useAbsent",c.Inputs[0]));
+        Assert.Equal(before,await UseFootprint(h));
+        c.Source.RestrictedReader=null;
+        var registered=await second.Call("use",c.Inputs[1]);
+        Assert.Equal(registered.GetRawText(),(await second.Call("useLookup",key)).GetProperty("use").GetRawText());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_occupancy_after_protection_rolls_back_move_and_keeps_original_unknown()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:2);
+        var f=c.At(h.Db);
+        var views=await c.Register();
+        var batch=c.Batch(views);
+        await f.Call("usePrepare",batch);
+        var protectedGroup=await f.Call("useProtect",batch);
+        SourceUnknown(c);
+        await ReserveFree(c);
+        var before=await UseFootprint(h);
+        await RsvError("STOCK_POOL_VERSION_CONFLICT",()=>c.Post(h.Db));
+        Assert.Equal(before,await UseFootprint(h));
+        Assert.Equal(0,c.Quantity.Decisions);
+        await f.AssertStock(17);
+        await using var peer=server.Context(new CP6.Core.Services.Common.TenantContext {CurrentTenantId=h.Tenant});
+        var other=c.At(peer);
+        foreach(var input in c.Inputs)
+        {
+            var restored=(await other.Call("useLookup",UseLookup(input))).GetProperty("use");
+            var original=protectedGroup.GetProperty("uses").EnumerateArray()
+                .Single(x=>x.GetProperty("claimId").GetGuid()==input.ClaimId);
+            Assert.Equal("EXECUTION_UNKNOWN",restored.GetProperty("state").GetString());
+            Assert.Equal(original.GetRawText(),restored.GetRawText());
+        }
+        Assert.False(await peer.StockTransactions.AnyAsync(x=>x.TxnType==CP6.Entity.DomainModels.Wms.WmsTxnType.MOVE));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1010_large_group_registers_all_members_before_one_prepare()
+    {
+        const int count=20;
+        await using var h=await Seed();
+        var c=await GroupSetup(h,free:count-2);
+        var f=c.A.F;
+        var inputs=c.Inputs.ToList();
+        for(var i=0;i<count-2;i++)
+        {
+            f.Authority.RequestNo="R-large-"+i;
+            f.Authority.Start=15+i;
+            f.Authority.Quantity="1";
+            var request=(await f.Register()).GetProperty("requestId").GetGuid();
+            var created=await f.Run(request);
+            var reservation=created.GetProperty("reservationId").GetGuid();
+            var claim=created.GetProperty("requestOutcome").GetProperty("claimId").GetGuid();
+            await f.Run(reservation,Allocate,"1","1");
+            var part=new ReleaseCase(f,new(f.Authority,reservation,claim),request,reservation,claim);
+            c.Source.Sources.Add(claim,part.Source);
+            inputs.Add((await part.Intent("MOVE",c.Quantity.Producer)) with {ExecutionIdentity=c.Inputs[0].ExecutionIdentity});
+        }
+        SignAll(c,inputs.ToArray());
+        var registrar=c.At(h.Db);
+        var views=new List<JsonElement>();
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        foreach(var input in inputs)views.Add(await registrar.Call("use",input));
+        var registration=timer.ElapsedMilliseconds;
+        var ready=await registrar.Call("usePrepare",c.Batch(views.ToArray()));
+        output.WriteLine($"登记 {count} 笔 {registration} 毫秒，单次整组核齐 {timer.ElapsedMilliseconds-registration} 毫秒。");
+        Assert.Equal("READY",ready.GetProperty("state").GetString());
+        Assert.Equal(count,ready.GetProperty("uses").GetArrayLength());
+        await f.AssertStock(15+count-2);
     }
 
     [CurrentPermissionPostgresFact]
