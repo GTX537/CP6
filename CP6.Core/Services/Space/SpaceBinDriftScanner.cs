@@ -19,10 +19,21 @@ public static class SpaceBinDriftScanner
     /// <summary>扫描当前租户作用域内的漂移库位。租户过滤由 CP6Context 全局 query filter 施加，
     /// 调用方（Worker）经 TenantScopeRunner 逐租户设当前租户后调用。</summary>
     public static async Task<List<SpaceBinDrift>> ScanAsync(CP6Context db, CancellationToken ct)
-        => await db.Space_Locations
+    {
+        var inactive = db.WmsBins.Where(b => !b.IsActive);
+        if (db.Database.IsNpgsql())
+        {
+            var proven = db.Database.SqlQuery<Guid>($"""
+                SELECT bin_id AS "Value" FROM cp6_space_bin_v1.quarantine
+                WHERE tenant_id={db.CurrentTenantId} AND proven
+                """);
+            inactive = inactive.Where(b => !proven.Contains(b.Id));
+        }
+        return await db.Space_Locations
             .Where(l => l.Status == 1 && !l.IsDeleted)
-            .Join(db.WmsBins.Where(b => !b.IsActive),
+            .Join(inactive,
                   l => l.Id, b => b.Id,
                   (l, b) => new SpaceBinDrift(l.Id, l.LocationCode, b.Version))
             .ToListAsync(ct);
+    }
 }

@@ -3859,6 +3859,20 @@ app.UseHealthChecks(
         ResponseWriter = CP6.WebApi.Health.HealthResponseWriter.WriteAsync
     });
 
+// 路由已匹配。认证、请求校验和授权可能在 MVC 之前结束请求，此时结果过滤器不会执行。
+app.Use(static (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Mes.WorkOrderCandidateNoStoreAttribute>() is not null)
+    {
+        context.Response.OnStarting(static state =>
+        {
+            ((HttpResponse)state).Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        }, context.Response);
+    }
+    return next(context);
+});
+
 app.UseMiddleware<CP6.WebApi.Middleware.PrivacyRestoreAdmissionMiddlewareV1>();
 app.UseAuthentication();
 

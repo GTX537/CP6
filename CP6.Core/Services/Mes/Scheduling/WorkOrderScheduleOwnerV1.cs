@@ -34,10 +34,8 @@ internal sealed class WorkOrderScheduleOwnerV1(CP6Context db,SchedulingStoreV1 s
     {
         var root=capture.Root;
         var intervals=root.Operations.Select(o=>changes.FirstOrDefault(c=>c.OperationId==o.OperationId)?.NewInterval??o.Interval).ToArray();
-        if(intervals.Any(x=>x==null))throw Error("ROOT_ENVELOPE_UNRESOLVED",422);
-        var from=intervals.Min(x=>x!.Start);var to=intervals.Max(x=>x!.End);
-        if(root.Schedule.Interval is {} old){if(old.Start<from)from=old.Start;if(old.End>to)to=old.End;}
-        var proposed=new RootScheduleV1(new(from,to),priority??root.Schedule.Priority,reason);
+        var envelope = Envelope(intervals, root.Schedule.Interval) ?? throw Error("ROOT_ENVELOPE_UNRESOLVED",422);
+        var proposed=new RootScheduleV1(envelope,priority??root.Schedule.Priority,reason);
         var ordered=changes.OrderBy(x=>x.OperationId).ToArray();var unchanged=root.Operations.Where(o=>!ordered.Any(c=>c.OperationId==o.OperationId)).Select(o=>Ref("SCHED",o.OperationId,o.ScheduleRevision,o)).ToArray();
         var id=Guid.NewGuid();var key=Guid.NewGuid();var manifest=Ref("SCHED-MANIFEST",id,"1",new{root.Operations,changes=ordered});
         var content=new{root.RootId,root.Expected,old=root.Schedule,proposed,Policy,capture.OperationSetRef,manifest,changed=ordered,unchanged,root.QueueHeads,applyKey=key};
@@ -112,4 +110,14 @@ internal sealed class WorkOrderScheduleOwnerV1(CP6Context db,SchedulingStoreV1 s
         return result with{NewWoExpected=accepted,RootWoRef=Ref("MES-WO",root.RootId,accepted.Revision,next with{Expected=accepted}),OwnTransitionRef=transition};
     }
 
+
+    internal static SchedIntervalV1? Envelope(SchedIntervalV1?[] intervals, SchedIntervalV1? old)
+    {
+        if (intervals.Length == 0 || intervals.Any(x => x == null)) return null;
+        var start = intervals.Min(x => x!.Start);
+        var end = intervals.Max(x => x!.End);
+        if (old != null && old.Start < start) start = old.Start;
+        if (old != null && old.End > end) end = old.End;
+        return new(start, end);
+    }
 }

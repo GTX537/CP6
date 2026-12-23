@@ -156,6 +156,31 @@ internal sealed partial class ReservationSessionV1
             Valid(basis.Validity,now) && basis.Validity.BasisRef==reference;
     }
 
+    // 另一笔仍可能发出或未完成处置时，不能单凭本 Claim 的原件解除同组保护。
+    private async Task<bool> GroupSettled(RsvUseGroup group,CancellationToken t)
+    {
+        var claims=group.Stage.Claims;
+        var rows=await store.Decisions(claims[0].Producer,claims[0].ExecutionIdentity.Id,t);
+        if(rows.Length!=claims.Length)return false;
+        foreach(var input in claims)
+        {
+            var row=rows.SingleOrDefault(x=>x.ClaimId==input.ClaimId);
+            if(row==null || Digest(row.Value<RsvUseSlot>().Input)!=Digest(input))return false;
+            if(row.Step=="absent")continue;
+            var use=row.Value<RsvUse>();
+            var saved=(await store.Action(use.UseId,"outcome",t))?.Value<RsvUseFact>();
+            if(saved==null)return false;
+            var request=await store.Request(row.RequestId,t);
+            var current=await ReservationUseGateV1.Inspect(db,access,authority,request,input.ReservationId,input.ClaimId,
+                "useRead",null,[input],false,t);
+            var fact=ReservationUseGateV1.Fact(current,input);
+            if(!ReservationUseGateV1.Complete(current.Participants) || current.Facts.Length!=1 ||
+                fact==null || !SameExecution(saved,fact) || !await Terminal(use,fact,t) ||
+                fact.State=="EXECUTED" && !DispositionCovers(current,fact,await Now(t)))return false;
+        }
+        return true;
+    }
+
     private async Task<RsvProof> Assemble(RsvRequest r,RsvAction a,Review review,RsvFence fence,CancellationToken t)
     {
         var f=review.Facts;
@@ -163,8 +188,17 @@ internal sealed partial class ReservationSessionV1
         var outcomes=new List<RsvProofOutcome>();
         var complete=ReservationUseGateV1.Complete(f.Participants) && f.Facts.Length==review.Uses.Length &&
             ReservationUseGateV1.Complete(fence.Participants);
+        var slots=await store.Entries.Where(x=>x.RequestId==r.Id && x.Step=="useSlot").ToArrayAsync(t);
+        foreach(var entry in slots)
+        {
+            var slot=entry.Value<RsvUseSlot>();
+            if(!ReservationRangesV1.Hits(slot.Demand,fence.Demand))continue;
+            var header=await store.Group(slot.Input.Producer,slot.Input.ExecutionIdentity.Id,t);
+            if(header!=null && !await GroupSettled(header.Value<RsvUseGroup>(),t))pending.Add(slot.Input.UseRequestKey);
+        }
         foreach(var use in review.Uses)
         {
+            if(pending.Contains(use.Input.UseRequestKey))continue;
             var fact=ReservationUseGateV1.Fact(f,use.Input);
             var saved=(await store.Action(use.UseId,"outcome",t))?.Value<RsvUseFact>();
             if(fact==null || !await Terminal(use,fact,t) || saved!=null && !SameExecution(saved,fact) ||

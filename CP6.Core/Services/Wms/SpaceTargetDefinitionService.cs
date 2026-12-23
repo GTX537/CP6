@@ -403,7 +403,7 @@ public sealed partial class SpaceTargetDefinitionService(CP6Context db, Operatio
             .ThenBy(m => JsonSerializer.Serialize(m), StringComparer.Ordinal).ToArray() };
     }
 
-    private static bool ValidReference(EngineeringSourceRefV1? reference, string expectedOwner) =>
+    internal static bool ValidReference(EngineeringSourceRefV1? reference, string expectedOwner) =>
         reference?.Owner == expectedOwner && reference.Id != Guid.Empty && reference.Digest is { Length: 64 }
         && reference.Digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f')
         && long.TryParse(reference.Version, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var v)
