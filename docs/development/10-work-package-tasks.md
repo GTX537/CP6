@@ -11,13 +11,13 @@
 | WP05 工程与产品生命周期 | 45 | 14 | [查看卡片](../../docs/development/task-plans/WP05.md) |
 | WP06 计划计算与决策 | 13 | 7 | [查看卡片](../../docs/development/task-plans/WP06.md) |
 | WP07 采购执行 | 16 | 7 | [查看卡片](../../docs/development/task-plans/WP07.md) |
-| WP08 制造执行 | 20 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
-| WP09 质量管理 | 12 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
+| WP08 制造执行 | 22 | 7 | [查看卡片](../../docs/development/task-plans/WP08.md) |
+| WP09 质量管理 | 14 | 4 | [查看卡片](../../docs/development/task-plans/WP09.md) |
 | WP10 仓储与物流 | 57 | 25 | [查看卡片](../../docs/development/task-plans/WP10.md) |
 | WP11 财务核算与结算 | 68 | 13 | [查看卡片](../../docs/development/task-plans/WP11.md) |
 | WP12 流程与审批 | 23 | 5 | [查看卡片](../../docs/development/task-plans/WP12.md) |
 | WP13 空间设计与运营 | 17 | 8 | [查看卡片](../../docs/development/task-plans/WP13.md) |
-| WP14 全链集成与交付验证 | 10 | 0 | [查看卡片](../../docs/development/task-plans/WP14.md) |
+| WP14 全链集成与交付验证 | 11 | 0 | [查看卡片](../../docs/development/task-plans/WP14.md) |
 
 ## 目标关闭门
 
@@ -65,14 +65,14 @@
 | PUR-GR-01 | WP07-06, WP07-07, WP07-16 |
 | PUR-MATCH-01 | WP07-08, WP07-09, WP07-14 |
 | PUR-RETURN-01 | WP07-10, WP07-11 |
-| MES-RES-01 | WP08-01, WP08-02, WP08-16 |
-| MES-WO-01 | WP08-03, WP08-04, WP08-04b, WP08-15, WP08-17, WP08-18, WP08-19 |
+| MES-RES-01 | WP08-01, WP08-02, WP08-16, WP08-20 |
+| MES-WO-01 | WP08-03, WP08-04, WP08-04b, WP08-15, WP08-17, WP08-18, WP08-19, WP08-21 |
 | MES-MAT-01 | WP08-05, WP08-06, WP08-13 |
-| MES-EXEC-01 | WP08-07, WP08-14, WP08-18 |
+| MES-EXEC-01 | WP08-07, WP08-14, WP08-18, WP08-21 |
 | MES-OUTPUT-01 | WP08-08, WP08-09 |
 | FIN-COST-01 | WP11-39, WP11-40, WP11-41, WP11-42 |
 | QA-POL-01 | WP09-01, WP09-02, WP09-11 |
-| QA-IQC-01 | WP09-03, WP09-04 |
+| QA-IQC-01 | WP09-03, WP09-04, WP09-13, WP09-14 |
 | QA-IPQC-01 | WP09-05, WP09-06 |
 | QA-NCR-01 | WP09-07, WP09-08, WP09-09, WP09-10, WP09-12 |
 | WMS-MASTER-01 | WP10-01, WP10-06, WP10-47, WP10-49, WP10-50, WP10-51, WP10-57 |

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "baseline_id": "CP6-DEV-ROADMAP-20261011/R1",
-  "as_of": "2026-12-22",
+  "as_of": "2026-12-23",
   "scope": "125已接受设计目标的全量大任务计划与进度登记。247仅为修订运行场景；原模块验收需继续盘点。不是125目标实现已完成的证明。",
   "main_baseline_sha": "90ea752e9029d171e6a0307fcda06c66c3e04a69",
   "sources": [
@@ -185111,6 +185111,11 @@
       "at": "2026-12-23T06:05:49.727507+00:00",
       "evidence": "docs/development/evidence/WP04-10/DELIVERY.md",
       "change": "草稿 #1482 补登 WP04-10，候选 217/408。R3 独立复核 PASS 仅覆盖 40f4f8455。接合 91c512267 后迁移 377 条，开发累计上界至快照 13842 秒。三处缺口由 WP14-03、WP04-11 牵头，ERP-QTN-01 保持开放。目录重放、目录与身份依赖门禁和一条真实审批入站用例待复核执行。本次接合与台账待独立复核 PASS 及受保护合入回读。"
+    },
+    {
+      "at": "2026-12-23T08:46:40.462964+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/449",
+      "change": "按 Handoff #449 登记 Main 五张 M 补卡。WP08-20、WP08-21 分别承接换机资源采用和工单后继与开工控制，WP08-11 直接依赖两卡。WP09-13、WP09-14 分别承接逐槽重评批准和新周期完整决定，WP07-07 直接依赖两卡。WP14-11 仅核夜间测试前置与十一例复验。按上述顺序分别从 WP08-01、WP08-02、WP07-05、WP07-04、WP04-13 结余各划拨 14400 秒，合计 72000 秒。原 375 卡、2052 小时卡池和 2503.55 小时总额不变。接合后 218/408，登记后 218/413。MES-RES-01 和 QA-IQC-01 新增未完成主体，部分完成由 32 降至 30。原任务状态、原验收断言、正式完成目标 11/125 及通过的修订运行 15/247 不变。"
     }
   ],
   "implementation_assessment": {
@@ -228643,7 +228648,9 @@
         "WP07-06",
         "WP09-04",
         "WP10-14",
-        "WP10-46"
+        "WP10-46",
+        "WP09-13",
+        "WP09-14"
       ],
       "exclusive_resources": [
         "Main:PUR-GR-01",
@@ -231509,7 +231516,9 @@
         "WP02-13",
         "WP08-04",
         "WP08-07",
-        "WP08-10"
+        "WP08-10",
+        "WP08-20",
+        "WP08-21"
       ],
       "exclusive_resources": [
         "Main:MES-SCHED-01",
@@ -232638,6 +232647,139 @@
         ],
         "remaining_scope": "WP08-08 承接产出消费与联验。MES-WO-01 保持开放。接合后的真实下达、开工、暂停与采纳整链由夜间全量覆盖，本轮没有该输入的长例结果。"
       }
+    },
+    {
+      "id": "WP08-20",
+      "package_id": "WP08",
+      "title": "换机资源准备、同事务采用与占用处置",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "MES-RES-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP05-08",
+        "WP05-32",
+        "WP08-01",
+        "WP08-02",
+        "WP08-03",
+        "WP08-04",
+        "WP08-04b",
+        "WP08-10",
+        "WP08-16"
+      ],
+      "exclusive_resources": [
+        "Main:MES-RES-01",
+        "Main:MES-WO-01",
+        "Main:work-order",
+        "file:Main:CP6.Core/Services/Mes/ResourceWriteGateV1.Admission.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceWriteGateV1.Requirements.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceWriteGateV1.ClaimDecisions.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceWriteGateV1.WorkOrderRelease.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceGateLocksV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceGateStoreV1.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.ResourceClaims.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/ResourceAdmissionPostgresTests.cs",
+        "file:Main:CP6.Tests/Erp/ResourceWriteGatePostgresTests.cs",
+        "file:Main:CP6.Tests/Mes/WorkOrderReleasePostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceWriteGateV1.Rebind.cs",
+        "file:Main:CP6.Core/Services/Mes/ResourceRebindStoreV1.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.RebindClaims.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261223100000_MesResourceRebindClaimsV1.cs",
+        "file:Main:CP6.Tests/Mes/ResourceRebindClaimsPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP08.md",
+      "card_anchor": "wp08-20",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核最新 Main 目标、所有直接前置及拆分余卡 DONE，逐项核对已采用的版本、原件、文件冲突和可用结余。",
+        "在隔离 PostgreSQL 按原合同复核租户、当前权、原键、真实参加者与迁移顺序，互斥资源按登记串行。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP08-21",
+      "package_id": "WP08",
+      "title": "工单换机后继、旧执行封闭及开工最终复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "MES-WO-01",
+        "MES-EXEC-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP08-03",
+        "WP08-04",
+        "WP08-04b",
+        "WP08-07",
+        "WP08-10",
+        "WP08-17",
+        "WP08-19",
+        "WP08-20"
+      ],
+      "exclusive_resources": [
+        "Main:MES-WO-01",
+        "Main:work-order",
+        "Main:MES-EXEC-01",
+        "Main:production-result",
+        "Main:MES-RES-01",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.Control.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.ResourceClaims.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderService.Scheduling.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderExecutionAdoptionV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionOwnerV1.Basis.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionOwnerV1.Scheduling.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionSourcesV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionContractV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionDecisionV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionLedgerV1.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Mes/ProductionExecutionReleaseTests.cs",
+        "file:Main:CP6.Tests/Mes/ProductionExecutionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Mes/WorkOrderExecutionAdoptionPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderReleaseOwnerV1.Rebind.cs",
+        "file:Main:CP6.Core/Services/Mes/WorkOrderRebindStoreV1.cs",
+        "file:Main:CP6.Core/Services/Mes/ProductionExecutionOwnerV1.Rebind.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261223103000_MesWorkOrderRebindV1.cs",
+        "file:Main:CP6.Tests/Mes/WorkOrderRebindPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP08.md",
+      "card_anchor": "wp08-21",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核最新 Main 目标、所有直接前置及拆分余卡 DONE，逐项核对已采用的版本、原件、文件冲突和可用结余。",
+        "在隔离 PostgreSQL 按原合同复核租户、当前权、原键、真实参加者与迁移顺序，互斥资源按登记串行。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP09-01",
@@ -233997,6 +234139,154 @@
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ]
+    },
+    {
+      "id": "WP09-13",
+      "package_id": "WP09",
+      "title": "部分作废后的检验总体、逐槽重评与独立批准",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "QA-IQC-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP07-06",
+        "WP07-16",
+        "WP09-01",
+        "WP09-02",
+        "WP09-03",
+        "WP09-04",
+        "WP10-14"
+      ],
+      "exclusive_resources": [
+        "Main:QA-IQC-01",
+        "Main:QA-POL-01",
+        "Main:quality-policy",
+        "Main:quality-current-guard",
+        "Main:PUR-GR-01",
+        "Main:goods-receipt",
+        "Main:WMS-IN-01",
+        "Main:inbound-owner",
+        "Main:inventory-source-adapters",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Quality.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.QualityAdmission.cs",
+        "file:Main:CP6.Core/Services/Wms/InboundReceiptProtocolV1.PurchaseQuality.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcPurchaseSourceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcSourceBarrierV1.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.PurchaseAdmission.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.Mapping.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.Inspection.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/GoodsReceiptProviderInboundPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcPurchaseTaskContextPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcInspectionOwnerPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Reassessment.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.Reassessment.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Reassessment.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcReassessmentStoreV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/QcInspectionController.Reassessment.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261223110000_PurchaseInspectionReassessmentV1.cs",
+        "file:Main:CP6.Tests/Erp/IqcReassessmentApprovalPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP09.md",
+      "card_anchor": "wp09-13",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核最新 Main 目标、所有直接前置及拆分余卡 DONE，逐项核对已采用的版本、原件、文件冲突和可用结余。",
+        "在隔离 PostgreSQL 按原合同复核租户、当前权、原键、真实参加者与迁移顺序，互斥资源按登记串行。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP09-14",
+      "package_id": "WP09",
+      "title": "同叶检验新周期激活与完整后继决定签发",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "QA-IQC-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP07-06",
+        "WP07-16",
+        "WP09-01",
+        "WP09-02",
+        "WP09-03",
+        "WP09-04",
+        "WP09-13",
+        "WP10-14"
+      ],
+      "exclusive_resources": [
+        "Main:QA-IQC-01",
+        "Main:QA-POL-01",
+        "Main:quality-current-guard",
+        "Main:quality-policy",
+        "Main:inventory-source-adapters",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcPurchaseSourceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcSourceBarrierV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.CurrentSnapshot.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Observations.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Disposition.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Decisions.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Final.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcObservationStateV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcDispositionStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcQualityNoticeV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcPartitionV1.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.Iqc.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.PurchaseAdmission.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/QcInspectionController.Disposition.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/IqcDecisionFixture.cs",
+        "file:Main:CP6.Tests/Erp/IqcDecisionFlowPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcInvalidationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcFinalCurrentPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Cycles.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcCycleStoreV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/QcInspectionController.Cycles.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261223113000_PurchaseInspectionSuccessorCycleV1.cs",
+        "file:Main:CP6.Tests/Erp/IqcSuccessorCyclePostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP09.md",
+      "card_anchor": "wp09-14",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核最新 Main 目标、所有直接前置及拆分余卡 DONE，逐项核对已采用的版本、原件、文件冲突和可用结余。",
+        "在隔离 PostgreSQL 按原合同复核租户、当前权、原键、真实参加者与迁移顺序，互斥资源按登记串行。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP10-01",
@@ -257211,6 +257501,77 @@
         "相关跨域验证与迁移兼容演练已完成",
         "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
       ]
+    },
+    {
+      "id": "WP14-11",
+      "package_id": "WP14",
+      "title": "夜间测试环境前置核实与十一例定向复验",
+      "repository": "Main",
+      "kind": "VALIDATION",
+      "target_ids": [
+        "PLT-TEST-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "WP02-02",
+        "WP02-03",
+        "WP02-05",
+        "WP02-14",
+        "WP02-19",
+        "WP02-25",
+        "WP02-26",
+        "WP04-02",
+        "WP04-03",
+        "WP04-13",
+        "WP05-20",
+        "WP07-03",
+        "WP10-03",
+        "WP10-09",
+        "WP10-30",
+        "WP10-48",
+        "WP11-01",
+        "WP11-67",
+        "WP13-02",
+        "WP14-01"
+      ],
+      "exclusive_resources": [
+        "verification:cross-domain",
+        "Main:nightly-test-baseline",
+        "file:Main:eng/development/run-cp6-tests.py",
+        "file:Main:CP6.Tests/CurrentPermissionConsumptionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Platform/TenantManagementPostgresFixture.cs",
+        "file:Main:CP6.Tests/Platform/AuthenticationStatePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Persistence/Tenancy/IdentityBaselineHttpPostgresTests.cs",
+        "file:Main:CP6.Tests/Erp/CommercialIntakePostgreSqlTests.Http.cs",
+        "file:Main:CP6.Tests/Erp/FormFilesBoundaryPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/LabelLifecyclePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReplenishExecutionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockDirectMovePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/FxHistoryAdmissionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/Wp0520IterationDecisionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/BusinessPartnerMappingProjectionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SpaceSourceMetadataWriteAuthorityPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockTenantPausePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CarrierLifecyclePostgreSqlTests.Behavior.cs",
+        "file:Main:CP6.Tests/Erp/GlAccountWorkflowGraphPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ToolActualUsagePostgreSqlTests.cs",
+        "file:Main:docs/development/evidence/WP14-11/DELIVERY.md",
+        "file:Main:docs/development/evidence/WP14-11/CASES.md"
+      ],
+      "coverage_role": "VALIDATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP14.md",
+      "card_anchor": "wp14-11",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核最新 Main 目标、所有直接前置及拆分余卡 DONE，逐项核对已采用的版本、原件、文件冲突和可用结余。",
+        "限已获准的本机隔离测试条件。匹配原件、真实扫描器和客户端探针是否可用须逐项取证。"
+      ],
+      "split_parent": null
     }
   ],
   "database_decision": {
@@ -257559,7 +257920,8 @@
       "implementation_task_ids": [
         "WP08-01",
         "WP08-02",
-        "WP08-16"
+        "WP08-16",
+        "WP08-20"
       ]
     },
     {
@@ -257571,7 +257933,8 @@
         "WP08-15",
         "WP08-17",
         "WP08-18",
-        "WP08-19"
+        "WP08-19",
+        "WP08-21"
       ]
     },
     {
@@ -257587,7 +257950,8 @@
       "implementation_task_ids": [
         "WP08-07",
         "WP08-14",
-        "WP08-18"
+        "WP08-18",
+        "WP08-21"
       ]
     },
     {
@@ -257618,7 +257982,9 @@
       "target_id": "QA-IQC-01",
       "implementation_task_ids": [
         "WP09-03",
-        "WP09-04"
+        "WP09-04",
+        "WP09-13",
+        "WP09-14"
       ]
     },
     {
@@ -330663,10 +331029,15 @@
           "WP10-55",
           "WP08-19",
           "WP10-56",
-          "WP10-57"
+          "WP10-57",
+          "WP08-20",
+          "WP08-21",
+          "WP09-13",
+          "WP09-14"
         ],
         "主线健康补充": [
-          "WP11-68"
+          "WP11-68",
+          "WP14-11"
         ]
       },
       "phase0_final_card": "WP01-01",
@@ -331155,6 +331526,56 @@
             "commit": "5c6826c59147ad783dedb52984d5733451afab63",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP10-57/replies/20261222T144231Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/448"
+          }
+        },
+        {
+          "source_task_id": "WP08-01",
+          "target_task_id": "WP08-20",
+          "seconds": 14400,
+          "decision": {
+            "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP08-20/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+          }
+        },
+        {
+          "source_task_id": "WP08-02",
+          "target_task_id": "WP08-21",
+          "seconds": 14400,
+          "decision": {
+            "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP08-21/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+          }
+        },
+        {
+          "source_task_id": "WP07-05",
+          "target_task_id": "WP09-13",
+          "seconds": 14400,
+          "decision": {
+            "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP09-13/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+          }
+        },
+        {
+          "source_task_id": "WP07-04",
+          "target_task_id": "WP09-14",
+          "seconds": 14400,
+          "decision": {
+            "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP09-14/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+          }
+        },
+        {
+          "source_task_id": "WP04-13",
+          "target_task_id": "WP14-11",
+          "seconds": 14400,
+          "decision": {
+            "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP14-11/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
           }
         }
       ],
