@@ -113,3 +113,27 @@ G1 包含 12 项 WmsLogisticsServiceTests 和 1 项共享 ABC 原边界回归。
 | 299，只读事务提交前注入 40001，整笔重入一次。提交后丢回包不自动重放 | R → G2，PASS |
 
 只读预览没有持久命令键。以上故障注入不能证明将来的业务写入按原键恢复或正式批准不搬货。按通知保留这些未验出口。
+
+## WP10-28x 续接预检（2026-12-23）
+
+**BLOCKED。** DEV-4 在 Main `959771915de0ea41763aaa3f66a5eb843fab78ff` 核对了已合入的 #1455。正式建议需要来源和目标各自的库位类型原件。当前主线未找到可按库位和版本复核该类型的 MASTER 读取合同。本轮仅追加预检证据，未修改产品、依赖或旧数据。上文的测试结果仅属于 WP10-28a。
+
+### 最小反例
+
+[任务定义](../../task-definitions.json#L20043-L20051)要求提供者先交付正式 `LocationKind`，由 SLOT 固定准确版本。[模块设计](../../../design-handbook/modules/WMS-SLOT-01.md#L42)限定位置名称只能辅助搜索。即使目标标为 `PIK-A-1`、条件和容量齐全，缺少 `KindRef` 时，[草稿校验](../../../../CP6.Core/Services/Wms/SlottingProposalV1.cs#L38-L44)仍返回 `UNKNOWN`，没有可保存的草稿。[现有反例](../../../../CP6.Tests/Erp/SlottingPlanningPostgreSqlTests.cs#L172-L191)覆盖这个分支。[正例的两个类别](../../../../CP6.Tests/Erp/SlottingPlanningPostgreSqlTests.cs#L37-L38)由夹具直接提供。
+
+| 已核对的内部来源 | 提供的依据及限制 |
+| --- | --- |
+| [原生库位](../../../../CP6.Entity/DomainModels/Wms/Location.cs#L14-L70)和[库位草稿](../../../../CP6.Core/Services/Wms/LocationDraftContractV1.cs#L14-L30) | 层级、区域、可拣、封锁、隔离以及手工或空间初始化来源，均不能确定正式库位类别。 |
+| [WP10-01 类型化初始化](../../../../CP6.Core/Services/Wms/LocationDraftOwnerV1.Typed.cs#L21-L33)和[库位规则](../../../../CP6.Core/Services/Wms/LocationRuleContractV1.cs#L11-L16) | `READY_TYPED` 保存规则、容量和占用证明。`IsPickable` 表示操作条件。两者均未签发类别版本。 |
+| [WP10-47 经营目录](../../../../CP6.Core/Services/Wms/OperationalCatalogueEvidenceAdapter.cs#L24-L32)和[WP10-57 隔离目录](../WP10-57/DELIVERY.md#L7) | 前者提供单位与容量指标，后者不提供拣选资格。 |
+
+在上述基线用 `git grep -inE 'location_?kind|location_?type\b|location_?purpose\b|location_?category\b|location_?class\b|location_?role\b|location_?usage\b|bin_?kind\b' 959771915 -- CP6.Core/Services CP6.Entity CP6.Persistence.PostgreSql/Migrations/Core CP6.WebApi/Controllers` 只命中 `IReplenishService.cs:13` 的旧注释。同范围查 `\bKindRef\b` 只命中预览合同、校验和规范化三处。不能在 SLOT 内按名称、操作标志或模拟数据替主数据所有者签发类别。
+
+### 恢复与剩余验收
+
+1. 先定位或由 MASTER 交付租户、仓库、库位、类别版本、摘要及当前性可核的原件，再用一条有正量份额的正式建议验证。缺类别与确实无需移动须分别处理。
+2. 核准同一切点下[已提交移动腿](../../../../CP6.Core/Services/Wms/StockKernel/StockSourceCutContractV1.cs#L35-L49)与[原清单发生](../../../../CP6.Core/Services/Wms/RmaInboundContractV1.cs#L9-L17)及更正的关联。`SHIP` 与 `TRANSIT_DISPATCH` 都允许[从库位到在途](../../../../CP6.Core/Services/Wms/StockKernel/StockPostingManifestV1.cs#L165-L169)。仅看移动方向无法区分两者，按整次过账计数也无法区分一个清单的多项发生。
+3. 申请人与批准人须为不同人员。批准原件须保存准确建议、摘要和期限，批准不写库存或任务。[OA 接收入口](../../../../CP6.Core/Services/Oa/ApprovalBusinessEvidenceV2.cs#L34-L54)未登记 SLOT，不能套用库位规则审批。未新增依赖或更改审批路由。
+
+本轮 SLOT-01 至 07、14 和 15 的适用部分、三个补充向量及 R1 均未实测。上文原验收与依赖表继续有效。SLOT-08 至 13 和转单时的复核归 WP10-29，WP14-04 至 WP14-09 的跨域验收仍开放。没有新接口、页面、迁移或模拟适配器，未运行构建、数据库测试和浏览器回放。未提交业务成果，也未解除下游开工条件。
