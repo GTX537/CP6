@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import Planning from './KitPlanning.vue'
 import { kitPlanning, states, type KitCommand, type KitOriginal } from '@/api/wms/kitPlanning'
 import { kitBaseline, kitOwner, pendingRecord } from './kitPlanRecovery'
+import { kitPlanMessages } from './kitPlanMessages'
 
 const language = vi.hoisted(() => ({ value: 'zh-CN' }))
 vi.mock('@/api/wms/kitPlanning', async original => ({
@@ -24,7 +25,7 @@ const box = { reference: ref('Main.Erp.UomProfile.v1'), profile: { ...unit.profi
 const site = ref('Main.Space.PhysicalSiteIdentity.v1'), baseline = ref(kitBaseline), def = ref(kitOwner, id(), '2')
 const place = { id: id(), siteId: site.id, warehouseId: id(), warehouse: '模拟仓', location: '模拟位' }
 const destination = { ...place, id: id(), location: '模拟输出位' }
-const pool = { id: id(), product: '模拟原料', lot: '模拟批', warehouse: place.warehouse, location: place.location }
+const pool = { id: id(), product: '模拟原料', lot: 'K' + 'a'.repeat(24), warehouse: place.warehouse, location: place.location }
 const root = id(), input = id(), output = id(), actor = id()
 const purpose = { id: 'PRODUCTION', version: '1' }
 const owner = { kind: 'SELF', reference: ref('Main.Wms.InventoryIdentity.v1') }
@@ -84,7 +85,12 @@ async function form(stock?: Change, preview?: Change, variant: 'single' | 'box' 
     const reference = ref(kitOwner, id(), '4'), state = reverse ? 'APPROVED' : 'DRAFT'
     api.list.mockResolvedValue([{ ...row, kind: 'ORDER', state, reference, direction: 'ASSEMBLE', quantity: '1', actions: edit ? ['EDIT'] : [] }])
     api.read.mockResolvedValue({ reference, composition: reverse ? ref('Main.Wms.KitComposition.v1', reference.id) : null,
-      snapshot: { ...structuredClone(record.snapshot), state, kind: 'ORDER', order: { definition: def, direction: 'ASSEMBLE',
+      snapshot: { ...structuredClone(record.snapshot), state, kind: 'ORDER',
+        plan: reverse ? { instruction: ref('Main.Wms.KitInstruction.v1', reference.id, '2'), kitBaseQuantity: '1',
+          recipeBasisQuantity: '1', dispatch: 'NEVER_SENT', capacity: 'NOT_RESERVED', useGate: 'RECHECK_AT_EXECUTION',
+          conversion: unit, cutActor: actor, cut: cut(reference.id), inputs: [],
+          outputs: [{ occurrenceId: output, place, item: recipe.output.item, baseQuantity: '1', lot: pool.lot }] } : null,
+        order: { definition: def, direction: 'ASSEMBLE',
         quantity: '1', unit: unit.reference, destinationId: destination.id, predecessor: null, picks: [], stockDigest: 'b'.repeat(64) } } })
   }
   api.select.mockImplementation(async c => {
@@ -99,7 +105,7 @@ async function form(stock?: Change, preview?: Change, variant: 'single' | 'box' 
       inputs: c.order!.picks.map(pick => ({ pick: { ...pick }, root: sourceRoot(pick.rootId, pick.occurrenceId), place,
         quantity: String(Number(pick.to) - Number(pick.from)) })).reverse(),
       outputs: (reverse ? recipe.inputs : [recipe.output]).map(line => ({ occurrenceId: line.occurrenceId, place: destination,
-        item: line.item, baseQuantity: reverse ? '2' : kit, lot: '模拟输出' })),
+        item: line.item, baseQuantity: reverse ? '2' : kit, lot: 'K' + 'b'.repeat(24) })),
     })
     preview?.(result)
     return result
@@ -124,7 +130,7 @@ it.each(['single', 'box', 'reverse', 'edit'] as const)('同源预览可确认，
     p.cut.requestedUse.demandRef.id = p.cut.requestedUse.demandRef.id.toUpperCase()
   }, variant)
   await click('预览组成')
-  const submit = variant === 'edit' ? '确认修改草稿' : confirm
+  const submit = variant === 'edit' ? '确认修改草稿' : variant === 'reverse' ? '确认新建拆套订单' : confirm
   expect(disabled(submit)).toBe(false)
   await click(submit)
   expect(api.command).toHaveBeenCalledTimes(1)
@@ -254,7 +260,15 @@ it('第二根被第一根重复代替，不能用两条投入的数量蒙混过�
 it('拆套产出不能套用组套方向', async () => {
   await form(undefined, p => { p.outputs[0].occurrenceId = output }, 'reverse')
   await click('预览组成')
-  expect(disabled(confirm)).toBe(true)
+  expect(disabled('确认新建拆套订单')).toBe(true)
+})
+it.each(Object.entries(kitPlanMessages))('拆套表单和选料不符提示采用当前语言 %s', async (locale, copy) => {
+  language.value = locale
+  await form(s => { s.ranges[0].root.dimensions.lot.lotCode = 'K' + '0'.repeat(24) }, undefined, 'reverse')
+  expect(view.findAll('legend').at(-1)!.text()).toBe(copy.disassemble)
+  expect(view.get('[data-test=confirm]').text()).toContain(copy.disassemble)
+  expect(view.get('[role=alert]').text()).toBe(copy.stockMismatch)
+  expect(disabled('预览组成')).toBe(true)
 })
 it('单位引用两侧同缺仍拦截', async () => {
   const broken = structuredClone(record)

@@ -16,6 +16,7 @@ vi.mock('@/i18n', () => ({ default: { global: { t: (s: string) => s } } }))
 const api = vi.mocked(kitPlanning)
 const id = () => crypto.randomUUID()
 const confirm = '确认新建组套订单'
+const reverseConfirm = '确认新建拆套订单'
 let view: ReturnType<typeof mount>
 const button = (name: string) => view.findAll('button').find(b => b.text() === name)!
 const disabled = (name: string) => button(name).element.matches(':disabled')
@@ -30,9 +31,14 @@ async function select(s: Sample) {
   api.options.mockResolvedValue(s.options); api.select.mockResolvedValue(s.stock)
   api.preview.mockResolvedValue(s.plan); api.command.mockResolvedValue(s.original)
   await render()
+  const reverse = order.direction === 'DISASSEMBLE'
+  if (reverse) {
+    await click('查看')
+    expect(view.text()).toContain('计划批号 ' + s.record.snapshot.plan!.outputs[0]!.lot)
+  }
   const generated = vi.spyOn(crypto, 'randomUUID')
   generated.mockReturnValueOnce(c.objectId as ReturnType<typeof id>)
-  await click('新建组套')
+  await click(reverse ? '按原组成新建拆套' : '新建组套')
   await view.get('input[inputmode=decimal]').setValue(order.quantity)
   const selects = view.findAll('select')
   await selects[0]!.setValue(order.unit.id)
@@ -50,6 +56,186 @@ async function preview(s: Sample) {
   await click('预览组成')
   expect(api.preview.mock.calls).toEqual([[s.original.command]])
 }
+
+function onlyLookup(s: Sample) {
+  const c = s.original.command
+  expect(pendingRecord()?.state).toBe('UNKNOWN')
+  expect(pendingRecord()?.command).toEqual(c)
+  expect(view.text()).toContain(c.operationId)
+  expect(view.text()).not.toContain('已保存')
+  expect(view.find('[role=status]').exists()).toBe(false)
+  expect(view.get('[role=alert]').text()).toContain('仅查原键')
+  expect(view.findAll('button').filter(b => !b.element.matches(':disabled')).map(b => b.text())).toEqual(['查原键'])
+  expect(api.command.mock.calls).toEqual([[c]])
+}
+
+it.each(['one', 'two', 'adjacent', 'exempt', 'reverse'] as const)('补充复核 %s 缺项直返与错单查回均保留原键，最后同键恢复', async name => {
+  const s = sample(name), c = s.original.command
+  expect(s.stock.manifest.cutId).not.toBe(s.plan.cut.cutId)
+  if (name === 'exempt' || name === 'reverse') {
+    expect(s.record.snapshot.recipe.inputs[0]!.item.technical.kind).toBe('NOT_APPLICABLE')
+    expect(s.plan.conversion.profile.packMultiple).toBeNull()
+  }
+  if (name === 'reverse') {
+    expect(s.record.composition!.id).toBe(s.record.reference.id)
+    expect(s.record.snapshot.plan!.instruction.id).toBe(s.record.reference.id)
+    expect(s.record.snapshot.plan!.outputs[0]!.lot).toBe(s.stock.ranges[0]!.root.dimensions.lot.lotCode)
+    expect(s.plan.outputs[0]!.item.technical.kind).toBe('NOT_APPLICABLE')
+  }
+  await preview(s)
+  const label = name === 'reverse' ? reverseConfirm : confirm
+  expect(view.text()).toContain('计划批号 ' + s.plan.outputs[0]!.lot)
+  expect(disabled(label)).toBe(false)
+  const missing = structuredClone(s.original), wrong = structuredClone(s.original)
+  Reflect.deleteProperty(missing.result.reference, 'digest')
+  wrong.command.order!.picks[0]!.rootId = id()
+  api.command.mockResolvedValueOnce(missing)
+  api.original.mockResolvedValueOnce(wrong).mockResolvedValueOnce(s.original)
+  await click(label)
+  onlyLookup(s)
+  await click('查原键')
+  onlyLookup(s)
+  await click('查原键')
+  expect(api.original.mock.calls).toEqual([[c.operationId], [c.operationId]])
+  expect(api.command.mock.calls).toEqual([[c]])
+  expect(pendingRecord()).toBeNull()
+  expect(view.get('[role=status]').text()).toContain('已保存')
+  expect(view.find('[role=alert]').exists()).toBe(false)
+})
+
+it.each(['exempt', 'reverse'] as const)('补充复核 %s 完整直接回执一次提交即清原键', async name => {
+  const s = sample(name)
+  await preview(s)
+  const label = name === 'reverse' ? reverseConfirm : confirm
+  expect(view.text()).toContain('计划批号 ' + s.plan.outputs[0]!.lot)
+  expect(disabled(label)).toBe(false)
+  await click(label)
+  expect(api.command.mock.calls).toEqual([[s.original.command]])
+  expect(api.original).not.toHaveBeenCalled()
+  expect(pendingRecord()).toBeNull()
+  expect(view.get('[role=status]').text()).toContain(label.slice(2) + '已保存')
+})
+
+it('补充复核 原组成属于别单，打开时不采用且不能带错前驱选料', async () => {
+  const s = sample('reverse')
+  s.record.composition!.id = id()
+  api.list.mockResolvedValue([s.row])
+  api.read.mockResolvedValue(s.record)
+  await render()
+  await click('查看')
+  expect(button('按原组成新建拆套')).toBeUndefined()
+  expect(view.text()).not.toContain('计划批号')
+  expect(view.get('[role=alert]').text()).toContain('重新读取')
+  expect(api.select).not.toHaveBeenCalled()
+  expect(api.preview).not.toHaveBeenCalled()
+  expect(api.command).not.toHaveBeenCalled()
+})
+
+it('补充复核 原单批号不符，即使池、份额和预览投入一致也拒绝', async () => {
+  const s = sample('reverse'), lot = s.record.snapshot.plan!.outputs[0]!.lot
+  const other = lot.slice(0, -1) + (lot.endsWith('a') ? 'b' : 'a')
+  s.options.pools[0]!.lot = s.stock.ranges[0]!.root.dimensions.lot.lotCode = s.plan.inputs[0]!.root.dimensions.lot.lotCode = other
+  await select(s)
+  expect(view.findAll('.range')).toHaveLength(0)
+  expect(disabled('预览组成')).toBe(true)
+  expect(disabled(reverseConfirm)).toBe(true)
+  expect(view.get('[role=alert]').text()).toContain('份额与原单不符，请重新读取')
+  expect(api.preview).not.toHaveBeenCalled()
+  expect(api.command).not.toHaveBeenCalled()
+})
+
+it('补充复核 首发计划批号格式错误不展示也不能确认', async () => {
+  const s = sample('exempt')
+  s.plan.outputs[0]!.lot = '待补批号'
+  await preview(s)
+  expect(view.text()).not.toContain('计划批号')
+  expect(disabled(confirm)).toBe(true)
+  expect(view.get('[role=alert]').text()).toContain('重新读取')
+  expect(api.command).not.toHaveBeenCalled()
+})
+
+it.each(['组成摘要', '指令摘要', '批号', '原组成缺失'])('进入拆套时重读发现%s变化，不能使用原来的入口', async kind => {
+  const s = sample('reverse'), next = structuredClone(s.record)
+  if (kind === '组成摘要') next.composition!.digest = 'a'.repeat(64)
+  if (kind === '指令摘要') next.snapshot.plan!.instruction.digest = 'b'.repeat(64)
+  if (kind === '批号') next.snapshot.plan!.outputs[0]!.lot = 'K' + '0'.repeat(24)
+  if (kind === '原组成缺失') next.composition = null
+  api.list.mockResolvedValue([s.row])
+  api.read.mockResolvedValueOnce(s.record).mockResolvedValueOnce(next)
+  await render()
+  await click('查看')
+  await click('按原组成新建拆套')
+  expect(view.get('[role=alert]').text()).toContain('重新读取')
+  expect(button('读取可用份额')).toBeUndefined()
+  expect(api.options).not.toHaveBeenCalled()
+  expect(api.select).not.toHaveBeenCalled()
+})
+
+it('拆套选料前再次检查原单，错误前驱不得发出请求且旧预览作废', async () => {
+  const s = sample('reverse')
+  await preview(s)
+  expect(disabled(reverseConfirm)).toBe(false)
+  s.record.composition!.id = id()
+  await click('读取可用份额')
+  expect(api.select).toHaveBeenCalledTimes(1)
+  expect(view.findAll('.range')).toHaveLength(0)
+  expect(disabled(reverseConfirm)).toBe(true)
+  expect(view.text()).not.toContain('组成计划 ·')
+  expect(view.get('[role=alert]').text()).toContain('重新读取')
+})
+
+it.each(['选料后段', '预览投入', '预览产出'])('拆套%s批号错时拒绝整批并清掉上次预览', async kind => {
+  const s = sample('reverse')
+  await preview(s)
+  expect(disabled(reverseConfirm)).toBe(false)
+  if (kind === '选料后段') {
+    const stock = structuredClone(s.stock), second = structuredClone(stock.ranges[0]!)
+    stock.ranges[0]!.to = second.from = '0.5'
+    second.root.rootId = id()
+    second.root.dimensions.lot.lotCode = 'K' + '0'.repeat(24)
+    stock.ranges.push(second)
+    api.select.mockResolvedValueOnce(stock)
+    await click('读取可用份额')
+    expect(view.findAll('.range')).toHaveLength(0)
+    expect(disabled('预览组成')).toBe(true)
+  } else {
+    const next = structuredClone(s.plan)
+    if (kind === '预览投入') next.inputs[0]!.root.dimensions.lot.lotCode = 'K' + '0'.repeat(24)
+    else next.outputs[0]!.lot = 'K1'
+    api.preview.mockResolvedValueOnce(next)
+    await click('预览组成')
+  }
+  expect(view.get('[role=alert]').text()).toContain('重新读取')
+  expect(view.text()).not.toContain('组成计划 ·')
+  expect(disabled(reverseConfirm)).toBe(true)
+  expect(api.command).not.toHaveBeenCalled()
+})
+
+it.each([true, false])('修改拆套草稿按前驱重读组套原单，组成一致为 %s', async valid => {
+  const s = sample('reverse'), prior = s.record, c = s.original.command
+  const reference = s.original.result.reference
+  const draft = { ...prior, reference, composition: null, snapshot: { ...prior.snapshot, state: 'DRAFT', order: c.order, plan: s.plan } }
+  api.list.mockResolvedValue([{ ...s.row, reference, state: 'DRAFT', direction: 'DISASSEMBLE', actions: ['EDIT'] }])
+  if (!valid) prior.composition!.id = id()
+  api.read.mockResolvedValueOnce(draft).mockResolvedValueOnce(prior)
+  api.options.mockResolvedValue(s.options)
+  api.select.mockResolvedValue(s.stock)
+  await render()
+  await click('修改草稿')
+  expect(api.read.mock.calls).toEqual([[reference.id, reference.version], [c.order!.predecessor!.id]])
+  if (!valid) {
+    expect(api.options).not.toHaveBeenCalled()
+    expect(view.get('[role=alert]').text()).toContain('重新读取')
+    expect(button('读取可用份额')).toBeUndefined()
+    return
+  }
+  await view.get('[data-test=reason]').setValue(c.reason)
+  await click('读取可用份额')
+  expect(api.select.mock.calls).toEqual([[s.selection]])
+  api.preview.mockResolvedValue({ ...s.plan, instruction: { ...s.plan.instruction, version: '2' } })
+  await click('预览组成')
+  expect(disabled('确认修改草稿')).toBe(false)
+})
 
 it.each(['one', 'two', 'adjacent'] as const)('真实序列化同源预览，确认只发一次 %s', async name => {
   const s = sample(name)

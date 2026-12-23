@@ -6,6 +6,9 @@ import { stockCutId } from './stockSourceCutPage'
 
 type Recipe = KitRecord['snapshot']['recipe']
 type Range = KitStock['ranges'][number]
+const compositionOwner = 'Main.Wms.KitComposition.v1'
+const instructionOwner = 'Main.Wms.KitInstruction.v1'
+const planLot = (lot: unknown) => typeof lot === 'string' && /^K[0-9a-f]{24}$/.test(lot)
 const uniqueIds = (ids: string[]) => ids.every(uuid) && new Set(ids.map(stockCutId)).size === ids.length
 function samePools(actual: string[], expected: string[]) {
   return Array.isArray(actual) && Array.isArray(expected) && actual.length > 0 && actual.length === expected.length &&
@@ -95,7 +98,26 @@ export function matchesMaterials(definition: KitDefinition, recipe: Recipe) {
   return true
 }
 
-function validRoot(root: KitRoot, item: KitItem, siteId: string, poolLot: string) {
+// 冻结、批准各推进一版订单，沿用最后一版草稿的指令。组成单独签发第一版，三类摘要互不求等。
+export function assemblySource(record?: KitRecord) {
+  if (!record || !has(record, 'reference', 'snapshot', 'composition') || !validRef(record.reference) ||
+    !validRef(record.composition, compositionOwner) || record.composition.version !== '1' ||
+    !sameId(record.reference.id, record.composition.id)) return
+  const { snapshot } = record
+  if (!has(snapshot, 'kind', 'state', 'order', 'plan', 'recipe') || snapshot.kind !== 'ORDER' || snapshot.state !== 'APPROVED') return
+  const { order, plan, recipe } = snapshot
+  if (!order || !has(order, 'direction', 'definition') || order.direction !== 'ASSEMBLE' || !absent(order, 'predecessor') ||
+    !validRef(order.definition) || !plan || !has(plan, 'instruction', 'outputs') || !validRef(plan.instruction, instructionOwner) ||
+    !sameId(record.reference.id, plan.instruction.id) || BigInt(plan.instruction.version) + 2n !== BigInt(record.reference.version) ||
+    !Array.isArray(plan.outputs) || plan.outputs.length !== 1 || !has(recipe, 'output') || !has(recipe.output, 'occurrenceId')) return
+  const output = plan.outputs[0]
+  if (!output || !has(output, 'occurrenceId', 'lot') || !sameId(output.occurrenceId, recipe.output.occurrenceId) || !planLot(output.lot)) return
+  return { reference: { ...record.reference }, instruction: { ...plan.instruction }, composition: { ...record.composition },
+    definition: { ...order.definition }, occurrenceId: output.occurrenceId, lot: output.lot }
+}
+type AssemblySource = ReturnType<typeof assemblySource>
+
+function validRoot(root: KitRoot, item: KitItem, siteId: string, poolLot: string, source: AssemblySource) {
   if (!has(root, 'rootId', 'dimensions', 'source', 'originalId', 'originalOwner', 'lineKey') ||
     !uuid(root.rootId) || !evidence(root.source) || !uuid(root.originalId) || !text(root.originalOwner) || !text(root.lineKey)) return false
   const d = root.dimensions
@@ -104,17 +126,19 @@ function validRoot(root: KitRoot, item: KitItem, siteId: string, poolLot: string
     !sameWire(d.owner, item.owner) || !sameWire(d.originPurposeRef, item.purpose) || !sameWire(d.baseUomRef, item.stockUnit) ||
     !sameWire(d.precisionPolicyRef, item.precision) || !absent(d, 'serialRef') || !absent(d, 'handlingUnitRef')) return false
   const lot = d.lot
+  if (source && (lot?.kind !== 'TRACKED' || lot.lotCode !== source.lot)) return false
   return has(lot, 'kind') && (lot.kind === 'TRACKED'
     ? has(lot, 'lotId', 'lotCode') && text(lot.lotId) && text(lot.lotCode) && lot.lotCode === poolLot && absent(lot, 'policyRef')
     : lot.kind === 'NOT_TRACKED' && poolLot === '' && absent(lot, 'lotId') && absent(lot, 'lotCode') &&
       (absent(lot, 'policyRef') || evidence(lot.policyRef)))
 }
 
-export function validStock(stock: KitStock, selection: KitSelection, recipe: Recipe, options: KitOptions) {
+export function validStock(stock: KitStock, selection: KitSelection, recipe: Recipe, options: KitOptions, source?: AssemblySource) {
   if (!has(stock, 'actorId', 'manifest', 'ranges') || !uuid(stock.actorId) || !Array.isArray(stock.ranges) ||
     !has(selection, 'orderId', 'definition', 'direction', 'predecessor', 'poolIds') || !validRef(selection.definition) ||
-    !(selection.direction === 'ASSEMBLE' ? selection.predecessor === null :
-      selection.direction === 'DISASSEMBLE' && validRef(selection.predecessor, 'Main.Wms.KitComposition.v1')) ||
+    !(selection.direction === 'ASSEMBLE' ? selection.predecessor === null && !source :
+      selection.direction === 'DISASSEMBLE' && source && sameRef(selection.predecessor, source.composition, compositionOwner) &&
+      sameRef(selection.definition, source.definition) && sameId(source.occurrenceId, recipe?.output?.occurrenceId)) ||
     !has(recipe, 'site', 'baseline', 'purpose', 'output', 'inputs') || recipe.purpose !== 'PRODUCTION' ||
     !validRef(recipe.site, 'Main.Space.PhysicalSiteIdentity.v1') || !Array.isArray(recipe.inputs) || !recipe.inputs.length ||
     !has(recipe.output, 'item') || !has(recipe.output.item, 'purpose') || !validCut(stock.manifest, selection, recipe)) return false
@@ -131,7 +155,7 @@ export function validStock(stock: KitStock, selection: KitSelection, recipe: Rec
     const pool = options.pools.find(p => sameId(p.id, r.poolId))
     if (!line || !pool || !has(pool, 'id', 'warehouse', 'location', 'lot') || pool.warehouse !== r.place.warehouse ||
       pool.location !== r.place.location || !options.locations.some(p => samePlace(p, r.place)) ||
-      !validRoot(r.root, line.item, recipe.site.id, pool.lot)) return false
+      !validRoot(r.root, line.item, recipe.site.id, pool.lot, source)) return false
     const id = stockCutId(r.root.rootId)!
     const prior = roots.get(id)
     if (prior && !sameWire(prior, r.root)) return false
@@ -207,16 +231,17 @@ function matchInputs(plan: KitPlan, picks: KitPick[], ranges: Range[], required:
   return [...required.values()].every(value => value === 0n)
 }
 
-export function matchesPreview(plan: KitPlan, command: KitCommand, stock: KitStock, recipe: Recipe, options: KitOptions) {
+export function matchesPreview(plan: KitPlan, command: KitCommand, stock: KitStock, recipe: Recipe, options: KitOptions, source?: AssemblySource) {
   if (!validCommand(command) || !command.order || !has(plan, 'instruction', 'kitBaseQuantity', 'recipeBasisQuantity',
     'conversion', 'cutActor', 'cut', 'inputs', 'outputs', 'dispatch', 'capacity', 'useGate') ||
-    !validRef(plan.instruction, 'Main.Wms.KitInstruction.v1') || !sameId(plan.instruction.id, command.objectId) ||
+    !validRef(plan.instruction, instructionOwner) || !sameId(plan.instruction.id, command.objectId) ||
     plan.instruction.version !== (command.expected ? String(BigInt(command.expected.version) + 1n) : '1') ||
     plan.dispatch !== 'NEVER_SENT' || plan.capacity !== 'NOT_RESERVED' || plan.useGate !== 'RECHECK_AT_EXECUTION') return false
   const order = command.order
   const poolIds = [...new Set(order.picks.map(p => stockCutId(p.poolId)!))]
   const selection = { orderId: command.objectId, definition: order.definition, direction: order.direction, predecessor: order.predecessor, poolIds }
-  if (!validStock(stock, selection, recipe, options) || !sameId(plan.cutActor, stock.actorId) ||
+  // 先按原单、发生和库存池重核每段，再由 matchInputs 将每条预览投入与该段整根配对。
+  if (!validStock(stock, selection, recipe, options, source) || !sameId(plan.cutActor, stock.actorId) ||
     !validCut(plan.cut, selection, recipe) || !sameWire(cutContent(plan.cut), cutContent(stock.manifest)) ||
     plan.cut.contentDigest !== order.stockDigest || stock.manifest.contentDigest !== order.stockDigest) return false
   const unit = options.units.find(u => sameRef(u.reference, order.unit, unitOwner))
@@ -243,7 +268,7 @@ export function matchesPreview(plan: KitPlan, command: KitCommand, stock: KitSto
   if (!matchInputs(plan, order.picks, stock.ranges, required)) return false
   const expected = assemble ? [output] : recipe.inputs
   return Array.isArray(plan.outputs) && plan.outputs.length === expected.length && plan.outputs.every(line => {
-    if (!has(line, 'occurrenceId', 'item', 'baseQuantity', 'place', 'lot') || !text(line.lot)) return false
+    if (!has(line, 'occurrenceId', 'item', 'baseQuantity', 'place', 'lot') || !planLot(line.lot)) return false
     const source = expected.find(x => sameId(x.occurrenceId, line.occurrenceId))
     return source && validItem(line.item) && sameWire(line.item, source.item) && samePlace(line.place, dest) &&
       amount(line.baseQuantity) === amounts.get(stockCutId(source.occurrenceId)!)

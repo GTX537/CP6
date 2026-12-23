@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { matches, sameBody } from './kitPlanRecovery'
-import { matchesMaterials, matchesPreview, validStock, validTargets } from './kitPlanResponses'
+import { assemblySource, matchesMaterials, matchesPreview, validStock, validTargets } from './kitPlanResponses'
 import { sample, type Sample } from './kitPlanningWire/sample'
 
 vi.mock('@/api/http', () => ({ default: {} }))
@@ -32,8 +32,9 @@ function different(value: unknown) {
 }
 function accepted(s: Sample) {
   const { definition, recipe } = s.record.snapshot
-  return matchesMaterials(definition, recipe) && validStock(s.stock, s.selection, recipe, s.options) &&
-    matchesPreview(s.plan, s.original.command, s.stock, recipe, s.options)
+  const source = s.selection.direction === 'DISASSEMBLE' ? assemblySource(s.record) : undefined
+  return matchesMaterials(definition, recipe) && validStock(s.stock, s.selection, recipe, s.options, source) &&
+    matchesPreview(s.plan, s.original.command, s.stock, recipe, s.options, source)
 }
 
 const wire = sample('two')
@@ -65,6 +66,70 @@ it.each(paths.filter(path => !renewed.includes(path)))('逐叶拒绝 %s', path =
   if (path.startsWith('row.')) expect(validTargets([s.row])).toBe(false)
   else if (path.startsWith('write.') || path.startsWith('lookup.')) expect(matches(wire.original.command, s.original)).toBe(false)
   else expect(accepted(s)).toBe(false)
+})
+
+const branches = (['exempt', 'reverse'] as const).flatMap(name => {
+  const s = sample(name)
+  return leaves({ ...responses(s), selection: s.selection, recipe: s.record.snapshot.recipe }, '')
+    .filter(path => /\.(predecessor|applicabilityRef)\./.test(path))
+    .map(path => [name, path.slice(1)] as const)
+})
+it.each(branches)('非空分支逐叶拒绝 %s %s', (name, path) => {
+  const s = sample(name), command = structuredClone(s.original.command)
+  expect(accepted(s)).toBe(true)
+  expect(matches(command, s.original)).toBe(true)
+  change({ ...responses(s), selection: s.selection, recipe: s.record.snapshot.recipe }, path, different)
+  if (path.startsWith('write.') || path.startsWith('lookup.')) expect(matches(command, s.original)).toBe(false)
+  else expect(accepted(s)).toBe(false)
+})
+
+it.each(['reference', 'composition', 'snapshot.plan.instruction'])('拆套原单 %s 的归属、标识、版本和摘要均必需', path => {
+  for (const field of ['owner', 'id', 'version', 'digest']) {
+    for (const value of [undefined, null, '', field === 'digest' ? '无效摘要' : '9']) {
+      const s = sample('reverse')
+      change(s.record, path + '.' + field, () => value)
+      expect(assemblySource(s.record), field).toBeUndefined()
+    }
+  }
+})
+it('拆套按原单 UUID 值核对，三类摘要各自有效，冻结和批准不推进指令版本', () => {
+  const s = sample('reverse'), plan = s.record.snapshot.plan!
+  s.record.composition!.id = s.record.composition!.id.toUpperCase()
+  plan.instruction.id = plan.instruction.id.toUpperCase()
+  s.record.reference.version = '5'
+  plan.instruction.version = '3'
+  expect(accepted(s)).toBe(true)
+  plan.instruction.id = s.original.command.objectId
+  expect(accepted(s)).toBe(false)
+})
+it.each(['无产出', '多产出', '发生错位', '缺批号', '批号错形', '缺指令', '非组套', '未批准'])('拆套拒绝原单%s', kind => {
+  const s = sample('reverse'), snapshot = s.record.snapshot, plan = snapshot.plan!, output = plan.outputs[0]!
+  if (kind === '无产出') plan.outputs = []
+  if (kind === '多产出') plan.outputs.push(structuredClone(output))
+  if (kind === '发生错位') output.occurrenceId = crypto.randomUUID()
+  if (kind === '缺批号') Reflect.deleteProperty(output, 'lot')
+  if (kind === '批号错形') output.lot = 'K1'
+  if (kind === '缺指令') Reflect.deleteProperty(plan, 'instruction')
+  if (kind === '非组套') snapshot.order!.direction = 'DISASSEMBLE'
+  if (kind === '未批准') snapshot.state = 'PREPARED'
+  expect(assemblySource(s.record)).toBeUndefined()
+})
+it.each(['K' + 'a'.repeat(23), 'K' + '0'.repeat(25), 'K' + 'A'.repeat(24), 'K' + 'g'.repeat(24),
+  'k' + '1'.repeat(24), 'K' + 'f'.repeat(24) + '\n'])('计划批号只接受 K 加 24 位小写十六进制，拒绝 %j', lot => {
+  const s = sample('reverse')
+  s.plan.outputs[0]!.lot = lot
+  expect(accepted(s)).toBe(false)
+})
+it('拆套缺少原单或池和整根同时改成无批号追踪，选料和预览均拒绝', () => {
+  const s = sample('reverse'), recipe = s.record.snapshot.recipe
+  const source = assemblySource(s.record)
+  expect(source).toBeDefined()
+  expect(validStock(s.stock, s.selection, recipe, s.options)).toBe(false)
+  expect(matchesPreview(s.plan, s.original.command, s.stock, recipe, s.options)).toBe(false)
+  s.options.pools[0]!.lot = ''
+  s.stock.ranges[0]!.root.dimensions.lot = s.plan.inputs[0]!.root.dimensions.lot = { kind: 'NOT_TRACKED' }
+  expect(validStock(s.stock, s.selection, recipe, s.options, source)).toBe(false)
+  expect(matchesPreview(s.plan, s.original.command, s.stock, recipe, s.options, source)).toBe(false)
 })
 
 it.each(['owner', 'id', 'version', 'digest'])('引用 %s 单侧、双侧缺失或空值均不能通过', field => {
@@ -160,8 +225,13 @@ it('拆套分别核对原组件的已知修订和不适用依据，允许空分�
   inputs.push(exempt)
   definition.components.push(exempt.item.catalogue)
   const order = s.original.command.order!
+  const lot = s.plan.outputs[0]!.lot
+  s.record.composition = { ...s.row.reference, owner: 'Main.Wms.KitComposition.v1', version: '1' }
+  s.record.reference.version = '3'
+  Object.assign(s.record.snapshot, { kind: 'ORDER', state: 'APPROVED', order: structuredClone(order), plan: structuredClone(s.plan) })
+  s.record.snapshot.plan!.instruction.id = s.record.reference.id
   order.direction = s.selection.direction = 'DISASSEMBLE'
-  order.predecessor = s.selection.predecessor = { ...s.row.reference, owner: 'Main.Wms.KitComposition.v1' }
+  order.predecessor = s.selection.predecessor = s.record.composition
   const range = s.stock.ranges[0]!, line = s.plan.inputs[0]!
   range.occurrenceId = line.pick.occurrenceId = order.picks[0]!.occurrenceId = output.occurrenceId
   range.to = line.pick.to = order.picks[0]!.to = line.quantity = '1'
@@ -169,8 +239,8 @@ it('拆套分别核对原组件的已知修订和不适用依据，允许空分�
   dims.productRef = output.item.product
   dims.technicalIdentity = output.item.technical
   dims.baseUomRef = output.item.stockUnit
-  dims.lot = { kind: 'TRACKED', lotId: 'K1', lotCode: 'K1' }
-  s.options.pools[0]!.lot = 'K1'
+  dims.lot = { kind: 'TRACKED', lotId: 'K1', lotCode: lot }
+  s.options.pools[0]!.lot = lot
   line.root = structuredClone(range.root)
   s.plan.outputs = inputs.map(input => ({ occurrenceId: input.occurrenceId, place: s.plan.outputs[0]!.place,
     item: structuredClone(input.item), baseQuantity: input.quantity, lot: 'K' + input.occurrenceId.replaceAll('-', '').slice(0, 24) }))

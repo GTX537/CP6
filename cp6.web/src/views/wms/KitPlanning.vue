@@ -23,7 +23,7 @@
         <button :disabled="busy || !can(pending.command.action)" @click="submit(pending.command)">同键重试</button>
         <button :disabled="busy" @click="discardRetry">放弃本次重试</button>
       </template>
-      <span>{{ names[pending.command.action] }} · {{ pending.command.operationId }}</span>
+      <span>{{ commandName(pending.command) }} · {{ pending.command.operationId }}</span>
     </div>
     <fieldset :disabled="locked">
       <legend>查询与新建</legend>
@@ -60,7 +60,7 @@
     </article>
 
     <fieldset v-if="mode" :disabled="locked">
-      <legend>{{ names[mode] }}</legend>
+      <legend>{{ formName }}</legend>
       <template v-if="options && (mode === 'DEFINE' || mode === 'REVISE')">
         <label>套件编码 <input v-model.trim="sku" data-test="sku" :readonly="mode === 'REVISE'" maxlength="100" /></label>
         <label>名称 <input v-model.trim="name" data-test="name" maxlength="100" /></label>
@@ -112,7 +112,7 @@
       </label>
       <label>操作原因 <input v-model.trim="reason" data-test="reason" maxlength="500" /></label>
       <button v-if="options && more" @click="nextOptions">加载更多候选</button>
-      <button data-test="confirm" :disabled="!can(mode) || !reason || (['CREATE','EDIT'].includes(mode) && !previewPlan)" @click="send">确认{{ names[mode] }}</button>
+      <button data-test="confirm" :disabled="!can(mode) || !reason || (['CREATE','EDIT'].includes(mode) && !previewPlan)" @click="send">确认{{ formName }}</button>
       <button data-test="close" @click="resetForm">关闭草稿</button>
     </fieldset>
     <article v-if="plan">
@@ -133,9 +133,9 @@ import { usePermissionStore } from '@/stores/permission'
 import i18n from '@/i18n'
 import { kitPlanning as api, type KitAction, type KitCommand, type KitOptions, type KitPick, type KitPlan,
   type KitRecord, type KitStock, type KitSummary, type KitSelection } from '@/api/wms/kitPlanning'
-import { actionGrant, clearRecord, matches, pendingRecord, persist, sameBody, sameId, sameRef, validCommand,
+import { actionGrant, clearRecord, matches, pendingRecord, persist, sameBody, sameId, sameRef, sameWire, validCommand,
   validRef, type Pending } from './kitPlanRecovery'
-import { matchesMaterials, matchesPreview, validStock, validTargets } from './kitPlanResponses'
+import { assemblySource, matchesMaterials, matchesPreview, validStock, validTargets } from './kitPlanResponses'
 import { kitPlanMessages } from './kitPlanMessages'
 import { stockCutId } from './stockSourceCutPage'
 
@@ -147,6 +147,11 @@ const copy = computed(() => kitPlanMessages[i18n.global.locale?.value as keyof t
 const canRead = computed(() => permission.loaded && permission.has('wms-kitting:query'))
 const can = (action: KitAction) => canRead.value && permission.has('wms-kitting:' + actionGrant[action])
 const rows = ref<KitSummary[]>([]), record = ref<KitRecord>(), options = ref<KitOptions>(), mode = ref<KitAction>()
+const source = ref<ReturnType<typeof assemblySource>>()
+const formName = computed(() => mode.value === 'CREATE' && source.value ? copy.value.disassemble : mode.value && names[mode.value])
+function commandName(c: KitCommand) {
+  return c.action === 'CREATE' && c.order?.direction === 'DISASSEMBLE' ? copy.value.disassemble : names[c.action]
+}
 const pending = ref<Pending | null>(null), error = ref(''), notice = ref(''), busy = ref(false), blocked = ref(false)
 const page = ref(1), filter = ref(''), loaded = ref(false), target = ref<KitSummary>()
 const more = ref(false), optionPage = ref(1)
@@ -166,7 +171,7 @@ function itemName(id: string) {
 let sequence = 0, stockRequest = 0, alive = true, stamp = identityStamp(), objectId = '', requestId = ''
 function resetForm() {
   sequence++; busy.value = false; requestId = ''; objectId = ''
-  mode.value = undefined; target.value = undefined; record.value = undefined; options.value = undefined
+  mode.value = undefined; target.value = undefined; record.value = undefined; options.value = undefined; source.value = undefined
   sku.value = name.value = productId.value = department.value = reason.value = ''
   more.value = false; optionPage.value = 1
   components.value = []; resolutionIds.value = []; quantity.value = unitId.value = destination.value = ''; poolIds.value = []
@@ -230,9 +235,13 @@ async function open(row: KitSummary, version = row.reference.version) {
   await read(async current => {
     const result = await api.read(row.reference.id, version)
     if (!current()) return
-    if (!validRef(result.reference) || !sameId(result.reference.id, row.reference.id) || result.reference.version !== version ||
-      version === row.reference.version && (!sameRef(result.reference, row.reference) || result.snapshot.state !== row.state) ||
-      result.snapshot.kind !== row.kind) throw Error()
+    if (!validRef(result?.reference) || !sameId(result.reference.id, row.reference.id) || result.reference.version !== version ||
+      result.snapshot?.kind !== row.kind || version === row.reference.version && (!sameRef(result.reference, row.reference) ||
+        result.snapshot.state !== row.state || row.kind === 'ORDER' && result.snapshot.order?.direction !== row.direction) ||
+      result.composition != null && !assemblySource(result)) {
+      error.value = copy.value.readAgain
+      return
+    }
     target.value = row; record.value = result
   })
 }
@@ -241,19 +250,39 @@ async function openForm(action: KitAction, row?: KitSummary) {
   if (locked.value || !can(action)) return
   notice.value = ''
   if (row) {
+    const reverse = action === 'CREATE' && row.kind === 'ORDER'
+    const opened = reverse ? assemblySource(record.value) : undefined
+    if (reverse && (!opened || !sameRef(opened.reference, row.reference))) {
+      resetForm(); error.value = copy.value.readAgain; return
+    }
     await open(row)
     if (!sameRef(record.value?.reference, row.reference)) return
-    if (action === 'CREATE' && row.kind === 'ORDER' && !validRef(record.value?.composition, 'Main.Wms.KitComposition.v1')) {
-      error.value = message('KIT_COMPOSITION_REQUIRED'); return
+    if (opened) {
+      if (!sameWire(opened, assemblySource(record.value))) {
+        resetForm(); error.value = copy.value.readAgain; return
+      }
+      source.value = opened
     }
   } else resetForm()
   objectId = ['DEFINE','CREATE'].includes(action) ? crypto.randomUUID() : row!.reference.id
   if (!['DEFINE','REVISE','CREATE','EDIT'].includes(action)) { mode.value = action; return }
   await read(async current => {
+    const d = record.value?.snapshot.definition, o = record.value?.snapshot.order
+    // 修改拆套草稿时当前记录是拆套单，须按其已存前驱读取组套原单。
+    if (action === 'EDIT' && o?.direction === 'DISASSEMBLE') {
+      if (!validRef(o.predecessor, 'Main.Wms.KitComposition.v1')) { error.value = copy.value.readAgain; return }
+      const prior = await api.read(o.predecessor.id)
+      if (!current()) return
+      const checked = assemblySource(prior)
+      if (!checked || !sameRef(checked.composition, o.predecessor, 'Main.Wms.KitComposition.v1') ||
+        !sameRef(checked.definition, o.definition) || !sameId(checked.occurrenceId, record.value?.snapshot.recipe.output.occurrenceId)) {
+        error.value = copy.value.readAgain; return
+      }
+      source.value = checked
+    }
     const result = await api.options()
     if (!current()) return
     options.value = result; mode.value = action; more.value = !!result.hasMore
-    const d = record.value?.snapshot.definition, o = record.value?.snapshot.order
     if (action === 'REVISE' && d) {
       sku.value = d.sku; name.value = d.name; productId.value = d.product.id; components.value = d.components.map(p => p.id)
       resolutionIds.value = d.substitutions.map(x => x.operationId)
@@ -274,22 +303,32 @@ async function nextOptions() {
     optionPage.value++; more.value = !!next.hasMore
   })
 }
-function selection(): KitSelection {
+function selection(): KitSelection | undefined {
   const o = record.value!.snapshot.order
-  const predecessor = record.value!.composition ?? o?.predecessor ?? null
-  return { orderId: objectId, definition: o?.definition ?? record.value!.reference, direction: predecessor ? 'DISASSEMBLE' : 'ASSEMBLE',
-    predecessor, poolIds: [...poolIds.value] }
+  const original = source.value
+  const createReverse = mode.value === 'CREATE' && target.value?.kind === 'ORDER'
+  const definition = o?.definition ?? record.value!.reference
+  if (createReverse || o?.direction === 'DISASSEMBLE') {
+    if (!original || !sameRef(original.definition, definition) ||
+      (createReverse ? !sameWire(original, assemblySource(record.value)) || !sameRef(original.reference, target.value?.reference)
+        : !sameRef(original.composition, o?.predecessor, 'Main.Wms.KitComposition.v1'))) return
+    return { orderId: objectId, definition, direction: 'DISASSEMBLE', predecessor: original.composition, poolIds: [...poolIds.value] }
+  }
+  if (original || o?.predecessor) return
+  return { orderId: objectId, definition, direction: 'ASSEMBLE', predecessor: null, poolIds: [...poolIds.value] }
 }
 async function selectStock() {
   if (locked.value || !record.value || !options.value) return
-  cut.value = undefined; ranges.value = []
-  const input: KitSelection = JSON.parse(JSON.stringify(selection()))
+  cut.value = undefined; ranges.value = []; previewPlan.value = undefined
+  const selected = selection()
+  if (!selected) { error.value = copy.value.readAgain; return }
+  const input: KitSelection = JSON.parse(JSON.stringify(selected))
   const snapshot = record.value.snapshot, opt = options.value, revision = stockRequest
   await read(async current => {
     const result = await api.select(structuredClone(input))
     if (!current()) return
     if (!matchesMaterials(snapshot.definition, snapshot.recipe) ||
-      !validStock(result, input, snapshot.recipe, opt)) throw Error()
+      !validStock(result, input, snapshot.recipe, opt, source.value)) { error.value = copy.value.stockMismatch; return }
     const checked = result.ranges.map(p => ({ occurrenceId: p.occurrenceId, poolId: p.poolId, rootId: p.root.rootId,
       from: p.from, to: p.to, use: true, start: p.from, end: p.to }))
     ranges.value = checked
@@ -314,7 +353,9 @@ function command(): KitCommand | undefined {
   if (opt && cut.value && (action === 'CREATE' || action === 'EDIT')) {
     const unit = opt.units.find(x => sameId(x.reference.id, unitId.value))
     if (!unit) return
-    const { definition, direction, predecessor } = selection()
+    const selected = selection()
+    if (!selected) { error.value = copy.value.readAgain; return }
+    const { definition, direction, predecessor } = selected
     c.order = { definition, direction, predecessor, unit: unit.reference, quantity: quantity.value, destinationId: destination.value,
       stockDigest: cut.value.manifest.contentDigest, picks: ranges.value.filter(p => p.use).map(({ use, start, end, ...pick }) => pick) }
   }
@@ -323,14 +364,18 @@ function command(): KitCommand | undefined {
 async function preview() {
   if (locked.value) return
   previewPlan.value = undefined
+  error.value = ''
   const c = command()
   const stock = cut.value, recipe = record.value?.snapshot.recipe, opt = options.value
-  if (!c || !stock || !recipe || !opt) { error.value = '请填写数量、仓位、份额和操作原因。'; return }
+  if (!c || !stock || !recipe || !opt) { error.value ||= '请填写数量、仓位、份额和操作原因。'; return }
   const frozen: KitCommand = JSON.parse(JSON.stringify(c))
   await read(async current => {
     const result = await api.preview(structuredClone(frozen))
     if (!current()) return
-    if (!matchesPreview(result, frozen, stock, recipe, opt)) throw Error()
+    if (!matchesPreview(result, frozen, stock, recipe, opt, source.value)) {
+      error.value = source.value ? copy.value.stockMismatch : copy.value.readAgain
+      return
+    }
     previewPlan.value = { command: frozen, plan: result }
   }, () => sameId(requestId, frozen.operationId) && sameId(objectId, frozen.objectId) && mode.value === frozen.action)
 }
@@ -361,7 +406,7 @@ async function submit(c: KitCommand, lookup = false) {
     if (!matches(c, response)) { error.value = '回执不完整或与原请求不符，请仅查原键。'; return }
     clearRecord(c); pending.value = null
     resetForm()
-    notice.value = names[c.action] + '已保存，版本 ' + response.result.reference.version + '，未产生库存数量变化。'
+    notice.value = commandName(c) + '已保存，版本 ' + response.result.reference.version + '，未产生库存数量变化。'
     await load(1)
   } catch (e: any) {
     if (!current()) return
@@ -385,8 +430,9 @@ async function submit(c: KitCommand, lookup = false) {
 }
 function send() {
   if (locked.value) return
+  error.value = ''
   const c = command()
-  if (!c) { error.value = '请补齐产品、基线、组件和操作原因。'; return }
+  if (!c) { previewPlan.value = undefined; error.value ||= '请补齐产品、基线、组件和操作原因。'; return }
   if (c.order && (!previewPlan.value || !sameBody(c, previewPlan.value.command))) {
     previewPlan.value = undefined; error.value = '订单已变化，请重新预览。'; return
   }

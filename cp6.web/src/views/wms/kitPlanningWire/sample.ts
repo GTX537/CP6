@@ -2,6 +2,8 @@ import type { KitOptions, KitOriginal, KitPlan, KitRecord, KitSelection, KitStoc
 import one from './one.json'
 import two from './two.json'
 import adjacent from './adjacent.json'
+import exempt from './exempt.json'
+import reverse from './reverse.json'
 
 // 复核时用服务端 DTO 和 KitCompositionV1.Plan 生成的模拟业务原件，按场景合并七份 JSON，保留所有字段。
 export interface Sample {
@@ -18,7 +20,7 @@ export interface Sample {
 type WireShape<T> = T extends (infer U)[] ? WireShape<U>[] :
   T extends object ? { [K in keyof T]-?: WireShape<T[K]> } :
   T extends string ? string : T
-const samples = { one, two, adjacent } satisfies Record<string, WireShape<Sample>>
+const samples = { one, two, adjacent, exempt, reverse } satisfies Record<string, WireShape<Sample>>
 export function sample(name: keyof typeof samples = 'one'): Sample {
   return structuredClone(samples[name]) as Sample
 }

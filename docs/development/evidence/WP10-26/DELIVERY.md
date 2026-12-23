@@ -253,7 +253,7 @@ C1 合计 37 个不同后端测试实例、16 个页面用例通过，0 跳过�
 | 形状与摘要 | [切点合同](../../../../CP6.Core/Services/Wms/StockKernel/StockSourceCutContractV1.cs#L53) 和 [组套返回](../../../../CP6.Core/Services/Wms/KitPlanningContractV1.cs#L42) 未变。仍用 WMS-STOCK-QUERY-1 和 STK-SOURCE-CUT/1。内容摘要覆盖池集、用途、评估方式与生效时刻、原生水位、覆盖状态、原因和完整事实。重采的 cutId 和 observedAt 不参与内容求等。页摘要另含清单、页序、游标、事实和状态。质量来源与阻断区间进入[限制事实](../../../../CP6.Core/Services/Wms/StockKernel/StockSourceFactsV1.cs#L130)，因此事实变动可改变摘要值。 |
 | 采购质量与可用量 | [库存普通查询](../../../../CP6.Core/Services/Wms/StockOperationsService.cs#L25)和[对外切点](../../../../CP6.Core/Services/Wms/StockOperationsService.SourceCut.cs#L213)在本库且配置 IQC 提供者时用可串行化快照。[注册](../../../../CP6.WebApi/Configuration/StockReadTenancyConfiguration.cs#L58)依赖其他限制提供者。按[质量限制](../../../../CP6.Core/Services/Wms/StockKernel/StockIqcRestrictionsV1.cs#L43)，还须同一上下文、四类其他限制齐全、根与采购证据匹配。决定可用时排除未接受段，尚未应用的相应实物段受阻。当前依据不能证明时缺少覆盖，[投影](../../../../CP6.Core/Services/Wms/StockKernel/StockAvailabilityV1.cs#L154)给 UNKNOWN 和空可用量，与已证实无可用量的 0 分开。 |
 | 套件内调用的限制 | [套件事务](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.cs#L40)用 Kitting 的 [ReadCommitted](../../../../CP6.Core/Services/Integration/OperationsOwnerV1.cs#L233)。[KitCut](../../../../CP6.Core/Services/Wms/StockOperationsService.Kit.cs#L12)直接在外层事务内采集，不调用对外 ReadSourceAsync。即使注入 StockIqcRestrictionsV1，该提供者在此隔离级别也会返回空覆盖，不能据普通库存查询的正数推断套件有可选份额。多个池中一处有缺口，整次采集为 UNKNOWN，IsComplete 拒绝，套件报 KIT_STOCK_COVERAGE_UNKNOWN，不取其他池凑数。路由读库或没有切点提供者则更早报 KIT_STOCK_USE_UNPROVEN。生产采购根经此组合成功制单未证。 |
-| 选段、预览、确认 | [Eligible](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Stock.cs#L27) 固定 CONSUME、成品用途、本单和技术基线。账面及可用量均须 COMPLETE，剔除受控段并按根扣除限制区间。[取数与订单](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Commands.cs#L95)共用此判定。预览和新建、编辑、准备、批准各自重取，[计划](../../../../CP6.Core/Services/Wms/KitCompositionV1.cs#L164)重核库存摘要及选段，准备和批准再核指令。提交前复读事实、水位和内容，变化报 KIT_STOCK_CHANGED。页面只允许确认与预览相同的[冻结正文](../../../../cp6.web/src/views/wms/KitPlanning.vue#L390)。已提交的同键同体按原件恢复，取消仍只处理未发指令。 |
+| 选段、预览、确认 | [Eligible](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Stock.cs#L27) 固定 CONSUME、成品用途、本单和技术基线。账面及可用量均须 COMPLETE，剔除受控段并按根扣除限制区间。[取数与订单](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Commands.cs#L95)共用此判定。预览和新建、编辑、准备、批准各自重取，[计划](../../../../CP6.Core/Services/Wms/KitCompositionV1.cs#L164)重核库存摘要及选段，准备和批准再核指令。提交前复读事实、水位和内容，变化报 KIT_STOCK_CHANGED。页面只允许确认与预览相同的[冻结正文](../../../../cp6.web/src/views/wms/KitPlanning.vue#L431)。已提交的同键同体按原件恢复，取消仍只处理未发指令。 |
 | 读权与写入 | [库存读权](../../../../CP6.Core/Services/Integration/OperationsAccessV1.Inventory.cs#L13)的质量观察限原环境和事务。[披露](../../../../CP6.Core/Services/Wms/StockOperationsService.SourceCut.cs#L177)在读取及终检重核池、用途、流水、价格和来源，IQC 原件还查[任务与决定](../../../../CP6.Core/Services/Wms/IqcInspectionOwnerV1.Stock.cs#L49)。历史切点不因新决定改写。[PendingPurchaseRoots](../../../../CP6.Core/Services/Wms/StockKernel/StockQuantityControlV1.cs#L153)仅扩大内部可见性。[来源写入](../../../../CP6.Core/Services/Wms/StockMovementService.SourceControl.cs#L40)在传入采购质量参加者时核准对应根、记录使用，其他新增占用仍过原门。套件计划未调用此写入或实物过账。 |
 
 ### 验证、复核与生效条件
@@ -281,3 +281,37 @@ C1 合计 37 个不同后端测试实例、16 个页面用例通过，0 跳过�
 - 保留两卡原登记及变更记录，去掉另一侧增量可分别还原父版。官方工具 --write 和 --report 通过，候选 212/408。原登记工时保留至各自快照，本次接合计入开发，台账另计，增量见 RECEIPT-LEDGER-S2.md。
 
 本轮复核安排取代上节的同次复核安排。WP10-26-VERIFY-R2 正在单独复核页面 R2 增量。WP10-46 和 WP08-19 的两次接合及台账另行复核。两项均通过、随 #1502 受保护合入 main 并回读确认后，WP10-26 登记才生效。原验收出口与 WMS-KIT-01 状态不变。
+
+## 2026-12-23 WP10-26 第三轮页面返工
+
+本轮以 UTC 记时。R2 独立复核为 **FAIL**。原 29 项通过，补充 10 项中 7 项通过、3 项失败。复核原件在 `D:/CP6-test-artifacts/COORD/REPORTS/WP10-26/WP10-26-VERIFY-R2/` 的 RECEIPT.md、KitPlanningExtraR2.spec.ts 和 extra.log。R3 为获批的最后一轮返工。开工提交 `725e728ee683c8945580154aa1cce1919a5e00b3` 已含本机主线 `984f003f8e3ae31d885813f1252133837ddf3b23`，未再次接合。
+
+### 原单与返回内容核对
+
+| 核对位置 | 已有原件与服务端依据 | 页面处理 | 缺字段处理 |
+|---|---|---|---|
+| 查看、进入拆套、构造选料请求 | [订单状态转换](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.cs#L129)、[指令版本](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Commands.cs#L127)和[订单递增](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Commands.cs#L194)。[组成签发](../../../../CP6.Core/Services/Wms/KitCompositionHistoryV1.cs#L67)使用物理指令编号。 | [共用原单核对](../../../../cp6.web/src/views/wms/kitPlanResponses.ts#L102)仅接受已批准组套。订单、指令、组成各按 KitPlan、KitInstruction、KitComposition 的完整 Owner 校验，编号按 UUID 值相同。草稿最后一次保存后冻结、批准各推进一版订单，指令不变，组成固定为第 1 版。摘要各自验格式，仅在相同类别的两次读取间比较。新拆套单另有编号。[修改拆套草稿](../../../../cp6.web/src/views/wms/KitPlanning.vue#L271)按已存前驱通过普通详情读取原单，核组成、定义和产出发生。 | 必需引用及 owner、id、version、digest 缺失、空值、错归属或错版本均拒绝。无组成的合法历史单仍可查看，不提供拆套入口。重读缺失或发生变化时停止，不发送错误前驱。 |
+| 选料和预览投入 | [已提交组成](../../../../CP6.Core/Services/Wms/KitCompositionHistoryV1.cs#L29)须有唯一产出和追踪批号。[库存筛选](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Stock.cs#L54)按池、原产出根、原批号和发生选段，[计划](../../../../CP6.Core/Services/Wms/KitCompositionV1.cs#L186)再次核根、批次和区间。 | 用原单唯一产出的 occurrenceId 和 lot 约束[每段可用份额](../../../../cp6.web/src/views/wms/kitPlanResponses.ts#L136)。拆套每段须为 TRACKED，lotCode 同时等于原批号和所在池批号。[预览](../../../../cp6.web/src/views/wms/kitPlanResponses.ts#L234)先重核原段，再按发生、池、根、区间逐条核销并比较整根。详情未提供实物根证明，不将通用库存 source 当作组成。 | 产出缺失、多条、发生错位、缺批号或任一段矛盾即整批不采用。重新选料先清旧段和预览，重新预览先撤销上次确认资格。选料不符提示“份额与原单不符，请重新读取”。 |
+| 原单产出与新计划批号 | [产出构造](../../../../CP6.Core/Services/Wms/KitCompositionV1.cs#L200)使用 [小写十六进制摘要](../../../../CP6.Core/Services/Integration/MainOwnerOperationJournalV1.cs#L58)的前 24 位。 | [批号格式](../../../../cp6.web/src/views/wms/kitPlanResponses.ts#L11)只接受 K 加 24 位小写十六进制。页面不重算摘要。新建拆套的表单、确认按钮、未决记录和成功提示按方向显示，新增[五种语言词条](../../../../cp6.web/src/views/wms/kitPlanMessages.ts)。 | 非字符串、空串、位数错误、错误前缀、大写或非十六进制内容均不能作为有效预览显示或确认。 |
+
+[草稿清理](../../../../cp6.web/src/views/wms/KitPlanning.vue#L172)同步清原单依据。新建、切换单据或版本、关闭、重查、筛选翻页、身份与权限变化、成功以及冲突核对退出均沿用集中重置。改稿与重取份额作废原预览和请求键。提交前保留 UNKNOWN，直返和查回仍共用原键、原正文和完整回执比较。拒绝或迟到响应沿用原有身份、请求序号和草稿判定。切点重采仅 cutId 和 observedAt 可变化，分别校验有效性。
+
+### 三项矛盾返回的实际影响
+
+| 情形 | 当前服务端正常路径 | 影响与本轮处理 |
+|---|---|---|
+| 另一单的组成 | [读取详情](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.cs#L106)按本单取已提交证明。证明核对原单、指令与计划，组成编号来自该指令。正常签发不会跨单。 | 模拟替换组成会使页面按另一前驱请求。[解析前驱](../../../../CP6.Core/Services/Wms/KitPlanningOwnerV1.Commands.cs#L66)以收到的前驱找单，不能代替页面判断用户打开的是哪张单。已在读取、重读和选料前拦截。 |
+| 原批不符而池、根和投入相互一致 | 上表的组成证明、库存筛选和计划复核均限定同一原产出批次。真实库存变化可能导致无可选段或拒绝，不能据此产生任意替代批次。 | 模拟替换三处会让用户确认错误批次。已按原产出重核整批，保留真实空批、改稿及晚到响应场景。 |
+| 非法首发计划批号 | 当前生成逻辑固定前缀和摘要截取长度，正常签发无法产生占位文本。 | 模拟占位文本可误导确认。现按格式丢弃，批号不随订单命令回写。 |
+
+三项均在本轮派工范围内修复，未据模拟写入推断服务端采纳或库存变动。未新增待登记的矛盾返回。
+
+### 增量验证与生效条件
+
+证据根为 `D:/CP6-test-artifacts/WP10-26/r3-20261223T025223Z/`。本轮测试的重任务队列记录见 commands.txt、timing.txt。五组样本使用服务端 DTO 与计划生成逻辑。新增 exempt、reverse 分别从复核的七份模拟业务原件合并，14 份逐项解析相同，见 wire.json。专业输入、历史组成证明、观察记录、权限和传输均为模拟。
+
+- red.log 第 14–18 行保留修前 3 项失败，另 36 项被筛选。web.log 第 7–26、124–128、581–631、661–664 行与 web-cases.json 记录五份 653/653，0 失败、0 跳过。按文件和用例名核实原 577 项均在。新增 [10 项复核场景和 10 项拆套交互](../../../../cp6.web/src/views/wms/KitPlanningWire.spec.ts#L72)、[5 项语言检查](../../../../cp6.web/src/views/wms/KitPlanningResponses.spec.ts#L265)及 [51 项字段检查](../../../../cp6.web/src/views/wms/KitPlanningFields.spec.ts#L71)。保留原 429 个逐叶变异，新增非空前驱 12 项和不适用依据 20 项，逐项改动 owner、id、version、digest。其余 19 项覆盖引用缺值、版本关系、唯一产出、追踪方式和批号格式。
+- types.log、timing.txt 记录 vue-tsc --build 退出 0。一次本机回环浏览器回放验证错单无法进入拆套、错批号不展示份额、非法计划批号和错批投入均不保留旧预览。合法拆套模拟读取份额 2 次、预览 4 次、提交 1 次，断线刷新只查原键，核实后清未决，无页面异常。见 interaction.mjs、interaction.json、七张截图和 browser-port.txt。Vite 提示 envFile 选项弃用。模拟传输没有实测 400、404、409、422 的 HTTP 响应头，控制器的 [NoStore 声明](../../../../CP6.WebApi/Controllers/Wms/KittingController.cs#L15)仅作静态依据。
+- verification.json、inputs.json 核对开工头与上次接合的测试树，差异仅为交付说明。此次产品增量限页面、用例、样本和本文，未触及后端、身份目录或依赖。复用上两节构建和隔离 PostgreSQL 验证，未重建、重跑数据库或全量回归。真实专业审批、生产来源、实物执行和端到端 HTTP 仍未覆盖。
+
+本节更新前次待复核状态。**R2 页面复核 FAIL，R3 页面待独立复核**，两次主线接合及台账另待复核。开发有效上限由 14,400 秒增加至 16,200 秒，超原预算部分按 #1503 实际计入缓冲，复核和登记另列。台账交付字段使用本地 R3 产品提交，未据此认定远端采用。仅在各项复核均 PASS、随 #1502 受保护合入 main 并回读确认后，单卡 DONE 才生效。WMS-KIT-01 保持开放，15 条原验收和两项修订的剩余出口仍见上表，WP10-27 与 WP14-04 至 WP14-09 分工不变。
