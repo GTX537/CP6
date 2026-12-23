@@ -166,18 +166,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         : ISpacePublishedSceneReader, ISpaceWmsRuntimeService
     {
         public Func<Task>? DuringRead { get; set; }
+        public Func<SpaceDesignSceneDto, SpaceDesignSceneDto>? ProjectScene { get; set; }
+        public Func<SpaceWmsRuntimeInventoryItemDto, SpaceWmsRuntimeInventoryItemDto[]>? StockRows { get; set; }
+        public Func<SpaceWmsRuntimeTaskItemDto, SpaceWmsRuntimeTaskItemDto[]>? TaskRows { get; set; }
         public async Task<SpaceDesignSceneDto> GetSceneAsync(Guid versionId, Guid floorLogicalId, CancellationToken ct)
         {
             Assert.Equal(version, versionId);
             Assert.Equal(floor, floorLogicalId);
             if (DuringRead is not null) await DuringRead();
             static SpaceSceneRevisionDto Revision(Guid id) => new(Guid.NewGuid(), id, Guid.NewGuid(), "SIMULATED", "Active", "rv");
-            return new(1, "DesignRevision", false, version, site, "Published", 1, SpaceDesignSampleHash,
+            var scene = new SpaceDesignSceneDto(1, "DesignRevision", false, version, site, "Published", 1, SpaceDesignSampleHash,
                 new(Revision(floor), site, 1, "F1", "模拟一楼", 0, 3000, "[]", "LOCAL", Guid.NewGuid(),
                     Guid.NewGuid(), 1, 0, 0, 0, 8),
                 [new(Revision(zone), floor, "SIM-Z", "模拟区域", 1, "[]", "#fff", "all")], [],
                 [new(Revision(rack), floor, zone, null, "SIM-R", "模拟货架", "Selective", null,
                     10, 11, 12, 0, 1000, 1000, 2000)], [], [], [], []);
+            return ProjectScene?.Invoke(scene) ?? scene;
         }
 
         private SpaceWmsRuntimeSourceDto Source(Guid requested, IReadOnlyCollection<Guid>? ids)
@@ -189,14 +193,22 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
 
         public Task<SpaceWmsRuntimeInventoryResponse> QueryInventoryAsync(Guid requested,
-            IReadOnlyCollection<Guid>? ids, CancellationToken ct) => Task.FromResult(new SpaceWmsRuntimeInventoryResponse(
-                site, version, "SIM", Source(requested, ids), [new(location, location, "SIM-L", "SIM-L", true,
-                    floor, "F1", "模拟一楼", 1, 8, 2, "SIM-M", null, null, "SIM-B")]));
+            IReadOnlyCollection<Guid>? ids, CancellationToken ct)
+        {
+            var row = new SpaceWmsRuntimeInventoryItemDto(location, location, "SIM-L", "SIM-L", true,
+                floor, "F1", "模拟一楼", 1, 8, 2, "SIM-M", null, null, "SIM-B");
+            return Task.FromResult(new SpaceWmsRuntimeInventoryResponse(
+                site, version, "SIM", Source(requested, ids), StockRows?.Invoke(row) ?? [row]));
+        }
 
         public Task<SpaceWmsRuntimeTaskResponse> QueryTasksAsync(Guid requested,
-            IReadOnlyCollection<Guid>? ids, CancellationToken ct) => Task.FromResult(new SpaceWmsRuntimeTaskResponse(
-                site, version, "SIM", Source(requested, ids), [new("SIM-T", "Pick", "Released", 1, location, location,
-                    "SIM-L", "SIM-L", true, floor, "F1", "模拟一楼", 1, zone, "SIM-Z", rack, "SIM-R", 10, 11, 12, 1, "SIM-M")]));
+            IReadOnlyCollection<Guid>? ids, CancellationToken ct)
+        {
+            var row = new SpaceWmsRuntimeTaskItemDto("SIM-T", "Pick", "Released", 1, location, location,
+                "SIM-L", "SIM-L", true, floor, "F1", "模拟一楼", 1, zone, "SIM-Z", rack, "SIM-R", 10, 11, 12, 1, "SIM-M");
+            return Task.FromResult(new SpaceWmsRuntimeTaskResponse(
+                site, version, "SIM", Source(requested, ids), TaskRows?.Invoke(row) ?? [row]));
+        }
 
         public Task<SpaceWmsRuntimeInventoryLocateResponse> LocateInventoryAsync(Guid requested,
             SpaceWmsInventoryLocateCriteria criteria, CancellationToken ct) => throw new NotSupportedException();
@@ -347,8 +359,9 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var foreign = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_space_s5_v1.bindings
-                (tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original)
-            SELECT tenant_id,{foreign},actor_id,organization_id,membership_id,site_id,resource,purpose,original
+                (tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original,content_digest,valid_until)
+            SELECT tenant_id,{foreign},actor_id,organization_id,membership_id,site_id,resource,purpose,original,
+                   sha256(uuid_send({foreign})),valid_until
                 FROM cp6_space_s5_v1.bindings WHERE tenant_id={h.Main.Tenant} AND binding_id={first.BindingId}
             """);
         Assert.Equal(SpaceS5Status.STALE, (await h.Check(foreign)).Status);
@@ -419,6 +432,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var read = await h.Capture();
         Assert.Equal(3, fault.Phase);
         Assert.Equal(SpaceS5Status.ALLOW_READ, read.Status);
+        // 命中旧原件时丢失本次提交回包，也必须按真正命中的编号恢复。
+        fault.Phase = 2;
+        var reused = await h.Capture();
+        Assert.Equal(3, fault.Phase);
+        Assert.Equal(SpaceS5Status.ALLOW_READ, reused.Status);
+        Assert.Equal(read.BindingId, reused.BindingId);
         Assert.Equal(read.BindingId, await h.Space.Database.SqlQuery<Guid>($"""
             SELECT binding_id AS "Value" FROM cp6_space_s5_v1.bindings WHERE tenant_id={h.Main.Tenant}
             """).SingleAsync());

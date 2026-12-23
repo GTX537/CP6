@@ -1,11 +1,27 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
 using CP6.Space.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace CP6.Space.Infrastructure;
+
+// 仅在本次请求内把候选对象与服务端原件关联，不进入对外 DTO。
+public sealed class SpacePortalDisclosure
+{
+    private readonly Func<CancellationToken, Task> _confirm;
+
+    internal SpacePortalDisclosure(Guid[] bindingIds, Func<CancellationToken, Task> confirm)
+    {
+        BindingIds = Array.AsReadOnly(bindingIds);
+        _confirm = confirm;
+    }
+
+    public IReadOnlyList<Guid> BindingIds { get; }
+    public Task ConfirmAsync(CancellationToken ct) => _confirm(ct);
+}
 
 public sealed class SpaceExternalPortalService(
     SpaceContext context,
@@ -16,6 +32,18 @@ public sealed class SpaceExternalPortalService(
     ISpaceWmsRuntimeService runtime,
     SpaceS5AuthorizationBindingService? bindings = null) : ISpaceExternalPortalService
 {
+    private (object Candidate, SpacePortalDisclosure Disclosure)? _pending;
+
+    public SpacePortalDisclosure? TakeDisclosure(object? candidate)
+    {
+        if (candidate is IReadOnlyList<SpacePortalOrganizationDto> or IReadOnlyList<SpacePortalSiteDto> { Count: 0 })
+            return null;
+        var pending = _pending;
+        _pending = null;
+        if (pending is null || !ReferenceEquals(pending.Value.Candidate, candidate)) throw Unavailable();
+        return pending.Value.Disclosure;
+    }
+
     public async Task<IReadOnlyList<SpacePortalOrganizationDto>>
         GetOrganizationsAsync(
             CancellationToken cancellationToken = default)
@@ -98,9 +126,8 @@ public sealed class SpaceExternalPortalService(
                 HasPolicy(visibleTasks, item.SiteId), CanExport(visibleScene, visibleStock, visibleTasks, item.SiteId),
                 CombinedAuthorizationVersion(scene, stock, tasks)));
         }
-        foreach (var proof in proofs)
-            await ConfirmAsync(proof, sites.Single(s => s.SiteId == proof.SiteId).PublishedVersionId, cancellationToken);
-        return sites;
+        var versions = sites.ToDictionary(s => s.SiteId, s => s.PublishedVersionId);
+        return await PrepareAsync(sites, proofs.Select(p => Target(p, versions[p.SiteId])).ToArray(), cancellationToken);
 
         async Task<SpaceQueryScope> VisibleAsync(SpaceQueryScope candidate, Guid site)
         {
@@ -141,17 +168,25 @@ public sealed class SpaceExternalPortalService(
             EnsureSceneIdentity(scene, siteId, published.VersionId, floorId);
             var projected = ProjectFloor(scope, scene);
             if (projected is not null)
-                result.Add(projected);
+                result.Add(proof is null ? projected : projected with
+                {
+                    Zones = VisibleOrder(projected.Zones, z => z.LogicalId),
+                    Aisles = VisibleOrder(projected.Aisles, a => a.LogicalId),
+                    Racks = VisibleOrder(projected.Racks, r => r.LogicalId),
+                    RackLevels = VisibleOrder(projected.RackLevels, l => l.LogicalId),
+                    Locations = VisibleOrder(projected.Locations, l => l.LogicalId),
+                    Elements = VisibleOrder(projected.Elements, e => e.LogicalId)
+                });
         }
         if (result.Count == 0)
             throw ScopeNotFound();
 
-        await ConfirmAsync(proof, published.VersionId, cancellationToken);
-        return new SpacePortalPublishedSceneDto(
+        var candidate = new SpacePortalPublishedSceneDto(
             siteId,
             published.VersionId,
             scope.AuthorizationVersion,
-            result);
+            proof is null ? result : VisibleOrder(result, f => f.LogicalId));
+        return await PrepareAsync(candidate, proof, published.VersionId, cancellationToken);
     }
 
     public async Task<SpacePortalStockResponse> GetStockAsync(
@@ -211,13 +246,13 @@ public sealed class SpaceExternalPortalService(
                 rules.Text("ownerId", item.OwnerId)));
         }
 
-        await ConfirmAsync(proof, published.VersionId, cancellationToken);
-        return new SpacePortalStockResponse(
+        var candidate = new SpacePortalStockResponse(
             siteId,
             response.PublishedVersionId,
             scope.AuthorizationVersion,
             Source(response.Source),
-            items);
+            proof is null ? items : VisibleOrder(items, row => row.LocationLogicalId));
+        return await PrepareAsync(candidate, proof, published.VersionId, cancellationToken);
     }
 
     public async Task<SpacePortalTaskResponse> GetTasksAsync(
@@ -285,13 +320,13 @@ public sealed class SpaceExternalPortalService(
                 rules.Text("materialNumber", item.MaterialNumber)));
         }
 
-        await ConfirmAsync(proof, published.VersionId, cancellationToken);
-        return new SpacePortalTaskResponse(
+        var candidate = new SpacePortalTaskResponse(
             siteId,
             response.PublishedVersionId,
             scope.AuthorizationVersion,
             Source(response.Source),
-            items);
+            proof is null ? items : VisibleOrder(items, row => row.LocationLogicalId));
+        return await PrepareAsync(candidate, proof, published.VersionId, cancellationToken);
     }
 
     private bool UsesS5()
@@ -315,12 +350,26 @@ public sealed class SpaceExternalPortalService(
         return (PortalScope(scope, site), null);
     }
 
-    private async Task ConfirmAsync(SpaceS5Read? proof, Guid published, CancellationToken ct)
+    private static SpaceS5AuthorizationBindingService.Target Target(SpaceS5Read proof, Guid published) =>
+        new(proof.BindingId, proof.SiteId, proof.Scope!.ResourceType, SpaceAccessAction.Read, published);
+
+    private Task<T> PrepareAsync<T>(T candidate, SpaceS5Read? proof, Guid published, CancellationToken ct)
+        where T : class => PrepareAsync(candidate, proof is null ? [] : [Target(proof, published)], ct);
+
+    private async Task<T> PrepareAsync<T>(T candidate, SpaceS5AuthorizationBindingService.Target[] targets,
+        CancellationToken ct) where T : class
     {
-        if (proof is null) return;
-        if ((await LoadPublishedAsync(proof.SiteId, ct)).VersionId != published) throw ScopeNotFound();
-        RequireScope(await bindings!.RecheckAsync(proof.BindingId, proof.SiteId,
-            proof.Scope!.ResourceType, SpaceAccessAction.Read, ct));
+        _pending = null;
+        if (targets.Length == 0) return candidate;
+        var disclosure = new SpacePortalDisclosure(targets.Select(t => t.Id).ToArray(), async cancellation =>
+        {
+            var status = await bindings!.RecheckPortalAsync(targets, cancellation);
+            if (status == SpaceS5Status.UNAVAILABLE) throw Unavailable();
+            if (status != SpaceS5Status.ALLOW_READ) throw ScopeNotFound();
+        });
+        await disclosure.ConfirmAsync(ct);
+        _pending = (candidate, disclosure);
+        return candidate;
     }
 
     private static SpaceQueryScope RequireScope(SpaceS5Read read) => read.Status switch
@@ -626,6 +675,13 @@ public sealed class SpaceExternalPortalService(
             locations,
             elements);
     }
+
+    // 结构标识相同时只比较裁剪和遮罩后的可见内容。完全相同的行对外不可区分。
+    private static T[] VisibleOrder<T>(IEnumerable<T> rows, Func<T, Guid> id) =>
+        rows.GroupBy(id).OrderBy(group => group.Key)
+            .SelectMany(group => group.Count() == 1 ? (IEnumerable<T>)group :
+                group.OrderBy(row => JsonSerializer.Serialize(row, JsonSerializerOptions.Web), StringComparer.Ordinal))
+            .ToArray();
 
     private static SpaceAccessDecision Evaluate(
         SpaceQueryScope scope,

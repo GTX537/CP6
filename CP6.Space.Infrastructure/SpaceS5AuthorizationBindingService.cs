@@ -2,6 +2,7 @@ using System.Data;
 using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Schema;
 using CP6.Core.Persistence;
@@ -74,15 +75,28 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
     ISpaceClock clock, SpaceAccessEvaluator evaluator, ISpaceS5Authority authority)
 {
     private sealed record Root(string Kind, Guid Id, long Revision);
+    private sealed record Published(Guid Site, Guid Version);
+    internal sealed record Target(Guid Id, Guid Site, SpaceResourceType Type, SpaceAccessAction Action,
+        Guid? PublishedVersion = null);
     private sealed record ContractPin(string ContractId, string Version, string SchemaSha256);
     private sealed record NativeReference(ContractPin Contract, string CanonicalReferenceBase64, string RawSha256, int ByteLength);
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
 
     public Task<SpaceS5Read> CaptureAsync(Guid site, SpaceResourceType type, SpaceAccessAction action,
-        CancellationToken ct = default) => RunAsync(Guid.NewGuid(), false, site, type, action, ct);
+        CancellationToken ct = default) => RunAsync([new(Guid.NewGuid(), site, type, action)], false, ct);
 
     public Task<SpaceS5Read> RecheckAsync(Guid bindingId, Guid site, SpaceResourceType type, SpaceAccessAction action,
-        CancellationToken ct = default) => RunAsync(bindingId, true, site, type, action, ct);
+        CancellationToken ct = default) => RunAsync([new(bindingId, site, type, action)], true, ct);
+
+    internal async Task<SpaceS5Status> RecheckPortalAsync(Target[] targets, CancellationToken ct)
+    {
+        if (targets.Any(t => t.Action != SpaceAccessAction.Read || t.PublishedVersion is null))
+            return SpaceS5Status.DENY;
+        var result = await RunAsync(targets, true, ct);
+        // 会话和事务的异步释放也可能跨过整组中最早的期限。
+        return result.Status == SpaceS5Status.ALLOW_READ && UtcNow() >= result.ValidUntilUtc
+            ? SpaceS5Status.STALE : result.Status;
+    }
 
     public async Task<bool> AllowsAsync(Guid bindingId, SpaceResource row, string path, SpaceS5Use use,
         CancellationToken ct = default)
@@ -93,12 +107,12 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
         return current.Allows(row, path, use) && UtcNow() < current.ValidUntilUtc;
     }
 
-    private async Task<SpaceS5Read> RunAsync(Guid id, bool recheck, Guid site, SpaceResourceType type,
-        SpaceAccessAction action, CancellationToken ct)
+    private async Task<SpaceS5Read> RunAsync(Target[] targets, bool recheck, CancellationToken ct)
     {
         if (!execution.IsExternal || execution.TenantId == Guid.Empty || execution.ActorId == Guid.Empty ||
             execution.OrganizationContextId is not Guid org || org == Guid.Empty || execution.TenantId != db.CurrentTenantId ||
-            id == Guid.Empty || site == Guid.Empty || !Enum.IsDefined(type) || !Enum.IsDefined(action))
+            targets.Length == 0 || targets.Any(t => t.Id == Guid.Empty || t.Site == Guid.Empty ||
+                !Enum.IsDefined(t.Type) || !Enum.IsDefined(t.Action)))
             return new(SpaceS5Status.DENY);
         if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction != null || System.Transactions.Transaction.Current != null)
             return new(SpaceS5Status.UNAVAILABLE);
@@ -106,16 +120,30 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
         var principal = new SpacePrincipal(execution.TenantId, execution.ActorId, true, org);
         for (var attempt = 0; ; attempt++)
         {
-            var committing = false;
+            Guid? committingId = null;
             try
             {
                 await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
                 await using var session = await authority.OpenAsync(db, principal, ct);
-                var result = await ObserveAsync(session, principal, org, id, site, type, action, recheck, ct);
-                if (result.Status != SpaceS5Status.ALLOW_READ) return result;
+                // 一次响应只开一个会话、锁一次组织全集，直至全部站点和资源通过。
+                var roots = await db.Database.SqlQuery<Root>($"""
+                    SELECT kind AS "Kind",id AS "Id",revision AS "Revision"
+                    FROM cp6_space_s5_v1.hold({principal.TenantId},{org})
+                    """).ToListAsync(ct);
+                var revisions = roots.ToDictionary(r => (r.Kind, r.Id), r => r.Revision);
+                SpaceS5Read? result = null;
+                foreach (var target in targets)
+                {
+                    var read = await ObserveAsync(session, principal, org, revisions, target, recheck, ct);
+                    if (read.Status != SpaceS5Status.ALLOW_READ) return read;
+                    if (result is null || read.ValidUntilUtc < result.ValidUntilUtc) result = read;
+                }
+                if (targets[0].PublishedVersion.HasValue && !await PublishedAsync(principal.TenantId, targets, ct))
+                    return new(SpaceS5Status.STALE);
                 await session.ValidateAsync(ct);
-                if (UtcNow() >= result.ValidUntilUtc) return new(SpaceS5Status.STALE);
-                committing = true;
+                if (UtcNow() >= result!.ValidUntilUtc) return new(SpaceS5Status.STALE);
+                // 复用命中后，未知提交只能恢复实际命中的原件号。
+                committingId = result.BindingId;
                 await tx.CommitAsync(ct);
                 return UtcNow() < result.ValidUntilUtc ? result : new(SpaceS5Status.STALE);
             }
@@ -131,20 +159,30 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
                 ScopeAuthorizationExceptionV1 or CurrentPermissionUnavailableException or JsonException)
             {
                 // 提交回包丢失只能按原号查已提交记录，并重新通过当前读门。
-                if (!committing || recheck) return new(SpaceS5Status.UNAVAILABLE);
+                if (committingId is null || recheck) return new(SpaceS5Status.UNAVAILABLE);
+                targets[0] = targets[0] with { Id = committingId.Value };
                 recheck = true;
             }
         }
     }
 
+    private async Task<bool> PublishedAsync(Guid tenant, Target[] targets, CancellationToken ct)
+    {
+        var sites = targets.Select(t => t.Site).Distinct().ToArray();
+        var rows = await db.Database.SqlQuery<Published>($"""
+            SELECT site_id AS "Site",version_id AS "Version" FROM cp6_space_s5_v1.hold_published({tenant},{sites})
+            """).ToListAsync(ct);
+        var published = rows.ToLookup(r => r.Site, r => r.Version);
+        return rows.Count == sites.Length &&
+            targets.All(t => published[t.Site].Count() == 1 && published[t.Site].Single() == t.PublishedVersion);
+    }
+
     private async Task<SpaceS5Read> ObserveAsync(ISpaceS5Session session, SpacePrincipal principal, Guid org,
-        Guid id, Guid site, SpaceResourceType type, SpaceAccessAction action, bool recheck, CancellationToken ct)
+        Dictionary<(string Kind, Guid Id), long> revisions, Target target, bool recheck, CancellationToken ct)
     {
         var tenant = principal.TenantId;
         var actor = principal.UserId;
-        var roots = await db.Database.SqlQuery<Root>($"""
-            SELECT kind AS "Kind",id AS "Id",revision AS "Revision" FROM cp6_space_s5_v1.hold({tenant},{org})
-            """).ToListAsync(ct);
+        var (id, site, type, action, _) = target;
         SpaceAccessEvaluator.Sources? sources = null;
         var now = UtcNow();
         var scope = await evaluator.ReadScopeAsync(principal, type, new(org), rows => sources = rows, ct);
@@ -152,7 +190,6 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
             return new(SpaceS5Status.DENY);
 
         var grantIds = sources.Grants.Select(g => g.Id).ToHashSet();
-        var revisions = roots.ToDictionary(r => (r.Kind, r.Id), r => r.Revision);
         if (!revisions.ContainsKey(("organization", org)) ||
             grantIds.Any(g => !revisions.ContainsKey(("grant", g))) ||
             sources.Policies.Keys.Any(p => !revisions.ContainsKey(("policy", p))) ||
@@ -177,10 +214,34 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
         var membership = sources.Membership.Id;
         var resource = type.ToString();
         var purpose = action.ToString();
-        string? prior = null;
+        string Build(Guid number, DateTime at) =>
+            Original(number, scope, sources, revisions, site, purpose, permission, at, until);
+        if (!recheck)
+        {
+            // 仅将生成的编号和首次观察时点固定为占位值。摘要定位候选，不能替代全文核对。
+            var digest = SHA256.HashData(Encoding.UTF8.GetBytes(Build(Guid.Empty, DateTime.UnixEpoch)));
+            var original = Build(id, now);
+            var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO cp6_space_s5_v1.bindings
+                    (tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,
+                     content_digest,valid_until,original)
+                VALUES ({tenant},{id},{actor},{org},{membership},{site},{resource},{purpose},{digest},{until},{original})
+                ON CONFLICT (tenant_id,content_digest) DO NOTHING
+                """, ct);
+            if (inserted == 0)
+            {
+                id = await db.Database.SqlQuery<Guid>($"""
+                    SELECT binding_id AS "Value" FROM cp6_space_s5_v1.bindings
+                    WHERE tenant_id={tenant} AND content_digest={digest}
+                    """).SingleOrDefaultAsync(ct);
+                if (id == Guid.Empty) return new(SpaceS5Status.UNAVAILABLE);
+                recheck = true;
+            }
+            else if (inserted != 1) return new(SpaceS5Status.UNAVAILABLE);
+        }
         if (recheck)
         {
-            prior = await db.Database.SqlQuery<string>($"""
+            var prior = await db.Database.SqlQuery<string>($"""
                 SELECT original AS "Value" FROM cp6_space_s5_v1.bindings WHERE tenant_id={tenant}
                  AND binding_id={id} AND actor_id={actor} AND organization_id={org} AND membership_id={membership}
                  AND site_id={site} AND resource={resource} AND purpose={purpose}
@@ -191,21 +252,7 @@ public sealed class SpaceS5AuthorizationBindingService(SpaceContext db, ISpaceEx
             if (!document.RootElement.TryGetProperty("observedAtUtc", out var observed) ||
                 observed.ValueKind != JsonValueKind.String || !observed.TryGetDateTime(out var at) ||
                 at.Kind != DateTimeKind.Utc || at > now) return new(SpaceS5Status.STALE);
-            now = at;
-        }
-
-        var original = Original(id, scope, sources, revisions, site, purpose, permission, now, until);
-        if (recheck)
-        {
-            if (prior != original) return new(SpaceS5Status.STALE);
-        }
-        else
-        {
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO cp6_space_s5_v1.bindings
-                (tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original)
-                VALUES ({tenant},{id},{actor},{org},{membership},{site},{resource},{purpose},{original})
-                """, ct);
+            if (prior != Build(id, at)) return new(SpaceS5Status.STALE);
         }
         return new(id, site, scope with { Clauses = visible }, action, permission.Fields, until);
     }

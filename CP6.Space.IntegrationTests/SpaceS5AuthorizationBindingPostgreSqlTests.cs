@@ -73,6 +73,7 @@ public sealed class SpaceS5AuthorizationBindingPostgreSqlTests(ITestOutputHelper
             GRANT s5_direct TO s5_member;
             GRANT SELECT ON public."Space_ExternalOrganization" TO s5_master;
             GRANT INSERT ON public."Space_ExternalGrant" TO s5_direct;
+            GRANT SELECT ON public."Space_Model", public."Space_ModelVersion" TO s5_direct;
             ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO s5_master;
             ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO s5_member;
             """);
@@ -87,15 +88,31 @@ public sealed class SpaceS5AuthorizationBindingPostgreSqlTests(ITestOutputHelper
                 SELECT a.grantee FROM pg_class c, aclexplode(c.relacl) a WHERE c.relnamespace='cp6_space_s5_v1'::regnamespace
                 UNION SELECT a.grantee FROM pg_proc p, aclexplode(p.proacl) a WHERE p.pronamespace='cp6_space_s5_v1'::regnamespace
                 UNION SELECT a.grantee FROM pg_namespace n, aclexplode(n.nspacl) a WHERE n.nspname='cp6_space_s5_v1'
-                UNION SELECT a.grantee FROM pg_attribute c, aclexplode(c.attacl) a WHERE c.attrelid='cp6_space_s5_v1.bindings'::regclass)
+                UNION SELECT a.grantee FROM pg_attribute c, aclexplode(c.attacl) a
+                    WHERE c.attrelid IN ('cp6_space_s5_v1.bindings'::regclass,'cp6_space_s5_v1.binding_references'::regclass))
             SELECT count(*) FROM direct WHERE grantee IN (0,'s5_member'::regrole,'s5_master'::regrole)
             """));
         await sql.ExecuteAsync("""
             SET ROLE s5_member;
+            SELECT * FROM cp6_space_s5_v1.hold_published(@tenant,ARRAY[]::uuid[]);
             INSERT INTO cp6_space_s5_v1.bindings
-              (tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original)
-              SELECT tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original
+              (tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original,content_digest,valid_until)
+              SELECT tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original,content_digest,valid_until
               FROM cp6_space_s5_v1.bindings WHERE false;
+            INSERT INTO cp6_space_s5_v1.binding_references(tenant_id,binding_id,reference_id)
+              SELECT tenant_id,binding_id,binding_id FROM cp6_space_s5_v1.bindings WHERE false;
+            """, new { tenant });
+        foreach (var statement in new[]
+        {
+            "DELETE FROM cp6_space_s5_v1.bindings WHERE false",
+            "DELETE FROM cp6_space_s5_v1.binding_references WHERE false",
+            "SELECT cp6_space_s5_v1.prune(@tenant,1)"
+        })
+        {
+            var forbidden = await Assert.ThrowsAsync<PostgresException>(() => sql.ExecuteAsync(statement, new { tenant }));
+            Assert.Equal("42501", forbidden.SqlState);
+        }
+        await sql.ExecuteAsync("""
             RESET ROLE;
             REVOKE s5_direct FROM s5_member;
             SET ROLE s5_member;

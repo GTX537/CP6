@@ -17,17 +17,59 @@ public sealed class SpaceS5AuthorizationV1 : Migration
             organization_id uuid NOT NULL, membership_id uuid NOT NULL, site_id uuid NOT NULL,
             resource text NOT NULL CHECK (resource IN ('PublishedScene','Stock','Task')),
             purpose text NOT NULL CHECK (purpose IN ('Read','Export')),
+            content_digest bytea NOT NULL CHECK (octet_length(content_digest)=32),
+            valid_until timestamptz NOT NULL,
             original text NOT NULL, recorded_xact xid8 NOT NULL DEFAULT pg_current_xact_id(),
-            PRIMARY KEY(tenant_id,binding_id),
+            PRIMARY KEY(tenant_id,binding_id), UNIQUE(tenant_id,content_digest),
+            CHECK ((original::jsonb->>'validUntilUtc')::timestamptz IS NOT DISTINCT FROM valid_until),
             CHECK (original::jsonb->>'schema' = 'SPACE-S5-AUTHORIZATION/1'
                 AND original::jsonb->'externalWriteAllowed' = 'false'::jsonb));
+        CREATE INDEX ON cp6_space_s5_v1.bindings(tenant_id,valid_until,binding_id);
+        -- 引用与审计在同一事务追加。保留要求独立于授权有效期，禁止级联清理引用。
+        CREATE TABLE cp6_space_s5_v1.binding_references(
+            tenant_id uuid NOT NULL, binding_id uuid NOT NULL, reference_id uuid NOT NULL,
+            PRIMARY KEY(tenant_id,binding_id,reference_id),
+            FOREIGN KEY(tenant_id,binding_id) REFERENCES cp6_space_s5_v1.bindings ON DELETE RESTRICT);
+        CREATE INDEX ON cp6_space_s5_v1.binding_references(tenant_id,reference_id);
         CREATE FUNCTION cp6_space_s5_v1.immutable() RETURNS trigger LANGUAGE plpgsql
         SET search_path=pg_catalog AS $body$
         BEGIN
             RAISE EXCEPTION 'SPACE_S5_IMMUTABLE' USING ERRCODE='23514';
         END $body$;
-        CREATE TRIGGER s5_immutable BEFORE UPDATE OR DELETE OR TRUNCATE ON cp6_space_s5_v1.bindings
+        CREATE TRIGGER s5_immutable BEFORE UPDATE OR TRUNCATE ON cp6_space_s5_v1.bindings
             FOR EACH STATEMENT EXECUTE FUNCTION cp6_space_s5_v1.immutable();
+        CREATE FUNCTION cp6_space_s5_v1.expired_only() RETURNS trigger LANGUAGE plpgsql
+        SET search_path=pg_catalog AS $body$
+        BEGIN
+            IF OLD.valid_until>statement_timestamp() OR
+               current_user<>(SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid=TG_RELID) THEN
+                RAISE EXCEPTION 'SPACE_S5_IMMUTABLE' USING ERRCODE='23514';
+            END IF;
+            RETURN OLD;
+        END $body$;
+        CREATE TRIGGER s5_expired_only BEFORE DELETE ON cp6_space_s5_v1.bindings
+            FOR EACH ROW EXECUTE FUNCTION cp6_space_s5_v1.expired_only();
+
+        -- 仅表所有者按租户分批维护。跳过占用行，新到的保留引用由外键兜底。
+        CREATE FUNCTION cp6_space_s5_v1.prune(t uuid,batch_size integer) RETURNS integer
+        LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $body$
+        DECLARE affected integer;
+        BEGIN
+            IF t IS NULL OR batch_size IS NULL OR batch_size NOT BETWEEN 1 AND 100 THEN
+                RAISE EXCEPTION 'SPACE_S5_INVALID_BATCH' USING ERRCODE='22023';
+            END IF;
+            WITH expired AS (
+                SELECT b.binding_id FROM cp6_space_s5_v1.bindings b
+                WHERE b.tenant_id=t AND b.valid_until<=statement_timestamp()
+                    AND NOT EXISTS (SELECT 1 FROM cp6_space_s5_v1.binding_references r
+                        WHERE r.tenant_id=t AND r.binding_id=b.binding_id)
+                ORDER BY b.valid_until,b.binding_id LIMIT batch_size FOR UPDATE SKIP LOCKED
+            )
+            DELETE FROM cp6_space_s5_v1.bindings b USING expired e
+                WHERE b.tenant_id=t AND b.binding_id=e.binding_id;
+            GET DIAGNOSTICS affected = ROW_COUNT;
+            RETURN affected;
+        END $body$;
 
         -- 所有原写者和普通 SQL 都推进相应根。保留已删除对象的根，避免删后重建复用旧版本。
         CREATE FUNCTION cp6_space_s5_v1.advance() RETURNS trigger LANGUAGE plpgsql
@@ -89,6 +131,17 @@ public sealed class SpaceS5AuthorizationV1 : Migration
                 ORDER BY r.kind,r.id FOR SHARE;
         END $body$;
 
+        -- 只给已能直接读模型及版本的业务角色共享锁入口，不为锁定读取增加业务表写权。
+        CREATE FUNCTION cp6_space_s5_v1.hold_published(t uuid,sites uuid[])
+        RETURNS TABLE(site_id uuid,version_id uuid) LANGUAGE sql
+        SECURITY DEFINER SET search_path=pg_catalog AS $body$
+            SELECT m."SiteId",v."Id" FROM public."Space_Model" m
+            JOIN public."Space_ModelVersion" v ON v."TenantId"=m."TenantId" AND v."ModelId"=m."Id"
+                AND v."Id"=m."CurrentPublishedVersionId"
+            WHERE m."TenantId"=t AND m."SiteId"=ANY(sites) AND v."Status"=4
+            ORDER BY m."SiteId" FOR SHARE OF m,v
+        $body$;
+
         DO $acl$
         DECLARE a record; role_name text;
         BEGIN
@@ -119,9 +172,17 @@ public sealed class SpaceS5AuthorizationV1 : Migration
                 EXECUTE 'GRANT USAGE ON SCHEMA cp6_space_s5_v1 TO '||role_name;
                 EXECUTE 'GRANT EXECUTE ON FUNCTION cp6_space_s5_v1.hold(uuid,uuid) TO '||role_name;
                 EXECUTE 'GRANT SELECT ON cp6_space_s5_v1.bindings TO '||role_name;
+                IF (SELECT count(DISTINCT c.oid) FROM pg_class c, LATERAL aclexplode(c.relacl) p
+                    WHERE c.relnamespace='public'::regnamespace AND c.relname IN ('Space_Model','Space_ModelVersion')
+                        AND p.grantee=a.grantee AND p.privilege_type='SELECT')=2 THEN
+                    EXECUTE 'GRANT EXECUTE ON FUNCTION cp6_space_s5_v1.hold_published(uuid,uuid[]) TO '||role_name;
+                END IF;
                 IF a.append THEN
-                    EXECUTE 'GRANT INSERT(tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,original)
+                    EXECUTE 'GRANT INSERT(tenant_id,binding_id,actor_id,organization_id,membership_id,site_id,resource,purpose,
+                        original,content_digest,valid_until)
                         ON cp6_space_s5_v1.bindings TO '||role_name;
+                    EXECUTE 'GRANT INSERT(tenant_id,binding_id,reference_id)
+                        ON cp6_space_s5_v1.binding_references TO '||role_name;
                 END IF;
             END LOOP;
         END $acl$;

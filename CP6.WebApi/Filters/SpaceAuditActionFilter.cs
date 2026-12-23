@@ -1,6 +1,8 @@
 using CP6.Core.Services.Space.Observability;
 using CP6.Space.Application;
 using CP6.Space.Contracts;
+using CP6.Space.Infrastructure;
+using CP6.WebApi.Controllers.Space;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
@@ -197,8 +199,11 @@ public sealed class SpaceAuditActionFilter : IAsyncActionFilter
                 "SPACE_EXTERNAL_READ_FAILED").ReasonCode,
             _ => null,
         };
-        await TryAppendReadAsync(
-            ReadInput(
+        var disclosure = outcome == SpaceAuditOutcome.Succeeded &&
+            context.Controller is SpaceExternalPortalController portal
+            ? portal.TakeDisclosure((executed.Result as ObjectResult)?.Value)
+            : null;
+        var input = ReadInput(
                 context,
                 operation,
                 resourceId,
@@ -207,8 +212,31 @@ public sealed class SpaceAuditActionFilter : IAsyncActionFilter
                 reasonCode,
                 status,
                 executed.Result,
-                executed.Exception),
-            CancellationToken.None);
+                executed.Exception);
+        if (disclosure is null)
+        {
+            await TryAppendReadAsync(input, CancellationToken.None);
+            return;
+        }
+
+        // 此时只完成了候选读取。原件引用与审计一同提交，最终披露决定留到结果执行时。
+        input = input with
+        {
+            PortalBindingIds = disclosure.BindingIds,
+            Evidence = input.Evidence! with { Status = "PendingDisclosure" }
+        };
+        if (!await TryAppendReadAsync(input, CancellationToken.None))
+            throw new SpaceProblemException("SPACE_AUDIT_UNAVAILABLE", 503, "暂时无法保存门户授权引用。", retryable: true);
+        executed.Result = new PortalResult((ObjectResult)executed.Result!, disclosure);
+    }
+
+    private sealed class PortalResult(ObjectResult candidate, SpacePortalDisclosure disclosure) : IActionResult
+    {
+        public async Task ExecuteResultAsync(ActionContext context)
+        {
+            await disclosure.ConfirmAsync(context.HttpContext.RequestAborted);
+            await candidate.ExecuteResultAsync(context);
+        }
     }
 
     private static SpaceAuditEventInput ReadInput(
@@ -250,18 +278,18 @@ public sealed class SpaceAuditActionFilter : IAsyncActionFilter
             UserAgent: request.Headers.UserAgent.ToString());
     }
 
-    private async Task TryAppendReadAsync(
+    private async Task<bool> TryAppendReadAsync(
         SpaceAuditEventInput input,
         CancellationToken cancellationToken)
     {
         try
         {
-            await _writer.TryAppendAsync(input, cancellationToken);
+            return await _writer.TryAppendAsync(input, cancellationToken);
         }
         catch
         {
-            // Authorized read DTOs are already clipped. Read audit is
-            // fail-open; the production writer emits a safe operational log.
+            // 普通读保留原失败策略。需要保存授权引用的候选由调用方拒绝。
+            return false;
         }
     }
 
