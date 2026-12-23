@@ -329,10 +329,12 @@ internal static class OwnerPermissionRoutes
         ("POST", "/api/wms/report-center/analytics-v1/reports/{id:guid}"),
         ("GET", "/api/wms/report-center/analytics-v1/reports/{id:guid}"),
         ("POST", "/api/wms/report-center/analytics-v1/reports/{id:guid}/resolve"),
+        ("POST", "/api/wms/report-center/analytics-v1/reports/{id:guid}/retire"),
         ("POST", "/api/wms/report-center/analytics-v1/reports/{id:guid}/resume"),
         ("POST", "/api/wms/report-center/analytics-v1/exports/{id:guid}"),
         ("GET", "/api/wms/report-center/analytics-v1/exports/{id:guid}"),
         ("POST", "/api/wms/report-center/analytics-v1/exports/{id:guid}/resolve"),
+        ("POST", "/api/wms/report-center/analytics-v1/exports/{id:guid}/retire"),
         ("POST", "/api/wms/report-center/analytics-v1/exports/{id:guid}/resume"),
         ("GET", "/api/wms/report-center/analytics-v1/exports/{id:guid}/download"),
         // StockController

@@ -16,7 +16,15 @@ public sealed record AnalyticsRequestV1(string Definition, string Mode, Guid[] P
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AnalyticsExportRequestV1(Guid ReportId, string Format);
 
-public sealed record AnalyticsRegistrationV1<T>(Guid OperationId, string Resource, T Body, string State);
+public sealed record AnalyticsRegistrationV1<T>(Guid OperationId, string Resource, T Body, string State,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
+
+// 仅在原件读取事务通过提交终检后交给控制器，不能由任意业务异常推断。
+public sealed class AnalyticsReportRejectedExceptionV1(AnalyticsRegistrationV1<AnalyticsRequestV1> decision)
+    : InvalidOperationException(decision.Reason)
+{
+    public AnalyticsRegistrationV1<AnalyticsRequestV1> Decision { get; } = decision;
+}
 
 public sealed record AnalyticsRowV1(Guid PoolId, string Warehouse, string? Location, string Product, string Lot,
     string Owner, string? OwnerCode, string? Unit, string? UnitVersion, string Position, string? Account,

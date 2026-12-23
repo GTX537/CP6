@@ -101,10 +101,11 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
     }
 
     // 仅重放已提交原件。库存原读门重新判定用途、专业来源和价格披露，不能以报表权限代替。
-    private async Task<StockSourceCutStoreV1.Capture> Disclose(Scope scope, Guid id, Guid anchor, CancellationToken ct)
+    private async Task<StockSourceCutStoreV1.Capture> Disclose(Scope scope, Guid id, Guid anchor, CancellationToken ct,
+        StockSourceCutStoreV1.Capture? stored = null)
     {
         await RequirePools(scope, [anchor], ct);
-        var cut = await new StockSourceCutStoreV1(db, scope.Report.ActorId).Read(id, ct) ?? throw Hidden();
+        var cut = stored ?? await new StockSourceCutStoreV1(db, scope.Report.ActorId).Read(id, ct) ?? throw Hidden();
         var m = cut.Manifest;
         if (m.CutId != id || m.AnchorPoolId != anchor) throw Hidden();
         await RequireMembers(scope, cut, ct);
@@ -200,8 +201,10 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         var existing = await Original<Intent>(scope, "request", id, ct);
         if (existing != null)
         {
+            if (existing.Id != id) throw Hidden();
             await CheckRequest(scope, existing.Request, ct);
             if (await Original<Snapshot>(scope,"snapshot",id,ct) != null) await Authorized(scope,id,ct);
+            else if (input != null && Hash(existing.Request) != Hash(input)) await FixedRejection(scope,existing,ct);
             if (input != null)
             {
                 var candidate = Normalize(input);
@@ -212,10 +215,8 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         return existing;
     }
 
-    private async Task<Intent> Enroll(Scope scope, Guid id, AnalyticsRequestV1? input, CancellationToken ct)
+    private async Task<Intent> Prepare(Scope scope, Guid id, AnalyticsRequestV1 input, CancellationToken ct)
     {
-        if (await FindRequest(scope,id,input,ct) is { } existing) return existing;
-        if (input == null) throw Hidden();
         var request = Normalize(input);
         await CheckRequest(scope, request, ct);
         StockSourceManifestV1? original = null;
@@ -223,30 +224,30 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         {
             var snapshot = await Authorized(scope, prior, ct);
             original = snapshot.Source;
-            if (!request.PoolIds.SequenceEqual(original.PoolIds) || Hash(snapshot.Intent.Request.Context) != Hash(request.Context)
-                || request.AsOf > (original.EffectiveAt ?? original.ObservedAt)) throw Bad();
+            if (!request.PoolIds.SequenceEqual(original.PoolIds) || Hash(snapshot.Intent.Request.Context) != Hash(request.Context))
+                throw Bad();
         }
-        var intent = new Intent(id, request, original?.CutId ?? Guid.NewGuid(), request.PoolIds[0], original, scope.Epoch);
-        await Save(scope, "request", id, request, intent, request.PoolIds, ct);
+        if (request.AsOf is { } at)
+        {
+            var now = await db.Database.SqlQueryRaw<DateTimeOffset>("""SELECT statement_timestamp() AS "Value" """).SingleAsync(ct);
+            if (at > now || original != null && at > (original.EffectiveAt ?? original.ObservedAt))
+                throw new OrderPriceCorrectionException("REPORT_TIME_OUTSIDE_CUT",409);
+        }
+        return new(id, request, original?.CutId ?? Guid.NewGuid(), request.PoolIds[0], original, scope.Epoch);
+    }
+
+    private async Task<Intent> Enroll(Scope scope, Guid id, AnalyticsRequestV1? input, CancellationToken ct)
+    {
+        if (await FindRequest(scope,id,input,ct) is { } existing) return existing;
+        if (input == null) throw Hidden();
+        await RequireActiveNumber(scope,id,ct);
+        var intent = await Prepare(scope,id,input,ct);
+        await Save(scope, "request", id, intent.Request, intent, intent.Request.PoolIds, ct);
         return intent;
     }
 
     public Task<AnalyticsPageV1> CreateAsync(Guid operationId, AnalyticsRequestV1 input, CancellationToken ct = default) =>
         Execute(operationId, OperationsOwnerV1.Freeze(input ?? throw Bad()), ct);
-
-    // 与登记使用同一写锁和主体地址。无登记只回显调用者给出的原文，不查询或披露所填池的存在性。
-    public Task<AnalyticsRegistrationV1<AnalyticsRequestV1>> ResolveAsync(Guid id, AnalyticsRequestV1 input,
-        CancellationToken ct = default)
-    {
-        var body = OperationsOwnerV1.Freeze(input ?? throw Bad());
-        return Run(true, async (scope,t) =>
-        {
-            RequireOwnerField(scope);
-            if (body.Mode != "CURRENT") await scope.Report.ActionAsync(Resource,"analytics.history",t);
-            var registered = await FindRequest(scope,id,body,t) != null;
-            return new AnalyticsRegistrationV1<AnalyticsRequestV1>(id,"reports",body,registered ? "REGISTERED" : "NOT_REGISTERED");
-        },ct);
-    }
 
     public Task<AnalyticsPageV1> ResumeAsync(Guid operationId, CancellationToken ct = default) => Execute(operationId, null, ct);
 
@@ -267,7 +268,7 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         var m = first.Manifest;
         if (m.CutId != intent.CutId || m.AnchorPoolId != intent.Anchor ||
             intent.Original != null && Hash(intent.Original) != Hash(m)) throw Hidden();
-        if (m.Reason == "STOCK_SOURCE_LIMIT" || m.FactCount > 100000) throw Limit();
+        if (OverLimit(m)) return await ReadAsync(id,ct);
         var pages = new List<StockSourcePageV1> { first };
         var visited = new HashSet<Guid>();
         while (pages[^1].NextCursor is { } next)
@@ -276,7 +277,8 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
             pages.Add(await stock.ReadExactSourceCutAsync(m.CutId, m.AnchorPoolId, m.NativeFrontier, next, ct));
         }
         if (!StockSourcePageV1.HasAllPages(m, pages)) throw new OrderPriceCorrectionException("REPORT_SOURCE_INCOMPLETE",503);
-        var data = Build(request, m, pages.SelectMany(p => p.Facts).ToArray());
+        var data = Project(request, m, pages.SelectMany(p => p.Facts).ToArray(), out _);
+        if (data == null) return await ReadAsync(id,ct);
         return await Run(true, async (scope,t) =>
         {
             var frozen = await Original<Intent>(scope,"request",id,t) ?? throw Hidden();
@@ -297,17 +299,22 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
     }
 
     public Task<AnalyticsPageV1> ReadAsync(Guid id, CancellationToken ct = default) => PageAsync(id,null,ct);
-    public Task<AnalyticsPageV1> PageAsync(Guid id, Guid? cursor, CancellationToken ct = default) =>
-        Run(false, async (scope,t) =>
+    public async Task<AnalyticsPageV1> PageAsync(Guid id, Guid? cursor, CancellationToken ct = default)
+    {
+        var result = await Run<(AnalyticsPageV1? Page, AnalyticsRegistrationV1<AnalyticsRequestV1>? Rejection)>(false, async (scope,t) =>
         {
             if (await Original<Snapshot>(scope,"snapshot",id,t) == null)
             {
                 var pending = await Original<Intent>(scope,"request",id,t) ?? throw Hidden();
+                if (cursor != null || pending.Id != id) throw Hidden();
                 await CheckRequest(scope, pending.Request,t);
+                if (await FixedRejection(scope,pending,t) is { } refusal) return (null,refusal);
                 throw new OrderPriceCorrectionException("REPORT_BUILDING",202);
             }
-            return Page(await Authorized(scope,id,t),scope,cursor);
+            return (Page(await Authorized(scope,id,t),scope,cursor),null);
         },ct);
+        return result.Page ?? throw new AnalyticsReportRejectedExceptionV1(result.Rejection!);
+    }
 
     private static AnalyticsPageV1 Page(Snapshot snapshot, Scope scope, Guid? cursor)
     {

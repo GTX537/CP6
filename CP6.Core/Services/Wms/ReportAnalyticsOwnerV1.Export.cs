@@ -38,6 +38,7 @@ public sealed partial class ReportAnalyticsOwnerV1
         {
             await CheckRequest(scope,report.Request,t);
             if (await Original<Snapshot>(scope,"snapshot",key,t) != null) await Authorized(scope,key,t);
+            else await FixedRejection(scope,report,t);
             throw input == null ? Hidden() : Conflict();
         }
         var stored = await Original<ExportIntent>(scope,"export-request",key,t);
@@ -54,14 +55,28 @@ public sealed partial class ReportAnalyticsOwnerV1
     }
 
     public Task<AnalyticsRegistrationV1<AnalyticsExportRequestV1>> ResolveExportAsync(Guid id,
-        AnalyticsExportRequestV1 input, CancellationToken ct = default) =>
+        AnalyticsExportRequestV1 input, CancellationToken ct = default) => ExportRegistration(id,input,false,ct);
+
+    public Task<AnalyticsRegistrationV1<AnalyticsExportRequestV1>> RetireExportAsync(Guid id,
+        AnalyticsExportRequestV1 input, CancellationToken ct = default) => ExportRegistration(id,input,true,ct);
+
+    private Task<AnalyticsRegistrationV1<AnalyticsExportRequestV1>> ExportRegistration(Guid id,
+        AnalyticsExportRequestV1 input, bool retire, CancellationToken ct) =>
         Run(true,async (scope,t) =>
         {
             RequireOwnerField(scope);
             if (id == Guid.Empty || input == null) throw Bad();
-            var registered = await FindExport(scope,id,input,t) != null;
-            return new AnalyticsRegistrationV1<AnalyticsExportRequestV1>(id,"exports",input,registered ? "REGISTERED" : "NOT_REGISTERED");
+            if (await FindExport(scope,id,input,t) != null)
+                return new AnalyticsRegistrationV1<AnalyticsExportRequestV1>(id,"exports",input,"REGISTERED");
+            return await Unregistered(scope,id,"exports",input,retire,() => PrepareExport(scope,id,input,t),t);
         },ct);
+
+    private async Task<ExportIntent> PrepareExport(Scope scope, Guid id, AnalyticsExportRequestV1 input, CancellationToken ct)
+    {
+        if (id == Guid.Empty || input.Format is not ("CSV" or "JSON")) throw Bad();
+        var snapshot = await Authorized(scope,input.ReportId,ct);
+        return new(id,input.ReportId,input.Format,snapshot.Digest);
+    }
 
     private async Task<AnalyticsExportV1> Export(Guid key, AnalyticsExportRequestV1? input, CancellationToken ct)
     {
@@ -69,9 +84,8 @@ public sealed partial class ReportAnalyticsOwnerV1
         {
             if (await FindExport(scope,key,input,t) is { } stored) return stored;
             if (input == null) throw Hidden();
-            if (key == Guid.Empty || input.Format is not ("CSV" or "JSON")) throw Bad();
-            var snapshot = await Authorized(scope,input.ReportId,t);
-            var intent = new ExportIntent(key,input.ReportId,input.Format,snapshot.Digest);
+            await RequireActiveNumber(scope,key,t);
+            var intent = await PrepareExport(scope,key,input,t);
             await Save(scope,"export-request",key,input,intent,[input.ReportId],t);
             return intent;
         },ct);

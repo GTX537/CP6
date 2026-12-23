@@ -101,10 +101,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         const string path = "api/wms/report-center/analytics-v1/reports/";
         var id = Guid.NewGuid();
         async Task<byte[]> Check(HttpMethod method, Guid operation, HttpStatusCode expected, object? request = null,
-            bool resolve = false, bool export = false)
+            bool resolve = false, bool export = false, bool retire = false)
         {
             var route = (export ? path.Replace("/reports/","/exports/") : path) + operation.ToString("D").ToUpperInvariant();
-            using var message = OperationsRequest(session,method,route + (resolve ? "/resolve" : ""),request);
+            using var message = OperationsRequest(session,method,route + (retire ? "/retire" : resolve ? "/resolve" : ""),request);
             if (method == HttpMethod.Post) message.Headers.Add("Idempotency-Key",operation.ToString("D"));
             using var response = await host.Send(message);
             Assert.Equal(expected,response.StatusCode);
@@ -136,7 +136,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var wrong = ReportInput(Guid.NewGuid());
         var unregistered = Guid.NewGuid();
         Assert.Equal(missing,await Check(HttpMethod.Post,unregistered,HttpStatusCode.NotFound,wrong));
-        await Resolve(unregistered,wrong,"NOT_REGISTERED");
+        await Resolve(unregistered,wrong,"REJECTED_BEFORE_REGISTRATION");
         await Resolve(Guid.NewGuid(),body,"NOT_REGISTERED");
         Assert.Equal(missing,await Check(HttpMethod.Get,unregistered,HttpStatusCode.NotFound));
         await Resolve(id,body,"REGISTERED");
@@ -148,6 +148,18 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Check(HttpMethod.Post,exportId,HttpStatusCode.OK,exportBody,export:true);
         await Resolve(exportId,exportBody,"REGISTERED",true);
         await Check(HttpMethod.Post,exportId,HttpStatusCode.Conflict,exportBody with { Format = "JSON" },true,true);
+        foreach (var file in new[] { false,true })
+        {
+            var spare = Guid.NewGuid();
+            object input = file ? exportBody : body;
+            var result = await Check(HttpMethod.Post,spare,HttpStatusCode.OK,input,export:file,retire:true);
+            Assert.Equal(result,await Check(HttpMethod.Post,spare,HttpStatusCode.OK,input,true,file));
+            await Resolve(spare,input,"RETIRED",file);
+            await Check(HttpMethod.Post,spare,HttpStatusCode.Conflict,input,export:file);
+            var registered = file ? exportId : id;
+            Assert.Equal(await Check(HttpMethod.Post,registered,HttpStatusCode.OK,input,true,file),
+                await Check(HttpMethod.Post,registered,HttpStatusCode.OK,input,export:file,retire:true));
+        }
         await RevokePhysicalGrant(h,"wms-report-center","analytics.aggregate");
         Assert.Equal(missing,await Check(HttpMethod.Get,id,HttpStatusCode.NotFound));
         Assert.Equal(missing,await Check(HttpMethod.Post,id,HttpStatusCode.NotFound,body));
@@ -155,6 +167,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Equal(missing,await Check(HttpMethod.Post,op,HttpStatusCode.NotFound,body,true));
         foreach (var op in new[] { exportId,Guid.NewGuid() })
             Assert.Equal(missing,await Check(HttpMethod.Post,op,HttpStatusCode.NotFound,exportBody,true,true));
+        foreach (var op in new[] { id,Guid.NewGuid() })
+            Assert.Equal(missing,await Check(HttpMethod.Post,op,HttpStatusCode.NotFound,body,retire:true));
+        foreach (var op in new[] { exportId,Guid.NewGuid() })
+            Assert.Equal(missing,await Check(HttpMethod.Post,op,HttpStatusCode.NotFound,exportBody,export:true,retire:true));
     }
 
     [Fact]

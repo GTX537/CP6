@@ -154,13 +154,23 @@ interface Registration {
   operationId: string
   resource: Pending['resource']
   body: AnalyticsRequest | ExportRequest
-  state: 'REGISTERED' | 'NOT_REGISTERED'
+  state: 'REGISTERED' | 'NOT_REGISTERED' | 'REJECTED_BEFORE_REGISTRATION' | 'REJECTED' | 'RETIRED'
+  reason?: string
 }
 
 export function validRegistration(value: unknown, op: Pending): value is Registration {
   if (!validPending(op) || !object(value) || !has(value,'operationId resource body state') ||
-      !sameId(value.operationId,op.id) || value.resource !== op.resource ||
-      value.state !== 'REGISTERED' && value.state !== 'NOT_REGISTERED') return false
+      !sameId(value.operationId,op.id) || value.resource !== op.resource) return false
+  if (value.state === 'REJECTED' || value.state === 'REJECTED_BEFORE_REGISTRATION') {
+    if (!Object.hasOwn(value,'reason') || !nonempty(value.reason)) return false
+    if (value.state === 'REJECTED') {
+      if (op.resource !== 'reports' ||
+          !['REPORT_TIME_OUTSIDE_CUT','REPORT_LIMIT','METRIC_OVERFLOW','INCONSISTENT_CUT'].includes(value.reason)) return false
+    } else if (!['REPORT_NOT_FOUND','REPORT_QUERY_INVALID'].includes(value.reason) &&
+        !(op.resource === 'reports' && ['REPORT_DEFINITION_CHANGED','REPORT_TIME_OUTSIDE_CUT','REPORT_LIMIT'].includes(value.reason))) return false
+    if (value.reason === 'REPORT_TIME_OUTSIDE_CUT' && (op.resource !== 'reports' || !op.body.asOf)) return false
+  } else if (Object.hasOwn(value,'reason') ||
+      value.state !== 'REGISTERED' && value.state !== 'NOT_REGISTERED' && value.state !== 'RETIRED') return false
   if (op.resource === 'reports') return validInput(value.body) && requestEqual(value.body,op.body)
   return object(value.body) && has(value.body,'reportId format') && same(value.body,op.body)
 }
