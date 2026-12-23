@@ -17,6 +17,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         : IStockQuantitySourceV1,IReservationUseParticipantV1
     {
         public IReservationDispositionAuthorityV1 ReservationAuthority=>authority;
+        public IStockCapacityGroupSourceV1? CapacityGroups=>inner.CapacityGroups;
         public string Producer=>inner.Producer;
         public Task<StockPostingAuthorityV1?> ReadPlanAsync(CP6Context db,OperationsAccessV1 reader,ReturnStockPlanRefV1 intent,CancellationToken ct)
             =>inner.ReadPlanAsync(db,reader,intent,ct);

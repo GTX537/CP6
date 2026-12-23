@@ -24,6 +24,24 @@ public partial class StockMovementService
     internal async Task<ReturnStockResponseV1> ReadSourcePostingWithinOwnerAsync(OperationsAccessV1 parent,IStockQuantitySourceV1 provider,
         ReturnStockPlanRefV1 intent,CancellationToken ct)=>await TryReadSourcePosting(parent,provider,intent,ct) ?? throw StockBirthDisclosureV1.Hidden();
 
+    // 后续移动以原命令和已披露的明细定位新增份额，部分释放时仍引用该完整原件。
+    internal async Task<CapacityOccupancyStoreV1.Share> ReadSourceGroupShareWithinOwnerAsync(
+        OperationsAccessV1 parent,IStockQuantitySourceV1 provider,Guid command,ReturnStockCapacityRefV1 transition,
+        string lineKey,CapacityOccupancyStoreV1.Range selected,CancellationToken ct)
+    {
+        var original=await ReadSourceCommandWithinOwnerAsync(parent,provider,command,ct);
+        if(original.Result?.CapacityTransitions?.Contains(transition)!=true) throw StockBirthDisclosureV1.Hidden();
+        var space=new CapacityOccupancyStoreV1.Space(transition.Environment,original.Simulation?"SIMULATION":"PRODUCTION",transition.Sandbox);
+        var group=await CapacityOccupancyStoreV1.ReadGroup(_db,space,transition.OperationKey,transition.Digest,ct);
+        if(group==null || group.Posting!=original.OperationId) throw StockBirthDisclosureV1.Hidden();
+        var from=StockDirectMoveValuesV1.Number(selected.From);
+        var to=StockDirectMoveValuesV1.Number(selected.To);
+        if(from>=to) throw StockBirthDisclosureV1.Hidden();
+        return group.Items.SingleOrDefault(i=>i.Side=="TO" && i.Location==transition.Location && i.LineKey==lineKey &&
+            i.Added?.Original.Id==transition.Root && StockDirectMoveValuesV1.Number(i.Added.Range.From)<=from &&
+            StockDirectMoveValuesV1.Number(i.Added.Range.To)>=to)?.Added ?? throw StockBirthDisclosureV1.Hidden();
+    }
+
     private async Task<ReturnStockResponseV1?> TryReadSourceCommand(OperationsAccessV1 parent,
         IStockQuantitySourceV1 provider,Guid command,CancellationToken ct)
     {
@@ -99,7 +117,20 @@ public partial class StockMovementService
                 await StockQuantityControlV1.RequireReadablePools(reader,pools,token);
             });
         }
-        if (response.Status is not ("SEALED_NO_EFFECT" or "REJECTED")) await StockPostingDisclosureV1.Require(_db,reader,response,ct);
+        StockCapacityProofV1? capacityProof=null;
+        if(stored.TryGetProperty("capacityGroup",out var group))
+        {
+            // 同事务内保存点已释放也不等于原件已提交。首次写入的披露由写路径直接完成。
+            if(!await _db.Database.SqlQuery<bool>($"""
+                SELECT EXISTS(SELECT FROM cp6_stock_posting_v1.executions
+                  WHERE tenant_id={_db.CurrentTenantId} AND terminal_owner={original.Owner} AND terminal_id={original.Id}
+                    AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                    AND pg_visible_in_snapshot(writer_xid,pg_current_snapshot())) AS "Value"
+                """).SingleAsync(ct)) throw StockBirthDisclosureV1.Hidden();
+            capacityProof=group.Deserialize<StockCapacityProofV1>(RmaFormalStoreV1.Json)??throw StockBirthDisclosureV1.Hidden();
+        }
+        if (response.Status is not ("SEALED_NO_EFFECT" or "REJECTED"))
+            await StockPostingDisclosureV1.Require(_db,reader,response,ct,capacityProof);
         reader.AtCommit(async token=>
         {
             if (!await provider.CanReadOriginalAsync(_db,reader,original,token)) throw StockBirthDisclosureV1.Hidden();
@@ -137,6 +168,7 @@ public partial class StockMovementService
             throw Error("STOCK_SOURCE_REJECTION_UNPROVEN",422);
         var quality = purchaseQuality == null || rejection != null ? null :
             await purchaseQuality.ForPosting(access, current, cut, command, ct);
+        var capacityGroup=rejection==null ? await StockCapacityGroupV1.Collect(_db,access,provider,current,ct) : null;
         var participant=(await StockPostingSourceLedgerV1.Hold(_db,[cut],CanRead,ct,sealing:rejection!=null)).Single();
         if (participant.Original is {} recorded)
         {
@@ -159,13 +191,15 @@ public partial class StockMovementService
             await StockQuantityControlV1.RequirePurchaseQualityForNewUse(_db, roots,
                 await StockCommittedCutV1.Capture(_db, ct), ct);
         }
-        var capacity=await StockPostingCapacityV1.Open(_db,current,effects,ct);
+        var capacity=capacityGroup==null ? await StockPostingCapacityV1.Open(_db,current,effects,ct) : null;
         var transitions=new List<ReturnStockCapacityRefV1>();
         await RequirePostingPoolVersions(current,effects,ct);
         var facts=current.Lines.ToDictionary(l=>l.LineKey,StringComparer.Ordinal);
         var amounts=new List<ReturnStockRootV1>();
         var movements=new List<Guid>();
         var id=Guid.NewGuid();
+        var committed=capacityGroup==null ? null : await StockCommittedCutV1.Capture(_db,ct);
+        if(capacityGroup!=null) transitions.AddRange(await capacityGroup.Apply(effects,id,ct));
         using var inherited=InheritTransactions(access);
         foreach(var effect in effects)
         {
@@ -176,13 +210,13 @@ public partial class StockMovementService
                     current.Manifest.Parts.Single(p=>p.ClientLineKey==effect.LineKey).BaseQuantity)))];
             else
             {
-                await StockPostingLegsV1.RequireHeld(_db,effect,ct);
+                await StockPostingLegsV1.RequireHeld(_db,effect,ct,committed);
                 await RequireReturnOrigin(effect,current,ct);
                 await StockControlRangesV1.CheckPosting(_db,effect,item.Claims,ct);
             }
             var group=new StockPostingOriginalV1(QuantityOwner,id,intent.Digest);
             await StockPostingLegsV1.Identity(_db,group,effect,rooted,item.Dimensions,item.Allowance,effect.Spans.Length==0,ct);
-            var resulting=await ApplyQuantityLine(access,current.Manifest.PostingKind,id,effect,item,ct,quality);
+            var resulting=await ApplyQuantityLine(access,current.Manifest.PostingKind,id,effect,item,ct,quality,capacityGroup);
             movements.AddRange(resulting);
             if (capacity!=null) await capacity.Apply(effect,item,rooted,id,transitions,ct);
             foreach(var root in rooted.GroupBy(s=>s.RootId))
@@ -202,7 +236,7 @@ public partial class StockMovementService
         await _db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO cp6_stock_posting_v1.results(tenant_id,owner,terminal_id,intent_id,command_id,actor_id,body,original_intent)
             VALUES({_db.CurrentTenantId},{QuantityOwner},{id},{intent.Id},{command},{access.ActorId},{Encode(response)},
-                {PostingIntent(new { intent,current.Scope.Environment,current.Scope.Mode,current.Scope.Sandbox,current.Request,current.Manifest,current.Authority,Lines=current.Lines },reservationGroupDigest)})
+                {PostingIntent(new { intent,current.Scope.Environment,current.Scope.Mode,current.Scope.Sandbox,current.Request,current.Manifest,current.Authority,Lines=current.Lines },reservationGroupDigest,capacityGroup?.Proof)})
             """,ct);
         var audit=Encode(new { Source=cut.Canonical,Command=command,Intent=intent,Receipt=saved.Receipt,
             Authority=current.Authority,Actor=access.ActorId,Scope=current.Manifest.Scope,SemanticDigest=cut.BusinessDigest,
@@ -215,8 +249,9 @@ public partial class StockMovementService
                 await StockClaimBalanceV1.RequireConserved(_db,claim,ct);
         await participant.BindCommand(command,terminal,ct);
         if (quality != null) await quality.Record(access, ct);
-        await StockPostingDisclosureV1.Require(_db,parent,response,ct);
+        await StockPostingDisclosureV1.Require(_db,parent,response,ct,capacityGroup?.Proof);
         access.AtCommit(token=>provider.RequireFinalAsync(_db,access,current,response,token));
+        if(capacityGroup!=null) access.AtCommit(capacityGroup.Final);
         return response;
     }
 
@@ -263,11 +298,12 @@ public partial class StockMovementService
         return await SaveNoEffect(access,provider,plan,cut,holder,command,closure,"SEALED_NO_EFFECT","SEALED_NO_EFFECT",ct);
     }
 
-    private static byte[] PostingIntent(object original,string? reservationGroupDigest)
+    private static byte[] PostingIntent(object original,string? reservationGroupDigest,StockCapacityProofV1? capacityGroup=null)
     {
-        if(reservationGroupDigest==null)return Encode(original);
+        if(reservationGroupDigest==null && capacityGroup==null)return Encode(original);
         var body=JsonSerializer.SerializeToNode(original,RmaFormalStoreV1.Json)!;
-        body["reservationGroupDigest"]=reservationGroupDigest;
+        if(reservationGroupDigest!=null) body["reservationGroupDigest"]=reservationGroupDigest;
+        if(capacityGroup!=null) body["capacityGroup"]=JsonSerializer.SerializeToNode(capacityGroup,RmaFormalStoreV1.Json);
         return Encode(body);
     }
 
@@ -349,7 +385,8 @@ public partial class StockMovementService
     }
 
     private async Task<Guid[]> ApplyQuantityLine(OperationsAccessV1 access,string kind,Guid operation,
-        StockPostingLineEffectV1 effect,StockPostingLineAuthorityV1 facts,CancellationToken ct,StockIqcUseV1.Held? quality = null)
+        StockPostingLineEffectV1 effect,StockPostingLineAuthorityV1 facts,CancellationToken ct,StockIqcUseV1.Held? quality = null,
+        StockCapacityGroupV1? capacityGroup=null)
     {
         var ids=new List<Guid>();
         var claimed=facts.Claims.SelectMany(c=>c.Spans).Sum(s=>StockRmaPostingV1.Number(s.To)-StockRmaPostingV1.Number(s.From));
@@ -380,10 +417,13 @@ public partial class StockMovementService
             else
             {
                 if (current!=null && MoveStockMetadata.From(current)!=metadata) throw Error("STOCK_POOL_DIMENSION_CONFLICT",409);
-                var occupied=await _db.Stocks.Where(s=>s.WarehouseCd==warehouse && s.LocationCd==location.LocationCd && !s.IsDeleted)
-                    .SumAsync(s=>s.PhysicalQty,ct);
-                if (location.CapacityQty>0 && occupied+location.ReservedCapacityQty+leg.Delta>location.CapacityQty)
-                    throw Error("STOCK_LOCATION_CAPACITY_EXCEEDED",409);
+                if(capacityGroup==null)
+                {
+                    var occupied=await _db.Stocks.Where(s=>s.WarehouseCd==warehouse && s.LocationCd==location.LocationCd && !s.IsDeleted)
+                        .SumAsync(s=>s.PhysicalQty,ct);
+                    if (location.CapacityQty>0 && occupied+location.ReservedCapacityQty+leg.Delta>location.CapacityQty)
+                        throw Error("STOCK_LOCATION_CAPACITY_EXCEEDED",409);
+                }
             }
             var type=kind switch { "MOVE" or "TRANSIT_DISPATCH" or "TRANSIT_RECEIVE"=>WmsTxnType.MOVE,
                 "SHIP" or "CONSUME"=>WmsTxnType.OUT,"ADJUSTMENT"=>WmsTxnType.ADJ,_=>WmsTxnType.IN };

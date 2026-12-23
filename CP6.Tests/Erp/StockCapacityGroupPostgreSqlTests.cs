@@ -1,0 +1,775 @@
+using System.Data.Common;
+using System.Globalization;
+using System.Text.Json;
+using CP6.Core.EFDbContext;
+using CP6.Core.Services.Common;
+using CP6.Core.Services.Erp;
+using CP6.Core.Services.Integration;
+using CP6.Core.Services.Wms;
+using CP6.Core.Services.Wms.StockKernel;
+using CP6.Tests.Platform;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using static CP6.Core.Services.Wms.Reservations.RsvRules;
+using Cap = CP6.Core.Services.Wms.CapacityOccupancyStoreV1;
+
+namespace CP6.Tests.Erp;
+
+public sealed partial class OrderPriceCorrectionPostgreSqlTests
+{
+    // 仅隔离库模拟专业签发。凭原计划取已提交的独立目录，不接收待验的 cuts。
+    private sealed class SimulatedCapacity(StockPostingAuthorityV1 issued) : IStockCapacityGroupSourceV1
+    {
+        internal Func<CP6Context,StockCapacityPhaseV1,Task>? Before;
+        internal async Task Publish(CP6Context db,StockCapacityProofV1 proof)
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE IF NOT EXISTS public.wp1059_simulated_rules(
+                  tenant uuid NOT NULL, intent uuid NOT NULL, body bytea NOT NULL,
+                  writer_xid xid8 NOT NULL DEFAULT pg_current_xact_id(), PRIMARY KEY(tenant,intent))
+                """);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO public.wp1059_simulated_rules(tenant,intent,body)
+                VALUES({issued.Scope.Tenant},{issued.Intent.Id},{RmaFormalStoreV1.Encode(proof)})
+                ON CONFLICT(tenant,intent) DO UPDATE SET body=excluded.body,writer_xid=pg_current_xact_id()
+                """);
+        }
+
+        public async Task<StockCapacityAuthorityV1?> ReadAsync(CP6Context db,OperationsAccessV1 access,
+            ReturnStockPlanRefV1 intent,StockCapacityPhaseV1 phase,CancellationToken ct)
+        {
+            if(intent!=issued.Intent || db.CurrentTenantId!=issued.Scope.Tenant || access.ActorId!=issued.Scope.Actor) return null;
+            if(Before!=null) await Before(db,phase);
+            var command="""
+                SELECT body AS "Value" FROM public.wp1059_simulated_rules
+                WHERE tenant={0} AND intent={1} AND writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+                  AND pg_visible_in_snapshot(writer_xid,pg_current_snapshot())
+                """;
+            if(phase==StockCapacityPhaseV1.Hold) command+=" FOR UPDATE";
+            var bytes=(await db.Database.SqlQueryRaw<byte[]>(command,db.CurrentTenantId,intent.Id).ToArrayAsync(ct)).SingleOrDefault();
+            return bytes==null ? null : new(issued.Scope with {Transaction=db.Database.CurrentTransaction!},intent,
+                issued.Canonical,JsonSerializer.Deserialize<StockCapacityProofV1>(bytes,RmaFormalStoreV1.Json)!);
+        }
+    }
+
+    private static Cap.Evidence GroupRef(string owner,Guid? id=null)
+    {
+        var value=id??Guid.NewGuid();
+        return new(owner,value,"1",RmaFormalStoreV1.Digest(new {owner,value}));
+    }
+
+    private static Cap.Domain Mass(Guid warehouse,Guid location)=>new(warehouse,location,new("MASS","1"),new("KG","1"),new("EXACT8","1"));
+
+    private static StockCapacitySetV1 MetricSet(Guid warehouse,Guid location,Guid? parent,params StockCapacityMetricV1[] metrics)=>
+        new(warehouse,location,parent,GroupRef("WMS-MASTER-01"),metrics.Length==0?"NO_REGISTERED_METRICS":"REGISTERED",metrics);
+
+    private static StockCapacityMetricV1 Metric(Cap.Domain domain,Cap.Condition condition,string kind="LIMITED")=>
+        new(domain,GroupRef("WMS-MASTER-01"),kind,condition);
+
+    private static StockCapacityLegV1 ApprovedLeg(StockPostingLineEffectV1 effect,string side,Cap.Domain? domain,
+        long rate,params Cap.Share[] prior)
+    {
+        var place=side=="FROM"?effect.From:effect.To;
+        var basis=new List<StockCapacityBasisV1>();
+        if(domain!=null)
+        foreach(var span in effect.Spans)
+        {
+            var old=prior.SingleOrDefault(s=>s.Original.Id==span.RootId && Qty(s.Range.From)<=Qty(span.From) && Qty(s.Range.To)>=Qty(span.To));
+            var from=side=="FROM";
+            var range=new Cap.Range(Text(Qty(span.From)),Text(Qty(span.To)));
+            var fragment=new StockCapacityFragmentV1(span.RootId,range.From,range.To,from?"RELEASE_PHYSICAL":"KNOWN_NONE",
+                old?.Key,from?range:null,Text((Qty(span.To)-Qty(span.From))*rate),old?.Conversion??GroupRef("PRODUCT"),
+                GroupRef("SIMULATED-STOCK-SOURCE"),GroupRef("SIMULATED-STOCK-SOURCE"),rate,1);
+            basis.Add(new(domain,fragment,old));
+        }
+        return new(effect.LineKey,side,place.Warehouse!.Value,place.Location!.Value,effect.Unit,effect.Spans,basis.ToArray());
+    }
+
+    // 将专业签发的映射复制给调用方。负例单独改动其中一侧，不能反向从调用方生成证明。
+    private static StockPostingAuthorityV1 Declare(StockPostingAuthorityV1 plan,StockCapacityProofV1 proof)
+    {
+        var rules=proof.Sets.SelectMany(x=>x.Metrics).GroupBy(m=>m.Domain).ToDictionary(g=>g.Key,g=>g.First().Condition);
+        var lines=plan.Lines.Select(line=>line with
+        {
+            Capacity=proof.Legs.Where(l=>l.LineKey==line.LineKey).SelectMany(l=>l.Basis.GroupBy(b=>b.Domain)
+                .Select(g=>new StockCapacityCutV1(g.Key,l.Side,rules[g.Key],g.Select(b=>b.Fragment).ToArray()))).ToArray()
+        }).ToArray();
+        return plan with {CapacityGroup=proof.Approval,Lines=lines};
+    }
+
+    private static Cap.Share Opening(ReturnStockSpanV1 span,ReturnStockCodeV1 unit,long rate)=>
+        new(new("WMS-STOCK-01",span.RootId.ToString("D"),Guid.NewGuid().ToString("D")),"PHYSICAL",
+            GroupRef("WMS-STOCK-01",span.RootId),new(unit.Id,unit.Version),new(Text(Qty(span.From)),Text(Qty(span.To))),
+            Text((Qty(span.To)-Qty(span.From))*rate),GroupRef("PRODUCT"),GroupRef("SIMULATED-STOCK-SOURCE"));
+
+    private sealed record GroupOpening(Cap.Space Space,Dictionary<Cap.Domain,Cap.Snapshot> Heads,StockCapacityProofV1 Proof,
+        SimulatedCapacity Source);
+
+    private static async Task<GroupOpening> ApproveSwap(CP6Context db,MoveCase c,bool shared,int limit)
+    {
+        var plan=c.Quantity.Plans[c.Plan.Id];
+        var effects=c.Source.Stage!.Selection;
+        var space=new Cap.Space(ScopeEnvironment,"SIMULATION",plan.Scope.Sandbox);
+        var first=effects.Single(x=>x.To.Delta==4).From;
+        Cap.Domain Domain(StockPostingLegV1 leg)=>Mass(leg.Warehouse!.Value,shared?first.Location!.Value:leg.Location!.Value);
+        long Rate(StockPostingLineEffectV1 e)=>e.From.Location==first.Location?11:4;
+        var heads=new Dictionary<Cap.Domain,Cap.Snapshot>();
+        var domains=effects.Select(x=>Domain(x.From)).Distinct().ToArray();
+        var original=effects.ToDictionary(e=>e.LineKey,e=>Opening(Assert.Single(e.Spans),e.Unit,Rate(e)));
+        var rule=GroupRef("WMS-MASTER-01");
+        await using(var tx=await db.Database.BeginTransactionAsync())
+        {
+            var store=await Cap.Open(db,space,domains);
+            foreach(var effect in effects)
+            {
+                var d=Domain(effect.From);
+                await store.Register(new("SIMULATED-OPENING",effect.LineKey),d,original[effect.LineKey],
+                    new((await store.Read(d)).Revision,Text(limit),rule));
+            }
+            foreach(var d in domains)
+            {
+                var head=await store.Read(d);
+                Assert.Equal(Text(shared?88:44),head.Physical);
+                heads.Add(d,head);
+            }
+            await tx.CommitAsync();
+        }
+        var sets=effects.Select(x=>x.From).DistinctBy(l=>l.Location).Select(l=>MetricSet(l.Warehouse!.Value,l.Location!.Value,
+            null,Metric(Domain(l),new(heads[Domain(l)].Revision,Text(limit),rule)))).ToArray();
+        var legs=effects.SelectMany(e=>new[]{ApprovedLeg(e,"FROM",Domain(e.From),Rate(e),original[e.LineKey]),
+            ApprovedLeg(e,"TO",Domain(e.To),Rate(e))}).ToArray();
+        var proof=new StockCapacityProofV1(GroupRef(c.Quantity.Producer),sets,legs);
+        var source=new SimulatedCapacity(plan);
+        await source.Publish(db,proof);
+        c.Quantity.CapacityGroups=source;
+        c.Quantity.Plans[c.Plan.Id]=Declare(plan,proof);
+        return new(space,heads,proof,source);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1010Probe_shared_domain_both_legs()=>CheckStageCapacity(true,88);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1010Probe_two_full_locations_zero_net()=>CheckStageCapacity(false,44);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1010Probe_two_locations_high_limit_control()=>CheckStageCapacity(false,200);
+
+    [CurrentPermissionPostgresFact]
+    public Task WP1059_reversed_selection_and_lost_commit_recover_once()=>CheckStageCapacity(false,44,true);
+
+    private async Task CheckStageCapacity(bool shared,int limit,bool reverse=false)
+    {
+        var fault=new CommitFault();
+        await using var h=await Seed(fault);
+        var c=await GroupSetup(h,reverseLines:reverse);
+        var opening=await ApproveSwap(h.Db,c,shared,limit);
+        var f=c.At(h.Db);
+        var views=await c.Register();
+        var batch=c.Batch(views);
+        Assert.Equal("READY",(await f.Call("usePrepare",batch)).GetProperty("state").GetString());
+        await f.Call("useProtect",batch);
+        SourceUnknown(c);
+        if(reverse)
+        {
+            fault.Armed=true;
+            await RsvError("OPERATIONS_OUTCOME_UNKNOWN",()=>c.Post(h.Db));
+        }
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        var response=await c.Post(peer);
+        var result=response.Result!;
+        Assert.Equal(6,result.RelatedMovementIds.Length);
+        Assert.Equal(6,result.CapacityTransitions!.Length);
+        Assert.Equal(opening.Heads.Count,result.CapacityTransitions.Select(t=>t.OperationKey).Distinct().Count());
+        Assert.Equal(FormalJson(response),FormalJson(await c.Post(peer)));
+        Assert.Equal(1,c.Quantity.Decisions);
+        var effects=c.Source.Stage!.Selection;
+        foreach(var side in effects.GroupBy(e=>e.From.Location!.Value))
+        {
+            var code=await peer.Locations.Where(l=>l.Id==side.Key).Select(l=>l.LocationCd).SingleAsync();
+            var pool=await peer.Stocks.AsNoTracking().SingleAsync(s=>c.A.F.Rows.Contains(s.Id) && s.LocationCd==code);
+            var incoming=effects.Where(e=>e.To.Location==side.Key).Sum(e=>e.To.Delta);
+            Assert.Equal((incoming,incoming),(pool.PhysicalQty,pool.AllocatedQty));
+            Assert.Equal(3,result.CapacityTransitions.Count(t=>t.Location==side.Key));
+        }
+        await using(var tx=await peer.Database.BeginTransactionAsync())
+        {
+            var store=await Cap.Open(peer,opening.Space,opening.Heads.Keys);
+            foreach(var (d,before) in opening.Heads)
+            {
+                var after=await store.Read(d);
+                var count=await peer.Database.SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM cp6_capacity_v1.operations WHERE tenant_id={h.Tenant}
+                    AND sandbox_id={opening.Space.SandboxScopeId} AND convert_from(result_bytes,'UTF8')::jsonb->>'action'='STOCK_GROUP'
+                    AND (convert_from(result_bytes,'UTF8')::jsonb->'result'->'domain'->>'locationId')::uuid={d.LocationId}
+                    """).SingleAsync();
+                output.WriteLine($"limit={limit}, shared={shared}, physical={before.Physical}->{after.Physical}, revision={before.Revision}->{after.Revision}, operations={count}");
+                Assert.Equal(1,count);
+                Assert.Equal(before with {Revision=(int.Parse(before.Revision)+1).ToString(CultureInfo.InvariantCulture)},after);
+            }
+            await tx.CommitAsync();
+        }
+        foreach(var i in new[]{0,1})
+        {
+            var closed=c.Source.For(c.Inputs[i].ClaimId).Close(c.Inputs[i],response.OperationId);
+            Assert.Equal("3",(await ReportMove(c.At(peer),views[i],closed)).GetProperty("useRevision").GetString());
+        }
+        await c.At(peer).AssertStock(15);
+    }
+
+    private sealed record FreeGroup(Harness H,SimulatedQuantitySource Source,ReturnStockDimensionsV1 Dimensions,
+        string Product,ReturnStockPlaceV1 A,ReturnStockPlaceV1 B,Guid Parent,Guid Sandbox)
+    {
+        internal Cap.Space Space=>new(ScopeEnvironment,"SIMULATION",Sandbox);
+        internal Cap.Domain Domain=>Mass(A.WarehouseId,Parent);
+        private FulfilmentRefV1 Ref(string id)=>new(Source.Producer,id,"1",RmaFormalStoreV1.Digest(id));
+
+        internal async Task<StockPostingAuthorityV1> Plan(string kind,params (ReturnStockPlaceV1? From,
+            ReturnStockPlaceV1? To,ReturnStockSpanV1[] Spans,decimal Quantity)[] rows)
+        {
+            var id=Guid.NewGuid();
+            var execution=id.ToString("D");
+            var wire=new ReturnStockWireSourceV1(Source.Producer,"APPROVED",execution,"1",execution,"1");
+            var use=new ReturnStockUseV1(StockPostingManifestV1.Action(kind),Dimensions.OriginPurposeRef,null,null);
+            var transit=new {kind="TRANSIT",transitAccountRef=Ref("TRANSIT")};
+            var lines=new List<object>();
+            var parts=new List<ReturnStockPartV1>();
+            var facts=new List<StockPostingLineAuthorityV1>();
+            var unit=Dimensions.BaseUomRef;
+            foreach(var (fromPlace,toPlace,spans,amount) in rows)
+            {
+                var key=execution+"-"+lines.Count;
+                var allowance=Ref(key+"/allowance");
+                var sourceUse=new ReturnStockSourceUseV1(wire,allowance,unit,null);
+                var inputQuantity=Text(amount);
+                object line=kind=="RECEIPT" ? new {clientLineKey=key,dimensions=Dimensions,destination=toPlace,inputQuantity,
+                    sourceUse,qualityBasis=new ReturnStockQualityV1("EXPLICIT_SKIP",Ref("QA"))}
+                    : new {clientLineKey=key,spans,sourcePlace=(object?)fromPlace??transit,destination=(object?)toPlace??transit,
+                        inputQuantity,sourceUse,retainedClaimIds=Array.Empty<Guid>()};
+                lines.Add(line);
+                parts.Add(new(key,wire,new(Source.Producer,key,kind),inputQuantity,unit,inputQuantity,unit,allowance,StockPostingBusinessV1.Line(line)));
+                var places=new[]{fromPlace,toPlace}.OfType<ReturnStockPlaceV1>().Select(l=>
+                    new StockPostingPlaceAuthorityV1(l.WarehouseId,l.LocationId,Dimensions.SiteId,Ref(l.LocationId.ToString("D")))).ToArray();
+                facts.Add(new(key,Dimensions,Product,Dimensions.Lot.LotCode!,null,allowance,unit,inputQuantity,use,Ref("PURPOSE"),
+                    Ref("QA"),"RELEASED",null,null,[],places));
+            }
+            var ids=facts.SelectMany(l=>l.Places).Select(l=>l.Location).Distinct().ToArray();
+            var pools=await (from s in H.Db.Stocks join l in H.Db.Locations on new {s.WarehouseCd,s.LocationCd} equals new {l.WarehouseCd,l.LocationCd}
+                where ids.Contains(l.Id) && s.ProductCd==Product && s.LotNo==Dimensions.Lot.LotCode select s.Id).ToArrayAsync();
+            var versions=new List<ReturnStockPoolVersionV1>();
+            foreach(var pool in pools)
+            {
+                var revision=await H.Db.Database.SqlQuery<long>($"""
+                    SELECT max(sequence) AS "Value" FROM cp6_stock_return_v1.movement_sequences
+                    WHERE tenant_id={H.Tenant} AND pool_id={pool}
+                    """).SingleAsync();
+                versions.Add(new(pool,revision.ToString(CultureInfo.InvariantCulture)));
+            }
+            var manifest=new ReturnStockManifestV1("STK-SOURCE-EXECUTION-1",wire,kind,use.Action,DateTimeOffset.UnixEpoch,
+                parts.ToArray(),Ref(execution),new("SIMULATED-SITE",Ref("SITE"),Ref("SITE").Digest));
+            var request=new ReturnStockPlanRequestV1(wire,Ref(execution+"/manifest") with {Digest=RmaFormalStoreV1.Digest(manifest)},
+                manifest.OccurredAt,use,versions.ToArray(),Element(new {kind,lines}),"隔离模拟无预留整组移动");
+            var intent=new ReturnStockPlanRefV1(id,"1",RmaFormalStoreV1.Digest(request));
+            return Source.Plans[id]=new(new(H.Tenant,H.User,ScopeEnvironment,"DEMO",null!,Sandbox),intent,
+                new(Source.Producer,execution),manifest,request,manifest.AuthorityRef,facts.ToArray(),
+                new Dictionary<FulfilmentRefV1,StockPostingConversionV1>());
+        }
+
+        internal Task<ReturnStockResponseV1> Post(StockPostingAuthorityV1 plan,CP6Context? context=null)
+        {
+            var db=context??H.Db;
+            var owner=FormalRmaAuthority(H with {Db=db});
+            var stock=new StockMovementService(db,new WmsSequenceService(db),owner:owner);
+            return owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,
+                (access,t)=>stock.PostSourceWithinOwnerAsync(access,Source,plan.Intent,plan.Intent.Id,t),default);
+        }
+
+        internal async Task<Cap.Share> Receive(ReturnStockPlaceV1 place,decimal qty,long rate)
+        {
+            var plan=await Plan("RECEIPT",(null,place,[],qty));
+            var root=Assert.Single((await Post(plan)).Result!.Roots).RootId;
+            return Opening(new(root,Text(0),Text(qty)),Dimensions.BaseUomRef,rate);
+        }
+
+        internal async Task<Cap.Snapshot> Head(params Cap.Share[] opening)
+        {
+            await using var tx=await H.Db.Database.BeginTransactionAsync();
+            var store=await Cap.Open(H.Db,Space,[Domain]);
+            foreach(var share in opening)
+                await store.Register(new("SIMULATED-OPENING",share.Key.Share),Domain,share,
+                    new((await store.Read(Domain)).Revision,null,GroupRef("WMS-MASTER-01")));
+            var head=await store.Read(Domain);
+            await tx.CommitAsync();
+            return head;
+        }
+
+        internal StockCapacityProofV1 Approve(StockPostingAuthorityV1 plan,Cap.Snapshot? before,decimal? limit,params Cap.Share[] prior)
+        {
+            var effects=StockPostingLegsV1.Plan(plan.Manifest,plan.Request,plan.Conversions);
+            var legs=new List<StockCapacityLegV1>();
+            foreach(var e in effects)
+            {
+                var original=prior.FirstOrDefault(s=>s.Original.Id==e.Spans[0].RootId);
+                var rate=original==null?1:(long)(Qty(original.CapacityQuantity)/(Qty(original.Range.To)-Qty(original.Range.From)));
+                if(e.From.Kind=="LOCATION") legs.Add(ApprovedLeg(e,"FROM",before?.Domain,rate,prior));
+                if(e.To.Kind=="LOCATION") legs.Add(ApprovedLeg(e,"TO",before?.Domain,rate));
+            }
+            var sets=legs.Select(l=>l.Location).Distinct().Select(id=>MetricSet(A.WarehouseId,id,Parent)).ToList();
+            sets.Add(MetricSet(A.WarehouseId,Parent,null,before==null ? [] :
+                [Metric(Domain,new(before.Revision,limit==null?null:Text(limit.Value),GroupRef("WMS-MASTER-01")),
+                    limit==null?"UNLIMITED":"LIMITED")]));
+            return new(GroupRef(Source.Producer),sets.ToArray(),legs.ToArray());
+        }
+
+        internal async Task<SimulatedCapacity> Issue(StockPostingAuthorityV1 plan,StockCapacityProofV1 proof)
+        {
+            var source=new SimulatedCapacity(plan);
+            await source.Publish(H.Db,proof);
+            Source.CapacityGroups=source;
+            Source.Plans[plan.Intent.Id]=Declare(plan,proof);
+            return source;
+        }
+    }
+
+    private async Task<FreeGroup> FreeSetup(Harness h)
+    {
+        var receipt=await PhysicalReturnSetup(h,false);
+        await EngineeringAction(h,"wms-stock","query");
+        await EngineeringAction(h,"wms-stock","edit");
+        if(!await h.Db.Database.SqlQueryRaw<Guid>("""SELECT environment_id AS "Value" FROM cp6_scope_authorization_v1.environment WHERE singleton""").AnyAsync())
+            await RegisterScope(h);
+        var warehouse=await h.Db.Warehouses.Where(w=>w.WarehouseCd=="W01").Select(w=>w.Id).SingleAsync();
+        CP6.Entity.DomainModels.Wms.Location New(string code,string? parent=null)=>new()
+            {WarehouseCd="W01",LocationCd=code,AreaCd="A",LocationName="整组容量隔离验收",ParentLocationCd=parent};
+        var parent=New("CAP-P");
+        var a=New("CAP-A","CAP-P");
+        var b=New("CAP-B","CAP-P");
+        h.Db.Locations.AddRange(parent,a,b);
+        await h.Db.SaveChangesAsync();
+        h.Db.ChangeTracker.Clear();
+        var product=await h.Db.OutboundOrderDetails.Where(d=>d.Id==Guid.Parse(receipt.Case.ShipmentLineId)).Select(d=>d.ProductCd).SingleAsync();
+        return new(h,new(),receipt.Case.Dimensions with {Lot=new("TRACKED","CAP-LOT","CAP-LOT",null)},product,
+            new("LOCATION",warehouse,a.Id),new("LOCATION",warehouse,b.Id),parent.Id,Guid.NewGuid());
+    }
+
+    private static ReturnStockSpanV1 Segment(Cap.Share share,decimal start,decimal end)=>new(share.Original.Id,Text(start),Text(end));
+
+    private static async Task<string> CapacityFootprint(Harness h)
+    {
+        var counts=await h.Db.Database.SqlQuery<string>($"""
+            SELECT concat_ws('/',
+              (SELECT count(*) FROM cp6_capacity_v1.operations WHERE tenant_id={h.Tenant}),
+              (SELECT count(*) FROM cp6_capacity_v1.shares WHERE tenant_id={h.Tenant}),
+              (SELECT count(*) FROM cp6_capacity_v1.used_ranges WHERE tenant_id={h.Tenant}),
+              (SELECT sum(revision) FROM cp6_capacity_v1.domains WHERE tenant_id={h.Tenant}),
+              (SELECT count(*) FROM cp6_stock_posting_v1.results WHERE tenant_id={h.Tenant}),
+              (SELECT count(*) FROM cp6_stock_posting_v1.legs WHERE tenant_id={h.Tenant}),
+              (SELECT count(*) FROM cp6_stock_posting_v1.pool_writes WHERE tenant_id={h.Tenant}),
+              (SELECT count(*) FROM cp6_stock_posting_v1.outbox WHERE tenant_id={h.Tenant})) AS "Value"
+            """).SingleAsync();
+        return counts+"/"+await UseFootprint(h);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_parent_two_rates_full_native_limits_zero_and_retry()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,4,2);
+        var b=await g.Receive(g.B,6,1);
+        var before=await g.Head(a,b);
+        Assert.Equal(Text(14),before.Total);
+        var plan=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,4)],4),(g.B,g.A,[Segment(b,0,6)],6));
+        await h.Db.Locations.Where(l=>l.Id==g.Parent).ExecuteUpdateAsync(s=>s.SetProperty(l=>l.CapacityQty,10m));
+        await h.Db.Locations.Where(l=>l.Id==g.A.LocationId || l.Id==g.B.LocationId)
+            .ExecuteUpdateAsync(s=>s.SetProperty(l=>l.CapacityQty,6m));
+        var footprint=await CapacityFootprint(h);
+        await g.Issue(plan,g.Approve(plan,before,0,a,b));
+        await RsvError("CAPACITY_LIMIT_EXCEEDED",()=>g.Post(plan));
+        var proof=g.Approve(plan,before,200,a,b);
+        await g.Issue(plan,proof);
+        await h.Db.Locations.Where(l=>l.Id==g.Parent).ExecuteUpdateAsync(s=>s.SetProperty(l=>l.ReservedCapacityQty,1m));
+        await RsvError("STOCK_LOCATION_CAPACITY_EXCEEDED",()=>g.Post(plan));
+        await h.Db.Locations.Where(l=>l.Id==g.Parent).ExecuteUpdateAsync(s=>s.SetProperty(l=>l.ReservedCapacityQty,0m));
+        g.Source.AbortOnce="FINAL";
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>g.Post(plan));
+        Assert.Equal(footprint,await CapacityFootprint(h));
+        g.Source.AbortOnce="40001";
+        var response=await g.Post(plan);
+        Assert.Equal(3,g.Source.Decisions-2);
+        Assert.Equal(4,response.Result!.CapacityTransitions!.Length);
+        Assert.Equal(before with {Revision="3"},await g.Head());
+        Assert.Equal(FormalJson(response),FormalJson(await g.Post(plan)));
+        Assert.Equal(6m,await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-A").SumAsync(s=>s.PhysicalQty));
+        Assert.Equal(4m,await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-B").SumAsync(s=>s.PhysicalQty));
+        g.Source.Plans[plan.Intent.Id]=Declare(plan,proof with {Approval=GroupRef(g.Source.Producer)});
+        await RsvError("SAME_KEY_DIFFERENT_PAYLOAD",()=>g.Post(plan));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_gaps_release_exact_group_shares_and_dispatch_receive()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,10,1);
+        // 历史谱系可以保留大写 UUID。持久键用原文，核对根身份按值比较。
+        a=a with {Key=a.Key with {Lineage=a.Key.Lineage.ToUpperInvariant()}};
+        var head=await g.Head(a);
+        var first=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,2),Segment(a,4,6)],4));
+        await g.Issue(first,g.Approve(first,head,null,a));
+        g.Source.AbortOnce="40P01";
+        var response=await g.Post(first);
+        Assert.Equal(3,g.Source.Decisions);
+        var refs=response.Result!.CapacityTransitions!;
+        Assert.Equal(4,refs.Length);
+        var op=Assert.Single(refs.Select(x=>x.OperationKey).Distinct());
+        var rows=await h.Db.Database.SqlQuery<decimal>($"""
+            SELECT range_from AS "Value" FROM cp6_capacity_v1.used_ranges WHERE tenant_id={h.Tenant}
+              AND sandbox_id={g.Sandbox} ORDER BY range_from
+            """).ToArrayAsync();
+        Assert.Equal(new[]{0m,4m},rows);
+        var owner=FormalRmaAuthority(h);
+        var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
+        var locator=refs.First(r=>r.Location==g.B.LocationId);
+        Task<Cap.Share> Find(ReturnStockCapacityRefV1 entry,decimal from,decimal to)=>owner.ExecuteAsync(
+            OperationsOwnerV1.Stock,"query",false,(access,t)=>stock.ReadSourceGroupShareWithinOwnerAsync(access,g.Source,
+                first.Intent.Id,entry,first.Lines.Single().LineKey,new(Text(from),Text(to)),t),default);
+        var target=new[]{await Find(locator,0,1),await Find(locator,4,6)};
+        await RsvError("STOCK_ORIGINAL_NOT_FOUND",()=>Find(locator,1,5));
+        await RsvError("STOCK_ORIGINAL_NOT_FOUND",()=>Find(locator with {Location=g.A.LocationId},0,1));
+        g.Source.Visible=false;
+        await RsvError("STOCK_ORIGINAL_NOT_FOUND",()=>Find(locator,0,1));
+        g.Source.Visible=true;
+        Assert.Equal(2,target.Select(s=>s.Key).Distinct().Count());
+        Assert.All(target,s=>Assert.NotEqual(op,s.Key.Share));
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.B,null,[Segment(a,0,1),Segment(a,4,6)],3));
+        await g.Issue(dispatch,g.Approve(dispatch,await g.Head(),0,target));
+        await RsvError("CAPACITY_LIMIT_EXCEEDED",()=>g.Post(dispatch));
+        await g.Issue(dispatch,g.Approve(dispatch,await g.Head(),10,target));
+        await g.Post(dispatch);
+        Assert.Equal(Text(7),(await g.Head()).Physical);
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.A,[Segment(a,0,1),Segment(a,4,6)],3));
+        await g.Issue(receive,g.Approve(receive,await g.Head(),10));
+        await g.Post(receive);
+        Assert.Equal((Text(10),Text(0)),((await g.Head()).Physical,(await g.Head()).Unreceived));
+        var rest=await g.Plan("MOVE",(g.A,g.B,[Segment(a,2,4)],2));
+        var legacy=g.Approve(rest,await g.Head(),null,a);
+        legacy=legacy with {Sets=legacy.Sets.Select(s=>s with {Metrics=s.Metrics.Select(m=>
+            m with {Kind="LEGACY_UNLIMITED",LegacyZero=GroupRef("WMS-MASTER-01",s.Location)}).ToArray()}).ToArray()};
+        await g.Issue(rest,legacy);
+        await g.Post(rest);
+        Assert.Equal(Text(10),(await g.Head()).Physical);
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_missing_source_wrong_endpoint_metric_rule_or_measure_never_downgrades()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,10,1);
+        var head=await g.Head(a);
+        var plan=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,10)],10));
+        var proof=g.Approve(plan,head,10,a);
+        var authority=await g.Issue(plan,proof);
+        var posted=g.Source.Plans[plan.Intent.Id];
+        var line=posted.Lines.Single();
+        var sourceCut=line.Capacity!.Single(x=>x.Side=="FROM");
+        var to=line.Capacity!.Single(x=>x.Side=="TO");
+        var f=sourceCut.Fragments.Single();
+        var before=await CapacityFootprint(h);
+        async Task Reject(StockPostingAuthorityV1 bad)
+        {
+            g.Source.Plans[plan.Intent.Id]=bad;
+            var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>g.Post(plan));
+            Assert.True(error.Message=="STOCK_CAPACITY_SOURCE_REQUIRED",
+                $"应拒绝残缺依据，实际 {error.Message}，内层类型 {error.InnerException?.GetType().Name}");
+        }
+        await Reject(posted with {CapacityGroup=null});
+        g.Source.CapacityGroups=null;
+        await Reject(posted);
+        g.Source.CapacityGroups=authority;
+        await Reject(posted with {Scope=posted.Scope with {Sandbox=Guid.NewGuid()}});
+        foreach(var cuts in new StockCapacityCutV1[][] {
+            [],[sourceCut],[sourceCut,sourceCut],[sourceCut,to with {Domain=g.Domain with {LocationId=g.B.LocationId}}],
+            [sourceCut,to with {Condition=to.Condition with {Limit=Text(100)}}],
+            [sourceCut with {Fragments=[f with {Root=Guid.NewGuid()}]},to],
+            [sourceCut with {Fragments=[f with {Numerator=2}]},to],
+            [sourceCut with {Fragments=[f with {Relation=f.Relation with {Owner="OTHER"}}]},to],
+            [sourceCut with {Fragments=[f with {Conversion=f.Conversion with {Version="2"}}]},to],
+            [sourceCut with {Fragments=[f with {Conversion=f.Conversion with {Digest=""}}]},to],
+            [sourceCut with {Fragments=[f with {Conversion=null!}]},to]})
+            await Reject(posted with {Lines=[line with {Capacity=cuts}]});
+        var parent=proof.Sets.Single(x=>x.Location==g.Parent);
+        var rule=parent.Metrics.Single();
+        var leg=proof.Legs[0];
+        var basis=leg.Basis.Single();
+        foreach(var bad in new[]{
+            proof with {Sets=proof.Sets.Where(s=>s.Location!=g.B.LocationId).ToArray()},
+            proof with {Sets=proof.Sets.Where(s=>s.Location!=g.Parent).ToArray()},
+            proof with {Legs=[leg]},
+            proof with {Legs=[leg with {Location=g.B.LocationId},proof.Legs[1]]},
+            proof with {Sets=proof.Sets.Select(s=>s==parent?s with {MetricSet=null!}:s).ToArray()},
+            proof with {Legs=[leg with {Basis=[basis with {Original=a with {Original=a.Original with {Id=Guid.NewGuid()}}}]},proof.Legs[1]]}})
+        {
+            await authority.Publish(h.Db,bad);
+            await Reject(posted);
+        }
+        foreach(var bad in new[]{rule with {Kind="UNKNOWN"},rule with {Kind="LEGACY_UNLIMITED",Condition=rule.Condition with {Limit=null}},
+            rule with {Kind="UNLIMITED"},rule with {Mapping=rule.Mapping with {Owner="OTHER"}}})
+        {
+            var proposal=proof with {Sets=proof.Sets.Select(s=>s==parent?s with {Metrics=[bad]}:s).ToArray()};
+            await authority.Publish(h.Db,proposal);
+            await Reject(Declare(plan,proposal));
+        }
+        var empty=g.Approve(plan,null,null);
+        await authority.Publish(h.Db,empty);
+        await Reject(Declare(plan,empty));
+        Assert.Equal(before,await CapacityFootprint(h));
+        await g.Issue(plan,proof);
+        var receipt=await g.Post(plan);
+        Assert.Equal("SUCCEEDED",receipt.Status);
+        var owner=FormalRmaAuthority(h);
+        var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
+        Task<ReturnStockResponseV1> Read(Guid id)=>owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",false,
+            (access,t)=>stock.ReadSourceCommandWithinOwnerAsync(access,g.Source,id,t),default);
+        Assert.Equal(FormalJson(receipt),FormalJson(await Read(plan.Intent.Id)));
+        g.Source.Visible=false;
+        foreach(var id in new[]{plan.Intent.Id,Guid.NewGuid()})
+        {
+            var error=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>Read(id));
+            Assert.Equal((404,"STOCK_ORIGINAL_NOT_FOUND"),(error.Status,error.Message));
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_empty_set_rule_race_final_fence_and_committed_only_lookup()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,10,1);
+        var plan=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,10)],10));
+        var proof=g.Approve(plan,null,null);
+        var source=await g.Issue(plan,proof);
+        var before=await CapacityFootprint(h);
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        var changed=proof with {Sets=proof.Sets.Select(s=>s with {MetricSet=GroupRef("WMS-MASTER-01")}).ToArray()};
+        source.Before=async (_,phase)=>{if(phase==StockCapacityPhaseV1.Hold)await source.Publish(peer,changed);};
+        await RsvError("CAPACITY_RULE_CHANGED",()=>g.Post(plan));
+        await source.Publish(h.Db,proof);
+        source.Before=async (db,phase)=>{if(phase==StockCapacityPhaseV1.Final)await source.Publish(db,proof);};
+        await RsvError("STOCK_CAPACITY_SOURCE_REQUIRED",()=>g.Post(plan));
+        source.Before=null;
+        Assert.Equal(before,await CapacityFootprint(h));
+        var owner=FormalRmaAuthority(h);
+        var stock=new StockMovementService(h.Db,new WmsSequenceService(h.Db),owner:owner);
+        var rollback=await Assert.ThrowsAsync<OrderPriceCorrectionException>(()=>owner.ExecuteAsync<int>(OperationsOwnerV1.Stock,"query",true,async (access,t)=>
+        {
+            var tx=h.Db.Database.CurrentTransaction!;
+            await tx.CreateSavepointAsync("group",t);
+            var result=await stock.PostSourceWithinOwnerAsync(access,g.Source,plan.Intent,plan.Intent.Id,t);
+            Assert.Null(result.Result!.CapacityTransitions);
+            Task Read()=>stock.ReadSourceCommandWithinOwnerAsync(access,g.Source,plan.Intent.Id,t);
+            await RsvError("STOCK_ORIGINAL_NOT_FOUND",Read);
+            await tx.ReleaseSavepointAsync("group",t);
+            await RsvError("STOCK_ORIGINAL_NOT_FOUND",Read);
+            throw new RollbackCapacityProbe();
+        },default));
+        Assert.Equal("AUTHORITY_FENCE_UNAVAILABLE",rollback.Message);
+        Assert.IsType<RollbackCapacityProbe>(rollback.InnerException);
+        Assert.Equal(before,await CapacityFootprint(h));
+        h.Db.ChangeTracker.Clear();
+        var ok=await g.Post(plan,peer);
+        Assert.Null(ok.Result!.CapacityTransitions);
+        Assert.Equal(FormalJson(ok),FormalJson(await g.Post(plan,peer)));
+    }
+
+    private sealed class RollbackCapacityProbe : Exception;
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_limited_zero_all_leave_and_competing_products_share_one_head()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var second=g with {Source=new(),Product=g.Product+"2",Dimensions=g.Dimensions with
+        {
+            ProductRef=g.Dimensions.ProductRef with {Id="OTHER-PRODUCT"},
+            Lot=new("TRACKED","CAP-LOT2","CAP-LOT2",null)
+        }};
+        var a=await g.Receive(g.A,8,1);
+        var b=await second.Receive(g.B,8,1);
+        var head=await g.Head(a,b);
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,8)],8));
+        await g.Issue(dispatch,g.Approve(dispatch,head,8,a));
+        await g.Post(dispatch);
+        var other=await second.Plan("TRANSIT_DISPATCH",(g.B,null,[Segment(b,0,8)],8));
+        await second.Issue(other,second.Approve(other,await g.Head(),0,b));
+        await second.Post(other);
+        var zero=await g.Head();
+        Assert.Equal(Text(0),zero.Total);
+        var first=await g.Plan("TRANSIT_RECEIVE",(null,g.A,[Segment(a,0,8)],8));
+        var next=await second.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(b,0,8)],8));
+        await g.Issue(first,g.Approve(first,zero,8));
+        await second.Issue(next,second.Approve(next,zero,8));
+        await using var peer=server.Context(new TenantContext {CurrentTenantId=h.Tenant});
+        var attempts=await Task.WhenAll(Record.ExceptionAsync(()=>g.Post(first)),Record.ExceptionAsync(()=>second.Post(next,peer)));
+        Assert.Single(attempts,x=>x==null);
+        var failure=Assert.IsType<OrderPriceCorrectionException>(Assert.Single(attempts,x=>x!=null));
+        Assert.Equal("CAPACITY_REVISION_CONFLICT",failure.Message);
+        var last=await g.Head();
+        Assert.Equal((Text(8),"5"),(last.Total,last.Revision));
+    }
+
+    private sealed class GroupLockCount : DbCommandInterceptor
+    {
+        internal int Total { get; private set; }
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,CommandEventData eventData,
+            InterceptionResult<int> result,CancellationToken cancellationToken=default)
+        {
+            if(command.CommandText.Contains("SELECT pg_advisory_xact_lock(",StringComparison.Ordinal)) Total++;
+            return base.NonQueryExecutingAsync(command,eventData,result,cancellationToken);
+        }
+    }
+
+    private sealed class SecondPoolFailure : DbCommandInterceptor
+    {
+        internal int Remaining;
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,CommandEventData eventData,
+            InterceptionResult<int> result,CancellationToken cancellationToken=default)
+        {
+            if(Remaining>0 && command.CommandText.Contains("INSERT INTO cp6_stock_posting_v1.pool_writes",StringComparison.Ordinal)
+                && --Remaining==0) throw new InvalidOperationException("模拟目标库存写入失败");
+            return base.NonQueryExecutingAsync(command,eventData,result,cancellationToken);
+        }
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_target_write_failure_rolls_back_and_matched_arrival_uses_one_obligation()
+    {
+        var fail=new SecondPoolFailure();
+        await using var h=await Seed(fail);
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,10,1);
+        var obligation=new Cap.Share(new("SIMULATED-IN","arrival","one"),"UNRECEIVED",GroupRef("SIMULATED-IN"),
+            a.Uom,new(Text(100),Text(104)),Text(4),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+        var head=await g.Head(a,obligation);
+        var move=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,4)],4));
+        await g.Issue(move,g.Approve(move,head,14,a));
+        var before=await CapacityFootprint(h);
+        var approved=g.Source.Plans[move.Intent.Id];
+        g.Source.Plans[move.Intent.Id]=approved with {Scope=approved.Scope with {Tenant=Guid.NewGuid()}};
+        await RsvError("SOURCE_BINDING_MISMATCH",()=>g.Post(move));
+        g.Source.Plans[move.Intent.Id]=approved with {Scope=approved.Scope with {Environment=Guid.NewGuid()}};
+        await RsvError("STOCK_ORIGINAL_NOT_FOUND",()=>g.Post(move));
+        g.Source.Plans[move.Intent.Id]=approved;
+        fail.Remaining=2;
+        var failure=await Assert.ThrowsAsync<InvalidOperationException>(()=>g.Post(move));
+        Assert.Equal("模拟目标库存写入失败",failure.Message);
+        Assert.Equal(0,fail.Remaining);
+        Assert.Equal(before,await CapacityFootprint(h));
+        Assert.Equal(head,await g.Head());
+        Assert.Equal(10m,await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-A").SumAsync(s=>s.PhysicalQty));
+        Assert.False(await h.Db.Stocks.AnyAsync(s=>s.LocationCd=="CAP-B"));
+        var moved=await g.Post(move);
+        Assert.Equal(2,moved.Result!.RelatedMovementIds.Length);
+        var audit=await h.Db.Database.SqlQuery<byte[]>($"""
+            SELECT payload AS "Value" FROM cp6_stock_posting_v1.outbox WHERE tenant_id={h.Tenant}
+              AND owner='WMS-STOCK-01' AND terminal_id={moved.OperationId} AND event_type='STOCK_QUANTITY_POSTED'
+            """).SingleAsync();
+        using var payload=JsonDocument.Parse(audit);
+        Assert.Equal(move.Intent.Id,payload.RootElement.GetProperty("command").GetGuid());
+        Assert.Equal(moved.Result.SemanticDigest,payload.RootElement.GetProperty("semanticDigest").GetString());
+        Assert.Equal(moved.Result.RelatedMovementIds,payload.RootElement.GetProperty("movements").Deserialize<Guid[]>());
+        var after=await g.Head();
+        Assert.Equal((Text(10),Text(4)),(after.Physical,after.Unreceived));
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,4,8)],4));
+        await g.Issue(dispatch,g.Approve(dispatch,after,14,a));
+        await g.Post(dispatch);
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,4,8)],4));
+        var proof=g.Approve(receive,await g.Head(),10);
+        var leg=Assert.Single(proof.Legs);
+        var basis=Assert.Single(leg.Basis);
+        var matched=basis with {Original=obligation,Fragment=basis.Fragment with
+            {Kind="REALIZE_UNRECEIVED",Prior=obligation.Key,PriorRange=obligation.Range}};
+        await g.Issue(receive,proof with {Legs=[leg with {Basis=[matched]}]});
+        var receipt=await g.Post(receive);
+        Assert.Equal(FormalJson(receipt),FormalJson(await g.Post(receive)));
+        var final=await g.Head();
+        Assert.Equal((Text(10),Text(0),"5"),(final.Physical,final.Unreceived,final.Revision));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_both_orders_reuse_root_and_reacquire_after_savepoint()
+    {
+        var count=new GroupLockCount();
+        await using var h=await Seed(count);
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,10,1);
+        var head=await g.Head(a);
+        var plan=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,10)],10));
+        var proof=g.Approve(plan,head,10,a);
+        await g.Issue(plan,proof);
+        var owner=FormalRmaAuthority(h);
+        await owner.ExecuteAsync(OperationsOwnerV1.Stock,"query",true,async (access,t)=>
+        {
+            var tx=h.Db.Database.CurrentTransaction!;
+            var held=await g.Source.HoldCurrentAsync(h.Db,access,plan.Intent,t);
+            var cut=StockPostingProviderV1.Validate(h.Db,access,g.Source,plan.Intent,held!);
+            var other=cut with {Canonical=new(cut.Canonical.Producer,"second"),Transport=new(cut.Canonical.Producer,"second")};
+            var effects=StockPostingLegsV1.Plan(plan.Manifest,plan.Request,plan.Conversions);
+            int? first=null;
+            foreach(var reverse in new[]{false,true})
+            {
+                await tx.CreateSavepointAsync("locks",t);
+                var start=count.Total;
+                StockPostingSourceCutV1[] order=reverse?[other,cut]:[cut,other];
+                await StockPostingSourceLedgerV1.Precollect(h.Db,order,t);
+                var acquired=count.Total-start;
+                // 两个执行、一个 Root、一片叶、一个额度。重复经过两个参加者时不再加锁。
+                Assert.Equal(5,acquired);
+                first??=acquired;
+                Assert.Equal(first.Value,acquired);
+                foreach(var part in order) await StockPostingSourceLedgerV1.Hold(h.Db,[part],(_,_)=>Task.FromResult(true),t);
+                Assert.Equal(start+acquired,count.Total);
+                var group=await StockCapacityGroupV1.Collect(h.Db,access,g.Source,held!,t);
+                var refs=await group!.Apply(effects,Guid.NewGuid(),t);
+                Assert.Equal(2,refs.Length);
+                Assert.Equal(1,await h.Db.Database.SqlQuery<int>($"""
+                    SELECT count(*)::int AS "Value" FROM cp6_capacity_v1.operations
+                    WHERE tenant_id={h.Tenant} AND result_digest={refs[0].Digest}
+                    """).SingleAsync(t));
+                await tx.RollbackToSavepointAsync("locks",t);
+                await tx.ReleaseSavepointAsync("locks",t);
+            }
+            return 0;
+        },default);
+        Assert.Equal(head,await g.Head());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_second_domain_denial_rolls_back_first_and_preserves_claims()
+    {
+        await using var h=await Seed();
+        var c=await GroupSetup(h);
+        var opening=await ApproveSwap(h.Db,c,false,44);
+        var f=c.At(h.Db);
+        var batch=c.Batch(await c.Register());
+        await f.Call("usePrepare",batch);
+        await f.Call("useProtect",batch);
+        SourceUnknown(c);
+        var initial=c.Quantity.Plans[c.Plan.Id];
+        var proof=opening.Proof;
+        var last=opening.Heads.Keys.OrderBy(d=>Cap.GroupDigest(new {d.WarehouseId,d.LocationId,Metric=d.Metric.Id}),
+            StringComparer.Ordinal).Last();
+        var limited=proof with {Sets=proof.Sets.Select(s=>s with {Metrics=s.Metrics.Select(m=>m.Domain==last?
+            m with {Condition=m.Condition with {Limit=Text(43)}}:m).ToArray()}).ToArray()};
+        await opening.Source.Publish(h.Db,limited);
+        c.Quantity.Plans[c.Plan.Id]=Declare(initial,limited);
+        var before=await CapacityFootprint(h);
+        await RsvError("CAPACITY_LIMIT_EXCEEDED",()=>c.Post(h.Db));
+        Assert.Equal(before,await CapacityFootprint(h));
+        await f.AssertStock(15);
+        await opening.Source.Publish(h.Db,proof);
+        c.Quantity.Plans[c.Plan.Id]=initial;
+        Assert.Equal(6,(await c.Post(h.Db)).Result!.RelatedMovementIds.Length);
+    }
+}

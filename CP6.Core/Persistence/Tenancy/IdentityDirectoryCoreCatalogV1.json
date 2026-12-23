@@ -3750,6 +3750,7 @@
     "20261222180000_ReservationUseGroupsV1",
     "20261222190000_SpaceBinAdoptionFenceV1",
     "20261222223000_MesFinalOutputV1",
-    "20261223060000_SpaceTargetAdoptionV1"
+    "20261223060000_SpaceTargetAdoptionV1",
+    "20261224010000_StockCapacityGroupRangesV1"
   ]
 }

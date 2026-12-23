@@ -17,7 +17,8 @@ internal sealed record StockPostingAliasProofV1(StockSourceCanonicalV1 Canonical
 internal sealed record StockPostingAuthorityV1(StockPostingScopeV1 Scope,ReturnStockPlanRefV1 Intent,
     StockSourceCanonicalV1 Canonical,ReturnStockManifestV1 Manifest,ReturnStockPlanRequestV1 Request,
     FulfilmentRefV1 Authority,StockPostingLineAuthorityV1[] Lines,
-    IReadOnlyDictionary<FulfilmentRefV1,StockPostingConversionV1> Conversions,StockPostingAliasProofV1? Alias=null);
+    IReadOnlyDictionary<FulfilmentRefV1,StockPostingConversionV1> Conversions,StockPostingAliasProofV1? Alias=null,
+    CapacityOccupancyStoreV1.Evidence? CapacityGroup=null);
 internal sealed record StockSourceClosureV1(StockPostingAuthorityV1 Plan,FulfilmentRefV1 Decision,bool FutureEffectsExcluded);
 
 internal sealed record StockSourceRejectionV1(ReturnStockPlanRefV1 Intent,FulfilmentRefV1 Decision,string Code);
@@ -29,6 +30,7 @@ internal sealed record StockClaimCorrectionAdmissionV1(StockPostingScopeV1 Scope
 
 internal interface IStockQuantitySourceV1
 {
+    IStockCapacityGroupSourceV1? CapacityGroups => null;
     string Producer { get; }
     Task<StockPostingAuthorityV1?> ReadPlanAsync(CP6Context db,OperationsAccessV1 reader,ReturnStockPlanRefV1 intent,CancellationToken ct);
     Task<StockPostingAuthorityV1?> HoldCurrentAsync(CP6Context db,OperationsAccessV1 current,ReturnStockPlanRefV1 intent,CancellationToken ct);
@@ -131,6 +133,7 @@ internal static class StockPostingProviderV1
         }
         // 清单内的原始摘要已逐行校验。比较经济效果时，只用来源 Owner 证明的叶身份替换传输包装。
         var lines=source.Request.Data.GetProperty("lines").EnumerateArray().ToDictionary(x=>x.GetProperty("clientLineKey").GetString()!,StringComparer.Ordinal);
+        if (source.CapacityGroup!=null) StockCapacityGroupV1.ValidateShape(source);
         var stable=source.Lines.OrderBy(l=>l.LineKey,StringComparer.Ordinal).Select(l=>
         {
             var line=System.Text.Json.Nodes.JsonNode.Parse(lines[l.LineKey].GetRawText())!.AsObject();
@@ -141,6 +144,8 @@ internal static class StockPostingProviderV1
         var original=source.Request.Data.TryGetProperty("originalMovementRef",out var movement) ? StockPostingBusinessV1.Digest(movement) : null;
         var semantic=StockPlanContractV1.Digest("WMS-STOCK-EFFECT-2",new { source.Manifest.PostingKind,source.Manifest.OccurredAt,
             source.Request.Use,OriginalMovement=original,Lines=stable });
+        if(source.CapacityGroup!=null)
+            semantic=StockPlanContractV1.Digest("STK-CAPACITY-GROUP/1",new {semantic,source.CapacityGroup});
         var scopeDigest=StockPlanContractV1.Digest("STK-SOURCE-SCOPE/1",new { source.Scope.Environment,source.Scope.Mode,source.Scope.Sandbox,source.Manifest.Scope });
         return new(source.Canonical,transport,"POSTING",alias?.Decision??source.Authority,scopeDigest,
             semantic,debits.ToArray(),effects.SelectMany(e=>e.Spans).Select(s=>s.RootId).Distinct().ToArray(),
