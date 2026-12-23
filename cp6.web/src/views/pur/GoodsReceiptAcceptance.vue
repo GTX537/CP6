@@ -2,7 +2,7 @@
   <section v-if="receipt || pending || settled || notice" class="acceptance" :aria-label="t('来料验收')">
     <header>
       <strong>{{ t('来料验收') }}</strong>
-      <button v-if="receipt && (!pending || !sameTarget)" type="button" :disabled="busy" @click="refresh">{{ t('刷新验收状态') }}</button>
+      <button v-if="(!owner && notice) || (receipt && (!pending || !sameTarget))" type="button" :disabled="busy" @click="owner ? refresh() : load()">{{ t('刷新验收状态') }}</button>
     </header>
     <p v-if="notice" role="status">{{ t(notice) }}</p>
     <p v-if="pending && !sameTarget">{{ t('请返回原收货单确认验收请求') }} {{ pending.receiptId }}</p>
@@ -47,18 +47,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { identityStamp } from '@/auth/identity'
 import { useOperationsIntent } from '@/composables/useOperationsIntent'
-import { canonicalGrId, type GrProviderView } from '@/api/pur/goodsReceiptProvider'
+import { canonicalGrId, grProviderApi, type GrProviderView } from '@/api/pur/goodsReceiptProvider'
 import { acceptanceApi, matchesAcceptance, matchesRegistration, rejectedBeforeWrite, validIntent, validView,
   type AcceptanceIntent, type AcceptanceResult, type AcceptanceView } from '@/api/pur/goodsReceiptAcceptance'
 
 const props = defineProps<{ receipt?: GrProviderView }>()
 const emit = defineEmits<{ open: [receiptId: string] }>()
 const { t } = useI18n()
-const storage = 'cp6_gr_acceptance_v1'
+const legacy = 'cp6_gr_acceptance_v1'
+const owner = ref('')
+let stamp = ''
+let snapshot: string | null = null
+const slot = (id: string) => owner.value + canonicalGrId(id)
 const pending = shallowRef<AcceptanceIntent>()
 // 本次未写入只允许同号重试。未登记是只读核对时的快照，换单、重新打开或再次发送即失效。
 const recovery = ref<'QUERY' | 'RETRY' | 'NOT_REGISTERED'>('QUERY')
@@ -77,20 +81,68 @@ const states: Record<string, string> = {
 }
 const label = (state: string) => t(states[state] ?? '未知')
 const intent = useOperationsIntent(() => {
-  if (pending.value && pending.value.stamp !== identityStamp()) discard(pending.value)
-  recovery.value = 'QUERY'
-  view.value = undefined
+  clearPanel()
   settled.value = undefined
-  notice.value = ''
+  // 父面板也会同步撤下上个身份的收货单。等它完成更新再核对当前身份。
+  const changed = intent.capture()
+  queueMicrotask(() => { if (intent.current(changed)) void load(false) })
 })
 const { busy } = intent
+function clearPanel() {
+  owner.value = ''
+  stamp = ''
+  snapshot = null
+  pending.value = undefined
+  recovery.value = 'QUERY'
+  view.value = undefined
+  notice.value = ''
+}
+// 持久记录只含冻结请求和本地版本。身份由服务端确认的租户、操作员分键，登录代次仅用于在途校验。
+function encode(request: AcceptanceIntent) {
+  const { requestKey, receiptId, tag, applicationId, state } = request
+  return JSON.stringify({ requestKey, receiptId, tag, applicationId, state, body: { heads: request.body.heads },
+    sent: true, revision: crypto.randomUUID() })
+}
+function decode(key: string, raw: string): AcceptanceIntent {
+  const saved = JSON.parse(raw)
+  const request = { ...saved, stamp }
+  if (!validIntent(request) || !request.sent || slot(request.receiptId) !== key || !canonicalGrId(saved.revision))
+    throw new Error('验收请求记录损坏')
+  const { requestKey, receiptId, tag, applicationId, body, state } = request
+  return { stamp, requestKey, receiptId, tag, applicationId, body: { heads: body.heads }, state, sent: true }
+}
+function unchanged(request: AcceptanceIntent) {
+  return !!owner.value && stamp === identityStamp() && request.stamp === stamp &&
+    localStorage.getItem(slot(request.receiptId)) === snapshot
+}
 function discard(request: AcceptanceIntent) {
-  if (sessionStorage.getItem(storage) === JSON.stringify(request)) sessionStorage.removeItem(storage)
-  if (pending.value === request) pending.value = undefined
+  if (pending.value !== request || !unchanged(request)) return
+  localStorage.removeItem(slot(request.receiptId))
+  snapshot = null
+  pending.value = undefined
 }
 function persist(request: AcceptanceIntent) {
-  sessionStorage.setItem(storage, JSON.stringify(request))
+  const raw = encode(request)
+  localStorage.setItem(slot(request.receiptId), raw)
+  snapshot = raw
   pending.value = request
+}
+async function migrate(current: () => boolean) {
+  const raw = sessionStorage.getItem(legacy)
+  if (!raw) return
+  const saved: unknown = JSON.parse(raw)
+  if (!validIntent(saved)) throw new Error('验收请求记录损坏')
+  if (saved.stamp !== stamp) return
+  const key = slot(saved.receiptId)
+  await navigator.locks.request(key, { mode: 'exclusive' }, async () => {
+    if (!current() || sessionStorage.getItem(legacy) !== raw) return
+    const existing = localStorage.getItem(key)
+    if (existing === null) {
+      // 旧版的回滚可能来自未明发送后的重试，不能直接放弃。
+      localStorage.setItem(key, encode(saved.sent ? saved : { ...saved, state: 'UNKNOWN' }))
+    } else if (canonicalGrId(decode(key, existing).requestKey) !== canonicalGrId(saved.requestKey)) return
+    sessionStorage.removeItem(legacy)
+  })
 }
 function online() {
   if (navigator.onLine) return true
@@ -101,14 +153,14 @@ function endRequest() {
   const original = pending.value
   if (!original || !sameTarget.value || busy.value || original.stamp !== identityStamp() || !online()) return
   if (recovery.value === 'NOT_REGISTERED') {
-    if (!window.confirm(t('结束只会清除本页保存的原编号，迟到的原请求仍可能生效。确认重新核对登记并结束？'))) return
+    if (!window.confirm(t('结束会清除本机保存的这次原编号，迟到的原请求仍可能生效。确认重新核对登记并结束？'))) return
     if (pending.value !== original || recovery.value !== 'NOT_REGISTERED') return
   } else if (original.state !== 'ROLLED_BACK') return
   void recover('end', original)
 }
 async function refresh() {
   const original = props.receipt
-  if (!original || (pending.value && sameTarget.value) || busy.value) return
+  if (!original || !owner.value || stamp !== identityStamp() || (pending.value && sameTarget.value) || busy.value) return
   const request = intent.begin()
   if (!request) return
   view.value = undefined
@@ -125,7 +177,7 @@ async function refresh() {
 function apply() {
   const current = view.value
   if (!current?.targetApplicationId || !props.receipt || !validView(current, props.receipt) ||
-      busy.value || pending.value || sessionStorage.getItem(storage)) return
+      busy.value || pending.value || !owner.value || stamp !== identityStamp()) return
   const request: AcceptanceIntent = { stamp: identityStamp(), receiptId: canonicalGrId(current.receiptId),
     requestKey: crypto.randomUUID(), tag: current.tag, body: { heads: current.heads },
     applicationId: canonicalGrId(current.targetApplicationId), state: 'UNKNOWN' }
@@ -169,97 +221,171 @@ function mismatch(original: AcceptanceIntent) {
 async function recover(action: 'send' | 'query' | 'end', source = pending.value) {
   if (!source || !sameTarget.value || busy.value || !validIntent(source) || source.stamp !== identityStamp()) return
   const send = action === 'send'
-  if (source.sent) {
-    if (pending.value !== source || sessionStorage.getItem(storage) !== JSON.stringify(source) || (send && !retryable.value)) return
-  } else if (!send || pending.value || sessionStorage.getItem(storage)) return
+  if (!owner.value || stamp !== source.stamp) return
+  if (source.sent ? pending.value !== source || (send && !retryable.value) : !send || pending.value) return
   const request = intent.begin()
   if (!request) return
+  const before = source
   const original: AcceptanceIntent = send ? { ...source, sent: true, state: 'UNKNOWN' } : source
-  const current = () => intent.current(request) && pending.value === original &&
-    sessionStorage.getItem(storage) === JSON.stringify(original)
+  const active = () => intent.current(request)
+  const current = () => active() && pending.value === original && unchanged(original)
+  const key = slot(original.receiptId)
+  const expected = snapshot
+  async function exclusive(run: () => Promise<void>) {
+    await navigator.locks.request(key, { mode: 'exclusive', ifAvailable: true }, async lock => {
+      if (!active()) return
+      if (!lock || snapshot !== expected || !unchanged(before)) {
+        syncRecord()
+        if (!lock) notice.value = '其他窗口正在处理，请稍后查询原结果'
+        return
+      }
+      // 卸载、换单或换人后，迟到响应已无效，不能让无回包的旧请求继续占锁。
+      let release!: () => void
+      const cancelled = new Promise<void>(done => { release = done })
+      const stop = watch(intent.epoch, release, { flush: 'sync' })
+      try { await Promise.race([run(), cancelled]) } finally { stop() }
+    })
+  }
   notice.value = ''
   view.value = undefined
   recovery.value = 'QUERY'
   try {
-    if (send) persist(original)
-    let result: unknown
-    let reason: string | undefined
-    let check = action === 'end'
-    if (!check) {
-      try { result = await (send ? acceptanceApi.apply(original) : acceptanceApi.query(original)) }
-      catch (failure) {
-        if (!current()) return
-        if (send) {
-          reason = writeFailure(original, !!source.sent, failure)
-          if (!reason) return
-        } else if ((failure as Failure)?.response?.status !== 404) throw failure
-        check = true
-      }
-    }
-    if (check) {
-      if (!current() || !online()) return
-      const reply = await acceptanceApi.resolve(original)
-      if (!current() || !online()) return
-      if (!matchesRegistration(reply, original)) return mismatch(original)
-      if (action === 'end') {
-        // 确认仅授权结束未登记的操作。若登记情况已变化，保留原号供本人重新查回。
-        if (reply.registration !== 'NOT_REGISTERED') {
-          notice.value = '登记情况已变化，已保留原编号，请查询原结果'
-          return
-        }
-        finishUnwritten(original, '原请求没有登记，已结束本次操作，请重新取数')
-      } else if (reply.registration === 'NOT_REGISTERED') {
-        if (reason) return finishUnwritten(original, reason)
-        recovery.value = 'NOT_REGISTERED'
-        notice.value = '服务端确认原请求没有登记，可以按原请求重试或结束本次操作'
-        return
-      } else result = reply.result
-    }
-    if (action !== 'end') {
-      if (!current()) return
-      if (!matchesAcceptance(result, original)) return mismatch(original)
-      discard(original)
-      settled.value = { request: original, result }
-    }
-  } catch (failure) {
-    if (!current()) return
-    const response = (failure as Failure)?.response
-    if (original.state === 'ROLLED_BACK') notice.value = '原请求未写入，可以按原请求重试'
-    else if (response?.status === 503 && response.data?.message === 'OWNER_SCOPE_MAPPING_UNAVAILABLE')
-      notice.value = '权限范围暂时无法确认，请保留原请求键，恢复后再查询原结果'
-    else notice.value = '验收结果待确认，请保留原请求键'
-    return
+    // 只读查询不等候仍在途的写请求。查回后的清除和所有写操作都在同一把锁内复核本地版本。
+    if (action === 'query') await execute()
+    else await exclusive(execute)
+  } catch {
+    if (intent.current(request)) notice.value = '无法安全保存或核对验收请求，请检查浏览器存储后重试'
   } finally { intent.finish(request) }
-  if (intent.current(request) && !pending.value) {
+  if (intent.current(request) && !pending.value && settled.value?.result) {
     await refresh()
-    if (intent.current(request) && !notice.value && action !== 'end') notice.value = '已取得验收原结果'
+    if (intent.current(request) && !notice.value) notice.value = '已取得验收原结果'
+  } else if (intent.current(request) && !pending.value && action === 'end') await refresh()
+
+  async function execute() {
+    if (send) persist(original)
+    try {
+      let result: unknown
+      let reason: string | undefined
+      let check = action === 'end'
+      if (!check) {
+        try { result = await (send ? acceptanceApi.apply(original) : acceptanceApi.query(original)) }
+        catch (failure) {
+          if (!current()) return
+          if (send) {
+            reason = writeFailure(original, !!before.sent, failure)
+            if (!reason) return
+          } else if ((failure as Failure)?.response?.status !== 404) throw failure
+          check = true
+        }
+      }
+      if (check) {
+        if (!current() || !online()) return
+        const reply = await acceptanceApi.resolve(original)
+        if (!current() || !online()) return
+        if (!matchesRegistration(reply, original)) return rejectMismatch()
+        if (action === 'end') {
+          // 确认仅授权结束未登记的操作。若登记情况已变化，保留原号供本人重新查回。
+          if (reply.registration !== 'NOT_REGISTERED') {
+            notice.value = '登记情况已变化，已保留原编号，请查询原结果'
+            return
+          }
+          finishUnwritten(original, '原请求没有登记，已结束本次操作，请重新取数')
+        } else if (reply.registration === 'NOT_REGISTERED') {
+          if (reason) return finishUnwritten(original, reason)
+          recovery.value = 'NOT_REGISTERED'
+          notice.value = '服务端确认原请求没有登记，可以按原请求重试或结束本次操作'
+          return
+        } else result = reply.result
+      }
+      if (action !== 'end') {
+        if (!current()) return
+        if (!matchesAcceptance(result, original)) return rejectMismatch()
+        const accepted = result
+        const settle = async () => {
+          if (!current()) return
+          discard(original)
+          settled.value = { request: original, result: accepted }
+        }
+        if (send) await settle()
+        else await exclusive(settle)
+      }
+    } catch (failure) {
+      if (!current()) return
+      const response = (failure as Failure)?.response
+      if (original.state === 'ROLLED_BACK') notice.value = '原请求未写入，可以按原请求重试'
+      else if (response?.status === 503 && response.data?.message === 'OWNER_SCOPE_MAPPING_UNAVAILABLE')
+        notice.value = '权限范围暂时无法确认，请保留原请求键，恢复后再查询原结果'
+      else notice.value = '验收结果待确认，请保留原请求键'
+      return
+    }
+  }
+  async function rejectMismatch() {
+    if (send) mismatch(original)
+    else if (original.state === 'ROLLED_BACK') await exclusive(async () => mismatch(original))
+    else notice.value = '回执与验收请求不符，请按原键查询'
   }
 }
-watch(() => props.receipt, (receipt, previous) => {
+function selectRecord() {
+  const target = props.receipt && slot(props.receipt.id)
+  const key = target && localStorage.getItem(target) !== null ? target :
+    Object.keys(localStorage).find(k => k.startsWith(owner.value))
+  snapshot = key ? localStorage.getItem(key) : null
+  pending.value = key && snapshot !== null ? decode(key, snapshot) : undefined
+}
+async function load(readReceipt = true) {
+  intent.invalidate()
+  clearPanel()
+  const request = intent.begin()
+  if (!request) return
+  const current = () => intent.current(request)
+  try {
+    const scope = await grProviderApi.scope()
+    if (!current()) return
+    const tenant = canonicalGrId(scope.tenantId), actor = canonicalGrId(scope.actorId)
+    if (!tenant || !actor) throw new Error('无法确认验收身份')
+    stamp = request.identity
+    owner.value = 'cp6_gr_acceptance_v2:' + tenant + ':' + actor + ':'
+    await migrate(current)
+    if (!current()) return
+    selectRecord()
+  } catch {
+    if (current()) {
+      notice.value = owner.value ? '验收请求记录损坏或存储不可用，请核实原请求' : '无法确认当前验收身份，请核对权限后刷新'
+      owner.value = ''
+    }
+    return
+  } finally { intent.finish(request) }
+  if (pending.value && sameTarget.value) void recover('query')
+  else if (readReceipt) void refresh()
+}
+function syncRecord() {
+  if (!owner.value || stamp !== identityStamp()) return
   intent.invalidate()
   view.value = undefined
-  recovery.value = 'QUERY'
+  settled.value = undefined
   pending.value = undefined
+  recovery.value = 'QUERY'
+  notice.value = ''
+  try {
+    selectRecord()
+    if (!pending.value || !sameTarget.value) void refresh()
+  } catch {
+    owner.value = ''
+    notice.value = '验收请求记录损坏或存储不可用，请核实原请求'
+  }
+}
+function storageChanged(event: StorageEvent) {
+  if (!owner.value || (event.key !== null && !event.key.startsWith(owner.value))) return
+  if (event.key && props.receipt && event.key !== slot(props.receipt.id) &&
+      (!pending.value || event.key !== slot(pending.value.receiptId))) return
+  syncRecord()
+}
+window.addEventListener('storage', storageChanged)
+onBeforeUnmount(() => window.removeEventListener('storage', storageChanged))
+watch(() => props.receipt, (receipt, previous) => {
   // 从历史回执打开同一张收货单时保留说明，换单或离开后清掉。
   if (previous || receipt && canonicalGrId(receipt.id) !== canonicalGrId(settled.value?.request.receiptId)) settled.value = undefined
-  notice.value = ''
-  const raw = sessionStorage.getItem(storage)
-  if (raw) {
-    try {
-      const saved: unknown = JSON.parse(raw)
-      if (!validIntent(saved)) { notice.value = '验收请求记录损坏，请核实原请求'; return }
-      if (saved.stamp === identityStamp()) {
-        // 旧版回滚记录也可能来自未明发送后的重试，不能直接放弃。
-        if (saved.sent) pending.value = saved
-        else persist({ ...saved, sent: true, state: 'UNKNOWN' })
-        if (sameTarget.value) void recover('query')
-        else void refresh()
-        return
-      }
-      discard(saved)
-    } catch { notice.value = '验收请求记录损坏，请核实原请求'; return }
-  }
-  void refresh()
+  void load()
 }, { immediate: true, flush: 'sync' })
 </script>
 

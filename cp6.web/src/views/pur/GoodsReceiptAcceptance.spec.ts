@@ -1,5 +1,5 @@
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { afterEach, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AUTH_EPOCH, AUTH_EVENT, identityStamp } from '@/auth/identity'
 import { acceptanceApi, matchesAcceptance, matchesRegistration, validView, type AcceptanceIntent,
   type AcceptanceRegistration, type AcceptanceResult, type AcceptanceView } from '@/api/pur/goodsReceiptAcceptance'
@@ -33,7 +33,38 @@ function response(intent: AcceptanceIntent): AcceptanceResult {
   return { requestKey: intent.requestKey, receiptId: intent.receiptId, tag: intent.tag, heads: intent.body.heads,
     applicationId: intent.applicationId, state: 'COMMITTED' }
 }
-afterEach(() => { vi.restoreAllMocks(); sessionStorage.clear(); localStorage.clear() })
+// 隔离夹具默认每次登录切换操作员。同一人重新登录的用例另行固定服务端身份。
+const tenant = partId
+const actor = () => localStorage.getItem(AUTH_EPOCH)!
+const slot = (receiptId = wire.receipt.id, actorId = actor(), tenantId = tenant) =>
+  'cp6_gr_acceptance_v2:' + tenantId + ':' + actorId + ':' + receiptId
+function stored(receiptId = wire.receipt.id, actorId = actor()): AcceptanceIntent | null {
+  const raw = localStorage.getItem(slot(receiptId, actorId))
+  if (!raw) return null
+  const { revision, ...saved } = JSON.parse(raw)
+  expect(revision).toBeTruthy()
+  return { ...saved, stamp: identityStamp() }
+}
+const locks = Object.getOwnPropertyDescriptor(navigator, 'locks')
+enableAutoUnmount(afterEach)
+beforeEach(() => {
+  vi.spyOn(grProviderApi, 'scope').mockImplementation(async () => ({ tenantId: tenant, actorId: actor() }))
+  const held = new Set<string>()
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: {
+    async request(name: string, options: LockOptions, run: (lock: { name: string } | null) => Promise<void>) {
+      if (held.has(name) && options.ifAvailable) return run(null)
+      held.add(name)
+      try { await run({ name }) } finally { held.delete(name) }
+    },
+  } })
+})
+afterEach(() => {
+  if (locks) Object.defineProperty(navigator, 'locks', locks)
+  else Reflect.deleteProperty(navigator, 'locks')
+  vi.restoreAllMocks()
+  sessionStorage.clear()
+  localStorage.clear()
+})
 
 // 来自隔离 HTTP 用例的真实序列化样本，只保留本组件使用的收货原件字段。
 it.each(['ready', 'applied'] as const)('核对服务端真实视图及逐叶错值 %s', phase => {
@@ -90,7 +121,7 @@ it('提交前已保存原键与正文，未回包即卸载再打开只能查原�
   const first = open()
   await flushPromises()
   await first.get('[data-test="apply"]').trigger('click')
-  const saved = JSON.parse(sessionStorage.getItem(storage)!) as AcceptanceIntent
+  const saved = stored(id)!
   expect(saved).toEqual(send.mock.calls[0]![0])
   expect(saved.state).toBe('UNKNOWN')
   first.unmount()
@@ -101,15 +132,15 @@ it('提交前已保存原键与正文，未回包即卸载再打开只能查原�
   expect(recover).toHaveBeenCalledWith(saved)
   expect(again.find('[data-test="apply"]').exists()).toBe(false)
   expect(again.find('[data-test="retry"]').exists()).toBe(false)
-  expect(sessionStorage.getItem(storage)).toBeTruthy()
+  expect(stored(id)).toBeTruthy()
   await again.get('[data-test="recover"]').trigger('click')
   await flushPromises()
-  expect(sessionStorage.getItem(storage)).toBeNull()
+  expect(stored(id)).toBeNull()
   expect(send).toHaveBeenCalledTimes(1)
   again.unmount()
 })
 
-it('明确回滚后同键重试，回包再次丢失禁止重发，换身份清除记录', async () => {
+it('明确回滚后同键重试，回包再次丢失禁止重发，换身份撤下原号且保留本人记录', async () => {
   vi.spyOn(acceptanceApi, 'read').mockResolvedValue(ready)
   const send = vi.spyOn(acceptanceApi, 'apply')
     .mockRejectedValueOnce({ response: { status: 503, data: { message: 'TECHNICAL_RETRY' } } })
@@ -122,10 +153,13 @@ it('明确回滚后同键重试，回包再次丢失禁止重发，换身份清�
   await flushPromises()
   expect(send.mock.calls[1]![0]).toEqual(send.mock.calls[0]![0])
   expect(panel.find('[data-test="retry"]').exists()).toBe(false)
+  const previous = actor()
   localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
   window.dispatchEvent(new Event(AUTH_EVENT))
   await flushPromises()
-  expect(sessionStorage.getItem(storage)).toBeNull()
+  expect(stored(id)).toBeNull()
+  expect(panel.text()).not.toContain(send.mock.calls[0]![0].requestKey)
+  expect(stored(id, previous)?.requestKey).toBe(send.mock.calls[0]![0].requestKey)
   panel.unmount()
 })
 
@@ -166,7 +200,7 @@ it('已回滚的验收可明确放弃，重新确认创建新键，版本拒绝�
   expect(send.mock.calls[1]![0].requestKey).not.toBe(send.mock.calls[0]![0].requestKey)
   expect(panel.text()).toContain('验收版本已变化')
   expect(panel.find('[data-test="recover"]').exists()).toBe(false)
-  expect(sessionStorage.getItem(storage)).toBeNull()
+  expect(stored(id)).toBeNull()
   panel.unmount()
 })
 
@@ -183,7 +217,7 @@ it('换单后不能在新对象重发旧正文，旧回包不能清除未知记�
   await flushPromises()
   expect(panel.find('[data-test="recover"]').exists()).toBe(false)
   expect(panel.find('[data-test="apply"]').exists()).toBe(false)
-  expect(JSON.parse(sessionStorage.getItem(storage)!)).toEqual(original)
+  expect(stored(id)).toEqual(original)
   expect(panel.text()).not.toContain('已取得验收原结果')
   panel.unmount()
 })
@@ -202,7 +236,6 @@ const committed = async (request: AcceptanceIntent): Promise<AcceptanceResult> =
 const registration = async (request: AcceptanceIntent, result?: AcceptanceResult): Promise<AcceptanceRegistration> => ({
   requestKey: request.requestKey, receiptId: request.receiptId, tag: request.tag, heads: request.body.heads,
   registration: result ? 'REGISTERED' : 'NOT_REGISTERED', result: result ?? null })
-const stored = () => JSON.parse(sessionStorage.getItem(storage) ?? 'null') as AcceptanceIntent | null
 async function click(panel: VueWrapper, selector: string) {
   await panel.get(selector).trigger('click')
   await flushPromises()
@@ -278,7 +311,7 @@ it('查询时权限范围仍算不出来，说明原因并保留原编号，已�
   expect(unknown.find('[data-test="retry"]').exists()).toBe(false)
   expect(stored()).toEqual(original)
   unknown.unmount()
-  sessionStorage.setItem(storage, JSON.stringify({ ...original, state: 'ROLLED_BACK' }))
+  localStorage.setItem(slot(), JSON.stringify({ ...JSON.parse(localStorage.getItem(slot())!), state: 'ROLLED_BACK' }))
   const rejected = openWire()
   await flushPromises()
   expect(rejected.text()).toContain('原请求未写入')
@@ -491,7 +524,7 @@ async function arrange(attempt: Attempt) {
 }
 
 function expectLookup(panel: VueWrapper, original: AcceptanceIntent) {
-  expect(stored()).toEqual(original)
+  expect(stored(original.receiptId)).toEqual(original)
   expect(panel.find('[data-test="recover"]').exists()).toBe(true)
   expect(panel.find('header button, [data-test="apply"], [data-test="reset"], [data-test="retry"], [data-test="end"], [data-test="original"]').exists()).toBe(false)
 }
@@ -637,12 +670,12 @@ for (const attempt of attempts) {
     post.mockRejectedValueOnce(new Error('断线'))
     await send()
     panel.unmount()
-    const raw = JSON.stringify({ ...stored(), tag })
-    sessionStorage.setItem(storage, raw)
+    const raw = JSON.stringify({ ...JSON.parse(localStorage.getItem(slot())!), tag })
+    localStorage.setItem(slot(), raw)
     const again = openWire()
     await flushPromises()
     expect(again.text()).toContain('记录损坏')
-    expect(sessionStorage.getItem(storage)).toBe(raw)
+    expect(localStorage.getItem(slot())).toBe(raw)
     expect(query).toHaveBeenCalledTimes(attempt === '首次' ? 0 : 1)
     expect(post).toHaveBeenCalledTimes(attempt === '首次' ? 1 : 2)
     again.unmount()
@@ -736,8 +769,11 @@ it.each(['取消', '离线', '断网', '不可读', '核对错标', '已登记',
     if (outcome === '未登记') {
       expect(stored()).toBeNull()
       expect(panel.find('[data-test="apply"]').exists()).toBe(true)
-    } else if (outcome === '换身份') expect(stored()).toEqual(pending())
-    else if (outcome === '换单') expect(stored()).toEqual(original)
+    } else if (outcome === '换身份') {
+      expect(sessionStorage.getItem(storage)).toBeNull()
+      expect(stored(id)).toEqual({ ...pending(), sent: true })
+      expect(stored(original.receiptId, JSON.parse(original.stamp)[0])?.requestKey).toBe(original.requestKey)
+    } else if (outcome === '换单') expect(stored()).toEqual(original)
     else {
       expectLookup(panel, original)
       query.mockImplementationOnce(committed)
@@ -759,5 +795,239 @@ it.each(['UNKNOWN', 'ROLLED_BACK'] as const)('旧版存档 %s 无发送标记，
   expect(panel.find('[data-test="reset"]').exists()).toBe(false)
   await click(panel, '[data-test="retry"]')
   expectLookup(panel, { ...original, sent: true, state: 'UNKNOWN' })
+  expect(sessionStorage.getItem(storage)).toBeNull()
+  panel.unmount()
+})
+
+it('关闭窗口结束会话，同一身份新开窗口先查回原号，不能直接重新应用', async () => {
+  const { panel, post, query, send } = await arrange('首次')
+  post.mockRejectedValueOnce(new Error('回包丢失'))
+  await send()
+  const original = post.mock.calls[0]![0]
+  panel.unmount()
+  sessionStorage.clear()
+  expect(identityStamp()).toBe(original.stamp)
+  const again = openWire()
+  try {
+    await flushPromises()
+    expect(query.mock.calls).toEqual([[original]])
+    expect(again.find('[data-test="recover"]').exists()).toBe(true)
+    expect(again.find('[data-test="apply"], [data-test="retry"]').exists()).toBe(false)
+    query.mockImplementationOnce(committed)
+    await click(again, '[data-test="recover"]')
+    expect(again.get('[data-test="original"]').text()).toContain(original.applicationId)
+    expect(post).toHaveBeenCalledTimes(1)
+  } finally { again.unmount() }
+})
+
+it('结束核对期间换人，新人也断线，原操作员再登录仍可查回自己的原号', async () => {
+  const { panel, post, resolve, query } = await arrange('重试')
+  const original = post.mock.calls[0]![0]
+  const epoch = localStorage.getItem(AUTH_EPOCH)!
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  let finish!: (reply: AcceptanceRegistration) => void
+  resolve.mockImplementationOnce(() => new Promise(done => { finish = done }))
+  await click(panel, '[data-test="end"]')
+  localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
+  window.dispatchEvent(new Event(AUTH_EVENT))
+  await flushPromises()
+  expect(panel.text()).not.toContain(original.requestKey)
+  expect(panel.find('[data-test="recover"], [data-test="retry"], [data-test="end"]').exists()).toBe(false)
+  post.mockRejectedValueOnce(new Error('断线'))
+  await click(panel, 'header button')
+  await click(panel, '[data-test="apply"]')
+  const next = post.mock.calls[1]![0]
+  expect(next.requestKey).not.toBe(original.requestKey)
+  finish(await registration(original))
+  await flushPromises()
+  expect(panel.text()).toContain(next.requestKey)
+  panel.unmount()
+  localStorage.setItem(AUTH_EPOCH, epoch)
+  const again = openWire()
+  try {
+    await flushPromises()
+    expect(again.text()).toContain(original.requestKey)
+    expect(again.text()).not.toContain(next.requestKey)
+    expect(query.mock.calls).toEqual([[original], [original]])
+    expect(post).toHaveBeenCalledTimes(2)
+  } finally { again.unmount() }
+})
+
+function changeIdentity() {
+  localStorage.setItem(AUTH_EPOCH, crypto.randomUUID())
+  window.dispatchEvent(new Event(AUTH_EVENT))
+}
+function syncTab(key = slot()) {
+  window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key), storageArea: localStorage }))
+}
+
+it('同名跨租户、同租户换人均不展示原号，本人新登录代次重新绑定后只能先查', async () => {
+  const scope = vi.mocked(grProviderApi.scope)
+  scope.mockResolvedValue({ tenantId: tenant, actorId: id })
+  const { panel, post, query, send } = await arrange('首次')
+  post.mockRejectedValueOnce(new Error('断线'))
+  await send()
+  const original = post.mock.calls[0]![0]
+  const raw = localStorage.getItem(slot(wire.receipt.id, id))!
+  expect(Object.keys(JSON.parse(raw)).sort()).toEqual(
+    ['applicationId', 'body', 'receiptId', 'requestKey', 'revision', 'sent', 'state', 'tag'])
+  for (const other of [{ tenantId: id, actorId: id }, { tenantId: tenant, actorId: target }]) {
+    scope.mockResolvedValue(other)
+    changeIdentity()
+    await flushPromises()
+    expect(panel.text()).not.toContain(original.requestKey)
+    expect(panel.find('[data-test="recover"], [data-test="retry"]').exists()).toBe(false)
+    expect(query).not.toHaveBeenCalled()
+  }
+  scope.mockResolvedValue({ tenantId: tenant.toUpperCase(), actorId: id.toUpperCase() })
+  changeIdentity()
+  await flushPromises()
+  expect(identityStamp()).not.toBe(original.stamp)
+  expect(query.mock.calls).toEqual([[{ ...original, stamp: identityStamp() }]])
+  expect(panel.text()).toContain(original.requestKey)
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(localStorage.getItem(slot(wire.receipt.id, id))).toBe(raw)
+  panel.unmount()
+})
+
+it.each(['查回', '确认结束'] as const)('两个标签页同时操作只发送一次，另一页%s后同步撤下原号', async outcome => {
+  const { panel, post, query, resolve, send } = await arrange('首次')
+  const other = openWire()
+  await flushPromises()
+  post.mockRejectedValueOnce(new Error('断线'))
+  await Promise.all([send(), click(other, '[data-test="apply"]')])
+  expect(post).toHaveBeenCalledTimes(1)
+  const original = post.mock.calls[0]![0]
+  syncTab()
+  await flushPromises()
+  for (const w of [panel, other]) expectLookup(w, original)
+  if (outcome === '查回') {
+    query.mockImplementationOnce(committed)
+    await click(other, '[data-test="recover"]')
+  } else {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    resolve.mockImplementation(r => registration(r))
+    await click(other, '[data-test="recover"]')
+    await click(other, '[data-test="end"]')
+    expect(resolve).toHaveBeenCalledTimes(2)
+  }
+  expect(stored()).toBeNull()
+  syncTab()
+  await flushPromises()
+  expect(panel.find('[data-test="recover"], [data-test="retry"]').exists()).toBe(false)
+  expect(panel.text()).not.toContain(original.requestKey)
+  expect(post).toHaveBeenCalledTimes(1)
+  panel.unmount()
+  other.unmount()
+})
+
+it('另一页已重试相同正文，旧未登记结论不能再重试或结束，旧查询不能清新记录', async () => {
+  const { panel, post, resolve, query } = await arrange('重试')
+  resolve.mockImplementation(r => registration(r))
+  const other = openWire()
+  await flushPromises()
+  const before = localStorage.getItem(slot())
+  post.mockRejectedValueOnce(new Error('断线'))
+  await click(panel, '[data-test="retry"]')
+  const after = localStorage.getItem(slot())
+  expect(after).not.toBe(before)
+  await click(other, '[data-test="retry"]')
+  expect(post).toHaveBeenCalledTimes(2)
+  syncTab()
+  await flushPromises()
+  expectLookup(other, post.mock.calls[0]![0])
+  let finish!: (value: AcceptanceResult) => void
+  query.mockImplementationOnce(() => new Promise(done => { finish = done }))
+  await click(other, '[data-test="recover"]')
+  await click(panel, '[data-test="recover"]')
+  post.mockRejectedValueOnce(new Error('第二次断线'))
+  await click(panel, '[data-test="retry"]')
+  finish(await committed(post.mock.calls[0]![0]))
+  await flushPromises()
+  expect(other.find('[data-test="original"]').exists()).toBe(false)
+  expect(stored()).toEqual(post.mock.calls[0]![0])
+  panel.unmount()
+  other.unmount()
+})
+
+it('本机保存失败不发请求，重新取得身份之前不能采用原件', async () => {
+  const { panel, post, send } = await arrange('首次')
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('空间不足') })
+  await send()
+  expect(post).not.toHaveBeenCalled()
+  expect(panel.text()).toContain('保存')
+  write.mockRestore()
+  panel.unmount()
+  vi.mocked(grProviderApi.scope).mockRejectedValueOnce(missing)
+  const again = openWire()
+  await flushPromises()
+  expect(again.find('[data-test="apply"]').exists()).toBe(false)
+  await click(again, 'header button')
+  expect(again.find('[data-test="apply"]').exists()).toBe(true)
+  again.unmount()
+})
+
+it('两个窗口各自打开一单，按收货单分别保存，查回一单不动另一单', async () => {
+  const { panel, post, send, query } = await arrange('首次')
+  vi.mocked(acceptanceApi.read).mockResolvedValueOnce(ready)
+  const other = open()
+  await flushPromises()
+  post.mockRejectedValue(new Error('断线'))
+  await Promise.all([send(), click(other, '[data-test="apply"]')])
+  const a = post.mock.calls.find(([r]) => r.receiptId === wire.receipt.id)![0]
+  const b = post.mock.calls.find(([r]) => r.receiptId === id)![0]
+  expectLookup(panel, a)
+  expectLookup(other, b)
+  other.unmount()
+  const reopened = open()
+  await flushPromises()
+  expect(query.mock.calls).toEqual([[b]])
+  query.mockResolvedValueOnce(response(b))
+  await click(reopened, '[data-test="recover"]')
+  syncTab(slot(id))
+  await flushPromises()
+  expect(stored(id)).toBeNull()
+  expectLookup(panel, a)
+  expect(post).toHaveBeenCalledTimes(2)
+  panel.unmount()
+  reopened.unmount()
+})
+
+it('旧身份的取数迟到不读前人的存档，换回本人后仍可恢复', async () => {
+  const { original } = await loseReply()
+  const first = actor()
+  let complete!: (scope: { tenantId: string; actorId: string }) => void
+  vi.mocked(grProviderApi.scope).mockImplementationOnce(() => new Promise(done => { complete = done }))
+  const query = vi.spyOn(acceptanceApi, 'query').mockRejectedValue(new Error('断线'))
+  const panel = openWire()
+  changeIdentity()
+  await flushPromises()
+  complete({ tenantId: tenant, actorId: first })
+  await flushPromises()
+  expect(query).not.toHaveBeenCalled()
+  expect(panel.text()).not.toContain(original.requestKey)
+  vi.mocked(grProviderApi.scope).mockResolvedValue({ tenantId: tenant, actorId: first })
+  changeIdentity()
+  await flushPromises()
+  expect(panel.text()).toContain(original.requestKey)
+  expect(query).toHaveBeenCalledTimes(1)
+  panel.unmount()
+})
+
+it('旧标签页的另一编号不覆盖本人已有记录，异身份也不迁移旧档', async () => {
+  const { original } = await loseReply()
+  const legacy = JSON.stringify({ ...original, requestKey: crypto.randomUUID() })
+  sessionStorage.setItem(storage, legacy)
+  const query = vi.spyOn(acceptanceApi, 'query').mockRejectedValue(new Error('断线'))
+  const panel = openWire()
+  await flushPromises()
+  expectLookup(panel, original)
+  expect(sessionStorage.getItem(storage)).toBe(legacy)
+  changeIdentity()
+  await flushPromises()
+  expect(query.mock.calls).toEqual([[original]])
+  expect(sessionStorage.getItem(storage)).toBe(legacy)
+  expect(stored()).toBeNull()
+  expect(panel.text()).not.toContain(original.requestKey)
   panel.unmount()
 })
