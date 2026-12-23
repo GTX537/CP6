@@ -1346,6 +1346,7 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ILotTraceService, CP6.Core.Serv
 
 // 4.16 MSBBWM140 キッティング・組立
 builder.Services.AddScoped<CP6.Core.Services.Wms.IKittingService, CP6.Core.Services.Wms.KittingService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.KitPlanningOwnerV1>();
 
 // 4.17 MSBBWM110/120/130 Logistics（スロッティング + 補充 + クロスドック）
 builder.Services.AddScoped<CP6.Core.Services.Wms.ICrossDockService, CP6.Core.Services.Wms.CrossDockService>();
