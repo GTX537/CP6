@@ -44,6 +44,25 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var unexpected = new List<string>();
         foreach (var corruption in new[]
         {
+            """ALTER TABLE public."T_WmsBin" DISABLE TRIGGER warehouse_draft_use""",
+            """ALTER TABLE public."T_WmsBin" DISABLE TRIGGER location_initialization_bin""",
+            """ALTER TABLE public."T_WmsBin" DISABLE TRIGGER cp6_rowversion_v1""",
+            """ALTER TABLE public."T_WmsBin" DISABLE TRIGGER space_bin_anchor""",
+            """DROP TRIGGER space_bin_delete ON public."T_WmsBin" """,
+            """DROP TRIGGER space_bin_truncate ON public."T_WmsBin" """,
+            """ALTER TABLE cp6_space_bin_v1.batches DISABLE TRIGGER space_bin_complete""",
+            """ALTER TABLE cp6_space_bin_v1.members DISABLE TRIGGER space_bin_immutable""",
+            """ALTER TABLE public."T_WmsBin" RENAME COLUMN "WarehouseCd" TO "Lost" """,
+            """
+            DROP TRIGGER warehouse_draft_use ON public."T_WmsBin";
+            CREATE TRIGGER warehouse_draft_use BEFORE INSERT OR UPDATE ON public."T_WmsBin"
+              FOR EACH ROW EXECUTE FUNCTION cp6_warehouse_draft_v1.use_guard('WarehouseCd')
+            """,
+            """
+            DROP TRIGGER warehouse_draft_use ON public."T_WmsBin";
+            CREATE TRIGGER warehouse_draft_use BEFORE INSERT OR UPDATE ON public."T_WmsBin"
+              FOR EACH ROW EXECUTE FUNCTION cp6_space_bin_v1.use_guard('WarehouseCode')
+            """,
             """ALTER TABLE public."Space_PutawayRecommendation" RENAME COLUMN "WarehouseCode" TO "LegacyCode" """,
             """ALTER TABLE public."Space_DispatchRecommendation" RENAME COLUMN "TenantId" TO "LegacyTenant" """,
             """ALTER TABLE public."Space_LocationExternalBinding" DROP COLUMN "WarehouseCode" """,

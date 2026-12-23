@@ -1,0 +1,500 @@
+{
+  "normal": {
+    "commandId": "b2000000-0000-4000-8000-000000000002",
+    "input": {
+      "commandId": "b2000000-0000-4000-8000-000000000002",
+      "captureId": "b1000000-0000-4000-8000-000000000001",
+      "roots": [
+        {
+          "rootId": "a1000000-0000-4000-8000-000000000001",
+          "snapshotRef": {
+            "owner": "Main.Mes.WorkOrderSnapshot.v1",
+            "id": "10000000-0000-4000-8000-000000000004",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "priority": "URGENT",
+          "changes": [
+            {
+              "occurrenceId": "c0000000-0000-4000-8000-000000000001",
+              "interval": {
+                "start": "2026-12-24T01:00:00.123456Z",
+                "end": "2026-12-24T02:00:00.123456Z"
+              }
+            }
+          ]
+        },
+        {
+          "rootId": "a2000000-0000-4000-8000-000000000002",
+          "snapshotRef": {
+            "owner": "Main.Mes.WorkOrderSnapshot.v1",
+            "id": "10000000-0000-4000-8000-000000000005",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "priority": "NORMAL",
+          "changes": []
+        }
+      ],
+      "reason": "SIMULATED 排程复核",
+      "window": {
+        "start": "2026-12-24T00:00:00.000000Z",
+        "end": "2026-12-24T10:00:00.000000Z"
+      },
+      "estimateMinutes": 37
+    },
+    "capture": {
+      "captureId": "b1000000-0000-4000-8000-000000000001",
+      "asOf": "2026-12-22T20:42:05.6397229+00:00",
+      "expiresAt": "2026-12-22T21:12:05.6397229+00:00",
+      "siteRef": {
+        "owner": "Main.Space.PhysicalSiteIdentity.v1",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "version": "1",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "roots": [
+        {
+          "rootId": "a1000000-0000-4000-8000-000000000001",
+          "workOrderNo": "SIMULATED-A",
+          "snapshotRef": {
+            "owner": "Main.Mes.WorkOrderSnapshot.v1",
+            "id": "10000000-0000-4000-8000-000000000004",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "siteRef": {
+            "owner": "Main.Space.PhysicalSiteIdentity.v1",
+            "id": "10000000-0000-4000-8000-000000000001",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "quantity": "10",
+          "unit": "件",
+          "priority": "URGENT",
+          "deliveryDate": "2026-12-23T10:00:00",
+          "operations": [
+            {
+              "occurrenceId": "c0000000-0000-4000-8000-000000000001",
+              "processCode": "CUT",
+              "name": "模拟工序1",
+              "routeSortOrder": 1,
+              "dependsOn": [],
+              "resources": [
+                {
+                  "owner": "Main.Mes.ResourceSource.v1",
+                  "kind": "MACHINE",
+                  "id": "10000000-0000-4000-8000-000000000002",
+                  "version": "1",
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ],
+              "executionState": "UNKNOWN",
+              "plannedInterval": null,
+              "actualInterval": null,
+              "plannedReason": "UNPLANNED",
+              "actualReason": "EXECUTION_UNKNOWN",
+              "plannedStartLocal": null,
+              "plannedEndLocal": null,
+              "actualStartLocal": null,
+              "actualEndLocal": null,
+              "goodQty": null,
+              "defectQty": null,
+              "actualStart": null,
+              "actualEnd": null,
+              "executionGeneration": null,
+              "executionRevision": null,
+              "executionOperationId": null,
+              "resourceChanged": false,
+              "resourceCutDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "resourceWindows": [
+                {
+                  "resource": {
+                    "owner": "Main.Mes.ResourceSource.v1",
+                    "kind": "MACHINE",
+                    "id": "10000000-0000-4000-8000-000000000002",
+                    "version": "1",
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "active": [
+                    {
+                      "start": "2026-12-19T00:00:00+00:00",
+                      "end": null
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "occurrenceId": "c0000000-0000-4000-8000-000000000002",
+              "processCode": "CUT",
+              "name": "模拟工序2",
+              "routeSortOrder": 2,
+              "dependsOn": [
+                "c0000000-0000-4000-8000-000000000001"
+              ],
+              "resources": [
+                {
+                  "owner": "Main.Mes.ResourceSource.v1",
+                  "kind": "MACHINE",
+                  "id": "10000000-0000-4000-8000-000000000002",
+                  "version": "1",
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ],
+              "executionState": "UNKNOWN",
+              "plannedInterval": null,
+              "actualInterval": null,
+              "plannedReason": "UNPLANNED",
+              "actualReason": "EXECUTION_UNKNOWN",
+              "plannedStartLocal": null,
+              "plannedEndLocal": null,
+              "actualStartLocal": null,
+              "actualEndLocal": null,
+              "goodQty": null,
+              "defectQty": null,
+              "actualStart": null,
+              "actualEnd": null,
+              "executionGeneration": null,
+              "executionRevision": null,
+              "executionOperationId": null,
+              "resourceChanged": false,
+              "resourceCutDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "resourceWindows": [
+                {
+                  "resource": {
+                    "owner": "Main.Mes.ResourceSource.v1",
+                    "kind": "MACHINE",
+                    "id": "10000000-0000-4000-8000-000000000002",
+                    "version": "1",
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "active": [
+                    {
+                      "start": "2026-12-19T00:00:00+00:00",
+                      "end": null
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rootInterval": null,
+          "rootStartLocal": null,
+          "rootEndLocal": null
+        },
+        {
+          "rootId": "a2000000-0000-4000-8000-000000000002",
+          "workOrderNo": "SIMULATED-B",
+          "snapshotRef": {
+            "owner": "Main.Mes.WorkOrderSnapshot.v1",
+            "id": "10000000-0000-4000-8000-000000000005",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "siteRef": {
+            "owner": "Main.Space.PhysicalSiteIdentity.v1",
+            "id": "10000000-0000-4000-8000-000000000001",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "quantity": "20",
+          "unit": "kg",
+          "priority": "NORMAL",
+          "deliveryDate": null,
+          "operations": [
+            {
+              "occurrenceId": "c0000000-0000-4000-8000-000000000003",
+              "processCode": "CUT",
+              "name": "模拟工序3",
+              "routeSortOrder": 3,
+              "dependsOn": [],
+              "resources": [
+                {
+                  "owner": "Main.Mes.ResourceSource.v1",
+                  "kind": "MACHINE",
+                  "id": "10000000-0000-4000-8000-000000000003",
+                  "version": "1",
+                  "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ],
+              "executionState": "STARTED",
+              "plannedInterval": null,
+              "actualInterval": null,
+              "plannedReason": "UNPLANNED",
+              "actualReason": "EXECUTION_END_UNKNOWN",
+              "plannedStartLocal": null,
+              "plannedEndLocal": null,
+              "actualStartLocal": null,
+              "actualEndLocal": null,
+              "goodQty": "1.00000001",
+              "defectQty": "0",
+              "actualStart": "2026-12-21T05:30:00+00:00",
+              "actualEnd": null,
+              "executionGeneration": "d0000000-0000-4000-8000-000000000001",
+              "executionRevision": "2",
+              "executionOperationId": "d0000000-0000-4000-8000-000000000002",
+              "resourceChanged": false,
+              "resourceCutDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "resourceWindows": [
+                {
+                  "resource": {
+                    "owner": "Main.Mes.ResourceSource.v1",
+                    "kind": "MACHINE",
+                    "id": "10000000-0000-4000-8000-000000000003",
+                    "version": "1",
+                    "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "active": [
+                    {
+                      "start": "2026-12-19T00:00:00+00:00",
+                      "end": null
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rootInterval": null,
+          "rootStartLocal": null,
+          "rootEndLocal": null
+        }
+      ],
+      "digest": "bef41b4c15e9c10834767c3a5b2b195d4a02f3edbddb6b97284c5eaa0ccfcadb"
+    },
+    "groups": [
+      {
+        "rootId": "a1000000-0000-4000-8000-000000000001",
+        "snapshotRef": {
+          "owner": "Main.Mes.WorkOrderSnapshot.v1",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "priority": "URGENT",
+        "envelope": {
+          "start": "2026-12-24T01:00:00.123456Z",
+          "end": "2026-12-24T02:37:00.123456Z"
+        },
+        "items": [
+          {
+            "occurrenceId": "c0000000-0000-4000-8000-000000000001",
+            "rank": 1,
+            "proposedInterval": {
+              "start": "2026-12-24T01:00:00.123456Z",
+              "end": "2026-12-24T02:00:00.123456Z"
+            },
+            "basis": "MANUAL",
+            "reasons": [
+              "UNKNOWN_CONSTRAINT",
+              "RESOURCE_CLAIM_UNPROVEN",
+              "EXECUTION_UNKNOWN"
+            ]
+          },
+          {
+            "occurrenceId": "c0000000-0000-4000-8000-000000000002",
+            "rank": 2,
+            "proposedInterval": {
+              "start": "2026-12-24T02:00:00.123456Z",
+              "end": "2026-12-24T02:37:00.123456Z"
+            },
+            "basis": "EXPLICIT_ESTIMATE",
+            "reasons": [
+              "UNKNOWN_CONSTRAINT",
+              "RESOURCE_CLAIM_UNPROVEN",
+              "EXECUTION_UNKNOWN"
+            ]
+          }
+        ],
+        "gates": [
+          "WO_DOMAINS_UNPROVEN",
+          "APPLY_NOT_ADOPTED"
+        ]
+      },
+      {
+        "rootId": "a2000000-0000-4000-8000-000000000002",
+        "snapshotRef": {
+          "owner": "Main.Mes.WorkOrderSnapshot.v1",
+          "id": "10000000-0000-4000-8000-000000000005",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "priority": "NORMAL",
+        "envelope": null,
+        "items": [
+          {
+            "occurrenceId": "c0000000-0000-4000-8000-000000000003",
+            "rank": 3,
+            "proposedInterval": null,
+            "basis": "NONE",
+            "reasons": [
+              "UNKNOWN_CONSTRAINT",
+              "RESOURCE_CLAIM_UNPROVEN",
+              "EXECUTION_LOCKED",
+              "RESOURCE_BUSY_UNKNOWN"
+            ]
+          }
+        ],
+        "gates": [
+          "WO_DOMAINS_UNPROVEN",
+          "APPLY_NOT_ADOPTED",
+          "ROOT_ENVELOPE_UNRESOLVED"
+        ]
+      }
+    ],
+    "queues": [
+      {
+        "resource": {
+          "owner": "Main.Mes.ResourceSource.v1",
+          "kind": "MACHINE",
+          "id": "10000000-0000-4000-8000-000000000002",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "positions": [
+          {
+            "occurrenceKey": "a1000000-0000-4000-8000-000000000001/10000000-0000-4000-8000-000000000004/c0000000-0000-4000-8000-000000000001",
+            "ordinal": 1,
+            "state": "WAITING"
+          },
+          {
+            "occurrenceKey": "a1000000-0000-4000-8000-000000000001/10000000-0000-4000-8000-000000000004/c0000000-0000-4000-8000-000000000002",
+            "ordinal": 2,
+            "state": "WAITING"
+          }
+        ],
+        "completeForWrite": false
+      },
+      {
+        "resource": {
+          "owner": "Main.Mes.ResourceSource.v1",
+          "kind": "MACHINE",
+          "id": "10000000-0000-4000-8000-000000000003",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "positions": [
+          {
+            "occurrenceKey": "a2000000-0000-4000-8000-000000000002/10000000-0000-4000-8000-000000000005/c0000000-0000-4000-8000-000000000003",
+            "ordinal": 1,
+            "state": "LOCKED_IN_EXECUTION"
+          }
+        ],
+        "completeForWrite": false
+      }
+    ],
+    "manifestDigest": "823d65ed3ea76f5b048673b17b3884a3c793ed1bc7b84bb49b596d22c2689f45",
+    "algorithm": "WO_PRIORITY_DUE_ROUTE_PREVIEW_V1",
+    "frozenAt": "2026-12-22T20:42:05.819898+00:00",
+    "eligible": false,
+    "canStart": false
+  },
+  "blank": {
+    "commandId": "b3000000-0000-4000-8000-000000000003",
+    "input": {
+      "commandId": "b3000000-0000-4000-8000-000000000003",
+      "captureId": "b1000000-0000-4000-8000-000000000001",
+      "roots": [
+        {
+          "rootId": "a1000000-0000-4000-8000-000000000001",
+          "snapshotRef": {
+            "owner": "Main.Mes.WorkOrderSnapshot.v1",
+            "id": "10000000-0000-4000-8000-000000000004",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "priority": "URGENT",
+          "changes": []
+        },
+        {
+          "rootId": "a2000000-0000-4000-8000-000000000002",
+          "snapshotRef": {
+            "owner": "Main.Mes.WorkOrderSnapshot.v1",
+            "id": "10000000-0000-4000-8000-000000000005",
+            "version": "1",
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "priority": "NORMAL",
+          "changes": []
+        }
+      ],
+      "reason": "SIMULATED 排程复核",
+      "window": null,
+      "estimateMinutes": null
+    },
+    "groups": [
+      {
+        "rootId": "a1000000-0000-4000-8000-000000000001",
+        "snapshotRef": {
+          "owner": "Main.Mes.WorkOrderSnapshot.v1",
+          "id": "10000000-0000-4000-8000-000000000004",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "priority": "URGENT",
+        "envelope": null,
+        "items": [
+          {
+            "occurrenceId": "c0000000-0000-4000-8000-000000000001",
+            "rank": 1,
+            "proposedInterval": null,
+            "basis": "NONE",
+            "reasons": [
+              "UNKNOWN_CONSTRAINT",
+              "RESOURCE_CLAIM_UNPROVEN",
+              "EXECUTION_UNKNOWN"
+            ]
+          },
+          {
+            "occurrenceId": "c0000000-0000-4000-8000-000000000002",
+            "rank": 2,
+            "proposedInterval": null,
+            "basis": "NONE",
+            "reasons": [
+              "UNKNOWN_CONSTRAINT",
+              "RESOURCE_CLAIM_UNPROVEN",
+              "EXECUTION_UNKNOWN"
+            ]
+          }
+        ],
+        "gates": [
+          "WO_DOMAINS_UNPROVEN",
+          "APPLY_NOT_ADOPTED",
+          "ROOT_ENVELOPE_UNRESOLVED"
+        ]
+      },
+      {
+        "rootId": "a2000000-0000-4000-8000-000000000002",
+        "snapshotRef": {
+          "owner": "Main.Mes.WorkOrderSnapshot.v1",
+          "id": "10000000-0000-4000-8000-000000000005",
+          "version": "1",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "priority": "NORMAL",
+        "envelope": null,
+        "items": [
+          {
+            "occurrenceId": "c0000000-0000-4000-8000-000000000003",
+            "rank": 3,
+            "proposedInterval": null,
+            "basis": "NONE",
+            "reasons": [
+              "UNKNOWN_CONSTRAINT",
+              "RESOURCE_CLAIM_UNPROVEN",
+              "EXECUTION_LOCKED",
+              "RESOURCE_BUSY_UNKNOWN"
+            ]
+          }
+        ],
+        "gates": [
+          "WO_DOMAINS_UNPROVEN",
+          "APPLY_NOT_ADOPTED",
+          "ROOT_ENVELOPE_UNRESOLVED"
+        ]
+      }
+    ],
+    "manifestDigest": "c2851c1ba91a1912dd9a2382586ff9ea39aa537427bd4b6cb382a44f671482cd",
+    "frozenAt": "2026-12-22T20:42:05.854542+00:00"
+  }
+}
