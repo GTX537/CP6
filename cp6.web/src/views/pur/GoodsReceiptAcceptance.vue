@@ -6,7 +6,7 @@
     </header>
     <p v-if="notice" role="status">{{ t(notice) }}</p>
     <p v-if="pending && !sameTarget">{{ t('请返回原收货单确认验收请求') }} {{ pending.receiptId }}</p>
-    <div v-else-if="pending" class="recovery">
+    <div v-else-if="pending && settled?.request !== pending" class="recovery">
       <span>{{ t('待确认的验收请求') }} {{ pending.requestKey }}</span>
       <button data-test="recover" type="button" :disabled="busy" @click="recover('query')">{{ t('查询原结果') }}</button>
       <button v-if="retryable" data-test="retry" type="button" :disabled="busy" @click="recover('send')">{{ t('按原请求重试') }}</button>
@@ -158,13 +158,14 @@ function endRequest() {
   } else if (original.state !== 'ROLLED_BACK') return
   void recover('end', original)
 }
-async function refresh() {
+const handledElsewhere = '已在其他窗口处理，验收状态已更新，请核对当前决定'
+async function refresh(message = '') {
   const original = props.receipt
   if (!original || !owner.value || stamp !== identityStamp() || (pending.value && sameTarget.value) || busy.value) return
   const request = intent.begin()
   if (!request) return
   view.value = undefined
-  notice.value = ''
+  notice.value = message
   try {
     const result = await acceptanceApi.read(canonicalGrId(original.id))
     if (!intent.current(request) || original !== props.receipt) return
@@ -174,10 +175,16 @@ async function refresh() {
     if (intent.current(request)) notice.value = '无法读取验收状态，请核对原件与权限'
   } finally { intent.finish(request) }
 }
+const lockUnavailable = '浏览器页面锁不可用，无法安全操作，未发送请求。请换用支持页面锁的浏览器或通过安全连接重新打开'
 function apply() {
   const current = view.value
   if (!current?.targetApplicationId || !props.receipt || !validView(current, props.receipt) ||
       busy.value || pending.value || !owner.value || stamp !== identityStamp()) return
+  // 非安全连接下，页面锁和随机编号接口可能同时不可用。
+  if (!navigator.locks?.request) {
+    notice.value = lockUnavailable
+    return
+  }
   const request: AcceptanceIntent = { stamp: identityStamp(), receiptId: canonicalGrId(current.receiptId),
     requestKey: crypto.randomUUID(), tag: current.tag, body: { heads: current.heads },
     applicationId: canonicalGrId(current.targetApplicationId), state: 'UNKNOWN' }
@@ -231,8 +238,21 @@ async function recover(action: 'send' | 'query' | 'end', source = pending.value)
   const current = () => active() && pending.value === original && unchanged(original)
   const key = slot(original.receiptId)
   const expected = snapshot
-  async function exclusive(run: () => Promise<void>) {
-    await navigator.locks.request(key, { mode: 'exclusive', ifAvailable: true }, async lock => {
+  async function exclusive(run: () => Promise<void>, accepted?: AcceptanceResult) {
+    let entered = false
+    try {
+      await navigator.locks.request(key, { mode: 'exclusive', ifAvailable: true }, locked)
+    } catch (error) {
+      // 回调内的存储失败和浏览器拒绝取锁需要分别处理。
+      if (entered) throw error
+      if (!active()) return
+      if (accepted && current()) {
+        settled.value = { request: original, result: accepted }
+        notice.value = '验收已提交。浏览器页面锁不可用，暂时保留原编号。请换用支持页面锁的浏览器或通过安全连接重新打开'
+      } else notice.value = lockUnavailable
+    }
+    async function locked(lock: Lock | null) {
+      entered = true
       if (!active()) return
       if (!lock || snapshot !== expected || !unchanged(before)) {
         syncRecord()
@@ -244,7 +264,7 @@ async function recover(action: 'send' | 'query' | 'end', source = pending.value)
       const cancelled = new Promise<void>(done => { release = done })
       const stop = watch(intent.epoch, release, { flush: 'sync' })
       try { await Promise.race([run(), cancelled]) } finally { stop() }
-    })
+    }
   }
   notice.value = ''
   view.value = undefined
@@ -262,6 +282,25 @@ async function recover(action: 'send' | 'query' | 'end', source = pending.value)
   } else if (intent.current(request) && !pending.value && action === 'end') await refresh()
 
   async function execute() {
+    if (send && !before.sent) {
+      // 另一窗口可能已完成并清号，空快照本身不能证明旧按钮仍然有效。
+      const receipt = props.receipt
+      let latest: AcceptanceView | undefined
+      try { latest = await acceptanceApi.read(original.receiptId) }
+      catch { /* 读取失败与无效视图均须刷新后重新确认。 */ }
+      if (!active() || !receipt || receipt !== props.receipt) return
+      if (snapshot !== expected || !unchanged(before)) return syncRecord()
+      if (!validView(latest, receipt)) {
+        notice.value = '无法核对当前验收决定，未发送请求。请核对原件与权限，刷新验收状态后重试'
+        return
+      }
+      if (canonicalGrId(latest.targetApplicationId) !== original.applicationId ||
+          latest.tag !== original.tag || latest.heads !== original.body.heads) {
+        view.value = latest
+        notice.value = handledElsewhere
+        return
+      }
+    }
     if (send) persist(original)
     try {
       let result: unknown
@@ -307,7 +346,7 @@ async function recover(action: 'send' | 'query' | 'end', source = pending.value)
           settled.value = { request: original, result: accepted }
         }
         if (send) await settle()
-        else await exclusive(settle)
+        else await exclusive(settle, accepted)
       }
     } catch (failure) {
       if (!current()) return
@@ -360,6 +399,8 @@ async function load(readReceipt = true) {
 }
 function syncRecord() {
   if (!owner.value || stamp !== identityStamp()) return
+  // 清号通知可能晚于锁内重读。自动刷新时保留刚显示的处理说明。
+  const message = notice.value === handledElsewhere ? handledElsewhere : ''
   intent.invalidate()
   view.value = undefined
   settled.value = undefined
@@ -368,7 +409,7 @@ function syncRecord() {
   notice.value = ''
   try {
     selectRecord()
-    if (!pending.value || !sameTarget.value) void refresh()
+    if (!pending.value || !sameTarget.value) void refresh(message)
   } catch {
     owner.value = ''
     notice.value = '验收请求记录损坏或存储不可用，请核实原请求'

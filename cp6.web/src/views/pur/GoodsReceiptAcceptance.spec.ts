@@ -121,6 +121,7 @@ it('提交前已保存原键与正文，未回包即卸载再打开只能查原�
   const first = open()
   await flushPromises()
   await first.get('[data-test="apply"]').trigger('click')
+  await flushPromises()
   const saved = stored(id)!
   expect(saved).toEqual(send.mock.calls[0]![0])
   expect(saved.state).toBe('UNKNOWN')
@@ -211,6 +212,7 @@ it('换单后不能在新对象重发旧正文，旧回包不能清除未知记�
   const panel = open()
   await flushPromises()
   await panel.get('[data-test="apply"]').trigger('click')
+  await flushPromises()
   const original = send.mock.calls[0]![0]
   await panel.setProps({ receipt: { ...receipt, id: partId } })
   resolve(response(original))
@@ -241,11 +243,12 @@ async function click(panel: VueWrapper, selector: string) {
   await flushPromises()
 }
 async function loseReply() {
-  vi.spyOn(acceptanceApi, 'read').mockResolvedValueOnce(wire.ready).mockResolvedValue(wire.applied)
+  const read = vi.spyOn(acceptanceApi, 'read').mockResolvedValue(wire.ready)
   const post = vi.spyOn(acceptanceApi, 'apply').mockRejectedValueOnce(new Error('断线')).mockImplementation(committed)
   const panel = openWire()
   await flushPromises()
   await click(panel, '[data-test="apply"]')
+  read.mockResolvedValue(wire.applied)
   expect(stored()).toEqual(post.mock.calls[0]![0])
   panel.unmount()
   return { post, original: post.mock.calls[0]![0] }
@@ -398,7 +401,7 @@ it('查回期间换身份，不再用新身份核对旧请求', async () => {
 it('已登记后收到迟到的同槽冲突，刷新后只保留库存事实，不显示旧验收与订单量', async () => {
   const conflict: AcceptanceView = { ...wire.ready, projectedScope: '1', tag: wire.applied.tag,
     commercial: 'CONFLICT', targetApplicationId: null }
-  vi.spyOn(acceptanceApi, 'read').mockResolvedValueOnce(wire.ready).mockResolvedValueOnce(wire.applied)
+  vi.spyOn(acceptanceApi, 'read').mockResolvedValueOnce(wire.ready).mockResolvedValueOnce(wire.ready).mockResolvedValueOnce(wire.applied)
     .mockResolvedValueOnce(conflict)
   const post = vi.spyOn(acceptanceApi, 'apply').mockImplementation(committed)
   const panel = openWire()
@@ -466,7 +469,7 @@ it('没有载入收货单时重试被拒绝，原因和原单号仍可见', asyn
 
 // 首次核对只能看到当时的登记。原发送可能尚未进入写事务。
 it('断线重开时仍未登记，原请求稍后提交，同号重试先遇范围故障再遇撤权，恢复后仍应能查回', async () => {
-  vi.spyOn(acceptanceApi, 'read').mockResolvedValueOnce(wire.ready).mockResolvedValue(wire.applied)
+  const read = vi.spyOn(acceptanceApi, 'read').mockResolvedValue(wire.ready)
   let finish!: (value: AcceptanceResult) => void
   const post = vi.spyOn(acceptanceApi, 'apply').mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     .mockRejectedValueOnce(outage).mockRejectedValueOnce(missing)
@@ -482,6 +485,7 @@ it('断线重开时仍未登记，原请求稍后提交，同号重试先遇范�
   try {
     await flushPromises()
     expect(again.text()).toContain('没有登记')
+    read.mockResolvedValue(wire.applied)
     finish(await committed(original))
     await flushPromises()
     await click(again, '[data-test="retry"]')
@@ -956,6 +960,8 @@ it('本机保存失败不发请求，重新取得身份之前不能采用原件'
   await send()
   expect(post).not.toHaveBeenCalled()
   expect(panel.text()).toContain('保存')
+  expect(panel.text()).toContain('浏览器存储')
+  expect(panel.text()).not.toContain('页面锁')
   write.mockRestore()
   panel.unmount()
   vi.mocked(grProviderApi.scope).mockRejectedValueOnce(missing)
@@ -969,7 +975,7 @@ it('本机保存失败不发请求，重新取得身份之前不能采用原件'
 
 it('两个窗口各自打开一单，按收货单分别保存，查回一单不动另一单', async () => {
   const { panel, post, send, query } = await arrange('首次')
-  vi.mocked(acceptanceApi.read).mockResolvedValueOnce(ready)
+  vi.mocked(acceptanceApi.read).mockImplementation(async receiptId => receiptId === id ? ready : wire.ready)
   const other = open()
   await flushPromises()
   post.mockRejectedValue(new Error('断线'))
@@ -1030,4 +1036,145 @@ it('旧标签页的另一编号不覆盖本人已有记录，异身份也不迁�
   expect(stored()).toBeNull()
   expect(panel.text()).not.toContain(original.requestKey)
   panel.unmount()
+})
+
+it('两页先后点同一份决定，前页已经成功而后页尚未处理存储通知，不应换号再发', async () => {
+  const { panel, post, send } = await arrange('首次')
+  const other = openWire()
+  await flushPromises()
+  const read = vi.mocked(acceptanceApi.read)
+  expect(read).toHaveBeenCalledTimes(2)
+  post.mockImplementation(async request => {
+    read.mockResolvedValue(wire.applied)
+    return committed(request)
+  })
+  await send()
+  expect(panel.find('[data-test="original"]').exists()).toBe(true)
+  expect(stored()).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
+  // 第一页已经清号，第二页仍持有旧按钮，尚未收到存储通知。
+  await click(other, '[data-test="apply"]')
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(other.get('[role="status"]').text()).toContain('已在其他窗口处理')
+  expect(other.get('dl').text()).toContain('收货验收已应用')
+  expect(other.find('[data-test="apply"]').exists()).toBe(false)
+  syncTab()
+  await flushPromises()
+  expect(other.find('[data-test="apply"]').exists()).toBe(false)
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(other.get('[role="status"]').text()).toContain('已在其他窗口处理')
+})
+
+it.each([
+  ['目标', { targetApplicationId: crypto.randomUUID() }],
+  ['强标签', { tag: wire.ready.tag.replace(/[a-f0-9]{64}/, 'd'.repeat(64)) }],
+  ['正文', { heads: 'e'.repeat(64) }],
+] as const)('锁内重读发现%s变化，更新视图，须本人再次确认才应用新决定', async (_, patch) => {
+  const { panel, post, send } = await arrange('首次')
+  const next = { ...wire.ready, ...patch }
+  vi.mocked(acceptanceApi.read).mockResolvedValue(next)
+  await send()
+  expect(post).not.toHaveBeenCalled()
+  expect(stored()).toBeNull()
+  expect(panel.get('[role="status"]').text()).toContain('已在其他窗口处理')
+  await send()
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post.mock.calls[0]![0]).toMatchObject({ applicationId: next.targetApplicationId, tag: next.tag, body: { heads: next.heads } })
+})
+
+it.each(['断线', '错单标签', '缺正文'] as const)('锁内重读%s时不发送，刷新成功后可重新确认', async failure => {
+  const { panel, post, send } = await arrange('首次')
+  const read = vi.mocked(acceptanceApi.read)
+  if (failure === '断线') read.mockRejectedValueOnce(new Error('断线'))
+  else read.mockResolvedValueOnce({ ...wire.ready, ...(failure === '错单标签' ? { tag } : { heads: '' }) })
+  await send()
+  expect(post).not.toHaveBeenCalled()
+  expect(stored()).toBeNull()
+  expect(panel.get('[role="status"]').text()).toContain('刷新')
+  expect(panel.find('[data-test="apply"]').exists()).toBe(false)
+  await click(panel, 'header button')
+  await send()
+  expect(post).toHaveBeenCalledTimes(1)
+})
+
+it('锁内重读期间出现其他窗口的未决存档，保留原号并停止新请求', async () => {
+  const { panel, post, send } = await arrange('首次')
+  const saved = { ...pending(), receiptId: wire.receipt.id, tag: wire.ready.tag, applicationId: wire.ready.targetApplicationId,
+    body: { heads: wire.ready.heads }, sent: true as const }
+  vi.mocked(acceptanceApi.read).mockImplementationOnce(async () => {
+    const { stamp, ...record } = saved
+    localStorage.setItem(slot(), JSON.stringify({ ...record, revision: crypto.randomUUID() }))
+    return wire.ready
+  })
+  await send()
+  expect(post).not.toHaveBeenCalled()
+  expectLookup(panel, saved)
+})
+
+it('锁内重读未返回时另一页不能抢发，换单后丢弃迟到的可应用结果', async () => {
+  const { panel, post, send } = await arrange('首次')
+  const other = openWire()
+  await flushPromises()
+  let finish!: (view: AcceptanceView) => void
+  vi.mocked(acceptanceApi.read).mockImplementationOnce(() => new Promise(done => { finish = done }))
+  await send()
+  await click(other, '[data-test="apply"]')
+  expect(post).not.toHaveBeenCalled()
+  expect(other.text()).toContain('其他窗口正在处理')
+  await panel.setProps({ receipt: undefined })
+  finish(wire.ready)
+  await flushPromises()
+  expect(post).not.toHaveBeenCalled()
+  expect(stored()).toBeNull()
+})
+
+it('锁内重读只约束新编号，重试仍按原编号和原正文发送', async () => {
+  const { post, send } = await arrange('重试')
+  const read = vi.mocked(acceptanceApi.read).mockClear().mockRejectedValue(new Error('断线'))
+  post.mockRejectedValueOnce(new Error('断线'))
+  await send()
+  expect(read).not.toHaveBeenCalled()
+  expect(post).toHaveBeenCalledTimes(2)
+  expect(post.mock.calls[1]).toEqual(post.mock.calls[0])
+})
+
+it.each(['缺少接口', '拒绝取锁'] as const)('页面锁不可用（%s）时首次不发，并提示恢复条件', async cause => {
+  const { panel, post, send } = await arrange('首次')
+  if (cause === '缺少接口') Reflect.deleteProperty(navigator, 'locks')
+  else vi.spyOn(navigator.locks, 'request').mockRejectedValueOnce(new DOMException('拒绝取锁', 'SecurityError'))
+  await send()
+  expect(post).not.toHaveBeenCalled()
+  expect(stored()).toBeNull()
+  const status = panel.get('[role="status"]').text()
+  for (const text of ['页面锁', '未发送', '支持', '安全连接', '重新打开']) expect(status).toContain(text)
+  expect(status).not.toContain('存储')
+})
+
+it.each(['直接查回', '核对已登记'] as const)('页面锁不可用时%s仍显示匹配结果，保留编号直至恢复', async path => {
+  const { panel, post, send, query, resolve } = await arrange('首次')
+  post.mockRejectedValueOnce(new Error('回包丢失'))
+  await send()
+  const raw = localStorage.getItem(slot())
+  const original = post.mock.calls[0]![0]
+  const service = navigator.locks
+  Reflect.deleteProperty(navigator, 'locks')
+  query.mockRejectedValueOnce(new Error('断线'))
+  await click(panel, '[data-test="recover"]')
+  expect(panel.text()).toContain('验收结果待确认')
+  if (path === '直接查回') query.mockImplementationOnce(committed)
+  else resolve.mockImplementationOnce(async r => registration(r, await committed(r)))
+  await click(panel, '[data-test="recover"]')
+  expect(localStorage.getItem(slot())).toBe(raw)
+  expect(panel.get('[data-test="original"]').text()).toContain(original.applicationId)
+  expect(panel.text()).not.toContain('待确认')
+  expect(panel.find('[data-test="retry"], [data-test="end"], [data-test="reset"], [data-test="apply"]').exists()).toBe(false)
+  for (const text of ['已提交', '页面锁', '保留原编号', '支持', '安全连接', '重新打开']) expect(panel.get('[role="status"]').text()).toContain(text)
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: service })
+  panel.unmount()
+  query.mockImplementationOnce(committed)
+  const again = openWire()
+  await flushPromises()
+  expect(again.get('[data-test="original"]').text()).toContain(original.requestKey)
+  expect(stored()).toBeNull()
+  expect(post).toHaveBeenCalledTimes(1)
 })
