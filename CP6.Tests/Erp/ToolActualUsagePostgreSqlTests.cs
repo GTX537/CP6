@@ -262,7 +262,55 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     {
         await using var h=await Seed();await GrantRegistration(h);var codes=new[]{"actual-record","actual-policy","actual-recognize","actual-apply"};
         Assert.False(await h.Db.Sys_MenuActions.AnyAsync(x=>codes.Contains(x.ActionCode)));
-        CP6.WebApi.Seed.WmsPermissionSeed.EnsureSeeded(h.Db);h.Db.ChangeTracker.Clear();
+        if (WeeklyObservation.Enabled)
+        {
+            WeeklyObservation.Record("88.tenants", await h.Db.Sys_Tenants.CountAsync());
+            var elapsed = new System.Diagnostics.Stopwatch();
+            var backend = 0;
+            using var peer = new Npgsql.NpgsqlConnection(h.Db.Database.GetConnectionString());
+            await peer.OpenAsync();
+            using var done = new CancellationTokenSource();
+            var waits = new HashSet<string>();
+            async Task Sample()
+            {
+                using var query = new Npgsql.NpgsqlCommand("""
+                    SELECT coalesce(wait_event_type, 'CPU_OR_RUNNING') FROM pg_stat_activity
+                    WHERE datname=current_database() AND pid=@pid
+                    """, peer);
+                var pid = query.Parameters.Add("pid", NpgsqlTypes.NpgsqlDbType.Integer);
+                while (!done.IsCancellationRequested)
+                {
+                    var current = Volatile.Read(ref backend);
+                    pid.Value = current;
+                    if (current > 0 && await query.ExecuteScalarAsync() is string kind) waits.Add(kind);
+                    await Task.Delay(10);
+                }
+            }
+            void Saving(object? sender, SavingChangesEventArgs args)
+            {
+                var pending = h.Db.ChangeTracker.Entries().Count(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted);
+                WeeklyObservation.Record("88.saving", new { pending });
+                elapsed.Restart();
+            }
+            using var commands = new WeeklyObservation.Commands(data =>
+            {
+                if (data.Context == h.Db && elapsed.IsRunning)
+                    Volatile.Write(ref backend, ((Npgsql.NpgsqlConnection)data.Connection).ProcessID);
+            }).Start();
+            h.Db.SavingChanges += Saving;
+            var sampling = Sample();
+            try { CP6.WebApi.Seed.WmsPermissionSeed.EnsureSeeded(h.Db); }
+            finally
+            {
+                elapsed.Stop();
+                h.Db.SavingChanges -= Saving;
+                done.Cancel();
+                await sampling;
+                WeeklyObservation.Record("88.saveEnd", new { elapsed.ElapsedMilliseconds, waits });
+            }
+        }
+        else CP6.WebApi.Seed.WmsPermissionSeed.EnsureSeeded(h.Db);
+        h.Db.ChangeTracker.Clear();
         Assert.Equal(4,await h.Db.Sys_MenuActions.CountAsync(x=>x.MenuId==443&&codes.Contains(x.ActionCode)));
         Assert.False(await h.Db.Sys_RoleActions.AnyAsync(x=>codes.Contains(x.ActionCode)));
     }

@@ -30,6 +30,52 @@ using Microsoft.EntityFrameworkCore.Storage;
 
 namespace CP6.Tests;
 
+// 仅在定向复验时写入本分区的隔离目录。调用方只传阶段、计数和受控分类。
+internal static class WeeklyObservation
+{
+    internal static readonly bool Enabled = Environment.GetEnvironmentVariable("CP6_WP1411_OBSERVE") == "1";
+    private static readonly object Sync = new();
+
+    internal static void Record(string stage, object data)
+    {
+        if (!Enabled) return;
+        var root = Environment.GetEnvironmentVariable(CurrentPermissionPostgresFactAttribute.RootVariable)!;
+        var row = System.Text.Json.JsonSerializer.Serialize(new { utc = DateTimeOffset.UtcNow, stage, data });
+        lock (Sync) File.AppendAllText(Path.Combine(root, "weekly.jsonl"), row + Environment.NewLine);
+    }
+
+    internal static string Code(string? value) =>
+        value is not null && System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[A-Z][A-Z0-9_]{1,79}\z")
+            ? value : "UNCLASSIFIED";
+
+    // 仅订阅当前复验步骤，旁路连接观察，不在被测事务内取锁或改写命令。
+    internal sealed class Commands(Action<CommandEventData> observe) :
+        IObserver<DiagnosticListener>, IObserver<KeyValuePair<string, object?>>, IDisposable
+    {
+        private readonly List<IDisposable> subscriptions = [];
+        internal Commands Start()
+        {
+            if (Enabled) subscriptions.Add(DiagnosticListener.AllListeners.Subscribe(this));
+            return this;
+        }
+        public void OnNext(DiagnosticListener listener)
+        {
+            if (listener.Name == "Microsoft.EntityFrameworkCore")
+                subscriptions.Add(listener.Subscribe(this, name => name == RelationalEventId.CommandExecuting.Name));
+        }
+        public void OnNext(KeyValuePair<string, object?> item)
+        {
+            if (item.Value is CommandEventData data) observe(data);
+        }
+        public void OnCompleted() { }
+        public void OnError(Exception error) => Record("observer.error", error.GetType().Name);
+        public void Dispose()
+        {
+            foreach (var subscription in subscriptions) subscription.Dispose();
+        }
+    }
+}
+
 // Opt-in follows the existing native fixture pattern. An incomplete requested run fails setup.
 internal sealed class CurrentPermissionPostgresFactAttribute : FactAttribute
 {

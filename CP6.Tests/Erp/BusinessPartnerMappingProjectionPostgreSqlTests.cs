@@ -305,7 +305,32 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Worker(true);
         Assert.Equal("COMPLETE", (await ReadReconcileJob(host, cookies, older)).Body.GetProperty("state").GetString());
         var finalQuery = await ReconcileJob(host, cookies, account, "14");
-        await Worker(false);
+        void ObserveJob(string stage)
+        {
+            if (!WeeklyObservation.Enabled) return;
+            using var peer = new Npgsql.NpgsqlConnection(h.Db.Database.GetConnectionString());
+            peer.Open();
+            using var read = new Npgsql.NpgsqlCommand("""
+                SELECT job_id, state, attempt, claim_id IS NOT NULL, lease_until > clock_timestamp(),
+                       observation_id IS NOT NULL FROM main_bp.mapping_jobs
+                 WHERE tenant_id=@tenant AND (job_id=@job OR state='RUNNING')
+                """, peer);
+            read.Parameters.AddWithValue("tenant", h.Tenant);
+            read.Parameters.AddWithValue("job", finalQuery);
+            using var rows = read.ExecuteReader();
+            while (rows.Read()) WeeklyObservation.Record(stage, new { job = rows.GetGuid(0), target = rows.GetGuid(0) == finalQuery,
+                state = rows.GetString(1), attempt = rows.GetInt32(2), claimed = rows.GetBoolean(3),
+                live = !rows.IsDBNull(4) && rows.GetBoolean(4), observed = rows.GetBoolean(5) });
+        }
+        ObserveJob("25.queued");
+        using (new WeeklyObservation.Commands(data =>
+        {
+            var sql = data.Command.CommandText;
+            if (sql.Contains("FROM main_bp.mapping_jobs WHERE", StringComparison.Ordinal) &&
+                sql.Contains("FOR UPDATE", StringComparison.Ordinal)) ObserveJob("25.beforeSave");
+        }).Start())
+            await Worker(false);
+        ObserveJob("25.afterWorker");
         Assert.Equal("MATCHES_CURRENT", (await ReadReconcileJob(host, cookies, finalQuery)).Body.GetProperty("observation").GetProperty("knowledge").GetString());
         Assert.Equal(event12.Body, (await StoredEvents(h, account)).Single(x => x.Id == event12.Id).Body);
         await DeviceEvidence("wp04-03-reconcile-correction.json", new { account, right, event12 = event12.Id, event12.Hash,

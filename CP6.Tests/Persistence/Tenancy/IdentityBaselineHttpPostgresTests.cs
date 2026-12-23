@@ -41,9 +41,23 @@ public sealed class IdentityBaselineHttpPostgresTests(IdentityDirectoryConfigure
     [CurrentPermissionPostgresFact]
     public async Task Writes_between_pages_snapshots_and_final_directory_reject_the_attempt_and_fresh_attempt_recovers()
     {
+        var start = System.Diagnostics.Stopwatch.StartNew();
         await using var host = await IdentityDirectoryConfiguredHttpHost.Start(postgres); var token = await host.Token(A);
+        // 只用签发前后的时间界限判断五分钟窗口，不读取身份材料。
+        var issuedBy = start.Elapsed;
         foreach (var phase in new[] { "page", "snapshot", "final" })
         {
+            var stageStart = start.Elapsed;
+            void Observe(string stage, string? error = null)
+            {
+                var elapsed = start.Elapsed;
+                WeeklyObservation.Record("101." + phase + "." + stage, new {
+                    elapsedMs = elapsed.TotalMilliseconds, stageMs = (elapsed - stageStart).TotalMilliseconds,
+                    window = elapsed < TimeSpan.FromMinutes(5) ? "WITHIN" :
+                        elapsed - issuedBy >= TimeSpan.FromMinutes(5) ? "EXPIRED" : "BOUNDARY",
+                    code = error == null ? "NONE" : WeeklyObservation.Code(error) });
+                stageStart = elapsed;
+            }
             await using var control = postgres.OwnerContext(A);
             var count = await control.CrmIdentitySnapshots.CountAsync(x => x.TenantId == A);
             var original = await control.Sys_Roles.Where(x => x.TenantId == A && x.RoleId == 777).Select(x => x.Enable).SingleAsync();
@@ -58,7 +72,15 @@ public sealed class IdentityBaselineHttpPostgresTests(IdentityDirectoryConfigure
                 var error = await Assert.ThrowsAsync<IdentityBaselineException>(() => collector.CollectAsync()); Assert.True(changed);
                 if (phase == "page") Assert.Equal("C02_BASELINE_HTTP_409", error.Message);
                 if (phase == "final") Assert.Equal("C02_BASELINE_BOUNDARY_CHANGED", error.Message);
-                var recovered = await collector.CollectAsync(); Assert.NotEmpty(recovered.Items); Assert.Equal(Source(host, A), recovered.Source);
+                Observe("rejected", error.Message);
+                var recovered = await collector.CollectAsync();
+                Observe("recovered");
+                Assert.NotEmpty(recovered.Items); Assert.Equal(Source(host, A), recovered.Source);
+            }
+            catch (IdentityBaselineException failure) when (WeeklyObservation.Enabled)
+            {
+                Observe("failed", failure.Message);
+                throw;
             }
             finally { if (changed) await Role(host, original, default); }
         }
