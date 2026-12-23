@@ -189,7 +189,8 @@ public sealed partial class OperationsOwnerV1
         Func<Guid,CancellationToken,Task<string>>? scopedActionAtFence=null,
         bool partnerExportSnapshot=false, bool retrySerialization=true, bool serializableFinanceWrite=false,
         bool serializablePurchaseReceipt=false, bool resourceFactSnapshot=false,
-        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false)
+        Func<CancellationToken, Task<MesCompletionSessionV1>>? resourceFactSession=null, bool stockQualitySnapshot=false,
+        bool confirmReportAbort=false)
     {
         // 旧重试递归只传既有参数，在分派之前拒绝非法的事实入口组合。
         if (stockQualitySnapshot && (resource != Stock || action != "query" || write || delegation != null)
@@ -293,6 +294,12 @@ public sealed partial class OperationsOwnerV1
         {
             Exception? rollback=null;
             if(tx!=null)try{await tx.RollbackAsync(CancellationToken.None);}catch(Exception failure){rollback=failure;}
+            // 仅固定报表选择此协议。只有事务边界知道是否已发出提交及回滚是否成功。
+            if (confirmReportAbort && resource == ReportCenter && tx != null && !committing && rollback == null &&
+                (error is not OrderPriceCorrectionException || error is OrderPriceCorrectionException
+                    { Status: 503, Message: "AUTHORITY_FENCE_UNAVAILABLE" or "TECHNICAL_RETRY" }) &&
+                error.GetBaseException() is Npgsql.PostgresException { SqlState: "40001" or "40P01" })
+                throw new CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.PostingConflict(error);
             if ((rollback==null || committing) &&
                 (CP6.Core.Services.Wms.StockKernel.StockProfileExecutorV1.ConfirmedPostingAbort(tx,error) ||
                  (serializablePurchaseReceipt || resource == Replenish && action == "generate" && actionAtFence != null) && write && tx!=null &&

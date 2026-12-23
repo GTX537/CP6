@@ -6,7 +6,6 @@ using CP6.Core.Services.Wms.StockKernel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using static CP6.Core.Services.Wms.ReportAnalyticsProjectionV1;
 
 namespace CP6.Core.Services.Wms;
@@ -60,10 +59,10 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
                     var epoch = Hash(new { db.CurrentTenantId, environment, report.ActorId, report.ReadScopeVersion,
                         Stock = reader.ReadScopeVersion });
                     return await body(new(report, reader, environment.Value, epoch), token);
-                }, ct);
+                }, ct, confirmReportAbort:true);
             }
             catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Hidden(); }
-            catch (OrderPriceCorrectionException error) when (error.GetBaseException() is PostgresException { SqlState: "40001" or "40P01" })
+            catch (StockProfileExecutorV1.PostingConflict error)
             {
                 if (attempt != 0) throw new OrderPriceCorrectionException("TECHNICAL_RETRY", 503, error);
                 ct.ThrowIfCancellationRequested();
@@ -72,11 +71,26 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         }
     }
 
-    private static async Task RequirePools(Scope scope, Guid[] ids, CancellationToken ct)
+    private static async Task<T> AfterRegistration<T>(Task<T> publication)
+    {
+        try { return await publication; }
+        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Hidden(); }
+        catch (OrderPriceCorrectionException error) when (error is { Status: 503, Message: "TECHNICAL_RETRY" })
+        {
+            throw new OrderPriceCorrectionException("REPORT_REGISTERED_RETRY",503,error);
+        }
+    }
+
+    private static void RequireOwnerField(Scope scope)
     {
         var grant = scope.Report.Authorities.First(a => a.Resource == Resource && a.Action == "query");
-        if (!grant.Fields.Fields["OwnerCd"].CanRead ||
-            await (await scope.Report.ReportStocks(ct)).CountAsync(s => ids.Contains(s.Id),ct) != ids.Length) throw Hidden();
+        if (!grant.Fields.Fields["OwnerCd"].CanRead) throw Hidden();
+    }
+
+    private static async Task RequirePools(Scope scope, Guid[] ids, CancellationToken ct)
+    {
+        RequireOwnerField(scope);
+        if (await (await scope.Report.ReportStocks(ct)).CountAsync(s => ids.Contains(s.Id),ct) != ids.Length) throw Hidden();
     }
 
     private static async Task RequireMembers(Scope scope, StockSourceCutStoreV1.Capture cut, CancellationToken ct)
@@ -174,7 +188,7 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
         return saved;
     }
 
-    private async Task<Intent> Enroll(Scope scope, Guid id, AnalyticsRequestV1? input, CancellationToken ct)
+    private async Task<Intent?> FindRequest(Scope scope, Guid id, AnalyticsRequestV1? input, CancellationToken ct)
     {
         if (id == Guid.Empty) throw Bad();
         if (await Original<ExportIntent>(scope,"export-request",id,ct) is { } export)
@@ -194,8 +208,13 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
                 await CheckRequest(scope,candidate,ct);
                 if (Hash(existing.Request) != Hash(candidate)) throw Conflict();
             }
-            return existing;
         }
+        return existing;
+    }
+
+    private async Task<Intent> Enroll(Scope scope, Guid id, AnalyticsRequestV1? input, CancellationToken ct)
+    {
+        if (await FindRequest(scope,id,input,ct) is { } existing) return existing;
         if (input == null) throw Hidden();
         var request = Normalize(input);
         await CheckRequest(scope, request, ct);
@@ -215,21 +234,36 @@ public sealed partial class ReportAnalyticsOwnerV1(CP6Context db, OperationsOwne
     public Task<AnalyticsPageV1> CreateAsync(Guid operationId, AnalyticsRequestV1 input, CancellationToken ct = default) =>
         Execute(operationId, OperationsOwnerV1.Freeze(input ?? throw Bad()), ct);
 
+    // 与登记使用同一写锁和主体地址。无登记只回显调用者给出的原文，不查询或披露所填池的存在性。
+    public Task<AnalyticsRegistrationV1<AnalyticsRequestV1>> ResolveAsync(Guid id, AnalyticsRequestV1 input,
+        CancellationToken ct = default)
+    {
+        var body = OperationsOwnerV1.Freeze(input ?? throw Bad());
+        return Run(true, async (scope,t) =>
+        {
+            RequireOwnerField(scope);
+            if (body.Mode != "CURRENT") await scope.Report.ActionAsync(Resource,"analytics.history",t);
+            var registered = await FindRequest(scope,id,body,t) != null;
+            return new AnalyticsRegistrationV1<AnalyticsRequestV1>(id,"reports",body,registered ? "REGISTERED" : "NOT_REGISTERED");
+        },ct);
+    }
+
     public Task<AnalyticsPageV1> ResumeAsync(Guid operationId, CancellationToken ct = default) => Execute(operationId, null, ct);
 
     private async Task<AnalyticsPageV1> Execute(Guid id, AnalyticsRequestV1? input, CancellationToken ct)
     {
         var intent = await Run(true, (scope,t) => Enroll(scope,id,input,t), ct);
+        return await AfterRegistration(Publish(intent,ct));
+    }
+
+    private async Task<AnalyticsPageV1> Publish(Intent intent, CancellationToken ct)
+    {
+        var id = intent.Id;
         var request = intent.Request;
-        StockSourcePageV1 first;
-        try
-        {
-            first = intent.Original is { } original
-                ? await stock.ReadExactSourceCutAsync(original.CutId, intent.Anchor, original.NativeFrontier, null, ct)
-                : await stock.CaptureSourceCutAsync(new(intent.CutId, request.PoolIds, request.Context?.RequestedUse,
-                    200, null, request.Mode == "CURRENT" ? "CURRENT" : "EFFECTIVE_RESTATED", request.AsOf), ct);
-        }
-        catch (OrderPriceCorrectionException error) when (error.Status is 403 or 404) { throw Hidden(); }
+        var first = intent.Original is { } original
+            ? await stock.ReadExactSourceCutAsync(original.CutId, intent.Anchor, original.NativeFrontier, null, ct)
+            : await stock.CaptureSourceCutAsync(new(intent.CutId, request.PoolIds, request.Context?.RequestedUse,
+                200, null, request.Mode == "CURRENT" ? "CURRENT" : "EFFECTIVE_RESTATED", request.AsOf), ct);
         var m = first.Manifest;
         if (m.CutId != intent.CutId || m.AnchorPoolId != intent.Anchor ||
             intent.Original != null && Hash(intent.Original) != Hash(m)) throw Hidden();

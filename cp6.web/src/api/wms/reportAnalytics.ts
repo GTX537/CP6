@@ -14,6 +14,9 @@ export const analyticsApi = {
   read(resource: Resource, id: string, cursor?: string) {
     return http.get<unknown, unknown>(address(resource, id), { params: { cursor } })
   },
+  resolve(resource: Resource, id: string, body: AnalyticsRequest | ExportRequest) {
+    return http.post<unknown, unknown>(address(resource, id) + '/resolve', body, { headers: { 'Idempotency-Key': id } })
+  },
   resume(resource: Resource, id: string) {
     return http.post<unknown, unknown>(address(resource, id) + '/resume', null, { headers: { 'Idempotency-Key': id } })
   },

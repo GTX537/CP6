@@ -16,6 +16,8 @@ public sealed record AnalyticsRequestV1(string Definition, string Mode, Guid[] P
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AnalyticsExportRequestV1(Guid ReportId, string Format);
 
+public sealed record AnalyticsRegistrationV1<T>(Guid OperationId, string Resource, T Body, string State);
+
 public sealed record AnalyticsRowV1(Guid PoolId, string Warehouse, string? Location, string Product, string Lot,
     string Owner, string? OwnerCode, string? Unit, string? UnitVersion, string Position, string? Account,
     string? Quantity, string? Allocated, string? Free, string FreeState, string? QuantityReason,

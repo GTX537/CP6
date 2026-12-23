@@ -100,9 +100,11 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var session = await Login(host,h);
         const string path = "api/wms/report-center/analytics-v1/reports/";
         var id = Guid.NewGuid();
-        async Task<byte[]> Check(HttpMethod method, Guid operation, HttpStatusCode expected, object? request = null)
+        async Task<byte[]> Check(HttpMethod method, Guid operation, HttpStatusCode expected, object? request = null,
+            bool resolve = false, bool export = false)
         {
-            using var message = OperationsRequest(session,method,path + operation.ToString("D").ToUpperInvariant(),request);
+            var route = (export ? path.Replace("/reports/","/exports/") : path) + operation.ToString("D").ToUpperInvariant();
+            using var message = OperationsRequest(session,method,route + (resolve ? "/resolve" : ""),request);
             if (method == HttpMethod.Post) message.Headers.Add("Idempotency-Key",operation.ToString("D"));
             using var response = await host.Send(message);
             Assert.Equal(expected,response.StatusCode);
@@ -119,9 +121,40 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         await Check(HttpMethod.Post,Guid.NewGuid(),HttpStatusCode.UnprocessableEntity,body with
             { PoolIds = Enumerable.Range(0,201).Select(_ => Guid.NewGuid()).ToArray() });
         var missing = await Check(HttpMethod.Get,Guid.NewGuid(),HttpStatusCode.NotFound);
+        async Task Resolve(Guid operation, object request, string state, bool export = false)
+        {
+            var bytes = await Check(HttpMethod.Post,operation,HttpStatusCode.OK,request,true,export);
+            using var doc = JsonDocument.Parse(bytes);
+            var data = doc.RootElement.GetProperty("data");
+            Assert.Equal(operation,data.GetProperty("operationId").GetGuid());
+            Assert.Equal(state,data.GetProperty("state").GetString());
+            Assert.Equal(export ? "exports" : "reports",data.GetProperty("resource").GetString());
+            Assert.Equal(JsonSerializer.Serialize(request,new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+                data.GetProperty("body").GetRawText());
+            output.WriteLine("WP1044_RESOLUTION " + System.Text.Encoding.UTF8.GetString(bytes));
+        }
+        var wrong = ReportInput(Guid.NewGuid());
+        var unregistered = Guid.NewGuid();
+        Assert.Equal(missing,await Check(HttpMethod.Post,unregistered,HttpStatusCode.NotFound,wrong));
+        await Resolve(unregistered,wrong,"NOT_REGISTERED");
+        await Resolve(Guid.NewGuid(),body,"NOT_REGISTERED");
+        Assert.Equal(missing,await Check(HttpMethod.Get,unregistered,HttpStatusCode.NotFound));
+        await Resolve(id,body,"REGISTERED");
+        await Check(HttpMethod.Post,id,HttpStatusCode.Conflict,ReportInput(another),true);
+        await Check(HttpMethod.Post,id,HttpStatusCode.BadRequest,new { body, unexpected = true },true);
+        var exportId = Guid.NewGuid();
+        var exportBody = new AnalyticsExportRequestV1(id,"CSV");
+        await Resolve(exportId,exportBody,"NOT_REGISTERED",true);
+        await Check(HttpMethod.Post,exportId,HttpStatusCode.OK,exportBody,export:true);
+        await Resolve(exportId,exportBody,"REGISTERED",true);
+        await Check(HttpMethod.Post,exportId,HttpStatusCode.Conflict,exportBody with { Format = "JSON" },true,true);
         await RevokePhysicalGrant(h,"wms-report-center","analytics.aggregate");
         Assert.Equal(missing,await Check(HttpMethod.Get,id,HttpStatusCode.NotFound));
         Assert.Equal(missing,await Check(HttpMethod.Post,id,HttpStatusCode.NotFound,body));
+        foreach (var op in new[] { id,Guid.NewGuid() })
+            Assert.Equal(missing,await Check(HttpMethod.Post,op,HttpStatusCode.NotFound,body,true));
+        foreach (var op in new[] { exportId,Guid.NewGuid() })
+            Assert.Equal(missing,await Check(HttpMethod.Post,op,HttpStatusCode.NotFound,exportBody,true,true));
     }
 
     [Fact]

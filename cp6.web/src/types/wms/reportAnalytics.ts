@@ -140,7 +140,7 @@ export function validPending(v: unknown): v is Pending {
     uuid(v.body.reportId) && (v.body.format === 'CSV' || v.body.format === 'JSON') && hex(v.digest) && count(v.count)
 }
 
-function requestEqual(a: AnalyticsRequest, b: AnalyticsRequest) {
+export function requestEqual(a: AnalyticsRequest, b: AnalyticsRequest) {
   if (!validInput(a) || !validInput(b)) return false
   if (a.asOf && b.asOf && Date.parse(a.asOf) === Date.parse(b.asOf)) {
     const fraction = (s: string) => (s.match(/\.(\d+)/)?.[1] ?? '').padEnd(7, '0')
@@ -148,6 +148,21 @@ function requestEqual(a: AnalyticsRequest, b: AnalyticsRequest) {
     return same({ ...a, asOf: b.asOf }, b)
   }
   return same(a, b)
+}
+
+interface Registration {
+  operationId: string
+  resource: Pending['resource']
+  body: AnalyticsRequest | ExportRequest
+  state: 'REGISTERED' | 'NOT_REGISTERED'
+}
+
+export function validRegistration(value: unknown, op: Pending): value is Registration {
+  if (!validPending(op) || !object(value) || !has(value,'operationId resource body state') ||
+      !sameId(value.operationId,op.id) || value.resource !== op.resource ||
+      value.state !== 'REGISTERED' && value.state !== 'NOT_REGISTERED') return false
+  if (op.resource === 'reports') return validInput(value.body) && requestEqual(value.body,op.body)
+  return object(value.body) && has(value.body,'reportId format') && same(value.body,op.body)
 }
 
 export function validPage(value: unknown, id: string, expected?: AnalyticsRequest, prior?: ReportPage, offset = 0): value is ReportPage {

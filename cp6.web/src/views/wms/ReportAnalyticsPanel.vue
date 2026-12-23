@@ -5,15 +5,21 @@
         <h3 id="snapshot-title">固定库存报表</h3>
         <p>仅统计所选库存池。库存、运营单据各自冻结，跨来源不保证同一时刻。</p>
       </div>
-      <button v-if="!pending" type="button" :disabled="busy || !visiblePools.length" @click="useVisible">选入本页库存池</button>
+      <button v-if="editable" type="button" :disabled="busy || !visiblePools.length" @click="useVisible">选入本页库存池</button>
     </header>
     <div v-if="pending" class="pending">
       <span>原编号 <code>{{ pending.id }}</code></span>
-      <button type="button" data-test="recover" :disabled="busy" @click="recover">
-        {{ recovery === 'resume' ? '继续原请求' : recovery === 'retry' ? '原键同体重试' : '查回原结果' }}
+      <span v-if="pending.resource === 'exports'">{{ pending.body.format }} · 原快照 {{ pending.body.reportId }}</span>
+      <button type="button" data-test="recover" :disabled="busy || !mayRecover" @click="recover">
+        {{ recovery === 'resume' ? '继续原请求' : recovery === 'retry' || recovery === 'edit' ? '原键同体重试' : '查回原结果' }}
       </button>
+      <button v-if="canResolve" type="button" data-test="resolve" :disabled="busy || !mayRecover"
+              @click="resolveRegistration">核对登记后修改</button>
+      <span v-if="!mayRecover">{{ reason('REPORT_PERMISSION_REQUIRED') }}</span>
+      <button v-if="pending.resource === 'exports'" type="button" :disabled="busy"
+              @click="open(pending.body.reportId)">查看导出原快照</button>
     </div>
-    <template v-else>
+    <template v-if="editable">
       <form @submit.prevent="create">
         <label>报表口径
           <select v-model="mode" data-test="mode">
@@ -26,25 +32,25 @@
           <input v-model="poolText" data-test="pools" required placeholder="可从下方当前库存页选入" />
         </label>
         <label v-if="mode !== 'CURRENT'">业务截止时间（UTC）
-          <input v-model="when" type="datetime-local" step="0.001" required />
+          <input v-model="when" data-test="when" type="datetime-local" step="0.001" required />
         </label>
         <label v-if="mode === 'ORIGINAL_KNOWN'" class="wide">原报表编号
-          <input v-model="previous" required />
+          <input v-model="previous" data-test="previous" required />
         </label>
         <label class="wide">已授权用途的库存切点编号
-          <input v-model="cut" :required="mode === 'RESTATED'" :placeholder="mode === 'RESTATED' ? '重算须先载入准确用途' : '留空则不评估可用量'" />
+          <input v-model="cut" data-test="cut" :required="mode === 'RESTATED'" :placeholder="mode === 'RESTATED' ? '重算须先载入准确用途' : '留空则不评估可用量'" />
         </label>
         <button v-if="cut" type="button" :disabled="busy" @click="selectContext">核对用途</button>
         <button class="primary" type="submit" data-test="create" :disabled="busy || (!!cut && !context)">生成报表</button>
       </form>
       <p v-if="context">已核实 {{ context.requestedUse.action }} · {{ context.requestedUse.purposeRef.id }} · 版本 {{ context.requestedUse.purposeRef.version }}</p>
-      <form @submit.prevent="open()">
-        <label class="wide">按报表编号查回
-          <input v-model="lookup" data-test="lookup" placeholder="已保存的报表编号" required />
-        </label>
-        <button type="submit" :disabled="busy">打开原快照</button>
-      </form>
     </template>
+    <form @submit.prevent="open()">
+      <label class="wide">按报表编号查回
+        <input v-model="lookup" data-test="lookup" placeholder="已保存的报表编号" required />
+      </label>
+      <button type="submit" :disabled="busy">打开原快照</button>
+    </form>
     <p v-if="notice" role="alert">{{ notice }}</p>
     <p v-if="busy" role="status">正在核对原件和当前权限…</p>
     <article v-if="page" data-test="snapshot">
@@ -91,17 +97,17 @@
         </details>
       </details>
       <footer>
-        <button type="button" :disabled="busy || !!pending || page.offset === 0" @click="turn(-1)">上一页</button>
-        <button type="button" :disabled="busy || !!pending || !page.nextCursor" @click="turn(1)">下一页</button>
+        <button type="button" :disabled="busy || page.offset === 0" @click="turn(-1)">上一页</button>
+        <button type="button" :disabled="busy || !page.nextCursor" @click="turn(1)">下一页</button>
         <template v-if="canExport">
-          <button type="button" data-test="csv" :disabled="busy || !!pending" @click="generate('CSV')">生成完整 CSV</button>
-          <button type="button" :disabled="busy || !!pending" @click="generate('JSON')">生成完整 JSON</button>
+          <button type="button" data-test="csv" :disabled="busy || !editable" @click="generate('CSV')">生成完整 CSV</button>
+          <button type="button" data-test="json" :disabled="busy || !editable" @click="generate('JSON')">生成完整 JSON</button>
         </template>
       </footer>
     </article>
     <div v-if="file && canExport" class="pending">
       <span>{{ file.format }} · {{ file.rowCount }} 行 · {{ file.byteCount }} 字节 · 有效至 {{ file.expiresAt }}</span>
-      <button type="button" :disabled="busy || !!pending" @click="download">校验并下载</button>
+      <button type="button" data-test="download" :disabled="busy || !!pending" @click="download">校验并下载</button>
       <code>SHA-256 {{ file.sha256 }}</code>
     </div>
   </section>
@@ -111,7 +117,8 @@
 import { useReportAnalytics } from './useReportAnalytics'
 const props = defineProps<{ visiblePools: string[] }>()
 const { poolText, mode, when, previous, cut, lookup, context, notice, busy, pending, page, file, recovery,
-  allowed, historical, canExport, selectContext, create, recover, open, turn, generate, download, reason } = useReportAnalytics()
+  allowed, historical, canExport, editable, mayRecover, canResolve, resolveRegistration,
+  selectContext, create, recover, open, turn, generate, download, reason } = useReportAnalytics()
 const names: Record<string,string> = {
   CURRENT:'当前库存', ORIGINAL_KNOWN:'当时已知', RESTATED:'更正后重算', SELF:'自有', CUSTOMER:'客户',
   VMI:'供应商寄售', SUPPLIER:'供应商', UNKNOWN:'未知', LOCATION:'仓内', TRANSIT:'在途', EXTERNAL:'外部存放',

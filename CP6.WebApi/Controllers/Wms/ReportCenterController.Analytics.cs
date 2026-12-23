@@ -53,6 +53,14 @@ public partial class ReportCenterController
         [FromServices] ReportAnalyticsOwnerV1 owner, CancellationToken ct) =>
         Receipt(await owner.PageAsync(id,cursor,ct));
 
+    [HttpPost("analytics-v1/reports/{id:guid}/resolve")]
+    public async Task<IActionResult> ResolveAnalytics(Guid id, [FromBody] JsonElement body,
+        [FromServices] ReportAnalyticsOwnerV1 owner, CancellationToken ct)
+    {
+        RequireKey(id);
+        return Receipt(await owner.ResolveAsync(id,Body<AnalyticsRequestV1>(body),ct));
+    }
+
     [HttpPost("analytics-v1/reports/{id:guid}/resume")]
     public async Task<IActionResult> ResumeAnalytics(Guid id, [FromServices] ReportAnalyticsOwnerV1 owner,
         CancellationToken ct)
@@ -73,6 +81,14 @@ public partial class ReportCenterController
     [HttpGet("analytics-v1/exports/{id:guid}")]
     public async Task<IActionResult> ReadAnalyticsExport(Guid id, [FromServices] ReportAnalyticsOwnerV1 owner,
         CancellationToken ct) => Receipt(await owner.ReadExportAsync(id,ct));
+
+    [HttpPost("analytics-v1/exports/{id:guid}/resolve")]
+    public async Task<IActionResult> ResolveAnalyticsExport(Guid id, [FromBody] JsonElement body,
+        [FromServices] ReportAnalyticsOwnerV1 owner, CancellationToken ct)
+    {
+        RequireKey(id);
+        return Receipt(await owner.ResolveExportAsync(id,Body<AnalyticsExportRequestV1>(body),ct));
+    }
 
     [HttpPost("analytics-v1/exports/{id:guid}/resume")]
     public async Task<IActionResult> ResumeAnalyticsExport(Guid id, [FromServices] ReportAnalyticsOwnerV1 owner,
