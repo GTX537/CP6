@@ -34,6 +34,109 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         d.Lease.LeaseId, d.Floor.Revision, [new(Guid.NewGuid(), "MoveObject", d.Geometry.Rack, null, new(x, 1200, 0))],
         d.Version.ContentRevision), null);
 
+    [CurrentPermissionPostgresFact]
+    public async Task SpaceMasterProposal_current_admission_is_private_read_only_and_bound_to_the_original()
+    {
+        await using var h = await Seed();
+        var menu = await GrantSpaceDesignActions(h, "model:edit", "model:read");
+        var d = await SeedRecoveryDesign(h);
+        await using var space = d.Space;
+        await using var host = await AuthenticationApiProcess.Start(h.Db.Database.GetConnectionString()!, SpaceDesignSettings(h.Tenant, d.Site));
+        var actor = await Login(host, h);
+        var root = d.Path + "/command-batches/";
+        var move = RecoveryMove(d, 1500);
+        var id = move.Elements!.CommandBatchId;
+        var path = root + id.ToString("D").ToUpperInvariant() + "/registration";
+        Task<HttpResponseMessage> Post(string url, object request) =>
+            host.Send(OperationsRequest(actor, HttpMethod.Post, url, request));
+        using var preview = await Post(d.Path + "/master-commands:preview", move);
+        Assert.True(preview.IsSuccessStatusCode, await OperationsFailure(preview));
+        var command = move with { ProposalHash = (await preview.Content.ReadFromJsonAsync<SpaceMasterProposal>())!.ProposalHash };
+        async Task Check(SpaceMasterCommand input, string registration, string assessment, string? reason = null)
+        {
+            using var response = await Post(path, new { master = input });
+            Assert.True(response.IsSuccessStatusCode, await OperationsFailure(response));
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var value = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(id, value.GetProperty("commandBatchId").GetGuid());
+            Assert.Equal(d.Version.Id, value.GetProperty("modelVersionId").GetGuid());
+            Assert.Equal(d.Floor.LogicalId, value.GetProperty("floorLogicalId").GetGuid());
+            Assert.Equal(registration, value.GetProperty("registration").GetString());
+            Assert.Equal(assessment, value.GetProperty("assessment").GetString());
+            Assert.Equal(reason, value.TryGetProperty("reason", out var code) ? code.GetString() : null);
+            await DeviceEvidence($"space-check-{assessment}-{reason ?? "ok"}.json", value);
+        }
+
+        await Check(command, "NOT_REGISTERED", "ALLOWED_NOW");
+        using var context = await host.Send(OperationsRequest(actor, HttpMethod.Get, root + "context"));
+        Assert.True(context.IsSuccessStatusCode, await OperationsFailure(context));
+        Assert.True(context.Headers.CacheControl?.NoStore);
+        var target = await context.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(h.Tenant, target.GetProperty("tenantId").GetGuid());
+        Assert.Equal(h.User, target.GetProperty("actorId").GetGuid());
+        Assert.Equal(d.Version.Id, target.GetProperty("modelVersionId").GetGuid());
+        Assert.Equal(d.Floor.LogicalId, target.GetProperty("floorLogicalId").GetGuid());
+        Assert.Equal(d.Floor.Revision, target.GetProperty("floorRevision").GetInt64());
+        Assert.Equal(d.Version.ContentRevision, target.GetProperty("contentRevision").GetInt64());
+        await DeviceEvidence("space-check-context.json", target);
+        using var bad = await Post(path, new { master = command with { Elements = move.Elements with { CommandBatchId = Guid.NewGuid() } } });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.True(bad.Headers.CacheControl?.NoStore);
+        await Check(command with { Elements = move.Elements with { ExpectedContentRevision = d.Version.ContentRevision + 1 } },
+            "NOT_REGISTERED", "WOULD_REJECT", "SPACE_VERSION_CONFLICT");
+        await Check(command with { Elements = move.Elements with { LeaseId = Guid.NewGuid() } },
+            "NOT_REGISTERED", "WOULD_REJECT", "SPACE_EDIT_LEASE_LOST");
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM public."Sys_RoleAction" WHERE "TenantId"={h.Tenant} AND "RoleId"=72
+            AND "MenuId"={menu} AND "ActionCode"='model:edit'
+            """);
+        await Check(command, "NOT_REGISTERED", "WOULD_REJECT", "SPACE_PERMISSION_DENIED");
+        h.Db.Sys_RoleActions.Add(new() { RoleId = 72, MenuId = menu, ActionCode = "model:edit" });
+        await h.Db.SaveChangesAsync();
+        var location = await space.LocationRevisions.SingleAsync();
+        location.BindAdoptedLocationCode("SIMULATED");
+        await space.SaveChangesAsync();
+        space.ChangeTracker.Clear();
+        await Check(command, "NOT_REGISTERED", "WOULD_REJECT", "SPACE_CODING_PROPOSAL_STALE");
+        Assert.Empty(await space.ElementCommandBatches.ToArrayAsync());
+        Assert.Empty(await space.ElementCommandRecords.ToArrayAsync());
+        Assert.Equal(d.Floor.Revision, (await space.FloorRevisions.AsNoTracking()
+            .SingleAsync(x => x.ModelVersionId == d.Version.Id && x.LogicalId == d.Floor.LogicalId)).Revision);
+        Assert.Equal(d.Version.ContentRevision, (await space.Versions.AsNoTracking()
+            .SingleAsync(x => x.Id == d.Version.Id)).ContentRevision);
+        using var updated = await Post(d.Path + "/master-commands:preview", move);
+        Assert.True(updated.IsSuccessStatusCode, await OperationsFailure(updated));
+        var renewed = move with { ProposalHash = (await updated.Content.ReadFromJsonAsync<SpaceMasterProposal>())!.ProposalHash };
+        using var saved = await Post(d.Path + "/master-commands:apply", renewed);
+        Assert.True(saved.IsSuccessStatusCode, await OperationsFailure(saved));
+        await Check(renewed, "REGISTERED", "MATCH");
+        await Check(command, "REGISTERED", "DIFFERENT");
+        // 切换隔离数据中的登记人，同一编号不得暴露是否曾由别人登记。
+        var other = Guid.NewGuid();
+        await space.ElementCommandBatches.Where(x => x.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.AppliedBy, other));
+        await Check(renewed, "NOT_REGISTERED", "WOULD_REJECT", "SPACE_VERSION_CONFLICT");
+        await space.ElementCommandBatches.Where(x => x.Id == id).ExecuteUpdateAsync(u => u.SetProperty(x => x.AppliedBy, h.User));
+        async Task<byte[]> Hidden(string url, bool get = false)
+        {
+            using var response = get ? await host.Send(OperationsRequest(actor, HttpMethod.Get, url))
+                : await Post(url, new { master = renewed });
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        var missing = await Hidden(path.Replace(d.Floor.LogicalId.ToString(), Guid.NewGuid().ToString()));
+        Assert.Equal(missing, await Hidden(path.Replace(d.Version.Id.ToString(), Guid.NewGuid().ToString())));
+        Assert.Equal(missing, await Hidden((root + "context").Replace(d.Version.Id.ToString(), Guid.NewGuid().ToString()), true));
+        await h.Db.Database.ExecuteSqlInterpolatedAsync($"""
+            DELETE FROM public."Sys_RoleAction" WHERE "TenantId"={h.Tenant} AND "RoleId"=72
+            AND "MenuId"={menu} AND "ActionCode"='model:read'
+            """);
+        Assert.Equal(missing, await Hidden(path));
+        Assert.Equal(missing, await Hidden(root + Guid.NewGuid() + "/registration"));
+        Assert.Equal(missing, await Hidden(root + "context", true));
+        Assert.Single(await space.ElementCommandBatches.ToArrayAsync());
+    }
+
     // 情形一：提交没有到达服务器，或到达时已被收回编辑权。都没有登记。服务端是否允许接着办？
     [CurrentPermissionPostgresFact]
     public async Task SpaceMasterProposal_refused_or_never_received_then_server_allows_next_work()

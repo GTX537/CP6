@@ -15,10 +15,14 @@ describe('designCodingApi', () => {
   it('查回与登记核对分别绑定原批次，由页面解释 404 并检查禁止缓存标记', async () => {
     const scope = { version: 'v1', floor: 'f1' }
     await masterApi.get(scope, 'b1')
-    await masterApi.resolve(scope, 'b1')
+    await masterApi.context(scope)
+    const body = { schemaVersion: 1, commandBatchId: 'b1', leaseId: 'l1', clientInstanceId: 'c1',
+      mode: 'rebuild', expectedFloorRevision: 1, expectedContentRevision: 2, proposalHash: 'a'.repeat(64) }
+    await masterApi.resolve(scope, 'b1', body)
     const base = '/space/design/v1/versions/v1/floors/f1/command-batches/b1'
-    expect(vi.mocked(http.get).mock.calls.map(([url]) => url)).toEqual([base, base + '/registration'])
-    for (const [, config] of vi.mocked(http.get).mock.calls) {
+    expect(vi.mocked(http.get).mock.calls.map(([url]) => url)).toEqual([base, base.replace('b1', 'context')])
+    expect(http.post).toHaveBeenCalledWith(base + '/registration', { coding: body }, expect.any(Object))
+    for (const config of [...vi.mocked(http.get).mock.calls.map(x => x[1]), vi.mocked(http.post).mock.calls[0]?.[2]]) {
       expect(config).toMatchObject({ handleErrorLocally: true })
       if (!Array.isArray(config?.transformResponse)) throw new Error('没有响应检查')
       const parse = config.transformResponse[0] as (data: string, headers: object, status: number) => unknown

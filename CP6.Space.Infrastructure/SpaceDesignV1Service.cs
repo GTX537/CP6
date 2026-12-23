@@ -749,17 +749,17 @@ public sealed partial class SpaceDesignV1Service :
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
 
-        var inputHash = Hash(
-            $"{versionId:D}\n{floorLogicalId:D}\n" +
-            JsonSerializer.Serialize(request, JsonOptions));
-        var requestHash = review == null ? inputHash : Hash($"master\n{inputHash}\n{review.Expected}");
+        var inputHash = ElementInputHash(versionId, floorLogicalId, request);
+        var requestHash = review == null ? inputHash : ReviewedHash(inputHash, review.Expected);
 
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
-            var original = await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
+            // 只读核对已经按本人过滤登记。预演不能因其他人的同号记录而改变结论。
+            var original = review is { Preview: true, CheckingRegistration: true } ? null :
+                await ReadElementCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
             if (original != null)
             {
                 await CommitModelEditAsync(transaction, cancellationToken);
@@ -1261,19 +1261,17 @@ public sealed partial class SpaceDesignV1Service :
         ArgumentNullException.ThrowIfNull(request);
         EnsureExecutionContext();
 
-        var serializedRequest = JsonSerializer.Serialize(request, JsonOptions);
-        var inputHash = Hash(requestHashBinding is null
-            ? $"layout\n{versionId:D}\n{floorLogicalId:D}\n{serializedRequest}"
-            : $"layout\n{versionId:D}\n{floorLogicalId:D}\n" +
-              $"{requestHashBinding}\n{serializedRequest}");
-        var requestHash = review == null ? inputHash : Hash($"master\n{inputHash}\n{review.Expected}");
+        var inputHash = LayoutInputHash(versionId, floorLogicalId, request, requestHashBinding);
+        var requestHash = review == null ? inputHash : ReviewedHash(inputHash, review.Expected);
 
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try
         {
             var model = await FindModelByVersionAsync(versionId, cancellationToken);
             EnsureWritable(model);
-            var original = await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
+            // 只读核对已经按本人过滤登记。预演不能因其他人的同号记录而改变结论。
+            var original = review is { Preview: true, CheckingRegistration: true } ? null :
+                await ReadLayoutCommandReplayAsync(request.CommandBatchId, requestHash, review, cancellationToken);
             if (original != null)
             {
                 await CommitModelEditAsync(transaction, cancellationToken);
@@ -2081,9 +2079,7 @@ public sealed partial class SpaceDesignV1Service :
         EnsureExecutionContext();
         EnsureInternalEditor();
         ValidateCodingApplyRequest(request);
-        var requestHash = Hash(
-            $"location-coding\n{versionId:D}\n{floorLogicalId:D}\n" +
-            JsonSerializer.Serialize(request, JsonOptions));
+        var requestHash = CodingRequestHash(versionId, floorLogicalId, request);
 
         await using var transaction = await BeginModelEditAsync(cancellationToken);
         try

@@ -14,19 +14,21 @@ export type MasterResponse = IApplySpaceElementCommandBatchResponse | IApplySpac
 export type MasterProposal = {
   modelVersionId: string; floorLogicalId: string; commandBatchId: string
   baseFloorRevision: number; baseContentRevision: number; proposalHash: string
-  publishedLocationCount?: number
-  changes: { kind: string; logicalId: string; before?: string | null; after: string; reference?: string | null; conflict?: string | null; published?: boolean }[]
+  publishedLocationCount: number
+  changes: { kind: string; logicalId: string; before?: string | null; after: string; reference?: string | null; conflict?: string | null; published: boolean }[]
   expected: MasterResponse
 }
 type Body = LocationCodingEnvelope | (MasterRequest & { proposalHash: string })
 export type PendingCommand = Scope & {
   stamp: string; kind: 'coding' | 'master'; body: Body; expected: unknown
+  unresolved?: boolean
   phase: 'UNKNOWN' | 'ROLLED_BACK' | 'CONFLICT' | 'UNREGISTERED'
 }
 type Api = {
   post: (scope: Scope, kind: PendingCommand['kind'], body: Body) => Promise<unknown>
   get: (scope: Scope, batch: string) => Promise<unknown>
-  resolve?: (scope: Scope, batch: string) => Promise<unknown>
+  resolve: (scope: Scope, batch: string, body: Body) => Promise<unknown>
+  context: (scope: Scope) => Promise<unknown>
 }
 const object = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
 const text = (x: unknown): x is string => typeof x === 'string' && !!x.trim()
@@ -116,7 +118,7 @@ export function checkMaster(scope: Scope, input: MasterRequest, raw: unknown): r
   const valid = raw.changes.every(change => {
     if (!object(change) || !id(change.logicalId) || !text(change.kind) || !text(change.after) ||
         !nullableCode(change.reference) || !nullableCode(change.conflict)) return false
-    if (Object.hasOwn(change, 'published') && typeof change.published !== 'boolean') return false
+    if (!Object.hasOwn(change, 'published') || typeof change.published !== 'boolean') return false
     if (change.published) {
       if (change.kind !== 'SpaceLocationRevision' || !text(change.reference) || published.has(id(change.logicalId))) return false
       published.add(id(change.logicalId))
@@ -127,8 +129,7 @@ export function checkMaster(scope: Scope, input: MasterRequest, raw: unknown): r
       return sameId(after.LogicalId, change.logicalId) && (before == null || sameId(before.LogicalId, change.logicalId))
     } catch { return false }
   })
-  return valid && (raw.publishedLocationCount === published.size ||
-    !Object.hasOwn(raw, 'publishedLocationCount') && raw.changes.every(x => !Object.hasOwn(x, 'published')))
+  return valid && Object.hasOwn(raw, 'publishedLocationCount') && raw.publishedLocationCount === published.size
 }
 
 function sameTree(a: unknown, b: unknown, name = ''): boolean {
@@ -177,123 +178,342 @@ export function expectedCoding(body: LocationCodingEnvelope, proposal: IPreviewS
   }
 }
 
-const prefix = 'cp6.space.master.v1.'
+const prefix = 'cp6.space.master.v2.'
+const storageFailure = '本机存储不可用或存档损坏，请检查浏览器存储空间并刷新，保留原编号'
+const lockFailure = '页面锁不可用，请使用支持页面锁的浏览器并关闭其他编辑页后重试'
+const queryFailure = '查询失败，请检查网络和读取权限后刷新，保留原编号'
+const changed = '设计对象或其他页面的操作已变化，请核对最新楼层并重新预览'
+const checkLifetimeMs = 30_000
+const refusalCodes = [
+  'SPACE_CODING_PROPOSAL_STALE', 'SPACE_FLOOR_REVISION_CONFLICT', 'SPACE_VERSION_CONFLICT',
+  'SPACE_EDIT_LEASE_LOST', 'SPACE_LOCATION_REFERENCED', 'SOURCE_VERSION_FROZEN', 'SPACE_REQUEST_INVALID',
+  'SPACE_SOURCE_PREDECESSOR_CONFLICT', 'SPACE_SOURCE_REVISION_EXHAUSTED', 'SPACE_CODING_RULE_INVALID',
+  'SPACE_CONCURRENCY_CONFLICT', 'SPACE_VERSION_STATE_INVALID', 'SPACE_CODING_CONFLICT',
+]
+function rejection(error: unknown): PendingCommand['phase'] {
+  if (!object(error) || !object(error.response) || !object(error.response.data)) return 'UNKNOWN'
+  const { status, data } = error.response
+  const action = object(data.recovery) ? data.recovery.action : null
+  const code = data.code
+  if (status === 409 && action === 'create-new-command-batch') return 'CONFLICT'
+  if (status === 403 && code === 'SPACE_PERMISSION_DENIED' ||
+      status === 503 && (code === 'TECHNICAL_RETRY' || code === 'SPACE_AUTHORITY_UNAVAILABLE') ||
+      status === 409 && code === 'SPACE_COMMAND_CONFLICT' && action === 'reload-floor-scene' ||
+      status === 409 && ['retry-command-batch', 'preview-master-again', 'preview-location-codes-again'].includes(String(action)) ||
+      [400, 409, 422].includes(Number(status)) && text(code) && refusalCodes.includes(code)) return 'ROLLED_BACK'
+  return 'UNKNOWN'
+}
+
+type Target = { owner: string; floorRevision: number; contentRevision: number }
 export function useMasterCommand(version: Ref<string>, floor: Ref<string>, api: Api) {
   const pending = shallowRef<PendingCommand | null>(null)
   const comparison = shallowRef<Body | null>(null)
+  const notice = shallowRef('')
+  const reason = shallowRef('')
+  const ready = shallowRef(false)
+  const synchronized = shallowRef(0)
+  const stale = shallowRef(false)
   let generation = 0
+  let stamp = ''
+  let key = ''
+  let raw: string | null = null
+  let restoring: Promise<void>
   const scope = () => ({ version: id(version.value), floor: id(floor.value) })
-  const slot = (s: Scope) => prefix + s.version + '.' + s.floor
-  function restore() {
-    generation++
-    pending.value = null
-    comparison.value = null
-    const stamp = identityStamp()
-    for (let i = sessionStorage.length - 1; i >= 0; i--) {
-      const storageKey = sessionStorage.key(i)
-      if (!storageKey?.startsWith(prefix)) continue
-      const stored: PendingCommand = JSON.parse(sessionStorage.getItem(storageKey)!)
-      if (stored.stamp !== stamp) sessionStorage.removeItem(storageKey)
-      else if (sameId(stored.version, version.value) && sameId(stored.floor, floor.value)) {
-        if (storageKey === slot(scope())) pending.value = stored
-        if (storageKey === slot(scope()) + '.comparison') comparison.value = stored.body
-      }
-    }
+  const slot = (s: Scope) => s.version + '.' + s.floor
+  function fail(message: string): never {
+    notice.value = message
+    throw new Error(message)
   }
-  function save(record: PendingCommand) {
-    const raw = JSON.stringify(record)
-    sessionStorage.setItem(slot(record), raw)
-    pending.value = JSON.parse(raw) as PendingCommand
-  }
-  function clear() {
-    generation++
-    if (pending.value) sessionStorage.removeItem(slot(pending.value))
-    pending.value = null
+  function storage<T>(run: () => T): T {
+    try { return run() } catch { return fail(storageFailure) }
   }
   function ticket() {
     const n = ++generation
-    const stamp = identityStamp()
-    const objectKey = slot(scope())
-    return () => n === generation && stamp === identityStamp() && objectKey === slot(scope())
+    const identity = storage(identityStamp)
+    const objectId = slot(scope())
+    return () => n === generation && identity === storage(identityStamp) && objectId === slot(scope())
   }
-  async function execute(record: PendingCommand, lookup: boolean) {
-    const command = envelope(record.body)
-    if (!command || !id(command.commandBatchId) || record.stamp !== identityStamp() ||
-        slot(record) !== slot(scope()) || !id(record.floor) || !id(record.version)) throw new Error('原命令身份不匹配')
+  async function target(s: Scope, check: () => void): Promise<Target> {
+    const value = await api.context(s).catch(() => null)
+    check()
+    if (!object(value) || !id(value.tenantId) || !id(value.actorId) ||
+        !sameId(value.modelVersionId, s.version) || !sameId(value.floorLogicalId, s.floor) ||
+        !natural(value.floorRevision) || !natural(value.contentRevision)) return fail(queryFailure)
+    return { owner: prefix + id(value.tenantId) + '.' + id(value.actorId) + '.' + slot(s),
+      floorRevision: value.floorRevision, contentRevision: value.contentRevision }
+  }
+  async function locked<T>(name: string, run: () => Promise<T>): Promise<T> {
+    let entered = false
+    try {
+      return await navigator.locks.request(name, { mode: 'exclusive', ifAvailable: true }, async lock => {
+        if (!lock) return fail(lockFailure)
+        entered = true
+        return run()
+      })
+    } catch (error) {
+      if (!entered) return fail(lockFailure)
+      throw error
+    }
+  }
+  function readLegacy(name: string, owner: string): PendingCommand | null {
+    const data = storage(() => sessionStorage.getItem(name))
+    if (!data) return null
+    const old = storage(() => JSON.parse(data)) as PendingCommand
+    if (!object(old)) return fail(storageFailure)
+    if (old.stamp !== owner || !sameId(old.version, version.value) || !sameId(old.floor, floor.value)) return null
+    return old
+  }
+  // 旧版只有登录轮次，没有可独立验证的租户和人员标识。仅为仍在同一轮登录的本人迁入。
+  async function migrate(name: string, current: () => boolean) {
+    const legacy = 'cp6.space.master.v1.' + slot(scope())
+    if (!storage(() => sessionStorage.getItem(legacy) || sessionStorage.getItem(legacy + '.comparison'))) return
+    await locked(name, async () => {
+      for (const suffix of ['', '.comparison']) {
+        if (!current()) return
+        const old = readLegacy(legacy + suffix, stamp)
+        if (!old) continue
+        const existing = storage(() => localStorage.getItem(name + suffix))
+        const migrated = suffix ? { body: old.body } :
+          { ...old, stamp: name, phase: 'UNKNOWN', unresolved: true, sequence: crypto.randomUUID() }
+        if (existing && JSON.stringify(storage(() => JSON.parse(existing)).body) !== JSON.stringify(old.body)) {
+          if (!suffix) notice.value = '本机与旧标签页的原编号不同，请先核对本机记录，办结后刷新本页核对旧编号'
+          continue
+        }
+        if (!existing) storage(() => localStorage.setItem(name + suffix, JSON.stringify(migrated)))
+        storage(() => sessionStorage.removeItem(legacy + suffix))
+      }
+    })
+  }
+  async function restore() {
+    const start = ++generation
+    ready.value = false
+    key = ''
+    raw = null
+    pending.value = null
+    comparison.value = null
+    notice.value = reason.value = ''
+    synchronized.value++
+    const s = scope()
+    if (!s.version || !s.floor) return
+    try {
+      stamp = storage(identityStamp)
+      const current = () => generation === start && stamp === storage(identityStamp) && slot(scope()) === slot(s)
+      const { owner } = await target(s, () => { if (!current()) throw new Error(changed) })
+      if (!current()) return
+      key = owner
+      await migrate(owner, current)
+      if (!current()) return
+      raw = storage(() => localStorage.getItem(owner))
+      if (raw !== null) {
+        const saved: PendingCommand = storage(() => JSON.parse(raw!))
+        if (!saved || saved.stamp !== owner || !sameId(saved.version, s.version) || !sameId(saved.floor, s.floor) ||
+            !object(saved.body) || !id(envelope(saved.body)?.commandBatchId) || !hash(saved.body.proposalHash) ||
+            !['master', 'coding'].includes(saved.kind) || !['UNKNOWN', 'CONFLICT', 'ROLLED_BACK'].includes(saved.phase) ||
+            saved.unresolved !== (saved.phase === 'UNKNOWN')) return fail(storageFailure)
+        pending.value = { ...saved, stamp }
+      }
+      const prior = storage(() => localStorage.getItem(owner + '.comparison'))
+      if (prior) comparison.value = storage(() => JSON.parse(prior).body)
+      ready.value = true
+      synchronized.value++
+    } catch {
+      // 失败原因在锁、存储和查询边界分别记录。过期请求不能覆盖新页面。
+      if (start === generation && !notice.value) notice.value = storageFailure
+    }
+  }
+  function reload() { restoring = restore() }
+  function synchronize(event: StorageEvent) {
+    if (event.key === null || event.key === key || event.key === key + '.comparison' ||
+        stamp !== storage(identityStamp)) {
+      reload()
+      stale.value = true
+    }
+  }
+  function save(record: PendingCommand) {
+    // 登录轮次只用于本页响应校验。持久记录按服务端确认的租户、人员、版本和楼层隔离。
+    const data = JSON.stringify({ ...record, stamp: key, sequence: crypto.randomUUID() })
+    storage(() => localStorage.setItem(key, data))
+    raw = data
+    pending.value = { ...JSON.parse(data), stamp }
+  }
+  function clear() {
+    storage(() => localStorage.removeItem(key))
+    raw = null
+    pending.value = null
+    reason.value = ''
+    generation++
+  }
+  async function operate<T>(record: PendingCommand | null, run: (check: () => void) => Promise<T>): Promise<T> {
+    const n = generation
+    await restoring
+    if (n !== generation || pending.value !== record) throw new Error(changed)
+    if (!ready.value || !key) return fail(notice.value || queryFailure)
+    const name = key
+    const original = record && JSON.stringify(record.body)
     const current = ticket()
-    // 先同步落盘。写入失败时请求不得离开页面。
-    if (!lookup || record.phase === 'UNREGISTERED') save({ ...record, phase: 'UNKNOWN' })
+    notice.value = ''
+    const check = () => {
+      if (!current() || stamp !== storage(identityStamp) || key !== name) throw new Error(changed)
+      if (storage(() => localStorage.getItem(name)) !== raw ||
+          record && (JSON.stringify(record.body) !== original || JSON.stringify(pending.value?.body) !== original)) {
+        reload()
+        stale.value = true
+        notice.value = changed
+        throw new Error(changed)
+      }
+    }
+    return locked(name, async () => {
+      check()
+      return run(check)
+    })
+  }
+  function complete(record: PendingCommand, result: unknown, check: () => void) {
+    check()
+    if (!matchesResult(record, result)) throw new Error('结果与原命令不一致，保留原编号等待查回')
+    clear()
+    return result
+  }
+  async function write(record: PendingCommand, check: () => void) {
+    const earlier = record.unresolved
+    save({ ...record, phase: 'UNKNOWN', unresolved: true })
     const snapshot = pending.value!
     let response: unknown
     try {
-      response = lookup ? await api.get(scope(), command.commandBatchId) : await api.post(scope(), record.kind, snapshot.body)
+      response = await api.post(scope(), snapshot.kind, snapshot.body)
     } catch (error) {
-      if (!current()) throw new Error('已切换编辑对象')
-      if (object(error) && object(error.response) && object(error.response.data)) {
-        const status = error.response.status
-        const code = error.response.data.code
-        const action = object(error.response.data.recovery) ? error.response.data.recovery.action : null
-        if (lookup) {
-          // 404 也可能是撤权。核对只在当前页面有效，刷新后仍须先查回。
-          if (snapshot.phase === 'UNKNOWN' && status === 404 && code === 404 &&
-              error.response.data.message === 'RESOURCE_NOT_FOUND' && api.resolve) {
-            const reply = await api.resolve(scope(), command.commandBatchId)
-            if (!current() || pending.value !== snapshot) throw new Error('已切换编辑对象')
-            if (object(reply) && required(reply, ['modelVersionId', 'floorLogicalId', 'commandBatchId', 'registration']) &&
-                sameId(reply.modelVersionId, record.version) && sameId(reply.floorLogicalId, record.floor) &&
-                sameId(reply.commandBatchId, command.commandBatchId) && reply.registration === 'NOT_REGISTERED')
-              pending.value = { ...snapshot, phase: 'UNREGISTERED' }
-          }
-        } else if (status === 409 && action === 'create-new-command-batch')
-          save({ ...record, phase: 'CONFLICT' })
-        else if (status === 403 && code === 'SPACE_PERMISSION_DENIED' ||
-            status === 503 && (code === 'TECHNICAL_RETRY' || code === 'SPACE_AUTHORITY_UNAVAILABLE') ||
-            status === 409 && code === 'SPACE_COMMAND_CONFLICT' && action === 'reload-floor-scene' ||
-            status === 409 && ['retry-command-batch', 'preview-master-again', 'preview-location-codes-again'].includes(String(action)) ||
-            [400, 409, 422].includes(Number(status)) && text(code) &&
-            ['SPACE_CODING_PROPOSAL_STALE', 'SPACE_FLOOR_REVISION_CONFLICT', 'SPACE_VERSION_CONFLICT',
-              'SPACE_EDIT_LEASE_LOST', 'SPACE_LOCATION_REFERENCED', 'SOURCE_VERSION_FROZEN', 'SPACE_REQUEST_INVALID',
-              'SPACE_SOURCE_PREDECESSOR_CONFLICT', 'SPACE_SOURCE_REVISION_EXHAUSTED', 'SPACE_CODING_RULE_INVALID',
-              'SPACE_CONCURRENCY_CONFLICT', 'SPACE_VERSION_STATE_INVALID'].includes(code))
-          save({ ...record, phase: 'ROLLED_BACK' })
-      }
+      check()
+      // 后一次拒绝只能证明本次未生效。旧请求可能仍在途中，不能据此开放放弃或换号。
+      const phase = rejection(error)
+      if (!earlier && phase !== 'UNKNOWN') save({ ...snapshot, phase, unresolved: false })
       throw error
     }
-    if (!current() || pending.value !== snapshot || !matchesResult(snapshot, response))
-      throw new Error('结果与原命令不一致，保留原编号等待查回')
-    clear()
-    return response
+    return complete(snapshot, response, check)
   }
   function send(kind: PendingCommand['kind'], body: Body, expected: unknown) {
     if (pending.value) throw new Error('请先处理原命令')
-    return execute({ ...scope(), stamp: identityStamp(), phase: 'UNKNOWN', kind, body, expected }, false)
+    const s = scope()
+    const input = JSON.parse(JSON.stringify({ ...s, kind, body, expected })) as PendingCommand
+    return operate(null, async check => {
+      const command = envelope(input.body)
+      if (!command || !id(command.commandBatchId) || !hash(input.body.proposalHash)) throw new Error('原命令身份不匹配')
+      const latest = await target(s, check)
+      check()
+      if (key !== latest.owner || command.expectedFloorRevision !== latest.floorRevision ||
+          command.expectedContentRevision !== latest.contentRevision) {
+        stale.value = true
+        return fail(changed)
+      }
+      return write({ ...input, stamp, phase: 'UNKNOWN', unresolved: false }, check)
+    })
+  }
+  async function registration(record: PendingCommand, check: () => void) {
+    const batch = envelope(record.body).commandBatchId
+    const started = Date.now()
+    const reply = await api.resolve(scope(), batch, record.body).catch(() => null)
+    check()
+    if (Date.now() - started > checkLifetimeMs || !object(reply) ||
+        !required(reply, ['modelVersionId', 'floorLogicalId', 'commandBatchId', 'registration', 'assessment']) ||
+        !sameId(reply.modelVersionId, record.version) || !sameId(reply.floorLogicalId, record.floor) ||
+        !sameId(reply.commandBatchId, batch)) return fail(queryFailure)
+    if (reply.registration === 'REGISTERED' && reply.reason == null) {
+      if (reply.assessment === 'DIFFERENT') {
+        save({ ...record, phase: 'CONFLICT', unresolved: false })
+        return 'DIFFERENT'
+      }
+      if (reply.assessment === 'MATCH') return 'MATCH'
+    }
+    if (reply.registration === 'NOT_REGISTERED') {
+      if (reply.assessment === 'ALLOWED_NOW' && reply.reason == null) return 'ABSENT'
+      if (reply.assessment === 'WOULD_REJECT' && text(reply.reason) && /^([A-Z][A-Z0-9_]+)$/.test(reply.reason)) {
+        reason.value = reply.reason
+        return 'ABSENT'
+      }
+    }
+    return fail(queryFailure)
+  }
+  async function lookup(record: PendingCommand, check: () => void) {
+    const response = await api.get(scope(), envelope(record.body).commandBatchId).catch(() => null)
+    check()
+    if (!response) return fail(queryFailure)
+    return complete(record, response, check)
   }
   function recover() {
-    if (!pending.value) throw new Error('没有可恢复的命令')
-    return execute(pending.value, pending.value.phase !== 'ROLLED_BACK')
+    const record = pending.value
+    if (!record) throw new Error('没有可恢复的命令')
+    return operate(record, async check => {
+      if (record.phase === 'ROLLED_BACK') return write(record, check)
+      const original = { ...record, phase: 'UNKNOWN' as const, unresolved: true }
+      if (record.phase === 'UNREGISTERED') pending.value = original
+      reason.value = ''
+      let response: unknown
+      try {
+        response = await api.get(scope(), envelope(record.body).commandBatchId)
+      } catch (error) {
+        check()
+        if (record.phase !== 'CONFLICT' && object(error) && object(error.response) &&
+            error.response.status === 404 && object(error.response.data) && error.response.data.code === 404 &&
+            error.response.data.message === 'RESOURCE_NOT_FOUND') {
+          const status = await registration(original, check)
+          check()
+          if (status === 'ABSENT') pending.value = { ...original, phase: 'UNREGISTERED' }
+          if (status === 'MATCH') return lookup(original, check)
+          throw error
+        }
+        return fail(queryFailure)
+      }
+      check()
+      if (!matchesResult(record, response)) {
+        // 只接受服务端用原正文算出的异体结论。单凭返回内容异常不能放弃。
+        await registration(original, check)
+        throw new Error('结果与原命令不一致，保留原编号等待查回')
+      }
+      return complete(record, response, check)
+    })
   }
   function retryUnregistered() {
-    if (pending.value?.phase !== 'UNREGISTERED') throw new Error('请先核对原命令的登记情况')
-    return execute(pending.value, false)
-  }
-  function endUnregistered(confirm: () => boolean) {
     const record = pending.value
-    if (record?.phase !== 'UNREGISTERED' || record.stamp !== identityStamp() || !confirm() ||
-        pending.value !== record || record.stamp !== identityStamp() || slot(record) !== slot(scope())) return false
-    sessionStorage.setItem(slot(record) + '.comparison', JSON.stringify({
-      stamp: record.stamp, version: record.version, floor: record.floor, body: record.body,
-    }))
-    comparison.value = record.body
-    clear()
-    return true
+    if (record?.phase !== 'UNREGISTERED') throw new Error('请先核对原命令的登记情况')
+    return operate(record, check => write(record, check))
+  }
+  async function endUnregistered(confirm: () => boolean) {
+    const record = pending.value
+    const n = generation
+    if (record?.phase !== 'UNREGISTERED' || record.stamp !== storage(identityStamp) || !confirm() ||
+        n !== generation || pending.value !== record || record.stamp !== storage(identityStamp)) return false
+    try {
+      return await operate(record, async check => {
+        const original = { ...record, phase: 'UNKNOWN' as const, unresolved: true }
+        pending.value = original
+        reason.value = ''
+        const status = await registration(original, check)
+        check()
+        if (status === 'MATCH') await lookup(original, check)
+        if (status !== 'ABSENT') return false
+        storage(() => localStorage.setItem(key + '.comparison', JSON.stringify({ body: record.body })))
+        comparison.value = record.body
+        clear()
+        return true
+      })
+    } catch {
+      // 即便查回时又断线，也不把上一次未登记结论重新显示为可结束。
+      return false
+    }
   }
   function discard() {
-    if (pending.value?.phase === 'UNKNOWN' || pending.value?.phase === 'UNREGISTERED')
+    const record = pending.value
+    if (record?.unresolved || record?.phase === 'UNKNOWN' || record?.phase === 'UNREGISTERED')
       throw new Error('请先按原编号查回或确认结束未登记的操作')
-    clear()
+    if (!record) return Promise.resolve()
+    return operate(record, async () => clear())
   }
-  watch([version, floor], restore, { immediate: true, flush: 'sync' })
-  window.addEventListener(AUTH_EVENT, restore)
-  onBeforeUnmount(() => { generation++; window.removeEventListener(AUTH_EVENT, restore) })
-  return { pending, comparison, send, recover, retryUnregistered, endUnregistered, discard, ticket, scope }
+  watch([version, floor], reload, { immediate: true, flush: 'sync' })
+  window.addEventListener(AUTH_EVENT, reload)
+  window.addEventListener('storage', synchronize)
+  onBeforeUnmount(() => {
+    generation++
+    window.removeEventListener(AUTH_EVENT, reload)
+    window.removeEventListener('storage', synchronize)
+  })
+  return { pending, comparison, notice, reason, ready, synchronized, stale, send, recover, retryUnregistered,
+    endUnregistered, discard, ticket, scope, reload }
 }

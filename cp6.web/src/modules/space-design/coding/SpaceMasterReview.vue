@@ -57,7 +57,7 @@ defineExpose({ review, close })
       <p :role="conflicts ? 'alert' : 'status'">
         冲突 {{ conflicts }}（隐藏 {{ conflicts - visible.filter(x => x.conflict).length }}）
         引用 {{ references }}（隐藏 {{ references - visible.filter(x => x.reference).length }}）
-        已发布库位 {{ proposal.publishedLocationCount ?? 0 }}（隐藏 {{ (proposal.publishedLocationCount ?? 0) - visible.filter(x => x.published).length }}）
+        已发布库位 {{ proposal.publishedLocationCount }}（隐藏 {{ proposal.publishedLocationCount - visible.filter(x => x.published).length }}）
         <span v-if="proposal.publishedLocationCount">申请移除只标记当前草稿，实际停用将在发布时检查。</span>
         <strong v-if="conflicts">有未解决的冲突，整批无法写入。</strong>
       </p>

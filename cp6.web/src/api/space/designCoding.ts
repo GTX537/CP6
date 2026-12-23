@@ -31,8 +31,12 @@ export const masterApi = {
   get(scope: Scope, batch: string) {
     return http.get<unknown, unknown>(path(scope) + '/command-batches/' + batch, lookupOptions)
   },
-  resolve(scope: Scope, batch: string) {
-    return http.get<unknown, unknown>(path(scope) + '/command-batches/' + batch + '/registration', lookupOptions)
+  context(scope: Scope) {
+    return http.get<unknown, unknown>(path(scope) + '/command-batches/context', lookupOptions)
+  },
+  resolve(scope: Scope, batch: string, body: PendingCommand['body']) {
+    const input = 'mode' in body ? { coding: body } : { master: body }
+    return http.post<unknown, unknown>(path(scope) + '/command-batches/' + batch + '/registration', input, lookupOptions)
   },
 }
 

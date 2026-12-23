@@ -55,6 +55,24 @@ public sealed class SpaceDesignCodingController(
         [FromBody, Required] SpaceMasterCommand command, CancellationToken ct) =>
         service.ApplyMasterAsync(versionId, floorLogicalId, command, ct);
 
+    [HttpGet("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/context")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public async Task<IActionResult> ReadCommandContext(Guid versionId, Guid floorLogicalId, CancellationToken ct)
+    {
+        var result = await service.ReadMasterContextAsync(versionId, floorLogicalId, ct);
+        return result.HasValue ? Ok(result.Value) : NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" });
+    }
+
+    // 正文可能包含整批图元，不能放进 URL。只核对原命令，不提交设计变更。
+    [HttpPost("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}/registration")]
+    [RequirePermission("space", "model:read", HideDeniedResource = true)]
+    public async Task<IActionResult> CheckCommandRegistration(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
+        [FromBody, Required] SpaceMasterCheck request, CancellationToken ct)
+    {
+        var result = await service.CheckMasterRegistrationAsync(versionId, floorLogicalId, commandBatchId, request, ct);
+        return result.HasValue ? Ok(result.Value) : NotFound(new { code = 404, message = "RESOURCE_NOT_FOUND" });
+    }
+
     [HttpGet("versions/{versionId:guid}/floors/{floorLogicalId:guid}/command-batches/{commandBatchId:guid}")]
     [RequirePermission("space", "model:read", HideDeniedResource = true)]
     public async Task<IActionResult> ReadCommandBatch(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct)

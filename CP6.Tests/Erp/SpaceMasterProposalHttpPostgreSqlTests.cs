@@ -126,6 +126,16 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var plannedRemoval = await host.Send(OperationsRequest(actor, HttpMethod.Post, path + "preview", remove));
         Assert.True(plannedRemoval.IsSuccessStatusCode, await OperationsFailure(plannedRemoval));
         var removal = (await plannedRemoval.Content.ReadFromJsonAsync<SpaceMasterProposal>())!;
+        async Task CheckRemoval(string state)
+        {
+            using var check = await host.Send(OperationsRequest(actor, HttpMethod.Post,
+                path.Replace("master-commands:", $"command-batches/{remove.Layout!.CommandBatchId}/registration"),
+                new { master = remove with { ProposalHash = removal.ProposalHash } }));
+            Assert.True(check.IsSuccessStatusCode, await OperationsFailure(check));
+            Assert.True(check.Headers.CacheControl?.NoStore);
+            Assert.Equal(state, (await check.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("assessment").GetString());
+        }
+        await CheckRemoval("ALLOWED_NOW");
         Assert.Equal(1, removal.PublishedLocationCount);
         Assert.Contains(removal.Changes, x => x.LogicalId == source && x.Published && x.Conflict == null);
         Assert.All(await space.LocationRevisions.AsNoTracking().Where(x => x.LogicalId == source).ToArrayAsync(),
@@ -133,6 +143,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         using var retired = await host.Send(OperationsRequest(actor, HttpMethod.Post, path + "apply",
             remove with { ProposalHash = removal.ProposalHash }));
         Assert.True(retired.IsSuccessStatusCode, await OperationsFailure(retired));
+        await CheckRemoval("MATCH");
         var pair = await space.LocationRevisions.AsNoTracking().Where(x => x.LogicalId == source).ToArrayAsync();
         Assert.Equal(SpaceLifecycleState.Active, pair.Single(x => x.ModelVersionId == published.Id).LifecycleState);
         Assert.Equal(SpaceLifecycleState.RemoveRequested, pair.Single(x => x.ModelVersionId == version.Id).LifecycleState);
@@ -269,7 +280,20 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 proposal.BaseFloorRevision, proposal.BaseContentRevision, proposal.ProposalHash);
         Task<HttpResponseMessage> Apply(ApplySpaceLocationCodesRequest input) =>
             host.Send(OperationsRequest(actor, HttpMethod.Post, path + "/location-codes:apply", input));
+        async Task CheckCoding(ApplySpaceLocationCodesRequest input, string registration, string assessment, string? reason = null)
+        {
+            using var response = await host.Send(OperationsRequest(actor, HttpMethod.Post,
+                path + "/command-batches/" + input.CommandBatchId + "/registration", new { coding = input }));
+            Assert.True(response.IsSuccessStatusCode, await OperationsFailure(response));
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(input.CommandBatchId, result.GetProperty("commandBatchId").GetGuid());
+            Assert.Equal(registration, result.GetProperty("registration").GetString());
+            Assert.Equal(assessment, result.GetProperty("assessment").GetString());
+            Assert.Equal(reason, result.TryGetProperty("reason", out var code) ? code.GetString() : null);
+        }
         var blocked = await Preview();
+        await CheckCoding(Confirm(blocked), "NOT_REGISTERED", "WOULD_REJECT", "SPACE_CODING_CONFLICT");
         Assert.Equal(202, blocked.Items.Count);
         Assert.Equal("conflict", blocked.Items[200].Decision);
         Assert.Equal("protected", blocked.Items[201].Decision);
@@ -286,12 +310,17 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var rule = await h.Db.Space_CodeRules.SingleAsync();
         rule.RuleName += "2";
         await h.Db.SaveChangesAsync();
+        await CheckCoding(Confirm(valid), "NOT_REGISTERED", "WOULD_REJECT", "SPACE_CODING_PROPOSAL_STALE");
         using var stale = await Apply(Confirm(valid));
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         Assert.Contains("SPACE_CODING_PROPOSAL_STALE", await stale.Content.ReadAsStringAsync());
         var command = Confirm(await Preview());
+        await CheckCoding(command, "NOT_REGISTERED", "ALLOWED_NOW");
+        Assert.Empty(await space.ElementCommandBatches.ToArrayAsync());
         using (var lost = await Apply(command))
             Assert.True(lost.StatusCode == HttpStatusCode.OK, await OperationsFailure(lost));
+        await CheckCoding(command, "REGISTERED", "MATCH");
+        await CheckCoding(command with { Mode = "fill-empty" }, "REGISTERED", "DIFFERENT");
         var resultPath = path + "/command-batches/";
         Task<HttpResponseMessage> Get(string url) => host.Send(OperationsRequest(actor, HttpMethod.Get, url));
         var keyPath = resultPath + command.CommandBatchId.ToString("D").ToUpperInvariant();

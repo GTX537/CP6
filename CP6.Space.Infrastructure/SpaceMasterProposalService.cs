@@ -34,6 +34,7 @@ public sealed partial class SpaceDesignV1Service
     {
         public string? Expected { get; } = expected;
         public bool Preview => Expected is null;
+        public bool CheckingRegistration { get; init; }
         public Dictionary<Guid, string> Conflicts { get; } = [];
         public SpaceMasterProposal? Result { get; set; }
     }
@@ -105,6 +106,110 @@ public sealed partial class SpaceDesignV1Service
     // 只核对本人在该楼层的登记，不披露其他提交人。当前没有登记不代表迟到的请求已撤销。
     public Task<bool?> ReadMasterRegistrationAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId, CancellationToken ct) =>
         ReadOwnBatchAsync<bool>(versionId, floorLogicalId, commandBatchId, async batches => await batches.AnyAsync(ct), ct);
+
+    public Task<SpaceMasterContext?> ReadMasterContextAsync(Guid versionId, Guid floorLogicalId, CancellationToken ct) =>
+        ReadOwnBatchAsync<SpaceMasterContext>(versionId, floorLogicalId, Guid.Empty, async _ =>
+            await (from floor in _context.FloorRevisions.AsNoTracking()
+                   join version in _context.Versions.AsNoTracking() on floor.ModelVersionId equals version.Id
+                   where version.Id == versionId && floor.LogicalId == floorLogicalId
+                   select new SpaceMasterContext(_execution.TenantId, _execution.ActorId, version.Id, floor.LogicalId,
+                       floor.Revision, version.ContentRevision)).SingleAsync(ct), ct);
+
+    // 先按当前读权核对本人登记。未命中时只做预览，返回前再核读权和登记，避免把迟到的提交说成未登记。
+    public async Task<SpaceMasterRegistration?> CheckMasterRegistrationAsync(Guid versionId, Guid floorLogicalId,
+        Guid commandBatchId, SpaceMasterCheck request, CancellationToken ct)
+    {
+        Task<SpaceMasterRegistration?> Inspect(string? reason) =>
+            ReadOwnBatchAsync<SpaceMasterRegistration>(versionId, floorLogicalId, commandBatchId, async batches =>
+            {
+                var digest = OriginalRequestHash(versionId, floorLogicalId, commandBatchId, request);
+                var registered = await batches.Select(x => x.RequestHash).SingleOrDefaultAsync(ct);
+                if (registered != null)
+                    return new SpaceMasterRegistration(versionId, floorLogicalId, commandBatchId, "REGISTERED",
+                        registered == digest ? "MATCH" : "DIFFERENT");
+                return new SpaceMasterRegistration(versionId, floorLogicalId, commandBatchId, "NOT_REGISTERED",
+                    reason == null ? "ALLOWED_NOW" : "WOULD_REJECT", reason);
+            }, ct);
+
+        var first = await Inspect(null);
+        if (!first.HasValue || first.Value.Registration == "REGISTERED") return first;
+        string? reason;
+        try
+        {
+            if (request.Coding != null)
+                reason = await CheckCodingAdmissionAsync(versionId, floorLogicalId, request.Coding, ct);
+            else
+            {
+                var review = new Review(null) { CheckingRegistration = true };
+                await RunMasterAsync(versionId, floorLogicalId, request.Master!, review, ct);
+                var proposal = review.Result ?? throw Invalid("commands", "无法核对变更预览。");
+                reason = proposal.ProposalHash != request.Master!.ProposalHash ? SpaceErrorCodes.CodingProposalStale
+                    : proposal.Changes.Any(x => x.Conflict == "protected-location") ? "SPACE_LOCATION_REFERENCED"
+                    : proposal.Changes.Any(x => x.Conflict != null) || review.Conflicts.Count > 0
+                        ? SpaceErrorCodes.CodingConflict : null;
+            }
+        }
+        catch (SpaceProblemException error) when (error.StatusCode == 404)
+        {
+            return null;
+        }
+        catch (SpaceProblemException error) when (error.StatusCode is 400 or 403 or 409 or 422)
+        {
+            reason = error.StatusCode == 403 ? SpaceErrorCodes.PermissionDenied : error.Code;
+        }
+        return await Inspect(reason);
+    }
+
+    private static string OriginalRequestHash(Guid version, Guid floor, Guid batch, SpaceMasterCheck request)
+    {
+        var master = request.Master;
+        var coding = request.Coding;
+        if (batch == Guid.Empty || (master == null) == (coding == null) ||
+            (coding?.CommandBatchId ?? master?.Elements?.CommandBatchId ?? master?.Layout?.CommandBatchId) != batch)
+            throw Invalid("commandBatchId", "核对需要同一编号的原命令。");
+        if (coding != null)
+        {
+            ValidateCodingApplyRequest(coding);
+            return CodingRequestHash(version, floor, coding);
+        }
+        if ((master!.Elements == null) == (master.Layout == null) ||
+            master.Elements != null && master.Elements.ExpectedContentRevision == null ||
+            master.ProposalHash == null || !IsSha256(master.ProposalHash))
+            throw Invalid("commands", "请提供完整的图元或布局原命令和预览摘要。");
+        var input = master.Layout != null
+            ? LayoutInputHash(version, floor, master.Layout, null)
+            : ElementInputHash(version, floor, master.Elements!);
+        return ReviewedHash(input, master.ProposalHash);
+    }
+
+    private static string ElementInputHash(Guid version, Guid floor, ApplySpaceElementCommandBatchRequest request) =>
+        Hash($"{version:D}\n{floor:D}\n" + JsonSerializer.Serialize(request, JsonOptions));
+
+    private static string LayoutInputHash(Guid version, Guid floor, ApplySpaceLayoutCommandBatchRequest request, string? binding) =>
+        Hash($"layout\n{version:D}\n{floor:D}\n" + (binding == null ? "" : binding + "\n") +
+            JsonSerializer.Serialize(request, JsonOptions));
+
+    private static string ReviewedHash(string input, string? expected) => Hash($"master\n{input}\n{expected}");
+
+    private static string CodingRequestHash(Guid version, Guid floor, ApplySpaceLocationCodesRequest request) =>
+        Hash($"location-coding\n{version:D}\n{floor:D}\n" + JsonSerializer.Serialize(request, JsonOptions));
+
+    private async Task<string?> CheckCodingAdmissionAsync(Guid versionId, Guid floorId,
+        ApplySpaceLocationCodesRequest command, CancellationToken ct)
+    {
+        await using var tx = await BeginModelEditAsync(ct);
+        var model = await FindModelByVersionAsync(versionId, ct);
+        EnsureWritable(model);
+        await SpaceFrozenWriteGate.CheckAsync(_context, versionId, ct);
+        await AcquireFloorEditLockAsync(versionId, floorId, ct);
+        await EnsureActiveEditLeaseAsync(versionId, floorId, command.LeaseId, command.ClientInstanceId, ct);
+        var proposal = await BuildLocationCodeProposalAsync(model, versionId, floorId, command.Mode,
+            command.ScopeZoneLogicalId, command.ExpectedFloorRevision, command.ExpectedContentRevision, ct);
+        await EndPreviewAsync(tx, ct);
+        if (proposal.ProposalHash != command.ProposalHash) return SpaceErrorCodes.CodingProposalStale;
+        if (proposal.Items.Any(x => x.Decision == CodingDecisionConflict)) return SpaceErrorCodes.CodingConflict;
+        return proposal.ChangedCount == 0 ? SpaceErrorCodes.CodingRuleInvalid : null;
+    }
 
     private async Task<T?> ReadOwnBatchAsync<T>(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
         Func<IQueryable<SpaceElementCommandBatch>, Task<T?>> read, CancellationToken ct) where T : struct

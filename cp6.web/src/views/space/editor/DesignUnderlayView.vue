@@ -266,6 +266,8 @@ const revisionConflict = ref(false)
 const master = useMasterCommand(versionId, floorLogicalId, masterApi)
 const pendingMaster = master.pending
 const comparisonInput = master.comparison
+const recoveryNotice = master.notice
+const recoveryReason = master.reason
 const needsLookup = computed(() => pendingMaster.value?.phase === 'UNKNOWN' || pendingMaster.value?.phase === 'UNREGISTERED')
 class MasterStopped extends Error {}
 const masterReview = ref<InstanceType<typeof SpaceMasterReview>>()
@@ -294,8 +296,37 @@ function restoreCommand() {
 }
 function identityChanged() {
   resetMasterView()
-  restoreCommand()
+  lastSavedAt.value = null
+  selectedObjects.value = []
+  history.clear()
+  touchHistory()
+  cadReviewWorkspace.value = null
+  aiReviewWorkspace.value = null
+  activeCadReviewItemId.value = activeAiReviewItemId.value = ''
+  statusText.value = ''
+  elementLayer?.setScene(null)
+  stage?.setContent(null, null)
+  cadIssueOverlay?.clear()
+  designScene.value = null
+  floor.value = null
+  stopLeaseRenewal()
+  lease.value = null
+  leaseState.value = 'loading'
+  if (!disposed) void loadScene()
 }
+// 身份和存档变化时先撤下旧输入，再由当前身份的存档恢复。查回按钮永远不会自动重发。
+watch(master.synchronized, () => {
+  if (!master.ready.value) {
+    resetMasterView()
+    return
+  }
+  restoreCommand()
+}, { flush: 'sync' })
+watch(master.stale, stale => {
+  if (!stale || disposed) return
+  master.stale.value = false
+  void loadScene()
+})
 const unsavedCommands = computed(
   () => unsavedEnvelope.value?.commands ?? (unsavedCodingEnvelope.value ? [unsavedCodingEnvelope.value] : []),
 )
@@ -372,6 +403,7 @@ const narrowReadonly = computed(() => viewportWidth.value < 1280)
 const readonlyScene = computed(
   () =>
     designScene.value?.versionStatus !== 'Draft' ||
+    !master.ready.value ||
     narrowReadonly.value ||
     leaseState.value !== 'owned' ||
     revisionConflict.value,
@@ -974,7 +1006,7 @@ async function loadScene(): Promise<void> {
         : t('底图已加载，等待两点标定')
       : t('尚未上传底图')
     if (scene.floor.underlaySourceId) {
-      await loadContent(scene.floor.underlaySourceId)
+      await loadContent(scene.floor.underlaySourceId, current)
     } else {
       stage?.setContent(null, scene.floor)
     }
@@ -2272,13 +2304,13 @@ async function onSourceRemoved(
   await loadScene()
 }
 
-async function loadContent(sourceId: string): Promise<void> {
+async function loadContent(sourceId: string, current: () => boolean): Promise<void> {
   const blob = await designUnderlayApi.getContent(
     versionId.value,
     sourceId,
   )
   const bitmap = await decodeUnderlay(blob)
-  if (!stage || disposed) {
+  if (!stage || !current()) {
     releaseDecodedUnderlay(bitmap)
     return
   }
@@ -3006,40 +3038,52 @@ function savedMaster() {
   lastSavedAt.value = new Date()
 }
 
+const reasons: Record<string, string> = {
+  SPACE_PERMISSION_DENIED: '当前没有编辑权限，恢复权限后可按原编号重试',
+  SPACE_AUTHORITY_UNAVAILABLE: '权限服务暂不可用，稍后可按原编号重试',
+  SPACE_COMMAND_CONFLICT: '命令发生冲突，请核对当前楼层后重新预览',
+  SPACE_CODING_PROPOSAL_STALE: '草稿、来源引用或编码规则已更改，请对照原输入重新预览',
+  SPACE_FLOOR_REVISION_CONFLICT: '楼层已更改，请刷新后重新预览',
+  SPACE_VERSION_CONFLICT: '版本已更改，请对照原输入重新预览',
+  SPACE_EDIT_LEASE_LOST: '编辑租约已失效，请重新领取后预览',
+  SPACE_LOCATION_REFERENCED: '位置受保护，请保留原位置后重新预览',
+  SPACE_SOURCE_PREDECESSOR_CONFLICT: '来源版本不一致，请核对原位置并重新预览',
+  SPACE_SOURCE_REVISION_EXHAUSTED: '位置修订已达到上限，无法继续修改',
+  SPACE_CODING_CONFLICT: '编码冲突，请核对原提案并重新预览',
+  SOURCE_VERSION_FROZEN: '版本已冻结，请保留输入并选择可编辑草稿',
+  SPACE_VERSION_STATE_INVALID: '当前设计版本不可编辑，请切换到可编辑草稿',
+  SPACE_CODING_RULE_INVALID: '当前编码规则不可用，请核对范围后重新预览',
+  SPACE_REQUEST_INVALID: '原命令条件无效，请核对输入后重新预览',
+  TECHNICAL_RETRY: '事务已回滚，可以按原编号重试',
+}
+
+function currentRefusal(code: string) {
+  return t(reasons[code] ?? '当前条件不允许登记，请核对输入、权限和引用后重新预览')
+}
+
 function masterFailed(error: unknown) {
   saveState.value = 'failed'
   revisionConflict.value = true
   const code = isAxiosError(error) ? error.response?.data?.code : undefined
   if (code === 'SPACE_EDIT_LEASE_LOST') loseEditLease()
+  if (recoveryNotice.value) {
+    ElMessage.warning(t(recoveryNotice.value))
+    return
+  }
   if (pendingMaster.value?.phase === 'UNKNOWN') {
     ElMessage.warning(t('提交结果尚未核实，请按原编号查回'))
     return
   }
   if (pendingMaster.value?.phase === 'UNREGISTERED') {
-    ElMessage.info(t('当前未登记，可按原编号重发或确认结束后重新预览'))
+    ElMessage.info(recoveryReason.value ? currentRefusal(recoveryReason.value) : t('当前未登记，可按原编号重发或确认结束后重新预览'))
     return
-  }
-  const reasons: Record<string, string> = {
-    SPACE_PERMISSION_DENIED: '当前没有编辑权限，恢复权限后可按原编号重试',
-    SPACE_AUTHORITY_UNAVAILABLE: '权限服务暂不可用，稍后可按原编号重试',
-    SPACE_COMMAND_CONFLICT: '命令发生冲突，请核对当前楼层后重新预览',
-    SPACE_CODING_PROPOSAL_STALE: '草稿或编码规则已更改，请对照原输入重新预览',
-    SPACE_FLOOR_REVISION_CONFLICT: '楼层已更改，请刷新后重新预览',
-    SPACE_VERSION_CONFLICT: '版本已更改，请对照原输入重新预览',
-    SPACE_EDIT_LEASE_LOST: '编辑租约已失效，请重新领取后预览',
-    SPACE_LOCATION_REFERENCED: '位置受保护，请保留原位置后重新预览',
-    SPACE_SOURCE_PREDECESSOR_CONFLICT: '来源版本不一致，请核对原位置并重新预览',
-    SPACE_SOURCE_REVISION_EXHAUSTED: '位置修订已达到上限，无法继续修改',
-    SPACE_CODING_CONFLICT: '编码冲突，请核对原提案并重新预览',
-    SOURCE_VERSION_FROZEN: '版本已冻结，请保留输入并选择可编辑草稿',
-    TECHNICAL_RETRY: '事务已回滚，可以按原编号重试',
   }
   ElMessage.error(t(pendingMaster.value?.phase === 'CONFLICT' ? '原编号已用于其他内容，请核对原命令' :
     reasons[code] ?? '未能写入，已保留输入供对照'))
 }
 
 async function submitMaster<T>(request: MasterRequest): Promise<T> {
-  if (pendingMaster.value || locationCodingBusy.value) throw new Error('请先处理原命令')
+  if (!master.ready.value || pendingMaster.value || locationCodingBusy.value) throw new Error('请先处理原命令')
   const active = viewTicket()
   const current = master.ticket()
   const scope = master.scope()
@@ -3318,16 +3362,31 @@ async function retryUnsavedEnvelope(resend = false): Promise<void> {
 }
 
 async function endUnregistered(): Promise<void> {
-  if (saveState.value === 'saving') return
+  if (saveState.value === 'saving' || pendingMaster.value?.phase !== 'UNREGISTERED') return
+  const active = viewTicket()
+  saveState.value = 'saving'
+  const ended = await master.endUnregistered(() => window.confirm(t(
+    '确认结束这次未登记的操作？原输入会保留供对照。迟到的原请求仍可能生效，请核对最新楼层后再确认。',
+  )))
+  if (!active()) return
+  saveState.value = 'failed'
+  if (ended) await refreshAndReplayUnsaved(true)
+  else if (!pendingMaster.value) {
+    savedMaster()
+    await loadScene()
+    if (active()) ElMessage.success(t('已核对原命令结果'))
+  } else if (pendingMaster.value.phase !== 'UNREGISTERED' || recoveryNotice.value) masterFailed(null)
+}
+
+async function discardConfirmed() {
+  const active = viewTicket()
   try {
-    if (!master.endUnregistered(() => window.confirm(t(
-      '确认结束这次未登记的操作？原输入会保留供对照。迟到的原请求仍可能生效，请核对最新楼层后再确认。',
-    )))) return
-  } catch {
-    ElMessage.error(t('无法保存对照输入，请导出原命令后再试'))
-    return
+    await master.discard()
+    return active()
+  } catch (error) {
+    if (active()) masterFailed(error)
+    return false
   }
-  await refreshAndReplayUnsaved(true)
 }
 
 async function refreshAndReplayUnsaved(ended = false): Promise<void> {
@@ -3348,12 +3407,12 @@ async function refreshAndReplayUnsaved(ended = false): Promise<void> {
   // 原请求可能先于刷新到达。此时不能给同一份输入自动换前驱再办一次。
   if (ended && (floor.value?.revisionNumber !== original.expectedFloorRevision ||
       designScene.value?.contentRevision !== original.expectedContentRevision)) {
-    discardUnsavedEnvelope(false)
+    await discardUnsavedEnvelope(false)
     ElMessage.warning(t('草稿已变化，请先核对原输入和当前结果，再选择要重新预览的改动'))
     return
   }
   if (codingEnvelope) {
-    master.discard()
+    if (!await discardConfirmed()) return
     unsavedCodingEnvelope.value = null
     if (locationCodingPreview.value) previousCoding.value = locationCodingPreview.value
     locationCodingPreview.value = null
@@ -3373,7 +3432,7 @@ async function refreshAndReplayUnsaved(ended = false): Promise<void> {
   const layoutCommands = layoutEnvelope
     ? envelope.commands.map((command) => ({ ...command, commandId: '' }))
     : []
-  master.discard()
+  if (!await discardConfirmed()) return
   revisionConflict.value = false
   unsavedEnvelope.value = null
   try {
@@ -3386,9 +3445,9 @@ async function refreshAndReplayUnsaved(ended = false): Promise<void> {
   }
 }
 
-function discardUnsavedEnvelope(notify = true): void {
+async function discardUnsavedEnvelope(notify = true): Promise<void> {
   if (needsLookup.value || saveState.value === 'saving') return
-  master.discard()
+  if (!await discardConfirmed()) return
   locationCodingPreview.value = null
   unsavedEnvelope.value = null
   unsavedCodingEnvelope.value = null
@@ -4008,11 +4067,16 @@ function tabClientInstanceId(): string {
         <button v-permission="'space:model:lease:takeover'" type="button" class="danger" @click="takeoverEditLease">申请接管</button>
       </div>
 
+    <div v-if="recoveryNotice" role="alert" class="revision-recovery">
+      <span>{{ t(recoveryNotice) }}</span>
+      <button type="button" :disabled="saveState === 'saving'" @click="master.reload()">重新核对本机记录</button>
+    </div>
     <div v-if="(revisionConflict || pendingMaster) && (unsavedEnvelope || unsavedCodingEnvelope)" class="revision-recovery" role="alert">
       <strong>{{ pendingMaster?.phase === 'UNREGISTERED' ? '服务端暂未登记此命令' : pendingMaster?.phase === 'UNKNOWN' ? '提交结果待查，保留原命令' : pendingMaster?.phase === 'CONFLICT' ? '编号已用于其他内容' : '提交未完成，输入已保留' }}</strong>
         <span>命令包 {{ unsavedCommandBatchId?.slice(0, 8) }}… 已保留。</span>
       <button v-if="pendingMaster" type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope()">{{ pendingMaster.phase === 'ROLLED_BACK' ? '按原编号重试' : '按原编号查回' }}</button>
       <template v-if="pendingMaster?.phase === 'UNREGISTERED'">
+        <span v-if="recoveryReason">按当前条件，登记前会被拒绝。{{ currentRefusal(recoveryReason) }}</span>
         <button type="button" :disabled="saveState === 'saving'" @click="retryUnsavedEnvelope(true)">按原编号和原内容重发</button>
         <button type="button" :disabled="saveState === 'saving'" @click="endUnregistered">结束这次未登记的操作</button>
       </template>

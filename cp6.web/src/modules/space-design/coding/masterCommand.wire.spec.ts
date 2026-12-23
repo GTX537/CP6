@@ -9,6 +9,11 @@ describe('图元和布局的实际命令答复', () => {
     const scope = { version: preview.modelVersionId, floor: preview.floorLogicalId }
     const input = request as unknown as MasterRequest
     expect(checkMaster(scope, input, preview)).toBe(true)
+    expect(checkMaster(scope, input, { ...preview, publishedLocationCount: null })).toBe(false)
+    for (const change of preview.changes) {
+      const changes = preview.changes.map(x => x === change ? { ...x, published: undefined } : x)
+      expect(checkMaster(scope, input, { ...preview, changes })).toBe(false)
+    }
     const pending: PendingCommand = { ...scope, stamp: '模拟身份', kind: 'master', phase: 'UNKNOWN',
       body: { ...input, proposalHash: preview.proposalHash }, expected: preview.expected }
     expect(matchesResult(pending, result)).toBe(true)

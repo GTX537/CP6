@@ -5,6 +5,14 @@ public sealed record SpaceMasterCommand(
     ApplySpaceLayoutCommandBatchRequest? Layout,
     string? ProposalHash = null);
 
+public sealed record SpaceMasterCheck(SpaceMasterCommand? Master, ApplySpaceLocationCodesRequest? Coding);
+
+public readonly record struct SpaceMasterContext(Guid TenantId, Guid ActorId, Guid ModelVersionId, Guid FloorLogicalId,
+    long FloorRevision, long ContentRevision);
+
+public readonly record struct SpaceMasterRegistration(Guid ModelVersionId, Guid FloorLogicalId, Guid CommandBatchId,
+    string Registration, string Assessment, string? Reason = null);
+
 public sealed record SpaceMasterChange(string Kind, Guid LogicalId, string? Before, string After,
     string? Reference, string? Conflict, bool Published = false);
 

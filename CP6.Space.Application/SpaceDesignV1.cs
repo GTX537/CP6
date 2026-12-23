@@ -229,6 +229,11 @@ public interface ISpaceDesignCodingService
     Task<System.Text.Json.JsonElement?> ReadMasterResultAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
         CancellationToken ct);
 
+    Task<SpaceMasterContext?> ReadMasterContextAsync(Guid versionId, Guid floorLogicalId, CancellationToken ct);
+
+    Task<SpaceMasterRegistration?> CheckMasterRegistrationAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
+        SpaceMasterCheck request, CancellationToken ct);
+
     Task<bool?> ReadMasterRegistrationAsync(Guid versionId, Guid floorLogicalId, Guid commandBatchId,
         CancellationToken ct);
 
