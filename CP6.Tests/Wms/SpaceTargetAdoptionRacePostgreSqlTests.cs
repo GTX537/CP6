@@ -45,9 +45,10 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         }
         Assert.Equal("APPLIED", (await service.CommandAsync(w, AdoptionCommand(accepted[0]))).State);
         foreach (var i in new[] { 1, 2 })
-            Assert.Equal("SPACE_ADOPTION_OVERLAP", (await Assert.ThrowsAsync<OrderPriceCorrectionException>(
-                () => service.CommandAsync(w, AdoptionCommand(accepted[i])))).Message);
+            await AssertUnregisteredOverlap(service, w, AdoptionCommand(accepted[i]));
         Assert.Equal("APPLIED", (await service.CommandAsync(w, AdoptionCommand(accepted[3]))).State);
+        Assert.Equal("SEALED_NO_EFFECT", (await service.CommandAsync(w, AdoptionCommand(
+            await service.PrecheckAsync(w, accepted[2].Plan.CanonicalId), abandon: true))).State);
         Assert.Equal(2, await h.Db.WmsBins.CountAsync());
     }
 

@@ -71,19 +71,29 @@ public sealed partial class SpaceTargetAdoptionService
         return await OperationAsync(warehouse, input.OperationId, ct);
     }
 
-    private async Task<(SpaceAdoptionOriginalV1 Item, bool Registered)> InspectCommand(
+    private async Task<(SpaceAdoptionOriginalV1 Item, bool Registered, bool ActionDenied)> InspectCommand(
         OperationsAccessV1 access, Reader reader, Guid warehouse, SpaceAdoptionCommandV1 c,
         SpaceAdoptionHeadersV1? headers, CancellationToken ct, bool resolving = false)
     {
         var old = await CommandOriginal(access, warehouse, c.OperationId, ct);
         var item = await Disclose(reader, warehouse, old?.CanonicalId ?? headers?.Target ?? c.CanonicalId, ct);
-        if (resolving && old == null) await Permission(access, warehouse, c.Step.Kind, ct);
+        var actionDenied = false;
+        if (resolving && old == null)
+        {
+            try { await Permission(access, warehouse, c.Step.Kind, ct); }
+            catch (OrderPriceCorrectionException e) when (e is { Status: 403, Message: "ACTION_FORBIDDEN" }
+                && item.Plan.SemanticDigest == c.SemanticDigest)
+            {
+                // 仅核对本人未登记的操作。仍须核对请求头和普通查看权，不能据此授权重送。
+                actionDenied = true;
+            }
+        }
         if (headers != null && (headers.Target != c.CanonicalId || headers.OperationId != c.OperationId)) throw Invalid();
         if (string.IsNullOrEmpty(c.Etag) || headers is { Tag: null })
             throw new OrderPriceCorrectionException("IF_MATCH_REQUIRED", 428);
         if (headers != null && headers.Tag != c.Etag) throw StaleAction();
         if (old != null && old != c || item.Plan.SemanticDigest != c.SemanticDigest) throw Conflict();
-        return (item, old != null);
+        return (item, old != null, actionDenied);
     }
 
     private static async Task<bool> CheckStep(Frame frame, SpaceAdoptionCommandV1 c, CancellationToken ct)
@@ -109,20 +119,27 @@ public sealed partial class SpaceTargetAdoptionService
         ValidateCommand(input);
         return Run<SpaceAdoptionRegistrationV1>(warehouse, true, async (access, reader, t) =>
         {
-            var (item, registered) = await InspectCommand(access, reader, warehouse, input, headers, t, resolving: true);
+            var (item, registered, actionDenied) = await InspectCommand(access, reader, warehouse, input, headers, t, resolving: true);
             if (registered)
                 return new(warehouse, input, "REGISTERED", await View(reader, item, input, t));
 
             var frame = await Open(item, t);
             if (frame.Decision?.Receipt != null)
                 await reader.Locations(item.Plan.Members.Select(m => m.LocationId).ToArray(), t);
+            if (actionDenied)
+                return new(warehouse, input, "NOT_REGISTERED", Reason: "SPACE_ADOPTION_ACTION_DENIED");
             try
             {
                 var replay = await CheckStep(frame, input, t);
-                if (!replay && input.Step.Kind is ("ADOPT" or "LOOKUP_PROTECTION")
-                    && (item.Check != "READY" || !await reader.Current(item.Cut, t))) throw Stale();
+                if (!replay && input.Step.Kind is ("ADOPT" or "LOOKUP_PROTECTION"))
+                {
+                    if (item.Check != "READY" || !await reader.Current(item.Cut, t)) throw Stale();
+                    if (input.Step.Kind == "ADOPT") await Store.CheckReservation(item, t);
+                    else await Store.RequirePredecessor(item, t);
+                }
             }
-            catch (OrderPriceCorrectionException e) when (e.Message is "RECOVERY_VERSION_STALE" or "STALE_PREDECESSOR" or "ALREADY_APPLIED")
+            catch (OrderPriceCorrectionException e) when (e.Message is "RECOVERY_VERSION_STALE" or "STALE_PREDECESSOR"
+                or "ALREADY_APPLIED" or "SPACE_ADOPTION_OVERLAP")
             {
                 return new(warehouse, input, "REJECTED_BEFORE_REGISTRATION", Reason: e.Message);
             }
@@ -133,7 +150,7 @@ public sealed partial class SpaceTargetAdoptionService
     private async Task<Dispatch> Start(OperationsAccessV1 access, Reader reader, Guid warehouse,
         SpaceAdoptionCommandV1 c, SpaceAdoptionHeadersV1? headers, CancellationToken ct)
     {
-        var (item, registered) = await InspectCommand(access, reader, warehouse, c, headers, ct);
+        var (item, registered, _) = await InspectCommand(access, reader, warehouse, c, headers, ct);
         if (registered) return new(null);
         var frame = await Open(item, ct);
         var kind = c.Step.Kind;

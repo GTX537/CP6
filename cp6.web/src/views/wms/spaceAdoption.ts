@@ -161,8 +161,9 @@ export function matchesRegistration(p: Pending, reply: Registration): boolean {
     || !same(p.command, reply.command)) return false
   if (reply.registration === 'REGISTERED') return reply.reason == null && !!reply.result && matches(p, reply.result)
   if (reply.result != null) return false
-  if (reply.registration === 'NOT_REGISTERED') return reply.reason == null
+  if (reply.registration === 'NOT_REGISTERED') return reply.reason == null || reply.reason === 'SPACE_ADOPTION_ACTION_DENIED'
   return reply.registration === 'REJECTED_BEFORE_REGISTRATION' && (reply.reason === 'RECOVERY_VERSION_STALE'
     || reply.reason === 'STALE_PREDECESSOR' && ['ADOPT', 'LOOKUP_PROTECTION'].includes(p.command.step.kind)
+    || reply.reason === 'SPACE_ADOPTION_OVERLAP' && p.command.step.kind === 'ADOPT'
     || reply.reason === 'ALREADY_APPLIED' && p.command.step.kind === 'ABANDON')
 }

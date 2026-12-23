@@ -110,7 +110,7 @@ internal sealed class SpaceAdoptionStoreV1(CP6Context db)
         }
     }
 
-    internal async Task Reserve(SpaceAdoptionOriginalV1 item, EngineeringSourceRefV1 binding, CancellationToken ct)
+    internal async Task CheckReservation(SpaceAdoptionOriginalV1 item, CancellationToken ct)
     {
         await RequirePredecessor(item, ct);
         var p = item.Plan;
@@ -133,6 +133,12 @@ internal sealed class SpaceAdoptionStoreV1(CP6Context db)
             LIMIT 1
             """).ToArrayAsync(ct);
         if (conflicts.Length != 0) throw new CP6.Core.Services.Erp.OrderPriceCorrectionException("SPACE_ADOPTION_OVERLAP", 409);
+    }
+
+    internal async Task Reserve(SpaceAdoptionOriginalV1 item, EngineeringSourceRefV1 binding, CancellationToken ct)
+    {
+        await CheckReservation(item, ct);
+        var p = item.Plan;
         var ids = p.Members.Select(x => x.SourceId).ToArray();
         var codes = p.Members.Select(x => x.Code).ToArray();
         await db.Database.ExecuteSqlInterpolatedAsync($"""

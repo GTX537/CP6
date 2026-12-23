@@ -54,7 +54,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         var missing = await Call($"{root}/operations/{Guid.NewGuid()}", HttpStatusCode.NotFound);
         await RevokeTransferAction(h, "wms-warehouse", "space-adopt");
         Assert.Equal(missing, await Call(url + "/commands", HttpStatusCode.NotFound, c));
-        Assert.Equal(missing, await Call(resolve, HttpStatusCode.NotFound, c));
+        var denied = JsonNode.Parse(await Call(resolve, HttpStatusCode.OK, c))!["data"]!;
+        Assert.Equal("NOT_REGISTERED", denied["registration"]!.GetValue<string>());
+        Assert.Equal("SPACE_ADOPTION_ACTION_DENIED", denied["reason"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(denied["command"], JsonSerializer.SerializeToNode(c, JsonSerializerOptions.Web)));
+        Assert.Null(denied["result"]);
+        Assert.Equal(missing, await Call(operation, HttpStatusCode.NotFound));
         Assert.Equal(missing, await Call(resolve, HttpStatusCode.NotFound, c with { SemanticDigest = new string('1', 64) }));
         await EngineeringAction(h, "wms-warehouse", "space-adopt");
         Assert.Equal(missing, await Call(operation, HttpStatusCode.NotFound));

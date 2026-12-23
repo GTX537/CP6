@@ -13,15 +13,17 @@
       </form>
     </details>
     <template v-if="pending">
-      <p v-if="recovery === 'RETRY'">服务端已核实原操作未登记，可以按原内容重试。</p>
+      <p v-if="recovery === 'DENIED'">{{ tOr(i18n.global, 'SPACE_ADOPTION_ACTION_DENIED', errors.SPACE_ADOPTION_ACTION_DENIED!) }}</p>
+      <p v-else-if="recovery === 'RETRY'">服务端已核实原操作未登记，可以按原内容重试或结束这次操作。</p>
       <p v-else-if="recovery === 'RESOLVE'">当前无法读取原操作。可用原编号和原内容核对登记情况，核对不会提交采用。</p>
       <p v-else>{{ pending.state === 'UNKNOWN' ? '结果未确认，请按原键查回。' : '操作已回滚，可以用原键重试。' }}</p>
       <span>{{ actions[pending.command.step.kind] }} · 原操作号 </span>
       <code>{{ pending.command.operationId }}</code>
       <button data-test="recover" :disabled="busy" @click="recover">查回原操作</button>
       <button v-if="recovery === 'RESOLVE'" data-test="resolve" :disabled="busy" @click="resolveRegistration">核对登记情况</button>
-      <button v-else-if="recovery === 'RETRY' || pending.state === 'ROLLED_BACK'" data-test="retry" :disabled="busy" @click="send(pending)">原键重试</button>
-      <p>核实前可以查看其他发布，暂不能提交新操作。</p>
+      <button v-else-if="canRetry" data-test="retry" :disabled="busy" @click="send(pending)">原键重试</button>
+      <button v-if="unregistered" data-test="end" :disabled="busy" @click="endUnregistered">结束这次未登记的操作</button>
+      <p v-else>核实前可以查看其他发布，暂不能提交新操作。若持续无法核实，请保留原操作号并联系管理员。</p>
     </template>
     <template v-if="ids">
       <p v-if="!ids.length">本页没有已接收的发布。</p>
@@ -63,14 +65,14 @@
       <p v-if="view.closure">封闭回执 {{ view.closure.id }}</p>
       <p v-if="view.command">原操作 {{ view.command.operationId }}</p>
       <button v-if="!pending && view.next" data-test="next" :disabled="busy" @click="submit(view.next)">{{ actions[view.next.kind] }}</button>
-      <button v-if="!pending && view.abandon" :disabled="busy" @click="abandon(view.abandon)">放弃并永久封闭</button>
+      <button v-if="!pending && view.abandon" data-test="abandon" :disabled="busy" @click="abandon(view.abandon)">放弃并永久封闭</button>
       <button :disabled="busy" @click="read(view.plan.canonicalId)">重新核对</button>
     </article>
   </section>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import http from '@/api/http'
 import { identityStamp, AUTH_EVENT } from '@/auth/identity'
 import { masterUuid } from '@/types/wms/warehouseOwner'
@@ -91,7 +93,8 @@ const errors: Record<string, string> = {
   STALE_PREDECESSOR: '原前驱已变化，请重新核对目录。',
   SPACE_TARGET_STALE: '目标定义或成员依据已变化，请重新核对。',
   SPACE_ADOPTION_CONFLICT: '提交内容与原件冲突，请核实原发布。',
-  SPACE_ADOPTION_OVERLAP: '共享范围已有未解决的执行或尚未获准分区。',
+  SPACE_ADOPTION_OVERLAP: '共享范围已有未完成的操作或尚未获准分区。请先处理已有操作，或选择其他发布。',
+  SPACE_ADOPTION_ACTION_DENIED: '服务端已核实原操作未登记。当前没有权限执行这一步。可在权限恢复后重新查回并核对，或结束本次操作，办理其他有权执行的步骤。',
   SPACE_TARGET_NOT_FOUND: '当前无法读取这份原件。',
   TECHNICAL_RETRY: '本次请求已确认回滚，请用原键重试。',
   SPACE_ADOPTION_SOURCE_UNAVAILABLE: '尚未配置发布来源，本次未执行。来源就绪后可用原键重试。',
@@ -103,7 +106,10 @@ const ids = ref<string[] | null>(null), page = ref(1), busy = ref(false), notice
 const operation = ref('')
 const pending = shallowRef<Pending | null>(null), view = shallowRef<AdoptionView | null>(null)
 // 未登记的核对结果仅供当前页面使用。刷新后仍先走原键查询。
-const recovery = ref<'LOOKUP' | 'RESOLVE' | 'RETRY'>('LOOKUP')
+const recovery = ref<'LOOKUP' | 'RESOLVE' | 'RETRY' | 'DENIED'>('LOOKUP')
+const unregistered = computed(() => recovery.value === 'RETRY' || recovery.value === 'DENIED')
+const canRetry = computed(() => recovery.value === 'RETRY'
+  || recovery.value === 'LOOKUP' && pending.value?.state === 'ROLLED_BACK')
 const config = { handleErrorLocally: true, transformResponse: [noStore] }
 const root = () => '/wms/warehouse/' + props.warehouseId + '/space-adoptions-v1'
 const storage = () => 'cp6.wms.adoption.v1.' + props.warehouseId.toLowerCase()
@@ -149,6 +155,8 @@ async function run<T>(request: () => Promise<T>, accept: (result: T) => void, in
   const current = () => sequence === seq && stamp === identityStamp() && warehouse === props.warehouseId
   busy.value = true; notice.value = ''
   try {
+    // 其他读取、重新查回和重送都会使上次核对的未登记证明失效。
+    if (unregistered.value) recovery.value = 'LOOKUP'
     if (intent) {
       view.value = null
       if (intent === 'lookup') recovery.value = 'LOOKUP'
@@ -166,7 +174,8 @@ async function run<T>(request: () => Promise<T>, accept: (result: T) => void, in
     if (intent && intent !== 'lookup' && pending.value && rollback) persist({ ...intent, state: 'ROLLED_BACK' })
     if (status === 401 || status === 403 || status === 404) ids.value = null
     view.value = null
-    notice.value = known ? tOr(i18n.global, code, errors[code])
+    notice.value = rollback && (!intent || intent === 'lookup') ? '本次读取未完成，请稍后重试。'
+      : known ? tOr(i18n.global, code, errors[code])
       : pending.value ? '结果尚未核实，已保留原操作。' : '无法完成操作，请核对当前仓库、权限和前检结果。'
   } finally { if (current()) busy.value = false }
 }
@@ -210,7 +219,7 @@ function postOriginal<T>(p: Pending, action: 'commands' | 'resolve') {
 }
 function send(p: Pending) {
   if (!validPending(p, props.warehouseId) || p.stamp !== identityStamp()) return
-  if (pending.value && (pending.value !== p || recovery.value !== 'RETRY' && p.state !== 'ROLLED_BACK')) return
+  if (pending.value && (pending.value !== p || !canRetry.value)) return
   return run(() => postOriginal<AdoptionView>(p, 'commands'), response => accept(p, response), p)
 }
 function recover() {
@@ -227,13 +236,24 @@ function resolveRegistration() {
     const reply = response.data
     if (response.code !== 0 || !matchesRegistration(p, reply)) throw new Error()
     if (reply.registration === 'NOT_REGISTERED') {
-      recovery.value = 'RETRY'
+      recovery.value = reply.reason === 'SPACE_ADOPTION_ACTION_DENIED' ? 'DENIED' : 'RETRY'
       return
     }
     persist(null)
     if (reply.registration === 'REGISTERED') view.value = reply.result!
     else notice.value = '原操作在登记前被拒绝。' + tOr(i18n.global, reply.reason!, errors[reply.reason!])
   })
+}
+function endUnregistered() {
+  const p = pending.value
+  if (!p || !unregistered.value || busy.value || p.stamp !== identityStamp() || !validPending(p, props.warehouseId)) return
+  if (!window.confirm('结束只会清除本页保存的原操作号。迟到的原请求仍可能生效，之后以服务端当前状态为准。确认结束？')) return
+  if (pending.value !== p || !unregistered.value || p.stamp !== identityStamp()) return
+  try { persist(null) } catch {
+    notice.value = '无法清除本页保存的原操作，请保留原操作号并联系管理员。'
+    return
+  }
+  return read(p.command.canonicalId)
 }
 function lookup() {
   const id = operation.value.toLowerCase()
