@@ -76,6 +76,8 @@ public static class MesPermissionSeed
         (302,"release","受控下达"),(302,"release.suspend","暂停受控准入"),(302,"technical-copy.apply","应用现场技术副本"),
         (302,"technical.receive","收存工单技术交付"),(302,"technical.respond","答复工单技术义务"),(302,"technical.check","核查工单技术准备"),
         (302,"material.read","读取材料责任"),(302,"MAT_MRP_BASIS_READ","读取计划材料依据"),
+        (304,"output.read","读取最终产出"),(304,"output.declare","确认最终产出"),
+        (304,"output.split","划分产出批次"),(304,"output.receipt","管理产出收货授权"),
         (306,"query","读取质检单与策略"),(306,"policy-draft","编制检验计划与策略"),
         (306,"plan-approve","批准检验计划"),(306,"ground-approve","批准质量豁免依据"),
         (306,"policy-approve","批准检验策略"),(306,"policy-control","控制检验策略版本"),

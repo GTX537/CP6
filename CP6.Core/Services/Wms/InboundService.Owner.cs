@@ -1,6 +1,7 @@
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Erp;
 using CP6.Core.Services.Integration;
+using CP6.Core.Services.Mes;
 using CP6.Entity.DomainModels.Wms;
 using CP6.Entity.DomainModels.Mes;
 using Microsoft.EntityFrameworkCore;
@@ -138,6 +139,7 @@ public partial class InboundService
         {
             _=StockOwner;
             if(ticket==null){a.RequirePriceWrite();await a.RequireSourceWorkOrder(workOrder,ct);await a.RequireLocation(FinishedGoodsWarehouse,FinishedGoodsLocation,ct);}
+            await RequireLegacyReceipt(workOrder,ct);
             if(quantity<=0 || !await _db.WorkOrders.AnyAsync(w=>w.WorkOrderNo==workOrder && !w.IsDeleted && w.Status==WorkOrderStatus.Completed && w.CompletedQty==quantity,ct))
                 throw new OrderPriceCorrectionException("PRODUCTION_RECEIPT_INVALID",409);
             using var inheritance=StockOwner.InheritTransactions(a);
@@ -219,7 +221,18 @@ public partial class InboundService
         if(!string.IsNullOrWhiteSpace(dto.WorkOrderNo))
         {
             await access.RequireSourceWorkOrder(dto.WorkOrderNo,ct);
+            await RequireLegacyReceipt(dto.WorkOrderNo,ct);
         }
+    }
+
+    // 下达根已切换至受控执行。旧自动、委托和手工入口均不能凭累计良品数写入该根。
+    private async Task RequireLegacyReceipt(string number, CancellationToken ct)
+    {
+        var root = await _db.WorkOrders.AsNoTracking().Where(w => !w.IsDeleted && w.WorkOrderNo == number)
+            .Select(w => w.Id).SingleOrDefaultAsync(ct);
+        if (root != Guid.Empty && await new MainOwnerOperationJournalV1(_db)
+                .Read(WorkOrderReleaseOwnerV1.RootJournal, root, ct) != null)
+            throw new OrderPriceCorrectionException("FINAL_OUTPUT_REQUIRED", 409);
     }
     private async Task UpdateOwnedOrder(string no,InboundOrderDto dto,string actor,CancellationToken ct)
     {

@@ -1272,6 +1272,7 @@ builder.Services.AddScoped<CP6.Core.Services.Mes.IWorkOrderService, CP6.Core.Ser
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderReleaseOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.WorkOrderTechnicalInboxV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>();
+builder.Services.AddScoped<CP6.Core.Services.Mes.FinalOutputOwnerV1>();
 builder.Services.AddScoped<CP6.Core.Services.Mes.IProductionBasisProviderV1>(services =>
     services.GetRequiredService<CP6.Core.Services.Mes.ProductionExecutionOwnerV1>());
 builder.Services.AddScoped<CP6.Core.Services.Mes.MaterialObligationOwnerV1>();
