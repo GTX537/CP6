@@ -3,7 +3,7 @@
 <!-- cp6:roadmap -->
 ## 最近交付
 
-- [WP04-10 正式报价版本、审查与来源披露](../development/evidence/WP04-10/DELIVERY.md)（DONE），核对时间 `2026-12-22T22:07:40.4792765Z`。
+- [WP08-10 排程候选、完整Root组与资源队列](../development/evidence/WP08-10/DELIVERY.md)（DONE），核对时间 `2026-12-23T04:29:20.003817+00:00`。
 
 ### 已关闭目标
 

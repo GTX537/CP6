@@ -1352,6 +1352,7 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ILotTraceService, CP6.Core.Serv
 
 // 4.16 MSBBWM140 キッティング・組立
 builder.Services.AddScoped<CP6.Core.Services.Wms.IKittingService, CP6.Core.Services.Wms.KittingService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.KitPlanningOwnerV1>();
 
 // 4.17 MSBBWM110/120/130 Logistics（スロッティング + 補充 + クロスドック）
 builder.Services.AddScoped<CP6.Core.Services.Wms.ICrossDockService, CP6.Core.Services.Wms.CrossDockService>();
@@ -3863,6 +3864,20 @@ app.UseHealthChecks(
         Predicate = registration => registration.Tags.Contains("live"),
         ResponseWriter = CP6.WebApi.Health.HealthResponseWriter.WriteAsync
     });
+
+// 路由已匹配。认证、请求校验和授权可能在 MVC 之前结束请求，此时结果过滤器不会执行。
+app.Use(static (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<CP6.WebApi.Controllers.Mes.WorkOrderCandidateNoStoreAttribute>() is not null)
+    {
+        context.Response.OnStarting(static state =>
+        {
+            ((HttpResponse)state).Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        }, context.Response);
+    }
+    return next(context);
+});
 
 app.UseMiddleware<CP6.WebApi.Middleware.PrivacyRestoreAdmissionMiddlewareV1>();
 app.UseAuthentication();
