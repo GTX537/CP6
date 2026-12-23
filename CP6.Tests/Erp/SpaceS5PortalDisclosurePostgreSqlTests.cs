@@ -289,20 +289,30 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             SELECT count(*)::int AS "Value" FROM cp6_space_s5_v1.binding_references
             WHERE tenant_id={h.Main.Tenant} GROUP BY binding_id
             """).ToArrayAsync();
-        Assert.Equal(new[] { 2, 2, 2 }, counts);
+        // 两次请求各有开始、输出完成两个事件，均关联同一组三份原件。
+        Assert.Equal(new[] { 4, 4, 4 }, counts);
     }
 
     // 让真实审计 INSERT 等待另一连接的表锁，直到授权或发布事实已经改变。
     private async Task<(int Status, byte[] Body)> AuditedPortal(PortalFixture h, string method,
-        Func<Task<object>> read, Func<Task>? duringAudit = null)
+        Func<Task<object>> read, Func<Task>? duringAudit = null, CancellationToken aborted = default,
+        Func<object, ObjectResult>? resultFactory = null)
     {
         var services = new ServiceCollection().AddLogging();
         services.AddControllers();
         await using var provider = services.BuildServiceProvider();
         var http = new DefaultHttpContext { RequestServices = provider, User = h.Main.Http.User };
+        http.RequestAborted = aborted;
         h.Http.HttpContext = http;
         http.Request.Method = "GET";
-        http.Request.Path = "/api/space/portal/v1/sites";
+        var sites = "/api/space/portal/v1/sites";
+        http.Request.Path = method switch
+        {
+            nameof(h.Controller.GetPortalPublishedScene) => $"{sites}/{h.Site:D}/published-scene",
+            nameof(h.Controller.GetPortalStock) => $"{sites}/{h.Site:D}/stock",
+            nameof(h.Controller.GetPortalTasks) => $"{sites}/{h.Site:D}/tasks",
+            _ => sites
+        };
         http.Response.Headers["X-Trace-ID"] = "simulated-trace";
         http.Response.Headers["X-Correlation-ID"] = "simulated-request";
         using var stream = new MemoryStream();
@@ -325,7 +335,8 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             var executed = new ActionExecutedContext(action, [], h.Controller);
             await filter.OnActionExecutionAsync(executing, async () =>
             {
-                executed.Result = new ObjectResult(await read());
+                var value = await read();
+                executed.Result = resultFactory?.Invoke(value) ?? new ObjectResult(value);
                 return executed;
             });
             await executed.Result!.ExecuteResultAsync(action);
@@ -358,7 +369,12 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             finally
             {
                 await blocker.CommitAsync();
-                await response;
+                try { await response; }
+                catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+                {
+                    Assert.Equal(0, stream.Length);
+                    throw;
+                }
             }
         }
         Assert.Null(h.Space.Database.CurrentTransaction);
@@ -366,23 +382,40 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
     }
 
     [CurrentPermissionPostgresFact]
-    public async Task SpaceS5_failed_audit_reference_rolls_back_event_and_discards_tasks()
+    public Task SpaceS5_failed_audit_reference_rolls_back_event_and_discards_tasks() =>
+        AssertReferenceFailure(afterOutput: false);
+
+    [CurrentPermissionPostgresFact]
+    public Task Review1304R2_FailedFinalReferenceLeavesOnlyStarted() =>
+        AssertReferenceFailure(afterOutput: true);
+
+    private async Task AssertReferenceFailure(bool afterOutput)
     {
         await using var h = await PortalSeed(includeRuntime: true);
         var db = h.Space.Database;
         await db.ExecuteSqlRawAsync("""
             CREATE FUNCTION cp6_space_s5_v1.refuse_link() RETURNS trigger LANGUAGE plpgsql AS $body$
-            BEGIN RAISE EXCEPTION '模拟审计引用写入失败' USING ERRCODE='53100'; END $body$;
-            CREATE TRIGGER refuse_link BEFORE INSERT ON cp6_space_s5_v1.binding_references
-                FOR EACH ROW EXECUTE FUNCTION cp6_space_s5_v1.refuse_link();
+            BEGIN
+                IF TG_NARGS > 0 AND EXISTS (SELECT 1 FROM public."Space_AuditEvent"
+                           WHERE "Id"=NEW.reference_id AND "Outcome"='Started') THEN RETURN NEW; END IF;
+                RAISE EXCEPTION '模拟审计引用写入失败' USING ERRCODE='53100';
+            END $body$;
             """);
+        await db.ExecuteSqlRawAsync(afterOutput
+            ? "CREATE TRIGGER refuse_link BEFORE INSERT ON cp6_space_s5_v1.binding_references FOR EACH ROW EXECUTE FUNCTION cp6_space_s5_v1.refuse_link('final')"
+            : "CREATE TRIGGER refuse_link BEFORE INSERT ON cp6_space_s5_v1.binding_references FOR EACH ROW EXECUTE FUNCTION cp6_space_s5_v1.refuse_link()");
         try
         {
             var result = await AuditedPortal(h, nameof(h.Controller.GetPortalTasks),
                 async () => await h.Controller.GetPortalTasks(h.Site, default));
-            Assert.Equal(503, result.Status);
-            Assert.DoesNotContain("SIM-T", System.Text.Encoding.UTF8.GetString(result.Body));
-            Assert.False(await h.Main.Db.SpaceAuditEvents.AnyAsync(a => a.TenantId == h.Main.Tenant));
+            Assert.Equal(afterOutput ? 200 : 503, result.Status);
+            Assert.Equal(afterOutput, System.Text.Encoding.UTF8.GetString(result.Body).Contains("SIM-T"));
+            var events = await h.Main.Db.SpaceAuditEvents.Where(a => a.TenantId == h.Main.Tenant).ToListAsync();
+            if (afterOutput) Assert.Equal(SpaceAuditOutcome.Started, Assert.Single(events).Outcome);
+            else Assert.Empty(events);
+            Assert.Equal(afterOutput ? 1 : 0, await db.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM cp6_space_s5_v1.binding_references WHERE tenant_id={h.Main.Tenant}
+                """).SingleAsync());
         }
         finally
         {
@@ -466,7 +499,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
             Assert.Contains("SIM-T", System.Text.Encoding.UTF8.GetString(result.Body));
         }
         Assert.Equal(task.BindingId, (await h.Capture(SpaceResourceType.Task)).BindingId);
-        Assert.Equal(2, await db.SqlQuery<int>($"""
+        Assert.Equal(4, await db.SqlQuery<int>($"""
             SELECT count(DISTINCT a."Id")::int AS "Value" FROM cp6_space_s5_v1.binding_references r
             JOIN public."Space_AuditEvent" a ON a."TenantId"=r.tenant_id AND a."Id"=r.reference_id
             WHERE r.tenant_id={tenant} AND r.binding_id={task.BindingId}

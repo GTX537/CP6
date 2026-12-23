@@ -103,3 +103,42 @@ SYS-IAM-01 第一个缺口责任卡仍为 WP13-04。对应必需修订的本卡�
 | catalog/results/p001.trx | 2 | 迁移目录及身份依赖定义 |
 
 定稿共 100 项通过，零失败、零跳过，明细见 `adopted-results.json`。修改前结果与首轮历史结果均未计入。隔离 PG18 的 55471–55479 端口已核对释放，见 `ports-final.json`。没有运行全量、Actions、真实库迁移或远端操作。后续独立复核、采用和席位处置由总控负责。
+
+## R2 审计期间的变化与最终输出
+
+本轮从 `d7e9f2abbb5c13d811e2e9745137757d5f40f9c8` 返工。下表覆盖站点清单和三种资源。站点动作是 `space.external.organization.select`，其余三个动作都是 `space.external.portal.view`。四列分别给出响应码，正文和审计列适用于该行的四个入口。
+
+R2 取代 R1 对候选审计结果及每次引用数量的说明。授权原件的生成、复用、清理和普通读写审计保持原规则。
+
+1. `SpaceExternalPortalService.cs:359–391` 仍在服务返回前重核，在审计成功后才进行最终重核。仅后者遇到 `401 / SPACE_AUTHENTICATION_REQUIRED` 时调用与站点不存在相同的 `ScopeNotFound()`。已包装为数据库或超时内部异常的暂时故障按不可用处理。初始认证失败和审计前失效仍返回 401。
+2. `SpaceAuditActionFilter.cs:202–236` 仅对带引用的候选写入 `Started`，证据为 `PendingDisclosure`，授权结论和输出数为空。该事务失败仍返回 503，绝不开始输出。组织选择、空清单和无绑定的普通读取保留原策略。
+3. `SpaceAuditActionFilter.cs:239–297` 在最终确认和调用 MVC 输出器之间只同步检查取消。仅在 GET 输出器完成、未取消、状态为 200 且有输出迹象时记成功。可定位的流检查写入位置推进，网络流检查响应已开始，并排除明确零长度。记录的是服务端输出结果，不能证明客户端收齐。拒绝、不可用、取消、输出异常和空输出均不计成功。取消沿原链路传播，事后审计独立于请求取消。
+4. 每个阶段复用 `SpaceAuditWriter.cs:52–70`，该事件和全部原件引用在一笔独立事务内一起提交或回滚。一次完整查看新增两条事件，每条关联同一组原件。单站三类均可读时共六条引用，单资源共两条。失败时已提交的开始事件保留，事后追加失败不改变原响应、不补记成功。进程中断、审计库不可写或未知提交可能导致只有开始事件可查，不能从它推定本次结果。事件与引用的存储量随请求增加，既有原件保留要求继续适用。
+
+| 等待期间的变化 | 站点 | 场景 | 库存 | 任务 | 正文 | 最终 Outcome / AuthorizationResult | 时间线 | 统计增量（开始、成功、拒绝、失败） | 用例行 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 账号停用 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 72–75 |
+| 会话撤销 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 76–80 |
+| 组织停用 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 81–84 |
+| 成员撤销 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 85–88 |
+| 授权到期 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 54–57、89–93 |
+| 字段改隐藏 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 94–104、156–163 |
+| 站点换发布版 | 404 | 404 | 404 | 404 | 同缺失 | Denied / Denied | Started → Denied | 1、0、1、0 | 105–107、231–247 |
+| 最终查库超时 | 503 | 503 | 503 | 503 | SPACE_AUTHORITY_UNAVAILABLE，可重试 | Failed / Failed | Started → Failed | 1、0、0、1 | 108–110、140–148、217–229 |
+| 客户端取消 | 无 | 无 | 无 | 无 | 无正文，传播取消 | Failed / Failed | Started → Failed | 1、0、0、1 | 111–113、123–128 |
+| 正常输出 | 200 | 200 | 200 | 200 | 对应站点的裁剪后 JSON | Succeeded / Allowed | Started → Succeeded | 1、1、0、0 | 114–115、132–139 |
+
+用例行均属于 `CP6.Tests/Erp/SpaceS5PortalAuditPostgreSqlTests.cs` 的 `Review1304R2_DuringAudit` 及其辅助方法。第 20–36 行组合参数，第 39–41、151–152 行比较固定追踪条件下不存在站点与拒绝的 HTTP 状态及完整正文原始字节，第 167–215 行逐项比较主字段、时间线、按成功筛选的分页、各结果计数差及两次引用集合。场景和站点撤回 floor.code，库存撤回 physicalQuantity，任务撤回 anchor。字段变化还验证旧绑定失效、新绑定换号。数据库超时在最终查询组织根时用命令拦截器注入，审计库仍可写。取消没有人工构造 HTTP 状态码。
+
+同目录 `SpaceS5PortalDisclosurePostgreSqlTests.cs` 第 296–382 行在独立连接对实际审计表加锁，确认本次 INSERT 正在等待、输出为空且已无授权事务，变化提交后才继续。使用真实 PostgreSQL 18、认证会话、权限原行、门户服务、MVC 执行器、审计写入器和两个实际查询服务。人员、组织、发布内容及外部来源沿用本卡测试数据，未访问生产或独立 HTTP 宿主。
+
+### R2 验证与复用
+
+证据目录为 `D:/CP6-test-artifacts/WP13-04/r2-20261223T135119Z/`。每步用 `step.ps1` 设置 HEAVY_WAIT=14400 后独立经 `heavy-guard.ps1 WP1304-R2-<步骤>`。清单 `WP1304.slnx` 含十项目，修改前及定稿各构建一次 Release，均为 `--no-restore --disable-build-servers /m:2 -p:UseSharedCompilation=false`。修改前 333 条警告，定稿 258 条警告，均为零错误。定稿未命中四份增量源码，输入见 `build-blobs.txt`。各测试组只用相应构建和 `--no-build --jobs 1 --timeout-seconds 900`，隔离 PG18 端口限定 55471–55479。
+
+- 修改前 `red/results/p001.trx:820` 仅跑新增探针，42 项均失败。账号停用及会话撤销共八项得到 401。二十项明确拒绝、四项取消、一次输出异常和四项正常输出均只记了单条 Succeeded。四项查询超时被包装后落入 500，未走不可用分支。只拒绝最终引用写入的探针在旧实现的首次写入就返回 503。
+- 定稿 `portal/results/p001.trx:400` 共 61 项全通过。复核原场景的账号停用、字段隐藏分别见红态第 588、68 行和定稿第 23、39 行。42 项失败逐项对应同名通过，另测入口未认证、审计前停用和空输出。用例文件 `SpaceS5PortalAuditPostgreSqlTests.cs:249–301` 覆盖前两种 401、空输出和执行器抛错。原 16 项覆盖 R1 的裁剪后排序、最终复核、同根计数、原件复用、失效、清理和恢复。R1 原件复用的两次成功查看现在对应四条事件，关联同一组原件。
+- `SpaceS5PortalDisclosurePostgreSqlTests.cs:384–427` 通过触发器分别拒绝开始或事后引用。前者返回 503，不输出候选，无事件或引用。后者保留 200 和已输出的任务，仅查到开始事件及其一条引用，未出现孤立的成功事件。
+- 本轮未改迁移、授权或安装顺序。已核开工头与工作区的迁移及两份夹具对象一致，见 `reuse-inputs.json`。沿用 `D:/CP6-test-artifacts/WP13-04/r1-20261223T112749Z/` 下 `forward/result.trx:50`、`spaceFirst/result.trx:55`、`coreFirst/result.trx:42`，每项均为一次通过。本轮不再执行这三项，也不计入定稿总数。
+- 定稿回归 `audit/results/p001.trx:354` 通过 56 项，含过滤器 25、写入器 22、门户身份和控制面 9。`queries/results/p001.trx:120` 通过 17 项，含查询 14、指标 3。`catalog/results/p001.trx:30` 通过 2 项，核对迁移目录和身份依赖。
+- 定稿四组共 136 项通过，失败 0，跳过 0。汇总见 `counts.json`，40 个参数组合及 42 项同名复验见 `matrix-cases.json`、`red-to-green.json`，九个端口均可重新绑定，见 `ports-final.json`。测试含排队约 1,878 秒，超过总时长三分之一的目标，扣除测试排队后约 569 秒。每组均在 900 秒内，未重复构建同一输入，未运行全量、Actions 或真实库迁移。

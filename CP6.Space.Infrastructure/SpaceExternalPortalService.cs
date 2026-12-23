@@ -361,15 +361,33 @@ public sealed class SpaceExternalPortalService(
     {
         _pending = null;
         if (targets.Length == 0) return candidate;
-        var disclosure = new SpacePortalDisclosure(targets.Select(t => t.Id).ToArray(), async cancellation =>
+        await CheckAsync(ct, afterAudit: false);
+        _pending = (candidate, new SpacePortalDisclosure(targets.Select(t => t.Id).ToArray(),
+            cancellation => CheckAsync(cancellation, afterAudit: true)));
+        return candidate;
+
+        async Task CheckAsync(CancellationToken cancellation, bool afterAudit)
         {
-            var status = await bindings!.RecheckPortalAsync(targets, cancellation);
+            SpaceS5Status status;
+            try
+            {
+                status = await bindings!.RecheckPortalAsync(targets, cancellation);
+            }
+            catch (SpaceProblemException error) when (afterAudit && error.StatusCode == 401 &&
+                error.Code == SpaceErrorCodes.AuthenticationRequired)
+            {
+                // 只有审计等待后失效的身份与范围拒绝同体，入口仍按原认证合同应答。
+                throw ScopeNotFound();
+            }
+            catch (InvalidOperationException error) when (afterAudit &&
+                error.InnerException is System.Data.Common.DbException or TimeoutException)
+            {
+                // 数据库执行策略可能包装暂时故障，不能把它当成撤权。
+                throw Unavailable();
+            }
             if (status == SpaceS5Status.UNAVAILABLE) throw Unavailable();
             if (status != SpaceS5Status.ALLOW_READ) throw ScopeNotFound();
-        });
-        await disclosure.ConfirmAsync(ct);
-        _pending = (candidate, disclosure);
-        return candidate;
+        }
     }
 
     private static SpaceQueryScope RequireScope(SpaceS5Read read) => read.Status switch

@@ -219,23 +219,81 @@ public sealed class SpaceAuditActionFilter : IAsyncActionFilter
             return;
         }
 
-        // 此时只完成了候选读取。原件引用与审计一同提交，最终披露决定留到结果执行时。
-        input = input with
+        // 时间线和统计直接读取 Outcome。候选阶段只记录开始，不预记允许或输出数量。
+        input = input with { PortalBindingIds = disclosure.BindingIds };
+        var started = input with
         {
-            PortalBindingIds = disclosure.BindingIds,
-            Evidence = input.Evidence! with { Status = "PendingDisclosure" }
+            Outcome = SpaceAuditOutcome.Started,
+            Evidence = input.Evidence! with
+            {
+                AuthorizationResult = null,
+                ItemCount = null,
+                Status = "PendingDisclosure"
+            }
         };
-        if (!await TryAppendReadAsync(input, CancellationToken.None))
+        if (!await TryAppendReadAsync(started, CancellationToken.None))
             throw new SpaceProblemException("SPACE_AUDIT_UNAVAILABLE", 503, "暂时无法保存门户授权引用。", retryable: true);
-        executed.Result = new PortalResult((ObjectResult)executed.Result!, disclosure);
+        executed.Result = new PortalResult((ObjectResult)executed.Result!, disclosure, this, input);
     }
 
-    private sealed class PortalResult(ObjectResult candidate, SpacePortalDisclosure disclosure) : IActionResult
+    private sealed class PortalResult(ObjectResult candidate, SpacePortalDisclosure disclosure,
+        SpaceAuditActionFilter filter, SpaceAuditEventInput input) : IActionResult
     {
         public async Task ExecuteResultAsync(ActionContext context)
         {
-            await disclosure.ConfirmAsync(context.HttpContext.RequestAborted);
-            await candidate.ExecuteResultAsync(context);
+            var http = context.HttpContext;
+            var aborted = http.RequestAborted;
+            var body = http.Response.Body;
+            long? position = body.CanSeek ? body.Position : null;
+            var outcome = SpaceAuditOutcome.Failed;
+            string? reason = "SPACE_EXTERNAL_READ_FAILED";
+            var status = "OutputFailed";
+            try
+            {
+                aborted.ThrowIfCancellationRequested();
+                await disclosure.ConfirmAsync(aborted);
+                aborted.ThrowIfCancellationRequested();
+                await candidate.ExecuteResultAsync(context);
+                // 输出器可能在客户端断开时自行结束。无正文的响应不能记作成功查看。
+                aborted.ThrowIfCancellationRequested();
+                status = http.Response.StatusCode.ToString();
+                var written = position.HasValue ? body.Position > position.Value : http.Response.HasStarted;
+                if (written && HttpMethods.IsGet(http.Request.Method) &&
+                    http.Response.StatusCode == StatusCodes.Status200OK && http.Response.ContentLength != 0)
+                {
+                    outcome = SpaceAuditOutcome.Succeeded;
+                    reason = null;
+                }
+            }
+            catch (SpaceProblemException error)
+            {
+                if (error.StatusCode == 404 && error.Code == SpaceErrorCodes.ExternalScopeDenied)
+                    outcome = SpaceAuditOutcome.Denied;
+                reason = error.Code;
+                status = error.StatusCode.ToString();
+                throw;
+            }
+            catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+            {
+                reason = "SPACE_EXTERNAL_READ_CANCELLED";
+                status = "Cancelled";
+                throw;
+            }
+            finally
+            {
+                // 每一阶段都原子保存事件和同一组引用。事后追加失败不能改写已输出的响应或吞掉原异常。
+                await filter.TryAppendReadAsync(input with
+                {
+                    Outcome = outcome,
+                    ReasonCode = reason,
+                    Evidence = input.Evidence! with
+                    {
+                        AuthorizationResult = AuthorizationResult(outcome),
+                        ItemCount = outcome == SpaceAuditOutcome.Succeeded ? input.Evidence!.ItemCount : null,
+                        Status = status
+                    }
+                }, CancellationToken.None);
+            }
         }
     }
 
