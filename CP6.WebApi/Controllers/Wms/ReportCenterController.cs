@@ -13,7 +13,7 @@ namespace CP6.WebApi.Controllers.Wms;
 [Authorize]
 [CP6.WebApi.Controllers.Erp.OrderOwnerResult]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class ReportCenterController : ControllerBase
+public partial class ReportCenterController : ControllerBase
 {
     private readonly IReportCenterService _svc;
     public ReportCenterController(IReportCenterService svc) => _svc = svc;

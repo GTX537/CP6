@@ -1393,6 +1393,8 @@ builder.Services.AddScoped<CP6.Core.Services.Wms.ISampleStockService, CP6.Core.S
 
 // 4.20 MSBBWM900 帳票センター
 builder.Services.AddScoped<CP6.Core.Services.Wms.IReportCenterService, CP6.Core.Services.Wms.ReportCenterService>();
+builder.Services.AddScoped<CP6.Core.Services.Wms.ReportAnalyticsOwnerV1>();
+builder.Services.Configure<CP6.Core.Services.Wms.AnalyticsCalendarsV1>(builder.Configuration.GetSection("WmsAnalyticsCalendars"));
 
 // 4.x Space 空间数字底座 P1（ch00）
 // ITenantContext / TenantMiddleware 已全局注册（S 类合规），Space 不再注册任何租户上下文。
