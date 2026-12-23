@@ -1,6 +1,8 @@
 <template>
-  <CpPageShell title="套件主数据与历史订单" :count="result?.total">
-    <p>当前配方仅供查阅，不能证明历史订单采用的原配方。旧执行、取消标记和流水引用不代表完整组拆成功；创建、修改、执行和取消暂不可用。</p>
+  <CpPageShell title="套件计划与历史订单" :count="result?.total">
+    <KitPlanning />
+    <h2>旧版主数据与历史订单</h2>
+    <p>旧记录仅供查阅。当前配方不能证明历史订单采用的原配方，旧标记和流水引用也不能证明组拆成功。</p>
     <el-form inline @submit.prevent="search">
       <el-form-item label="记录类型"><el-select v-model="mode"><el-option label="当前主数据" value="masters" /><el-option label="历史订单" value="orders" /></el-select></el-form-item>
       <el-form-item label="套件编码 / 单号"><el-input v-model="query.keyword" clearable /></el-form-item>
@@ -51,6 +53,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import CpPageShell from '@/components/templates/CpPageShell.vue'
+import KitPlanning from './KitPlanning.vue'
 import { kittingApi } from '@/api/wms/kitting'
 import { validKitPage, validMasterDetail, validOrder, type KitQuery, type KitPage, type KitMasterRow, type KitMasterDetail, type KitOrderRow } from '@/types/wms/kittingOwner'
 import { usePermissionStore } from '@/stores/permission'
