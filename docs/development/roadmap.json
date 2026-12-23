@@ -185121,6 +185121,16 @@
       "at": "2026-12-23T15:53:14.629827Z",
       "evidence": "docs/development/evidence/WP10-50/DELIVERY.md",
       "change": "草稿 #1511 登记 WP10-50 整组采用和原号恢复。开工头已接合主线 51f1056e12c6ff3572d87b5145a397ca7b8a6732，保留五张补卡、五笔划拨及新增依赖。首轮、R1、R2 复核均 FAIL，R3 修复断网后清号，待独立复核。候选 218/413，已关闭目标 11/125。WMS-CTRL-01 的 K06、K12、K-R2-04 跨域联验由 WP13-09 承接。独立复核 PASS、受保护合入主线并回读后登记生效。"
+    },
+    {
+      "at": "2026-12-23T17:39:21.253458+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/450",
+      "change": "按 Handoff #450 登记 Main 两张 M 补卡。WP10-58 负责正式作业库位类型版本、撤销和当前复核，WP10-28 直接依赖并更正类型归属。WP10-59 负责整组移动的共享容量域净额裁决与原件，WP10-10、WP10-11、WP10-18、WP10-19 直接依赖。分别从 WP10-25、WP11-35 已完成结余各划拨 14400 秒，合计 28800 秒。原 375 卡、2052 小时卡池和 2503.55 小时总额不变。登记前 218/413，登记后 218/415。WMS-STOCK-01 新增未完成主体，部分完成由 30 降至 29。原任务状态、原验收断言、正式完成目标 11/125 及修订运行通过数 15/247 不变。"
+    },
+    {
+      "at": "2026-12-23T18:46:12.387944+00:00",
+      "evidence": "https://github.com/GTX537/CP6.AI-Handoff/pull/451",
+      "change": "按 Handoff #451 登记 Main 四张 M 补卡。WP10-60 负责移动资格批量预锁和逐段限制，WP10-61 负责实际质量使用与撤回复核，WP10-62 负责预留参加者名册，WP10-63 承接调拨来源适配、原创建槽纯查与永久关闭、本地页面和 T34 导出。WP10-10 按本地核心和统一 T04 原件验收，保留原正反断言、计时和返工记录。原 112 条 AC-TRANSFER 中，033、083–086、088–089、091–094、099 由 WP10-63 主验，其余 100 条由 WP10-10 保留原责或追踪。跨卡复验、WP10-11 在途与差异等原职责不变。26 张消费卡新增 38 条直接依赖和对应绑定，含原 17 张后继同时等待 WP10-10、WP10-63 及各自余卡。依次从 WP06-04、WP08-05、WP11-36、WP07-03 已完成结余各划拨 14400 秒，共 57600 秒。原 375 卡、2052 小时卡池及 2503.55 小时总额不变。已交付 218/415 变为 218/419，获批补正完整交付 16/25 变为 16/29。三个目标原有主体均未交齐，部分完成仍为 29，正式完成 11/125，修订运行通过 15/247。"
     }
   ],
   "implementation_assessment": {
@@ -227200,7 +227210,8 @@
         "WP06-10",
         "WP07-01",
         "WP08-03",
-        "WP10-10"
+        "WP10-10",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:PLAN-PO-01",
@@ -228877,7 +228888,8 @@
         "WP07-04",
         "WP10-08",
         "WP10-10",
-        "WP12-07"
+        "WP12-07",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:PUR-SUB-01",
@@ -230340,7 +230352,10 @@
         "WP08-04",
         "WP08-05",
         "WP10-03",
-        "WP10-08"
+        "WP10-08",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:MES-MAT-01",
@@ -236060,7 +236075,8 @@
         "WP10-04",
         "WP10-08",
         "WP10-10",
-        "WP10-25"
+        "WP10-25",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-MASTER-01",
@@ -236990,7 +237006,11 @@
         "WP10-03",
         "WP10-08",
         "WP10-09",
-        "WP10-56"
+        "WP10-56",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-TRANSFER-01",
@@ -236999,7 +237019,27 @@
         "file:Main:CP6.Core/Services/Wms/StockMovementService.cs",
         "file:Main:CP6.WebApi/Controllers/Wms/MobileTasksV2Controller.cs",
         "file:Main:cp6.web/src/views/wms/MobileTaskView.vue",
-        "file:Main:CP6.Tests/WmsProductionSqlServerTests.cs"
+        "file:Main:CP6.Tests/WmsProductionSqlServerTests.cs",
+        "Main:owner-unit-of-work",
+        "Main:reservation-owner",
+        "Main:dependency-injection",
+        "Main:inventory-source-adapters",
+        "file:Main:CP6.Core/Services/Integration/OperationsOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Sources.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Actions.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Stages.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferDemandBudgetV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/TransferRequestController.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferStagePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferRequestPostgreSqlTests.cs"
       ],
       "coverage_role": "IMPLEMENTATION",
       "state": "PLANNED",
@@ -237013,7 +237053,8 @@
       "entry_conditions": [
         "读取任务卡固定来源与当前已确认主线；逐项确认直接前置的实际远端交付及合同/包版本。",
         "WP02：Main PostgreSQL租户存储采用、当前授权与披露、同连接原生UoW/最终授权撤权门、原命令恢复及同事务Outbox/Inbox；按实际用途采用NUM/FILE/JOB。",
-        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。"
+        "条件消费路径逐条核验卡片绑定；不适用需说明依据，未交付的真实提供者不可用stub绕过；协调对话确认共享写入窗口。",
+        "核 WP10-59、60、61、62 和原前置的实际交付，接回首次缺席修复，复核原计时、返工轮次及所有共用文件。先证真实签发、同 Scope 全 Claim、完整资格、容量映射和旧写者排除。"
       ],
       "wave142_demand_budget": {
         "status": "CLOSED",
@@ -237768,7 +237809,12 @@
         "S02-00",
         "WP02-10",
         "WP02-13",
-        "WP10-10"
+        "WP10-10",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-TRANSFER-01",
@@ -237814,7 +237860,8 @@
         "WP10-10",
         "WP10-14",
         "WP10-15",
-        "WP10-19"
+        "WP10-19",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-MOBILE-01",
@@ -238366,7 +238413,12 @@
         "WP05-02",
         "WP10-10",
         "WP10-17",
-        "WP10-47"
+        "WP10-47",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-TRACE-01",
@@ -238414,7 +238466,11 @@
         "WP06-13",
         "WP07-10",
         "WP10-03",
-        "WP10-08"
+        "WP10-08",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-OUT-01",
@@ -238511,7 +238567,8 @@
         "S02-00",
         "WP02-10",
         "WP02-13",
-        "WP10-19"
+        "WP10-19",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-OUT-01",
@@ -239883,7 +239940,8 @@
         "WP05-42",
         "WP10-04",
         "WP10-08",
-        "WP10-26"
+        "WP10-26",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-KIT-01",
@@ -239926,7 +239984,8 @@
         "WP05-02",
         "WP10-01",
         "WP10-05",
-        "WP10-47"
+        "WP10-47",
+        "WP10-58"
       ],
       "exclusive_resources": [
         "Main:WMS-SLOT-01",
@@ -239969,7 +240028,8 @@
         "WP02-10",
         "WP02-13",
         "WP10-10",
-        "WP10-28"
+        "WP10-28",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-SLOT-01",
@@ -240282,7 +240342,8 @@
         "WP02-10",
         "WP02-13",
         "WP10-10",
-        "WP10-30"
+        "WP10-30",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-REP-01",
@@ -240530,7 +240591,8 @@
         "WP10-08",
         "WP10-14",
         "WP10-15",
-        "WP10-19"
+        "WP10-19",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-XDOCK-01",
@@ -240703,7 +240765,8 @@
         "WP02-13",
         "WP08-06",
         "WP10-05",
-        "WP10-08"
+        "WP10-08",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-REM-01",
@@ -240767,7 +240830,8 @@
         "WP05-42",
         "WP10-10",
         "WP10-24",
-        "WP10-48"
+        "WP10-48",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-TOOL-01",
@@ -241005,7 +241069,8 @@
         "WP02-10",
         "WP02-13",
         "WP10-05",
-        "WP10-10"
+        "WP10-10",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:WMS-SAMPLE-01",
@@ -243222,7 +243287,8 @@
         "WP10-03",
         "WP10-04",
         "WP10-07",
-        "WP10-08"
+        "WP10-08",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-RSV-01",
@@ -243281,7 +243347,8 @@
         "WP10-04",
         "WP10-07",
         "WP10-08",
-        "WP10-54"
+        "WP10-54",
+        "WP10-62"
       ],
       "exclusive_resources": [
         "Main:WMS-RSV-01",
@@ -243754,6 +243821,423 @@
         ],
         "remaining_scope": "WP10-50 保留具名接收、原执行建立、完整保护、整组编排、映射与基准、writeSet、回执确认、原键回查、页面及启用切换联验。AC-013、AC-014 和 TC-040、TC-041、TC-042 保持原状态。真实来源交付留 WP13-09。未运行全量、真实库、外部交付、Actions、发包或部署。未验证活动保存点内首次创建可成功。"
       }
+    },
+    {
+      "id": "WP10-58",
+      "package_id": "WP10",
+      "title": "正式作业库位类型的版本原件、撤销与当前复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-MASTER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-01",
+        "WP10-47",
+        "WP10-25",
+        "WP10-49"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-MASTER-01",
+        "Main:warehouse-master",
+        "Main:WMS-SLOT-01",
+        "file:Main:CP6.Core/Services/Integration/OperationsAccessV1.Warehouse.cs",
+        "file:Main:CP6.Core/Services/Integration/OperationsAccessV1.Slotting.cs",
+        "file:Main:CP6.Core/Services/Wms/SpaceTargetDefinitionService.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationControlOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingService.Preview.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingPlanningContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingProposalV1.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/SlottingPlanningPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SlottingOwnerPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationKindContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationKindOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/LocationKindStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/SlottingService.LocationKind.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224000000_LocationKindEvidenceV1.cs",
+        "file:Main:CP6.Tests/Erp/LocationKindPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/LocationKindMigrationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/SlottingLocationKindPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-58",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前复核最新 Main、Handoff 决定、来源结余、全部直接前置及其拆分余卡 DONE，核对采用版本、迁移占号与独占资源。",
+        "核已批准类型来源、当前权及对应版本，验证隔离 PostgreSQL 中正式位置与 SLOT 预览的真实同事务读取。只在隔离夹具模拟明确标识的外部专业依据，生产无证不放行。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-59",
+      "package_id": "WP10",
+      "title": "库存整组移动的共享容量域净额裁决与原件",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-01",
+        "WP10-47",
+        "WP10-02",
+        "WP10-03",
+        "WP10-04",
+        "WP10-56"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingCapacityV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingProviderV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingDisclosureV1.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Contracts.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Shares.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:CP6.Tests/Erp/StockSourcePostingPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionStockPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/CapacityOccupancyPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/CapacityOccupancyStoreV1.Group.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockCapacityGroupV1.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224010000_StockCapacityGroupRangesV1.cs",
+        "file:Main:CP6.Tests/Erp/StockCapacityGroupPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockCapacityGroupMigrationPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-59",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前复核最新 Main、Handoff 决定、来源结余、全部直接前置及其拆分余卡 DONE，核对采用版本、迁移占号与独占资源。",
+        "先用原 PostgreSQL 隔离夹具固定两项错拒和高限对照，区分外部专业依据与真实库存、预留、容量及权限。按原件确认共享映射，禁止从申报集合自行签发证明。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-60",
+      "package_id": "WP10",
+      "title": "库存移动逐段资格的批量定位、预锁与当前限制裁决",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-05",
+        "WP10-56",
+        "WP10-59",
+        "WP10-01",
+        "WP10-47",
+        "WP05-12",
+        "WP05-32",
+        "WP07-06",
+        "WP07-16",
+        "WP10-14",
+        "WP10-53",
+        "WP09-02",
+        "WP09-04",
+        "WP10-46"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "Main:inventory-source-adapters",
+        "Main:PUR-GR-01",
+        "Main:goods-receipt",
+        "Main:WMS-IN-01",
+        "Main:inbound-owner",
+        "Main:QA-IQC-01",
+        "Main:QA-POL-01",
+        "Main:quality-current-guard",
+        "Main:engineering-release",
+        "Main:warehouse-master",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcPurchaseSourceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/InboundReceiptProtocolV1.PurchaseAdmission.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Disposition.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingSourceLedgerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockProfileExecutorV1.Posting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingProviderV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockControlRangesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockIqcRestrictionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockAvailabilityV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingCapacityV1.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Inbound.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.QualityAdmission.cs",
+        "file:Main:CP6.Tests/Erp/StockSourcePostingPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveAdmissionV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveRestrictionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveLockPlanV1.cs",
+        "file:Main:CP6.Core/Services/Wms/InboundReceiptProtocolV1.MoveAdmission.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.MoveAdmission.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.MoveAdmission.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveAdmissionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveLockPlanPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Pur/GoodsReceiptProviderV1.Scope.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-60",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核对最新 Main、Handoff 决定、唯一来源可拨余额、直接前置及其全部余卡 DONE、实际采用版本、文件与互斥资源。保留未登记入口、原件和当前披露要求。",
+        "先按真实过账和采购入库入口核对锁序，固定两个采购根、无需 Use 的合法组及 201 池场景。先验证 59 的域裁决已采用，未实现质量使用时保持拒绝。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-61",
+      "package_id": "WP10",
+      "title": "库存移动的实际质量使用、撤回屏障与并发恢复",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-STOCK-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-60",
+        "WP10-03",
+        "WP10-46",
+        "WP09-02",
+        "WP09-04"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-STOCK-01",
+        "Main:inventory-mutation",
+        "Main:inventory-source-adapters",
+        "Main:QA-IQC-01",
+        "Main:QA-POL-01",
+        "Main:quality-policy",
+        "Main:quality-current-guard",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.SourcePosting.cs",
+        "file:Main:CP6.Core/Services/Wms/StockIqcResultSourceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.Final.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcDispositionStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/IqcInspectionOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockIqcUseV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockIqcStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingLegsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockPostingDisclosureV1.cs",
+        "file:Main:CP6.Core/Services/Mes/QualityPolicyOwnerV1.Final.cs",
+        "file:Main:CP6.Tests/Erp/StockIqcApplicationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcFinalCurrentPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/IqcInvalidationPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/StockKernel/StockMoveQualityUseV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMoveQualityResultV1.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveQualityUsePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/StockMoveQualityRacePostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-61",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核对最新 Main、Handoff 决定、唯一来源可拨余额、直接前置及其全部余卡 DONE、实际采用版本、文件与互斥资源。保留未登记入口、原件和当前披露要求。",
+        "先用 60 已采用的锁集合重读同批多根，核实真实质量应用与原结果入口。WP09-13 若先合入，检查新旧任务目录及当前屏障仍相容。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-62",
+      "package_id": "WP10",
+      "title": "预留使用参加者名册的真实签发、写者围栏与撤销复核",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-RSV-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-03",
+        "WP10-04",
+        "WP10-25",
+        "WP10-07",
+        "WP10-08",
+        "WP10-56"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-RSV-01",
+        "Main:reservation-owner",
+        "Main:inventory-mutation",
+        "Main:wms-control",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionContractsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseGateV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationDispositionsV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUseRegistrationControlV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationUsesV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationReleasePlanV1.cs",
+        "file:Main:CP6.Core/Services/Wms/StockMovementService.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/OutboundRoutingController.Reservations.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionFixture.cs",
+        "file:Main:CP6.Tests/Erp/ReservationDispositionProtectionPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationUseGroupsPostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRosterV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationRosterStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationAuthorityV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Reservations/ReservationWriterCoverageV1.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRosterPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/ReservationRosterRacePostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-62",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核对最新 Main、Handoff 决定、唯一来源可拨余额、直接前置及其全部余卡 DONE、实际采用版本、文件与互斥资源。保留未登记入口、原件和当前披露要求。",
+        "核查同一事务内可读的原登记与旧路写门、专用 Owner 日志权限及装配边界。隔离联验由真实登记入口签发，逐渠道缺证时拒绝，不以模拟名册作交付。"
+      ],
+      "split_parent": null
+    },
+    {
+      "id": "WP10-63",
+      "package_id": "WP10",
+      "title": "调拨来源适配、原创建槽纯查与永久关闭及本地页面",
+      "repository": "Main",
+      "kind": "CODE",
+      "target_ids": [
+        "WMS-TRANSFER-01"
+      ],
+      "relative_size": "M",
+      "dependencies": [
+        "S01-02",
+        "S01-05",
+        "S01-07",
+        "S02-00",
+        "WP02-03",
+        "WP02-10",
+        "WP02-13",
+        "WP10-10",
+        "WP10-30",
+        "WP08-05",
+        "WP02-12",
+        "WP02-14",
+        "WP02-21",
+        "WP02-23"
+      ],
+      "exclusive_resources": [
+        "Main:WMS-TRANSFER-01",
+        "Main:transfer-owner",
+        "Main:transfer-source-adapters",
+        "Main:dependency-injection",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Actions.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestOwnerV1.Sources.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferRequestContractV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferDemandBudgetV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferEnvironmentStoreV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Replenish/ReplenishPlanningOwnerV1.Demand.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/TransferRequestController.cs",
+        "file:Main:CP6.WebApi/Program.cs",
+        "file:Main:CP6.WebApi/Seed/WmsPermissionSeed.cs",
+        "file:Main:CP6.Core/Persistence/Tenancy/IdentityDirectoryCoreCatalogV1.json",
+        "file:Main:cp6.web/src/api/wms/transferRequests.ts",
+        "file:Main:cp6.web/src/views/wms/TransferRequestsView.vue",
+        "file:Main:cp6.web/src/views/wms/TransferRequestsView.spec.ts",
+        "file:Main:CP6.Tests/Erp/TransferRequestPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferStagePostgreSqlTests.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferOriginV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferCreationSlotV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferOriginStreamV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferOriginEvidenceV1.cs",
+        "file:Main:CP6.Core/Services/Wms/Transfer/TransferExportV1.cs",
+        "file:Main:CP6.WebApi/Controllers/Wms/TransferOriginController.cs",
+        "file:Main:CP6.Persistence.PostgreSql/Migrations/Core/20261224030000_TransferOriginSlotsV1.cs",
+        "file:Main:cp6.web/src/views/wms/transferOrigin.ts",
+        "file:Main:cp6.web/src/views/wms/TransferOriginRecovery.vue",
+        "file:Main:cp6.web/src/views/wms/transferOrigin.spec.ts",
+        "file:Main:CP6.Tests/Erp/TransferOriginSlotPostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferOriginRacePostgreSqlTests.cs",
+        "file:Main:CP6.Tests/Erp/TransferOriginMigrationPostgreSqlTests.cs"
+      ],
+      "coverage_role": "IMPLEMENTATION",
+      "state": "PLANNED",
+      "plan_path": "docs/development/task-plans/WP10.md",
+      "card_anchor": "wp10-63",
+      "entry_gate": "NOT_CHECKED",
+      "assignment": null,
+      "blockers": [],
+      "validation_evidence": [],
+      "delivery_evidence": null,
+      "entry_conditions": [
+        "派工前核对最新 Main、Handoff 决定、唯一来源可拨余额、直接前置及其全部余卡 DONE、实际采用版本、文件与互斥资源。保留未登记入口、原件和当前披露要求。",
+        "决定须明确改写 WP10-10 完成条件、逐项保留原验收并加齐原后继依赖。确认统一创建槽锁、原 201、真实来源身份和当前授权已可采用。核实 10 已有持久结构及迁移占号，能复用则不重复建表。"
+      ],
+      "split_parent": null
     },
     {
       "id": "WP11-01",
@@ -255781,7 +256265,8 @@
         "WP10-14",
         "WP10-31",
         "WP10-42",
-        "WP13-14"
+        "WP13-14",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "Main:space-operations",
@@ -256236,7 +256721,8 @@
         "WP10-50",
         "WP10-51",
         "WP10-52",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -256369,7 +256855,8 @@
         "WP10-50",
         "WP10-51",
         "WP10-52",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -256575,7 +257062,8 @@
         "WP11-64",
         "WP11-65",
         "WP11-66",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -256744,7 +257232,8 @@
         "WP13-15",
         "WP13-16",
         "WP13-17",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -257125,7 +257614,8 @@
         "WP13-15",
         "WP13-16",
         "WP13-17",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -257503,7 +257993,8 @@
         "WP13-15",
         "WP13-16",
         "WP13-17",
-        "WP14-01"
+        "WP14-01",
+        "WP10-63"
       ],
       "exclusive_resources": [
         "verification:cross-domain"
@@ -258074,7 +258565,8 @@
         "WP10-49",
         "WP10-50",
         "WP10-51",
-        "WP10-57"
+        "WP10-57",
+        "WP10-58"
       ]
     },
     {
@@ -258086,14 +258578,18 @@
         "WP10-05",
         "WP10-46",
         "WP10-47",
-        "WP10-53"
+        "WP10-53",
+        "WP10-59",
+        "WP10-60",
+        "WP10-61"
       ]
     },
     {
       "target_id": "WMS-TRANSFER-01",
       "implementation_task_ids": [
         "WP10-10",
-        "WP10-11"
+        "WP10-11",
+        "WP10-63"
       ]
     },
     {
@@ -258103,7 +258599,8 @@
         "WP10-08",
         "WP10-54",
         "WP10-55",
-        "WP10-56"
+        "WP10-56",
+        "WP10-62"
       ]
     },
     {
@@ -331094,7 +331591,13 @@
           "WP08-20",
           "WP08-21",
           "WP09-13",
-          "WP09-14"
+          "WP09-14",
+          "WP10-58",
+          "WP10-59",
+          "WP10-60",
+          "WP10-61",
+          "WP10-62",
+          "WP10-63"
         ],
         "主线健康补充": [
           "WP11-68",
@@ -331637,6 +332140,66 @@
             "commit": "00bb4df91e59f2b57c991219e35219768f0ba2d8",
             "path": "handoffs/CP6-DEV-20261012/tasks/WP14-11/replies/20261223T073034Z-coord-supplement-authorization/MESSAGE.md",
             "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/449"
+          }
+        },
+        {
+          "source_task_id": "WP10-25",
+          "target_task_id": "WP10-58",
+          "seconds": 14400,
+          "decision": {
+            "commit": "ceecfc510818d6a2a5bea426b0dd8fe10257fb2c",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-58/replies/20261223T172604Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/450"
+          }
+        },
+        {
+          "source_task_id": "WP11-35",
+          "target_task_id": "WP10-59",
+          "seconds": 14400,
+          "decision": {
+            "commit": "ceecfc510818d6a2a5bea426b0dd8fe10257fb2c",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-59/replies/20261223T172604Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/450"
+          }
+        },
+        {
+          "source_task_id": "WP06-04",
+          "target_task_id": "WP10-60",
+          "seconds": 14400,
+          "decision": {
+            "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-60/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+          }
+        },
+        {
+          "source_task_id": "WP08-05",
+          "target_task_id": "WP10-61",
+          "seconds": 14400,
+          "decision": {
+            "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-61/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+          }
+        },
+        {
+          "source_task_id": "WP11-36",
+          "target_task_id": "WP10-62",
+          "seconds": 14400,
+          "decision": {
+            "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-62/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
+          }
+        },
+        {
+          "source_task_id": "WP07-03",
+          "target_task_id": "WP10-63",
+          "seconds": 14400,
+          "decision": {
+            "commit": "5e748c3ffbe471807cd7a0c4cbcb556edc0464d3",
+            "path": "handoffs/CP6-DEV-20261012/tasks/WP10-63/replies/20261223T182127Z-coord-supplement-authorization/MESSAGE.md",
+            "pr_url": "https://github.com/GTX537/CP6.AI-Handoff/pull/451"
           }
         }
       ],
