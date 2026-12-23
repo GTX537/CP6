@@ -199,7 +199,7 @@ public partial class StockMovementService
         var movements=new List<Guid>();
         var id=Guid.NewGuid();
         var committed=capacityGroup==null ? null : await StockCommittedCutV1.Capture(_db,ct);
-        if(capacityGroup!=null) transitions.AddRange(await capacityGroup.Apply(effects,id,ct));
+        if(capacityGroup!=null) transitions.AddRange(await capacityGroup.Apply(effects,id,committed!,ct));
         using var inherited=InheritTransactions(access);
         foreach(var effect in effects)
         {

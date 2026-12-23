@@ -370,6 +370,152 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
         return counts+"/"+await UseFootprint(h);
     }
 
+    private async Task RejectConversion(FreeGroup g,StockPostingAuthorityV1 plan,StockCapacityProofV1 proof)
+    {
+        await g.Issue(plan,proof);
+        var h=g.H;
+        var before=await CapacityFootprint(h);
+        var head=await g.Head();
+        var pools=h.Db.Stocks.AsNoTracking().Where(s=>s.ProductCd==g.Product).OrderBy(s=>s.Id)
+            .Select(s=>new {s.Id,s.WarehouseCd,s.LocationCd,s.PhysicalQty,s.AllocatedQty});
+        var stock=await pools.ToArrayAsync();
+        var failure=await Record.ExceptionAsync(()=>g.Post(plan));
+        var after=await g.Head();
+        output.WriteLine($"{plan.Manifest.PostingKind}，实物 {head.Physical} → {after.Physical}，修订 {head.Revision} → {after.Revision}，结果 {failure?.Message??"成功"}");
+        var error=Assert.IsType<OrderPriceCorrectionException>(failure);
+        Assert.Equal((422,"STOCK_CAPACITY_SOURCE_REQUIRED"),(error.Status,error.Message));
+        Assert.Equal(stock,await pools.ToArrayAsync());
+        Assert.Equal(head,after);
+        Assert.Equal(before,await CapacityFootprint(h));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_conflicting_rate_same_root_domain_and_conversion()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,5,2);
+        var head=await g.Head(a);
+        Assert.Equal(Text(10),head.Physical);
+        var plan=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,5)],5));
+        var proof=g.Approve(plan,head,5,a);
+        var source=proof.Legs.Single(l=>l.Side=="FROM");
+        var target=proof.Legs.Single(l=>l.Side=="TO");
+        var basis=Assert.Single(target.Basis);
+        Assert.Equal(a.Conversion,Assert.Single(source.Basis).Fragment.Conversion);
+        var wrong=basis with {Fragment=basis.Fragment with {Conversion=a.Conversion,Numerator=1,MetricQuantity=Text(5)}};
+        await RejectConversion(g,plan,proof with {Legs=[source,target with {Basis=[wrong]}]});
+
+        // 改正来源及上限后仍用原执行键，等值分数不能误拒。
+        var corrected=g.Approve(plan,head,10,a);
+        var equal=basis with {Fragment=basis.Fragment with {Conversion=a.Conversion,Numerator=4,Denominator=2}};
+        await g.Issue(plan,corrected with {Legs=[source,target with {Basis=[equal]}]});
+        var response=await g.Post(plan);
+        Assert.Equal("SUCCEEDED",response.Status);
+        Assert.Equal(head with {Revision="2"},await g.Head());
+        Assert.Equal(5m,await h.Db.Stocks.Where(s=>s.LocationCd=="CAP-B").SumAsync(s=>s.PhysicalQty));
+        Assert.Equal(FormalJson(response),FormalJson(await g.Post(plan)));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_move_checks_digest_and_each_disjoint_segment_even_with_another_conversion()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,5,2);
+        var head=await g.Head(a);
+        var plan=await g.Plan("MOVE",(g.A,g.B,[Segment(a,0,2),Segment(a,3,5)],4));
+        var proof=g.Approve(plan,head,10,a);
+        var source=proof.Legs.Single(l=>l.Side=="FROM");
+        var target=proof.Legs.Single(l=>l.Side=="TO");
+        var first=target.Basis[0];
+        var last=target.Basis[1];
+        StockCapacityProofV1 WithLast(Cap.Evidence conversion,long rate)
+        {
+            var fragment=last.Fragment with {Conversion=conversion,Numerator=rate,MetricQuantity=Text(2*rate)};
+            return proof with {Legs=[source,target with {Basis=[first,last with {Fragment=fragment}]}]};
+        }
+        await RejectConversion(g,plan,WithLast(a.Conversion with {Digest=GroupRef("PRODUCT").Digest},2));
+        await RejectConversion(g,plan,WithLast(GroupRef("PRODUCT"),1));
+        await RejectConversion(g,plan,WithLast(a.Conversion,1));
+        await g.Issue(plan,WithLast(a.Conversion with {Version="2",Digest=GroupRef("PRODUCT").Digest},2));
+        Assert.Equal("SUCCEEDED",(await g.Post(plan)).Status);
+        Assert.Equal(head with {Revision="2"},await g.Head());
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_checks_registered_release_and_realized_obligation_against_receipt()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,6,2);
+        var obligation=new Cap.Share(new("SIMULATED-IN","arrival","two"),"UNRECEIVED",GroupRef("SIMULATED-IN"),
+            a.Uom,new(Text(100),Text(106)),Text(12),GroupRef("PRODUCT"),GroupRef("SIMULATED-IN"));
+        var head=await g.Head(a,obligation);
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,6)],6));
+        var release=g.Approve(dispatch,head,24,a);
+        var source=Assert.Single(release.Legs);
+        var old=Assert.Single(source.Basis);
+        var changed=old.Fragment with {Conversion=a.Conversion with {Digest=GroupRef("PRODUCT").Digest}};
+        await RejectConversion(g,dispatch,release with {Legs=[source with {Basis=[old with {Fragment=changed}]}]});
+        var forged=old with {Original=a with {CapacityQuantity=Text(6)},
+            Fragment=old.Fragment with {Numerator=1,MetricQuantity=Text(6)}};
+        await RejectConversion(g,dispatch,release with {Legs=[source with {Basis=[forged]}]});
+        await g.Issue(dispatch,release);
+        Assert.Equal("SUCCEEDED",(await g.Post(dispatch)).Status);
+        var inTransit=await g.Head();
+        Assert.Equal((Text(0),Text(12)),(inTransit.Physical,inTransit.Unreceived));
+
+        // 分收只核发出区间的相交部分。未收采用原义务坐标，不把它当作 Root 坐标。
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,1,5)],4));
+        var proof=g.Approve(receive,inTransit,24,a);
+        var target=Assert.Single(proof.Legs);
+        var actual=Assert.Single(target.Basis);
+        StockCapacityProofV1 Arrival(StockCapacityBasisV1 item)=>proof with {Legs=[target with {Basis=[item]}]};
+        await RejectConversion(g,receive,Arrival(actual with
+            {Fragment=actual.Fragment with {Numerator=1,MetricQuantity=Text(4)}}));
+        var matched=actual with {Original=obligation,Fragment=actual.Fragment with
+            {Kind="REALIZE_UNRECEIVED",Prior=obligation.Key,PriorRange=new(Text(101),Text(105))}};
+        await RejectConversion(g,receive,Arrival(matched with
+            {Fragment=matched.Fragment with {PriorRange=new(Text(101),Text(103))}}));
+        await RejectConversion(g,receive,Arrival(matched with
+            {Fragment=matched.Fragment with {Conversion=obligation.Conversion with {Digest=GroupRef("PRODUCT").Digest}}}));
+        await g.Issue(receive,Arrival(matched));
+        Assert.Equal("SUCCEEDED",(await g.Post(receive)).Status);
+        var after=await g.Head();
+        Assert.Equal((Text(8),Text(4),Text(12)),(after.Physical,after.Unreceived,after.Total));
+    }
+
+    [CurrentPermissionPostgresFact]
+    public async Task WP1059_transit_new_domain_compares_all_segments_of_one_conversion_exactly()
+    {
+        await using var h=await Seed();
+        var g=await FreeSetup(h);
+        var a=await g.Receive(g.A,5,2);
+        var dispatch=await g.Plan("TRANSIT_DISPATCH",(g.A,null,[Segment(a,0,5)],5));
+        await g.Issue(dispatch,g.Approve(dispatch,null,null));
+        await g.Post(dispatch);
+        // 发出时没有登记指标。实收侧不能靠彼此矛盾的两个 KNOWN_NONE 片段制造两种比例。
+        var head=await g.Head();
+        var receive=await g.Plan("TRANSIT_RECEIVE",(null,g.B,[Segment(a,0,2),Segment(a,3,5)],4));
+        var proof=g.Approve(receive,head,10,a);
+        var leg=Assert.Single(proof.Legs);
+        var first=leg.Basis[0];
+        var last=leg.Basis[1];
+        StockCapacityProofV1 Rates(long n,long d,decimal amount)
+        {
+            var left=first with {Fragment=first.Fragment with
+                {Numerator=8_000_000_000_000_000_000,Denominator=4_000_000_000_000_000_000}};
+            var right=last with {Fragment=last.Fragment with
+                {Conversion=left.Fragment.Conversion,Numerator=n,Denominator=d,MetricQuantity=Text(amount)}};
+            return proof with {Legs=[leg with {Basis=[left,right]}]};
+        }
+        await RejectConversion(g,receive,Rates(1,1,2));
+        await g.Issue(receive,Rates(4,2,4));
+        Assert.Equal("SUCCEEDED",(await g.Post(receive)).Status);
+        Assert.Equal(Text(8),(await g.Head()).Physical);
+    }
+
     [CurrentPermissionPostgresFact]
     public async Task WP1059_parent_two_rates_full_native_limits_zero_and_retry()
     {
@@ -731,7 +877,7 @@ public sealed partial class OrderPriceCorrectionPostgreSqlTests
                 foreach(var part in order) await StockPostingSourceLedgerV1.Hold(h.Db,[part],(_,_)=>Task.FromResult(true),t);
                 Assert.Equal(start+acquired,count.Total);
                 var group=await StockCapacityGroupV1.Collect(h.Db,access,g.Source,held!,t);
-                var refs=await group!.Apply(effects,Guid.NewGuid(),t);
+                var refs=await group!.Apply(effects,Guid.NewGuid(),await StockCommittedCutV1.Capture(h.Db,t),t);
                 Assert.Equal(2,refs.Length);
                 Assert.Equal(1,await h.Db.Database.SqlQuery<int>($"""
                     SELECT count(*)::int AS "Value" FROM cp6_capacity_v1.operations

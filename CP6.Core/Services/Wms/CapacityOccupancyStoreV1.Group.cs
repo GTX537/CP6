@@ -49,6 +49,75 @@ internal sealed partial class CapacityOccupancyStoreV1
 
     internal static void RequireEvidence(Evidence proof)=>Ref(proof);
 
+    // 旧份额不存分子分母，按登记总量和登记区间还原比例。异单位义务只比较实际核销的计量。
+    private static void CheckRegisteredRate(Share prior,GroupItem item)
+    {
+        var f=item.Basis.Fragment;
+        var conversion=prior.Conversion;
+        if(conversion.Owner==f.Conversion.Owner && conversion.Id==f.Conversion.Id &&
+            conversion.Version==f.Conversion.Version && conversion.Digest!=f.Conversion.Digest)
+            throw Error("CAPACITY_SHARE_MISMATCH");
+        if(prior.Uom!=item.Unit)
+        {
+            if(prior.Kind=="PHYSICAL") throw Error("CAPACITY_SHARE_MISMATCH");
+            return;
+        }
+        var (start,end)=Bounds(prior.Range);
+        if(Quantity(prior.CapacityQuantity)*f.Denominator!=(end-start)*f.Numerator)
+            throw Error("CAPACITY_SHARE_MISMATCH");
+    }
+
+    private sealed record DispatchSpan(string Producer,string ExecutionKey,string Account,Guid Root,decimal Start,decimal End);
+    private sealed record ReleasedShare(string Operation,decimal Start,decimal End,byte[] Body);
+
+    // 实收没有本次 FROM 地点腿。按库存同一已提交切点找出进入该在途账户的根段，
+    // 再用原执行及当前域定位实际释放的份额。跨域或发出时无指标时不虚构一笔来源扣减。
+    internal static async Task CheckTransitReceipts(CP6Context db,Space space,GroupInput[] groups,
+        StockPostingLineEffectV1[] effects,StockCommittedCutV1 committed,CancellationToken ct)
+    {
+        var accounts=effects.ToDictionary(e=>e.LineKey,e=>StockPostingLegsV1.Account(e.From),StringComparer.Ordinal);
+        var accountIds=accounts.Values.Distinct().ToArray();
+        var roots=effects.SelectMany(e=>e.Spans).Select(s=>s.RootId).Distinct().ToArray();
+        var dispatched=await db.Database.SqlQuery<DispatchSpan>($"""
+            SELECT e.producer AS "Producer",e.execution_key AS "ExecutionKey",r.account_digest AS "Account",
+                   r.root_id AS "Root",r.range_from AS "Start",r.range_to AS "End"
+            FROM cp6_stock_posting_v1.root_legs r
+            JOIN cp6_stock_posting_v1.executions e USING(tenant_id,terminal_owner,terminal_id)
+            WHERE r.tenant_id={db.CurrentTenantId} AND r.terminal_owner='WMS-STOCK-01' AND r.ordinal=1
+              AND r.root_id=ANY({roots}) AND r.account_digest=ANY({accountIds})
+              AND e.writer_xid IS DISTINCT FROM pg_current_xact_id_if_assigned()
+              AND pg_visible_in_snapshot(e.writer_xid,{committed.For(db)}::pg_snapshot)
+            """).ToArrayAsync(ct);
+        if(dispatched.Length==0) return; // 在途持有量仍由 RequireHeld 逐段核实。
+        var sandbox=space.SandboxScopeId??Guid.Empty;
+        foreach(var group in groups)
+        {
+            var domain=DomainKey(group.Domain);
+            var operations=dispatched.GroupBy(d=>new StockSourceCanonicalV1(d.Producer,d.ExecutionKey))
+                .ToDictionary(g=>Hash(Canonical(GroupOperation(g.Key,group.Domain))),
+                    g=>g.ToLookup(d=>(d.Root,d.Start,d.End),d=>d.Account));
+            var operationIds=operations.Keys.ToArray();
+            var released=await db.Database.SqlQuery<ReleasedShare>($"""
+                SELECT u.operation_key AS "Operation",u.range_from AS "Start",u.range_to AS "End",s.body_bytes AS "Body"
+                FROM cp6_capacity_v1.used_ranges u JOIN cp6_capacity_v1.shares s
+                  USING(environment_id,sandbox_id,tenant_id,domain_key,share_key)
+                WHERE u.tenant_id={db.CurrentTenantId} AND u.environment_id={space.EnvironmentId} AND u.sandbox_id={sandbox}
+                  AND u.domain_key={domain} AND u.operation_key=ANY({operationIds})
+                  AND u.kind='RELEASED' AND s.kind='PHYSICAL'
+                """).ToArrayAsync(ct);
+            var arrivals=group.Items.ToLookup(i=>(accounts[i.LineKey],i.Basis.Fragment.Root!.Value),
+                i=>(Item:i,Start:Number(Quantity(i.Basis.Fragment.From)),End:Number(Quantity(i.Basis.Fragment.To))));
+            foreach(var row in released)
+            {
+                var prior=JsonSerializer.Deserialize<Share>(row.Body,Json)!;
+                var root=prior.Original.Id;
+                foreach(var account in operations[row.Operation][(root,row.Start,row.End)])
+                foreach(var arrival in arrivals[(account,root)])
+                    if(arrival.Start<row.End && arrival.End>row.Start) CheckRegisteredRate(prior,arrival.Item);
+            }
+        }
+    }
+
     internal static async Task<ReturnStockCapacityRefV1[]> ApplyGroups(CP6Context db,Space space,
         GroupInput[] groups,CancellationToken ct)
     {
@@ -81,9 +150,10 @@ internal sealed partial class CapacityOccupancyStoreV1
                 var prior=await FindShare(group.Domain,f.Prior,ct)??throw Error("CAPACITY_SHARE_NOT_FOUND");
                 if(prior!=item.Basis.Original) throw Error("CAPACITY_SHARE_MISMATCH");
                 var release=f.Kind=="RELEASE_PHYSICAL";
-                if(release ? prior.Kind!="PHYSICAL" || prior.Original.Id!=f.Root || prior.Uom!=item.Unit ||
-                    !MatchesMeasure(prior,f.PriorRange!,f.MetricQuantity) : prior.Kind!="UNRECEIVED")
+                if(release ? prior.Kind!="PHYSICAL" || prior.Original.Id!=f.Root : prior.Kind!="UNRECEIVED")
                     throw Error("CAPACITY_SHARE_MISMATCH");
+                CheckRegisteredRate(prior,item);
+                if(!MatchesMeasure(prior,f.PriorRange!,f.MetricQuantity)) throw Error("CAPACITY_SHARE_MISMATCH");
                 var used=await Use(group.Domain,prior,f.PriorRange!,release?"RELEASED":"REALIZED",operation,ct);
                 if(release) physical-=used;
                 else unreceived-=used;

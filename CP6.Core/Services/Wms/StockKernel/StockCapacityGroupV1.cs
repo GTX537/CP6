@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using CP6.Core.EFDbContext;
 using CP6.Core.Services.Integration;
@@ -125,16 +126,21 @@ internal sealed class StockCapacityGroupV1
         .Select(l=>new {l.Id,l.WarehouseCd,l.LocationCd,l.ParentLocationCd,l.IsBlocked,l.IsInitializationQuarantined,
             l.CapacityQty,l.ReservedCapacityQty}));
 
-    internal async Task<ReturnStockCapacityRefV1[]> Apply(StockPostingLineEffectV1[] effects,Guid posting,CancellationToken ct)
+    internal async Task<ReturnStockCapacityRefV1[]> Apply(StockPostingLineEffectV1[] effects,Guid posting,
+        StockCommittedCutV1 committed,CancellationToken ct)
     {
         await CheckSource(StockCapacityPhaseV1.Hold,ct);
         await db.Database.ExecuteSqlRawAsync("LOCK TABLE cp6_capacity_v1.domains IN SHARE ROW EXCLUSIVE MODE",ct);
         var paths=await CheckLocations(effects,ct);
         CheckBindings(paths,effects);
+        CheckConversions();
         await CheckDirectory(ct);
+        var groups=Groups(posting,plan.Canonical,Proof);
         try
         {
-            return await Cap.ApplyGroups(db,space,Groups(posting,plan.Canonical,Proof),ct);
+            if(plan.Manifest.PostingKind=="TRANSIT_RECEIVE" && groups.Length!=0)
+                await Cap.CheckTransitReceipts(db,space,groups,effects,committed,ct);
+            return await Cap.ApplyGroups(db,space,groups,ct);
         }
         catch(InvalidOperationException error) when(error.Message is "CAPACITY_REVISION_CONFLICT" or
             "CAPACITY_LIMIT_EXCEEDED" or "CAPACITY_SHARE_RANGE_ALREADY_USED" or "CAPACITY_SHARE_NOT_FOUND" or
@@ -309,6 +315,41 @@ internal sealed class StockCapacityGroupV1
             if(declared.Count!=0) throw Missing();
         }
         if(authorized.Count!=0) throw Missing();
+    }
+
+    // 逐段算式正确仍可能两侧矛盾。域含指标、计量单位和精度，根的原单位也参与比例比较。
+    private void CheckConversions()
+    {
+        var digests=new Dictionary<(string Owner,Guid Id,string Version),string>();
+        var rates=new Dictionary<(Cap.Domain,Guid,ReturnStockCodeV1,Cap.Evidence),StockCapacityFragmentV1>();
+        var measures=new Dictionary<(Cap.Domain,Guid,string From,string To),string>();
+        void CheckDigest(Cap.Evidence conversion)
+        {
+            var identity=(conversion.Owner,conversion.Id,conversion.Version);
+            if(!digests.TryAdd(identity,conversion.Digest) && digests[identity]!=conversion.Digest) throw Missing();
+        }
+        foreach(var leg in Proof.Legs)
+        foreach(var basis in leg.Basis)
+        {
+            var f=basis.Fragment;
+            var root=f.Root!.Value;
+            CheckDigest(f.Conversion);
+            if(basis.Original is {} prior)
+            {
+                Evidence(prior.Conversion);
+                CheckDigest(prior.Conversion);
+            }
+            var rate=(basis.Domain,root,leg.Unit,f.Conversion);
+            if(!rates.TryAdd(rate,f))
+            {
+                var first=rates[rate];
+                if((BigInteger)first.Numerator*f.Denominator!=(BigInteger)f.Numerator*first.Denominator)
+                    throw Missing();
+            }
+            // 同域原样移动即使换了原件也须逐区间守恒。RequireMeasure 已限制为规范八位定点文本。
+            var span=(basis.Domain,root,f.From,f.To);
+            if(!measures.TryAdd(span,f.MetricQuantity) && measures[span]!=f.MetricQuantity) throw Missing();
+        }
     }
 
     private static void CheckFragment(string side,StockCapacityBasisV1 basis)
